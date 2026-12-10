@@ -30,7 +30,7 @@ val wiki_index_path :
   ?tag:string -> ?source:string -> ?sort:string -> unit -> string
 
 val wiki_page_path : page:string -> string
-val wiki_log_path : ?limit:int -> ?before_idx:int -> ?page:string -> unit -> string
+val wiki_log_path : limit:int -> string
 val wiki_search_path : query:string -> ?limit:int -> unit -> string
 val wiki_lint_path : string
 val published_artifacts_path : string

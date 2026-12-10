@@ -1116,12 +1116,26 @@ let test_wire_knowledge () =
     expect_ok "wiki log"
       (Wire_knowledge.decode_wiki_log
          (parse_json
-            {|{
-              "total_lines": 1, "unknown_action": 0, "unreadable_line": 0, "limit": 50,
-              "entries": [{ "idx": 0, "written_at_unix": 1795252000.0, "action": "create", "revision": 1, "page": "ops-runbook", "author": null, "note": null }]
-            }|}))
+            {|{ "data": { "wikiLog": {
+              "totalLines": 1, "unknownAction": 0, "unreadableLine": 0, "limit": 50,
+              "entries": [{ "idx": 0, "writtenAt": 1795252000.0, "action": "create", "revision": 1, "page": "ops-runbook", "author": null, "note": "  " }]
+            } } }|}))
   in
   Alcotest.(check (option string)) "log nullable author" None (List.hd wl.entries).author;
+  Alcotest.(check (option string)) "log blank note reads as absent" None (List.hd wl.entries).note;
+  Alcotest.(check (float 0.0)) "log written_at" 1795252000.0
+    (List.hd wl.entries).written_at_unix;
+  Alcotest.(check bool) "log with a negative revision is refused" true
+    (Result.is_error
+       (Wire_knowledge.decode_wiki_log
+          (parse_json
+             {|{ "data": { "wikiLog": {
+               "totalLines": 1, "unknownAction": 0, "unreadableLine": 0, "limit": 50,
+               "entries": [{ "idx": 0, "writtenAt": 1.0, "action": "create", "revision": -1, "page": "p", "author": null, "note": null }]
+             } } }|})));
+  Alcotest.(check bool) "wiki log read names its limit as a variable" true
+    (String.ends_with ~suffix:"&variables=%7B%22limit%22%3A30%7D"
+       (Wire_knowledge.wiki_log_path ~limit:30));
   let ws =
     expect_ok "wiki search"
       (Wire_knowledge.decode_wiki_search

@@ -133,18 +133,6 @@ let read_file_safe path =
     Error (Printf.sprintf "%s: %s" op (Unix.error_message err))
 ;;
 
-let read_log_raw ~base_path =
-  let path = Filename.concat (Tool_wiki.wiki_root ~base_path) Wiki_journal.log_file in
-  if not (Sys.file_exists path)
-  then Ok ("", Wiki_log.empty)
-  else (
-    match read_file_safe path with
-    | Error detail ->
-      Error (Printf.sprintf "log.md exists but could not be read: %s" detail)
-    | Ok raw ->
-      Ok (raw, Wiki_log.parse ~minute_time:Wiki_log_clock.local_minute raw))
-;;
-
 type readable_page =
   { slug : string
   ; file : string
@@ -405,7 +393,7 @@ let search_without_words =
 
 let list_json ?now ?tag ?source ?(sort = Sort_title) ~base_path () =
   (* Read log before pages, mirroring Tool_wiki.handle_lint consistency order. *)
-  match read_log_raw ~base_path with
+  match Wiki_log_page.read_raw ~base_path with
   | Error msg -> error_result Env.Store_unavailable msg
   | Ok (_raw_log, log) ->
     (match load_pages ~base_path with
@@ -603,92 +591,10 @@ let list_json ?now ?tag ?source ?(sort = Sort_title) ~base_path () =
        Ok (Env.ok ?now data))
 ;;
 
-(* Extract optional author & note trailing text from a raw log.md line for display,
-   without altering Wiki_log's authoritative parsed fields. *)
-let raw_log_author_and_note raw =
-  let lines = String.split_on_char '\n' raw in
-  let tbl = Hashtbl.create 64 in
-  List.iter
-    (fun raw_line ->
-       let trimmed = String.trim raw_line in
-       if String.starts_with ~prefix:"## [" trimmed
-       then (
-         match String.split_on_char '|' trimmed with
-         | head :: page_seg :: author_seg :: note_rest ->
-           let page = String.trim page_seg in
-           let author = String.trim author_seg in
-           let note = String.trim (String.concat "|" note_rest) in
-           (* Extract [action] and [rN] from head for stable lookup key *)
-           (match String.index_opt head ']' with
-            | Some close_idx ->
-              let after =
-                String.sub head (close_idx + 1) (String.length head - close_idx - 1)
-                |> String.trim
-              in
-              let key = after ^ "|" ^ page in
-              Hashtbl.replace tbl key (author, note)
-            | None -> ())
-         | _ -> ()))
-    lines;
-  tbl
-;;
-
-let log_json ?now ?(limit = 100) ?before_idx ?page ~base_path () =
-  let limit = Server_utils.clamp ~min_v:1 ~max_v:500 limit in
-  match read_log_raw ~base_path with
+let log_json ?now ?limit ?before_idx ?page ~base_path () =
+  match Wiki_log_page.read ?limit ?before_idx ?page ~base_path () with
   | Error msg -> error_result Env.Store_unavailable msg
-  | Ok (raw, log) ->
-    let extras = raw_log_author_and_note raw in
-    let indexed = List.mapi (fun idx line -> idx, line) log.Wiki_log.lines in
-    let filtered =
-      indexed
-      |> List.filter (fun (idx, (line : Wiki_log.line)) ->
-           let before_ok =
-             match before_idx with
-             | None -> true
-             | Some cutoff -> idx < cutoff
-           in
-           let page_ok =
-             match page with
-             | None -> true
-             | Some wanted -> String.equal line.page wanted
-           in
-           before_ok && page_ok)
-      |> List.rev
-      |> Server_utils.take limit
-    in
-    let entries =
-      List.map
-        (fun (idx, (line : Wiki_log.line)) ->
-           let key =
-             Printf.sprintf "%s r%d|%s" line.action line.revision line.page
-           in
-           let author, note =
-             match Hashtbl.find_opt extras key with
-             | Some (a, n) -> Some a, Some n
-             | None -> None, None
-           in
-           `Assoc
-             [ "idx", `Int idx
-             ; "written_at_unix", `Float line.written_at
-             ; "action", `String line.action
-             ; "revision", `Int line.revision
-             ; "page", `String line.page
-             ; "author", Json_util.string_opt_to_json author
-             ; "note", Json_util.string_opt_to_json note
-             ])
-        filtered
-    in
-    let data =
-      `Assoc
-        [ "total_lines", `Int (List.length log.lines)
-        ; "unknown_action", `Int log.unknown_action
-        ; "unreadable_line", `Int log.unreadable_line
-        ; "limit", `Int limit
-        ; "entries", `List entries
-        ]
-    in
-    Ok (Env.ok ?now data)
+  | Ok log -> Ok (Env.ok ?now (Wiki_log_page.to_json log))
 ;;
 
 let extract_snippets ~query body =
@@ -837,7 +743,7 @@ let lint_json ?now ?page ~base_path () =
   match page_valid with
   | Error msg -> error_result ~field:"page" Env.Invalid_param msg
   | Ok page_filter ->
-    (match read_log_raw ~base_path with
+    (match Wiki_log_page.read_raw ~base_path with
      | Error msg -> error_result Env.Store_unavailable msg
      | Ok (_raw, log) ->
        (match load_pages ~base_path with
@@ -907,7 +813,7 @@ let get_page_json ?now ~base_path ~slug () =
       Env.Invalid_param
       (Wiki_page_name.page_name_error_to_string slug err)
   | Ok valid_slug ->
-    (match read_log_raw ~base_path with
+    (match Wiki_log_page.read_raw ~base_path with
      | Error msg -> error_result Env.Store_unavailable msg
      | Ok (_raw_log, log) ->
        (match load_pages ~base_path with
@@ -1496,7 +1402,9 @@ let add_routes router =
        "/api/v1/wiki/log"
        (fun state req reqd ->
           let base_path = (Mcp_server.workspace_config state).base_path in
-          let limit = Server_utils.int_query_param req "limit" ~default:100 in
+          let limit =
+            Server_utils.int_query_param req "limit" ~default:Wiki_log_page.default_limit
+          in
           let before_idx_res =
             match Server_utils.query_param req "before_idx" with
             | None -> Ok None

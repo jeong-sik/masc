@@ -57,19 +57,8 @@ let wiki_index_path ?tag ?source ?sort () =
 
 let wiki_page_path ~page = "/api/v1/wiki/" ^ percent_encode page
 
-let wiki_log_path ?limit ?before_idx ?page () =
-  let params =
-    (match limit with
-    | None -> []
-    | Some n -> [ Printf.sprintf "limit=%d" (max 1 n) ])
-    @ (match before_idx with
-      | None -> []
-      | Some i -> [ Printf.sprintf "before_idx=%d" i ])
-    @ match page with None -> [] | Some p -> [ "page=" ^ percent_encode p ]
-  in
-  match params with
-  | [] -> "/api/v1/wiki/log"
-  | _ -> "/api/v1/wiki/log?" ^ String.concat "&" params
+let wiki_log_path ~limit =
+  Wiki_log_graphql_query.get_path ~limit:(max 1 limit)
 
 let wiki_search_path ~query ?limit () =
   let params =
@@ -1508,26 +1497,61 @@ let decode_wiki_page_detail json =
       lint_findings;
     }
 
-let decode_wiki_log_entry json =
-  let* idx = required_nonnegative_int_field json "idx" in
-  let* written_at_unix = required_finite_float json "written_at_unix" in
-  let* action = required_nonblank_string json "action" in
-  let* revision = required_nonnegative_int_field json "revision" in
-  let* page = required_nonblank_string json "page" in
-  let* author = optional_nonblank_string json "author" in
-  let* note = optional_nonblank_string json "note" in
-  Ok { idx; written_at_unix; action; revision; page; author; note }
+let decode_wiki_log_entry (row : Wiki_log_graphql_t.entry) =
+  let nonblank field value =
+    if String.equal (String.trim value) "" then
+      Error (Printf.sprintf "wikiLog.entries[].%s must not be blank" field)
+    else Ok value
+  in
+  let nonnegative field value =
+    if value < 0 then
+      Error (Printf.sprintf "wikiLog.entries[].%s must not be negative" field)
+    else Ok value
+  in
+  let* idx = nonnegative "idx" row.idx in
+  let* written_at_unix =
+    if Float.is_finite row.written_at then Ok row.written_at
+    else Error "wikiLog.entries[].writtenAt must be finite"
+  in
+  let* action = nonblank "action" row.action in
+  let* revision = nonnegative "revision" row.revision in
+  let* page = nonblank "page" row.page in
+  let present = function
+    | Some v when not (String.equal (String.trim v) "") -> Some v
+    | Some _ | None -> None
+  in
+  Ok
+    {
+      idx;
+      written_at_unix;
+      action;
+      revision;
+      page;
+      author = present row.author;
+      note = present row.note;
+    }
 
 let decode_wiki_log json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* total_lines = required_nonnegative_int_field body "total_lines" in
-  let* unknown_action = required_nonnegative_int_field body "unknown_action" in
-  let* unreadable_line =
-    required_nonnegative_int_field body "unreadable_line"
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Wiki_log_graphql_t.query_root) =
+    try
+      Ok (Wiki_log_graphql_j.query_root_of_string (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("wikiLog GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg -> Error ("wikiLog GraphQL JSON error: " ^ msg)
   in
-  let* limit = required_nonnegative_int_field body "limit" in
-  let* items = required_list_field body "entries" in
-  let* entries = decode_list "entries" decode_wiki_log_entry items in
+  let log = root.Wiki_log_graphql_t.wiki_log in
+  let count field value =
+    if value < 0 then
+      Error (Printf.sprintf "wikiLog.%s must not be negative" field)
+    else Ok value
+  in
+  let* total_lines = count "totalLines" log.total_lines in
+  let* unknown_action = count "unknownAction" log.unknown_action in
+  let* unreadable_line = count "unreadableLine" log.unreadable_line in
+  let* limit = count "limit" log.limit in
+  let* entries = decode_list "wikiLog.entries" decode_wiki_log_entry log.entries in
   Ok { total_lines; entries; unknown_action; unreadable_line; limit }
 
 let wiki_search_tier_of_string = function

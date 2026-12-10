@@ -947,9 +947,14 @@ function WorkflowsTabPatchbayHost(props: {
     [lanesReadWhole, laneData.snapshot.lanes],
   )
   // The same rows `목록` draws for each Keeper, so a member's status card on the rack and its card in the list agree.
+  // Built only with the turns read: the list puts a Keeper whose turn runs in a lane, so without them a
+  // running Keeper could look idle.
   const keeperNow = useMemo(
-    () => (lanesReadWhole ? keeperNowIndex(laneData.snapshot.spotlight) : null),
-    [lanesReadWhole, laneData.snapshot.spotlight],
+    () =>
+      lanesReadWhole && laneData.turnsObs.kind === 'value' && laneData.listingObs.kind === 'value'
+        ? keeperNowIndex(laneData.snapshot.spotlight, laneData.listingObs.data.rows.map((row) => row.name))
+        : null,
+    [lanesReadWhole, laneData.turnsObs, laneData.listingObs, laneData.snapshot.spotlight],
   )
   const turnsObservation = useMemo(() => turnsObservationOf(laneData.turnsObs), [laneData.turnsObs])
 

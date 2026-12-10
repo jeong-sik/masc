@@ -8,10 +8,11 @@
  * patch that end at the Keeper's group, or at the Keeper itself when it is in no group, each with how it wakes
  * and when it last passed a signal. Another patch may use the same group; the card names only the patch on the rack.
  *
- * Nothing here is guessed. A Keeper the list holds no row for is said to be absent from the list, which is not
- * the same as idle; a list that is not read whole says it cannot tell. Only then does the card show the
- * patchbay's own read of a member's model turn: the list's rows already say whether a turn runs, and they are
- * read again on every turn change, while the patchbay is read again only when it changes.
+ * Nothing here is guessed. The list puts every Keeper whose turn runs in a lane, so a Keeper it holds with no
+ * row runs no turn and has no work on the list. A Keeper the list does not hold is said to be absent from it,
+ * and a list not read whole, with the Keepers' turns, says it cannot tell. Only for those two does the card show
+ * the patchbay's own read of a member's model turn: the list is read again on every turn change, while the
+ * patchbay is read again only when it changes.
  */
 
 import { html } from '../../lib/html'
@@ -33,7 +34,8 @@ export type KeeperNow = Pick<
   | 'whereText'
 >
 
-/** Rows by Keeper name, most urgent first (the order of the list). A Keeper in two lanes has two rows. */
+/** Every Keeper the list holds, with its rows most urgent first (the order of the list). A Keeper with no
+ *  row has an empty list; a Keeper the list does not hold is not a key. */
 export type KeeperNowIndex = ReadonlyMap<string, readonly KeeperNow[]>
 
 function joinSituation(why: string | null, fault: string | null): string | null {
@@ -41,8 +43,9 @@ function joinSituation(why: string | null, fault: string | null): string | null 
   return fault === null ? why : `${why} · ${fault}`
 }
 
-export function keeperNowIndex(actors: readonly SpotlightActor[]): KeeperNowIndex {
+export function keeperNowIndex(actors: readonly SpotlightActor[], listed: Iterable<string>): KeeperNowIndex {
   const byName = new Map<string, KeeperNow[]>()
+  for (const name of listed) byName.set(name, [])
   for (const actor of actors) {
     const row: KeeperNow = {
       name: actor.name,
@@ -64,9 +67,13 @@ export function keeperNowIndex(actors: readonly SpotlightActor[]): KeeperNowInde
 }
 
 export type KeeperCardFacts =
+  /** The list, or the Keepers' turns, is not read whole. */
   | { readonly kind: 'unread' }
+  /** The list is read whole and does not hold the Keeper. */
+  | { readonly kind: 'unlisted' }
+  /** The list holds the Keeper and has no row for it: no turn runs. */
   | { readonly kind: 'quiet' }
-  | { readonly kind: 'rows'; readonly rows: readonly KeeperNow[] }
+  | { readonly kind: 'rows'; readonly rows: readonly [KeeperNow, ...KeeperNow[]] }
 
 /**
  * What the card can say about one member. `index` is null while the Lanes list has not been read whole.
@@ -77,7 +84,21 @@ export function keeperCardFacts(
 ): KeeperCardFacts {
   if (index === null || index === undefined) return { kind: 'unread' }
   const rows = index.get(name)
-  return rows === undefined ? { kind: 'quiet' } : { kind: 'rows', rows }
+  if (rows === undefined) return { kind: 'unlisted' }
+  const [lead, ...rest] = rows
+  return lead === undefined ? { kind: 'quiet' } : { kind: 'rows', rows: [lead, ...rest] }
+}
+
+/** Whether the list says if the Keeper's turn runs. When it does not, the patchbay's read of a member is shown. */
+export function listTellsTurn(facts: KeeperCardFacts): boolean {
+  switch (facts.kind) {
+    case 'rows':
+    case 'quiet':
+      return true
+    case 'unread':
+    case 'unlisted':
+      return false
+  }
 }
 
 /** The words `WAKE_OPTIONS` gives each wake mode; a mode added to the type is a compile error here. */
@@ -93,8 +114,8 @@ export function wakeModeText(mode: PatchbayWakeMode): string {
 }
 
 /**
- * The words for the patchbay's read of a member's model turn. The server calls a member BUSY while a model turn
- * is running or waiting for inference. A status added to the type is a compile error here.
+ * The words for the patchbay's read of a member's model turn. The server calls a member BUSY while the Keeper
+ * registry holds a running turn for it. A status added to the type is a compile error here.
  */
 export function turnText(status: PatchbayMemberStatus): string {
   switch (status) {
@@ -134,13 +155,14 @@ export interface KeeperNowCardProps {
 
 export const KEEPER_CARD_TEXT = {
   unread: 'Lanes 목록을 아직 다 읽지 못해서 지금 하는 일을 알 수 없어요.',
-  quiet: 'Lanes 목록에 이 Keeper 의 진행 중인 일이 올라와 있지 않아요.',
+  unlisted: 'Lanes 목록에 이 Keeper 가 없어서 지금 하는 일을 알 수 없어요.',
+  quiet: 'Lanes 목록에 이 Keeper 의 진행 중인 일이 올라와 있지 않아요. 진행 중인 턴도 없어요.',
   noContext: '목록에 적힌 상황이 없어요',
   noPatch: '열린 패치가 없어서 신호선을 보여 줄 수 없어요',
   noInboundGroup: '이 패치에는 이 그룹으로 들어오는 신호선이 없어요',
-  noInboundKeeper: '이 패치에는 이 Keeper로 들어오는 신호선이 없어요',
+  noInboundKeeper: '이 패치에는 이 Keeper 로 들어오는 신호선이 없어요',
   inboundGroup: '이 패치에서 이 그룹으로 들어오는 신호선',
-  inboundKeeper: '이 패치에서 이 Keeper로 들어오는 신호선',
+  inboundKeeper: '이 패치에서 이 Keeper 로 들어오는 신호선',
   patchOff: '이 패치는 꺼져 있어서 신호가 통과하지 않아요',
   neverPassed: '아직 통과한 신호가 없어요',
 } as const
@@ -167,13 +189,14 @@ export function KeeperNowCard(props: KeeperNowCardProps) {
         </button>
       </div>
 
-      ${facts.kind !== 'rows' && props.turn !== null && html`
+      ${!listTellsTurn(facts) && props.turn !== null && html`
         <dl className="pb-keeper-card-row" data-testid=${`pb-keeper-card-turn-${name}`}>
           <dt>모델 턴</dt>
           <dd>${turnText(props.turn)}</dd>
         </dl>
       `}
       ${facts.kind === 'unread' && html`<p className="pb-keeper-card-note">${KEEPER_CARD_TEXT.unread}</p>`}
+      ${facts.kind === 'unlisted' && html`<p className="pb-keeper-card-note">${KEEPER_CARD_TEXT.unlisted}</p>`}
       ${facts.kind === 'quiet' && html`<p className="pb-keeper-card-note">${KEEPER_CARD_TEXT.quiet}</p>`}
       ${facts.kind === 'rows' && facts.rows.map((row) => html`
         <dl className="pb-keeper-card-row" key=${row.laneId} data-tone=${row.tone}>

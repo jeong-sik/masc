@@ -175,7 +175,7 @@ import {
   traceSignalFlow,
   type SignalWave,
 } from './patchbay-signal-flow'
-import type { StageRoster } from './patchbay-stage-keepers'
+import type { SeatedKeeper, StageRoster } from './patchbay-stage-keepers'
 import type { SeatOccupant } from './patchbay-stage-reseat'
 import { PatchbayStageView } from './patchbay-stage-view'
 import './patchbay.css'
@@ -1156,15 +1156,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
         ? walkthroughPreview.groups
         : liveGroups
   const roleByGroupId = presetPreview?.roleByGroupId ?? walkthroughPreview?.roleByGroupId ?? null
-  // A card stays open only while its member, or the Keeper a cable names, is on the rack. When a refresh or a preview drops the member the
-  // key is cleared here, so the card does not reopen if the same name comes back and Esc has no unseen state.
-  if (
-    openKeeperKey !== null
-    && !groups.some((g) => g.members.some((m) => memberCardKey(g.id, m.name) === openKeeperKey))
-    && !keepersWiredBy(draft?.cables ?? []).some((name) => directCardKey(name) === openKeeperKey)
-  ) {
-    setOpenKeeperKey(null)
-  }
   const patches = snapshot?.patches ?? []
   // A patch file that could not be read is not among `patches`, and still holds its id.
   const takenPatchIds = useMemo(
@@ -2654,6 +2645,19 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const renderKeepers =
     (category === 'all' || category === 'groups')
     && shelfKeepers.length > 0
+  // A card stays open only while its chip is drawn: a member's while the member is on the rack, a Keeper's in no
+  // group while the 개인 Keeper card draws it on the shelves, or while a cable names it on the stages (where a
+  // member's own card is its member's). When a refresh, a preview, a hidden module, the category or the view drops
+  // the chip, the key is cleared here, so the card does not come back unseen and Esc has no unseen state.
+  const memberNames = new Set(groups.flatMap((g) => g.members.map((m) => m.name)))
+  const drawnKeeperCardKeys = new Set([
+    ...groups.flatMap((g) => g.members.map((m) => memberCardKey(g.id, m.name))),
+    ...(rackView === 'stage'
+      ? keepersWiredBy(draft?.cables ?? []).filter((name) => !memberNames.has(name))
+      : renderKeepers ? shelfKeepers.filter((k) => k.wired).map((k) => k.name) : []
+    ).map(directCardKey),
+  ])
+  if (openKeeperKey !== null && !drawnKeeperCardKeys.has(openKeeperKey)) setOpenKeeperKey(null)
 
   /* ── Structured Korean Gate Builder Helper (Zero Raw Code DSL) ───── */
   const renderGateBuilder = (
@@ -3372,7 +3376,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
     `
   }
 
-  /** The cables of the patch on the rack that end at a group, for a Keeper's status card. */
   // A press on a Keeper chip is not a press on empty rack: the chassis would drop an armed out jack and the
   // selection. A popover is still an outside click for it, so close it.
   const toggleKeeperCard = (e: ReactMouseEvent<HTMLButtonElement>, key: string) => {
@@ -3380,14 +3383,16 @@ export function PatchbayRack(props: PatchbayRackProps) {
     if (openPopover !== null) setOpenPopover(null)
     setOpenKeeperKey((open) => (open === key ? null : key))
   }
-  const inboundCables = (groupKey: string): InboundCables =>
+  /** The cables of the patch on the rack that end at a module (a member's group, or a Keeper in no group), for a
+   *  Keeper's status card. */
+  const inboundCables = (moduleKey: string): InboundCables =>
     draft === null
       ? { kind: 'no_patch' }
       : {
           kind: 'patch',
           enabled: draft.enabled,
           lines: draft.cables
-            .filter((c) => c.toJack.startsWith(`${groupKey}.in.`))
+            .filter((c) => extractJackModuleKey(c.toJack) === moduleKey)
             .map((c) => ({
               id: c.id,
               flowText: describeCableFlow(c, groupNameById, utilById),
@@ -3399,9 +3404,16 @@ export function PatchbayRack(props: PatchbayRackProps) {
   // Who the Keepers on the stages are, by the address of their cards.
   const stageRoster: StageRoster = {
     groups: new Map(groups.map((g) => [groupAddressOf(g), g])),
-    keepers: new Map(
-      groups.flatMap((g) => g.members.map((m) => [moduleAddrKey({ kind: 'keeper', name: m.name }), { group: g, member: m }] as const)),
-    ),
+    // A member's own card is its member's; a Keeper in no group is seated by the name its cables call.
+    keepers: new Map<string, SeatedKeeper>([
+      ...keepersWiredBy(draft?.cables ?? []).map((name) => {
+        const address = moduleAddrKey({ kind: 'keeper', name })
+        return [address, { kind: 'direct', name, address }] as const
+      }),
+      ...groups.flatMap((g) =>
+        g.members.map((m) => [moduleAddrKey({ kind: 'keeper', name: m.name }), { kind: 'member', group: g, member: m }] as const),
+      ),
+    ]),
     keeperNow: props.keeperNow,
     turnsObservation: props.turnsObservation ?? null,
     openKeeperKey,
@@ -3412,6 +3424,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     inboundFor: inboundCables,
     groupAddressOf,
     memberKeyOf: (group, member) => memberCardKey(group.id, member.name),
+    directKeyOf: directCardKey,
     onOpenLane: props.onOpenLane,
   }
 

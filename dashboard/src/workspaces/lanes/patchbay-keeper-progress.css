@@ -1,10 +1,17 @@
 /* What a Keeper chip says it is doing now: the Lanes list's status and, while a turn runs, its time.
-   It sits after the name and shrinks first, so a long status never pushes the name out of the chip. */
+   It sits after the name and shrinks first, so a long status never pushes the name out of the chip.
+   The time keeps one width from 0s to 59m 59s, so its card does not grow as it counts. When the tag
+   has no room for the time, the time wraps to a second line that the tag's height cuts off whole:
+   a number cut part way would read as another number. The words keep one colour: the dot before the
+   name carries the chip's colour, and a second palette beside it would say two things. */
 .pb-keeper-progress {
   display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  column-gap: 4px;
   min-width: 0;
+  height: 1.4em;
+  line-height: 1.4em;
   overflow: hidden;
   font-size: 11px;
   font-weight: 500;
@@ -13,19 +20,17 @@
 }
 
 .pb-keeper-progress-label {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .pb-keeper-progress .kp-turn-elapsed {
   flex: none;
+  min-width: 7ch;
   font-variant-numeric: tabular-nums;
 }
-
-.pb-keeper-progress[data-tone="info"] { color: var(--pb-orange); }
-.pb-keeper-progress[data-tone="ok"] { color: var(--pb-green); }
-.pb-keeper-progress[data-tone="warn"] { color: var(--pb-ochre); }
-.pb-keeper-progress[data-tone="bad"] { color: var(--pb-closed); }
 
 /* Both shrink, the status a hundred times faster, so the name keeps its letters until the status is gone. */
 .pb-member .pb-member-name {

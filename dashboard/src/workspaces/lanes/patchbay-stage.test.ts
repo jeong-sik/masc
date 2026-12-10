@@ -16,7 +16,7 @@ import type { DockAnswer, DockOutcome, DockSubject, DockTarget, DockTargetsOutco
 import type { DraftViewOutcome, PatchbayDraftDocument } from './patchbay-relay'
 import { cablePlaces, dockSubjectOf, dropPlace, modulePlaces } from './patchbay-stage-docking'
 import { buildStageModel, stageCardName, stageWirePath } from './patchbay-stage-model'
-import type { StageRoster } from './patchbay-stage-keepers'
+import type { SeatedKeeper, StageRoster } from './patchbay-stage-keepers'
 import { PatchbayStageView, type PatchbayStageViewProps } from './patchbay-stage-view'
 import type { KeeperNowIndex } from './patchbay-keeper-card'
 
@@ -1054,7 +1054,9 @@ describe('PatchbayStageView', () => {
   function rosterWith(overrides: Partial<StageRoster> = {}): StageRoster {
     return {
       groups: new Map([['group:builders', BUILDERS]]),
-      keepers: new Map(BUILDERS.members.map((member) => [`keeper:${member.name}`, { group: BUILDERS, member }])),
+      keepers: new Map<string, SeatedKeeper>(
+        BUILDERS.members.map((member) => [`keeper:${member.name}`, { kind: 'member', group: BUILDERS, member }]),
+      ),
       keeperNow: KEEPER_NOW,
       turnsObservation: null,
       openKeeperKey: null,
@@ -1066,6 +1068,7 @@ describe('PatchbayStageView', () => {
       }),
       groupAddressOf: (group) => `group:${group.id}`,
       memberKeyOf: (group, member) => `${group.id}:${member.name}`,
+      directKeyOf: (name) => `@${name}`,
       ...overrides,
     }
   }
@@ -1076,6 +1079,41 @@ describe('PatchbayStageView', () => {
     expect(container.querySelector('.pb-stage-members')).toBeNull()
     expect(q('pb-stage-keeper-keeper:b-1')).toBeNull()
     expect(q('pb-stage-card-keeper:b-1')?.querySelector('.pb-stage-title')?.textContent?.trim()).toBe('b-1')
+  })
+
+  it('gives a Keeper in no group, on its own card, the chip status and the card the shelf gives it', async () => {
+    const onToggleKeeper = vi.fn()
+    const loner: SeatedKeeper = { kind: 'direct', name: 'loner', address: 'keeper:loner' }
+    const roster = rosterWith({
+      keepers: new Map([...rosterWith().keepers, ['keeper:loner', loner]]),
+      keeperNow: new Map([...KEEPER_NOW, ['loner', [{
+        name: 'loner',
+        laneId: 'lane-9',
+        laneTitle: '혼자 보는 흐름',
+        statusKind: 'running' as const,
+        statusLabel: '실행 중',
+        tone: 'info' as const,
+        startedAtMs: null,
+        whatText: '배포 로그를 읽는 중',
+        whyText: null,
+        whereText: '로컬',
+      }]]]),
+      openKeeperKey: '@loner',
+      onToggleKeeper,
+    })
+    await mount({ patch: crew(), roster })
+    const title = q('pb-stage-keeper-keeper:loner') as HTMLElement
+    expect(title.dataset.status).toBe('busy')
+    expect(q('pb-stage-keeper-keeper:loner-progress')?.textContent).toContain('실행 중')
+    const card = q('pb-stage-card-keeper:loner')!.querySelector('[data-testid="pb-keeper-card-loner"]')!
+    expect(card.textContent).toContain('배포 로그를 읽는 중')
+    // Its cables end at the Keeper itself, and it has no patchbay read of a model turn.
+    expect(card.textContent).toContain('이 패치에서 이 Keeper 로 들어오는 신호선')
+    expect(card.textContent).toContain('작업 제출 → keeper:loner')
+    expect(card.querySelector('[data-testid="pb-keeper-card-turn-loner"]')).toBeNull()
+
+    await click('pb-stage-keeper-keeper:loner')
+    expect(onToggleKeeper.mock.calls).toEqual([['@loner']])
   })
 
   it('lists a group card\'s members and asks the rack to open the one that is pressed', async () => {

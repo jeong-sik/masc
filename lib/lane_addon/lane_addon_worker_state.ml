@@ -62,3 +62,65 @@ let ensure ?(runtime = Lane_addon_types.Docker) ~run owner =
      deterministic name grants ownership; inspect before granting a mount. *)
   let* () = inspect ~runtime ~run owner in
   Ok (Lane_addon_engine.state_mount runtime name)
+
+(* A [host_process] worker has no volume. Its persistent state is one
+   directory inside the workspace's add-on store, named by the owner's
+   installation and package so that moving the workspace moves the state with
+   it. The owner text sits beside the worker's directory, never inside it: the
+   worker is handed only [state]. *)
+let native_state_directory = "native-state"
+let native_state_owner_file = "owner"
+let native_state_worker_directory = "state"
+
+let native_identity owner =
+  Yojson.Safe.to_string (`List [ `String owner.installation; `String owner.package ])
+
+let private_directory ~label path =
+  (try Unix.mkdir path 0o700 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+  Result.map ignore (Resource_requirement.lstat ~label Resource_requirement.private_directory path)
+
+(* A crash between creating the entry and writing its owner leaves an entry
+   with nothing in it. Only such an entry is claimed; anything else without an
+   owner was not made by this host. *)
+let unclaimed ~entry =
+  match Array.to_list (Sys.readdir entry) with
+  | [] -> true
+  | [name] when String.equal name native_state_worker_directory ->
+      Array.length (Sys.readdir (Filename.concat entry name)) = 0
+  | _ :: _ -> false
+
+let write_native_owner ~path text =
+  let fd = Unix.openfile path [Unix.O_WRONLY; Unix.O_CREAT; Unix.O_EXCL; Unix.O_CLOEXEC] 0o600 in
+  Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
+    ignore (Unix.write_substring fd text 0 (String.length text) : int);
+    Unix.fsync fd)
+
+let ensure_native_directory ~root owner =
+  if Filename.is_relative root then Error "native state requires an absolute store root"
+  else
+    let identity = native_identity owner in
+    let base = Filename.concat root native_state_directory in
+    let entry = Filename.concat base Agent_core_sha256.(to_hex (digest_string ("native:" ^ identity))) in
+    let owner_file = Filename.concat entry native_state_owner_file in
+    let state = Filename.concat entry native_state_worker_directory in
+    try
+      let* () = private_directory ~label:"native state root" base in
+      let* () = private_directory ~label:"native state entry" entry in
+      let* () = match Unix.lstat owner_file with
+        | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+            if unclaimed ~entry then (write_native_owner ~path:owner_file identity; Ok ())
+            else Error (Printf.sprintf
+              "native state entry %s has contents and no owner; it is not this installation's" entry)
+        | stats ->
+            let* () = Resource_requirement.check ~label:"native state owner"
+              Resource_requirement.private_file ~path:owner_file stats in
+            let found = In_channel.with_open_bin owner_file In_channel.input_all in
+            if String.equal found identity then Ok ()
+            else Error (Printf.sprintf
+              "native state entry %s belongs to another installation or package" entry) in
+      let* () = private_directory ~label:"native state" state in
+      Ok state
+    with
+    | Unix.Unix_error (error, call, argument) ->
+        Error (Printf.sprintf "%s %s: %s" call argument (Unix.error_message error))
+    | Sys_error detail -> Error detail

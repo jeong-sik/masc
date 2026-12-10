@@ -426,6 +426,21 @@ let load ~path =
             | Some _ -> Error "browser service must omit MCP actions" in
           (match exported_tools,tool_invocation with [],(Direct|Host_context) | (_::_),Host_context -> Ok ()
            | (_::_),Direct -> Error "browser service exports require host_context invocation") in
+    let* () =
+      let whole = List.length (List.filter (String.equal state_directory_placeholder) command) in
+      match execution, state_storage with
+      | Host_process _, Persistent ->
+          (* The host chooses the directory, so the package can only receive it
+             as an argument. A persistent package without one would keep its
+             state wherever the worker happens to write. *)
+          if whole = 1 && state_directory_arguments command = 1 then Ok ()
+          else Error (Printf.sprintf
+            "a persistent host_process command requires exactly one %s argument after the executable"
+            state_directory_placeholder)
+      | Host_process _, Ephemeral | Container _, (Ephemeral | Persistent) ->
+          if whole = 0 then Ok ()
+          else Error (Printf.sprintf "%s is replaced only in the command of a persistent host_process package"
+            state_directory_placeholder) in
     if command = [] || List.exists (fun arg -> String.trim arg = "" || String.contains arg '\000') command
     then Error "command requires non-blank argv entries without NUL"
     else if contributions = [] then Error "at least one contribution is required"

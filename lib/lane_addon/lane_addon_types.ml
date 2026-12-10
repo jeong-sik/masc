@@ -96,6 +96,15 @@ let container (package : package) = match package.execution with
 let container_runtime (package : package) = match package.execution with
   | Container container -> Some container.runtime
   | Host_process _ -> None
+let state_directory_placeholder = "{state_dir}"
+(* The executable is never a placeholder: the host starts it, the worker does not. *)
+let state_directory_arguments command = match command with
+  | [] -> 0
+  | _ :: arguments -> List.length (List.filter (String.equal state_directory_placeholder) arguments)
+let with_state_directory ~directory command = match command with
+  | [] -> []
+  | executable :: arguments -> executable :: List.map (fun argument ->
+      if String.equal argument state_directory_placeholder then directory else argument) arguments
 let validate_exported_tools ~action_tool names =
   if action_tool = Some operator_tool then
     Error "private control port cannot be an action tool"

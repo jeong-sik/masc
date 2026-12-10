@@ -27,3 +27,13 @@ Native amd64/arm64 image verification includes stdio execution, PNG output and
 checkpoint restoration in a replacement worker using synthetic state; the
 [state guide](../../docs/guides/machine-addon-state.md) records the exact source
 and run. Actual games and installed-host reconciliation remain separate checks.
+
+[lane.host.toml](lane.host.toml) runs the same worker as a host process, without
+an image: `masc-dos-addon-worker` from the server's `PATH` and `masc-native-addon-launcher`.
+The host replaces its `{state_dir}` argument with a private directory below
+the Lane store and the worker's `--base-path` is that directory. It keeps the
+package ID, so the dashboard finds the machine as before. It has no container
+isolation, and its declaration needs the operator's `operator_authority = true`.
+A unit case in `test/test_lane_addon_config.ml` fails unless the two manifests
+differ only in execution, the worker command and the container limits. See
+[Run a machine as a host process](../../docs/guides/machine-addon-state.md#run-a-machine-as-a-host-process).

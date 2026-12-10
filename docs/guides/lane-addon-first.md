@@ -22,7 +22,7 @@
 | --- | --- | --- |
 | Docker(기본값) | `docker`와 manifest의 `image` | guest 네트워크는 닫히고 root filesystem은 읽기 전용입니다. |
 | `apple_container` | Apple `container` 1.4.1 이상과 그 실행기의 이미지 | 정수 vCPU와 200 MiB 이상 메모리가 필요하며 `pids`는 쓰지 않습니다. Docker 이미지를 공유하지 않습니다. |
-| `host_process` | 서버의 `PATH`에 있는 `masc-native-addon-launcher`와 MCP stdio 실행 파일 | **운영자가 선언에 `operator_authority = true`를 추가해야 합니다. 컨테이너 격리와 CPU·메모리·PID 제한이 없으며 ephemeral 상태만 지원합니다.** |
+| `host_process` | 서버의 `PATH`에 있는 `masc-native-addon-launcher`와 MCP stdio 실행 파일 | **운영자가 선언에 `operator_authority = true`를 추가해야 합니다. 컨테이너 격리와 CPU·메모리·PID 제한이 없습니다. persistent 상태는 호스트가 정한 디렉터리 하나를 `{state_dir}` 인자로 받습니다.** |
 
 `operator_authority`가 없는 `manifest_path`는 실제 경로가 workspace 안에
 있어야 합니다. host process, workspace 밖 파일, 운영자 읽기 권한이 필요한

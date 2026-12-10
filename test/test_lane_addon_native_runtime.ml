@@ -25,6 +25,8 @@ schema={"type":"object","properties":{
     "action":{"type":"object","properties":{},"additionalProperties":False}},
     "required":["context","request_id","action"],"additionalProperties":False}
 with open(os.path.join(root,"spawned"),"w") as out: out.write(str(os.getpid()))
+if len(sys.argv)>2:
+    with open(os.path.join(sys.argv[2],"starts"),"a") as out: out.write("start\n")
 for line in sys.stdin:
     req=json.loads(line)
     if "id" not in req: continue
@@ -171,6 +173,74 @@ let interrupted_reservation () = native_installation_with_slot (fun directory ->
   ignore (Native_addon_lease.prepare ~cleanup_context:None ~directories:[directory] ~instance_id:"unpublished"
     |> Result.map_error Native_addon_lease.error_to_string |> require);
   write (Filename.concat directory "intent.json") "") ()
+(* A persistent native worker is handed one directory for its installation.
+   Detaching and attaching the same declaration again hands it the same one, so
+   what the first incarnation wrote is there for the second. *)
+let persistent_state_directory () = with_fixture (fun clock root config ->
+  let script = Filename.concat root "worker.py" in write script server;
+  let manifest = Filename.concat root "persistent.toml" in
+  write manifest (Printf.sprintf {|id = "native-persistent"
+revision = "fixture-1"
+title = "Native persistent fixture"
+runtime = "host_process"
+command = ["python3", %S, %S, "{state_dir}"]
+contributions = ["observe", "act"]
+[world.state]
+mode = "persistent"
+[resources]
+max_reply_bytes = 65536
+[world.actions]
+tool = "lane_act"
+|} script root);
+  let directory = Filename.concat root "declarations" in Unix.mkdir directory 0o700;
+  let declaration = Filename.concat directory "persistent.toml" in
+  let configure enabled = write declaration (Printf.sprintf {|id = "persistent-native"
+enabled = %b
+operator_authority = true
+run_id = "native-world"
+manifest_path = %S
+[binding]
+sources = []
+|} enabled manifest) in
+  let reconcile () = ignore (require (R.reconcile_configuration ~config ~directory)) in
+  let inspect id = dispatch config R.Inspect ["instance_id",`String id]
+    |> member "instances" |> Yojson.Safe.Util.to_list |> List.hd in
+  let detached id = let item = inspect id in
+    text "kind" (member "phase" item)="detached" && text "runtime_presence" item="retained" in
+  let ready id =
+    let current = inspect id in
+    match require (Lane_addon_lifecycle.state_of_json (member "lifecycle" current)) with
+    | Lane_addon_lifecycle.Failed failure -> fail (Lane_addon_lifecycle.failure_detail failure.cause)
+    | Detaching _ | Detached _ -> fail "native fixture retired before observation"
+    | Attached | Observing -> (current |> member "observation_seq" |> Yojson.Safe.Util.to_int)>0 in
+  let configured () = dispatch config R.Inspect [] |> member "instances" |> Yojson.Safe.Util.to_list
+    |> List.find_opt (fun item -> match member "configuration" item with
+      | `Assoc fields -> List.assoc_opt "id" fields=Some (`String "persistent-native")
+          && text "kind" (member "phase" item)<>"detached"
+      | _ -> false) in
+  let start () =
+    reconcile ();
+    wait clock (fun () -> Option.exists (fun item -> ready (text "instance_id" item)) (configured ()));
+    text "instance_id" (require (Option.to_result ~none:"configured installation missing" (configured ()))) in
+  let native_state = Filename.concat
+    (Filename.concat (Workspace.masc_dir config) "lane-addons") "native-state" in
+  let starts () = match Sys.readdir native_state with
+    | [| entry |] ->
+        let state = Filename.concat (Filename.concat native_state entry) "state" in
+        check int "the worker's directory is private" 0o700 ((Unix.stat state).Unix.st_perm land 0o777);
+        check bool "the owner is recorded beside it" true
+          (Sys.file_exists (Filename.concat (Filename.concat native_state entry) "owner"));
+        In_channel.with_open_bin (Filename.concat state "starts") In_channel.input_all
+    | entries -> fail (Printf.sprintf "expected one native state entry, found %d" (Array.length entries)) in
+  configure true;
+  let first = start () in
+  check string "the first incarnation wrote into the directory it was handed" "start\n" (starts ());
+  configure false; reconcile (); wait clock (fun () -> detached first);
+  configure true;
+  let second = start () in
+  check bool "the second attach is a fresh incarnation" true (first<>second);
+  check string "the second incarnation was handed the same directory" "start\nstart\n" (starts ());
+  configure false; reconcile (); wait clock (fun () -> detached second))
 (* The operator takes over an instance whose cleanup was not confirmed. Only
    the operator may, only for that failure, and a refusal leaves the record as
    it was. A browser allocation that holds an unknown resource stays where it
@@ -370,6 +440,7 @@ let () =
   launcher := Unix.realpath Sys.argv.(1);
   run ~argv:[|Sys.argv.(0)|] "lane_addon_native_runtime" ["installation",[
     test_case "actual installation action detach retained recovery reattach" `Quick native_installation;
+    test_case "a persistent native worker is handed one directory across attaches" `Quick persistent_state_directory;
     test_case "configuration resumes after interrupted slot namespace" `Quick interrupted_namespace;
     test_case "configuration resumes after interrupted slot metadata" `Quick interrupted_metadata;
     test_case "configuration retires unpublished reservation before fresh attach" `Quick interrupted_reservation;

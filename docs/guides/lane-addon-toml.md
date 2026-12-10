@@ -120,6 +120,16 @@ Keeper 전용 가시성을 위층 Lane 출력에서만 물려받는 선언도 �
 기존 browser 선언은 setup이 수정하지 않는다. setup 출력에 표시된 파일을 검토한 뒤 운영자가 필요한 표시를 추가한다.
 `command`는 패키지 디렉터리에서 실행하며 `image`를 쓰지 않는다. `[resources]`에는
 `max_reply_bytes`만 선언한다. 컨테이너 격리나 CPU·메모리·PID 한도를 제공하지 않는다.
+
+`[world.state] mode = "persistent"`인 host process 패키지는 `command`의 실행 파일 뒤에 `{state_dir}` 인자를 정확히 하나 둔다.
+호스트는 그 인자를 설치 선언과 패키지 ID가 정하는 비공개 디렉터리의 절대 경로로 바꿔 워커를 시작한다.
+`command = ["masc-dos-addon-worker", "--base-path", "{state_dir}"]`가 그 예다.
+`{state_dir}`가 없거나 둘 이상이거나 ephemeral·컨테이너 패키지에 있으면 manifest를 읽을 때 거절한다.
+
+디렉터리는 `<lane-addons 저장소>/native-state/<해시>/state`다. 같은 디렉터리의 `owner` 파일에 설치 ID와 패키지 ID가 적히고 워커는 `state`만 받는다.
+다른 설치가 만든 디렉터리, 소유자 표시가 없고 내용이 있는 디렉터리, 심볼릭 링크는 재사용하지 않고 거절한다. 호스트는 이 디렉터리를 지우지 않는다.
+이 위치는 workspace 안에 있어서 workspace를 옮기면 상태도 같이 옮겨진다. 설치 선언 ID나 패키지 ID를 바꾸면 다른 디렉터리를 쓴다.
+Docker 볼륨의 내용은 자동으로 옮기지 않는다. 같은 설치 ID에서 컨테이너 persistent 패키지를 host process로 바꾸는 것은 위의 '새 설치 ID' 규칙대로 거절한다.
 `masc-native-addon-launcher`가 MASC 실행 파일 옆이나 PATH에 설치돼 있어야 한다.
 
 호스트는 설치 ID별 private 실행 슬롯을 준비하고, 정리 권한을 기록한 뒤 실행한다.

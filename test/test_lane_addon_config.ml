@@ -393,6 +393,78 @@ let output_statistics_host_manifest_differs_only_in_execution () =
   check string "the host manifest keeps every package field but execution"
     (render container) (render { host with execution = container.execution })
 
+(* A persistent host_process worker is told its directory by one argument; a
+   package that cannot receive it, or one that carries the argument without
+   state, is refused where its manifest is read. *)
+let native_persistent_state_is_a_declared_argument () = with_directory (fun _root packages _directory ->
+  let path = Filename.concat packages "native-state.toml" in
+  let host = ("runtime = \"host_process\"", "max_reply_bytes = 4096") in
+  let container = ("image = \"example:1\"",
+    "cpus = 1\nmemory_bytes = 67108864\npids = 16\nmax_reply_bytes = 4096") in
+  let load (runtime, resources) ~persistent command =
+    write path (Printf.sprintf {|id = "native-state"
+revision = "fixture-1"
+title = "Native state"
+%s
+command = %s
+contributions = ["observe"]
+%s
+[resources]
+%s
+|} runtime command (if persistent then "[world.state]\nmode = \"persistent\"\n" else "") resources);
+    Lane_addon_manifest.load ~path in
+  let accepted label result = match result with
+    | Ok package -> package
+    | Error error -> fail (label ^ ": " ^ Lane_addon_manifest.error_to_string error) in
+  let refused label result = check bool label true (Result.is_error result) in
+  let package = accepted "persistent host package"
+    (load host ~persistent:true {|["worker", "--base-path", "{state_dir}"]|}) in
+  check bool "the package keeps persistent state" true
+    (package.state_storage = Lane_addon_types.Persistent);
+  check (list string) "the manifest keeps the placeholder, not a path"
+    ["worker"; "--base-path"; Lane_addon_types.state_directory_placeholder] package.command;
+  check (list string) "the host puts its directory where the placeholder is"
+    ["worker"; "--base-path"; "/store/state"]
+    (Lane_addon_types.with_state_directory ~directory:"/store/state" package.command);
+  refused "a persistent host package with nowhere to receive its directory"
+    (load host ~persistent:true {|["worker"]|});
+  refused "a persistent host package with two places for its directory"
+    (load host ~persistent:true {|["worker", "{state_dir}", "{state_dir}"]|});
+  refused "the executable is not a place for the directory"
+    (load host ~persistent:true {|["{state_dir}", "--base-path"]|});
+  refused "an ephemeral host package has no directory to receive"
+    (load host ~persistent:false {|["worker", "{state_dir}"]|});
+  refused "a container mounts its state itself"
+    (load container ~persistent:true {|["worker", "{state_dir}"]|});
+  ignore (accepted "persistent container package"
+    (load container ~persistent:true {|["worker", "--base-path", "/state"]|})))
+
+(* The host manifests of the DOS and MSX machines run the same workers as their
+   container manifests. A revision, tool or port change to one fails here until
+   the other follows; they differ in execution and in how the worker is told
+   where its state is. *)
+let machine_host_manifests_differ_only_in_execution_and_state_argument () =
+  List.iter (fun addon ->
+    let load name =
+      match Lane_addon_manifest.load ~path:(repo_file ("addons/" ^ addon ^ "/" ^ name)) with
+      | Ok package -> package
+      | Error error -> fail (addon ^ " " ^ name ^ ": " ^ Lane_addon_manifest.error_to_string error) in
+    let container = load "lane.toml" and host = load "lane.host.toml" in
+    (match host.execution with
+     | Lane_addon_types.Host_process _ -> ()
+     | Lane_addon_types.Container _ -> fail (addon ^ " lane.host.toml declares a container"));
+    check bool (addon ^ " host manifest keeps persistent state") true
+      (host.state_storage = Lane_addon_types.Persistent);
+    check int (addon ^ " host manifest has one state argument") 1
+      (Lane_addon_types.state_directory_arguments host.command);
+    check int (addon ^ " both manifests bound a reply the same")
+      (Lane_addon_types.max_reply_bytes container) (Lane_addon_types.max_reply_bytes host);
+    let render package = Yojson.Safe.pretty_to_string (Lane_addon_types.package_to_json package) in
+    check string (addon ^ " host manifest keeps every package field but execution and command")
+      (render container)
+      (render { host with execution = container.execution; command = container.command }))
+    ["dos-machine"; "msx-machine"]
+
 (* The shipped operator quiz: the example declaration loads with the package's
    own manifest, its record grants parse as operator-owned grants, and the
    binding contract refuses a binding without the time zone R is counted in. *)
@@ -1522,6 +1594,8 @@ let () = run "Lane Add-on declarative composition"
      test_case "exact outputs are selectable independently from tool hooks" `Quick exact_outputs_are_selected_independently;
      test_case "shipped DOS chain packages declare enforceable binding contracts" `Quick shipped_dos_chain_declares_binding_contracts;
      test_case "the output-statistics host manifest differs only in execution" `Quick output_statistics_host_manifest_differs_only_in_execution;
+     test_case "a persistent host process receives its state directory as one argument" `Quick native_persistent_state_is_a_declared_argument;
+     test_case "the DOS and MSX host manifests differ only in execution and state argument" `Quick machine_host_manifests_differ_only_in_execution_and_state_argument;
      test_case "the shipped operator quiz declaration loads with its manifest" `Quick shipped_operator_quiz_declaration_loads;
      test_case "the operator quiz worker speaks the host contract" `Quick operator_quiz_worker_speaks_the_host_contract;
      test_case "the shipped operator lesson declaration loads with its manifest" `Quick shipped_operator_lesson_declaration_loads;

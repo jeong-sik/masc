@@ -63,8 +63,8 @@ Candle에서는 서버가 운영자 권한으로 평가를 요청하고, 응답�
 - **직접 준비한 패키지**는 `manifest_path`로 선택한다. `lane.toml`의 `runtime`에 맞는
   실행 환경을 먼저 준비한다. 기본값은 Docker다. Docker 없이 설치하려면 `apple_container`에 맞는
   이미지 또는 `host_process`를 지원하는 MCP stdio 실행 파일이 필요하다.
-  `host_process`는 현재 ephemeral 패키지 상태를 지원한다. Candle Appraiser와 MSX·DOS Machine은
-  persistent 패키지 상태를 사용한다. [실행기별 요구사항](lane-addon-toml.md#실행기-선택)
+  `host_process` 패키지가 persistent 상태를 쓰면 호스트가 정한 디렉터리를 `{state_dir}` 인자로 받는다.
+  Candle Appraiser와 MSX·DOS Machine은 persistent 패키지 상태를 사용한다. [실행기별 요구사항](lane-addon-toml.md#실행기-선택)
 
 TOML로 바로 설치하려면 [설치 위치와 예제](lane-addon-toml.md#설치-위치와-예제)를 따른다.
 [MSX](../examples/lane-addons/msx-machine.toml)·[DOS 머신](../examples/lane-addons/dos-machine.toml)처럼

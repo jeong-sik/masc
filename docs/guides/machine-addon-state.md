@@ -41,6 +41,44 @@ stopping a machine you want to resume. A replacement worker starts unloaded;
 restore an explicit checkpoint after it becomes available. DOS may report an
 autosave, but does not restore it automatically.
 
+## Run a machine as a host process
+
+`addons/dos-machine/lane.host.toml` and `addons/msx-machine/lane.host.toml` run
+the same workers without Docker or an image. They keep the package ID
+(`dos-machine`, `msx-machine`), so the dashboard and TUI find the machine as
+before. The host replaces the `{state_dir}` argument with a private directory
+below the Lane store, `native-state/<hash>/state`, and the worker's
+`--base-path` points there. The files inside follow the table below with
+`/state` read as that directory.
+
+```toml
+# <resolved-config-root>/lane-addons/dos-machine-host.toml
+operator_authority = true
+id = "dos-machine-host"
+enabled = true
+run_id = "shared-dos"
+manifest_path = "<path>/addons/dos-machine/lane.host.toml"
+
+[binding]
+sources = []
+```
+
+- **Executable:** `masc-dos-addon-worker` or `masc-msx-addon-worker` must be on
+  the MASC server's `PATH`, with `masc-native-addon-launcher`. Build the worker
+  from the same commit as the server, so the observation format cannot drift
+  from the server's reader.
+- **Operator only:** only the operator saves `operator_authority = true`. A
+  host process has no container isolation, no closed network and no CPU, memory
+  or PID limits.
+- **New installation ID:** a configured installation that already holds
+  container state refuses a runtime change under the same ID. Use a new
+  declaration ID, as above, and detach the container one. Docker volume
+  contents are not moved; copy `.masc/msx` or `.masc/dos` from the volume into
+  the new `state` directory before the first attach if you want the media and
+  saves.
+- **Cleanup:** Detach and disable stop the worker, not its directory. Nothing
+  in the host deletes `native-state`.
+
 ## Files inside the volume
 
 | Worker path | Contents |

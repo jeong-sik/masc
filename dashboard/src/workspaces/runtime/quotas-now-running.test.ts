@@ -140,6 +140,56 @@ describe('the turns running now on the now tab (RFC quotas D2)', () => {
     expect(under('stray').model).toBe('gone.model')
   })
 
+  it('counts each group, keeps two accounts of one title apart, and files a turn with no preview as unknown', () => {
+    const title = accountTitlesByScopeId(enriched, new Map()).get(enriched[0]!.key)!
+    // A runtime no scope lists, whose provider is named as the account is.
+    const stray = runtime('cc.other', title, 'claude-opus-5-5')
+    // A second runtime of the same account that asks the same model as cc.opus.
+    const twin = runtime('cc.twin', 'Claude Code', 'claude-opus-5-5')
+    const sibling = runtime('cc.haiku', 'Claude Code', 'claude-haiku-5-5')
+    const scopeWith = { ...scope, runtime_ids: ['cc.opus', 'cc.twin', 'cc.haiku'] }
+    const accounts = enrichQuotaScopes({
+      scopes: [scopeWith], accountEmails: new Map(), runtimes: [...runtimes, twin, sibling, stray], lanes: [], assignments: [],
+      history: null, nowUnix: NOW,
+    })
+    draw({
+      accounts: { kind: 'ready', data: accounts },
+      resolved: {
+        kind: 'ready',
+        data: { ...resolved.data, runtimes: [...runtimes, twin, sibling, stray] },
+      },
+      turns: turnsOf([
+        ['a-opus', inTurn(preview({ activity: 'streaming', runtime_id: 'cc.opus' }))],
+        ['b-twin', inTurn(preview({ activity: 'waiting', runtime_id: 'cc.twin' }))],
+        ['c-haiku', inTurn(preview({ activity: 'waiting', runtime_id: 'cc.haiku' }))],
+        ['d-stray', inTurn(preview({ activity: 'waiting', runtime_id: 'cc.other' }))],
+        ['e-blind', { status: 'ok', active: { lane: 'main', owner_key: 'o', started_at_unix: NOW - 60, preview: null } }],
+      ]),
+    })
+
+    const groups = [...host.querySelectorAll('[data-testid="qo-now-turn-account-group"]')].map((group) => [
+      group.querySelector('[data-testid="qo-now-turn-account"]')?.textContent,
+      group.querySelector('[data-testid="qo-now-turn-count"]')?.textContent?.trim(),
+      [...group.querySelectorAll('[data-testid="qo-now-turn-model-group"]')].map((held) => [
+        held.querySelector('.qo-now-turn-model')?.textContent?.replace(/\s+/g, ' ').trim(),
+        [...held.querySelectorAll('.qo-now-turn-keeper')].map((keeper) => keeper.textContent),
+      ]),
+      [...group.querySelectorAll('.qo-now-turn-keeper')].map((keeper) => keeper.textContent),
+    ])
+    expect(groups).toEqual([
+      // Two accounts that read alike are two groups; the listed account first.
+      [title, '· 턴 3', [
+        ['claude-haiku-5-5', ['c-haiku']],
+        // Two runtimes asking one model share a header that names both.
+        ['claude-opus-5-5 · cc.opus, cc.twin', ['a-opus', 'b-twin']],
+      ], ['c-haiku', 'a-opus', 'b-twin']],
+      [title, '· 턴 1', [['claude-opus-5-5', ['d-stray']]], ['d-stray']],
+      ['런타임 모름', '· 턴 1', [], ['e-blind']],
+    ])
+    // The counts of the groups add up to the head's.
+    expect(host.querySelector('[data-testid="qo-now-running-head"]')?.textContent?.startsWith('턴 5')).toBe(true)
+  })
+
   it('names the provider where no account is read, and a turn before its attempt apart', () => {
     draw({
       accounts: { kind: 'admin_only' },

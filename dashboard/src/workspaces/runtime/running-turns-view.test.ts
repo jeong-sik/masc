@@ -26,7 +26,8 @@ const runtimes = new Map([
   ['cc.opus', runtime('cc.opus', 'Claude Code', 'claude-opus-5-5')],
   ['zai.glm', runtime('zai.glm', 'Z.AI Coding', 'glm-5.3-flash')],
 ])
-const accountByRuntime = new Map([['cc.opus', 'Claude Code (work)']])
+const WORK = { key: 'account:cc-work', title: 'Claude Code (work)' }
+const accountByRuntime = new Map([['cc.opus', WORK]])
 
 describe('the turns running now (RFC quotas D2)', () => {
   it('names each open turn by Keeper with its activity, account and model', () => {
@@ -40,10 +41,10 @@ describe('the turns running now (RFC quotas D2)', () => {
 
     expect(view.rows.map((row) => [row.keeper, row.activity, row.tools, row.account, row.model, row.movedAt])).toEqual([
       // A runtime no account read names is shown by its provider.
-      ['alpha', 'tool', ['Bash', 'Read'], 'Z.AI Coding', 'glm-5.3-flash', 120],
+      ['alpha', 'tool', ['Bash', 'Read'], { key: 'provider:zai', title: 'Z.AI Coding' }, 'glm-5.3-flash', 120],
       // A turn before its first attempt names no runtime.
       ['mid', 'preparing', [], null, null, 120],
-      ['zeta', 'streaming', [], 'Claude Code (work)', 'claude-opus-5-5', 130],
+      ['zeta', 'streaming', [], WORK, 'claude-opus-5-5', 130],
     ])
     expect(view.counts).toEqual({ streaming: 1, tool: 1, waiting: 0, preparing: 1, failed: 0, unobserved: 0 })
     expect(runningTurnsHead(view)).toBe('턴 3 · 받는 중 1 · 도구 1 · 준비 1')
@@ -60,7 +61,7 @@ describe('the turns running now (RFC quotas D2)', () => {
 
     const [row] = runningTurnsView(turns, previews, runtimes, accountByRuntime).rows
     // A failover moves the row to the new runtime's account and model.
-    expect(row).toMatchObject({ activity: 'tool', tools: ['Grep'], runtimeId: 'zai.glm', account: 'Z.AI Coding', movedAt: 140 })
+    expect(row).toMatchObject({ activity: 'tool', tools: ['Grep'], runtimeId: 'zai.glm', account: { title: 'Z.AI Coding' }, movedAt: 140 })
   })
 
   it('names a tool turn by its last tool and an account the runtime document does not hold', () => {
@@ -72,9 +73,9 @@ describe('the turns running now (RFC quotas D2)', () => {
       // The account read lists a runtime the runtime document no longer holds.
       ['moved', running(turn('m', preview({ activity: 'waiting', runtime_id: 'cc.old' })))],
     ])
-    const view = runningTurnsView(turns, NO_FLEET_TURN_PREVIEWS, runtimes, new Map([...accountByRuntime, ['cc.old', 'Claude Code (old)']]))
+    const view = runningTurnsView(turns, NO_FLEET_TURN_PREVIEWS, runtimes, new Map([...accountByRuntime, ['cc.old', { key: 'account:cc-old', title: 'Claude Code (old)' }]]))
 
-    expect(view.rows.map((row) => [row.keeper, row.tools, row.account, row.model])).toEqual([
+    expect(view.rows.map((row) => [row.keeper, row.tools, row.account?.title, row.model])).toEqual([
       ['moved', [], 'Claude Code (old)', null],
       ['talking', [], 'Claude Code (work)', 'claude-opus-5-5'],
       ['tooling', ['Edit'], 'Claude Code (work)', 'claude-opus-5-5'],

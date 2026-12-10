@@ -16,7 +16,7 @@ import {
   type SyntheticEvent,
 } from 'react'
 import { isWaitingUnavailable } from './turn-context'
-import { KeeperTurnElapsed } from './turn-elapsed'
+import { KeeperTurnElapsed, type KeeperTurnsObservation } from './turn-elapsed'
 import { authSession, canAccessAdmin } from '../../core/auth'
 import { useLateRead } from '../../core/late-read'
 import { formatObserved, type Observed } from '../../core/resource-cache'
@@ -42,12 +42,6 @@ import type {
   KeeperRosterItem,
   RosterMode,
 } from './types'
-
-/** When the running-turn rows were read and whether that read is fresh. */
-export interface KeeperTurnsObservation {
-  readonly observedAt: number
-  readonly live: boolean
-}
 
 const LazyCreateKeeperModal = lazy(async () => ({
   default: (await import('./create-keeper-modal')).CreateKeeperModal,

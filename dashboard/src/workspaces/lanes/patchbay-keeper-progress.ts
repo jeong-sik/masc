@@ -10,16 +10,10 @@
 
 import type { MouseEvent } from 'react'
 import { html } from '../../lib/html'
-import { KeeperTurnElapsed } from '../keepers/turn-elapsed'
+import { KeeperTurnElapsed, type KeeperTurnsObservation } from '../keepers/turn-elapsed'
 import { turnText, type KeeperCardFacts } from './patchbay-keeper-card'
 import type { PatchbayMemberStatus } from './patchbay-model'
 import './patchbay-keeper-progress.css'
-
-/** When the list last read the Keepers' turns, and whether it still follows them. */
-export interface TurnsObservation {
-  readonly observedAt: number
-  readonly live: boolean
-}
 
 /** What a chip's dot says. `unknown` draws the dot without a colour. */
 export type KeeperDot = 'busy' | 'idle' | 'warn' | 'unknown'
@@ -59,7 +53,7 @@ export function keeperChipTitle(name: string, facts: KeeperCardFacts, turn: Patc
  */
 export function KeeperProgressTag(props: {
   readonly facts: KeeperCardFacts
-  readonly observation: TurnsObservation | null
+  readonly observation: KeeperTurnsObservation | null
   readonly testId: string
 }) {
   if (props.facts.kind !== 'rows') return null
@@ -85,7 +79,7 @@ export interface KeeperChipProps {
   readonly facts: KeeperCardFacts
   /** The patchbay's read of a member's model turn; null for a Keeper in no group. */
   readonly turn: PatchbayMemberStatus | null
-  readonly observation: TurnsObservation | null
+  readonly observation: KeeperTurnsObservation | null
   readonly expanded: boolean
   readonly onClick: (event: MouseEvent<HTMLButtonElement>) => void
 }

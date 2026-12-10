@@ -1,6 +1,23 @@
+import type { Observed } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { nowMs1sSignal, useNowMs1sTicker } from '../../lib/now-signal'
 import { formatElapsedCompact } from './chat-blocks'
+
+/** When the running-turn rows were read and whether the page still follows them. */
+export interface KeeperTurnsObservation {
+  readonly observedAt: number
+  readonly live: boolean
+}
+
+/**
+ * The observation a running turn's time counts from. A read waiting for its next read (stale after a turn event)
+ * is still followed: the event that asked for the read brings the change within moments, and stopping the clock
+ * at the last read would make it jump back. A value kept after its refresh failed is no longer followed, so its
+ * time stops at the last read. With no value there is no time to show.
+ */
+export function keeperTurnsObservation(turns: Observed<unknown>): KeeperTurnsObservation | null {
+  return turns.kind === 'value' ? { observedAt: turns.updatedAt, live: turns.refreshError === undefined } : null
+}
 
 const TURN_ELAPSED_HINT = '턴 경과 시간'
 const OPEN_WORK_SINCE_HINT = '이 상태로 지난 시간'

@@ -14,7 +14,8 @@ import {
   type InboundCables,
   type KeeperNowIndex,
 } from './patchbay-keeper-card'
-import { KeeperChip, keeperChipTitle, keeperDot, KeeperProgressTag, type TurnsObservation } from './patchbay-keeper-progress'
+import type { KeeperTurnsObservation } from '../keepers/turn-elapsed'
+import { KeeperChip, keeperChipTitle, keeperDot, KeeperProgressTag } from './patchbay-keeper-progress'
 import type { PatchbayMemberStatus } from './patchbay-model'
 
 /** Who the Keepers on the stages are, as the rack lists them. The maps are
@@ -29,7 +30,7 @@ export interface StageRoster {
   readonly keepers: ReadonlyMap<string, SeatedKeeper>
   readonly keeperNow: KeeperNowIndex | null | undefined
   /** When the list last read the Keepers' turns, for the time a running turn shows. */
-  readonly turnsObservation: TurnsObservation | null
+  readonly turnsObservation: KeeperTurnsObservation | null
   /** The key of the Keeper whose card is open: a member's or a Keeper's in no group. */
   readonly openKeeperKey: string | null
   readonly onToggleKeeper: (key: string) => void

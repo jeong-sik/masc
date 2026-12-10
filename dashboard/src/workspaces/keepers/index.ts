@@ -54,6 +54,7 @@ import {
   type FleetTurnPreviews,
 } from './fleet-turn-previews'
 import { KeeperRoster, type KeeperRosterProps } from './keeper-roster'
+import { keeperTurnsObservation } from './turn-elapsed'
 import { KeeperDeletionRecords } from './keeper-deletion-records'
 import { KeeperHeader, type KeeperHeaderProps } from './keeper-header'
 import { KeeperChatTab } from './keeper-chat-tab'
@@ -224,9 +225,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     ? { ...listing, data: joinedRows ?? listing.data.rows } : listing, [listing, joinedRows])
   // The merged roster carries the listing's read time, so the running-turn
   // rows' own read time and freshness travel beside it.
-  const turnsObservation = turns.kind === 'value'
-    ? { observedAt: turns.updatedAt, live: !turns.stale }
-    : null
+  const turnsObservation = keeperTurnsObservation(turns)
   const [localSelectedName, setLocalSelectedName] = useState<string | null>(props.entityId ?? null)
   const [selectedGroup, setSelectedGroup] = useState<KeeperGroupFilter>(null)
   const [groupsRevision, setGroupsRevision] = useState(0)

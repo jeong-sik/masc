@@ -64,7 +64,7 @@ import {
   readKeeperRosterSources,
 } from '../keepers/keepers-api'
 import { isWaitingUnavailable } from '../keepers/turn-context'
-import { KeeperTurnElapsed } from '../keepers/turn-elapsed'
+import { KeeperTurnElapsed, keeperTurnsObservation } from '../keepers/turn-elapsed'
 import { readLaneAddons } from '../runtime/addon-address'
 import { rackOf, type RackLamp, type RackModule } from '../runtime/addon-rack'
 import {
@@ -141,7 +141,6 @@ import {
   patchesTouchingLane,
 } from './lane-patch-reach'
 import { keeperNowIndex } from './patchbay-keeper-card'
-import type { TurnsObservation } from './patchbay-keeper-progress'
 import { LanesComposer } from './lanes-composer'
 import { readLanePatchLinks, type LanePatchLink } from './lanes-patch-links'
 import { isPatchbayChange } from './patchbay-live'
@@ -907,11 +906,6 @@ function WorkflowsTabComposerHost(props: {
 
 type LanesViewMode = 'patchbay' | 'flows'
 
-/** When the Keepers' turns were last read and whether they are still followed, for a running turn's time. */
-function turnsObservationOf(turnsObs: Observed<unknown>): TurnsObservation | null {
-  return turnsObs.kind === 'value' ? { observedAt: turnsObs.updatedAt, live: !turnsObs.stale } : null
-}
-
 function WorkflowsTabPatchbayHost(props: {
   readonly isAdmin: boolean
   readonly canWrite: boolean
@@ -956,7 +950,7 @@ function WorkflowsTabPatchbayHost(props: {
         : null,
     [lanesReadWhole, laneData.turnsObs, laneData.listingObs, laneData.snapshot.spotlight],
   )
-  const turnsObservation = useMemo(() => turnsObservationOf(laneData.turnsObs), [laneData.turnsObs])
+  const turnsObservation = useMemo(() => keeperTurnsObservation(laneData.turnsObs), [laneData.turnsObs])
 
   return html`
     <${PatchbayRack}
@@ -1972,7 +1966,7 @@ function WorkflowsTabBoard(
   const subsRead = resourceCache.observe<SubscriptionConfig>(SUBSCRIPTIONS_CACHE_KEY).value
   const editableSubConfig = isAdmin && subsRead.kind === 'value' ? subsRead.data : null
 
-  const turnsObservation = useMemo(() => turnsObservationOf(turnsObs), [turnsObs])
+  const turnsObservation = useMemo(() => keeperTurnsObservation(turnsObs), [turnsObs])
 
   // A load that ran to its end leaves the page caught up, unless the page
   // still draws a value it could not read again or is rendering a loading fallback.

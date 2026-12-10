@@ -56,7 +56,8 @@ import {
   type InboundCables,
   type KeeperNowIndex,
 } from './patchbay-keeper-card'
-import { KeeperChip, type TurnsObservation } from './patchbay-keeper-progress'
+import type { KeeperTurnsObservation } from '../keepers/turn-elapsed'
+import { KeeperChip } from './patchbay-keeper-progress'
 import { ShelfMoreCue } from './patchbay-shelf-cue'
 import { lanesTouchedByPatch, type LaneReach } from './lane-patch-reach'
 import { forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch } from './patchbay-drafts'
@@ -255,7 +256,7 @@ export interface PatchbayRackProps {
   /** What the list says each Keeper is doing, by name; null while the list has not read its lanes whole. */
   readonly keeperNow?: KeeperNowIndex | null
   /** When the list last read the Keepers' turns, for the time a running turn shows on its chip. */
-  readonly turnsObservation?: TurnsObservation | null
+  readonly turnsObservation?: KeeperTurnsObservation | null
 }
 
 type PortTone = 'orange' | 'blue' | 'ochre' | 'green' | 'stalled'

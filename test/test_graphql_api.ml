@@ -606,6 +606,8 @@ let test_permission_set_narrowing_denies_reads () =
       , "{ keeperTurnRecords(keeper: \"alpha\") { skippedRows } }" )
     ; ( "keeperCheckpoints"
       , "{ keeperCheckpoints(keeper: \"alpha\") { keeper } }" )
+    ; ( "keeperPromptCaptures"
+      , "{ keeperPromptCaptures(keeper: \"alpha\") { keeper } }" )
     ; ("prompts", "{ prompts { heldBack { key } } }")
     ; ("repositoryPulls", "{ repositoryPulls { repositoriesError } }")
     ; ("publishedArtifactChecks", "{ publishedArtifactChecks { __typename } }")
@@ -2012,6 +2014,8 @@ let test_runtime_defaults_query () =
     ; ("laneRuns", "{ laneRuns { runId } }")
     ; ( "keeperMetrics"
       , "{ keeperMetrics(keeper: \"alpha\") { keeper } }" )
+    ; ( "keeperPromptCaptures"
+      , "{ keeperPromptCaptures(keeper: \"alpha\") { keeper } }" )
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
     ; ("setupInventory", "{ setupInventory { defaultRuntimeId } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
@@ -6965,6 +6969,19 @@ let test_patchbay_out_jacks_produced () =
   Alcotest.(check bool) "c-live fromJackProduced" true (cable_produced "c-live");
   Alcotest.(check bool) "c-dead fromJackProduced" false (cable_produced "c-dead")
 
+(* Query.keeperPromptCaptures names the memory facts that went into a prompt,
+   so it is an operator read. The two denial probes use callers that lack
+   CanReadState too, so this pins the declared level itself. *)
+let test_keeper_prompt_captures_is_admin_only () =
+  Alcotest.(check bool)
+    "field_permissions declares Query.keeperPromptCaptures as CanAdmin" true
+    (List.exists
+       (fun (parent, field, perm) ->
+         parent = "Query"
+         && field = "keeperPromptCaptures"
+         && perm = Masc_domain.CanAdmin)
+       Graphql_api.field_permissions)
+
 (* Query.keeperLateApprovalAttempts is an operator read. An Admin gets the
    workspace's attempts, a Player is refused. *)
 let test_keeper_late_approval_attempts_query () =
@@ -7207,6 +7224,10 @@ let () =
     ; ( "keeperLateApprovalAttempts"
       , [ test_case "Admin lists the attempts and a Player is refused"
             `Quick test_keeper_late_approval_attempts_query
+        ] )
+    ; ( "keeperPromptCaptures"
+      , [ test_case "the field is declared CanAdmin"
+            `Quick test_keeper_prompt_captures_is_admin_only
         ] )
     ; ( "taskLoop"
       , [ test_case "enum variable WEEK/DAY/MONTH, snapshot metrics, and unreadable union"

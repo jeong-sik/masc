@@ -340,7 +340,7 @@ let dedup_reqs reqs =
 let memory_capture_requests ~force ~keeper (m : Model.t) =
   let ks = Keeper_context_store.get_keeper ~keeper m.keeper_context in
   if (force || not (ks.prompt_capture_auth_denied || ks.prompt_captures_absent)) && needs_fetch ~force ks.prompt_captures
-  then [Cmd.Get_keeper_prompt_captures { keeper; limit = Some (Memory_turns.limit Memory_turns.Hundred) }]
+  then [Cmd.Get_keeper_prompt_captures { keeper; limit = Memory_turns.limit Memory_turns.Hundred }]
   else []
 
 let fetches_for_keeper_context ?(include_cache_outcome = false) ~force ~name
@@ -370,7 +370,7 @@ let fetches_for_keeper_context ?(include_cache_outcome = false) ~force ~name
               || (not ks.prompt_capture_auth_denied
                   && not ks.prompt_captures_absent))
           && needs_fetch ~force ks.prompt_captures)
-         (Cmd.Get_keeper_prompt_captures { keeper = name; limit = Some (Memory_turns.limit Memory_turns.Hundred) })
+         (Cmd.Get_keeper_prompt_captures { keeper = name; limit = Memory_turns.limit Memory_turns.Hundred })
     |> add_if
          ((force || (not ks.checkpoints_auth_denied && not ks.checkpoints_absent))
           && needs_fetch ~force ks.checkpoints)

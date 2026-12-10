@@ -90,7 +90,7 @@ type get_request =
     }
   | Get_keeper_cache_outcome of { keeper : string; turn_ref : string }
   | Get_keeper_next_request of { keeper : string }
-  | Get_keeper_prompt_captures of { keeper : string; limit : int option }
+  | Get_keeper_prompt_captures of { keeper : string; limit : int }
   | Get_keeper_prompt_capture of { keeper : string; turn_ref : string }
   | Get_keeper_prompt_diff of {
       keeper : string;
@@ -859,7 +859,7 @@ let get_request_path = function
   | Get_keeper_next_request { keeper } ->
       Wire_keeper_context.keeper_next_request_path ~keeper
   | Get_keeper_prompt_captures { keeper; limit } ->
-      Wire_keeper_context.keeper_prompt_captures_path ~keeper ?limit ()
+      Wire_keeper_context.keeper_prompt_captures_path ~keeper ~limit
   | Get_keeper_prompt_capture { keeper; turn_ref } ->
       Wire_keeper_context.keeper_prompt_capture_path ~keeper ~turn_ref
   | Get_keeper_prompt_diff { keeper; from_ref; to_ref } ->

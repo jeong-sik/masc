@@ -18,7 +18,7 @@ val keeper_provider_input_part_path :
 
 val keeper_cache_outcome_path : keeper:string -> turn_ref:string -> string
 val keeper_next_request_path : keeper:string -> string
-val keeper_prompt_captures_path : keeper:string -> ?limit:int -> unit -> string
+val keeper_prompt_captures_path : keeper:string -> limit:int -> string
 val keeper_prompt_capture_path : keeper:string -> turn_ref:string -> string
 val keeper_prompt_diff_path :
   keeper:string -> from_ref:string -> to_ref:string -> string
@@ -722,7 +722,6 @@ type prompt_index_entry = {
   pie_trace_id : string;
   pie_absolute_turn : int;
   pie_captured_at_unix : float;
-  pie_block_count : int;
   pie_total_block_bytes : int;
   pie_assembled_bytes : int;
   pie_has_assembled : bool;
@@ -734,7 +733,6 @@ type prompt_index_entry = {
 
 type prompt_capture_index = {
   pci_keeper : string;
-  pci_count : int;
   pci_skipped_rows : int;
   pci_entries : prompt_index_entry list;  (** Distinct [turn_ref]s, newest first. *)
 }

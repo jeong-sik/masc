@@ -6395,9 +6395,13 @@ let test_wave2_live_wire_codecs () =
     part_c.text;
 
   (* 2b. Multi-turn prompt captures index, turn capture, and turn diff *)
-  Alcotest.(check string) "prompt-captures path"
-    "/api/v1/keepers/alpha/prompt-captures?limit=60"
-    (Wire_keeper_context.keeper_prompt_captures_path ~keeper:"alpha" ());
+  Alcotest.(check bool) "prompt-captures path asks for the keeper and the limit" true
+    (let path =
+       Wire_keeper_context.keeper_prompt_captures_path ~keeper:"alpha" ~limit:60
+     in
+     String.starts_with ~prefix:"/graphql?" path
+     && String.ends_with
+          ~suffix:"%7B%22keeper%22%3A%22alpha%22%2C%22limit%22%3A60%7D" path);
   Alcotest.(check string) "prompt-capture path"
     "/api/v1/keepers/alpha/prompt-capture?turn_ref=trace-abc%2342"
     (Wire_keeper_context.keeper_prompt_capture_path ~keeper:"alpha"
@@ -6417,49 +6421,70 @@ let test_wave2_live_wire_codecs () =
       (Wire_keeper_context.decode_prompt_capture_index
          (parse_json
             (Printf.sprintf
-               {|{
-                 "dashboard_surface": "/api/v1/keepers/:name/prompt-captures",
-                 "schema": "masc.prompt-capture-index.v1",
+               {|{ "data": { "keeperPromptCaptures": {
                  "keeper": "alpha",
-                 "count": 1,
-                 "skipped_rows": 0,
+                 "skippedRows": 0,
                  "entries": [
                    {
-                     "turn_ref": "trace-abc#42",
-                     "trace_id": "trace-abc",
-                     "absolute_turn": 42,
-                     "captured_at": 1795000000.25,
-                     "block_count": 1,
-                     "total_block_bytes": 5,
-                     "assembled_bytes": 5,
-                     "has_assembled": true,
-                     "system_prompt_bytes": 0,
-                     "has_system_prompt": false,
+                     "turnRef": "trace-abc#42",
+                     "traceId": "trace-abc",
+                     "absoluteTurn": 42,
+                     "capturedAt": 1795000000.25,
                      "blocks": [
                        {
                          "id": "keeper_instructions",
                          "bytes": 5,
                          "sha256": "%s",
-                         "destination": "system_prompt"
+                         "destination": "SYSTEM_PROMPT"
                        }
-                     ]
+                     ],
+                     "ordinaryMemoryIds": null,
+                     "totalBlockBytes": 5,
+                     "assembledBytes": 5,
+                     "hasAssembled": true,
+                     "systemPromptBytes": 0,
+                     "hasSystemPrompt": false
                    }
                  ]
-               }|}
+               } } }|}
                hello_sha)))
   in
-  Alcotest.(check int) "prompt-captures index count" 1 pc_index.pci_count;
+  Alcotest.(check int) "prompt-captures index entries" 1
+    (List.length pc_index.pci_entries);
   Alcotest.(check bool) "prompt-captures index block destination" true
     (match pc_index.pci_entries with
     | [ { pie_blocks = [ { pib_destination; _ } ]; _ } ] ->
         Wire_keeper_context.equal_prompt_block_destination pib_destination
           Wire_keeper_context.Dest_system_prompt
     | [] | _ :: _ -> false);
-  Alcotest.(check bool) "prompt-captures refuses unknown schema" true
+  Alcotest.(check bool) "prompt-captures refuses a turn_ref that does not name its turn" true
     (Result.is_error
        (Wire_keeper_context.decode_prompt_capture_index
           (parse_json
-             {|{"schema":"masc.prompt-capture-index.v99","keeper":"alpha","count":0,"skipped_rows":0,"entries":[]}|})));
+             {|{ "data": { "keeperPromptCaptures": {
+                  "keeper": "alpha", "skippedRows": 0,
+                  "entries": [{
+                    "turnRef": "trace-abc#41", "traceId": "trace-abc", "absoluteTurn": 42,
+                    "capturedAt": 1795000000.25, "blocks": [], "ordinaryMemoryIds": null,
+                    "totalBlockBytes": 0, "assembledBytes": 0, "hasAssembled": false,
+                    "systemPromptBytes": 0, "hasSystemPrompt": false
+                  }]
+                } } }|})));
+  Alcotest.(check bool) "prompt-captures refuses a block hash that is not sha256 hex" true
+    (Result.is_error
+       (Wire_keeper_context.decode_prompt_capture_index
+          (parse_json
+             {|{ "data": { "keeperPromptCaptures": {
+               "keeper": "alpha", "skippedRows": 0,
+               "entries": [{
+                 "turnRef": "trace-abc#42", "traceId": "trace-abc", "absoluteTurn": 42,
+                 "capturedAt": 1795000000.25,
+                 "blocks": [{ "id": "keeper_instructions", "bytes": 5, "sha256": "nothex", "destination": "EXTRA_CONTEXT" }],
+                 "ordinaryMemoryIds": ["f-1"],
+                 "totalBlockBytes": 5, "assembledBytes": 0, "hasAssembled": false,
+                 "systemPromptBytes": 0, "hasSystemPrompt": false
+               }]
+             } } }|})));
   let pc =
     expect_ok "decode_prompt_capture"
       (Wire_keeper_context.decode_prompt_capture

@@ -9386,13 +9386,13 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   in
   let capture n ids : Wire_keeper_context.prompt_index_entry =
     { pie_turn_ref = "trace#" ^ string_of_int n; pie_trace_id = "trace";
-      pie_absolute_turn = n; pie_captured_at_unix = Float.of_int n; pie_block_count = 0;
+      pie_absolute_turn = n; pie_captured_at_unix = Float.of_int n;
       pie_total_block_bytes = 0; pie_assembled_bytes = 0; pie_has_assembled = false;
       pie_system_prompt_bytes = 0; pie_has_system_prompt = false;
       pie_ordinary_memory_ids = ids; pie_blocks = [] } in
   let entries = List.init 11 (fun i -> capture (11 - i) (if i = 0 then Some ["f-hot"] else None)) in
   let index : Wire_keeper_context.prompt_capture_index =
-    {pci_keeper = "alpha"; pci_count = 11; pci_skipped_rows = 0; pci_entries = entries} in
+    {pci_keeper = "alpha"; pci_skipped_rows = 0; pci_entries = entries} in
   let searched trace turn count : Wire_knowledge.memory_search_turn =
     {search_turn_ref = Ids.Turn_ref.make ~trace_id:trace ~absolute_turn:turn;
      search_recorded_at = Float.of_int turn; search_count = count} in
@@ -22086,19 +22086,19 @@ let test_lazy_keeper_context_fetches_and_sidebar_workspace_discovery () =
       Wire_keeper_context.decode_prompt_capture_index
         (Yojson.Safe.from_string
            (Printf.sprintf
-              {|{"schema":"masc.prompt-capture-index.v1","keeper":"alpha","count":3,"skipped_rows":0,
+              {|{"data":{"keeperPromptCaptures":{"keeper":"alpha","skippedRows":0,
                  "entries":[
-                   {"turn_ref":"tr-900#90","trace_id":"tr-900","absolute_turn":90,"captured_at":3.0,
-                    "block_count":1,"total_block_bytes":0,"assembled_bytes":0,"has_assembled":false,
-                    "system_prompt_bytes":0,"has_system_prompt":false,
-                    "blocks":[{"id":"dynamic_context","bytes":0,"sha256":"%s","destination":"extra_context"}]},
-                   {"turn_ref":"tr-900#89","trace_id":"tr-900","absolute_turn":89,"captured_at":2.0,
-                    "block_count":0,"total_block_bytes":0,"assembled_bytes":0,"has_assembled":false,
-                    "system_prompt_bytes":0,"has_system_prompt":false,"blocks":[]},
-                   {"turn_ref":"tr-900#88","trace_id":"tr-900","absolute_turn":88,"captured_at":1.0,
-                    "block_count":0,"total_block_bytes":0,"assembled_bytes":0,"has_assembled":false,
-                    "system_prompt_bytes":0,"has_system_prompt":false,"blocks":[]}
-                 ]}|}
+                   {"turnRef":"tr-900#90","traceId":"tr-900","absoluteTurn":90,"capturedAt":3.0,
+                    "totalBlockBytes":0,"assembledBytes":0,"hasAssembled":false,
+                    "systemPromptBytes":0,"hasSystemPrompt":false,"ordinaryMemoryIds":null,
+                    "blocks":[{"id":"dynamic_context","bytes":0,"sha256":"%s","destination":"EXTRA_CONTEXT"}]},
+                   {"turnRef":"tr-900#89","traceId":"tr-900","absoluteTurn":89,"capturedAt":2.0,
+                    "totalBlockBytes":0,"assembledBytes":0,"hasAssembled":false,
+                    "systemPromptBytes":0,"hasSystemPrompt":false,"ordinaryMemoryIds":null,"blocks":[]},
+                   {"turnRef":"tr-900#88","traceId":"tr-900","absoluteTurn":88,"capturedAt":1.0,
+                    "totalBlockBytes":0,"assembledBytes":0,"hasAssembled":false,
+                    "systemPromptBytes":0,"hasSystemPrompt":false,"ordinaryMemoryIds":null,"blocks":[]}
+                 ]}}}|}
               empty_sha))
     with
     | Ok p -> p
@@ -38757,7 +38757,7 @@ let () =
                 [
                   ( "prompt captures",
                     Cmd.Get_keeper_prompt_captures
-                      { keeper = "k1"; limit = Some 20 } );
+                      { keeper = "k1"; limit = 20 } );
                   ( "prompt capture",
                     Cmd.Get_keeper_prompt_capture
                       { keeper = "k1"; turn_ref = "t-1" } );

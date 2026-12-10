@@ -1953,6 +1953,38 @@ enum PromptAuthoringIssueCode {
   INVALID_OPERATOR_SURFACE
 }
 
+enum PromptBlockDestination {
+  SYSTEM_PROMPT
+  EXTRA_CONTEXT
+}
+
+type PromptCaptureIndex {
+  keeper: String!
+  skippedRows: Int!
+  entries: [PromptCaptureIndexEntry!]!
+}
+
+type PromptCaptureIndexBlock {
+  id: String!
+  bytes: Int!
+  sha256: String!
+  destination: PromptBlockDestination!
+}
+
+type PromptCaptureIndexEntry {
+  turnRef: String!
+  traceId: String!
+  absoluteTurn: Int!
+  capturedAt: Float!
+  blocks: [PromptCaptureIndexBlock!]!
+  ordinaryMemoryIds: [String!]
+  totalBlockBytes: Int!
+  assembledBytes: Int!
+  hasAssembled: Boolean!
+  systemPromptBytes: Int!
+  hasSystemPrompt: Boolean!
+}
+
 type PromptCatalog {
   prompts: [PromptItem!]!
   heldBack: [PromptHeldBack!]!
@@ -2148,6 +2180,7 @@ type Query {
   keeperToolStats(keeper: String!, windowHours: Int): KeeperToolStats!
   keeperTurnRecords(keeper: String!, limit: Int): KeeperTurnRecords!
   keeperCheckpoints(keeper: String!): KeeperCheckpoints!
+  keeperPromptCaptures(keeper: String!, limit: Int): PromptCaptureIndex!
   publishedArtifactChecks: ArtifactChecksResult!
   runtimeConfigRaw: RuntimeConfigRaw!
   workspaceMemoryContext: WorkspaceMemoryContext!

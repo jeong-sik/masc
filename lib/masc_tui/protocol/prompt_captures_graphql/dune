@@ -1,0 +1,11 @@
+(rule
+ (targets prompt_captures_graphql_t.ml prompt_captures_graphql_t.mli)
+ (deps prompt_captures_graphql.atd)
+ (action
+  (run atdgen -t %{deps})))
+
+(rule
+ (targets prompt_captures_graphql_j.ml prompt_captures_graphql_j.mli)
+ (deps prompt_captures_graphql.atd)
+ (action
+  (run atdgen -j -j-std %{deps})))

@@ -56,6 +56,7 @@ type capture =
 type block_destination =
   | System_prompt
   | Extra_context
+[@@deriving enumerate]
 
 val block_destination_to_string : block_destination -> string
 
@@ -244,6 +245,9 @@ val read_turn :
   -> keeper:string
   -> turn_ref:Ids.Turn_ref.t
   -> (capture, read_error) result
+
+(** How many turns the capture index lists when the caller names no limit. *)
+val default_index_limit : int
 
 (** List up to [limit] most recent distinct captured turns for [keeper], newest
     first, without opening any content blob. *)

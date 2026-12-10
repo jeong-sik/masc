@@ -1,0 +1,51 @@
+(* TUI read model for GraphQL [Query.keeperPromptCaptures].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [prompt_captures_graphql_query.ml] and
+   [prompt_captures_graphql_query.mli].
+
+   [query_variables] are the arguments of the one field of [query_root]: the
+   generator declares each as a required variable and builds
+   [get_path ~keeper ~limit]. *)
+
+type prompt_block_destination = [
+  | Block_dest_system_prompt <json name="SYSTEM_PROMPT">
+  | Block_dest_extra_context <json name="EXTRA_CONTEXT">
+] <ocaml repr="classic">
+
+type block = {
+  id : string;
+  bytes : int;
+  sha256 : string;
+  destination : prompt_block_destination;
+}
+
+type entry = {
+  turn_ref <json name="turnRef"> : string;
+  trace_id <json name="traceId"> : string;
+  absolute_turn <json name="absoluteTurn"> : int;
+  captured_at <json name="capturedAt"> : float;
+  blocks : block list;
+  ordinary_memory_ids <json name="ordinaryMemoryIds"> : string list nullable;
+  total_block_bytes <json name="totalBlockBytes"> : int;
+  assembled_bytes <json name="assembledBytes"> : int;
+  has_assembled <json name="hasAssembled"> : bool;
+  system_prompt_bytes <json name="systemPromptBytes"> : int;
+  has_system_prompt <json name="hasSystemPrompt"> : bool;
+}
+
+type index = {
+  keeper : string;
+  skipped_rows <json name="skippedRows"> : int;
+  entries : entry list;
+}
+
+type query_variables = {
+  keeper : string;
+  limit : int;
+}
+
+type query_root = {
+  keeper_prompt_captures <json name="keeperPromptCaptures"> : index;
+}

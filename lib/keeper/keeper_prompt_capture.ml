@@ -20,6 +20,7 @@ type capture =
 type block_destination =
   | System_prompt
   | Extra_context
+[@@deriving enumerate]
 
 let block_destination_to_string = function
   | System_prompt -> "system_prompt"
@@ -871,6 +872,8 @@ let read_turn ~config ~keeper ~turn_ref =
   let* row = find_row ~config ~keeper ~turn_ref in
   hydrate_row ~config row
 ;;
+
+let default_index_limit = 50
 
 let list_recent ~config ~keeper ~limit =
   if not (Keeper_config.validate_name keeper)

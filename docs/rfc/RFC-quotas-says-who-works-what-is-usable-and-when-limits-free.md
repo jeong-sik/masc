@@ -493,7 +493,7 @@ Exact lane  확인된 계정 없음 e
 
 ### D13 지금 도는 Exact lane run
 
-- 코드 좌표는 `origin/main` `55391acbdb4` 에서 읽었다.
+- 코드 좌표는 `origin/main` `55391acbdb4` 에서 읽었다. A8a·A8b 가 병합된 뒤의 서술은 `c95ddcfab37` 에서 확인했다.
 - D2 의 턴 목록 아래, Keeper·Exact lane 의 「확인된 계정 없음」 줄 위에 둔다. 펼쳐 둔다(D8).
 
 ```
@@ -516,12 +516,13 @@ Exact lane run · 도는 것 r
   - Librarian Memory 와 큐레이터는 run 을 남기지 않는다(`Lane_run_identity.keeps_run_records` 가 `false`). Librarian Memory 의 물음은 저장소를 거치지 않고 slot 을 부른다(`librarian/librarian_ask.ml`).
   - `[runtime.addon_exact_lanes.*]` 의 호출은 slot 관측만 만들고 run 을 등록하지 않는다(`lane_addon_exact.ml`). Candle 감정만 서버가 따로 run 을 적는다. 나머지를 같이 보이려면 그 run 을 적는 곳부터 정해야 한다. 이 결정은 그것을 다루지 않는다.
   - 그래서 「도는 것 r」은 run 을 남기는 것만 센 값이다. 묶음 끝에 세지 않는 것을 한 줄 적는다. r 이 0 일 때도 적는다. 0 이 틀릴 수 있는 때가 바로 그때다.
-- 지금 run 목록 `GET /api/v1/dashboard/exact-lane-runs` 는 상태로 거르지 못한다.
-  - 받는 것은 `limit`·`before_started_at`·`before_run_id`·`lane`·`run_kind` 다.
+- A8a 전의 run 목록 `GET /api/v1/dashboard/exact-lane-runs` 는 상태로 거르지 못했다.
+  - 받는 것은 `limit`·`before_started_at`·`before_run_id`·`lane`·`run_kind` 였다.
   - 최근 run 한 쪽을 읽어 도는 것만 고르면 오래 도는 run 이 쪽 밖으로 밀린다. 그러면 Librarian 이 도는데도 목록이 빈다.
-- 서버는 run 목록에 `status=running` 을 받는다(A8a).
+- 서버는 run 목록에 `status=running` 을 받는다(A8a, #58245).
   - 받는 값은 `running` 하나다. 다른 값은 400 으로 거절한다.
-  - 상태가 `Running` 인 run 만 고른다. 끝났지만 기록에 실패한 run(`Completion_persistence_failed`)은 고르지 않는다. 그 뒤 지금처럼 `lane`·`run_kind`·쪽 경계를 적용한다. `total` 은 고른 run 의 수다.
+  - 상태가 `Running` 인 run 만 고른다. 끝났지만 기록에 실패한 run(`Completion_persistence_failed`)은 고르지 않는다. 그 뒤 지금처럼 `lane`·`run_kind`·쪽 경계를 적용한다.
+  - `total` 은 `status`·`run_kind`·`lane` 으로 거른 뒤의 수다. 쪽 경계(`before_started_at`·`before_run_id`)로는 줄이지 않는다. 그래서 같은 `total` 이 `status=running` 을 붙이면 도는 run 만 세고, 빼면 끝난 run 까지 센다.
   - `status` 가 없으면 응답은 지금과 같다. 정렬도 지금처럼 새 run 이 먼저다.
 - 줄 하나는 도는 run 하나다.
   - lane 은 run 요약의 `lane` 이다. 검증 run 둘은 `lane` 이 같으므로 `run_kind` 로 Task 검증과 Goal 검증을 가려 적는다.
@@ -553,9 +554,9 @@ Exact lane run · 도는 것 r
 - run 목록은 Admin 만 읽는다(`exact_lane_run_permission = CanAdmin`). Admin 이 아닌 세션에는 이 묶음을 그리지 않는다. 「확인된 계정 없음」 줄과 같은 규칙이다.
 - 다시 읽기:
   - 서버는 run 저장소가 바뀌면 `internal_agent_runs_changed` 를 방송한다(`server_runtime_bootstrap.ml`). 세 저장소 모두 run 을 등록할 때와 끝낼 때 알린다. 사건에는 저장소 이름(`exact_lane`·`verification`·`goal_verification`)만 있다.
-  - 브라우저 스트림(`/api/v1/auth/events`)은 Workspace 사건을 이름 목록으로만 통과시킨다(`server_account_dashboard_bridge.ml` 의 `observer_event_visible_to`). 이 이름은 목록에 없어서 지금 대시보드는 이 사건을 받지 못한다.
-  - TUI 도 같은 스트림을 듣고 이 사건의 처리기(`update_sse.ml` 의 `apply_internal_agent_runs_changed`)를 갖고 있다. 같은 거름 때문에 그 처리기는 불린 적이 없다. A8b 뒤에는 Admin TUI 도 이 사건으로 run 목록과 검증 대기열을 다시 읽는다.
-  - A8b 는 이 사건을 run 목록을 읽을 수 있는 세션(`CanAdmin`)에만 통과시킨다. 사건의 주제(`Workspace`)는 바꾸지 않는다.
+  - 브라우저 스트림(`/api/v1/auth/events`)은 Workspace 사건을 이름 목록으로만 통과시킨다(`server_account_dashboard_bridge.ml` 의 `observer_event_visible_to`). A8b 전에는 이 이름이 목록에 없어서 대시보드가 이 사건을 받지 못했다.
+  - TUI 도 같은 스트림을 듣고 이 사건의 처리기(`update_sse.ml` 의 `apply_internal_agent_runs_changed`)를 갖고 있다. 같은 거름 때문에 그 처리기는 A8b 전까지 불린 적이 없다. A8b 뒤에는 Admin TUI 도 이 사건으로 run 목록과 검증 대기열을 다시 읽는다.
+  - A8b(#58246)는 이 사건을 run 목록을 읽을 수 있는 세션(`CanAdmin`)에만 통과시킨다. 사건의 주제(`Workspace`)는 바꾸지 않는다.
   - 화면은 이 사건을 받으면 run 목록을 다시 읽는다. 사건이 몰리면 D2 의 턴 다시 읽기처럼 250ms 에 한 번으로 묶는다. 스트림이 다시 붙거나 다시 맞출 때도 다시 읽는다.
 
 ## 4. 열린 질문
@@ -626,9 +627,12 @@ Exact lane run · 도는 것 r
 - 429·요청 거절·리셋이 지난 창 소진은 상태를 「막힘」으로 바꾸지 않는다. 미룸이 끝나면 덧붙이는 말로만 보인다. 미룸이 끝난 뒤에는 서버도 이것들을 나중 턴의 근거로 쓰지 않는다.
 - admission 슬롯 표시와 서버 필드는 지운다. 런타임 일함을 턴 미리보기로 세기로 한 1차 답의 결과다.
 - RunPod 시간당 지출은 넣지 않는다.
+- Candle 감정 run 의 요청자 칸은 `—` 로 둔다(D13). 서버는 그 run 의 `actor` 에 설치본 경로(`base_path`)를 등록한다(`server_candle_appraiser.ml`). 경로는 요청자가 아니고, 그 run 에는 요청자를 적는 칸이 따로 없다.
 - Exact lane run 의 요청자 칸에 검증 run 은 대상(task·goal id)을 적는다(D13). 6차에서 고른 「요청자」와 다르다. Task 검증 run 은 `producer` 를 들고 있지만 목록 요약에 싣지 않고, Goal 검증 run 은 요청자를 들지 않는다.
 
 ## 7. 층
+
+- 이 목록은 계획이다. 병합된 층의 PR 번호와 실제 병합 순서는 D13 의 층(A8·B3d)에만 적었다(12-10). 다른 층의 병합 상태는 이 목록이 따라가지 않는다.
 
 L0 — 이 RFC(`main` 에서 따로, 먼저 병합):
 - 옛 RFC runtime-and-infra-screens-lead-with-counts-and-spend 에서 D4 와 D4 를 전제한 글을 지운다. 이 RFC 를 `related` 에 더한다.
@@ -647,14 +651,16 @@ stack 2 — 지금 탭(stack 1 병합 뒤 `main` 에서):
    - ACP 주간 한도와 JSON-RPC 안의 429 원인을 찾는다.
 2. A6 resolved 문서에 `exact_lanes` 를 더한다(D12). 다른 층과 쌓지 않고 `main` 에서 혼자 연다. 레지스트리를 읽지 못한 경우, 꺼진 lane, Add-on lane, slot 이 없는 lane 을 OCaml 시험으로 본다.
 3. A7 Keeper 턴 미리보기 JSON 에 `runtime_id`(문자열 또는 null)를 더한다(D2). 다른 층과 쌓지 않고 `main` 에서 혼자 연다.
-4. A8 지금 도는 run 읽기(D13). 다른 층과 쌓지 않고 `main` 에서 PR 둘로 연다. 둘은 서로 기대지 않는다.
+4. A8 지금 도는 run 읽기(D13). 다른 층과 쌓지 않고 `main` 에서 PR 둘로 열었다. 둘은 서로 기대지 않는다. A8a 는 #58245, A8b 는 #58246 으로 병합됐다.
    - A8a run 목록이 `status=running` 을 받는다. 거름이 쪽 경계보다 먼저 도는지, 다른 거름과 겹치는지, 기록에 실패한 완료를 빼는지 OCaml 시험으로 본다.
    - A8b 브라우저 스트림이 `internal_agent_runs_changed` 를 `CanAdmin` 세션에 통과시킨다. 부트스트랩이 run 저장소 셋에 거는 방송을 이름 있는 함수로 꺼낸다. 시험은 그 함수를 걸고 실제 `register_running` 으로 사건을 일으킨다. 그리고 Admin·Member 세션으로 `/api/v1/auth/events` 를 열어 Admin 만 받는지, 다시 붙은 뒤에도 같은지 본다.
 5. B3 지금 탭(D2·D3·D4·D8·D12·D13). A1 이 병합된 뒤 `main` 에서 나눠 연다. native stack 은 맨 위 PR 로만 병합하므로(헌법 `<merge>`), 화면 작업이 A1 의 병합을 붙잡지 않게 한다.
    - B3a 쓸 수 있음(D4, D8 의 상태별 묶음, D2 의 「확인된 계정 없음」). 상태는 서버의 `standing` 을 그리고, 대시보드에서 쓸 수 있음을 스스로 정하는 함수(D4 「판정의 증명」 끝)에서 그 부분을 지운다. 지금 탭 밖의 호출처(Lanes, 계정 서랍, 한도 탭, Pulse)도 같은 층에서 `standing` 을 읽는다. 「Keeper N/M 가동」(`computeFleetReadiness`)과 쉬는 런타임 묶음(`groupRestingRuntimes`)이 지울 함수를 부르므로, 그 자리를 채우는 D2·D8 의 두 부분도 이 층에 둔다. 옮긴 뒤 다음 층에서 지우는 일을 하지 않는다.
    - B3c Exact lane(D12). A6 과 B3a 가 병합된 뒤 `main` 에서 연다. 지금 탭의 「lane 에 든 계정」과 Keeper 줄 아래 한 줄을 `exact_lanes` 로 고친다.
    - B3b 일함(D2 의 도는 턴 목록, D3). A7 이 병합된 뒤 `main` 에서 연다. admission 슬롯 표시와 서버 필드를 지우고, 옛 RFC 의 D3 와 그 참조(`server_dashboard_admission_pools.mli:2`, `test/test_provider_usage_windows.ml:173`)를 같이 지운다.
-   - B3d 지금 도는 Exact lane run(D13). A8a·A8b 가 병합된 뒤 `main` 에서 연다. 지금 탭에 run 묶음을 더하고, `internal_agent_runs_changed` 를 받으면 run 목록을 다시 읽는다.
+   - B3d 지금 도는 Exact lane run(D13, #58251). 지금 탭에 run 묶음을 더하고, `internal_agent_runs_changed` 를 받으면 run 목록을 다시 읽는다.
+     - 계획은 A8a·A8b 가 둘 다 병합된 뒤 여는 것이었다. 실제로는 A8a 병합 뒤 열었고, A8b 보다 24분 먼저 병합됐다.
+     - 그 24분 동안 지금 탭은 run 사건으로 다시 읽지 못했다. 탭을 다시 열거나 새로고침, reconnect, resync 때만 run 목록을 읽었다. 틀린 줄은 나오지 않았다. A8b 가 병합되며 이 틈은 닫혔다.
 6. T1 TUI 가 `standing` 을 읽고, 쓸 수 있음을 스스로 정하는 곳 셋(`standing_block_reason`·`account_usability`·`standing_override_for`)에서 그 부분을 지운다.
 7. B6 Pulse 요약 한 줄(D10). 런타임 카드와 그 카드가 쓰던 사용량 기록 읽기를 지운다.
 

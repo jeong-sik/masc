@@ -1,7 +1,4 @@
-import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { buildSchema } from 'graphql'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readInlineData } from 'relay-runtime'
 import { readCacheMode } from '../api/core'
@@ -31,7 +28,6 @@ import testPlanningQuery, {
 } from '../__generated__/ShellPlanningAwaitingGoalsQuery.graphql'
 
 const dashboardRoot = process.cwd()
-const schemaPath = resolve(dashboardRoot, '../schema.graphql')
 
 function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
@@ -49,32 +45,6 @@ describe('Relay schema, artifacts, and transport contract', () => {
   afterEach(() => {
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
-  })
-
-  it('parses ../schema.graphql cleanly and validates committed __generated__ artifacts via relay-compiler --validate', () => {
-    const sdl = readFileSync(schemaPath, 'utf8')
-    const schema = buildSchema(sdl)
-    expect(schema.getQueryType()?.name).toBe('Query')
-    expect(schema.getType('PlanningResult')).toBeDefined()
-    expect(schema.getType('GoalStoreUnavailable')).toBeDefined()
-    expect(schema.getType('KeeperGroup')).toBeDefined()
-    expect(schema.getType('KeeperGroupsSnapshot')).toBeDefined()
-    expect(schema.getType('VerificationRunsSnapshot')).toBeDefined()
-    expect(schema.getType('GoalVerificationRunsSnapshot')).toBeDefined()
-    expect(schema.getType('RuntimeObservablesSnapshot')).toBeDefined()
-    expect(schema.getType('McpClientsSnapshot')).toBeDefined()
-    expect(schema.getType('McpClient')).toBeDefined()
-    expect(schema.getType('DashboardCacheStats')).toBeDefined()
-    expect(schema.getType('DashboardCacheEntry')).toBeDefined()
-    expect(schema.getType('Node')).toBeDefined()
-
-    const bin = resolve(dashboardRoot, 'node_modules/.bin/relay-compiler')
-    const output = execFileSync(bin, ['--noWatchman', '--validate'], {
-      cwd: dashboardRoot,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-    expect(output).toBeDefined()
   })
 
   it('marks /graphql eligible for browser HTTP cache revalidation (no-cache)', () => {

@@ -159,7 +159,7 @@ export function stageKindLabel(kind: PatchbayModuleKind): string {
     case 'BOARD':
       return '보드'
     case 'SCHEDULE':
-      return '일정'
+      return '예약'
     case 'CONNECTOR':
       return '커넥터'
     case 'ADDON':

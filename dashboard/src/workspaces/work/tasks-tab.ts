@@ -723,12 +723,12 @@ export function TasksTab(props: TasksTabProps) {
     e.preventDefault()
     if (!canWriteWorkspaceContent(authSession.peek())) return
     if (taskDescMedia.uploading) {
-      setFeedback({ kind: 'err', message: '이미지 업로드가 끝난 뒤 태스크를 생성할 수 있습니다.' })
+      setFeedback({ kind: 'err', message: '이미지 업로드가 끝난 뒤 Task를 생성할 수 있습니다.' })
       return
     }
     const trimmed = newTaskTitle.trim()
     if (!trimmed) {
-      setFeedback({ kind: 'err', message: '태스크 제목을 입력하세요.' })
+      setFeedback({ kind: 'err', message: 'Task 제목을 입력하세요.' })
       return
     }
     setBusyAction('create-task')
@@ -743,7 +743,7 @@ export function TasksTab(props: TasksTabProps) {
     if (!isEpochCurrent(epoch)) return
     setBusyAction(null)
     if (!res.ok) {
-      setFeedback({ kind: 'err', message: `태스크 생성 실패: ${res.error.message}` })
+      setFeedback({ kind: 'err', message: `Task 생성 실패: ${res.error.message}` })
       return
     }
     taskDescMedia.reset()
@@ -752,7 +752,7 @@ export function TasksTab(props: TasksTabProps) {
     setNewTaskGoalId('')
     setShowCreateTask(false)
     setFeedback(null)
-    pushShellToast(`태스크 "${trimmed}" 생성 완료`, 'success')
+    pushShellToast(`Task "${trimmed}" 생성 완료`, 'success')
     resourceCache.invalidateTopic('tasks')
     await loadTaskSources('manual')
   }
@@ -781,8 +781,8 @@ export function TasksTab(props: TasksTabProps) {
       setFeedback({
         kind: 'warn',
         message: linkable.error === 'Already_assigned'
-          ? '이미 Goal에 연결된 태스크는 재할당하거나 해제할 수 없습니다 (Already_assigned).'
-          : '완료 또는 취소된 태스크에는 Goal을 연결할 수 없습니다.',
+          ? '이미 Goal에 연결된 Task는 재할당하거나 해제할 수 없습니다 (Already_assigned).'
+          : '완료 또는 취소된 Task에는 Goal을 연결할 수 없습니다.',
       })
       return
     }
@@ -838,12 +838,12 @@ export function TasksTab(props: TasksTabProps) {
     if (!isEpochCurrent(epoch)) return
     setBusyAction(null)
     if (!res.ok) {
-      setFeedback({ kind: 'err', message: `태스크 취소 실패: ${res.error.message}` })
+      setFeedback({ kind: 'err', message: `Task 취소 실패: ${res.error.message}` })
       return
     }
     setCancelReason('')
     setFeedback(null)
-    pushShellToast(`태스크 ${task.id} 취소 완료`, 'success')
+    pushShellToast(`Task ${task.id} 취소 완료`, 'success')
     resourceCache.invalidateTopic('tasks')
     await loadTaskSources('manual')
   }
@@ -856,11 +856,11 @@ export function TasksTab(props: TasksTabProps) {
     if (!isEpochCurrent(epoch)) return
     setBusyAction(null)
     if (!res.ok) {
-      setFeedback({ kind: 'err', message: `태스크 삭제 실패: ${res.error.message}` })
+      setFeedback({ kind: 'err', message: `Task 삭제 실패: ${res.error.message}` })
       return
     }
     setFeedback(null)
-    pushShellToast(`태스크 ${task.id} 삭제 완료`, 'success')
+    pushShellToast(`Task ${task.id} 삭제 완료`, 'success')
     resourceCache.invalidateTopic('tasks')
     await loadTaskSources('manual')
   }
@@ -897,7 +897,7 @@ export function TasksTab(props: TasksTabProps) {
         const { pruned_count: count } = await pruneSchedules(row && instance
           ? { scheduleId: row.scheduleId, instanceId: instance } : undefined)
         if (kind === 'delete' && count !== 1) throw new Error('삭제된 예약이 없습니다. 현재 이력을 다시 확인하세요.')
-        message = count > 0 ? `완료된 일정 ${count}건을 정리했습니다.` : '정리할 완료된 일정이 없습니다.'
+        message = count > 0 ? `완료된 예약 ${count}건을 정리했습니다.` : '정리할 완료된 예약이 없습니다.'
       } else {
         const tool = kind === 'create' ? 'masc_schedule_create'
           : kind === 'cancel' ? 'masc_schedule_cancel'
@@ -964,7 +964,7 @@ export function TasksTab(props: TasksTabProps) {
     ? renderTaskSyncPill([{ label: '예약 목록', observation: scheduleObs, late: scheduleLate }])
     : renderTaskSyncPill([
         { label: '계획 목록', observation: planningObs, late: planningLate },
-        { label: '실행 태스크', observation: executionObs, late: executionLate, retained: execution?.retained },
+        { label: '실행 Task', observation: executionObs, late: executionLate, retained: execution?.retained },
       ])
 
   const masterPane = html`
@@ -972,7 +972,7 @@ export function TasksTab(props: TasksTabProps) {
       <div className="wk-pane-head">
         <h2 className="wk-pane-title">
           ${isSchedulesView && html`<${ShellIcon} name="layers" size=${17} />`}
-          ${chip === 'schedules' ? '일정' : 'Tasks'}
+          ${chip === 'schedules' ? '예약' : 'Tasks'}
         </h2>
         <div className="wk-pane-status-slot" data-testid="tasks-sync-slot">
           ${tasksSyncPill}
@@ -986,12 +986,12 @@ export function TasksTab(props: TasksTabProps) {
               disabled=${busyAction !== null}
               onClick=${() => openScheduleDialog({ kind: 'prune' })}
             >
-              완료된 일정 정리
+              완료된 예약 정리
             </button>
           `}
           ${isSchedulesView
             ? canWriteSchedules && html`<button type="button" className="btn-primary" disabled=${busyAction !== null} onClick=${() => openScheduleDialog({ kind: 'create' })}>+ 새 예약</button>`
-            : canWriteTasks && html`<button type="button" className="btn-primary" onClick=${() => setShowCreateTask((v) => !v)}>${showCreateTask ? '닫기' : '+ 새 태스크'}</button>`}
+            : canWriteTasks && html`<button type="button" className="btn-primary" onClick=${() => setShowCreateTask((v) => !v)}>${showCreateTask ? '닫기' : '+ 새 Task'}</button>`}
           <${RefreshButton} onRefresh=${() => isSchedulesView
             ? Promise.all([loadSchedules('manual'), loadScheduleDetail('manual')])
             : loadTaskSources('manual')} />
@@ -1003,7 +1003,7 @@ export function TasksTab(props: TasksTabProps) {
           <select
             className="ap-select"
             data-testid="tasks-status-filter"
-            aria-label="태스크 상태 필터"
+            aria-label="Task 상태 필터"
             value=${chip}
             onChange=${(event: SyntheticEvent) => setChip((event.currentTarget as HTMLSelectElement).value as TaskFilterChip)}
           >
@@ -1047,10 +1047,10 @@ export function TasksTab(props: TasksTabProps) {
                 <input
                   type="search"
                   className="wk-input wk-filter-search"
-                  placeholder="태스크 제목, ID, 담당 Keeper, Goal ID 검색…"
+                  placeholder="Task 제목, ID, 담당 Keeper, Goal ID 검색…"
                   value=${query}
                   onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
-                  aria-label="태스크 검색"
+                  aria-label="Task 검색"
                 />
               `}
         </div>
@@ -1058,7 +1058,7 @@ export function TasksTab(props: TasksTabProps) {
 
       ${canWriteTasks && showCreateTask && chip !== 'schedules' && html`
         <form className="wk-form wk-inset" onSubmit=${handleCreateTask}>
-          <div className="wk-section-title">새 태스크 추가</div>
+          <div className="wk-section-title">새 Task 추가</div>
           <div className="wk-field">
             <label htmlFor="new-task-title">제목</label>
             <input id="new-task-title" className="wk-input" required value=${newTaskTitle} onInput=${(e: SyntheticEvent) => setNewTaskTitle((e.target as HTMLInputElement).value)} />
@@ -1115,9 +1115,9 @@ export function TasksTab(props: TasksTabProps) {
               <input id="new-task-pri" type="number" min="1" max="5" className="wk-input tnum" value=${newTaskPriority} onInput=${(e: SyntheticEvent) => setNewTaskPriority(Number((e.target as HTMLInputElement).value))} />
             </div>
             <div className="wk-field">
-              <label htmlFor="new-task-goal">연결 Goal (선택 — 미지정 시 독립 태스크)</label>
+              <label htmlFor="new-task-goal">연결 Goal (선택 — 미지정 시 독립 Task)</label>
               <select id="new-task-goal" className="wk-select" value=${newTaskGoalId} onChange=${(e: SyntheticEvent) => setNewTaskGoalId((e.target as HTMLSelectElement).value)}>
-                <option value="">(없음 — 독립 태스크)</option>
+                <option value="">(없음 — 독립 Task)</option>
                 ${planning?.goals.map((g) => html`<option key=${g.id} value=${g.id}>${g.title} (${g.phase})</option>`)}
               </select>
             </div>
@@ -1219,25 +1219,25 @@ export function TasksTab(props: TasksTabProps) {
           `
         : html`
             ${sourceAlert('계획 목록', planningObs)}
-            ${sourceAlert('실행 태스크', executionObs)}
+            ${sourceAlert('실행 Task', executionObs)}
             ${execution !== null && execution.omitted > 0 && html`
               <div className="wk-notice wk-inset" role="note">
-                종료된 실행 태스크 ${execution.omitted}건이 현재 목록의 표시 범위 밖에 있습니다.
+                종료된 실행 Task ${execution.omitted}건이 현재 목록의 표시 범위 밖에 있습니다.
               </div>
             `}
               <${VirtualList}
                 items=${filteredTasks}
                 estimateSize=${76}
                 height="100%"
-                ariaLabel="태스크 목록"
+                ariaLabel="Task 목록"
                 keyboardNavigation=${true}
                 getItemKey=${(t: TaskItem) => t.id}
                 empty=${tasksCurrent
                   ? html`
                       <div className="wk-detail-pad">
                         <span className="dtable-absent">${(execution?.omitted ?? 0) > 0
-                          ? '표시 범위에 해당하는 태스크가 없습니다.'
-                          : '조건에 맞는 태스크가 없습니다.'}</span>
+                          ? '표시 범위에 해당하는 Task가 없습니다.'
+                          : '조건에 맞는 Task가 없습니다.'}</span>
                         ${idQuery !== '' && html`
                           <div className="wk-actions wk-mt-1">
                             <button
@@ -1252,7 +1252,7 @@ export function TasksTab(props: TasksTabProps) {
                                 props.onNavigate(entityPath(ROUTE.workTasks, idQuery))
                               }}
                             >
-                              「${idQuery}」를 태스크 ID 로 보관함까지 찾기
+                              「${idQuery}」를 Task ID 로 보관함까지 찾기
                             </button>
                           </div>
                         `}
@@ -1358,12 +1358,12 @@ export function TasksTab(props: TasksTabProps) {
               </div>
               ${selectedTaskArchived && html`
                 <div className="wk-notice wk-notice--info" role="note" data-testid="task-archived-notice">
-                  보관된 태스크입니다. 끝난 뒤 보존 기간이 지나 목록에서 빠졌고, 여기서는 읽기만 됩니다.
+                  보관된 Task입니다. 끝난 뒤 보존 기간이 지나 목록에서 빠졌고, 여기서는 읽기만 됩니다.
                 </div>
               `}
               ${unlistedTaskId !== null && !selectedTaskArchived && html`
                 <div className="wk-notice wk-notice--info" role="note" data-testid="task-unlisted-notice">
-                  현재 목록의 표시 범위 밖에 있는 태스크입니다.
+                  현재 목록의 표시 범위 밖에 있는 Task입니다.
                 </div>
               `}
 
@@ -1385,7 +1385,7 @@ export function TasksTab(props: TasksTabProps) {
                             ${selectedTask.goalId} →
                           </button>
                         `
-                      : '없음 (독립 태스크)'}
+                      : '없음 (독립 Task)'}
                   </span>
                 </div>
                 <div className="wk-kv">
@@ -1411,7 +1411,7 @@ export function TasksTab(props: TasksTabProps) {
                 target=${{ kind: 'task', id: selectedTask.id }} onNavigate=${props.onNavigate} />
 
               ${selectedTask.handoff.kind === 'unreadable' && html`
-                <div className="wk-notice wk-notice--warn" role="note">이 태스크에 남은 인계 메모를 읽을 수 없습니다. 원본 검사에서 값을 확인하세요.</div>
+                <div className="wk-notice wk-notice--warn" role="note">이 Task에 남은 인계 메모를 읽을 수 없습니다. 원본 검사에서 값을 확인하세요.</div>
               `}
               ${selectedTask.handoff.kind === 'readable' && html`
                 <section className="wk-section" aria-label="인계 메모">
@@ -1443,7 +1443,7 @@ export function TasksTab(props: TasksTabProps) {
                 </section>
               `}
 
-              <section className="wk-section" aria-label="태스크 작업 제어">
+              <section className="wk-section" aria-label="Task 작업 제어">
                 <h3 className="wk-section-title">Lifecycle Actions</h3>
                 <div className="wk-actions">
                   ${canWriteTask && selectedTask.status === 'Todo' && html`
@@ -1486,7 +1486,7 @@ export function TasksTab(props: TasksTabProps) {
                       placeholder="취소 사유 (선택)"
                       value=${cancelReason}
                       onInput=${(e: SyntheticEvent) => setCancelReason((e.target as HTMLInputElement).value)}
-                      aria-label="태스크 취소 사유"
+                      aria-label="Task 취소 사유"
                     />
                     <button type="button" className="wk-btn-warn" disabled=${busyAction !== null} onClick=${() => void handleCancelTask(selectedTask)}>
                       Cancel Task
@@ -1506,14 +1506,14 @@ export function TasksTab(props: TasksTabProps) {
                 ${!canAdminTask && !selectedTaskArchived && html`
                   <div className="wk-muted-sm wk-mt-1" data-testid="task-admin-locked">
                     ${sharedReadOnly
-                      ? '이 서버에서는 태스크 취소·삭제와 Goal 연결을 지원하지 않습니다.'
-                      : '태스크 취소·삭제 및 Goal 연결은 관리자 전용입니다.'}
+                      ? '이 서버에서는 Task 취소·삭제와 Goal 연결을 지원하지 않습니다.'
+                      : 'Task 취소·삭제 및 Goal 연결은 관리자 전용입니다.'}
                   </div>
                 `}
               </section>
 
               ${canReadTaskVerifications && html`
-                <section className="wk-section" aria-label="태스크 검증 판정">
+                <section className="wk-section" aria-label="Task 검증 판정">
                   <div className="wk-section-head">
                     <h3 className="wk-section-title">
                       Verification Verdicts <span className="wk-chip-count">(${visibleVerificationRead?.kind === 'ready' && verificationCoverageNotices.length === 0 ? taskVerifications.length : '—'})</span>
@@ -1690,7 +1690,7 @@ export function TasksTab(props: TasksTabProps) {
               <details
                 className="ap-disclosure"
                 data-testid="task-history-disclosure"
-                aria-label="태스크 이력 타임라인"
+                aria-label="Task 이력 타임라인"
                 open=${(historyCurrent && Boolean(historyError)) || undefined}
               >
                 <summary className="ap-disclosure-trigger">
@@ -1781,8 +1781,8 @@ export function TasksTab(props: TasksTabProps) {
       hasSelection=${chip === 'schedules' ? selectedSchedule !== null : selectedTask !== null || unlistedTaskId !== null}
       selectionKey=${chip === 'schedules' ? selectedScheduleId : selectedTaskId}
       linkedKey=${props.entityId ?? null}
-      masterLabel=${chip === 'schedules' ? '예약 목록' : '태스크 목록'}
-      detailLabel=${chip === 'schedules' ? '예약 상세' : '태스크 상세'}
+      masterLabel=${chip === 'schedules' ? '예약 목록' : 'Task 목록'}
+      detailLabel=${chip === 'schedules' ? '예약 상세' : 'Task 상세'}
       emptyDetail=${html`<div className="wk-detail-pad"><span className="dtable-absent">항목을 선택하세요.</span></div>`}
     />
   `

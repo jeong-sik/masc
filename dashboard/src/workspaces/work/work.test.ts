@@ -527,7 +527,7 @@ describe('workspaces/work', () => {
     // Unrelated verification MUST NOT appear under goal-1
     expect(container.textContent).not.toContain('Unrelated Goal Task')
     expect(container.textContent).not.toContain('vr-unrelated-999')
-    const submissions = container.querySelector('[aria-label="연결 태스크 검증 판정"]')!
+    const submissions = container.querySelector('[aria-label="연결 Task 검증 판정"]')!
     expect(submissions.textContent).toContain('Reopen the saved report')
     expect(submissions.textContent).toContain('report.pdf')
     expect(submissions.textContent).toContain('Submitted snapshot is unreadable')
@@ -1156,7 +1156,7 @@ describe('workspaces/work', () => {
 
     render(html`<${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
-    const panel = container.querySelector('[aria-label="연결 태스크 검증 판정"]')!
+    const panel = container.querySelector('[aria-label="연결 Task 검증 판정"]')!
     const refresh = [...panel.querySelectorAll('button')]
       .find((button) => button.textContent?.trim() === '검증 다시 읽기')!
     const readAgain = async (body: unknown, status = 200) => {
@@ -1164,7 +1164,7 @@ describe('workspaces/work', () => {
       refresh.click()
       await flushUi()
     }
-    const empty = '이 목표에 연결된 태스크의 대기 중인 검증 제출이 없습니다.'
+    const empty = '이 목표에 연결된 Task의 대기 중인 검증 제출이 없습니다.'
     expect(container.querySelector('[aria-label="목표 목록"]')?.textContent).toContain(goal.title)
     expect(panel.querySelector('[role="status"] [data-inline-spinner]')).not.toBeNull()
     expect(panel.textContent).not.toContain(empty)
@@ -1346,8 +1346,8 @@ describe('workspaces/work', () => {
       render(html`<${WorkWorkspace} subroute="tasks" entityId="task-observed" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       await flushUi()
       expect(container.textContent).toContain('Observed Task')
-      expect(container.textContent).not.toContain('+ 새 태스크')
-      expect(container.querySelector('[aria-label="태스크 작업 제어"]')).not.toBeNull()
+      expect(container.textContent).not.toContain('+ 새 Task')
+      expect(container.querySelector('[aria-label="Task 작업 제어"]')).not.toBeNull()
       const buttonNames = Array.from(container.querySelectorAll('button'), (button) => button.textContent?.trim())
       expect(buttonNames).not.toContain('Claim (담당 잡기)')
       expect(buttonNames).not.toContain('Cancel Task')
@@ -1390,7 +1390,7 @@ describe('workspaces/work', () => {
     await flushUi()
 
     expect(container.querySelector('[role="status"] [data-inline-spinner]')).not.toBeNull()
-    expect(container.querySelector('[aria-label="태스크 목록"]')?.textContent).toContain('Observed execution task')
+    expect(container.querySelector('[aria-label="Task 목록"]')?.textContent).toContain('Observed execution task')
     expect(filterLabel()).toContain('—')
 
     await pickTasksFilter('schedules')
@@ -1399,7 +1399,7 @@ describe('workspaces/work', () => {
     finishPlanning(jsonResponse({ error: { message: 'Planning offline' } }, 503))
     await flushUi()
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('계획 목록 조회 불가')
-    expect(container.querySelector('[aria-label="태스크 목록"]')?.textContent).toContain('Observed execution task')
+    expect(container.querySelector('[aria-label="Task 목록"]')?.textContent).toContain('Observed execution task')
 
     planning = Promise.resolve(gqlPlanning())
     execution = jsonResponse({ tasks: [] })
@@ -1408,7 +1408,7 @@ describe('workspaces/work', () => {
     refresh.click()
     await flushUi()
     expect(filterLabel()).toContain('(0)')
-    expect(container.textContent).toContain('조건에 맞는 태스크가 없습니다.')
+    expect(container.textContent).toContain('조건에 맞는 Task가 없습니다.')
     expect(container.textContent).not.toContain('계획 목록 조회 불가')
 
     execution = jsonResponse({
@@ -1418,15 +1418,15 @@ describe('workspaces/work', () => {
     })
     refresh.click()
     await flushUi()
-    expect(container.textContent).toContain('실행 태스크 · 마지막 조회 결과')
+    expect(container.textContent).toContain('실행 Task · 마지막 조회 결과')
     expect(filterLabel()).toContain('—')
-    expect(container.textContent).not.toContain('조건에 맞는 태스크가 없습니다.')
+    expect(container.textContent).not.toContain('조건에 맞는 Task가 없습니다.')
 
     execution = jsonResponse({ tasks: [], task_counts: { shown: 0, total: 7 } })
     refresh.click()
     await flushUi()
-    expect(container.textContent).toContain('종료된 실행 태스크 7건이 현재 목록의 표시 범위 밖에 있습니다.')
-    expect(container.textContent).toContain('표시 범위에 해당하는 태스크가 없습니다.')
+    expect(container.textContent).toContain('종료된 실행 Task 7건이 현재 목록의 표시 범위 밖에 있습니다.')
+    expect(container.textContent).toContain('표시 범위에 해당하는 Task가 없습니다.')
   })
 
   it('Tasks tab fetches cursor-paginated history with task_id + positive limit, handles 409 source changed, and aborts stale history fetch on rapid task switch', async () => {
@@ -2443,12 +2443,12 @@ describe('workspaces/work', () => {
     expect(container.textContent).toContain('Verification Verdicts')
     expect(container.textContent).toContain('전체 검증 저장소에서 3건 읽기 불가')
     expect(container.textContent).toContain('검증 이력 12건 중 1건 표시')
-    const verdictBadge = container.querySelector('[aria-label="태스크 검증 판정"] [data-review]')
+    const verdictBadge = container.querySelector('[aria-label="Task 검증 판정"] [data-review]')
     expect(verdictBadge?.getAttribute('data-review')).toBe('rejected')
     expect(verdictBadge?.textContent?.trim()).toBe('반려됨')
     expect(verdictBadge?.classList.contains('wk-badge--err')).toBe(true)
     expect(container.textContent).toContain('Missing regression test')
-    const submission = container.querySelector('[aria-label="태스크 검증 판정"]')!
+    const submission = container.querySelector('[aria-label="Task 검증 판정"]')!
     expect(submission.textContent).toContain('Replay the corrected handoff')
     expect(submission.textContent).toContain('handoff-log.txt')
     expect(submission.textContent).toContain('artifact:captured-handoff')
@@ -3386,7 +3386,7 @@ describe('workspaces/work', () => {
     const firstRow = () => container.querySelector<HTMLButtonElement>('.vlist-row button')!
 
     // The first task is selected on load, and the list is what a reader gets.
-    expect(paneNames()).toEqual(['태스크 목록', '태스크 상세'])
+    expect(paneNames()).toEqual(['Task 목록', 'Task 상세'])
     expect(shownPane()).toBe('master')
 
     // The filter swaps the selected task for the selected schedule: not a pick.
@@ -3423,13 +3423,13 @@ describe('workspaces/work', () => {
     )
     await flushUi(4)
     await pickTasksFilter('done')
-    expect(container.querySelector('[aria-label="태스크 목록"]')?.textContent).toContain('Finished task')
-    expect(container.querySelector('[aria-label="태스크 목록"]')?.textContent).not.toContain('Stopped task')
+    expect(container.querySelector('[aria-label="Task 목록"]')?.textContent).toContain('Finished task')
+    expect(container.querySelector('[aria-label="Task 목록"]')?.textContent).not.toContain('Stopped task')
     expect(container.querySelector<HTMLSelectElement>('[data-testid="tasks-status-filter"]')?.selectedOptions[0]?.textContent).toContain('(1)')
 
     await pickTasksFilter('cancelled')
-    expect(container.querySelector('[aria-label="태스크 목록"]')?.textContent).toContain('Stopped task')
-    expect(container.querySelector('[aria-label="태스크 목록"]')?.textContent).not.toContain('Finished task')
+    expect(container.querySelector('[aria-label="Task 목록"]')?.textContent).toContain('Stopped task')
+    expect(container.querySelector('[aria-label="Task 목록"]')?.textContent).not.toContain('Finished task')
     expect(container.querySelector<HTMLSelectElement>('[data-testid="tasks-status-filter"]')?.selectedOptions[0]?.textContent).toContain('(1)')
   })
 
@@ -3461,7 +3461,7 @@ describe('workspaces/work', () => {
     await flushUi(4)
     // The tab opens on Active; the first view checked here is All.
     await pickTasksFilter('all')
-    const rows = () => [...container.querySelectorAll('[aria-label="태스크 목록"] .wk-row-btn')]
+    const rows = () => [...container.querySelectorAll('[aria-label="Task 목록"] .wk-row-btn')]
     const titles = () => rows().map((row) => row.querySelector('.wk-row-title')?.textContent)
     const ages = () => rows().map((row) => row.querySelector('[data-testid="task-row-state-age"]')?.textContent ?? null)
 
@@ -3527,7 +3527,7 @@ describe('workspaces/work', () => {
         { container },
       )
       await flushUi(4)
-      const rows = () => [...container.querySelectorAll('[aria-label="태스크 목록"] .wk-row-btn')]
+      const rows = () => [...container.querySelectorAll('[aria-label="Task 목록"] .wk-row-btn')]
       const titles = () => rows().map((row) => row.querySelector('.wk-row-title')?.textContent)
       const badges = () => rows().map((row) => row.querySelector('[data-testid="task-row-rejected"]')?.textContent ?? null)
       const ageTitles = () => rows().map((row) => row.querySelector('[data-testid="task-row-state-age"]')?.getAttribute('title') ?? null)
@@ -3736,7 +3736,7 @@ describe('workspaces/work', () => {
     expect(container.querySelector('.md-split')!.getAttribute('data-pane')).toBe('detail')
     const detail = container.querySelector('.md-detail')!
     expect(detail.querySelector('[data-testid="task-not-observed"]')?.textContent?.replace(/\s+/g, ' ').trim())
-      .toBe('이 링크가 가리키는 태스크(task-gone)는 현재 목록과 보관함 어디에도 없습니다.')
+      .toBe('이 링크가 가리키는 Task(task-gone)는 현재 목록과 보관함 어디에도 없습니다.')
     expect(detail.textContent).not.toContain('First task')
     expect(container.querySelectorAll('.wk-row-btn[data-selected="true"]')).toHaveLength(0)
     expect(requestedUrls(fetchMock, '/api/v1/dashboard/tasks/inspection'))
@@ -3959,7 +3959,7 @@ describe('workspaces/work', () => {
     await flushUi(6)
 
     const notice = container.querySelector('.md-detail [data-testid="task-deletion-recorded"]')
-    expect(notice?.textContent).toContain('태스크(task-deleted)는 삭제되었습니다')
+    expect(notice?.textContent).toContain('Task(task-deleted)는 삭제되었습니다')
     expect(notice?.textContent).toContain('뒤처리 남음')
     expect(container.querySelector('[data-testid="task-not-observed"]')).toBeNull()
   })
@@ -3980,7 +3980,7 @@ describe('workspaces/work', () => {
     await flushUi(6)
 
     const failed = container.querySelector('.md-detail [data-testid="task-inspection-failed"]')
-    expect(failed?.textContent).toContain('태스크(task-old)가 어디에 있는지 확인하지 못했습니다')
+    expect(failed?.textContent).toContain('Task(task-old)가 어디에 있는지 확인하지 못했습니다')
     // A failed lookup is not an answer that the task is gone.
     expect(container.querySelector('[data-testid="task-not-observed"]')).toBeNull()
     const readsBeforeRetry = requestedUrls(fetchMock, '/api/v1/dashboard/tasks/inspection').length
@@ -4002,7 +4002,7 @@ describe('workspaces/work', () => {
     await flushUi(4)
     // An empty list with nothing typed has no id to look up.
     await pickTasksFilter('cancelled')
-    expect(container.querySelector('.md-master')!.textContent).toContain('조건에 맞는 태스크가 없습니다.')
+    expect(container.querySelector('.md-master')!.textContent).toContain('조건에 맞는 Task가 없습니다.')
     expect(container.querySelector('[data-testid="task-find-by-id"]')).toBeNull()
     await pickTasksFilter('all')
 
@@ -4012,7 +4012,7 @@ describe('workspaces/work', () => {
     await flushUi(4)
 
     const find = container.querySelector<HTMLButtonElement>('[data-testid="task-find-by-id"]')!
-    expect(find.textContent?.replace(/\s+/g, ' ').trim()).toBe('「fix a/b」를 태스크 ID 로 보관함까지 찾기')
+    expect(find.textContent?.replace(/\s+/g, ' ').trim()).toBe('「fix a/b」를 Task ID 로 보관함까지 찾기')
     find.click()
     expect(onNavigate).toHaveBeenCalledWith('/work/tasks/fix%20a%2Fb')
   })
@@ -4357,7 +4357,7 @@ describe('workspaces/work', () => {
 
       const pruneBtn = container.querySelector<HTMLButtonElement>('[data-testid="prune-schedules-btn"]')
       expect(pruneBtn).not.toBeNull()
-      expect(pruneBtn?.textContent?.trim()).toBe('완료된 일정 정리')
+      expect(pruneBtn?.textContent?.trim()).toBe('완료된 예약 정리')
       if (session.kind === 'signed_in' && session.contentAccess === 'shared_read_only') {
         expect(container.textContent).not.toContain('+ 새 예약')
       }
@@ -4371,7 +4371,7 @@ describe('workspaces/work', () => {
 
       expect(pruneCalls).toBe(1)
       expect(scheduleFetches).toBeGreaterThan(beforeScheduleFetches)
-      expect(shellToasts.value.some((t) => t.message.includes('완료된 일정 3건을 정리했습니다.'))).toBe(true)
+      expect(shellToasts.value.some((t) => t.message.includes('완료된 예약 3건을 정리했습니다.'))).toBe(true)
 
       render(null, { container })
       await flushUi(1)
@@ -4498,7 +4498,7 @@ describe('workspaces/work', () => {
     await flushUi(4)
     expect(pruneBtnAfter.disabled).toBe(true)
     expect(container.querySelector('[role="dialog"]')).not.toBeNull()
-    expect(shellToasts.value.some((t) => t.message.includes('완료된 일정 2건을 정리했습니다.'))).toBe(false)
+    expect(shellToasts.value.some((t) => t.message.includes('완료된 예약 2건을 정리했습니다.'))).toBe(false)
 
     deferReload = true
     resolvePrunes[1]!(jsonResponse({ ok: true, pruned_count: 3 }))
@@ -4507,7 +4507,7 @@ describe('workspaces/work', () => {
     resolveReload()
     await flushUi(4)
     expect(pruneBtnAfter.disabled).toBe(false)
-    expect(shellToasts.value.some((t) => t.message.includes('완료된 일정 3건을 정리했습니다.'))).toBe(true)
+    expect(shellToasts.value.some((t) => t.message.includes('완료된 예약 3건을 정리했습니다.'))).toBe(true)
   })
 
   it('Player sessions issue zero speculative reads in Tasks and Inbox (including non-all manual refresh)', async () => {

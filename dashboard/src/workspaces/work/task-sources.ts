@@ -73,7 +73,7 @@ export const taskTopics = [
 
 function decodeTasks(raw: unknown): TaskItem[] {
   if (!isRecord(raw) || !Array.isArray(raw.tasks)) {
-    throw new Error('태스크 목록 응답 형식이 잘못되었습니다.')
+    throw new Error('Task 목록 응답 형식이 잘못되었습니다.')
   }
   const tasks: TaskItem[] = []
   for (const row of raw.tasks) {

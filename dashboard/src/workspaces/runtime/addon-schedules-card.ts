@@ -1,5 +1,5 @@
 /**
- * Runtime → Add-ons: Layer 3 per-module `일정` card (`lane:<installationId>`).
+ * Runtime → Add-ons: Layer 3 per-module `예약` card (`lane:<installationId>`).
  *
  * Wraps the card in a collapsed `<details>` and fetches `GET /api/v1/dashboard/scheduled-automation`
  * strictly when opened (plus manual refresh and post-mutation reload), keeping 0 mount fetches.
@@ -130,7 +130,7 @@ export function buildLaneScheduleTiming(draft: ScheduleTimingDraft): Result<Reco
     if (iso === null) return err('due_at_iso 는 Z 또는 +09:00 오프셋이 포함된 RFC 3339 시각이어야 해요.')
     args.due_at_iso = iso
   } else if (!calendar) {
-    return err('한 번/간격 반복 일정에는 due_in_sec 또는 due_at_iso 가 필요해요.')
+    return err('한 번/간격 반복 예약에는 due_in_sec 또는 due_at_iso 가 필요해요.')
   }
 
   switch (kind) {
@@ -435,7 +435,7 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
         setFormError(built.error)
         return
       }
-      void runMutation(SCHEDULE_CANCEL_TOOL_PATH, built.value, `일정 ${form.row.scheduleId} 취소됨`, form.row.scheduleId)
+      void runMutation(SCHEDULE_CANCEL_TOOL_PATH, built.value, `예약 ${form.row.scheduleId} 취소됨`, form.row.scheduleId)
       return
     }
     const built = form.kind === 'create'
@@ -446,9 +446,9 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
       return
     }
     if (form.kind === 'create') {
-      void runMutation(SCHEDULE_CREATE_TOOL_PATH, built.value, `${installationId} 새 일정 등록됨`)
+      void runMutation(SCHEDULE_CREATE_TOOL_PATH, built.value, `${installationId} 새 예약 등록됨`)
     } else {
-      void runMutation(SCHEDULE_UPDATE_TOOL_PATH, built.value, `일정 ${form.row.scheduleId} 수정됨`)
+      void runMutation(SCHEDULE_UPDATE_TOOL_PATH, built.value, `예약 ${form.row.scheduleId} 수정됨`)
     }
   }
 
@@ -483,7 +483,7 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
       onToggle=${handleToggle}
     >
       <summary style=${{ cursor: 'pointer', fontWeight: 600, fontSize: 'var(--fs-13)' }}>
-        일정${summaryCount} · <span className="mono" style=${{ fontWeight: 400, color: 'var(--fg-2)' }}>lane:${installationId}</span>
+        예약${summaryCount} · <span className="mono" style=${{ fontWeight: 400, color: 'var(--fg-2)' }}>lane:${installationId}</span>
       </summary>
       ${open && html`
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', marginTop: 'var(--sp-2)' }}>
@@ -491,7 +491,7 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
             <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
               ${projection?.state === 'available' && projection.truncated
                 ? `최근 ${availableRows.length} / 전체 ${projection.totalCount}건 표시 중`
-                : '이 설치에 연결된 활성·최근 Lane action 일정'}
+                : '이 설치에 연결된 활성·최근 Lane action 예약'}
             </span>
             <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
               ${canAdmin && html`
@@ -502,7 +502,7 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
                   disabled=${busy}
                   onClick=${openCreate}
                 >
-                  새 일정 추가
+                  새 예약 추가
                 </button>
               `}
               <button
@@ -524,7 +524,7 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
             >
               <div className="wka-h">
                 <span style=${{ fontSize: 'var(--fs-12)', fontWeight: 600 }}>
-                  ${form.kind === 'create' ? '새 일정 추가' : `일정 수정 · ${form.row.scheduleId}`}
+                  ${form.kind === 'create' ? '새 예약 추가' : `예약 수정 · ${form.row.scheduleId}`}
                 </span>
                 <button type="button" className="btn-ghost" disabled=${busy} onClick=${closeForm}>닫기</button>
               </div>
@@ -534,7 +534,7 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
                   <input
                     type="text"
                     className="mono"
-                    aria-label="일정 id"
+                    aria-label="예약 id"
                     placeholder="비우면 서버가 생성"
                     value=${draft.scheduleId}
                     disabled=${busy}
@@ -552,7 +552,7 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
                 <textarea
                   rows=${4}
                   className="mono"
-                  aria-label="일정 action JSON"
+                  aria-label="예약 action JSON"
                   data-testid="addon-schedule-action-input"
                   value=${draft.actionText}
                   disabled=${busy}
@@ -772,7 +772,7 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
                   disabled=${busy}
                   onClick=${submitForm}
                 >
-                  ${busy ? '저장 중…' : form.kind === 'create' ? '일정 등록' : '변경 저장'}
+                  ${busy ? '저장 중…' : form.kind === 'create' ? '예약 등록' : '변경 저장'}
                 </button>
               </div>
             </div>
@@ -784,7 +784,7 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
               style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', padding: 'var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--err-fg)' }}
             >
               <div style=${{ fontSize: 'var(--fs-12)', fontWeight: 600 }}>
-                일정 취소 · <span className="mono">${form.row.scheduleId}</span>
+                예약 취소 · <span className="mono">${form.row.scheduleId}</span>
               </div>
               <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: 'var(--fs-12)' }}>
                 <span>취소 이유 (필수)</span>
@@ -817,18 +817,18 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
                   disabled=${busy}
                   onClick=${submitForm}
                 >
-                  ${busy ? '취소 중…' : '일정 취소 확인'}
+                  ${busy ? '취소 중…' : '예약 취소 확인'}
                 </button>
               </div>
             </div>
           `}
 
           ${loadState.kind === 'loading' && html`
-            <div className="dtable-absent" data-testid="addon-schedules-loading">일정 불러오는 중…</div>
+            <div className="dtable-absent" data-testid="addon-schedules-loading">예약 불러오는 중…</div>
           `}
           ${loadState.kind === 'failed' && html`
             <div role="alert" className="ap-error" data-testid="addon-schedules-error">
-              일정 조회 실패: ${loadState.message}
+              예약 조회 실패: ${loadState.message}
             </div>
           `}
           ${projection?.state === 'unavailable' && html`
@@ -837,7 +837,7 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
             </div>
           `}
           ${projection?.state === 'available' && availableRows.length === 0 && html`
-            <div className="dtable-absent" data-testid="addon-schedules-empty">이 모듈에 등록된 일정이 없어요.</div>
+            <div className="dtable-absent" data-testid="addon-schedules-empty">이 모듈에 등록된 예약이 없어요.</div>
           `}
           ${projection?.state === 'available' && availableRows.length > 0 && html`
             <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
@@ -913,7 +913,7 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
                             data-testid="addon-schedule-cancel-btn"
                             aria-label=${`${row.scheduleId} 취소`}
                             disabled=${busy || running}
-                            title=${running ? '전달 시도 중인 일정은 취소할 수 없어요.' : undefined}
+                            title=${running ? '전달 시도 중인 예약은 취소할 수 없어요.' : undefined}
                             style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)', color: 'var(--err-fg)', whiteSpace: 'nowrap' }}
                             onClick=${() => openCancel(row)}
                           >

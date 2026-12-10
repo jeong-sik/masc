@@ -1482,7 +1482,7 @@ export function GoalsTab(props: GoalsTabProps) {
               <span className="wk-kv-v tnum">P${selectedGoal.priority} · ${selectedGoal.dueDate ?? '없음'}</span>
             </div>
             <div className="wk-kv">
-              <span className="wk-kv-k">연결 태스크</span>
+              <span className="wk-kv-k">연결 Task</span>
               <span className="wk-kv-v tnum">${formatObserved(selectedGoal.linkedTaskCount)}</span>
             </div>
             ${observedTiming && html`
@@ -1680,22 +1680,22 @@ export function GoalsTab(props: GoalsTabProps) {
             </details>
           `}
 
-          <section className="wk-section" aria-label="연결된 태스크">
+          <section className="wk-section" aria-label="연결된 Task">
             <div className="wk-section-head">
-              <h3 className="wk-section-title">연결된 태스크 (${taskLinksIncomplete || !goalsCurrent ? '—' : selectedGoal.linkedTasks.length})</h3>
+              <h3 className="wk-section-title">연결된 Task (${taskLinksIncomplete || !goalsCurrent ? '—' : selectedGoal.linkedTasks.length})</h3>
               <button
                 type="button"
                 className="btn-ghost"
                 onClick=${() => props.onNavigate(ROUTE.workTasks)}
               >
-                전체 태스크 보기 →
+                전체 Task 보기 →
               </button>
             </div>
             ${taskLinksIncomplete && html`
-              <div className="wk-notice wk-notice--warn" role="status">연결된 태스크 목록을 모두 확인하지 못했습니다.</div>
+              <div className="wk-notice wk-notice--warn" role="status">연결된 Task 목록을 모두 확인하지 못했습니다.</div>
             `}
             ${selectedGoal.linkedTasks.length === 0
-              ? !taskLinksIncomplete && goalsCurrent && html`<span className="dtable-absent">연결된 태스크가 없습니다.</span>`
+              ? !taskLinksIncomplete && goalsCurrent && html`<span className="dtable-absent">연결된 Task가 없습니다.</span>`
               : html`
                   <div className="wk-stack-1">
                     ${selectedGoal.linkedTasks.map((t) => html`
@@ -1719,7 +1719,7 @@ export function GoalsTab(props: GoalsTabProps) {
                 `}
           </section>
 
-          <section className="wk-section" aria-label="연결 태스크 검증 판정">
+          <section className="wk-section" aria-label="연결 Task 검증 판정">
             <div className="wk-section-head">
               <h3 className="wk-section-title">Verification Verdicts <span className="wk-chip-count">(${relatedVerificationsKnown ? relatedVerifications.length : '—'})</span></h3>
               <div className="wk-pane-status-slot">
@@ -1744,7 +1744,7 @@ export function GoalsTab(props: GoalsTabProps) {
                   ${relatedVerifications.length === 0 && verificationsCurrent && goalsCurrent && html`
                     <span className="dtable-absent">${verificationRead?.incomplete || taskLinksIncomplete
                       ? '읽은 범위에 이 목표의 검증 제출이 없습니다.'
-                      : '이 목표에 연결된 태스크의 대기 중인 검증 제출이 없습니다.'}</span>
+                      : '이 목표에 연결된 Task의 대기 중인 검증 제출이 없습니다.'}</span>
                   `}
                   ${relatedVerifications.map((req) => {
                     const reviewLabel = reviewObservationLabel(req.review)
@@ -1757,7 +1757,7 @@ export function GoalsTab(props: GoalsTabProps) {
                       </div>
                       <div className="wk-row-meta">
                         <span>제출: <${KeeperBadge} id=${req.submittedBy} size="sm" /></span>
-                        <span>태스크: <span className="mono">${req.taskId}</span></span>
+                        <span>Task: <span className="mono">${req.taskId}</span></span>
                         ${req.review.kind === 'running' && verificationsCurrent
                           ? html`<span className="wk-badge wk-badge--info"><${InlineSpinner} /> ${reviewLabel}</span>`
                           : reviewLabel !== null && html`<span className="wk-badge">${req.review.kind === 'running'
@@ -1821,7 +1821,7 @@ export function GoalsTab(props: GoalsTabProps) {
       linkedKey=${props.entityId ?? null}
       masterLabel="목표 목록"
       detailLabel="목표 상세"
-      emptyDetail=${html`<div className="wk-detail-pad"><span className="dtable-absent">목표를 선택하면 단계 전환, 기준 심사, 검증 판정 및 연결 태스크를 확인할 수 있습니다.</span></div>`}
+      emptyDetail=${html`<div className="wk-detail-pad"><span className="dtable-absent">목표를 선택하면 단계 전환, 기준 심사, 검증 판정 및 연결 Task를 확인할 수 있습니다.</span></div>`}
     />
   `
 }

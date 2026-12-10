@@ -584,7 +584,7 @@ const IT_DEV_PRESET: PatchbayPreset = {
       name: '앱 개발 그룹',
       role: '기능 구현·제출',
       description: '기능 구현·제출',
-      instructions: '구현 및 태스크 제출',
+      instructions: '구현 및 Task 제출',
     },
     {
       id: 'code-review',

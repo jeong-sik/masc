@@ -392,7 +392,7 @@ describe('Relay schema, artifacts, and transport contract', () => {
     const view = render(h(GoalsTab, { subroute: 'goals', onNavigate: vi.fn(), onInspect: vi.fn() }))
     await waitFor(() => {
       expect(view.container.textContent).toContain('Relay Degraded Goal')
-      expect(view.container.textContent).toContain('연결된 태스크 목록을 모두 확인하지 못했습니다.')
+      expect(view.container.textContent).toContain('연결된 Task 목록을 모두 확인하지 못했습니다.')
     })
     // The goals query outgrew the GET URL budget, so the transport falls
     // back to POST; the property under test is one request, not the method.

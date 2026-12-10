@@ -154,7 +154,7 @@ describe('useWorkspaceMediaComposer', () => {
     render(html`<${TasksTab} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const openBtn = await vi.waitFor(() => {
       const btn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-        b.textContent?.includes('+ 새 태스크'),
+        b.textContent?.includes('+ 새 Task'),
       )
       expect(btn).toBeDefined()
       return btn!

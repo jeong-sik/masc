@@ -415,7 +415,7 @@ export type GoalActivity =
 
 export function goalActivitySourceLabel(source: GoalActivitySource): string {
   switch (source) {
-    case 'task': return '태스크'
+    case 'task': return 'Task'
     case 'approval': return '승인'
     case 'runtime': return 'Keeper 실행'
     case 'goal_metadata': return 'Goal 수정'

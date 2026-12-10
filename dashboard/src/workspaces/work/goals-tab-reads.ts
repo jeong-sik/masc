@@ -207,7 +207,7 @@ export function refreshGoalList(reason: FetchReason): Promise<Observed<GoalsQuer
 function decodeVerificationList(raw: unknown): VerificationListRead {
   if (!isRecord(raw)) throw new Error('검증 목록 응답 형식이 잘못되었습니다.')
   if (raw.backlog_error !== undefined && raw.backlog_error !== null) {
-    throw new Error(asNonEmptyString(raw.backlog_error) ?? '태스크 대기열을 읽지 못했습니다.')
+    throw new Error(asNonEmptyString(raw.backlog_error) ?? 'Task 대기열을 읽지 못했습니다.')
   }
   if (!Array.isArray(raw.requests)) throw new Error('응답에서 검증 목록을 확인할 수 없습니다.')
   const items: VerificationRequestItem[] = []

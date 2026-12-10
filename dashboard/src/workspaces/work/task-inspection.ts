@@ -36,16 +36,16 @@ const SERVER_BLANK_ENDS = /^[ \t\n\f\r]+|[ \t\n\f\r]+$/g
 export function decodeTaskInspection(raw: unknown, taskId: string): TaskInspection {
   const asked = taskId.replace(SERVER_BLANK_ENDS, '')
   if (!isRecord(raw) || raw.schema !== INSPECTION_SCHEMA) {
-    throw new Error('태스크 조회 응답 형식이 잘못되었습니다.')
+    throw new Error('Task 조회 응답 형식이 잘못되었습니다.')
   }
   if (raw.task_id !== asked) {
-    throw new Error('태스크 조회 응답이 다른 태스크를 가리킵니다.')
+    throw new Error('Task 조회 응답이 다른 Task를 가리킵니다.')
   }
   const observation = raw.observation
   if (observation === 'backlog' || observation === 'archive') {
     const task = decodeTaskItem(raw.task)
     if (task === null || task.id !== asked || raw.deletion !== null) {
-      throw new Error('태스크 조회 응답의 태스크를 읽을 수 없습니다.')
+      throw new Error('Task 조회 응답의 Task를 읽을 수 없습니다.')
     }
     return { observation, task }
   }
@@ -55,17 +55,17 @@ export function decodeTaskInspection(raw: unknown, taskId: string): TaskInspecti
     const cleanup = deletion?.cleanup
     // The store takes any request time that is not blank, so this does too.
     if (raw.task !== null || requestedAt === null || (cleanup !== 'required' && cleanup !== 'verified')) {
-      throw new Error('태스크 조회 응답의 삭제 기록을 읽을 수 없습니다.')
+      throw new Error('Task 조회 응답의 삭제 기록을 읽을 수 없습니다.')
     }
     return { observation, requestedAt, cleanup }
   }
   if (observation === 'not_observed') {
     if (raw.task !== null || raw.deletion !== null) {
-      throw new Error('태스크 조회 응답이 없다고 한 태스크의 내용을 함께 보냈습니다.')
+      throw new Error('Task 조회 응답이 없다고 한 Task의 내용을 함께 보냈습니다.')
     }
     return { observation }
   }
-  throw new Error('태스크 조회 응답이 모르는 위치를 말합니다.')
+  throw new Error('Task 조회 응답이 모르는 위치를 말합니다.')
 }
 
 export function taskInspectionKey(taskId: string | null): string {
@@ -104,7 +104,7 @@ export function TaskInspectionNotice(props: {
   const id = html`<span className="mono">${taskId}</span>`
   const unread = (reason: string | undefined) => html`
     <div className="wk-notice wk-notice--err" role="alert" data-testid="task-inspection-failed">
-      태스크(${id})가 어디에 있는지 확인하지 못했습니다${reason ? ` · ${reason}` : ''}
+      Task(${id})가 어디에 있는지 확인하지 못했습니다${reason ? ` · ${reason}` : ''}
       <button type="button" className="btn-ghost wk-btn-compact" onClick=${props.onRetry}>다시 확인</button>
     </div>
   `
@@ -112,7 +112,7 @@ export function TaskInspectionNotice(props: {
     case 'loading':
       return html`
         <div className="wk-notice wk-notice--info" role="status" data-testid="task-inspection-loading">
-          목록에 없는 태스크(${id})를 보관함까지 찾는 중…
+          목록에 없는 Task(${id})를 보관함까지 찾는 중…
         </div>
       `
     case 'failed':
@@ -129,14 +129,14 @@ export function TaskInspectionNotice(props: {
         case 'deletion_recorded':
           return html`
             <div className="wk-notice wk-notice--warn" role="status" data-testid="task-deletion-recorded">
-              이 링크가 가리키는 태스크(${id})는 삭제되었습니다.
+              이 링크가 가리키는 Task(${id})는 삭제되었습니다.
               삭제 요청 ${formatRelativeTime(found.requestedAt)} · 뒤처리 ${found.cleanup === 'verified' ? '끝남' : '남음'}
             </div>
           `
         case 'not_observed':
           return html`
             <div className="wk-notice wk-notice--warn" role="status" data-testid="task-not-observed">
-              이 링크가 가리키는 태스크(${id})는 현재 목록과 보관함 어디에도 없습니다.
+              이 링크가 가리키는 Task(${id})는 현재 목록과 보관함 어디에도 없습니다.
             </div>
           `
       }

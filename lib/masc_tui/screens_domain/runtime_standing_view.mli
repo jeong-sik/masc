@@ -17,11 +17,20 @@ val cause_label :
 (** The provider stated no reason for refusing every request, so a refusal on
     a blocked account is never relabeled as a credential or a payment. *)
 
+val reason_label : lang:Say.lang -> Wire_runtime_standing.t -> string
+(** The state and, when the server names one, its cause. *)
+
 val short_label :
   lang:Say.lang -> now_unix:float -> Wire_runtime_standing.t -> string
 (** The state and the cause of a block or a deferral; a deferral with an end
     time adds how long until it ends. An account block names its cause
-    alone. *)
+    alone: the Quotas tab already lists it under the accounts held back. *)
+
+val runtime_label :
+  lang:Say.lang -> now_unix:float -> Wire_runtime_standing.t -> string
+(** What a Runtime screen row says of a held-back runtime: [short_label],
+    except that an account block names the state too, since no group around
+    the row says so. *)
 
 val detail_label :
   lang:Say.lang ->

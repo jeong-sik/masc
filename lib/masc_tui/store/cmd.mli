@@ -97,7 +97,7 @@ type get_request =
     }
   | Get_keeper_cache_outcome of { keeper : string; turn_ref : string }
   | Get_keeper_next_request of { keeper : string }
-  | Get_keeper_prompt_captures of { keeper : string; limit : int option }
+  | Get_keeper_prompt_captures of { keeper : string; limit : int }
   | Get_keeper_prompt_capture of { keeper : string; turn_ref : string }
   | Get_keeper_prompt_diff of {
       keeper : string;

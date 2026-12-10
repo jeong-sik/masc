@@ -27,9 +27,8 @@ let keeper_cache_outcome_path ~keeper ~turn_ref =
 let keeper_next_request_path ~keeper =
   Printf.sprintf "/api/v1/keepers/%s/next-request" (percent_encode keeper)
 
-let keeper_prompt_captures_path ~keeper ?(limit = 60) () =
-  Printf.sprintf "/api/v1/keepers/%s/prompt-captures?limit=%d"
-    (percent_encode keeper) (max 1 limit)
+let keeper_prompt_captures_path ~keeper ~limit =
+  Prompt_captures_graphql_query.get_path ~keeper ~limit:(max 1 limit)
 
 let keeper_prompt_capture_path ~keeper ~turn_ref =
   Printf.sprintf "/api/v1/keepers/%s/prompt-capture?turn_ref=%s"
@@ -2465,7 +2464,6 @@ type prompt_index_entry = {
   pie_trace_id : string;
   pie_absolute_turn : int;
   pie_captured_at_unix : float;
-  pie_block_count : int;
   pie_total_block_bytes : int;
   pie_assembled_bytes : int;
   pie_has_assembled : bool;
@@ -2477,85 +2475,91 @@ type prompt_index_entry = {
 
 type prompt_capture_index = {
   pci_keeper : string;
-  pci_count : int;
   pci_skipped_rows : int;
   pci_entries : prompt_index_entry list;
 }
 
-let decode_prompt_index_block json =
-  let* raw_id = required_nonblank_string json "id" in
+let prompt_capture_nonblank field value =
+  match String.trim value with
+  | "" ->
+      Error (Printf.sprintf "keeperPromptCaptures %s must not be blank" field)
+  | trimmed -> Ok trimmed
+
+let decode_prompt_index_block (row : Prompt_captures_graphql_t.block) =
+  let* raw_id = prompt_capture_nonblank "blocks[].id" row.id in
   let* pib_id = Prompt_block_id.of_string raw_id in
-  let* pib_bytes = required_nonnegative_int_field json "bytes" in
-  let* pib_sha256 = required_sha256_field json "sha256" in
-  let* pib_destination =
-    decode_prompt_block_destination ~field:"destination" json
+  let* pib_bytes = nonnegative ~what:"keeperPromptCaptures blocks[].bytes" row.bytes in
+  let* raw_sha256 = prompt_capture_nonblank "blocks[].sha256" row.sha256 in
+  let* pib_sha256 = validate_sha256_hex ~field:"sha256" raw_sha256 in
+  let pib_destination =
+    match row.destination with
+    | Prompt_captures_graphql_t.Block_dest_system_prompt -> Dest_system_prompt
+    | Prompt_captures_graphql_t.Block_dest_extra_context -> Dest_extra_context
   in
   Ok { pib_id; pib_bytes; pib_sha256; pib_destination }
 
-let decode_prompt_index_entry json =
-  let* pie_turn_ref = required_nonblank_string json "turn_ref" in
-  let* pie_trace_id = required_nonblank_string json "trace_id" in
-  let* pie_absolute_turn = required_nonnegative_int_field json "absolute_turn" in
+let decode_prompt_index_entry (row : Prompt_captures_graphql_t.entry) =
+  let* pie_turn_ref = prompt_capture_nonblank "entries[].turnRef" row.turn_ref in
+  let* pie_trace_id = prompt_capture_nonblank "entries[].traceId" row.trace_id in
+  let* pie_absolute_turn =
+    nonnegative ~what:"keeperPromptCaptures entries[].absoluteTurn" row.absolute_turn
+  in
   let* () =
     require_turn_ref_matches ~field:"turn_ref" ~raw_turn_ref:pie_turn_ref
       ~trace_id:pie_trace_id ~absolute_turn:pie_absolute_turn
   in
-  let* pie_captured_at_unix = required_finite_float json "captured_at" in
-  let* pie_block_count = required_nonnegative_int_field json "block_count" in
+  let* pie_captured_at_unix =
+    if Float.is_finite row.captured_at then Ok row.captured_at
+    else Error "keeperPromptCaptures entries[].capturedAt must be finite"
+  in
   let* pie_total_block_bytes =
-    required_nonnegative_int_field json "total_block_bytes"
+    nonnegative ~what:"keeperPromptCaptures entries[].totalBlockBytes" row.total_block_bytes
   in
   let* pie_assembled_bytes =
-    required_nonnegative_int_field json "assembled_bytes"
+    nonnegative ~what:"keeperPromptCaptures entries[].assembledBytes" row.assembled_bytes
   in
-  let* pie_has_assembled = required_bool_field json "has_assembled" in
   let* pie_system_prompt_bytes =
-    required_nonnegative_int_field json "system_prompt_bytes"
+    nonnegative ~what:"keeperPromptCaptures entries[].systemPromptBytes"
+      row.system_prompt_bytes
   in
-  let* pie_has_system_prompt = required_bool_field json "has_system_prompt" in
-  let* pie_ordinary_memory_ids =
-    match member "ordinary_memory_ids" json with
-    | `Null -> Ok None
-    | _ -> Result.map Option.some (required_string_list json "ordinary_memory_ids")
-  in
-  let* raw_blocks = required_list_field json "blocks" in
-  let* pie_blocks = decode_list "blocks" decode_prompt_index_block raw_blocks in
-  if not (Int.equal pie_block_count (List.length pie_blocks)) then
-    Error
-      (Printf.sprintf "prompt-captures entry %s: block_count %d != %d"
-         pie_turn_ref pie_block_count (List.length pie_blocks))
-  else
-    Ok
-      {
-        pie_turn_ref;
-        pie_trace_id;
-        pie_absolute_turn;
-        pie_captured_at_unix;
-        pie_block_count;
-        pie_total_block_bytes;
-        pie_assembled_bytes;
-        pie_has_assembled;
-        pie_system_prompt_bytes;
-        pie_has_system_prompt;
-        pie_ordinary_memory_ids;
-        pie_blocks;
-      }
+  let* pie_blocks = decode_list "blocks" decode_prompt_index_block row.blocks in
+  Ok
+    {
+      pie_turn_ref;
+      pie_trace_id;
+      pie_absolute_turn;
+      pie_captured_at_unix;
+      pie_total_block_bytes;
+      pie_assembled_bytes;
+      pie_has_assembled = row.has_assembled;
+      pie_system_prompt_bytes;
+      pie_has_system_prompt = row.has_system_prompt;
+      pie_ordinary_memory_ids = row.ordinary_memory_ids;
+      pie_blocks;
+    }
 
 let decode_prompt_capture_index json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* () = require_schema body "masc.prompt-capture-index.v1" in
-  let* pci_keeper = required_nonblank_string body "keeper" in
-  let* pci_count = required_nonnegative_int_field body "count" in
-  let* pci_skipped_rows = required_nonnegative_int_field body "skipped_rows" in
-  let* raw_entries = required_list_field body "entries" in
-  let* pci_entries =
-    decode_list "entries" decode_prompt_index_entry raw_entries
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Prompt_captures_graphql_t.query_root) =
+    try
+      Ok
+        (Prompt_captures_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("keeperPromptCaptures GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("keeperPromptCaptures GraphQL JSON error: " ^ msg)
   in
-  if not (Int.equal pci_count (List.length pci_entries)) then
-    Error
-      (Printf.sprintf "prompt-captures count %d != entries length %d" pci_count
-         (List.length pci_entries))
-  else Ok { pci_keeper; pci_count; pci_skipped_rows; pci_entries }
+  let index = root.Prompt_captures_graphql_t.keeper_prompt_captures in
+  let* pci_keeper = prompt_capture_nonblank "keeper" index.keeper in
+  let* pci_skipped_rows =
+    nonnegative ~what:"keeperPromptCaptures skippedRows" index.skipped_rows
+  in
+  let* pci_entries =
+    decode_list "entries" decode_prompt_index_entry index.entries
+  in
+  Ok { pci_keeper; pci_skipped_rows; pci_entries }
 
 type prompt_captured_block = {
   pcb_id : Prompt_block_id.t;

@@ -486,8 +486,8 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
             match Observed.to_option st.prompt_captures with
             | Some idx ->
                 Ops_common.say model
-                  ~ko:(Printf.sprintf " · 캡처 %d턴" idx.pci_count)
-                  ~en:(Printf.sprintf " · %d captured" idx.pci_count)
+                  ~ko:(Printf.sprintf " · 캡처 %d턴" (List.length idx.pci_entries))
+                  ~en:(Printf.sprintf " · %d captured" (List.length idx.pci_entries))
             | None -> ""
           in
           let compare_s =

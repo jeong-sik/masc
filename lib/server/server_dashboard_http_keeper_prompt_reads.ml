@@ -281,7 +281,7 @@ let handle_prompt_captures_get state req reqd name =
   else (
     let limit_result =
       match Server_utils.query_param req "limit" with
-      | None -> Ok 50
+      | None -> Ok Keeper_prompt_capture.default_index_limit
       | Some raw ->
         (match int_of_string_opt raw with
          | Some n when n >= 1 -> Ok (Int.min n Limits.trajectory_max_limit)

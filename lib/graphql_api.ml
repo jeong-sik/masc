@@ -78,6 +78,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "keeperToolStats", Masc_domain.CanReadState)
   ; ("Query", "keeperTurnRecords", Masc_domain.CanReadState)
   ; ("Query", "keeperCheckpoints", Masc_domain.CanAdmin)
+  ; ("Query", "keeperPromptCaptures", Masc_domain.CanAdmin)
   ; ("Query", "runtimeConfigRaw", Masc_domain.CanAdmin)
   ; ("Query", "runtimeParams", Masc_domain.CanReadState)
   ; ("Query", "laneRuns", Masc_domain.CanAdmin)
@@ -8837,6 +8838,130 @@ let keeper_checkpoints_typ =
             t.inventory.history_errors)
       ]
 
+(* The lightweight index of a Keeper's captured prompts: which turns were
+   captured and the size of each block, never the text. The route
+   [GET /api/v1/keepers/<name>/prompt-captures] reads the same
+   [Keeper_prompt_capture.list_recent]. Both answer to [CanAdmin], because the
+   index names the memory facts that went into a prompt. *)
+let prompt_block_destination_name = function
+  | Keeper_prompt_capture.System_prompt -> "SYSTEM_PROMPT"
+  | Keeper_prompt_capture.Extra_context -> "EXTRA_CONTEXT"
+
+let prompt_block_destination_typ =
+  Schema.enum "PromptBlockDestination"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (prompt_block_destination_name v) ~value:v)
+         Keeper_prompt_capture.all_of_block_destination)
+
+let prompt_capture_index_block_typ =
+  Schema.obj "PromptCaptureIndexBlock"
+    ~fields:
+      [ Schema.field "id"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (b : Keeper_prompt_capture.index_block) ->
+            Prompt_block_id.to_string b.ib_id)
+      ; Schema.field "bytes"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (b : Keeper_prompt_capture.index_block) -> b.ib_bytes)
+      ; Schema.field "sha256"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (b : Keeper_prompt_capture.index_block) ->
+            b.ib_sha256)
+      ; Schema.field "destination"
+          ~typ:(Schema.non_null prompt_block_destination_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (b : Keeper_prompt_capture.index_block) ->
+            b.ib_destination)
+      ]
+
+let prompt_capture_index_entry_typ =
+  Schema.obj "PromptCaptureIndexEntry"
+    ~fields:
+      [ Schema.field "turnRef"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Keeper_prompt_capture.index_entry) ->
+            Ids.Turn_ref.to_string e.ie_turn_ref)
+      ; Schema.field "traceId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Keeper_prompt_capture.index_entry) ->
+            e.ie_trace_id)
+      ; Schema.field "absoluteTurn"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Keeper_prompt_capture.index_entry) ->
+            e.ie_absolute_turn)
+      ; Schema.field "capturedAt"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Keeper_prompt_capture.index_entry) ->
+            e.ie_captured_at)
+      ; Schema.field "blocks"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null prompt_capture_index_block_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Keeper_prompt_capture.index_entry) ->
+            e.ie_blocks)
+      ; Schema.field "ordinaryMemoryIds"
+          ~typ:(Schema.list (Schema.non_null Schema.string))
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Keeper_prompt_capture.index_entry) ->
+            e.ie_ordinary_memory_ids)
+      ; Schema.field "totalBlockBytes"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Keeper_prompt_capture.index_entry) ->
+            e.ie_total_block_bytes)
+      ; Schema.field "assembledBytes"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Keeper_prompt_capture.index_entry) ->
+            e.ie_assembled_bytes)
+      ; Schema.field "hasAssembled"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Keeper_prompt_capture.index_entry) ->
+            e.ie_has_assembled)
+      ; Schema.field "systemPromptBytes"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Keeper_prompt_capture.index_entry) ->
+            e.ie_system_prompt_bytes)
+      ; Schema.field "hasSystemPrompt"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Keeper_prompt_capture.index_entry) ->
+            e.ie_has_system_prompt)
+      ]
+
+let prompt_capture_index_typ =
+  Schema.obj "PromptCaptureIndex"
+    ~fields:
+      [ Schema.field "keeper"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Keeper_prompt_capture.index_page) -> p.ip_keeper)
+      ; Schema.field "skippedRows"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Keeper_prompt_capture.index_page) ->
+            p.ip_skipped_rows)
+      ; Schema.field "entries"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null prompt_capture_index_entry_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Keeper_prompt_capture.index_page) ->
+            p.ip_entries)
+      ]
+
 (* The runtime.toml the server reads now: where it is, the revision a save must
    name, and its text. [Runtime.load_config_observation] reads all three from one
    read, so the revision belongs to exactly that text. *)
@@ -12168,6 +12293,35 @@ let schema : ctx Schema.schema =
                        -> Error msg
                      | Error Keeper_checkpoint_inventory.Keeper_not_found ->
                          Error (Printf.sprintf "keeper %S not found" keeper))))
+    ; Schema.io_field "keeperPromptCaptures"
+        ~typ:(Schema.non_null prompt_capture_index_typ)
+        ~args:
+          Arg.
+            [ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string)
+            ; Arg.arg "limit" ~typ:Arg.int
+            ]
+        ~resolve:(fun info () keeper limit ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"keeperPromptCaptures"
+          with
+          | Error msg -> Error msg
+          | Ok live ->
+              let limit =
+                Option.value ~default:Keeper_prompt_capture.default_index_limit
+                  limit
+                |> max 1
+                |> min Server_dashboard_http_keeper_read_limits.trajectory_max_limit
+              in
+              Result.join
+                (read_readable_keeper ~submit:Domain_pool_ref.submit_cpu_or_inline
+                   ~name:__FUNCTION__ live keeper (fun () ->
+                     match
+                       Keeper_prompt_capture.list_recent
+                         ~config:live.workspace_config ~keeper ~limit
+                     with
+                     | Ok page -> Ok page
+                     | Error error ->
+                         Error (Keeper_prompt_capture.read_error_to_string error))))
     ; Schema.io_field "publishedArtifactChecks"
         ~typ:(Schema.non_null artifact_checks_result_typ)
         ~args:Arg.[]

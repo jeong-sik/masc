@@ -9386,13 +9386,13 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   in
   let capture n ids : Wire_keeper_context.prompt_index_entry =
     { pie_turn_ref = "trace#" ^ string_of_int n; pie_trace_id = "trace";
-      pie_absolute_turn = n; pie_captured_at_unix = Float.of_int n; pie_block_count = 0;
+      pie_absolute_turn = n; pie_captured_at_unix = Float.of_int n;
       pie_total_block_bytes = 0; pie_assembled_bytes = 0; pie_has_assembled = false;
       pie_system_prompt_bytes = 0; pie_has_system_prompt = false;
       pie_ordinary_memory_ids = ids; pie_blocks = [] } in
   let entries = List.init 11 (fun i -> capture (11 - i) (if i = 0 then Some ["f-hot"] else None)) in
   let index : Wire_keeper_context.prompt_capture_index =
-    {pci_keeper = "alpha"; pci_count = 11; pci_skipped_rows = 0; pci_entries = entries} in
+    {pci_keeper = "alpha"; pci_skipped_rows = 0; pci_entries = entries} in
   let searched trace turn count : Wire_knowledge.memory_search_turn =
     {search_turn_ref = Ids.Turn_ref.make ~trace_id:trace ~absolute_turn:turn;
      search_recorded_at = Float.of_int turn; search_count = count} in
@@ -38757,7 +38757,7 @@ let () =
                 [
                   ( "prompt captures",
                     Cmd.Get_keeper_prompt_captures
-                      { keeper = "k1"; limit = Some 20 } );
+                      { keeper = "k1"; limit = 20 } );
                   ( "prompt capture",
                     Cmd.Get_keeper_prompt_capture
                       { keeper = "k1"; turn_ref = "t-1" } );

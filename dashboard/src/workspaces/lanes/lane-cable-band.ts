@@ -4,13 +4,14 @@
  * the rack among its own buttons.
  *
  * A cable is drawn from what the server answered about it (`Query.patchbay`): its two jacks, its wake
- * mode, its last firing, and whether anything in the running server rings its source jack. The band
- * never reads a Keeper's wake reason to guess that a cable caused it.
+ * mode, what narrows its firing, its last firing, and whether anything in the running server rings its
+ * source jack. The band never reads a Keeper's wake reason to guess that a cable caused it.
  */
 
 import { TimeAgo } from '../../components/common/time-ago'
 import { html } from '../../lib/html'
 import { cableReceiverOf, type LaneCableDirection, type LaneCableLink } from './lane-patch-reach'
+import { laneCableConditions } from './lane-cable-conditions'
 import { laneCableGoalSource } from './lane-cable-goal'
 import type { LaneCableFields, LanePatchLink } from './lanes-patch-links'
 import { shortJackLabel, WAKE_OPTIONS, type PatchbayWakeMode } from './patchbay-model'
@@ -261,6 +262,7 @@ export function LaneCableBand(props: LaneCableBandProps) {
           const patchName = row.patch.name || row.patch.id
           const effect = laneCableEffect(row)
           const silent = laneCableSilence(row) !== null
+          const conditions = laneCableConditions(row.cable, props.goalTitleOf)
           return html`
             <li
               key=${`${row.patch.id}/${row.cable.id}`}
@@ -286,6 +288,18 @@ export function LaneCableBand(props: LaneCableBandProps) {
                 <span className="ln-cable-patch">${patchName}</span>
               </button>
               <span className="ln-cable-wake">${wakeLabel(row.cable.wake)}</span>
+              ${conditions.length > 0 && html`
+                <span className="ln-cable-conds" data-testid=${`lane-cable-conds-${props.laneId}-${row.patch.id}/${row.cable.id}`}>
+                  ${conditions.map((condition) => html`
+                    <span
+                      key=${condition.kind}
+                      className="ln-cable-cond"
+                      data-kind=${condition.kind}
+                      title=${`${condition.label} (${condition.setting})`}
+                    >${condition.label}</span>
+                  `)}
+                </span>
+              `}
               ${renderLastFire(row, props.firingsUnread, goalSource !== null ? goalSource.goalId : null)}
               ${peerLane !== null && html`
                 <span className="ln-cable-peer">

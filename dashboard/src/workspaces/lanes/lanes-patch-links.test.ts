@@ -57,6 +57,9 @@ function cableOf(id: string, source: WireModule, sink: WireModule): WireCable {
     from: { module: source, port: 'ALL' },
     to: { module: sink },
     wake: 'NOW',
+    whenFilter: 'any',
+    excludeActor: false,
+    gate: null,
     lastSubjectKey: null,
     lastFiredAt: null,
   }
@@ -96,6 +99,20 @@ describe("the list's read of the patches: the module at each end of a cable", ()
       expect([row.id, decoded.get(`${row.id}-source`)]).toEqual([row.id, { source: row.end, sink: qa }])
       expect([row.id, decoded.get(`${row.id}-sink`)]).toEqual([row.id, { source: qa, sink: row.end }])
     }
+  })
+
+  it('carries what narrows a cable as the server answered it', async () => {
+    answerWith([
+      cableOf('open', KEEPER_SINK, KEEPER_SINK),
+      { ...cableOf('narrowed', KEEPER_SINK, KEEPER_SINK), whenFilter: 'goal:g-1', excludeActor: true, gate: 'approval_clear' },
+    ])
+    const res = await read()
+    if (!res.ok) throw new Error(res.error.message)
+    const settings = res.value.patches.flatMap((patch) => patch.cables).map((cable) => [cable.id, cable.whenFilter, cable.excludeActor, cable.gate])
+    expect(settings).toEqual([
+      ['open', 'any', false, null],
+      ['narrowed', 'goal:g-1', true, 'approval_clear'],
+    ])
   })
 
   it.each<readonly [string, WireModule, string]>([

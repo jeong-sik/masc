@@ -1012,6 +1012,77 @@ let test_a_missing_keepers_directory_keeps_waiting_items () =
   Alcotest.(check (list string)) "it took the first item; the second waits"
     [ "ev-wait-2" ] (inbox ())
 
+(* §7.8: a keepers directory that exists but cannot be listed reads like a
+   missing one. Its members are unread, so a routing pass keeps the waiting
+   item and queues the new one; once it lists again, the drain delivers. *)
+let test_an_unlistable_keepers_directory_keeps_waiting_items () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let inbox = seed_one_waiting_review ~base_path ~config_root in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let restore () = Unix.chmod keepers_dir 0o755 in
+  Unix.chmod keepers_dir 0o000;
+  (match Sys.readdir keepers_dir with
+  | (_ : string array) ->
+      restore ();
+      Alcotest.fail
+        "mode 000 did not stop listing the keepers directory: the suite runs \
+         as root"
+  | exception Sys_error _ -> ());
+  let now = 1_700_000_700.0 in
+  Fun.protect ~finally:restore (fun () ->
+      emit ~config ~now
+        (submitted ~event_id:"ev-wait-2" ~subject_key:"task-2" ~actor:"author-b"));
+  Alcotest.(check (list string))
+    "both items wait while the keepers directory cannot be listed"
+    [ "ev-wait-1"; "ev-wait-2" ] (inbox ());
+  Alcotest.(check int) "no one is woken" 0 (schedule_count config);
+  Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-a" ();
+  Alcotest.(check int) "listed again, rev-a's drain wakes it" 1
+    (schedule_count config);
+  Alcotest.(check (list string)) "it took the first item; the second waits"
+    [ "ev-wait-2" ] (inbox ())
+
+(* §7.8: a Keeper declaration refused for its deny list still says its
+   group, so only that group's members are unread. Reviewers, which the
+   refused Keeper does not declare, still say all_idle; builders, which it
+   declares, do not. *)
+let test_a_refused_declaration_leaves_only_its_group_unread () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let groups_dir = Filename.concat config_root "groups" in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  write_raw (Filename.concat groups_dir "reviewers.toml") reviewers_group_toml;
+  write_raw (Filename.concat groups_dir "builders.toml")
+    "[group]\nname = \"Builders\"\ndescription = \"\"\ninstructions = \"\"\ngoals = []\n";
+  write_raw (Filename.concat keepers_dir "rev-a.toml")
+    "[keeper]\nname = \"rev-a\"\ngroup = \"reviewers\"\ninstructions = \"review\"\n";
+  write_raw (Filename.concat keepers_dir "bld-a.toml")
+    "[keeper]\nname = \"bld-a\"\ngroup = \"builders\"\ninstructions = \"build\"\n";
+  write_raw (Filename.concat keepers_dir "bld-refused.toml")
+    "[keeper]\nname = \"bld-refused\"\ngroup = \"builders\"\n\
+     instructions = \"build\"\n\n[keeper.tools]\ndeny = [\"no-such-tool\"]\n";
+  write_raw
+    (Filename.concat (Filename.concat config_root "patches") "idle-watch.toml")
+    "[patch]\nname = \"Idle Watch\"\ndescription = \"\"\nenabled = true\n\
+     operator_authority = false\n\n\
+     [[cables]]\nid = \"c-rev-idle\"\nfrom = \"group:reviewers.out.all_idle\"\n\
+     to = \"keeper:coordinator.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
+     exclude_actor = false\n\n\
+     [[cables]]\nid = \"c-bld-idle\"\nfrom = \"group:builders.out.all_idle\"\n\
+     to = \"keeper:overseer.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
+     exclude_actor = false\n";
+  let carried keeper_name =
+    match Patchbay_runtime.carry_file_path ~config_root ~keeper_name with
+    | Ok path -> Sys.file_exists path
+    | Error e -> Alcotest.fail e
+  in
+  let now = 1_700_000_950.0 in
+  Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-a" ();
+  Alcotest.(check bool) "reviewers, not declared by the refused Keeper, say all_idle"
+    true (carried "coordinator");
+  Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"bld-a" ();
+  Alcotest.(check bool) "builders, declared by it, do not" false
+    (carried "overseer")
+
 (* §7.14: a pass that saved its state writes the schedules of the wakes the
    state counts as sent, even when its caller is cancelled right after the
    save. Here the caller's switch fails as soon as the state file appears,
@@ -2248,6 +2319,10 @@ let () =
             `Quick test_an_unreadable_group_file_keeps_its_waiting_items
         ; Alcotest.test_case "a missing keepers directory keeps waiting items"
             `Quick test_a_missing_keepers_directory_keeps_waiting_items
+        ; Alcotest.test_case "an unlistable keepers directory keeps waiting items"
+            `Quick test_an_unlistable_keepers_directory_keeps_waiting_items
+        ; Alcotest.test_case "a refused declaration leaves only its group unread"
+            `Quick test_a_refused_declaration_leaves_only_its_group_unread
         ; Alcotest.test_case "a cancelled caller still writes its saved wakes"
             `Quick test_a_cancelled_caller_still_writes_its_saved_wakes
         ; Alcotest.test_case "corrupt patchbay-state.json refused without overwrite"

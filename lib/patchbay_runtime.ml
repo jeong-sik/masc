@@ -630,60 +630,117 @@ type roster_load = {
   group_listing : (unit, string) result;
 }
 
-(* A group whose file cannot be read, or any group while the keepers
-   directory or a Keeper declaration cannot be read, has members that could
-   not be read: the roster says so and why, instead of reading as a group with
-   no members. A group with no file has no members whatever the Keepers
-   declare, so an unread keepers directory leaves it known to be empty. *)
-let load_rosters ~base_path ~config_root : roster_load =
-  let scan = Keeper_group_config.scan_dir ~config_root in
-  let group_table = Hashtbl.create (max 4 (List.length scan.groups)) in
-  List.iter (fun (gid, res) -> Hashtbl.replace group_table gid res) scan.groups;
-  let snap = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
-  let names = Keeper_types_profile.snapshot_configured_keeper_names snap in
-  let by_group, unread_keepers =
-    List.fold_left
-      (fun (acc, unread) keeper_name ->
-        match
-          Keeper_types_profile.snapshot_keeper_declaration snap keeper_name
-        with
-        | Error detail ->
-            ( acc,
-              Printf.sprintf "Keeper %s's declaration: %s" keeper_name
-                (Keeper_types_profile.keeper_toml_load_error_to_string detail)
-              :: unread )
-        | Ok (decl : Keeper_types_profile.keeper_declaration) -> (
+(* Which groups a Keeper whose declaration is refused leaves unread: the ones
+   its files declare when every file says, every group otherwise. A declared
+   group with no group file, or no group, takes no member, so it stays read. *)
+type unread_scope = Every_group | Only_groups of Patchbay_first_class.slug list
+
+let unread_scope_of_refused ~group_table readings =
+  let declared =
+    List.fold_right
+      (fun reading acc ->
+        match (reading, acc) with
+        | _, None | Keeper_types_profile.Group_not_read, _ -> None
+        | Keeper_types_profile.Group_declared raw_group, Some groups -> (
             match
               Keeper_group_config.resolve_membership ~groups:group_table
-                ~raw_group:decl.declared_group
+                ~raw_group
             with
-            | Keeper_group_config.Member group ->
-                let gid_str = Patchbay_first_class.slug_to_string group.id in
-                let st = keeper_status ~base_path keeper_name in
-                ( StringMap.update gid_str
-                    (function
-                      | None -> Some [ (keeper_name, st) ]
-                      | Some prev -> Some ((keeper_name, st) :: prev))
-                    acc,
-                  unread )
-            (* A Keeper in an unreadable group: that group's roster says
-               its file could not be read. *)
+            | Keeper_group_config.Member group -> Some (group.id :: groups)
+            (* An unreadable group's own roster already says so. *)
             | Keeper_group_config.No_group
             | Keeper_group_config.Missing_group _
             | Keeper_group_config.Invalid_group_reference _
             | Keeper_group_config.Unreadable_group _ ->
-                (acc, unread)))
-      (StringMap.empty, []) names
+                Some groups))
+      readings (Some [])
   in
-  let unread_keepers =
-    match Keeper_types_profile.snapshot_keepers_listing snap with
-    | Ok () -> List.rev unread_keepers
-    | Error detail -> ("the Keeper listing: " ^ detail) :: List.rev unread_keepers
+  match (readings, declared) with
+  | [], _ | _, None -> Every_group
+  | _ :: _, Some groups -> Only_groups groups
+
+let scope_covers scope gid =
+  match scope with
+  | Every_group -> true
+  | Only_groups groups -> List.exists (Patchbay_first_class.equal_slug gid) groups
+
+(* A group whose file cannot be read has members that could not be read, and
+   so has every group while the keepers directory cannot be listed. A refused
+   Keeper declaration leaves unread the groups its files declare, or every
+   group when a file does not say. The roster says so and why, instead of
+   reading as a group with no members. A group with no file has no members
+   whatever the Keepers declare, so it stays known to be empty. Only the
+   snapshot's [Sys_error] is read here as an unlisted directory: other
+   snapshot readers still see it raised. *)
+let load_rosters ~base_path ~config_root : roster_load =
+  let scan = Keeper_group_config.scan_dir ~config_root in
+  let group_table = Hashtbl.create (max 4 (List.length scan.groups)) in
+  List.iter (fun (gid, res) -> Hashtbl.replace group_table gid res) scan.groups;
+  let keeper_listing_unread detail =
+    (Every_group, "the Keeper listing: " ^ detail)
   in
-  let keepers_reading =
-    match unread_keepers with
+  let by_group, unread =
+    match Keeper_types_profile.read_keeper_profile_snapshot ~base_path with
+    | exception Sys_error detail ->
+        (StringMap.empty, [ keeper_listing_unread detail ])
+    | snap ->
+        let by_group, unread =
+          List.fold_left
+            (fun (acc, unread) keeper_name ->
+              match
+                Keeper_types_profile.snapshot_keeper_declaration snap
+                  keeper_name
+              with
+              | Error detail ->
+                  ( acc,
+                    ( unread_scope_of_refused ~group_table
+                        (Keeper_types_profile.snapshot_declared_groups snap
+                           keeper_name),
+                      Printf.sprintf "Keeper %s's declaration: %s" keeper_name
+                        (Keeper_types_profile.keeper_toml_load_error_to_string
+                           detail) )
+                    :: unread )
+              | Ok (decl : Keeper_types_profile.keeper_declaration) -> (
+                  match
+                    Keeper_group_config.resolve_membership ~groups:group_table
+                      ~raw_group:decl.declared_group
+                  with
+                  | Keeper_group_config.Member group ->
+                      let gid_str =
+                        Patchbay_first_class.slug_to_string group.id
+                      in
+                      let st = keeper_status ~base_path keeper_name in
+                      ( StringMap.update gid_str
+                          (function
+                            | None -> Some [ (keeper_name, st) ]
+                            | Some prev -> Some ((keeper_name, st) :: prev))
+                          acc,
+                        unread )
+                  (* A Keeper in an unreadable group: that group's roster
+                     says its file could not be read. *)
+                  | Keeper_group_config.No_group
+                  | Keeper_group_config.Missing_group _
+                  | Keeper_group_config.Invalid_group_reference _
+                  | Keeper_group_config.Unreadable_group _ ->
+                      (acc, unread)))
+            (StringMap.empty, [])
+            (Keeper_types_profile.snapshot_configured_keeper_names snap)
+        in
+        let unread = List.rev unread in
+        ( by_group,
+          match Keeper_types_profile.snapshot_keepers_listing snap with
+          | Ok () -> unread
+          | Error detail -> keeper_listing_unread detail :: unread )
+  in
+  let keepers_reading gid =
+    match
+      List.filter_map
+        (fun (scope, reason) ->
+          if scope_covers scope gid then Some reason else None)
+        unread
+    with
     | [] -> Patchbay_engine.Every_member_read
-    | unread -> Patchbay_engine.Members_unread (String.concat "; " unread)
+    | reasons -> Patchbay_engine.Members_unread (String.concat "; " reasons)
   in
   let rosters =
     List.map
@@ -705,7 +762,7 @@ let load_rosters ~base_path ~config_root : roster_load =
               members =
                 Option.value ~default:[] (StringMap.find_opt gid_str by_group)
                 |> List.sort (fun (a, _) (b, _) -> String.compare a b);
-              reading = keepers_reading;
+              reading = keepers_reading gid;
             })
       scan.groups
   in
@@ -1576,7 +1633,8 @@ let execute_effect ~(config : Workspace.config) ~config_root ~now
    the next same value would stall with no turn behind it. On the server's
    domain they run on a fiber of the server and the caller waits for them;
    a cancelled caller stops waiting, not the effects. Elsewhere they run on
-   the caller's fiber with its cancellation held off. *)
+   the caller's fiber with its cancellation held off. Call it only from an
+   Eio fiber: it uses [Eio.Cancel.protect] and [Eio.Fiber.fork]. *)
 let run_saved_effects (work : unit -> unit) =
   let guarded () =
     try work () with
@@ -1896,7 +1954,7 @@ let emit_produced ~label ~config ?now event =
   Option.iter (emit_best_effort ~label ~config ?now) (produced ~label event)
 
 (* Every member idle can only be said of a group whose members were all
-   read. *)
+   read: [Error] says why they were not. *)
 let group_all_members_idle ~base_path ~config_root ~group_id =
   let { rosters; group_listing = _ } = load_rosters ~base_path ~config_root in
   match
@@ -1905,16 +1963,17 @@ let group_all_members_idle ~base_path ~config_root ~group_id =
         Patchbay_first_class.equal_slug r.group_id group_id)
       rosters
   with
-  | None -> false
-  | Some { reading = Patchbay_engine.Members_unread _; _ } -> false
+  | None -> Ok false
+  | Some { reading = Patchbay_engine.Members_unread reason; _ } -> Error reason
   | Some ({ reading = Patchbay_engine.Every_member_read; _ } as r) ->
-      r.members <> []
-      && List.for_all
-           (fun (_, st) ->
-             match st with
-             | Patchbay_engine.Member_idle -> true
-             | Patchbay_engine.Member_busy -> false)
-           r.members
+      Ok
+        (r.members <> []
+        && List.for_all
+             (fun (_, st) ->
+               match st with
+               | Patchbay_engine.Member_idle -> true
+               | Patchbay_engine.Member_busy -> false)
+             r.members)
 
 let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
   let now = match now with Some t -> t | None -> Time_compat.now () in
@@ -1943,15 +2002,25 @@ let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
                 broadcast_patchbay_updated ~effect_count:(List.length sent);
               (* A [carry] wake starts no turn: a member handed only those
                  is still idle. *)
-              if
-                StringSet.is_empty (woken_by sent)
-                && inbox_empty
-                && group_all_members_idle ~base_path ~config_root
-                     ~group_id:group.id
-              then
-                emit_produced ~label:"group_all_idle" ~config ~now
-                  (Patchbay_producer.Group_all_idle
-                     { event_id = next_event_id ~prefix:"idle"; group_id = group.id })
+              if StringSet.is_empty (woken_by sent) && inbox_empty then (
+                match
+                  group_all_members_idle ~base_path ~config_root
+                    ~group_id:group.id
+                with
+                | Ok false -> ()
+                | Ok true ->
+                    emit_produced ~label:"group_all_idle" ~config ~now
+                      (Patchbay_producer.Group_all_idle
+                         {
+                           event_id = next_event_id ~prefix:"idle";
+                           group_id = group.id;
+                         })
+                | Error reason ->
+                    Log.Keeper.warn
+                      "patchbay_runtime: group %s does not say all_idle: its \
+                       members could not all be read: %s"
+                      (Patchbay_first_class.slug_to_string group.id)
+                      reason)
           | Error detail ->
               Log.Keeper.warn
                 "patchbay_runtime: on_keeper_idle failed keeper=%s: %s"

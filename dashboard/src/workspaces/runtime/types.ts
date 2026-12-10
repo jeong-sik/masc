@@ -1243,12 +1243,30 @@ export function decodeKeeperEfficiencyPayload(raw: unknown): KeeperEfficiencyPay
   return { ...(rec as unknown as KeeperEfficiencyPayload), keepers }
 }
 
+// The server writes one of four refresh states
+// (dashboard_runtime_probe_refresh_state_to_string); any other word refuses
+// the read instead of showing as one of them.
+function decodeProbeRefreshState(rec: Record<string, unknown>, ctx: string): RuntimeProbePayload['refresh_state'] {
+  const state = expectRequiredStringField(rec, 'refresh_state', ctx)
+  switch (state) {
+    case 'fresh':
+    case 'recent':
+    case 'served_stale':
+    case 'warming_up':
+      return state
+    default:
+      throw new Error(`${ctx}: "refresh_state" 는 fresh, recent, served_stale, warming_up 중 하나입니다 (${state} 수신).`)
+  }
+}
+
 export function decodeRuntimeProbePayload(raw: unknown): RuntimeProbePayload {
   const ctx = 'GET /api/v1/dashboard/runtime-probe'
   const rec = expectWireRecord(raw, ctx)
+  const refresh_state = decodeProbeRefreshState(rec, ctx)
   if (rec.probe === undefined) {
     return {
       ...(rec as unknown as RuntimeProbePayload),
+      refresh_state,
       probe: {
         status: 'unavailable',
         probe_ok: false,
@@ -1268,6 +1286,7 @@ export function decodeRuntimeProbePayload(raw: unknown): RuntimeProbePayload {
   const limitations = expectOptionalStringArrayField(probeRec, 'limitations', `${ctx} probe`)
   return {
     ...(rec as unknown as RuntimeProbePayload),
+    refresh_state,
     probe: {
       ...(probeRec as unknown as RuntimeProbePayload['probe']),
       providers,

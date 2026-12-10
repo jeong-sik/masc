@@ -184,6 +184,8 @@ function configCommitWarnings(receipt: CommittedRuntimeTomlConfig, kind: ConfigW
   return warnings
 }
 
+type ProbeFilter = 'all' | 'active_lane' | 'outside_lane'
+
 interface ProbePartitionRow extends RuntimeProbeProviderRow {
   readonly scopeBand: 'active_lane' | 'outside_lane'
 }
@@ -294,9 +296,8 @@ export function LanesTab(props: WorkspaceViewProps) {
   const canAdminLocalConfig = !adminLocked
   const canLaunchFusion = canReadMember
   const [mode, setMode] = useState<LanesMode>(() => resolveInitialMode(props.entityTab))
-  // The probe list opens on the runtimes the lanes use: those are the ones a
-  // Keeper calls. The others are one click away.
-  const [probeFilter, setProbeFilter] = useState<'all' | 'active_lane' | 'outside_lane'>('active_lane')
+  // null until the person picks a band; see `probeFilter` below.
+  const [pickedProbeFilter, setProbeFilter] = useState<ProbeFilter | null>(null)
   const [laneConfigOpen, setLaneConfigOpen] = useState(false)
   const [banner, setBanner] = useState<{ kind: 'err' | 'lane-source-error' | 'write-warning'; text: string } | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -604,6 +605,11 @@ export function LanesTab(props: WorkspaceViewProps) {
 
   const resolvedData = resolvedObs.kind === 'value' ? resolvedObs.data : null
   const probeData = probeObs.kind === 'value' ? probeObs.data : null
+  // The probe list opens on the runtimes the lanes use: those are the ones a
+  // Keeper calls, and the others are one click away. Which runtimes the lanes
+  // use comes from the runtime document; until it is read every row would
+  // fall outside, so the list opens on all of them.
+  const probeFilter: ProbeFilter = pickedProbeFilter ?? (resolvedData === null ? 'all' : 'active_lane')
 
   useEffect(() => {
     if (resolvedData) {
@@ -2037,14 +2043,16 @@ export function LanesTab(props: WorkspaceViewProps) {
                   전체 (${probePartition.all.length})
                 </button>
                 <button type="button" className=${`ap-viewbtn ${probeFilter === 'active_lane' ? 'on' : ''}`} onClick=${() => setProbeFilter('active_lane')}>
-                  활성 레인 (${probePartition.active.length})
+                  레인 안 (${probePartition.active.length})
                 </button>
                 <button type="button" className=${`ap-viewbtn ${probeFilter === 'outside_lane' ? 'on' : ''}`} onClick=${() => setProbeFilter('outside_lane')}>
-                  외부 레인 (${probePartition.outside.length})
+                  레인 밖 (${probePartition.outside.length})
                 </button>
               </div>
               <span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-                ${probeData ? probeRefreshLabel(probeData.refresh_state) : '확인하는 중이에요'}
+                ${probeObs.kind === 'value'
+                  ? probeRefreshLabel(probeObs.data.refresh_state)
+                  : probeObs.kind === 'loading' && canReadMember ? '확인하는 중이에요' : null}
               </span>
             </div>
 

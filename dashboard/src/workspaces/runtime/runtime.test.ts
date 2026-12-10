@@ -1166,6 +1166,11 @@ describe('workspaces/runtime', () => {
     )
     const probeRows = '[data-testid="failover-probes-list"] .vlist-row'
     await vi.waitFor(() => expect(container.querySelector(probeRows)).not.toBeNull())
+    // The list opens on the three runtimes in lanes; all 240 are one click away.
+    const allProbes = Array.from(container.querySelectorAll('[aria-label="프로브 범위 필터"] button'))
+      .find((button) => button.textContent?.trim().startsWith('전체')) as HTMLButtonElement
+    allProbes.click()
+    await vi.waitFor(() => expect(container.querySelectorAll(probeRows).length).toBeGreaterThan(3))
 
     // Strict < 1,000 DOM nodes even with 240 probes!
     const totalDomNodes = container.querySelectorAll('*').length
@@ -4046,7 +4051,7 @@ describe('workspaces/runtime', () => {
         return jsonResponse({ keepers: 'bad' })
       }
       if (url.startsWith('/api/v1/dashboard/runtime-probe')) {
-        return jsonResponse({ probe: { providers: 'not-an-array' } })
+        return jsonResponse({ refresh_state: 'fresh', probe: { providers: 'not-an-array' } })
       }
       if (url.startsWith('/api/v1/runtime/resolved')) {
         return jsonResponse({

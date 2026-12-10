@@ -57,8 +57,11 @@ export function probeStatusView(raw: string): ProbeStatusView {
       return { label: '응답 코드 모름', tone: 'failed' }
     case 'network_error':
       return { label: '연결 안 됨', tone: 'failed' }
+    // The account seal refused the probe's credential before anything was
+    // sent (for example a Runtime registered to a person, probed as the
+    // operator). The server marks it skipped, not failed.
     case 'refused':
-      return { label: '계정 사용 막힘', tone: 'failed' }
+      return { label: '이 계정으로는 확인 안 함', tone: 'skipped' }
     case 'missing_auth':
       return { label: '인증 정보 없음', tone: 'failed' }
     case 'invalid_endpoint':

@@ -2,7 +2,8 @@
  * The parts of Quotas's three tabs (RFC
  * quotas-says-who-works-what-is-usable-and-when-limits-free, D1):
  * - QuotasNowOverview (지금): the turns running now (quotas-now-running.ts),
- *   the Keeper and Exact lane lines and the accounts by the server's standing
+ *   the Exact lane runs open now (quotas-now-lane-runs.ts), the Keeper and
+ *   Exact lane lines and the accounts by the server's standing
  *   (quotas-now-accounts.ts).
  * - QuotasLimitsOverview (한도): quota availability grouped by provider pool.
  *   Official client logins of many accounts fold into one row without raw
@@ -16,6 +17,7 @@
 
 import { html } from '../../lib/html'
 import { useMemo, useState } from 'react'
+import type { Observed } from '../../core'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import type { WorkspaceInspectPayload } from '../types'
 import { formatLocalReleaseTime, formatReleaseSummary } from './quota-rest-groups'
@@ -40,6 +42,8 @@ import {
 import { NowAccountStandings, NowLaneLines, type NowStandingsProps } from './quotas-now-accounts'
 import { NowRunningTurns } from './quotas-now-running'
 import type { RunningTurnsRead } from './use-running-turns'
+import { NowLaneRuns } from './quotas-now-lane-runs'
+import type { LaneRunsResponse } from '../../api/dashboard-exact-lane-runs'
 import { readNotice, Section, TableToggle, type OverviewRead } from './quotas-overview-parts'
 import { TokensSection } from './quotas-tokens'
 import {
@@ -815,11 +819,14 @@ function useRuntimeNames(
   )
 }
 
-/** The now tab: the turns running now, the Keeper and Exact lane lines, and
- *  the accounts by the server's standing. */
+/** The now tab: the turns running now, the Exact lane runs open now, the
+ *  Keeper and Exact lane lines, and the accounts by the server's standing. */
 export interface QuotasNowOverviewProps extends QuotasOverviewProps {
   /** The turns read and the previews the stream brought since (D2). */
   readonly running: RunningTurnsRead
+  /** The Exact lane runs open now; absent for a session that is not Admin
+   *  (D13). */
+  readonly laneRuns: Observed<LaneRunsResponse>
   /** This session edits the host's provider config: a block on a missing or
    *  refused key links to that account's key (D1). */
   readonly canManageHost: boolean
@@ -839,6 +846,7 @@ export function QuotasNowOverview(props: QuotasNowOverviewProps) {
         accountEmails=${standings.accountEmails}
         onNavigate=${props.onNavigate}
       />
+      <${NowLaneRuns} runs=${props.laneRuns} />
       <${NowLaneLines} ...${standings} />
       <${NowAccountStandings} ...${standings} />
     </div>

@@ -6,6 +6,7 @@ import {
   parseExactLaneRunsResponse,
   parseLaneRunResponse,
   parseLaneRunsResponse,
+  parseRunningLaneRunsResponse,
 } from './dashboard-exact-lane-runs'
 import { clearStoredToken, setStoredToken } from './core'
 
@@ -498,6 +499,16 @@ const goalRow = {
 function page(runs: readonly unknown[]) {
   return { generated_at: '2026-11-26T00:00:00Z', count: runs.length, total: runs.length, has_more: false, runs }
 }
+
+describe('parseRunningLaneRunsResponse', () => {
+  it('reads a page of open runs and refuses one that holds a finished run', () => {
+    expect(parseRunningLaneRunsResponse(page([goalRow])).runs.map((run) => run.runId)).toEqual(['goal-run-1'])
+    // A server that does not know status=running answers every retained run.
+    expect(() => parseRunningLaneRunsResponse(page([goalRow, taskRow])))
+      .toThrow('runs[1].status must be running on a status=running page')
+    expect(() => parseRunningLaneRunsResponse(page([exactRow]))).toThrow('runs[0].status must be running')
+  })
+})
 
 describe('parseLaneRunsResponse', () => {
   it('decodes exact, Task verification and Goal verification rows on one page', () => {

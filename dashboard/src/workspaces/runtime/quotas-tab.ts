@@ -62,6 +62,7 @@ import type { QuotasOverviewProps } from './quotas-overview'
 import type { OverviewRead } from './quotas-overview-parts'
 import { QuotasLimitsView } from './quotas-limits-view'
 import { QuotasNowView } from './quotas-now-view'
+import { loadRunningLaneRuns, readRunningLaneRuns } from './use-running-lane-runs'
 import { QuotasUsageView } from './quotas-usage-view'
 import { freshnessText, tabFreshness } from './quotas-freshness'
 import {
@@ -165,6 +166,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
   const runtimeMetricsObs = resourceCache.observeKeepingLastValue<RuntimeMetrics24hSnapshot>('runtime:metrics:24h').value
   const keeperCostsObs = resourceCache.observe<KeeperCostsPayload>('runtime:keeper-costs:24h').value
   const hostInventoryObs = resourceCache.observe<SetupInventoryPayload>(SETUP_INVENTORY_KEY).value
+  const laneRunsObs = readRunningLaneRuns()
 
   const [nowUnix, setNowUnix] = useState(() => Date.now() / 1000)
   const mountedRef = useRef(true)
@@ -349,14 +351,17 @@ export function QuotasTab(props: WorkspaceViewProps) {
   const views: readonly QuotasView[] = canManageHost ? QUOTAS_VIEWS : ['now']
   const requestedView = parseQuotasView(props.entityTab)
   const view: QuotasView = views.includes(requestedView) ? requestedView : 'now'
-  // The reads each tab draws from. A member's accounts read is absent and
-  // gives no time.
+  // The reads each tab draws from. A member's accounts and run reads are
+  // absent and give no time.
   const tabReads: Readonly<Record<QuotasView, readonly Observed<unknown>[]>> = {
-    now: [resolvedObs, accountsObs],
+    now: [resolvedObs, accountsObs, laneRunsObs],
     limits: [accountsObs, resolvedObs],
     usage: [runtimeMetricsObs, keeperCostsObs, historyObs, accountsObs, resolvedObs],
   }
   const freshness = tabFreshness(tabReads[view])
+  // The open runs are drawn on the now tab alone, which reads them on mount
+  // and on the stream; the button reads them with the rest of that tab.
+  const refresh = () => Promise.all([loadAll('manual'), view === 'now' ? loadRunningLaneRuns('manual') : null])
   // A section that failed with nothing kept says so in its own alert. A kept
   // value hides its failure, so the head is the only place that says it.
   const headIsAlert = freshness.kind === 'failed' && freshness.lastSuccessAtMs !== null
@@ -376,7 +381,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
           </p>
         </div>
         <div style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-          <${RefreshButton} onRefresh=${() => loadAll('manual')} />
+          <${RefreshButton} onRefresh=${refresh} />
         </div>
       </header>
 

@@ -497,6 +497,17 @@ export function parseExactLaneRunsResponse(raw: unknown): DashboardExactLaneRuns
   }
 }
 
+// A page requested with status=running. A server that does not know the
+// filter answers every retained run, and a finished one would be drawn as
+// open, so such a page is refused like a page that ignored run_kind.
+export function parseRunningLaneRunsResponse(raw: unknown): LaneRunsResponse {
+  const page = parseLaneRunsResponse(raw)
+  page.runs.forEach((run, index) => {
+    if (run.status !== 'running') fail(`runs[${index}].status must be running on a status=running page`)
+  })
+  return page
+}
+
 export function parseExactLaneRunResponse(raw: unknown): ExactLaneRunRecord {
   const run = parseLaneRunResponse(raw)
   if (run.runKind !== 'exact_output') fail('root.run.run_kind must be exact_output')
@@ -506,16 +517,20 @@ export function parseExactLaneRunResponse(raw: unknown): ExactLaneRunRecord {
 export interface LaneRunsQuery {
   runKind?: LaneRunKind
   lane?: ExactLane
+  /** The server knows `running` alone: the runs registered and not yet
+   *  finished. */
+  status?: 'running'
   limit?: number
   before?: ExactLaneRunCursor
 }
 
-// The listing query string. The server applies run_kind and lane before it
-// pages, so another busy kind or lane cannot fill the page.
+// The listing query string. The server applies run_kind, lane and status
+// before it pages, so another busy kind or lane cannot fill the page.
 export function laneRunsQuery(query: LaneRunsQuery): string {
   const params = new URLSearchParams()
   if (query.runKind != null) params.set('run_kind', query.runKind)
   if (query.lane != null) params.set('lane', query.lane)
+  if (query.status != null) params.set('status', query.status)
   if (query.limit != null) params.set('limit', String(query.limit))
   if (query.before != null) {
     params.set('before_started_at', String(query.before.startedAt))

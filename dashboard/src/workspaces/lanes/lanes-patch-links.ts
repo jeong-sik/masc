@@ -20,7 +20,7 @@ import { getPatchbayEnvironment } from './patchbay-relay'
 /** A cable as a lane card draws it. A whole `PatchbayCable` from the rack is one too. */
 export type LaneCableFields = Pick<
   PatchbayCable,
-  'id' | 'fromJack' | 'toJack' | 'wake' | 'lastFiredAt' | 'lastSubjectKey'
+  'id' | 'fromJack' | 'toJack' | 'wake' | 'whenFilter' | 'excludeActor' | 'gate' | 'lastFiredAt' | 'lastSubjectKey'
 > & {
   /**
    * The server's hint that the cable may ring: false when it finds nothing that can ring it now, while a
@@ -99,6 +99,9 @@ const lanesPatchLinksQuery = graphql`
             }
           }
           wake
+          whenFilter
+          excludeActor
+          gate
           lastSubjectKey
           lastFiredAt
         }
@@ -237,6 +240,9 @@ export async function readLanePatchLinks(signal: AbortSignal): Promise<Result<La
         ends: { source: source.value, sink: sink.value },
         fromPort: cable.from.port,
         wake: wake.value,
+        whenFilter: cable.whenFilter,
+        excludeActor: cable.excludeActor,
+        gate: cable.gate ?? null,
         lastSubjectKey: cable.lastSubjectKey ?? null,
         lastFiredAt: cable.lastFiredAt ?? null,
       })

@@ -23,7 +23,10 @@ import type { LaneCableFields, LaneCableOutPort, LanePatchLink } from './lanes-p
 afterEach(cleanup)
 
 function cable(id: string, fromJack: string, toJack: string, over: Partial<LaneCableFields> = {}): LaneCableFields {
-  return { id, fromJack, toJack, wake: 'NOW', lastFiredAt: null, lastSubjectKey: null, fromJackProduced: true, ...over }
+  return {
+    id, fromJack, toJack, wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null,
+    lastFiredAt: null, lastSubjectKey: null, fromJackProduced: true, ...over,
+  }
 }
 
 function patch(id: string, cables: readonly LaneCableFields[], over: Partial<LanePatchLink> = {}): LanePatchLink {
@@ -119,7 +122,10 @@ describe('lane cable band: what a lane card says about the patchbay', () => {
     expect(laneCableSilence(offRow!)).toBe('패치가 꺼져 있어요')
     // A cable the rack handed over carries no answer about its jack: nothing is claimed about it.
     const [unknown] = makerRows([
-      patch('rack', [{ id: 'c', fromJack: 'domain:tasks.out.task_created', toJack: 'keeper:maker.in.inbox', wake: 'NOW', lastFiredAt: null, lastSubjectKey: null }]),
+      patch('rack', [{
+        id: 'c', fromJack: 'domain:tasks.out.task_created', toJack: 'keeper:maker.in.inbox', wake: 'NOW',
+        whenFilter: 'any', excludeActor: false, gate: null, lastFiredAt: null, lastSubjectKey: null,
+      }]),
     ])
     expect(laneCableSilence(unknown!)).toBeNull()
   })
@@ -288,6 +294,31 @@ describe('lane cable band: a cable that starts at a Goal', () => {
     const goal = container.querySelector('.ln-cable-goal')
     expect(goal?.textContent).toBe('g-1')
     expect(goal?.getAttribute('title')).toBe('g-1')
+  })
+})
+
+describe('lane cable band: what narrows a cable', () => {
+  it('writes each condition of a cable beside it, and nothing beside a cable that has none', () => {
+    const rows = makerRows([
+      patch('narrowed', [
+        cable('open', 'domain:tasks.out.task_created', 'keeper:maker.in.inbox'),
+        cable('one-goal', 'domain:tasks.out.task_submitted', 'keeper:maker.in.inbox', {
+          whenFilter: 'goal:g-1',
+          excludeActor: true,
+          gate: 'group_has_idle:makers',
+        }),
+      ]),
+    ])
+    const view = render(h(LaneCableBand, bandProps(rows, { goalTitleOf: (goalId) => (goalId === 'g-1' ? '출시 준비' : null) })))
+    expect(view.queryByTestId('lane-cable-conds-lane:keeper:maker-narrowed/open')).toBeNull()
+    const pills = [...view.getByTestId('lane-cable-conds-lane:keeper:maker-narrowed/one-goal').querySelectorAll('.ln-cable-cond')]
+    expect(pills.map((pill) => [pill.getAttribute('data-kind'), pill.textContent])).toEqual([
+      ['signals', '목표 「출시 준비」 신호만'],
+      ['actor', '작성자 본인 제외'],
+      ['gate', '통과 조건: makers에 빈 담당자 있을 때'],
+    ])
+    // The hover keeps the setting as the patch file writes it, which names the Goal by its id.
+    expect(pills[0]?.getAttribute('title')).toBe('목표 「출시 준비」 신호만 (when = goal:g-1)')
   })
 })
 

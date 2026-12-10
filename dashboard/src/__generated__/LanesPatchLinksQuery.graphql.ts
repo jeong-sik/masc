@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<ef4601866fe78c21b7a5ff6b638275b1>>
+ * @generated SignedSource<<b40587c10bbac66e86f9836549cb0894>>
  * @lightSyntaxTransform
  */
 
@@ -19,6 +19,7 @@ export type LanesPatchLinksQuery$data = {
     readonly patches: ReadonlyArray<{
       readonly archetype: PatchbayLaneArchetype | null | undefined;
       readonly cables: ReadonlyArray<{
+        readonly excludeActor: boolean;
         readonly from: {
           readonly module: {
             readonly installationId: string | null | undefined;
@@ -30,6 +31,7 @@ export type LanesPatchLinksQuery$data = {
         };
         readonly fromJack: string;
         readonly fromJackProduced: boolean;
+        readonly gate: string | null | undefined;
         readonly id: string;
         readonly lastFiredAt: number | null | undefined;
         readonly lastSubjectKey: string | null | undefined;
@@ -43,6 +45,7 @@ export type LanesPatchLinksQuery$data = {
         };
         readonly toJack: string;
         readonly wake: PatchbayWakeMode;
+        readonly whenFilter: string;
       }>;
       readonly enabled: boolean;
       readonly id: string;
@@ -278,6 +281,27 @@ v4 = [
                 "alias": null,
                 "args": null,
                 "kind": "ScalarField",
+                "name": "whenFilter",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "excludeActor",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "gate",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
                 "name": "lastSubjectKey",
                 "storageKey": null
               },
@@ -374,16 +398,16 @@ return {
     "selections": (v4/*:: as any*/)
   },
   "params": {
-    "cacheID": "0c89733eaf503ebcb3de6570e22910ca",
+    "cacheID": "e0330ec9fa859aae5963ea33fcfdcf16",
     "id": null,
     "metadata": {},
     "name": "LanesPatchLinksQuery",
     "operationKind": "query",
-    "text": "query LanesPatchLinksQuery {\n  patchbay {\n    aiCoverAvailable\n    refusedPatches {\n      idOrFile\n      reason\n    }\n    patches {\n      id\n      name\n      enabled\n      archetype\n      mounted\n      cables {\n        id\n        fromJack\n        fromJackProduced\n        toJack\n        from {\n          module {\n            kind\n            name\n            runId\n            installationId\n          }\n          port\n        }\n        to {\n          module {\n            kind\n            name\n            runId\n            installationId\n          }\n        }\n        wake\n        lastSubjectKey\n        lastFiredAt\n      }\n    }\n    state {\n      __typename\n      ... on PatchbayStateAbsent {\n        absent\n      }\n      ... on PatchbayStateLoaded {\n        loaded\n      }\n      ... on PatchbayStateMalformed {\n        detail\n      }\n      ... on PatchbayStateUnreadable {\n        detail\n      }\n    }\n  }\n}\n"
+    "text": "query LanesPatchLinksQuery {\n  patchbay {\n    aiCoverAvailable\n    refusedPatches {\n      idOrFile\n      reason\n    }\n    patches {\n      id\n      name\n      enabled\n      archetype\n      mounted\n      cables {\n        id\n        fromJack\n        fromJackProduced\n        toJack\n        from {\n          module {\n            kind\n            name\n            runId\n            installationId\n          }\n          port\n        }\n        to {\n          module {\n            kind\n            name\n            runId\n            installationId\n          }\n        }\n        wake\n        whenFilter\n        excludeActor\n        gate\n        lastSubjectKey\n        lastFiredAt\n      }\n    }\n    state {\n      __typename\n      ... on PatchbayStateAbsent {\n        absent\n      }\n      ... on PatchbayStateLoaded {\n        loaded\n      }\n      ... on PatchbayStateMalformed {\n        detail\n      }\n      ... on PatchbayStateUnreadable {\n        detail\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "4dc115ae175e4cfb61250606280ced3e";
+(node as any).hash = "4157e3c6560f816508b6051062bea36e";
 
 export default node;

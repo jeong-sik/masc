@@ -213,6 +213,29 @@
   color: var(--fg-3, var(--fg-2));
 }
 
+/* What narrows the cable's firing: one pill for each condition, so a cable with two reads as two.
+   A condition can carry a whole Goal title, so a pill is cut at its width; its title attribute keeps
+   the full words and the setting as the patch file writes it. */
+.ln-cable-conds {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ln-cable-cond {
+  max-width: 26em;
+  padding: 0 6px;
+  border: 1px dashed var(--line-2);
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-10);
+  color: var(--fg-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .ln-cable-last {
   min-width: 0;
   overflow-wrap: anywhere;

@@ -115,7 +115,7 @@ function endOfParsedAddr(addr: ParsedModuleAddr): CableEnd {
  * The two ends of a cable: the server's when it answered them, else what the patchbay parsers read of
  * the two jacks. An end the parsers cannot read is null and names no one.
  */
-function cableEndsOf(cable: ReachCable): { readonly source: CableEnd | null; readonly sink: CableEnd | null } {
+export function cableEndsOf(cable: ReachCable): { readonly source: CableEnd | null; readonly sink: CableEnd | null } {
   if (cable.ends !== undefined) return cable.ends
   const from = parseOutJack(cable.fromJack)
   const to = parseInJack(cable.toJack)

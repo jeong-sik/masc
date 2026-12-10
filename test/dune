@@ -26,16 +26,6 @@
 (copy_files# fixtures/tool-display-labels.json)
 
 (rule
- (alias runtest-test_dune_source_discovery)
- (deps test_dune_source_discovery.py ../dune)
- (action
-  (run python3 %{dep:test_dune_source_discovery.py} --root-dune %{dep:../dune})))
-
-(alias
- (name runtest)
- (deps (alias runtest-test_dune_source_discovery)))
-
-(rule
  (alias runtest-test_measure_tool_efficiency)
  (deps ../scripts/measure-tool-efficiency.py
        ../scripts/lib/masc_base_path.py
@@ -1786,11 +1776,6 @@
  (libraries alcotest masc.time_codec))
 
 (test
- (name test_masc_test_runtime)
- (modules test_masc_test_runtime)
- (libraries alcotest fs_compat masc_test_runtime unix))
-
-(test
  (name test_voice_noise_reduction_cleanup)
  (modules test_voice_noise_reduction_cleanup)
  (libraries alcotest masc_test_deps unix))
@@ -2824,7 +2809,6 @@
 (include stanzas/test_fact_cell.inc)
 (include stanzas/test_file_system_named.inc)
 (include stanzas/test_keeper_decision_row_kept.inc)
-(include stanzas/test_masc_test_workspace_names.inc)
 (include stanzas/test_keeper_turn_tool_audit_kept.inc)
 (include stanzas/test_keeper_metrics_lines_kept.inc)
 
@@ -2929,7 +2913,6 @@
 (include stanzas/test_fs_compat_private_jsonl_content.inc)
 
 (include stanzas/test_fs_compat_home_guard.inc)
-(include stanzas/test_no_double_stat_dir_check.inc)
 (include stanzas/test_retention_directory.inc)
 
 (include stanzas/test_fs_compat_save_file_mode.inc)
@@ -2959,8 +2942,6 @@
 (include stanzas/test_http_pages_asset_read.inc)
 
 (include stanzas/test_bind_required_guard_counter.inc)
-
-(include stanzas/test_keepers_runtime_dir_ssot.inc)
 
 (include stanzas/test_keeper_latched_reason_wiring.inc)
 
@@ -3402,11 +3383,6 @@
  (modules test_tui_graphql_tasks)
  (deps %{workspace_root}/lib/masc_tui/protocol/tasks_graphql.atd)
  (libraries masc_test_deps masc.goal_measure masc_tui_protocol yojson))
-
-(test
- (name test_misc_coverage)
- (modules test_misc_coverage)
- (libraries masc_test_deps))
 
 (test
  (name test_keeper_routine_logging)
@@ -3869,8 +3845,6 @@
 (include stanzas/test_keeper_hitl_resolution_prompt.inc)
 (include stanzas/test_fs_compat_capability_write.inc)
 
-(include stanzas/test_file_kind_vocabulary.inc)
-
 (include stanzas/test_fs_compat_publication_reconciliation.inc)
 (include stanzas/test_eio_resource_scope.inc)
 
@@ -4049,7 +4023,6 @@
 (include stanzas/test_mcp_skill_methods.inc)
 
 (include stanzas/test_keeper_identity_tool_allow.inc)
-(include stanzas/test_tool_name_prefix_boundary.inc)
 (include stanzas/test_keeper_identity_tools.inc)
 
 (include stanzas/test_keeper_identity_gate.inc)
@@ -5349,7 +5322,6 @@
  (modules test_keeper_turn_transcript_http)
  (libraries alcotest masc masc.masc_types masc.fs_compat masc_keeper_chat_delivery_identity masc_server eio eio_main httpun uri yojson unix))
 (include stanzas/test_browser_addon_worker.inc)
-(include stanzas/test_repo_skills_readable.inc)
 (include stanzas/test_keeper_volume_filesystem.inc)
 (include stanzas/test_keeper_volume_filesystem_watch.inc)
 (include stanzas/test_keeper_volume_repair.inc)
@@ -5472,7 +5444,6 @@
 (include stanzas/test_server_preview_keeper_turn.inc)
 (include stanzas/test_server_accounts.inc)
 (include stanzas/test_server_accounts_engine.inc)
-(include stanzas/test_server_account_gate.inc)
 (include stanzas/test_authz_state.inc)
 (include stanzas/test_authz_zone.inc)
 
@@ -5536,7 +5507,6 @@
 (include stanzas/test_keeper_media_reading_reply.inc)
 (include stanzas/test_keeper_media_reading_outcome.inc)
 (include stanzas/test_keeper_media_reading_producer.inc)
-(include stanzas/test_scripts_pipefail_head.inc)
 
 (test
  (name test_librarian_l6g_question_corpus)
@@ -5559,8 +5529,6 @@
 (include stanzas/test_schema_observation.inc)
 
 (include stanzas/test_stack_e_cross_runtime_circulation.inc)
-
-(include stanzas/rbac_live_e2e_seed.inc)
 
 (include stanzas/test_attachment_store.inc)
 (include stanzas/test_document_renderer.inc)

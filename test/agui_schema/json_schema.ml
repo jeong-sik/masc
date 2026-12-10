@@ -54,7 +54,7 @@ and node = {
   ref_ : string option;
 }
 
-type t = { root : schema; defs : schema String_map.t }
+type t = { defs : schema String_map.t }
 
 (* A def keeps the schema it came from, whose $defs its $refs resolve in. *)
 type def = { owner : t; node : schema }
@@ -241,11 +241,14 @@ let compile (document : Json_value.t) =
         String_map.empty def_members
     in
     let* () = check_cycles defs in
-    let* root =
+    (* Frames are validated against a definition, never against the root. Its
+       own keywords are still compiled, so one outside the supported set is
+       refused here as it is inside a definition. *)
+    let* (_ : schema) =
       compile_members ~def_names ~at:""
         (List.filter (fun (name, _) -> not (is_root_keyword name)) members)
     in
-    Ok { root; defs }
+    Ok { defs }
   | Null | Bool _ | Number _ | String _ | Array _ -> fail "" Missing_dialect
 
 type violation = { at : string; kind : kind }
@@ -391,8 +394,6 @@ and eval_node t node ~at (value : Json_value.t) =
           List.concat_map (fun outcome -> outcome.violations) all_of;
           one_of_violations; not_violations; unevaluated_violations ];
     evaluated }
-
-let validate t value = (eval t t.root ~at:"" value).violations
 
 let validate_def { owner; node } value = (eval owner node ~at:"" value).violations
 

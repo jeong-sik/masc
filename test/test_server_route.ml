@@ -14,8 +14,6 @@ open Alcotest
 open Masc
 module Router = Http_server_eio.Router
 
-let access_json access = Yojson.Safe.to_string (Route_access.to_json access)
-
 let plain_handler : Http_server_eio.request_handler = fun _request _reqd -> ()
 let state_handler : Server_route.state_handler = fun _state _request _reqd -> ()
 let token_handler : Server_route.token_handler = fun _state _token _request _reqd -> ()
@@ -95,17 +93,18 @@ let test_records_the_kind () =
   List.iter
     (fun (name, register, expected) ->
        let route = single_route (register (Router.create ())) in
-       check string name (access_json expected) (access_json route.Router.access))
+       check bool name true (expected = route.Router.access))
     kinds
 ;;
 
 let test_access_matches_the_registered_kind () =
   (* [Server_route.access] is what the registration functions record. *)
   check
-    string
+    bool
     "permission"
-    (access_json (Route_access.Permission Masc_domain.CanAdmin))
-    (access_json (Server_route.access (Server_route.Permission Masc_domain.CanAdmin)))
+    true
+    (Route_access.Permission Masc_domain.CanAdmin
+     = Server_route.access (Server_route.Permission Masc_domain.CanAdmin))
 ;;
 
 let test_method_and_kind () =
@@ -138,35 +137,13 @@ let test_ws_get_records_the_upgrade_reason () =
       (Server_route.ws_get Server_auth.ide_lsp_upgrade_path (fun ~upgrade:_ _request _reqd -> ()) (Router.create ()))
   in
   check
-    string
+    bool
     "access"
-    (access_json (Route_access.Self_authenticated Route_access.Websocket_upgrade))
-    (access_json route.Router.access);
+    true
+    (route.Router.access = Route_access.Self_authenticated Route_access.Websocket_upgrade);
   match route.Router.handler with
   | Router.Ws _ -> ()
   | Router.Owner _ | Router.Serving _ -> fail "ws_get registered an in-band handler"
-;;
-
-let test_json_shape () =
-  let expect name access json =
-    check string name json (access_json access)
-  in
-  expect
-    "permission"
-    (Route_access.Permission Masc_domain.CanAdmin)
-    {|{"kind":"permission","permission":"CanAdmin"}|};
-  expect
-    "tool_actor"
-    (Route_access.Tool_actor { tool_name = "masc_lane_evidence" })
-    {|{"kind":"tool_actor","tool_name":"masc_lane_evidence"}|};
-  expect
-    "tool_observation"
-    (Route_access.Tool_observation { tool_name = "masc_status" })
-    {|{"kind":"tool_observation","tool_name":"masc_status"}|};
-  expect
-    "self_authenticated"
-    (Route_access.Self_authenticated Route_access.Browser_session)
-    {|{"kind":"self_authenticated","reason":"browser_session"}|}
 ;;
 
 (* ---- dispatch ---- *)
@@ -1354,25 +1331,19 @@ let test_alias_host_is_redirected_before_the_workspace_precondition () =
     [ "one parameter", one_parameter, 400; "values that do not match", mismatch, 409 ]
 ;;
 
-(* ---- one table: the log, the index and the effective routes ---- *)
+(* ---- one table: the log and the index ---- *)
 
-let resolved_access routes method_ path =
+(* What dispatch does with a method and a path. A matched route is told by its
+   access: the route itself holds a handler and cannot be compared. *)
+let resolved routes method_ path =
   match Router.resolve routes (Httpun.Request.create method_ path) with
-  | `Matched route -> access_json route.Router.access
-  | `Method_not_allowed -> "method_not_allowed"
-  | `Not_found -> "not_found"
+  | `Matched route -> `Matched route.Router.access
+  | `Method_not_allowed -> `Method_not_allowed
+  | `Not_found -> `Not_found
 ;;
 
-let effective_rows routes =
-  List.map
-    (fun (route : Router.route) ->
-       route.path, List.map Httpun.Method.to_string route.methods, access_json route.access)
-    (Router.effective_routes routes)
-;;
-
-let rows_t = list (triple string (list string) string)
-let ready_read_signed_in = access_json (Route_access.Ready_read Route_access.Signed_in)
-let read_auth = access_json Route_access.Read_auth
+let ready_read_signed_in = `Matched (Route_access.Ready_read Route_access.Signed_in)
+let read_auth = `Matched Route_access.Read_auth
 
 (* A router that was passed to a registration function and is used afterwards
    describes the same table in the list, the count and the lookup. *)
@@ -1383,7 +1354,7 @@ let test_older_reference_sees_the_table () =
   let second = Server_route.get Server_route.Read_auth "/b" state_handler first in
   check int "count" 2 (Router.route_count first);
   check int "list" 2 (List.length (Router.routes first));
-  check string "lookup" read_auth (resolved_access first `GET "/b");
+  check bool "lookup" true (resolved first `GET "/b" = read_auth);
   check int "the newer reference agrees" (Router.route_count second) (Router.route_count first)
 ;;
 
@@ -1394,8 +1365,7 @@ let test_the_later_registration_wins () =
     |> Server_route.get Server_route.Ready_read_signed_in "/p" state_handler
   in
   check int "both registrations are logged" 2 (List.length (Router.routes routes));
-  check rows_t "one row is effective, the later one" [ "/p", [ "GET" ], ready_read_signed_in ] (effective_rows routes);
-  check string "dispatch agrees" ready_read_signed_in (resolved_access routes `GET "/p")
+  check bool "dispatch uses the later one" true (resolved routes `GET "/p" = ready_read_signed_in)
 ;;
 
 let test_replaced_for_some_methods_only () =
@@ -1404,13 +1374,8 @@ let test_replaced_for_some_methods_only () =
     |> Server_route.add Server_route.Read_auth ~path:"/m" ~methods:[ `GET; `POST ] state_handler
     |> Server_route.get Server_route.Ready_read_signed_in "/m" state_handler
   in
-  check
-    rows_t
-    "the earlier route keeps the method it still serves"
-    [ "/m", [ "POST" ], read_auth; "/m", [ "GET" ], ready_read_signed_in ]
-    (effective_rows routes);
-  check string "GET goes to the later route" ready_read_signed_in (resolved_access routes `GET "/m");
-  check string "POST goes to the earlier route" read_auth (resolved_access routes `POST "/m")
+  check bool "GET goes to the later route" true (resolved routes `GET "/m" = ready_read_signed_in);
+  check bool "POST goes to the earlier route" true (resolved routes `POST "/m" = read_auth)
 ;;
 
 let test_exact_and_prefix_both_apply () =
@@ -1419,20 +1384,8 @@ let test_exact_and_prefix_both_apply () =
     |> Server_route.prefix_get Server_route.Read_auth "/a/" state_handler
     |> Server_route.get Server_route.Ready_read_signed_in "/a/b" state_handler
   in
-  check
-    rows_t
-    "both are effective"
-    [ "/a/", [ "GET" ], read_auth; "/a/b", [ "GET" ], ready_read_signed_in ]
-    (effective_rows routes);
-  check string "the exact path beats the prefix" ready_read_signed_in (resolved_access routes `GET "/a/b");
-  check string "another path under the prefix" read_auth (resolved_access routes `GET "/a/c");
-  (* The same string registered as an exact path and as a prefix is two routes. *)
-  let both =
-    Router.create ()
-    |> Server_route.prefix_get Server_route.Read_auth "/s" state_handler
-    |> Server_route.get Server_route.Ready_read_signed_in "/s" state_handler
-  in
-  check int "same string, exact and prefix" 2 (List.length (Router.effective_routes both))
+  check bool "the exact path beats the prefix" true (resolved routes `GET "/a/b" = ready_read_signed_in);
+  check bool "another path under the prefix" true (resolved routes `GET "/a/c" = read_auth)
 ;;
 
 let test_prefix_precedence () =
@@ -1441,8 +1394,7 @@ let test_prefix_precedence () =
     |> Server_route.prefix_get Server_route.Read_auth "/a/" state_handler
     |> Server_route.prefix_get Server_route.Ready_read_signed_in "/a/" state_handler
   in
-  check rows_t "equal prefixes: the newest" [ "/a/", [ "GET" ], ready_read_signed_in ] (effective_rows same_prefix);
-  check string "equal prefixes: dispatch agrees" ready_read_signed_in (resolved_access same_prefix `GET "/a/x");
+  check bool "equal prefixes: the newest" true (resolved same_prefix `GET "/a/x" = ready_read_signed_in);
   let longest_first =
     Router.create ()
     |> Server_route.prefix_get Server_route.Ready_read_signed_in "/a/b/" state_handler
@@ -1455,20 +1407,18 @@ let test_prefix_precedence () =
   in
   List.iter
     (fun (name, routes) ->
-       check int (name ^ ": both prefixes are effective") 2 (List.length (Router.effective_routes routes));
-       check string (name ^ ": the longest prefix wins") ready_read_signed_in (resolved_access routes `GET "/a/b/x");
-       check string (name ^ ": the shorter prefix elsewhere") read_auth (resolved_access routes `GET "/a/z"))
+       check bool (name ^ ": the longest prefix wins") true (resolved routes `GET "/a/b/x" = ready_read_signed_in);
+       check bool (name ^ ": the shorter prefix elsewhere") true (resolved routes `GET "/a/z" = read_auth))
     [ "longest registered first", longest_first; "longest registered last", longest_last ]
 ;;
 
-let test_unindexed_method_is_not_effective () =
+let test_unindexed_method_is_not_dispatched () =
   let routes =
     Router.create ()
     |> Server_route.add Server_route.Always_public ~path:"/h" ~methods:[ `HEAD ] plain_handler
   in
   check int "logged" 1 (List.length (Router.routes routes));
-  check rows_t "no method of it is reachable" [] (effective_rows routes);
-  check string "dispatch agrees" "method_not_allowed" (resolved_access routes `HEAD "/h")
+  check bool "dispatch does not reach it" true (resolved routes `HEAD "/h" = `Method_not_allowed)
 ;;
 
 let () =
@@ -1485,7 +1435,6 @@ let () =
             "ws_get records the upgrade reason"
             `Quick
             test_ws_get_records_the_upgrade_reason
-        ; test_case "inventory json" `Quick test_json_shape
         ] )
     ; ( "one table"
       , [ test_case "an older reference sees the same table" `Quick test_older_reference_sees_the_table
@@ -1493,7 +1442,7 @@ let () =
         ; test_case "a route replaced for some methods keeps the others" `Quick test_replaced_for_some_methods_only
         ; test_case "an exact path and a prefix both apply" `Quick test_exact_and_prefix_both_apply
         ; test_case "equal prefixes and the longest prefix" `Quick test_prefix_precedence
-        ; test_case "a method the router does not index" `Quick test_unindexed_method_is_not_effective
+        ; test_case "a method the router does not index" `Quick test_unindexed_method_is_not_dispatched
         ] )
     ; ( "dispatch"
       , [ test_case

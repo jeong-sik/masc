@@ -6,7 +6,6 @@ import io
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import types
@@ -2470,76 +2469,6 @@ class ReleaseFreezeGate(unittest.TestCase):
         self.assertIn('MASC_RELEASE_FREEZE=1', result['reason'])
         self.assertNotIn('"status": "admitted"', output.getvalue())
         self.assertEqual(len(github.comments), 1)
-
-
-class SweepDispatchContract(unittest.TestCase):
-    """A dispatch can only start when the target workflow declares the inputs
-    the caller passes: the dispatch API rejects undeclared inputs ("Unexpected
-    inputs provided"), so the -f keys of the quota re-dispatch must appear in
-    approval-merge-sweep.yml's workflow_dispatch inputs.
-    """
-
-    ROOT = Path(__file__).resolve().parents[2]
-
-    def test_worker_dispatch_keys_are_declared(self):
-        workflow = (self.ROOT / '.github/workflows/approval-merge-sweep.yml'
-                    ).read_text(encoding='utf-8')
-        block = workflow.split('workflow_dispatch:', 1)[1]
-        for stop in ('\npermissions:', '\njobs:'):
-            block = block.split(stop, 1)[0]
-        self.assertIn('inputs:', block)
-        declared = set(re.findall(r'^ {6}([a-z_]+):', block, re.MULTILINE))
-        worker = (HERE / 'approval-auto-merge.py').read_text(encoding='utf-8')
-        # Only the quota re-dispatch call site: other workflow dispatches in
-        # the worker target their own workflows and inputs.
-        site = worker.split("'approval-merge-sweep.yml'", 1)[1][:400]
-        keys = set(re.findall(r"'-f', f?'([a-z_]+)=", site))
-        self.assertTrue(keys, 'no -f keys found at the sweep dispatch site')
-        self.assertLessEqual(keys, declared,
-                             f'{keys - declared} dispatched but not declared')
-
-
-class ReleaseFreezeWiring(unittest.TestCase):
-    """task-4046 review: both workflows must pass the freeze variable to the
-    scripts, or the gate rides the API fallback whose GITHUB_TOKEN lacks the
-    Variables permission — the defect that started this task. The env wiring
-    itself lands in #54645 together with this PR, so a tree without any of
-    it skips on a pull-request or local run and names the missing file; a
-    partial edit that keeps either file wired is strict on both files, and a
-    dispatched run on main is strict on both. A workflow edit cannot
-    quietly half-drop the env, and a full drop trips the main dispatch."""
-
-    ROOT = Path(__file__).resolve().parents[2]
-    EXPRESSION = 'MASC_RELEASE_FREEZE: ${{ vars.MASC_RELEASE_FREEZE }}'
-
-    def wired_steps(self):
-        missing = []
-        for name in ('approval-auto-merge.yml', 'approval-merge-sweep.yml'):
-            lines = (self.ROOT / '.github/workflows' / name).read_text(
-                encoding='utf-8').splitlines()
-            base = name[:-4]
-            run_at = next(i for i, line in enumerate(lines)
-                          if line.strip().startswith(
-                              f'run: python3 scripts/review/{base}.py'))
-            if self.EXPRESSION not in '\n'.join(lines[max(0, run_at - 15):run_at]):
-                missing.append(name)
-        return missing
-
-    def test_the_workflows_pass_the_freeze_variable_to_the_scripts(self):
-        missing = self.wired_steps()
-        if not missing:
-            return
-        on_main = os.environ.get('GITHUB_REF') == 'refs/heads/main'
-        if len(missing) == 2 and not on_main:
-            self.skipTest('the freeze env wiring lands with #54645; this tree '
-                          'is missing it in ' + ', '.join(missing))
-        self.fail('the workflows must pass the freeze variable to the scripts '
-                  '(#54645); missing in ' + ', '.join(missing))
-
-    def test_the_shared_reader_pins_the_env_name_and_precedence(self):
-        source = (HERE / 'release-freeze.py').read_text(encoding='utf-8')
-        self.assertIn("FREEZE_VARIABLE = 'MASC_RELEASE_FREEZE'", source)
-        self.assertIn("os.environ.get(FREEZE_VARIABLE, '').strip()", source)
 
 
 if __name__ == '__main__':

@@ -2,7 +2,8 @@ name: Review & merge script tests
 
 # Run the offline unit test suites under scripts/review/ (including
 # test_approval_auto_merge.py and test_approval_merge_sweep.py) in CI whenever
-# review/merge automation or its imported source filter changes (task-3650).
+# a file under scripts/review/, the source filter those suites import
+# (scripts/ci/pr_source_changes.py) or this workflow changes (task-3650).
 # Every suite mocks its GitHub CLI/HTTP boundary and requires neither API quota
 # nor write permissions.
 on:
@@ -12,9 +13,6 @@ on:
       - "scripts/review/**"
       - "scripts/ci/pr_source_changes.py"
       - ".github/workflows/review-script-tests.yml"
-      - ".github/workflows/approval-auto-merge.yml"
-      - ".github/workflows/approval-merge-sweep.yml"
-      - ".github/workflows/approval-merge-request.yml"
 
 permissions:
   contents: read

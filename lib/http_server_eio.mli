@@ -446,14 +446,6 @@ module Router : sig
       not in [route_count] and not in {!resolve}. *)
   val copy : t -> t
 
-  (** The routes that dispatch can reach, in registration order. Dispatch uses
-      the route registered last for a method and an exact path, and the newest
-      route among equal prefixes, so a row that a later one replaced is left out,
-      and a route replaced for some of its methods keeps the others. A method the
-      router does not index is dropped. Read this, not {!routes}, to learn which
-      access applies to a request. *)
-  val effective_routes : t -> route list
-
   (** {2 Typed registration}
 
       {!Make_typed} is the only way to register a route. It applies the wrapper
@@ -614,7 +606,12 @@ module Router : sig
       the response without content (RFC 9110 §9.3.2).  Returns
       [`Method_not_allowed] when an exact path exists but no
       route for the request method exists, [`Not_found]
-      otherwise. *)
+      otherwise.  When a method and an exact path were registered more
+      than once the route registered last answers, and among equal
+      prefixes the newest does; the registrations they replaced stay in
+      {!routes}.  A registration for a method the router does not index
+      (HEAD, CONNECT, TRACE or any other) also stays in {!routes} and
+      never answers. *)
   val resolve : t -> Httpun.Request.t -> resolution
 
   val has_access : t -> Httpun.Request.t -> Route_access.t -> bool

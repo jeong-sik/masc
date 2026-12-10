@@ -26,7 +26,7 @@ export function keeperDot(facts: KeeperCardFacts, turn: PatchbayMemberStatus | n
     case 'quiet':
       return 'idle'
     case 'unread':
-    case 'unlisted':
+    case 'untold':
       if (turn === null) return 'unknown'
       return turn === 'BUSY' ? 'busy' : 'idle'
   }
@@ -66,7 +66,7 @@ export function KeeperProgressTag(props: {
         <${KeeperTurnElapsed}
           startedAt=${runningSince}
           observedAt=${props.observation.observedAt}
-          live=${props.observation.live}
+          live=${true}
         />
       `}
     </span>

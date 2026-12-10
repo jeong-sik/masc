@@ -140,7 +140,7 @@ import {
   patchWiringOf,
   patchesTouchingLane,
 } from './lane-patch-reach'
-import { keeperNowIndex } from './patchbay-keeper-card'
+import { keeperNowIndex, turnReadNames } from './patchbay-keeper-card'
 import { LanesComposer } from './lanes-composer'
 import { readLanePatchLinks, type LanePatchLink } from './lanes-patch-links'
 import { isPatchbayChange } from './patchbay-live'
@@ -941,12 +941,15 @@ function WorkflowsTabPatchbayHost(props: {
     [lanesReadWhole, laneData.snapshot.lanes],
   )
   // The same rows `목록` draws for each Keeper, so a member's status card on the rack and its card in the list agree.
-  // Built only with the turns read: the list puts a Keeper whose turn runs in a lane, so without them a
-  // running Keeper could look idle.
+  // Built only with the turns read, and holding only Keepers whose turn that read answered: the list puts a
+  // Keeper whose turn runs in a lane, so a Keeper whose turn it did not read could look idle while it runs.
   const keeperNow = useMemo(
     () =>
       lanesReadWhole && laneData.turnsObs.kind === 'value' && laneData.listingObs.kind === 'value'
-        ? keeperNowIndex(laneData.snapshot.spotlight, laneData.listingObs.data.rows.map((row) => row.name))
+        ? keeperNowIndex(
+            laneData.snapshot.spotlight,
+            turnReadNames(laneData.listingObs.data.rows.map((row) => row.name), laneData.turnsObs.data),
+          )
         : null,
     [lanesReadWhole, laneData.turnsObs, laneData.listingObs, laneData.snapshot.spotlight],
   )
@@ -2426,7 +2429,7 @@ function WorkflowsTabBoard(
               <${KeeperTurnElapsed}
                 startedAt=${item.startedAtMs}
                 observedAt=${turnsObservation.observedAt}
-                live=${turnsObservation.live}
+                live=${true}
               />
             `}
           </span>
@@ -2804,7 +2807,7 @@ function WorkflowsTabBoard(
                 <${KeeperTurnElapsed}
                   startedAt=${k.activeTurnStartedAtMs}
                   observedAt=${turnsObservation.observedAt}
-                  live=${turnsObservation.live}
+                  live=${true}
                 />
               `}
             </div>

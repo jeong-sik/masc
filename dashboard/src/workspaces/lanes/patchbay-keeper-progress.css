@@ -41,3 +41,13 @@
 .pb-member .pb-keeper-progress {
   flex: 0 100 auto;
 }
+
+/* A stage card is 200 to 280px wide. Beside the name, the status would leave the time no room on any of
+   them, so on stage the status takes its own line under the name. */
+.pb-stage-title-btn {
+  flex-wrap: wrap;
+}
+
+.pb-stage-title-btn .pb-keeper-progress {
+  flex-basis: 100%;
+}

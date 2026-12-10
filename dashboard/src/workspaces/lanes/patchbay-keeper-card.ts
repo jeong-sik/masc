@@ -8,10 +8,11 @@
  * patch that end at the Keeper's group, or at the Keeper itself when it is in no group, each with how it wakes
  * and when it last passed a signal. Another patch may use the same group; the card names only the patch on the rack.
  *
- * Nothing here is guessed. The list puts every Keeper whose turn runs in a lane, so a Keeper it holds with no
- * row runs no turn and has no work on the list. A Keeper the list does not hold is said to be absent from it,
- * and a list not read whole, with the Keepers' turns, says it cannot tell. Only for those two does the card show
- * the patchbay's own read of a member's model turn: the list is read again on every turn change, while the
+ * Nothing here is guessed. The list puts every Keeper whose turn runs in a lane, so a Keeper whose turn it read
+ * and that has no row runs no turn and has no work on the list. The server reads a Keeper's turn only for a
+ * viewer who may read that Keeper, so the Keeper listing can hold Keepers whose turn the list never sees; for
+ * those, and while the list is not read whole, the card says it cannot tell. Only for those two does the card
+ * show the patchbay's own read of a member's model turn: the list is read again on every turn change, while the
  * patchbay is read again only when it changes.
  */
 
@@ -34,13 +35,24 @@ export type KeeperNow = Pick<
   | 'whereText'
 >
 
-/** Every Keeper the list holds, with its rows most urgent first (the order of the list). A Keeper with no
- *  row has an empty list; a Keeper the list does not hold is not a key. */
+/** Every Keeper whose turn the list read, with its rows most urgent first (the order of the list), and every
+ *  other actor the list has rows for. A Keeper whose turn was read and that has no row has an empty list. A
+ *  Keeper whose turn was not read is not a key unless the list has rows for it. */
 export type KeeperNowIndex = ReadonlyMap<string, readonly KeeperNow[]>
 
 function joinSituation(why: string | null, fault: string | null): string | null {
   if (why === null) return fault
   return fault === null ? why : `${why} · ${fault}`
+}
+
+/** The Keepers whose turn the turns read answered. The Keeper listing is the same for every viewer, but the
+ *  turns read leaves out, or answers as unavailable, a Keeper the viewer may not read: the list cannot say
+ *  whether such a Keeper runs a turn. */
+export function turnReadNames(
+  listed: readonly string[],
+  turns: ReadonlyMap<string, { readonly status: 'ok' | 'unavailable' }>,
+): string[] {
+  return listed.filter((name) => turns.get(name)?.status === 'ok')
 }
 
 export function keeperNowIndex(actors: readonly SpotlightActor[], listed: Iterable<string>): KeeperNowIndex {
@@ -69,9 +81,9 @@ export function keeperNowIndex(actors: readonly SpotlightActor[], listed: Iterab
 export type KeeperCardFacts =
   /** The list, or the Keepers' turns, is not read whole. */
   | { readonly kind: 'unread' }
-  /** The list is read whole and does not hold the Keeper. */
-  | { readonly kind: 'unlisted' }
-  /** The list holds the Keeper and has no row for it: no turn runs. */
+  /** The list is read whole and did not read the Keeper's turn. */
+  | { readonly kind: 'untold' }
+  /** The list read the Keeper's turn and has no row for it: no turn runs. */
   | { readonly kind: 'quiet' }
   | { readonly kind: 'rows'; readonly rows: readonly [KeeperNow, ...KeeperNow[]] }
 
@@ -84,7 +96,7 @@ export function keeperCardFacts(
 ): KeeperCardFacts {
   if (index === null || index === undefined) return { kind: 'unread' }
   const rows = index.get(name)
-  if (rows === undefined) return { kind: 'unlisted' }
+  if (rows === undefined) return { kind: 'untold' }
   const [lead, ...rest] = rows
   return lead === undefined ? { kind: 'quiet' } : { kind: 'rows', rows: [lead, ...rest] }
 }
@@ -96,7 +108,7 @@ export function listTellsTurn(facts: KeeperCardFacts): boolean {
     case 'quiet':
       return true
     case 'unread':
-    case 'unlisted':
+    case 'untold':
       return false
   }
 }
@@ -155,8 +167,8 @@ export interface KeeperNowCardProps {
 
 export const KEEPER_CARD_TEXT = {
   unread: 'Lanes 목록을 아직 다 읽지 못해서 지금 하는 일을 알 수 없어요.',
-  unlisted: 'Lanes 목록에 이 Keeper 가 없어서 지금 하는 일을 알 수 없어요.',
-  quiet: 'Lanes 목록에 이 Keeper 의 진행 중인 일이 올라와 있지 않아요. 진행 중인 턴도 없어요.',
+  untold: '이 Keeper 의 턴을 읽지 못해서 지금 하는 일을 알 수 없어요.',
+  quiet: 'Lanes 목록에 이 Keeper 의 일이 올라와 있지 않아요. 진행 중인 턴도 없어요.',
   noContext: '목록에 적힌 상황이 없어요',
   noPatch: '열린 패치가 없어서 신호선을 보여 줄 수 없어요',
   noInboundGroup: '이 패치에는 이 그룹으로 들어오는 신호선이 없어요',
@@ -196,7 +208,7 @@ export function KeeperNowCard(props: KeeperNowCardProps) {
         </dl>
       `}
       ${facts.kind === 'unread' && html`<p className="pb-keeper-card-note">${KEEPER_CARD_TEXT.unread}</p>`}
-      ${facts.kind === 'unlisted' && html`<p className="pb-keeper-card-note">${KEEPER_CARD_TEXT.unlisted}</p>`}
+      ${facts.kind === 'untold' && html`<p className="pb-keeper-card-note">${KEEPER_CARD_TEXT.untold}</p>`}
       ${facts.kind === 'quiet' && html`<p className="pb-keeper-card-note">${KEEPER_CARD_TEXT.quiet}</p>`}
       ${facts.kind === 'rows' && facts.rows.map((row) => html`
         <dl className="pb-keeper-card-row" key=${row.laneId} data-tone=${row.tone}>

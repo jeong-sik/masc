@@ -2646,13 +2646,15 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const renderKeepers =
     (category === 'all' || category === 'groups')
     && shelfKeepers.length > 0
-  // A card stays open only while its chip is drawn: a member's while the member is on the rack, a Keeper's in no
-  // group while the 개인 Keeper card draws it on the shelves, or while a cable names it on the stages (where a
-  // member's own card is its member's). When a refresh, a preview, a hidden module, the category or the view drops
-  // the chip, the key is cleared here, so the card does not come back unseen and Esc has no unseen state.
+  // A card stays open only while its chip is drawn: a member's while the shelves draw its group's card, a Keeper's
+  // in no group while the 개인 Keeper card draws it on the shelves. When a refresh, a preview, a hidden module, the
+  // category or the view drops the chip, the key is cleared here, so the card does not come back unseen and Esc
+  // has no unseen state. The stages read their own layout, so on the stages every group's members and every
+  // Keeper a cable names count as drawn (a member's own card there is its member's).
   const memberNames = new Set(groups.flatMap((g) => g.members.map((m) => m.name)))
+  const groupsDrawn = rackView === 'stage' ? groups : showGroups ? shelfGroups : []
   const drawnKeeperCardKeys = new Set([
-    ...groups.flatMap((g) => g.members.map((m) => memberCardKey(g.id, m.name))),
+    ...groupsDrawn.flatMap((g) => g.members.map((m) => memberCardKey(g.id, m.name))),
     ...(rackView === 'stage'
       ? keepersWiredBy(draft?.cables ?? []).filter((name) => !memberNames.has(name))
       : renderKeepers ? shelfKeepers.filter((k) => k.wired).map((k) => k.name) : []
@@ -3393,7 +3395,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
           kind: 'patch',
           enabled: draft.enabled,
           lines: draft.cables
-            .filter((c) => extractJackModuleKey(c.toJack) === moduleKey)
+            .filter((c) => c.toJack.startsWith(`${moduleKey}.in.`))
             .map((c) => ({
               id: c.id,
               flowText: describeCableFlow(c, groupNameById, utilById),

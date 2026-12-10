@@ -8,6 +8,7 @@ import {
   KeeperNowCard,
   keeperCardFacts,
   keeperNowIndex,
+  turnReadNames,
   turnText,
   wakeModeText,
 } from './patchbay-keeper-card'
@@ -36,6 +37,16 @@ function actor(overrides: Partial<SpotlightActor> & Pick<SpotlightActor, 'name' 
     ...overrides,
   }
 }
+
+describe('turnReadNames', () => {
+  it('keeps only Keepers whose turn the turns read answered, so a Keeper the viewer may not read is not called idle', () => {
+    const turns = new Map([
+      ['ada', { status: 'ok' as const }],
+      ['bo', { status: 'unavailable' as const }],
+    ])
+    expect(turnReadNames(['ada', 'bo', 'cy'], turns)).toEqual(['ada'])
+  })
+})
 
 describe('keeperNowIndex', () => {
   it('groups rows by Keeper name, keeps the list order, and holds every listed Keeper', () => {
@@ -67,7 +78,7 @@ describe('keeperCardFacts', () => {
   })
 
   it('says the list does not hold a Keeper it was not given', () => {
-    expect(keeperCardFacts('zed', index)).toEqual({ kind: 'unlisted' })
+    expect(keeperCardFacts('zed', index)).toEqual({ kind: 'untold' })
   })
 
   it('hands over the rows of a Keeper the list does hold', () => {
@@ -184,7 +195,7 @@ describe('KeeperNowCard', () => {
   })
 
   it('shows the patchbay’s read of a member’s model turn when the list is not read or does not hold the Keeper', () => {
-    for (const facts of [{ kind: 'unlisted' }, { kind: 'unread' }] as const) {
+    for (const facts of [{ kind: 'untold' }, { kind: 'unread' }] as const) {
       const { container, unmount } = renderCard({ facts, turn: 'BUSY' })
       expect(container.querySelector('[data-testid="pb-keeper-card-turn-ada"]')?.textContent).toContain(turnText('BUSY'))
       unmount()

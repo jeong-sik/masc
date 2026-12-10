@@ -1655,7 +1655,9 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const keeper = makeRosterKeeper({
       active_turn: { lane: 'proactive', started_at_unix: (observedAt - 35_602_000) / 1000 },
     })
-    const row = (turnsObservation: { observedAt: number; live: boolean } | null) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(observedAt)
+    const row = (turnsObservation: { observedAt: number } | null) => {
       const view = render(
         html`<${KeeperRoster} roster=${observedValue([keeper])} turnsObservation=${turnsObservation} selectedKeeper=${null} onSelectKeeper=${vi.fn()} onCreatedKeeper=${vi.fn()} />`,
       )
@@ -1663,8 +1665,9 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       view.unmount()
       return text
     }
-    expect(row({ observedAt, live: false })).toContain('9h 53m')
+    expect(row({ observedAt })).toContain('9h 53m')
     expect(row(null)).not.toContain('9h 53m')
+    vi.useRealTimers()
   })
 
   it('renders an explicit Markdown preview in the tool inspector and preserves literal logs', async () => {

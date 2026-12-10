@@ -114,7 +114,7 @@ import {
 import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
 import { SUMMARY_LINES_SHOWN } from './patchbay-module-summary'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
-import { KEEPER_CARD_TEXT, type KeeperNowIndex } from './patchbay-keeper-card'
+import { KEEPER_CARD_TEXT, wakeModeText, type KeeperNowIndex } from './patchbay-keeper-card'
 import { traceCablePulse, traceSignalFlow } from './patchbay-signal-flow'
 import { WorkflowsTab } from './workflows-tab'
 
@@ -2759,6 +2759,40 @@ describe('PatchbayRack DOM integration', () => {
     expect(onRack('pb-keeper-card-b-2')).toBeNull()
   })
 
+  it('seats a Keeper in no group on the stages with its own card, which lists the cables that end at it', async () => {
+    const base = makeFixtureSnapshot()
+    const snapshot: PatchbaySnapshot = {
+      ...base,
+      patches: [{
+        ...base.patches[0]!,
+        id: 'solo-crew',
+        cables: [
+          { id: 'to-solo', fromJack: OUT_JACK, toJack: 'keeper:solo.in.inbox', wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null, lastDigest: null },
+        ],
+        layout: {
+          bays: [
+            { index: 0, bayId: 'stage-1', title: '1단', pinned: false, modules: [{ address: 'domain:tasks', kind: 'TASKS', slotIndex: 0 }] },
+            { index: 1, bayId: 'stage-2', title: '2단', pinned: false, modules: [{ address: 'keeper:solo', kind: 'KEEPER', slotIndex: 0 }] },
+          ],
+          cables: [{ cableId: 'to-solo', geometry: 'FORWARD', fromBay: 0, fromSlot: 0, toBay: 1, toSlot: 0 }],
+        },
+      }],
+    }
+    await mountRack(snapshot)
+    const onRack = (testId: string) => container.querySelector(`[data-testid="${testId}"]`)
+    await act(async () => {
+      fireEvent.click(onRack('pb-view-stage')!)
+    })
+    const title = onRack('pb-stage-keeper-keeper:solo')
+    expect(title?.getAttribute('aria-label')).toContain('solo')
+    await act(async () => {
+      fireEvent.click(title!)
+    })
+    const card = onRack('pb-keeper-card-solo')?.textContent ?? ''
+    expect(card).toContain(KEEPER_CARD_TEXT.inboundKeeper)
+    expect(card).toContain(wakeModeText('NOW'))
+  })
+
   /* ── Templates the server ships ─────────────────────────────────── */
 
   const makeAndReview = (): PatchbayTemplate => {
@@ -4814,6 +4848,23 @@ describe('PatchbayRack DOM integration', () => {
       expect(cardText('b-1')).toBeNull()
     })
 
+    it('closes a member’s card when the category leaves its group off the shelves, so it does not come back open', async () => {
+      const pickCategory = async (id: string) => {
+        if (container.querySelector(`[data-testid="pb-cat-${id}"]`) === null) {
+          await click(container.querySelector('[data-testid="pb-filter-menu-btn"]')!)
+        }
+        await click(container.querySelector(`[data-testid="pb-cat-${id}"]`)!)
+      }
+      await mountWithKeeperNow(new Map())
+      await click(memberEl('builders:b-1'))
+      expect(cardText('b-1')).not.toBeNull()
+      await pickCategory('tools')
+      expect(container.querySelector('[data-testid="pb-member-builders:b-1"]')).toBeNull()
+      await pickCategory('all')
+      expect(memberEl('builders:b-1').getAttribute('aria-expanded')).toBe('false')
+      expect(cardText('b-1')).toBeNull()
+    })
+
     it('says it cannot tell while the list has not read its lanes', async () => {
       await mountWithKeeperNow(null)
       await click(memberEl('builders:b-2'))
@@ -4830,12 +4881,12 @@ describe('PatchbayRack DOM integration', () => {
       expect(container.querySelector('[data-testid="pb-keeper-card-turn-b-1"]')).toBeNull()
     })
 
-    it('shows the patchbay’s read for a member the list does not hold, and says the list does not hold it', async () => {
+    it('shows the patchbay’s read for a member whose turn the list did not read, and says it cannot tell', async () => {
       await mountWithKeeperNow(new Map())
       await click(memberEl('builders:b-1'))
       expect(memberEl('builders:b-1').dataset.status).toBe('busy')
       const text = cardText('b-1') ?? ''
-      expect(text).toContain(KEEPER_CARD_TEXT.unlisted)
+      expect(text).toContain(KEEPER_CARD_TEXT.untold)
       expect(text).toContain('턴이 진행 중이에요')
     })
 
@@ -4869,7 +4920,7 @@ describe('PatchbayRack DOM integration', () => {
       // b-1 is BUSY and the list does not hold it: the card shows the patchbay's read, and says the list does not hold it.
       await click(memberEl('builders:b-1'))
       expect(cardText('b-1')).toContain('턴이 진행 중이에요')
-      expect(cardText('b-1')).toContain(KEEPER_CARD_TEXT.unlisted)
+      expect(cardText('b-1')).toContain(KEEPER_CARD_TEXT.untold)
     })
 
     it('shows a turn the list saw start as running, with its time, though the patchbay last read the member idle', async () => {
@@ -4895,7 +4946,7 @@ describe('PatchbayRack DOM integration', () => {
                 whereText: '로컬 · reviewers',
               }]],
             ]),
-            turnsObservation: { observedAt: Date.now(), live: false },
+            turnsObservation: { observedAt: Date.now() },
           }),
           { container },
         )
@@ -4933,13 +4984,15 @@ describe('PatchbayRack DOM integration', () => {
         )
       })
       const chip = container.querySelector<HTMLElement>('[data-testid="pb-direct-keeper-solo"]')!
-      // The list does not hold it and no group reads its turn, so the dot says nothing.
+      // The list did not read its turn and no group reads it, so the dot says nothing.
       expect(chip.dataset.status).toBe('unknown')
       expect(chip.querySelector('.pb-dot')?.hasAttribute('data-state')).toBe(false)
       await click(chip)
       expect(chip.getAttribute('aria-expanded')).toBe('true')
       const card = cardText('solo') ?? ''
       expect(card).toContain(KEEPER_CARD_TEXT.inboundKeeper)
+      // The cable that ends at it is listed, with how it wakes the Keeper.
+      expect(card).toContain(wakeModeText('NOW'))
       expect(card).not.toContain('모델 턴')
       await click(chip)
       expect(cardText('solo')).toBeNull()

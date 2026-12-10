@@ -30,7 +30,12 @@ import type { PulseGoalsQuery } from '../../__generated__/PulseGoalsQuery.graphq
 import { decodeKeeperLaneFailures, decodeKeeperPathRest } from '../../api/keeper-diagnostics'
 import { decodeValidatedTurnSlots } from '../keepers/turn-context'
 import { decodeRuntimeMetrics24h, type RuntimeMetrics24hSnapshot } from '../runtime/quota-scope-view'
-import { loadRuntimeResolved, type RuntimeAccountsPayload, type RuntimeResolvedPayload } from '../runtime/types'
+import {
+  loadRuntimeResolved,
+  RUNTIME_RESOLVED_TOPICS,
+  type RuntimeAccountsPayload,
+  type RuntimeResolvedPayload,
+} from '../runtime/types'
 import {
   canReadOperatorAccounts,
   loadRuntimeAccounts,
@@ -654,7 +659,7 @@ const PULSE_RESOURCE_TOPICS = {
   // The usage history moves only with a usage report; a standing change
   // moves the runtime document.
   usage: ['provider_usage'],
-  runtimeResolved: ['runtime', 'runtime_resolved', 'provider_standing', 'quota', 'config'],
+  runtimeResolved: RUNTIME_RESOLVED_TOPICS,
   runtimeAccounts: RUNTIME_ACCOUNTS_TOPICS,
   runtimeMetrics24h: ['runtime_metrics', 'model_metrics', 'telemetry'],
   approvals: ['tool_approval', 'keeper_tool_approval_waits_changed', 'keeper_turn'],

@@ -581,6 +581,7 @@ let kind_is_writable : Config_field_kind.t -> bool = function
   | Config_field_kind.Line
   | Config_field_kind.Text
   | Config_field_kind.Enum _
+  | Config_field_kind.Runtime_target _
   | Config_field_kind.String_list
   | Config_field_kind.Secret -> true
 ;;
@@ -2059,7 +2060,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
            , `String
                "Assigned runtime or failover lane stored in runtime.toml [runtime.assignments]" )
          ]
-         @ (match Config_field_kind.enum_of_choices runtime_choices with
+         @ (match Config_field_kind.runtime_target_of_choices runtime_choices with
            | Some kind -> Config_field_kind.wire_members kind
            | None -> Config_field_kind.wire_members Config_field_kind.Line) ) )
   in

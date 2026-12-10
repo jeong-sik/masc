@@ -74,13 +74,27 @@ type attention =
   | Attention_retrying
   | Attention_blocked of string Lazy.t
 
-val clears_on_retry : runtime_blocker_class -> bool
+(** Who ends a blocker of this class: nobody, for a turn a person stopped
+    on purpose; the Keeper's next attempt; or a person. *)
+type fault_owner =
+  | Owner_nobody
+  | Owner_next_attempt
+  | Owner_person
 
-(** [disposition] is the newest receipt's disposition kind, when the
-    receipt names one. A kind that waits on a person turns a fault that
-    would clear on retry into [Attention_blocked]. *)
+val owner_of_class : runtime_blocker_class -> fault_owner
+
+(** [disposition] is the newest receipt's disposition kind and reason, when
+    the receipt names them. A kind only a person resolves, or a reason that
+    says the runtime is spent, turns a fault the next attempt would clear
+    into [Attention_blocked]. [wakes_on_its_own] is false for a paused
+    Keeper and one whose keepalive is off; such a Keeper's retryable fault
+    reads [Attention_clear], since its row already says why it is still. *)
 val attention_of_blocker :
-  disposition:Keeper_execution_receipt.operator_disposition_kind option ->
+  disposition:
+    (Keeper_execution_receipt.operator_disposition_kind
+    * Keeper_execution_receipt.operator_disposition_reason)
+    option ->
+  wakes_on_its_own:bool ->
   runtime_blocker_surface option ->
   attention
 

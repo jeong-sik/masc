@@ -549,11 +549,6 @@ let keeper_list_row_json_of_shape ~shape ~runtime_class config name =
       let disposition =
         Option.bind latest_receipt Keeper_execution_receipt.receipt_operator_disposition
       in
-      let attention =
-        Keeper_status_bridge_blocker.attention_of_blocker
-          ~disposition:(Option.map fst disposition)
-          runtime_blocker
-      in
       let operator_disposition, operator_disposition_reason =
         match disposition with
         | Some (kind, reason) ->
@@ -563,6 +558,38 @@ let keeper_list_row_json_of_shape ~shape ~runtime_class config name =
       in
       let keepalive_running =
         Keeper_status_runtime.keepalive_running_of_phase registry_phase
+      in
+      (* A supervisor restart clears the failure reason and keeps the turn
+         streak, so health still reads failing with no blocker behind it.
+         The streak is then the fault the row's verdict reads. *)
+      let fault =
+        match runtime_blocker, registry_entry with
+        | Some _, (Some _ | None) -> runtime_blocker
+        | ( None
+          , Some
+              { Keeper_registry.phase = Running
+              ; turn_failure_streak = Some { count; since = _ }
+              ; _
+              } ) ->
+          Keeper_status_bridge_blocker.runtime_blocker_surface_of_failure_reason
+            ~latest_receipt:(fun () ->
+              Keeper_execution_receipt.read_latest_receipt config meta.name)
+            (Keeper_registry.Turn_consecutive_failures count)
+        | ( None
+          , Some
+              { Keeper_registry.phase =
+                  Offline | Draining | Paused | Stopped | Crashed | Restarting
+              ; turn_failure_streak = Some _ | None
+              ; _
+              } )
+        | None, Some { Keeper_registry.phase = Running; turn_failure_streak = None; _ }
+        | None, None -> None
+      in
+      let attention =
+        Keeper_status_bridge_blocker.attention_of_blocker
+          ~disposition
+          ~wakes_on_its_own:(keepalive_running && not meta.paused)
+          fault
       in
       (* The action the diagnostic already derived. Absent means the diagnostic
          did not name one, which is a different thing from "nothing to do", so

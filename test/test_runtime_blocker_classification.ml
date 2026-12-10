@@ -265,29 +265,40 @@ let surface blocker_class =
   { KSB.blocker_class; summary = lazy "cause sentence"; signature = None }
 ;;
 
-let attention_json ?disposition blocker =
-  KSB.attention_of_blocker ~disposition blocker
+let attention_json ?disposition ?(wakes_on_its_own = true) blocker =
+  KSB.attention_of_blocker ~disposition ~wakes_on_its_own blocker
   |> KSB.attention_to_yojson
   |> Yojson.Safe.to_string
 ;;
 
+let clear_json = {|{"state":"clear"}|}
 let retrying_json = {|{"state":"retrying"}|}
 let blocked_json = {|{"state":"blocked","summary":"cause sentence"}|}
 
-(* The classes a Keeper's next attempt clears on its own, named here so a
-   change to the policy shows up as a change to this list. *)
-let test_only_attempt_faults_read_as_retrying () =
-  let retrying_classes =
-    List.filter KSB.clears_on_retry KSB.all_of_runtime_blocker_class
-    |> List.map KSB.runtime_blocker_class_to_string
-  in
-  check (list string) "classes that clear on the next attempt"
-    [ "turn_failures"; "provider_runtime_error"; "operator_interrupt" ]
-    retrying_classes;
+let classes_owned_by owner =
+  List.filter (fun c -> KSB.owner_of_class c = owner) KSB.all_of_runtime_blocker_class
+  |> List.map KSB.runtime_blocker_class_to_string
+;;
+
+(* Who ends each class, spelled out so a change to the policy shows up as a
+   change to these lists. *)
+let test_who_ends_each_class () =
+  check (list string) "nobody: a person stopped the turn"
+    [ "operator_interrupt" ] (classes_owned_by KSB.Owner_nobody);
+  check (list string) "the next attempt"
+    [ "turn_failures"; "provider_runtime_error" ]
+    (classes_owned_by KSB.Owner_next_attempt);
+  check (list string) "a person"
+    [ "heartbeat_failures"; "runtime_exhausted"; "official_client_recovery_required"
+    ; "turn_configuration_error"; "fiber_unresolved"; "exception" ]
+    (classes_owned_by KSB.Owner_person);
   List.iter
     (fun blocker_class ->
        let expected =
-         if KSB.clears_on_retry blocker_class then retrying_json else blocked_json
+         match KSB.owner_of_class blocker_class with
+         | KSB.Owner_nobody -> clear_json
+         | KSB.Owner_next_attempt -> retrying_json
+         | KSB.Owner_person -> blocked_json
        in
        check string
          (KSB.runtime_blocker_class_to_string blocker_class)
@@ -297,24 +308,47 @@ let test_only_attempt_faults_read_as_retrying () =
 ;;
 
 let test_no_blocker_is_clear () =
-  check string "no blocker" {|{"state":"clear"}|} (attention_json None);
-  check string "no blocker, whatever the receipt says" {|{"state":"clear"}|}
-    (attention_json ~disposition:Rcpt.Disp_operator_action_required None)
+  check string "no blocker" clear_json (attention_json None);
+  check string "no blocker, whatever the receipt says" clear_json
+    (attention_json
+       ~disposition:(Rcpt.Disp_operator_action_required, Rcpt.Reason_config_invalid)
+       None)
 ;;
 
-(* A receipt that waits on a person keeps a retryable fault red: the next
-   attempt does not run until someone acts. *)
-let test_a_disposition_waiting_on_a_person_blocks () =
+(* The newest receipt keeps a retryable fault red when only a person ends
+   it, or when it says the runtime is spent: a turn that stopped with every
+   attempt spent reaches the registry as a plain provider error. *)
+let test_the_receipt_keeps_a_retryable_fault_red () =
   let provider = Some (surface KSB.Blocked_by_provider_runtime_error) in
   List.iter
     (fun (label, disposition, expected) ->
        check string label expected (attention_json ~disposition provider))
-    [ "retry later", Rcpt.Disp_retry_later, retrying_json
-    ; "next runtime", Rcpt.Disp_fail_open_next_runtime, retrying_json
-    ; "operator action", Rcpt.Disp_operator_action_required, blocked_json
-    ; "effect review", Rcpt.Disp_effect_review_required, blocked_json
-    ; "unknown", Rcpt.Disp_unknown, blocked_json
+    [ ( "transient retry", (Rcpt.Disp_retry_later, Rcpt.Reason_transient_runtime_retry)
+      , retrying_json )
+    ; ( "fallback to the next runtime"
+      , (Rcpt.Disp_fail_open_next_runtime, Rcpt.Reason_runtime_fallback)
+      , retrying_json )
+    ; ( "spent runtime", (Rcpt.Disp_fail_open_next_runtime, Rcpt.Reason_runtime_exhausted)
+      , blocked_json )
+    ; ( "operator action", (Rcpt.Disp_operator_action_required, Rcpt.Reason_config_invalid)
+      , blocked_json )
+    ; ( "effect review"
+      , (Rcpt.Disp_effect_review_required, Rcpt.Reason_provider_attempt_effect_fenced)
+      , blocked_json )
+    ; "unknown", (Rcpt.Disp_unknown, Rcpt.Reason_unmapped_runtime_state), blocked_json
     ]
+;;
+
+(* A paused Keeper, or one whose keepalive is off, does not retry on its
+   own, so its retryable fault is not said to be retrying. A fault a person
+   ends stays red either way. *)
+let test_a_still_keeper_is_not_retrying () =
+  check string "provider fault, still Keeper" clear_json
+    (attention_json ~wakes_on_its_own:false
+       (Some (surface KSB.Blocked_by_provider_runtime_error)));
+  check string "configuration fault, still Keeper" blocked_json
+    (attention_json ~wakes_on_its_own:false
+       (Some (surface KSB.Blocked_by_turn_configuration_error)))
 ;;
 
 (* ── Runner ────────────────────────────────────────────────────── *)
@@ -345,11 +379,12 @@ let () =
             test_agent_errors_follow_their_decision
         ] )
     ; ( "attention"
-      , [ test_case "only attempt faults read as retrying" `Quick
-            test_only_attempt_faults_read_as_retrying
+      , [ test_case "who ends each class" `Quick test_who_ends_each_class
         ; test_case "no blocker is clear" `Quick test_no_blocker_is_clear
-        ; test_case "a disposition waiting on a person blocks" `Quick
-            test_a_disposition_waiting_on_a_person_blocks
+        ; test_case "the receipt keeps a retryable fault red" `Quick
+            test_the_receipt_keeps_a_retryable_fault_red
+        ; test_case "a still Keeper is not retrying" `Quick
+            test_a_still_keeper_is_not_retrying
         ] )
     ; ( "dashboard_labels"
       , [ test_case "the dashboard fixture holds every class" `Quick

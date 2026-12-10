@@ -1598,7 +1598,9 @@ type connector_names_page = {
 }
 
 val decode_connector_names_page :
-  Yojson.Safe.t -> (connector_names_page, string) result
+  scope:connector_name_scope ->
+  Yojson.Safe.t ->
+  (connector_names_page, string) result
 
 (** {1 Wave 4 Layer 2: Tool Quality, Keeper Waiting Inventory & Stateless MCP 2026-07-28} *)
 

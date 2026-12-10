@@ -67,6 +67,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "presets", Masc_domain.CanReadState)
   ; ("Query", "runtimeMetrics", Masc_domain.CanAdmin)
   ; ("Query", "gateConnectors", Masc_domain.CanReadState)
+  ; ("Query", "gateConnectorNames", Masc_domain.CanReadState)
   ; ("Query", "taskLoop", Masc_domain.CanReadState)
   ; ("Query", "harnessHealth", Masc_domain.CanReadState)
   ; ("Query", "gateToolEvents", Masc_domain.CanReadState)
@@ -6403,6 +6404,75 @@ let gate_connector_typ =
    REST route allows. *)
 let gate_connector_audit_limit = 1
 
+(* The names a connector has seen for its channels, servers and people. The
+   route also takes [role]; it answers no such scope, so the schema has none. *)
+type gate_connector_name_scope =
+  | Gns_channel
+  | Gns_server
+  | Gns_person
+[@@deriving enumerate]
+
+let gate_connector_name_scope_name = function
+  | Gns_channel -> "CHANNEL"
+  | Gns_server -> "SERVER"
+  | Gns_person -> "PERSON"
+
+let keeper_scope_of_gate_connector_name_scope = function
+  | Gns_channel -> Keeper_connector_names.Channel
+  | Gns_server -> Keeper_connector_names.Server
+  | Gns_person -> Keeper_connector_names.Person
+
+let gate_connector_name_scope_arg_typ =
+  Arg.enum "GateConnectorNameScope"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (gate_connector_name_scope_name v) ~value:v)
+         all_of_gate_connector_name_scope)
+
+type gate_connector_names_row =
+  { gcn_connector_id : string
+  ; gcn_page : Keeper_connector_names.page
+  }
+
+let gate_connector_name_mapping_typ =
+  Schema.obj "GateConnectorNameMapping"
+    ~fields:
+      [ Schema.field "id"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((id, _name) : string * string) -> id)
+      ; Schema.field "name"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((_id, name) : string * string) -> name)
+      ]
+
+let gate_connector_names_typ =
+  Schema.obj "GateConnectorNames"
+    ~fields:
+      [ Schema.field "connectorId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : gate_connector_names_row) -> r.gcn_connector_id)
+      ; Schema.field "total"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : gate_connector_names_row) -> r.gcn_page.total)
+      ; Schema.field "hasMore"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : gate_connector_names_row) ->
+            r.gcn_page.has_more)
+      ; Schema.field "mappings"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null gate_connector_name_mapping_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : gate_connector_names_row) ->
+            r.gcn_page.mappings)
+      ]
+
 let runtime_defaults_snapshot_typ =
   Schema.obj "RuntimeDefaultsSnapshot"
     ~fields:
@@ -7994,6 +8064,40 @@ let schema : ctx Schema.schema =
                                ()
                          })
                        (Channel_gate_connector.all ()))))
+    ; Schema.io_field "gateConnectorNames"
+        ~typ:(Schema.non_null gate_connector_names_typ)
+        ~args:
+          Arg.
+            [ Arg.arg "connector" ~typ:(Arg.non_null Arg.string)
+            ; Arg.arg "scope"
+                ~typ:(Arg.non_null gate_connector_name_scope_arg_typ)
+            ]
+        ~resolve:(fun info () connector scope ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"gateConnectorNames"
+          with
+          | Error msg -> Error msg
+          | Ok live -> (
+              (* The route reads the name as a lowercase id. *)
+              let connector = String.lowercase_ascii (String.trim connector) in
+              if String.equal connector "" then Error "connector is required"
+              else
+                match Channel_gate_connector.find connector with
+                | None -> Error ("unknown connector: " ^ connector)
+                | Some _ ->
+                    let base_dir = live.workspace_config.base_path in
+                    let scope = keeper_scope_of_gate_connector_name_scope scope in
+                    Ok
+                      (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                         (fun () ->
+                           { gcn_connector_id = connector
+                           ; gcn_page =
+                               Keeper_connector_names.page
+                                 (Keeper_connector_names.entries ~base_dir
+                                    ~connector ~scope)
+                                 ~offset:0 ~after_id:None
+                                 ~limit:Keeper_connector_names.default_page_limit
+                           }))))
     ; Schema.io_field "taskLoop"
         ~typ:(Schema.non_null task_loop_result_typ)
         ~args:

@@ -8045,10 +8045,18 @@ let test_wave3_live_wire_codecs () =
   Alcotest.(check string) "addon preview id" "browser" aprev.id;
   let cnames =
     expect_ok "decode_connector_names_page"
-      (Wire_runtime.decode_connector_names_page
-         (parse_json {|{ "connector_id": "slack-eng", "kind": "channel", "total": 2, "has_more": false, "mappings": [{ "id": "C01ENG", "name": "engineering" }, { "id": "C02OPS", "name": "ops" }] }|}))
+      (Wire_runtime.decode_connector_names_page ~scope:Wire_runtime.Channel_names
+         (parse_json {|{ "data": { "gateConnectorNames": { "connectorId": "slack-eng", "total": 2, "hasMore": false, "mappings": [{ "id": "C01ENG", "name": "engineering" }, { "id": "C02OPS", "name": "ops" }] } } }|}))
   in
   Alcotest.(check int) "2 connector channel names" 2 (List.length cnames.mappings);
+  Alcotest.(check bool) "the page carries the scope the query asked for" true
+    (cnames.kind = Wire_runtime.Channel_names);
+  (match
+     Wire_runtime.decode_connector_names_page ~scope:Wire_runtime.Server_names
+       (parse_json {|{ "data": { "gateConnectorNames": { "connectorId": "slack-eng", "total": 1, "hasMore": false, "mappings": [{ "id": "C01ENG", "name": " " }] } } }|})
+   with
+   | Ok _ -> Alcotest.fail "a blank name must not decode"
+   | Error _ -> ());
 
   (* Negative malformed decoder Error paths & Evidence_pending / Evidence_absent *)
   let mk_fusion_ev_json status =

@@ -587,6 +587,8 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("presets", "{ presets { presets { name } } }")
     ; ("runtimeMetrics", "{ runtimeMetrics { __typename } }")
     ; ("gateConnectors", "{ gateConnectors { connectorId } }")
+    ; ( "gateConnectorNames"
+      , "{ gateConnectorNames(connector: \"discord\", scope: CHANNEL) { connectorId } }" )
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
     ];
@@ -1947,6 +1949,8 @@ let test_runtime_defaults_query () =
     ; ("presets", "{ presets { presets { name } } }")
     ; ("runtimeMetrics", "{ runtimeMetrics { __typename } }")
     ; ("gateConnectors", "{ gateConnectors { connectorId } }")
+    ; ( "gateConnectorNames"
+      , "{ gateConnectorNames(connector: \"discord\", scope: CHANNEL) { connectorId } }" )
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
     ]

@@ -184,6 +184,24 @@ enum GateConnectorGatewayState {
   FAILED
 }
 
+type GateConnectorNameMapping {
+  id: String!
+  name: String!
+}
+
+enum GateConnectorNameScope {
+  CHANNEL
+  SERVER
+  PERSON
+}
+
+type GateConnectorNames {
+  connectorId: String!
+  total: Int!
+  hasMore: Boolean!
+  mappings: [GateConnectorNameMapping!]!
+}
+
 type GateConnectorStance {
   trigger: String
   unmentioned: GateConnectorUnmentioned!
@@ -1395,6 +1413,7 @@ type Query {
   presets: PresetsListing!
   runtimeMetrics: RuntimeMetricsObservation!
   gateConnectors: [GateConnector!]!
+  gateConnectorNames(connector: String!, scope: GateConnectorNameScope!): GateConnectorNames!
   taskLoop(window: TaskLoopWindow!): TaskLoopResult!
   harnessHealth(since: String, until: String): HarnessHealthSnapshot!
   gateToolEvents(windowMinutes: Int): GateToolEvents!

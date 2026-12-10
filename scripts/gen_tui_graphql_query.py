@@ -14,8 +14,14 @@ reads added at the same time do not conflict. The operation name is
 
 A query that takes arguments declares a record [query_variables] in its ATD.
 Each field is a required GraphQL variable of the same JSON name (int, string,
-float or bool), passed to the one field of [query_root] as an argument of that
-name, and [get_path] takes each as a labelled argument.
+float, bool or an enum), passed to the one field of [query_root] as an
+argument of that name, and [get_path] takes each as a labelled argument.
+
+An enum variable is an ATD sum type of plain constructors declared with
+<ocaml repr="classic">. Its GraphQL type is the ATD type name in PascalCase
+(gate_connector_name_scope is GateConnectorNameScope), its labelled argument
+has that ATD type from the read's [<name>_graphql_t] module, and the JSON
+value is each constructor's <json name>.
 
 Usage:
   python3 scripts/gen_tui_graphql_query.py          # regenerate all targets
@@ -383,6 +389,28 @@ def ocaml_string_literal(value: str) -> str:
     return f'"{escaped}"'
 
 
+def pascal_case(snake: str) -> str:
+    return "".join(word.capitalize() for word in snake.split("_"))
+
+
+def enum_variable(
+    defs: dict[str, RecordDef | SumDef], variable: Field
+) -> SumDef | None:
+    """The enum a variable ranges over, or None for a scalar variable."""
+    definition = defs.get(variable.base_type)
+    if isinstance(definition, SumDef) and not definition.is_union:
+        return definition
+    return None
+
+
+def variable_graphql_type(
+    defs: dict[str, RecordDef | SumDef], variable: Field
+) -> str:
+    if enum_variable(defs, variable) is not None:
+        return pascal_case(variable.base_type)
+    return VARIABLE_SCALARS[variable.base_type][0]
+
+
 def parse_variables(
     defs: dict[str, RecordDef | SumDef], atd_path: pathlib.Path
 ) -> tuple[Field, ...]:
@@ -405,30 +433,66 @@ def parse_variables(
                 f"{atd_path}: '{VARIABLES_TYPE}.{field.ocaml_name}' is nullable; "
                 "optional variables are not supported"
             )
-        if field.base_type not in VARIABLE_SCALARS:
+        if (
+            field.base_type not in VARIABLE_SCALARS
+            and enum_variable(defs, field) is None
+        ):
             raise ValueError(
                 f"{atd_path}: '{VARIABLES_TYPE}.{field.ocaml_name}' has type "
-                f"'{field.base_type}'; expected one of {sorted(VARIABLE_SCALARS)}"
+                f"'{field.base_type}'; expected one of {sorted(VARIABLE_SCALARS)} "
+                "or an ATD enum of plain constructors"
             )
     return record.fields
 
 
-def get_path_declarations(variables: tuple[Field, ...]) -> tuple[str, str]:
+def get_path_declarations(
+    variables: tuple[Field, ...],
+    defs: dict[str, RecordDef | SumDef],
+    types_module: str,
+) -> tuple[str, str]:
     """(mli signature, ml parameters) of [get_path]."""
     if not variables:
         return "string", ""
-    labels = [f"{v.ocaml_name}:{v.base_type}" for v in variables]
+    labels = [
+        f"{v.ocaml_name}:"
+        + (
+            f"{types_module}.{v.base_type}"
+            if enum_variable(defs, v) is not None
+            else v.base_type
+        )
+        for v in variables
+    ]
     params = " ".join(f"~{v.ocaml_name}" for v in variables)
     return " -> ".join(labels) + " -> string", f" {params}"
 
 
-def get_path_body(prefix: str, variables: tuple[Field, ...]) -> str:
+def variable_entry(
+    variable: Field, defs: dict[str, RecordDef | SumDef], types_module: str
+) -> str:
+    wire = ocaml_string_literal(variable.wire_name)
+    enum = enum_variable(defs, variable)
+    if enum is None:
+        return f"          ({wire}, `{VARIABLE_SCALARS[variable.base_type][1]} {variable.ocaml_name});"
+    arms = "\n".join(
+        f"             | {types_module}.{arm.ocaml_name} -> `String {ocaml_string_literal(arm.wire_name)}"
+        for arm in enum.variants
+    )
+    return (
+        f"          ({wire},\n"
+        f"           (match {variable.ocaml_name} with\n"
+        f"{arms}));"
+    )
+
+
+def get_path_body(
+    prefix: str,
+    variables: tuple[Field, ...],
+    defs: dict[str, RecordDef | SumDef],
+    types_module: str,
+) -> str:
     if not variables:
         return f"  {ocaml_string_literal(prefix)}\n"
-    entries = "\n".join(
-        f"          ({ocaml_string_literal(v.wire_name)}, `{VARIABLE_SCALARS[v.base_type][1]} {v.ocaml_name});"
-        for v in variables
-    )
+    entries = "\n".join(variable_entry(v, defs, types_module) for v in variables)
     return (
         "  let variables =\n"
         "    Yojson.Safe.to_string\n"
@@ -459,7 +523,7 @@ def generate_modules(
     var_decls = (
         "("
         + ", ".join(
-            f"${v.wire_name}: {VARIABLE_SCALARS[v.base_type][0]}!" for v in variables
+            f"${v.wire_name}: {variable_graphql_type(defs, v)}!" for v in variables
         )
         + ")"
         if variables
@@ -475,7 +539,12 @@ def generate_modules(
         )
     compact = compact_graphql(query)
     get_prefix = "/graphql?query=" + urllib.parse.quote(compact, safe="")
-    get_path_type, get_path_params = get_path_declarations(variables)
+    # atdgen names the module after the file: connector_names_graphql_t.ml is
+    # Connector_names_graphql_t.
+    types_module = atd_path.stem[:1].upper() + atd_path.stem[1:] + "_t"
+    get_path_type, get_path_params = get_path_declarations(
+        variables, defs, types_module
+    )
 
     try:
         rel_atd = atd_path.resolve().relative_to(REPO_ROOT.resolve()).as_posix()
@@ -508,7 +577,7 @@ def generate_modules(
         + f"let operation_name = {ocaml_string_literal(operation_name)}\n\n"
         + f"let query =\n  {ocaml_string_literal(query)}\n\n"
         + f"let compact_query =\n  {ocaml_string_literal(compact)}\n\n"
-        + f"let get_path{get_path_params} =\n{get_path_body(get_prefix, variables)}"
+        + f"let get_path{get_path_params} =\n{get_path_body(get_prefix, variables, defs, types_module)}"
     )
     return mli, ml
 

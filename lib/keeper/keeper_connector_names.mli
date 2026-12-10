@@ -61,3 +61,26 @@ val path : base_dir:string -> connector:string -> scope:scope -> string
 
 val dirname : string
 (** The directory connector names sit in below [<base>/.masc]. *)
+
+val default_page_limit : int
+(** Rows in a page when the reader names no limit. *)
+
+val max_page_limit : int
+(** The most rows one page can hold. *)
+
+type page =
+  { total : int  (** Rows after the cursor, before the page is cut. *)
+  ; mappings : (string * string) list  (** [(id, name)] of this page. *)
+  ; next_after_id : string option  (** Last id of [mappings]. *)
+  ; has_more : bool  (** Rows remain after this page. *)
+  }
+
+val page :
+  (string * string) list ->
+  offset:int ->
+  after_id:string option ->
+  limit:int ->
+  page
+(** [page entries ~offset ~after_id ~limit] cuts one page out of [entries],
+    which are sorted by id. A cursor keeps the ids that sort after it and
+    replaces [offset], which is ignored then. [limit] must be at least 1. *)

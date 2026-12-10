@@ -313,6 +313,9 @@ let test_empty_sqlite_and_lane_addon_stores_leave_sweep_classified () =
         ; "exact-requests"
         ; "tool-request-owners"
         ; "tool-request-bodies"
+          (* A persistent host process keeps its state here; the sweep must not
+             read the directory's first appearance as an unclassified store. *)
+        ; Masc.Lane_addon_worker_state.native_state_directory
         ];
       let first = observe_ok ~base_path in
       Alcotest.(check (list string)) "all lane-addon subdirectories classified" []

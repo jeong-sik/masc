@@ -2779,6 +2779,20 @@ let test_native_state_directory_has_one_owner () =
     Sys.remove (Filename.concat state "saved");
     check (result string string) "an entry left empty by an interrupted attach is completed"
       (Ok state) (ensure first);
+    (* The owner is published whole, so a crash leaves at most a staged file;
+       it does not make the entry look used, and an empty owner record is a
+       refusal, not a claim. *)
+    Sys.remove owner_file;
+    Out_channel.with_open_bin (Filename.concat entry "owner.leftover.new") (fun out -> output_string out "half");
+    check (result string string) "a staged leftover does not hide an unclaimed entry" (Ok state) (ensure first);
+    check string "the owner is written whole" "[\"installation-a\",\"machine\"]"
+      (In_channel.with_open_bin owner_file In_channel.input_all);
+    Sys.remove owner_file;
+    Out_channel.with_open_bin owner_file (fun _ -> ());
+    Unix.chmod owner_file 0o600;
+    check bool "an empty owner record is refused, not reclaimed" true (Result.is_error (ensure first));
+    Unix.chmod entry 0o750;
+    check bool "an entry open to the group is refused" true (Result.is_error (ensure first));
     check bool "a relative store root is refused" true
       (Result.is_error (State.ensure_native_directory ~root:"relative" first)))
 

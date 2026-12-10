@@ -1,0 +1,11 @@
+(rule
+ (targets keeper_efficiency_graphql_t.ml keeper_efficiency_graphql_t.mli)
+ (deps keeper_efficiency_graphql.atd)
+ (action
+  (run atdgen -t %{deps})))
+
+(rule
+ (targets keeper_efficiency_graphql_j.ml keeper_efficiency_graphql_j.mli)
+ (deps keeper_efficiency_graphql.atd)
+ (action
+  (run atdgen -j -j-std %{deps})))

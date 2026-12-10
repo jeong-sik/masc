@@ -320,7 +320,7 @@ let fetches_for_context_drawer ~force (m : Model.t) =
       |> add_keeper_costs ~force m
       |> add_if
            (needs_fetch ~force m.runtime.efficiency)
-           (Cmd.Get_efficiency { month = None })
+           (Cmd.Get_efficiency)
       |> add_if records_needed
            (Cmd.Get_keeper_turn_records
               { keeper; limit = context_history_turns })
@@ -1048,7 +1048,7 @@ let fetches_for_workspace ~force (m : Model.t) =
       |> add_keeper_costs ~force m
       |> add_if
            (needs_fetch ~force m.runtime.efficiency)
-           (Cmd.Get_efficiency { month = None })
+           (Cmd.Get_efficiency)
   | Nav.Work -> (
       match m.work.active_tab with
       | Nav.Work_pipeline ->
@@ -1399,7 +1399,7 @@ let fetches_for_workspace ~force (m : Model.t) =
                (Cmd.Get_tool_series { bucket = `Hour; since_hours = 24 })
           |> add_if
                (needs_fetch ~force m.runtime.efficiency)
-               (Cmd.Get_efficiency { month = None })
+               (Cmd.Get_efficiency)
           |> add_keeper_costs ~force m
       | Nav.Runtime_failover_lanes ->
           []

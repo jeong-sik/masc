@@ -90,7 +90,7 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_verification_runs
   | Cmd.Get_goal_verification_runs
   | Cmd.Get_tui_preferences
-  | Cmd.Get_efficiency _
+  | Cmd.Get_efficiency
   | Cmd.Get_keeper_turn_records _
   | Cmd.Get_keeper_context_turn_records _
   | Cmd.Get_keeper_metrics _

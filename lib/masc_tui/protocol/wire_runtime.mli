@@ -38,7 +38,7 @@ val setup_login_cancel_path : setup_login_owner -> login_id:string -> string
 
 val runtime_probe_path : ?force:bool -> unit -> string
 val keeper_costs_path : window_minutes:int -> string
-val keeper_efficiency_path : ?month:string -> unit -> string
+val keeper_efficiency_path : string
 val models_chart_window_minutes : int
 val models_chart_bucket_minutes : int
 (** The model spend chart reads 24 hours in 60-minute buckets. *)
@@ -321,6 +321,8 @@ val compute_cache_hit_pct :
 
 val decode_efficiency_month :
   observed_at:Clock.Mono.t -> Yojson.Safe.t -> (efficiency_month, string) result
+(** Decodes the answer to [keeper_efficiency_path]. The server answers no
+    [velocity] samples, so that list is empty. *)
 
 (** {1 24h Model & Runtime Inference Metrics ([/api/v1/models/metrics], GraphQL [Query.runtimeMetrics])} *)
 

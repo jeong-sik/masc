@@ -832,7 +832,7 @@ let apply_observation_changed ~now (m : Model.t)
         match m.nav.workspace with
         | Nav.Runtime ->
             [
-              get_cmd e (Cmd.Get_efficiency { month = None });
+              get_cmd e (Cmd.Get_efficiency);
               models_metrics_read;
             ]
         | Nav.Pulse -> [ models_metrics_read ]
@@ -845,7 +845,7 @@ let apply_observation_changed ~now (m : Model.t)
       let runtime = invalidate_efficiency_and_runtime_metrics m.runtime in
       let cmds =
         match m.nav.workspace with
-        | Nav.Runtime -> [ get_cmd e (Cmd.Get_efficiency { month = None }) ]
+        | Nav.Runtime -> [ get_cmd e (Cmd.Get_efficiency) ]
         | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
       in
       ({ m with runtime }, cmds)

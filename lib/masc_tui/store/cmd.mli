@@ -120,7 +120,7 @@ type get_request =
       source_id : string option;
     }
   | Get_keeper_costs of { window_minutes : int }
-  | Get_efficiency of { month : string option }
+  | Get_efficiency
   | Get_models_metrics of { window_minutes : int; bucket_minutes : int }
   | Get_runtime_metrics
   | Get_runtime_resolved

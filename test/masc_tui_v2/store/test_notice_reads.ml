@@ -234,7 +234,7 @@ let models_metrics_reads cmds =
 let reads_efficiency cmds =
   List.exists
     (function
-      | Cmd.Http_get { req = Cmd.Get_efficiency _; _ } -> true
+      | Cmd.Http_get { req = Cmd.Get_efficiency; _ } -> true
       | _ -> false)
     (Cmd.flatten cmds)
 

@@ -56,11 +56,9 @@ function bandProps(rows: readonly LaneCableRow[], over: Partial<LaneCableBandPro
     laneId: 'lane:keeper:maker',
     laneTitle: 'maker 작업 흐름',
     rows,
-    patchesPartlyRead: false,
     firingsUnread: false,
     peerLaneOf: () => null,
     onOpenPatch: vi.fn(),
-    onOpenPatchbay: vi.fn(),
     onJumpToLane: vi.fn(),
     ...over,
   }
@@ -212,18 +210,9 @@ describe('lane cable band: what a lane card says about the patchbay', () => {
     expect(unread.getByTestId('lane-cable-lane:keeper:maker-p/no-time').textContent).toContain('task-9')
   })
 
-  it('offers the patchbay on a lane no cable reaches, and does not claim so when patch files were refused', () => {
-    const onOpenPatchbay = vi.fn()
-    const view = render(h(LaneCableBand, bandProps([], { onOpenPatchbay })))
-    expect(view.getByTestId('lane-cables-lane:keeper:maker').querySelector('.ln-cables-none')?.textContent?.trim())
-      .toBe('이 흐름에 닿는 케이블이 없어요.')
-    fireEvent.click(view.getByTestId('lane-cables-open-lane:keeper:maker'))
-    expect(onOpenPatchbay).toHaveBeenCalledTimes(1)
-    cleanup()
-
-    const partial = render(h(LaneCableBand, bandProps([], { patchesPartlyRead: true })))
-    expect(partial.getByTestId('lane-cables-lane:keeper:maker').querySelector('.ln-cables-none')?.textContent?.trim())
-      .toBe('읽은 패치에는 이 흐름에 닿는 케이블이 없어요.')
+  it('draws no band on a lane no cable reaches', () => {
+    const view = render(h(LaneCableBand, bandProps([])))
+    expect(view.queryByTestId('lane-cables-lane:keeper:maker')).toBeNull()
   })
 
   it('sums a lane up in one line for a quiet row, and draws nothing for a lane without cables', () => {

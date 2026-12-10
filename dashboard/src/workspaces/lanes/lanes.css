@@ -1988,29 +1988,6 @@
 .ln-spec-cell dd[data-tone="warn"] { color: var(--warn-fg, #d99316); }
 .ln-spec-cell dd[data-tone="bad"] { color: var(--err-fg, #e85a2a); }
 
-.ln-spec-prog-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.ln-spec-prog-bar {
-  display: inline-block;
-  width: 54px;
-  height: 5px;
-  border-radius: 3px;
-  background: var(--bg-3, oklch(0.5 0 0 / 0.16));
-  overflow: hidden;
-  flex: none;
-}
-
-.ln-spec-prog-fill {
-  display: block;
-  height: 100%;
-  background: #22b073;
-  border-radius: 3px;
-}
-
 /* ── v6 Slim Structured Table (조용한 흐름 표) ────────────── */
 
 .ln-slim-table {

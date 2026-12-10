@@ -45,17 +45,16 @@ export function keeperFaultLight(state: LaneKeeperFaultState): FaultLight {
 export function LampFace(props: {
   readonly light: ActLight
   readonly label: string
-  readonly fault: LampFault
-  /** The ERR lamp's word while `fault` is `err`; a flow is `막힘`, an Add-on is `문제`. */
-  readonly faultLabel: string
+  /** The ERR lamp's word while it is lit, or null while it is dark; an Add-on has a `문제`. */
+  readonly err: string | null
 }) {
   return html`
-    <span className="ln-lamps" data-act=${props.light} data-fault=${props.fault}>
+    <span className="ln-lamps" data-act=${props.light} data-fault=${props.err === null ? 'none' : 'err'}>
       <span className="ln-lamp" data-lamp="act" aria-hidden="true"></span>
       <span className="ln-lamp-label tnum">${props.label}</span>
-      ${props.fault !== 'none' && html`
+      ${props.err !== null && html`
         <span className="ln-lamp" data-lamp="err" aria-hidden="true"></span>
-        <span className="ln-lamp-label" data-lamp="err">${props.faultLabel}</span>
+        <span className="ln-lamp-label" data-lamp="err">${props.err}</span>
       `}
     </span>
   `
@@ -71,18 +70,18 @@ const KEEPER_ACT: Readonly<Record<LaneActivity, { readonly light: ActLight; read
 
 export interface ModuleLampsProps {
   readonly activity: LaneActivity
-  readonly fault: LampFault
   /** For a flow: how many of its Keepers turn now, written after the ACT label while any does. */
   readonly turning?: { readonly count: number; readonly of: number }
-  /** The ERR lamp's word while it is `err`; a flow is `막힘`. */
-  readonly faultLabel?: string
 }
 
-/** A Keeper's or a flow's lamps: ACT from `LaneActivity`, ERR from the flow's blocker. A Keeper card keeps its failure behind a detail button, so it passes `none`. */
+/**
+ * A Keeper's or a flow's ACT lamp, from `LaneActivity`. Neither lights an ERR lamp: a Keeper card keeps its
+ * failure behind a detail button, and a flow card names each blocker beside the lamp.
+ */
 export function ModuleLamps(props: ModuleLampsProps) {
   const act = KEEPER_ACT[props.activity]
   const count = props.activity === 'turning' && props.turning !== undefined ? ` ${props.turning.count}/${props.turning.of}` : ''
-  return html`<${LampFace} light=${act.light} label=${`${act.label}${count}`} fault=${props.fault} faultLabel=${props.faultLabel ?? '오류'} />`
+  return html`<${LampFace} light=${act.light} label=${`${act.label}${count}`} err=${null} />`
 }
 
 export interface AddonAct {
@@ -112,7 +111,7 @@ export function addonAct(lamp: RackLamp): AddonAct {
 
 export function AddonLamps(props: { readonly module: Pick<RackModule, 'lamp'> }) {
   const act = addonAct(props.module.lamp)
-  return html`<${LampFace} light=${act.light} label=${act.label} fault=${act.fault} faultLabel="문제" />`
+  return html`<${LampFace} light=${act.light} label=${act.label} err=${act.fault === 'err' ? '문제' : null} />`
 }
 
 /** The lights an LED can draw. `unseen` is the plain unlit dot; `amber` and `changing` belong to module lamps. */

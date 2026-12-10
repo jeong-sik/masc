@@ -4746,7 +4746,7 @@ function makeLaneCardStub(overrides: Partial<WorkflowLaneCard> = {}): WorkflowLa
     runIds: [],
     groups: [],
     flowPulse: 'standby',
-    hasBlocker: false,
+    blockers: [],
     stageActivity: {
       triggerActive: false,
       addonActive: false,
@@ -4970,7 +4970,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     expect(classifyWorkflowLaneScaleTier({ ...staleBacklog, flowPulse: 'running' })).toBe('standard')
     expect(classifyWorkflowLaneScaleTier({ ...staleBacklog, flowPulse: 'blocked' })).toBe('standard')
     expect(classifyWorkflowLaneScaleTier({ ...staleBacklog, flowPulse: 'attention' })).toBe('standard')
-    expect(classifyWorkflowLaneScaleTier({ ...staleBacklog, hasBlocker: true })).toBe('standard')
+    expect(classifyWorkflowLaneScaleTier({ ...staleBacklog, blockers: [{ kind: 'keeper_fault', keeper: 'k-stale' }] })).toBe('standard')
     expect(
       classifyWorkflowLaneScaleTier({
         ...staleBacklog,

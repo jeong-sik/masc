@@ -1,7 +1,7 @@
 /**
  * The patchbay band of a lane card in `Lanes -> 목록`: the cables that wake the lane, the cables that
- * leave it, and when each last fired. A lane no cable reaches says so and offers the way to the rack,
- * so every card shows where the list and the patchbay meet.
+ * leave it, and when each last fired. A lane no cable reaches draws no band: its card counts the cables
+ * and offers the way to the rack among its own buttons.
  *
  * A cable is drawn from what the server answered about it (`Query.patchbay`): its two jacks, its wake
  * mode, its last firing, and whether anything in the running server rings its source jack. The band
@@ -26,13 +26,10 @@ export interface LaneCableBandProps {
   readonly laneId: string
   readonly laneTitle: string
   readonly rows: readonly LaneCableRow[]
-  /** Patch files the server refused: a lane with no row may still be reached by one of them. */
-  readonly patchesPartlyRead: boolean
   /** The server could not read what the cables last fired for, so a cable without a firing is not called unfired. */
   readonly firingsUnread: boolean
   readonly peerLaneOf: (row: LaneCableRow) => LaneCablePeerLane | null
   readonly onOpenPatch: (patchId: string) => void
-  readonly onOpenPatchbay: () => void
   readonly onJumpToLane: (laneId: string) => void
 }
 
@@ -222,32 +219,7 @@ function renderLastFire(row: LaneCableRow, firingsUnread: boolean) {
 
 export function LaneCableBand(props: LaneCableBandProps) {
   const { rows } = props
-  if (rows.length === 0) {
-    return html`
-      <section
-        className="ln-cables ln-cables--empty"
-        data-testid=${`lane-cables-${props.laneId}`}
-        data-count="0"
-        aria-label=${`${props.laneTitle} 패치베이 케이블`}
-      >
-        <span className="ln-cables-title">패치베이</span>
-        <span className="ln-cables-none">
-          ${props.patchesPartlyRead
-            ? '읽은 패치에는 이 흐름에 닿는 케이블이 없어요.'
-            : '이 흐름에 닿는 케이블이 없어요.'}
-        </span>
-        <button
-          type="button"
-          className="btn-ghost ln-wake-btn"
-          data-testid=${`lane-cables-open-${props.laneId}`}
-          title="패치베이에서 무엇이 일어나면 이 흐름을 깨울지 정해요"
-          onClick=${props.onOpenPatchbay}
-        >
-          패치베이에서 잇기
-        </button>
-      </section>
-    `
-  }
+  if (rows.length === 0) return null
   return html`
     <section
       className="ln-cables"

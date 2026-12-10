@@ -10,7 +10,7 @@ import { markViewSnapshot, resetObserverStateForTests, viewProvenance } from '..
 import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { ROUTE } from '../../routes/paths'
+import { entityPath, ROUTE } from '../../routes/paths'
 import { currentRoute, initAPlusRouter, navigate, resetRouterForTests } from '../../routes/router'
 import { shellToasts } from '../../shell/shell-state'
 import { observedAbsent, observedValue } from '../../core/resource-cache'
@@ -60,7 +60,7 @@ import {
 
 const AUTH_METHODS = { google: false, github: false, local_operator: true } as const
 
-function jsonGoal(id: string, title: string, phase: 'EXECUTING' | 'AWAITING_CONFIRMATION') {
+function jsonGoal(id: string, title: string, phase: 'EXECUTING' | 'AWAITING_CONFIRMATION' | 'BLOCKED') {
   return {
     id: btoa(`Goal:${id}`),
     goalId: id,
@@ -70,7 +70,8 @@ function jsonGoal(id: string, title: string, phase: 'EXECUTING' | 'AWAITING_CONF
     procedure: '리뷰',
     dueDate: null,
     priority: 1,
-    phase: { kind: phase, resumePhase: null },
+    // A blocked Goal says which phase it returns to.
+    phase: { kind: phase, resumePhase: phase === 'BLOCKED' ? 'EXECUTING' : null },
     lastReviewNote: null,
     createdAt: '2026-12-07T00:00:00Z',
     updatedAt: '2026-12-07T00:00:00Z',
@@ -334,6 +335,8 @@ function stubSingleKeeperLaneServer(server: {
   readonly scheduleAnswers?: () => boolean
   /** The Goal the Task serves at each read; the Goal list then holds that Goal. */
   readonly taskGoalId?: () => string | null
+  /** The phase of that Goal; it executes when absent. */
+  readonly goalPhase?: 'EXECUTING' | 'BLOCKED'
   /** Keepers beside `k-solo` that hold no Task, schedule or turn. */
   readonly idleKeepers?: readonly { readonly name: string; readonly group?: string }[]
   /** Why the server could not read what the cables last fired for; it read the record when absent. */
@@ -403,7 +406,7 @@ function stubSingleKeeperLaneServer(server: {
         })
       }
       const goalId = server.taskGoalId?.() ?? null
-      return planningResponse({ __typename: 'PlanningSnapshot', goals: goalId === null ? [] : [jsonGoal(goalId, '출시', 'EXECUTING')] })
+      return planningResponse({ __typename: 'PlanningSnapshot', goals: goalId === null ? [] : [jsonGoal(goalId, '출시', server.goalPhase ?? 'EXECUTING')] })
     }
     if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [] } })
     if (url === '/api/v1/lane-addons') {
@@ -697,7 +700,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     expect(offlineLane.keepers[0]!.waitingHeads[0]?.next_action).toBe('operator_start_keeper')
   })
 
-  it('tracks hasBlocker on running+failing lanes, keeps distinct group Goals separate, honors rosterKnown, and handles waiting_summary edge cases', () => {
+  it('names the blocker on running+failing lanes, keeps distinct group Goals separate, honors rosterKnown, and handles waiting_summary edge cases', () => {
     const snap = buildWorkflowLanes({
       rack: null,
       subscriptions: null,
@@ -792,13 +795,13 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     expect(laneA.groups).toEqual(['alpha'])
     expect(laneB.groups).toEqual(['alpha'])
 
-    // Running + failing lane keeps running pulse, sets hasBlocker, matches blocked lens,
+    // Running + failing lane keeps running pulse, names its blocker, matches blocked lens,
     // drops stale open_activities reach on `failed` preview, and surfaces unified status/blocker.
     expect(laneA.flowPulse).toBe('running')
-    expect(laneA.hasBlocker).toBe(true)
+    expect(laneA.blockers).toEqual([{ kind: 'keeper_fault', keeper: 'group-a' }])
     expect(matchesLaneLens(laneA, 'blocked')).toBe(true)
     expect(snap.summary.blockedCount).toBe(1)
-    expect(snap.summary.attentionFlowCount).toBe(2) // laneA (hasBlocker) + queued-no-heads (queuedHoldingCount > 0)
+    expect(snap.summary.attentionFlowCount).toBe(2) // laneA (blocked) + queued-no-heads (queuedHoldingCount > 0)
     expect(laneA.keepers[0]!.activeReachLabel).toBeNull()
     const spotA = snap.spotlight.find((s) => s.name === 'group-a')!
     expect(spotA.statusLabel).toBe('실행 중 · 오류')
@@ -1422,7 +1425,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     expect(snap.lanes.some((l) => l.keepers.some((k) => k.name === 'claude-dead-verify'))).toBe(true)
     expect(snap.spotlight.find((s) => s.name === 'claude-dead-verify')?.statusKind).toBe('awaiting_verification')
     const rejLane = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'claude-dead-rej'))!
-    expect(rejLane.hasBlocker).toBe(true)
+    expect(rejLane.blockers).toEqual([{ kind: 'rejection_unanswered', taskId: 't-dead-rej' }])
     expect(rejLane.flowPulse).toBe('blocked')
 
     // Mixed session (open Goal task + goalless task) stays atomically on the main board without splitting.
@@ -1707,7 +1710,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     expect(recoverNode.faultState).toBe('recovering_turn')
     expect(recoverNode.failing).toBe(false)
     expect(recoverNode.blockerText).toContain('Provider timeout')
-    expect(recoverLane.hasBlocker).toBe(false)
+    expect(recoverLane.blockers).toEqual([])
     expect(matchesLaneLens(recoverLane, 'blocked')).toBe(false)
     const recoverSpot = snap.spotlight.find((s) => s.name === 'k-recover')!
     expect(recoverSpot.statusLabel).toBe('실행 중 · 재시도')
@@ -1718,7 +1721,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
 
     const sameTurnLane = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'k-same-turn-retry'))!
     expect(sameTurnLane.keepers[0]!.faultState).toBe('recovering_turn')
-    expect(sameTurnLane.hasBlocker).toBe(false)
+    expect(sameTurnLane.blockers).toEqual([])
     expect(snap.spotlight.find((s) => s.name === 'k-same-turn-retry')?.faultText).toContain('http 503')
 
     for (const badName of [
@@ -1736,7 +1739,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
       const badLane = snap.lanes.find((l) => l.keepers.some((k) => k.name === badName))!
       expect(badLane.keepers[0]!.faultState).toBe('active_fault')
       expect(badLane.keepers[0]!.failing).toBe(true)
-      expect(badLane.hasBlocker).toBe(true)
+      expect(badLane.blockers).toEqual([{ kind: 'keeper_fault', keeper: badName }])
       expect(snap.spotlight.find((s) => s.name === badName)?.tone).toBe('bad')
     }
   })
@@ -3462,7 +3465,7 @@ describe('WorkflowsTab DOM integration', () => {
       expect(container.querySelector('[data-testid="lane-keeper-quiet-bot"]')).not.toBeNull()
     })
     // Waiting read error is surfaced both in warnings banner and inside the lane cell.
-    expect(container.querySelector('[data-testid="lanes-source-warnings"]')?.textContent).toContain('대기 큐 조회 실패')
+    expect(container.querySelector('[data-testid="lanes-source-warnings"]')?.textContent).toContain('대기열 조회 실패')
     expect(container.textContent).toContain('대기 목록 읽기 실패')
 
     // Searching while autoShowingAll is active keeps matching standby lanes visible.
@@ -3513,7 +3516,7 @@ describe('WorkflowsTab DOM integration', () => {
     await waitFor(() => {
       expect(container.querySelector('[data-testid="lane-keeper-busy-q"]')).not.toBeNull()
     })
-    expect(container.textContent).toContain('대기 큐 2건')
+    expect(container.textContent).toContain('대기열 2건')
   })
 
   it('renders cross-card directive jump chips without nested buttons and folds large Keeper tables while keeping urgent Keepers visible', async () => {
@@ -3781,7 +3784,7 @@ describe('WorkflowsTab DOM integration', () => {
     await waitFor(() => {
       const moreBtn = container.querySelector('[data-testid="lane-keepers-more-lane:goal:g-hints"]')
       expect(moreBtn?.textContent?.trim()).toBe(
-        '+4명 작업자 더 보기 (검증 대기 1명 · 대기 큐 1명 · 작업 진행 1명 · 휴식 1명)',
+        '+4명 작업자 더 보기 (검증 대기 1명 · 대기열 1명 · 작업 진행 1명 · 휴식 1명)',
       )
     })
 
@@ -5806,6 +5809,30 @@ describe('WorkflowsTab DOM integration', () => {
       expect(card?.getAttribute('data-focused')).toBe('true')
     })
     expect(missingSaid()).toBe(false)
+  })
+
+  it('names what blocks a flow on its card and opens it, and offers the rack among the card buttons when no cable reaches the flow', async () => {
+    stubSingleKeeperLaneServer({ taskGoalId: () => 'g-stuck', goalPhase: 'BLOCKED' })
+    const onNavigate = vi.fn()
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate, onInspect: vi.fn() }), { container })
+    })
+    const chip = await waitFor(() => {
+      const el = container.querySelector('[data-testid="lane-blocker-lane:goal:g-stuck-goal:g-stuck"]')
+      expect(el).not.toBeNull()
+      return el as HTMLButtonElement
+    })
+    expect(chip.textContent?.trim()).toBe('Goal Blocked · 출시')
+    fireEvent.click(chip)
+    expect(onNavigate).toHaveBeenLastCalledWith(entityPath(ROUTE.workGoals, 'g-stuck'))
+
+    // The flow serves a Goal, so its summary says how many of its Tasks are done; no cable reaches it.
+    const cells = Array.from(container.querySelectorAll('[data-testid="lane-spec-grid-lane:goal:g-stuck"] .ln-spec-cell'))
+      .map((cell) => `${cell.querySelector('dt')?.textContent?.trim()} ${cell.querySelector('dd')?.textContent?.trim()}`)
+    expect(cells).toEqual(['담당 1명', 'Task 0/1 완료', '예약 0', '케이블 0', 'Add-on 0'])
+    expect(container.querySelector('[data-testid="lane-cables-lane:goal:g-stuck"]')).toBeNull()
+    fireEvent.click(container.querySelector('[data-testid="lane-cables-open-lane:goal:g-stuck"]') as HTMLButtonElement)
+    expect(onNavigate).toHaveBeenLastCalledWith(`${ROUTE.lanes}?view=patchbay`)
   })
 
   it('says once on the band that the firing record was not read, instead of calling its cables unfired', async () => {

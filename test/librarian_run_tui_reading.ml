@@ -19,6 +19,7 @@ let check (run : Runs.run) =
       ~before:None
       ~lane:(Some "librarian_exact")
       ~run_kind:None
+      ~status:None
       ~exact_runs:[ run ]
       ~verification_runs:[]
       ~goal_verification_runs:[]

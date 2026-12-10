@@ -336,9 +336,9 @@ let add_routes ~sw ~clock router =
             Server_lane_inventory.snapshot ~config:(Mcp_server.workspace_config state)
             |> Server_lane_inventory.to_json
             |> fun json -> Http.Response.json_value ~compress:true ~request:req json reqd)
-  (* Paged, and without detail payloads. [lane=] and [run_kind=] filter BEFORE pagination so
-     the Verifier's task/Goal review registries cannot be hidden behind a busy
-     Librarian window. Serving every exact-output payload made this response
+  (* Paged, and without detail payloads. [lane=], [run_kind=] and [status=] filter BEFORE
+     pagination so the Verifier's task/Goal review registries cannot be hidden behind a busy
+     Librarian window, and a long open run is not lost behind newer finished ones. Serving every exact-output payload made this response
      246 MB for 5,908 runs; [exact-lane-runs/<run_id>] carries the exact prompt
      or retained review/tool evidence for the one run an operator opened. *)
   |> Server_route.get (Server_route.Token_permission exact_lane_run_permission) "/api/v1/dashboard/exact-lane-runs" (fun _state _agent_name req reqd ->
@@ -371,13 +371,20 @@ let add_routes ~sw ~clock router =
              Server_standalone_lane_projection.run_kind_of_string value
              |> Result.map Option.some
          in
-         match before, run_kind with
-         | Error message, _ | _, Error message ->
+         let status =
+           match Server_utils.query_param req "status" with
+           | None -> Ok None
+           | Some value ->
+             Server_standalone_lane_projection.status_filter_of_string value
+             |> Result.map Option.some
+         in
+         match before, run_kind, status with
+         | Error message, _, _ | _, Error message, _ | _, _, Error message ->
            Keeper_api_types.respond_error ~request:req reqd message
-         | Ok before, Ok run_kind ->
+         | Ok before, Ok run_kind, Ok status ->
            (match
               Server_standalone_lane_projection.recent_run_page_json
-                ~limit ~before ~lane ~run_kind
+                ~limit ~before ~lane ~run_kind ~status
             with
             | Error message ->
               Keeper_api_types.respond_error ~request:req reqd message

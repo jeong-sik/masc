@@ -574,7 +574,7 @@ let test_registry_rows_reach_tui_without_synthetic_duration () =
     | other -> fail ("expected float or null elapsed_s, got " ^ Yojson.Safe.to_string other) in
   List.iter (fun (run,expected) ->
     let listing=match Projection.For_testing.recent_run_page_json_with
-      ~limit:1 ~before:None ~lane:(Some "candle_appraiser") ~run_kind:None
+      ~limit:1 ~before:None ~lane:(Some "candle_appraiser") ~run_kind:None ~status:None
       ~exact_runs:[run] ~verification_runs:[] ~goal_verification_runs:[] with
       | Ok page -> page | Error e -> fail e in
     (match Yojson.Safe.Util.(listing |> member "runs" |> to_list) with
@@ -665,6 +665,7 @@ let test_verifier_runs_are_filtered_before_pagination () =
   let page =
     Projection.For_testing.recent_run_page_json_with
       ~run_kind:None
+      ~status:None
       ~limit:1
       ~before:None
       ~lane:(Some verifier_lane_id)
@@ -690,6 +691,7 @@ let test_verifier_runs_are_filtered_before_pagination () =
   let next =
     Projection.For_testing.recent_run_page_json_with
       ~run_kind:None
+      ~status:None
       ~limit:1
       ~before:(Some (100., "vrf-9"))
       ~lane:(Some verifier_lane_id)
@@ -756,7 +758,7 @@ let test_native_kind_filter_preserves_quiet_pages_and_mixed_readers () =
     in
     Result.bind kind (fun run_kind ->
       Projection.For_testing.recent_run_page_json_with
-        ~limit:1 ~before ~lane ~run_kind ~exact_runs ~verification_runs
+        ~limit:1 ~before ~lane ~run_kind ~status:None ~exact_runs ~verification_runs
         ~goal_verification_runs)
   in
   let field name json = Yojson.Safe.Util.member name json in
@@ -816,6 +818,105 @@ let test_native_kind_filter_preserves_quiet_pages_and_mixed_readers () =
       | Error detail -> check bool "invalid query has an explicit reason" true (String.length detail > 0)
       | Ok _ -> fail "unknown run kind must not become an empty or mixed success")
     [ ""; "made_up" ]
+;;
+
+(* Quotas RFC D13: the now tab reads only the runs still open, across all
+   three registries. The filter runs before the cursor page, so an old open
+   run is not lost behind newer finished ones. A completion that failed to
+   persist has finished. Any status other than [running] is a request error. *)
+let test_running_filter_keeps_open_runs_before_pagination () =
+  let finished_librarian =
+    List.init 5 (fun index ->
+      exact_run
+        ~run_id:(Printf.sprintf "lib-done-%d" index)
+        ~lane:Exact.Librarian
+        ~started_at:(500. +. Float.of_int index)
+        ~status:
+          (Exact.Completed
+             { origin = Exact.Producer
+             ; outcome = Exact.Succeeded
+             ; elapsed_s = Some 1.
+             ; output = `Null
+             ; selected_slot = Some "librarian-primary"
+             ; usage = None
+             }))
+  in
+  let unpersisted =
+    exact_run ~run_id:"board-unpersisted" ~lane:Exact.Board_attention ~started_at:400.
+      ~status:
+        (Exact.Completion_persistence_failed
+           { intended_outcome = Exact.Succeeded
+           ; elapsed_s = Some 1.
+           ; output = `Null
+           ; selected_slot = None
+           ; usage = None
+           ; failure = { detail = "disk"; state = Exact.Not_persisted }
+           })
+  in
+  let open_librarian =
+    exact_run ~run_id:"lib-open" ~lane:Exact.Librarian ~started_at:100. ~status:Exact.Running
+  in
+  let finished_task = task_verification_run ~verification_id:"vrf-done" ~started_at:450. in
+  let open_task =
+    let base = task_verification_run ~verification_id:"vrf-open" ~started_at:300. in
+    { base with status = Verification.Running }
+  in
+  let finished_goal = goal_verification_run ~run_id:"goal-done" ~started_at:460. in
+  let open_goal =
+    let base = goal_verification_run ~run_id:"goal-open" ~started_at:200. in
+    { base with status = Goal_verification.Running }
+  in
+  let page ~limit ~before ~lane ~run_kind ~status =
+    Projection.For_testing.recent_run_page_json_with
+      ~limit ~before ~lane ~run_kind ~status
+      ~exact_runs:(open_librarian :: unpersisted :: finished_librarian)
+      ~verification_runs:[ finished_task; open_task ]
+      ~goal_verification_runs:[ finished_goal; open_goal ]
+    |> run_page_or_fail
+  in
+  let running = Some Projection.Running_only in
+  let field name json = Yojson.Safe.Util.member name json in
+  let total json = field "total" json |> Yojson.Safe.Util.to_int in
+  let has_more json = field "has_more" json |> Yojson.Safe.Util.to_bool in
+  let ids json =
+    field "runs" json
+    |> Yojson.Safe.Util.to_list
+    |> List.map (fun row -> field "run_id" row |> Yojson.Safe.Util.to_string)
+  in
+  let first = page ~limit:1 ~before:None ~lane:None ~run_kind:None ~status:running in
+  check int "total counts the three open runs only" 3 (total first);
+  check (list string) "the newest open run comes first" [ "vrf-open" ] (ids first);
+  check bool "older open runs wait on later pages" true (has_more first);
+  let rest =
+    page ~limit:200 ~before:(Some (300., "vrf-open")) ~lane:None ~run_kind:None
+      ~status:running
+  in
+  check (list string) "the old open Librarian run is not lost behind finished ones"
+    [ "goal-open"; "lib-open" ] (ids rest);
+  check bool "the last page ends" false (has_more rest);
+  let librarian =
+    page ~limit:200 ~before:None ~lane:(Some (Exact.lane_id Exact.Librarian))
+      ~run_kind:None ~status:running
+  in
+  check (list string) "the lane filter joins the status filter" [ "lib-open" ] (ids librarian);
+  check int "the lane total counts open runs only" 1 (total librarian);
+  let goal =
+    page ~limit:200 ~before:None ~lane:None ~run_kind:(Some Projection.Goal_verification)
+      ~status:running
+  in
+  check (list string) "the kind filter joins the status filter" [ "goal-open" ] (ids goal);
+  let unfiltered = page ~limit:1 ~before:None ~lane:None ~run_kind:None ~status:None in
+  check int "without a status every retained run is listed" 11 (total unfiltered);
+  (match Projection.status_filter_of_string "running" with
+   | Ok Projection.Running_only -> ()
+   | Error detail -> fail detail);
+  List.iter
+    (fun value ->
+      match Projection.status_filter_of_string value with
+      | Ok Projection.Running_only ->
+        fail (Printf.sprintf "status %S must be a request error" value)
+      | Error (_ : string) -> ())
+    [ "done"; "Running"; "" ]
 ;;
 
 let test_verifier_detail_keeps_verdict_reason_and_tools () =
@@ -889,6 +990,7 @@ let test_unknown_lane_and_duplicate_identity_fail_explicitly () =
   (match
      Projection.For_testing.recent_run_page_json_with
       ~run_kind:None
+      ~status:None
        ~limit:10
        ~before:None
        ~lane:(Some "invented")
@@ -1315,6 +1417,10 @@ let () =
             "native kind filtering preserves quiet cursor pages and mixed readers"
             `Quick
             test_native_kind_filter_preserves_quiet_pages_and_mixed_readers
+        ; test_case
+            "the running filter keeps open runs before pagination"
+            `Quick
+            test_running_filter_keeps_open_runs_before_pagination
         ; test_case
             "verifier detail keeps verdict reason and tools"
             `Quick

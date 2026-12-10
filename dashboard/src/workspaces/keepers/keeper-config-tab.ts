@@ -576,8 +576,10 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
               ${activeCategory.fields.map((field) => {
                 const currentText = drafts[field.full_key] ?? serializeConfigValue(field.current_value)
                 const capBadge = !field.writable ? derivedCapabilityBadge(field.full_key, field.current_value) : null
-                const sourceNote = fieldSourceNote(field.provenance)
-                const reloadNotice = fieldReloadNotice(field.reload_scope)
+                // Both lines help decide a change, so a field this Keeper
+                // cannot write shows neither.
+                const sourceNote = field.writable ? fieldSourceNote(field.provenance) : null
+                const reloadNotice = field.writable ? fieldReloadNotice(field.reload_scope) : null
                 return html`
                   <div key=${field.full_key} className="kp-field-row">
                     <div>

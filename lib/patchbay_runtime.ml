@@ -637,8 +637,13 @@ let schedule_id_for_wake ~keeper_name ~cable_id ~event_id ~due_at =
   let hex = sha256_hex_parts [ keeper_name; cable_id; event_id; due_str ] in
   "patchbay-wake-" ^ String.sub hex 0 24
 
+(* A patch id is a slug and holds no ['/'], so the first ['/'] after the
+   prefix ends it and two (patch, cable) pairs never share an id. *)
+let wake_requester_id ~patch_id ~cable_id =
+  "patchbay:" ^ patch_id ^ "/" ^ cable_id
+
 let enqueue_keeper_wake ~(config : Workspace.config) ~now ~due_at ~keeper_name
-    ~cable_id ~(envelope : Patchbay_signal.trigger_envelope) =
+    ~patch_id ~cable_id ~(envelope : Patchbay_signal.trigger_envelope) =
   match build_wake_payload ~keeper_name ~envelope with
   | Error detail ->
       Log.Keeper.warn
@@ -647,7 +652,7 @@ let enqueue_keeper_wake ~(config : Workspace.config) ~now ~due_at ~keeper_name
   | Ok payload -> (
       let actor : Schedule_domain.actor =
         {
-          id = "patchbay:" ^ cable_id;
+          id = wake_requester_id ~patch_id ~cable_id;
           kind = Schedule_domain.System;
           display_name = Some "Patchbay Runtime";
         }
@@ -1030,15 +1035,16 @@ let execute_effect ~(config : Workspace.config) ~config_root ~now
     ~(emit : Patchbay_addon_host.emit)
     (effect_ : Patchbay_engine.dispatched_effect) =
   match effect_ with
-  | Patchbay_engine.Wake_keeper { keeper_name; wake; envelope; cable_id } -> (
+  | Patchbay_engine.Wake_keeper
+      { keeper_name; wake; envelope; patch_id; cable_id } -> (
       match wake with
       | Patchbay_first_class.Wake_now ->
-          enqueue_keeper_wake ~config ~now ~due_at:now ~keeper_name ~cable_id
-            ~envelope
+          enqueue_keeper_wake ~config ~now ~due_at:now ~keeper_name ~patch_id
+            ~cable_id ~envelope
       | Patchbay_first_class.Wake_at_tick ->
           enqueue_keeper_wake ~config ~now
             ~due_at:(Keeper_keepalive_signal.next_turn_tick ~now ~keeper_name)
-            ~keeper_name ~cable_id ~envelope
+            ~keeper_name ~patch_id ~cable_id ~envelope
       | Patchbay_first_class.Wake_carry -> (
           match
             persist_carry_receipt ~config_root ~now ~keeper_name ~cable_id

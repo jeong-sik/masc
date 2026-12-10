@@ -129,7 +129,8 @@ let catch_up config =
 (* The events the engine woke Keeper alpha with, in ledger order. *)
 let wakes effects =
   List.filter_map (function
-      | Patchbay_engine.Wake_keeper { keeper_name; envelope; cable_id = _; wake = _ } ->
+      | Patchbay_engine.Wake_keeper
+          { keeper_name; envelope; cable_id = _; wake = _; patch_id = _ } ->
         check string "the cable's Keeper" "alpha" keeper_name;
         Some envelope
       | Patchbay_engine.Enqueued_group_inbox _ | Patchbay_engine.Emit_derived_trigger _

@@ -34,6 +34,11 @@
 
     No numeric hop or turn caps are imposed. *)
 
+val wake_requester_id : patch_id:string -> cable_id:string -> string
+(** The requester a cable's wake schedule names: [patchbay:<patch_id>/<cable_id>].
+    Each (patch, cable) pair has its own id, so a reader finds a cable's wakes
+    by comparing this id, never by taking a requester id apart. *)
+
 val boot_nonce : string
 (** 16-character lowercase hex nonce sampled once at process boot ([RFC §7.6]). *)
 

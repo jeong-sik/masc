@@ -1401,6 +1401,35 @@ enum PatchbayCableGeometry {
   FEEDBACK
 }
 
+type PatchbayCableWake {
+  scheduleId: String!
+  keeperName: String
+  requestedAt: Float!
+  dueAt: Float!
+  status: PatchbayCableWakeStatus!
+}
+
+enum PatchbayCableWakeStatus {
+  SCHEDULED
+  DUE
+  RUNNING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+  EXPIRED
+}
+
+type PatchbayCableWakes {
+  newest: [PatchbayCableWake!]!
+  total: Int!
+}
+
+union PatchbayCableWakesResult = PatchbayCableWakes | PatchbayCableWakesUnreadable
+
+type PatchbayCableWakesUnreadable {
+  detail: String!
+}
+
 input PatchbayDockAnswerInput {
   fieldId: String!
   text: String
@@ -2202,6 +2231,7 @@ type Query {
   patchbayDockTargets(patchId: String!, subject: PatchbayDockSubjectInput!, targets: [PatchbayDockTargetInput!]!, toml: String!): PatchbayDockTargetsResult!
   patchbayDraft(patchId: String!, toml: String!): PatchbayDraftResult!
   patchbayReseat(occupant: String!, patchId: String!, seat: String!, toml: String!): PatchbayDraftResult!
+  patchbayCableWakes(cableId: String!, limit: Int!, patchId: String!): PatchbayCableWakesResult!
 }
 
 type Repository {

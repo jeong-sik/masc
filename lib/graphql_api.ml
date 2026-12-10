@@ -99,6 +99,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "patchbayDockTargets", Masc_domain.CanBroadcast)
   ; ("Query", "patchbayDraft", Masc_domain.CanReadState)
   ; ("Query", "patchbayReseat", Masc_domain.CanReadState)
+  ; ("Query", "patchbayCableWakes", Masc_domain.CanReadState)
   ; ("Query", "keeperToolApprovals", Masc_domain.CanReadState)
   ; ("Query", "keeperLateApprovalAttempts", Masc_domain.CanAdmin)
   ; ("Query", "prompts", Masc_domain.CanReadState)
@@ -11438,6 +11439,16 @@ let patchbay_query_fields, patchbay_mutation_fields =
         (fun live -> (live.workspace_config, patchbay_read_access_of_live live))
         (authorize_entry ctx ~parent:"Query" ~field:"patchbayReseat"))
 
+let patchbay_cable_wakes_field =
+  Graphql_patchbay_cable_wakes.make_field
+    ~read:(fun ctx ~patch_id ~cable_id ~limit ->
+      Result.map
+        (fun live ->
+          Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+              Graphql_patchbay_cable_wakes.read live.workspace_config ~patch_id
+                ~cable_id ~limit))
+        (authorize_entry ctx ~parent:"Query" ~field:"patchbayCableWakes"))
+
 let with_lane_cover_generator_for_test ~is_available ~generate f =
   Graphql_patchbay.with_lane_cover_generator_for_test
     { is_available; generate } f
@@ -12626,7 +12637,8 @@ let schema : ctx Schema.schema =
                | Error (Wiki_search.Pages_unavailable detail) ->
                    Error ("wiki pages unavailable: " ^ detail)))
     ]
-    @ patchbay_query_fields)
+    @ patchbay_query_fields
+    @ [ patchbay_cable_wakes_field ])
 
 (* ------------------------------------------------------------------------- *)
 (* Introspection-driven schema index, SDL printer, and upfront validator     *)

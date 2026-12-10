@@ -1,8 +1,8 @@
 /**
  * The turns running now, for the top of Quotas · 지금 (RFC
  * quotas-says-who-works-what-is-usable-and-when-limits-free, D2): one row per
- * open Keeper turn with what it is doing, the account and the model of the
- * runtime its latest attempt went to, and when it last moved.
+ * open Keeper turn with what it is doing and when it last moved, under the
+ * account and the model of the runtime its latest attempt went to.
  */
 
 import { observedTurn, type FleetTurnPreviews } from '../keepers/fleet-turn-previews'
@@ -37,6 +37,13 @@ export interface KeeperTurnRead {
   readonly active: KeeperActiveTurn | null
 }
 
+/** The account a runtime sits under. `key` tells two accounts apart whatever
+ *  they are called; `title` is the words the screen shows. */
+export interface RunningAccount {
+  readonly key: string
+  readonly title: string
+}
+
 export interface RunningTurnRow {
   readonly keeper: string
   readonly activity: RunningActivity
@@ -47,7 +54,7 @@ export interface RunningTurnRow {
   /** The account an account read lists that runtime under, else the
    *  runtime's provider. `null` when no runtime is named, or when neither
    *  read holds it. */
-  readonly account: string | null
+  readonly account: RunningAccount | null
   /** The model MASC asks that runtime for. */
   readonly model: string | null
   readonly startedAt: number
@@ -97,13 +104,14 @@ function nonBlank(text: string): string | null {
  * after the turns read is laid over the turn it belongs to. `accountByRuntime`
  * names the account of each runtime an account read lists; a runtime it does
  * not name is shown by its provider: a session that cannot read accounts, an
- * account read still loading or failed, or a runtime no account lists.
+ * account read still loading or failed, or a runtime no account lists. The
+ * provider has a key of its own, so it never joins an account of the same name.
  */
 export function runningTurnsView(
   turns: ReadonlyMap<string, KeeperTurnRead>,
   previews: FleetTurnPreviews,
   runtimes: ReadonlyMap<string, RuntimeResolution>,
-  accountByRuntime: ReadonlyMap<string, string>,
+  accountByRuntime: ReadonlyMap<string, RunningAccount>,
 ): RunningTurnsView {
   const counts: Record<RunningActivity, number> = {
     streaming: 0,
@@ -136,7 +144,9 @@ export function runningTurnsView(
         runtimeId === null
           ? null
           : accountByRuntime.get(runtimeId)
-            ?? (runtime === undefined ? null : nonBlank(runtime.provider) ?? runtime.provider_id),
+            ?? (runtime === undefined
+              ? null
+              : { key: `provider:${runtime.provider_id}`, title: nonBlank(runtime.provider) ?? runtime.provider_id }),
       model: runtime === undefined ? null : nonBlank(runtime.model),
       startedAt: turn.started_at_unix,
       movedAt: preview?.updated_at_unix ?? turn.started_at_unix,
@@ -145,6 +155,92 @@ export function runningTurnsView(
   rows.sort((a, b) => a.keeper.localeCompare(b.keeper))
   unread.sort((a, b) => a.localeCompare(b))
   return { rows, counts, unread }
+}
+
+/** The turns whose latest attempt asked one model, in Keeper order. */
+export interface RunningModelGroup {
+  /** The model, else the runtime id the document has no model for. */
+  readonly model: string
+  /** The runtimes those turns went to, by id. More than one when runtimes of
+   *  one account ask the same model. */
+  readonly runtimeIds: readonly string[]
+  readonly rows: readonly RunningTurnRow[]
+}
+
+type NamedRow = RunningTurnRow & { readonly runtimeId: string }
+
+/** The turns under one account, by the account's key. The last three kinds
+ *  hold turns that sit under no account: `unnamed_account` those whose runtime
+ *  neither read holds, `before_attempt` those with a preview that has named
+ *  no runtime yet, and `runtime_unknown` those with no preview to say. */
+export type RunningAccountGroup =
+  | {
+      readonly kind: 'account'
+      readonly key: string
+      readonly account: string
+      readonly turns: number
+      readonly models: readonly RunningModelGroup[]
+    }
+  | { readonly kind: 'unnamed_account'; readonly turns: number; readonly models: readonly RunningModelGroup[] }
+  | { readonly kind: 'before_attempt'; readonly turns: number; readonly rows: readonly RunningTurnRow[] }
+  | { readonly kind: 'runtime_unknown'; readonly turns: number; readonly rows: readonly RunningTurnRow[] }
+
+function modelGroups(rows: readonly NamedRow[]): readonly RunningModelGroup[] {
+  const byModel = new Map<string, NamedRow[]>()
+  for (const row of rows) {
+    const model = row.model ?? row.runtimeId
+    byModel.set(model, [...(byModel.get(model) ?? []), row])
+  }
+  return [...byModel]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([model, held]) => ({
+      model,
+      runtimeIds: [...new Set(held.map((row) => row.runtimeId))].sort((a, b) => a.localeCompare(b)),
+      rows: held,
+    }))
+}
+
+/**
+ * The rows under their accounts: accounts by title, then the turns no account
+ * holds, then the turns before their first attempt, then the turns with no
+ * preview. Two accounts with one title stay two groups. Inside a model the
+ * rows keep the order they came in.
+ */
+export function groupRunningTurns(rows: readonly RunningTurnRow[]): readonly RunningAccountGroup[] {
+  const named = new Map<string, { readonly title: string; readonly rows: NamedRow[] }>()
+  const unnamed: NamedRow[] = []
+  const beforeAttempt: RunningTurnRow[] = []
+  const runtimeUnknown: RunningTurnRow[] = []
+  for (const row of rows) {
+    const { runtimeId, account } = row
+    if (runtimeId === null) (row.activity === 'unobserved' ? runtimeUnknown : beforeAttempt).push(row)
+    else if (account === null) unnamed.push({ ...row, runtimeId })
+    else {
+      const held = named.get(account.key)
+      if (held === undefined) named.set(account.key, { title: account.title, rows: [{ ...row, runtimeId }] })
+      else held.rows.push({ ...row, runtimeId })
+    }
+  }
+  return [
+    ...[...named]
+      .sort(([keyA, a], [keyB, b]) => a.title.localeCompare(b.title) || keyA.localeCompare(keyB))
+      .map(([key, held]) => ({
+        kind: 'account' as const,
+        key,
+        account: held.title,
+        turns: held.rows.length,
+        models: modelGroups(held.rows),
+      })),
+    ...(unnamed.length > 0
+      ? [{ kind: 'unnamed_account' as const, turns: unnamed.length, models: modelGroups(unnamed) }]
+      : []),
+    ...(beforeAttempt.length > 0
+      ? [{ kind: 'before_attempt' as const, turns: beforeAttempt.length, rows: beforeAttempt }]
+      : []),
+    ...(runtimeUnknown.length > 0
+      ? [{ kind: 'runtime_unknown' as const, turns: runtimeUnknown.length, rows: runtimeUnknown }]
+      : []),
+  ]
 }
 
 /** The head's counts: 「턴 a · 받는 중 b · 도구 c …」, each activity only

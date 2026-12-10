@@ -144,10 +144,11 @@ let release_task_r config ~agent_name ~task_id ?expected_version ?handoff_contex
 (* Two paths return a task its owner can no longer carry to [Todo]: the
    operator's explicit recovery, and the rejection delivery that finds no
    Keeper to hand the verdict back to. Both move the task to [Todo] and then
-   project the same five facts about it. They differ in the actor, the
-   activity fields and the handoff: the recovery keeps the stored note, and
-   the rejection delivery writes one ([handoff]). The projection lives here
-   rather than being written twice and drifting. *)
+   project the same four facts about it. They differ in the actor and the
+   activity fields, so the projection lives here rather than being written
+   twice and drifting. Their moves ([release_move]) also differ in the
+   handoff: the recovery keeps the stored note, and the rejection delivery
+   writes one. *)
 let project_task_release_to_todo
       config
       ~(persistence : Workspace_backlog.write_backlog_outcome)
@@ -160,7 +161,6 @@ let project_task_release_to_todo
       ~(activity_fields : (string * Yojson.Safe.t) list)
       ~(replaced_unreadable_handoff :
          Masc_domain.replaced_unreadable_handoff option)
-      ~(handoff : Masc_domain.task_handoff_context option)
       ~module_name
   =
   let backlog_version = persistence.committed_revision in
@@ -237,21 +237,25 @@ let project_task_release_to_todo
              ; "backlog_version", `Int backlog_version
              ]
              @ activity_fields)))
-  ; run_post_commit "transition_observer" (fun () ->
-      observe_task_transition
-        config
-        ~agent_name:actor
-        ~task_id
-        ~transition:Masc_domain.Release
-        ~details:
-          (task_transition_details
-             ~from_status
-             ~to_status:Masc_domain.Todo
-             ~reason
-             ~handoff
-             ()))
   ]
   |> List.filter_map Fun.id
+;;
+
+(* The move both release paths commit, recorded for the Task observer.
+   [handoff] is the note this release wrote, if it wrote one. *)
+let release_move ~actor ~task_id ~from_status ~reason ~handoff =
+  Workspace_hooks.Task_moved
+    { task_id
+    ; agent_name = actor
+    ; action = Masc_domain.Release
+    ; from_status
+    ; to_status = Masc_domain.Todo
+    ; notes = None
+    ; reason = Some reason
+    ; handoff
+    ; duration_ms = None
+    ; authority = None
+    }
 ;;
 
 type operator_task_recovery_result =
@@ -299,8 +303,7 @@ let recover_owned_task_to_todo_r
            (Masc_domain.System_error.ValidationError
               "reason must be non-empty without surrounding whitespace"))
   in
-  let lock_path = backlog_lock_path config in
-  with_file_lock_r config lock_path (fun () ->
+  Workspace_task_observation.with_backlog_lock config (fun ~record ->
     let open Result.Syntax in
     let* backlog =
       read_backlog_r config
@@ -367,6 +370,13 @@ let recover_owned_task_to_todo_r
       |> Result.map_error (fun message ->
         Masc_domain.System (Masc_domain.System_error.IoError message))
     in
+    record
+      (release_move
+         ~actor:operator_actor
+         ~task_id
+         ~from_status:task.task_status
+         ~reason
+         ~handoff:None);
     let backlog_version = persistence.committed_revision in
     let post_commit_errors =
       project_task_release_to_todo
@@ -381,7 +391,6 @@ let recover_owned_task_to_todo_r
         ~activity_fields:[ "operator_recovery", `Bool true ]
         (* The operator recovery keeps the stored note. *)
         ~replaced_unreadable_handoff:None
-        ~handoff:None
         ~module_name:"recover_owned_task_to_todo_r"
     in
     Ok
@@ -391,7 +400,6 @@ let recover_owned_task_to_todo_r
       ; backlog_version
       ; post_commit_errors
       })
-  |> Workspace_task_verification.flatten_lock_result
 ;;
 
 (** What a rejection delivery found when it went to put the Task back. *)
@@ -448,7 +456,7 @@ let release_unroutable_rejected_task_r
     | Masc_domain.Human_operator _ -> Workspace_task_classify.Operator
     | Masc_domain.System_llm_agent _ -> Workspace_task_classify.System
   in
-  with_file_lock_r config (backlog_lock_path config) (fun () ->
+  Workspace_task_observation.with_backlog_lock config (fun ~record ->
     let open Result.Syntax in
     let* backlog =
       read_backlog_r config
@@ -525,6 +533,13 @@ let release_unroutable_rejected_task_r
               |> Result.map_error (fun message ->
                 Masc_domain.System (Masc_domain.System_error.IoError message))
             in
+            record
+              (release_move
+                 ~actor
+                 ~task_id
+                 ~from_status:task.task_status
+                 ~reason
+                 ~handoff:(Some handoff_context));
             let post_commit_errors =
               project_task_release_to_todo
                 config
@@ -542,7 +557,6 @@ let release_unroutable_rejected_task_r
                 ~replaced_unreadable_handoff:
                   (Workspace_task_transition_executor.unreadable_handoff_replaced
                      task.handoff_context)
-                ~handoff:(Some handoff_context)
                 ~module_name:"release_unroutable_rejected_task_r"
             in
             Ok
@@ -559,7 +573,6 @@ let release_unroutable_rejected_task_r
        | Masc_domain.Cancelled _ ->
          Error (Masc_domain.System (Masc_domain.System_error.IoError
            "current rejection has no matching InProgress Task"))))
-  |> Workspace_task_verification.flatten_lock_result
 ;;
 
 type claim_next_result = Masc_domain.claim_next_result =

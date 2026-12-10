@@ -72,12 +72,20 @@ val lock_file_path : string -> string
     Store readers use this same path contract to distinguish bookkeeping
     from event data. Does not create or inspect the file. *)
 
+(** The name {!with_mutex} and {!with_lock} know [path] by: the nearest
+    existing ancestor directory resolved, then the rest of [path]. *)
+val canonical_table_key : string -> string
+
 (** [with_mutex path f] runs [f] while holding the cooperative
     per-[path] cross-context mutex only. Symlinked parent directories
     canonicalize to the same entry; leaf symlinks lock their own logical path.
     Use for in-memory backends that need single-process fiber serialisation but
     have no filesystem artifact to flock. *)
 val with_mutex : string -> (unit -> 'a) -> 'a
+
+(** {!with_mutex} under the entry named [canonical], a name
+    {!canonical_table_key} gave: it is not resolved again. *)
+val with_mutex_canonical : string -> (unit -> 'a) -> 'a
 
 (** [with_mutex_canonical_until name ~stop_waiting f] is {!with_mutex} for an
     Eio fiber that waits no longer than [stop_waiting] takes to return, and
@@ -105,6 +113,14 @@ val try_with_mutex : string -> (unit -> 'a) -> 'a option
     repeatedly stops matching the sidecar, {!Flock_timeout} identifies
     the retry exhaustion with caller [File_lock_eio.stale_inode]. *)
 val with_lock :
+  ?clock:float Eio.Time.clock_ty Eio.Resource.t ->
+  string ->
+  (unit -> 'a) ->
+  'a
+
+(** {!with_lock} on [canonical], a name {!canonical_table_key} gave: it is
+    not resolved again. *)
+val with_lock_canonical :
   ?clock:float Eio.Time.clock_ty Eio.Resource.t ->
   string ->
   (unit -> 'a) ->

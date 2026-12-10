@@ -386,6 +386,61 @@ let test_posted_tasks_left_at_release_are_dropped () =
   Option.iter Domain.join !poster;
   Alcotest.(check int) "no posted task ran in the release hook" 0 (Atomic.get ran)
 
+exception Root_switch_stopping
+
+(* The other domain hands its task to the owner domain's dispatcher while the
+   owner domain does not yield, and the owner then fails the root switch. The
+   dispatcher, woken with the task, takes it only once the switch is stopping,
+   when no fiber of the switch can start. *)
+let test_awaited_task_taken_as_the_root_switch_stops_still_runs () =
+  Eio_main.run @@ fun env ->
+  let previous = Eio_context.snapshot_state () in
+  Fun.protect ~finally:(fun () -> Eio_context.restore_state previous) @@ fun () ->
+  let bound = Atomic.make false in
+  let handed_over = Atomic.make false in
+  let ran = Atomic.make false in
+  let answer = ref None in
+  Eio.Fiber.both
+    (fun () ->
+      answer :=
+        Some
+          (Eio.Domain_manager.run (Eio.Stdenv.domain_mgr env) (fun () ->
+             while not (Atomic.get bound) do
+               Domain.cpu_relax ()
+             done;
+             let result = ref None in
+             Eio.Fiber.both
+               (fun () ->
+                 result :=
+                   Some
+                     (Eio_context.run_on_owner_domain (fun () ->
+                        Atomic.set ran true;
+                        Domain.self ())))
+               (* Runs once the call above waits for its answer, so the task
+                  is in the dispatcher's hands. *)
+               (fun () -> Atomic.set handed_over true);
+             !result)))
+    (fun () ->
+      (match
+         Eio.Switch.run (fun root_sw ->
+           Eio_context.set_switch root_sw;
+           Atomic.set bound true;
+           while not (Atomic.get handed_over) do
+             Domain.cpu_relax ()
+           done;
+           Eio.Switch.fail root_sw Root_switch_stopping)
+       with
+       | () -> Alcotest.fail "the failed root switch returned"
+       | exception Root_switch_stopping -> ());
+      (* Failing here cancels the other domain's wait instead of leaving it
+         waiting for a task that never runs. *)
+      Alcotest.(check bool) "the task taken as the switch stopped ran" true
+        (Atomic.get ran));
+  Alcotest.(check bool) "the caller on the other domain got the owner's answer" true
+    (match !answer with
+     | Some (Some domain) -> domain = Domain.self ()
+     | Some None | None -> false)
+
 let test_with_turn_switch_does_not_mutate_root_switch () =
   Eio_main.run @@ fun _env ->
   Eio_context.For_testing.clear_root_switch ();
@@ -479,6 +534,9 @@ let () =
           Alcotest.test_case "posted tasks left at release are dropped"
             `Quick
             test_posted_tasks_left_at_release_are_dropped;
+          Alcotest.test_case "an awaited task taken as the root switch stops still runs"
+            `Quick
+            test_awaited_task_taken_as_the_root_switch_stops_still_runs;
           Alcotest.test_case "For_testing.clear_root_switch resets to None"
             `Quick
             test_for_testing_clear_root_switch;

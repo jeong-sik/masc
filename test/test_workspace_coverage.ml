@@ -1242,10 +1242,12 @@ let test_terminal_telemetry_preserves_duration_coverage () =
   with_test_env (fun config ->
     let agent_name = "timing-keeper" and at = "2026-01-01T00:00:00Z" in
     let start = Option.get (Masc_domain.parse_iso8601_opt at) in
-    let observe task_id transition from_status to_status now =
+    let observe task_id action from_status to_status now =
       let duration_ms = Workspace_task_classify.task_duration_ms_since ~now from_status in
-      Workspace_task_classify.observe_task_transition config ~agent_name ~task_id ~transition
-        ~details:(Workspace_task_classify.task_transition_details ~from_status ~to_status ~handoff:None ?duration_ms ())
+      (Atomic.get Workspace_hooks.observe_task_fn) config
+        (Workspace_hooks.Task_moved
+           { task_id; agent_name; action; from_status; to_status; notes = None; reason = None
+           ; handoff = None; duration_ms; authority = None })
     in
     let active = Masc_domain.InProgress { assignee = agent_name; started_at = at } in
     let submitted = Masc_domain.AwaitingVerification

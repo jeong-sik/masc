@@ -52,15 +52,16 @@ val emit_auto_start_side_effects :
   from_status:Masc_domain.task_status ->
   to_status:Masc_domain.task_status ->
   unit
-(** Emit post-commit side effects (broadcast, activity, transition observer,
-    hook push, and transition log event) for an atomic [Claimed -> InProgress]
-    auto-start transition. *)
+(** Emit post-commit side effects (broadcast, activity, hook push, and
+    transition log event) for an atomic [Claimed -> InProgress] auto-start
+    transition. *)
 
 val claim_broadcast_content : task_id:string -> string
 (** Canonical [System_record] broadcast message emitted when a task is claimed. *)
 
 val emit_claim_side_effects :
   config ->
+  record:(Workspace_hooks.task_observation -> unit) ->
   action:string ->
   agent_name:string ->
   task_id:string ->
@@ -72,6 +73,9 @@ val emit_claim_side_effects :
   log_label:string ->
   log_payload:Yojson.Safe.t ->
   unit
-(** Emit the full post-commit side-effect sequence for a newly claimed task:
-    local agent state update, [System_record] claim broadcast, activity event,
-    audit log event, transition observer, and optional [auto_start] side effects. *)
+(** Records the [Claim] move, then the [Start] move when [auto_start], with
+    the [record] {!Workspace_task_observation.with_backlog_lock} gave the
+    commit. Then emits the full post-commit side-effect sequence for a newly
+    claimed task: local agent state update, [System_record] claim broadcast,
+    activity event, audit log event, and optional [auto_start] side
+    effects. *)

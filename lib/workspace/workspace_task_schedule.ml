@@ -82,11 +82,10 @@ let claim_next_r
       ()
   =
   ensure_initialized config;
-  let lock_path = backlog_lock_path config in
-  let claim_under_lock () =
+  let claim_under_lock ~record =
     try
       match read_prepared_backlog_r config with
-      | Error msg -> Claim_next_error msg
+      | Error msg -> Ok (Claim_next_error msg)
       | Ok prepared ->
         let backlog = prepared.backlog in
         reconcile_agent_current_task_with_prepared_backlog config ~agent_name prepared;
@@ -115,7 +114,7 @@ let claim_next_r
           |> List.filter resolves_claimable
         in
         (match unclaimed with
-         | [] -> Claim_next_no_unclaimed
+         | [] -> Ok Claim_next_no_unclaimed
          | task :: _ ->
            (* [unclaimed] admits only Todo tasks for which [resolve_claim]
               returns [Worker_claim]. The remaining arms are defensive and must
@@ -157,6 +156,7 @@ let claim_next_r
              config new_backlog;
            Workspace_task_claim.emit_claim_side_effects
              config
+             ~record
              ~action:"claim_next"
              ~agent_name
              ~task_id:task.id
@@ -192,17 +192,18 @@ let claim_next_r
              then base_message ^ " Task auto-started — begin work now."
              else base_message
            in
-           Claim_next_claimed
-             { task_id = task.id
-             ; title = task.title
-             ; priority = task.priority
-             ; message
-             })
+           Ok
+             (Claim_next_claimed
+                { task_id = task.id
+                ; title = task.title
+                ; priority = task.priority
+                ; message
+                }))
     with
     | Eio.Cancel.Cancelled _ as e -> raise e
-    | e -> Claim_next_error (Printexc.to_string e)
+    | e -> Ok (Claim_next_error (Printexc.to_string e))
   in
-  match with_file_lock_r config lock_path claim_under_lock with
+  match Workspace_task_observation.with_backlog_lock config claim_under_lock with
   | Ok result -> result
   | Error err -> Claim_next_error (Masc_domain.masc_error_to_string err)
 ;;

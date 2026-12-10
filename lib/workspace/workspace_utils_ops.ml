@@ -619,7 +619,9 @@ let with_distributed_lock ?clock config key f =
 
 let with_distributed_lock_r ?clock config key f : ('a, masc_error) result =
   with_lease_acquisition ?clock config key (function
-    | Lease_acquired lease -> with_lease config lease (fun () -> Ok (f ()))
+    | Lease_acquired lease ->
+      let lock_name = lease_queue_name ~scope:lease.lease_scope ~key:lease.lease_key in
+      with_lease config lease (fun () -> Ok (f ~lock_name))
     | Lease_root_unresolved detail ->
       Error
         (System
@@ -702,19 +704,28 @@ let with_file_lock_impl ?clock config path f =
 let with_file_lock config path f =
   with_file_lock_impl ?clock:(Eio_context.get_clock_opt ()) config path f
 
-let with_file_lock_r_impl ?clock config path f : ('a, masc_error) result =
+(* Each branch hands [f] the name its lock is known by in this process: the
+   canonical path a path lock or mutex is keyed by, or the name a lease's
+   turns are taken under. *)
+let with_named_file_lock_r_impl ?clock config path f : ('a, masc_error) result =
   match key_of_path config path with
   | None ->
       (* Fix 2: Cooperative lock — same as with_file_lock *)
-      File_lock_eio.with_lock path (fun () -> Ok (f ()))
+      let lock_name = File_lock_eio.canonical_table_key path in
+      File_lock_eio.with_lock_canonical lock_name (fun () -> Ok (f ~lock_name))
   | Some key -> (
       match config.backend with
-      | Memory _ -> File_lock_eio.with_mutex path (fun () -> Ok (f ()))
+      | Memory _ ->
+          let lock_name = File_lock_eio.canonical_table_key path in
+          File_lock_eio.with_mutex_canonical lock_name (fun () -> Ok (f ~lock_name))
       | FileSystem _ ->
           with_distributed_lock_r ?clock config key f)
 
+let with_named_file_lock_r config path f : ('a, masc_error) result =
+  with_named_file_lock_r_impl ?clock:(Eio_context.get_clock_opt ()) config path f
+
 let with_file_lock_r config path f : ('a, masc_error) result =
-  with_file_lock_r_impl ?clock:(Eio_context.get_clock_opt ()) config path f
+  with_named_file_lock_r config path (fun ~lock_name:_ -> f ())
 
 type 'a try_file_lock = Lock_acquired of 'a | Lock_contended | Lock_unavailable of string
 

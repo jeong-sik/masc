@@ -115,13 +115,10 @@ let observe_agent_lifecycle
     warn_telemetry_drop ~event:(Agent_lifecycle lifecycle_kind) exn
 ;;
 
-let observe_task_transition_event
-      config
-      ~agent_name
-      ~task_id
-      ~(transition : Masc_domain.task_action)
-      ~details
-  =
+let observe_task_transition_event config (observation : Workspace_hooks.task_observation) =
+  let (Workspace_hooks.Task_moved { task_id; agent_name; action = transition; duration_ms; _ }) =
+    observation
+  in
   let transition_s = Masc_domain.task_action_to_string transition in
   let details =
     merge_detail_fields
@@ -130,7 +127,7 @@ let observe_task_transition_event
       ; "task_id", `String task_id
       ; "agent_id", `String agent_name
       ]
-      details
+      (Workspace_task_observation.details_json observation)
   in
   let level =
     match transition with
@@ -154,7 +151,7 @@ let observe_task_transition_event
      if Env_config_core.telemetry_enabled ()
      then (
        let record_completion terminal =
-         let duration_ms = match Json_util.assoc_int_opt "duration_ms" details with
+         let duration_ms = match duration_ms with
            | Some ms when ms >= 0 -> Some ms
            | Some _ | None -> None in
          Telemetry_eio.track_task_completed ?duration_ms config ~task_id ~terminal
@@ -263,8 +260,7 @@ let install () =
     | Error detail -> Error detail);
   Atomic.set Workspace_hooks.observe_agent_lifecycle_fn (fun config ~agent_id ~event ~details ->
     observe_agent_lifecycle config ~agent_id ~event ~details);
-  Atomic.set Workspace_hooks.observe_task_transition_fn (fun config ~agent_name ~task_id ~transition ~details ->
-    observe_task_transition_event config ~agent_name ~task_id ~transition ~details);
+  Atomic.set Workspace_hooks.observe_task_fn observe_task_transition_event;
 
   Atomic.set Workspace_hooks.activity_emit_fn (fun config ~actor ?subject ~kind ~payload ~tags () ->
     try

@@ -122,22 +122,23 @@ let observe_agent_lifecycle_fn
   = Atomic.make
       (fun _config ~agent_id:_ ~event:_ ~details:_ -> ())
 
-(** Shared observability hook for task transitions.
-    Used by task modules so every successful state transition is logged
-    consistently regardless of which tool or transport triggered it.
-    #8605 family: [transition] is the canonical [Masc_domain.task_action]
-    variant -- typos at call sites fail to compile and the JSON wire
-    format is centralised in [Masc_domain.task_action_to_string]. *)
-let observe_task_transition_fn
-  : (Workspace_utils_backend_setup.config ->
-     agent_name:string ->
-     task_id:string ->
-     transition:task_action ->
-     details:Yojson.Safe.t ->
-     unit) Atomic.t
-  = Atomic.make
-      (fun _config ~agent_name:_ ~task_id:_ ~transition:_
-           ~details:_ -> ())
+type task_observation =
+  | Task_moved of
+      { task_id : string
+      ; agent_name : string
+      ; action : task_action
+      ; from_status : task_status
+      ; to_status : task_status
+      ; notes : string option
+      ; reason : string option
+      ; handoff : task_handoff_context option
+      ; duration_ms : int option
+      ; authority : completion_authority option
+      }
+
+let observe_task_fn
+  : (Workspace_utils_backend_setup.config -> task_observation -> unit) Atomic.t
+  = Atomic.make (fun _config _observation -> ())
 
 (** Called once for each Task a creation commits, after every lock the
     creation held is released. [created_by] is the creator the Task records

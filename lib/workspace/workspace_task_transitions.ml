@@ -196,9 +196,8 @@ let perform_task_transition
     | _, Error e -> Error e
     | Ok _, Ok _ -> Ok ()
   in
-  let lock_path = backlog_lock_path config in
   let transaction =
-    with_file_lock_r config lock_path (fun () ->
+    Workspace_task_observation.with_backlog_lock config (fun ~record ->
     try
       match read_backlog_r config with
       | Error msg -> Error (Masc_domain.System (Masc_domain.System_error.IoError msg))
@@ -549,6 +548,45 @@ let perform_task_transition
               ; task = backlog_update.transitioned_task }
             else None
           in
+          (* Completion side effects key off the RESULT (Done), not
+             the action — a verdict-produced completion arrives through
+             [decide_verdict] and never as an agent action, so keying off the
+             action would record no duration for it. The value measures from
+             the start the status carries ([task_started_at_unix]: claimed_at
+             for claimed, started_at for in_progress and
+             awaiting_verification). *)
+          let completes_task =
+            Masc_domain.task_status_is_done new_status
+            && not (Masc_domain.task_status_is_done task.task_status)
+          in
+          let phase_duration_ms () =
+            task_duration_ms_since ~now:now_ts task.task_status
+          in
+          let duration_ms =
+            if completes_task
+            then phase_duration_ms ()
+            else (
+              match action with
+              | Masc_domain.Cancel -> phase_duration_ms ()
+              | Masc_domain.Done_action
+              | Masc_domain.Claim
+              | Masc_domain.Start
+              | Masc_domain.Release
+              | Masc_domain.Submit_for_verification -> None)
+          in
+          record
+            (Workspace_hooks.Task_moved
+               { task_id
+               ; agent_name
+               ; action
+               ; from_status = task.task_status
+               ; to_status = new_status
+               ; notes = (if notes = "" then None else Some notes)
+               ; reason = (if reason = "" then None else Some reason)
+               ; handoff = backlog_update.persisted_handoff_context
+               ; duration_ms
+               ; authority = None
+               });
           (* A projection error changes the public result, not the committed
              submission or terminal snapshot. Cancellation still escapes. *)
           let result =
@@ -681,45 +719,6 @@ let perform_task_transition
                   | Masc_domain.InProgress _
                   | Masc_domain.Done _
                   | Masc_domain.Cancelled _ -> ());
-              (* Completion side effects key off the RESULT (Done), not
-                 the action — a verdict-produced completion arrives through
-                 [decide_verdict] and never as an agent action, so keying off the
-                 action would record no duration for it. The value measures the last
-                 status phase (started_at for in_progress, submitted_at for
-                 awaiting_verification). *)
-              let completes_task =
-                Masc_domain.task_status_is_done new_status
-                && not (Masc_domain.task_status_is_done task.task_status)
-              in
-              let phase_duration_ms () =
-                task_duration_ms_since ~now:now_ts task.task_status
-              in
-              let duration_ms =
-                if completes_task
-                then phase_duration_ms ()
-                else (
-                  match action with
-                  | Masc_domain.Cancel -> phase_duration_ms ()
-                  | Masc_domain.Done_action
-                  | Masc_domain.Claim
-                  | Masc_domain.Start
-                  | Masc_domain.Release
-                  | Masc_domain.Submit_for_verification -> None)
-              in
-              observe_task_transition
-                config
-                ~agent_name
-                ~task_id
-                ~transition:action
-                ~details:
-                  (task_transition_details
-                     ~from_status:task.task_status
-                     ~to_status:new_status
-                     ?notes:(if notes = "" then None else Some notes)
-                     ?reason:(if reason = "" then None else Some reason)
-                     ~handoff:backlog_update.persisted_handoff_context
-                     ?duration_ms
-                     ());
               (* Done hooks (relation/hebbian) fire for every transition
                  that PRODUCES Done, including a Done produced by an approval verdict.
                  The completer is the Done record's assignee — never the actor, which
@@ -765,7 +764,6 @@ let perform_task_transition
     | Eio.Cancel.Cancelled _ as e -> raise e
     | e ->
       Error (Masc_domain.System (Masc_domain.System_error.IoError (Printexc.to_string e))))
-    |> Workspace_task_verification.flatten_lock_result
   in
   match transaction with
   | Error _ as error -> error
@@ -938,7 +936,6 @@ let commit_verdict_r
     | Error e -> Error e
     | Ok _ -> Ok ()
   in
-  let lock_path = backlog_lock_path config in
   let run_post_commit ~authority_actor label f =
     try f () with
     | Eio.Cancel.Cancelled _ as exn -> raise exn
@@ -952,7 +949,7 @@ let commit_verdict_r
         (Printexc.to_string exn)
   in
   let committed_result =
-    with_file_lock_r config lock_path (fun () ->
+    Workspace_task_observation.with_backlog_lock config (fun ~record ->
       try
         match read_backlog_r config with
         | Error msg -> Error (Masc_domain.System (Masc_domain.System_error.IoError msg))
@@ -1096,6 +1093,33 @@ let commit_verdict_r
              in
              (* [write_backlog] stamps version/last_updated at the commit point. *)
              write_backlog config new_backlog;
+             (* Only an approval is a Task move for the observer; the
+                patchbay hears a rejection as a verdict
+                ([verification_notify_verdict_fn]). The move is told under
+                the producer — never the authority, which is not an agent and
+                owns no task; the authority rides along. *)
+             (match new_status with
+              | Masc_domain.Done { assignee; _ } ->
+                record
+                  (Workspace_hooks.Task_moved
+                     { task_id
+                     ; agent_name = assignee
+                     ; action = Masc_domain.Done_action
+                     ; from_status = task.task_status
+                     ; to_status = new_status
+                     ; notes = (if notes = "" then None else Some notes)
+                     ; reason = None
+                       (* An approval leaves the producer's handoff where it is. *)
+                     ; handoff = None
+                     ; duration_ms =
+                         task_duration_ms_since ~now:(Time_compat.now ()) task.task_status
+                     ; authority = Some authority
+                     })
+              | Masc_domain.Todo
+              | Masc_domain.Claimed _
+              | Masc_domain.InProgress _
+              | Masc_domain.AwaitingVerification _
+              | Masc_domain.Cancelled _ -> ());
              run_post_commit ~authority_actor "producer_task_binding" (fun () ->
                match decided.Workspace_task_lifecycle.decision.set_current with
                | Some rejected_task ->
@@ -1135,7 +1159,6 @@ let commit_verdict_r
       | Eio.Cancel.Cancelled _ as e -> raise e
       | e ->
         Error (Masc_domain.System (Masc_domain.System_error.IoError (Printexc.to_string e))))
-    |> Workspace_task_verification.flatten_lock_result
   in
   match committed_result with
   | Error _ as error -> error
@@ -1183,30 +1206,6 @@ let commit_verdict_r
        task. *)
     (match new_status with
      | Masc_domain.Done { assignee; _ } ->
-       run_post_commit "transition_observation" (fun () ->
-         observe_task_transition
-           config
-           ~agent_name:assignee
-           ~task_id
-           ~transition:Masc_domain.Done_action
-           ~details:
-             (let base =
-                task_transition_details
-                  ~from_status:task.task_status
-                  ~to_status:new_status
-                  ?notes:(if notes = "" then None else Some notes)
-                  (* An approval leaves the producer's handoff where it is. *)
-                  ~handoff:None
-                  ?duration_ms:
-                    (task_duration_ms_since
-                       ~now:(Time_compat.now ())
-                       task.task_status)
-                  ()
-              in
-              match base with
-              | `Assoc fields ->
-                `Assoc (fields @ [ "authority", `String authority_actor ])
-              | other -> other));
        reconcile_terminal ();
        run_post_commit "done_hooks" (fun () ->
          Workspace_task_cleanup.run_done_hooks config ~agent_name:assignee);

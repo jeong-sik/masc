@@ -1193,17 +1193,16 @@ let test_terminal_hook_degradation_does_not_invalidate_task_commit () =
          (fun _ ~actor:_ ~(task : Masc_domain.task) ->
            captured := task :: !captured;
            Workspace_hooks.Task_terminal_delivered);
-       let previous_observer = Atomic.exchange Workspace_hooks.observe_task_transition_fn
-         (fun _ ~agent_name:_ ~task_id:_ ~transition:_ ~details:_ ->
-           failwith "injected post-write observation failure") in
+       let previous_observer = Atomic.exchange Workspace_hooks.observe_task_fn
+         (fun _ _ -> failwith "injected post-write observation failure") in
        let result = Fun.protect ~finally:(fun () ->
-           Atomic.set Workspace_hooks.observe_task_transition_fn previous_observer)
+           Atomic.set Workspace_hooks.observe_task_fn previous_observer)
          (fun () -> transition_task task.id Masc_domain.Cancel) in
-       check bool "ordinary post-write error remains an error result" true
-         (match result with Error _ -> true | Ok _ -> false);
+       check bool "an observer failure leaves the committed transition accepted" true
+         (match result with Ok _ -> true | Error _ -> false);
        (match !captured with
         | [snapshot] ->
-          check string "terminal notification retains committed Task despite returned error"
+          check string "terminal notification retains committed Task despite the observer failure"
             task.id snapshot.id;
           check bool "captured Task carries the committed cancellation" true
             (match snapshot.task_status with

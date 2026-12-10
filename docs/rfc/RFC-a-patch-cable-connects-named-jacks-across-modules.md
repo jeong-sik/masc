@@ -37,7 +37,7 @@ related: ["keeper-group-is-a-config-file-that-names-its-goals", "lane-patch-feed
 
 | 층 | 현재 위치 | 형태와 한계 |
 |---|---|---|
-| Workspace 라이프사이클 훅 | `lib/workspace/workspace_hooks.mli:1-106` | `observe_task_transition_fn`, `on_goal_projection_mutation_fn`, `on_workspace_message_mutation_fn` 등이 `Atomic.t` 단일 함수 참조다. 부팅 시 정적 배선으로 한 개만 덮어쓰며, 1:N 팬아웃·필터·저장 가능한 배선표가 없다. |
+| Workspace 라이프사이클 훅 | `lib/workspace/workspace_hooks.mli:1-106` | `observe_task_fn`, `on_goal_projection_mutation_fn`, `on_workspace_message_mutation_fn` 등이 `Atomic.t` 단일 함수 참조다. 부팅 시 정적 배선으로 한 개만 덮어쓰며, 1:N 팬아웃·필터·저장 가능한 배선표가 없다. |
 | Agent Core / Keeper 훅 | `lib/keeper/keeper_hooks_agent_core.mli:1-10` | `Agent_core.Hooks` 콜백을 MASC 비용·메트릭·도구 타이밍 기록에 연결한다. 문서에 명시된 대로 **실행 결정을 내리지 않는 관찰 전용** 브리지다(`without making an execution decision`). |
 | Add-on 도구 미들웨어 훅 | `lib/lane_addon/lane_addon_tool_hooks.mli:1-19` | `Validate_input \| Validate_output` 두 가지 불변 스키마 검사만 제공한다. 도구 인자/결과 기반 컨텍스트 주입·승인 요구·다른 모듈 트리거로 확장되지 않는다. |
 | Keeper 도구 실행 훅 | `lib/keeper/keeper_run_tools_hooks.ml` | Keeper 런타임 내부 코드에 하드코딩된 연결로, 운영자나 Keeper 가 선언 파일로 조회·재배선할 수 없다. |

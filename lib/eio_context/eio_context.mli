@@ -66,7 +66,9 @@ val run_on_owner_domain : (unit -> 'a) -> 'a
     If called from another domain (such as the HTTP serving domain or a domain
     pool worker), the thunk is dispatched to the owner domain's event loop
     and the caller suspends until the result is ready. Exceptions raised by
-    [f] on the owner domain are re-raised to the caller. *)
+    [f] on the owner domain are re-raised to the caller. A thunk the owner
+    domain has taken still runs when the root switch begins to stop, in a
+    fiber that is itself stopping, so the caller gets an answer. *)
 
 val run_on_owner_domain_joined : (unit -> 'a) -> 'a
 (** Local publication whose actual owner task must end before its caller.

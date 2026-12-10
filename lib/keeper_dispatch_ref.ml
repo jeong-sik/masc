@@ -28,10 +28,6 @@ module Turn_caller = struct
   let keeper_name t = t.keeper_name
   let access_caller t = t.access_caller
   let sender t = Keeper_identity.Keeper_id.of_string t.keeper_name
-
-  module For_testing = struct
-    let with_access_caller ~keeper_name access_caller = { keeper_name; access_caller }
-  end
 end
 
 let dispatch

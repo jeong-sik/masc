@@ -9956,18 +9956,23 @@ let test_wave4_layer3_wire_codecs () =
       (Wire_runtime.decode_runtime_params
          (parse_json
             {|{
-              "parameters": [
-                {
-                  "key": "keeper.max_turns",
-                  "current": 16,
-                  "default": 8,
-                  "has_override": true,
-                  "meta": { "description": "Max turns", "value_type": "int", "choices": [] }
-                }
-              ]
+              "data": {
+                "runtimeParams": [
+                  {
+                    "key": "keeper.max_turns",
+                    "current": { "__typename": "RuntimeParamIntValue", "intValue": 16 },
+                    "default": { "__typename": "RuntimeParamIntValue", "intValue": 8 },
+                    "hasOverride": true,
+                    "meta": { "description": "Max turns", "valueType": "int", "choices": [] }
+                  }
+                ]
+              }
             }|}))
   in
   Alcotest.(check int) "runtime params count" 1 (List.length params.parameters);
+  Alcotest.(check bool) "runtime param values keep their JSON shape" true
+    ((List.hd params.parameters).current = `Int 16
+     && (List.hd params.parameters).default = `Int 8);
   Alcotest.(check bool) "runtime param overridden" true
     (List.hd params.parameters).has_override
 

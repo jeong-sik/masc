@@ -1,0 +1,58 @@
+(* TUI read model for GraphQL [Query.runtimeParams].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [runtime_params_graphql_query.ml] and
+   [runtime_params_graphql_query.mli].
+
+   A param value is a union of the shapes a registered value can take.
+   Do NOT attach an [adapter.ocaml] to it:
+   [Planning_graphql_normalize] rewrites GraphQL union objects
+   [{"__typename":"T", ...}] into atdgen's native [["T", {...}]] form before
+   decoding (RFC §3.4). A JSON null value is GraphQL null, which is [nullable]. *)
+
+type runtime_param_int = {
+  int_value <json name="intValue"> : int;
+}
+
+type runtime_param_float = {
+  float_value <json name="floatValue"> : float;
+}
+
+type runtime_param_bool = {
+  bool_value <json name="boolValue"> : bool;
+}
+
+type runtime_param_text = {
+  text_value <json name="textValue"> : string;
+}
+
+type runtime_param_structured = {
+  json : string;
+}
+
+type runtime_param_value = [
+  | RuntimeParamIntValue <json name="RuntimeParamIntValue"> of runtime_param_int
+  | RuntimeParamFloatValue <json name="RuntimeParamFloatValue"> of runtime_param_float
+  | RuntimeParamBoolValue <json name="RuntimeParamBoolValue"> of runtime_param_bool
+  | RuntimeParamTextValue <json name="RuntimeParamTextValue"> of runtime_param_text
+  | RuntimeParamStructuredValue <json name="RuntimeParamStructuredValue"> of runtime_param_structured
+] <ocaml repr="classic">
+
+type runtime_param_meta = {
+  description : string;
+  value_type <json name="valueType"> : string;
+  choices : string list;
+}
+
+type runtime_param = {
+  key : string;
+  current : runtime_param_value nullable;
+  default : runtime_param_value nullable;
+  has_override <json name="hasOverride"> : bool;
+  meta : runtime_param_meta nullable;
+}
+
+type query_root = {
+  runtime_params <json name="runtimeParams"> : runtime_param list;
+}

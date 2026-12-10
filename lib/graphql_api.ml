@@ -79,6 +79,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "keeperTurnRecords", Masc_domain.CanReadState)
   ; ("Query", "keeperCheckpoints", Masc_domain.CanAdmin)
   ; ("Query", "runtimeConfigRaw", Masc_domain.CanAdmin)
+  ; ("Query", "runtimeParams", Masc_domain.CanReadState)
   ; ("Query", "taskLoop", Masc_domain.CanReadState)
   ; ("Query", "publishedArtifactChecks", Masc_domain.CanAdmin)
   ; ("Query", "workspaceMemoryContext", Masc_domain.CanReadState)
@@ -8809,6 +8810,151 @@ let runtime_defaults_snapshot_typ =
       ]
 
 (* ------------------------------------------------------------------------- *)
+(* Runtime params                                                            *)
+(* ------------------------------------------------------------------------- *)
+
+(* A registered param writes its value as JSON, and the registry hands it
+   over as [Yojson.Safe.t]. The answer names each shape that JSON can have:
+   a whole number, a fraction, a boolean or a string. A JSON null is GraphQL
+   null. A list or an object (no param registers one) goes as its JSON text,
+   so the answer never drops a value. The members name their one field
+   differently ([intValue], [floatValue]): GraphQL asks the fields of a
+   selection to agree in type when they share a name, and [Int] and [Float]
+   do not. *)
+let runtime_param_value_typ : (ctx, [ `RuntimeParamValue ]) Schema.abstract_typ =
+  Schema.union "RuntimeParamValue"
+
+let runtime_param_int_value_typ =
+  Schema.obj "RuntimeParamIntValue"
+    ~fields:
+      [ Schema.field "intValue"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (value : int) -> value)
+      ]
+
+let runtime_param_float_value_typ =
+  Schema.obj "RuntimeParamFloatValue"
+    ~fields:
+      [ Schema.field "floatValue"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (value : float) -> value)
+      ]
+
+let runtime_param_bool_value_typ =
+  Schema.obj "RuntimeParamBoolValue"
+    ~fields:
+      [ Schema.field "boolValue"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (value : bool) -> value)
+      ]
+
+let runtime_param_text_value_typ =
+  Schema.obj "RuntimeParamTextValue"
+    ~fields:
+      [ Schema.field "textValue"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (value : string) -> value)
+      ]
+
+let runtime_param_structured_value_typ =
+  Schema.obj "RuntimeParamStructuredValue"
+    ~fields:
+      [ Schema.field "json"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (json : string) -> json)
+      ]
+
+let runtime_param_as_int =
+  Schema.add_type runtime_param_value_typ runtime_param_int_value_typ
+
+let runtime_param_as_float =
+  Schema.add_type runtime_param_value_typ runtime_param_float_value_typ
+
+let runtime_param_as_bool =
+  Schema.add_type runtime_param_value_typ runtime_param_bool_value_typ
+
+let runtime_param_as_text =
+  Schema.add_type runtime_param_value_typ runtime_param_text_value_typ
+
+let runtime_param_as_structured =
+  Schema.add_type runtime_param_value_typ runtime_param_structured_value_typ
+
+let wrap_runtime_param_value (value : Yojson.Safe.t) =
+  match value with
+  | `Null -> None
+  | `Int n -> Some (runtime_param_as_int n)
+  | `Float f -> Some (runtime_param_as_float f)
+  | `Bool b -> Some (runtime_param_as_bool b)
+  | `String s -> Some (runtime_param_as_text s)
+  | (`Intlit _ | `Assoc _ | `List _) as structured ->
+      Some (runtime_param_as_structured (Yojson.Safe.to_string structured))
+
+let runtime_param_meta_typ =
+  Schema.obj "RuntimeParamMeta"
+    ~fields:
+      [ Schema.field "description"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Runtime_params.param_meta) -> m.description)
+      ; Schema.field "valueType"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Runtime_params.param_meta) -> m.value_type)
+      ; Schema.field "minValue"
+          ~typ:runtime_param_value_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Runtime_params.param_meta) ->
+            Option.bind m.min_value wrap_runtime_param_value)
+      ; Schema.field "maxValue"
+          ~typ:runtime_param_value_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Runtime_params.param_meta) ->
+            Option.bind m.max_value wrap_runtime_param_value)
+      ; Schema.field "choices"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Runtime_params.param_meta) -> m.choices)
+      ]
+
+(* One row of [Runtime_params.registry]: key, current value, default value,
+   whether an override is set, and the optional display metadata. *)
+type runtime_param_row =
+  string * Yojson.Safe.t * Yojson.Safe.t * bool * Runtime_params.param_meta option
+
+let runtime_param_typ =
+  Schema.obj "RuntimeParam"
+    ~fields:
+      [ Schema.field "key"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((key, _, _, _, _) : runtime_param_row) -> key)
+      ; Schema.field "current"
+          ~typ:runtime_param_value_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ ((_, current, _, _, _) : runtime_param_row) ->
+            wrap_runtime_param_value current)
+      ; Schema.field "default"
+          ~typ:runtime_param_value_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ ((_, _, default, _, _) : runtime_param_row) ->
+            wrap_runtime_param_value default)
+      ; Schema.field "hasOverride"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((_, _, _, has_override, _) : runtime_param_row) ->
+            has_override)
+      ; Schema.field "meta"
+          ~typ:runtime_param_meta_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ ((_, _, _, _, meta) : runtime_param_row) -> meta)
+      ]
+
+(* ------------------------------------------------------------------------- *)
 (* Task loop                                                                 *)
 (* ------------------------------------------------------------------------- *)
 
@@ -11246,6 +11392,19 @@ let schema : ctx Schema.schema =
               (* Reads the Keeper directory and every Keeper memory store. *)
               Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                   Ok (Workspace_memory_context.observe ~base_path)))
+    ; Schema.io_field "runtimeParams"
+        ~typ:(Schema.non_null (Schema.list (Schema.non_null runtime_param_typ)))
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"runtimeParams"
+          with
+          | Error msg -> Error msg
+          | Ok _live ->
+              (* The registry sits behind an Eio mutex that only a fiber may
+                 take, so this stays on the request fiber and does not go to
+                 the pool. The rows come back sorted by key. *)
+              Ok (Runtime_params.registry ()))
     ; Schema.io_field "taskLoop"
         ~typ:(Schema.non_null task_loop_result_typ)
         ~args:

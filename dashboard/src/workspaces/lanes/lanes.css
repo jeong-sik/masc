@@ -676,7 +676,6 @@
   font-size: var(--fs-10);
   font-weight: 700;
   color: var(--fg-3);
-  text-transform: uppercase;
   letter-spacing: 0.02em;
 }
 
@@ -1983,10 +1982,6 @@
   color: var(--fg-1);
   white-space: nowrap;
 }
-
-.ln-spec-cell dd[data-tone="info"] { color: var(--info-fg, #4a8eff); }
-.ln-spec-cell dd[data-tone="warn"] { color: var(--warn-fg, #d99316); }
-.ln-spec-cell dd[data-tone="bad"] { color: var(--err-fg, #e85a2a); }
 
 /* ── v6 Slim Structured Table (조용한 흐름 표) ────────────── */
 

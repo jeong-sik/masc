@@ -10,7 +10,7 @@ import { markViewSnapshot, resetObserverStateForTests, viewProvenance } from '..
 import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { entityPath, ROUTE } from '../../routes/paths'
+import { entityPath, keeperPath, ROUTE } from '../../routes/paths'
 import { currentRoute, initAPlusRouter, navigate, resetRouterForTests } from '../../routes/router'
 import { shellToasts } from '../../shell/shell-state'
 import { observedAbsent, observedValue } from '../../core/resource-cache'
@@ -28,6 +28,8 @@ import {
   matchesLaneLens,
   keeperActivity,
   laneActivity,
+  laneAwaitsReview,
+  laneTaskSummary,
   matchesLaneQuery,
   scheduleDrive,
   shortRuntimeLabel,
@@ -49,7 +51,7 @@ import {
   type LaneHeadOverrideMap,
 } from './lane-identity'
 import { laneReachOf, patchTouchesLane, patchWiringOf } from './lane-patch-reach'
-import { WorkflowsTab } from './workflows-tab'
+import { laneBlockerChip, WorkflowsTab } from './workflows-tab'
 import {
   WORKFLOWS_GRAPHQL_KEY,
   WORKFLOWS_GRAPHQL_TOPICS,
@@ -5835,6 +5837,57 @@ describe('WorkflowsTab DOM integration', () => {
     expect(onNavigate).toHaveBeenLastCalledWith(`${ROUTE.lanes}?view=patchbay`)
   })
 
+  it('counts cables as a floor after a read the server partly refused, and says nothing of cables when the list was not read', async () => {
+    stubSingleKeeperLaneServer({ listRefused: [{ idOrFile: 'broken.toml', reason: 'invalid_toml' }] })
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+    const specCells = () => Array.from(container.querySelectorAll('[data-testid="lane-spec-grid-lane:keeper:k-solo"] .ln-spec-cell'))
+      .map((cell) => `${cell.querySelector('dt')?.textContent?.trim()} ${cell.querySelector('dd')?.textContent?.trim()}`)
+    await waitFor(() => {
+      expect(specCells()).toContain('케이블 0 이상')
+    })
+    expect(container.querySelector('[data-testid="lane-cables-open-lane:keeper:k-solo"]')).not.toBeNull()
+
+    render(null, { container })
+    resetWorkflowsTabReadsForTest()
+    resetRelayEnvironmentForTest()
+    resourceCache.clearAll()
+    vi.restoreAllMocks()
+    stubSingleKeeperLaneServer({ patches: 'unreadable' })
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+    await waitFor(() => {
+      expect(specCells().length).toBeGreaterThan(0)
+    })
+    expect(specCells().some((cell) => cell.startsWith('케이블'))).toBe(false)
+    expect(container.querySelector('[data-testid="lane-cables-open-lane:keeper:k-solo"]')).toBeNull()
+  })
+
+  it('counts open Tasks and offers the rack on a quiet row once it is opened', async () => {
+    stubSingleKeeperLaneServer({ taskStatus: 'todo' })
+    const onNavigate = vi.fn()
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate, onInspect: vi.fn() }), { container })
+    })
+    const expand = await waitFor(() => {
+      const el = container.querySelector('[data-testid="lane-slim-expand-lane:keeper:k-solo"]') as HTMLButtonElement | null
+      if (el === null) fireEvent.click(container.querySelector('[data-testid="lanes-lens-all"]') as HTMLButtonElement)
+      expect(el).not.toBeNull()
+      return el!
+    })
+    const row = expand.closest('[data-testid="lane-workflow-card"]')!
+    // A flow without a Goal holds open Tasks alone, so the row says how many are open, as its foot does.
+    expect(row.querySelector('.ln-slim-task-count')?.textContent?.trim()).toBe('열린 1')
+    expect(row.querySelector('[data-testid="lane-cables-open-lane:keeper:k-solo"]')).toBeNull()
+    await act(async () => {
+      fireEvent.click(expand)
+    })
+    fireEvent.click(row.querySelector('[data-testid="lane-cables-open-lane:keeper:k-solo"]') as HTMLButtonElement)
+    expect(onNavigate).toHaveBeenLastCalledWith(`${ROUTE.lanes}?view=patchbay`)
+  })
+
   it('says once on the band that the firing record was not read, instead of calling its cables unfired', async () => {
     stubSingleKeeperLaneServer({
       firingsUnreadable: 'state file is locked',
@@ -6722,6 +6775,48 @@ describe('foldSchedules: a long schedule list folds without hiding what runs now
     expect(foldSchedules(rows, true, 4).visible).toHaveLength(8)
     expect(foldSchedules(rows.slice(0, 3), false, 4)).toMatchObject({ hidden: 0 })
     expect(foldSchedules([], false, 4)).toEqual({ ordered: [], visible: [], hidden: 0 })
+  })
+})
+
+describe('a flow card: what blocks it, and how it counts its Tasks', () => {
+  it('writes each kind of blocker in the words of its row, with the page that acts on it', () => {
+    expect(laneBlockerChip({ kind: 'keeper_fault', keeper: 'k-a' }))
+      .toMatchObject({ key: 'keeper-fault:k-a', label: '오류 · k-a', path: keeperPath('k-a', 'chat') })
+    expect(laneBlockerChip({ kind: 'keeper_needs_start', keeper: 'k-a' }))
+      .toMatchObject({ key: 'keeper-start:k-a', label: '기동 필요 · k-a', path: keeperPath('k-a', 'chat') })
+    expect(laneBlockerChip({ kind: 'goal_blocked', goalId: 'g-1', title: '출시' }))
+      .toMatchObject({ key: 'goal:g-1', label: 'Goal Blocked · 출시', path: entityPath(ROUTE.workGoals, 'g-1') })
+    expect(laneBlockerChip({ kind: 'rejection_unanswered', taskId: 'task-9' }))
+      .toMatchObject({ key: 'task:task-9', label: '반려 미응답 · task-9', path: entityPath(ROUTE.workTasks, 'task-9') })
+  })
+
+  it('says a ratio of finished Tasks only for a flow that holds a Goal', () => {
+    const counts = { total: 4, todo: 1, inProgress: 1, awaitingVerification: 1, done: 1 }
+    expect(laneTaskSummary({ goals: [makeGoal('g-1', '출시')], taskCounts: counts })).toBe('1/4 완료')
+    expect(laneTaskSummary({ goals: [], taskCounts: counts })).toBe('열린 3')
+    expect(laneTaskSummary({ goals: [], taskCounts: { total: 0, todo: 0, inProgress: 0, awaitingVerification: 0, done: 0 } })).toBe('없음')
+  })
+
+  it('awaits review for a verdict or a confirmation, and leaves a Blocked Goal to the blocker chips', () => {
+    expect(laneAwaitsReview({ goals: [makeGoal('g-1', '출시', 'Blocked')], tasks: [] })).toBe(false)
+    expect(laneAwaitsReview({ goals: [makeGoal('g-1', '출시', 'Awaiting_confirmation')], tasks: [] })).toBe(true)
+    expect(laneAwaitsReview({ goals: [], tasks: [makeTask('t-1', '검증', 'AwaitingVerification', 'k-a', null)] })).toBe(true)
+  })
+
+  it('lists rejected Tasks in the order their numbers read', () => {
+    const rejected = (id: string): TaskItem => ({ ...makeTask(id, id, 'InProgress', 'k-a', null), unansweredRejection: { kind: 'unreadable' } })
+    const snap = buildWorkflowLanes({
+      rack: null,
+      subscriptions: null,
+      schedules: [],
+      keepers: [makeKeeper('k-a')],
+      goals: [],
+      tasks: [rejected('task-10'), rejected('task-9')],
+    })
+    expect(snap.lanes[0]?.blockers).toEqual([
+      { kind: 'rejection_unanswered', taskId: 'task-9' },
+      { kind: 'rejection_unanswered', taskId: 'task-10' },
+    ])
   })
 })
 

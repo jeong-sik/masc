@@ -1,7 +1,7 @@
 /**
  * The patchbay band of a lane card in `Lanes -> 목록`: the cables that wake the lane, the cables that
- * leave it, and when each last fired. A lane no cable reaches draws no band: its card counts the cables
- * and offers the way to the rack among its own buttons.
+ * leave it, and when each last fired. A lane no cable reaches draws no band: its card offers the way to
+ * the rack among its own buttons.
  *
  * A cable is drawn from what the server answered about it (`Query.patchbay`): its two jacks, its wake
  * mode, its last firing, and whether anything in the running server rings its source jack. The band

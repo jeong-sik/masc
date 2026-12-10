@@ -155,6 +155,7 @@ import {
   keeperFaultText,
   keeperRuntimeText,
   laneActivity,
+  laneAwaitsReview,
   laneTaskSummary,
   taskDrive,
   taskDriveSummary,
@@ -349,7 +350,7 @@ const LAMP_TONE: Readonly<Record<RackLamp, 'ok' | 'info' | 'idle' | 'err'>> = {
 }
 
 /** A blocker in the words its own row uses, and the page a reader opens to act on it. */
-function laneBlockerChip(blocker: LaneBlocker): {
+export function laneBlockerChip(blocker: LaneBlocker): {
   readonly key: string
   readonly label: string
   readonly hint: string
@@ -3006,6 +3007,21 @@ function WorkflowsTabBoard(
     `
   }
 
+  // The way to the rack for a flow no cable reaches, among the buttons that change the flow. It shows only
+  // on a read of the patch list that ran to its end, like the band it stands in for.
+  const renderCableOpenButton = (card: WorkflowLaneCard) =>
+    canWrite && knownPatchbay.read && (cablesByLane.get(card.id) ?? []).length === 0 && html`
+      <button
+        type="button"
+        className="btn-ghost ln-wake-btn"
+        data-testid=${`lane-cables-open-${card.id}`}
+        title="패치베이에서 무엇이 일어나면 이 흐름을 깨울지 정해요"
+        onClick=${() => props.onNavigate(lanesViewPath('patchbay'))}
+      >
+        + 케이블 연결
+      </button>
+    `
+
   const renderGroupChips = (card: WorkflowLaneCard) =>
     card.groups.map((g) => {
       const groupCardCount = laneCountByGroup.get(g) ?? 1
@@ -3406,7 +3422,7 @@ function WorkflowsTabBoard(
                     turning=${{ count: card.keepers.filter((k) => keeperActivity(k, turnView) === 'turning').length, of: keepersSeen }}
                   />
                 `}
-                ${card.flowPulse !== 'blocked' && (flowActivity === null || card.flowPulse !== 'running') && html`
+                ${card.flowPulse !== 'blocked' && card.flowPulse !== 'running' && html`
                   <span className="ln-pill" data-tone=${pulse.tone}>${pulse.label}</span>
                 `}
                 <h2 className=${`ln-card-title ${isFlagship ? 'ln-card-title--flagship' : ''}`}>${card.title}</h2>
@@ -3417,7 +3433,7 @@ function WorkflowsTabBoard(
                 ${card.runIds.map((r) => html`<span key=${r} className="ln-pill mono">run:${r}</span>`)}
                 ${renderPatchChips(card)}
                 ${card.stageActivity.addonActive && html`<span className="ln-pill" data-tone="warn">새 관측 대기</span>`}
-                ${card.stageActivity.goalAttention && html`<span className="ln-pill" data-tone="warn">검증 · 확인 필요</span>`}
+                ${laneAwaitsReview(card) && html`<span className="ln-pill" data-tone="warn">검증 · 확인 필요</span>`}
               </div>
               ${renderSpecStrip(card, identity)}
             </div>
@@ -3428,17 +3444,7 @@ function WorkflowsTabBoard(
                 + Add-on 연결
               </button>
             `}
-            ${knownPatchbay.read && (cablesByLane.get(card.id) ?? []).length === 0 && html`
-              <button
-                type="button"
-                className="btn-ghost ln-wake-btn"
-                data-testid=${`lane-cables-open-${card.id}`}
-                title="패치베이에서 무엇이 일어나면 이 흐름을 깨울지 정해요"
-                onClick=${() => props.onNavigate(lanesViewPath('patchbay'))}
-              >
-                + 케이블 연결
-              </button>
-            `}
+            ${renderCableOpenButton(card)}
             ${canWrite && html`
               <button
                 type="button"
@@ -3544,8 +3550,9 @@ function WorkflowsTabBoard(
           </div>
           <div className="ln-slim-cell ln-slim-cell--tasks">
             <span className="ln-slim-task-count tnum">
-              ${card.taskCounts.total > 0 ? `${card.taskCounts.done}/${card.taskCounts.total}` : '—'}
+              ${card.taskCounts.total > 0 ? laneTaskSummary(card) : '—'}
             </span>
+            ${isSlimExpanded && renderCableOpenButton(card)}
             ${canWrite && html`
               <button
                 type="button"
@@ -4014,7 +4021,7 @@ function WorkflowsTabBoard(
                           <span>종류</span>
                           <span>담당 · 대상</span>
                           <span>주기 · 상태</span>
-                          <span>작업</span>
+                          <span>Task</span>
                           <span>상세</span>
                         </div>
                         ${quietFoldedEntries.map(renderSlimLaneRow)}

@@ -594,6 +594,18 @@ function isGoalNeedsAttention(goal: GoalItem): boolean {
   return goal.phase === 'Verifying' || goal.phase === 'Awaiting_confirmation' || goal.phase === 'Blocked'
 }
 
+/**
+ * Whether a flow waits on a verdict or a confirmation: a Goal in `Verifying` or `Awaiting_confirmation`,
+ * or a Task awaiting verification. A `Blocked` Goal needs attention too; the card names it among its
+ * blockers, so it is not counted here.
+ */
+export function laneAwaitsReview(card: Pick<WorkflowLaneCard, 'goals' | 'tasks'>): boolean {
+  return (
+    card.goals.some((g) => g.phase === 'Verifying' || g.phase === 'Awaiting_confirmation')
+    || card.tasks.some((t) => t.status === 'AwaitingVerification')
+  )
+}
+
 function isScheduleActiveNow(row: ScheduleRow): boolean {
   return scheduleDrive(row) === 'live'
 }
@@ -957,7 +969,7 @@ function laneBlockers(
     ...tasks
       .filter((t) => t.status !== 'Done' && t.unansweredRejection !== null)
       .map((t) => ({ kind: 'rejection_unanswered' as const, taskId: t.id }))
-      .sort((a, b) => a.taskId.localeCompare(b.taskId)),
+      .sort((a, b) => a.taskId.localeCompare(b.taskId, undefined, { numeric: true })),
   ]
 }
 

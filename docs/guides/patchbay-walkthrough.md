@@ -42,7 +42,7 @@
   - 운영자가 저장하면 `PatchValidationFailure`를 받습니다.
   - 운영자가 아니면 그 전에 권한 검사에서 막혀 `PatchAuthorityDenied`를 받습니다. 단, `operator_authority = true`가 없으면 TOML 해석에서 먼저 막혀 `PatchValidationFailure`를 받습니다.
 - 이미 파일에 `[[inserts]]`가 있는 패치는 읽혀서 화면에 보이지만, 훅은 실행되지 않습니다. 그 패치를 고쳐 저장하거나 끄려면(`enabled = false`) `[[inserts]]`를 지워야 합니다. 랙은 훅이 있는 동안 저장 단추를 끄고, 훅을 골라 「훅 제거」를 누르면 다시 켭니다. 운영자는 그 패치를 통째로 지울 수 있습니다.
-- 랙의 「중간 훅」 메뉴는 Stage 3 전까지 꺼져 있습니다. 다시 켜지면 중간 훅 빌더는 기본값으로 **모든 도구(`point = "before_tool"`, `:*` 없음)**, **플러그인 미지정**, **`gate = "approval_clear"`**를 사용하므로 특정 도구/플러그인을 강제 선택하지 않습니다. (단, 서버 계약상 `addon`과 `gate` 중 최소 하나는 반드시 지정해야 합니다.) 그룹이 있으면 대상은 첫 번째 그룹이 골라져 있으니, 모든 키퍼에 걸려면 「전체 워크스페이스」로 바꾸세요.
+- 랙의 「중간 훅」 메뉴는 Stage 3 전까지 꺼져 있습니다. 다시 켜지면 중간 훅 빌더는 기본값으로 **모든 도구(`point = "before_tool"`, `:*` 없음)**, **Add-on 미지정**, **`gate = "approval_clear"`**를 사용하므로 특정 도구/Add-on 을 강제 선택하지 않습니다. (단, 서버 계약상 `addon`과 `gate` 중 최소 하나는 반드시 지정해야 합니다.) 그룹이 있으면 대상은 첫 번째 그룹이 골라져 있으니, 모든 키퍼에 걸려면 「전체 워크스페이스」로 바꾸세요.
 
 ### 전달 시점(`wake`) 3가지
 
@@ -55,7 +55,7 @@
   - Task task-12 was submitted for verification by dev-minji.
   - A masc_transition call by writer succeeded. Check whether there is work for you.
   ```
-- 플러그인 `in.refresh` 로 가는 케이블은 `wake` 값을 읽지 않습니다. 신호가 오면 바로 갱신하므로 `now` 로 두세요.
+- Add-on `in.refresh` 로 가는 케이블은 `wake` 값을 읽지 않습니다. 신호가 오면 바로 갱신하므로 `now` 로 두세요.
 
 ### 판정은 케이블 없이 어디로 가나요
 
@@ -117,7 +117,7 @@
 | 01 | [`01-starter-group-handoff.toml`](../examples/patches/01-starter-group-handoff.toml) | `pipeline` | 일반 (`false`) | 도구 지정 없는 2선 기본 바통 터치 + `exclude_actor = true` |
 | 02 | [`02-tool-failure-tapout-and-carry.toml`](../examples/patches/02-tool-failure-tapout-and-carry.toml) | `watch` | 일반 (`false`) | `tool:*` 실패 → `GATE(group_has_idle)` → 구조 그룹(그룹이 모두 바쁘면 게이트가 닫혀 신호를 버림) + 성공은 `carry` 로 다음 턴에 동봉 |
 | 03 | [`03-operator-before-tool-hook.toml`](../examples/patches/03-operator-before-tool-hook.toml) | `watch` | 운영자 (`true`) | `[[inserts]]` 전역 `scope = "all"` · `point = "before_tool"` 및 그룹별 `before_tool:<tool>` 훅 선언 (읽어서 보여 주기만 함, 서버는 저장하지 않음) |
-| 04 | [`04-addon-bidirectional-loop.toml`](../examples/patches/04-addon-bidirectional-loop.toml) | `watch` | 일반 (`false`) | 플러그인 이상 감지 → 분석 그룹 → `SWITCH` 판정 분기 → `in.refresh` / `route_owner` |
+| 04 | [`04-addon-bidirectional-loop.toml`](../examples/patches/04-addon-bidirectional-loop.toml) | `watch` | 일반 (`false`) | Add-on 이상 감지 → 분석 그룹 → `SWITCH` 판정 분기 → `in.refresh` / `route_owner` |
 | 05 | [`05-goal-campaign-join-and-gate.toml`](../examples/patches/05-goal-campaign-join-and-gate.toml) | `pipeline` | 일반 (`false`) | `group:builders.out.task_submitted`(impl)와 `domain:verifier.out.verdict_approved`(verify)를 `JOIN(["impl", "verify"])` 으로 기다린 뒤 `GATE("approval_clear")` 배포 관문. verify 슬롯은 모든 Task 의 승인을 들어서, 구현 그룹이 내지 않은 Task 의 승인은 짝 없이 남습니다 |
 | 06 | [`06-watch-radar-idle-and-stall.toml`](../examples/patches/06-watch-radar-idle-and-stall.toml) | `pipeline` | 일반 (`false`) | 작업 제출(`domain:tasks.out.task_submitted`)을 `at_tick` 으로 순찰 그룹에 전달(작성자 본인 제외) + 그룹이 모두 쉬면(`all_idle`) Add-on 갱신 + `stalled` 즉시 에스컬레이션 |
 

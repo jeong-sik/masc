@@ -300,13 +300,42 @@
 
 .ln-spot-foot {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: flex-end;
   gap: var(--sp-1);
   margin-top: auto;
   padding-top: var(--sp-1);
   border-top: 1px dashed var(--line-1);
 }
+
+/* The runtime and failure Observability reads better stay behind one `세부` button. */
+.ln-fold {
+  min-width: 0;
+  font-size: var(--fs-10);
+  color: var(--fg-3);
+}
+
+.ln-spot-foot > .ln-fold { flex: 1 1 auto; }
+
+.ln-fold-summary {
+  display: inline-block;
+  cursor: pointer;
+  list-style: none;
+}
+
+.ln-fold-summary::-webkit-details-marker { display: none; }
+
+.ln-fold-body {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px var(--sp-2);
+  margin: var(--sp-1) 0;
+}
+
+.ln-fold-body dt { color: var(--fg-3); }
+.ln-fold-body dd { margin: 0; color: var(--fg-2); overflow-wrap: anywhere; }
+.ln-fold-body dd[data-fault="err"] { color: var(--err-fg); }
+.ln-fold-body dd[data-fault="retry"] { color: var(--warn-fg); }
 
 /* ── Add-on Services & Tool Links Strip ────────────────────────────── */
 
@@ -1449,12 +1478,6 @@
 }
 .ln-lamp-label[data-lamp="err"] { color: var(--err-fg); }
 .ln-lamps[data-fault="err"] { border-color: var(--err-border); }
-.ln-lamps[data-fault="retry"] { border-color: var(--warn-border); }
-.ln-lamps[data-fault="retry"] .ln-lamp[data-lamp="err"] {
-  background: var(--led-warn);
-  box-shadow: 0 0 6px color-mix(in oklch, var(--led-warn) 70%, transparent);
-}
-.ln-lamps[data-fault="retry"] .ln-lamp-label[data-lamp="err"] { color: var(--warn-fg); }
 
 @keyframes ln-lamp-gate {
   0%, 100% { opacity: 1; }

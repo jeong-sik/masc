@@ -153,6 +153,8 @@ import {
   countTaskDrives,
   foldSchedules,
   keeperActivity,
+  keeperFaultText,
+  keeperRuntimeText,
   laneActivity,
   taskDrive,
   taskDriveSummary,
@@ -163,6 +165,7 @@ import {
   type LaneAddonServiceItem,
   type LaneFilterLens,
   type LaneFlowPulse,
+  type LaneKeeperFaultState,
   type LaneKeeperNode,
   type LaneModuleEdge,
   type SpotlightActor,
@@ -710,7 +713,7 @@ function keeperTone(node: LaneKeeperNode): 'info' | 'bad' | 'warn' | 'idle' {
   return 'idle'
 }
 
-/** What the ACT and ERR lamps leave unsaid: why a stopped Keeper stays stopped, what kind of actor it is, or its queue. */
+/** What the ACT lamp leaves unsaid: why a stopped Keeper stays stopped, what kind of actor it is, or its queue. */
 function keeperDetail(node: LaneKeeperNode): { readonly text: string; readonly tone: 'warn' | 'idle' } | null {
   if (node.needsOperatorStart) return { text: '기동 필요', tone: 'warn' }
   if (node.actorKind === 'external_agent') {
@@ -2301,6 +2304,39 @@ function WorkflowsTabBoard(
     `
   }
 
+  /**
+   * Observability reads a Keeper's runtime and failure better than this list does, so the list keeps both behind
+   * one `세부` button. A native `<details>` holds the open state, so a re-render of the list keeps it open.
+   */
+  const renderFoldedDetail = (fold: {
+    readonly label: string
+    readonly testId: string
+    readonly faultTestId: string
+    readonly runtimeText: string | null
+    readonly faultText: string | null
+    readonly faultState: LaneKeeperFaultState
+  }) =>
+    fold.runtimeText === null && fold.faultText === null
+      ? null
+      : html`
+          <details className="ln-fold" data-testid=${fold.testId}>
+            <summary className="btn-ghost ln-wake-btn ln-fold-summary" aria-label=${`${fold.label} 세부`}>세부</summary>
+            <dl className="ln-fold-body">
+              ${fold.runtimeText !== null && html`
+                <dt>실행 환경</dt>
+                <dd className="mono">${fold.runtimeText}</dd>
+              `}
+              ${fold.faultText !== null && html`
+                <dt>문제</dt>
+                <dd data-fault=${keeperFaultLight(fold.faultState)} data-testid=${fold.faultTestId}>${fold.faultText}</dd>
+              `}
+            </dl>
+            <button type="button" className="btn-ghost ln-wake-btn" onClick=${() => props.onNavigate(ROUTE.pulse)}>
+              Observability에서 보기 →
+            </button>
+          </details>
+        `
+
   const renderSpotlightCard = (item: SpotlightActor) => html`
     <div
       key=${item.key}
@@ -2322,7 +2358,7 @@ function WorkflowsTabBoard(
             <span className="ln-spot-name">${item.name}</span>
           </span>
           <span className="ln-spot-status">
-            <${ModuleLamps} activity=${item.activity} fault=${keeperFaultLight(item.faultState)} />
+            <${ModuleLamps} activity=${item.activity} fault="none" />
             ${item.statusKind !== 'running' && html`
               <span className="ln-pill" data-tone=${item.tone}>${item.statusLabel}</span>
             `}
@@ -2335,10 +2371,25 @@ function WorkflowsTabBoard(
             `}
           </span>
         </span>
-        <span className="ln-spot-where" title=${`${item.whereText} · ${item.laneTitle}`}>
-          <span className="ln-truncate mono">${item.whereText}</span>
-          <span aria-hidden="true">·</span>
-          <span className="ln-truncate">${item.laneTitle}</span>
+        <span
+          className="ln-spot-where"
+          title=${item.actorKind === 'keeper'
+            ? (item.group === null ? item.laneTitle : `${item.laneTitle} · ${item.group}`)
+            : `${item.whereText} · ${item.laneTitle}`}
+        >
+          ${item.actorKind === 'keeper'
+            ? html`
+                <span className="ln-truncate">${item.laneTitle}</span>
+                ${item.group !== null && html`
+                  <span aria-hidden="true">·</span>
+                  <span className="ln-truncate">${item.group}</span>
+                `}
+              `
+            : html`
+                <span className="ln-truncate mono">${item.whereText}</span>
+                <span aria-hidden="true">·</span>
+                <span className="ln-truncate">${item.laneTitle}</span>
+              `}
         </span>
         <span className="ln-spot-what" data-tone=${item.tone}>${item.whatText}</span>
         ${item.taskSummaryText !== null && html`
@@ -2349,15 +2400,25 @@ function WorkflowsTabBoard(
         `}
       </button>
 
-      ${item.actorKind === 'keeper' && html`
+      ${(item.actorKind === 'keeper' || item.runtimeText !== null || item.faultText !== null) && html`
         <div className="ln-spot-foot">
-          <button
-            type="button"
-            className="btn-ghost ln-wake-btn"
-            onClick=${() => props.onNavigate(keeperPath(item.name, 'chat'))}
-          >
-            채팅
-          </button>
+          ${renderFoldedDetail({
+            label: item.name,
+            testId: `lanes-spotlight-fold-${item.name}`,
+            faultTestId: `lanes-spotlight-fault-${item.name}`,
+            runtimeText: item.runtimeText,
+            faultText: item.faultText,
+            faultState: item.faultState,
+          })}
+          ${item.actorKind === 'keeper' && html`
+            <button
+              type="button"
+              className="btn-ghost ln-wake-btn"
+              onClick=${() => props.onNavigate(keeperPath(item.name, 'chat'))}
+            >
+              채팅
+            </button>
+          `}
         </div>
       `}
     </div>
@@ -2677,7 +2738,7 @@ function WorkflowsTabBoard(
                 : html`<span className="ln-actor-name mono">${k.name}</span>`}
             </div>
             <div className="ln-actor-badges">
-              <${ModuleLamps} activity=${keeperActivity(k, turnView)} fault=${keeperFaultLight(k.faultState)} />
+              <${ModuleLamps} activity=${keeperActivity(k, turnView)} fault="none" />
               ${detail !== null && html`<span className="ln-pill" data-tone=${detail.tone}>${detail.text}</span>`}
               ${k.activeTurnStartedAtMs !== null && turnsObservation !== null && html`
                 <${KeeperTurnElapsed}
@@ -2689,9 +2750,9 @@ function WorkflowsTabBoard(
             </div>
           </div>
 
-          ${(k.whereSummary.length > 0 || (k.group !== null && card.groups.length > 1)) && html`
+          ${((k.actorKind !== 'keeper' && k.whereSummary.length > 0) || (k.group !== null && card.groups.length > 1)) && html`
             <div className="ln-where-row">
-              ${k.whereSummary.map((part) => html`<span key=${part} className="ln-where-chip mono">${part}</span>`)}
+              ${k.actorKind !== 'keeper' && k.whereSummary.map((part) => html`<span key=${part} className="ln-where-chip mono">${part}</span>`)}
               ${k.group !== null && card.groups.length > 1 && html`
                 <span className="ln-where-chip">${k.group}</span>
               `}
@@ -2739,17 +2800,11 @@ function WorkflowsTabBoard(
                   >
                     ${k.activeTurnDoing.phrase}
                   </span>
-                  ${k.failing && k.blockerText !== null && html`
-                    <span className="ln-doing" data-tone="bad">${k.blockerText}</span>
-                  `}
-                  ${k.faultState === 'recovering_turn' && k.blockerText !== null && html`
-                    <span className="ln-tail" data-testid=${`lane-keeper-prior-fault-${k.name}`}>직전 실패: ${k.blockerText}</span>
-                  `}
                   ${k.turnTextTail !== null && html`<span className="ln-tail">${k.turnTextTail}</span>`}
                 </div>
               `
             : k.failing && k.blockerText !== null
-              ? html`<span className="ln-doing" data-tone="bad">${k.blockerText}</span>`
+              ? html`<span className="ln-doing" data-tone="bad">상태 점검 필요</span>`
               : k.needsOperatorStart
                 ? html`
                     <span className="ln-doing" data-tone="warn">
@@ -2763,6 +2818,16 @@ function WorkflowsTabBoard(
                       ${k.turns24h !== null && k.turns24h > 0 ? ` · 24h ${k.turns24h}턴` : ''}
                     </span>
                   `}
+
+          ${renderFoldedDetail({
+            label: k.name,
+            testId: `lane-keeper-fold-${k.name}`,
+            faultTestId:
+              k.faultState === 'recovering_turn' ? `lane-keeper-prior-fault-${k.name}` : `lane-keeper-fault-${k.name}`,
+            runtimeText: keeperRuntimeText(k),
+            faultText: keeperFaultText(k),
+            faultState: k.faultState,
+          })}
 
           ${k.outboundDirectives.length > 0 && html`
             <div className="ln-outbound-row">

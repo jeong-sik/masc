@@ -803,8 +803,8 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     const spotA = snap.spotlight.find((s) => s.name === 'group-a')!
     expect(spotA.statusLabel).toBe('실행 중 · 오류')
     expect(spotA.tone).toBe('bad')
-    expect(spotA.whyText).toContain('rate limit reached')
-    // The lamps read it as two facts: a turn runs (ACT) and the fault blocks it (ERR).
+    expect(spotA.faultText).toContain('rate limit reached')
+    // A turn runs (ACT) and the fault blocks it. The list folds the failure; the fault state still reads `err`.
     expect(spotA.activity).toBe('turning')
     expect(keeperFaultLight(spotA.faultState)).toBe('err')
 
@@ -1712,12 +1712,14 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     const recoverSpot = snap.spotlight.find((s) => s.name === 'k-recover')!
     expect(recoverSpot.statusLabel).toBe('실행 중 · 재시도')
     expect(recoverSpot.tone).toBe('info')
-    expect(recoverSpot.whyText).toContain('직전 실패: Provider timeout')
+    expect(recoverSpot.faultText).toContain('직전 실패: Provider timeout')
+    // The list folds the failure: the reason line never carries it.
+    expect(recoverSpot.whyText ?? '').not.toContain('직전 실패')
 
     const sameTurnLane = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'k-same-turn-retry'))!
     expect(sameTurnLane.keepers[0]!.faultState).toBe('recovering_turn')
     expect(sameTurnLane.hasBlocker).toBe(false)
-    expect(snap.spotlight.find((s) => s.name === 'k-same-turn-retry')?.whyText).toContain('http 503')
+    expect(snap.spotlight.find((s) => s.name === 'k-same-turn-retry')?.faultText).toContain('http 503')
 
     for (const badName of [
       'k-config-blocked',
@@ -2368,14 +2370,14 @@ describe('laneReachOf: a lane offers the patchbay the modules it draws', () => {
   })
 })
 
-describe('Keeper lamps: ACT and ERR are read apart', () => {
+describe('Keeper lamps: the ACT lamp and the fault state are read apart', () => {
   const turn = (activity: string) => ({
     lane: 'main',
     started_at_unix: 100,
     preview: { status_text: 'running', activity, updated_at_unix: 101, preparation: null, open_activities: [], work_context: null, text_tail: '', last_tool: null, last_failure: null, runtime_id: null, revision: 1 },
   })
 
-  it('maps the roster fault state one-to-one onto the ERR lamp', () => {
+  it('maps the roster fault state one-to-one onto how the folded failure reads', () => {
     expect(keeperFaultLight('none')).toBe('none')
     expect(keeperFaultLight('active_fault')).toBe('err')
     expect(keeperFaultLight('recovering_turn')).toBe('retry')
@@ -4375,9 +4377,12 @@ describe('WorkflowsTab DOM integration', () => {
     // Recovering running Keeper with real Detail_row runtime_blocker_summary renders blue `info` tone without red `차단 · 오류 동반`.
     const spotMsx = container.querySelector('[data-testid="lanes-spotlight-card-msx-bot"]')!
     expect(spotMsx.getAttribute('data-tone')).toBe('info')
-    // The lamps carry what the running pill used to: a turn runs (ACT pulse) and its earlier failure is a retry (amber ERR), not a fault.
-    expect(spotMsx.querySelector('.ln-lamps[data-act="pulse"][data-fault="retry"]')).not.toBeNull()
+    // The lamp says a turn runs (ACT pulse). The earlier failure is a retry, not a fault, and the list keeps it
+    // closed behind the 세부 button, where Observability's own words are one click away.
+    expect(spotMsx.querySelector('.ln-lamps[data-act="pulse"][data-fault="none"]')).not.toBeNull()
     expect(spotMsx.querySelector('.ln-lamps[data-fault="err"]')).toBeNull()
+    expect((spotMsx.querySelector('[data-testid="lanes-spotlight-fold-msx-bot"]') as HTMLDetailsElement).open).toBe(false)
+    expect(spotMsx.querySelector('[data-testid="lanes-spotlight-fault-msx-bot"]')?.getAttribute('data-fault')).toBe('retry')
     expect(spotMsx.textContent).toContain('직전 실패: Provider timeout during stream_idle')
     expect(container.querySelector('[data-testid="lane-keeper-prior-fault-msx-bot"]')?.textContent).toContain('직전 실패: Provider timeout during stream_idle')
     expect(container.textContent).not.toContain('차단 · 오류 동반')

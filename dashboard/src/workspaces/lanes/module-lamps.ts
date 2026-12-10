@@ -18,16 +18,18 @@ import type { LaneActivity, LaneKeeperFaultState, ScheduleDrive } from './lanes-
 export type ActLight = 'pulse' | 'lit' | 'dim' | 'amber' | 'changing' | 'off' | 'unseen'
 
 /**
- * How an ERR lamp is lit:
+ * How a fault reads:
  *   none  — no fault.
  *   err   — the module is blocked by a fault now (red).
  *   retry — it runs while an earlier attempt failed and the turn is recovering (amber).
+ * A lamp lights only `none` and `err` (`LampFault`). `retry` colors a Keeper's folded failure line.
  */
 export type FaultLight = 'none' | 'err' | 'retry'
 
-const RETRY_LABEL = '재시도'
+/** The ERR lamp has two states. A recovering turn is not a fault, so no lamp lights for it. */
+export type LampFault = Exclude<FaultLight, 'retry'>
 
-/** A Keeper's ERR lamp, one-to-one with the roster's fault state. */
+/** How a Keeper's folded failure reads, one-to-one with the roster's fault state. */
 export function keeperFaultLight(state: LaneKeeperFaultState): FaultLight {
   switch (state) {
     case 'none':
@@ -43,8 +45,8 @@ export function keeperFaultLight(state: LaneKeeperFaultState): FaultLight {
 export function LampFace(props: {
   readonly light: ActLight
   readonly label: string
-  readonly fault: FaultLight
-  /** The ERR lamp's word while `fault` is `err`; a Keeper has an `오류`, a flow is `막힘`, an Add-on is `문제`. */
+  readonly fault: LampFault
+  /** The ERR lamp's word while `fault` is `err`; a flow is `막힘`, an Add-on is `문제`. */
   readonly faultLabel: string
 }) {
   return html`
@@ -53,7 +55,7 @@ export function LampFace(props: {
       <span className="ln-lamp-label tnum">${props.label}</span>
       ${props.fault !== 'none' && html`
         <span className="ln-lamp" data-lamp="err" aria-hidden="true"></span>
-        <span className="ln-lamp-label" data-lamp="err">${props.fault === 'retry' ? RETRY_LABEL : props.faultLabel}</span>
+        <span className="ln-lamp-label" data-lamp="err">${props.faultLabel}</span>
       `}
     </span>
   `
@@ -69,14 +71,14 @@ const KEEPER_ACT: Readonly<Record<LaneActivity, { readonly light: ActLight; read
 
 export interface ModuleLampsProps {
   readonly activity: LaneActivity
-  readonly fault: FaultLight
+  readonly fault: LampFault
   /** For a flow: how many of its Keepers turn now, written after the ACT label while any does. */
   readonly turning?: { readonly count: number; readonly of: number }
-  /** The ERR lamp's word while it is `err`; a Keeper has an `오류`, a flow is `막힘`. */
+  /** The ERR lamp's word while it is `err`; a flow is `막힘`. */
   readonly faultLabel?: string
 }
 
-/** A Keeper's or a flow's lamps: ACT from `LaneActivity`, ERR from the Keeper's fault state or the flow's blocker. */
+/** A Keeper's or a flow's lamps: ACT from `LaneActivity`, ERR from the flow's blocker. A Keeper card keeps its failure behind a detail button, so it passes `none`. */
 export function ModuleLamps(props: ModuleLampsProps) {
   const act = KEEPER_ACT[props.activity]
   const count = props.activity === 'turning' && props.turning !== undefined ? ` ${props.turning.count}/${props.turning.of}` : ''
@@ -86,7 +88,7 @@ export function ModuleLamps(props: ModuleLampsProps) {
 export interface AddonAct {
   readonly light: ActLight
   readonly label: string
-  readonly fault: FaultLight
+  readonly fault: LampFault
 }
 
 /**

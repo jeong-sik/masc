@@ -403,10 +403,16 @@ export interface SpotlightActor {
   readonly tone: 'info' | 'bad' | 'warn' | 'ok'
   readonly activity: LaneActivity
   readonly startedAtMs: number | null
+  /** Runtime, reach, sandbox and group, joined. The Patchbay Keeper card shows it whole. */
   readonly whereText: string
+  /** The runtime, reach and sandbox parts of `whereText` alone. Observability reads the same facts better, so the Lanes list folds them. */
+  readonly runtimeText: string | null
   readonly whatText: string
   readonly taskSummaryText: string | null
+  /** Why the Keeper runs or waits. It never carries a failure; that is `faultText`. */
   readonly whyText: string | null
+  /** The Keeper's blocker, or `직전 실패: …` while a turn recovers. Observability reads failures better, so the Lanes list folds it. */
+  readonly faultText: string | null
   readonly activeTaskCount: number
   readonly awaitingVerificationCount: number
   readonly queuedHoldingCount: number
@@ -1045,6 +1051,30 @@ function compareLanes(a: WorkflowLaneCard, b: WorkflowLaneCard): number {
   )
 }
 
+/**
+ * The Keeper's blocker, or `직전 실패: …` while a turn recovers. Observability reads failures better than the
+ * Lanes list does, so the list folds this text behind a detail button.
+ */
+export function keeperFaultText(k: {
+  readonly blockerText: string | null
+  readonly faultState: LaneKeeperFaultState
+}): string | null {
+  if (k.blockerText === null) return null
+  return k.faultState === 'recovering_turn' ? `직전 실패: ${k.blockerText}` : k.blockerText
+}
+
+/**
+ * The Keeper's runtime, reach and sandbox on one line, or null when none is known. Folded like `keeperFaultText`.
+ * An external session has no runtime: its `whereSummary` names the kind of actor, which the list keeps in view.
+ */
+export function keeperRuntimeText(k: {
+  readonly actorKind: LaneActorKind
+  readonly whereSummary: readonly string[]
+}): string | null {
+  if (k.actorKind !== 'keeper') return null
+  return k.whereSummary.length > 0 ? k.whereSummary.join(' · ') : null
+}
+
 function buildSpotlightActor(
   card: WorkflowLaneCard,
   k: LaneKeeperNode,
@@ -1122,7 +1152,7 @@ function buildSpotlightActor(
       whatText = k.activeTurnDoing?.phrase ?? TURN_RUNNING_PHRASE
       break
     case 'failing':
-      whatText = k.blockerText ?? '상태 점검 필요'
+      whatText = '상태 점검 필요'
       break
     case 'needs_start':
       whatText = k.waitingHeads[0]?.what ?? `오프라인 · 대기 ${k.queuedHoldingCount}건 누적`
@@ -1166,18 +1196,9 @@ function buildSpotlightActor(
   } else if (k.inboundSchedules[0]?.directedByKeeper) {
     whyText = `지령: ${k.inboundSchedules[0].directedByKeeper} →`
   }
-  if (k.running && k.failing && k.blockerText !== null && (whyText === null || !whyText.includes(k.blockerText))) {
-    whyText = whyText === null ? k.blockerText : `${whyText} · ${k.blockerText}`
-  } else if (
-    k.running
-    && k.faultState === 'recovering_turn'
-    && k.blockerText !== null
-    && (whyText === null || !whyText.includes(k.blockerText))
-  ) {
-    const priorNote = `직전 실패: ${k.blockerText}`
-    whyText = whyText === null ? priorNote : `${whyText} · ${priorNote}`
-  }
-
+  // The failure is read apart from the reason: the list folds it, and the Patchbay Keeper card joins it back.
+  const faultText = keeperFaultText(k)
+  const runtimeText = keeperRuntimeText(k)
   const whereParts = [...k.whereSummary]
   if (k.group !== null) whereParts.push(k.group)
   const whereText = whereParts.length > 0 ? whereParts.join(' · ') : '로컬'
@@ -1196,9 +1217,11 @@ function buildSpotlightActor(
     activity: keeperActivity(k, turns),
     startedAtMs: k.activeTurnStartedAtMs,
     whereText,
+    runtimeText,
     whatText,
     taskSummaryText,
     whyText,
+    faultText,
     activeTaskCount: k.activeTaskCount,
     awaitingVerificationCount: k.awaitingVerificationCount,
     queuedHoldingCount: k.queuedHoldingCount,

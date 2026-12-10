@@ -1465,7 +1465,9 @@ let test_a_pass_that_fires_announces_the_patchbay () =
         with
         | Ok [] -> ()
         | Ok (_ :: _) -> Alcotest.fail "no patch, yet the pass fired"
-        | Error err -> Alcotest.failf "emit_trigger failed: %s" err)
+        | Error err ->
+            Alcotest.failf "emit_trigger failed: %s"
+              (Patchbay_runtime.emit_error_to_string err))
   in
   Alcotest.(check int) "no patch: nothing announced" 0 (List.length quiet);
   write_raw
@@ -1484,7 +1486,9 @@ let test_a_pass_that_fires_announces_the_patchbay () =
         | Ok [ _ ] -> ()
         | Ok effects ->
             Alcotest.failf "expected one wake, got %d" (List.length effects)
-        | Error err -> Alcotest.failf "emit_trigger failed: %s" err)
+        | Error err ->
+            Alcotest.failf "emit_trigger failed: %s"
+              (Patchbay_runtime.emit_error_to_string err))
   in
   match fired with
   | [ fields ] ->

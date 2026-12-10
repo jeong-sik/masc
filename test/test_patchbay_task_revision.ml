@@ -6,10 +6,11 @@
     submissions left the same Sample & Hold value.
 
     The first three tests drive the real transition path into an installed
-    patchbay runtime. A [wake = "carry"] cable leaves one receipt per delivery
-    and none when Sample & Hold holds the event back, so the receipt count
-    says which transitions passed. The last one reads the details themselves,
-    which the task log and the audit log write too. *)
+    patchbay runtime, and the fourth hands moves to its observer directly. A
+    [wake = "carry"] cable leaves one receipt per delivery and none when
+    Sample & Hold holds the event back, so the receipt count says which
+    moves passed. The last one reads the details JSON, which the task log
+    and the audit log write. *)
 
 module Patchbay_runtime = Masc.Patchbay_runtime
 module Workspace = Masc.Workspace
@@ -342,6 +343,57 @@ let test_details_carry_a_digest_not_the_handoff () =
     (has_digest written);
   Alcotest.(check bool) "no handoff, no digest" false (has_digest (details None))
 
+(* The digest is made from the move itself. Where the Task came from, how
+   long its phase took and who gave the verdict are not part of what it
+   says; its notes are. Each move goes to the installed observer as the
+   backlog hands it over. *)
+let test_a_move_says_the_same_from_any_status_duration_or_authority () =
+  with_installed_runtime @@ fun ~config_root ~config ->
+  let started_at = "2026-12-09T00:00:00Z" in
+  let move ~from_status ?notes ?duration_ms ?authority () =
+    Workspace_hooks.Task_moved
+      {
+        task_id = "task-typed";
+        agent_name = producer;
+        action = D.Submit_for_verification;
+        from_status;
+        to_status =
+          D.AwaitingVerification
+            {
+              assignee = producer;
+              started_at;
+              submitted_at = "2026-12-09T00:01:00Z";
+              verification_id = "verification-under-test";
+            };
+        notes;
+        reason = None;
+        handoff = None;
+        duration_ms;
+        authority;
+      }
+  in
+  let observe observation =
+    (Atomic.get Workspace_hooks.observe_task_fn) config observation
+  in
+  let delivered () =
+    List.length (receipts ~config_root ~keeper_name:"watcher")
+  in
+  observe
+    (move ~from_status:(D.InProgress { assignee = producer; started_at })
+       ~notes:"ship" ());
+  Alcotest.(check int) "the first move reaches the cable" 1 (delivered ());
+  observe
+    (move ~from_status:D.Todo ~notes:"ship" ~duration_ms:7
+       ~authority:(D.System_llm_agent { agent_run_id = "judge-1" })
+       ());
+  Alcotest.(check int)
+    "another status, duration and authority say the same thing" 1
+    (delivered ());
+  observe
+    (move ~from_status:(D.InProgress { assignee = producer; started_at })
+       ~notes:"ship it" ());
+  Alcotest.(check int) "other notes say something else" 2 (delivered ())
+
 let () =
   Alcotest.run "patchbay_task_revision"
     [
@@ -355,6 +407,9 @@ let () =
             test_a_waiting_submission_sent_again_unchanged_is_held_back;
           Alcotest.test_case "a claim is new when another Keeper claims" `Quick
             test_claim_digest_follows_who_claimed;
+          Alcotest.test_case
+            "a move says the same from any status, duration or authority"
+            `Quick test_a_move_says_the_same_from_any_status_duration_or_authority;
           Alcotest.test_case "the details name the handoff by its digest"
             `Quick test_details_carry_a_digest_not_the_handoff;
         ] );

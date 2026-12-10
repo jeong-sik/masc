@@ -36,8 +36,15 @@ val with_backlog_lock
   -> (record:(Workspace_hooks.task_observation -> unit) -> 'a Masc_domain.masc_result)
   -> 'a Masc_domain.masc_result
 
-(** The observation as the JSON its readers log and digest. The log writes
-    it, and the patchbay hashes it into the Task's revision digest.
+(** What a handoff says, as one sha256 hex: its summary, reason, next step,
+    failure mode and evidence refs, sorted and without repeats. [updated_at]
+    and [updated_by] are left out, so the same handoff sent again hashes the
+    same. {!details_json} writes it as [handoff_digest], and the patchbay puts
+    it in a Task's revision digest. *)
+val handoff_content_digest : Masc_domain.task_handoff_context -> string
+
+(** The observation as the JSON the log writes. The patchbay does not read
+    it: a Task's revision digest is made from the observation itself.
 
     It holds the statuses on both sides and the performer each one names
     ([from_performer], [to_performer], from

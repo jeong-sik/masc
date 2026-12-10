@@ -585,8 +585,8 @@ let test_an_approval_is_observed_under_the_producer_with_its_authority () =
   | moves -> Alcotest.failf "an approval must be heard once, got %d moves" (List.length moves)
 ;;
 
-(* Log lines and held patchbay revisions are made from this JSON, so its
-   fields and their order stay as its readers read them. *)
+(* Log lines are made from this JSON, so its fields and their order stay as
+   its readers read them. *)
 let test_details_json_keeps_the_fields_and_order_its_readers_read () =
   let in_progress = Masc_domain.InProgress { assignee = "worker"; started_at } in
   let awaiting =

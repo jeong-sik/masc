@@ -21,7 +21,7 @@
 
 `stalled` 는 케이블이 꽂힌 Keeper 나 그룹에서 오른다. add-on 이나 Fusion 으로 가는 케이블은 케이블이 시작한 모듈에서 오른다(`deliver_cable` 이 `deliver_guarded` 에 넘기는 `stall_at`). 지문은 사건마다 다르게 만든다.
 
-- 제출: task id, 동작, 매번 바뀌는 값과 출발 상태를 뺀 세부로 만든다. 변경 없이 다시 제출하면 지문이 같다(`patchbay_runtime.ml` `task_transition_revision_digest`).
+- 제출: task id, 동작, 그리고 이동이 말하는 것(가는 상태, 그 상태의 수행자, 메모, 사유, 핸드오프 digest)으로 만든다. 출발 상태, 걸린 시간, 승인한 쪽은 넣지 않는다. 변경 없이 다시 제출하면 지문이 같다(`patchbay_runtime.ml` `task_move_revision_digest`, 읽는 값은 `Workspace_hooks.Task_moved`).
 - 판정: task id, 검증 id, 판정 값(승인·반려)으로 만든다(`patchbay_producer.ml`). 한 task 를 다시 검증하면 검증 id 가 새로 생겨 지문이 달라서, 같은 판정이 중복 전달될 때만 지문이 같다.
 
 그래서 같은 일이 변경 없이 되돌아오는 것은 제출 케이블이 꽂힌 그룹에서만 잡힌다. 판정 케이블이 꽂힌 그룹에서 `stalled` 를 꺼내면 중복 전달이 아닌 한 울리지 않는다. 서버 템플릿 `make-and-review` 가 막힘 케이블을 두지 않은 것도 같은 이유다.

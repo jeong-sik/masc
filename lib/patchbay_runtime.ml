@@ -1854,54 +1854,46 @@ let task_move_of_action = function
   | Masc_domain.Release ->
       Patchbay_producer.Transitioned Patchbay_signal.Task_released
 
-(* Fields of a move's details that are not what the move says: they change
-   on every write, or name where the Task came from. Without the last two,
-   the same submission made again after a rejection, or in place of one that
-   still waits, says the same thing. *)
-let is_volatile_digest_key = function
-  | "duration_ms" | "timestamp" | "ts" | "ts_unix" | "recorded_at"
-  | "updated_at" | "event_id" | "nonce" ->
-      true
-  | _ -> false
-
-let is_departure_key = function
-  | "from_status" | "from_performer" -> true
-  | _ -> false
-
-let rec canonicalize_json_for_digest (json : Yojson.Safe.t) : Yojson.Safe.t =
-  match json with
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `String _ -> json
-  | `Float f ->
-      if not (Float.is_finite f) then `Null
-      else if f = 0.0 then `Float 0.0
-      else `Float f
-  | `List items -> `List (List.map canonicalize_json_for_digest items)
-  | `Assoc fields ->
-      fields
-      |> List.filter_map (fun (k, v) ->
-             if is_volatile_digest_key k then None
-             else Some (k, canonicalize_json_for_digest v))
-      |> List.sort (fun (a, _) (b, _) -> String.compare a b)
-      |> fun kept -> `Assoc kept
-
-(* What a Task move says (RFC §7.5): its action and its details, without the
-   fields [is_volatile_digest_key] and [is_departure_key] name. A claim's
-   details name the claiming Keeper ([to_performer]). *)
-let task_transition_revision_digest ~task_id ~action_tag
-    ~(details : Yojson.Safe.t) =
-  let said =
-    match details with
-    | `Assoc fields ->
-        `Assoc (List.filter (fun (k, _) -> not (is_departure_key k)) fields)
-    | other -> other
-  in
-  let canonical = Yojson.Safe.to_string (canonicalize_json_for_digest said) in
+(* What a Task move says (RFC §7.5): the status it goes to and that status's
+   performer, the notes, the reason and the handoff's content, each part in
+   a fixed order. An absent part and a present one never read alike. Where
+   the Task came from, how long its phase took and who gave the verdict are
+   left out, so the same submission sent again after a rejection, or in
+   place of one still waiting, says the same thing. Every field of the move
+   is named here, so a field added to it has to be placed (warning 9 in the
+   dev build). *)
+let task_move_revision_digest
+    (Workspace_hooks.Task_moved
+       {
+         task_id;
+         agent_name = _;
+         action;
+         from_status = _;
+         to_status;
+         notes;
+         reason;
+         handoff;
+         duration_ms = _;
+         authority = _;
+       }) =
+  let action_tag = Masc_domain.task_action_to_string action in
+  let optional = function None -> [ "absent" ] | Some value -> [ "present"; value ] in
   action_tag ^ ":"
-  ^ Patchbay_progress.digest_parts [ task_id; action_tag; canonical ]
+  ^ Patchbay_progress.digest_parts
+      ([ task_id; action_tag; Masc_domain.task_status_to_string to_status ]
+      @ optional (Masc_domain.task_performer_of_status to_status)
+      @ optional notes
+      @ optional reason
+      @ optional
+          (Option.map Workspace_task_observation.handoff_content_digest handoff))
+
+(* A created Task says only that it exists. *)
+let task_created_revision_digest ~task_id ~action_tag =
+  action_tag ^ ":" ^ Patchbay_progress.digest_parts [ task_id; action_tag ]
 
 (* What a Task move leaves as progress (RFC §7.5). The Keeper that submitted
    or finished a Task counts the move, with what the move says as content
-   ([task_transition_revision_digest]): a Keeper that submits the same thing
+   ([task_move_revision_digest]): a Keeper that submits the same thing
    again has not moved. The state keeps one content per Keeper and Task, and
    a Task that ends takes its rows with it. With no enabled patch nothing
    reads progress, so a move counts for no Keeper; an ended Task still drops
@@ -1937,11 +1929,7 @@ let observe_task_transition config
   | Workspace_hooks.Task_moved
       { task_id; agent_name; action = transition; to_status; _ } ->
       let event_id = next_event_id ~prefix:"task" in
-      let revision_digest =
-        task_transition_revision_digest ~task_id
-          ~action_tag:(Masc_domain.task_action_to_string transition)
-          ~details:(Workspace_task_observation.details_json observation)
-      in
+      let revision_digest = task_move_revision_digest observation in
       let envelope =
         produced ~label:"task_transition"
           (Patchbay_producer.Task_moved
@@ -2017,8 +2005,8 @@ let observe_task_created config ~created_by ~task_id ~goal_id =
       task_id;
       move = Patchbay_producer.Created { goal_id };
       revision_digest =
-        task_transition_revision_digest ~task_id
-          ~action_tag:task_created_action_tag ~details:`Null;
+        task_created_revision_digest ~task_id
+          ~action_tag:task_created_action_tag;
       actor;
     }
   |> emit_produced ~label:"task_created" ~config

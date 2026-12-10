@@ -401,13 +401,6 @@ const patchbayRelayQuery = graphql`
         outPorts
       }
       goalThroughput {
-        activeGoalCount
-        patchedGroupCount
-        idleVoiceCount
-        busyVoiceCount
-        queuedInboxCount
-        stalledDigestCount
-        activeCableCount
         linkedGoalIds
       }
       state {
@@ -848,13 +841,6 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
     configuredKeeperNames: [...data.configuredKeeperNames],
     aiCoverAvailable: data.aiCoverAvailable,
     goalThroughput: {
-      activeGoalCount: data.goalThroughput.activeGoalCount,
-      patchedGroupCount: data.goalThroughput.patchedGroupCount,
-      idleVoiceCount: data.goalThroughput.idleVoiceCount,
-      busyVoiceCount: data.goalThroughput.busyVoiceCount,
-      queuedInboxCount: data.goalThroughput.queuedInboxCount,
-      stalledDigestCount: data.goalThroughput.stalledDigestCount,
-      activeCableCount: data.goalThroughput.activeCableCount,
       linkedGoalIds: [...data.goalThroughput.linkedGoalIds],
     },
     stateError: patchbayStateErrorOf(data.state),

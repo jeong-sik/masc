@@ -294,13 +294,6 @@ function makeFixtureSnapshot(overrides?: { readonly operatorAuthority?: boolean 
       },
     ],
     goalThroughput: {
-      activeGoalCount: 2,
-      patchedGroupCount: 2,
-      idleVoiceCount: 2,
-      busyVoiceCount: 2,
-      queuedInboxCount: 2,
-      stalledDigestCount: 1,
-      activeCableCount: 6,
       linkedGoalIds: ['g-alpha', 'g-beta'],
     },
     stateError: null,
@@ -991,7 +984,25 @@ describe('PatchbayRack DOM integration', () => {
     // 4. `stalled-escalate` -> `stalled` with alert mark
     expect(container.querySelector('[data-testid="patchbay-cable-stalled-escalate"]')?.getAttribute('data-flow-state')).toBe('stalled')
     expect(container.querySelector('[data-testid="patchbay-cable-stalled-escalate"] .pb-stall-mark')).not.toBeNull()
-    expect(container.querySelector('[data-testid="pb-flow-legend"]')).not.toBeNull()
+    // The 상태 row says the same in words, and each chip names its state.
+    expect(container.querySelector('[data-testid="pb-flow-legend"]')).toBeNull()
+    expect(container.querySelector('[data-testid="pb-status-line"]')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      '켜짐 · 마지막 통과 12초 전 · 지금 흐름 1 · 차단 0',
+    )
+    // ① submit → gate → review holds the cable that fired 12s ago, so its chip reads 지금 흐름.
+    // ③ holds `stalled-escalate`, drawn 정체 알림, so the chip says 정체 알림 too, and 차단 does not count it.
+    expect([...container.querySelectorAll('.pb-flow-state')].map((el) => el.textContent?.trim())).toEqual([
+      '지금 흐름',
+      '첫 신호 대기',
+      '정체 알림',
+      '통과 이력',
+    ])
+    const chipState = (n: number) => container.querySelector(`[data-testid="pb-flow-chip-${n}"]`)?.getAttribute('data-state')
+    const drawnState = (id: string) => container.querySelector(`[data-testid="patchbay-cable-${id}"]`)?.getAttribute('data-flow-state')
+    expect(chipState(1)).toBe(drawnState('submit-to-gate'))
+    expect(chipState(3)).toBe(drawnState('stalled-escalate'))
+    expect(chipState(4)).toBe(drawnState('tool-to-refresh'))
+    expect(container.querySelectorAll('.pb-cable[data-flow-state="live"]')).toHaveLength(1)
 
     // Flow summary chip highlights its chain, swaps Bar 2 in-place to Cable Inspector (still 1 `.pb-bar2`!).
     const firstChip = container.querySelector('[data-testid="pb-flow-chip-1"]') as HTMLButtonElement
@@ -1294,13 +1305,12 @@ describe('PatchbayRack DOM integration', () => {
     expect(container.querySelector('[data-testid="patchbay-hook-builder"]')).toBeNull()
   })
 
-  it('renders wired secondary .out.all / group / keeper ports without dropping cables and displays honest 0 patchedGroupCount', async () => {
+  it('renders wired secondary .out.all / group / keeper ports without dropping cables and says no signal has passed yet', async () => {
     const savedCalls: Array<{ id: string; toml: string }> = []
     const transport = makeMockTransport(savedCalls)
     const base = makeFixtureSnapshot()
     const snap: PatchbaySnapshot = {
       ...base,
-      goalThroughput: { ...base.goalThroughput, patchedGroupCount: 0 },
       patches: [{
         ...base.patches[0]!,
         cables: [
@@ -1370,8 +1380,10 @@ describe('PatchbayRack DOM integration', () => {
       )
     })
 
-    // GROUPS meter shows honest 0/2 instead of masking 0 with groups.length.
-    expect(container.querySelector('[data-testid="pb-meter-groups"] dd')?.textContent?.trim()).toBe('0/2')
+    // No cable has activity yet, so the 상태 row says so instead of a count.
+    expect(container.querySelector('[data-testid="pb-status-line"]')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      '켜짐 · 마지막 통과 아직 없음 · 지금 흐름 0 · 차단 0',
+    )
     // All 5 secondary-port cables render with sockets present.
     expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(5)
     expect(container.querySelector('[data-testid="patchbay-cable-c-tool-all"]')).not.toBeNull()
@@ -1391,7 +1403,7 @@ describe('PatchbayRack DOM integration', () => {
     }
   })
 
-  it('draws a walkthrough group the server lacks empty, with no delete button, and keeps the server tally', async () => {
+  it('draws a walkthrough group the server lacks empty, with no delete button, and says its cables have passed nothing', async () => {
     const snap = makeFixtureSnapshot()
     await act(async () => {
       render(
@@ -1416,9 +1428,8 @@ describe('PatchbayRack DOM integration', () => {
       expect(card.querySelector('.pb-member')).toBeNull()
     }
     expect(container.querySelectorAll('button[title="그룹 삭제"]')).toHaveLength(0)
-    // The header tally is the server's, not the sandbox's: the sandbox has no members to count.
-    const tally = container.querySelector('[title="대기 / 작업 중 담당자"] dd')
-    expect(tally?.textContent).toBe(`${snap.goalThroughput.idleVoiceCount}/${snap.goalThroughput.busyVoiceCount}`)
+    // The 상태 sentence reads the sandbox's own cables, which no signal has passed yet.
+    expect(container.querySelector('[data-testid="pb-status-line"]')?.textContent).toContain('마지막 통과 아직 없음 · 지금 흐름 0 · 차단 0')
   })
 
   it('reads a gate over a group the preview does not have as unknown, not closed', async () => {
@@ -1443,8 +1454,8 @@ describe('PatchbayRack DOM integration', () => {
     // `group_has_idle:incident-group` asks who is idle in a group no one has been assigned to yet.
     const states = [...container.querySelectorAll('.pb-gate-status')].map((el) => el.getAttribute('data-state'))
     expect(states).toEqual(['dynamic'])
-    // The tally of idle and busy members is unknown for a group that is not stored, not 0/0.
-    expect(container.querySelector('[title*="서버에 없는 그룹에는 담당자가 없어서"] dd')?.textContent).toBe('—')
+    // The 상태 sentence does not count a gate it cannot read as a stop.
+    expect(container.querySelector('[data-testid="pb-status-line"]')?.textContent).toContain('차단 0')
     // A signal sent from the tool jack passes the gate: it is not read as closed.
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-jack-tool:masc_lane_act.out.failed"]') as HTMLButtonElement, { shiftKey: true })
@@ -4000,6 +4011,79 @@ describe('PatchbayRack DOM integration', () => {
       expect(onRack('patchbay-save-btn')).toBeNull()
       expect(mode()).toBe('view')
     })
+
+    it('says in words whether the handoff is working, and gives each chip its state', async () => {
+      const nowSec = 1_700_000_000
+      const snap = handoffSnapshot()
+      const handoff = snap.patches[0]!
+      const fired = {
+        c1: { lastFiredAt: nowSec - 30, lastSubjectKey: 'task-7' },
+        c2: { lastFiredAt: nowSec - 600, lastDigest: 'd2' },
+      } as const
+      const withActivity: PatchbaySnapshot = {
+        ...snap,
+        patches: [
+          { ...handoff, cables: handoff.cables.map((c) => (c.id === 'c1' || c.id === 'c2' ? { ...c, ...fired[c.id] } : c)) },
+          snap.patches[1]!,
+        ],
+      }
+      await act(async () => {
+        render(
+          h(PatchbayRack, { isAdmin: true, canWrite: true, initialSnapshot: withActivity, transport: makeMockTransport([]), nowSec }),
+          { container },
+        )
+      })
+      expect(mode()).toBe('view')
+      const status = onRack('pb-status-line')
+      expect(status?.textContent?.replace(/\s+/g, ' ').trim()).toBe('켜짐 · 마지막 통과 30초 전 · 지금 흐름 1 · 차단 0')
+      expect(status?.dataset.blocked).toBe('false')
+      expect(onRack('pb-bar-state')?.contains(status ?? null)).toBe(true)
+      expect([...container.querySelectorAll<HTMLElement>('.pb-flow-chip')].map((chip) => [
+        chip.querySelector('.pb-flow-text')?.textContent?.trim(),
+        chip.dataset.state,
+        chip.querySelector('.pb-flow-state')?.textContent?.trim(),
+      ])).toEqual([
+        ['검증 승인 → wkbl-data', 'live', '지금 흐름'],
+        ['검증 승인 → wkbl-front', 'warm', '통과 이력'],
+        ['검증 승인 → wkbl-web-leader', 'standby', '첫 신호 대기'],
+      ])
+      // Each chip holds one cable here; the chip and the drawn cable give the same state.
+      for (const [n, id] of [[1, 'c1'], [2, 'c2'], [3, 'c3']] as const) {
+        expect(onRack(`pb-flow-chip-${n}`)?.dataset.state).toBe(onRack(`patchbay-cable-${id}`)?.getAttribute('data-flow-state'))
+      }
+      expect(container.querySelectorAll('.pb-cable[data-flow-state="live"]')).toHaveLength(1)
+
+      // The old count row and its line legend are gone.
+      expect(onRack('pb-flow-legend')).toBeNull()
+      expect(onRack('pb-meter-groups')).toBeNull()
+    })
+
+    it('says 차단 for a cable behind a closed gate on the chip, in the sentence and in the drawing', async () => {
+      const nowSec = 1_700_000_000
+      const snap = handoffSnapshot()
+      const handoff = snap.patches[0]!
+      const gated: PatchbaySnapshot = {
+        ...snap,
+        patches: [
+          { ...handoff, cables: handoff.cables.map((c) => (c.id === 'c2' ? { ...c, gate: 'false', lastFiredAt: nowSec - 20 } : c)) },
+          snap.patches[1]!,
+        ],
+      }
+      await act(async () => {
+        render(
+          h(PatchbayRack, { isAdmin: true, canWrite: true, initialSnapshot: gated, transport: makeMockTransport([]), nowSec }),
+          { container },
+        )
+      })
+      expect(onRack('patchbay-cable-c2')?.getAttribute('data-flow-state')).toBe('blocked')
+      expect(onRack('pb-flow-chip-2')?.dataset.state).toBe('blocked')
+      expect(onRack('pb-flow-chip-state-2')?.textContent?.trim()).toBe('차단됨')
+      expect(onRack('pb-flow-chip-2')?.title).toContain('통과 조건 닫힘: 항상 차단')
+      const status = onRack('pb-status-line')
+      expect(status?.dataset.blocked).toBe('true')
+      expect(status?.textContent?.replace(/\s+/g, ' ').trim())
+        .toBe('켜짐 · 마지막 통과 20초 전 · 지금 흐름 0 · 차단 1 (검증 승인 → wkbl-front · 받은함: 통과 조건 닫힘: 항상 차단)')
+    })
   })
 
   describe('전체화면', () => {
@@ -4689,13 +4773,6 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                 },
               ],
               goalThroughput: {
-                activeGoalCount: 1,
-                patchedGroupCount: 1,
-                idleVoiceCount: 1,
-                busyVoiceCount: 0,
-                queuedInboxCount: 1,
-                stalledDigestCount: 0,
-                activeCableCount: 2,
                 linkedGoalIds: ['g-1'],
               },
               state: { __typename: 'PatchbayStateLoaded', loaded: true },
@@ -5645,9 +5722,9 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
       )
     })
 
-    // Strictly 2 header bars + Railway spec strip + bounded functional zones
+    // Strictly 2 header bars + the 상태 sentence + bounded functional zones
     expect(container.querySelectorAll('.pb-header, .pb-bar2')).toHaveLength(2)
-    expect(container.querySelector('[data-testid="pb-header-spec-strip"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="pb-status-line"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="pb-zone-sources"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="pb-zone-logic"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="pb-zone-voices"]')).not.toBeNull()

@@ -103,7 +103,6 @@
   border: 1.5px solid var(--pb-muted);
   box-sizing: border-box;
 }
-.pb-dot--stall { background: var(--pb-orange); }
 
 /* ── Bar 1: 상태 on top, then the 설정 · 편집 · 보기 tool groups ───────── */
 
@@ -186,15 +185,6 @@
 
 .pb-fullscreen-btn {
   margin-left: 6px;
-}
-
-.pb-spec-strip {
-  display: inline-flex;
-  align-items: center;
-  background: var(--pb-surface-subtle);
-  border: 1px solid var(--pb-hairline);
-  border-radius: 5px;
-  padding: 2px 6px;
 }
 
 .pb-lane-head {
@@ -341,108 +331,6 @@
 .pb-select option {
   background: var(--pb-surface);
   color: var(--pb-ink);
-}
-
-.pb-telemetry {
-  display: inline-flex;
-  align-items: center;
-  gap: 0;
-  margin: 0;
-}
-
-.pb-metric {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 3px;
-  padding: 0 5px;
-  border-left: 1px solid var(--pb-hairline);
-  font-size: 11px;
-  line-height: 1.2;
-  white-space: nowrap;
-}
-
-.pb-metric:first-child {
-  border-left: 0;
-  padding-left: 0;
-}
-
-.pb-metric:last-child {
-  padding-right: 0;
-}
-
-.pb-metric dt {
-  margin: 0;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--pb-muted);
-}
-
-.pb-metric dd {
-  margin: 0;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--pb-ink);
-}
-
-.pb-metric[data-warn="true"] dd { color: var(--pb-ochre); }
-.pb-metric[data-stalled="true"] { align-items: center; }
-.pb-metric[data-stalled="true"] dd { color: var(--pb-orange); }
-
-/* 4-state legend right inside Bar 1 */
-.pb-legend {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding-left: 7px;
-  border-left: 1px solid var(--pb-hairline);
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--pb-muted);
-  white-space: nowrap;
-}
-
-.pb-legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-}
-
-.pb-legend-line {
-  display: inline-block;
-  width: 12px;
-  height: 0;
-  position: relative;
-}
-
-.pb-legend-line--live {
-  border-top: 2.5px solid var(--pb-orange);
-}
-
-.pb-legend-line--live::after {
-  content: "";
-  position: absolute;
-  right: 0;
-  top: -4.2px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--pb-bead-fill);
-  border: 1.5px solid var(--pb-orange);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--pb-orange) 28%, transparent);
-  box-sizing: border-box;
-}
-
-.pb-legend-line--warm {
-  border-top: 2.3px solid var(--pb-blue);
-}
-
-.pb-legend-line--standby {
-  border-top: 1.8px solid var(--pb-muted);
-  opacity: 0.55;
-}
-
-.pb-legend-line--blocked {
-  border-top: 1.8px dashed var(--pb-closed);
 }
 
 /* ── Popover Menus (프리셋 ▾ / + 추가 ▾ / 보기 ▾) ──────────────────── */
@@ -853,6 +741,19 @@
 .pb-flow-chip[data-signal="stalled"],
 .pb-flow-chip[data-signal="trigger"] { --chip-color: var(--pb-orange); }
 
+/* A chip's state in a word, in the colour its cables are drawn with. */
+.pb-flow-state {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--pb-muted);
+}
+
+.pb-flow-chip[data-state="live"] .pb-flow-state { color: var(--pb-orange); }
+.pb-flow-chip[data-state="warm"] .pb-flow-state { color: var(--pb-blue); }
+.pb-flow-chip[data-state="blocked"] .pb-flow-state { color: var(--pb-closed); }
+.pb-flow-chip[data-state="stalled"] .pb-flow-state { color: var(--pb-ochre); }
+
 .pb-flow-num {
   color: var(--chip-color);
   font-weight: 600;
@@ -896,6 +797,22 @@
 
 .pb-power-state[data-on="true"] {
   color: var(--pb-green);
+}
+
+/* 상태 in one sentence: on or off, the last pass, how many cables carry a signal now, how many are stopped. */
+.pb-status-line {
+  margin: 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--pb-ink-soft);
+}
+
+.pb-status-line[data-blocked="true"] .pb-status-rest {
+  color: var(--pb-closed);
 }
 
 /* Edits on the rack the server does not have yet; shown in both modes so leaving 편집 does not hide them. */

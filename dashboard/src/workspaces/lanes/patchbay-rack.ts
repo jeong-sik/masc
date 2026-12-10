@@ -62,9 +62,8 @@ import { usePatchbayLiveReread } from './patchbay-live'
 import { useJackDrag } from './patchbay-jack-drag'
 import {
   buildFlowSummaryChips,
+  cableFlowStateLabel,
   canConnectJacks,
-  classifyCableSignal,
-  classifyCableTemporalState,
   createEmptyPatch,
   describeCableFlow,
   DOMAIN_SOURCES,
@@ -143,6 +142,15 @@ import {
   type PatchbayTransport,
 } from './patchbay-relay'
 import { defaultRackMode, onShelf, rackScopeOf, unusedOnShelf, type RackMode } from './patchbay-rack-scope'
+import {
+  chipBlockedReasons,
+  chipFlowState,
+  drawnCableStates,
+  PATCH_STATUS_SEPARATOR,
+  patchStatusSentence,
+  patchStatusTail,
+  readPatchStatus,
+} from './patchbay-rack-status'
 import {
   traceCablePulse,
   traceSignalFlow,
@@ -603,13 +611,6 @@ function formatPartialAppliedSuffix(createdCount: number, assignedCount: number)
 
 function emptyThroughput(): PatchbaySnapshot['goalThroughput'] {
   return {
-    activeGoalCount: 0,
-    patchedGroupCount: 0,
-    idleVoiceCount: 0,
-    busyVoiceCount: 0,
-    queuedInboxCount: 0,
-    stalledDigestCount: 0,
-    activeCableCount: 0,
     linkedGoalIds: [],
   }
 }
@@ -1892,14 +1893,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
       const nextPatches = exists
         ? prev.patches.map((p) => (p.id === savedPatch.id ? savedPatch : p))
         : [...prev.patches, savedPatch]
-      const activeCableCount = nextPatches
-        .filter((p) => p.enabled)
-        .reduce((acc, p) => acc + p.cables.length, 0)
       return {
         ...prev,
         groups: updatedGroups,
         patches: nextPatches,
-        goalThroughput: { ...prev.goalThroughput, activeCableCount },
       }
     })
     savedBeforePresetRef.current = null
@@ -2098,13 +2095,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
           const nextPatches = exists
             ? prev.patches.map((p) => (p.id === saved.id ? saved : p))
             : [...prev.patches, saved]
-          const activeCableCount = nextPatches
-            .filter((p) => p.enabled)
-            .reduce((acc, p) => acc + p.cables.length, 0)
           return {
             ...prev,
             patches: nextPatches,
-            goalThroughput: { ...prev.goalThroughput, activeCableCount },
           }
         })
         setDraft(clonePatch(saved))
@@ -2171,16 +2164,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       case 'deleted': {
         const deletedId = res.value.id
         const remaining = patches.filter((p) => p.id !== deletedId)
-        const activeCableCount = remaining
-          .filter((p) => p.enabled)
-          .reduce((acc, p) => acc + p.cables.length, 0)
-        setSnapshot((prev) => (prev
-          ? {
-              ...prev,
-              patches: remaining,
-              goalThroughput: { ...prev.goalThroughput, activeCableCount },
-            }
-          : prev))
+        setSnapshot((prev) => (prev ? { ...prev, patches: remaining } : prev))
         const next = remaining[0] ?? null
         setSelectedPatchId(next?.id ?? null)
         setDraft(next ? clonePatch(next) : null)
@@ -3730,20 +3714,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
     () => new Set(activeWave?.hops.map((h) => h.cableId) ?? []),
     [activeWave],
   )
-  const hasAnyLiveCable = useMemo(() => {
-    if (!draft?.enabled) return false
-    for (const c of goalScope.visibleCables) {
-      const kind = classifyCableSignal(c, utilities)
-      const gState = evaluateGateState(c.gate, gateContext)
-      const st = classifyCableTemporalState(c, kind, gState, {
-        nowSec,
-        isPulsing: pulsingCableSet.has(c.id),
-        groups,
-      })
-      if (st === 'live') return true
-    }
-    return false
-  }, [draft?.enabled, goalScope.visibleCables, utilities, gateContext, nowSec, pulsingCableSet, groups])
+  // Each cable's state as the overlay draws it. The chips name it, the 상태 sentence and the head tile count it.
+  const cableStates = useMemo(
+    () => drawnCableStates(cables, { utilities, gateContext, groups, nowSec }, pulsingCableSet),
+    [cables, utilities, gateContext, groups, nowSec, pulsingCableSet],
+  )
 
   const expandedSig = [...expandedStrips].sort().join(',')
   const layoutSignature = [
@@ -3768,23 +3743,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
     selectedInsertId ?? '',
   ].join('|')
 
-  const displayedActiveCables = draft ? goalScope.visibleCables.length : throughput.activeCableCount
-  const displayedPatchedGroups = activePreset !== null ? activePreset.groups.length : throughput.patchedGroupCount
-  const displayedStealQ = activePreset !== null
-    ? groups.reduce((acc, g) => acc + g.inboxDepth, 0)
-    : throughput.queuedInboxCount
-  const displayedStalled = activePreset !== null
-    ? cables.filter((c) => c.fromJack.endsWith('.out.stalled') && (c.lastDigest !== null || c.lastFiredAt != null)).length
-    : throughput.stalledDigestCount
-  // A preview group the server lacks has no members to count, so the tally is unknown there, not 0/0.
-  // Only a preset preview counts members from the groups it draws. A walkthrough shows the server's tally.
-  const voicesKnown = presetPreview === null || presetPreview.previewOnlyGroupIds.size === 0
-  const idleVoices = activePreset !== null
-    ? groups.reduce((acc, g) => acc + g.members.filter((m) => m.status === 'IDLE').length, 0)
-    : (snapshot ? throughput.idleVoiceCount : 0)
-  const busyVoices = activePreset !== null
-    ? groups.reduce((acc, g) => acc + g.members.filter((m) => m.status === 'BUSY').length, 0)
-    : (snapshot ? throughput.busyVoiceCount : 0)
+  // What the patch is doing, in words, from the states the cables are drawn in, a simulated pulse included.
+  const statusInput = draft === null
+    ? null
+    : { enabled: draft.enabled, cables, states: cableStates, utilities, groupNameById, nowSec }
+  const patchStatus = statusInput === null ? null : readPatchStatus(statusInput)
 
   const activeFilterCount = (category !== 'all' ? 1 : 0) + (focusedGoalId !== null ? 1 : 0)
   const visibleFlowChips = showAllFlows ? flowChips : flowChips.slice(0, VISIBLE_FLOW_CHIPS_DEFAULT)
@@ -4257,6 +4220,12 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 const isHovered = hoveredFlowId === chip.id
                 const primaryCable = cables.find((c) => c.id === chip.primaryCableId)
                 const actTip = primaryCable ? formatLastActivityKo(primaryCable, nowSec) : null
+                const chipState = chipFlowState(chip.cableIds, cableStates)
+                const chipTip = [
+                  chip.detail,
+                  ...(statusInput === null ? [] : chipBlockedReasons(chip.cableIds, statusInput)),
+                  ...(actTip ? [actTip] : []),
+                ].join(PATCH_STATUS_SEPARATOR)
                 return html`
                   <button
                     key=${chip.id}
@@ -4264,9 +4233,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
                     className="pb-flow-chip"
                     data-testid=${`pb-flow-chip-${chip.index}`}
                     data-signal=${chip.signal}
+                    data-state=${chipState}
                     data-active=${isPinned || isHovered ? 'true' : 'false'}
                     aria-pressed=${isPinned}
-                    title=${actTip ? `${chip.detail} · ${actTip}` : chip.detail}
+                    title=${chipTip}
                     onMouseEnter=${() => setHoveredFlowId(chip.id)}
                     onMouseLeave=${() => setHoveredFlowId((cur) => (cur === chip.id ? null : cur))}
                     onClick=${() => {
@@ -4283,6 +4253,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                   >
                     <span className="pb-flow-num">${circledIndex(chip.index)}</span>
                     <span className="pb-flow-text">${chip.label}</span>
+                    <span className="pb-flow-state" data-testid=${`pb-flow-chip-state-${chip.index}`}>${cableFlowStateLabel(chipState)}</span>
                   </button>
                 `
               })}
@@ -4446,8 +4417,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
                     cover=${patchIdentity.cover ?? patchIdentity.autoTheme}
                     autoMode=${patchIdentity.cover === null ? 'curated' : (isPosterCoverSlug(patchIdentity.cover) ? 'poster' : 'pinned')}
                     size=${patchHeadSize}
-                    live=${hasAnyLiveCable}
-                    tone=${displayedStalled > 0 ? 'warn' : 'idle'}
+                    live=${patchStatus !== null && patchStatus.enabled && patchStatus.flowingCount > 0}
+                    tone=${patchStatus !== null && patchStatus.blockedCount > 0 ? 'warn' : 'idle'}
                     alt=""
                   />
                   <span className="pb-lane-head-meta">
@@ -4528,9 +4499,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
             </div>
 
             ${draft !== null && html`
-              <span className="pb-power-state" data-testid="patchbay-power-state" data-on=${draft.enabled ? 'true' : 'false'}>
-                ${draft.enabled ? '켜짐' : '꺼짐'}
-              </span>
               <button
                 type="button"
                 className="pb-btn"
@@ -4545,6 +4513,19 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 ${draft.enabled ? '끄기' : '켜기'}
               </button>
             `}
+            ${patchStatus !== null && html`
+              <p
+                className="pb-status-line"
+                data-testid="pb-status-line"
+                data-blocked=${patchStatus.blockedCount > 0 ? 'true' : 'false'}
+                title=${patchStatusSentence(patchStatus)}
+              >
+                <span className="pb-power-state" data-testid="patchbay-power-state" data-on=${patchStatus.enabled ? 'true' : 'false'}>
+                  ${patchStatus.power}
+                </span>
+                <span className="pb-status-rest">${`${PATCH_STATUS_SEPARATOR}${patchStatusTail(patchStatus)}`}</span>
+              </p>
+            `}
             ${editsOnRack && html`
               <span className="pb-unsaved-tag" data-testid="patchbay-unsaved-tag" role="status">저장 안 한 변경</span>
             `}
@@ -4558,57 +4539,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 운영자 전용
               </span>
             `}
-            <div className="pb-spec-strip" data-testid="pb-header-spec-strip">
-              <dl className="pb-telemetry" aria-label="패치 요약 지표">
-                <div className="pb-metric" title="활성 목표">
-                  <dd className="mono tnum">${throughput.activeGoalCount}</dd>
-                  <dt>목표</dt>
-                </div>
-                <div className="pb-metric" data-testid="pb-meter-groups" title="연결된 그룹 / 전체 그룹">
-                  <dd className="mono tnum">${displayedPatchedGroups}/${groups.length}</dd>
-                  <dt>그룹</dt>
-                </div>
-                <div className="pb-metric" title="연결된 신호선">
-                  <dd className="mono tnum">${displayedActiveCables}</dd>
-                  <dt>연결</dt>
-                </div>
-                <div className="pb-metric" title=${voicesKnown ? '대기 / 작업 중 담당자' : '서버에 없는 그룹에는 담당자가 없어서 세지 않아요'}>
-                  <dd className="mono tnum">${voicesKnown ? `${idleVoices}/${busyVoices}` : '—'}</dd>
-                  <dt>대기/작업</dt>
-                </div>
-                ${displayedStealQ > 0 && html`
-                  <div className="pb-metric" data-warn="true" title="그룹 대기열">
-                    <dd className="mono tnum">${displayedStealQ}</dd>
-                    <dt>대기열</dt>
-                  </div>
-                `}
-                <div className="pb-metric" data-stalled=${displayedStalled > 0 ? 'true' : 'false'} title="진전 없음 알림">
-                  ${displayedStalled > 0 && html`<span className="pb-dot pb-dot--stall" aria-hidden="true"></span>`}
-                  <dd className="mono tnum">${displayedStalled}</dd>
-                  <dt>정체</dt>
-                </div>
-              </dl>
-
-              <div className="pb-legend" data-testid="pb-flow-legend" aria-label="신호선 상태 범례">
-                <span className="pb-legend-item" title="최근 45초 내 통과했거나 대상이 작업 중">
-                  <span className="pb-legend-line pb-legend-line--live" aria-hidden="true"></span>
-                  지금 흐름
-                </span>
-                <span className="pb-legend-item" title="이전에 통과한 이력이 있는 정적 선">
-                  <span className="pb-legend-line pb-legend-line--warm" aria-hidden="true"></span>
-                  통과 이력
-                </span>
-                <span className="pb-legend-item" title="아직 신호가 지나가지 않은 대기 상태">
-                  <span className="pb-legend-line pb-legend-line--standby" aria-hidden="true"></span>
-                  대기
-                </span>
-                <span className="pb-legend-item" title="통과 조건이 닫혀 차단된 상태">
-                  <span className="pb-legend-line pb-legend-line--blocked" aria-hidden="true"></span>
-                  차단
-                </span>
-              </div>
-
-            </div>
           </div>
           ${reachedLanes !== null && html`
             <div className="pb-lane-reach" data-testid="pb-lane-reach" role="group" aria-label="이 패치가 닿는 흐름 카드">

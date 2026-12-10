@@ -22,6 +22,13 @@ let invalidates ~machine (event : Sse.external_event) =
 
 let unavailable = Sse_wire.format_event_yojson ~event_type:"unavailable" (`Assoc [])
 
+(* The viewer is told what the read refused with, not only that it did. A
+   screen that cannot be shown for a reason it can name (a worker whose output
+   this server cannot read, a missing screen reference) would otherwise look
+   the same as a machine that is simply off. *)
+let unavailable_because detail =
+  Sse_wire.format_event_yojson ~event_type:"unavailable" (`Assoc ["detail", `String detail])
+
 type sent_sample =
   | Initial
   | Unavailable
@@ -93,8 +100,16 @@ let serve ~sw ~clock ~state ~owner ~machine ~may_read reqd =
               deliver previous
           | Ok (Live.No_machine event) ->
               if previous = No_machine then wait previous else send event No_machine
-          | Error _ ->
-              if previous = Unavailable then wait previous else send unavailable Unavailable
+          | Error detail ->
+              (* The reason goes out when the stream becomes unavailable, not
+                 again when its text changes: a missing screen blob names its
+                 content hash, so the text differs on every publication. *)
+              if previous = Unavailable then wait previous
+              else begin
+                Log.Server.warn "machine stream %s has no screen to show: %s"
+                  (Machine_lane.to_wire machine) detail;
+                send (unavailable_because detail) Unavailable
+              end
     in
     let rec await_authorization_loss () =
       Eio.Time.sleep clock Server_mcp_transport_http_headers.sse_ping_interval_s;

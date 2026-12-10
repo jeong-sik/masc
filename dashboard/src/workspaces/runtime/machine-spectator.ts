@@ -69,6 +69,24 @@ const namedKeys: Record<string, string> = {
 const padKeys = [['↑', 'up'], ['↓', 'down'], ['←', 'left'], ['→', 'right'],
   ['Enter', 'return'], ['Esc', 'esc'], ['Space', 'space']] as const
 
+const UNAVAILABLE_STATUS = '현재 화면을 받아올 수 없습니다.'
+
+// The server says why a screen cannot be shown. A stream it retired sends no
+// reason, and that gets the plain sentence.
+function unavailableStatus(data: string): string {
+  let reason: unknown
+  try {
+    reason = JSON.parse(data)
+  } catch {
+    return UNAVAILABLE_STATUS
+  }
+  if (typeof reason === 'object' && reason !== null && 'detail' in reason
+    && typeof reason.detail === 'string' && reason.detail !== '') {
+    return UNAVAILABLE_STATUS + ' ' + reason.detail
+  }
+  return UNAVAILABLE_STATUS
+}
+
 export function machineKey(event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey'>): string | null {
   if (event.ctrlKey || event.metaKey || event.altKey) return null
   return namedKeys[event.key] ?? (/^[!-~]$/.test(event.key) ? event.key : null)
@@ -195,7 +213,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
           if (!current()) return
           if (event === 'unavailable') {
             clearFrame()
-            setStatus('현재 화면을 받아올 수 없습니다.')
+            setStatus(unavailableStatus(data))
             return
           }
           if (event !== 'machine_frame') return

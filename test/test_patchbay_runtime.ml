@@ -1424,6 +1424,37 @@ let test_install_routes_a_created_task () =
       let (_ : string) = create_one ~created_by:"coordinator" config "hand out" in
       Alcotest.(check int) "one worker woken" 1 (List.length (woken_keepers config)))
 
+(* A worker the engine does not admit by its owner, such as a definition
+   nobody owns, never runs. Under a host-tool access the engine admits no
+   name: the Task the coordinator creates wakes no worker and waits in the
+   group inbox for one that runs. *)
+let test_a_worker_the_engine_does_not_admit_takes_no_work () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  write_hand_out ~base_path ~config_root;
+  with_installed_runtime ~config (fun () ->
+      Runtime_account_access.For_testing.with_published
+        (Runtime_account_access.Host_tool { base_path })
+        (fun () ->
+          let (_ : string) = create_one ~created_by:"coordinator" config "hand out" in
+          ()));
+  Alcotest.(check (list string)) "no worker woken" [] (woken_keepers config);
+  let workers =
+    match Patchbay_first_class.validate_slug "workers" with
+    | Ok g -> g
+    | Error e -> Alcotest.fail e
+  in
+  let state =
+    match
+      Patchbay_engine.state_of_yojson
+        (Yojson.Safe.from_string
+           (read_raw (Patchbay_runtime.state_file_path ~config_root)))
+    with
+    | Ok st -> st
+    | Error e -> Alcotest.fail e
+  in
+  Alcotest.(check int) "the Task waits in the group inbox" 1
+    (List.length (Patchbay_engine.group_inbox state ~group_id:workers))
+
 (* The dataset frames an observer hears while [f] runs, oldest first. *)
 let observed_dataset_frames ~id f =
   let heard = ref [] in
@@ -1821,6 +1852,9 @@ let () =
             test_a_goal_filter_hears_an_approved_task_linked_to_its_goal
         ; Alcotest.test_case "install routes a created Task" `Quick
             test_install_routes_a_created_task
+        ; Alcotest.test_case
+            "a worker the engine does not admit takes no work" `Quick
+            test_a_worker_the_engine_does_not_admit_takes_no_work
         ; Alcotest.test_case "a batch announces each Goal trimmed" `Quick
             test_a_batch_announces_each_goal_trimmed
         ] )

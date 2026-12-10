@@ -296,10 +296,29 @@ let load_group_table ~config_root =
   in
   (tbl, valid_ids)
 
+(* Whether the engine runs [keeper_name]: it admits a Keeper by its owner and
+   does not start one it finds no owner for, or whose owner is disabled. *)
+let engine_admits keeper_name =
+  match Runtime_account_access.engine_keeper_admission keeper_name with
+  | Runtime_account_access.Registered_operator_keeper
+  | Runtime_account_access.Active_person_keeper _ ->
+      true
+  | Runtime_account_access.Owner_disabled _
+  | Runtime_account_access.Unregistered_keeper
+  | Runtime_account_access.Authz_uncertain ->
+      false
+
+(* A group holds the Keepers the engine runs. A definition it does not admit,
+   such as one nobody owns, is no member: work a group cable hands out waits
+   in the group inbox for a member that runs, a broadcast does not reach it,
+   and a quorum does not count it. *)
 let load_rosters ~base_path ~config_root : Patchbay_engine.group_roster list =
   let group_table, valid_ids = load_group_table ~config_root in
   let snap = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
-  let names = Keeper_types_profile.snapshot_configured_keeper_names snap in
+  let names =
+    Keeper_types_profile.snapshot_configured_keeper_names snap
+    |> List.filter engine_admits
+  in
   let by_group =
     List.fold_left
       (fun acc keeper_name ->
@@ -1248,6 +1267,13 @@ let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
   let snap = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
   match Keeper_types_profile.snapshot_keeper_declaration snap keeper_name with
   | Error _ -> ()
+  | Ok (_ : Keeper_types_profile.keeper_declaration)
+    when not (engine_admits keeper_name) ->
+      (* A Keeper the engine stopped admitting during its turn, such as one
+         whose owner was disabled, is no member: an item it took from the
+         inbox would wake a Keeper that does not run, so the item stays for
+         one that does. *)
+      ()
   | Ok (decl : Keeper_types_profile.keeper_declaration) -> (
       match
         Keeper_group_config.resolve_membership ~groups:group_table

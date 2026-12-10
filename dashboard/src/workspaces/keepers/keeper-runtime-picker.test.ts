@@ -9,7 +9,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { standingOf, UNVERIFIED } from '../runtime/runtime-standing.test-fixture'
 import type { RuntimeResolvedPayload, RuntimeStanding } from '../runtime/types'
 import { KeeperRuntimePicker } from './keeper-runtime-picker'
-import { runtimePickerView } from './keeper-runtime-picker-model'
+import { runtimeTargetOffer } from '../runtime/runtime-target-offer'
 
 const observerListeners = new Set<(frame: ObserverFrame) => void>()
 
@@ -80,9 +80,9 @@ const RESOLVED: RuntimeResolvedPayload = {
 
 const CHOICES = ['team', 'live.same', 'stuck', 'held.a', 'held.b', 'quiet.a', 'live.a', 'ghost']
 
-describe('runtimePickerView', () => {
+describe('runtimeTargetOffer', () => {
   it('offers only lanes with a verified runtime and verified runtimes', () => {
-    const view = runtimePickerView(CHOICES, RESOLVED, { current: 'team', saved: 'team' }, '')
+    const view = runtimeTargetOffer(CHOICES, RESOLVED, { current: 'team', saved: 'team' }, '')
 
     // `live.same` is offered as the lane: a declared lane wins over the
     // unverified runtime of its name. Held-back, never-answered and
@@ -92,7 +92,7 @@ describe('runtimePickerView', () => {
   })
 
   it('filters by name, a lane also through its runtimes, and describes the held values whatever the query', () => {
-    const view = runtimePickerView(CHOICES, RESOLVED, { current: 'stuck', saved: '' }, 'held')
+    const view = runtimeTargetOffer(CHOICES, RESOLVED, { current: 'stuck', saved: '' }, 'held')
 
     expect(view.lanes.map((lane) => lane.id)).toEqual(['team'])
     expect(view.runtimes).toEqual([])

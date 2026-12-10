@@ -56,9 +56,9 @@ describe('RuntimeTargetSelect', () => {
   })
 
   // Until the document is read the field must stay usable, and the value the
-  // Keeper holds must still be the one selected once the groups replace the
-  // flat list.
-  it('lists the values as sent while the document loads, and keeps the chosen one when it arrives', async () => {
+  // Keeper holds must still be the one selected once the offer replaces the
+  // flat list, even when it is not known to answer.
+  it('lists the values as sent while the document loads, then offers what answers and keeps the held value', async () => {
     const gate: { release: (() => void) | null } = { release: null }
     vi.stubGlobal('fetch', vi.fn(async () => {
       await new Promise<void>((resolve) => { gate.release = resolve })
@@ -75,8 +75,19 @@ describe('RuntimeTargetSelect', () => {
     await waitFor(() => expect(gate.release).not.toBeNull())
     gate.release!()
     await waitFor(() => expect(select.querySelector('optgroup')).not.toBeNull())
-    expect([...select.querySelectorAll('option')].map((option) => option.value)).toEqual(['rt-b', 'rt-a'])
+    expect([...select.querySelectorAll('option')].map((option) => option.value)).toEqual(['rt-a', 'rt-b'])
+    expect(select.querySelector('option[value="rt-a"]')?.textContent).toContain('막힘')
+    expect(select.querySelector('optgroup option[value="rt-a"]')).toBeNull()
     expect(select.value).toBe('rt-a')
+  })
+
+  it('does not offer a runtime that is not known to answer', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json(document)))
+    const view = drawSelect('')
+    const select = view.getByLabelText('runtime') as HTMLSelectElement
+
+    await waitFor(() => expect(select.querySelector('optgroup')).not.toBeNull())
+    expect([...select.querySelectorAll('option')].map((option) => option.value)).toEqual(['', 'rt-b'])
   })
 
   it('says so, and keeps the flat list, when the document cannot be read', async () => {

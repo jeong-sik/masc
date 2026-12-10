@@ -5,7 +5,7 @@
  * The schema lists every declared lane and every enabled runtime, a few
  * hundred values. The field shows the value it holds and a button. The button
  * opens a search over the lanes and runtimes known to answer
- * (keeper-runtime-picker-model.ts); nothing else is listed. Standing comes from
+ * (runtime-target-offer.ts); nothing else is listed. Standing comes from
  * the server (runtime-resolved), read through the shared `runtime:resolved`
  * cache entry. Until that document is read, the runtime select every other
  * `runtime_target` field uses stands in; it says when the read failed.
@@ -19,7 +19,7 @@ import {
   RUNTIME_REFRESH_FAILED_NOTICE,
   RuntimeTargetSelect,
 } from '../runtime/runtime-target-select'
-import { runtimePickerView } from './keeper-runtime-picker-model'
+import { runtimeTargetOffer } from '../runtime/runtime-target-offer'
 import { choiceRow, currentValue } from './keeper-runtime-picker-rows'
 import { useRuntimeResolved } from './keeper-runtime-resolved'
 import './keeper-runtime-picker.css'
@@ -47,7 +47,7 @@ export function KeeperRuntimePicker(props: KeeperRuntimePickerProps) {
     () =>
       resolved === null
         ? null
-        : runtimePickerView(props.choices, resolved, { current: props.value, saved: props.saved }, query),
+        : runtimeTargetOffer(props.choices, resolved, { current: props.value, saved: props.saved }, query),
     [props.choices, resolved, props.value, props.saved, query],
   )
 

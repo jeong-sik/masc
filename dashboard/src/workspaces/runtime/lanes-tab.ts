@@ -98,6 +98,7 @@ import {
 import { laneRunCompletionGap, persistenceStateLabel } from './lane-run-view'
 import { causeBadgeStyle } from './quota-rest-groups'
 import { standingBadge } from './standing-view'
+import { runtimeAnswers, runtimeTargetOffer, targetChoiceLabel } from './runtime-target-offer'
 import { isImeComposing } from '../../lib/keyboard'
 
 type LanesMode = 'failover' | 'exact' | 'fusion'
@@ -221,6 +222,28 @@ export interface RoutingTargetCandidate {
  * declared, the bare runtime ids that assignments resolve through: one of
  * those is offered as the runtime it is.
  */
+const ROUTING_SUGGESTIONS_ID = 'lane-routing-target-candidates'
+const MEDIA_VISION_SUGGESTIONS_ID = 'lane-media-vision-candidates'
+const MEDIA_IMAGE_SUGGESTIONS_ID = 'lane-media-image-candidates'
+const NO_HELD_TARGET = { current: '', saved: '' } as const
+
+interface TargetSuggestion {
+  readonly value: string
+  readonly label: string
+}
+
+function laneSuggestionLabel(id: string): string {
+  return `${id} (레인)`
+}
+
+function suggestionList(id: string, suggestions: readonly TargetSuggestion[]) {
+  return html`
+    <datalist id=${id}>
+      ${suggestions.map((s) => html`<option key=${s.value} value=${s.value} label=${s.label} />`)}
+    </datalist>
+  `
+}
+
 export function routingTargetCandidates(
   runtimeIds: readonly string[],
   lanes: readonly { readonly id: string; readonly declared: boolean }[] | undefined,
@@ -780,6 +803,34 @@ export function LanesTab(props: WorkspaceViewProps) {
     () => routingTargetCandidates(availableRuntimeIds, resolvedData?.lanes),
     [availableRuntimeIds, resolvedData?.lanes],
   )
+
+  // The default route, the assignment and the media overrides suggest what is
+  // known to answer (runtime-target-offer.ts); each input still takes any id
+  // typed by hand. Without the runtime document nothing is known, so every
+  // target is suggested.
+  const routingSuggestions = useMemo<readonly TargetSuggestion[]>(() => {
+    if (resolvedData === null) {
+      return routingTargets.map((target) => ({ value: target.id, label: target.kind === 'lane' ? laneSuggestionLabel(target.id) : target.id }))
+    }
+    const offer = runtimeTargetOffer(routingTargets.map((target) => target.id), resolvedData, NO_HELD_TARGET, '')
+    return [
+      ...offer.lanes.map((lane) => ({ value: lane.id, label: laneSuggestionLabel(lane.id) })),
+      ...offer.runtimes.map((rt) => ({ value: rt.id, label: targetChoiceLabel({ kind: 'runtime', runtime: rt }) })),
+    ]
+  }, [resolvedData, routingTargets])
+
+  const mediaSuggestions = useMemo(() => {
+    const suggest = (wanted: (caps: RuntimeMediaCapabilities) => boolean): readonly TargetSuggestion[] =>
+      resolvedData === null
+        ? availableRuntimeIds.map((id) => ({ value: id, label: id }))
+        : resolvedData.runtimes
+            .filter((rt) => runtimeAnswers(rt) && wanted(resolveRuntimeMediaCapabilities(rt)))
+            .map((rt) => ({ value: rt.id, label: `${rt.model} (${rt.provider})` }))
+    return {
+      vision: suggest((caps) => caps.visionInput),
+      image: suggest((caps) => caps.imageOutput),
+    }
+  }, [resolvedData, availableRuntimeIds])
 
   const previewProposedLaneToml = async (nextToml: string, label: string) => {
     if (!hasLocalConfigAdmin()) return
@@ -1397,31 +1448,25 @@ export function LanesTab(props: WorkspaceViewProps) {
                     return html`<option key=${rid} value=${rid} label=${badge ? `${rid} (${badge.label})` : undefined} />`
                   })}
                 </datalist>
-                <datalist id="lane-routing-target-candidates">
-                  ${routingTargets.map((target) => {
-                    // A lane's standing is not a same-named runtime's.
-                    const rt = target.kind === 'runtime' ? runtimeById.get(target.id) : undefined
-                    const badge = rt ? standingBadge(rt.standing) : null
-                    const text = target.kind === 'lane' ? `${target.id} (lane)` : target.id
-                    return html`<option key=${target.id} value=${target.id} label=${badge ? `${text} (${badge.label})` : text} />`
-                  })}
-                </datalist>
+                ${suggestionList(ROUTING_SUGGESTIONS_ID, routingSuggestions)}
+                ${suggestionList(MEDIA_VISION_SUGGESTIONS_ID, mediaSuggestions.vision)}
+                ${suggestionList(MEDIA_IMAGE_SUGGESTIONS_ID, mediaSuggestions.image)}
 
                 <!-- Inline Default Route & Keeper Assignment Controls -->
                 <section style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 'var(--sp-3)', minWidth: 0 }}>
                   <form className="wka-card" onSubmit=${handleSaveDefaultRoute} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
                     <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-                      <h3 style=${{ margin: 0, fontSize: 'var(--fs-13)' }}>기본 라우트 설정 (/runtime/config/routing)</h3>
+                      <h3 style=${{ margin: 0, fontSize: 'var(--fs-13)' }}>기본 라우트</h3>
                       ${renderRoutingTargetBadge(defaultRouteInput.trim(), 'default-route-liveness-badge')}
                     </div>
                     <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
                       <input
                         type="text"
-                        list="lane-routing-target-candidates"
+                        list=${ROUTING_SUGGESTIONS_ID}
                         aria-label="기본 라우트 ID"
                         value=${defaultRouteInput}
                         onInput=${(e: SyntheticEvent) => setDefaultRouteInput((e.target as HTMLInputElement).value)}
-                        placeholder="lane 또는 runtime ID"
+                        placeholder="레인 또는 런타임 이름"
                         style=${{ flex: 1, minWidth: 0, minHeight: 'var(--btn-h, 32px)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                       />
                       <button type="submit" className="btn-primary" disabled=${busy === 'routing'}>적용</button>
@@ -1469,7 +1514,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                   `}
                   <form className="wka-card" onSubmit=${handleSaveAssignment} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
                     <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-                      <h3 style=${{ margin: 0, fontSize: 'var(--fs-13)' }}>Keeper 런타임 할당 (/runtime/config/assignment)</h3>
+                      <h3 style=${{ margin: 0, fontSize: 'var(--fs-13)' }}>Keeper 런타임 할당</h3>
                       ${renderRoutingTargetBadge(assignRuntime.trim(), 'assign-runtime-liveness-badge')}
                     </div>
                     <div style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
@@ -1483,11 +1528,11 @@ export function LanesTab(props: WorkspaceViewProps) {
                       />
                       <input
                         type="text"
-                        list="lane-routing-target-candidates"
+                        list=${ROUTING_SUGGESTIONS_ID}
                         aria-label="할당할 Runtime 또는 Lane ID"
                         value=${assignRuntime}
                         onInput=${(e: SyntheticEvent) => setAssignRuntime((e.target as HTMLInputElement).value)}
-                        placeholder="runtime 또는 lane ID (비우면 기본값)"
+                        placeholder="레인 또는 런타임 이름 (비우면 기본 라우트)"
                         style=${{ flex: '1 1 140px', minWidth: 0, minHeight: 'var(--btn-h, 32px)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                       />
                       <button type="submit" className="btn-primary" disabled=${busy === 'assignment'}>할당</button>
@@ -1501,7 +1546,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                     style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}
                   >
                     <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-                      <h3 style=${{ margin: 0, fontSize: 'var(--fs-13)' }}>미디어 라우팅 오버라이드 ([runtime.media], 선택)</h3>
+                      <h3 style=${{ margin: 0, fontSize: 'var(--fs-13)' }}>이미지 런타임 지정 (선택)</h3>
                     </div>
                     <p style=${{ margin: 0, fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
                       비워 두면 각 Keeper 활성 런타임의 기본 Vision · Image Gen 역량을 자동 사용합니다.
@@ -1509,27 +1554,27 @@ export function LanesTab(props: WorkspaceViewProps) {
                     <div style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
                       <input
                         type="text"
-                        list="lane-runtime-candidates"
+                        list=${MEDIA_VISION_SUGGESTIONS_ID}
                         aria-label="Vision Reader 오버라이드"
                         value=${mediaVisionReaderInput}
                         onInput=${(e: SyntheticEvent) => {
                           mediaInputsDirty.current = true
                           setMediaVisionReaderInput((e.target as HTMLInputElement).value)
                         }}
-                        placeholder="vision_reader (비우면 자동)"
+                        placeholder="이미지 읽기 런타임 (비우면 자동)"
                         className="mono"
                         style=${{ flex: '1 1 160px', minWidth: 0, minHeight: 'var(--btn-h, 32px)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)', fontSize: 'var(--fs-12)' }}
                       />
                       <input
                         type="text"
-                        list="lane-runtime-candidates"
+                        list=${MEDIA_IMAGE_SUGGESTIONS_ID}
                         aria-label="Image Generator 오버라이드"
                         value=${mediaImageGenInput}
                         onInput=${(e: SyntheticEvent) => {
                           mediaInputsDirty.current = true
                           setMediaImageGenInput((e.target as HTMLInputElement).value)
                         }}
-                        placeholder="image_generator (비우면 자동)"
+                        placeholder="이미지 만들기 런타임 (비우면 자동)"
                         className="mono"
                         style=${{ flex: '1 1 160px', minWidth: 0, minHeight: 'var(--btn-h, 32px)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)', fontSize: 'var(--fs-12)' }}
                       />

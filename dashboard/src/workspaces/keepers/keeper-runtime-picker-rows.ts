@@ -7,26 +7,15 @@
 
 import { html } from '../../lib/html'
 import { NO_RUNTIME_ASSIGNMENT_LABEL } from '../runtime/runtime-target-select'
-import { standingShortLabel } from '../runtime/standing-view'
-import { choiceId, laneHasVerified, runtimeIsVerified, type PickerChoice } from './keeper-runtime-picker-model'
-
-const UNKNOWN_STANDING = '상태 모름'
-const NO_VERIFIED_RUNTIME = '확인된 런타임 없음'
-
-/** Why a choice is not known to answer, or `null` when it is. */
-function notVerifiedReason(choice: PickerChoice): string | null {
-  switch (choice.kind) {
-    case 'lane':
-      return laneHasVerified(choice.lane) ? null : NO_VERIFIED_RUNTIME
-    case 'runtime':
-      return runtimeIsVerified(choice.runtime) ? null : standingShortLabel(choice.runtime.standing)
-    case 'unknown':
-      return UNKNOWN_STANDING
-  }
-}
+import {
+  targetChoiceId,
+  targetChoiceLabel,
+  targetNotAnsweringReason,
+  type TargetChoice,
+} from '../runtime/runtime-target-offer'
 
 /** A lane by its name, a runtime by its model and provider. */
-function choiceName(choice: PickerChoice) {
+function choiceName(choice: TargetChoice) {
   switch (choice.kind) {
     case 'lane':
       return html`<span className="kp-rtpick-name">${choice.lane.id}</span>`
@@ -40,8 +29,8 @@ function choiceName(choice: PickerChoice) {
   }
 }
 
-export function choiceRow(choice: PickerChoice, value: string, onPick: (id: string) => void) {
-  const id = choiceId(choice)
+export function choiceRow(choice: TargetChoice, value: string, onPick: (id: string) => void) {
+  const id = targetChoiceId(choice)
   return html`
     <li key=${id}>
       <button
@@ -58,22 +47,9 @@ export function choiceRow(choice: PickerChoice, value: string, onPick: (id: stri
   `
 }
 
-/** A value by its plain name, for prose. */
-function choiceLabel(choice: PickerChoice | null): string {
-  if (choice === null) return NO_RUNTIME_ASSIGNMENT_LABEL
-  switch (choice.kind) {
-    case 'lane':
-      return choice.lane.id
-    case 'runtime':
-      return `${choice.runtime.model} (${choice.runtime.provider})`
-    case 'unknown':
-      return choice.id
-  }
-}
-
 /** The value the field holds, and the saved value when they differ. */
-export function currentValue(current: PickerChoice | null, saved: PickerChoice | null, unsaved: boolean) {
-  const reason = current === null ? null : notVerifiedReason(current)
+export function currentValue(current: TargetChoice | null, saved: TargetChoice | null, unsaved: boolean) {
+  const reason = current === null ? null : targetNotAnsweringReason(current)
   return html`
     <span className="kp-rtpick-value">
       ${current === null
@@ -81,7 +57,7 @@ export function currentValue(current: PickerChoice | null, saved: PickerChoice |
         : choiceName(current)}
       ${current?.kind === 'lane' && html`<span className="kp-rtpick-sub">레인</span>`}
       ${reason !== null && html`<span className="kp-pill" data-tone="warn">${reason}</span>`}
-      ${unsaved && html`<span className="kp-rtpick-sub">저장 전 · 저장된 값 ${choiceLabel(saved)}</span>`}
+      ${unsaved && html`<span className="kp-rtpick-sub">저장 전 · 저장된 값 ${saved === null ? NO_RUNTIME_ASSIGNMENT_LABEL : targetChoiceLabel(saved)}</span>`}
     </span>
   `
 }

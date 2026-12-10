@@ -1,4 +1,4 @@
-(** Dashboard_gate_metrics — aggregates tool rejection counts and
+(** Keeper_gate_tool_events — aggregates tool rejection counts and
     approval queue depth/latency for operator visibility.
 
     Two data sources:
@@ -13,7 +13,7 @@
        the approval audit JSONL.
 
     Window for tool-rejection counts is configurable per-request via the
-    HTTP [?window=<minutes>] query param.
+    GraphQL [Query.gateToolEvents(windowMinutes:)] argument.
 
     @since #6810 follow-up — observability gap #1 + #6 *)
 
@@ -191,66 +191,37 @@ let approval_queue_summary_of_entries ~now_ts entries : approval_summary =
       oldest_pending_sec = Some oldest;
     }
 
-(* ── JSON projection ─────────────────────────────────────── *)
+(* ── Projection ──────────────────────────────────────────── *)
 
-let tool_rejections_json ?(top_n = 20)
-    ~window_minutes ~now_ts () : Yojson.Safe.t list =
-  tool_rejection_counts ~now_ts ~window_minutes ()
-  |> (fun ls ->
-       if List.length ls <= top_n then ls
-       else List.filteri (fun i _ -> i < top_n) ls)
-  |> List.map (fun (tool, reason, count) ->
-      `Assoc [
-        ("tool", `String tool);
-        ("reason", `String reason);
-        ("count", `Int count);
-      ])
+let tool_rejections_top_n = 20
 
-let approval_queue_json (summary : approval_summary) : Yojson.Safe.t =
-  `Assoc [
-    ("depth", `Int summary.depth);
-    ("p50_wait_sec", Json_util.float_opt_to_json summary.p50_wait_sec);
-    ("p95_wait_sec", Json_util.float_opt_to_json summary.p95_wait_sec);
-    ("oldest_pending_sec", Json_util.float_opt_to_json summary.oldest_pending_sec);
-  ]
+type t = {
+  generated_at : float;
+  window_minutes : int;
+  tool_rejections : (string * string * int) list;
+  approval_queue :
+    (approval_summary, Keeper_approval_queue_result.storage_error) result;
+}
 
-let gate_tool_events_json_with_pending_result
-      ~now_ts
-      ~window_minutes
-      pending_result
-  =
-  let rejections = tool_rejections_json ~window_minutes ~now_ts () in
-  let approval_queue_state, approval_queue =
-    match pending_result with
-    | Ok entries ->
-      ( Keeper_approval_queue_result.approval_queue_ready_state_json
-      , approval_queue_summary_of_entries ~now_ts entries
-        |> approval_queue_json )
-    | Error error ->
-      ( Keeper_approval_queue_result.approval_queue_unavailable_state_json error
-      , `Null )
-  in
-  `Assoc [
-    ("generated_at", `String (Masc_domain.iso8601_of_unix_seconds now_ts));
-    ("window_minutes", `Int window_minutes);
-    ("tool_rejections", `List rejections);
-    ("approval_queue_state", approval_queue_state);
-    ("approval_queue", approval_queue);
-  ]
+let of_pending_result ~now_ts ~window_minutes pending_result =
+  { generated_at = now_ts
+  ; window_minutes
+  ; tool_rejections =
+      tool_rejection_counts ~now_ts ~window_minutes ()
+      |> List.filteri (fun i _ -> i < tool_rejections_top_n)
+  ; approval_queue =
+      Result.map (approval_queue_summary_of_entries ~now_ts) pending_result
+  }
 
-(** Top-level endpoint payload. *)
-let gate_tool_events_json ~base_path ~window_minutes () : Yojson.Safe.t =
-  (* NDT-OK: HTTP observation boundary; captured once for the pure projection. *)
+(** Top-level read. *)
+let read ~base_path ~window_minutes () : t =
+  (* NDT-OK: GraphQL observation boundary; captured once for the pure projection. *)
   let now_ts = Unix.gettimeofday () in
-  let pending_result =
-    Keeper_approval_queue.list_pending_entries_for_workspace ~base_path
-  in
-  gate_tool_events_json_with_pending_result
+  of_pending_result
     ~now_ts
     ~window_minutes
-    pending_result
+    (Keeper_approval_queue.list_pending_entries_for_workspace ~base_path)
 
-let gate_tool_events_json_with_pending_result_for_testing =
-  gate_tool_events_json_with_pending_result
+let of_pending_result_for_testing = of_pending_result
 
 let () = Keeper_keepalive_signal.register_record_tool_skipped record_tool_skipped

@@ -2798,7 +2798,7 @@
 
 (include stanzas/test_dashboard_gate_cli_lane.inc)
 
-(include stanzas/test_dashboard_gate_metrics.inc)
+(include stanzas/test_keeper_gate_tool_events.inc)
 
 (include stanzas/test_dashboard_keeper_metrics_10286.inc)
 

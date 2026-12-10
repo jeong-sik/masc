@@ -309,11 +309,6 @@ let add_routes router =
          Server_cached_read_http.respond ~request:req reqd
            (dashboard_gate_http_payload req ~base_path)
        )
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/gate/tool-events" (fun state req reqd ->
-         let base_path = (Mcp_server.workspace_config state).base_path in
-         let json = dashboard_gate_tool_events_http_json req ~base_path in
-         Http.Response.json_value ~compress:true ~request:req json reqd
-       )
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/dashboard/gate/mode" (fun state operator_name request reqd ->
            Http.Request.read_body_async reqd
              (handle_gate_mode_body state operator_name request reqd))

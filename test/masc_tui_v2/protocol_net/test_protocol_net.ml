@@ -9073,15 +9073,29 @@ let test_wave4_layer2_wire_codecs () =
     expect_ok "decode_gate_tool_events"
       (Wire_work.decode_gate_tool_events
          (parse_json
-            {|{
-              "generated_at": "2026-11-24T09:00:00Z",
-              "window_minutes": 60,
-              "tool_rejections": [{ "tool": "Bash", "reason": "policy", "count": 4 }],
-              "approval_queue_state": { "state": "ready" },
-              "approval_queue": { "depth": 2, "p50_wait_sec": 3.5, "p95_wait_sec": 10.0, "oldest_pending_sec": 12.0 }
-            }|}))
+            {|{"data":{"gateToolEvents":{"generatedAt":1795597200.0,"windowMinutes":60,"toolRejections":[{"tool":"Bash","reason":"policy","count":4}],"approvalQueue":{"__typename":"GateApprovalQueue","depth":2,"p50WaitSec":3.5,"p95WaitSec":10.0,"oldestPendingSec":12.0}}}}|}))
   in
   Alcotest.(check int) "gate tool_rejections" 1 (List.length gte.tool_rejections);
+  (match gte.queue with
+   | Wire_work.Gate_queue_ready q ->
+       Alcotest.(check int) "gate queue depth" 2 q.depth
+   | Wire_work.Gate_queue_unavailable _ -> Alcotest.fail "expected a readable queue");
+  let unavailable =
+    expect_ok "decode_gate_tool_events unavailable"
+      (Wire_work.decode_gate_tool_events
+         (parse_json
+            {|{"data":{"gateToolEvents":{"generatedAt":1795597200.0,"windowMinutes":60,"toolRejections":[],"approvalQueue":{"__typename":"GateApprovalQueueUnavailable","title":"Gate durable queue unavailable","operatorDetail":"/q: reset required"}}}}|}))
+  in
+  (match unavailable.queue with
+   | Wire_work.Gate_queue_unavailable msg ->
+       Alcotest.(check string) "unavailable queue carries its reason"
+         "Gate durable queue unavailable: /q: reset required" msg
+   | Wire_work.Gate_queue_ready _ ->
+       Alcotest.fail "an unreadable queue must not decode as an empty one");
+  Alcotest.(check bool) "gate path carries the window variable" true
+    (String.ends_with
+       ~suffix:"&variables=%7B%22windowMinutes%22%3A180%7D"
+       (Wire_work.gate_tool_events_path ~window_minutes:180 ()));
   (* 3. Tool Quality + Keeper Waiting Inventory + Stateless MCP 2026-07-28 *)
   let tq =
     expect_ok "decode_tool_quality"

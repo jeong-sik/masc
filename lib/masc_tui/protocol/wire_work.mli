@@ -1094,12 +1094,15 @@ type gate_queue_latency_summary = {
   oldest_pending_sec : float option;
 }
 
+type gate_queue_state =
+  | Gate_queue_ready of gate_queue_latency_summary
+  | Gate_queue_unavailable of string
+
 type gate_tool_events_snapshot = {
-  generated_at : string;
+  generated_at : float;
   window_minutes : int;
   tool_rejections : gate_tool_rejection_row list;
-  queue_summary : gate_queue_latency_summary option;
-  queue_error : string option;
+  queue : gate_queue_state;
 }
 
 val decode_gate_tool_events :

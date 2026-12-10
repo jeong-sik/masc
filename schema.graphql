@@ -108,6 +108,33 @@ type EvidenceUnresolvable {
   text: String!
 }
 
+type GateApprovalQueue {
+  depth: Int!
+  p50WaitSec: Float
+  p95WaitSec: Float
+  oldestPendingSec: Float
+}
+
+union GateApprovalQueueResult = GateApprovalQueue | GateApprovalQueueUnavailable
+
+type GateApprovalQueueUnavailable {
+  title: String!
+  operatorDetail: String!
+}
+
+type GateToolEvents {
+  generatedAt: Float!
+  windowMinutes: Int!
+  toolRejections: [GateToolRejection!]!
+  approvalQueue: GateApprovalQueueResult!
+}
+
+type GateToolRejection {
+  tool: String!
+  reason: String!
+  count: Int!
+}
+
 union GenerateLaneCoverResult = GenerateLaneCoverSuccess | LaneCoverGeneratorUnavailable | LaneCoverValidationFailure
 
 type GenerateLaneCoverSuccess {
@@ -1237,6 +1264,7 @@ type Query {
   runtimeDefaults: RuntimeDefaultsSnapshot!
   taskLoop(window: TaskLoopWindow!): TaskLoopResult!
   harnessHealth(since: String, until: String): HarnessHealthSnapshot!
+  gateToolEvents(windowMinutes: Int): GateToolEvents!
   tasks: TasksResult!
   patchbay: PatchbaySnapshot!
   patchbayDock(answers: [PatchbayDockAnswerInput!]!, patchId: String!, subject: PatchbayDockSubjectInput!, target: PatchbayDockTargetInput!, toml: String!): PatchbayDockResult!

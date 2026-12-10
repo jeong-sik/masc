@@ -5881,8 +5881,8 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
               ]
           | Observed.Value { data = ev; _ } ->
               let q_line =
-                match (ev.queue_summary, ev.queue_error) with
-                | Some qs, _ ->
+                match ev.queue with
+                | Wire_work.Gate_queue_ready qs ->
                     let fmt_opt = function
                       | Some v -> Printf.sprintf "%.1fs" v
                       | None -> "—"
@@ -5892,11 +5892,8 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
                       qs.depth (fmt_opt qs.p50_wait_sec)
                       (fmt_opt qs.p95_wait_sec)
                       (fmt_opt qs.oldest_pending_sec) ev.window_minutes
-                | None, Some err ->
+                | Wire_work.Gate_queue_unavailable err ->
                     "Queue unavailable: " ^ H.redact_secrets_in_text err
-                | None, None ->
-                    Printf.sprintf "Queue: unreported (win=%dm)"
-                      ev.window_minutes
               in
               plain q_line
               :: (if ev.tool_rejections = [] then

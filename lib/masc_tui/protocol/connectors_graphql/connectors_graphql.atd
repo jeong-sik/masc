@@ -1,0 +1,103 @@
+(* TUI read model for GraphQL [Query.gateConnectors].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [connectors_graphql_query.ml] and
+   [connectors_graphql_query.mli].
+
+   Do NOT attach an [adapter.ocaml] to union types here:
+   [Planning_graphql_normalize] rewrites GraphQL union objects
+   [{"__typename":"T", ...}] into atdgen's native [["T", {...}]] form before
+   decoding (RFC §3.4). *)
+
+type connection = [
+  | Connection_connected <json name="CONNECTED">
+  | Connection_connected_unavailable <json name="CONNECTED_UNAVAILABLE">
+  | Connection_disconnected <json name="DISCONNECTED">
+  | Connection_offline <json name="OFFLINE">
+  | Connection_stale <json name="STALE">
+] <ocaml repr="classic">
+
+type gateway_state = [
+  | Gateway_disconnected <json name="DISCONNECTED">
+  | Gateway_awaiting_hello <json name="AWAITING_HELLO">
+  | Gateway_identifying <json name="IDENTIFYING">
+  | Gateway_resuming <json name="RESUMING">
+  | Gateway_connected <json name="CONNECTED">
+  | Gateway_reconnect_pending <json name="RECONNECT_PENDING">
+  | Gateway_failed <json name="FAILED">
+] <ocaml repr="classic">
+
+type directory_phase = [
+  | Directory_not_started <json name="NOT_STARTED">
+  | Directory_refreshing <json name="REFRESHING">
+  | Directory_complete <json name="COMPLETE">
+  | Directory_partial <json name="PARTIAL">
+] <ocaml repr="classic">
+
+type target_kind = [
+  | Target_channel <json name="CHANNEL">
+  | Target_server <json name="SERVER">
+] <ocaml repr="classic">
+
+type unmentioned = [
+  | Unmentioned_ignore <json name="IGNORE">
+  | Unmentioned_passive <json name="PASSIVE">
+  | Unmentioned_wake <json name="WAKE">
+] <ocaml repr="classic">
+
+type directory = {
+  phase : directory_phase;
+  bot_user_name <json name="botUserName"> : string nullable;
+  guild_count <json name="guildCount"> : int;
+  authentication_failed <json name="authenticationFailed"> : string list;
+  permission_denied <json name="permissionDenied"> : string list;
+  errors : string list;
+}
+
+type gateway = {
+  state : gateway_state;
+  bot_token_present <json name="botTokenPresent"> : bool;
+  app_token_present <json name="appTokenPresent"> : bool nullable;
+  trigger_policy <json name="triggerPolicy"> : string;
+  last_ready_at <json name="lastReadyAt"> : string nullable;
+  directory : directory nullable;
+}
+
+type stance = {
+  trigger : string nullable;
+  unmentioned : unmentioned;
+}
+
+type target = {
+  kind : target_kind;
+  id : string;
+  keeper_name <json name="keeperName"> : string;
+  stance : stance nullable;
+}
+
+type bindings_read = {
+  targets : target list;
+}
+
+type bindings_unreadable = {
+  reason : string;
+}
+
+type bindings = [
+  | GateConnectorBindingsRead <json name="GateConnectorBindingsRead"> of bindings_read
+  | GateConnectorBindingsUnreadable <json name="GateConnectorBindingsUnreadable"> of bindings_unreadable
+] <ocaml repr="classic">
+
+type connector = {
+  connector_id <json name="connectorId"> : string;
+  display_name <json name="displayName"> : string;
+  connection : connection;
+  error : string nullable;
+  bindings : bindings;
+  gateway : gateway nullable;
+}
+
+type query_root = {
+  gate_connectors <json name="gateConnectors"> : connector list;
+}

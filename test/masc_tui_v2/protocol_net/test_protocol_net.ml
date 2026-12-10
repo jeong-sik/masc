@@ -7086,28 +7086,29 @@ let test_wave2_live_wire_codecs () =
   Alcotest.(check bool) "shadow does not start with {" false
     (String.starts_with ~prefix:"{" (List.hd sk.shadows));
 
-  (* Live /api/v1/gate/connectors configured_bindings decode *)
-  let conns_json =
+  (* GraphQL gateConnectors answer: the configured channel bindings decode *)
+  let connectors_answer rows =
     parse_json
+      (Printf.sprintf {|{"data":{"gateConnectors":[%s]}}|} rows)
+  in
+  let conns_json =
+    connectors_answer
       {|{
-        "connectors": [
-          {
-            "connector_id": "slack",
-            "display_name": "Slack",
-            "status": "connected",
-            "available": true,
-            "connected": true,
-            "channel": "slack",
-            "binding_store_read_ok": true,
-            "configured_bindings": [
-              { "channel_id": "C01ALPHA", "keeper_name": "alpha" }
-            ]
-          }
-        ]
+        "connectorId": "slack",
+        "displayName": "Slack",
+        "connection": "CONNECTED",
+        "error": null,
+        "bindings": {
+          "__typename": "GateConnectorBindingsRead",
+          "targets": [
+            { "kind": "CHANNEL", "id": "C01ALPHA", "keeperName": "alpha", "stance": null }
+          ]
+        },
+        "gateway": null
       }|}
   in
   let conns =
-    expect_ok "decode_connectors live configured_bindings"
+    expect_ok "decode_connectors live configured bindings"
       (Wire_runtime.decode_connectors conns_json)
   in
   (match (List.hd conns).configured_bindings with
@@ -7122,25 +7123,29 @@ let test_wave2_live_wire_codecs () =
 
   (* A binding row the TUI cannot read fails the decode instead of vanishing
      from the list, and an unreadable store is not an empty one. *)
-  let connector_with ~read_ok ~error ~bindings =
-    parse_json
+  let connector_with ~bindings =
+    connectors_answer
       (Printf.sprintf
-         {|{"connectors":[{"connector_id":"discord","display_name":"Discord",
-             "status":"connected","available":true,"connected":true,
-             "binding_store_read_ok":%b,"binding_store_error":%S,
-             "configured_bindings":%s}]}|}
-         read_ok error bindings)
+         {|{"connectorId":"discord","displayName":"Discord",
+            "connection":"CONNECTED","error":null,"bindings":%s,
+            "gateway":null}|}
+         bindings)
   in
   (match
      Wire_runtime.decode_connectors
-       (connector_with ~read_ok:true ~error:""
-          ~bindings:{|[{"channel_id":"1"}]|})
+       (connector_with
+          ~bindings:
+            {|{"__typename":"GateConnectorBindingsRead","targets":
+               [{"kind":"CHANNEL","id":"1","keeperName":"","stance":null}]}|})
    with
    | Ok _ -> Alcotest.fail "a binding without a keeper_name must not decode"
    | Error _ -> ());
   (match
      Wire_runtime.decode_connectors
-       (connector_with ~read_ok:false ~error:"store broken" ~bindings:"[]")
+       (connector_with
+          ~bindings:
+            {|{"__typename":"GateConnectorBindingsUnreadable",
+               "reason":"store broken"}|})
    with
    | Ok [ { configured_bindings = Wire_runtime.Bindings_unreadable reason; _ } ]
      ->
@@ -7151,21 +7156,20 @@ let test_wave2_live_wire_codecs () =
   (* The gateway phase is a closed set, and a Discord row keeps its directory
      failures. *)
   let discord_gateway ~state =
-    parse_json
+    connectors_answer
       (Printf.sprintf
-         {|{"connectors":[{"connector_id":"discord","display_name":"Discord",
-             "status":"connected","available":true,"connected":true,
-             "binding_store_read_ok":true,"configured_bindings":[],
-             "gateway_state":%S,"bot_token_present":true,
-             "trigger_policy":"mention_only","last_ready_at":"",
-             "bot_user_name":"masc","guild_count":2,
-             "directory_state":"partial",
-             "directory_authentication_failed":[],
-             "directory_permission_denied":["channels"],
-             "directory_errors":[]}]}|}
+         {|{"connectorId":"discord","displayName":"Discord",
+            "connection":"CONNECTED","error":null,
+            "bindings":{"__typename":"GateConnectorBindingsRead","targets":[]},
+            "gateway":{"state":%S,"botTokenPresent":true,
+              "appTokenPresent":null,"triggerPolicy":"mention_only",
+              "lastReadyAt":null,
+              "directory":{"phase":"PARTIAL","botUserName":"masc",
+                "guildCount":2,"authenticationFailed":[],
+                "permissionDenied":["channels"],"errors":[]}}}|}
          state)
   in
-  (match Wire_runtime.decode_connectors (discord_gateway ~state:"resuming") with
+  (match Wire_runtime.decode_connectors (discord_gateway ~state:"RESUMING") with
    | Ok
        [
          {
@@ -7191,8 +7195,8 @@ let test_wave2_live_wire_codecs () =
        ()
    | Ok _ -> Alcotest.fail "unexpected Discord gateway decode"
    | Error message -> Alcotest.fail message);
-  (match Wire_runtime.decode_connectors (discord_gateway ~state:"sleeping") with
-   | Ok _ -> Alcotest.fail "an unknown gateway_state must not decode"
+  (match Wire_runtime.decode_connectors (discord_gateway ~state:"SLEEPING") with
+   | Ok _ -> Alcotest.fail "an unknown gateway state must not decode"
    | Error _ -> ());
 
   (* Live board_comment votes_up/votes_down fallback when score absent *)
@@ -7311,18 +7315,20 @@ let test_wave2_live_wire_codecs () =
        (Wire_runtime.encode_connector_unbind
           ~target:(Wire_runtime.Server_target "S1") ~keeper_name:"alpha"))
 
-(* A Discord row sends [configured_targets] beside the channel-only
-   [configured_bindings]; the TUI reads the whole set from the first. *)
+(* A Discord row lists channel and server rows with the stance each one
+   carries. *)
 let test_connector_server_rows_decode () =
-  let discord ~read_ok ~targets =
+  let discord ~bindings =
     parse_json
       (Printf.sprintf
-         {|{"connectors":[{"connector_id":"discord","display_name":"Discord",
-             "status":"connected","available":true,"connected":true,
-             "binding_store_read_ok":%b,"binding_store_error":"store broken",
-             "configured_bindings":[{"channel_id":"C1","keeper_name":"alpha"}],
-             "configured_targets":%s}]}|}
-         read_ok targets)
+         {|{"data":{"gateConnectors":[{"connectorId":"discord",
+            "displayName":"Discord","connection":"CONNECTED","error":null,
+            "bindings":%s,"gateway":null}]}}|}
+         bindings)
+  in
+  let read targets =
+    Printf.sprintf
+      {|{"__typename":"GateConnectorBindingsRead","targets":%s}|} targets
   in
   let decode_bindings json =
     match Wire_runtime.decode_connectors json with
@@ -7332,14 +7338,15 @@ let test_connector_server_rows_decode () =
   in
   (match
      decode_bindings
-       (discord ~read_ok:true
-          ~targets:
-            {|[{"target_kind":"channel","target_id":"C1","keeper_name":"alpha",
-                "trigger":null,"unmentioned":"wake"},
-               {"target_kind":"server","target_id":"S1","keeper_name":"beta",
-                "trigger":"all","unmentioned":"ignore"},
-               {"target_kind":"channel","target_id":"C2","keeper_name":"gamma",
-                "trigger":null,"unmentioned":"passive"}]|})
+       (discord
+          ~bindings:
+            (read
+               {|[{"kind":"CHANNEL","id":"C1","keeperName":"alpha",
+                   "stance":{"trigger":null,"unmentioned":"WAKE"}},
+                  {"kind":"SERVER","id":"S1","keeperName":"beta",
+                   "stance":{"trigger":"all","unmentioned":"IGNORE"}},
+                  {"kind":"CHANNEL","id":"C2","keeperName":"gamma",
+                   "stance":{"trigger":null,"unmentioned":"PASSIVE"}}]|}))
    with
    | Ok
        (Wire_runtime.Bindings_read
@@ -7369,27 +7376,35 @@ let test_connector_server_rows_decode () =
             };
           ]) ->
        ()
-   | Ok _ -> Alcotest.fail "configured_targets must give channel and server rows"
+   | Ok _ -> Alcotest.fail "the rows must give channel and server targets"
    | Error message -> Alcotest.fail message);
   (match
      decode_bindings
-       (discord ~read_ok:true
-          ~targets:
-            {|[{"target_kind":"guild","target_id":"S1","keeper_name":"beta",
-                "trigger":null,"unmentioned":"wake"}]|})
+       (discord
+          ~bindings:
+            (read
+               {|[{"kind":"GUILD","id":"S1","keeperName":"beta",
+                   "stance":{"trigger":null,"unmentioned":"WAKE"}}]|}))
    with
-   | Ok _ -> Alcotest.fail "an unknown target_kind must not decode"
+   | Ok _ -> Alcotest.fail "an unknown target kind must not decode"
    | Error _ -> ());
   (match
      decode_bindings
-       (discord ~read_ok:true
-          ~targets:
-            {|[{"target_kind":"server","target_id":"S1","keeper_name":"beta",
-                "trigger":null,"unmentioned":"shout"}]|})
+       (discord
+          ~bindings:
+            (read
+               {|[{"kind":"SERVER","id":"S1","keeperName":"beta",
+                   "stance":{"trigger":null,"unmentioned":"SHOUT"}}]|}))
    with
    | Ok _ -> Alcotest.fail "an unknown unmentioned stance must not decode"
    | Error _ -> ());
-  (match decode_bindings (discord ~read_ok:false ~targets:"[]") with
+  (match
+     decode_bindings
+       (discord
+          ~bindings:
+            {|{"__typename":"GateConnectorBindingsUnreadable",
+               "reason":"store broken"}|})
+   with
    | Ok (Wire_runtime.Bindings_unreadable reason) ->
        Alcotest.(check string) "an unreadable store keeps its reason"
          "store broken" reason

@@ -7,16 +7,88 @@ type ready_info = {
   ready_at : string;
 }
 
+type gateway_state =
+  | Gateway_disconnected
+  | Gateway_awaiting_hello
+  | Gateway_identifying
+  | Gateway_resuming
+  | Gateway_connected
+  | Gateway_reconnect_pending
+  | Gateway_failed
+
+type directory_phase =
+  | Directory_not_started
+  | Directory_refreshing
+  | Directory_complete
+  | Directory_partial
+
+type directory = {
+  phase : directory_phase;
+  bot_user_name : string option;
+  guild_count : int;
+  server_count : int;
+  channel_count : int;
+  person_count : int;
+  authentication_failed : string list;
+  permission_denied : string list;
+  errors : string list;
+  updated_at : string option;
+}
+
+type gateway = {
+  state : gateway_state;
+  bot_token_present : bool;
+  app_token_present : bool option;
+  trigger_policy : string;
+  last_ready_at : string option;
+  directory : directory option;
+}
+
+type target_kind =
+  | Channel_target
+  | Server_target
+
+type unmentioned =
+  | Unmentioned_ignore
+  | Unmentioned_passive
+  | Unmentioned_wake
+
+type stance = {
+  trigger : string option;
+  unmentioned : unmentioned;
+}
+
+type bound_target = {
+  kind : target_kind;
+  id : string;
+  keeper_name : string;
+  stance : stance option;
+}
+
+(* A row of a connector that keeps a stance for every row. *)
+type stanced_target = {
+  row_kind : target_kind;
+  row_id : string;
+  row_keeper_name : string;
+  row_stance : stance;
+}
+
+type bindings =
+  | Bindings_read of bound_target list
+  | Bindings_unreadable of string
+
 type snapshot = {
   available : bool;
   connected : bool;
   stale : bool;
   error : string;
   binding_read : (Channel_gate_binding_store.binding list, string) result;
+  targets : stanced_target list option;
   binding_store_path : string;
   audit_path : string;
   recent_audit : Yojson.Safe.t list;
   updated_at : string;
+  gateway : gateway option;
   details : (string * Yojson.Safe.t) list;
   descriptor_details : (string * Yojson.Safe.t) list;
 }
@@ -52,36 +124,149 @@ module type S = sig
   val connected : unit -> bool
 end
 
+type connection =
+  | Connected
+  | Connected_unavailable
+  | Disconnected
+  | Offline
+  | Stale
+
+let connection ~available ~connected ~stale =
+  if not available then if connected then Connected_unavailable else Offline
+  else if stale then Stale
+  else if connected then Connected
+  else Disconnected
+
 (* Wire vocabulary of the [status] field every connector emits from
    [status_json]. Kept here, next to [S], so the connectors and the
    dashboard read the same four values. *)
-let connector_state_label ~available ~connected ~stale =
-  if not available then "offline"
-  else if stale then "stale"
-  else if connected then "connected"
-  else "disconnected"
+let connection_label = function
+  | Offline | Connected_unavailable -> "offline"
+  | Stale -> "stale"
+  | Connected -> "connected"
+  | Disconnected -> "disconnected"
+
+let gateway_state_label = function
+  | Gateway_disconnected -> "disconnected"
+  | Gateway_awaiting_hello -> "awaiting_hello"
+  | Gateway_identifying -> "identifying"
+  | Gateway_resuming -> "resuming"
+  | Gateway_connected -> "connected"
+  | Gateway_reconnect_pending -> "reconnect_pending"
+  | Gateway_failed -> "failed"
+
+let directory_phase_label = function
+  | Directory_not_started -> "not_started"
+  | Directory_refreshing -> "refreshing"
+  | Directory_complete -> "complete"
+  | Directory_partial -> "partial"
+
+let target_kind_label = function
+  | Channel_target -> "channel"
+  | Server_target -> "server"
+
+let unmentioned_label = function
+  | Unmentioned_ignore -> "ignore"
+  | Unmentioned_passive -> "passive"
+  | Unmentioned_wake -> "wake"
+
+let bindings snapshot =
+  match snapshot.binding_read with
+  | Error reason -> Bindings_unreadable reason
+  | Ok channel_rows ->
+    Bindings_read
+      (match snapshot.targets with
+       | Some targets ->
+         List.map
+           (fun (target : stanced_target) ->
+             { kind = target.row_kind
+             ; id = target.row_id
+             ; keeper_name = target.row_keeper_name
+             ; stance = Some target.row_stance
+             })
+           targets
+       | None ->
+         List.map
+           (fun (binding : Channel_gate_binding_store.binding) ->
+             { kind = Channel_target
+             ; id = binding.channel_id
+             ; keeper_name = binding.keeper_name
+             ; stance = None
+             })
+           channel_rows)
+
+let strings values = `List (List.map (fun value -> `String value) values)
+
+let directory_fields (directory : directory) =
+  [ "bot_user_name", `String (Option.value ~default:"" directory.bot_user_name)
+  ; "guild_count", `Int directory.guild_count
+  ; "directory_state", `String (directory_phase_label directory.phase)
+  ; "directory_server_count", `Int directory.server_count
+  ; "directory_channel_count", `Int directory.channel_count
+  ; "directory_person_count", `Int directory.person_count
+  ; "directory_authentication_failed", strings directory.authentication_failed
+  ; "directory_permission_denied", strings directory.permission_denied
+  ; "directory_errors", strings directory.errors
+  ; "directory_updated_at", `String (Option.value ~default:"" directory.updated_at)
+  ]
+
+let gateway_fields (gateway : gateway) =
+  [ "gateway_state", `String (gateway_state_label gateway.state)
+  ; "bot_token_present", `Bool gateway.bot_token_present
+  ]
+  @ (match gateway.app_token_present with
+     | None -> []
+     | Some present -> [ "app_token_present", `Bool present ])
+  @ [ "trigger_policy", `String gateway.trigger_policy
+    ; "last_ready_at", `String (Option.value ~default:"" gateway.last_ready_at)
+    ]
+  @ (match gateway.directory with
+     | None -> []
+     | Some directory -> directory_fields directory)
+
+(* The status projection is flat: a client reads [target_kind] and
+   [target_id] without opening the file's nested [target]. [trigger] is [null]
+   when the row inherits the connector's policy. *)
+let target_json (target : stanced_target) =
+  `Assoc
+    [ "target_kind", `String (target_kind_label target.row_kind)
+    ; "target_id", `String target.row_id
+    ; "keeper_name", `String target.row_keeper_name
+    ; ( "trigger"
+      , match target.row_stance.trigger with
+        | None -> `Null
+        | Some policy -> `String policy )
+    ; "unmentioned", `String (unmentioned_label target.row_stance.unmentioned)
+    ]
 
 let snapshot_fields snapshot =
-  let bindings, binding_store_read_ok, binding_store_error =
+  let channel_rows, binding_store_read_ok, binding_store_error =
     match snapshot.binding_read with
-    | Ok bindings -> bindings, true, ""
+    | Ok rows -> rows, true, ""
     | Error error -> [], false, error
   in
   [ "available", `Bool snapshot.available
   ; "connected", `Bool snapshot.connected
-  ; "status", `String (connector_state_label ~available:snapshot.available
-      ~connected:snapshot.connected ~stale:snapshot.stale)
+  ; "status", `String (connection_label (connection ~available:snapshot.available
+      ~connected:snapshot.connected ~stale:snapshot.stale))
   ; "error", `String snapshot.error
   ; "binding_store_path", `String snapshot.binding_store_path
   ; "audit_path", `String snapshot.audit_path
   ; "binding_source", `String "persisted"
   ; "binding_store_read_ok", `Bool binding_store_read_ok
   ; "binding_store_error", `String binding_store_error
-  ; "runtime_bindings_count", `Int (List.length bindings)
-  ; "configured_bindings", `List (List.map Channel_gate_binding_store.binding_json bindings)
+  ; "runtime_bindings_count", `Int (List.length channel_rows)
+  ; "configured_bindings", `List (List.map Channel_gate_binding_store.binding_json channel_rows)
   ; "recent_audit", `List snapshot.recent_audit
   ; "updated_at", `String snapshot.updated_at
-  ] @ snapshot.details
+  ]
+  @ (match snapshot.targets with
+     | None -> []
+     | Some targets -> [ "configured_targets", `List (List.map target_json targets) ])
+  @ (match snapshot.gateway with
+     | None -> []
+     | Some gateway -> gateway_fields gateway)
+  @ snapshot.details
 
 let snapshot_status_json ~channel snapshot =
   `Assoc (("channel", `String channel) :: snapshot_fields snapshot)

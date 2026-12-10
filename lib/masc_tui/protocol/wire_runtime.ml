@@ -141,7 +141,7 @@ let exact_lane_runs_path ?lane ?(limit = 20) () =
   in
   "/api/v1/dashboard/exact-lane-runs?" ^ String.concat "&" params
 
-let connectors_path = "/api/v1/gate/connectors"
+let connectors_path = Connectors_graphql_query.get_path
 
 (* [handle_gate_connector_bind] reads the connector from the [name] query
    parameter and refuses a request without it. *)
@@ -3630,176 +3630,140 @@ type connector_row = {
   gateway : connector_gateway option;
 }
 
-let gateway_state_of_wire = function
-  | "disconnected" -> Some Gateway_disconnected
-  | "awaiting_hello" -> Some Gateway_awaiting_hello
-  | "identifying" -> Some Gateway_identifying
-  | "resuming" -> Some Gateway_resuming
-  | "connected" -> Some Gateway_connected
-  | "reconnect_pending" -> Some Gateway_reconnect_pending
-  | "failed" -> Some Gateway_failed
-  | _ -> None
+let non_blank_opt = function
+  | None -> None
+  | Some text -> if String.equal (String.trim text) "" then None else Some text
 
-let directory_state_of_wire = function
-  | "not_started" -> Some Directory_not_started
-  | "refreshing" -> Some Directory_refreshing
-  | "complete" -> Some Directory_complete
-  | "partial" -> Some Directory_partial
-  | _ -> None
+let map_result f items =
+  List.fold_left
+    (fun acc item ->
+      let* decoded = acc in
+      let* value = f item in
+      Ok (value :: decoded))
+    (Ok []) items
+  |> Result.map List.rev
 
-(* The server writes "" for a value it has not observed yet. *)
-let required_blank_as_none json key =
-  let* raw = required_string_field json key in
-  if String.equal (String.trim raw) "" then Ok None else Ok (Some raw)
+let required_text ~what text =
+  if String.equal (String.trim text) "" then
+    Error (Printf.sprintf "gateConnectors %s must not be blank" what)
+  else Ok text
 
-(* Only a connector that keeps a server directory sends [directory_state];
-   with it, the bot identity and the three failure lists are required. *)
-let decode_server_directory json =
-  if not (has_field json "directory_state") then Ok None
-  else
-    let* directory_state =
-      decode_enum ~field:"directory_state" directory_state_of_wire json
-    in
-    let* bot_user_name = required_blank_as_none json "bot_user_name" in
-    let* guild_count = required_int_field json "guild_count" in
-    let* authentication_failed =
-      required_string_list json "directory_authentication_failed"
-    in
-    let* permission_denied =
-      required_string_list json "directory_permission_denied"
-    in
-    let* directory_errors = required_string_list json "directory_errors" in
-    Ok
-      (Some
-         {
-           bot_user_name;
-           guild_count;
-           directory_state;
-           authentication_failed;
-           permission_denied;
-           directory_errors;
-         })
+let connection_of_wire : Connectors_graphql_t.connection -> connector_connection =
+  function
+  | Connectors_graphql_t.Connection_connected -> Connector_connected
+  | Connectors_graphql_t.Connection_connected_unavailable -> Connector_connected_unavailable
+  | Connectors_graphql_t.Connection_disconnected -> Connector_disconnected
+  | Connectors_graphql_t.Connection_offline -> Connector_offline
+  | Connectors_graphql_t.Connection_stale -> Connector_stale
 
-(* A connector with a gateway socket sends [gateway_state]; Telegram and
-   iMessage poll and send none. *)
-let decode_connector_gateway json =
-  if not (has_field json "gateway_state") then Ok None
-  else
-    let* gateway_state =
-      decode_enum ~field:"gateway_state" gateway_state_of_wire json
-    in
-    let* bot_token_present = required_bool_field json "bot_token_present" in
-    let* app_token_present = optional_bool_field json "app_token_present" in
-    let* trigger_policy = required_nonblank_string json "trigger_policy" in
-    let* last_ready_at = required_blank_as_none json "last_ready_at" in
-    let* server_directory = decode_server_directory json in
-    Ok
-      (Some
-         {
-           gateway_state;
-           bot_token_present;
-           app_token_present;
-           trigger_policy;
-           last_ready_at;
-           server_directory;
-         })
+let gateway_state_of_wire : Connectors_graphql_t.gateway_state -> gateway_state =
+  function
+  | Connectors_graphql_t.Gateway_disconnected -> Gateway_disconnected
+  | Connectors_graphql_t.Gateway_awaiting_hello -> Gateway_awaiting_hello
+  | Connectors_graphql_t.Gateway_identifying -> Gateway_identifying
+  | Connectors_graphql_t.Gateway_resuming -> Gateway_resuming
+  | Connectors_graphql_t.Gateway_connected -> Gateway_connected
+  | Connectors_graphql_t.Gateway_reconnect_pending -> Gateway_reconnect_pending
+  | Connectors_graphql_t.Gateway_failed -> Gateway_failed
 
-let decode_connector_binding json =
-  let* channel_id = required_nonblank_string json "channel_id" in
-  let* keeper_name = required_nonblank_string json "keeper_name" in
-  Ok { target = Channel_target channel_id; keeper_name; stance = None }
+let directory_state_of_wire : Connectors_graphql_t.directory_phase -> directory_state =
+  function
+  | Connectors_graphql_t.Directory_not_started -> Directory_not_started
+  | Connectors_graphql_t.Directory_refreshing -> Directory_refreshing
+  | Connectors_graphql_t.Directory_complete -> Directory_complete
+  | Connectors_graphql_t.Directory_partial -> Directory_partial
 
-let target_of_wire_kind = function
-  | "channel" -> Some (fun id -> Channel_target id)
-  | "server" -> Some (fun id -> Server_target id)
-  | _ -> None
+let unmentioned_of_wire : Connectors_graphql_t.unmentioned -> unmentioned_stance =
+  function
+  | Connectors_graphql_t.Unmentioned_ignore -> Unmentioned_ignore
+  | Connectors_graphql_t.Unmentioned_passive -> Unmentioned_passive
+  | Connectors_graphql_t.Unmentioned_wake -> Unmentioned_wake
 
-let unmentioned_of_wire = function
-  | "wake" -> Some Unmentioned_wake
-  | "passive" -> Some Unmentioned_passive
-  | "ignore" -> Some Unmentioned_ignore
-  | _ -> None
+let decode_connector_directory (d : Connectors_graphql_t.directory) =
+  {
+    bot_user_name = non_blank_opt d.bot_user_name;
+    guild_count = d.guild_count;
+    directory_state = directory_state_of_wire d.phase;
+    authentication_failed = d.authentication_failed;
+    permission_denied = d.permission_denied;
+    directory_errors = d.errors;
+  }
 
-(* A Discord row of [configured_targets]: channel and server rows with the
-   stance each one carries. [trigger] is null when the row inherits the
-   connector's policy. *)
-let decode_connector_target json =
-  let* make_target =
-    decode_enum ~field:"target_kind" target_of_wire_kind json
-  in
-  let* target_id = required_nonblank_string json "target_id" in
-  let* keeper_name = required_nonblank_string json "keeper_name" in
-  let* trigger = optional_nonblank_string json "trigger" in
-  let* unmentioned =
-    decode_enum ~field:"unmentioned" unmentioned_of_wire json
-  in
+let decode_connector_gateway (g : Connectors_graphql_t.gateway) =
+  let* trigger_policy = required_text ~what:"triggerPolicy" g.trigger_policy in
   Ok
     {
-      target = make_target target_id;
-      keeper_name;
-      stance = Some { trigger; unmentioned };
+      gateway_state = gateway_state_of_wire g.state;
+      bot_token_present = g.bot_token_present;
+      app_token_present = g.app_token_present;
+      trigger_policy;
+      last_ready_at = non_blank_opt g.last_ready_at;
+      server_directory = Option.map decode_connector_directory g.directory;
     }
 
-(* The server sends an empty [configured_bindings] when it cannot read the
-   binding store, so [binding_store_read_ok] decides what the list means.
-   Only a connector with server-level rows sends [configured_targets]; for it
-   that list is the whole set, because [configured_bindings] holds its channel
-   rows alone. *)
-let decode_connector_bindings json =
-  let* read_ok = required_bool_field json "binding_store_read_ok" in
-  if read_ok then
-    if has_field json "configured_targets" then
-      let* items = required_list_field json "configured_targets" in
-      let* bindings =
-        decode_list "configured_targets" decode_connector_target items
-      in
-      Ok (Bindings_read bindings)
-    else
-      let* items = required_list_field json "configured_bindings" in
-      let* bindings =
-        decode_list "configured_bindings" decode_connector_binding items
-      in
-      Ok (Bindings_read bindings)
-  else
-    let* reason = required_nonblank_string json "binding_store_error" in
-    Ok (Bindings_unreadable reason)
-
-let decode_connector_row json =
-  let* connector_id = required_nonblank_string json "connector_id" in
-  let* display_name = required_nonblank_string json "display_name" in
-  let* status = required_nonblank_string json "status" in
-  let* available = required_bool_field json "available" in
-  let* connected = required_bool_field json "connected" in
-  let* connection =
-    match (status, available, connected) with
-    | "connected", true, true -> Ok Connector_connected
-    | "offline", false, true -> Ok Connector_connected_unavailable
-    | "disconnected", true, false -> Ok Connector_disconnected
-    | "offline", false, false -> Ok Connector_offline
-    | "stale", true, false -> Ok Connector_stale
-    | _ ->
-        Error
-          (Printf.sprintf
-             "connector %S status %S contradicts available=%b connected=%b"
-             connector_id status available connected)
+let decode_connector_target (t : Connectors_graphql_t.target) =
+  let* id = required_text ~what:"target id" t.id in
+  let* keeper_name = required_text ~what:"target keeperName" t.keeper_name in
+  let target =
+    match t.kind with
+    | Connectors_graphql_t.Target_channel -> Channel_target id
+    | Connectors_graphql_t.Target_server -> Server_target id
   in
-  let* error = optional_nonblank_string json "error" in
-  let* configured_bindings = decode_connector_bindings json in
-  let* gateway = decode_connector_gateway json in
+  let stance =
+    Option.map
+      (fun (s : Connectors_graphql_t.stance) ->
+        {
+          trigger = non_blank_opt s.trigger;
+          unmentioned = unmentioned_of_wire s.unmentioned;
+        })
+      t.stance
+  in
+  Ok { target; keeper_name; stance }
+
+let decode_connector_bindings : Connectors_graphql_t.bindings -> _ = function
+  | Connectors_graphql_t.GateConnectorBindingsRead { targets } ->
+      let* bindings = map_result decode_connector_target targets in
+      Ok (Bindings_read bindings)
+  | Connectors_graphql_t.GateConnectorBindingsUnreadable { reason } ->
+      let* reason = required_text ~what:"unreadable reason" reason in
+      Ok (Bindings_unreadable reason)
+
+let decode_connector_row (c : Connectors_graphql_t.connector) =
+  let* connector_id = required_text ~what:"connectorId" c.connector_id in
+  let* display_name = required_text ~what:"displayName" c.display_name in
+  let* configured_bindings = decode_connector_bindings c.bindings in
+  let* gateway =
+    match c.gateway with
+    | None -> Ok None
+    | Some g ->
+        let* decoded = decode_connector_gateway g in
+        Ok (Some decoded)
+  in
   Ok
     {
       connector_id;
       display_name;
-      connection;
-      error;
+      connection = connection_of_wire c.connection;
+      error = non_blank_opt c.error;
       configured_bindings;
       gateway;
     }
 
 let decode_connectors json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* items = required_list_field body "connectors" in
-  decode_list "connectors" decode_connector_row items
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Connectors_graphql_t.query_root) =
+    try
+      Ok
+        (Connectors_graphql_j.read_query_root
+           (Yojson.Safe.init_lexer ())
+           (Lexing.from_string (Yojson.Safe.to_string normalized)))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("connectors GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("connectors GraphQL JSON error: " ^ msg)
+  in
+  map_result decode_connector_row root.gate_connectors
 
 let unmentioned_to_wire = function
   | Unmentioned_wake -> "wake"

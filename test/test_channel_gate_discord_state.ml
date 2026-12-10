@@ -15,10 +15,12 @@ module Registry_test_connector_a = struct
     ; stale = false
     ; error = ""
     ; binding_read = Ok []
+    ; targets = None
     ; binding_store_path = "registry-test-bindings"
     ; audit_path = "registry-test-audit"
     ; recent_audit = []
     ; updated_at = "registry-test-observation"
+    ; gateway = None
     ; details = []
     ; descriptor_details = []
     }

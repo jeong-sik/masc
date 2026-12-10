@@ -9599,48 +9599,31 @@ let test_wave4_layer2_wire_codecs () =
        ~suffix:"&variables=%7B%22windowMinutes%22%3A180%7D"
        (Wire_work.gate_tool_events_path ~window_minutes:180 ()));
   (* 3. Tool Quality + Keeper Waiting Inventory + Stateless MCP 2026-07-28 *)
+  let tq_json sampling =
+    Printf.sprintf
+      {|{"data":{"toolQuality":{"generatedAt":"2026-11-24T09:00:00Z","sampling":%S,"total":100,"success":92,"failure":8,"deferred":1,"unsettled":0,"malformed":0,"successRate":92.0,"byTool":[{"name":"masc_status","calls":40,"successPct":100.0,"avgMs":12.5,"outputTruncatedCount":0,"avgOutputChars":250.0}],"byKeeper":[{"name":"alpha","calls":60,"successPct":95.0}],"byRuntime":[{"name":"claude-main","calls":100,"successPct":92.0}],"failureCategories":[{"category":"timeout","count":5}]}}}|}
+      sampling
+  in
   let tq =
     expect_ok "decode_tool_quality"
-      (Wire_runtime.decode_tool_quality
-         (parse_json
-            {|{
-              "generated_at": "2026-11-24T09:00:00Z",
-              "sampling_mode": "recent_n",
-              "total": 100,
-              "success": 92,
-              "failure": 8,
-              "deferred": 1,
-              "unsettled": 0,
-              "malformed": 0,
-              "success_rate": 92.0,
-              "by_tool": [{ "name": "masc_status", "calls": 40, "success_pct": 100.0, "avg_ms": 12.5, "output_truncated_count": 0, "avg_output_chars": 250.0 }],
-              "by_keeper": [{ "name": "alpha", "calls": 60, "success_pct": 95.0 }],
-              "by_runtime": [{ "name": "claude-main", "calls": 100, "success_pct": 92.0 }],
-              "failure_categories": [{ "category": "timeout", "count": 5 }]
-            }|}))
+      (Wire_runtime.decode_tool_quality (parse_json (tq_json "WINDOW_HOURS")))
   in
   Alcotest.(check int) "tool quality total" 100 tq.total;
-  let tool_quality_fields =
-    [
-      ("generated_at", `String "2026-11-24T09:00:00Z");
-      ("total", `Int 1);
-      ("success", `Int 1);
-      ("failure", `Int 0);
-      ("success_rate", `Float 100.);
-    ]
-  in
-  let decoded_without_sampling_mode =
-    expect_ok "decode_tool_quality without sampling mode"
-      (Wire_runtime.decode_tool_quality (`Assoc tool_quality_fields))
-  in
-  Alcotest.(check string) "missing sampling mode defaults to recent_n"
-    "recent_n" decoded_without_sampling_mode.sampling_mode;
-  (match
-     Wire_runtime.decode_tool_quality
-       (`Assoc (("sampling_mode", `Int 1) :: tool_quality_fields))
-   with
+  Alcotest.(check string) "window sampling reads as window_hours"
+    "window_hours" tq.sampling_mode;
+  Alcotest.(check int) "tool quality failure categories" 1
+    (List.length tq.failure_categories);
+  (match Wire_runtime.decode_tool_quality (parse_json (tq_json "RECENT_N")) with
+   | Ok recent ->
+       Alcotest.(check string) "recent sampling reads as recent_n" "recent_n"
+         recent.sampling_mode
+   | Error msg -> Alcotest.fail msg);
+  (match Wire_runtime.decode_tool_quality (parse_json (tq_json "BOGUS")) with
    | Error _ -> ()
-   | Ok _ -> Alcotest.fail "non-string sampling mode must fail to decode");
+   | Ok _ -> Alcotest.fail "an unknown sampling must fail to decode");
+  Alcotest.(check bool) "tool quality path carries the window variable" true
+    (String.ends_with ~suffix:"&variables=%7B%22windowHours%22%3A24.0%7D"
+       (Wire_runtime.tool_quality_path ~window_hours:24));
   let hdrs = Wire_runtime.mcp_headers ~method_:"tools/call" ~tool_name:"masc_status" () in
   Alcotest.(check (option string)) "MCP-Protocol-Version" (Some "2026-07-28")
     (List.assoc_opt "MCP-Protocol-Version" hdrs);

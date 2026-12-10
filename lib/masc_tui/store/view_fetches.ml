@@ -1535,8 +1535,7 @@ let fetches_for_workspace ~force (m : Model.t) =
                 |> add_if
                      ((force || not m.runtime.tool_quality_absent)
                      && needs_fetch ~force m.runtime.tool_quality)
-                     (Cmd.Get_tool_quality
-                        { n = Some 5000; window_hours = Some since_hours })
+                     (Cmd.Get_tool_quality { window_hours = since_hours })
                 |> add_if
                      ((force || not m.runtime.gate_tool_events_absent)
                      && needs_fetch ~force m.runtime.gate_tool_events)

@@ -228,7 +228,7 @@ type get_request =
   (* Wave 4 Layer 2: HITL Gate, Tool Approval Modes, Tool Quality, Waiting Inventory *)
   | Get_tool_approval_modes
   | Get_late_approval_attempts
-  | Get_tool_quality of { n : int option; window_hours : int option }
+  | Get_tool_quality of { window_hours : int }
   | Get_gate_tool_events of { window_minutes : int option }
   | Get_keeper_waiting_inventory of { keeper : string }
   | Get_keeper_board_attention_status of { keeper : string }

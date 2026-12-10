@@ -56,7 +56,7 @@ val tool_series_path : bucket:[ `Hour | `Day ] -> since_hours:int -> string
 val tool_series_filtered_path :
   bucket:[ `Hour | `Day ] -> since_hours:int -> ?tool:string -> unit -> string
 val dashboard_tools_path : ?keeper:string -> unit -> string
-val tool_quality_path : ?n:int -> ?window_hours:int -> unit -> string
+val tool_quality_path : window_hours:int -> string
 val keeper_waiting_inventory_path : keeper:string -> string
 val keeper_board_attention_status_path : keeper:string -> string
 val mcp_rpc_path : string

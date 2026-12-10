@@ -79,14 +79,9 @@ let dashboard_tools_path ?keeper () =
   | None -> "/api/v1/dashboard/tools"
   | Some k -> "/api/v1/dashboard/tools?keeper=" ^ percent_encode k
 
-let tool_quality_path ?n ?window_hours () =
-  match (window_hours, n) with
-  | Some h, (Some _ | None) when h > 0 ->
-      Printf.sprintf "/api/v1/dashboard/tool-quality?window_hours=%d" h
-  | (Some _ | None), Some count when count > 0 ->
-      Printf.sprintf "/api/v1/dashboard/tool-quality?n=%d" count
-  | Some _, Some _ | Some _, None | None, Some _ | None, None ->
-      "/api/v1/dashboard/tool-quality?n=5000"
+let tool_quality_path ~window_hours =
+  Tool_quality_graphql_query.get_path
+    ~window_hours:(Float.of_int (max 1 window_hours))
 
 let keeper_waiting_inventory_path ~keeper =
   Keeper_waiting_inventory_graphql_query.get_path ~keeper:(String.trim keeper)
@@ -6042,16 +6037,28 @@ type tool_quality_snapshot = {
   failure_categories : tool_quality_failure_cat list;
 }
 
-let decode_tool_quality_tool_row json =
-  let* name = required_nonblank_string json "name" in
-  let* calls = required_nonnegative_int_field json "calls" in
-  let* success_pct = required_finite_float json "success_pct" in
-  let* avg_ms = required_nonnegative_float json "avg_ms" in
-  let output_truncated_count = int_or_zero json "output_truncated_count" in
-  let avg_output_chars =
-    match optional_finite_float json "avg_output_chars" with
-    | Ok (Some v) -> v
-    | Ok None | Error _ -> 0.0
+let finite_float ~what value =
+  if Float.is_finite value then Ok value
+  else Error (Printf.sprintf "%s must be a finite number" what)
+
+let nonnegative_float ~what value =
+  let* value = finite_float ~what value in
+  if value < 0.0 then Error (Printf.sprintf "%s must not be negative" what)
+  else Ok value
+
+let decode_tool_quality_tool_row (row : Tool_quality_graphql_t.tool) =
+  let* name = required_text ~what:"toolQuality byTool name" row.name in
+  let* calls = nonnegative ~what:"toolQuality byTool calls" row.calls in
+  let* success_pct =
+    finite_float ~what:"toolQuality byTool successPct" row.success_pct
+  in
+  let* avg_ms = nonnegative_float ~what:"toolQuality avgMs" row.avg_ms in
+  let* output_truncated_count =
+    nonnegative ~what:"toolQuality outputTruncatedCount"
+      row.output_truncated_count
+  in
+  let* avg_output_chars =
+    nonnegative_float ~what:"toolQuality avgOutputChars" row.avg_output_chars
   in
   Ok
     {
@@ -6063,47 +6070,77 @@ let decode_tool_quality_tool_row json =
       avg_output_chars;
     }
 
-let decode_tool_quality_rate_row json =
-  let* name = required_nonblank_string json "name" in
-  let* calls = required_nonnegative_int_field json "calls" in
-  let* success_pct = required_finite_float json "success_pct" in
-  Ok { name; calls; success_pct }
+let decode_tool_quality_rate_row ~what (row : Tool_quality_graphql_t.rate) =
+  let* name = required_text ~what:(what ^ " name") row.name in
+  let* calls = nonnegative ~what:(what ^ " calls") row.calls in
+  let* success_pct =
+    finite_float ~what:(what ^ " successPct") row.success_pct
+  in
+  Ok ({ name; calls; success_pct } : tool_quality_rate_row)
 
-let decode_tool_quality_failure_cat json =
-  let* category = required_string_field json "category" in
-  let* count = required_nonnegative_int_field json "count" in
+let decode_tool_quality_failure_cat
+    (row : Tool_quality_graphql_t.failure_category) =
+  let* category =
+    required_text ~what:"toolQuality failureCategories category" row.category
+  in
+  let* count =
+    nonnegative ~what:"toolQuality failureCategories count" row.count
+  in
   Ok { category; count }
 
+let tool_quality_sampling_label = function
+  | Tool_quality_graphql_t.Recent_n -> "recent_n"
+  | Tool_quality_graphql_t.Window_hours -> "window_hours"
+
 let decode_tool_quality json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* generated_at = required_nonblank_string body "generated_at" in
-  let* sampling_mode = optional_nonblank_string body "sampling_mode" in
-  let sampling_mode = Option.value sampling_mode ~default:"recent_n" in
-  let* total = required_nonnegative_int_field body "total" in
-  let* success = required_nonnegative_int_field body "success" in
-  let* failure = required_nonnegative_int_field body "failure" in
-  let deferred = int_or_zero body "deferred" in
-  let unsettled = int_or_zero body "unsettled" in
-  let malformed = int_or_zero body "malformed" in
-  let* success_rate = required_finite_float body "success_rate" in
-  let* by_tool_items = optional_list_field body "by_tool" in
-  let* by_tool = decode_list "by_tool" decode_tool_quality_tool_row by_tool_items in
-  let* by_keeper_items = optional_list_field body "by_keeper" in
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Tool_quality_graphql_t.query_root) =
+    try
+      Ok
+        (Tool_quality_graphql_j.read_query_root
+           (Yojson.Safe.init_lexer ())
+           (Lexing.from_string (Yojson.Safe.to_string normalized)))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("toolQuality GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("toolQuality GraphQL JSON error: " ^ msg)
+  in
+  let quality = root.tool_quality in
+  let* generated_at =
+    required_text ~what:"toolQuality generatedAt" quality.generated_at
+  in
+  let* total = nonnegative ~what:"toolQuality total" quality.total in
+  let* success = nonnegative ~what:"toolQuality success" quality.success in
+  let* failure = nonnegative ~what:"toolQuality failure" quality.failure in
+  let* deferred = nonnegative ~what:"toolQuality deferred" quality.deferred in
+  let* unsettled =
+    nonnegative ~what:"toolQuality unsettled" quality.unsettled
+  in
+  let* malformed =
+    nonnegative ~what:"toolQuality malformed" quality.malformed
+  in
+  let* success_rate =
+    finite_float ~what:"toolQuality successRate" quality.success_rate
+  in
+  let* by_tool = map_result decode_tool_quality_tool_row quality.by_tool in
   let* by_keeper =
-    decode_list "by_keeper" decode_tool_quality_rate_row by_keeper_items
+    map_result
+      (decode_tool_quality_rate_row ~what:"toolQuality byKeeper")
+      quality.by_keeper
   in
-  let* by_runtime_items = optional_list_field body "by_runtime" in
   let* by_runtime =
-    decode_list "by_runtime" decode_tool_quality_rate_row by_runtime_items
+    map_result
+      (decode_tool_quality_rate_row ~what:"toolQuality byRuntime")
+      quality.by_runtime
   in
-  let* fc_items = optional_list_field body "failure_categories" in
   let* failure_categories =
-    decode_list "failure_categories" decode_tool_quality_failure_cat fc_items
+    map_result decode_tool_quality_failure_cat quality.failure_categories
   in
   Ok
     {
       generated_at;
-      sampling_mode;
+      sampling_mode = tool_quality_sampling_label quality.sampling;
       total;
       success;
       failure;

@@ -38,6 +38,67 @@ val select_sampling : ?n:int -> ?window_hours:float -> unit -> sampling
     takes priority over [n]; absent/nonpositive/NaN windows select recent [n],
     whose default is [5000]. No route-specific clamping occurs here. *)
 
+val bounded_sampling : ?n:int -> ?window_hours:float -> unit -> sampling
+(** {!select_sampling} after the bounds a request is held to: a count is kept
+    in [1, 50000], and a positive finite window in [0.1, 168] hours. Anything
+    else as a window selects the recent count. *)
+
+module Summary : sig
+  (** The aggregate as values, before {!aggregate} writes it as JSON. *)
+
+  type rate_row =
+    { name : string
+    ; calls : int
+    ; success_pct : float
+    }
+
+  type tool_row =
+    { rate : rate_row
+    ; avg_ms : float
+    ; output_truncated_count : int
+    ; avg_output_chars : float
+    }
+
+  type failure_row =
+    { category : string
+    ; count : int
+    }
+
+  type hour_row =
+    { hour : string
+    ; hour_calls : int
+    ; hour_success : int
+    ; hour_success_rate : float
+    ; hour_result_bytes : int
+    }
+
+  type t =
+    { sampling : sampling
+    ; generated_at : string
+    ; total : int
+    ; success : int
+    ; failure : int
+    ; deferred : int
+    ; unsettled : int
+    ; malformed : int
+    ; success_rate : float
+    ; by_tool : tool_row list
+    ; by_keeper : rate_row list
+    ; by_runtime : rate_row list
+    ; by_model : rate_row list
+    ; by_lane : rate_row list
+    ; by_thinking_mode : rate_row list
+    ; by_tool_choice : rate_row list
+    ; failure_categories : failure_row list
+    ; hourly_trend : hour_row list
+    }
+end
+
+val aggregate_summary :
+  sampling -> (Summary.t, Keeper_tool_call_log.index_error) result
+(** The values {!aggregate} writes as JSON; the same read, the same [Error]
+    when the index cannot be read. *)
+
 val aggregate :
   sampling ->
   (Yojson.Safe.t, Keeper_tool_call_log.index_error) result

@@ -1,0 +1,11 @@
+(rule
+ (targets tool_quality_graphql_t.ml tool_quality_graphql_t.mli)
+ (deps tool_quality_graphql.atd)
+ (action
+  (run atdgen -t %{deps})))
+
+(rule
+ (targets tool_quality_graphql_j.ml tool_quality_graphql_j.mli)
+ (deps tool_quality_graphql.atd)
+ (action
+  (run atdgen -j -j-std %{deps})))

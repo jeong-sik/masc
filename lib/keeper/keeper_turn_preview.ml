@@ -1107,6 +1107,7 @@ let work_context_to_json { task_id; start_reasons } =
 
 let to_json ?(include_preparation_timeline = false) preview =
   `Assoc ["status_text", `String (status_text preview);
+    "runtime_id", Option.fold ~none:`Null ~some:(fun id -> `String id) preview.runtime_id;
     "activity", activity_to_json preview.activity;
     "open_activities", `List (List.map open_activity_to_json preview.open_activities);
     "text_tail", `String preview.text_tail;

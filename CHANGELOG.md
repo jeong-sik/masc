@@ -222,6 +222,7 @@
   patchbay mutation stores or removes a patch or group, and after every server
   write that invalidates the Keeper declaration snapshots, such as a Keeper's
   settings, group seat, creation or removal, or a group file (#58192).
+- A chat operation whose provider stream stalls after the attempt showed text to the user now resumes from its latest checkpoint instead of ending with `provider_attempt_effect_fenced`, when tool results were already saved. The fence still stops the hand-over to another candidate (#58221).
 
 ### Performance
 

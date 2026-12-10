@@ -722,6 +722,11 @@
   overflow: visible;
 }
 
+/* Unfolded chips wrap onto their own rows, so a name is cut only by the row's width. */
+.pb-bar2--expanded .pb-flow-text {
+  max-width: none;
+}
+
 .pb-flow-chip {
   --chip-color: var(--pb-orange);
   display: inline-flex;
@@ -747,14 +752,18 @@
   display: inline-flex;
   align-items: center;
   min-width: 0;
+  max-width: calc(44ch + 2em);
   overflow: hidden;
   white-space: nowrap;
 }
 
-/* Each end is cut on its own, so a long sender still leaves the receiver readable. */
+/* The two ends split the chip's width evenly and each is cut on its own, so a long receiver does not
+   squeeze the sender: chips from ingest-a, ingest-b and ingest-c to one long receiver read 「inges…」
+   when the sender only got what the receiver left. An end shorter than its half keeps only its width. */
 .pb-flow-end {
+  flex: 1 1 0;
   min-width: 0;
-  max-width: 22ch;
+  max-width: max-content;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -1449,9 +1458,10 @@
   flex: 0.85 1 auto;
 }
 
-/* A long name does not widen its card; it is cut with an ellipsis and read whole in the module summary. */
-.pb-strip-card .pb-strip-title,
-.pb-strip-card .pb-strip-sub {
+/* A long name does not widen its card; it is cut with an ellipsis and read whole in the module summary.
+   The empty 제어 모듈 card has no summary, so its short hint still sets its width. */
+.pb-strip-card:not(.pb-strip-card--empty) .pb-strip-title,
+.pb-strip-card:not(.pb-strip-card--empty) .pb-strip-sub {
   contain: inline-size;
 }
 
@@ -1486,6 +1496,7 @@
 
 .pb-strip-kicker-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
@@ -1499,11 +1510,15 @@
   white-space: nowrap;
 }
 
+/* The head buttons wrap under the kicker, so they do not set a card's narrowest width: in 편집 the
+   group cards stopped at 216px and pushed the Keepers card past the shelf's edge. */
 .pb-strip-head-actions {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 3px;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .pb-strip-title {

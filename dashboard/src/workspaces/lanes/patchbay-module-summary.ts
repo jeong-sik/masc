@@ -2,7 +2,8 @@
  * The small card a rack module opens on hover or keyboard focus: what it sends out, where its
  * cables go in this patch, and what comes in.
  *
- * The card lists every jack the module card builds, the ones folded behind 「+N 포트」 too.
+ * The card lists the jacks the module card builds, the ones folded behind 「+N 포트」 too, the jacks
+ * with cables first. Past `SUMMARY_LINES_SHOWN` lines under a heading it counts the rest.
  * Whether a jack can ring comes from the out jacks the server offers for that module; the state
  * word of a cable comes from the drawn state the overlay and the flow chips read, through
  * `chipFlowState`.
@@ -109,10 +110,15 @@ export function summarizeModule(module: ModuleSummaryInput, ctx: ModulePatchCont
     kicker: module.kicker,
     title: module.title,
     description: module.description,
-    emits,
+    emits: wiredFirst(emits, (jack) => jack.state !== null),
     destinations,
-    takes,
+    takes: wiredFirst(takes, (port) => port.arrivals.length > 0),
   }
+}
+
+/** A busy card shows only its first lines, so the jacks with cables come before the idle ones. */
+function wiredFirst<T>(items: readonly T[], wired: (item: T) => boolean): readonly T[] {
+  return [...items.filter(wired), ...items.filter((item) => !wired(item))]
 }
 
 export function producedWord(produced: boolean): string {

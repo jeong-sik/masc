@@ -3751,6 +3751,20 @@ describe('PatchbayRack DOM integration', () => {
     expect(tips.filter((tip) => tip.includes('keeper:'))).toEqual([])
   })
 
+  it('gives every jack on the rack its own spoken name, so two group cards never share one', async () => {
+    await mountRack(makeFixtureSnapshot())
+    await startEditing(container)
+    for (const button of [...container.querySelectorAll<HTMLButtonElement>('[data-testid^="pb-expand-"]')]) {
+      await act(async () => {
+        fireEvent.click(button)
+      })
+    }
+    const names = [...container.querySelectorAll('.pb-sock')].map((el) => el.getAttribute('aria-label') ?? '')
+    expect(names).toContain('받음 builders 빈 담당 1명')
+    expect(names).toContain('받음 reviewers 빈 담당 1명')
+    expect(names.filter((name, i) => names.indexOf(name) !== i)).toEqual([])
+  })
+
   describe('보기 and 편집', () => {
     // 「WKBL 넘겨주기」: one domain port wired to three Keepers, on a rack whose Add-on, groups,
     // tools and other Keeper this patch does not use. A second patch has no cable yet.

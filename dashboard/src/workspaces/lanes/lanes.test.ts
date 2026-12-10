@@ -38,6 +38,7 @@ import {
   turnViewOf,
 } from './lanes-model'
 import { preloadLanesSubroute } from './index'
+import { LanesComposer } from './lanes-composer'
 import { addonAct, keeperFaultLight, scheduleUntilText, subscriptionLamp } from './module-lamps'
 import { resetAiCoverSessionForTest } from './lane-head-tile'
 import {
@@ -6966,5 +6967,29 @@ describe('buildWorkflowLanes: the patchbay wires Keepers into flows', () => {
       expect(snap.lanes).toEqual([])
       expect(snap.idleKeepers.map((k) => k.name)).toEqual(['bystander', 'lead', 'maker'])
     }
+  })
+})
+
+describe('LanesComposer Goal select', () => {
+  // A Goal picked in the composer closed on a refresh. The select fell back
+  // to "Goal 없이 단독 실행" and the lane was created with no goal_id.
+  it('keeps the held Goal listed after it closes', () => {
+    const props = {
+      keepers: ['maker'],
+      rack: null,
+      subscriptionConfig: null,
+      canEditSubscriptions: false,
+      onCreated: vi.fn(),
+      onClose: vi.fn(),
+    }
+    const view = render(h(LanesComposer, { ...props, goals: [makeGoal('g1', 'Open goal'), makeGoal('g2', 'Picked goal')] }))
+    const select = view.getByTestId('lanes-composer-goal') as HTMLSelectElement
+    fireEvent.change(select, { target: { value: 'g2' } })
+
+    view.rerender(h(LanesComposer, { ...props, goals: [makeGoal('g1', 'Open goal'), makeGoal('g2', 'Picked goal', 'Completed')] }))
+
+    expect(select.value).toBe('g2')
+    expect([...select.options].map((option) => option.value)).toEqual(['', 'g1', 'g2'])
+    view.unmount()
   })
 })

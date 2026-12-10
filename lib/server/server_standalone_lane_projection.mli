@@ -70,17 +70,7 @@ type detail_lookup =
   | Detail_not_found
   | Detail_ambiguous
 
-val run_page_default : int
-(** The run list's page size when none is asked for. *)
-
-val run_page_max : int
-(** The most runs one page serves. *)
-
 type run_kind = Exact_output | Task_verification | Goal_verification
-[@@deriving enumerate]
-
-val run_kind_label : run_kind -> string
-(** The [run_kind] token of the HTTP summaries and of the [run_kind] query. *)
 
 val run_kind_of_string : string -> (run_kind, string) result
 (** The closed [run_kind] HTTP query vocabulary. An omitted query selects all
@@ -105,22 +95,6 @@ val recent_run_page_json
     to [total] and the cursor page. Omitting them preserves the mixed admin
     listing. [Running_only] keeps runs registered and not yet finished; a
     completion that failed to persist has finished. *)
-
-type run_row =
-  { run_id : string
-  ; run_kind : run_kind
-  ; lane : string
-  ; subject_id : string option
-  ; status : Lane_run_status.t
-  ; failure : Lane_run_status.failure option
-        (** Present exactly when an exact output run [Failed]. *)
-  ; started_at : float
-  }
-
-val recent_run_rows : limit:int -> run_row list
-(** The newest [limit] runs over the three registries, newest first, as the
-    values the summaries in {!recent_run_page_json} are written from. [limit]
-    below one yields no rows. *)
 
 val run_detail_json : run_id:string -> detail_lookup
 (** Exact payload/result evidence for one retained run. Verifier results keep
@@ -147,13 +121,6 @@ module For_testing : sig
     -> verification_runs:Verification_run_registry.run list
     -> goal_verification_runs:Goal_verification_run_registry.run list
     -> (Yojson.Safe.t, string) result
-
-  val recent_run_rows_with
-    :  limit:int
-    -> exact_runs:Exact_lane_run_registry.run list
-    -> verification_runs:Verification_run_registry.run list
-    -> goal_verification_runs:Goal_verification_run_registry.run list
-    -> run_row list
 
   val run_detail_json_with
     :  run_id:string

@@ -1,3 +1,23 @@
+(* The run vocabulary is [Retained_lane_runs]'s, so GraphQL, in a library below
+   this one, reads the same runs. These names stay for the HTTP route. The
+   source variant keeps which durable record owns a run, so no caller can
+   flatten that away. *)
+type retained_run = Retained_lane_runs.t =
+  | Exact_run of Exact_lane_run_registry.run
+  | Task_verification_run of Verification_run_registry.run
+  | Goal_verification_run of Goal_verification_run_registry.run
+
+type run_kind = Retained_lane_runs.run_kind =
+  | Exact_output
+  | Task_verification
+  | Goal_verification
+
+let run_kind_of_string = Retained_lane_runs.run_kind_of_string
+
+type status_filter = Retained_lane_runs.status_filter = Running_only
+
+let status_filter_of_string = Retained_lane_runs.status_filter_of_string
+
 type lane_configuration =
   | Configured of
       { admitted_slots : string list
@@ -102,113 +122,10 @@ let lane_specs =
     ]
 ;;
 
-(* The overview above joins three durable registries into all declared lanes. The run
-   drill-down must read the same set: serving only [Exact_lane_run_registry]
-   made the Verifier row open an empty list even while its task and Goal
-   registries held reviews, tool observations, and verdicts. Keep the source
-   variant private so no caller can accidentally flatten away which durable
-   record owns the detail. *)
-type retained_run =
-  | Exact_run of Exact_lane_run_registry.run
-  | Task_verification_run of Verification_run_registry.run
-  | Goal_verification_run of Goal_verification_run_registry.run
-
-(* The run list serves this many runs when no limit is asked for, and never
-   more than the maximum. Both are bounded because a retained exact output run
-   carries its whole prompt. *)
-let run_page_default = 50
-let run_page_max = 200
-
-type run_kind = Exact_output | Task_verification | Goal_verification
-[@@deriving enumerate]
-
-let run_kind_label = function
-  | Exact_output -> "exact_output"
-  | Task_verification -> "task_verification"
-  | Goal_verification -> "goal_verification"
-;;
-
-let run_kind_of_string value =
-  match
-    List.find_opt
-      (fun kind -> String.equal (run_kind_label kind) value)
-      all_of_run_kind
-  with
-  | Some kind -> Ok kind
-  | None ->
-    Error (Printf.sprintf
-      "unknown standalone run kind %S; expected exact_output, task_verification, or goal_verification"
-      value)
-;;
-
-(* The run list's [status] query. Only [running] exists: the Quotas now tab
-   asks for the runs still open, and a client that filtered one page of
-   recent runs would lose a long run behind newer ones (Quotas RFC D13). *)
-type status_filter = Running_only
-
-let status_filter_of_string = function
-  | "running" -> Ok Running_only
-  | value -> Error (Printf.sprintf "unknown run status %S; expected running" value)
-;;
-
-let retained_run_kind = function
-  | Exact_run _ -> Exact_output
-  | Task_verification_run _ -> Task_verification
-  | Goal_verification_run _ -> Goal_verification
-;;
-
-(* A skipped verifier scan is retained beside the Goal
-   reviews but is not a lane run: no lane admitted it and no model ran. The
-   lane overview and the run drill-down read only the reviews; the skipped
-   scans are served by GraphQL [Query.goalVerificationRuns]. *)
-let retained_goal_reviews () =
-  Goal_verification_run_registry.list_runs (Goal_verification_run_registry.global ())
-  |> List.filter_map (function
-    | Goal_verification_run_registry.Review run -> Some run
-    | Goal_verification_run_registry.Scan_skipped _ -> None)
-;;
-
 type detail_lookup =
   | Detail_found of Yojson.Safe.t
   | Detail_not_found
   | Detail_ambiguous
-
-let retained_run_id = function
-  | Exact_run run -> run.Exact_lane_run_registry.run_id
-  | Task_verification_run run -> run.Verification_run_registry.verification_id
-  | Goal_verification_run run -> run.Goal_verification_run_registry.run_id
-;;
-
-(* Registered and not yet finished. A completion that failed to persist has
-   finished, so it is not running. *)
-let retained_run_is_running = function
-  | Exact_run run ->
-    (match run.Exact_lane_run_registry.status with
-     | Exact_lane_run_registry.Running -> true
-     | Exact_lane_run_registry.Completed _
-     | Exact_lane_run_registry.Completion_persistence_failed _ -> false)
-  | Task_verification_run run ->
-    (match run.Verification_run_registry.status with
-     | Verification_run_registry.Running -> true
-     | Verification_run_registry.Completed _ -> false)
-  | Goal_verification_run run ->
-    (match run.Goal_verification_run_registry.status with
-     | Goal_verification_run_registry.Running -> true
-     | Goal_verification_run_registry.Completed _ -> false)
-;;
-
-let retained_run_lane = function
-  | Exact_run run ->
-    Exact_lane_run_registry.lane_id run.Exact_lane_run_registry.lane
-  | Task_verification_run _ | Goal_verification_run _ ->
-    Lane_run_identity.to_id Lane_run_identity.Verifier
-;;
-
-let retained_run_started_at = function
-  | Exact_run run -> run.Exact_lane_run_registry.started_at
-  | Task_verification_run run -> run.Verification_run_registry.started_at
-  | Goal_verification_run run -> run.Goal_verification_run_registry.started_at
-;;
 
 let known_lane lane_id = Option.is_some (Lane_run_identity.of_id lane_id)
 ;;
@@ -227,7 +144,7 @@ let task_verification_summary_fields (run : Verification_run_registry.run) =
       [ "elapsed_s", `Float elapsed_s; selected_slot_field evaluator_runtime ]
   in
   [ "run_id", `String run.verification_id
-  ; "run_kind", `String (run_kind_label Task_verification)
+  ; "run_kind", `String (Retained_lane_runs.run_kind_label Task_verification)
   ; "lane", `String (Lane_run_identity.to_id Lane_run_identity.Verifier)
   ; "subject_id", `String run.task_id
   ; "actor", `String run.authority_actor
@@ -246,7 +163,7 @@ let goal_verification_summary_fields (run : Goal_verification_run_registry.run) 
       [ "elapsed_s", `Float elapsed_s; selected_slot_field evaluator_runtime ]
   in
   [ "run_id", `String run.run_id
-  ; "run_kind", `String (run_kind_label Goal_verification)
+  ; "run_kind", `String (Retained_lane_runs.run_kind_label Goal_verification)
   ; "lane", `String (Lane_run_identity.to_id Lane_run_identity.Verifier)
   ; "subject_id", `String run.goal_id
   ; "actor", `String run.authority_actor
@@ -264,7 +181,7 @@ let assoc_fields = function
 let retained_run_summary_json = function
   | Exact_run run ->
     `Assoc
-      (("run_kind", `String (run_kind_label Exact_output))
+      (("run_kind", `String (Retained_lane_runs.run_kind_label Exact_output))
        :: assoc_fields (Exact_lane_run_registry.run_summary_to_yojson run))
   | Task_verification_run run -> `Assoc (task_verification_summary_fields run)
   | Goal_verification_run run -> `Assoc (goal_verification_summary_fields run)
@@ -315,7 +232,7 @@ let retained_run_detail_json run =
   match run with
   | Exact_run run ->
     with_skill_evidence
-      (("run_kind", `String (run_kind_label Exact_output))
+      (("run_kind", `String (Retained_lane_runs.run_kind_label Exact_output))
        :: assoc_fields (Exact_lane_run_registry.run_to_yojson run))
   | Task_verification_run run ->
     let output =
@@ -328,7 +245,7 @@ let retained_run_detail_json run =
       (task_verification_summary_fields run
        @ [ ( "input"
            , verifier_input
-               ~kind:(run_kind_label Task_verification)
+               ~kind:(Retained_lane_runs.run_kind_label Task_verification)
                ~subject_key:"task_id"
                ~subject_id:run.task_id
                [ "producer", `String run.producer
@@ -347,7 +264,7 @@ let retained_run_detail_json run =
       (goal_verification_summary_fields run
        @ [ ( "input"
            , verifier_input
-               ~kind:(run_kind_label Goal_verification)
+               ~kind:(Retained_lane_runs.run_kind_label Goal_verification)
                ~subject_key:"goal_id"
                ~subject_id:run.goal_id
                [ "review_kind", `String "proof"
@@ -356,78 +273,6 @@ let retained_run_detail_json run =
                ; "authority_actor", `String run.authority_actor
                ] ) ]
        @ output)
-;;
-
-let newer_first left right =
-  match Float.compare (retained_run_started_at right) (retained_run_started_at left) with
-  | 0 -> String.compare (retained_run_id right) (retained_run_id left)
-  | order -> order
-;;
-
-let is_older_than ~before run =
-  match before with
-  | None -> true
-  | Some (started_at, run_id) ->
-    Float.compare (retained_run_started_at run) started_at < 0
-    || (Float.equal (retained_run_started_at run) started_at
-        && String.compare (retained_run_id run) run_id < 0)
-;;
-
-let retained_runs ~exact_runs ~verification_runs ~goal_verification_runs =
-  List.map (fun run -> Exact_run run) exact_runs
-  @ List.map (fun run -> Task_verification_run run) verification_runs
-  @ List.map (fun run -> Goal_verification_run run) goal_verification_runs
-;;
-
-let take_page ~limit runs =
-  let rec loop taken count = function
-    | [] -> List.rev taken, false
-    | _ :: _ when count >= limit -> List.rev taken, true
-    | run :: rest -> loop (run :: taken) (count + 1) rest
-  in
-  if limit <= 0 then [], false else loop [] 0 runs
-;;
-
-type run_page =
-  { page_runs : retained_run list
-  ; page_total : int
-  ; page_has_more : bool
-  }
-
-(* The filters apply before the page is cut, so [total] counts every run the
-   filters let through and a quiet lane is not hidden behind a busier one. *)
-let select_run_page
-      ~limit
-      ~before
-      ~lane
-      ~run_kind
-      ~status
-      ~exact_runs
-      ~verification_runs
-      ~goal_verification_runs
-  =
-  let all =
-    retained_runs ~exact_runs ~verification_runs ~goal_verification_runs
-    |> List.filter (fun run ->
-      match status with
-      | None -> true
-      | Some Running_only -> retained_run_is_running run)
-    |> List.filter (fun run ->
-      match run_kind with
-      | None -> true
-      | Some kind -> retained_run_kind run = kind)
-  in
-  let relevant =
-    match lane with
-    | None -> all
-    | Some lane_id ->
-      List.filter (fun run -> String.equal (retained_run_lane run) lane_id) all
-  in
-  let candidates =
-    relevant |> List.filter (is_older_than ~before) |> List.sort newer_first
-  in
-  let runs, has_more = take_page ~limit candidates in
-  { page_runs = runs; page_total = List.length relevant; page_has_more = has_more }
 ;;
 
 let recent_run_page_json_with
@@ -445,7 +290,7 @@ let recent_run_page_json_with
     Error (Printf.sprintf "unknown standalone lane %S" lane_id)
   | None | Some _ ->
     let page =
-      select_run_page
+      Retained_lane_runs.select_page
         ~limit
         ~before
         ~lane
@@ -458,21 +303,15 @@ let recent_run_page_json_with
     Ok
       (`Assoc
         [ "generated_at", `String (Masc_domain.now_iso ())
-        ; "count", `Int (List.length page.page_runs)
-        ; "total", `Int page.page_total
-        ; "has_more", `Bool page.page_has_more
-        ; "runs", `List (List.map retained_run_summary_json page.page_runs)
+        ; "count", `Int (List.length page.Retained_lane_runs.runs)
+        ; "total", `Int page.Retained_lane_runs.total
+        ; "has_more", `Bool page.Retained_lane_runs.has_more
+        ; "runs", `List (List.map retained_run_summary_json page.Retained_lane_runs.runs)
         ])
 ;;
 
-let registered_runs () =
-  ( Exact_lane_run_registry.list_runs (Exact_lane_run_registry.global ())
-  , Verification_run_registry.list_runs (Verification_run_registry.global ())
-  , retained_goal_reviews () )
-;;
-
 let recent_run_page_json ~limit ~before ~lane ~run_kind ~status =
-  let exact_runs, verification_runs, goal_verification_runs = registered_runs () in
+  let exact_runs, verification_runs, goal_verification_runs = Retained_lane_runs.registered () in
   recent_run_page_json_with
     ~limit
     ~before
@@ -491,8 +330,8 @@ let run_detail_json_with
       ~goal_verification_runs
   =
   let matches =
-    retained_runs ~exact_runs ~verification_runs ~goal_verification_runs
-    |> List.filter (fun run -> String.equal (retained_run_id run) run_id)
+    Retained_lane_runs.of_registries ~exact_runs ~verification_runs ~goal_verification_runs
+    |> List.filter (fun run -> String.equal (Retained_lane_runs.id_of run) run_id)
   in
   match matches with
   | [] -> Detail_not_found
@@ -516,7 +355,7 @@ let run_detail_json ~run_id =
     ~exact_runs
     ~verification_runs:
       (Verification_run_registry.list_runs (Verification_run_registry.global ()))
-    ~goal_verification_runs:(retained_goal_reviews ())
+    ~goal_verification_runs:(Retained_lane_runs.goal_reviews ())
 ;;
 
 let terminal_kind_to_string = function
@@ -1135,7 +974,7 @@ let observe () =
     jev_readiness=Typesafeai_config.readiness (); exact_runs;
     exact_runs_by_obs_lane_key;
     verification_runs=Verification_run_registry.list_runs (Verification_run_registry.global ());
-    goal_verification_runs=retained_goal_reviews () }
+    goal_verification_runs=Retained_lane_runs.goal_reviews () }
 ;;
 
 let configuration observation lane = observation.resolve_lane (Standalone_lane.to_id lane)
@@ -1168,63 +1007,8 @@ let observation_to_json observation =
     ~goal_verification_runs:observation.goal_verification_runs
 let snapshot_json () = observation_to_json (observe ())
 
-type run_row =
-  { run_id : string
-  ; run_kind : run_kind
-  ; lane : string
-  ; subject_id : string option
-  ; status : Lane_run_status.t
-  ; failure : Lane_run_status.failure option
-  ; started_at : float
-  }
-
-let retained_run_row run =
-  let status, failure =
-    match run with
-    | Exact_run run -> Lane_run_status.of_exact run.Exact_lane_run_registry.status
-    | Task_verification_run run ->
-      Lane_run_status.of_task run.Verification_run_registry.status, None
-    | Goal_verification_run run ->
-      Lane_run_status.of_goal run.Goal_verification_run_registry.status, None
-  in
-  let subject_id =
-    match run with
-    | Exact_run _ -> None
-    | Task_verification_run run -> Some run.Verification_run_registry.task_id
-    | Goal_verification_run run -> Some run.Goal_verification_run_registry.goal_id
-  in
-  { run_id = retained_run_id run
-  ; run_kind = retained_run_kind run
-  ; lane = retained_run_lane run
-  ; subject_id
-  ; status
-  ; failure
-  ; started_at = retained_run_started_at run
-  }
-;;
-
-let recent_run_rows_with ~limit ~exact_runs ~verification_runs ~goal_verification_runs =
-  (select_run_page
-     ~limit
-     ~before:None
-     ~lane:None
-     ~run_kind:None
-     ~status:None
-     ~exact_runs
-     ~verification_runs
-     ~goal_verification_runs)
-    .page_runs
-  |> List.map retained_run_row
-;;
-
-let recent_run_rows ~limit =
-  let exact_runs, verification_runs, goal_verification_runs = registered_runs () in
-  recent_run_rows_with ~limit ~exact_runs ~verification_runs ~goal_verification_runs
-;;
-
 module For_testing = struct
   let snapshot_json_with = snapshot_json_with
   let recent_run_page_json_with = recent_run_page_json_with
-  let recent_run_rows_with = recent_run_rows_with
   let run_detail_json_with = run_detail_json_with
 end

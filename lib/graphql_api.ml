@@ -5484,9 +5484,9 @@ let lane_run_kind_typ =
          (fun v ->
            Schema.enum_value
              (String.uppercase_ascii
-                (Server_standalone_lane_projection.run_kind_label v))
+                (Retained_lane_runs.run_kind_label v))
              ~value:v)
-         Server_standalone_lane_projection.all_of_run_kind)
+         Retained_lane_runs.all_of_run_kind)
 
 let lane_run_status_typ =
   Schema.enum "LaneRunStatus"
@@ -5504,11 +5504,13 @@ let lane_run_failure_typ =
       [ Schema.field "code"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (f : Lane_run_status.failure) -> f.code)
+          ~resolve:(fun _ (f : Lane_run_status.failure) ->
+            f.Lane_run_status.code)
       ; Schema.field "detail"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (f : Lane_run_status.failure) -> f.detail)
+          ~resolve:(fun _ (f : Lane_run_status.failure) ->
+            f.Lane_run_status.detail)
       ]
 
 let lane_run_typ =
@@ -5521,38 +5523,38 @@ let lane_run_typ =
       [ Schema.field "runId"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : Server_standalone_lane_projection.run_row) ->
-            r.run_id)
+          ~resolve:(fun _ (r : Retained_lane_runs.row) ->
+            r.Retained_lane_runs.run_id)
       ; Schema.field "runKind"
           ~typ:(Schema.non_null lane_run_kind_typ)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : Server_standalone_lane_projection.run_row) ->
-            r.run_kind)
+          ~resolve:(fun _ (r : Retained_lane_runs.row) ->
+            r.Retained_lane_runs.run_kind)
       ; Schema.field "lane"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : Server_standalone_lane_projection.run_row) ->
-            r.lane)
+          ~resolve:(fun _ (r : Retained_lane_runs.row) ->
+            r.Retained_lane_runs.lane)
       ; Schema.field "subjectId"
           ~typ:Schema.string
           ~args:Arg.[]
-          ~resolve:(fun _ (r : Server_standalone_lane_projection.run_row) ->
-            r.subject_id)
+          ~resolve:(fun _ (r : Retained_lane_runs.row) ->
+            r.Retained_lane_runs.subject_id)
       ; Schema.field "status"
           ~typ:(Schema.non_null lane_run_status_typ)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : Server_standalone_lane_projection.run_row) ->
-            r.status)
+          ~resolve:(fun _ (r : Retained_lane_runs.row) ->
+            r.Retained_lane_runs.status)
       ; Schema.field "failure"
           ~typ:lane_run_failure_typ
           ~args:Arg.[]
-          ~resolve:(fun _ (r : Server_standalone_lane_projection.run_row) ->
-            r.failure)
+          ~resolve:(fun _ (r : Retained_lane_runs.row) ->
+            r.Retained_lane_runs.failure)
       ; Schema.field "startedAt"
           ~typ:(Schema.non_null Schema.float)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : Server_standalone_lane_projection.run_row) ->
-            r.started_at)
+          ~resolve:(fun _ (r : Retained_lane_runs.row) ->
+            r.Retained_lane_runs.started_at)
       ]
 
 (* ------------------------------------------------------------------------- *)
@@ -11616,13 +11618,11 @@ let schema : ctx Schema.schema =
           | Error msg -> Error msg
           | Ok _live ->
               let limit =
-                Option.value
-                  ~default:Server_standalone_lane_projection.run_page_default
-                  limit
+                Option.value ~default:Retained_lane_runs.page_default limit
                 |> max 1
-                |> min Server_standalone_lane_projection.run_page_max
+                |> min Retained_lane_runs.page_max
               in
-              Ok (Server_standalone_lane_projection.recent_run_rows ~limit))
+              Ok (Retained_lane_runs.rows ~limit))
     ; Schema.io_field "runtimeObservables"
         ~typ:(Schema.non_null runtime_observables_snapshot_typ)
         ~args:Arg.[]

@@ -870,7 +870,6 @@ let test_tools_warming_roundtrip () =
    registries, each with its own status words. Every status any of them can
    name decodes, and the TUI spells it back the way the server did. *)
 let test_lane_run_statuses_roundtrip () =
-  let module Projection = Server_standalone_lane_projection in
   let module Exact = Masc.Exact_lane_run_registry in
   let module Verification = Masc.Verification_run_registry in
   let module Goal = Masc.Goal_verification_run_registry in
@@ -1014,12 +1013,14 @@ let test_lane_run_statuses_roundtrip () =
         goal_verification_runs
   in
   (* Query.laneRuns writes each row's enums as the upper-cased token. *)
-  let wire_row (r : Projection.run_row) =
+  let wire_row (r : Masc.Retained_lane_runs.row) =
     `Assoc
       [
         ("runId", `String r.run_id);
         ( "runKind",
-          `String (String.uppercase_ascii (Projection.run_kind_label r.run_kind))
+          `String
+            (String.uppercase_ascii
+               (Masc.Retained_lane_runs.run_kind_label r.run_kind))
         );
         ("lane", `String r.lane);
         ( "subjectId",
@@ -1044,7 +1045,7 @@ let test_lane_run_statuses_roundtrip () =
               ( "laneRuns",
                 `List
                   (List.map wire_row
-                     (Projection.For_testing.recent_run_rows_with ~limit:100
+                     (Masc.Retained_lane_runs.rows_with ~limit:100
                         ~exact_runs ~verification_runs ~goal_verification_runs))
               );
             ] );

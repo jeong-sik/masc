@@ -142,6 +142,7 @@ import {
 import { keeperNowIndex } from './patchbay-keeper-card'
 import { LanesComposer } from './lanes-composer'
 import { readLanePatchLinks, type LanePatchLink } from './lanes-patch-links'
+import { isPatchbayChange } from './patchbay-live'
 import type { PatchbaySnapshot } from './patchbay-model'
 import { PatchbayRack } from './patchbay-rack'
 import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
@@ -993,15 +994,6 @@ type PatchWiringState =
   | { readonly kind: 'unread' }
   | { readonly kind: 'read'; readonly wiring: PatchWiring }
 
-/**
- * No event on the dashboard's stream says that a cable fired: the server's `patchbay_updated` is not
- * carried there. Cables fire on the events that refresh the list's other sources, so those events read
- * the patch list again, at most once in this many milliseconds. It is the time the schedule ledger's
- * read is kept for on the same events (`ttlMs` in `loadAll`). Once the stream carries the patchbay's own
- * event, that event replaces this wait.
- */
-const PATCH_LIST_REREAD_MS = 10_000
-
 function patchListGapOf(refused: readonly { readonly idOrFile: string; readonly reason: string }[]): PatchListGap | null {
   return refused.length === 0 ? null : { kind: 'refused', files: refused.map((file) => `${file.idOrFile} (${file.reason})`) }
 }
@@ -1090,8 +1082,23 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   const [openHeadEditorId, setOpenHeadEditorId] = useState<string | null>(null)
   const [headOverrides, setHeadOverrides] = useState<LaneHeadOverrideMap>(() => loadLaneHeadOverrides(workspaceId))
   const [knownPatchbay, setKnownPatchbay] = useState<KnownPatchbay>(NO_KNOWN_PATCHBAY)
-  const [knownPatchbayLoaded, setKnownPatchbayLoaded] = useState(false)
-  const patchListReadStartedAtRef = useRef(0)
+  // How many reads of the patch list were asked for, and the count the last read that ended had started
+  // at. The list reads while the two differ. One read runs at a time: an ask that comes while it runs
+  // does not end it and starts one more read when it ends. A burst of asks so costs two reads, the last
+  // of which started after the last ask, and a steady run of asks cannot keep every read from ending.
+  const [patchListAsked, setPatchListAsked] = useState(1)
+  const [patchListAnswered, setPatchListAnswered] = useState(0)
+  const patchListAskedRef = useRef(patchListAsked)
+  patchListAskedRef.current = patchListAsked
+  const patchListBehind = patchListAnswered !== patchListAsked
+  const patchListBehindRef = useRef(patchListBehind)
+  patchListBehindRef.current = patchListBehind
+  // Whether the last read of the patch list that ended had failed. No word of a patchbay change need
+  // come once the server answers again, so the list then asks with the next refresh of its other sources.
+  const patchListReadFailedRef = useRef(false)
+  const rereadPatchList = useCallback(() => {
+    setPatchListAsked((asked) => asked + 1)
+  }, [])
   const [aiQuotaExhausted, setAiQuotaExhausted] = useState(() => isAiCoverQuotaExhausted())
   const [aiGeneratingLaneId, setAiGeneratingLaneId] = useState<string | null>(null)
   const [aiNoteByLaneId, setAiNoteByLaneId] = useState<Readonly<Record<string, string>>>({})
@@ -1112,14 +1119,14 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
     return () => window.removeEventListener('keydown', onKey)
   }, [openHeadEditorId])
 
-  // The list reads the patches while it holds no read of its own, so each card can name the patches and
-  // cables that reach it: on first showing, after a refresh, after an event that may have fired a cable,
-  // and when it comes back from the rack.
+  // The list reads the patches while an ask is unanswered, so each card can name the patches and cables
+  // that reach it: on first showing, after a refresh, when the server says the patchbay changed, and
+  // when it comes back from the rack.
   useEffect(() => {
-    if (viewMode !== 'flows' || !isMember || knownPatchbayLoaded) return undefined
+    if (viewMode !== 'flows' || !isMember || !patchListBehind) return undefined
     const controller = new AbortController()
     const startEpoch = epoch
-    patchListReadStartedAtRef.current = Date.now()
+    const askedAtStart = patchListAskedRef.current
     void (async () => {
       try {
         const res = await readLanePatchLinks(controller.signal)
@@ -1136,18 +1143,22 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
         } else {
           setKnownPatchbay((prev) => afterFailedPatchRead(prev, res.error.message))
         }
-        setKnownPatchbayLoaded(true)
+        patchListReadFailedRef.current = !res.ok
+        setPatchListAnswered(askedAtStart)
       } catch (cause) {
         if (controller.signal.aborted || !mountedRef.current || !isEpochCurrent(startEpoch)) return
         const message = cause instanceof Error ? cause.message : String(cause)
         setKnownPatchbay((prev) => afterFailedPatchRead(prev, message))
-        setKnownPatchbayLoaded(true)
+        patchListReadFailedRef.current = true
+        setPatchListAnswered(askedAtStart)
       }
     })()
     return () => {
       controller.abort()
     }
-  }, [viewMode, isMember, knownPatchbayLoaded, epoch])
+    // The count of asks is read through a ref and is no dependency: an ask must not end the read under
+    // way. `patchListAnswered` is one, so the end of a read starts the next while asks are unanswered.
+  }, [viewMode, isMember, patchListBehind, patchListAnswered, epoch])
 
   const updateLaneHeadPick = useCallback(
     (card: WorkflowLaneCard, change: LaneHeadPickChange) => {
@@ -1175,9 +1186,9 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
     })
     // The rack's read is drawn at once when the list comes back. It does not ask whether a cable's jack
     // can ring, so the list still reads the patches itself when it is next shown.
-    setKnownPatchbayLoaded(false)
+    rereadPatchList()
     setAiQuotaExhausted(isAiCoverQuotaExhausted())
-  }, [])
+  }, [rereadPatchList])
 
   const handleGenerateLaneAiCover = useCallback(
     async (card: WorkflowLaneCard, identity: ResolvedLaneIdentity) => {
@@ -1359,7 +1370,11 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
     setExpandedSlimLanes({})
     setOpenHeadEditorId(null)
     setKnownPatchbay(NO_KNOWN_PATCHBAY)
-    setKnownPatchbayLoaded(false)
+    patchListReadFailedRef.current = false
+    // The reset empties what the list knew, so the list reads again. A read that is asked for and not
+    // answered starts over by itself when the session or the membership changes, so only a list that is
+    // up to date asks; on the first run the first read is already asked for.
+    if (!patchListBehindRef.current) rereadPatchList()
     // An open rack still holds the patches it read before this reset. It reads again and hands them
     // over; until then the tab knows no wiring and the rack names no lane.
     if (sessionResetRanRef.current) setPatchbayRefreshToken((token) => token + 1)
@@ -1377,37 +1392,28 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
 
     let timer: ReturnType<typeof setTimeout> | null = null
     let pendingFullResync = false
-    // The patch list is read again once the time since its last read began reaches PATCH_LIST_REREAD_MS;
-    // events that come before that share the one read at the end of it.
-    let patchRereadTimer: ReturnType<typeof setTimeout> | null = null
-    const rereadPatchList = () => {
-      if (patchRereadTimer !== null) return
-      const waitMs = Math.max(0, PATCH_LIST_REREAD_MS - (Date.now() - patchListReadStartedAtRef.current))
-      patchRereadTimer = setTimeout(() => {
-        patchRereadTimer = null
-        if (isEpochCurrent(epoch)) setKnownPatchbayLoaded(false)
-      }, waitMs)
-    }
-    const scheduleRefresh = (fullResync = false) => {
-      if (fullResync) pendingFullResync = true
+    let pendingSources = false
+    let pendingPatches = false
+    // What came since the last refresh is read once, a moment after the first of it: the list's other
+    // sources for an event about them, the patch list for the server's word that the patchbay changed,
+    // and both when the stream was cut, since either may have been missed. A patch list whose last read
+    // failed is read with the other sources too.
+    const scheduleRefresh = (ask: 'sources' | 'patches' | 'resync') => {
+      if (ask === 'resync') pendingFullResync = true
+      else if (ask === 'patches') pendingPatches = true
+      else pendingSources = true
       if (timer !== null) return
       timer = setTimeout(() => {
         timer = null
         const resync = pendingFullResync
+        const sources = pendingSources || resync
+        const patches = pendingPatches || resync
         pendingFullResync = false
+        pendingSources = false
+        pendingPatches = false
         if (!isEpochCurrent(epoch)) return
-        void loadAll(resync ? 'manual' : 'sse', resync ? 'manual' : null)
-        if (!resync) {
-          rereadPatchList()
-          return
-        }
-        // A stream that was cut may have missed any number of firings, so a resync reads the patches at once.
-        // That read takes the place of one still waiting for its time.
-        if (patchRereadTimer !== null) {
-          clearTimeout(patchRereadTimer)
-          patchRereadTimer = null
-        }
-        setKnownPatchbayLoaded(false)
+        if (sources) void loadAll(resync ? 'manual' : 'sse', resync ? 'manual' : null)
+        if (patches || (sources && patchListReadFailedRef.current)) rereadPatchList()
       }, 250)
     }
 
@@ -1425,19 +1431,19 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
         )
         return
       }
+      if (isPatchbayChange(frame)) scheduleRefresh('patches')
       const topics = extractObserverTopics(frame)
-      if (topics.some((t) => RELEVANT_TOPICS.has(t))) scheduleRefresh(false)
+      if (topics.some((t) => RELEVANT_TOPICS.has(t))) scheduleRefresh('sources')
     })
-    const unsubReconnect = subscribeObserverReconnect(() => scheduleRefresh(true))
-    const unsubResync = subscribeObserverResync(() => scheduleRefresh(true))
+    const unsubReconnect = subscribeObserverReconnect(() => scheduleRefresh('resync'))
+    const unsubResync = subscribeObserverResync(() => scheduleRefresh('resync'))
     return () => {
       unsubFrame()
       unsubReconnect()
       unsubResync()
       if (timer !== null) clearTimeout(timer)
-      if (patchRereadTimer !== null) clearTimeout(patchRereadTimer)
     }
-  }, [epoch, isMember, loadAll])
+  }, [epoch, isMember, loadAll, rereadPatchList])
 
   const boardState = useMemo<WorkflowsTabBoardState>(
     () => ({
@@ -1610,7 +1616,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
                 // The rack reads again and hands the list that read; the list reads the patches itself
                 // when it is shown, whether or not the rack's read answered.
                 if (isPatchbayView) setPatchbayRefreshToken((n) => n + 1)
-                setKnownPatchbayLoaded(false)
+                rereadPatchList()
                 return loadAll('manual')
               }}
             />

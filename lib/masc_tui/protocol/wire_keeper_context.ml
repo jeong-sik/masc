@@ -1133,8 +1133,7 @@ let unfold_json_strings (json : Yojson.Safe.t) : Yojson.Safe.t =
 (* --- Wave 3: Keeper Logs/Metrics & OAuth/GitHub Identity --- *)
 
 let keeper_metrics_path ~keeper =
-  (* Live server strictly rejects ?limit= on /api/v1/keepers/:name/metrics *)
-  Printf.sprintf "/api/v1/keepers/%s/metrics" (percent_encode keeper)
+  Keeper_metrics_graphql_query.get_path ~keeper:(String.trim keeper)
 
 let keeper_sandbox_logs_path ~keeper ?(tail = 200) () =
   Printf.sprintf "/api/v1/gate/keeper-sandbox-logs?name=%s&tail=%d"
@@ -1314,70 +1313,96 @@ let float_or_0_kc json key =
   | Ok (Some f) -> f
   | Ok None | Error _ -> 0.0
 
-let decode_keeper_metrics_point json =
-  let ts_unix = float_or_0_kc json "ts_unix" in
-  let trace_id =
-    match optional_string_field json "trace_id" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
+(* The strings the metrics screen shows for a turn point's channel. *)
+let keeper_metrics_channel_token : Keeper_metrics_graphql_t.channel -> string =
+  function
+  | Reactive -> "turn"
+  | Scheduled_autonomous -> "scheduled_autonomous"
+
+let decode_keeper_metrics_point (p : Keeper_metrics_graphql_t.point) =
+  let* trace_id = required_text ~what:"keeperMetrics traceId" p.trace_id in
+  let* latency_ms = nonnegative ~what:"keeperMetrics latencyMs" p.latency_ms in
+  let* tool_call_count =
+    nonnegative ~what:"keeperMetrics toolCallCount" p.tool_call_count
   in
-  let channel =
-    match optional_string_field json "channel" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> "reactive"
+  let* message_count =
+    match p.message_count with
+    | None -> Ok None
+    | Some n ->
+        Result.map Option.some (nonnegative ~what:"keeperMetrics messageCount" n)
   in
-  let latency_ms = int_or_0_kc json "latency_ms" in
-  let* cost_usd = optional_finite_float json "cost_usd" in
-  let work_kind =
-    match optional_string_field json "work_kind" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  let tool_call_count = int_or_0_kc json "tool_call_count" in
-  let* tools_used = optional_string_list json "tools_used" in
-  let* message_count = optional_int_field json "message_count" in
   Ok
     {
-      ts_unix;
+      ts_unix = p.ts_unix;
       trace_id;
-      channel;
+      channel = keeper_metrics_channel_token p.channel;
       latency_ms;
-      cost_usd;
-      work_kind;
+      cost_usd = p.cost_usd;
+      work_kind = p.work_kind;
       tool_call_count;
-      tools_used;
+      tools_used = p.tools_used;
       message_count;
     }
 
+let decode_keeper_metrics_tool (t : Keeper_metrics_graphql_t.tool_count) =
+  let* tool = required_text ~what:"keeperMetrics topTools tool" t.tool in
+  let* count = nonnegative ~what:"keeperMetrics topTools count" t.count in
+  Ok (tool, count)
+
 let decode_keeper_metrics json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* keeper = required_nonblank_string body "keeper" in
-  let* series_items = optional_list_field body "series" in
-  let* series = decode_list "series" decode_keeper_metrics_point series_items in
-  let ws =
-    match optional_object_field body "window_summary" with
-    | Ok (Some w) -> w
-    | Ok None | Error _ -> `Assoc []
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Keeper_metrics_graphql_t.query_root) =
+    try
+      Ok
+        (Keeper_metrics_graphql_j.read_query_root
+           (Yojson.Safe.init_lexer ())
+           (Lexing.from_string (Yojson.Safe.to_string normalized)))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("keeper metrics GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("keeper metrics GraphQL JSON error: " ^ msg)
   in
-  let* top_tool_items = optional_list_field ws "top_tools" in
-  let top_tools =
-    List.filter_map
-      (fun item ->
-        match optional_nonblank_string item "tool" with
-        | Ok (Some name) -> Some (name, int_or_0_kc item "count")
-        | Ok None | Error _ -> None)
-      top_tool_items
+  let metrics = root.keeper_metrics in
+  let summary = metrics.summary in
+  let* keeper = required_text ~what:"keeperMetrics keeper" metrics.keeper in
+  let* sample_points =
+    nonnegative ~what:"keeperMetrics samplePoints" summary.sample_points
+  in
+  let* turn_points =
+    nonnegative ~what:"keeperMetrics turnPoints" summary.turn_points
+  in
+  let* heartbeat_points =
+    nonnegative ~what:"keeperMetrics heartbeatPoints" summary.heartbeat_points
+  in
+  let* proactive_points =
+    nonnegative ~what:"keeperMetrics proactivePoints" summary.proactive_points
+  in
+  let* tool_call_count =
+    nonnegative ~what:"keeperMetrics toolCallCount" summary.tool_call_count
+  in
+  let* scanned_rows =
+    nonnegative ~what:"keeperMetrics scannedRows" metrics.scanned_rows
+  in
+  let* skipped_rows =
+    nonnegative ~what:"keeperMetrics skippedRows" metrics.skipped_rows
+  in
+  let* top_tools =
+    decode_list "topTools" decode_keeper_metrics_tool summary.top_tools
+  in
+  let* series =
+    decode_list "series" decode_keeper_metrics_point metrics.series
   in
   Ok
     {
       keeper;
-      sample_points = int_or_0_kc ws "sample_points";
-      turn_points = int_or_0_kc ws "turn_points";
-      heartbeat_points = int_or_0_kc ws "heartbeat_points";
-      proactive_points = int_or_0_kc ws "proactive_points";
-      tool_call_count = int_or_0_kc ws "tool_call_count";
-      scanned_rows = int_or_0_kc body "scanned_rows";
-      skipped_rows = int_or_0_kc body "skipped_rows";
+      sample_points;
+      turn_points;
+      heartbeat_points;
+      proactive_points;
+      tool_call_count;
+      scanned_rows;
+      skipped_rows;
       top_tools;
       series;
     }

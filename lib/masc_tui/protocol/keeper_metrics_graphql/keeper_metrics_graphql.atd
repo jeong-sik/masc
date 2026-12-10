@@ -1,0 +1,57 @@
+(* TUI read model for GraphQL [Query.keeperMetrics].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [keeper_metrics_graphql_query.ml] and
+   [keeper_metrics_graphql_query.mli].
+
+   [query_variables] are the arguments of the one field of [query_root]: the
+   generator declares each as a required variable and builds
+   [get_path ~keeper]. *)
+
+type channel = [
+  | Reactive <json name="REACTIVE">
+  | Scheduled_autonomous <json name="SCHEDULED_AUTONOMOUS">
+] <ocaml repr="classic">
+
+type point = {
+  ts_unix <json name="tsUnix"> : float;
+  trace_id <json name="traceId"> : string;
+  channel : channel;
+  latency_ms <json name="latencyMs"> : int;
+  cost_usd <json name="costUsd"> : float nullable;
+  work_kind <json name="workKind"> : string;
+  tool_call_count <json name="toolCallCount"> : int;
+  tools_used <json name="toolsUsed"> : string list;
+  message_count <json name="messageCount"> : int nullable;
+}
+
+type tool_count = {
+  tool : string;
+  count : int;
+}
+
+type summary = {
+  sample_points <json name="samplePoints"> : int;
+  turn_points <json name="turnPoints"> : int;
+  heartbeat_points <json name="heartbeatPoints"> : int;
+  proactive_points <json name="proactivePoints"> : int;
+  tool_call_count <json name="toolCallCount"> : int;
+  top_tools <json name="topTools"> : tool_count list;
+}
+
+type metrics = {
+  keeper : string;
+  summary : summary;
+  series : point list;
+  scanned_rows <json name="scannedRows"> : int;
+  skipped_rows <json name="skippedRows"> : int;
+}
+
+type query_variables = {
+  keeper : string;
+}
+
+type query_root = {
+  keeper_metrics <json name="keeperMetrics"> : metrics;
+}

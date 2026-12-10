@@ -611,6 +611,8 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("publishedArtifactChecks", "{ publishedArtifactChecks { __typename } }")
     ; ("runtimeParams", "{ runtimeParams { key } }")
     ; ("laneRuns", "{ laneRuns { runId } }")
+    ; ( "keeperMetrics"
+      , "{ keeperMetrics(keeper: \"alpha\") { keeper } }" )
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
     ; ("setupInventory", "{ setupInventory { defaultRuntimeId } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
@@ -2008,6 +2010,8 @@ let test_runtime_defaults_query () =
     ; ( "keeperCheckpoints"
       , "{ keeperCheckpoints(keeper: \"alpha\") { keeper } }" )
     ; ("laneRuns", "{ laneRuns { runId } }")
+    ; ( "keeperMetrics"
+      , "{ keeperMetrics(keeper: \"alpha\") { keeper } }" )
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
     ; ("setupInventory", "{ setupInventory { defaultRuntimeId } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")

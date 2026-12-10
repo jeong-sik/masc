@@ -7758,15 +7758,6 @@ let test_wave3_live_wire_codecs () =
          (parse_json {|{ "keeper": "alpha", "trace_id": "tr-9", "turn_id": 42, "health": "healthy", "manifest_returned_rows": 5, "receipt_returned_rows": 2 }|}))
   in
   Alcotest.(check string) "runtime trace id" "tr-9" rtrace.trace_id;
-  Alcotest.(check string) "keeper metrics path has NO ?limit="
-    "/api/v1/keepers/alpha/metrics"
-    (Wire_keeper_context.keeper_metrics_path ~keeper:"alpha");
-  let kmet =
-    expect_ok "decode_keeper_metrics"
-      (Wire_keeper_context.decode_keeper_metrics
-         (parse_json {|{ "keeper": "alpha", "scanned_rows": 50, "skipped_rows": 0, "window_summary": { "sample_points": 5, "turn_points": 3, "heartbeat_points": 2, "proactive_points": 0, "tool_call_count": 9, "top_tools": [{ "tool": "masc_board_post", "count": 4 }] }, "series": [{ "ts_unix": 1795254000.0, "trace_id": "tr-9", "channel": "reactive", "latency_ms": 840, "cost_usd": 0.02, "work_kind": "turn", "tool_call_count": 2, "tools_used": ["masc_board_post"] }] }|}))
-  in
-  Alcotest.(check int) "keeper metrics turn_points" 3 kmet.turn_points;
   let kslog =
     expect_ok "decode_keeper_sandbox_logs"
       (Wire_keeper_context.decode_keeper_sandbox_logs
@@ -9286,6 +9277,100 @@ let test_keeper_checkpoints_wire () =
        {|{"data":{"keeperCheckpoints":{"keeper":"alpha","traceId":"t","currentStatus":"MISSING","current":null,"currentError":null,"historyErrors":[]}}}|});
   refuses "an answer with errors and no data"
     (parse_json {|{"errors":[{"message":"caller is not authorized for this Keeper"}]}|})
+
+let test_keeper_metrics_wire () =
+  let path = Wire_keeper_context.keeper_metrics_path in
+  Alcotest.(check bool) "the read is a GET of /graphql" true
+    (String.starts_with ~prefix:"/graphql?query=" (path ~keeper:"alpha"));
+  Alcotest.(check bool) "the trimmed Keeper travels as a variable" true
+    (String.ends_with
+       ~suffix:
+         ("&variables=" ^ Wire_common.percent_encode {|{"keeper":"alpha"}|})
+       (path ~keeper:" alpha "));
+  let point ~channel ~cost ~message_count =
+    Printf.sprintf
+      {|{"tsUnix":1795254000.5,"traceId":"tr-9","channel":"%s","latencyMs":840,"costUsd":%s,"workKind":"turn","toolCallCount":2,"toolsUsed":["masc_board_post","tool_read"],"messageCount":%s}|}
+      channel cost message_count
+  in
+  let answer ?(samples = 5) ?(top_tools = {|{"tool":"masc_board_post","count":4}|})
+      ~series () =
+    parse_json
+      (Printf.sprintf
+         {|{"data":{"keeperMetrics":{"keeper":"alpha","summary":{"samplePoints":%d,"turnPoints":3,"heartbeatPoints":2,"proactivePoints":1,"toolCallCount":9,"topTools":[%s]},"series":[%s],"scannedRows":50,"skippedRows":2}}}|}
+         samples top_tools series)
+  in
+  let decoded =
+    expect_ok "decode_keeper_metrics"
+      (Wire_keeper_context.decode_keeper_metrics
+         (answer
+            ~series:
+              (point ~channel:"REACTIVE" ~cost:"0.02" ~message_count:"7"
+              ^ ","
+              ^ point ~channel:"SCHEDULED_AUTONOMOUS" ~cost:"null"
+                  ~message_count:"null")
+            ()))
+  in
+  let expected : Wire_keeper_context.keeper_metrics_snapshot =
+    {
+      keeper = "alpha";
+      sample_points = 5;
+      turn_points = 3;
+      heartbeat_points = 2;
+      proactive_points = 1;
+      tool_call_count = 9;
+      scanned_rows = 50;
+      skipped_rows = 2;
+      top_tools = [ ("masc_board_post", 4) ];
+      series =
+        [
+          {
+            ts_unix = 1795254000.5;
+            trace_id = "tr-9";
+            channel = "turn";
+            latency_ms = 840;
+            cost_usd = Some 0.02;
+            work_kind = "turn";
+            tool_call_count = 2;
+            tools_used = [ "masc_board_post"; "tool_read" ];
+            message_count = Some 7;
+          };
+          {
+            ts_unix = 1795254000.5;
+            trace_id = "tr-9";
+            channel = "scheduled_autonomous";
+            latency_ms = 840;
+            cost_usd = None;
+            work_kind = "turn";
+            tool_call_count = 2;
+            tools_used = [ "masc_board_post"; "tool_read" ];
+            message_count = None;
+          };
+        ];
+    }
+  in
+  Alcotest.(check bool) "the window decodes as the server answers it" true
+    (decoded = expected);
+  let empty =
+    expect_ok "an empty window"
+      (Wire_keeper_context.decode_keeper_metrics
+         (answer ~samples:0 ~top_tools:"" ~series:"" ()))
+  in
+  Alcotest.(check (triple int int int)) "an empty window has no points"
+    (0, 0, 0)
+    (empty.sample_points, List.length empty.series, List.length empty.top_tools);
+  let refuses name json =
+    match Wire_keeper_context.decode_keeper_metrics json with
+    | Error _ -> ()
+    | Ok _ -> Alcotest.fail (name ^ " must not decode")
+  in
+  refuses "a channel the TUI does not know"
+    (answer
+       ~series:(point ~channel:"PROACTIVE" ~cost:"null" ~message_count:"null")
+       ());
+  refuses "a negative sample count"
+    (answer ~samples:(-1) ~series:"" ());
+  refuses "a blank top tool name"
+    (answer ~top_tools:{|{"tool":" ","count":1}|} ~series:"" ())
 
 let test_keeper_tool_stats_wire () =
   let path = Wire_keeper_context.keeper_tool_stats_path ~keeper:" alpha " ~window_hours:500 () in
@@ -11416,6 +11501,8 @@ let () =
             test_keeper_turn_records_wire;
           Alcotest.test_case "Keeper checkpoints wire" `Quick
             test_keeper_checkpoints_wire;
+          Alcotest.test_case "Keeper metrics wire" `Quick
+            test_keeper_metrics_wire;
           Alcotest.test_case "Feature Wave 4 Layer 3: Skills Editor/CRUD, Async Requests, Prompts, Presets & Runtime Params" `Quick
             test_wave4_layer3_wire_codecs;
           Alcotest.test_case "Feature Wave 4 Layer 4: Runtime Lanes CRUD, Exact Run Detail, Verifiers, Add-ons & Browser Operator" `Quick

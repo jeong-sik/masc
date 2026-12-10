@@ -1,174 +1,70 @@
-(** Dashboard_http_keeper_detail — current keeper metrics projection.
+(** Dashboard_http_keeper_detail — the keeper metrics window as the
+    dashboard JSON. {!Keeper_metrics_window} counts the rows; this module only
+    writes them out. *)
 
-    Only rows carrying [Keeper_metrics_record]'s current discriminator are
-    decoded. The versionless metrics ledger contract is retired. *)
+let turn_point_json (point : Keeper_metrics_window.turn_point) : Yojson.Safe.t =
+  `Assoc
+    [ "ts_unix", `Float point.ts_unix
+    ; "trace_id", `String point.trace_id
+    ; "channel", `String (Keeper_world_observation.channel_to_string point.channel)
+    ; "context_ratio", `Null
+    ; "context_tokens", `Null
+    ; "context_max", `Null
+    ; "context_provenance", `String "unavailable"
+    ; ( "context_metrics_unavailable_reason"
+      , `String "metrics_row_without_context_measurement" )
+    ; "message_count", Json_util.int_opt_to_json point.message_count
+    ; "usage", point.usage
+    ; "latency_ms", `Int point.latency_ms
+    ; "cost_usd", Json_util.float_opt_to_json point.cost_usd
+    ; "prompt_fingerprint", point.prompt_fingerprint
+    ; "prompt", point.prompt
+    ; "ctx_composition", point.ctx_composition
+    ; "runtime", point.runtime
+    ; "work_kind", `String point.work_kind
+    ; "tool_call_count", `Int point.tool_call_count
+    ; "tools_used", `List (List.map (fun tool -> `String tool) point.tools_used)
+    ; "inference_telemetry", point.inference_telemetry
+    ]
+;;
 
-include Dashboard_http_keeper_metrics
+let counted_json ~name_key (name, count) : Yojson.Safe.t =
+  `Assoc [ name_key, `String name; "count", `Int count ]
+;;
 
-type metrics_acc =
-  { ma_sample_points : int
-  ; ma_tool_call_count : int
-  ; ma_turn_points : int
-  ; ma_heartbeat_points : int
-  ; ma_proactive_points : int
-  }
+let summary_json ~series_points (summary : Keeper_metrics_window.summary) : Yojson.Safe.t =
+  let interaction_points = summary.turn_points + summary.proactive_points in
+  `Assoc
+    [ "sample_points", `Int summary.sample_points
+    ; "window_sample_points", `Int summary.sample_points
+    ; "turn_points", `Int summary.turn_points
+    ; "window_turn_points", `Int summary.turn_points
+    ; "heartbeat_points", `Int summary.heartbeat_points
+    ; "window_heartbeat_points", `Int summary.heartbeat_points
+    ; "proactive_points", `Int summary.proactive_points
+    ; "window_proactive_points", `Int summary.proactive_points
+    ; "window_interactions", `Int interaction_points
+    ; "window_turns", `Int summary.turn_points
+    ; "window_series_max_lines", `Int series_points
+    ; ( "intervention_share"
+      , Json_util.int_ratio_json summary.proactive_points interaction_points )
+    ; ( "intervention_per_turn"
+      , Json_util.int_ratio_json summary.proactive_points summary.turn_points )
+    ; "tool_call_count", `Int summary.tool_call_count
+    ; ( "top_work_kinds"
+      , `List (List.map (counted_json ~name_key:"kind") summary.top_work_kinds) )
+    ; "top_tools", `List (List.map (counted_json ~name_key:"tool") summary.top_tools)
+    ]
+;;
 
-let init_acc =
-  { ma_sample_points = 0
-  ; ma_tool_call_count = 0
-  ; ma_turn_points = 0
-  ; ma_heartbeat_points = 0
-  ; ma_proactive_points = 0
-  }
+let window_json ~series_points (window : Keeper_metrics_window.t)
+  : Yojson.Safe.t list * Yojson.Safe.t
+  =
+  List.map turn_point_json window.series, summary_json ~series_points window.summary
+;;
 
-let compute_metrics_window
-    ~(parsed_metrics : Yojson.Safe.t list)
-    ~(series_points : int)
-  : Yojson.Safe.t list * Yojson.Safe.t =
-  let member key source =
-    match Json_util.assoc_member_opt key source with
-    | Some value -> value
-    | None -> `Null
-  in
-  let acc, work_kind_counts, tool_counts_window, items_rev =
-    List.fold_left
-      (fun (acc, work_kinds, tool_counts, items) json ->
-        match Keeper_metrics_record.kind_of_json json with
-        | None -> acc, work_kinds, tool_counts, items
-        | Some Keeper_metrics_record.Heartbeat ->
-            (match
-               Safe_ops.json_float_opt "ts_unix" json,
-               Safe_ops.json_string_opt "channel" json
-             with
-             | Some _, Some "heartbeat" ->
-                 ( { acc with
-                     ma_sample_points = acc.ma_sample_points + 1
-                   ; ma_heartbeat_points = acc.ma_heartbeat_points + 1
-                   }
-                 , work_kinds
-                 , tool_counts
-                 , items )
-             | _ -> acc, work_kinds, tool_counts, items)
-        | Some Keeper_metrics_record.Turn ->
-            let parsed_channel =
-              Option.bind
-                (Safe_ops.json_string_opt "channel" json)
-                Keeper_world_observation.channel_of_string
-            in
-            (match
-               Safe_ops.json_float_opt "ts_unix" json,
-               Safe_ops.json_string_nonempty_opt "trace_id" json,
-               Safe_ops.json_int_opt "latency_ms" json,
-               Safe_ops.json_int_opt "tool_call_count" json,
-               Json_util.json_string_list_member_strict "tools_used" json,
-               Keeper_unified_metrics.work_kind_of_json json,
-               parsed_channel
-             with
-             | ( Some ts_unix
-               , Some trace_id
-               , Some latency_ms
-               , Some tool_call_count
-               , Some tools_used
-               , Some work_kind
-               , Some channel ) ->
-                 let is_turn =
-                   match channel with
-                   | Keeper_world_observation.Reactive -> true
-                   | Keeper_world_observation.Scheduled_autonomous -> false
-                 in
-                 let is_scheduled_autonomous =
-                   Keeper_world_observation.is_autonomous channel
-                 in
-                 let channel_wire =
-                   Keeper_world_observation.channel_to_string channel
-                 in
-                 let usage_obj = member "usage" json in
-                 let runtime_obj = member "runtime" json in
-                 let acc =
-                   { acc with
-                     ma_sample_points = acc.ma_sample_points + 1
-                   ; ma_turn_points =
-                       acc.ma_turn_points + if is_turn then 1 else 0
-                   ; ma_proactive_points =
-                       acc.ma_proactive_points
-                       + if is_scheduled_autonomous then 1 else 0
-                   ; ma_tool_call_count =
-                       acc.ma_tool_call_count + tool_call_count
-                   }
-                 in
-                 let work_kinds = count_map_incr work_kinds work_kind in
-                 let tool_counts =
-                   List.fold_left count_map_incr tool_counts tools_used
-                 in
-                 let item =
-                   `Assoc
-                     [ "ts_unix", `Float ts_unix
-                     ; "trace_id", `String trace_id
-                     ; "channel", `String channel_wire
-                     ; "context_ratio", `Null
-                     ; "context_tokens", `Null
-                     ; "context_max", `Null
-                     ; "context_provenance", `String "unavailable"
-                     ; "context_metrics_unavailable_reason", `String "metrics_row_without_context_measurement"
-                     ; ( "message_count"
-                       , Json_util.int_opt_to_json
-                           (Safe_ops.json_int_opt "message_count" json) )
-                     ; "usage", usage_obj
-                     ; "latency_ms", `Int latency_ms
-                     ; ( "cost_usd"
-                       , Json_util.float_opt_to_json
-                           (Safe_ops.json_float_opt "cost_usd" json) )
-                     ; "prompt_fingerprint", member "prompt_fingerprint" json
-                     ; "prompt", member "prompt" json
-                     ; "ctx_composition", member "ctx_composition" json
-                     ; "runtime", runtime_obj
-                     ; "work_kind", `String work_kind
-                     ; "tool_call_count", `Int tool_call_count
-                     ; ( "tools_used"
-                       , `List
-                           (List.map
-                              (fun tool -> `String tool)
-                              tools_used) )
-                     ; ( "inference_telemetry"
-                       , json
-                         |> member "inference_telemetry"
-                         |> Keeper_hooks_agent_core
-                              .redact_inference_telemetry_json )
-                     ]
-                 in
-                 acc, work_kinds, tool_counts, item :: items
-             | _ -> acc, work_kinds, tool_counts, items))
-      (init_acc, Count_map.empty, Count_map.empty, [])
-      parsed_metrics
-  in
-  let items = List.rev items_rev in
-  let interaction_points = acc.ma_turn_points + acc.ma_proactive_points in
-  let top_work_kinds =
-    top_counts_map_json ~limit:5 ~name_key:"kind" work_kind_counts
-  in
-  let top_tools =
-    top_counts_map_json ~limit:5 ~name_key:"tool" tool_counts_window
-  in
-  let summary =
-    `Assoc
-      [ "sample_points", `Int acc.ma_sample_points
-      ; "window_sample_points", `Int acc.ma_sample_points
-      ; "turn_points", `Int acc.ma_turn_points
-      ; "window_turn_points", `Int acc.ma_turn_points
-      ; "heartbeat_points", `Int acc.ma_heartbeat_points
-      ; "window_heartbeat_points", `Int acc.ma_heartbeat_points
-      ; "proactive_points", `Int acc.ma_proactive_points
-      ; "window_proactive_points", `Int acc.ma_proactive_points
-      ; "window_interactions", `Int interaction_points
-      ; "window_turns", `Int acc.ma_turn_points
-      ; "window_series_max_lines", `Int series_points
-      ; ( "intervention_share"
-        , Json_util.int_ratio_json acc.ma_proactive_points interaction_points )
-      ; ( "intervention_per_turn"
-        , Json_util.int_ratio_json acc.ma_proactive_points acc.ma_turn_points )
-      ; "tool_call_count", `Int acc.ma_tool_call_count
-      ; "top_work_kinds", `List top_work_kinds
-      ; "top_tools", `List top_tools
-      ]
-  in
-  items, summary
+let compute_metrics_window ~(parsed_metrics : Yojson.Safe.t list) ~(series_points : int)
+  : Yojson.Safe.t list * Yojson.Safe.t
+  =
+  window_json ~series_points (Keeper_metrics_window.of_rows parsed_metrics)
+;;

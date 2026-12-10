@@ -99,7 +99,7 @@ let entry = function
     ; authority_source = "normalized execution outcome + lifecycle projection"
     ; truth_role = Derived_projection
     ; consumers =
-        [ "Dashboard_http_keeper_metrics"
+        [ "Keeper_metrics_window"
         ; "Keeper_status_metrics"
         ; "Telemetry_unified"
         ]

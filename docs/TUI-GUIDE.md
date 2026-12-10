@@ -465,7 +465,7 @@ or `c` straight into Chat), the top sub-tab bar syncs to all **6 Keeper tabs**
    - **Tools** (`Trace_tool_calls`): per-Keeper tool statistics summary (`Query.keeperToolStats`), `/tool-calls` table,
      unfolded `Json_tree` payload viewer, and lazy `Enter` `/tool-result` fetch.
    - **Logs** (`Trace_metrics_logs`): remote-safe HTTP telemetry & sandbox stdout/stderr viewer (`v`
-     toggles `/api/v1/keepers/:name/metrics` vs
+     toggles `Query.keeperMetrics` vs
      `/api/v1/gate/keeper-sandbox-logs`; zero local filesystem reads).
    - **Runtime** (`Trace_runtime`): per-Keeper runtime execution trace
      (`/api/v1/keepers/:name/runtime-trace`).

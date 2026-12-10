@@ -607,6 +607,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("prompts", "{ prompts { heldBack { key } } }")
     ; ("repositoryPulls", "{ repositoryPulls { repositoriesError } }")
     ; ("publishedArtifactChecks", "{ publishedArtifactChecks { __typename } }")
+    ; ("runtimeParams", "{ runtimeParams { key } }")
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
     ; ("setupInventory", "{ setupInventory { defaultRuntimeId } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
@@ -666,6 +667,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; "cacheStats"
     ; "runtimeDefaults"
     ; "presets"
+    ; "runtimeParams"
     ; "taskLoop"
     ; "workspaceMemoryContext"
     ; "harnessHealth"

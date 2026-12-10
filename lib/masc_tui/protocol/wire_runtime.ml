@@ -119,7 +119,7 @@ let preset_show_path ~name =
 let preset_create_path = "/api/v1/presets/create"
 let preset_restore_path = "/api/v1/presets/restore"
 let preset_delete_path = "/api/v1/presets/delete"
-let runtime_params_path = "/api/v1/runtime/params"
+let runtime_params_path = Runtime_params_graphql_query.get_path
 let runtime_param_set_path = "/api/v1/runtime/params/set"
 let runtime_param_clear_path = "/api/v1/runtime/params/clear"
 
@@ -7354,42 +7354,69 @@ let encode_runtime_param_set ~param_key ~value =
 let encode_runtime_param_clear ~param_key =
   `Assoc [ ("param_key", `String (String.trim param_key)) ]
 
-let decode_runtime_param_item item =
-  let* key = required_nonblank_string item "key" in
-  let current = if has_field item "current" then member "current" item else `Null in
-  let default = if has_field item "default" then member "default" item else `Null in
-  let has_override =
-    match optional_bool_field item "has_override" with
-    | Ok (Some b) -> b
-    | Ok None | Error _ -> false
+(* The TUI keeps a param value as JSON: the list prints it and the set form
+   starts from it, and a write sends JSON back. A JSON null is GraphQL null. *)
+let decode_runtime_param_value ~label = function
+  | None -> Ok `Null
+  | Some (Runtime_params_graphql_t.RuntimeParamIntValue v) ->
+      Ok (`Int v.int_value)
+  | Some (Runtime_params_graphql_t.RuntimeParamFloatValue v) ->
+      Ok (`Float v.float_value)
+  | Some (Runtime_params_graphql_t.RuntimeParamBoolValue v) ->
+      Ok (`Bool v.bool_value)
+  | Some (Runtime_params_graphql_t.RuntimeParamTextValue v) ->
+      Ok (`String v.text_value)
+  | Some (Runtime_params_graphql_t.RuntimeParamStructuredValue v) -> (
+      try Ok (Yojson.Safe.from_string v.json)
+      with Yojson.Json_error detail ->
+        Error
+          (Printf.sprintf "runtimeParams[].%s is not JSON: %s" label detail))
+
+let decode_runtime_param_item (item : Runtime_params_graphql_t.runtime_param) =
+  let* key =
+    let trimmed = String.trim item.key in
+    if String.equal trimmed "" then
+      Error "runtimeParams[].key must not be blank"
+    else Ok trimmed
   in
+  let* current = decode_runtime_param_value ~label:"current" item.current in
+  let* default = decode_runtime_param_value ~label:"default" item.default in
   let description, value_type, choices =
-    match optional_object_field item "meta" with
-    | Ok (Some m) ->
-        let desc =
-          match optional_nonblank_string m "description" with
-          | Ok v -> v
-          | Error _ -> None
-        in
-        let vt =
-          match optional_nonblank_string m "value_type" with
-          | Ok v -> v
-          | Error _ -> None
-        in
-        let ch =
-          match optional_string_list m "choices" with
-          | Ok xs -> xs
-          | Error _ -> []
-        in
-        (desc, vt, ch)
-    | Ok None | Error _ -> (None, None, [])
+    match item.meta with
+    | None -> (None, None, [])
+    | Some meta ->
+        ( nonblank_opt_str (Some meta.description),
+          nonblank_opt_str (Some meta.value_type),
+          meta.choices )
   in
-  Ok { key; current; default; has_override; description; value_type; choices }
+  Ok
+    {
+      key;
+      current;
+      default;
+      has_override = item.has_override;
+      description;
+      value_type;
+      choices;
+    }
 
 let decode_runtime_params json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* raw = required_list_field body "parameters" in
-  let* parameters = decode_list "parameters" decode_runtime_param_item raw in
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Runtime_params_graphql_t.query_root) =
+    try
+      Ok
+        (Runtime_params_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("runtimeParams GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("runtimeParams GraphQL JSON error: " ^ msg)
+  in
+  let* parameters =
+    decode_list "runtimeParams" decode_runtime_param_item
+      root.Runtime_params_graphql_t.runtime_params
+  in
   Ok { parameters }
 
 (* ── Wave 4 Layer 4: Runtime Lane CRUD, Exact Run Detail, Verifier,

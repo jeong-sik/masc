@@ -297,6 +297,8 @@ let goal_of_yojson : Yojson.Safe.t -> (goal, schema_rejection) result = function
       rejected ~field:"goals"
         ("goal row is not an object: " ^ Yojson.Safe.to_string other_json)
 
+let is_pending_event_id id = not (String.equal id "")
+
 let pending_event_of_yojson = function
   | `Assoc fields as json ->
       let expected = [ "event_id"; "goal_id"; "store_revision"; "ts"; "event_type"; "payload" ] in
@@ -314,7 +316,8 @@ let pending_event_of_yojson = function
                Json_util.get_int json "store_revision", Json_util.get_string json "ts",
                Json_util.assoc_member_opt "payload" json with
          | Some event_id, Some goal_id, Some store_revision, Some recorded_at, Some (`Assoc _ as payload)
-           when event_id <> "" && goal_id <> "" && store_revision > 0 ->
+           when is_pending_event_id event_id && is_pending_event_id goal_id
+                && store_revision > 0 ->
              Ok { event_id; goal_id; store_revision; recorded_at; kind; payload }
          | _ -> rejected ~field:"pending_events" "malformed pending event")
   | _ -> rejected ~field:"pending_events" "pending event must be an object"

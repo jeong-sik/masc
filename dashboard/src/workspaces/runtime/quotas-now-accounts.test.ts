@@ -5,11 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ROUTE } from '../../routes/paths'
 import { enrichQuotaScopes } from './quota-scope-view'
 import { formatPastInstant, formatQuotaInstant } from './quotas-freshness'
-import { NowAccountStandings, NowKeeperLine, type NowStandingsProps } from './quotas-now-accounts'
+import { NowAccountStandings, NowLaneLines, type NowStandingsProps } from './quotas-now-accounts'
 import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
 import type {
   ProviderUsageScope,
   RuntimeAssignment,
+  RuntimeExactLanes,
   RuntimeLaneSnapshot,
   RuntimeResolution,
   RuntimeStanding,
@@ -65,6 +66,7 @@ function propsFor(
   lanes: readonly RuntimeLaneSnapshot[],
   assignments: readonly RuntimeAssignment[] = [],
   overrides: Partial<NowStandingsProps> = {},
+  exactLanes: RuntimeExactLanes = { state: 'read', lanes: [] },
 ): NowStandingsProps {
   const runtimes = rows.map((row) => row.runtime)
   const enriched = enrichQuotaScopes({
@@ -79,7 +81,15 @@ function propsFor(
   return {
     resolved: {
       kind: 'ready',
-      data: { config_path: null, default_route: null, default_runtime: null, runtimes, lanes, assignments },
+      data: {
+        config_path: null,
+        default_route: null,
+        default_runtime: null,
+        runtimes,
+        lanes,
+        exact_lanes: exactLanes,
+        assignments,
+      },
     },
     accounts: { kind: 'ready', data: enriched },
     accountEmails: new Map(),
@@ -108,7 +118,7 @@ describe('the now tab accounts by standing', () => {
     act(() => {
       render(html`
         <div>
-          <${NowKeeperLine} ...${props} />
+          <${NowLaneLines} ...${props} />
           <${NowAccountStandings} ...${props} />
         </div>
       `, { container: host })
@@ -183,6 +193,49 @@ describe('the now tab accounts by standing', () => {
     render(onInspect.mock.calls.at(-1)![0].render(), { container: drawer })
     const named = [...drawer.querySelectorAll('[data-testid="qo-keepers-without-verified-list"] li')].map((li) => li.textContent)
     expect(named).toEqual(['k-held'])
+  })
+
+  it('counts an account only an Exact lane walks as in a lane', () => {
+    const librarian = account('librarian', standingOf('verified'))
+    draw(propsFor([librarian], [], [], {}, {
+      state: 'read',
+      lanes: [{ id: 'librarian_exact', runtime_ids: [librarian.runtime.id] }],
+    }))
+
+    expect(inGroup('verified', 'librarian')).toBe(true)
+    expect(host.querySelector('[data-testid="qo-exact-lane-line"]')).toBeNull()
+  })
+
+  it('names the Exact lanes with no verified account, an empty one included, and only those', () => {
+    const ok = account('ok', standingOf('verified'))
+    const held = account('held', standingOf('deferred', 'window', NOW + 600))
+    const onInspect = vi.fn()
+    draw(propsFor([ok, held], [], [], { onInspect }, {
+      state: 'read',
+      lanes: [
+        { id: 'verifier_exact', runtime_ids: [ok.runtime.id] },
+        { id: 'librarian_exact', runtime_ids: [held.runtime.id] },
+        { id: 'board_attention_exact', runtime_ids: [] },
+      ],
+    }))
+
+    expect(host.querySelector('[data-testid="qo-keeper-line"]')).toBeNull()
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="qo-exact-lanes-without-verified"]')!.click())
+    const drawer = document.createElement('div')
+    render(onInspect.mock.calls.at(-1)![0].render(), { container: drawer })
+    const named = [...drawer.querySelectorAll('[data-testid="qo-exact-lanes-without-verified-list"] li')]
+      .map((li) => li.textContent)
+    expect(named).toEqual(['board_attention_exact', 'librarian_exact'])
+  })
+
+  it('says when the Exact lanes could not be read, and that lane-less accounts were held to Keeper lanes only', () => {
+    const outside = account('outside', standingOf('verified'))
+    draw(propsFor([outside], [], [], {}, { state: 'unavailable', reason: 'registry busy' }))
+
+    expect(host.querySelector('[data-testid="qo-exact-lanes-unread"]')!.textContent).toContain('registry busy')
+    expect(host.querySelector('[data-testid="qo-exact-lanes-without-verified"]')).toBeNull()
+    expect(inGroup('quiet', 'outside')).toBe(true)
+    expect(host.querySelector('[data-testid="qo-now-no-lane-keeper-only"]')).not.toBeNull()
   })
 
   it('links a missing or refused key to that account in the settings, and no other block', () => {

@@ -466,6 +466,10 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
   (* A receipt left open by the previous server names a request no worker of
      this server holds, so it is settled once here and never sent again. *)
   Eio.Fiber.fork ~sw (fun () -> Patchbay_runtime.recover_addon_acts ~config);
+  (* Goal ledger rows ring goal:<id> jacks. The producer reads now, after
+     every ledger write, and after each maintenance pass over the Goal
+     outbox (stages RFC section 7.3). *)
+  let goal_producer = Patchbay_goal_producer.start ~sw ~config in
   Shutdown_hooks.register_lane_addon_shutdown (fun () ->
     match Lane_addon_runtime.detach_native_for_shutdown ~config with
     | Error message ->
@@ -792,7 +796,14 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
         (fun recovery -> Server_transition_outbox_recovery.pulse ~sw recovery source)
         transition_projection
     in
-    let delivery_recovery = Server_maintenance_delivery_recovery.create () in
+    let delivery_recovery =
+      Server_maintenance_delivery_recovery.create
+        ~on_settled:(fun ~base_path:_ -> function
+          | Server_maintenance_delivery_recovery.Goal_settled _ ->
+            Patchbay_goal_producer.wake goal_producer
+          | Server_maintenance_delivery_recovery.Broadcast_settled _ -> ())
+        ()
+    in
     let reconcile_broadcast_mentions () =
       Server_maintenance_delivery_recovery.pulse ~sw
         ~config:(Mcp_server.workspace_config state) delivery_recovery Broadcast_mentions

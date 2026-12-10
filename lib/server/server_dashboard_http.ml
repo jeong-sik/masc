@@ -213,8 +213,7 @@ let dashboard_memory_http_payload ?config ~reader ~actor request : Dashboard_cac
 
 
 (** Read the resolved-history page bounds. [?limit=<rows>] caps the returned
-    decisions and [?window=<minutes>] caps how far back they may be dated,
-    matching the [?window=] idiom of {!dashboard_gate_tool_events_http_json}.
+    decisions and [?window=<minutes>] caps how far back they may be dated.
     Both are clamped by the approval queue, which owns the bounds; the clamp
     here only keeps a hostile query from allocating before that. [offset] and
     [status_filter] used to be parsed and cache-keyed here while the projection
@@ -263,18 +262,6 @@ let dashboard_gate_http_payload request ~base_path : Dashboard_cache.cached_payl
   Dashboard_cache.get_or_compute_payload
     ~preparation:Dashboard_cache.Http_encodings
     cache_key ~ttl:dashboard_projection_cache_ttl_s compute
-;;
-
-(** Read the optional [?window=<minutes>] query param.
-    Defaults to 60 minutes; clamped to [5..1440]. *)
-let dashboard_gate_tool_events_http_json request ~base_path : Yojson.Safe.t =
-  let window =
-    int_query_param request "window" ~default:60 |> clamp ~min_v:5 ~max_v:1440
-  in
-  Dashboard_gate_metrics.gate_tool_events_json
-    ~base_path
-    ~window_minutes:window
-    ()
 ;;
 
 (* Both the HTTP/1 router and the H2 gateway serve this projection, and the H2

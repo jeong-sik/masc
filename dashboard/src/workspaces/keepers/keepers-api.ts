@@ -330,6 +330,7 @@ function decodeTurnPreview(raw: unknown): KeeperActiveTurnPreview | null {
     text_tail: textTail,
     last_tool: lastTool,
     last_failure: asStr(raw.last_failure),
+    runtime_id: asStr(raw.runtime_id),
     updated_at_unix: updatedAt,
     revision: revision !== null && Number.isInteger(revision) && revision >= 1 ? revision : null,
   }

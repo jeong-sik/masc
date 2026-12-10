@@ -1,0 +1,133 @@
+// @vitest-environment happy-dom
+import { html } from '../../lib/html'
+import { act, render } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Observed } from '../../core'
+import { keeperPath } from '../../routes/paths'
+import { NO_FLEET_TURN_PREVIEWS } from '../keepers/fleet-turn-previews'
+import type { KeeperActiveTurnPreview, TurnOpenActivity } from '../keepers/types'
+import { enrichQuotaScopes } from './quota-scope-view'
+import { accountTitlesByScopeId } from './quotas-overview-model'
+import type { OverviewRead } from './quotas-overview-parts'
+import { NowRunningTurns, type NowRunningTurnsProps } from './quotas-now-running'
+import type { KeeperTurnRead } from './running-turns-view'
+import { standingOf } from './runtime-standing.test-fixture'
+import type { ProviderUsageScope, RuntimeResolution, RuntimeResolvedPayload } from './types'
+
+const NOW = 1_700_000_000
+
+const runtime = (id: string, provider: string, model: string): RuntimeResolution => ({
+  id, provider, provider_id: id.split('.')[0] ?? id, model, effective_max_context: 200_000,
+  max_context_source: 'capability', max_output_tokens: null, is_local: false, is_default: false,
+  quota_rest: null, standing: standingOf('verified'), last_success: null,
+})
+const runtimes = [runtime('cc.opus', 'Claude Code', 'claude-opus-5-5'), runtime('zai.glm', 'Z.AI Coding', 'glm-5.3-flash')]
+const scope: ProviderUsageScope = {
+  scope: 'account:cc', scope_id: 'cc', credential_source: { kind: 'env', name: 'CC_KEY' }, runtime_ids: ['cc.opus'],
+  credential_state: 'configured', providers: [{ id: 'cc', display_name: 'Claude Code' }],
+  standing: standingOf('verified'), state: 'not_reported_since_start', windows: [],
+}
+const enriched = enrichQuotaScopes({
+  scopes: [scope], accountEmails: new Map(), runtimes, lanes: [], assignments: [], history: null, nowUnix: NOW,
+})
+const resolved: OverviewRead<RuntimeResolvedPayload> = {
+  kind: 'ready',
+  data: {
+    config_path: null, default_route: null, default_runtime: null, runtimes, lanes: [],
+    exact_lanes: { state: 'read', lanes: [] }, assignments: [],
+  },
+}
+
+const preview = (over: Partial<KeeperActiveTurnPreview>): KeeperActiveTurnPreview => ({
+  status_text: 'said by the server', activity: 'waiting', open_activities: [], preparation: null, work_context: null,
+  text_tail: '', last_tool: null, last_failure: null, runtime_id: null, updated_at_unix: NOW - 5, revision: 1, ...over,
+})
+const tool = (name: string): TurnOpenActivity => ({
+  kind: 'tool', tool_use_id: null, name, stage: 'executing', started_at_unix: NOW - 9, since_unix: NOW - 9, cohort: null, reach: null,
+})
+const inTurn = (p: KeeperActiveTurnPreview): KeeperTurnRead => ({
+  status: 'ok', active: { lane: 'main', owner_key: 'owner', started_at_unix: NOW - 60, preview: p },
+})
+const turnsOf = (rows: ReadonlyArray<readonly [string, KeeperTurnRead]>): Observed<ReadonlyMap<string, KeeperTurnRead>> =>
+  ({ kind: 'value', data: new Map(rows), stale: false, updatedAt: NOW * 1000 })
+
+describe('the turns running now on the now tab (RFC quotas D2)', () => {
+  let host: HTMLElement
+
+  beforeEach(() => {
+    host = document.createElement('div')
+    document.body.appendChild(host)
+  })
+
+  afterEach(() => {
+    render(null, { container: host })
+    host.remove()
+  })
+
+  const draw = (over: Partial<NowRunningTurnsProps>) => {
+    const props: NowRunningTurnsProps = {
+      turns: turnsOf([]), previews: NO_FLEET_TURN_PREVIEWS, resolved,
+      accounts: { kind: 'ready', data: enriched }, accountEmails: new Map(), onNavigate: () => {}, ...over,
+    }
+    act(() => {
+      render(html`<${NowRunningTurns} ...${props} />`, { container: host })
+    })
+  }
+  const cell = (keeper: string, part: string) =>
+    host.querySelector(`[data-testid="qo-now-turn-${keeper}"] [data-testid="qo-now-turn-${part}"]`)?.textContent?.trim()
+
+  it('lists each open turn with its activity, account and model, in Keeper order', () => {
+    const onNavigate = vi.fn()
+    draw({
+      onNavigate,
+      turns: turnsOf([
+        ['zeta', inTurn(preview({ activity: 'streaming', runtime_id: 'cc.opus' }))],
+        ['alpha', inTurn(preview({ activity: 'tool', runtime_id: 'zai.glm', open_activities: [tool('Bash')] }))],
+        ['resting', { status: 'ok', active: null }],
+      ]),
+    })
+
+    const rows = [...host.querySelectorAll('[data-testid^="qo-now-turn-"][data-activity]')]
+    expect(rows.map((row) => [row.getAttribute('data-testid'), row.getAttribute('data-activity')])).toEqual([
+      ['qo-now-turn-alpha', 'tool'],
+      ['qo-now-turn-zeta', 'streaming'],
+    ])
+    expect(host.querySelector('[data-testid="qo-now-running-head"]')?.textContent).toBe('턴 2 · 받는 중 1 · 도구 1')
+    expect(cell('alpha', 'activity')).toBe('도구 Bash')
+    // A runtime no account names is shown by its provider.
+    expect(cell('alpha', 'account')).toBe('Z.AI Coding')
+    expect(cell('alpha', 'model')).toBe('glm-5.3-flash')
+    expect(cell('zeta', 'account')).toBe(accountTitlesByScopeId(enriched, new Map()).get(enriched[0]!.key))
+    expect(cell('zeta', 'model')).toBe('claude-opus-5-5')
+
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="qo-now-turn-zeta"] .qo-now-turn-keeper')!.click())
+    expect(onNavigate).toHaveBeenCalledWith(keeperPath('zeta', 'chat'))
+  })
+
+  it('names the provider where no account is read, and leaves a turn before its attempt blank', () => {
+    draw({
+      accounts: { kind: 'admin_only' },
+      turns: turnsOf([
+        ['alpha', inTurn(preview({ activity: 'streaming', runtime_id: 'cc.opus' }))],
+        ['early', inTurn(preview({ activity: 'preparing' }))],
+      ]),
+    })
+
+    expect(cell('alpha', 'account')).toBe('Claude Code')
+    expect(cell('early', 'activity')).toBe('준비')
+    expect(cell('early', 'account')).toBe('—')
+    expect(cell('early', 'model')).toBe('—')
+  })
+
+  it('says when nothing runs, which turns it could not read, and when the read failed', () => {
+    draw({ turns: turnsOf([['resting', { status: 'ok', active: null }], ['lost', { status: 'unavailable', active: null }]]) })
+    expect(host.querySelector('[data-testid="qo-now-running-none"]')?.textContent).toBe('지금 도는 턴이 없어요.')
+    expect(host.querySelector('[data-testid="qo-now-running-head"]')?.textContent).toBe('턴 0')
+    expect(host.querySelector('[data-testid="qo-now-running-unread"]')?.textContent?.replace(/\s+/g, ' ').trim())
+      .toBe('턴을 읽지 못한 Keeper 1 · lost')
+
+    draw({ turns: { kind: 'failed', retryable: true, error: { kind: 'network', status: null, code: null, message: 'offline', retryable: true } } })
+    expect(host.querySelector('[data-testid="qo-now-running"]')?.textContent).toContain('턴 조회 오류: offline')
+    expect(host.querySelector('[data-testid="qo-now-running-head"]')).toBeNull()
+  })
+})

@@ -264,9 +264,11 @@ type ledger_row = {
   recorded : recorded;
 }
 
+let is_text_value value = not (String.equal (String.trim value) "")
+
 let text_field payload name =
   match Json_util.assoc_member_opt name payload with
-  | Some (`String value) when String.trim value <> "" -> Ok value
+  | Some (`String value) when is_text_value value -> Ok value
   | Some _ | None -> Error (name ^ " must be a non-blank string")
 
 let phase_field payload =
@@ -291,6 +293,8 @@ let outcome_field payload =
   match review_outcome_of_string verdict with
   | Some outcome -> Ok outcome
   | None -> Error ("unknown review verdict " ^ verdict)
+
+let is_row_id = Goal_document.is_pending_event_id
 
 let ledger_row_of_line line =
   let open Result.Syntax in

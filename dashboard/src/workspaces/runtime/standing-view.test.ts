@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
-import { groupAccountsByStanding, keepersWithoutVerifiedAccount } from './standing-view'
+import { exactLanesWithoutVerifiedAccount, groupAccountsByStanding, keepersWithoutVerifiedAccount } from './standing-view'
 import type { ProviderUsageScope, RuntimeAssignment, RuntimeStanding } from './types'
 
 function account(scopeId: string, runtimeIds: readonly string[], standing: RuntimeStanding | null): ProviderUsageScope {
@@ -89,5 +89,23 @@ describe('keepersWithoutVerifiedAccount', () => {
   it('counts a Keeper whose lane only has unverified accounts', () => {
     expect(keepersWithoutVerifiedAccount([assigned('new', 'lane-c')], lanes, [account('c', ['c.one'], UNVERIFIED)]))
       .toEqual(['new'])
+  })
+})
+
+describe('exactLanesWithoutVerifiedAccount', () => {
+  it('holds an Exact lane to the Keeper line rule: any runtime of a verified account covers it, none does not', () => {
+    const accounts = [
+      // The lane walks b.one; account b is verified through its other runtime.
+      account('b', ['b.one', 'b.two'], standingOf('verified')),
+      account('c', ['c.one'], standingOf('deferred', 'rate', 1_000)),
+    ]
+    expect(exactLanesWithoutVerifiedAccount(
+      [
+        { id: 'verifier_exact', runtime_ids: ['b.one'] },
+        { id: 'librarian_exact', runtime_ids: ['c.one'] },
+        { id: 'board_attention_exact', runtime_ids: [] },
+      ],
+      accounts,
+    )).toEqual(['board_attention_exact', 'librarian_exact'])
   })
 })

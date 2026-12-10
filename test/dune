@@ -2716,6 +2716,7 @@
 (include stanzas/test_patchbay_scenarios_walk.inc)
 (include stanzas/test_patchbay_reseat.inc)
 (include stanzas/test_patchbay_goal_source.inc)
+(include stanzas/test_patchbay_goal_producer.inc)
 (include stanzas/test_patchbay_loop_guard.inc)
 (include stanzas/test_patchbay_pending_wake.inc)
 (include stanzas/test_patchbay_slots.inc)
@@ -2801,7 +2802,7 @@
 
 (include stanzas/test_dashboard_gate_cli_lane.inc)
 
-(include stanzas/test_dashboard_gate_metrics.inc)
+(include stanzas/test_keeper_gate_tool_events.inc)
 
 (include stanzas/test_dashboard_keeper_metrics_10286.inc)
 

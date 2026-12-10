@@ -5,6 +5,11 @@ Walks from [query_root] in each target in [DEFAULT_TARGETS] (or a single
 explicit [--atd/--mli/--ml/--operation-name] override) and writes the paired
 [*_graphql_query.mli] and [*_graphql_query.ml] modules.
 
+A query that takes arguments declares a record [query_variables] in its ATD.
+Each field is a required GraphQL variable of the same JSON name (int, string,
+float or bool), passed to the one field of [query_root] as an argument of that
+name, and [get_path] takes each as a labelled argument.
+
 Usage:
   python3 scripts/gen_tui_graphql_query.py          # regenerate all targets
   python3 scripts/gen_tui_graphql_query.py --check  # exit 1 on any drift
@@ -20,6 +25,17 @@ import urllib.parse
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 ROOT_TYPE = "query_root"
+# Optional record of query variables. Each field becomes a required GraphQL
+# variable of the same JSON name, passed to the one field of [query_root] as
+# an argument of that name.
+VARIABLES_TYPE = "query_variables"
+# ATD scalar -> (GraphQL scalar, Yojson constructor) for a query variable.
+VARIABLE_SCALARS = {
+    "int": ("Int", "Int"),
+    "string": ("String", "String"),
+    "float": ("Float", "Float"),
+    "bool": ("Boolean", "Bool"),
+}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -68,6 +84,13 @@ DEFAULT_TARGETS: tuple[Target, ...] = (
         description="Keeper tool approvals",
     ),
     Target(
+        atd=REPO_ROOT / "lib/masc_tui/protocol/keeper_late_approval_attempts_graphql.atd",
+        mli=REPO_ROOT / "lib/masc_tui/protocol/keeper_late_approval_attempts_graphql_query.mli",
+        ml=REPO_ROOT / "lib/masc_tui/protocol/keeper_late_approval_attempts_graphql_query.ml",
+        operation_name="TuiKeeperLateApprovalAttemptsQuery",
+        description="Keeper late approval attempts",
+    ),
+    Target(
         atd=REPO_ROOT / "lib/masc_tui/protocol/harness_health_graphql.atd",
         mli=REPO_ROOT / "lib/masc_tui/protocol/harness_health_graphql_query.mli",
         ml=REPO_ROOT / "lib/masc_tui/protocol/harness_health_graphql_query.ml",
@@ -75,11 +98,25 @@ DEFAULT_TARGETS: tuple[Target, ...] = (
         description="harness health",
     ),
     Target(
+        atd=REPO_ROOT / "lib/masc_tui/protocol/presets_graphql.atd",
+        mli=REPO_ROOT / "lib/masc_tui/protocol/presets_graphql_query.mli",
+        ml=REPO_ROOT / "lib/masc_tui/protocol/presets_graphql_query.ml",
+        operation_name="TuiPresetsQuery",
+        description="prompt presets",
+    ),
+    Target(
         atd=REPO_ROOT / "lib/masc_tui/protocol/tasks_graphql.atd",
         mli=REPO_ROOT / "lib/masc_tui/protocol/tasks_graphql_query.mli",
         ml=REPO_ROOT / "lib/masc_tui/protocol/tasks_graphql_query.ml",
         operation_name="TuiTasksQuery",
         description="tasks",
+    ),
+    Target(
+        atd=REPO_ROOT / "lib/masc_tui/protocol/gate_tool_events_graphql.atd",
+        mli=REPO_ROOT / "lib/masc_tui/protocol/gate_tool_events_graphql_query.mli",
+        ml=REPO_ROOT / "lib/masc_tui/protocol/gate_tool_events_graphql_query.ml",
+        operation_name="TuiGateToolEventsQuery",
+        description="gate tool events",
     ),
 )
 
@@ -96,6 +133,8 @@ class Field:
     ocaml_name: str
     wire_name: str
     base_type: str
+    # [nullable] or [option] in the ATD type.
+    optional: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -204,7 +243,15 @@ def parse_record_body(name: str, body: str) -> RecordDef:
         ocaml_name = ANNOT_RE.sub(" ", lhs).strip().split()[0]
         wire_name = extract_json_name(lhs, ocaml_name)
         base_type = unwrap_base_type(rhs)
-        fields.append(Field(ocaml_name=ocaml_name, wire_name=wire_name, base_type=base_type))
+        optional = any(t in {"nullable", "option"} for t in ANNOT_RE.sub(" ", rhs).split())
+        fields.append(
+            Field(
+                ocaml_name=ocaml_name,
+                wire_name=wire_name,
+                base_type=base_type,
+                optional=optional,
+            )
+        )
     if not fields:
         raise ValueError(f"ATD record '{name}' has no fields")
     return RecordDef(name=name, fields=tuple(fields))
@@ -283,6 +330,7 @@ def render_selection(
     type_name: str,
     indent: int,
     stack: tuple[str, ...],
+    root_args: str = "",
 ) -> list[str]:
     if type_name in stack:
         raise ValueError(f"Cyclic ATD type reference: {' -> '.join(stack + (type_name,))}")
@@ -305,7 +353,8 @@ def render_selection(
                 if isinstance(child, SumDef) and not child.is_union:
                     lines.append(f"{pad}{field.wire_name}")
                 else:
-                    lines.append(f"{pad}{field.wire_name} {{")
+                    args = root_args if type_name == ROOT_TYPE else ""
+                    lines.append(f"{pad}{field.wire_name}{args} {{")
                     lines.extend(render_selection(defs, field.base_type, indent + 1, next_stack))
                     lines.append(f"{pad}}}")
     else:
@@ -334,6 +383,64 @@ def ocaml_string_literal(value: str) -> str:
     return f'"{escaped}"'
 
 
+def parse_variables(
+    defs: dict[str, RecordDef | SumDef], atd_path: pathlib.Path
+) -> tuple[Field, ...]:
+    """Fields of [query_variables], or () when the query has no variables."""
+    record = defs.get(VARIABLES_TYPE)
+    if record is None:
+        return ()
+    if not isinstance(record, RecordDef):
+        raise ValueError(f"{atd_path}: '{VARIABLES_TYPE}' must be a record")
+    root = defs[ROOT_TYPE]
+    assert isinstance(root, RecordDef)
+    if len(root.fields) != 1:
+        raise ValueError(
+            f"{atd_path}: '{VARIABLES_TYPE}' are the arguments of one root field, "
+            f"but '{ROOT_TYPE}' has {len(root.fields)}"
+        )
+    for field in record.fields:
+        if field.optional:
+            raise ValueError(
+                f"{atd_path}: '{VARIABLES_TYPE}.{field.ocaml_name}' is nullable; "
+                "optional variables are not supported"
+            )
+        if field.base_type not in VARIABLE_SCALARS:
+            raise ValueError(
+                f"{atd_path}: '{VARIABLES_TYPE}.{field.ocaml_name}' has type "
+                f"'{field.base_type}'; expected one of {sorted(VARIABLE_SCALARS)}"
+            )
+    return record.fields
+
+
+def get_path_declarations(variables: tuple[Field, ...]) -> tuple[str, str]:
+    """(mli signature, ml parameters) of [get_path]."""
+    if not variables:
+        return "string", ""
+    labels = [f"{v.ocaml_name}:{v.base_type}" for v in variables]
+    params = " ".join(f"~{v.ocaml_name}" for v in variables)
+    return " -> ".join(labels) + " -> string", f" {params}"
+
+
+def get_path_body(prefix: str, variables: tuple[Field, ...]) -> str:
+    if not variables:
+        return f"  {ocaml_string_literal(prefix)}\n"
+    entries = "\n".join(
+        f"          ({ocaml_string_literal(v.wire_name)}, `{VARIABLE_SCALARS[v.base_type][1]} {v.ocaml_name});"
+        for v in variables
+    )
+    return (
+        "  let variables =\n"
+        "    Yojson.Safe.to_string\n"
+        "      (`Assoc\n"
+        "         [\n"
+        f"{entries}\n"
+        "         ])\n"
+        "  in\n"
+        f"  {ocaml_string_literal(prefix + '&variables=')} ^ Wire_common.percent_encode variables\n"
+    )
+
+
 def generate_modules(
     atd_path: pathlib.Path,
     *,
@@ -343,10 +450,32 @@ def generate_modules(
     defs = parse_atd(atd_path.read_text(encoding="utf-8"))
     if ROOT_TYPE not in defs or not isinstance(defs[ROOT_TYPE], RecordDef):
         raise ValueError(f"Expected record type '{ROOT_TYPE}' in {atd_path}")
-    body_lines = render_selection(defs, ROOT_TYPE, indent=1, stack=())
-    query = f"query {operation_name} {{\n" + "\n".join(body_lines) + "\n}\n"
+    variables = parse_variables(defs, atd_path)
+    root_args = (
+        "(" + ", ".join(f"{v.wire_name}: ${v.wire_name}" for v in variables) + ")"
+        if variables
+        else ""
+    )
+    var_decls = (
+        "("
+        + ", ".join(
+            f"${v.wire_name}: {VARIABLE_SCALARS[v.base_type][0]}!" for v in variables
+        )
+        + ")"
+        if variables
+        else ""
+    )
+    body_lines = render_selection(
+        defs, ROOT_TYPE, indent=1, stack=(), root_args=root_args
+    )
+    query = f"query {operation_name}{var_decls} {{\n" + "\n".join(body_lines) + "\n}\n"
+    if root_args and root_args not in query:
+        raise ValueError(
+            f"{atd_path}: the '{ROOT_TYPE}' field must be an object or union to take arguments"
+        )
     compact = compact_graphql(query)
-    get_path = "/graphql?query=" + urllib.parse.quote(compact, safe="")
+    get_prefix = "/graphql?query=" + urllib.parse.quote(compact, safe="")
+    get_path_type, get_path_params = get_path_declarations(variables)
 
     try:
         rel_atd = atd_path.resolve().relative_to(REPO_ROOT.resolve()).as_posix()
@@ -366,15 +495,20 @@ def generate_modules(
         + f"(** Formatted GraphQL query derived from [{atd_path.name}]. *)\n\n"
         + "val compact_query : string\n"
         + "(** Single-line whitespace-compacted query used on [GET /graphql]. *)\n\n"
-        + "val get_path : string\n"
-        + "(** Percent-encoded [GET /graphql?query=...] path for ETag/304 revalidation. *)\n"
+        + f"val get_path : {get_path_type}\n"
+        + "(** Percent-encoded [GET /graphql?query=...] path for ETag/304 revalidation"
+        + (
+            ";\n    the labelled arguments are the query variables. *)\n"
+            if variables
+            else ". *)\n"
+        )
     )
     ml = (
         header
         + f"let operation_name = {ocaml_string_literal(operation_name)}\n\n"
         + f"let query =\n  {ocaml_string_literal(query)}\n\n"
         + f"let compact_query =\n  {ocaml_string_literal(compact)}\n\n"
-        + f"let get_path =\n  {ocaml_string_literal(get_path)}\n"
+        + f"let get_path{get_path_params} =\n{get_path_body(get_prefix, variables)}"
     )
     return mli, ml
 

@@ -142,6 +142,9 @@ type review_outcome =
       (** The criterion changed before the judgment was published: the row
           names the criterion that was judged, not the Goal's. *)
 
+val review_outcome_to_string : review_outcome -> string
+(** The row's [verdict] spelling. *)
+
 type recorded =
   | Created_recorded
   | Updated_recorded
@@ -165,6 +168,15 @@ type ledger_row = {
   goal_id : string;
   recorded : recorded;
 }
+
+val is_text_value : string -> bool
+(** Whether a string may stand as a row's text field, such as
+    [criterion_revision]: it is not blank. {!ledger_row_of_line} reads text
+    fields by it. *)
+
+val is_row_id : string -> bool
+(** The rule {!ledger_row_of_line} holds a row's [event_id] and [goal_id]
+    to. *)
 
 val ledger_row_of_line : string -> (ledger_row, string) result
 (** One complete line, without its line break. [Error] says why the line is

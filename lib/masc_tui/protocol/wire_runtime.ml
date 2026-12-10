@@ -114,6 +114,7 @@ let skills_refresh_path = "/api/v1/skills/refresh"
 let async_requests_path = "/api/v1/async-requests"
 let prompts_path = "/api/v1/prompts"
 let presets_path = "/api/v1/presets"
+let presets_listing_path = Presets_graphql_query.get_path
 
 let preset_show_path ~name =
   "/api/v1/presets/show?name=" ^ percent_encode (String.trim name)
@@ -6999,53 +7000,53 @@ let encode_preset_save ~name ~description =
 
 let encode_preset_name ~name = `Assoc [ ("name", `String (String.trim name)) ]
 
-let decode_preset_manifest item =
-  let* name = required_nonblank_string item "name" in
-  let description =
-    match optional_string_field item "description" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  let created_at =
-    match optional_string_field item "created_at" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  let gi k =
-    match optional_int_field item k with
-    | Ok (Some n) -> n
-    | Ok None | Error _ -> 0
-  in
-  let* override_keys = optional_string_list item "override_keys" in
-  let* keepers = optional_string_list item "keepers" in
-  Ok
-    {
-      name;
-      description;
-      created_at;
-      override_count = gi "override_count";
-      override_keys;
-      keepers;
-      assignment_count = gi "assignment_count";
-      lane_count = gi "lane_count";
-    }
+let decode_preset_manifest_graphql (row : Presets_graphql_t.preset_manifest) :
+    (preset_manifest, string) result =
+  let name = String.trim row.name in
+  if String.equal name "" then
+    Error "presets.presets[].name must not be blank"
+  else
+    Ok
+      ({
+         name;
+         description = row.description;
+         created_at = row.created_at;
+         override_count = row.override_count;
+         override_keys = row.override_keys;
+         keepers = row.keepers;
+         assignment_count = row.assignment_count;
+         lane_count = row.lane_count;
+       }
+        : preset_manifest)
 
 let decode_presets_listing json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* raw_presets = required_list_field body "presets" in
-  let* presets = decode_list "presets" decode_preset_manifest raw_presets in
-  let* raw_unreadable = optional_list_field body "unreadable" in
-  let* unreadable =
-    decode_list "unreadable"
-      (fun item ->
-        let* name = required_string_field item "name" in
-        let reason =
-          match optional_string_field item "reason" with
-          | Ok (Some r) -> r
-          | Ok None | Error _ -> ""
-        in
-        Ok { name; reason })
-      raw_unreadable
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Presets_graphql_t.query_root) =
+    try
+      Ok
+        (Presets_graphql_j.read_query_root
+           (Yojson.Safe.init_lexer ())
+           (Lexing.from_string (Yojson.Safe.to_string normalized)))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("presets GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg -> Error ("presets GraphQL JSON error: " ^ msg)
+  in
+  let listing = root.Presets_graphql_t.presets in
+  let* presets =
+    List.fold_left
+      (fun acc row ->
+        let* xs = acc in
+        let* decoded = decode_preset_manifest_graphql row in
+        Ok (decoded :: xs))
+      (Ok []) listing.presets
+    |> Result.map List.rev
+  in
+  let unreadable =
+    List.map
+      (fun (u : Presets_graphql_t.preset_unreadable) ->
+        ({ name = u.name; reason = u.reason } : preset_unreadable))
+      listing.unreadable
   in
   Ok { presets; unreadable }
 

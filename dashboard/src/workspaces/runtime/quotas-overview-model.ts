@@ -4,12 +4,10 @@
  *   `EnrichedQuotaScope.isUsable` (from the server's account standing),
  *   keeping each account's windows together, and collapsing multi-account official
  *   client logins without raw connection-hash spam.
- * - Live admission slot pools (`poolView`).
  *
  * The clock is passed explicitly (`nowUnix`), so every function here is pure.
  */
 
-import type { ProviderAdmissionPool } from '../../api/schemas/runtime-resolved'
 import { formatReleaseSummary } from './quota-rest-groups'
 import {
   utilizationToPct,
@@ -818,106 +816,5 @@ export function buildProviderPoolView(
     silentScopes: silentItems,
     providerTitleById,
     runtimeProviderTitleById,
-  }
-}
-
-// ── 지금 도는 요청 ──
-
-export type PoolRow =
-  | {
-      readonly kind: 'read'
-      readonly pool: string
-      readonly runtimeIds: readonly string[]
-      readonly active: number
-      readonly max: number
-      readonly queue: number
-    }
-  /** No scheduler answered for the pool: its counts are unknown, not zero. */
-  | { readonly kind: 'unread'; readonly pool: string; readonly runtimeIds: readonly string[] }
-
-export interface PoolView {
-  /** Pools with a queue first, then the fullest. Unread pools last. */
-  readonly rows: readonly PoolRow[]
-  /** The rows to show at once, in the same order: pools running or queueing
-   *  a request, and pools no scheduler answered for. */
-  readonly busy: readonly PoolRow[]
-  /** Pools with nothing running and nothing waiting, in the same order. */
-  readonly idle: readonly PoolRow[]
-  readonly active: number
-  readonly max: number
-  readonly queue: number
-  readonly unread: number
-}
-
-/** What a pool row is doing, which its border and motion show:
- *  - running: a request runs in it now (a queue may wait behind it);
- *  - queued: nothing runs, and a request waits;
- *  - idle: nothing runs and nothing waits;
- *  - unread: no scheduler answered, so its counts are unknown. */
-export type PoolState = 'running' | 'queued' | 'idle' | 'unread'
-
-export function poolState(row: PoolRow): PoolState {
-  switch (row.kind) {
-    case 'read':
-      if (row.active > 0) return 'running'
-      return row.queue > 0 ? 'queued' : 'idle'
-    case 'unread':
-      return 'unread'
-  }
-}
-
-/** A pool that runs nothing and has nothing waiting. A pool no scheduler
- *  answered for is not idle: its counts are unknown. */
-function isIdle(row: PoolRow): boolean {
-  return poolState(row) === 'idle'
-}
-
-function poolOrder(a: PoolRow, b: PoolRow): number {
-  if (a.kind === 'read' && b.kind === 'read') {
-    return b.queue - a.queue || b.active / Math.max(b.max, 1) - a.active / Math.max(a.max, 1)
-  }
-  if (a.kind === 'read') return -1
-  if (b.kind === 'read') return 1
-  return 0
-}
-
-export function poolView(pools: readonly ProviderAdmissionPool[]): PoolView {
-  const rows: PoolRow[] = pools.map((pool) =>
-    pool.snapshot === null
-      ? { kind: 'unread', pool: pool.pool, runtimeIds: pool.runtime_ids }
-      : {
-          kind: 'read',
-          pool: pool.pool,
-          runtimeIds: pool.runtime_ids,
-          active: pool.snapshot.active,
-          max: pool.snapshot.max_slots,
-          queue: pool.snapshot.queue_length,
-        })
-  // Array.prototype.sort is stable, so equal pools keep the server's order.
-  rows.sort(poolOrder)
-  let active = 0
-  let max = 0
-  let queue = 0
-  let unread = 0
-  for (const row of rows) {
-    switch (row.kind) {
-      case 'read':
-        active += row.active
-        max += row.max
-        queue += row.queue
-        break
-      case 'unread':
-        unread += 1
-        break
-    }
-  }
-  return {
-    rows,
-    busy: rows.filter((row) => !isIdle(row)),
-    idle: rows.filter(isIdle),
-    active,
-    max,
-    queue,
-    unread,
   }
 }

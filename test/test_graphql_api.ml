@@ -584,6 +584,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("goalVerificationRuns", "{ goalVerificationRuns { generatedAt } }")
     ; ("runtimeObservables", "{ runtimeObservables { lastWriteUnixtime } }")
     ; ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
+    ; ("presets", "{ presets { presets { name } } }")
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
     ];
@@ -633,6 +634,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; "keeperToolApprovals"
     ; "cacheStats"
     ; "runtimeDefaults"
+    ; "presets"
     ; "taskLoop"
     ; "harnessHealth"
     ; "tasks"
@@ -1940,6 +1942,7 @@ let test_runtime_defaults_query () =
         ("player denied on Query." ^ label)
         true (List.length errs >= 1))
     [ ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
+    ; ("presets", "{ presets { presets { name } } }")
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
     ]
@@ -2070,6 +2073,50 @@ let test_task_loop_query_and_enum_variable () =
 
 (* 19. Query.harnessHealth exposes closed rail/gate/decision enums, exact
        calibration math, modelIdentityObservation, and separate decision+reason. *)
+(* Query.gateToolEvents: an absent window is one hour, a window outside
+   [5, 1440] is clamped to it, and the approval queue is a union whose
+   readable member carries the depth. *)
+let test_gate_tool_events_query () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path:_ ~config ->
+  Alcotest.(check bool)
+    "field_permissions declares Query.gateToolEvents as CanReadState" true
+    (List.exists
+       (fun (parent, field, perm) ->
+         parent = "Query" && field = "gateToolEvents"
+         && perm = Masc_domain.CanReadState)
+       Graphql_api.field_permissions);
+  let window_minutes ?variables_json () =
+    exec_ok ~config ?variables_json
+      "query Window($w: Int) { gateToolEvents(windowMinutes: $w) { \
+       windowMinutes } }"
+    |> member "data" |> member "gateToolEvents" |> member "windowMinutes"
+    |> to_int
+  in
+  let with_window w = `Assoc [ ("w", `Int w) ] in
+  Alcotest.(check int) "an absent window is one hour" 60 (window_minutes ());
+  Alcotest.(check int)
+    "a window below the floor is clamped to it" 5
+    (window_minutes ~variables_json:(with_window 1) ());
+  Alcotest.(check int)
+    "a window above the ceiling is clamped to it" 1440
+    (window_minutes ~variables_json:(with_window 99999) ());
+  Alcotest.(check int)
+    "a window in range is kept" 180
+    (window_minutes ~variables_json:(with_window 180) ());
+  let queue =
+    exec_ok ~config
+      "{ gateToolEvents { approvalQueue { __typename ... on GateApprovalQueue \
+       { depth } } } }"
+    |> member "data" |> member "gateToolEvents" |> member "approvalQueue"
+  in
+  Alcotest.(check string)
+    "a readable queue is the GateApprovalQueue member" "GateApprovalQueue"
+    (queue |> member "__typename" |> to_string);
+  Alcotest.(check int)
+    "a fresh workspace has no pending approval" 0
+    (queue |> member "depth" |> to_int)
+
 let test_harness_health_query () =
   with_workspace @@ fun ~base_path ~config ->
   let query =
@@ -5103,6 +5150,63 @@ let gql_float_opt = function
       Alcotest.failf "expected JSON float/int/null, got %s"
         (Yojson.Safe.to_string other)
 
+(* Query.patchbay shows why the Goal ledger producer does not read on: null
+   while it reads, the row the engine refused, a ledger it could not read, a
+   pass that raised, or that its file cannot be read. *)
+let test_patchbay_goal_producer_hold () =
+  with_workspace @@ fun ~base_path ~config ->
+  let path =
+    Masc.Patchbay_runtime.goal_producer_file_path
+      ~config_root:(Config_dir_resolver.config_root_path_for_base_path ~base_path)
+  in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  let hold () =
+    exec_ok ~config ~allow_mutations:false
+      {|{ patchbay { goalProducerHold { __typename
+          ... on PatchbayGoalProducerRefused { eventId refusal detail since }
+          ... on PatchbayGoalProducerLedgerUnreadable { detail since }
+          ... on PatchbayGoalProducerPassRaised { detail since }
+          ... on PatchbayGoalProducerFileUnreadable { detail } } } }|}
+    |> gql_member "data" |> gql_member "patchbay" |> gql_member "goalProducerHold"
+  in
+  (match hold () with
+   | `Null -> ()
+   | other -> Alcotest.failf "expected null without a file, got %s" (Yojson.Safe.to_string other));
+  write_raw path
+    {|{"cursor":{"kind":"start_of_file"},"goals":{},"held":null}|};
+  (match hold () with
+   | `Null -> ()
+   | other -> Alcotest.failf "expected null while reading, got %s" (Yojson.Safe.to_string other));
+  write_raw path
+    {|{"cursor":{"kind":"start_of_file"},"goals":{},"held":{"kind":"engine_refused_row","event_id":"row-7","refusal":"state_malformed","detail":"bad state","since":1700000000.5}}|};
+  let refused = hold () in
+  Alcotest.(check string) "the refused row" "PatchbayGoalProducerRefused"
+    (gql_string (gql_member "__typename" refused));
+  Alcotest.(check string) "its event id" "row-7" (gql_string (gql_member "eventId" refused));
+  Alcotest.(check string) "the refusal" "STATE_MALFORMED" (gql_string (gql_member "refusal" refused));
+  Alcotest.(check string) "the detail" "bad state" (gql_string (gql_member "detail" refused));
+  Alcotest.(check (option (float 0.))) "since" (Some 1700000000.5)
+    (gql_float_opt (gql_member "since" refused));
+  List.iter
+    (fun (kind, typename) ->
+      write_raw path
+        (Printf.sprintf
+           {|{"cursor":{"kind":"start_of_file"},"goals":{},"held":{"kind":"%s","detail":"why","since":1700000001.0}}|}
+           kind);
+      let stop = hold () in
+      Alcotest.(check string) kind typename (gql_string (gql_member "__typename" stop));
+      Alcotest.(check string) (kind ^ " detail") "why" (gql_string (gql_member "detail" stop));
+      Alcotest.(check (option (float 0.))) (kind ^ " since") (Some 1700000001.0)
+        (gql_float_opt (gql_member "since" stop)))
+    [ ("ledger_unreadable", "PatchbayGoalProducerLedgerUnreadable")
+    ; ("pass_raised", "PatchbayGoalProducerPassRaised") ];
+  write_raw path "not json";
+  let unreadable = hold () in
+  Alcotest.(check string) "an unreadable file" "PatchbayGoalProducerFileUnreadable"
+    (gql_string (gql_member "__typename" unreadable));
+  Alcotest.(check bool) "with why" true
+    (Option.is_some (gql_string_opt (gql_member "detail" unreadable)))
+
 (* 18. PatchbayCable.{lastSubjectKey,lastFiredAt}, PatchbaySnapshot.configuredKeeperNames,
        and Mutation.setKeeperGroup (assign, unassign, missing group/profile,
        validation, CanAdmin RBAC, GET rejection). *)
@@ -6386,6 +6490,45 @@ let test_patchbay_out_jacks_produced () =
   Alcotest.(check bool) "c-live fromJackProduced" true (cable_produced "c-live");
   Alcotest.(check bool) "c-dead fromJackProduced" false (cable_produced "c-dead")
 
+(* Query.keeperLateApprovalAttempts is an operator read. An Admin gets the
+   workspace's attempts, a Player is refused. *)
+let test_keeper_late_approval_attempts_query () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path:_ ~config ->
+  Alcotest.(check bool)
+    "field_permissions declares Query.keeperLateApprovalAttempts as CanAdmin"
+    true
+    (List.exists
+       (fun (parent, field, perm) ->
+         parent = "Query"
+         && field = "keeperLateApprovalAttempts"
+         && perm = Masc_domain.CanAdmin)
+       Graphql_api.field_permissions);
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let listed =
+    exec_ok ~config ~caller:admin
+      "{ keeperLateApprovalAttempts { __typename ... on \
+       KeeperLateApprovalAttempts { attempts { consumeId } } } }"
+    |> member "data" |> member "keeperLateApprovalAttempts"
+  in
+  Alcotest.(check string)
+    "an Admin gets the attempts member" "KeeperLateApprovalAttempts"
+    (listed |> member "__typename" |> to_string);
+  Alcotest.(check int)
+    "a fresh store has no uncertain attempt" 0
+    (listed |> member "attempts" |> to_list |> List.length);
+  let player =
+    { (make_worker_caller ~narrowing:Auth.Unnarrowed ()) with
+      Auth_gate.role = Masc_domain.Player }
+  in
+  let denied =
+    exec_ok ~config ~caller:player
+      "{ keeperLateApprovalAttempts { __typename } }"
+  in
+  Alcotest.(check bool)
+    "a Player is refused" true
+    (List.length (denied |> member "errors" |> to_list) >= 1)
+
 let () =
   let open Alcotest in
   run "Graphql_api"
@@ -6445,6 +6588,10 @@ let () =
       , [ test_case "live snapshot parity without raising and player RBAC"
             `Quick test_runtime_defaults_query
         ] )
+    ; ( "keeperLateApprovalAttempts"
+      , [ test_case "Admin lists the attempts and a Player is refused"
+            `Quick test_keeper_late_approval_attempts_query
+        ] )
     ; ( "taskLoop"
       , [ test_case "enum variable WEEK/DAY/MONTH, snapshot metrics, and unreadable union"
             `Quick test_task_loop_query_and_enum_variable
@@ -6456,6 +6603,10 @@ let () =
             `Quick test_harness_health_validation_and_cache
         ; test_case "bounded 64-entry cache deterministically evicts oldest entry"
             `Quick test_harness_health_cache_bounded_eviction
+        ] )
+    ; ( "gateToolEvents"
+      , [ test_case "window default and clamp, readable queue member" `Quick
+            test_gate_tool_events_query
         ] )
     ; ( "auth"
       , [ test_case "permission set narrowing denies planning, goals, keeperGroups, and node"
@@ -6490,6 +6641,8 @@ let () =
             `Quick test_patchbay_query_and_state_error
         ; test_case "progressFailures shows progress a call could not count"
             `Quick test_patchbay_progress_failures_show_progress_not_counted
+        ; test_case "patchbay goalProducerHold shows why the Goal producer stopped"
+            `Quick test_patchbay_goal_producer_hold
         ; test_case "savePatch and deletePatch validation and 2-tier authority"
             `Quick test_patchbay_save_and_delete_patch_authority
         ; test_case "a patchbay mutation announces only what it stores"

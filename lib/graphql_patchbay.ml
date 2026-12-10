@@ -373,6 +373,14 @@ type goal_throughput_view = {
   linked_goal_ids : string list;
 }
 
+(* graphql compares enum values with (==); [emit_refusal] has only constant
+   constructors. *)
+let engine_refusal_name : Patchbay_runtime.emit_refusal -> string = function
+  | Patchbay_runtime.State_lock_failed -> "STATE_LOCK_FAILED"
+  | Patchbay_runtime.State_unreadable -> "STATE_UNREADABLE"
+  | Patchbay_runtime.State_malformed -> "STATE_MALFORMED"
+  | Patchbay_runtime.State_unsaved -> "STATE_UNSAVED"
+
 type patchbay_state_load =
   | Patchbay_state_loaded
   | Patchbay_state_absent
@@ -393,6 +401,7 @@ type snapshot_view = {
   goal_throughput : goal_throughput_view;
   state_load : patchbay_state_load;
   progress_failures : (Patchbay_runtime.progress_failure * string) list;
+  goal_producer : Patchbay_goal_producer.stopped option;
   configured_keeper_names : string list;
   ai_cover_available : bool;
 }
@@ -1566,6 +1575,7 @@ let load_snapshot ~(config : Workspace_utils.config)
       ~patches:(List.filter (fun (p : Patchbay_toml.patch_doc) -> p.enabled) patch_docs)
       state
   in
+  let goal_producer = Patchbay_goal_producer.stopped ~config in
   let state_index = index_engine_state state in
   let group_scan = Keeper_group_config.scan_dir ~config_root in
   let group_table = Hashtbl.create (max 4 (List.length group_scan.groups)) in
@@ -1852,6 +1862,30 @@ let load_snapshot ~(config : Workspace_utils.config)
         (fun (failure, detail) ->
           (failure, sanitize_host_paths ~base_path ~config_root ~access detail))
         (Patchbay_runtime.progress_failures ~config_root);
+    goal_producer =
+      (let sanitize = sanitize_host_paths ~base_path ~config_root ~access in
+       Option.map
+         (function
+           | Patchbay_goal_producer.Held (held : Patchbay_goal_producer.held)
+             ->
+               let reason : Patchbay_goal_producer.hold_reason =
+                 match held.reason with
+                 | Patchbay_goal_producer.Engine_refused_row row ->
+                     Patchbay_goal_producer.Engine_refused_row
+                       {
+                         row with
+                         error =
+                           { row.error with detail = sanitize row.error.detail };
+                       }
+                 | Patchbay_goal_producer.Ledger_unreadable detail ->
+                     Patchbay_goal_producer.Ledger_unreadable (sanitize detail)
+                 | Patchbay_goal_producer.Pass_raised detail ->
+                     Patchbay_goal_producer.Pass_raised (sanitize detail)
+               in
+               Patchbay_goal_producer.Held { held with reason }
+           | Patchbay_goal_producer.Unreadable detail ->
+               Patchbay_goal_producer.Unreadable (sanitize detail))
+         goal_producer);
     configured_keeper_names = configured_keepers;
     ai_cover_available =
       is_operator_access access
@@ -3365,6 +3399,91 @@ let make_fields (type ctx)
     | Patchbay_runtime.Not_forgotten task_id ->
         patchbay_progress_as_not_dropped (task_id, detail)
   in
+  let engine_refusal_typ =
+    Schema.enum "PatchbayEngineRefusal"
+      ~values:
+        (List.map
+           (fun v -> Schema.enum_value (engine_refusal_name v) ~value:v)
+           Patchbay_runtime.all_of_emit_refusal)
+  in
+  let goal_producer_hold_typ :
+      (ctx, [ `PatchbayGoalProducerHold ]) Schema.abstract_typ =
+    Schema.union "PatchbayGoalProducerHold"
+  in
+  let goal_producer_refused_typ =
+    Schema.obj "PatchbayGoalProducerRefused"
+      ~fields:
+        [ Schema.field "eventId"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ ((row : Patchbay_goal_producer.refused_row), _) ->
+              row.event_id)
+        ; Schema.field "refusal"
+            ~typ:(Schema.non_null engine_refusal_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ ((row : Patchbay_goal_producer.refused_row), _) ->
+              row.error.refusal)
+        ; Schema.field "detail"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ ((row : Patchbay_goal_producer.refused_row), _) ->
+              row.error.detail)
+        ; Schema.field "since"
+            ~typ:(Schema.non_null Schema.float)
+            ~args:Arg.[]
+            ~resolve:(fun _ ((_ : Patchbay_goal_producer.refused_row), since) ->
+              since)
+        ]
+  in
+  let goal_producer_as_refused =
+    Schema.add_type goal_producer_hold_typ goal_producer_refused_typ
+  in
+  (* A stop that carries only why and since when. *)
+  let goal_producer_failure_typ name =
+    Schema.obj name
+      ~fields:
+        [ Schema.field "detail"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ ((detail : string), (_ : float)) -> detail)
+        ; Schema.field "since"
+            ~typ:(Schema.non_null Schema.float)
+            ~args:Arg.[]
+            ~resolve:(fun _ ((_ : string), (since : float)) -> since)
+        ]
+  in
+  let goal_producer_as_ledger_unreadable =
+    Schema.add_type goal_producer_hold_typ
+      (goal_producer_failure_typ "PatchbayGoalProducerLedgerUnreadable")
+  in
+  let goal_producer_as_pass_raised =
+    Schema.add_type goal_producer_hold_typ
+      (goal_producer_failure_typ "PatchbayGoalProducerPassRaised")
+  in
+  let goal_producer_unreadable_typ =
+    Schema.obj "PatchbayGoalProducerFileUnreadable"
+      ~fields:
+        [ Schema.field "detail"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (detail : string) -> detail)
+        ]
+  in
+  let goal_producer_as_unreadable =
+    Schema.add_type goal_producer_hold_typ goal_producer_unreadable_typ
+  in
+  let goal_producer_hold = function
+    | Patchbay_goal_producer.Held { reason; since } -> (
+        match reason with
+        | Patchbay_goal_producer.Engine_refused_row row ->
+            goal_producer_as_refused (row, since)
+        | Patchbay_goal_producer.Ledger_unreadable detail ->
+            goal_producer_as_ledger_unreadable (detail, since)
+        | Patchbay_goal_producer.Pass_raised detail ->
+            goal_producer_as_pass_raised (detail, since))
+    | Patchbay_goal_producer.Unreadable detail ->
+        goal_producer_as_unreadable detail
+  in
   let snapshot_typ =
     Schema.obj "PatchbaySnapshot"
       ~fields:
@@ -3434,6 +3553,11 @@ let make_fields (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (s : snapshot_view) ->
               List.map patchbay_progress_failure_of s.progress_failures)
+        ; Schema.field "goalProducerHold"
+            ~typ:goal_producer_hold_typ
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) ->
+              Option.map goal_producer_hold s.goal_producer)
         ; Schema.field "configuredKeeperNames"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]

@@ -23,10 +23,19 @@ type tool_outcome =
   | Succeeded
   | Failed
 
+(** What a Goal ledger row says happened to its Goal: the Goal moved to a
+    phase, or a review of its criterion ended. [Patchbay_goal_source] reads
+    rows into this same type. *)
+type goal_move =
+  | Phase_moved of Patchbay_signal.goal_phase
+      (** Rings [out.phase_changed] and the port of the phase moved to. *)
+  | Criterion_reviewed  (** Rings [out.criterion_reviewed]. *)
+
 (** Each constructor fixes the module an event comes from and the fact it
     carries. [event_id] is the observer's: a process counter for a Task move,
     a verdict, a tool call or a closed turn, and a digest of the commit or the
-    request for an add-on, so an add-on signal sent again keeps its id. *)
+    request for an add-on, so an add-on signal sent again keeps its id, and
+    the ledger row's id for a Goal. *)
 type t =
   | Task_moved of {
       event_id : string;
@@ -97,6 +106,18 @@ type t =
     }
       (** From [group:<group_id>] on [out.all_idle] when no work-stealing item
           is drained, the group inbox is empty, and every member is idle. *)
+  | Goal_recorded of {
+      event_id : string;  (** The ledger row's own id. *)
+      goal_id : string;
+      move : goal_move;
+      revision_digest : string;
+          (** The [Goal_ref.revision_digest] of the Goal after the row. *)
+      actor : string option;
+          (** The Keeper whose own act the row records. [None] for a person,
+              a service, a verification run or a criterion review. *)
+    }
+      (** From [goal:<goal_id>], with one [goal] pointer, and heard at
+          [domain:goals] too. One row of [goal_events.jsonl] is one event. *)
 
 val envelope : t -> (Patchbay_signal.trigger_envelope, string) result
 (** The envelope the engine routes for an event. [Error] when the event names

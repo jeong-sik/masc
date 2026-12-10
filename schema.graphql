@@ -108,6 +108,33 @@ type EvidenceUnresolvable {
   text: String!
 }
 
+type GateApprovalQueue {
+  depth: Int!
+  p50WaitSec: Float
+  p95WaitSec: Float
+  oldestPendingSec: Float
+}
+
+union GateApprovalQueueResult = GateApprovalQueue | GateApprovalQueueUnavailable
+
+type GateApprovalQueueUnavailable {
+  title: String!
+  operatorDetail: String!
+}
+
+type GateToolEvents {
+  generatedAt: Float!
+  windowMinutes: Int!
+  toolRejections: [GateToolRejection!]!
+  approvalQueue: GateApprovalQueueResult!
+}
+
+type GateToolRejection {
+  tool: String!
+  reason: String!
+  count: Int!
+}
+
 union GenerateLaneCoverResult = GenerateLaneCoverSuccess | LaneCoverGeneratorUnavailable | LaneCoverValidationFailure
 
 type GenerateLaneCoverSuccess {
@@ -684,6 +711,29 @@ type KeeperGroupsUnavailable {
   detail: String!
 }
 
+type KeeperLateApprovalAttempt {
+  consumeId: String!
+  keeperName: String!
+  toolName: String!
+  argsFingerprint: String!
+  consumedAt: Float!
+}
+
+type KeeperLateApprovalAttempts {
+  attempts: [KeeperLateApprovalAttempt!]!
+}
+
+union KeeperLateApprovalResult = KeeperLateApprovalAttempts | KeeperLateApprovalUnavailable
+
+type KeeperLateApprovalUnavailable {
+  reason: KeeperLateApprovalUnavailableReason!
+}
+
+enum KeeperLateApprovalUnavailableReason {
+  CORRUPT_JOURNAL
+  JOURNAL_UNAVAILABLE
+}
+
 type KeeperProfileNotFound {
   keeperName: String!
 }
@@ -949,6 +999,36 @@ type PatchbayDraftView {
   patch: PatchbayPatch!
 }
 
+enum PatchbayEngineRefusal {
+  STATE_LOCK_FAILED
+  STATE_UNREADABLE
+  STATE_MALFORMED
+  STATE_UNSAVED
+}
+
+type PatchbayGoalProducerFileUnreadable {
+  detail: String!
+}
+
+union PatchbayGoalProducerHold = PatchbayGoalProducerFileUnreadable | PatchbayGoalProducerLedgerUnreadable | PatchbayGoalProducerPassRaised | PatchbayGoalProducerRefused
+
+type PatchbayGoalProducerLedgerUnreadable {
+  detail: String!
+  since: Float!
+}
+
+type PatchbayGoalProducerPassRaised {
+  detail: String!
+  since: Float!
+}
+
+type PatchbayGoalProducerRefused {
+  eventId: String!
+  refusal: PatchbayEngineRefusal!
+  detail: String!
+  since: Float!
+}
+
 type PatchbayGoalThroughput {
   activeGoalCount: Int!
   patchedGroupCount: Int!
@@ -1117,6 +1197,7 @@ type PatchbaySnapshot {
   goalThroughput: PatchbayGoalThroughput!
   state: PatchbayStateRead!
   progressFailures: [PatchbayProgressFailure!]!
+  goalProducerHold: PatchbayGoalProducerHold
   configuredKeeperNames: [String!]!
   aiCoverAvailable: Boolean!
 }
@@ -1236,6 +1317,27 @@ type PlanningSnapshot {
   taskBacklog: TaskBacklogCounts!
 }
 
+type PresetManifest {
+  name: String!
+  description: String!
+  createdAt: String!
+  overrideCount: Int!
+  overrideKeys: [String!]!
+  keepers: [String!]!
+  assignmentCount: Int!
+  laneCount: Int!
+}
+
+type PresetUnreadable {
+  name: String!
+  reason: String!
+}
+
+type PresetsListing {
+  presets: [PresetManifest!]!
+  unreadable: [PresetUnreadable!]!
+}
+
 type Query {
   node(id: ID!): Node
   planning: PlanningResult!
@@ -1246,10 +1348,13 @@ type Query {
   runtimeObservables: RuntimeObservablesSnapshot!
   mcpClients: McpClientsSnapshot!
   keeperToolApprovals: [KeeperToolApproval!]!
+  keeperLateApprovalAttempts: KeeperLateApprovalResult!
   cacheStats: DashboardCacheStats!
   runtimeDefaults: RuntimeDefaultsSnapshot!
+  presets: PresetsListing!
   taskLoop(window: TaskLoopWindow!): TaskLoopResult!
   harnessHealth(since: String, until: String): HarnessHealthSnapshot!
+  gateToolEvents(windowMinutes: Int): GateToolEvents!
   tasks: TasksResult!
   patchbay: PatchbaySnapshot!
   patchbayDock(answers: [PatchbayDockAnswerInput!]!, patchId: String!, subject: PatchbayDockSubjectInput!, target: PatchbayDockTargetInput!, toml: String!): PatchbayDockResult!

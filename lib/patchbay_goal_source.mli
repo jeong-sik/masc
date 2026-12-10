@@ -90,11 +90,14 @@ type step =
   | Row of { row : Goal_event_row.ledger_row; after : Cursor.t (** Just after [row]. *) }
   | End of { cursor : Cursor.t (** Where the next read starts. *) }
 
+val start : window_reader -> (Cursor.t, error) result
+(** Where a producer without a cursor starts: just after the last complete
+    line, or [Start_of_file] when there is none. Rows written before the
+    producer first ran never ring. *)
+
 val read : window_reader -> Cursor.t option -> (step, error) result
-(** [None] is a producer that has no cursor yet. It starts just after the
-    last complete line, or at [Start_of_file] when there is none, and the
-    answer is [End] there: rows written before the producer first ran never
-    ring.
+(** [None] is a producer that has no cursor yet: the answer is [End] at
+    {!start}.
 
     From a cursor, the line before it must still be the line it holds
     ([Cursor_off_row] otherwise), and the cursor may not lie past the file's
@@ -105,11 +108,45 @@ val read : window_reader -> Cursor.t option -> (step, error) result
 
 (** {1 Routing} *)
 
-(** The Goal facts the ledger producer rings. *)
-type goal_fact =
+(** The Goal facts the ledger producer rings: the move its
+    {!Patchbay_producer.Goal_recorded} event carries. *)
+type goal_fact = Patchbay_producer.goal_move =
   | Phase_moved of Patchbay_signal.goal_phase
       (** Rings [out.phase_changed] and the port of the phase moved to. *)
   | Criterion_reviewed  (** Rings [out.criterion_reviewed]. *)
+
+(** How a criterion review that judged the Goal's criterion ended. A
+    superseded review judged another criterion and has no verdict here. *)
+type review_verdict = Verdict_viable | Verdict_needs_revision | Verdict_deferred
+
+val review_verdict_to_string : review_verdict -> string
+(** The ledger's spelling: [viable], [needs_revision], [deferred]. *)
+
+val review_verdict_of_string : string -> review_verdict option
+val equal_review_verdict : review_verdict -> review_verdict -> bool
+
+(** Where a Goal's criterion stands, as its revision digest counts it. *)
+type review_standing =
+  | Not_reviewed  (** No review of this criterion revision has ended. *)
+  | Reviewed of review_verdict  (** How the last one ended. *)
+
+type last_review = {
+  criterion_revision : string;  (** The criterion the review judged. *)
+  verdict : review_verdict;
+}
+
+(** What the producer carries for one Goal from row to row. *)
+type memory = {
+  outside_move : string option;
+      (** The [event_id] of the last phase row a person or a service wrote. *)
+  last_review : last_review option;  (** The last review that judged a criterion. *)
+}
+
+val no_memory : memory
+(** A Goal the producer has not seen move from outside or be reviewed. *)
+
+val review_standing : memory -> criterion_revision:string -> review_standing
+(** [Reviewed] when the last review judged [criterion_revision]. *)
 
 type signal = {
   event_id : string;  (** The row's own [event_id]. *)
@@ -117,7 +154,7 @@ type signal = {
   fact : goal_fact;
   revision_digest : string;
       (** The [Goal_ref.revision_digest] of the Goal after the row, from
-          the row and the outside move before it. *)
+          the row and the memory before it. *)
   actor : string option;
       (** The Keeper whose own act the row records. [None] for a person, a
           service, a verification run or a criterion review: a cable that
@@ -125,20 +162,26 @@ type signal = {
           who shares a Keeper's name must not hold that Keeper back. *)
 }
 
+(** What the producer keeps for the Goal after a row. *)
+type next_memory =
+  | Remember of memory
+  | Forget
+      (** The row left the Goal Completed or Dropped. A reopen starts again
+          from {!no_memory}. *)
+
 type routed = {
   signal : signal option;
       (** [None] for a row the producer reads past: creation, update, edit,
           proof reopen and measurement rows, and a superseded review, which
           judged a criterion the Goal no longer has. *)
-  outside_move : string option;
-      (** The [event_id] of the last phase row an actor outside the Keeper
-          loop wrote for the row's Goal, after this row. *)
+  memory : next_memory;
 }
 
-val route : outside_move:string option -> Goal_event_row.ledger_row -> routed
-(** [outside_move] is that value before the row. A phase row written by a
-    person or a service replaces it. A Keeper, a verification run or a
-    criterion review is part of the loop and leaves it.
+val route : memory:memory -> Goal_event_row.ledger_row -> routed
+(** [memory] is the Goal's before the row. A phase row written by a person
+    or a service becomes its outside move. A Keeper, a verification run or a
+    criterion review is part of the loop and leaves it. A review that is not
+    superseded becomes its last review.
 
     A phase row is routed by the phase it moved to. A criterion edit on a
     suspended Goal changes only its restore target, and its row rings the
@@ -149,7 +192,8 @@ val revision_digest :
   phase:Goal_phase.t ->
   criterion_revision:string ->
   outside_move:string option ->
+  review:review_standing ->
   string
-(** [sha256] over the four values, each length-prefixed: moves inside the
-    loop that come back to the same phase give the same digest, and an
-    outside move changes it. *)
+(** [sha256] over the five values, each length-prefixed. Moves inside the
+    loop that come back to the same phase with the same review give the same
+    digest. An outside move or a review that ends another way changes it. *)

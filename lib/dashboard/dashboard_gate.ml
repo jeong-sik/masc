@@ -76,7 +76,7 @@ let dashboard_json ~base_path ~limit ~window_minutes =
       `Null, Keeper_approval_queue_result.approval_queue_unavailable_state_json error
   in
   (* NDT-OK: HTTP observation boundary; captured once for the pure projection,
-     matching [Dashboard_gate_metrics.gate_tool_events_json]. *)
+     matching [Keeper_gate_tool_events.read]. *)
   let now_ts = Unix.gettimeofday () in
   let recent_resolved, recent_resolved_page, recent_resolved_state =
     match

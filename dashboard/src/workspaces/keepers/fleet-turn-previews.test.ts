@@ -18,7 +18,7 @@ import type { KeeperActiveTurn, KeeperActiveTurnPreview, KeeperRosterItem } from
 
 const preview = (revision: number | null, statusText = `at ${revision}`): KeeperActiveTurnPreview => ({
   status_text: statusText, activity: 'tool', preparation: null, work_context: null, open_activities: null, text_tail: '', last_tool: null,
-  last_failure: null, updated_at_unix: 100, revision,
+  last_failure: null, runtime_id: null, updated_at_unix: 100, revision,
 })
 const received = (ownerKey: string, revision: number | null): ReceivedTurnPreview => ({
   ownerKey, preview: preview(revision), receivedAt: 0, live: true,
@@ -128,6 +128,14 @@ describe('a turn preview read from a shared Observer frame', () => {
     expect(failure(null)).toBeNull()
     // A server from before the field.
     expect(parseKeeperTurnPreviewEvent('message', frame({ observation: { owner_key: 'A', preview: wire } }))?.preview.last_failure).toBeNull()
+  })
+
+  it('reads the runtime of the latest candidate, and none from a server before the field', () => {
+    const runtimeOf = (preview: object) =>
+      parseKeeperTurnPreviewEvent('message', frame({ observation: { owner_key: 'A', preview } }))?.preview.runtime_id
+    expect(runtimeOf({ ...wire, runtime_id: 'cc.opus' })).toBe('cc.opus')
+    expect(runtimeOf({ ...wire, runtime_id: null })).toBeNull()
+    expect(runtimeOf(wire)).toBeNull()
   })
 
   it.each([

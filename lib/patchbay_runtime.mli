@@ -51,17 +51,37 @@ val fresh_boot_nonce : unit -> string
 val state_file_path : config_root:string -> string
 (** Canonical durable engine state path: [<config_root>/patchbay-state.json]. *)
 
+val goal_producer_file_path : config_root:string -> string
+(** What the Goal ledger producer has read, kept apart from the engine state:
+    [<config_root>/patchbay-goal-producer.json] ({!Patchbay_goal_producer}). *)
+
 val carry_file_path :
   config_root:string -> keeper_name:string -> (string, string) result
 (** Validated carry-receipt path: [<config_root>/patchbay-carry/<keeper>.json].
     Refuses invalid or traversal-bearing [keeper_name] values via
     {!Keeper_id.Keeper_name.of_string}. *)
 
+(** Why {!emit_trigger} did not route an event. Each leaves
+    [<config_root>/patchbay-state.json] as it was. *)
+type emit_refusal =
+  | State_lock_failed  (** Its directory or its lock could not be had. *)
+  | State_unreadable  (** It could not be read. *)
+  | State_malformed  (** It is not JSON, or not engine state. *)
+  | State_unsaved  (** The routed state could not be written. *)
+
+type emit_error = { refusal : emit_refusal; detail : string }
+
+val all_of_emit_refusal : emit_refusal list
+val emit_refusal_to_string : emit_refusal -> string
+val emit_refusal_of_string : string -> emit_refusal option
+val equal_emit_refusal : emit_refusal -> emit_refusal -> bool
+val emit_error_to_string : emit_error -> string
+
 val emit_trigger :
   config:Workspace.config ->
   ?now:float ->
   Patchbay_signal.trigger_envelope ->
-  (Patchbay_engine.dispatched_effect list, string) result
+  (Patchbay_engine.dispatched_effect list, emit_error) result
 (** Route [envelope] across all active enabled patches, atomically persist
     updated engine state to [<config_root>/patchbay-state.json], execute
     dispatched effects outside the durable state lock, and broadcast an SSE refresh
@@ -69,7 +89,7 @@ val emit_trigger :
 
     Returns [Ok []] immediately without locking or reading
     [<config_root>/patchbay-state.json] when no active enabled patches exist.
-    Otherwise returns [Error detail] if [<config_root>/patchbay-state.json] is
+    Otherwise returns [Error] if [<config_root>/patchbay-state.json] is
     corrupt / unreadable or cannot be persisted atomically, without overwriting
     the file. *)
 

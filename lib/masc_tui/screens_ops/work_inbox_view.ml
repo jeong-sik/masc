@@ -854,8 +854,8 @@ let render_inbox_history ~(model : Model.t) ~cache ~(rect : Rect.t)
                   (Ops_common.put_line ~clip:content grid ~x:content.x
                      ~y:(content.y + i) ~max_w:content.w
                      ~style:(Typography.primary ~bg:card_bg theme)
-                     (Printf.sprintf "@%s · %s · consume=%s · %s" a.keeper_name
-                        a.tool_name a.consume_id a.outcome)))
+                     (Printf.sprintf "@%s · %s · consume=%s" a.keeper_name
+                        a.tool_name a.consume_id)))
             late_rows
     end
   end

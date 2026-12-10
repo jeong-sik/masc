@@ -50,12 +50,11 @@ let gate_rules_delete_path = "/api/v1/dashboard/gate/rules/delete"
 let gate_retry_path = "/api/v1/dashboard/gate/retry"
 
 let gate_tool_events_path ?(window_minutes = 60) () =
-  Printf.sprintf "/api/v1/dashboard/gate/tool-events?window=%d"
-    (max 1 window_minutes)
+  Gate_tool_events_graphql_query.get_path ~window_minutes:(max 1 window_minutes)
 
 let keeper_tool_approval_mode_path = "/api/v1/keepers/tool-approval-mode"
 let hitl_late_approval_attempts_path =
-  "/api/v1/keepers/hitl/late-approval-attempts"
+  Keeper_late_approval_attempts_graphql_query.get_path
 let hitl_late_approval_restore_path =
   "/api/v1/keepers/hitl/late-approval-restore"
 
@@ -3480,30 +3479,71 @@ type late_approval_attempt = {
   tool_name : string;
   args_fingerprint : string;
   consumed_at : float;
-  outcome : string;
 }
 
-let decode_late_approval_attempt json =
-  let* consume_id = required_nonblank_string json "consume_id" in
-  let* keeper_name = required_nonblank_string json "keeper_name" in
-  let* tool_name = required_nonblank_string json "tool_name" in
-  let* args_fingerprint = required_nonblank_string json "args_fingerprint" in
-  let* consumed_at = required_finite_float json "consumed_at" in
-  let* outcome = required_nonblank_string json "outcome" in
-  Ok
-    {
-      consume_id;
-      keeper_name;
-      tool_name;
-      args_fingerprint;
-      consumed_at;
-      outcome;
-    }
+type late_approval_journal_fault =
+  | Late_journal_corrupt
+  | Late_journal_unavailable
+
+type late_approval_read =
+  | Late_approval_attempts of late_approval_attempt list
+  | Late_approval_journal_fault of late_approval_journal_fault
+
+let require_nonblank_late_approval_field field s =
+  let trimmed = String.trim s in
+  if String.equal trimmed "" then
+    Error
+      (Printf.sprintf "keeperLateApprovalAttempts.attempts[].%s must not be blank"
+         field)
+  else Ok trimmed
+
+let decode_late_approval_attempt_row
+    (row : Keeper_late_approval_attempts_graphql_t.late_approval_attempt) =
+  let* consume_id =
+    require_nonblank_late_approval_field "consumeId" row.consume_id
+  in
+  let* keeper_name =
+    require_nonblank_late_approval_field "keeperName" row.keeper_name
+  in
+  let* tool_name =
+    require_nonblank_late_approval_field "toolName" row.tool_name
+  in
+  let* args_fingerprint =
+    require_nonblank_late_approval_field "argsFingerprint" row.args_fingerprint
+  in
+  let* consumed_at =
+    if Float.is_finite row.consumed_at then Ok row.consumed_at
+    else Error "keeperLateApprovalAttempts.attempts[].consumedAt must be finite"
+  in
+  Ok { consume_id; keeper_name; tool_name; args_fingerprint; consumed_at }
 
 let decode_late_approval_attempts json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* items = required_list_field body "attempts" in
-  decode_list "attempts" decode_late_approval_attempt items
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Keeper_late_approval_attempts_graphql_t.query_root) =
+    try
+      Ok
+        (Keeper_late_approval_attempts_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("keeperLateApprovalAttempts GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("keeperLateApprovalAttempts GraphQL JSON error: " ^ msg)
+  in
+  match root.Keeper_late_approval_attempts_graphql_t.keeper_late_approval_attempts with
+  | Keeper_late_approval_attempts_graphql_t.KeeperLateApprovalAttempts
+      { attempts } ->
+      let* rows =
+        decode_list "keeperLateApprovalAttempts.attempts"
+          decode_late_approval_attempt_row attempts
+      in
+      Ok (Late_approval_attempts rows)
+  | Keeper_late_approval_attempts_graphql_t.KeeperLateApprovalUnavailable
+      { reason = Keeper_late_approval_attempts_graphql_t.CORRUPT_JOURNAL } ->
+      Ok (Late_approval_journal_fault Late_journal_corrupt)
+  | Keeper_late_approval_attempts_graphql_t.KeeperLateApprovalUnavailable
+      { reason = Keeper_late_approval_attempts_graphql_t.JOURNAL_UNAVAILABLE } ->
+      Ok (Late_approval_journal_fault Late_journal_unavailable)
 
 let encode_hitl_ack_uncertain ~keeper_name ~consume_id =
   (* Strict 3-field closed object enforced by
@@ -3528,61 +3568,93 @@ type gate_queue_latency_summary = {
   oldest_pending_sec : float option;
 }
 
+type gate_queue_state =
+  | Gate_queue_ready of gate_queue_latency_summary
+  | Gate_queue_unavailable of string
+
 type gate_tool_events_snapshot = {
-  generated_at : string;
+  generated_at : float;
   window_minutes : int;
   tool_rejections : gate_tool_rejection_row list;
-  queue_summary : gate_queue_latency_summary option;
-  queue_error : string option;
+  queue : gate_queue_state;
 }
 
+let require_gate_events_nonblank path s =
+  let trimmed = String.trim s in
+  if String.equal trimmed "" then
+    Error (Printf.sprintf "gateToolEvents.%s must not be blank" path)
+  else Ok trimmed
+
+let require_gate_events_count path n =
+  if n < 0 then Error (Printf.sprintf "gateToolEvents.%s must be non-negative" path)
+  else Ok n
+
+let require_gate_events_seconds path f =
+  if Float.is_finite f then Ok f
+  else Error (Printf.sprintf "gateToolEvents.%s must be finite" path)
+
+let require_gate_events_optional_seconds path = function
+  | None -> Ok None
+  | Some f -> Result.map Option.some (require_gate_events_seconds path f)
+
+let gate_queue_unavailable_message ~title ~operator_detail =
+  match (String.trim title, String.trim operator_detail) with
+  | "", "" -> "approval queue unavailable"
+  | title, "" -> title
+  | "", detail -> detail
+  | title, detail -> title ^ ": " ^ detail
+
+let decode_gate_tool_rejection_row
+    (row : Gate_tool_events_graphql_t.gate_tool_rejection) =
+  let* tool = require_gate_events_nonblank "toolRejections[].tool" row.tool in
+  let* count = require_gate_events_count "toolRejections[].count" row.count in
+  Ok { tool; reason = row.reason; count }
+
+let decode_gate_queue_state = function
+  | Gate_tool_events_graphql_t.GateApprovalQueue q ->
+      let* depth = require_gate_events_count "approvalQueue.depth" q.depth in
+      let* p50_wait_sec =
+        require_gate_events_optional_seconds "approvalQueue.p50WaitSec"
+          q.p50_wait_sec
+      in
+      let* p95_wait_sec =
+        require_gate_events_optional_seconds "approvalQueue.p95WaitSec"
+          q.p95_wait_sec
+      in
+      let* oldest_pending_sec =
+        require_gate_events_optional_seconds "approvalQueue.oldestPendingSec"
+          q.oldest_pending_sec
+      in
+      Ok (Gate_queue_ready { depth; p50_wait_sec; p95_wait_sec; oldest_pending_sec })
+  | Gate_tool_events_graphql_t.GateApprovalQueueUnavailable u ->
+      Ok
+        (Gate_queue_unavailable
+           (gate_queue_unavailable_message ~title:u.title
+              ~operator_detail:u.operator_detail))
+
 let decode_gate_tool_events json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* generated_at = required_nonblank_string body "generated_at" in
-  let* window_minutes = required_nonnegative_int_field body "window_minutes" in
-  let* rej_items = optional_list_field body "tool_rejections" in
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Gate_tool_events_graphql_t.query_root) =
+    try
+      Ok
+        (Gate_tool_events_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("gateToolEvents GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("gateToolEvents GraphQL JSON error: " ^ msg)
+  in
+  let events = root.Gate_tool_events_graphql_t.gate_tool_events in
+  let* generated_at =
+    require_gate_events_seconds "generatedAt" events.generated_at
+  in
+  let* window_minutes =
+    require_gate_events_count "windowMinutes" events.window_minutes
+  in
   let* tool_rejections =
-    decode_list "tool_rejections"
-      (fun r ->
-        let* tool = required_nonblank_string r "tool" in
-        let* reason = required_string_field r "reason" in
-        let* count = required_nonnegative_int_field r "count" in
-        Ok { tool; reason; count })
-      rej_items
+    decode_list "gateToolEvents.toolRejections" decode_gate_tool_rejection_row
+      events.tool_rejections
   in
-  let* qstate_obj = required_object_field body "approval_queue_state" in
-  let* qstate = required_nonblank_string qstate_obj "state" in
-  let* queue_summary, queue_error =
-    match qstate with
-    | "ready" ->
-        let* aq = required_object_field body "approval_queue" in
-        let* depth = required_nonnegative_int_field aq "depth" in
-        let* p50_wait_sec = optional_finite_float aq "p50_wait_sec" in
-        let* p95_wait_sec = optional_finite_float aq "p95_wait_sec" in
-        let* oldest_pending_sec =
-          optional_finite_float aq "oldest_pending_sec"
-        in
-        Ok
-          ( Some { depth; p50_wait_sec; p95_wait_sec; oldest_pending_sec }
-          , None )
-    | "unavailable" ->
-        let* title = optional_nonblank_string qstate_obj "title" in
-        let* detail = optional_nonblank_string qstate_obj "operator_detail" in
-        let msg =
-          match (title, detail) with
-          | Some t, Some d -> t ^ ": " ^ d
-          | Some t, None -> t
-          | None, Some d -> d
-          | None, None -> "approval queue unavailable"
-        in
-        Ok (None, Some msg)
-    | other -> Error (Printf.sprintf "unknown approval_queue_state %S" other)
-  in
-  Ok
-    {
-      generated_at;
-      window_minutes;
-      tool_rejections;
-      queue_summary;
-      queue_error;
-    }
+  let* queue = decode_gate_queue_state events.approval_queue in
+  Ok { generated_at; window_minutes; tool_rejections; queue }

@@ -164,7 +164,7 @@ val tool_approval_modes :
 
 val late_approval_attempts :
   now:Clock.Mono.t ->
-  (Wire_work.late_approval_attempt list, Msg.http_error) result ->
+  (Wire_work.late_approval_read, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 

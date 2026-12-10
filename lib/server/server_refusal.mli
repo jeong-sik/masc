@@ -166,7 +166,6 @@ module Code : sig
     | Approval_not_found
     | Journal_corrupt
     | Journal_unavailable
-    | Late_approval_journal_unavailable
     | Queue_unavailable
     | Rearmed_start_blocked
     | Status_conflict

@@ -50,17 +50,7 @@ type goal_phase =
   | Goal_dropped
   | Goal_paused
   | Goal_blocked
-
-let all_goal_phases =
-  [
-    Goal_executing;
-    Goal_verifying;
-    Goal_awaiting_confirmation;
-    Goal_completed;
-    Goal_dropped;
-    Goal_paused;
-    Goal_blocked;
-  ]
+[@@deriving enumerate]
 
 let goal_phase_to_string = function
   | Goal_executing -> "executing"
@@ -74,7 +64,7 @@ let goal_phase_to_string = function
 let goal_phase_of_string raw =
   List.find_opt
     (fun phase -> String.equal (goal_phase_to_string phase) raw)
-    all_goal_phases
+    all_of_goal_phase
 
 let equal_goal_phase a b =
   String.equal (goal_phase_to_string a) (goal_phase_to_string b)

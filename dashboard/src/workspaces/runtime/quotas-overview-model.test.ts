@@ -1,13 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import type { ProviderAdmissionPool } from '../../api/schemas/runtime-resolved'
 import { enrichQuotaScopes } from './quota-scope-view'
 import {
   buildProviderPoolView,
   formatRemainingPct,
   humanRuntimeLabel,
   parseOfficialClient,
-  poolState,
-  poolView,
   windowLengthLabel,
 } from './quotas-overview-model'
 import type {
@@ -373,58 +370,6 @@ describe('provider pool grouping and human naming', () => {
         memberLabel: 'Ollama Local',
         providerTitle: 'Ollama Local',
       },
-    ])
-  })
-})
-
-describe('requests running now', () => {
-  const pool = (name: string, snapshot: ProviderAdmissionPool['snapshot']): ProviderAdmissionPool => ({
-    pool: name,
-    scope: 'process_endpoint_credential',
-    runtime_ids: [`${name}-rt`],
-    snapshot,
-  })
-
-  it('puts queued pools first, then the fullest, and unread pools last', () => {
-    const view = poolView([
-      pool('pool:1', { max_slots: 4, active: 1, available: 3, queue_length: 0 }),
-      pool('pool:2', null),
-      pool('pool:3', { max_slots: 2, active: 2, available: 0, queue_length: 3 }),
-      pool('pool:4', { max_slots: 2, active: 2, available: 0, queue_length: 0 }),
-    ])
-    expect(view.rows.map((r) => r.pool)).toEqual(['pool:3', 'pool:4', 'pool:1', 'pool:2'])
-    expect(view).toMatchObject({ active: 5, max: 8, queue: 3, unread: 1 })
-    expect(view.rows.at(-1)).toEqual({ kind: 'unread', pool: 'pool:2', runtimeIds: ['pool:2-rt'] })
-  })
-
-  it('shows pools that run or wait at once and folds the ones with nothing to do', () => {
-    const view = poolView([
-      pool('pool:idle-a', { max_slots: 4, active: 0, available: 4, queue_length: 0 }),
-      pool('pool:busy', { max_slots: 4, active: 1, available: 3, queue_length: 0 }),
-      pool('pool:unread', null),
-      pool('pool:waiting', { max_slots: 2, active: 0, available: 2, queue_length: 1 }),
-      pool('pool:idle-b', { max_slots: 1, active: 0, available: 1, queue_length: 0 }),
-    ])
-    // An unread pool is not idle: its counts are unknown, so it stays in view.
-    expect(view.busy.map((r) => r.pool)).toEqual(['pool:waiting', 'pool:busy', 'pool:unread'])
-    expect(view.idle.map((r) => r.pool)).toEqual(['pool:idle-a', 'pool:idle-b'])
-    expect(view.busy.length + view.idle.length).toBe(view.rows.length)
-  })
-
-  it('calls a pool running while a request runs in it, even with a queue behind it', () => {
-    const states = poolView([
-      pool('pool:full', { max_slots: 2, active: 2, available: 0, queue_length: 3 }),
-      pool('pool:one', { max_slots: 4, active: 1, available: 3, queue_length: 0 }),
-      pool('pool:waiting', { max_slots: 2, active: 0, available: 2, queue_length: 1 }),
-      pool('pool:idle', { max_slots: 4, active: 0, available: 4, queue_length: 0 }),
-      pool('pool:unread', null),
-    ]).rows.map((row) => [row.pool, poolState(row)])
-    expect(states).toEqual([
-      ['pool:full', 'running'],
-      ['pool:waiting', 'queued'],
-      ['pool:one', 'running'],
-      ['pool:idle', 'idle'],
-      ['pool:unread', 'unread'],
     ])
   })
 })

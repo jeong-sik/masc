@@ -509,7 +509,7 @@ describe('workspaces/runtime', () => {
             runtimeRow('ollama.llama', 'ollama', { is_local: true }),
           ],
           lanes: [],
-          assignments: [],
+          exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         })
       }
       if (url.startsWith('/api/v1/runtime/accounts')) return jsonResponse(accountsBody(scopes))
@@ -676,7 +676,7 @@ describe('workspaces/runtime', () => {
             runtimeRow('vibe_acp.devstral', 'vibe_acp'),
           ],
           lanes: [{ id: 'pool-a', declared: true, runtime_ids: ['claude_sub.sonnet', 'codex_b.gpt'] }],
-          assignments: [{ keeper: 'wkbl-data', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'pool-a' } }],
+          exact_lanes: { state: 'read', lanes: [] }, assignments: [{ keeper: 'wkbl-data', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'pool-a' } }],
         })
       }
       if (url.startsWith('/api/v1/runtime/accounts')) return jsonResponse(accountsBody(scopes))
@@ -828,7 +828,7 @@ describe('workspaces/runtime', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.startsWith('/api/v1/runtime/resolved')) {
-        return jsonResponse({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], assignments: [] })
+        return jsonResponse({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] })
       }
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ state: 'unavailable', reason: 'no history' })
       if (url.startsWith('/api/v1/setup/inventory')) return jsonResponse({ integrations: [] })
@@ -1082,7 +1082,7 @@ describe('workspaces/runtime', () => {
           default_runtime: null,
           runtimes: [],
           lanes: [{ id: 'default', declared: true, runtime_ids: ['rt-0', 'rt-1', 'rt-2'] }],
-          assignments: [{ keeper: 'sangsu', assignment_source: 'default', resolved: { kind: 'lane', id: 'default' } }],
+          exact_lanes: { state: 'read', lanes: [] }, assignments: [{ keeper: 'sangsu', assignment_source: 'default', resolved: { kind: 'lane', id: 'default' } }],
         })
       }
       if (url.startsWith('/api/v1/dashboard/runtime-probe')) {
@@ -3709,7 +3709,7 @@ describe('workspaces/runtime', () => {
           default_runtime: null,
           runtimes,
           lanes: [{ id: 'primary', declared: true, runtime_ids: ['rt-refused', 'rt-limited', 'rt-paused'] }],
-          assignments: [],
+          exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         })
       }
       if (url.startsWith('/api/v1/dashboard/runtime-probe')) {
@@ -3868,7 +3868,7 @@ describe('workspaces/runtime', () => {
             },
           }],
           lanes: [],
-          assignments: [],
+          exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         })
       }
       if (url.startsWith('/api/v1/runtime/accounts') || url.startsWith('/api/v1/dashboard/provider-usage-history')) {
@@ -3982,7 +3982,7 @@ describe('workspaces/runtime', () => {
           default_runtime: null,
           runtimes: [],
           lanes: [],
-          assignments: [],
+          exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         })
       }
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
@@ -4055,7 +4055,7 @@ describe('workspaces/runtime', () => {
           default_runtime: null,
           runtimes: [],
           lanes: [],
-          assignments: [],
+          exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         })
       }
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
@@ -4203,7 +4203,7 @@ describe('workspaces/runtime', () => {
           default_runtime: null,
           runtimes: [],
           lanes: [],
-          assignments: [],
+          exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         })
       }
       if (url.startsWith('/api/v1/runtime/accounts')) return jsonResponse(accountsBody([]))
@@ -4243,7 +4243,7 @@ describe('workspaces/runtime', () => {
           default_runtime: null,
           runtimes: [],
           lanes: [],
-          assignments: [],
+          exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         })
       }
       if (url.startsWith('/api/v1/dashboard/exact-lane-runs')) {
@@ -4612,7 +4612,7 @@ describe('workspaces/runtime', () => {
             }),
           ],
           lanes: [],
-          assignments: [],
+          exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         })
       }
       if (url.startsWith('/api/v1/runtime/accounts')) {
@@ -4705,7 +4705,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({ principal: { kind: 'human', id: 'acct-admin-1' }, role: whoamiRole })
     }
     if (url.startsWith('/api/v1/runtime/resolved')) {
-      return jsonResponse({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], assignments: [] })
+      return jsonResponse({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] })
     }
     if (url.startsWith('/api/v1/runtime/accounts') || url.startsWith('/api/v1/dashboard/provider-usage-history')) {
       return jsonResponse({ error: ACCOUNTS_REFUSAL }, 403)
@@ -4767,7 +4767,7 @@ describe('workspaces/runtime', () => {
       if (url.startsWith('/api/v1/runtime/resolved')) {
         return jsonResponse({
           config_path: 'runtime.toml', default_route: 'default', default_runtime: null,
-          runtimes: [runtimeRow('acme.coder', 'acme')], lanes: [], assignments: [],
+          runtimes: [runtimeRow('acme.coder', 'acme')], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         })
       }
       if (url.startsWith('/api/v1/runtime/accounts')) {
@@ -4823,7 +4823,7 @@ describe('workspaces/runtime', () => {
         if (resolvedDown) return jsonResponse({ error: 'runtime document busy' }, 503)
         return jsonResponse({
           config_path: 'runtime.toml', default_route: 'default', default_runtime: null,
-          runtimes: [runtimeRow('acme.coder', 'acme')], lanes: [], assignments: [],
+          runtimes: [runtimeRow('acme.coder', 'acme')], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         })
       }
       if (url.startsWith('/api/v1/runtime/accounts')) {
@@ -4864,7 +4864,7 @@ describe('workspaces/runtime', () => {
       if (url.startsWith('/api/v1/runtime/resolved')) {
         return jsonResponse({
           config_path: 'runtime.toml', default_route: 'default', default_runtime: null,
-          runtimes: [runtimeRow('acme.coder', 'acme')], lanes: [], assignments: [],
+          runtimes: [runtimeRow('acme.coder', 'acme')], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         })
       }
       if (url.startsWith('/api/v1/runtime/accounts')) return jsonResponse({ error: 'accounts body did not parse' }, 400)
@@ -4997,7 +4997,7 @@ describe('workspaces/runtime', () => {
               last_success: null,
             }],
             lanes: [{ id: 'default', declared: true, runtime_ids: ['acme.coder'] }],
-            assignments: [],
+            exact_lanes: { state: 'read', lanes: [] }, assignments: [],
           })
         }
         if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
@@ -5068,7 +5068,7 @@ describe('workspaces/runtime', () => {
               last_success: null,
             })],
             lanes: [{ id: 'default', declared: true, runtime_ids: ['acme.coder'] }],
-            assignments: [],
+            exact_lanes: { state: 'read', lanes: [] }, assignments: [],
           })
         }
         if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {

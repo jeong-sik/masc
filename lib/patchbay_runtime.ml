@@ -53,6 +53,9 @@ let config_root_of (config : Workspace.config) =
 let state_file_path ~config_root =
   Filename.concat config_root Patchbay_engine.state_file_name
 
+let goal_producer_file_path ~config_root =
+  Filename.concat config_root "patchbay-goal-producer.json"
+
 let carry_dir_path ~config_root =
   Filename.concat config_root "patchbay-carry"
 
@@ -154,26 +157,115 @@ let with_durable_path_lock ~dir ~path (f : unit -> ('a, string) result) :
                 (File_lock_eio.durable_lock_error_to_string err));
           value)
 
-let load_state_unlocked ~config_root : (Patchbay_engine.state, string) result =
+let sha256_hex_parts (parts : string list) : string =
+  let total =
+    List.fold_left (fun acc s -> acc + String.length s + 12) 0 parts
+  in
+  let buf = Buffer.create total in
+  List.iter
+    (fun part ->
+      Buffer.add_string buf (string_of_int (String.length part));
+      Buffer.add_char buf ':';
+      Buffer.add_string buf part;
+      Buffer.add_char buf '|')
+    parts;
+  Agent_core_sha256.(digest_string (Buffer.contents buf) |> to_hex)
+
+let is_volatile_digest_key = function
+  | "duration_ms"
+  | "timestamp"
+  | "ts"
+  | "ts_unix"
+  | "recorded_at"
+  | "updated_at"
+  | "event_id"
+  | "nonce" ->
+      true
+  | _ -> false
+
+let rec canonicalize_json_for_digest (json : Yojson.Safe.t) : Yojson.Safe.t =
+  match json with
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `String _ -> json
+  | `Float f ->
+      if not (Float.is_finite f) then `Null
+      else if f = 0.0 then `Float 0.0
+      else `Float f
+  | `List items -> `List (List.map canonicalize_json_for_digest items)
+  | `Assoc fields ->
+      let kept =
+        List.filter_map
+          (fun (k, v) ->
+            if is_volatile_digest_key k then None
+            else Some (k, canonicalize_json_for_digest v))
+          fields
+        |> List.sort (fun (a, _) (b, _) -> String.compare a b)
+      in
+      `Assoc kept
+
+let task_transition_revision_digest ~task_id ~action_tag
+    ~(details : Yojson.Safe.t) : string =
+  let canonical = Yojson.Safe.to_string (canonicalize_json_for_digest details) in
+  action_tag ^ ":" ^ sha256_hex_parts [ task_id; action_tag; canonical ]
+
+type emit_refusal =
+  | State_lock_failed
+  | State_unreadable
+  | State_malformed
+  | State_unsaved
+[@@deriving enumerate, eq]
+
+type emit_error = { refusal : emit_refusal; detail : string }
+
+let emit_refusal_to_string = function
+  | State_lock_failed -> "state_lock_failed"
+  | State_unreadable -> "state_unreadable"
+  | State_malformed -> "state_malformed"
+  | State_unsaved -> "state_unsaved"
+
+let emit_refusal_of_string raw =
+  List.find_opt
+    (fun refusal -> String.equal (emit_refusal_to_string refusal) raw)
+    all_of_emit_refusal
+
+let emit_error_to_string { refusal; detail } =
+  Printf.sprintf "%s: %s" (emit_refusal_to_string refusal) detail
+
+let refused refusal detail = { refusal; detail }
+
+let load_state_unlocked ~config_root :
+    (Patchbay_engine.state, emit_error) result =
   let path = state_file_path ~config_root in
   match read_regular_file path with
   | Absent -> Ok Patchbay_engine.empty_state
-  | Read_failed detail -> Error detail
-  | Present content -> (
-      match
-        Safe_ops.parse_json_safe ~context:Patchbay_engine.state_file_name content
-      with
-      | Error detail -> Error detail
-      | Ok json -> Patchbay_engine.state_of_yojson json)
+  | Read_failed detail -> Error (refused State_unreadable detail)
+  | Present content ->
+      Result.map_error (refused State_malformed)
+        (match
+           Safe_ops.parse_json_safe ~context:"patchbay-state.json" content
+         with
+        | Error detail -> Error detail
+        | Ok json -> Patchbay_engine.state_of_yojson json)
 
 let save_state_unlocked ~config_root (state_json : Yojson.Safe.t) :
-    (unit, string) result =
-  match ensure_dir config_root with
-  | Error _ as err -> err
-  | Ok () ->
-      let path = state_file_path ~config_root in
-      let body = Yojson.Safe.pretty_to_string state_json ^ "\n" in
-      Fs_compat.save_file_atomic_strict path body
+    (unit, emit_error) result =
+  Result.map_error (refused State_unsaved)
+    (match ensure_dir config_root with
+    | Error _ as err -> err
+    | Ok () ->
+        let path = state_file_path ~config_root in
+        let body = Yojson.Safe.pretty_to_string state_json ^ "\n" in
+        Fs_compat.save_file_atomic_strict path body)
+
+(* The state file's lock around [f]. Not having the lock is
+   [State_lock_failed]; [f]'s own refusal comes back as it is. *)
+let with_state_lock ~config_root (f : unit -> ('a, emit_error) result) :
+    ('a, emit_error) result =
+  match
+    with_durable_path_lock ~dir:config_root
+      ~path:(state_file_path ~config_root) (fun () -> Ok (f ()))
+  with
+  | Error detail -> Error (refused State_lock_failed detail)
+  | Ok result -> result
 
 (* Writes [next_state] unless it is the state read as [prev_wire]. Says
    whether it wrote. A state the decoder would refuse is not written: the
@@ -1861,7 +1953,7 @@ type subject_owner =
 
 let rec route_trigger ~(config : Workspace.config) ?now ~subject_owner
     (envelope : Patchbay_signal.trigger_envelope) :
-    (Patchbay_engine.dispatched_effect list, string) result =
+    (Patchbay_engine.dispatched_effect list, emit_error) result =
   let config_root = config_root_of config in
   match enabled_patches ~config_root with
   | [] -> Ok []
@@ -1938,8 +2030,9 @@ let rec route_trigger ~(config : Workspace.config) ?now ~subject_owner
    its own, taken after the pass that dispatched the act has released the
    state lock. *)
 and emit_for_addon_host ~config envelope =
-  Result.map
-    (fun (_ : Patchbay_engine.dispatched_effect list) -> ())
+  Result.fold
+    ~ok:(fun (_ : Patchbay_engine.dispatched_effect list) -> Ok ())
+    ~error:(fun error -> Error (emit_error_to_string error))
     (route_trigger ~config ~subject_owner:Owner_in_backlog envelope)
 
 let emit_trigger ~config ?now envelope =
@@ -1950,9 +2043,9 @@ let emit_best_effort ~label ~config ?now ?(subject_owner = Owner_in_backlog)
   try
     match route_trigger ~config ?now ~subject_owner envelope with
     | Ok _ -> ()
-    | Error detail ->
+    | Error error ->
         Log.Keeper.warn "patchbay_runtime: %s emit_trigger failed: %s" label
-          detail
+          (emit_error_to_string error)
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->

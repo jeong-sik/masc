@@ -39,7 +39,6 @@ import {
 } from '../../api/dashboard-exact-lane-runs'
 import { holdsCallsBack } from './standing-view'
 import type {
-  ProviderAdmissionPool,
   RuntimeProviderAdmission,
   STANDING_CAUSES,
   STANDING_STATES,
@@ -268,6 +267,19 @@ export interface RuntimeLaneSnapshot {
   readonly order?: RuntimeLaneOrder
 }
 
+/** An Exact lane and the runtime ids it walks, HTTP slots then CLI slots
+ *  (RFC quotas D12). */
+export interface RuntimeExactLane {
+  readonly id: string
+  readonly runtime_ids: readonly string[]
+}
+
+/** The Exact lanes the server's registry admits, or why it could not read
+ *  them. An unread registry is not an empty one. */
+export type RuntimeExactLanes =
+  | { readonly state: 'read'; readonly lanes: readonly RuntimeExactLane[] }
+  | { readonly state: 'unavailable'; readonly reason: string }
+
 export interface RuntimeAssignment {
   readonly keeper: string
   readonly assignment_source: 'explicit' | 'default'
@@ -293,10 +305,10 @@ export interface RuntimeResolvedPayload {
   readonly default_runtime: RuntimeResolution | null
   readonly runtimes: readonly RuntimeResolution[]
   readonly lanes: readonly RuntimeLaneSnapshot[]
+  readonly exact_lanes: RuntimeExactLanes
   readonly assignments: readonly RuntimeAssignment[]
   readonly media?: RuntimeMediaOverrides | null
   readonly provider_admission?: readonly RuntimeProviderAdmission[]
-  readonly provider_admission_pools?: readonly ProviderAdmissionPool[]
 }
 
 /** GET /api/v1/runtime/accounts: the operator's provider accounts, admin only. */

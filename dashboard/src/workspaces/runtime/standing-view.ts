@@ -11,6 +11,7 @@ import { formatPastInstant, formatQuotaInstant } from './quotas-freshness'
 import type {
   ProviderUsageScope,
   RuntimeAssignment,
+  RuntimeExactLane,
   RuntimeLaneSnapshot,
   RuntimeLastSuccess,
   RuntimeStanding,
@@ -261,9 +262,7 @@ export function keepersWithoutVerifiedAccount(
   accounts: readonly ProviderUsageScope[],
 ): readonly string[] {
   const laneById = new Map(lanes.map((lane) => [lane.id, lane]))
-  const verifiedRuntimeIds = new Set(
-    accounts.flatMap((account) => (account.standing?.state === 'verified' ? account.runtime_ids : [])),
-  )
+  const verifiedRuntimeIds = verifiedAccountRuntimeIds(accounts)
   return assignments
     .filter((assignment) => {
       const target = assignment.resolved
@@ -272,4 +271,25 @@ export function keepersWithoutVerifiedAccount(
     })
     .map((assignment) => assignment.keeper)
     .sort((a, b) => a.localeCompare(b))
+}
+
+/** The Exact lanes with no runtime of a verified account (D12), in id order:
+ *  the Keeper line's rule (D2) for the lanes the Librarian and the Verifier
+ *  call through. A lane with no admitted runtime counts: nothing can answer
+ *  it. */
+export function exactLanesWithoutVerifiedAccount(
+  lanes: readonly RuntimeExactLane[],
+  accounts: readonly ProviderUsageScope[],
+): readonly string[] {
+  const verifiedRuntimeIds = verifiedAccountRuntimeIds(accounts)
+  return lanes
+    .filter((lane) => !lane.runtime_ids.some((id) => verifiedRuntimeIds.has(id)))
+    .map((lane) => lane.id)
+    .sort((a, b) => a.localeCompare(b))
+}
+
+/** Every runtime id of the accounts the server holds verified: a verified
+ *  account covers a lane through any of its runtimes. */
+function verifiedAccountRuntimeIds(accounts: readonly ProviderUsageScope[]): ReadonlySet<string> {
+  return new Set(accounts.flatMap((account) => (account.standing?.state === 'verified' ? account.runtime_ids : [])))
 }

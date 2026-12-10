@@ -4,10 +4,13 @@
  * - The Keeper line's 「확인된 계정 없음」 (D2): Keepers whose assigned lane
  *   holds no verified account. It reads accounts, which only an Admin may
  *   read, so only an Admin sees it.
+ * - The Exact lane line under it (D12): the same count for the lanes the
+ *   Librarian and the Verifier call through.
  * - The accounts by standing (D8): verified and blocked accounts open,
  *   deferred accounts folded with the earliest end, and unverified accounts
- *   with the accounts no lane uses folded on the last line. An account opens
- *   to its runtimes' standings (D4).
+ *   with the accounts no lane uses folded on the last line. A Keeper lane and
+ *   an Exact lane are both lanes. An account opens to its runtimes'
+ *   standings (D4).
  */
 
 import { html } from '../../lib/html'
@@ -19,6 +22,7 @@ import { formatQuotaInstant } from './quotas-freshness'
 import { accountTitlesByScopeId } from './quotas-overview-model'
 import { readNotice, type OverviewRead } from './quotas-overview-parts'
 import {
+  exactLanesWithoutVerifiedAccount,
   groupAccountsByStanding,
   keepersWithoutVerifiedAccount,
   latestFailureAt,
@@ -29,7 +33,14 @@ import {
   standingSentence,
   standingStateLabel,
 } from './standing-view'
-import type { RuntimeResolution, RuntimeResolvedPayload, RuntimeStanding, SetupAccountEmail } from './types'
+import type {
+  RuntimeExactLane,
+  RuntimeExactLanes,
+  RuntimeResolution,
+  RuntimeResolvedPayload,
+  RuntimeStanding,
+  SetupAccountEmail,
+} from './types'
 import './quotas-now-accounts.css'
 
 export interface NowStandingsProps {
@@ -44,24 +55,36 @@ export interface NowStandingsProps {
   readonly onNavigate: (path: string) => void
 }
 
-/** The Keeper line (D2). Its turn counts come with the turns read; until
- *  then it says only how many Keepers have no verified account, and only
- *  when there is one. */
-export function NowKeeperLine(props: NowStandingsProps) {
+/** The Exact lanes the document names; an unread registry names none, and
+ *  the screen says so where it counts lanes (D12). */
+function readExactLanes(exactLanes: RuntimeExactLanes): readonly RuntimeExactLane[] {
+  switch (exactLanes.state) {
+    case 'read':
+      return exactLanes.lanes
+    case 'unavailable':
+      return []
+  }
+}
+
+/** The Keeper line (D2) and the Exact lane line (D12). Their turn counts come
+ *  with the turns read; until then each says only how many Keepers or Exact
+ *  lanes have no verified account, and only when there is one. An Exact lane
+ *  registry the server could not read is said on its line. */
+export function NowLaneLines(props: NowStandingsProps) {
   const { resolved, accounts } = props
-  const keepers = useMemo(
-    () =>
-      resolved.kind === 'ready' && accounts.kind === 'ready'
-        ? keepersWithoutVerifiedAccount(
-            resolved.data.assignments,
-            resolved.data.lanes,
-            accounts.data.map((item) => item.scope),
-          )
-        : [],
-    [resolved, accounts],
-  )
-  if (keepers.length === 0) return null
-  const open = () =>
+  const uncovered = useMemo(() => {
+    if (resolved.kind !== 'ready' || accounts.kind !== 'ready') return null
+    const scopes = accounts.data.map((item) => item.scope)
+    return {
+      keepers: keepersWithoutVerifiedAccount(resolved.data.assignments, resolved.data.lanes, scopes),
+      exactLanes: exactLanesWithoutVerifiedAccount(readExactLanes(resolved.data.exact_lanes), scopes),
+      exactUnread: resolved.data.exact_lanes.state === 'unavailable' ? resolved.data.exact_lanes.reason : null,
+    }
+  }, [resolved, accounts])
+  if (uncovered === null) return null
+  const { keepers, exactLanes, exactUnread } = uncovered
+  if (keepers.length === 0 && exactLanes.length === 0 && exactUnread === null) return null
+  const openKeepers = () =>
     props.onInspect({
       title: `확인된 계정 없는 Keeper · ${keepers.length}`,
       subtitle: '배정 lane 에 확인된 계정이 없어요. 미룸·막힘 계정도 lane 에 다른 후보가 없으면 불러요.',
@@ -73,14 +96,45 @@ export function NowKeeperLine(props: NowStandingsProps) {
         </ul>
       `,
     })
+  const openExactLanes = () =>
+    props.onInspect({
+      title: `확인된 계정 없는 Exact lane · ${exactLanes.length}`,
+      subtitle: 'Librarian·Verifier 같은 Exact lane 에 확인된 계정이 없어요. 미룸·막힘 계정도 다른 후보가 없으면 불러요.',
+      kind: 'exact_lanes_without_verified_account',
+      data: { lanes: exactLanes },
+      render: () => html`
+        <ul className="qo-drawer-list" data-testid="qo-exact-lanes-without-verified-list">
+          ${exactLanes.map((lane) => html`<li key=${lane}><span className="mono">${lane}</span></li>`)}
+        </ul>
+      `,
+    })
   return html`
     <div className="qo-section">
-      <p className="qo-keeper-line" data-testid="qo-keeper-line">
-        <span className="qo-keeper-line-label">Keeper</span>
-        <button type="button" className="qo-keeper-line-note" data-testid="qo-keepers-without-verified" onClick=${open}>
-          확인된 계정 없음 <span className="mono tnum">${keepers.length}</span>
-        </button>
-      </p>
+      ${keepers.length > 0 && html`
+        <p className="qo-keeper-line" data-testid="qo-keeper-line">
+          <span className="qo-keeper-line-label">Keeper</span>
+          <button type="button" className="qo-keeper-line-note" data-testid="qo-keepers-without-verified" onClick=${openKeepers}>
+            확인된 계정 없음 <span className="mono tnum">${keepers.length}</span>
+          </button>
+        </p>
+      `}
+      ${(exactLanes.length > 0 || exactUnread !== null) && html`
+        <p className="qo-keeper-line" data-testid="qo-exact-lane-line">
+          <span className="qo-keeper-line-label">Exact lane</span>
+          ${exactUnread !== null
+            ? html`<span className="qo-now-note" data-testid="qo-exact-lanes-unread">읽지 못했어요 · ${exactUnread}</span>`
+            : html`
+                <button
+                  type="button"
+                  className="qo-keeper-line-note"
+                  data-testid="qo-exact-lanes-without-verified"
+                  onClick=${openExactLanes}
+                >
+                  확인된 계정 없음 <span className="mono tnum">${exactLanes.length}</span>
+                </button>
+              `}
+        </p>
+      `}
     </div>
   `
 }
@@ -213,12 +267,17 @@ export function NowAccountStandings(props: NowStandingsProps) {
     () => (items === null ? new Map<string, string>() : accountTitlesByScopeId(items, accountEmails)),
     [items, accountEmails],
   )
-  // Every lane of the runtime document, those a Keeper's assignment makes on
-  // its own included: the Keeper line reads the same lanes.
-  const laneRuntimeIds = useMemo(
-    () => new Set(props.resolved.kind === 'ready' ? props.resolved.data.lanes.flatMap((lane) => lane.runtime_ids) : []),
-    [props.resolved],
-  )
+  // Every lane of the runtime document: those a Keeper's assignment makes on
+  // its own and the Exact lanes included, as the lane lines read them.
+  const laneRuntimeIds = useMemo(() => {
+    if (props.resolved.kind !== 'ready') return new Set<string>()
+    const { lanes, exact_lanes } = props.resolved.data
+    return new Set([
+      ...lanes.flatMap((lane) => lane.runtime_ids),
+      ...readExactLanes(exact_lanes).flatMap((lane) => lane.runtime_ids),
+    ])
+  }, [props.resolved])
+  const exactLanesUnread = props.resolved.kind === 'ready' && props.resolved.data.exact_lanes.state === 'unavailable'
   const groups = useMemo(
     () =>
       groupAccountsByStanding(items ?? [], (item) => ({
@@ -284,6 +343,11 @@ export function NowAccountStandings(props: NowStandingsProps) {
               ${quietHead !== '' && html`
                 <details className="qo-now-group" data-testid="qo-now-quiet">
                   <summary className="qo-now-group-head" data-tone="idle">${quietHead}</summary>
+                  ${exactLanesUnread && groups.noLane.length > 0 && html`
+                    <p className="qo-now-note" data-testid="qo-now-no-lane-keeper-only">
+                      Exact lane 을 읽지 못해 Keeper lane 만 견줬어요.
+                    </p>
+                  `}
                   ${groups.unverified.map(row)}
                   ${groups.noLane.map(row)}
                 </details>

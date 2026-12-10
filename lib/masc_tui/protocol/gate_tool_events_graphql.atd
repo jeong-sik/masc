@@ -1,0 +1,53 @@
+(* TUI read model for GraphQL [Query.gateToolEvents].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [gate_tool_events_graphql_query.ml] and
+   [gate_tool_events_graphql_query.mli].
+
+   [query_variables] are the arguments of the one field of [query_root]:
+   the generator declares each as a required variable and builds
+   [get_path ~window_minutes].
+
+   Do NOT attach an [adapter.ocaml] to union types here:
+   [Planning_graphql_normalize] rewrites GraphQL union objects
+   [{"__typename":"T", ...}] into atdgen's native [["T", {...}]] form before
+   decoding (RFC §3.4). *)
+
+type gate_tool_rejection = {
+  tool : string;
+  reason : string;
+  count : int;
+}
+
+type gate_approval_queue = {
+  depth : int;
+  p50_wait_sec <json name="p50WaitSec"> : float nullable;
+  p95_wait_sec <json name="p95WaitSec"> : float nullable;
+  oldest_pending_sec <json name="oldestPendingSec"> : float nullable;
+}
+
+type gate_approval_queue_unavailable = {
+  title : string;
+  operator_detail <json name="operatorDetail"> : string;
+}
+
+type gate_approval_queue_result = [
+  | GateApprovalQueue <json name="GateApprovalQueue"> of gate_approval_queue
+  | GateApprovalQueueUnavailable <json name="GateApprovalQueueUnavailable"> of gate_approval_queue_unavailable
+] <ocaml repr="classic">
+
+type gate_tool_events = {
+  generated_at <json name="generatedAt"> : float;
+  window_minutes <json name="windowMinutes"> : int;
+  tool_rejections <json name="toolRejections"> : gate_tool_rejection list;
+  approval_queue <json name="approvalQueue"> : gate_approval_queue_result;
+}
+
+type query_variables = {
+  window_minutes <json name="windowMinutes"> : int;
+}
+
+type query_root = {
+  gate_tool_events <json name="gateToolEvents"> : gate_tool_events;
+}

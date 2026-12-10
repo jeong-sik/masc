@@ -85,6 +85,7 @@ const EMPTY_RESOLVED: RuntimeResolvedPayload = {
   default_runtime: null,
   runtimes: [],
   lanes: [],
+  exact_lanes: { state: 'read', lanes: [] },
   assignments: [],
 }
 

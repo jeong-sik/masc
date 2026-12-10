@@ -1,0 +1,82 @@
+(* TUI read model for GraphQL [Query.keeperBoardAttention].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [keeper_board_attention_graphql_query.ml] and
+   [keeper_board_attention_graphql_query.mli].
+
+   [query_variables] are the arguments of the one field of [query_root]: the
+   generator declares each as a required variable and builds
+   [get_path ~keeper].
+
+   Do NOT attach an [adapter.ocaml] to union types here:
+   [Planning_graphql_normalize] rewrites GraphQL union objects
+   [{"__typename":"T", ...}] into atdgen's native [["T", {...}]] form before
+   decoding (RFC §3.4). *)
+
+type held_reason = [
+  | Held_candidate_membership_conflict <json name="CANDIDATE_MEMBERSHIP_CONFLICT">
+  | Held_durable_partition_invariant <json name="DURABLE_PARTITION_INVARIANT">
+  | Held_exact_flow_replayed <json name="EXACT_FLOW_REPLAYED">
+  | Held_exact_flow_bookkeeping_failed <json name="EXACT_FLOW_BOOKKEEPING_FAILED">
+  | Held_exact_completion_failed <json name="EXACT_COMPLETION_FAILED">
+  | Held_unexpected_worker_failure <json name="UNEXPECTED_WORKER_FAILURE">
+  | Held_exact_execution_quarantined <json name="EXACT_EXECUTION_QUARANTINED">
+] <ocaml repr="classic">
+
+type ledger = [
+  | Ledger_candidate <json name="CANDIDATE">
+  | Ledger_partition <json name="PARTITION">
+] <ocaml repr="classic">
+
+type waiting = {
+  count : int;
+  oldest_created_at <json name="oldestCreatedAt"> : float;
+}
+
+type failed = {
+  count : int;
+  latest_failed_at <json name="latestFailedAt"> : float;
+}
+
+type held = {
+  reason : held_reason;
+  count : int;
+  latest_blocked_at <json name="latestBlockedAt"> : float;
+}
+
+type keeper = {
+  keeper_name <json name="keeperName"> : string;
+  waiting : waiting nullable;
+  failed : failed nullable;
+  held : held list;
+}
+
+type ledger_unavailable = {
+  keeper_name <json name="keeperName"> : string;
+  ledger : ledger;
+}
+
+type rows_unreadable = {
+  keeper_name <json name="keeperName"> : string;
+  ledger : ledger;
+  rows : int;
+}
+
+type read_error = [
+  | KeeperBoardAttentionLedgerUnavailable <json name="KeeperBoardAttentionLedgerUnavailable"> of ledger_unavailable
+  | KeeperBoardAttentionRowsUnreadable <json name="KeeperBoardAttentionRowsUnreadable"> of rows_unreadable
+] <ocaml repr="classic">
+
+type board_attention = {
+  keepers : keeper list;
+  errors : read_error list;
+}
+
+type query_variables = {
+  keeper : string;
+}
+
+type query_root = {
+  keeper_board_attention <json name="keeperBoardAttention"> : board_attention;
+}

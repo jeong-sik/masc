@@ -589,6 +589,8 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("gateConnectors", "{ gateConnectors { connectorId } }")
     ; ( "gateConnectorNames"
       , "{ gateConnectorNames(connector: \"discord\", scope: CHANNEL) { connectorId } }" )
+    ; ( "keeperBoardAttention"
+      , "{ keeperBoardAttention(keeper: \"alpha\") { keepers { keeperName } } }" )
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
     ];
@@ -1951,6 +1953,8 @@ let test_runtime_defaults_query () =
     ; ("gateConnectors", "{ gateConnectors { connectorId } }")
     ; ( "gateConnectorNames"
       , "{ gateConnectorNames(connector: \"discord\", scope: CHANNEL) { connectorId } }" )
+    ; ( "keeperBoardAttention"
+      , "{ keeperBoardAttention(keeper: \"alpha\") { keepers { keeperName } } }" )
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
     ]

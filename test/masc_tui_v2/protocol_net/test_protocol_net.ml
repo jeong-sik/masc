@@ -8938,47 +8938,81 @@ let test_wave4_layer1_wire_codecs () =
      && Wire_common.has_field (parse_json dir_json) "expected_workspace")
 
 (* RFC board-attention-failure-reaches-the-keeper D6: one Keeper's
-   Board-attention counts as the server writes them. *)
+   Board-attention counts as [Query.keeperBoardAttention] answers them. *)
 let test_board_attention_status_wire () =
-  Alcotest.(check string) "status path"
-    "/api/v1/keepers/alpha%201/board-attention/status"
-    (Wire_runtime.keeper_board_attention_status_path ~keeper:"alpha 1");
+  let path = Wire_runtime.keeper_board_attention_status_path ~keeper:" alpha 1 " in
+  Alcotest.(check bool) "the read is a GET of /graphql" true
+    (String.starts_with ~prefix:"/graphql?query=" path);
+  Alcotest.(check bool) "the trimmed keeper name travels as a variable" true
+    (String.ends_with
+       ~suffix:
+         ("&variables="
+          ^ Wire_common.percent_encode {|{"keeper":"alpha 1"}|})
+       path);
   let status =
     expect_ok "decode_board_attention_status"
       (Wire_runtime.decode_board_attention_status
          (parse_json
-            {|{"keepers":[{"keeper_name":"alpha","waiting":{"count":2,"oldest_created_at":1.0},
+            {|{"data":{"keeperBoardAttention":{"keepers":[{"keeperName":"alpha","waiting":{"count":2,"oldestCreatedAt":1.0},
                "failed":null,
-               "held":[{"reason":"exact_completion_failed","count":1,"latest_blocked_at":4.0}]}],
-               "errors":[{"keeper_name":"beta","ledger":"candidate","problem":{"kind":"rows_unreadable","rows":3}}]}|}))
+               "held":[{"reason":"EXACT_COMPLETION_FAILED","count":1,"latestBlockedAt":4.0}]}],
+               "errors":[{"__typename":"KeeperBoardAttentionRowsUnreadable","keeperName":"beta","ledger":"CANDIDATE","rows":3},
+                         {"__typename":"KeeperBoardAttentionLedgerUnavailable","keeperName":"gamma","ledger":"PARTITION"}]}}}|}))
   in
-  (match status with
-   | { keepers =
-         [ { keeper_name = "alpha"
-           ; waiting = Some { count = 2; oldest_created_at = 1.0 }
-           ; failed = None
-           ; held = [ { reason = "exact_completion_failed"; count = 1; latest_blocked_at = 4.0 } ]
-           } ]
-     ; errors =
-         [ { keeper_name = "beta"
-           ; ledger = Wire_runtime.Board_attention_candidate_ledger
-           ; problem = Wire_runtime.Board_attention_rows_unreadable 3
-           } ]
-     } -> ()
-   | _ -> Alcotest.fail "the status did not decode as the server wrote it");
+  let expected : Wire_runtime.board_attention_status =
+    { keepers =
+        [ { keeper_name = "alpha"
+          ; waiting = Some { count = 2; oldest_created_at = 1.0 }
+          ; failed = None
+          ; held =
+              [ { reason = Wire_runtime.Board_attention_exact_completion_failed
+                ; count = 1
+                ; latest_blocked_at = 4.0
+                } ]
+          } ]
+    ; errors =
+        [ { keeper_name = "beta"
+          ; ledger = Wire_runtime.Board_attention_candidate_ledger
+          ; problem = Wire_runtime.Board_attention_rows_unreadable 3
+          }
+        ; { keeper_name = "gamma"
+          ; ledger = Wire_runtime.Board_attention_partition_ledger
+          ; problem = Wire_runtime.Board_attention_ledger_unavailable
+          } ]
+    }
+  in
+  Alcotest.(check bool) "the status decodes as the server answers it" true
+    (status = expected);
+  Alcotest.(check string) "a held reason is shown as the ledger's kind name"
+    "exact_completion_failed"
+    (Wire_runtime.board_attention_held_reason_to_string
+       Wire_runtime.Board_attention_exact_completion_failed);
   (match
      Wire_runtime.decode_board_attention_status
-       (parse_json {|{"keepers":[{"keeper_name":"alpha","waiting":null,"held":[]}],"errors":[]}|})
+       (parse_json {|{"data":{"keeperBoardAttention":{"keepers":[{"keeperName":"alpha","waiting":null,"held":[]}],"errors":[]}}}|})
    with
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "a missing section must not read as none");
+  (match
+     Wire_runtime.decode_board_attention_status
+       (parse_json
+          {|{"data":{"keeperBoardAttention":{"keepers":[],"errors":[{"__typename":"KeeperBoardAttentionRowsUnreadable","keeperName":"beta","ledger":"CANDIDATE","rows":-1}]}}}|})
+   with
+   | Error _ -> ()
+   | Ok _ -> Alcotest.fail "a negative row count must not decode");
+  (match
+     Wire_runtime.decode_board_attention_status
+       (parse_json
+          {|{"data":{"keeperBoardAttention":{"keepers":[],"errors":[{"__typename":"Gone","keeperName":"beta"}]}}}|})
+   with
+   | Error _ -> ()
+   | Ok _ -> Alcotest.fail "an unknown read problem must fail to decode");
   match
     Wire_runtime.decode_board_attention_status
-      (parse_json
-         {|{"keepers":[],"errors":[{"keeper_name":"beta","ledger":"candidate","problem":{"kind":"gone"}}]}|})
+      (parse_json {|{"errors":[{"message":"caller is not authorized for this Keeper"}]}|})
   with
   | Error _ -> ()
-  | Ok _ -> Alcotest.fail "an unknown read problem must fail to decode"
+  | Ok _ -> Alcotest.fail "an answer with errors and no data must fail to decode"
 
 let test_wave4_layer2_wire_codecs () =
   (* 1. Full Gate snapshot: pending + retry_meta + rules + recent_resolved (server ts/keeper/tool) + hitl *)

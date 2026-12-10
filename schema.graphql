@@ -788,6 +788,62 @@ type HarnessVerdictRow {
   notesHash: String!
 }
 
+type KeeperBoardAttention {
+  keepers: [KeeperBoardAttentionKeeper!]!
+  errors: [KeeperBoardAttentionReadError!]!
+}
+
+type KeeperBoardAttentionFailed {
+  count: Int!
+  latestFailedAt: Float!
+}
+
+type KeeperBoardAttentionHeld {
+  reason: KeeperBoardAttentionHeldReason!
+  count: Int!
+  latestBlockedAt: Float!
+}
+
+enum KeeperBoardAttentionHeldReason {
+  CANDIDATE_MEMBERSHIP_CONFLICT
+  DURABLE_PARTITION_INVARIANT
+  EXACT_FLOW_REPLAYED
+  EXACT_FLOW_BOOKKEEPING_FAILED
+  EXACT_COMPLETION_FAILED
+  UNEXPECTED_WORKER_FAILURE
+  EXACT_EXECUTION_QUARANTINED
+}
+
+type KeeperBoardAttentionKeeper {
+  keeperName: String!
+  waiting: KeeperBoardAttentionWaiting
+  failed: KeeperBoardAttentionFailed
+  held: [KeeperBoardAttentionHeld!]!
+}
+
+enum KeeperBoardAttentionLedger {
+  CANDIDATE
+  PARTITION
+}
+
+type KeeperBoardAttentionLedgerUnavailable {
+  keeperName: String!
+  ledger: KeeperBoardAttentionLedger!
+}
+
+union KeeperBoardAttentionReadError = KeeperBoardAttentionLedgerUnavailable | KeeperBoardAttentionRowsUnreadable
+
+type KeeperBoardAttentionRowsUnreadable {
+  keeperName: String!
+  ledger: KeeperBoardAttentionLedger!
+  rows: Int!
+}
+
+type KeeperBoardAttentionWaiting {
+  count: Int!
+  oldestCreatedAt: Float!
+}
+
 type KeeperGroup implements Node {
   id: ID!
   groupId: String!
@@ -1445,6 +1501,7 @@ type Query {
   runtimeMetrics: RuntimeMetricsObservation!
   gateConnectors: [GateConnector!]!
   gateConnectorNames(connector: String!, scope: GateConnectorNameScope!): GateConnectorNames!
+  keeperBoardAttention(keeper: String!): KeeperBoardAttention!
   taskLoop(window: TaskLoopWindow!): TaskLoopResult!
   harnessHealth(since: String, until: String): HarnessHealthSnapshot!
   gateToolEvents(windowMinutes: Int): GateToolEvents!

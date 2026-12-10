@@ -2528,7 +2528,9 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
                  push_line ~fg:attention ~attrs:Attr.none
                    (Printf.sprintf "%s %d · %s · %s %s"
                       (say ~ko:"기록 고장" ~en:"Held on a record failure")
-                      held.count held.reason
+                      held.count
+                      (Wire_runtime.board_attention_held_reason_to_string
+                         held.reason)
                       (say ~ko:"최근" ~en:"latest")
                       (age held.latest_blocked_at)))
                keeper.held)

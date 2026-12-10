@@ -1119,11 +1119,44 @@ let call_stdio ~env ~sw ~state (fx : Masc_test_rbac_fixture.t) ~pat req_json =
         Eio.Promise.resolve finish ())
       (fun () ->
          Masc.Mcp_server_eio.run_stdio ~zone:fx.zone ~auth_token ~sw ~env:stdio_env state));
-  Eio.Flow.copy_string (Yojson.Safe.to_string req_json ^ "\n") input_writer;
-  let line = Eio.Buf_read.of_flow output ~max_size:(1024 * 1024) |> Eio.Buf_read.line in
-  Eio.Flow.close input_writer;
-  Eio.Promise.await finished;
-  Yojson.Safe.from_string line
+  (* One Buf_read over the server's stdout for the whole call: a fresh reader
+     per message could take the next message's bytes with it. *)
+  let reader = Eio.Buf_read.of_flow output ~max_size:(1024 * 1024) in
+  let write json = Eio.Flow.copy_string (Yojson.Safe.to_string json ^ "\n") input_writer in
+  let read_reply () = Yojson.Safe.from_string (Eio.Buf_read.line reader) in
+  (* The stdio door opens in [Awaiting_initialize]: a bare [tools/call] first
+     line is answered with -32602 "missing, duplicate or invalid params._meta"
+     by the transport admission, before the tool and before any Keeper
+     judgment. A real client opens with the handshake, so this helper does the
+     same: [initialize], [notifications/initialized], then the call. The
+     10s deadline keeps a server that never answers from hanging the suite. *)
+  Eio.Time.with_timeout_exn env#clock 10.0 (fun () ->
+    let initialize =
+      `Assoc
+        [ "jsonrpc", `String "2.0"
+        ; "id", `Int 0
+        ; "method", `String "initialize"
+        ; "params",
+          `Assoc
+            [ "protocolVersion", `String "2025-06-18"
+            ; "capabilities", `Assoc []
+            ; "clientInfo", `Assoc [ "name", `String "keeper-readers-fixture"; "version", `String "0" ]
+            ]
+        ]
+    in
+    write initialize;
+    let handshake = read_reply () in
+    (match Yojson.Safe.Util.member "result" handshake with
+     | `Null ->
+       failf "stdio initialize failed: %s" (Yojson.Safe.to_string handshake)
+     | `Assoc _ | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> ());
+    write (`Assoc [ "jsonrpc", `String "2.0"; "method", `String "notifications/initialized" ]);
+    write req_json;
+    let reply = read_reply () in
+    Eio.Flow.close input_writer;
+    Eio.Promise.await finished;
+    (* The handshake reply is never the tool's answer. *)
+    reply)
 ;;
 
 let mcp_is_error resp =

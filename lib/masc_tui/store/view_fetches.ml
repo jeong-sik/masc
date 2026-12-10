@@ -1418,12 +1418,6 @@ let fetches_for_workspace ~force (m : Model.t) =
                (Cmd.Get_runtime_probe { force = false })
           |> add_failover_run_reads ~force m.runtime
           |> add_if
-               ((force
-                || (not m.runtime.lanes_inventory_absent)
-                   && not m.runtime.lanes_inventory_auth_denied)
-               && needs_fetch ~force m.runtime.lanes_inventory)
-               Cmd.Get_lanes_inventory
-          |> add_if
                (needs_fetch ~force m.runtime.fusion_runs)
                Cmd.Get_fusion_runs
       | Nav.Runtime_fusion ->

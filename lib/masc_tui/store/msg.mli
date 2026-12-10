@@ -773,8 +773,6 @@ type http_reply =
       result : (unit, http_error) result;
     }
   (* Wave 4 Layer 4 *)
-  | Reply_lanes_inventory of
-      (Wire_runtime.lane_inventory_snapshot, http_error) result
   | Reply_exact_lane_run_detail of {
       run_id : string;
       result : (Wire_runtime.exact_lane_run_detail, http_error) result;

@@ -293,7 +293,6 @@ let has_get_health cmds =
               | Cmd.Get_presets
               | Cmd.Get_preset_show _
               | Cmd.Get_runtime_params
-              | Cmd.Get_lanes_inventory
               | Cmd.Get_exact_lane_run_detail _
               | Cmd.Get_verification_runs
               | Cmd.Get_goal_verification_runs

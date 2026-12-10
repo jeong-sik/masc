@@ -240,8 +240,7 @@ type get_request =
   | Get_presets
   | Get_preset_show of { name : string }
   | Get_runtime_params
-  (* Wave 4 Layer 4: Lanes Inventory, Exact Run Detail, Verifier Runs & Lane Add-ons *)
-  | Get_lanes_inventory
+  (* Wave 4 Layer 4: Exact Run Detail, Verifier Runs & Lane Add-ons *)
   | Get_exact_lane_run_detail of { run_id : string }
   | Get_verification_runs
   | Get_goal_verification_runs

@@ -178,7 +178,7 @@ Pulse 계획은 다른 화면의 시작 읽기도 맡았다. TUI 는 Pulse 에�
 - 알림 하나에 GET 은 많아야 하나다. 같은 GET 이 이미 나가 있으면 실행기가 끝난 뒤 한 번만 더 보낸다(1.2절).
 - `Update_sse.apply_dataset_notice` 가 `Sse_event.Types.workspace_dataset_named` 의 이름을 하나씩 모두 적는다. 이름을 더하면 빌드가 그 자리에서 멈춘다.
 
-#57232 가 이은 일곱 이름:
+#57232 가 이은 일곱 이름 가운데 읽기가 남은 여섯:
 
 | 알림 이름 | stale 로 만드는 것 | 읽기 | 알림 때 읽는 화면 |
 |---|---|---|---|
@@ -186,23 +186,22 @@ Pulse 계획은 다른 화면의 시작 읽기도 맡았다. TUI 는 Pulse 에�
 | `harness_verdicts` | harness 판정 | `Cmd.Get_harness_health` | Work 의 Harness 탭 |
 | `clients` | MCP 클라이언트 목록 | `Cmd.Get_mcp_clients` | Runtime 의 Connectors 탭 |
 | `account_emails` | setup inventory | `Cmd.Get_setup_inventory` | Account 창, Keepers 목록, Runtime 의 Quotas·Failover lanes 탭 |
-| `lanes` | Lane 목록 | `Cmd.Get_lanes_inventory` | Runtime 의 Failover lanes 탭 |
 | `keeper_costs` | Keeper 비용 | `Cmd.Get_keeper_costs` | Pulse, Keepers 목록, Runtime 의 Quotas·Efficiency 탭, 대상 Keeper 가 있는 context drawer |
 | `keeper_metrics` | 알림이 이름을 준 Keeper 의 지표. 이름이 없으면 모든 Keeper 의 지표 | `Cmd.Get_keeper_metrics` | 그 Keeper 를 골랐고 Trace 의 지표 구역이 보일 때 |
 
 - Keepers 목록은 개인 모드가 아닐 때만 해당한다.
-- Lane 목록은 서버가 404 로 답했거나 세션을 거절한 뒤에는 알림이 와도 다시 묻지 않는다.
 
-읽기를 시작하지 않는 다섯 이름:
+읽기를 시작하지 않는 여섯 이름:
 
 - `runtime_metrics`: 서버가 이 알림마다 `model_metrics` 와 `telemetry` 관찰 알림을 같이 보낸다. TUI 는 그 관찰 알림으로 runtime 지표 칸을 stale 로 만든다. 3.2절이 그대로 둔 규칙이다.
 - `machine_live`: machine 화면은 frame 을 자기 stream 으로 받는다.
 - `play_seats`·`play_room`: TUI 에 그 화면이 없다.
 - `patchbay`: TUI 에 패치베이 랙 화면이 없다. 대시보드 랙이 이 알림으로 다시 읽는다.
+- `lanes`: TUI 에 Lane 목록을 그리는 화면이 없다.
 
 알림 뒤의 읽기가 쓰기 전의 답을 받지 않게 하는 짝:
 
-- 일곱 GET 가운데 서버의 응답 캐시(`Dashboard_cache`)를 거치는 것은 harness 판정과 Keeper 비용 둘이다.
+- 여섯 GET 가운데 서버의 응답 캐시(`Dashboard_cache`)를 거치는 것은 harness 판정과 Keeper 비용 둘이다.
 - 둘 다 쓰는 쪽이 캐시를 먼저 비우고 그다음 알린다. harness 판정은 `Eval_calibration.install_written_observer`, Keeper 비용은 `Keeper_types_support.install_cost_row_written_observer` 로 잇는다(#57233).
 
 3.3절을 쓴 뒤 바뀐 이름:

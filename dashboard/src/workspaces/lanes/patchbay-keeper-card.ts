@@ -1,9 +1,10 @@
 /**
  * The card under a group's member list that says what one Keeper is doing now, the situation the list gives
  * for it, and where it runs. The words are the Lanes list's own for that Keeper (`SpotlightActor`), so the rack
- * and the list never say two things about the same Keeper. The situation line is the list's `whyText`: it can
- * be the reasons the turn started, the tail of the Keeper's output, a waiting reason, a directive or the last
- * failure, so the card does not call it "what woke the Keeper". The card also lists the cables of the open
+ * and the list never say two things about the same Keeper. The situation line is the list's `whyText` with its
+ * `faultText` after it: it can be the reasons the turn started, the tail of the Keeper's output, a waiting
+ * reason, a directive or the last failure, so the card does not call it "what woke the Keeper". The list folds
+ * the failure behind its own detail button; this card is already a detail, so it says it. The card also lists the cables of the open
  * patch that end at the Keeper's group, each with how it wakes and when it last passed a signal. Another patch
  * may use the same group; the card names only the patch on the rack.
  *
@@ -24,6 +25,11 @@ export type KeeperNow = Pick<
 /** Rows by Keeper name, most urgent first (the order of the list). A Keeper in two lanes has two rows. */
 export type KeeperNowIndex = ReadonlyMap<string, readonly KeeperNow[]>
 
+function joinSituation(why: string | null, fault: string | null): string | null {
+  if (why === null) return fault
+  return fault === null ? why : `${why} · ${fault}`
+}
+
 export function keeperNowIndex(actors: readonly SpotlightActor[]): KeeperNowIndex {
   const byName = new Map<string, KeeperNow[]>()
   for (const actor of actors) {
@@ -34,7 +40,7 @@ export function keeperNowIndex(actors: readonly SpotlightActor[]): KeeperNowInde
       statusLabel: actor.statusLabel,
       tone: actor.tone,
       whatText: actor.whatText,
-      whyText: actor.whyText,
+      whyText: joinSituation(actor.whyText, actor.faultText),
       whereText: actor.whereText,
     }
     const rows = byName.get(actor.name)

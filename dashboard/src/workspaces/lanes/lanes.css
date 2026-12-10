@@ -300,13 +300,41 @@
 
 .ln-spot-foot {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: flex-end;
   gap: var(--sp-1);
   margin-top: auto;
   padding-top: var(--sp-1);
   border-top: 1px dashed var(--line-1);
 }
+
+/* The runtime and failure Observability reads better stay behind one `세부` button. */
+.ln-fold {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--fs-10);
+  color: var(--fg-3);
+}
+
+.ln-fold-summary {
+  display: inline-block;
+  cursor: pointer;
+  list-style: none;
+}
+
+.ln-fold-summary::-webkit-details-marker { display: none; }
+
+.ln-fold-body {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px var(--sp-2);
+  margin: var(--sp-1) 0;
+}
+
+.ln-fold-body dt { color: var(--fg-3); }
+.ln-fold-body dd { margin: 0; color: var(--fg-2); overflow-wrap: anywhere; }
+.ln-fold-body dd[data-fault="err"] { color: var(--err-fg); }
+.ln-fold-body dd[data-fault="retry"] { color: var(--warn-fg); }
 
 /* ── Add-on Services & Tool Links Strip ────────────────────────────── */
 

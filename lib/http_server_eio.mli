@@ -609,7 +609,9 @@ module Router : sig
       otherwise.  When a method and an exact path were registered more
       than once the route registered last answers, and among equal
       prefixes the newest does; the registrations they replaced stay in
-      {!routes}. *)
+      {!routes}.  A registration for a method the router does not index
+      (HEAD, CONNECT, TRACE or any other) also stays in {!routes} and
+      never answers. *)
   val resolve : t -> Httpun.Request.t -> resolution
 
   val has_access : t -> Httpun.Request.t -> Route_access.t -> bool

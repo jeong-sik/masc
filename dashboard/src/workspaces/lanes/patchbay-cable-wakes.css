@@ -1,0 +1,59 @@
+/* A cable's wake log. It sits in the cable strip as the strip's last line, under the strip's controls,
+   wherever the button is in the strip. */
+.pb-cable-wakes {
+  order: 1;
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px 12px;
+  padding-top: 6px;
+  border-top: 1px solid var(--pb-hairline);
+}
+
+.pb-cable-wakes-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--pb-muted);
+}
+
+.pb-cable-wakes-list {
+  flex: 1 1 320px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pb-cable-wake {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--pb-ink);
+}
+
+.pb-cable-wake-keeper {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pb-cable-wake-status { color: var(--pb-muted); }
+.pb-cable-wake-status[data-tone="ok"] { color: var(--pb-green); }
+.pb-cable-wake-status[data-tone="info"] { color: var(--pb-blue); }
+.pb-cable-wake-status[data-tone="warn"] { color: var(--pb-ochre); }
+.pb-cable-wake-status[data-tone="err"] { color: var(--pb-orange); }
+
+.pb-cable-wake-at {
+  color: var(--pb-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-cable-wakes-reread {
+  margin-left: auto;
+}

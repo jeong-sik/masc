@@ -14,6 +14,13 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { SUBSCRIPTIONS_PATH } from '../runtime/addon-subscriptions'
 import { shellToasts } from '../../shell/shell-state'
 import {
+  CABLE_WAKES_SHOWN,
+  CABLE_WAKES_TEXT,
+  cableWakesCountText,
+  cableWakesFailedText,
+  type CableWakesOutcome,
+} from './patchbay-cable-wakes'
+import {
   BAUHAUS_POSTER_PALETTES,
   computePosterVariation,
 } from './lane-generative-poster'
@@ -3858,6 +3865,81 @@ describe('PatchbayRack DOM integration', () => {
       patches: [{ ...snap.patches[0]!, cables: [cable] }],
     })
     expect(container.querySelector('[data-testid="patchbay-cable-done-to-r1"]')?.getAttribute('data-flow-state')).toBe('silent')
+  })
+
+  it('reads a saved cable’s wakes only when its log is opened, and says why the log is empty', async () => {
+    const asked: Array<{ readonly patchId: string; readonly cableId: string; readonly limit: number }> = []
+    const nowSec = Date.now() / 1000
+    let answer: CableWakesOutcome = {
+      kind: 'wakes',
+      total: 12,
+      newest: [
+        { scheduleId: 's-2', keeperName: 'reviewer-1', requestedAt: nowSec - 125, dueAt: nowSec - 125, status: 'succeeded' },
+        { scheduleId: 's-1', keeperName: null, requestedAt: nowSec - 3700, dueAt: nowSec - 3700, status: 'failed' },
+      ],
+    }
+    const transport: PatchbayTransport = {
+      ...makeMockTransport([]),
+      cableWakes: vi.fn(async (patchId: string, cableId: string, limit: number) => {
+        asked.push({ patchId, cableId, limit })
+        return ok(answer)
+      }),
+    }
+    const snapshot = makeFixtureSnapshot()
+    await mountRack(snapshot, { transport })
+    const onRack = (testId: string) => container.querySelector(`[data-testid="${testId}"]`)
+    const press = async (testId: string) => {
+      await act(async () => {
+        fireEvent.click(onRack(testId)!)
+      })
+    }
+
+    await press('pb-flow-chip-1')
+    expect(onRack('patchbay-cable-strip')).not.toBeNull()
+    expect(onRack('pb-cable-wakes')).toBeNull()
+    expect(asked).toEqual([])
+
+    await press('pb-cable-wakes-btn')
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-testid="pb-cable-wake"]')).toHaveLength(2)
+    })
+    expect(asked).toHaveLength(1)
+    expect(asked[0]!.patchId).toBe(snapshot.patches[0]!.id)
+    expect(snapshot.patches[0]!.cables.map((c) => c.id)).toContain(asked[0]!.cableId)
+    expect(asked[0]!.limit).toBe(CABLE_WAKES_SHOWN)
+    const rows = [...container.querySelectorAll('[data-testid="pb-cable-wake"]')].map((row) => row.textContent ?? '')
+    expect(rows[0]).toContain('reviewer-1')
+    expect(rows[0]).toContain('전달 성공')
+    expect(rows[0]).toContain('2분 전')
+    expect(rows[1]).toContain(CABLE_WAKES_TEXT.unnamedKeeper)
+    expect(rows[1]).toContain('전달 실패')
+    expect(onRack('pb-cable-wakes')?.textContent).toContain(cableWakesCountText(2, 12))
+
+    answer = { kind: 'wakes', total: 0, newest: [] }
+    await press('pb-cable-wakes-reread')
+    await waitFor(() => {
+      expect(onRack('pb-cable-wakes')?.textContent).toContain(CABLE_WAKES_TEXT.none)
+    })
+
+    // A carry cable makes no wake, and the log says so instead of saying it has not woken anyone yet.
+    // The wake mode is set in 편집, and the cable stays picked with its log open.
+    await startEditing(container)
+    expect(onRack('pb-cable-wakes')).not.toBeNull()
+    await press('pb-wake-CARRY')
+    await press('pb-cable-wakes-reread')
+    await waitFor(() => {
+      expect(onRack('pb-cable-wakes')?.textContent).toContain(CABLE_WAKES_TEXT.carry)
+    })
+
+    answer = { kind: 'unreadable', detail: 'schedules.json: bad json' }
+    await press('pb-cable-wakes-reread')
+    await waitFor(() => {
+      expect(onRack('pb-cable-wakes')?.textContent).toContain(cableWakesFailedText('schedules.json: bad json'))
+    })
+
+    await press('pb-cable-wakes-btn')
+    expect(onRack('pb-cable-wakes')).toBeNull()
+    expect(asked).toHaveLength(4)
   })
 
   describe('보기 and 편집', () => {

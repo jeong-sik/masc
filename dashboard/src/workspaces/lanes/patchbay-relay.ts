@@ -17,6 +17,7 @@ import {
   type GraphQLTaggedNode,
   type MutationParameters,
 } from 'relay-runtime'
+import type { PatchbayCableWakesQuery } from '../../__generated__/PatchbayCableWakesQuery.graphql'
 import type { PatchbayDockQuery } from '../../__generated__/PatchbayDockQuery.graphql'
 import type { PatchbayDockTargetsQuery } from '../../__generated__/PatchbayDockTargetsQuery.graphql'
 import type { PatchbayRelayDeleteKeeperGroupMutation } from '../../__generated__/PatchbayRelayDeleteKeeperGroupMutation.graphql'
@@ -47,6 +48,7 @@ import {
 } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
+import { decodeCableWakes, patchbayCableWakesQuery, type ReadCableWakes } from './patchbay-cable-wakes'
 import {
   decodeDockOutcome,
   decodeDockTargetsOutcome,
@@ -189,6 +191,8 @@ export interface PatchbayTransport {
     targets: readonly DockTarget[],
     signal: AbortSignal,
   ) => Promise<Result<DockTargetsOutcome, ApiError>>
+  /** The newest Keeper wakes a saved patch's cable asked for. A transport without it shows no wake log. */
+  readonly cableWakes?: ReadCableWakes
 }
 
 const patchbayRelayGroupFragment = graphql`
@@ -1169,6 +1173,17 @@ export const defaultPatchbayTransport: PatchbayTransport = {
     )
     if (!res.ok) return res
     const outcome = decodeDockTargetsOutcome(res.value.patchbayDockTargets)
+    return outcome.ok ? outcome : err(failClosedDecode(outcome.error))
+  },
+
+  async cableWakes(patchId, cableId, limit, signal) {
+    const res = await fetchRelayQuery<PatchbayCableWakesQuery>(
+      patchbayCableWakesQuery,
+      { patchId, cableId, limit },
+      { signal, environment: getPatchbayEnvironment() },
+    )
+    if (!res.ok) return res
+    const outcome = decodeCableWakes(res.value.patchbayCableWakes)
     return outcome.ok ? outcome : err(failClosedDecode(outcome.error))
   },
 }

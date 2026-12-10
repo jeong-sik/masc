@@ -90,7 +90,11 @@ val can_read_keeper_sandbox
     Keeper's events reach that Keeper's readers in [state], operator view
     events an active [Admin] session. A [Workspace] event passes only when its
     [type] is on the list of workspace events the stream shows; [lane_addons]
-    visibility fields are enforced fail-closed; raw [notifications/board]
+    visibility fields are enforced fail-closed;
+    [internal_agent_runs_changed] reaches only an [Admin] session, the
+    reader of the Exact lane run list (CanAdmin) that re-reads on it; the
+    task and Goal verification reads are CanReadState, and their other
+    readers do not receive it; raw [notifications/board]
     payloads (anything richer than opaque [board_changed]) return [false]
     fail-closed so [Direct] titles and previews can never pass verbatim. *)
 val observer_event_visible_to

@@ -673,6 +673,21 @@ let owner_initialization_error_to_string = function
    measured. *)
 let provider_connection_idle_ttl_s = 20.0
 
+let install_run_change_broadcasts () =
+  let broadcast registry () =
+    Sse.broadcast ~about:Sse_about.Workspace (Sse_event.Internal_agent_runs.to_json registry)
+  in
+  Atomic.set
+    Verification_run_registry.change_observer_fn
+    (broadcast Sse_event.Internal_agent_runs.Verification);
+  Atomic.set
+    Goal_verification_run_registry.change_observer_fn
+    (broadcast Sse_event.Internal_agent_runs.Goal_verification);
+  Atomic.set
+    Exact_lane_run_registry.change_observer_fn
+    (broadcast Sse_event.Internal_agent_runs.Exact_lane)
+;;
+
 let initialize_owner_state_blocking
       ~sw
       ~runtime_sw
@@ -792,18 +807,7 @@ let initialize_owner_state_blocking
      raise
        (Owner_initialization_failed
           (Run_registry_already_installed `Exact_lane)));
-  let broadcast_internal_agent_runs_changed registry () =
-    Sse.broadcast ~about:Sse_about.Workspace (Sse_event.Internal_agent_runs.to_json registry)
-  in
-  Atomic.set
-    Verification_run_registry.change_observer_fn
-    (broadcast_internal_agent_runs_changed Sse_event.Internal_agent_runs.Verification);
-  Atomic.set
-    Goal_verification_run_registry.change_observer_fn
-    (broadcast_internal_agent_runs_changed Sse_event.Internal_agent_runs.Goal_verification);
-  Atomic.set
-    Exact_lane_run_registry.change_observer_fn
-    (broadcast_internal_agent_runs_changed Sse_event.Internal_agent_runs.Exact_lane);
+  install_run_change_broadcasts ();
   (* [main_eio] caches the normalized operator input before entering Eio.
      Replace that preflight value with the canonical owner identity before
      [Workspace.default_config_uncached] constructs its backend, otherwise the

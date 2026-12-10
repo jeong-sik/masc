@@ -106,6 +106,13 @@ val publish_exact_output_registry_from_observation : Runtime.config_observation 
     that observation for both operations without loading another runtime
     table between them. Does not reopen the configuration path. *)
 
+val install_run_change_broadcasts : unit -> unit
+(** Set the change observers of the three run registries (task and Goal
+    verification, Exact lane) to broadcast [internal_agent_runs_changed] about
+    the workspace, naming the registry. Boot calls it once after installing
+    the registries. A test calls it to raise the event the way the server
+    does, then restores the observers it replaced. *)
+
 module For_testing : sig
   val configure_exact_output_registry : ?config_root:string -> unit -> unit
 

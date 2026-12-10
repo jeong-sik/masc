@@ -4026,9 +4026,9 @@ let account_observer_retires_with_workspace () =
 ;;
 
 (* The account observer stream carries a Keeper's events to that Keeper's
-   readers and Operators events to Admins, live and again after a reconnect
-   with the stream's cursor. Each event comes from the producer that sends it
-   in production. *)
+   readers, Operators events and run registry changes to Admins, live and
+   again after a reconnect with the stream's cursor. Each event comes from the
+   producer that sends it in production. *)
 let account_observer_events_reach_only_their_readers () =
   with_installation (fun t ->
     let previous_fs = Fs_compat.get_fs_opt () in
@@ -4170,6 +4170,29 @@ let account_observer_events_reach_only_their_readers () =
           "/api/v1/runtime/params/set"
           (`Assoc [ "param_key", `String param_key; "value", `String "changed" ]);
         admin_posts "/api/v1/runtime/params/clear" (`Assoc [ "param_key", `String param_key ]);
+        (* A run registry announces a change through the observers boot
+           installs; registering a run raises it. Only the run list's reader,
+           an Admin, receives it (Quotas RFC D13). *)
+        let previous_run_observers =
+          ( Atomic.get Masc.Verification_run_registry.change_observer_fn
+          , Atomic.get Masc.Goal_verification_run_registry.change_observer_fn
+          , Atomic.get Masc.Exact_lane_run_registry.change_observer_fn )
+        in
+        Fun.protect
+          ~finally:(fun () ->
+            let verification, goal, exact = previous_run_observers in
+            Atomic.set Masc.Verification_run_registry.change_observer_fn verification;
+            Atomic.set Masc.Goal_verification_run_registry.change_observer_fn goal;
+            Atomic.set Masc.Exact_lane_run_registry.change_observer_fn exact)
+          (fun () ->
+            Server_runtime_bootstrap.install_run_change_broadcasts ();
+            Masc.Exact_lane_run_registry.register_running
+              (Masc.Exact_lane_run_registry.create ())
+              ~run_id:"observer-topic-librarian-run"
+              ~lane:Masc.Exact_lane_run_registry.Librarian
+              ~actor:owned_name
+              ~started_at:1_700_000_000.
+              ~input:(Masc.Exact_lane_run_registry.Exact_input (`Assoc [])));
         let after_events = "account-observer-topic-after-events" in
         Masc.Sse.broadcast_to
           ~about:Masc.Sse.About.Workspace
@@ -4217,6 +4240,13 @@ let account_observer_events_reach_only_their_readers () =
           reads
             "the runtime parameter changes"
             [ "runtime_param_changed"; param_key ]
+            ~expected:
+              (match who with
+               | `Admin -> true
+               | `Owner | `Other -> false);
+          reads
+            "the Exact lane run change"
+            [ "internal_agent_runs_changed"; "exact_lane" ]
             ~expected:
               (match who with
                | `Admin -> true

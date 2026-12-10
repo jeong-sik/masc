@@ -38,6 +38,7 @@ import {
   subscribeObserverReconnect,
   subscribeObserverResync,
 } from '../../core/observer'
+import { resourceCache } from '../../core/resource-cache'
 import {
   KEEPER_ENTITY_TAB_LABELS,
   KEEPER_ENTITY_TABS,
@@ -51,6 +52,15 @@ import {
   type SignedInAccountSession,
 } from './keeper-access'
 import { PersonalKeeperChatPanel } from './personal-keeper-chat'
+import { INTEGRATIONS_KEY, loadIntegrations } from '../provider-credentials/integrations-read'
+import type { MultiAccountIntegrationsResponse } from '../runtime/types'
+import {
+  heldRuntime,
+  offeredRuntimes,
+  providerNamesOf,
+  type HeldRuntime,
+  type RuntimeChoice,
+} from './personal-runtime-choices'
 import {
   assignPersonalKeeperRuntimeApi,
   createPersonalKeeperApi,
@@ -75,13 +85,62 @@ export interface PersonalKeepersWorkspaceProps extends WorkspaceViewProps {
   readonly onSwitchToOperatorFleet?: () => void
 }
 
-function runtimeOptionLabel(rt: PersonalRuntimeOption): string {
-  const details = [
-    rt.model ?? (rt.unread ? `모델 미확인: ${rt.unread}` : '모델 미지정'),
-    rt.integration_id,
-    rt.account_kind === 'key' ? 'API key' : rt.account_kind === 'login' ? '로그인' : null,
-  ].filter(Boolean)
-  return `${rt.runtime_id} (${details.join(' · ')})`
+const NO_RUNTIME_CHOICE = '고를 수 있는 개인 런타임이 없어요'
+const HELD_RUNTIME = '지금 런타임'
+const PICK_ANOTHER_RUNTIME = '다른 런타임을 골라 주세요.'
+
+/** The option that keeps a runtime the select does not offer on screen as
+    the value the Keeper holds. */
+function heldOption(held: HeldRuntime): ReactNode {
+  switch (held.kind) {
+    case 'none':
+    case 'unread':
+    case 'offered':
+      return null
+    case 'model_unknown':
+      return html`
+        <option value=${held.runtimeId} disabled>
+          ${held.provider ?? HELD_RUNTIME} (모델을 알 수 없어요)
+        </option>
+      `
+    case 'not_listed':
+      return html`<option value=${held.runtimeId} disabled>${HELD_RUNTIME} (쓸 수 없어요)</option>`
+  }
+}
+
+/** The hero's pill for the runtime the Keeper holds. */
+function heldPill(held: HeldRuntime): { readonly tone: 'ok' | 'info' | 'warn'; readonly text: string } {
+  switch (held.kind) {
+    case 'none':
+      return { tone: 'warn', text: '런타임 미지정' }
+    case 'unread':
+      // The Keeper holds a runtime; whether it can run is not known yet.
+      return { tone: 'info', text: '런타임 연결됨' }
+    case 'offered':
+      return { tone: 'ok', text: `런타임: ${held.label}` }
+    case 'model_unknown':
+      return { tone: 'warn', text: '런타임 모델을 알 수 없어요' }
+    case 'not_listed':
+      return { tone: 'warn', text: '런타임 재연결 필요' }
+  }
+}
+
+function heldReason(held: HeldRuntime): string | null {
+  switch (held.kind) {
+    case 'none':
+    case 'unread':
+    case 'offered':
+      return null
+    case 'model_unknown':
+      return `이 런타임이 쓸 모델을 알 수 없어요. ${PICK_ANOTHER_RUNTIME}`
+    case 'not_listed':
+      return `이 런타임의 계정을 지금 쓸 수 없어요. ${PICK_ANOTHER_RUNTIME}`
+  }
+}
+
+async function loadProviderNames(): Promise<void> {
+  if (!isSignedInAccountMember(authSession.peek())) return
+  await loadIntegrations('mount')
 }
 
 export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
@@ -195,7 +254,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   }, [])
 
   const refreshAll = useCallback(async () => {
-    await Promise.all([loadKeepers(), loadProviderAccounts()])
+    await Promise.all([loadKeepers(), loadProviderAccounts(), loadProviderNames()])
   }, [loadKeepers, loadProviderAccounts])
 
   useEffect(() => {
@@ -254,6 +313,15 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   }, [loadKeepers])
 
   const runtimes = providerData?.runtimes ?? []
+  const integrationsObs = resourceCache.observe<MultiAccountIntegrationsResponse>(INTEGRATIONS_KEY).value
+  const providerNames = useMemo(
+    () => providerNamesOf(integrationsObs.kind === 'value' ? integrationsObs.data.integrations ?? [] : []),
+    [integrationsObs],
+  )
+  const runtimeChoices = useMemo(
+    () => (providerData === null ? [] : offeredRuntimes(providerData, providerNames)),
+    [providerData, providerNames],
+  )
   const runtimeById = useMemo(() => {
     const map = new Map<string, PersonalRuntimeOption>()
     for (const rt of runtimes) map.set(rt.runtime_id, rt)
@@ -414,12 +482,9 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   const assignedRuntime = activeKeeper?.runtime_id
     ? runtimeById.get(activeKeeper.runtime_id) ?? null
     : null
-  const activeRuntimeUnavailable =
-    activeKeeper?.runtime_id !== null
-    && activeKeeper !== null
-    && providerData !== null
-    && providerError === null
-    && assignedRuntime === null
+  const activePill = activeKeeper === null
+    ? null
+    : heldPill(heldRuntime(activeKeeper.runtime_id, providerData, runtimeChoices, providerNames))
   const assignError =
     assignErrorState !== null && activeKeeper !== null && assignErrorState.keeperId === activeKeeper.keeper_id
       ? assignErrorState.message
@@ -476,13 +541,16 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
     `
   }
 
-  const renderRuntimeAssignmentSection = (keeper: PersonalKeeper, testIdPrefix: string) => html`
+  const renderRuntimeAssignmentSection = (keeper: PersonalKeeper, testIdPrefix: string) => {
+    const held = heldRuntime(keeper.runtime_id, providerData, runtimeChoices, providerNames)
+    const reason = heldReason(held)
+    return html`
     <div className="kp-ma-runtime-bar" data-testid=${`${testIdPrefix}-runtime-bar`}>
       <select
         className="kp-input kp-ma-runtime-select"
         aria-label="개인 Keeper 런타임 선택"
         data-testid=${`${testIdPrefix}-runtime-select`}
-        disabled=${assignBusy || runtimes.length === 0}
+        disabled=${assignBusy || runtimeChoices.length === 0}
         value=${selectedRuntimeDraft}
         onChange=${(e: SyntheticEvent) => {
           setSelectedRuntimeDraft((e.currentTarget as HTMLSelectElement).value)
@@ -490,12 +558,11 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
         }}
       >
         <option value="">
-          ${runtimes.length === 0 ? '연결 가능한 개인 런타임 없음' : '런타임 선택…'}
+          ${runtimeChoices.length === 0 ? NO_RUNTIME_CHOICE : '런타임 선택…'}
         </option>
-        ${runtimes.map((rt) => html`
-          <option key=${rt.runtime_id} value=${rt.runtime_id}>
-            ${runtimeOptionLabel(rt)}
-          </option>
+        ${heldOption(held)}
+        ${runtimeChoices.map((choice) => html`
+          <option key=${choice.runtimeId} value=${choice.runtimeId}>${choice.label}</option>
         `)}
       </select>
       <button
@@ -509,7 +576,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
           ? html`<${InlineSpinner} size="xs" /> 연결 중…`
           : keeper.runtime_id ? '런타임 변경' : '런타임 연결'}
       </button>
-      ${runtimes.length === 0 && html`
+      ${runtimeChoices.length === 0 && html`
         <button
           type="button"
           className="btn-ghost"
@@ -518,8 +585,17 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
           Account → 제공자 계정에서 계정 연결
         </button>
       `}
+      ${reason !== null && html`
+        <p
+          className="kp-roster-sub kp-wrap-text"
+          style=${{ flexBasis: '100%', margin: 0 }}
+          role="note"
+          data-testid=${`${testIdPrefix}-runtime-held-reason`}
+        >${reason}</p>
+      `}
     </div>
   `
+  }
 
   return html`
     <div
@@ -650,27 +726,13 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                       <h1 className="kp-hero-name">${activeKeeper.keeper_id}</h1>
                       <div className="kp-pill-row">
                         <span className="kp-pill" data-tone="info">Personal Keeper</span>
-                        <span
-                          className="kp-pill"
-                          data-tone=${activeKeeper.runtime_id && !activeRuntimeUnavailable ? 'ok' : 'warn'}
-                          data-testid="ma-keeper-runtime-pill"
-                        >
-                          ${!activeKeeper.runtime_id
-                            ? '런타임 미지정'
-                            : activeRuntimeUnavailable
-                              ? `Runtime: ${activeKeeper.runtime_id} (재연결 필요)`
-                              : `Runtime: ${activeKeeper.runtime_id}`}
-                        </span>
+                        ${activePill !== null && html`
+                          <span className="kp-pill" data-tone=${activePill.tone} data-testid="ma-keeper-runtime-pill">
+                            ${activePill.text}
+                          </span>
+                        `}
                         ${activeKeeper.readers === 'shared_pool' && html`
                           <span className="kp-pill" data-tone="warn" data-testid="ma-keeper-readers-pill">공유 풀</span>
-                        `}
-                        ${assignedRuntime?.model && html`
-                          <span className="kp-pill" data-tone="brass">${assignedRuntime.model}</span>
-                        `}
-                        ${assignedRuntime?.unread && html`
-                          <span className="kp-pill" data-tone="warn">
-                            런타임 주의: ${assignedRuntime.unread}
-                          </span>
                         `}
                       </div>
                     </div>
@@ -826,7 +888,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       ${createOpen && html`
         <${CreatePersonalKeeperModal}
           existingIds=${keepers.map((k) => k.keeper_id)}
-          runtimes=${runtimes}
+          choices=${runtimeChoices}
           onClose=${() => setCreateOpen(false)}
           onCreated=${handleCreatedKeeper}
           onUncertainCreate=${() => void loadKeepers()}
@@ -933,7 +995,7 @@ function OperatorFleetTabNotice(props: {
 
 interface CreatePersonalKeeperModalProps {
   readonly existingIds: readonly string[]
-  readonly runtimes: readonly PersonalRuntimeOption[]
+  readonly choices: readonly RuntimeChoice[]
   readonly onClose: () => void
   readonly onCreated: (keeperId: string) => void
   readonly onUncertainCreate: () => void
@@ -1100,22 +1162,20 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
           <select
             className="kp-input"
             aria-label="초기 연결 런타임"
-            disabled=${busy || props.runtimes.length === 0}
+            disabled=${busy || props.choices.length === 0}
             value=${runtimeId}
             onChange=${(e: SyntheticEvent) => setRuntimeId((e.currentTarget as HTMLSelectElement).value)}
           >
             <option value="">지정 안 함 (생성 후 연결)</option>
-            ${props.runtimes.map((rt) => html`
-              <option key=${rt.runtime_id} value=${rt.runtime_id}>
-                ${runtimeOptionLabel(rt)}
-              </option>
+            ${props.choices.map((choice) => html`
+              <option key=${choice.runtimeId} value=${choice.runtimeId}>${choice.label}</option>
             `)}
           </select>
         </label>
 
-        ${props.runtimes.length === 0 && html`
+        ${props.choices.length === 0 && html`
           <div className="kp-notice" data-tone="info" role="note">
-            아직 연결된 개인 런타임이 없습니다. 생성 후 <strong>Account → 제공자 계정</strong>에서 계정을 연결할 수 있습니다.
+            ${NO_RUNTIME_CHOICE}. 만든 뒤 <strong>Account → 제공자 계정</strong>에서 계정을 연결하고 검증해요.
             <button
               type="button"
               className="btn-ghost kp-toggle-btn"

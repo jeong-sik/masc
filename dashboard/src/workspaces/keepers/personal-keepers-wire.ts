@@ -85,8 +85,8 @@ export interface PersonalRuntimeOption {
   readonly provider_account_id: string
   readonly integration_id: string | null
   readonly account_kind: 'login' | 'key' | null
+  /** The model the server names for the runtime; null when it names none. */
   readonly model: string | null
-  readonly unread: string | null
 }
 
 export interface PersonalProviderAccountsData {
@@ -457,7 +457,6 @@ export function decodePersonalProviderAccounts(raw: unknown): PersonalProviderAc
     const runtimeId = expectNonEmptyStringField(row, 'runtime_id', rowCtx)
     const providerAccountId = expectNonEmptyStringField(row, 'provider_account_id', rowCtx)
     const model = expectNullableStringField(row, 'model', rowCtx)
-    const unread = expectOptionalStringField(row, 'unread', rowCtx)
     if (seenRuntimes.has(runtimeId)) {
       throw new Error(`${ctx}: 중복된 runtime_id "${runtimeId}"가 응답에 포함되었습니다.`)
     }
@@ -469,7 +468,6 @@ export function decodePersonalProviderAccounts(raw: unknown): PersonalProviderAc
       integration_id: linked?.integration_id ?? null,
       account_kind: linked?.kind ?? null,
       model,
-      unread,
     })
   }
 

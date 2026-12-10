@@ -590,7 +590,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     })
     fireEvent.click(view.getByTestId('ma-header-assign-btn'))
     await waitFor(() => {
-      expect(view.getByTestId('ma-keeper-runtime-pill').textContent).toContain('rt-claude-opus')
+      expect(view.getByTestId('ma-keeper-runtime-pill').textContent).toContain('claude-opus-4-6')
     })
     const assignReq = seenRequests.find((r) => r.url === '/api/v1/auth/keepers/assign')
     expect(assignReq?.body).toBe('{"keeper_id":"alpha","runtime_id":"rt-claude-opus"}')

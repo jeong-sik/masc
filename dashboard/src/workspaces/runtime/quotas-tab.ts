@@ -67,6 +67,9 @@ import { freshnessText, tabFreshness } from './quotas-freshness'
 import {
   decodeKeeperCostsPayload,
   loadRuntimeResolved,
+  RUNTIME_RESOLVED_KEY,
+  RUNTIME_RESOLVED_TOPICS,
+  RUNTIME_RESOLVED_TTL_MS,
   type KeeperCostsPayload,
   type ProviderUsageHistoryResponse,
   type RuntimeAccountsPayload,
@@ -183,14 +186,10 @@ export function QuotasTab(props: WorkspaceViewProps) {
     const startEpoch = currentSessionEpoch()
     const jobs: Promise<unknown>[] = [
       resourceCache.fetch<RuntimeResolvedPayload>(
-        'runtime:resolved',
+        RUNTIME_RESOLVED_KEY,
         loadRuntimeResolved,
-        {
-          ttlMs: 15_000,
-          // A usage report moves the accounts, not the runtime document.
-          topics: ['runtime', 'runtime_resolved', 'provider_standing', 'quota', 'config'],
-          reason,
-        },
+        // A usage report moves the accounts, not the runtime document.
+        { ttlMs: RUNTIME_RESOLVED_TTL_MS, topics: RUNTIME_RESOLVED_TOPICS, reason },
       ),
     ]
 

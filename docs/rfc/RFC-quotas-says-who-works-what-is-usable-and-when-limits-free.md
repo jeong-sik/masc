@@ -63,7 +63,7 @@ related: ["runtime-and-infra-screens-lead-with-counts-and-spend", "operator-quot
   9. **D9** RunPod Serverless 는 그대로 두고, 잔액·worker 수·lane 없음을 보인다.
   10. **D10** Pulse 의 런타임 카드는 지금 탭과 같은 정의의 요약 한 줄과 링크로 바꾼다.
   11. **D11** 시각은 모두 브라우저 시간대와 상대 시간으로 적고, 탭 머리에 읽은 시각을 둔다.
-  12. **D12** Librarian 같은 Exact lane 도 lane 으로 센다. 그 계정은 「lane 없음」에 접지 않고, 확인된 계정이 없는 Exact lane 수를 Keeper 줄 아래에 적는다.
+  12. **D12** Librarian 같은 Exact lane 도 lane 으로 센다. 그 계정은 「lane에 안 넣은 계정」에 접지 않고, 확인된 계정이 없는 Exact lane 수를 Keeper 줄 아래에 적는다.
 
 ## 1. 지금 무엇이 틀리나
 
@@ -229,7 +229,7 @@ Keeper       확인된 계정 없음 e
 | 5 | 미확인 | 부류가 `Not_demoted` 이고 이 서버 프로세스가 본 성공이 없다 | 「성공 기록 없음」 |
 
 - 화면은 미룸을 「뒤로 밀림」, 미확인을 「성공 기록 없음」으로 적는다(12-10, 운영자가 「미룸」을 어색한 번역이라 했다). 이 글의 미룸·미확인은 상태 이름이다.
-- 설정의 런타임 선택(필드 종류 `runtime_target`)은 확인됨 → 미확인 → 미룸 → 막힘 순으로 묶는다. lane 은 후보 가운데 가장 앞선 상태를 따른다. 걸음은 뒤로 밀지 않은 런타임을 먼저 부르기 때문이다. 막힘도 목록에 남긴다.
+- 설정의 런타임 선택(필드 종류 `runtime_target`)은 확인됨 → 미확인 → 미룸 → 막힘 순으로 묶는다. lane 은 후보 가운데 가장 앞선 상태를 따른다. 확인됨·미확인 후보가 하나라도 있으면 걸음이 그것을 먼저 부르기 때문이다. 뒤로 밀림과 막힘 사이는 걸음의 순서(막힘을 먼저 부른다)가 아니라 막힘을 맨 아래에 보고 싶다는 운영자 요청을 따른다. 막힘도 목록에 남긴다.
 - 실패 표시와 429 쉼은 그것이 끝난 뒤 시작한 시도가 답하면 지워진다. 이미 있는 관측 칸의 규칙이다(`runtime_candidate_backpressure_state.ml:55-68`, `note_candidate_success`). 그래서 응답 하나 안에서 미룸 증거와 「확인됨」이 어긋나지 않는다.
 - 상태 3·4·5 가 아닌 실패는 줄 끝에 덧붙이는 말로만 보인다. 「지난 429 HH:MM」, 「요청 거절 HH:MM」. 상태를 바꾸지 않는다.
 - 미룸의 원인은 `until` 을 정한 쉼의 원인이다. scope 의 쉼이면 `quota_rest.cause`, 런타임의 429 쉼이면 `rate` 다. 날짜 없는 429 뒤 usage-read 가 창 소진을 밝히면 원인은 사용 창이다.
@@ -462,7 +462,7 @@ Exact lane   확인된 계정 없음 x
   - HTTP slot 의 답은 `runtime_exact_lane_backpressure.ml` 이 적는다.
   - 그래서 런타임의 `standing` 에는 Librarian 의 호출 결과가 들어간다.
 - 화면은 Exact lane 을 모른다. resolved 문서의 `lanes` 는 `[runtime.lanes]` 와 Keeper 배정이 만든 lane 만 싣는다(`server_dashboard_runtime_resolved_json.ml` 의 `dispatchable_lanes`). 그래서 둘이 틀린다.
-  - Exact lane 만 쓰는 계정은 Librarian 이 계속 불러도 「lane 없음」에 접힌다(D8).
+  - Exact lane 만 쓰는 계정은 Librarian 이 계속 불러도 「lane에 안 넣은 계정」에 접힌다(D8).
   - D2 의 「확인된 계정 없음」은 Keeper 만 센다. Librarian lane 에 확인된 계정이 없어도 화면에 나오지 않는다.
 - 서버는 resolved 문서에 `exact_lanes` 를 더한다.
   - 값은 둘 중 하나다. `{ "state": "read", "lanes": [...] }` 이거나 `{ "state": "unavailable", "reason": "..." }` 이다.

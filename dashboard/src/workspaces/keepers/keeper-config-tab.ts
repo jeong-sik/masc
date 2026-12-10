@@ -33,7 +33,7 @@ import {
   type ConfigSchemaData,
 } from '../../api/config-schema'
 import { currentRoute } from '../../routes/router'
-import { RuntimeTargetSelect } from '../runtime/runtime-target-select'
+import { NO_RUNTIME_ASSIGNMENT_LABEL, RuntimeTargetSelect } from '../runtime/runtime-target-select'
 import { pushShellToast } from '../../shell/shell-state'
 import { canAdminOperatorKeeper, isOperatorKeeper, isPersonKeeper, keeperOwnershipKey } from './keeper-access'
 import {
@@ -124,7 +124,7 @@ function renderFieldEditor(field: ConfigFieldSpec, currentText: string, setDraft
           label=${field.full_key}
           values=${kind.values}
           value=${currentText}
-          emptyLabel="배정 없음 (기본 라우트)"
+          emptyLabel=${NO_RUNTIME_ASSIGNMENT_LABEL}
           emptySelectable=${false}
           onChange=${setDraft}
         />

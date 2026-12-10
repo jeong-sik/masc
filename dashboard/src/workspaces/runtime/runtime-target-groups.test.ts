@@ -49,6 +49,16 @@ describe('groupRuntimeTargets', () => {
     ])
   })
 
+  it('lets a declared lane win over a runtime of the same id, and files a refused account with the blocked', () => {
+    const groups = groupRuntimeTargets(
+      ['works', 'refused'],
+      { runtimes: RUNTIMES, lanes: [lane('works', ['down'])] },
+    )
+    expect(groups.map((group) => [group.key, group.options.map((option) => option.label)])).toEqual([
+      ['blocked', ['works (lane)', 'refused · 인증']],
+    ])
+  })
+
   it('reads an undeclared lane as its runtime and keeps a value the document does not describe', () => {
     const groups = groupRuntimeTargets(
       ['works', 'gone'],

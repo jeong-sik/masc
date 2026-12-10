@@ -38,6 +38,6 @@ val runtime_target_of_choices : string list -> t option
 
 val wire_members : t -> (string * Yojson.Safe.t) list
 (** The ["type"] member, with ["range"] for a number and ["enum_values"] for
-    an enum. ["type"] is one of ["boolean"], ["integer"], ["float"],
+    an enum or a runtime target. ["type"] is one of ["boolean"], ["integer"], ["float"],
     ["string"] ([Line]), ["text"], ["enum"], ["runtime_target"],
     ["string_list"], ["structured"], ["secret"]. *)

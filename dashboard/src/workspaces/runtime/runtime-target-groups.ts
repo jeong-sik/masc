@@ -3,8 +3,10 @@
  * gives each runtime (RFC quotas-says-who-works-what-is-usable-and-when-limits-free,
  * D4). Verified ones come first and blocked ones last; none is left out, and
  * inside a group the server's order stays. A lane's group is the best of its
- * candidates, because the walk calls a runtime it does not hold back before
- * one it does.
+ * candidates. Verified and unverified candidates come first in the walk, so a
+ * lane that has one is listed there. Between deferred and blocked the order
+ * follows the operator's wish to see blocked last, not the walk, which calls
+ * a blocked runtime before a deferred one.
  */
 
 import { standingCauseLabel, standingStateLabel } from './standing-view'

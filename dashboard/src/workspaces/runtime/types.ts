@@ -319,6 +319,19 @@ export interface RuntimeAccountsPayload {
   readonly provider_usage_windows: readonly ProviderUsageScope[]
 }
 
+/** The shared cache entry of the resolved runtime document, how long a read
+ *  stays fresh, and the server events that mark it stale. The Quotas tab, the
+ *  Pulse bundle and every select that lists runtimes read it with these. */
+export const RUNTIME_RESOLVED_KEY = 'runtime:resolved'
+export const RUNTIME_RESOLVED_TTL_MS = 15_000
+export const RUNTIME_RESOLVED_TOPICS: readonly string[] = [
+  'runtime',
+  'runtime_resolved',
+  'provider_standing',
+  'quota',
+  'config',
+]
+
 /** GET /api/v1/runtime/resolved decoded at the boundary. A payload the schema
  *  rejects arrives as a decode error, not as a partly read value. The Quotas
  *  and Lanes tabs share the `runtime:resolved` cache entry, so both load it

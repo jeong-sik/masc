@@ -6,11 +6,20 @@
  */
 
 import { useEffect, useMemo, type SyntheticEvent } from 'react'
+import { sessionEpoch } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { groupRuntimeTargets } from './runtime-target-groups'
-import { loadRuntimeResolved } from './types'
-import type { RuntimeResolvedPayload } from './types'
+import {
+  loadRuntimeResolved,
+  RUNTIME_RESOLVED_KEY,
+  RUNTIME_RESOLVED_TOPICS,
+  RUNTIME_RESOLVED_TTL_MS,
+  type RuntimeResolvedPayload,
+} from './types'
+
+/** What an empty assignment reads as: the Keeper takes the default route. */
+export const NO_RUNTIME_ASSIGNMENT_LABEL = '배정 없음 (기본 라우트)'
 
 export interface RuntimeTargetSelectProps {
   readonly label: string
@@ -28,42 +37,55 @@ export interface RuntimeTargetSelectProps {
 
 export function RuntimeTargetSelect(props: RuntimeTargetSelectProps) {
   const { values, value } = props
-  const resolved = resourceCache.observeKeepingLastValue<RuntimeResolvedPayload>('runtime:resolved').value
+  const epoch = sessionEpoch.value
+  const resolved = resourceCache.observeKeepingLastValue<RuntimeResolvedPayload>(RUNTIME_RESOLVED_KEY).value
+  // The server marks the held document stale when a standing moves. Read it
+  // again then, and when the session changes. A read that failed is not read
+  // again here: that would loop on a server that answers with an error.
+  const heldIsStale = resolved.kind === 'value' && resolved.stale && resolved.refreshError === undefined
 
   useEffect(() => {
-    void resourceCache.fetch<RuntimeResolvedPayload>('runtime:resolved', loadRuntimeResolved, {
-      ttlMs: 15_000,
-      topics: ['runtime', 'runtime_resolved', 'provider_standing', 'quota', 'config'],
+    void resourceCache.fetch<RuntimeResolvedPayload>(RUNTIME_RESOLVED_KEY, loadRuntimeResolved, {
+      ttlMs: RUNTIME_RESOLVED_TTL_MS,
+      topics: RUNTIME_RESOLVED_TOPICS,
       reason: 'mount',
     })
-  }, [])
+  }, [epoch, heldIsStale])
 
   const groups = useMemo(
     () => (resolved.kind === 'value' ? groupRuntimeTargets(values, resolved.data) : null),
     [resolved, values],
   )
+  const notice =
+    resolved.kind === 'failed'
+      ? '런타임 상태를 읽지 못해 상태 없이 보여요.'
+      : resolved.kind === 'value' && resolved.refreshError !== undefined
+        ? '런타임 상태를 새로 읽지 못해 이전에 읽은 상태로 보여요.'
+        : null
 
+  // One element, so a field row that lays out its label and editor side by
+  // side keeps its two columns when the notice shows.
   return html`
-    <select
-      className=${props.className}
-      aria-label=${props.label}
-      disabled=${props.disabled ?? false}
-      value=${value}
-      onChange=${(event: SyntheticEvent) => props.onChange((event.currentTarget as HTMLSelectElement).value)}
-    >
-      ${(props.emptySelectable || value === '') && html`
-        <option value="" disabled=${!props.emptySelectable}>${props.emptyLabel}</option>
-      `}
-      ${groups === null
-        ? values.map((id) => html`<option key=${id} value=${id}>${id}</option>`)
-        : groups.map((group) => html`
-            <optgroup key=${group.key} label=${group.label}>
-              ${group.options.map((option) => html`<option key=${option.value} value=${option.value}>${option.label}</option>`)}
-            </optgroup>
-          `)}
-    </select>
-    ${resolved.kind === 'failed' && html`
-      <div className="kp-roster-sub" role="status">런타임 상태를 읽지 못해 상태 없이 보여요.</div>
-    `}
+    <div className="kp-runtime-target">
+      <select
+        className=${props.className}
+        aria-label=${props.label}
+        disabled=${props.disabled ?? false}
+        value=${value}
+        onChange=${(event: SyntheticEvent) => props.onChange((event.currentTarget as HTMLSelectElement).value)}
+      >
+        ${(props.emptySelectable || value === '') && html`
+          <option value="" disabled=${!props.emptySelectable}>${props.emptyLabel}</option>
+        `}
+        ${groups === null
+          ? values.map((id) => html`<option key=${id} value=${id}>${id}</option>`)
+          : groups.map((group) => html`
+              <optgroup key=${group.key} label=${group.label}>
+                ${group.options.map((option) => html`<option key=${option.value} value=${option.value}>${option.label}</option>`)}
+              </optgroup>
+            `)}
+      </select>
+      ${notice !== null && html`<div className="kp-roster-sub" role="status">${notice}</div>`}
+    </div>
   `
 }

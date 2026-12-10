@@ -16,7 +16,7 @@ the six-connection HTTP/1.1 limit per origin) only through the TLS port.
 
 | TOML key | Env name | Default | Meaning |
 | --- | --- | --- | --- |
-| `transport.https_port` | `MASC_HTTPS_PORT` | `8938` | HTTPS listener port. `0` turns the listener off. |
+| `transport.https_port` | none (file only) | `8938` | HTTPS listener port. `0` turns the listener off. |
 | `transport.tls_cert_file` | `MASC_TLS_CERT_FILE` | none | PEM certificate chain, leaf first. |
 | `transport.tls_key_file` | `MASC_TLS_KEY_FILE` | none | PEM private key of the leaf. |
 | `transport.h1_read_buffer_size` | none (file only) | `16384` | Bytes an HTTP/1.1 connection, cleartext or TLS, reads a request into, in `[4096, 1048576]`. The request line and each header line must fit; a longer line is refused before any route runs. HTTP/2 does not use it. |
@@ -113,8 +113,9 @@ the gauge `masc_https_active_connections`, and the accept latency histogram
 A bind failure does not stop the boot. The log has `[tls <host>:<port>]
 bind failed, HTTPS stays off until the next boot: <reason>`,
 `https_listener.status` is `bind_failed`, and the cleartext listener serves
-as before. Two servers on one host need different `MASC_HTTPS_PORT` values,
-or `0` on the second.
+as before. Two servers on one host need different `https_port` values in
+the `[transport]` table of their workspaces' `runtime.toml`, or `0` on the
+second.
 
 ## What stays as it was
 

@@ -129,9 +129,14 @@ let installation_at root =
 (* No TLS listener, no public identity and the default HTTP mode: the
    listener is the loopback port alone, whatever the shell of the run holds.
    An empty value is read as unset. A child process of the case inherits
-   them. *)
+   the two variables. The port name is declared file-owned as the boot load
+   of runtime.toml declares it, and the port is where that load puts it, in
+   this process only, so the child sets both again. *)
 let listen_on_loopback_alone () =
-  Unix.putenv "MASC_HTTPS_PORT" "0";
+  Config_boot_overrides.declare_file_owned [ Env_config.Transport.https_port_name ];
+  Config_boot_overrides.set_typed
+    Env_config.Transport.https_port_name
+    (Config_boot_overrides.Int 0);
   Unix.putenv "MASC_HTTP_BASE_URL" "";
   Unix.putenv "MASC_USE_H2" "auto"
 ;;
@@ -356,6 +361,7 @@ let own_failure root = Filename.concat root "own-failure"
 (* The child: the judgment, the process of a server and the account server,
    which starts the engine. *)
 let boot_the_installation_at root =
+  listen_on_loopback_alone ();
   let installation = installation_at root in
   let multi_account = judged installation in
   with_the_process_of_a_server installation

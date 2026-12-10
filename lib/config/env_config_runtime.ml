@@ -171,45 +171,36 @@ module Transport = struct
     | H2_only -> "h2_only"
 
   (** HTTPS listener port: TLS 1.3 with ALPN [h2] and [http/1.1] on one
-      port. Unset or blank uses [transport] https_port of the runtime.toml
-      this build carries, and ["0"] turns the listener off. Any other value
-      that is not a port in [\[1, 65535\]] raises
+      port. [transport] https_port of the workspace's runtime.toml, else of
+      the runtime.toml this build carries; [0] turns the listener off. Any
+      other value that is not a port in [\[1, 65535\]] raises
       {!Env_config_core.Config_error}. Read once at boot. *)
+  (* [Toml_only]: the name is only where the boot load stores the runtime.toml
+     value. A process variable of the same name is not read. *)
+  let https_port_name = "MASC_HTTPS_PORT"
   let https_port_toml_key = "transport.https_port"
+  let https_port_max = 65535
 
   let https_port () =
-    let validate_port port =
-      if port = 0 then None
-      else if port > 0 && port < 65536 then Some port
-      else
-        raise
-          (Env_config_core.Config_error
-             (Printf.sprintf
-                "malformed env MASC_HTTPS_PORT=%d (expected 0 or TCP port in [1, 65535])"
-                port))
+    let malformed shown =
+      Env_config_core.Config_error
+        (Printf.sprintf "%s=%s (expected 0 or a TCP port in [1,%d])" https_port_toml_key shown
+           https_port_max)
     in
-    let shipped () = validate_port (Shipped_runtime_toml.int https_port_toml_key) in
-    match resolve_value "MASC_HTTPS_PORT" with
-    | Unset -> shipped ()
-    | From_toml (Config_boot_overrides.Int port) -> validate_port port
+    let listener port =
+      if port = 0 then None
+      else if port > 0 && port <= https_port_max then Some port
+      else raise (malformed (string_of_int port))
+    in
+    match resolve_value https_port_name with
+    | Unset -> listener (Shipped_runtime_toml.int https_port_toml_key)
+    | From_toml (Config_boot_overrides.Int port) -> listener port
     | From_toml (Config_boot_overrides.String raw) | From_env raw ->
-      (match trim_opt (Some raw) with
-       | None -> shipped ()
-       | Some s ->
-         (match Safe_ops.int_of_string_safe s with
-          | Some port -> validate_port port
-          | None ->
-            raise
-              (Env_config_core.Config_error
-                 (Printf.sprintf
-                    "malformed env MASC_HTTPS_PORT=%S (expected 0 or TCP port in [1, 65535])"
-                    s))))
+      (match Safe_ops.int_of_string_safe (String.trim raw) with
+       | Some port -> listener port
+       | None -> raise (malformed (Printf.sprintf "%S" raw)))
     | From_toml ((Config_boot_overrides.Bool _ | Config_boot_overrides.Float _) as v) ->
-      raise
-        (Env_config_core.Config_error
-           (Printf.sprintf
-              "malformed env MASC_HTTPS_PORT=%S (expected 0 or TCP port in [1, 65535])"
-              (Config_boot_overrides.typed_value_to_string v)))
+      raise (malformed (Config_boot_overrides.typed_value_to_string v))
 
   (* httpun frees the bytes it has read after the request line and after
      each header line, so each of those lines must fit in this buffer. The

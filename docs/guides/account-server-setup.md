@@ -311,7 +311,8 @@ masc start --base-path <base> --port <port>
   bundle at all, `/dashboard` answers 503.
 - The server binds the TLS listener of `[transport] https_port` in
   `<base>/.masc/config/runtime.toml` (8938 when the file sets none, `0`
-  turns it off). `MASC_HTTPS_PORT` in the environment comes before the file.
+  turns it off). `MASC_HTTPS_PORT` does not set it: `masc auth bootstrap`
+  writes the shipped file, which holds 8938, so change the key there.
   On a host that runs multiple workspaces, give each workspace its own HTTPS
   port or `0`.
 - `masc restart` replaces the running server. The new server takes the

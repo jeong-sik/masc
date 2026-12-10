@@ -308,8 +308,8 @@ let urgency_what_suffix : Keeper_event_queue.urgency -> string = function
    The next turn that completes reads all of them as one carrier and
    acknowledges them together, so per-receipt rows carry no decision the
    aggregate loses. They collapse into one row per urgency with the count,
-   the oldest arrival, and every member's exact address and receipt id in
-   [detail], so the operator boundary can still cancel, transfer, or
+   the oldest arrival, and every member's exact address, receipt id and
+   channel in [detail], so the operator boundary can still cancel, transfer, or
    reprioritize any one of them. A single pending receipt renders exactly
    the ungrouped row. *)
 let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
@@ -342,11 +342,12 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
       (fun groups (selection : Keeper_event_queue_state.pending_selection) ->
          let stimulus = selection.source in
          match stimulus.payload with
-         | Keeper_event_queue.Tool_result_ready { tr_receipt_id; tr_channel = _ } ->
+         | Keeper_event_queue.Tool_result_ready { tr_receipt_id; tr_channel } ->
            let urgency = Keeper_stimulus_wake_policy.effective_urgency stimulus in
            By_urgency.update urgency
              (fun members ->
-                Some ((tr_receipt_id, selection) :: Option.value members ~default:[]))
+                Some ((tr_receipt_id, tr_channel, selection)
+                      :: Option.value members ~default:[]))
              groups
          | Bootstrap | Board_routing_pending _ | Board_signal _ | Board_attention _
          | Fusion_completed _ | Schedule_due _ | Connector_attention _ | Hitl_resolved _
@@ -556,7 +557,10 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
                let oldest_arrived_at =
                  List.fold_left
                    (fun oldest
-                        ((_, member) : string * Keeper_event_queue_state.pending_selection) ->
+                        ((_, _, member) :
+                           string
+                           * Keeper_continuation_channel.t
+                           * Keeper_event_queue_state.pending_selection) ->
                       Float.min oldest member.source.arrived_at)
                    stimulus.arrived_at members
                in
@@ -564,14 +568,17 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
                   cancel, transfer, or reprioritize any one receipt's row. *)
                let member_addresses =
                  List.map
-                   (fun ((receipt_id, member) :
-                           string * Keeper_event_queue_state.pending_selection) ->
+                   (fun ((receipt_id, channel, member) :
+                           string
+                           * Keeper_continuation_channel.t
+                           * Keeper_event_queue_state.pending_selection) ->
                       `Assoc
                         [ ( "source_ref"
                           , `String (Keeper_event_queue_state.source_snapshot_ref member.source) )
                         ; ( "source_incarnation"
                           , `String (Int64.to_string member.admitted_revision) )
                         ; "tool_result_receipt_id", `String receipt_id
+                        ; "channel", Keeper_continuation_channel.to_yojson channel
                         ])
                    members
                in

@@ -8,7 +8,6 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react'
 import { useFocusScope } from '../../../design-system/headless-react/use-focus-scope'
-import { MarkdownContent } from '../../components/common/markdown-renderer'
 import {
   fetchConfigSchemaApi,
   patchOpForField,
@@ -26,9 +25,17 @@ export interface CreateKeeperModalProps {
   readonly onCreated: (name: string) => void
 }
 
-// The field kind alone picks the editor. A `text` value keeps its line breaks
-// only in a `<textarea>`; an `<input>` drops them.
-function renderCreateFieldEditor(
+// Creating a Keeper asks two things: its name and what it runs on. The server
+// needs only the name: it takes `keeper_name` and writes `keeper.name` from it.
+// The runtime is the one schema field shown here. Every other Keeper setting
+// is changed later in the Keeper's Config tab.
+const RUNTIME_FIELD_KEY = 'runtime.assignments.runtime'
+const RUNTIME_LABEL = '런타임'
+const RUNTIME_NOT_OFFERED = '여기서는 런타임을 고를 수 없어요. 만든 뒤 Config 탭에서 골라 주세요.'
+const LATER_IN_CONFIG = '나머지 설정은 만든 뒤 Config 탭에서 바꿀 수 있어요.'
+const DIALOG_TITLE = '새 Keeper 만들기'
+
+function renderRuntimeEditor(
   field: ConfigFieldSpec,
   value: string,
   disabled: boolean,
@@ -49,49 +56,27 @@ function renderCreateFieldEditor(
           onChange=${update}
         />
       `
-    case 'enum':
-      return html`
-        <select
-          className="kp-input"
-          aria-label=${field.label ?? field.full_key}
-          disabled=${disabled}
-          value=${value}
-          onChange=${(e: SyntheticEvent) => update((e.currentTarget as HTMLSelectElement).value)}
-        >
-          <option value="">(기본값: ${String(field.default_value ?? '없음')})</option>
-          ${kind.values.map((v) => html`<option key=${v} value=${v}>${v}</option>`)}
-        </select>
-      `
-    case 'text':
-      return html`
-        <textarea
-          className="kp-textarea"
-          rows="6"
-          aria-label=${field.label ?? field.full_key}
-          placeholder=${String(field.default_value ?? '')}
-          disabled=${disabled}
-          value=${value}
-          onInput=${(e: SyntheticEvent) => update((e.currentTarget as HTMLTextAreaElement).value)}
-        />
-      `
-    case 'boolean':
-    case 'integer':
-    case 'float':
+    // The server sends a plain line when it has no runtime to list.
     case 'string':
-    case 'string_list':
-    case 'structured':
-    case 'secret':
       return html`
         <input
           type="text"
           className="kp-input"
           aria-label=${field.label ?? field.full_key}
-          placeholder=${String(field.default_value ?? '')}
           disabled=${disabled}
           value=${value}
           onInput=${(e: SyntheticEvent) => update((e.currentTarget as HTMLInputElement).value)}
         />
       `
+    case 'boolean':
+    case 'integer':
+    case 'float':
+    case 'text':
+    case 'enum':
+    case 'string_list':
+    case 'structured':
+    case 'secret':
+      return html`<div className="kp-roster-sub">${RUNTIME_NOT_OFFERED}</div>`
     default: {
       const unhandled: never = kind
       return unhandled
@@ -104,7 +89,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [keeperName, setKeeperName] = useState('')
-  const [draftValues, setDraftValues] = useState<Record<string, string>>({})
+  const [runtimeValue, setRuntimeValue] = useState('')
   const [preview, setPreview] = useState<ConfigPatchResult | null>(null)
   const [busy, setBusy] = useState(false)
   const busyRef = useRef(false)
@@ -166,36 +151,31 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
     if (error) actionErrorRef.current?.scrollIntoView?.({ block: 'nearest' })
   }, [error])
 
-  const editableFields = useMemo(() => {
-    if (!schema) return []
-    return schema.categories
+  const runtimeField = useMemo((): ConfigFieldSpec | null => {
+    const found = schema?.categories
       .flatMap((c) => c.fields)
-      .filter((f) => f.writable && !f.secret)
+      .find((f) => f.full_key === RUNTIME_FIELD_KEY && f.writable && !f.secret)
+    return found ? { ...found, label: RUNTIME_LABEL } : null
   }, [schema])
 
-  const updateField = (key: string, value: string) => {
-    setDraftValues((current) => ({ ...current, [key]: value }))
+  const updateRuntime = (value: string) => {
+    setRuntimeValue(value)
     setPreview(null)
     setError(null)
   }
 
   const buildChanges = (): Result<ConfigPatchChange[], string> => {
-    const changes: ConfigPatchChange[] = []
-    for (const field of editableFields) {
-      const raw = draftValues[field.full_key]?.trim()
-      if (!raw) continue
-      const change = patchOpForField(field, raw, false, ',')
-      if (!change) return err(`${field.full_key} (${field.kind.type})에 유효한 값을 입력하세요.`)
-      changes.push(change)
-    }
-    return ok(changes)
+    const raw = runtimeValue.trim()
+    if (!runtimeField || !raw) return ok([])
+    const change = patchOpForField(runtimeField, raw)
+    return change ? ok([change]) : err(`${RUNTIME_LABEL} 값을 다시 골라 주세요.`)
   }
 
   const runPatch = async (dryRun: boolean) => {
     if (busyRef.current || !schema) return
     const trimmed = keeperName.trim()
     if (!trimmed) {
-      setError('Keeper 이름(소문자/숫자/하이픈)을 입력하세요.')
+      setError('이름을 적어 주세요.')
       return
     }
     const changes = buildChanges()
@@ -238,26 +218,26 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
       className="kp-modal-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="새 Keeper 생성"
+      aria-label=${DIALOG_TITLE}
       onClick=${(e: ReactMouseEvent) => {
         if (e.target === e.currentTarget) props.onClose()
       }}
     >
       <div className="kp-modal">
         <div className="kp-card-head">
-          <h3>+ Create Keeper (target=keeper_create)</h3>
+          <h3>${DIALOG_TITLE}</h3>
           <button type="button" className="btn-ghost" onClick=${props.onClose}>닫기</button>
         </div>
 
         ${!schema && error && html`<div className="ap-error" role="alert">${error}</div>`}
 
         <label className="kp-kv-box">
-          <span className="kp-kv-k">Keeper Name (필수)</span>
+          <span className="kp-kv-k">이름</span>
           <input
             ref=${nameInputRef}
             type="text"
             className="kp-input"
-            placeholder="e.g. code-reviewer-alpha"
+            placeholder="예: code-reviewer"
             value=${keeperName}
             disabled=${busy}
             onInput=${(e: SyntheticEvent) => {
@@ -269,36 +249,28 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
         </label>
 
         ${loading
-          ? html`<div className="kp-empty">keeper_create 스키마 불러오는 중…</div>`
-          : html`
+          ? html`<div className="kp-empty">런타임 목록을 불러오는 중이에요…</div>`
+          : schema && html`
               <div>
-                ${editableFields.map((field) => html`
-                  <div key=${field.full_key} className="kp-field-row">
-                    <div>
-                      <div className="kp-roster-name">${field.label ?? field.full_key}</div>
-                      ${field.description
-                        ? html`<${MarkdownContent} class="kp-roster-sub" text=${field.description} />`
-                        : html`<div className="kp-roster-sub">${field.kind.type}</div>`}
-                    </div>
-                    ${renderCreateFieldEditor(
-                      field,
-                      draftValues[field.full_key] ?? '',
-                      busy,
-                      (value) => updateField(field.full_key, value),
-                    )}
-                  </div>
-                `)}
+                <div className="kp-field-row">
+                  <div className="kp-roster-name">${RUNTIME_LABEL}</div>
+                  ${runtimeField
+                    ? renderRuntimeEditor(runtimeField, runtimeValue, busy, updateRuntime)
+                    : html`<div className="kp-roster-sub">${RUNTIME_NOT_OFFERED}</div>`}
+                </div>
+                <div className="kp-roster-sub">${LATER_IN_CONFIG}</div>
               </div>
             `}
 
         ${preview && html`
           <div>
-            <div className="kp-pill-row">
-              <span className="kp-pill" data-tone="info">reload: ${preview.reload_scope}</span>
-              ${preview.validation_warnings.map((w, i) => html`
-                <span key=${i} className="kp-pill" data-tone="warn">⚠ ${w}</span>
-              `)}
-            </div>
+            ${preview.validation_warnings.length > 0 && html`
+              <div className="kp-pill-row">
+                ${preview.validation_warnings.map((w, i) => html`
+                  <span key=${i} className="kp-pill" data-tone="warn">⚠ ${w}</span>
+                `)}
+              </div>
+            `}
             <pre className="kp-diff">${preview.unified_diff || '(변경 diff 없음)'}</pre>
           </div>
         `}
@@ -308,10 +280,10 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
         `}
         <div className="kp-lifecycle-bar">
           <button type="button" className="btn-ghost" disabled=${busy || !schema} onClick=${() => void runPatch(true)}>
-            Dry-Run Diff 미리보기
+            미리보기
           </button>
           <button type="button" className="btn-primary" disabled=${busy || !schema} onClick=${() => void runPatch(false)}>
-            Keeper 생성 적용
+            만들기
           </button>
         </div>
       </div>

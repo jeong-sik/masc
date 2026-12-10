@@ -11,16 +11,15 @@ vi.mock('../../api/config-schema', async (importOriginal) => ({
   postConfigPatchApi: vi.fn(),
 }))
 
-function field(key: string, kind: ConfigFieldSpec['kind'], defaultValue: unknown): ConfigFieldSpec {
+function field(table: string, key: string, kind: ConfigFieldSpec['kind'], defaultValue: unknown): ConfigFieldSpec {
   return {
-    table: 'keeper', key, full_key: `keeper.${key}`, kind, default_value: defaultValue,
+    table, key, full_key: `${table}.${key}`, kind, default_value: defaultValue,
     current_value: defaultValue, provenance: 'default', reload_scope: 'next_turn',
-    secret: false, writable: true, description: '',
+    secret: false, writable: true, description: 'server description',
   }
 }
 
-const limit = field('max_context_override', { type: 'integer' }, 32768)
-const enabled = field('enabled', { type: 'boolean' }, true)
+const runtime = field('runtime.assignments', 'runtime', { type: 'runtime_target', values: ['lane-a', 'lane-b'] }, null)
 
 function schema(fields: readonly ConfigFieldSpec[]) {
   vi.mocked(fetchConfigSchemaApi).mockResolvedValue(ok({
@@ -32,16 +31,17 @@ function schema(fields: readonly ConfigFieldSpec[]) {
 function form() {
   const onCreated = vi.fn()
   const view = render(html`<${CreateKeeperModal} onCreated=${onCreated} onClose=${vi.fn()} />`)
-  fireEvent.input(view.getByLabelText(/Keeper Name/), { target: { value: 'keeper-alpha' } })
+  fireEvent.input(view.getByLabelText('이름'), { target: { value: 'keeper-alpha' } })
   const request = (dryRun: boolean) => fireEvent.click(view.getByRole('button', {
-    name: dryRun ? /Dry-Run Diff/ : /Keeper 생성 적용/,
+    name: dryRun ? '미리보기' : '만들기',
   }))
   return { view, request, onCreated }
 }
 
-describe('schema-driven Keeper creation drafts', () => {
+describe('Keeper creation asks for a name and a runtime', () => {
   beforeEach(() => {
     vi.resetAllMocks()
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({}, { status: 503 })))
     vi.mocked(postConfigPatchApi).mockImplementation(async ({ dryRun }) => ok({
       applied: !dryRun, dry_run: dryRun, target: 'keeper_create', changed: true,
       before_sha256: 'before', new_sha256: 'after', snapshot_id: dryRun ? null : 'snapshot',
@@ -50,46 +50,44 @@ describe('schema-driven Keeper creation drafts', () => {
     }))
   })
 
-  afterEach(cleanup)
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+  })
 
-  it.each([
-    [limit, 'large', '65536', 'set_int', 65536],
-    [enabled, 'treu', 'false', 'set_bool', false],
-  ] as const)('blocks preview and apply of an invalid draft %#, then encodes the corrected value',
-    async (spec, invalid, valid, op, value) => {
-      schema([spec])
-      const { view, request, onCreated } = form()
-      const input = await view.findByPlaceholderText(String(spec.default_value))
-      fireEvent.input(input, { target: { value: invalid } })
-      request(true)
-      const alert = await view.findByRole('alert')
-      const apply = view.getByRole('button', { name: /Keeper 생성 적용/ })
-      expect(alert.textContent).toContain(spec.full_key)
-      expect(apply.parentElement?.previousElementSibling).toBe(alert)
-      request(false)
-      expect(postConfigPatchApi).not.toHaveBeenCalled()
+  it('shows only the name and the runtime, and sends only the runtime it picked', async () => {
+    schema([
+      field('keeper', 'name', { type: 'string' }, null),
+      runtime,
+      field('keeper', 'activation_mode', { type: 'enum', values: ['manual', 'on_demand', 'autonomous'] }, 'autonomous'),
+      field('keeper', 'instructions', { type: 'text' }, ''),
+      field('keeper', 'max_context_override', { type: 'integer' }, 32768),
+    ])
+    const { view, request, onCreated } = form()
+    const picker = await view.findByRole('combobox', { name: '런타임' })
+    expect(view.getAllByRole('textbox')).toEqual([view.getByLabelText('이름')])
+    expect(view.getAllByRole('combobox')).toEqual([picker])
 
-      fireEvent.input(input, { target: { value: valid } })
-      request(true)
-      await view.findByText('current draft diff')
-      request(false)
-      await waitFor(() => expect(onCreated).toHaveBeenCalledWith('keeper-alpha'))
-      expect(vi.mocked(postConfigPatchApi).mock.calls.map(([payload]) => payload)).toEqual(
-        [true, false].map((dryRun) => ({
-          target: 'keeper_create', keeperName: 'keeper-alpha', dryRun,
-          changes: [{ op, table: spec.table, key: spec.key, full_key: spec.full_key, value }],
-        })),
-      )
-    },
-  )
+    request(true)
+    await view.findByText('current draft diff')
+    expect(postConfigPatchApi).toHaveBeenLastCalledWith(expect.objectContaining({ changes: [] }))
+
+    fireEvent.change(picker, { target: { value: 'lane-b' } })
+    request(false)
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith('keeper-alpha'))
+    expect(postConfigPatchApi).toHaveBeenLastCalledWith({
+      target: 'keeper_create', keeperName: 'keeper-alpha', dryRun: false,
+      changes: [{ op: 'set_string', table: runtime.table, key: runtime.key, full_key: runtime.full_key, value: 'lane-b' }],
+    })
+  })
 
   it('shows an apply rejection next to the action that submitted it', async () => {
-    schema([])
+    schema([runtime])
     vi.mocked(postConfigPatchApi).mockResolvedValueOnce(err({
       kind: 'server', message: 'keeper already exists', status: 409, code: null, retryable: false,
     }))
     const { view, request, onCreated } = form()
-    const apply = view.getByRole('button', { name: /Keeper 생성 적용/ })
+    const apply = view.getByRole('button', { name: '만들기' })
     await waitFor(() => expect(apply.hasAttribute('disabled')).toBe(false))
     request(false)
     const alert = await view.findByRole('alert')
@@ -98,36 +96,13 @@ describe('schema-driven Keeper creation drafts', () => {
     expect(onCreated).not.toHaveBeenCalled()
   })
 
-  it('includes late writable fields from the schema and permits untouched defaults', async () => {
-    const inventory = Array.from({ length: 12 }, (_, i) => field(`option_${i}`, { type: 'string' }, 'default'))
-    schema([
-      ...inventory, limit,
-      { ...field('token', { type: 'string' }, 'hidden'), secret: true },
-      { ...field('read_only', { type: 'string' }, 'readonly'), writable: false },
-    ])
-    const { view, request } = form()
-    const input = await view.findByPlaceholderText('32768')
-    expect(view.queryByPlaceholderText('hidden')).toBeNull()
-    expect(view.queryByPlaceholderText('readonly')).toBeNull()
-    request(true)
-    await view.findByText('current draft diff')
-    expect(postConfigPatchApi).toHaveBeenCalledWith(expect.objectContaining({ changes: [] }))
-
-    fireEvent.input(input, { target: { value: '65536' } })
-    expect(view.queryByText('current draft diff')).toBeNull()
-    request(true)
-    await waitFor(() => expect(postConfigPatchApi).toHaveBeenLastCalledWith(expect.objectContaining({
-      changes: [{ op: 'set_int', table: 'keeper', key: limit.key, full_key: limit.full_key, value: 65536 }],
-    })))
-  })
-
   it('keeps the schema failure visible while the name is edited', async () => {
     vi.mocked(fetchConfigSchemaApi).mockResolvedValue(err({
       kind: 'server', message: 'schema unavailable', status: 503, code: null, retryable: true,
     }))
     const { view, request } = form()
     await view.findByRole('alert')
-    fireEvent.input(view.getByLabelText(/Keeper Name/), { target: { value: 'keeper-beta' } })
+    fireEvent.input(view.getByLabelText('이름'), { target: { value: 'keeper-beta' } })
     expect(view.getByRole('alert').textContent).toContain('schema unavailable')
     request(true)
     request(false)

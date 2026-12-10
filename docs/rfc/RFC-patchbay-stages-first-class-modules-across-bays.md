@@ -783,7 +783,7 @@ cursor:
   - 「받을 구성원이 없다」는 구성원을 모두 읽었을 때만 말할 수 있다. roster 마다 읽은 상태(`Every_member_read`, `Members_unread 이유`)가 붙는다.
     - 그룹 파일을 못 읽으면 그 그룹이 `Members_unread` 다.
     - Keeper 선언이 거절되면 그 파일이 적은 그룹이 `Members_unread` 다. deny 목록이 틀린 선언(`Unknown_deny_tool`)처럼 파싱은 됐으면 오류가 그 그룹을 싣는다. 이름이 겹치거나 파일 이름과 다른 선언은 그 이름을 적은 파일마다 그룹을 읽는다.
-    - 선언을 읽거나 파싱하지 못해 그룹을 모르면 모든 그룹이 `Members_unread` 다. 그 Keeper 가 어느 그룹에 있는지 모르기 때문이다.
+    - 그룹을 싣지 않는 거절(읽기·TOML·profile·이름 검증)은 모든 그룹을 `Members_unread` 로 둔다. 이름 검증은 그룹을 파싱한 뒤에 거절하지만, 오류가 그룹을 싣지 않는다. 런타임은 그 Keeper 가 어느 그룹에 있는지 모른다.
     - Keeper 폴더(`keepers/`)가 없어도 모든 그룹이 `Members_unread` 다. snapshot 이 Keeper 를 0명으로 내도, 그것은 구성원이 없다는 뜻이 아니다. 그룹 파일이 없는 그룹은 Keeper 가 무엇을 적든 구성원이 없으니 그대로 빈 그룹이다.
     - Keeper 폴더가 있는데 목록을 못 읽어도(권한 없음 등) 모든 그룹이 `Members_unread` 다. snapshot 은 `Sys_error` 를 던지고, 런타임은 roster 를 만들 때만 그것을 읽지 못한 목록으로 받는다. snapshot 을 읽는 다른 곳은 지금처럼 예외를 본다.
     - 그룹 목록(`groups/` 폴더)을 못 읽으면, 줄에 항목이 있는데 목록에 없는 그룹도 `Members_unread` 다. 목록에 없다는 것이 그룹을 지웠다는 뜻이 아니게 된다.
@@ -877,7 +877,7 @@ Goal 생명주기는 옮기지 않는다. 기준 검토, 검증자 시작·재�
 
 - 같은 그룹 항목(그룹과 사건 id 가 같다)이 다시 줄에 들어가면, 앞서 그 항목을 받았다가 턴 없이 끝난 구성원은 그 항목을 다시 받지 못한다. 넘긴 깨움의 schedule id 가 항목 id 에서 나와서, 런타임이 같은 id 를 다시 보내지 않기 때문이다(§7.14). 그때 항목은 줄을 떠나고 아무도 깨우지 않는다. 같은 사건 id 로 다시 오는 사건(예: 재시작 뒤 다시 보낸 Add-on 신호)만 이렇게 된다.
 
-- Keeper 선언 하나를 읽거나 파싱하지 못하면, 그 Keeper 가 어느 그룹에 있는지 몰라 모든 그룹이 `all_idle` 을 내지 않는다(§7.8). warn 로그에만 남는다.
+- Keeper 선언 하나가 그룹을 싣지 않고 거절되면(읽기·TOML·profile·이름 검증), 런타임은 그 Keeper 가 어느 그룹에 있는지 몰라 모든 그룹이 `all_idle` 을 내지 않는다(§7.8). warn 로그에만 남는다.
 - 포트별 `produced_ref_kinds` 가 실제보다 넓다. 도구 사건과 `turn_closed` 는 ref 를 싣지 않는데 모든 kind 를 낸다고 적혀 있다.
 - Pause·Resume·Block·Unblock 에 적은 메모는 `last_review_note` 를 덮는다(`lib/workspace_goals.ml:1214-1217`). 거절 → 메모 있는 Pause → Resume 이면 Goal 블록은 메모를 보이고 거절 이유는 사라진다. 판정은 검증 원장에 남는다.
 - Goal 블록의 그 줄에는 판정 결과 낱말, 시각, 기준 리비전이 없다(`config/prompts/keeper.md:157-158`). Drop 이유와 Pause·Reopen 메모도 같은 줄을 쓴다.

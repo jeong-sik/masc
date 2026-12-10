@@ -2696,11 +2696,10 @@ let rec execute_get t ~epoch req =
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_connector_names { connector; scope } ->
             let decode json =
-              Result.bind (Wire_runtime.decode_connector_names_page json)
+              Result.bind (Wire_runtime.decode_connector_names_page ~scope json)
                 (fun page ->
-                  if String.equal page.connector_id connector && page.kind = scope then
-                    Ok page
-                  else Error "connector name response does not match the requested connector and scope")
+                  if String.equal page.connector_id connector then Ok page
+                  else Error "connector name response does not match the requested connector")
             in
             let reply =
               Msg.Reply_connector_names

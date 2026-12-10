@@ -329,3 +329,35 @@ let entries ~base_dir ~connector ~scope =
 let path ~base_dir ~connector ~scope =
   names_path ~base_dir ~connector ~scope
 ;;
+
+let default_page_limit = 100
+let max_page_limit = 500
+
+type page =
+  { total : int
+  ; mappings : (string * string) list
+  ; next_after_id : string option
+  ; has_more : bool
+  }
+
+let page entries ~offset ~after_id ~limit =
+  let entries =
+    match after_id with
+    | None -> entries
+    | Some cursor ->
+      List.filter (fun (id, _) -> String.compare id cursor > 0) entries
+  in
+  let total = List.length entries in
+  let page_offset = if Option.is_some after_id then 0 else offset in
+  let mappings = entries |> List.drop page_offset |> List.take limit in
+  let next_after_id =
+    match List.rev mappings with
+    | (id, _) :: _ -> Some id
+    | [] -> None
+  in
+  { total
+  ; mappings
+  ; next_after_id
+  ; has_more = page_offset + List.length mappings < total
+  }
+;;

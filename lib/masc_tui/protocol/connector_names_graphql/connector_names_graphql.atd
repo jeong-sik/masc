@@ -1,0 +1,38 @@
+(* TUI read model for GraphQL [Query.gateConnectorNames].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [connector_names_graphql_query.ml] and
+   [connector_names_graphql_query.mli].
+
+   [query_variables] are the arguments of the one field of [query_root]: the
+   generator declares each as a required variable and builds
+   [get_path ~connector ~scope]. [scope] is an enum, so its ATD type carries
+   the GraphQL type name in snake case. *)
+
+type gate_connector_name_scope = [
+  | Name_scope_channel <json name="CHANNEL">
+  | Name_scope_server <json name="SERVER">
+  | Name_scope_person <json name="PERSON">
+] <ocaml repr="classic">
+
+type mapping = {
+  id : string;
+  name : string;
+}
+
+type names = {
+  connector_id <json name="connectorId"> : string;
+  total : int;
+  has_more <json name="hasMore"> : bool;
+  mappings : mapping list;
+}
+
+type query_variables = {
+  connector : string;
+  scope : gate_connector_name_scope;
+}
+
+type query_root = {
+  gate_connector_names <json name="gateConnectorNames"> : names;
+}

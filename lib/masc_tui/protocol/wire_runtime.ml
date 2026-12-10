@@ -3645,7 +3645,7 @@ let map_result f items =
 
 let required_text ~what text =
   if String.equal (String.trim text) "" then
-    Error (Printf.sprintf "gateConnectors %s must not be blank" what)
+    Error (Printf.sprintf "%s must not be blank" what)
   else Ok text
 
 let connection_of_wire : Connectors_graphql_t.connection -> connector_connection =
@@ -3690,7 +3690,7 @@ let decode_connector_directory (d : Connectors_graphql_t.directory) =
   }
 
 let decode_connector_gateway (g : Connectors_graphql_t.gateway) =
-  let* trigger_policy = required_text ~what:"triggerPolicy" g.trigger_policy in
+  let* trigger_policy = required_text ~what:"gateConnectors triggerPolicy" g.trigger_policy in
   Ok
     {
       gateway_state = gateway_state_of_wire g.state;
@@ -3702,8 +3702,8 @@ let decode_connector_gateway (g : Connectors_graphql_t.gateway) =
     }
 
 let decode_connector_target (t : Connectors_graphql_t.target) =
-  let* id = required_text ~what:"target id" t.id in
-  let* keeper_name = required_text ~what:"target keeperName" t.keeper_name in
+  let* id = required_text ~what:"gateConnectors target id" t.id in
+  let* keeper_name = required_text ~what:"gateConnectors target keeperName" t.keeper_name in
   let target =
     match t.kind with
     | Connectors_graphql_t.Target_channel -> Channel_target id
@@ -3725,12 +3725,12 @@ let decode_connector_bindings : Connectors_graphql_t.bindings -> _ = function
       let* bindings = map_result decode_connector_target targets in
       Ok (Bindings_read bindings)
   | Connectors_graphql_t.GateConnectorBindingsUnreadable { reason } ->
-      let* reason = required_text ~what:"unreadable reason" reason in
+      let* reason = required_text ~what:"gateConnectors unreadable reason" reason in
       Ok (Bindings_unreadable reason)
 
 let decode_connector_row (c : Connectors_graphql_t.connector) =
-  let* connector_id = required_text ~what:"connectorId" c.connector_id in
-  let* display_name = required_text ~what:"displayName" c.display_name in
+  let* connector_id = required_text ~what:"gateConnectors connectorId" c.connector_id in
+  let* display_name = required_text ~what:"gateConnectors displayName" c.display_name in
   let* configured_bindings = decode_connector_bindings c.bindings in
   let* gateway =
     match c.gateway with
@@ -5316,13 +5316,12 @@ let lane_addon_package_preview_path ~manifest_path =
 type connector_name_scope = Channel_names | Server_names | Person_names
 
 let connector_names_path ~connector ~scope =
-  let kind =
-    match scope with
-    | Channel_names -> "channel"
-    | Server_names -> "server"
-    | Person_names -> "person"
-  in
-  "/api/v1/gate/connector/names?name=" ^ percent_encode connector ^ "&scope=" ^ kind
+  Connector_names_graphql_query.get_path ~connector
+    ~scope:
+      (match scope with
+       | Channel_names -> Connector_names_graphql_t.Name_scope_channel
+       | Server_names -> Connector_names_graphql_t.Name_scope_server
+       | Person_names -> Connector_names_graphql_t.Name_scope_person)
 
 type fusion_replay_status =
   | Replay_not_replayed
@@ -6092,31 +6091,34 @@ type connector_names_page = {
   mappings : connector_name_mapping list;
 }
 
-let decode_connector_name_mapping json =
-  let* id = required_nonblank_string json "id" in
-  let* name = required_nonblank_string json "name" in
+let decode_connector_name_mapping (m : Connector_names_graphql_t.mapping) =
+  let* id = required_text ~what:"gateConnectorNames mapping id" m.id in
+  let* name = required_text ~what:"gateConnectorNames mapping name" m.name in
   Ok { id; name }
 
-let decode_connector_names_page json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* connector_id = required_nonblank_string body "connector_id" in
-  let* kind_wire = required_nonblank_string body "kind" in
-  let* kind =
-    match kind_wire with
-    | "channel" -> Ok Channel_names
-    | "server" -> Ok Server_names
-    | "person" -> Ok Person_names
-    | _ -> Error ("unknown connector name kind: " ^ kind_wire)
+(* The answer names no scope: the query asked for one, so the page is that
+   scope's. *)
+let decode_connector_names_page ~scope json =
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Connector_names_graphql_t.query_root) =
+    try
+      Ok
+        (Connector_names_graphql_j.read_query_root
+           (Yojson.Safe.init_lexer ())
+           (Lexing.from_string (Yojson.Safe.to_string normalized)))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("connector names GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("connector names GraphQL JSON error: " ^ msg)
   in
-  let total = int_or_zero body "total" in
-  let has_more =
-    match optional_bool_field body "has_more" with
-    | Ok (Some b) -> b
-    | Ok None | Error _ -> false
+  let names = root.gate_connector_names in
+  let* connector_id =
+    required_text ~what:"gateConnectorNames connectorId" names.connector_id
   in
-  let* items = optional_list_field body "mappings" in
-  let* mappings = decode_list "mappings" decode_connector_name_mapping items in
-  Ok { connector_id; kind; total; has_more; mappings }
+  let* total = nonnegative ~what:"gateConnectorNames total" names.total in
+  let* mappings = map_result decode_connector_name_mapping names.mappings in
+  Ok { connector_id; kind = scope; total; has_more = names.has_more; mappings }
 
 (* ========================================================================= *)
 (* Wave 4 Layer 2: Tool Quality, Keeper Waiting Inventory & Stateless MCP    *)

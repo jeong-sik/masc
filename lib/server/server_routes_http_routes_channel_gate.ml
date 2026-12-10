@@ -297,7 +297,10 @@ let handle_gate_connector_names state request reqd =
              | None -> None
            in
            let limit =
-             int_query_param request "limit" ~default:100 |> max 1 |> min 500
+             int_query_param request "limit"
+               ~default:Keeper_connector_names.default_page_limit
+             |> max 1
+             |> min Keeper_connector_names.max_page_limit
            in
            let base_dir = (Mcp_server.workspace_config state).base_path in
            let exact_ids =
@@ -329,19 +332,8 @@ let handle_gate_connector_names state request reqd =
                        (Keeper_connector_names.recall ~base_dir ~connector ~scope ~id))
                    ids
              in
-             let entries =
-               match after_id with
-               | None -> entries
-               | Some cursor ->
-                 List.filter
-                   (fun (id, _) -> String.compare id cursor > 0)
-                   entries
-             in
-             let total = List.length entries in
-             let page_offset = if Option.is_some after_id then 0 else offset in
-             let page = entries |> List.drop page_offset |> List.take limit in
-             let next_after_id =
-               List.rev page |> List.find_map (fun (id, _) -> Some id)
+             let { Keeper_connector_names.total; mappings; next_after_id; has_more } =
+               Keeper_connector_names.page entries ~offset ~after_id ~limit
              in
              let workspace_id =
                if String.equal connector Channel_gate_slack_state.connector_id
@@ -367,13 +359,13 @@ let handle_gate_connector_names state request reqd =
                    , match next_after_id with
                      | Some value -> `String value
                      | None -> `Null )
-                 ; "has_more", `Bool (page_offset + List.length page < total)
+                 ; "has_more", `Bool has_more
                  ; ( "mappings"
                    , `List
                        (List.map
                           (fun (id, name) ->
                              `Assoc [ "id", `String id; "name", `String name ])
-                          page) )
+                          mappings) )
                  ]))
 
 (** GET /api/v1/gate/connector/status?name=<connector>&audit_limit=<n>

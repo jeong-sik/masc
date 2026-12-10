@@ -153,6 +153,13 @@ let observer_event_visible_to ~state caller ~about payload =
                  | None -> false)
             | None -> false)
        | Some ("tui_v2_dataset_changed" | "workspace_message_delivery_changed") -> true
+       | Some event_type
+         when String.equal event_type Sse_event.Internal_agent_runs.event_type ->
+         (* It tells the Exact lane run list's readers to read again, and only
+            an Admin session reads that list (CanAdmin). The verification
+            reads are CanReadState; their other readers do not get it yet.
+            Quotas RFC D13. *)
+         is_admin caller
        | Some _ | None -> false))
 ;;
 

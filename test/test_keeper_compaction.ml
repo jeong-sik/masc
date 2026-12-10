@@ -735,6 +735,53 @@ let test_transcript_evidence_survives_restart () =
   check int "every archived atom is archived once" (first_atoms + 2)
     (List.length (archived_atoms ~keepers_dir ~keeper_id));
   receipt_is_archived ();
+  let in_first_turn = function
+    | A.In_turn { turn; ordinal = _ } -> Ids.Turn_id.equal turn (Ids.Turn_id.of_string "ev#1")
+    | A.Leading _ -> false
+  in
+  let follow_up_atom =
+    List.find_map
+      (function
+        | O.Tool_result_recorded { name = Some "follow-up"; _ }, name -> Some name
+        | (O.Tool_requested _ | Tool_result_recorded _ | Assistant_said _), _ -> None)
+      next.observations
+    |> Option.get
+  in
+  let grown =
+    { next with
+      observations = next.observations @ [ O.Assistant_said (String.make 512 'b'), follow_up_atom ]
+    }
+  in
+  let rolled_off =
+    C.bound_anchor_to_budget
+      ~measure_message_bytes:msg_bytes
+      ~max_anchor_bytes:(msg_bytes (C.anchor_to_message next))
+      grown
+  in
+  check bool "the oldest turn leaves whole and the newest turn stays whole" true
+    (rolled_off.observations
+     = List.filter (fun (_, name) -> not (in_first_turn name)) grown.observations);
+  let first_copy = List.filter (fun (_, name) -> in_first_turn name) next.observations in
+  let refolded = { next with observations = next.observations @ first_copy } in
+  let without_stale_copy =
+    List.filteri (fun i _ -> i >= List.length first_copy) refolded.observations
+  in
+  (* The budget is what the expected anchor needs once a roll-off marks the
+     epochs it archived. *)
+  let rolled_refold =
+    C.bound_anchor_to_budget
+      ~measure_message_bytes:msg_bytes
+      ~max_anchor_bytes:
+        (msg_bytes
+           (C.anchor_to_message
+              { refolded with
+                observations = without_stale_copy
+              ; archived_epochs_through = Some refolded.epoch_id
+              }))
+      refolded
+  in
+  check bool "a turn folded again drops its stale copy first and keeps the turn after it" true
+    (rolled_refold.observations = without_stale_copy);
   let stale =
     { (message User [ Text "stale claim" ]) with
       origin = Agent_instruction

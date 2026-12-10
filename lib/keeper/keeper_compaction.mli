@@ -26,7 +26,7 @@
 
 (** Immutable structured anchor carried across compaction epochs.
 
-    When accumulated observations exceed the anchor budget, the oldest entries
+    When accumulated observations exceed the anchor budget, the oldest turns
     roll off the pinned anchor and [archived_epochs_through] records the
     highest epoch rolled off; the atoms stay in [archived_atoms]. *)
 type compaction_anchor =
@@ -119,10 +119,14 @@ val anchor_budget_for_window : capacity_bytes:int -> reserved_bytes:int -> int
 val effective_anchor_budget : ?max_anchor_bytes:int -> compaction_trigger -> int
 
 (** When [measure_message_bytes (anchor_to_message anchor)] exceeds
-    [max_anchor_bytes], drop the oldest entries of the heaviest observation
-    type (recording [archived_epochs_through]) until the pinned anchor fits,
-    then shorten [active_intent] if it still does not. The dropped
-    observations' atoms stay in [archived_atoms]. *)
+    [max_anchor_bytes], drop the oldest turns whole, every observation of a
+    turn together (recording [archived_epochs_through]), until the pinned
+    anchor fits. A turn is a run of consecutive observations of one turn id;
+    a turn folded again later in the list is a newer run, and its earlier
+    copy leaves first. When the newest turn alone still does not fit, drop
+    its oldest entries of the heaviest
+    observation type, then shorten [active_intent] if it still does not. The
+    dropped observations' atoms stay in [archived_atoms]. *)
 val bound_anchor_to_budget
   :  measure_message_bytes:(Agent_core.Types.message -> int)
   -> max_anchor_bytes:int

@@ -431,55 +431,115 @@ let truncate_intent_to_budget s budget =
 (* "[atom:" + "] " + "\n" around each rendered observation. *)
 let observation_line_overhead = 9
 
+(* The turn an observation belongs to. Atoms written before turn ids were
+   stamped are grouped by their leading position. *)
+type turn_group =
+  | Leading_group of int
+  | Turn_group of Ids.Turn_id.t
+
+let turn_group_of_name : Keeper_compaction_atom.name -> turn_group = function
+  | Leading position -> Leading_group position
+  | In_turn { turn; ordinal = _ } -> Turn_group turn
+;;
+
+let equal_turn_group left right =
+  match left, right with
+  | Leading_group a, Leading_group b -> Int.equal a b
+  | Turn_group a, Turn_group b -> Ids.Turn_id.equal a b
+  | Leading_group _, Turn_group _ | Turn_group _, Leading_group _ -> false
+;;
+
+(* [runs.(i)] numbers, oldest first, the run of consecutive observations of
+   one turn that observation [i] belongs to. A fold whose front is only a
+   lower bound appends turns the anchor already holds; each such copy is a
+   newer run, so the stale copy leaves before the turns after it. *)
+let turn_runs (observations : (Keeper_compaction_observation.t * Keeper_compaction_atom.name) list) =
+  let runs = Array.make (List.length observations) 0 in
+  let _, count =
+    List.fold_left
+      (fun (previous, count) (index, group) ->
+         let count =
+           match previous with
+           | Some last when equal_turn_group last group -> count
+           | Some _ | None -> count + 1
+         in
+         runs.(index) <- count - 1;
+         Some group, count)
+      (None, 0)
+      (List.mapi (fun index (_, name) -> index, turn_group_of_name name) observations)
+  in
+  runs, count
+;;
+
+(* Within one turn, the oldest entries of the heaviest observation section go
+   first, so a long assistant quotation does not evict the turn's tool
+   receipts before it is trimmed. *)
+let roll_off_sections ~fits (anchor : compaction_anchor) =
+  let requests = Queue.create (), ref 0 in
+  let results = Queue.create (), ref 0 in
+  let statements = Queue.create (), ref 0 in
+  let weights =
+    Array.of_list
+      (List.mapi
+         (fun index (observation, name) ->
+            let queue, bytes =
+              match observation with
+              | Keeper_compaction_observation.Tool_requested _ -> requests
+              | Tool_result_recorded _ -> results
+              | Assistant_said _ -> statements
+            in
+            let weight =
+              String.length (Keeper_compaction_observation.render observation)
+              + String.length (Keeper_compaction_atom.name_to_string name)
+              + observation_line_overhead
+            in
+            Queue.add index queue;
+            bytes := !bytes + weight;
+            weight)
+         anchor.observations)
+  in
+  let count = Array.length weights in
+  let rank = Array.make count 0 in
+  for step = 1 to count do
+    let heavier ((_, a) as left) ((_, b) as right) = if !a >= !b then left else right in
+    let queue, bytes = heavier statements (heavier results requests) in
+    let index = Queue.take queue in
+    rank.(index) <- step;
+    bytes := !bytes - weights.(index)
+  done;
+  let after drop =
+    { anchor with observations = List.filteri (fun i _ -> rank.(i) > drop) anchor.observations }
+  in
+  let rec first_fit lo hi =
+    if lo = hi then after lo
+    else
+      let mid = lo + (hi - lo) / 2 in
+      if fits (after mid) then first_fit lo mid else first_fit (mid + 1) hi
+  in
+  first_fit 0 count
+;;
+
 let bound_anchor_to_budget ~measure_message_bytes ~max_anchor_bytes (anchor : compaction_anchor) =
   let fits a = measure_message_bytes (anchor_to_message a) <= max 0 max_anchor_bytes in
   if fits anchor then anchor
   else
     let rolled = { anchor with archived_epochs_through = Some anchor.epoch_id } in
-    (* Keep the oldest-first, heaviest-section roll-off. A long assistant
-       quotation should not evict every tool receipt before it is trimmed. *)
-    let requests = Queue.create (), ref 0 in
-    let results = Queue.create (), ref 0 in
-    let statements = Queue.create (), ref 0 in
-    let weights =
-      Array.of_list
-        (List.mapi
-           (fun index (observation, name) ->
-              let queue, bytes =
-                match observation with
-                | Keeper_compaction_observation.Tool_requested _ -> requests
-                | Tool_result_recorded _ -> results
-                | Assistant_said _ -> statements
-              in
-              let weight =
-                String.length (Keeper_compaction_observation.render observation)
-                + String.length (Keeper_compaction_atom.name_to_string name)
-                + observation_line_overhead
-              in
-              Queue.add index queue;
-              bytes := !bytes + weight;
-              weight)
-           rolled.observations)
-    in
-    let count = Array.length weights in
-    let rank = Array.make count 0 in
-    for step = 1 to count do
-      let heavier ((_, a) as left) ((_, b) as right) = if !a >= !b then left else right in
-      let queue, bytes = heavier statements (heavier results requests) in
-      let index = Queue.take queue in
-      rank.(index) <- step;
-      bytes := !bytes - weights.(index)
-    done;
-    let after drop =
-      { rolled with observations = List.filteri (fun i _ -> rank.(i) > drop) rolled.observations }
+    (* The oldest turn leaves whole: its tool requests, tool results and what
+       the Keeper said go together, so no tool line outlives the statements of
+       its turn. Only the newest turn, alone over the budget, is trimmed by
+       section. *)
+    let run, run_count = turn_runs rolled.observations in
+    let without_oldest runs =
+      { rolled with observations = List.filteri (fun i _ -> run.(i) >= runs) rolled.observations }
     in
     let rec first_fit lo hi =
-      if lo = hi then after lo
+      if lo >= hi then lo
       else
         let mid = lo + (hi - lo) / 2 in
-        if fits (after mid) then first_fit lo mid else first_fit (mid + 1) hi
+        if fits (without_oldest mid) then first_fit lo mid else first_fit (mid + 1) hi
     in
-    let candidate = first_fit 0 count in
+    let kept = without_oldest (first_fit 0 (max 0 (run_count - 1))) in
+    let candidate = if fits kept then kept else roll_off_sections ~fits kept in
     if fits candidate then candidate
     else
       let with_intent bytes =

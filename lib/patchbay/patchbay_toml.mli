@@ -121,6 +121,9 @@ type refused_reason =
   | Refused_invalid_toml
   | Refused_invalid_schema
   | Refused_invalid_graph
+  | Refused_duplicate_id
+      (** Two add-on declaration files name the same installation id
+          ([Lane_addon_config.Duplicate_id]); the snapshot refuses both. *)
 
 val refused_reason_to_string : refused_reason -> string
 

@@ -4654,16 +4654,16 @@ let test_patchbay_refused_addons_name_an_unreadable_declaration_load () =
   Fs_compat.mkdir_p (Filename.dirname addons_dir);
   write_raw addons_dir "a file where the declaration directory goes";
   Alcotest.(check (list string))
-    "the operator reads the unreadable directory" [ "unreadable" ]
+    "the operator reads the unreadable directory" [ "io_error" ]
     (refused_for admin);
   Alcotest.(check (list string))
-    "a worker reads the unreadable directory too" [ "unreadable" ]
+    "a worker reads the unreadable directory too" [ "io_error" ]
     (refused_for worker);
   Sys.remove addons_dir;
   Fs_compat.mkdir_p addons_dir;
   write_raw (Filename.concat addons_dir "broken.toml") "not = [a declaration";
   Alcotest.(check (list string))
-    "the operator reads the invalid declaration" [ "invalid_declaration" ]
+    "the operator reads the invalid declaration" [ "invalid_schema" ]
     (refused_for admin);
   Alcotest.(check (list string))
     "a worker is not told about the invalid declaration" [] (refused_for worker)

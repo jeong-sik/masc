@@ -1501,7 +1501,8 @@ let sanitize_refused ~base_path ~config_root ~access ~dir_label
       | Refused_io_error
       | Refused_invalid_toml
       | Refused_invalid_schema
-      | Refused_invalid_graph ->
+      | Refused_invalid_graph
+      | Refused_duplicate_id ->
         sanitize_host_paths ~base_path ~config_root ~access item.id_or_file
     in
     {
@@ -1510,11 +1511,16 @@ let sanitize_refused ~base_path ~config_root ~access ~dir_label
       detail = sanitize_host_paths ~base_path ~config_root ~access item.detail;
     }
 
-let addon_issue_reason : Lane_addon_config.issue_kind -> string = function
-  | Lane_addon_config.Unreadable -> "unreadable"
-  | Lane_addon_config.Invalid_declaration -> "invalid_declaration"
-  | Lane_addon_config.Duplicate_id -> "duplicate_id"
-  | Lane_addon_config.Reconciliation_notice -> "reconciliation_notice"
+(* A load issue as a refused file. A reconciliation notice is not one: the
+   load never makes it, and it names no file the load refused. *)
+let addon_issue_reason :
+    Lane_addon_config.issue_kind -> Patchbay_toml.refused_reason option =
+  function
+  | Lane_addon_config.Unreadable -> Some Patchbay_toml.Refused_io_error
+  | Lane_addon_config.Invalid_declaration ->
+      Some Patchbay_toml.Refused_invalid_schema
+  | Lane_addon_config.Duplicate_id -> Some Patchbay_toml.Refused_duplicate_id
+  | Lane_addon_config.Reconciliation_notice -> None
 
 (* What the declaration load refused or could not read. The operator reads
    every issue. Another reader is not told about an invalid or duplicate
@@ -1533,12 +1539,15 @@ let refused_addons ~access (load : Lane_addon_config.snapshot) =
          | Lane_addon_config.Duplicate_id
          | Lane_addon_config.Reconciliation_notice ->
              false)
-  |> List.map (fun (issue : Lane_addon_config.issue) ->
-         {
-           id_or_file = Option.value issue.id ~default:issue.source_path;
-           reason = addon_issue_reason issue.kind;
-           detail = issue.message;
-         })
+  |> List.filter_map (fun (issue : Lane_addon_config.issue) ->
+         Option.map
+           (fun reason ->
+             {
+               id_or_file = Option.value issue.id ~default:issue.source_path;
+               reason;
+               detail = issue.message;
+             })
+           (addon_issue_reason issue.kind))
 
 (* ------------------------------------------------------------------------- *)
 (* Credit-aware live AI lane cover generator                                 *)

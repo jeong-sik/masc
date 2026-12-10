@@ -4516,7 +4516,7 @@ describe('workspaces/runtime', () => {
     render(null, { container })
     render(html`<${ProviderAccountsTab} />`, { container })
     await vi.waitFor(() => {
-      expect(container.textContent).toContain('pa-key')
+      expect(container.querySelectorAll('[data-testid="provider-account-row"]')).toHaveLength(2)
     })
     const removeBtns = [...container.querySelectorAll<HTMLButtonElement>('button')].filter((b) => b.textContent?.trim() === '제거')
     expect(removeBtns).toHaveLength(1)

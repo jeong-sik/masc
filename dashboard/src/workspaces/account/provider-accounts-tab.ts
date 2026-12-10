@@ -33,7 +33,7 @@ import { LoginPanel } from '../provider-credentials/login-panel'
 import { useProviderLogin } from '../provider-credentials/login-flow'
 import { PersonalKeyForm, type PersonalKeyFormValue } from './personal-key-form'
 import { loadProviderAccounts, useProviderAccountsRead } from './provider-accounts-read'
-import { ProviderAccountList } from './provider-account-list'
+import { accountName, listedModel, ProviderAccountList } from './provider-account-list'
 
 type Busy = 'save-key' | `verify:${string}` | `remove:${string}`
 
@@ -42,7 +42,6 @@ export function ProviderAccountsTab(): ReactElement {
   const epoch = sessionEpoch.value
   const { accountsObs, integrationsObs, accounts, integrations } = useProviderAccountsRead()
   const [keyForm, setKeyForm] = useState<PersonalKeyFormValue | null>(null)
-  const [verifyModel, setVerifyModel] = useState('')
   const [busy, setBusy] = useState<Busy | null>(null)
   const [banner, setBanner] = useState<string | null>(null)
   const mountedRef = useRef(true)
@@ -70,18 +69,16 @@ export function ProviderAccountsTab(): ReactElement {
   }, [integrations, accounts])
   const keyRows = useMemo(() => keyConnectableRows(connectRows), [connectRows])
 
-  const modelFor = (integrationId: string): string => {
-    const manual = verifyModel.trim()
-    if (manual) return manual
-    return integrations.find((i) => i.integration_id === integrationId)?.models[0] ?? ''
-  }
-
-  const verify = async (providerId: string, providerAccountId: string | undefined) => {
+  const verify = async (providerId: string, providerAccountId: string | undefined, model: string | null) => {
     if (!canAccessMemberWorkspace(authSession.peek())) return
     const acctId = (providerAccountId ?? '').trim()
-    const model = modelFor(providerId)
-    if (!acctId || !model) {
-      setBanner(`계정 검증 실패 (${providerId}): provider_account_id와 검증할 모델명이 필요합니다.`)
+    const name = accountName(providerId, integrations)
+    if (!acctId) {
+      setBanner(`${name} 계정을 찾지 못해서 검증하지 않았어요.`)
+      return
+    }
+    if (model === null) {
+      setBanner(`${name} 계정을 검증할 모델을 정해 주세요. 계정 줄의 검증에서 모델을 적어요.`)
       return
     }
     const startEpoch = currentSessionEpoch()
@@ -107,7 +104,7 @@ export function ProviderAccountsTab(): ReactElement {
     setBusy(null)
     if (!res.ok) {
       if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
-      const msg = `검증 실패 (${acctId} · ${model}): ${res.error.message}`
+      const msg = `${name} 계정을 ${model} 모델로 검증하지 못했어요: ${res.error.message}`
       setBanner(msg)
       pushShellToast(msg, 'error')
       if (res.error.kind === 'decode' || res.error.kind === 'timeout' || res.error.kind === 'network') {
@@ -123,14 +120,14 @@ export function ProviderAccountsTab(): ReactElement {
         : checked.failure === 'unrecognised'
           ? '모델 검증에 실패했습니다.'
           : `검증 실패 코드: ${checked.failure}`
-      const msg = `검증 실패 (${acctId} · ${model}): ${detail}`
+      const msg = `${name} 계정이 ${model} 모델 검증을 통과하지 못했어요: ${detail}`
       setBanner(msg)
       pushShellToast(msg, 'error')
       void loadProviderAccounts('manual')
       return
     }
     setBanner(null)
-    pushShellToast(`${acctId} (${model}) 계정 검증 완료.`, 'success')
+    pushShellToast(`${name} 계정이 ${model} 모델로 답했어요.`, 'success')
     void loadProviderAccounts('manual')
   }
 
@@ -141,7 +138,8 @@ export function ProviderAccountsTab(): ReactElement {
     onClearFailure: () => setBanner(null),
     onComplete: (integrationId, accountRef) => {
       void loadProviderAccounts('manual')
-      if (accountRef && modelFor(integrationId)) void verify(integrationId, accountRef)
+      const model = listedModel(integrationId, integrations)
+      if (accountRef && model !== null) void verify(integrationId, accountRef, model)
     },
   })
 
@@ -194,8 +192,9 @@ export function ProviderAccountsTab(): ReactElement {
     if (refresh) void loadProviderAccounts('manual')
   }
 
-  const removeKey = async (id: string) => {
+  const removeKey = async (id: string, integrationId: string) => {
     if (!canAccessMemberWorkspace(authSession.peek())) return
+    const name = accountName(integrationId, integrations)
     const startEpoch = currentSessionEpoch()
     setBusy(`remove:${id}`)
     setBanner(null)
@@ -203,10 +202,10 @@ export function ProviderAccountsTab(): ReactElement {
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     setBusy(null)
     if (!res.ok) {
-      setBanner(`삭제 실패 (${id}): ${res.error.message}`)
+      setBanner(`${name} 계정을 제거하지 못했어요: ${res.error.message}`)
       return
     }
-    pushShellToast(`${id} 자격 증명을 제거했습니다.`, 'success')
+    pushShellToast(`${name} 계정을 제거했어요.`, 'success')
     void loadProviderAccounts('manual')
   }
 
@@ -241,7 +240,7 @@ export function ProviderAccountsTab(): ReactElement {
           login=${login}
           receipt=${login.receipt}
           onFailure=${setBanner}
-          onVerify=${(integrationId: string, accountRef: string) => void verify(integrationId, accountRef)}
+          onVerify=${(integrationId: string, accountRef: string) => void verify(integrationId, accountRef, listedModel(integrationId, integrations))}
         />
       `}
 
@@ -263,19 +262,6 @@ export function ProviderAccountsTab(): ReactElement {
           </div>
         </header>
 
-        <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-          <label style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>검증용 모델 (선택 시 우선 적용):</label>
-          <input
-            type="text"
-            aria-label="검증할 모델 ID"
-            placeholder="예: gpt-5-codex (비우면 통합 기본 모델)"
-            value=${verifyModel}
-            onInput=${(e: SyntheticEvent) => setVerifyModel((e.target as HTMLInputElement).value)}
-            className="mono"
-            style=${{ flex: '1 1 200px', minWidth: 0, minHeight: 'var(--btn-h, 32px)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)', fontSize: 'var(--fs-12)' }}
-          />
-        </div>
-
         ${integrationsObs.kind === 'value' && html`
           <${PersonConnectList}
             rows=${connectRows}
@@ -296,9 +282,10 @@ export function ProviderAccountsTab(): ReactElement {
           : html`
               <${ProviderAccountList}
                 accounts=${accounts}
-                onVerify=${(integrationId: string, ref: string | undefined) => void verify(integrationId, ref)}
+                integrations=${integrations}
+                onVerify=${(integrationId: string, ref: string | undefined, model: string) => void verify(integrationId, ref, model)}
                 onLogin=${(integrationId: string) => void login.start(integrationId)}
-                onRemove=${(ref: string) => void removeKey(ref)}
+                onRemove=${(ref: string, integrationId: string) => void removeKey(ref, integrationId)}
               />
             `}
       </section>

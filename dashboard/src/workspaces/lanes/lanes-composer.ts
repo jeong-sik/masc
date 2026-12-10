@@ -37,7 +37,7 @@ import {
   withSubscriptionWake,
   type SubscriptionConfig,
 } from '../runtime/addon-subscriptions'
-import { asNonEmptyString, callMcpToolViaCore, goalPhaseIsOpen, isRecord, type GoalItem } from '../work/types'
+import { asNonEmptyString, callMcpToolViaCore, goalChoiceLabel, goalPhaseIsOpen, isRecord, type GoalItem } from '../work/types'
 
 export interface AddonOutputOption {
   readonly key: string
@@ -339,7 +339,7 @@ export function LanesComposer(props: LanesComposerProps) {
               onChange=${(e: SyntheticEvent) => setGoalId((e.currentTarget as HTMLSelectElement).value)}
             >
               <option value="">Goal 없이 단독 실행</option>
-              ${openGoals.map((g) => html`<option key=${g.id} value=${g.id}>${g.title} (${g.phase})</option>`)}
+              ${openGoals.map((g) => html`<option key=${g.id} value=${g.id}>${goalChoiceLabel(g)}</option>`)}
             </select>
           </label>
         </div>

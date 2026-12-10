@@ -33,13 +33,13 @@ function inventory(rows: readonly KeeperWaitingRow[]): KeeperWaitingInventoryDat
 describe('groupWaitingRows', () => {
   it('collapses rows of one kind into a group with a count and the earliest since', () => {
     const rows = [
-      ...Array.from({ length: 123 }, (_, i) => row('event_queue_pending', 'tool_result_ready', '이전 실행 결과 회수 (즉시)', 1000 + i)),
-      row('event_queue_pending', 'board_signal', 'Board 알림 대기 (즉시)', 500),
+      ...Array.from({ length: 123 }, (_, i) => row('event_queue_pending', 'board_signal', 'Board 알림 대기 (즉시)', 1000 + i)),
+      row('event_queue_pending', 'keeper_delegate_completed', 'mother의 답 도착 (즉시)', 500),
     ]
     const groups = groupWaitingRows(rows)
     expect(groups.map((g) => [g.waitingOn, g.rows.length, g.earliestSince, g.sharedWhat])).toEqual([
-      ['tool_result_ready', 123, 1000, '이전 실행 결과 회수 (즉시)'],
-      ['board_signal', 1, 500, 'Board 알림 대기 (즉시)'],
+      ['board_signal', 123, 1000, 'Board 알림 대기 (즉시)'],
+      ['keeper_delegate_completed', 1, 500, 'mother의 답 도착 (즉시)'],
     ])
     expect(groups[0]!.nextActions).toEqual(['keeper_drain_event_queue'])
     expect(groupMembers(groups[0]!)).toEqual([])

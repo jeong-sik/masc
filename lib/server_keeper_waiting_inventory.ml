@@ -260,7 +260,7 @@ let queue_payload_what : Keeper_event_queue.stimulus_payload -> string = functio
        Printf.sprintf "%s가 답 없이 끝냄 · %s" dc.dc_keeper dc.dc_operation_id
      | Delegate_failed _ ->
        Printf.sprintf "%s가 끝내지 못함 · %s" dc.dc_keeper dc.dc_operation_id)
-  | Tool_result_ready _ -> "이전 실행 결과 회수"
+  | Tool_result_ready _ -> "도구 결과 확인 예정"
   | Owned_job_completed completion ->
     "실행 결과 도착 · " ^ Keeper_owned_job_identity.Job_id.to_string completion.oj_job_id
   | Composition_completed cc ->
@@ -300,6 +300,17 @@ let urgency_what_suffix : Keeper_event_queue.urgency -> string = function
    aggregate loses. They collapse into one row per schedule with the count,
    the oldest arrival, the first and last due instant, and every member's
    exact address in [detail]. A single pending occurrence renders exactly
+   the ungrouped row.
+
+   Pending Tool_result_ready stimuli repeat the same way: every receipt a
+   cancelled or yielded turn leaves behind is one row, so a restart that cut
+   a turn after 69 host tool calls showed 69 identical rows (2026-12-10).
+   The next turn that completes reads all of them as one carrier and
+   acknowledges them together, so per-receipt rows carry no decision the
+   aggregate loses. They collapse into one row per urgency with the count,
+   the oldest arrival, and every member's exact address and receipt id in
+   [detail], so the operator boundary can still cancel, transfer, or
+   reprioritize any one of them. A single pending receipt renders exactly
    the ungrouped row. *)
 let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
   let module By_urgency = Map.Make (struct
@@ -324,7 +335,29 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
          | Owned_job_completed _ | Task_outcome _ -> groups)
       By_urgency.empty selections
   in
+  (* Members keep queue order, so the first one is the row the group takes
+     its place from. *)
+  let tool_result_members =
+    List.fold_left
+      (fun groups (selection : Keeper_event_queue_state.pending_selection) ->
+         let stimulus = selection.source in
+         match stimulus.payload with
+         | Keeper_event_queue.Tool_result_ready { tr_receipt_id; tr_channel = _ } ->
+           let urgency = Keeper_stimulus_wake_policy.effective_urgency stimulus in
+           By_urgency.update urgency
+             (fun members ->
+                Some ((tr_receipt_id, selection) :: Option.value members ~default:[]))
+             groups
+         | Bootstrap | Board_routing_pending _ | Board_signal _ | Board_attention _
+         | Fusion_completed _ | Schedule_due _ | Connector_attention _ | Hitl_resolved _
+         | Ask_answered _ | Completion_authority_rejected _ | Task_cancelled _
+         | Workspace_message _ | Delegate_completed _ | Composition_completed _
+         | Owned_job_completed _ | Task_outcome _ -> groups)
+      By_urgency.empty selections
+    |> By_urgency.map List.rev
+  in
   let remaining_connector_groups = ref connector_members in
+  let remaining_tool_result_groups = ref tool_result_members in
   (* One entry per schedule_id with two or more pending occurrences. Members
      keep queue order; the aggregate row takes the position of the first. *)
   let schedule_members =
@@ -512,10 +545,58 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
                             ]))
                     :: acc)
                  rest)
+          | Keeper_event_queue.Tool_result_ready _ ->
+            (match By_urgency.find_opt urgency !remaining_tool_result_groups with
+             | None -> go (queue_index + 1) acc rest
+             | Some ([] | [ _ ]) -> single_row ()
+             | Some members ->
+               remaining_tool_result_groups :=
+                 By_urgency.remove urgency !remaining_tool_result_groups;
+               let count = List.length members in
+               let oldest_arrived_at =
+                 List.fold_left
+                   (fun oldest
+                        ((_, member) : string * Keeper_event_queue_state.pending_selection) ->
+                      Float.min oldest member.source.arrived_at)
+                   stimulus.arrived_at members
+               in
+               (* Every member's exact address, so the operator boundary can
+                  cancel, transfer, or reprioritize any one receipt's row. *)
+               let member_addresses =
+                 List.map
+                   (fun ((receipt_id, member) :
+                           string * Keeper_event_queue_state.pending_selection) ->
+                      `Assoc
+                        [ ( "source_ref"
+                          , `String (Keeper_event_queue_state.source_snapshot_ref member.source) )
+                        ; ( "source_incarnation"
+                          , `String (Int64.to_string member.admitted_revision) )
+                        ; "tool_result_receipt_id", `String receipt_id
+                        ])
+                   members
+               in
+               go
+                 (queue_index + 1)
+                 (row
+                    ~what:
+                      (Printf.sprintf
+                         "%s ×%d%s"
+                         (queue_payload_what stimulus.payload)
+                         count
+                         urgency_suffix)
+                    ~since:(Some oldest_arrived_at)
+                    ~detail:
+                      (`Assoc
+                         (base_detail (Keeper_event_queue_state.source_snapshot_ref stimulus)
+                          @ [ "group_count", `Int count
+                            ; "group_members", `List member_addresses
+                            ]))
+                    :: acc)
+                 rest)
           | Bootstrap | Board_routing_pending _ | Board_signal _ | Board_attention _
           | Fusion_completed _ | Schedule_due _ | Hitl_resolved _ | Ask_answered _
           | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
-          | Delegate_completed _ | Composition_completed _ | Tool_result_ready _
+          | Delegate_completed _ | Composition_completed _
           | Owned_job_completed _ | Task_outcome _ -> single_row ()))
   in
   go 0 [] selections

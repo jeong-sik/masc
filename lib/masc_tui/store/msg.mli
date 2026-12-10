@@ -701,7 +701,7 @@ type http_reply =
   | Reply_tool_approval_modes of
       (Wire_work.tool_approval_modes_snapshot, http_error) result
   | Reply_late_approval_attempts of
-      (Wire_work.late_approval_attempt list, http_error) result
+      (Wire_work.late_approval_read, http_error) result
   | Reply_gate_tool_events of
       (Wire_work.gate_tool_events_snapshot, http_error) result
   | Reply_tool_quality of (Wire_runtime.tool_quality_snapshot, http_error) result

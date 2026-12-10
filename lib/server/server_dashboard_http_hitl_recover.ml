@@ -450,8 +450,6 @@ let handle_post state ~actor ~approval_id request reqd body =
           ~code:Server_refusal.Code.Invalid_request
           "recover request.action is required"))
 
-let uncertain_path = "/api/v1/keepers/hitl/late-approval-attempts"
-
 let journal_restore_path = "/api/v1/keepers/hitl/late-approval-restore"
 
 (* The operator's un-fence: the same rebind-and-restore the boot path runs,
@@ -482,20 +480,3 @@ let handle_journal_restore state request reqd =
          "the journal is still unavailable; the fence stands until the \
           medium is readable again: %s"
          detail)
-
-let uncertain_response state =
-  let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
-  match Keeper_late_approval.uncertain_attempts (Keeper_late_approval.shared ()) ~base_path with
-  | Error (Keeper_late_approval.Corrupt_journal _ | Journal_unavailable _) ->
-      `Service_unavailable,
-      `Assoc
-        [ "ok", `Bool false
-        ; Server_refusal.code_field Server_refusal.Code.(Hitl Late_approval_journal_unavailable)
-        ]
-  | Ok attempts -> `OK, `Assoc ["ok", `Bool true;
-      "attempts", `List (List.map (fun (a : Keeper_late_approval.uncertain_attempt) -> `Assoc
-        ["consume_id", `String a.consume_id; "keeper_name", `String a.keeper_name;
-         "tool_name", `String a.tool_name; "args_fingerprint", `String a.args_fingerprint;
-         "consumed_at", `Float a.consumed_at; "outcome", `String "unknown"]) attempts)]
-let handle_uncertain_get state request reqd =
-  let status, body = uncertain_response state in respond request reqd ~status body

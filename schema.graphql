@@ -711,6 +711,29 @@ type KeeperGroupsUnavailable {
   detail: String!
 }
 
+type KeeperLateApprovalAttempt {
+  consumeId: String!
+  keeperName: String!
+  toolName: String!
+  argsFingerprint: String!
+  consumedAt: Float!
+}
+
+type KeeperLateApprovalAttempts {
+  attempts: [KeeperLateApprovalAttempt!]!
+}
+
+union KeeperLateApprovalResult = KeeperLateApprovalAttempts | KeeperLateApprovalUnavailable
+
+type KeeperLateApprovalUnavailable {
+  reason: KeeperLateApprovalUnavailableReason!
+}
+
+enum KeeperLateApprovalUnavailableReason {
+  CORRUPT_JOURNAL
+  JOURNAL_UNAVAILABLE
+}
+
 type KeeperProfileNotFound {
   keeperName: String!
 }
@@ -1260,6 +1283,7 @@ type Query {
   runtimeObservables: RuntimeObservablesSnapshot!
   mcpClients: McpClientsSnapshot!
   keeperToolApprovals: [KeeperToolApproval!]!
+  keeperLateApprovalAttempts: KeeperLateApprovalResult!
   cacheStats: DashboardCacheStats!
   runtimeDefaults: RuntimeDefaultsSnapshot!
   taskLoop(window: TaskLoopWindow!): TaskLoopResult!

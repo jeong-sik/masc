@@ -74,6 +74,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "patchbayDraft", Masc_domain.CanReadState)
   ; ("Query", "patchbayReseat", Masc_domain.CanReadState)
   ; ("Query", "keeperToolApprovals", Masc_domain.CanReadState)
+  ; ("Query", "keeperLateApprovalAttempts", Masc_domain.CanAdmin)
   ; ("Node", "Goal", Masc_domain.CanReadState)
   ; ("Node", "McpClient", Masc_domain.CanReadState)
   ; ("Node", "Task", Masc_domain.CanReadState)
@@ -5316,6 +5317,91 @@ let keeper_tool_approval_typ =
 let keeper_tool_approval_as_node =
   Schema.add_type node_typ keeper_tool_approval_typ
 
+(* Why the late-approval journal cannot name the attempts whose outcome is
+   unknown. A corrupt journal stays fenced until an operator moves it aside.
+   An unreadable one clears when the medium is readable again. *)
+type late_approval_unavailable_reason =
+  | Laur_corrupt_journal
+  | Laur_journal_unavailable
+[@@deriving enumerate]
+
+let late_approval_unavailable_reason_name = function
+  | Laur_corrupt_journal -> "CORRUPT_JOURNAL"
+  | Laur_journal_unavailable -> "JOURNAL_UNAVAILABLE"
+
+(* One consumed late answer whose deliver row is missing, so nobody knows
+   whether the Keeper's turn went on to run the tool. *)
+let keeper_late_approval_attempt_typ =
+  Schema.obj "KeeperLateApprovalAttempt"
+    ~fields:
+      [ Schema.field "consumeId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (a : Keeper_late_approval.uncertain_attempt) ->
+            a.consume_id)
+      ; Schema.field "keeperName"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (a : Keeper_late_approval.uncertain_attempt) ->
+            a.keeper_name)
+      ; Schema.field "toolName"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (a : Keeper_late_approval.uncertain_attempt) ->
+            a.tool_name)
+      ; Schema.field "argsFingerprint"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (a : Keeper_late_approval.uncertain_attempt) ->
+            a.args_fingerprint)
+      ; Schema.field "consumedAt"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (a : Keeper_late_approval.uncertain_attempt) ->
+            a.consumed_at)
+      ]
+
+let keeper_late_approval_attempts_typ =
+  Schema.obj "KeeperLateApprovalAttempts"
+    ~fields:
+      [ Schema.field "attempts"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null keeper_late_approval_attempt_typ)))
+          ~args:Arg.[]
+          ~resolve:
+            (fun _ (attempts : Keeper_late_approval.uncertain_attempt list) ->
+              attempts)
+      ]
+
+let keeper_late_approval_unavailable_reason_typ =
+  Schema.enum "KeeperLateApprovalUnavailableReason"
+    ~values:
+      (List.map
+         (fun v ->
+            Schema.enum_value (late_approval_unavailable_reason_name v) ~value:v)
+         all_of_late_approval_unavailable_reason)
+
+let keeper_late_approval_unavailable_typ =
+  Schema.obj "KeeperLateApprovalUnavailable"
+    ~fields:
+      [ Schema.field "reason"
+          ~typ:(Schema.non_null keeper_late_approval_unavailable_reason_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ reason -> reason)
+      ]
+
+let keeper_late_approval_result_typ :
+    (ctx, [ `KeeperLateApprovalResult ]) Schema.abstract_typ =
+  Schema.union "KeeperLateApprovalResult"
+
+let late_approval_as_attempts =
+  Schema.add_type keeper_late_approval_result_typ keeper_late_approval_attempts_typ
+
+let late_approval_as_unavailable =
+  Schema.add_type keeper_late_approval_result_typ
+    keeper_late_approval_unavailable_typ
+
 (* The open waits the caller may read, oldest first. Each row is judged by the
    caller's per-Keeper read right. An entry point that supplied no judge fails
    the read: listing every Keeper's waits because nobody could judge them would
@@ -7092,6 +7178,28 @@ let schema : ctx Schema.schema =
           with
           | Error msg -> Error msg
           | Ok live -> visible_keeper_tool_approvals live)
+    ; Schema.io_field "keeperLateApprovalAttempts"
+        ~typ:(Schema.non_null keeper_late_approval_result_typ)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match
+            authorize_entry info.ctx ~parent:"Query"
+              ~field:"keeperLateApprovalAttempts"
+          with
+          | Error msg -> Error msg
+          | Ok live ->
+              (* The late-approval store holds the projection in memory: no
+                 file is read here, so this stays off the I/O pool. *)
+              (match
+                 Keeper_late_approval.uncertain_attempts
+                   (Keeper_late_approval.shared ())
+                   ~base_path:live.workspace_config.base_path
+               with
+               | Ok attempts -> Ok (late_approval_as_attempts attempts)
+               | Error (Keeper_late_approval.Corrupt_journal _) ->
+                   Ok (late_approval_as_unavailable Laur_corrupt_journal)
+               | Error (Keeper_late_approval.Journal_unavailable _) ->
+                   Ok (late_approval_as_unavailable Laur_journal_unavailable)))
     ; Schema.io_field "cacheStats"
         ~typ:(Schema.non_null dashboard_cache_stats_typ)
         ~args:Arg.[]

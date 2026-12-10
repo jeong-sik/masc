@@ -207,7 +207,6 @@ let test_preregistered_draft_and_ssot_codes () =
     [ C.Revision_conflict, "revision_conflict", 409
     ; C.Attachment C.Shared_attachment_unavailable, "shared_attachment_unavailable", 503
     ; C.Attachment C.Forbidden_mime, "forbidden_mime", 415
-    ; C.Hitl C.Late_approval_journal_unavailable, "late_approval_journal_unavailable", 503
     ; C.Hitl C.Journal_corrupt, "journal_corrupt", 503
     ; C.Memory_cleanup C.Memory_unwritable, "memory_unwritable", 503
     ; C.Memory_cleanup C.Snapshot_conflict, "snapshot_conflict", 409

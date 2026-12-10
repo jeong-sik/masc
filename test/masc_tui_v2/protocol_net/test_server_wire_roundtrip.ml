@@ -2312,55 +2312,87 @@ let test_declared_keepers_roster_roundtrip () =
   | Ok _ -> Alcotest.fail "an unknown requirement was accepted"
   | Error _ -> ()
 
-(* GET /api/v1/keepers/:name/turn-records: each entry wraps
-   Turn_record.to_json, oldest first. Only a per-request input the provider
-   measured, within the window, counts as a fill. *)
+(* Query.keeperTurnRecords through the real executor: the field reads the
+   Keeper's turn-record store, oldest first, and counts the rows it cannot
+   read. Only a per-request input the provider measured, within the window,
+   counts as a fill. *)
+let operator_caller () : Masc.Auth_gate.authenticated =
+  let id label = function
+    | Ok id -> id
+    | Error err -> failwith (label ^ ": " ^ Authz_id.error_to_string err)
+  in
+  {
+    Masc.Auth_gate.principal =
+      Authz_types.Principal.Human
+        (id "user id" (Authz_types.User_id.of_string "test-operator"));
+    binding =
+      Masc.Auth_gate.Session
+        (id "session id"
+           (Authz_types.Session_id.of_string "test-operator-session"));
+    pat_binding = Authz_types.Pat_binding.Not_pat;
+    role = Masc_domain.Admin;
+    narrowing = Auth.Unnarrowed;
+  }
+
+let turn_records_answer ~config ~reads_keeper ~keeper ~limit =
+  let response =
+    Masc.Graphql_api.handle_query ~config ~caller:(operator_caller ())
+      ~reads_keeper
+      ~variables_json:(`Assoc [ ("keeper", `String keeper); ("limit", `Int limit) ])
+      ~query:Masc_tui_protocol.Keeper_turn_records_graphql_query.query ()
+  in
+  Alcotest.(check bool) "HTTP 200" true (response.status = `OK);
+  Yojson.Safe.from_string response.body
+
 let test_turn_records_roundtrip () =
-  let records =
-    [
-      turn_record ~keeper:"alpha" ~absolute_turn:5 ();
-      turn_record ~keeper:"alpha" ~absolute_turn:6
-        ~input_provenance:(Some Turn_input_provenance.Context_estimate) ();
-      turn_record ~keeper:"alpha" ~absolute_turn:7
-        ~usage_scope:Runtime_usage_scope.Conversation_cumulative ();
-      turn_record ~keeper:"alpha" ~absolute_turn:8
-        ~provider_context_window:(Some 100_000) ();
-      turn_record ~keeper:"alpha" ~absolute_turn:9
-        ~input_tokens:(Some 250_000) ();
-    ]
-  in
-  let body =
-    `Assoc
-      [
-        ("keeper", `String "alpha");
-        ("count", `Int (List.length records));
-        ("skipped_rows", `Int 1);
-        ( "entries",
-          `List
-            (List.map
-               (fun record ->
-                 `Assoc
-                   [
-                     ("record", Turn_record.to_json record);
-                     ("diff_vs_prev", `Null);
-                   ])
-               records) );
-      ]
-  in
-  match Wire_fleet.decode_keeper_turn_records body with
-  | Error e -> Alcotest.fail ("turn records decode failed: " ^ e)
-  | Ok decoded ->
-      Alcotest.(check string) "keeper" "alpha" decoded.keeper;
-      Alcotest.(check int) "skipped rows" 1 decoded.skipped_rows;
-      Alcotest.(check (list int)) "turns, oldest first" [ 5; 6; 7; 8; 9 ]
-        (List.map
-           (fun (r : Wire_fleet.turn_record_row) -> r.absolute_turn)
-           decoded.rows);
-      Alcotest.(check (list (option (float 1e-9))))
-        "fill per turn: measured, estimate, cumulative, provider window, over \
-         the window"
-        [ Some 0.2; None; None; Some 0.4; None ]
-        (List.map Wire_fleet.turn_record_context_fill decoded.rows)
+  with_temp_workspace (fun config ->
+      List.iter (append_record config)
+        [
+          turn_record ~keeper:"alpha" ~absolute_turn:5 ();
+          turn_record ~keeper:"alpha" ~absolute_turn:6
+            ~input_provenance:(Some Turn_input_provenance.Context_estimate) ();
+          turn_record ~keeper:"alpha" ~absolute_turn:7
+            ~usage_scope:Runtime_usage_scope.Conversation_cumulative ();
+          turn_record ~keeper:"alpha" ~absolute_turn:8
+            ~provider_context_window:(Some 100_000) ();
+          turn_record ~keeper:"alpha" ~absolute_turn:9
+            ~input_tokens:(Some 250_000) ();
+        ];
+      Dated_jsonl.append
+        (Masc.Keeper_types_support.keeper_turn_record_store config "alpha")
+        (`Assoc [ ("not_a_turn_record", `Bool true) ]);
+      let read ~reads ~limit =
+        Wire_fleet.decode_keeper_turn_records
+          (turn_records_answer ~config ~reads_keeper:(String.equal reads)
+             ~keeper:"alpha" ~limit)
+      in
+      let turns (decoded : Wire_fleet.keeper_turn_records) =
+        List.map
+          (fun (r : Wire_fleet.turn_record_row) -> r.absolute_turn)
+          decoded.rows
+      in
+      (match read ~reads:"alpha" ~limit:50 with
+      | Error e -> Alcotest.fail ("turn records decode failed: " ^ e)
+      | Ok decoded ->
+          Alcotest.(check string) "keeper" "alpha" decoded.keeper;
+          Alcotest.(check int) "skipped rows" 1 decoded.skipped_rows;
+          Alcotest.(check (list int)) "turns, oldest first" [ 5; 6; 7; 8; 9 ]
+            (turns decoded);
+          Alcotest.(check (list (option (float 1e-9))))
+            "fill per turn: measured, estimate, cumulative, provider window, \
+             over the window"
+            [ Some 0.2; None; None; Some 0.4; None ]
+            (List.map Wire_fleet.turn_record_context_fill decoded.rows));
+      (match read ~reads:"alpha" ~limit:2 with
+      | Error e -> Alcotest.fail ("limited decode failed: " ^ e)
+      | Ok limited ->
+          Alcotest.(check (list int)) "a limit of two keeps the newest turn"
+            [ 9 ] (turns limited);
+          Alcotest.(check int) "and counts the unreadable row" 1
+            limited.skipped_rows);
+      match read ~reads:"beta" ~limit:50 with
+      | Error _ -> ()
+      | Ok _ -> Alcotest.fail "a denied Keeper's records were decoded")
 
 (* The roster's top-level [candle] is Candle_observation.to_json. Only a ready
    ledger carries a supply; off and disabled stay apart from a 0 supply. *)

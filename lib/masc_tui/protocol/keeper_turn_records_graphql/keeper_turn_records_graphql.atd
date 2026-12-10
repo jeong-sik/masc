@@ -1,0 +1,47 @@
+(* TUI read model for GraphQL [Query.keeperTurnRecords].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [keeper_turn_records_graphql_query.ml] and
+   [keeper_turn_records_graphql_query.mli].
+
+   [query_variables] are the arguments of the one field of [query_root]: the
+   generator declares each as a required variable and builds
+   [get_path ~keeper ~limit]. *)
+
+type usage_scope = [
+  | Per_request <json name="PER_REQUEST">
+  | Turn_total <json name="TURN_TOTAL">
+  | Conversation_cumulative <json name="CONVERSATION_CUMULATIVE">
+  | Unavailable <json name="UNAVAILABLE">
+] <ocaml repr="classic">
+
+type input_provenance = [
+  | Measured_request <json name="MEASURED_REQUEST">
+  | Context_estimate <json name="CONTEXT_ESTIMATE">
+  | Agent_held_context <json name="AGENT_HELD_CONTEXT">
+] <ocaml repr="classic">
+
+type row = {
+  absolute_turn <json name="absoluteTurn"> : int;
+  input_tokens <json name="inputTokens"> : int nullable;
+  usage_scope <json name="usageScope"> : usage_scope;
+  input_provenance <json name="inputProvenance"> : input_provenance nullable;
+  context_window <json name="contextWindow"> : int nullable;
+  provider_context_window <json name="providerContextWindow"> : int nullable;
+}
+
+type records = {
+  keeper : string;
+  skipped_rows <json name="skippedRows"> : int;
+  rows : row list;
+}
+
+type query_variables = {
+  keeper : string;
+  limit : int;
+}
+
+type query_root = {
+  keeper_turn_records <json name="keeperTurnRecords"> : records;
+}

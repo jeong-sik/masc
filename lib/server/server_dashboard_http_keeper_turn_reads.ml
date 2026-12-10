@@ -107,7 +107,8 @@ let handle_records_get state req reqd name =
       Http.Response.json_value ~status json reqd
     | None ->
     let limit =
-      Server_utils.int_query_param req "limit" ~default:50
+      Server_utils.int_query_param req "limit"
+        ~default:Server_keeper_turn_records.default_limit
       |> max 1 |> min Limits.trajectory_max_limit
     in
     let config = Mcp_server.workspace_config state in

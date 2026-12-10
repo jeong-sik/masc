@@ -8996,6 +8996,123 @@ let test_board_attention_status_wire () =
   | Error _ -> ()
   | Ok _ -> Alcotest.fail "an answer with errors and no data must fail to decode"
 
+let test_keeper_turn_records_wire () =
+  let variables ~keeper ~limit =
+    "&variables="
+    ^ Wire_common.percent_encode
+        (Printf.sprintf {|{"keeper":"%s","limit":%d}|} keeper limit)
+  in
+  let path ~keeper ~limit = Wire_fleet.keeper_turn_records_path ~keeper ~limit in
+  Alcotest.(check bool) "the read is a GET of /graphql" true
+    (String.starts_with ~prefix:"/graphql?query=" (path ~keeper:"alpha" ~limit:60));
+  Alcotest.(check bool) "the trimmed Keeper and the limit travel as variables"
+    true
+    (String.ends_with ~suffix:(variables ~keeper:"alpha" ~limit:60)
+       (path ~keeper:" alpha " ~limit:60));
+  Alcotest.(check bool) "a limit above the server's 500 is clamped" true
+    (String.ends_with ~suffix:(variables ~keeper:"alpha" ~limit:500)
+       (path ~keeper:"alpha" ~limit:900));
+  Alcotest.(check bool) "a limit below one is clamped" true
+    (String.ends_with ~suffix:(variables ~keeper:"alpha" ~limit:1)
+       (path ~keeper:"alpha" ~limit:0));
+  let answer rows =
+    parse_json
+      (Printf.sprintf
+         {|{"data":{"keeperTurnRecords":{"keeper":"alpha","skippedRows":2,"rows":[%s]}}}|}
+         rows)
+  in
+  let row ~turn ~tokens ~scope ~provenance ~window ~provider =
+    Printf.sprintf
+      {|{"absoluteTurn":%d,"inputTokens":%s,"usageScope":"%s","inputProvenance":%s,"contextWindow":%s,"providerContextWindow":%s}|}
+      turn tokens scope provenance window provider
+  in
+  let rows =
+    String.concat ","
+      [
+        row ~turn:5 ~tokens:"40000" ~scope:"PER_REQUEST"
+          ~provenance:{|"MEASURED_REQUEST"|} ~window:"200000" ~provider:"null";
+        row ~turn:6 ~tokens:"null" ~scope:"TURN_TOTAL"
+          ~provenance:{|"CONTEXT_ESTIMATE"|} ~window:"null" ~provider:"100000";
+        row ~turn:7 ~tokens:"1" ~scope:"CONVERSATION_CUMULATIVE"
+          ~provenance:{|"AGENT_HELD_CONTEXT"|} ~window:"200000" ~provider:"null";
+        row ~turn:8 ~tokens:"null" ~scope:"UNAVAILABLE" ~provenance:"null"
+          ~window:"null" ~provider:"null";
+      ]
+  in
+  let decoded =
+    expect_ok "decode_keeper_turn_records"
+      (Wire_fleet.decode_keeper_turn_records (answer rows))
+  in
+  let expected : Wire_fleet.keeper_turn_records =
+    {
+      keeper = "alpha";
+      skipped_rows = 2;
+      rows =
+        [
+          {
+            absolute_turn = 5;
+            input_tokens = Some 40_000;
+            usage_scope = Usage_per_request;
+            input_provenance = Some Input_measured_request;
+            context_window = Some 200_000;
+            provider_context_window = None;
+          };
+          {
+            absolute_turn = 6;
+            input_tokens = None;
+            usage_scope = Usage_turn_total;
+            input_provenance = Some Input_context_estimate;
+            context_window = None;
+            provider_context_window = Some 100_000;
+          };
+          {
+            absolute_turn = 7;
+            input_tokens = Some 1;
+            usage_scope = Usage_conversation_cumulative;
+            input_provenance = Some Input_agent_held_context;
+            context_window = Some 200_000;
+            provider_context_window = None;
+          };
+          {
+            absolute_turn = 8;
+            input_tokens = None;
+            usage_scope = Usage_scope_unavailable;
+            input_provenance = None;
+            context_window = None;
+            provider_context_window = None;
+          };
+        ];
+    }
+  in
+  Alcotest.(check bool) "the rows decode as the server answers them, in order"
+    true (decoded = expected);
+  let refuses name json =
+    match Wire_fleet.decode_keeper_turn_records json with
+    | Error _ -> ()
+    | Ok _ -> Alcotest.fail (name ^ " must not decode")
+  in
+  refuses "a blank Keeper"
+    (parse_json
+       {|{"data":{"keeperTurnRecords":{"keeper":" ","skippedRows":0,"rows":[]}}}|});
+  refuses "a negative skipped count"
+    (parse_json
+       {|{"data":{"keeperTurnRecords":{"keeper":"alpha","skippedRows":-1,"rows":[]}}}|});
+  refuses "a usage scope the TUI does not know"
+    (answer
+       (row ~turn:1 ~tokens:"1" ~scope:"PER_TOKEN" ~provenance:"null"
+          ~window:"null" ~provider:"null"));
+  refuses "an input provenance the TUI does not know"
+    (answer
+       (row ~turn:1 ~tokens:"1" ~scope:"PER_REQUEST" ~provenance:{|"GUESSED"|}
+          ~window:"null" ~provider:"null"));
+  refuses "a row with no usage scope"
+    (answer {|{"absoluteTurn":1,"inputTokens":null,"inputProvenance":null,"contextWindow":null,"providerContextWindow":null}|});
+  refuses "an answer with no rows"
+    (parse_json
+       {|{"data":{"keeperTurnRecords":{"keeper":"alpha","skippedRows":0}}}|});
+  refuses "an answer with errors and no data"
+    (parse_json {|{"errors":[{"message":"caller is not authorized for this Keeper"}]}|})
+
 let test_keeper_tool_stats_wire () =
   let path = Wire_keeper_context.keeper_tool_stats_path ~keeper:" alpha " ~window_hours:500 () in
   Alcotest.(check bool) "the read is a GET of /graphql" true
@@ -11115,6 +11232,8 @@ let () =
             test_keeper_waiting_inventory_wire;
           Alcotest.test_case "Keeper tool stats wire" `Quick
             test_keeper_tool_stats_wire;
+          Alcotest.test_case "Keeper turn records wire" `Quick
+            test_keeper_turn_records_wire;
           Alcotest.test_case "Feature Wave 4 Layer 3: Skills Editor/CRUD, Async Requests, Prompts, Presets & Runtime Params" `Quick
             test_wave4_layer3_wire_codecs;
           Alcotest.test_case "Feature Wave 4 Layer 4: Runtime Lanes CRUD, Exact Run Detail, Verifiers, Add-ons & Browser Operator" `Quick

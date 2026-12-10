@@ -1,6 +1,8 @@
 open Alcotest
 open Turn_record
 
+module Server_keeper_turn_records = Masc.Server_keeper_turn_records
+
 let turn_ref trace turn = Ids.Turn_ref.make ~trace_id:trace ~absolute_turn:turn
 
 let record ?(blocks = []) ?input_components ?(usage_scope = Runtime_usage_scope.Per_request)

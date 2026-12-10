@@ -516,7 +516,7 @@ or `c` straight into Chat), the top sub-tab bar syncs to all **6 Keeper tabs**
 
 Seven 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
 
-1. **Quotas & Credits**: provider quota windows, 7-day usage history, and
+1. **Quotas & Credits**: provider quota windows and
    unreported accounts toggle (`u`, or `Enter` on the unreported toggle row;
    `r` forces a fresh `runtime-probe`).
 2. **Efficiency & Spend**: 4-KPI summary strip, 24h **Prompt Cache Hit Rate

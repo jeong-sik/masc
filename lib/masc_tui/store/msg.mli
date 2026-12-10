@@ -412,8 +412,6 @@ type http_reply =
   (* Runtime *)
   | Reply_runtime_accounts of
       (Wire_runtime.provider_usage_windows, http_error) result
-  | Reply_provider_usage_history of
-      (Wire_runtime.provider_usage_history, http_error) result
   | Reply_keeper_costs of (Wire_runtime.keeper_costs_window, http_error) result
   | Reply_efficiency of (Wire_runtime.efficiency_month, http_error) result
   | Reply_models_metrics of

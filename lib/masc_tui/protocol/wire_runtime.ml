@@ -40,9 +40,6 @@ let setup_login_cancel_path owner ~login_id =
 let runtime_probe_path ?(force = false) () =
   Printf.sprintf "/api/v1/dashboard/runtime-probe?force=%b" force
 
-let provider_usage_history_path ~days =
-  Printf.sprintf "/api/v1/dashboard/provider-usage-history?days=%d" days
-
 let keeper_costs_path ~window_minutes =
   Printf.sprintf "/api/v1/dashboard/keeper-costs?window=%d" (max 1 window_minutes)
 
@@ -699,92 +696,6 @@ let decode_provider_usage_windows json =
   let* items = required_list_field body "provider_usage_windows" in
   let* accounts = decode_list "provider_usage_windows" decode_account_usage items in
   Ok { since_unix; accounts }
-
-type provider_usage_history_point = {
-  scope_id : string;
-  source : string;
-  kind : string;
-  limit_id : string option;
-  observed_at_unix : float;
-  resets_at_unix : float option;
-  utilization : usage_utilization;
-}
-
-type provider_usage_no_window = {
-  scope_id : string;
-  observed_at_unix : float;
-}
-
-type provider_usage_history =
-  | Usage_history_unavailable of string
-  | Usage_history_ready of {
-      days : int;
-      generated_at_unix : float;
-      unreadable_reports : int;
-      reported_no_windows : provider_usage_no_window list;
-      points : provider_usage_history_point list;
-    }
-
-let decode_history_no_window json =
-  let* scope_id = required_nonblank_string json "scope_id" in
-  let* observed_at_unix = required_finite_float json "observed_at" in
-  Ok { scope_id; observed_at_unix }
-
-let decode_history_point json =
-  let* scope_id = required_nonblank_string json "scope_id" in
-  let* source = required_nonblank_string json "source" in
-  let* kind = required_nonblank_string json "kind" in
-  let* limit_id = optional_nonblank_string json "limit_id" in
-  let* observed_at_unix = required_finite_float json "observed_at" in
-  let* resets_at_unix = optional_finite_float json "resets_at" in
-  let* utilization = decode_utilization json in
-  Ok
-    {
-      scope_id;
-      source;
-      kind;
-      limit_id;
-      observed_at_unix;
-      resets_at_unix;
-      utilization;
-    }
-
-let decode_provider_usage_history json =
-  let* _, body = unwrap_v2_or_raw json in
-  if has_field body "state" then
-    let* st = required_nonblank_string body "state" in
-    match st with
-    | "unavailable" ->
-        let* reason =
-          match optional_nonblank_string body "reason" with
-          | Ok (Some r) -> Ok r
-          | Ok None -> Ok "unavailable"
-          | Error _ as err -> err
-        in
-        Ok (Usage_history_unavailable reason)
-    | other ->
-        Error (Printf.sprintf "unknown provider-usage-history state %S" other)
-  else
-    let* days = required_nonnegative_int_field body "days" in
-    let* generated_at_unix = required_finite_float body "generated_at" in
-    let* unreadable_reports =
-      int_field_or body "unreadable_reports" ~default:0
-    in
-    let* no_win_items = optional_list_field body "reported_no_windows" in
-    let* reported_no_windows =
-      decode_list "reported_no_windows" decode_history_no_window no_win_items
-    in
-    let* point_items = required_list_field body "points" in
-    let* points = decode_list "points" decode_history_point point_items in
-    Ok
-      (Usage_history_ready
-         {
-           days;
-           generated_at_unix;
-           unreadable_reports;
-           reported_no_windows;
-           points;
-         })
 
 type keeper_cost_row = {
   keeper_name : string;

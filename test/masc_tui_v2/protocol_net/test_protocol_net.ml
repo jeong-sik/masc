@@ -3196,50 +3196,7 @@ let test_v25_data_pipeline_decoders () =
   in
   Alcotest.(check (option (float 0.1))) "runtime_metrics fleet cache hit = 92.0"
     (Some 92.0) (Observed.to_option rm_ready.fleet_cache_hit_pct);
-  (* 3. Real provider-usage-history flat point schema + live 8935 tool_series *)
-  let hist_json =
-    parse_json
-      {|{
-        "status": "ready",
-        "days": 7,
-        "generated_at": 1795254000.0,
-        "unreadable_reports": 0,
-        "reported_no_windows": [
-          { "scope_id": "antigravity_e5f60718", "observed_at": 1795253900.0 }
-        ],
-        "points": [
-          {
-            "scope_id": "claude_code_a1b2c3d4",
-            "source": "oauth_api",
-            "kind": "five_hour",
-            "observed_at": 1795253950.0,
-            "resets_at": 1795260000.0,
-            "unit": "percent",
-            "value": 42
-          },
-          {
-            "scope_id": "openrouter",
-            "source": "credit_api",
-            "kind": "credit_balance",
-            "observed_at": 1795253950.0,
-            "unit": "credit_balance",
-            "currency": "USD",
-            "total": 50.0,
-            "remaining": 12.5
-          }
-        ]
-      }|}
-  in
-  (match
-     expect_ok "decode_provider_usage_history"
-       (Wire_runtime.decode_provider_usage_history hist_json)
-   with
-  | Wire_runtime.Usage_history_ready { days = 7; points; reported_no_windows; _ } ->
-      Alcotest.(check int) "2 history points" 2 (List.length points);
-      Alcotest.(check int) "1 no-window report" 1
-        (List.length reported_no_windows)
-  | Wire_runtime.Usage_history_ready _ | Wire_runtime.Usage_history_unavailable _ ->
-      Alcotest.fail "expected Usage_history_ready");
+  (* 3. live 8935 tool_series *)
   let live_tool_series =
     expect_ok "live 8935 tool_series shape"
       (Wire_runtime.decode_tool_series

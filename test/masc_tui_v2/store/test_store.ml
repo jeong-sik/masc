@@ -205,7 +205,6 @@ let has_get_health cmds =
               | Cmd.Get_keeper_tool_stats _
               | Cmd.Get_keeper_tool_calls _
               | Cmd.Get_keeper_tool_result _
-              | Cmd.Get_provider_usage _
               | Cmd.Get_keeper_costs _
               | Cmd.Get_efficiency _
               | Cmd.Get_models_metrics _

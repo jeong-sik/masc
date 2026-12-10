@@ -1363,7 +1363,6 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_keeper_turn_transcript _
   | Cmd.Get_keeper_tool_stats _
   | Cmd.Get_keeper_tool_result _
-  | Cmd.Get_provider_usage _
   | Cmd.Get_keeper_costs _
   | Cmd.Get_efficiency _
   | Cmd.Get_models_metrics _
@@ -2095,13 +2094,6 @@ let rec execute_get t ~epoch req =
                     fetch_and_decode_get t ~path
                       ~decode:Wire_keeper_context.decode_tool_result;
                 }
-            in
-            Msg.Http_reply { epoch; reply }
-        | Cmd.Get_provider_usage _ ->
-            let reply =
-              Msg.Reply_provider_usage_history
-                (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_provider_usage_history)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_keeper_costs _ ->

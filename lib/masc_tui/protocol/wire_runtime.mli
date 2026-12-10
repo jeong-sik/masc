@@ -38,7 +38,6 @@ val setup_login_input_path : setup_login_owner -> login_id:string -> string
 val setup_login_cancel_path : setup_login_owner -> login_id:string -> string
 
 val runtime_probe_path : ?force:bool -> unit -> string
-val provider_usage_history_path : days:int -> string
 val keeper_costs_path : window_minutes:int -> string
 val keeper_efficiency_path : ?month:string -> unit -> string
 val models_chart_window_minutes : int
@@ -237,37 +236,6 @@ val classify_account_cost_state : account_usage_state -> Format_val.cost_state
 val decode_provider_usage_windows :
   Yojson.Safe.t -> (provider_usage_windows, string) result
 (** Decode the body of {!runtime_accounts_path}. *)
-
-type provider_usage_history_point = {
-  scope_id : string;
-  source : string;
-  kind : string;
-  limit_id : string option;
-  observed_at_unix : float;
-  resets_at_unix : float option;
-  utilization : usage_utilization;
-}
-
-type provider_usage_no_window = {
-  scope_id : string;
-  observed_at_unix : float;
-}
-
-type provider_usage_history =
-  | Usage_history_unavailable of string
-  | Usage_history_ready of {
-      days : int;
-      generated_at_unix : float;
-      unreadable_reports : int;
-      reported_no_windows : provider_usage_no_window list;
-      points : provider_usage_history_point list;
-    }
-
-val decode_provider_usage_history :
-  Yojson.Safe.t -> (provider_usage_history, string) result
-(** Decode [GET /api/v1/dashboard/provider-usage-history?days=N] with its
-    actual history projection schema (distinct from [/api/v1/runtime/accounts]
-    live [provider_usage_windows]). *)
 
 type keeper_cost_row = {
   keeper_name : string;

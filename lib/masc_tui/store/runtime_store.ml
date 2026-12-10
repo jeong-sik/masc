@@ -150,7 +150,6 @@ type setup_login = {
 type t = {
   active_tab : Nav.runtime_tab;
   usage_windows : Wire_runtime.provider_usage_windows Observed.t;
-  usage_history : Wire_runtime.provider_usage_history Observed.t;
   keeper_costs : Wire_runtime.keeper_costs_window Observed.t;
   efficiency : Wire_runtime.efficiency_month Observed.t;
   models_metrics : Wire_runtime.models_metrics_snapshot Observed.t;
@@ -371,7 +370,6 @@ let empty =
   {
     active_tab = Nav.Runtime_quotas_credits;
     usage_windows = Observed.unreported;
-    usage_history = Observed.unreported;
     keeper_costs = Observed.unreported;
     efficiency = Observed.unreported;
     models_metrics = Observed.unreported;
@@ -688,13 +686,6 @@ let apply_usage_windows ~observed_at usage_windows t =
     t with
     usage_windows =
       Observed.settle (Observed.answer ~observed_at usage_windows) t.usage_windows;
-  }
-
-let apply_usage_history ~observed_at usage_history t =
-  {
-    t with
-    usage_history =
-      Observed.settle (Observed.answer ~observed_at usage_history) t.usage_history;
   }
 
 let apply_keeper_costs ~observed_at keeper_costs t =
@@ -3588,7 +3579,6 @@ let mark_stale_all t =
   {
     t with
     usage_windows = Observed.invalidate t.usage_windows;
-    usage_history = Observed.invalidate t.usage_history;
     keeper_costs = Observed.invalidate t.keeper_costs;
     efficiency = Observed.invalidate t.efficiency;
     models_metrics = Observed.invalidate t.models_metrics;

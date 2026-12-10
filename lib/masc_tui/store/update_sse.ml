@@ -374,22 +374,17 @@ let reread_runtime_config (m : Model.t) =
 let reread_provider_usage (m : Model.t) =
   let e = m.epoch in
   let ws = m.nav.workspace in
-  (* A recorded report moves the account windows and the history; the
-     runtime document holds no windows (RFC operator-quota-under-accounts
-     §4.2). *)
+  (* A recorded report moves the account windows; the runtime document holds
+     no windows (RFC operator-quota-under-accounts §4.2). *)
   let runtime =
     {
       m.runtime with
       usage_windows = Observed.invalidate m.runtime.usage_windows;
-      usage_history = Observed.invalidate m.runtime.usage_history;
     }
   in
   let cmds =
     match ws with
-    | Nav.Runtime ->
-        admin_usage_cmds m e
-          [ Cmd.Get_runtime_accounts; Cmd.Get_provider_usage { days = 7 } ]
-    | Nav.Pulse -> admin_usage_cmds m e [ Cmd.Get_runtime_accounts ]
+    | Nav.Runtime | Nav.Pulse -> admin_usage_cmds m e [ Cmd.Get_runtime_accounts ]
     | Nav.Keepers | Nav.Work | Nav.Knowledge | Nav.Infra -> []
   in
   ({ m with runtime }, cmds)

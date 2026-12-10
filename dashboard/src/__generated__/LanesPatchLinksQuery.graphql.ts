@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<e323f2423b2e78fde71e341b9b118278>>
+ * @generated SignedSource<<ef4601866fe78c21b7a5ff6b638275b1>>
  * @lightSyntaxTransform
  */
 
@@ -9,6 +9,8 @@
 
 import { ConcreteRequest } from 'relay-runtime';
 export type PatchbayLaneArchetype = "GOAL" | "PIPELINE" | "SOLO" | "WATCH" | "%future added value";
+export type PatchbayModuleKind = "ADDON" | "ARTIFACTS" | "BOARD" | "CANDLE" | "CONNECTOR" | "FUSION" | "GOAL" | "GROUP" | "KEEPER" | "SCHEDULE" | "TASKS" | "TOOL" | "UTILITY" | "VERIFIER" | "%future added value";
+export type PatchbayOutPort = "ADDON_ACTION_COMPLETED" | "ADDON_OUTPUT" | "ALL" | "ARTIFACT_PUBLISHED" | "BOARD_COMMENT_PUBLISHED" | "BOARD_POST_PUBLISHED" | "BOARD_UPVOTED" | "CANDLE_PAYOUT_RECORDED" | "CONNECTOR_MENTION_RECEIVED" | "CONNECTOR_MESSAGE_RECEIVED" | "FUSION_DEGRADED" | "FUSION_SETTLED" | "GOAL_AWAITING_CONFIRMATION" | "GOAL_BLOCKED" | "GOAL_COMPLETED" | "GOAL_CRITERION_REVIEWED" | "GOAL_DROPPED" | "GOAL_EXECUTING" | "GOAL_PAUSED" | "GOAL_PHASE_CHANGED" | "GOAL_VERIFYING" | "GROUP_ALL_IDLE" | "SCHEDULE_COMPLETED" | "SCHEDULE_FAILED" | "SCHEDULE_TICK" | "STALLED" | "SWITCH_BRANCH" | "TASK_CANCELLED" | "TASK_CLAIMED" | "TASK_CREATED" | "TASK_DONE" | "TASK_STARTED" | "TASK_SUBMITTED" | "TOOL_CALLED" | "TOOL_FAILED" | "TOOL_SUCCEEDED" | "TURN_CLOSED" | "UTILITY_FIRE" | "VERDICT_APPROVED" | "VERDICT_REJECTED" | "%future added value";
 export type PatchbayWakeMode = "AT_TICK" | "CARRY" | "NOW" | "%future added value";
 export type LanesPatchLinksQuery$variables = Record<PropertyKey, never>;
 export type LanesPatchLinksQuery$data = {
@@ -17,11 +19,28 @@ export type LanesPatchLinksQuery$data = {
     readonly patches: ReadonlyArray<{
       readonly archetype: PatchbayLaneArchetype | null | undefined;
       readonly cables: ReadonlyArray<{
+        readonly from: {
+          readonly module: {
+            readonly installationId: string | null | undefined;
+            readonly kind: PatchbayModuleKind;
+            readonly name: string | null | undefined;
+            readonly runId: string | null | undefined;
+          };
+          readonly port: PatchbayOutPort;
+        };
         readonly fromJack: string;
         readonly fromJackProduced: boolean;
         readonly id: string;
         readonly lastFiredAt: number | null | undefined;
         readonly lastSubjectKey: string | null | undefined;
+        readonly to: {
+          readonly module: {
+            readonly installationId: string | null | undefined;
+            readonly kind: PatchbayModuleKind;
+            readonly name: string | null | undefined;
+            readonly runId: string | null | undefined;
+          };
+        };
         readonly toJack: string;
         readonly wake: PatchbayWakeMode;
       }>;
@@ -66,7 +85,47 @@ var v0 = {
   "name": "id",
   "storageKey": null
 },
-v1 = [
+v1 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "name",
+  "storageKey": null
+},
+v2 = {
+  "alias": null,
+  "args": null,
+  "concreteType": "PatchbayModuleAddr",
+  "kind": "LinkedField",
+  "name": "module",
+  "plural": false,
+  "selections": [
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "kind",
+      "storageKey": null
+    },
+    (v1/*:: as any*/),
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "runId",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "installationId",
+      "storageKey": null
+    }
+  ],
+  "storageKey": null
+},
+v3 = [
   {
     "alias": null,
     "args": null,
@@ -75,7 +134,7 @@ v1 = [
     "storageKey": null
   }
 ],
-v2 = [
+v4 = [
   {
     "alias": null,
     "args": null,
@@ -125,13 +184,7 @@ v2 = [
         "plural": true,
         "selections": [
           (v0/*:: as any*/),
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "name",
-            "storageKey": null
-          },
+          (v1/*:: as any*/),
           {
             "alias": null,
             "args": null,
@@ -181,6 +234,37 @@ v2 = [
                 "args": null,
                 "kind": "ScalarField",
                 "name": "toJack",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "concreteType": "PatchbayOutJackParts",
+                "kind": "LinkedField",
+                "name": "from",
+                "plural": false,
+                "selections": [
+                  (v2/*:: as any*/),
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "port",
+                    "storageKey": null
+                  }
+                ],
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "concreteType": "PatchbayInJackParts",
+                "kind": "LinkedField",
+                "name": "to",
+                "plural": false,
+                "selections": [
+                  (v2/*:: as any*/)
+                ],
                 "storageKey": null
               },
               {
@@ -255,13 +339,13 @@ v2 = [
           },
           {
             "kind": "InlineFragment",
-            "selections": (v1/*:: as any*/),
+            "selections": (v3/*:: as any*/),
             "type": "PatchbayStateMalformed",
             "abstractKey": null
           },
           {
             "kind": "InlineFragment",
-            "selections": (v1/*:: as any*/),
+            "selections": (v3/*:: as any*/),
             "type": "PatchbayStateUnreadable",
             "abstractKey": null
           }
@@ -278,7 +362,7 @@ return {
     "kind": "Fragment",
     "metadata": null,
     "name": "LanesPatchLinksQuery",
-    "selections": (v2/*:: as any*/),
+    "selections": (v4/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
@@ -287,19 +371,19 @@ return {
     "argumentDefinitions": [],
     "kind": "Operation",
     "name": "LanesPatchLinksQuery",
-    "selections": (v2/*:: as any*/)
+    "selections": (v4/*:: as any*/)
   },
   "params": {
-    "cacheID": "e9f52ac720f04f55c93fa528707fc3b8",
+    "cacheID": "0c89733eaf503ebcb3de6570e22910ca",
     "id": null,
     "metadata": {},
     "name": "LanesPatchLinksQuery",
     "operationKind": "query",
-    "text": "query LanesPatchLinksQuery {\n  patchbay {\n    aiCoverAvailable\n    refusedPatches {\n      idOrFile\n      reason\n    }\n    patches {\n      id\n      name\n      enabled\n      archetype\n      mounted\n      cables {\n        id\n        fromJack\n        fromJackProduced\n        toJack\n        wake\n        lastSubjectKey\n        lastFiredAt\n      }\n    }\n    state {\n      __typename\n      ... on PatchbayStateAbsent {\n        absent\n      }\n      ... on PatchbayStateLoaded {\n        loaded\n      }\n      ... on PatchbayStateMalformed {\n        detail\n      }\n      ... on PatchbayStateUnreadable {\n        detail\n      }\n    }\n  }\n}\n"
+    "text": "query LanesPatchLinksQuery {\n  patchbay {\n    aiCoverAvailable\n    refusedPatches {\n      idOrFile\n      reason\n    }\n    patches {\n      id\n      name\n      enabled\n      archetype\n      mounted\n      cables {\n        id\n        fromJack\n        fromJackProduced\n        toJack\n        from {\n          module {\n            kind\n            name\n            runId\n            installationId\n          }\n          port\n        }\n        to {\n          module {\n            kind\n            name\n            runId\n            installationId\n          }\n        }\n        wake\n        lastSubjectKey\n        lastFiredAt\n      }\n    }\n    state {\n      __typename\n      ... on PatchbayStateAbsent {\n        absent\n      }\n      ... on PatchbayStateLoaded {\n        loaded\n      }\n      ... on PatchbayStateMalformed {\n        detail\n      }\n      ... on PatchbayStateUnreadable {\n        detail\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "05c6446e522f53470bd39ae099008d7f";
+(node as any).hash = "4dc115ae175e4cfb61250606280ced3e";
 
 export default node;

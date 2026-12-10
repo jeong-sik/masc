@@ -11,6 +11,7 @@
 import { TimeAgo } from '../../components/common/time-ago'
 import { html } from '../../lib/html'
 import { cableReceiverOf, type LaneCableDirection, type LaneCableLink } from './lane-patch-reach'
+import { laneCableGoalSource } from './lane-cable-goal'
 import type { LaneCableFields, LanePatchLink } from './lanes-patch-links'
 import { shortJackLabel, WAKE_OPTIONS, type PatchbayWakeMode } from './patchbay-model'
 
@@ -29,6 +30,8 @@ export interface LaneCableBandProps {
   /** The server could not read what the cables last fired for, so a cable without a firing is not called unfired. */
   readonly firingsUnread: boolean
   readonly peerLaneOf: (row: LaneCableRow) => LaneCablePeerLane | null
+  /** The title of a Goal the list holds, or null for a Goal it does not hold. */
+  readonly goalTitleOf: (goalId: string) => string | null
   readonly onOpenPatch: (patchId: string) => void
   readonly onJumpToLane: (laneId: string) => void
 }
@@ -239,7 +242,12 @@ export function LaneCableBand(props: LaneCableBandProps) {
       <ul className="ln-cables-list">
         ${laneCableRowsInFlowOrder(rows).map((row) => {
           const peerLane = props.peerLaneOf(row)
-          const flow = `${shortJackLabel(row.cable.fromJack)} → ${shortJackLabel(row.cable.toJack)}`
+          const goalSource = laneCableGoalSource(row.cable, props.goalTitleOf)
+          const toText = shortJackLabel(row.cable.toJack)
+          const fromText = goalSource !== null
+            ? `목표 「${goalSource.name}」 · ${goalSource.event}`
+            : shortJackLabel(row.cable.fromJack)
+          const flow = `${fromText} → ${toText}`
           const patchName = row.patch.name || row.patch.id
           const effect = laneCableEffect(row)
           const silent = laneCableSilence(row) !== null
@@ -260,7 +268,11 @@ export function LaneCableBand(props: LaneCableBandProps) {
                 aria-label=${`${EFFECT_LABEL[effect]} · ${flow} · ${patchName} 패치 · 패치베이에서 열기`}
                 onClick=${() => props.onOpenPatch(row.patch.id)}
               >
-                <span className="ln-cable-flow-text">${flow}</span>
+                <span className="ln-cable-flow-text">
+                  ${goalSource !== null
+                    ? html`목표 <span className="ln-cable-goal" title=${goalSource.name}>${goalSource.name}</span> · ${goalSource.event} → ${toText}`
+                    : flow}
+                </span>
                 <span className="ln-cable-patch">${patchName}</span>
               </button>
               <span className="ln-cable-wake">${wakeLabel(row.cable.wake)}</span>

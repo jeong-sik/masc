@@ -13,6 +13,7 @@ import { fetchRelayQuery } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import type { LaneArchetype } from './lane-identity'
+import type { CableEnd, CableEnds } from './lane-patch-reach'
 import type { PatchbayCable, PatchbayPatch, PatchbayRefusedFile, PatchbayWakeMode } from './patchbay-model'
 import { getPatchbayEnvironment } from './patchbay-relay'
 
@@ -27,7 +28,19 @@ export type LaneCableFields = Pick<
    * does not ask.
    */
   readonly fromJackProduced?: boolean
+  /**
+   * The modules at the cable's two ends as the server read them. Absent on a cable the rack handed
+   * over, which may be a draft the server has not read.
+   */
+  readonly ends?: CableEnds
+  /** The event of the source jack as the server names it. Absent on a cable the rack handed over. */
+  readonly fromPort?: LaneCableOutPort
 }
+
+type WireCable = LanesPatchLinksQuery['response']['patchbay']['patches'][number]['cables'][number]
+
+/** A source jack's event, in the server's own enum (`PatchbayOutPort`). */
+export type LaneCableOutPort = WireCable['from']['port']
 
 /**
  * A patch as a lane card names it: what a chip shows, and what the touch test reads (`PatchReachFields`).
@@ -68,6 +81,23 @@ const lanesPatchLinksQuery = graphql`
           fromJack
           fromJackProduced
           toJack
+          from {
+            module {
+              kind
+              name
+              runId
+              installationId
+            }
+            port
+          }
+          to {
+            module {
+              kind
+              name
+              runId
+              installationId
+            }
+          }
           wake
           lastSubjectKey
           lastFiredAt
@@ -112,7 +142,46 @@ function decodeArchetype(raw: WireArchetype): Result<LaneArchetype | null, strin
   }
 }
 
-type WireWake = LanesPatchLinksQuery['response']['patchbay']['patches'][number]['cables'][number]['wake']
+type WireModule = WireCable['from']['module']
+
+const OUTSIDE: CableEnd = { kind: 'outside' }
+
+/**
+ * The module at a cable's end as the lane test holds it. Every kind the server names is listed, so a
+ * kind it adds later stops the build here until someone says which lane, if any, holds it.
+ */
+function decodeEnd(module: WireModule): Result<CableEnd, string> {
+  switch (module.kind) {
+    case 'KEEPER':
+      return typeof module.name === 'string' ? ok({ kind: 'keeper', name: module.name }) : err('A Keeper module carries no name')
+    case 'GROUP':
+      return typeof module.name === 'string' ? ok({ kind: 'group', id: module.name }) : err('A group module carries no name')
+    case 'ADDON':
+      return typeof module.runId === 'string' && typeof module.installationId === 'string'
+        ? ok({ kind: 'addon', runId: module.runId, installationId: module.installationId })
+        : err('An Add-on module carries no run or no installation')
+    case 'GOAL':
+      // Without a name the module is every Goal at once (`domain:goals`), which no single lane holds.
+      return ok(typeof module.name === 'string' ? { kind: 'goal', goalId: module.name } : OUTSIDE)
+    case 'TASKS':
+    case 'VERIFIER':
+    case 'FUSION':
+    case 'BOARD':
+    case 'SCHEDULE':
+    case 'CONNECTOR':
+    case 'TOOL':
+    case 'ARTIFACTS':
+    case 'CANDLE':
+    case 'UTILITY':
+      return ok(OUTSIDE)
+    default: {
+      const unnamed: '%future added value' = module.kind
+      return err(`Unknown PatchbayModuleKind: ${unnamed}`)
+    }
+  }
+}
+
+type WireWake = WireCable['wake']
 
 function decodeWake(raw: WireWake): Result<PatchbayWakeMode, string> {
   switch (raw) {
@@ -156,11 +225,17 @@ export async function readLanePatchLinks(signal: AbortSignal): Promise<Result<La
     for (const cable of patch.cables) {
       const wake = decodeWake(cable.wake)
       if (!wake.ok) return decodeFailed(wake.error)
+      const source = decodeEnd(cable.from.module)
+      if (!source.ok) return decodeFailed(source.error)
+      const sink = decodeEnd(cable.to.module)
+      if (!sink.ok) return decodeFailed(sink.error)
       cables.push({
         id: cable.id,
         fromJack: cable.fromJack,
         fromJackProduced: cable.fromJackProduced,
         toJack: cable.toJack,
+        ends: { source: source.value, sink: sink.value },
+        fromPort: cable.from.port,
         wake: wake.value,
         lastSubjectKey: cable.lastSubjectKey ?? null,
         lastFiredAt: cable.lastFiredAt ?? null,

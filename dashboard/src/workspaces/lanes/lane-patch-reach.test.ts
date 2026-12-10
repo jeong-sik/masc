@@ -7,6 +7,7 @@ import {
   patchWiringOf,
   type LaneReach,
   type PatchReachFields,
+  type ReachCable,
 } from './lane-patch-reach'
 import type { PatchbayCable } from './patchbay-model'
 
@@ -15,7 +16,7 @@ function cable(fromJack: string, toJack: string): PatchbayCable {
 }
 
 function lane(over: Partial<LaneReach>): LaneReach {
-  return { laneId: 'lane:x', title: 'x', keeperNames: [], groups: [], addonModules: [], ...over }
+  return { laneId: 'lane:x', title: 'x', keeperNames: [], groups: [], goalIds: [], addonModules: [], ...over }
 }
 
 describe('patchTouchesLane: a patch touches a lane only through an exact module of that lane', () => {
@@ -177,5 +178,45 @@ describe('patchWiringOf: what the patches that are switched on wire', () => {
     expect([off.keepers.size, off.groups.size]).toEqual([0, 0])
     const malformed = patchWiringOf([{ enabled: true, cables: [cable('domain:tasks.out.nope', 'keeper:qa')] }])
     expect([malformed.keepers.size, malformed.groups.size]).toEqual([0, 0])
+  })
+})
+
+describe('a Goal at a cable end: the server names it, the patchbay parsers do not', () => {
+  const fromGoal: ReachCable = {
+    ...cable('goal:g-1.out.completed', 'keeper:qa.in.inbox'),
+    ends: { source: { kind: 'goal', goalId: 'g-1' }, sink: { kind: 'keeper', name: 'qa' } },
+  }
+  const reach = (cables: readonly ReachCable[], over: Partial<LaneReach>) =>
+    cablesReachingLane([{ cables }], lane(over)).map((row) => [row.direction, row.peer, row.receiver])
+
+  it('reaches the lane that holds the Goal as a cable that leaves it, and names the Goal as the far end of the lane it wakes', () => {
+    expect(reach([fromGoal], { goalIds: ['g-1'] })).toEqual([['out', { kind: 'keeper', name: 'qa' }, null]])
+    expect(reach([fromGoal], { keeperNames: ['qa'] })).toEqual([
+      ['in', { kind: 'goal', goalId: 'g-1' }, { kind: 'keeper', name: 'qa' }],
+    ])
+    // One lane that holds the Goal and the Keeper: the cable stays within it and has no far end.
+    expect(reach([fromGoal], { goalIds: ['g-1'], keeperNames: ['qa'] })).toEqual([['within', null, { kind: 'keeper', name: 'qa' }]])
+    // Another Goal, and a Keeper or group named like the Goal, are other modules.
+    expect(reach([fromGoal], { goalIds: ['g-10', 'g'] })).toEqual([])
+    expect(reach([fromGoal], { keeperNames: ['g-1'], groups: ['g-1'] })).toEqual([])
+    expect(patchTouchesLane({ cables: [fromGoal] }, lane({ goalIds: ['g-1'] }))).toBe(true)
+    expect(patchWiringOf([{ enabled: true, cables: [fromGoal] }])).toEqual({ keepers: new Set(['qa']), groups: new Set() })
+  })
+
+  it('leaves a cable the rack handed over to the patchbay parsers, which read no Goal', () => {
+    const handedOver = cable('goal:g-1.out.completed', 'keeper:qa.in.inbox')
+    expect(reach([handedOver], { goalIds: ['g-1'] })).toEqual([])
+    // By its sink it still reaches the lane of the Keeper, with no far end to name.
+    expect(reach([handedOver], { keeperNames: ['qa'] })).toEqual([['in', null, { kind: 'keeper', name: 'qa' }]])
+  })
+
+  // What the list decodes for every Goal at once (`domain:goals`); `lanes-patch-links.test.ts` holds the decode.
+  it('holds an end outside every lane in no lane, whatever Goals the lane has', () => {
+    const fromEveryGoal: ReachCable = {
+      ...cable('domain:goals.out.all', 'keeper:qa.in.inbox'),
+      ends: { source: { kind: 'outside' }, sink: { kind: 'keeper', name: 'qa' } },
+    }
+    expect(reach([fromEveryGoal], { goalIds: ['g-1'] })).toEqual([])
+    expect(reach([fromEveryGoal], { keeperNames: ['qa'] })).toEqual([['in', null, { kind: 'keeper', name: 'qa' }]])
   })
 })

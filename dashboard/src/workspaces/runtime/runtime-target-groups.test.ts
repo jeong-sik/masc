@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { groupRuntimeTargets } from './runtime-target-groups'
-import { standingStateLabel } from './standing-view'
+import { standingCauseLabel, standingStateLabel } from './standing-view'
 import type { RuntimeLaneSnapshot, RuntimeResolution, RuntimeStanding } from './types'
 
 function runtime(id: string, state: RuntimeStanding['state'], cause: RuntimeStanding['cause'] = null): RuntimeResolution {
@@ -44,8 +44,8 @@ describe('groupRuntimeTargets', () => {
     const groups = groupRuntimeTargets(['mixed', 'held', 'shut'], { runtimes: RUNTIMES, lanes })
     expect(groups.map((group) => [group.key, group.options.map((option) => option.label)])).toEqual([
       ['unverified', ['mixed (lane)']],
-      ['deferred', ['held (lane)']],
-      ['blocked', ['shut (lane)']],
+      ['deferred', [`held (lane) · ${standingCauseLabel('rate', 'deferred')}`]],
+      ['blocked', ['shut (lane) · 인증']],
     ])
   })
 
@@ -55,7 +55,7 @@ describe('groupRuntimeTargets', () => {
       { runtimes: RUNTIMES, lanes: [lane('works', ['down'])] },
     )
     expect(groups.map((group) => [group.key, group.options.map((option) => option.label)])).toEqual([
-      ['blocked', ['works (lane)', 'refused · 인증']],
+      ['blocked', ['works (lane) · 연결', 'refused · 인증']],
     ])
   })
 

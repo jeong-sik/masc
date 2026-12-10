@@ -2212,7 +2212,7 @@
   pointer-events: none;
 }
 
-/* State 1: `live` (지금 흐름) — luminous halo + animated comet stream */
+/* State 1: `live` (지금 통과 중) — luminous halo + animated comet stream */
 .pb-cable-glow {
   fill: none;
   stroke: var(--cord-color);
@@ -2283,7 +2283,7 @@
   opacity: 0;
 }
 
-/* State 4b: `stalled` (정체 알림) — dashed amber/orange alert curve + (!) */
+/* State 4b: `stalled` (정체) — dashed amber/orange alert curve + (!) */
 .pb-cable--state-stalled .pb-cable-core {
   stroke: var(--pb-ochre);
   stroke-width: 2.8;

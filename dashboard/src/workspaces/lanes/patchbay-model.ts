@@ -920,13 +920,13 @@ export function canConnectJacks(
 export function rejectReasonCode(reason: JackRejectReason): string {
   switch (reason) {
     case 'invalid_from_jack':
-      return '잘못된 출력 포트'
+      return '잘못된 내보냄 잭'
     case 'invalid_to_jack':
-      return '잘못된 입력 포트'
+      return '잘못된 받음 잭'
     case 'output_only_target':
       return '출력 전용 모듈'
     case 'incompatible_module_port':
-      return '포트 형식 불일치'
+      return '잭 형식 불일치'
     case 'invalid_quorum':
       return '합동 인원 1명 이상'
     case 'undeclared_utility':
@@ -1444,6 +1444,12 @@ export function humanFilterLabel(filter: string): string {
   }
 }
 
+/** The 통과 조건 that waits until no approval is pending: one name in every list and sentence. */
+export const APPROVAL_CLEAR_LABEL = '승인 대기 없을 때'
+
+/** The 통과 조건 that waits for an idle member, before the group is picked. */
+export const GROUP_HAS_IDLE_LABEL = '그룹에 쉬는 Keeper 있을 때'
+
 export function humanGateLabel(
   raw: string | null,
   groupNameById?: ReadonlyMap<string, string>,
@@ -1452,11 +1458,11 @@ export function humanGateLabel(
   const expr = raw.trim()
   if (expr === '' || expr === 'true') return '항상 통과'
   if (expr === 'false') return '항상 차단'
-  if (expr === 'approval_clear') return '승인 완료 시 통과'
+  if (expr === 'approval_clear') return APPROVAL_CLEAR_LABEL
   if (expr.startsWith('group_has_idle:')) {
     const gid = expr.slice('group_has_idle:'.length).trim()
     const name = groupNameById?.get(gid) ?? gid
-    return `${name}에 빈 담당자 있을 때`
+    return `${name}에 쉬는 Keeper 있을 때`
   }
   if (expr.startsWith('not(') && expr.endsWith(')')) {
     return `제외: ${humanGateLabel(expr.slice(4, -1), groupNameById)}`
@@ -1486,7 +1492,7 @@ export function shortPortLabel(port: string): string {
     case 'all_idle':
       return '전원 대기'
     case 'stalled':
-      return '진전 없음'
+      return '정체'
     case 'all':
       return '모든 이벤트'
     case 'fire':
@@ -1500,7 +1506,7 @@ export function shortPortLabel(port: string): string {
     case 'inbox':
       return '받은함'
     case 'dispatch_one':
-      return '빈 담당 1명'
+      return '쉬는 Keeper 1명'
     case 'route_owner':
       return '원 작성자'
     case 'broadcast':
@@ -1651,7 +1657,7 @@ export function buildFlowSummaryChips(
       if (inp.port.kind === 'group_route_owner') return `${name} (원 작성자)`
       if (inp.port.kind === 'group_quorum') return `${name} (${inp.port.required}명 합동)`
       if (inp.port.kind === 'group_broadcast') return `${name} (그룹 전체)`
-      return `${name} (빈 담당 1명)`
+      return `${name} (쉬는 Keeper 1명)`
     }
     if (inp.target.kind === 'utility') {
       const util = utilById.get(inp.target.id)
@@ -1819,7 +1825,7 @@ export function cableHasPassed(cable: Pick<PatchbayCable, 'lastDigest' | 'lastSu
 export function cableFlowStateLabel(state: CableFlowState): string {
   switch (state) {
     case 'live':
-      return '지금 흐름'
+      return '지금 통과 중'
     case 'warm':
       return '통과 이력'
     case 'standby':
@@ -1827,7 +1833,7 @@ export function cableFlowStateLabel(state: CableFlowState): string {
     case 'blocked':
       return '차단됨'
     case 'stalled':
-      return '정체 알림'
+      return '정체'
   }
 }
 
@@ -2144,7 +2150,7 @@ export function humanHookScopeLabel(
     return `도구 · ${trimmed.slice('tool:'.length).replace(/^(masc_|music_)/, '').replace(/_/g, ' ')}`
   }
   if (trimmed.startsWith('keeper:')) {
-    return `키퍼 · ${trimmed.slice('keeper:'.length)}`
+    return `Keeper · ${trimmed.slice('keeper:'.length)}`
   }
   return trimmed
 }

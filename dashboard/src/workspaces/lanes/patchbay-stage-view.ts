@@ -142,7 +142,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
             text:
               props.dock !== undefined && props.dockTargets !== undefined && (props.connectBlockedReason ?? null) === null
                 ? '아직 꽂힌 모듈이 없습니다. 「+ 모듈 꽂기」로 첫 모듈을 꽂으세요.'
-                : '아직 꽂힌 모듈이 없습니다. 선반 보기에서 포트를 이으면 여기에 단이 생깁니다.',
+                : '아직 꽂힌 모듈이 없습니다. 선반 보기에서 잭을 이으면 여기에 단이 생깁니다.',
             alert: false,
             testId: 'pb-stage-empty',
           }
@@ -338,7 +338,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
         aria-label=${`${kind} ${name.title}`}
       >
         ${card.inSockets.length > 0 && html`
-          <ul className="pb-stage-sockets pb-stage-sockets--in" aria-label="받는 포트">
+          <ul className="pb-stage-sockets pb-stage-sockets--in" aria-label="받음 잭">
             ${card.inSockets.map((socket) => renderSocket(socket, 'in'))}
           </ul>
         `}
@@ -369,7 +369,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
           `}
         </div>
         ${card.outSockets.length > 0 && html`
-          <ul className="pb-stage-sockets pb-stage-sockets--out" aria-label="내보내는 포트">
+          <ul className="pb-stage-sockets pb-stage-sockets--out" aria-label="내보냄 잭">
             ${card.outSockets.map((socket) => renderSocket(socket, 'out'))}
           </ul>
         `}

@@ -5,7 +5,7 @@
  * draft with dedicated template group slots and tool ports so learners can
  * practice wiring cables, expanding optional `tool:*` tap-out ports, toggling
  * `exclude_actor` / `CARRY` wake modes, assembling a `JOIN` utility, and running
- * `신호 흘려보기` (`PULSE`) without touching live workspace patches or requiring
+ * `통과 미리보기` (`PULSE`) without touching live workspace patches or requiring
  * pre-existing server groups/tools.
  */
 
@@ -89,7 +89,7 @@ const BASIC_HANDOFF_TRACK: WalkthroughTrack = {
   title: '코스 1 · 첫 그룹 바통 터치 꽂기',
   shortLabel: '첫 그룹 바통 터치',
   durationLabel: '약 2분 · 4단계',
-  summary: '도구 지정 없이 작업 제출 신호를 구현 그룹 → 리뷰 그룹으로 넘기고 본인 제외와 신호 흐름을 확인합니다.',
+  summary: '도구 지정 없이 작업 제출 신호를 구현 그룹 → 리뷰 그룹으로 넘기고 본인 제외와 신호가 어디로 통과하는지 확인합니다.',
   archetype: 'pipeline',
   cover: 'design-atelier',
   patchId: 'walkthrough-basic-handoff',
@@ -115,27 +115,27 @@ const BASIC_HANDOFF_TRACK: WalkthroughTrack = {
   steps: [
     {
       id: 'arm-task-submitted',
-      title: '출력 잭 집기',
-      instruction: '상단「기본 이벤트」카드의 작업 제출 출력(↑) 잭을 누른 채 끌기 시작하세요. 눌렀다 떼면 잭이 집힙니다.',
+      title: '내보냄 잭 집기',
+      instruction: '상단「기본 이벤트」카드의 작업 제출 내보냄(↑) 잭을 누른 채 끌기 시작하세요. 눌렀다 떼면 잭이 집힙니다.',
       rationale: '패치 케이블은 항상 내보냄(↑) 잭에서 시작해 받음(↓) 잭으로 연결됩니다.',
     },
     {
       id: 'wire-builders',
       title: '구현 그룹에 연결',
-      instruction: '하단「구현 그룹」카드의 빈 담당 1명 입력(↓) 잭에 놓아 첫 신호선을 꽂으세요. 출력 잭을 집어 두었으면 이 입력 잭을 눌러도 됩니다.',
-      rationale: 'dispatch_one은 쉬고 있는 키퍼 1명만 깨워 중복 작업을 막습니다.',
+      instruction: '하단「구현 그룹」카드의 쉬는 Keeper 1명 받음(↓) 잭에 놓아 첫 신호선을 꽂으세요. 내보냄 잭을 집어 두었으면 이 받음 잭을 눌러도 됩니다.',
+      rationale: 'dispatch_one은 쉬고 있는 Keeper 1명만 깨워 중복 작업을 막습니다.',
     },
     {
       id: 'wire-reviewers-excl',
       title: '리뷰 그룹 교차 검토 + 본인 제외',
-      instruction: '「구현 그룹」작업 제출(↑) 잭을 「리뷰 그룹」빈 담당 1명(↓) 잭으로 끌어 잇고, 작성자 본인 제외가 켜져 있는지 확인하세요.',
-      rationale: 'exclude_actor = true를 켜면 작업을 제출한 키퍼가 스스로 리뷰하는 루프를 차단합니다.',
+      instruction: '「구현 그룹」작업 제출(↑) 잭을 「리뷰 그룹」쉬는 Keeper 1명(↓) 잭으로 끌어 잇고, 작성자 본인 제외가 켜져 있는지 확인하세요.',
+      rationale: 'exclude_actor = true를 켜면 작업을 제출한 Keeper가 스스로 리뷰하는 루프를 차단합니다.',
     },
     {
       id: 'pulse-basic',
-      title: '신호 흘려보기',
-      instruction: '상단 두 번째 바의「신호 흘려보기」를 누르거나 작업 제출(↑)을 Shift+클릭하세요.',
-      rationale: '실제 키퍼를 깨우지 않고도 어느 케이블과 그룹으로 신호가 전파되는지 즉시 시뮬레이션합니다.',
+      title: '통과 미리보기',
+      instruction: '상단 두 번째 바의「통과 미리보기」를 누르거나 작업 제출(↑)을 Shift+클릭하세요.',
+      rationale: '실제 Keeper를 깨우지 않고도 어느 케이블과 그룹으로 신호가 통과하는지 즉시 시뮬레이션합니다.',
     },
   ],
 }
@@ -146,7 +146,7 @@ const TOOLS_TAPOUT_TRACK: WalkthroughTrack = {
   title: '코스 2 · Tools 이벤트 감지 패치',
   shortLabel: 'Tools 이벤트 감지',
   durationLabel: '약 2분 · 4단계',
-  summary: '키퍼의 도구 선택을 강제하지 않고, 도구 실패·성공 결과만 출력 전용(↑)으로 감지해 구조·기록 그룹에 연결합니다.',
+  summary: 'Keeper의 도구 선택을 강제하지 않고, 도구 실패·성공 결과만 내보냄 전용(↑)으로 감지해 구조·기록 그룹에 연결합니다.',
   archetype: 'watch',
   cover: 'incident-rescue',
   patchId: 'walkthrough-tools-tapout',
@@ -183,26 +183,26 @@ const TOOLS_TAPOUT_TRACK: WalkthroughTrack = {
   steps: [
     {
       id: 'expand-tools',
-      title: '도구 포트 펼치기',
-      instruction: '상단「도구 실행」카드의 +포트 펼치기 버튼을 클릭하세요.',
-      rationale: 'tool:* 모듈은 출력 전용(↑) 탭아웃입니다. 키퍼의 도구 선택은 자율이며, 실행이 끝난 결과(성공·실패) 신호만 감지합니다.',
+      title: '도구 잭 펼치기',
+      instruction: '상단「도구 실행」카드 머리에서 숨은 잭 수가 적힌 버튼(예:「+3 잭」)을 클릭하세요.',
+      rationale: 'tool:* 모듈은 내보냄(↑) 잭만 있습니다. Keeper의 도구 선택은 자율이며, 실행이 끝난 결과(성공·실패) 신호만 감지합니다.',
     },
     {
       id: 'wire-tool-failed',
       title: '실패 신호 → 장애 구조 그룹',
-      instruction: 'lane_act 실패(↑) 잭을 하단「장애 구조 그룹」빈 담당 1명(↓) 잭으로 끌어 이으세요.',
+      instruction: 'lane_act 실패(↑) 잭을 하단「장애 구조 그룹」쉬는 Keeper 1명(↓) 잭으로 끌어 이으세요.',
       rationale: '실패 이벤트에만 NOW(즉시) 케이블을 달아 정상 실행 때는 방해하지 않고 이상 시에만 대응 그룹을 깨웁니다.',
     },
     {
       id: 'wire-tool-carry',
       title: '성공 신호 → 기록 그룹 (CARRY)',
       instruction: 'transition 성공(↑) 잭을 「운영 기록 그룹」그룹 전체(↓) 잭으로 끌어 이은 뒤 전달 시점을「다음 턴에 동봉」으로 바꾸세요.',
-      rationale: 'CARRY(carry) 모드는 따로 턴을 깨우지 않습니다. 받는 키퍼의 다음 턴에 무슨 일이 있었는지 한 문장으로 싣습니다.',
+      rationale: 'CARRY(carry) 모드는 따로 턴을 깨우지 않습니다. 받는 Keeper의 다음 턴에 무슨 일이 있었는지 한 문장으로 싣습니다.',
     },
     {
       id: 'pulse-tools',
-      title: '신호 흘려보기',
-      instruction: '「신호 흘려보기」버튼이나 tool 출력(↑) Shift+클릭으로 실패·성공 분기 경로를 확인하세요.',
+      title: '통과 미리보기',
+      instruction: '「통과 미리보기」버튼이나 tool 내보냄(↑) 잭 Shift+클릭으로 실패·성공 분기 경로를 확인하세요.',
       rationale: '실제 도구 호출 없이도 감지 대상과 깨움 경로가 올바르게 이어졌는지 검증합니다.',
     },
   ],
@@ -246,15 +246,15 @@ const LOGIC_JOIN_TRACK: WalkthroughTrack = {
     },
     {
       id: 'wire-join-slots',
-      title: '두 입력 슬롯 연결',
+      title: '받음 잭 둘 연결',
       instruction: '「구현 그룹」작업 제출(↑) → 첫째 슬롯(↓), 「구현 그룹」검증 승인(↑) → 둘째 슬롯(↓)으로 각각 끌어 꽂으세요.',
       rationale: '승인은 제출한 Task 에만 내려지므로 늘 제출 뒤에 옵니다. JOIN 은 그 Task 의 제출을 들고 있다가 승인이 오면 통과시키고, 그 전에는 배포 그룹을 깨우지 않습니다.',
     },
     {
       id: 'wire-join-fire-and-pulse',
-      title: '배포 그룹 연결 + 신호 흘려보기',
-      instruction: 'JOIN 통과(↑) 잭을 「배포 그룹」빈 담당 1명(↓) 잭으로 끌어 이은 뒤「신호 흘려보기」로 확인하세요.',
-      rationale: '모두 모였을 때만 fire 출력이 열리며, 통과 경로를 미리 시뮬레이션해 볼 수 있습니다.',
+      title: '배포 그룹 연결 + 통과 미리보기',
+      instruction: 'JOIN 통과(↑) 잭을 「배포 그룹」쉬는 Keeper 1명(↓) 잭으로 끌어 이은 뒤「통과 미리보기」로 확인하세요.',
+      rationale: '모두 모였을 때만 통과(↑) 잭이 열리며, 통과 경로를 미리 시뮬레이션해 볼 수 있습니다.',
     },
   ],
 }

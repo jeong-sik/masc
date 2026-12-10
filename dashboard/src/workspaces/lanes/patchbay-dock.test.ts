@@ -78,7 +78,7 @@ describe('decodeDockOutcome', () => {
       __typename: 'PatchbayDockNeedsAnswers',
       questions: [
         { __typename: 'PatchbayDockTextQuestion', fieldId: 'name', prompt: '이름', required: true, placeholder: 'scout', suggestions: ['scout'], slug: false },
-        { __typename: 'PatchbayDockSelectQuestion', fieldId: 'in_port', prompt: '받는 포트', required: true, options: [{ key: 'dispatch_one', label: '빈 담당 1명' }], defaultKey: null },
+        { __typename: 'PatchbayDockSelectQuestion', fieldId: 'in_port', prompt: '받음 잭 선택', required: true, options: [{ key: 'dispatch_one', label: '쉬는 Keeper 1명' }], defaultKey: null },
         { __typename: 'PatchbayDockNumberQuestion', fieldId: 'quorum', prompt: '인원', required: true, minNumber: 1, defaultNumber: 2 },
         { __typename: 'PatchbayDockListQuestion', fieldId: 'slots', prompt: '슬롯', required: true, minItems: 2, defaultItems: ['a', 'b'] },
         { __typename: 'PatchbayDockFlagQuestion', fieldId: 'exclude_actor', prompt: '보낸 쪽 제외', required: false, defaultFlag: true },
@@ -98,7 +98,7 @@ describe('decodeDockOutcome', () => {
       ['flag', 'exclude_actor', false],
       ['authority', 'operator_authority', true],
     ])
-    expect(outcome.value.questions[1]).toMatchObject({ options: [{ key: 'dispatch_one', label: '빈 담당 1명' }], defaultKey: null })
+    expect(outcome.value.questions[1]).toMatchObject({ options: [{ key: 'dispatch_one', label: '쉬는 Keeper 1명' }], defaultKey: null })
     expect(outcome.value.questions[2]).toMatchObject({ minNumber: 1, defaultNumber: 2 })
     expect(outcome.value.questions[4]).toMatchObject({ defaultFlag: true })
   })

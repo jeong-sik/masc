@@ -819,7 +819,7 @@ describe('PatchbayStageView', () => {
     await dockCalls[0]!.answer(
       ok({
         kind: 'needs_answers',
-        questions: [{ kind: 'text', fieldId: 'keeper_name', prompt: '연결할 키퍼 이름', required: true, placeholder: 'scout', suggestions: ['scout'], slug: false }],
+        questions: [{ kind: 'text', fieldId: 'keeper_name', prompt: '연결할 Keeper 이름', required: true, placeholder: 'scout', suggestions: ['scout'], slug: false }],
         rejected: null,
       }),
     )
@@ -1144,7 +1144,7 @@ describe('PatchbayStageView', () => {
       patch: crew(),
       roster: rosterWith({ groups: new Map([['group:builders', { ...BUILDERS, members: [] }]]), keepers: new Map() }),
     })
-    expect(q('pb-stage-card-group:builders')?.querySelector('.pb-stage-members')?.textContent).toContain('배정된 담당자 없음')
+    expect(q('pb-stage-card-group:builders')?.querySelector('.pb-stage-members')?.textContent).toContain('배정된 Keeper 없음')
   })
 
   it('stops waiting for an answer when it is taken off the screen', async () => {

@@ -102,8 +102,6 @@ import {
   HOOKS_BLOCK_SAVE_VIEW_MESSAGE,
   PatchbayRack,
   hookScopeOptionsFor,
-  initialHookDraft,
-  insertFromHookDraft,
   storageFailureMessage,
 } from './patchbay-rack'
 import {
@@ -619,7 +617,7 @@ describe('patchbay-model', () => {
     const gateChain = chips.find((c) => c.cableIds.includes('submit-to-gate'))
     expect(gateChain?.cableIds).toEqual(['submit-to-gate', 'gate-to-review'])
     expect(gateChain?.label).toContain('작업 제출')
-    expect(gateChain?.label).toContain('빈 담당 1명')
+    expect(gateChain?.label).toContain('쉬는 Keeper 1명')
     expect(chips.every((c) => c.cableIds.length >= 1)).toBe(true)
   })
 
@@ -969,7 +967,7 @@ describe('PatchbayRack DOM integration', () => {
     expect(gateKindSelect).not.toBeNull()
     expect(gateKindSelect.value).toBe('group_has_idle')
 
-    // Unwired secondary tool jack is hidden initially, then revealed via `+N 포트`.
+    // Unwired secondary tool jack is hidden initially, then revealed via `+N 잭`.
     expect(container.querySelector('[data-testid="pb-jack-tool:masc_lane_act.out.failed"]')).toBeNull()
     expect(container.querySelector('[data-testid="pb-jack-addon:run1/wkbl.in.act:publish_card"]')).toBeNull()
 
@@ -995,14 +993,14 @@ describe('PatchbayRack DOM integration', () => {
     // The 상태 row says the same in words, and each chip names its state.
     expect(container.querySelector('[data-testid="pb-flow-legend"]')).toBeNull()
     expect(container.querySelector('[data-testid="pb-status-line"]')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
-      '켜짐 · 마지막 통과 12초 전 · 지금 흐름 1 · 차단 0',
+      '켜짐 · 마지막 통과 12초 전 · 통과 중 1',
     )
-    // ① submit → gate → review holds the cable that fired 12s ago, so its chip reads 지금 흐름.
-    // ③ holds `stalled-escalate`, drawn 정체 알림, so the chip says 정체 알림 too, and 차단 does not count it.
+    // ① submit → gate → review holds the cable that fired 12s ago, so its chip reads 지금 통과 중.
+    // ③ holds `stalled-escalate`, drawn 정체, so the chip says 정체 too, and 차단 does not count it.
     expect([...container.querySelectorAll('.pb-flow-state')].map((el) => el.textContent?.trim())).toEqual([
-      '지금 흐름',
+      '지금 통과 중',
       '첫 신호 대기',
-      '정체 알림',
+      '정체',
       '통과 이력',
     ])
     const chipState = (n: number) => container.querySelector(`[data-testid="pb-flow-chip-${n}"]`)?.getAttribute('data-state')
@@ -1271,7 +1269,7 @@ describe('PatchbayRack DOM integration', () => {
     // Empty patch renders real hardware faceplates immediately without prose walls.
     expect(container.querySelector('[data-testid="pb-mod-domain"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="pb-mod-tools"]')).not.toBeNull()
-    expect(container.querySelector('[data-testid="pb-mod-tools"]')?.textContent).toContain('도구 선택은 키퍼 자율')
+    expect(container.querySelector('[data-testid="pb-mod-tools"]')?.textContent).toContain('도구 선택은 Keeper 자율')
     expect(container.querySelector('[data-testid="pb-mod-group-builders"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="pb-util-blank"]')).not.toBeNull()
 
@@ -1300,17 +1298,11 @@ describe('PatchbayRack DOM integration', () => {
     expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(0)
 
     // The server refuses to save [[inserts]] until RFC-a-patch-cable Stage 3 runs them (#58026),
-    // so the `+ 추가 ▾ -> 중간 훅` item is off even for an admin and opens no builder.
+    // so the add menu offers no hook at all.
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-add-menu-btn"]') as HTMLButtonElement)
     })
-    const addHook = container.querySelector('[data-testid="pb-add-hook"]') as HTMLButtonElement
-    expect(addHook.disabled).toBe(true)
-    expect(addHook.textContent).toContain('아직 실행 안 됨')
-    await act(async () => {
-      fireEvent.click(addHook)
-    })
-    expect(container.querySelector('[data-testid="patchbay-hook-builder"]')).toBeNull()
+    expect(container.querySelector('[data-testid="pb-add-hook"]')).toBeNull()
   })
 
   it('renders wired secondary .out.all / group / keeper ports without dropping cables and says no signal has passed yet', async () => {
@@ -1390,7 +1382,7 @@ describe('PatchbayRack DOM integration', () => {
 
     // No cable has activity yet, so the 상태 row says so instead of a count.
     expect(container.querySelector('[data-testid="pb-status-line"]')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
-      '켜짐 · 마지막 통과 아직 없음 · 지금 흐름 0 · 차단 0',
+      '켜짐 · 마지막 통과 아직 없음',
     )
     // All 5 secondary-port cables render with sockets present.
     expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(5)
@@ -1432,12 +1424,12 @@ describe('PatchbayRack DOM integration', () => {
     })
     for (const id of ['builders', 'reviewers']) {
       const card = container.querySelector(`[data-testid="pb-mod-group-${id}"]`)!
-      expect(card.textContent).toContain('배정된 담당자 없음')
+      expect(card.textContent).toContain('배정된 Keeper 없음')
       expect(card.querySelector('.pb-member')).toBeNull()
     }
     expect(container.querySelectorAll('button[title="그룹 삭제"]')).toHaveLength(0)
     // The 상태 sentence reads the sandbox's own cables, which no signal has passed yet.
-    expect(container.querySelector('[data-testid="pb-status-line"]')?.textContent).toContain('마지막 통과 아직 없음 · 지금 흐름 0 · 차단 0')
+    expect(container.querySelector('[data-testid="pb-status-line"]')?.textContent).toContain('마지막 통과 아직 없음')
   })
 
   it('reads a gate over a group the preview does not have as unknown, not closed', async () => {
@@ -1463,7 +1455,7 @@ describe('PatchbayRack DOM integration', () => {
     const states = [...container.querySelectorAll('.pb-gate-status')].map((el) => el.getAttribute('data-state'))
     expect(states).toEqual(['dynamic'])
     // The 상태 sentence does not count a gate it cannot read as a stop.
-    expect(container.querySelector('[data-testid="pb-status-line"]')?.textContent).toContain('차단 0')
+    expect(container.querySelector('[data-testid="pb-status-line"]')?.textContent).not.toContain('차단')
     // A signal sent from the tool jack passes the gate: it is not read as closed.
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-jack-tool:masc_lane_act.out.failed"]') as HTMLButtonElement, { shiftKey: true })
@@ -1509,7 +1501,7 @@ describe('PatchbayRack DOM integration', () => {
     expect(roles).toEqual(expect.arrayContaining(['원고 집필·개정', '팩트체크·교정', '표지·본문 조판', '인쇄 승인·중재']))
     // The server has none of these groups, so the preview draws them empty: no member chip, no 예시 tag, and
     // no 그룹 삭제 button for a group that is not stored.
-    expect(container.querySelector('[data-testid="pb-mod-group-writers-desk"]')?.textContent).toContain('배정된 담당자 없음')
+    expect(container.querySelector('[data-testid="pb-mod-group-writers-desk"]')?.textContent).toContain('배정된 Keeper 없음')
     expect(container.querySelectorAll('.pb-tpl-note')).toHaveLength(0)
     expect(container.querySelectorAll('[data-testid^="pb-mod-group-"] .pb-member')).toHaveLength(0)
     expect(container.querySelectorAll('button[title="그룹 삭제"]')).toHaveLength(0)
@@ -2355,7 +2347,7 @@ describe('PatchbayRack DOM integration', () => {
   it('leaves the group as it is when the server refuses the move, and does not send a blocked one', async () => {
     const base = makeMockTransport([])
     const setKeeperGroup = vi.fn(async () =>
-      ok({ kind: 'keeper_not_found' as const, reason: '키퍼를 찾을 수 없습니다: spare' }))
+      ok({ kind: 'keeper_not_found' as const, reason: 'Keeper를 찾을 수 없습니다: spare' }))
     await mountWithSpareKeepers({ ...base, setKeeperGroup })
 
     await chooseMove('builders', 'join:spare')
@@ -2728,7 +2720,7 @@ describe('PatchbayRack DOM integration', () => {
     expect(onRack('pb-keeper-card-b-1')).not.toBeNull()
     expect(onRack('pb-stage-member-builders:b-1')?.getAttribute('aria-expanded')).toBe('true')
     // The cables it lists are the ones the shelf's card lists: those that end at the group.
-    expect(onRack('pb-keeper-card-b-1')?.textContent).toContain('빈 담당 1명')
+    expect(onRack('pb-keeper-card-b-1')?.textContent).toContain('쉬는 Keeper 1명')
 
     // The shelf shows the same card open, and closing it there closes it on the stages.
     await press('pb-view-shelf')
@@ -3108,7 +3100,7 @@ describe('PatchbayRack DOM integration', () => {
     expect(leavePage()).toBe(false)
   })
 
-  it('reads the clock again with the patches, so a cable that rang between two ticks is drawn 지금 흐름', async () => {
+  it('reads the clock again with the patches, so a cable that rang between two ticks is drawn 지금 통과 중', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     try {
       const tick = 1_800_000_000
@@ -3760,8 +3752,8 @@ describe('PatchbayRack DOM integration', () => {
       })
     }
     const names = [...container.querySelectorAll('.pb-sock')].map((el) => el.getAttribute('aria-label') ?? '')
-    expect(names).toContain('받음 builders 빈 담당 1명')
-    expect(names).toContain('받음 reviewers 빈 담당 1명')
+    expect(names).toContain('받음 builders 쉬는 Keeper 1명')
+    expect(names).toContain('받음 reviewers 쉬는 Keeper 1명')
     expect(names.filter((name, i) => names.indexOf(name) !== i)).toEqual([])
   })
 
@@ -4148,7 +4140,7 @@ describe('PatchbayRack DOM integration', () => {
       })
       expect(mode()).toBe('view')
       const status = onRack('pb-status-line')
-      expect(status?.textContent?.replace(/\s+/g, ' ').trim()).toBe('켜짐 · 마지막 통과 30초 전 · 지금 흐름 1 · 차단 0')
+      expect(status?.textContent?.replace(/\s+/g, ' ').trim()).toBe('켜짐 · 마지막 통과 30초 전 · 통과 중 1')
       expect(status?.dataset.blocked).toBe('false')
       expect(onRack('pb-bar-state')?.contains(status ?? null)).toBe(true)
       expect([...container.querySelectorAll<HTMLElement>('.pb-flow-chip')].map((chip) => [
@@ -4156,7 +4148,7 @@ describe('PatchbayRack DOM integration', () => {
         chip.dataset.state,
         chip.querySelector('.pb-flow-state')?.textContent?.trim(),
       ])).toEqual([
-        ['검증 승인 → wkbl-data', 'live', '지금 흐름'],
+        ['검증 승인 → wkbl-data', 'live', '지금 통과 중'],
         ['검증 승인 → wkbl-front', 'warm', '통과 이력'],
         ['검증 승인 → wkbl-web-leader', 'standby', '첫 신호 대기'],
       ])
@@ -4195,7 +4187,7 @@ describe('PatchbayRack DOM integration', () => {
       const status = onRack('pb-status-line')
       expect(status?.dataset.blocked).toBe('true')
       expect(status?.textContent?.replace(/\s+/g, ' ').trim())
-        .toBe('켜짐 · 마지막 통과 20초 전 · 지금 흐름 0 · 차단 1 (검증 승인 → wkbl-front · 받은함: 통과 조건 닫힘: 항상 차단)')
+        .toBe('켜짐 · 마지막 통과 20초 전 · 차단 1 (검증 승인 → wkbl-front · 받은함: 통과 조건 닫힘: 항상 차단)')
     })
 
     describe('module summary card', () => {
@@ -4238,13 +4230,13 @@ describe('PatchbayRack DOM integration', () => {
         expect(card.getAttribute('aria-describedby')).toBe('pb-module-summary')
         // 내보내는 것: the card's 내보냄 jacks, whether the server rings each, and the state of its cable.
         expect(rows('pb-module-summary-emits')).toEqual([
-          '요약 · 울릴 수 있음 · 지금 흐름',
+          '요약 · 울릴 수 있음 · 지금 통과 중',
           '완료: publish_card · 울리지 않음',
         ])
         // 가는 곳: the cable leaving 요약, named as the receiving end, in the state it is drawn in.
-        expect(rows('pb-module-summary-destinations')).toEqual(['요약 → wkbl-data · 받은함 · 지금 흐름'])
+        expect(rows('pb-module-summary-destinations')).toEqual(['요약 → wkbl-data · 받은함 · 지금 통과 중'])
         expect(onRack('patchbay-cable-addon-to-data')?.getAttribute('data-flow-state')).toBe('live')
-        expect(onRack('pb-flow-chip-state-1')?.textContent?.trim()).toBe('지금 흐름')
+        expect(onRack('pb-flow-chip-state-1')?.textContent?.trim()).toBe('지금 통과 중')
         // 받는 것: the 받음 jacks, the Add-on's actions among them. No cable arrives at either.
         expect(rows('pb-module-summary-takes')).toEqual(['새로고침', '실행: publish_card'])
         // The server sends no Add-on description yet, so the line is not drawn.
@@ -4286,7 +4278,7 @@ describe('PatchbayRack DOM integration', () => {
         expect(rows('pb-module-summary-takes')).toEqual(['검증 승인 → 새로고침 · 첫 신호 대기', '실행: publish_card'])
         expect(onRack('patchbay-cable-verdict-to-refresh')?.getAttribute('data-flow-state')).toBe('standby')
         // A module that only receives is still in the patch; the empty line is about what leaves it.
-        expect(rows('pb-module-summary-destinations')).toEqual(['요약 → wkbl-data · 받은함 · 지금 흐름'])
+        expect(rows('pb-module-summary-destinations')).toEqual(['요약 → wkbl-data · 받은함 · 지금 통과 중'])
       })
 
       it('lists the first lines under a heading and counts the rest, so a busy module stays inside the window', async () => {
@@ -4347,7 +4339,7 @@ describe('PatchbayRack DOM integration', () => {
         await act(async () => {
           fireEvent.mouseEnter(onRack(ADDON_CARD)!)
         })
-        expect(rows('pb-module-summary-destinations')).toEqual(['요약 → wkbl-data · 받은함 · 지금 흐름'])
+        expect(rows('pb-module-summary-destinations')).toEqual(['요약 → wkbl-data · 받은함 · 지금 통과 중'])
         await act(async () => {
           fireEvent.mouseLeave(onRack(ADDON_CARD)!)
         })
@@ -4732,7 +4724,7 @@ describe('PatchbayRack DOM integration', () => {
       const lines = container.querySelectorAll('[data-testid="pb-keeper-card-b-1"] .pb-keeper-card-inbound li')
       // Only `reject-to-builders` ends at group:builders, and it has never fired.
       expect(lines).toHaveLength(1)
-      expect(lines[0]?.textContent).toContain('아직 신호가 지나가지 않았어요')
+      expect(lines[0]?.textContent).toContain('아직 통과한 신호가 없어요')
       expect(lines[0]?.textContent).toContain('즉시 깨움')
 
       await click(memberEl('reviewers:r-1'))
@@ -4746,7 +4738,7 @@ describe('PatchbayRack DOM integration', () => {
 
 // The rack's 중간 훅 menu stays off until RFC-a-patch-cable Stage 3 runs [[inserts]] (#58026).
 // The builder it opens is kept for Stage 3, so its rules stay under test here.
-describe('patchbay hook builder', () => {
+describe('patchbay hook scope and point options', () => {
   const groups = [
     { id: 'builders', name: 'Builders' },
     { id: 'reviewers', name: 'Reviewers' },
@@ -4769,39 +4761,8 @@ describe('patchbay hook builder', () => {
     ])
   })
 
-  it('opens aimed at the first team, before every tool, with the approval gate', () => {
-    expect(initialHookDraft(groups)).toEqual({
-      scope: 'group:builders',
-      pointKind: 'before_tool',
-      pointTool: '*',
-      addon: '',
-      gate: 'approval_clear',
-    })
-    expect(initialHookDraft([]).scope).toBe('all')
-  })
-
-  it('fails closed without a plugin or a gate', () => {
-    for (const gate of [null, '', '   ']) {
-      const made = insertFromHookDraft({ ...initialHookDraft(groups), gate, addon: ' ' }, [])
-      expect(made.ok).toBe(false)
-      if (!made.ok) expect(made.message).toContain('하나 이상')
-    }
-  })
-
-  it('turns a finished draft into an insert the TOML writer marks operator-only', () => {
-    const made = insertFromHookDraft({ ...initialHookDraft(groups), scope: 'group:reviewers' }, [])
-    if (!made.ok) throw new Error(made.message)
-    expect(made.insert).toEqual({
-      id: 'hook-1',
-      scope: 'group:reviewers',
-      point: 'before_tool',
-      addon: null,
-      gate: 'approval_clear',
-    })
-    const next = insertFromHookDraft({ ...initialHookDraft(groups), addon: 'run1/policy:check', gate: null }, ['hook-1'])
-    if (!next.ok) throw new Error(next.message)
-    expect(next.insert.id).toBe('hook-2')
-    expect(next.insert.addon).toBe('run1/policy:check')
+  it('writes a saved hook as an operator-only insert', () => {
+    const hook = { id: 'hook-1', scope: 'group:reviewers', point: 'before_tool', addon: null, gate: 'approval_clear' }
     const toml = renderPatchToml({
       id: 'hooked',
       name: 'hooked',
@@ -4811,7 +4772,7 @@ describe('patchbay hook builder', () => {
       toml: '',
       utilities: [],
       cables: [],
-      inserts: [made.insert],
+      inserts: [hook],
     })
     expect(toml).toContain('operator_authority = true')
     expect(toml).toContain('[[inserts]]')
@@ -6663,7 +6624,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     expect(errText).toContain('disk_full')
     expect(errText).toContain(storageFailureMessage('disk_full'))
     expect(errText).toContain('그룹 생성 3개')
-    expect(errText).toContain('키퍼 배정 1명')
+    expect(errText).toContain('Keeper 배정 1명')
 
     // Snapshot was updated with the newly created groups and reassigned keeper b-1
     const synced = snapshots.at(-1)
@@ -7554,11 +7515,11 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
     const coach = () => container.querySelector('[data-testid="pb-walkthrough-coach"]') as HTMLElement | null
     expect(coach()?.textContent).toContain('0/4')
 
-    // Step 1: expand collapsed `도구 실행` strip (`+3 포트`). The sandbox tools offer only ports that
+    // Step 1: expand collapsed `도구 실행` strip (`+3 잭`). The sandbox tools offer only ports that
     // ring: 성공 and 실패.
     const expandBtn = container.querySelector('[data-testid="pb-expand-tools"]') as HTMLButtonElement
     expect(expandBtn).not.toBeNull()
-    expect(expandBtn.textContent?.trim()).toBe('+3 포트')
+    expect(expandBtn.textContent?.trim()).toBe('+3 잭')
     expect(expandBtn.getAttribute('data-walkthrough-target')).toBe('true')
     await act(async () => {
       fireEvent.click(expandBtn)

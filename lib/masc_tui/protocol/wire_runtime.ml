@@ -277,6 +277,9 @@ type account_usage = {
   providers : usage_provider_ref list;
   state : account_usage_state;
   cost_state : Format_val.cost_state;
+  standing : Wire_runtime_standing.t option;
+      (** [None] when no runtime uses the account: the server sends it no
+          standing (D4). *)
 }
 
 type provider_usage_windows = {
@@ -679,6 +682,17 @@ let decode_account_usage json =
     | other, _ -> Error (Printf.sprintf "unknown usage state %S" other)
   in
   let cost_state = classify_account_cost_state state in
+  let* standing =
+    let* raw = required_member json "standing" in
+    match raw with
+    | `Null -> Ok None
+    | `Assoc _ ->
+        Result.map Option.some
+          (Result.map_error
+             (Printf.sprintf "account %S standing: %s" scope)
+             (Wire_runtime_standing.decode raw))
+    | bad -> field_type_error "standing" "an object or null" bad
+  in
   Ok
     {
       scope;
@@ -689,6 +703,7 @@ let decode_account_usage json =
       providers;
       state;
       cost_state;
+      standing;
     }
 
 let decode_provider_usage_windows json =

@@ -200,6 +200,10 @@ type account_usage = {
   providers : usage_provider_ref list;
   state : account_usage_state;
   cost_state : Format_val.cost_state;
+  standing : Wire_runtime_standing.t option;
+      (** The account's standing from its runtimes' standings, as the server
+          decides it (D4). [None] when no runtime uses the account: the
+          server sends [null] for it. *)
 }
 
 type provider_usage_windows = {

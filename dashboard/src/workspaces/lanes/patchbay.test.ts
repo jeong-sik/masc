@@ -113,6 +113,7 @@ import {
   findPatchbayPreset,
 } from './patchbay-presets'
 import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
+import { SUMMARY_LINES_SHOWN } from './patchbay-module-summary'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import type { KeeperNowIndex } from './patchbay-keeper-card'
 import { traceCablePulse, traceSignalFlow } from './patchbay-signal-flow'
@@ -3726,6 +3727,30 @@ describe('PatchbayRack DOM integration', () => {
     }
   })
 
+  // One card holds the jacks of every Keeper; a long name cut short must not take the event with it.
+  it('names a Keeper card jack by its Keeper and its event on lines of their own, never by its address', async () => {
+    const snap = blankRackSnapshot()
+    const cable: PatchbayCable = {
+      id: 'b1-done-to-r1',
+      fromJack: 'keeper:b-1.out.turn_closed',
+      toJack: 'keeper:r-1.in.inbox',
+      wake: 'NOW',
+      whenFilter: 'any',
+      excludeActor: false,
+      gate: null,
+      lastDigest: null,
+    }
+    await mountRack({ ...snap, patches: [{ ...snap.patches[0]!, cables: [cable] }] })
+    const socket = jackEl('keeper:b-1.out.turn_closed')!
+    const port = socket.closest('.pb-port')!
+    expect(port.querySelector('.pb-port-owner')?.textContent).toBe('b-1')
+    expect(port.querySelector('.pb-port-event')?.textContent).toBe('턴 종료')
+    expect(socket.getAttribute('aria-label')).toBe('내보냄 b-1 턴 종료')
+    const tips = [...port.querySelectorAll('[title]')].map((el) => el.getAttribute('title') ?? '')
+    expect(tips.length).toBeGreaterThan(0)
+    expect(tips.filter((tip) => tip.includes('keeper:'))).toEqual([])
+  })
+
   describe('보기 and 편집', () => {
     // 「WKBL 넘겨주기」: one domain port wired to three Keepers, on a rack whose Add-on, groups,
     // tools and other Keeper this patch does not use. A second patch has no cable yet.
@@ -4248,6 +4273,28 @@ describe('PatchbayRack DOM integration', () => {
         expect(onRack('patchbay-cable-verdict-to-refresh')?.getAttribute('data-flow-state')).toBe('standby')
         // A module that only receives is still in the patch; the empty line is about what leaves it.
         expect(rows('pb-module-summary-destinations')).toEqual(['요약 → wkbl-data · 받은함 · 지금 흐름'])
+      })
+
+      it('lists the first lines under a heading and counts the rest, so a busy module stays inside the window', async () => {
+        const snap = addonRoute()
+        const route = snap.patches[0]!
+        const keepers = Array.from({ length: SUMMARY_LINES_SHOWN + 2 }, (_, i) => `fan-${i + 1}`)
+        const fanOut = keepers.map((keeper): PatchbayCable => ({
+          ...route.cables[0]!,
+          id: `to-${keeper}`,
+          toJack: `keeper:${keeper}.in.inbox`,
+        }))
+        await mountAt({
+          ...snap,
+          configuredKeeperNames: [...(snap.configuredKeeperNames ?? []), ...keepers],
+          patches: [{ ...route, cables: fanOut }, snap.patches[1]!],
+        })
+        await act(async () => {
+          fireEvent.mouseEnter(onRack(ADDON_CARD)!)
+        })
+        const lines = rows('pb-module-summary-destinations')
+        expect(lines).toHaveLength(SUMMARY_LINES_SHOWN + 1)
+        expect(lines.at(-1)).toBe('외 2개')
       })
 
       it('opens on keyboard focus, stays open while focus moves inside the card, and closes on Esc and on leaving', async () => {

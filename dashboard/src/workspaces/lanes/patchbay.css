@@ -621,6 +621,15 @@
   padding: 0 6px;
 }
 
+/* A whole sentence beside the save button: it wraps instead of running past the bar. */
+.pb-lock-tag--note {
+  height: auto;
+  max-width: 320px;
+  padding: 3px 7px;
+  line-height: 1.35;
+  white-space: normal;
+}
+
 .pb-icon-x {
   display: inline-flex;
   align-items: center;
@@ -735,9 +744,24 @@
 }
 
 .pb-flow-text {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+/* Each end is cut on its own, so a long sender still leaves the receiver readable. */
+.pb-flow-end {
+  min-width: 0;
+  max-width: 22ch;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+}
+
+.pb-flow-arrow {
+  flex: none;
+  white-space: pre;
 }
 
 .pb-flow-chip[data-signal="gate"] { --chip-color: var(--pb-green); }
@@ -843,6 +867,15 @@
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 240px;
+}
+
+/* A question the reader must answer is never cut; it takes the bar's free width and wraps. */
+.pb-route-text--whole {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: none;
+  white-space: normal;
+  overflow: visible;
 }
 
 .pb-activity-meta {
@@ -1314,8 +1347,10 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  flex: 1 0 auto;
-  min-width: 0;
+  /* Its cards shrink to fit the shelf before the shelf scrolls; past their narrowest the zone stops too,
+     so its border still holds them and the shelf scrolls. */
+  flex: 1 1 auto;
+  min-width: min-content;
   border: 1px dashed var(--pb-hairline-strong);
   border-radius: 7px;
   background: color-mix(in srgb, var(--pb-surface) 32%, transparent);
@@ -1360,6 +1395,12 @@
   min-width: 0;
 }
 
+/* A bottom card's jacks sit on its top edge, so a short card need not stretch to the tallest one:
+   with one busy Keeper card, every group card below the corridor was 367px tall and mostly empty. */
+.pb-zone--bot .pb-zone-cards {
+  align-items: flex-start;
+}
+
 .pb-corridor {
   display: flex;
   align-items: center;
@@ -1381,8 +1422,11 @@
 /* ── Flat Matte Vertical Module Strips ──────────────────────────────── */
 
 .pb-strip-card {
-  flex: 1 0 auto;
-  min-width: 124px;
+  /* A crowded shelf narrows its cards down to their widest jack, and their jack rows wrap: with six
+     groups and twelve Keepers, 59 of 100 cable ends sat in the scrolled-away part of the shelf. */
+  flex: 1 1 auto;
+  min-width: min-content;
+  max-width: 440px;
   display: flex;
   flex-direction: column;
   background: var(--pb-surface);
@@ -1396,30 +1440,24 @@
 }
 
 .pb-strip-card--group {
-  min-width: 204px;
   /* The member list wraps inside the card; without a cap the card grows to hold every name on one line. */
   max-width: 340px;
 }
 
 .pb-strip-card--addon,
 .pb-strip-card--keepers {
-  flex: 0.85 0 auto;
-  min-width: 136px;
+  flex: 0.85 1 auto;
+}
+
+/* A long name does not widen its card; it is cut with an ellipsis and read whole in the module summary. */
+.pb-strip-card .pb-strip-title,
+.pb-strip-card .pb-strip-sub {
+  contain: inline-size;
 }
 
 /* One 받은함 jack per Keeper: 20 Keepers made this card 2051px wide. The jacks wrap inside a capped card. */
 .pb-strip-card--keepers {
   max-width: 560px;
-}
-
-.pb-strip-card--keepers .pb-bay-group {
-  flex-shrink: 1;
-  min-width: 0;
-}
-
-.pb-strip-card--keepers .pb-bay-row {
-  flex-wrap: wrap;
-  row-gap: 10px;
 }
 
 .pb-strip-card--empty {
@@ -1832,8 +1870,12 @@
 }
 
 .pb-goal-tag {
-  height: 22px;
-  padding: 0 7px;
+  min-height: 22px;
+  max-width: 100%;
+  padding: 2px 7px;
+  line-height: 1.3;
+  text-align: left;
+  overflow-wrap: anywhere;
   border: 1px solid var(--pb-hairline);
   border-radius: 4px;
   background: var(--pb-surface-subtle);
@@ -1912,7 +1954,9 @@
   align-items: stretch;
   gap: 3px;
   padding: 6px 9px;
-  flex: 1 0 auto;
+  flex: 1 1 auto;
+  /* Its jack row wraps, so its narrowest is one jack wide. */
+  min-width: min-content;
 }
 
 .pb-bay-group--in {
@@ -1941,9 +1985,10 @@
 .pb-bay-row {
   display: flex;
   flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-around;
-  gap: 8px;
+  gap: 10px 8px;
 }
 
 .pb-port {
@@ -1959,15 +2004,28 @@
 .pb-port[data-dimmed="true"] { opacity: 0.24; }
 
 .pb-port-label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   font-size: 11.5px;
   font-weight: 500;
   line-height: 1.15;
   color: var(--pb-muted);
-  white-space: nowrap;
   max-width: 124px;
+  user-select: none;
+}
+
+.pb-port-owner,
+.pb-port-event {
+  max-width: 100%;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  user-select: none;
+}
+
+.pb-port-owner {
+  font-size: 10.5px;
+  opacity: 0.8;
 }
 
 .pb-port[data-wired="true"] .pb-port-label {

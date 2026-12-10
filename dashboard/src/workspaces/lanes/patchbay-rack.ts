@@ -274,7 +274,10 @@ function pendingMoveQuestion(move: PendingMove, patchName: string): string {
 
 interface BayPort {
   readonly jack: string
+  /** The event word (턴 종료, 성공). With `owner`, the jack's name is `owner label`. */
   readonly label: string
+  /** The Keeper or tool the jack belongs to, when one card holds jacks of many of them. */
+  readonly owner?: string
   readonly tone: PortTone
   readonly wired: boolean
   readonly dir: 'in' | 'out'
@@ -640,6 +643,11 @@ function emptyThroughput(): PatchbaySnapshot['goalThroughput'] {
   return {
     linkedGoalIds: [],
   }
+}
+
+/** The jack as a reader names it: its owner, then its event word. */
+function portName(port: BayPort): string {
+  return port.owner === undefined ? port.label : `${port.owner} ${port.label}`
 }
 
 function filterBayPorts(
@@ -2824,6 +2832,14 @@ export function PatchbayRack(props: PatchbayRackProps) {
     `
   }
 
+  // The owner line may be cut short; the event line under it stays whole, so jacks of one long name differ.
+  const renderPortLabel = (port: BayPort) => html`
+    <span className="pb-port-label" title=${portName(port)}>
+      ${port.owner !== undefined && html`<span className="pb-port-owner">${port.owner}</span>`}
+      <span className="pb-port-event">${port.label}</span>
+    </span>
+  `
+
   /* ── A2 Distinct Physical `↓ 받음` (IN) vs `↑ 내보냄` (OUT) Sockets ─ */
   const renderPortSocket = (port: BayPort, shelf: JackShelf) => {
     const isFlashing = reachedJacks.has(port.jack)
@@ -2833,8 +2849,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
     if (port.dir === 'out') {
       const isArmed = armedOutJack === port.jack
       const tip = canBeginCable
-        ? `내보냄 · ${port.label} (${port.jack}) · 받음 포트로 끌거나 눌러 연결, Shift+클릭 또는 더블클릭으로 신호 흘려보기`
-        : `내보냄 · ${port.label} (${port.jack}) · Shift+클릭 또는 더블클릭으로 신호 흘려보기`
+        ? `내보냄 · ${portName(port)} · 받음 포트로 끌거나 눌러 연결, Shift+클릭 또는 더블클릭으로 신호 흘려보기`
+        : `내보냄 · ${portName(port)} · Shift+클릭 또는 더블클릭으로 신호 흘려보기`
       const isWalkthroughTarget = walkthroughTargetTestId === `pb-jack-${port.jack}`
       const buttonEl = html`
         <button
@@ -2853,7 +2869,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
           data-walkthrough-target=${isWalkthroughTarget ? 'true' : undefined}
           aria-disabled=${canBeginCable ? undefined : 'true'}
           aria-pressed=${isArmed}
-          aria-label=${`내보냄 ${port.label} (${port.jack})`}
+          aria-label=${`내보냄 ${portName(port)}`}
           title=${tip}
           onPointerDown=${(e: ReactPointerEvent<HTMLButtonElement>) => jackDrag.press(port.jack, e)}
           onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
@@ -2868,7 +2884,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
           <span className="pb-sock-emitter" aria-hidden="true"></span>
         </button>
       `
-      const labelEl = html`<span className="pb-port-label" title=${port.jack}>${port.label}</span>`
+      const labelEl = renderPortLabel(port)
       return html`
         <div
           key=${port.jack}
@@ -2906,8 +2922,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
         data-focused=${isSocketFocused ? 'true' : 'false'}
         data-walkthrough-target=${isWalkthroughTarget ? 'true' : undefined}
         disabled=${!canBeginCable || armedOutJack === null}
-        aria-label=${`받음 ${port.label} (${port.jack})${reasonText}`}
-        title=${`받음 · ${port.label} (${port.jack})${reasonText}`}
+        aria-label=${`받음 ${portName(port)}${reasonText}`}
+        title=${`받음 · ${portName(port)}${reasonText}`}
         onPointerEnter=${() => {
           if (armedOutJack !== null) setHoveredInJack(port.jack)
         }}
@@ -2922,7 +2938,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
         <span className="pb-sock-cup" aria-hidden="true"></span>
       </button>
     `
-    const labelEl = html`<span className="pb-port-label" title=${port.jack}>${port.label}</span>`
+    const labelEl = renderPortLabel(port)
     return html`
       <div
         key=${port.jack}
@@ -3134,7 +3150,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
         const jack = `${key}.out.${port}`
         allPorts.push({
           jack,
-          label: `${shortName} ${shortPortLabel(port)}`,
+          owner: shortName,
+          label: shortPortLabel(port),
           tone: 'ochre',
           wired: wiredJacks.has(jack),
           dir: 'out',
@@ -3672,7 +3689,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
         const jack = `${key}.out.${port}`
         allOut.push({
           jack,
-          label: `${k.name} ${shortPortLabel(port)}`,
+          owner: k.name,
+          label: shortPortLabel(port),
           tone: port === 'stalled' ? 'stalled' : 'orange',
           wired: wiredJacks.has(jack),
           dir: 'out',
@@ -4313,7 +4331,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
                     }}
                   >
                     <span className="pb-flow-num">${circledIndex(chip.index)}</span>
-                    <span className="pb-flow-text">${chip.label}</span>
+                    <span className="pb-flow-text">
+                      <span className="pb-flow-end">${chip.from}</span>
+                      <span className="pb-flow-arrow">${' → '}</span>
+                      <span className="pb-flow-end">${chip.to}</span>
+                    </span>
                     <span className="pb-flow-state" data-testid=${`pb-flow-chip-state-${chip.index}`}>${cableFlowStateLabel(chipState)}</span>
                   </button>
                 `
@@ -4420,6 +4442,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
   }
 
   // The save button sits in 편집, and in 상태 while 보기 holds edits not saved yet.
+  // The picker is narrow; its closed face cuts a long name, so the whole name is its tooltip.
+  const pickedPatchName = activePreset !== null
+    ? `${activePreset.shortLabel} (미리보기)`
+    : draft !== null ? draft.name || draft.id : undefined
+
   const saveControls = draft !== null && html`
     <button
       type="button"
@@ -4436,7 +4463,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       ${saving ? '저장 중…' : dirty ? '저장 *' : '저장'}
     </button>
     ${hooksBlockSave && !inWalkthrough && html`
-      <span className="pb-lock-tag pb-lock-tag--inline" data-testid="patchbay-save-blocked" role="note">
+      <span className="pb-lock-tag pb-lock-tag--note" data-testid="patchbay-save-blocked" role="note">
         ${hooksBlockSaveMessage}
       </span>
     `}
@@ -4534,6 +4561,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 className="pb-select"
                 data-testid="patchbay-patch-select"
                 aria-label="패치 선택"
+                title=${pickedPatchName}
                 value=${activePreset !== null ? `__preset__:${activePreset.id}` : (selectedPatchId ?? '')}
                 disabled=${patches.length === 0 && !isNewPatch && activePreset === null}
                 onChange=${(e: SyntheticEvent<HTMLSelectElement>) => handleSelectPatch(e.currentTarget.value)}
@@ -5053,7 +5081,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       ${pendingMove !== null && editsOnRack && draft !== null && html`
         <div className="pb-bar2 pb-bar2--active" role="group" aria-label="저장하지 않은 변경" data-testid="patchbay-unsaved-ask">
           <span className="pb-bar-label">저장하지 않은 변경</span>
-          <span className="pb-route-text">
+          <span className="pb-route-text pb-route-text--whole">
             ${pendingMoveQuestion(pendingMove, draft.name || draft.id)}
           </span>
           <div className="pb-bar2-right">

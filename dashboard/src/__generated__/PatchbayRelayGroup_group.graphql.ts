@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<32c6fac6b1d7f106d4b61476f8ee98e8>>
+ * @generated SignedSource<<3b37350d84f7a85b12ac2420728582ff>>
  * @lightSyntaxTransform
  */
 
@@ -33,6 +33,10 @@ export type PatchbayRelayGroup_group$data = {
     readonly status: PatchbayMemberStatus;
   }>;
   readonly name: string;
+  readonly outJacks: ReadonlyArray<{
+    readonly jack: string;
+    readonly produced: boolean;
+  }>;
   readonly " $fragmentType": "PatchbayRelayGroup_group";
 };
 export type PatchbayRelayGroup_group$key = {
@@ -45,6 +49,6 @@ const node: ReaderInlineDataFragment = {
   "name": "PatchbayRelayGroup_group"
 };
 
-(node as any).hash = "0828cdadf328aa5ef51e27f599237691";
+(node as any).hash = "22e679b3cf293218e862675f8ebca10b";
 
 export default node;

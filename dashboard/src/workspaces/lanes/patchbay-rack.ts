@@ -110,6 +110,7 @@ import {
   type PatchbayCategoryFilter,
   type PatchbayGroup,
   type PatchbayInsert,
+  type PatchbayOutJack,
   type PatchbayPatch,
   type PatchbaySnapshot,
   type PatchbayTemplate,
@@ -143,6 +144,7 @@ import {
   type PatchbayTransport,
 } from './patchbay-relay'
 import { defaultRackMode, onShelf, rackScopeOf, unusedOnShelf, type RackMode } from './patchbay-rack-scope'
+import { ModuleSummaryLayer, useModuleSummary, type ModuleSummaryInput } from './patchbay-module-summary'
 import {
   chipBlockedReasons,
   chipFlowState,
@@ -492,6 +494,8 @@ function mergeWiredAddons(
     actions: Set<string>
     inPorts: Set<string>
     outPorts: Set<string>
+    /** What the server offers. An Add-on known only from a cable has none, so whether its jacks ring is not known. */
+    outJacks: PatchbayOutJack[]
   }>()
   const ensure = (runId: string, installationId: string) => {
     const key = `${runId}/${installationId}`
@@ -504,6 +508,7 @@ function mergeWiredAddons(
         actions: new Set(),
         inPorts: new Set(['refresh']),
         outPorts: new Set(),
+        outJacks: [],
       }
       byKey.set(key, entry)
     }
@@ -516,6 +521,7 @@ function mergeWiredAddons(
     for (const act of a.actions) entry.actions.add(act)
     for (const ip of a.inPorts) entry.inPorts.add(ip)
     for (const op of a.outPorts) entry.outPorts.add(op)
+    entry.outJacks.push(...a.outJacks)
   }
 
   for (const cable of cables) {
@@ -541,6 +547,7 @@ function mergeWiredAddons(
     actions: [...e.actions],
     inPorts: [...e.inPorts],
     outPorts: [...e.outPorts],
+    outJacks: e.outJacks,
   }))
 }
 
@@ -806,6 +813,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const [quorumByGroup, setQuorumByGroup] = useState<Readonly<Record<string, number>>>({})
 
   const [armedOutJack, setArmedOutJack] = useState<string | null>(null)
+  // A cable in hand hides the module card: it would sit over the jacks being aimed at.
+  const moduleSummary = useModuleSummary(armedOutJack !== null)
   const [pointer, setPointer] = useState<Point2D | null>(null)
   const [hoveredInJack, setHoveredInJack] = useState<string | null>(null)
   const [selectedCableId, setSelectedCableId] = useState<string | null>(null)
@@ -1077,6 +1086,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      // A key something nearer the reader already handled, such as the module card's Esc, is not the rack's.
+      if (event.defaultPrevented) return
       if (event.key !== 'Escape') return
       if (openPopover !== null) {
         setOpenPopover(null)
@@ -2959,6 +2970,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
   /* ── Strip Renderers ─────────────────────────────────────────────── */
 
+  // The module cards drawn this render say here what they send out and take in, for the card a hover opens.
+  const summaryModules = new Map<string, ModuleSummaryInput>()
+
   const renderDomainStrip = () => {
     const stripKey = 'domain'
     const isExpanded = expandedStrips.has(stripKey)
@@ -3057,8 +3071,16 @@ export function PatchbayRack(props: PatchbayRackProps) {
     const inFiltered = filterBayPorts(allIn, isExpanded, armedOutJack, isCompatibleTarget, !hasAnyWired && shelf === 'bot')
     const outFiltered = filterBayPorts(allOut, isExpanded, armedOutJack, isCompatibleTarget, !hasAnyWired && shelf === 'top')
     const hiddenCount = inFiltered.hiddenCount + outFiltered.hiddenCount
-    const tip = moduleFlowTooltip(key, `${addon.installationId} (${addon.runId})`)
     const isBidirectional = allIn.length > 0 && allOut.length > 0
+    summaryModules.set(key, {
+      kicker: 'Add-on',
+      title: `${addon.installationId} (${addon.runId})`,
+      // The server sends no Add-on description yet.
+      description: null,
+      outPorts: allOut,
+      inPorts: allIn,
+      outJacks: addon.outJacks,
+    })
 
     const bodyEl = html`
       <div className="pb-strip-body" data-pb-zone=${shelf === 'top' ? 'top-control' : 'bot-voice'}>
@@ -3092,7 +3114,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
         data-dimmed=${stripDimmed([key]) ? 'true' : 'false'}
         data-unused=${unusedCard([key])}
         data-pulsed=${reachedModules.has(key) ? 'true' : 'false'}
-        title=${tip}
+        ...${moduleSummary.triggerProps(key, shelf)}
       >
         ${shelf === 'top' ? html`${bodyEl}${bayEl}` : html`${bayEl}${bodyEl}`}
       </article>
@@ -3467,7 +3489,14 @@ export function PatchbayRack(props: PatchbayRackProps) {
           label: m.name,
         }))
     const memberMoves = takesMembers && joins.length + leaves.length > 0 ? [...joins, ...leaves] : null
-    const tip = moduleFlowTooltip(key, group.instructions ? `${titleText} · ${group.instructions}` : titleText)
+    summaryModules.set(key, {
+      kicker: '그룹',
+      title: titleText,
+      description: duty === '' ? null : duty,
+      outPorts: allOut,
+      inPorts: allIn,
+      outJacks: group.outJacks,
+    })
 
     return html`
       <article
@@ -3477,7 +3506,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
         data-dimmed=${stripDimmed([key]) ? 'true' : 'false'}
         data-unused=${unusedCard([key])}
         data-pulsed=${reachedModules.has(key) ? 'true' : 'false'}
-        title=${tip}
+        ...${moduleSummary.triggerProps(key, 'bot')}
       >
         ${renderJackBay('bot', inFiltered.visible, outFiltered.visible)}
 
@@ -5555,6 +5584,12 @@ export function PatchbayRack(props: PatchbayRackProps) {
         />
       </div>
       `}
+      <${ModuleSummaryLayer}
+        shown=${moduleSummary.shown}
+        modules=${summaryModules}
+        ctx=${{ cables, states: cableStates, groupNameById, utilById }}
+        onDismiss=${moduleSummary.dismiss}
+      />
     </section>
   `
 }

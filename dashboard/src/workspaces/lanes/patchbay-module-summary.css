@@ -1,0 +1,56 @@
+/* The card a rack module opens on hover or focus. It sits in the window, not in the shelf,
+   so the shelf's scroll box does not clip it, and it lets the pointer through to the jacks.
+   Script places it next to its module and keeps it inside the window. */
+.pb-module-summary {
+  position: fixed;
+  z-index: 40;
+  max-width: min(320px, calc(100vw - 16px));
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  background: var(--pb-surface);
+  border: 1px solid var(--pb-hairline-strong);
+  border-radius: 7px;
+  box-shadow: var(--pb-popover-shadow);
+  color: var(--pb-ink-soft);
+  font-size: 11.5px;
+  line-height: 1.5;
+  pointer-events: none;
+}
+
+.pb-module-summary-head {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  margin: 0;
+  color: var(--pb-ink);
+}
+
+.pb-module-summary-desc {
+  margin: 0;
+}
+
+.pb-module-summary h4 {
+  margin: 4px 0 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--pb-muted);
+}
+
+.pb-module-summary ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pb-module-summary-produced,
+.pb-module-summary-state {
+  color: var(--pb-muted);
+}
+
+.pb-module-summary-produced[data-produced="false"] { color: var(--pb-closed); }
+.pb-module-summary-state[data-state="live"] { color: var(--pb-orange); }
+.pb-module-summary-state[data-state="warm"] { color: var(--pb-blue); }
+.pb-module-summary-state[data-state="blocked"] { color: var(--pb-closed); }
+.pb-module-summary-state[data-state="stalled"] { color: var(--pb-ochre); }

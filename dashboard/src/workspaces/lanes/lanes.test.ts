@@ -6450,6 +6450,7 @@ describe('WorkflowsTab DOM integration', () => {
                     members: [{ name: 'k-rack', status: 'IDLE' }],
                     inboxDepth: 0,
                     inboxItems: [],
+                    outJacks: [],
                   },
                 ],
                 refusedGroups: [],

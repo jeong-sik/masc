@@ -1008,6 +1008,7 @@ describe('PatchbayStageView', () => {
     ],
     inboxDepth: 0,
     inboxItems: [],
+    outJacks: [],
   }
   /** Tasks go to the builders; one builder, b-1, also has a card of its own, and so does a Keeper in no group. */
   const CREW_CABLES: readonly PatchbayCable[] = [

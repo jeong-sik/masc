@@ -47,6 +47,7 @@ function group(id: string, name: string, statuses: readonly ('IDLE' | 'BUSY')[])
     members: statuses.map((status, i) => ({ name: `${id}-${i}`, status })),
     inboxDepth: 0,
     inboxItems: [],
+    outJacks: [],
   }
 }
 

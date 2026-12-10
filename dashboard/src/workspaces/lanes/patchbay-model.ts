@@ -80,6 +80,8 @@ export interface PatchbayGroup {
   readonly members: readonly PatchbayGroupMember[]
   readonly inboxDepth: number
   readonly inboxItems: readonly PatchbayInboxItem[]
+  /** The group's 내보냄 jacks the server offers. A group the server did not send, as in a preview, offers none. */
+  readonly outJacks: readonly PatchbayOutJack[]
 }
 
 export interface PatchbayRefusedFile {
@@ -227,6 +229,13 @@ export interface PatchbayAddonPort {
   readonly actions: readonly string[]
   readonly inPorts: readonly string[]
   readonly outPorts: readonly string[]
+  readonly outJacks: readonly PatchbayOutJack[]
+}
+
+/** A 내보냄 jack the server offers, and whether something on the server rings it. */
+export interface PatchbayOutJack {
+  readonly jack: string
+  readonly produced: boolean
 }
 
 export interface PatchbayGoalThroughput {

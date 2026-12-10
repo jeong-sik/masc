@@ -2,27 +2,34 @@
  * The person's connected provider accounts, one row each, for one decision:
  * which account to sign in to again or to remove. A login account signs in
  * again (Re-auth); a key account is removed and connected anew, so it has no
- * Re-auth. A row names the account by its provider and how it connects, and
- * says what stopped on it when something did (lib/auth_preview.ml,
+ * Re-auth. A row names the account by its provider and how it connects, with
+ * its number when another account shares both, and says what stopped on it
+ * when something did (lib/auth_preview.ml,
  * `provider_accounts`). The list carries no check result, so a row with
  * nothing stopped on it says nothing about whether the account answers.
  */
 
 import { html } from '../../lib/html'
 import { useState, type ReactElement, type SyntheticEvent } from 'react'
+import {
+  accountNumberWord,
+  accountNumbers,
+  keyStateOf,
+  knownCode,
+  type AccountNumber,
+  type KeyState,
+} from '../provider-credentials/account-facts'
 import type { MultiAccountIntegration, MultiAccountProviderAccount } from '../runtime/types'
 
 const ACCOUNT_KINDS = ['login', 'key'] as const
-/** The codes lib/auth_preview.ml writes (`removal_code`, `start_given_up`, `key_code`). */
+/** The codes lib/auth_preview.ml writes (`removal_code`, `start_given_up`). */
 const REMOVAL_STOPS = ['start_given_up', 'key_not_removed', 'home_not_removed'] as const
 const REPLACEMENT_STOPS = ['start_given_up'] as const
-const KEY_STATES = ['readable', 'key_missing', 'key_unreadable', 'not_looked_at'] as const
 
 type AccountKind = typeof ACCOUNT_KINDS[number]
-type KeyState = typeof KEY_STATES[number]
 type RemovalStop = typeof REMOVAL_STOPS[number] | 'unrecognised'
 type ReplacementStop = typeof REPLACEMENT_STOPS[number] | 'unrecognised'
-type KeyTrouble = Exclude<KeyState, 'readable'> | 'unrecognised'
+type KeyTrouble = Exclude<KeyState, 'readable'>
 
 /** What stopped on an account, or what is wrong with its key. A code this
     page does not know is kept apart as `unrecognised`. */
@@ -31,17 +38,13 @@ type AccountTrouble =
   | { readonly kind: 'replacement'; readonly stop: ReplacementStop }
   | { readonly kind: 'key'; readonly key: KeyTrouble }
 
-function known<T extends string>(codes: readonly T[], code: string): T | 'unrecognised' {
-  return codes.find((c) => c === code) ?? 'unrecognised'
-}
-
 /** The server sends at most one of these: a removal shows over a replacement
     (lib/auth/authz_provider_account.mli, `blocked`). */
 function accountTrouble(acc: MultiAccountProviderAccount): AccountTrouble | null {
-  if (acc.removal) return { kind: 'removal', stop: known(REMOVAL_STOPS, acc.removal) }
-  if (acc.replacement) return { kind: 'replacement', stop: known(REPLACEMENT_STOPS, acc.replacement) }
+  if (acc.removal) return { kind: 'removal', stop: knownCode(REMOVAL_STOPS, acc.removal) }
+  if (acc.replacement) return { kind: 'replacement', stop: knownCode(REPLACEMENT_STOPS, acc.replacement) }
   if (!acc.key) return null
-  const key = known(KEY_STATES, acc.key)
+  const key = keyStateOf(acc.key)
   return key === 'readable' ? null : { kind: 'key', key }
 }
 
@@ -106,6 +109,32 @@ export function accountName(integrationId: string, integrations: readonly MultiA
   return integrations.find((i) => i.integration_id === integrationId)?.display_name ?? integrationId
 }
 
+function refOf(acc: MultiAccountProviderAccount): string | undefined {
+  return acc.provider_account_id ?? acc.account_ref ?? acc.id
+}
+
+/** Each account's number among the accounts of its provider and kind, by ref. */
+export function accountNumbersOf(accounts: readonly MultiAccountProviderAccount[]): ReadonlyMap<string, AccountNumber> {
+  return accountNumbers(accounts.flatMap((acc) => {
+    const id = refOf(acc)
+    const provider = acc.integration_id ?? acc.provider
+    const kind = ACCOUNT_KINDS.find((k) => k === acc.kind)
+    return id === undefined || provider === undefined || kind === undefined ? [] : [{ id, provider, kind }]
+  }))
+}
+
+/** The number to show: only when another account shares the provider and kind. */
+function shownNumber(number: AccountNumber | undefined): number | null {
+  return number !== undefined && number.among > 1 ? number.number : null
+}
+
+/** What a message calls an account, ending in 계정: its provider's name, and
+    its number when another account shares its provider and kind. */
+export function accountPhrase(name: string, number: AccountNumber | undefined): string {
+  const shown = shownNumber(number)
+  return shown === null ? `${name} 계정` : `${name} ${accountNumberWord(shown)}`
+}
+
 /** The model the server lists first for checking an account of the provider. */
 export function listedModel(integrationId: string, integrations: readonly MultiAccountIntegration[]): string | null {
   return integrations.find((i) => i.integration_id === integrationId)?.models[0] ?? null
@@ -122,12 +151,14 @@ export interface ProviderAccountListProps {
 export function ProviderAccountList({ accounts, integrations, onVerify, onLogin, onRemove }: ProviderAccountListProps): ReactElement {
   // The row whose check is being set up, and the model it will be checked against.
   const [checking, setChecking] = useState<{ readonly ref: string; readonly model: string } | null>(null)
+  const numbers = accountNumbersOf(accounts)
   return html`
     <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
       ${accounts.map((acc, i) => {
         const pid = acc.integration_id ?? acc.provider ?? acc.provider_account_id ?? acc.id ?? `acct-${i}`
-        const ref = acc.provider_account_id ?? acc.account_ref ?? acc.id ?? pid
+        const ref = refOf(acc) ?? pid
         const kind = ACCOUNT_KINDS.find((k) => k === acc.kind) ?? null
+        const number = shownNumber(numbers.get(ref))
         const trouble = accountTrouble(acc)
         const draft = checking !== null && checking.ref === ref ? checking.model : null
         return html`
@@ -137,6 +168,7 @@ export function ProviderAccountList({ accounts, integrations, onVerify, onLogin,
               ${(kind !== null || trouble !== null) && html`
                 <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
                   ${kind !== null && kindWord(kind)}
+                  ${number !== null && ` · ${accountNumberWord(number)}`}
                   ${kind !== null && trouble !== null && ' · '}
                   ${trouble !== null && html`<span style=${{ color: 'var(--warn-fg)' }}>${troubleWords(trouble)}</span>`}
                 </div>

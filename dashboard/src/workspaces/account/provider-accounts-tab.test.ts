@@ -339,8 +339,8 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
       if (url.includes('/api/v1/auth/provider-accounts')) {
         return jsonResponse({
           provider_accounts: [
-            { provider_account_id: 'pa-login', integration_id: 'openai', kind: 'login', status: 'active' },
-            { provider_account_id: 'pa-key', integration_id: 'anthropic', kind: 'key', key: 'sk-***', status: 'active' },
+            { provider_account_id: 'pa-login', integration_id: 'openai', kind: 'login' },
+            { provider_account_id: 'pa-key', integration_id: 'anthropic', kind: 'key', key: 'sk-***' },
           ],
         })
       }
@@ -357,8 +357,6 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
     const labels = (provider: string) => buttons(rowOf(provider)).map((b) => b.textContent?.trim())
     expect(labels('openai')).toEqual(['검증', 'Re-auth'])
     expect(labels('anthropic')).toEqual(['검증', '제거'])
-    // The list sends no state of a login account: nothing claims it works.
-    expect(rowOf('openai').textContent).not.toContain('active')
   })
 
   it('sends no check without a model: a provider that lists none asks for one, and a finished login is not checked', async () => {

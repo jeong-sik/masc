@@ -33,7 +33,7 @@ import { LoginPanel } from '../provider-credentials/login-panel'
 import { useProviderLogin } from '../provider-credentials/login-flow'
 import { PersonalKeyForm, type PersonalKeyFormValue } from './personal-key-form'
 import { loadProviderAccounts, useProviderAccountsRead } from './provider-accounts-read'
-import { accountName, listedModel, ProviderAccountList } from './provider-account-list'
+import { accountName, accountNumbersOf, accountPhrase, listedModel, ProviderAccountList } from './provider-account-list'
 
 type Busy = 'save-key' | `verify:${string}` | `remove:${string}`
 
@@ -68,17 +68,20 @@ export function ProviderAccountsTab(): ReactElement {
     return personConnectRows(integrations, connected)
   }, [integrations, accounts])
   const keyRows = useMemo(() => keyConnectableRows(connectRows), [connectRows])
+  const numbers = useMemo(() => accountNumbersOf(accounts), [accounts])
+  const phraseOf = (integrationId: string, ref: string) =>
+    accountPhrase(accountName(integrationId, integrations), numbers.get(ref))
 
   const verify = async (providerId: string, providerAccountId: string | undefined, model: string | null) => {
     if (!canAccessMemberWorkspace(authSession.peek())) return
     const acctId = (providerAccountId ?? '').trim()
-    const name = accountName(providerId, integrations)
+    const account = phraseOf(providerId, acctId)
     if (!acctId) {
-      setBanner(`${name} 계정을 찾지 못해서 검증하지 않았어요.`)
+      setBanner(`${account}을 찾지 못해서 검증하지 않았어요.`)
       return
     }
     if (model === null) {
-      setBanner(`${name} 계정을 검증할 모델을 정해 주세요. 계정 줄의 검증에서 모델을 적어요.`)
+      setBanner(`${account}을 검증할 모델을 정해 주세요. 계정 줄의 검증에서 모델을 적어요.`)
       return
     }
     const startEpoch = currentSessionEpoch()
@@ -104,7 +107,7 @@ export function ProviderAccountsTab(): ReactElement {
     setBusy(null)
     if (!res.ok) {
       if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
-      const msg = `${name} 계정을 ${model} 모델로 검증하지 못했어요: ${res.error.message}`
+      const msg = `${account}을 ${model} 모델로 검증하지 못했어요: ${res.error.message}`
       setBanner(msg)
       pushShellToast(msg, 'error')
       if (res.error.kind === 'decode' || res.error.kind === 'timeout' || res.error.kind === 'network') {
@@ -120,14 +123,14 @@ export function ProviderAccountsTab(): ReactElement {
         : checked.failure === 'unrecognised'
           ? '모델 검증에 실패했습니다.'
           : `검증 실패 코드: ${checked.failure}`
-      const msg = `${name} 계정이 ${model} 모델 검증을 통과하지 못했어요: ${detail}`
+      const msg = `${account}이 ${model} 모델 검증을 통과하지 못했어요: ${detail}`
       setBanner(msg)
       pushShellToast(msg, 'error')
       void loadProviderAccounts('manual')
       return
     }
     setBanner(null)
-    pushShellToast(`${name} 계정이 ${model} 모델로 답했어요.`, 'success')
+    pushShellToast(`${account}이 ${model} 모델로 답했어요.`, 'success')
     void loadProviderAccounts('manual')
   }
 
@@ -194,7 +197,7 @@ export function ProviderAccountsTab(): ReactElement {
 
   const removeKey = async (id: string, integrationId: string) => {
     if (!canAccessMemberWorkspace(authSession.peek())) return
-    const name = accountName(integrationId, integrations)
+    const account = phraseOf(integrationId, id)
     const startEpoch = currentSessionEpoch()
     setBusy(`remove:${id}`)
     setBanner(null)
@@ -202,10 +205,10 @@ export function ProviderAccountsTab(): ReactElement {
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     setBusy(null)
     if (!res.ok) {
-      setBanner(`${name} 계정을 제거하지 못했어요: ${res.error.message}`)
+      setBanner(`${account}을 제거하지 못했어요: ${res.error.message}`)
       return
     }
-    pushShellToast(`${name} 계정을 제거했어요.`, 'success')
+    pushShellToast(`${account}을 제거했어요.`, 'success')
     void loadProviderAccounts('manual')
   }
 

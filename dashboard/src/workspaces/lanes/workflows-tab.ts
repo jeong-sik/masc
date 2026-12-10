@@ -2348,7 +2348,7 @@ function WorkflowsTabBoard(
         type="button"
         className="ln-spot-main"
         onClick=${() => jumpToLane(item.laneId, true)}
-        title=${`${item.laneTitle} 흐름으로 이동`}
+        title=${`${item.laneTitle} 카드로 이동`}
       >
         <span className="ln-spot-head">
           <span className="ln-spot-identity">
@@ -3865,7 +3865,7 @@ function WorkflowsTabBoard(
                           : '현재 검색 조건에 맞는 작업 흐름이나 미접속 세션 · 옛 Keeper 보유 Task가 없습니다.'
                         : snapshot.disconnectedSessions.length > 0
                           ? `연결된 활성 작업 흐름은 없으며, 아래 미접속 세션 · 옛 Keeper 보유 Task ${snapshot.disconnectedSessions.length}세션(${snapshot.summary.disconnectedSessionTaskCount}건)이 유지되고 있습니다.`
-                          : '아직 연결된 작업 흐름이 없습니다. Keeper를 배치하거나 예약·Add-on 을 연결해 시작하세요.'}
+                          : '아직 연결된 작업 흐름이 없습니다. Keeper 를 배치하거나 예약·Add-on 을 연결해 시작하세요.'}
                 </p>
                 <div className="ap-placeholder-actions">
                   ${searchQuery.trim() !== '' && html`

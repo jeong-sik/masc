@@ -299,8 +299,8 @@ export function LaneCableBand(props: LaneCableBandProps) {
                     type="button"
                     className="ln-peer-jump"
                     data-testid=${`lane-cable-peer-${props.laneId}-${row.patch.id}/${row.cable.id}`}
-                    aria-label=${`${peerLane.title} 흐름으로 이동`}
-                    title=${`${peerLane.title} 흐름으로 이동`}
+                    aria-label=${`${peerLane.title} 카드로 이동`}
+                    title=${`${peerLane.title} 카드로 이동`}
                     onClick=${() => props.onJumpToLane(peerLane.id)}
                   >
                     ${peerLane.title} ↗

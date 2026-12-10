@@ -4401,8 +4401,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
           `}
 
           ${reachedLanes !== null && html`
-            <div className="pb-lane-reach" data-testid="pb-lane-reach" role="group" aria-label="이 패치가 닿는 흐름">
-              <span className="pb-lane-reach-label">닿는 흐름</span>
+            <div className="pb-lane-reach" data-testid="pb-lane-reach" role="group" aria-label="이 패치가 닿는 흐름 카드">
+              <span className="pb-lane-reach-label">닿는 흐름 카드</span>
               ${reachedLanes.length === 0
                 ? html`<span className="pb-lane-reach-none">없음</span>`
                 : reachedLanes.map((lane) => html`

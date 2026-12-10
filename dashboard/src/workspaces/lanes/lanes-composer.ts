@@ -157,7 +157,7 @@ export function LanesComposer(props: LanesComposerProps) {
       return
     }
     if (!wantsTask && !wantsSchedule && !wantsSub) {
-      setError('Task, Schedule, 또는 Add-on 구독 중 최소 한 가지를 지정하세요.')
+      setError('Task, 예약, 또는 Add-on 구독 중 최소 한 가지를 지정하세요.')
       return
     }
     let parsedIntervalMin = 0
@@ -205,7 +205,7 @@ export function LanesComposer(props: LanesComposerProps) {
 
       if (wantsSchedule) {
         if (!canWriteWorkspaceContent(authSession.peek())) {
-          if (stillActive()) setError(`${partialPrefix()}Schedule 생성 실패: 쓰기 권한이 없습니다.`)
+          if (stillActive()) setError(`${partialPrefix()}예약 생성 실패: 쓰기 권한이 없습니다.`)
           return
         }
         const goalHint = selectedGoal
@@ -226,14 +226,14 @@ export function LanesComposer(props: LanesComposerProps) {
         const res = await apiMutate<unknown>('POST', '/api/v1/tools/masc_schedule_create', body)
         if (!isEpochCurrent(startEpoch)) return
         if (!res.ok) {
-          if (stillActive()) setError(`${partialPrefix()}Schedule 생성 실패: ${res.error.message}`)
+          if (stillActive()) setError(`${partialPrefix()}예약 생성 실패: ${res.error.message}`)
           return
         }
         if (!isRecord(res.value) || res.value.ok !== true) {
           const detail = isRecord(res.value)
             ? (asNonEmptyString(res.value.message) ?? asNonEmptyString(res.value.error) ?? '원장이 반환한 저장 결과를 확인할 수 없습니다.')
             : '원장이 반환한 저장 결과를 확인할 수 없습니다.'
-          if (stillActive()) setError(`${partialPrefix()}Schedule 생성 실패: ${detail}`)
+          if (stillActive()) setError(`${partialPrefix()}예약 생성 실패: ${detail}`)
           return
         }
         actions.push(scheduleMode === 'one_shot' ? `${targetKeeper} 즉시 깨우기` : `${targetKeeper} ${parsedIntervalMin}분 반복 예약`)

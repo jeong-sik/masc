@@ -66,6 +66,11 @@
   `keeper_turn_preview_changed` event, carries `runtime_id`: the runtime of
   the turn's latest candidate, a candidate refused before dispatch included,
   and null before the first (#58197).
+- The Exact lane run list (`GET /api/v1/dashboard/exact-lane-runs`) accepts
+  `status=running` and returns only the runs still open across the Exact
+  output, task verification and Goal verification registries. The filter runs
+  before the page cursor, so a long open run is not lost behind newer finished
+  ones; any other value is a 400 (#58245).
 
 ### Changed
 

@@ -350,6 +350,8 @@ Keeper       확인된 계정 없음 e
 - 쓸 수 있음을 스스로 정하는 곳(`ce019b5dcdd`). B3·T1 이 서버의 `standing` 을 읽게 바꾸고 스스로 정하는 부분을 지운다.
   - 대시보드: `quotas-overview-model.ts:54-73`(`runtimeStanding`), `quotas-overview-model.ts:155`(`runtimeRecoveryAt`, `standing.until` 이 대신한다), `quota-scope-view.ts:552`(`runtimeBlockReason`), `quota-scope-view.ts:599`(`computeScopeUsability`), `quota-rest-groups.ts:242-246`(`isRestingRuntime`·`groupRestingRuntimes`), `runtime-liveness.ts:43`(`collectRuntimeLiveness`), `runtime-liveness.ts:59`(`runtimeIsAvailable`, `types.ts:1057` 이 부른다).
   - TUI: `runtime_store.ml:1562`(`standing_block_reason`), `runtime_store.ml:1622`(`account_usability`, 사용 창 숫자와 `cost_state` 로 정한다), `screen_runtime.ml:666`(`standing_override_for`).
+    - Runtime 화면에는 더 있다. `screen_runtime.ml:393`(`runtime_quota_status`, 사용 창으로 런타임을 소진·쿨다운으로 정한다), `screen_runtime.ml:476`(`standing_restricts_readiness`), `screen_runtime.ml:537`(`active_quota_rest_cause`), `screen_runtime.ml:716`(`is_probe_effectively_ok`·`_failed`).
+    - 읽기 쪽에도 있다. `wire_runtime.ml:1783`·`:1799`(`standing_restricts_readiness`·`standing_is_degraded`), `wire_runtime.ml:8498`(`is_payment_refused_cause`, cause 를 문자열로 가른다).
 
 ### D5 한도 세 갈래와 정확도
 
@@ -666,7 +668,9 @@ stack 2 — 지금 탭(stack 1 병합 뒤 `main` 에서):
    - B3d 지금 도는 Exact lane run(D13, #58251). 지금 탭에 run 묶음을 더하고, `internal_agent_runs_changed` 를 받으면 run 목록을 다시 읽는다.
      - 계획은 A8a·A8b 가 둘 다 병합된 뒤 여는 것이었다. 실제로는 A8a 병합 뒤 열었고, A8b 보다 24분 먼저 병합됐다.
      - 그 24분 동안 지금 탭은 run 사건으로 다시 읽지 못했다. 탭을 다시 열거나 새로고침, reconnect, resync 때만 run 목록을 읽었다. 틀린 줄은 나오지 않았다. A8b 가 병합되며 이 틈은 닫혔다.
-6. T1 TUI 가 `standing` 을 읽고, 쓸 수 있음을 스스로 정하는 곳 셋(`standing_block_reason`·`account_usability`·`standing_override_for`)에서 그 부분을 지운다.
+6. T1 TUI 가 `standing` 을 읽고, 쓸 수 있음을 스스로 정하는 곳(D4 「판정의 증명」 끝의 TUI 목록)에서 그 부분을 지운다. 계정 쪽과 런타임 쪽을 PR 둘로 나눈다.
+   - T1a 계정. Quotas & Credits 탭과 Pulse 가 `/runtime/accounts` 의 계정별 `standing` 을 읽는다(`standing_block_reason`·`account_usability`).
+   - T1b 런타임. Runtime 화면의 런타임 줄, 레인 칸과 도달 수, probe 수, 쉬는 런타임 카드가 `/runtime/resolved` 의 런타임별 `standing` 을 읽는다(`standing_override_for` 와 Runtime 화면·읽기 쪽 목록). `standing` 을 읽지 못한 런타임은 쓸 수 있다고 그리지 않는다.
 7. B6 Pulse 요약 한 줄(D10). 런타임 카드와 그 카드가 쓰던 사용량 기록 읽기를 지운다.
 
 R — 디스패처가 같은 함수를 부른다(A1 병합 뒤 `main` 에서, 다른 stack 과 따로):

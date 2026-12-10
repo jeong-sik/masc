@@ -12,9 +12,6 @@ on:
       - "scripts/review/**"
       - "scripts/ci/pr_source_changes.py"
       - ".github/workflows/review-script-tests.yml"
-      - ".github/workflows/approval-auto-merge.yml"
-      - ".github/workflows/approval-merge-sweep.yml"
-      - ".github/workflows/approval-merge-request.yml"
 
 permissions:
   contents: read

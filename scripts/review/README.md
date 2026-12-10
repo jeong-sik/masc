@@ -97,8 +97,8 @@ python3 -I -m unittest discover -s scripts/review -p 'test_*.py' -v
 
 The `Review & merge script tests` workflow (`.github/workflows/review-script-tests.yml`)
 runs all `scripts/review/test_*.py` suites automatically on pull requests
-touching `scripts/review/**`, `scripts/ci/pr_source_changes.py`, or the
-approval-merge workflows, and on demand via `workflow_dispatch`.
+touching `scripts/review/**` or `scripts/ci/pr_source_changes.py`, and on
+demand via `workflow_dispatch`.
 
 ## The `merge` check on main
 

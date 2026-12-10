@@ -1,0 +1,97 @@
+(* TUI read model for GraphQL [Query.asyncRequests].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [async_requests_graphql_query.ml] and
+   [async_requests_graphql_query.mli].
+
+   Do NOT attach an [adapter.ocaml] to union types here:
+   [Planning_graphql_normalize] rewrites GraphQL union objects
+   [{"__typename":"T", ...}] into atdgen's native [["T", {...}]] form before
+   decoding (RFC §3.4). *)
+
+type async_request_phase = [
+  | QUEUED <json name="QUEUED">
+  | RUNNING <json name="RUNNING">
+] <ocaml repr="classic">
+
+type async_request_in_flight = {
+  phase : async_request_phase;
+}
+
+type async_request_cancelling = {
+  reason : string;
+  cancelled_by <json name="cancelledBy"> : string;
+}
+
+type async_request_lost = {
+  reason : string;
+}
+
+type async_request_cancelled = {
+  reason : string;
+  cancelled_by <json name="cancelledBy"> : string;
+}
+
+type async_request_persistence_failed = {
+  reason : string;
+}
+
+type async_request_done = {
+  ok : bool;
+  body : string;
+  data_json <json name="dataJson"> : string nullable;
+}
+
+type async_request_status = [
+  | AsyncRequestInFlight <json name="AsyncRequestInFlight"> of async_request_in_flight
+  | AsyncRequestCancelling <json name="AsyncRequestCancelling"> of async_request_cancelling
+  | AsyncRequestLost <json name="AsyncRequestLost"> of async_request_lost
+  | AsyncRequestCancelled <json name="AsyncRequestCancelled"> of async_request_cancelled
+  | AsyncRequestPersistenceFailed <json name="AsyncRequestPersistenceFailed"> of async_request_persistence_failed
+  | AsyncRequestDone <json name="AsyncRequestDone"> of async_request_done
+] <ocaml repr="classic">
+
+type async_worker_ownership = [
+  | RUNTIME_OWNED <json name="RUNTIME_OWNED">
+  | DISK_ONLY_OWNERSHIP_UNKNOWN <json name="DISK_ONLY_OWNERSHIP_UNKNOWN">
+] <ocaml repr="classic">
+
+type async_request = {
+  request_id <json name="requestId"> : string;
+  keeper_name <json name="keeperName"> : string;
+  submitted_by <json name="submittedBy"> : string;
+  status : async_request_status;
+  worker_ownership <json name="workerOwnership"> : async_worker_ownership;
+  submitted_at <json name="submittedAt"> : float;
+  completed_at <json name="completedAt"> : float nullable;
+  elapsed_sec <json name="elapsedSec"> : float nullable;
+}
+
+type async_requests_ready = {
+  requests : async_request list;
+  record_errors <json name="recordErrors"> : int;
+}
+
+type async_requests_unavailable_kind = [
+  | INVALID_BASE_PATH <json name="INVALID_BASE_PATH">
+  | INVALID_CALLER <json name="INVALID_CALLER">
+  | INVALID_REQUEST_ID <json name="INVALID_REQUEST_ID">
+  | CALLER_MISMATCH <json name="CALLER_MISMATCH">
+  | DIRECTORY_REJECTED <json name="DIRECTORY_REJECTED">
+  | DIRECTORY_READ_FAILED <json name="DIRECTORY_READ_FAILED">
+] <ocaml repr="classic">
+
+type async_requests_unavailable = {
+  kind : async_requests_unavailable_kind;
+  reason : string nullable;
+}
+
+type async_requests_observation = [
+  | AsyncRequestsReady <json name="AsyncRequestsReady"> of async_requests_ready
+  | AsyncRequestsUnavailable <json name="AsyncRequestsUnavailable"> of async_requests_unavailable
+] <ocaml repr="classic">
+
+type query_root = {
+  async_requests <json name="asyncRequests"> : async_requests_observation;
+}

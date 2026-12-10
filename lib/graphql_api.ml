@@ -98,6 +98,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "prompts", Masc_domain.CanReadState)
   ; ("Query", "keeperToolApprovalModes", Masc_domain.CanReadState)
   ; ("Query", "boardHearths", Masc_domain.CanReadState)
+  ; ("Query", "asyncRequests", Masc_domain.CanAdmin)
   ; ("Node", "Goal", Masc_domain.CanReadState)
   ; ("Node", "McpClient", Masc_domain.CanReadState)
   ; ("Node", "Task", Masc_domain.CanReadState)
@@ -6420,6 +6421,289 @@ let late_approval_as_unavailable =
   Schema.add_type keeper_late_approval_result_typ
     keeper_late_approval_unavailable_typ
 
+(* ------------------------------------------------------------------------- *)
+(* Async request inventory                                                    *)
+(*                                                                           *)
+(* The requests this workspace has accepted and not yet settled, read from   *)
+(* the durable active partition. A row says whether this process holds the  *)
+(* worker; a disk record nobody holds is shown as such, never as running.    *)
+(* ------------------------------------------------------------------------- *)
+
+type async_worker_ownership = Keeper_msg_async.worker_ownership =
+  | Runtime_owned
+  | Disk_only_ownership_unknown
+[@@deriving enumerate]
+
+let async_worker_ownership_name = function
+  | Runtime_owned -> "RUNTIME_OWNED"
+  | Disk_only_ownership_unknown -> "DISK_ONLY_OWNERSHIP_UNKNOWN"
+
+let async_worker_ownership_typ =
+  Schema.enum "AsyncWorkerOwnership"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (async_worker_ownership_name v) ~value:v)
+         all_of_async_worker_ownership)
+
+type async_request_phase =
+  | Arp_queued
+  | Arp_running
+[@@deriving enumerate]
+
+let async_request_phase_name = function
+  | Arp_queued -> "QUEUED"
+  | Arp_running -> "RUNNING"
+
+let async_request_phase_typ =
+  Schema.enum "AsyncRequestPhase"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (async_request_phase_name v) ~value:v)
+         all_of_async_request_phase)
+
+(* Why the active partition cannot be listed. The first four are the ways the
+   base path or caller is refused; the last two are the directory itself. *)
+type async_inventory_failure =
+  | Aif_invalid_base_path
+  | Aif_invalid_caller
+  | Aif_invalid_request_id
+  | Aif_caller_mismatch
+  | Aif_directory_rejected
+  | Aif_directory_read_failed
+[@@deriving enumerate]
+
+let async_inventory_failure_name = function
+  | Aif_invalid_base_path -> "INVALID_BASE_PATH"
+  | Aif_invalid_caller -> "INVALID_CALLER"
+  | Aif_invalid_request_id -> "INVALID_REQUEST_ID"
+  | Aif_caller_mismatch -> "CALLER_MISMATCH"
+  | Aif_directory_rejected -> "DIRECTORY_REJECTED"
+  | Aif_directory_read_failed -> "DIRECTORY_READ_FAILED"
+
+let async_inventory_failure_typ =
+  Schema.enum "AsyncRequestsUnavailableKind"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (async_inventory_failure_name v) ~value:v)
+         all_of_async_inventory_failure)
+
+let async_inventory_failure_of = function
+  | Keeper_msg_async.Inventory_access_rejected
+      (Keeper_msg_async.Invalid_base_path { reason }) ->
+      (Aif_invalid_base_path, Some reason)
+  | Inventory_access_rejected Invalid_caller -> (Aif_invalid_caller, None)
+  | Inventory_access_rejected Invalid_request_id ->
+      (Aif_invalid_request_id, None)
+  | Inventory_access_rejected Caller_mismatch -> (Aif_caller_mismatch, None)
+  | Inventory_directory_rejected _ -> (Aif_directory_rejected, None)
+  | Inventory_directory_read_failed { reason; _ } ->
+      (Aif_directory_read_failed, Some reason)
+
+let async_request_in_flight_typ =
+  Schema.obj "AsyncRequestInFlight"
+    ~fields:
+      [ Schema.field "phase"
+          ~typ:(Schema.non_null async_request_phase_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (phase : async_request_phase) -> phase)
+      ]
+
+let async_request_cancelling_typ =
+  Schema.obj "AsyncRequestCancelling"
+    ~fields:
+      [ Schema.field "reason"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((reason, _) : string * string) -> reason)
+      ; Schema.field "cancelledBy"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((_, cancelled_by) : string * string) -> cancelled_by)
+      ]
+
+let async_request_lost_typ =
+  Schema.obj "AsyncRequestLost"
+    ~fields:
+      [ Schema.field "reason"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (reason : string) -> reason)
+      ]
+
+let async_request_cancelled_typ =
+  Schema.obj "AsyncRequestCancelled"
+    ~fields:
+      [ Schema.field "reason"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((reason, _) : string * string) -> reason)
+      ; Schema.field "cancelledBy"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((_, cancelled_by) : string * string) -> cancelled_by)
+      ]
+
+let async_request_persistence_failed_typ =
+  Schema.obj "AsyncRequestPersistenceFailed"
+    ~fields:
+      [ Schema.field "reason"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (reason : string) -> reason)
+      ]
+
+(* The result a finished worker handed back. [data] is the worker's own
+   structured answer, whose shape belongs to the tool that ran, so it travels
+   as JSON text. *)
+type async_request_done = {
+  ard_ok : bool;
+  ard_body : string;
+  ard_data : Yojson.Safe.t option;
+}
+
+let async_request_done_typ =
+  Schema.obj "AsyncRequestDone"
+    ~fields:
+      [ Schema.field "ok"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (d : async_request_done) -> d.ard_ok)
+      ; Schema.field "body"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (d : async_request_done) -> d.ard_body)
+      ; Schema.field "dataJson"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (d : async_request_done) ->
+            Option.map Yojson.Safe.to_string d.ard_data)
+      ]
+
+let async_request_status_typ :
+    (ctx, [ `AsyncRequestStatus ]) Schema.abstract_typ =
+  Schema.union "AsyncRequestStatus"
+
+let async_status_as_in_flight =
+  Schema.add_type async_request_status_typ async_request_in_flight_typ
+
+let async_status_as_cancelling =
+  Schema.add_type async_request_status_typ async_request_cancelling_typ
+
+let async_status_as_lost =
+  Schema.add_type async_request_status_typ async_request_lost_typ
+
+let async_status_as_cancelled =
+  Schema.add_type async_request_status_typ async_request_cancelled_typ
+
+let async_status_as_persistence_failed =
+  Schema.add_type async_request_status_typ async_request_persistence_failed_typ
+
+let async_status_as_done =
+  Schema.add_type async_request_status_typ async_request_done_typ
+
+let wrap_async_request_status (status : Keeper_msg_async.request_status) =
+  match status with
+  | Queued -> async_status_as_in_flight Arp_queued
+  | Running -> async_status_as_in_flight Arp_running
+  | Cancelling { reason; cancelled_by } ->
+      async_status_as_cancelling (reason, cancelled_by)
+  | Lost { reason } -> async_status_as_lost reason
+  | Cancelled { reason; cancelled_by } ->
+      async_status_as_cancelled (reason, cancelled_by)
+  | Persistence_failed { reason; _ } -> async_status_as_persistence_failed reason
+  | Done { ok; body; data } ->
+      async_status_as_done { ard_ok = ok; ard_body = body; ard_data = data }
+
+type async_request_row = {
+  ar_entry : Keeper_msg_async.entry;
+  ar_ownership : async_worker_ownership;
+  ar_now : float;
+}
+
+let async_request_typ =
+  Schema.obj "AsyncRequest"
+    ~fields:
+      [ Schema.field "requestId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : async_request_row) -> r.ar_entry.request_id)
+      ; Schema.field "keeperName"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : async_request_row) -> r.ar_entry.keeper_name)
+      ; Schema.field "submittedBy"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : async_request_row) -> r.ar_entry.submitted_by)
+      ; Schema.field "status"
+          ~typ:(Schema.non_null async_request_status_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : async_request_row) ->
+            wrap_async_request_status r.ar_entry.status)
+      ; Schema.field "workerOwnership"
+          ~typ:(Schema.non_null async_worker_ownership_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : async_request_row) -> r.ar_ownership)
+      ; Schema.field "submittedAt"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : async_request_row) -> r.ar_entry.submitted_at)
+      ; Schema.field "completedAt"
+          ~typ:Schema.float
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : async_request_row) -> r.ar_entry.completed_at)
+      ; Schema.field "elapsedSec"
+          ~typ:Schema.float
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : async_request_row) ->
+            match r.ar_entry.completed_at with
+            | Some _ -> None
+            | None -> Some (r.ar_now -. r.ar_entry.submitted_at))
+      ]
+
+type async_requests_ready = {
+  arr_requests : async_request_row list;
+  arr_record_errors : int;
+}
+
+let async_requests_ready_typ =
+  Schema.obj "AsyncRequestsReady"
+    ~fields:
+      [ Schema.field "requests"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null async_request_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : async_requests_ready) -> r.arr_requests)
+      ; Schema.field "recordErrors"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : async_requests_ready) -> r.arr_record_errors)
+      ]
+
+let async_requests_unavailable_typ =
+  Schema.obj "AsyncRequestsUnavailable"
+    ~fields:
+      [ Schema.field "kind"
+          ~typ:(Schema.non_null async_inventory_failure_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((kind, _) : async_inventory_failure * string option) ->
+            kind)
+      ; Schema.field "reason"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ ((_, reason) : async_inventory_failure * string option) ->
+            reason)
+      ]
+
+let async_requests_observation_typ :
+    (ctx, [ `AsyncRequestsObservation ]) Schema.abstract_typ =
+  Schema.union "AsyncRequestsObservation"
+
+let async_observation_as_ready =
+  Schema.add_type async_requests_observation_typ async_requests_ready_typ
+
+let async_observation_as_unavailable =
+  Schema.add_type async_requests_observation_typ async_requests_unavailable_typ
+
 (* The open waits the caller may read, oldest first. Each row is judged by the
    caller's per-Keeper read right. An entry point that supplied no judge fails
    the read: listing every Keeper's waits because nobody could judge them would
@@ -10644,6 +10928,46 @@ let schema : ctx Schema.schema =
           match authorize_entry info.ctx ~parent:"Query" ~field:"boardHearths" with
           | Error msg -> Error msg
           | Ok live -> read_board_hearths live)
+    ; Schema.io_field "asyncRequests"
+        ~typ:(Schema.non_null async_requests_observation_typ)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"asyncRequests"
+          with
+          | Error msg -> Error msg
+          | Ok live ->
+              let base_path = live.workspace_config.base_path in
+              (match
+                 Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                   (fun () ->
+                     Keeper_msg_async.read_durable_active_inventory ~base_path)
+               with
+               | Error failure ->
+                   Ok (async_observation_as_unavailable
+                         (async_inventory_failure_of failure))
+               | Ok (inventory : Keeper_msg_async.durable_active_inventory) ->
+                   (* Ownership reads the pending table under an Eio mutex, so
+                      it runs here on the request fiber, not on the I/O pool. *)
+                   let ownership_of =
+                     Keeper_msg_async.worker_ownership_resolver ~base_path
+                       inventory.entries
+                   in
+                   (* NDT-OK: wall-clock feeds only the presented elapsed
+                      seconds of requests still in flight. *)
+                   let now = Time_compat.now () in
+                   Ok (async_observation_as_ready
+                         { arr_requests =
+                             List.map
+                               (fun entry ->
+                                 { ar_entry = entry
+                                 ; ar_ownership = ownership_of entry
+                                 ; ar_now = now
+                                 })
+                               inventory.entries
+                         ; arr_record_errors =
+                             List.length inventory.record_errors
+                         })))
     ; Schema.io_field "cacheStats"
         ~typ:(Schema.non_null dashboard_cache_stats_typ)
         ~args:Arg.[]

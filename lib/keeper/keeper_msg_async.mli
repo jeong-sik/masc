@@ -507,6 +507,20 @@ val list_for_keeper
   -> unit
   -> (entry list, access_rejection) result
 
+type worker_ownership = Keeper_msg_async_query.worker_ownership =
+  | Runtime_owned
+  | Disk_only_ownership_unknown
+
+(** [worker_ownership_resolver ~base_path entries] reads the pending entries
+    of every lane that submitted one of [entries] once, and answers for each
+    entry whether this process holds it. A lane whose pending entries cannot
+    be listed owns nothing. *)
+val worker_ownership_resolver
+  :  base_path:string
+  -> entry list
+  -> entry
+  -> worker_ownership
+
 (** {1 JSON output} *)
 
 val persistence_target_to_string : persistence_target -> string

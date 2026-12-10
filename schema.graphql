@@ -41,6 +41,78 @@ type ArtifactChecksUnavailable {
   detail: String!
 }
 
+type AsyncRequest {
+  requestId: String!
+  keeperName: String!
+  submittedBy: String!
+  status: AsyncRequestStatus!
+  workerOwnership: AsyncWorkerOwnership!
+  submittedAt: Float!
+  completedAt: Float
+  elapsedSec: Float
+}
+
+type AsyncRequestCancelled {
+  reason: String!
+  cancelledBy: String!
+}
+
+type AsyncRequestCancelling {
+  reason: String!
+  cancelledBy: String!
+}
+
+type AsyncRequestDone {
+  ok: Boolean!
+  body: String!
+  dataJson: String
+}
+
+type AsyncRequestInFlight {
+  phase: AsyncRequestPhase!
+}
+
+type AsyncRequestLost {
+  reason: String!
+}
+
+type AsyncRequestPersistenceFailed {
+  reason: String!
+}
+
+enum AsyncRequestPhase {
+  QUEUED
+  RUNNING
+}
+
+union AsyncRequestStatus = AsyncRequestCancelled | AsyncRequestCancelling | AsyncRequestDone | AsyncRequestInFlight | AsyncRequestLost | AsyncRequestPersistenceFailed
+
+union AsyncRequestsObservation = AsyncRequestsReady | AsyncRequestsUnavailable
+
+type AsyncRequestsReady {
+  requests: [AsyncRequest!]!
+  recordErrors: Int!
+}
+
+type AsyncRequestsUnavailable {
+  kind: AsyncRequestsUnavailableKind!
+  reason: String
+}
+
+enum AsyncRequestsUnavailableKind {
+  INVALID_BASE_PATH
+  INVALID_CALLER
+  INVALID_REQUEST_ID
+  CALLER_MISMATCH
+  DIRECTORY_REJECTED
+  DIRECTORY_READ_FAILED
+}
+
+enum AsyncWorkerOwnership {
+  RUNTIME_OWNED
+  DISK_ONLY_OWNERSHIP_UNKNOWN
+}
+
 type BoardHearth {
   name: String!
   count: Int!
@@ -1937,6 +2009,7 @@ type Query {
   prompts: PromptCatalog!
   keeperToolApprovalModes: KeeperToolApprovalModes!
   boardHearths: [BoardHearth!]!
+  asyncRequests: AsyncRequestsObservation!
   cacheStats: DashboardCacheStats!
   runtimeDefaults: RuntimeDefaultsSnapshot!
   presets: PresetsListing!

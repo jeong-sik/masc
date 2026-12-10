@@ -107,7 +107,7 @@ let skill_editor_preview_path = "/api/v1/skills/editor/preview"
 let skill_editor_save_path = "/api/v1/skills/editor/save"
 let skill_editor_delete_path = "/api/v1/skills/editor"
 let skills_refresh_path = "/api/v1/skills/refresh"
-let async_requests_path = "/api/v1/async-requests"
+let async_requests_path = Async_requests_graphql_query.get_path
 let prompts_path = "/api/v1/prompts"
 let prompts_catalog_path = Prompts_graphql_query.get_path
 let presets_path = "/api/v1/presets"
@@ -6809,99 +6809,150 @@ type async_requests_snapshot = {
   requests : async_request_row list;
 }
 
-let decode_async_request_row item =
-  let* request_id = required_nonblank_string item "request_id" in
-  let* keeper_name = required_nonblank_string item "keeper_name" in
-  let* submitted_by = required_string_field item "submitted_by" in
-  let* status = required_nonblank_string item "status" in
-  let worker_ownership =
-    match optional_nonblank_string item "worker_ownership" with
-    | Ok v -> v
-    | Error _ -> None
+(* The label a row shows. A finished worker is "done" or "error" by its own
+   verdict; the rest keep the lifecycle word the broker records. *)
+let async_request_status_label :
+    Async_requests_graphql_t.async_request_status -> string = function
+  | Async_requests_graphql_t.AsyncRequestInFlight { phase = QUEUED } -> "queued"
+  | AsyncRequestInFlight { phase = RUNNING } -> "running"
+  | AsyncRequestCancelling _ -> "cancelling"
+  | AsyncRequestLost _ -> "lost"
+  | AsyncRequestCancelled _ -> "cancelled"
+  | AsyncRequestPersistenceFailed _ -> "persistence_failed"
+  | AsyncRequestDone { ok = true; _ } -> "done"
+  | AsyncRequestDone { ok = false; _ } -> "error"
+
+(* A request that has not finished has no verdict; one that ended without
+   its worker answering ended badly. *)
+let async_request_ok : Async_requests_graphql_t.async_request_status -> bool option =
+  function
+  | AsyncRequestInFlight _ -> None
+  | AsyncRequestDone { ok; _ } -> Some ok
+  | AsyncRequestCancelling _ | AsyncRequestLost _ | AsyncRequestCancelled _
+  | AsyncRequestPersistenceFailed _ ->
+      Some false
+
+let async_worker_ownership_label :
+    Async_requests_graphql_t.async_worker_ownership -> string = function
+  | Async_requests_graphql_t.RUNTIME_OWNED -> "runtime_owned"
+  | DISK_ONLY_OWNERSHIP_UNKNOWN -> "disk_only_ownership_unknown"
+
+let nonblank_preview text =
+  let trimmed = String.trim text in
+  if String.equal trimmed "" then None else Some trimmed
+
+(* The worker's own structured answer arrives as JSON text. A JSON string is
+   shown as its text, null as nothing, anything else as compact JSON. *)
+let async_request_result_preview :
+    Async_requests_graphql_t.async_request_status ->
+    (string option, string) result = function
+  | AsyncRequestInFlight _ -> Ok None
+  | AsyncRequestCancelling { reason; cancelled_by }
+  | AsyncRequestCancelled { reason; cancelled_by } ->
+      Ok (nonblank_preview (Printf.sprintf "%s (by %s)" reason cancelled_by))
+  | AsyncRequestLost { reason } | AsyncRequestPersistenceFailed { reason } ->
+      Ok (nonblank_preview reason)
+  | AsyncRequestDone { body; data_json = None; _ } -> Ok (nonblank_preview body)
+  | AsyncRequestDone { data_json = Some text; _ } -> (
+      match Yojson.Safe.from_string text with
+      | `Null -> Ok None
+      | `String answer -> Ok (nonblank_preview answer)
+      | other -> Ok (Some (Yojson.Safe.to_string other))
+      | exception Yojson.Json_error detail ->
+          Error
+            (Printf.sprintf "asyncRequests.requests[].status.dataJson is not JSON: %s"
+               detail))
+
+let decode_async_request_row (row : Async_requests_graphql_t.async_request) =
+  let nonblank label value =
+    if String.equal (String.trim value) "" then
+      Error (Printf.sprintf "asyncRequests.requests[].%s must not be blank" label)
+    else Ok value
   in
-  let submitted_at =
-    match optional_finite_float item "submitted_at" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  let elapsed_sec =
-    match optional_finite_float item "elapsed_sec" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  let completed_at =
-    match optional_finite_float item "completed_at" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  let ok =
-    match optional_bool_field item "ok" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  let result_preview =
-    if has_field item "result" then
-      match member "result" item with
-      | `Null -> None
-      | `String s ->
-          let t = String.trim s in
-          if String.equal t "" then None else Some t
-      | other -> Some (Yojson.Safe.to_string other)
-    else None
-  in
+  let* request_id = nonblank "requestId" row.request_id in
+  let* keeper_name = nonblank "keeperName" row.keeper_name in
+  let* result_preview = async_request_result_preview row.status in
   Ok
     {
       request_id;
       keeper_name;
-      submitted_by;
-      status;
-      worker_ownership;
-      submitted_at;
-      elapsed_sec;
-      completed_at;
-      ok;
+      submitted_by = row.submitted_by;
+      status = async_request_status_label row.status;
+      worker_ownership = Some (async_worker_ownership_label row.worker_ownership);
+      submitted_at = Some row.submitted_at;
+      elapsed_sec = row.elapsed_sec;
+      completed_at = row.completed_at;
+      ok = async_request_ok row.status;
       result_preview;
     }
 
-let decode_async_requests json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* status = required_nonblank_string body "status" in
-  let* raw_reqs = optional_list_field body "requests" in
-  let* requests = decode_list "requests" decode_async_request_row raw_reqs in
-  let error_detail =
-    match optional_object_field body "error" with
-    | Ok (Some err_obj) -> (
-        let kind =
-          match optional_nonblank_string err_obj "kind" with
-          | Ok (Some k) -> k
-          | Ok None | Error _ -> "error"
-        in
-        match optional_nonblank_string err_obj "reason" with
-        | Ok (Some r) -> Some (kind ^ ": " ^ r)
-        | Ok None | Error _ -> Some kind)
-    | Ok None | Error _ -> None
+(* Why the broker could not list its active requests, in the words the
+   screen prints after "Broker unavailable". *)
+let async_requests_unavailable_detail
+    (u : Async_requests_graphql_t.async_requests_unavailable) =
+  let kind =
+    match u.kind with
+    | Async_requests_graphql_t.INVALID_BASE_PATH -> "invalid_base_path"
+    | INVALID_CALLER -> "invalid_caller"
+    | INVALID_REQUEST_ID -> "invalid_request_id"
+    | CALLER_MISMATCH -> "caller_mismatch"
+    | DIRECTORY_REJECTED -> "directory_rejected"
+    | DIRECTORY_READ_FAILED -> "directory_read_failed"
   in
-  let state =
-    match status with
-    | "ready" | "ok" -> (
-        match optional_object_field body "summary" with
-        | Ok (Some s) ->
-            let gi k =
-              match optional_int_field s k with
-              | Ok (Some n) -> n
-              | Ok None | Error _ -> 0
-            in
+  match u.reason with None -> kind | Some reason -> kind ^ ": " ^ reason
+
+let decode_async_requests json =
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Async_requests_graphql_t.query_root) =
+    try
+      Ok
+        (Async_requests_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("asyncRequests GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("asyncRequests GraphQL JSON error: " ^ msg)
+  in
+  match root.Async_requests_graphql_t.async_requests with
+  | Async_requests_graphql_t.AsyncRequestsUnavailable u ->
+      Ok
+        {
+          state =
+            Async_unavailable
+              {
+                status = "unavailable";
+                error_detail = Some (async_requests_unavailable_detail u);
+              };
+          requests = [];
+        }
+  | AsyncRequestsReady ready ->
+      let* requests =
+        decode_list "asyncRequests.requests" decode_async_request_row
+          ready.requests
+      in
+      let runtime_owned =
+        List.length
+          (List.filter
+             (fun (r : Async_requests_graphql_t.async_request) ->
+               match r.worker_ownership with
+               | RUNTIME_OWNED -> true
+               | DISK_ONLY_OWNERSHIP_UNKNOWN -> false)
+             ready.requests)
+      in
+      let active = List.length requests in
+      Ok
+        {
+          state =
             Async_ready
               {
-                active = gi "active";
-                runtime_owned = gi "runtime_owned";
-                ownership_unknown = gi "ownership_unknown";
-                record_errors_count = gi "record_errors";
-              }
-        | Ok None | Error _ -> Async_unavailable { status; error_detail })
-    | _ -> Async_unavailable { status; error_detail }
-  in
-  Ok { state; requests }
+                active;
+                runtime_owned;
+                ownership_unknown = active - runtime_owned;
+                record_errors_count = ready.record_errors;
+              };
+          requests;
+        }
 
 type prompt_item = {
   key : string;

@@ -489,7 +489,7 @@ let test_pending_tool_result_rows_collapse_and_stay_addressable () =
     Inventory.For_testing.rows_for_queue_snapshot
       ~keeper_name:"waiting-inventory-tool-results"
       ~source:Event_queue_pending
-      ~next_action:"keeper_drain_event_queue"
+      ~next_action:Server_keeper_waiting_inventory.Keeper_drain_event_queue
       (State.pending_selections state)
   in
   match rows with

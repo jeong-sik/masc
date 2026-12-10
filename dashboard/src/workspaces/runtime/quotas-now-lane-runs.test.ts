@@ -72,10 +72,12 @@ describe('the Exact lane runs open now on the now tab (RFC quotas D13)', () => {
     expect(rows).toEqual([['candle_appraiser', '—'], ['librarian_exact', 'keeper-a']])
   })
 
-  it('keeps the last rows through a failed re-read and says when it last read', () => {
+  it('keeps the last rows through a failed re-read and says when it last read, once', () => {
     draw(valueOf(page([librarian('lib-1', NOW - 10)]), { refreshError: ERROR }))
     expect(host.querySelector('[data-testid="qo-now-lane-run-lib-1"]')).not.toBeNull()
-    expect(alert()).toMatch(/^읽기 실패 · 마지막 성공 .+ · run list read failed$/)
+    expect(text('qo-now-lane-runs-kept-failure')).toMatch(/^읽기 실패 · 마지막 성공 .+ · run list read failed$/)
+    // The tab head alerts it; the block says it without a second alert.
+    expect(alert()).toBeUndefined()
   })
 
   it('says the read failed with nothing kept, and never zero', () => {

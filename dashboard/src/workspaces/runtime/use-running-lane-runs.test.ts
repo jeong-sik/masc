@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache, type Observed } from '../../core'
 import { extractObserverTopics, type ObserverFrame } from '../../core/observer'
 import { html } from '../../lib/html'
-import { ok } from '../../lib/result'
+import { err, ok } from '../../lib/result'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import type { LaneRunsResponse } from '../../api/dashboard-exact-lane-runs'
 import { RUN_REGISTRY_CHANGED_TOPIC, useRunningLaneRuns } from './use-running-lane-runs'
@@ -96,6 +96,28 @@ describe('the open Exact lane runs the now tab reads (RFC quotas D13)', () => {
     act(() => { vi.advanceTimersByTime(249) })
     expect(apiGet).toHaveBeenCalledTimes(1)
     act(() => { vi.advanceTimersByTime(1) })
+    await settle()
+    expect(apiGet).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the last list through a re-read that fails for a passing reason', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    render(html`<${Probe} />`)
+    await settle()
+    apiGet.mockResolvedValue(err({ kind: 'network', status: null, code: 'offline', message: 'server away', retryable: true }))
+    emit({ type: RUN_REGISTRY_CHANGED_TOPIC, registry: 'exact_lane' })
+    act(() => { vi.advanceTimersByTime(250) })
+    await settle()
+    expect(apiGet).toHaveBeenCalledTimes(2)
+    expect(seen?.kind).toBe('value')
+    expect(seen?.kind === 'value' ? seen.refreshError?.message : null).toBe('server away')
+  })
+
+  it('reads again on a reconnect', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    render(html`<${Probe} />`)
+    await settle()
+    for (const listener of listeners.reconnect) listener()
     await settle()
     expect(apiGet).toHaveBeenCalledTimes(2)
   })

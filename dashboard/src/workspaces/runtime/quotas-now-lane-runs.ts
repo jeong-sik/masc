@@ -18,12 +18,12 @@ import {
   formatQuotaInstant,
   freshnessText,
   tabFreshness,
-  UNKNOWN_TIME,
 } from './quotas-freshness'
 import { readNotice } from './quotas-overview-parts'
 import {
   LANE_RUNS_RUNTIME_NOTE,
   LANE_RUNS_UNCOUNTED_NOTE,
+  NO_REQUESTER,
   runningLaneRunsView,
   type RunningLaneRunRow,
 } from './running-lane-runs-view'
@@ -38,7 +38,7 @@ function LaneRunLine(props: { readonly row: RunningLaneRunRow; readonly nowSec: 
   return html`
     <li className="qo-now-lane-run" data-testid=${`qo-now-lane-run-${row.runId}`}>
       <span className="qo-now-lane-run-lane mono">${row.lane}</span>
-      <span className="qo-now-lane-run-requester">${row.requester ?? UNKNOWN_TIME}</span>
+      <span className="qo-now-lane-run-requester">${row.requester ?? NO_REQUESTER}</span>
       <span className="qo-now-turn-moved tnum" title=${formatQuotaInstant(row.startedAt, nowSec)}>
         ${formatQuotaClock(row.startedAt, nowSec)} 시작
         <span className="qo-now-turn-ago"> (${formatRelativeSec(Math.max(0, Math.round(nowSec - row.startedAt)))})</span>
@@ -56,7 +56,8 @@ export function NowLaneRuns(props: NowLaneRunsProps) {
   if (runs.kind === 'absent') return null
   // A failed re-read keeps the last rows and says so above them, with the
   // last success; a failure with nothing kept says ✕ (D11). Both carry the
-  // reason. The words are the tab head's, for this read alone.
+  // reason. The words are the tab head's, for this read alone. The head
+  // already alerts a kept value's failure, so here it is a status, said once.
   const failure = runs.kind === 'failed' || (runs.kind === 'value' && runs.refreshError !== undefined)
     ? freshnessText(tabFreshness([runs]), nowSec)
     : null
@@ -72,7 +73,10 @@ export function NowLaneRuns(props: NowLaneRunsProps) {
         `}
       </header>
       ${runs.kind === 'loading' && readNotice({ kind: 'unread', text: freshnessText({ kind: 'unread' }, nowSec) })}
-      ${failure !== null && readNotice({ kind: 'failed', message: failure })}
+      ${failure !== null && runs.kind === 'failed' && readNotice({ kind: 'failed', message: failure })}
+      ${failure !== null && runs.kind === 'value' && html`
+        <p className="qo-note qo-note-failed" role="status" data-testid="qo-now-lane-runs-kept-failure">${failure}</p>
+      `}
       ${runs.kind === 'unreported' && readNotice({ kind: 'unread', text: formatObserved(runs) })}
       ${view !== null && html`
         ${view.older > 0 && html`
@@ -80,7 +84,7 @@ export function NowLaneRuns(props: NowLaneRunsProps) {
         `}
         ${view.rows.length > 0 && html`
           <ul className="qo-now-lane-run-rows" data-testid="qo-now-lane-runs-list" role="list">
-            ${view.rows.map((row) => html`<${LaneRunLine} key=${row.runId} row=${row} nowSec=${nowSec} />`)}
+            ${view.rows.map((row) => html`<${LaneRunLine} key=${row.key} row=${row} nowSec=${nowSec} />`)}
           </ul>
         `}
         <p className="qo-now-note" data-testid="qo-now-lane-runs-runtime">${LANE_RUNS_RUNTIME_NOTE}</p>

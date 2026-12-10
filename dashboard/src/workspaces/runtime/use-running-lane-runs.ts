@@ -23,12 +23,19 @@ import {
 import { observedAbsent, resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { apiGet } from '../../core/transport'
 import {
-  parseLaneRunsResponse,
-  runningLaneRunsPath,
+  laneRunsQuery,
+  parseRunningLaneRunsResponse,
   type LaneRunsResponse,
 } from '../../api/dashboard-exact-lane-runs'
 
 const RUNNING_LANE_RUNS_KEY = 'runtime:lane-runs:running'
+
+/** The runs open now in every registry the list reads: Exact output, Task
+ *  verification and Goal verification. One page at the server's ceiling
+ *  (`exact_lane_run_page_max`, 200); the server pages newest first, so a page
+ *  that has more leaves out the oldest. */
+const RUNNING_LANE_RUNS_PATH =
+  `/api/v1/dashboard/exact-lane-runs?${laneRunsQuery({ status: 'running', limit: 200 })}`
 
 /** The frame the server sends when a run registry changes. */
 export const RUN_REGISTRY_CHANGED_TOPIC = 'internal_agent_runs_changed'
@@ -45,7 +52,7 @@ export function loadRunningLaneRuns(reason: FetchReason): Promise<Observed<LaneR
   if (!canAccessAdmin(authSession.peek())) return Promise.resolve(observedAbsent(NEEDS_ADMIN))
   return resourceCache.fetch<LaneRunsResponse>(
     RUNNING_LANE_RUNS_KEY,
-    (signal) => apiGet<LaneRunsResponse>(runningLaneRunsPath(), { signal, decode: parseLaneRunsResponse }),
+    (signal) => apiGet<LaneRunsResponse>(RUNNING_LANE_RUNS_PATH, { signal, decode: parseRunningLaneRunsResponse }),
     { ttlMs: 15_000, topics: [RUN_REGISTRY_CHANGED_TOPIC], reason, retainOnRetryableError: true },
   )
 }

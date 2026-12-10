@@ -197,9 +197,6 @@ export function QuotasTab(props: WorkspaceViewProps) {
     ]
 
     if (canAccessAdmin(curSession)) {
-      // The open runs are drawn on the now tab alone, which reads them on
-      // mount and on the stream; the button reads them with the rest.
-      if (view === 'now') jobs.push(loadRunningLaneRuns(reason))
       jobs.push(
         loadRuntimeAccounts(reason),
         loadProviderUsageHistory(providerDays, reason),
@@ -363,6 +360,9 @@ export function QuotasTab(props: WorkspaceViewProps) {
     usage: [runtimeMetricsObs, keeperCostsObs, historyObs, accountsObs, resolvedObs],
   }
   const freshness = tabFreshness(tabReads[view])
+  // The open runs are drawn on the now tab alone, which reads them on mount
+  // and on the stream; the button reads them with the rest of that tab.
+  const refresh = () => Promise.all([loadAll('manual'), view === 'now' ? loadRunningLaneRuns('manual') : null])
   // A section that failed with nothing kept says so in its own alert. A kept
   // value hides its failure, so the head is the only place that says it.
   const headIsAlert = freshness.kind === 'failed' && freshness.lastSuccessAtMs !== null
@@ -382,7 +382,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
           </p>
         </div>
         <div style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-          <${RefreshButton} onRefresh=${() => loadAll('manual')} />
+          <${RefreshButton} onRefresh=${refresh} />
         </div>
       </header>
 

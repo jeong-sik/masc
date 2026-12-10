@@ -497,6 +497,17 @@ export function parseExactLaneRunsResponse(raw: unknown): DashboardExactLaneRuns
   }
 }
 
+// A page requested with status=running. A server that does not know the
+// filter answers every retained run, and a finished one would be drawn as
+// open, so such a page is refused like a page that ignored run_kind.
+export function parseRunningLaneRunsResponse(raw: unknown): LaneRunsResponse {
+  const page = parseLaneRunsResponse(raw)
+  page.runs.forEach((run, index) => {
+    if (run.status !== 'running') fail(`runs[${index}].status must be running on a status=running page`)
+  })
+  return page
+}
+
 export function parseExactLaneRunResponse(raw: unknown): ExactLaneRunRecord {
   const run = parseLaneRunResponse(raw)
   if (run.runKind !== 'exact_output') fail('root.run.run_kind must be exact_output')
@@ -545,15 +556,4 @@ export async function fetchExactLaneRuns(
     { signal: opts?.signal },
   )
   return parseExactLaneRunsResponse(raw)
-}
-
-/** The server's page ceiling for the run list (`exact_lane_run_page_max`). */
-export const RUNNING_LANE_RUNS_PAGE = 200
-
-/** The runs open now in every registry the list reads: Exact output, Task
- *  verification and Goal verification (Quotas RFC D13). One page at the
- *  server's ceiling; the server pages newest first, so a page that has more
- *  leaves out the oldest. Decode the answer with {@link parseLaneRunsResponse}. */
-export function runningLaneRunsPath(): string {
-  return `/api/v1/dashboard/exact-lane-runs?${laneRunsQuery({ status: 'running', limit: RUNNING_LANE_RUNS_PAGE })}`
 }

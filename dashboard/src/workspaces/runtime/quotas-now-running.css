@@ -122,5 +122,4 @@
     column-gap: var(--sp-3);
     row-gap: 2px;
   }
-  .qo-now-lane-run .qo-now-turn-moved { grid-column: 1 / -1; white-space: normal; }
 }

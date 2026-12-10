@@ -119,6 +119,7 @@ function renderFieldEditor(field: ConfigFieldSpec, currentText: string, setDraft
             fullKey=${field.full_key}
             choices=${kind.values}
             value=${currentText}
+            saved=${serializeConfigValue(field.current_value)}
             onPick=${setDraft}
           />
         `

@@ -109,6 +109,8 @@ export interface LaneOpenings {
   readonly first: { readonly position: number; readonly runtime: PickerRuntime } | null
   /** Candidates whose standing does not hold calls back. */
   readonly open: number
+  /** Candidates the document does not name: no standing either way. */
+  readonly unknown: number
 }
 
 /** What a lane's standings say, read in declared order. The standing does not
@@ -117,12 +119,17 @@ export interface LaneOpenings {
 export function laneOpenings(lane: PickerLane): LaneOpenings {
   let first: LaneOpenings['first'] = null
   let open = 0
+  let unknown = 0
   lane.candidates.forEach((candidate, index) => {
-    if (candidate.kind !== 'runtime' || holdsCallsBack(candidate.runtime.standing)) return
+    if (candidate.kind === 'unknown') {
+      unknown += 1
+      return
+    }
+    if (holdsCallsBack(candidate.runtime.standing)) return
     open += 1
     if (first === null) first = { position: index + 1, runtime: candidate.runtime }
   })
-  return { first, open }
+  return { first, open, unknown }
 }
 
 /** Splits the schema's choices into the picker's rows. `query` filters the

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch } from '../../core/auth'
+import type { ObserverFrame } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -10,6 +11,28 @@ import { standingShortLabel } from '../runtime/standing-view'
 import type { RuntimeResolvedPayload, RuntimeStanding } from '../runtime/types'
 import { KeeperRuntimePicker } from './keeper-runtime-picker'
 import { laneOpenings, runtimePickerRows } from './keeper-runtime-picker-model'
+
+const observerListeners = new Set<(frame: ObserverFrame) => void>()
+
+vi.mock('../../core/observer', async () => {
+  const actual = await vi.importActual<typeof import('../../core/observer')>('../../core/observer')
+  return {
+    ...actual,
+    subscribeObserverFrames: (listener: (frame: ObserverFrame) => void) => {
+      observerListeners.add(listener)
+      return () => {
+        observerListeners.delete(listener)
+      }
+    },
+  }
+})
+
+// As core/observer.ts dispatches a frame: the cache entries under its topics
+// go stale first, then the listeners run.
+function emitFrame(frame: ObserverFrame, topics: readonly string[]): void {
+  resourceCache.invalidateTopics(new Set(topics))
+  for (const listener of observerListeners) listener(frame)
+}
 
 const VERIFIED = standingOf('verified')
 const DEFERRED = standingOf('deferred', 'window', 1_900_000_000)
@@ -87,7 +110,8 @@ describe('runtimePickerRows', () => {
     expect(openings.open).toBe(1)
     expect(openings.first?.position).toBe(2)
     expect(openings.first?.runtime.id).toBe('live.a')
-    expect(laneOpenings({ ...team, candidates: team.candidates.slice(0, 1) })).toEqual({ first: null, open: 0 })
+    expect(openings.unknown).toBe(1)
+    expect(laneOpenings({ ...team, candidates: team.candidates.slice(0, 1) })).toEqual({ first: null, open: 0, unknown: 0 })
   })
 
   it('filters rows by name but keeps the current value', () => {
@@ -125,7 +149,7 @@ describe('KeeperRuntimePicker', () => {
     stubResolved(() => new Response(JSON.stringify(RESOLVED), { headers: { 'Content-Type': 'application/json' } }))
     const onPick = vi.fn()
     const view = render(html`
-      <${KeeperRuntimePicker} fullKey="runtime.assignments.runtime" choices=${CHOICES} value="live.same" onPick=${onPick} />
+      <${KeeperRuntimePicker} fullKey="runtime.assignments.runtime" choices=${CHOICES} value="live.same" saved="live.same" onPick=${onPick} />
     `)
 
     await view.findByText('레인 2개')
@@ -137,11 +161,47 @@ describe('KeeperRuntimePicker', () => {
     expect(view.container.querySelector('button[data-choice="live.same"]')?.getAttribute('aria-pressed')).toBe('true')
   })
 
+  it('reads the standing again when the server says it moved', async () => {
+    let reads = 0
+    const blocked = {
+      ...RESOLVED,
+      runtimes: RESOLVED.runtimes.map((rt) => (rt.id === 'live.a' ? { ...rt, standing: standingOf('blocked', 'credential') } : rt)),
+    }
+    stubResolved(() => {
+      reads += 1
+      return new Response(JSON.stringify(reads === 1 ? RESOLVED : blocked), { headers: { 'Content-Type': 'application/json' } })
+    })
+    const view = render(html`
+      <${KeeperRuntimePicker} fullKey="runtime.assignments.runtime" choices=${CHOICES} value="team" saved="team" onPick=${vi.fn()} />
+    `)
+    const teamRow = () => view.container.querySelector('button[data-choice="team"] .kp-rtpick-standing')?.textContent ?? ''
+    await waitFor(() => expect(teamRow()).toContain('model of live.a'))
+
+    emitFrame({ id: 'evt-1', event: 'invalidation', data: { topic: 'provider_standing' }, raw: '' }, ['provider_standing'])
+
+    await waitFor(() => expect(reads).toBe(2))
+    await waitFor(() => expect(teamRow()).not.toContain('model of live.a'))
+    expect(teamRow()).toContain('상태 모름 1개')
+  })
+
+  it('leaves the picked value alone when it is picked again, and marks a value not yet saved', async () => {
+    stubResolved(() => new Response(JSON.stringify(RESOLVED), { headers: { 'Content-Type': 'application/json' } }))
+    const onPick = vi.fn()
+    const view = render(html`
+      <${KeeperRuntimePicker} fullKey="runtime.assignments.runtime" choices=${CHOICES} value="team" saved="live.same" onPick=${onPick} />
+    `)
+
+    await view.findByText('고른 값 · 저장 전')
+    fireEvent.click(view.container.querySelector('button[data-choice="team"]') as HTMLButtonElement)
+    expect(onPick).not.toHaveBeenCalled()
+    expect(view.container.querySelector('.kp-rtpick-current')?.textContent).toContain('live.same')
+  })
+
   it('shows the plain list and says so when the runtime document cannot be read', async () => {
     stubResolved(() => new Response('{"error":"nope"}', { status: 500, headers: { 'Content-Type': 'application/json' } }))
     const onPick = vi.fn()
     const view = render(html`
-      <${KeeperRuntimePicker} fullKey="runtime.assignments.runtime" choices=${CHOICES} value="team" onPick=${onPick} />
+      <${KeeperRuntimePicker} fullKey="runtime.assignments.runtime" choices=${CHOICES} value="team" saved="team" onPick=${onPick} />
     `)
 
     await view.findByText('런타임 상태를 읽지 못했어요. 이름만 보여요.')

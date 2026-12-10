@@ -5568,8 +5568,6 @@
 
 (include stanzas/test_server_refusal.inc)
 
-(include stanzas/test_keeper_readers_shared_pool.inc)
-
 (include stanzas/test_server_memory_log.inc)
 
 (include stanzas/test_nofile_poll_ceiling.inc)

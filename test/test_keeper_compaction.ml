@@ -1054,8 +1054,9 @@ let test_bounded_anchor_across_epochs () =
          ~prefix:(Array.length (A.atoms_of_messages huge))
          huge)
   in
-  check bool "an unknown provider limit still bounds the anchor" true
-    (msg_bytes (C.anchor_to_message none_limit) <= C.default_anchor_max_bytes);
+  check bool "an unknown provider limit still bounds the anchor to the configured ceiling" true
+    (msg_bytes (C.anchor_to_message none_limit)
+     <= C.effective_anchor_budget (C.Provider_context_overflow { provider_limit_tokens = None }));
   check bool "and records the roll-off" true (Option.is_some none_limit.archived_epochs_through);
   let medium =
     List.concat

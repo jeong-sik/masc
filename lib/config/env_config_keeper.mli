@@ -86,6 +86,15 @@ module KeeperTurn : sig
   (** [MASC_KEEPER_ENABLE_THINKING]. [None] when unset or blank: the
       selected runtime keeps its provider default.
       @raise Env_config_core.Config_error on a malformed value. *)
+
+  val compaction_anchor_max_bytes_env : string
+  val compaction_anchor_max_bytes_toml_key : string
+
+  val compaction_anchor_max_bytes : unit -> int
+  (** [turn.compaction_anchor_max_bytes]: the largest compaction anchor a
+      Keeper's prompt carries, in bytes. The loader leaves the file's value in
+      the boot store under {!compaction_anchor_max_bytes_env}.
+      @raise Env_config_core.Config_error when the value is not positive. *)
 end
 
 (** {1 Keeper metrics rotation} *)

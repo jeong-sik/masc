@@ -100,11 +100,6 @@ val trigger_of_json : Yojson.Safe.t -> (compaction_trigger, string) result
     tagged with {!Runtime_model_input_tail_window.compaction_anchor_metadata}. *)
 val anchor_to_message : compaction_anchor -> Agent_core.Types.message
 
-(** Fallback anchor byte ceiling used when a [Provider_context_overflow]
-    trigger does not report an explicit provider token limit so pinned anchors
-    never grow unbounded across compaction epochs. *)
-val default_anchor_max_bytes : int
-
 val compaction_bytes_per_token : int
 val compaction_bytes_of_tokens : int -> int
 
@@ -114,8 +109,12 @@ val compaction_bytes_of_tokens : int -> int
 val anchor_budget_for_window : capacity_bytes:int -> reserved_bytes:int -> int
 
 (** The byte budget an anchor committed for [trigger] is bounded to:
-    [max_anchor_bytes] when given, otherwise {!anchor_budget_for_window} over
-    the window the trigger names. *)
+    [max_anchor_bytes] when given, otherwise [turn.compaction_anchor_max_bytes],
+    lowered to {!anchor_budget_for_window} over the window the trigger names
+    when that is smaller.
+    @raise Env_config_core.Config_error when the setting is not positive.
+    The loader refuses such a value at boot, so a running server does not
+    reach it. *)
 val effective_anchor_budget : ?max_anchor_bytes:int -> compaction_trigger -> int
 
 (** When [measure_message_bytes (anchor_to_message anchor)] exceeds
@@ -219,8 +218,8 @@ val prefix_eviction_of_window
     were pruned holds only newer turns.
 
     The new atoms are secret-redacted and archived verbatim. The committed
-    anchor is always bounded via {!bound_anchor_to_budget} (falling back to
-    {!default_anchor_max_bytes} when no provider limit is known). *)
+    anchor is always bounded via {!bound_anchor_to_budget} to
+    {!effective_anchor_budget}. *)
 val compact_evicted_messages
   :  ?redact:Keeper_secret_redaction.t
   -> ?max_anchor_bytes:int

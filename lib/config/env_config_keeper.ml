@@ -115,6 +115,24 @@ module KeeperTurn = struct
     | From_toml (Config_boot_overrides.Int _ | Config_boot_overrides.Float _) ->
       Some (get_bool ~default:false env_name)
   ;;
+
+  let compaction_anchor_max_bytes_env = "MASC_KEEPER_COMPACTION_ANCHOR_MAX_BYTES"
+  let compaction_anchor_max_bytes_toml_key = "turn.compaction_anchor_max_bytes"
+
+  (* The default is in the runtime.toml this build carries, under [turn]. *)
+  let compaction_anchor_max_bytes () =
+    let value =
+      get_int
+        ~default:(Shipped_runtime_toml.int compaction_anchor_max_bytes_toml_key)
+        compaction_anchor_max_bytes_env
+    in
+    if value > 0
+    then value
+    else
+      raise
+        (Env_config_core.Config_error
+           (compaction_anchor_max_bytes_env ^ " must be a positive integer"))
+  ;;
 end
 
 (** {1 Keeper Metrics Rotation Configuration} *)

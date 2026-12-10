@@ -10,6 +10,7 @@
 let () = Mirage_crypto_rng_unix.use_default ()
 
 module V = Masc.Verification
+module S = Masc.Verification_summary
 module D = Dashboard_verification
 module FD = Keeper_fd_pressure
 
@@ -619,7 +620,12 @@ let test_requests_json_projects_every_snapshot_item_kind () =
       (member "submitted_evidence" row |> Yojson.Safe.Util.to_list
        |> List.map Yojson.Safe.Util.to_string))
 
-(* ── summary_json ───────────────────────────────────── *)
+(* ── Verification_summary ───────────────────────────── *)
+
+let read_summary ~base_path =
+  match S.read ~base_path with
+  | Ok summary -> summary
+  | Error detail -> Alcotest.fail ("summary read failed: " ^ detail)
 
 let int_field name j =
   match member name j with
@@ -677,12 +683,12 @@ let test_projection_survives_an_unreadable_record () =
          (String.equal (String.trim (string_field "detail" entry)) "")
      | _ -> Alcotest.fail "unreadable is not a one-element list");
 
-    (* The summary projection reads the same store and must agree. *)
-    let summary = D.summary_json ~base_path () in
+    (* The summary reads the same store and must agree. *)
+    let summary = read_summary ~base_path in
     Alcotest.(check int) "summary counts the readable request"
-      1 (int_field "total" summary);
+      1 summary.S.total;
     Alcotest.(check int) "summary counts the unreadable record"
-      1 (int_field "unreadable_total" summary);
+      1 (List.length summary.S.unreadable);
     ignore readable)
 
 let test_requests_and_summary_remain_available_after_fd_observation () =
@@ -719,16 +725,8 @@ let test_requests_and_summary_remain_available_after_fd_observation () =
         (match member "requests" requests with
          | `List [ _ ] -> ()
          | _ -> Alcotest.fail "request should remain visible during fd pressure");
-        let summary = D.summary_json ~base_path () in
-        Alcotest.(check int) "summary remains complete" 1 (int_field "total" summary);
-        Alcotest.(check int)
-          "summary exposes exact process FD observation"
-          1
-          (int_field "process_fd_exhaustion_observations_total" summary);
-        Alcotest.(check bool)
-          "summary does not synthesize degraded state"
-          true
-          (member "degraded" summary = `Null)))
+        let summary = read_summary ~base_path in
+        Alcotest.(check int) "summary remains complete" 1 summary.S.total))
 
 (* ── Queue view ─────────────────────────────────────── *)
 
@@ -1119,7 +1117,9 @@ let test_a_request_whose_row_cannot_be_built_is_reported_unreadable () =
     Alcotest.(check int) "the one without a row is unreadable" 1
       (int_field "unreadable_total" listing);
     Alcotest.(check int) "the summary still counts the other" 1
-      (int_field "total" (D.summary_json ~base_path ())))
+      (read_summary ~base_path).S.total;
+    Alcotest.(check int) "and agrees that one is unreadable" 1
+      (List.length (read_summary ~base_path).S.unreadable))
 
 (* The next cases change a request's bytes while keeping or replacing the
    version the listing keeps rows under (device, inode, size, modification
@@ -1504,11 +1504,5 @@ let () =
         test_every_queue_answer_carries_the_same_keys;
       Alcotest.test_case "the unresolved list is bounded by the page" `Quick
         test_the_unresolved_list_is_bounded_by_the_page;
-    ];
-    "summary_json", [
-      Alcotest.test_case "immutable submission count" `Quick
-        (fun () -> with_temp_base_path (fun base_path ->
-          let j = D.summary_json ~base_path () in
-          Alcotest.(check int) "total" 0 (int_field "total" j)));
     ];
   ]

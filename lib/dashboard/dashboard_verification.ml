@@ -245,21 +245,14 @@ type listed = {
 }
 
 let listed_of_request (req : V.verification_request) =
-  match request_to_json req with
-  | row ->
-    Ok
+  Result.map
+    (fun () ->
       { listed_id = req.V.id
       ; listed_task_id = req.V.task_id
       ; listed_created_at = req.V.created_at
-      ; row
-      }
-  | exception Unix.Unix_error (error, call, _) ->
-    Error
-      (Printf.sprintf
-         "verification %s cannot be shown: %s: %s"
-         req.V.id
-         call
-         (Unix.error_message error))
+      ; row = request_to_json req
+      })
+    (V.check_shown req)
 
 let listed_requests : listed V.listing = V.listing ~project:listed_of_request ()
 
@@ -427,13 +420,4 @@ let requests_json ~base_path ?task_id ?limit ?offset ?view () : Yojson.Safe.t =
      ]
      @ view_fields
      @ unreadable_fields read
-     @ fd_pressure_fields ())
-
-let summary_json ~base_path () : Yojson.Safe.t =
-  let scan = load_scan ~base_path () in
-  `Assoc
-    ([ ("updated_at", `String (Masc_domain.now_iso ()))
-     ; ("total", `Int (List.length scan.V.readable))
-     ]
-     @ unreadable_fields scan
      @ fd_pressure_fields ())

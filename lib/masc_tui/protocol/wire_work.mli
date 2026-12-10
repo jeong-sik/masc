@@ -897,13 +897,26 @@ type verification_evidence_bundle = {
   items : verification_evidence_item list;
 }
 
+type verification_unreadable = {
+  unreadable_path : string;
+  unreadable_detail : string;
+}
+
+type fd_observation = {
+  process_exhaustion_total : int;
+  system_exhaustion_total : int;
+  last_exhaustion_at : float option;
+  external_warn_total : int;
+  external_crit_total : int;
+  last_external_signal_at : float option;
+  last_external_signal_reason : string option;
+}
+
 type verification_summary = {
   updated_at : string;
   total : int;
-  pending : int option;
-  approved : int option;
-  rejected : int option;
-  raw : Yojson.Safe.t;
+  unreadable : verification_unreadable list;
+  fd_observation : fd_observation;
 }
 
 type tla_spec_entry = {

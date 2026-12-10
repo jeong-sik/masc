@@ -2346,6 +2346,50 @@ let test_harness_health_query () =
   Alcotest.(check int) "out-of-range window has 0 verdicts" 0
     (empty_window |> member "calibration" |> member "totalVerdicts" |> to_int)
 
+let test_verification_summary_query () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path:_ ~config ->
+  Alcotest.(check bool)
+    "field_permissions declares Query.verificationSummary as CanReadState"
+    true
+    (List.exists
+       (fun (parent, field, perm) ->
+         parent = "Query"
+         && field = "verificationSummary"
+         && perm = Masc_domain.CanReadState)
+       Graphql_api.field_permissions);
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let summary =
+    exec_ok ~config ~caller:worker
+      "{ verificationSummary { __typename ... on VerificationSummary { total \
+       unreadable { path detail } fdObservation { processExhaustionTotal \
+       lastExhaustionAt } } } }"
+    |> member "data" |> member "verificationSummary"
+  in
+  Alcotest.(check string)
+    "a signed-in reader gets the summary member" "VerificationSummary"
+    (summary |> member "__typename" |> to_string);
+  Alcotest.(check int)
+    "a fresh store holds no request" 0
+    (summary |> member "total" |> to_int);
+  Alcotest.(check int)
+    "and no unreadable file" 0
+    (summary |> member "unreadable" |> to_list |> List.length);
+  Alcotest.(check bool)
+    "the fd observation counts are non-negative" true
+    (summary |> member "fdObservation" |> member "processExhaustionTotal"
+     |> to_int >= 0);
+  let player =
+    { (make_worker_caller ~narrowing:Auth.Unnarrowed ()) with
+      Auth_gate.role = Masc_domain.Player }
+  in
+  let denied =
+    exec_ok ~config ~caller:player "{ verificationSummary { __typename } }"
+  in
+  Alcotest.(check bool)
+    "a Player is refused" true
+    (List.length (denied |> member "errors" |> to_list) >= 1)
+
 let test_harness_health_validation_and_cache () =
   with_workspace @@ fun ~base_path ~config ->
   let open Yojson.Safe.Util in
@@ -7145,6 +7189,10 @@ let () =
             test_goals_player_denied_worker_allowed
         ; test_case "player denied and worker allowed on Query.keeperGroups" `Quick
             test_keeper_groups_player_denied_worker_allowed
+        ] )
+    ; ( "verificationSummary"
+      , [ test_case "counts the request store, refuses a Player"
+            `Quick test_verification_summary_query
         ] )
     ; ( "tasks"
       , [ test_case "all 6 TaskLifecycle variants, goalId, contract, and TasksBacklogUnavailable"

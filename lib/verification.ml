@@ -278,6 +278,17 @@ let load_request base_path req_id =
   else
     Error (Printf.sprintf "Verification %s not found" req_id)
 
+let check_shown (req : verification_request) =
+  match Masc_domain.iso8601_of_unix_seconds req.created_at with
+  | (_ : string) -> Ok ()
+  | exception Unix.Unix_error (error, call, _) ->
+    Error
+      (Printf.sprintf
+         "verification %s cannot be shown: %s: %s"
+         req.id
+         call
+         (Unix.error_message error))
+
 let unreadable_to_yojson { unreadable_path; unreadable_detail } =
   `Assoc
     [ ("path", `String unreadable_path);

@@ -2,7 +2,6 @@
     TLA+ verification dashboard surface.
 
     - [GET /api/v1/verification/requests] — immutable verification submissions.
-    - [GET /api/v1/verification/summary] — submission count.
     - [GET /api/v1/verification/evidence] — token-bound CanAdmin evidence for
       an exact Task and verification submission, including historical requests.
     - [POST /api/v1/verification/verdict] — token-bound CanAdmin verdict.

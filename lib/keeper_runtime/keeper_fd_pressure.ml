@@ -29,6 +29,16 @@ type external_level =
   | External_warn
   | External_crit
 
+type observation =
+  { process_fd_exhaustion_observations_total : int
+  ; system_fd_exhaustion_observations_total : int
+  ; last_fd_exhaustion_ts : float option
+  ; external_warn_total : int
+  ; external_crit_total : int
+  ; last_external_signal_ts : float option
+  ; last_external_signal_reason : string option
+  }
+
 let process_fd_exhaustion_total = Atomic.make 0
 let system_fd_exhaustion_total = Atomic.make 0
 let last_fd_exhaustion_ts = Atomic.make None
@@ -102,18 +112,27 @@ let option_string_to_yojson = function
   | None -> `Null
 ;;
 
+let observation () =
+  { process_fd_exhaustion_observations_total = Atomic.get process_fd_exhaustion_total
+  ; system_fd_exhaustion_observations_total = Atomic.get system_fd_exhaustion_total
+  ; last_fd_exhaustion_ts = Atomic.get last_fd_exhaustion_ts
+  ; external_warn_total = Atomic.get external_warn_total
+  ; external_crit_total = Atomic.get external_crit_total
+  ; last_external_signal_ts = Atomic.get last_external_signal_ts
+  ; last_external_signal_reason = Atomic.get last_external_signal_reason
+  }
+;;
+
 let projection_fields () =
+  let o = observation () in
   [ "mode", `String "observation_only"
-  ; ( "process_fd_exhaustion_observations_total"
-    , `Int (Atomic.get process_fd_exhaustion_total) )
-  ; ( "system_fd_exhaustion_observations_total"
-    , `Int (Atomic.get system_fd_exhaustion_total) )
-  ; "last_fd_exhaustion_ts", option_float_to_yojson (Atomic.get last_fd_exhaustion_ts)
-  ; "external_warn_total", `Int (Atomic.get external_warn_total)
-  ; "external_crit_total", `Int (Atomic.get external_crit_total)
-  ; "last_external_signal_ts", option_float_to_yojson (Atomic.get last_external_signal_ts)
-  ; ( "last_external_signal_reason"
-    , option_string_to_yojson (Atomic.get last_external_signal_reason) )
+  ; "process_fd_exhaustion_observations_total", `Int o.process_fd_exhaustion_observations_total
+  ; "system_fd_exhaustion_observations_total", `Int o.system_fd_exhaustion_observations_total
+  ; "last_fd_exhaustion_ts", option_float_to_yojson o.last_fd_exhaustion_ts
+  ; "external_warn_total", `Int o.external_warn_total
+  ; "external_crit_total", `Int o.external_crit_total
+  ; "last_external_signal_ts", option_float_to_yojson o.last_external_signal_ts
+  ; "last_external_signal_reason", option_string_to_yojson o.last_external_signal_reason
   ]
 ;;
 

@@ -1,0 +1,46 @@
+(* TUI read model for GraphQL [Query.verificationSummary].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [verification_summary_graphql_query.ml] and
+   [verification_summary_graphql_query.mli].
+
+   Do NOT attach an [adapter.ocaml] to union types here:
+   [Planning_graphql_normalize] rewrites GraphQL union objects
+   [{"__typename":"T", ...}] into atdgen's native [["T", {...}]] form before
+   decoding (RFC §3.4). *)
+
+type unreadable_request = {
+  path : string;
+  detail : string;
+}
+
+type fd_observation = {
+  process_exhaustion_total <json name="processExhaustionTotal"> : int;
+  system_exhaustion_total <json name="systemExhaustionTotal"> : int;
+  last_exhaustion_at <json name="lastExhaustionAt"> : float nullable;
+  external_warn_total <json name="externalWarnTotal"> : int;
+  external_crit_total <json name="externalCritTotal"> : int;
+  last_external_signal_at <json name="lastExternalSignalAt"> : float nullable;
+  last_external_signal_reason <json name="lastExternalSignalReason"> : string nullable;
+}
+
+type verification_summary = {
+  generated_at <json name="generatedAt"> : string;
+  total : int;
+  unreadable : unreadable_request list;
+  fd_observation <json name="fdObservation"> : fd_observation;
+}
+
+type verification_summary_unavailable = {
+  detail : string;
+}
+
+type verification_summary_result = [
+  | VerificationSummary <json name="VerificationSummary"> of verification_summary
+  | VerificationSummaryUnavailable <json name="VerificationSummaryUnavailable"> of verification_summary_unavailable
+] <ocaml repr="classic">
+
+type query_root = {
+  verification_summary <json name="verificationSummary"> : verification_summary_result;
+}

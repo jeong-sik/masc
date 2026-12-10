@@ -61,6 +61,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "verificationRuns", Masc_domain.CanReadState)
   ; ("Query", "verificationSpecs", Masc_domain.CanReadState)
   ; ("Query", "verificationTlcResults", Masc_domain.CanReadState)
+  ; ("Query", "verificationSummary", Masc_domain.CanReadState)
   ; ("Query", "goalVerificationRuns", Masc_domain.CanReadState)
   ; ("Query", "runtimeObservables", Masc_domain.CanReadState)
   ; ("Query", "mcpClients", Masc_domain.CanReadState)
@@ -4590,6 +4591,127 @@ let verification_tlc_results_snapshot_typ =
             s.vtr_entries)
       ]
 
+(* The request store, counted. [generatedAt] is read when the answer is built,
+   as [VerificationRunsSnapshot.generatedAt] is. *)
+type verification_summary_snapshot = {
+  vs_generated_at : string;
+  vs_summary : Verification_summary.t;
+  vs_fd_observation : Keeper_fd_pressure.observation;
+}
+
+let verification_unreadable_request_typ =
+  Schema.obj "VerificationUnreadableRequest"
+    ~fields:
+      [ Schema.field "path"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (u : Verification.unreadable_request) ->
+            u.Verification.unreadable_path)
+      ; Schema.field "detail"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (u : Verification.unreadable_request) ->
+            u.Verification.unreadable_detail)
+      ]
+
+let fd_observation_typ =
+  Schema.obj "FdObservation"
+    ~doc:
+      "What this process has observed about file-descriptor pressure. It is a \
+       record of facts and changes nothing a Keeper does."
+    ~fields:
+      [ Schema.field "processExhaustionTotal"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : Keeper_fd_pressure.observation) ->
+            o.Keeper_fd_pressure.process_fd_exhaustion_observations_total)
+      ; Schema.field "systemExhaustionTotal"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : Keeper_fd_pressure.observation) ->
+            o.Keeper_fd_pressure.system_fd_exhaustion_observations_total)
+      ; Schema.field "lastExhaustionAt"
+          ~typ:Schema.float
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : Keeper_fd_pressure.observation) ->
+            o.Keeper_fd_pressure.last_fd_exhaustion_ts)
+      ; Schema.field "externalWarnTotal"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : Keeper_fd_pressure.observation) ->
+            o.Keeper_fd_pressure.external_warn_total)
+      ; Schema.field "externalCritTotal"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : Keeper_fd_pressure.observation) ->
+            o.Keeper_fd_pressure.external_crit_total)
+      ; Schema.field "lastExternalSignalAt"
+          ~typ:Schema.float
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : Keeper_fd_pressure.observation) ->
+            o.Keeper_fd_pressure.last_external_signal_ts)
+      ; Schema.field "lastExternalSignalReason"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : Keeper_fd_pressure.observation) ->
+            o.Keeper_fd_pressure.last_external_signal_reason)
+      ]
+
+let verification_summary_snapshot_typ =
+  Schema.obj "VerificationSummary"
+    ~fields:
+      [ Schema.field "generatedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : verification_summary_snapshot) ->
+            s.vs_generated_at)
+      ; Schema.field "total"
+          ~typ:(Schema.non_null Schema.int)
+          ~doc:"Requests the current schema could read."
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : verification_summary_snapshot) ->
+            s.vs_summary.Verification_summary.total)
+      ; Schema.field "unreadable"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null verification_unreadable_request_typ)))
+          ~doc:
+            "Stored files the current schema could not read. They are listed \
+             beside total, so one bad file does not hide the others."
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : verification_summary_snapshot) ->
+            s.vs_summary.Verification_summary.unreadable)
+      ; Schema.field "fdObservation"
+          ~typ:(Schema.non_null fd_observation_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : verification_summary_snapshot) ->
+            s.vs_fd_observation)
+      ]
+
+let verification_summary_unavailable_typ =
+  Schema.obj "VerificationSummaryUnavailable"
+    ~doc:
+      "The request directory itself could not be listed, so neither the total \
+       nor the unreadable files are known."
+    ~fields:
+      [ Schema.field "detail"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (detail : string) -> detail)
+      ]
+
+let verification_summary_result_typ :
+    (ctx, [ `VerificationSummaryResult ]) Schema.abstract_typ =
+  Schema.union "VerificationSummaryResult"
+
+let verification_summary_as_snapshot =
+  Schema.add_type verification_summary_result_typ
+    verification_summary_snapshot_typ
+
+let verification_summary_as_unavailable =
+  Schema.add_type verification_summary_result_typ
+    verification_summary_unavailable_typ
+
 let tasks_snapshot_typ =
   Schema.obj "TasksSnapshot"
     ~fields:
@@ -8786,6 +8908,32 @@ let schema : ctx Schema.schema =
                        vtr_results_dir = snapshot.results_dir;
                        vtr_entries = snapshot.entries;
                      })))
+    ; Schema.io_field "verificationSummary"
+        ~typ:(Schema.non_null verification_summary_result_typ)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"verificationSummary"
+          with
+          | Error msg -> Error msg
+          | Ok live ->
+              (* The directory scan reads files, so it runs on the I/O pool. *)
+              Ok
+                (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                   (fun () ->
+                     match
+                       Verification_summary.read
+                         ~base_path:live.workspace_config.base_path
+                     with
+                     | Error detail ->
+                         verification_summary_as_unavailable detail
+                     | Ok summary ->
+                         verification_summary_as_snapshot
+                           {
+                             vs_generated_at = Masc_domain.now_iso ();
+                             vs_summary = summary;
+                             vs_fd_observation = Keeper_fd_pressure.observation ();
+                           })))
     ; Schema.io_field "goalVerificationRuns"
         ~typ:(Schema.non_null goal_verification_runs_snapshot_typ)
         ~args:Arg.[]

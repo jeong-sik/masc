@@ -799,14 +799,23 @@ let test_skill_and_exact_run_and_file_and_verification_inspectors () =
          {
            updated_at = "2026-12-01T12:00:00Z";
            total = 10;
-           pending = Some 2;
-           approved = Some 7;
-           rejected = Some 1;
-           raw =
-             `Assoc
-               [
-                 ("very_long_summary_key", `String (String.make 120 'u'));
-               ];
+           unreadable =
+             [
+               {
+                 unreadable_path = "/very/long/path/" ^ String.make 120 'u';
+                 unreadable_detail = "한글 detail " ^ String.make 120 'd';
+               };
+             ];
+           fd_observation =
+             {
+               process_exhaustion_total = 1;
+               system_exhaustion_total = 2;
+               last_exhaustion_at = Some 1.7e9;
+               external_warn_total = 3;
+               external_crit_total = 4;
+               last_external_signal_at = None;
+               last_external_signal_reason = Some (String.make 120 'r');
+             };
          }
     |> Work_store.apply_verification_specs ~observed_at:t0
          {

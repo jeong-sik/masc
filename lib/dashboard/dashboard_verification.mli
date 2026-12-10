@@ -73,6 +73,3 @@ val requests_json :
     pressing a key through history; not acceptable for a consumer that walks
     every page to build a record from it. Such a consumer needs a cursor, not
     this. *)
-
-(** Summary of immutable submissions: update time and total count only. *)
-val summary_json : base_path:string -> unit -> Yojson.Safe.t

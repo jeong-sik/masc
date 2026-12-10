@@ -2500,7 +2500,7 @@ let verification_evidence_path ~task_id ~verification_id =
   Printf.sprintf "/api/v1/verification/evidence?task_id=%s&verification_id=%s"
     (percent_encode task_id) (percent_encode verification_id)
 
-let verification_summary_path = "/api/v1/verification/summary"
+let verification_summary_path = Verification_summary_graphql_query.get_path
 let verification_specs_path = Verification_specs_graphql_query.get_path
 let verification_tlc_results_path =
   Verification_tlc_results_graphql_query.get_path
@@ -2738,13 +2738,26 @@ type verification_evidence_bundle = {
   items : verification_evidence_item list;
 }
 
+type verification_unreadable = {
+  unreadable_path : string;
+  unreadable_detail : string;
+}
+
+type fd_observation = {
+  process_exhaustion_total : int;
+  system_exhaustion_total : int;
+  last_exhaustion_at : float option;
+  external_warn_total : int;
+  external_crit_total : int;
+  last_external_signal_at : float option;
+  last_external_signal_reason : string option;
+}
+
 type verification_summary = {
   updated_at : string;
   total : int;
-  pending : int option;
-  approved : int option;
-  rejected : int option;
-  raw : Yojson.Safe.t;
+  unreadable : verification_unreadable list;
+  fd_observation : fd_observation;
 }
 
 type tla_spec_entry = {
@@ -2923,37 +2936,71 @@ let decode_verification_evidence json =
         }
   | other -> Error (Printf.sprintf "unknown verification evidence access %S" other)
 
+let require_summary_count path n =
+  if n < 0 then
+    Error (Printf.sprintf "verificationSummary.%s must not be negative" path)
+  else Ok n
+
+let require_summary_nonblank path s =
+  if String.equal (String.trim s) "" then
+    Error (Printf.sprintf "verificationSummary.%s must not be blank" path)
+  else Ok s
+
+let decode_verification_unreadable
+    (row : Verification_summary_graphql_t.unreadable_request) =
+  let* path = require_summary_nonblank "unreadable[].path" row.path in
+  Ok { unreadable_path = path; unreadable_detail = row.detail }
+
+let decode_fd_observation (o : Verification_summary_graphql_t.fd_observation) =
+  let* process_exhaustion_total =
+    require_summary_count "fdObservation.processExhaustionTotal"
+      o.process_exhaustion_total
+  in
+  let* system_exhaustion_total =
+    require_summary_count "fdObservation.systemExhaustionTotal"
+      o.system_exhaustion_total
+  in
+  let* external_warn_total =
+    require_summary_count "fdObservation.externalWarnTotal" o.external_warn_total
+  in
+  let* external_crit_total =
+    require_summary_count "fdObservation.externalCritTotal" o.external_crit_total
+  in
+  Ok
+    {
+      process_exhaustion_total;
+      system_exhaustion_total;
+      last_exhaustion_at = o.last_exhaustion_at;
+      external_warn_total;
+      external_crit_total;
+      last_external_signal_at = o.last_external_signal_at;
+      last_external_signal_reason = o.last_external_signal_reason;
+    }
+
 let decode_verification_summary json =
-  let* _, body = unwrap_v2_or_raw json in
-  let updated_at =
-    match optional_string_field body "updated_at" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Verification_summary_graphql_t.query_root) =
+    try
+      Ok
+        (Verification_summary_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("verificationSummary GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("verificationSummary GraphQL JSON error: " ^ msg)
   in
-  let total = int_or_0 body "total" in
-  let counts_obj =
-    match optional_object_field body "counts" with
-    | Ok (Some o) -> o
-    | Ok None | Error _ -> (
-        match optional_object_field body "by_status" with
-        | Ok (Some o) -> o
-        | Ok None | Error _ -> body)
-  in
-  let opt_int obj k =
-    match optional_int_field obj k with Ok v -> v | Error _ -> None
-  in
-  let pending = opt_int counts_obj "pending" in
-  let approved =
-    match opt_int counts_obj "approved" with
-    | Some _ as v -> v
-    | None -> opt_int counts_obj "passed"
-  in
-  let rejected =
-    match opt_int counts_obj "rejected" with
-    | Some _ as v -> v
-    | None -> opt_int counts_obj "failed"
-  in
-  Ok { updated_at; total; pending; approved; rejected; raw = body }
+  match root.Verification_summary_graphql_t.verification_summary with
+  | Verification_summary_graphql_t.VerificationSummaryUnavailable u ->
+      Error ("verification summary unavailable: " ^ u.detail)
+  | Verification_summary_graphql_t.VerificationSummary s ->
+      let* total = require_summary_count "total" s.total in
+      let* unreadable =
+        decode_list "verificationSummary.unreadable"
+          decode_verification_unreadable s.unreadable
+      in
+      let* fd_observation = decode_fd_observation s.fd_observation in
+      Ok { updated_at = s.generated_at; total; unreadable; fd_observation }
 
 let decode_tla_spec_entry_graphql
     (row : Verification_specs_graphql_t.verification_spec) :

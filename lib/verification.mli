@@ -68,6 +68,12 @@ val delete_request : string -> string -> (unit, string) result
 
 val load_request : string -> string -> (verification_request, string) result
 
+val check_shown : verification_request -> (unit, string) result
+(** [Error] when [created_at] is outside the range [Unix.gmtime] can
+    represent, so no reader can show the request. Every reader that lists the
+    request store projects through this, so they agree on which requests are
+    unreadable. *)
+
 type 'a listing
 (** The projections one reader keeps from the request files, each for the
     version of the file (device, inode, size, modification time) it came from,

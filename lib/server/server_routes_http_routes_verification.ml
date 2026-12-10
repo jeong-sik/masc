@@ -6,7 +6,6 @@
 
     - [GET /api/v1/verification/requests] — immutable verification submissions
       (see {!Dashboard_verification}).
-    - [GET /api/v1/verification/summary] — immutable submission count.
     - [GET /api/v1/verification/evidence] — exact retained Task/submission
       evidence for an authenticated operator.
     - [POST /api/v1/verification/verdict] — authenticated operator verdict.
@@ -498,11 +497,6 @@ let add_routes router =
                 ?task_id ?limit ?offset ~view ()
             in
             Http.Response.json_value ~compress:true ~request:req json reqd)
-       )
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/verification/summary" (fun state req reqd ->
-         let base_path = (Mcp_server.workspace_config state).base_path in
-         let json = Dashboard_verification.summary_json ~base_path () in
-         Http.Response.json_value ~compress:true ~request:req json reqd
        )
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/verification/evidence" (fun state operator_id req reqd ->
             let request = req in let config = Mcp_server.workspace_config state in

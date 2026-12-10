@@ -129,6 +129,16 @@ type EvidenceUnresolvable {
   text: String!
 }
 
+type FdObservation {
+  processExhaustionTotal: Int!
+  systemExhaustionTotal: Int!
+  lastExhaustionAt: Float
+  externalWarnTotal: Int!
+  externalCritTotal: Int!
+  lastExternalSignalAt: Float
+  lastExternalSignalReason: String
+}
+
 type GateApprovalQueue {
   depth: Int!
   p50WaitSec: Float
@@ -1690,6 +1700,7 @@ type Query {
   verificationRuns: VerificationRunsResult!
   verificationSpecs: VerificationSpecsSnapshot!
   verificationTlcResults: VerificationTlcResultsSnapshot!
+  verificationSummary: VerificationSummaryResult!
   goalVerificationRuns: GoalVerificationRunsSnapshot!
   runtimeObservables: RuntimeObservablesSnapshot!
   mcpClients: McpClientsSnapshot!
@@ -2203,6 +2214,19 @@ type VerificationSpecsSnapshot {
   entries: [VerificationSpec!]!
 }
 
+type VerificationSummary {
+  generatedAt: String!
+  total: Int!
+  unreadable: [VerificationUnreadableRequest!]!
+  fdObservation: FdObservation!
+}
+
+union VerificationSummaryResult = VerificationSummary | VerificationSummaryUnavailable
+
+type VerificationSummaryUnavailable {
+  detail: String!
+}
+
 type VerificationTlcResult {
   specName: String!
   cfgName: String!
@@ -2244,4 +2268,9 @@ type VerificationToolObservation {
   outputTruncated: Boolean!
   durationMs: Float!
   finishedAt: Float!
+}
+
+type VerificationUnreadableRequest {
+  path: String!
+  detail: String!
 }

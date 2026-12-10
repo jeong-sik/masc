@@ -30,7 +30,22 @@ val engage_external : reason:string -> level:external_level -> ts:float -> unit 
     [(level, ts)] observations are idempotent. It never changes Keeper
     execution. *)
 
+type observation =
+  { process_fd_exhaustion_observations_total : int
+  ; system_fd_exhaustion_observations_total : int
+  ; last_fd_exhaustion_ts : float option
+  ; external_warn_total : int
+  ; external_crit_total : int
+  ; last_external_signal_ts : float option
+  ; last_external_signal_reason : string option
+  }
+(** What this process has observed about descriptor pressure. Nothing here
+    changes Keeper execution. *)
+
+val observation : unit -> observation
+
 val projection_fields : unit -> (string * Yojson.Safe.t) list
+(** {!observation} as JSON, with [mode = "observation_only"]. *)
 val reset_for_tests : unit -> unit
 
 val process_nofile_soft_limit : unit -> int option

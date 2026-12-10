@@ -3098,6 +3098,34 @@ describe('PatchbayRack DOM integration', () => {
     expect(leavePage()).toBe(false)
   })
 
+  it('reads the clock again with the patches, so a cable that rang between two ticks is drawn 지금 흐름', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const tick = 1_800_000_000
+      vi.setSystemTime(tick * 1000)
+      const rang = storedWithCable()
+      const next = {
+        current: {
+          ...rang,
+          patches: [{
+            ...rang.patches[0]!,
+            cables: rang.patches[0]!.cables.map((c) => ({ ...c, lastFiredAt: tick + 5.5, lastSubjectKey: 'task-1' })),
+          }],
+        },
+      }
+      const { send } = await mountListening(storedWithCable(), next)
+      expect(container.querySelector('[data-testid="patchbay-cable-stored-cable"]')?.getAttribute('data-flow-state')).toBe('warm')
+      // 5.5 s after the last tick the cable rings and the server says so; the next tick is 4.5 s away.
+      vi.setSystemTime((tick + 5.5) * 1000)
+      await send(patchbayChanged())
+      await waitFor(() => {
+        expect(container.querySelector('[data-testid="patchbay-cable-stored-cable"]')?.getAttribute('data-flow-state')).toBe('live')
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps unsaved edits through an announced change and says nothing about it', async () => {
     const next = { current: blankRackSnapshot() }
     const { transport, send } = await mountListening(blankRackSnapshot(), next)
@@ -3963,7 +3991,7 @@ describe('PatchbayRack DOM integration', () => {
       expect(onRack('pb-preset-apply')).toBeNull()
     })
 
-    it('clears the notice the other mode left when the mode changes', async () => {
+    it('keeps a failed save on the notice line when the mode changes', async () => {
       const transport: PatchbayTransport = {
         ...makeMockTransport([]),
         savePatch: vi.fn(async () =>
@@ -3978,7 +4006,28 @@ describe('PatchbayRack DOM integration', () => {
       })
       await press('pb-mode-toggle')
       expect(mode()).toBe('edit')
-      expect(onRack('patchbay-error')).toBeNull()
+      expect(onRack('patchbay-error')?.textContent).toContain('write failed')
+    })
+
+    it('words a hook that blocks saving for the mode the rack is in', async () => {
+      const noticeLine = () => onRack('patchbay-error')?.querySelector('span')?.textContent?.trim()
+      await mountRack(handoffWithGroups())
+      expect(mode()).toBe('view')
+      await press('patchbay-toggle-enabled')
+      await choosePatch('blank-rack')
+      await press('patchbay-unsaved-save')
+      expect(noticeLine()).toBe(HOOKS_BLOCK_SAVE_VIEW_MESSAGE)
+      await press('pb-mode-toggle')
+      expect(mode()).toBe('edit')
+      expect(noticeLine()).toBe(HOOKS_BLOCK_SAVE_MESSAGE)
+      await press('pb-mode-toggle')
+      expect(noticeLine()).toBe(HOOKS_BLOCK_SAVE_VIEW_MESSAGE)
+    })
+
+    it('opens the 분류 menu from its button\'s right edge, since the 보기 group sits at the right end', async () => {
+      await mountRack(handoffSnapshot())
+      await press('pb-filter-menu-btn')
+      expect(onRack('pb-group-view')?.querySelector('[role="menu"]')?.classList.contains('pb-popover--end')).toBe(true)
     })
 
     it('keeps unsaved edits and the save button in sight after leaving 편집', async () => {

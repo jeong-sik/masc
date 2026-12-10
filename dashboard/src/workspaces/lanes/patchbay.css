@@ -362,6 +362,12 @@
   gap: 10px;
 }
 
+/* A menu at the right end of the bar opens from its button's right edge, toward the rack. */
+.pb-popover--end {
+  left: auto;
+  right: 0;
+}
+
 .pb-pop-item {
   display: flex;
   flex-direction: column;

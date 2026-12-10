@@ -20,6 +20,7 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type SetStateAction,
   type SyntheticEvent,
 } from 'react'
 import { dismissShellToast, pushShellToast } from '../../shell/shell-state'
@@ -283,6 +284,25 @@ export interface HookDraft {
   readonly pointTool: string
   readonly addon: string
   readonly gate: string | null
+}
+
+function epochSecNow(): number {
+  return Math.floor(Date.now() / 1000)
+}
+
+/** What the error line above the rack says. A hook that blocks saving is kept as what happened, not as
+ *  words: the words name the way out, and that way depends on the mode the rack is in when the line is drawn. */
+type RackNotice =
+  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'hooks_block_save' }
+
+function noticeWords(notice: RackNotice, hooksBlockSaveMessage: string): string {
+  switch (notice.kind) {
+    case 'text':
+      return notice.text
+    case 'hooks_block_save':
+      return hooksBlockSaveMessage
+  }
 }
 
 /** A disk failure on the server is not a fault in the patch, so the rack says so before the reason. */
@@ -689,18 +709,25 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const waveSeqRef = useRef(0)
   const waveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const [clockSec, setClockSec] = useState(() => Math.floor(Date.now() / 1000))
+  const [clockSec, setClockSec] = useState(epochSecNow)
   const nowSec = props.nowSec ?? clockSec
 
   useEffect(() => {
     if (props.nowSec !== undefined) return undefined
     const id = setInterval(() => {
-      if (mountedRef.current) setClockSec(Math.floor(Date.now() / 1000))
+      if (mountedRef.current) setClockSec(epochSecNow())
     }, 10_000)
     return () => clearInterval(id)
   }, [props.nowSec])
 
-  const [snapshot, setSnapshot] = useState<PatchbaySnapshot | null>(props.initialSnapshot ?? null)
+  const [snapshot, setSnapshotState] = useState<PatchbaySnapshot | null>(props.initialSnapshot ?? null)
+  /** The snapshot changes only with what the server answered: a load, a change it announced, a save. An
+   *  answer can carry a cable that rang after the clock's last tick, so the clock is read again with each
+   *  one, and the rack never judges fresh data by an older now. */
+  const setSnapshot = useCallback((next: SetStateAction<PatchbaySnapshot | null>) => {
+    setClockSec(epochSecNow())
+    setSnapshotState(next)
+  }, [])
   const onSnapshotChangeRef = useRef(props.onSnapshotChange)
   onSnapshotChangeRef.current = props.onSnapshotChange
   useEffect(() => {
@@ -728,7 +755,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const [isNewPatch, setIsNewPatch] = useState(restored?.isNew ?? false)
   const [dirty, setDirty] = useState(restored !== undefined)
   const [saving, setSaving] = useState(false)
-  const [opError, setOpError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<RackNotice | null>(null)
+  const setOpError = useCallback((text: string | null) => {
+    setNotice(text === null ? null : { kind: 'text', text })
+  }, [])
   const blockedToastRef = useRef<number | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [pendingMove, setPendingMove] = useState<PendingMove | null>(null)
@@ -911,7 +941,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setDirty(false)
     setConfirmDelete(false)
     clearBar2Modes()
-  }, [selectedPatchId, clearBar2Modes])
+  }, [selectedPatchId, clearBar2Modes, setSnapshot])
 
   const loadSnapshot = useCallback(async (signal: AbortSignal, preferredPatchId?: string | null) => {
     setLoading(true)
@@ -960,7 +990,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setDirty(false)
     setConfirmDelete(false)
     clearBar2Modes()
-  }, [clearBar2Modes])
+  }, [clearBar2Modes, setSnapshot])
 
   usePatchbayLiveReread(transport, (res) => {
     if (!mountedRef.current) return
@@ -1224,6 +1254,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const hooksBlockSaveMessage = !canRemoveHooks
     ? HOOKS_BLOCK_SAVE_OPERATOR_MESSAGE
     : viewing ? HOOKS_BLOCK_SAVE_VIEW_MESSAGE : HOOKS_BLOCK_SAVE_MESSAGE
+  const noticeText = notice === null ? null : noticeWords(notice, hooksBlockSaveMessage)
   // With no patch yet, the first cable starts an unsaved one.
   const canStartDraft = draft === null && props.canWrite && !inWalkthrough && snapshot !== null && !loading
   const permitsEdit = !isReadOnly || canStartDraft
@@ -2047,7 +2078,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const handleSavePatch = async (): Promise<boolean> => {
     if (draft === null || isReadOnly || inWalkthrough || saving) return false
     if (hooksBlockSave) {
-      setOpError(hooksBlockSaveMessage)
+      setNotice({ kind: 'hooks_block_save' })
       return false
     }
     setSaving(true)
@@ -2400,10 +2431,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setPointer(null)
   }
 
-  /** 보기 puts down what only 편집 can finish: a cable in hand, an open builder or hook, a pending delete.
-   *  Either way the notice the other mode left goes, so the rack never shows two instructions at once. */
+  /** 보기 puts down what only 편집 can finish: a cable in hand, an open builder or hook, a pending delete. */
   const switchRackMode = (next: RackMode) => {
-    setOpError(null)
     if (next === 'view') {
       dropCableInHand()
       setOpenPopover(null)
@@ -4890,7 +4919,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 분류${activeFilterCount > 0 ? ` (${activeFilterCount})` : ''} ▾
               </button>
               ${openPopover === 'filter' && html`
-                <div className="pb-popover pb-popover--wide" role="menu" aria-label="보기 필터">
+                <div className="pb-popover pb-popover--wide pb-popover--end" role="menu" aria-label="보기 필터">
                   <div className="pb-pop-section">
                     <span className="pb-bar-label">모듈 분류</span>
                     <div className="pb-pop-chips">
@@ -5028,11 +5057,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
         </div>
       `}
 
-      ${(loadError !== null || opError !== null) && !presetSheetOpen && html`
+      ${(loadError !== null || noticeText !== null) && !presetSheetOpen && html`
         <div className="pb-alert" role="alert" data-testid="patchbay-error">
-          <span>${opError ?? loadError}</span>
-          ${opError !== null && html`
-            <button type="button" className="pb-icon-x" aria-label="닫기" onClick=${() => setOpError(null)}>×</button>
+          <span>${noticeText ?? loadError}</span>
+          ${noticeText !== null && html`
+            <button type="button" className="pb-icon-x" aria-label="닫기" onClick=${() => setNotice(null)}>×</button>
           `}
         </div>
       `}

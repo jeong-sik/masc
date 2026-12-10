@@ -15,6 +15,12 @@
     {!latest_ts_of_record} / {!freshness_fields} /
     {!health_fields} composition layer instead. *)
 
+val tool_call_freshness_slo_s : float
+(** Five minutes. A tool-call source whose newest row is older than this is
+    reported as stale, in the tool-quality panel and in the per-Keeper tool
+    statistics and tool calls. *)
+
+
 val latest_ts_of_record : Yojson.Safe.t -> float option
 (** Extract the most recent timestamp from a JSON record,
     trying [ts_unix] / [ts] / [timestamp] (numeric) first and

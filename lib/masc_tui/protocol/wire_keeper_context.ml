@@ -44,8 +44,8 @@ let keeper_turn_transcript_path ~keeper ~turn_ref =
     (percent_encode keeper) (percent_encode turn_ref)
 
 let keeper_tool_stats_path ~keeper ?(window_hours = 24) () =
-  Printf.sprintf "/api/v1/keepers/%s/tool-stats?window_hours=%d"
-    (percent_encode keeper) (max 1 (min 168 window_hours))
+  Keeper_tool_stats_graphql_query.get_path ~keeper:(String.trim keeper)
+    ~window_hours:(max 1 (min 168 window_hours))
 
 let keeper_tool_calls_path ~keeper ?(limit = 50) ?execution_ids () =
   let base =
@@ -767,15 +767,34 @@ type keeper_tool_stats = {
   timeline : keeper_tool_hourly_bucket list;
 }
 
-let decode_tool_stat_row json =
-  let* name = required_nonblank_string json "name" in
-  let* call_count = required_nonnegative_int_field json "call_count" in
-  let* success_count = required_nonnegative_int_field json "success_count" in
-  let* failure_count = required_nonnegative_int_field json "failure_count" in
-  let* avg_duration_ms = required_nonnegative_int_field json "avg_duration_ms" in
-  let* p95_duration_ms = required_nonnegative_int_field json "p95_duration_ms" in
-  let* max_duration_ms = required_nonnegative_int_field json "max_duration_ms" in
-  let* last_used_opt = optional_string_field json "last_used_at" in
+let nonnegative ~what n =
+  if n < 0 then Error (Printf.sprintf "%s must not be negative" what) else Ok n
+
+let required_text ~what text =
+  if String.equal (String.trim text) "" then
+    Error (Printf.sprintf "%s must not be blank" what)
+  else Ok text
+
+let decode_tool_stat_row (t : Keeper_tool_stats_graphql_t.tool) =
+  let* name = required_text ~what:"keeperToolStats tool name" t.name in
+  let* call_count =
+    nonnegative ~what:"keeperToolStats callCount" t.call_count
+  in
+  let* success_count =
+    nonnegative ~what:"keeperToolStats successCount" t.success_count
+  in
+  let* failure_count =
+    nonnegative ~what:"keeperToolStats failureCount" t.failure_count
+  in
+  let* avg_duration_ms =
+    nonnegative ~what:"keeperToolStats avgDurationMs" t.avg_duration_ms
+  in
+  let* p95_duration_ms =
+    nonnegative ~what:"keeperToolStats p95DurationMs" t.p95_duration_ms
+  in
+  let* max_duration_ms =
+    nonnegative ~what:"keeperToolStats maxDurationMs" t.max_duration_ms
+  in
   Ok
     {
       name;
@@ -785,27 +804,56 @@ let decode_tool_stat_row json =
       avg_duration_ms;
       p95_duration_ms;
       max_duration_ms;
-      last_used_at = Option.value ~default:"" last_used_opt;
+      last_used_at = t.last_used_at;
     }
 
-let decode_hourly_bucket json =
-  let* hour = required_nonblank_string json "hour" in
-  let* call_count = required_nonnegative_int_field json "call_count" in
-  let* error_count = required_nonnegative_int_field json "error_count" in
+let decode_hourly_bucket (b : Keeper_tool_stats_graphql_t.bucket) =
+  let* hour = required_text ~what:"keeperToolStats hour" b.hour in
+  let* call_count =
+    nonnegative ~what:"keeperToolStats bucket callCount" b.call_count
+  in
+  let* error_count =
+    nonnegative ~what:"keeperToolStats errorCount" b.error_count
+  in
   Ok { hour; call_count; error_count }
 
+let nonblank_text text =
+  match String.trim text with "" -> None | trimmed -> Some trimmed
+
 let decode_keeper_tool_stats json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* keeper = required_nonblank_string body "keeper" in
-  let* window_hours = required_nonnegative_int_field body "window_hours" in
-  let* total_entries = required_nonnegative_int_field body "total_entries" in
-  let* health = optional_nonblank_string body "health" in
-  let* stale_reason = optional_nonblank_string body "stale_reason" in
-  let* tools_raw = optional_list_field body "tools" in
-  let* timeline_raw = optional_list_field body "timeline" in
-  let* tools = decode_list "tools" decode_tool_stat_row tools_raw in
-  let* timeline = decode_list "timeline" decode_hourly_bucket timeline_raw in
-  Ok { keeper; window_hours; total_entries; health; stale_reason; tools; timeline }
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Keeper_tool_stats_graphql_t.query_root) =
+    try
+      Ok
+        (Keeper_tool_stats_graphql_j.read_query_root
+           (Yojson.Safe.init_lexer ())
+           (Lexing.from_string (Yojson.Safe.to_string normalized)))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("keeper tool stats GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("keeper tool stats GraphQL JSON error: " ^ msg)
+  in
+  let stats = root.keeper_tool_stats in
+  let* keeper = required_text ~what:"keeperToolStats keeper" stats.keeper in
+  let* window_hours =
+    nonnegative ~what:"keeperToolStats windowHours" stats.window_hours
+  in
+  let* total_entries =
+    nonnegative ~what:"keeperToolStats totalEntries" stats.total_entries
+  in
+  let* tools = decode_list "tools" decode_tool_stat_row stats.tools in
+  let* timeline = decode_list "timeline" decode_hourly_bucket stats.timeline in
+  Ok
+    {
+      keeper;
+      window_hours;
+      total_entries;
+      health = nonblank_text stats.health;
+      stale_reason = Option.bind stats.stale_reason nonblank_text;
+      tools;
+      timeline;
+    }
 
 type tool_file_target = {
   path : string;  (** Relative to the Keeper's workspace root. *)

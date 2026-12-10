@@ -593,6 +593,8 @@ let test_permission_set_narrowing_denies_reads () =
       , "{ keeperBoardAttention(keeper: \"alpha\") { keepers { keeperName } } }" )
     ; ( "keeperWaitingInventory"
       , "{ keeperWaitingInventory(keeper: \"alpha\") { keeperCount } }" )
+    ; ( "keeperToolStats"
+      , "{ keeperToolStats(keeper: \"alpha\") { totalEntries } }" )
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
     ];
@@ -1959,6 +1961,8 @@ let test_runtime_defaults_query () =
       , "{ keeperBoardAttention(keeper: \"alpha\") { keepers { keeperName } } }" )
     ; ( "keeperWaitingInventory"
       , "{ keeperWaitingInventory(keeper: \"alpha\") { keeperCount } }" )
+    ; ( "keeperToolStats"
+      , "{ keeperToolStats(keeper: \"alpha\") { totalEntries } }" )
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
     ]

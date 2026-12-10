@@ -1,5 +1,7 @@
 (** Dashboard_tool_source_freshness -- source freshness metadata helpers. *)
 
+let tool_call_freshness_slo_s = 300.0
+
 let numeric_ts_field fields name =
   match List.assoc_opt name fields with
   | Some (`Float ts) -> Some ts
@@ -133,7 +135,7 @@ let keeper_tool_call_io_fields ~dashboard_surface () =
     ~source_name:"tool_call_io"
     ~source_producer:"keeper_hooks_agent_core|mcp_server_eio_call_tool"
     ~dashboard_surface
-    ~freshness_slo_s:300.0
+    ~freshness_slo_s:tool_call_freshness_slo_s
     ~durable_store:(Option.fold ~none:"" ~some:Dated_jsonl.base_dir store)
     ~count_entries:(fun () -> Option.fold ~none:0 ~some:Dated_jsonl.count_entries store)
     ~latest_record:(Keeper_tool_call_log.read_latest ())

@@ -70,6 +70,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "gateConnectorNames", Masc_domain.CanReadState)
   ; ("Query", "keeperBoardAttention", Masc_domain.CanReadState)
   ; ("Query", "keeperWaitingInventory", Masc_domain.CanReadState)
+  ; ("Query", "keeperToolStats", Masc_domain.CanReadState)
   ; ("Query", "taskLoop", Masc_domain.CanReadState)
   ; ("Query", "harnessHealth", Masc_domain.CanReadState)
   ; ("Query", "gateToolEvents", Masc_domain.CanReadState)
@@ -6771,6 +6772,102 @@ let keeper_waiting_inventory_typ =
             s.keeper_rows @ s.unowned_rows)
       ]
 
+(* One Keeper's tool statistics over a window of recent hours. [health] is
+   the freshness verdict of the store the numbers come from, and [staleReason]
+   is null when the source is not stale. *)
+let keeper_tool_stat_typ =
+  Schema.obj "KeeperToolStat"
+    ~fields:
+      [ Schema.field "name"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Trajectory.tool_stat) -> t.name)
+      ; Schema.field "callCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Trajectory.tool_stat) -> t.call_count)
+      ; Schema.field "successCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Trajectory.tool_stat) -> t.success_count)
+      ; Schema.field "failureCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Trajectory.tool_stat) -> t.failure_count)
+      ; Schema.field "avgDurationMs"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Trajectory.tool_stat) -> t.avg_duration_ms)
+      ; Schema.field "p95DurationMs"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Trajectory.tool_stat) -> t.p95_duration_ms)
+      ; Schema.field "maxDurationMs"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Trajectory.tool_stat) -> t.max_duration_ms)
+      ; Schema.field "lastUsedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Trajectory.tool_stat) -> t.last_used_at)
+      ]
+
+let keeper_tool_hourly_bucket_typ =
+  Schema.obj "KeeperToolHourlyBucket"
+    ~fields:
+      [ Schema.field "hour"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (b : Trajectory.hourly_bucket) -> b.hour)
+      ; Schema.field "callCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (b : Trajectory.hourly_bucket) -> b.call_count)
+      ; Schema.field "errorCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (b : Trajectory.hourly_bucket) -> b.error_count)
+      ]
+
+let keeper_tool_stats_typ =
+  Schema.obj "KeeperToolStats"
+    ~fields:
+      [ Schema.field "keeper"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Keeper_tool_stats.t) -> s.keeper)
+      ; Schema.field "windowHours"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Keeper_tool_stats.t) -> s.window_hours)
+      ; Schema.field "totalEntries"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Keeper_tool_stats.t) -> s.total_entries)
+      ; Schema.field "health"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Keeper_tool_stats.t) -> s.health)
+      ; Schema.field "staleReason"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Keeper_tool_stats.t) ->
+            if String.equal s.stale_reason "" then None
+            else Some s.stale_reason)
+      ; Schema.field "tools"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null keeper_tool_stat_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Keeper_tool_stats.t) -> s.tools)
+      ; Schema.field "timeline"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null keeper_tool_hourly_bucket_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Keeper_tool_stats.t) -> s.timeline)
+      ]
+
 let runtime_defaults_snapshot_typ =
   Schema.obj "RuntimeDefaultsSnapshot"
     ~fields:
@@ -8435,6 +8532,28 @@ let schema : ctx Schema.schema =
               read_readable_keeper ~name:__FUNCTION__ live keeper (fun () ->
                   Server_keeper_waiting_inventory.keeper_summary_for_keeper
                     live.workspace_config ~keeper_name:keeper))
+    ; Schema.io_field "keeperToolStats"
+        ~typ:(Schema.non_null keeper_tool_stats_typ)
+        ~args:
+          Arg.
+            [ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string)
+            ; Arg.arg "windowHours" ~typ:Arg.int
+            ]
+        ~resolve:(fun info () keeper window_hours ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"keeperToolStats"
+          with
+          | Error msg -> Error msg
+          | Ok live ->
+              read_readable_keeper ~name:__FUNCTION__ live keeper (fun () ->
+                  Keeper_tool_stats.read
+                    ~masc_root:(Workspace.masc_dir live.workspace_config)
+                    ~keeper_name:keeper
+                    ~window_hours:
+                      (Keeper_tool_stats.clamp_window_hours
+                         (Option.value
+                            ~default:Keeper_tool_stats.default_window_hours
+                            window_hours))))
     ; Schema.io_field "taskLoop"
         ~typ:(Schema.non_null task_loop_result_typ)
         ~args:

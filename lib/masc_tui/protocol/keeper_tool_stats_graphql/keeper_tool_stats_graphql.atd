@@ -1,0 +1,46 @@
+(* TUI read model for GraphQL [Query.keeperToolStats].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [keeper_tool_stats_graphql_query.ml] and
+   [keeper_tool_stats_graphql_query.mli].
+
+   [query_variables] are the arguments of the one field of [query_root]: the
+   generator declares each as a required variable and builds
+   [get_path ~keeper ~window_hours]. *)
+
+type tool = {
+  name : string;
+  call_count <json name="callCount"> : int;
+  success_count <json name="successCount"> : int;
+  failure_count <json name="failureCount"> : int;
+  avg_duration_ms <json name="avgDurationMs"> : int;
+  p95_duration_ms <json name="p95DurationMs"> : int;
+  max_duration_ms <json name="maxDurationMs"> : int;
+  last_used_at <json name="lastUsedAt"> : string;
+}
+
+type bucket = {
+  hour : string;
+  call_count <json name="callCount"> : int;
+  error_count <json name="errorCount"> : int;
+}
+
+type stats = {
+  keeper : string;
+  window_hours <json name="windowHours"> : int;
+  total_entries <json name="totalEntries"> : int;
+  health : string;
+  stale_reason <json name="staleReason"> : string nullable;
+  tools : tool list;
+  timeline : bucket list;
+}
+
+type query_variables = {
+  keeper : string;
+  window_hours <json name="windowHours"> : int;
+}
+
+type query_root = {
+  keeper_tool_stats <json name="keeperToolStats"> : stats;
+}

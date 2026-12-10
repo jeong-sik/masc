@@ -135,81 +135,18 @@ let handle_stats_get state req reqd name =
   else
     let config = (Mcp_server.workspace_config state) in
     let masc_root = Workspace.masc_dir config in
-    let max_window_hours = 168 in
     let window_hours =
       Server_utils.int_query_param req "window_hours"
-        ~default:24
-      |> max 1 |> min max_window_hours
+        ~default:Keeper_tool_stats.default_window_hours
+      |> Keeper_tool_stats.clamp_window_hours
     in
     let cache_key =
       Printf.sprintf "keeper:tool-stats:%s:%s:%d" masc_root name window_hours
     in
     let payload =
       Dashboard_cache.get_or_compute_payload cache_key ~ttl:standard_cache_ttl_s (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-        let now = Time_compat.now () in
-        let cutoff hours = now -. (float_of_int hours *. Masc_time_constants.hour) in
-        let { Trajectory.tools; timeline; latest_ts } =
-          Trajectory.read_tool_activity ~masc_root ~keeper_name:name
-            ~since:(cutoff window_hours) ~retain_since:(cutoff max_window_hours)
-        in
-        let total_entries =
-          List.fold_left (fun count (tool : Trajectory.tool_stat) -> count + tool.call_count) 0 tools
-        in
-        let latest_age_s =
-          match latest_ts with
-          | Some ts -> Some (max 0.0 (Time_compat.now () -. ts))
-          | None -> None
-        in
-        let dashboard_surface = "/api/v1/keepers/:name/tool-stats" in
-        let coverage_gaps =
-          Telemetry_coverage_gap.read_recent ~masc_root ~n:32
-          |> List.filter (fun gap ->
-               String.equal
-                 (Safe_ops.json_string ~default:"" "dashboard_surface" gap)
-                 dashboard_surface
-               &&
-               match Safe_ops.json_string_opt "keeper_name" gap with
-               | Some keeper_name -> String.equal keeper_name name
-               | None -> true)
-        in
-        let latest_gap =
-          List.rev coverage_gaps |> List.find_opt (fun _ -> true)
-        in
-        let health, stale_reason =
-          Keeper_status_runtime.keeper_tool_call_source_health
-            ~gap:
-              (Option.map
-                 (fun gap ->
-                    ( Safe_ops.json_float_opt "ts" gap,
-                      Safe_ops.json_string ~default:"coverage_gap"
-                        "stale_reason" gap ))
-                 latest_gap)
-            ~latest_ts ~latest_age_s ~freshness_slo_s
-        in
-        `Assoc [
-          ("keeper", `String name);
-          ("window_hours", `Int window_hours);
-          ("total_entries", `Int total_entries);
-          ("source", `String "trajectory_tool_call");
-          ( "producer",
-            `String
-              "keeper_hooks_agent_core.post_tool_use|mcp_server_eio_call_tool.runtime_mcp" );
-          ("durable_store", `String (Trajectory.trajectories_dir masc_root name));
-          ("dashboard_surface", `String dashboard_surface);
-          ("freshness_slo_s", `Float freshness_slo_s);
-          ("latest_ts_unix", Json_util.float_opt_to_json latest_ts);
-          ( "latest_ts_iso",
-            match latest_ts with
-            | Some ts -> `String (Masc_domain.iso8601_of_unix_seconds ts)
-            | None -> `Null );
-          ("latest_age_s", Json_util.float_opt_to_json latest_age_s);
-          ("health", `String health);
-          ( "stale_reason",
-            if stale_reason = "" then `Null else `String stale_reason );
-          ("coverage_gaps", `List coverage_gaps);
-          ("tools", `List (List.map Trajectory.tool_stat_to_json tools));
-          ("timeline", `List (List.map Trajectory.hourly_bucket_to_json timeline));
-        ]))
+        Keeper_tool_stats.read ~masc_root ~keeper_name:name ~window_hours
+        |> Keeper_tool_stats.to_json))
     in
     Server_cached_read_http.respond ~request:req reqd payload
 ;;

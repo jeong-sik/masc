@@ -75,8 +75,17 @@ describe('the turns running now on the now tab (RFC quotas D2)', () => {
   }
   const cell = (keeper: string, part: string) =>
     host.querySelector(`[data-testid="qo-now-turn-${keeper}"] [data-testid="qo-now-turn-${part}"]`)?.textContent?.trim()
+  /** The account and the model a Keeper's row sits under. */
+  const under = (keeper: string) => {
+    const row = host.querySelector(`[data-testid="qo-now-turn-${keeper}"]`)
+    return {
+      account: row?.closest('[data-testid="qo-now-turn-account-group"]')
+        ?.querySelector('[data-testid="qo-now-turn-account"]')?.textContent,
+      model: row?.closest('[data-testid="qo-now-turn-model-group"]')?.querySelector('.qo-now-turn-model')?.textContent,
+    }
+  }
 
-  it('lists each open turn with its activity, account and model, in Keeper order', () => {
+  it('lists each open turn under its account and model, with its activity', () => {
     const onNavigate = vi.fn()
     draw({
       onNavigate,
@@ -89,22 +98,49 @@ describe('the turns running now on the now tab (RFC quotas D2)', () => {
 
     const rows = [...host.querySelectorAll('[data-testid^="qo-now-turn-"][data-activity]')]
     expect(rows.map((row) => [row.getAttribute('data-testid'), row.getAttribute('data-activity')])).toEqual([
-      ['qo-now-turn-alpha', 'tool'],
+      // Claude Code's account sorts before Z.AI Coding, so zeta's group comes first.
       ['qo-now-turn-zeta', 'streaming'],
+      ['qo-now-turn-alpha', 'tool'],
     ])
     expect(host.querySelector('[data-testid="qo-now-running-head"]')?.textContent).toBe('턴 2 · 받는 중 1 · 도구 1')
     expect(cell('alpha', 'activity')).toBe('도구 Bash')
     // A runtime no account names is shown by its provider.
-    expect(cell('alpha', 'account')).toBe('Z.AI Coding')
-    expect(cell('alpha', 'model')).toBe('glm-5.3-flash')
-    expect(cell('zeta', 'account')).toBe(accountTitlesByScopeId(enriched, new Map()).get(enriched[0]!.key))
-    expect(cell('zeta', 'model')).toBe('claude-opus-5-5')
+    expect(under('alpha')).toEqual({ account: 'Z.AI Coding', model: 'glm-5.3-flash' })
+    expect(under('zeta')).toEqual({
+      account: accountTitlesByScopeId(enriched, new Map()).get(enriched[0]!.key),
+      model: 'claude-opus-5-5',
+    })
 
     act(() => host.querySelector<HTMLButtonElement>('[data-testid="qo-now-turn-zeta"] .qo-now-turn-keeper')!.click())
     expect(onNavigate).toHaveBeenCalledWith(keeperPath('zeta', 'chat'))
   })
 
-  it('names the provider where no account is read, and leaves a turn before its attempt blank', () => {
+  it('keeps the turns of one account and model together, and the turns before an attempt last', () => {
+    draw({
+      accounts: { kind: 'admin_only' },
+      turns: turnsOf([
+        ['alpha', inTurn(preview({ activity: 'streaming', runtime_id: 'zai.glm' }))],
+        ['early', inTurn(preview({ activity: 'preparing' }))],
+        ['omega', inTurn(preview({ activity: 'waiting', runtime_id: 'zai.glm' }))],
+        ['mid', inTurn(preview({ activity: 'waiting', runtime_id: 'cc.opus' }))],
+        ['stray', inTurn(preview({ activity: 'waiting', runtime_id: 'gone.model' }))],
+      ]),
+    })
+
+    const groups = [...host.querySelectorAll('[data-testid="qo-now-turn-account-group"]')].map((group) => [
+      group.querySelector('[data-testid="qo-now-turn-account"]')?.textContent,
+      [...group.querySelectorAll('.qo-now-turn-keeper')].map((keeper) => keeper.textContent),
+    ])
+    expect(groups).toEqual([
+      ['Claude Code', ['mid']],
+      ['Z.AI Coding', ['alpha', 'omega']],
+      ['계정 모름', ['stray']],
+      ['런타임 고르기 전', ['early']],
+    ])
+    expect(under('stray').model).toBe('gone.model')
+  })
+
+  it('names the provider where no account is read, and a turn before its attempt apart', () => {
     draw({
       accounts: { kind: 'admin_only' },
       turns: turnsOf([
@@ -113,10 +149,9 @@ describe('the turns running now on the now tab (RFC quotas D2)', () => {
       ]),
     })
 
-    expect(cell('alpha', 'account')).toBe('Claude Code')
+    expect(under('alpha').account).toBe('Claude Code')
     expect(cell('early', 'activity')).toBe('준비')
-    expect(cell('early', 'account')).toBe('—')
-    expect(cell('early', 'model')).toBe('—')
+    expect(under('early')).toEqual({ account: '런타임 고르기 전', model: undefined })
   })
 
   it('says when nothing runs, which turns it could not read, and when the read failed', () => {

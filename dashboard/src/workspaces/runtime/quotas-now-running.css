@@ -7,16 +7,38 @@
   padding: 0;
   list-style: none;
   display: grid;
-  /* Each column as wide as its longest cell, so a row reads left to right
-     without gaps the width of the pane. */
-  grid-template-columns: repeat(5, minmax(0, max-content));
+  /* One set of columns for every group, each as wide as its longest cell, so
+     the rows line up under their account and model. */
+  grid-template-columns: repeat(3, minmax(0, max-content));
   justify-content: start;
   column-gap: var(--sp-5);
-  row-gap: var(--sp-1);
+  row-gap: var(--sp-2);
   font-size: var(--fs-12);
 }
+.qo-now-turn-account-group,
+.qo-now-turn-models,
+.qo-now-turn-model-group,
+.qo-now-turn-rows {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  row-gap: var(--sp-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.qo-now-turn-account,
+.qo-now-turn-model {
+  grid-column: 1 / -1;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.qo-now-turn-account { font-weight: 600; color: var(--fg-1); }
+.qo-now-turn-count { font-weight: 400; color: var(--fg-3); }
+.qo-now-turn-model { padding-left: var(--sp-3); color: var(--fg-2); }
 .qo-now-turn { display: contents; }
 .qo-now-turn > * { min-width: 0; overflow-wrap: anywhere; }
+.qo-now-turn > :first-child { margin-left: var(--sp-5); }
 
 .qo-now-turn-keeper {
   padding: 0;
@@ -53,20 +75,22 @@
   .qo-now-turn-activity::before { background: CanvasText; }
 }
 
-.qo-now-turn-account { color: var(--fg-2); }
-.qo-now-turn-model { color: var(--fg-1); }
 .qo-now-turn-moved { color: var(--fg-2); white-space: nowrap; }
 .qo-now-turn-ago { color: var(--fg-3); }
 
 /* A narrow pane gives each turn its own block: the Keeper and what it does,
-   then the account and the model, then when it moved. */
+   then when it moved. */
 @media (max-width: 640px) {
-  .qo-now-running-list { display: flex; flex-direction: column; gap: var(--sp-2); }
+  .qo-now-running-list { display: flex; flex-direction: column; }
+  .qo-now-turn-account-group,
+  .qo-now-turn-models,
+  .qo-now-turn-model-group,
+  .qo-now-turn-rows { display: flex; flex-direction: column; }
   .qo-now-turn {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     column-gap: var(--sp-3);
     row-gap: 2px;
   }
-  .qo-now-turn-moved { grid-column: 1 / -1; white-space: normal; }
+  .qo-now-turn-moved { grid-column: 1 / -1; white-space: normal; margin-left: var(--sp-5); }
 }

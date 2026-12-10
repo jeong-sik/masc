@@ -1,8 +1,8 @@
 /**
  * The turns running now, for the top of Quotas · 지금 (RFC
  * quotas-says-who-works-what-is-usable-and-when-limits-free, D2): one row per
- * open Keeper turn with what it is doing, the account and the model of the
- * runtime its latest attempt went to, and when it last moved.
+ * open Keeper turn with what it is doing and when it last moved, under the
+ * account and the model of the runtime its latest attempt went to.
  */
 
 import { observedTurn, type FleetTurnPreviews } from '../keepers/fleet-turn-previews'
@@ -145,6 +145,71 @@ export function runningTurnsView(
   rows.sort((a, b) => a.keeper.localeCompare(b.keeper))
   unread.sort((a, b) => a.localeCompare(b))
   return { rows, counts, unread }
+}
+
+/** The turns whose latest attempt asked one model, in Keeper order. */
+export interface RunningModelGroup {
+  /** The model, else the runtime id the document has no model for. */
+  readonly model: string
+  /** The runtimes those turns went to, by id. */
+  readonly runtimeIds: readonly string[]
+  readonly rows: readonly RunningTurnRow[]
+}
+
+/** The turns under one account. `before_attempt` holds the turns that have
+ *  not named a runtime yet, and `unnamed_account` those whose runtime neither
+ *  read holds. */
+export type RunningAccountGroup =
+  | {
+      readonly kind: 'account'
+      readonly account: string
+      readonly turns: number
+      readonly models: readonly RunningModelGroup[]
+    }
+  | { readonly kind: 'unnamed_account'; readonly turns: number; readonly models: readonly RunningModelGroup[] }
+  | { readonly kind: 'before_attempt'; readonly turns: number; readonly rows: readonly RunningTurnRow[] }
+
+function modelGroups(rows: readonly (RunningTurnRow & { readonly runtimeId: string })[]): readonly RunningModelGroup[] {
+  const byModel = new Map<string, (RunningTurnRow & { readonly runtimeId: string })[]>()
+  for (const row of rows) {
+    const model = row.model ?? row.runtimeId
+    byModel.set(model, [...(byModel.get(model) ?? []), row])
+  }
+  return [...byModel]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([model, held]) => ({
+      model,
+      runtimeIds: [...new Set(held.map((row) => row.runtimeId))].sort((a, b) => a.localeCompare(b)),
+      rows: held,
+    }))
+}
+
+/**
+ * The rows under their accounts, accounts by name, then the unnamed ones,
+ * then the turns before their first attempt. The rows keep the order they
+ * came in, so a row moves only when its turn goes to another runtime.
+ */
+export function groupRunningTurns(rows: readonly RunningTurnRow[]): readonly RunningAccountGroup[] {
+  const named = new Map<string, (RunningTurnRow & { readonly runtimeId: string })[]>()
+  const unnamed: (RunningTurnRow & { readonly runtimeId: string })[] = []
+  const beforeAttempt: RunningTurnRow[] = []
+  for (const row of rows) {
+    const { runtimeId, account } = row
+    if (runtimeId === null) beforeAttempt.push(row)
+    else if (account === null) unnamed.push({ ...row, runtimeId })
+    else named.set(account, [...(named.get(account) ?? []), { ...row, runtimeId }])
+  }
+  return [
+    ...[...named]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([account, held]) => ({ kind: 'account' as const, account, turns: held.length, models: modelGroups(held) })),
+    ...(unnamed.length > 0
+      ? [{ kind: 'unnamed_account' as const, turns: unnamed.length, models: modelGroups(unnamed) }]
+      : []),
+    ...(beforeAttempt.length > 0
+      ? [{ kind: 'before_attempt' as const, turns: beforeAttempt.length, rows: beforeAttempt }]
+      : []),
+  ]
 }
 
 /** The head's counts: 「턴 a · 받는 중 b · 도구 c …」, each activity only

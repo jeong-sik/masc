@@ -1,10 +1,9 @@
 /**
  * Quotas · 지금, the top: the turns running now (RFC
- * quotas-says-who-works-what-is-usable-and-when-limits-free, D2). One row per
- * open Keeper turn: the Keeper, what the turn is doing, the account and the
- * model of the runtime its latest attempt went to, and when it last moved.
- * The rows stay open and in Keeper order, so a row does not move when its
- * turn changes what it does.
+ * quotas-says-who-works-what-is-usable-and-when-limits-free, D2). The account,
+ * then the model, then one row per open Keeper turn: the Keeper, what the turn
+ * is doing and when it last moved. The rows stay open and in Keeper order, so a
+ * row moves only when its turn goes to another runtime.
  */
 
 import { html } from '../../lib/html'
@@ -15,14 +14,17 @@ import { keeperPath } from '../../routes/paths'
 import type { FleetTurnPreviews } from '../keepers/fleet-turn-previews'
 import { useNowMs } from '../keepers/turn-elapsed'
 import type { EnrichedQuotaScope } from './quota-scope-view'
-import { formatQuotaClock, formatQuotaInstant, UNKNOWN_TIME } from './quotas-freshness'
+import { formatQuotaClock, formatQuotaInstant } from './quotas-freshness'
 import { accountTitlesByScopeId } from './quotas-overview-model'
 import { readNotice, type OverviewRead } from './quotas-overview-parts'
 import {
+  groupRunningTurns,
   RUNNING_ACTIVITY_LABEL,
   runningTurnsHead,
   runningTurnsView,
   type KeeperTurnRead,
+  type RunningAccountGroup,
+  type RunningModelGroup,
   type RunningTurnRow,
 } from './running-turns-view'
 import type { RuntimeResolvedPayload, SetupAccountEmail } from './types'
@@ -86,16 +88,60 @@ function RunningTurnLine(props: {
         onClick=${() => props.onNavigate(keeperPath(row.keeper, 'chat'))}
       >${row.keeper}</button>
       <span className="qo-now-turn-activity" data-testid="qo-now-turn-activity">${activity}</span>
-      <span className="qo-now-turn-account" data-testid="qo-now-turn-account">${row.account ?? UNKNOWN_TIME}</span>
-      <span
-        className="qo-now-turn-model mono"
-        data-testid="qo-now-turn-model"
-        title=${row.runtimeId ?? undefined}
-      >${row.model ?? row.runtimeId ?? UNKNOWN_TIME}</span>
       <span className="qo-now-turn-moved tnum" title=${formatQuotaInstant(row.movedAt, nowSec)}>
         ${formatQuotaClock(row.movedAt, nowSec)}
         <span className="qo-now-turn-ago"> (${formatRelativeSec(Math.round(nowSec - row.movedAt))})</span>
       </span>
+    </li>
+  `
+}
+
+function accountGroupTitle(group: RunningAccountGroup): string {
+  switch (group.kind) {
+    case 'account':
+      return group.account
+    case 'unnamed_account':
+      return '계정 모름'
+    case 'before_attempt':
+      return '런타임 고르기 전'
+  }
+}
+
+function TurnRows(props: {
+  readonly rows: readonly RunningTurnRow[]
+  readonly nowSec: number
+  readonly onNavigate: (path: string) => void
+}) {
+  return html`
+    <ul className="qo-now-turn-rows">
+      ${props.rows.map((row) => html`
+        <${RunningTurnLine} key=${row.keeper} row=${row} nowSec=${props.nowSec} onNavigate=${props.onNavigate} />
+      `)}
+    </ul>
+  `
+}
+
+function AccountGroup(props: {
+  readonly group: RunningAccountGroup
+  readonly nowSec: number
+  readonly onNavigate: (path: string) => void
+}) {
+  const { group, nowSec, onNavigate } = props
+  const model = (held: RunningModelGroup) => html`
+    <li key=${held.model} className="qo-now-turn-model-group" data-testid="qo-now-turn-model-group">
+      <p className="qo-now-turn-model mono" title=${held.runtimeIds.join(', ')}>${held.model}</p>
+      <${TurnRows} rows=${held.rows} nowSec=${nowSec} onNavigate=${onNavigate} />
+    </li>
+  `
+  return html`
+    <li className="qo-now-turn-account-group" data-testid="qo-now-turn-account-group">
+      <p className="qo-now-turn-account">
+        <span data-testid="qo-now-turn-account">${accountGroupTitle(group)}</span>
+        <span className="qo-now-turn-count tnum"> · 턴 ${group.turns}</span>
+      </p>
+      ${group.kind === 'before_attempt'
+        ? html`<${TurnRows} rows=${group.rows} nowSec=${nowSec} onNavigate=${onNavigate} />`
+        : html`<ul className="qo-now-turn-models">${group.models.map(model)}</ul>`}
     </li>
   `
 }
@@ -132,8 +178,13 @@ export function NowRunningTurns(props: NowRunningTurnsProps) {
               ? html`<p className="qo-now-note" data-testid="qo-now-running-none">지금 도는 턴이 없어요.</p>`
               : html`
                   <ul className="qo-now-running-list" data-testid="qo-now-running-list">
-                    ${view.rows.map((row) => html`
-                      <${RunningTurnLine} key=${row.keeper} row=${row} nowSec=${nowSec} onNavigate=${props.onNavigate} />
+                    ${groupRunningTurns(view.rows).map((group) => html`
+                      <${AccountGroup}
+                        key=${group.kind === 'account' ? `account:${group.account}` : group.kind}
+                        group=${group}
+                        nowSec=${nowSec}
+                        onNavigate=${props.onNavigate}
+                      />
                     `)}
                   </ul>
                 `}

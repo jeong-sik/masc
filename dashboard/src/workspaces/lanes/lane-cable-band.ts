@@ -13,7 +13,7 @@ import { html } from '../../lib/html'
 import { cableReceiverOf, type LaneCableDirection, type LaneCableLink } from './lane-patch-reach'
 import { laneCableGoalSource } from './lane-cable-goal'
 import type { LaneCableFields, LanePatchLink } from './lanes-patch-links'
-import { shortJackLabel, WAKE_OPTIONS, type PatchbayWakeMode } from './patchbay-model'
+import { shortJackLabel, SILENT_JACK_REASON, WAKE_OPTIONS, type PatchbayWakeMode } from './patchbay-model'
 
 export type LaneCableRow = LaneCableLink<LanePatchLink, LaneCableFields>
 
@@ -87,7 +87,7 @@ function wakeLabel(mode: PatchbayWakeMode): string {
 /** Why a cable cannot fire now, or null when nothing the server answered stops it. */
 export function laneCableSilence(row: LaneCableRow): string | null {
   if (!row.patch.enabled) return '패치가 꺼져 있어요'
-  if (row.cable.fromJackProduced === false) return '이 잭은 지금 울릴 수 없어요'
+  if (row.cable.fromJackProduced === false) return SILENT_JACK_REASON
   return null
 }
 

@@ -51,6 +51,8 @@ export interface TraceSignalOptions {
   readonly gateContext?: GateEvalContext
   /** Continue simulated wave out of reached async modules (`group:`, `keeper:`, `addon:`). */
   readonly crossAsyncBoundaries?: boolean
+  /** Out jacks the server says nothing rings: a wave does not leave a module through them. */
+  readonly silentJacks?: ReadonlySet<string>
   readonly staggerMs?: number
   readonly durationMs?: number
 }
@@ -112,6 +114,7 @@ function runWave(
   const staggerMs = options.staggerMs ?? PULSE_HOP_STAGGER_MS
   const durationMs = options.durationMs ?? PULSE_HOP_DURATION_MS
   const crossAsyncBoundaries = options.crossAsyncBoundaries ?? true
+  const silentJacks = options.silentJacks ?? new Set<string>()
   const utilById = new Map(utilities.map((u) => [u.id, u]))
 
   const visitedCables = new Set<string>()
@@ -126,6 +129,7 @@ function runWave(
 
   const queue: QueueNode[] = []
   for (const cable of seeds) {
+    if (silentJacks.has(cable.fromJack)) continue
     if (!visitedCables.has(cable.id)) {
       visitedCables.add(cable.id)
       queue.push({ cable, hopIndex: 0 })
@@ -178,6 +182,7 @@ function runWave(
       blockedUtilities,
     )
     for (const next of nextCables) {
+      if (silentJacks.has(next.fromJack)) continue
       if (visitedCables.has(next.id)) {
         cycleEdges.add(next.id)
         continue

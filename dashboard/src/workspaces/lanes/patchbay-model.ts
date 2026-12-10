@@ -125,6 +125,11 @@ export interface PatchbayCable {
   readonly lastDigest: string | null
   readonly lastSubjectKey?: string | null
   readonly lastFiredAt?: number | null
+  /**
+   * The server's answer for a saved cable: whether anything can ring its sending jack inside this
+   * patch. Absent on a cable not saved yet.
+   */
+  readonly fromJackProduced?: boolean
 }
 
 export interface PatchbayInsert {
@@ -262,6 +267,8 @@ export interface PatchbaySnapshot {
   readonly refusedTemplates: readonly PatchbayRefusedFile[]
   readonly availableTools: readonly PatchbayToolPort[]
   readonly availableAddons: readonly PatchbayAddonPort[]
+  /** Every out jack the server offers on this rack, with whether something rings it. */
+  readonly outJacks: readonly PatchbayOutJack[]
   readonly configuredKeeperNames?: readonly string[]
   readonly aiCoverAvailable?: boolean
   readonly goalThroughput: PatchbayGoalThroughput
@@ -1739,12 +1746,14 @@ export function createEmptyPatch(id: string, name?: string): PatchbayPatch {
 
 export const LIVE_SIGNAL_WINDOW_SEC = 45
 
-export type CableFlowState = 'live' | 'warm' | 'standby' | 'blocked' | 'stalled'
+export type CableFlowState = 'live' | 'warm' | 'standby' | 'silent' | 'blocked' | 'stalled'
 
 export interface TemporalFlowContext {
   readonly nowSec: number
   readonly isPulsing: boolean
   readonly groups: readonly PatchbayGroup[]
+  /** The server says nothing rings the cable's sending jack. False when it says something does, or says nothing. */
+  readonly fromJackSilent: boolean
 }
 
 function isTargetBusyOnSubject(
@@ -1785,6 +1794,7 @@ function isTargetBusyOnSubject(
  * - `stalled`: `.out.stalled` cable with an observed stall record.
  * - `warm`: has prior firing history (`lastFiredAt`, `lastDigest`, or `lastSubjectKey`),
  *   rendered as a crisp static curve with NO moving beads.
+ * - `silent`: never passed, and the server says nothing rings its sending jack, so no first signal comes.
  * - `standby`: connected, awaiting its first signal.
  */
 export function classifyCableTemporalState(
@@ -1793,6 +1803,9 @@ export function classifyCableTemporalState(
   gateState: PatchbayGateState,
   ctx: TemporalFlowContext,
 ): CableFlowState {
+  const hasHistory = cableHasPassed(cable)
+  // A jack nothing rings holds no signal for a gate to stop, so opening the gate would not help.
+  if (ctx.fromJackSilent && !hasHistory) return 'silent'
   if (kind === 'gate' && gateState === 'closed') return 'blocked'
   if (ctx.isPulsing) return 'live'
 
@@ -1802,7 +1815,6 @@ export function classifyCableTemporalState(
   const subject = cable.lastSubjectKey != null && cable.lastSubjectKey.trim().length > 0
     ? cable.lastSubjectKey.trim()
     : null
-  const hasHistory = cableHasPassed(cable)
 
   if (kind === 'stalled' && hasHistory) return 'stalled'
 
@@ -1822,6 +1834,11 @@ export function cableHasPassed(cable: Pick<PatchbayCable, 'lastDigest' | 'lastSu
     || (cable.lastSubjectKey != null && cable.lastSubjectKey.trim().length > 0)
 }
 
+/** What a cable or a jack is called when the server says nothing rings its sending jack. */
+export const SILENT_JACK_WORD = '울리지 않음'
+/** Why such a cable waits for nothing, in a sentence. */
+export const SILENT_JACK_REASON = '이 잭은 지금 울릴 수 없어요'
+
 export function cableFlowStateLabel(state: CableFlowState): string {
   switch (state) {
     case 'live':
@@ -1830,6 +1847,8 @@ export function cableFlowStateLabel(state: CableFlowState): string {
       return '통과 이력'
     case 'standby':
       return '첫 신호 대기'
+    case 'silent':
+      return SILENT_JACK_WORD
     case 'blocked':
       return '차단됨'
     case 'stalled':

@@ -131,6 +131,24 @@
   the Keeper, what it does, the account and the model of the runtime it uses,
   and when it last moved (#58205).
 - Lanes list: the patch list is read again when the server announces that the patchbay changed (`workspace_dataset_changed` with dataset `patchbay`), and after the event stream reconnects or reports a gap, so a cable row shows its last firing without a refresh. The re-read on other events, at most once in ten seconds, is removed. One read runs at a time: a request that comes while it runs does not end it and starts one more read when it ends. After a read that failed, the next refresh of the list's other sources reads the patch list again. (#58216)
+- `MASC_CONFIG_BOOTSTRAP` accepts only `auto`, `empty` and `skip` (in upper
+  case as well; unset means `auto`). Any other value is logged as
+  `MASC_CONFIG_BOOTSTRAP=… is not a known bootstrap mode (auto|empty|skip)` and
+  the config root is not seeded; the server still starts (#58133).
+- A stored usage-history row whose point `kind` is not a known kind is now
+  counted under `unreadable_reports` and left out of the daily history
+  response, instead of being returned with the raw word (#58133).
+- A stored record that carries a word outside its closed set — a Keeper
+  transition outcome, turn action, verdict or action-log field, or a world
+  memory `entry_type` or `baseline_status` — is reported as an error or
+  skipped instead of being read as a valid value (#58133).
+- A log level is parsed without a silent default; an unknown level is reported
+  as `unknown log level: …` (#58133).
+- The Keeper waiting list folds pending tool-result rows into one row per urgency, with the count and every receipt's operator address, instead of one row per receipt. The row now reads `도구 결과 확인 예정` (#58218).
+- Quotas · now groups the turns running now under their account and model.
+  The row keeps the Keeper, what it does and when it last moved; turns whose
+  runtime no read names, that have not named a runtime yet, or whose preview
+  could not be read are listed apart (#58220).
 
 ### Removed
 
@@ -199,6 +217,7 @@
   patchbay mutation stores or removes a patch or group, and after every server
   write that invalidates the Keeper declaration snapshots, such as a Keeper's
   settings, group seat, creation or removal, or a group file (#58192).
+- A chat operation whose provider stream stalls after the attempt showed text to the user now resumes from its latest checkpoint instead of ending with `provider_attempt_effect_fenced`, when tool results were already saved. The fence still stops the hand-over to another candidate (#58221).
 
 ### Performance
 
@@ -249,9 +268,16 @@
 - The dashboard transport can ask `Query.patchbayDock` and `Query.patchbayDockTargets` what a drop on the Patchbay rack does to an unsaved patch. No screen calls it yet (#58110).
 - Blob maintenance decodes history payloads by type instead of a string
   pre-filter, and the server injects the envelope recognizers and
-  submission-evidence decoders by scope, so the maintenance library no longer
-  depends on Keeper-layer types (#58116).
+  submission-evidence decoders by scope, so the maintenance library reads
+  neither the official-client codec's schema nor the verification-store
+  vocabulary (#58116).
 - The purge timeout detail names the CLI run that was still going when the budget ran out (`--version` or `purge`) and, for `purge`, how long `--version` took; no behavior changes (#58132).
+- Server deploy status, run-lens lane, pillar state and cache status, the
+  backlog `next_action` words, the patchbay file-view refusal reason, the
+  board event decoder and reaction targets, the `masc.mcp.kind` container
+  kinds, the evidence reference kinds, `network_mode`, the MSX display mode
+  and the skill publish kinds are closed variants; the stored and wire JSON
+  shapes are unchanged (#58133).
 
 ## [0.83.56] - 2026-12-09
 

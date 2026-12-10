@@ -1248,6 +1248,8 @@ let test_mcp_names_keeper_member_and_canonicalization () =
          (mcp_is_error dup_msg && mcp_has_text dup_msg "duplicate argument");
        (* Multi-account MCP memory resources. *)
        let read_res headers uri = call headers (jsonrpc_resource_read uri) in
+       Printf.eprintf "[diag-own-memory] %s\n%!"
+         (Yojson.Safe.to_string (read_res member_session ("masc://keepers/" ^ member_keeper ^ "/memory")));
        check (option int) "member reads own memory" None
          (mcp_error_code (read_res member_session ("masc://keepers/" ^ member_keeper ^ "/memory")));
        check (option int) "member reads own memory health" None

@@ -122,6 +122,91 @@ type GateApprovalQueueUnavailable {
   operatorDetail: String!
 }
 
+type GateConnector {
+  connectorId: String!
+  displayName: String!
+  connection: GateConnectorConnection!
+  error: String
+  bindings: GateConnectorBindings!
+  gateway: GateConnectorGateway
+}
+
+union GateConnectorBindings = GateConnectorBindingsRead | GateConnectorBindingsUnreadable
+
+type GateConnectorBindingsRead {
+  targets: [GateConnectorTarget!]!
+}
+
+type GateConnectorBindingsUnreadable {
+  reason: String!
+}
+
+enum GateConnectorConnection {
+  CONNECTED
+  CONNECTED_UNAVAILABLE
+  DISCONNECTED
+  OFFLINE
+  STALE
+}
+
+type GateConnectorDirectory {
+  phase: GateConnectorDirectoryPhase!
+  botUserName: String
+  guildCount: Int!
+  authenticationFailed: [String!]!
+  permissionDenied: [String!]!
+  errors: [String!]!
+}
+
+enum GateConnectorDirectoryPhase {
+  NOT_STARTED
+  REFRESHING
+  COMPLETE
+  PARTIAL
+}
+
+type GateConnectorGateway {
+  state: GateConnectorGatewayState!
+  botTokenPresent: Boolean!
+  appTokenPresent: Boolean
+  triggerPolicy: String!
+  lastReadyAt: String
+  directory: GateConnectorDirectory
+}
+
+enum GateConnectorGatewayState {
+  DISCONNECTED
+  AWAITING_HELLO
+  IDENTIFYING
+  RESUMING
+  CONNECTED
+  RECONNECT_PENDING
+  FAILED
+}
+
+type GateConnectorStance {
+  trigger: String
+  unmentioned: GateConnectorUnmentioned!
+}
+
+type GateConnectorTarget {
+  kind: GateConnectorTargetKind!
+  id: String!
+  keeperName: String!
+  stance: GateConnectorStance
+}
+
+enum GateConnectorTargetKind {
+  CHANNEL
+  SERVER
+}
+
+enum GateConnectorUnmentioned {
+  IGNORE
+  PASSIVE
+  WAKE
+}
+
 type GateToolEvents {
   generatedAt: Float!
   windowMinutes: Int!
@@ -1340,6 +1425,7 @@ type Query {
   runtimeDefaults: RuntimeDefaultsSnapshot!
   presets: PresetsListing!
   runtimeMetrics: RuntimeMetricsObservation!
+  gateConnectors: [GateConnector!]!
   taskLoop(window: TaskLoopWindow!): TaskLoopResult!
   harnessHealth(since: String, until: String): HarnessHealthSnapshot!
   gateToolEvents(windowMinutes: Int): GateToolEvents!

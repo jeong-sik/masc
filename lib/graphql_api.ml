@@ -66,6 +66,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "runtimeDefaults", Masc_domain.CanReadState)
   ; ("Query", "presets", Masc_domain.CanReadState)
   ; ("Query", "runtimeMetrics", Masc_domain.CanAdmin)
+  ; ("Query", "gateConnectors", Masc_domain.CanReadState)
   ; ("Query", "taskLoop", Masc_domain.CanReadState)
   ; ("Query", "harnessHealth", Masc_domain.CanReadState)
   ; ("Query", "gateToolEvents", Masc_domain.CanReadState)
@@ -6053,6 +6054,355 @@ let runtime_metrics_as_unavailable =
   Schema.add_type runtime_metrics_observation_typ
     runtime_metrics_unavailable_typ
 
+(* Gate connectors: one reading of every registered connector. The field
+   leaves out what the TUI never reads (audit rows, descriptor details and the
+   transport counters), so each object holds only what a screen draws. *)
+type gate_connector_connection =
+  | Gcn_connected
+  | Gcn_connected_unavailable
+  | Gcn_disconnected
+  | Gcn_offline
+  | Gcn_stale
+[@@deriving enumerate]
+
+let gate_connector_connection_of
+    : Channel_gate_connector.connection -> gate_connector_connection = function
+  | Connected -> Gcn_connected
+  | Connected_unavailable -> Gcn_connected_unavailable
+  | Disconnected -> Gcn_disconnected
+  | Offline -> Gcn_offline
+  | Stale -> Gcn_stale
+
+let gate_connector_connection_name = function
+  | Gcn_connected -> "CONNECTED"
+  | Gcn_connected_unavailable -> "CONNECTED_UNAVAILABLE"
+  | Gcn_disconnected -> "DISCONNECTED"
+  | Gcn_offline -> "OFFLINE"
+  | Gcn_stale -> "STALE"
+
+let gate_connector_connection_typ =
+  Schema.enum "GateConnectorConnection"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (gate_connector_connection_name v) ~value:v)
+         all_of_gate_connector_connection)
+
+(* Slack has no [IDENTIFYING] or [RESUMING]. *)
+type gate_connector_gateway_state =
+  | Ggs_disconnected
+  | Ggs_awaiting_hello
+  | Ggs_identifying
+  | Ggs_resuming
+  | Ggs_connected
+  | Ggs_reconnect_pending
+  | Ggs_failed
+[@@deriving enumerate]
+
+let gate_connector_gateway_state_of
+    : Channel_gate_connector.gateway_state -> gate_connector_gateway_state =
+  function
+  | Gateway_disconnected -> Ggs_disconnected
+  | Gateway_awaiting_hello -> Ggs_awaiting_hello
+  | Gateway_identifying -> Ggs_identifying
+  | Gateway_resuming -> Ggs_resuming
+  | Gateway_connected -> Ggs_connected
+  | Gateway_reconnect_pending -> Ggs_reconnect_pending
+  | Gateway_failed -> Ggs_failed
+
+let gate_connector_gateway_state_name = function
+  | Ggs_disconnected -> "DISCONNECTED"
+  | Ggs_awaiting_hello -> "AWAITING_HELLO"
+  | Ggs_identifying -> "IDENTIFYING"
+  | Ggs_resuming -> "RESUMING"
+  | Ggs_connected -> "CONNECTED"
+  | Ggs_reconnect_pending -> "RECONNECT_PENDING"
+  | Ggs_failed -> "FAILED"
+
+let gate_connector_gateway_state_typ =
+  Schema.enum "GateConnectorGatewayState"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (gate_connector_gateway_state_name v) ~value:v)
+         all_of_gate_connector_gateway_state)
+
+type gate_connector_directory_phase =
+  | Gdp_not_started
+  | Gdp_refreshing
+  | Gdp_complete
+  | Gdp_partial
+[@@deriving enumerate]
+
+let gate_connector_directory_phase_of
+    : Channel_gate_connector.directory_phase -> gate_connector_directory_phase =
+  function
+  | Directory_not_started -> Gdp_not_started
+  | Directory_refreshing -> Gdp_refreshing
+  | Directory_complete -> Gdp_complete
+  | Directory_partial -> Gdp_partial
+
+let gate_connector_directory_phase_name = function
+  | Gdp_not_started -> "NOT_STARTED"
+  | Gdp_refreshing -> "REFRESHING"
+  | Gdp_complete -> "COMPLETE"
+  | Gdp_partial -> "PARTIAL"
+
+let gate_connector_directory_phase_typ =
+  Schema.enum "GateConnectorDirectoryPhase"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (gate_connector_directory_phase_name v) ~value:v)
+         all_of_gate_connector_directory_phase)
+
+type gate_connector_target_kind =
+  | Gtk_channel
+  | Gtk_server
+[@@deriving enumerate]
+
+let gate_connector_target_kind_of
+    : Channel_gate_connector.target_kind -> gate_connector_target_kind =
+  function
+  | Channel_target -> Gtk_channel
+  | Server_target -> Gtk_server
+
+let gate_connector_target_kind_name = function
+  | Gtk_channel -> "CHANNEL"
+  | Gtk_server -> "SERVER"
+
+let gate_connector_target_kind_typ =
+  Schema.enum "GateConnectorTargetKind"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (gate_connector_target_kind_name v) ~value:v)
+         all_of_gate_connector_target_kind)
+
+type gate_connector_unmentioned =
+  | Gum_ignore
+  | Gum_passive
+  | Gum_wake
+[@@deriving enumerate]
+
+let gate_connector_unmentioned_of
+    : Channel_gate_connector.unmentioned -> gate_connector_unmentioned =
+  function
+  | Unmentioned_ignore -> Gum_ignore
+  | Unmentioned_passive -> Gum_passive
+  | Unmentioned_wake -> Gum_wake
+
+let gate_connector_unmentioned_name = function
+  | Gum_ignore -> "IGNORE"
+  | Gum_passive -> "PASSIVE"
+  | Gum_wake -> "WAKE"
+
+let gate_connector_unmentioned_typ =
+  Schema.enum "GateConnectorUnmentioned"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (gate_connector_unmentioned_name v) ~value:v)
+         all_of_gate_connector_unmentioned)
+
+(* A connector writes "" for a value it has not observed yet. *)
+let non_blank = function "" -> None | text -> Some text
+
+let gate_connector_directory_typ =
+  Schema.obj "GateConnectorDirectory"
+    ~fields:
+      [ Schema.field "phase"
+          ~typ:(Schema.non_null gate_connector_directory_phase_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (d : Channel_gate_connector.directory) ->
+            gate_connector_directory_phase_of d.phase)
+      ; Schema.field "botUserName"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (d : Channel_gate_connector.directory) ->
+            d.bot_user_name)
+      ; Schema.field "guildCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (d : Channel_gate_connector.directory) ->
+            d.guild_count)
+      ; Schema.field "authenticationFailed"
+          ~typ:
+            (Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (d : Channel_gate_connector.directory) ->
+            d.authentication_failed)
+      ; Schema.field "permissionDenied"
+          ~typ:
+            (Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (d : Channel_gate_connector.directory) ->
+            d.permission_denied)
+      ; Schema.field "errors"
+          ~typ:
+            (Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (d : Channel_gate_connector.directory) -> d.errors)
+      ]
+
+(* [appTokenPresent] answers only for a connector that has an app token.
+   [lastReadyAt] is null until the transport has been ready once.
+   [directory] answers only for a connector that lists its servers. *)
+let gate_connector_gateway_typ =
+  Schema.obj "GateConnectorGateway"
+    ~fields:
+      [ Schema.field "state"
+          ~typ:(Schema.non_null gate_connector_gateway_state_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : Channel_gate_connector.gateway) ->
+            gate_connector_gateway_state_of g.state)
+      ; Schema.field "botTokenPresent"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : Channel_gate_connector.gateway) ->
+            g.bot_token_present)
+      ; Schema.field "appTokenPresent"
+          ~typ:Schema.bool
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : Channel_gate_connector.gateway) ->
+            g.app_token_present)
+      ; Schema.field "triggerPolicy"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : Channel_gate_connector.gateway) ->
+            g.trigger_policy)
+      ; Schema.field "lastReadyAt"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : Channel_gate_connector.gateway) ->
+            Option.bind g.last_ready_at non_blank)
+      ; Schema.field "directory"
+          ~typ:gate_connector_directory_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : Channel_gate_connector.gateway) -> g.directory)
+      ]
+
+(* [trigger] is null when the row inherits the connector's trigger policy. *)
+let gate_connector_stance_typ =
+  Schema.obj "GateConnectorStance"
+    ~fields:
+      [ Schema.field "trigger"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Channel_gate_connector.stance) -> s.trigger)
+      ; Schema.field "unmentioned"
+          ~typ:(Schema.non_null gate_connector_unmentioned_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Channel_gate_connector.stance) ->
+            gate_connector_unmentioned_of s.unmentioned)
+      ]
+
+(* [stance] is null for the channel-only rows every connector shares. *)
+let gate_connector_target_typ =
+  Schema.obj "GateConnectorTarget"
+    ~fields:
+      [ Schema.field "kind"
+          ~typ:(Schema.non_null gate_connector_target_kind_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Channel_gate_connector.bound_target) ->
+            gate_connector_target_kind_of t.kind)
+      ; Schema.field "id"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Channel_gate_connector.bound_target) -> t.id)
+      ; Schema.field "keeperName"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Channel_gate_connector.bound_target) ->
+            t.keeper_name)
+      ; Schema.field "stance"
+          ~typ:gate_connector_stance_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Channel_gate_connector.bound_target) ->
+            t.stance)
+      ]
+
+let gate_connector_bindings_read_typ =
+  Schema.obj "GateConnectorBindingsRead"
+    ~fields:
+      [ Schema.field "targets"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null gate_connector_target_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (targets : Channel_gate_connector.bound_target list) ->
+            targets)
+      ]
+
+let gate_connector_bindings_unreadable_typ =
+  Schema.obj "GateConnectorBindingsUnreadable"
+    ~fields:
+      [ Schema.field "reason"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (reason : string) -> reason)
+      ]
+
+let gate_connector_bindings_typ :
+    (ctx, [ `GateConnectorBindings ]) Schema.abstract_typ =
+  Schema.union "GateConnectorBindings"
+
+let gate_connector_bindings_as_read =
+  Schema.add_type gate_connector_bindings_typ gate_connector_bindings_read_typ
+
+let gate_connector_bindings_as_unreadable =
+  Schema.add_type gate_connector_bindings_typ
+    gate_connector_bindings_unreadable_typ
+
+type gate_connector_row = {
+  gcr_connector_id : string;
+  gcr_display_name : string;
+  gcr_snapshot : Channel_gate_connector.snapshot;
+}
+
+let gate_connector_typ =
+  Schema.obj "GateConnector"
+    ~fields:
+      [ Schema.field "connectorId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : gate_connector_row) -> r.gcr_connector_id)
+      ; Schema.field "displayName"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : gate_connector_row) -> r.gcr_display_name)
+      ; Schema.field "connection"
+          ~typ:(Schema.non_null gate_connector_connection_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : gate_connector_row) ->
+            gate_connector_connection_of
+              (Channel_gate_connector.connection
+                 ~available:r.gcr_snapshot.available
+                 ~connected:r.gcr_snapshot.connected
+                 ~stale:r.gcr_snapshot.stale))
+      ; Schema.field "error"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : gate_connector_row) ->
+            non_blank r.gcr_snapshot.error)
+      ; Schema.field "bindings"
+          ~typ:(Schema.non_null gate_connector_bindings_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : gate_connector_row) ->
+            match Channel_gate_connector.bindings r.gcr_snapshot with
+            | Bindings_read targets -> gate_connector_bindings_as_read targets
+            | Bindings_unreadable reason ->
+                gate_connector_bindings_as_unreadable reason)
+      ; Schema.field "gateway"
+          ~typ:gate_connector_gateway_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : gate_connector_row) -> r.gcr_snapshot.gateway)
+      ]
+
+(* The field does not return the audit rows. One is the smallest read the
+   REST route allows. *)
+let gate_connector_audit_limit = 1
+
 let runtime_defaults_snapshot_typ =
   Schema.obj "RuntimeDefaultsSnapshot"
     ~fields:
@@ -7618,6 +7968,32 @@ let schema : ctx Schema.schema =
                    Ok
                      (runtime_metrics_as_ready
                         { rmr_observed_at = now; rmr_history = ready })))
+    ; Schema.io_field "gateConnectors"
+        ~typ:
+          (Schema.non_null
+             (Schema.list (Schema.non_null gate_connector_typ)))
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"gateConnectors"
+          with
+          | Error msg -> Error msg
+          | Ok _live ->
+              (* A snapshot reads the binding store and the audit tail, so it
+                 runs on the I/O pool. The order is the registry's, as on the
+                 REST route. *)
+              Ok
+                (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                   (fun () ->
+                     List.map
+                       (fun (module C : Channel_gate_connector.S) ->
+                         { gcr_connector_id = C.connector_id
+                         ; gcr_display_name = C.display_name
+                         ; gcr_snapshot =
+                             C.snapshot ~audit_limit:gate_connector_audit_limit
+                               ()
+                         })
+                       (Channel_gate_connector.all ()))))
     ; Schema.io_field "taskLoop"
         ~typ:(Schema.non_null task_loop_result_typ)
         ~args:

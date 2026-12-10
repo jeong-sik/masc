@@ -1,0 +1,11 @@
+(rule
+ (targets connectors_graphql_t.ml connectors_graphql_t.mli)
+ (deps connectors_graphql.atd)
+ (action
+  (run atdgen -t %{deps})))
+
+(rule
+ (targets connectors_graphql_j.ml connectors_graphql_j.mli)
+ (deps connectors_graphql.atd)
+ (action
+  (run atdgen -j -j-std %{deps})))

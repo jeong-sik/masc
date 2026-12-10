@@ -187,23 +187,6 @@ let row_json row =
 
 let encode rows = `List (List.map row_json (sort rows))
 
-(* The status projection is flat: a client reads [target_kind] and [target_id]
-   without opening the file's nested [target]. [trigger] is [null] when the row
-   inherits the connector's policy. *)
-let status_json row =
-  `Assoc
-    [ "target_kind", `String (target_kind row.target)
-    ; "target_id", `String (target_id row.target)
-    ; "keeper_name", `String row.keeper_name
-    ; ( "trigger"
-      , match row.stance.trigger with
-        | None -> `Null
-        | Some policy ->
-          `String (Discord_gateway_state.trigger_policy_to_string policy) )
-    ; "unmentioned", `String (unmentioned_to_string row.stance.unmentioned)
-    ]
-;;
-
 (* ── Resolution ──────────────────────────────────────────────── *)
 
 type matched_by =

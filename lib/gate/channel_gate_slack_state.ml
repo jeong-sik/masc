@@ -100,12 +100,12 @@ let credential_error () =
     ~app_present:(Option.is_some (app_token_opt ()))
     ~bot_present:(Option.is_some (bot_token_opt ()))
 
-let gateway_state_label = function
-  | Slack_gateway_state.Disconnected -> "disconnected"
-  | Awaiting_hello -> "awaiting_hello"
-  | Connected -> "connected"
-  | Reconnect_pending _ -> "reconnect_pending"
-  | Failed _ -> "failed"
+let gateway_state_of = function
+  | Slack_gateway_state.Disconnected -> Channel_gate_connector.Gateway_disconnected
+  | Awaiting_hello -> Gateway_awaiting_hello
+  | Connected -> Gateway_connected
+  | Reconnect_pending _ -> Gateway_reconnect_pending
+  | Failed _ -> Gateway_failed
 
 (* Bot identity. Slack has no READY dispatch; [record_ready] is called from the
    gateway's hello handler once the bot user id is known. *)
@@ -228,18 +228,27 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
   ; stale = false
   ; error = status.error
   ; binding_read = status.binding_read
+  ; targets = None
   ; binding_store_path = status.binding_store_path
   ; audit_path = status.audit_path
   ; recent_audit = status.recent_audit
   ; updated_at = status.updated_at
+  ; gateway =
+      Some
+        { state = gateway_state_of status.gateway_state
+        ; bot_token_present = status.bot_token_present
+        ; app_token_present = Some status.app_token_present
+        ; trigger_policy =
+            Slack_gateway_state.trigger_policy_to_string status.trigger_policy
+        ; last_ready_at =
+            Option.map
+              (fun (ready : ready_info) -> ready.ready_at)
+              status.last_ready
+        ; directory = None
+        }
   ; details =
       [ "capabilities", Channel_gate_connector_capability.all_json
-      ; "trigger_policy", `String (Slack_gateway_state.trigger_policy_to_string status.trigger_policy)
       ; "status_source", `String "in_process_gateway"
-      ; "gateway_state", `String (gateway_state_label status.gateway_state)
-      ; "bot_token_present", `Bool status.bot_token_present
-      ; "app_token_present", `Bool status.app_token_present
-      ; "last_ready_at", `String (match status.last_ready with Some r -> r.ready_at | None -> "")
       ; "bot_user_id", `String (match status.last_ready with Some r -> r.ready_bot_user_id | None -> "")
       ; "pid", `Int (if status.available then Unix.getpid () else 0)
       ]

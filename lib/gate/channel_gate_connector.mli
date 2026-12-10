@@ -18,24 +18,128 @@ type ready_info = {
   ready_at : string;
 }
 
+(** What a gateway socket reports. Slack has no [Gateway_identifying] or
+    [Gateway_resuming]. *)
+type gateway_state =
+  | Gateway_disconnected
+  | Gateway_awaiting_hello
+  | Gateway_identifying
+  | Gateway_resuming
+  | Gateway_connected
+  | Gateway_reconnect_pending
+  | Gateway_failed
+
+type directory_phase =
+  | Directory_not_started
+  | Directory_refreshing
+  | Directory_complete
+  | Directory_partial
+
+(** A connector that lists the servers it sits in. [bot_user_name] is [None]
+    until the transport has said who the bot is. *)
+type directory = {
+  phase : directory_phase;
+  bot_user_name : string option;
+  guild_count : int;
+  server_count : int;
+  channel_count : int;
+  person_count : int;
+  authentication_failed : string list;
+  permission_denied : string list;
+  errors : string list;
+  updated_at : string option;
+}
+
+(** A connector with a gateway socket. [app_token_present] is [None] for a
+    connector that has no app token. [last_ready_at] is [None] until the
+    transport has been ready once, and keeps its value across reconnects.
+    [trigger_policy] is the connector's own spelling of its policy. *)
+type gateway = {
+  state : gateway_state;
+  bot_token_present : bool;
+  app_token_present : bool option;
+  trigger_policy : string;
+  last_ready_at : string option;
+  directory : directory option;
+}
+
+type target_kind =
+  | Channel_target
+  | Server_target
+
+type unmentioned =
+  | Unmentioned_ignore
+  | Unmentioned_passive
+  | Unmentioned_wake
+
+(** [trigger] is [None] when the row inherits the connector's trigger policy. *)
+type stance = {
+  trigger : string option;
+  unmentioned : unmentioned;
+}
+
+(** A binding row. [stance] is [None] for the channel-only rows every
+    connector shares. *)
+type bound_target = {
+  kind : target_kind;
+  id : string;
+  keeper_name : string;
+  stance : stance option;
+}
+
+(** A row of a connector that keeps a stance for every row (Discord). *)
+type stanced_target = {
+  row_kind : target_kind;
+  row_id : string;
+  row_keeper_name : string;
+  row_stance : stance;
+}
+
+type bindings =
+  | Bindings_read of bound_target list
+  | Bindings_unreadable of string
+
 type snapshot = {
   available : bool;
   connected : bool;
   stale : bool;
   error : string;
   binding_read : (Channel_gate_binding_store.binding list, string) result;
+  targets : stanced_target list option;
   binding_store_path : string;
   audit_path : string;
   recent_audit : Yojson.Safe.t list;
   updated_at : string;
+  gateway : gateway option;
   details : (string * Yojson.Safe.t) list;
   descriptor_details : (string * Yojson.Safe.t) list;
 }
+(** One immutable observation. [gateway] and [targets] are the typed parts the
+    wire projections read; the projections write their JSON fields from them,
+    so a connector does not repeat those fields in [details]. [targets] is
+    [Some] only for a connector whose rows name a server or a stance (Discord):
+    it holds every row, and is empty when the binding store cannot be read.
+    Transport-specific fields stay in [details]; [descriptor_details] adds
+    descriptor-only fields. Neither extension repeats common fields or module
+    identity. A binding read error remains explicit, even though its wire
+    projection displays an empty binding list. *)
 
-(** One immutable observation. Transport-specific fields stay in [details];
-    [descriptor_details] adds descriptor-only fields. Neither extension repeats
-    common fields or module identity. A binding read error remains explicit,
-    even though its wire projection displays an empty binding list. *)
+type connection =
+  | Connected
+  | Connected_unavailable
+      (** The transport is up but the connector cannot do its job. *)
+  | Disconnected
+  | Offline
+  | Stale
+
+val connection : available:bool -> connected:bool -> stale:bool -> connection
+(** Not available is [Offline], or [Connected_unavailable] when the transport
+    is live. Otherwise a stale liveness source is [Stale], else [Connected] or
+    [Disconnected]. *)
+
+val bindings : snapshot -> bindings
+(** The rows of one reading: [targets] when the connector has them, else the
+    channel rows without a stance; the store's error when it was unreadable. *)
 
 val snapshot_status_json : channel:string -> snapshot -> Yojson.Safe.t
 val snapshot_connector_json :
@@ -105,13 +209,10 @@ end
 
 (** {1 Connector status vocabulary} *)
 
-val connector_state_label :
-  available:bool -> connected:bool -> stale:bool -> string
-(** [connector_state_label ~available ~connected ~stale] returns the
-    value connectors put in the [status] field of {!S.status_json}:
-    ["offline"] when not available, otherwise ["stale"] when the
-    liveness source is stale, otherwise ["connected"] or
-    ["disconnected"]. *)
+val connection_label : connection -> string
+(** The value connectors put in the [status] field of {!S.status_json}:
+    ["offline"] for [Offline] and [Connected_unavailable], ["stale"],
+    ["connected"] or ["disconnected"]. *)
 
 (** {1 Registry} *)
 

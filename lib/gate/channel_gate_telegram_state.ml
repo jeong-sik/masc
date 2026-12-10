@@ -66,10 +66,12 @@ let snapshot ?(audit_limit = 10) () : Channel_gate_connector.snapshot =
   ; stale = false
   ; error
   ; binding_read
+  ; targets = None
   ; binding_store_path = binding_store_path ()
   ; audit_path = binding_audit_path ()
   ; recent_audit = Store.read_recent_audit store ~limit:audit_limit
   ; updated_at = Gate_time_util.iso8601_of_unix (Unix.gettimeofday ())
+  ; gateway = None
   ; details =
       [ "capabilities", Channel_gate_connector_capability.all_json
       ; "status_source", `String "in_process_gateway"

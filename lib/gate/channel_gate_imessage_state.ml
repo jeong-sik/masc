@@ -263,10 +263,12 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
   ; stale = false
   ; error = status.error
   ; binding_read = status.binding_read
+  ; targets = None
   ; binding_store_path = status.binding_store_path
   ; audit_path = status.audit_path
   ; recent_audit = status.recent_audit
   ; updated_at = status.updated_at
+  ; gateway = None
   ; details =
       [ "capabilities", Channel_gate_connector_capability.all_json
       ; "status_source", `String "in_process_gateway"

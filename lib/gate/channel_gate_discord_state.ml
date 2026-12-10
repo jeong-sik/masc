@@ -154,14 +154,14 @@ let server_covers ~servers ~channel_id =
 
 let bot_token_opt () = Env_config_discord.bot_token_opt ()
 
-let gateway_state_label = function
-  | Discord_gateway_state.Disconnected -> "disconnected"
-  | Awaiting_hello -> "awaiting_hello"
-  | Identifying -> "identifying"
-  | Resuming -> "resuming"
-  | Connected _ -> "connected"
-  | Reconnect_pending _ -> "reconnect_pending"
-  | Failed _ -> "failed"
+let gateway_state_of = function
+  | Discord_gateway_state.Disconnected -> Channel_gate_connector.Gateway_disconnected
+  | Awaiting_hello -> Gateway_awaiting_hello
+  | Identifying -> Gateway_identifying
+  | Resuming -> Gateway_resuming
+  | Connected _ -> Gateway_connected
+  | Reconnect_pending _ -> Gateway_reconnect_pending
+  | Failed _ -> Gateway_failed
 
 (* The in-process gateway is the only Discord transport; its run
    loop publishes the typed connection state. *)
@@ -200,14 +200,8 @@ let current_bot_user_id () =
     (fun (ready : ready_info) -> ready.Channel_gate_connector.ready_bot_user_id)
     (Atomic.get last_ready)
 
-type directory_phase =
-  | Directory_not_started
-  | Directory_refreshing
-  | Directory_complete
-  | Directory_partial
-
 type directory_observation = {
-  phase : directory_phase;
+  phase : Channel_gate_connector.directory_phase;
   server_count : int;
   channel_count : int;
   person_count : int;
@@ -219,7 +213,7 @@ type directory_observation = {
 
 let directory_observation : directory_observation Atomic.t =
   Atomic.make
-    { phase = Directory_not_started
+    { phase = Channel_gate_connector.Directory_not_started
     ; server_count = 0
     ; channel_count = 0
     ; person_count = 0
@@ -233,7 +227,7 @@ let directory_observation : directory_observation Atomic.t =
    errors, so each refresh announces when it starts and when it ends. *)
 let record_directory_refresh_started () =
   let previous = Atomic.get directory_observation in
-  Atomic.set directory_observation { previous with phase = Directory_refreshing };
+  Atomic.set directory_observation { previous with phase = Channel_gate_connector.Directory_refreshing };
   Gate_connector_announce.changed ~connector_id
 
 let record_directory_refresh_finished ~server_count ~channel_count ~person_count
@@ -246,8 +240,8 @@ let record_directory_refresh_finished ~server_count ~channel_count ~person_count
   Atomic.set directory_observation
     { phase =
         (if authentication_failed = [] && permission_denied = [] && errors = []
-         then Directory_complete
-         else Directory_partial)
+         then Channel_gate_connector.Directory_complete
+         else Channel_gate_connector.Directory_partial)
     ; server_count
     ; channel_count
     ; person_count
@@ -257,12 +251,6 @@ let record_directory_refresh_finished ~server_count ~channel_count ~person_count
     ; updated_at = Some (Gate_time_util.iso8601_of_unix (Unix.gettimeofday ()))
     };
   Gate_connector_announce.changed ~connector_id
-
-let directory_phase_label = function
-  | Directory_not_started -> "not_started"
-  | Directory_refreshing -> "refreshing"
-  | Directory_complete -> "complete"
-  | Directory_partial -> "partial"
 
 (* One reading of the connector, rendered by [status_json] and
    [connector_json] alike so the two views cannot disagree. Values computed
@@ -354,30 +342,12 @@ let last_ready_at status =
   (* The READY timestamp survives reconnect_pending/resuming dips, so
      operators can tell "was up, recovering" from "never came up" — current
      liveness is gateway_state. *)
-  match status.last_ready with
-  | Some { ready_at; _ } -> ready_at
-  | None -> ""
+  Option.map (fun (ready : ready_info) -> ready.ready_at) status.last_ready
 
 let bot_user_id status =
   match status.last_ready with
   | Some { ready_bot_user_id; _ } -> ready_bot_user_id
   | None -> ""
-
-let directory_fields directory =
-  [
-    ("directory_state", `String (directory_phase_label directory.phase));
-    ("directory_server_count", `Int directory.server_count);
-    ("directory_channel_count", `Int directory.channel_count);
-    ("directory_person_count", `Int directory.person_count);
-    ( "directory_authentication_failed",
-      `List
-        (List.map (fun value -> `String value) directory.authentication_failed) );
-    ( "directory_permission_denied",
-      `List (List.map (fun value -> `String value) directory.permission_denied) );
-    ("directory_errors", `List (List.map (fun value -> `String value) directory.errors));
-    ( "directory_updated_at",
-      `String (Option.value ~default:"" directory.updated_at) );
-  ]
 
 let gate_healthy_json status = if status_connected status then `Bool true else `Null
 
@@ -387,12 +357,30 @@ let gate_health_checked_at status = if status_connected status then status.updat
    connection status come from the gateway state. *)
 let pid status = if status.available then Unix.getpid () else 0
 
-(* Every row, channel and server, with its stance. [configured_bindings] stays
-   the channel-only list every connector shares. A store that cannot be read
-   shows an empty list; [error] says why. *)
-let configured_targets_json = function
-  | Ok rows -> `List (List.map Discord_binding.status_json rows)
-  | Error _ -> `List []
+(* Every row, channel and server, with its stance. [configured_bindings]
+   stays the channel-only list every connector shares. A store that cannot be
+   read shows an empty list; [error] says why. *)
+let target_of_row (row : Discord_binding.row) : Channel_gate_connector.stanced_target =
+  { row_kind =
+      (match row.target with
+       | Discord_binding.Channel _ -> Channel_gate_connector.Channel_target
+       | Server _ -> Server_target)
+  ; row_id = Discord_binding.target_id row.target
+  ; row_keeper_name = row.keeper_name
+  ; row_stance =
+      { trigger =
+          Option.map Discord_gateway_state.trigger_policy_to_string row.stance.trigger
+      ; unmentioned =
+          (match row.stance.unmentioned with
+           | Discord_binding.Ignore -> Channel_gate_connector.Unmentioned_ignore
+           | Passive -> Unmentioned_passive
+           | Wake -> Unmentioned_wake)
+      }
+  }
+
+let targets_of_rows = function
+  | Ok rows -> List.map target_of_row rows
+  | Error _ -> []
 
 let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
   { available = status.available
@@ -400,26 +388,41 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
   ; stale = false
   ; error = status.error
   ; binding_read = status.binding_read
+  ; targets = Some (targets_of_rows status.binding_rows)
   ; binding_store_path = status.binding_store_path
   ; audit_path = status.audit_path
   ; recent_audit = status.recent_audit
   ; updated_at = status.updated_at
+  ; gateway =
+      Some
+        { state = gateway_state_of status.gateway_state
+        ; bot_token_present = status.token_present
+        ; app_token_present = None
+        ; trigger_policy =
+            Discord_gateway_state.trigger_policy_to_string status.trigger_policy
+        ; last_ready_at = last_ready_at status
+        ; directory =
+            Some
+              { phase = status.directory.phase
+              ; bot_user_name = status.bot_user_name
+              ; guild_count = status.guild_count
+              ; server_count = status.directory.server_count
+              ; channel_count = status.directory.channel_count
+              ; person_count = status.directory.person_count
+              ; authentication_failed = status.directory.authentication_failed
+              ; permission_denied = status.directory.permission_denied
+              ; errors = status.directory.errors
+              ; updated_at = status.directory.updated_at
+              }
+        }
   ; details =
-      ([ "bot_token_present", `Bool status.token_present
-       ; "status_source", `String "in_process_gateway"
-       ; "gateway_state", `String (gateway_state_label status.gateway_state)
-       ; "trigger_policy", `String (Discord_gateway_state.trigger_policy_to_string status.trigger_policy)
-       ; "last_ready_at", `String (last_ready_at status)
-       ; "bot_user_name", `String (Option.value ~default:"" status.bot_user_name)
-       ; "bot_user_id", `String (bot_user_id status)
-       ; "guild_count", `Int status.guild_count
-       ; "configured_targets", configured_targets_json status.binding_rows
-       ] @ directory_fields status.directory
-       @ [ "gate_base_url", `String "in-process"
-         ; "gate_healthy", gate_healthy_json status
-         ; "gate_health_checked_at", `String (gate_health_checked_at status)
-         ; "pid", `Int (pid status)
-         ])
+      [ "status_source", `String "in_process_gateway"
+      ; "bot_user_id", `String (bot_user_id status)
+      ; "gate_base_url", `String "in-process"
+      ; "gate_healthy", gate_healthy_json status
+      ; "gate_health_checked_at", `String (gate_health_checked_at status)
+      ; "pid", `Int (pid status)
+      ]
   ; descriptor_details = [ "capabilities", Channel_gate_connector_capability.all_json ]
   }
 

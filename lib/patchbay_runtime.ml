@@ -193,27 +193,39 @@ let save_if_changed ~config_root ~prev_wire next_state =
     | Ok (_ : Patchbay_engine.state) ->
         Result.map (fun () -> true) (save_state_unlocked ~config_root next_json)
 
+(* The observers read [Query.patchbay] again. The frame names no cable and
+   counts no effect: the reader takes both from its own read. A failed
+   broadcast is counted and logged by [Workspace_dataset_event.announce]. *)
+let broadcast_patchbay_updated () =
+  Workspace_dataset_event.announce Workspace_dataset_event.Patchbay
+
 (* Change the engine state under the state lock without routing anything. A
    state [f] hands back unchanged is not written, so an absent file stays
-   absent. *)
+   absent. A write tells the observers once the lock is released. *)
 
 let update_state ~config_root
     (f : Patchbay_engine.state -> (Patchbay_engine.state * 'a, string) result)
     : ('a, string) result =
-  with_durable_path_lock ~dir:config_root ~path:(state_file_path ~config_root)
-    (fun () ->
-      match load_state_unlocked ~config_root with
-      | Error detail -> Error detail
-      | Ok prev -> (
-          match f prev with
-          | Error detail -> Error detail
-          | Ok (next, value) ->
-              let prev_wire =
-                Yojson.Safe.to_string (Patchbay_engine.state_to_yojson prev)
-              in
-              Result.map
-                (fun (_ : bool) -> value)
-                (save_if_changed ~config_root ~prev_wire next)))
+  match
+    with_durable_path_lock ~dir:config_root
+      ~path:(state_file_path ~config_root) (fun () ->
+        match load_state_unlocked ~config_root with
+        | Error detail -> Error detail
+        | Ok prev -> (
+            match f prev with
+            | Error detail -> Error detail
+            | Ok (next, value) ->
+                let prev_wire =
+                  Yojson.Safe.to_string (Patchbay_engine.state_to_yojson prev)
+                in
+                Result.map
+                  (fun changed -> (value, changed))
+                  (save_if_changed ~config_root ~prev_wire next)))
+  with
+  | Error _ as err -> err
+  | Ok (value, changed) ->
+      if changed then broadcast_patchbay_updated ();
+      Ok value
 
 (* ------------------------------------------------------------------------- *)
 (* Progress outside routing (RFC §7.5)                                       *)
@@ -233,12 +245,21 @@ let progress_failure_table : (string * progress_failure, string) Hashtbl.t =
 
 let progress_failures_mutex = Stdlib.Mutex.create ()
 
+(* [Query.patchbay] shows the table, so a change to it tells the observers,
+   after the table's mutex is released. *)
 let note_progress_outcome ~config_root failure outcome =
-  Stdlib.Mutex.protect progress_failures_mutex (fun () ->
-      match outcome with
-      | Ok () -> Hashtbl.remove progress_failure_table (config_root, failure)
-      | Error detail ->
-          Hashtbl.replace progress_failure_table (config_root, failure) detail)
+  let changed =
+    Stdlib.Mutex.protect progress_failures_mutex (fun () ->
+        let key = (config_root, failure) in
+        let before = Hashtbl.find_opt progress_failure_table key in
+        (match outcome with
+        | Ok () -> Hashtbl.remove progress_failure_table key
+        | Error detail -> Hashtbl.replace progress_failure_table key detail);
+        not
+          (Option.equal String.equal before
+             (Hashtbl.find_opt progress_failure_table key)))
+  in
+  if changed then broadcast_patchbay_updated ()
 
 let compare_progress_failure a b =
   match (a, b) with
@@ -900,12 +921,6 @@ let make_owner_of_subject ~(task_owners : string StringMap.t) :
 (* ------------------------------------------------------------------------- *)
 (* Effect executors (run strictly outside the durable state lock)            *)
 (* ------------------------------------------------------------------------- *)
-
-(* The observers read [Query.patchbay] again. The frame names no cable and
-   counts no effect: the reader takes both from its own read. A failed
-   broadcast is counted and logged by [Workspace_dataset_event.announce]. *)
-let broadcast_patchbay_updated ~effect_count:_ =
-  Workspace_dataset_event.announce Workspace_dataset_event.Patchbay
 
 let build_wake_payload_parts ~keeper_name ~title ~message =
   let base_payload =
@@ -1913,7 +1928,7 @@ let rec route_trigger ~(config : Workspace.config) ?now ~subject_owner
       | Ok (effects, changed) ->
           drain_enqueued_groups ~config ~config_root ~now ~emit effects;
           if changed || effects <> [] then
-            broadcast_patchbay_updated ~effect_count:(List.length effects);
+            broadcast_patchbay_updated ();
           Ok effects)
 
 (* What an add-on act publishes when it completes. It starts a routing pass of
@@ -1998,8 +2013,7 @@ let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
               ~keeper_name
           with
           | Ok { sent; inbox_empty; changed } ->
-              if changed then
-                broadcast_patchbay_updated ~effect_count:(List.length sent);
+              if changed then broadcast_patchbay_updated ();
               (* A [carry] wake starts no turn: a member handed only those
                  is still idle. *)
               if StringSet.is_empty (woken_by sent) && inbox_empty then (

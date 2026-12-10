@@ -2231,6 +2231,28 @@ let test_a_board_post_counts_as_its_authors_progress () =
   Alcotest.(check (option string)) "and counts for no one else" None
     (progress_digest ~config_root "beta")
 
+(* Counting progress and dropping a deleted Keeper's rows write the state
+   outside routing, and each write tells the observers once. A call that
+   writes nothing tells nothing. *)
+let test_a_progress_write_announces_the_patchbay () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  let heard id f = List.length (observed_dataset_frames ~id f) in
+  Alcotest.(check int) "no patch: a post writes and tells nothing" 0
+    (heard "progress-announce-quiet" (fun () ->
+         Patchbay_runtime.observe_board_signal ~config
+           (board_post ~post_id:"post-0" ~author:"alpha" "before any patch")));
+  write_loop_patch ~config_root;
+  Alcotest.(check int) "a counted post tells once" 1
+    (heard "progress-announce-counted" (fun () ->
+         Patchbay_runtime.observe_board_signal ~config
+           (board_post ~post_id:"post-1" ~author:"alpha" "first")));
+  Alcotest.(check int) "a deleted Keeper's rows leaving tells once" 1
+    (heard "progress-announce-forgotten" (fun () ->
+         Patchbay_runtime.forget_deleted_keeper ~config ~keeper_name:"alpha"));
+  Alcotest.(check int) "a Keeper with no rows left tells nothing" 0
+    (heard "progress-announce-nothing" (fun () ->
+         Patchbay_runtime.forget_deleted_keeper ~config ~keeper_name:"alpha"))
+
 (* The deploy preflight reads patchbay-state.json with the decoder the
    runtime uses, so a file this build refuses stops validate-stores before a
    restart instead of silencing every cable after it. *)
@@ -2349,6 +2371,8 @@ let () =
             `Quick test_a_lost_state_meets_the_wakes_the_ledger_holds
         ; Alcotest.test_case "a Board post counts as its author's progress"
             `Quick test_a_board_post_counts_as_its_authors_progress
+        ; Alcotest.test_case "a progress write announces the patchbay" `Quick
+            test_a_progress_write_announces_the_patchbay
         ] )
     ; ( "preflight"
       , [ Alcotest.test_case "validate-stores reads the patchbay state" `Quick

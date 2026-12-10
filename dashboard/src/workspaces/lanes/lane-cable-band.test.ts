@@ -19,6 +19,7 @@ import {
 import { goalTitlesById, laneCableGoalSource } from './lane-cable-goal'
 import { cablesReachingLane } from './lane-patch-reach'
 import type { LaneCableFields, LaneCableOutPort, LanePatchLink } from './lanes-patch-links'
+import { humanGateLabel } from './patchbay-model'
 
 afterEach(cleanup)
 
@@ -315,7 +316,8 @@ describe('lane cable band: what narrows a cable', () => {
     expect(pills.map((pill) => [pill.getAttribute('data-kind'), pill.textContent])).toEqual([
       ['signals', '목표 「출시 준비」 신호만'],
       ['actor', '작성자 본인 제외'],
-      ['gate', '통과 조건: makers에 빈 담당자 있을 때'],
+      // The gate is worded by the function the rack describes a gate with, whatever words it uses.
+      ['gate', `통과 조건: ${humanGateLabel('group_has_idle:makers')}`],
     ])
     // The hover keeps the setting as the patch file writes it, which names the Goal by its id.
     expect(pills[0]?.getAttribute('title')).toBe('목표 「출시 준비」 신호만 (when = goal:g-1)')

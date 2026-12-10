@@ -1,5 +1,5 @@
 /**
- * Runtime → Add-ons: the inputs of the picked module's declaration file, and the forms that join the module to
+ * Lanes → Add-ons: the inputs of the picked module's declaration file, and the forms that join the module to
  * another module's output or edit flat scalar `[[binding.sources]]` entries. Drawn inside the declaration card,
  * which reads the file and saves the edited text; this section only says what to change.
  */

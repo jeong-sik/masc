@@ -1,5 +1,5 @@
 /**
- * Runtime → Add-ons: the inputs a declaration file names, beside the inputs its worker runs with, and the one
+ * Lanes → Add-ons: the inputs a declaration file names, beside the inputs its worker runs with, and the one
  * entry an admin puts in, moves or takes out (`POST /api/v1/lane-addons/declaration/edit`,
  * `Lane_addon_binding_edit`).
  *

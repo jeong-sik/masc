@@ -1,5 +1,5 @@
 /**
- * Runtime → Add-ons: the rack model.
+ * Lanes → Add-ons: the rack model.
  *
  * One module per installation, grouped by `run_id`, with the connections its
  * binding names. `run_id` is the group because the server joins outputs only

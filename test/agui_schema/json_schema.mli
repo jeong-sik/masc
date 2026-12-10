@@ -68,14 +68,11 @@ and kind =
   | Not_matched
   | False_schema
 
-val validate : t -> Json_value.t -> violation list
-(** Every violation against the root schema, [allOf] and [$ref] branches
-    included. A failing [oneOf] reports one {!One_of_mismatch}, not the
-    errors of each branch. *)
-
 val validate_def : def -> Json_value.t -> violation list
-(** As {!validate}, against the definition, with its [$ref]s resolved in
-    the schema {!find_def} found it in. *)
+(** Every violation against the definition, [allOf] and [$ref] branches
+    included, with its [$ref]s resolved in the schema {!find_def} found it
+    in. A failing [oneOf] reports one {!One_of_mismatch}, not the errors of
+    each branch. *)
 
 val type_name : json_type -> string
 

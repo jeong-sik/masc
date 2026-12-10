@@ -7,8 +7,8 @@
 
 완료하면 다음을 확인할 수 있습니다.
 
-- Dashboard **Runtime → Add-ons**(`#/runtime/addons`)의 인스턴스 목록에
-  `first-addon`과 `output-statistics`가 보입니다.
+- Dashboard **Lanes → Add-ons**(`#/lanes/addons`)의 **Add-on 랙**에
+  `first-addon`과 `output-statistics` 모듈이 보입니다.
 - `first-addon`을 **관측**한 뒤 `hello` 행의 `fields.message`를 확인합니다.
 - `output-statistics`에는 `first-addon`의 `hello` 출력을 읽은
   `observed_row_count = 1` 필드가 보입니다.
@@ -224,19 +224,22 @@ host process manifest를 쓰는 경우에만 운영자가 다음 줄도 추가�
 operator_authority = true
 ```
 
-선언 파일을 저장한 뒤 **Runtime → Add-ons**(`#/runtime/addons`)를 열고
-새로고침합니다. `Lane-Addons 인스턴스` 목록에서 instance ID, `live`/phase,
-`observation_seq`, 행 수를 확인합니다. Dashboard의 **패키지 탐색 → 미리보기 →
+선언 파일을 저장한 뒤 **Lanes → Add-ons**(`#/lanes/addons`)를 열고
+새로고침합니다. **Add-on 랙**에서 `first-addon` 모듈을 선택하면 선언 파일과 적용
+상태(붙음, 시작 중, 실패 등), 묶음(`run_id`)이 보입니다. worker가 붙어 있으면
+worker 줄도 나옵니다. 이 줄에는 instance ID 앞 8자, 실행 여부(`실행 중` 또는
+`보관됨`), 관측 건수(행 수)가 나옵니다. 마우스를 올리면 전체 instance ID, phase,
+`seq`(`observation_seq`)가 나옵니다. Dashboard의 **패키지 탐색 → 미리보기 →
 Attach**는 파일 선언을 만드는 절차가 아니라 패키지를 즉시 붙이는 별도
 경로이므로, 이 안내서의 선언 적용 증거로 대신하지 않습니다.
 
 읽기 자격으로 `GET /api/v1/lane-addons`를 호출하면 더 자세한 상태를 확인할 수
 있습니다. `configuration.declarations`에서 각 선언의 `desired_revision`,
 `applied_revision`, `instance_id`, `application`을 대조합니다. 적용된
-`first-addon`을 목록에서 선택하고 **관측**을 누릅니다. worker가 붙었다는
+`first-addon` 모듈을 랙에서 선택하고 **관측**을 누릅니다. worker가 붙었다는
 표시만으로 관측이 성공한 것은 아니므로, 반환된 행도 slice에서 확인합니다.
 서버는 행을 인스턴스마다 나눠 저장합니다. 그래서 행의 `lane_id`는
-`<instance_id>/hello`입니다. 목록의 instance ID로 `GET
+`<instance_id>/hello`입니다. API 응답에서 읽은 `instance_id`로 `GET
 /api/v1/lane-addons/slice?run_id=first-addon-demo&lane_id=<instance_id>/hello`를
 읽습니다. `rows`에서 `fields.message`가 `hello from an empty repository`인 행과
 그 coverage를 대조하세요. instance ID 없이 `lane_id=hello`로 물으면 행이
@@ -284,7 +287,7 @@ revision과 완료된 observation sequence를 함께 캡처하므로 임의의 �
 instance를 지정하지 않습니다. 다른 run, 없는 생산자, 없는 출력 이름은
 전체 출력으로 대체하지 않고 incomplete coverage가 됩니다.
 
-`output-statistics` 인스턴스를 선택하고 **관측**을 누른 뒤, `GET
+`output-statistics` 모듈을 선택하고 **관측**을 누른 뒤, `GET
 /api/v1/lane-addons/slice?run_id=first-addon-demo&lane_id=<instance_id>/outputs/first-addon/statistics`의
 `rows`에서 `observed_row_count = 1`, `observed_by_kind.value = 1`을 확인합니다.
 여기서 `<instance_id>`는 `output-statistics`의 instance ID입니다.

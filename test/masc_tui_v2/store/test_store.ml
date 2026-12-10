@@ -22086,19 +22086,19 @@ let test_lazy_keeper_context_fetches_and_sidebar_workspace_discovery () =
       Wire_keeper_context.decode_prompt_capture_index
         (Yojson.Safe.from_string
            (Printf.sprintf
-              {|{"schema":"masc.prompt-capture-index.v1","keeper":"alpha","count":3,"skipped_rows":0,
+              {|{"data":{"keeperPromptCaptures":{"keeper":"alpha","skippedRows":0,
                  "entries":[
-                   {"turn_ref":"tr-900#90","trace_id":"tr-900","absolute_turn":90,"captured_at":3.0,
-                    "block_count":1,"total_block_bytes":0,"assembled_bytes":0,"has_assembled":false,
-                    "system_prompt_bytes":0,"has_system_prompt":false,
-                    "blocks":[{"id":"dynamic_context","bytes":0,"sha256":"%s","destination":"extra_context"}]},
-                   {"turn_ref":"tr-900#89","trace_id":"tr-900","absolute_turn":89,"captured_at":2.0,
-                    "block_count":0,"total_block_bytes":0,"assembled_bytes":0,"has_assembled":false,
-                    "system_prompt_bytes":0,"has_system_prompt":false,"blocks":[]},
-                   {"turn_ref":"tr-900#88","trace_id":"tr-900","absolute_turn":88,"captured_at":1.0,
-                    "block_count":0,"total_block_bytes":0,"assembled_bytes":0,"has_assembled":false,
-                    "system_prompt_bytes":0,"has_system_prompt":false,"blocks":[]}
-                 ]}|}
+                   {"turnRef":"tr-900#90","traceId":"tr-900","absoluteTurn":90,"capturedAt":3.0,
+                    "totalBlockBytes":0,"assembledBytes":0,"hasAssembled":false,
+                    "systemPromptBytes":0,"hasSystemPrompt":false,"ordinaryMemoryIds":null,
+                    "blocks":[{"id":"dynamic_context","bytes":0,"sha256":"%s","destination":"EXTRA_CONTEXT"}]},
+                   {"turnRef":"tr-900#89","traceId":"tr-900","absoluteTurn":89,"capturedAt":2.0,
+                    "totalBlockBytes":0,"assembledBytes":0,"hasAssembled":false,
+                    "systemPromptBytes":0,"hasSystemPrompt":false,"ordinaryMemoryIds":null,"blocks":[]},
+                   {"turnRef":"tr-900#88","traceId":"tr-900","absoluteTurn":88,"capturedAt":1.0,
+                    "totalBlockBytes":0,"assembledBytes":0,"hasAssembled":false,
+                    "systemPromptBytes":0,"hasSystemPrompt":false,"ordinaryMemoryIds":null,"blocks":[]}
+                 ]}}}|}
               empty_sha))
     with
     | Ok p -> p

@@ -4658,6 +4658,406 @@ run_id = "gql-patchbay-scope-bob"
         (has_substr ~needle:base_path msg)
   | None -> Alcotest.fail "expected sanitized stateError for mallory")
 
+(* A declaration directory the server cannot read is not "no add-on
+   installed": the snapshot names it in [refusedAddons] for every reader. An
+   invalid declaration file is named to the operator only, since another
+   reader cannot be told which add-on it would have been. *)
+let test_patchbay_refused_addons_name_an_unreadable_declaration_load () =
+  with_workspace @@ fun ~base_path ~config ->
+  let config_root =
+    Config_dir_resolver.config_root_path_for_base_path ~base_path
+  in
+  let addons_dir = Masc.Lane_addon_config.directory ~config_root in
+  let refused_for caller =
+    exec_ok ~config ~caller "{ patchbay { refusedAddons { idOrFile reason } } }"
+    |> gql_member "data" |> gql_member "patchbay" |> gql_member "refusedAddons"
+    |> gql_list
+    |> List.map (fun row -> gql_string (gql_member "reason" row))
+  in
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  Alcotest.(check (list string))
+    "no declaration directory refuses nothing" [] (refused_for admin);
+  if Sys.file_exists addons_dir then Sys.rmdir addons_dir;
+  Fs_compat.mkdir_p (Filename.dirname addons_dir);
+  write_raw addons_dir "a file where the declaration directory goes";
+  Alcotest.(check (list string))
+    "the operator reads the unreadable directory" [ "io_error" ]
+    (refused_for admin);
+  Alcotest.(check (list string))
+    "a worker reads the unreadable directory too" [ "io_error" ]
+    (refused_for worker);
+  Sys.remove addons_dir;
+  Fs_compat.mkdir_p addons_dir;
+  write_raw (Filename.concat addons_dir "broken.toml") "not = [a declaration";
+  Alcotest.(check (list string))
+    "the operator reads the invalid declaration" [ "invalid_schema" ]
+    (refused_for admin);
+  Alcotest.(check (list string))
+    "a worker is not told about the invalid declaration" [] (refused_for worker)
+
+(* Whether a jack can ring, as the rack reads it. A Gate a ringing cable
+   triggers rings its out.fire, so the count-to-5 patch's
+   [utility:still-counting.out.fire] is produced on the utility and on the
+   cable that starts from it. An add-on's jack rings only for an add-on the
+   server runs: present under its own run id, enabled, one the reader may
+   see, and announcing the output or taking actions. Inside a patch an
+   action completes only when a cable asks for it from a patch with operator
+   authority: the same patch, or another one that is on. *)
+let test_patchbay_produced_counts_utility_outputs_and_installed_addons () =
+  with_workspace @@ fun ~base_path ~config ->
+  let config_root =
+    Config_dir_resolver.config_root_path_for_base_path ~base_path
+  in
+  let patches_dir = Patchbay_toml.patches_dir ~config_root in
+  let addons_dir = Masc.Lane_addon_config.directory ~config_root in
+  (* Jacks as the cable grammar prints them. Each add-on runs under the run
+     id [run_of] gives its installation unless a cable names another. *)
+  let module FC = Patchbay_first_class in
+  let run_of installation_id = "run-" ^ installation_id in
+  let addon_at ?run_id installation_id =
+    FC.Mod_addon
+      {
+        run_id = Option.value run_id ~default:(run_of installation_id);
+        installation_id;
+      }
+  in
+  let out_of owner port = FC.out_jack_to_string { FC.owner; port } in
+  let in_of target port = FC.in_jack_to_string { FC.target; port } in
+  let inbox_of keeper = in_of (FC.Mod_keeper keeper) FC.In_keeper_inbox in
+  let gate_slug =
+    match FC.validate_slug "still-counting" with
+    | Ok slug -> slug
+    | Error reason -> Alcotest.fail reason
+  in
+  mkdir_p patches_dir;
+  Fs_compat.mkdir_p addons_dir;
+  (* [acting] announces [report], keeps the exact output [grade] to itself,
+     names the action tool [lane_act] and exports [lookup]. [exporting]
+     announces [report] and exports [lookup] with no action tool, so every
+     act it is asked for is refused. *)
+  let package ~id ~contributions ~world =
+    Printf.sprintf
+      {|id = %S
+revision = "1"
+title = "Produced Fixture"
+contributions = [%s]
+image = "fixture/image"
+command = ["fixture"]
+[resources]
+cpus = 0.5
+memory_bytes = 67108864
+pids = 16
+max_reply_bytes = 4096
+%s|}
+      id contributions world
+  in
+  write_raw
+    (Filename.concat base_path "grade.json")
+    {|{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}|};
+  let acting = Filename.concat base_path "acting.toml" in
+  write_raw acting
+    (package ~id:"acting-pkg" ~contributions:{|"observe", "act"|}
+       ~world:
+         (Printf.sprintf
+            {|[world]
+exact_protocol = %d
+[world.outputs.report]
+all_lanes = true
+[world.exact_outputs.grade]
+schema = "grade.json"
+[world.actions]
+tool = "lane_act"
+[world.tools]
+export = ["lookup"]
+|}
+            Masc.Lane_addon_types.exact_protocol));
+  let exporting = Filename.concat base_path "exporting.toml" in
+  write_raw exporting
+    (package ~id:"exporting-pkg" ~contributions:{|"observe"|}
+       ~world:
+         {|[world.outputs.report]
+all_lanes = true
+[world.tools]
+export = ["lookup"]
+|});
+  (* Who may read a declaration follows its binding: one that reads two
+     Keepers' Fusion runs reads as the operator's alone
+     ([Lane_addon_runtime.declaration_desired_visibility]), and the runtime
+     admits it only with operator_authority. [operator_authority] by itself
+     hides nothing. *)
+  let register run_id keeper =
+    Fusion_run_registry.register_running (Fusion_run_registry.global ())
+      ~run_id ~keeper ~preset:"default" ~roster:Fusion_types.preset_roster
+      ~topology:Fusion_types.Simple ~started_at:1.0
+  in
+  register "gql-produced-guard-alice" "alice";
+  register "gql-produced-guard-bob" "bob";
+  (* Each declaration runs under its own run id. *)
+  let declare ?(operator_only = false) ?(manifest_path = acting) ~id ~enabled ()
+      =
+    let binding =
+      if operator_only then
+        {|[binding]
+[[binding.sources]]
+source_id = "fa"
+kind = "fusion_run"
+run_id = "gql-produced-guard-alice"
+[[binding.sources]]
+source_id = "fb"
+kind = "fusion_run"
+run_id = "gql-produced-guard-bob"
+|}
+      else "[binding]\nsources = []\n"
+    in
+    write_raw
+      (Filename.concat addons_dir (id ^ ".toml"))
+      (Printf.sprintf
+         {|id = %S
+enabled = %b
+operator_authority = %b
+run_id = %S
+manifest_path = %S
+%s|}
+         id enabled operator_only (run_of id) manifest_path binding)
+  in
+  declare ~id:"reports" ~enabled:true ();
+  declare ~id:"paused" ~enabled:false ();
+  declare ~id:"guarded" ~enabled:true ~operator_only:true ();
+  declare ~id:"exporter" ~enabled:true ~manifest_path:exporting ();
+  let cable ~id ~from ~to_ =
+    Printf.sprintf
+      "[[cables]]\nid = %S\nfrom = %S\nto = %S\nwake = \"now\"\n\
+       when = \"any\"\nexclude_actor = false\n\n"
+      id from to_
+  in
+  let patch_head ?(operator_authority = false) name =
+    Printf.sprintf
+      "[patch]\nname = %S\ndescription = \"\"\nenabled = true\n\
+       operator_authority = %b\n\n"
+      name operator_authority
+  in
+  write_raw
+    (Filename.concat patches_dir "count-to-5.toml")
+    (patch_head "Count to 5"
+    ^ Printf.sprintf "[[utilities]]\nid = %S\nkind = \"gate\"\ngate = \"true\"\n\n"
+        (FC.slug_to_string gate_slug)
+    ^ cable ~id:"turn-to-gate" ~from:(out_of (FC.Mod_keeper "c") FC.Out_turn_closed)
+        ~to_:(in_of (FC.Mod_utility gate_slug) FC.In_utility_trigger)
+    ^ cable ~id:"gate-to-c" ~from:(out_of (FC.Mod_utility gate_slug) FC.Out_utility_fire)
+        ~to_:(inbox_of "c"));
+  write_raw
+    (Filename.concat patches_dir "addon-outputs.toml")
+    (patch_head "Add-on outputs"
+    ^ cable ~id:"runs" ~from:(out_of (addon_at "reports") (FC.Out_addon_output "report"))
+        ~to_:(inbox_of "c")
+    ^ cable ~id:"exact" ~from:(out_of (addon_at "reports") (FC.Out_addon_output "grade"))
+        ~to_:(inbox_of "c")
+    ^ cable ~id:"other-run"
+        ~from:
+          (out_of
+             (addon_at ~run_id:(run_of "paused") "reports")
+             (FC.Out_addon_output "report"))
+        ~to_:(inbox_of "c")
+    ^ cable ~id:"disabled"
+        ~from:(out_of (addon_at "paused") (FC.Out_addon_output "report"))
+        ~to_:(inbox_of "c")
+    ^ cable ~id:"not-installed"
+        ~from:(out_of (addon_at "missing") (FC.Out_addon_output "report"))
+        ~to_:(inbox_of "c")
+    ^ cable ~id:"operator-only"
+        ~from:(out_of (addon_at "guarded") (FC.Out_addon_output "report"))
+        ~to_:(inbox_of "c"));
+  (* An in.act cable needs operator authority. [asker] never hears anything
+     here, so no cable closes a loop. *)
+  write_raw
+    (Filename.concat patches_dir "addon-actions.toml")
+    (patch_head ~operator_authority:true "Add-on actions"
+    ^ cable ~id:"ask-reports" ~from:(out_of (FC.Mod_keeper "asker") FC.Out_turn_closed)
+        ~to_:(in_of (addon_at "reports") (FC.In_addon_act "publish"))
+    ^ cable ~id:"completed"
+        ~from:(out_of (addon_at "reports") (FC.Out_addon_action_completed "publish"))
+        ~to_:(inbox_of "c")
+    ^ cable ~id:"completed-unasked"
+        ~from:(out_of (addon_at "reports") (FC.Out_addon_action_completed "archive"))
+        ~to_:(inbox_of "c")
+    ^ cable ~id:"ask-exporter" ~from:(out_of (FC.Mod_keeper "asker") FC.Out_turn_closed)
+        ~to_:(in_of (addon_at "exporter") (FC.In_addon_act "lookup"))
+    ^ cable ~id:"exporter-completed"
+        ~from:(out_of (addon_at "exporter") (FC.Out_addon_action_completed "lookup"))
+        ~to_:(inbox_of "c"));
+  (* No cable of this patch asks for [publish]; the Add-on actions patch
+     does, and the engine sends the completion to every patch it runs. *)
+  write_raw
+    (Filename.concat patches_dir "addon-listener.toml")
+    (patch_head "Add-on listener"
+    ^ cable ~id:"heard-elsewhere"
+        ~from:(out_of (addon_at "reports") (FC.Out_addon_action_completed "publish"))
+        ~to_:(inbox_of "c"));
+  let snapshot_for caller =
+    exec_ok ~config ~caller
+      "{ patchbay { patches { id utilities { id outJacks { jack produced } } \
+       cables { id fromJack fromJackProduced } } \
+       availableAddons { installationId outJacks { jack produced } } } }"
+    |> gql_member "data" |> gql_member "patchbay"
+  in
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let snap = snapshot_for admin in
+  let patch_in snap id =
+    match
+      List.find_opt
+        (fun row -> String.equal (gql_string (gql_member "id" row)) id)
+        (gql_list (gql_member "patches" snap))
+    with
+    | Some row -> row
+    | None -> Alcotest.failf "patch %s is not in the snapshot" id
+  in
+  let patch = patch_in snap in
+  let jacks rows =
+    List.map
+      (fun row ->
+        (gql_string (gql_member "jack" row), gql_bool (gql_member "produced" row)))
+      rows
+  in
+  let cable_produced_in patch_row cable_id =
+    match
+      List.find_opt
+        (fun row -> String.equal (gql_string (gql_member "id" row)) cable_id)
+        (gql_list (gql_member "cables" patch_row))
+    with
+    | Some row -> gql_bool (gql_member "fromJackProduced" row)
+    | None -> Alcotest.failf "cable %s is not in the patch" cable_id
+  in
+  let cable_produced patch_id = cable_produced_in (patch patch_id) in
+  let still_counting =
+    match gql_list (gql_member "utilities" (patch "count-to-5")) with
+    | [ utility ] -> utility
+    | utilities ->
+        Alcotest.failf "count-to-5 has %d utilities" (List.length utilities)
+  in
+  Alcotest.(check (list (pair string bool)))
+    "the Gate offers its out.fire as produced"
+    [ ((out_of (FC.Mod_utility gate_slug) FC.Out_utility_fire), true) ]
+    (jacks (gql_list (gql_member "outJacks" still_counting)));
+  Alcotest.(check bool)
+    "a cable from the Gate's out.fire is produced" true
+    (cable_produced "count-to-5" "gate-to-c");
+  Alcotest.(check bool)
+    "a cable from a Keeper's turn_closed is produced" true
+    (cable_produced "count-to-5" "turn-to-gate");
+  List.iter
+    (fun (label, patch_id, cable_id, want) ->
+      Alcotest.(check bool) label want (cable_produced patch_id cable_id))
+    [
+      ("an output of an add-on the server runs is produced", "addon-outputs", "runs", true);
+      ("an exact output is not announced, so not produced", "addon-outputs", "exact", false);
+      ( "an installation named under another run id is not produced",
+        "addon-outputs", "other-run", false );
+      ("an output of a disabled add-on is not produced", "addon-outputs", "disabled", false);
+      ( "an output of an add-on nobody installed is not produced",
+        "addon-outputs", "not-installed", false );
+      ( "the operator sees an operator-only add-on's output as produced",
+        "addon-outputs", "operator-only", true );
+      ( "an action a cable asks of an add-on with an action tool completes",
+        "addon-actions", "completed", true );
+      ( "an action no cable asks for does not complete",
+        "addon-actions", "completed-unasked", false );
+      ( "an action another running patch asks for completes here too",
+        "addon-listener", "heard-elsewhere", true );
+      ( "an add-on with no action tool completes no action",
+        "addon-actions", "exporter-completed", false );
+    ];
+  let worker_snap = snapshot_for worker in
+  Alcotest.(check bool)
+    "a worker who cannot see that add-on reads its output as not produced"
+    false
+    (cable_produced_in (patch_in worker_snap "addon-outputs") "operator-only");
+  Alcotest.(check bool)
+    "the worker still reads an add-on everyone sees as produced" true
+    (cable_produced_in (patch_in worker_snap "addon-outputs") "runs");
+  let offered installation_id =
+    match
+      List.find_opt
+        (fun row ->
+          String.equal (gql_string (gql_member "installationId" row))
+            installation_id)
+        (gql_list (gql_member "availableAddons" snap))
+    with
+    | Some row -> jacks (gql_list (gql_member "outJacks" row))
+    | None -> Alcotest.failf "add-on %s is not offered" installation_id
+  in
+  let offered_as installation_id rows =
+    List.map
+      (fun (port, want) -> (out_of (addon_at installation_id) port, want))
+      rows
+  in
+  (* The jacks an add-on of the [acting] package offers, in the order the
+     snapshot lists them, and whether each rings for [reports]. Outside a
+     patch no cable asks for an action yet, so any action of an add-on with
+     an action tool is offered as one that can complete. *)
+  let acting_rows =
+    [
+      (FC.Out_addon_output "grade", false);
+      (FC.Out_addon_output "report", true);
+      (FC.Out_addon_action_completed "lane_act", true);
+      (FC.Out_addon_action_completed "lookup", true);
+      (FC.Out_all, true);
+    ]
+  in
+  Alcotest.(check (list (pair string bool)))
+    "the add-on the server runs offers its jacks as it announces and acts"
+    (offered_as "reports" acting_rows)
+    (offered "reports");
+  Alcotest.(check (list (pair string bool)))
+    "an add-on that only exports tools offers no action as completing"
+    (offered_as "exporter"
+       [
+         (FC.Out_addon_output "report", true);
+         (FC.Out_addon_action_completed "lookup", false);
+         (FC.Out_all, true);
+       ])
+    (offered "exporter");
+  Alcotest.(check (list (pair string bool)))
+    "a disabled add-on offers its jacks as not produced"
+    (offered_as "paused"
+       (List.map (fun (port, (_ : bool)) -> (port, false)) acting_rows))
+    (offered "paused");
+  (* An unsaved draft answers from the same narrowed declarations as the
+     snapshot, so the worker cannot learn through a draft that an add-on it
+     cannot see is installed. *)
+  let draft_produced caller =
+    exec_ok ~config ~caller
+      ~variables_json:
+        (`Assoc
+           [
+             ("patchId", `String "draft");
+             ( "toml",
+               `String
+                 (patch_head "Draft"
+                 ^ cable ~id:"guarded"
+                     ~from:
+                       (out_of (addon_at "guarded")
+                          (FC.Out_addon_output "report"))
+                     ~to_:(inbox_of "c")) );
+           ])
+      {|query($patchId: String!, $toml: String!) {
+          patchbayDraft(patchId: $patchId, toml: $toml) {
+            __typename
+            ... on PatchbayDraftView { patch { id cables { id fromJack fromJackProduced } } }
+            ... on PatchValidationFailure { reason }
+          }
+        }|}
+    |> gql_member "data" |> gql_member "patchbayDraft" |> gql_member "patch"
+    |> fun patch_row -> cable_produced_in patch_row "guarded"
+  in
+  Alcotest.(check bool)
+    "the operator's draft reads the operator-only add-on's output as produced"
+    true (draft_produced admin);
+  Alcotest.(check bool)
+    "the worker's draft reads the same output as not produced" false
+    (draft_produced worker)
+
 let test_patchbay_cross_patch_cycle_enforcement () =
   with_workspace @@ fun ~base_path ~config ->
   let config_root =
@@ -6574,6 +6974,12 @@ let () =
             test_patchbay_query_reads_inserts_from_a_file
         ; test_case "Query.patchbay availableAddons visibility and path sanitization"
             `Quick test_patchbay_available_addons_visibility_and_path_sanitization
+        ; test_case
+            "Query.patchbay produced counts utility outputs and installed add-ons"
+            `Quick test_patchbay_produced_counts_utility_outputs_and_installed_addons
+        ; test_case
+            "Query.patchbay refusedAddons names an unreadable declaration load"
+            `Quick test_patchbay_refused_addons_name_an_unreadable_declaration_load
         ; test_case "cross-patch turnless cycle refusal and offline quarantine"
             `Quick test_patchbay_cross_patch_cycle_enforcement
         ; test_case "saveKeeperGroup and deleteKeeperGroup CanAdmin and GroupHasMembers"

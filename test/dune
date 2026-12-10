@@ -2712,6 +2712,7 @@
 (include stanzas/test_lane_addon_scheduled_act.inc)
 (include stanzas/test_patchbay_addon_act.inc)
 (include stanzas/test_patchbay_producer.inc)
+(include stanzas/test_patchbay_jack_rings.inc)
 (include stanzas/test_patchbay_templates.inc)
 (include stanzas/test_patchbay_scenarios_walk.inc)
 (include stanzas/test_patchbay_reseat.inc)
@@ -3358,7 +3359,13 @@
  (name test_graphql_api)
  (modules test_graphql_api)
  (deps %{workspace_root}/schema.graphql)
- (libraries masc_test_deps masc.fusion_core masc.goal_measure graphql_parser))
+ (libraries
+  masc_test_deps
+  masc.fusion_core
+  masc.goal_measure
+  masc.patchbay
+  masc.patchbay_stage
+  graphql_parser))
 
 (test
  (name test_graphql_spec_validation)

@@ -1460,6 +1460,7 @@ type PatchbaySnapshot {
   refusedTemplates: [PatchbayRefusedFile!]!
   availableTools: [PatchbayToolPort!]!
   availableAddons: [PatchbayAddonPort!]!
+  refusedAddons: [PatchbayRefusedFile!]!
   outJacks: [PatchbayOutJack!]!
   goalThroughput: PatchbayGoalThroughput!
   state: PatchbayStateRead!
@@ -1555,6 +1556,7 @@ type PatchbayUtility {
   gate: String
   branches: [PatchbaySwitchBranch!]!
   joinProgress: [PatchbayJoinProgress!]!
+  outJacks: [PatchbayOutJack!]!
 }
 
 enum PatchbayUtilityKind {

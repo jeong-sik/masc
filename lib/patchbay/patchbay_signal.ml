@@ -234,6 +234,12 @@ let utility_kind_of_spec : utility_spec -> FC.utility_kind = function
   | `Gate _ -> FC.Util_gate
   | `Switch branches -> FC.Util_switch (List.map fst branches)
 
+let utility_out_ports : utility_spec -> FC.out_port list = function
+  | `Join (_ : string list) | `Gate (_ : gate_condition) -> [ FC.Out_utility_fire ]
+  | `Switch branches ->
+      List.map (fun (branch, (_ : cable_filter)) -> FC.Out_switch_branch branch)
+        branches
+
 let out_port_of_goal_phase = function
   | Goal_executing -> FC.Out_goal_executing
   | Goal_verifying -> FC.Out_goal_verifying

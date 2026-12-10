@@ -1443,6 +1443,7 @@ type refused_reason =
   | Refused_invalid_toml
   | Refused_invalid_schema
   | Refused_invalid_graph
+  | Refused_duplicate_id
 
 let refused_reason_to_string = function
   | Refused_dir_error -> "dir_error"
@@ -1451,6 +1452,7 @@ let refused_reason_to_string = function
   | Refused_invalid_toml -> "invalid_toml"
   | Refused_invalid_schema -> "invalid_schema"
   | Refused_invalid_graph -> "invalid_graph"
+  | Refused_duplicate_id -> "duplicate_id"
 
 let refused_reason_of_parse_error = function
   | Invalid_toml _ -> Refused_invalid_toml

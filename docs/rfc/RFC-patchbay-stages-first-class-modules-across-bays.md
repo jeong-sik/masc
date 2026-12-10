@@ -392,7 +392,29 @@ modules = ["keeper:na"]
 - 봉투는 닫힌 variant `Patchbay_producer.t` 의 생성자로만 만든다. 관찰자(Task 전이, 판정, 도구, Keeper 턴, 그룹, Goal 원장, Board, Add-on, Fusion)는 모두 이 모듈을 거친다.
 - `Patchbay_producer.produces : out_jack -> bool` 은 생성자마다 내는 사실에서 끌어낸다. 손으로 쓴 두 번째 목록은 두지 않는다.
 - 시험은 두 방향을 본다. 관찰자가 내는 봉투의 잭은 모두 `produces` 이다. `produces` 인 잭은 모두 어떤 생성자가 낸다.
-- `Query.patchbay` 의 잭 목록은 `produced` 를 함께 내린다. 화면과 연결 검사는 이 값을 읽는다.
+- `Query.patchbay` 의 잭 목록은 `produced` 를 함께 내린다. 케이블은 출발 잭의 같은 값을 `fromJackProduced` 로 내린다. 화면과 연결 검사는 이 값을 읽는다.
+  - 두 값은 `Patchbay_jack_rings.can_ring` 하나가 정한다. 값은 「울릴 수도 있음」을 알리는 힌트다.
+    - 진행 중이던 동작의 완료는 빼고, 실제로 울리는 잭을 「안 울림」이라고 하지 않는다.
+      - 동작을 보낸 뒤 그 `in.act` 케이블을 지우거나 동작을 부른 패치를 꺼도, 완료는 한 번 울린다. 재시작 뒤 `Reemit_action_completed` 로 다시 나오는 완료도 같다.
+      - 답은 지금의 케이블만 읽는다. 그래서 이 완료를 「안 울림」이라고 한다.
+    - 안 울리는 잭을 「울림」이라고 할 때는 있다. Switch·케이블의 `when` 필터, Join 슬롯끼리 같아야 하는 subject, 상수가 아닌 모순 조건, `out.stalled` 가 듣는 막힘은 따지지 않는다.
+    - 꺼진 패치는 켰을 때의 답을 낸다.
+  - 잭이 울리는 길은 넷이다.
+    - 관찰자가 그 잭이 듣는 사건을 낸다(`produces`).
+    - 엔진의 sample-hold 가 케이블을 막고, Keeper·그룹의 `out.stalled` 가 듣는 막힘 알림을 낸다.
+    - utility 가 그 패치의 케이블이 가져온 것을 넘긴다. Join·Gate 의 `out.fire`, Switch 의 `out.branch:<name>` 이다.
+      - Gate·Switch 는 `in.trigger` 에 울리는 케이블이 하나 있어야 울린다. Join 은 슬롯이 하나 이상이고 슬롯마다 울리는 케이블이 있어야 울린다.
+      - 상수만으로 닫히는 조건(`gate = "false"` 등)의 Gate 는 울리지 않는다. 그런 조건의 케이블은 아무것도 나르지 않는다.
+      - 저장된 패치에는 utility 고리가 없다. `validate_graph` 가 고리와 슬롯 없는 Join 을 거절하고, 엔진은 케이블이 고리를 이루는 패치를 통째로 뺀다.
+      - 판정은 출발 잭이 utility 없이 울리는 케이블에서 시작해 케이블을 따라간다. 케이블마다 한 번만 보므로 utility 와 케이블 수에 비례해 끝난다.
+    - 서버가 돌리는 Add-on 이 그 출력의 커밋을 알리거나 동작을 받는다. 선언이 있고 켜져 있어야 하고, 읽는 사람이 그 Add-on 을 볼 수 있어야 한다. 설치 정보는 부르는 쪽이 인자로 넘긴다.
+      - 런타임은 패키지의 출력(`outputs`)만 알리고 exact output 은 알리지 않는다.
+      - 동작 완료의 id 는 `in.act` 케이블이 보낸 값이다. 동작 도구(`action_tool`)가 없는 Add-on 은 동작을 모두 거절한다.
+      - 패치 안의 `out.action_completed:<id>` 는 그 Add-on 의 `in.act:<id>` 로 가는 케이블이 있어야 울린다. 그 케이블의 출발이 울리는지, 케이블 조건이 닫혔는지는 따지지 않는다.
+        - 그 케이블은 이 패치의 것이거나 켜진 다른 패치의 것이다. 어느 쪽이든 그 패치에 `operator_authority` 가 있어야 한다.
+        - 엔진은 `operator_authority` 가 있는 패치에서만 동작을 시키고, 완료는 켜진 패치 모두가 듣는다.
+      - 패치 밖에 내놓은 잭은 동작 도구만 있으면 울린다.
+  - 패치의 utility 마다 `outJacks` 를 내린다. utility 잭은 그 패치가 선언한 utility 와 Switch 갈래만 울린다.
 
 ### 7.3 Goal 잭과 Goal 원장 생산자
 

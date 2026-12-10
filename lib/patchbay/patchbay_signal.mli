@@ -156,6 +156,10 @@ val utility_kind_of_spec : utility_spec -> Patchbay_first_class.utility_kind
 (** The jack shape of a utility: its slots or branch names, without the gate
     condition or the branch filters. *)
 
+val utility_out_ports : utility_spec -> Patchbay_first_class.out_port list
+(** The ports a utility passes things on from: [out.fire] of a Join or a
+    Gate, and [out.branch:<name>] for each branch of a Switch. *)
+
 val out_ports_of_fact : trigger_fact -> Patchbay_first_class.out_port list
 (** The dedicated ports a fact fires, [Out_all] apart. A Goal moving to
     [Goal_verifying] fires [Out_goal_phase_changed] and [Out_goal_verifying];

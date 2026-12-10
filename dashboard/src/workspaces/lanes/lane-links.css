@@ -220,6 +220,15 @@
   color: var(--ok-fg, #22b073);
 }
 
+/* The lane at the cable's other end. Its name can be a whole Goal title, so it takes what is left of
+   the row and is cut there; it moves to the next line only when less than its basis is left. The button
+   carries the full name in its title. */
+.ln-cable-peer {
+  display: flex;
+  flex: 1 1 10em;
+  min-width: 0;
+}
+
 .ln-cable[data-silent="true"] .ln-cable-flow-text,
 .ln-cable[data-silent="true"] .ln-cable-last[data-fired="true"] {
   color: var(--fg-3, var(--fg-2));

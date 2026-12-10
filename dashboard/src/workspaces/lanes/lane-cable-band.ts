@@ -294,16 +294,18 @@ export function LaneCableBand(props: LaneCableBandProps) {
               <span className="ln-cable-wake">${wakeLabel(row.cable.wake)}</span>
               ${renderLastFire(row, props.firingsUnread)}
               ${peerLane !== null && html`
-                <button
-                  type="button"
-                  className="ln-peer-jump"
-                  data-testid=${`lane-cable-peer-${props.laneId}-${row.patch.id}/${row.cable.id}`}
-                  aria-label=${`${peerLane.title} 레인으로 이동`}
-                  title=${`${peerLane.title} 레인으로 이동`}
-                  onClick=${() => props.onJumpToLane(peerLane.id)}
-                >
-                  ${peerLane.title} ↗
-                </button>
+                <span className="ln-cable-peer">
+                  <button
+                    type="button"
+                    className="ln-peer-jump"
+                    data-testid=${`lane-cable-peer-${props.laneId}-${row.patch.id}/${row.cable.id}`}
+                    aria-label=${`${peerLane.title} 레인으로 이동`}
+                    title=${`${peerLane.title} 레인으로 이동`}
+                    onClick=${() => props.onJumpToLane(peerLane.id)}
+                  >
+                    ${peerLane.title} ↗
+                  </button>
+                </span>
               `}
             </li>
           `

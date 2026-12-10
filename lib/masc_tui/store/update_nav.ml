@@ -6131,7 +6131,7 @@ let knowledge_memory_subview_lines ~width (k : Knowledge_store.t) :
                  " (requires CanReadState — press [r] to retry)"
                else ""))
       | Observed.Loading _ | Observed.Unreported | Observed.Absent ->
-          push "  (loading /api/v1/dashboard/workspace-memory-ledger...)"
+          push "  (loading workspace memory ledger...)"
       | Observed.Value { data = led; _ } ->
           push
             (Printf.sprintf "  Status: %s · Claims: %d · Conflicts: %d · Facts: %d"

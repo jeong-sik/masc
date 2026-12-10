@@ -7973,7 +7973,7 @@ let test_wave3_live_wire_codecs () =
   let wml =
     expect_ok "decode_workspace_memory_ledger"
       (Wire_knowledge.decode_workspace_memory_ledger
-         (parse_json {|{ "status": "available", "ledger_sha256": "deadbeef", "ledger": { "claims": [{ "claim_id": "c-1", "claim": "main is squash-only" }], "conflicts": [], "facts": [{ "current_claim": "ci passes", "source_state": "present", "disposition": { "kind": "claim", "claim_id": "c-1" } }] } }|}))
+         (parse_json {|{ "data": { "workspaceMemoryLedger": { "status": "AVAILABLE", "ledgerSha256": "deadbeef", "claims": [{ "id": "c-1", "text": "main is squash-only" }], "conflicts": [], "facts": [{ "currentClaim": "ci passes", "sourceState": "PRESENT", "disposition": { "kind": "CLAIM", "detail": "c-1" } }] } } }|}))
   in
   Alcotest.(check int) "1 workspace ledger claim" 1 (List.length wml.claims);
   let wmc =

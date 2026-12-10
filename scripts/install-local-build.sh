@@ -76,10 +76,11 @@
 #                                       [--from REF]
 #                                       [--skip-build] [--build-dir DIR] [--base-path DIR]
 #                                       [--no-browser-addon]
+#                                       [--machine-workers]
 #                                       [--print-build-targets]
-#   --prefix        where masc, masc-tui, the browser Add-on programs, SSH
-#                   bootstrap and deployment preflight pair go (default
-#                   ~/.local/bin)
+#   --prefix        where masc, masc-tui, the browser Add-on programs, the
+#                   machine workers, SSH bootstrap and deployment preflight
+#                   pair go (default ~/.local/bin)
 #   --from          build and install the commit REF names from the deploy
 #                   worktree <main checkout>/.worktrees/deploy instead of this
 #                   checkout, e.g. `git fetch origin main &&
@@ -93,7 +94,8 @@
 #   --build-dir     directory holding main_eio.exe, masc_tui.exe,
 #                   masc_native_addon_launcher.exe, masc_browser_addon_worker.exe,
 #                   deployment_preflight_helper.exe,
-#                   and masc_exec_ssh_bootstrap.exe
+#                   and masc_exec_ssh_bootstrap.exe; with --machine-workers
+#                   also masc_dos_addon_worker.exe and masc_msx_addon_worker.exe
 #                   (default <repo>/_build/default/bin)
 #   --base-path     workspace whose runtime.toml the new build must accept, and
 #                   whose browser Add-on is declared
@@ -102,6 +104,15 @@
 #   --no-browser-addon do not build or install the browser Add-on programs, and
 #                   leave the workspace's browser Add-on package and declaration
 #                   as they are. Without the Add-on no browser route works.
+#   --machine-workers also build and install masc-dos-addon-worker and
+#                   masc-msx-addon-worker from this build, so a DOS or MSX
+#                   machine whose package runs as a host process uses the
+#                   worker of the server that reads its screens. A host
+#                   process starts through masc-native-addon-launcher, so this
+#                   cannot be combined with --no-browser-addon. Without it
+#                   neither worker is built or installed, a worker an earlier
+#                   install left is named, and --print-build-targets keeps
+#                   listing the release inputs
 #   --print-build-targets print the exact Dune inputs for this install and exit
 #                   without locking, building, checking or changing a workspace
 #
@@ -119,6 +130,10 @@ skip_build=false
 # --no-browser-addon says the workspace needs no browser.
 browser_addon=true
 browser_addon_programs=(masc_native_addon_launcher masc_browser_addon_worker)
+# Only an operator who runs a machine as a host process wants these, and a
+# release artifact never carries them, so they are built on request.
+machine_workers=false
+machine_worker_programs=(masc_dos_addon_worker masc_msx_addon_worker)
 print_build_targets=false
 from_ref=""
 build_dir_given=false
@@ -152,6 +167,7 @@ while [ $# -gt 0 ]; do
     --build-dir) build_dir=${2:?--build-dir needs a directory}; build_dir_given=true; shift 2 ;;
     --from) from_ref=${2:?--from needs a git ref}; shift 2 ;;
     --no-browser-addon) browser_addon=false; shift ;;
+    --machine-workers) machine_workers=true; shift ;;
     --skip-build) skip_build=true; shift ;;
     --print-build-targets) print_build_targets=true; shift ;;
     --base-path) base_path=${2:?--base-path needs a directory}; shift 2 ;;
@@ -160,12 +176,22 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+if [ "$machine_workers" = true ] && [ "$browser_addon" = false ]; then
+  echo "install-local-build: --machine-workers needs masc-native-addon-launcher, which --no-browser-addon leaves out" >&2
+  exit 2
+fi
+
 # CI artifacts use the same target list as a default local install. Keep this
 # read-only query before the transaction lock and every workspace operation.
 build_targets=(./bin/main_eio.exe ./bin/masc_tui.exe
   ./bin/deployment_preflight_helper.exe ./bin/masc_exec_ssh_bootstrap.exe)
 if [ "$browser_addon" = true ]; then
   for program in "${browser_addon_programs[@]}"; do
+    build_targets+=("./bin/$program.exe")
+  done
+fi
+if [ "$machine_workers" = true ]; then
+  for program in "${machine_worker_programs[@]}"; do
     build_targets+=("./bin/$program.exe")
   done
 fi
@@ -278,6 +304,15 @@ if [ "$browser_addon" = true ]; then
   for program in "${browser_addon_programs[@]}"; do
     if [ ! -f "$build_dir/$program.exe" ] || [ ! -x "$build_dir/$program.exe" ]; then
       echo "install-local-build: the browser Add-on needs executable $build_dir/$program.exe; nothing installed (--no-browser-addon skips it)" >&2
+      exit 1
+    fi
+  done
+fi
+
+if [ "$machine_workers" = true ]; then
+  for program in "${machine_worker_programs[@]}"; do
+    if [ ! -f "$build_dir/$program.exe" ] || [ ! -x "$build_dir/$program.exe" ]; then
+      echo "install-local-build: --machine-workers needs executable $build_dir/$program.exe; nothing installed (drop --skip-build to build it)" >&2
       exit 1
     fi
   done
@@ -814,6 +849,19 @@ else
     fi
   done
 fi
+if [ "$machine_workers" = true ]; then
+  for program in "${machine_worker_programs[@]}"; do
+    install -m 755 "$build_dir/$program.exe" "$prefix/${program//_/-}"
+  done
+else
+  # A worker an earlier --machine-workers install left would now run beside a
+  # server of another build. Named, not removed, as the browser programs are.
+  for program in "${machine_worker_programs[@]}"; do
+    if [ -e "$prefix/${program//_/-}" ]; then
+      echo "install-local-build: WARN $prefix/${program//_/-} is from an earlier install, not from this build; install with --machine-workers, or remove it" >&2
+    fi
+  done
+fi
 install -m 755 "$build_dir/deployment_preflight_helper.exe" "$prefix/masc-deployment-preflight-helper"
 install -m 755 "$build_dir/masc_exec_ssh_bootstrap.exe" "$prefix/masc-exec-ssh-bootstrap"
 install -m 755 "$repo/scripts/check-runtime-deployment-preflight.sh" "$prefix/masc-check-runtime-deployment-preflight"
@@ -821,6 +869,9 @@ if [ "$browser_addon" = true ]; then
   echo "installed masc, masc-tui, masc-native-addon-launcher, masc-browser-addon-worker, masc-deployment-preflight-helper, masc-check-runtime-deployment-preflight, masc-exec-ssh-bootstrap into $prefix"
 else
   echo "installed masc, masc-tui, masc-deployment-preflight-helper, masc-check-runtime-deployment-preflight, masc-exec-ssh-bootstrap into $prefix (no browser Add-on)"
+fi
+if [ "$machine_workers" = true ]; then
+  echo "installed masc-dos-addon-worker, masc-msx-addon-worker into $prefix"
 fi
 echo "install-local-build: a running server keeps its old build; masc restart replaces it with this one"
 echo "install-local-build: stored history was not audited; for storage-format changes, follow docs/guides/DURABLE-STORE-HARD-CUT.md before restarting"

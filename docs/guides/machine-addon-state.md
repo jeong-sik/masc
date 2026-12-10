@@ -66,7 +66,9 @@ sources = []
 - **Executable:** `masc-dos-addon-worker` or `masc-msx-addon-worker` must be on
   the MASC server's `PATH`, with `masc-native-addon-launcher`. Build the worker
   from the same commit as the server, so the observation format cannot drift
-  from the server's reader.
+  from the server's reader: `scripts/install-local-build.sh --machine-workers`
+  installs both workers beside the server from one build. Without the option
+  an earlier worker stays where it is and the installer names it.
 - **Operator only:** only the operator saves `operator_authority = true`. A
   host process has no container isolation, no closed network and no CPU, memory
   or PID limits.

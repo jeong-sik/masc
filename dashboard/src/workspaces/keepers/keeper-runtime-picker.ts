@@ -3,28 +3,24 @@
  * `runtime_target` field.
  *
  * The schema lists every declared lane and every enabled runtime, a few
- * hundred values in file order. The picker shows the picked value with every
- * candidate and its standing, one line per lane (a standing dot per
- * candidate), and the runtimes grouped by account behind one fold; deferred
- * and blocked runtimes fold again inside their account. Standing comes from
+ * hundred values. The field shows the value it holds and a button. The button
+ * opens a search over the lanes and runtimes known to answer
+ * (keeper-runtime-picker-model.ts); nothing else is listed. Standing comes from
  * the server (runtime-resolved), read through the shared `runtime:resolved`
  * cache entry. Until that document is read, the runtime select every other
  * `runtime_target` field uses stands in; it says when the read failed.
  */
 
 import { html } from '../../lib/html'
-import { useMemo, useState, type SyntheticEvent } from 'react'
-import { NO_RUNTIME_ASSIGNMENT_LABEL, RuntimeTargetSelect } from '../runtime/runtime-target-select'
-import { runtimePickerRows } from './keeper-runtime-picker-model'
+import { isDismissEscape } from '../../lib/keyboard'
+import { useId, useMemo, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import {
-  accountGroup,
-  ChoiceButton,
-  countsSummary,
-  laneRow,
-  pickedBlock,
-  UNKNOWN_STANDING,
-  type FoldContext,
-} from './keeper-runtime-picker-rows'
+  NO_RUNTIME_ASSIGNMENT_LABEL,
+  RUNTIME_REFRESH_FAILED_NOTICE,
+  RuntimeTargetSelect,
+} from '../runtime/runtime-target-select'
+import { runtimePickerView } from './keeper-runtime-picker-model'
+import { choiceRow, currentValue } from './keeper-runtime-picker-rows'
 import { useRuntimeResolved } from './keeper-runtime-resolved'
 import './keeper-runtime-picker.css'
 
@@ -40,19 +36,22 @@ export interface KeeperRuntimePickerProps {
 }
 
 export function KeeperRuntimePicker(props: KeeperRuntimePickerProps) {
-  const { observed: resolvedObs, nowUnix } = useRuntimeResolved()
+  const resolvedObs = useRuntimeResolved()
+  const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
-  // The value the field held when it opened. A fold that holds it opens once,
-  // then stays as the operator leaves it while they pick other values.
-  const [openedWith] = useState(props.value)
+  const toggleRef = useRef<HTMLButtonElement>(null)
+  const panelId = useId()
 
   const resolved = resolvedObs.kind === 'value' ? resolvedObs.data : null
-  const rows = useMemo(
-    () => (resolved === null ? null : runtimePickerRows(props.choices, resolved, props.value, query)),
-    [props.choices, resolved, props.value, query],
+  const view = useMemo(
+    () =>
+      resolved === null
+        ? null
+        : runtimePickerView(props.choices, resolved, { current: props.value, saved: props.saved }, query),
+    [props.choices, resolved, props.value, props.saved, query],
   )
 
-  if (rows === null) {
+  if (view === null) {
     return html`
       <${RuntimeTargetSelect}
         className="kp-input"
@@ -66,51 +65,75 @@ export function KeeperRuntimePicker(props: KeeperRuntimePickerProps) {
     `
   }
 
-  const fold: FoldContext = { mode: query.trim() === '' ? 'browse' : 'search', openedWith }
+  // The panel unmounts with focus inside it; focus goes back to the button
+  // that opened it so a keyboard user keeps their place.
+  const close = () => {
+    setOpen(false)
+    setQuery('')
+    toggleRef.current?.focus()
+  }
+  // Picking the value the field already holds changes nothing: a new draft
+  // would drop the config tab's preview of the same change.
+  const pick = (id: string) => {
+    if (id !== props.value) props.onPick(id)
+    close()
+  }
+  const onPanelKeyDown = (event: KeyboardEvent) => {
+    if (!isDismissEscape(event)) return
+    event.preventDefault()
+    close()
+  }
+  const nothingVerified = view.lanes.length === 0 && view.runtimes.length === 0
+  const refreshFailed = resolvedObs.kind === 'value' && resolvedObs.refreshError !== undefined
+
   return html`
     <div className="kp-rtpick" role="group" aria-label=${props.fullKey}>
-      <input
-        type="search"
-        className="kp-input"
-        placeholder="레인·런타임·모델 이름으로 찾기"
-        aria-label="런타임 찾기"
-        value=${query}
-        onInput=${(e: SyntheticEvent) => setQuery((e.currentTarget as HTMLInputElement).value)}
-      />
-      ${pickedBlock(rows, props.saved, props.value, nowUnix)}
+      <div className="kp-rtpick-current">
+        ${currentValue(view.current, view.saved, props.value !== props.saved)}
+        <button
+          ref=${toggleRef}
+          type="button"
+          className="btn-ghost"
+          aria-expanded=${open}
+          aria-controls=${panelId}
+          onClick=${() => (open ? close() : setOpen(true))}
+        >
+          바꾸기
+        </button>
+      </div>
+      ${refreshFailed && html`<p className="kp-rtpick-sub" role="status">${RUNTIME_REFRESH_FAILED_NOTICE}</p>`}
 
-      <section aria-label="레인">
-        <h4 className="kp-rtpick-head">레인 ${rows.lanes.length}개</h4>
-        ${rows.lanes.length === 0
-          ? html`<p className="kp-rtpick-note">${fold.mode === 'search' ? '찾는 이름의 레인이 없어요.' : '선언된 레인이 없어요.'}</p>`
-          : html`<ul className="kp-rtpick-list">${rows.lanes.map((lane) => laneRow(lane, props.value, props.onPick))}</ul>`}
-      </section>
-
-      <details
-        key=${`runtimes:${fold.mode}`}
-        className="kp-rtpick-runtimes"
-        open=${fold.mode === 'search' || rows.accounts.some((a) => [...a.open, ...a.heldBack].some((rt) => rt.id === openedWith))}
-      >
-        <summary>
-          <span className="kp-rtpick-name">런타임 직접 고르기</span>
-          <span className="kp-rtpick-note">${countsSummary(rows)}</span>
-        </summary>
-        ${rows.accounts.map((account) => accountGroup(account, props.value, props.onPick, nowUnix, fold))}
-      </details>
-
-      ${rows.unmatched.length > 0 && html`
-        <section aria-label="상태 문서에 없는 값">
-          <h4 className="kp-rtpick-head">상태 문서에 없는 값 ${rows.unmatched.length}개</h4>
-          <ul className="kp-rtpick-list">
-            ${rows.unmatched.map((id) => html`
-              <li key=${id}>
-                <${ChoiceButton} id=${id} selected=${id === props.value} onPick=${props.onPick}>
-                  <span className="kp-rtpick-id mono">${id}</span> <span className="kp-pill">${UNKNOWN_STANDING}</span>
-                </${ChoiceButton}>
-              </li>
-            `)}
-          </ul>
-        </section>
+      ${open && html`
+        <div id=${panelId} className="kp-rtpick-panel" onKeyDown=${onPanelKeyDown}>
+          <input
+            type="search"
+            className="kp-input"
+            placeholder="이름으로 찾기"
+            aria-label="런타임 찾기"
+            autoFocus
+            value=${query}
+            onInput=${(e: SyntheticEvent) => setQuery((e.currentTarget as HTMLInputElement).value)}
+          />
+          <div className="kp-rtpick-scroll">
+            ${view.lanes.length > 0 && html`
+              <section aria-label="레인">
+                <h4 className="kp-rtpick-head">레인</h4>
+                <ul className="kp-rtpick-list">${view.lanes.map((lane) => choiceRow({ kind: 'lane', lane }, props.value, pick))}</ul>
+              </section>
+            `}
+            ${view.runtimes.length > 0 && html`
+              <section aria-label="런타임">
+                <h4 className="kp-rtpick-head">런타임</h4>
+                <ul className="kp-rtpick-list">${view.runtimes.map((runtime) => choiceRow({ kind: 'runtime', runtime }, props.value, pick))}</ul>
+              </section>
+            `}
+            ${nothingVerified && html`
+              <p className="kp-rtpick-sub" role="status">
+                ${query.trim() === '' ? '응답이 확인된 레인·런타임이 없어요.' : '찾는 이름 중 응답이 확인된 것이 없어요.'}
+              </p>
+            `}
+          </div>
+        </div>
       `}
     </div>
   `

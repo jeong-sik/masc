@@ -21,6 +21,10 @@ import {
 /** What an empty assignment reads as: the Keeper takes the default route. */
 export const NO_RUNTIME_ASSIGNMENT_LABEL = '배정 없음 (기본 라우트)'
 
+/** Said while a field shows runtime standing from an earlier read because the
+ *  latest read failed. */
+export const RUNTIME_REFRESH_FAILED_NOTICE = '런타임 상태를 새로 읽지 못해 이전에 읽은 상태로 보여요.'
+
 export interface RuntimeTargetSelectProps {
   readonly label: string
   readonly className: string
@@ -60,7 +64,7 @@ export function RuntimeTargetSelect(props: RuntimeTargetSelectProps) {
     resolved.kind === 'failed'
       ? '런타임 상태를 읽지 못해 상태 없이 보여요.'
       : resolved.kind === 'value' && resolved.refreshError !== undefined
-        ? '런타임 상태를 새로 읽지 못해 이전에 읽은 상태로 보여요.'
+        ? RUNTIME_REFRESH_FAILED_NOTICE
         : null
 
   // One element, so a field row that lays out its label and editor side by

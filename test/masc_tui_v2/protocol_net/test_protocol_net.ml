@@ -3140,35 +3140,57 @@ let test_v25_data_pipeline_decoders () =
   let rm_unavail =
     expect_ok "decode_runtime_metrics unavailable"
       (Wire_runtime.decode_runtime_metrics ~observed_at:t0
-         (parse_json {|{"history":{"state":"unavailable","reason":"disabled"}}|}))
+         (parse_json
+            {|{"data":{"runtimeMetrics":{"__typename":"RuntimeMetricsUnavailable","cause":"FILES_UNREADABLE","unreadableFiles":3,"malformedRows":null,"schemaViolationRows":null}}}|}))
   in
   Alcotest.(check bool) "runtime metrics unavailable state" true
     (match rm_unavail.state with
-    | Wire_runtime.Runtime_metrics_unavailable "disabled" -> true
+    | Wire_runtime.Runtime_metrics_unavailable
+        (Wire_runtime.Runtime_metrics_files_unreadable 3) ->
+        true
     | Wire_runtime.Runtime_metrics_unavailable _
     | Wire_runtime.Runtime_metrics_ready ->
         false);
+  (match
+     Wire_runtime.decode_runtime_metrics ~observed_at:t0
+       (parse_json
+          {|{"data":{"runtimeMetrics":{"__typename":"RuntimeMetricsUnavailable","cause":"ROWS_INVALID","unreadableFiles":null,"malformedRows":2,"schemaViolationRows":null}}}|})
+   with
+  | Error _ -> ()
+  | Ok _ ->
+      Alcotest.fail "an unavailable answer without its own counts must not decode");
   let rm_ready =
     expect_ok "decode_runtime_metrics ready"
       (Wire_runtime.decode_runtime_metrics ~observed_at:t0
          (parse_json
             {|{
-              "history": {
-                "state": "ready",
-                "observed_at": 1795254000.0,
-                "window_minutes": 1440,
-                "attributed_entries": 10,
-                "unattributed_entries": 2,
-                "runtimes": [
-                  {
-                    "runtime_id": "alice.opus",
-                    "entry_count": 10,
-                    "success_count": 10,
-                    "error_count": 0,
-                    "cached_input": { "input_tokens": 100000, "cache_read_tokens": 92000, "sample_count": 10 },
-                    "total_cost_usd": 0.45
-                  }
-                ]
+              "data": {
+                "runtimeMetrics": {
+                  "__typename": "RuntimeMetricsReady",
+                  "observedAt": 1795254000.0,
+                  "windowMinutes": 1440,
+                  "attributedEntries": 10,
+                  "unattributedEntries": 2,
+                  "runtimes": [
+                    {
+                      "runtimeId": "alice.opus",
+                      "entryCount": 10,
+                      "successCount": 10,
+                      "errorCount": 0,
+                      "avgTokPerSec": null,
+                      "p50LatencyMs": null,
+                      "p95LatencyMs": null,
+                      "totalInputTokens": null,
+                      "totalOutputTokens": null,
+                      "totalCacheReadTokens": null,
+                      "totalCacheCreationTokens": null,
+                      "cachedInput": { "inputTokens": 100000, "cacheReadTokens": 92000, "sampleCount": 10 },
+                      "totalCostUsd": 0.45,
+                      "totalToolCalls": 0,
+                      "buckets": []
+                    }
+                  ]
+                }
               }
             }|}))
   in

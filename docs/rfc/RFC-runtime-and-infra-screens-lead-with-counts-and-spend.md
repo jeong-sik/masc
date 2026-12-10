@@ -213,7 +213,7 @@ related: ["quotas-says-who-works-what-is-usable-and-when-limits-free"]
   - 각 기록의 합계와 같은 행을 더한다. 모델별 기록은 성공한 행이고, 런타임별 기록은 D1 의 규칙을 따른다.
   - 그 버킷에 값을 보고한 행이 없으면 `None` 이다.
   - 버킷 비용은 지금처럼 턴만 센다.
-- 런타임별 기록에 60분 버킷을 붙이고 응답에 `bucket_minutes` 를 싣는다. 창은 지금처럼 1,440분이다. 버킷 크기는 `window_minutes` 옆 상수로 둔다(`lib/server/server_runtime_metrics.ml`).
+- 런타임별 기록에 60분 버킷을 붙이고 응답에 `bucket_minutes` 를 싣는다. 창은 지금처럼 1,440분이다. 버킷 크기는 `window_minutes` 옆 상수로 둔다(`lib/runtime_metrics_history.ml`).
   - 행은 장부에 적힌 시각의 버킷에 든다. attempt 행과 턴 행은 정산할 때 적히니, 턴의 토큰은 턴이 끝난 시간에 든다.
   - 원본 행은 응답을 받은 때 적힌다(`keeper_hooks_agent_core_cost_events.ml:308`). 읽는 쪽은 원본 행을 읽지 않는다. 그래서 긴 턴의 토큰은 턴이 걸린 시간만큼 뒤로 밀린다.
   - 버킷은 그 시간에 턴이나 읽기가 하나라도 있으면 만든다. 다음 실행이 정산한 읽기는 턴 없이 버킷에 든다.

@@ -585,6 +585,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("runtimeObservables", "{ runtimeObservables { lastWriteUnixtime } }")
     ; ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
     ; ("presets", "{ presets { presets { name } } }")
+    ; ("runtimeMetrics", "{ runtimeMetrics { __typename } }")
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
     ];
@@ -1943,6 +1944,7 @@ let test_runtime_defaults_query () =
         true (List.length errs >= 1))
     [ ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
     ; ("presets", "{ presets { presets { name } } }")
+    ; ("runtimeMetrics", "{ runtimeMetrics { __typename } }")
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
     ]

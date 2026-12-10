@@ -343,20 +343,27 @@ let compute_cost_latency_json ~base_path ~window_minutes =
     ])
 ;;
 
-let runtime_metrics_json ~observed_at ~window_minutes ~bucket_minutes
+type runtime_history_row =
+  { rh_stats : model_stats
+  ; rh_reading_count : int
+  }
+
+type runtime_history_ready =
+  { rh_attributed_entries : int
+  ; rh_attributed_readings : int
+  ; rh_unattributed_entries : int
+  ; rh_cost_read : cost_read_result
+  ; rh_runtimes : runtime_history_row list
+  }
+
+type runtime_history =
+  | Runtime_history_unavailable of decision_read_error
+  | Runtime_history_ready of runtime_history_ready
+
+let runtime_history ~bucket_minutes
     ({ entries; cost_read; decision_read } : Model_inference_metrics_kept.reading) =
-  let unavailable diagnostic =
-    `Assoc [ "state", `String "unavailable";
-      "observed_at", `Float observed_at; "window_minutes", `Int window_minutes;
-      "decision_read", `Assoc diagnostic ] in
   match decision_read with
-  | Error Decision_directory_unavailable -> unavailable ["cause", `String "directory_unavailable"]
-  | Error (Decision_files_unreadable count) ->
-      unavailable ["cause", `String "files_unreadable"; "unreadable_files", `Int count]
-  | Error (Decision_rows_invalid { malformed_rows; schema_violation_rows }) ->
-      unavailable ["cause", `String "rows_invalid";
-        "malformed_rows", `Int malformed_rows;
-        "schema_violation_rows", `Int schema_violation_rows]
+  | Error error -> Runtime_history_unavailable error
   | Ok () ->
   let counted = runtime_counted entries in
   let turns, readings = List.partition (function
@@ -365,22 +372,47 @@ let runtime_metrics_json ~observed_at ~window_minutes ~bucket_minutes
   let reading_count runtime_id = count_if (function
     | Reading (entry : raw_entry) -> String.equal entry.model runtime_id
     | Turn (_ : raw_entry) | Turn_without_ledger_row (_ : raw_entry) -> false) readings in
-  let runtimes = aggregate_counted_with_buckets ~bucket_minutes counted
+  let rh_runtimes = aggregate_counted_with_buckets ~bucket_minutes counted
   |> List.map (fun stats ->
-    match model_stats_to_json ~model_label:stats.model_id stats with
+    { rh_stats = stats; rh_reading_count = reading_count stats.model_id }) in
+  Runtime_history_ready
+    { rh_attributed_entries = List.length turns
+    ; rh_attributed_readings = List.length readings
+    ; rh_unattributed_entries = List.length entries - List.length counted
+    ; rh_cost_read = cost_read
+    ; rh_runtimes }
+
+let runtime_metrics_json ~observed_at ~window_minutes ~bucket_minutes reading =
+  let unavailable diagnostic =
+    `Assoc [ "state", `String "unavailable";
+      "observed_at", `Float observed_at; "window_minutes", `Int window_minutes;
+      "decision_read", `Assoc diagnostic ] in
+  match runtime_history ~bucket_minutes reading with
+  | Runtime_history_unavailable Decision_directory_unavailable ->
+      unavailable ["cause", `String "directory_unavailable"]
+  | Runtime_history_unavailable (Decision_files_unreadable count) ->
+      unavailable ["cause", `String "files_unreadable"; "unreadable_files", `Int count]
+  | Runtime_history_unavailable
+      (Decision_rows_invalid { malformed_rows; schema_violation_rows }) ->
+      unavailable ["cause", `String "rows_invalid";
+        "malformed_rows", `Int malformed_rows;
+        "schema_violation_rows", `Int schema_violation_rows]
+  | Runtime_history_ready ready ->
+  let runtimes = List.map (fun row ->
+    match model_stats_to_json ~model_label:row.rh_stats.model_id row.rh_stats with
     | `Assoc fields -> `Assoc (List.map (function
         | "model_id", value -> "runtime_id", value
         | field -> field) fields
-        @ [ "reading_count", `Int (reading_count stats.model_id) ])
-    | json -> json) in
+        @ [ "reading_count", `Int row.rh_reading_count ])
+    | json -> json) ready.rh_runtimes in
   `Assoc [ "state", `String "ready";
     "observed_at", `Float observed_at;
     "window_minutes", `Int window_minutes;
     "bucket_minutes", `Int bucket_minutes;
-    "attributed_entries", `Int (List.length turns);
-    "attributed_readings", `Int (List.length readings);
-    "unattributed_entries", `Int (List.length entries - List.length counted);
-    "cost_read", cost_read_to_json cost_read;
+    "attributed_entries", `Int ready.rh_attributed_entries;
+    "attributed_readings", `Int ready.rh_attributed_readings;
+    "unattributed_entries", `Int ready.rh_unattributed_entries;
+    "cost_read", cost_read_to_json ready.rh_cost_read;
     "runtimes", `List runtimes ]
 
 let compute_runtime_metrics_json ~base_path ~window_minutes ~bucket_minutes =

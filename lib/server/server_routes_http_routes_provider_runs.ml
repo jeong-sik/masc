@@ -209,7 +209,7 @@ let add_routes ~sw router =
          match
            Executor_pool_ref.submit_or_inline ~name:__FUNCTION__ (fun () ->
              (* NDT-OK: request-time clock for a trailing window read. *)
-             Server_runtime_metrics.read ~base_path ~now:(Unix.gettimeofday ()))
+             Runtime_metrics_history.read ~base_path ~now:(Unix.gettimeofday ()))
          with
          | history ->
            let _, _, runtimes = Runtime.get_default_route_and_runtimes () in

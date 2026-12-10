@@ -3326,7 +3326,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
   Alcotest.(check bool) "Pulse fetches models/metrics(1440, 60)" true
     (has_path "/api/v1/models/metrics?window=1440&bucket_min=60");
   Alcotest.(check bool) "Pulse fetches runtime/metrics" true
-    (has_path "/api/v1/runtime/metrics");
+    (has_path Wire_runtime.runtime_metrics_path);
   Alcotest.(check bool) "Pulse fetches tool-metrics/series" true
     (has_path "/api/v1/tool-metrics/series?bucket=hour&since_hours=24");
   Alcotest.(check bool) "Pulse fetches candle/ledger" true
@@ -3778,7 +3778,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
     List.exists
       (function
         | Cmd.Http_get { req; _ } ->
-            String.equal (Cmd.get_request_path req) "/api/v1/runtime/metrics"
+            String.equal (Cmd.get_request_path req) Wire_runtime.runtime_metrics_path
         | Cmd.Batch _ | Cmd.Http_post _ | Cmd.Http_put _ | Cmd.Http_delete _
         | Cmd.Http_post_stream _ | Cmd.Sync_streams _
         | Cmd.Open_keeper_gift_windows _

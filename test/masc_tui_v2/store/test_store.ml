@@ -215,7 +215,7 @@ let has_get_health cmds =
               | Cmd.Get_keeper_tool_calls _
               | Cmd.Get_keeper_tool_result _
               | Cmd.Get_keeper_costs _
-              | Cmd.Get_efficiency _
+              | Cmd.Get_efficiency
               | Cmd.Get_models_metrics _
               | Cmd.Get_runtime_metrics
               | Cmd.Get_runtime_resolved
@@ -16563,7 +16563,7 @@ let test_ux_batch2_modals_settings_overlays () =
   Alcotest.(check bool) "UX-16 Drawer_context emits Get_efficiency" true
     (has_cmd
        (function
-         | Cmd.Http_get { req = Cmd.Get_efficiency _; _ } -> true | _ -> false)
+         | Cmd.Http_get { req = Cmd.Get_efficiency; _ } -> true | _ -> false)
        cmds_ctx);
   let m_ctx_sc, _ = step m_ctx_short (char_key "j") in
   Alcotest.(check bool) "UX-16 Drawer_context scrolls on j when short" true

@@ -1,0 +1,55 @@
+(* TUI read model for GraphQL [Query.keeperEfficiency].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [keeper_efficiency_graphql_query.ml] and
+   [keeper_efficiency_graphql_query.mli].
+
+   The field takes no argument: it answers the server's current UTC month. *)
+
+type window_kind = [
+  | Month_mtd <json name="MONTH_MTD">
+  | Month_complete <json name="MONTH_COMPLETE">
+] <ocaml repr="classic">
+
+type row = {
+  keeper : string;
+  turns : int;
+  input_tokens <json name="inputTokens"> : int;
+  output_tokens <json name="outputTokens"> : int;
+  cache_read_tokens <json name="cacheReadTokens"> : int nullable;
+  cache_creation_tokens <json name="cacheCreationTokens"> : int nullable;
+  cache_paired_read_tokens <json name="cachePairedReadTokens"> : int;
+  cache_paired_input_tokens <json name="cachePairedInputTokens"> : int;
+  cache_hit_pct <json name="cacheHitPct"> : float nullable;
+  cost_usd <json name="costUsd"> : float;
+  cost_complete <json name="costComplete"> : bool;
+  calls : int;
+  failed : int;
+  deferred : int;
+  tool_ms <json name="toolMs"> : float;
+}
+
+type fleet = {
+  turns_total <json name="turnsTotal"> : int;
+  calls_per_turn <json name="callsPerTurn"> : float;
+  tool_s_per_turn <json name="toolSPerTurn"> : float;
+  output_tokens_per_turn <json name="outputTokensPerTurn"> : float;
+  input_tokens_per_turn <json name="inputTokensPerTurn"> : float;
+  cost_usd_per_turn <json name="costUsdPerTurn"> : float;
+  cost_complete <json name="costComplete"> : bool;
+  cache_hit_pct <json name="cacheHitPct"> : float nullable;
+}
+
+type month = {
+  month : string;
+  window_kind <json name="windowKind"> : window_kind;
+  generated_at <json name="generatedAt"> : float;
+  days_covered <json name="daysCovered"> : int;
+  fleet : fleet;
+  keepers : row list;
+}
+
+type query_root = {
+  keeper_efficiency <json name="keeperEfficiency"> : month;
+}

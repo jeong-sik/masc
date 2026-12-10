@@ -243,6 +243,7 @@
   masc.server_state_product_laws
   masc.keeper_usage_trust
   masc.cost_ledger
+  masc.keeper_efficiency
   masc.event_bus_slots
   masc.keeper_chat_delivery_identity
   masc.keeper_operation_identity

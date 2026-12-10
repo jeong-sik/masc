@@ -1015,6 +1015,49 @@ type KeeperCheckpoints {
   historyErrors: [KeeperCheckpointFailure!]!
 }
 
+type KeeperEfficiencyFleet {
+  turnsTotal: Int!
+  callsPerTurn: Float!
+  toolSPerTurn: Float!
+  outputTokensPerTurn: Float!
+  inputTokensPerTurn: Float!
+  costUsdPerTurn: Float!
+  costComplete: Boolean!
+  cacheHitPct: Float
+}
+
+type KeeperEfficiencyMonth {
+  month: String!
+  windowKind: KeeperEfficiencyWindowKind!
+  generatedAt: Float!
+  daysCovered: Int!
+  fleet: KeeperEfficiencyFleet!
+  keepers: [KeeperEfficiencyRow!]!
+}
+
+type KeeperEfficiencyRow {
+  keeper: String!
+  turns: Int!
+  inputTokens: Int!
+  outputTokens: Int!
+  cacheReadTokens: Int
+  cacheCreationTokens: Int
+  cachePairedReadTokens: Int!
+  cachePairedInputTokens: Int!
+  cacheHitPct: Float
+  costUsd: Float!
+  costComplete: Boolean!
+  calls: Int!
+  failed: Int!
+  deferred: Int!
+  toolMs: Float!
+}
+
+enum KeeperEfficiencyWindowKind {
+  MONTH_MTD
+  MONTH_COMPLETE
+}
+
 type KeeperGroup implements Node {
   id: ID!
   groupId: String!
@@ -2031,6 +2074,7 @@ type Query {
   gateToolEvents(windowMinutes: Int): GateToolEvents!
   tuiPreferences: TuiPreferences!
   toolQuality(n: Int, windowHours: Float): ToolQuality!
+  keeperEfficiency: KeeperEfficiencyMonth!
   tasks: TasksResult!
   repositoryPulls: RepositoryPulls!
   wikiLog(limit: Int): WikiLog!

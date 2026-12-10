@@ -1040,6 +1040,7 @@ let iso8601_of_unix_utc time =
 type window_kind =
   | Month_mtd
   | Month_complete
+[@@deriving enumerate]
 
 let window_kind_to_string = function
   | Month_mtd -> "month_mtd"
@@ -1052,6 +1053,13 @@ let window_bounds ~month ~generated_at =
   then Month_mtd, start_iso, iso8601_of_unix_utc generated_at
   else
     Month_complete, start_iso, Printf.sprintf "%s-%02dT23:59:59Z" month (days_in_month month)
+;;
+
+let window_kind_of_view (view : month_view) =
+  let kind, _start, _end =
+    window_bounds ~month:view.month ~generated_at:view.generated_at
+  in
+  kind
 ;;
 
 let month_view_to_json ?registered_keepers ?(active_only = false) (view : month_view) =

@@ -79,6 +79,7 @@ type fleet = {
 type window_kind =
   | Month_mtd
   | Month_complete
+[@@deriving enumerate]
 (** Whether a month view spans the current in-progress UTC calendar month
     ([Month_mtd], serialized as ["month_mtd"]) or a completed past month
     ([Month_complete], serialized as ["month_complete"]). *)
@@ -93,13 +94,17 @@ type month_view = {
   fleet : fleet;
 }
 
+val window_kind_of_view : month_view -> window_kind
+(** Whether the view spans the in-progress month or a completed one, judged
+    at the view's own [generated_at], as [month_view_to_json] writes it. *)
+
 val valid_month : string -> bool
 (** Whether a string has the ["YYYY-MM"] calendar month shape ([01..12]). *)
 
 val month_of_unix_time : float -> string
-(** The UTC calendar month of a Unix time, as ["YYYY-MM"]. The route answers
-    this month of the server's clock when no month is asked, and the TUI asks
-    for this month of its own clock. *)
+(** The UTC calendar month of a Unix time, as ["YYYY-MM"]. The REST route
+    answers this month of the server's clock when no month is asked, and the
+    GraphQL field always does. *)
 
 val read_month : masc_root:string -> month:string -> (month_view, string) result
 (** Aggregate the requested month, reusing and updating the boundary cache.

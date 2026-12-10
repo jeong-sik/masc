@@ -5,6 +5,8 @@
  (public_name masc.keeper_efficiency)
  (wrapped false)
  (modules keeper_efficiency)
+ (preprocess
+  (pps ppx_enumerate))
  (libraries
   dated_jsonl
   fs_compat

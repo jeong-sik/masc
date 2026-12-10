@@ -87,6 +87,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "gateToolEvents", Masc_domain.CanReadState)
   ; ("Query", "setupInventory", Masc_domain.CanAdmin)
   ; ("Query", "toolQuality", Masc_domain.CanReadState)
+  ; ("Query", "keeperEfficiency", Masc_domain.CanReadState)
   ; ("Query", "tasks", Masc_domain.CanReadState)
   ; ("Query", "repositoryPulls", Masc_domain.CanReadState)
   ; ("Query", "tuiPreferences", Masc_domain.CanReadState)
@@ -10461,6 +10462,166 @@ let tui_preferences_typ =
           ~resolve:(fun _ (s : Tui_preference.settings) -> s.pele_timeout_s)
       ]
 
+(* The month the TUI Keepers and Runtime screens total per Keeper: turns,
+   spend, tool calls, and the fleet row. The month is the server's current
+   UTC month. The roster flag the REST route adds per row is not part of
+   this type; the TUI does not read it. *)
+let keeper_efficiency_window_kind_name = function
+  | Keeper_efficiency.Month_mtd -> "MONTH_MTD"
+  | Keeper_efficiency.Month_complete -> "MONTH_COMPLETE"
+
+let keeper_efficiency_window_kind_typ =
+  Schema.enum "KeeperEfficiencyWindowKind"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (keeper_efficiency_window_kind_name v) ~value:v)
+         Keeper_efficiency.all_of_window_kind)
+
+let keeper_efficiency_row_typ =
+  Schema.obj "KeeperEfficiencyRow"
+    ~fields:
+      [ Schema.field "keeper"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (k : Keeper_efficiency.keeper_month) -> k.keeper)
+      ; Schema.field "turns"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (k : Keeper_efficiency.keeper_month) -> k.turns)
+      ; Schema.field "inputTokens"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (k : Keeper_efficiency.keeper_month) ->
+            k.input_tokens)
+      ; Schema.field "outputTokens"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (k : Keeper_efficiency.keeper_month) ->
+            k.output_tokens)
+      ; Schema.field "cacheReadTokens"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (k : Keeper_efficiency.keeper_month) ->
+            k.cache_read_tokens)
+      ; Schema.field "cacheCreationTokens"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (k : Keeper_efficiency.keeper_month) ->
+            k.cache_creation_tokens)
+      ; Schema.field "cachePairedReadTokens"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (k : Keeper_efficiency.keeper_month) ->
+            k.cache_paired_read_tokens)
+      ; Schema.field "cachePairedInputTokens"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (k : Keeper_efficiency.keeper_month) ->
+            k.cache_paired_input_tokens)
+      ; Schema.field "cacheHitPct"
+          ~typ:Schema.float
+          ~args:Arg.[]
+          ~resolve:(fun _ (k : Keeper_efficiency.keeper_month) ->
+            k.cache_hit_pct)
+      ; Schema.field "costUsd"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (k : Keeper_efficiency.keeper_month) -> k.cost_usd)
+      ; Schema.field "costComplete"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (k : Keeper_efficiency.keeper_month) ->
+            k.cost_complete)
+      ; Schema.field "calls"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (k : Keeper_efficiency.keeper_month) -> k.calls)
+      ; Schema.field "failed"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (k : Keeper_efficiency.keeper_month) -> k.failed)
+      ; Schema.field "deferred"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (k : Keeper_efficiency.keeper_month) -> k.deferred)
+      ; Schema.field "toolMs"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (k : Keeper_efficiency.keeper_month) -> k.tool_ms)
+      ]
+
+let keeper_efficiency_fleet_typ =
+  Schema.obj "KeeperEfficiencyFleet"
+    ~fields:
+      [ Schema.field "turnsTotal"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : Keeper_efficiency.fleet) -> f.turns_total)
+      ; Schema.field "callsPerTurn"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : Keeper_efficiency.fleet) -> f.calls_per_turn)
+      ; Schema.field "toolSPerTurn"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : Keeper_efficiency.fleet) -> f.tool_s_per_turn)
+      ; Schema.field "outputTokensPerTurn"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : Keeper_efficiency.fleet) ->
+            f.output_tokens_per_turn)
+      ; Schema.field "inputTokensPerTurn"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : Keeper_efficiency.fleet) ->
+            f.input_tokens_per_turn)
+      ; Schema.field "costUsdPerTurn"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : Keeper_efficiency.fleet) -> f.cost_usd_per_turn)
+      ; Schema.field "costComplete"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : Keeper_efficiency.fleet) -> f.cost_complete)
+      ; Schema.field "cacheHitPct"
+          ~typ:Schema.float
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : Keeper_efficiency.fleet) -> f.cache_hit_pct)
+      ]
+
+let keeper_efficiency_month_typ =
+  Schema.obj "KeeperEfficiencyMonth"
+    ~fields:
+      [ Schema.field "month"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : Keeper_efficiency.month_view) -> v.month)
+      ; Schema.field "windowKind"
+          ~typ:(Schema.non_null keeper_efficiency_window_kind_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : Keeper_efficiency.month_view) ->
+            Keeper_efficiency.window_kind_of_view v)
+      ; Schema.field "generatedAt"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : Keeper_efficiency.month_view) -> v.generated_at)
+      ; Schema.field "daysCovered"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : Keeper_efficiency.month_view) -> v.days_covered)
+      ; Schema.field "fleet"
+          ~typ:(Schema.non_null keeper_efficiency_fleet_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : Keeper_efficiency.month_view) -> v.fleet)
+      ; Schema.field "keepers"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null keeper_efficiency_row_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : Keeper_efficiency.month_view) -> v.keepers)
+      ]
+
 let harness_health_snapshot_typ =
   Schema.obj "HarnessHealthSnapshot"
     ~fields:
@@ -11972,6 +12133,26 @@ let schema : ctx Schema.schema =
           | Ok _live ->
               read_tool_quality
                 (Tool_quality.bounded_sampling ?n ?window_hours ()))
+    ; Schema.io_field "keeperEfficiency"
+        ~typ:(Schema.non_null keeper_efficiency_month_typ)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"keeperEfficiency"
+          with
+          | Error msg -> Error msg
+          | Ok live ->
+              let masc_root = Workspace.masc_dir live.workspace_config in
+              let month =
+                Keeper_efficiency.month_of_unix_time (Unix.time ())
+              in
+              Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                  try Keeper_efficiency.read_month ~masc_root ~month with
+                  | Sys_error detail -> Error detail
+                  | Unix.Unix_error (err, op, arg) ->
+                      Error
+                        (Printf.sprintf "%s(%s): %s" op arg
+                           (Unix.error_message err))))
     ; Schema.io_field "tasks"
         ~typ:(Schema.non_null tasks_result_typ)
         ~args:Arg.[]

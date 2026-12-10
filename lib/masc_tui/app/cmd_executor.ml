@@ -1364,7 +1364,7 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_keeper_tool_stats _
   | Cmd.Get_keeper_tool_result _
   | Cmd.Get_keeper_costs _
-  | Cmd.Get_efficiency _
+  | Cmd.Get_efficiency
   | Cmd.Get_models_metrics _
   | Cmd.Get_runtime_metrics
   | Cmd.Get_runtime_resolved
@@ -2101,7 +2101,7 @@ let rec execute_get t ~epoch req =
                    ~decode:(Wire_runtime.decode_keeper_costs_window ~observed_at))
             in
             Msg.Http_reply { epoch; reply }
-        | Cmd.Get_efficiency _ ->
+        | Cmd.Get_efficiency ->
             let reply =
               Msg.Reply_efficiency
                 (fetch_and_decode_get t ~path

@@ -5158,7 +5158,7 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
             offset = None;
           } );
       ("Get_runtime_probe", Cmd.Get_runtime_probe { force = true });
-      ("Get_efficiency", Cmd.Get_efficiency { month = None });
+      ("Get_efficiency", Cmd.Get_efficiency);
       ("Get_harness_health", Cmd.Get_harness_health);
       ( "Get_verification_evidence"
       , Cmd.Get_verification_evidence

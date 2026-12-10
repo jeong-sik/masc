@@ -44,10 +44,7 @@ let runtime_probe_path ?(force = false) () =
 let keeper_costs_path ~window_minutes =
   Printf.sprintf "/api/v1/dashboard/keeper-costs?window=%d" (max 1 window_minutes)
 
-let keeper_efficiency_path ?month () =
-  match month with
-  | None -> "/api/v1/keeper-efficiency"
-  | Some m -> "/api/v1/keeper-efficiency?month=" ^ percent_encode m
+let keeper_efficiency_path = Keeper_efficiency_graphql_query.get_path
 
 let models_chart_window_minutes = 1440
 let models_chart_bucket_minutes = 60
@@ -817,15 +814,6 @@ type efficiency_month = {
   velocity : token_velocity_sample list;
 }
 
-let decode_efficiency_window_kind json =
-  let* raw = optional_string_field json "window_kind" in
-  match raw with
-  | None -> Ok None
-  | Some "month_mtd" -> Ok (Some Efficiency_month_mtd)
-  | Some "month_complete" -> Ok (Some Efficiency_month_complete)
-  | Some other ->
-      Error (Printf.sprintf "unexpected efficiency window_kind %S" other)
-
 let compute_cache_hit_pct ~input_tokens ~cache_read_tokens =
   if input_tokens <= 0 || cache_read_tokens < 0 then None
   else
@@ -840,153 +828,6 @@ let optional_nonnegative_int_opt json key =
   | Ok None -> Ok None
   | Ok (Some n) when n >= 0 -> Ok (Some n)
   | Ok (Some n) -> Error (Printf.sprintf "field %S must be >= 0, got %d" key n)
-
-let decode_keeper_efficiency_row ~observed_at json =
-  let* keeper = required_nonblank_string json "keeper" in
-  let* turns = required_nonnegative_int_field json "turns" in
-  let* input_tokens = required_nonnegative_int_field json "input_tokens" in
-  let* cache_read_tokens = observed_int ~observed_at json "cache_read_tokens" in
-  let* cache_paired_read_tokens =
-    optional_nonnegative_int_opt json "cache_paired_read_tokens"
-  in
-  let* cache_paired_input_tokens =
-    optional_nonnegative_int_opt json "cache_paired_input_tokens"
-  in
-  let* cache_creation_tokens =
-    observed_int ~observed_at json "cache_creation_tokens"
-  in
-  let* output_tokens = required_nonnegative_int_field json "output_tokens" in
-  let* explicit_cache_pct = observed_float ~observed_at json "cache_hit_pct" in
-  let cache_hit_pct =
-    match (explicit_cache_pct, Observed.to_option cache_read_tokens) with
-    | Observed.Unreported, Some read_tok -> (
-        (* Legacy fallback strictly when an older server omitted the
-           [cache_hit_pct] key; an explicit JSON [null] ([Observed.Absent]) is
-           authoritative (e.g. unpaired rows) and must never be recomputed. *)
-        match compute_cache_hit_pct ~input_tokens ~cache_read_tokens:read_tok with
-        | Some pct -> Observed.known ~observed_at pct
-        | None -> Observed.absent)
-    | Observed.Unreported, None
-    | (Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Failed _), _ ->
-        explicit_cache_pct
-  in
-  let* cost_usd = required_nonnegative_float json "cost_usd" in
-  let* cost_complete = decode_bool_field_or json "cost_complete" ~default:false in
-  let* calls = required_nonnegative_int_field json "calls" in
-  let* failed = required_nonnegative_int_field json "failed" in
-  let* deferred = required_nonnegative_int_field json "deferred" in
-  let* tool_ms = required_nonnegative_float json "tool_ms" in
-  Ok
-    {
-      keeper;
-      turns;
-      input_tokens;
-      cache_read_tokens;
-      cache_paired_read_tokens;
-      cache_paired_input_tokens;
-      cache_creation_tokens;
-      output_tokens;
-      cache_hit_pct;
-      cost_usd;
-      cost_complete;
-      calls;
-      failed;
-      deferred;
-      tool_ms;
-    }
-
-let decode_velocity_sample ~observed_at json =
-  let* at_unix = required_finite_float json "at_unix" in
-  let* input_tok_per_min =
-    observed_float ~observed_at json "input_tok_per_min"
-  in
-  let* cache_read_tok_per_min =
-    observed_float ~observed_at json "cache_read_tok_per_min"
-  in
-  let* output_tok_per_min =
-    observed_float ~observed_at json "output_tok_per_min"
-  in
-  Ok { at_unix; input_tok_per_min; cache_read_tok_per_min; output_tok_per_min }
-
-let decode_efficiency_month ~observed_at json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* schema = required_nonblank_string body "schema" in
-  let* () =
-    if String.equal schema "masc.keeper-efficiency/v1" then Ok ()
-    else Error (Printf.sprintf "unexpected efficiency schema %S" schema)
-  in
-  let* month = required_nonblank_string body "month" in
-  let* window_kind = decode_efficiency_window_kind body in
-  let* generated_at_unix = required_nonnegative_float body "generated_at" in
-  let* days_covered = required_nonnegative_int_field body "days_covered" in
-  let* keeper_items = required_list_field body "keepers" in
-  let* keepers =
-    decode_list "keepers" (decode_keeper_efficiency_row ~observed_at) keeper_items
-  in
-  let* fleet_obj = required_object_field body "fleet" in
-  let* turns_total = required_nonnegative_int_field fleet_obj "turns_total" in
-  let* calls_per_turn = required_nonnegative_float fleet_obj "calls_per_turn" in
-  let* tool_s_per_turn =
-    required_nonnegative_float fleet_obj "tool_s_per_turn"
-  in
-  let* output_tokens_per_turn =
-    required_nonnegative_float fleet_obj "output_tokens_per_turn"
-  in
-  let* input_tokens_per_turn =
-    required_nonnegative_float fleet_obj "input_tokens_per_turn"
-  in
-  let* cost_usd_per_turn =
-    required_nonnegative_float fleet_obj "cost_usd_per_turn"
-  in
-  let* cost_complete = decode_bool_field_or fleet_obj "cost_complete" ~default:false in
-  let* fleet_cache_hit_pct_raw =
-    observed_float ~observed_at fleet_obj "cache_hit_pct"
-  in
-  let fleet_cache_hit_pct =
-    match fleet_cache_hit_pct_raw with
-    | Observed.Unreported ->
-        (* Legacy fallback strictly when an older server omitted
-           [fleet.cache_hit_pct]; explicit JSON [null] ([Observed.Absent]) is
-           authoritative and must not be overwritten with unpaired totals. *)
-        let sum_in, sum_cr =
-          List.fold_left
-            (fun (acc_in, acc_cr) (k : keeper_efficiency_row) ->
-              match Observed.to_option k.cache_read_tokens with
-              | Some cr when k.input_tokens > 0 ->
-                  (acc_in + k.input_tokens, acc_cr + cr)
-              | Some _ | None -> (acc_in, acc_cr))
-            (0, 0) keepers
-        in
-        (match compute_cache_hit_pct ~input_tokens:sum_in ~cache_read_tokens:sum_cr with
-        | Some pct -> Observed.known ~observed_at pct
-        | None -> fleet_cache_hit_pct_raw)
-    | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Failed _ ->
-        fleet_cache_hit_pct_raw
-  in
-  let* velocity_items = optional_list_field body "velocity" in
-  let* velocity =
-    decode_list "velocity" (decode_velocity_sample ~observed_at) velocity_items
-  in
-  Ok
-    {
-      month;
-      window_kind;
-      generated_at_unix;
-      days_covered;
-      keepers;
-      fleet =
-        {
-          turns_total;
-          calls_per_turn;
-          tool_s_per_turn;
-          output_tokens_per_turn;
-          input_tokens_per_turn;
-          cost_usd_per_turn;
-          cost_complete;
-          fleet_cache_hit_pct;
-        };
-      velocity;
-    }
 
 type paired_cached_input = {
   input_tokens : int;
@@ -3491,6 +3332,156 @@ let required_text ~what text =
   if String.equal (String.trim text) "" then
     Error (Printf.sprintf "%s must not be blank" what)
   else Ok text
+
+let nonnegative_float ~what f =
+  if Float.is_finite f && f >= 0.0 then Ok f
+  else Error (Printf.sprintf "%s must be a finite number, not negative" what)
+
+(* A count the server leaves null is a count it did not observe. *)
+let observed_nonnegative ~observed_at ~what = function
+  | None -> Ok Observed.absent
+  | Some n ->
+      let* n = nonnegative ~what n in
+      Ok (Observed.known ~observed_at n)
+
+let observed_percent ~observed_at = function
+  | None -> Observed.absent
+  | Some pct -> Observed.known ~observed_at pct
+
+let efficiency_window_kind_of_wire :
+    Keeper_efficiency_graphql_t.window_kind -> efficiency_window_kind =
+  function
+  | Keeper_efficiency_graphql_t.Month_mtd -> Efficiency_month_mtd
+  | Keeper_efficiency_graphql_t.Month_complete -> Efficiency_month_complete
+
+let decode_keeper_efficiency_row ~observed_at
+    (r : Keeper_efficiency_graphql_t.row) =
+  let* keeper = required_text ~what:"keeperEfficiency keeper" r.keeper in
+  let* turns = nonnegative ~what:"keeperEfficiency turns" r.turns in
+  let* input_tokens =
+    nonnegative ~what:"keeperEfficiency inputTokens" r.input_tokens
+  in
+  let* output_tokens =
+    nonnegative ~what:"keeperEfficiency outputTokens" r.output_tokens
+  in
+  let* cache_read_tokens =
+    observed_nonnegative ~observed_at ~what:"keeperEfficiency cacheReadTokens"
+      r.cache_read_tokens
+  in
+  let* cache_creation_tokens =
+    observed_nonnegative ~observed_at
+      ~what:"keeperEfficiency cacheCreationTokens" r.cache_creation_tokens
+  in
+  let* cache_paired_read_tokens =
+    nonnegative ~what:"keeperEfficiency cachePairedReadTokens"
+      r.cache_paired_read_tokens
+  in
+  let* cache_paired_input_tokens =
+    nonnegative ~what:"keeperEfficiency cachePairedInputTokens"
+      r.cache_paired_input_tokens
+  in
+  let* cost_usd = nonnegative_float ~what:"keeperEfficiency costUsd" r.cost_usd in
+  let* calls = nonnegative ~what:"keeperEfficiency calls" r.calls in
+  let* failed = nonnegative ~what:"keeperEfficiency failed" r.failed in
+  let* deferred = nonnegative ~what:"keeperEfficiency deferred" r.deferred in
+  let* tool_ms = nonnegative_float ~what:"keeperEfficiency toolMs" r.tool_ms in
+  Ok
+    ({
+       keeper;
+       turns;
+       input_tokens;
+       cache_read_tokens;
+       cache_paired_read_tokens = Some cache_paired_read_tokens;
+       cache_paired_input_tokens = Some cache_paired_input_tokens;
+       cache_creation_tokens;
+       output_tokens;
+       cache_hit_pct = observed_percent ~observed_at r.cache_hit_pct;
+       cost_usd;
+       cost_complete = r.cost_complete;
+       calls;
+       failed;
+       deferred;
+       tool_ms;
+     }
+      : keeper_efficiency_row)
+
+let decode_fleet_efficiency ~observed_at (f : Keeper_efficiency_graphql_t.fleet)
+    =
+  let* turns_total =
+    nonnegative ~what:"keeperEfficiency fleet turnsTotal" f.turns_total
+  in
+  let* calls_per_turn =
+    nonnegative_float ~what:"keeperEfficiency fleet callsPerTurn"
+      f.calls_per_turn
+  in
+  let* tool_s_per_turn =
+    nonnegative_float ~what:"keeperEfficiency fleet toolSPerTurn"
+      f.tool_s_per_turn
+  in
+  let* output_tokens_per_turn =
+    nonnegative_float ~what:"keeperEfficiency fleet outputTokensPerTurn"
+      f.output_tokens_per_turn
+  in
+  let* input_tokens_per_turn =
+    nonnegative_float ~what:"keeperEfficiency fleet inputTokensPerTurn"
+      f.input_tokens_per_turn
+  in
+  let* cost_usd_per_turn =
+    nonnegative_float ~what:"keeperEfficiency fleet costUsdPerTurn"
+      f.cost_usd_per_turn
+  in
+  Ok
+    ({
+       turns_total;
+       calls_per_turn;
+       tool_s_per_turn;
+       output_tokens_per_turn;
+       input_tokens_per_turn;
+       cost_usd_per_turn;
+       cost_complete = f.cost_complete;
+       fleet_cache_hit_pct = observed_percent ~observed_at f.cache_hit_pct;
+     }
+      : fleet_efficiency)
+
+let decode_efficiency_month ~observed_at json =
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Keeper_efficiency_graphql_t.query_root) =
+    try
+      Ok
+        (Keeper_efficiency_graphql_j.read_query_root
+           (Yojson.Safe.init_lexer ())
+           (Lexing.from_string (Yojson.Safe.to_string normalized)))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("keeper efficiency GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("keeper efficiency GraphQL JSON error: " ^ msg)
+  in
+  let m = root.keeper_efficiency in
+  let* month = required_text ~what:"keeperEfficiency month" m.month in
+  let* generated_at_unix =
+    nonnegative_float ~what:"keeperEfficiency generatedAt" m.generated_at
+  in
+  let* days_covered =
+    nonnegative ~what:"keeperEfficiency daysCovered" m.days_covered
+  in
+  let* keepers =
+    decode_list "keepers" (decode_keeper_efficiency_row ~observed_at) m.keepers
+  in
+  let* fleet = decode_fleet_efficiency ~observed_at m.fleet in
+  (* The server answers no velocity samples: the field was never part of the
+     REST month either. *)
+  Ok
+    ({
+       month;
+       window_kind = Some (efficiency_window_kind_of_wire m.window_kind);
+       generated_at_unix;
+       days_covered;
+       keepers;
+       fleet;
+       velocity = [];
+     }
+      : efficiency_month)
 
 let connection_of_wire : Connectors_graphql_t.connection -> connector_connection =
   function

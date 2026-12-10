@@ -398,6 +398,7 @@ type snapshot_view = {
   refused_templates : refused_file_view list;
   available_tools : tool_port_view list;
   available_addons : addon_port_view list;
+  refused_addons : refused_file_view list;
   out_jacks : out_jack_view list;
   goal_throughput : goal_throughput_view;
   state_load : patchbay_state_load;
@@ -1255,11 +1256,14 @@ let load_available_tools ~rings : tool_port_view list =
             })
     names
 
-let load_addon_declarations ~base_path ~config_root =
+(* The declaration directory as the runtime reads it. A load with an
+   [Unreadable] issue is incomplete ([Lane_addon_config.load]): an add-on it
+   lacks may still be installed, so the snapshot names the issues
+   ({!refused_addons}) instead of folding them into "not installed". *)
+let load_addon_config ~base_path ~config_root =
   let packages = Config_dir_resolver.packages_dir ~base_path in
   let directory = Lane_addon_config.directory ~config_root in
-  (Lane_addon_config.load ~packages ~workspace:base_path ~directory)
-    .declarations
+  Lane_addon_config.load ~packages ~workspace:base_path ~directory
 
 (* A package's names as a jack names them: blank ones dropped, each once,
    sorted. *)
@@ -1317,8 +1321,9 @@ let installed_addons (Visible declarations) :
 let installed_addons_of_config ~access (config : Workspace_utils.config) =
   installed_addons
     (visible_declarations ~access
-       (load_addon_declarations ~base_path:config.base_path
-          ~config_root:(config_root_of config)))
+       (load_addon_config ~base_path:config.base_path
+          ~config_root:(config_root_of config))
+         .declarations)
 
 let addon_port_views ~rings (Visible declarations) : addon_port_view list =
   declarations
@@ -1505,6 +1510,36 @@ let sanitize_refused ~base_path ~config_root ~access ~dir_label
       detail = sanitize_host_paths ~base_path ~config_root ~access item.detail;
     }
 
+let addon_issue_reason : Lane_addon_config.issue_kind -> string = function
+  | Lane_addon_config.Unreadable -> "unreadable"
+  | Lane_addon_config.Invalid_declaration -> "invalid_declaration"
+  | Lane_addon_config.Duplicate_id -> "duplicate_id"
+  | Lane_addon_config.Reconciliation_notice -> "reconciliation_notice"
+
+(* What the declaration load refused or could not read. The operator reads
+   every issue. Another reader is not told about an invalid or duplicate
+   file: which add-on it would have been cannot be checked against what the
+   reader may see. It reads the read failures, the issues that leave the
+   load incomplete and so change what [produced] means for every reader.
+   Paths are sanitized as for the other refused files. *)
+let refused_addons ~access (load : Lane_addon_config.snapshot) =
+  load.issues
+  |> List.filter (fun (issue : Lane_addon_config.issue) ->
+         is_operator_access access
+         ||
+         match issue.kind with
+         | Lane_addon_config.Unreadable -> true
+         | Lane_addon_config.Invalid_declaration
+         | Lane_addon_config.Duplicate_id
+         | Lane_addon_config.Reconciliation_notice ->
+             false)
+  |> List.map (fun (issue : Lane_addon_config.issue) ->
+         {
+           id_or_file = Option.value issue.id ~default:issue.source_path;
+           reason = addon_issue_reason issue.kind;
+           detail = issue.message;
+         })
+
 (* ------------------------------------------------------------------------- *)
 (* Credit-aware live AI lane cover generator                                 *)
 (* ------------------------------------------------------------------------- *)
@@ -1647,10 +1682,8 @@ let load_snapshot ~(config : Workspace_utils.config)
     ~(access : Lane_addon_sources.access) : snapshot_view =
   let base_path = config.base_path in
   let config_root = config_root_of config in
-  let visible =
-    visible_declarations ~access
-      (load_addon_declarations ~base_path ~config_root)
-  in
+  let addon_load = load_addon_config ~base_path ~config_root in
+  let visible = visible_declarations ~access addon_load.declarations in
   let installed = installed_addons visible in
   let rings = rings_outside_patch ~installed in
   let state, state_load = load_engine_state ~config_root in
@@ -1924,6 +1957,11 @@ let load_snapshot ~(config : Workspace_utils.config)
     refused_templates = shipped_template_refusals;
     available_tools;
     available_addons;
+    refused_addons =
+      List.map
+        (sanitize_refused ~base_path ~config_root ~access
+           ~dir_label:"lane-addons")
+        (refused_addons ~access addon_load);
     out_jacks;
     goal_throughput;
     state_load =
@@ -2319,8 +2357,9 @@ let dock_ground ~(config : Workspace_utils.config)
     (fun (dock_draft, dock_others) ->
       let visible =
         visible_declarations ~access
-          (load_addon_declarations ~base_path:config.base_path
+          (load_addon_config ~base_path:config.base_path
              ~config_root:(config_root_of config))
+            .declarations
       in
       let dock_installed = installed_addons visible in
       {
@@ -3576,6 +3615,11 @@ let make_fields (type ctx)
               (Schema.non_null (Schema.list (Schema.non_null addon_port_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (s : snapshot_view) -> s.available_addons)
+        ; Schema.field "refusedAddons"
+            ~typ:
+              (Schema.non_null (Schema.list (Schema.non_null refused_file_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) -> s.refused_addons)
         ; Schema.field "outJacks"
             ~typ:out_jack_list_typ
             ~args:Arg.[]

@@ -4630,6 +4630,44 @@ run_id = "gql-patchbay-scope-bob"
         (has_substr ~needle:base_path msg)
   | None -> Alcotest.fail "expected sanitized stateError for mallory")
 
+(* A declaration directory the server cannot read is not "no add-on
+   installed": the snapshot names it in [refusedAddons] for every reader. An
+   invalid declaration file is named to the operator only, since another
+   reader cannot be told which add-on it would have been. *)
+let test_patchbay_refused_addons_name_an_unreadable_declaration_load () =
+  with_workspace @@ fun ~base_path ~config ->
+  let config_root =
+    Config_dir_resolver.config_root_path_for_base_path ~base_path
+  in
+  let addons_dir = Masc.Lane_addon_config.directory ~config_root in
+  let refused_for caller =
+    exec_ok ~config ~caller "{ patchbay { refusedAddons { idOrFile reason } } }"
+    |> gql_member "data" |> gql_member "patchbay" |> gql_member "refusedAddons"
+    |> gql_list
+    |> List.map (fun row -> gql_string (gql_member "reason" row))
+  in
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  Alcotest.(check (list string))
+    "no declaration directory refuses nothing" [] (refused_for admin);
+  if Sys.file_exists addons_dir then Sys.rmdir addons_dir;
+  Fs_compat.mkdir_p (Filename.dirname addons_dir);
+  write_raw addons_dir "a file where the declaration directory goes";
+  Alcotest.(check (list string))
+    "the operator reads the unreadable directory" [ "unreadable" ]
+    (refused_for admin);
+  Alcotest.(check (list string))
+    "a worker reads the unreadable directory too" [ "unreadable" ]
+    (refused_for worker);
+  Sys.remove addons_dir;
+  Fs_compat.mkdir_p addons_dir;
+  write_raw (Filename.concat addons_dir "broken.toml") "not = [a declaration";
+  Alcotest.(check (list string))
+    "the operator reads the invalid declaration" [ "invalid_declaration" ]
+    (refused_for admin);
+  Alcotest.(check (list string))
+    "a worker is not told about the invalid declaration" [] (refused_for worker)
+
 (* Whether a jack can ring, as the rack reads it. A Gate a ringing cable
    triggers rings its out.fire, so the count-to-5 patch's
    [utility:still-counting.out.fire] is produced on the utility and on the
@@ -6911,6 +6949,9 @@ let () =
         ; test_case
             "Query.patchbay produced counts utility outputs and installed add-ons"
             `Quick test_patchbay_produced_counts_utility_outputs_and_installed_addons
+        ; test_case
+            "Query.patchbay refusedAddons names an unreadable declaration load"
+            `Quick test_patchbay_refused_addons_name_an_unreadable_declaration_load
         ; test_case "cross-patch turnless cycle refusal and offline quarantine"
             `Quick test_patchbay_cross_patch_cycle_enforcement
         ; test_case "saveKeeperGroup and deleteKeeperGroup CanAdmin and GroupHasMembers"

@@ -850,7 +850,7 @@ export type ChangeAuthor =
   | { readonly kind: 'unrecognised' }
 
 /** The subjects that are named by one id (`Authz_records.Subject.t`). */
-export const PLAIN_SUBJECT_KINDS = [
+const PLAIN_SUBJECT_KINDS = [
   'grant',
   'credential',
   'human',

@@ -162,7 +162,6 @@ type setup_login = {
 type t = {
   active_tab : Nav.runtime_tab;
   usage_windows : Wire_runtime.provider_usage_windows Observed.t;
-  usage_history : Wire_runtime.provider_usage_history Observed.t;
   keeper_costs : Wire_runtime.keeper_costs_window Observed.t;
   efficiency : Wire_runtime.efficiency_month Observed.t;
   models_metrics : Wire_runtime.models_metrics_snapshot Observed.t;
@@ -323,8 +322,6 @@ val cycle_tab : Keymap.cycle_dir -> t -> t
 
 val apply_usage_windows :
   observed_at:Clock.Mono.t -> Wire_runtime.provider_usage_windows -> t -> t
-val apply_usage_history :
-  observed_at:Clock.Mono.t -> Wire_runtime.provider_usage_history -> t -> t
 val apply_keeper_costs :
   observed_at:Clock.Mono.t -> Wire_runtime.keeper_costs_window -> t -> t
 val apply_efficiency :

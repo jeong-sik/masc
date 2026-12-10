@@ -5199,7 +5199,6 @@ let rest_live_view_observed_at m =
             [
               observed_at_opt m.runtime.models_metrics;
               observed_at_opt m.runtime.efficiency;
-              observed_at_opt m.runtime.usage_history;
             ]
       | Nav.Runtime_tools_usage ->
           latest_observed_at
@@ -5569,7 +5568,6 @@ let active_view_ssot_mode m =
                   observed_at =
                     latest_observed_at
                       [
-                        observed_at_opt m.runtime.usage_history;
                         observed_at_opt m.runtime.usage_windows;
                         observed_at_opt m.runtime.runtime_resolved;
                       ];

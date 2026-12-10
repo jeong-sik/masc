@@ -146,13 +146,6 @@ let add_runtime_accounts ~force (m : Model.t) acc =
      && needs_fetch ~force m.runtime.usage_windows)
     Cmd.Get_runtime_accounts acc
 
-let add_usage_history ~force (m : Model.t) acc =
-  let req = Cmd.Get_provider_usage { days = 7 } in
-  add_if
-    (Rbac_policy.can_fetch_get m.auth_session req
-     && needs_fetch ~force m.runtime.usage_history)
-    req acc
-
 let exact_lane_runs_read = Cmd.Get_exact_lane_runs { lane = None; limit = Some 30 }
 
 let standalone_lanes_due ~force (rt : Runtime_store.t) =
@@ -1390,7 +1383,6 @@ let fetches_for_workspace ~force (m : Model.t) =
                (needs_fetch ~force m.runtime.setup_inventory)
                Cmd.Get_setup_inventory
           |> add_runtime_accounts ~force m
-          |> add_usage_history ~force m
           |> add_if
                (needs_fetch ~force m.runtime.runtime_probe)
                (Cmd.Get_runtime_probe { force = false })

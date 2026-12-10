@@ -3436,21 +3436,6 @@ let apply_http_reply ~now (m : Model.t) reply =
                { x with usage_windows = settle_failed_read x.usage_windows })))
         ~source:(Health.Source_runtime "usage") ~ko:"프로바이더 할당 조회"
         ~en:"Provider usage fetch" err
-  | Msg.Reply_provider_usage_history (Ok hist) ->
-      ( {
-          m with
-          runtime =
-            Runtime_store.apply_usage_history ~observed_at:now hist m.runtime;
-        }
-      , [] )
-  | Msg.Reply_provider_usage_history (Error err) ->
-      read_err_reply
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_runtime (fun (x : Runtime_store.t) ->
-               { x with usage_history = settle_failed_read x.usage_history })))
-        ~source:(Health.Source_runtime "usage_history")
-        ~ko:"프로바이더 사용 이력 조회" ~en:"Provider usage history fetch" err
   | Msg.Reply_keeper_costs (Ok costs) ->
       ( {
           m with

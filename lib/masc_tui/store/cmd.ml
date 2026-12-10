@@ -112,7 +112,6 @@ type get_request =
       max_bytes : int option;
       source_id : string option;
     }
-  | Get_provider_usage of { days : int }
   | Get_keeper_costs of { window_minutes : int }
   | Get_efficiency of { month : string option }
   | Get_models_metrics of { window_minutes : int; bucket_minutes : int }
@@ -877,8 +876,6 @@ let get_request_path = function
   | Get_keeper_tool_result { keeper; execution_id; offset; max_bytes; source_id } ->
       Wire_keeper_context.keeper_tool_result_path ~keeper ~execution_id ?offset
         ?max_bytes ?source_id ()
-  | Get_provider_usage { days } ->
-      Wire_runtime.provider_usage_history_path ~days
   | Get_keeper_costs { window_minutes } ->
       Wire_runtime.keeper_costs_path ~window_minutes
   | Get_efficiency { month } -> Wire_runtime.keeper_efficiency_path ?month ()
@@ -1692,7 +1689,6 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_keeper_tool_stats _
   | Get_keeper_tool_calls _
   | Get_keeper_tool_result _
-  | Get_provider_usage _
   | Get_keeper_costs _
   | Get_efficiency _
   | Get_models_metrics _

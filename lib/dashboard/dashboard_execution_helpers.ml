@@ -1,8 +1,17 @@
 (** Tone ADT — must precede record types that use it. *)
 type tone = Dashboard_utils.tone = Tone_ok | Tone_warn | Tone_bad
 
+type operation_status =
+  | Op_active
+  | Op_paused
+
+let operation_status_to_string = function
+  | Op_active -> "active"
+  | Op_paused -> "paused"
+
 type operation_context = {
   operation_id : string;
+  status : operation_status;
   severity : tone;
   last_seen_ts : float;
   json : Yojson.Safe.t;

@@ -60,6 +60,14 @@ val ide_lsp_upgrade_path : string
     credential in a header; a [token] in its query is only detected
     ({!request_carries_query_credential}). *)
 
+val mcp_path : string
+(** The MCP transport route, shared with its registrations so a rename
+    cannot silently stop admitting observer query tokens. *)
+
+val presence_events_path : string
+(** The presence-events route, shared with its registration for the same
+    reason. *)
+
 val play_page_path : string
 (** [/play], the page an invite link opens. A public read path: the page
     carries no data and sends the link's bearer on every request it makes. *)

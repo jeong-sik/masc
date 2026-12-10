@@ -48,7 +48,7 @@ let tick_frame_json (frame : Msx_lane.frame) entries (mark : Msx_lane.change_mar
     (["loaded", `Bool true; "number", `Int frame.number;
       "change_count", `Int mark.count; "incarnation", `String mark.incarnation;
       "width", `Int frame.width; "height", `Int frame.height;
-      "mode", `String frame.mode;
+      "mode", `String (Msx_lane.display_mode_to_string frame.mode);
       "cartridge", (match frame.cartridge with Some s -> `String s | None -> `Null);
       "disk", (match frame.disk with Some s -> `String s | None -> `Null);
       "players", `List (List.map (fun (who, last) ->

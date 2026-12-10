@@ -428,7 +428,7 @@ let test_pending_connector_rows_follow_reprioritization () =
     Inventory.For_testing.rows_for_queue_snapshot
       ~keeper_name:"waiting-inventory-connectors"
       ~source:Event_queue_pending
-      ~next_action:"keeper_drain_event_queue"
+      ~next_action:Server_keeper_waiting_inventory.Keeper_drain_event_queue
       (State.pending_selections state)
   in
   let check_row (row : Inventory.waiting_row) ~urgency ~anchor =
@@ -1578,7 +1578,7 @@ let test_turns_waiting_keeps_one_head_per_source_and_producer () =
   let row ?(wake_producer = W.Keeper_owner_actor) ?(bearing = W.Holds_state) ~source ~waiting_on since =
     { W.keeper_name = Some "alpha"; source; bearing; waiting_on
     ; what = waiting_on ^ " what"; wake_producer; since = Some since; due_at = None
-    ; next_action = "wait"; detail = `Assoc [ "private", `String "detail-text" ] }
+    ; next_action = W.Wait_until_due; detail = `Assoc [ "private", `String "detail-text" ] }
   in
   let rows =
     [ row ~source:W.Event_queue_pending ~waiting_on:"e1" 3.0

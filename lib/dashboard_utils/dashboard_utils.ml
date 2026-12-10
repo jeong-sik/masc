@@ -24,6 +24,12 @@ let string_of_tone = function
   | Tone_warn -> "warn"
   | Tone_bad -> "bad"
 
+let tone_of_string = function
+  | "ok" -> Some Tone_ok
+  | "warn" -> Some Tone_warn
+  | "bad" -> Some Tone_bad
+  | _ -> None
+
 let tone_rank = function
   | Tone_bad -> 2
   | Tone_warn -> 1

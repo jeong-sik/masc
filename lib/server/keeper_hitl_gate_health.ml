@@ -26,8 +26,16 @@ let schema = "masc.keeper_hitl_gate.v1"
    enough to answer "what has been waiting, on what, for how long". A live
    wait carries the tool call id and its wait budget; a durable entry is a
    queued request, not a held call, so both stay absent. *)
+type candidate_kind =
+  | Held_call
+  | Queued_ask
+
+let candidate_kind_to_string = function
+  | Held_call -> "held_call"
+  | Queued_ask -> "queued_ask"
+
 type oldest_candidate =
-  { kind : string
+  { kind : candidate_kind
   ; keeper : string
   ; tool : string
   ; tool_call_id : string option
@@ -36,7 +44,7 @@ type oldest_candidate =
   }
 
 let candidate_of_wait (w : Keeper_tool_approval_registry.pending) =
-  { kind = "held_call"
+  { kind = Held_call
   ; keeper = w.keeper_name
   ; tool = w.tool_name
   ; tool_call_id = Some w.tool_call_id
@@ -46,7 +54,7 @@ let candidate_of_wait (w : Keeper_tool_approval_registry.pending) =
 
 let candidate_of_entry
       (entry : Keeper_approval_queue_rules_types.pending_approval) =
-  { kind = "queued_ask"
+  { kind = Queued_ask
   ; keeper = entry.keeper_name
   ; tool = entry.tool_name
   ; tool_call_id = None
@@ -58,7 +66,7 @@ let oldest_json ~now = function
   | None -> `Null
   | Some candidate ->
     `Assoc
-      ([ ("kind", `String candidate.kind)
+      ([ ("kind", `String (candidate_kind_to_string candidate.kind))
        ; ("keeper", `String candidate.keeper)
        ; ("tool", `String candidate.tool)
        ]

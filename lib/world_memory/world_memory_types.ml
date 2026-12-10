@@ -410,6 +410,23 @@ let index_entry_kind_of_string = function
   | _ -> None
 ;;
 
+type fts_entry_kind =
+  | Fts_world_fact
+  | Fts_indexed of index_entry_kind
+
+let fts_entry_kind_to_string = function
+  | Fts_world_fact -> "world_fact"
+  | Fts_indexed kind -> index_entry_kind_to_string kind
+;;
+
+let fts_entry_kind_of_string = function
+  | "world_fact" -> Some Fts_world_fact
+  | word ->
+      (match index_entry_kind_of_string word with
+       | Some kind -> Some (Fts_indexed kind)
+       | None -> None)
+;;
+
 type index_entry =
   { entry_id : string
   ; kind : index_entry_kind
@@ -590,7 +607,7 @@ let change_event_to_json (ev : change_event) =
 ;;
 
 type search_hit =
-  { entry_type : string
+  { entry_type : fts_entry_kind
   ; target_id : string
   ; title : string
   ; body : string
@@ -599,7 +616,7 @@ type search_hit =
 
 let search_hit_to_json (h : search_hit) =
   `Assoc
-    [ "entry_type", `String h.entry_type
+    [ "entry_type", `String (fts_entry_kind_to_string h.entry_type)
     ; "target_id", `String h.target_id
     ; "title", `String h.title
     ; "body", `String h.body

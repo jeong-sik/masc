@@ -125,7 +125,7 @@ let handle ~descriptors ~capability_surface ~config ~keeper_name ~args =
                ; "status", `String "created_and_published"
                ; "reference", Skill_reference.to_yojson reference
                ; "snapshot_revision", `String snapshot_revision
-               ; "kind", `String kind
+               ; "kind", `String (Publish.skill_kind_to_string kind)
                ; ( "diagnostics"
                  , `List (List.map (fun value -> `String value) diagnostics) )
                ]))
@@ -145,7 +145,7 @@ let handle ~descriptors ~capability_surface ~config ~keeper_name ~args =
                ; "status", `String "created_but_shadowed"
                ; "reference", Skill_reference.to_yojson reference
                ; "snapshot_revision", `String snapshot_revision
-               ; "kind", `String kind
+               ; "kind", `String (Publish.skill_kind_to_string kind)
                ; ( "diagnostics"
                  , `List (List.map (fun value -> `String value) diagnostics) )
                ; "winner", Skill_reference.identity_to_yojson winner
@@ -174,7 +174,7 @@ let handle ~descriptors ~capability_surface ~config ~keeper_name ~args =
           @ [ "status", `String "created_but_unpublished"
             ; "reference", Skill_reference.to_yojson reference
             ; "reason", `String reason
-            ; "kind", `String kind
+            ; "kind", `String (Publish.skill_kind_to_string kind)
             ; ( "diagnostics"
               , `List (List.map (fun value -> `String value) diagnostics) )
             ])

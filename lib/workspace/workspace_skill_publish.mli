@@ -35,6 +35,11 @@ type audit_observation =
   | Audit_unconfirmed
       (** The call raised; the row may or may not have been appended. *)
 
+type skill_kind =
+  | Instruction_skill_kind
+
+val skill_kind_to_string : skill_kind -> string
+
 type creation_outcome =
   | Created_and_published of
       { reference : Skill_reference.t
@@ -43,7 +48,7 @@ type creation_outcome =
             [Skill_catalog_snapshot.snapshot_revision_to_string]. Carried as
             text because this layer does not link the snapshot library;
             nothing branches on it. *)
-      ; kind : string
+      ; kind : skill_kind
         (** The observability profile kind the editor previewed,
             ["instruction"] or ["composition"]. Carried as text for the same
             reason as [snapshot_revision]: the publishing Keeper confirms
@@ -57,7 +62,7 @@ type creation_outcome =
       { reference : Skill_reference.t
       ; snapshot_revision : string
       ; winner : Skill_reference.identity
-      ; kind : string
+      ; kind : skill_kind
       ; diagnostics : string list
       }
       (** Written and published, but [winner] declares the same name earlier
@@ -67,7 +72,7 @@ type creation_outcome =
   | Created_but_unpublished of
       { reference : Skill_reference.t
       ; reason : string
-      ; kind : string
+      ; kind : skill_kind
       ; diagnostics : string list
       }
       (** [SKILL.md] was written, but the catalog snapshot that would make

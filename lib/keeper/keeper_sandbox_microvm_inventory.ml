@@ -63,7 +63,8 @@ let live_containers_of_json ~base_path ~keeper_name = function
       && String.equal
            (Option.value ~default:""
               (label_of entry Keeper_sandbox_runtime.sandbox_kind_label_key))
-           keeper_vm_container_kind
+           (Keeper_sandbox_runtime_classify.container_kind_to_string
+              keeper_vm_container_kind)
     in
     let decode entry =
       if not (belongs_to_keeper entry) then Ok None
@@ -113,7 +114,9 @@ let live_containers_of_json ~base_path ~keeper_name = function
                      | None -> None)
                 ; created_at = configuration |> member "creationDate" |> json_string_opt
                 ; keeper_name = label Keeper_sandbox_runtime.sandbox_keeper_label_key
-                ; container_kind = label Keeper_sandbox_runtime.sandbox_kind_label_key
+                ; container_kind =
+                    Option.bind (label Keeper_sandbox_runtime.sandbox_kind_label_key)
+                      Keeper_sandbox_runtime_classify.container_kind_of_string
                 ; network_label = label Keeper_sandbox_runtime.sandbox_network_label_key
                 ; owner_pid
                 ; started_at = float_label Keeper_sandbox_runtime.sandbox_started_at_label_key
@@ -367,7 +370,9 @@ let nerdctl_belongs_to_base ~base_path row =
        Keeper_sandbox_runtime.sandbox_component_label_value
   && exact Keeper_sandbox_runtime.sandbox_base_path_hash_label_key
        (Keeper_sandbox_runtime.base_path_hash base_path)
-  && exact Keeper_sandbox_runtime.sandbox_kind_label_key keeper_vm_container_kind
+  && exact Keeper_sandbox_runtime.sandbox_kind_label_key
+       (Keeper_sandbox_runtime_classify.container_kind_to_string
+          keeper_vm_container_kind)
 ;;
 
 let nerdctl_owner_pid row =
@@ -392,7 +397,9 @@ let nerdctl_live_containers_of_json_lines ~base_path ~keeper_name raw =
                 status = row.nerdctl_status; running = None;
                 created_at = Some row.nerdctl_created_at;
                 keeper_name = label Keeper_sandbox_runtime.sandbox_keeper_label_key;
-                container_kind = label Keeper_sandbox_runtime.sandbox_kind_label_key;
+                container_kind =
+                    Option.bind (label Keeper_sandbox_runtime.sandbox_kind_label_key)
+                      Keeper_sandbox_runtime_classify.container_kind_of_string;
                 network_label = label Keeper_sandbox_runtime.sandbox_network_label_key;
                 owner_pid = nerdctl_owner_pid row;
                 started_at = float_label Keeper_sandbox_runtime.sandbox_started_at_label_key;

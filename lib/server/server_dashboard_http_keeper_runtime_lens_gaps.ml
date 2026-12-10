@@ -22,7 +22,7 @@ let runtime_lens_gaps ~terminal_event_present ~config_drift ~checkpoint_owner sc
          add
            { code = "missing_turn_finished"
            ; severity = "warn"
-           ; lane = "keeper"
+           ; lane = Lane_keeper
            ; detail = Some "manifest has rows but no turn_finished row"
            }
            gaps
@@ -33,7 +33,7 @@ let runtime_lens_gaps ~terminal_event_present ~config_drift ~checkpoint_owner sc
          add
            { code = "keeper_runtime_override_drift"
            ; severity = "warn"
-           ; lane = "masc_policy_runtime"
+           ; lane = Lane_masc_policy_runtime
            ; detail =
                Some
                  (Printf.sprintf "default=%s live=%s"
@@ -52,7 +52,7 @@ let runtime_lens_gaps ~terminal_event_present ~config_drift ~checkpoint_owner sc
          add
            { code = "context_delta_missing"
            ; severity = "warn"
-           ; lane = "memory_context"
+           ; lane = Lane_memory_context
            ; detail = Some "turn finished with no context or event-bus delta rows"
            }
            gaps
@@ -70,10 +70,9 @@ let runtime_lens_gaps ~terminal_event_present ~config_drift ~checkpoint_owner sc
             let has_any_event_in_lane =
               List.exists
                 (fun event ->
-                   String.equal
-                     (Server_dashboard_http_keeper_runtime_lens_swimlane.event_lane
-                        event)
-                     lane
+                   Server_dashboard_http_keeper_runtime_lens_swimlane.event_lane
+                     event
+                   = lane
                    &&
                    Server_dashboard_http_keeper_runtime_manifest_scan.runtime_manifest_scan_event_count
                      scan event > 0)
@@ -131,7 +130,7 @@ let runtime_lens_gaps ~terminal_event_present ~config_drift ~checkpoint_owner sc
          | Some row when row.Keeper_runtime_manifest.links.receipt_path = None ->
            { code = "receipt_missing"
            ; severity = "warn"
-           ; lane = "keeper"
+           ; lane = Lane_keeper
            ; detail = Some "terminal event has no receipt_path link"
            }
            :: gaps
@@ -174,12 +173,15 @@ let runtime_lens_gaps ~terminal_event_present ~config_drift ~checkpoint_owner sc
                incomplete_lanes
                |> List.map
                     (fun (lane, codes) ->
-                       Printf.sprintf "%s: %s" lane (String.concat ", " codes))
+                       Printf.sprintf
+                         "%s: %s"
+                         (Server_dashboard_http_keeper_runtime_lens_swimlane.lane_to_string lane)
+                         (String.concat ", " codes))
                |> String.concat "; "
              in
              { code = "turn_terminal_incomplete"
              ; severity = "warn"
-             ; lane = "keeper"
+             ; lane = Lane_keeper
              ; detail = Some detail
              }
              :: gaps
@@ -191,7 +193,7 @@ let runtime_lens_gaps ~terminal_event_present ~config_drift ~checkpoint_owner sc
          then
            { code = "agent_core_link_missing"
            ; severity = "warn"
-           ; lane = "memory_context"
+           ; lane = Lane_memory_context
            ; detail =
                Some "turn finished with no event_bus correlation or run_id links"
            }
@@ -206,7 +208,7 @@ let runtime_lens_gaps ~terminal_event_present ~config_drift ~checkpoint_owner sc
          then
            { code = "phase_gate_missing"
            ; severity = "warn"
-           ; lane = "keeper"
+           ; lane = Lane_keeper
            ; detail = Some "turn started but no phase_gate_decided event recorded"
            }
            :: gaps
@@ -220,7 +222,7 @@ let runtime_lens_gaps ~terminal_event_present ~config_drift ~checkpoint_owner sc
          then
            { code = "runtime_decision_missing"
            ; severity = "warn"
-           ; lane = "masc_policy_runtime"
+           ; lane = Lane_masc_policy_runtime
            ; detail = Some "turn started but no runtime_routed event recorded"
            }
            :: gaps
@@ -234,7 +236,7 @@ let runtime_lens_gaps ~terminal_event_present ~config_drift ~checkpoint_owner sc
             | None ->
               { code = "context_digest_missing"
               ; severity = "warn"
-              ; lane = "memory_context"
+              ; lane = Lane_memory_context
               ; detail = Some "context_injected row lacks context_digest"
               }
               :: gaps)

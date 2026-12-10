@@ -29,4 +29,6 @@ val string_field : ?default:string -> string -> Yojson.Safe.t -> string
 type tone = Tone_ok | Tone_warn | Tone_bad
 
 val string_of_tone : tone -> string
+val tone_of_string : string -> tone option
+(** Strict inverse of {!string_of_tone}; [None] outside the closed set. *)
 val tone_rank : tone -> int

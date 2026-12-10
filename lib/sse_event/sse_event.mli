@@ -62,6 +62,28 @@ module Internal_agent_runs : sig
       build does not know. *)
 end
 
+(** The board event words a push frame can carry in its [type] field. One
+    decoder for both readers (the observation input and the dashboard
+    bridge); a word outside this set is not a board event. *)
+module Board_event : sig
+  type kind =
+    | Board_changed
+    | Post_created
+    | Comment_added
+    | Post_voted
+    | Comment_voted
+    | Reaction_changed
+    | Post_changed
+
+  val kind_of_string : string -> kind option
+  (** [None] for a word no board producer emits. *)
+
+  val kind_to_string : kind -> string
+
+  val is_board_kind : string -> bool
+  (** Whether the word names a board event. *)
+end
+
 (** The name a [workspace_dataset_changed] frame carries in its [dataset]
     field.
 

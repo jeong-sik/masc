@@ -201,8 +201,8 @@ let action_json ?actor (ctx : _ context) args :
     (Yojson.Safe.t, string) result =
   let actor, actor_source = resolved_actor ?actor ctx in
   let* request = action_request_of_args ~actor args in
-  let action_type = Operator_action_catalog.to_string request.action in
-  let target_type = Operator_action_catalog.target_type_string request.action in
+  let action_type = request.action in
+  let target_type = Operator_action_catalog.target_type request.action in
   let delegated_tool = delegated_tool_name request.action in
   let trace_id = trace_id "ops" in
   let expires_at = Masc_domain.iso8601_of_unix_seconds (Unix.gettimeofday () +. remote_confirm_ttl_seconds) in
@@ -214,8 +214,9 @@ let action_json ?actor (ctx : _ context) args :
       trace_id;
       actor = request.actor;
       actor_source;
-      action_type;
-      target_type;
+      action_type = Operator_action_catalog.to_string action_type;
+      target_type =
+        Operator_action_constants.target_type_to_string target_type;
       target_id = request.target_id;
       payload = request.payload;
       delegated_tool;
@@ -259,6 +260,32 @@ type confirm_decision =
   | Confirm
   | Deny
 
+(* The pending-confirm entry stores its action/target as wire words; the
+   action log carries the typed values, so decode strictly at this boundary
+   (the words were written from these variants by [action_json]). *)
+let log_entry_fields (entry : Operator_pending_confirm.pending_confirm) =
+  let open Result.Syntax in
+  let* action_type =
+    match Operator_action_catalog.of_string entry.action_type with
+    | Some action -> Ok action
+    | None ->
+      Error
+        (Printf.sprintf
+           "pending-confirm entry has unsupported action_type: %S"
+           entry.action_type)
+  in
+  let* target_type =
+    match Operator_action_constants.target_type_of_string entry.target_type with
+    | Some target -> Ok target
+    | None ->
+      Error
+        (Printf.sprintf
+           "pending-confirm entry has unsupported target_type: %S"
+           entry.target_type)
+  in
+  Ok (action_type, target_type)
+;;
+
 let confirm_json ?actor ?keeper_caller (ctx : _ context) args :
     (Yojson.Safe.t, string) result =
   let actor, actor_source = resolved_actor ?actor ctx in
@@ -285,6 +312,7 @@ let confirm_json ?actor ?keeper_caller (ctx : _ context) args :
       with
       | None -> Error "pending confirmation not found"
       | Some entry when pending_confirm_expired entry ->
+          let* action_type, target_type = log_entry_fields entry in
           let* () = remove_pending_confirm ctx.config confirm_token in
           let () = invalidate_operator_snapshot_views ctx.config in
           append_action_log ctx.config
@@ -293,8 +321,8 @@ let confirm_json ?actor ?keeper_caller (ctx : _ context) args :
               actor;
               remote_session_id = ctx.mcp_session_id;
               remote_client_type = remote_client_type_of_context ctx;
-              action_type = entry.action_type;
-              target_type = entry.target_type;
+              action_type;
+              target_type;
               target_id = entry.target_id;
               delegated_tool = entry.delegated_tool;
               confirmation_state = Expired;
@@ -308,14 +336,15 @@ let confirm_json ?actor ?keeper_caller (ctx : _ context) args :
             ~confirmation_state:(confirmation_state_to_string Expired) ();
           Error "pending confirmation expired"
       | Some entry when not (String.equal actor entry.actor) ->
+          let* action_type, target_type = log_entry_fields entry in
           append_action_log ctx.config
             {
               trace_id = entry.trace_id;
               actor;
               remote_session_id = ctx.mcp_session_id;
               remote_client_type = remote_client_type_of_context ctx;
-              action_type = entry.action_type;
-              target_type = entry.target_type;
+              action_type;
+              target_type;
               target_id = entry.target_id;
               delegated_tool = entry.delegated_tool;
               confirmation_state = Denied;
@@ -331,6 +360,7 @@ let confirm_json ?actor ?keeper_caller (ctx : _ context) args :
       | Some entry -> (
           match decision with
           | Deny -> (
+            let* action_type, target_type = log_entry_fields entry in
             let* () = remove_pending_confirm ctx.config confirm_token in
             let () = invalidate_operator_snapshot_views ctx.config in
             append_action_log ctx.config
@@ -339,8 +369,8 @@ let confirm_json ?actor ?keeper_caller (ctx : _ context) args :
                 actor;
                 remote_session_id = ctx.mcp_session_id;
                 remote_client_type = remote_client_type_of_context ctx;
-                action_type = entry.action_type;
-                target_type = entry.target_type;
+                action_type;
+                target_type;
                 target_id = entry.target_id;
                 delegated_tool = entry.delegated_tool;
                 confirmation_state = Denied;
@@ -361,6 +391,7 @@ let confirm_json ?actor ?keeper_caller (ctx : _ context) args :
                  ; "executed_action", pending_confirm_to_yojson entry
                  ]))
           | Confirm ->
+            let* action_type, target_type = log_entry_fields entry in
             let started_at = Unix.gettimeofday () in
             let* request = action_request_of_pending_confirm entry in
             let* () =
@@ -420,8 +451,8 @@ let confirm_json ?actor ?keeper_caller (ctx : _ context) args :
                 actor = entry.actor;
                 remote_session_id = ctx.mcp_session_id;
                 remote_client_type = remote_client_type_of_context ctx;
-                action_type = entry.action_type;
-                target_type = entry.target_type;
+                action_type;
+                target_type;
                 target_id = entry.target_id;
                 delegated_tool = entry.delegated_tool;
                 confirmation_state = Confirmed;

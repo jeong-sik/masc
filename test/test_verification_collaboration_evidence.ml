@@ -87,7 +87,7 @@ let metadata_for_task task_id = `Assoc
 let fusion ~author ~visibility ~source ?(content="Original independent advice") ?(meta_json=metadata) run_id =
   post ~author ~visibility ~meta_json
     ~origin:Board.{turn_ref=Some (Ids.Turn_ref.make ~trace_id:"origin-trace" ~absolute_turn:7);
-                  source=Some source; fusion_run_id=Some run_id; fusion_producer=Some author}
+                  source=Some source; fusion_run_id=Some run_id; fusion_producer = Some (Result.get_ok (Board.Agent_id.of_string author))}
     content
 
 module Store = Workspace_verification_store
@@ -387,7 +387,9 @@ let test_original_fusion_producer_before_submit () = with_fixture (fun config ->
   let durable = Board.post_to_yojson moved in
   let restored_post = Board.post_of_yojson durable |> Option.get in
   check bool "original producer persists independently from mutable author" true
-    (Option.bind restored_post.origin (fun origin -> origin.Board.fusion_producer) = Some "producer");
+    (Option.bind restored_post.origin (fun origin ->
+         Option.map Board.Agent_id.to_string origin.Board.fusion_producer)
+     = Some "producer");
   let items = capture config (Evidence.Task_producer "producer") ["fusion:" ^ run_id] in
   let task = VAT.create ~config ~producer:"producer" ~submitted_evidence:items |> require "original producer surface" in
   ignore (read task "masc_fusion_status" (run_args run_id));
@@ -461,7 +463,7 @@ let test_large_sources_survive_actual_bridge () = with_fixture (fun config ->
   let board = post ~author:"producer" ~visibility:Board.Internal ~meta_json:metadata "Large Board source" in
   let run_id = "large-fusion-source" in
   let fusion_post = post ~author:"producer" ~visibility:Board.Unlisted ~meta_json:metadata
-    ~origin:Board.{turn_ref=None; source=Some "fusion"; fusion_run_id=Some run_id; fusion_producer=Some "producer"}
+    ~origin:Board.{turn_ref=None; source=Some "fusion"; fusion_run_id=Some run_id; fusion_producer = Some (Result.get_ok (Board.Agent_id.of_string "producer"))}
     "Large Fusion source" in
   let task_row = new_task config ~title:"Large Task source" ~description:payload in
   let primary = Workspace.read_backlog_r config |> require "large Task primary" in

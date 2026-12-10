@@ -2575,12 +2575,14 @@ let harness_evaluation_gate_to_string = function
   | Harness_health_graphql_t.INVALID_VERDICT -> "invalid_verdict"
   | Harness_health_graphql_t.EVALUATOR_UNAVAILABLE -> "evaluator_unavailable"
 
+let harness_verdict_decision_to_string = function
+  | Harness_approve -> "approve"
+  | Harness_reject -> "reject"
+
 let format_harness_verdict decision reason =
-  match decision, reason with
-  | Harness_approve, "" -> "approve"
-  | Harness_approve, r -> "approve:" ^ r
-  | Harness_reject, "" -> "reject"
-  | Harness_reject, r -> "reject:" ^ r
+  match reason with
+  | "" -> harness_verdict_decision_to_string decision
+  | r -> harness_verdict_decision_to_string decision ^ ":" ^ r
 
 let harness_verdict_label (row : harness_verdict_row) =
   format_harness_verdict row.decision row.reason

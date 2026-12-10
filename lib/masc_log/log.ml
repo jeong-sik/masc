@@ -198,27 +198,20 @@ let routine_level () =
       Atomic.set routine_level_cache (Some parsed);
       parsed
 
-(** Set log level from string (e.g., from env var).  Emits a stderr
-    warning when the input is not a recognised level, so operator
-    typos (e.g. [MASC_LOG_LEVEL=debg]) surface instead of silently
-    collapsing to [Info]. *)
-let set_level_from_string s =
-  let lvl =
-    match level_of_string_opt s with
-    | Some lvl -> lvl
-    | None ->
-      Printf.eprintf
-        "[masc_log] WARN: unrecognised log level %S, defaulting to Info\n%!"
-        s;
-      Info
-  in
-  Atomic.set current_level (level_to_int lvl)
-
-(** Initialize from MASC_LOG_LEVEL env var *)
+(** Initialize from MASC_LOG_LEVEL env var.  An unrecognised level emits a
+    stderr warning, so operator typos (e.g. [MASC_LOG_LEVEL=debg]) surface
+    instead of silently collapsing to [Info]. *)
 let init_from_env () =
   match Sys.getenv_opt level_env_key with
-  | Some s -> set_level_from_string s
   | None -> ()
+  | Some s -> (
+      match level_of_string_opt s with
+      | Some lvl -> Atomic.set current_level (level_to_int lvl)
+      | None ->
+          Printf.eprintf
+            "[masc_log] WARN: unrecognised log level %S, defaulting to Info\n%!"
+            s;
+          Atomic.set current_level (level_to_int Info))
 
 let format_localtime tm =
   let year = tm.Unix.tm_year + 1900 in

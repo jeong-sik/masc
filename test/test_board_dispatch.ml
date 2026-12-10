@@ -1683,7 +1683,8 @@ let test_reaction_toggle_and_summary () =
                 Alcotest.(check int) "summary count" 1 summary.count;
                 Alcotest.(check bool) "summary reacted" true summary.reacted;
                 Alcotest.(check (list string)) "summary recent users"
-                  [ "reactor" ] summary.recent_user_ids
+                  [ "reactor" ]
+                  (List.map Board.Agent_id.to_string summary.recent_user_ids)
             | [] -> Alcotest.fail "expected reaction summary"));
       (match
          Board_dispatch.list_reactions ~reader:Masc_board_handlers.Board_access.Operator ~target_type:Board.Reaction_post
@@ -1792,7 +1793,8 @@ let test_comment_reaction_survives_restart () =
               Alcotest.(check int) "restored count" 1 summary.count;
               Alcotest.(check bool) "restored reacted" true summary.reacted;
               Alcotest.(check (list string)) "restored recent users"
-                [ "reactor" ] summary.recent_user_ids
+                [ "reactor" ]
+                (List.map Board.Agent_id.to_string summary.recent_user_ids)
           | [] -> Alcotest.fail "expected restored reaction summary"
 
 let test_reaction_summary_recent_user_ids () =
@@ -1831,7 +1833,9 @@ let test_reaction_summary_recent_user_ids () =
                    Alcotest.(check bool)
                      (Printf.sprintf "recent includes %s" user_id)
                      true
-                     (List.mem user_id summary.recent_user_ids))
+                     (List.exists
+                        (fun u -> String.equal (Board.Agent_id.to_string u) user_id)
+                        summary.recent_user_ids))
                 [ "reactor-a"; "reactor-b"; "reactor-c" ]
           | [] -> Alcotest.fail "expected reaction summary"
 
@@ -2832,7 +2836,7 @@ let test_fusion_creation_emits_the_recorded_audience () =
     { turn_ref = None
     ; source = Some "fusion"
     ; fusion_run_id = Some "run-audience"
-    ; fusion_producer = Some "fusion-keeper"
+    ; fusion_producer = Some (Result.get_ok (Board.Agent_id.of_string "fusion-keeper"))
     }
   in
   let create () =
@@ -2861,13 +2865,14 @@ let test_fusion_creation_emits_the_recorded_audience () =
      Board_dispatch.create_post_once_by_fusion_run_id ~fusion_run_id:"run-audience"
        ~author:"fusion-keeper" ~content:"fusion result headline @first-reader"
        ~post_kind:Board.System_post ~visibility:Board.Unlisted ~ttl_hours:1
-       ~origin:{ origin with fusion_producer = Some "  fusion-keeper  " } ()
+       ~origin:{ origin with fusion_producer = Some (Result.get_ok (Board.Agent_id.of_string "  fusion-keeper  ")) } ()
    with
    | Ok (Board.Post_already_present post) ->
      Alcotest.(check (option string))
        "canonicalized fusion_producer matches exact replay"
        (Some "fusion-keeper")
-       (Option.bind post.origin (fun o -> o.Board.fusion_producer))
+       (Option.bind post.origin (fun o ->
+            Option.map Board.Agent_id.to_string o.Board.fusion_producer))
    | Ok (Board.Post_created _) -> Alcotest.fail "whitespace-padded producer replay created a second post"
    | Error error -> Alcotest.fail (Board.Post_publication_failure.to_string error));
   let pre_effect_board_error label = function
@@ -2888,7 +2893,7 @@ let test_fusion_creation_emits_the_recorded_audience () =
        (Board_dispatch.create_post_once_by_fusion_run_id ~fusion_run_id:"run-audience"
           ~author:"other-keeper" ~content:"fusion result headline @first-reader"
           ~post_kind:Board.System_post ~visibility:Board.Unlisted ~ttl_hours:1
-          ~origin:{ origin with fusion_producer = Some "other-keeper" } ())
+          ~origin:{ origin with fusion_producer = Some (Result.get_ok (Board.Agent_id.of_string "other-keeper")) } ())
    with
    | Board.Already_exists _ -> ()
    | error -> Alcotest.fail (Board.show_board_error error));
@@ -2897,7 +2902,7 @@ let test_fusion_creation_emits_the_recorded_audience () =
        (Board_dispatch.create_post_once_by_fusion_run_id ~fusion_run_id:"run-audience"
           ~author:"fusion-keeper" ~content:"fusion result headline @first-reader"
           ~post_kind:Board.System_post ~visibility:Board.Unlisted ~ttl_hours:1
-          ~origin:{ origin with fusion_producer = Some "other-keeper" } ())
+          ~origin:{ origin with fusion_producer = Some (Result.get_ok (Board.Agent_id.of_string "other-keeper")) } ())
    with
    | Board.Validation_error _ -> ()
    | error -> Alcotest.fail (Board.show_board_error error));
@@ -2912,7 +2917,7 @@ let test_fusion_creation_emits_the_recorded_audience () =
       with
       | Board.Validation_error _ -> ()
       | error -> Alcotest.fail (Board.show_board_error error))
-    [ None; Some "   "; Some "bad/producer" ];
+    [ None ];
   Alcotest.(check int) "an exact replay emits nothing" 1 (List.length !seen)
 
 let test_post_audience_survives_edit_and_restart () =

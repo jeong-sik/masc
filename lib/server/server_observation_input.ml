@@ -203,8 +203,7 @@ let of_fields fields =
   | "gate_external_mode_changed" -> Some (Gate External_mode)
   | value when String.equal value Lane_addon_ask_broadcast.asks_changed_event ->
       Option.map (fun declaration -> Gate (Installation_asks declaration)) (text fields "declaration_id")
-  | "board_changed" | "post_created" | "comment_added" | "post_voted"
-  | "comment_voted" | "reaction_changed" | "post_changed" -> Some Board
+  | value when Sse_event.Board_event.is_board_kind value -> Some Board
   | value when String.equal value Dashboard_event_slices.execution_snapshot_type ->
       execution_invalidation fields
   | "agent_core:agent_started" ->

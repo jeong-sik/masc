@@ -25,7 +25,9 @@ let row ?(root = base) ?(keeper = "alpha") ?(pid = "41001") ?(runtime = B.kata_c
     [ R.sandbox_component_label_key, R.sandbox_component_label_value
     ; R.sandbox_base_path_hash_label_key, R.base_path_hash root
     ; R.sandbox_keeper_label_key, keeper
-    ; R.sandbox_kind_label_key, M.keeper_vm_container_kind
+    ; R.sandbox_kind_label_key,
+    Masc.Keeper_sandbox_runtime_classify.container_kind_to_string
+      M.keeper_vm_container_kind
     ; R.sandbox_owner_pid_label_key, pid
     ]
   in

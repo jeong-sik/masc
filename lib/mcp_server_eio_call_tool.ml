@@ -196,7 +196,7 @@ type keeper_runtime_mcp_log_context = {
   sandbox_profile : string option;
   sandbox_root : string option;
   sandbox_roots : string list option;
-  network_mode : string option;
+  network_mode : Keeper_types_profile_sandbox.network_mode option;
   runtime_profile : string option;
 }
 
@@ -238,7 +238,7 @@ let runtime_mcp_keeper_log_context_of_entry
     sandbox_roots =
       Some (Keeper_alerting_path.sandbox_roots ~meta:entry.meta);
     network_mode =
-      Some (Keeper_types_profile_sandbox.network_mode_to_string entry.meta.network_mode);
+      Some entry.meta.network_mode;
     runtime_profile =
       (try Some (Keeper_meta_contract.runtime_id_of_meta entry.meta)
        with Failure _ -> None);

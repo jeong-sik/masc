@@ -3,7 +3,8 @@ open Keeper_sandbox_microvm_base
 
 (** Label value distinguishing a keeper-lifetime guest from turn
     containers. The guest outlives turns, so it carries no turn id. *)
-let keeper_vm_container_kind = "keeper-vm"
+let keeper_vm_container_kind =
+  Keeper_sandbox_runtime_classify.keeper_vm_container_kind
 
 (** [container inspect] answers JSON; state lives at [.[0].status.state]
     ("running" observed live). A non-zero exit is not parsed here: a missing

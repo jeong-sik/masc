@@ -91,7 +91,7 @@ let replacing key value pairs =
 
 let is_unreadable = function
   | Error (Section.Unreadable _) -> true
-  | Error (Section.Not_measured _ | Section.Scan_failed _) | Ok _ -> false
+  | Error (Section.Not_measured | Section.Scan_failed _) | Ok _ -> false
 ;;
 
 let fleet_t = testable (fun fmt _ -> Format.pp_print_string fmt "<fleet>") F.equal_fleet
@@ -196,7 +196,7 @@ let test_the_placeholder_is_not_a_reading () =
   in
   check bool "warming" true
     (match Section.fleet_of_health_fields (placeholder "warming" []) with
-     | Error (Section.Not_measured { status }) -> String.equal status "warming"
+     | Error Section.Not_measured -> true
      | Error (Section.Scan_failed _ | Section.Unreadable _) | Ok _ -> false);
   check bool "section error is a failed scan" true
     (match
@@ -204,19 +204,19 @@ let test_the_placeholder_is_not_a_reading () =
          (placeholder "error" [ "error", `String "scan raised" ])
      with
      | Error (Section.Scan_failed F.Scan_failed) -> true
-     | Error (Section.Not_measured _ | Section.Scan_failed _ | Section.Unreadable _) | Ok _ -> false);
+     | Error (Section.Not_measured | Section.Scan_failed _ | Section.Unreadable _) | Ok _ -> false);
   check bool "timeout flag is preserved" true
     (match Section.fleet_of_health_fields (placeholder ~timed_out:true "error" []) with
      | Error (Section.Scan_failed F.Scan_timed_out) -> true
-     | Error (Section.Not_measured _ | Section.Scan_failed _ | Section.Unreadable _) | Ok _ -> false);
+     | Error (Section.Not_measured | Section.Scan_failed _ | Section.Unreadable _) | Ok _ -> false);
   check bool "timeout status is preserved" true
     (match Section.fleet_of_health_fields (placeholder "timeout" []) with
      | Error (Section.Scan_failed F.Scan_timed_out) -> true
-     | Error (Section.Not_measured _ | Section.Scan_failed _ | Section.Unreadable _) | Ok _ -> false);
+     | Error (Section.Not_measured | Section.Scan_failed _ | Section.Unreadable _) | Ok _ -> false);
   check bool "unavailable is a failed scan" true
     (match Section.fleet_of_health_fields (placeholder "unavailable" []) with
      | Error (Section.Scan_failed F.Scan_failed) -> true
-     | Error (Section.Not_measured _ | Section.Scan_failed _ | Section.Unreadable _) | Ok _ -> false);
+     | Error (Section.Not_measured | Section.Scan_failed _ | Section.Unreadable _) | Ok _ -> false);
   check bool "unknown placeholder status is unreadable" true
     (is_unreadable (Section.fleet_of_health_fields (placeholder "future" [])))
 ;;

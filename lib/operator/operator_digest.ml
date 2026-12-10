@@ -30,12 +30,12 @@ let build_workspace_attention_observation ~now:(_ : float) config =
     else
       [
         {
-          kind = "pending_confirm_waiting";
+          kind = Pending_confirm_waiting;
           severity = Sev_warn;
           summary =
             Printf.sprintf "%d pending confirmation(s) are waiting for operator input"
               (List.length pending_confirms);
-          target_type = Operator_action_constants.workspace_target_type;
+          target_type = Operator_action_constants.Workspace;
           target_id = None;
           actor = None;
           evidence = `Assoc [ ("count", `Int (List.length pending_confirms)) ];
@@ -47,8 +47,7 @@ let build_workspace_attention_observation ~now:(_ : float) config =
 
 (* [Paused_on_blocker] and [Paused] share the wire reason, so both are
    [keeper_paused]; the row's [next_human_action] tells them apart. *)
-let keeper_attention_kind reason =
-  "keeper_" ^ Keeper_attention_reason.to_wire reason
+let keeper_attention_kind reason = Keeper_reason reason
 
 (* Which Keeper and why. Every item in this projection needs operator
    attention, and every surface that draws one titles its list for that, so
@@ -140,7 +139,7 @@ let connector_attention_projection ~base_path ~keeper_name =
   | _ :: _ as selections ->
     let count = List.length selections in
     Some
-      { kind = "keeper_connector_attention_pending";
+      { kind = Keeper_connector_attention_pending;
         (* Not a warning. A Keeper holding messages it has not answered yet is
            the runtime working, and a health reading that turns amber on it
            spends the operator's attention on nothing. It earns a row so the
@@ -152,7 +151,7 @@ let connector_attention_projection ~base_path ~keeper_name =
            else
              Printf.sprintf "%s has %d external messages waiting" keeper_name
                count);
-        target_type = Operator_action_constants.keeper_target_type;
+        target_type = Operator_action_constants.Keeper;
         target_id = Some keeper_name;
         actor = Some keeper_name;
         evidence = connector_attention_evidence ~keeper_name selections
@@ -203,7 +202,7 @@ let keeper_attention_projection config (meta : Keeper_meta_contract.keeper_meta)
         summary =
           keeper_attention_summary ~name:meta.name ~reason
             ~runtime_blocker_summary;
-        target_type = Operator_action_constants.keeper_target_type;
+        target_type = Operator_action_constants.Keeper;
         target_id = Some meta.name;
         actor = Some meta.name;
         evidence;

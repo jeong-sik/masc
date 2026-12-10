@@ -47,6 +47,71 @@ type row_bearing =
   | Holds_state
   | Listed_only
 
+type next_action =
+  | Inspect_queue_snapshot
+  | Inspect_keeper_owner
+  | Keeper_owner_start_fifo_head
+  | Keeper_owner_settle_operation
+  | Restart_keeper_owner
+  | Inspect_keeper_shutdown_record
+  | Operator_resolve_hitl
+  | Repair_external_attention_store
+  | Await_fusion_completion
+  | Operator_confirm_action
+  | Repair_schedule_ledger
+  | Repair_operator_pending_confirms
+  | Repair_keeper_meta_store
+  | Assign_a_route_with_open_quota
+  | Reset_runtime_state
+  | Wait_for_keeper_shutdown
+  | Inspect_keeper_shutdown_reconciliation
+  | Inspect_blocked_keeper_shutdown
+  | Retry_keeper_shutdown_completion
+  | Inspect_keeper_shutdown_completion
+  | Inspect_keeper_shutdown_fence
+  | Wait_until_due
+  | Schedule_runner_dispatch
+  | Await_schedule_completion
+  | Keeper_drain_event_queue
+  | Operator_start_keeper
+  | Wait_for_observation_recovery
+  | Switch_to_workspace
+  | Repair_workspace_path
+  | No_next_action
+
+let next_action_to_string = function
+  | Inspect_queue_snapshot -> "inspect_queue_snapshot"
+  | Inspect_keeper_owner -> "inspect_keeper_owner"
+  | Keeper_owner_start_fifo_head -> "keeper_owner_start_fifo_head"
+  | Keeper_owner_settle_operation -> "keeper_owner_settle_operation"
+  | Restart_keeper_owner -> "restart_keeper_owner"
+  | Inspect_keeper_shutdown_record -> "inspect_keeper_shutdown_record"
+  | Operator_resolve_hitl -> "operator_resolve_hitl"
+  | Repair_external_attention_store -> "repair_external_attention_store"
+  | Await_fusion_completion -> "await_fusion_completion"
+  | Operator_confirm_action -> "operator_confirm_action"
+  | Repair_schedule_ledger -> "repair_schedule_ledger"
+  | Repair_operator_pending_confirms -> "repair_operator_pending_confirms"
+  | Repair_keeper_meta_store -> "repair_keeper_meta_store"
+  | Assign_a_route_with_open_quota -> "assign_a_route_with_open_quota"
+  | Reset_runtime_state -> "reset_runtime_state"
+  | Wait_for_keeper_shutdown -> "wait_for_keeper_shutdown"
+  | Inspect_keeper_shutdown_reconciliation -> "inspect_keeper_shutdown_reconciliation"
+  | Inspect_blocked_keeper_shutdown -> "inspect_blocked_keeper_shutdown"
+  | Retry_keeper_shutdown_completion -> "retry_keeper_shutdown_completion"
+  | Inspect_keeper_shutdown_completion -> "inspect_keeper_shutdown_completion"
+  | Inspect_keeper_shutdown_fence -> "inspect_keeper_shutdown_fence"
+  | Wait_until_due -> "wait_until_due"
+  | Schedule_runner_dispatch -> "schedule_runner_dispatch"
+  | Await_schedule_completion -> "await_schedule_completion"
+  | Keeper_drain_event_queue -> "keeper_drain_event_queue"
+  | Operator_start_keeper -> "operator_start_keeper"
+  | Wait_for_observation_recovery -> "wait_for_observation_recovery"
+  | Switch_to_workspace -> "switch_to_workspace"
+  | Repair_workspace_path -> "repair_workspace_path"
+  | No_next_action -> "none"
+;;
+
 type waiting_row =
   { keeper_name : string option
   ; source : waiting_source
@@ -60,7 +125,7 @@ type waiting_row =
   ; wake_producer : wake_producer
   ; since : float option
   ; due_at : float option
-  ; next_action : string
+  ; next_action : next_action
   ; detail : Yojson.Safe.t
   }
 
@@ -161,7 +226,7 @@ let waiting_row_json (row : waiting_row) =
     ; "since_iso", unix_iso_json row.since
     ; "due_at", Json_util.float_opt_to_json row.due_at
     ; "due_at_iso", unix_iso_json row.due_at
-    ; "next_action", `String row.next_action
+    ; "next_action", `String (next_action_to_string row.next_action)
     ; "detail", row.detail
     ]
 ;;
@@ -552,7 +617,7 @@ let queue_read_error_rows ~keeper_name errors =
        read_error_row
          ~keeper_name
          ~waiting_on:"event_queue_snapshot"
-         ~next_action:"inspect_queue_snapshot"
+         ~next_action:Inspect_queue_snapshot
          (queue_read_error_detail error))
     errors
 ;;
@@ -591,8 +656,8 @@ let event_queue_observation ~now ~config ~keeper_name ~owner =
      | [] -> []
      | pending ->
        let next_action = match event_queue_action ~config ~keeper_name owner with
-         | Drain_event_queue -> "keeper_drain_event_queue"
-         | Operator_start_keeper -> "operator_start_keeper"
+         | Drain_event_queue -> Keeper_drain_event_queue
+         | Operator_start_keeper -> Operator_start_keeper
        in
        rows_for_queue_snapshot ~keeper_name ~source:Event_queue_pending ~next_action pending)
     @ queue_read_error_rows ~keeper_name snapshot.read_errors
@@ -620,7 +685,7 @@ let chat_operation_rows ~base_path keeper_name =
     [ read_error_row
         ~keeper_name
         ~waiting_on:"keeper_owner_operation_projection"
-        ~next_action:"inspect_keeper_owner"
+        ~next_action:Inspect_keeper_owner
         (`Assoc
            [ "message",
              `String (Keeper_owner_registry.lookup_error_to_string error)
@@ -639,7 +704,7 @@ let chat_operation_rows ~base_path keeper_name =
           ; wake_producer = Keeper_owner_actor
           ; since = projection.oldest_queued_created_at
           ; due_at = None
-          ; next_action = "keeper_owner_start_fifo_head"
+          ; next_action = Keeper_owner_start_fifo_head
           ; detail = `Assoc [ "queued_count", `Int projection.queued_count ]
           }
         ]
@@ -656,7 +721,7 @@ let chat_operation_rows ~base_path keeper_name =
           ; wake_producer = Keeper_owner_actor
           ; since = None
           ; due_at = None
-          ; next_action = "keeper_owner_settle_operation"
+          ; next_action = Keeper_owner_settle_operation
           ; detail =
               `Assoc
                 [ "operation_id",
@@ -673,20 +738,20 @@ let shutdown_waiting_guidance (operation : Keeper_shutdown_types.t) =
   let open Keeper_shutdown_types in
   match operation.phase with
   | Prepared | Joining_lanes | Joined_idle | Finalizing_tasks _ | Cleanup_ready _ ->
-    "종료 정리 진행 대기", "wait_for_keeper_shutdown"
+    "종료 정리 진행 대기", Wait_for_keeper_shutdown
   | Reconciliation_required _ ->
-    "종료 전 실행 결과 확인 필요", "inspect_keeper_shutdown_reconciliation"
+    "종료 전 실행 결과 확인 필요", Inspect_keeper_shutdown_reconciliation
   | Blocked _ ->
-    "종료 정리 막힘 · 수동 확인 필요", "inspect_blocked_keeper_shutdown"
+    "종료 정리 막힘 · 수동 확인 필요", Inspect_blocked_keeper_shutdown
   | Finalized { completion = (Completion_pending _ | Completion_delivery_failed _); _ } ->
     (match operation.cleanup_intent.reason with
      | Dashboard_keeper_purge _ ->
-       "종료 후 정리 결과 전달 재시도 필요", "retry_keeper_shutdown_completion"
+       "종료 후 정리 결과 전달 재시도 필요", Retry_keeper_shutdown_completion
      | Operator_stop_retain_meta | Operator_stop_remove_meta | Supervisor_cleanup ->
-       "종료 후 정리 결과 확인 필요", "inspect_keeper_shutdown_completion")
+       "종료 후 정리 결과 확인 필요", Inspect_keeper_shutdown_completion)
   | Finalized { completion = (Completion_not_requested | Completion_delivered _); _ }
   | Owner_absent _ | Operator_absence_acknowledged _ | Superseded _ ->
-    "종료 기록과 진입 차단 상태 확인 필요", "inspect_keeper_shutdown_fence"
+    "종료 기록과 진입 차단 상태 확인 필요", Inspect_keeper_shutdown_fence
 ;;
 
 let owner_shutdown_rows ~config keeper_name = function
@@ -699,7 +764,7 @@ let owner_shutdown_rows ~config keeper_name = function
       ; wake_producer = Read_model_reader
       ; since = None
       ; due_at = None
-      ; next_action = "restart_keeper_owner"
+      ; next_action = Restart_keeper_owner
       ; detail =
           `Assoc
             [ "error", `String (Keeper_owner_registry.lookup_error_to_string error) ]
@@ -751,10 +816,10 @@ let owner_shutdown_rows ~config keeper_name = function
           ; "shutdown_revision", `Int operation.revision ] @ failure_detail,
           []
         | Error error ->
-          "종료 기록 확인 필요", "inspect_keeper_shutdown_record",
+          "종료 기록 확인 필요", Inspect_keeper_shutdown_record,
           [ "shutdown_phase", `Null; "shutdown_revision", `Null ],
           [ read_error_row ~keeper_name ~waiting_on:"keeper_shutdown_operation"
-              ~next_action:"inspect_keeper_shutdown_record"
+              ~next_action:Inspect_keeper_shutdown_record
               (`Assoc
                 [ "shutdown_operation_id", `String (Keeper_shutdown_types.Operation_id.to_string operation_id)
                 ; "error", `String (Keeper_shutdown_store.error_to_string error) ]) ]
@@ -795,7 +860,7 @@ let hitl_rows keeper_name pending =
     ; wake_producer = Hitl_resolution_hook
     ; since = Some entry.requested_at
     ; due_at = None
-    ; next_action = "operator_resolve_hitl"
+    ; next_action = Operator_resolve_hitl
     ; detail =
         `Assoc
           [ "approval_id", `String entry.id
@@ -829,7 +894,7 @@ let external_attention_store_error_rows ~base_path ~keeper_name =
     [ read_error_row
         ~keeper_name
         ~waiting_on:"external_attention_store"
-        ~next_action:"repair_external_attention_store"
+        ~next_action:Repair_external_attention_store
         (`Assoc [ "error", `String err ])
     ]
 ;;
@@ -851,7 +916,7 @@ let fusion_rows keeper_name runs =
           ; wake_producer = Fusion_sink
           ; since = Some run.started_at
           ; due_at = None
-          ; next_action = "await_fusion_completion"
+          ; next_action = Await_fusion_completion
           ; detail =
               `Assoc
                 [ "run_id", `String run.run_id
@@ -874,7 +939,7 @@ let pending_confirm_row ?keeper_name
   ; wake_producer = Operator_pending_confirm_store
   ; since = None
   ; due_at = None
-  ; next_action = "operator_confirm_action"
+  ; next_action = Operator_confirm_action
   ; detail =
       `Assoc
         [ "confirm_token", `String entry.confirm_token
@@ -931,10 +996,10 @@ let schedule_active (request : Schedule_domain.schedule_request) =
 
 let schedule_next_action (request : Schedule_domain.schedule_request) =
   match request.status with
-  | Scheduled -> "wait_until_due"
-  | Due -> "schedule_runner_dispatch"
-  | Running -> "await_schedule_completion"
-  | Succeeded | Failed | Cancelled | Expired -> "none"
+  | Scheduled -> Wait_until_due
+  | Due -> Schedule_runner_dispatch
+  | Running -> Await_schedule_completion
+  | Succeeded | Failed | Cancelled | Expired -> No_next_action
 ;;
 
 let schedule_waiting_on (request : Schedule_domain.schedule_request) =
@@ -1017,7 +1082,7 @@ let schedule_rows_of_observation ?keeper_name ~keeper_names observation =
   | Error err ->
     [ read_error_row
         ~waiting_on:"schedule_store"
-        ~next_action:"repair_schedule_ledger"
+        ~next_action:Repair_schedule_ledger
         (schedule_read_error_detail err)
     ]
 ;;
@@ -1029,7 +1094,7 @@ let pending_confirms_or_error_rows config =
     ( []
     , [ read_error_row
           ~waiting_on:"operator_pending_confirm_store"
-          ~next_action:"repair_operator_pending_confirms"
+          ~next_action:Repair_operator_pending_confirms
           (`Assoc [ "error", `String err ])
       ] )
 ;;
@@ -1041,17 +1106,17 @@ let pending_confirm_observation_rows ~before ~after =
     | Pending_confirm_observation.Not_managed | Pending_confirm_observation.Observed
       when Pending_confirm_observation.same_revision before after -> None
     | Pending_confirm_observation.Not_managed | Pending_confirm_observation.Observed ->
-        Some ("changed_during_read", "운영자 확인을 읽는 중 변경됨", "wait_for_observation_recovery", false)
+        Some ("changed_during_read", "운영자 확인을 읽는 중 변경됨", Wait_for_observation_recovery, false)
     | Pending_confirm_observation.Initializing ->
-        Some ("initializing", "운영자 확인 관측 준비 중", "wait_for_observation_recovery", false)
+        Some ("initializing", "운영자 확인 관측 준비 중", Wait_for_observation_recovery, false)
     | Pending_confirm_observation.Source_unavailable ->
-        Some ("source_unavailable", "운영자 확인 기록 관측 불가", "wait_for_observation_recovery", false)
+        Some ("source_unavailable", "운영자 확인 기록 관측 불가", Wait_for_observation_recovery, false)
     | Pending_confirm_observation.Deadline_unavailable ->
-        Some ("deadline_unavailable", "운영자 확인 기한 관측 불가", "wait_for_observation_recovery", false)
+        Some ("deadline_unavailable", "운영자 확인 기한 관측 불가", Wait_for_observation_recovery, false)
     | Pending_confirm_observation.Workspace_unobserved ->
-        Some ("workspace_unobserved", "이 workspace의 운영자 확인을 관측하지 않음", "switch_to_workspace", true)
+        Some ("workspace_unobserved", "이 workspace의 운영자 확인을 관측하지 않음", Switch_to_workspace, true)
     | Pending_confirm_observation.Scope_unavailable ->
-        Some ("scope_unavailable", "운영자 확인의 workspace 경로를 확인할 수 없음", "repair_workspace_path", true)
+        Some ("scope_unavailable", "운영자 확인의 workspace 경로를 확인할 수 없음", Repair_workspace_path, true)
   in
   match detail with
   | None -> [], false
@@ -1077,7 +1142,7 @@ let keeper_names_or_error_rows config =
     ( []
     , [ read_error_row
           ~waiting_on:"keeper_meta_store"
-          ~next_action:"repair_keeper_meta_store"
+          ~next_action:Repair_keeper_meta_store
           (`Assoc [ "error", `String err ])
       ] )
 ;;
@@ -1287,7 +1352,11 @@ let source_next_actions rows =
        Keeper_registry.StringMap.empty
   |> Keeper_registry.StringMap.bindings
   |> List.map (fun (source, rev_actions) ->
-    source, `List (List.map (fun action -> `String action) (List.rev rev_actions)))
+    source,
+    `List
+      (List.map
+         (fun action -> `String (next_action_to_string action))
+         (List.rev rev_actions)))
 ;;
 
 let earliest field rows =
@@ -1425,7 +1494,7 @@ let runtime_quota_spent_rows ~now ~base_path keeper_name =
            ; wake_producer = Keeper_supervisor
            ; since = None
            ; due_at = earliest_stated_reset spent
-           ; next_action = "assign_a_route_with_open_quota"
+           ; next_action = Assign_a_route_with_open_quota
            ; detail =
                `Assoc
                  [ "route", `String route
@@ -1493,7 +1562,7 @@ let pending_approval_read_error error =
   ; wake_producer = Read_model_reader
   ; since = None
   ; due_at = None
-  ; next_action = "reset_runtime_state"
+  ; next_action = Reset_runtime_state
   ; detail =
       Keeper_approval_queue_result.approval_queue_unavailable_state_json error
   }
@@ -1611,7 +1680,7 @@ let waiting_head_json (row : waiting_row) =
     ; "wake_producer", `String (wake_producer_to_string row.wake_producer)
     ; "since", Json_util.float_opt_to_json row.since
     ; "due_at", Json_util.float_opt_to_json row.due_at
-    ; "next_action", `String row.next_action
+    ; "next_action", `String (next_action_to_string row.next_action)
     ]
 ;;
 
@@ -1660,7 +1729,7 @@ let keeper_turns_json_by_name config =
         | Primary_missing -> "schedule_primary_missing"
         | Primary_unusable -> "schedule_primary_unusable"
       in
-      [ read_error_row ~waiting_on ~next_action:"repair_schedule_ledger"
+      [ read_error_row ~waiting_on ~next_action:Repair_schedule_ledger
           (`Assoc [ "source", `String "recovery_mirror" ]) ]
     | Ok (_, (Uninitialized | Primary_ledger)) | Error _ -> []
   in
@@ -1855,7 +1924,7 @@ let health_json_of_snapshot snapshot =
              `Assoc
                [ "keeper_name", Json_util.string_opt_to_json row.keeper_name
                ; "waiting_on", `String row.waiting_on
-               ; "next_action", `String row.next_action
+               ; "next_action", `String (next_action_to_string row.next_action)
                ])
            read_errors)
     ; "schedule_ledger", schedule_ledger

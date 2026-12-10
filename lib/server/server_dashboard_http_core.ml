@@ -628,7 +628,10 @@ let dashboard_shell_http_json
       top;
     extend_projection_diagnostics
       fallback
-      ([ "cache_state", `String "timeout_fallback"
+      ([ "cache_state"
+       , `String
+           (Server_dashboard_surface.cache_state_to_string
+              Server_dashboard_surface.Cache_timeout_fallback)
        ; "fallback_source", `String fallback_source
        ; "timeout_cache_key", `String cache_key
        ; "timeout_sec", `Float timeout_sec

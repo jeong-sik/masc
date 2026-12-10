@@ -54,7 +54,7 @@ type submitted_evidence_item = Workspace_verification_snapshot.submitted_evidenc
       { reference : string
       ; bytes : int
       ; sha256 : string
-      ; format : string
+      ; format : Workspace_verification_snapshot.binary_format
       ; body : string option
       }
 
@@ -159,10 +159,20 @@ val valid_producer_relative_path : string -> bool
     refuses an artifact reference before snapshotting asks the same question
     here instead of copying it. *)
 
+type binary_format = Workspace_verification_snapshot.binary_format
+
+val binary_format_to_string : binary_format -> string
+val binary_format_of_string : string -> binary_format option
+val binary_format_of_word : string -> binary_format
+
 type artifact_payload =
   | Text_payload of { content : string; bytes : int }
   | Binary_payload of
-      { data : string; bytes : int; sha256 : string; format : string }
+      { data : string
+      ; bytes : int
+      ; sha256 : string
+      ; format : Workspace_verification_snapshot.binary_format
+      }
 
 type artifact_read_result = (artifact_payload, evidence_read_failure) result
 (** One artifact's read: text as its whole [(content, bytes)], or binary as
@@ -186,7 +196,8 @@ val payload_of_complete_bytes : path:string -> string -> artifact_read_result
     judge sees). Anything else must be valid UTF-8: text that is not is the
     typed [Evidence_invalid_utf8] failure, never a binary payload. *)
 
-val image_media_type_of_binary_format : string -> string option
+val image_media_type_of_binary_format :
+  Workspace_verification_snapshot.binary_format -> string option
 (** Whether a binary artifact's [format] is an image a runtime accepts as
     attached input, and as which media type. The format
     taxonomy stays with the store that produced it. *)

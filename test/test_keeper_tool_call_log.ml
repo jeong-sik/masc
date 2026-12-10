@@ -1101,7 +1101,7 @@ let test_turn_context_fields_stored () =
       ?sandbox_profile:(Option.map Keeper_types_profile_sandbox.sandbox_profile_to_string tctx.sandbox_profile)
       ?sandbox_root:tctx.sandbox_root
       ?sandbox_roots:tctx.sandbox_roots
-      ?network_mode:(Option.map Keeper_types_profile_sandbox.network_mode_to_string tctx.network_mode)
+      ?network_mode:tctx.network_mode
       ?runtime_profile:tctx.runtime_profile
       ();
     let entries = read_recent () in

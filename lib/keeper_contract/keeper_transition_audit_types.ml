@@ -5,12 +5,22 @@
 
 (* tla-lint: file-scope: structured audit trail types for FSM transitions. *)
 
+type transition_outcome =
+  | Transition_applied
+
+let transition_outcome_to_string = function
+  | Transition_applied -> "applied"
+
+let transition_outcome_of_string = function
+  | "applied" -> Some Transition_applied
+  | _ -> None
+
 type transition_record =
   { events_fired : Keeper_state_machine.event list
   ; selected_event : Keeper_state_machine.event
   ; prev_phase : Keeper_state_machine.phase
   ; new_phase : Keeper_state_machine.phase
-  ; transition_outcome : string
+  ; transition_outcome : transition_outcome
   ; wall_clock_at_decision : float
   }
 
@@ -31,7 +41,7 @@ let to_json (r : transition_record) : Yojson.Safe.t =
     ; "event_type", `String event_type
     ; "prev_phase", Keeper_state_machine_json.phase_to_json r.prev_phase
     ; "new_phase", Keeper_state_machine_json.phase_to_json r.new_phase
-    ; "transition_outcome", `String r.transition_outcome
+    ; "transition_outcome", `String (transition_outcome_to_string r.transition_outcome)
     ; "wall_clock_at_decision", `Float r.wall_clock_at_decision
     ]
 ;;
@@ -61,11 +71,25 @@ type completed_turn_record =
   ; wake : turn_wake option
   }
 
+type fsm_action =
+  | Fsm_initial
+  | Fsm_action of Turn_fsm.transition_action
+
+let fsm_action_to_string = function
+  | Fsm_initial -> "initial"
+  | Fsm_action action -> Turn_fsm.transition_action_label action
+
+let fsm_action_of_string word =
+  let all =
+    Fsm_initial :: List.map (fun action -> Fsm_action action) Turn_fsm.all_transition_actions
+  in
+  List.find_opt (fun action -> String.equal word (fsm_action_to_string action)) all
+
 type turn_fsm_transition_record =
   { turn_fsm_turn_id : int
   ; turn_fsm_prev_state : string
   ; turn_fsm_new_state : string
-  ; turn_fsm_action : string
+  ; turn_fsm_action : fsm_action
   ; turn_fsm_stop_signaled_before : bool option
   ; turn_fsm_stop_signaled_after : bool option
   ; turn_fsm_wall_clock_at : float
@@ -107,7 +131,7 @@ let turn_fsm_transition_to_json (r : turn_fsm_transition_record) : Yojson.Safe.t
     [ "turn_id", `Int r.turn_fsm_turn_id
     ; "prev_state", `String r.turn_fsm_prev_state
     ; "new_state", `String r.turn_fsm_new_state
-    ; "action", `String r.turn_fsm_action
+    ; "action", `String (fsm_action_to_string r.turn_fsm_action)
     ; ( "stop_signaled_before"
       , Json_util.bool_opt_to_json r.turn_fsm_stop_signaled_before )
     ; "stop_signaled_after", Json_util.bool_opt_to_json r.turn_fsm_stop_signaled_after
@@ -147,7 +171,16 @@ let turn_fsm_transition_of_json = function
     let* turn_fsm_turn_id = Json_util.require_int json "turn_id" in
     let* turn_fsm_prev_state = Json_util.require_string json "prev_state" in
     let* turn_fsm_new_state = Json_util.require_string json "new_state" in
-    let* turn_fsm_action = Json_util.require_string json "action" in
+    let* turn_fsm_action_word = Json_util.require_string json "action" in
+    let* turn_fsm_action =
+      match fsm_action_of_string turn_fsm_action_word with
+      | Some action -> Ok action
+      | None ->
+        Error
+          (Printf.sprintf
+             "turn_fsm_transition.action names no turn FSM action: %S"
+             turn_fsm_action_word)
+    in
     let* turn_fsm_stop_signaled_before =
       require_optional_bool "stop_signaled_before"
     in

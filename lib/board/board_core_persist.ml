@@ -485,9 +485,9 @@ let sweep store =
           Hashtbl.fold
             (fun key (reaction : reaction) acc ->
                let target =
-                 match reaction.target_type with
-                 | Reaction_post -> `Post, reaction.target_id
-                 | Reaction_comment -> `Comment, reaction.target_id
+                 match reaction.target with
+                 | Reaction_post_target _ -> `Post, reaction_target_id_to_string reaction.target
+                 | Reaction_comment_target _ -> `Comment, reaction_target_id_to_string reaction.target
                in
                if Expired_target_set.mem target expired_targets then key :: acc else acc)
             store.reactions
@@ -888,24 +888,16 @@ let validate_post_origin_for_author ~author_id (origin : post_origin option)
   | Some o ->
     (match o.fusion_run_id, o.fusion_producer with
      | None, None -> Ok (Some o)
-     | Some run_id, Some producer when String.trim run_id <> "" ->
-       (match Agent_id.of_string producer with
-        | Error _ as error -> error
-        | Ok producer_id ->
-          if not (String.equal (Agent_id.to_string author_id) (Agent_id.to_string producer_id))
-          then
-            Error
-              (Validation_error
-                 (Printf.sprintf
-                    "origin.fusion_producer %S must match post author %S"
-                    (Agent_id.to_string producer_id)
-                    (Agent_id.to_string author_id)))
-          else
-            Ok
-              (Some
-                 { o with
-                   fusion_producer = Some (Agent_id.to_string producer_id)
-                 }))
+     | Some run_id, Some producer_id when String.trim run_id <> "" ->
+       if String.equal (Agent_id.to_string author_id) (Agent_id.to_string producer_id)
+       then Ok (Some o)
+       else
+         Error
+           (Validation_error
+              (Printf.sprintf
+                 "origin.fusion_producer %S must match post author %S"
+                 (Agent_id.to_string producer_id)
+                 (Agent_id.to_string author_id)))
      | Some _, None ->
        Error
          (Validation_error
@@ -1148,7 +1140,9 @@ let create_post_once_by_fusion_run_id
     option_equal Ids.Turn_ref.equal left.turn_ref right.turn_ref
     && option_equal String.equal left.source right.source
     && option_equal String.equal left.fusion_run_id right.fusion_run_id
-    && option_equal String.equal left.fusion_producer right.fusion_producer
+    && option_equal
+         (fun a b -> String.equal (Agent_id.to_string a) (Agent_id.to_string b))
+         left.fusion_producer right.fusion_producer
   in
   let post_kind_equal left right =
     match left, right with
@@ -1176,32 +1170,23 @@ let create_post_once_by_fusion_run_id
   then pre_effect (Validation_error "ttl_hours must be non-negative")
   else
     match origin.fusion_run_id, origin.fusion_producer with
-    | Some origin_run_id, Some producer
-      when String.equal origin_run_id fusion_run_id && String.trim producer <> "" ->
+    | Some origin_run_id, Some _producer_id
+      when String.equal origin_run_id fusion_run_id ->
       (match
          Agent_id.of_string author,
-         Agent_id.of_string producer,
          normalize_post_payload ~content ~post_kind ?meta_json ()
        with
-       | Error error, _, _ -> pre_effect error
-       | _, Error error, _ -> pre_effect error
-       | _, _, Error (Meta_not_assoc payload) ->
+       | Error error, _ -> pre_effect error
+       | _, Error (Meta_not_assoc payload) ->
          pre_effect
            (Validation_error
               (Printf.sprintf
                  "Malformed meta_json: expected JSON object, got %s"
                  (Yojson.Safe.to_string payload)))
-       | Ok author_id, Ok producer_id, Ok (title, body, post_kind, meta_json) ->
-         if not (String.equal (Agent_id.to_string author_id) (Agent_id.to_string producer_id))
-         then
-           pre_effect
-             (Validation_error
-                (Printf.sprintf
-                   "origin.fusion_producer %S must match post author %S"
-                   (Agent_id.to_string producer_id)
-                   (Agent_id.to_string author_id)))
-         else
-         let origin = { origin with fusion_producer = Some (Agent_id.to_string producer_id) } in
+       | Ok author_id, Ok (title, body, post_kind, meta_json) ->
+         (match validate_post_origin_for_author ~author_id (Some origin) with
+          | Error error -> pre_effect error
+          | Ok _ ->
          if String.equal body ""
          then pre_effect (Validation_error "Content cannot be empty")
          else
@@ -1250,7 +1235,7 @@ let create_post_once_by_fusion_run_id
              | Deferred_persist_observer (exn, backtrace) -> Error (exn, backtrace)) in
            match result with
            | Ok result -> result
-           | Error (exn, backtrace) -> Printexc.raise_with_backtrace exn backtrace)
+           | Error (exn, backtrace) -> Printexc.raise_with_backtrace exn backtrace))
     | Some origin_run_id, (None | Some _)
       when String.equal origin_run_id fusion_run_id ->
       pre_effect

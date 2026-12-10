@@ -200,7 +200,9 @@ let select ~base_path ~declarations (row : Keeper_microvm_guest_inventory.row) =
       | Some labels ->
         if not (String.equal labels.component Keeper_sandbox_runtime_setup.sandbox_component_label_value
           && String.equal labels.base_path_hash base_path_hash
-          && String.equal labels.kind Keeper_sandbox_microvm.keeper_vm_container_kind)
+          && String.equal labels.kind
+             (Keeper_sandbox_runtime_classify.container_kind_to_string
+                Keeper_sandbox_microvm.keeper_vm_container_kind))
         then Preserve Foreign_scope
         else if String.trim row.name = "" || not (Keeper_config.validate_name labels.keeper)
         then Preserve Invalid_keeper_label

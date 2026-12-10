@@ -90,15 +90,8 @@ let lane_addons_visibility_permitted ~state caller payload =
   | Sse.Unrestricted | Sse.Invalid_visibility -> false
 ;;
 
-let board_event_type_is_board = function
-  | "board_changed"
-  | "post_created"
-  | "comment_added"
-  | "post_voted"
-  | "comment_voted"
-  | "reaction_changed"
-  | "post_changed" -> true
-  | _ -> false
+let board_event_type_is_board event_type =
+  Sse_event.Board_event.is_board_kind event_type
 ;;
 
 let is_board_notification payload =

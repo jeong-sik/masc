@@ -286,7 +286,9 @@ let test_decoder_and_consumer_agree base =
        Alcotest.(check string) "mutable author remains independent"
          "transferred-owner" (Board.Agent_id.to_string post.author);
        Alcotest.(check (option string)) "producer is canonicalized"
-         (Some "original-producer") (Option.bind post.origin (fun origin -> origin.fusion_producer))
+         (Some "original-producer")
+           (Option.bind post.origin (fun origin ->
+                Option.map Board.Agent_id.to_string origin.fusion_producer))
      | _ -> ());
     let subject = Filename.concat base (Printf.sprintf "inspection-%d" index) in
     Unix.mkdir subject 0o750;

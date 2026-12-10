@@ -358,7 +358,7 @@ let to_json_with_operator_disposition
       ?task_id:receipt.current_task_id
       ~sandbox_profile:(Keeper_types_profile_sandbox.sandbox_profile_to_string receipt.sandbox_kind)
       ?sandbox_root:receipt.sandbox_root
-      ~network_mode:(Keeper_types_profile_sandbox.network_mode_to_string receipt.network_mode)
+      ~network_mode:receipt.network_mode
       ~runtime_profile:(receipt.runtime_id)
       ()
   in

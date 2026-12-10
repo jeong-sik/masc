@@ -302,9 +302,9 @@ let apply_post store ~deleted_post ~deleted_comments =
           | Board_vote_key.Comment -> String_set.mem (Board_vote_key.target_id vote) comments in
         if remove then key :: keys else keys) store.vote_log [] in
     let reactions = Hashtbl.fold (fun key (reaction : reaction) keys ->
-      let remove = match reaction.target_type with
-        | Reaction_post -> String.equal reaction.target_id post_id
-        | Reaction_comment -> String_set.mem reaction.target_id comments in
+      let remove = match reaction.target with
+        | Reaction_post_target pid -> String.equal (Post_id.to_string pid) post_id
+        | Reaction_comment_target cid -> String_set.mem (Comment_id.to_string cid) comments in
       if remove then key :: keys else keys) store.reactions [] in
     List.iter (Hashtbl.remove store.vote_log) votes;
     List.iter (Hashtbl.remove store.reactions) reactions;

@@ -235,7 +235,7 @@ let test_fusion_combined_held_observer_preserves_replay_and_later_creation () =
         { Board.turn_ref = None
         ; source = Some "fusion"
         ; fusion_run_id = Some run_id
-        ; fusion_producer = Some "fusion-observer-keeper"
+        ; fusion_producer = Some (Result.get_ok (Board.Agent_id.of_string "fusion-observer-keeper"))
         }
       ()
   in
@@ -688,7 +688,7 @@ let test_dispatch_preparation_failure_proves_no_publication () =
          { Board.turn_ref = None
          ; source = Some "fusion"
          ; fusion_run_id = Some "fusion-uninit-1"
-         ; fusion_producer = Some "uninit-author"
+         ; fusion_producer = Some (Result.get_ok (Board.Agent_id.of_string "uninit-author"))
          }
        ()
   in

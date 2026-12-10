@@ -179,6 +179,13 @@ type index_entry_kind =
 val index_entry_kind_to_string : index_entry_kind -> string
 val index_entry_kind_of_string : string -> index_entry_kind option
 
+type fts_entry_kind =
+  | Fts_world_fact
+  | Fts_indexed of index_entry_kind
+
+val fts_entry_kind_to_string : fts_entry_kind -> string
+val fts_entry_kind_of_string : string -> fts_entry_kind option
+
 type index_entry =
   { entry_id : string
   ; kind : index_entry_kind
@@ -248,7 +255,7 @@ type change_event =
 val change_event_to_json : change_event -> Yojson.Safe.t
 
 type search_hit =
-  { entry_type : string
+  { entry_type : fts_entry_kind
   ; target_id : string
   ; title : string
   ; body : string

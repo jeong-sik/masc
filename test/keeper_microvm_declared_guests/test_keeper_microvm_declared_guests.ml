@@ -33,7 +33,9 @@ let row ~base_path ~name ~keeper : Inventory.row =
   {name; scoping_labels = Some
     {component = Labels.sandbox_component_label_value;
      base_path_hash = Runtime.base_path_hash base_path;
-     kind = Masc.Keeper_sandbox_microvm.keeper_vm_container_kind; keeper}}
+     kind =
+       Masc.Keeper_sandbox_runtime_classify.container_kind_to_string
+         Masc.Keeper_sandbox_microvm.keeper_vm_container_kind; keeper}}
 ;;
 
 let value = function
@@ -239,7 +241,9 @@ let test_owner_pid_never_controls_declared_guest_survival () =
         ["id", `String name; "configuration", `Assoc ["labels", `Assoc
           [Labels.sandbox_component_label_key, `String Labels.sandbox_component_label_value;
            Labels.sandbox_base_path_hash_label_key, `String (Runtime.base_path_hash base_path);
-           Labels.sandbox_kind_label_key, `String Masc.Keeper_sandbox_microvm.keeper_vm_container_kind;
+           Labels.sandbox_kind_label_key, `String
+             (Masc.Keeper_sandbox_runtime_classify.container_kind_to_string
+                Masc.Keeper_sandbox_microvm.keeper_vm_container_kind);
            Labels.sandbox_keeper_label_key, `String "keeper";
            Labels.sandbox_owner_pid_label_key, `String pid]]]]) in
       let inventory = match Inventory.For_testing.inventory_of_apple_json json with

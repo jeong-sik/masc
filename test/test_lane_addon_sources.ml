@@ -697,7 +697,7 @@ let test_fusion_capture_retains_exact_state_across_terminal_change () =
         List.iteri (fun index (producer, author) ->
           let reused_run = run_id ^ "/reused/" ^ string_of_int index in
           let origin : Masc.Board.post_origin = {turn_ref=None;source=Some "fusion";
-            fusion_run_id=Some reused_run;fusion_producer=Some producer} in
+            fusion_run_id=Some reused_run;fusion_producer = Some (Result.get_ok (Masc.Board.Agent_id.of_string producer))} in
           let post = match Masc.Board_dispatch.create_post_once_by_fusion_run_id
               ~fusion_run_id:reused_run ~author:producer ~content:"private foreign transcript"
               ~meta_json:(`Assoc ["prompt",`String "private foreign prompt"])
@@ -713,7 +713,9 @@ let test_fusion_capture_retains_exact_state_across_terminal_change () =
           check string "public transfer reaches the intended current author" author
             (Masc.Board.Agent_id.to_string transferred.author);
           check (option string) "public transfer retains the original producer"
-            (Some producer) (Option.bind transferred.origin (fun origin -> origin.fusion_producer));
+            (Some producer)
+              (Option.bind transferred.origin (fun origin ->
+                   Option.map Masc.Board.Agent_id.to_string origin.fusion_producer));
           Fusion_run_registry.register_running registry ~run_id:reused_run
             ~keeper:"fixture" ~preset:"default" ~roster:Fusion_types.preset_roster
             ~topology:Fusion_types.Simple ~started_at:2.;

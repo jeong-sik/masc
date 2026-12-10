@@ -73,10 +73,16 @@ type divergence_scan = {
   unreadable_rows : int;  (** As in {!window}. *)
 }
 
+type correct_verdict =
+  | Verdict_approve
+  | Verdict_reject of string
+
+val correct_verdict_to_string : correct_verdict -> string
+
 type calibration_example = {
   task_title : string;
   notes_excerpt : string;
-  correct_verdict : string;
+  correct_verdict : correct_verdict;
 }
 
 (** {1 Store management} *)

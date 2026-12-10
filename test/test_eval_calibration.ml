@@ -440,10 +440,10 @@ let test_format_few_shot_block_nonempty () =
   let examples = [
     { Cal.task_title = "Fix auth";
       notes_excerpt = "done";
-      correct_verdict = "REJECT: evaluator incorrectly approved" };
+      correct_verdict = Cal.Verdict_reject "REJECT: evaluator incorrectly approved" };
     { Cal.task_title = "Ship report";
       notes_excerpt = "attached";
-      correct_verdict = "APPROVE" };
+      correct_verdict = Cal.Verdict_approve };
   ] in
   let block = Cal.format_few_shot_block examples in
   (* Every example reaches the block, in the order it was given. The framing

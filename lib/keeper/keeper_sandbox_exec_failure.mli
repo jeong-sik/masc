@@ -14,7 +14,7 @@ val payload_failure_message :
 val docker_run_failure_message :
   ?base_path_hash:string ->
   ?keeper_name:string ->
-  ?container_kind:string ->
+  ?container_kind:Keeper_sandbox_runtime.container_kind ->
   ?network_label:string ->
   ?container_state:(Keeper_sandbox_runtime.docker_container_state, string) result ->
   prefix:string ->
@@ -42,7 +42,7 @@ val record_docker_failure :
   config:Workspace.config ->
   meta:keeper_meta ->
   image:string ->
-  container_kind:string ->
+  container_kind:Keeper_sandbox_runtime.container_kind ->
   network_label:string ->
   status:Unix.process_status ->
   output:string ->

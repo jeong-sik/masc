@@ -343,7 +343,7 @@ let fusion_run ~access ~store ~max_bytes ~id ~run_id =
             (match post.Board.origin with
              | Some {source=Some source;fusion_run_id=Some origin_id;fusion_producer=Some producer;_}
                when String.equal source "fusion" && String.equal origin_id run_id
-                 && String.equal producer run.keeper
+                 && String.equal (Board.Agent_id.to_string producer) run.keeper
                  && String.equal (Board.Agent_id.to_string post.author) run.keeper -> Ok (Some post)
              | Some _ | None -> Error "Fusion evidence is unavailable to this caller")
         | None -> Ok None in

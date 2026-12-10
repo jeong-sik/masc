@@ -1292,7 +1292,8 @@ let log_call
       in
       let network_mode_field =
         match network_mode with
-        | Some value -> [ "network_mode", `String value ]
+        | Some value ->
+            [ "network_mode", `String (Keeper_types_profile_sandbox.network_mode_to_string value) ]
         | None -> []
       in
       let input_fields =

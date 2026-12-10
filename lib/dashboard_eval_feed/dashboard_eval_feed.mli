@@ -20,14 +20,21 @@ type swiss_verdict_json = {
   layer_results : layer_result_json list;
 }
 
+type baseline_status =
+  | Improved
+  | Regressed
+  | Unchanged
+
+val baseline_status_to_string : baseline_status -> string
+val baseline_status_of_string : string -> baseline_status option
+
 type eval_snapshot = {
   agent_name : string;
   session_id : string option;
   worker_run_id : string;
   timestamp : float;
   verdict : swiss_verdict_json;
-  baseline_status : string option;
-      (** ["Improved"] | ["Regressed"] | ["Unchanged"] *)
+  baseline_status : baseline_status option;
 }
 
 val read_verdict_json : Yojson.Safe.t -> (swiss_verdict_json, string) result

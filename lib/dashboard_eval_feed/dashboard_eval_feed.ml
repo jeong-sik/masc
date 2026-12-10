@@ -21,13 +21,29 @@ type swiss_verdict_json = {
   layer_results : layer_result_json list;
 }
 
+type baseline_status =
+  | Improved
+  | Regressed
+  | Unchanged
+
+let baseline_status_to_string = function
+  | Improved -> "Improved"
+  | Regressed -> "Regressed"
+  | Unchanged -> "Unchanged"
+
+let baseline_status_of_string = function
+  | "Improved" -> Some Improved
+  | "Regressed" -> Some Regressed
+  | "Unchanged" -> Some Unchanged
+  | _ -> None
+
 type eval_snapshot = {
   agent_name : string;
   session_id : string option;
   worker_run_id : string;
   timestamp : float;
   verdict : swiss_verdict_json;
-  baseline_status : string option;
+  baseline_status : baseline_status option;
 }
 
 (* ── Layer result parsing ────────────────────────────────────────── *)
@@ -115,17 +131,25 @@ let read_snapshot_json ~agent_name (json : Yojson.Safe.t)
               Safe_ops.json_float ~default:0.0 "timestamp" json
             in
             let baseline_status =
-              Safe_ops.json_string_opt "baseline_status" json
+              match Safe_ops.json_string_opt "baseline_status" json with
+              | None -> Some None
+              | Some word ->
+                  (match baseline_status_of_string word with
+                   | Some status -> Some (Some status)
+                   | None -> None)
             in
-            Some
-              {
-                agent_name;
-                session_id;
-                worker_run_id;
-                timestamp;
-                verdict;
-                baseline_status;
-              })
+            (match baseline_status with
+             | None -> None
+             | Some baseline_status ->
+                 Some
+                   {
+                     agent_name;
+                     session_id;
+                     worker_run_id;
+                     timestamp;
+                     verdict;
+                     baseline_status;
+                   }))
 
 (* ── File system reading ─────────────────────────────────────────── *)
 
@@ -239,5 +263,7 @@ let snapshot_to_json (s : eval_snapshot) : Yojson.Safe.t =
       ("worker_run_id", `String s.worker_run_id);
       ("timestamp", `Float s.timestamp);
       ("verdict", verdict_to_json s.verdict);
-      ("baseline_status", Json_util.string_opt_to_json s.baseline_status);
+      ( "baseline_status"
+      , Json_util.string_opt_to_json
+          (Option.map baseline_status_to_string s.baseline_status) );
     ]

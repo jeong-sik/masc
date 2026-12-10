@@ -103,10 +103,18 @@ type divergence_scan = {
   unreadable_rows : int;
 }
 
+type correct_verdict =
+  | Verdict_approve
+  | Verdict_reject of string
+
+let correct_verdict_to_string = function
+  | Verdict_approve -> "APPROVE"
+  | Verdict_reject label -> label
+
 type calibration_example = {
   task_title : string;
   notes_excerpt : string;         (** Truncated to ~200 chars *)
-  correct_verdict : string;       (** "APPROVE" | "REJECT: <reason>" *)
+  correct_verdict : correct_verdict;
 }
 
 (* ================================================================ *)
@@ -448,22 +456,23 @@ let select_examples ~base_path ~(max_examples : int) : calibration_example list 
     (fun d ->
        let correct =
          match d.human_verdict with
-         | Approve_label -> "APPROVE"
+         | Approve_label -> Verdict_approve
          | Reject_label ->
            (* The label a divergence example carries is prompt prose; it lives in
               eval.calibration.few_shot.md beside the template that renders it. *)
-           (match
-              Prompt_registry.render_prompt_template
-                Prompt_names.eval_calibration_few_shot_rejected_label
-                []
-            with
-            | Ok text -> String.trim text
-            | Error detail ->
-              invalid_arg
-                (Printf.sprintf
-                   "missing or invalid calibration prompt %s: %s"
-                   Prompt_names.eval_calibration_few_shot_rejected_label
-                   detail))
+           Verdict_reject
+             (match
+                Prompt_registry.render_prompt_template
+                  Prompt_names.eval_calibration_few_shot_rejected_label
+                  []
+              with
+              | Ok text -> String.trim text
+              | Error detail ->
+                invalid_arg
+                  (Printf.sprintf
+                     "missing or invalid calibration prompt %s: %s"
+                     Prompt_names.eval_calibration_few_shot_rejected_label
+                     detail))
        in
        { task_title = d.task_title
        ; notes_excerpt = "(see task notes)"
@@ -488,7 +497,7 @@ let format_few_shot_block (examples : calibration_example list) : string =
                [ "index", string_of_int (i + 1)
                ; "task_title", ex.task_title
                ; "notes_excerpt", ex.notes_excerpt
-               ; "correct_verdict", ex.correct_verdict ])
+               ; "correct_verdict", correct_verdict_to_string ex.correct_verdict ])
       |> String.concat "\n\n"
     in
     render Prompt_names.eval_calibration_few_shot [ "examples", examples ]

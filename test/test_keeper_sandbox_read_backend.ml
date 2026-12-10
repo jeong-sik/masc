@@ -2349,7 +2349,7 @@ let test_sandbox_container_label_args_include_owner_scope () =
     Keeper_sandbox_runtime.docker_label_args
       ~base_path:"/tmp/masc"
       ~keeper_name:"min/jae"
-      ~container_kind:"turn"
+      ~container_kind:Masc.Keeper_sandbox_runtime_classify.Turn_container
       ~network_label:"none" ()
   in
   let has_label value = List.mem value args in
@@ -2396,7 +2396,7 @@ let test_sandbox_container_label_args_include_managed_ttl () =
       ~ttl_sec:90.0
       ~base_path:"/tmp/masc"
       ~keeper_name:"kappa-keeper"
-      ~container_kind:"managed"
+      ~container_kind:Masc.Keeper_sandbox_runtime_classify.Managed_container
       ~network_label:"inherit" ()
   in
   let has_label value = List.mem value args in

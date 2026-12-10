@@ -11,10 +11,9 @@ let unavailable () = Error (Io_error "Board data is unavailable.")
 
 let comment_in_snapshot = Board_comments_source.find_in_snapshot
 
-let capture store ~reader ~target_type ~target_id =
-  let* target_id = match target_type with
-    | Reaction_post -> Result.map Post_id.to_string (Post_id.of_string target_id)
-    | Reaction_comment -> Result.map Comment_id.to_string (Comment_id.of_string target_id) in
+let capture store ~reader ~(target : reaction_target) =
+  let target_type = reaction_target_type_of_target target in
+  let target_id = reaction_target_id_to_string target in
   let* parent = match store.posts_source with
     | Posts_readable { observation; _ } when
         String.equal observation.source_path (Board_paths.persist_path store) -> Ok observation
@@ -27,16 +26,17 @@ let capture store ~reader ~target_type ~target_id =
            String.equal observation.source_path (Board_paths.comments_path store) -> Ok (Some observation)
        | Comments_readable _ | Comments_unobserved | Comments_publishing _
        | Comments_refused _ | Comments_unsettled _ | Comments_recovered _ -> unavailable ()) in
-  let* post_id = match target_type, comment with
-    | Reaction_post, None -> Post_id.of_string target_id
-    | Reaction_comment, Some observation ->
+  let* post_id = match target, comment with
+    | Reaction_post_target pid, None -> Ok pid
+    | Reaction_comment_target cid, Some observation ->
       let* canonical = comment_in_snapshot ~comment_id:target_id observation.snapshot in
       (match Hashtbl.find_opt store.comments target_id with
        | None -> Error (Comment_not_found target_id)
        | Some cached when cached.post_id = canonical.post_id && cached.author = canonical.author
            && cached.audience = canonical.audience -> Ok canonical.post_id
        | Some _ -> unavailable ())
-    | Reaction_post, Some _ | Reaction_comment, None -> unavailable () in
+    | Reaction_post_target _, Some _ | Reaction_comment_target _, None ->
+        unavailable () in
   let key = Post_id.to_string post_id in
   let missing () = Error (match target_type with
     | Reaction_post -> Post_not_found target_id

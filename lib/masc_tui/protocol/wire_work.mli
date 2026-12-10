@@ -814,6 +814,8 @@ type harness_verdict_row = {
   notes_hash : string;
 }
 
+val harness_verdict_decision_to_string : harness_verdict_decision -> string
+
 val format_harness_verdict : harness_verdict_decision -> string -> string
 (** Render [(decision, reason)] as ["approve"], ["approve:<reason>"],
     ["reject"], or ["reject:<reason>"]. *)

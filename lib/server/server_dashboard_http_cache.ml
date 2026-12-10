@@ -111,16 +111,17 @@ let surface_snapshot_json ~now surface =
   in
   let cache_state, stale_reason, stale_age_ms =
     match surface.last_success_unix, surface.last_error_unix with
-    | None, _ -> ("initializing", surface.last_error, None)
+    | None, _ ->
+      (Server_dashboard_surface.Cache_initializing, surface.last_error, None)
     | Some success_ts, Some error_ts when error_ts > success_ts ->
-        ( "stale",
+        ( Server_dashboard_surface.Cache_stale,
           surface.last_error,
           Some (int_of_float ((now -. success_ts) *. 1000.0)) )
-    | Some _, _ -> ("fresh", None, None)
+    | Some _, _ -> (Server_dashboard_surface.Cache_fresh, None, None)
   in
   extend_projection_diagnostics surface.json
     [
-      ("cache_state", `String cache_state);
+      ("cache_state", `String (Server_dashboard_surface.cache_state_to_string cache_state));
       ("last_success_at", iso_json surface.last_success_unix);
       ("last_attempt_at", iso_json surface.last_attempt_unix);
       ("last_error_at", iso_json surface.last_error_unix);

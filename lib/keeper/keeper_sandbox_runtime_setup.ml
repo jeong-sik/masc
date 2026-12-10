@@ -189,7 +189,10 @@ let sandbox_ttl_sec_label_key = "masc.mcp.ttl_sec"
 (* Values of the [masc.mcp.kind] label. A oneshot container lives for one
    command. A persistent container is keeper-lifetime: adopted across turns and
    server restarts, and removed only when the keeper itself is removed. *)
-let persistent_container_kind = "persistent"
+type container_kind = Keeper_sandbox_runtime_classify.container_kind
+
+let persistent_container_kind =
+  Keeper_sandbox_runtime_classify.persistent_container_kind
 
 (* The pid is stamped on a container as [masc.mcp.owner_pid] and supplied again
    by any filter that selects those containers, so both sides must read it from
@@ -228,7 +231,9 @@ let ownership_labels ~base_path ~keeper_name ~container_kind =
   [ sandbox_component_label_key, sandbox_component_label_value
   ; sandbox_base_path_hash_label_key, base_path_hash base_path
   ; sandbox_keeper_label_key, sanitize_label_value keeper_name
-  ; sandbox_kind_label_key, sanitize_label_value container_kind
+  ; sandbox_kind_label_key,
+    sanitize_label_value
+      (Keeper_sandbox_runtime_classify.container_kind_to_string container_kind)
   ]
 ;;
 

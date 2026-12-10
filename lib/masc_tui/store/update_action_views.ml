@@ -613,7 +613,7 @@ let cycle_hearth_or_overrule ~now (m : Model.t) =
   else
     match Model.active_inspector m with
     | Some (Nav.Verification_inspector _) ->
-        Update_nav.open_harness_overrule_for_context ~verdict:"approve" ~now
+        Update_nav.open_harness_overrule_for_context ~verdict:Wire_work.Harness_approve ~now
           m
     | Some
         ( Nav.Tool_inspector _
@@ -639,7 +639,7 @@ let cycle_hearth_or_overrule ~now (m : Model.t) =
             match m.work.active_tab with
             | Nav.Work_harness | Nav.Work_pipeline | Nav.Work_tasks ->
                 Update_nav.open_harness_overrule_for_context
-                  ~verdict:"approve" ~now m
+                  ~verdict:Wire_work.Harness_approve ~now m
             | Nav.Work_schedules
             | Nav.Work_inbox
             | Nav.Work_candle_scorecard ->

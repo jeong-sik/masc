@@ -20,10 +20,10 @@ val normalize_reaction_user_id : string option -> string option
 
 val reaction_summaries_batch_unlocked :
   store ->
-  targets:(reaction_target_type * string) list ->
+  targets:reaction_target list ->
   ?user_id:string ->
   unit ->
-  ((reaction_target_type * string) * reaction_summary list) list
+  (reaction_target * reaction_summary list) list
 (** Compute batch reaction summaries while caller holds [persist_mutex] and
     [store.mutex] and has already canonicalized [targets]. *)
 
@@ -32,7 +32,7 @@ val list_reactions_batch :
   targets:(reaction_target_type * string) list ->
   ?user_id:string ->
   unit ->
-  (((reaction_target_type * string) * reaction_summary list) list, board_error) result
+  ((reaction_target * reaction_summary list) list, board_error) result
 (** One scan produces a row for each distinct requested target, in unspecified
     order. A target with no matching reaction rows receives an empty summary;
     target existence is not checked. *)

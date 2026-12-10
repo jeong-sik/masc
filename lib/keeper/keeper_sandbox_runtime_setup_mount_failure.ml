@@ -52,7 +52,8 @@ let docker_mount_failure_context_suffix
       @ optional_context_field "keeper" keeper_name
       @ optional_context_field "image" image
       @ optional_context_field "status" status_label
-      @ optional_context_field "container_kind" container_kind
+      @ optional_context_field "container_kind"
+        (Option.map Keeper_sandbox_runtime_classify.container_kind_to_string container_kind)
       @ optional_context_field "network" network_label
     in
     " " ^ String.concat " " fields
@@ -87,6 +88,7 @@ let docker_mount_failure_details
          ]
          @ optional_json_string_field "image" image
          @ optional_json_string_field "status" status_label
-         @ optional_json_string_field "container_kind" container_kind
+         @ optional_json_string_field "container_kind"
+           (Option.map Keeper_sandbox_runtime_classify.container_kind_to_string container_kind)
          @ optional_json_string_field "network" network_label))
 ;;

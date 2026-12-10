@@ -1600,17 +1600,17 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const opener = view.getByRole('button', { name: '+ Create Keeper' })
     opener.focus()
     fireEvent.click(opener)
-    const dialog = await view.findByRole('dialog', { name: '새 Keeper 생성' })
+    const dialog = await view.findByRole('dialog', { name: '새 Keeper 만들기' })
     expect(dialog.closest('.kp-roster')).toBeNull()
     expect(dialog.closest('[data-keeper-pane="detail"]')).not.toBeNull()
-    const name = within(dialog).getByRole('textbox', { name: 'Keeper Name (필수)' })
+    const name = within(dialog).getByRole('textbox', { name: '이름' })
     await waitFor(() => expect(document.activeElement).toBe(name))
 
     // The mobile media query hides the opener while the dialog stays mounted.
     vi.spyOn(opener, 'getClientRects').mockReturnValue(document.createElement('div').getClientRects())
     vi.spyOn(opener, 'focus').mockImplementation(() => {})
     fireEvent.keyDown(name, { key: 'Escape' })
-    await waitFor(() => expect(view.queryByRole('dialog', { name: '새 Keeper 생성' })).toBeNull())
+    await waitFor(() => expect(view.queryByRole('dialog', { name: '새 Keeper 만들기' })).toBeNull())
     expect(document.activeElement).toBe(view.getByRole('region', { name: 'Keeper 워크스페이스' }))
   })
 

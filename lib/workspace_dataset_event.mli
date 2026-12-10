@@ -143,8 +143,9 @@ type dataset =
           creation or removal, or a group file the config editor writes. The
           event names no patch, group or Keeper. Not sent for a file edited
           outside the server (the TUI's Keeper file editor included), a
-          member turning busy or idle, a Goal change, or a change in the
-          tools and add-ons the rack offers. *)
+          server write that skips the invalidation (a prompt preset
+          restoring instructions), a member turning busy or idle, a Goal
+          change, or a change in the tools and add-ons the rack offers. *)
 
 val event_type : string
 

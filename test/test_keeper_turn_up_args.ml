@@ -868,6 +868,73 @@ let test_rejected_create_publication_removes_manifest () =
   | Error error -> failf "revision after create rollback: %s" error
 ;;
 
+(* A rolled-back write tells the open patchbay racks to read again only after
+   the restore, so a rack that reads on the notice sees the restored state: here
+   no manifest, because the rejected write was a create. *)
+let test_rolled_back_create_announces_after_the_restore () =
+  with_persisting_context @@ fun ctx ->
+  Workspace_dataset_event.install_store_observers ();
+  let name = "announced-rollback-fixture" in
+  let meta =
+    match
+      Masc_test_deps.meta_of_json_fixture
+        (`Assoc
+          [ "name", `String name
+          ; "instructions", `String "fixture instructions"
+          ])
+    with
+    | Ok meta -> meta
+    | Error error -> failf "meta fixture: %s" error
+  in
+  let parsed =
+    match
+      parse_stating_a_profile ctx
+        (`Assoc
+          [ "name", `String name
+          ; "instructions", `String "fixture instructions"
+          ])
+    with
+    | Ok parsed -> parsed
+    | Error result ->
+      failf "parse: %s" (Keeper_types_profile.tool_result_body result)
+  in
+  let manifest_path =
+    Filename.concat
+      (Config_dir_resolver.keepers_dir_for_base_path ~base_path:ctx.config.base_path)
+      (name ^ ".toml")
+  in
+  let manifest_at_notice = ref [] in
+  let id = "rolled-back-create-patchbay" in
+  Sse.subscribe_external ~may_read:(fun _ -> true) ~id
+    ~callback:(fun (event : Sse.external_event) ->
+      match event.ext_payload with
+      | `Assoc fields
+        when List.assoc_opt "type" fields
+             = Some (`String Workspace_dataset_event.event_type)
+             && Workspace_dataset_event.of_fields fields
+                = Ok Workspace_dataset_event.Patchbay ->
+        manifest_at_notice := Sys.file_exists manifest_path :: !manifest_at_notice
+      | _ -> ())
+    ();
+  Fun.protect ~finally:(fun () -> Sse.unsubscribe_external id) (fun () ->
+    match
+      Keeper_turn_up_config_persistence.persist_with_publication
+        ~expected_revision:missing_config_revision
+        ~config:ctx.config
+        ~parsed
+        ~meta
+        ~publish:(fun _runtime_transaction _ ->
+          Keeper_turn_up_config_persistence.Rollback ())
+        ()
+    with
+    | Ok { value = (); _ } -> ()
+    | Error error ->
+      failf "create rollback: %s"
+        (Keeper_turn_up_config_persistence.error_to_string error));
+  check (list bool) "one notice, sent when the manifest is already gone"
+    [ false ] !manifest_at_notice
+;;
+
 let test_publication_rollback_restores_manifest_and_runtime_bytes () =
   with_persisting_context @@ fun ctx ->
   let name = "composite-rollback-fixture" in
@@ -3490,6 +3557,10 @@ let () =
             "rejected create publication leaves manifest missing"
             `Quick
             test_rejected_create_publication_removes_manifest
+        ; test_case
+            "a rolled-back create announces the patchbay after the restore"
+            `Quick
+            test_rolled_back_create_announces_after_the_restore
         ; test_case
             "publication rollback restores both config authorities"
             `Quick

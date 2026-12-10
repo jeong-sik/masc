@@ -243,9 +243,10 @@ val invalidate_keeper_profile_snapshots : unit -> unit
 val install_snapshots_invalidated_observer : (unit -> unit) -> unit
 (** Set what runs after each {!invalidate_keeper_profile_snapshots}, on the
     caller's fiber and possibly under the caller's file lock. The observer
-    must not yield or raise. Every in-process write of a Keeper or group
-    declaration invalidates, so the observer hears each one. A later install
-    replaces the earlier one. *)
+    must not yield or raise. It hears only the writes that call
+    {!invalidate_keeper_profile_snapshots}; a write that skips the call, such
+    as a prompt preset restoring instructions or a GraphQL group save, is not
+    heard. A later install replaces the earlier one. *)
 
 type keeper_toml_config_error =
   { keeper_name : string

@@ -387,7 +387,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       if (res.error.status === 503) {
         setBrowserState({
           kind: 'unattached_503',
-          reason: res.error.message || '브라우저 레인 애드온이 아직 연결되지 않았습니다.',
+          reason: res.error.message || '브라우저 레인 Add-on 이 아직 연결되지 않았습니다.',
         })
       } else {
         setBrowserState({ kind: 'failed', message: res.error.message })
@@ -628,7 +628,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     // The catalog already asked the engine about this image and got a reason:
     // Attach would only send the request to be refused for that same reason.
     if (target.execution.imageIssue !== null) {
-      setBanner({ kind: 'err', text: `애드온 Attach 불가: 이미지를 확인할 수 없음 · ${target.execution.imageIssue}` })
+      setBanner({ kind: 'err', text: `Add-on Attach 불가: 이미지를 확인할 수 없음 · ${target.execution.imageIssue}` })
       return
     }
     const manifestPath = target.manifest_path
@@ -645,7 +645,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     })
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     if (!res.ok) {
-      setBanner({ kind: 'err', text: `애드온 Attach 실패: ${res.error.message}` })
+      setBanner({ kind: 'err', text: `Add-on Attach 실패: ${res.error.message}` })
       return
     }
     setBanner(null)
@@ -656,7 +656,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       setCreatedSelectSourcePath(null)
       setAttachedSelectId(newInstanceId)
     }
-    pushShellToast(`애드온 연결됨 (${manifestPath}).`, 'success')
+    pushShellToast(`Add-on 연결됨 (${manifestPath}).`, 'success')
     setPreview((current) => current === target ? null : current)
     void loadAddons('manual')
     void loadBrowserLane()
@@ -766,11 +766,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
     })
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     if (!res.ok) {
-      setBanner({ kind: 'err', text: `애드온 질문 응답 실패: ${res.error.message}` })
+      setBanner({ kind: 'err', text: `Add-on 질문 응답 실패: ${res.error.message}` })
       return
     }
     setBanner(null)
-    pushShellToast(`애드온 질문 ${ask.ask_id} 응답이 기록되었습니다.`, 'success')
+    pushShellToast(`Add-on 질문 ${ask.ask_id} 응답이 기록되었습니다.`, 'success')
     void loadAddons('manual')
   }
 
@@ -1436,7 +1436,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                   `
                 : html`
                     <div className="dtable-absent" data-testid="addon-attach-admin-locked" role="status">
-                      애드온 Attach/Detach는 관리자 전용입니다.
+                      Add-on Attach/Detach는 관리자 전용입니다.
                     </div>
                   `}
             </div>
@@ -1594,7 +1594,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                   `
                 : html`
                     <div className="dtable-absent" data-testid="addon-ask-admin-locked" role="status">
-                      애드온 질문 응답 제출은 관리자 전용입니다.
+                      Add-on 질문 응답 제출은 관리자 전용입니다.
                     </div>
                   `}
             </div>
@@ -1658,7 +1658,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
               ${browserState.reason}
             </div>
             <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
-              <button type="button" className="btn-ghost" onClick=${() => void loadCatalog()}>왼쪽 카탈로그에서 애드온 Attach</button>
+              <button type="button" className="btn-ghost" onClick=${() => void loadCatalog()}>왼쪽 카탈로그에서 Add-on Attach</button>
               <${RefreshButton} label="다시 확인" onRefresh=${() => loadBrowserLane()} />
             </div>
           </div>

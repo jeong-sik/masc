@@ -1882,7 +1882,7 @@ describe('PatchbayRack DOM integration', () => {
       fireEvent.click(pill)
     })
     expect(container.querySelector('[data-testid="pb-hook-not-running"]')?.textContent).toContain('아직 실행 안 됨')
-    for (const label of ['훅 대상', '훅 시점', '훅 플러그인']) {
+    for (const label of ['훅 대상', '훅 시점', '훅 Add-on']) {
       expect((container.querySelector(`select[aria-label="${label}"]`) as HTMLSelectElement).disabled).toBe(true)
     }
 
@@ -3982,7 +3982,7 @@ describe('patchbay-presets cartridge invariants', () => {
       ['02', 'preset-solo-workbench', 'starter', '단독 · 개인 작업대'],
       ['03', 'preset-tool-tapout-rescue', 'tools_addons', '도구 감지 · 실패 구조'],
       ['04', 'preset-tool-safety-audit', 'tools_addons', '도구 감사 · 승인 게이트'],
-      ['05', 'preset-addon-bidirectional', 'tools_addons', '플러그인 · 양방향 관측'],
+      ['05', 'preset-addon-bidirectional', 'tools_addons', 'Add-on · 양방향 관측'],
       ['06', 'preset-goal-campaign', 'operations', '합류 보고 · 산출물+검증'],
       ['07', 'preset-watch-radar', 'operations', '보드 순찰 · 유휴 갱신'],
       ['08', 'preset-it-studio', 'pipeline', 'IT 개발·배포'],

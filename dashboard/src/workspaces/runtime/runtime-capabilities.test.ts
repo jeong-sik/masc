@@ -79,7 +79,7 @@ describe('Runtime derived Vision / Image Gen capabilities & [runtime.media] over
         },
       ],
       lanes: [{ id: 'coding', declared: true, runtime_ids: ['anthropic.sonnet', 'openai.gpt-4o'] }],
-      assignments: [],
+      exact_lanes: { state: 'read', lanes: [] }, assignments: [],
       media: { vision_reader: null, image_generator: 'openai.gpt-4o' },
     })
 
@@ -182,7 +182,7 @@ describe('Runtime derived Vision / Image Gen capabilities & [runtime.media] over
             },
           ],
           lanes: [{ id: 'coding', declared: true, runtime_ids: ['anthropic.sonnet', 'openai.gpt-4o'] }],
-          assignments: [],
+          exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         }), { headers: { 'Content-Type': 'application/json' } })
       }
       if (url.pathname === '/api/v1/dashboard/runtime-probe') {

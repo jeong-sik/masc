@@ -40,7 +40,7 @@ import {
   type ProviderPoolQuotaView,
   type ProviderPoolRow,
 } from './quotas-overview-model'
-import { NowAccountStandings, NowKeeperLine, type NowStandingsProps } from './quotas-now-accounts'
+import { NowAccountStandings, NowLaneLines, type NowStandingsProps } from './quotas-now-accounts'
 import { readNotice, Section, TableToggle, type OverviewRead } from './quotas-overview-parts'
 import { TokensSection } from './quotas-tokens'
 import {
@@ -904,7 +904,7 @@ export function QuotasNowOverview(props: QuotasNowOverviewProps) {
 
   return html`
     <div className="qo" data-testid="quotas-overview">
-      <${NowKeeperLine} ...${standings} />
+      <${NowLaneLines} ...${standings} />
       <${NowAccountStandings} ...${standings} />
       <${PoolsSection}
         resolved=${props.resolved}

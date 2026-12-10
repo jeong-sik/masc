@@ -170,6 +170,18 @@ const RuntimeLaneSchema = object({
   order: optional(RuntimeLaneOrderSchema),
 })
 
+// The Exact lanes (the Librarian's, the Verifier's, a Lane Add-on's exact
+// output) with the runtime ids each walks, HTTP slots then CLI slots (RFC
+// quotas D12). `unavailable` when the server could not read its registry: it
+// is never read as no lanes.
+const RuntimeExactLanesSchema = union([
+  object({
+    state: literal('read'),
+    lanes: array(object({ id: string(), runtime_ids: array(string()) })),
+  }),
+  object({ state: literal('unavailable'), reason: string() }),
+])
+
 const ResolvedAssignmentTargetSchema = union([
   object({
     kind: union([literal('lane'), literal('missing')]),
@@ -235,6 +247,7 @@ const RuntimeResolvedResponseSchema = object({
   default_runtime: nullable(RuntimeResolutionSchema),
   runtimes: array(RuntimeResolutionSchema),
   lanes: array(RuntimeLaneSchema),
+  exact_lanes: RuntimeExactLanesSchema,
   assignments: array(RuntimeAssignmentSchema),
   media: optional(nullable(RuntimeMediaOverridesSchema)),
   provider_admission: optional(array(RuntimeProviderAdmissionSchema)),

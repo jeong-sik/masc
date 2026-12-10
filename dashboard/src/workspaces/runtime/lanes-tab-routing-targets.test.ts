@@ -95,7 +95,7 @@ describe('LanesTab routing target candidates', () => {
       const { pathname } = new URL(String(input), window.location.origin)
       const body = pathname === '/api/v1/runtime/resolved' ? {
         generated_at_iso: '2026-12-01T00:00:00Z',
-        config_path: null, default_route: null, default_runtime: null, lanes: [], assignments: [],
+        config_path: null, default_route: null, default_runtime: null, lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         runtimes: [runtime('openai.gpt-4o', false)],
         provider_admission: [{
           runtime_id: 'openai.gpt-4o',
@@ -142,7 +142,7 @@ describe('LanesTab routing target candidates', () => {
             // A Keeper assigned to the bare runtime id anthropic.sonnet.
             { id: 'anthropic.sonnet', declared: false, runtime_ids: ['anthropic.sonnet'] },
           ],
-          assignments: [
+          exact_lanes: { state: 'read', lanes: [] }, assignments: [
             {
               keeper: 'research-a',
               assignment_source: 'explicit',

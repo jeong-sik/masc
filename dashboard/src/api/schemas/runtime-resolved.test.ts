@@ -32,6 +32,7 @@ function responseWith(runtime: Record<string, unknown>) {
     default_runtime: runtime,
     runtimes: [runtime],
     lanes: [],
+    exact_lanes: { state: 'read', lanes: [] },
     assignments: [],
   }
 }
@@ -124,6 +125,24 @@ describe('runtime-resolved schema', () => {
     const { provider_id: _id, ...withoutId } = validRuntime
     expect(() => parseRuntimeResolvedResponse(responseWith(withoutId)))
       .toThrow(RuntimeResolvedSchemaDriftError)
+  })
+
+  it('keeps the Exact lanes with the runtime ids each walks, or why the server could not read them', () => {
+    const read = parseRuntimeResolvedResponse({
+      ...responseWith(validRuntime),
+      exact_lanes: { state: 'read', lanes: [{ id: 'librarian_exact', runtime_ids: ['rt-a', 'cli.b'] }] },
+    })
+    expect(read.exact_lanes).toEqual({ state: 'read', lanes: [{ id: 'librarian_exact', runtime_ids: ['rt-a', 'cli.b'] }] })
+    const unread = parseRuntimeResolvedResponse({
+      ...responseWith(validRuntime),
+      exact_lanes: { state: 'unavailable', reason: 'registry not published' },
+    })
+    expect(unread.exact_lanes).toEqual({ state: 'unavailable', reason: 'registry not published' })
+  })
+
+  it('refuses a document that does not say its Exact lanes', () => {
+    const { exact_lanes: _exact, ...withoutExact } = responseWith(validRuntime)
+    expect(() => parseRuntimeResolvedResponse(withoutExact)).toThrow(RuntimeResolvedSchemaDriftError)
   })
 
   it('requires the configured route separately from the entry runtime', () => {

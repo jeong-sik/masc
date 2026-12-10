@@ -1324,6 +1324,23 @@ let task_move_of_action = function
   | Masc_domain.Release ->
       Patchbay_producer.Transitioned Patchbay_signal.Task_released
 
+(* The Goals [task_id] is linked to, sorted and without repeats. The Task
+   record names none; the Goal-Task link registry holds them. The read takes
+   no file lock. An unreadable registry is logged, and the event goes out
+   with no [goal] pointer: routing is best effort, and the event is still
+   heard by every cable that does not filter on a Goal. *)
+let linked_goal_ids config ~task_id =
+  match Workspace_goal_index.read_task_goal_map_r config with
+  | Ok by_task ->
+      Workspace_goal_index.goals_for_task_in_map by_task ~task_id
+      |> List.sort_uniq String.compare
+  | Error reason ->
+      Log.Keeper.warn
+        "patchbay_runtime: goal links unreadable, sent with no goal pointer \
+         task=%s: %s"
+        task_id reason;
+      []
+
 let observe_task_transition config
     (observation : Workspace_hooks.task_observation) =
   match observation with
@@ -1346,6 +1363,7 @@ let observe_task_transition config
           event_id;
           task_id;
           move = task_move_of_action action;
+          goal_ids = linked_goal_ids config ~task_id;
           revision_digest;
           actor;
         }
@@ -1372,7 +1390,9 @@ let observe_task_created config ~created_by ~task_id ~goal_id =
     {
       event_id = next_event_id ~prefix:"task";
       task_id;
-      move = Patchbay_producer.Created { goal_id };
+      move = Patchbay_producer.Created;
+      (* The creation names the Goal it linked, so the registry is not read. *)
+      goal_ids = Option.to_list goal_id;
       revision_digest =
         task_transition_revision_digest ~task_id
           ~action_tag:task_created_action_tag ~details:`Null;
@@ -1405,6 +1425,7 @@ let observe_verification_verdict config ~task_id ~producer ~authority
       task_id;
       verification_id;
       verdict;
+      goal_ids = linked_goal_ids config ~task_id;
       producer;
       actor;
     }

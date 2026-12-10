@@ -56,6 +56,7 @@ let submitted ~actor ~task ~digest =
       event_id = next_event_id "ev-submitted";
       task_id = task;
       move = P.Submitted;
+      goal_ids = [];
       revision_digest = digest;
       actor = Some actor;
     }
@@ -69,6 +70,7 @@ let verdict ~producer ~task ~verification judgment =
       task_id = task;
       verification_id = verification;
       verdict = judgment;
+      goal_ids = [];
       producer = Some producer;
       actor = Some "verifier-run";
     }

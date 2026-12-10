@@ -4250,6 +4250,7 @@ let test_heard_at_address_sets_and_wake_deduplication () =
            event_id = "e-sub-a";
            task_id = "t-1";
            move = Patchbay_producer.Submitted;
+           goal_ids = [];
            revision_digest = "rev-1";
            actor = Some "alice";
          })
@@ -4265,6 +4266,7 @@ let test_heard_at_address_sets_and_wake_deduplication () =
            event_id = "e-sub-s";
            task_id = "t-2";
            move = Patchbay_producer.Submitted;
+           goal_ids = [];
            revision_digest = "rev-1";
            actor = Some "solo";
          })
@@ -4281,6 +4283,7 @@ let test_heard_at_address_sets_and_wake_deduplication () =
            task_id = "t-1";
            move =
              Patchbay_producer.Transitioned Patchbay_signal.Task_done;
+           goal_ids = [];
            revision_digest = "rev-2";
            actor = Some "alice";
          })
@@ -4297,6 +4300,7 @@ let test_heard_at_address_sets_and_wake_deduplication () =
            task_id = "t-1";
            verification_id = "ver-1";
            verdict = Patchbay_signal.Verdict_approved;
+           goal_ids = [];
            producer = Some "alice";
            actor = Some "judge-rt";
          })

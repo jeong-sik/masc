@@ -2,7 +2,7 @@ module FC = Patchbay_first_class
 module S = Patchbay_signal
 
 type task_move =
-  | Created of { goal_id : string option }
+  | Created
   | Submitted
   | Transitioned of S.task_transition
 
@@ -19,6 +19,7 @@ type t =
       event_id : string;
       task_id : string;
       move : task_move;
+      goal_ids : string list;
       revision_digest : string;
       actor : string option;
     }
@@ -27,6 +28,7 @@ type t =
       task_id : string;
       verification_id : string;
       verdict : S.verdict;
+      goal_ids : string list;
       producer : string option;
       actor : string option;
     }
@@ -74,7 +76,7 @@ type t =
 let task_voice move =
   let fact =
     match move with
-    | Created { goal_id = _ } -> S.Task_created
+    | Created -> S.Task_created
     | Submitted -> S.Task_submitted
     | Transitioned transition -> S.Task_transitioned transition
   in
@@ -120,29 +122,28 @@ let goal_voice ~goal_id move =
 let pointer kind ~id ~revision_digest : FC.payload_ref =
   { kind; id; revision_digest }
 
-(* Only a creation knows its Goal today; the other moves carry no Goal
-   pointer. *)
-let goal_of_move = function
-  | Created { goal_id } -> goal_id
-  | Submitted | Transitioned _ -> None
+(* One [goal] pointer per Goal the Task is linked to, at the revision of the
+   Task's own pointer. *)
+let goal_pointers goal_ids ~revision_digest =
+  List.map
+    (fun goal_id -> pointer FC.Goal_ref ~id:goal_id ~revision_digest)
+    goal_ids
 
 let envelope : t -> S.trigger_envelope = function
-  | Task_moved { event_id; task_id; move; revision_digest; actor } ->
+  | Task_moved { event_id; task_id; move; goal_ids; revision_digest; actor } ->
       let source, fact = task_voice move in
-      let goal_refs =
-        match goal_of_move move with
-        | None -> []
-        | Some goal_id -> [ pointer FC.Goal_ref ~id:goal_id ~revision_digest ]
-      in
       {
         event_id;
         source;
         subject_key = task_id;
         fact;
-        refs = pointer FC.Task_ref ~id:task_id ~revision_digest :: goal_refs;
+        refs =
+          pointer FC.Task_ref ~id:task_id ~revision_digest
+          :: goal_pointers goal_ids ~revision_digest;
         actor;
       }
-  | Verdict_given { event_id; task_id; verification_id; verdict; producer; actor }
+  | Verdict_given
+      { event_id; task_id; verification_id; verdict; goal_ids; producer; actor }
     ->
       let producer = normalize_producer producer in
       let source, fact = verdict_voice ~producer verdict in
@@ -152,11 +153,10 @@ let envelope : t -> S.trigger_envelope = function
         subject_key = task_id;
         fact;
         refs =
-          [
-            pointer FC.Task_ref ~id:task_id ~revision_digest:verification_id;
-            pointer FC.Verification_ref ~id:verification_id
-              ~revision_digest:(S.verdict_to_string verdict);
-          ];
+          pointer FC.Task_ref ~id:task_id ~revision_digest:verification_id
+          :: pointer FC.Verification_ref ~id:verification_id
+               ~revision_digest:(S.verdict_to_string verdict)
+          :: goal_pointers goal_ids ~revision_digest:verification_id;
         actor;
       }
   | Tool_settled { event_id; tool_name; outcome; actor } ->
@@ -214,7 +214,7 @@ let envelope : t -> S.trigger_envelope = function
       }
 
 let task_moves =
-  Created { goal_id = None } :: Submitted
+  Created :: Submitted
   :: List.map
        (fun transition -> Transitioned transition)
        [
@@ -312,6 +312,7 @@ let witness_producers_for ({ owner; port } : FC.out_jack) =
             event_id = "w-task";
             task_id = "task-1";
             move;
+            goal_ids = [];
             revision_digest = "rev-1";
             actor = Some keeper_name;
           })
@@ -324,6 +325,7 @@ let witness_producers_for ({ owner; port } : FC.out_jack) =
               task_id = "task-1";
               verification_id = "ver-1";
               verdict;
+              goal_ids = [];
               producer = Some keeper_name;
               actor = Some "witness-verifier";
             })

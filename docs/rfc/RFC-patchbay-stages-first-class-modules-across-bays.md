@@ -108,7 +108,7 @@ type module_addr =
 | 그 밖의 사실 | 출처 하나 |
 
 - `G(K)` 는 그 사건을 라우팅할 때 읽은 그룹 명단에서 정한다. 그룹에 속하지 않은 Keeper 는 그룹 주소가 없다.
-- `task_created` 의 `K` 는 Task 를 만든 이(`created_by`)다. 만든 이가 없는 Task 는 `domain:tasks` 에서만 들린다. 사건은 만들 때 잡은 잠금이 모두 풀린 뒤에 나간다. backlog 잠금과, Goal 아래에서 만들면 Goal 저장소 잠금까지다. 패치베이가 실패해도 Task 는 만들어진다. Goal 아래에서 만든 Task 의 사건은 그 Goal 을 가리키는 `goal` 포인터를 함께 싣는다.
+- `task_created` 의 `K` 는 Task 를 만든 이(`created_by`)다. 만든 이가 없는 Task 는 `domain:tasks` 에서만 들린다. 사건은 만들 때 잡은 잠금이 모두 풀린 뒤에 나간다. backlog 잠금과, Goal 아래에서 만들면 Goal 저장소 잠금까지다. 패치베이가 실패해도 Task 는 만들어진다. Goal 아래에서 만든 Task 의 사건은 그 Goal 을 가리키는 `goal` 포인터를 함께 싣는다. 그 뒤의 Task 사건과 판정도 Task 가 연결된 Goal 을 가리킨다(§2.3).
 - 판정의 `P` 는 판정 hook 이 받는 `producer` 다. 판정을 내린 주체(검증 실행, 운영자)는 지금처럼 `actor` 로 남는다.
 - 거절된 작업의 producer Keeper 는 케이블 없이도 깨어난다. 내장 durable 전달이 거절을 그 Keeper 큐에 먼저 넣는다(`lib/completion_authority_wakeup.mli:1-8`). 이 길은 그대로 둔다. `keeper:P.out.verdict_*` 는 그 밖의 반응에 쓴다. 예: 그룹이나 다른 Keeper 를 깨운다.
 - 한 번의 라우팅에서 사건 하나는 한 Keeper 를 많아야 한 번 깨운다. 깨우기는 `(keeper, event_id)` 로 합친다. 그래서 한 패치에 `keeper:K.out.all` 과 `group:G.out.all` 케이블이 같이 있어도 같은 대상을 두 번 깨우지 않는다.
@@ -142,8 +142,12 @@ type payload_ref_kind =
   - **와일드카드 · 통과 · 원 봉투 포워딩 포트 (`all_payload_ref_kinds`)**: `Out_all`, `Out_stalled` (`Patch_stalled` 가 원 사건의 `env.refs` 를 그대로 전달하므로 `has_ref:task` · `goal:<id>` · `in.route_owner` · `in.deliberate` 유지), `Out_turn_closed`, `Out_addon_action_completed _`, `Out_tool_called`, `Out_tool_succeeded`, `Out_tool_failed`, `Out_utility_fire`, `Out_switch_branch _`.
   - **전용 도메인·모듈 출력**:
     - `Out_task_submitted | Out_task_created | Out_task_claimed | Out_task_started | Out_task_done | Out_task_cancelled` → `[Task_ref; Goal_ref]` (`#57826` 의 `goal:<id>` 필터 보존)
-      - 지금 `goal` 포인터를 실제로 싣는 사건은 Goal 아래에서 만든 Task 의 `task_created` 뿐이다. 다른 Task 포트는 `Goal_ref` 를 선언만 한다. 이 `goal` 포인터의 revision 은 Goal 의 것이 아니고, 만든 Task 의 revision 을 그대로 쓴다.
+      - Task 사건은 Task 가 연결된 Goal 마다 `goal` 포인터를 하나씩 싣는다. 연결된 Goal 이 없으면 싣지 않는다.
+      - `task_created` 는 Task 를 만든 Goal 을 쓴다. 그 뒤의 전이는 사건을 들을 때 Goal–Task 연결 기록(`goal_task_links.json`)을 읽는다.
+      - 연결 기록을 읽지 못하면 Task 와 까닭을 경고로 남기고, `goal` 포인터 없이 사건을 보낸다.
+      - 이 `goal` 포인터의 revision 은 Goal 의 것이 아니다. 그 사건의 Task revision 을 그대로 쓴다.
     - `Out_verdict_approved | Out_verdict_rejected` → `[Verification_ref; Task_ref; Goal_ref]`
+      - 판정도 같은 연결 기록을 읽어 Goal 마다 `goal` 포인터를 싣는다. revision 은 판정의 `task` 포인터와 같은 verification id 다.
     - `Out_goal_phase_changed | Out_goal_executing | Out_goal_verifying | Out_goal_awaiting_confirmation | Out_goal_completed | Out_goal_blocked | Out_goal_paused | Out_goal_dropped | Out_goal_criterion_reviewed` → `[Goal_ref]`
     - `Out_fusion_settled | Out_fusion_degraded` → `[Fusion_run_ref]`
     - `Out_board_post_published | Out_board_comment_published | Out_board_upvoted` → `[Board_post_ref]`

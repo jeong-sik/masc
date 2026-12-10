@@ -33,6 +33,7 @@ import {
   type ConfigSchemaData,
 } from '../../api/config-schema'
 import { currentRoute } from '../../routes/router'
+import { RuntimeTargetSelect } from '../runtime/runtime-target-select'
 import { pushShellToast } from '../../shell/shell-state'
 import { canAdminOperatorKeeper, isOperatorKeeper, isPersonKeeper, keeperOwnershipKey } from './keeper-access'
 import {
@@ -115,6 +116,18 @@ function renderFieldEditor(field: ConfigFieldSpec, currentText: string, setDraft
         >
           ${kind.values.map((v) => html`<option key=${v} value=${v}>${v}</option>`)}
         </select>
+      `
+    case 'runtime_target':
+      return html`
+        <${RuntimeTargetSelect}
+          className="kp-input"
+          label=${field.full_key}
+          values=${kind.values}
+          value=${currentText}
+          emptyLabel="배정 없음 (기본 라우트)"
+          emptySelectable=${false}
+          onChange=${setDraft}
+        />
       `
     case 'text':
       return html`

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { KeeperConfigTab } from './keeper-config-tab'
+import { resourceCache } from '../../core/resource-cache'
 
 const STORED = 'First rule.\nSecond rule.'
 const EDITED = 'First rule.\nSecond rule.\n\n  Indented third rule.\n'
@@ -126,7 +127,7 @@ const CONTEXT_AND_RUNTIME_SCHEMA = {
         table: 'runtime.assignments',
         key: 'runtime',
         full_key: 'runtime.assignments.runtime',
-        type: 'enum',
+        type: 'runtime_target',
         enum_values: ['runtime-a', 'runtime-b'],
         current_value: 'runtime-a',
         default_value: null,
@@ -244,5 +245,68 @@ describe('KeeperConfigTab Diff preview', () => {
     tab.pickRuntime('runtime-b')
     expect(tab.view.getByText('적용 완료')).toBeTruthy()
     expect(tab.diff()).toContain('+keeper.max_context_override = 400000')
+  })
+})
+
+describe('KeeperConfigTab runtime select', () => {
+  beforeEach(() => {
+    resetAuthStateForTests()
+    resourceCache.clearAll()
+    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-keeper-admin' })
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+    resourceCache.clearAll()
+    resetAuthStateForTests()
+  })
+
+  const resolvedRuntime = (id: string, state: 'verified' | 'blocked') => ({
+    id,
+    provider: 'Provider A',
+    provider_id: 'provider_a',
+    model: 'model-a',
+    effective_max_context: 128_000,
+    max_context_source: 'capability',
+    max_output_tokens: null,
+    is_local: false,
+    is_default: false,
+    quota_rest: null,
+    standing: { state, cause: state === 'blocked' ? 'connection' : null, until: null, until_by: null },
+    last_success: null,
+  })
+
+  // A select shows its first option when its value matches none. With the
+  // verified runtimes ordered first, a Keeper with no assignment would look
+  // assigned to one of them.
+  it('offers verified runtimes first without showing one as assigned to a Keeper that has none', async () => {
+    const schema = structuredClone(CONTEXT_AND_RUNTIME_SCHEMA)
+    Object.assign(schema.categories[0]!.fields[1]!, { current_value: null })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/api/v1/config/schema')) return envelope(schema)
+      if (url.includes('/api/v1/runtime/resolved')) {
+        return json({
+          config_path: '/workspace/.masc/config/runtime.toml',
+          default_route: 'runtime-a',
+          default_runtime: null,
+          runtimes: [resolvedRuntime('runtime-a', 'blocked'), resolvedRuntime('runtime-b', 'verified')],
+          lanes: [],
+          exact_lanes: { state: 'read', lanes: [] },
+          assignments: [],
+        })
+      }
+      return json({})
+    }))
+
+    const view = render(html`<${KeeperConfigTab} keeperName="alpha" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
+    const select = await waitFor(() => view.getByLabelText('runtime.assignments.runtime') as HTMLSelectElement)
+    await waitFor(() => expect(select.querySelector('optgroup')).not.toBeNull())
+
+    expect([...select.querySelectorAll('optgroup option')].map((option) => (option as HTMLOptionElement).value))
+      .toEqual(['runtime-b', 'runtime-a'])
+    expect(select.value).toBe('')
+    expect(select.selectedOptions[0]!.disabled).toBe(true)
   })
 })

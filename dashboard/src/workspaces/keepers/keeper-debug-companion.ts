@@ -235,6 +235,7 @@ function cfgValueIsMultiline(kind: ConfigFieldKind): boolean {
     case 'float':
     case 'string':
     case 'enum':
+    case 'runtime_target':
     case 'string_list':
     case 'structured':
     case 'secret':

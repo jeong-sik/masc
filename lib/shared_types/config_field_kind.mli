@@ -13,6 +13,10 @@ type t =
   | Text  (** Text of any number of lines. Line breaks are part of the value. *)
   | Enum of { first : string; rest : string list }
       (** One of the listed values. The list has at least one value. *)
+  | Runtime_target of { first : string; rest : string list }
+      (** One of the listed runtime or lane ids. A client may also show the
+          standing the runtime document gives each one. The list has at
+          least one value. *)
   | String_list
   | Structured
   | Secret
@@ -28,8 +32,12 @@ val enum_of_choices_or_invalid : string -> string list -> t
     naming the given surface when the list is empty. An empty list here is
     a programming error, not a user state. *)
 
+val runtime_target_of_choices : string list -> t option
+(** [Some (Runtime_target ...)] over the given runtime and lane ids; [None]
+    when there are none to pick from. *)
+
 val wire_members : t -> (string * Yojson.Safe.t) list
 (** The ["type"] member, with ["range"] for a number and ["enum_values"] for
     an enum. ["type"] is one of ["boolean"], ["integer"], ["float"],
-    ["string"] ([Line]), ["text"], ["enum"], ["string_list"], ["structured"],
-    ["secret"]. *)
+    ["string"] ([Line]), ["text"], ["enum"], ["runtime_target"],
+    ["string_list"], ["structured"], ["secret"]. *)

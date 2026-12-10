@@ -19,6 +19,7 @@ import {
   type ConfigSchemaData,
 } from '../../api/config-schema'
 import { err, ok, type Result } from '../../lib/result'
+import { RuntimeTargetSelect } from '../runtime/runtime-target-select'
 
 export interface CreateKeeperModalProps {
   readonly onClose: () => void
@@ -35,6 +36,19 @@ function renderCreateFieldEditor(
 ) {
   const kind = field.kind
   switch (kind.type) {
+    case 'runtime_target':
+      return html`
+        <${RuntimeTargetSelect}
+          className="kp-input"
+          label=${field.label ?? field.full_key}
+          values=${kind.values}
+          value=${value}
+          emptyLabel=${`(기본값: ${String(field.default_value ?? '없음')})`}
+          emptySelectable=${true}
+          disabled=${disabled}
+          onChange=${update}
+        />
+      `
     case 'enum':
       return html`
         <select

@@ -7,7 +7,8 @@ export type ConfigReloadScope = 'hot_reload' | 'next_turn' | 'restart_required'
 /**
  * What a settings field holds, as the server's `type` names it. A screen picks
  * the editor from this alone. `string` is one line; `text` keeps line breaks,
- * so it opens in a `<textarea>` (an `<input>` drops them).
+ * so it opens in a `<textarea>` (an `<input>` drops them). `runtime_target`
+ * is one of the listed runtime or lane ids, whose standing a screen may show.
  */
 export type ConfigFieldKind =
   | { readonly type: 'boolean' }
@@ -16,6 +17,7 @@ export type ConfigFieldKind =
   | { readonly type: 'string' }
   | { readonly type: 'text' }
   | { readonly type: 'enum'; readonly values: readonly [string, ...string[]] }
+  | { readonly type: 'runtime_target'; readonly values: readonly [string, ...string[]] }
   | { readonly type: 'string_list' }
   | { readonly type: 'structured' }
   | { readonly type: 'secret' }
@@ -101,6 +103,7 @@ export function patchOpForField(
     case 'string':
     case 'text':
     case 'enum':
+    case 'runtime_target':
     case 'secret':
       return { op: 'set_string', table: field.table, key: field.key, full_key: field.full_key, value: String(nextValue ?? '') }
     case 'structured':
@@ -158,7 +161,8 @@ function decodeFieldKind(fullKey: string, type: string, enumValues: unknown): Co
     case 'structured':
     case 'secret':
       return { type }
-    case 'enum': {
+    case 'enum':
+    case 'runtime_target': {
       if (!isStringArray(enumValues)) throw new Error(`Configuration field ${fullKey} is an enum without enum_values`)
       const [first, ...rest] = enumValues
       if (first === undefined) throw new Error(`Configuration field ${fullKey} is an enum with no values`)

@@ -66,6 +66,7 @@ import type { WorkspaceViewProps } from '../types'
 import { AppearancePanel } from './appearance-panel'
 import { HostProvidersPanel } from './host-providers-panel'
 import { announceRuntimeTomlWritten } from '../../lib/runtime-toml-source-generation'
+import { RuntimeTargetSelect } from '../runtime/runtime-target-select'
 import {
   CANONICAL_SETTINGS_CATEGORIES,
   organizeCategoriesIntoSeven,
@@ -560,6 +561,19 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             >
               ${kind.values.map((opt) => html`<option key=${opt} value=${opt}>${opt}</option>`)}
             </select>
+          `
+        case 'runtime_target':
+          return html`
+            <${RuntimeTargetSelect}
+              className="ap-select"
+              label=${field.full_key}
+              values=${kind.values}
+              value=${currentDisplay}
+              emptyLabel="배정 없음 (기본 라우트)"
+              emptySelectable=${false}
+              disabled=${disabled}
+              onChange=${(value: string) => stageFieldChange(field, value)}
+            />
           `
         case 'string_list':
         case 'text':

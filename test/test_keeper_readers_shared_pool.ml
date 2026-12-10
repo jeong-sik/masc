@@ -1012,6 +1012,16 @@ let with_mcp_workspace publication use =
               (Masc.Keeper_registry.For_testing.register ~base_path:workspace name meta
                : Masc.Keeper_registry.registry_entry))
          keepers;
+       (* A running server reads Keeper owners from the inventory the runtime
+          bootstrap installs (server_runtime_bootstrap calls install_from_store).
+          Without it masc_keeper_delegate_list answers owner_unavailable, which
+          says nothing about the gate this suite is here to exercise. Other
+          suites that drive the same store install it the same way. *)
+       (match Masc.Keeper_owner_registry.install_from_store ~sw ~operation_runner:None config with
+        | Ok _ -> ()
+        | Error detail ->
+          failf "install owner inventory: %s"
+            (Masc.Keeper_owner_registry.install_error_to_string detail));
        Masc.Keeper_chat_store.append_user_message
          ~base_dir:workspace ~keeper_name:member_keeper ~content:"secret-member-chat" ();
        Masc.Keeper_chat_store.append_user_message

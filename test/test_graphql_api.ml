@@ -602,6 +602,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; ( "keeperCheckpoints"
       , "{ keeperCheckpoints(keeper: \"alpha\") { keeper } }" )
     ; ("prompts", "{ prompts { heldBack { key } } }")
+    ; ("repositoryPulls", "{ repositoryPulls { repositoriesError } }")
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
     ];
@@ -658,6 +659,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; "taskLoop"
     ; "harnessHealth"
     ; "tasks"
+    ; "repositoryPulls"
     ; "node"
     ];
   List.iter
@@ -1982,6 +1984,7 @@ let test_runtime_defaults_query () =
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
     ; ("prompts", "{ prompts { heldBack { key } } }")
+    ; ("repositoryPulls", "{ repositoryPulls { repositoriesError } }")
     ]
 
 (* 18. Query.taskLoop(window: $window) accepts JSON string enum variables

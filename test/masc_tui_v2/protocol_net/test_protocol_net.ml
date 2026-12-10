@@ -10599,36 +10599,36 @@ let test_layer3_repos_pulls_observation_and_board_meta () =
   let pulls_json =
     parse_json
       {|{
-        "reader": { "state": "ready" },
-        "repositories_error": null,
-        "keepers": { "state": "listed" },
-        "repositories": [
-          {
-            "repository_id": "repo-masc",
-            "url": "https://github.com/jeong-sik/masc",
-            "slug": "jeong-sik/masc",
-            "pulls": {
-              "state": "read",
-              "observed_at": 1795254000.0,
-              "undecodable": 0,
-              "pulls": [
-                {
-                  "repo_slug": "jeong-sik/masc",
-                  "number": 54666,
-                  "draft": false,
-                  "checks": "passing",
-                  "review": "approved",
-                  "mergeable": "mergeable",
-                  "author": "jeong-sik",
-                  "keeper": "code-reviewer",
-                  "title": "Dashboard visibility wave",
-                  "head_oid": "abc1234",
-                  "head_review": "reviewed_on_head"
+        "data": {
+          "repositoryPulls": {
+            "reader": { "__typename": "PullsReaderReady", "ready": true },
+            "repositoriesError": null,
+            "repositories": [
+              {
+                "repositoryId": "repo-masc",
+                "slug": "jeong-sik/masc",
+                "pulls": {
+                  "__typename": "PullsRead",
+                  "undecodable": 0,
+                  "pulls": [
+                    {
+                      "repoSlug": "jeong-sik/masc",
+                      "number": 54666,
+                      "draft": false,
+                      "checks": "PASSING",
+                      "review": "APPROVED",
+                      "mergeable": "MERGEABLE",
+                      "author": "jeong-sik",
+                      "keeper": "code-reviewer",
+                      "title": "Dashboard visibility wave",
+                      "headReview": "REVIEWED_ON_HEAD"
+                    }
+                  ]
                 }
-              ]
-            }
+              }
+            ]
           }
-        ]
+        }
       }|}
   in
   let snap =
@@ -10642,12 +10642,18 @@ let test_layer3_repos_pulls_observation_and_board_meta () =
     expect_ok "decode_repository_pulls token_unreadable"
       (Wire_infra.decode_repository_pulls
          (parse_json
-            {|{"reader":{"state":"token_unreadable","error":"not_private"},
-               "repositories_error":null,"keepers":{"state":"listed"},"repositories":[]}|}))
+            {|{"data":{"repositoryPulls":{
+                 "reader":{"__typename":"PullsReaderTokenUnreadable","error":"NOT_PRIVATE"},
+                 "repositoriesError":null,"repositories":[
+                   {"repositoryId":"repo-gone","slug":null,"pulls":{
+                      "__typename":"PullsFailed",
+                      "failure":{"__typename":"PullsHttpStatus","status":502}}}]}}}|}))
   in
   Alcotest.(check string) "token_unreadable state" "token_unreadable" unreadable.reader_state;
   Alcotest.(check (option string)) "the failed check is the detail" (Some "not_private")
     unreadable.reader_detail;
+  Alcotest.(check (option string)) "a failed read shows its one line" (Some "GitHub HTTP 502")
+    (List.hd unreadable.entries).failure_summary;
   Alcotest.(check int) "1 repo entry" 1 (List.length snap.entries);
   let e0 = List.hd snap.entries in
   Alcotest.(check int) "1 open PR" 1 (List.length e0.pulls);

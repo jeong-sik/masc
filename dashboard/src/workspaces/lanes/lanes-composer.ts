@@ -37,7 +37,7 @@ import {
   withSubscriptionWake,
   type SubscriptionConfig,
 } from '../runtime/addon-subscriptions'
-import { asNonEmptyString, callMcpToolViaCore, isRecord, type GoalItem } from '../work/types'
+import { asNonEmptyString, callMcpToolViaCore, goalPhaseIsOpen, isRecord, type GoalItem } from '../work/types'
 
 export interface AddonOutputOption {
   readonly key: string
@@ -101,7 +101,7 @@ export function LanesComposer(props: LanesComposerProps) {
   }, [])
 
   const openGoals = useMemo(
-    () => props.goals.filter((g) => g.phase !== 'Completed' && g.phase !== 'Dropped'),
+    () => props.goals.filter((g) => goalPhaseIsOpen(g.phase)),
     [props.goals],
   )
   const outputOptions = useMemo(() => addonOutputOptionsOf(props.rack), [props.rack])

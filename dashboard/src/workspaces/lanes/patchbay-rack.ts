@@ -142,6 +142,7 @@ import {
   normalizeOutPortSuffix,
   type PatchbayTransport,
 } from './patchbay-relay'
+import { defaultRackMode, onShelf, rackScopeOf, unusedOnShelf, type RackMode } from './patchbay-rack-scope'
 import {
   traceCablePulse,
   traceSignalFlow,
@@ -233,6 +234,9 @@ type OpenPopover = 'head' | 'preset' | 'walkthrough' | 'add' | 'filter' | null
 
 const REFRESH_KEPT_EDITS_NOTICE = '목록을 다시 읽었습니다. 저장하지 않은 변경은 그대로 두었습니다.'
 
+/** Why a jack does not pick up a cable while the rack shows the patch in 보기. */
+const VIEW_MODE_EDIT_NOTE = '보기 중입니다. 연결을 바꾸려면 「편집 시작」을 누르세요.'
+
 /** A step that would replace the edited patch on the rack. It waits until the
  *  reader says what happens to the edits. */
 type PendingMove =
@@ -284,6 +288,10 @@ export function storageFailureMessage(reason: string): string {
  */
 export const HOOKS_BLOCK_SAVE_MESSAGE =
   '중간 훅은 아직 실행되지 않아 이 패치를 저장할 수 없습니다. 훅을 골라 「훅 제거」를 누른 뒤 저장하세요.'
+
+/** The same refusal in 보기, where 「훅 제거」 waits behind 「편집 시작」. */
+export const HOOKS_BLOCK_SAVE_VIEW_MESSAGE =
+  '중간 훅은 아직 실행되지 않아 이 패치를 저장할 수 없습니다. 「편집 시작」을 누른 뒤 훅을 지우고 저장하세요.'
 
 /** The same refusal for a user who has no 「훅 제거」 button. */
 export const HOOKS_BLOCK_SAVE_OPERATOR_MESSAGE =
@@ -1155,6 +1163,22 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const inserts = draft?.inserts ?? []
   const hooksBlockSave = inserts.length > 0
 
+  // 보기 shows what the patch does; 편집 shows every module to wire it. Each patch put on the rack
+  // opens in its own default mode, and the reader's choice holds until another one is put there.
+  const shownPatchKey = `${activePresetId ?? ''}|${activeWalkthroughId ?? ''}|${draft?.id ?? ''}`
+  const shownDefaultMode = defaultRackMode({
+    isNew: isNewPatch,
+    sandbox: activePresetId !== null || activeWalkthroughId !== null,
+    cableCount: cables.length,
+    unsaved: dirty,
+  })
+  const [chosenMode, setChosenMode] = useState<{ readonly key: string; readonly mode: RackMode }>(
+    () => ({ key: shownPatchKey, mode: shownDefaultMode }),
+  )
+  if (chosenMode.key !== shownPatchKey) setChosenMode({ key: shownPatchKey, mode: shownDefaultMode })
+  const rackMode = chosenMode.key === shownPatchKey ? chosenMode.mode : shownDefaultMode
+  const viewing = rackMode === 'view'
+
   const workspaceKeeperNames = useMemo(() => {
     const set = new Set<string>()
     for (const name of snapshot?.configuredKeeperNames ?? []) {
@@ -1194,15 +1218,23 @@ export function PatchbayRack(props: PatchbayRackProps) {
     draft !== null && patchRequiresOperatorAuthority(draft) && !props.isAdmin,
   )
   const isReadOnly = inWalkthrough ? draft === null : (!props.canWrite || isLocked || draft === null)
-  // 「훅 제거」 renders only for an operator who can edit the patch, so the save note names it only then.
+  // 「훅 제거」 is for an operator who can edit the patch, so the save note names it only then. 보기 hides the button.
   const canRemoveHooks = props.isAdmin && !isReadOnly
-  const hooksBlockSaveMessage = canRemoveHooks ? HOOKS_BLOCK_SAVE_MESSAGE : HOOKS_BLOCK_SAVE_OPERATOR_MESSAGE
+  const hooksBlockSaveMessage = !canRemoveHooks
+    ? HOOKS_BLOCK_SAVE_OPERATOR_MESSAGE
+    : viewing ? HOOKS_BLOCK_SAVE_VIEW_MESSAGE : HOOKS_BLOCK_SAVE_MESSAGE
   // With no patch yet, the first cable starts an unsaved one.
   const canStartDraft = draft === null && props.canWrite && !inWalkthrough && snapshot !== null && !loading
-  const canBeginCable = !isReadOnly || canStartDraft
+  const permitsEdit = !isReadOnly || canStartDraft
+  const canBeginCable = permitsEdit && !viewing
+  // 보기 changes neither the patch shape nor the server's groups: cables, modules, their settings, hooks and
+  // group members stay as they are. The power switch and the save button still work; they finish what 편집 began.
+  const shapeLocked = isReadOnly || viewing
   const editBlockedReason = canBeginCable
     ? null
-    : !props.canWrite && !inWalkthrough
+    : permitsEdit
+      ? VIEW_MODE_EDIT_NOTE
+      : !props.canWrite && !inWalkthrough
       ? '읽기 전용입니다. 연결을 바꾸려면 쓰기 권한이 필요합니다.'
       : isLocked
         ? '운영자 전용 패치입니다. 관리자만 연결을 바꿀 수 있습니다.'
@@ -1332,16 +1364,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     return set
   }, [cables])
 
-  const wiredModuleKeys = useMemo(() => {
-    const set = new Set<string>()
-    for (const c of cables) {
-      const s = extractJackModuleKey(c.fromJack)
-      const t = extractJackModuleKey(c.toJack)
-      if (s !== null) set.add(s)
-      if (t !== null) set.add(t)
-    }
-    return set
-  }, [cables])
+  const wiredModuleKeys = useMemo(() => rackScopeOf(cables), [cables])
 
   const allTools = useMemo(
     () => mergeWiredTools(mergeWalkthroughTools(snapshot?.availableTools ?? [], activeWalkthrough), cables),
@@ -1367,8 +1390,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
       ? walkthroughTargetTestId.slice('pb-jack-'.length)
       : null
 
+  // The tool search narrows the 편집 shelf. 보기 shows every wired tool whatever the search holds,
+  // however the rack came to 보기, so a search never hides a cable there.
+  const shownToolFilter = viewing ? '' : toolFilter
   const filteredTools = useMemo(() => {
-    const q = toolFilter.trim().toLowerCase()
+    const q = shownToolFilter.trim().toLowerCase()
     const matched = q.length === 0
       ? allTools
       : allTools.filter(
@@ -1380,7 +1406,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       if (aw !== bw) return aw - bw
       return a.toolName.localeCompare(b.toolName)
     })
-  }, [allTools, toolFilter, wiredModuleKeys])
+  }, [allTools, shownToolFilter, wiredModuleKeys])
 
   const allAddons = useMemo(
     () => mergeWiredAddons(snapshot?.availableAddons ?? [], cables),
@@ -2230,7 +2256,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   }
 
   const handleDeleteGroup = async (groupId: string) => {
-    if (!props.isAdmin || saving) return
+    if (!props.isAdmin || viewing || saving) return
     setSaving(true)
     setOpError(null)
     const res = await transport.deleteGroup(groupId)
@@ -2260,7 +2286,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
   /** Puts a Keeper in a group, or takes it out of its group when `groupId` is null. */
   const handleMoveKeeper = async (keeperName: string, groupId: string | null) => {
-    if (!props.isAdmin || saving || transport.setKeeperGroup === undefined) return
+    if (!props.isAdmin || viewing || saving || transport.setKeeperGroup === undefined) return
     setSaving(true)
     setOpError(null)
     const res = await transport.setKeeperGroup(keeperName, groupId)
@@ -2292,7 +2318,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
   const handleAddUtility = (kind: PatchbayUtility['kind']) => {
     setOpenPopover(null)
-    if (isReadOnly || draft === null) return
+    if (shapeLocked || draft === null) return
     const prefix = kind === 'JOIN' ? 'join' : kind === 'GATE' ? 'gate' : 'switch'
     const id = nextUniqueSlug(prefix, draft.utilities.map((u) => u.id))
     const util: PatchbayUtility = kind === 'JOIN'
@@ -2304,7 +2330,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   }
 
   const handleRemoveUtility = (utilityId: string) => {
-    if (isReadOnly) return
+    if (shapeLocked) return
     const prefix = `utility:${utilityId}.`
     mutateDraft((prev) => removeUtilityFromPatch(prev, utilityId))
     if (selectedCableId !== null) {
@@ -2317,7 +2343,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   }
 
   const handleUpdateUtilityGate = (utilityId: string, nextGate: string | null) => {
-    if (isReadOnly) return
+    if (shapeLocked) return
     mutateDraft((prev) => ({
       ...prev,
       utilities: prev.utilities.map((u) => (u.id === utilityId ? { ...u, gate: nextGate ?? 'true' } : u)),
@@ -2325,7 +2351,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   }
 
   const handleAddJoinSlot = (utilityId: string) => {
-    if (isReadOnly) return
+    if (shapeLocked) return
     mutateDraft((prev) => ({
       ...prev,
       utilities: prev.utilities.map((u) => {
@@ -2366,7 +2392,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   }
 
   const updateSelectedInsert = (fields: Partial<PatchbayInsert>) => {
-    if (!props.isAdmin || isReadOnly || selectedInsertId === null) return
+    if (!props.isAdmin || shapeLocked || selectedInsertId === null) return
     mutateDraft((prev) => ({
       ...prev,
       operatorAuthority: true,
@@ -2375,7 +2401,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   }
 
   const handleRemoveSelectedInsert = () => {
-    if (!props.isAdmin || isReadOnly || selectedInsertId === null) return
+    if (!props.isAdmin || shapeLocked || selectedInsertId === null) return
     const target = selectedInsertId
     mutateDraft((prev) => ({
       ...prev,
@@ -2388,6 +2414,22 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setArmedOutJack(null)
     setHoveredInJack(null)
     setPointer(null)
+  }
+
+  /** 보기 puts down what only 편집 can finish: a cable in hand, an open builder or hook, a pending delete.
+   *  Either way the notice the other mode left goes, so the rack never shows two instructions at once. */
+  const switchRackMode = (next: RackMode) => {
+    setOpError(null)
+    if (next === 'view') {
+      dropCableInHand()
+      setOpenPopover(null)
+      setConfirmDelete(false)
+      setCreatingPatch(false)
+      setCreatingGroup(false)
+      setCreatingHook(false)
+      setSelectedInsertId(null)
+    }
+    setChosenMode({ key: shownPatchKey, mode: next })
   }
 
   /** Picks up a cable at a 내보냄 jack. Holding a cable changes no patch.
@@ -2475,7 +2517,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   }
 
   const updateSelectedCable = (patchFields: Partial<PatchbayCable>) => {
-    if (isReadOnly || selectedCableId === null) return
+    if (shapeLocked || selectedCableId === null) return
     mutateDraft((prev) => ({
       ...prev,
       cables: prev.cables.map((c) => (c.id === selectedCableId ? { ...c, ...patchFields } : c)),
@@ -2483,7 +2525,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   }
 
   const handleUnplugSelected = () => {
-    if (isReadOnly || selectedCableId === null) return
+    if (shapeLocked || selectedCableId === null) return
     const target = selectedCableId
     mutateDraft((prev) => ({
       ...prev,
@@ -2567,9 +2609,23 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const showTools = category === 'all' || category === 'tools'
   const showPlugins = category === 'all' || category === 'plugins'
   const showGroups = category === 'all' || category === 'groups' || category === 'goals'
+
+  // The modules each shelf draws: every one in 편집, the cables' ends in 보기.
+  const addonKey = (a: PatchbayAddonPort) => moduleAddrKey({ kind: 'addon', runId: a.runId, installationId: a.installationId })
+  const shelfSources = onShelf(rackMode, wiredModuleKeys, DOMAIN_SOURCES, (d) => moduleAddrKey({ kind: 'domain', source: d.source }))
+  const shelfTopAddons = onShelf(rackMode, wiredModuleKeys, topAddons, addonKey)
+  const shelfBotAddons = onShelf(rackMode, wiredModuleKeys, botAddons, addonKey)
+  const shelfTools = onShelf(rackMode, wiredModuleKeys, filteredTools, (t) => moduleAddrKey({ kind: 'tool', name: t.toolName }))
+  const shelfUtilities = onShelf(rackMode, wiredModuleKeys, utilities, (u) => moduleAddrKey({ kind: 'utility', id: u.id }))
+  const shelfGroups = onShelf(rackMode, wiredModuleKeys, groups, (g) => moduleAddrKey({ kind: 'group', id: g.id }))
+  const shelfKeepers = onShelf(rackMode, wiredModuleKeys, directKeepers, (k) => moduleAddrKey({ kind: 'keeper', name: k.name }))
+  const unusedCard = (keys: readonly string[]) => (unusedOnShelf(rackMode, wiredModuleKeys, keys) ? 'true' : 'false')
+  const domainOnShelf = showDomain && shelfSources.length > 0
+  // In 편집 the tools card stays when no tool matches the search, to say so.
+  const toolsOnShelf = showTools && (!viewing || shelfTools.length > 0)
   const renderKeepers =
     (category === 'all' || category === 'groups')
-    && directKeepers.length > 0
+    && shelfKeepers.length > 0
 
   /* ── Structured Korean Gate Builder Helper (Zero Raw Code DSL) ───── */
   const renderGateBuilder = (
@@ -2893,9 +2949,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const renderDomainStrip = () => {
     const stripKey = 'domain'
     const isExpanded = expandedStrips.has(stripKey)
-    const domainKeys = DOMAIN_SOURCES.map((d) => `domain:${d.source}`)
+    const domainKeys = shelfSources.map((d) => `domain:${d.source}`)
     const allPorts: BayPort[] = []
-    for (const dom of DOMAIN_SOURCES) {
+    for (const dom of shelfSources) {
       const key = `domain:${dom.source}`
       for (const port of mergeUnique(dom.ports, wiredOutPortsFor(key, cables))) {
         const jack = `${key}.out.${port}`
@@ -2922,6 +2978,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
         className="pb-strip-card pb-strip-card--top"
         data-testid="pb-mod-domain"
         data-dimmed=${stripDimmed(domainKeys) ? 'true' : 'false'}
+        data-unused=${unusedCard(domainKeys)}
       >
         <div className="pb-strip-body" data-pb-zone="top-control">
           <div className="pb-strip-kicker-row">
@@ -3020,6 +3077,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
         className=${`pb-strip-card pb-strip-card--${shelf} pb-strip-card--addon`}
         data-testid=${`pb-mod-addon-${addon.runId}-${addon.installationId}`}
         data-dimmed=${stripDimmed([key]) ? 'true' : 'false'}
+        data-unused=${unusedCard([key])}
         data-pulsed=${reachedModules.has(key) ? 'true' : 'false'}
         title=${tip}
       >
@@ -3030,11 +3088,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
   const renderToolsStrip = () => {
     const stripKey = 'tools'
-    const isFiltering = toolFilter.trim().length > 0
+    const isFiltering = shownToolFilter.trim().length > 0
     const isExpanded = expandedStrips.has(stripKey) || isFiltering
     const toolKeys = allTools.map((t) => `tool:${t.toolName}`)
     const allPorts: BayPort[] = []
-    for (const tool of filteredTools) {
+    for (const tool of shelfTools) {
       const key = `tool:${tool.toolName}`
       const shortName = formatToolShortName(tool.toolName)
       for (const port of mergeUnique(defaultPortsForTool(tool), wiredOutPortsFor(key, cables))) {
@@ -3062,6 +3120,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
         className="pb-strip-card pb-strip-card--top"
         data-testid="pb-mod-tools"
         data-dimmed=${stripDimmed(toolKeys) ? 'true' : 'false'}
+        data-unused=${unusedCard(toolKeys)}
       >
         <div className="pb-strip-body" data-pb-zone="top-control">
           <div className="pb-strip-kicker-row">
@@ -3084,7 +3143,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
               ? `이벤트 감지 ${wiredToolCount} / ${allTools.length}개 · 도구 선택은 키퍼 자율`
               : `선택적 이벤트 감지 (${allTools.length}개) · 도구 선택은 키퍼 자율`}
           </p>
-          ${(expandedStrips.has(stripKey) || isFiltering) && html`
+          ${!viewing && (expandedStrips.has(stripKey) || isFiltering) && html`
             <input
               type="search"
               className="pb-quiet-input"
@@ -3158,6 +3217,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
         key=${util.id}
         className=${`pb-strip-card pb-strip-card--top pb-strip-card--${util.kind.toLowerCase()}`}
         data-testid=${`pb-mod-util-${util.id}`}
+        data-unused=${unusedCard([key])}
         data-dimmed=${stripDimmed([key]) ? 'true' : 'false'}
         data-pulsed=${reachedModules.has(key) ? 'true' : 'false'}
         data-blocked=${isBlocked ? 'true' : 'false'}
@@ -3177,7 +3237,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                   ${isExpanded ? '접기' : `+${hiddenCount} 포트`}
                 </button>
               `}
-              ${!isReadOnly && util.kind === 'JOIN' && html`
+              ${!shapeLocked && util.kind === 'JOIN' && html`
                 <button
                   type="button"
                   className="pb-more-btn"
@@ -3187,7 +3247,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                   +항목
                 </button>
               `}
-              ${!isReadOnly && html`
+              ${!shapeLocked && html`
                 <button
                   type="button"
                   className="pb-icon-x"
@@ -3229,7 +3289,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
               <span className="pb-dot" data-state=${gateState === 'open' ? 'idle' : gateState === 'closed' ? 'off' : 'warn'} aria-hidden="true"></span>
               <span>${gateState === 'open' ? '통과 가능' : gateState === 'closed' ? '차단됨' : '동적 확인'}</span>
             </div>
-            ${isReadOnly
+            ${shapeLocked
               ? html`<p className="pb-strip-sub" title=${util.gate ?? ''}>${humanGateLabel(util.gate, groupNameById)}</p>`
               : renderGateBuilder(
                   util.gate,
@@ -3352,7 +3412,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     const inFiltered = filterBayPorts(allIn, isExpanded, armedOutJack, isCompatibleTarget, !hasAnyWired, walkthroughTargetJack)
     const outFiltered = filterBayPorts(allOut, isExpanded, armedOutJack, isCompatibleTarget, !hasAnyWired, walkthroughTargetJack)
     const hiddenCount = inFiltered.hiddenCount + outFiltered.hiddenCount
-    const showQuorumStepper = !isReadOnly && (isExpanded || inFiltered.visible.some((p) => p.jack.includes('.in.quorum:')))
+    const showQuorumStepper = !shapeLocked && (isExpanded || inFiltered.visible.some((p) => p.jack.includes('.in.quorum:')))
     const titleText = group.name || formatSlugTitle(group.id)
 
     // The Keepers an admin can put in this group or take out of it. Only a
@@ -3360,6 +3420,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     // groups that are not there yet.
     const takesMembers =
       props.isAdmin
+      && !viewing
       && transport.setKeeperGroup !== undefined
       && activePreset === null
       && !inWalkthrough
@@ -3401,6 +3462,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
         className="pb-strip-card pb-strip-card--bot pb-strip-card--group"
         data-testid=${`pb-mod-group-${group.id}`}
         data-dimmed=${stripDimmed([key]) ? 'true' : 'false'}
+        data-unused=${unusedCard([key])}
         data-pulsed=${reachedModules.has(key) ? 'true' : 'false'}
         title=${tip}
       >
@@ -3452,7 +3514,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                   `}
                 </select>
               `}
-              ${props.isAdmin && group.members.length === 0 && activePreset === null && !inWalkthrough && html`
+              ${props.isAdmin && !viewing && group.members.length === 0 && activePreset === null && !inWalkthrough && html`
                 <button
                   type="button"
                   className="pb-icon-x"
@@ -3556,13 +3618,13 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const renderKeepersStrip = () => {
     const stripKey = 'keepers'
     const isExpanded = expandedStrips.has(stripKey)
-    const keeperKeys = directKeepers.map((k) => `keeper:${k.name}`)
-    const allIn: BayPort[] = directKeepers.map((k) => {
+    const keeperKeys = shelfKeepers.map((k) => `keeper:${k.name}`)
+    const allIn: BayPort[] = shelfKeepers.map((k) => {
       const jack = `keeper:${k.name}.in.inbox`
       return { jack, label: k.name, tone: 'orange', wired: wiredJacks.has(jack), dir: 'in' }
     })
     const allOut: BayPort[] = []
-    for (const k of directKeepers) {
+    for (const k of shelfKeepers) {
       const key = `keeper:${k.name}`
       for (const port of mergeUnique(KEEPER_DEFAULT_OUT_PORTS, wiredOutPortsFor(key, cables))) {
         const jack = `${key}.out.${port}`
@@ -3583,6 +3645,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
         className="pb-strip-card pb-strip-card--bot pb-strip-card--keepers"
         data-testid="pb-mod-keepers"
         data-dimmed=${stripDimmed(keeperKeys) ? 'true' : 'false'}
+        data-unused=${unusedCard(keeperKeys)}
       >
         ${renderJackBay('bot', allIn, outFiltered.visible)}
         <div className="pb-strip-body" data-pb-zone="bot-voice">
@@ -3600,7 +3663,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             `}
           </div>
           <h3 className="pb-strip-title">직접 받은함</h3>
-          <p className="pb-strip-sub">${directKeepers.length}명 등록</p>
+          <p className="pb-strip-sub">${viewing ? `이 패치가 부르는 ${shelfKeepers.length}명` : `${directKeepers.length}명 등록`}</p>
           ${renderHookPills(insertsByOwner.forKeepers)}
         </div>
       </article>
@@ -3684,6 +3747,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
   const expandedSig = [...expandedStrips].sort().join(',')
   const layoutSignature = [
+    rackMode,
+    // In 보기 the shelves hold the modules the cables name; a cable added elsewhere adds a card to measure.
+    viewing ? [...wiredModuleKeys].sort().join(',') : '',
     activePresetId ?? '',
     draft?.id ?? '',
     draft?.archetype ?? '',
@@ -3691,7 +3757,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     category,
     focusedGoalId ?? 'all',
     expandedSig,
-    toolFilter,
+    shownToolFilter,
     showAllFlows ? '1' : '0',
     armedOutJack ?? '',
     utilities.map((u) => `${u.id}:${u.slots.length}:${u.branches.length}:${u.joinProgress.length}`).join(','),
@@ -3901,7 +3967,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     if (selectedInsert !== null) {
       const parsedPt = parseHookPoint(selectedInsert.point)
       const ptNeedsTool = parsedPt.kind === 'before_tool' || parsedPt.kind === 'after_tool'
-      const hookDisabled = !canRemoveHooks
+      const hookDisabled = !canRemoveHooks || shapeLocked
       // Nothing runs [[inserts]] until RFC-a-patch-cable Stage 3 and the server does not save them,
       // so the editors only show the hook's values; 「훅 제거」 is the one change that can be saved.
       return html`
@@ -4053,7 +4119,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 className="pb-seg-item"
                 data-testid=${`pb-wake-${opt.mode}`}
                 data-walkthrough-target=${walkthroughTargetTestId === `pb-wake-${opt.mode}` ? 'true' : undefined}
-                disabled=${isReadOnly}
+                disabled=${shapeLocked}
                 aria-pressed=${selectedCable.wake === opt.mode}
                 onClick=${() => updateSelectedCable({ wake: opt.mode })}
               >
@@ -4067,7 +4133,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
               className="pb-dsl-select"
               data-testid="pb-cable-when-kind"
               aria-label="필터 조건"
-              disabled=${isReadOnly}
+              disabled=${shapeLocked}
               value=${parsedFilter.kind}
               title=${selectedCable.whenFilter}
               onChange=${(e: SyntheticEvent<HTMLSelectElement>) => {
@@ -4095,7 +4161,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 className="pb-dsl-select"
                 data-testid="pb-cable-when-value"
                 aria-label="필터 도구"
-                disabled=${isReadOnly}
+                disabled=${shapeLocked}
                 value=${parsedFilter.value}
                 onChange=${(e: SyntheticEvent<HTMLSelectElement>) =>
                   updateSelectedCable({ whenFilter: encodeFilterExpr({ ...parsedFilter, value: e.currentTarget.value }) })}
@@ -4110,7 +4176,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 className="pb-dsl-select"
                 data-testid="pb-cable-when-value"
                 aria-label="필터 목표"
-                disabled=${isReadOnly}
+                disabled=${shapeLocked}
                 value=${parsedFilter.value}
                 onChange=${(e: SyntheticEvent<HTMLSelectElement>) =>
                   updateSelectedCable({ whenFilter: encodeFilterExpr({ ...parsedFilter, value: e.currentTarget.value }) })}
@@ -4126,7 +4192,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             ${renderGateBuilder(
               selectedCable.gate,
               (next) => updateSelectedCable({ gate: next }),
-              { idPrefix: 'pb-cable-gate', optional: true, disabled: isReadOnly, compact: true },
+              { idPrefix: 'pb-cable-gate', optional: true, disabled: shapeLocked, compact: true },
             )}
           </div>
           <button
@@ -4134,7 +4200,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             className="pb-btn pb-btn--sm"
             data-testid="pb-cable-excl"
             data-walkthrough-target=${walkthroughTargetTestId === 'pb-cable-excl' ? 'true' : undefined}
-            disabled=${isReadOnly}
+            disabled=${shapeLocked}
             aria-pressed=${selectedCable.excludeActor}
             title="작업을 일으킨 담당자 본인은 대상에서 제외합니다"
             onClick=${() => updateSelectedCable({ excludeActor: !selectedCable.excludeActor })}
@@ -4151,7 +4217,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             >
               신호 흘려보기
             </button>
-            ${!isReadOnly && html`
+            ${!shapeLocked && html`
               <button
                 type="button"
                 className="pb-btn pb-btn--sm pb-btn--danger"
@@ -4246,7 +4312,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             <span className="pb-activity-meta" data-testid="pb-flow-activity">${hoveredActivity}</span>
           `}
           ${activePreset !== null && html`
-            ${props.canWrite && html`
+            ${props.canWrite && !viewing && html`
               <button
                 type="button"
                 className="pb-btn pb-btn--sm pb-btn--primary"
@@ -4619,7 +4685,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             `}
           </div>
 
-          ${(props.canWrite || inWalkthrough) && html`
+          ${(props.canWrite || inWalkthrough) && !viewing && html`
             <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
               <button
                 type="button"
@@ -4781,7 +4847,25 @@ export function PatchbayRack(props: PatchbayRackProps) {
           </div>
 
           ${draft !== null && html`
-            ${editsOnRack && !isNewPatch && !isReadOnly && html`
+            <button
+              type="button"
+              className="pb-btn"
+              data-testid="pb-mode-toggle"
+              data-mode=${rackMode}
+              disabled=${inWalkthrough}
+              title=${inWalkthrough
+                ? '따라해보기는 편집에서 진행합니다'
+                : viewing
+                  ? '모든 모듈을 펼치고 연결을 바꿉니다'
+                  : '이 패치가 쓰는 모듈만 봅니다'}
+              onClick=${() => switchRackMode(viewing ? 'edit' : 'view')}
+            >
+              ${viewing ? '편집 시작' : '보기로 돌아가기'}
+            </button>
+            ${editsOnRack && html`
+              <span className="pb-unsaved-tag" data-testid="patchbay-unsaved-tag" role="status">저장 안 한 변경</span>
+            `}
+            ${!viewing && editsOnRack && !isNewPatch && !isReadOnly && html`
               <button
                 type="button"
                 className="pb-btn pb-btn--quiet"
@@ -4793,6 +4877,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 변경 버리기
               </button>
             `}
+            ${(!viewing || editsOnRack) && html`
             <button
               type="button"
               className=${`pb-btn ${dirty ? 'pb-btn--primary' : ''}`}
@@ -4807,6 +4892,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             >
               ${saving ? '저장 중…' : dirty ? '저장 *' : '저장'}
             </button>
+            `}
             ${hooksBlockSave && !inWalkthrough && html`
               <span className="pb-lock-tag pb-lock-tag--inline" data-testid="patchbay-save-blocked" role="note">
                 ${hooksBlockSaveMessage}
@@ -4849,7 +4935,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             >
               TOML
             </button>
-            ${!isReadOnly && activePreset === null && !inWalkthrough && html`
+            ${!viewing && !isReadOnly && activePreset === null && !inWalkthrough && html`
               <button
                 type="button"
                 className=${`pb-btn ${confirmDelete ? 'pb-btn--danger-solid' : 'pb-btn--danger pb-btn--quiet'}`}
@@ -5368,25 +5454,26 @@ export function PatchbayRack(props: PatchbayRackProps) {
       >
         <div className="pb-shelf pb-shelf--top" data-pb-shelf-scroll="top" aria-label="원천 및 조건 모듈">
           <${ShelfMoreCue} edge="start" />
-          ${(showDomain || (showPlugins && topAddons.length > 0) || showTools) && html`
+          ${(domainOnShelf || (showPlugins && shelfTopAddons.length > 0) || toolsOnShelf) && html`
             <div className="pb-zone pb-zone--top pb-zone--sources" data-testid="pb-zone-sources">
               <div className="pb-zone-head">
                 <span>신호원 · Add-on 구획</span>
               </div>
               <div className="pb-zone-cards">
-                ${showDomain && renderDomainStrip()}
-                ${showPlugins && topAddons.map((a) => renderUnifiedAddonStrip(a, 'top'))}
-                ${showTools && renderToolsStrip()}
+                ${domainOnShelf && renderDomainStrip()}
+                ${showPlugins && shelfTopAddons.map((a) => renderUnifiedAddonStrip(a, 'top'))}
+                ${toolsOnShelf && renderToolsStrip()}
               </div>
             </div>
           `}
 
+          ${(!viewing || shelfUtilities.length > 0) && html`
           <div className="pb-zone pb-zone--top pb-zone--logic" data-testid="pb-zone-logic">
             <div className="pb-zone-head">
               <span>논리 제어 구획</span>
             </div>
             <div className="pb-zone-cards">
-              ${utilities.length === 0
+              ${shelfUtilities.length === 0
                 ? html`
                     <div className="pb-strip-card pb-strip-card--top pb-strip-card--empty" data-testid="pb-util-blank">
                       <div className="pb-strip-body" data-pb-zone="top-control">
@@ -5396,9 +5483,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
                       </div>
                     </div>
                   `
-                : utilities.map(renderUtilityStrip)}
+                : shelfUtilities.map(renderUtilityStrip)}
             </div>
           </div>
+          `}
 
           ${faultsCount > 0 && html`
             <div className="pb-zone pb-zone--top pb-zone--fault" data-testid="pb-zone-faults">
@@ -5445,11 +5533,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
         <div className="pb-shelf pb-shelf--bot" data-pb-shelf-scroll="bot" aria-label="담당 그룹 및 실행 모듈">
           <${ShelfMoreCue} edge="start" />
-          ${((showGroups && groups.length > 0) || (showPlugins && botAddons.length > 0) || renderKeepers) && html`
+          ${((showGroups && shelfGroups.length > 0) || (showPlugins && shelfBotAddons.length > 0) || renderKeepers) && html`
             <div className="pb-zone pb-zone--bot pb-zone--voices" data-testid="pb-zone-voices">
               <div className="pb-zone-cards">
-                ${showGroups && groups.map(renderGroupStrip)}
-                ${showPlugins && botAddons.map((a) => renderUnifiedAddonStrip(a, 'bot'))}
+                ${showGroups && shelfGroups.map(renderGroupStrip)}
+                ${showPlugins && shelfBotAddons.map((a) => renderUnifiedAddonStrip(a, 'bot'))}
                 ${renderKeepers && renderKeepersStrip()}
               </div>
               <div className="pb-zone-head pb-zone-head--bot">

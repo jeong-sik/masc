@@ -867,6 +867,20 @@
   color: var(--pb-green);
 }
 
+/* Edits on the rack the server does not have yet; shown in both modes so leaving 편집 does not hide them. */
+.pb-unsaved-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--pb-orange) 14%, transparent);
+  color: var(--pb-orange);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .pb-route-text {
   font-size: 12px;
   font-weight: 600;
@@ -1463,6 +1477,8 @@
   border-color: color-mix(in srgb, var(--pb-orange) 50%, var(--pb-hairline));
 }
 
+/* In 편집 a card the patch does not use yet is faint; a flow or goal focus (data-dimmed) is fainter and wins. */
+.pb-strip-card[data-unused="true"] { opacity: 0.6; }
 .pb-strip-card[data-dimmed="true"] { opacity: 0.25; }
 .pb-strip-card[data-pulsed="true"] { border-color: var(--pb-orange); }
 .pb-strip-card[data-blocked="true"] { border-color: var(--pb-ochre); }

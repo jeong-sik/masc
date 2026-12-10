@@ -216,6 +216,17 @@ let test_rendered_pixel_snapshot () =
   check string "normal progress preserves incarnation" identity.incarnation progressed.incarnation;
   check int "step advances snapshot" (first.number + 1) advanced.number;
   check bool "step invalidates rendered buffer" false (first.rgb == advanced.rgb);
+  (* DIAG *)
+  Printf.eprintf "[diag-msx] first.number=%d advanced.number=%d same_rgb=%b\n%!"
+    first.number advanced.number (String.equal bytes advanced.rgb);
+  (match Msx_lane.frame () with
+   | Some f -> Printf.eprintf "[diag-msx] mode=%s rgb_len=%d head=%s\n%!" f.mode
+       (String.length f.rgb)
+       (String.concat "," (List.init 9 (fun i -> string_of_int (Char.code f.rgb.[i]))))
+   | None -> ());
+  let r2 = (ignore (require (Msx_lane.step ~frames:1)); read ()) in
+  Printf.eprintf "[diag-msx] after 2nd step: same_as_first=%b same_as_bytes=%b\n%!"
+    (String.equal r2.rgb advanced.rgb) (String.equal r2.rgb bytes);
   check bool "guest VBlank changes actual RGB" false (String.equal bytes advanced.rgb);
   check string "old snapshot remains immutable" bytes first.rgb;
   ignore (require (Msx_lane.restore ~path:save_path ~ledger_dir));

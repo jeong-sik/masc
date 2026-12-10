@@ -24,6 +24,7 @@ related: ["runtime-and-infra-screens-lead-with-counts-and-spend", "operator-quot
 - 결론을 모르는 검토자가 이 문서의 코드 주장을 반박해 보았다. 틀린 주장과 빠진 경우는 이 판에서 고쳤다.
 - 12-10 에 운영자가 B3a 화면을 보고 Librarian 이 도는 것도 보이냐고 물었다. 그 답으로 D12 를 더했다.
 - 같은 날 운영자가 「지금 돌고 있는 것, 어떤 Keeper 가 어떤 Runtime 의 실제 모델로 도는지」를 맨 위에 보고 싶다고 했다. 그 답으로 D2·D3·D8 을 고쳤다.
+- D12 가 미뤄 둔 「Librarian 이 지금 도는지」는 D13 이 정한다(12-10).
 
 ## 읽기 전에 — 말의 뜻
 
@@ -39,6 +40,7 @@ related: ["runtime-and-infra-screens-lead-with-counts-and-spend", "operator-quot
 | 미룸 | 서버가 같은 lane 의 다른 후보를 먼저 부른다. 빼지는 않는다. 화면에는 「뒤로 밀림」으로 적는다 |
 | 한도 갈래 | 한도가 막는 방식. 분당·동시성, 사용 창, 결제(D5) |
 | 관측 시각 | 그 값을 서버가 마지막으로 받은 시각 |
+| 도는 run | run 저장소 셋(D13) 가운데 하나에 등록됐고 아직 끝나지 않은 run. 지금 모델을 부르고 있다는 뜻은 아니다 |
 
 ## 0. 요약
 
@@ -51,7 +53,7 @@ related: ["runtime-and-infra-screens-lead-with-counts-and-spend", "operator-quot
   - 「지금 도는 요청」은 공식 클라이언트(Claude Code·Codex·ACP)를 빼고 센다.
   - 「쓸 수 있음」은 「서버가 쉬라고 표시한 적 없음」이다. 실제로 호출이 되는지와 상관없다.
   - 「7일 최소 동시 가동 Keeper」는 동시 실행 수가 아니다. 사용량 이력 차트는 서로 다른 창의 % 를 평균 낸다.
-- 이 RFC 는 열두 가지를 정한다.
+- 이 RFC 는 열세 가지를 정한다.
   1. **D1** Quotas 를 지금·한도·사용량 탭 셋으로 나눈다. 자격 증명 조치는 Account(개인)와 Settings(호스트)로 옮긴다.
   2. **D2** 지금 탭 맨 위에 열린 턴을 계정, 모델 아래에 한 줄씩 펼친다. 줄마다 Keeper, 활동이 있다.
   3. **D3** 런타임이 일하는 것은 D2 의 계정·모델 묶음이 보인다. 계정 머리의 턴 수 말고는 계정별 활동 수와 admission 슬롯 표시를 두지 않는다. 전송 방식(HTTP·CLI·ACP)으로 나누지 않는다.
@@ -64,6 +66,7 @@ related: ["runtime-and-infra-screens-lead-with-counts-and-spend", "operator-quot
   10. **D10** Pulse 의 런타임 카드는 지금 탭과 같은 정의의 요약 한 줄과 링크로 바꾼다.
   11. **D11** 시각은 모두 브라우저 시간대와 상대 시간으로 적고, 탭 머리에 읽은 시각을 둔다.
   12. **D12** Librarian 같은 Exact lane 도 lane 으로 센다. 그 계정은 「lane에 안 넣은 계정」에 접지 않고, 확인된 계정이 없는 Exact lane 수를 Keeper 줄 아래에 적는다.
+  13. **D13** 지금 도는 Exact lane run 을 D2 의 턴 아래에 한 줄씩 적는다. 줄마다 lane, 요청자, 시작 시각이 있다.
 
 ## 1. 지금 무엇이 틀리나
 
@@ -405,6 +408,8 @@ RunPod Serverless   성공 기록 없음  결제 잔액 $x              worker �
   <계정> · 턴 n
     <모델>
       <Keeper>   받는 중   HH:MM (n초 전)
+Exact lane run · 도는 것 r
+  <lane>   <요청자>   HH:MM 시작 (n분 전)
 Keeper       확인된 계정 없음 e
 Exact lane   확인된 계정 없음 x
 
@@ -418,7 +423,7 @@ Exact lane   확인된 계정 없음 x
 ▸ lane에 안 넣은 계정 v
 ```
 
-- 펼침: 지금 도는 것(D2), 확인됨인 계정, 막힘인 계정.
+- 펼침: 지금 도는 것(D2), 지금 도는 Exact lane run(D13), 확인됨인 계정, 막힘인 계정.
 - 접힘: 뒤로 밀림(한 줄 요약과 가장 빠른 끝 시각), 성공 기록 없음, lane 에 안 넣은 계정. 한 묶음에 한 줄이다.
 - 일하는 계정은 계정 묶음에서 따로 펼치지 않는다. 지금 도는 것의 계정 머리가 그 계정을 적는다.
 
@@ -450,7 +455,7 @@ Exact lane   확인된 계정 없음 x
 - UTC 를 표시 없이 적는 `formatUnixTime`·`formatIsoTime` 의 Quotas 사용처를 지운다.
 - 드로어의 「관측 일수」는 UTC 날짜로 센다. 서버가 이력을 UTC 하루에 한 점씩 남기고, 조회 창도 UTC 자정에서 시작한다. 브라우저 날짜로 세면 서울에서는 서버의 이틀이 하루로 합쳐지고, 서쪽 시간대에서는 1일 창이 이틀로 보인다. A3 가 1시간 버킷을 주면 다시 정한다.
 - 값 자리는 TUI 규칙(11-21)과 같이 쓴다. 모르는 값은 `—`, 읽기 실패는 `✕` 다. 모르는 값을 0 이나 가득 찬 막대로 그리지 않는다.
-- 탭 머리에 읽은 시각을 적는다. 지금 탭은 응답 셋(turns, resolved, accounts)을 합쳐 그리므로, 셋 가운데 가장 오래된 시각을 적는다.
+- 탭 머리에 읽은 시각을 적는다. 지금 탭은 응답 셋(turns, resolved, accounts)을 합쳐 그린다. Admin 세션은 run 목록(D13)까지 넷이다. 그 가운데 가장 오래된 시각을 적는다.
 - 다시 읽기에 실패하면 옛 값을 보이되 「읽기 실패 · 마지막 성공 HH:MM」과 이유를 같이 적는다. 옛 값이 없으면 「읽기 실패 ✕」와 이유를 적는다. 이 줄은 alert 라서 상대 시간을 붙이지 않는다. 분마다 바뀌는 글자는 화면 낭독기가 분마다 다시 읽는다.
 
 ### D12 Exact lane 도 lane 으로 센다
@@ -483,11 +488,75 @@ Exact lane  확인된 계정 없음 e
 - 1 이상일 때만 적고, 누르면 그 lane id 가 나온다. accounts 를 읽어야 세므로 Admin 만 본다. Keeper 줄과 같은 규칙이다.
 - 대시보드가 `GET /api/v1/dashboard/standalone-lanes` 와 `GET /api/v1/lanes` 를 읽는 길은 받지 않는다.
   - 앞의 것은 built-in lane 만 싣고, 남은 run 을 모두 합쳐 읽는다. Add-on 의 Exact lane 은 뒤의 것에만 있다.
-  - 지금 탭은 이미 응답 셋을 합친다(D11). lane 목록 하나를 위해 읽기를 둘 늘리면, 신선도 계산과 실패 처리도 같이 늘어난다.
-- Exact lane 의 run 이 지금 도는지는 이 결정에 넣지 않는다. 일함(D2·D3)은 Keeper 턴만 센다.
-  - run 목록(`GET /api/v1/dashboard/exact-lane-runs`)은 `limit`·`before_started_at`·`before_run_id`·`lane`·`run_kind` 만 받는다. 상태로 거르지 못한다.
+  - 지금 탭은 이미 여러 응답을 합친다(D11). lane 목록 하나를 위해 읽기를 둘 늘리면, 신선도 계산과 실패 처리도 같이 늘어난다.
+- Exact lane 의 run 이 지금 도는지는 D13 이 정한다.
+
+### D13 지금 도는 Exact lane run
+
+- 코드 좌표는 `origin/main` `55391acbdb4` 에서 읽었다.
+- D2 의 턴 목록 아래, Keeper·Exact lane 의 「확인된 계정 없음」 줄 위에 둔다. 펼쳐 둔다(D8).
+
+```
+Exact lane run · 도는 것 r
+  더 오래된 run k
+  <lane>   <요청자>   HH:MM 시작 (n분 전)
+  런타임은 run 이 끝나면 적혀요
+  세지 않는 것: Librarian Memory, 큐레이터, Candle 밖의 Add-on Exact 출력
+```
+
+- 「도는 run」은 저장소에 등록됐고 아직 끝나지 않은 run 이다. 지금 모델을 부르고 있다는 뜻은 아니다.
+  - Candle 감정 run 은 Add-on 이 끝난 답(`Finished`)을 주기 전에 서버가 돌아가면 열린 채 다음 차례를 기다린다. 아직 `Pending` 인 답, 제출·읽기 RPC 실패, 맞지 않는 답이 그렇다(`server_candle_appraiser.ml`).
+  - Goal 검증 run 은 서버가 다시 뜬 뒤 처음 요청의 `started_at` 으로 다시 등록된다(`goal_verifier_host.ml`). 그래서 시작 시각이 재시작보다 이를 수 있다.
+- run 은 세 저장소에서 온다. run 목록이 이미 합쳐 읽는 저장소와 같다(`server_standalone_lane_projection.ml` 의 `retained_runs`).
+  - Exact 출력 run(`Exact_lane_run_registry`): Librarian, HITL 자동 판정, Board attention, Candle 감정.
+    - HITL 자동 판정 run 은 서버 안의 판정기가 적는다(`hitl_summary_worker.ml`). HITL Add-on 은 아직 선언만 있고 서버가 부르지 않는다(`addons/hitl-auto-judge/README.md`).
+    - Candle 감정은 Add-on 의 Exact 출력으로 모델을 부른다. 서버가 그 호출을 감싸는 run 을 따로 적어서 여기 보인다(`server_candle_appraiser.ml`).
+  - Task 검증 run(`Verification_run_registry`)과 Goal 검증 run(`Goal_verification_run_registry`).
+- 이 묶음에 없는 호출이 둘 있다.
+  - Librarian Memory 와 큐레이터는 run 을 남기지 않는다(`Lane_run_identity.keeps_run_records` 가 `false`). Librarian Memory 의 물음은 저장소를 거치지 않고 slot 을 부른다(`librarian/librarian_ask.ml`).
+  - `[runtime.addon_exact_lanes.*]` 의 호출은 slot 관측만 만들고 run 을 등록하지 않는다(`lane_addon_exact.ml`). Candle 감정만 서버가 따로 run 을 적는다. 나머지를 같이 보이려면 그 run 을 적는 곳부터 정해야 한다. 이 결정은 그것을 다루지 않는다.
+  - 그래서 「도는 것 r」은 run 을 남기는 것만 센 값이다. 묶음 끝에 세지 않는 것을 한 줄 적는다. r 이 0 일 때도 적는다. 0 이 틀릴 수 있는 때가 바로 그때다.
+- 지금 run 목록 `GET /api/v1/dashboard/exact-lane-runs` 는 상태로 거르지 못한다.
+  - 받는 것은 `limit`·`before_started_at`·`before_run_id`·`lane`·`run_kind` 다.
   - 최근 run 한 쪽을 읽어 도는 것만 고르면 오래 도는 run 이 쪽 밖으로 밀린다. 그러면 Librarian 이 도는데도 목록이 빈다.
-  - 넣으려면 서버가 도는 run 만 내주는 읽기를 먼저 더한다. 그 층은 따로 연다.
+- 서버는 run 목록에 `status=running` 을 받는다(A8a).
+  - 받는 값은 `running` 하나다. 다른 값은 400 으로 거절한다.
+  - 상태가 `Running` 인 run 만 고른다. 끝났지만 기록에 실패한 run(`Completion_persistence_failed`)은 고르지 않는다. 그 뒤 지금처럼 `lane`·`run_kind`·쪽 경계를 적용한다. `total` 은 고른 run 의 수다.
+  - `status` 가 없으면 응답은 지금과 같다. 정렬도 지금처럼 새 run 이 먼저다.
+- 줄 하나는 도는 run 하나다.
+  - lane 은 run 요약의 `lane` 이다. 검증 run 둘은 `lane` 이 같으므로 `run_kind` 로 Task 검증과 Goal 검증을 가려 적는다.
+  - 요청자 칸은 run 종류마다 출처가 다르다. 요약의 `actor` 가 종류마다 다른 것을 담기 때문이다.
+
+    | run | 요청자 칸 | 근거 |
+    |---|---|---|
+    | Librarian, HITL 자동 판정, Board attention | `actor`(Keeper 이름) | 세 생산자가 Keeper 이름을 `actor` 로 등록한다 |
+    | Candle 감정 | `—` | `actor` 가 설치본 경로다(`server_candle_appraiser.ml`) |
+    | Task 검증 | `task <subject_id>` | `actor` 는 검증 권한자(운영자 id 나 agent run id)다 |
+    | Goal 검증 | `goal <subject_id>` | `actor` 는 늘 lane id `verifier` 다(`goal_verifier_host.ml`) |
+
+  - 시각은 `started_at` 이다. 도는 동안 바뀌지 않으므로 「시작」이라고 적는다.
+  - 줄은 시작 시각 순이다. 오래된 run 이 위에 있고, 새 run 은 아래에 붙는다.
+- 쪽은 목록 최대값(200)으로 한 번 읽는다.
+  - r 은 응답의 `total` 이다.
+  - 서버는 새 run 부터 주므로, `has_more` 가 참이면 빠진 것은 가장 오래된 run 이다. 그래서 「더 오래된 run k」(k = `total` − `count`)를 묶음 맨 위에 적는다. `has_more` 가 거짓이면 이 줄은 없다.
+- 런타임과 모델은 적지 않는다(운영자 결정, §6 6차).
+  - 도는 동안 저장소의 run 에는 slot 이 없다. slot 은 run 이 끝날 때 `mark_completed`·`mark_completed_unmeasured` 가 `selected_slot`·`slot_observations` 로 함께 적는다.
+  - 도는 동안의 slot 관측이 있는 곳은 run 종류마다 다르다.
+    - Librarian, HITL 자동 판정, Board attention 은 그 run 을 부른 fiber 의 메모리(`Exact_lane_slot_capture`)에만 있다.
+    - Candle 감정은 Add-on Exact 호출이 Add-on 저장소에 적고 서버가 다시 읽는다(`lane_addon_exact.ml`, `server_candle_appraiser.ml`).
+    - 검증 run 은 도는 동안의 관측이 없다. 끝날 때 `evaluator_runtime` 만 남긴다.
+  - 이것을 내보내는 일은 따로 정한다. §7 에는 아직 없다.
+- 읽기:
+  - D12 는 lane 목록 하나를 위해 읽기를 둘 늘리지 않았다. D13 은 읽기를 하나 늘린다. 도는 run 은 지금 탭이 읽는 다른 응답 어디에도 없어서, 늘리지 않으면 보일 수 없다.
+  - 늘어난 읽기의 신선도와 실패 처리는 D11 을 그대로 따른다. 탭 머리의 읽은 시각에 run 목록도 들어간다. 다시 읽기에 실패하면 옛 줄을 두고 묶음 머리에 「읽기 실패 · 마지막 성공 HH:MM」과 이유를 적는다. 옛 줄이 없으면 「읽기 실패 ✕」와 이유를 적는다.
+  - 첫 읽기가 끝나기 전에는 「읽는 중」을 적는다. 도는 run 이 없으면 「도는 것 0」과 세지 않는 것 줄을 적는다. 0 과 읽지 못함을 섞지 않는다.
+- run 목록은 Admin 만 읽는다(`exact_lane_run_permission = CanAdmin`). Admin 이 아닌 세션에는 이 묶음을 그리지 않는다. 「확인된 계정 없음」 줄과 같은 규칙이다.
+- 다시 읽기:
+  - 서버는 run 저장소가 바뀌면 `internal_agent_runs_changed` 를 방송한다(`server_runtime_bootstrap.ml`). 세 저장소 모두 run 을 등록할 때와 끝낼 때 알린다. 사건에는 저장소 이름(`exact_lane`·`verification`·`goal_verification`)만 있다.
+  - 브라우저 스트림(`/api/v1/auth/events`)은 Workspace 사건을 이름 목록으로만 통과시킨다(`server_account_dashboard_bridge.ml` 의 `observer_event_visible_to`). 이 이름은 목록에 없어서 지금 대시보드는 이 사건을 받지 못한다.
+  - TUI 도 같은 스트림을 듣고 이 사건의 처리기(`update_sse.ml` 의 `apply_internal_agent_runs_changed`)를 갖고 있다. 같은 거름 때문에 그 처리기는 불린 적이 없다. A8b 뒤에는 Admin TUI 도 이 사건으로 run 목록과 검증 대기열을 다시 읽는다.
+  - A8b 는 이 사건을 run 목록을 읽을 수 있는 세션(`CanAdmin`)에만 통과시킨다. 사건의 주제(`Workspace`)는 바꾸지 않는다.
+  - 화면은 이 사건을 받으면 run 목록을 다시 읽는다. 사건이 몰리면 D2 의 턴 다시 읽기처럼 250ms 에 한 번으로 묶는다. 스트림이 다시 붙거나 다시 맞출 때도 다시 읽는다.
 
 ## 4. 열린 질문
 
@@ -548,12 +617,16 @@ Exact lane  확인된 계정 없음 e
 - 지금 탭 맨 위는 도는 턴 목록이다. 줄마다 Keeper, 계정, 모델이 있다(D2). 계정별 일함 수(옛 D3)는 이 목록으로 대신한다. 모델은 처음 판에 요청한 모델을 적는다. 운영자가 「바로 시작」으로 받았다.
 - 도는 턴 목록은 계정 → 모델 → Keeper 순으로 묶는다. 운영자가 요청 위계로도 보고 싶다고 했다. 위 항목의 「줄마다 Keeper, 계정, 모델」은 이 결정으로 「줄마다 Keeper, 활동, 시각」이 되고 계정과 모델은 머리로 올라간다(D2).
 
+6차(12-10):
+- 지금 도는 Exact lane run 은 lane·요청자·시작 시각만 먼저 보인다(D13). 운영자가 「먼저 lane·요청자·시간만」으로 골랐다. 도는 동안의 런타임·모델은 뒤에 따로 정한다.
+
 이 RFC 가 위 답에서 끌어낸 것(운영자 검토 대상):
 - 「쉬는 중」이라 부르지 않는다. 서버는 쉬는 런타임을 빼지 않고 뒤로 미룰 뿐이라 사실과 다르다. 화면에는 「뒤로 밀림」으로 적는다.
 - 계정 단위 사실(키 없음·인증 거절·날짜 없는 결제·창 거절)은 런타임의 마지막 결과보다 먼저 막힘으로 판정한다.
 - 429·요청 거절·리셋이 지난 창 소진은 상태를 「막힘」으로 바꾸지 않는다. 미룸이 끝나면 덧붙이는 말로만 보인다. 미룸이 끝난 뒤에는 서버도 이것들을 나중 턴의 근거로 쓰지 않는다.
 - admission 슬롯 표시와 서버 필드는 지운다. 런타임 일함을 턴 미리보기로 세기로 한 1차 답의 결과다.
 - RunPod 시간당 지출은 넣지 않는다.
+- Exact lane run 의 요청자 칸에 검증 run 은 대상(task·goal id)을 적는다(D13). 6차에서 고른 「요청자」와 다르다. Task 검증 run 은 `producer` 를 들고 있지만 목록 요약에 싣지 않고, Goal 검증 run 은 요청자를 들지 않는다.
 
 ## 7. 층
 
@@ -574,12 +647,16 @@ stack 2 — 지금 탭(stack 1 병합 뒤 `main` 에서):
    - ACP 주간 한도와 JSON-RPC 안의 429 원인을 찾는다.
 2. A6 resolved 문서에 `exact_lanes` 를 더한다(D12). 다른 층과 쌓지 않고 `main` 에서 혼자 연다. 레지스트리를 읽지 못한 경우, 꺼진 lane, Add-on lane, slot 이 없는 lane 을 OCaml 시험으로 본다.
 3. A7 Keeper 턴 미리보기 JSON 에 `runtime_id`(문자열 또는 null)를 더한다(D2). 다른 층과 쌓지 않고 `main` 에서 혼자 연다.
-4. B3 지금 탭(D2·D3·D4·D8·D12). A1 이 병합된 뒤 `main` 에서 나눠 연다. native stack 은 맨 위 PR 로만 병합하므로(헌법 `<merge>`), 화면 작업이 A1 의 병합을 붙잡지 않게 한다.
+4. A8 지금 도는 run 읽기(D13). 다른 층과 쌓지 않고 `main` 에서 PR 둘로 연다. 둘은 서로 기대지 않는다.
+   - A8a run 목록이 `status=running` 을 받는다. 거름이 쪽 경계보다 먼저 도는지, 다른 거름과 겹치는지, 기록에 실패한 완료를 빼는지 OCaml 시험으로 본다.
+   - A8b 브라우저 스트림이 `internal_agent_runs_changed` 를 `CanAdmin` 세션에 통과시킨다. 부트스트랩이 run 저장소 셋에 거는 방송을 이름 있는 함수로 꺼낸다. 시험은 그 함수를 걸고 실제 `register_running` 으로 사건을 일으킨다. 그리고 Admin·Member 세션으로 `/api/v1/auth/events` 를 열어 Admin 만 받는지, 다시 붙은 뒤에도 같은지 본다.
+5. B3 지금 탭(D2·D3·D4·D8·D12·D13). A1 이 병합된 뒤 `main` 에서 나눠 연다. native stack 은 맨 위 PR 로만 병합하므로(헌법 `<merge>`), 화면 작업이 A1 의 병합을 붙잡지 않게 한다.
    - B3a 쓸 수 있음(D4, D8 의 상태별 묶음, D2 의 「확인된 계정 없음」). 상태는 서버의 `standing` 을 그리고, 대시보드에서 쓸 수 있음을 스스로 정하는 함수(D4 「판정의 증명」 끝)에서 그 부분을 지운다. 지금 탭 밖의 호출처(Lanes, 계정 서랍, 한도 탭, Pulse)도 같은 층에서 `standing` 을 읽는다. 「Keeper N/M 가동」(`computeFleetReadiness`)과 쉬는 런타임 묶음(`groupRestingRuntimes`)이 지울 함수를 부르므로, 그 자리를 채우는 D2·D8 의 두 부분도 이 층에 둔다. 옮긴 뒤 다음 층에서 지우는 일을 하지 않는다.
    - B3c Exact lane(D12). A6 과 B3a 가 병합된 뒤 `main` 에서 연다. 지금 탭의 「lane 에 든 계정」과 Keeper 줄 아래 한 줄을 `exact_lanes` 로 고친다.
    - B3b 일함(D2 의 도는 턴 목록, D3). A7 이 병합된 뒤 `main` 에서 연다. admission 슬롯 표시와 서버 필드를 지우고, 옛 RFC 의 D3 와 그 참조(`server_dashboard_admission_pools.mli:2`, `test/test_provider_usage_windows.ml:173`)를 같이 지운다.
-5. T1 TUI 가 `standing` 을 읽고, 쓸 수 있음을 스스로 정하는 곳 셋(`standing_block_reason`·`account_usability`·`standing_override_for`)에서 그 부분을 지운다.
-6. B6 Pulse 요약 한 줄(D10). 런타임 카드와 그 카드가 쓰던 사용량 기록 읽기를 지운다.
+   - B3d 지금 도는 Exact lane run(D13). A8a·A8b 가 병합된 뒤 `main` 에서 연다. 지금 탭에 run 묶음을 더하고, `internal_agent_runs_changed` 를 받으면 run 목록을 다시 읽는다.
+6. T1 TUI 가 `standing` 을 읽고, 쓸 수 있음을 스스로 정하는 곳 셋(`standing_block_reason`·`account_usability`·`standing_override_for`)에서 그 부분을 지운다.
+7. B6 Pulse 요약 한 줄(D10). 런타임 카드와 그 카드가 쓰던 사용량 기록 읽기를 지운다.
 
 R — 디스패처가 같은 함수를 부른다(A1 병합 뒤 `main` 에서, 다른 stack 과 따로):
 - `Runtime_candidate_standing.order` 의 부류 함수(`demotion_of_backpressure`)와 칸 전이(`Runtime_candidate_backpressure_state`)를 뽑은 모듈의 것으로 바꾼다. 부류 셋과 그 순서(`in_demotion_order`)는 그대로다.

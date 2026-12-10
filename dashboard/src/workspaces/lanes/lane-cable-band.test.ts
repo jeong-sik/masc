@@ -267,6 +267,20 @@ describe('lane cable band: a cable that starts at a Goal', () => {
     fireEvent.click(row?.querySelector('.ln-peer-jump') as HTMLButtonElement)
     expect(onJumpToLane).toHaveBeenCalledWith('lane:goal:g-1')
   })
+
+  it('does not write the Goal a second time as what the cable last fired for', () => {
+    const lastOf = (lastSubjectKey: string) => {
+      const fired = { ...fromGoal('GOAL_COMPLETED'), lastFiredAt: 1_797_000_000, lastSubjectKey }
+      const { container } = render(h(LaneCableBand, bandProps(makerRows([patch('goal-wake', [fired])]), { goalTitleOf: titleOf })))
+      const text = container.querySelector('.ln-cable-last')?.textContent?.replace(/\s+/g, ' ').trim()
+      cleanup()
+      return text
+    }
+    // The firing of a Goal's own jack is about that Goal: the row names it once, by its title.
+    expect(lastOf('g-1')).toMatch(/울림$/)
+    // Another subject is still said.
+    expect(lastOf('task-009')).toMatch(/울림 · task-009$/)
+  })
 })
 
 describe('the titles of the Goals the list holds', () => {

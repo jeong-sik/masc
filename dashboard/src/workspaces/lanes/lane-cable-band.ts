@@ -201,14 +201,19 @@ export function LaneCableSummary(props: { readonly laneId: string; readonly rows
   `
 }
 
-function renderLastFire(row: LaneCableRow, firingsUnread: boolean) {
+/**
+ * The last firing of a row's cable. A firing of a Goal's own jack is about that Goal, which the row
+ * already names (`namedGoalId`), so its id is not written a second time as the subject.
+ */
+function renderLastFire(row: LaneCableRow, firingsUnread: boolean, namedGoalId: string | null) {
   const silence = laneCableSilence(row)
   const firing = laneCableFiring(row.cable)
   if (firing !== null) {
+    const subject = firing.subject === namedGoalId ? null : firing.subject
     return html`
       <span className="ln-cable-last" data-fired="true">
-        ${firing.at !== null ? html`<${TimeAgo} timestamp=${firing.at} /> 울림` : '울림'}${firing.subject !== null
-          ? html` · <span className="mono">${firing.subject}</span>`
+        ${firing.at !== null ? html`<${TimeAgo} timestamp=${firing.at} /> 울림` : '울림'}${subject !== null
+          ? html` · <span className="mono">${subject}</span>`
           : null}
         ${silence !== null && html`<span className="ln-cable-silence"> · ${silence}</span>`}
       </span>
@@ -276,7 +281,7 @@ export function LaneCableBand(props: LaneCableBandProps) {
                 <span className="ln-cable-patch">${patchName}</span>
               </button>
               <span className="ln-cable-wake">${wakeLabel(row.cable.wake)}</span>
-              ${renderLastFire(row, props.firingsUnread)}
+              ${renderLastFire(row, props.firingsUnread, goalSource !== null ? goalSource.goalId : null)}
               ${peerLane !== null && html`
                 <span className="ln-cable-peer">
                   <button

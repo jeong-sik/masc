@@ -1472,8 +1472,30 @@ let api_ready_label ~lang ~(rt : Runtime_store.t)
   | Runtime_store.No_runtime ->
       Format_val.format_cost acct.cost_state ~lang
 
+(* The tone of a key that reports no balance. A key the credential read
+   calls missing while the server holds nothing back means the two reads
+   disagree, since the server blocks an account without a key (D4). *)
+let api_ready_tone ~(rt : Runtime_store.t) (acct : Wire_runtime.account_usage) =
+  match Runtime_store.account_usability rt acct with
+  | Runtime_store.Usable_api_unreported Runtime_store.Api_key_missing ->
+      (Theme.Status_attention, Glyph.Warning_triangle)
+  | Runtime_store.Usable_api_unreported Runtime_store.Api_credential_unreported
+    ->
+      (Theme.Status_historical, Glyph.Missing_unreported)
+  | Runtime_store.Usable_api_unreported
+      ( Runtime_store.Api_local_runtime
+      | Runtime_store.Api_no_credential_required
+      | Runtime_store.Api_configured_unreported
+      | Runtime_store.Api_client_managed_unreported
+      | Runtime_store.Api_person_scoped | Runtime_store.Api_spend_only )
+  | Runtime_store.Usable_credit | Runtime_store.Usable_overage _
+  | Runtime_store.Usable_subscription | Runtime_store.Held_back _
+  | Runtime_store.No_runtime ->
+      (Theme.Status_ok, Glyph.Live_healthy)
+
 let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
-    ~lang ~now_unix ~(auth_session : Rbac.auth_session) ~(rt : Runtime_store.t)
+    ~lang ~now_unix ~tz_offset_sec ~(auth_session : Rbac.auth_session)
+    ~(rt : Runtime_store.t)
     ~credit_totals (up : Runtime_store.usability_partition)
     (obs : Wire_runtime.provider_usage_windows Observed.t) ~focused =
   let usable_n =
@@ -1702,7 +1724,7 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
             in
             let tone, glyph =
               match tier with
-              | `Api_ready -> (Theme.Status_ok, Glyph.Live_healthy)
+              | `Api_ready -> api_ready_tone ~rt acct
               | `Unusable (Some standing) -> Runtime_standing_view.tone standing
               | `Unusable None ->
                   (Theme.Status_historical, Glyph.Missing_unreported)
@@ -1717,8 +1739,11 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                            else Theme.Status_ok)
                         , Glyph.Live_healthy )
                     | Format_val.Subscription_zero ->
+                        (* A spent window the server's standing holds
+                           nothing back for is drawn like a spent balance
+                           (D4): calls still go to it. *)
                         if sub_saturated then
-                          (Theme.Status_critical, Glyph.Live_failing)
+                          (Theme.Status_attention, Glyph.Live_healthy)
                         else
                           (match max_sub_ratio with
                            | Some r when r >= 0.80 ->
@@ -1831,8 +1856,7 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
               | `Credit | `Sub | `Api_ready ->
                   if is_sel then H.anchor_style ~theme ~bg:row_bg ()
                   else if sub_saturated then
-                    H.status_style ~theme ~bg:row_bg ~attrs:Attr.bold
-                      Theme.Status_critical
+                    H.status_style ~theme ~bg:row_bg Theme.Status_attention
                   else H.text_style ~theme ~bg:row_bg ()
             in
             ignore
@@ -1926,7 +1950,11 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
             let status_s =
               match tier with
               | `Api_ready -> api_ready_label ~lang ~rt acct
-              | `Unusable standing -> held_back_label ~lang ~now_unix standing
+              | `Unusable (Some standing) ->
+                  Runtime_standing_view.detail_label ~lang ~now_unix
+                    ~clock:(format_local_release_clock ~tz_offset_sec ~now_unix)
+                    standing
+              | `Unusable None -> Runtime_standing_view.no_runtime_label ~lang
               | `Credit -> (
                   match
                     Runtime_store.account_credit_balances_summary ~now_unix acct
@@ -2228,7 +2256,7 @@ let render_quotas_credits ~(model : Model.t) ~cache ~(rect : Rect.t)
     draw_cooldown_health_summary ~grid ~cache ~rect:health_rect ~theme ~bp ~lang
       ~now_unix ~tz_offset_sec:model.tz_offset_sec ~rt part;
   draw_credit_balances ~grid ~cache ~rect:right_rect ~theme ~bp ~lang ~now_unix
-    ~auth_session:model.auth_session ~rt ~credit_totals up rt.usage_windows
+    ~tz_offset_sec:model.tz_offset_sec ~auth_session:model.auth_session ~rt ~credit_totals up rt.usage_windows
     ~focused:(Model.pane_focused model 1)
 
 (* --- 2. Sub-Tab 2: Efficiency & Spend (4-KPI Strip + Real btop Braille Charts) --- *)

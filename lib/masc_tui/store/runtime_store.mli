@@ -457,7 +457,9 @@ val account_usability : t -> Wire_runtime.account_usage -> account_usability
 val is_account_usable : t -> Wire_runtime.account_usage -> bool
 
 val subscription_gates_spent : now_unix:float -> Wire_runtime.account_usage -> bool
-(** Whether the currently reported subscription windows refuse model calls. *)
+(** Whether a reported window that gates model calls is spent now. The
+    Quotas row draws such a limit as spent; only the account's standing says
+    whether its calls are held back (D4). *)
 
 val partition_accounts_by_usability : ?now_unix:float -> t -> usability_partition
 (** Usability-first partition for Quotas & Pulse:

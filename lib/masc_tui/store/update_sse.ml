@@ -175,10 +175,10 @@ let read_oauth_attempts ?keeper (m : Model.t) =
       get_cmd m.epoch (Cmd.Get_oauth_attempt_status { keeper; provider; attempt_id }))
     (Keeper_context_store.pending_oauth_reads ?keeper m.keeper_context)
 
-(* The runtime document changed: a provider standing moved, or the server's
-   [Runtime_resolved] observation fired. It holds no account usage, so the
-   accounts are not re-read here; a usage report or a runtime config change
-   re-reads them (RFC operator-quota-under-accounts §4.2). *)
+(* The server's [Runtime_resolved] observation fired. It comes with every
+   provider standing change and usage report, and each of those has its own
+   notice that re-reads the accounts ([reread_provider_standing],
+   [reread_provider_usage]), so this re-reads the runtime document only. *)
 let reread_runtime_resolved (m : Model.t) =
   let runtime =
     {
@@ -193,6 +193,24 @@ let reread_runtime_resolved (m : Model.t) =
     | Nav.Work | Nav.Knowledge | Nav.Infra -> []
   in
   ({ m with runtime }, cmds)
+
+(* A runtime's standing moved. The account read carries the standing the
+   server decides from its runtimes in the same read (RFC
+   quotas-says-who-works-what-is-usable-and-when-limits-free D4), so the
+   accounts are read again with the runtime document, on the views that draw
+   them and for a session that may read them. *)
+let reread_provider_standing (m : Model.t) =
+  let m, cmds = reread_runtime_resolved m in
+  let runtime =
+    { m.runtime with usage_windows = Observed.invalidate m.runtime.usage_windows }
+  in
+  let account_cmds =
+    match m.nav.workspace with
+    | Nav.Runtime | Nav.Pulse ->
+        admin_usage_cmds m m.epoch [ Cmd.Get_runtime_accounts ]
+    | Nav.Keepers | Nav.Work | Nav.Knowledge | Nav.Infra -> []
+  in
+  ({ m with runtime }, cmds @ account_cmds)
 
 let refresh_scene (m, reads) =
   let next, scene_reads = Memory_scene_view.refresh m in
@@ -750,7 +768,7 @@ let apply_dataset_notice (m : Model.t)
   | `World_memory -> reread_world_memory m
   | `Runtime_config -> reread_runtime_config m
   | `Provider_usage -> reread_provider_usage m
-  | `Provider_standing -> refresh_scene (reread_runtime_resolved m)
+  | `Provider_standing -> refresh_scene (reread_provider_standing m)
   | `Runtime_probe -> reread_runtime_probe m
   | `Verification_requests -> reread_verification_requests m
   | `Candle_ledger -> reread_candle_ledger m

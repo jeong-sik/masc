@@ -3003,6 +3003,37 @@ let test_runtime_quota_status_follows_runtime_ids () =
   Alcotest.(check string) "unread accounts are unreported" "unreported"
     (status "openai.team_a" None)
 
+(* A held-back account's detail says when the server looks at it again and
+   who set that time, in the dashboard's words (RFC quotas D4). *)
+let test_standing_detail_names_the_end_and_who_set_it () =
+  let now_unix = 1_795_250_000.0 in
+  let until = now_unix +. 600.0 in
+  let clock _ = Some "14:30" in
+  let detail standing =
+    Runtime_standing_view.detail_label ~lang:Say.Lang_ko ~now_unix ~clock
+      standing
+  in
+  let countdown = Domain_helpers.format_countdown ~now_unix until in
+  Alcotest.(check string) "a deferral names its end and who set it"
+    (Printf.sprintf
+       "뒤로 밀림 · 사용 창 · 14:30 (%s) 까지 다른 후보 먼저 (제공사가 밝힌 시각)"
+       countdown)
+    (detail
+       { Wire_runtime_standing.state = Wire_runtime_standing.Deferred;
+         cause = Some Wire_runtime_standing.Cause_window;
+         until = Some (until, Wire_runtime_standing.Until_by_provider) });
+  Alcotest.(check string) "an account block says when it is checked again"
+    (Printf.sprintf "막힘 (계정) · 결제 · 다시 확인 14:30 (%s)" countdown)
+    (detail
+       { Wire_runtime_standing.state = Wire_runtime_standing.Blocked_account;
+         cause = Some Wire_runtime_standing.Cause_payment;
+         until = Some (until, Wire_runtime_standing.Until_by_masc) });
+  Alcotest.(check string) "a block without a cause says so"
+    "막힘 · 원인 모름"
+    (detail
+       { Wire_runtime_standing.state = Wire_runtime_standing.Blocked;
+         cause = None; until = None })
+
 let test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns () =
   (* Saturated Subscription_zero account: 5h=0%, 7d=100% (max across ALL windows!) *)
   let acct_sat_sub : Wire_runtime.account_usage =
@@ -4449,6 +4480,8 @@ let () =
             `Quick test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns;
           Alcotest.test_case "runtime quota status follows runtime_ids"
             `Quick test_runtime_quota_status_follows_runtime_ids;
+          Alcotest.test_case "a held-back account's detail names its end"
+            `Quick test_standing_detail_names_the_end_and_who_set_it;
           Alcotest.test_case
             "Feature Wave 1: Artifacts HTML body preview, Addons & Browser, Infra events invariants"
             `Quick test_feature_wave1_domain_renders;

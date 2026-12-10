@@ -23,6 +23,17 @@ val short_label :
     time adds how long until it ends. An account block names its cause
     alone. *)
 
+val detail_label :
+  lang:Say.lang ->
+  now_unix:float ->
+  clock:(float -> string option) ->
+  Wire_runtime_standing.t ->
+  string
+(** The state and what it says after it, as the dashboard's [standingLine]
+    words it: the cause, and when a held-back account is looked at again or
+    stops being deferred, with who set that time. [clock] writes an instant
+    as the local clock, [None] when it cannot. *)
+
 val tone : Wire_runtime_standing.t -> Theme.status_token * Glyph.t
 (** A block waits on a fix; a deferral ends on its own. *)
 

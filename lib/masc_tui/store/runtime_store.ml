@@ -1728,20 +1728,29 @@ let partition_accounts_by_usability ?now_unix t =
         String.compare (account_display_name t a) (account_display_name t b))
       (List.rev !api_ready)
   in
+  (* Holds that end on their own come first, soonest end first; then holds
+     that wait on a fix; then accounts no runtime uses, as the dashboard
+     folds them last (D8). *)
+  let unusable_rank standing =
+    match (standing, held_until ~now_unix standing) with
+    | Some _, Some _ -> 0
+    | Some _, None -> 1
+    | None, (Some _ | None) -> 2
+  in
   let sort_unusable =
     List.stable_sort
       (fun (a, sa) (b, sb) ->
-        match (held_until ~now_unix sa, held_until ~now_unix sb) with
-        | Some ra, Some rb ->
-            let c = Float.compare ra rb in
-            if c <> 0 then c
-            else
-              String.compare (account_display_name t a)
-                (account_display_name t b)
-        | Some _, None -> -1
-        | None, Some _ -> 1
-        | None, None ->
-            String.compare (account_display_name t a) (account_display_name t b))
+        let by_name () =
+          String.compare (account_display_name t a) (account_display_name t b)
+        in
+        match Int.compare (unusable_rank sa) (unusable_rank sb) with
+        | 0 -> (
+            match (held_until ~now_unix sa, held_until ~now_unix sb) with
+            | Some ra, Some rb ->
+                let c = Float.compare ra rb in
+                if c <> 0 then c else by_name ()
+            | Some _, None | None, Some _ | None, None -> by_name ())
+        | c -> c)
       (List.rev !unusable)
   in
   {

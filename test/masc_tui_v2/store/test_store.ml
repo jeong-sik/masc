@@ -30390,6 +30390,48 @@ let test_runtime_ids_separate_accounts_sharing_a_provider () =
     "calls and costs stay on their recorded runtime IDs after credential changes"
     true (Observed.to_option after_reconfigure.runtime_metrics = Some metrics)
 
+(* Held-back accounts: a hold that ends on its own first, then one that
+   waits on a fix, then an account no runtime uses, whatever their names. *)
+let test_held_back_accounts_order () =
+  let now_unix = 1795250000.0 in
+  let account scope_id standing : Wire_runtime.account_usage =
+    {
+      scope = "account:" ^ scope_id;
+      scope_id;
+      credential_source = Wire_runtime.Source_env "K";
+      runtime_ids = [];
+      credential_state = None;
+      providers = [ { id = scope_id; display_name = scope_id } ];
+      state = Wire_runtime.Account_not_reported_since_start;
+      cost_state = Format_val.Unreported;
+      standing;
+    }
+  in
+  let rt =
+    Runtime_store.apply_usage_windows ~observed_at:t0
+      {
+        since_unix = now_unix;
+        accounts =
+          [
+            account "a-unused" None;
+            account "b-blocked"
+              (Some
+                 (standing ~cause:Wire_runtime_standing.Cause_credential
+                    Wire_runtime_standing.Blocked));
+            account "c-deferred"
+              (Some
+                 (standing ~cause:Wire_runtime_standing.Cause_rate
+                    ~until:(now_unix +. 60.0) Wire_runtime_standing.Deferred));
+          ];
+      }
+      Runtime_store.empty
+  in
+  Alcotest.(check (list string)) "dated hold, undated hold, unused account"
+    [ "c-deferred"; "b-blocked"; "a-unused" ]
+    (List.map
+       (fun ((a : Wire_runtime.account_usage), _) -> a.scope_id)
+       (Runtime_store.partition_accounts_by_usability ~now_unix rt).unusable)
+
 (* The account read carries the standing the server decided (RFC quotas D4):
    an object, or null for an account no runtime uses. A word the TUI does not
    know, a half-given end time and a missing field are errors, not a guess. *)
@@ -30456,7 +30498,9 @@ let () =
           Alcotest.test_case "runtime_ids separate accounts sharing a provider"
             `Quick test_runtime_ids_separate_accounts_sharing_a_provider;
           Alcotest.test_case "the account read carries the server's standing"
-            `Quick test_account_standing_wire ] );
+            `Quick test_account_standing_wire;
+          Alcotest.test_case "held-back accounts: dated, undated, unused"
+            `Quick test_held_back_accounts_order ] );
       ( "keeper_failing_since"
       , [ Alcotest.test_case "failing_since only while the keeper is unhealthy" `Quick
             test_keeper_failing_since

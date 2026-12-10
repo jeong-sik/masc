@@ -44,6 +44,54 @@ let short_label ~lang ~now_unix ({ S.state; cause; until } : S.t) =
   | S.Blocked -> with_cause ()
   | S.Verified | S.Unverified -> state_label ~lang state
 
+let until_by_label ~lang = function
+  | S.Until_by_provider ->
+      say lang ~ko:"제공사가 밝힌 시각" ~en:"time the provider stated"
+  | S.Until_by_masc -> say lang ~ko:"MASC 가 정한 시각" ~en:"time MASC set"
+
+let detail_label ~lang ~now_unix ~clock ({ S.state; cause; until } : S.t) =
+  let cause_or_unknown =
+    match cause with
+    | Some c -> cause_label ~lang state c
+    | None -> say lang ~ko:"원인 모름" ~en:"Cause unknown"
+  in
+  let instant at =
+    let countdown = Domain_helpers.format_countdown ~now_unix at in
+    match clock at with
+    | Some local -> Printf.sprintf "%s (%s)" local countdown
+    | None -> countdown
+  in
+  let held parts = String.concat " · " (state_label ~lang state :: parts) in
+  match state with
+  | S.Blocked_account -> (
+      match until with
+      | None -> held [ cause_or_unknown ]
+      | Some (at, _) ->
+          held
+            [
+              cause_or_unknown;
+              say lang
+                ~ko:("다시 확인 " ^ instant at)
+                ~en:("Checked again " ^ instant at);
+            ])
+  | S.Deferred -> (
+      match until with
+      | None -> held [ cause_or_unknown ]
+      | Some (at, by) ->
+          held
+            [
+              cause_or_unknown;
+              say lang
+                ~ko:
+                  (Printf.sprintf "%s 까지 다른 후보 먼저 (%s)" (instant at)
+                     (until_by_label ~lang by))
+                ~en:
+                  (Printf.sprintf "Other candidates first until %s (%s)"
+                     (instant at) (until_by_label ~lang by));
+            ])
+  | S.Blocked -> held [ cause_or_unknown ]
+  | S.Verified | S.Unverified -> state_label ~lang state
+
 let tone ({ S.state; cause = _; until = _ } : S.t) =
   match state with
   | S.Blocked_account | S.Blocked -> (Theme.Status_critical, Glyph.Live_failing)

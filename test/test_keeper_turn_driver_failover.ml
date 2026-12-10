@@ -6109,7 +6109,9 @@ let test_a_deferred_suffix_waits_only_while_its_walk_head_rests () =
             (Masc.Keeper_heartbeat_loop.Wait_for_path_release
                { release_at = _; waiting_on = _; basis = _ }) ->
           true
-        | Some (Masc.Keeper_heartbeat_loop.Continue_on_deferred_lane _)
+        | Some
+            ( Masc.Keeper_heartbeat_loop.Continue_on_deferred_lane _
+            | Masc.Keeper_heartbeat_loop.Turn_stalled _ )
         | None ->
           false
       in

@@ -152,7 +152,14 @@ val owner_turn_rejection_cycle_status :
     it is empty.
     [Wait_for_path_release] sleeps until [release_at]; [waiting_on] names the
     runtime or assignment whose release that is. A wakeup does not cut it
-    short (#34653). *)
+    short (#34653).
+    [Turn_stalled] is a turn that failed because the provider stream went
+    silent or the connection dropped, with no path resting and no suffix
+    deferred. The plain cadence would run its pending input again in minutes.
+    While the keeper's consecutive stalled turns stay within
+    [stall_retry_max], the loop turns it into a [Wait_for_path_release] of
+    [stall_retry_interval_sec] and the next cycle runs the same input from its
+    start; after that it stays a plain cadence. *)
 type after_failure =
   | Continue_on_deferred_lane of { next_runtime_id : string }
   | Wait_for_path_release of
@@ -160,6 +167,7 @@ type after_failure =
       ; waiting_on : string
       ; basis : Keeper_turn_driver.wait_basis
       }
+  | Turn_stalled of { runtime_id : string }
 
 (** Whether the cycle's turn served a due schedule. *)
 type due_schedule_service =
@@ -439,6 +447,21 @@ module For_testing : sig
     assignment_id:string ->
     Keeper_unified_turn.turn_failure ->
     after_failure option
+
+  (** The stall retry. [limits ()] is the retry interval in seconds and the
+      most consecutive stalled turns it runs again, read only for a
+      [Turn_stalled] cycle. Returns the keeper's consecutive stalled turns
+      after the cycle and the after_failure its sleep follows: a
+      [Wait_for_path_release] of the interval while that count is within the
+      limit, the [Turn_stalled] itself after it. A turn that ran and did not
+      stall resets the count; a cycle that ran no turn keeps it. *)
+  val settle_stall_retry :
+    now:float ->
+    limits:(unit -> float * int) ->
+    stalled_turns:int ->
+    cycle_status:keepalive_cycle_status ->
+    after_failure option ->
+    int * after_failure option
 
   (** Whether the loop starts another cycle without sleeping. A serving
       deferred suffix is itself unfinished input and starts immediately, and

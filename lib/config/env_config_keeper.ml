@@ -655,6 +655,34 @@ module KeeperKeepalive = struct
     if interval > 0 then interval
     else raise (Config_error (interval_sec_env ^ " must be a positive integer"))
 
+  let stall_retry_interval_sec_env = "MASC_KEEPER_STALL_RETRY_INTERVAL_SEC"
+  let stall_retry_interval_sec_toml_key = "turn.stall_retry_interval_sec"
+  let stall_retry_max_env = "MASC_KEEPER_STALL_RETRY_MAX"
+  let stall_retry_max_toml_key = "turn.stall_retry_max"
+
+  (** Seconds between a turn that failed on a silent stream or a dropped
+      connection and the run of its pending input from the start. Above 0:
+      a zero gap would spin on a dead path. The default is in the runtime.toml
+      this build carries, under [[turn]]. *)
+  let stall_retry_interval_sec () =
+    let seconds =
+      get_float
+        ~default:(Shipped_runtime_toml.float stall_retry_interval_sec_toml_key)
+        stall_retry_interval_sec_env
+    in
+    if Float.is_finite seconds && Float.compare seconds 0.0 > 0 then seconds
+    else
+      raise
+        (Config_error (stall_retry_interval_sec_env ^ " must be a positive number of seconds"))
+
+  (** Consecutive stalled turns a Keeper runs again at that gap. 0 keeps the
+      plain cadence. The default is in the runtime.toml this build carries,
+      under [[turn]]. *)
+  let stall_retry_max () =
+    get_int_nonneg
+      ~default:(Shipped_runtime_toml.int stall_retry_max_toml_key)
+      stall_retry_max_env
+
   (** Interruptible sleep chunk size in seconds: the upper bound on how long a
       keeper's heartbeat sleep takes to notice a wakeup atomic set by an incoming
       stimulus (board/mention/goal/schedule/approval). Smaller = faster wakeup

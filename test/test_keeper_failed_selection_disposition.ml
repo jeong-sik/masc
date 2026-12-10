@@ -89,6 +89,7 @@ let show_after_failure = function
     Printf.sprintf "continue on %s" next_runtime_id
   | Some (Loop.Wait_for_path_release { release_at; waiting_on; basis = _ }) ->
     Printf.sprintf "wait for %s until %.1f" waiting_on release_at
+  | Some (Loop.Turn_stalled { runtime_id }) -> Printf.sprintf "stalled on %s" runtime_id
 ;;
 
 let check_decision label expected actual =
@@ -141,10 +142,7 @@ let test_a_suffix_on_a_serving_path_continues_without_waiting () =
 let test_other_failures_without_a_suffix_keep_the_cadence () =
   List.iter
     (fun (label, route) -> check_decision label None (decide route))
-    [ ( "network transient"
-      , KFR.Retry_after_observed
-          { retry_class = KFR.Network_transient; retry_after = None } )
-    ; ( "empty completion"
+    [ ( "empty completion"
       , KFR.Retry_after_observed
           { retry_class =
               KFR.Empty_completion { stop_reason = Agent_core.Types.EndTurn }
@@ -154,10 +152,86 @@ let test_other_failures_without_a_suffix_keep_the_cadence () =
       , KFR.Retry_after_observed { retry_class = KFR.Server_error; retry_after = None } )
     ; ( "provider capacity (#38061)"
       , KFR.Retry_after_observed { retry_class = KFR.Provider_capacity; retry_after = None } )
-    ; ( "provider timeout"
-      , KFR.Retry_after_observed
-          { retry_class = KFR.Provider_timeout; retry_after = None } )
     ; "model unavailable", KFR.Rotate_now { rotate = KFR.Model_unavailable }
+    ]
+;;
+
+(* A silent stream or a dropped connection heals with the clock, not with
+   another path: with nothing resting and no suffix deferred, the failure is a
+   stall the loop can run again from its start. A suffix still continues on its
+   own head. *)
+let test_a_stall_with_nothing_resting_is_a_stalled_turn () =
+  List.iter
+    (fun (label, retry_class) ->
+       let route = KFR.Retry_after_observed { retry_class; retry_after = None } in
+       check_decision label (Some (Loop.Turn_stalled { runtime_id = "lane-a" })) (decide route);
+       check_decision (label ^ " with a serving suffix")
+         (Some (Loop.Continue_on_deferred_lane { next_runtime_id = "lane-b" }))
+         (decide ~deferred_runtime_lane:deferred_lane route))
+    [ "network transient", KFR.Network_transient; "provider timeout", KFR.Provider_timeout ]
+;;
+
+let stall_limits = fun () -> 10.0, 3
+
+let settle ?(limits = stall_limits) ~stalled_turns ~cycle_status after_failure =
+  Loop.For_testing.settle_stall_retry ~now ~limits ~stalled_turns ~cycle_status after_failure
+;;
+
+let stalled = Some (Loop.Turn_stalled { runtime_id = "lane-a" })
+
+(* The stall retry runs the input again after the interval, [max] times in a
+   row; past that the cadence decides, and the count is kept so the cadence's
+   own failures do not start another run of retries. *)
+let test_a_stall_retries_at_the_interval_up_to_the_limit () =
+  let stalled_turns = ref 0 in
+  List.iter
+    (fun attempt ->
+       let count, after =
+         settle ~stalled_turns:!stalled_turns ~cycle_status:Loop.Turn_cycle_turn_failed stalled
+       in
+       stalled_turns := count;
+       check int "the count follows the stalls" attempt count;
+       match after with
+       | Some
+           (Loop.Wait_for_path_release
+              { release_at; waiting_on; basis = Masc.Keeper_turn_driver.Failure_response }) ->
+         check (float 0.001) "the input runs again after the interval" (now +. 10.0) release_at;
+         check string "the wait names the stalled runtime" "lane-a" waiting_on
+       | Some
+           ( Loop.Wait_for_path_release { basis = Masc.Keeper_turn_driver.Observed_path_rest; _ }
+           | Loop.Continue_on_deferred_lane _
+           | Loop.Turn_stalled _ )
+       | None -> fail (Printf.sprintf "stall %d did not wait the interval" attempt))
+    [ 1; 2; 3 ];
+  let count, after =
+    settle ~stalled_turns:!stalled_turns ~cycle_status:Loop.Turn_cycle_turn_failed stalled
+  in
+  check int "the count keeps rising past the limit" 4 count;
+  check_decision "past the limit the cadence decides" stalled after
+;;
+
+let test_a_limit_of_zero_keeps_the_cadence () =
+  let count, after =
+    settle ~limits:(fun () -> 10.0, 0) ~stalled_turns:0
+      ~cycle_status:Loop.Turn_cycle_turn_failed stalled
+  in
+  check int "the stall is counted" 1 count;
+  check_decision "no retry is scheduled" stalled after
+;;
+
+(* A turn that ran and did not stall ends the run of stalls; a cycle that ran
+   no turn leaves it. The limits are read only when a turn stalled. *)
+let test_the_run_of_stalls_ends_with_a_turn_that_did_not_stall () =
+  let never_read () = fail "limits are read only for a stalled turn" in
+  List.iter
+    (fun (label, cycle_status, expected) ->
+       let count, after = settle ~limits:never_read ~stalled_turns:2 ~cycle_status None in
+       check int label expected count;
+       check_decision (label ^ ": the after_failure is untouched") None after)
+    [ "a succeeded turn resets", Loop.Turn_cycle_turn_succeeded, 0
+    ; "a turn that failed otherwise resets", Loop.Turn_cycle_turn_failed, 0
+    ; "a cycle without a turn keeps the count", Loop.Turn_cycle_without_turn, 2
+    ; "a rested cycle keeps the count", Loop.Turn_cycle_rested, 2
     ]
 ;;
 
@@ -435,7 +509,7 @@ let test_rested_cycle_waits_for_its_rest () =
       (Loop.Wait_for_path_release
          { basis = Masc.Keeper_turn_driver.Observed_path_rest; release_at = _; waiting_on = _ }) ->
     fail "the rest's evidence basis was replaced"
-  | Some (Loop.Continue_on_deferred_lane _) | None ->
+  | Some (Loop.Continue_on_deferred_lane _ | Loop.Turn_stalled _) | None ->
     fail "a rested cycle did not wait for its rest"
 ;;
 
@@ -575,6 +649,22 @@ let () =
             "other failures without a suffix keep the cadence"
             `Quick
             test_other_failures_without_a_suffix_keep_the_cadence
+        ; test_case
+            "a stall with nothing resting is a stalled turn"
+            `Quick
+            test_a_stall_with_nothing_resting_is_a_stalled_turn
+        ; test_case
+            "a stall retries at the interval up to the limit"
+            `Quick
+            test_a_stall_retries_at_the_interval_up_to_the_limit
+        ; test_case
+            "a limit of zero keeps the cadence"
+            `Quick
+            test_a_limit_of_zero_keeps_the_cadence
+        ; test_case
+            "a turn that did not stall ends the run of stalls"
+            `Quick
+            test_the_run_of_stalls_ends_with_a_turn_that_did_not_stall
         ; test_case
             "a serving deferred suffix starts without another stimulus"
             `Quick

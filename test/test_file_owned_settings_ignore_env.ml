@@ -51,6 +51,8 @@ let file_owned_keys =
   ; "bootstrap.listener_retry_interval_sec"
   ; "reactive.enabled"
   ; "autonomous.wake_prompt"
+  ; "turn.stall_retry_interval_sec"
+  ; "turn.stall_retry_max"
   ; "heartbeat.snapshot_sec"
   ; "heartbeat.work_as_heartbeat"
   ; "heartbeat.sleep_chunk_sec"

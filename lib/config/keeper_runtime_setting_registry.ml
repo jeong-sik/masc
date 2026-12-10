@@ -311,6 +311,29 @@ let all =
       ~category:Heartbeat
       "Keeper heartbeat cycle interval in seconds"
   ; shipped_file_setting
+      ~range:(float_range ~min_exclusive:0.0 ~max:3600.0 ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_float (Env_config_keeper.KeeperKeepalive.stall_retry_interval_sec ())))
+      ~env_name:Env_config_keeper.KeeperKeepalive.stall_retry_interval_sec_env
+      ~toml_key:Env_config_keeper.KeeperKeepalive.stall_retry_interval_sec_toml_key
+      ~value_kind:Float
+      ~consumers:[ "Env_config_keeper.KeeperKeepalive"; "Keeper_heartbeat_loop" ]
+      ~category:Turn
+      "Seconds a Keeper waits before it runs a stalled turn's input again from the start"
+  ; shipped_file_setting
+      ~range:(int_range ~min:0 ~max:1000 ())
+      ~effective:
+        (Reader
+           (fun () -> display_int (Env_config_keeper.KeeperKeepalive.stall_retry_max ())))
+      ~env_name:Env_config_keeper.KeeperKeepalive.stall_retry_max_env
+      ~toml_key:Env_config_keeper.KeeperKeepalive.stall_retry_max_toml_key
+      ~value_kind:Integer
+      ~consumers:[ "Env_config_keeper.KeeperKeepalive"; "Keeper_heartbeat_loop" ]
+      ~category:Turn
+      "Consecutive stalled turns a Keeper runs again from the start; 0 keeps the plain cadence"
+  ; shipped_file_setting
       ~range:(int_range ~min:15 ~max:3600 ())
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperRuntime.snapshot_sec ())))
       ~env_name:Env_config_keeper.KeeperRuntime.snapshot_sec_env

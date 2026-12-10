@@ -32,25 +32,16 @@ function readResolved(reason: 'mount' | 'sse' | 'manual') {
   })
 }
 
-export interface RuntimeResolvedReading {
-  readonly observed: Observed<RuntimeResolvedPayload>
-  /** The page clock relative times count from. */
-  readonly nowUnix: number
-}
-
-export function useRuntimeResolved(): RuntimeResolvedReading {
+export function useRuntimeResolved(): Observed<RuntimeResolvedPayload> {
   const resolvedObs = resourceCache.observeKeepingLastValue<RuntimeResolvedPayload>(RUNTIME_RESOLVED_KEY).value
-  const [nowMs, setNowMs] = useState(() => Date.now())
+  // When the rest clock last looked; a look that found no rest over arms it again.
+  const [checkedAtMs, setCheckedAtMs] = useState(() => Date.now())
 
   useEffect(() => {
     void readResolved('mount')
   }, [])
 
-  // Relative times ("3분 전") count from when the document was last read.
   const fresh = resolvedObs.kind === 'value' && resolvedObs.refreshError === undefined ? resolvedObs.data : null
-  useEffect(() => {
-    if (fresh !== null) setNowMs(Date.now())
-  }, [fresh])
 
   // The cache only marks the entry stale when the server says a standing
   // moved; each reader reads again itself, as the Quotas tab does.
@@ -91,11 +82,11 @@ export function useRuntimeResolved(): RuntimeResolvedReading {
     if (delayMs === null) return undefined
     const timer = window.setTimeout(() => {
       const now = Date.now()
-      setNowMs(now)
+      setCheckedAtMs(now)
       if (someRestIsOver(standingEnds, now)) void readResolved('manual')
     }, delayMs)
     return () => window.clearTimeout(timer)
-  }, [standingEnds, nowMs])
+  }, [standingEnds, checkedAtMs])
 
-  return { observed: resolvedObs, nowUnix: nowMs / 1000 }
+  return resolvedObs
 }

@@ -3003,17 +3003,11 @@ let test_layer2_pulse_honesty_degradation_and_waiting_verifications () =
   in
   Alcotest.(check bool) "freshness_pill uses Status_attention on fleet_degradation"
     true (pill_tone = Theme.Status_attention);
-  let degraded_st : Wire_runtime.runtime_standing =
+  let degraded_st : Wire_runtime_standing.t =
     {
-      quota_rest_cause = Some "daily_quota";
-      quota_rest_until_unix = Some 1795260000.0;
-      quota_rest_reset_stated = true;
-      credential_refused_at_unix = None;
-      rate_limited = true;
-      rate_limit_resets_at_unix = None;
-      failed_attempt_failure = None;
-      failed_attempt_noted_at_unix = None;
-      failed_attempt_by = None;
+      Wire_runtime_standing.state = Wire_runtime_standing.Deferred;
+      cause = Some Wire_runtime_standing.Cause_window;
+      until = Some (1795260000.0, Wire_runtime_standing.Until_by_provider);
     }
   in
   let rt_before =

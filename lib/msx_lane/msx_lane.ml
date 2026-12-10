@@ -779,7 +779,15 @@ let step_frame ~frames =
         Ok (frame_of st, List.rev st.entries, mark))
 ;;
 
-let capture () = with_machine (fun st -> Ok (observe st, frame_of st))
+let capture () =
+  with_machine (fun st ->
+    (* DIAGNOSTIC (temporary): VDP register state and the derived mode. *)
+    let regs = Msx.vdp_regs st.m in
+    Printf.eprintf
+      "[diag-r1] pc=%04x r0=%02x r1=%02x r7=%02x mode=%s\n%!"
+      (Msx.dump_pc st.m) regs.(0) regs.(1) regs.(7)
+      (Msx.display_mode_to_string (Msx.display_mode st.m));
+    Ok (observe st, frame_of st))
 ;;
 
 type identified_capture = {

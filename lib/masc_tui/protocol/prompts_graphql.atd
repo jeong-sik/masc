@@ -1,0 +1,48 @@
+(* TUI read model for GraphQL [Query.prompts]
+   (RFC a-client-asks-by-name-and-the-shape-is-written-once §3.4).
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [prompts_graphql_query.ml] and [prompts_graphql_query.mli]. *)
+
+type prompt_operator_surface = [
+  | PRIMARY <json name="PRIMARY">
+  | FRAGMENT <json name="FRAGMENT">
+] <ocaml repr="classic">
+
+type prompt_source = [
+  | OVERRIDE <json name="OVERRIDE">
+  | FILE <json name="FILE">
+  | MISSING <json name="MISSING">
+] <ocaml repr="classic">
+
+type prompt_item = {
+  key : string;
+  category : string;
+  operator_surface <json name="operatorSurface"> : prompt_operator_surface;
+  description : string;
+  effective : string;
+  file_value <json name="fileValue"> : string nullable;
+  override_value <json name="overrideValue"> : string nullable;
+  file_path <json name="filePath"> : string nullable;
+  source : prompt_source;
+  has_override <json name="hasOverride"> : bool;
+  override_default_moved <json name="overrideDefaultMoved"> : bool;
+  char_count <json name="charCount"> : int;
+  template_variables <json name="templateVariables"> : string list;
+}
+
+type prompt_held_back = {
+  key : string;
+  bytes : int;
+  reason : string;
+}
+
+type prompt_catalog = {
+  prompts : prompt_item list;
+  held_back <json name="heldBack"> : prompt_held_back list;
+}
+
+type query_root = {
+  prompts : prompt_catalog;
+}

@@ -601,6 +601,7 @@ let test_permission_set_narrowing_denies_reads () =
       , "{ keeperTurnRecords(keeper: \"alpha\") { skippedRows } }" )
     ; ( "keeperCheckpoints"
       , "{ keeperCheckpoints(keeper: \"alpha\") { keeper } }" )
+    ; ("prompts", "{ prompts { heldBack { key } } }")
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
     ];
@@ -650,6 +651,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; "runtimeObservables"
     ; "mcpClients"
     ; "keeperToolApprovals"
+    ; "prompts"
     ; "cacheStats"
     ; "runtimeDefaults"
     ; "presets"
@@ -1979,6 +1981,7 @@ let test_runtime_defaults_query () =
       , "{ keeperCheckpoints(keeper: \"alpha\") { keeper } }" )
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
+    ; ("prompts", "{ prompts { heldBack { key } } }")
     ]
 
 (* 18. Query.taskLoop(window: $window) accepts JSON string enum variables

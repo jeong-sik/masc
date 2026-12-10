@@ -111,6 +111,7 @@ let skill_editor_delete_path = "/api/v1/skills/editor"
 let skills_refresh_path = "/api/v1/skills/refresh"
 let async_requests_path = "/api/v1/async-requests"
 let prompts_path = "/api/v1/prompts"
+let prompts_catalog_path = Prompts_graphql_query.get_path
 let presets_path = "/api/v1/presets"
 let presets_listing_path = Presets_graphql_query.get_path
 
@@ -6997,105 +6998,74 @@ let encode_prompt_set ~key ~value =
 let encode_prompt_clear ~key =
   `Assoc [ ("key", `String (String.trim key)); ("action", `String "clear") ]
 
-let decode_prompt_item item =
-  let* key = required_nonblank_string item "key" in
-  let category =
-    match optional_string_field item "category" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  let operator_surface =
-    match optional_string_field item "operator_surface" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  let description =
-    match optional_string_field item "description" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  let effective =
-    match optional_string_field item "effective" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> (
-        match optional_string_field item "current" with
-        | Ok (Some s) -> s
-        | Ok None | Error _ -> "")
-  in
-  let file_value =
-    match optional_string_field item "file_value" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  let override_value =
-    match optional_string_field item "override_value" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  let file_path =
-    match optional_nonblank_string item "file_path" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  let source =
-    match optional_nonblank_string item "source" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> "file"
-  in
-  let has_override =
-    match optional_bool_field item "has_override" with
-    | Ok (Some b) -> b
-    | Ok None | Error _ -> Option.is_some override_value
-  in
-  let override_default_moved =
-    match optional_bool_field item "override_default_moved" with
-    | Ok (Some b) -> b
-    | Ok None | Error _ -> false
-  in
-  let char_count =
-    match optional_int_field item "char_count" with
-    | Ok (Some n) -> n
-    | Ok None | Error _ -> String.length effective
-  in
-  let* template_variables = optional_string_list item "template_variables" in
-  Ok
-    {
-      key;
-      category;
-      operator_surface;
-      description;
-      effective;
-      file_value;
-      override_value;
-      file_path;
-      source;
-      has_override;
-      override_default_moved;
-      char_count;
-      template_variables;
-    }
+let prompt_operator_surface_text = function
+  | Prompts_graphql_t.PRIMARY -> "primary"
+  | Prompts_graphql_t.FRAGMENT -> "fragment"
+
+let prompt_source_text = function
+  | Prompts_graphql_t.OVERRIDE -> "override"
+  | Prompts_graphql_t.FILE -> "file"
+  | Prompts_graphql_t.MISSING -> "missing"
+
+let decode_prompt_item (row : Prompts_graphql_t.prompt_item) :
+    (prompt_item, string) result =
+  let key = String.trim row.key in
+  if String.equal key "" then Error "prompts.prompts[].key must not be blank"
+  else
+    Ok
+      {
+        key;
+        category = row.category;
+        operator_surface = prompt_operator_surface_text row.operator_surface;
+        description = row.description;
+        effective = row.effective;
+        file_value = row.file_value;
+        override_value = row.override_value;
+        file_path =
+          (match row.file_path with
+          | Some path when not (String.equal (String.trim path) "") -> Some path
+          | Some _ | None -> None);
+        source = prompt_source_text row.source;
+        has_override = row.has_override;
+        override_default_moved = row.override_default_moved;
+        char_count = row.char_count;
+        template_variables = row.template_variables;
+      }
+
+let decode_prompt_held_back (row : Prompts_graphql_t.prompt_held_back) :
+    (prompt_held_back, string) result =
+  let key = String.trim row.key in
+  if String.equal key "" then Error "prompts.heldBack[].key must not be blank"
+  else Ok { key; bytes = row.bytes; reason = row.reason }
 
 let decode_prompts_catalog json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* raw_prompts = required_list_field body "prompts" in
-  let* prompts = decode_list "prompts" decode_prompt_item raw_prompts in
-  let* raw_hb = optional_list_field body "held_back" in
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Prompts_graphql_t.query_root) =
+    try
+      Ok (Prompts_graphql_j.query_root_of_string (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("prompts GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg -> Error ("prompts GraphQL JSON error: " ^ msg)
+  in
+  let catalog = root.Prompts_graphql_t.prompts in
+  let* prompts =
+    List.fold_left
+      (fun acc row ->
+        let* xs = acc in
+        let* decoded = decode_prompt_item row in
+        Ok (decoded :: xs))
+      (Ok []) catalog.prompts
+    |> Result.map List.rev
+  in
   let* held_back =
-    decode_list "held_back"
-      (fun item ->
-        let* key = required_nonblank_string item "key" in
-        let bytes =
-          match optional_int_field item "bytes" with
-          | Ok (Some n) -> n
-          | Ok None | Error _ -> 0
-        in
-        let reason =
-          match optional_string_field item "reason" with
-          | Ok (Some r) -> r
-          | Ok None | Error _ -> ""
-        in
-        Ok { key; bytes; reason })
-      raw_hb
+    List.fold_left
+      (fun acc row ->
+        let* xs = acc in
+        let* decoded = decode_prompt_held_back row in
+        Ok (decoded :: xs))
+      (Ok []) catalog.held_back
+    |> Result.map List.rev
   in
   Ok { prompts; held_back }
 

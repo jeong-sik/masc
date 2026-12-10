@@ -47,7 +47,7 @@
     [replace_substring_all], [render_template],
     [build_resolved_from_snapshot], [resolved_of_snapshot],
     [unexpected_template_variables],
-    [prompt_item_json_of_resolved], [compare_prompt_items],
+    [listed_prompt_json],
     [registrations_of_file], [scan_prompt_directory],
     [commit_registrations], [pin_dune_sourceroot_markdown_dir],
     [validated_override], [prompt_snapshot] and [registration] types).
@@ -311,8 +311,23 @@ val set_restore_failure_observer : (unit -> unit) -> unit
 
 (** {1 Listing + JSON export} *)
 
+type listed_prompt = {
+  key : string;
+  override_default_moved : bool;
+      (** True only with an override in force whose default has changed since
+          it was written. The override still applies. *)
+  meta : prompt_meta;
+  resolution : prompt_resolution;
+}
+(** One registered prompt as a listing shows it. *)
+
+val list_prompt_items : unit -> listed_prompt list
+(** One entry per registered prompt, sorted by key. Snapshots under the
+    mutex, releases it, then reads the markdown files, so concurrent callers
+    do not serialize on disk I/O. *)
+
 val list_prompts : unit -> Yojson.Safe.t list
-(** Returns one JSON entry per registered prompt.
+(** {!list_prompt_items} as JSON, one entry per registered prompt.
     Every entry includes [authoring_issues] as a JSON array. An empty array
     reports no authoring issues; the field is never omitted.
     {!prompts_json} carries these entries unchanged in its prompt list.

@@ -741,17 +741,25 @@ let authoring_issue_json = function
         ; "source_file", `String source_file
         ]
 
-(* Variant that takes a pre-computed [resolved] record.  Used by the
-   batch listing paths that read files outside the mutex. *)
-let prompt_item_json_of_resolved ~override_default_moved key (meta : prompt_meta)
-    resolved =
+(* One registered prompt as a listing shows it: the registration, the text it
+   resolves to, and whether an override in force has been left behind by a
+   moved default. The JSON a listing sends is this record and nothing else. *)
+type listed_prompt = {
+  key : string;
+  override_default_moved : bool;
+  meta : prompt_meta;
+  resolution : prompt_resolution;
+}
+
+let listed_prompt_json (p : listed_prompt) =
+  let meta = p.meta and resolved = p.resolution in
   `Assoc
     [
-      ("key", `String key);
+      ("key", `String p.key);
       (* True only with an override in force whose default has changed since
          it was written. The override still applies; this says the text it
          replaced is not the text it replaced then. *)
-      ("override_default_moved", `Bool override_default_moved);
+      ("override_default_moved", `Bool p.override_default_moved);
       ("category", `String meta.category);
       ( "operator_surface",
         `String (Types.operator_surface_to_string meta.operator_surface) );
@@ -772,16 +780,6 @@ let prompt_item_json_of_resolved ~override_default_moved key (meta : prompt_meta
       ( "template_variables",
         `List (List.map (fun value -> `String value) meta.template_variables) );
     ]
-
-let compare_prompt_items a b =
-  let get_key = function
-    | `Assoc fields -> (
-        match List.assoc_opt "key" fields with
-        | Some (`String value) -> value
-        | _ -> "")
-    | _ -> ""
-  in
-  String.compare (get_key a) (get_key b)
 
 (* Template metadata is a live registry observation. Diagnose it while resolving
    the snapshot, so later rendering/replay never needs an Eio mutex. *)
@@ -1000,7 +998,7 @@ let validate_prompt_templates () =
 
     Concurrent callers no longer serialize on disk I/O; the only lock
     hold is the in-memory Hashtbl fold. *)
-let list_prompts () =
+let list_prompt_items () =
   (* Same first step as [validate_prompt_templates]: the listing covers
      the dune fallback directory in an unpinned process. *)
   let (_ : string option) = effective_markdown_dir () in
@@ -1023,9 +1021,14 @@ let list_prompts () =
       | Some entry ->
           override_default_moved s.snap_meta ~file_value:resolved.file_value entry
     in
-    prompt_item_json_of_resolved ~override_default_moved s.snap_key s.snap_meta
-      resolved)
-  |> List.sort compare_prompt_items
+    { key = s.snap_key
+    ; override_default_moved
+    ; meta = s.snap_meta
+    ; resolution = resolved
+    })
+  |> List.sort (fun a b -> String.compare a.key b.key)
+
+let list_prompts () = List.map listed_prompt_json (list_prompt_items ())
 
 let default_revisions () =
   let (_ : string option) = effective_markdown_dir () in

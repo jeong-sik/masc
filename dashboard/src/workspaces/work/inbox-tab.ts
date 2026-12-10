@@ -66,7 +66,9 @@ import {
 import {
   decodeGateJudgeLane,
   deleteGateApprovalRule,
+  GATE_MODES,
   normalizeGateDecisionSource,
+  normalizeGateModeValue,
   retryGateAutoJudge,
   setExternalGateMode,
   setGateMode,
@@ -223,12 +225,6 @@ function decodeResolvedAuditRow(row: unknown): GateResolvedAuditRow | null {
   }
 }
 
-const GATE_MODES: readonly GateMode[] = ['manual', 'auto_judge', 'always_allow']
-
-function parseGateModeValue(raw: unknown): GateMode | null {
-  return GATE_MODES.find((mode) => mode === raw) ?? null
-}
-
 /** A Gate mode in the words a person reads; the server keeps its own name. */
 function gateModeLabel(mode: GateMode): string {
   switch (mode) {
@@ -283,7 +279,7 @@ function decodeApprovalRuleRow(raw: unknown): KeeperApprovalRule | null {
 
 function decodeGateModeEntry(raw: unknown): { mode: GateMode | null; error: string | null } {
   if (!isRecord(raw)) return { mode: null, error: null }
-  const mode = parseGateModeValue(raw.mode)
+  const mode = normalizeGateModeValue(raw.mode)
   const state = typeof raw.state === 'string' ? raw.state : null
   if (state !== null && state !== 'ready') {
     const detail = asNonEmptyString(raw.read_error) ?? asNonEmptyString(raw.reason) ?? state
@@ -2152,7 +2148,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                   onChange=${(e: SyntheticEvent) => {
                     const sel = e.target as HTMLSelectElement
                     const prev = gate.gateMode
-                    const next = parseGateModeValue(sel.value)
+                    const next = normalizeGateModeValue(sel.value)
                     if (!next || !prev || next === prev) return
                     if (next === 'always_allow') {
                       sel.value = prev
@@ -2204,7 +2200,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                   onChange=${(e: SyntheticEvent) => {
                     const sel = e.target as HTMLSelectElement
                     const prev = gate.externalGateMode
-                    const next = parseGateModeValue(sel.value)
+                    const next = normalizeGateModeValue(sel.value)
                     if (!next || !prev || next === prev) return
                     if (next === 'always_allow') {
                       sel.value = prev

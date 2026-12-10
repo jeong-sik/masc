@@ -62,7 +62,7 @@ type keeper_toml_error_kind =
   | Profile_error
   | Invalid_name
   | Declaration_not_found of string
-  | Unknown_deny_tool of string list
+  | Unknown_deny_tool of { tools : string list; declared_group : string option }
 
 type keeper_toml_load_error =
   Keeper_types_profile_toml.keeper_toml_load_error =
@@ -143,6 +143,18 @@ end
 (** [Error] says why the keepers directory could not be listed: the snapshot
     then holds no names, and that does not mean there are no Keepers. *)
 val snapshot_keepers_listing : keeper_profile_snapshot -> (unit, string) result
+
+(** What one file that claims a Keeper name says about its group, read even
+    when the snapshot refuses the declaration. *)
+type declared_group_reading =
+  | Group_declared of string option
+      (** The file says: its [keeper.group], [None] when it names none. *)
+  | Group_not_read
+      (** The file could not be read or parsed far enough to say. *)
+
+(** Every file that claims [name], in file order; [[]] when none does. *)
+val snapshot_declared_groups :
+  keeper_profile_snapshot -> string -> declared_group_reading list
 val snapshot_configured_keeper_names : keeper_profile_snapshot -> string list
 val snapshot_keeper_declaration :
   keeper_profile_snapshot -> string -> (keeper_declaration, keeper_toml_load_error) result

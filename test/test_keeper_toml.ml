@@ -1646,7 +1646,9 @@ let test_unknown_deny_tool_refuses_load () =
     expect_profile_load_error
       ~base_path
       ~keeper_name:"denier"
-      ~kind:(KTP.Unknown_deny_tool [ "no-such-tool" ])
+      ~kind:
+        (KTP.Unknown_deny_tool
+           { tools = [ "no-such-tool" ]; declared_group = None })
       ~failing_path:path
   in
   check bool "detail names the unnamed entry" true

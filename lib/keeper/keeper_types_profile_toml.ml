@@ -4,14 +4,16 @@ include Keeper_types_profile_toml_parser
    [Unknown_deny_tool] the deny entries no descriptor offers the model. Both
    used to be silent: a missing declaration loaded as empty defaults and an
    unnamed deny entry logged a WARN row at turn setup while denying nothing
-   (audit F386, F087). *)
+   (audit F386, F087). [Unknown_deny_tool] also carries the group the file
+   declares, which parsed before the check: a reader of the roster can then
+   tell which group the refused Keeper would sit in. *)
 type keeper_toml_error_kind =
   | Read_error
   | Parse_error
   | Profile_error
   | Invalid_name
   | Declaration_not_found of string
-  | Unknown_deny_tool of string list
+  | Unknown_deny_tool of { tools : string list; declared_group : string option }
 
 type keeper_toml_load_error =
   { keeper_path : string
@@ -72,7 +74,7 @@ let load_profile_doc_content ~path content =
         | [] -> Ok (doc, defaults)
         | unknown ->
           error
-            (Unknown_deny_tool unknown)
+            (Unknown_deny_tool { tools = unknown; declared_group = defaults.group })
             (Printf.sprintf
                "keeper.tools.deny names tools no descriptor offers the model: %s"
                (String.concat ", " unknown))))

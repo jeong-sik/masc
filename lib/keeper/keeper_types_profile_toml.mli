@@ -7,8 +7,9 @@ type keeper_toml_error_kind =
   | Invalid_name
   | Declaration_not_found of string
       (** The keeper name that has no [keepers/<name>.toml]. *)
-  | Unknown_deny_tool of string list
-      (** [keeper.tools.deny] entries no descriptor offers the model. *)
+  | Unknown_deny_tool of { tools : string list; declared_group : string option }
+      (** [keeper.tools.deny] entries no descriptor offers the model, and the
+          [keeper.group] the file declares. *)
 
 type keeper_toml_load_error =
   { keeper_path : string

@@ -234,12 +234,17 @@ let load_keeper_profile_defaults_result_for_base_path ~base_path name =
   Result.bind (load_keeper_declaration_for_base_path ~base_path name)
     (fun declaration -> declaration.profile_defaults)
 
+type declared_group_reading =
+  | Group_declared of string option
+  | Group_not_read
+
 type keeper_profile_snapshot =
   { base_path : string
   ; keepers_listing : (unit, string) result
   ; configured_names : string list
   ; declarations_by_name :
       (string * (keeper_declaration, keeper_toml_load_error) result) list
+  ; declared_groups_by_name : (string * declared_group_reading list) list
   }
 
 let duplicate_claim_error ~name ~first ~others =
@@ -253,6 +258,46 @@ let duplicate_claim_error ~name ~first ~others =
           name
           (String.concat ", " (first :: others))
     }
+
+(* The group a file declares, read even when its declaration is refused: a
+   file refused for its deny list parsed its group before the check. *)
+let declared_group_of_discovery = function
+  | Loaded { defaults; _ } -> Group_declared defaults.group
+  | Invalid { error = { kind = Unknown_deny_tool { declared_group; _ }; _ }; _ } ->
+    Group_declared declared_group
+  | Invalid
+      { error =
+          { kind =
+              ( Read_error | Parse_error | Profile_error | Invalid_name
+              | Declaration_not_found _ )
+          ; _
+          }
+      ; _
+      } ->
+    Group_not_read
+
+(* Each name with the group every file that claims it declares, in file
+   order. A name two files claim, or a file whose keeper.name differs from
+   its file name, lists each claim. *)
+let index_declared_groups declarations =
+  List.fold_left
+    (fun acc (path, discovery) ->
+      let file_name = Filename.remove_extension (Filename.basename path) in
+      let reading = declared_group_of_discovery discovery in
+      let names =
+        match discovery with
+        | Loaded { keeper_name; _ } when not (String.equal keeper_name file_name) ->
+          [ file_name; keeper_name ]
+        | Loaded _ | Invalid _ -> [ file_name ]
+      in
+      List.fold_left
+        (fun acc name ->
+          match List.assoc_opt name acc with
+          | Some readings ->
+            (name, readings @ [ reading ]) :: List.remove_assoc name acc
+          | None -> (name, [ reading ]) :: acc)
+        acc names)
+    [] declarations
 
 let index_keeper_profile_declarations declarations =
   let claims =
@@ -304,6 +349,8 @@ let index_keeper_profile_declarations declarations =
 ;;
 
 let snapshot_keepers_listing snapshot = snapshot.keepers_listing
+let snapshot_declared_groups snapshot name =
+  Option.value ~default:[] (List.assoc_opt name snapshot.declared_groups_by_name)
 let snapshot_configured_keeper_names snapshot = snapshot.configured_names
 let snapshot_keeper_declaration snapshot name =
   match List.assoc_opt name snapshot.declarations_by_name with
@@ -802,6 +849,7 @@ let read_keeper_profile_snapshot_with ~after_read ~base_path =
           |> List.map (fun (_, discovery) -> keeper_toml_discovery_name discovery)
           |> List.sort_uniq String.compare
       ; declarations_by_name = index_keeper_profile_declarations declarations
+      ; declared_groups_by_name = index_declared_groups declarations
       }
     in
     let holdable =

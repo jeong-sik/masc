@@ -397,6 +397,34 @@
   cursor: not-allowed;
 }
 
+/* 보기's module list: a patch can name dozens of Keepers, so the list scrolls inside the menu. */
+.pb-popover.pb-popover--modules {
+  max-width: min(92vw, 360px);
+  max-height: min(64vh, 440px);
+  overflow-y: auto;
+  gap: 2px;
+}
+
+.pb-pop-item.pb-pop-item--check {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+}
+
+.pb-pop-item--check .pb-pop-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pb-pop-check-mark {
+  flex: 0 0 1em;
+  color: var(--pb-orange);
+  text-align: center;
+}
+
 .pb-popover.pb-popover--presets {
   min-width: 396px;
   max-width: min(92vw, 460px);

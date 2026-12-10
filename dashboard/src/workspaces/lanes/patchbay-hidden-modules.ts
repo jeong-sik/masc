@@ -1,0 +1,156 @@
+/**
+ * The modules a reader took off a patch's 보기, kept per patch in this browser.
+ *
+ * 보기 draws the modules a patch's cables name. A patch with many Keepers and groups is still
+ * crowded, so a reader can hide a module there: its card leaves the shelf and its cables go with
+ * it, while the 상태 sentence and the chips still count every cable. The choice is how this reader
+ * looks at the patch, not part of the patch, so it stays in localStorage and never reaches the
+ * server. 편집 always draws every module.
+ */
+
+import { persistentSignal } from '../../lib/persisted-ui-signal'
+import { DOMAIN_SOURCES, parseModuleAddr, type ParsedModuleAddr } from './patchbay-model'
+
+/**
+ * Patch id → the module keys (`moduleAddrKey`) hidden from its 보기. A map, not an object: a patch id is any
+ * slug, and `constructor` is one.
+ */
+export type HiddenModules = ReadonlyMap<string, readonly string[]>
+
+/**
+ * Reads the stored record. A patch id whose value is not a list of strings is dropped, and so
+ * is the whole record when it is not an object: a stale entry must not hide a module no one hid.
+ */
+export function parseHiddenModules(raw: string): HiddenModules {
+  const value: unknown = JSON.parse(raw)
+  const out = new Map<string, readonly string[]>()
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return out
+  for (const [patchId, keys] of Object.entries(value)) {
+    if (!Array.isArray(keys)) continue
+    const strings = keys.filter((key): key is string => typeof key === 'string')
+    if (strings.length > 0) out.set(patchId, strings)
+  }
+  return out
+}
+
+export function serializeHiddenModules(record: HiddenModules): string {
+  return JSON.stringify(Object.fromEntries(record))
+}
+
+export const hiddenModulesByPatch = persistentSignal<HiddenModules>({
+  key: 'dashboard:patchbay-hidden-modules',
+  defaultValue: new Map(),
+  serialize: serializeHiddenModules,
+  deserialize: parseHiddenModules,
+})
+
+export function hiddenIn(record: HiddenModules, patchId: string): ReadonlySet<string> {
+  return new Set(record.get(patchId) ?? [])
+}
+
+function withPatch(record: HiddenModules, patchId: string, keys: ReadonlySet<string>): HiddenModules {
+  const next = new Map(record)
+  if (keys.size === 0) next.delete(patchId)
+  else next.set(patchId, [...keys].sort())
+  return next
+}
+
+/**
+ * The record with one module hidden or shown again. A key the patch no longer wires is dropped on the way:
+ * the menu cannot show it, and kept it would hide the module again the day a cable names it once more.
+ */
+export function withModuleHidden(
+  record: HiddenModules,
+  patchId: string,
+  wired: ReadonlySet<string>,
+  moduleKey: string,
+  hidden: boolean,
+): HiddenModules {
+  const keys = new Set([...hiddenIn(record, patchId)].filter((key) => wired.has(key)))
+  if (hidden) keys.add(moduleKey)
+  else keys.delete(moduleKey)
+  return withPatch(record, patchId, keys)
+}
+
+/** The record with only the hidden keys a saved patch still wires. Returns the same record when none goes. */
+export function withOnlyWired(record: HiddenModules, patchId: string, wired: ReadonlySet<string>): HiddenModules {
+  const stored = hiddenIn(record, patchId)
+  const kept = new Set([...stored].filter((key) => wired.has(key)))
+  return kept.size === stored.size ? record : withPatch(record, patchId, kept)
+}
+
+/** The record without the patch: every module shown again, or the patch deleted. */
+export function withoutPatch(record: HiddenModules, patchId: string): HiddenModules {
+  return withPatch(record, patchId, new Set())
+}
+
+/** 보기's shelf scope: the modules the cables name, less the ones the reader hid. */
+export function shownScope(wired: ReadonlySet<string>, hidden: ReadonlySet<string>): ReadonlySet<string> {
+  if (hidden.size === 0) return wired
+  return new Set([...wired].filter((key) => !hidden.has(key)))
+}
+
+function kindLabel(addr: ParsedModuleAddr): string {
+  switch (addr.kind) {
+    case 'keeper':
+      return 'Keeper'
+    case 'group':
+      return '그룹'
+    case 'addon':
+      return 'Add-on'
+    case 'domain':
+      return '기본 이벤트'
+    case 'utility':
+      return '논리 제어'
+    case 'tool':
+      return '도구'
+  }
+}
+
+function nameOf(addr: ParsedModuleAddr, groupNameById: ReadonlyMap<string, string>): string {
+  switch (addr.kind) {
+    case 'keeper':
+      return addr.name
+    case 'group':
+      return groupNameById.get(addr.id) || addr.id
+    case 'addon':
+      // Two runs can install the same Add-on, so the list names it by both, as its card does.
+      return `${addr.installationId} (${addr.runId})`
+    case 'domain':
+      return DOMAIN_SOURCES.find((source) => source.source === addr.source)?.label ?? addr.source
+    case 'utility':
+      return addr.id
+    case 'tool':
+      return addr.name
+  }
+}
+
+export interface ModuleListItem {
+  readonly key: string
+  readonly label: string
+}
+
+/**
+ * The modules 보기 can hide, in the order the shelves draw them: sources and controls on top,
+ * then groups and Keepers. Every key comes from `moduleAddrKey` of a parsed address, so it parses back.
+ */
+export function moduleListItems(
+  wired: ReadonlySet<string>,
+  groupNameById: ReadonlyMap<string, string>,
+): readonly ModuleListItem[] {
+  const order: Record<ParsedModuleAddr['kind'], number> = {
+    domain: 0,
+    tool: 1,
+    addon: 2,
+    utility: 3,
+    group: 4,
+    keeper: 5,
+  }
+  return [...wired]
+    .flatMap((key) => {
+      const addr = parseModuleAddr(key)
+      return addr === null ? [] : [{ key, label: `${kindLabel(addr)} · ${nameOf(addr, groupNameById)}`, rank: order[addr.kind] }]
+    })
+    .sort((a, b) => a.rank - b.rank || a.label.localeCompare(b.label))
+    .map(({ key, label }) => ({ key, label }))
+}

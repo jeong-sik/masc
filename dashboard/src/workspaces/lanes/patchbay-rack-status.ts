@@ -185,6 +185,22 @@ function sentenceShareOf(state: CableFlowState): 'flowing' | 'blocked' | 'silent
   }
 }
 
+/**
+ * One patch's line in the patch list: on or off, the last pass, and the cables passing, blocked or
+ * from a silent jack. It leaves out why a cable is blocked; the 상태 row says that for the open patch.
+ */
+export function patchListLine(parts: PatchStatusParts): string {
+  return [
+    parts.power,
+    parts.lastPass,
+    parts.flowing,
+    parts.blockedCount > 0 ? `차단 ${parts.blockedCount}` : null,
+    parts.silent,
+  ]
+    .filter((part): part is string => part !== null)
+    .join(PATCH_STATUS_SEPARATOR)
+}
+
 /** The parts of the 상태 sentence, in the order they are read. */
 export function readPatchStatus(input: PatchStatusInput): PatchStatusParts {
   let newest: number | null = null

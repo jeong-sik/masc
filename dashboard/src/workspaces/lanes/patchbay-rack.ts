@@ -148,6 +148,15 @@ import {
   type PatchbayTransport,
 } from './patchbay-relay'
 import { defaultRackMode, onShelf, rackScopeOf, unusedOnShelf, type RackMode } from './patchbay-rack-scope'
+import {
+  hiddenIn,
+  hiddenModulesByPatch,
+  moduleListItems,
+  shownScope,
+  withModuleHidden,
+  withOnlyWired,
+  withoutPatch,
+} from './patchbay-hidden-modules'
 import { ModuleSummaryLayer, useModuleSummary, type ModuleSummaryInput } from './patchbay-module-summary'
 import {
   chipBlockedReasons,
@@ -157,6 +166,7 @@ import {
   PATCH_STATUS_SEPARATOR,
   patchStatusSentence,
   patchStatusTail,
+  patchListLine,
   readPatchStatus,
 } from './patchbay-rack-status'
 import {
@@ -246,7 +256,10 @@ export interface PatchbayRackProps {
 }
 
 type PortTone = 'orange' | 'blue' | 'ochre' | 'green' | 'stalled'
-type OpenPopover = 'head' | 'preset' | 'walkthrough' | 'add' | 'filter' | null
+type OpenPopover = 'head' | 'preset' | 'walkthrough' | 'add' | 'filter' | 'modules' | null
+
+/** A patch the list reads is not on the rack, so none of its cables carries a 통과 미리보기 pulse. */
+const NO_PULSE: ReadonlySet<string> = new Set()
 
 const REFRESH_KEPT_EDITS_NOTICE = '목록을 다시 읽었습니다. 저장하지 않은 변경은 그대로 두었습니다.'
 
@@ -1306,6 +1319,22 @@ export function PatchbayRack(props: PatchbayRackProps) {
     [activeFlowId, flowChips],
   )
 
+  const wiredModuleKeys = useMemo(() => rackScopeOf(cables), [cables])
+  // The modules this reader hid from a saved patch's 보기. A preview, a walkthrough or a new patch opens in 편집.
+  const hiddenPatchId = activePresetId === null && activeWalkthroughId === null && !isNewPatch ? draft?.id ?? null : null
+  const hiddenRecord = hiddenModulesByPatch.value
+  const hiddenModules = useMemo(
+    () => (hiddenPatchId === null ? new Set<string>() : hiddenIn(hiddenRecord, hiddenPatchId)),
+    [hiddenRecord, hiddenPatchId],
+  )
+  // 보기 draws the cables' ends less the hidden ones; 편집 still marks every module the cables do not name.
+  const shelfScope = useMemo(
+    () => (viewing ? shownScope(wiredModuleKeys, hiddenModules) : wiredModuleKeys),
+    [viewing, wiredModuleKeys, hiddenModules],
+  )
+  const hiddenOnShelf = [...hiddenModules].filter((key) => wiredModuleKeys.has(key)).length
+  const moduleItems = useMemo(() => moduleListItems(wiredModuleKeys, groupNameById), [wiredModuleKeys, groupNameById])
+
   const focusedCableIds = useMemo<ReadonlySet<string> | null>(
     () => (activeFlowChip !== null ? new Set(activeFlowChip.cableIds) : null),
     [activeFlowChip],
@@ -1329,15 +1358,16 @@ export function PatchbayRack(props: PatchbayRackProps) {
     return sockets
   }, [activeFlowChip, hoveredCableId, selectedCableId, goalScope.visibleCables])
 
+  // A focus on modules the reader hid from 보기 has nothing drawn to light, so it dims nothing either.
   const focusedModuleKeys = useMemo<ReadonlySet<string> | null>(() => {
     if (focusedSocketKeys === null) return null
     const mods = new Set<string>()
     for (const jack of focusedSocketKeys) {
       const k = extractJackModuleKey(jack)
-      if (k !== null) mods.add(k)
+      if (k !== null && !hiddenModules.has(k)) mods.add(k)
     }
-    return mods
-  }, [focusedSocketKeys])
+    return mods.size === 0 ? null : mods
+  }, [focusedSocketKeys, hiddenModules])
 
   const wiredJacks = useMemo(() => {
     const set = new Set<string>()
@@ -1348,7 +1378,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
     return set
   }, [cables])
 
-  const wiredModuleKeys = useMemo(() => rackScopeOf(cables), [cables])
 
   const allTools = useMemo(
     () => mergeWiredTools(mergeWalkthroughTools(snapshot?.availableTools ?? [], activeWalkthrough), cables),
@@ -1897,6 +1926,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setSaving(false)
     setPresetProgress(null)
     const savedPatch = presetSave.patch
+    forgetUnwiredHidden(savedPatch)
     setSnapshot((prev) => {
       if (prev === null) return prev
       const updatedGroups = mergeGroupAndRoleProgress(prev.groups, createdGroups, assignedPairs)
@@ -2055,6 +2085,24 @@ export function PatchbayRack(props: PatchbayRackProps) {
   /** Resolves to true when the patch on the rack was written. A preset
    *  preview does not get here: its save button is off, and 「이 프리셋 적용」
    *  writes it together with the groups it needs. */
+  // Hiding a module takes away what the reader had open in it: a member's card under a hidden group, and the
+  // selected cable when one of its ends is hidden. Left set, they would come back unseen with the module.
+  const forgetFocusInto = (moduleKey: string) => {
+    const group = groups.find((g) => moduleAddrKey({ kind: 'group', id: g.id }) === moduleKey)
+    if (group !== undefined && group.members.some((m) => `${group.id}:${m.name}` === openKeeperKey)) {
+      setOpenKeeperKey(null)
+    }
+    const selected = cables.find((c) => c.id === selectedCableId)
+    if (selected !== undefined && [selected.fromJack, selected.toJack].some((jack) => extractJackModuleKey(jack) === moduleKey)) {
+      setSelectedCableId(null)
+    }
+  }
+
+  // A saved patch keeps only the hidden modules its cables still name, so one wired again later is drawn.
+  const forgetUnwiredHidden = (saved: PatchbayPatch) => {
+    hiddenModulesByPatch.value = withOnlyWired(hiddenModulesByPatch.peek(), saved.id, rackScopeOf(saved.cables))
+  }
+
   const handleSavePatch = async (): Promise<boolean> => {
     if (draft === null || isReadOnly || inWalkthrough || saving) return false
     if (hooksBlockSave) {
@@ -2100,6 +2148,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       }
       case 'saved': {
         const saved = res.value.patch
+        forgetUnwiredHidden(saved)
         setSnapshot((prev) => {
           if (prev === null) return prev
           const exists = prev.patches.some((p) => p.id === saved.id)
@@ -2174,6 +2223,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
     switch (res.value.kind) {
       case 'deleted': {
         const deletedId = res.value.id
+        // A patch saved later under the same id starts with every module shown.
+        hiddenModulesByPatch.value = withoutPatch(hiddenModulesByPatch.peek(), deletedId)
         const remaining = patches.filter((p) => p.id !== deletedId)
         setSnapshot((prev) => (prev ? { ...prev, patches: remaining } : prev))
         const next = remaining[0] ?? null
@@ -2574,14 +2625,14 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
   // The modules each shelf draws: every one in 편집, the cables' ends in 보기.
   const addonKey = (a: PatchbayAddonPort) => moduleAddrKey({ kind: 'addon', runId: a.runId, installationId: a.installationId })
-  const shelfSources = onShelf(rackMode, wiredModuleKeys, DOMAIN_SOURCES, (d) => moduleAddrKey({ kind: 'domain', source: d.source }))
-  const shelfTopAddons = onShelf(rackMode, wiredModuleKeys, topAddons, addonKey)
-  const shelfBotAddons = onShelf(rackMode, wiredModuleKeys, botAddons, addonKey)
-  const shelfTools = onShelf(rackMode, wiredModuleKeys, filteredTools, (t) => moduleAddrKey({ kind: 'tool', name: t.toolName }))
-  const shelfUtilities = onShelf(rackMode, wiredModuleKeys, utilities, (u) => moduleAddrKey({ kind: 'utility', id: u.id }))
-  const shelfGroups = onShelf(rackMode, wiredModuleKeys, groups, (g) => moduleAddrKey({ kind: 'group', id: g.id }))
-  const shelfKeepers = onShelf(rackMode, wiredModuleKeys, directKeepers, (k) => moduleAddrKey({ kind: 'keeper', name: k.name }))
-  const unusedCard = (keys: readonly string[]) => (unusedOnShelf(rackMode, wiredModuleKeys, keys) ? 'true' : 'false')
+  const shelfSources = onShelf(rackMode, shelfScope, DOMAIN_SOURCES, (d) => moduleAddrKey({ kind: 'domain', source: d.source }))
+  const shelfTopAddons = onShelf(rackMode, shelfScope, topAddons, addonKey)
+  const shelfBotAddons = onShelf(rackMode, shelfScope, botAddons, addonKey)
+  const shelfTools = onShelf(rackMode, shelfScope, filteredTools, (t) => moduleAddrKey({ kind: 'tool', name: t.toolName }))
+  const shelfUtilities = onShelf(rackMode, shelfScope, utilities, (u) => moduleAddrKey({ kind: 'utility', id: u.id }))
+  const shelfGroups = onShelf(rackMode, shelfScope, groups, (g) => moduleAddrKey({ kind: 'group', id: g.id }))
+  const shelfKeepers = onShelf(rackMode, shelfScope, directKeepers, (k) => moduleAddrKey({ kind: 'keeper', name: k.name }))
+  const unusedCard = (keys: readonly string[]) => (unusedOnShelf(rackMode, shelfScope, keys) ? 'true' : 'false')
   const domainOnShelf = showDomain && shelfSources.length > 0
   // In 편집 the tools card stays when no tool matches the search, to say so.
   const toolsOnShelf = showTools && (!viewing || shelfTools.length > 0)
@@ -3662,7 +3713,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             `}
           </div>
           <h3 className="pb-strip-title">${KEEPERS_CARD_TITLE}</h3>
-          <p className="pb-strip-sub">${viewing ? `이 패치가 부르는 ${shelfKeepers.length}명` : `${directKeepers.length}명 등록`}</p>
+          <p className="pb-strip-sub">${viewing ? `이 패치가 부르는 ${directKeepers.filter((k) => k.wired).length}명` : `${directKeepers.length}명 등록`}</p>
           ${renderHookPills(insertsByOwner.forKeepers)}
         </div>
       </article>
@@ -3735,11 +3786,33 @@ export function PatchbayRack(props: PatchbayRackProps) {
     [cables, utilities, gateContext, groups, nowSec, producedByJack, pulsingCableSet],
   )
 
+  // Each other saved patch's state, said in the patch list the way the 상태 row says it for the open one.
+  const patchListStatus = useMemo(() => {
+    const lines = new Map<string, string>()
+    const outJacks = snapshot?.outJacks ?? []
+    // The saved patches run on the server's groups. A preview or a walkthrough draws its own on the rack, so
+    // the list does not read the rack's groups.
+    const liveContext: GateEvalContext = { groups: liveGroups, goalPhases }
+    const liveNames = new Map(liveGroups.map((g) => [g.id, g.name || formatSlugTitle(g.id)]))
+    for (const p of patches) {
+      // Each saved patch answers for its own cables' jacks, as the open one does on the rack.
+      const rings = jackRingsFor(outJacks, p.cables)
+      const states = drawnCableStates(
+        p.cables,
+        { utilities: p.utilities, gateContext: liveContext, groups: liveGroups, nowSec, producedByJack: rings },
+        NO_PULSE,
+      )
+      const parts = readPatchStatus({ enabled: p.enabled, cables: p.cables, states, utilities: p.utilities, groupNameById: liveNames, nowSec })
+      lines.set(p.id, patchListLine(parts))
+    }
+    return lines
+  }, [patches, snapshot?.outJacks, liveGroups, goalPhases, nowSec])
+
   const expandedSig = [...expandedStrips].sort().join(',')
   const layoutSignature = [
     rackMode,
     // In 보기 the shelves hold the modules the cables name; a cable added elsewhere adds a card to measure.
-    viewing ? [...wiredModuleKeys].sort().join(',') : '',
+    viewing ? [...shelfScope].sort().join(',') : '',
     activePresetId ?? '',
     draft?.id ?? '',
     draft?.archetype ?? '',
@@ -4446,10 +4519,13 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 `}
                 ${patches.map((p) => {
                   // The patch on the rack is listed under the name the reader gave it, saved or not.
-                  const shown = draft !== null && activePreset === null && !isNewPatch && p.id === draft.id ? draft : p
+                  const onRack = draft !== null && activePreset === null && !isNewPatch && p.id === draft.id
+                  const shown = onRack ? draft : p
+                  // The 상태 row beside the list already says how the open patch is doing.
+                  const status = onRack ? undefined : patchListStatus.get(p.id)
                   return html`
                     <option key=${p.id} value=${p.id}>
-                      ${shown.name || shown.id}${patchRequiresOperatorAuthority(p) ? ' (운영자 전용)' : ''}
+                      ${shown.name || shown.id}${patchRequiresOperatorAuthority(p) ? ' (운영자 전용)' : ''}${status === undefined ? '' : `${PATCH_STATUS_SEPARATOR}${status}`}
                     </option>
                   `
                 })}
@@ -4887,6 +4963,72 @@ export function PatchbayRack(props: PatchbayRackProps) {
               `}
             </div>
 
+            ${viewing && rackView === 'shelf' && hiddenPatchId !== null && moduleItems.length > 0 && html`
+              <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  className="pb-btn pb-btn--quiet"
+                  data-testid="pb-modules-menu-btn"
+                  aria-expanded=${openPopover === 'modules'}
+                  aria-pressed=${hiddenOnShelf > 0}
+                  title="보기에 그릴 모듈을 골라요. 고른 것은 패치마다 이 브라우저에만 남아요"
+                  onClick=${() => setOpenPopover((p) => (p === 'modules' ? null : 'modules'))}
+                >
+                  모듈${hiddenOnShelf > 0 ? ` (숨김 ${hiddenOnShelf})` : ''} ▾
+                </button>
+                ${openPopover === 'modules' && html`
+                  <div
+                    className="pb-popover pb-popover--wide pb-popover--end pb-popover--modules"
+                    role="menu"
+                    aria-label="보기에 그릴 모듈"
+                    data-testid="pb-modules-menu"
+                  >
+                    <span className="pb-bar-label">보기에 그릴 모듈</span>
+                    ${moduleItems.map((item) => {
+                      const shown = !hiddenModules.has(item.key)
+                      return html`
+                        <button
+                          key=${item.key}
+                          type="button"
+                          role="menuitemcheckbox"
+                          className="pb-pop-item pb-pop-item--check"
+                          data-testid=${`pb-module-toggle-${item.key}`}
+                          aria-checked=${shown}
+                          title=${item.label}
+                          onClick=${() => {
+                            hiddenModulesByPatch.value = withModuleHidden(
+                              hiddenModulesByPatch.peek(),
+                              hiddenPatchId,
+                              wiredModuleKeys,
+                              item.key,
+                              shown,
+                            )
+                            if (shown) forgetFocusInto(item.key)
+                          }}
+                        >
+                          <span className="pb-pop-check-mark" aria-hidden="true">${shown ? '✓' : ''}</span>
+                          <span className="pb-pop-title">${item.label}</span>
+                        </button>
+                      `
+                    })}
+                    ${hiddenOnShelf > 0 && html`
+                      <div className="pb-pop-sep" role="separator"></div>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="pb-pop-item"
+                        data-testid="pb-modules-show-all"
+                        onClick=${() => {
+                          hiddenModulesByPatch.value = withoutPatch(hiddenModulesByPatch.peek(), hiddenPatchId)
+                        }}
+                      >
+                        <span className="pb-pop-title">모두 보이기</span>
+                      </button>
+                    `}
+                  </div>
+                `}
+              </div>
+            `}
             ${draft !== null && html`
               <div className="pb-seg-group" role="group" aria-label="랙 보기" data-testid="pb-view-toggle">
                 <button

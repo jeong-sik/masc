@@ -96,6 +96,7 @@ import {
 } from './patchbay-walkthrough'
 import { JACK_DRAG_START_DISTANCE_PX } from './patchbay-jack-drag'
 import { forgetUnsavedPatch, keepUnsavedPatch } from './patchbay-drafts'
+import { hiddenModulesByPatch } from './patchbay-hidden-modules'
 import {
   HOOKS_BLOCK_SAVE_MESSAGE,
   HOOKS_BLOCK_SAVE_OPERATOR_MESSAGE,
@@ -3872,6 +3873,10 @@ describe('PatchbayRack DOM integration', () => {
       })
     }
     const mode = () => onRack('pb-mode-toggle')?.dataset.mode
+    // What a reader hid lives in this browser across tests; each test starts with every module shown.
+    afterEach(() => {
+      hiddenModulesByPatch.value = new Map()
+    })
 
     it('opens a saved patch with cables in 보기 and draws only the modules its cables name', async () => {
       await mountRack(handoffSnapshot())
@@ -3907,6 +3912,98 @@ describe('PatchbayRack DOM integration', () => {
       expect(onRack('patchbay-cable-strip')).not.toBeNull()
       expect(onRack('pb-cable-unplug')).toBeNull()
       expect((onRack('pb-wake-NOW') as HTMLButtonElement).disabled).toBe(true)
+    })
+
+    it('hides a module from this patch’s 보기, remembers it per patch, and draws it again in 편집', async () => {
+      // Another patch's choice is its own: it hides nothing here.
+      hiddenModulesByPatch.value = new Map([['blank-rack', ['keeper:wkbl-front']]])
+      await mountRack(handoffSnapshot())
+      const titles = () => [...container.querySelectorAll('[data-testid^="pb-module-toggle-"] .pb-pop-title')]
+        .map((el) => el.textContent)
+      const drawnCables = () => container.querySelectorAll('[data-cable-id]').length
+      const statusLine = () => onRack('pb-status-line')?.textContent
+
+      // The patch list says how the other patch is doing; the 상태 row beside it speaks for the open one.
+      const options = [...container.querySelectorAll<HTMLOptionElement>('[data-testid="patchbay-patch-select"] option')]
+        .map((option) => option.textContent?.replace(/\s+/g, ' ').trim())
+      expect(options).toEqual(['WKBL 넘겨주기', 'blank-rack · 켜짐 · 마지막 통과 아직 없음'])
+
+      expect(onRack('pb-jack-keeper:wkbl-front.in.inbox')).not.toBeNull()
+      expect(onRack('pb-modules-menu-btn')?.textContent?.trim()).toBe('모듈 ▾')
+      await press('pb-modules-menu-btn')
+      expect(titles()).toEqual(['기본 이벤트 · 검증', 'Keeper · wkbl-data', 'Keeper · wkbl-front', 'Keeper · wkbl-web-leader'])
+
+      const cablesBefore = drawnCables()
+      const statusBefore = statusLine()
+      await press('pb-module-toggle-keeper:wkbl-front')
+      expect(onRack('pb-jack-keeper:wkbl-front.in.inbox')).toBeNull()
+      expect(onRack('pb-jack-keeper:wkbl-data.in.inbox')).not.toBeNull()
+      // Its cable goes with it; the 상태 row still counts every cable.
+      expect(drawnCables()).toBe(cablesBefore - 1)
+      expect(statusLine()).toBe(statusBefore)
+      expect(onRack('pb-module-toggle-keeper:wkbl-front')?.getAttribute('aria-checked')).toBe('false')
+      expect(onRack('pb-modules-menu-btn')?.textContent?.trim()).toBe('모듈 (숨김 1) ▾')
+      expect(hiddenModulesByPatch.peek()).toEqual(new Map([
+        ['blank-rack', ['keeper:wkbl-front']],
+        ['wkbl-handoff', ['keeper:wkbl-front']],
+      ]))
+
+      // 편집 draws every module, and there is nothing to hide there.
+      await press('pb-mode-toggle')
+      expect(mode()).toBe('edit')
+      expect(onRack('pb-jack-keeper:wkbl-front.in.inbox')).not.toBeNull()
+      expect(onRack('pb-modules-menu-btn')).toBeNull()
+
+      // Coming back to 보기 finds the module still hidden.
+      await choosePatch('blank-rack')
+      await choosePatch('wkbl-handoff')
+      expect(mode()).toBe('view')
+      expect(onRack('pb-jack-keeper:wkbl-front.in.inbox')).toBeNull()
+
+      await press('pb-modules-menu-btn')
+      await press('pb-modules-show-all')
+      expect(onRack('pb-jack-keeper:wkbl-front.in.inbox')).not.toBeNull()
+      expect(drawnCables()).toBe(cablesBefore)
+      expect(onRack('pb-modules-menu-btn')?.textContent?.trim()).toBe('모듈 ▾')
+      expect(hiddenModulesByPatch.peek()).toEqual(new Map([['blank-rack', ['keeper:wkbl-front']]]))
+    })
+
+    it('opens a saved patch whose id is also a name every object has', async () => {
+      const snap = handoffSnapshot()
+      await mountRack({ ...snap, patches: [{ ...snap.patches[0]!, id: 'constructor' }] })
+      expect(onRack('patchbay-rack-root')).not.toBeNull()
+      expect(mode()).toBe('view')
+      expect(onRack('pb-modules-menu-btn')?.textContent?.trim()).toBe('모듈 ▾')
+    })
+
+    it('says the other patches’ state from the server’s groups while a preset is previewed', async () => {
+      const snap = handoffSnapshot()
+      const groups = snap.groups.map((g) =>
+        g.id === 'reviewers' ? { ...g, members: g.members.map((m) => ({ ...m, status: 'BUSY' as const })) } : g)
+      const gated: PatchbayPatch = {
+        ...snap.patches[1]!,
+        id: 'gated',
+        name: 'gated',
+        cables: [{
+          id: 'g1',
+          fromJack: 'domain:verifier.out.verdict_approved',
+          toJack: 'keeper:wkbl-data.in.inbox',
+          wake: 'NOW',
+          whenFilter: 'any',
+          excludeActor: false,
+          gate: 'group_has_idle:reviewers',
+          lastDigest: null,
+        }],
+      }
+      await mountRack({ ...snap, groups, patches: [...snap.patches, gated] })
+      const gatedLine = () =>
+        [...container.querySelectorAll<HTMLOptionElement>('[data-testid="patchbay-patch-select"] option')]
+          .find((o) => o.value === 'gated')?.textContent?.replace(/\s+/g, ' ').trim()
+      expect(gatedLine()).toBe('gated · 켜짐 · 마지막 통과 아직 없음 · 차단 1')
+      // The preview draws its own groups on the rack; the saved patch still runs on the server's.
+      await press('pb-preset-menu-btn')
+      await press('pb-preset-preset-tool-tapout-rescue')
+      expect(gatedLine()).toBe('gated · 켜짐 · 마지막 통과 아직 없음 · 차단 1')
     })
 
     it('lets a pinned flow chip go when Esc puts it down, though the pointer never left it', async () => {

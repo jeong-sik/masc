@@ -1029,23 +1029,15 @@ let add_routes ~sw ~clock router =
            Http.Response.json_value ~compress:true ~request:req json reqd
        )
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/tool-quality" (fun state req reqd ->
-         let n =
-           let raw = match Server_utils.query_param req "n" with
-             | Some s -> int_of_string_opt s |> Option.value ~default:5000
-             | None -> 5000
-           in
-           max 1 (min 50000 raw)
+         let sampling =
+           Dashboard_http_tool_quality.bounded_sampling
+             ?n:(Option.bind (Server_utils.query_param req "n") int_of_string_opt)
+             ?window_hours:
+               (Option.bind
+                  (Server_utils.query_param req "window_hours")
+                  float_of_string_opt)
+             ()
          in
-         let window_hours =
-           match Server_utils.query_param req "window_hours" with
-           | Some s ->
-             (match float_of_string_opt s with
-              | Some value when Float.is_finite value && value > 0.0 ->
-                Some (Float.max 0.1 (Float.min 168.0 value))
-              | Some _ | None -> None)
-           | None -> None
-         in
-         let sampling = Dashboard_http_tool_quality.select_sampling ~n ?window_hours () in
          let sampling_key = match sampling with
            | Dashboard_http_tool_quality.Window_hours hours ->
              `List [`String "window_hours"; `String (Printf.sprintf "%h" hours)]

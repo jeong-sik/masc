@@ -2030,6 +2030,7 @@ type Query {
   harnessHealth(since: String, until: String): HarnessHealthSnapshot!
   gateToolEvents(windowMinutes: Int): GateToolEvents!
   tuiPreferences: TuiPreferences!
+  toolQuality(n: Int, windowHours: Float): ToolQuality!
   tasks: TasksResult!
   repositoryPulls: RepositoryPulls!
   patchbay: PatchbaySnapshot!
@@ -2519,6 +2520,47 @@ type TasksSnapshot {
   currentTasks: [Task!]!
   backlog: TaskBacklogCounts!
   tasksConnection(after: String, before: String, first: Int, last: Int): TaskConnection!
+}
+
+type ToolQuality {
+  generatedAt: String!
+  sampling: ToolQualitySampling!
+  total: Int!
+  success: Int!
+  failure: Int!
+  deferred: Int!
+  unsettled: Int!
+  malformed: Int!
+  successRate: Float!
+  byTool: [ToolQualityTool!]!
+  byKeeper: [ToolQualityRate!]!
+  byRuntime: [ToolQualityRate!]!
+  failureCategories: [ToolQualityFailureCategory!]!
+}
+
+type ToolQualityFailureCategory {
+  category: String!
+  count: Int!
+}
+
+type ToolQualityRate {
+  name: String!
+  calls: Int!
+  successPct: Float!
+}
+
+enum ToolQualitySampling {
+  RECENT_N
+  WINDOW_HOURS
+}
+
+type ToolQualityTool {
+  name: String!
+  calls: Int!
+  successPct: Float!
+  avgMs: Float!
+  outputTruncatedCount: Int!
+  avgOutputChars: Float!
 }
 
 type TuiPreferences {

@@ -213,7 +213,7 @@ type get_request =
     }
   | Get_tool_approval_modes
   | Get_late_approval_attempts
-  | Get_tool_quality of { n : int option; window_hours : int option }
+  | Get_tool_quality of { window_hours : int }
   | Get_gate_tool_events of { window_minutes : int option }
   | Get_keeper_waiting_inventory of { keeper : string }
   | Get_keeper_board_attention_status of { keeper : string }
@@ -974,8 +974,8 @@ let get_request_path = function
       Wire_keeper_context.keeper_operator_note_path ~keeper
   | Get_tool_approval_modes -> Wire_work.tool_approval_modes_path
   | Get_late_approval_attempts -> Wire_work.hitl_late_approval_attempts_path
-  | Get_tool_quality { n; window_hours } ->
-      Wire_runtime.tool_quality_path ?n ?window_hours ()
+  | Get_tool_quality { window_hours } ->
+      Wire_runtime.tool_quality_path ~window_hours
   | Get_gate_tool_events { window_minutes } ->
       Wire_work.gate_tool_events_path ?window_minutes ()
   | Get_keeper_waiting_inventory { keeper } ->

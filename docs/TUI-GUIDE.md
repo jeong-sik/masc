@@ -554,7 +554,7 @@ Seven 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
      (`Enter` opens **Skill Dive** for SKILL.md read/edit/preview/delete/create/refresh;
      `n` creates a skill, `R` refreshes the skill catalog).
    - **Quality & Gate**: tool-quality success/latency/failure telemetry
-     (`/api/v1/dashboard/tool-quality`), gate tool events
+     (GraphQL `Query.toolQuality`), gate tool events
      (GraphQL `Query.gateToolEvents`), and per-keeper waiting inventory
      (GraphQL `Query.keeperWaitingInventory`).
    - **Prompts & Presets**: 4-section manager (`< / >`) for system

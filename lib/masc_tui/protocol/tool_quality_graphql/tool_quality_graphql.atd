@@ -1,0 +1,60 @@
+(* TUI read model for GraphQL [Query.toolQuality].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [tool_quality_graphql_query.ml] and
+   [tool_quality_graphql_query.mli].
+
+   [query_variables] are the arguments of the one field of [query_root]: the
+   generator declares each as a required variable and builds
+   [get_path ~window_hours]. The field's [n] argument is left unset: a window
+   selects the sample on its own. *)
+
+type sampling = [
+  | Recent_n <json name="RECENT_N">
+  | Window_hours <json name="WINDOW_HOURS">
+] <ocaml repr="classic">
+
+type rate = {
+  name : string;
+  calls : int;
+  success_pct <json name="successPct"> : float;
+}
+
+type tool = {
+  name : string;
+  calls : int;
+  success_pct <json name="successPct"> : float;
+  avg_ms <json name="avgMs"> : float;
+  output_truncated_count <json name="outputTruncatedCount"> : int;
+  avg_output_chars <json name="avgOutputChars"> : float;
+}
+
+type failure_category = {
+  category : string;
+  count : int;
+}
+
+type tool_quality = {
+  generated_at <json name="generatedAt"> : string;
+  sampling : sampling;
+  total : int;
+  success : int;
+  failure : int;
+  deferred : int;
+  unsettled : int;
+  malformed : int;
+  success_rate <json name="successRate"> : float;
+  by_tool <json name="byTool"> : tool list;
+  by_keeper <json name="byKeeper"> : rate list;
+  by_runtime <json name="byRuntime"> : rate list;
+  failure_categories <json name="failureCategories"> : failure_category list;
+}
+
+type query_variables = {
+  window_hours <json name="windowHours"> : float;
+}
+
+type query_root = {
+  tool_quality <json name="toolQuality"> : tool_quality;
+}

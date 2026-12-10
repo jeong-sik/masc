@@ -195,24 +195,6 @@ let update_hour_map map key ok result_bytes =
     }
     map
 
-let render_rate_map ~field map =
-  String_map.fold
-    (fun name ({ calls; successes } : rate_entry) acc ->
-      let pct =
-        if calls > 0
-        then Float.of_int successes /. Float.of_int calls *. 100.0
-        else 0.0
-      in
-      (calls, `Assoc [
-        (field, `String name);
-        ("calls", `Int calls);
-        ("success_pct", `Float pct);
-      ]) :: acc)
-    map
-    []
-  |> List.sort (fun (a, _) (b, _) -> Int.compare b a)
-  |> List.map snd
-
 type summary_acc =
   { total : int
   ; success : int
@@ -255,10 +237,96 @@ type sampling =
   | Window_hours of float
   | Recent_n of int
 
-let select_sampling ?(n = 5000) ?window_hours () =
+let default_recent_n = 5000
+let max_recent_n = 50_000
+let min_window_hours = 0.1
+let max_window_hours = 168.0
+
+let select_sampling ?(n = default_recent_n) ?window_hours () =
   match window_hours with
   | Some hours when Float.is_finite hours && hours > 0.0 -> Window_hours hours
   | Some _ | None -> Recent_n n
+
+(* The aggregate before it is rendered: the REST route writes it as JSON
+   ([summary_to_json]) and Query.toolQuality as typed fields. A tool row is a
+   rate row plus the latency and output size of its calls. *)
+module Summary = struct
+  type rate_row =
+    { name : string
+    ; calls : int
+    ; success_pct : float
+    }
+
+  type tool_row =
+    { rate : rate_row
+    ; avg_ms : float
+    ; output_truncated_count : int
+    ; avg_output_chars : float
+    }
+
+  type failure_row =
+    { category : string
+    ; count : int
+    }
+
+  type hour_row =
+    { hour : string
+    ; hour_calls : int
+    ; hour_success : int
+    ; hour_success_rate : float
+    ; hour_result_bytes : int
+    }
+
+  type t =
+    { sampling : sampling
+    ; generated_at : string
+    ; total : int
+    ; success : int
+    ; failure : int
+    ; deferred : int
+    ; unsettled : int
+    ; malformed : int
+    ; success_rate : float
+    ; by_tool : tool_row list
+    ; by_keeper : rate_row list
+    ; by_runtime : rate_row list
+    ; by_model : rate_row list
+    ; by_lane : rate_row list
+    ; by_thinking_mode : rate_row list
+    ; by_tool_choice : rate_row list
+    ; failure_categories : failure_row list
+    ; hourly_trend : hour_row list
+    }
+end
+
+let rate_rows map : Summary.rate_row list =
+  String_map.fold
+    (fun name ({ calls; successes } : rate_entry) acc ->
+      let success_pct =
+        if calls > 0
+        then Float.of_int successes /. Float.of_int calls *. 100.0
+        else 0.0
+      in
+      (calls, { Summary.name; calls; success_pct }) :: acc)
+    map
+    []
+  |> List.sort (fun (a, _) (b, _) -> Int.compare b a)
+  |> List.map snd
+
+(* The bounds a request is held to: a count in [1, max_recent_n] and a window
+   in [min_window_hours, max_window_hours]. A window that is not a positive
+   finite number selects the recent count. *)
+let bounded_sampling ?n ?window_hours () =
+  let n =
+    Int.max 1 (Int.min max_recent_n (Option.value n ~default:default_recent_n))
+  in
+  let window_hours =
+    match window_hours with
+    | Some hours when Float.is_finite hours && hours > 0.0 ->
+      Some (Float.max min_window_hours (Float.min max_window_hours hours))
+    | Some _ | None -> None
+  in
+  select_sampling ~n ?window_hours ()
 
 let sampling_fields = function
   | Window_hours hours ->
@@ -272,31 +340,29 @@ let sampling_fields = function
     ; ("window_hours", `Null)
     ]
 
-let empty_summary ~sampling ~deferred ~unsettled ~malformed =
-  `Assoc
-    (source_metadata_fields ()
-    @ [ ("generated_at", `String (Masc_domain.now_iso ())) ]
-    @ sampling_fields sampling
-    @ [ ("total", `Int 0)
-    ; ("success", `Int 0)
-    ; ("failure", `Int 0)
-    ; ("deferred", `Int deferred)
-    ; ("unsettled", `Int unsettled)
-    ; ("malformed", `Int malformed)
-    ; ("success_rate", `Float 0.0)
-    ; ("by_tool", `List [])
-    ; ("by_keeper", `List [])
-    ; ("by_runtime", `List [])
-    ; ("by_model", `List [])
-    ; ("by_lane", `List [])
-    ; ("by_thinking_mode", `List [])
-    ; ("by_tool_choice", `List [])
-    ; ("failure_categories", `List [])
-    ; ("hourly_trend", `List [])
-    ])
+let empty_summary ~sampling ~deferred ~unsettled ~malformed : Summary.t =
+  { Summary.sampling
+  ; generated_at = Masc_domain.now_iso ()
+  ; total = 0
+  ; success = 0
+  ; failure = 0
+  ; deferred
+  ; unsettled
+  ; malformed
+  ; success_rate = 0.0
+  ; by_tool = []
+  ; by_keeper = []
+  ; by_runtime = []
+  ; by_model = []
+  ; by_lane = []
+  ; by_thinking_mode = []
+  ; by_tool_choice = []
+  ; failure_categories = []
+  ; hourly_trend = []
+  }
 
 (* The payload over already-read [records]; the read is [aggregate]'s. *)
-let summarize ~sampling records : Yojson.Safe.t =
+let summarize ~sampling records : Summary.t =
   let deferred, unsettled, malformed, records =
     List.fold_left
       (fun (deferred, unsettled, malformed, acc) record ->
@@ -428,7 +494,7 @@ let summarize ~sampling records : Yojson.Safe.t =
     else Float.of_int success_n /. Float.of_int total_n *. 100.0
   in
   (* Sort by call count descending *)
-  let by_tool =
+  let by_tool : Summary.tool_row list =
     String_map.fold
       (fun name { calls; successes; total_ms; truncated_count; total_output_chars } out ->
         let avg_ms =
@@ -437,7 +503,7 @@ let summarize ~sampling records : Yojson.Safe.t =
             if Float.is_finite v then v else 0.0
           else 0.0
         in
-        let pct =
+        let success_pct =
           if calls > 0
           then Float.of_int successes /. Float.of_int calls *. 100.0
           else 0.0
@@ -447,39 +513,28 @@ let summarize ~sampling records : Yojson.Safe.t =
           then Float.of_int total_output_chars /. Float.of_int calls
           else 0.0
         in
-        (calls, `Assoc [
-          ("name", `String name);
-          ("calls", `Int calls);
-          ("success_pct", `Float pct);
-          ("avg_ms", `Float (Float.round (avg_ms *. 10.0) /. 10.0));
-          ("output_truncated_count", `Int truncated_count);
-          ("avg_output_chars", `Float (Float.round (avg_output *. 10.0) /. 10.0));
-        ]) :: out)
+        ( calls
+        , { Summary.rate = { Summary.name; calls; success_pct }
+          ; avg_ms = Float.round (avg_ms *. 10.0) /. 10.0
+          ; output_truncated_count = truncated_count
+          ; avg_output_chars = Float.round (avg_output *. 10.0) /. 10.0
+          } )
+        :: out)
       acc.tool_stats
       []
     |> List.sort (fun (a, _) (b, _) -> Int.compare b a)
     |> List.map snd
   in
-  let by_keeper = render_rate_map ~field:"name" acc.keeper_stats in
-  let by_runtime = render_rate_map ~field:"name" acc.runtime_stats in
-  let by_model = render_rate_map ~field:"name" acc.model_stats in
-  let by_lane = render_rate_map ~field:"name" acc.lane_stats in
-  let by_thinking_mode =
-    render_rate_map ~field:"name" acc.thinking_mode_stats
-  in
-  let by_tool_choice =
-    render_rate_map ~field:"name" acc.tool_choice_stats
-  in
-  let failure_categories =
+  let failure_categories : Summary.failure_row list =
     String_map.fold
-      (fun cat count out ->
-        (count, `Assoc [("category", `String cat); ("count", `Int count)]) :: out)
+      (fun category count out ->
+        (count, { Summary.category; count }) :: out)
       acc.failure_cats
       []
     |> List.sort (fun (a, _) (b, _) -> Int.compare b a)
     |> List.map snd
   in
-  let hourly =
+  let hourly_trend : Summary.hour_row list =
     String_map.fold
       (fun hour
            ({ hour_calls; hour_successes; hour_result_bytes } : hour_entry)
@@ -489,42 +544,118 @@ let summarize ~sampling records : Yojson.Safe.t =
           then Float.of_int hour_successes /. Float.of_int hour_calls *. 100.0
           else 0.0
         in
-        (hour, `Assoc [
-          ("hour", `String hour);
-          ("calls", `Int hour_calls);
-          ("success", `Int hour_successes);
-          ("success_rate", `Float (Float.round (pct *. 10.0) /. 10.0));
-          ("result_bytes", `Int hour_result_bytes);
-        ]) :: out)
+        ( hour
+        , { Summary.hour
+          ; hour_calls
+          ; hour_success = hour_successes
+          ; hour_success_rate = Float.round (pct *. 10.0) /. 10.0
+          ; hour_result_bytes
+          } )
+        :: out)
       acc.hourly_trend
       []
     |> List.sort (fun (a, _) (b, _) -> String.compare a b)
     |> List.map snd
   in
-  `Assoc (
-    source_metadata_fields ()
-    @ [ ("generated_at", `String (Masc_domain.now_iso ())) ]
-    @ sampling_fields sampling
-    @ [
-    ("total", `Int total_n);
-    ("success", `Int success_n);
-    ("failure", `Int (total_n - success_n));
-    ("deferred", `Int deferred);
-    ("unsettled", `Int unsettled);
-    ("malformed", `Int malformed);
-    ("success_rate", `Float (Float.round (rate *. 100.0) /. 100.0));
-    ("by_tool", `List by_tool);
-    ("by_keeper", `List by_keeper);
-    ("by_runtime", `List by_runtime);
-    ("by_model", `List by_model);
-    ("by_lane", `List by_lane);
-    ("by_thinking_mode", `List by_thinking_mode);
-    ("by_tool_choice", `List by_tool_choice);
-    ("failure_categories", `List failure_categories);
-    ("hourly_trend", `List hourly);
-  ])
+  { Summary.sampling
+  ; generated_at = Masc_domain.now_iso ()
+  ; total = total_n
+  ; success = success_n
+  ; failure = total_n - success_n
+  ; deferred
+  ; unsettled
+  ; malformed
+  ; success_rate = Float.round (rate *. 100.0) /. 100.0
+  ; by_tool
+  ; by_keeper = rate_rows acc.keeper_stats
+  ; by_runtime = rate_rows acc.runtime_stats
+  ; by_model = rate_rows acc.model_stats
+  ; by_lane = rate_rows acc.lane_stats
+  ; by_thinking_mode = rate_rows acc.thinking_mode_stats
+  ; by_tool_choice = rate_rows acc.tool_choice_stats
+  ; failure_categories
+  ; hourly_trend
+  }
 
-let aggregate sampling : (Yojson.Safe.t, Keeper_tool_call_log.index_error) result =
+let summary_to_json (summary : Summary.t) : Yojson.Safe.t =
+  let { Summary.sampling
+      ; generated_at
+      ; total
+      ; success
+      ; failure
+      ; deferred
+      ; unsettled
+      ; malformed
+      ; success_rate
+      ; by_tool
+      ; by_keeper
+      ; by_runtime
+      ; by_model
+      ; by_lane
+      ; by_thinking_mode
+      ; by_tool_choice
+      ; failure_categories
+      ; hourly_trend
+      }
+    =
+    summary
+  in
+  let rate_fields ({ name; calls; success_pct } : Summary.rate_row) =
+    [ ("name", `String name)
+    ; ("calls", `Int calls)
+    ; ("success_pct", `Float success_pct)
+    ]
+  in
+  let rates rows = `List (List.map (fun row -> `Assoc (rate_fields row)) rows) in
+  let tool_json
+        ({ rate; avg_ms; output_truncated_count; avg_output_chars } : Summary.tool_row)
+    =
+    `Assoc
+      (rate_fields rate
+       @ [ ("avg_ms", `Float avg_ms)
+         ; ("output_truncated_count", `Int output_truncated_count)
+         ; ("avg_output_chars", `Float avg_output_chars)
+         ])
+  in
+  let failure_json ({ category; count } : Summary.failure_row) =
+    `Assoc [ ("category", `String category); ("count", `Int count) ]
+  in
+  let hour_json
+        ({ hour; hour_calls; hour_success; hour_success_rate; hour_result_bytes } :
+          Summary.hour_row)
+    =
+    `Assoc
+      [ ("hour", `String hour)
+      ; ("calls", `Int hour_calls)
+      ; ("success", `Int hour_success)
+      ; ("success_rate", `Float hour_success_rate)
+      ; ("result_bytes", `Int hour_result_bytes)
+      ]
+  in
+  `Assoc
+    (source_metadata_fields ()
+     @ [ ("generated_at", `String generated_at) ]
+     @ sampling_fields sampling
+     @ [ ("total", `Int total)
+       ; ("success", `Int success)
+       ; ("failure", `Int failure)
+       ; ("deferred", `Int deferred)
+       ; ("unsettled", `Int unsettled)
+       ; ("malformed", `Int malformed)
+       ; ("success_rate", `Float success_rate)
+       ; ("by_tool", `List (List.map tool_json by_tool))
+       ; ("by_keeper", rates by_keeper)
+       ; ("by_runtime", rates by_runtime)
+       ; ("by_model", rates by_model)
+       ; ("by_lane", rates by_lane)
+       ; ("by_thinking_mode", rates by_thinking_mode)
+       ; ("by_tool_choice", rates by_tool_choice)
+       ; ("failure_categories", `List (List.map failure_json failure_categories))
+       ; ("hourly_trend", `List (List.map hour_json hourly_trend))
+       ])
+
+let aggregate_summary sampling
+  : (Summary.t, Keeper_tool_call_log.index_error) result =
   match sampling with
   | Window_hours hours ->
     (match Keeper_tool_call_log.read_window_result ~window_hours:hours () with
@@ -532,7 +663,10 @@ let aggregate sampling : (Yojson.Safe.t, Keeper_tool_call_log.index_error) resul
      | Error (Keeper_tool_call_log.Index_unavailable _ as error) -> Error error)
   | Recent_n n ->
     (match Keeper_tool_call_log.read_recent ~n () with
-     | Ok records ->
-       Ok (summarize ~sampling:(Recent_n n) records)
+     | Ok records -> Ok (summarize ~sampling:(Recent_n n) records)
      | Error (Keeper_tool_call_log.Index_unavailable _ as error) -> Error error)
+;;
+
+let aggregate sampling : (Yojson.Safe.t, Keeper_tool_call_log.index_error) result =
+  Result.map summary_to_json (aggregate_summary sampling)
 ;;

@@ -4834,6 +4834,10 @@ describe('workspaces/runtime', () => {
       }
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ state: 'unavailable', reason: 'no history' })
       if (url.startsWith('/api/v1/setup/inventory')) return jsonResponse({ integrations: [] })
+      // The now tab's open Exact lane runs (D13): none.
+      if (url.startsWith('/api/v1/dashboard/exact-lane-runs')) {
+        return jsonResponse({ runs: [], count: 0, total: 0, has_more: false, generated_at: '2026-12-10T00:00:00Z' })
+      }
       return jsonResponse({})
     }) as typeof fetch
 

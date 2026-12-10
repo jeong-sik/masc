@@ -96,3 +96,31 @@
   }
   .qo-now-turn-moved { grid-column: 1 / -1; white-space: normal; }
 }
+
+/* The Exact lane runs open now, under the turns (quotas-now-lane-runs.ts,
+   D13): the lane, who asked, when it started, in the turn rows' columns. */
+.qo-now-lane-run-rows {
+  margin: 0;
+  padding: 0 0 0 var(--sp-5);
+  list-style: none;
+  display: grid;
+  grid-template-columns: 14rem 12rem auto;
+  justify-content: start;
+  column-gap: var(--sp-3);
+  row-gap: var(--sp-1);
+  font-size: var(--fs-12);
+}
+.qo-now-lane-run { display: contents; }
+.qo-now-lane-run > * { min-width: 0; overflow-wrap: anywhere; }
+.qo-now-lane-run-lane { color: var(--fg-1); }
+.qo-now-lane-run-requester { color: var(--fg-2); }
+@media (max-width: 640px) {
+  .qo-now-lane-run-rows { display: flex; flex-direction: column; row-gap: var(--sp-2); }
+  .qo-now-lane-run {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: var(--sp-3);
+    row-gap: 2px;
+  }
+  .qo-now-lane-run .qo-now-turn-moved { grid-column: 1 / -1; white-space: normal; }
+}

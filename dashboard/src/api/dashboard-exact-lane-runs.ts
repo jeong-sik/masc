@@ -506,16 +506,20 @@ export function parseExactLaneRunResponse(raw: unknown): ExactLaneRunRecord {
 export interface LaneRunsQuery {
   runKind?: LaneRunKind
   lane?: ExactLane
+  /** The server knows `running` alone: the runs registered and not yet
+   *  finished. */
+  status?: 'running'
   limit?: number
   before?: ExactLaneRunCursor
 }
 
-// The listing query string. The server applies run_kind and lane before it
-// pages, so another busy kind or lane cannot fill the page.
+// The listing query string. The server applies run_kind, lane and status
+// before it pages, so another busy kind or lane cannot fill the page.
 export function laneRunsQuery(query: LaneRunsQuery): string {
   const params = new URLSearchParams()
   if (query.runKind != null) params.set('run_kind', query.runKind)
   if (query.lane != null) params.set('lane', query.lane)
+  if (query.status != null) params.set('status', query.status)
   if (query.limit != null) params.set('limit', String(query.limit))
   if (query.before != null) {
     params.set('before_started_at', String(query.before.startedAt))
@@ -541,4 +545,15 @@ export async function fetchExactLaneRuns(
     { signal: opts?.signal },
   )
   return parseExactLaneRunsResponse(raw)
+}
+
+/** The server's page ceiling for the run list (`exact_lane_run_page_max`). */
+export const RUNNING_LANE_RUNS_PAGE = 200
+
+/** The runs open now in every registry the list reads: Exact output, Task
+ *  verification and Goal verification (Quotas RFC D13). One page at the
+ *  server's ceiling; the server pages newest first, so a page that has more
+ *  leaves out the oldest. Decode the answer with {@link parseLaneRunsResponse}. */
+export function runningLaneRunsPath(): string {
+  return `/api/v1/dashboard/exact-lane-runs?${laneRunsQuery({ status: 'running', limit: RUNNING_LANE_RUNS_PAGE })}`
 }

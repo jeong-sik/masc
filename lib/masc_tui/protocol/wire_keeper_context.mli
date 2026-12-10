@@ -42,6 +42,8 @@ val keeper_tool_result_path :
   string
 
 val keeper_metrics_path : keeper:string -> string
+(** GET of GraphQL [Query.keeperMetrics]: the Keeper's name travels as the
+    [keeper] variable. *)
 val keeper_sandbox_logs_path : keeper:string -> ?tail:int -> unit -> string
 val keeper_turn_flow_path :
   keeper:string -> trace_id:string -> turn_id:int -> ?cursor:string -> ?limit:int -> unit -> string
@@ -497,6 +499,8 @@ type github_identity_observation = {
 
 val decode_keeper_metrics :
   Yojson.Safe.t -> (keeper_metrics_snapshot, string) result
+(** The answer of {!keeper_metrics_path}. A point's channel reads as the
+    string the metrics screen shows: [turn] or [scheduled_autonomous]. *)
 val decode_keeper_sandbox_logs :
   Yojson.Safe.t -> (keeper_sandbox_logs, string) result
 val decode_oauth_providers :

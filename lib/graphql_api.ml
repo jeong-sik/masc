@@ -81,6 +81,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "runtimeConfigRaw", Masc_domain.CanAdmin)
   ; ("Query", "runtimeParams", Masc_domain.CanReadState)
   ; ("Query", "laneRuns", Masc_domain.CanAdmin)
+  ; ("Query", "keeperMetrics", Masc_domain.CanReadState)
   ; ("Query", "taskLoop", Masc_domain.CanReadState)
   ; ("Query", "publishedArtifactChecks", Masc_domain.CanAdmin)
   ; ("Query", "workspaceMemoryContext", Masc_domain.CanReadState)
@@ -8857,6 +8858,145 @@ let runtime_config_raw_typ =
           ~resolve:(fun _ (o : Runtime.config_observation) -> o.source_text)
       ]
 
+(* The window of one Keeper's newest metrics rows. The TUI trace screen reads
+   the turn points and the counters; the chart payloads the dashboard carries
+   (usage, prompt, runtime, telemetry) stay on the REST route. *)
+type keeper_metrics =
+  { keeper : string
+  ; metrics : Keeper_metrics_window.read
+  }
+
+let keeper_cycle_channel_name = function
+  | Keeper_world_observation.Reactive -> "REACTIVE"
+  | Keeper_world_observation.Scheduled_autonomous -> "SCHEDULED_AUTONOMOUS"
+
+let keeper_cycle_channel_typ =
+  Schema.enum "KeeperCycleChannel"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (keeper_cycle_channel_name v) ~value:v)
+         [ Keeper_world_observation.Reactive
+         ; Keeper_world_observation.Scheduled_autonomous
+         ])
+
+let keeper_metrics_point_typ =
+  Schema.obj "KeeperMetricsPoint"
+    ~fields:
+      [ Schema.field "tsUnix"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Keeper_metrics_window.turn_point) -> p.ts_unix)
+      ; Schema.field "traceId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Keeper_metrics_window.turn_point) -> p.trace_id)
+      ; Schema.field "channel"
+          ~typ:(Schema.non_null keeper_cycle_channel_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Keeper_metrics_window.turn_point) -> p.channel)
+      ; Schema.field "latencyMs"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Keeper_metrics_window.turn_point) -> p.latency_ms)
+      ; Schema.field "costUsd"
+          ~typ:Schema.float
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Keeper_metrics_window.turn_point) -> p.cost_usd)
+      ; Schema.field "workKind"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Keeper_metrics_window.turn_point) -> p.work_kind)
+      ; Schema.field "toolCallCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Keeper_metrics_window.turn_point) ->
+            p.tool_call_count)
+      ; Schema.field "toolsUsed"
+          ~typ:
+            (Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Keeper_metrics_window.turn_point) -> p.tools_used)
+      ; Schema.field "messageCount"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Keeper_metrics_window.turn_point) ->
+            p.message_count)
+      ]
+
+let keeper_metrics_tool_count_typ =
+  Schema.obj "KeeperMetricsToolCount"
+    ~fields:
+      [ Schema.field "tool"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((tool, _) : string * int) -> tool)
+      ; Schema.field "count"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((_, count) : string * int) -> count)
+      ]
+
+let keeper_metrics_summary_typ =
+  Schema.obj "KeeperMetricsSummary"
+    ~fields:
+      [ Schema.field "samplePoints"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Keeper_metrics_window.summary) -> s.sample_points)
+      ; Schema.field "turnPoints"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Keeper_metrics_window.summary) -> s.turn_points)
+      ; Schema.field "heartbeatPoints"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Keeper_metrics_window.summary) ->
+            s.heartbeat_points)
+      ; Schema.field "proactivePoints"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Keeper_metrics_window.summary) ->
+            s.proactive_points)
+      ; Schema.field "toolCallCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Keeper_metrics_window.summary) ->
+            s.tool_call_count)
+      ; Schema.field "topTools"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null keeper_metrics_tool_count_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Keeper_metrics_window.summary) -> s.top_tools)
+      ]
+
+let keeper_metrics_typ =
+  Schema.obj "KeeperMetrics"
+    ~fields:
+      [ Schema.field "keeper"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : keeper_metrics) -> m.keeper)
+      ; Schema.field "summary"
+          ~typ:(Schema.non_null keeper_metrics_summary_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : keeper_metrics) -> m.metrics.window.summary)
+      ; Schema.field "series"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null keeper_metrics_point_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : keeper_metrics) -> m.metrics.window.series)
+      ; Schema.field "scannedRows"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : keeper_metrics) -> m.metrics.scanned_rows)
+      ; Schema.field "skippedRows"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : keeper_metrics) -> m.metrics.skipped_rows)
+      ]
+
 let runtime_defaults_snapshot_typ =
   Schema.obj "RuntimeDefaultsSnapshot"
     ~fields:
@@ -12087,6 +12227,28 @@ let schema : ctx Schema.schema =
                  take, so this stays on the request fiber and does not go to
                  the pool. The rows come back sorted by key. *)
               Ok (Runtime_params.registry ()))
+    ; Schema.io_field "keeperMetrics"
+        ~typ:(Schema.non_null keeper_metrics_typ)
+        ~args:Arg.[ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string) ]
+        ~resolve:(fun info () keeper ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"keeperMetrics"
+          with
+          | Error msg -> Error msg
+          | Ok live ->
+              Result.join
+                (read_readable_keeper ~name:__FUNCTION__ live keeper (fun () ->
+                     match
+                       Keeper_metrics_window.read live.workspace_config
+                         ~keeper_name:keeper
+                     with
+                     | Ok metrics -> Ok { keeper; metrics }
+                     | Error (Keeper_metrics_window.Store_unavailable detail) ->
+                         Error detail
+                     | Error Keeper_metrics_window.Projection_disagrees ->
+                         Error
+                           "metrics projection row count disagrees with the \
+                            read window")))
     ; Schema.io_field "taskLoop"
         ~typ:(Schema.non_null task_loop_result_typ)
         ~args:

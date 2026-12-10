@@ -75,46 +75,29 @@ let keeper_metrics_response ~config ~keeper_name req =
       let reading =
         Eio_guard.with_named_switch "keeper-metrics-tail" (fun () ->
           Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-            try
-              Keeper_status_metrics.newest_metrics_lines_result config ~keeper_name
-              |> Result.map (fun lines ->
-                List.length lines
-                , List.filter_map
-                    (fun line -> Result.to_option (Dated_jsonl.parse_line line))
-                    lines)
-              |> Result.map_error Dated_jsonl.read_error_to_string
-            with
-            | Sys_error detail -> Error detail
-            | Unix.Unix_error (cause, operation, path) ->
-              Error (Printf.sprintf "%s %s: %s" operation path (Unix.error_message cause))))
+            Keeper_metrics_window.read config ~keeper_name))
       in
       match reading with
-      | Error detail ->
+      | Error (Keeper_metrics_window.Store_unavailable detail) ->
         error `Service_unavailable
           Server_refusal.Code.(Keeper_read Metrics_store_unavailable)
           detail
-      | Ok (scanned_rows, parsed_metrics) ->
+      | Error Keeper_metrics_window.Projection_disagrees ->
+        error `Service_unavailable
+          Server_refusal.Code.(Keeper_read Metrics_projection_invalid)
+          "metrics projection row count disagrees with the read window"
+      | Ok { Keeper_metrics_window.window; scanned_rows; skipped_rows } ->
         let series, window_summary =
-          Dashboard_http_keeper_detail.compute_metrics_window
-            ~parsed_metrics ~series_points:limit
+          Dashboard_http_keeper_detail.window_json ~series_points:limit window
         in
-        (* The projection counts accepted turns and heartbeats. Compare that
-           count with physical coverage, so malformed and retired rows remain
-           visible as skipped instead of looking like an empty history. *)
-        match Json_util.assoc_member_opt "sample_points" window_summary with
-        | Some (`Int accepted_rows) when accepted_rows >= 0 && accepted_rows <= scanned_rows ->
-          `OK, `Assoc
-            [ "keeper", `String keeper_name
-            ; "series", `List series
-            ; "window_summary", window_summary
-            ; "scanned_rows", `Int scanned_rows
-            ; "skipped_rows", `Int (scanned_rows - accepted_rows)
-            ; "limit", `Int limit
-            ]
-        | _ ->
-          error `Service_unavailable
-            Server_refusal.Code.(Keeper_read Metrics_projection_invalid)
-            "metrics projection row count disagrees with the read window"
+        `OK, `Assoc
+          [ "keeper", `String keeper_name
+          ; "series", `List series
+          ; "window_summary", window_summary
+          ; "scanned_rows", `Int scanned_rows
+          ; "skipped_rows", `Int skipped_rows
+          ; "limit", `Int limit
+          ]
 ;;
 
 let cached_assoc_body_or_self cached fields =

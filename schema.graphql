@@ -1015,6 +1015,11 @@ type KeeperCheckpoints {
   historyErrors: [KeeperCheckpointFailure!]!
 }
 
+enum KeeperCycleChannel {
+  REACTIVE
+  SCHEDULED_AUTONOMOUS
+}
+
 type KeeperEfficiencyFleet {
   turnsTotal: Int!
   callsPerTurn: Float!
@@ -1105,6 +1110,40 @@ type KeeperLateApprovalUnavailable {
 enum KeeperLateApprovalUnavailableReason {
   CORRUPT_JOURNAL
   JOURNAL_UNAVAILABLE
+}
+
+type KeeperMetrics {
+  keeper: String!
+  summary: KeeperMetricsSummary!
+  series: [KeeperMetricsPoint!]!
+  scannedRows: Int!
+  skippedRows: Int!
+}
+
+type KeeperMetricsPoint {
+  tsUnix: Float!
+  traceId: String!
+  channel: KeeperCycleChannel!
+  latencyMs: Int!
+  costUsd: Float
+  workKind: String!
+  toolCallCount: Int!
+  toolsUsed: [String!]!
+  messageCount: Int
+}
+
+type KeeperMetricsSummary {
+  samplePoints: Int!
+  turnPoints: Int!
+  heartbeatPoints: Int!
+  proactivePoints: Int!
+  toolCallCount: Int!
+  topTools: [KeeperMetricsToolCount!]!
+}
+
+type KeeperMetricsToolCount {
+  tool: String!
+  count: Int!
 }
 
 type KeeperProfileNotFound {
@@ -2113,6 +2152,7 @@ type Query {
   runtimeConfigRaw: RuntimeConfigRaw!
   workspaceMemoryContext: WorkspaceMemoryContext!
   runtimeParams: [RuntimeParam!]!
+  keeperMetrics(keeper: String!): KeeperMetrics!
   taskLoop(window: TaskLoopWindow!): TaskLoopResult!
   setupInventory: SetupInventory!
   harnessHealth(since: String, until: String): HarnessHealthSnapshot!

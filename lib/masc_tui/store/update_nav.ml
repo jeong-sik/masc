@@ -6440,7 +6440,7 @@ let keeper_logs_lines ~width ~name (ks : Keeper_context_store.keeper_state) :
           push ~tone:Line_error
             ("  [error] " ^ Chat_transcript.scrub_secrets_in_text reason)
       | Observed.Loading _ | Observed.Unreported | Observed.Absent ->
-          push "  (loading /api/v1/keepers/:name/metrics...)"
+          push "  (loading Query.keeperMetrics...)"
       | Observed.Value { data = snap; _ } ->
           push
             (Printf.sprintf

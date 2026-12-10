@@ -1,17 +1,16 @@
-(** Dashboard_http_keeper_detail — metrics window computation for the keeper
-    metrics API.
+(** Dashboard_http_keeper_detail — the keeper metrics window as the dashboard
+    JSON. *)
 
-    Re-exports [Dashboard_http_keeper_metrics] for downstream consumers. *)
-
-include module type of Dashboard_http_keeper_metrics
+val window_json :
+  series_points:int ->
+  Keeper_metrics_window.t ->
+  Yojson.Safe.t list * Yojson.Safe.t
+(** [window_json ~series_points window] returns the per-turn series and the
+    window summary. [series_points] is the line count the caller asked the
+    store for. *)
 
 val compute_metrics_window :
   parsed_metrics:Yojson.Safe.t list ->
   series_points:int ->
   Yojson.Safe.t list * Yojson.Safe.t
-(** [compute_metrics_window ~parsed_metrics ~series_points] returns the
-    per-turn series and the window summary.
-
-    A Turn row enters both when it carries [ts_unix], a non-empty [trace_id],
-    [latency_ms], [tool_call_count], [tools_used], a decodable work kind and a
-    known [channel]. Heartbeat rows raise the heartbeat counter only. *)
+(** [window_json] of {!Keeper_metrics_window.of_rows} [parsed_metrics]. *)

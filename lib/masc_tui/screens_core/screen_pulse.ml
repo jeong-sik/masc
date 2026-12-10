@@ -2788,7 +2788,7 @@ let pulse_runtime_metric ~lang ~now_unix ~(rt : Runtime_store.t)
           ( Format_val.format_cost Format_val.Subscription_zero ~lang
           , Theme.Status_active ))
   | Format_val.Unreported -> (
-      match Runtime_store.account_usability ?now_unix rt acct with
+      match Runtime_store.account_usability rt acct with
       | Runtime_store.Usable_api_unreported Runtime_store.Api_local_runtime ->
           (Say.resolve lang (Say.make ~ko:"로컬" ~en:"local"), Theme.Status_ok)
       | Runtime_store.Usable_api_unreported
@@ -2806,13 +2806,22 @@ let pulse_runtime_metric ~lang ~now_unix ~(rt : Runtime_store.t)
           Runtime_store.Api_configured_unreported ->
           ( Say.resolve lang (Say.make ~ko:"잔액 미보고" ~en:"balance unreported")
           , Theme.Status_active )
+      | Runtime_store.Usable_api_unreported Runtime_store.Api_key_missing ->
+          ( Say.resolve lang (Say.make ~ko:"키 없음" ~en:"no key")
+          , Theme.Status_attention )
+      | Runtime_store.Usable_api_unreported
+          Runtime_store.Api_credential_unreported ->
+          ( Say.resolve lang (Say.make ~ko:"인증 미보고" ~en:"auth unreported")
+          , Theme.Status_historical )
       | Runtime_store.Usable_api_unreported Runtime_store.Api_spend_only
       | Runtime_store.Usable_credit | Runtime_store.Usable_overage _
-      | Runtime_store.Usable_subscription | Runtime_store.Unusable _ ->
+      | Runtime_store.Usable_subscription | Runtime_store.Held_back _
+      | Runtime_store.No_runtime ->
           (Format_val.format_cost acct.cost_state ~lang, Theme.Status_active))
   | Format_val.Exhausted_zero ->
-      (* Usable accounts with Exhausted_zero have an elapsed reset window *)
-      (Say.resolve lang (Say.make ~ko:"리셋됨" ~en:"reset"), Theme.Status_ok)
+      (* The last report says the limit is spent, and the server's standing
+         holds nothing back (D4): the limit is drawn, not judged. *)
+      (Format_val.format_cost acct.cost_state ~lang, Theme.Status_attention)
 
 let has_pulse_runtime_strip (model : Model.t) =
   match Observed.to_option model.runtime.usage_windows with

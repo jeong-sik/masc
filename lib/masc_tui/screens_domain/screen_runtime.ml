@@ -1377,7 +1377,7 @@ type credit_list_row =
         [ `Credit
         | `Sub
         | `Api_ready
-        | `Unusable of Runtime_store.unusable_reason option ];
+        | `Unusable of Wire_runtime_standing.t option ];
       store_idx : int;
     }
   | Row_unreported_toggle of {
@@ -1431,60 +1431,17 @@ let is_subscription_saturated ~now_unix (acct : Wire_runtime.account_usage) =
     | Format_val.Exhausted_zero | Format_val.Unreported ->
         false
 
-let is_account_balance_only_exhausted (acct : Wire_runtime.account_usage) =
-  match acct.state with
-  | Wire_runtime.Account_reported [ w ] -> (
-      match w.kind with
-      | Wire_runtime.Window_provider_label s -> (
-          match w.utilization with
-          | Wire_runtime.Util_percent p when p >= 100 ->
-              String.equal
-                (String.lowercase_ascii (String.trim s))
-                "account balance"
-          | Wire_runtime.Util_percent _ | Wire_runtime.Util_fraction _
-          | Wire_runtime.Util_usd _ | Wire_runtime.Util_credit_balance _
-          | Wire_runtime.Util_credit_unlimited
-          | Wire_runtime.Util_credit_overage _
-          | Wire_runtime.Util_credit_retracted ->
-              false)
-      | Wire_runtime.Window_five_hour | Wire_runtime.Window_seven_day
-      | Wire_runtime.Window_duration_minutes _ ->
-          false)
-  | Wire_runtime.Account_reported ([] | _ :: _ :: _)
-  | Wire_runtime.Account_not_reported_since_start
-  | Wire_runtime.Account_reported_no_windows _ ->
-      false
+(* A held-back account names the server's standing; one no runtime uses
+   says so (D4). *)
+let held_back_label ~lang ~now_unix
+    (standing : Wire_runtime_standing.t option) =
+  match standing with
+  | Some st -> Runtime_standing_view.short_label ~lang ~now_unix st
+  | None -> Runtime_standing_view.no_runtime_label ~lang
 
-let unusable_reason_label ~lang ~now_unix (acct : Wire_runtime.account_usage)
-    (reason_opt : Runtime_store.unusable_reason option) =
-  match reason_opt with
-  | Some Runtime_store.Unusable_missing_credential ->
-      Say.resolve lang (Say.make ~ko:"키 미설정" ~en:"Key missing")
-  | Some Runtime_store.Unusable_unconfigured ->
-      Say.resolve lang (Say.make ~ko:"미구성" ~en:"Unconfigured")
-  | Some Runtime_store.Unusable_credential_refused ->
-      Say.resolve lang (Say.make ~ko:"인증 거부" ~en:"Auth refused")
-  | Some Runtime_store.Unusable_payment_refused ->
-      Say.resolve lang (Say.make ~ko:"결제 거절" ~en:"Payment refused")
-  | Some Runtime_store.Unusable_exhausted_or_resting -> (
-      match acct.cost_state with
-      | Format_val.Exhausted_zero ->
-          Format_val.format_cost Format_val.Exhausted_zero ~lang
-      | Format_val.Amount _ | Format_val.Credit_amount _ | Format_val.Overage _
-      | Format_val.Subscription_zero | Format_val.Unreported ->
-          if is_account_balance_only_exhausted acct then
-            Format_val.format_cost Format_val.Exhausted_zero ~lang
-          else if is_subscription_saturated ~now_unix acct then
-            Say.resolve lang
-              (Say.make ~ko:"한도 소진 (구독)" ~en:"Limit Exhausted (Sub)")
-          else
-            Say.resolve lang
-              (Say.make ~ko:"휴식 · 속도 제한" ~en:"Resting / rate-limited"))
-  | None -> Format_val.format_cost acct.cost_state ~lang
-
-let api_ready_label ~lang ~now_unix ~(rt : Runtime_store.t)
+let api_ready_label ~lang ~(rt : Runtime_store.t)
     (acct : Wire_runtime.account_usage) =
-  match Runtime_store.account_usability ~now_unix rt acct with
+  match Runtime_store.account_usability rt acct with
   | Runtime_store.Usable_api_unreported Runtime_store.Api_local_runtime ->
       Say.resolve lang (Say.make ~ko:"로컬 실행" ~en:"Local runtime")
   | Runtime_store.Usable_api_unreported
@@ -1501,12 +1458,18 @@ let api_ready_label ~lang ~now_unix ~(rt : Runtime_store.t)
   | Runtime_store.Usable_api_unreported Runtime_store.Api_person_scoped ->
       Say.resolve lang
         (Say.make ~ko:"개인 계정별 자격 증명" ~en:"Per-person credential")
+  | Runtime_store.Usable_api_unreported Runtime_store.Api_key_missing ->
+      Say.resolve lang (Say.make ~ko:"키 없음" ~en:"Key missing")
+  | Runtime_store.Usable_api_unreported Runtime_store.Api_credential_unreported
+    ->
+      Say.resolve lang (Say.make ~ko:"인증 미보고" ~en:"Credential unreported")
   | Runtime_store.Usable_api_unreported Runtime_store.Api_spend_only ->
       Format_val.format_cost acct.cost_state ~lang
       ^ " "
       ^ Say.resolve lang (Say.make ~ko:"누적 사용" ~en:"spent")
   | Runtime_store.Usable_credit | Runtime_store.Usable_overage _
-  | Runtime_store.Usable_subscription | Runtime_store.Unusable _ ->
+  | Runtime_store.Usable_subscription | Runtime_store.Held_back _
+  | Runtime_store.No_runtime ->
       Format_val.format_cost acct.cost_state ~lang
 
 let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
@@ -1713,9 +1676,8 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
             in
             let cost_str =
               match tier with
-              | `Api_ready -> api_ready_label ~lang ~now_unix ~rt acct
-              | `Unusable reason_opt ->
-                  unusable_reason_label ~lang ~now_unix acct reason_opt
+              | `Api_ready -> api_ready_label ~lang ~rt acct
+              | `Unusable standing -> held_back_label ~lang ~now_unix standing
               | `Credit -> (
                   match acct_bals with
                   | _ :: _ :: _ -> String.concat " + " acct_bals
@@ -1727,8 +1689,7 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                   else
                     match acct.cost_state with
                     | Format_val.Exhausted_zero ->
-                        Say.resolve lang
-                          (Say.make ~ko:"한도 리셋됨" ~en:"Quota reset")
+                        Format_val.format_cost acct.cost_state ~lang
                     | Format_val.Subscription_zero ->
                         if sub_saturated then
                           Say.resolve lang
@@ -1742,17 +1703,8 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
             let tone, glyph =
               match tier with
               | `Api_ready -> (Theme.Status_ok, Glyph.Live_healthy)
-              | `Unusable
-                  (Some
-                     ( Runtime_store.Unusable_credential_refused
-                     | Runtime_store.Unusable_payment_refused
-                     | Runtime_store.Unusable_exhausted_or_resting )) ->
-                  (Theme.Status_critical, Glyph.Live_failing)
-              | `Unusable
-                  ( Some
-                      ( Runtime_store.Unusable_missing_credential
-                      | Runtime_store.Unusable_unconfigured )
-                  | None ) ->
+              | `Unusable (Some standing) -> Runtime_standing_view.tone standing
+              | `Unusable None ->
                   (Theme.Status_historical, Glyph.Missing_unreported)
               | `Credit | `Sub -> (
                   if acct_unlimited then (Theme.Status_ok, Glyph.Live_healthy)
@@ -1774,34 +1726,31 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                            | Some _ | None ->
                                (Theme.Status_active, Glyph.Live_healthy))
                     | Format_val.Exhausted_zero ->
-                        (* Usable tier with Exhausted_zero means its reset elapsed *)
-                        (Theme.Status_ok, Glyph.Live_healthy)
+                        (* The last report says the limit is spent, and the
+                           server's standing holds nothing back (D4). *)
+                        (Theme.Status_attention, Glyph.Live_healthy)
                     | Format_val.Unreported ->
                         (Theme.Status_historical, Glyph.Missing_unreported))
             in
             let ratio_and_detail =
               match tier with
               | `Api_ready -> None
-              | `Unusable (Some Runtime_store.Unusable_exhausted_or_resting) ->
-                  if
-                    sub_saturated
-                    ||
-                    match acct.cost_state with
-                    | Format_val.Exhausted_zero -> true
-                    | Format_val.Amount _ | Format_val.Credit_amount _
-                    | Format_val.Overage _ | Format_val.Subscription_zero
-                    | Format_val.Unreported ->
-                        false
-                  then Some (1.0, Chart.Gradient.Thermal, cost_str)
-                  else None
-              | `Unusable
-                  ( Some
-                      ( Runtime_store.Unusable_missing_credential
-                      | Runtime_store.Unusable_unconfigured
-                      | Runtime_store.Unusable_credential_refused
-                      | Runtime_store.Unusable_payment_refused )
-                  | None ) ->
-                  None
+              | `Unusable (Some standing) -> (
+                  (* A spent usage window holds it back: the bar is full. *)
+                  match standing.Wire_runtime_standing.cause with
+                  | Some Wire_runtime_standing.Cause_window ->
+                      Some (1.0, Chart.Gradient.Thermal, cost_str)
+                  | Some
+                      ( Wire_runtime_standing.Cause_rate
+                      | Wire_runtime_standing.Cause_payment
+                      | Wire_runtime_standing.Cause_credential
+                      | Wire_runtime_standing.Cause_provider
+                      | Wire_runtime_standing.Cause_connection
+                      | Wire_runtime_standing.Cause_request
+                      | Wire_runtime_standing.Cause_key_missing )
+                  | None ->
+                      None)
+              | `Unusable None -> None
               | `Credit | `Sub -> (
                   if acct_unlimited then None
                   else
@@ -1916,19 +1865,9 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
               | Some _ | None ->
                   let v_style =
                     match tier with
-                    | `Unusable
-                        ( Some
-                            ( Runtime_store.Unusable_missing_credential
-                            | Runtime_store.Unusable_unconfigured )
-                        | None ) ->
-                        H.whisper_style ~theme ~bg:row_bg ()
+                    | `Unusable None -> H.whisper_style ~theme ~bg:row_bg ()
                     | `Api_ready -> H.secondary_style ~theme ~bg:row_bg ()
-                    | `Credit | `Sub
-                    | `Unusable
-                        (Some
-                           ( Runtime_store.Unusable_credential_refused
-                           | Runtime_store.Unusable_payment_refused
-                           | Runtime_store.Unusable_exhausted_or_resting )) ->
+                    | `Credit | `Sub | `Unusable (Some _) ->
                         H.status_style ~theme ~bg:row_bg ~attrs:Attr.bold tone
                   in
                   ignore
@@ -1986,9 +1925,8 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
             in
             let status_s =
               match tier with
-              | `Api_ready -> api_ready_label ~lang ~now_unix ~rt acct
-              | `Unusable reason_opt ->
-                  unusable_reason_label ~lang ~now_unix acct reason_opt
+              | `Api_ready -> api_ready_label ~lang ~rt acct
+              | `Unusable standing -> held_back_label ~lang ~now_unix standing
               | `Credit -> (
                   match
                     Runtime_store.account_credit_balances_summary ~now_unix acct
@@ -2002,8 +1940,7 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                   else
                     match acct.cost_state with
                     | Format_val.Exhausted_zero ->
-                        Say.resolve lang
-                          (Say.make ~ko:"한도 리셋됨" ~en:"Quota reset")
+                        Format_val.format_cost acct.cost_state ~lang
                     | Format_val.Subscription_zero ->
                         if is_subscription_saturated ~now_unix acct then
                           Say.resolve lang
@@ -2097,7 +2034,7 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                  match tier with
                  | `Api_ready ->
                      let note =
-                       match Runtime_store.account_usability ~now_unix rt acct with
+                       match Runtime_store.account_usability rt acct with
                        | Runtime_store.Usable_api_unreported
                            Runtime_store.Api_local_runtime ->
                            Say.resolve lang
@@ -2119,12 +2056,23 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                              (Say.make ~ko:"개인 계정별 자격 증명 사용"
                                 ~en:"Uses per-person account credentials")
                        | Runtime_store.Usable_api_unreported
+                           Runtime_store.Api_key_missing ->
+                           Say.resolve lang
+                             (Say.make ~ko:"키 없음 (잔액 미보고)"
+                                ~en:"Key missing (no balance reported)")
+                       | Runtime_store.Usable_api_unreported
+                           Runtime_store.Api_credential_unreported ->
+                           Say.resolve lang
+                             (Say.make ~ko:"인증 미보고 (잔액 미보고)"
+                                ~en:"Credential unreported (no balance reported)")
+                       | Runtime_store.Usable_api_unreported
                            ( Runtime_store.Api_configured_unreported
                            | Runtime_store.Api_spend_only )
                        | Runtime_store.Usable_credit
                        | Runtime_store.Usable_overage _
                        | Runtime_store.Usable_subscription
-                       | Runtime_store.Unusable _ ->
+                       | Runtime_store.Held_back _
+                       | Runtime_store.No_runtime ->
                            Say.resolve lang
                              (Say.make ~ko:"잔액 미보고"
                                 ~en:"Balance unreported")
@@ -2156,7 +2104,7 @@ let render_quotas_credits ~(model : Model.t) ~cache ~(rect : Rect.t)
     List.filter
       (fun a ->
         rt.show_unreported_accounts
-        || Runtime_store.is_account_usable ~now_unix rt a)
+        || Runtime_store.is_account_usable rt a)
       (Runtime_store.filtered_accounts rt)
   in
   let buckets = compute_quota_health_buckets part in

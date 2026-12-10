@@ -88,6 +88,11 @@ function addonOutputOptionsOf(rack: Rack | null): readonly AddonOutputOption[] {
 
 type ScheduleMode = 'none' | 'one_shot' | 'interval'
 
+interface CreatedTask {
+  readonly id: string
+  readonly title: string
+}
+
 export function LanesComposer(props: LanesComposerProps) {
   const titleId = useId()
   const focusRef = useRef<HTMLSelectElement>(null)
@@ -118,6 +123,10 @@ export function LanesComposer(props: LanesComposerProps) {
   const goalChoices = useMemo(() => goalSelectChoices(props.goals, goalId), [props.goals, goalId])
   const [taskTitle, setTaskTitle] = useState('')
   const [taskDesc, setTaskDesc] = useState('')
+  // Tasks this dialog created that no wake has named yet. The title field is
+  // cleared once its Task exists, so a submit after a failed schedule finds
+  // the Task here, not in the field.
+  const [unannouncedTasks, setUnannouncedTasks] = useState<readonly CreatedTask[]>([])
   const [scheduleMode, setScheduleMode] = useState<ScheduleMode>('one_shot')
   const [intervalMin, setIntervalMin] = useState('30')
   const [wakeMessage, setWakeMessage] = useState('')
@@ -151,7 +160,7 @@ export function LanesComposer(props: LanesComposerProps) {
       return
     }
     if (!targetKeeper && (wantsSchedule || wantsSub)) {
-      setError('배치할 Keeper를 선택하세요.')
+      setError('Keeper 를 고르세요.')
       return
     }
     if (wantsSub && (!canAccessAdmin(liveSession) || props.subscriptionConfig === null)) {
@@ -184,7 +193,7 @@ export function LanesComposer(props: LanesComposerProps) {
     const actions: string[] = []
     let needsPartialRefresh = false
     const partialPrefix = () => (actions.length > 0 ? `(${actions.join(', ')} 이미 생성되어 유지됨) ` : '')
-    let createdTaskId: string | null = null
+    let tasksToName = unannouncedTasks
     try {
       if (wantsTask) {
         const res = await callMcpToolViaCore('masc_add_task', {
@@ -205,11 +214,13 @@ export function LanesComposer(props: LanesComposerProps) {
           setTaskTitle('')
           setTaskDesc('')
         }
-        if (taskId === null) {
-          if (stillActive()) setError(`${partialPrefix()}Task 응답에 task_id 가 없어 다음 단계를 멈췄어요.`)
+        if (taskId !== null) {
+          tasksToName = [...tasksToName, { id: taskId, title: trimmedTask }]
+          if (stillActive()) setUnannouncedTasks(tasksToName)
+        } else if (wantsSchedule) {
+          if (stillActive()) setError(`${partialPrefix()}Task 응답에 task_id 가 없어 예약을 만들지 않았어요.`)
           return
         }
-        createdTaskId = taskId
       }
 
       if (wantsSchedule) {
@@ -222,8 +233,12 @@ export function LanesComposer(props: LanesComposerProps) {
           : ''
         // A Task is handed over by the Keeper claiming it. The wake names the Task by id even
         // under a typed instruction: `keeper_task_claim` without an id takes the backlog's
-        // highest-priority, oldest Task, which may be another one.
-        const taskHint = createdTaskId !== null ? `Task ${createdTaskId} "${trimmedTask}" 를 맡아 진행하세요. ` : ''
+        // highest-priority, oldest Task, which may be another one. The claim is asked only
+        // while nobody holds the Task, so an interval wake that comes again after the claim,
+        // or after the Task is done, asks nothing.
+        const taskHint = tasksToName.length === 0
+          ? ''
+          : `${tasksToName.map((task) => `Task ${task.id} "${task.title}"`).join(', ')} 를 아직 아무도 맡지 않았으면 맡아 진행하세요. `
         const message = trimmedWakeMsg !== ''
           ? `${taskHint}${trimmedWakeMsg}`
           : `${goalHint}${taskHint}현재 맡은 작업과 목표 도달 상태를 점검하고 다음 단계를 수행하세요.`
@@ -254,6 +269,7 @@ export function LanesComposer(props: LanesComposerProps) {
         needsPartialRefresh = true
         if (stillActive()) {
           setScheduleMode('none')
+          setUnannouncedTasks([])
         }
       }
 
@@ -324,7 +340,7 @@ export function LanesComposer(props: LanesComposerProps) {
           <h2 id=${titleId}>흐름 도우미</h2>
           <button type="button" className="btn-ghost" disabled=${busy} aria-label="닫기" onClick=${props.onClose}>닫기</button>
         </header>
-        <p className="ap-muted">Task·깨우기 예약·Add-on 구독을 한 번에 만들어요. 흐름 칸은 이 기록들이 있으면 저절로 생겨요.</p>
+        <p className="ap-muted">Task·깨우기 예약·Add-on 구독을 한 번에 만들어요. 흐름 칸은 따로 저장하지 않고, Keeper 가 맡은 Task·예약·구독으로 그려요.</p>
 
         ${error && html`<div className="ap-error" role="alert">${error}</div>`}
 

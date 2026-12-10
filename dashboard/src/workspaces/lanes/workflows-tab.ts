@@ -897,7 +897,7 @@ function WorkflowsTabComposerHost(props: {
       onPartialRefresh=${() => { void props.onRefreshAfterMutation() }}
       onCreated=${(summary: string) => {
         props.onClose()
-        pushShellToast(`배치 완료: ${summary}`, 'success')
+        pushShellToast(`만들었어요: ${summary}`, 'success')
         void props.onRefreshAfterMutation()
       }}
     />

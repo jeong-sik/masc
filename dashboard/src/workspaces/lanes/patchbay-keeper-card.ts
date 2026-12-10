@@ -1,15 +1,17 @@
 /**
- * The card under a group's member list that says what one Keeper is doing now, the situation the list gives
+ * The card under a Keeper's chip that says what one Keeper is doing now, the situation the list gives
  * for it, and where it runs. The words are the Lanes list's own for that Keeper (`SpotlightActor`), so the rack
  * and the list never say two things about the same Keeper. The situation line is the list's `whyText` with its
  * `faultText` after it: it can be the reasons the turn started, the tail of the Keeper's output, a waiting
  * reason, a directive or the last failure, so the card does not call it "what woke the Keeper". The list folds
  * the failure behind its own detail button; this card is already a detail, so it says it. The card also lists the cables of the open
- * patch that end at the Keeper's group, each with how it wakes and when it last passed a signal. Another patch
- * may use the same group; the card names only the patch on the rack.
+ * patch that end at the Keeper's group, or at the Keeper itself when it is in no group, each with how it wakes
+ * and when it last passed a signal. Another patch may use the same group; the card names only the patch on the rack.
  *
  * Nothing here is guessed. A Keeper the list holds no row for is said to be absent from the list, which is not
- * the same as idle; a list that is not read whole says it cannot tell.
+ * the same as idle; a list that is not read whole says it cannot tell. Only then does the card show the
+ * patchbay's own read of a member's model turn: the list's rows already say whether a turn runs, and they are
+ * read again on every turn change, while the patchbay is read again only when it changes.
  */
 
 import { html } from '../../lib/html'
@@ -19,7 +21,16 @@ import type { PatchbayMemberStatus, PatchbayWakeMode } from './patchbay-model'
 /** The parts of a Lanes list row the card shows. */
 export type KeeperNow = Pick<
   SpotlightActor,
-  'name' | 'laneId' | 'laneTitle' | 'statusLabel' | 'tone' | 'whatText' | 'whyText' | 'whereText'
+  | 'name'
+  | 'laneId'
+  | 'laneTitle'
+  | 'statusKind'
+  | 'statusLabel'
+  | 'tone'
+  | 'startedAtMs'
+  | 'whatText'
+  | 'whyText'
+  | 'whereText'
 >
 
 /** Rows by Keeper name, most urgent first (the order of the list). A Keeper in two lanes has two rows. */
@@ -37,8 +48,10 @@ export function keeperNowIndex(actors: readonly SpotlightActor[]): KeeperNowInde
       name: actor.name,
       laneId: actor.laneId,
       laneTitle: actor.laneTitle,
+      statusKind: actor.statusKind,
       statusLabel: actor.statusLabel,
       tone: actor.tone,
+      startedAtMs: actor.startedAtMs,
       whatText: actor.whatText,
       whyText: joinSituation(actor.whyText, actor.faultText),
       whereText: actor.whereText,
@@ -80,10 +93,8 @@ export function wakeModeText(mode: PatchbayWakeMode): string {
 }
 
 /**
- * The words for the chip's own status. The server calls a member BUSY while a model turn is running or waiting
- * for inference, which is not the same as having work on the list: a Keeper with a claimed task and no turn
- * running reads 대기 중 on the chip and 작업 진행 in the list row, and the card shows both so they do not look
- * like a contradiction. A status added to the type is a compile error here.
+ * The words for the patchbay's read of a member's model turn. The server calls a member BUSY while a model turn
+ * is running or waiting for inference. A status added to the type is a compile error here.
  */
 export function turnText(status: PatchbayMemberStatus): string {
   switch (status) {
@@ -94,7 +105,7 @@ export function turnText(status: PatchbayMemberStatus): string {
   }
 }
 
-/** A cable that ends at the group, in words, with how it wakes the Keepers and when it last passed a signal. */
+/** A cable that ends at the group or the Keeper, in words, with how it wakes the Keepers and when it last passed a signal. */
 export interface InboundCableLine {
   readonly id: string
   readonly flowText: string
@@ -104,7 +115,7 @@ export interface InboundCableLine {
   readonly activityText: string | null
 }
 
-/** The cables of the patch on the rack that end at the group, or why there is no such list. */
+/** The cables of the patch on the rack that end at the group or the Keeper, or why there is no such list. */
 export type InboundCables =
   | { readonly kind: 'no_patch' }
   | { readonly kind: 'patch'; readonly enabled: boolean; readonly lines: readonly InboundCableLine[] }
@@ -112,8 +123,10 @@ export type InboundCables =
 export interface KeeperNowCardProps {
   readonly name: string
   readonly facts: KeeperCardFacts
-  /** The status the chip shows. */
-  readonly turn: PatchbayMemberStatus
+  /** The patchbay's read of the model turn, for a group member; null for a Keeper in no group. */
+  readonly turn: PatchbayMemberStatus | null
+  /** Where the cables in `inbound` end: the Keeper's group, or the Keeper itself. */
+  readonly inboundTo: 'group' | 'keeper'
   readonly inbound: InboundCables
   readonly onOpenLane?: (laneId: string) => void
   readonly onClose: () => void
@@ -124,7 +137,10 @@ export const KEEPER_CARD_TEXT = {
   quiet: 'Lanes 목록에 이 Keeper 의 진행 중인 일이 올라와 있지 않아요.',
   noContext: '목록에 적힌 상황이 없어요',
   noPatch: '열린 패치가 없어서 신호선을 보여 줄 수 없어요',
-  noInbound: '이 패치에는 이 그룹으로 들어오는 신호선이 없어요',
+  noInboundGroup: '이 패치에는 이 그룹으로 들어오는 신호선이 없어요',
+  noInboundKeeper: '이 패치에는 이 Keeper로 들어오는 신호선이 없어요',
+  inboundGroup: '이 패치에서 이 그룹으로 들어오는 신호선',
+  inboundKeeper: '이 패치에서 이 Keeper로 들어오는 신호선',
   patchOff: '이 패치는 꺼져 있어서 신호가 통과하지 않아요',
   neverPassed: '아직 통과한 신호가 없어요',
 } as const
@@ -151,10 +167,12 @@ export function KeeperNowCard(props: KeeperNowCardProps) {
         </button>
       </div>
 
-      <dl className="pb-keeper-card-row" data-testid=${`pb-keeper-card-turn-${name}`}>
-        <dt>모델 턴</dt>
-        <dd>${turnText(props.turn)}</dd>
-      </dl>
+      ${facts.kind !== 'rows' && props.turn !== null && html`
+        <dl className="pb-keeper-card-row" data-testid=${`pb-keeper-card-turn-${name}`}>
+          <dt>모델 턴</dt>
+          <dd>${turnText(props.turn)}</dd>
+        </dl>
+      `}
       ${facts.kind === 'unread' && html`<p className="pb-keeper-card-note">${KEEPER_CARD_TEXT.unread}</p>`}
       ${facts.kind === 'quiet' && html`<p className="pb-keeper-card-note">${KEEPER_CARD_TEXT.quiet}</p>`}
       ${facts.kind === 'rows' && facts.rows.map((row) => html`
@@ -183,11 +201,15 @@ export function KeeperNowCard(props: KeeperNowCardProps) {
       `)}
 
       <div className="pb-keeper-card-inbound">
-        <span className="pb-keeper-card-label">이 패치에서 이 그룹으로 들어오는 신호선</span>
+        <span className="pb-keeper-card-label">
+          ${props.inboundTo === 'group' ? KEEPER_CARD_TEXT.inboundGroup : KEEPER_CARD_TEXT.inboundKeeper}
+        </span>
         ${inbound.kind === 'no_patch' && html`<span className="pb-keeper-card-note">${KEEPER_CARD_TEXT.noPatch}</span>`}
         ${inbound.kind === 'patch' && !inbound.enabled && html`<span className="pb-keeper-card-note">${KEEPER_CARD_TEXT.patchOff}</span>`}
         ${inbound.kind === 'patch' && inbound.lines.length === 0 && html`
-          <span className="pb-keeper-card-note">${KEEPER_CARD_TEXT.noInbound}</span>
+          <span className="pb-keeper-card-note">
+            ${props.inboundTo === 'group' ? KEEPER_CARD_TEXT.noInboundGroup : KEEPER_CARD_TEXT.noInboundKeeper}
+          </span>
         `}
         ${inbound.kind === 'patch' && inbound.lines.length > 0 && html`
           <ul>

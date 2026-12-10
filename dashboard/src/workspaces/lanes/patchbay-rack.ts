@@ -56,6 +56,7 @@ import {
   type InboundCables,
   type KeeperNowIndex,
 } from './patchbay-keeper-card'
+import { KeeperChip, type TurnsObservation } from './patchbay-keeper-progress'
 import { ShelfMoreCue } from './patchbay-shelf-cue'
 import { lanesTouchedByPatch, type LaneReach } from './lane-patch-reach'
 import { forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch } from './patchbay-drafts'
@@ -253,9 +254,28 @@ export interface PatchbayRackProps {
   readonly onOpenLane?: (laneId: string) => void
   /** What the list says each Keeper is doing, by name; null while the list has not read its lanes whole. */
   readonly keeperNow?: KeeperNowIndex | null
+  /** When the list last read the Keepers' turns, for the time a running turn shows on its chip. */
+  readonly turnsObservation?: TurnsObservation | null
 }
 
 type PortTone = 'orange' | 'blue' | 'ochre' | 'green' | 'stalled'
+
+/** The key of a group member's status card. */
+const memberCardKey = (groupId: string, name: string) => `${groupId}:${name}`
+/** The key of the status card of a Keeper on the 개인 Keeper card. A group id is a slug, so no member key starts with `@`. */
+const directCardKey = (name: string) => `@${name}`
+
+/** The Keepers the cables send from or deliver to by name, in cable order, with repeats. */
+function keepersWiredBy(cables: readonly PatchbayCable[]): readonly string[] {
+  const names: string[] = []
+  for (const c of cables) {
+    const out = parseOutJack(c.fromJack)
+    if (out?.owner.kind === 'keeper') names.push(out.owner.name)
+    const inp = parseInJack(c.toJack)
+    if (inp?.target.kind === 'keeper') names.push(inp.target.name)
+  }
+  return names
+}
 type OpenPopover = 'head' | 'preset' | 'walkthrough' | 'add' | 'filter' | 'modules' | null
 
 /** A patch the list reads is not on the rack, so none of its cables carries a 통과 미리보기 pulse. */
@@ -1136,11 +1156,12 @@ export function PatchbayRack(props: PatchbayRackProps) {
         ? walkthroughPreview.groups
         : liveGroups
   const roleByGroupId = presetPreview?.roleByGroupId ?? walkthroughPreview?.roleByGroupId ?? null
-  // A card stays open only while its member is on the rack. When a refresh or a preview drops the member the
+  // A card stays open only while its member, or the Keeper a cable names, is on the rack. When a refresh or a preview drops the member the
   // key is cleared here, so the card does not reopen if the same name comes back and Esc has no unseen state.
   if (
     openKeeperKey !== null
-    && !groups.some((g) => g.members.some((m) => `${g.id}:${m.name}` === openKeeperKey))
+    && !groups.some((g) => g.members.some((m) => memberCardKey(g.id, m.name) === openKeeperKey))
+    && !keepersWiredBy(draft?.cables ?? []).some((name) => directCardKey(name) === openKeeperKey)
   ) {
     setOpenKeeperKey(null)
   }
@@ -1513,31 +1534,25 @@ export function PatchbayRack(props: PatchbayRackProps) {
     return { byGroup, forKeepers, globalHooks }
   }, [inserts, groups])
 
+  // Every Keeper a cable can reach by name: group members, the workspace's Keepers and those the cables name.
   const directKeepers = useMemo(() => {
-    const statusByName = new Map<string, 'IDLE' | 'BUSY'>()
-    for (const g of groups) {
-      for (const m of g.members) statusByName.set(m.name, m.status)
-    }
-    for (const name of workspaceKeeperNames) {
-      if (!statusByName.has(name)) statusByName.set(name, 'IDLE')
-    }
-    for (const c of cables) {
-      const out = parseOutJack(c.fromJack)
-      if (out?.owner.kind === 'keeper' && !statusByName.has(out.owner.name)) {
-        statusByName.set(out.owner.name, 'IDLE')
-      }
-      const inp = parseInJack(c.toJack)
-      if (inp?.target.kind === 'keeper' && !statusByName.has(inp.target.name)) {
-        statusByName.set(inp.target.name, 'IDLE')
-      }
-    }
-    return [...statusByName.entries()]
-      .map(([name, status]) => ({ name, status, wired: wiredModuleKeys.has(`keeper:${name}`) }))
+    const names = new Set<string>([
+      ...groups.flatMap((g) => g.members.map((m) => m.name)),
+      ...workspaceKeeperNames,
+      ...keepersWiredBy(cables),
+    ])
+    return [...names]
+      .map((name) => ({ name, wired: wiredModuleKeys.has(`keeper:${name}`) }))
       .sort((a, b) => {
         if (a.wired !== b.wired) return a.wired ? -1 : 1
         return a.name.localeCompare(b.name)
       })
   }, [groups, workspaceKeeperNames, cables, wiredModuleKeys])
+  // The patchbay's read of each member's model turn. A Keeper in no group has none.
+  const memberTurnByName = useMemo(
+    () => new Map(groups.flatMap((g) => g.members.map((m) => [m.name, m.status] as const))),
+    [groups],
+  )
 
   const reachedJacks = useMemo(() => new Set(activeWave?.reachedJacks ?? []), [activeWave])
   const reachedModules = useMemo(() => new Set(activeWave?.reachedModules ?? []), [activeWave])
@@ -2086,7 +2101,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   // selected cable when one of its ends is hidden. Left set, they would come back unseen with the module.
   const forgetFocusInto = (moduleKey: string) => {
     const group = groups.find((g) => moduleAddrKey({ kind: 'group', id: g.id }) === moduleKey)
-    if (group !== undefined && group.members.some((m) => `${group.id}:${m.name}` === openKeeperKey)) {
+    if (group !== undefined && group.members.some((m) => memberCardKey(group.id, m.name) === openKeeperKey)) {
       setOpenKeeperKey(null)
     }
     const selected = cables.find((c) => c.id === selectedCableId)
@@ -3358,6 +3373,13 @@ export function PatchbayRack(props: PatchbayRackProps) {
   }
 
   /** The cables of the patch on the rack that end at a group, for a Keeper's status card. */
+  // A press on a Keeper chip is not a press on empty rack: the chassis would drop an armed out jack and the
+  // selection. A popover is still an outside click for it, so close it.
+  const toggleKeeperCard = (e: ReactMouseEvent<HTMLButtonElement>, key: string) => {
+    e.stopPropagation()
+    if (openPopover !== null) setOpenPopover(null)
+    setOpenKeeperKey((open) => (open === key ? null : key))
+  }
   const inboundCables = (groupKey: string): InboundCables =>
     draft === null
       ? { kind: 'no_patch' }
@@ -3381,6 +3403,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       groups.flatMap((g) => g.members.map((m) => [moduleAddrKey({ kind: 'keeper', name: m.name }), { group: g, member: m }] as const)),
     ),
     keeperNow: props.keeperNow,
+    turnsObservation: props.turnsObservation ?? null,
     openKeeperKey,
     onToggleKeeper: (key: string) => {
       if (openPopover !== null) setOpenPopover(null)
@@ -3388,7 +3411,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     },
     inboundFor: inboundCables,
     groupAddressOf,
-    memberKeyOf: (group, member) => `${group.id}:${member.name}`,
+    memberKeyOf: (group, member) => memberCardKey(group.id, member.name),
     onOpenLane: props.onOpenLane,
   }
 
@@ -3424,7 +3447,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       ? group.inboxItems.map((it) => `${it.subjectKey} (${it.cableId})`).join('\n')
       : '대기 중인 작업 없음'
     const attachedHooks = insertsByOwner.byGroup.get(group.id) ?? []
-    const openMember = group.members.find((m) => `${group.id}:${m.name}` === openKeeperKey) ?? null
+    const openMember = group.members.find((m) => memberCardKey(group.id, m.name) === openKeeperKey) ?? null
 
     const allIn: BayPort[] = [
       { jack: `${key}.in.dispatch_one`, label: shortPortLabel('dispatch_one'), tone: 'orange', wired: wiredJacks.has(`${key}.in.dispatch_one`), dir: 'in' },
@@ -3587,27 +3610,18 @@ export function PatchbayRack(props: PatchbayRackProps) {
             ${group.members.length === 0
               ? html`<span className="pb-empty-note">배정된 Keeper 없음</span>`
               : group.members.map((member) => {
-                  const memberKey = `${group.id}:${member.name}`
+                  const memberKey = memberCardKey(group.id, member.name)
                   return html`
-                    <button
-                      type="button"
+                    <${KeeperChip}
                       key=${member.name}
-                      className="pb-member"
-                      data-status=${member.status.toLowerCase()}
-                      data-testid=${`pb-member-${memberKey}`}
-                      aria-expanded=${openKeeperKey === memberKey}
-                      title=${`${member.name} · ${member.status === 'BUSY' ? '작업 중' : '대기 중'} · 눌러서 자세히 봐요`}
-                      onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
-                        // A press on a member is not a press on empty rack: the chassis would drop an armed
-                        // out jack and the selection. A popover is still an outside click for it, so close it.
-                        e.stopPropagation()
-                        if (openPopover !== null) setOpenPopover(null)
-                        setOpenKeeperKey((open) => (open === memberKey ? null : memberKey))
-                      }}
-                    >
-                      <span className="pb-dot" data-state=${member.status === 'BUSY' ? 'busy' : 'idle'} aria-hidden="true"></span>
-                      <span className="pb-member-name">${member.name}</span>
-                    </button>
+                      name=${member.name}
+                      testId=${`pb-member-${memberKey}`}
+                      facts=${keeperCardFacts(member.name, props.keeperNow)}
+                      turn=${member.status}
+                      observation=${props.turnsObservation ?? null}
+                      expanded=${openKeeperKey === memberKey}
+                      onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => toggleKeeperCard(e, memberKey)}
+                    />
                   `
                 })}
           </div>
@@ -3617,6 +3631,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
               name=${openMember.name}
               facts=${keeperCardFacts(openMember.name, props.keeperNow)}
               turn=${openMember.status}
+              inboundTo="group"
               inbound=${inboundCables(key)}
               onOpenLane=${props.onOpenLane}
               onClose=${() => setOpenKeeperKey(null)}
@@ -3668,6 +3683,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
     const stripKey = 'keepers'
     const isExpanded = expandedStrips.has(stripKey)
     const keeperKeys = shelfKeepers.map((k) => `keeper:${k.name}`)
+    // The Keepers this patch calls by name get a chip with what they do now; the rest are only jacks to plug into.
+    const wiredShelfKeepers = shelfKeepers.filter((k) => k.wired)
+    const openDirectKeeper = wiredShelfKeepers.find((k) => directCardKey(k.name) === openKeeperKey)
     const allIn: BayPort[] = shelfKeepers.map((k) => {
       const jack = `keeper:${k.name}.in.inbox`
       return { jack, label: k.name, tone: 'orange', wired: wiredJacks.has(jack), dir: 'in' }
@@ -3714,6 +3732,33 @@ export function PatchbayRack(props: PatchbayRackProps) {
           </div>
           <h3 className="pb-strip-title">${KEEPERS_CARD_TITLE}</h3>
           <p className="pb-strip-sub">${viewing ? `이 패치가 부르는 ${directKeepers.filter((k) => k.wired).length}명` : `${directKeepers.length}명 등록`}</p>
+          ${wiredShelfKeepers.length > 0 && html`
+            <div className="pb-member-list" aria-label="이 패치가 부르는 개인 Keeper">
+              ${wiredShelfKeepers.map((k) => html`
+                <${KeeperChip}
+                  key=${k.name}
+                  name=${k.name}
+                  testId=${`pb-direct-keeper-${k.name}`}
+                  facts=${keeperCardFacts(k.name, props.keeperNow)}
+                  turn=${memberTurnByName.get(k.name) ?? null}
+                  observation=${props.turnsObservation ?? null}
+                  expanded=${openKeeperKey === directCardKey(k.name)}
+                  onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => toggleKeeperCard(e, directCardKey(k.name))}
+                />
+              `)}
+            </div>
+          `}
+          ${openDirectKeeper !== undefined && html`
+            <${KeeperNowCard}
+              name=${openDirectKeeper.name}
+              facts=${keeperCardFacts(openDirectKeeper.name, props.keeperNow)}
+              turn=${memberTurnByName.get(openDirectKeeper.name) ?? null}
+              inboundTo="keeper"
+              inbound=${inboundCables(moduleAddrKey({ kind: 'keeper', name: openDirectKeeper.name }))}
+              onOpenLane=${props.onOpenLane}
+              onClose=${() => setOpenKeeperKey(null)}
+            />
+          `}
           ${renderHookPills(insertsByOwner.forKeepers)}
         </div>
       </article>

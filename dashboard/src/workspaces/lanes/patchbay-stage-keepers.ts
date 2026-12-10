@@ -14,6 +14,7 @@ import {
   type InboundCables,
   type KeeperNowIndex,
 } from './patchbay-keeper-card'
+import { KeeperChip, keeperChipTitle, keeperDot, KeeperProgressTag, type TurnsObservation } from './patchbay-keeper-progress'
 
 /** Who the Keepers on the stages are, as the rack lists them. The maps are
  *  keyed by module address, the way the rack keys its own cards, so the
@@ -26,6 +27,8 @@ export interface StageRoster {
    *  not here: the rack knows no turn status for it. */
   readonly keepers: ReadonlyMap<string, SeatedKeeper>
   readonly keeperNow: KeeperNowIndex | null | undefined
+  /** When the list last read the Keepers' turns, for the time a running turn shows. */
+  readonly turnsObservation: TurnsObservation | null
   /** The key of the member whose card is open. */
   readonly openKeeperKey: string | null
   readonly onToggleKeeper: (key: string) => void
@@ -69,10 +72,6 @@ export function openMemberOn(
   return member === undefined ? null : { group, member }
 }
 
-const turnText = (member: PatchbayGroupMember): string => (member.status === 'BUSY' ? '작업 중' : '대기 중')
-const turnDot = (member: PatchbayGroupMember) =>
-  html`<span className="pb-dot" data-state=${member.status === 'BUSY' ? 'busy' : 'idle'} aria-hidden="true"></span>`
-
 /** A Keeper card's name, pressed to open the Keeper's status card. */
 export function StageKeeperTitle(props: {
   readonly roster: StageRoster
@@ -82,18 +81,21 @@ export function StageKeeperTitle(props: {
   readonly title: string
 }) {
   const { roster, seated } = props
+  const facts = keeperCardFacts(seated.member.name, roster.keeperNow)
+  const dot = keeperDot(facts, seated.member.status)
   return html`
     <button
       type="button"
       className="pb-stage-title-btn"
       data-testid=${`pb-stage-keeper-${props.address}`}
-      data-status=${seated.member.status.toLowerCase()}
+      data-status=${dot}
       aria-expanded=${props.open}
-      title=${`${seated.member.name} · ${turnText(seated.member)} · 눌러서 자세히 봐요`}
+      title=${keeperChipTitle(seated.member.name, facts, dot)}
       onClick=${() => roster.onToggleKeeper(roster.memberKeyOf(seated.group, seated.member))}
     >
-      ${turnDot(seated.member)}
+      <span className="pb-dot" data-state=${dot === 'unknown' ? undefined : dot} aria-hidden="true"></span>
       ${props.title}
+      <${KeeperProgressTag} facts=${facts} observation=${roster.turnsObservation} />
     </button>
   `
 }
@@ -112,19 +114,16 @@ export function StageCardMembers(props: {
         : group.members.map((member) => {
             const key = roster.memberKeyOf(group, member)
             return html`
-              <button
-                type="button"
+              <${KeeperChip}
                 key=${member.name}
-                className="pb-member"
-                data-status=${member.status.toLowerCase()}
-                data-testid=${`pb-stage-member-${key}`}
-                aria-expanded=${roster.openKeeperKey === key}
-                title=${`${member.name} · ${turnText(member)} · 눌러서 자세히 봐요`}
+                name=${member.name}
+                testId=${`pb-stage-member-${key}`}
+                facts=${keeperCardFacts(member.name, roster.keeperNow)}
+                turn=${member.status}
+                observation=${roster.turnsObservation}
+                expanded=${roster.openKeeperKey === key}
                 onClick=${() => roster.onToggleKeeper(key)}
-              >
-                ${turnDot(member)}
-                <span className="pb-member-name">${member.name}</span>
-              </button>
+              />
             `
           })}
     </div>
@@ -141,6 +140,7 @@ export function StageCardKeeper(props: { readonly roster: StageRoster; readonly 
         name=${open.member.name}
         facts=${keeperCardFacts(open.member.name, roster.keeperNow)}
         turn=${open.member.status}
+        inboundTo="group"
         inbound=${roster.inboundFor(roster.groupAddressOf(open.group))}
         onOpenLane=${roster.onOpenLane}
         onClose=${() => roster.onToggleKeeper(key)}

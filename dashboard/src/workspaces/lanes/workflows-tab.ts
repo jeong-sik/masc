@@ -141,6 +141,7 @@ import {
   patchesTouchingLane,
 } from './lane-patch-reach'
 import { keeperNowIndex } from './patchbay-keeper-card'
+import type { TurnsObservation } from './patchbay-keeper-progress'
 import { LanesComposer } from './lanes-composer'
 import { readLanePatchLinks, type LanePatchLink } from './lanes-patch-links'
 import { isPatchbayChange } from './patchbay-live'
@@ -906,6 +907,11 @@ function WorkflowsTabComposerHost(props: {
 
 type LanesViewMode = 'patchbay' | 'flows'
 
+/** When the Keepers' turns were last read and whether they are still followed, for a running turn's time. */
+function turnsObservationOf(turnsObs: Observed<unknown>): TurnsObservation | null {
+  return turnsObs.kind === 'value' ? { observedAt: turnsObs.updatedAt, live: !turnsObs.stale } : null
+}
+
 function WorkflowsTabPatchbayHost(props: {
   readonly isAdmin: boolean
   readonly canWrite: boolean
@@ -945,6 +951,7 @@ function WorkflowsTabPatchbayHost(props: {
     () => (lanesReadWhole ? keeperNowIndex(laneData.snapshot.spotlight) : null),
     [lanesReadWhole, laneData.snapshot.spotlight],
   )
+  const turnsObservation = useMemo(() => turnsObservationOf(laneData.turnsObs), [laneData.turnsObs])
 
   return html`
     <${PatchbayRack}
@@ -958,6 +965,7 @@ function WorkflowsTabPatchbayHost(props: {
       onShownPatchChange=${props.onShownPatchChange}
       lanes=${lanes}
       keeperNow=${keeperNow}
+      turnsObservation=${turnsObservation}
       onOpenLane=${props.onOpenLane}
       onSnapshotChange=${props.onSnapshotChange}
     />
@@ -1959,10 +1967,7 @@ function WorkflowsTabBoard(
   const subsRead = resourceCache.observe<SubscriptionConfig>(SUBSCRIPTIONS_CACHE_KEY).value
   const editableSubConfig = isAdmin && subsRead.kind === 'value' ? subsRead.data : null
 
-  const turnsObservation = useMemo(
-    () => (turnsObs.kind === 'value' ? { observedAt: turnsObs.updatedAt, live: !turnsObs.stale } : null),
-    [turnsObs],
-  )
+  const turnsObservation = useMemo(() => turnsObservationOf(turnsObs), [turnsObs])
 
   // A load that ran to its end leaves the page caught up, unless the page
   // still draws a value it could not read again or is rendering a loading fallback.

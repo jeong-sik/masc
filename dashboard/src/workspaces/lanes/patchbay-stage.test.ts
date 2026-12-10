@@ -1042,8 +1042,10 @@ describe('PatchbayStageView', () => {
       name: 'b-2',
       laneId: 'lane-7',
       laneTitle: '결제 화면',
+      statusKind: 'working',
       statusLabel: '작업 진행',
       tone: 'ok',
+      startedAtMs: null,
       whatText: '결제 버튼을 고치는 중',
       whyText: null,
       whereText: 'worktree pay-button',
@@ -1054,6 +1056,7 @@ describe('PatchbayStageView', () => {
       groups: new Map([['group:builders', BUILDERS]]),
       keepers: new Map(BUILDERS.members.map((member) => [`keeper:${member.name}`, { group: BUILDERS, member }])),
       keeperNow: KEEPER_NOW,
+      turnsObservation: null,
       openKeeperKey: null,
       onToggleKeeper: () => {},
       inboundFor: (groupAddress) => ({
@@ -1079,9 +1082,15 @@ describe('PatchbayStageView', () => {
     const onToggleKeeper = vi.fn()
     await mount({ patch: crew(), roster: rosterWith({ onToggleKeeper }) })
     const members = [...q('pb-stage-card-group:builders')!.querySelectorAll<HTMLButtonElement>('.pb-member')]
-    expect(members.map((el) => [el.textContent?.trim(), el.dataset.status, el.getAttribute('aria-expanded')])).toEqual([
-      ['b-1', 'busy', 'false'],
-      ['b-2', 'idle', 'false'],
+    expect(members.map((el) => [
+      el.querySelector('.pb-member-name')?.textContent,
+      el.dataset.status,
+      el.getAttribute('aria-expanded'),
+      el.querySelector('.pb-keeper-progress')?.textContent?.trim() ?? null,
+    ])).toEqual([
+      // b-1 has no list row, so its dot is the patchbay's read; b-2's row says what it does.
+      ['b-1', 'busy', 'false', null],
+      ['b-2', 'idle', 'false', '작업 진행'],
     ])
     // No card is open until the rack says which.
     expect(container.querySelector('.pb-keeper-card')).toBeNull()
@@ -1100,7 +1109,7 @@ describe('PatchbayStageView', () => {
     expect(q('pb-stage-member-builders:b-2')?.getAttribute('aria-expanded')).toBe('true')
     expect(q('pb-stage-member-builders:b-1')?.getAttribute('aria-expanded')).toBe('false')
     expect(card.textContent).toContain('결제 버튼을 고치는 중')
-    expect(card.textContent).toContain('진행 중인 턴이 없어요')
+    expect(card.textContent).not.toContain('진행 중인 턴이 없어요')
     // The cables are the ones that end at the member's group.
     expect(card.textContent).toContain('작업 제출 → group:builders')
 

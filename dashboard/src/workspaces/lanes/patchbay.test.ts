@@ -4738,8 +4738,10 @@ describe('PatchbayRack DOM integration', () => {
               name: 'r-1',
               laneId: 'lane-review',
               laneTitle: '리뷰 흐름',
+              statusKind: 'running' as const,
               statusLabel: '턴 진행 중',
               tone: 'ok' as const,
+              startedAtMs: null,
               whatText: 'task-42 검토 중',
               whyText: 'Patchbay: gate-to-review',
               whereText: '로컬 · reviewers',
@@ -4790,7 +4792,7 @@ describe('PatchbayRack DOM integration', () => {
       expect(text).not.toContain('하는 일이 없어요')
     })
 
-    it('shows the chip status beside the list row, so an idle chip with a task is not read as a contradiction', async () => {
+    it('says on the chip what the list row says, and leaves the patchbay’s older read of the turn out of the card', async () => {
       await mountWithKeeperNow(
         new Map([
           [
@@ -4799,8 +4801,10 @@ describe('PatchbayRack DOM integration', () => {
               name: 'r-1',
               laneId: 'lane-review',
               laneTitle: '리뷰 흐름',
+              statusKind: 'working' as const,
               statusLabel: '작업 진행',
               tone: 'ok' as const,
+              startedAtMs: null,
               whatText: 'task-42 검토 중',
               whyText: null,
               whereText: '로컬 · reviewers',
@@ -4810,13 +4814,88 @@ describe('PatchbayRack DOM integration', () => {
       )
       // r-1 is IDLE in the group snapshot and the list says it has a task in progress.
       expect(memberEl('reviewers:r-1').dataset.status).toBe('idle')
+      expect(memberEl('reviewers:r-1').textContent).toContain('작업 진행')
+      expect(memberEl('reviewers:r-1').title).toBe('r-1 · 작업 진행 · task-42 검토 중 · 눌러서 자세히 봐요')
       await click(memberEl('reviewers:r-1'))
       expect(cardText('r-1')).toContain('task-42 검토 중')
-      expect(cardText('r-1')).toContain('진행 중인 턴이 없어요')
-      // b-1 is BUSY and has no list row: the chip's own word stays, and the list's absence is said apart from it.
+      expect(cardText('r-1')).not.toContain('진행 중인 턴이 없어요')
+      // b-1 is BUSY and has no list row: the card shows the patchbay's read, and says the list holds no row.
       await click(memberEl('builders:b-1'))
       expect(cardText('b-1')).toContain('턴이 진행 중이에요')
       expect(cardText('b-1')).toContain('Lanes 목록에 이 Keeper 의 진행 중인 일이 올라와 있지 않아요')
+    })
+
+    it('shows a turn the list saw start as running, with its time, though the patchbay last read the member idle', async () => {
+      const startedAt = Date.now() - 83_000
+      await act(async () => {
+        render(
+          h(PatchbayRack, {
+            isAdmin: true,
+            canWrite: true,
+            initialSnapshot: makeFixtureSnapshot(),
+            transport: makeMockTransport([]),
+            keeperNow: new Map([
+              ['r-1', [{
+                name: 'r-1',
+                laneId: 'lane-review',
+                laneTitle: '리뷰 흐름',
+                statusKind: 'running' as const,
+                statusLabel: '실행 중',
+                tone: 'info' as const,
+                startedAtMs: startedAt,
+                whatText: '리뷰 요청을 읽는 중',
+                whyText: null,
+                whereText: '로컬 · reviewers',
+              }]],
+            ]),
+            turnsObservation: { observedAt: Date.now(), live: false },
+          }),
+          { container },
+        )
+      })
+      const chip = memberEl('reviewers:r-1')
+      expect(chip.dataset.status).toBe('busy')
+      expect(chip.querySelector('.pb-dot')?.getAttribute('data-state')).toBe('busy')
+      const progress = chip.querySelector('[data-testid="pb-keeper-progress-r-1"]')
+      expect(progress?.textContent).toContain('실행 중')
+      expect(progress?.querySelector('[role="timer"]')?.textContent).toMatch(/^1m 2\ds$/)
+    })
+
+    it('gives each Keeper the patch calls by name, in no group, a chip and a card of its own', async () => {
+      const base = makeFixtureSnapshot()
+      const solo: PatchbayCable = {
+        id: 'to-solo',
+        fromJack: 'domain:verifier.out.verdict_approved',
+        toJack: 'keeper:solo.in.inbox',
+        wake: 'NOW',
+        whenFilter: 'any',
+        excludeActor: false,
+        gate: null,
+        lastDigest: null,
+      }
+      await act(async () => {
+        render(
+          h(PatchbayRack, {
+            isAdmin: true,
+            canWrite: true,
+            initialSnapshot: { ...base, patches: [{ ...base.patches[0]!, cables: [...base.patches[0]!.cables, solo] }] },
+            transport: makeMockTransport([]),
+            keeperNow: new Map(),
+          }),
+          { container },
+        )
+      })
+      const chip = container.querySelector<HTMLElement>('[data-testid="pb-direct-keeper-solo"]')!
+      // The list holds no row for it and no group reads its turn, so the dot says nothing.
+      expect(chip.dataset.status).toBe('unknown')
+      expect(chip.querySelector('.pb-dot')?.hasAttribute('data-state')).toBe(false)
+      await click(chip)
+      expect(chip.getAttribute('aria-expanded')).toBe('true')
+      const card = cardText('solo') ?? ''
+      expect(card).toContain('이 패치에서 이 Keeper로 들어오는 신호선')
+      expect(card).not.toContain('모델 턴')
+      await click(chip)
+      expect(cardText('solo')).toBeNull()
     })
 
     it('keeps an armed out jack when a member is pressed, because a member is not empty rack', async () => {

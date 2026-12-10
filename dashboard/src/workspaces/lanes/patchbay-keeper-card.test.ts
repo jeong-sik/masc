@@ -90,6 +90,7 @@ describe('KeeperNowCard', () => {
         name: 'ada',
         facts: { kind: 'rows', rows },
         turn: 'IDLE',
+        inboundTo: 'group',
         inbound: { kind: 'patch', enabled: true, lines: [] },
         onClose: () => undefined,
         ...props,
@@ -134,13 +135,20 @@ describe('KeeperNowCard', () => {
 
   it('says the group has no inbound cable in the open patch', () => {
     const { container } = renderCard()
-    expect(container.textContent).toContain(KEEPER_CARD_TEXT.noInbound)
+    expect(container.textContent).toContain(KEEPER_CARD_TEXT.inboundGroup)
+    expect(container.textContent).toContain(KEEPER_CARD_TEXT.noInboundGroup)
+  })
+
+  it('names the Keeper itself as where the cables end for a Keeper in no group', () => {
+    const { container } = renderCard({ inboundTo: 'keeper', turn: null })
+    expect(container.textContent).toContain(KEEPER_CARD_TEXT.inboundKeeper)
+    expect(container.textContent).toContain(KEEPER_CARD_TEXT.noInboundKeeper)
   })
 
   it('says there is no patch instead of claiming the patch has no cable', () => {
     const { container } = renderCard({ inbound: { kind: 'no_patch' } })
     expect(container.textContent).toContain(KEEPER_CARD_TEXT.noPatch)
-    expect(container.textContent).not.toContain(KEEPER_CARD_TEXT.noInbound)
+    expect(container.textContent).not.toContain(KEEPER_CARD_TEXT.noInboundGroup)
   })
 
   it('says a disabled patch passes no signal', () => {
@@ -154,25 +162,22 @@ describe('KeeperNowCard', () => {
     expect(container.textContent).toContain(KEEPER_CARD_TEXT.patchOff)
   })
 
-  it('shows the chip status as its own line, so a task on the list with no turn running is not a contradiction', () => {
-    const idle = renderCard({ turn: 'IDLE' })
-    // The list row says the Keeper is working a task; the chip says no turn is running. Both are shown.
-    expect(idle.container.textContent).toContain('T-12 · 로그인 오류 고치기')
-    expect(idle.container.querySelector('[data-testid="pb-keeper-card-turn-ada"]')?.textContent).toContain(
-      turnText('IDLE'),
-    )
-    idle.unmount()
-    const busy = renderCard({ turn: 'BUSY' })
-    expect(busy.container.querySelector('[data-testid="pb-keeper-card-turn-ada"]')?.textContent).toContain(
-      turnText('BUSY'),
-    )
+  it('leaves the patchbay’s read of the model turn out while the list row says what the Keeper does', () => {
+    // The patchbay is read again only when it changes, so its "no turn" can be older than the row.
+    const { container } = renderCard({ turn: 'IDLE' })
+    expect(container.textContent).toContain('T-12 · 로그인 오류 고치기')
+    expect(container.querySelector('[data-testid="pb-keeper-card-turn-ada"]')).toBeNull()
   })
 
-  it('shows the chip status when the list has no row or is not read', () => {
+  it('shows the patchbay’s read of a member’s model turn when the list has no row or is not read', () => {
     for (const facts of [{ kind: 'quiet' }, { kind: 'unread' }] as const) {
       const { container, unmount } = renderCard({ facts, turn: 'BUSY' })
-      expect(container.textContent).toContain(turnText('BUSY'))
+      expect(container.querySelector('[data-testid="pb-keeper-card-turn-ada"]')?.textContent).toContain(turnText('BUSY'))
       unmount()
+      // A Keeper in no group has no such read.
+      const direct = renderCard({ facts, turn: null })
+      expect(direct.container.querySelector('[data-testid="pb-keeper-card-turn-ada"]')).toBeNull()
+      direct.unmount()
     }
   })
 

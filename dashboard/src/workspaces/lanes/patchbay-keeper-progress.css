@@ -1,0 +1,38 @@
+/* What a Keeper chip says it is doing now: the Lanes list's status and, while a turn runs, its time.
+   It sits after the name and shrinks first, so a long status never pushes the name out of the chip. */
+.pb-keeper-progress {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--pb-muted);
+  white-space: nowrap;
+}
+
+.pb-keeper-progress-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pb-keeper-progress .kp-turn-elapsed {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-keeper-progress[data-tone="info"] { color: var(--pb-orange); }
+.pb-keeper-progress[data-tone="ok"] { color: var(--pb-green); }
+.pb-keeper-progress[data-tone="warn"] { color: var(--pb-ochre); }
+.pb-keeper-progress[data-tone="bad"] { color: var(--pb-closed); }
+
+/* Both shrink, the status a hundred times faster, so the name keeps its letters until the status is gone. */
+.pb-member .pb-member-name {
+  flex: 0 1 auto;
+  min-width: 2ch;
+}
+
+.pb-member .pb-keeper-progress {
+  flex: 0 100 auto;
+}

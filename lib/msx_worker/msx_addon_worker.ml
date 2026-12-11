@@ -104,29 +104,28 @@ let invoke ~base_path ~principal ~tool ~arguments =
     (fun () -> invoke_unguarded ~base_path ~principal ~tool ~arguments)
 
 (* Every observation keeps its screen as evidence. The screen leaves as a PNG
-   file of its own, as the DOS worker's does (#49804). *)
+   file of its own, as the DOS worker's does (#49804), and the sound the
+   machine made since the last observation as a WAV file of its own. *)
 let live_snapshot () =
-  match Msx_lane.live ~since:None with
-  | Msx_lane.Nothing_loaded ->
-      Ok (`Assoc ["source_kind", `String "msx_capture"; "state", `String "no_machine"], None)
-  | Msx_lane.Unchanged mark -> Ok (`Assoc ["source_kind", `String "msx_capture";
-      "state", `String "unchanged"; "change_count", `Int mark.count; "incarnation", `String mark.incarnation], None)
-  | Msx_lane.Changed (mark, frame) ->
+  match Msx_lane.live_with_sound () with
+  | None ->
+      Ok (`Assoc ["source_kind", `String "msx_capture"; "state", `String "no_machine"], None, None)
+  | Some (mark, frame, clip) ->
       Result.bind (Msx_worker_png.encode_frame frame) Machine_observation_packet.Screen.of_png
       |> Result.map_error (fun message -> "MSX screen PNG encoding failed: " ^ message)
       |> Result.map (fun screen -> `Assoc ["source_kind", `String "msx_capture";
         "state", `String "changed"; "change_count", `Int mark.count; "incarnation", `String mark.incarnation;
-        "frame_number", `Int frame.number], Some screen)
+        "frame_number", `Int frame.number], Some screen, Some (mark, clip))
 
 let observation history () =
   match Msx_lane.capture_with_identity () with
   | Error Msx_lane.No_machine -> Machine_input_history.clear history;
-    Result.map (fun (live, screen) -> `Assoc ["rows", `List [`Assoc [
+    Result.map (fun (live, screen, sound) -> `Assoc ["rows", `List [`Assoc [
       "id", `String "screen"; "lane_id", `String "msx/screen"; "kind", `String "value";
       "title", `String "MSX machine"; "observed_at", `Float (Time_compat.now ());
       "subject_id", `String "msx"; "clock", `Null; "actor", `Null;
       "fields", `Assoc ["machine_loaded", `Bool false; "machine_live", live]; "evidence", `List []; "related_ids", `List []]];
-      "coverage", `List []], screen) (live_snapshot ())
+      "coverage", `List []], screen, sound) (live_snapshot ())
   | Error
       (( Msx_lane.Activity_disabled | Msx_lane.Activity_unobserved
        | Msx_lane.Invalid_request _ | Msx_lane.Effect_unknown _ | Msx_lane.Unreadable _
@@ -136,7 +135,7 @@ let observation history () =
       let o = capture.Msx_lane.observation in
       let inputs = Machine_input_history.publish history ~incarnation:capture.incarnation
         ~entry_count:capture.input_count ~newest_first:capture.input_ledger in
-      Result.map (fun (live, screen) -> `Assoc [
+      Result.map (fun (live, screen, sound) -> `Assoc [
         "rows", `List [`Assoc [
           "id", `String "screen"; "lane_id", `String "msx/screen";
           "kind", `String "value"; "title", `String "MSX screen";
@@ -148,7 +147,7 @@ let observation history () =
         "coverage", `List [`Assoc [
           "source_id", `String "machine"; "incarnation", `String capture.incarnation;
           "cursor", `String (string_of_int capture.input_count);
-          "complete", `Bool true; "detail", `Null]]], screen) (live_snapshot ())
+          "complete", `Bool true; "detail", `Null]]], screen, sound) (live_snapshot ())
 
 let schemas () =
   Msx_tool.all
@@ -173,7 +172,14 @@ let definition tool (schema : Masc_domain.tool_schema) =
     }
   | Error message -> invalid_arg message
 
-let create ~base_path () =
+let reply_of data =
+  {S.content=[S.TextContent {type_="text";text=Yojson.Safe.to_string data;annotations=None}];
+   is_error=Some false;structured_content=Some data;_meta=None}
+
+let create ~base_path ~max_reply_bytes () =
+  (* No reply carries more samples than this, so the machine keeps no more
+     waiting for one, whoever observes it and however rarely. *)
+  Msx_lane.install_sound_keep (Some (Msx_worker_sound.most_samples ~max_reply_bytes));
   let history = Machine_input_history.create ~encode:Msx_lane.entry_json () in
   let server = Server.create ~name:"masc-msx-addon" ~version:Build_version.current () in
   let schemas = schemas () in
@@ -208,17 +214,26 @@ let create ~base_path () =
       contain_message ~what:"Input history read" (fun () ->
         Machine_input_history.read history ~arguments:(Option.value ~default:`Null arguments)
         |> Result.map (fun data -> {S.content=[];is_error=Some false;structured_content=Some data;_meta=None}))) server in
+  (* The clip the last reply carried for its mark. Msx_lane seals one clip a
+     mark; this keeps the part of it that fitted, so a second observation of
+     the mark answers with the same WAV unless the rest of the reply grew. *)
+  let last_sound = ref None in
+  let observed_sound ~screen packet = function
+    | None -> Result.map reply_of
+        (Machine_observation_packet.encode ~screen ~sound:Machine_observation_packet.Sound.off packet)
+    | Some ((mark : Msx_lane.change_mark), clip) ->
+        let clip = match !last_sound with
+          | Some ((seen : Msx_lane.change_mark), kept)
+            when seen.count = mark.count && String.equal seen.incarnation mark.incarnation -> kept
+          | Some _ | None -> clip in
+        let reply sound = Result.map reply_of (Machine_observation_packet.encode ~screen ~sound packet) in
+        Result.map (fun (kept, answer) -> last_sound := Some (mark, kept); answer)
+          (Msx_worker_sound.fit ~max_reply_bytes ~reply clip) in
   Server.tool "lane_observe" ~description:"Read this worker's MSX screen without advancing the machine."
     ~input_schema:(`Assoc ["type", `String "object"; "properties", `Assoc [
       "binding", `Assoc ["type", `String "object"];
       "sources", `Assoc ["type", `String "array"]]])
     (fun _context _name _arguments ->
       contain_message ~what:"Screen observation" (fun () ->
-        (* The MSX core makes no sound yet (ocaml-msx ROADMAP P3: PSG, OPLL),
-           so every observation names its sound Off. *)
-        match Result.bind (observation history ()) (fun (packet, screen) ->
-          Machine_observation_packet.encode ~screen ~sound:Machine_observation_packet.Sound.off packet) with
-        | Error message -> Error message
-        | Ok data ->
-            Ok {S.content=[S.TextContent {type_="text";text=Yojson.Safe.to_string data;annotations=None}];
-                is_error=Some false;structured_content=Some data;_meta=None})) server
+        Result.bind (observation history ()) (fun (packet, screen, sound) ->
+          observed_sound ~screen packet sound))) server

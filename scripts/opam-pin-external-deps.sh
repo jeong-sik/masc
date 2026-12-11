@@ -150,7 +150,21 @@ readonly WS_DIRECT_SHA="d812d6fec4153efc11235661e0d4b4d0d789c45b"
 # restores. Msx.load_disk drops ?real_rom for ?disk_rom and Msx.cart_mapper
 # gains Ram64; lib/msx_lane uses neither. The top-level lib source digest
 # moves 78f5ad93c70d726594517af5e0f4c57b -> e01ef0dc768c1ff252b8c78d3ea57038.
-readonly OCAML_MSX_SHA="581da9079377968474da3cf10310b5a65b66b505"
+# 2f79bf4 = ocaml-msx main, #172 squash-merged on 62dc984 (21 commits after
+# 581da90). #172 synthesizes the PSG, puts MSX-MUSIC's YM2413 on ports
+# 0x7C/0x7D and lets a caller take the mix as PCM (Msx.start_audio,
+# take_audio, wav_header); sound never changes the machine's path or the bytes
+# Msx.serialize returns, and a restored machine has sound off. Save-state
+# format moves 6 -> 9 (v7 NEO8/16 banks, v8 VDP search state, v9 the YM2413
+# registers) and the reader takes 1-9, so a checkpoint written on 581da90
+# restores; one written on this pin is refused by a build on 581da90. Main
+# also brings the VDP commands POINT, SRCH and LINE (#162), per-line registers
+# (#165), 313-line PAL frames while R#9 bit 1 is set (#166), an 80-column
+# TEXT2 drawn 512 wide (#154), NEO8/NEO16 mappers (Msx.cart_mapper gains Neo8
+# and Neo16, which lib/msx_lane does not match on) and disk-loader fixes
+# (#147-#152). The top-level lib source digest moves
+# e01ef0dc768c1ff252b8c78d3ea57038 -> 12b57c3d8eb8dba33f64b936fa9ddf63.
+readonly OCAML_MSX_SHA="2f79bf492d6bf372d6d07313ed422a8c07d99e56"
 # DOS emulator core (8086 + BIOS/DOS interrupt surface + CGA/EGA/VGA video).
 # Path-pinned locally for core development; SHA-pinned here for CI.
 # d887e45 = ocaml-dos #11: keys have names, so lib/dos_lane can take "up" and

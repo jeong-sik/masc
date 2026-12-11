@@ -1092,6 +1092,35 @@ let tone_com =
   ^ "\xe4\x61\x0c\x03\xe6\x61" ^ "\xb4\x00\xcd\x16" ^ "\xe4\x61\x24\xfc\xe6\x61" ^ "\xcd\x20"
 let quiet_com = "\xb4\x00\xcd\x16\xcd\x20"
 
+(* PSG channel A at period 112 and full volume, tone only, from a boot ROM
+   the test writes itself: test_msx_worker_sound's tone. No C-BIOS byte is
+   needed. *)
+let msx_rom size code =
+  let bytes = Bytes.make size '\000' in
+  List.iteri (fun i b -> Bytes.set bytes i (Char.chr b)) code;
+  Bytes.to_string bytes
+let msx_tone =
+  let psg r v = [ 0x3e; r; 0xd3; 0xa0; 0x3e; v; 0xd3; 0xa1 ] in
+  [ 0xf3 ] @ psg 7 0xbe @ psg 0 112 @ psg 1 0 @ psg 8 15 @ [ 0x18; 0xfe ]
+
+let with_msx_tone f =
+  with_dir "msx-tone-" (fun dir ->
+    let write name bytes =
+      Out_channel.with_open_bin (Filename.concat dir name) (fun channel -> output_string channel bytes) in
+    List.iter2 write [ "cbios_main_msx2.rom"; "cbios_logo_msx2.rom"; "cbios_sub.rom" ]
+      [ msx_rom 32768 msx_tone; msx_rom 16384 []; msx_rom 16384 [] ];
+    (* A blank cartridge: no "AB" header, so nothing jumps into it. *)
+    write "blank.rom" (msx_rom 16384 []);
+    Fun.protect ~finally:(fun () ->
+      Msx_lane.install_activity_observer None;
+      eject_if_loaded ()) (fun () ->
+      Msx_lane.install_activity_observer (Some (fun () -> Machine_configuration.Enabled));
+      let bios = match Lane.read_bios ~dir with
+        | Ok bios -> bios | Error e -> fail (Lane.error_to_string e) in
+      ok "load" (Lane.load ~ledger_dir:(Filename.concat dir "ledger") ~bios:(Lane.Present bios)
+        ~image:(Lane.Cartridge_file (Filename.concat dir "blank.rom")));
+      f ()))
+
 let test_sound_route () =
   with_dir "lane-live-sound-" (fun base_path ->
     Eio_main.run (fun env ->
@@ -1153,10 +1182,28 @@ let test_sound_route () =
                     check string "the quiet program is silent" "silent" (string_member "kind" (sound quiet));
                     check int "a silent mark has no clip" 404 (status_of_response (sound_of "dos_capture" quiet))));
                 with_attached Masc.Machine_lane.Msx (fun ~refresh ->
+                  with_msx_tone (fun () ->
+                    refresh ();
+                    let toned = frame "msx_capture" in
+                    let clip = sound toned in
+                    check string "the MSX tone is a clip" "clip" (string_member "kind" clip);
+                    let wav = match member "wav" clip with Some wav -> wav | None -> fail "a clip names its WAV" in
+                    let answer = sound_of "msx_capture" toned in
+                    check int "the current MSX mark's clip is sent" 200 (status_of_response answer);
+                    let body = body_bytes answer in
+                    check string "the bytes are the WAV the MSX frame names"
+                      (string_member "sha256" wav) (Agent_core_sha256.(to_hex (digest_string body)));
+                    check (option string) "as audio/wav" (Some "audio/wav") (header_value "content-type" answer);
+                    ok "step" (Lane.step ~frames:10);
+                    refresh ();
+                    check bool "the MSX step moved the mark" true
+                      (int_member "change_count" (frame "msx_capture") > int_member "change_count" toned);
+                    check int "an MSX mark the machine moved past is a conflict" 409
+                      (status_of_response (sound_of "msx_capture" toned)));
                   with_machine (fun ~dir:_ ~ledger_dir:_ ->
                     refresh ();
                     let msx = frame "msx_capture" in
-                    check string "MSX records no sound" "off" (string_member "kind" (sound msx));
+                    check string "a machine with no ROM is silent" "silent" (string_member "kind" (sound msx));
                     check int "so its mark has no clip" 404 (status_of_response (sound_of "msx_capture" msx)))))))))))
 
 let () =

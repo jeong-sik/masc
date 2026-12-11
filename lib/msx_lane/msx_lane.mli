@@ -134,7 +134,7 @@ val frames_per_second : int
     seconds by to name a span in frames. *)
 
 val max_frames_per_call : int
-(** 300 frames = 5 seconds at {!frames_per_second}; about 90 ms of emulation. *)
+(** 300 frames = 5 seconds at {!frames_per_second}. *)
 
 val boot_frames : int
 (** Frames run at {!load} before the first observation, so the first picture
@@ -336,6 +336,44 @@ val live : since:change_mark option -> live
     hold for a whole call, so an Eio caller compares [since] with
     {!current_publication} first and runs this, in
     [Eio_unix.run_in_systhread], when the mark differs or frames are running. *)
+
+type sound_clip = {
+  origin : int;
+      (** The frames the machine had completed when its recording began: 0
+          for a load, the restored frame for a restore or a disk change. The
+          core's sample grid counts from T-state 0 and the core publishes no
+          T-state; sample 0 is the first on that grid to start at or after
+          that moment. A frame ends when the instruction that crosses its end
+          finishes, so the moment can be a few T-states past the boundary and
+          the frame count names it to within one sample. *)
+  first_sample : int;
+      (** This clip's first sample, counted from sample 0. The next clip
+          starts at [first_sample] plus this clip's samples. *)
+  rate : int;  (** Samples a second: the YM2413's rate, 49716. *)
+  pcm : string;  (** Signed 16-bit little-endian mono samples. *)
+}
+(** The PSG and the YM2413's sound between two observations ({!Msx.take_audio}). *)
+
+val live_with_sound : unit -> (change_mark * frame * sound_clip) option
+(** The current mark, its frame and its sound under one hold of the machine
+    lock; [None] with no machine. Reading seals the samples every frame run
+    made since the last such read into the mark's clip, and a second read of
+    the same mark returns the same clip. A load, a restore and a disk change
+    start the recording again: the first two with a new incarnation, the disk
+    change with the samples still waiting dropped, since the copy it runs on
+    starts its sound afresh ({!Msx.restore}). Never steps; like {!live}, it
+    waits for a call that holds the lock. *)
+
+val install_sound_keep : int option -> unit
+(** [Some n] ([n > 0]): the most samples one observation can carry. Samples
+    wait for the next observation, and older ones past [n] could never be
+    sent, so a run drops them; the next clip then starts later and shows the
+    gap. [None] keeps every sample until it is read. The worker installs its
+    reply limit's count; nothing else changes. *)
+
+val sound_samples : sound_clip -> int
+val sound_wav : sound_clip -> string
+(** The clip as one WAV file, with {!Msx.wav_header}'s 44 bytes. *)
 
 val step_frame : frames:int -> (frame * entry list * change_mark, error) result
 (** Advance once and capture pixels, metadata, ledger and the change mark

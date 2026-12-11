@@ -35,13 +35,15 @@ end
     recorded since the previous observation. *)
 module Sound : sig
   type range = {
-    origin : int;  (** the machine's clock when recording began: a CPU cycle (DOS) *)
+    origin : int;  (** the machine's clock when recording began: a CPU cycle (DOS) or a
+                       completed frame (MSX) *)
     first_sample : int;  (** the clip's first sample, counted from [origin] *)
     samples : int;
     rate : int;  (** samples a second *)
   }
   (** The next clip starts at [first_sample + samples]. A later start means
-      the samples between were dropped. *)
+      the samples between were dropped. Another [origin] is a new recording,
+      counted from sample 0 again. *)
 
   type t = private
     | Off  (** this machine records no sound *)

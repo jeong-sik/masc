@@ -1,10 +1,10 @@
 id = "msx-machine"
-revision = "0.2.2"
+revision = "0.2.3"
 title = "MSX machine"
 ui_category = "execution_environment"
 contributions = ["observe"]
 runtime = "host_process"
-command = ["masc-msx-addon-worker", "--base-path", "{state_dir}"]
+command = ["masc-msx-addon-worker", "--base-path", "{state_dir}", "--max-reply-bytes", "{max_reply_bytes}"]
 
 [world.skills]
 directory = "skills"

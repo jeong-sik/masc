@@ -1,4 +1,7 @@
 open Alcotest
+(* The MSX package's resources.max_reply_bytes: the worker sizes each
+   observation's sound to it. *)
+let msx_max_reply_bytes = 4194304
 
 let decode_png_with_python ~colour_type ~png ~pixels:rgb ~width ~height =
   (* An independent standard-library decoder verifies both PNG framing and
@@ -80,7 +83,8 @@ let test_worker_capture () =
           let request_source,request_sink = Eio_unix.pipe sw in
           let response_source,response_sink = Eio_unix.pipe sw in
           Eio.Fiber.first
-            (fun () -> Mcp_protocol_eio.Server.run (Msx_addon_worker.create ~base_path ())
+            (fun () -> Mcp_protocol_eio.Server.run
+                (Msx_addon_worker.create ~base_path ~max_reply_bytes:msx_max_reply_bytes ())
               ~stdin:request_source ~stdout:response_sink ~clock:(Eio.Stdenv.clock env) ())
             (fun () ->
               let client = Client.create ~stdin:response_source ~stdout:request_sink

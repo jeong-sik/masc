@@ -11,9 +11,11 @@ import sys
 import tempfile
 import tomllib
 
-# The DOS worker sizes each observation's sound to the host's reply limit.
-# Local play starts it with the number the host reads from the package.
-DOS_HOST_MANIFEST = Path(__file__).resolve().parents[2]/'addons'/'dos-machine'/'lane.host.toml'
+# Both workers size each observation's sound to the host's reply limit.
+# Local play starts one with the number the host reads from its package.
+ADDONS = Path(__file__).resolve().parents[2]/'addons'
+HOST_MANIFESTS = {'dos': ADDONS/'dos-machine'/'lane.host.toml',
+                  'msx': ADDONS/'msx-machine'/'lane.host.toml'}
 
 
 class InputError(ValueError):
@@ -21,12 +23,9 @@ class InputError(ValueError):
 
 
 def worker_command(worker, base, machine):
-    command = [str(worker), '--base-path', str(base)]
-    if machine == 'dos':
-        with DOS_HOST_MANIFEST.open('rb') as manifest:
-            limit = tomllib.load(manifest)['resources']['max_reply_bytes']
-        command += ['--max-reply-bytes', str(limit)]
-    return command
+    with HOST_MANIFESTS[machine].open('rb') as manifest:
+        limit = tomllib.load(manifest)['resources']['max_reply_bytes']
+    return [str(worker), '--base-path', str(base), '--max-reply-bytes', str(limit)]
 
 
 class Session:

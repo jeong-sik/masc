@@ -14,6 +14,9 @@ end
 module Types = Lane_addon_types
 module Store = Lane_addon_store
 let unwrap = function Ok value -> value | Error message -> fail message
+(* The MSX package's resources.max_reply_bytes: the worker sizes each
+   observation's sound to it. *)
+let msx_max_reply_bytes = 4194304
 let member = Yojson.Safe.Util.member
 let text key json = member key json |> Yojson.Safe.Util.to_string
 let list key json = member key json |> Yojson.Safe.Util.to_list
@@ -543,7 +546,8 @@ let with_msx_worker ~clock ~base_path f =
     let request_source, request_sink = Eio_unix.pipe sw in
     let response_source, response_sink = Eio_unix.pipe sw in
     Eio.Fiber.fork_daemon ~sw (fun () ->
-      Mcp_protocol_eio.Server.run (Msx_addon_worker.create ~base_path ())
+      Mcp_protocol_eio.Server.run
+        (Msx_addon_worker.create ~base_path ~max_reply_bytes:msx_max_reply_bytes ())
         ~stdin:request_source ~stdout:response_sink ~clock ();
       `Stop_daemon);
     let client = Mcp_protocol_eio.Client.create ~stdin:response_source ~stdout:request_sink ~clock () in
@@ -593,7 +597,7 @@ let test_native_msx_history_crosses_worker_freeze_and_detach () =
         |> String.concat "" in
       (* The shipped msx-machine package declares this reply bound; the screen
          artifact it publishes is read back under it. *)
-      let machine_manifest = manifest ~name:"msx-machine" ~max_reply_bytes:4194304 root in
+      let machine_manifest = manifest ~name:"msx-machine" ~max_reply_bytes:msx_max_reply_bytes root in
       write machine_manifest (In_channel.with_open_bin machine_manifest In_channel.input_all
         ^ "\n[world.tools]\nexport = [\"masc_msx_screen\"]\n");
       let machine_id = dispatch config Runtime.Attach ["manifest_path", `String machine_manifest;

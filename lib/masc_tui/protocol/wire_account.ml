@@ -3,17 +3,13 @@ open Wire_common
 
 let ( let* ) = Result.bind
 
-let auth_provider_accounts_path = "/api/v1/auth/provider-accounts"
+let auth_provider_accounts_path = Provider_accounts_graphql_query.get_path
 let auth_integrations_path = Person_integrations_graphql_query.get_path
 let setup_accounts_verify_path = "/api/v1/setup/accounts/verify"
 let setup_accounts_key_path = "/api/v1/setup/accounts/key"
 
 let setup_accounts_key_entry_path ~provider_account_id =
   "/api/v1/setup/accounts/key/" ^ percent_encode (String.trim provider_account_id)
-
-let assoc_member_opt key = function
-  | `Assoc fields -> List.assoc_opt key fields
-  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> None
 
 let require_object ~context = function
   | `Assoc _ as obj -> Ok obj
@@ -63,49 +59,29 @@ let provider_key_state_to_string = function
   | Key_unreadable -> "key_unreadable"
   | Key_not_looked_at -> "not_looked_at"
 
-let provider_key_state_of_string = function
-  | "readable" -> Ok Key_readable
-  | "key_missing" -> Ok Key_missing
-  | "key_unreadable" -> Ok Key_unreadable
-  | "not_looked_at" -> Ok Key_not_looked_at
-  | other -> Error (Printf.sprintf "unknown provider key state %S" other)
-
 type provider_account_kind =
   | Provider_login
   | Provider_key of provider_key_state
 
-type provider_removal_state =
+(* What stopped the removal or the replacement of an account. The server sends
+   one value, so an account is never stopped by both. *)
+type provider_blocked =
   | Removal_start_given_up
   | Removal_key_not_removed
   | Removal_home_not_removed
-
-let provider_removal_state_to_string = function
-  | Removal_start_given_up -> "start_given_up"
-  | Removal_key_not_removed -> "key_not_removed"
-  | Removal_home_not_removed -> "home_not_removed"
-
-let provider_removal_state_of_string = function
-  | "start_given_up" -> Ok Removal_start_given_up
-  | "key_not_removed" -> Ok Removal_key_not_removed
-  | "home_not_removed" -> Ok Removal_home_not_removed
-  | other -> Error (Printf.sprintf "unknown provider removal state %S" other)
-
-type provider_replacement_state =
   | Replacement_start_given_up
 
-let provider_replacement_state_to_string = function
-  | Replacement_start_given_up -> "start_given_up"
-
-let provider_replacement_state_of_string = function
-  | "start_given_up" -> Ok Replacement_start_given_up
-  | other -> Error (Printf.sprintf "unknown provider replacement state %S" other)
+let provider_blocked_to_string = function
+  | Removal_start_given_up -> "removal=start_given_up"
+  | Removal_key_not_removed -> "removal=key_not_removed"
+  | Removal_home_not_removed -> "removal=home_not_removed"
+  | Replacement_start_given_up -> "replacement=start_given_up"
 
 type provider_account = {
   provider_account_id : string;
   integration_id : string;
   kind : provider_account_kind;
-  removal : provider_removal_state option;
-  replacement : provider_replacement_state option;
+  blocked : provider_blocked option;
 }
 
 type runtime_unread_reason =
@@ -126,16 +102,6 @@ let runtime_unread_reason_to_string = function
   | Unread_key_missing -> "key_missing"
   | Unread_key_unreadable -> "key_unreadable"
 
-let runtime_unread_reason_of_string = function
-  | "configuration_unavailable" -> Ok Unread_configuration_unavailable
-  | "template_not_declared" -> Ok Unread_template_not_declared
-  | "model_not_bound" -> Ok Unread_model_not_bound
-  | "runtime_not_bound" -> Ok Unread_runtime_not_bound
-  | "not_materialized" -> Ok Unread_not_materialized
-  | "key_missing" -> Ok Unread_key_missing
-  | "key_unreadable" -> Ok Unread_key_unreadable
-  | other -> Error (Printf.sprintf "unknown runtime unread reason %S" other)
-
 type provider_runtime_model =
   | Runtime_model of string
   | Runtime_model_unread of runtime_unread_reason
@@ -151,75 +117,84 @@ type provider_accounts_snapshot = {
   runtimes : provider_runtime list;
 }
 
-let decode_provider_account json =
-  let* obj = require_object ~context:"provider_account" json in
-  let* provider_account_id =
-    required_nonblank_string obj "provider_account_id"
-  in
-  let* integration_id = required_nonblank_string obj "integration_id" in
-  let* kind_raw = required_nonblank_string obj "kind" in
-  let* kind =
-    match kind_raw with
-    | "login" -> (
-        match assoc_member_opt "key" obj with
-        | None | Some `Null -> Ok Provider_login
-        | Some _ ->
-            Error "provider_account with kind=\"login\" must not carry a \"key\" field")
-    | "key" ->
-        let* key_raw = required_nonblank_string obj "key" in
-        let* key_state = provider_key_state_of_string key_raw in
-        Ok (Provider_key key_state)
-    | other -> Error (Printf.sprintf "unknown provider_account kind %S" other)
-  in
-  let* removal =
-    match assoc_member_opt "removal" obj with
-    | None | Some `Null -> Ok None
-    | Some (`String s) ->
-        let* st = provider_removal_state_of_string (String.trim s) in
-        Ok (Some st)
-    | Some bad -> field_type_error "removal" "a string" bad
-  in
-  let* replacement =
-    match assoc_member_opt "replacement" obj with
-    | None | Some `Null -> Ok None
-    | Some (`String s) ->
-        let* st = provider_replacement_state_of_string (String.trim s) in
-        Ok (Some st)
-    | Some bad -> field_type_error "replacement" "a string" bad
-  in
-  Ok { provider_account_id; integration_id; kind; removal; replacement }
+let provider_account_kind_of_graphql :
+    Provider_accounts_graphql_t.account_kind -> provider_account_kind = function
+  | Provider_accounts_graphql_t.Login -> Provider_login
+  | Provider_accounts_graphql_t.Key_readable -> Provider_key Key_readable
+  | Provider_accounts_graphql_t.Key_missing -> Provider_key Key_missing
+  | Provider_accounts_graphql_t.Key_unreadable -> Provider_key Key_unreadable
+  | Provider_accounts_graphql_t.Key_not_looked_at ->
+      Provider_key Key_not_looked_at
 
-let decode_provider_runtime json =
-  let* obj = require_object ~context:"provider_runtime" json in
-  let* runtime_id = required_nonblank_string obj "runtime_id" in
-  let* provider_account_id =
-    required_nonblank_string obj "provider_account_id"
-  in
-  let* model_opt = required_nullable_nonblank_string obj "model" in
-  let* model =
-    match model_opt with
-    | Some m -> (
-        match assoc_member_opt "unread" obj with
-        | None | Some `Null -> Ok (Runtime_model m)
-        | Some _ ->
-            Error
-              "provider_runtime with non-null model must not carry \"unread\"")
-    | None ->
-        let* unread_raw = required_nonblank_string obj "unread" in
-        let* reason = runtime_unread_reason_of_string unread_raw in
-        Ok (Runtime_model_unread reason)
-  in
-  Ok { runtime_id; provider_account_id; model }
+let provider_blocked_of_graphql :
+    Provider_accounts_graphql_t.blocked -> provider_blocked = function
+  | Provider_accounts_graphql_t.Removal_start_given_up -> Removal_start_given_up
+  | Provider_accounts_graphql_t.Removal_key_not_removed ->
+      Removal_key_not_removed
+  | Provider_accounts_graphql_t.Removal_home_not_removed ->
+      Removal_home_not_removed
+  | Provider_accounts_graphql_t.Replacement_start_given_up ->
+      Replacement_start_given_up
+
+let runtime_unread_reason_of_graphql :
+    Provider_accounts_graphql_t.unread_reason -> runtime_unread_reason =
+  function
+  | Provider_accounts_graphql_t.Unread_configuration_unavailable ->
+      Unread_configuration_unavailable
+  | Provider_accounts_graphql_t.Unread_template_not_declared ->
+      Unread_template_not_declared
+  | Provider_accounts_graphql_t.Unread_model_not_bound -> Unread_model_not_bound
+  | Provider_accounts_graphql_t.Unread_runtime_not_bound ->
+      Unread_runtime_not_bound
+  | Provider_accounts_graphql_t.Unread_not_materialized ->
+      Unread_not_materialized
+  | Provider_accounts_graphql_t.Unread_key_missing -> Unread_key_missing
+  | Provider_accounts_graphql_t.Unread_key_unreadable -> Unread_key_unreadable
+
+let provider_runtime_model_of_graphql :
+    Provider_accounts_graphql_t.model -> provider_runtime_model = function
+  | Provider_accounts_graphql_t.ProviderRuntimeModelKnown k ->
+      Runtime_model k.model
+  | Provider_accounts_graphql_t.ProviderRuntimeModelUnread u ->
+      Runtime_model_unread (runtime_unread_reason_of_graphql u.reason)
+
+let provider_account_of_graphql (a : Provider_accounts_graphql_t.account) :
+    provider_account =
+  {
+    provider_account_id = a.provider_account_id;
+    integration_id = a.integration_id;
+    kind = provider_account_kind_of_graphql a.kind;
+    blocked = Option.map provider_blocked_of_graphql a.blocked;
+  }
+
+let provider_runtime_of_graphql (r : Provider_accounts_graphql_t.runtime) :
+    provider_runtime =
+  {
+    runtime_id = r.runtime_id;
+    provider_account_id = r.provider_account_id;
+    model = provider_runtime_model_of_graphql r.model;
+  }
 
 let decode_provider_accounts_snapshot json =
-  let* obj = require_object ~context:auth_provider_accounts_path json in
-  let* account_items = required_list_field obj "provider_accounts" in
-  let* provider_accounts =
-    decode_list "provider_accounts" decode_provider_account account_items
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Provider_accounts_graphql_t.query_root) =
+    try
+      Ok
+        (Provider_accounts_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("provider accounts GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("provider accounts GraphQL JSON error: " ^ msg)
   in
-  let* runtime_items = required_list_field obj "runtimes" in
-  let* runtimes = decode_list "runtimes" decode_provider_runtime runtime_items in
-  Ok { provider_accounts; runtimes }
+  Ok
+    {
+      provider_accounts =
+        List.map provider_account_of_graphql root.provider_accounts.accounts;
+      runtimes =
+        List.map provider_runtime_of_graphql root.provider_accounts.runtimes;
+    }
 
 (* ---- Person Integrations ([Query.personIntegrations]) ---- *)
 

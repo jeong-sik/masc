@@ -1027,7 +1027,7 @@ let test_short_account_overlay_draws_the_selected_group () =
   in
   let own index : Wire_account.provider_account =
     { provider_account_id = Printf.sprintf "own-%02d" index; integration_id = "claude";
-      kind = Provider_login; removal = None; replacement = None }
+      kind = Provider_login; blocked = None }
   in
   let initial = Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang:Say.Lang_en () in
   let model =

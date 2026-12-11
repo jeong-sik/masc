@@ -1,0 +1,72 @@
+(* TUI read model for GraphQL [Query.providerAccounts].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [provider_accounts_graphql_query.ml] and
+   [provider_accounts_graphql_query.mli].
+
+   The provider accounts the signed-in person linked and the Runtimes on them,
+   for the Accounts overlay. [kind] folds a login account and the state of a
+   key account's key into one enum; [blocked] is the one thing that stopped an
+   account's removal or replacement, null when nothing did. [model] of a
+   Runtime is a union, so a model the server could not read always names why. *)
+
+type account_kind = [
+  | Login <json name="LOGIN">
+  | Key_readable <json name="KEY_READABLE">
+  | Key_missing <json name="KEY_MISSING">
+  | Key_unreadable <json name="KEY_UNREADABLE">
+  | Key_not_looked_at <json name="KEY_NOT_LOOKED_AT">
+] <ocaml repr="classic">
+
+type blocked = [
+  | Removal_start_given_up <json name="REMOVAL_START_GIVEN_UP">
+  | Removal_key_not_removed <json name="REMOVAL_KEY_NOT_REMOVED">
+  | Removal_home_not_removed <json name="REMOVAL_HOME_NOT_REMOVED">
+  | Replacement_start_given_up <json name="REPLACEMENT_START_GIVEN_UP">
+] <ocaml repr="classic">
+
+type unread_reason = [
+  | Unread_configuration_unavailable <json name="CONFIGURATION_UNAVAILABLE">
+  | Unread_template_not_declared <json name="TEMPLATE_NOT_DECLARED">
+  | Unread_model_not_bound <json name="MODEL_NOT_BOUND">
+  | Unread_runtime_not_bound <json name="RUNTIME_NOT_BOUND">
+  | Unread_not_materialized <json name="NOT_MATERIALIZED">
+  | Unread_key_missing <json name="KEY_MISSING">
+  | Unread_key_unreadable <json name="KEY_UNREADABLE">
+] <ocaml repr="classic">
+
+type account = {
+  provider_account_id <json name="providerAccountId"> : string;
+  integration_id <json name="integrationId"> : string;
+  kind : account_kind;
+  blocked : blocked nullable;
+}
+
+type model_known = {
+  model : string;
+}
+
+type model_unread = {
+  reason : unread_reason;
+}
+
+type model = [
+  | ProviderRuntimeModelKnown <json name="ProviderRuntimeModelKnown"> of model_known
+  | ProviderRuntimeModelUnread <json name="ProviderRuntimeModelUnread"> of model_unread
+] <ocaml repr="classic">
+
+type runtime = {
+  runtime_id <json name="runtimeId"> : string;
+  provider_account_id <json name="providerAccountId"> : string;
+  model : model;
+}
+
+type provider_accounts = {
+  accounts : account list;
+  runtimes : runtime list;
+}
+
+type query_root = {
+  provider_accounts <json name="providerAccounts"> : provider_accounts;
+}

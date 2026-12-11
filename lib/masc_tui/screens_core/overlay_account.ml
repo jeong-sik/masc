@@ -85,20 +85,9 @@ let format_account_line ~(acct_store : Account_store.t)
         "key:" ^ Wire_account.provider_key_state_to_string ks
   in
   let warn_tags =
-    let rem =
-      match acc.removal with
-      | Some r -> [ "removal=" ^ Wire_account.provider_removal_state_to_string r ]
-      | None -> []
-    in
-    let rep =
-      match acc.replacement with
-      | Some r ->
-          [ "replacement=" ^ Wire_account.provider_replacement_state_to_string r ]
-      | None -> []
-    in
-    match rem @ rep with
-    | [] -> ""
-    | xs -> " [" ^ String.concat ", " xs ^ "]"
+    match acc.blocked with
+    | None -> ""
+    | Some b -> " [" ^ Wire_account.provider_blocked_to_string b ^ "]"
   in
   let runtimes =
     Account_store.runtimes_for_account ~provider_account_id:acc.provider_account_id
@@ -345,7 +334,7 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                 (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
                    ~style:crit_st
                    (Glyph.to_utf8 Glyph.Locked
-                    ^ " HTTP 403 (manage_own_provider required): " ^ clean));
+                    ^ " HTTP 403 (read_state or manage_own_provider required): " ^ clean));
               next_line ()
           | Some _ | None -> ());
           (* Integrations scope honesty *)

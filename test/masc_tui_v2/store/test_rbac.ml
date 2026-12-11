@@ -1216,8 +1216,7 @@ let test_operator_account_dropped_by_a_refresh () =
       provider_account_id = "own-a";
       integration_id = "claude";
       kind = Wire_account.Provider_login;
-      removal = None;
-      replacement = None;
+      blocked = None;
     }
   in
   let first = operator_account ~scope_id:"env:FIRST" ~runtime_ids:[ "rt-a" ] in

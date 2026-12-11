@@ -19,7 +19,7 @@ class SynthesisError(ValueError):
         super().__init__(detail)
 
 
-class ElevenLabsProcess(subprocess.Popen):
+class SpeechProcess(subprocess.Popen):
     def __init__(self, command, speech, log_path):
         # afplay owns the same PID after exec, so its exit code cannot identify
         # the phase that failed. Only the synthesis helper can write this file.

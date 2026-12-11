@@ -19,7 +19,7 @@ import time
 import tomllib
 
 from protocol import InvalidInput, object_value, stable_id
-from elevenlabs_player import ElevenLabsProcess, ElevenLabsVoice
+from elevenlabs_player import ElevenLabsVoice, SpeechProcess
 from listener import Listener, Result
 from media import Provider, ProviderTrack, provider_track
 from runtime_voice_player import RuntimeVoice, RuntimeVoiceProcess
@@ -242,9 +242,9 @@ class MacPlayer:
                     speech.write(value.encode("utf-8"))
                     speech.seek(0)
                     if self.runtime_voice:
-                        return RuntimeVoiceProcess(command, stdin=speech, **stdio)
+                        return RuntimeVoiceProcess(command, speech, speech_log)
                     if self.elevenlabs:
-                        return ElevenLabsProcess(command, speech, speech_log)
+                        return SpeechProcess(command, speech, speech_log)
                     return subprocess.Popen(command, stdin=speech, **stdio)
             case Track():
                 return subprocess.Popen([self.afplay, str(catalog.audio_path(segment))],
@@ -632,7 +632,7 @@ class Radio:
                         self.receipts.advance(request, skipped=True)
                 else:
                     player = "spotify" if spotify_uri is not None else "audio"
-                    error = child.synthesis_error if isinstance(child, ElevenLabsProcess) else None
+                    error = child.synthesis_error if isinstance(child, SpeechProcess) else None
                     self.receipts.finish(request, Phase.FAILED, error or f"{player}_exit_{exit_code}")
                     return
                 if control in (Control.STOP, Control.INTERRUPT):

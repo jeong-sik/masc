@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-from elevenlabs_player import play_audio
+from elevenlabs_player import SpeechProcess, play_audio, synthesis_failed
 
 
 @dataclass(frozen=True)
@@ -22,7 +22,7 @@ class RuntimeVoice:
                 str(self.binary), str(self.base_path), self.agent, afplay]
 
 
-class RuntimeVoiceProcess(subprocess.Popen):
+class RuntimeVoiceProcess(SpeechProcess):
     stop_signal = signal.SIGTERM
 
     def kill(self):
@@ -36,21 +36,29 @@ def interrupt_synthesis(_signum, _frame):
 
 
 def main():
-    binary, base_path, agent, afplay = sys.argv[1:]
+    binary, base_path, agent, afplay, status_fd = sys.argv[1:]
+    fd = int(status_fd)
+    os.set_inheritable(fd, False)
     signal.signal(signal.SIGTERM, interrupt_synthesis)
     try:
         with tempfile.TemporaryFile() as audio:
-            subprocess.run([binary, "voice-render", "--base-path", base_path, "--agent", agent],
-                           stdin=sys.stdin.buffer, stdout=audio, check=True)
+            try:
+                subprocess.run([binary, "voice-render", "--base-path", base_path, "--agent", agent],
+                               stdin=sys.stdin.buffer, stdout=audio, stderr=subprocess.DEVNULL, check=True)
+            except subprocess.CalledProcessError as error:
+                return synthesis_failed(fd, "runtime_tts_render_failed",
+                                        f"MASC voice-render failed (exit {error.returncode})")
+            except OSError:
+                return synthesis_failed(fd, "runtime_tts_start_failed", "Could not start MASC voice-render")
             if not audio.tell():
-                raise ValueError("MASC rendered an empty audio clip")
+                return synthesis_failed(fd, "runtime_tts_empty_audio", "MASC rendered an empty audio clip (0 bytes)")
             play_audio(afplay, audio)
     except KeyboardInterrupt:
         signal.signal(RuntimeVoiceProcess.stop_signal, signal.SIG_DFL)
         os.kill(os.getpid(), RuntimeVoiceProcess.stop_signal)
         return 1
-    except (OSError, ValueError, subprocess.CalledProcessError):
-        print("Runtime TTS could not render or play the Radio DJ announcement", file=sys.stderr)
+    except OSError:
+        print("Radio DJ could not start local speech playback", file=sys.stderr)
         return 1
 
 

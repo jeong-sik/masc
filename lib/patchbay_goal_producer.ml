@@ -64,7 +64,8 @@ let error_to_string = function
         (Patchbay_runtime.emit_error_to_string error)
 
 let equal_memory (a : Source.memory) (b : Source.memory) =
-  Option.equal String.equal a.outside_move b.outside_move
+  a.last_measurement = b.last_measurement
+  && Option.equal String.equal a.outside_move b.outside_move
   && Option.equal
        (fun (a : Source.last_review) (b : Source.last_review) ->
          String.equal a.criterion_revision b.criterion_revision
@@ -100,6 +101,8 @@ module Field = struct
   let kind = "kind"
   let outside_move = "outside_move"
   let last_review = "last_review"
+  let last_measurement = "last_measurement"
+  let content_digest = "content_digest"
   let criterion_revision = "criterion_revision"
   let verdict = "verdict"
   let event_id = "event_id"
@@ -117,12 +120,16 @@ let last_review_to_yojson ({ criterion_revision; verdict } : Source.last_review)
       (Field.verdict, `String (Source.review_verdict_to_string verdict));
     ]
 
-let memory_to_yojson ({ outside_move; last_review } : Source.memory) : Yojson.Safe.t =
+let memory_to_yojson ({ outside_move; last_review; last_measurement } : Source.memory) : Yojson.Safe.t =
+  let observation = match last_measurement with
+    | None -> []
+    | Some m -> [Field.last_measurement, `Assoc
+        [Field.criterion_revision, `String m.measured_criterion; Field.content_digest, `String m.content_digest]] in
   `Assoc
-    [
+    ([
       (Field.outside_move, nullable (fun event_id -> `String event_id) outside_move);
       (Field.last_review, nullable last_review_to_yojson last_review);
-    ]
+    ] @ observation)
 
 let held_to_yojson { reason; since } : Yojson.Safe.t =
   let fields =
@@ -199,9 +206,27 @@ let last_review_of_yojson json =
       | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _ ->
           Error (Field.verdict ^ " must be a string"))
 
+(* A source first enabled at EOF has no observed measurement. Its entry
+   acquires this field on the first complete measured row it actually reads. *)
 let memory_of_yojson json =
+  let observation = match json with
+    | `Assoc fields -> List.assoc_opt Field.last_measurement fields
+    | `Null | `String _ | `Float _ | `Int _ | `Intlit _ | `Bool _ | `List _ -> None in
+  let* last_measurement, fields = match observation with
+    | None -> Ok (None, [])
+    | Some value ->
+        object_with ~what:Field.last_measurement [Field.criterion_revision; Field.content_digest] value
+          (fun field ->
+            let* measured_criterion = Result.bind (field Field.criterion_revision)
+                (ledger_string ~what:Field.criterion_revision ~valid:Goal_event_row.is_text_value) in
+            let valid_sha s = String.length s = 64 && String.for_all
+                (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) s in
+            let* content_digest = Result.bind (field Field.content_digest)
+                (ledger_string ~what:Field.content_digest ~valid:valid_sha) in
+            Ok (Some {Source.measured_criterion; content_digest}, [Field.last_measurement]))
+  in
   object_with ~what:"a Goal's entry"
-    [ Field.outside_move; Field.last_review ]
+    (Field.outside_move :: Field.last_review :: fields)
     json
     (fun field ->
       let* outside_move =
@@ -211,7 +236,7 @@ let memory_of_yojson json =
       let* last_review =
         Result.bind (field Field.last_review) (nullable_of last_review_of_yojson)
       in
-      Ok { Source.outside_move; last_review })
+      Ok { Source.outside_move; last_review; last_measurement })
 
 let goals_of_yojson : Yojson.Safe.t -> (Source.memory StringMap.t, string) result = function
   | `Assoc members ->

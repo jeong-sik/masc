@@ -145,7 +145,10 @@ type last_review = {
 }
 
 (** What the producer carries for one Goal from row to row. *)
+type measurement = { measured_criterion : string; content_digest : string }
+
 type memory = {
+  last_measurement : measurement option;
   outside_move : string option;
       (** The [event_id] of the last phase row a person or a service wrote. *)
   last_review : last_review option;  (** The last review that judged a criterion. *)

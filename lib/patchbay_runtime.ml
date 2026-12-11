@@ -296,17 +296,17 @@ let load_group_table ~config_root =
   in
   (tbl, valid_ids)
 
-let load_rosters ~base_path ~config_root : Patchbay_engine.group_roster list =
+let load_roster_snapshot ~base_path ~config_root =
   let group_table, valid_ids = load_group_table ~config_root in
   let snap = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
   let names = Keeper_types_profile.snapshot_configured_keeper_names snap in
-  let by_group =
+  let by_group, unreadable_members =
     List.fold_left
-      (fun acc keeper_name ->
+      (fun (acc, unreadable) keeper_name ->
         match
           Keeper_types_profile.snapshot_keeper_declaration snap keeper_name
         with
-        | Error _ -> acc
+        | Error _ -> acc, keeper_name :: unreadable
         | Ok (decl : Keeper_types_profile.keeper_declaration) -> (
             match
               Keeper_group_config.resolve_membership ~groups:group_table
@@ -319,13 +319,13 @@ let load_rosters ~base_path ~config_root : Patchbay_engine.group_roster list =
                   (function
                     | None -> Some [ (keeper_name, st) ]
                     | Some prev -> Some ((keeper_name, st) :: prev))
-                  acc
+                  acc, unreadable
             | Keeper_group_config.No_group
             | Keeper_group_config.Missing_group _
             | Keeper_group_config.Invalid_group_reference _
             | Keeper_group_config.Unreadable_group _ ->
-                acc))
-      StringMap.empty names
+                acc, unreadable))
+      (StringMap.empty, []) names
   in
   List.map
     (fun gid ->
@@ -335,7 +335,9 @@ let load_rosters ~base_path ~config_root : Patchbay_engine.group_roster list =
         |> List.sort (fun (a, _) (b, _) -> String.compare a b)
       in
       { Patchbay_engine.group_id = gid; members })
-    valid_ids
+    valid_ids, unreadable_members
+
+let load_rosters ~base_path ~config_root = fst (load_roster_snapshot ~base_path ~config_root)
 
 type preload_needs = {
   needs_goals : bool;
@@ -1404,8 +1406,20 @@ let rec drain_sources ~config =
           ~subject_owner:source.owner source.envelope in
       drain_sources ~config
 
+let reconcile_waiting_groups ~(config : Workspace.config) ~now ?idle_group () =
+  let open Result.Syntax in
+  let config_root = config_root_of config in
+  let* observed = load_state_unlocked ~config_root in
+  if not (Patchbay_engine.has_pending_group_inputs observed) then Ok false else
+  let rosters, unreadable_members = load_roster_snapshot ~base_path:config.base_path ~config_root in
+  change_delivery ~config_root (fun state ->
+      let next = Patchbay_engine.reconcile_group_inboxes ~observed ~rosters ~unreadable_members
+          ?idle_group ~now state in
+      next, next != state)
+
 let retry_pending_deliveries ~config =
   let open Result.Syntax in
+  let* _ = reconcile_waiting_groups ~config ~now:(Time_compat.now ()) () in
   let* () = drain_sources ~config in
   let config_root = config_root_of config in
   let* snapshot = load_state_unlocked ~config_root in
@@ -1509,6 +1523,12 @@ let emit_ordered ~config ~label ~defer ?now ?owner envelope =
   | Ok false -> ()
   | Error error -> report_source_error ~label (Error error)
 
+let on_group_membership_changed ~config =
+  match reconcile_waiting_groups ~config ~now:(Time_compat.now ()) () with
+  | Ok true -> drain_sources_report ~config
+  | Ok false -> ()
+  | Error error -> report_source_error ~label:"group membership" (Error error)
+
 let observe_idle ~(config : Workspace.config) ?now ~causes ~announce_idle ~keeper_name () : unit =
   let now = match now with Some t -> t | None -> Time_compat.now () in
   let base_path = config.base_path in
@@ -1523,6 +1543,10 @@ let observe_idle ~(config : Workspace.config) ?now ~causes ~announce_idle ~keepe
           ~raw_group:decl.declared_group
       with
       | Keeper_group_config.Member group -> (
+          (match reconcile_waiting_groups ~config ~now ~idle_group:group.id () with
+          | Ok true -> drain_sources_report ~config
+          | Ok false -> ()
+          | Error error -> report_source_error ~label:"group idle reconciliation" (Error error));
           let drain_res =
             with_state_lock ~config_root (fun () ->
                 match load_state_unlocked ~config_root with

@@ -4,9 +4,8 @@
     - [Gate] (VCA) and [Switch] utility evaluation
     - 4 polyphonic Group [In] jacks ([dispatch_one] + durable work-stealing
       inbox, [route_owner], [broadcast], [quorum:k]) with [exclude_actor]
-    - Dual-point Sample & Hold revision-advance feedback guard (per-cable check
-      at [step_trigger] + turn-boundary check at [evaluate_turn_feedback]) with
-      automatic [out.stalled] escape and zero numeric hop caps
+    - Wake-time feedback detection on the actual cable, Keeper and admitted
+      source revisions, with one [out.stalled] edge per held value
     - Strict JSON state serialization ([state_to_yojson] / [state_of_yojson]). *)
 
 type member_status =
@@ -215,13 +214,6 @@ val wake_mode_of_cable :
 (** The extracted [wake_mode] for a cable, so callers and tests compare the
     engine's classifier with [Patchbay_wake_laws] instead of restating it. *)
 
-val last_turn_feedback_digest :
-  state ->
-  patch_id:string ->
-  cable_id:string ->
-  subject_key:string ->
-  string option
-
 val cable_last_activity :
   state ->
   patch_id:string ->
@@ -263,15 +255,21 @@ val step_trigger :
     & Hold digests. Join barriers and Sample
     & Hold digests are scoped by [patch.id]. [Trigger_addon_act] and
     [Trigger_fusion_deliberate] are emitted only for patches carrying
-    [operator_authority = true] (witnessed by [Operator_declared]). For non-[Patch_stalled] deliveries to a [Keeper],
-    [Group], [Addon], or [Fusion], if the envelope's revision digest equals the Sample &
-    Hold digest already delivered on [(patch.id, cable_id, subject_key)],
-    suppresses duplicate delivery and emits a [Patch_stalled] trigger from
-    [envelope.source], routing it only to [Out_stalled] cables. Incoming or
-    re-injected [Patch_stalled] envelopes are routed strictly with
-    [stalled_only = true] and [allow_stall_route = false], so they match only
-    [Out_stalled] cables (never [Out_all]) and cannot cascade further
-    stalls. *)
+    [operator_authority = true] (witnessed by [Operator_declared]). An active Keeper wake carrying only
+    roots that already visited this cable and Keeper is held. Group dispatch
+    considers each concrete recipient. A new committed root can cross the same
+    cable. The target's [Out_stalled] fires on the transition into the held
+    value. Carry has no active visit and cannot start the escape path. *)
+
+val has_pending_group_inputs : state -> bool
+
+val reconcile_group_inboxes :
+  observed:state -> rosters:group_roster list -> unreadable_members:string list ->
+  ?idle_group:Patchbay_first_class.slug -> now:float -> state -> state
+(** Reconsider entries present before reading the roster. If every possible
+    recipient has already consumed the root, retire its entry and stage the
+    group's stall in the same state. Empty groups and passively carried
+    inputs keep their pending entries. *)
 
 val drain_group_on_member_idle :
   group_id:Patchbay_first_class.slug ->
@@ -284,30 +282,6 @@ val drain_group_on_member_idle :
     return [Some (Wake_keeper _)]. When [?now_unix] is [Some ts], updates
     {!cable_last_activity} for [(item.patch_id, item.cable_id)] to [Some ts];
     otherwise preserves existing activity unchanged. *)
-
-type feedback_outcome =
-  | Feedback_advance of { next_digest : string }
-  | Feedback_stalled of Patchbay_signal.trigger_envelope
-
-val evaluate_turn_feedback :
-  actor:string ->
-  group_id_opt:Patchbay_first_class.slug option ->
-  patch_id:string ->
-  cable_id:string ->
-  subject_key:string ->
-  consumed_digest:string ->
-  produced_digest_opt:string option ->
-  ?refs:Patchbay_first_class.payload_ref list ->
-  state ->
-  state * feedback_outcome
-(** Evaluate a completed feedback turn without any numeric hop cap:
-    - Advances only when [produced_digest_opt = Some next_digest] is non-blank,
-      differs from [consumed_digest], and differs from the most recent recorded
-      turn-feedback digest for [(patch_id, cable_id, subject_key)] (tracked
-      independently from outbound [step_trigger] Sample & Hold digests).
-    - Otherwise suppresses re-fire and emits [Feedback_stalled] carrying a
-      [Patch_stalled] envelope sourced from [Mod_group gid] (or [Mod_keeper
-      actor] when ungrouped). *)
 
 val state_version : int
 (** The [version] {!state_to_yojson} writes and the only one

@@ -2430,7 +2430,7 @@
 (test
  (name test_schedule_consumer_dispatch)
  (modules test_schedule_consumer_dispatch)
- (libraries masc_test_deps masc_schedule masc_server))
+ (libraries masc_test_deps masc_schedule masc_server masc.patchbay))
 
 (test
  (name test_server_dashboard_http_schedule_actions)

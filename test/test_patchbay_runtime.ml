@@ -1013,6 +1013,62 @@ instructions = "Review"
   Alcotest.(check int) "group carry produced no active wake" 0 (schedule_count config)
 ;;
 
+let test_membership_change_releases_exhausted_group () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let module E = Patchbay_engine in
+  let gid = Result.get_ok (Patchbay_first_class.validate_slug "reviewers") in
+  write_raw (Filename.concat (Filename.concat config_root "groups") "reviewers.toml")
+    "[group]\nname=\"Reviewers\"\n";
+  let keepers = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let set_member name assigned =
+    let group = if assigned then "group=\"reviewers\"\n" else "" in
+    write_raw (Filename.concat keepers (name ^ ".toml"))
+      (Printf.sprintf "[keeper]\nname=%S\n%sinstructions=\"Review\"\n" name group) in
+  set_member "rev-a" true;
+  set_member "rev-b" true;
+  let toml = {|[patch]
+name = "Review"
+[[cables]]
+id = "read"
+from = "tool:inspect.out.succeeded"
+to = "group:reviewers.in.dispatch_one"
+exclude_actor = false
+[[cables]]
+id = "stalled"
+from = "group:reviewers.out.stalled"
+to = "keeper:stall-reader.in.inbox"
+wake = "carry"
+[[cables]]
+id = "idle"
+from = "group:reviewers.out.all_idle"
+to = "keeper:idle-reader.in.inbox"
+wake = "carry"
+|} in
+  write_raw (Patchbay_toml.patch_file_path ~config_root ~id:"review") toml;
+  let patch = Result.get_ok (Patchbay_toml.parse_toml ~id:"review" toml) in
+  let event = Patchbay_producer.envelope
+      (Tool_settled {event_id="independent"; tool_name="inspect"; outcome=Succeeded; actor=None}) in
+  let step st env =
+    E.step_trigger ~patches:[patch] ~eval_gate:(fun _ -> true)
+      ~rosters:[{group_id=gid; members=["rev-a", E.Member_idle; "rev-b", E.Member_busy]}]
+      ~owner_of_subject:(fun ~subject_key:_ -> None) st env in
+  let st, effects = step E.empty_state event in
+  let causes = match effects with
+    | [E.Wake_keeper w] -> E.admitted_causes ~keeper_name:"rev-a" ~active:true (E.receipt_of_wake w)
+    | _ -> Alcotest.fail "expected the first wake for rev-a" in
+  let pending, _ = step st {event with event_id="after-a"; causes} in
+  Alcotest.(check int) "B is busy so its input waits" 1 (List.length (E.group_inbox ~group_id:gid pending));
+  write_raw (Patchbay_runtime.state_file_path ~config_root) (Yojson.Safe.to_string (E.state_to_yojson pending));
+  set_member "rev-b" false;
+  Patchbay_runtime.on_group_membership_changed ~config;
+  Patchbay_runtime.on_group_membership_changed ~config;
+  let after = read_raw (Patchbay_runtime.state_file_path ~config_root) |> Yojson.Safe.from_string
+    |> E.state_of_yojson |> Result.get_ok in
+  Alcotest.(check int) "the current group's inbox emptied" 0 (List.length (E.group_inbox ~group_id:gid after));
+  List.iter (fun name -> Alcotest.(check int) (name ^ " retained exactly one receipt") 1
+      (List.length (pending_lines ~config name))) ["stall-reader";"idle-reader"];
+  Alcotest.(check int) "the already visited A was never scheduled again" 0 (List.length (read_schedules config))
+
 let test_on_keeper_idle_drains_group_inbox () =
   with_workspace @@ fun ~base_path ~config_root ~config ->
   let groups_dir = Filename.concat config_root "groups" in
@@ -1032,7 +1088,7 @@ let test_on_keeper_idle_drains_group_inbox () =
         "next_seq": 2,
         "join_arrivals": [],
         "sample_hold_digests": [],
-        "turn_feedback_digests": [],
+        "stall_announcements": [],
         "cable_activity": [],
         "group_rr_cursor": [],
         "group_inboxes": [
@@ -1861,7 +1917,7 @@ let test_boot_nonce_event_ids_and_group_all_idle () =
         "next_seq": 2,
         "join_arrivals": [],
         "sample_hold_digests": [],
-        "turn_feedback_digests": [],
+        "stall_announcements": [],
         "cable_activity": [],
         "group_rr_cursor": [],
         "group_inboxes": [
@@ -2157,6 +2213,8 @@ let () =
             test_carry_file_missing_or_unreadable
         ; Alcotest.test_case "different tasks on one cable survive a failed carry turn"
             `Quick test_two_tasks_wait_for_group_and_survive_a_failed_carry_turn
+        ; Alcotest.test_case "membership change settles an exhausted group through the real receivers" `Quick
+            test_membership_change_releases_exhausted_group
         ; Alcotest.test_case "on_keeper_idle drains durable group inbox" `Quick
             test_on_keeper_idle_drains_group_inbox
         ; Alcotest.test_case "corrupt patchbay-state.json refused without overwrite"

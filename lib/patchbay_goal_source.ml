@@ -223,12 +223,15 @@ type last_review = {
   verdict : review_verdict;
 }
 
+type measurement = { measured_criterion : string; content_digest : string }
+
 type memory = {
+  last_measurement : measurement option;
   outside_move : string option;
   last_review : last_review option;
 }
 
-let no_memory = { outside_move = None; last_review = None }
+let no_memory = { outside_move = None; last_review = None; last_measurement = None }
 
 let review_standing memory ~criterion_revision =
   match memory.last_review with
@@ -315,9 +318,13 @@ let rings (row : Goal_event_row.ledger_row) ~fact ~phase ~criterion_revision ~ac
   ; goal_id = row.goal_id
   ; fact
   ; revision_digest =
-      revision_digest ~goal_id:row.goal_id ~phase ~criterion_revision
-        ~outside_move:memory.outside_move
-        ~review:(review_standing memory ~criterion_revision)
+      (let phase_digest = revision_digest ~goal_id:row.goal_id ~phase ~criterion_revision
+         ~outside_move:memory.outside_move ~review:(review_standing memory ~criterion_revision) in
+       match memory.last_measurement with
+       | Some m when String.equal m.measured_criterion criterion_revision ->
+           Agent_core_sha256.(digest_string
+             (Yojson.Safe.to_string (`List [`String phase_digest; `String m.content_digest])) |> to_hex)
+       | None | Some _ -> phase_digest)
   ; actor
   }
 
@@ -353,7 +360,12 @@ let route ~memory (row : Goal_event_row.ledger_row) =
               Some (rings row ~fact:Criterion_reviewed ~phase ~criterion_revision ~actor:None memory)
           ; memory = after_phase phase memory
           })
+  | Goal_event_row.Measured_recorded { criterion_revision; observed_value; evidence } ->
+      let content_digest = Goal_event_row.measurement_content_revision ~goal_id:row.goal_id
+          ~criterion_revision ~observed_value ~evidence in
+      let last_measurement = Some { measured_criterion = criterion_revision; content_digest } in
+      { signal = None; memory = Remember { memory with last_measurement } }
   | Goal_event_row.Created_recorded | Goal_event_row.Updated_recorded
   | Goal_event_row.Edited_recorded | Goal_event_row.Proof_reopened_recorded
-  | Goal_event_row.Measured_recorded ->
+  ->
       { signal = None; memory = Remember memory }

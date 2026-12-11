@@ -209,14 +209,21 @@ module Join_map = Map.Make (struct
   let compare = Stdlib.compare
 end)
 
+(* Each declared Goal phase has its own reading on an all/phase_changed
+   cable. A neighbouring phase cannot overwrite the last input of this one. *)
+type held_input = {
+  latest_revision : string;
+  goal_phases : (Patchbay_signal.goal_phase * string) list;
+}
+
 type state = {
   sources : pending_source Delivery_map.t;
   task_outputs : string Cable_map.t;
   last_goal_event : Patchbay_signal.trigger_envelope option;
   deliveries : pending_delivery Delivery_map.t;
   join_arrivals : (string * Patchbay_signal.trigger_envelope) list Join_map.t;
-  sample_hold_digests : string Scoped_map.t;
-  turn_feedback_digests : string Scoped_map.t;
+  sample_hold_digests : held_input Scoped_map.t;
+  stall_announcements : string Scoped_map.t;
   cable_activity : cable_activity_entry Cable_map.t;
   group_rr_cursor : int Group_map.t;
   group_inboxes : group_inbox_item list Group_map.t;
@@ -231,7 +238,7 @@ let empty_state =
     deliveries = Delivery_map.empty;
     join_arrivals = Join_map.empty;
     sample_hold_digests = Scoped_map.empty;
-    turn_feedback_digests = Scoped_map.empty;
+    stall_announcements = Scoped_map.empty;
     cable_activity = Cable_map.empty;
     group_rr_cursor = Group_map.empty;
     group_inboxes = Group_map.empty;
@@ -283,10 +290,8 @@ let group_inbox st ~group_id =
   Option.value (Group_map.find_opt group_id st.group_inboxes) ~default:[]
 
 let last_sample_hold_digest st ~patch_id ~cable_id ~subject_key =
-  Scoped_map.find_opt (patch_id, cable_id, subject_key) st.sample_hold_digests
-
-let last_turn_feedback_digest st ~patch_id ~cable_id ~subject_key =
-  Scoped_map.find_opt (patch_id, cable_id, subject_key) st.turn_feedback_digests
+  Option.map (fun held -> held.latest_revision)
+    (Scoped_map.find_opt (patch_id, cable_id, subject_key) st.sample_hold_digests)
 
 let cable_last_activity st ~patch_id ~cable_id =
   match Cable_map.find_opt (patch_id, cable_id) st.cable_activity with
@@ -608,15 +613,73 @@ let dispatch_one_in_group st ~patch_id ~gid ~eligible
       in
       (st2, Enqueued_group_inbox item)
 
-(* The wake decision table is the Rocq extraction
-   (proofs/patchbay_wake, extracted to patchbay_wake_laws). The engine does not
-   restate it; it supplies the inputs and maps the answer back to the two
-   verdicts its call sites already handle.
+(* Only a wake admitted through a cable adds a visit. Identity and content
+   come from the producer. Neither the current actor nor a new turn id can
+   refresh a returning root. *)
+module Root_revision = Set.Make (struct
+  type t = string * string
+  let compare = Stdlib.compare
+end)
 
-   `announced` and `pending` are still false here: the engine keeps no
-   per-item "already announced" or "wake not yet taken" marks yet. Those marks
-   and progress_of belong to the state v3 layer (task-4537), so hold_update_of
-   and pending_after are not wired and nothing is written back. *)
+let identity_of_root (root : Patchbay_signal.causal_root) =
+  root.root_event_id, root.revision_digest
+
+let all_roots_returned ~patch_id ~cable_id ~recipient
+    (env : Patchbay_signal.trigger_envelope) =
+  let visit = { Patchbay_signal.patch_id; cable_id; recipient } in
+  let all, reached =
+    List.fold_left (fun (all, reached) root ->
+        let id = identity_of_root root in
+        let reached = if List.mem visit root.visits then Root_revision.add id reached else reached in
+        Root_revision.add id all, reached)
+      (Root_revision.empty, Root_revision.empty) env.causes
+  in
+  not (Root_revision.is_empty all) && Root_revision.subset all reached
+
+let hold_value (env : Patchbay_signal.trigger_envelope) =
+  match env.causes with
+  | [] -> Patchbay_signal.envelope_revision_digest env
+  | causes ->
+      let ids = List.map identity_of_root causes |> List.sort_uniq Stdlib.compare in
+      let rows = List.map (fun (id, revision) -> `List [`String id; `String revision]) ids in
+      Agent_core_sha256.(digest_string (Yojson.Safe.to_string (`List rows)) |> to_hex)
+
+let goal_phase_of_input (env : Patchbay_signal.trigger_envelope) =
+  let open Patchbay_signal in
+  match env.fact with
+  | Goal_phase_changed phase -> Some phase
+  | Goal_criterion_reviewed | Turn_closed | Task_created | Task_submitted
+  | Task_transitioned _ | Tool_called _ | Tool_succeeded _ | Tool_failed _
+  | Verification_verdict _ | Addon_output_committed _
+  | Addon_action_completed _ | Group_all_idle | Patch_stalled | Barrier_released -> None
+
+let stall_key ~patch_id ~cable_id ~target env =
+  let channel =
+    match env.Patchbay_signal.causes with
+    | [] ->
+        (match goal_phase_of_input env with
+         | None -> `List [`String "subject"; `String env.subject_key]
+         | Some phase -> `List [`String "goal_phase"; `String env.subject_key;
+                                `String (Patchbay_signal.goal_phase_to_string phase)])
+    | _ :: _ -> `List [`String "target"; `String
+        (Patchbay_first_class.module_addr_to_string target)]
+  in
+  patch_id, cable_id, Yojson.Safe.to_string channel
+
+let announcement_key ~patch_id (cable : Patchbay_signal.cable) env =
+  stall_key ~patch_id ~cable_id:cable.id ~target:cable.to_jack.target env
+
+let announce_stall st ~patch_id ~cable_id ~target ~source env =
+  let value = hold_value env in
+  let key = stall_key ~patch_id ~cable_id ~target env in
+  if Scoped_map.find_opt key st.stall_announcements = Some value then st, None
+  else
+    let id = Yojson.Safe.to_string (`List [`String patch_id; `String cable_id; `String value]) in
+    let stalled = { env with Patchbay_signal.causes = roots_of_event env;
+        event_id = "stalled-" ^ Agent_core_sha256.(digest_string id |> to_hex);
+        source; fact = Patchbay_signal.Patch_stalled } in
+    { st with stall_announcements = Scoped_map.add key value st.stall_announcements }, Some stalled
+
 let wake_target_kind = function
   | Patchbay_first_class.Mod_keeper _ | Patchbay_first_class.Mod_group _ ->
       Patchbay_wake_laws.Turn_bearing
@@ -638,22 +701,29 @@ let wake_mode_of_cable (cable : Patchbay_signal.cable) =
   | Patchbay_first_class.Wake_at_tick -> Patchbay_wake_laws.Wake_at_tick
   | Patchbay_first_class.Wake_carry -> Patchbay_wake_laws.Wake_carry
 
-let check_sample_hold st ~patch_id ~(cable : Patchbay_signal.cable)
+let check_sample_hold ?(returned = false) st ~patch_id ~(cable : Patchbay_signal.cable)
     ~(env : Patchbay_signal.trigger_envelope) =
   if is_patch_stalled_fact env.fact then
-    `Deliver None
+    if returned then `Quiet else `Deliver None
   else
-    let digest = Patchbay_signal.envelope_revision_digest env in
-    let hold =
-      match
-        Scoped_map.find_opt (patch_id, cable.id, env.subject_key)
-          st.sample_hold_digests
-      with
-      | Some prev when String.equal prev digest ->
-          Patchbay_wake_laws.Held_same false
-      | Some _ -> Patchbay_wake_laws.Held_other
-      | None -> Patchbay_wake_laws.No_hold
+    let kind = wake_target_kind cable.to_jack.target in
+    let causal_wake = env.causes <> [] && kind = Patchbay_wake_laws.Turn_bearing
+                      && cable.wake <> Patchbay_first_class.Wake_carry in
+    let digest = if causal_wake then hold_value env
+      else Patchbay_signal.envelope_revision_digest env in
+    let repeated = if causal_wake then returned
+      else
+        match Scoped_map.find_opt (patch_id, cable.id, env.subject_key) st.sample_hold_digests with
+        | None -> false
+        | Some held ->
+            (match goal_phase_of_input env with
+             | None -> String.equal held.latest_revision digest
+             | Some phase -> List.assoc_opt phase held.goal_phases = Some digest)
     in
+    let announced = Scoped_map.find_opt (announcement_key ~patch_id cable env)
+        st.stall_announcements = Some digest in
+    let hold = if repeated then Patchbay_wake_laws.Held_same announced
+               else Patchbay_wake_laws.No_hold in
     let decision =
       Patchbay_wake_laws.decide (wake_mode_of_cable cable) (wake_target_kind cable.to_jack.target) false hold
     in
@@ -663,16 +733,18 @@ let check_sample_hold st ~patch_id ~(cable : Patchbay_signal.cable)
     | Patchbay_wake_laws.Block_announce -> `Stalled
     | Patchbay_wake_laws.Block_quiet -> `Quiet
 
-let record_sample_hold st ~(patch_id : string) ~(cable_id : string)
-    ~(subject_key : string) = function
+let record_sample_hold st ~patch_id ~cable_id (env : Patchbay_signal.trigger_envelope) = function
   | None -> st
-  | Some digest ->
-      {
-        st with
-        sample_hold_digests =
-          Scoped_map.add (patch_id, cable_id, subject_key) digest
-            st.sample_hold_digests;
-      }
+  | Some latest_revision ->
+      let key = patch_id, cable_id, env.subject_key in
+      let update previous =
+        let phases = Option.fold ~none:[] ~some:(fun held -> held.goal_phases) previous in
+        let goal_phases = match goal_phase_of_input env with
+          | None -> phases
+          | Some phase -> (phase, latest_revision) :: List.remove_assoc phase phases in
+        Some { latest_revision; goal_phases }
+      in
+      { st with sample_hold_digests = Scoped_map.update key update st.sample_hold_digests }
 
 let sanitize_now_unix = function
   | Some ts when Float.is_finite ts -> Some ts
@@ -688,11 +760,17 @@ let record_cable_activity st ~(patch_id : string) ~(cable_id : string)
         st.cable_activity;
   }
 
-let record_dispatch st ~patch_id ~cable_id
+let record_dispatch st ~patch_id ~(cable : Patchbay_signal.cable)
     ~(env : Patchbay_signal.trigger_envelope) ~fired_at digest_opt =
+  let cable_id = cable.id in
+  let key = announcement_key ~patch_id cable env in
+  let st = match Scoped_map.find_opt key st.stall_announcements with
+    | Some previous when not (String.equal previous (hold_value env)) ->
+        { st with stall_announcements = Scoped_map.remove key st.stall_announcements }
+    | None | Some _ -> st
+  in
   let st1 =
-    record_sample_hold st ~patch_id ~cable_id ~subject_key:env.subject_key
-      digest_opt
+    record_sample_hold st ~patch_id ~cable_id env digest_opt
   in
   let digest =
     match digest_opt with
@@ -841,34 +919,18 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
   and emit_stalled_for_cable ~allow_stall_route ~stall_source ~patch_id st
       ~(cable : Patchbay_signal.cable) ~(env : Patchbay_signal.trigger_envelope)
       =
-    (* The stall event identity below no longer names the cable. *)
-    let _ = cable in
-    let _seq, st1 = alloc_seq st in
-    let stalled_env : Patchbay_signal.trigger_envelope =
-      { causes = roots_of_event env;
-        (* One stall per (patch, subject, revision): several cables stalling
-           on the same envelope derive the same event, so wake merging keys
-           them as one wake instead of one per cable. *)
-        event_id =
-          Printf.sprintf "stalled-%s-%s-%s" patch_id env.subject_key
-            (Patchbay_signal.envelope_revision_digest env);
-        source = stall_source;
-        subject_key = env.subject_key;
-        fact = Patchbay_signal.Patch_stalled;
-        refs = env.refs;
-        actor = env.actor;
-      }
-    in
-    Hashtbl.replace derived_subjects stalled_env.event_id (subject_of_event env);
-    let derived_fx = [ Emit_derived_trigger stalled_env ] in
-    if allow_stall_route then
-      let st2, routed_fx =
-        route_envelope ~allow_stall_route:false ~stalled_only:true st1
-          stalled_env
-      in
-      (st2, derived_fx @ routed_fx)
-    else
-      (st1, derived_fx)
+    let target = cable.to_jack.target in
+    let source = match wake_target_kind target with
+      | Patchbay_wake_laws.Turn_bearing -> target
+      | Patchbay_wake_laws.Turnless -> stall_source in
+    match announce_stall st ~patch_id ~cable_id:cable.id ~target ~source env with
+    | next, None -> next, []
+    | next, Some stalled ->
+        Hashtbl.replace derived_subjects stalled.event_id (subject_of_event env);
+        if allow_stall_route then
+          let next, routed = route_envelope ~allow_stall_route:false ~stalled_only:true next stalled in
+          next, Emit_derived_trigger stalled :: routed
+        else next, [ Emit_derived_trigger stalled ]
   and route_from_utility_port ~allow_stall_route ~stall_source
       ~visited_utilities ~(patch : Patchbay_toml.patch_doc) ~utility_id ~port st
       env =
@@ -907,14 +969,16 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
             if excluded then
               (st, [])
             else (
-              match check_sample_hold st ~patch_id:patch.id ~cable ~env with
+              let returned = all_roots_returned ~patch_id:patch.id ~cable_id:cable.id
+                  ~recipient:keeper_name env in
+              match check_sample_hold ~returned st ~patch_id:patch.id ~cable ~env with
               | `Stalled ->
                   emit_stalled_for_cable ~allow_stall_route ~stall_source
                     ~patch_id:patch.id st ~cable ~env
               | `Quiet -> (st, [])
               | `Deliver digest_opt ->
                   let st' =
-                    record_dispatch st ~patch_id:patch.id ~cable_id:cable.id
+                    record_dispatch st ~patch_id:patch.id ~cable
                       ~env ~fired_at digest_opt
                   in
                   ( st',
@@ -941,10 +1005,28 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
             (st, []))
     | Patchbay_first_class.Mod_group gid -> (
         let members = find_roster rosters gid in
-        let eligible =
-          eligible_members ~exclude_actor:cable.exclude_actor ~actor:env.actor
-            members
+        let roster = eligible_members ~exclude_actor:cable.exclude_actor ~actor:env.actor members in
+        let can_receive name =
+          cable.wake = Patchbay_first_class.Wake_carry
+          || not (all_roots_returned ~patch_id:patch.id ~cable_id:cable.id ~recipient:name env)
         in
+        let eligible = List.filter (fun (name, _) -> can_receive name) roster in
+        let owner = lazy (owner_of_subject ~subject_key:env.subject_key) in
+        let owner_already_received =
+          Patchbay_first_class.equal_in_port cable.to_jack.port
+            Patchbay_first_class.In_group_route_owner
+          && Option.fold ~none:false ~some:(fun name ->
+               List.mem_assoc name roster && not (can_receive name)) (Lazy.force owner)
+        in
+        let hold_returned () =
+          match check_sample_hold ~returned:true st ~patch_id:patch.id ~cable ~env with
+          | `Stalled ->
+              emit_stalled_for_cable ~allow_stall_route ~stall_source ~patch_id:patch.id st ~cable ~env
+          | `Quiet | `Deliver _ -> st, []
+        in
+        if (roster <> [] && eligible = []) || owner_already_received
+        then hold_returned ()
+        else
         match cable.to_jack.port with
         | Patchbay_first_class.In_group_dispatch_one -> (
             match check_sample_hold st ~patch_id:patch.id ~cable ~env with
@@ -957,7 +1039,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                   dispatch_one_in_group st ~patch_id:patch.id ~gid ~eligible ~cable ~env
                 in
                 let st2 =
-                  record_dispatch st1 ~patch_id:patch.id ~cable_id:cable.id ~env
+                  record_dispatch st1 ~patch_id:patch.id ~cable ~env
                     ~fired_at digest_opt
                 in
                 (st2, [ fx ]))
@@ -968,13 +1050,13 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                   ~patch_id:patch.id st ~cable ~env
             | `Quiet -> (st, [])
             | `Deliver digest_opt -> (
-                match owner_of_subject ~subject_key:env.subject_key with
+                match Lazy.force owner with
                 | Some owner
                   when List.exists
                          (fun (m, _) -> String.equal m owner)
                          eligible ->
                     let st1 =
-                      record_dispatch st ~patch_id:patch.id ~cable_id:cable.id
+                      record_dispatch st ~patch_id:patch.id ~cable
                         ~env ~fired_at digest_opt
                     in
                     ( st1,
@@ -994,7 +1076,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                       dispatch_one_in_group st ~patch_id:patch.id ~gid ~eligible ~cable ~env
                     in
                     let st2 =
-                      record_dispatch st1 ~patch_id:patch.id ~cable_id:cable.id
+                      record_dispatch st1 ~patch_id:patch.id ~cable
                         ~env ~fired_at digest_opt
                     in
                     (st2, [ fx ])))
@@ -1009,7 +1091,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                 | `Quiet -> (st, [])
                 | `Deliver digest_opt ->
                     let st1 =
-                      record_dispatch st ~patch_id:patch.id ~cable_id:cable.id
+                      record_dispatch st ~patch_id:patch.id ~cable
                         ~env ~fired_at digest_opt
                     in
                     let wakes =
@@ -1028,7 +1110,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                     in
                     (st1, wakes)))
         | Patchbay_first_class.In_group_quorum k ->
-            let eligible_count = List.length eligible in
+            let eligible_count = List.length roster in
             if k < 1 || eligible_count < k then
               ( st,
                 [
@@ -1040,6 +1122,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                       cable_id = cable.id;
                     };
                 ] )
+            else if List.length eligible < k then hold_returned ()
             else (
               match check_sample_hold st ~patch_id:patch.id ~cable ~env with
               | `Stalled ->
@@ -1080,7 +1163,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                     }
                   in
                   let st2 =
-                    record_dispatch st1 ~patch_id:patch.id ~cable_id:cable.id
+                    record_dispatch st1 ~patch_id:patch.id ~cable
                       ~env ~fired_at digest_opt
                   in
                   let wakes =
@@ -1268,7 +1351,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
             | `Quiet -> (st, [])
             | `Deliver digest_opt ->
                 let st' =
-                  record_dispatch st ~patch_id:patch.id ~cable_id:cable.id ~env
+                  record_dispatch st ~patch_id:patch.id ~cable ~env
                     ~fired_at digest_opt
                 in
                 ( st',
@@ -1302,7 +1385,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                       ~subject_key:env.subject_key ~revision_digest
                   in
                   let st' =
-                    record_dispatch st ~patch_id:patch.id ~cable_id:cable.id
+                    record_dispatch st ~patch_id:patch.id ~cable
                       ~env ~fired_at digest_opt
                   in
                   ( st',
@@ -1348,7 +1431,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                     | None -> Patchbay_signal.envelope_revision_digest env
                   in
                   let st' =
-                    record_dispatch st ~patch_id:patch.id ~cable_id:cable.id
+                    record_dispatch st ~patch_id:patch.id ~cable
                       ~env ~fired_at digest_opt
                   in
                   ( st',
@@ -1392,12 +1475,62 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
   in
   (final_st, merge_wake_effects raw_fx)
 
+let has_pending_group_inputs st = not (Group_map.is_empty st.group_inboxes)
+
+module Inbox_ids = Set.Make (String)
+
+let reconcile_group_inboxes ~observed ~rosters ~unreadable_members ?idle_group ~now st =
+  let settle_group next (roster : group_roster) =
+    let gid = roster.group_id in
+    let previous = group_inbox observed ~group_id:gid
+      |> List.to_seq |> Seq.map (fun (item : group_inbox_item) -> item.item_id) |> Inbox_ids.of_seq in
+    let can_settle (item : group_inbox_item) =
+      let possible name = item.exclude_actor <> Some name in
+      let members = List.filter_map (fun (name, _) -> if possible name then Some name else None) roster.members in
+      let visited name = all_roots_returned ~patch_id:item.patch_id ~cable_id:item.cable_id
+          ~recipient:name item.envelope in
+      item.wake <> Patchbay_first_class.Wake_carry && item.envelope.causes <> []
+      && members <> [] && List.for_all visited members
+      && List.for_all (fun name -> not (possible name) || visited name) unreadable_members
+    in
+    let exhausted, waiting = List.partition (fun (item : group_inbox_item) ->
+        Inbox_ids.mem item.item_id previous && can_settle item)
+        (group_inbox next ~group_id:gid) in
+    match exhausted with
+    | [] -> next
+    | _ :: _ ->
+        let group_inboxes = match waiting with
+          | [] -> Group_map.remove gid next.group_inboxes
+          | _ :: _ -> Group_map.add gid waiting next.group_inboxes in
+        let source = Patchbay_first_class.Mod_group gid in
+        let next = List.fold_left (fun acc (item : group_inbox_item) ->
+            match announce_stall acc ~patch_id:item.patch_id ~cable_id:item.cable_id
+                    ~target:source ~source item.envelope with
+            | updated, None -> updated
+            | updated, Some stalled -> enqueue_source updated ~now ~owner:Owner_in_backlog stalled)
+          { next with group_inboxes } exhausted in
+        (* The ordinary idle observer owns its group's simultaneous idle edge. *)
+        if waiting <> [] || idle_group = Some gid || unreadable_members <> []
+           || not (List.for_all (fun (_, status) -> status = Member_idle) roster.members)
+        then next
+        else
+          let ids = List.map (fun (item : group_inbox_item) -> `String item.item_id) exhausted in
+          let event_id = "idle-" ^ Agent_core_sha256.(digest_string
+            (Yojson.Safe.to_string (`List [ `String (Patchbay_first_class.slug_to_string gid); `List ids ])) |> to_hex) in
+          let event = Patchbay_producer.envelope (Group_all_idle {event_id; group_id=gid}) in
+          let causes = List.concat_map (fun (item : group_inbox_item) -> roots_of_event item.envelope) exhausted
+              |> List.sort_uniq Stdlib.compare in
+          enqueue_source next ~now ~owner:(Owner_at_event None) {event with causes}
+  in
+  List.fold_left settle_group st rosters
+
 let drain_group_on_member_idle ~group_id ~keeper_name ?now_unix st =
   let items = group_inbox st ~group_id in
   let is_eligible (item : group_inbox_item) =
-    match item.exclude_actor with
-    | None -> true
-    | Some excluded -> not (String.equal excluded keeper_name)
+    item.exclude_actor <> Some keeper_name
+    && (item.wake = Patchbay_first_class.Wake_carry
+        || not (all_roots_returned ~patch_id:item.patch_id ~cable_id:item.cable_id
+                  ~recipient:keeper_name item.envelope))
   in
   let rec pop acc = function
     | [] -> None
@@ -1439,57 +1572,6 @@ let drain_group_on_member_idle ~group_id ~keeper_name ?now_unix st =
           }
       in
       (st2, Some fx)
-
-type feedback_outcome =
-  | Feedback_advance of { next_digest : string }
-  | Feedback_stalled of Patchbay_signal.trigger_envelope
-
-let evaluate_turn_feedback ~actor ~group_id_opt ~patch_id ~cable_id ~subject_key
-    ~consumed_digest ~produced_digest_opt ?(refs = []) st =
-  let key = (patch_id, cable_id, subject_key) in
-  let stored_opt = Scoped_map.find_opt key st.turn_feedback_digests in
-  let advances =
-    match produced_digest_opt with
-    | None -> None
-    | Some next_digest ->
-        if
-          String.equal (String.trim next_digest) ""
-          || String.equal next_digest consumed_digest
-        then
-          None
-        else (
-          match stored_opt with
-          | Some prev when String.equal prev next_digest -> None
-          | Some _ | None -> Some next_digest)
-  in
-  match advances with
-  | Some next_digest ->
-      let st' =
-        {
-          st with
-          turn_feedback_digests =
-            Scoped_map.add key next_digest st.turn_feedback_digests;
-        }
-      in
-      (st', Feedback_advance { next_digest })
-  | None ->
-      let seq, st1 = alloc_seq st in
-      let source =
-        match group_id_opt with
-        | Some gid -> Patchbay_first_class.Mod_group gid
-        | None -> Patchbay_first_class.Mod_keeper actor
-      in
-      let stalled : Patchbay_signal.trigger_envelope =
-        { causes = [];
-          event_id = Printf.sprintf "stalled-%s-%s-%d" patch_id cable_id seq;
-          source;
-          subject_key;
-          fact = Patchbay_signal.Patch_stalled;
-          refs;
-          actor = Some actor;
-        }
-      in
-      (st1, Feedback_stalled stalled)
 
 (* --- Strict Yojson 3.x serialization (zero Yojson.Safe.Util opens) --- *)
 
@@ -2040,6 +2122,27 @@ let decode_digest_row ~section i row =
   let+ digest = require_non_blank_string ~ctx:rctx rf "digest" in
   ((patch_id, cable_id, subject_key), digest)
 
+let decode_held_input i row =
+  let ctx = Printf.sprintf "sample_hold_digests[%d]" i in
+  let* fields = expect_json_assoc ~ctx row in
+  let* key, latest_revision =
+    decode_digest_row ~section:"sample_hold_digests" i (`Assoc (List.remove_assoc "goal_phases" fields)) in
+  let* goal_phases = match List.assoc_opt "goal_phases" fields with
+    | None -> Ok []
+    | Some raw ->
+        let* phases = expect_json_assoc ~ctx:(ctx ^ ".goal_phases") raw in
+        let rec read acc = function
+          | [] -> Ok (List.rev acc)
+          | (label, value) :: rest ->
+              let* digest = expect_json_string ~ctx value in
+              match Patchbay_signal.goal_phase_of_string label with
+              | Some phase when not (is_blank digest) && not (List.mem_assoc phase acc) ->
+                  read ((phase, digest) :: acc) rest
+              | Some _ | None -> Error (ctx ^ ": invalid or repeated Goal phase " ^ label)
+        in read [] phases
+  in
+  Ok (key, {latest_revision; goal_phases})
+
 let decode_cable_activity_row i row =
   let rctx = Printf.sprintf "cable_activity[%d]" i in
   let* rf = expect_json_assoc ~ctx:rctx row in
@@ -2157,16 +2260,17 @@ let build_unique_group_map ~section ~keep_value rows =
   in
   loop [] Group_map.empty rows
 
-let encode_digest_map map =
+let encode_digest_map entry map =
   Scoped_map.bindings map
-  |> List.map (fun ((patch_id, cable_id, subject_key), digest) ->
+  |> List.map (fun ((patch_id, cable_id, subject_key), value) ->
+         let digest, extra = entry value in
          `Assoc
-           [
+           ([
              ("patch_id", `String patch_id);
              ("cable_id", `String cable_id);
              ("subject_key", `String subject_key);
              ("digest", `String digest);
-           ])
+           ] @ extra))
 
 (* 2: a module address is its jack string and a fact names a closed Task
    transition or Goal phase. *)
@@ -2339,8 +2443,14 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
                       slots) );
              ])
   in
-  let digests = encode_digest_map st.sample_hold_digests in
-  let feedback_digests = encode_digest_map st.turn_feedback_digests in
+  let digests = encode_digest_map (fun held ->
+    let extra = match held.goal_phases with
+      | [] -> []
+      | phases ->
+          ["goal_phases", `Assoc (List.map (fun (phase, digest) ->
+            Patchbay_signal.goal_phase_to_string phase, `String digest) phases)] in
+    held.latest_revision, extra) st.sample_hold_digests in
+  let announcements = encode_digest_map (fun d -> d, []) st.stall_announcements in
   let activity =
     Cable_map.bindings st.cable_activity
     |> List.map (fun ((patch_id, cable_id), (entry : cable_activity_entry)) ->
@@ -2385,7 +2495,7 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
       ("pending_deliveries", `List (List.map delivery_json (pending_deliveries st)));
       ("join_arrivals", `List joins);
       ("sample_hold_digests", `List digests);
-      ("turn_feedback_digests", `List feedback_digests);
+      ("stall_announcements", `List announcements);
       ("cable_activity", `List activity);
       ("group_rr_cursor", `List cursors);
       ("group_inboxes", `List inboxes);
@@ -2394,6 +2504,15 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
 let state_of_yojson j =
   let ctx = "patchbay_state" in
   let* fields = expect_json_assoc ~ctx j in
+  let* ver = require_int ~ctx fields "version" in
+  let* () =
+    if ver = state_version then
+      Ok ()
+    else
+      Error
+        (Printf.sprintf "unsupported patchbay state version %d (this build reads %d)"
+           ver state_version)
+  in
   let* () =
     check_allowed_fields ~ctx
       ~allowed:
@@ -2406,21 +2525,12 @@ let state_of_yojson j =
           "pending_deliveries";
           "join_arrivals";
           "sample_hold_digests";
-          "turn_feedback_digests";
+          "stall_announcements";
           "cable_activity";
           "group_rr_cursor";
           "group_inboxes";
         ]
       fields
-  in
-  let* ver = require_int ~ctx fields "version" in
-  let* () =
-    if ver = state_version then
-      Ok ()
-    else
-      Error
-        (Printf.sprintf "unsupported patchbay state version %d (this build reads %d)"
-           ver state_version)
   in
   let* next_seq = require_int ~ctx fields "next_seq" in
   let* raw = require_field ~ctx fields "last_goal_event" in
@@ -2473,14 +2583,13 @@ let state_of_yojson j =
   let* digest_rows = require_list ~ctx fields "sample_hold_digests" in
   let* digests =
     map_result_indexed
-      (decode_digest_row ~section:"sample_hold_digests")
-      digest_rows
+      decode_held_input digest_rows
   in
-  let* feedback_rows = require_list ~ctx fields "turn_feedback_digests" in
-  let* feedback_digests =
+  let* announcement_rows = require_list ~ctx fields "stall_announcements" in
+  let* announcements =
     map_result_indexed
-      (decode_digest_row ~section:"turn_feedback_digests")
-      feedback_rows
+      (decode_digest_row ~section:"stall_announcements")
+      announcement_rows
   in
   let* activity_rows = require_list ~ctx fields "cable_activity" in
   let* activity_entries =
@@ -2496,8 +2605,8 @@ let state_of_yojson j =
   let* sample_hold_digests =
     build_unique_scoped_map ~section:"sample_hold_digests" digests
   in
-  let* turn_feedback_digests =
-    build_unique_scoped_map ~section:"turn_feedback_digests" feedback_digests
+  let* stall_announcements =
+    build_unique_scoped_map ~section:"stall_announcements" announcements
   in
   let* cable_activity =
     build_unique_cable_map ~section:"cable_activity" activity_entries
@@ -2519,7 +2628,7 @@ let state_of_yojson j =
     deliveries;
     join_arrivals;
     sample_hold_digests;
-    turn_feedback_digests;
+    stall_announcements;
     cable_activity;
     group_rr_cursor;
     group_inboxes;

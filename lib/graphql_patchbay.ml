@@ -2647,6 +2647,7 @@ let set_keeper_group ~(config : Workspace_utils.config) ~keeper_name ~group_id :
               with
               | Ok () ->
                   Keeper_types_profile.invalidate_keeper_profile_snapshots ();
+                  Patchbay_runtime.on_group_membership_changed ~config;
                   Set_group_ok
                     {
                       assigned_keeper_name = valid_keeper_name;
@@ -2655,7 +2656,8 @@ let set_keeper_group ~(config : Workspace_utils.config) ~keeper_name ~group_id :
               | Error failure ->
                   (match failure.stage with
                   | Fs_compat.After_rename ->
-                      Keeper_types_profile.invalidate_keeper_profile_snapshots ()
+                      Keeper_types_profile.invalidate_keeper_profile_snapshots ();
+                      Patchbay_runtime.on_group_membership_changed ~config
                   | Fs_compat.Before_rename -> ());
                   Set_group_validation_failure
                     (Fs_compat.atomic_replace_failure_to_string failure))))

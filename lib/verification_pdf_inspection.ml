@@ -131,7 +131,16 @@ let make_runner ~deadline ~budget_sec ~root ~diagnostics =
 
 (* The owned private directory holding one immutable copy of the PDF. It is
    removed when the switch releases, whether [f] answers, fails or is
-   cancelled. *)
+   cancelled.
+
+   Reading a PDF is a pure library call and callers such as
+   [Keeper_media_reading.extract_pdf] reach it from a plain test or from a
+   command-line path with no Eio context. [Eio.Switch.run] performs
+   [Cancel.Get_context] on entry, so an unconditional switch killed those
+   callers with [Effect.Unhandled(Get_context)] before the tool ever ran
+   (test_doc_rendition_http_reader keeper_reader 0). Branch on the context the
+   same way [Eio_guard.with_named_switch] does: a real switch only when one
+   exists, and a plain call otherwise, with the cleanup run by hand. *)
 let with_source ~base_path ~bytes f =
   let* () = if String.length bytes > max_source_bytes then
     Error (Payload_budget_exceeded { bytes = String.length bytes; limit = max_source_bytes })
@@ -139,21 +148,39 @@ let with_source ~base_path ~bytes f =
   let missing = Pdf_runtime_dependencies.missing () in
   if missing <> [] then Error (Dependency_unavailable missing)
   else
-    Eio.Switch.run @@ fun sw ->
-    let root = Filename.concat (Keeper_execute_output_files.capture_directory ~base_path)
-        ("pdf-" ^ Random_id.uuid_v7 ()) in
-    try
-      Fs_compat.mkdir_p root;
-      Unix.chmod root 0o700;
-      Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree root);
-      let source = Filename.concat root "source.pdf" in
-      Auth.save_private_text_file source bytes;
-      Unix.chmod source 0o400;
-      f ~root ~source
-    with
-    | Sys_error detail -> Error (Storage_failed detail)
-    | Unix.Unix_error (code,operation,_) ->
-      Error (Storage_failed (operation ^ ": " ^ Unix.error_message code))
+    let body ~on_release =
+      let root = Filename.concat (Keeper_execute_output_files.capture_directory ~base_path)
+          ("pdf-" ^ Random_id.uuid_v7 ()) in
+      try
+        Fs_compat.mkdir_p root;
+        Unix.chmod root 0o700;
+        on_release root;
+        let source = Filename.concat root "source.pdf" in
+        Auth.save_private_text_file source bytes;
+        Unix.chmod source 0o400;
+        f ~root ~source
+      with
+      | Sys_error detail -> Error (Storage_failed detail)
+      | Unix.Unix_error (code,operation,_) ->
+        Error (Storage_failed (operation ^ ": " ^ Unix.error_message code))
+    in
+    match Eio_guard.execution_context () with
+    | Eio_guard.Eio_fiber ->
+      Eio.Switch.run @@ fun sw ->
+      body ~on_release:(fun root ->
+        Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree root))
+    | Eio_guard.Non_eio ->
+      (* No switch here, so [Fun.protect] carries the guarantee the comment
+         above promises: the directory goes away when [body] answers, fails or
+         raises something [body] does not catch. A plain call after [body]
+         would leak the 0700 directory and its 0400 copy of the PDF whenever an
+         uncaught exception (for example an [Effect.Unhandled] out of the child
+         process runner) escaped. [created] is [None] when [body] failed before
+         the directory existed, so [Option.iter] is safe there. *)
+      let created = ref None in
+      Fun.protect
+        ~finally:(fun () -> Option.iter Fs_compat.remove_tree !created)
+        (fun () -> body ~on_release:(fun root -> created := Some root))
 
 let inspect_with_budget ~poppler_budget_sec ?(max_pages = max_pages) ?(max_total_image_bytes = max_total_image_bytes)
       ?(max_extracted_bytes = max_extracted_bytes)

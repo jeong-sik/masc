@@ -64,7 +64,7 @@ import { turnDoing } from './turn-doing'
 import type { KeeperRosterItem, KeeperToolApprovalModesData } from './types'
 import { readSetupInventory, runtimeWithAccount } from '../runtime/setup-inventory-read'
 import { KeeperAddonChips } from './keeper-addon-chips'
-import { addonMarksOf, readKeeperAddonSubscriptions, readLaneAddonDirectory } from './keeper-addon-subscriptions'
+import { addonMarksOf, readKeeperAddonSubscriptions, readLaneAddonDeclarations } from './keeper-addon-subscriptions'
 import { channelsOf, readKeeperChannelBindings } from './keeper-channel-bindings'
 import { KeeperChannelChips } from './keeper-channel-chips'
 import { KeeperIdentityChips } from './keeper-identity-chips'
@@ -202,7 +202,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   const identityConnections = readKeeperIdentityConnections()
   const channelBindings = readKeeperChannelBindings()
   const addonSubscriptions = readKeeperAddonSubscriptions()
-  const addonDirectory = readLaneAddonDirectory()
+  const addonDeclarations = readLaneAddonDeclarations()
 
   useEffect(() => {
     if (!isMember) return
@@ -425,7 +425,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                 size="md"
               />
               <${KeeperAddonChips}
-                addons=${addonMarksOf(addonSubscriptions, keeper.name, addonDirectory)}
+                addons=${addonMarksOf(addonSubscriptions, keeper.name, addonDeclarations)}
                 slots=${HEADER_ADDON_SLOTS}
                 size="md"
               />

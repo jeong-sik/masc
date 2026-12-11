@@ -1,41 +1,42 @@
 /**
- * The marks of the Add-ons a Keeper subscribes to: one small glyph per Add-on and run, drawn as the
+ * The marks of the Add-ons a Keeper has saved subscriptions to: one small glyph per Add-on, drawn as the
  * Add-on's category.
  *
- * A subscription the Keeper finds nothing new through is dimmed: the subscription stays, so the mark
- * stays. One whose state the Add-on list does not tell is drawn as it is, and says so. Pointing at a
- * mark names the Add-on, the outputs the Keeper reads there, whether a new observation wakes the
- * Keeper, and why nothing new arrives when that is so. With more marks than slots, a count after them
- * names the rest.
+ * A mark states what is saved and what the Add-on's declaration states; it says nothing of whether the
+ * Keeper's turn finds the Add-on's observations (keeper-addon-subscriptions.ts says why). Pointing at a
+ * mark names the Add-on, the outputs the subscriptions name, and the ones whose wake is switched on. A
+ * mark whose Add-on is switched off is dimmed and says so. With more marks than slots, a count after
+ * them names the rest.
  */
 
 import { html } from '../../lib/html'
 import { LaneAddonCategoryGlyph } from '../../shell/lane-addon-category-glyph'
-import type { KeeperAddonMark, KeeperAddonMarkState } from './keeper-addon-subscriptions'
+import type { KeeperAddonMark } from './keeper-addon-subscriptions'
 import './keeper-addon-chips.css'
 
-/** What the mark adds about its subscription; nothing while the Keeper finds new observations through it. */
-const STATE_NOTES: Readonly<Record<KeeperAddonMarkState, string | null>> = {
-  on: null,
-  failed: 'worker 실패',
-  ambiguous: '같은 이름으로 도는 worker 가 여럿이라 받지 못함',
-  keeper_cannot_read: '이 Keeper 는 읽을 수 없음',
-  other_run: '다른 묶음이라 받지 못함',
-  off: '꺼짐',
-  detached: '미부착',
-  unknown: '상태 모름',
-}
+/** The declaration's switch, said only when it is off. */
+const SWITCHED_OFF = 'Add-on 꺼짐'
 
-const WAKES_NOTE = '새 관측 시 깨움'
+/**
+ * The saved wake flag, in the words the Add-ons tab switches it with. It is the subscription's setting,
+ * not a wake that happened or will.
+ */
+const WAKE_ON = '깨우기 켜짐'
 
 /** What a mark says when pointed at, and what a screen reader reads for it. */
 function keeperAddonSays(addon: KeeperAddonMark): string {
-  const note = STATE_NOTES[addon.state]
+  // The run is named only when the subscriptions to this Add-on name more than one.
+  const severalRuns = new Set(addon.outputs.map((output) => output.runId)).size > 1
+  const outputs = addon.outputs.map((output) => ({
+    name: severalRuns ? `${output.runId}/${output.outputId}` : output.outputId,
+    wake: output.wake,
+  }))
+  const waking = outputs.filter((output) => output.wake).map((output) => output.name)
   return [
     addon.title,
-    addon.outputs.join(', '),
-    ...(addon.wakes ? [WAKES_NOTE] : []),
-    ...(note === null ? [] : [note]),
+    outputs.map((output) => output.name).join(', '),
+    ...(waking.length === 0 ? [] : [waking.length === outputs.length ? WAKE_ON : `${WAKE_ON}: ${waking.join(', ')}`]),
+    ...(addon.declaration === 'disabled' ? [SWITCHED_OFF] : []),
   ].join(' · ')
 }
 
@@ -57,15 +58,14 @@ export function KeeperAddonChips({ addons, slots, size = 'sm' }: KeeperAddonChip
       role="img"
       data-size=${size}
       data-testid="keeper-addon-chips"
-      aria-label=${`구독하는 Add-on: ${addons.map(keeperAddonSays).join('; ')}`}
+      aria-label=${`저장된 Add-on 구독: ${addons.map(keeperAddonSays).join('; ')}`}
     >
       ${shown.map((addon) => html`
         <span
-          key=${`${addon.installationId}\n${addon.runId}`}
+          key=${addon.installationId}
           className="kp-addon-chip"
           data-addon=${addon.installationId}
-          data-run=${addon.runId}
-          data-state=${addon.state}
+          data-declaration=${addon.declaration}
           title=${keeperAddonSays(addon)}
         >
           <${LaneAddonCategoryGlyph} category=${addon.category} />

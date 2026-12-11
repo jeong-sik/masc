@@ -1,4 +1,4 @@
-/* The marks of the Add-ons a Keeper subscribes to (keeper-addon-chips.ts). */
+/* The marks of the Add-ons a Keeper has saved subscriptions to (keeper-addon-chips.ts). */
 
 .kp-addons {
   --kp-addon-mark-size: 12px;
@@ -37,9 +37,9 @@
   height: var(--kp-addon-mark-size);
 }
 
-/* Nothing new arrives through the subscription: it stays, so the mark stays and fades. `unknown` says
-   nothing of the subscription, so it does not fade. */
-.kp-addon-chip:not([data-state="on"]):not([data-state="unknown"]) {
+/* The Add-on is switched off. The subscription is still saved, so the mark stays and fades. Fading
+   states that switch, and nothing about what the Keeper's turn finds. */
+.kp-addon-chip[data-declaration="disabled"] {
   opacity: 0.4;
 }
 

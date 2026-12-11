@@ -1,11 +1,13 @@
 /**
- * Which Add-ons each Keeper subscribes to (`Query.keeperAddonSubscriptions`).
+ * Which Add-ons each Keeper has a saved subscription to (`Query.keeperAddonSubscriptions`).
  *
- * A subscription lets a Keeper's turn find what an Add-on's worker observed, and may wake the Keeper for
- * it. The Add-ons tab lists the subscriptions by module for an admin; its read also asks every producer
- * and takes the lock a Keeper's turn reads its subscriptions under. The roster and the header only mark
- * the Keeper, so this reads the saved subscriptions and nothing else, grouped by Keeper and then by
- * Add-on.
+ * A mark states what is saved: the Keeper, the Add-on, the outputs the subscription names, and whether
+ * it asks for a wake. It does not say whether the Keeper's turn finds the Add-on's observations. The
+ * server decides that with the Keeper's own authority, over the worker records, the outputs of the
+ * worker's package and the Keeper's cursors, and no read made here states the answer: the saved
+ * subscriptions are intent, and the Add-on list is filtered and judged for the session that asked for
+ * it. So a mark takes from that list only what its declaration states: the title, the category, and
+ * whether the Add-on is switched off.
  *
  * The server announces nothing when subscriptions are saved, and no timer reads them again. The read is
  * taken when the workspace opens (one younger than its TTL answers without asking) and after the Add-ons
@@ -13,11 +15,12 @@
  * browser, shows the next time the workspace opens past the TTL. A refresh that fails for a reason that
  * may pass keeps the marks of the last read; the roster says the refresh failed and offers to read again.
  *
- * A mark is named, drawn and judged from the Add-on list every Add-on view shares
- * (`GET /api/v1/lane-addons`). That list is asked for when there is a subscription to draw, and is not
- * followed here: the marks show it as it was last read by any view. Until it answers, and for an Add-on
- * it does not hold, the mark shows the installation id and the glyph of the Add-ons without a category,
- * and says its state is not known.
+ * The Add-on list is the one every Add-on view shares (`GET /api/v1/lane-addons`). It is asked for when
+ * there is a subscription to draw, and is not followed here: the marks show it as it was last read by
+ * any view. For an Add-on that list does not name, the mark shows the installation id and the glyph of
+ * the Add-ons without a category, and says nothing more: the list may hold no value yet, the server may
+ * not have read the declaration folder or may have read part of it, or this session may not be shown the
+ * declaration. None of those says the Add-on is gone.
  */
 
 import { useEffect } from 'react'
@@ -38,8 +41,6 @@ import {
   type LaneAddonMenuEntry,
 } from '../../shell/lane-addon-menu'
 import { readLaneAddons } from '../runtime/addon-address'
-import { configurationOf, decodeVisibility, type RackVisibility } from '../runtime/addon-rack'
-import { keeperMayRead } from '../runtime/addon-subscriptions'
 import { KEEPER_ADDON_SUBSCRIPTIONS_KEY, LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from '../runtime/types'
 
 const keeperAddonSubscriptionsQuery = graphql`
@@ -59,17 +60,18 @@ const SIGNED_OUT = 'signed_out'
 /** How long a read answers a workspace that opens again without asking the server. */
 const SUBSCRIPTIONS_TTL_MS = 60_000
 
-/**
- * One Add-on a Keeper subscribes to in one run, with what it reads there. The run is part of what a
- * subscription names: the server looks for the Add-on's worker in that run only.
- */
+/** One output a saved subscription names, in one run of the Add-on. */
+export interface KeeperAddonOutput {
+  readonly runId: string
+  readonly outputId: string
+  /** The saved wake flag: the subscription asks for a wake when this output holds what the Keeper has not read. */
+  readonly wake: boolean
+}
+
+/** One Add-on a Keeper has saved subscriptions to, with the outputs they name in the order they are saved. */
 export interface KeeperAddonSubscription {
   readonly installationId: string
-  readonly runId: string
-  /** The outputs the Keeper reads, each once, in the order the subscriptions are saved. */
-  readonly outputs: readonly string[]
-  /** Whether a new observation on any of them wakes the Keeper. */
-  readonly wakes: boolean
+  readonly outputs: readonly KeeperAddonOutput[]
 }
 
 /** By Keeper name, in the order the subscriptions are saved. A Keeper that subscribes to nothing has no entry. */
@@ -77,19 +79,16 @@ export type KeeperAddonSubscriptions = ReadonlyMap<string, readonly KeeperAddonS
 
 type Payload = KeeperAddonSubscriptionsQuery$data['keeperAddonSubscriptions']
 
-/** One entry per Keeper, Add-on and run: the saved rows name one output each. */
+/** One entry per Keeper and Add-on. The saved rows name one run and one output each, and no row twice. */
 export function groupKeeperAddonSubscriptions(rows: Payload): KeeperAddonSubscriptions {
-  const byKeeper = new Map<string, { installationId: string; runId: string; outputs: string[]; wakes: boolean }[]>()
+  const byKeeper = new Map<string, { installationId: string; outputs: KeeperAddonOutput[] }[]>()
   for (const row of rows) {
     const addons = byKeeper.get(row.keeperName) ?? []
     byKeeper.set(row.keeperName, addons)
-    const addon = addons.find((known) => known.installationId === row.installationId && known.runId === row.runId)
-    if (addon === undefined) {
-      addons.push({ installationId: row.installationId, runId: row.runId, outputs: [row.outputId], wakes: row.wake })
-    } else {
-      addon.outputs.push(row.outputId)
-      addon.wakes = addon.wakes || row.wake
-    }
+    const output = { runId: row.runId, outputId: row.outputId, wake: row.wake }
+    const addon = addons.find((known) => known.installationId === row.installationId)
+    if (addon === undefined) addons.push({ installationId: row.installationId, outputs: [output] })
+    else addon.outputs.push(output)
   }
   return byKeeper
 }
@@ -153,130 +152,59 @@ export function useKeeperAddonSubscriptions(enabled: boolean): void {
 }
 
 /**
- * Whether the Keeper finds the Add-on's observations through the subscription, judged from the Add-on
- * list as the server finds a subscription's producer (`Lane_addon_subscription.producer`): among the
- * worker records of the installation, in the run the subscription names, that the Keeper may read and
- * that are attached, observing or failed, exactly one is the producer.
+ * What the Add-on list, as last read, states of the declaration a subscription names.
  *
- * - `on`: that one worker is attached or observing.
- * - `failed`: that one worker failed. What it left is still found; nothing new arrives.
- * - `ambiguous`: several such workers. The server serves none of them.
- * - `keeper_cannot_read`: a worker runs in the run, and its read visibility leaves the Keeper out.
- * - `other_run`: the Add-on's worker runs in another run than the subscription names.
- * - `off`: no worker, and the declaration is switched off.
- * - `detached`: no worker, and the declaration is switched on.
- * - `unknown`: the list is not read, does not hold the Add-on, or names a worker it does not show this
- *   session. Nothing is said of the subscription.
+ * - `enabled`, `disabled`: the declaration's switch. A switched-off Add-on may still have left
+ *   observations a Keeper reads, so `disabled` is not "the Keeper finds nothing".
+ * - `unknown`: that list names no declaration of the id, for any of the reasons this file's header gives.
  */
-export type KeeperAddonMarkState =
-  | 'on'
-  | 'failed'
-  | 'ambiguous'
-  | 'keeper_cannot_read'
-  | 'other_run'
-  | 'off'
-  | 'detached'
-  | 'unknown'
+export type KeeperAddonDeclaration = 'enabled' | 'disabled' | 'unknown'
 
-/** One Add-on a Keeper subscribes to in one run, as a mark draws it. */
+/** One Add-on a Keeper has saved subscriptions to, as a mark draws it. */
 export interface KeeperAddonMark extends KeeperAddonSubscription {
   /** The Add-on's title, or its installation id while the Add-on list does not name it. */
   readonly title: string
   readonly category: LaneAddonCategoryOrNone
-  readonly state: KeeperAddonMarkState
+  readonly declaration: KeeperAddonDeclaration
 }
 
-/** A worker record a producer is looked for among: one that is attached, observing or failed. */
-interface AddonWorker {
-  readonly runId: string
-  readonly failed: boolean
-  /** null when the record's read visibility does not decode, so who reads it is not known. */
-  readonly visibility: RackVisibility | null
-}
+/** The declarations the shared Add-on list names, by installation id. Empty while that list holds no value. */
+export type LaneAddonDeclarations = ReadonlyMap<string, LaneAddonMenuEntry>
 
-/** What the shared Add-on list holds, as the marks read it. */
-export interface LaneAddonDirectory {
-  /** The declarations the list names, by installation id. */
-  readonly declarations: ReadonlyMap<string, LaneAddonMenuEntry>
-  /** The worker records a producer is looked for among, by the installation they were started from. */
-  readonly workers: ReadonlyMap<string, readonly AddonWorker[]>
-  /** The instance id of every worker record the list shows this session. */
-  readonly listedInstances: ReadonlySet<string>
-}
+const NO_DECLARATIONS: LaneAddonDeclarations = new Map()
 
-/** The phases the server counts a worker record in when it looks for a producer. */
-const PRODUCER_PHASES: ReadonlySet<string> = new Set(['attached', 'observing', 'failed'])
-
-/** The shared Add-on list as the marks read it. Empty while that list holds no value. */
-export function readLaneAddonDirectory(): LaneAddonDirectory {
+export function readLaneAddonDeclarations(): LaneAddonDeclarations {
   const observed = resourceCache.observeKeepingLastValue<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value
-  const payload = observed.kind === 'value' ? observed.data : null
-  const workers = new Map<string, AddonWorker[]>()
-  for (const instance of payload?.instances ?? []) {
-    const installationId = configurationOf(instance)?.id
-    if (installationId === undefined || !PRODUCER_PHASES.has(instance.phase.kind)) continue
-    const known = workers.get(installationId) ?? []
-    known.push({
-      runId: instance.run_id,
-      failed: instance.phase.kind === 'failed',
-      visibility: decodeVisibility(instance.visibility),
-    })
-    workers.set(installationId, known)
-  }
-  return {
-    declarations: new Map(
-      (payload === null ? [] : laneAddonMenuEntries(payload.configuration)).map((entry) => [entry.installationId, entry]),
-    ),
-    workers,
-    listedInstances: new Set((payload?.instances ?? []).map((instance) => instance.instance_id)),
-  }
+  if (observed.kind !== 'value') return NO_DECLARATIONS
+  return new Map(laneAddonMenuEntries(observed.data.configuration).map((entry) => [entry.installationId, entry]))
 }
 
-function markStateOf(
-  directory: LaneAddonDirectory,
-  keeperName: string,
-  subscription: KeeperAddonSubscription,
-): KeeperAddonMarkState {
-  const workers = directory.workers.get(subscription.installationId) ?? []
-  const inRun = workers.filter((worker) => worker.runId === subscription.runId)
-  const readers = inRun.map((worker) => (worker.visibility === null ? null : keeperMayRead(worker.visibility, keeperName)))
-  // A worker whose readers are not known may or may not be the producer.
-  if (readers.includes(null)) return 'unknown'
-  const [producer, ...others] = inRun.filter((_, index) => readers[index] === true)
-  if (producer !== undefined) {
-    if (others.length > 0) return 'ambiguous'
-    return producer.failed ? 'failed' : 'on'
-  }
-  const declaration = directory.declarations.get(subscription.installationId)
-  if (declaration === undefined) return 'unknown'
-  // The declaration names a running worker and the list does not show its record to this session.
-  if (declaration.instanceId !== null && !directory.listedInstances.has(declaration.instanceId)) return 'unknown'
-  if (inRun.length > 0) return 'keeper_cannot_read'
-  if (workers.length > 0) return 'other_run'
-  return declaration.enabled ? 'detached' : 'off'
+function declarationOf(entry: LaneAddonMenuEntry | undefined): KeeperAddonDeclaration {
+  if (entry === undefined) return 'unknown'
+  return entry.enabled ? 'enabled' : 'disabled'
 }
 
 const NO_MARKS: readonly KeeperAddonMark[] = []
 
 /**
- * The marks of the Add-ons a Keeper subscribes to in the last read. None while the first read is out,
- * after a read failed with no earlier value to keep, or when the Keeper subscribes to nothing.
+ * The marks of the Add-ons a Keeper has saved subscriptions to in the last read. None while the first
+ * read is out, after a read failed with no earlier value to keep, or when the Keeper subscribes to nothing.
  */
 export function addonMarksOf(
   read: Observed<KeeperAddonSubscriptions>,
   keeperName: string,
-  directory: LaneAddonDirectory,
+  declarations: LaneAddonDeclarations,
 ): readonly KeeperAddonMark[] {
   if (read.kind !== 'value') return NO_MARKS
   const subscriptions = read.data.get(keeperName)
   if (subscriptions === undefined) return NO_MARKS
   return subscriptions.map((subscription) => {
-    const declaration = directory.declarations.get(subscription.installationId)
+    const entry = declarations.get(subscription.installationId)
     return {
       ...subscription,
-      title: declaration?.title ?? subscription.installationId,
-      category: declaration?.uiCategory ?? LANE_ADDON_UNCATEGORIZED,
-      state: markStateOf(directory, keeperName, subscription),
+      title: entry === undefined ? subscription.installationId : entry.title,
+      category: entry === undefined ? LANE_ADDON_UNCATEGORIZED : entry.uiCategory,
+      declaration: declarationOf(entry),
     }
   })
 }

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 
-// The roster and the header mark the Add-ons each Keeper subscribes to, from one read of the saved
-// subscriptions (`Query.keeperAddonSubscriptions`), named and drawn from the shared Add-on list.
+// The roster and the header mark the Add-ons each Keeper has saved subscriptions to, from one read of
+// them (`Query.keeperAddonSubscriptions`), named and drawn from the shared Add-on list. A mark states
+// what is saved and what the Add-on's declaration states, and nothing of what the Keeper's turn finds.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
@@ -97,10 +98,10 @@ const row = (keeperName: string, installationId: string, runId: string, outputId
 const SAVED: readonly Row[] = [
   row('alpha', 'msx', 'run-a', 'screen'),
   row('alpha', 'msx', 'run-a', 'audio', true),
-  // The same Add-on in a run its worker does not run in.
+  // The same Add-on in another run: one mark, and the runs are named.
   row('alpha', 'msx', 'run-b', 'screen'),
   row('alpha', 'browser-main', 'run-a', 'page'),
-  row('beta', 'recorder', 'run-a', 'clips'),
+  row('beta', 'recorder', 'run-a', 'clips', true),
   row('alpha', 'gone', 'run-a', 'events'),
 ]
 
@@ -142,19 +143,18 @@ const worker = (
 interface AddonList {
   readonly declarations: readonly LaneAddonDeclaration[]
   readonly instances: readonly LaneAddonInstanceRow[]
+  /** False when the server could not read every declaration of the folder. */
+  readonly complete?: boolean
 }
 
-/**
- * The Add-on list: MSX observes in `run-a`, Browser is switched off, Recorder is switched on and no
- * worker holds it. `gone` is not in it.
- */
+/** The Add-on list: MSX and Recorder are switched on, Browser is switched off. `gone` is not in it. */
 const LISTED: AddonList = {
   declarations: [
-    declaration({ id: 'msx', title: 'MSX', ui_category: 'execution_environment', instance_id: 'msx-1' }),
+    declaration({ id: 'msx', title: 'MSX', ui_category: 'execution_environment' }),
     declaration({ id: 'browser-main', title: 'Browser', ui_category: 'browser', enabled: false }),
     declaration({ id: 'recorder', title: 'Recorder', ui_category: 'voice_media' }),
   ],
-  instances: [worker('msx', 'msx-1')],
+  instances: [],
 }
 
 function answerWith(rows: readonly Row[]): void {
@@ -177,13 +177,15 @@ async function primeSubscriptions(rows: readonly Row[]): Promise<void> {
   )
 }
 
-/** Puts the Add-on list in the entry every Add-on view shares, as one of them would. */
-async function primeAddonList({ declarations, instances }: AddonList): Promise<void> {
+/** Puts the Add-on list in the entry every Add-on view shares, as one of them would. null: the server has not read the folder. */
+async function primeAddonList(list: AddonList | null): Promise<void> {
   await resourceCache.fetch<LaneAddonsPayload>(
     LANE_ADDONS_CACHE_KEY,
     async () => ok({
-      configuration: { directory: '/x', complete: true, issues: [], declarations },
-      instances,
+      configuration: list === null
+        ? null
+        : { directory: '/x', complete: list.complete ?? true, issues: [], declarations: list.declarations },
+      instances: list === null ? [] : list.instances,
       rows: [],
       coverage: [],
     }),
@@ -197,15 +199,17 @@ function renderRoster(items: readonly KeeperRosterItem[]) {
   )
 }
 
-/** Each mark as [installation id, run, state, the category its glyph draws]. */
+/** Each mark as [installation id, what the list states of its declaration, the category its glyph draws]. */
 function chipsOf(root: Element | null): readonly (readonly (string | null)[])[] {
   return [...(root?.querySelectorAll('.kp-addon-chip') ?? [])].map((chip) => [
     chip.getAttribute('data-addon'),
-    chip.getAttribute('data-run'),
-    chip.getAttribute('data-state'),
+    chip.getAttribute('data-declaration'),
     chip.querySelector('.lane-addon-category-glyph')?.getAttribute('data-category-glyph') ?? null,
   ])
 }
+
+const titlesOf = (root: Element | null): readonly string[] =>
+  [...(root?.querySelectorAll('.kp-addon-chip') ?? [])].map((chip) => chip.getAttribute('title') ?? '')
 
 function renderHeader(name: string) {
   return render(
@@ -232,94 +236,99 @@ describe('Keeper Add-on subscriptions', () => {
     resourceCache.clearAll()
   })
 
-  it('groups the saved rows by Keeper, then by Add-on and run', () => {
+  it('groups the saved rows by Keeper, then by Add-on', () => {
     expect([...groupKeeperAddonSubscriptions(SAVED)]).toEqual([
       ['alpha', [
-        { installationId: 'msx', runId: 'run-a', outputs: ['screen', 'audio'], wakes: true },
-        { installationId: 'msx', runId: 'run-b', outputs: ['screen'], wakes: false },
-        { installationId: 'browser-main', runId: 'run-a', outputs: ['page'], wakes: false },
-        { installationId: 'gone', runId: 'run-a', outputs: ['events'], wakes: false },
+        {
+          installationId: 'msx',
+          outputs: [
+            { runId: 'run-a', outputId: 'screen', wake: false },
+            { runId: 'run-a', outputId: 'audio', wake: true },
+            { runId: 'run-b', outputId: 'screen', wake: false },
+          ],
+        },
+        { installationId: 'browser-main', outputs: [{ runId: 'run-a', outputId: 'page', wake: false }] },
+        { installationId: 'gone', outputs: [{ runId: 'run-a', outputId: 'events', wake: false }] },
       ]],
-      ['beta', [{ installationId: 'recorder', runId: 'run-a', outputs: ['clips'], wakes: false }]],
+      ['beta', [{ installationId: 'recorder', outputs: [{ runId: 'run-a', outputId: 'clips', wake: true }] }]],
     ])
   })
 
-  it('marks the header with the Add-ons the Keeper subscribes to, named and drawn from the Add-on list', async () => {
+  it('marks the header with the Add-ons the Keeper has saved subscriptions to, named and drawn from the Add-on list', async () => {
     await primeSubscriptions(SAVED)
     await primeAddonList(LISTED)
     const marks = renderHeader('alpha').getByTestId('keeper-addon-chips')
     expect(marks.getAttribute('data-size')).toBe('md')
     expect(chipsOf(marks)).toEqual([
-      ['msx', 'run-a', 'on', 'execution_environment'],
-      ['msx', 'run-b', 'other_run', 'execution_environment'],
-      ['browser-main', 'run-a', 'off', 'browser'],
-      // The list does not hold it: nothing is said of its state, and it is named by its id.
-      ['gone', 'run-a', 'unknown', 'uncategorized'],
+      ['msx', 'enabled', 'execution_environment'],
+      ['browser-main', 'disabled', 'browser'],
+      // The list does not name it: it is shown by its id, without a category.
+      ['gone', 'unknown', 'uncategorized'],
     ])
-    // A mark names the Add-on and the outputs read there, and says when a new observation wakes the Keeper.
-    const [waking, quiet, , unlisted] = [...marks.querySelectorAll('.kp-addon-chip')].map((chip) => chip.getAttribute('title') ?? '')
-    expect(waking).toContain('MSX')
-    expect(waking).toContain('screen, audio')
-    expect(waking).toContain('깨움')
-    expect(quiet).not.toContain('깨움')
-    expect(unlisted).toContain('gone')
-    for (const said of ['MSX', 'Browser', 'gone', 'screen, audio', 'page', 'events']) {
-      expect(marks.getAttribute('aria-label')).toContain(said)
-    }
+    const said = [
+      // The subscriptions to MSX name two runs, so each output is said with its run, and so is the one whose wake is on.
+      'MSX · run-a/screen, run-a/audio, run-b/screen · 깨우기 켜짐: run-a/audio',
+      // One run: the outputs alone. The Add-on is switched off, and no wake is on.
+      'Browser · page · Add-on 꺼짐',
+      // Nothing is said of an Add-on the list does not name.
+      'gone · events',
+    ]
+    expect(titlesOf(marks)).toEqual(said)
+    expect(marks.getAttribute('aria-label')).toBe(`저장된 Add-on 구독: ${said.join('; ')}`)
     expect(marks.querySelector('.kp-addons-more')).toBeNull()
   })
 
-  it('draws a subscription as read only when the server would find its worker for that Keeper', async () => {
-    // One Add-on per way the server finds no producer, or one it serves nothing new from.
-    const cases: readonly (readonly [string, Partial<LaneAddonDeclaration>, readonly LaneAddonInstanceRow[]])[] = [
-      ['observing', { instance_id: 'observing-1' }, [worker('observing', 'observing-1')]],
-      ['attached', { instance_id: 'attached-1' }, [worker('attached', 'attached-1', { phase: { kind: 'attached' } })]],
-      ['failed', { instance_id: 'failed-1' }, [worker('failed', 'failed-1', { phase: { kind: 'failed', message: 'exit 1' } })]],
-      ['two-workers', {}, [worker('two-workers', 'two-1'), worker('two-workers', 'two-2')]],
-      ['for-beta', { instance_id: 'for-beta-1' }, [worker('for-beta', 'for-beta-1', { visibility: { kind: 'keeper', keeper: 'beta' } })]],
-      ['for-operator', { instance_id: 'op-1' }, [worker('for-operator', 'op-1', { visibility: { kind: 'operator' } })]],
-      ['elsewhere', { instance_id: 'elsewhere-1' }, [worker('elsewhere', 'elsewhere-1', { run_id: 'run-b' })]],
-      ['detaching', { instance_id: 'detaching-1' }, [worker('detaching', 'detaching-1', { phase: { kind: 'detaching' } })]],
-      ['stopped', {}, [worker('stopped', 'stopped-1', { phase: { kind: 'detached' }, runtime_presence: 'retained' })]],
-      ['switched-off', { enabled: false }, []],
-      // The declaration names a running worker whose record this session is not shown.
-      ['out-of-sight', { instance_id: 'hidden-1' }, []],
-      ['unreadable-visibility', { instance_id: 'odd-1' }, [worker('unreadable-visibility', 'odd-1', { visibility: { kind: 'tenant' } })]],
-    ]
+  it('takes from the Add-on list what the declaration states, and judges no worker record', async () => {
+    await primeSubscriptions(['switched-on', 'switched-off'].map((id) => row('alpha', id, 'run-a', 'out')))
     await primeAddonList({
-      declarations: cases.map(([id, overrides]) => declaration({ id, title: id, ...overrides })),
-      instances: cases.flatMap(([, , instances]) => instances),
+      declarations: [
+        declaration({ id: 'switched-on', title: 'On', instance_id: 'w-1' }),
+        declaration({ id: 'switched-off', title: 'Off', enabled: false }),
+      ],
+      // The Add-on's only worker failed, in another run, and is kept for the operator. Whether the Keeper's
+      // turn finds its observations is the server's judgment under the Keeper's authority: a mark says nothing of it.
+      instances: [
+        worker('switched-on', 'w-1', { run_id: 'run-b', phase: { kind: 'failed', message: 'exit 1' }, visibility: { kind: 'operator' } }),
+      ],
     })
-    // The state of each of [ids] as the header of [name] draws it. The header has fewer slots than there are cases.
-    const statesFor = async (name: string, ids: readonly string[]): Promise<Record<string, string | null>> => {
-      resourceCache.invalidateKey(KEEPER_ADDON_SUBSCRIPTIONS_KEY)
-      await primeSubscriptions(ids.map((id) => row(name, id, 'run-a', 'out')))
-      const view = renderHeader(name)
-      const drawn = chipsOf(view.container)
-      view.unmount()
-      return Object.fromEntries(drawn.map(([id, , state]) => [id, state]))
-    }
+    const view = renderHeader('alpha')
+    expect(chipsOf(view.container)).toEqual([
+      ['switched-on', 'enabled', 'uncategorized'],
+      ['switched-off', 'disabled', 'uncategorized'],
+    ])
+    expect(titlesOf(view.container)).toEqual(['On · out', 'Off · out · Add-on 꺼짐'])
+  })
 
-    expect(await statesFor('alpha', ['observing', 'attached', 'failed', 'two-workers'])).toEqual({
-      observing: 'on',
-      attached: 'on',
-      failed: 'failed',
-      'two-workers': 'ambiguous',
+  it('says nothing of an Add-on the list does not name, whatever keeps the list from naming it', async () => {
+    const saved = [row('alpha', 'msx', 'run-a', 'screen'), row('alpha', 'browser-main', 'run-a', 'page')]
+    const unnamed = [['msx', 'unknown', 'uncategorized'], ['browser-main', 'unknown', 'uncategorized']]
+    const bare = ['msx · screen', 'browser-main · page']
+
+    // No view has read the list yet.
+    await primeSubscriptions(saved)
+    const unread = renderHeader('alpha')
+    expect(chipsOf(unread.container)).toEqual(unnamed)
+    expect(titlesOf(unread.container)).toEqual(bare)
+    unread.unmount()
+
+    // The list answered before the server had read the declaration folder.
+    await primeAddonList(null)
+    const early = renderHeader('alpha')
+    expect(chipsOf(early.container)).toEqual(unnamed)
+    expect(titlesOf(early.container)).toEqual(bare)
+    early.unmount()
+
+    // The server read part of the folder: what it read is stated, and the rest is not called missing.
+    resourceCache.clearAll()
+    await primeSubscriptions(saved)
+    await primeAddonList({
+      complete: false,
+      declarations: [declaration({ id: 'browser-main', title: 'Browser', ui_category: 'browser', enabled: false })],
+      instances: [],
     })
-    expect(await statesFor('alpha', ['for-beta', 'for-operator', 'elsewhere', 'detaching'])).toEqual({
-      'for-beta': 'keeper_cannot_read',
-      'for-operator': 'keeper_cannot_read',
-      elsewhere: 'other_run',
-      detaching: 'detached',
-    })
-    expect(await statesFor('alpha', ['stopped', 'switched-off', 'out-of-sight', 'unreadable-visibility'])).toEqual({
-      stopped: 'detached',
-      'switched-off': 'off',
-      'out-of-sight': 'unknown',
-      'unreadable-visibility': 'unknown',
-    })
-    // The Keeper the worker is kept for reads it.
-    expect(await statesFor('beta', ['for-beta', 'for-operator'])).toEqual({ 'for-beta': 'on', 'for-operator': 'keeper_cannot_read' })
+    const partial = renderHeader('alpha')
+    expect(chipsOf(partial.container)).toEqual([['msx', 'unknown', 'uncategorized'], ['browser-main', 'disabled', 'browser']])
+    expect(titlesOf(partial.container)).toEqual(['msx · screen', 'Browser · page · Add-on 꺼짐'])
   })
 
   it('draws one Add-on on a roster row and counts the rest, beside the slots of the channels and the services', async () => {
@@ -348,9 +357,9 @@ describe('Keeper Add-on subscriptions', () => {
     expect(strips('alpha')).toEqual(['kp-channels', 'kp-identity', 'kp-addons'])
     expect(chipsOf(alpha).map(([installationId]) => installationId)).toEqual(['msx'])
     const more = alpha?.querySelector('.kp-addons-more')
-    expect(more?.textContent?.trim()).toBe('+3')
-    // The count names the marks it folds: the other run of MSX, Browser and `gone`.
-    expect(more?.getAttribute('title')?.split('\n').map((line) => line.split(' · ')[0])).toEqual(['MSX', 'Browser', 'gone'])
+    expect(more?.textContent?.trim()).toBe('+2')
+    // The count names the marks it folds.
+    expect(more?.getAttribute('title')?.split('\n').map((line) => line.split(' · ')[0])).toEqual(['Browser', 'gone'])
     // The Add-on mark takes none of the slots: one channel still leaves the services three.
     expect([...(alpha?.querySelectorAll('.kp-identity-chip') ?? [])].map((chip) => chip.getAttribute('data-provider')))
       .toEqual(['atlassian', 'datadog'])
@@ -359,7 +368,9 @@ describe('Keeper Add-on subscriptions', () => {
     // A Keeper that only subscribes gets the box for that one strip, and no count.
     expect(strips('beta')).toEqual(['kp-addons'])
     expect(chipsOf(view.container.querySelector('[data-keeper="beta"]')))
-      .toEqual([['recorder', 'run-a', 'detached', 'voice_media']])
+      .toEqual([['recorder', 'enabled', 'voice_media']])
+    // The wake of every output of the subscription is on, so none is singled out.
+    expect(titlesOf(view.container.querySelector('[data-keeper="beta"]'))).toEqual(['Recorder · clips · 깨우기 켜짐'])
     expect(view.container.querySelector('[data-keeper="beta"] .kp-addons-more')).toBeNull()
     expect(view.container.querySelector('[data-keeper="gamma"] .kp-roster-marks')).toBeNull()
     expect(view.container.querySelector('[data-testid="keeper-addons-unread"]')).toBeNull()
@@ -383,10 +394,10 @@ describe('Keeper Add-on subscriptions', () => {
     await waitFor(() => expect(asked()).toBe(2))
     await waitFor(() => expect(readLaneAddons).toHaveBeenCalledTimes(1))
     expect(readLaneAddons).toHaveBeenCalledWith('mount')
-    // Until the list answers, nothing is said of the mark's state and it is drawn without a category.
-    await waitFor(() => expect(chipsOf(view.container)).toEqual([['msx', 'run-a', 'unknown', 'uncategorized']]))
+    // Until the list answers, the mark is drawn without a category.
+    await waitFor(() => expect(chipsOf(view.container)).toEqual([['msx', 'unknown', 'uncategorized']]))
     await primeAddonList(LISTED)
-    await waitFor(() => expect(chipsOf(view.container)).toEqual([['msx', 'run-a', 'on', 'execution_environment']]))
+    await waitFor(() => expect(chipsOf(view.container)).toEqual([['msx', 'enabled', 'execution_environment']]))
     // Every observation a worker commits marks the shared list stale. The marks do not follow it: they
     // would ask the server for the list as often as the Add-ons observe.
     resourceCache.invalidateTopic('lane_addon')

@@ -2221,7 +2221,7 @@ describe('workspaces/runtime', () => {
       await act(() => facts().querySelector<HTMLButtonElement>(selector)!.click())
     }
 
-    // The Keepers workspace marks each Keeper's subscriptions from a read of its own, taken before this save.
+    // The Keepers workspace marks each Keeper's saved subscriptions from a read of its own, taken before this save.
     await resourceCache.fetch(KEEPER_ADDON_SUBSCRIPTIONS_KEY, async () => ({ ok: true as const, value: new Map() }))
     expect(resourceCache.peek(KEEPER_ADDON_SUBSCRIPTIONS_KEY)).toMatchObject({ kind: 'value', stale: false })
 
@@ -2242,8 +2242,12 @@ describe('workspaces/runtime', () => {
     // so and reads the configuration again.
     server.subscriptions = [...server.subscriptions, wire('kohai', 'changes')]
     server.revision += 1
+    await resourceCache.fetch(KEEPER_ADDON_SUBSCRIPTIONS_KEY, async () => ({ ok: true as const, value: new Map() }))
+    expect(resourceCache.peek(KEEPER_ADDON_SUBSCRIPTIONS_KEY)).toMatchObject({ kind: 'value', stale: false })
     await unsubscribe('sensei')
     await vi.waitFor(() => expect(container.textContent).toContain('subscription configuration revision conflict'))
+    // A refusal means the file moved since: the Keepers workspace's read is as stale as after a save.
+    expect(resourceCache.peek(KEEPER_ADDON_SUBSCRIPTIONS_KEY)).toMatchObject({ kind: 'value', stale: true })
     await vi.waitFor(() => expect(subscribers()).toEqual(['sensei', 'kohai', 'deshi']))
     expect(server.subscriptions).toHaveLength(3)
     // From what it read again, the removal goes through and leaves the other writer's subscription.

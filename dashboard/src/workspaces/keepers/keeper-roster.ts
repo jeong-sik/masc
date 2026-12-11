@@ -44,7 +44,7 @@ import {
   addonSubscriptionsFailure,
   loadKeeperAddonSubscriptions,
   readKeeperAddonSubscriptions,
-  readLaneAddonDirectory,
+  readLaneAddonDeclarations,
 } from './keeper-addon-subscriptions'
 import {
   channelBindingsFailure,
@@ -97,7 +97,7 @@ const WAITING_UNREAD_MARKER = '대기 ?'
 const ROSTER_MARK_SLOTS = 4
 
 /**
- * How many of the Add-ons a Keeper subscribes to a row draws, after the channels and the services and
+ * How many of the Add-ons a Keeper has saved subscriptions to a row draws, after the channels and the services and
  * beside their slots. The rest are counted; the header has room for more of them.
  */
 const ROSTER_ADDON_SLOTS = 1
@@ -187,7 +187,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
   ]
   const addonSubscriptions = readKeeperAddonSubscriptions()
   const addonFailure = addonSubscriptionsFailure(addonSubscriptions)
-  const addonDirectory = readLaneAddonDirectory()
+  const addonDeclarations = readLaneAddonDeclarations()
 
   const visible = useMemo(
     () => filterAndSortRoster(items, mode, query),
@@ -288,8 +288,8 @@ export function KeeperRoster(props: KeeperRosterProps) {
         <div className="kp-notice kp-identity-unread" role="status" data-testid="keeper-addons-unread">
           <span>
             ${addonSubscriptions.kind === 'value'
-              ? `구독하는 Add-on 표시 · ${RETAINED_VALUE_NOTE}`
-              : '구독하는 Add-on 표시 읽기 실패'}: ${addonFailure.message}
+              ? `저장된 Add-on 구독 표시 · ${RETAINED_VALUE_NOTE}`
+              : '저장된 Add-on 구독 표시 읽기 실패'}: ${addonFailure.message}
           </span>
           <${RefreshButton} label="다시 읽기" onRefresh=${() => loadKeeperAddonSubscriptions('manual')} />
         </div>
@@ -363,7 +363,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
                       : null
                   const channels = channelsOf(channelBindings, k.name)
                   const services = identityConnectionsOf(identityConnections, k.name)
-                  const addons = addonMarksOf(addonSubscriptions, k.name, addonDirectory)
+                  const addons = addonMarksOf(addonSubscriptions, k.name, addonDeclarations)
                   const rightSub = declaration
                     ? NOT_STARTED_LABEL
                     : mode === 'wall24h'

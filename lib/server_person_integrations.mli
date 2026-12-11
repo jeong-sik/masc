@@ -6,10 +6,10 @@
     decides it for the route that acts. *)
 
 (** Whether a model of the integration is called on this server. A
-    verification ({!Server_setup_account_login.verify}) starts the official
+    verification ([Server_setup_account_login.verify]) starts the official
     client with the native posture of its default configuration, and
     {!Runtime_account_access.authorize_native} judges that posture. A Keeper
-    turn ({!Server_preview_keeper_turn.run}) starts Claude Code and Codex the
+    turn ([Server_preview_keeper_turn.run]) starts Claude Code and Codex the
     same way. A multi-account process
     allows no native tools, so today the models of Claude Code are
     [Allowed], and those of Codex are refused with
@@ -85,7 +85,7 @@ val start_notes : integration list -> start_note list
 
 (** The lines of {!start_notes} for the runtime.toml of [base_path], with the
     code of {!answer} for each binding withheld: what the account server
-    ({!Server_accounts.run}) writes to its log and [masc auth preview] prints.
+    ([Server_accounts.run]) writes to its log and [masc auth preview] prints.
     The person is not the one who edits runtime.toml, so the operator reads
     them there. A file that cannot be read gives no line:
     {!Server_runtime_setup_actions.config} writes that to the log itself. A

@@ -1766,6 +1766,332 @@ let test_a_proof_keeps_no_message_alive () =
   ignore (Sys.opaque_identity proof)
 ;;
 
+(* ── Reading the tail ── *)
+
+(* Closed turns of two messages past two segments, then an open turn, with
+   the plan after every closed turn. *)
+let tail_closed_turns = (2 * O.turns_per_segment) + 5
+
+let tail_fixture () =
+  let store = store () in
+  let memo = O.create_memo () in
+  let plans, closed = close_turns ~store ~memo tail_closed_turns in
+  let last = List.nth plans (List.length plans - 1) in
+  let messages = closed @ [ user "open ask"; assistant "open answer" ] in
+  let open_plan = plan_ok ~previous:last.head memo O.Turn_continues (checkpoint messages) in
+  write store open_plan;
+  store, Array.of_list plans, messages, open_plan
+;;
+
+(* The chain through the first [turns] closed turns, read from the head the
+   save after the last of them wrote. *)
+let chain_after (plans : O.plan array) turns =
+  if turns = 0
+  then (O.chain_start :> string)
+  else (
+    let history = plans.(turns - 1).head.history in
+    match List.rev history.turns, history.segment with
+    | (turn : O.turn) :: (_ : O.turn list), (Some _ | None) -> (turn.chain :> string)
+    | [], Some segment -> (segment.segment_chain :> string)
+    | [], None -> (O.chain_start :> string))
+;;
+
+let rec drop count = function
+  | [] -> []
+  | (_ : Types.message) :: rest as messages -> if count <= 0 then messages else drop (count - 1) rest
+;;
+
+let head_of_bytes bytes =
+  match O.head_of_string bytes with
+  | Ok head -> head
+  | Error error -> Alcotest.fail (O.load_error_to_string error)
+;;
+
+let tail_ok ~read_object ~from head =
+  match O.load_tail ~read_object ~from head with
+  | Ok tail -> tail
+  | Error error -> Alcotest.fail (O.load_error_to_string error)
+;;
+
+let tail_error ~read_object ~from head =
+  match O.load_tail ~read_object ~from head with
+  | Ok (_ : Checkpoint.t * O.tail_base) -> Alcotest.fail "the tail loaded"
+  | Error error -> load_error_kind error
+;;
+
+(* A tail is the end of the whole load: it starts at the latest turn boundary
+   at or before the position asked, with the chain through the messages
+   before it, wherever that boundary falls -- before the first message, in a
+   segment's first or last turn, in the head's turns, at the open turn. *)
+let test_a_tail_is_the_end_of_what_a_load_reads () =
+  let store, plans, messages, plan = tail_fixture () in
+  let head = head_of plan in
+  let closed = 2 * tail_closed_turns in
+  let segment = 2 * O.turns_per_segment in
+  let expected_base from =
+    if from <= 0 then 0 else if from >= closed then closed else from - (from mod 2)
+  in
+  List.iter
+    (fun from ->
+       let label = Printf.sprintf "from %d" from in
+       let tail, (base : O.tail_base) = tail_ok ~read_object:(read store) ~from head in
+       let expected = expected_base from in
+       Alcotest.(check int) (label ^ ": the base is the latest turn boundary at or before it")
+         expected base.base_messages;
+       Alcotest.(check string) (label ^ ": the base chain runs through the messages before it")
+         (chain_after plans (expected / 2))
+         (base.base_chain :> string);
+       same_messages (label ^ ": the messages are the load's from the base")
+         (drop expected messages) tail;
+       Alcotest.(check (option string)) (label ^ ": the header is the checkpoint's")
+         (Some "be brief") tail.system_prompt)
+    [ -3; 0; 1; 2; 3; segment - 1; segment; segment + 1; segment + 2; (2 * segment) - 1
+    ; 2 * segment; (2 * segment) + 1; closed - 2; closed - 1; closed; closed + 1; 10_000 ]
+;;
+
+(* A tail reads the header objects, the bundles it returns, the open
+   messages, and a segment only when the boundary is in it or before it --
+   plus the segment before the boundary's when the boundary turn opens one. *)
+let test_a_tail_reads_only_what_it_returns () =
+  let store, _plans, _messages, plan = tail_fixture () in
+  let head = head_of plan in
+  let closed = 2 * tail_closed_turns in
+  let head_turns = tail_closed_turns - (2 * O.turns_per_segment) in
+  let reads = ref 0 in
+  let counted digest =
+    incr reads;
+    read store digest
+  in
+  let reads_from from =
+    reads := 0;
+    let (_ : Checkpoint.t * O.tail_base) = tail_ok ~read_object:counted ~from head in
+    !reads
+  in
+  let header_and_open = 2 + 2 in
+  Alcotest.(check int) "only the open turn" header_and_open (reads_from closed);
+  Alcotest.(check int) "the last closed turn" (header_and_open + 1) (reads_from (closed - 2));
+  Alcotest.(check int) "every turn the head names, and no segment"
+    (header_and_open + head_turns)
+    (reads_from (closed - (2 * head_turns)));
+  Alcotest.(check int) "the last segment's last turn: that segment and its one bundle"
+    (header_and_open + 1 + 1 + head_turns)
+    (reads_from (closed - (2 * head_turns) - 2));
+  Alcotest.(check int) "the last segment's first turn: the segment before it for the base chain"
+    (header_and_open + 2 + O.turns_per_segment + head_turns)
+    (reads_from (2 * O.turns_per_segment))
+;;
+
+(* Closed turns of the given sizes, one save each, then [open_messages]: the
+   plans, the messages, and the head. *)
+let sized_fixture sizes ~open_messages =
+  let store = store () in
+  let memo = O.create_memo () in
+  let say turn index =
+    let text = Printf.sprintf "turn %d message %d" turn index in
+    if index mod 2 = 0 then user text else assistant text
+  in
+  let rec close turn previous messages plans = function
+    | [] -> List.rev plans, messages, previous
+    | size :: sizes ->
+      let messages = messages @ List.init size (say turn) in
+      let plan = plan_ok ?previous memo O.Turn_closes (checkpoint messages) in
+      write store plan;
+      close (turn + 1) (Some plan.head) messages (plan :: plans) sizes
+  in
+  let plans, closed, last = close 1 None [] [] sizes in
+  let head =
+    match open_messages, last with
+    | [], Some head -> head
+    | [], None | (_ : Types.message) :: (_ : Types.message list), (Some _ | None) ->
+      let plan =
+        plan_ok ?previous:last memo O.Turn_continues (checkpoint (closed @ open_messages))
+      in
+      write store plan;
+      head_of plan
+  in
+  store, Array.of_list plans, head
+;;
+
+(* For every position, the tail is the whole load's messages from the latest
+   turn boundary at or before it, with the chain through the messages before
+   that boundary, whatever the turn sizes and whether the head has segments,
+   turns of its own, or open messages. *)
+let test_a_tail_matches_the_whole_load_for_any_turn_sizes () =
+  let cycle = [| 1; 3; 2; 4 |] in
+  let sized count = List.init count (fun index -> cycle.(index mod Array.length cycle)) in
+  let opened = [ user "open ask"; assistant "open answer" ] in
+  List.iter
+    (fun (name, sizes, open_messages) ->
+       let store, plans, head = sized_fixture sizes ~open_messages in
+       let whole =
+         match O.load_read_only ~read_object:(read store) head with
+         | Ok cp -> cp.messages
+         | Error error -> Alcotest.fail (O.load_error_to_string error)
+       in
+       let boundaries = List.rev (List.fold_left (fun ends size -> (List.hd ends + size) :: ends) [ 0 ] sizes) in
+       let closed = List.nth boundaries (List.length sizes) in
+       for from = -1 to closed + 1 do
+         let label = Printf.sprintf "%s, from %d" name from in
+         let turns =
+           List.fold_left
+             (fun found (index, boundary) -> if boundary <= from then index else found)
+             0
+             (List.mapi (fun index boundary -> index, boundary) boundaries)
+         in
+         let expected = List.nth boundaries turns in
+         let tail, (base : O.tail_base) = tail_ok ~read_object:(read store) ~from head in
+         Alcotest.(check int) (label ^ ": base") expected base.base_messages;
+         Alcotest.(check string) (label ^ ": base chain") (chain_after plans turns)
+           (base.base_chain :> string);
+         same_messages (label ^ ": messages") (drop expected whole) tail
+       done)
+    [ "two segments, turns and open messages", sized ((2 * O.turns_per_segment) + 7), opened
+    ; "turns only", sized 7, []
+    ; "one segment and nothing else", sized O.turns_per_segment, []
+    ]
+;;
+
+(* [head_bytes] with the chain of its closed turn at [index] replaced. *)
+let with_turn_chain head_bytes ~index chain =
+  let edit_turn position turn =
+    if position <> index
+    then turn
+    else (
+      match turn with
+      | `Assoc fields -> `Assoc (List.map (set_field "chain" (`String chain)) fields)
+      | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+        Alcotest.fail "a turn must be an object")
+  in
+  let edit_history = function
+    | `Assoc history ->
+      `Assoc
+        (List.map
+           (fun (field, value) ->
+              if not (String.equal field "turns")
+              then field, value
+              else (
+                match value with
+                | `List turns -> field, `List (List.mapi edit_turn turns)
+                | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ ->
+                  Alcotest.fail "head.history.turns must be a list"))
+           history)
+    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+      Alcotest.fail "head.history must be an object"
+  in
+  with_head_edited head_bytes (fun (name, value) ->
+    if String.equal name "history" then name, edit_history value else name, value)
+;;
+
+(* What a tail does not reach may be absent; what it reads must be stored and
+   must continue the chain it starts from. *)
+let test_a_tail_refuses_only_damage_it_reads () =
+  let store, _plans, _messages, plan = tail_fixture () in
+  let head = head_of plan in
+  let closed = 2 * tail_closed_turns in
+  let head_start = closed - (2 * List.length head.history.turns) in
+  let oldest_head_turn = List.hd head.history.turns in
+  Hashtbl.remove store (oldest_head_turn.bundle :> string);
+  let (_ : Checkpoint.t * O.tail_base) =
+    tail_ok ~read_object:(read store) ~from:(head_start + 2) head
+  in
+  Alcotest.(check bool) "a missing bundle the tail reaches" true
+    (tail_error ~read_object:(read store) ~from:head_start head = `Object_missing);
+  let store, _plans, _messages, plan = tail_fixture () in
+  let head = head_of plan in
+  let turns = List.length head.history.turns in
+  let other_chain = ((List.nth head.history.turns 0).chain :> string) in
+  let last_changed = head_of_bytes (with_turn_chain plan.head_bytes ~index:(turns - 1) other_chain) in
+  Alcotest.(check bool) "a tail turn whose chain its messages do not give" true
+    (tail_error ~read_object:(read store) ~from:(closed - 2) last_changed = `Turn_mismatch);
+  let base_changed = head_of_bytes (with_turn_chain plan.head_bytes ~index:(turns - 2) other_chain) in
+  Alcotest.(check bool) "a base chain the tail's messages do not continue" true
+    (tail_error ~read_object:(read store) ~from:(closed - 2) base_changed = `Turn_mismatch);
+  let segment_changed =
+    head_of_bytes
+      (with_head_edited plan.head_bytes (fun (name, value) ->
+         match name, value with
+         | "history", `Assoc history ->
+           ( name
+           , `Assoc
+               (List.map
+                  (fun (field, value) ->
+                     match field, value with
+                     | "segment", `Assoc segment ->
+                       field, `Assoc (List.map (set_field "chain" (`String other_chain)) segment)
+                     | _, (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _) ->
+                       field, value)
+                  history) )
+         | _, (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _) ->
+           name, value))
+  in
+  Alcotest.(check bool) "a segment chain its turns do not give, read through" true
+    (tail_error ~read_object:(read store) ~from:(head_start - 2) segment_changed = `Segment_invalid);
+  Alcotest.(check bool) "a segment chain the head's turns do not continue" true
+    (tail_error ~read_object:(read store) ~from:head_start segment_changed = `Turn_mismatch);
+  let with_segment_messages count =
+    head_of_bytes
+      (with_head_edited plan.head_bytes (fun (name, value) ->
+         match name, value with
+         | "history", `Assoc history ->
+           ( name
+           , `Assoc
+               (List.map
+                  (fun (field, value) ->
+                     match field, value with
+                     | "segment", `Assoc segment ->
+                       field, `Assoc (List.map (set_field "messages" (`Int count)) segment)
+                     | _, (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _) ->
+                       field, value)
+                  history) )
+         | _, (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _) ->
+           name, value))
+  in
+  List.iter
+    (fun (count, from) ->
+       Alcotest.(check bool)
+         (Printf.sprintf "segments the head counts as %d messages, read from %d" count from)
+         true
+         (tail_error ~read_object:(read store) ~from (with_segment_messages count)
+          = `Segment_invalid))
+    [ head_start - 6, -1; head_start - 6, 0; head_start + 6, 6 ];
+  let store, _plans, _messages, plan = tail_fixture () in
+  let head = head_of plan in
+  let last_bundle = (List.nth head.history.turns (turns - 1)).bundle in
+  Hashtbl.replace store (last_bundle :> string) "[]";
+  Alcotest.(check bool) "a bundle whose bytes are not its digest's" true
+    (tail_error ~read_object:(read store) ~from:(closed - 2) head = `Object_digest_mismatch);
+  let store, _plans, _messages, plan = tail_fixture () in
+  let head = head_of plan in
+  Hashtbl.remove store ((List.hd head.history.open_messages) :> string);
+  Alcotest.(check bool) "a missing open message" true
+    (tail_error ~read_object:(read store) ~from:closed head = `Object_missing);
+  let store, _plans, _messages, plan = tail_fixture () in
+  let head = head_of plan in
+  let first_segment =
+    match head.history.segment with
+    | None -> Alcotest.fail "the fixture has segments"
+    | Some last ->
+      (match read store last.segment with
+       | Ok (Some bytes) ->
+         (match Yojson.Safe.from_string bytes with
+          | `Assoc fields ->
+            (match List.assoc_opt "previous" fields with
+             | Some (`String previous) -> previous
+             | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) | None ->
+               Alcotest.fail "the last segment names the one before it")
+          | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+            Alcotest.fail "a segment is an object")
+       | Ok None | Error (_ : string) -> Alcotest.fail "the last segment is stored")
+  in
+  Hashtbl.remove store first_segment;
+  let segment = 2 * O.turns_per_segment in
+  let (_ : Checkpoint.t * O.tail_base) =
+    tail_ok ~read_object:(read store) ~from:(segment + 2) head
+  in
+  Alcotest.(check bool) "a missing segment whose last chain the boundary starts from" true
+    (tail_error ~read_object:(read store) ~from:segment head = `Object_missing)
+;;
+
 let () =
   Alcotest.run "checkpoint_objects"
     [ ( "save and load"
@@ -1802,6 +2128,16 @@ let () =
         ; Alcotest.test_case "an absent segment is not kept" `Quick test_an_absent_segment_is_not_kept
         ; Alcotest.test_case "header validation does not read history" `Quick
             test_header_validation_does_not_read_history
+        ] )
+    ; ( "reading the tail"
+      , [ Alcotest.test_case "it is the end of what a load reads" `Quick
+            test_a_tail_is_the_end_of_what_a_load_reads
+        ; Alcotest.test_case "it reads only what it returns" `Quick
+            test_a_tail_reads_only_what_it_returns
+        ; Alcotest.test_case "it refuses only damage it reads" `Quick
+            test_a_tail_refuses_only_damage_it_reads
+        ; Alcotest.test_case "it matches the whole load for any turn sizes" `Quick
+            test_a_tail_matches_the_whole_load_for_any_turn_sizes
         ] )
     ; ( "closing the open turn"
       , [ Alcotest.test_case "it writes what a closing save writes" `Quick

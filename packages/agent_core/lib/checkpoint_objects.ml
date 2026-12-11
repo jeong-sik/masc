@@ -1299,6 +1299,182 @@ let load_proven ~read_object head =
     ~encoding:Stored_bytes ~decoded_encoding:Same_as_held (Array.of_list checkpoint.messages)
 ;;
 
+(* ── Reading the tail ─────────────────────────────────────── *)
+
+type tail_base =
+  { base_messages : int
+  ; base_chain : chain
+  }
+
+(* Turns taken from a newest-first list, whose newest ends at [end_], while
+   the boundary reached is still past [from]. [Reached] stops at the first
+   boundary at or before [from], which may be [end_] itself with nothing
+   taken; [Passed] ran out of turns first. [taken] is oldest first; [older]
+   is what is left, newest first. *)
+type taken =
+  | Reached of
+      { start : int
+      ; taken : turn list
+      ; older : turn list
+      }
+  | Passed of
+      { start : int
+      ; taken : turn list
+      }
+
+let rec take_back ~from ~end_ taken older =
+  if end_ <= from
+  then Reached { start = end_; taken; older }
+  else (
+    match older with
+    | [] -> Passed { start = end_; taken }
+    | (turn : turn) :: older -> take_back ~from ~end_:(end_ - turn.messages) (turn :: taken) older)
+;;
+
+(* The chain where the last turn of the segment [digest] ends: the chain a
+   turn starting right after that segment starts from. *)
+let chain_after_segment ~read_object = function
+  | None -> Ok chain_start
+  | Some digest ->
+    let* bytes = read_checked ~read_object digest in
+    let* segment = segment_of_string ~digest bytes in
+    (match List.rev segment.segment_turns with
+     | (last : turn) :: (_ : turn list) -> Ok last.chain
+     | [] -> Error (Segment_invalid { segment = digest; detail = "it holds no turns" }))
+;;
+
+(* The closed turns a tail reads, oldest first: those taken from segments,
+   with the head's segment they end at, then those taken from the head. *)
+type tail_turns =
+  { base : tail_base
+  ; segment_turns : (turn list * segment_ref) option
+  ; head_turns : turn list
+  }
+
+(* The head's turns are taken first, then each segment back from the last; a
+   segment is read only when the head's turns and the segments after it all
+   start past [from], or, for its last turn's chain, when the boundary is the
+   start of the segment after it. The positions come from the head's counts;
+   the first segment, when it is read, must start at message 0. *)
+let tail_turns ~read_object ~from head =
+  let history = head.history in
+  let closed = message_count history - List.length history.open_messages in
+  let base_before (older : turn list) ~or_else =
+    match older with
+    | (previous : turn) :: (_ : turn list) -> Ok previous.chain
+    | [] -> or_else ()
+  in
+  let rec in_segments ~end_ segment_taken digest =
+    let* bytes = read_checked ~read_object digest in
+    let* segment = segment_of_string ~digest bytes in
+    let* () =
+      match segment.previous with
+      | Some (_ : digest) -> Ok ()
+      | None ->
+        let held =
+          List.fold_left (fun total (turn : turn) -> total + turn.messages) 0 segment.segment_turns
+        in
+        if held = end_
+        then Ok ()
+        else
+          Error
+            (Segment_invalid
+               { segment = digest
+               ; detail =
+                   Printf.sprintf "the first segment holds %d messages, the head ends it at %d" held
+                     end_
+               })
+    in
+    match take_back ~from ~end_ [] (List.rev segment.segment_turns), segment.previous with
+    | Reached { start; taken; older }, previous ->
+      let+ base_chain =
+        base_before older ~or_else:(fun () -> chain_after_segment ~read_object previous)
+      in
+      { base_messages = start; base_chain }, taken @ segment_taken
+    | Passed { start = (_ : int); taken }, None ->
+      Ok ({ base_messages = 0; base_chain = chain_start }, taken @ segment_taken)
+    | Passed { start; taken }, Some previous ->
+      in_segments ~end_:start (taken @ segment_taken) previous
+  in
+  match take_back ~from ~end_:closed [] (List.rev history.turns), history.segment with
+  | Reached { start; taken; older }, segment ->
+    let+ base_chain =
+      base_before older ~or_else:(fun () ->
+        Ok
+          (match segment with
+           | Some (segment : segment_ref) -> segment.segment_chain
+           | None -> chain_start))
+    in
+    { base = { base_messages = start; base_chain }; segment_turns = None; head_turns = taken }
+  | Passed { start = (_ : int); taken = head_turns }, None ->
+    Ok { base = { base_messages = 0; base_chain = chain_start }; segment_turns = None; head_turns }
+  | Passed { start; taken = head_turns }, Some (last : segment_ref) ->
+    let+ base, segment_taken = in_segments ~end_:start [] last.segment in
+    { base; segment_turns = Some (segment_taken, last); head_turns }
+;;
+
+(* [turns] read in order from [chain], each bundle checked against its turn's
+   count and chain; the messages go onto [rev_messages], newest first. *)
+let rec step_turns ~read_object (chain, rev_messages) = function
+  | [] -> Ok (chain, rev_messages)
+  | (turn : turn) :: turns ->
+    let* bytes = read_checked ~read_object turn.bundle in
+    let* entries = bundle_messages ~bundle:turn.bundle bytes in
+    let held = List.length entries in
+    if held <> turn.messages
+    then
+      Error
+        (Turn_mismatch
+           { bundle = turn.bundle
+           ; detail = Printf.sprintf "it holds %d messages, the turn names %d" held turn.messages
+           })
+    else (
+      let chain, rev_messages =
+        List.fold_left
+          (fun (chain, rev_messages) (digest, message) -> chain_step chain digest, message :: rev_messages)
+          (chain, rev_messages) entries
+      in
+      if String.equal chain turn.chain
+      then step_turns ~read_object (chain, rev_messages) turns
+      else Error (Turn_mismatch { bundle = turn.bundle; detail = "its messages give another chain" }))
+;;
+
+(* The base and the messages from it: every closed turn from the latest turn
+   boundary at or before [from], then the open messages. Each object read is
+   checked against its digest, each bundle against its turn's count, and the
+   chain is stepped from the base through every closed message and compared
+   with each turn's chain and with the segment chain the head names, as
+   {!load_with} does from the first message. The objects before the base are
+   not read, so nothing here proves they are stored, and the base is the
+   head's word for them. *)
+let load_tail ~read_object ~from head =
+  let* { base; segment_turns; head_turns } = tail_turns ~read_object ~from head in
+  let* system_prompt = header_object ~read_object head.header_objects.system_prompt in
+  let* tools = header_object ~read_object head.header_objects.tools in
+  let* chain, rev_messages =
+    match segment_turns with
+    | None -> Ok (base.base_chain, [])
+    | Some (turns, segment) ->
+      let* chain, rev_messages = step_turns ~read_object (base.base_chain, []) turns in
+      if String.equal chain segment.segment_chain
+      then Ok (chain, rev_messages)
+      else
+        Error
+          (Segment_invalid
+             { segment = segment.segment; detail = "its turns give another chain than the head names" })
+  in
+  let* (_ : chain), rev_messages = step_turns ~read_object (chain, rev_messages) head_turns in
+  let* open_messages =
+    map_result
+      (fun digest ->
+         let* bytes = read_checked ~read_object digest in
+         decode_message ~digest bytes)
+      head.history.open_messages
+  in
+  let+ header = decode_header ~system_prompt ~tools head in
+  { header with messages = List.rev_append rev_messages open_messages }, base
+;;
+
 (* ── Closing the open turn ──────────────────────────────── *)
 
 type closing =

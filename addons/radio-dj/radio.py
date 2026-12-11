@@ -18,6 +18,8 @@ import time
 import tomllib
 
 from protocol import InvalidInput, object_value, stable_id
+from listener import Listener, Result
+from media import Provider, ProviderTrack, provider_track
 
 
 MEDIA_SUFFIXES = {".aif", ".aiff", ".caf", ".flac", ".m4a", ".mp3", ".wav"}
@@ -52,11 +54,12 @@ class Track:
     artist: str
     genre: str
     released_on: date | None
-    file: str
+    source: str | ProviderTrack
 
     def metadata(self):
         return {"track_id": self.id, "title": self.title, "artist": self.artist,
-                "genre": self.genre, "released_on": self.released_on.isoformat() if self.released_on else None}
+                "genre": self.genre, "released_on": self.released_on.isoformat() if self.released_on else None,
+                "source": self.source.provider if isinstance(self.source, ProviderTrack) else "file"}
 
 
 class Catalog:
@@ -74,24 +77,30 @@ class Catalog:
             raise InvalidInput("Catalog tracks must be TOML tables")
         tracks = {}
         for item in catalog["tracks"]:
-            item = fields(item, ("id", "title", "artist", "genre", "file"), ("released_on",))
+            item = fields(item, ("id", "title", "artist", "genre"), ("released_on", "file", "url"))
             track_id = text(item["id"], "id", 128)
             if track_id in tracks:
                 raise InvalidInput("Catalog track IDs must be unique")
             released = item.get("released_on")
             if released is not None and type(released) is not date:
                 raise InvalidInput("released_on must be a TOML local date such as 2026-12-11")
-            relative = Path(text(item["file"], "file"))
-            if relative.is_absolute() or relative.suffix.lower() not in MEDIA_SUFFIXES:
-                raise InvalidInput("Catalog file must be a relative audio file")
+            if ("file" in item) == ("url" in item):
+                raise InvalidInput("Each catalog track needs exactly one of file or url")
+            if "file" in item:
+                relative = Path(text(item["file"], "file"))
+                if relative.is_absolute() or relative.suffix.lower() not in MEDIA_SUFFIXES:
+                    raise InvalidInput("Catalog file must be a relative audio file")
+                source = str(relative)
+            else:
+                source = playable_url(item["url"])
             tracks[track_id] = Track(track_id, text(item["title"], "title", 180),
                                      text(item["artist"], "artist", 180), text(item["genre"], "genre", 100),
-                                     released, str(relative))
+                                     released, source)
         return tracks
 
     def audio_path(self, track: Track):
         try:
-            path = (self.root / track.file).resolve(strict=True)
+            path = (self.root / track.source).resolve(strict=True)
             if path.is_relative_to(self.root) and path.is_file():
                 return path
         except (OSError, RuntimeError):
@@ -118,6 +127,7 @@ class Catalog:
 
 class Phase(StrEnum):
     ACCEPTED = "accepted"
+    AWAITING_LISTENER = "awaiting_listener"
     PLAYING = "playing"
     COMPLETED = "completed"
     STOPPED = "stopped"
@@ -129,6 +139,13 @@ class Control(StrEnum):
     STOP = "stop"
     SKIP = "skip"
     INTERRUPT = "interrupt"
+
+
+def playable_url(value):
+    source = provider_track(value)
+    if source.provider is Provider.SPOTIFY:
+        raise Refusal("spotify_open_in_app", "Use radio_link to open the track in Spotify")
+    return source
 
 
 @dataclass(frozen=True)
@@ -183,8 +200,9 @@ class Receipts:
                 segment_index INTEGER, segment_kind TEXT, track_id TEXT, error TEXT
             )
         """)
-        self.db.execute("UPDATE shows SET phase = ?, error = ?, updated_at = ? WHERE phase IN (?, ?)",
-                        (Phase.INTERRUPTED, "worker_restarted", time.time(), Phase.ACCEPTED, Phase.PLAYING))
+        self.db.execute("UPDATE shows SET phase = ?, error = ?, updated_at = ? WHERE phase IN (?, ?, ?)",
+                        (Phase.INTERRUPTED, "worker_restarted", time.time(),
+                         Phase.ACCEPTED, Phase.PLAYING, Phase.AWAITING_LISTENER))
 
     def get(self, request_id=None):
         if request_id is None:
@@ -196,11 +214,11 @@ class Receipts:
                            VALUES (?, ?, ?, ?, ?, ?)""",
                         (request_id, digest, title, count, Phase.ACCEPTED, time.time()))
 
-    def begin(self, request_id, index, segment):
+    def begin(self, request_id, index, segment, phase=Phase.PLAYING):
         kind, track_id = ("speech", None) if isinstance(segment, Speech) else ("music", segment.id)
         self.db.execute("""UPDATE shows SET phase = ?, segment_index = ?, segment_kind = ?,
                            track_id = ?, updated_at = ? WHERE request_id = ?""",
-                        (Phase.PLAYING, index, kind, track_id, time.time(), request_id))
+                        (phase, index, kind, track_id, time.time(), request_id))
 
     def advance(self, request_id, *, skipped):
         self.db.execute("UPDATE shows SET played = played + ?, skipped = skipped + ?, updated_at = ? WHERE request_id = ?",
@@ -217,6 +235,7 @@ class Playback:
     task: asyncio.Task | None = None
     child: subprocess.Popen | None = None
     control: Control | None = None
+    listener_url: str | None = None
 
     def apply(self, control):
         self.control = control
@@ -225,10 +244,11 @@ class Playback:
 
 
 class Radio:
-    def __init__(self, catalog, player, receipts):
+    def __init__(self, catalog, player, receipts, listener: Listener):
         self.catalog = catalog
         self.player = player
         self.receipts = receipts
+        self.listener = listener
         self.active: Playback | None = None
         self.receipts_unavailable = False
 
@@ -244,6 +264,8 @@ class Radio:
         del result["plan_digest"]
         active = self.active
         result["pending_control"] = active.control if active is not None and active.request_id == row["request_id"] else None
+        if active is not None and active.request_id == row["request_id"] and active.listener_url is not None:
+            result["listener_url"] = active.listener_url
         return result
 
     def start(self, args):
@@ -255,10 +277,14 @@ class Radio:
             raise InvalidInput("tracks must have at least one introduction and track ID")
         plan = []
         for entry in entries:
-            fields(entry, ("intro", "track_id"))
-            plan.append((text(entry["intro"], "intro"), text(entry["track_id"], "track_id", 128)))
+            fields(entry, ("intro",), ("track_id", "url"))
+            if ("track_id" in entry) == ("url" in entry):
+                raise InvalidInput("Each segment needs exactly one of track_id or url")
+            source = text(entry["track_id"], "track_id", 128) if "track_id" in entry else playable_url(entry["url"])
+            plan.append((text(entry["intro"], "intro"), source))
         closing = text(args["closing"], "closing") if "closing" in args else None
-        digest = stable_id(title, plan, closing)
+        digest = stable_id(title, [(intro, src if isinstance(src, str) else {"url": src.url})
+                                  for intro, src in plan], closing)
         if self.receipts_unavailable:
             raise Refusal("receipt_unavailable", "The playback receipt must be recovered before starting again")
         previous = self.receipts.get(request)
@@ -270,16 +296,31 @@ class Radio:
             raise Refusal("player_busy", "A show is already using this player. Read radio_status")
         available = self.catalog.read()
         segments: list[Segment] = []
-        for intro, track_id in plan:
-            if track_id not in available:
-                raise Refusal("track_not_found", f"Read radio_catalog for track {track_id!r}")
-            track = available[track_id]
-            self.catalog.audio_path(track)
+        needs_listener = False
+        for intro, source in plan:
+            if isinstance(source, ProviderTrack):
+                name = "Apple Music" if source.provider is Provider.APPLE_MUSIC else "YouTube"
+                track = Track(f"{source.provider}:{source.id}", name, "", "", None, source)
+            else:
+                if source not in available:
+                    raise Refusal("track_not_found", f"Read radio_catalog for track {source!r}")
+                track = available[source]
+            if isinstance(track.source, ProviderTrack):
+                needs_listener = True
+                if track.source.provider is Provider.APPLE_MUSIC and self.listener.token_file is None:
+                    raise Refusal("apple_music_not_configured", "Configure a MusicKit developer token or use radio_link")
+            else:
+                self.catalog.audio_path(track)
             segments.extend((Speech(intro), track))
         if closing is not None:
             segments.append(Speech(closing))
-        self.receipts.accept(request, digest, title, len(segments))
         playback = Playback(request)
+        if needs_listener:
+            try:
+                playback.listener_url = self.listener.open(title)
+            except OSError as error:
+                raise Refusal("listener_unavailable", "The Mac could not open the radio player") from error
+        self.receipts.accept(request, digest, title, len(segments))
         self.active = playback
         playback.task = asyncio.create_task(self.play(playback, segments))
         return self.status(request)
@@ -306,6 +347,7 @@ class Radio:
             if active.control is Control.STOP or status["segment_kind"] != "music" or status["segment_index"] != args["segment_index"]:
                 raise Refusal("stale_segment", "Read radio_status for the current music segment")
         active.apply(control)
+        self.listener.request_stop()
         return self.status(request)
 
     async def play(self, playback, segments):
@@ -314,6 +356,26 @@ class Radio:
             for index, segment in enumerate(segments):
                 if playback.control in (Control.STOP, Control.INTERRUPT):
                     break
+                if isinstance(segment, Track) and isinstance(segment.source, ProviderTrack):
+                    self.receipts.begin(request, index, segment, Phase.AWAITING_LISTENER)
+                    result = await self.listener.play(
+                        index, segment.title, segment.source,
+                        lambda playing: self.receipts.begin(
+                            request, index, segment, Phase.PLAYING if playing else Phase.AWAITING_LISTENER),
+                    )
+                    if result is Result.ENDED:
+                        self.receipts.advance(request, skipped=False)
+                    elif result is Result.SKIPPED or (result is Result.STOPPED and playback.control is Control.SKIP):
+                        self.receipts.advance(request, skipped=True)
+                    elif result is Result.STOPPED:
+                        break
+                    else:
+                        self.receipts.finish(request, Phase.FAILED, result)
+                        return
+                    if playback.control in (Control.STOP, Control.INTERRUPT):
+                        break
+                    playback.control = None
+                    continue
                 self.receipts.begin(request, index, segment)
                 try:
                     playback.child = self.player.start(segment, self.catalog)
@@ -342,11 +404,15 @@ class Radio:
             print("Radio DJ could not retain its playback receipt", file=sys.stderr, flush=True)
         finally:
             self.active = None
+            if playback.listener_url is not None:
+                self.listener.end("receipt_unavailable" if self.receipts_unavailable else self.receipts.get(request)["phase"])
 
     async def close(self):
         active = self.active
         if active is not None:
             if active.control is not Control.STOP:
                 active.apply(Control.INTERRUPT)
+            self.listener.request_stop()
             await active.task
+        await self.listener.close()
         self.receipts.db.close()

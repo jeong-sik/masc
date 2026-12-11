@@ -14,12 +14,13 @@ SOURCE = Path(__file__).resolve().parents[1] / "addons"
 PACKAGE = SOURCE / "radio-dj"
 
 
-def prepare(base_path, catalog, keeper, voice):
+def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_token_file=None):
     if sys.version_info < (3, 11) or sys.platform != "darwin":
         raise ValueError("Radio DJ requires macOS and Python 3.11 or later")
     sys.dont_write_bytecode = True
     sys.path[:0] = [str(PACKAGE), str(SOURCE)]
     from radio import Catalog, MacPlayer, text
+    from media import ProviderTrack
 
     text(keeper, "keeper")
     if keeper != keeper.strip():
@@ -29,7 +30,12 @@ def prepare(base_path, catalog, keeper, voice):
     MacPlayer(voice)
     library = Catalog(catalog)
     for track in library.read().values():
-        library.audio_path(track)
+        if not isinstance(track.source, ProviderTrack):
+            library.audio_path(track)
+    if not 0 <= listener_port <= 65535:
+        raise ValueError("Listener port must be between 0 and 65535")
+    if apple_music_token_file is not None and not apple_music_token_file.is_file():
+        raise ValueError("The MusicKit developer token file must exist")
 
     workspace = base_path / ".masc"
     config_value = os.environ.get("MASC_CONFIG_DIR", "").strip()
@@ -43,13 +49,16 @@ def prepare(base_path, catalog, keeper, voice):
     command += ["--catalog", str(catalog), "--keeper", keeper]
     if voice is not None:
         command += ["--voice", voice]
+    if listener_port:
+        command += ["--listener-port", str(listener_port)]
+    if apple_music_token_file is not None:
+        command += ["--apple-music-token-file", str(apple_music_token_file)]
     manifest = "\n".join("command = " + json.dumps(command, ensure_ascii=False)
                          if line.startswith("command = ") else line for line in manifest.splitlines()) + "\n"
-    files = {"lane.toml": manifest.encode(),
-             "protocol.py": (SOURCE / "protocol.py").read_bytes(),
-             "radio.py": (PACKAGE / "radio.py").read_bytes(),
-             "server.py": (PACKAGE / "server.py").read_bytes(),
-             "skills/radio-dj/SKILL.md": (PACKAGE / "skills/radio-dj/SKILL.md").read_bytes()}
+    package_files = ("radio.py", "server.py", "listener.py", "media.py", "skills/radio-dj/SKILL.md",
+                     "player/index.html", "player/player.js", "player/player.css")
+    files = {name: (PACKAGE / name).read_bytes() for name in package_files}
+    files.update({"lane.toml": manifest.encode(), "protocol.py": (SOURCE / "protocol.py").read_bytes()})
     digest = hashlib.sha256()
     for name, value in sorted(files.items()):
         digest.update(name.encode() + b"\x00" + value + b"\x00")
@@ -99,12 +108,16 @@ def main():
     parser.add_argument("--catalog", required=True, type=Path)
     parser.add_argument("--keeper", default="radio-dj")
     parser.add_argument("--voice", help="Installed macOS voice. Defaults to the system voice.")
+    parser.add_argument("--listener-port", type=int, default=0, help="Loopback player port. Defaults to an available port.")
+    parser.add_argument("--apple-music-token-file", type=Path, help="Local file containing a signed MusicKit developer token.")
     parser.add_argument("--write", action="store_true", help="Install a new declaration. Otherwise print it.")
     args = parser.parse_args()
     os.umask(0o077)
     try:
+        token_file = args.apple_music_token_file.expanduser().resolve() if args.apple_music_token_file else None
         path, declaration = prepare(args.base_path.expanduser().resolve(),
-                                    args.catalog.expanduser().resolve(strict=True), args.keeper, args.voice)
+                                    args.catalog.expanduser().resolve(strict=True), args.keeper, args.voice,
+                                    args.listener_port, token_file)
         if args.write:
             install(path, declaration)
             print(f"Saved {path}", file=sys.stderr)

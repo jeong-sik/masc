@@ -3,8 +3,9 @@
  *
  * A flow is a patch file, nothing else. Its name and kind come from the patch, its stages from the layout the
  * server works out for it, and its state sentence from `readPatchStatus`, the same sentence the rack prints for
- * the patch it shows. So the list and the rack never say two things about one patch. The arrow in front of a
- * stage and the cables that join no two neighbouring stages come from `lanes-flow-hops.ts`.
+ * the patch it shows. The row of a switched-off patch leaves out that reading's passing and held counts, as its
+ * arrows do, while the rack keeps them. The arrow in front of a stage and the cables that join no two
+ * neighbouring stages come from `lanes-flow-hops.ts`.
  *
  * Each module on a stage carries the lamp the list already has for it: a Keeper's ACT lamp from the roster, a
  * group's busy members and inbox from the patchbay read, an Add-on's rack lamp. A module the patch names and

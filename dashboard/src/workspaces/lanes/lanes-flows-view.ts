@@ -114,13 +114,18 @@ const OPEN_PATCH_HINT = '패치베이에서 이 패치 열기'
 /**
  * The patch's name is the row's one button. Its pane stretches over the whole row, so a click anywhere opens
  * the patch, while the stages stay a list outside the button: a screen reader reads them, not one long name.
- * The pane also covers the pills, so the button's title carries why signals were blocked and how many cables
- * cannot ring.
+ * The pane also covers the pills, so the button's title carries how many cables cannot ring and, on a patch that
+ * is on, why signals were blocked.
  */
 function FlowRowView(props: { readonly row: FlowRow; readonly onOpen: (patchId: string) => void }) {
   const { row } = props
   const { status } = row
-  const title = [status.blocked, status.silent, OPEN_PATCH_HINT]
+  // A switched-off patch passes nothing, so its row names no signal passing or held, as its arrows draw it
+  // off. A jack nothing rings is wiring, true whether the patch is on or off, so that count stays.
+  const passing = row.enabled ? status.flowing : null
+  const held = row.enabled ? status.blocked : null
+  const heldCount = row.enabled ? status.blockedCount : 0
+  const title = [held, status.silent, OPEN_PATCH_HINT]
     .filter((part): part is string => part !== null)
     .join(PATCH_STATUS_SEPARATOR)
   return html`
@@ -139,9 +144,9 @@ function FlowRowView(props: { readonly row: FlowRow; readonly onOpen: (patchId: 
           <span className="ln-flow-when" data-testid=${`lanes-flow-when-${row.id}`}>
             ${row.enabled ? '' : `${status.power} · `}${status.lastPass}${row.lastSubjectKey === null ? '' : ` · ${row.lastSubjectKey}`}
           </span>
-          ${status.flowingCount > 0 && html`<span className="ln-pill tnum" data-tone="info">${status.flowing}</span>`}
-          ${status.blockedCount > 0 && html`
-            <span className="ln-pill tnum" data-tone="bad">차단 ${status.blockedCount}</span>
+          ${passing !== null && html`<span className="ln-pill tnum" data-tone="info">${passing}</span>`}
+          ${heldCount > 0 && html`
+            <span className="ln-pill tnum" data-tone="bad">차단 ${heldCount}</span>
           `}
           ${status.silent !== null && html`<span className="ln-pill tnum" data-tone="warn">${status.silent}</span>`}
         </span>

@@ -312,6 +312,20 @@ let engine_admits keeper_name =
   | Runtime_account_access.Unregistered_keeper ->
       false
 
+(* Whether [keeper_name] takes work out of a group inbox: only a Keeper the
+   engine starts now. While the zone is uncertain the engine refuses the turn
+   an item would wake, and the Keeper may turn out unowned once the zone can
+   be trusted again, so the item stays in the inbox for a member that runs. *)
+let engine_runs keeper_name =
+  match Runtime_account_access.engine_keeper_admission keeper_name with
+  | Runtime_account_access.Registered_operator_keeper
+  | Runtime_account_access.Active_person_keeper _ ->
+      true
+  | Runtime_account_access.Authz_uncertain
+  | Runtime_account_access.Owner_disabled _
+  | Runtime_account_access.Unregistered_keeper ->
+      false
+
 (* A group holds the Keepers the engine runs. A definition it does not admit,
    such as one nobody owns, is no member: work a group cable hands out waits
    in the group inbox for a member that runs, a broadcast does not reach it,
@@ -1272,11 +1286,11 @@ let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
   match Keeper_types_profile.snapshot_keeper_declaration snap keeper_name with
   | Error _ -> ()
   | Ok (_ : Keeper_types_profile.keeper_declaration)
-    when not (engine_admits keeper_name) ->
-      (* A Keeper the engine stopped admitting during its turn, such as one
-         whose owner was disabled, is no member: an item it took from the
-         inbox would wake a Keeper that does not run, so the item stays for
-         one that does. *)
+    when not (engine_runs keeper_name) ->
+      (* A Keeper the engine does not start now takes nothing: one whose owner
+         was disabled during its turn, or any Keeper while the zone is
+         uncertain. An item it took from the inbox would wake a turn the
+         engine refuses, so the item stays for a member that runs. *)
       ()
   | Ok (decl : Keeper_types_profile.keeper_declaration) -> (
       match

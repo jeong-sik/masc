@@ -299,7 +299,8 @@ let exact_lanes_json : ((string * string list) list, string) result -> Yojson.Sa
    The table lives in this process and is not persisted, so a scope that has
    not reported since [provider_usage_windows_since] is shown as exactly that,
    never as an empty or healthy window. Every configured quota scope gets a
-   row, plus any scope that reported and is no longer configured. *)
+   row, plus any scope that reported and is no longer configured
+   ([Runtime_accounts_view] groups them; this module writes the JSON). *)
 module Usage = Runtime_provider_usage_window
 
 let usage_window_kind_json : Usage.window_kind -> Yojson.Safe.t = function
@@ -325,88 +326,6 @@ let usage_window_json ({ window; source; observed_at } : Usage.recorded) : Yojso
     ]
 ;;
 
-(* Configured runtimes grouped by quota scope, in first-appearance order: rows
-   sharing a credential share one account and so one set of windows. Each
-   provider keeps its [display-name] beside its id: the id is the table key a
-   join needs, the name is what the operator wrote to read. The runtime ids
-   are the join a reader makes to the runtime document: the account labels
-   are numbered per response and two documents are two responses. *)
-type usage_scope = {
-  scope : Runtime_quota_window.scope;
-  credential_source : Runtime_quota_window.source;
-  providers : (string * string) list;
-  credential_states : Runtime_credential_state.t list;
-  runtime_ids : string list;
-}
-
-(* The accounts read lists the operator's accounts, each with where its
-   credential lives. A person's scope (a key in the person's account store,
-   or a file or home under the person root) is not one of them, whether it
-   came with a runtime or from the table. *)
-let operator_source scope =
-  if Usage.is_person_scope scope
-  then None
-  else
-    match Runtime_quota_window.owner scope with
-    | Credential_at source -> Some source
-    | Person_api_key_of (_ : Authz_types.Provider_account_id.t) -> None
-;;
-
-let usage_scopes (runtimes : Runtime_instance.t list) =
-  let add groups (rt : Runtime_instance.t) =
-    let scope = Runtime_instance.quota_scope_of_runtime rt in
-    match operator_source scope with
-    | None -> groups
-    | Some credential_source ->
-      let provider : Runtime_schema.provider = rt.provider in
-      let cred_state = Runtime_credential_state.of_runtime rt in
-      let named (id, _) = String.equal id provider.id in
-      let entry = provider.id, provider.display_name in
-      (match List.find_opt (fun known -> Runtime_quota_window.scope_equal known.scope scope) groups with
-       | Some _ ->
-         List.map
-           (fun known ->
-              if Runtime_quota_window.scope_equal known.scope scope
-              then
-                { known with
-                  providers =
-                    (if List.exists named known.providers then known.providers
-                     else known.providers @ [ entry ])
-                ; credential_states = cred_state :: known.credential_states
-                ; runtime_ids =
-                    (if List.mem rt.id known.runtime_ids then known.runtime_ids
-                     else known.runtime_ids @ [ rt.id ])
-                }
-              else known)
-           groups
-       | None ->
-         groups
-         @ [ { scope
-             ; credential_source
-             ; providers = [ entry ]
-             ; credential_states = [ cred_state ]
-             ; runtime_ids = [ rt.id ]
-             } ])
-  in
-  let configured = List.fold_left add [] runtimes in
-  let unconfigured =
-    List.filter
-      (fun scope ->
-         not (List.exists (fun known -> Runtime_quota_window.scope_equal known.scope scope) configured))
-      (Usage.recorded_scopes ())
-    |> List.sort (fun a b ->
-      String.compare (Runtime_quota_window.scope_to_string a) (Runtime_quota_window.scope_to_string b))
-  in
-  configured
-  @ List.filter_map
-      (fun scope ->
-         Option.map
-           (fun credential_source ->
-              { scope; credential_source; providers = []; credential_states = []; runtime_ids = [] })
-           (operator_source scope))
-      unconfigured
-;;
-
 let credential_source_json (source : Runtime_quota_window.source) : Yojson.Safe.t =
   match source with
   | Source_provider_row provider -> `Assoc [ "kind", `String "provider_row"; "provider", `String provider ]
@@ -416,12 +335,13 @@ let credential_source_json (source : Runtime_quota_window.source) : Yojson.Safe.
     `Assoc [ "kind", `String "official_client_home"; "client", `String client; "home", `String home ]
 ;;
 
-let usage_scope_json ~label ~standing
-    { scope; credential_source; providers; credential_states; runtime_ids }
-  : Yojson.Safe.t
-  =
+let provider_ref_json ({ id; display_name } : Runtime_accounts_view.provider_ref) : Yojson.Safe.t =
+  `Assoc [ "id", `String id; "display_name", `String display_name ]
+;;
+
+let account_json (account : Runtime_accounts_view.account) : Yojson.Safe.t =
   let state, windows, report_fields =
-    match Usage.state ~scope with
+    match account.usage with
     | Not_reported_since_start -> "not_reported_since_start", [], []
     | Reported_no_windows { source; observed_at } ->
         "reported_no_windows", [],
@@ -429,50 +349,19 @@ let usage_scope_json ~label ~standing
     | Reported (first, rest) -> "reported", List.map usage_window_json (first :: rest), []
   in
   `Assoc
-    ([ "scope", `String label
-    ; "scope_id", `String (Server_provider_usage_history.scope_id scope)
-    ; "credential_source", credential_source_json credential_source
-    ; "runtime_ids", `List (List.map (fun id -> `String id) runtime_ids)
-    ; "credential_state", `String (Runtime_credential_state.to_wire (Runtime_credential_state.best credential_states))
-    ; ( "providers"
-      , `List
-          (List.map
-             (fun (id, display_name) ->
-                `Assoc [ "id", `String id; "display_name", `String display_name ])
-             providers) )
+    ([ "scope", `String account.label
+    ; "scope_id", `String account.scope_id
+    ; "credential_source", credential_source_json account.credential_source
+    ; "runtime_ids", `List (List.map (fun id -> `String id) account.runtime_ids)
+    ; "credential_state", `String (Runtime_credential_state.to_wire account.credential_state)
+    ; "providers", `List (List.map provider_ref_json account.providers)
     ; "state", `String state
     ; "windows", `List windows
-    ; "standing", standing
+    ; ( "standing"
+      , match account.standing with
+        | Some standing -> Runtime_standing.to_json standing
+        | None -> `Null )
     ] @ report_fields)
-;;
-
-(* The account's standing from its runtimes' standings in this read, all
-   read against the same account facts and rest. A scope with no runtime
-   left (only recorded windows) has none. *)
-let account_standing_json ~now ~(runtimes : Runtime_instance.t list)
-    { scope; credential_source = _; providers = _; credential_states; runtime_ids }
-  : Yojson.Safe.t
-  =
-  let reading =
-    Runtime_standing.read_scope ~now
-      ~key_missing:(Runtime_credential_state.key_missing (Runtime_credential_state.best credential_states))
-      ~scope
-  in
-  let standings =
-    List.filter_map
-      (fun id ->
-         Option.map
-           (fun (rt : Runtime_instance.t) ->
-              fst
-                (Runtime_standing.runtime ~now
-                   ~rest_sec:Keeper_turn_driver.rate_limit_rest_sec reading
-                   rt.candidate_backpressure))
-           (List.find_opt (fun (rt : Runtime_instance.t) -> String.equal rt.id id) runtimes))
-      runtime_ids
-  in
-  match Runtime_standing.account ~now reading standings with
-  | Some standing -> Runtime_standing.to_json standing
-  | None -> `Null
 ;;
 
 let build_projection ~purpose ~now ~generated_at_iso ~(config : Workspace.config) : Yojson.Safe.t =
@@ -530,27 +419,15 @@ let build_projection ~purpose ~now ~generated_at_iso ~(config : Workspace.config
     ] @ exact_lane_fields @ admission_fields)
 ;;
 
-(* The admin account read (RFC operator-quota-under-accounts §4.2). The
-   default runtime is grouped too; [usage_scopes] adds a provider and a
-   runtime id to a scope once, so neither is counted twice. *)
+(* The admin account read (RFC operator-quota-under-accounts §4.2), written
+   from [Runtime_accounts_view.load]. *)
 let build_accounts ~generated_at_iso : Yojson.Safe.t =
-  let now = Time_compat.now () in
-  let snapshot = Runtime.dashboard_runtime_resolved_snapshot () in
-  let runtimes = Option.to_list snapshot.rs_default_runtime @ snapshot.rs_runtimes in
-  let scopes = usage_scopes runtimes in
+  let view = Runtime_accounts_view.load ~now:(Time_compat.now ()) in
   `Assoc
     [ "generated_at_iso", `String generated_at_iso
     ; "source", `String "/api/v1/runtime/accounts"
-    ; "provider_usage_windows_since", `Float Usage.recording_since
-    ; ( "provider_usage_windows"
-      , `List
-          (List.mapi
-             (fun index scope ->
-                usage_scope_json
-                  ~label:(Printf.sprintf "account:%d" (index + 1))
-                  ~standing:(account_standing_json ~now ~runtimes scope)
-                  scope)
-             scopes) )
+    ; "provider_usage_windows_since", `Float view.since
+    ; "provider_usage_windows", `List (List.map account_json view.accounts)
     ]
 ;;
 

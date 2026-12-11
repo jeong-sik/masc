@@ -34,6 +34,11 @@ type outcome =
   | Ledger_unreadable of string
       (** The ledger's bytes yield no state. The detail says why. *)
 
+val cable_requester_ids : Schedule_domain.schedule_request -> string list
+(** Requester IDs to match against saved cables. A receipt must belong to the
+    system schedule's actual primary requester. Each contributing cable shares
+    the schedule. A system request without a receipt names only its requester. *)
+
 val wakes_of_state :
   Schedule_store.state -> patch_id:string -> cable_id:string -> limit:int -> wakes
 (** The cable's wakes in [state]. Schedules of the same cable id in another

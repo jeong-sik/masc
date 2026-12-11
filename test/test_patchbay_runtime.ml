@@ -634,6 +634,22 @@ let with_installed_runtime ~config f =
 (* Recorded-at times for these tests. *)
 let t0 = 1_700_000_100.0
 
+let enqueue_causal_schedule ~base_path ~keeper_name (request : Schedule_domain.schedule_request) =
+    let occurrence_id = Schedule_occurrence_id.make ~schedule_instance_id:request.schedule_instance_id
+        ~schedule_id:request.schedule_id ~due_at:request.due_at
+        ~payload_digest:(Schedule_domain.payload_digest request.payload) |> Schedule_occurrence_id.to_string in
+    let stimulus request = Result.get_ok (Masc.Keeper_schedule_input.for_occurrence
+        ~request ~occurrence_id ~due_at:request.Schedule_domain.due_at ~arrived_at:t0) |> snd in
+    let untrusted = stimulus { request with source = Operator_request } in
+    Alcotest.(check bool) "an operator payload has no system cable authority" true
+      (Option.bind (Keeper_event_queue.scheduled_wake untrusted) (fun sw -> sw.patchbay) = None);
+    match Masc.Keeper_registry_event_queue.enqueue_stimulus_durable_result ~base_path keeper_name (stimulus request) with
+    | Masc.Keeper_registry_event_queue.Stimulus_enqueued -> ()
+    | Stimulus_already_present -> Alcotest.fail "new occurrence was already admitted"
+    | Stimulus_shutdown_reserved _ -> Alcotest.fail "unexpected shutdown reservation"
+    | Stimulus_storage_error detail -> Alcotest.fail detail
+
+
 (* Four events reach the Keeper before it turns. None of them makes a turn or
    a schedule. The one next turn carries all four, in arrival order, and a
    turn that did its work consumes them as it finishes. The settle runs on the
@@ -824,13 +840,10 @@ let test_wake_and_carry_read_one_event_the_same () =
         config
         (submitted_move ~notes:"ship" ~agent_name:"builder-a"
            ~task_id:"task-g1" ()) ());
-  let wake_body =
-    match read_schedules config with
-    | [ (schedule : Schedule_domain.schedule_request) ] ->
-        Schedule_domain.payload_to_yojson schedule.payload |> json_member "body"
-    | schedules ->
-        Alcotest.failf "expected one wake, got %d" (List.length schedules)
-  in
+  let schedule = match read_schedules config with
+    | [request] -> request
+    | requests -> Alcotest.failf "expected one wake, got %d" (List.length requests) in
+  let wake_body = Schedule_domain.payload_to_yojson schedule.payload |> json_member "body" in
   let wake_receipt =
     match Patchbay_engine.wake_receipt_of_yojson (json_member "patchbay" wake_body) with
     | Ok receipt -> receipt
@@ -845,8 +858,47 @@ let test_wake_and_carry_read_one_event_the_same () =
     (Cable_wakes.wakes_of_state ledger ~patch_id:"heard" ~cable_id:cable ~limit:10).newest
     |> List.map (fun (w : Cable_wakes.wake) -> w.schedule_id)
   in
-  Alcotest.(check (list string)) "both addresses lead to the same schedule"
-    (ids "c-wake") (ids "reviewer-direct");
+  let cable_ids = ["c-wake"; "reviewer-direct"] in
+  List.iter (fun cable -> Alcotest.(check (list string)) "both cable logs show the original schedule"
+    [schedule.schedule_id] (ids cable)) cable_ids;
+  List.iter (fun cable -> Alcotest.(check (list string)) "standalone carry has no Keeper schedule" [] (ids cable))
+    ["c-carry"; "lead-direct"];
+  Alcotest.(check int) "the carry contributor adds no active causal visit" 0 (List.length wake_receipt.active_via);
+  enqueue_causal_schedule ~base_path ~keeper_name:"reviewer" schedule;
+  let module Queue = Masc.Keeper_registry_event_queue in
+  let pairs (reading : Queued_wakes.reading) =
+    Alcotest.(check int) "the concrete Keeper queue was readable" 0 (List.length reading.unread_queues);
+    List.map (fun (wake : Queued_wakes.queued_wake) -> wake.cable_id, wake.schedule_id) reading.queued
+    |> List.sort Stdlib.compare in
+  let live_queue () = match Queued_wakes.read config with
+    | Queued_wakes.Reading reading -> pairs reading
+    | Ledger_unreadable detail -> Alcotest.fail detail in
+  let by_cable = Alcotest.(list (pair string string)) in
+  let contributions = List.map (fun cable -> cable, schedule.schedule_id) cable_ids in
+  Alcotest.check by_cable "the actual shared wake is pending in both cable views" contributions (live_queue ());
+  let read_queue = Queue.snapshot_result ~base_path in
+  let query cables request =
+    Queued_wakes.queued_of_state ~read_queue ~cables:(List.map (fun cable -> "heard", cable) cables)
+      {ledger with schedules=[request]} |> pairs in
+  Alcotest.check by_cable "a surviving contributor still names the wake after the primary cable is removed"
+    ["reviewer-direct", schedule.schedule_id] (query ["reviewer-direct"] schedule);
+  let false_requester = {schedule.requested_by with
+    id=Patchbay_runtime.wake_requester_id ~patch_id:"heard" ~cable_id:"reviewer-direct"} in
+  List.iter (fun (request : Schedule_domain.schedule_request) ->
+    Alcotest.check by_cable "an unauthorised schedule cannot claim the queued wake" [] (query cable_ids request);
+    List.iter (fun cable -> Alcotest.(check int) "its payload cannot attach either cable's history" 0
+      (Cable_wakes.wakes_of_state {ledger with schedules=[request]} ~patch_id:"heard" ~cable_id:cable ~limit:10).total) cable_ids)
+    [{schedule with requested_by=false_requester}; {schedule with source=Operator_request}];
+  Alcotest.check by_cable "a reused public schedule ID cannot claim an earlier instance's queue item" []
+    (query cable_ids {schedule with schedule_instance_id="another-instance"});
+  let queue = match Queue.durable_state_result ~base_path "reviewer" with
+    | Ok state -> state | Error detail -> Alcotest.fail detail in
+  (match Keeper_event_queue_state.intake_ordered_selections queue with
+   | [selection] ->
+       (match Queue.ack_pending_result ~base_path "reviewer" ~selection with
+        | Ok () -> () | Error detail -> Alcotest.fail detail)
+   | selections -> Alcotest.failf "two cable matches should dispatch one occurrence, got %d" (List.length selections));
+  Alcotest.check by_cable "acknowledging the one queue item clears both cable badges" [] (live_queue ());
   let carry = match read_carry_items (carry_path ~config_root "lead") with
     | [entry] -> entry
     | items -> Alcotest.failf "expected one carried event, found %d" (List.length items)
@@ -2346,21 +2398,6 @@ let crash_causal_turn base_path task_id =
       finish ~config keeper_name (Some Audit.Turn_substantive) turn;
       (* No switch finalizers, queue drain, or process-local continuation. *)
       Unix._exit 0))
-
-let enqueue_causal_schedule ~base_path ~keeper_name (request : Schedule_domain.schedule_request) =
-    let occurrence_id = Schedule_occurrence_id.make ~schedule_instance_id:request.schedule_instance_id
-        ~schedule_id:request.schedule_id ~due_at:request.due_at
-        ~payload_digest:(Schedule_domain.payload_digest request.payload) |> Schedule_occurrence_id.to_string in
-    let stimulus request = Result.get_ok (Masc.Keeper_schedule_input.for_occurrence
-        ~request ~occurrence_id ~due_at:request.Schedule_domain.due_at ~arrived_at:t0) |> snd in
-    let untrusted = stimulus { request with source = Operator_request } in
-    Alcotest.(check bool) "an operator payload has no system cable authority" true
-      (Option.bind (Keeper_event_queue.scheduled_wake untrusted) (fun sw -> sw.patchbay) = None);
-    match Masc.Keeper_registry_event_queue.enqueue_stimulus_durable_result ~base_path keeper_name (stimulus request) with
-    | Masc.Keeper_registry_event_queue.Stimulus_enqueued -> ()
-    | Stimulus_already_present -> Alcotest.fail "new occurrence was already admitted"
-    | Stimulus_shutdown_reserved _ -> Alcotest.fail "unexpected shutdown reservation"
-    | Stimulus_storage_error detail -> Alcotest.fail detail
 
 let test_causal_revisions_survive_process_exit () =
   with_workspace @@ fun ~base_path ~config_root ~config ->

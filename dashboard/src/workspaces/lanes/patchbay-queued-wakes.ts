@@ -106,7 +106,8 @@ export interface QueuedWakeSummary {
 /** Null for no wakes. */
 export function summarizeQueuedWakes(wakes: readonly PatchbayQueuedWake[]): QueuedWakeSummary | null {
   if (wakes.length === 0) return null
-  return { count: wakes.length, since: Math.min(...wakes.map((wake) => wake.queuedAt)) }
+  const schedules = new Set(wakes.map((wake) => JSON.stringify([wake.keeperName, wake.scheduleId])))
+  return { count: schedules.size, since: Math.min(...wakes.map((wake) => wake.queuedAt)) }
 }
 
 /**

@@ -59,7 +59,8 @@ val queued_of_state :
     [cables] and it is not cancelled: a cancelled schedule's wake left in a
     queue is a withdrawn remainder, as the schedule list reads it. A candidate
     is listed when the queue holds a pending wake of the same schedule
-    instance. *)
+    instance. A shared wake has one row for each contributing saved cable, with
+    the same schedule and arrival time on all of them. *)
 
 val read : Workspace_utils.config -> outcome
 (** {!queued_of_state} over the saved patch files, the schedule ledger and

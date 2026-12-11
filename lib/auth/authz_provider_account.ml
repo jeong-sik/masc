@@ -121,7 +121,7 @@ type shown =
    A third reduction on a credential would block the account
    ([availability]) with no word for it here. Whoever writes one names it in
    [blocked]: until then the list hides the Runtimes of such an account
-   ({!Auth_preview.provider_accounts} asks [availability]) and says no
+   ({!Provider_accounts_view.load} asks [availability]) and says no
    reason. *)
 let shown (state : Authz_state.t) user_id =
   List.filter_map

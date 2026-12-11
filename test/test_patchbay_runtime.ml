@@ -1924,7 +1924,14 @@ let test_an_uncertain_zone_leaves_the_group_inbox () =
   let state = E.enqueue_idle_check state check ~now:1. ~order:E.Independent_source
       ~required_board:[] ~required_measurements:[] ~code_turn_ref:None close in
   write_raw state_path (Yojson.Safe.to_string (E.state_to_yojson state));
-  let zone, zone_base = stopped_zone ~root:base_path in
+  let home = Filename.concat (Unix.realpath base_path) "owner-home" in
+  let xdg = Filename.concat home ".config" in
+  Unix.mkdir home 0o700;
+  Unix.mkdir xdg 0o700;
+  let zone, zone_base =
+    Masc_test_deps.with_process_env "HOME" (Some home) (fun () ->
+      Masc_test_deps.with_process_env "XDG_CONFIG_HOME" (Some xdg) (fun () ->
+        stopped_zone ~root:base_path)) in
   Runtime_account_access.For_testing.with_published
     (Runtime_account_access.Multi_account
        { zone; base_path = zone_base; now = (fun () -> 1_700_000_600.0) })
@@ -1942,7 +1949,16 @@ let test_an_uncertain_zone_leaves_the_group_inbox () =
     1 (List.length (E.pending_idle_checks after_state));
   Alcotest.(check int)
     "the item stays in the group inbox" 1
-    (List.length (Patchbay_engine.group_inbox after_state ~group_id:gid))
+    (List.length (Patchbay_engine.group_inbox after_state ~group_id:gid));
+  write_raw (Filename.concat keepers_dir "rev-b.toml")
+    "[keeper]\nname=\"rev-b\"\ngroup=\"reviewers\"\ninstructions=\"review\"\n";
+  Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:["rev-b"] (fun _ ->
+    Patchbay_runtime.on_group_membership_changed ~config;
+    Alcotest.(check (list string)) "the membership change itself dispatches the waiting item"
+      ["rev-b"] (woken_keepers config);
+    Result.get_ok (Patchbay_runtime.retry_pending_deliveries ~config));
+  Alcotest.(check (list string)) "after an authoritative roster returns the original item wakes its live member"
+    ["rev-b"] (woken_keepers config)
 
 (* The dataset frames an observer hears while [f] runs, oldest first. *)
 let observed_dataset_frames ~id f =
@@ -2609,6 +2625,88 @@ let test_idle_egress_survives_process_exit () =
      false,Unreadable_member,false; true,Unreadable_member,true;
      true,Unavailable_roster,false; false,Unavailable_roster,true]
 
+let test_group_survives_departing_closer () =
+  let module E = Patchbay_engine in
+  List.iter (fun boundary -> with_workspace (fun ~base_path ~config_root ~config ->
+    let gid = Result.get_ok (Patchbay_first_class.validate_slug "builders") in
+    let keepers, _ = idle_fixture_paths ~base_path in
+    write_raw (Filename.concat (Filename.concat config_root "groups") "builders.toml")
+      "[group]\nname=\"Builders\"\n";
+    List.iter (fun name -> write_raw (Filename.concat keepers (name ^ ".toml"))
+      (Printf.sprintf "[keeper]\nname=%S\ngroup=\"builders\"\ninstructions=\"work\"\n" name))
+      ["maker"; "first-peer"; "next-peer"];
+    write_carry_patch ~config_root ~name:"handoff" [
+      "[[cables]]\nid=\"submitted\"\nfrom=\"domain:tasks.out.task_submitted\"\nto=\"group:builders.in.dispatch_one\"\nwake=\"now\"\nexclude_actor=true\n";
+      carry_cable ~id:"idle" ~from:"group:builders.out.all_idle" ~to_:"keeper:idle-reader.in.inbox"];
+    let event = task_submitted ~event_id:"work-before-close" ~task_id:"original-task" in
+    Runtime_account_access.For_testing.with_published (Host_tool {base_path}) (fun () ->
+      emit ~config ~now:t0 {event with actor=Some "first-peer"});
+    let state () = read_raw (Patchbay_runtime.state_file_path ~config_root)
+      |> Yojson.Safe.from_string |> E.state_of_yojson |> Result.get_ok in
+    let inbox () = E.group_inbox (state ()) ~group_id:gid in
+    let original = match inbox () with
+      | [item] -> item | _ -> Alcotest.fail "the Task did not enter group custody" in
+    let account_names = match boundary with
+      | `Nobody_left -> ["first-peer"]
+      | `Disabled_restart | `Unregistered | `Busy_restart -> ["first-peer";"next-peer"] in
+    Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:account_names (fun accounts ->
+      let recover () = Result.get_ok (Patchbay_runtime.retry_pending_deliveries ~config) in
+      (match boundary with
+       | `Unregistered | `Nobody_left ->
+           let close = Patchbay_runtime.prepare_turn_closure ~now:t0 ~keeper_name:"maker" ~started:None in
+           Result.get_ok (Patchbay_runtime.admit_turn_closure ~config close)
+       | `Disabled_restart | `Busy_restart ->
+           if boundary = `Disabled_restart then
+             Masc_test_rbac_fixture.create_person_keeper accounts ~owner:accounts.worker_user_id
+               ~keeper_id:"departing" ~engine_name:"maker";
+           let exe = Unix.realpath Sys.executable_name in
+           let child = Unix.create_process exe [|exe;"--cut-idle-egress";base_path;"readable"|]
+               Unix.stdin Unix.stdout Unix.stderr in
+           (match snd (Unix.waitpid [] child) with Unix.WEXITED 47 -> ()
+            | _ -> Alcotest.fail "the publisher did not stop after the durable close");
+           (match E.pending_idle_checks (state ()) with
+            | [{idle_check=Some check;_}] ->
+                Alcotest.(check string) "the exact close survived the process" "idle-origin#7" check.close_id
+            | _ -> Alcotest.fail "the original close lost its group obligation");
+           if boundary = `Disabled_restart then begin
+             let body = Authz_principal_event.to_body (Disabled {user_id=accounts.worker_user_id}) |> Result.get_ok in
+             ignore (Result.get_ok (Authz_zone.commit accounts.zone
+               {author=Authz_records.Author.Authenticated (Authz_types.Principal.Human accounts.admin_user_id);
+                kind=Authz_record.Kind.Principal; body}))
+           end);
+      if boundary = `Busy_restart then begin
+        let meta = Result.get_ok (Masc_test_deps.meta_of_json_fixture (`Assoc ["name",`String "next-peer"])) in
+        let entry = Masc.Keeper_registry.For_testing.register ~base_path "next-peer" meta in
+        Fun.protect ~finally:(fun () -> Masc.Keeper_registry.For_testing.unregister ~base_path "next-peer") (fun () ->
+          Atomic.set entry.waiting_for_inference true;
+          recover ();
+          Alcotest.(check bool) "a busy eligible peer retains the original input" true (inbox ()=[original]);
+          Alcotest.(check int) "the missing closer's check awaits its actual eligible peer" 1
+            (List.length (E.pending_idle_checks (state ())));
+          Alcotest.(check (list string)) "no busy or excluded peer is scheduled" [] (woken_keepers config);
+          Atomic.set entry.waiting_for_inference false;
+          Patchbay_runtime.on_keeper_idle ~config ~now:t0 ~keeper_name:"next-peer" ())
+      end;
+      recover (); recover ();
+      Alcotest.(check int) "the original close has one terminal group decision" 0
+        (List.length (E.pending_idle_checks (state ())));
+      Alcotest.(check bool) "the departed closer produced no group idle pulse" false
+        (Sys.file_exists (carry_path ~config_root "idle-reader"));
+      if boundary = `Nobody_left then begin
+        Alcotest.(check (list string)) "nobody may take the actor's own item" [] (woken_keepers config);
+        Alcotest.(check bool) "the group still owns the original item for future members" true (inbox ()=[original])
+      end else begin
+        Alcotest.(check (list string)) "only the next eligible peer receives the Task" ["next-peer"] (woken_keepers config);
+        Alcotest.(check int) "the one delivered item leaves the group" 0 (List.length (inbox ()));
+        match read_schedules config with
+        | [schedule] ->
+            let receipt = Schedule_payload_projection.patchbay_wake_receipt schedule
+              |> Result.get_ok |> Option.get in
+            Alcotest.(check string) "the receiver retained the original Task event"
+              original.envelope.event_id receipt.event.event_id
+        | _ -> Alcotest.fail "expected exactly one original group delivery"
+      end))) [`Unregistered;`Disabled_restart;`Busy_restart;`Nobody_left]
+
 let crash_between_goal_primary_and_callback ~before_primary base_path goal_id criterion_revision =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -2643,6 +2741,35 @@ let crash_between_goal_primary_and_callback ~before_primary base_path goal_id cr
           ignore (Result.get_ok (Patchbay_runtime.admit_turn_closure ~config closed));
           Eio.Promise.resolve send_on_disk ())))
 
+(* Both process cuts occur inside the original writer's distributed Goal
+   lease. Drive its actual recorded expiry on an isolated clock. *)
+let after_crashed_goal_lease config f =
+  let path = Goal_store.goals_path config in
+  let key = match Workspace_utils.key_of_path config path with
+    | Some key -> key | None -> Alcotest.fail "the Goal primary is outside the fixture's backend" in
+  let lease = match Workspace_utils.backend_get config ~key:("locks:" ^ key) with
+    | Error error -> Alcotest.fail (Backend_types.show_error error)
+    | Ok None -> Alcotest.fail "the child exited without holding the original Goal lease"
+    | Ok (Some body) ->
+        (match Backend.FileSystem.lock_info_of_json body with
+         | Some lease -> lease | None -> Alcotest.fail "the crashed writer left an unreadable Goal lease") in
+  let clock = Eio_mock.Clock.make () in
+  let prior = Eio_context.snapshot_state () in
+  let old_clock = if Time_compat.has_clock () then Eio_context.get_clock_opt () else None in
+  Fun.protect ~finally:(fun () ->
+      Eio_context.restore_state prior;
+      match old_clock with Some clock -> Time_compat.set_clock clock | None -> Time_compat.clear_clock ())
+    (fun () ->
+      Eio_mock.Clock.set_time clock lease.expires_at;
+      Time_compat.set_clock (clock :> float Eio.Time.clock_ty Eio.Resource.t);
+      Eio_context.set_clock (clock :> float Eio.Time.clock_ty Eio.Resource.t);
+      (match Workspace_utils.try_with_file_lock config path (fun () -> ()) with
+       | Lock_contended -> ()
+       | Lock_unavailable why -> Alcotest.fail why
+       | Lock_acquired () -> Alcotest.fail "the crashed writer's unexpired lease was taken");
+      Eio_mock.Clock.set_time clock (Float.next_after lease.expires_at Float.infinity);
+      f ())
+
 let test_goal_work_recovers_without_the_commit_callback () =
   List.iter (fun boundary -> with_workspace (fun ~base_path ~config_root ~config ->
     ignore (Workspace.init config ~agent_name:(Some "worker"));
@@ -2660,6 +2787,7 @@ let test_goal_work_recovers_without_the_commit_callback () =
         Unix.stdin Unix.stdout Unix.stderr in
     (match snd (Unix.waitpid [] child) with Unix.WEXITED code when code=(if committed then 41 else 42) -> ()
      | _ -> Alcotest.fail "Goal writer did not stop at the requested primary boundary");
+    after_crashed_goal_lease config (fun () ->
     let engine () = read_raw (Patchbay_runtime.state_file_path ~config_root) |> Yojson.Safe.from_string
         |> Patchbay_engine.state_of_yojson |> Result.get_ok in
     let witness = match Patchbay_engine.measurement_witnesses (engine ()) with
@@ -2700,7 +2828,7 @@ let test_goal_work_recovers_without_the_commit_callback () =
              String.equal r.root_event_id witness.measurement_id && String.equal r.revision_digest witness.revision) roots);
         Alcotest.(check int) "the original waiting source has a terminal result" 0
           (List.length (Patchbay_engine.measurement_witnesses (engine ())))
-    | _ -> Alcotest.fail "expected one recovered original close"))
+    | _ -> Alcotest.fail "expected one recovered original close")))
     [`Primary_only;`In_ledger;`Torn_ledger;`Before_primary;`Rival_commit;`Primary_unavailable]
 
 let run_task_recovery_child operation base_path task_id =
@@ -2773,7 +2901,8 @@ let () =
         Alcotest.test_case "Goal primary without its commit callback resolves only the original waiting source" `Quick test_goal_work_recovers_without_the_commit_callback;
           Alcotest.test_case "failure before the prompt retains the selected source" `Quick test_preprompt_failure_preserves_selected_root;
           Alcotest.test_case "Board and Goal output is attributed by committed content" `Quick test_board_and_measure_content_are_attributable;
-          Alcotest.test_case "Task backlog retains the source through admission and acknowledgement failures" `Quick test_task_outbox_after_engine_and_ack_failure] )
+          Alcotest.test_case "Task backlog retains the source through admission and acknowledgement failures" `Quick test_task_outbox_after_engine_and_ack_failure;
+          Alcotest.test_case "a departed closer's group hands its original input to a live peer" `Quick test_group_survives_departing_closer] )
     ; ( "routing"
       , [ Alcotest.test_case "emit_trigger wake modes, schedule, carry, activity"
             `Quick test_emit_trigger_wake_modes_and_persistence

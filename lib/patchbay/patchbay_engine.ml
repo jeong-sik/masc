@@ -1808,19 +1808,22 @@ let reconcile_group_inboxes ~observed ~rosters ~unreadable_members ?idle_group ~
   in
   List.fold_left settle_group st rosters
 
+let reserved_inbox_item st (item : group_inbox_item) =
+  {item with envelope = envelope_with_reserved_visits st item.envelope}
+
+let can_take_inbox_item keeper_name (item : group_inbox_item) =
+  item.exclude_actor <> Some keeper_name
+  && (item.wake = Patchbay_first_class.Wake_carry
+      || not (all_roots_returned ~patch_id:item.patch_id ~cable_id:item.cable_id
+                ~recipient:keeper_name item.envelope))
+
 let drain_group_on_member_idle ~group_id ~keeper_name ?now_unix st =
   let items = group_inbox st ~group_id in
-  let is_eligible (item : group_inbox_item) =
-    item.exclude_actor <> Some keeper_name
-    && (item.wake = Patchbay_first_class.Wake_carry
-        || not (all_roots_returned ~patch_id:item.patch_id ~cable_id:item.cable_id
-                  ~recipient:keeper_name item.envelope))
-  in
   let rec pop acc = function
     | [] -> None
     | (item : group_inbox_item) :: rest ->
-        let item = {item with envelope = envelope_with_reserved_visits st item.envelope} in
-        if is_eligible item then
+        let item = reserved_inbox_item st item in
+        if can_take_inbox_item keeper_name item then
           Some (item, List.rev_append acc rest)
         else
           pop (item :: acc) rest
@@ -1869,21 +1872,34 @@ let decide_idle_check state ~(expected : pending_source) ~roster ~complete =
      | None -> if complete then retire_closed_code_turns (remove state), None else state,None
      | Some (r:group_roster) ->
        if not (Patchbay_first_class.equal_slug r.group_id check.group) then state,None
-       else match List.assoc_opt check.keeper r.members with
-       | None -> if complete then retire_closed_code_turns (remove state),None else state,None
-       | Some Member_busy -> retire_closed_code_turns (remove state),None
-       | Some Member_idle ->
-         let next,drained = drain_group_on_member_idle ~group_id:check.group ~keeper_name:check.keeper
-             ~now_unix:current.observed_at state in
-         (match drained with
-          | Some wake -> remove next,Some wake
+       else
+         (* Prefer the Keeper that closed. The durable check belongs to its
+            group; removal of that Keeper cannot discard another member's work. *)
+         let closing, others = List.partition (fun (name,_) -> String.equal name check.keeper) r.members in
+         let waiting = group_inbox state ~group_id:check.group in
+         let ready = match waiting with
+           | [] -> None
+           | _ :: _ -> List.find_map (function
+               | _, Member_busy -> None
+               | keeper_name, Member_idle ->
+                   let next, wake = drain_group_on_member_idle ~group_id:check.group
+                       ~keeper_name ~now_unix:current.observed_at state in
+                   Option.map (fun w -> next,w) wake) (closing @ others) in
+         (match ready with
+          | Some (next,wake) -> remove next,Some wake
           | None when not complete -> state,None
-          | None when group_inbox next ~group_id:check.group <> []
+          | None when waiting <> [] ->
+              let waiting = List.map (reserved_inbox_item state) waiting in
+              let may_take_later = List.exists (function
+                | _, Member_idle -> false
+                | keeper, Member_busy -> List.exists (can_take_inbox_item keeper) waiting) r.members in
+              if may_take_later then state,None else retire_closed_code_turns (remove state),None
+          | None when List.assoc_opt check.keeper r.members <> Some Member_idle
                     || List.exists (fun (_,s) -> s=Member_busy) r.members ->
-              retire_closed_code_turns (remove next),None
+              retire_closed_code_turns (remove state),None
           | None when Code_map.mem check.close_id state.code_sources -> state,None
           | None ->
-              let base = remove next in
+              let base = remove state in
               let env = envelope_with_reserved_visits base current.envelope in
               enqueue_source ~required_measurements:current.required_measurements ~required_board:current.required_board
                 ~order:current.order ?code_turn_ref:current.code_turn_ref base ~now:current.observed_at ~owner:current.owner env, None))

@@ -271,8 +271,7 @@ let engine_admits keeper_name =
    engine starts now. While the zone is uncertain the engine refuses the turn
    an item would wake, and the Keeper may turn out unowned once the zone can
    be trusted again, so the item stays in the inbox for a member that runs. *)
-let engine_runs keeper_name =
-  match Runtime_account_access.engine_keeper_admission keeper_name with
+let admission_runs = function
   | Runtime_account_access.Registered_operator_keeper
   | Runtime_account_access.Active_person_keeper _ ->
       true
@@ -281,15 +280,18 @@ let engine_runs keeper_name =
   | Runtime_account_access.Unregistered_keeper ->
       false
 
+let engine_runs keeper_name =
+  admission_runs (Runtime_account_access.engine_keeper_admission keeper_name)
+
 (* A group holds the Keepers the engine runs. A definition it does not admit,
    such as one nobody owns, is no member: work a group cable hands out waits
    in the group inbox for a member that runs, a broadcast does not reach it,
    and a quorum does not count it. *)
-let rosters_for_profile_snapshot ~base_path ~config_root snap =
+let rosters_for_profile_snapshot ~admitted ~base_path ~config_root snap =
   let group_table, valid_ids = load_group_table ~config_root in
   let names =
     Keeper_types_profile.snapshot_configured_keeper_names snap
-    |> List.filter engine_admits
+    |> List.filter admitted
   in
   let by_group, unreadable_members =
     List.fold_left
@@ -329,7 +331,7 @@ let rosters_for_profile_snapshot ~base_path ~config_root snap =
     valid_ids, unreadable_members
 
 let load_roster_snapshot ~base_path ~config_root =
-  rosters_for_profile_snapshot ~base_path ~config_root
+  rosters_for_profile_snapshot ~admitted:engine_admits ~base_path ~config_root
     (Keeper_types_profile.read_keeper_profile_snapshot ~base_path)
 
 let load_rosters ~base_path ~config_root = fst (load_roster_snapshot ~base_path ~config_root)
@@ -1433,7 +1435,7 @@ let group_check_for_close ~(config : Workspace.config) ~profile_group (close : P
         | Ok declaration -> profile_group_slug declaration.declared_group
         | Error _ -> profile_group in
       (* A read failure can retain only the group this invocation actually loaded.
-         Recovery validates that same member and group against the whole roster. *)
+         Recovery determines its eligible recipients from the group's live roster. *)
       Option.bind group (fun group ->
         match Keeper_group_config.load_one ~config_root:(config_root_of config) ~id:group with
         | Ok None -> None
@@ -1441,8 +1443,17 @@ let group_check_for_close ~(config : Workspace.config) ~profile_group (close : P
     | Some _ | None -> None
 
 let available_group_rosters ~base_path ~config_root =
-  try Option.map (rosters_for_profile_snapshot ~base_path ~config_root)
-        (Keeper_types_profile.read_available_keeper_profile_snapshot ~base_path)
+  try
+    let admitted = match Runtime_account_access.keeper_access_environment () with
+      | No_keeper_access -> None
+      | Test_operator_access -> Some (fun _ -> true)
+      | Multi_account_zone zone ->
+          Result.to_option (Authz_zone.read zone)
+          |> Option.map (fun trusted name ->
+              admission_runs (Runtime_account_access.trusted_engine_keeper_admission trusted name)) in
+    Option.bind admitted (fun admitted ->
+        Option.map (rosters_for_profile_snapshot ~admitted ~base_path ~config_root)
+          (Keeper_types_profile.read_available_keeper_profile_snapshot ~base_path))
   with (Sys_error _ | Unix.Unix_error _ | Eio.Io _) as exn ->
     Log.Keeper.warn "patchbay_runtime: group roster read failed: %s" (Printexc.to_string exn);
     None
@@ -1453,30 +1464,21 @@ let evaluate_pending_idles ~config =
   let config_root = config_root_of config in
   let* snapshot = load_state_unlocked ~config_root in
   let checks = E.pending_idle_checks snapshot in
-  (* An unpublished process or host CLI cannot establish that the Keeper
-     lost its registration. Only the engine can settle the saved obligation. *)
-  let can_observe_owners = match Runtime_account_access.keeper_access_environment () with
-    | No_keeper_access -> false
-    | Test_operator_access | Multi_account_zone _ -> true in
-  if checks = [] || not can_observe_owners then Ok () else
+  if checks = [] then Ok () else
   let base_path = config.Workspace.base_path in
-  let rosters, complete = match available_group_rosters ~base_path ~config_root with
-    | None -> [], false
-    | Some (rosters, unreadable) -> rosters, unreadable = [] in
+  match available_group_rosters ~base_path ~config_root with
+  | None -> Ok ()
+  | Some (rosters, unreadable) ->
   let observations = List.filter_map (fun (row:E.pending_source) ->
     Option.map (fun check ->
         let roster, complete =
-          match Runtime_account_access.engine_keeper_admission check.E.keeper with
-          | Runtime_account_access.Authz_uncertain -> None, false
-          | Owner_disabled _ | Unregistered_keeper -> None, true
-          | Registered_operator_keeper | Active_person_keeper _ ->
-              (match Keeper_group_config.load_one ~config_root ~id:check.group with
-               | Ok None -> None, true
-               | Error _ -> None, false
-               | Ok (Some _) ->
-                   let roster = List.find_opt (fun (r : E.group_roster) ->
-                       Patchbay_first_class.equal_slug r.group_id check.group) rosters in
-                   roster, complete && Option.is_some roster)
+          match Keeper_group_config.load_one ~config_root ~id:check.E.group with
+          | Ok None -> None, true
+          | Error _ -> None, false
+          | Ok (Some _) ->
+              let roster = List.find_opt (fun (r : E.group_roster) ->
+                  Patchbay_first_class.equal_slug r.group_id check.group) rosters in
+              roster, unreadable = [] && Option.is_some roster
         in
         row,roster,complete) row.idle_check) checks in
   let* due = change_delivery ~config_root (fun state ->
@@ -1657,8 +1659,9 @@ let emit_ordered ~config ~label ~defer ?now ?required_task ?required_measurement
 
 let on_group_membership_changed ~config =
   match reconcile_waiting_groups ~config ~now:(Time_compat.now ()) () with
-  | Ok true -> drain_sources_report ~config
-  | Ok false -> ()
+  (* A newly eligible member can take a saved close's item even when no
+     exhausted item was retired by reconciliation. *)
+  | Ok _ -> drain_sources_report ~config
   | Error error -> report_source_error ~label:"group membership" (Error error)
 
 let observe_idle ~(config : Workspace.config) ?now ?required_task ?required_measurements ?required_board ~causes ~announce_idle ~keeper_name () : unit =

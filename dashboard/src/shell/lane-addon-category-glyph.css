@@ -1,0 +1,7 @@
+.lane-addon-category-glyph {
+  display: inline-flex;
+  flex: none;
+  margin-right: var(--sp-1);
+  color: var(--fg-2);
+  vertical-align: -0.15em;
+}

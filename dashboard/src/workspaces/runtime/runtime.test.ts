@@ -3230,6 +3230,30 @@ describe('workspaces/runtime', () => {
     expect(container.querySelector('button[data-instance-id="worker-a"]')?.getAttribute('aria-pressed')).toBe('false')
   })
 
+  it('names each rack module by the glyph of its declared category, and one that declares none as 기타', async () => {
+    const declaration = (id: string, category: string | null) => ({
+      id, source_path: `/cfg/lane-addons/${id}.toml`, enabled: true, instance_id: null, desired_revision: `rev-${id}`,
+      ...(category === null ? {} : { ui_category: category }),
+      application: { kind: 'inactive' },
+    })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => String(input) === '/api/v1/lane-addons'
+      ? jsonResponse({
+          configuration: {
+            directory: '/cfg/lane-addons', complete: true, issues: [],
+            declarations: [declaration('studio', 'voice_media'), declaration('plain', null)],
+          },
+          instances: [], rows: [], coverage: [],
+        })
+      : jsonResponse({})) as typeof fetch
+    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const glyphOf = (moduleId: string) => container.querySelector(`button[data-module-id="${moduleId}"] [data-category-glyph]`)
+    await vi.waitFor(() => expect(glyphOf('studio')).not.toBeNull())
+    expect(glyphOf('studio')?.getAttribute('data-category-glyph')).toBe('voice_media')
+    expect(glyphOf('studio')?.getAttribute('aria-label')).toBe('분류: 음성 · 미디어')
+    expect(glyphOf('plain')?.getAttribute('data-category-glyph')).toBe('uncategorized')
+    expect(glyphOf('plain')?.getAttribute('aria-label')).toBe('분류: 기타')
+  })
+
   it('opens the past-records list when the addressed installation is retained', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)

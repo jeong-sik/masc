@@ -53,6 +53,7 @@ import {
 } from '../routes/router'
 import { PopoverMenu } from '../components/primitives/popover-menu'
 import { preloadWorkspaceSubroute } from '../workspaces/registry'
+import { LaneAddonCategoryGlyph } from './lane-addon-category-glyph'
 import { laneAddonMenu } from './lane-addon-menu'
 import { ServerBootPill } from './server-boot-view'
 import { ShellIcon } from './icons'
@@ -713,7 +714,7 @@ export function TopBar(): ReactElement {
         <nav className="ap-subtabs ap-addon-menu" aria-label="붙은 Lane Add-on" data-testid="addon-instance-menu">
           ${addonMenu.map((group) => html`
             <div key=${group.category} className="ap-addon-group" data-addon-category=${group.category} role="group" aria-label=${`Add-on 묶음: ${group.label}`}>
-              <span className="ap-addon-group-label" aria-hidden="true">${group.label}</span>
+              <span className="ap-addon-group-label" aria-hidden="true"><${LaneAddonCategoryGlyph} category=${group.category} />${group.label}</span>
               ${group.entries.map((entry) => {
                 const path = entityPath(ROUTE.lanesAddons, entry.installationId)
                 const active = route.entityId === entry.installationId

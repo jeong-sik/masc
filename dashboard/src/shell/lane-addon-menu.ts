@@ -51,22 +51,30 @@ export interface LaneAddonMenuEntry {
   readonly installationId: string
   readonly instanceId: string | null
   readonly title: string
-  readonly uiCategory: LaneAddonCategory | typeof LANE_ADDON_UNCATEGORIZED
+  readonly uiCategory: LaneAddonCategoryOrNone
   readonly enabled: boolean
   readonly live: boolean
 }
 
 export interface LaneAddonMenuGroup {
-  readonly category: LaneAddonCategory | typeof LANE_ADDON_UNCATEGORIZED
+  readonly category: LaneAddonCategoryOrNone
   readonly label: string
   readonly entries: readonly LaneAddonMenuEntry[]
 }
 
-function readCategory(value: string | null): LaneAddonCategory | typeof LANE_ADDON_UNCATEGORIZED {
+/** A declared category, or the bucket of the Add-ons that declare none. */
+export type LaneAddonCategoryOrNone = LaneAddonCategory | typeof LANE_ADDON_UNCATEGORIZED
+
+/** The wire `ui_category` as a category this build knows; absent or unknown is the "none" bucket. */
+export function readLaneAddonCategory(value: string | null): LaneAddonCategoryOrNone {
   if (value === null) return LANE_ADDON_UNCATEGORIZED
   return (LANE_ADDON_CATEGORIES as readonly string[]).includes(value)
     ? (value as LaneAddonCategory)
     : LANE_ADDON_UNCATEGORIZED
+}
+
+export function laneAddonCategoryLabel(category: LaneAddonCategoryOrNone): string {
+  return category === LANE_ADDON_UNCATEGORIZED ? LANE_ADDON_UNCATEGORIZED_LABEL : LANE_ADDON_CATEGORY_LABELS[category]
 }
 
 /**
@@ -81,7 +89,7 @@ export function laneAddonMenuEntries(configuration: LaneAddonConfiguration | nul
     installationId: declaration.id,
     instanceId: declaration.instance_id,
     title: declaration.title === null || declaration.title.trim() === '' ? declaration.id : declaration.title,
-    uiCategory: readCategory(declaration.ui_category),
+    uiCategory: readLaneAddonCategory(declaration.ui_category),
     enabled: declaration.enabled,
     live: declaration.instance_id !== null,
   }))
@@ -110,9 +118,7 @@ export function groupLaneAddonMenuEntries(
     if (!bucket || bucket.length === 0) continue
     groups.push({
       category,
-      label: category === LANE_ADDON_UNCATEGORIZED
-        ? LANE_ADDON_UNCATEGORIZED_LABEL
-        : LANE_ADDON_CATEGORY_LABELS[category],
+      label: laneAddonCategoryLabel(category),
       entries: bucket,
     })
   }

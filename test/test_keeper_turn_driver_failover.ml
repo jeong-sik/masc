@@ -9767,8 +9767,7 @@ data: [DONE]
   in
   Eio.Fiber.fork_daemon ~sw (fun () ->
     Cohttp_eio.Server.run listener (Cohttp_eio.Server.make ~callback:handler ())
-      ~on_error:(fun _ -> ());
-    `Stop_daemon);
+      ~on_error:(fun _ -> ()));
   let toml = Printf.sprintf {|
 [runtime]
 default = "primary.test_model"

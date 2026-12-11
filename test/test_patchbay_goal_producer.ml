@@ -1593,7 +1593,7 @@ let test_goal_waits_for_routing_files whole_directory () = with_workspace (fun _
     (match Producer.catch_up ~config () with
      | Error (Producer.Engine_refused {error;_}) ->
          check refusal_testable "configuration read failure" Patchbay_runtime.Routing_inputs_unavailable error.refusal
-     | Error error -> fail (Producer.error_to_string error)
+     | Error ((Producer.File_unusable _ | Producer.Ledger_unusable _) as error) -> fail (Producer.error_to_string error)
      | Ok _ -> fail "the producer consumed an unreadable routing graph");
     check cursor_testable "the ledger cursor stays before the occurrence" initial (cursor_in config);
     check bool "no false engine Goal checkpoint" true (field "last_goal_event" (Patchbay_engine.state_to_yojson (routing_engine config)) = `Null);
@@ -1651,7 +1651,7 @@ let test_group_membership_read_holds_only_related_sources whole_directory () = w
       ignore (routing_created config ~by:"other");
       check int "a direct cable does not depend on this roster" 1 (routing_carry_count config "observer");
       (match Patchbay_runtime.retry_pending_deliveries ~config with
-       | Error {refusal=Routing_inputs_unavailable;_} -> ()
+       | Error error when Patchbay_runtime.equal_emit_refusal error.refusal Patchbay_runtime.Routing_inputs_unavailable -> ()
        | Error error -> fail (Patchbay_runtime.emit_error_to_string error)
        | Ok () -> fail "recovery discarded an unknown member"));
     run_task_child "--retry-routing-inputs" config.base_path;
@@ -1682,7 +1682,7 @@ let test_unavailable_task_route_preserves_order_and_independent_input () = with_
     obstruct_routing_path ~directory:true patch (fun () -> ignore (routing_created config ~by:"other"));
     obstruct_routing_path ~directory:true (Filename.concat keepers "worker-b.toml") (fun () ->
       (match Patchbay_runtime.retry_pending_deliveries ~config with
-       | Error {refusal=Routing_inputs_unavailable;_} -> ()
+       | Error error when Patchbay_runtime.equal_emit_refusal error.refusal Patchbay_runtime.Routing_inputs_unavailable -> ()
        | Error error -> fail (Patchbay_runtime.emit_error_to_string error)
        | Ok () -> fail "the first Task was silently skipped");
       let state = routing_engine config in
@@ -1759,7 +1759,7 @@ let test_owner_lookup_cannot_fall_back_after_backlog_read_failure () = with_work
       (match Producer.catch_up ~config () with
        | Error (Producer.Engine_refused {error;_}) ->
            check refusal_testable "owner lookup is unavailable" Patchbay_runtime.Routing_inputs_unavailable error.refusal
-       | Error error -> fail (Producer.error_to_string error)
+       | Error ((Producer.File_unusable _ | Producer.Ledger_unusable _) as error) -> fail (Producer.error_to_string error)
        | Ok _ -> fail "an unreadable owner was treated as unassigned");
       check bool "the row remains before the cursor" false (Cursor.equal (ledger_end config) (cursor_in config));
       check int "no fallback recipient was selected" 0 (routing_carry_count config "worker-a" + routing_carry_count config "worker-b"));

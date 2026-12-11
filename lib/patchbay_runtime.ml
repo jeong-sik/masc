@@ -372,7 +372,10 @@ let require_routing_input = function
 (* Preload once outside the engine lock. The engine's actual source, recipient
    and gate lookups demand completeness, so an unselected Switch branch cannot
    hold another route. No callback below performs I/O. *)
-let preload_routing_rosters ~(config : Workspace.config) =
+let preload_routing_rosters ~(config : Workspace.config) ~patches =
+  match patches with
+  | [] -> [], (fun ~group_id:_ _ -> ()), ignore
+  | _ :: _ ->
   let config_root = config_root_of config in
   let admitted = match Runtime_account_access.keeper_access_environment () with
     | No_keeper_access -> (fun _ -> false)
@@ -1401,7 +1404,7 @@ let rec route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false
       let now = match now with Some t -> t | None -> Time_compat.now () in
       (* Preload all external workspace reads strictly outside the durable
          patchbay-state lock to avoid nested I/O or lock-order inversion. *)
-      let rosters,require_membership,require_roster = preload_routing_rosters ~config in
+      let rosters,require_membership,require_roster = preload_routing_rosters ~config ~patches:enabled_patches in
       let needs = preload_needs_of_patches enabled_patches in
       let goals =
         if needs.needs_goals then preload_goals ~config else Ok StringMap.empty
@@ -1474,7 +1477,7 @@ and emit_for_addon_host ~config envelope =
     ~ok:(fun (_ : Patchbay_engine.dispatched_effect list) -> Ok ())
     ~error:(fun error -> Error (emit_error_to_string error))
     (match route_trigger ~config ~subject_owner:Owner_in_backlog envelope with
-     | Error {refusal=Routing_inputs_unavailable; _} ->
+     | Error error when equal_emit_refusal error.refusal Routing_inputs_unavailable ->
          (* The native producer may release its receipt once this source, not
             merely a retry log message, has entered durable engine custody. *)
          let now = Time_compat.now () in
@@ -1603,7 +1606,7 @@ let drain_ready_sources ~config =
         match route_trigger ~config ~now:source.observed_at ~queued_source:source.sequence
             ~except_sources:except ~subject_owner:source.owner source.envelope with
         | Ok _ -> drain except failure
-        | Error ({refusal=Routing_inputs_unavailable; _} as error) ->
+        | Error error when equal_emit_refusal error.refusal Routing_inputs_unavailable ->
             drain (source.sequence :: except) (Some error)
         | Error error -> Error error in
   drain [] None
@@ -1664,7 +1667,7 @@ let emit_best_effort ~label ~config ?now ?(subject_owner = Owner_in_backlog)
   try
     match route_trigger ~config ?now ~subject_owner envelope with
     | Ok _ -> ()
-    | Error {refusal=Routing_inputs_unavailable; _} ->
+    | Error error when equal_emit_refusal error.refusal Routing_inputs_unavailable ->
         let now = Option.value ~default:(Time_compat.now ()) now in
         (match change_delivery ~config_root:(config_root_of config) (fun state ->
            Patchbay_engine.enqueue_source state ~now
@@ -2012,8 +2015,9 @@ let tool_has_subscriber ~(config : Workspace.config) envelope =
   try
     match readable_patches ~config_root:(config_root_of config) with
     | Error _ -> true
-    | Ok patches ->
-        let rosters,require_membership,require_roster = preload_routing_rosters ~config in
+    | Ok [] -> false
+    | Ok (_ :: _ as patches) ->
+        let rosters,require_membership,require_roster = preload_routing_rosters ~config ~patches in
         let needs = preload_needs_of_patches patches in
         let goals = if needs.needs_goals then preload_goals ~config else Ok StringMap.empty in
         let approvals_clear = if needs.needs_approvals then preload_approvals_clear ~config else Ok false in

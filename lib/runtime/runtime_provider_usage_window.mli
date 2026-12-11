@@ -77,6 +77,7 @@ type source = Runtime_provider_usage_types.source =
   | Antigravity_usage_read
       (** Antigravity [agy -p "/usage" --output-format json], no turn. *)
   | Muse_usage_read  (** Muse Code [muse usage --json], no turn. *)
+[@@deriving enumerate]
 
 (** What a window limits, set by each decoder from the provider's own
     shape, never from a label. *)
@@ -96,6 +97,7 @@ type window_role = Runtime_provider_usage_types.window_role =
           Ollama's included allowance while purchased Credit pays past it. *)
   | Unclassified_limit
       (** A Z.AI limit type this decoder does not know. *)
+[@@deriving enumerate]
 
 type window = Runtime_provider_usage_types.window =
   { limit_id : string option

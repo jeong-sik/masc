@@ -251,6 +251,8 @@ MSX:
 - 관측은 앞 관측 뒤로 쌓인 표본을 한 토막으로 봉한다. 그 토막을 그때의 표시(`incarnation`, `change_count`)에 묶는다.
 - 같은 표시로 다시 관측하면 같은 토막을 다시 보낸다.
   - 그래서 한 표시는 한 소리를 가리킨다. `dos_lane` 의 「한 값이 두 화면을 가리키지 않는다」와 같은 약속이다.
+  - 예외가 하나 있다. 다시 보내는 응답에서 토막 밖의 부분(`observed_at`, 행동 기록, 조종권)이 커져 응답 한도(5.6)를 넘으면, 같은 표본에서 끝나는 더 짧은 꼬리를 보낸다. 화면은 늘 간다.
+  - 그래서 한 표시의 사건이 sha256 을 둘 가질 수 있다. 둘째는 첫째의 꼬리다. 서버 경로는 그 표시의 마지막 관측이 남긴 토막을 준다.
 - 관측이 합쳐져 표시가 k 만큼 뛰면, 토막은 k 수를 덮는다. 수 사이에 기계 시간이 멈추므로 이어 붙여도 빈틈이 없다.
 - load, restore, eject 는 쌓은 표본을 버리고 새로 시작한다. incarnation 이 바뀐다.
 - 토막의 정체는 다음 넷이다.
@@ -407,7 +409,7 @@ GET /api/v1/lane-addons/live/sound.wav?source_kind=dos_capture&incarnation=<i>&c
 6. 이어짐: 다음 토막의 `first_sample` = 앞 토막의 `first_sample + samples`.
 7. 조용한 수: `Silent` 이고 `evidence/*.wav` 파일 수가 늘지 않는다.
 8. 큰 수: 한도를 넘는 수 뒤에도 화면이 바뀐다. 토막의 `first_sample` 이 잘린 몫만큼 뒤에 있다.
-9. 경로: 지금 표시는 200, 지난 표시는 409, `Silent` 는 404, 권한이 없으면 401·403 이다. Player bearer 로 받는다. 받은 바이트의 sha256 이 사건의 sha256 과 같다.
+9. 경로: 지금 표시는 200, 지난 표시는 409, `Silent` 는 404, 권한이 없으면 401·403 이다. Player bearer 로 받는다. 받은 바이트의 sha256 이 그 표시의 마지막 사건의 sha256 과 같다.
 10. 브라우저(scratch 서버, ego-browser):
     - 켜기 전: AudioContext 가 없고 `sound.wav` 요청이 0번이다.
     - 켜고 한 수 뒤: 요청 1번, 버퍼 `sampleRate` 49,716, `length` = `samples`.

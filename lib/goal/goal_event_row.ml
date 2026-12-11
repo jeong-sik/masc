@@ -2,10 +2,28 @@
    Goal_store fills what the commit knows (the phases, the criterion revision,
    the store version) and queues the result in the goals.json outbox. *)
 
+type writing_turn = {
+  keeper : string;
+  turn : Ids.Turn_ref.t;
+  prior_roots : Patchbay_causes.causal_root list;
+}
+type measurement_work = {
+  origin : writing_turn;
+  revision : string;
+  changed_content : bool;
+}
+
 type caller =
   | Person of string
   | Keeper of string
   | Service of string
+
+let measurement_content_revision ~goal_id ~criterion_revision ~observed_value ~evidence =
+  let content = `List (List.map (fun s -> `String s)
+      [goal_id; criterion_revision; observed_value; evidence]) in
+  Agent_core_sha256.(digest_string (Yojson.Safe.to_string content) |> to_hex)
+
+let caller_id = function Person id | Keeper id | Service id -> id
 
 (* Who acted, as a row records it. *)
 type actor =
@@ -55,12 +73,8 @@ type t =
       ; evidence : string
       ; by : caller
       ; recorded_at : string
+      ; work : measurement_work option
       }
-
-let measurement_content_revision ~goal_id ~criterion_revision ~observed_value ~evidence =
-  let content = `List (List.map (fun s -> `String s)
-      [goal_id; criterion_revision; observed_value; evidence]) in
-  Agent_core_sha256.(digest_string (Yojson.Safe.to_string content) |> to_hex)
 
 let actor = function
   | Public_action { by; _ } | Criterion_edit { by } -> Caller by
@@ -174,6 +188,11 @@ let phase_changed ~(previous : Goal_document.goal) (goal : Goal_document.goal) c
   if previous.phase = goal.phase then None
   else Some (Goal_document.Phase, phase_payload ~previous goal cause)
 
+let measurement_work_to_yojson work =
+  `Assoc ["keeper", `String work.origin.keeper; "turn", Ids.Turn_ref.to_yojson work.origin.turn;
+          "prior_roots", Patchbay_causes.roots_to_yojson work.origin.prior_roots;
+          "content_revision", `String work.revision; "changed_content", `Bool work.changed_content]
+
 let encode ~(previous : Goal_document.goal) (goal : Goal_document.goal) = function
   | Phase_changed cause ->
       (match phase_changed ~previous goal cause with
@@ -200,18 +219,18 @@ let encode ~(previous : Goal_document.goal) (goal : Goal_document.goal) = functi
              ; "actor", actor_to_yojson (Criterion_review request_id)
              ]
              @ verdict_fields verdict) )
-  | Measured { measurement_id; criterion_revision; observed_value; evidence; by; recorded_at } ->
+  | Measured { measurement_id; criterion_revision; observed_value; evidence; by; recorded_at; work } ->
       Ok
         ( Goal_document.Measured
         , `Assoc
-            [ "measurement_id", `String measurement_id
+            ([ "measurement_id", `String measurement_id
             ; "goal_id", `String goal.id
             ; "criterion_revision", `String criterion_revision
             ; "observed_value", `String observed_value
             ; "evidence", `String evidence
             ; "actor", actor_to_yojson (Caller by)
             ; "recorded_at", `String recorded_at
-            ] )
+            ] @ Option.to_list (Option.map (fun w -> "turn_work", measurement_work_to_yojson w) work)) )
 
 (* A snapshot row: the Goal as committed, who wrote it and the store version
    the write took. *)
@@ -267,6 +286,7 @@ type ledger_row = {
   event_id : string;
   goal_id : string;
   recorded : recorded;
+  measurement_work : measurement_work option;
 }
 
 let is_text_value value = not (String.equal (String.trim value) "")
@@ -291,6 +311,44 @@ let actor_field payload =
        | Some kind -> Ok (kind, id)
        | None -> Error ("unknown actor kind " ^ kind))
   | None -> Error "actor is missing"
+
+let caller_of_payload payload =
+  let open Result.Syntax in
+  let* kind, id = actor_field payload in
+  match kind with
+  | Person_actor -> Ok (Person id)
+  | Keeper_actor -> Ok (Keeper id)
+  | Service_actor -> Ok (Service id)
+  | Verification_run_actor | Criterion_review_actor ->
+      Error "a measured row must name the caller that recorded it"
+
+let measurement_work_of_payload payload =
+  let open Result.Syntax in
+  let members = match payload with
+    | `Assoc members -> List.filter_map (fun (key, value) -> if String.equal key "turn_work" then Some value else None) members
+    | _ -> [] in
+  match members with
+  | [] -> Ok None
+  | [`Assoc fields] ->
+    (match List.sort (fun (a, _) (b, _) -> String.compare a b) fields with
+     | ["changed_content", `Bool changed_content; "content_revision", `String revision;
+        "keeper", `String keeper; "prior_roots", raw_roots; "turn", raw_turn] ->
+       let* actor = caller_of_payload payload in
+       (match actor with
+        | Keeper id when String.equal id keeper ->
+          let* turn = Ids.Turn_ref.of_yojson raw_turn in
+          let* prior_roots = Patchbay_causes.roots_of_yojson raw_roots in
+          let* goal_id = text_field payload "goal_id" in
+          let* criterion_revision = text_field payload "criterion_revision" in
+          let* observed_value = text_field payload "observed_value" in
+          let* evidence = text_field payload "evidence" in
+          let observed = measurement_content_revision ~goal_id ~criterion_revision ~observed_value ~evidence in
+          if String.equal revision observed then
+            Ok (Some { origin={keeper;turn;prior_roots}; revision; changed_content })
+          else Error "measurement turn evidence conflicts with its business revision"
+        | Keeper _ | Person _ | Service _ -> Error "measured turn producer differs from its authenticated caller")
+     | _ -> Error "invalid measured turn fields")
+  | _ -> Error "measured turn evidence must be one object"
 
 let outcome_field payload =
   let open Result.Syntax in
@@ -337,4 +395,15 @@ let ledger_row_of_line line =
         let* outcome = outcome_field event.payload in
         Ok (Criterion_reviewed_recorded { phase; criterion_revision; outcome })
   in
-  Ok { event_id = event.event_id; goal_id = event.goal_id; recorded }
+  let* measurement_work = match event.kind with
+    | Goal_document.Measured ->
+        let* work = measurement_work_of_payload event.payload in
+        (match work with
+         | None -> Ok None
+         | Some _ ->
+             let* measurement_id = text_field event.payload "measurement_id" in
+             let* goal_id = text_field event.payload "goal_id" in
+             if String.equal measurement_id event.event_id && String.equal goal_id event.goal_id
+             then Ok work else Error "measurement identity conflicts with the recorded work")
+    | Created | Updated | Phase | Edited | Proof_reopened | Criterion_reviewed -> Ok None in
+  Ok { event_id = event.event_id; goal_id = event.goal_id; recorded; measurement_work }

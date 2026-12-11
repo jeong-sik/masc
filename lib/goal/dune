@@ -11,11 +11,12 @@
  (name masc_goal)
  (public_name masc.masc_goal)
  (wrapped false)
- (private_modules goal_document)
+ (private_modules goal_document goal_measurement_snapshot)
  (libraries
   masc_types
   ; A Goal's criterion carries the typed measure.
   masc.goal_measure
+  masc.patchbay_causes
   masc.agent_core.digest
   ; The Goal id rule lives below the Goal store so the patchbay parser shares it.
   masc.goal_id_rule

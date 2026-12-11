@@ -31,7 +31,7 @@ type receipt = private {
 }
 (** The observation and immutable Goal returned by the same locked
     transaction. The Goal is the lifecycle state at recording, not a later
-    read or a completion judgment. Only the measurement is persisted. *)
+    read or a completion judgment. The measurement is committed in the Goal event outbox. *)
 
 type error =
   | Invalid_request of string
@@ -76,6 +76,9 @@ val projection :
 (** Observe a Goal and serialize that observation with
     {!observation_to_yojson}; the wire states and fields are unchanged. *)
 
+val set_turn_capture : (keeper:string -> Goal_event_row.writing_turn option) -> unit
+(** Resolve the authenticated Keeper against the invocation currently writing. *)
+
 val content_revision : t -> string
 (** Digest of the Goal, criterion revision, observed value and evidence. *)
 
@@ -96,12 +99,10 @@ val record :
     one never moves the phase. The receipt names that unchanged Goal from
     the transaction that recorded the observation.
 
-    The store keeps the latest observation under [actor]'s name. The same
-    Goal write queues a [measured] row naming [actor] in the goals.json
-    outbox, without changing the Goal row, and this call moves it to the
-    ledger; a move that fails waits for the maintenance pass. A Goal write
-    that fails after the store write answers [Store_error] and says the
-    observation was stored without its row (stages RFC section 7.11). *)
+    The Goal write commits the complete measured row before either view is
+    updated. Reads include committed rows awaiting delivery. The latest
+    snapshot and the ledger must both be durable before the outbox is
+    acknowledged. Restarting the drain reuses the original event identity. *)
 
 val remove_goal : Workspace_utils.config -> goal_id:string -> (unit, string) result
 (** Drop the observation of a deleted Goal, so the snapshot stays bounded by

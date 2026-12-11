@@ -2105,15 +2105,28 @@ let test_board_and_measure_content_are_attributable () =
   Fun.protect ~finally:B.reset_for_test (fun () ->
     ignore (Result.get_ok (B.init_jsonl ~base_path ~recipient_lookup:Masc_board_handlers.Recipient_lookup.none_declared ()));
     write_carry_patch ~config_root ~name:"committed"
-      [carry_cable ~id:"watch" ~from:"keeper:worker.out.turn_closed" ~to_:"keeper:audit.in.inbox"];
+      [ {|[[cables]]
+id = "measuring"
+from = "domain:tasks.out.task_submitted"
+to = "keeper:worker.in.inbox"
+wake = "now"
+when = "any"
+exclude_actor = false
+|}; carry_cable ~id:"watch" ~from:"keeper:worker.out.turn_closed" ~to_:"keeper:audit.in.inbox"];
+    List.iter (fun id -> emit ~config ~now:t0 (task_submitted ~event_id:id ~task_id:id))
+      ["selected-for-measurement"; "other-queued-work"];
+    List.iter (enqueue_causal_schedule ~base_path ~keeper_name) (read_schedules config);
+    let queue = Keeper_event_queue_persistence.pending_selections_result ~base_path ~keeper_name |> Result.get_ok in
+    let chosen = List.filter (fun sel -> selected_origin sel = Some "selected-for-measurement") queue in
+    Alcotest.(check int) "one of the two occurrences was actually selected" 1 (List.length chosen);
     let first_ids = ref [] and measurement_ids = ref [] in
-    let run n work =
+    let run selections n work =
       with_installed_runtime ~config (fun () ->
-        Patchbay_runtime.with_turn_causality ~keeper_name (fun () ->
+        Patchbay_runtime.with_selected_turn_causality ~keeper_name selections (fun () ->
           let turn = Ids.Turn_ref.make ~trace_id:"captured" ~absolute_turn:n in
-          let started, _ = Patchbay_runtime.on_keeper_turn_started ~config ~keeper_name ~turn in
+          let started, _ = Patchbay_runtime.on_keeper_turn_started_with_sources ~config ~keeper_name ~turn selections in
           work (); finish ~config keeper_name (Some Audit.Turn_substantive) started)) in
-    run 1 (fun () ->
+    run chosen 1 (fun () ->
       let post = Result.get_ok (B.create_post ~author:keeper_name ~content:"committed evidence"
           ~post_kind:Board.Automation_post ~visibility:Board.Public ()) in
       let post_id = Board.Post_id.to_string post.id in
@@ -2121,9 +2134,9 @@ let test_board_and_measure_content_are_attributable () =
           ~post_id ~author ~content:"another observation" ()) in
       let own = reply keeper_name in ignore (reply "different-author");
       let m = measure () in
-      first_ids := [post_id; Board.Comment_id.to_string own.id; m.id];
+      first_ids := ["selected-for-measurement"; post_id; Board.Comment_id.to_string own.id; m.id];
       measurement_ids := [m.id]);
-    run 2 (fun () -> let m = measure () in measurement_ids := !measurement_ids @ [m.id]);
+    run [] 2 (fun () -> let m = measure () in measurement_ids := !measurement_ids @ [m.id]);
     let roots row = Result.get_ok (Patchbay_engine.causal_roots_of_yojson (json_member "causes" row))
       |> List.map (fun (r : Patchbay_signal.causal_root) -> r.root_event_id) |> List.sort String.compare in
     (match read_carry_items (carry_path ~config_root "audit") with
@@ -2134,8 +2147,23 @@ let test_board_and_measure_content_are_attributable () =
     let measured = read_raw (Goal_store.goal_events_path config) |> String.split_on_char '\n'
       |> List.filter_map (fun l -> if String.trim l = "" then None else
         let row = Yojson.Safe.from_string l in
-        if json_member "event_type" row = `String "measured" then Some (json_member "event_id" row |> json_string) else None) in
-    Alcotest.(check (list string)) "each distinct measured row retained its recorded ID" !measurement_ids measured)
+        if json_member "event_type" row = `String "measured" then
+          Some (Goal_event_row.ledger_row_of_line l |> Result.get_ok) else None) in
+    Alcotest.(check (list string)) "each distinct measured row retained its recorded ID" !measurement_ids
+      (List.map (fun (row : Goal_event_row.ledger_row) -> row.event_id) measured);
+    let work = List.map (fun (row : Goal_event_row.ledger_row) -> Option.get row.measurement_work) measured in
+    match work with
+    | [first; repeated] ->
+      Alcotest.(check (list (triple string string string))) "the original selected receipt survives in Goal history"
+        ["selected-for-measurement","measuring","worker"]
+        (List.concat_map (fun (r : Patchbay_signal.causal_root) ->
+          List.map (fun (v : Patchbay_signal.cable_visit) -> r.root_event_id,v.cable_id,v.recipient) r.visits)
+          first.origin.prior_roots);
+      Alcotest.(check (pair int bool)) "the original changed measurement" (1,true)
+        (Ids.Turn_ref.absolute_turn first.origin.turn, first.changed_content);
+      Alcotest.(check (pair int bool)) "an independent later turn repeated the observation" (2,false)
+        (Ids.Turn_ref.absolute_turn repeated.origin.turn, repeated.changed_content)
+    | _ -> Alcotest.fail "two canonical measured rows required")
 
 let run_task_recovery_child operation base_path task_id =
   Eio_main.run @@ fun env ->

@@ -1,7 +1,7 @@
 /**
  * `3 Knowledge > World Memory & Librarian` Tab (`memory-tab.ts` — BRAND NEW!)
  *
- * - Wired to `GET /api/v1/memory/world` (`V2Envelope`, handles both MVCC DB & legacy ledger shapes per `#36`,
+ * - Wired to `GET /api/v1/memory/world` (`V2Envelope`, reads `world_memory.db` answers per `#36`,
  *   `/api/v1/memory/world`).
  * - Wired to `GET /api/v1/memory/diff?scope=world&window=24h|7d|30d` (ALWAYS passes `scope=world`,
  *   automatically synced to the global `timeWindow` signal!).
@@ -979,9 +979,6 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     <div className="kn-scroll-body">
       <div className="kn-toolbar wm-provenance">
         <div className="kn-chips">
-          ${world && html`<span className="kn-badge kn-badge--info">
-            ${world.sourceKind === 'world_memory_db' ? 'MVCC World DB' : 'Legacy Ledger'}
-          </span>`}
           ${world?.ledgerSha256 && html`
             <span className="mono kn-sub-id">
               sha256:${world.ledgerSha256.slice(0, 12)}

@@ -5,7 +5,7 @@
  * - Board: Signal-only classifier, Succession Chain folding, Zero-count emoji reaction collapse (`#29` V2).
  * - Librarian Wiki: V2Envelope types + sanitized Markdown (`marked` + `dompurify`) + CAS 409 diff helper (`diff`).
  * - Artifacts: Sandboxed HTML (`sandbox=""`), Markdown, and supported document previews.
- * - World Memory & Librarian: Handles both MVCC DB & legacy ledger shapes (`#36`), enforces `scope=world`
+ * - World Memory & Librarian: Reads `world_memory.db` answers (`#36`), enforces `scope=world`
  *   on `/api/v1/memory/diff`, Memory Flow `uPlot` series builder, and all 5 Librarian Recovery Acts.
  */
 
@@ -779,7 +779,6 @@ export interface WorldMvccSummary {
 }
 
 export interface WorldMemoryViewModel {
-  readonly sourceKind: 'world_memory_db' | 'legacy_ledger'
   readonly ledgerState: 'available' | 'missing'
   readonly ledgerSha256: string | null
   readonly claimsCount: number
@@ -811,10 +810,9 @@ export function decodeWorldMemory(raw: unknown): Result<WorldMemoryViewModel, st
   const ledgerState = raw.ledger_state === 'missing' ? 'missing' : raw.ledger_state === 'available' ? 'available' : null
   if (!ledgerState) return err(`알 수 없는 World Memory ledger_state: ${String(raw.ledger_state)}`)
 
-  const sourceKind = raw.source === 'world_memory_db' ? 'world_memory_db' : 'legacy_ledger'
   const inv = isRecord(raw.inventory) ? raw.inventory : {}
   const recent = isRecord(raw.recent_batches) ? raw.recent_batches : null
-  const observedRev = sourceKind === 'world_memory_db' && ledgerState === 'available' && recent?.status === 'available'
+  const observedRev = ledgerState === 'available' && recent?.status === 'available'
     ? asSafeInt(recent.last_committed_seq) : null
 
   let worldMvcc: WorldMvccSummary | null = null
@@ -911,7 +909,6 @@ export function decodeWorldMemory(raw: unknown): Result<WorldMemoryViewModel, st
   }
 
   return ok({
-    sourceKind,
     ledgerState,
     ledgerSha256: asNonEmptyString(inv.ledger_sha256),
     claimsCount: asSafeInt(inv.claims_count) ?? claims.length,

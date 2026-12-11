@@ -152,6 +152,7 @@ def playable_url(value):
 @dataclass(frozen=True)
 class Speech:
     text: str
+    speaker: str | None = None
 
 
 Segment = Speech | Track
@@ -165,12 +166,36 @@ def speech_voice(mac_voice: str | None, key_file: Path | None, voice_id: str | N
     return ElevenLabsVoice(key_file, voice_id)
 
 
+def panel_voices(config: bytes | None, voice: str | ElevenLabsVoice | None):
+    if config is None:
+        return {}
+    if not isinstance(voice, ElevenLabsVoice):
+        raise InvalidInput("Panel voices require an ElevenLabs configuration")
+    panel = fields(tomllib.loads(config.decode("utf-8")), ("voices",))["voices"]
+    return {text(name, "panel Keeper"): ElevenLabsVoice(voice.key_file, text(voice_id, "panel voice ID"))
+            for name, voice_id in object_value(panel, "voices").items()}
+
+
+def announcement(value, name):
+    if isinstance(value, str):
+        return [Speech(text(value, name))]
+    if not isinstance(value, list) or not value:
+        raise InvalidInput(f"{name} must be text or an ordered list of announcements")
+    speeches = []
+    for entry in value:
+        fields(entry, ("text",), ("speaker",))
+        speaker = text(entry["speaker"], "speaker") if "speaker" in entry else None
+        speeches.append(Speech(text(entry["text"], "text"), speaker))
+    return speeches
+
+
 class MacPlayer:
-    def __init__(self, voice: str | ElevenLabsVoice | None):
+    def __init__(self, voice: str | ElevenLabsVoice | None, panel=None):
         afplay = shutil.which("afplay", path=os.defpath)
         if afplay is None:
             raise InvalidInput("Radio DJ requires the macOS afplay player")
         self.afplay = afplay
+        self.guests = {name: guest.command(afplay) for name, guest in (panel or {}).items()}
         self.elevenlabs = isinstance(voice, ElevenLabsVoice)
         if isinstance(voice, ElevenLabsVoice):
             self.speech = voice.command(afplay)
@@ -192,13 +217,14 @@ class MacPlayer:
     def start(self, segment: Segment, catalog: Catalog, *, speech_log: Path):
         stdio = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
         match segment:
-            case Speech(value):
+            case Speech(value, speaker):
+                command = self.speech if speaker is None else self.guests[speaker]
                 with tempfile.TemporaryFile() as speech:
                     speech.write(value.encode("utf-8"))
                     speech.seek(0)
                     if self.elevenlabs:
-                        return ElevenLabsProcess(self.speech, speech, speech_log)
-                    return subprocess.Popen(self.speech, stdin=speech, **stdio)
+                        return ElevenLabsProcess(command, speech, speech_log)
+                    return subprocess.Popen(command, stdin=speech, **stdio)
             case Track():
                 return subprocess.Popen([self.afplay, str(catalog.audio_path(segment))],
                                         stdin=subprocess.DEVNULL, **stdio)
@@ -277,12 +303,13 @@ class Playback:
 
 
 class Radio:
-    def __init__(self, catalog, player, receipts, listener: Listener, soloist: Soloist | None = None):
+    def __init__(self, catalog, player, receipts, listener: Listener, soloist: Soloist | None = None, panel=()):
         self.catalog = catalog
         self.player = player
         self.receipts = receipts
         self.listener = listener
         self.soloist = soloist
+        self.panel = frozenset(panel)
         self.active: Playback | None = None
         self.receipts_unavailable = False
 
@@ -315,10 +342,12 @@ class Radio:
             if ("track_id" in entry) == ("url" in entry):
                 raise InvalidInput("Each segment needs exactly one of track_id or url")
             source = text(entry["track_id"], "track_id", 128) if "track_id" in entry else playable_url(entry["url"])
-            plan.append((text(entry["intro"], "intro"), source))
-        closing = text(args["closing"], "closing") if "closing" in args else None
+            intro = entry["intro"]
+            plan.append((intro, announcement(intro, "intro"), source))
+        closing = args.get("closing")
+        closing_speeches = announcement(closing, "closing") if "closing" in args else []
         digest = stable_id(title, [(intro, src if isinstance(src, str) else {"url": src.url})
-                                  for intro, src in plan], closing)
+                                  for intro, _, src in plan], closing)
         if self.receipts_unavailable:
             raise Refusal("receipt_unavailable", "The playback receipt must be recovered before starting again")
         previous = self.receipts.get(request)
@@ -332,7 +361,7 @@ class Radio:
         segments: list[Segment] = []
         needs_listener = False
         needs_soloist = False
-        for intro, source in plan:
+        for _, speeches, source in plan:
             if isinstance(source, ProviderTrack):
                 name = {Provider.APPLE_MUSIC: "Apple Music", Provider.YOUTUBE: "YouTube",
                         Provider.SPOTIFY: "Spotify"}[source.provider]
@@ -352,11 +381,14 @@ class Radio:
                     raise Refusal("apple_music_not_configured", "Configure a MusicKit developer token or use radio_link")
             else:
                 self.catalog.audio_path(track)
-            segments.extend((Speech(intro), track))
+            segments.extend(speeches)
+            segments.append(track)
         if needs_soloist and needs_listener:
             raise Refusal("mixed_streaming_providers", "Use a separate show for Spotify and browser players")
-        if closing is not None:
-            segments.append(Speech(closing))
+        segments.extend(closing_speeches)
+        if any(isinstance(segment, Speech) and segment.speaker is not None and segment.speaker not in self.panel
+               for segment in segments):
+            raise Refusal("panel_voice_missing", "Read radio_panel before selecting a guest speaker")
         playback = Playback(request)
         if needs_listener:
             try:

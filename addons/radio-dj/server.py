@@ -20,7 +20,7 @@ from protocol import (INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, decode_json, en
                       object_value, reply_id, stable_id, validate_json)
 from listener import Listener
 from media import provider_track
-from radio import Catalog, MacPlayer, Radio, Receipts, Refusal, Soloist, fields, speech_voice, text
+from radio import Catalog, MacPlayer, Radio, Receipts, Refusal, Soloist, fields, panel_voices, speech_voice, text
 
 
 def closed(properties, required=()):
@@ -30,13 +30,16 @@ def closed(properties, required=()):
 TEXT = {"type": "string", "minLength": 1}
 INDEX = {"type": "integer", "minimum": 0}
 REQUEST = {"request_id": TEXT}
+ANNOUNCEMENT = {"oneOf": [TEXT, {"type": "array", "minItems": 1, "items":
+                                 closed({"text": TEXT, "speaker": TEXT}, ("text",))}]}
 TOOLS = {
     "radio_catalog": ("List operator-listed tracks and their sources, newest release dates first. Filter by song/artist or exact genre and page with next_offset.",
                       closed({"query": TEXT, "genre": TEXT, "offset": INDEX}), True),
-    "radio_start": ("Accept a personal show. Supply intro and either track_id or a listener-supplied track URL for YouTube, Apple Music, or paired Spotify Soloist. Use a separate show for Spotify and browser players. Each intro plays first. Share listener_url when returned so the listener can play in the visible browser. Use the wake occurrence ID for scheduled shows. Check radio_status for playback.",
+    "radio_panel": ("List the Keeper names with configured guest voices for the Radio DJ show.", closed({}), True),
+    "radio_start": ("Accept a personal show. Supply intro and either track_id or a listener-supplied track URL for YouTube, Apple Music, or paired Spotify Soloist. An intro or closing can be plain DJ text or an ordered list of announcements with text and an optional speaker from radio_panel. Use a separate show for Spotify and browser players. Share listener_url when returned so the listener can play in the visible browser. Use the wake occurrence ID for scheduled shows. Check radio_status for playback.",
                     closed({**REQUEST, "title": TEXT, "tracks": {
-                        "type": "array", "minItems": 1, "items": closed({"intro": TEXT, "track_id": TEXT, "url": TEXT}, ("intro",))},
-                        "closing": TEXT}, ("request_id", "title", "tracks")), False),
+                        "type": "array", "minItems": 1, "items": closed({"intro": ANNOUNCEMENT, "track_id": TEXT, "url": TEXT}, ("intro",))},
+                        "closing": ANNOUNCEMENT}, ("request_id", "title", "tracks")), False),
     "radio_status": ("Read the latest show or its exact request ID. not_found means the ID has no receipt. accepted means queued locally. completed means all segments played or were explicitly skipped. See played, skipped, track_id and segment_index.",
                      closed(REQUEST), True),
     "radio_control": ("Stop the named show, or skip its currently playing song. Skip requires the exact segment_index from radio_status. Check status for settlement.",
@@ -97,6 +100,9 @@ class Worker:
         match name:
             case "radio_catalog":
                 return self.radio.catalog.page(args)
+            case "radio_panel":
+                fields(args, ())
+                return {"keepers": sorted(self.radio.panel)}
             case "radio_start":
                 return self.radio.start(args)
             case "radio_status":
@@ -211,6 +217,7 @@ def main(player_factory=MacPlayer):
     parser.add_argument("--voice")
     parser.add_argument("--elevenlabs-key-file", type=Path)
     parser.add_argument("--elevenlabs-voice-id")
+    parser.add_argument("--panel-voices", type=Path)
     parser.add_argument("--listener-port", type=int, default=0, metavar="PORT")
     parser.add_argument("--apple-music-token-file", type=Path)
     parser.add_argument("--spotify-soloist-dir", type=Path)
@@ -220,10 +227,12 @@ def main(player_factory=MacPlayer):
         parser.error("listener port must be between 0 and 65535")
     os.umask(0o077)
     catalog = Catalog(options.catalog.resolve(strict=True))
-    player = player_factory(speech_voice(options.voice, options.elevenlabs_key_file, options.elevenlabs_voice_id))
+    voice = speech_voice(options.voice, options.elevenlabs_key_file, options.elevenlabs_voice_id)
+    panel = panel_voices(options.panel_voices.read_bytes() if options.panel_voices else None, voice)
+    player = player_factory(voice, panel)
     listener = Listener(options.listener_port, options.apple_music_token_file)
     soloist = Soloist(options.spotify_soloist_dir) if options.spotify_soloist_dir is not None else None
-    worker = Worker(Radio(catalog, player, Receipts(options.state_dir), listener, soloist), options.keeper)
+    worker = Worker(Radio(catalog, player, Receipts(options.state_dir), listener, soloist, panel), options.keeper)
     asyncio.run(serve(worker, options.max_reply_bytes))
 
 

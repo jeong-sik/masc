@@ -50,6 +50,7 @@ sources=[]
 let with_declaration fn =
   let base_path = Filename.temp_dir "webhook-binding-" "" in
   Fun.protect ~finally:(fun () -> remove base_path) (fun () ->
+    Masc_test_deps.with_private_home ~root:base_path @@ fun () ->
     let packages = Filename.concat base_path "packages" in
     let directory = Filename.concat base_path "declarations" in
     List.iter (fun path -> Unix.mkdir path 0o700) [packages;directory];
@@ -221,6 +222,27 @@ let test_masc_webhook_wire () = with_declaration (fun ~base_path ~packages:_ ~di
   check bool "even a signed ambiguous envelope is not admitted" true
     (Result.is_error (W.authenticate ~inbound ~now:10. ~headers:["X-MASC-Signature",signature] ~body:duplicate)))
 
+(* A recovery snapshot contains only the connection's private grant files.
+   Never replace or delete the original account log to make a name reusable. *)
+let private_grant_snapshot base_path =
+  let root = Filename.concat (Common.masc_dir_from_base_path ~base_path) "secrets/webhook-keepers" in
+  let rec collect relative =
+    let path = if relative="" then root else Filename.concat root relative in
+    match (Unix.lstat path).Unix.st_kind with
+    | Unix.S_DIR -> Sys.readdir path |> Array.to_list |> List.sort String.compare
+        |> List.concat_map (fun name -> collect (if relative="" then name else Filename.concat relative name))
+    | Unix.S_REG -> [relative,In_channel.with_open_bin path In_channel.input_all]
+    | _ -> fail "private grant snapshot contains a non-regular entry" in
+  collect ""
+
+let restore_private_grants base_path rows =
+  let root = Filename.concat (Common.masc_dir_from_base_path ~base_path) "secrets/webhook-keepers" in
+  List.iter (fun (relative,bytes) ->
+    let path = Filename.concat root relative in
+    Fs_compat.mkdir_p (Filename.dirname path);
+    write path bytes;
+    Unix.chmod path 0o600) rows
+
 let test_personal_provision_and_name_reuse () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load d ->
   let module G = Lane_webhook_grant in
   let config = Workspace_utils.default_config base_path in
@@ -249,20 +271,37 @@ let test_personal_provision_and_name_reuse () = with_declaration (fun ~base_path
     check bool "old editor revision cannot provision new declaration" true
       (Result.is_error (G.provision ~config ~caller:(caller ()) ~keeper:"maker" ~declaration:changed
         ~binding_id:"send" ~expected_source_revision:d.source_revision ~key:"synthetic-key")));
-  Masc_test_rbac_fixture.with_fixture_eio ~base_path (fun accounts ->
-    Masc_test_rbac_fixture.create_person_keeper accounts ~owner:accounts.worker_user_id
-      ~keeper_id:"replacement-webhook-owner" ~engine_name:"maker";
-    let subject = G.keeper_subject "maker" |> ok in
-    check bool "same name has another canonical principal" true (Some subject <> !previous_subject);
-    check bool "replacement cannot inherit the previous key" true
-      (Result.is_error (G.read ~base_path ~subject ~declaration:d ~connection));
-    let previous = Option.get !previous_subject in
-    check bool "an old subject address does not bypass current authority" true
-      (Result.is_error (G.read ~base_path ~subject:previous ~declaration:d ~connection));
-    check bool "replacement can explicitly provision its own key" true
-      (Result.is_ok (provision (caller ()) "receive" "synthetic-replacement-key"));
-    check string "new principal reads only its newly approved bytes" "synthetic-replacement-key"
-      (G.read ~base_path ~subject ~declaration:d ~connection |> ok)))
+  let original_grants = private_grant_snapshot base_path in
+  let log_path = Authz_log.path_of_base_path ~base_path in
+  let original_log = In_channel.with_open_bin log_path In_channel.input_all in
+  with_declaration (fun ~base_path:replacement_base ~packages:_ ~directory:_ ~path:_ ~load:_ replacement_d ->
+    restore_private_grants replacement_base original_grants;
+    let replacement_config = Workspace_utils.default_config replacement_base in
+    let replacement_connection = List.hd replacement_d.webhooks in
+    Masc_test_rbac_fixture.with_fixture_eio ~base_path:replacement_base (fun accounts ->
+      Masc_test_rbac_fixture.create_person_keeper accounts ~owner:accounts.worker_user_id
+        ~keeper_id:"replacement-webhook-owner" ~engine_name:"maker";
+      let subject = G.keeper_subject "maker" |> ok in
+      check bool "same name has another canonical principal" true (Some subject <> !previous_subject);
+      check bool "replacement cannot inherit the restored previous key" true
+        (Result.is_error (G.read ~base_path:replacement_base ~subject
+          ~declaration:replacement_d ~connection:replacement_connection));
+      let previous = Option.get !previous_subject in
+      check bool "an old subject address does not bypass current authority" true
+        (Result.is_error (G.read ~base_path:replacement_base ~subject:previous
+          ~declaration:replacement_d ~connection:replacement_connection));
+      check bool "replacement can explicitly provision its own local connection" true
+        (Result.is_ok (G.provision ~config:replacement_config ~caller:(caller ()) ~keeper:"maker"
+          ~declaration:replacement_d ~binding_id:"receive" ~expected_source_revision:replacement_d.source_revision
+          ~key:"synthetic-replacement-key"));
+      check string "new principal reads only its newly approved bytes" "synthetic-replacement-key"
+        (G.read ~base_path:replacement_base ~subject ~declaration:replacement_d ~connection:replacement_connection |> ok);
+      let current = private_grant_snapshot replacement_base in
+      check bool "new approval did not overwrite the restored old principal's files" true
+        (List.for_all (fun row -> List.mem row current) original_grants)));
+  check bool "the original private grants remain unchanged" true (private_grant_snapshot base_path=original_grants);
+  check bool "the original authorization log remains unchanged" true
+    (In_channel.with_open_bin log_path In_channel.input_all=original_log))
 let with_env name value f =
   let previous = Sys.getenv_opt name in
   Unix.putenv name value;
@@ -306,6 +345,8 @@ let credential_request router ~meth ~headers ~body =
 let test_personal_http_method_and_csrf () =
   with_declaration (fun ~base_path ~packages ~directory:_ ~path:_ ~load:_ _ ->
     Eio_main.run (fun env ->
+      Masc_test_deps.with_server_eio_ready @@ fun () ->
+      Masc_test_deps.init_eio_clock env;
       let clock = Eio.Stdenv.clock env in
       Eio.Time.with_timeout_exn clock 15. (fun () -> Eio.Switch.run (fun sw ->
         Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env) ~clock
@@ -330,6 +371,7 @@ let test_personal_http_method_and_csrf () =
                 Fun.protect ~finally:(fun () -> Server_auth.For_testing.restore_server_state previous) (fun () ->
                   Server_auth.For_testing.restore_server_state
                     (Some (Mcp_server.For_testing.create_state ~base_path));
+                  Masc_test_deps.with_server_state_ready @@ fun () ->
                   let router = Server_routes_http_routes_keepers.add_routes ~sw ~clock (Http_server_eio.Router.create ()) in
                   let key = "synthetic-http-owner-key-do-not-echo" in
                   let body = Yojson.Safe.to_string (`Assoc ["installation_id",`String "installation";

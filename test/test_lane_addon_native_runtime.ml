@@ -54,7 +54,11 @@ let with_fixture run =
   Unix.putenv "PATH" (bin ^ ":" ^ Option.value ~default:"" previous);
   Fun.protect ~finally:(fun () ->
     (match previous with Some value -> Unix.putenv "PATH" value | None -> Unix.unsetenv "PATH");
-    remove root) (fun () -> Eio_main.run (fun env ->
+    remove root) (fun () ->
+    Masc_test_deps.with_private_home ~root @@ fun () ->
+    Eio_main.run (fun env ->
+    Masc_test_deps.with_server_eio_ready @@ fun () ->
+    Masc_test_deps.init_eio_clock env;
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     let clock = Eio.Stdenv.clock env in
     Eio.Time.with_timeout_exn clock 15. (fun () -> Eio.Switch.run (fun sw ->
@@ -513,6 +517,7 @@ when="any"
     let previous = Server_auth.For_testing.snapshot_server_state () in
     Fun.protect ~finally:(fun () -> Server_auth.For_testing.restore_server_state previous) (fun () ->
       Server_auth.For_testing.restore_server_state (Some (Mcp_server.For_testing.create_state ~base_path:root));
+      Masc_test_deps.with_server_state_ready @@ fun () ->
       let router = Server_routes_http_routes_lane_webhooks.add_routes (Http_server_eio.Router.create ()) in
       let body = {|{"delivery_id":"shipped-webhook-receipt","payload":{"message":"from the installed package connection"}}|} in
       let signature = Digestif.SHA256.(to_hex (hmac_string ~key body)) in

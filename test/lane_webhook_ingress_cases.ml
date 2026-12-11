@@ -95,7 +95,12 @@ let body_for protocol id payload =
 
 let cut_after_engine ~base_path =
   Eio_main.run (fun env ->
+    Masc_test_deps.with_server_eio_ready @@ fun () ->
+    Masc_test_deps.init_eio_clock env;
     Fs_compat.set_fs (Eio.Stdenv.fs env);
+    Eio.Switch.run (fun sw ->
+    Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env)
+      ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
     let config = Workspace.default_config base_path in
     let accept row =
       Runtime.receive_webhook_source ~config row |> engine;
@@ -103,11 +108,16 @@ let cut_after_engine ~base_path =
          SQLite transaction can acknowledge this receipt. *)
       Unix._exit 43 in
     ignore (Store.drain ~config ~accept |> disk);
-    fail "the original webhook had no pending custody to cut")
+    fail "the original webhook had no pending custody to cut")))
 
 let cut_on_schedule ~base_path ~store_path =
   Eio_main.run (fun env ->
+    Masc_test_deps.with_server_eio_ready @@ fun () ->
+    Masc_test_deps.init_eio_clock env;
     Fs_compat.set_fs (Eio.Stdenv.fs env);
+    Eio.Switch.run (fun sw ->
+    Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env)
+      ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
     let now_ms () = Masc_test_rbac_fixture.default_now_ms in
     let zone = Authz_zone.open_at_start ~changes:None ~now_ms
       ~log_path:(Authz_log.path_of_base_path ~base_path) ~store_path |> ok Authz_zone.open_error_to_string in
@@ -117,7 +127,7 @@ let cut_on_schedule ~base_path ~store_path =
          to the Patchbay receiver. The parent checks the actual persisted schedule. *)
       Schedule_store.install_change_observer (fun ~base_path:_ -> Unix._exit 44);
       Runtime.retry_pending_deliveries ~config:(Workspace.default_config base_path) |> engine;
-      fail "the original selected receiver never reached schedule publication"))
+      fail "the original selected receiver never reached schedule publication"))))
 
 let grant_sql config sql =
   let module Db = Masc_sqlite3.Sqlite3 in
@@ -140,6 +150,7 @@ let check_installed ~protocol ~await ~one_live ~reconcile clock config directory
   let saved = Server_auth.For_testing.snapshot_server_state () in
   Fun.protect ~finally:(fun () -> Server_auth.For_testing.restore_server_state saved) (fun () ->
     Server_auth.For_testing.restore_server_state (Some state);
+    Masc_test_deps.with_server_state_ready @@ fun () ->
     let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
     let manifest = Filename.concat base_path (installation ^ "-package.toml") in
     write manifest (Printf.sprintf {|id=%S
@@ -260,15 +271,33 @@ sources=[]
     (* The account log itself forbids rebinding an engine name. Reopen the
        real persisted delivery with a different isolated account zone which
        uses the same spelling for a distinct Person Keeper. *)
-    Masc_test_rbac_fixture.with_fixture (fun replacement ->
-      Masc_test_rbac_fixture.create_person_keeper replacement ~owner:replacement.admin_user_id
-        ~keeper_id:"other-webhook-recipient" ~engine_name:target;
-      let other = Lane_webhook_binding.keeper_subject target |> ok Lane_webhook_binding.error_to_string in
-      check bool "the re-opened name has another immutable recipient" true (other <> original_subject);
-      recover ();
-      check int "an intervening account cannot take the selected carry" 0 (count target);
-      check bool "a failed grant never lets the new account read the signed body" true
-        (Store.owned_body ~config ~access:(Keeper target) ~event_id |> disk = None));
+    let replacement_base = Filename.temp_dir "webhook-reopened-account-" "" |> Unix.realpath in
+    Fun.protect ~finally:(fun () -> Fs_compat.remove_tree replacement_base) (fun () ->
+      Masc_test_deps.with_private_home ~root:replacement_base @@ fun () ->
+      let replacement_root = Filename.concat replacement_base ".masc/config" in
+      Masc_test_deps.with_process_env "MASC_BASE_PATH" (Some replacement_base) @@ fun () ->
+      Masc_test_deps.with_process_env "MASC_CONFIG_DIR" (Some replacement_root) @@ fun () ->
+      let replacement_config = Workspace.default_config replacement_base in
+      let database = Store.database_path replacement_config in
+      Fs_compat.mkdir_p (Filename.dirname database);
+      (* SQLite's own snapshot includes committed WAL contents. Restore the
+         existing private evidence and exact pending recipients, not an account
+         log or authority invented for the original workspace. *)
+      let quoted = String.concat "''" (String.split_on_char '\'' database) in
+      grant_sql config ("VACUUM INTO '" ^ quoted ^ "'");
+      Unix.chmod database 0o600;
+      write (Runtime.state_file_path ~config_root:replacement_root) (read engine_file);
+      Masc_test_rbac_fixture.with_fixture ~base_path:replacement_base (fun replacement ->
+        Masc_test_rbac_fixture.create_person_keeper replacement ~owner:replacement.admin_user_id
+          ~keeper_id:"other-webhook-recipient" ~engine_name:target;
+        let other = Lane_webhook_binding.keeper_subject target |> ok Lane_webhook_binding.error_to_string in
+        check bool "the re-opened name has another immutable recipient" true (other <> original_subject);
+        Runtime.retry_pending_deliveries ~config:replacement_config |> engine;
+        let replacement_carry = Runtime.carry_file_path ~config_root:replacement_root ~keeper_name:target |> disk in
+        check bool "the replacement account cannot take the restored selected carry" false (Sys.file_exists replacement_carry);
+        check bool "a failed grant never lets the new account read the restored signed body" true
+          (Store.owned_body ~config:replacement_config ~access:(Keeper target) ~event_id |> disk = None)));
+    check int "testing a restored account did not publish the original carry" 0 (count target);
     (match protocol with
      | Config.Masc_v1 -> ()
      | Standard_v1 ->

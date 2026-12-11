@@ -77,6 +77,7 @@ let keeper_call config name args =
 let with_fixture f =
   let root = Filename.temp_dir "lane-editor-" "" |> Unix.realpath in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
+    Masc_test_deps.with_private_home ~root @@ fun () ->
     let config_root = Filename.concat root ".masc/config" in
     let directory = Filename.concat config_root "lane-addons" in
     Fs_compat.mkdir_p directory;
@@ -84,6 +85,8 @@ let with_fixture f =
     with_env "MASC_CONFIG_DIR" config_root (fun () ->
       with_env "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" "true" (fun () ->
         Eio_main.run (fun env ->
+          Masc_test_deps.with_server_eio_ready @@ fun () ->
+          Masc_test_deps.init_eio_clock env;
           Fs_compat.set_fs (Eio.Stdenv.fs env);
           let clock = Eio.Stdenv.clock env in
           Eio.Time.with_timeout_exn clock 15. (fun () -> Eio.Switch.run (fun sw ->

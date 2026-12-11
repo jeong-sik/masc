@@ -223,11 +223,6 @@ let completion ~task = completion_for ("task", task)
 let rows_committed = "rows-tell-reader", [ "addon_output", "desk/composer:rows" ]
 let delivery = list (pair string (list (pair string string)))
 
-let with_server_eio_ready f =
-  let was_ready = Eio_guard.is_ready () in
-  Eio_guard.enable ();
-  Fun.protect ~finally:(fun () -> if not was_ready then Eio_guard.disable ()) f
-
 (* A declared installation [composer] on run [desk] with a live worker, the
    patch above, and the runtime installed as the server installs it. *)
 let with_chain ?(manifest = manifest) ?(declaration = declaration)
@@ -235,6 +230,7 @@ let with_chain ?(manifest = manifest) ?(declaration = declaration)
     ?(with_runtime = fun ~root:_ ~env:_ ~sw:_ f -> f ()) f =
   let root = Filename.temp_dir "patchbay-addon-act-" "" |> Unix.realpath in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
+    Masc_test_deps.with_private_home ~root @@ fun () ->
     let config_root = Filename.concat root ".masc/config" in
     let directory = Filename.concat config_root "lane-addons" in
     write (Filename.concat root ".masc/package.toml") manifest;
@@ -244,7 +240,7 @@ let with_chain ?(manifest = manifest) ?(declaration = declaration)
     with_env "MASC_CONFIG_DIR" config_root (fun () ->
     with_env "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" "true" (fun () ->
       Eio_main.run (fun env ->
-        with_server_eio_ready @@ fun () ->
+        Masc_test_deps.with_server_eio_ready @@ fun () ->
         Fs_compat.set_fs (Eio.Stdenv.fs env);
         let clock = Eio.Stdenv.clock env in
         Eio.Time.with_timeout_exn clock 20. (fun () -> Eio.Switch.run (fun sw ->

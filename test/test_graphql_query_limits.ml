@@ -280,7 +280,15 @@ let test_fragments_open_no_level () =
    carry that many field selections. Each spread of a wide fragment expands to
    those counted fields again, and that is the expansion the budget bounds. *)
 let wide_fragment_document ~spreads ~fields =
-  let selected = String.concat " " (List.init fields (fun _ -> "__typename")) in
+  (* Distinct response keys keep the merge pair budget out of the way: one
+     response key repeated [fields] times asks for every pair of them, which is
+     [fields] * ([fields] - 1) / 2 merge visits and passes the merge budget long
+     before the visit budget is in question. What this test measures is the
+     field visit budget, so each selection gets its own alias. *)
+  let selected =
+    String.concat " "
+      (List.init fields (fun i -> Printf.sprintf "f%d: __typename" i))
+  in
   let spread = String.concat " " (List.init spreads (fun _ -> "...Wide")) in
   String.concat "\n"
     [ Printf.sprintf "{ __schema { %s } }" spread

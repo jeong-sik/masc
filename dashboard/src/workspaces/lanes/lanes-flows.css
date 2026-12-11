@@ -48,9 +48,10 @@
   padding: var(--sp-2);
 }
 
-/* The name's button. Its ::after covers the row, so the whole row opens the patch, and the focus ring is drawn
-   around the row it opens. The pane sits over everything in the row, a blinking lamp included: an element
-   whose opacity animates below 1 would otherwise be painted over the pane and take the click. */
+/* The name's button. Its ::after covers the row, so a click in the row opens the patch, and the focus ring is
+   drawn around the row it opens. The pane sits over everything in the row but a Keeper's station, a blinking
+   lamp included: an element whose opacity animates below 1 would otherwise be painted over the pane and take
+   the click. */
 .ln-flow-open {
   min-width: 0;
   padding: 0;
@@ -215,6 +216,23 @@
   font-size: var(--fs-11);
   font-weight: 600;
 }
+
+/* A Keeper's station is a button of its own. It is drawn over the row's pane, so a click on it opens the
+   Keeper and a click anywhere else in the row still opens the patch. */
+button.ln-flow-station {
+  position: relative;
+  z-index: 2;
+  text-align: left;
+  cursor: pointer;
+}
+
+button.ln-flow-station:hover { border-color: var(--line-3); background: var(--bg-3); }
+button.ln-flow-station:hover .ln-flow-station-name { text-decoration: underline; }
+
+/* The row lights up and underlines its name while a click would open the patch. Over a Keeper's station the
+   click opens the Keeper, so the row goes back to how it rests and the station alone lights up. */
+.ln-flow:has(button.ln-flow-station:hover) { background: var(--bg-1); }
+.ln-flow:has(button.ln-flow-station:hover) .ln-flow-name { text-decoration: none; }
 
 /* Inside a station the lamp is the dot and its word; the station is the frame. */
 .ln-flow-station .ln-lamps {

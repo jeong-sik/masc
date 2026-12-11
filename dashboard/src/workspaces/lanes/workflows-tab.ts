@@ -34,7 +34,7 @@ import { resourceCache, RETAINED_VALUE_NOTE, type FetchReason, type Observed } f
 import { getRelayEnvironment } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
 import type { Result } from '../../lib/result'
-import { ROUTE } from '../../routes/paths'
+import { keeperPath, ROUTE } from '../../routes/paths'
 import { currentRoute, navigate, routeAddress } from '../../routes/router'
 import {
   NO_FLEET_TURN_PREVIEWS,
@@ -973,6 +973,7 @@ function WorkflowsTabBoard(props: {
       offOpen=${props.offFlowsOpen}
       onOffOpenChange=${props.onOffFlowsOpenChange}
       onOpenPatch=${props.onOpenPatch}
+      onOpenKeeper=${(name: string) => onNavigate(keeperPath(name, 'chat'))}
       onOpenPatchbay=${() => onNavigate(lanesViewPath('patchbay'))}
     />
   `

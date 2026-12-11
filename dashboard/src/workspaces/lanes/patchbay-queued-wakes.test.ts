@@ -342,6 +342,7 @@ describe('a flow row says which of its wakes a Keeper has not taken yet', () => 
         offOpen: false,
         onOffOpenChange: () => undefined,
         onOpenPatch: () => undefined,
+        onOpenKeeper: () => undefined,
         onOpenPatchbay: () => undefined,
       }))
 

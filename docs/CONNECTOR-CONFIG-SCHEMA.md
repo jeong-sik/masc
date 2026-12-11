@@ -321,6 +321,7 @@ Slack-specific setup:
 2. **Socket Mode** → enable → generate App-Level Token with `connections:write` → `xapp-…`.
 3. **OAuth & Permissions** → Bot Token Scopes: `chat:write`, `app_mentions:read`, `im:history`, `im:read`, `reactions:write` → install → `xoxb-…`. `reactions:write` lets `keeper_surface_react` call `reactions.add`; an app installed without it answers `missing_scope` until it is reinstalled.
 4. **Event Subscriptions** → enable → subscribe bot events: `app_mention`, `message.im`, `agent_session_stopped`.
+5. **Interactivity & Shortcuts** → enable. Over Socket Mode no request URL is needed. Feedback button clicks arrive as `interactive` envelopes.
 
 A Slack turn marks its reply's agent session `processing` with
 `agents.sessions.setStatus` (scope `chat:write`) when it starts and `active`
@@ -347,6 +348,18 @@ answer deletes its stream. A channel stream names its recipient (the user and
 workspace of the message the turn answers); a reply with no thread or no
 recipient is a plain `chat.postMessage` (`lib/gate/slack_chat_stream.ml`,
 `lib/keeper/keeper_chat_slack_cards.ml`).
+
+The answer carries feedback buttons (`context_actions` with
+`feedback_buttons`) under its last piece. Each button's `value` names the
+Keeper, the turn and the rating (`lib/gate/slack_feedback.ml`). A click
+increments `masc_slack_feedback_total{keeper, rating}` and writes one log line
+with the Keeper, the turn and the rating; nothing is stored, and the click
+starts no turn. A click counts only when its channel belongs to the Keeper the
+button names (the channel row, else the workspace's direct-messages row): a
+bot can post buttons with any value. Every click counts, so one person
+pressing twice counts twice. A status, a notice and a turn without an answer
+carry no buttons, and neither does a message sent because Slack refused a
+stream call.
 
 ### Telegram (native long polling)
 

@@ -539,9 +539,16 @@ type stream_end =
   | Failed of error
 
 (* Whether the reply's first piece went out on the stream. *)
+(* Why the reply's first piece goes as a plain message. *)
+type plain_reason =
+  | No_stream
+  | After_refusal
+      (* Slack refused a stream call that may have carried the feedback
+         buttons, so the message goes without them. *)
+
 type head_delivery =
   | Head_sent of (unit, error) result
-  | Head_not_sent
+  | Head_not_sent of plain_reason
 
 let markdown_chunk text =
   Slack_chat_stream.Markdown_text
@@ -735,6 +742,7 @@ let card_id (task : Slack_chat_stream.task) = task.id
 let closed_cards tasks = List.filter (fun task -> not (card_is_open task)) tasks
 
 let adapter_loop_with_transport
+    ~keeper_name
     ~(events : Keeper_chat_events.t)
     ?stream_transport
     ~(send_plain : content:string -> (unit, error) result)
@@ -758,6 +766,8 @@ let adapter_loop_with_transport
      that carried it failed. The next call on their message carries them. *)
   let unsent = ref [] in
   let draft = ref Keeper_chat_reply_draft.empty in
+  (* The turn Reply_details names: the feedback buttons rate it. *)
+  let answer_turn = ref None in
   let acc_blocks = ref [] in
   let ownership = ref (Keeper_chat_response_ownership.create ()) in
   (* Reply_details said an external effect settled the turn: the effect
@@ -1018,30 +1028,40 @@ let adapter_loop_with_transport
        | Failed error -> Error error)
     | None, _ | Some _, None -> send_blocks ~content:"" ~blocks
   in
-  let deliver_reply ~reply ~event_blocks =
+  (* [feedback] goes under the answer's last piece. *)
+  let deliver_reply ~reply ~event_blocks ~feedback =
     match reply_pieces reply with
     | [] -> deliver_blocks ~blocks:event_blocks
     | head :: rest ->
       let blocks = media_blocks_of_text head @ event_blocks in
+      let head_feedback =
+        match rest with
+        | [] -> feedback
+        | _ :: _ -> []
+      in
       let head_delivery =
         match stream_transport, current_stream (), !stream with
         | Some transport, Some (ts, card_ids), _ ->
           (match
              finish_stream transport ~ts ~card_ids ~chunks:[ markdown_chunk head ]
-               ~blocks
+               ~blocks:(blocks @ head_feedback)
            with
            | Ended_as_asked -> Head_sent (Ok ())
-           | Refused -> Head_not_sent
+           | Refused -> Head_not_sent After_refusal
            | Failed error -> Head_sent (Error error))
         | Some transport, None, Not_started ->
           (match transport.start_stream ~chunks:[ markdown_chunk head ] with
            | Ok ts ->
              stream := Open { ts; card_ids = [] };
-             (match finish_stream transport ~ts ~card_ids:[] ~chunks:[] ~blocks with
+             (match
+                finish_stream transport ~ts ~card_ids:[] ~chunks:[]
+                  ~blocks:(blocks @ head_feedback)
+              with
               | Ended_as_asked -> Head_sent (Ok ())
               | Refused ->
                 (* The answer is on the message; the blocks Slack did not
-                   take go on their own. *)
+                   take go on their own, without the buttons it may have
+                   refused. *)
                 (match blocks with
                  | [] -> Head_sent (Ok ())
                  | _ :: _ -> Head_sent (send_blocks ~content:"" ~blocks))
@@ -1057,18 +1077,40 @@ let adapter_loop_with_transport
              (match stream_refusal error with
               | Ended_by_slack | Applied_nothing ->
                 stream_failed ~call:"chat.startStream" error;
-                Head_not_sent
+                Head_not_sent No_stream
               | Maybe_applied error -> Head_sent (Error error)))
         | None, _, _
         | Some _, None, (Open _ | Stopped_by_user _ | Finished | Unavailable) ->
-          Head_not_sent
+          Head_not_sent No_stream
+      in
+      let kept_feedback =
+        match head_delivery with
+        | Head_sent _ | Head_not_sent No_stream -> feedback
+        | Head_not_sent After_refusal -> []
+      in
+      let rec post_rest result = function
+        | [] -> result
+        | [ last ] ->
+          (match result with
+           | Error _ -> result
+           | Ok () ->
+             send_blocks ~content:last
+               ~blocks:(content_blocks_of_text last @ kept_feedback))
+        | piece :: more -> post_rest (post_piece result piece) more
       in
       (match head_delivery with
-       | Head_sent result -> List.fold_left post_piece result rest
-       | Head_not_sent ->
-         List.fold_left post_piece
+       | Head_sent result -> post_rest result rest
+       | Head_not_sent reason ->
+         let head_feedback =
+           match reason, rest with
+           | No_stream, [] -> feedback
+           | No_stream, _ :: _ | After_refusal, ([] | _ :: _) -> []
+         in
+         post_rest
            (send_blocks ~content:head
-              ~blocks:(final_message_blocks ~content:head ~event_blocks))
+              ~blocks:
+                (final_message_blocks ~content:head
+                   ~event_blocks:(event_blocks @ head_feedback)))
            rest)
   in
   let deliver_notice notice =
@@ -1150,13 +1192,27 @@ let adapter_loop_with_transport
            | Keeper_turn_outcome.Input_restart
            | Keeper_turn_outcome.Awaiting_gate_approval -> false);
         draft := Keeper_chat_reply_draft.settle !draft details;
+        answer_turn := Some details.turn_ref;
         loop ()
     | Run_finished { run_id = _ } ->
         let event_blocks = List.rev !acc_blocks in
         let result =
           match Keeper_chat_reply_draft.final !draft with
           | Some (Keeper_chat_blocks.Connector_text reply) ->
-            deliver_reply ~reply ~event_blocks
+            (* The answer, and only the answer, can be rated. *)
+            let feedback =
+              match !answer_turn with
+              | None -> []
+              | Some turn ->
+                (match Slack_feedback.buttons_block ~keeper_name ~turn with
+                 | Some block -> [ block ]
+                 | None ->
+                   Log.Keeper.warn
+                     "keeper_chat_slack: no feedback buttons for %s: the value passes Slack's limit"
+                     (Ids.Turn_ref.to_string turn);
+                   [])
+            in
+            deliver_reply ~reply ~event_blocks ~feedback
           | Some (Keeper_chat_blocks.Connector_status status) ->
             (* The status stands in for the turn's text as a block of its
                own. *)
@@ -1200,6 +1256,7 @@ let adapter_loop_with_transport
         tool_trail := Keeper_chat_tool_trail.create ();
         cards := Keeper_chat_slack_cards.create ();
         draft := Keeper_chat_reply_draft.empty;
+        answer_turn := None;
         acc_blocks := [];
         ownership := Keeper_chat_response_ownership.create ();
         loop ()
@@ -1311,8 +1368,8 @@ let stream_recipient ~direct_messages_team_id ~team_id ~user_id =
     Some (Slack_chat_stream.Channel_member { user_id; team_id })
   | None, (Some _ | None) -> None
 
-let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient ~events ?base_url
-    ?on_send_result () =
+let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient ~keeper_name ~events
+    ?base_url ?on_send_result () =
   let set_activity_status =
     match thread_ts with
     | Some thread_ts ->
@@ -1355,7 +1412,7 @@ let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient ~events ?base_url
       send_message ~clock ?thread_ts ~token ~channel ~content ())
     ~send_blocks:(fun ~content ~blocks ->
       send_message_with_blocks ~clock ?thread_ts ~token ~channel ~content ~blocks ())
-    ~events ?set_activity_status ?base_url ?on_send_result ()
+    ~keeper_name ~events ?set_activity_status ?base_url ?on_send_result ()
 
 module For_testing = struct
   type nonrec stream_transport = stream_transport =

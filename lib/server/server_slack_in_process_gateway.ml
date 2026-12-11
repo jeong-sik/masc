@@ -547,6 +547,9 @@ let accept_event ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id
   | Gw.Agent_session_stopped _ ->
     (* [submit_event] stops the session itself; a stop starts no turn. *)
     None
+  | Gw.Feedback_given _ ->
+    (* [submit_event] counts the click itself; a rating starts no turn. *)
+    None
   | Gw.Ignored_event _ ->
     Slack_observability.record_gateway_event ~route:Slack_observability.Control
       Slack_observability.Ignored;
@@ -572,7 +575,7 @@ let resolve_event_identity ?user_directory (ev : Gw.slack_event) =
        in
        Gw.Message_create { message with user_name }
      | Gw.App_mention _ | Gw.Reaction_added _ | Gw.Agent_session_stopped _
-     | Gw.Ignored_event _ -> ev)
+     | Gw.Feedback_given _ | Gw.Ignored_event _ -> ev)
 
 (* Mention rendering (issues #28376, #28401): [<@U…>] escapes become [@label]
    before the text reaches keeper prompts and durable transcripts. It waits
@@ -602,7 +605,8 @@ let rewrite_event_mentions ?user_directory ?bot_user_id ~keeper_name
     Gw.Message_create { message with text = rewrite text }
   | Gw.App_mention ({ text; _ } as mention) ->
     Gw.App_mention { mention with text = rewrite text }
-  | Gw.Reaction_added _ | Gw.Agent_session_stopped _ | Gw.Ignored_event _ -> ev
+  | Gw.Reaction_added _ | Gw.Agent_session_stopped _ | Gw.Feedback_given _
+  | Gw.Ignored_event _ -> ev
 
 (* What the directory found, written down, and what it did not find, read back.
 
@@ -631,7 +635,7 @@ let remember_resolved_names ~base_dir (ev : Gw.slack_event) =
        | None -> ev
        | Some name -> Gw.Message_create { message with user_name = Some name }))
   | Gw.App_mention _ | Gw.Reaction_added _ | Gw.Agent_session_stopped _
-  | Gw.Ignored_event _ -> ev
+  | Gw.Feedback_given _ | Gw.Ignored_event _ -> ev
 
 let accepted_receipt (accepted : accepted_inbound) =
   let* _ = accepted.attention_event_id |> Result.map_error (fun detail -> Gw.Retryable_refusal detail) in
@@ -729,7 +733,8 @@ let submit_event ?deliver ?team_id ?user_directory ?bot_user_id ingress
                  finish_ambient_original ~base_dir ~keeper_name:accepted.keeper_name
                    ~matched:accepted.matched ~team_id
                    ~channel_id ~thread_ts ~ts:event_id ~user_id original
-               | Gw.Reaction_added _ | Gw.Agent_session_stopped _ | Gw.Ignored_event _ ->
+               | Gw.Reaction_added _ | Gw.Agent_session_stopped _ | Gw.Feedback_given _
+               | Gw.Ignored_event _ ->
                  ingress_refusal "expected original Slack message")
         in
         (match receipt with
@@ -768,6 +773,31 @@ let submit_event ?deliver ?team_id ?user_directory ?bot_user_id ingress
   | Gw.Agent_session_stopped { channel_id; thread_ts; event_ts; team_id = event_team_id } ->
     stop_agent_session ~base_dir ~channel_id ~thread_ts ~pressed_at:event_ts
       ~event_team_id
+  | Gw.Feedback_given { feedback; channel_id; message_ts; team_id = event_team_id } ->
+    (* Counted, not stored: only operator metrics read a rating (RFC
+       a-slack-app-is-one-keepers-agent §3.5). A bot can post buttons with
+       any value, so a rating counts only for the Keeper the channel belongs
+       to, found the way a session stop finds it. *)
+    (match State.resolve_session_keeper_result ~channel_id ~team_id:event_team_id with
+     | Error reason ->
+       let detail = Channel_gate_binding_store.binding_store_error_to_string reason in
+       Log.Server.error "Slack feedback binding unavailable channel=%s: %s" channel_id detail;
+       ingress_refusal detail
+     | Ok None -> Ok (Gw.Intentionally_ignored Gw.Unbound_channel)
+     | Ok (Some resolution)
+       when not (String.equal resolution.State.keeper_name feedback.keeper_name) ->
+       Log.Server.warn
+         "Slack feedback not counted: it names keeper=%s but channel=%s belongs to %s"
+         feedback.keeper_name channel_id resolution.State.keeper_name;
+       Ok (Gw.Intentionally_ignored Gw.Observational_event)
+     | Ok (Some _) ->
+       Slack_observability.record_feedback feedback;
+       Log.Server.info "Slack feedback keeper=%s turn=%s rating=%s channel=%s message=%s"
+         feedback.keeper_name
+         (Ids.Turn_ref.to_string feedback.turn)
+         (Slack_feedback.rating_label feedback.rating)
+         channel_id message_ts;
+       Ok (Gw.Intentionally_ignored Gw.Observational_event))
   | Gw.Reaction_added _ | Gw.Ignored_event _ ->
     ignore (accept_event ~resolved_binding:None ~dispatch_for_delivery ~base_dir ~team_id ev);
     Ok (Gw.Intentionally_ignored Gw.Observational_event)
@@ -829,8 +859,9 @@ let on_ambient ~recover_triggered ?team_id ?user_directory ?bot_user_id ~base_di
       ~conversation ~event_team_id ()
   | Gw.Message_create {bot_id=Some _;_} | Gw.App_mention _ ->
     Ok (Gw.Intentionally_ignored Gw.Bot_echo)
-  | Gw.Agent_session_stopped _ ->
-    (* Unreachable: the FSM emits a stop on the triggered lane only. *)
+  | Gw.Agent_session_stopped _ | Gw.Feedback_given _ ->
+    (* Unreachable: the FSM emits a stop and a rating on the triggered lane
+       only. *)
     Ok (Gw.Intentionally_ignored Gw.Observational_event)
   | Gw.Reaction_added _ ->
     Slack_observability.record_gateway_event ~route:Slack_observability.Ambient

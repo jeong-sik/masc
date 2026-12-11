@@ -773,6 +773,89 @@ let test_the_stop_button_reaches_the_host () =
         [ "emit_event" ] (step_wire ~policy wire_stop))
     [ S.Mention_only; S.User_only "UOWNER" ]
 
+(* RFC §3.5: a feedback click under a Keeper's answer reaches the host,
+   naming the Keeper, the turn and the rating its button carried. Other
+   interactive payloads are acknowledged and go no further. The wire shape
+   is the one the test app received (#58443). *)
+let feedback_turn = Ids.Turn_ref.make ~trace_id:"trace-7" ~absolute_turn:3
+
+let clicked_value rating =
+  match Slack_feedback.buttons_block ~keeper_name:"sol" ~turn:feedback_turn with
+  | None -> fail "the buttons fit Slack's limit"
+  | Some block ->
+    let button =
+      match rating with
+      | Slack_feedback.Good -> "positive_button"
+      | Slack_feedback.Bad -> "negative_button"
+    in
+    Yojson.Safe.Util.(
+      block |> member "elements" |> index 0 |> member button |> member "value"
+      |> to_string)
+
+let wire_interactive ?(action_id = Slack_feedback.action_id) ~action_type ~value () =
+  `Assoc
+    [ ("type", `String "interactive")
+    ; ("envelope_id", `String "ECLICK")
+    ; ( "payload"
+      , `Assoc
+          [ ("type", `String "block_actions")
+          ; ("user", `Assoc [ ("id", `String "U9") ])
+          ; ("team", `Assoc [ ("id", `String "T1") ])
+          ; ( "container"
+            , `Assoc
+                [ ("type", `String "message")
+                ; ("message_ts", `String "1700000020.000100")
+                ; ("channel_id", `String "D1")
+                ; ("thread_ts", `String "1700000000.000700")
+                ] )
+          ; ( "actions"
+            , `List
+                [ `Assoc
+                    [ ("type", `String action_type)
+                    ; ("action_id", `String action_id)
+                    ; ("value", `String value)
+                    ] ] )
+          ] )
+    ]
+
+let test_a_feedback_click_reaches_the_host () =
+  List.iter
+    (fun rating ->
+      let wire =
+        wire_interactive ~action_type:"feedback_buttons" ~value:(clicked_value rating) ()
+      in
+      (match S.parse_envelope ~bot_user_id:None wire with
+       | Ok
+           { S.event =
+               Some (S.Feedback_given { feedback; channel_id; message_ts; team_id })
+           ; _ } ->
+         check string "the Keeper that answered" "sol" feedback.keeper_name;
+         check string "the turn it answered" "trace-7#3"
+           (Ids.Turn_ref.to_string feedback.turn);
+         check string "the rating"
+           (Slack_feedback.rating_label rating)
+           (Slack_feedback.rating_label feedback.rating);
+         check string "the answer's channel" "D1" channel_id;
+         check string "the answer" "1700000020.000100" message_ts;
+         check (option string) "the payload's workspace" (Some "T1") team_id
+       | Ok _ -> fail "a feedback click decodes as feedback"
+       | Error e -> failf "feedback parse error: %s" e);
+      check (list string) "a click reaches the host under any policy"
+        [ "emit_event" ] (step_wire ~policy:(S.User_only "UOWNER") wire))
+    [ Slack_feedback.Good; Slack_feedback.Bad ];
+  check (list string) "another block action is acknowledged only" [ "send_ack"; "log" ]
+    (step_wire ~policy:S.All
+       (wire_interactive ~action_type:"button" ~value:"anything" ()));
+  check (list string) "another app's feedback buttons are acknowledged only"
+    [ "send_ack"; "log" ]
+    (step_wire ~policy:S.All
+       (wire_interactive ~action_id:"probe_feedback" ~action_type:"feedback_buttons"
+          ~value:(clicked_value Slack_feedback.Good) ()));
+  check (list string) "a value masc did not write is acknowledged only"
+    [ "send_ack"; "log" ]
+    (step_wire ~policy:S.All
+       (wire_interactive ~action_type:"feedback_buttons" ~value:"probe:good" ()))
+
 let test_a_group_dm_still_needs_a_mention () =
   check (list string) "a group DM is answered like a channel" [ "emit_ambient" ]
     (step_wire ~policy:S.Mention_only
@@ -853,6 +936,8 @@ let () =
             test_a_group_dm_still_needs_a_mention
         ; test_case "an unknown channel_type is not a DM" `Quick
             test_an_unknown_channel_type_is_not_a_dm
+        ; test_case "a feedback click reaches the host" `Quick
+            test_a_feedback_click_reaches_the_host
         ; test_case "the stop button reaches the host" `Quick
             test_the_stop_button_reaches_the_host
         ]

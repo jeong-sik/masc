@@ -21,6 +21,7 @@ type envelope_kind =
   | Events_api_env
   | Disconnect_env of { reason : string }
   | Reconnect_env
+  | Interactive_env
   | Ignored_env of string
 
 type file_access =
@@ -76,6 +77,12 @@ type slack_event =
       { channel_id : string
       ; thread_ts : string
       ; event_ts : string
+      ; team_id : string option
+      }
+  | Feedback_given of
+      { feedback : Slack_feedback.t
+      ; channel_id : string
+      ; message_ts : string
       ; team_id : string option
       }
   | Ignored_event of string
@@ -208,6 +215,9 @@ let passes_policy (cfg : config) = function
     (* The policy chooses which messages start turns. The stop button is not
        a message: it reaches only work that answers its own thread. *)
     true
+  | Feedback_given _ ->
+    (* A rating starts no turn; whoever pressed it, it is counted. *)
+    true
   | Ignored_event _ -> false
 ;;
 
@@ -265,6 +275,7 @@ let step t ~now_mono input =
       | Some (Reaction_added _)
       | Some (App_mention _)
       | Some (Agent_session_stopped _)
+      | Some (Feedback_given _)
       | Some (Ignored_event _)
       | None ->
         []
@@ -284,8 +295,18 @@ let step t ~now_mono input =
   | Connected, Envelope_received ({ kind = Reconnect_env; envelope_id; _ } as env) ->
     let t, delay = enter_reconnect_pending t ~now_mono ~reason:"reconnect envelope" in
     (t, ack_effect env @ [ Close_wss; Schedule_backoff { delay_ms = delay } ])
+  | Connected, Envelope_received ({ kind = Interactive_env; event; envelope_id } as env) ->
+    (match event with
+     | Some (Feedback_given _ as e) ->
+       (* The host counts the click, then its receipt ACKs the envelope. *)
+       (t, [ Emit_event { envelope_id; event = e } ])
+     | Some (Ignored_event reason) ->
+       (t, ack_effect env @ log `Info ("slack interactive payload ignored: " ^ reason))
+     | Some (Message_create _ | App_mention _ | Reaction_added _ | Agent_session_stopped _)
+     | None ->
+       (t, ack_effect env))
   | Connected, Envelope_received ({ kind = Ignored_env _; envelope_id } as env) ->
-    (* Envelope type we don't surface (slash_commands, interactive): ack only. *)
+    (* Envelope type we don't surface (slash_commands): ack only. *)
     (t, ack_effect env)
   | (Disconnected | Awaiting_hello | Connected | Reconnect_pending _), Envelope_parse_error msg ->
     (t, log `Warn ("envelope parse error: " ^ msg))
@@ -525,6 +546,42 @@ let decode_events_api_payload ~bot_user_id payload =
   | other -> Ok (Ignored_event other)
 ;;
 
+(* An [interactive] payload. Only a click on masc's feedback buttons is
+   surfaced: the first [feedback_buttons] action with masc's [action_id] in a
+   [block_actions] payload, under the message [container] names. *)
+let decode_interactive_payload payload =
+  match string_field "type" payload with
+  | "block_actions" ->
+    let actions =
+      match Json_util.assoc_member_opt "actions" payload with
+      | Some (`List actions) -> actions
+      | Some _ | None -> []
+    in
+    let is_feedback action =
+      String.equal (string_field "type" action) "feedback_buttons"
+      && String.equal (string_field "action_id" action) Slack_feedback.action_id
+    in
+    let team_id =
+      match object_field "team" payload with
+      | Ok team -> string_field_opt "id" team
+      | Error _ -> None
+    in
+    (match List.find_opt is_feedback actions, object_field "container" payload with
+     | None, (Ok _ | Error _) -> Ignored_event "block_actions"
+     | Some _, Error e -> Ignored_event ("feedback_buttons " ^ e)
+     | Some action, Ok container ->
+       let channel_id = string_field "channel_id" container in
+       let message_ts = string_field "message_ts" container in
+       (match Slack_feedback.of_value (string_field "value" action) with
+        | Error e -> Ignored_event ("feedback_buttons value: " ^ e)
+        | Ok feedback ->
+          if String.equal channel_id "" || String.equal message_ts "" then
+            Ignored_event "feedback_buttons container missing channel_id/message_ts"
+          else Feedback_given { feedback; channel_id; message_ts; team_id }))
+  | "" -> Ignored_event "interactive payload missing {type}"
+  | other -> Ignored_event ("interactive." ^ other)
+;;
+
 (* A Slack Socket Mode envelope is { type; envelope_id?; payload? }. For
    events_api, [payload] is the normal Events API wrapper and [payload.event]
    is the real event object. *)
@@ -547,7 +604,16 @@ let parse_envelope ~bot_user_id json =
         (match decode_events_api_payload ~bot_user_id payload with
          | Error e -> Error ("events_api decode failed: " ^ e)
          | Ok event -> Ok { kind = Events_api_env; envelope_id; event = Some event }))
-  | "slash_commands" | "interactive" -> Ok { kind = Ignored_env type_str; envelope_id; event = None }
+  | "interactive" ->
+    (* A payload this gateway cannot read is acked and ignored: Slack would
+       otherwise send the same click again and show the person an error. *)
+    let event =
+      match object_field "payload" json with
+      | Error e -> Ignored_event ("interactive envelope " ^ e)
+      | Ok payload -> decode_interactive_payload payload
+    in
+    Ok { kind = Interactive_env; envelope_id; event = Some event }
+  | "slash_commands" -> Ok { kind = Ignored_env type_str; envelope_id; event = None }
   | "" -> Error "envelope missing {type}"
   | other -> Error (Printf.sprintf "unknown envelope type: %S" other)
 ;;

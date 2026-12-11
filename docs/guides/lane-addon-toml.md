@@ -126,6 +126,11 @@ Keeper 전용 가시성을 위층 Lane 출력에서만 물려받는 선언도 �
 `command = ["masc-dos-addon-worker", "--base-path", "{state_dir}"]`가 그 예다.
 `{state_dir}`가 없거나 둘 이상이거나, 인자 하나가 정확히 `{state_dir}`인데 패키지가 ephemeral이거나 컨테이너이면 manifest를 읽을 때 거절한다.
 
+`command`의 실행 파일 뒤 인자 하나가 정확히 `{max_reply_bytes}`이면 호스트는 그 인자를 `[resources] max_reply_bytes` 값으로 바꿔 워커를 시작한다.
+host process와 컨테이너 모두 같다. 워커는 호스트가 답을 읽는 한도를 이 값으로 안다.
+`command = ["masc-dos-addon-worker", "--base-path", "{state_dir}", "--max-reply-bytes", "{max_reply_bytes}"]`가 그 예다.
+실행 파일 자리에 `{max_reply_bytes}`를 두면 manifest를 읽을 때 거절한다.
+
 디렉터리는 `<lane-addons 저장소>/native-state/<해시>/state`다. 같은 디렉터리의 `owner` 파일에 설치 ID와 패키지 ID가 적히고 워커는 `state`만 받는다.
 다른 설치가 만든 디렉터리, 소유자 표시가 없고 내용이 있는 디렉터리, 심볼릭 링크는 재사용하지 않고 거절한다. 호스트는 이 디렉터리를 지우지 않는다.
 이 위치는 workspace 안에 있어서 workspace를 옮기면 상태도 같이 옮겨진다. 설치 선언 ID나 패키지 ID를 바꾸면 다른 디렉터리를 쓴다.

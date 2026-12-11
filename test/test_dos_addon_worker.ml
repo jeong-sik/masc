@@ -5,6 +5,9 @@ module Client = Mcp_protocol_eio.Generic_client.Make (Transport)
 module S = Mcp_protocol.Mcp_types
 module C = Machine_controller_contract
 let unwrap = function Ok value -> value | Error message -> fail message
+(* The DOS package's resources.max_reply_bytes: the worker sizes its replies
+   to it and the client reads them under it. *)
+let max_reply_bytes = 4194304
 let data result = Option.value ~default:`Null result.S.structured_content
 let member name result = Yojson.Safe.Util.member name (data result)
 
@@ -82,12 +85,12 @@ let test_stdio_controller () =
           let request_source, request_sink = Eio_unix.pipe sw in
           let response_source, response_sink = Eio_unix.pipe sw in
           Eio.Fiber.first
-            (fun () -> Mcp_protocol_eio.Server.run (Dos_addon_worker.create ~base_path ())
+            (fun () -> Mcp_protocol_eio.Server.run (Dos_addon_worker.create ~base_path ~max_reply_bytes ())
               ~stdin:request_source ~stdout:response_sink ~clock:(Eio.Stdenv.clock env) ())
             (fun () ->
               (* Match the DOS package reply envelope, which includes RGB artifacts. *)
               let transport = Transport.create ~stdin:response_source ~stdout:request_sink
-                ~max_size:4194304 () in
+                ~max_size:max_reply_bytes () in
               let client = Client.create ~transport ~clock:(Eio.Stdenv.clock env) () in
               ignore (unwrap (Client.initialize client ~client_name:"worker-fixture" ~client_version:"1"));
               let tools = unwrap (Client.list_tools_all client) in
@@ -320,11 +323,11 @@ let with_worker_after ~base_path setup run_client =
           let request_source, request_sink = Eio_unix.pipe sw in
           let response_source, response_sink = Eio_unix.pipe sw in
           Eio.Fiber.first
-            (fun () -> Mcp_protocol_eio.Server.run (Dos_addon_worker.create ~base_path ())
+            (fun () -> Mcp_protocol_eio.Server.run (Dos_addon_worker.create ~base_path ~max_reply_bytes ())
               ~stdin:request_source ~stdout:response_sink ~clock:(Eio.Stdenv.clock env) ())
             (fun () ->
               let transport = Transport.create ~stdin:response_source ~stdout:request_sink
-                ~max_size:4194304 () in
+                ~max_size:max_reply_bytes () in
               let client = Client.create ~transport ~clock:(Eio.Stdenv.clock env) () in
               ignore (unwrap (Client.initialize client ~client_name:"worker-fixture"
                 ~client_version:"1"));

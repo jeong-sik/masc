@@ -404,7 +404,9 @@ let start ~sw ~clock ~control_timeout_sec ~mgr ~installation_id ~instance_id ~(p
     let* () = Lane_addon_slot.claim port ~name ~instance_id ~mine ~is_live_instance
       |> Result.map_error (fun failure -> Lifecycle failure) in
     run ~operation:"create"
-      (Engine.create_arguments container ~command:package.command ~name ~instance_id ~state_owner:mine
+      (Engine.create_arguments container
+         ~command:(Lane_addon_types.with_max_reply_bytes package package.command)
+         ~name ~instance_id ~state_owner:mine
          ~image:(Engine.image_create_reference image ~requested:container.image)
          ~scope ~package_mount ~state_mounts:state_mount) in
   let* created = match Lane_addon_slot.proven port ~expected:engine

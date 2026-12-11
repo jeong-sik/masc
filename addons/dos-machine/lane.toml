@@ -1,10 +1,10 @@
 id = "dos-machine"
-revision = "0.2.6"
+revision = "0.2.7"
 title = "DOS machine"
 ui_category = "execution_environment"
 contributions = ["observe"]
-image = "masc-lane-dos-machine:0.2.6"
-command = ["/usr/local/bin/masc-dos-addon-worker", "--base-path", "/state"]
+image = "masc-lane-dos-machine:0.2.7"
+command = ["/usr/local/bin/masc-dos-addon-worker", "--base-path", "/state", "--max-reply-bytes", "{max_reply_bytes}"]
 
 [world.skills]
 directory = "skills"

@@ -441,6 +441,11 @@ let load ~path =
           if whole = 0 then Ok ()
           else Error (Printf.sprintf "%s is replaced only in the command of a persistent host_process package"
             state_directory_placeholder) in
+    let* () = match command with
+      | executable :: _ when String.equal executable max_reply_bytes_placeholder ->
+          Error (Printf.sprintf "%s is replaced only in the arguments after the executable"
+            max_reply_bytes_placeholder)
+      | _ :: _ | [] -> Ok () in
     if command = [] || List.exists (fun arg -> String.trim arg = "" || String.contains arg '\000') command
     then Error "command requires non-blank argv entries without NUL"
     else if contributions = [] then Error "at least one contribution is required"

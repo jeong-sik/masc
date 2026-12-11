@@ -105,6 +105,12 @@ let with_state_directory ~directory command = match command with
   | [] -> []
   | executable :: arguments -> executable :: List.map (fun argument ->
       if String.equal argument state_directory_placeholder then directory else argument) arguments
+let max_reply_bytes_placeholder = "{max_reply_bytes}"
+let with_max_reply_bytes package command = match command with
+  | [] -> []
+  | executable :: arguments -> executable :: List.map (fun argument ->
+      if String.equal argument max_reply_bytes_placeholder then string_of_int (max_reply_bytes package)
+      else argument) arguments
 let validate_exported_tools ~action_tool names =
   if action_tool = Some operator_tool then
     Error "private control port cannot be an action tool"

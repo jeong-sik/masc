@@ -439,6 +439,38 @@ contributions = ["observe"]
   ignore (accepted "persistent container package"
     (load container ~persistent:true {|["worker", "--base-path", "/state"]|})))
 
+(* A worker learns the host's reply limit from its command: the host puts the
+   package's max_reply_bytes where {max_reply_bytes} stands, in either
+   execution, and never runs the placeholder as the executable. *)
+let a_worker_receives_its_reply_limit_as_an_argument () = with_directory (fun _root packages _directory ->
+  let path = Filename.concat packages "reply-limit.toml" in
+  let load (runtime, resources) command =
+    write path (Printf.sprintf {|id = "reply-limit"
+revision = "fixture-1"
+title = "Reply limit"
+%s
+command = %s
+contributions = ["observe"]
+[resources]
+%s
+|} runtime command resources);
+    Lane_addon_manifest.load ~path in
+  let host = ("runtime = \"host_process\"", "max_reply_bytes = 4096") in
+  let container = ("image = \"example:1\"",
+    "cpus = 1\nmemory_bytes = 67108864\npids = 16\nmax_reply_bytes = 8192") in
+  List.iter (fun (label, execution, limit) ->
+    match load execution {|["worker", "--max-reply-bytes", "{max_reply_bytes}"]|} with
+    | Error error -> fail (label ^ ": " ^ Lane_addon_manifest.error_to_string error)
+    | Ok package ->
+        check (list string) (label ^ ": the manifest keeps the placeholder")
+          ["worker"; "--max-reply-bytes"; Lane_addon_types.max_reply_bytes_placeholder] package.command;
+        check (list string) (label ^ ": the host puts the package's limit where it stands")
+          ["worker"; "--max-reply-bytes"; limit]
+          (Lane_addon_types.with_max_reply_bytes package package.command))
+    ["a host process", host, "4096"; "a container", container, "8192"];
+  check bool "the executable is not a place for the limit" true
+    (Result.is_error (load host {|["{max_reply_bytes}", "worker"]|})))
+
 (* The host manifests of the DOS and MSX machines run the same workers as their
    container manifests. A revision, tool or port change to one fails here until
    the other follows; they differ in execution and in how the worker is told
@@ -1595,6 +1627,7 @@ let () = run "Lane Add-on declarative composition"
      test_case "shipped DOS chain packages declare enforceable binding contracts" `Quick shipped_dos_chain_declares_binding_contracts;
      test_case "the output-statistics host manifest differs only in execution" `Quick output_statistics_host_manifest_differs_only_in_execution;
      test_case "a persistent host process receives its state directory as one argument" `Quick native_persistent_state_is_a_declared_argument;
+     test_case "a worker receives its reply limit as an argument" `Quick a_worker_receives_its_reply_limit_as_an_argument;
      test_case "the DOS and MSX host manifests differ only in execution and state argument" `Quick machine_host_manifests_differ_only_in_execution_and_state_argument;
      test_case "the shipped operator quiz declaration loads with its manifest" `Quick shipped_operator_quiz_declaration_loads;
      test_case "the operator quiz worker speaks the host contract" `Quick operator_quiz_worker_speaks_the_host_contract;

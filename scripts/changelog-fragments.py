@@ -312,13 +312,24 @@ def single_terminal_citation(bullet: str, number: str) -> str:
     terminal "(#N)" of its CHANGELOG bullet, so a folded bullet always ends
     with one. A bare "#N" standing at the very end is parenthesized where it
     stands, and a "(#N)" written earlier in the bullet is taken out so that
-    the appended one is not its second. A number named inside the sentence
-    ("a build before #N") is a passing mention and is left as written.
+    the appended one is not its second. A terminal joint list that names the
+    number after another ("(#347, #348)" in 348.md) moves it to the front,
+    since the first number of that list is the one that owns the bullet. A
+    number named inside the sentence ("a build before #N") is a passing
+    mention and is left as written.
     """
     bare = BARE_OWNER_TAIL.search(bullet)
     if bare is not None and bare.group(1) == number:
         bullet = f"{bullet[:bare.start()]}(#{number}){bare.group(2)}"
     owner = OWNER_CITE.search(bullet)
+    if owner is not None and owner.group(1) != number:
+        close = bullet.index(")", owner.start())
+        items = bullet[owner.start() + 1:close].split(", ")
+        own = f"#{number}"
+        if own in items:
+            items = [own, *(item for item in items if item != own)]
+            bullet = f"{bullet[:owner.start()]}({', '.join(items)}){bullet[close + 1:]}"
+            owner = OWNER_CITE.search(bullet)
     terminal = (
         owner.start()
         if owner is not None and owner.group(1) == number

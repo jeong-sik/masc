@@ -354,6 +354,19 @@ class FoldCitationTests(unittest.TestCase):
         self.assertIn("- Keep the receipts of past moves (#301).\n", content)
         self.assertEqual(content.count("#301"), 1)
 
+    def test_own_number_later_in_a_joint_list_moves_to_its_front(self) -> None:
+        # Review of #58496: 348.md ending "(#347, #348)." folded as
+        # "… (#347, #348). (#348)".
+        content = self.fold(
+            "348",
+            "### Changed\n\n- Set it in runtime.toml (#347, #348).\n",
+        )
+        self.assertIn("- Set it in runtime.toml (#348, #347).\n", content)
+        self.assertEqual(content.count("#348"), 1)
+        owners, _ = CF.index_entries(content.splitlines())
+        self.assertIn(348, owners)
+        self.assertNotIn(347, owners)
+
     def test_citation_written_earlier_in_the_bullet_moves_to_its_end(self) -> None:
         # v0.83.59 folded #58413 as "… \"slack direct messages —\" (#58413). The
         # direct-messages file … a presence failure (#58413)".

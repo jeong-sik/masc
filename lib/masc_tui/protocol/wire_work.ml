@@ -15,8 +15,12 @@ let task_link_goal_path ~task_id =
   "/api/v1/tasks/" ^ percent_encode (String.trim task_id) ^ "/link-goal"
 
 let verification_requests_path ~view ~limit ~offset =
-  Printf.sprintf "/api/v1/verification/requests?view=%s&limit=%d&offset=%d"
-    (percent_encode view) (max 1 limit) (max 0 offset)
+  Verification_requests_graphql_query.get_path
+    ~view:
+      (match view with
+       | `Pending -> Verification_requests_graphql_t.Requests_awaiting
+       | `All -> Verification_requests_graphql_t.Requests_all)
+    ~limit:(max 1 limit) ~offset:(max 0 offset)
 
 let verification_verdict_path = "/api/v1/verification/verdict"
 
@@ -1276,7 +1280,7 @@ type review_observation = {
   actor : string;
 }
 
-type submission_gap = Submission_unreported | Submission_unavailable of string
+type submission_gap = Submission_unavailable of string
 
 type submitted_evidence = Submitted of string list | Submission_gap of submission_gap
 
@@ -1319,73 +1323,65 @@ let other_evidence_error request =
   match request.submitted_evidence, request.evidence_projection_error with
   | Submission_gap (Submission_unavailable reason), Some aggregate
     when String.equal reason aggregate -> None
-  | (Submitted _ | Submission_gap (Submission_unreported | Submission_unavailable _)),
-    aggregate -> aggregate
+  | (Submitted _ | Submission_gap (Submission_unavailable _)), aggregate ->
+      aggregate
 
-let decode_submitted_evidence json aggregate_error =
-  let key = "submitted_evidence" in
-  let error_key = "submitted_evidence_error" in
-  match optional_nonblank_string json error_key with
-  | Error reason | Ok (Some reason) -> Submission_gap (Submission_unavailable reason)
-  | Ok None ->
-      match member key json with
-      | `Null -> Submission_gap Submission_unreported
-      | _ ->
-          match optional_string_list json key with
-          | Error reason -> Submission_gap (Submission_unavailable reason)
-          | Ok [] when not (has_field json error_key) ->
-              (match aggregate_error with
-               | Some reason -> Submission_gap (Submission_unavailable reason)
-               | None -> Submitted [])
-          | Ok lines -> Submitted lines
+(* The server says whether the list could be read in its own field, so an
+   empty list with no error is an empty list. *)
+let submitted_evidence_of_graphql ~error lines =
+  match error with
+  | Some reason -> Submission_gap (Submission_unavailable reason)
+  | None -> Submitted lines
 
 type operator_verdict =
   | Verdict_approve
   | Verdict_reject of { reason : string }
 
-let review_observation_state_of_string raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "unobserved" -> Some Review_unobserved
-  | "running" -> Some Review_running
-  | "approved" -> Some Review_approved
-  | "rejected" -> Some Review_rejected
-  | "unavailable" -> Some Review_unavailable
-  | "not_reviewed" -> Some Review_not_reviewed
-  | "commit_failed" -> Some Review_commit_failed
-  | "execution_pending" -> Some Review_execution_pending
-  | "execution_repair_required" -> Some Review_execution_repair_required
-  | "failed" -> Some Review_failed
-  | "cancelled" -> Some Review_cancelled
-  | "superseded" -> Some Review_superseded
-  | _ -> None
+let review_state_of_graphql = function
+  | Verification_requests_graphql_t.Review_state_unobserved -> Review_unobserved
+  | Review_state_running -> Review_running
+  | Review_state_approved -> Review_approved
+  | Review_state_rejected -> Review_rejected
+  | Review_state_unavailable -> Review_unavailable
+  | Review_state_not_reviewed -> Review_not_reviewed
+  | Review_state_commit_failed -> Review_commit_failed
+  | Review_state_execution_pending -> Review_execution_pending
+  | Review_state_execution_repair_required -> Review_execution_repair_required
+  | Review_state_failed -> Review_failed
+  | Review_state_cancelled -> Review_cancelled
+  | Review_state_superseded -> Review_superseded
 
-let decode_review_observation json =
-  let* state =
-    decode_enum ~field:"state" review_observation_state_of_string json
-  in
-  let* detail = required_string_field json "detail" in
-  let* actor = required_string_field json "actor" in
-  Ok { state; detail; actor }
+let nonblank_text ~what raw =
+  let trimmed = String.trim raw in
+  if String.equal trimmed "" then
+    Error (Printf.sprintf "verification request %s must not be blank" what)
+  else Ok trimmed
 
-let decode_verification_request json =
-  let* request_id = required_nonblank_string json "request_id" in
-  let* task_id = required_nonblank_string json "task_id" in
-  let* task_title = required_nonblank_string json "task_title" in
-  let* submitted_by = required_nonblank_string json "submitted_by" in
-  let* created_at_unix = decode_optional_timestamp_unix json "created_at" in
-  let* completion_contract = optional_string_list json "completion_contract" in
-  let* required_artifacts = optional_string_list json "required_artifacts" in
-  let* evidence_projection_error =
-    optional_nonblank_string json "evidence_projection_error"
+(* A blank text is no text: the server fills a field it has nothing to say
+   about with the empty string. *)
+let optional_text = function
+  | None -> None
+  | Some raw ->
+      let trimmed = String.trim raw in
+      if String.equal trimmed "" then None else Some trimmed
+
+let decode_verification_request (r : Verification_requests_graphql_t.request) =
+  let* request_id = nonblank_text ~what:"requestId" r.request_id in
+  let* task_id = nonblank_text ~what:"taskId" r.task_id in
+  let* task_title = nonblank_text ~what:"taskTitle" r.task_title in
+  let* submitted_by = nonblank_text ~what:"submittedBy" r.submitted_by in
+  let* created_at_unix =
+    if String.equal (String.trim r.created_at) "" then Ok None
+    else
+      let* ts = parse_rfc3339_unix r.created_at in
+      Ok (Some ts)
   in
-  let submitted_evidence = decode_submitted_evidence json evidence_projection_error in
-  let* review_observation =
-    match optional_object_field json "review_observation" with
-    | Ok None -> Ok None
-    | Ok (Some obs) ->
-        let* decoded = decode_review_observation obs in
-        Ok (Some decoded)
-    | Error _ as err -> err
+  let review_observation : review_observation option =
+    Some
+      { state = review_state_of_graphql r.review.state
+      ; detail = r.review.detail
+      ; actor = r.review.actor
+      }
   in
   Ok
     {
@@ -1394,10 +1390,13 @@ let decode_verification_request json =
       task_title;
       submitted_by;
       created_at_unix;
-      completion_contract;
-      required_artifacts;
-      submitted_evidence;
-      evidence_projection_error;
+      completion_contract = r.completion_contract;
+      required_artifacts = r.required_artifacts;
+      submitted_evidence =
+        submitted_evidence_of_graphql
+          ~error:(optional_text r.submitted_evidence_error)
+          r.submitted_evidence;
+      evidence_projection_error = optional_text r.evidence_projection_error;
       review_observation;
     }
 
@@ -1417,29 +1416,53 @@ type verification_snapshot = {
   coverage : verification_coverage;
 }
 
-(* The endpoint can report a backlog read failure and verification record
+(* The query can report a backlog read failure and verification record
    coverage in the same receipt. The All view carries no backlog fields. *)
 let decode_verification_snapshot json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* backlog_error = optional_nonblank_string body "backlog_error" in
-  let* backlog_recovery = optional_nonblank_string body "backlog_recovery" in
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Verification_requests_graphql_t.query_root) =
+    try
+      Ok
+        (Verification_requests_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string normalized))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("verification requests GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("verification requests GraphQL JSON error: " ^ msg)
+  in
+  let page = root.verification_requests in
   let backlog_issue =
-    match backlog_error with
+    match optional_text page.backlog_error with
     | Some reason -> Some (Backlog_unreadable reason)
-    | None -> Option.map (fun reason -> Backlog_recovered reason) backlog_recovery
+    | None ->
+        Option.map
+          (fun reason -> Backlog_recovered reason)
+          (optional_text page.backlog_recovery)
   in
-  let* items = required_list_field body "requests" in
-  let* requests = decode_list "requests" decode_verification_request items in
-  let optional_count key =
-    let* count = optional_int_field body key in
-    if Option.exists (fun n -> n < 0) count then
-      Error (Printf.sprintf "field '%s' must be non-negative" key)
-    else Ok count
+  let* requests =
+    decode_list "requests" decode_verification_request page.requests
   in
-  let* awaiting_unresolved_total = optional_count "awaiting_unresolved_total" in
-  let* unreadable_total = optional_count "unreadable_total" in
-  let* truncated = decode_bool_field_or body "truncated" ~default:false in
-  Ok { requests; coverage = { backlog_issue; awaiting_unresolved_total; unreadable_total; truncated } }
+  let non_negative key = function
+    | Some n when n < 0 ->
+        Error (Printf.sprintf "field '%s' must be non-negative" key)
+    | count -> Ok count
+  in
+  let* awaiting_unresolved_total =
+    non_negative "awaitingUnresolvedTotal" page.awaiting_unresolved_total
+  in
+  let* unreadable_total =
+    non_negative "unreadableTotal" (Some page.unreadable_total)
+  in
+  Ok
+    { requests
+    ; coverage =
+        { backlog_issue
+        ; awaiting_unresolved_total
+        ; unreadable_total
+        ; truncated = page.truncated
+        }
+    }
 
 let encode_verification_verdict ~task_id ~verification_id ~verdict ~notes =
   (* Strict allowlist: [task_id; verification_id; verdict; reason; notes]. *)

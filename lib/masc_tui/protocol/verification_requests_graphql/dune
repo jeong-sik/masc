@@ -1,0 +1,11 @@
+(rule
+ (targets verification_requests_graphql_t.ml verification_requests_graphql_t.mli)
+ (deps verification_requests_graphql.atd)
+ (action
+  (run atdgen -t %{deps})))
+
+(rule
+ (targets verification_requests_graphql_j.ml verification_requests_graphql_j.mli)
+ (deps verification_requests_graphql.atd)
+ (action
+  (run atdgen -j -j-std %{deps})))

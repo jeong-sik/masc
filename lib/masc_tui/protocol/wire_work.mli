@@ -10,7 +10,7 @@ val goal_confirmation_path : string
 val goal_confirmation_get_path : goal_id:string -> string
 val task_link_goal_path : task_id:string -> string
 val verification_requests_path :
-  view:string -> limit:int -> offset:int -> string
+  view:[ `Pending | `All ] -> limit:int -> offset:int -> string
 val verification_verdict_path : string
 val schedules_path : ?cursor:string -> unit -> string
 val keeper_asks_path : ?keeper:string -> ?include_resolved:bool -> unit -> string
@@ -341,7 +341,7 @@ type review_observation = {
   actor : string;
 }
 
-type submission_gap = Submission_unreported | Submission_unavailable of string
+type submission_gap = Submission_unavailable of string
 
 type submitted_evidence = Submitted of string list | Submission_gap of submission_gap
 
@@ -379,9 +379,6 @@ val submitted_evidence_json : submitted_evidence -> Yojson.Safe.t
 type operator_verdict =
   | Verdict_approve
   | Verdict_reject of { reason : string }
-
-val decode_verification_request :
-  Yojson.Safe.t -> (verification_request, string) result
 
 type verification_backlog_issue =
   | Backlog_recovered of string

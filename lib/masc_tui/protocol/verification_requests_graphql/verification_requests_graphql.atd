@@ -1,0 +1,74 @@
+(* TUI read model for GraphQL [Query.verificationRequests].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [verification_requests_graphql_query.ml] and
+   [verification_requests_graphql_query.mli].
+
+   [query_variables] are the arguments of the one field of [query_root]: the
+   generator declares each as a required variable and builds
+   [get_path ~view ~limit ~offset]. [view] is an enum, so its ATD type carries
+   the GraphQL type name in snake case.
+
+   [backlog_error] and [backlog_recovery] are null for the whole-store view.
+   [awaiting_unresolved_total] is null there too: only the awaiting view joins
+   the backlog to the request store. *)
+
+type verification_requests_view = [
+  | Requests_awaiting <json name="AWAITING">
+  | Requests_all <json name="ALL">
+] <ocaml repr="classic">
+
+type review_state = [
+  | Review_state_unobserved <json name="UNOBSERVED">
+  | Review_state_running <json name="RUNNING">
+  | Review_state_approved <json name="APPROVED">
+  | Review_state_rejected <json name="REJECTED">
+  | Review_state_unavailable <json name="UNAVAILABLE">
+  | Review_state_not_reviewed <json name="NOT_REVIEWED">
+  | Review_state_commit_failed <json name="COMMIT_FAILED">
+  | Review_state_execution_pending <json name="EXECUTION_PENDING">
+  | Review_state_execution_repair_required <json name="EXECUTION_REPAIR_REQUIRED">
+  | Review_state_failed <json name="FAILED">
+  | Review_state_cancelled <json name="CANCELLED">
+  | Review_state_superseded <json name="SUPERSEDED">
+] <ocaml repr="classic">
+
+type review = {
+  state : review_state;
+  detail : string;
+  actor : string;
+}
+
+type request = {
+  request_id <json name="requestId"> : string;
+  task_id <json name="taskId"> : string;
+  task_title <json name="taskTitle"> : string;
+  created_at <json name="createdAt"> : string;
+  submitted_by <json name="submittedBy"> : string;
+  completion_contract <json name="completionContract"> : string list;
+  required_artifacts <json name="requiredArtifacts"> : string list;
+  submitted_evidence <json name="submittedEvidence"> : string list;
+  submitted_evidence_error <json name="submittedEvidenceError"> : string nullable;
+  evidence_projection_error <json name="evidenceProjectionError"> : string nullable;
+  review : review;
+}
+
+type requests_result = {
+  truncated : bool;
+  requests : request list;
+  backlog_error <json name="backlogError"> : string nullable;
+  backlog_recovery <json name="backlogRecovery"> : string nullable;
+  awaiting_unresolved_total <json name="awaitingUnresolvedTotal"> : int nullable;
+  unreadable_total <json name="unreadableTotal"> : int;
+}
+
+type query_variables = {
+  view : verification_requests_view;
+  limit : int;
+  offset : int;
+}
+
+type query_root = {
+  verification_requests <json name="verificationRequests"> : requests_result;
+}

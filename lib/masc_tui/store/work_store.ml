@@ -578,9 +578,7 @@ let verification_evidence_rows (request : Wire_work.verification_request) =
 let submission_gap_text ~lang gap =
   let message =
     match gap with
-    | Wire_work.Submission_unreported ->
-        Say.make ~ko:"제출 증거 미보고" ~en:"Submitted evidence not reported"
-    | Submission_unavailable reason ->
+    | Wire_work.Submission_unavailable reason ->
         Say.make ~ko:("제출 증거 확인 불가: " ^ reason)
           ~en:("Submitted evidence unavailable: " ^ reason)
   in

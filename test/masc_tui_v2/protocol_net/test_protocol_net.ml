@@ -572,54 +572,77 @@ let test_wire_fleet () =
   Alcotest.(check bool) "page has_more" true page.has_more;
   Alcotest.(check (option string)) "page next_cursor" (Some "cur-99") page.next_cursor
 
+(* One verification request as [Query.verificationRequests] answers it. *)
+let verification_graphql_row ?(evidence = []) ?evidence_error ?aggregate state =
+  let nullable = function None -> `Null | Some text -> `String text in
+  `Assoc
+    [ "requestId", `String "v"
+    ; "taskId", `String "t"
+    ; "taskTitle", `String "Change tempo"
+    ; "createdAt", `String "2026-11-21T18:30:00Z"
+    ; "submittedBy", `String "composer"
+    ; "completionContract", `List []
+    ; "requiredArtifacts", `List []
+    ; "submittedEvidence", `List (List.map (fun line -> `String line) evidence)
+    ; "submittedEvidenceError", nullable evidence_error
+    ; "evidenceProjectionError", nullable aggregate
+    ; "review",
+      `Assoc [ "state", `String state; "detail", `String ""; "actor", `String "reviewer" ]
+    ]
+
+let verification_graphql_page
+    ?(requests = []) ?backlog_error ?backlog_recovery ?awaiting_unresolved_total
+    ?(unreadable_total = 0) ?(truncated = false) () =
+  let nullable = function None -> `Null | Some text -> `String text in
+  `Assoc
+    [ "data",
+      `Assoc
+        [ "verificationRequests",
+          `Assoc
+            [ "truncated", `Bool truncated
+            ; "requests", `List requests
+            ; "backlogError", nullable backlog_error
+            ; "backlogRecovery", nullable backlog_recovery
+            ; "awaitingUnresolvedTotal",
+              (match awaiting_unresolved_total with None -> `Null | Some n -> `Int n)
+            ; "unreadableTotal", `Int unreadable_total
+            ]
+        ]
+    ]
+
 (* 3. Wire_work: Goal phase, Task strict priority, Verification, Schedules, Asks, Approvals, 15 Candle events *)
 let test_verification_outcome_and_evidence () =
   let open Wire_work in
-  let request state fields =
-    let observation =
-      match state with
-      | None -> []
-      | Some state ->
-          [ "review_observation",
-            `Assoc ["state", `String state; "actor", `String "reviewer"; "detail", `String ""] ]
-    in
-    expect_ok "verification observation"
-      (decode_verification_request
-         (`Assoc (["request_id", `String "v"; "task_id", `String "t";
-                   "task_title", `String "Change tempo"; "submitted_by", `String "composer"]
-                  @ observation @ fields)))
+  let request ?evidence ?evidence_error ?aggregate state =
+    match
+      (expect_ok "verification snapshot"
+         (decode_verification_snapshot
+            (verification_graphql_page
+               ~requests:[ verification_graphql_row ?evidence ?evidence_error ?aggregate state ]
+               ()))).requests
+    with
+    | [ request ] -> request
+    | other -> Alcotest.failf "expected one request, got %d" (List.length other)
   in
-  let aggregate = "evidence_projection_error", `String "required artifacts unreadable" in
-  let empty = "submitted_evidence", `List [] in
-  let known = request (Some "approved") [empty; "submitted_evidence_error", `Null; aggregate] in
+  let aggregate = "required artifacts unreadable" in
+  let known = request ~aggregate "APPROVED" in
   Alcotest.(check bool) "other field failed, submission still known empty" true
     (known.submitted_evidence = Submitted []);
   Alcotest.(check bool) "approval survives the evidence warning" true
     (verification_outcome known = Verification_passed);
-  let legacy = request (Some "running") [empty; aggregate] in
-  Alcotest.(check bool) "aggregate-only empty list has unknown evidence" true
-    (legacy.submitted_evidence = Submission_gap (Submission_unavailable "required artifacts unreadable"));
   Alcotest.(check bool) "a running review remains pending" true
-    (verification_outcome legacy = Verification_pending);
-  let rejected = request (Some "rejected") ["submitted_evidence_error", `String "cannot read"] in
+    (verification_outcome (request ~aggregate "RUNNING") = Verification_pending);
+  let rejected = request ~evidence_error:"cannot read" "REJECTED" in
   Alcotest.(check bool) "explicit rejection and unreadable evidence coexist" true
     (verification_outcome rejected = Verification_rejected
      && rejected.submitted_evidence = Submission_gap (Submission_unavailable "cannot read"));
-  let unreported = request None [] in
-  Alcotest.(check bool) "omitted submission is not empty" true
-    (unreported.submitted_evidence = Submission_gap Submission_unreported);
-  let mixed = request (Some "approved") ["submitted_evidence", `List [`String "a"; `Int 1]] in
-  Alcotest.(check bool) "malformed list leaves the decision intact" true
-    (match mixed.submitted_evidence with
-     | Submission_gap (Submission_unavailable _) -> verification_outcome mixed = Verification_passed
-     | Submitted _ | Submission_gap Submission_unreported -> false);
   List.iter (fun state ->
     Alcotest.(check bool) state true
-      (verification_outcome (request (Some state) [aggregate]) = Verification_without_verdict))
-    ["failed"; "commit_failed"; "execution_repair_required"; "unavailable"; "not_reviewed";
-     "cancelled"];
+      (verification_outcome (request ~aggregate state) = Verification_without_verdict))
+    ["FAILED"; "COMMIT_FAILED"; "EXECUTION_REPAIR_REQUIRED"; "UNAVAILABLE"; "NOT_REVIEWED";
+     "CANCELLED"];
   Alcotest.(check bool) "a verdict that came after the Task was closed is not a stopped review" true
-    (verification_outcome (request (Some "superseded") [aggregate]) = Verification_superseded)
+    (verification_outcome (request ~aggregate "SUPERSEDED") = Verification_superseded)
 
 let test_wire_work () =
   (* Hand JSON kept: atdgen writes unions as ["Tag", {...}], not the GraphQL [__typename] wire shape this decode normalizes. *)
@@ -772,39 +795,22 @@ let test_wire_work () =
     ; "reject a blank commit time", {|{ "committed_at": " ", "delivery": "delivered" }|}
     ; "reject a rejection that is not an object", {|"delivered"|}
     ];
-  (* Verification requests with review_observation + strict verdict allowlist *)
+  (* Verification requests with review state + strict verdict allowlist *)
   let ver_reqs =
     expect_ok "verification requests"
       (Wire_work.decode_verification_snapshot
-         (parse_json
-            {|{
-              "requests": [
-                {
-                  "request_id": "ver-99",
-                  "task_id": "task-10",
-                  "task_title": "Verify codecs",
-                  "submitted_by": "m2",
-                  "created_at": "2026-11-21T18:30:00Z",
-                  "completion_contract": ["build green"],
-                  "required_artifacts": [],
-                  "submitted_evidence": ["test.log"],
-                  "evidence_projection_error": null,
-                  "review_observation": { "state": "running", "detail": "", "actor": "verifier-2" }
-                }
-              ]
-            }|}))
+         (verification_graphql_page
+            ~requests:[ verification_graphql_row ~evidence:[ "test.log" ] "RUNNING" ]
+            ()))
   in
   Alcotest.(check int) "1 verification req" 1 (List.length ver_reqs.requests);
-  Alcotest.(check (option int)) "an unreported count stays unknown" None
+  Alcotest.(check (option int)) "no unreadable record is a count of zero" (Some 0)
     ver_reqs.coverage.unreadable_total;
   let recovered =
     expect_ok "recovered verification backlog"
       (Wire_work.decode_verification_snapshot
-         (parse_json
-            {|{ "requests": [], "backlog_error": null,
-                "backlog_recovery": "last durable backlog", "awaiting_unresolved_total": 7,
-                "awaiting_unresolved": ["one-sampled-id"], "unreadable_total": 2,
-                "truncated": true }|}))
+         (verification_graphql_page ~backlog_recovery:"last durable backlog"
+            ~awaiting_unresolved_total:7 ~unreadable_total:2 ~truncated:true ()))
   in
   Alcotest.(check bool) "recovery provenance" true
     (recovered.coverage.backlog_issue = Some (Wire_work.Backlog_recovered "last durable backlog"));
@@ -889,10 +895,8 @@ let test_wire_work () =
   let unreadable =
     expect_ok "unreadable backlog receipt"
       (Wire_work.decode_verification_snapshot
-         (parse_json
-            {|{ "requests": [], "backlog_error": "backlog file corrupt",
-                "backlog_recovery": null, "awaiting_unresolved_total": 0,
-                "awaiting_unresolved": [], "unreadable_total": 2 }|}))
+         (verification_graphql_page ~backlog_error:"backlog file corrupt"
+            ~awaiting_unresolved_total:0 ~unreadable_total:2 ()))
   in
   Alcotest.(check bool) "unreadable backlog keeps the reason and independent scan count" true
     (unreadable.coverage.backlog_issue = Some (Wire_work.Backlog_unreadable "backlog file corrupt")

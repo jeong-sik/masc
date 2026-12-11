@@ -2186,6 +2186,7 @@ type Query {
   verificationSpecs: VerificationSpecsSnapshot!
   verificationTlcResults: VerificationTlcResultsSnapshot!
   verificationSummary: VerificationSummaryResult!
+  verificationRequests(limit: Int, offset: Int, view: VerificationRequestsView!): VerificationRequestsResult!
   goalVerificationRuns: GoalVerificationRunsSnapshot!
   laneRuns(limit: Int): [LaneRun!]!
   runtimeObservables: RuntimeObservablesSnapshot!
@@ -2832,6 +2833,55 @@ type VerificationOutcomeReviewCancelled {
 
 type VerificationOutcomeSuperseded {
   authority: String!
+}
+
+type VerificationRequest {
+  requestId: String!
+  taskId: String!
+  taskTitle: String!
+  createdAt: String!
+  submittedBy: String!
+  completionContract: [String!]!
+  requiredArtifacts: [String!]!
+  submittedEvidence: [String!]!
+  submittedEvidenceError: String
+  evidenceProjectionError: String
+  review: VerificationReview!
+}
+
+type VerificationRequestsResult {
+  truncated: Boolean!
+  requests: [VerificationRequest!]!
+  backlogError: String
+  backlogRecovery: String
+  awaitingUnresolvedTotal: Int
+  unreadableTotal: Int!
+}
+
+enum VerificationRequestsView {
+  AWAITING
+  ALL
+}
+
+type VerificationReview {
+  state: VerificationReviewState!
+  detail: String!
+  actor: String!
+}
+
+enum VerificationReviewState {
+  UNOBSERVED
+  RUNNING
+  APPROVED
+  REJECTED
+  UNAVAILABLE
+  NOT_REVIEWED
+  COMMIT_FAILED
+  EXECUTION_PENDING
+  EXECUTION_REPAIR_REQUIRED
+  FAILED
+  CANCELLED
+  SUPERSEDED
 }
 
 type VerificationRun implements Node {

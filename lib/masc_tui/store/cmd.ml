@@ -793,8 +793,7 @@ let get_request_path = function
       Wire_chat_journal.path ~keeper ~operation_id ~from
   | Get_planning -> Wire_work.planning_path
   | Get_verifications { view; limit; offset; _ } ->
-      let view_str = match view with `Pending -> "awaiting" | `All -> "all" in
-      Wire_work.verification_requests_path ~view:view_str ~limit ~offset
+      Wire_work.verification_requests_path ~view ~limit ~offset
   | Get_schedules { cursor } -> Wire_work.schedules_path ?cursor ()
   | Get_schedule_page query -> Wire_work.schedule_page_path query
   | Get_schedule_history query -> Wire_work.schedule_history_path query

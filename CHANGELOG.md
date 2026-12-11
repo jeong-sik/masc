@@ -116,6 +116,7 @@
 - GraphQL `Query.keeperAddonSubscriptions` lists the saved Add-on subscriptions (Keeper, run, installation, output, wake) of the Keepers the caller may read. It reads the subscription file and nothing else: no cursor, no producer binding, no subscription lock. A file that does not read as subscriptions is an error without the reason, not an empty list; it needs `CanReadState` (#58485).
 - The Keeper roster and the Keeper header mark the channel connectors each Keeper is bound through (Discord, iMessage, Slack, Telegram). A mark names its targets and its connection state in a tooltip, and a connector whose bindings cannot be read is named above the roster (#58487).
 - GraphQL `Query.runtimeAccounts` lists the operator's accounts with where each credential lives, the runtimes on it, the usage windows its provider reported and its standing. A window's kind, utilization, source and role are variants, an account that has not reported says since when, and the credential source names a place and never a secret. It needs `CanAdmin`, like `GET /api/v1/runtime/accounts` (#58492).
+- The Keeper roster and the Keeper header mark the Add-ons a Keeper has saved subscriptions to, one category glyph per Add-on. Pointing at a mark names the Add-on, the subscribed outputs and the ones whose wake is switched on, and a switched-off Add-on is dimmed. A mark states what is saved, not whether the Keeper's turn finds the Add-on's observations (#58494).
 
 ### Changed
 

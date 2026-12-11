@@ -10,7 +10,10 @@ val parse : Yojson.Safe.t -> (t list, string) result
     path components and destinations with credentials or fragments fail. *)
 val to_json : t -> Yojson.Safe.t
 val identity_to_json : identity -> Yojson.Safe.t
-val validate_ports : outputs:Lane_addon_types.output_ports -> action_ids:string list -> t list -> (unit, string) result
+val validate_ports : run_id:string -> installation_id:string -> outputs:Lane_addon_types.output_ports ->
+  action_ids:string list -> t list -> (unit, string) result
+(** A bound port must belong to the package and identify the installation's
+    named Patchbay output or action. *)
 
 val outbound_action_ids : t list -> string list
 (** Declared outbound action ports, unique and sorted. *)

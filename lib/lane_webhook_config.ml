@@ -91,10 +91,24 @@ let to_json t =
   let protocol = match t.protocol with Masc_v1 -> "masc_v1" | Standard_v1 -> "standard_v1" in
   let tolerance = Option.fold ~none:[] ~some:(fun seconds -> ["timestamp_tolerance_seconds",`Int seconds]) t.timestamp_tolerance_seconds in
   `Assoc (["protocol",`String protocol;"id",`String t.id;"identity",identity_to_json t.identity;"secret_name",`String t.secret_name] @ route @ tolerance)
-let validate_ports ~outputs ~action_ids items =
-  List.fold_left (fun result item -> let* () = result in match item.direction with
-    | Inbound {output_id} -> if List.mem_assoc output_id outputs then Ok () else Error "webhook output is not declared by the package"
-    | Outbound {action_id;_} -> if List.mem action_id action_ids then Ok () else Error "webhook action is not declared by the package") (Ok ()) items
+let validate_ports ~run_id ~installation_id ~outputs ~action_ids items =
+  let module Jack = Patchbay_first_class in
+  let owner = Jack.Mod_addon {run_id;installation_id} in
+  let check_jack item result = Result.map_error (fun reasons ->
+    Printf.sprintf "webhook %S: %s" item.id
+      (String.concat ", " (List.map Jack.jack_error_to_string reasons))) result in
+  let check result item =
+    let* () = result in
+    match item.direction with
+      | Inbound {output_id} ->
+          if List.mem_assoc output_id outputs then
+            check_jack item (Jack.validate_out_jack {owner;port=Out_addon_output output_id})
+          else Error "webhook output is not declared by the package"
+      | Outbound {action_id;_} ->
+          if List.mem action_id action_ids then
+            check_jack item (Jack.validate_in_jack {target=owner;port=In_addon_act action_id})
+          else Error "webhook action is not declared by the package" in
+  List.fold_left check (Ok ()) items
 
 let outbound_action_ids items =
   List.filter_map (fun item -> match item.direction with

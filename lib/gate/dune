@@ -34,6 +34,7 @@
   slack_socket_client
   slack_rest_client
   slack_chat_stream
+  slack_feedback
   telegram_rest_client
   telegram_poll_custody
   slack_user_directory

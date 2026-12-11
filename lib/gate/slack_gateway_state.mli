@@ -25,7 +25,10 @@ type envelope_kind =
   | Events_api_env         (** [type: "events_api"] — [payload.event] is the real event. *)
   | Disconnect_env of { reason : string }  (** [type: "disconnect"] — must reconnect. *)
   | Reconnect_env          (** [type: "reconnect"] — Slack asks for a fresh connection. *)
-  | Ignored_env of string  (** Known envelope type we don't act on (slash_commands, interactive). *)
+  | Interactive_env
+      (** [type: "interactive"] — a person used a block element, such as the
+          feedback buttons. *)
+  | Ignored_env of string  (** Known envelope type we don't act on (slash_commands). *)
 
 (** Whether the app may see a file's metadata. Slack documents [visible] and
     [check_file_info] but does not enumerate the field, so an unrecognised value
@@ -129,6 +132,14 @@ type slack_event =
           is [processing]. Slack keeps accepting writes to the stopped thread,
           so stopping the turn is the host's work (RFC
           a-slack-app-is-one-keepers-agent §3.3). *)
+  | Feedback_given of
+      { feedback : Slack_feedback.t
+      ; channel_id : string
+      ; message_ts : string  (** The answer the buttons sit under. *)
+      }
+      (** A person pressed a feedback button under a Keeper's answer
+          ([block_actions] with a [feedback_buttons] action). The click
+          starts no turn; the host counts it. *)
   | Ignored_event of string  (** Known event type we deliberately don't surface. *)
 
 (** An envelope after JSON parse. [envelope_id] is present on every envelope that

@@ -451,3 +451,19 @@ let edit_message ?clock ?timeout_sec ~channel_id ~message_id ~content () =
      with
      | Ok () -> Ok ()
      | Error e -> Error (Rest_error e))
+
+type reaction_error =
+  | Reaction_missing_token
+  | Reaction_failed of Slack_rest_client.add_reaction_error
+
+let pp_reaction_error fmt = function
+  | Reaction_missing_token ->
+    Format.fprintf fmt "SLACK_BOT_TOKEN is unset or empty"
+  | Reaction_failed error -> Slack_rest_client.pp_add_reaction_error fmt error
+
+let add_reaction ?clock ~channel_id ~timestamp ~name () =
+  match bot_token_opt () with
+  | None -> Error Reaction_missing_token
+  | Some token ->
+    Slack_rest_client.add_reaction ?clock ~token ~channel_id ~timestamp ~name ()
+    |> Result.map_error (fun error -> Reaction_failed error)

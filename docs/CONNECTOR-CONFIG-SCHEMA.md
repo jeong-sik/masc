@@ -319,7 +319,7 @@ Slack-specific setup:
 
 1. https://api.slack.com/apps → Create New App → From scratch.
 2. **Socket Mode** → enable → generate App-Level Token with `connections:write` → `xapp-…`.
-3. **OAuth & Permissions** → Bot Token Scopes: `chat:write`, `app_mentions:read`, `im:history`, `im:read` → install → `xoxb-…`.
+3. **OAuth & Permissions** → Bot Token Scopes: `chat:write`, `app_mentions:read`, `im:history`, `im:read`, `reactions:write` → install → `xoxb-…`. `reactions:write` lets `keeper_surface_react` call `reactions.add`; an app installed without it answers `missing_scope` until it is reinstalled.
 4. **Event Subscriptions** → enable → subscribe bot events: `app_mention`, `message.im`.
 
 ### Telegram (native long polling)

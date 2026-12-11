@@ -13,6 +13,44 @@ type post_target =
 let discord_label = "discord"
 let slack_label = "slack"
 
+let slack_direct_messages_turn = function
+  | Some
+      (Keeper_continuation_channel.Slack { direct_messages_team_id = Some _; _ }) ->
+    true
+  | Some
+      ( Keeper_continuation_channel.Slack _
+      | Keeper_continuation_channel.Dashboard _
+      | Keeper_continuation_channel.Discord _
+      | Keeper_continuation_channel.Telegram _
+      | Keeper_continuation_channel.Imessage _
+      | Keeper_continuation_channel.Gate _
+      | Keeper_continuation_channel.Keeper _
+      | Keeper_continuation_channel.Unrouted _ )
+  | None ->
+    false
+;;
+
+(* RFC a-slack-app-is-one-keepers-agent §3.1: the DM this turn came from,
+   while the workspace row that routed it still names the Keeper. *)
+let slack_turn_direct_message ~bound_slack_direct_messages = function
+  | Some
+      (Keeper_continuation_channel.Slack
+         { channel_id; direct_messages_team_id = Some team_id; _ })
+    when List.exists (String.equal team_id) bound_slack_direct_messages ->
+    Some channel_id
+  | Some
+      ( Keeper_continuation_channel.Slack _
+      | Keeper_continuation_channel.Dashboard _
+      | Keeper_continuation_channel.Discord _
+      | Keeper_continuation_channel.Telegram _
+      | Keeper_continuation_channel.Imessage _
+      | Keeper_continuation_channel.Gate _
+      | Keeper_continuation_channel.Keeper _
+      | Keeper_continuation_channel.Unrouted _ )
+  | None ->
+    None
+;;
+
 (* A channel reference from the model is either a bound channel id itself or
    the channel's name, optionally "#" prefixed. Names resolve against the
    (id, name) projection the caller supplies — the connector_names store,
@@ -500,27 +538,10 @@ let resolve_target ~surface ~channel_id ?continuation_channel
          continuation_slack_thread_ts
        | Some _ | None -> None)
   in
-  (* RFC a-slack-app-is-one-keepers-agent §3.1: the DM this turn came from,
-     while the workspace row that routed it still names the Keeper. *)
   let continuation_direct_message =
-    match continuation_channel with
-    | Some
-        (Keeper_continuation_channel.Slack
-           { channel_id; direct_messages_team_id = Some team_id; _ })
-      when surface_kind = Keeper_continuation_channel.Kind_slack
-           && List.exists (String.equal team_id) bound_slack_direct_messages ->
-      Some channel_id
-    | Some
-        ( Keeper_continuation_channel.Dashboard _
-        | Keeper_continuation_channel.Discord _
-        | Keeper_continuation_channel.Slack _
-        | Keeper_continuation_channel.Telegram _
-        | Keeper_continuation_channel.Imessage _
-        | Keeper_continuation_channel.Gate _
-        | Keeper_continuation_channel.Keeper _
-        | Keeper_continuation_channel.Unrouted _ )
-    | None ->
-      None
+    if surface_kind = Keeper_continuation_channel.Kind_slack then
+      slack_turn_direct_message ~bound_slack_direct_messages continuation_channel
+    else None
   in
   let channel_id =
     match channel_id with

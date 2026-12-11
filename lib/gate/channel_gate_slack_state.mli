@@ -128,3 +128,19 @@ val edit_message :
 (** Patch a prior message via [chat.update]. Used by the in-process gateway to
     project keeper streaming snapshots into one edited reply. [~clock] bounds
     the request by [timeout_sec]. *)
+
+type reaction_error =
+  | Reaction_missing_token
+  | Reaction_failed of Slack_rest_client.add_reaction_error
+
+val pp_reaction_error : Format.formatter -> reaction_error -> unit
+
+val add_reaction :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  channel_id:string ->
+  timestamp:string ->
+  name:Slack_rest_client.reaction_name ->
+  unit ->
+  (Slack_rest_client.reaction_outcome, reaction_error) result
+(** {!Slack_rest_client.add_reaction} with the bot token read from
+    [SLACK_BOT_TOKEN] at call time. *)

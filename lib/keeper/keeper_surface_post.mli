@@ -32,6 +32,18 @@ type post_target =
 val discord_label : string
 val slack_label : string
 
+val slack_direct_messages_turn : Keeper_continuation_channel.t option -> bool
+(** Whether a workspace's direct-messages row routed this turn: only such a
+    turn needs the direct-messages rows read. *)
+
+val slack_turn_direct_message :
+  bound_slack_direct_messages:string list ->
+  Keeper_continuation_channel.t option ->
+  string option
+(** The DM this turn came from, while one of [bound_slack_direct_messages]
+    (the workspaces whose direct-messages row names the Keeper) is the
+    workspace that routed it. RFC a-slack-app-is-one-keepers-agent §3.1. *)
+
 val max_user_mentions : int
 
 val max_rich_blocks : int

@@ -1,33 +1,48 @@
 defer_loading = true
 name = "keeper_surface_react"
 description = """
-Add one emoji reaction to a Discord message, in a channel bound to this \
-Keeper or a thread under one. Use it to answer a message without posting a \
-new message; it does not end the turn. When a Keeper's queue takes a Discord \
-message, MASC itself marks it with 👀 from the same bot account, so adding 👀 \
-to that message shows nothing new; pick another emoji there. \
-Reacting needs the bot's Read Message History permission, and Add Reactions \
-when nobody has used that emoji on the message yet."""
+Add one emoji reaction to a Discord or Slack message. Use it to answer a \
+message without posting a new message; it does not end the turn. Discord: \
+a channel bound to this Keeper or a thread under one. When a Keeper's queue \
+takes a Discord message, MASC itself marks it with 👀 from the same bot \
+account, so adding 👀 to that message shows nothing new; pick another emoji \
+there. Reacting needs the bot's Read Message History permission, and Add \
+Reactions when nobody has used that emoji on the message yet. Slack: a \
+channel bound to this Keeper, or the direct message this turn came from; \
+the app needs the reactions:write scope. A Slack reaction the app already \
+added counts as done."""
+
+[[params]]
+name = "surface"
+type = "string"
+required = true
+description = """
+Where the message is: 'discord' or 'slack'."""
 
 [[params]]
 name = "message_id"
 type = "string"
 required = true
 description = """
-Id of the message to react to: message_id from the turn's channel context or \
-from keeper_surface_read."""
+The message to react to: message_id from the turn's channel context or from \
+keeper_surface_read. On Slack this is the message's ts, such as \
+1712345678.123456."""
 
 [[params]]
 name = "emoji"
 type = "string"
 required = true
 description = """
-One Unicode emoji, such as 👍 or ✅, or a server emoji written name:id (the \
-<:name:id> form from a message is accepted)."""
+Discord: one Unicode emoji, such as 👍 or ✅, or a server emoji written \
+name:id (the <:name:id> form from a message is accepted). Slack: an emoji \
+name, such as thumbsup or white_check_mark, optionally with a skin tone such \
+as thumbsup::skin-tone-2 (the :thumbsup: form from a message is accepted); \
+Slack takes names, not emoji characters."""
 
 [[params]]
 name = "channel_id"
 type = "string"
 description = """
-Discord channel or thread id that holds the message. Omit it to use the \
-channel of the conversation in hand, or the only bound channel."""
+Discord channel or thread id, or Slack channel id, that holds the message. \
+Omit it to use the channel of the conversation in hand, or the only bound \
+channel."""

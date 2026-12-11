@@ -136,7 +136,7 @@ let with_db ~config ~mode ~missing run =
               | Some 0L, Admit -> let* () = exec ~operation:"initialize webhook inbox" schema in run db
               | Some 0L, Read -> Ok missing
               | Some 1L,_ -> run db
-              | Some _,_ | None,_ -> Error (Storage_error "unknown webhook inbox schema") in
+              | (Some _ | None), (Read | Admit | Acknowledge) -> Error (Storage_error "unknown webhook inbox schema") in
             let* () = exec ~operation:"commit webhook inbox" "COMMIT" in
             if write then Keeper_fs_durable_directory.fsync_directory (Filename.dirname path);
             Ok value)
@@ -150,7 +150,7 @@ let nullable_column st n =
   match Sqlite3.column st n with
   | Sqlite3.Data.NULL -> Ok None
   | TEXT value -> Ok (Some value)
-  | _ -> Error (Storage_error "invalid nullable webhook receipt field")
+  | NONE | INT _ | FLOAT _ | BLOB _ -> Error (Storage_error "invalid nullable webhook receipt field")
 
 let read_row st =
   let col = Sqlite3.column_text st in

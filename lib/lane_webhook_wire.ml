@@ -84,7 +84,7 @@ let verify_standard inbound ~now ~tolerance headers body =
            | Ok mac when String.length mac = Sha256.digest_size
                      && String.equal encoded (Base64.encode_string mac) ->
                Binding.verify_mac inbound ~message ~mac
-           | _ -> false)
+           | Ok _ | Error _ -> false)
       | _ -> false in
     if List.exists verifies (String.split_on_char ' ' signatures) then
       let* data = payload_result (parse_body body) in Ok {delivery_id; payload=data}

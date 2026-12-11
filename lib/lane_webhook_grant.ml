@@ -94,7 +94,7 @@ let provision ~config ~caller ~keeper ~declaration:(d:Lane_addon_config.declarat
   let* () = match d.authority with Operator_marked when d.enabled -> Ok () | Operator_marked | Unmarked -> Error Connection_denied in
   let* connection = match List.find_opt (fun (c:C.t) -> String.equal c.id binding_id) d.webhooks with
     | Some ({identity=Keeper owner;_} as c) when String.equal keeper owner -> Ok c
-    | Some _ | None -> Error Connection_denied in
+    | Some {identity = Keeper _ | Installation; _} | None -> Error Connection_denied in
   let* _ = decode_key connection.protocol key |> Result.map_error (fun _ -> Connection_denied) in
   let base_path = config.Workspace.base_path in
   let file = path ~base_path ~subject d connection in

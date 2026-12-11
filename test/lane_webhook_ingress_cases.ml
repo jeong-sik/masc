@@ -6,7 +6,7 @@ module H = Http_server_eio
 module Config = Lane_webhook_config
 
 let ok show = function Ok value -> value | Error error -> fail (show error)
-let disk = ok Fun.id
+let disk result = ok Fun.id result
 let engine = ok Runtime.emit_error_to_string
 let read path = In_channel.with_open_bin path In_channel.input_all
 let write path bytes =

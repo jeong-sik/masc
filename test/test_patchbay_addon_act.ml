@@ -784,7 +784,7 @@ let test_webhook_confirmed_recovery () =
       Patchbay_runtime.recover_addon_acts ~config;
       Patchbay_runtime.recover_addon_acts ~config;
       check closed "recovery settles the original cable" Confirmed (ledger config request_id);
-      check delivery "exactly one downstream completion" completion (told_reader ~config_root);
+      check delivery "exactly one downstream completion" (completion ~task:"task-webhook-confirmation") (told_reader ~config_root);
       check int "recovery issued no second POST" 1 (List.length !posts);
       check int "package action does not also execute on this port" 0 (List.length !(worker.calls));
       let forged = obj ["instance_id",str instance_id;"expected_incarnation",str instance_id;

@@ -1614,7 +1614,7 @@ let shipped_webhook_package_and_catalog () = with_directory (fun root packages _
   let catalog = Lane_addon_catalog.discover ~base_path:root ~root:packages ~load_package:(fun ~path ->
     Lane_addon_manifest.load ~path |> Result.map (fun (package:Lane_addon_types.package) ->
       {Lane_addon_catalog.id=package.id;title=package.title;revision=package.revision;
-       description=None;ui_category=package.ui_category})) |> unwrap in
+       description=None;ui_category=package.ui_category}) |> Result.map_error Lane_addon_manifest.error_to_string) |> unwrap in
   match catalog.entries with
   | [Lane_addon_catalog.Package {metadata;image;_}] ->
       check string "installed folder is discoverable" "webhook" metadata.id;

@@ -995,7 +995,7 @@ let test_operator_account_viewport () =
   let model =
     { initial with nav = { initial.nav with overlay = Some Nav.Account };
       runtime = Runtime_store.apply_usage_windows ~observed_at:Clock.Mono.zero
-          { since_unix = 0.0; accounts = List.init 24 account } initial.runtime }
+          { accounts = List.init 24 account } initial.runtime }
   in
   let press key model =
     fst (Update.step ~now:Clock.Mono.zero model
@@ -1035,7 +1035,7 @@ let test_short_account_overlay_draws_the_selected_group () =
       account = Account_store.apply_provider_accounts ~observed_at:Clock.Mono.zero
           { provider_accounts = List.init 6 own; runtimes = [] } initial.account;
       runtime = Runtime_store.apply_usage_windows ~observed_at:Clock.Mono.zero
-          { since_unix = 0.0; accounts = List.init 24 operator } initial.runtime }
+          { accounts = List.init 24 operator } initial.runtime }
   in
   let press key model =
     fst (Update.step ~now:Clock.Mono.zero model

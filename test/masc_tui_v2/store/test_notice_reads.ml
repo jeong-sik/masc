@@ -186,7 +186,6 @@ let test_runtime_document_observation_leaves_the_accounts_alone () =
 
 let one_account : Wire_runtime.provider_usage_windows =
   {
-    since_unix = 0.0;
     accounts =
       [
         {

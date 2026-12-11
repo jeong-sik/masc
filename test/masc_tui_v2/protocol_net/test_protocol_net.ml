@@ -1693,35 +1693,40 @@ let test_wire_runtime () =
     "/api/v1/dashboard/browser-lane/clients" Wire_runtime.browser_lane_path;
   let usage_json =
     parse_json
-      {|{
-        "provider_usage_windows_since": 1795200000.0,
-        "provider_usage_windows": [
+      {|{ "data": { "runtimeAccounts": [
           {
-            "scope": "account", "scope_id": "codex-pro",
-            "credential_source": {"kind": "provider_row", "provider": "openai"}, "runtime_ids": [],
-            "providers": [ { "id": "openai", "display_name": "OpenAI Codex" } ],
-            "state": "reported",
-            "windows": [{ "limit_id": "5h", "window": { "kind": "five_hour" }, "role": "gates_model_calls", "utilization": { "unit": "percent", "value": 34 }, "resets_at": 1795260000.0, "observed_at": 1795252000.0 }],
+            "label": "account", "scopeId": "codex-pro",
+            "credentialSource": { "__typename": "RuntimeAccountCredentialProviderRow", "provider": "openai" },
+            "runtimeIds": [], "credentialState": "CONFIGURED",
+            "providers": [ { "providerId": "openai", "displayName": "OpenAI Codex" } ],
+            "usage": { "__typename": "RuntimeAccountUsageReported", "windows": [
+              { "limitId": "5h", "window": { "__typename": "UsageWindowKindNamed", "name": "FIVE_HOUR" },
+                "role": "GATES_MODEL_CALLS", "source": "CODEX_ACCOUNT_RATE_LIMITS_READ",
+                "utilization": { "__typename": "UsageUtilizationPercent", "percent": 34 },
+                "resetsAt": 1795260000.0, "observedAt": 1795252000.0 } ] },
             "standing": null
           },
           {
-            "scope": "account", "scope_id": "openrouter-empty",
-            "credential_source": {"kind": "provider_row", "provider": "openrouter"}, "runtime_ids": [],
-            "providers": [ { "id": "openrouter", "display_name": "OpenRouter" } ],
-            "state": "reported",
-            "windows": [{ "limit_id": "credits", "window": { "kind": "provider_label", "label": "balance" }, "role": "gates_model_calls", "utilization": { "unit": "credit_balance", "currency": "USD", "total": 50.0, "remaining": 0.0 }, "resets_at": null, "observed_at": 1795252000.0 }],
+            "label": "account", "scopeId": "openrouter-empty",
+            "credentialSource": { "__typename": "RuntimeAccountCredentialProviderRow", "provider": "openrouter" },
+            "runtimeIds": [], "credentialState": "CONFIGURED",
+            "providers": [ { "providerId": "openrouter", "displayName": "OpenRouter" } ],
+            "usage": { "__typename": "RuntimeAccountUsageReported", "windows": [
+              { "limitId": "credits", "window": { "__typename": "UsageWindowKindLabel", "label": "balance" },
+                "role": "GATES_MODEL_CALLS", "source": "OPENROUTER_CREDITS_READ",
+                "utilization": { "__typename": "UsageUtilizationCreditBalance", "currency": "USD", "total": 50.0, "remaining": 0.0 },
+                "resetsAt": null, "observedAt": 1795252000.0 } ] },
             "standing": null
           },
           {
-            "scope": "account", "scope_id": "local-ollama",
-            "credential_source": {"kind": "provider_row", "provider": "ollama"}, "runtime_ids": [],
-            "providers": [ { "id": "ollama", "display_name": "Ollama" } ],
-            "state": "not_reported_since_start",
-            "windows": [],
+            "label": "account", "scopeId": "local-ollama",
+            "credentialSource": { "__typename": "RuntimeAccountCredentialProviderRow", "provider": "ollama" },
+            "runtimeIds": [], "credentialState": "NOT_REQUIRED",
+            "providers": [ { "providerId": "ollama", "displayName": "Ollama" } ],
+            "usage": { "__typename": "RuntimeAccountUsageNotReported", "since": 1795200000.0 },
             "standing": null
           }
-        ]
-      }|}
+        ] } }|}
   in
   let u = expect_ok "provider usage windows" (Wire_runtime.decode_provider_usage_windows usage_json) in
   (match u.accounts with
@@ -6004,59 +6009,56 @@ let test_account_cost_state_credit_and_quota () =
     expect_ok "decode_provider_usage_windows credential_state & credit_overage"
       (Wire_runtime.decode_provider_usage_windows
          (parse_json
-            {|{
-              "provider_usage_windows_since": 1700000000.0,
-              "provider_usage_windows": [
+            {|{ "data": { "runtimeAccounts": [
                 {
-                  "scope": "provider:openai",
-                  "scope_id": "openai",
-                  "credential_source": {"kind": "env", "name": "OPENAI_API_KEY"},
-                  "runtime_ids": ["openai.gpt5"],
-                  "credential_state": "configured",
-                  "providers": [{"id": "openai", "display_name": "OpenAI"}],
-                  "state": "not_reported_since_start",
-                  "windows": [],
-                  "standing": {"state": "verified", "cause": null, "until": null, "until_by": null}
+                  "label": "provider:openai",
+                  "scopeId": "openai",
+                  "credentialSource": { "__typename": "RuntimeAccountCredentialEnv", "name": "OPENAI_API_KEY" },
+                  "runtimeIds": ["openai.gpt5"],
+                  "credentialState": "CONFIGURED",
+                  "providers": [{ "providerId": "openai", "displayName": "OpenAI" }],
+                  "usage": { "__typename": "RuntimeAccountUsageNotReported", "since": 1700000000.0 },
+                  "standing": { "state": "VERIFIED", "cause": null, "until": null }
                 },
                 {
-                  "scope": "provider:xai",
-                  "scope_id": "xai",
-                  "credential_source": {"kind": "file", "path": "/srv/masc/keys/xai.key"},
-                  "runtime_ids": [],
-                  "credential_state": "missing",
-                  "providers": [{"id": "xai", "display_name": "xAI"}],
-                  "state": "not_reported_since_start",
-                  "windows": [],
+                  "label": "provider:xai",
+                  "scopeId": "xai",
+                  "credentialSource": { "__typename": "RuntimeAccountCredentialFile", "path": "/srv/masc/keys/xai.key" },
+                  "runtimeIds": [],
+                  "credentialState": "MISSING",
+                  "providers": [{ "providerId": "xai", "displayName": "xAI" }],
+                  "usage": { "__typename": "RuntimeAccountUsageNotReported", "since": 1700000000.0 },
                   "standing": null
                 },
                 {
-                  "scope": "provider:claude_code",
-                  "scope_id": "claude_code",
-                  "credential_source": {"kind": "official_client_home", "client": "claude_code", "home": "/home/op/.claude"},
-                  "runtime_ids": ["claude_code.sonnet", "claude_code.opus"],
-                  "credential_state": "client_managed",
-                  "providers": [{"id": "claude_code", "display_name": "Claude Code"}],
-                  "state": "reported",
-                  "windows": [
+                  "label": "provider:claude_code",
+                  "scopeId": "claude_code",
+                  "credentialSource": { "__typename": "RuntimeAccountCredentialOfficialClientHome", "client": "claude_code", "home": "/home/op/.claude" },
+                  "runtimeIds": ["claude_code.sonnet", "claude_code.opus"],
+                  "credentialState": "CLIENT_MANAGED",
+                  "providers": [{ "providerId": "claude_code", "displayName": "Claude Code" }],
+                  "usage": { "__typename": "RuntimeAccountUsageReported", "windows": [
                     {
-                      "limit_id": null,
-                      "window": {"kind": "five_hour"},
-                      "role": "gates_model_calls",
-                      "utilization": {"unit": "percent", "value": 100},
-                      "observed_at": 1700000100.0
+                      "limitId": null,
+                      "window": { "__typename": "UsageWindowKindNamed", "name": "FIVE_HOUR" },
+                      "role": "GATES_MODEL_CALLS",
+                      "source": "CLAUDE_CODE_RATE_LIMIT_EVENT",
+                      "utilization": { "__typename": "UsageUtilizationPercent", "percent": 100 },
+                      "resetsAt": null,
+                      "observedAt": 1700000100.0
                     },
                     {
-                      "limit_id": "extra_usage",
-                      "window": {"kind": "provider_label", "label": "extra_usage"},
-                      "role": "counts_other_use",
-                      "utilization": {"unit": "credit_overage", "in_use": true},
-                      "observed_at": 1700000100.0
-                    }
-                  ],
-                  "standing": {"state": "deferred", "cause": "window", "until": 1700018000.0, "until_by": "provider"}
+                      "limitId": "extra_usage",
+                      "window": { "__typename": "UsageWindowKindLabel", "label": "extra_usage" },
+                      "role": "COUNTS_OTHER_USE",
+                      "source": "CLAUDE_CODE_RATE_LIMIT_EVENT",
+                      "utilization": { "__typename": "UsageUtilizationCreditOverage", "inUse": true },
+                      "resetsAt": null,
+                      "observedAt": 1700000100.0
+                    } ] },
+                  "standing": { "state": "DEFERRED", "cause": "WINDOW", "until": { "at": 1700018000.0, "by": "PROVIDER" } }
                 }
-              ]
-            }|}))
+              ] } }|}))
   in
   Alcotest.(check int) "decoded 3 accounts" 3 (List.length decoded.accounts);
   let a0 = List.nth decoded.accounts 0 in
@@ -6082,50 +6084,42 @@ let test_account_cost_state_credit_and_quota () =
          { client = "claude_code"; home = "/home/op/.claude" });
   Alcotest.(check (list string)) "claude_code lists the runtimes that use it"
     [ "claude_code.sonnet"; "claude_code.opus" ] a2.runtime_ids;
-  let account_without field =
-    Wire_runtime.decode_provider_usage_windows
-      (parse_json
-         (Printf.sprintf
-            {|{
-              "provider_usage_windows_since": 1700000000.0,
-              "provider_usage_windows": [
-                { "scope": "account:1", "scope_id": "x", %s
-                  "providers": [], "state": "not_reported_since_start", "windows": [] }
-              ]
-            }|}
-            field))
+  let account ~credential_source ~credential_state =
+    Printf.sprintf
+      {|{ "data": { "runtimeAccounts": [
+          { "label": "account:1", "scopeId": "x", %s "runtimeIds": [], %s
+            "providers": [],
+            "usage": { "__typename": "RuntimeAccountUsageNotReported", "since": 1.0 },
+            "standing": null } ] } }|}
+      credential_source credential_state
   in
-  Alcotest.(check bool) "an account without credential_source is refused" true
-    (Result.is_error (account_without {|"runtime_ids": [],|}));
-  Alcotest.(check bool) "an account without runtime_ids is refused" true
-    (Result.is_error
-       (account_without {|"credential_source": {"kind": "env", "name": "K"},|}));
-  Alcotest.(check bool) "an unknown credential_source kind is refused" true
-    (Result.is_error
-       (account_without
-          {|"credential_source": {"kind": "secret", "value": "K"}, "runtime_ids": [],|}));
-  let bad_cred =
-    Wire_runtime.decode_provider_usage_windows
-      (parse_json
-         {|{
-           "provider_usage_windows_since": 1700000000.0,
-           "provider_usage_windows": [
-             {
-               "scope": "provider:x",
-               "scope_id": "x",
-               "credential_source": {"kind": "provider_row", "provider": "x"},
-               "runtime_ids": [],
-               "credential_state": "bogus_state",
-               "providers": [{"id": "x", "display_name": "X"}],
-               "state": "not_reported_since_start",
-               "windows": []
-             }
-           ]
-         }|})
+  let env_source =
+    {|"credentialSource": { "__typename": "RuntimeAccountCredentialEnv", "name": "K" },|}
   in
-  (match bad_cred with
+  let configured = {|"credentialState": "CONFIGURED",|} in
+  let read ~credential_source ~credential_state =
+    Wire_runtime.decode_provider_usage_windows
+      (parse_json (account ~credential_source ~credential_state))
+  in
+  Alcotest.(check bool) "an account that names a source and a state is read" true
+    (Result.is_ok
+       (read ~credential_source:env_source ~credential_state:configured));
+  Alcotest.(check bool) "an account without credentialSource is refused" true
+    (Result.is_error (read ~credential_source:"" ~credential_state:configured));
+  Alcotest.(check bool) "an account without credentialState is refused" true
+    (Result.is_error (read ~credential_source:env_source ~credential_state:""));
+  Alcotest.(check bool) "an unknown credentialSource member is refused" true
+    (Result.is_error
+       (read
+          ~credential_source:
+            {|"credentialSource": { "__typename": "RuntimeAccountCredentialSecret", "value": "K" },|}
+          ~credential_state:configured));
+  (match
+     read ~credential_source:env_source
+       ~credential_state:{|"credentialState": "BOGUS_STATE",|}
+   with
    | Error msg ->
-       let needle = "unknown credential_state" in
+       let needle = "BOGUS_STATE" in
        let nlen = String.length needle in
        let slen = String.length msg in
        let rec has_sub i =
@@ -6133,9 +6127,9 @@ let test_account_cost_state_credit_and_quota () =
          else if String.equal (String.sub msg i nlen) needle then true
          else has_sub (i + 1)
        in
-       Alcotest.(check bool) "error specifically rejects unknown credential_state"
+       Alcotest.(check bool) "error names the unknown credentialState value"
          true (has_sub 0)
-   | Ok _ -> Alcotest.fail "expected unknown credential_state to be rejected");
+   | Ok _ -> Alcotest.fail "expected unknown credentialState to be rejected");
   (* decode_runtime_resolved decodes runtime_option credential_state & is_local *)
   let resolved_dec, _ =
     expect_ok "decode_runtime_resolved credential_state & is_local"

@@ -1,0 +1,214 @@
+(* TUI read model for GraphQL [Query.runtimeAccounts].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [runtime_accounts_graphql_query.ml] and
+   [runtime_accounts_graphql_query.mli].
+
+   The operator's accounts for the Runtime and Pulse screens: where each
+   credential lives, the runtimes on it, the usage windows its provider
+   reported and its standing. Each sum with a payload is a union, so an
+   account with no report says since when, and a window says what it limits
+   by a variant, never by a string. An enum value or a union member this
+   client does not know fails the whole read. *)
+
+type credential_state = [
+  | Configured <json name="CONFIGURED">
+  | Not_required <json name="NOT_REQUIRED">
+  | Client_managed <json name="CLIENT_MANAGED">
+  | Person_scoped <json name="PERSON_SCOPED">
+  | Missing <json name="MISSING">
+  | Unconfigured <json name="UNCONFIGURED">
+] <ocaml repr="classic">
+
+type standing_state = [
+  | Blocked_account <json name="BLOCKED_ACCOUNT">
+  | Deferred <json name="DEFERRED">
+  | Blocked <json name="BLOCKED">
+  | Verified <json name="VERIFIED">
+  | Unverified <json name="UNVERIFIED">
+] <ocaml repr="classic">
+
+type standing_cause = [
+  | Rate <json name="RATE">
+  | Window <json name="WINDOW">
+  | Payment <json name="PAYMENT">
+  | Credential <json name="CREDENTIAL">
+  | Provider <json name="PROVIDER">
+  | Connection <json name="CONNECTION">
+  | Request <json name="REQUEST">
+  | Key_missing <json name="KEY_MISSING">
+] <ocaml repr="classic">
+
+type standing_until_by = [
+  | By_provider <json name="PROVIDER">
+  | By_masc <json name="MASC">
+] <ocaml repr="classic">
+
+type standing_until = {
+  at : float;
+  by : standing_until_by;
+}
+
+type standing = {
+  state : standing_state;
+  cause : standing_cause nullable;
+  until : standing_until nullable;
+}
+
+type usage_source = [
+  | Claude_code_rate_limit_event <json name="CLAUDE_CODE_RATE_LIMIT_EVENT">
+  | Codex_account_rate_limits_updated <json name="CODEX_ACCOUNT_RATE_LIMITS_UPDATED">
+  | Codex_account_rate_limits_read <json name="CODEX_ACCOUNT_RATE_LIMITS_READ">
+  | Openrouter_key_read <json name="OPENROUTER_KEY_READ">
+  | Openrouter_credits_read <json name="OPENROUTER_CREDITS_READ">
+  | Zai_quota_limit_read <json name="ZAI_QUOTA_LIMIT_READ">
+  | Kimi_coding_usages_read <json name="KIMI_CODING_USAGES_READ">
+  | Ollama_balance_read <json name="OLLAMA_BALANCE_READ">
+  | Deepseek_balance_read <json name="DEEPSEEK_BALANCE_READ">
+  | Antigravity_usage_read <json name="ANTIGRAVITY_USAGE_READ">
+  | Muse_usage_read <json name="MUSE_USAGE_READ">
+] <ocaml repr="classic">
+
+type window_role = [
+  | Gates_model_calls <json name="GATES_MODEL_CALLS">
+  | Counts_other_use <json name="COUNTS_OTHER_USE">
+  | Unclassified_limit <json name="UNCLASSIFIED_LIMIT">
+] <ocaml repr="classic">
+
+type window_name = [
+  | Five_hour <json name="FIVE_HOUR">
+  | Seven_day <json name="SEVEN_DAY">
+] <ocaml repr="classic">
+
+type credit_mark = [
+  | Unlimited <json name="UNLIMITED">
+  | Retracted <json name="RETRACTED">
+] <ocaml repr="classic">
+
+type window_kind_label = {
+  label : string;
+}
+
+type window_kind_minutes = {
+  minutes : int;
+}
+
+type window_kind_named = {
+  name : window_name;
+}
+
+type window_kind = [
+  | UsageWindowKindLabel <json name="UsageWindowKindLabel"> of window_kind_label
+  | UsageWindowKindMinutes <json name="UsageWindowKindMinutes"> of window_kind_minutes
+  | UsageWindowKindNamed <json name="UsageWindowKindNamed"> of window_kind_named
+] <ocaml repr="classic">
+
+type utilization_credit_balance = {
+  currency : string;
+  total : float nullable;
+  remaining : float;
+}
+
+type utilization_credit_mark = {
+  mark : credit_mark;
+}
+
+type utilization_credit_overage = {
+  in_use <json name="inUse"> : bool;
+}
+
+type utilization_fraction = {
+  fraction : float;
+}
+
+type utilization_percent = {
+  percent : int;
+}
+
+type utilization_usd = {
+  used : float;
+  limit : float nullable;
+}
+
+type utilization = [
+  | UsageUtilizationCreditBalance <json name="UsageUtilizationCreditBalance"> of utilization_credit_balance
+  | UsageUtilizationCreditMark <json name="UsageUtilizationCreditMark"> of utilization_credit_mark
+  | UsageUtilizationCreditOverage <json name="UsageUtilizationCreditOverage"> of utilization_credit_overage
+  | UsageUtilizationFraction <json name="UsageUtilizationFraction"> of utilization_fraction
+  | UsageUtilizationPercent <json name="UsageUtilizationPercent"> of utilization_percent
+  | UsageUtilizationUsd <json name="UsageUtilizationUsd"> of utilization_usd
+] <ocaml repr="classic">
+
+type window = {
+  limit_id <json name="limitId"> : string nullable;
+  window : window_kind;
+  utilization : utilization;
+  resets_at <json name="resetsAt"> : float nullable;
+  observed_at <json name="observedAt"> : float;
+  source : usage_source;
+  role : window_role;
+}
+
+type credential_env = {
+  name : string;
+}
+
+type credential_file = {
+  path : string;
+}
+
+type credential_home = {
+  client : string;
+  home : string;
+}
+
+type credential_row = {
+  provider : string;
+}
+
+type credential_source = [
+  | RuntimeAccountCredentialEnv <json name="RuntimeAccountCredentialEnv"> of credential_env
+  | RuntimeAccountCredentialFile <json name="RuntimeAccountCredentialFile"> of credential_file
+  | RuntimeAccountCredentialOfficialClientHome <json name="RuntimeAccountCredentialOfficialClientHome"> of credential_home
+  | RuntimeAccountCredentialProviderRow <json name="RuntimeAccountCredentialProviderRow"> of credential_row
+] <ocaml repr="classic">
+
+type usage_not_reported = {
+  since : float;
+}
+
+type usage_reported = {
+  windows : window list;
+}
+
+type usage_reported_no_windows = {
+  source : usage_source;
+  observed_at <json name="observedAt"> : float;
+}
+
+type usage = [
+  | RuntimeAccountUsageNotReported <json name="RuntimeAccountUsageNotReported"> of usage_not_reported
+  | RuntimeAccountUsageReported <json name="RuntimeAccountUsageReported"> of usage_reported
+  | RuntimeAccountUsageReportedNoWindows <json name="RuntimeAccountUsageReportedNoWindows"> of usage_reported_no_windows
+] <ocaml repr="classic">
+
+type provider_ref = {
+  provider_id <json name="providerId"> : string;
+  display_name <json name="displayName"> : string;
+}
+
+type account = {
+  label : string;
+  scope_id <json name="scopeId"> : string;
+  credential_source <json name="credentialSource"> : credential_source;
+  runtime_ids <json name="runtimeIds"> : string list;
+  credential_state <json name="credentialState"> : credential_state;
+  providers : provider_ref list;
+  usage : usage;
+  standing : standing nullable;
+}
+
+type query_root = {
+  runtime_accounts <json name="runtimeAccounts"> : account list;
+}

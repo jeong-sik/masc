@@ -714,7 +714,7 @@ let test_unified_bootstrap_and_demotion_cleanup () =
       runtime =
         m2.runtime
         |> Runtime_store.apply_usage_windows ~observed_at:t0
-             { since_unix = 1.; accounts = [] };
+             { accounts = [] };
     }
   in
   Alcotest.(check bool) "admin can retain the usage observation" true
@@ -1123,7 +1123,7 @@ let test_operator_accounts_in_account_overlay () =
       m_admin with
       runtime =
         Runtime_store.apply_usage_windows ~observed_at:t0
-          { since_unix = 0.0; accounts = [ first; second ] }
+          { accounts = [ first; second ] }
           m_admin.runtime;
     }
   in
@@ -1226,7 +1226,7 @@ let test_operator_account_dropped_by_a_refresh () =
       m with
       runtime =
         Runtime_store.apply_usage_windows ~observed_at:t0
-          { since_unix = 0.0; accounts } m.runtime;
+          { accounts } m.runtime;
     }
   in
   let m =
@@ -1308,7 +1308,7 @@ let test_operator_account_key_in_account_overlay () =
       m_admin with
       runtime =
         Runtime_store.apply_usage_windows ~observed_at:t0
-          { since_unix = 0.0; accounts = [ keyed; login ] }
+          { accounts = [ keyed; login ] }
           m_admin.runtime;
     }
   in
@@ -1466,7 +1466,7 @@ let test_operator_account_login_in_account_overlay () =
       runtime =
         m_admin.runtime
         |> Runtime_store.apply_usage_windows ~observed_at:t0
-             { since_unix = 0.0; accounts = [ login; keyed ] }
+             { accounts = [ login; keyed ] }
         |> Runtime_store.apply_setup_inventory ~observed_at:t0 inventory;
     }
   in
@@ -1792,7 +1792,7 @@ let test_operator_account_removal_in_account_overlay () =
       m_admin with
       runtime =
         Runtime_store.apply_usage_windows ~observed_at:t0
-          { since_unix = 0.0; accounts = [ login; keyed ] }
+          { accounts = [ login; keyed ] }
           m_admin.runtime;
     }
   in

@@ -9,8 +9,8 @@ open Masc_tui_core
 val runtime_resolved_path : string
 
 val runtime_accounts_path : string
-(** [GET /api/v1/runtime/accounts]: the operator's accounts and their usage
-    windows. Admin only (RFC operator-quota-under-accounts §4.2). *)
+(** [GET /graphql] of [Query.runtimeAccounts]: the operator's accounts and
+    their usage windows. Admin only (RFC operator-quota-under-accounts §4.2). *)
 
 val runtime_config_raw_path : string
 val runtime_config_raw_read_path : string
@@ -134,7 +134,7 @@ type usage_window_role =
 
 type usage_window_source =
   | Antigravity_usage
-  | Other_usage of string
+  | Other_usage
 
 type usage_utilization =
   | Util_fraction of float
@@ -161,7 +161,10 @@ type usage_window = {
 
 type account_usage_state =
   | Account_not_reported_since_start
-  | Account_reported_no_windows of { observed_at_unix : float; source : string }
+  | Account_reported_no_windows of {
+      observed_at_unix : float;
+      source : usage_window_source;
+    }
   | Account_reported of usage_window list
 
 type credential_state =
@@ -177,7 +180,7 @@ type usage_provider_ref = {
   display_name : string;
 }
 
-(** Where an account's credential lives, as [/api/v1/runtime/accounts] names
+(** Where an account's credential lives, as [Query.runtimeAccounts] names
     it: a reference, never the secret. *)
 type credential_source =
   | Source_env of string  (** the environment variable name *)
@@ -205,10 +208,7 @@ type account_usage = {
           server sends [null] for it. *)
 }
 
-type provider_usage_windows = {
-  since_unix : float;
-  accounts : account_usage list;
-}
+type provider_usage_windows = { accounts : account_usage list }
 
 val is_display_only_booster_credit : usage_window -> bool
 (** [true] for Kimi Coding's auxiliary [booster credit balance] wallet row
@@ -239,7 +239,9 @@ val classify_account_cost_state : account_usage_state -> Format_val.cost_state
 
 val decode_provider_usage_windows :
   Yojson.Safe.t -> (provider_usage_windows, string) result
-(** Decode the body of {!runtime_accounts_path}. *)
+(** Decode the answer of {!runtime_accounts_path}. An enum value or a union
+    member this client does not know is an error, and so is an answer with no
+    [runtimeAccounts]. *)
 
 type keeper_cost_row = {
   keeper_name : string;

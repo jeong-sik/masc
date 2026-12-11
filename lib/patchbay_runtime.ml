@@ -840,11 +840,15 @@ let equal_carry_key a b =
 
 (* What the patchbay saw of one Keeper turn's start: the turn's ref and the
    receipts its first request names, none when nothing was pending. *)
+type tool_source_route = Admit_tool_source of Patchbay_signal.trigger_envelope | Tool_source_awaiting_evidence
+type tool_source_observer = observed_at:float -> Patchbay_signal.trigger_envelope -> tool_source_route
+
 type started_turn = {
   turn : Ids.Turn_ref.t;
   carried : carry_key list;
   admitted : Patchbay_signal.causal_root list;
   active_cable : bool;
+  tool_source_observer : tool_source_observer option Atomic.t;
   committed : Patchbay_signal.causal_root list Atomic.t;
 }
 
@@ -862,6 +866,8 @@ let scope_for keeper_name =
   match (try Eio.Fiber.get turn_scope_key with Effect.Unhandled _ -> None) with
   | Some scope when String.equal scope.name keeper_name -> Some scope
   | Some _ | None -> None
+
+let set_tool_source_observer started f = Atomic.set started.tool_source_observer (Some f)
 
 let started_by_active_cable started = started.active_cable
 let turn_has_committed_progress started = Atomic.get started.committed <> []
@@ -993,7 +999,7 @@ let on_keeper_turn_started_with_sources ~(config : Workspace.config) ~keeper_nam
   let inputs = List.map (admitted_source ~keeper_name) selections in
   let admitted = inputs |> List.concat_map snd |> List.sort_uniq Stdlib.compare in
   let active_cable = List.exists fst inputs in
-  let started = { turn; carried = List.map fst lines; admitted; active_cable; committed = Atomic.make [] } in
+  let started = { turn; carried = List.map fst lines; admitted; active_cable; tool_source_observer = Atomic.make None; committed = Atomic.make [] } in
   Option.iter (fun scope -> Atomic.set scope.current (Some started)) (scope_for keeper_name);
   let block = match lines with
     | [] -> None
@@ -1721,8 +1727,31 @@ let observe_verification_verdict config ~task_id ~producer ~authority
 let current_keeper_safe () =
   try Dispatch_caller.current_keeper () with Effect.Unhandled _ -> None
 
-let dispatch_tool_envelope ~config envelope =
-  emit_ordered ~config ~label:"tool_dispatch" ~defer:true envelope
+let tool_has_subscriber ~(config : Workspace.config) envelope =
+  let config_root = config_root_of config in
+  let patches = (Patchbay_toml.scan_dir ~config_root).active_patches in
+  let rosters = load_rosters ~base_path:config.base_path ~config_root in
+  let needs = preload_needs_of_patches patches in
+  let goals = if needs.needs_goals then preload_goals ~config else StringMap.empty in
+  let approvals_clear = needs.needs_approvals && preload_approvals_clear ~config in
+  let eval_gate = make_eval_gate ~rosters ~goals ~approvals_clear in
+  Patchbay_engine.has_matching_source ~patches ~eval_gate ~rosters envelope
+
+let dispatch_tool_envelope ~config (envelope : Patchbay_signal.trigger_envelope) =
+  let now = Time_compat.now () in
+  let sampler = match Option.bind envelope.actor scope_for with
+    | Some scope ->
+        (match Atomic.get scope.current with
+         | Some started when started.active_cable && not (turn_has_committed_progress started) ->
+             Atomic.get started.tool_source_observer
+         | Some _ | None -> None)
+    | None -> None in
+  let route = match sampler with
+    | Some sample when tool_has_subscriber ~config envelope -> sample ~observed_at:now envelope
+    | Some _ | None -> Admit_tool_source envelope in
+  match route with
+  | Tool_source_awaiting_evidence -> ()
+  | Admit_tool_source accepted -> emit_ordered ~config ~now ~label:"tool_dispatch" ~defer:true accepted
 
 let observe_tool_dispatch outcome result =
   match (outcome, result) with

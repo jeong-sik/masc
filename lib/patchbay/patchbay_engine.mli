@@ -239,6 +239,12 @@ val heard_at :
 (** Ordered deduplicated module addresses where [trigger_envelope] is heard
     ([RFC-patchbay-stages-first-class-modules-across-bays] §2.2). *)
 
+val has_matching_source :
+  patches:Patchbay_toml.patch_doc list ->
+  eval_gate:(Patchbay_signal.gate_condition -> bool) ->
+  rosters:group_roster list ->
+  Patchbay_signal.trigger_envelope -> bool
+
 val step_trigger :
   patches:Patchbay_toml.patch_doc list ->
   eval_gate:(Patchbay_signal.gate_condition -> bool) ->

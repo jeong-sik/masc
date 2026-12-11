@@ -173,6 +173,12 @@ val with_selected_turn_causality :
   keeper_name:string -> Keeper_event_queue_state.pending_selection list -> (unit -> 'a) -> 'a
 (** Preserve actual dispatch intake even if the turn fails before its first prompt. *)
 
+type tool_source_route = Admit_tool_source of Patchbay_signal.trigger_envelope | Tool_source_awaiting_evidence
+type tool_source_observer = observed_at:float -> Patchbay_signal.trigger_envelope -> tool_source_route
+val set_tool_source_observer : started_turn -> tool_source_observer -> unit
+(** Called by the originating active turn on a subscribed tool outcome before
+    routing. An awaiting outcome has its own durable evidence obligation. *)
+
 val started_by_active_cable : started_turn -> bool
 val turn_has_committed_progress : started_turn -> bool
 val record_turn_progress : started_turn -> event_id:string -> revision_digest:string -> unit

@@ -734,6 +734,64 @@ let addon_act_request_id ~patch_id ~cable_id ~subject_key ~revision_digest =
     [ patch_id; cable_id; subject_key; revision_digest ];
   "patchbay:" ^ Agent_core_sha256.(digest_string (Buffer.contents buf) |> to_hex)
 
+let enabled_routes patches =
+  let raw_enabled =
+    List.filter (fun (p : Patchbay_toml.patch_doc) -> p.enabled) patches
+  in
+  let unique_enabled =
+    let counts : (string, int) Hashtbl.t =
+      Hashtbl.create (List.length raw_enabled + 1)
+    in
+    List.iter
+      (fun (p : Patchbay_toml.patch_doc) ->
+        let prev = Option.value (Hashtbl.find_opt counts p.id) ~default:0 in
+        Hashtbl.replace counts p.id (prev + 1))
+      raw_enabled;
+    List.filter
+      (fun (p : Patchbay_toml.patch_doc) ->
+        match Hashtbl.find_opt counts p.id with
+        | Some 1 -> true
+        | Some _ | None -> false)
+      raw_enabled
+  in
+    let union_edges =
+      List.map
+        (fun (p : Patchbay_toml.patch_doc) ->
+          Patchbay_signal.patch_edges ~patch_id:p.id p.cables)
+        unique_enabled
+    in
+    match Patchbay_first_class.validate_turnless_cycles union_edges with
+    | Ok () -> unique_enabled
+    | Error cycles ->
+        let cyclic_ids =
+          List.concat_map
+            (function
+              | Patchbay_first_class.Combinational_utility_cycle { patch_ids; path = _ }
+              | Patchbay_first_class.Turnless_async_cycle { patch_ids; path = _ } ->
+                  patch_ids)
+            cycles
+          |> List.sort_uniq String.compare
+        in
+        List.filter
+          (fun (p : Patchbay_toml.patch_doc) ->
+            not (List.exists (String.equal p.id) cyclic_ids))
+          unique_enabled
+
+let source_matches ~eval_gate ~heard_addrs ~stalled_only (env : Patchbay_signal.trigger_envelope)
+    (c : Patchbay_signal.cable) =
+  let port_ok =
+    if stalled_only then Patchbay_first_class.equal_out_port c.from_jack.port Patchbay_first_class.Out_stalled
+    else Patchbay_signal.out_port_matches_fact c.from_jack.port env.fact in
+  List.exists (Patchbay_first_class.equal_module_addr c.from_jack.owner) heard_addrs
+  && port_ok && Patchbay_signal.filter_matches_envelope c.filter env
+  && gate_allows ~eval_gate c.gate
+
+let has_matching_source ~patches ~eval_gate ~rosters env =
+  let heard_addrs = heard_at ~rosters env in
+  List.exists (fun (patch : Patchbay_toml.patch_doc) ->
+    List.exists (source_matches ~eval_gate ~heard_addrs ~stalled_only:false env) patch.cables)
+    (enabled_routes patches)
+
 let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
     initial_state (initial_env : Patchbay_signal.trigger_envelope) =
   (* A pulse can ring several slots in one routing pass. It does not leave
@@ -766,49 +824,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
         { st with join_arrivals = update st.join_arrivals }
   in
   let fired_at = sanitize_now_unix now_unix in
-  let raw_enabled =
-    List.filter (fun (p : Patchbay_toml.patch_doc) -> p.enabled) patches
-  in
-  let unique_enabled =
-    let counts : (string, int) Hashtbl.t =
-      Hashtbl.create (List.length raw_enabled + 1)
-    in
-    List.iter
-      (fun (p : Patchbay_toml.patch_doc) ->
-        let prev = Option.value (Hashtbl.find_opt counts p.id) ~default:0 in
-        Hashtbl.replace counts p.id (prev + 1))
-      raw_enabled;
-    List.filter
-      (fun (p : Patchbay_toml.patch_doc) ->
-        match Hashtbl.find_opt counts p.id with
-        | Some 1 -> true
-        | Some _ | None -> false)
-      raw_enabled
-  in
-  let enabled_patches =
-    let union_edges =
-      List.map
-        (fun (p : Patchbay_toml.patch_doc) ->
-          Patchbay_signal.patch_edges ~patch_id:p.id p.cables)
-        unique_enabled
-    in
-    match Patchbay_first_class.validate_turnless_cycles union_edges with
-    | Ok () -> unique_enabled
-    | Error cycles ->
-        let cyclic_ids =
-          List.concat_map
-            (function
-              | Patchbay_first_class.Combinational_utility_cycle { patch_ids; path = _ }
-              | Patchbay_first_class.Turnless_async_cycle { patch_ids; path = _ } ->
-                  patch_ids)
-            cycles
-          |> List.sort_uniq String.compare
-        in
-        List.filter
-          (fun (p : Patchbay_toml.patch_doc) ->
-            not (List.exists (String.equal p.id) cyclic_ids))
-          unique_enabled
-  in
+  let enabled_patches = enabled_routes patches in
   let rec route_envelope ~allow_stall_route ~stalled_only st
       (env : Patchbay_signal.trigger_envelope) =
     let heard_addrs = heard_at ~rosters env in
@@ -816,20 +832,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
       (fun (acc_st, acc_fx) (patch : Patchbay_toml.patch_doc) ->
         let matching =
           List.filter
-            (fun (c : Patchbay_signal.cable) ->
-              let port_ok =
-                if stalled_only then
-                  Patchbay_first_class.equal_out_port c.from_jack.port
-                    Patchbay_first_class.Out_stalled
-                else
-                  Patchbay_signal.out_port_matches_fact c.from_jack.port env.fact
-              in
-              List.exists
-                (Patchbay_first_class.equal_module_addr c.from_jack.owner)
-                heard_addrs
-              && port_ok
-              && Patchbay_signal.filter_matches_envelope c.filter env
-              && gate_allows ~eval_gate c.gate)
+            (source_matches ~eval_gate ~heard_addrs ~stalled_only env)
             patch.cables
         in
         List.fold_left

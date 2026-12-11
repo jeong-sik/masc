@@ -9,13 +9,15 @@ const url = new URL(origin)
 assert.equal(url.hostname, '127.0.0.1')
 assert.equal(url.protocol, 'http:')
 assert.ok(['preset', 'refusals'].includes(phase))
-const browser = await chromium.launch({ headless: true })
+// Playwright owns Chromium's process group, including when it is detached from Node.
+const browser = await chromium.launch({ headless: true, handleSIGTERM: true, handleSIGINT: true })
 const context = await browser.newContext({ viewport: { width: 1600, height: 1050 } })
 // Browser assets may only come from this owned product server, never a provider.
 await context.route('**/*', route => new URL(route.request().url()).origin === origin
   ? route.continue() : route.abort('blockedbyclient'))
 const page = await context.newPage()
 const receipt = { phase, sourceSha, passed: false }
+let stage = 'local-login'
 const query = `query A12Readback { patchbay {
   templates { templateId patch { id enabled cables { id fromJack toJack } } }
   patches { id enabled toml cables { id fromJack toJack } }
@@ -39,6 +41,7 @@ try {
     return result.data.patchbay
   }
   if (phase === 'preset') {
+    stage = 'preset-navigation'
     await page.goto(`${origin}/dashboard/lanes`, { waitUntil: 'domcontentloaded' })
     await page.getByTestId('lanes-view-patchbay').click()
     const menu = page.getByTestId('pb-preset-menu-btn')
@@ -46,14 +49,17 @@ try {
     await menu.click()
     const catalogCount = await page.locator('[data-testid^="pb-preset-preset-"]').count()
     assert.equal(catalogCount, 10, 'the shipped preset categories are present')
+    stage = 'preset-preview'
     await page.getByTestId('pb-preset-preset-it-studio').click()
     await page.getByTestId('patchbay-cable-task-done-join').waitFor()
     assert.equal(await page.locator('[data-cable-id]').count(), 8)
     await page.screenshot({ path: `${output}/preview.png`, fullPage: true })
+    stage = 'preset-save'
     await page.getByTestId('pb-preset-apply').click()
     await page.getByTestId('pb-preset-sheet').waitFor()
     await page.getByTestId('pb-preset-sheet-submit').click()
     await page.getByTestId('pb-preset-sheet').waitFor({ state: 'hidden' })
+    stage = 'saved-readback'
     const saved = await readback()
     const stored = saved.patches.find(patch => patch.id === 'preset-it-studio')
     assert.ok(stored, 'real GraphQL lists the UI-saved patch')
@@ -65,6 +71,7 @@ try {
     const template = saved.templates.find(item => item.templateId === 'preset-it-studio').patch
     assert.deepEqual(stored.cables, template.cables)
     assert.ok(saved.templates.some(item => item.templateId === 'make-and-review'))
+    stage = 'preset-reopen'
     await page.reload({ waitUntil: 'domcontentloaded' })
     await page.getByTestId('patchbay-patch-select').waitFor({ timeout: 60000 })
     await page.getByTestId('patchbay-patch-select').selectOption('preset-it-studio')
@@ -79,6 +86,7 @@ try {
       cableCount: stored.cables.length, reopened: true,
       domCableIds: await page.locator('[data-cable-id]').evaluateAll(nodes => nodes.map(n => n.dataset.cableId)) })
   } else {
+    stage = 'refusal-readback'
     const result = await readback()
     assert.equal(result.state.__typename, 'PatchbayStateMalformed')
     assert.equal(result.state.detail, 'unsupported patchbay state version 2 (this build reads 3)')
@@ -97,8 +105,10 @@ try {
   }
   receipt.passed = true
 } catch (error) {
-  receipt.error = String(error.message)
-  throw error
+  receipt.failure = { stage, kind: 'browser_check_failed' }
+  // The Python owner redirects this stream into private/, never CI/artifacts.
+  console.error(error)
+  process.exitCode = 1
 } finally {
   writeFileSync(`${output}/${phase}-result.json`, JSON.stringify(receipt, null, 2))
   await browser.close()

@@ -31,12 +31,17 @@ The original v2 file bytes must remain unchanged after shutdown.
   preview and reopened screenshots.
 
 The sibling `private/` tree holds disposable auth files and raw process logs and
-is **not uploaded**. No host provider credentials or connector configuration are
+is **not uploaded**. Playwright errors can include request/response cookies and
+CSRF headers: its stdout/stderr and original diagnostics stay in `private/`.
+Public failures contain only fixed stage/kind values, never exception messages. No host provider credentials or connector configuration are
 inherited. The existing Item HTTP fixture supplies an inert loopback provider;
 Keepers are absent, autonomous/reactive work is disabled, and browser requests
 outside the owned loopback origin are blocked. The readiness deadline bounds a
-failed CI startup; it is not a product retry policy. Every started server is
-reaped, and a forced shutdown fails acceptance.
+failed CI startup; it is not a product retry policy. Every child starts in a probe-owned process group. SIGTERM/SIGINT unwind cleanup;
+Node receives the signal so Playwright can close its own Chromium process group.
+Every started server is reaped, and a forced shutdown fails acceptance. The final
+`acceptance.json` document is also printed as one JSON line on stdout with
+`kind="a12-installed-acceptance"`, including partial results on cancellation.
 
 The original local prototype was `artifacts/a12-combined/{run-http.py,browser.mjs}`
 from [the A12 installed proof](https://github.com/jeong-sik/masc/pull/58340#issuecomment-7611158481).

@@ -243,6 +243,7 @@ val keeper_world_active_goals_yours_annotation : string
 val keeper_world_active_goals_held_task_link_unreadable_annotation : string
 val keeper_world_goal_observations_heading : string
 val keeper_world_goal_observations_row : string
+val keeper_world_goal_observations_awaiting_confirmation : string
 val keeper_world_goals_awaiting_proof_heading : string
 val keeper_world_goals_awaiting_proof_row : string
 val keeper_world_current_task_heading_held : string

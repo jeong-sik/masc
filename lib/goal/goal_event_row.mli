@@ -89,6 +89,10 @@ type t =
       (** One observation as the measurement store recorded it. The store
           keeps only the latest per Goal; the ledger keeps every one. *)
 
+val measurement_content_revision :
+  goal_id:string -> criterion_revision:string -> observed_value:string -> evidence:string -> string
+(** Content identity shared by the writer and ledger consumers; recorded time and row identity are excluded. *)
+
 val phase_changed :
   previous:Goal_document.goal -> Goal_document.goal -> cause ->
   (Goal_document.event_kind * Yojson.Safe.t) option

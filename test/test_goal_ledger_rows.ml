@@ -556,7 +556,7 @@ let test_same_observation_while_previous_intent_is_pending () = with_workspace (
   check bool "repeat of the still-pending content creates no fresh progress" false same.changed_content;
   check bool "changed content earns a new revision" true changed.changed_content;
   check string "the same content uses the canonical revision"
-    (Goal_measurement.content_revision_of_observation ~goal_id ~criterion_revision ~observed_value:"first reading"
+    (Goal_event_row.measurement_content_revision ~goal_id ~criterion_revision ~observed_value:"first reading"
        ~evidence:"note:observed at source") (Goal_measurement.content_revision same.measurement);
   let measured = rows config ~goal_id "measured" in
   check int "every observed measurement reaches history" 3 (List.length measured);

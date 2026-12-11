@@ -7,6 +7,11 @@ type caller =
   | Keeper of string
   | Service of string
 
+let measurement_content_revision ~goal_id ~criterion_revision ~observed_value ~evidence =
+  let content = `List (List.map (fun s -> `String s)
+      [goal_id; criterion_revision; observed_value; evidence]) in
+  Agent_core_sha256.(digest_string (Yojson.Safe.to_string content) |> to_hex)
+
 let caller_id = function Person id | Keeper id | Service id -> id
 
 (* Who acted, as a row records it. *)

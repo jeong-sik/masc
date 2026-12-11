@@ -1903,7 +1903,7 @@ export const GOAL_PHASE_OPTIONS: readonly { readonly value: string; readonly lab
 
 export const DEFAULT_GOAL_PHASE = 'executing'
 
-export function goalPhaseLabelKo(phase: string): string {
+function goalPhaseLabelKo(phase: string): string {
   const match = GOAL_PHASE_OPTIONS.find((opt) => opt.value.toLowerCase() === phase.trim().toLowerCase())
   return match?.label ?? phase
 }

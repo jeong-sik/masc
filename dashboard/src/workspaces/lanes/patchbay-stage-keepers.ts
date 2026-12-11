@@ -42,7 +42,6 @@ export interface StageRoster {
   readonly memberKeyOf: (group: PatchbayGroup, member: PatchbayGroupMember) => string
   /** The rack's key of the status card of a Keeper in no group. */
   readonly directKeyOf: (name: string) => string
-  readonly onOpenLane?: (laneId: string) => void
 }
 
 /** A Keeper on a Keeper card: a member of a group, or a Keeper in no group with the address of its card. */
@@ -163,7 +162,6 @@ export function StageCardKeeper(props: { readonly roster: StageRoster; readonly 
         turn=${seatedTurn(open)}
         inboundTo=${open.kind === 'member' ? 'group' : 'keeper'}
         inbound=${roster.inboundFor(open.kind === 'member' ? roster.groupAddressOf(open.group) : open.address)}
-        onOpenLane=${roster.onOpenLane}
         onClose=${() => roster.onToggleKeeper(seatedKey(roster, open))}
       />
     </div>

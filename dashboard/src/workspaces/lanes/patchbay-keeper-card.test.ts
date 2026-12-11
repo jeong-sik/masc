@@ -13,11 +13,8 @@ import {
   wakeModeText,
 } from './patchbay-keeper-card'
 
-function actor(overrides: Partial<SpotlightActor> & Pick<SpotlightActor, 'name' | 'laneId'>): SpotlightActor {
+function actor(overrides: Partial<SpotlightActor> & Pick<SpotlightActor, 'name'>): SpotlightActor {
   return {
-    key: `${overrides.laneId}::${overrides.name}`,
-    actorKind: 'keeper',
-    laneTitle: `흐름 ${overrides.laneId}`,
     group: null,
     statusKind: 'running',
     faultState: 'none',
@@ -26,7 +23,9 @@ function actor(overrides: Partial<SpotlightActor> & Pick<SpotlightActor, 'name' 
     activity: 'turning',
     startedAtMs: null,
     whereText: '로컬',
-    runtimeText: null,
+    lastWordsText: null,
+    noteText: null,
+    startReasonsText: null,
     whatText: '리뷰 요청을 읽는 중',
     taskSummaryText: null,
     whyText: null,
@@ -49,31 +48,33 @@ describe('turnReadNames', () => {
 })
 
 describe('keeperNowIndex', () => {
-  it('groups rows by Keeper name, keeps the list order, and holds every listed Keeper', () => {
+  it('holds the card the list draws for each Keeper, and null for every other listed Keeper', () => {
     const index = keeperNowIndex(
-      [
-        actor({ name: 'ada', laneId: 'l1', whatText: 'a-1' }),
-        actor({ name: 'bob', laneId: 'l1', whatText: 'b-1' }),
-        actor({ name: 'ada', laneId: 'l2', whatText: 'a-2' }),
-      ],
+      [actor({ name: 'ada', whatText: 'a-1' }), actor({ name: 'bob', whatText: 'b-1' })],
       ['ada', 'bob', 'cy'],
     )
-    expect(index.get('ada')?.map((row) => row.whatText)).toEqual(['a-1', 'a-2'])
-    expect(index.get('bob')?.map((row) => row.whatText)).toEqual(['b-1'])
-    expect(index.get('cy')).toEqual([])
+    expect(index.get('ada')?.whatText).toBe('a-1')
+    expect(index.get('bob')?.whatText).toBe('b-1')
+    expect(index.get('cy')).toBeNull()
     expect(index.get('zed')).toBeUndefined()
+  })
+
+  it('joins a blocker to the reason, so the rack card says both', () => {
+    const index = keeperNowIndex([actor({ name: 'ada', whyText: '리뷰 요청', faultText: 'auth expired' })], ['ada'])
+    expect(index.get('ada')?.whyText).toContain('리뷰 요청')
+    expect(index.get('ada')?.whyText).toContain('auth expired')
   })
 })
 
 describe('keeperCardFacts', () => {
-  const index = keeperNowIndex([actor({ name: 'ada', laneId: 'l1' })], ['ada', 'cy'])
+  const index = keeperNowIndex([actor({ name: 'ada' })], ['ada', 'cy'])
 
   it('says it cannot tell while the list is not read whole', () => {
     expect(keeperCardFacts('ada', null)).toEqual({ kind: 'unread' })
     expect(keeperCardFacts('ada', undefined)).toEqual({ kind: 'unread' })
   })
 
-  it('says the Keeper runs no turn when the list holds it with no row', () => {
+  it('says the Keeper runs no turn when the list read it and holds no card for it', () => {
     expect(keeperCardFacts('cy', index)).toEqual({ kind: 'quiet' })
   })
 
@@ -81,9 +82,8 @@ describe('keeperCardFacts', () => {
     expect(keeperCardFacts('zed', index)).toEqual({ kind: 'untold' })
   })
 
-  it('hands over the rows of a Keeper the list does hold', () => {
-    const facts = keeperCardFacts('ada', index)
-    expect(facts.kind).toBe('rows')
+  it('hands over the card of a Keeper the list does hold', () => {
+    expect(keeperCardFacts('ada', index).kind).toBe('row')
   })
 })
 
@@ -97,7 +97,6 @@ describe('KeeperNowCard', () => {
     const facts = keeperCardFacts('ada', keeperNowIndex([
       actor({
         name: 'ada',
-        laneId: 'l1',
         whatText: 'T-12 · 로그인 오류 고치기',
         whyText: 'Patchbay: review-loop',
         whereText: 'mac-studio · reviewers',
@@ -117,7 +116,7 @@ describe('KeeperNowCard', () => {
     )
   }
 
-  it('answers what, why and where from the list row', () => {
+  it('answers what, why and where from the list card', () => {
     const { container } = renderCard()
     const text = container.textContent ?? ''
     expect(text).toContain('T-12 · 로그인 오류 고치기')
@@ -128,7 +127,7 @@ describe('KeeperNowCard', () => {
   })
 
   it('says no reason is recorded instead of leaving the line empty', () => {
-    const facts = keeperCardFacts('ada', keeperNowIndex([actor({ name: 'ada', laneId: 'l1', whyText: null })], ['ada']))
+    const facts = keeperCardFacts('ada', keeperNowIndex([actor({ name: 'ada', whyText: null })], ['ada']))
     const { container } = renderCard({ facts })
     expect(container.textContent).toContain(KEEPER_CARD_TEXT.noContext)
   })
@@ -181,14 +180,14 @@ describe('KeeperNowCard', () => {
     expect(container.textContent).toContain(KEEPER_CARD_TEXT.patchOff)
   })
 
-  it('leaves the patchbay’s read of the model turn out while the list row says what the Keeper does', () => {
-    // The patchbay is read again only when it changes, so its "no turn" can be older than the row.
+  it('leaves the patchbay’s read of the model turn out while the list card says what the Keeper does', () => {
+    // The patchbay is read again only when it changes, so its "no turn" can be older than the card.
     const { container } = renderCard({ turn: 'IDLE' })
     expect(container.textContent).toContain('T-12 · 로그인 오류 고치기')
     expect(container.querySelector('[data-testid="pb-keeper-card-turn-ada"]')).toBeNull()
   })
 
-  it('leaves the patchbay’s read out when the list holds the Keeper with no row, because then no turn runs', () => {
+  it('leaves the patchbay’s read out when the list holds the Keeper with no card, because then no turn runs', () => {
     const { container } = renderCard({ facts: { kind: 'quiet' }, turn: 'BUSY' })
     expect(container.querySelector('[data-testid="pb-keeper-card-turn-ada"]')).toBeNull()
     expect(container.textContent).toContain(KEEPER_CARD_TEXT.quiet)
@@ -226,18 +225,10 @@ describe('KeeperNowCard', () => {
     expect(container.textContent).toContain(text)
   })
 
-  it('opens the lane in the list and closes itself', () => {
-    const onOpenLane = vi.fn()
+  it('closes itself', () => {
     const onClose = vi.fn()
-    const { container } = renderCard({ onOpenLane, onClose })
-    fireEvent.click(container.querySelector('[data-testid="pb-keeper-card-open-l1"]') as HTMLButtonElement)
-    expect(onOpenLane).toHaveBeenCalledWith('l1')
+    const { container } = renderCard({ onClose })
     fireEvent.click(container.querySelector('[aria-label="ada 상태 닫기"]') as HTMLButtonElement)
     expect(onClose).toHaveBeenCalledTimes(1)
-  })
-
-  it('offers no lane button when the page gave no way to open one', () => {
-    const { container } = renderCard()
-    expect(container.querySelector('[data-testid="pb-keeper-card-open-l1"]')).toBeNull()
   })
 })

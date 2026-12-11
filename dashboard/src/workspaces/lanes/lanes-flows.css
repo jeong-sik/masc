@@ -1,0 +1,181 @@
+/* The 흐름 section of `Lanes → 목록` (lanes-flows-view.ts): one row per saved patch. Pills and lamps come
+   from lanes.css. */
+
+.ln-flows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  background: var(--bg-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-lg);
+}
+
+.ln-flows-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.ln-flow-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* `isolation` keeps the pane's z-index inside the row. */
+.ln-flow {
+  position: relative;
+  isolation: isolate;
+  min-width: 0;
+  background: var(--bg-1);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-md);
+}
+
+.ln-flow[data-refused="true"] { border-color: var(--err-border); }
+
+.ln-flow-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+  padding: var(--sp-2);
+}
+
+/* The name's button. Its ::after covers the row, so the whole row opens the patch, and the focus ring is drawn
+   around the row it opens. The pane sits over everything in the row, a blinking lamp included: an element
+   whose opacity animates below 1 would otherwise be painted over the pane and take the click. */
+.ln-flow-open {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ln-flow-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: var(--radius-md);
+}
+
+.ln-flow-open:focus-visible { outline: none; }
+.ln-flow-open:focus-visible::after {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.ln-flow:not([data-refused]):hover { background: var(--bg-3); }
+.ln-flow:not([data-refused]):hover .ln-flow-name { text-decoration: underline; }
+
+.ln-flow-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  min-width: 0;
+}
+
+.ln-flow-name {
+  min-width: 0;
+  color: var(--fg-1);
+  font-size: var(--fs-12);
+  font-weight: 700;
+}
+
+.ln-flow[data-enabled="false"] .ln-flow-name { color: var(--fg-2); }
+
+/* On a refused row the mark leads the name; on a Keeper card it is pushed away from the chat icon. */
+.ln-flow-head .ln-fault-mark {
+  margin-right: 0;
+  cursor: default;
+}
+
+.ln-flow-when {
+  min-width: 0;
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Stages read left to right; the modules of one stage sit side by side. A row that runs out of room wraps
+   whole stations, and the arrow starts the line a stage wrapped onto. */
+.ln-flow-stages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ln-flow-stage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ln-flow-stage + .ln-flow-stage::before {
+  content: "→";
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+}
+
+.ln-flow-station {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px 6px;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+}
+
+.ln-flow-station-name {
+  min-width: 0;
+  color: var(--fg-1);
+  font-size: var(--fs-11);
+  font-weight: 600;
+}
+
+/* Inside a station the lamp is the dot and its word; the station is the frame. */
+.ln-flow-station .ln-lamps {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.ln-flow-missing {
+  color: var(--warn-fg);
+  font-size: var(--fs-11);
+}
+
+.ln-flows-off > summary {
+  width: fit-content;
+  padding: 2px 0;
+  color: var(--fg-2);
+  font-size: var(--fs-11);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ln-flows-off[open] > summary { margin-bottom: var(--sp-1); }

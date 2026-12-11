@@ -57,7 +57,6 @@ import {
 import type { KeeperTurnsObservation } from '../keepers/turn-elapsed'
 import { KeeperChip } from './patchbay-keeper-progress'
 import { ShelfMoreCue } from './patchbay-shelf-cue'
-import { lanesTouchedByPatch, type LaneReach } from './lane-patch-reach'
 import { forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch } from './patchbay-drafts'
 import { usePatchbayLiveReread } from './patchbay-live'
 import { useJackDrag } from './patchbay-jack-drag'
@@ -247,11 +246,7 @@ export interface PatchbayRackProps {
   readonly requestedPatchId?: string | null
   /** The saved patch the rack shows changed; null while it shows a draft not saved yet, a preset or a walkthrough. */
   readonly onShownPatchChange?: (patchId: string | null) => void
-  /** The lanes `목록` draws, to name those the open patch touches; null while the list has not read them. */
-  readonly lanes?: readonly LaneReach[] | null
-  /** Opens a lane's card in `목록`. */
-  readonly onOpenLane?: (laneId: string) => void
-  /** What the list says each Keeper is doing, by name; null while the list has not read its lanes whole. */
+  /** What the list says each Keeper is doing, by name; null until the list has read every source it draws, the turns among them. */
   readonly keeperNow?: KeeperNowIndex | null
   /** When the list last read the Keepers' turns, for the time a running turn shows on its chip. */
   readonly turnsObservation?: KeeperTurnsObservation | null
@@ -3429,7 +3424,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
     groupAddressOf,
     memberKeyOf: (group, member) => memberCardKey(group.id, member.name),
     directKeyOf: directCardKey,
-    onOpenLane: props.onOpenLane,
   }
 
   // Who can take a seat on the stages: the Keepers the server has a profile
@@ -3650,7 +3644,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
               turn=${openMember.status}
               inboundTo="group"
               inbound=${inboundCables(key)}
-              onOpenLane=${props.onOpenLane}
               onClose=${() => setOpenKeeperKey(null)}
             />
           `}
@@ -3772,7 +3765,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
               turn=${memberTurnByName.get(openDirectKeeper.name) ?? null}
               inboundTo="keeper"
               inbound=${inboundCables(moduleAddrKey({ kind: 'keeper', name: openDirectKeeper.name }))}
-              onOpenLane=${props.onOpenLane}
               onClose=${() => setOpenKeeperKey(null)}
             />
           `}
@@ -3809,10 +3801,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
   useEffect(() => {
     if (patchesRead) onShownPatchChangeRef.current?.(shownSavedPatchId)
   }, [patchesRead, shownSavedPatchId])
-  const reachedLanes = useMemo(
-    () => (draft !== null && props.lanes != null ? lanesTouchedByPatch(draft, props.lanes) : null),
-    [draft, props.lanes],
-  )
   const headBaseline = useMemo<Pick<PatchbayPatch, 'archetype' | 'cover'> | null>(() => {
     if (draft === null) return null
     if (activePreset !== null) return activePreset.patch
@@ -4660,27 +4648,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
               </span>
             `}
           </div>
-          ${reachedLanes !== null && html`
-            <div className="pb-lane-reach" data-testid="pb-lane-reach" role="group" aria-label="이 패치가 닿는 흐름 카드">
-              <span className="pb-lane-reach-label">닿는 흐름 카드</span>
-              ${reachedLanes.length === 0
-                ? html`<span className="pb-lane-reach-none">없음</span>`
-                : reachedLanes.map((lane) => html`
-                    <button
-                      key=${lane.laneId}
-                      type="button"
-                      className="pb-lane-reach-btn"
-                      data-testid=${`pb-lane-reach-${lane.laneId}`}
-                      title="목록에서 이 흐름 카드 보기"
-                      disabled=${props.onOpenLane === undefined}
-                      onClick=${() => props.onOpenLane?.(lane.laneId)}
-                    >
-                      ${lane.title}
-                    </button>
-                  `)}
-            </div>
-          `}
-
         </div>
         <div className="pb-header-tools">
           <div className="pb-tool-group" role="group" aria-label="설정" data-testid="pb-group-settings">

@@ -6,12 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { h } from '../../lib/html'
 import { err, ok } from '../../lib/result'
-import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import * as observer from '../../core/observer'
 import type { ObserverFrame, ObserverListener } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
-import { makeSignedInSession } from '../../test-support/auth-session'
-import { SUBSCRIPTIONS_PATH } from '../runtime/addon-subscriptions'
 import { shellToasts } from '../../shell/shell-state'
 import {
   CABLE_WAKES_SHOWN,
@@ -33,28 +31,18 @@ import {
   resolveLaneCoverSrc,
 } from './lane-head-tile'
 import {
-  assignAutoLaneHeads,
   BUILT_IN_COVER_SLUGS,
-  classifyWorkflowLaneScaleTier,
   detectLaneCoverTheme,
   detectLaneTopicDomain,
   isPosterCoverSlug,
-  isQuietLane,
   isValidLaneCover,
-  LANE_HEAD_OVERRIDES_STORAGE_KEY,
-  laneMemberKeys,
-  loadLaneHeadOverrides,
   nextPosterCoverSlug,
   normalizeLaneCover,
   LANE_ARCHETYPE_META,
   LANE_ARCHETYPES,
   parseLaneArchetype,
   resolvePatchIdentity,
-  resolveWorkflowLaneIdentity,
-  saveLaneHeadOverrides,
-  withLaneHeadPick,
 } from './lane-identity'
-import type { LaneKeeperNode, WorkflowLaneCard } from './lanes-model'
 import { computeCableGeometry } from './patchbay-cables-svg'
 import {
   HOOK_POINT_OPTIONS,
@@ -121,7 +109,6 @@ import { SUMMARY_LINES_SHOWN } from './patchbay-module-summary'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { KEEPER_CARD_TEXT, wakeModeText, type KeeperNowIndex } from './patchbay-keeper-card'
 import { traceCablePulse, traceSignalFlow } from './patchbay-signal-flow'
-import { WorkflowsTab } from './workflows-tab'
 
 // A patch left unsaved outlives the rack for the signed-in session. Each test starts a new one.
 beforeEach(() => {
@@ -4942,10 +4929,8 @@ describe('PatchbayRack DOM integration', () => {
         new Map([
           [
             'r-1',
-            [{
+            {
               name: 'r-1',
-              laneId: 'lane-review',
-              laneTitle: '리뷰 흐름',
               statusKind: 'running' as const,
               statusLabel: '실행 중',
               tone: 'info' as const,
@@ -4953,7 +4938,7 @@ describe('PatchbayRack DOM integration', () => {
               whatText: 'task-42 검토 중',
               whyText: 'Patchbay: gate-to-review',
               whereText: '로컬 · reviewers',
-            }],
+            },
           ],
         ]),
       )
@@ -5007,9 +4992,9 @@ describe('PatchbayRack DOM integration', () => {
       expect(cardText('b-2')).toContain('Lanes 목록을 아직 다 읽지 못해서')
     })
 
-    it('reads a member the list holds with no row as running no turn, though the patchbay last read it busy', async () => {
-      // The list puts every Keeper whose turn runs in a lane; the patchbay's BUSY can be from before the turn ended.
-      await mountWithKeeperNow(new Map([['b-1', []]]))
+    it('reads a member the list holds with no card as running no turn, though the patchbay last read it busy', async () => {
+      // The list shows a card for every Keeper whose turn runs; the patchbay's BUSY can be from before the turn ended.
+      await mountWithKeeperNow(new Map([['b-1', null]]))
       expect(memberEl('builders:b-1').dataset.status).toBe('idle')
       await click(memberEl('builders:b-1'))
       const text = cardText('b-1') ?? ''
@@ -5031,10 +5016,8 @@ describe('PatchbayRack DOM integration', () => {
         new Map([
           [
             'r-1',
-            [{
+            {
               name: 'r-1',
-              laneId: 'lane-review',
-              laneTitle: '리뷰 흐름',
               statusKind: 'working' as const,
               statusLabel: '작업 진행',
               tone: 'ok' as const,
@@ -5042,7 +5025,7 @@ describe('PatchbayRack DOM integration', () => {
               whatText: 'task-42 검토 중',
               whyText: null,
               whereText: '로컬 · reviewers',
-            }],
+            },
           ],
         ]),
       )
@@ -5069,10 +5052,8 @@ describe('PatchbayRack DOM integration', () => {
             initialSnapshot: makeFixtureSnapshot(),
             transport: makeMockTransport([]),
             keeperNow: new Map([
-              ['r-1', [{
+              ['r-1', {
                 name: 'r-1',
-                laneId: 'lane-review',
-                laneTitle: '리뷰 흐름',
                 statusKind: 'running' as const,
                 statusLabel: '실행 중',
                 tone: 'info' as const,
@@ -5080,7 +5061,7 @@ describe('PatchbayRack DOM integration', () => {
                 whatText: '리뷰 요청을 읽는 중',
                 whyText: null,
                 whereText: '로컬 · reviewers',
-              }]],
+              }],
             ]),
             turnsObservation: { observedAt: Date.now(), stale: false },
           }),
@@ -5134,7 +5115,7 @@ describe('PatchbayRack DOM integration', () => {
       expect(cardText('solo')).toBeNull()
     })
 
-    it('reads a Keeper in no group that the list holds with no row as running no turn', async () => {
+    it('reads a Keeper in no group that the list holds with no card as running no turn', async () => {
       const base = makeFixtureSnapshot()
       const solo: PatchbayCable = {
         id: 'to-solo',
@@ -5153,7 +5134,7 @@ describe('PatchbayRack DOM integration', () => {
             canWrite: true,
             initialSnapshot: { ...base, patches: [{ ...base.patches[0]!, cables: [...base.patches[0]!.cables, solo] }] },
             transport: makeMockTransport([]),
-            keeperNow: new Map([['solo', []]]),
+            keeperNow: new Map([['solo', null]]),
           }),
           { container },
         )
@@ -6032,85 +6013,17 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
   })
 })
 
-function makeKeeperStub(overrides: Partial<LaneKeeperNode> & { readonly name: string }): LaneKeeperNode {
-  return {
-    actorKind: 'keeper',
-    externalConnection: null,
-    group: null,
-    roster: null,
-    activeTurnDoing: null,
-    running: false,
-    faultState: 'none',
-    failing: false,
-    resting: false,
-    offline: false,
-    paused: false,
-    runtimeLabel: null,
-    sandboxLabel: null,
-    activeReachLabel: null,
-    whereSummary: [],
-    activeTurnStartedAtMs: null,
-    turnStartReasons: [],
-    turnTaskId: null,
-    turnTextTail: null,
-    blockerText: null,
-    addonToolLinks: [],
-    queuedHoldingCount: 0,
-    needsOperatorStart: false,
-    waitingHeads: [],
-    waitingUnavailable: null,
-    turns24h: null,
-    inboundSchedules: [],
-    outboundDirectives: [],
-    assignedTasks: [],
-    subscriptions: [],
-    activeTaskCount: 0,
-    awaitingVerificationCount: 0,
-    ...overrides,
-  }
-}
-
-function makeLaneCardStub(overrides: Partial<WorkflowLaneCard> = {}): WorkflowLaneCard {
-  return {
-    id: 'lane:keeper:solo-1',
-    title: '단독 작업',
-    titleSource: 'keeper',
-    runIds: [],
-    groups: [],
-    flowPulse: 'standby',
-    blockers: [],
-    stageActivity: {
-      triggerActive: false,
-      addonActive: false,
-      keeperActive: false,
-      goalAttention: false,
-    },
-    schedules: [],
-    laneSchedules: [],
-    modules: [],
-    moduleEdges: [],
-    keepers: [makeKeeperStub({ name: 'solo-1' })],
-    tasks: [],
-    unassignedTasks: [],
-    taskCounts: { total: 0, todo: 0, inProgress: 0, awaitingVerification: 0, done: 0 },
-    goals: [],
-    ...overrides,
-  }
-}
-
-describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadata', () => {
+describe('v6 lane identity, hybrid covers & TOML metadata', () => {
   let container: HTMLDivElement
 
   beforeEach(() => {
     container = document.createElement('div')
     document.body.appendChild(container)
-    window.localStorage.removeItem(LANE_HEAD_OVERRIDES_STORAGE_KEY)
     resetAiCoverSessionForTest()
   })
 
   afterEach(() => {
     container.remove()
-    window.localStorage.removeItem(LANE_HEAD_OVERRIDES_STORAGE_KEY)
     resetAiCoverSessionForTest()
     vi.restoreAllMocks()
     resetRelayEnvironmentForTest()
@@ -6282,7 +6195,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     expect(renderPatchToml(next)).not.toContain('utility:hold"')
   })
 
-  it('sizes lanes by what they are doing, 5 topic domains, and the urgent-never-collapsed guard', () => {
+  it('reads 5 topic domains from words', () => {
     // Topic domains (Korean + English + deterministic fallback)
     expect(detectLaneTopicDomain('s1', ['IT 제품 개발·배포'])).toBe('code')
     expect(detectLaneTopicDomain('s2', ['출판 원고 교열·조판'])).toBe('editorial')
@@ -6290,59 +6203,9 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     expect(detectLaneTopicDomain('s4', ['cron monitor heartbeat'])).toBe('ops')
     expect(detectLaneTopicDomain('s5', ['wkbl 경기 데이터 분석'])).toBe('research')
     expect(detectLaneTopicDomain('same-seed', ['xyz'])).toBe(detectLaneTopicDomain('same-seed', ['xyz']))
-
-    // A quiet lane folds into one row, however large its stale todo backlog.
-    const staleBacklog = makeLaneCardStub({
-      taskCounts: { total: 40, todo: 40, inProgress: 0, awaitingVerification: 0, done: 0 },
-    })
-    expect(classifyWorkflowLaneScaleTier(staleBacklog)).toBe('slim')
-    expect(classifyWorkflowLaneScaleTier({ ...staleBacklog, flowPulse: 'dormant' })).toBe('slim')
-
-    // Urgent / error / focused lanes never fold
-    expect(classifyWorkflowLaneScaleTier({ ...staleBacklog, flowPulse: 'running' })).toBe('standard')
-    expect(classifyWorkflowLaneScaleTier({ ...staleBacklog, flowPulse: 'blocked' })).toBe('standard')
-    expect(classifyWorkflowLaneScaleTier({ ...staleBacklog, flowPulse: 'attention' })).toBe('standard')
-    expect(classifyWorkflowLaneScaleTier({ ...staleBacklog, blockers: [{ kind: 'keeper_fault', keeper: 'k-stale' }] })).toBe('standard')
-    expect(
-      classifyWorkflowLaneScaleTier({
-        ...staleBacklog,
-        keepers: [makeKeeperStub({ name: 'solo-1', waitingUnavailable: { reason: 'timeout' } })],
-      }),
-    ).toBe('standard')
-    expect(classifyWorkflowLaneScaleTier(staleBacklog, staleBacklog.id)).toBe('standard')
-    // Focus opens the card but the lane is still quiet, so it stays in the quiet zone.
-    expect(isQuietLane(staleBacklog)).toBe(true)
-    expect(isQuietLane({ ...staleBacklog, flowPulse: 'attention' })).toBe(false)
-
-    // A moving multi-group lane is a flagship; quiet, it folds like any other lane.
-    const multiGroup = makeLaneCardStub({
-      id: 'lane:pipe:1',
-      flowPulse: 'attention',
-      groups: ['builders', 'reviewers'],
-      keepers: [makeKeeperStub({ name: 'k1' }), makeKeeperStub({ name: 'k2' })],
-    })
-    expect(classifyWorkflowLaneScaleTier(multiGroup)).toBe('flagship')
-    expect(classifyWorkflowLaneScaleTier({ ...multiGroup, flowPulse: 'standby' })).toBe('slim')
-
-    // The kind picked for a card does not change its size.
-    const picked = resolveWorkflowLaneIdentity(staleBacklog, {
-      overrides: withLaneHeadPick({}, staleBacklog, { archetype: 'goal' }),
-    })
-    expect(picked.archetype).toBe('goal')
-    expect(picked.tier).toBe('slim')
   })
 
-  it('leaves the kind empty until a person picks it: no card or patch gets one from its contents', () => {
-    const twoTeams = makeLaneCardStub({
-      id: 'lane:keeper:k1',
-      groups: ['builders', 'reviewers'],
-      keepers: [makeKeeperStub({ name: 'k1' }), makeKeeperStub({ name: 'k2' })],
-    })
-    const card = resolveWorkflowLaneIdentity(twoTeams)
-    expect(card.archetype).toBeNull()
-    expect(card.cover).toBeNull()
-    expect(card.hasOverride).toBe(false)
-
+  it('leaves the kind empty until a person picks it: no patch gets one from its contents', () => {
     const cabled: PatchbayPatch = {
       id: 'signals',
       name: 'Signals',
@@ -6361,11 +6224,6 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     expect(resolvePatchIdentity(cabled, []).hasOverride).toBe(false)
     expect(resolvePatchIdentity({ ...cabled, archetype: 'watch' }, []).archetype).toBe('watch')
 
-    // The picked value is the only one shown, and it shows under its one name.
-    const picked = resolveWorkflowLaneIdentity(twoTeams, {
-      overrides: withLaneHeadPick({}, twoTeams, { archetype: 'solo' }),
-    })
-    expect(picked.archetype).toBe('solo')
     // Four kinds, four names, no cover shares one, and a preset category named after a kind uses that kind's name.
     const names = LANE_ARCHETYPES.map((meta) => meta.label)
     expect(new Set(names).size).toBe(names.length)
@@ -6485,39 +6343,6 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
       .toBe(LANE_ARCHETYPE_META.watch.label)
     expect(container.querySelector('[data-testid="pb-lane-head-popover-arch-watch"]')?.textContent?.trim())
       .toBe(LANE_ARCHETYPE_META.watch.label)
-  })
-
-  it('persists workspace-scoped overrides in localStorage, avoids sibling keeper collisions, and shows only what was picked', () => {
-    const qa1 = makeLaneCardStub({ id: 'lane:keeper:qa-1', groups: ['qa'], keepers: [makeKeeperStub({ name: 'qa-1' })] })
-    const qa2 = makeLaneCardStub({ id: 'lane:keeper:qa-2', groups: ['qa'], keepers: [makeKeeperStub({ name: 'qa-2' })] })
-    // Two single-Keeper lanes that share a group keep their picks apart: a group is no member.
-    expect(laneMemberKeys(qa1)).toEqual(['keeper:qa-1'])
-    expect(laneMemberKeys(qa2)).toEqual(['keeper:qa-2'])
-
-    const alphaPick = withLaneHeadPick({}, qa1, { archetype: 'goal', cover: 'goal-campaign' })
-    const betaPick = withLaneHeadPick({}, qa1, { archetype: 'watch', cover: 'music-studio' })
-    saveLaneHeadOverrides('ws-alpha', alphaPick)
-    saveLaneHeadOverrides('ws-beta', betaPick)
-    expect(loadLaneHeadOverrides('ws-alpha')).toEqual(alphaPick)
-    expect(loadLaneHeadOverrides('ws-beta')).toEqual(betaPick)
-
-    // qa-2 has no pick on this device -> no kind and the automatic head, whatever patch names its team.
-    const unpicked = resolveWorkflowLaneIdentity(qa2, { overrides: loadLaneHeadOverrides('ws-alpha') })
-    expect(unpicked.archetype).toBeNull()
-    expect(unpicked.cover).toBeNull()
-    expect(unpicked.hasOverride).toBe(false)
-
-    // qa-1 was picked on this device
-    const picked = resolveWorkflowLaneIdentity(qa1, { overrides: loadLaneHeadOverrides('ws-alpha') })
-    expect(picked.archetype).toBe('goal')
-    expect(picked.cover).toBe('goal-campaign')
-    expect(picked.hasOverride).toBe(true)
-
-    // Corrupted JSON fails closed cleanly
-    window.localStorage.setItem(LANE_HEAD_OVERRIDES_STORAGE_KEY, '{not-json')
-    expect(loadLaneHeadOverrides('ws-alpha')).toEqual({})
-    saveLaneHeadOverrides('ws-alpha', {})
-    expect(window.localStorage.getItem(LANE_HEAD_OVERRIDES_STORAGE_KEY)).toBeNull()
   })
 
   it('falls back to geometric SVG signature tile when a root-relative cover image fails to load', async () => {
@@ -6930,41 +6755,6 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     expect(detectLaneCoverTheme('pipeline', ['xyz-misc'])).toBe('it-studio')
   })
 
-  it('de-duplicates sibling auto heads via assignAutoLaneHeads so same-theme siblings never share identical thumbnails', () => {
-    const laneA = makeLaneCardStub({ id: 'lane:pipe:a', title: '앱 코드 빌드 배포 A' })
-    const laneB = makeLaneCardStub({ id: 'lane:pipe:b', title: '백엔드 코드 빌드 배포 B' })
-    const laneC = makeLaneCardStub({ id: 'lane:sec:c', title: '보안 토큰 감사 C' })
-
-    const entries = [laneA, laneB, laneC].map((card) => ({
-      card,
-      identity: resolveWorkflowLaneIdentity(card),
-    }))
-    const assigned = assignAutoLaneHeads(entries)
-    expect(assigned.get('lane:pipe:a')?.autoMode).toBe('curated')
-    expect(assigned.get('lane:pipe:a')?.displayCover).toBe('it-studio')
-    expect(assigned.get('lane:pipe:b')?.autoMode).toBe('poster')
-    expect(assigned.get('lane:pipe:b')?.displayCover).toBeNull()
-    expect(assigned.get('lane:pipe:b')?.theme).toBe('it-studio')
-    expect(assigned.get('lane:sec:c')?.autoMode).toBe('curated')
-    expect(assigned.get('lane:sec:c')?.displayCover).toBe('security-vault')
-
-    // If laneB explicitly pins `it-studio`, auto laneA automatically gets a unique tactile poster instead!
-    const pinnedEntries = [
-      { card: laneA, identity: resolveWorkflowLaneIdentity(laneA) },
-      {
-        card: laneB,
-        identity: resolveWorkflowLaneIdentity(laneB, {
-          overrides: withLaneHeadPick({}, laneB, { cover: 'it-studio' }),
-        }),
-      },
-    ]
-    const assignedPinned = assignAutoLaneHeads(pinnedEntries)
-    expect(assignedPinned.get('lane:pipe:b')?.autoMode).toBe('pinned')
-    expect(assignedPinned.get('lane:pipe:b')?.displayCover).toBe('it-studio')
-    expect(assignedPinned.get('lane:pipe:a')?.autoMode).toBe('poster')
-    expect(assignedPinned.get('lane:pipe:a')?.displayCover).toBeNull()
-  })
-
   it('validates poster-<hex> slugs, round-trips TOML without operator_authority, and produces unique scoped SVG defs', async () => {
     expect(isPosterCoverSlug('poster-a1f3c2')).toBe(true)
     expect(isValidLaneCover('poster-a1f3c2')).toBe(true)
@@ -7009,7 +6799,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
       render(
         h('div', null,
           h(LaneHeadTile, { archetype: 'pipeline', topic: 'code', theme: 'it-studio', seed: 'tile-a', cover: 'poster-a1f3c2', size: 'flagship' }),
-          h(LaneHeadTile, { archetype: 'pipeline', topic: 'code', theme: 'it-studio', seed: 'tile-b', cover: 'poster-9f8e7d', size: 'standard' }),
+          h(LaneHeadTile, { archetype: 'pipeline', topic: 'code', theme: 'it-studio', seed: 'tile-b', cover: 'poster-9f8e7d', size: 'pb-slim' }),
         ),
         { container },
       )
@@ -7325,160 +7115,6 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
       expect(shellToasts.peek().filter((t) => t.id > toastMark && t.message.includes('AI 커버가 생성되었습니다'))).toEqual([])
     } finally {
       switchContainer.remove()
-    }
-  })
-
-  it('reads the patch list once when the list opens, retries transient errors without tripping quota, and persists generated AI cover across unmount', async () => {
-    const wsId = 'ws-ai-unmount'
-    const attUrl = `/api/v1/attachments/att_${'d'.repeat(64)}`
-    authSession.value = makeSignedInSession({
-      role: 'admin',
-      workspaceId: wsId,
-      authMethods: { google: false, github: false, local_operator: true },
-      csrfToken: 'csrf-pb-ai',
-    })
-    window.localStorage.removeItem(LANE_HEAD_OVERRIDES_STORAGE_KEY)
-    resetAiCoverSessionForTest()
-
-    const base = makeFixtureSnapshot()
-    const snap: PatchbaySnapshot = { ...base, patches: [], groups: [], aiCoverAvailable: true }
-    let loadSnapshotCalls = 0
-    let patchLinkReads = 0
-    let generateCalls = 0
-    let resolveDeferred!: (value: Awaited<ReturnType<NonNullable<PatchbayTransport['generateLaneCover']>>>) => void
-    const deferredGen = new Promise<Awaited<ReturnType<NonNullable<PatchbayTransport['generateLaneCover']>>>>((resolve) => {
-      resolveDeferred = resolve
-    })
-    const injectedTransport: PatchbayTransport = {
-      loadSnapshot: async () => {
-        loadSnapshotCalls += 1
-        return ok(snap)
-      },
-      savePatch: async (id, toml) => ok({ kind: 'saved', patch: { ...base.patches[0]!, id, toml } }),
-      deletePatch: async (id) => ok({ kind: 'deleted', id }),
-      saveGroup: async (input) => ok({ kind: 'saved', group: { ...input, members: [], inboxDepth: 0, inboxItems: [], outJacks: [] } }),
-      deleteGroup: async (id) => ok({ kind: 'deleted', id }),
-      generateLaneCover: async () => {
-        generateCalls += 1
-        if (generateCalls === 1) {
-          return err({
-            kind: 'network',
-            status: 503,
-            code: null,
-            message: '',
-            retryable: true,
-          })
-        }
-        return deferredGen
-      },
-    }
-
-    const jsonResp = (body: unknown) =>
-      new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      if (url.startsWith('/graphql')) {
-        if (url.includes('LanesPatchLinksQuery')) {
-          patchLinkReads += 1
-          return jsonResp({ data: { patchbay: { aiCoverAvailable: true, refusedPatches: [], patches: [], state: { __typename: 'PatchbayStateLoaded', loaded: true } } } })
-        }
-        return jsonResp({ data: { planning: { __typename: 'PlanningSnapshotUnavailable', reason: 'stub' } } })
-      }
-      if (url === '/api/v1/agents') return jsonResp({ ok: true, data: { agents: [{ name: 'k-solo' }] } })
-      if (url === '/api/v1/lane-addons') {
-        return jsonResp({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
-      }
-      if (url === SUBSCRIPTIONS_PATH) {
-        return jsonResp({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
-      }
-      if (url.startsWith('/api/v1/dashboard/execution')) {
-        return jsonResp({
-          tasks: [{ id: 't-1', title: 'Ship release', priority: 1, status: 'in_progress', assignee: 'k-solo' }],
-        })
-      }
-      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
-        return jsonResp({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
-      }
-      if (url.startsWith('/api/v1/gate/keepers')) {
-        return jsonResp({
-          keepers: [{ name: 'k-solo', status: 'active', phase: 'busy', health: 'ok', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'r1' }],
-        })
-      }
-      if (url.includes('/turns')) return jsonResp({ keepers: [] })
-      return jsonResp({})
-    })
-
-    const wfContainer = document.createElement('div')
-    document.body.appendChild(wfContainer)
-    try {
-      let unmount!: () => void
-      await act(async () => {
-        const rendered = render(
-          h(WorkflowsTab, {
-            subroute: 'workflows',
-            onNavigate: vi.fn(),
-            onInspect: vi.fn(),
-            patchbayTransport: injectedTransport,
-          }),
-          { container: wfContainer },
-        )
-        unmount = rendered.unmount
-      })
-      const headBtn = await waitFor(() => {
-        const btn = wfContainer.querySelector('[data-testid^="lane-head-btn-"]') as HTMLButtonElement | null
-        expect(btn).not.toBeNull()
-        return btn!
-      })
-      // The list reads only the chips' fields of the patch list, once, and never generates a cover by itself.
-      await waitFor(() => {
-        expect(patchLinkReads).toBe(1)
-      })
-      expect(loadSnapshotCalls).toBe(0)
-      expect(generateCalls).toBe(0)
-
-      // Opening the head editor reads nothing more and generates no cover.
-      await act(async () => {
-        fireEvent.click(headBtn)
-      })
-      const genBtn = await waitFor(() => {
-        const btn = wfContainer.querySelector('[data-testid="lane-head-ai-generate"]') as HTMLButtonElement | null
-        expect(btn).not.toBeNull()
-        return btn!
-      })
-      expect(patchLinkReads).toBe(1)
-      expect(loadSnapshotCalls).toBe(0)
-      expect(generateCalls).toBe(0)
-
-      // First explicit click returns transient !res.ok -> shows fallback error note without tripping circuit breaker.
-      await act(async () => {
-        fireEvent.click(genBtn)
-      })
-      await waitFor(() => {
-        expect(wfContainer.querySelector('[data-testid="lane-head-ai-note"]')?.textContent).toBe(
-          '일시적 통신 오류로 생성하지 못했습니다. 다시 시도하세요.',
-        )
-      })
-      expect(isAiCoverQuotaExhausted()).toBe(false)
-      const retryBtn = wfContainer.querySelector('[data-testid="lane-head-ai-generate"]') as HTMLButtonElement | null
-      expect(retryBtn).not.toBeNull()
-      expect(retryBtn?.disabled).toBe(false)
-
-      // Second click starts deferred AI cover generation; unmount BEFORE resolving and confirm localStorage persistence.
-      await act(async () => {
-        fireEvent.click(retryBtn!)
-      })
-      expect(generateCalls).toBe(2)
-      await act(async () => {
-        unmount()
-      })
-      await act(async () => {
-        resolveDeferred(ok({ kind: 'generated', coverUrl: attUrl, runtimeId: 'gemini-image' }))
-        await Promise.resolve()
-      })
-      const savedOverrides = loadLaneHeadOverrides(wsId)
-      expect(Object.values(savedOverrides).some((entry) => entry.cover?.value === attUrl)).toBe(true)
-    } finally {
-      wfContainer.remove()
     }
   })
 

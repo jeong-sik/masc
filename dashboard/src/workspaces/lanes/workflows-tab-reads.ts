@@ -1,9 +1,9 @@
 /**
- * Preloaded Relay store reads for `Lanes → Workflows` (`workflows-tab-reads.ts`).
+ * Preloaded Relay store reads for `Lanes → 목록` (`workflows-tab-reads.ts`).
  *
  * Follows RFC `a-client-asks-by-name-and-the-shape-is-written-once` §3.7:
- * - One combined Relay query (`WorkflowsTabQuery`: `planning` + `mcpClients`) for the tab.
- * - Domain rows (`Goal`, `McpClient`) live strictly inside Relay's normalized store;
+ * - One Relay query (`WorkflowsTabQuery`: `planning`) for the tab; the list counts the Goals that need a look.
+ * - Domain rows (`Goal`) live strictly inside Relay's normalized store;
  *   `resourceCache` records only the `{ environment }` receipt, TTL, topic invalidation,
  *   and in-flight deduplication state.
  * - Opening/preloading `Lanes → Workflows` (`preloadWorkflowsTabReads`) starts the read
@@ -29,21 +29,9 @@ export const WORKFLOWS_GRAPHQL_TOPICS: readonly string[] = [
   'goal_updated',
   'goal_projection_changed',
   'planning',
-  'agent',
-  'agents',
-  'clients',
-  'ide_presence',
   'execution_snapshot',
 ]
 const READ_TTL_MS = 10_000
-
-export const workflowsTabMcpClientFragmentDef = graphql`
-  fragment WorkflowsTabMcpClient_client on McpClient @inline {
-    id
-    name
-    status
-  }
-`
 
 export const workflowsTabQuery = graphql`
   query WorkflowsTabQuery {
@@ -63,12 +51,6 @@ export const workflowsTabQuery = graphql`
           goalCount
         }
         resetStep
-      }
-    }
-    mcpClients {
-      readFailures
-      clients {
-        ...WorkflowsTabMcpClient_client
       }
     }
   }
@@ -168,9 +150,9 @@ async function readWorkflowsGraphqlIntoStore(
   }
   // Cache the zero-data `{ environment }` receipt uniformly whenever Relay accepted a
   // GraphQL answer into the store; partial domain states (`GoalStoreUnavailable`,
-  // `mcpClients.readFailures`, unknown enums) stay surfaced from the store and refresh
-  // on topic invalidation (`goals`, `clients`, `ide_presence`, ...) or manual refresh
-  // without causing unrelated SSE ticks to storm `/graphql`.
+  // unknown enums) stay surfaced from the store and refresh on topic invalidation
+  // (`goals`, `planning`, ...) or manual refresh without causing unrelated SSE ticks
+  // to storm `/graphql`.
   return ok({ environment })
 }
 

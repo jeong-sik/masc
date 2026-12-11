@@ -3,13 +3,13 @@
  * for it, and where it runs. The words are the Lanes list's own for that Keeper (`SpotlightActor`), so the rack
  * and the list never say two things about the same Keeper. The situation line is the list's `whyText` with its
  * `faultText` after it: it can be the reasons the turn started, the tail of the Keeper's output, a waiting
- * reason, a directive or the last failure, so the card does not call it "what woke the Keeper". The list folds
- * the failure behind its own detail button; this card is already a detail, so it says it. The card also lists the cables of the open
+ * reason, a directive or the last failure, so the card does not call it "what woke the Keeper". The list marks
+ * a current blocker with `!`; this card spells the failure out. The card also lists the cables of the open
  * patch that end at the Keeper's group, or at the Keeper itself when it is in no group, each with how it wakes
  * and when it last passed a signal. Another patch may use the same group; the card names only the patch on the rack.
  *
- * Nothing here is guessed. The list puts every Keeper whose turn runs in a lane, so a Keeper whose turn it read
- * and that has no row runs no turn and has no work on the list. The server reads a Keeper's turn only for a
+ * Nothing here is guessed. The list shows a card for every Keeper whose turn runs or that holds work, so a
+ * Keeper whose turn it read and that has no card runs no turn and has no work on the list. The server reads a Keeper's turn only for a
  * viewer who may read that Keeper, so the Keeper listing can hold Keepers whose turn the list never sees; for
  * those, and while the list is not read whole, the card says it cannot tell. Only for those two does the card
  * show the patchbay's own read of a member's model turn: the list is read again on every turn change, while the
@@ -20,25 +20,15 @@ import { html } from '../../lib/html'
 import type { SpotlightActor } from './lanes-model'
 import type { PatchbayMemberStatus, PatchbayWakeMode } from './patchbay-model'
 
-/** The parts of a Lanes list row the card shows. */
+/** The parts of a Lanes list Keeper card the rack's card shows. */
 export type KeeperNow = Pick<
   SpotlightActor,
-  | 'name'
-  | 'laneId'
-  | 'laneTitle'
-  | 'statusKind'
-  | 'statusLabel'
-  | 'tone'
-  | 'startedAtMs'
-  | 'whatText'
-  | 'whyText'
-  | 'whereText'
+  'name' | 'statusKind' | 'statusLabel' | 'tone' | 'startedAtMs' | 'whatText' | 'whyText' | 'whereText'
 >
 
-/** Every Keeper whose turn the list read, with its rows most urgent first (the order of the list), and every
- *  other actor the list has rows for. A Keeper whose turn was read and that has no row has an empty list. A
- *  Keeper whose turn was not read is not a key unless the list has rows for it. */
-export type KeeperNowIndex = ReadonlyMap<string, readonly KeeperNow[]>
+/** The list's card of every Keeper that has one, and null for every other Keeper whose turn the list read. A
+ *  Keeper whose turn was not read is not a key unless the list has a card for it. */
+export type KeeperNowIndex = ReadonlyMap<string, KeeperNow | null>
 
 function joinSituation(why: string | null, fault: string | null): string | null {
   if (why === null) return fault
@@ -56,13 +46,11 @@ export function turnReadNames(
 }
 
 export function keeperNowIndex(actors: readonly SpotlightActor[], listed: Iterable<string>): KeeperNowIndex {
-  const byName = new Map<string, KeeperNow[]>()
-  for (const name of listed) byName.set(name, [])
+  const byName = new Map<string, KeeperNow | null>()
+  for (const name of listed) byName.set(name, null)
   for (const actor of actors) {
-    const row: KeeperNow = {
+    byName.set(actor.name, {
       name: actor.name,
-      laneId: actor.laneId,
-      laneTitle: actor.laneTitle,
       statusKind: actor.statusKind,
       statusLabel: actor.statusLabel,
       tone: actor.tone,
@@ -70,10 +58,7 @@ export function keeperNowIndex(actors: readonly SpotlightActor[], listed: Iterab
       whatText: actor.whatText,
       whyText: joinSituation(actor.whyText, actor.faultText),
       whereText: actor.whereText,
-    }
-    const rows = byName.get(actor.name)
-    if (rows === undefined) byName.set(actor.name, [row])
-    else rows.push(row)
+    })
   }
   return byName
 }
@@ -83,9 +68,9 @@ export type KeeperCardFacts =
   | { readonly kind: 'unread' }
   /** The list is read whole and did not read the Keeper's turn. */
   | { readonly kind: 'untold' }
-  /** The list read the Keeper's turn and has no row for it: no turn runs. */
+  /** The list read the Keeper's turn and has no card for it: no turn runs and it holds no work. */
   | { readonly kind: 'quiet' }
-  | { readonly kind: 'rows'; readonly rows: readonly [KeeperNow, ...KeeperNow[]] }
+  | { readonly kind: 'row'; readonly row: KeeperNow }
 
 /**
  * What the card can say about one member. `index` is null while the Lanes list has not been read whole.
@@ -95,16 +80,15 @@ export function keeperCardFacts(
   index: KeeperNowIndex | null | undefined,
 ): KeeperCardFacts {
   if (index === null || index === undefined) return { kind: 'unread' }
-  const rows = index.get(name)
-  if (rows === undefined) return { kind: 'untold' }
-  const [lead, ...rest] = rows
-  return lead === undefined ? { kind: 'quiet' } : { kind: 'rows', rows: [lead, ...rest] }
+  const row = index.get(name)
+  if (row === undefined) return { kind: 'untold' }
+  return row === null ? { kind: 'quiet' } : { kind: 'row', row }
 }
 
 /** Whether the list says if the Keeper's turn runs. When it does not, the patchbay's read of a member is shown. */
 export function listTellsTurn(facts: KeeperCardFacts): boolean {
   switch (facts.kind) {
-    case 'rows':
+    case 'row':
     case 'quiet':
       return true
     case 'unread':
@@ -161,7 +145,6 @@ export interface KeeperNowCardProps {
   /** Where the cables in `inbound` end: the Keeper's group, or the Keeper itself. */
   readonly inboundTo: 'group' | 'keeper'
   readonly inbound: InboundCables
-  readonly onOpenLane?: (laneId: string) => void
   readonly onClose: () => void
 }
 
@@ -210,30 +193,18 @@ export function KeeperNowCard(props: KeeperNowCardProps) {
       ${facts.kind === 'unread' && html`<p className="pb-keeper-card-note">${KEEPER_CARD_TEXT.unread}</p>`}
       ${facts.kind === 'untold' && html`<p className="pb-keeper-card-note">${KEEPER_CARD_TEXT.untold}</p>`}
       ${facts.kind === 'quiet' && html`<p className="pb-keeper-card-note">${KEEPER_CARD_TEXT.quiet}</p>`}
-      ${facts.kind === 'rows' && facts.rows.map((row) => html`
-        <dl className="pb-keeper-card-row" key=${row.laneId} data-tone=${row.tone}>
+      ${facts.kind === 'row' && html`
+        <dl className="pb-keeper-card-row" data-tone=${facts.row.tone}>
           <dt>상태</dt>
-          <dd><span className="pb-keeper-card-status">${row.statusLabel}</span> · ${row.laneTitle}</dd>
+          <dd><span className="pb-keeper-card-status">${facts.row.statusLabel}</span></dd>
           <dt>지금 하는 일</dt>
-          <dd>${row.whatText}</dd>
+          <dd>${facts.row.whatText}</dd>
           <dt>상황</dt>
-          <dd>${row.whyText ?? KEEPER_CARD_TEXT.noContext}</dd>
+          <dd>${facts.row.whyText ?? KEEPER_CARD_TEXT.noContext}</dd>
           <dt>어디서</dt>
-          <dd>${row.whereText}</dd>
-          ${props.onOpenLane !== undefined && html`
-            <dd className="pb-keeper-card-open">
-              <button
-                type="button"
-                className="pb-btn pb-btn--sm"
-                data-testid=${`pb-keeper-card-open-${row.laneId}`}
-                onClick=${() => props.onOpenLane?.(row.laneId)}
-              >
-                Lanes 목록에서 보기
-              </button>
-            </dd>
-          `}
+          <dd>${facts.row.whereText}</dd>
         </dl>
-      `)}
+      `}
 
       <div className="pb-keeper-card-inbound">
         <span className="pb-keeper-card-label">

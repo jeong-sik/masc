@@ -43,8 +43,6 @@
 .lh-tile[data-variant="2"][data-archetype="solo"] { --lh-accent: #6366f1; }
 
 .lh-tile--flagship { width: 84px; height: 60px; border-radius: 7px; }
-.lh-tile--standard { width: 44px; height: 44px; border-radius: 6px; }
-.lh-tile--slim { width: 28px; height: 28px; border-radius: 5px; }
 .lh-tile--pb-flagship { width: 52px; height: 36px; border-radius: 5px; }
 .lh-tile--pb-slim { width: 26px; height: 26px; border-radius: 4px; }
 .lh-tile--thumb { width: 64px; height: 48px; border-radius: 5px; }
@@ -75,7 +73,6 @@
   background: #22b073;
 }
 
-.lh-tile--slim .lh-status-dot,
 .lh-tile--pb-slim .lh-status-dot {
   width: 6px;
   height: 6px;

@@ -1038,10 +1038,8 @@ describe('PatchbayStageView', () => {
     ],
   }
   const KEEPER_NOW: KeeperNowIndex = new Map([
-    ['b-2', [{
+    ['b-2', {
       name: 'b-2',
-      laneId: 'lane-7',
-      laneTitle: '결제 화면',
       statusKind: 'working',
       statusLabel: '작업 진행',
       tone: 'ok',
@@ -1049,7 +1047,7 @@ describe('PatchbayStageView', () => {
       whatText: '결제 버튼을 고치는 중',
       whyText: null,
       whereText: 'worktree pay-button',
-    }]],
+    }],
   ])
   function rosterWith(overrides: Partial<StageRoster> = {}): StageRoster {
     return {
@@ -1086,10 +1084,8 @@ describe('PatchbayStageView', () => {
     const loner: SeatedKeeper = { kind: 'direct', name: 'loner', address: 'keeper:loner' }
     const roster = rosterWith({
       keepers: new Map([...rosterWith().keepers, ['keeper:loner', loner]]),
-      keeperNow: new Map([...KEEPER_NOW, ['loner', [{
+      keeperNow: new Map([...KEEPER_NOW, ['loner', {
         name: 'loner',
-        laneId: 'lane-9',
-        laneTitle: '혼자 보는 흐름',
         statusKind: 'running' as const,
         statusLabel: '실행 중',
         tone: 'info' as const,
@@ -1097,7 +1093,7 @@ describe('PatchbayStageView', () => {
         whatText: '배포 로그를 읽는 중',
         whyText: null,
         whereText: '로컬',
-      }]]]),
+      }]]),
       openKeeperKey: '@loner',
       onToggleKeeper,
     })
@@ -1139,9 +1135,8 @@ describe('PatchbayStageView', () => {
 
   it('opens the status card of the member the rack names, under its group card', async () => {
     const onToggleKeeper = vi.fn()
-    const onOpenLane = vi.fn()
     // b-2 has no card of its own on the stages.
-    await mount({ patch: crew(), roster: rosterWith({ openKeeperKey: 'builders:b-2', onToggleKeeper, onOpenLane }) })
+    await mount({ patch: crew(), roster: rosterWith({ openKeeperKey: 'builders:b-2', onToggleKeeper }) })
     const groupCard = q('pb-stage-card-group:builders')!
     const card = groupCard.querySelector('[data-testid="pb-keeper-card-b-2"]')!
     expect(q('pb-stage-member-builders:b-2')?.getAttribute('aria-expanded')).toBe('true')
@@ -1151,10 +1146,6 @@ describe('PatchbayStageView', () => {
     // The cables are the ones that end at the member's group.
     expect(card.textContent).toContain('작업 제출 → group:builders')
 
-    await act(async () => {
-      fireEvent.click(card.querySelector('[data-testid="pb-keeper-card-open-lane-7"]')!)
-    })
-    expect(onOpenLane.mock.calls).toEqual([['lane-7']])
     await act(async () => {
       fireEvent.click(card.querySelector('.pb-icon-x')!)
     })

@@ -79,21 +79,28 @@ module type Judge_effect = sig
        result
 end
 
+let warn producer fmt =
+  match producer with
+  | Fusion_evidence_store.Keeper_chat_lane name -> Log.Keeper.warn ~keeper_name:name fmt
+  | Fusion_evidence_store.Patchbay_signal_target {patch_id; cable_id} ->
+      Printf.ksprintf (fun detail -> Log.Misc.warn "patch %s cable %s: %s" patch_id cable_id detail) fmt
+
 module Compute_with (Panel : Panel_effect) (Judge : Judge_effect) = struct
-let compute ~base_dir ~sw ~net ~policy ~topology ~request ?on_progress () :
+let compute_input ~base_dir ~sw ~net ~policy ~topology ~producer ~run_id ~prompt
+    ~preset:requested_preset ~roster ~web_tools ~depth ?on_progress () :
     compute_outcome =
   let publish progress = Option.iter (fun send -> send progress) on_progress in
-  match Fusion_policy.decide ~policy request with
-  | Fusion_types.Deny reason ->
+  match Fusion_policy.admit ~policy ~preset:requested_preset ~depth with
+  | Error reason ->
     Fusion_metrics.record_denied ~topology;
     Compute_denied reason
-  | Fusion_types.Allow req ->
+  | Ok () ->
     (* 요청의 명단을 얹은 preset 을 이 실행의 모든 자리(panel, judge, 1차 judge)가
        쓴다. masc_fusion 도구는 제출할 때 같은 함수로 검사하고, bin/fusion_run 처럼
        이 함수를 바로 부르는 쪽은 여기서 처음 검사받는다. *)
     (match
-       Fusion_policy.effective_preset ~policy ~preset:req.Fusion_types.preset
-         ~roster:req.Fusion_types.roster
+       Fusion_policy.effective_preset ~policy ~preset:requested_preset
+         ~roster:roster
      with
      | Error reason ->
        Fusion_metrics.record_denied ~topology;
@@ -128,7 +135,7 @@ let compute ~base_dir ~sw ~net ~policy ~topology ~request ?on_progress () :
             List.map
               (fun (g : Fusion_policy.panel_group) ->
                 { g with
-                  Fusion_policy.web_tools = req.Fusion_types.web_tools || g.web_tools
+                  Fusion_policy.web_tools = web_tools || g.web_tools
                 })
               groups
           in
@@ -143,7 +150,7 @@ let compute ~base_dir ~sw ~net ~policy ~topology ~request ?on_progress () :
                { expected = panel_expected });
           let panel =
             Panel.run ~base_dir ~sw ~net
-              ~groups:effective_groups ~prompt:req.Fusion_types.prompt
+              ~groups:effective_groups ~prompt:prompt
               ~on_tool_trace:record_tool_trace
               ~on_seat_routes:(fun routes -> panel_seat_routes := routes)
               ()
@@ -162,7 +169,7 @@ let compute ~base_dir ~sw ~net ~policy ~topology ~request ?on_progress () :
                ; failed = panel_failed
                });
           let judge_web_tools =
-            Fusion_policy.judge_web_tools_of ~req_web_tools:req.Fusion_types.web_tools
+            Fusion_policy.judge_web_tools_of ~req_web_tools:web_tools
               groups
           in
           let run_single_judge () =
@@ -171,7 +178,7 @@ let compute ~base_dir ~sw ~net ~policy ~topology ~request ?on_progress () :
               ?timeout_s:preset.Fusion_policy.judge_timeout_s
               ~judge_system_prompt:preset.Fusion_policy.judge_system_prompt
               ~judge_model:preset.Fusion_policy.judge
-              ~question:req.Fusion_types.prompt ~panel ~web_tools:judge_web_tools
+              ~question:prompt ~panel ~web_tools:judge_web_tools
               ~tool_trace:
                 (judge_actor Fusion_types.Single "single", record_tool_trace)
               ~seat_route:(Fusion_types.Single, record_judge_seat_route)
@@ -188,7 +195,7 @@ let compute ~base_dir ~sw ~net ~policy ~topology ~request ?on_progress () :
                 ?timeout_s:preset.Fusion_policy.judge_timeout_s
                 ~judge_system_prompt:preset.Fusion_policy.judge_system_prompt
                 ~judge_model:preset.Fusion_policy.judge
-                ~question:req.Fusion_types.prompt ~panel ~prior:s1
+                ~question:prompt ~panel ~prior:s1
                 ~web_tools:judge_web_tools
                 ~tool_trace:
                   ( judge_actor Fusion_types.Refine_pass "refine"
@@ -203,9 +210,9 @@ let compute ~base_dir ~sw ~net ~policy ~topology ~request ?on_progress () :
                     { Fusion_types.role = Refine_pass; synthesis = s2; usage = u2 }
                 ] )
             | Error (failure, u2) ->
-              Log.Keeper.warn ~keeper_name:req.Fusion_types.keeper
+              warn producer
                 "fusion run %s refine judge failed, keeping first synthesis: %s"
-                req.Fusion_types.run_id
+                run_id
                 (Fusion_types.judge_failure_text failure);
               ( Ok (s1, Fusion_types.add_usage u1 u2)
               , [ single_node
@@ -230,7 +237,7 @@ let compute ~base_dir ~sw ~net ~policy ~topology ~request ?on_progress () :
               ~net
               ~preset
               ~panel
-              ~question:req.Fusion_types.prompt
+              ~question:prompt
               ~clock
               ~judge_web_tools
               ~on_tool_trace:record_tool_trace
@@ -280,7 +287,7 @@ let compute ~base_dir ~sw ~net ~policy ~topology ~request ?on_progress () :
                       ?timeout_s:preset.Fusion_policy.judge_timeout_s
                       ~judge_system_prompt:preset.Fusion_policy.judge_system_prompt
                       ~judge_model:preset.Fusion_policy.judge
-                      ~question:req.Fusion_types.prompt ~panel ~priors
+                      ~question:prompt ~panel ~priors
                       ~web_tools:judge_web_tools
                       ~tool_trace:
                         (judge_actor Fusion_types.Meta "meta", record_tool_trace)
@@ -297,10 +304,10 @@ let compute ~base_dir ~sw ~net ~policy ~topology ~request ?on_progress () :
                             }
                         ] )
                   | Error (failure, meta_u) ->
-                    Log.Keeper.warn ~keeper_name:req.Fusion_types.keeper
+                    warn producer
                       "fusion run %s meta judge failed, keeping first judge \
                        synthesis: %s"
-                      req.Fusion_types.run_id
+                      run_id
                       (Fusion_types.judge_failure_text failure);
                     let elapsed_s = elapsed_since_t0 () in
                     ( Ok (first_s, Fusion_types.add_usage firsts_usage meta_u)
@@ -366,7 +373,7 @@ let compute ~base_dir ~sw ~net ~policy ~topology ~request ?on_progress () :
                        ?timeout_s:preset.Fusion_policy.judge_timeout_s
                        ~judge_system_prompt:preset.Fusion_policy.judge_system_prompt
                        ~judge_model:preset.Fusion_policy.judge
-                       ~question:req.Fusion_types.prompt ~panel ~priors
+                       ~question:prompt ~panel ~priors
                        ~web_tools:judge_web_tools
                        ~tool_trace:
                          ( judge_actor
@@ -387,9 +394,9 @@ let compute ~base_dir ~sw ~net ~policy ~topology ~request ?on_progress () :
                              }
                          ] )
                    | Error (failure, stage_u) ->
-                     Log.Keeper.warn ~keeper_name:req.Fusion_types.keeper
+                     warn producer
                        "fusion run %s staged JOJ %s meta judge failed, keeping first judge synthesis: %s"
-                       req.Fusion_types.run_id stage_id
+                       run_id stage_id
                        (Fusion_types.judge_failure_text failure);
                      let elapsed_s = elapsed_since_t0 () in
                      ( (stage_id, Ok (first_s, Fusion_types.add_usage firsts_usage stage_u))
@@ -427,7 +434,7 @@ let compute ~base_dir ~sw ~net ~policy ~topology ~request ?on_progress () :
                       ?timeout_s:preset.Fusion_policy.judge_timeout_s
                       ~judge_system_prompt:preset.Fusion_policy.judge_system_prompt
                       ~judge_model:preset.Fusion_policy.judge
-                      ~question:req.Fusion_types.prompt ~panel ~priors
+                      ~question:prompt ~panel ~priors
                       ~web_tools:judge_web_tools
                       ~tool_trace:
                         ( judge_actor Fusion_types.Final_meta "final"
@@ -445,9 +452,9 @@ let compute ~base_dir ~sw ~net ~policy ~topology ~request ?on_progress () :
                             }
                         ] )
                   | Error (failure, final_u) ->
-                    Log.Keeper.warn ~keeper_name:req.Fusion_types.keeper
+                    warn producer
                       "fusion run %s staged JOJ final meta judge failed, keeping first stage synthesis: %s"
-                      req.Fusion_types.run_id
+                      run_id
                       (Fusion_types.judge_failure_text failure);
                     let elapsed_s = elapsed_since_t0 () in
                     ( Ok (first_stage_s, Fusion_types.add_usage stage_usage final_u)
@@ -559,7 +566,7 @@ let compute ~base_dir ~sw ~net ~policy ~topology ~request ?on_progress () :
                 judge_nodes
           in
           Computed
-            { Fusion_types.question = req.prompt
+            { Fusion_types.question = prompt
             ; panel
             ; judge
             ; judges = judge_nodes
@@ -568,10 +575,23 @@ let compute ~base_dir ~sw ~net ~policy ~topology ~request ?on_progress () :
             ; seat_routes
             })
 
+let compute ~base_dir ~sw ~net ~policy ~topology ~(request : Fusion_types.fusion_request) ?on_progress () =
+  compute_input ~base_dir ~sw ~net ~policy ~topology ~producer:(Fusion_evidence_store.Keeper_chat_lane request.keeper)
+    ~run_id:request.run_id ~prompt:request.prompt ~preset:request.preset
+    ~roster:request.roster ~web_tools:request.web_tools ~depth:request.depth ?on_progress ()
+
+let compute_for_patch ~base_dir ~sw ~net ~policy
+    ~(invocation : Patchbay_fusion_receipt.patchbay_fusion_invocation) =
+  compute_input ~base_dir ~sw ~net ~policy ~topology:Fusion_types.Simple
+    ~producer:invocation.target ~run_id:invocation.run_id ~prompt:invocation.prompt
+    ~preset:invocation.preset ~roster:invocation.roster ~web_tools:invocation.web_tools
+    ~depth:invocation.depth ()
+
 end
 
 module Production = Compute_with (Fusion_panel) (Fusion_judge)
 let compute = Production.compute
+let compute_for_patch = Production.compute_for_patch
 
 module For_testing = struct
   module Make = Compute_with

@@ -90,6 +90,7 @@ val emit_port_of_string : string -> (emit_port, string) result
 
 (** 3-phase crash-safe receipt FSM state. *)
 type receipt_phase =
+  | Queued of Patchbay_signal.trigger_envelope
   | Dispatched
   | Terminal_pending_emit of
       { port : emit_port
@@ -131,6 +132,17 @@ val receipt_path :
     absent. *)
 val read_receipt :
   masc_dir:string -> request_id:string -> (receipt option, string) result
+
+val enqueue : masc_dir:string -> patch_id:string -> cable_id:string -> preset_slug:string ->
+  subject_key:string -> input_revision_digest:string ->
+  event:Patchbay_signal.trigger_envelope -> (receipt option, string) result
+(** Persist the input before offering the job to a worker. [None] means the
+    stable request is held by another live writer or worker. Existing input
+    is preserved across retries and subsequent changes to source records. *)
+
+val with_run_claim : masc_dir:string -> request_id:string -> (unit -> ('a, string) result) ->
+  ('a option, string) result
+val request_ids : masc_dir:string -> (string list, string) result
 
 (** Outcome of attempting to acquire a dispatch slot before invoking models. *)
 type dispatch_admission =
@@ -212,6 +224,9 @@ val equal_pending_emission : pending_emission -> pending_emission -> bool
       are preserved and promoted to [Terminal_pending_emit]; otherwise
       [Interrupted_unknown_outcome] is written and promoted to
       [Terminal_pending_emit] without re-invoking models. *)
+val recover_under_claim : masc_dir:string -> request_id:string -> (pending_emission option, string) result
+(** Called while the receiver holds {!with_run_claim} for this request. *)
+
 val recover_all : masc_dir:string -> (pending_emission list, string) result
 
 (** {1 Per-cable Sample & Hold digest ledger} *)

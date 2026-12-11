@@ -1,0 +1,20 @@
+id = "webhook"
+revision = "0.1.0"
+title = "Webhook"
+ui_category = "external_communications"
+contributions = ["observe", "act"]
+runtime = "host_process"
+command = ["python3", "server.py"]
+
+[world.outputs.received]
+all_lanes = true
+
+[world.actions]
+tool = "send"
+
+[resources]
+max_reply_bytes = 262144
+
+[interface]
+presentation = '''{"description":"Signed webhook ingress and bound HTTP delivery are owned by the MASC host. Read the original host receipt for accepted input or delivery evidence."}'''
+binding_schema = '''{"type":"object","additionalProperties":false,"required":["sources"],"properties":{"sources":{"type":"array","maxItems":0,"items":{"type":"object","properties":{},"additionalProperties":false}}}}'''

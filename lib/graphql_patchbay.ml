@@ -593,55 +593,14 @@ let index_engine_state (state : Patchbay_engine.state) : state_index =
   match json_assoc_opt (Patchbay_engine.state_to_yojson state) with
   | None -> empty
   | Some top ->
-      let join_items =
-        match Option.bind (json_field "join_arrivals" top) json_list_opt with
-        | Some items -> items
-        | None -> []
-      in
       let joins_by_utility =
-        List.fold_left
-          (fun acc item ->
-            match json_assoc_opt item with
-            | None -> acc
-            | Some fields -> (
-                match
-                  ( Option.bind (json_field "patch_id" fields) json_string_opt
-                  , Option.bind (json_field "utility_id" fields) json_string_opt
-                  , Option.bind (json_field "subject_key" fields)
-                      json_string_opt )
-                with
-                | Some patch_id, Some utility_id, Some subject_key ->
-                    let arrivals =
-                      match
-                        Option.bind (json_field "arrivals" fields) json_list_opt
-                      with
-                      | Some xs -> xs
-                      | None -> []
-                    in
-                    let slots =
-                      arrivals
-                      |> List.filter_map (fun entry ->
-                             Option.bind (json_assoc_opt entry) (fun ef ->
-                                 Option.bind (json_field "slot" ef)
-                                   json_string_opt))
-                      |> List.sort_uniq String.compare
-                    in
-                    PairMap.update (patch_id, utility_id)
-                      (function
-                        | None -> Some [ (subject_key, slots) ]
-                        | Some prev -> Some ((subject_key, slots) :: prev))
-                      acc
-                | ( Some _, Some _, None
-                  | Some _, None, Some _
-                  | Some _, None, None
-                  | None, Some _, Some _
-                  | None, Some _, None
-                  | None, None, Some _
-                  | None, None, None ) ->
-                    acc))
-          PairMap.empty join_items
-        |> PairMap.map
-             (List.sort (fun (a, _) (b, _) -> String.compare a b))
+        Patchbay_engine.active_joins state
+        |> List.fold_left (fun acc (patch_id, utility_id, subject, slots) ->
+            PairMap.update (patch_id, utility_id)
+              (function None -> Some [subject, slots]
+               | Some rows -> Some ((subject, slots) :: rows)) acc)
+          PairMap.empty
+        |> PairMap.map (List.sort (fun (a, _) (b, _) -> String.compare a b))
       in
       let digest_items =
         match
@@ -988,15 +947,13 @@ let project_patch ~installed ~all_patches ~state ~(state_index : state_index)
               | Some rows ->
                   List.map
                     (fun (subject_key, arrived_slots) ->
-                      let arrived, total =
-                        Patchbay_engine.join_progress ~patches:all_patches state
-                          ~patch_id:doc.id ~utility_id:utility_slug
-                          ~subject_key
+                      let arrived_slots =
+                        List.filter (fun slot -> List.exists (String.equal slot) slots) arrived_slots
                       in
                       {
                         join_subject_key = subject_key;
-                        arrived;
-                        total;
+                        arrived = List.length arrived_slots;
+                        total = List.length slots;
                         arrived_slots;
                       })
                     rows

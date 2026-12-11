@@ -512,8 +512,8 @@ let apply_http_reply ~now (m : Model.t) reply =
           (Some
              ( Model.Toast_warning
              , Say.make
-                 ~ko:"프로바이더 관리 권한 부족 (HTTP 403) — manage_own_provider 스코프가 필요합니다"
-                 ~en:"Own-provider access denied (HTTP 403) — PAT lacks manage_own_provider scope"
+                 ~ko:"프로바이더 조회 권한 부족 (HTTP 403) — read_state 스코프가 필요합니다"
+                 ~en:"Own-provider read denied (HTTP 403) — PAT lacks read_state scope"
              ))
         err m
   | Msg.Reply_auth_provider_accounts (Error err) ->

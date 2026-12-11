@@ -1,6 +1,5 @@
 (** Strict fail-closed wire codecs for Multi-Account own-provider inspection
     and management endpoints:
-    - [GET /api/v1/auth/provider-accounts]
     - [POST /api/v1/setup/accounts/verify]
     - [POST /api/v1/setup/accounts/key]
     - [PUT /api/v1/setup/accounts/key/:provider_account_id]
@@ -10,9 +9,10 @@
     Every REST decoder rejects non-object roots, non-array lists, non-object
     rows, missing required fields, contradictory field combinations, and
     unknown enum values without silent defaults or lossy filtering. The
-    person-integrations read is GraphQL [Query.personIntegrations]: its
-    decoder parses with atdgen, so a missing field or an unknown enum value is
-    an [Error] there too. *)
+    provider-accounts and person-integrations reads are GraphQL
+    [Query.providerAccounts] and [Query.personIntegrations]: their decoders
+    parse with atdgen, so a missing field or an unknown enum value is an
+    [Error] there too. *)
 
 val auth_provider_accounts_path : string
 val auth_integrations_path : string
@@ -20,7 +20,7 @@ val setup_accounts_verify_path : string
 val setup_accounts_key_path : string
 val setup_accounts_key_entry_path : provider_account_id:string -> string
 
-(** {1 Provider Accounts & Runtimes ([GET /api/v1/auth/provider-accounts])} *)
+(** {1 Provider Accounts & Runtimes ([Query.providerAccounts])} *)
 
 type provider_key_state =
   | Key_readable
@@ -34,24 +34,22 @@ type provider_account_kind =
   | Provider_login
   | Provider_key of provider_key_state
 
-type provider_removal_state =
+(** What stopped the removal or the replacement of an account. The server sends
+    one value, so an account is never stopped by both. *)
+type provider_blocked =
   | Removal_start_given_up
   | Removal_key_not_removed
   | Removal_home_not_removed
-
-val provider_removal_state_to_string : provider_removal_state -> string
-
-type provider_replacement_state =
   | Replacement_start_given_up
 
-val provider_replacement_state_to_string : provider_replacement_state -> string
+(** [removal=<step>] or [replacement=<step>], as the Accounts overlay shows it. *)
+val provider_blocked_to_string : provider_blocked -> string
 
 type provider_account = {
   provider_account_id : string;
   integration_id : string;
   kind : provider_account_kind;
-  removal : provider_removal_state option;
-  replacement : provider_replacement_state option;
+  blocked : provider_blocked option;
 }
 
 type runtime_unread_reason =

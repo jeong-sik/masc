@@ -455,6 +455,14 @@ let format_goal_observations (summaries : goal_summary list) : string =
                   Prompt_names.keeper_world_active_goals_held_task_link_unreadable_annotation []
             | Not_served_by_held_task -> base
           in
+          let phase =
+            match summary.summary_phase with
+            | Some Goal_phase.Awaiting_confirmation ->
+              [ render_fragment Prompt_names.keeper_world_goal_observations_awaiting_confirmation [] ]
+            | Some (Goal_phase.Executing | Goal_phase.Verifying | Goal_phase.Completed
+                   | Goal_phase.Dropped | Goal_phase.Paused _ | Goal_phase.Blocked _)
+            | None -> []
+          in
           let review =
             match summary.summary_review_note with
             | None -> []
@@ -505,7 +513,7 @@ let format_goal_observations (summaries : goal_summary list) : string =
                 Prompt_names.keeper_world_active_goals_measurement_unavailable
                 [ "reason", reason ]
           in
-          String.concat "\n" (base :: review @ verdict @ [ measurement ]))
+          String.concat "\n" (base :: phase @ review @ verdict @ [ measurement ]))
        summaries)
 
 (** Render the keeper's own claimed task as standing context.
@@ -1307,9 +1315,9 @@ let proof_verdict_of_record ~(goal : Goal_store.goal) record =
              Verdict_for_current_criterion verdict)))
 ;;
 
-(* Titles, phases and stored criteria of every Goal still open to progress,
-   read from the store under the same phase predicate the world observation
-   uses. The phase rides along so the Goals_awaiting_proof layer can name a
+(* Titles, phases and stored criteria of Goals open to progress or awaiting
+   human confirmation. Active-work selection remains in the world observation
+   and Active Goals renderer. The phase rides along so the Goals_awaiting_proof layer can name a
    [Verifying] goal: the gate must not make the goal read as ordinary open
    work, nor disappear.
 
@@ -1326,7 +1334,9 @@ let active_goal_summaries ~(config : Workspace.config) ~(keeper_name : string) =
        let open_goals =
          List.filter
            (fun (goal : Goal_store.goal) ->
-              Goal_phase.admits_self_directed_progress goal.phase)
+              match goal.phase with
+              | Goal_phase.Executing | Goal_phase.Verifying | Goal_phase.Awaiting_confirmation -> true
+              | Goal_phase.Completed | Goal_phase.Dropped | Goal_phase.Paused _ | Goal_phase.Blocked _ -> false)
            goals
        in
        let served_goal_ids () =
@@ -1420,6 +1430,10 @@ let format_active_goal_summaries = function
     Some (render_fragment Prompt_names.keeper_world_active_goals_unavailable
             (goal_store_unavailable_fragment_vars unavailable) ^ "\n\n")
   | Ok summaries ->
+    let summaries = List.filter (fun summary ->
+        match summary.summary_phase with
+        | Some phase -> Goal_phase.admits_self_directed_progress phase
+        | None -> true) summaries in
     Some
       (render_fragment Prompt_names.keeper_world_active_goals_heading
          [ "count", string_of_int (List.length summaries) ]

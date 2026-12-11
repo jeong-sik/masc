@@ -129,7 +129,9 @@ val active_goal_summaries :
   config:Workspace.config ->
   keeper_name:string ->
   (goal_summary list, Goal_store.unavailable) result
-(** Every Goal still open enough to progress. [Error] is the typed store
+(** Goals open to progress plus Goals awaiting human confirmation. The latter
+    appear only in Goal Observations, never in the Active Goals work list.
+    [Error] is the typed store
     failure; the Active Goals layer renders it with
     reason, file, mirror and reset step.
 
@@ -137,16 +139,16 @@ val active_goal_summaries :
     same Goals, with or without a held task. [keeper_name] only sets
     [summary_held_task_link] from the tasks it holds and the link registry,
     both read authoritatively and only when a Goal is open; it never removes a
-    Goal. {!Goal_phase.admits_self_directed_progress} decides which
-    Goals stay -- [Verifying] stays in (the gate holds the phase, not the work)
-    and terminal phases drop out. An unreadable primary returns [Error]
+    Goal. Executing, Verifying and Awaiting_confirmation stay; suspended and
+    terminal phases drop out. The Active Goals renderer independently keeps
+    only phases admitted by {!Goal_phase.admits_self_directed_progress}. An unreadable primary returns [Error]
     without using or repairing the recovery copy. The verification ledger is
     read once, primary only, when a Goal is open. *)
 
 val format_active_goal_summaries :
   (goal_summary list, Goal_store.unavailable) result -> string option
 (** The shared Active Goals prompt layer: each Goal's id, title and current
-    criterion, ordered by (priority, created_at, id) so a phase move or a
+    criterion for progressable Goals only, ordered by (priority, created_at, id) so a phase move or a
     refuted proof leaves its bytes as they were. [Ok []]
     explicitly renders the empty observation; [Error] renders the
     authoritative store failure. This projection grants no effect

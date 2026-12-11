@@ -239,6 +239,7 @@ let keeper_world_active_goals_held_task_link_unreadable_annotation =
 
 let keeper_world_goal_observations_heading = "keeper.world.goal_observations.heading"
 let keeper_world_goal_observations_row = "keeper.world.goal_observations.row"
+let keeper_world_goal_observations_awaiting_confirmation = "keeper.world.goal_observations.awaiting_confirmation"
 let keeper_world_goals_awaiting_proof_heading = "keeper.world.goals_awaiting_proof.heading"
 let keeper_world_goals_awaiting_proof_row = "keeper.world.goals_awaiting_proof.row"
 

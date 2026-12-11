@@ -5369,6 +5369,7 @@
 
 
 (include stanzas/test_keeper_direct_goal_provider_wire.inc)
+(include stanzas/test_keeper_goal_verdict_lifecycle.inc)
 
 (include stanzas/test_startup_listener_authority.inc)
 

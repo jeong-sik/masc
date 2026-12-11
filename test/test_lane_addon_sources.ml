@@ -301,16 +301,20 @@ let png_screen ~store ~width ~height ~rgb =
   `Assoc ["format",`String "png";"width",`Int width;"height",`Int height;
     "png",Types.evidence_to_json reference], [reference]
 
-let retained_machine_output ~store ~machine ~incarnation ~count ~entries ~fields ~image:(image, pictures) =
+(* Every observation names its sound; most fixtures are silent machines. *)
+let sound_off = `Assoc ["kind",`String "off"], []
+
+let retained_machine_output ~sound ~store ~machine ~incarnation ~count ~entries ~fields ~image:(image, pictures) =
+  let sound, recordings = sound in
   let live = `Assoc ["source_kind",`String (Sources.kind_to_string (Sources.kind_of_machine machine));
-    "state",`String "changed";"incarnation",`String incarnation;"screen",image] in
+    "state",`String "changed";"incarnation",`String incarnation;"screen",image;"sound",sound] in
   let live_ref = require (Store.write_blob store (Yojson.Safe.to_string live)) in
   let ledger = require (Store.retain_jsonl store ~history:("fixture/" ^ incarnation)
     ~entry_count:count ~newest_first:entries ~encode:(fun json -> Yojson.Safe.to_string json ^ "\n")) in
   let evidence = Types.evidence_to_json in
   let row : Types.row = {id="fixture/screen";lane_id="fixture/screen";kind=Value;
     title="Worker capture";observed_at=1.;subject_id=incarnation;clock=None;actor=None;
-    related_ids=[];evidence=[live_ref;ledger.reference] @ pictures;
+    related_ids=[];evidence=[live_ref;ledger.reference] @ pictures @ recordings;
     fields=("machine_live",evidence live_ref)::("input_ledger",`Assoc [
       "format",`String "machine-input-jsonl-sequence";"entry_count",`Int count;
       "evidence",evidence ledger.reference])::fields} in
@@ -318,7 +322,7 @@ let retained_machine_output ~store ~machine ~incarnation ~count ~entries ~fields
     worker_output={Types.rows=[row];coverage=[]}}
 
 let test_machine_source_requires_current_worker () = with_store (fun dir store ->
-  let snapshot = retained_machine_output ~store ~machine:Masc.Machine_lane.Msx
+  let snapshot = retained_machine_output ~sound:sound_off ~store ~machine:Masc.Machine_lane.Msx
     ~incarnation:"load-1" ~count:0 ~entries:[] ~fields:["frame",`Int 7]
     ~image:(png_screen ~store ~width:1 ~height:1 ~rgb:"\000\001\002") in
   let acquire resolve_machine_output = require (Sources.acquire ~read_browser_document:no_browser ~access:Sources.Operator_configuration
@@ -341,7 +345,7 @@ let test_machine_source_requires_current_worker () = with_store (fun dir store -
   check bool "the screen's format and size stay in the observation JSON" true
     (member "screen_image" capture = `Assoc ["format",`String "png";"width",`Int 1;"height",`Int 1]);
   let refuse message image detail =
-    let refused = acquire (fun _ -> Ok (retained_machine_output ~store ~machine:Masc.Machine_lane.Msx
+    let refused = acquire (fun _ -> Ok (retained_machine_output ~sound:sound_off ~store ~machine:Masc.Machine_lane.Msx
       ~incarnation:"load-1" ~count:0 ~entries:[] ~fields:["frame",`Int 7] ~image)) in
     assert_unavailable message refused;
     check string (message ^ ": refusal") detail (member "detail" refused |> text) in
@@ -400,6 +404,120 @@ let test_png_blob_is_a_png_file () = with_store (fun _dir store ->
     (Sys.file_exists (Filename.concat evidence (Store.digest "{}" ^ ".json")));
   check bool "a JSON blob is not read as a PNG" true (Result.is_error (Store.read_png_blob store json)))
 
+(* A mono 16-bit PCM WAV file: the 44-byte header Dos_audio.wav_header
+   writes, then the samples. [channels] and [bits] name other files. *)
+let wav ?(channels=1) ?(bits=16) ~rate samples =
+  let data = Buffer.create (2 * List.length samples) in
+  List.iter (Buffer.add_int16_le data) samples;
+  let b = Buffer.create (44 + Buffer.length data) in
+  let add32 n = Buffer.add_int32_le b (Int32.of_int n) in
+  Buffer.add_string b "RIFF"; add32 (36 + Buffer.length data); Buffer.add_string b "WAVEfmt ";
+  add32 16; Buffer.add_uint16_le b 1; Buffer.add_uint16_le b channels; add32 rate;
+  add32 (rate * channels * bits / 8); Buffer.add_uint16_le b (channels * bits / 8);
+  Buffer.add_uint16_le b bits; Buffer.add_string b "data"; add32 (Buffer.length data);
+  Buffer.add_buffer b data;
+  Buffer.contents b
+
+let tone = wav ~rate:49716 [0; 8192; -8192; 0]
+
+(* A WAV blob is the WAV file evidence/<sha256>.wav, named lane-wav:<sha256>,
+   and only a mono 16-bit PCM file whose header matches its length is one. *)
+let test_wav_blob_is_a_wav_file () = with_store (fun _dir store ->
+  check int "the fixture is a 44-byte header and four samples" 52 (String.length tone);
+  let sha256 = Store.digest tone in
+  let reference = require (Store.write_wav_blob store tone) in
+  check string "a WAV blob is named lane-wav" ("lane-wav:" ^ sha256) reference.Types.uri;
+  check bool "the name is the one computed without writing" true (Store.wav_blob_reference tone = reference);
+  let path = Filename.concat (Filename.concat (Store.root store) "evidence") (sha256 ^ ".wav") in
+  check string "the stored file is the WAV file" tone (In_channel.with_open_bin path In_channel.input_all);
+  check bool "a WAV blob is not read as a PNG" true (Result.is_error (Store.read_png_blob store reference));
+  let refused label bytes = check bool label true (Result.is_error (Store.write_wav_blob store bytes)) in
+  refused "bytes that are not a WAV file" "not a sound";
+  refused "a stereo file" (wav ~channels:2 ~rate:49716 [0; 1; 2; 3]);
+  refused "an 8-bit file" (wav ~bits:8 ~rate:49716 [0; 1]);
+  refused "a file shorter than its header says" (String.sub tone 0 (String.length tone - 2));
+  refused "a PNG file" (require (Rgb_png.encode ~width:1 ~height:1 ~rgb:"\000\001\002"));
+  check (Alcotest.list string) "a refused file writes nothing" [sha256 ^ ".wav"]
+    (Sys.readdir (Filename.dirname path) |> Array.to_list
+     |> List.filter (fun name -> Filename.check_suffix name ".wav")))
+
+(* The worker's packet carries a clip as an audio/wav artifact declared as
+   evidence of the machine_live row; the host keeps it as a WAV blob. Silence
+   and Off carry no bytes. *)
+let test_machine_sound_travels_as_a_wav_blob () = with_store (fun _dir store ->
+  let module P = Machine_observation_packet in
+  let range samples = { P.Sound.origin = 4_772_728; first_sample = 10; samples; rate = 49716 } in
+  let packet = `Assoc ["rows", `List [`Assoc ["id", `String "screen"; "lane_id", `String "dos/screen";
+      "kind", `String "value"; "title", `String "DOS screen"; "observed_at", `Float 1.;
+      "subject_id", `String "load-1"; "clock", `Null; "actor", `Null;
+      "fields", `Assoc ["machine_live", `Assoc ["state", `String "changed"]];
+      "evidence", `List []; "related_ids", `List []]]; "coverage", `List []] in
+  let wavs () = Sys.readdir (Filename.concat (Store.root store) "evidence") |> Array.to_list
+    |> List.filter (fun name -> Filename.check_suffix name ".wav") in
+  let observe sound =
+    let encoded = require (P.encode ~screen:None ~sound packet) in
+    let output = require (Masc.Lane_addon_packet.decode ~store encoded) in
+    let row = List.hd output.Types.rows in
+    let live_ref = require (Types.evidence_of_json (List.assoc "machine_live" row.fields)) in
+    let live = Yojson.Safe.from_string (require (Store.read_blob store live_ref)) in
+    row, require (P.Sound_reference.of_json (member "sound" live)) in
+  let clip = require (P.Sound.recorded (range 4) ~wav:tone) in
+  let row, sound = observe clip in
+  (match sound with
+   | P.Sound_reference.Clip (r, wav) ->
+       check int "the clip keeps its first sample" 10 r.P.Sound.first_sample;
+       check string "the clip names the WAV's digest" (Store.digest tone) wav.sha256;
+       check bool "the WAV is declared row evidence" true
+         (List.mem { Types.uri = wav.uri; sha256 = Some wav.sha256 } row.evidence);
+       check bool "the host kept the WAV blob" true
+         (require (Store.read_blob store { Types.uri = wav.uri; sha256 = Some wav.sha256 }) = tone)
+   | P.Sound_reference.Off | P.Sound_reference.Silent _ -> fail "a tone must travel as a clip");
+  let silent = require (P.Sound.recorded (range 3) ~wav:(wav ~rate:49716 [0; 0; 0])) in
+  let _, sound = observe silent in
+  check bool "all-zero samples are silence" true
+    (match sound with P.Sound_reference.Silent r -> r.P.Sound.samples = 3
+     | P.Sound_reference.Off | P.Sound_reference.Clip _ -> false);
+  check int "silence writes no WAV" 1 (List.length (wavs ()));
+  let _, sound = observe P.Sound.off in
+  check bool "off is off" true (sound = P.Sound_reference.Off);
+  check bool "a WAV of another length than the range is refused" true
+    (Result.is_error (P.Sound.recorded (range 5) ~wav:tone));
+  List.iter (fun (label, json) ->
+    check bool label true (Result.is_error (P.Sound_reference.of_json (Yojson.Safe.from_string json))))
+    ["no kind", {|{}|};
+     "off with a range", {|{"kind":"off","origin":0,"first_sample":0,"samples":0,"rate":49716}|};
+     "silence without its rate", {|{"kind":"silent","origin":0,"first_sample":0,"samples":3}|};
+     "a negative first sample", {|{"kind":"silent","origin":0,"first_sample":-1,"samples":3,"rate":49716}|};
+     "a clip without samples", Printf.sprintf
+       {|{"kind":"clip","origin":0,"first_sample":0,"samples":0,"rate":49716,"wav":{"uri":"lane-wav:%s","sha256":"%s"}}|}
+       (Store.digest tone) (Store.digest tone);
+     "a clip that names a PNG blob", Printf.sprintf
+       {|{"kind":"clip","origin":0,"first_sample":0,"samples":4,"rate":49716,"wav":{"uri":"lane-png:%s","sha256":"%s"}}|}
+       (Store.digest tone) (Store.digest tone)])
+
+(* A capture reads every observation's sound and refuses a clip whose WAV the
+   row does not declare, as it refuses such a PNG. *)
+let test_machine_capture_requires_a_declared_sound () = with_store (fun dir store ->
+  let reference = require (Store.write_wav_blob store tone) in
+  let clip = `Assoc ["kind",`String "clip";"origin",`Int 0;"first_sample",`Int 0;"samples",`Int 4;
+    "rate",`Int 49716;"wav",Types.evidence_to_json reference] in
+  let capture sound =
+    let snapshot = retained_machine_output ~sound ~store ~machine:Masc.Machine_lane.Dos
+      ~incarnation:"load-1" ~count:0 ~entries:[] ~fields:["steps",`Int 1]
+      ~image:(png_screen ~store ~width:1 ~height:1 ~rgb:"\000\001\002") in
+    require (Sources.acquire ~read_browser_document:no_browser ~access:Sources.Operator_configuration
+      ~resolve_machine_output:(fun _ -> Ok snapshot) ~resolve_lane_output:(fun ~installation_id:_ -> Error "unused")
+      ~store ~package:(package dir 16384)
+      ~binding:(binding [`Assoc ["kind",`String "dos_capture";"source_id",`String "dos"]]))
+    |> list |> List.hd in
+  check bool "a declared clip is captured" true (member "complete" (capture (clip, [reference])) = `Bool true);
+  let refused = capture (clip, []) in
+  check bool "an undeclared clip is not captured" true (member "complete" refused = `Bool false);
+  check string "and the refusal names the WAV" "machine sound WAV is not declared row evidence"
+    (member "detail" refused |> text);
+  let refused = capture (`Assoc ["kind",`String "loud"], []) in
+  check bool "a sound of no known shape is not captured" true (member "complete" refused = `Bool false))
+
 let test_native_input_history_is_frozen_with_capture () = with_store (fun dir store ->
   let msx = function Ok value -> value | Error error -> fail (Msx_lane.error_to_string error) in
   let ledger_dir = Filename.concat dir "machine" in
@@ -410,7 +528,7 @@ let test_native_input_history_is_frozen_with_capture () = with_store (fun dir st
     ignore (msx (Msx_lane.For_testing.load_bare_machine ~ledger_dir));
     let capture () =
       let c = msx (Msx_lane.capture_with_identity ()) in
-      let snapshot = retained_machine_output ~store ~machine:Masc.Machine_lane.Msx
+      let snapshot = retained_machine_output ~sound:sound_off ~store ~machine:Masc.Machine_lane.Msx
         ~incarnation:c.incarnation ~count:c.input_count ~entries:(List.map Msx_lane.entry_json c.input_ledger)
         ~fields:["frame",`Int c.frame.number]
         ~image:(png_screen ~store ~width:c.frame.width ~height:c.frame.height ~rgb:c.frame.rgb) in
@@ -475,7 +593,7 @@ let test_dos_capture_retains_the_machines_history () = with_store (fun dir store
     load ();
     let capture () =
       let c = dos (Dos_lane.capture_with_identity ()) in
-      let snapshot = retained_machine_output ~store ~machine:Masc.Machine_lane.Dos
+      let snapshot = retained_machine_output ~sound:sound_off ~store ~machine:Masc.Machine_lane.Dos
         ~incarnation:c.incarnation ~count:c.input_count ~entries:(List.map Dos_lane.entry_json c.input_ledger)
         ~fields:["steps",`Int c.observation.steps;
           "controller",Option.fold ~none:`Null ~some:(fun name -> `String name) c.observation.controller;
@@ -848,6 +966,9 @@ let test_fusion_envelope_overflow_does_not_retain_or_remove_blobs () =
 let () = run "Lane source provenance" ["acquisition", [
   test_case "machine sources require a current attached worker" `Quick test_machine_source_requires_current_worker;
   test_case "a PNG blob is a .png file named lane-png" `Quick test_png_blob_is_a_png_file;
+  test_case "a WAV blob is a .wav file named lane-wav" `Quick test_wav_blob_is_a_wav_file;
+  test_case "a machine sound travels as a WAV blob" `Quick test_machine_sound_travels_as_a_wav_blob;
+  test_case "a machine capture requires a declared sound" `Quick test_machine_capture_requires_a_declared_sound;
   test_case "completed input identity preserves output, mapping and failure" `Quick
     test_completed_port_refresh_identity_preserves_status_and_output;
   test_case "Fusion envelope overflow creates no orphan and preserves existing evidence" `Quick

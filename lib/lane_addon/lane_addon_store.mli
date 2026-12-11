@@ -33,6 +33,12 @@ val png_blob_reference : string -> Lane_addon_types.evidence
 val write_png_blob : t -> string -> (Lane_addon_types.evidence, string) result
 (** Publish one complete PNG file as [evidence/<sha256>.png], named
     [lane-png:<sha256>]. Bytes that are not a complete PNG are refused. *)
+val wav_blob_reference : string -> Lane_addon_types.evidence
+(** [lane-wav:<sha256>] of a WAV file, without writing. *)
+val write_wav_blob : t -> string -> (Lane_addon_types.evidence, string) result
+(** Publish one mono 16-bit PCM WAV file as [evidence/<sha256>.wav], named
+    [lane-wav:<sha256>]. Bytes that {!Machine_observation_packet.Wav.read}
+    refuses are refused. *)
 val write_sampling_blob : t -> string -> (Lane_addon_types.evidence, string) result
 (** Publish a terminal sampling blob, using an independently writable recovery
     directory if the ordinary blob location fails. Both readers resolve the

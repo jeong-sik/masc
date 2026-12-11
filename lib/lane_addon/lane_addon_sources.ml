@@ -485,6 +485,16 @@ let machine_capture ~store ~resolve_machine_output ~machine ~id =
     | None -> Error "machine screen artifact has no PNG frame" in
   let* () = if List.mem screen.png row.evidence then Ok ()
     else Error "machine screen PNG is not declared row evidence" in
+  (* Every observation names its sound. The capture carries no sound, but a
+     clip's WAV must be the row's declared evidence, as the PNG is. *)
+  let* sound = match List.assoc_opt "sound" live with
+    | Some json -> Machine_observation_packet.Sound_reference.of_json json
+    | None -> Error "machine screen artifact has no sound" in
+  let* () = match sound with
+    | Machine_observation_packet.Sound_reference.Off | Silent _ -> Ok ()
+    | Clip (_, wav) ->
+        if List.mem { Lane_addon_types.uri = wav.uri; sha256 = Some wav.sha256 } row.evidence then Ok ()
+        else Error "machine sound WAV is not declared row evidence" in
   let* ledger = match List.assoc_opt "input_ledger" row.fields with
     | Some (`Assoc fields) when List.assoc_opt "format" fields = Some (`String "machine-input-jsonl-sequence") -> Ok fields
     | _ -> Error "machine worker input history has not been retained" in

@@ -1060,7 +1060,7 @@ let task_deletion_receipts_of_yojson = function
 
 let empty_patchbay_task_inputs = Patchbay_task_input.empty
 
-let backlog_to_yojson b =
+let encode_backlog ~task_inputs b =
   `Assoc ([
     ("tasks", `List (List.map task_to_yojson b.tasks));
     ("pending_completion_rejections",
@@ -1073,8 +1073,12 @@ let backlog_to_yojson b =
     ("task_creation_receipts", `List (List.map task_creation_receipt_to_yojson b.task_creation_receipts));
     ("last_updated", `String b.last_updated);
     ("version", `Int b.version);
-  ] @ (if b.patchbay_task_inputs = Patchbay_task_input.empty then []
-       else ["patchbay_task_inputs", Patchbay_task_input.to_yojson b.patchbay_task_inputs]))
+  ] @ Option.fold ~none:[] ~some:(fun json -> ["patchbay_task_inputs", json])
+        (task_inputs b.patchbay_task_inputs))
+
+let backlog_to_yojson = encode_backlog ~task_inputs:(fun inputs ->
+    if inputs=Patchbay_task_input.empty then None else Some (Patchbay_task_input.to_yojson inputs))
+let public_backlog_to_yojson = encode_backlog ~task_inputs:Patchbay_task_input.public_to_yojson
 
 let backlog_of_yojson = function
   | `Assoc fields ->

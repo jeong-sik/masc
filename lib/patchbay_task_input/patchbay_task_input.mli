@@ -8,7 +8,9 @@ type causal_root = Patchbay_causes.causal_root = { root_event_id : string; revis
 val roots_to_yojson : causal_root list -> Yojson.Safe.t
 val roots_of_yojson : Yojson.Safe.t -> (causal_root list, string) result
 
-type work = Submitted | Completed
+type work = Submitted | Completed | Claimed | Started | Cancelled | Released
+val move : Action.t -> work
+val action : work -> Action.t
 type intent = {
   event_id : string;
   observed_at : float;
@@ -36,9 +38,13 @@ type committed = private { sequence : int; input : intent; changed : bool }
 type t
 val empty : t
 val record : sequence:int -> intent -> t -> t * committed
+(** The backlog revision is the lower bound. Several observations in one
+    primary commit (claim then start) each get their own ordered sequence. *)
+
 val head : t -> committed option
 val acknowledge : committed -> t -> t
 val committed_to_yojson : committed -> Yojson.Safe.t
 val of_yojson : Yojson.Safe.t -> (t, string) result
 val to_yojson : t -> Yojson.Safe.t
+val public_to_yojson : t -> Yojson.Safe.t option
 val pp : Format.formatter -> t -> unit

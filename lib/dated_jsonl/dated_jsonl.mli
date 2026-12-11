@@ -538,6 +538,11 @@ val fold_file_snapshot_entries_result :
     shrinkage or an incomplete last row is an error. As with the range snapshot,
     discard the accumulator after an error. *)
 
+val find_committed_entry_result : t -> (recent_entry -> 'a option) -> ('a option, read_error) result
+(** Find matching immutable content among complete rows of the retained days,
+    newest day first. Each extent is captured under the writer's append locks.
+    A missing match with an incomplete tail is a read error. *)
+
 val fold_file_appended_entries_result :
   string -> cursor:append_cursor option -> init:'a ->
   f:('a -> recent_entry -> 'a) -> ('a appended_read, read_error) result

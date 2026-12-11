@@ -1126,7 +1126,29 @@ let test_earlier_task_outbox_hash () =
   check bool "an earlier source never invents a captured record" true (Input.evidence restored.input = Ok None);
   let changed = `Assoc ["from_status", `String "todo"; "to_status", `String "done"] in
   check bool "details of another transition cannot satisfy the committed revision" true
-    (Result.is_error (Input.capture ~occurrence:input.event_id ~task:task_id ~action ~revision:revision_digest ~details:changed))
+    (Result.is_error (Input.capture ~occurrence:input.event_id ~task:task_id ~action ~revision:revision_digest ~details:changed));
+  let captured = Input.capture ~occurrence:input.event_id ~task:task_id ~action ~revision:revision_digest ~details
+      |> Result.get_ok |> Input.evidence_to_yojson |> Yojson.Safe.Util.to_assoc in
+  check bool "a repeated field cannot replace a private occurrence" true
+    (Result.is_error (Input.evidence_of_yojson (`Assoc (("occurrence", `String "other") :: captured))))
+
+let run_task_child operation base_path =
+  let exe = Unix.realpath Sys.executable_name in
+  let pid = Unix.create_process exe [|exe;operation;base_path|] Unix.stdin Unix.stdout Unix.stderr in
+  match snd (Unix.waitpid [] pid) with
+  | Unix.WEXITED 0 -> ()
+  | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> fail ("fixture process failed at " ^ operation)
+
+let commit_auto_start base_path =
+  Eio_main.run (fun env ->
+    Fs_compat.set_fs (Eio.Stdenv.fs env);
+    let config = Workspace.default_config base_path in
+    Patchbay_runtime.install ();
+    let created = Workspace.add_task_with_result config ~created_by:"planner" ~title:"Recover auto-start"
+      ~priority:2 ~description:"" |> Result.map_error Workspace.add_task_error_to_string |> Result.get_ok in
+    Workspace_task.claim_task_r config ~agent_name:"builder" ~task_id:created.task_id ~auto_start:true ()
+      |> Result.map_error Masc_domain.masc_error_to_string |> Result.get_ok |> ignore;
+    Unix._exit 0)
 
 let commit_fusion_task base_path =
   Eio_main.run (fun env ->
@@ -1195,11 +1217,7 @@ let task_transition_fusion recovery () = with_workspace (fun env config ->
   let runtime_path = Fusion_config_loader.runtime_toml_path ~base_path:config.base_path in
   if not (String.starts_with ~prefix:(config.base_path ^ "/") runtime_path) then fail "Fusion policy outside the fixture";
   write_text runtime_path "[fusion]\nenabled=true\ndefault_preset=\"fixture\"\n[fusion.presets.fixture]\npanel=[\"model-a\"]\njudge=\"judge-b\"\npanel_system_prompt=\"review\"\njudge_system_prompt=\"decide\"\n";
-  let child operation =
-    let exe = Unix.realpath Sys.executable_name in
-    let pid = Unix.create_process exe [|exe;operation;config.base_path|] Unix.stdin Unix.stdout Unix.stderr in
-    match snd (Unix.waitpid [] pid) with
-    | Unix.WEXITED 0 -> () | _ -> fail ("fixture process failed at " ^ operation) in
+  let child operation = run_task_child operation config.base_path in
   let native_dir = F.receipts_dir ~masc_dir in
   write_text native_dir "receiver unavailable before custody";
   child "--commit-fusion-task";
@@ -1326,15 +1344,40 @@ let task_transition_fusion recovery () = with_workspace (fun env config ->
            | Dispatched | Terminal_pending_emit _ | Emitted _ -> fail "unreadable historical source finished a request") expected;
          check int "unreadable historical source ran no judge" 0 !judge_calls;
          Unix.unlink audit;
+         let start_id, _ = List.find (fun (_,rows) -> List.exists
+             (fun (row:Patchbay_task_input.evidence) -> row.action=Start) rows) expected in
+         let rec start_line path =
+           if Sys.is_directory path then Sys.readdir path |> Array.to_list
+             |> List.find_map (fun name -> start_line (Filename.concat path name))
+           else if Filename.check_suffix path ".jsonl" then
+             Fs_compat.load_file path |> String.split_on_char '\n' |> List.find_opt (fun line ->
+               String.trim line <> "" &&
+               Yojson.Safe.Util.member "action" (Yojson.Safe.from_string line) = `String "start_task")
+           else None in
+         let line = start_line saved |> Option.get in
+         let day = Filename.concat audit "2024-02/01.jsonl" in
+         write_text day line;
+         let run_start () = Patchbay_fusion_host.For_testing.run_once ~config ~sw ~net
+             ~compute:Compute.compute_for_patch ~request_id:start_id in
+         check bool "parseable original bytes without their final LF stay uncommitted" true (Result.is_error (run_start ()));
+         (match (F.read_receipt ~masc_dir ~request_id:start_id |> unwrap |> Option.get).phase with
+          | F.Queued _ -> ()
+          | Dispatched | Terminal_pending_emit _ | Emitted _ -> fail "Fusion consumed an unterminated audit row");
+         check int "the incomplete row reached no model" 0 !judge_calls;
+         Out_channel.with_open_gen [Open_binary;Open_append;Open_wronly] 0o600 day
+           (fun channel -> output_char channel '\n');
+         run_start () |> unwrap;
+         check int "completing the same original row recovers the native request once" 1 !judge_calls;
+         Fs_compat.remove_tree audit;
          Unix.rename saved audit;
-         let start = List.concat_map snd expected
-           |> List.find (fun (row:Patchbay_task_input.evidence) -> row.action = Start) in
-         let original = Yojson.Safe.Util.to_assoc (Yojson.Safe.from_string start.details) in
-         let other = `Assoc (["event_family",`String "task_transition"; "transition",`String "start";
-                               "task_id",`String start.task; "agent_id",`String "builder";
+         let submission = List.concat_map snd expected
+           |> List.find (fun (row:Patchbay_task_input.evidence) -> row.action = Submit_for_verification) in
+         let original = Yojson.Safe.Util.to_assoc (Yojson.Safe.from_string submission.details) in
+         let other = `Assoc (["event_family",`String "task_transition"; "transition",`String "submit_for_verification";
+                               "task_id",`String submission.task; "agent_id",`String "builder";
                                "notes",`String "later audit row with a different revision"]
                               @ List.remove_assoc "notes" original) in
-         Audit_log.log_action config ~agent_id:"builder" ~action:Audit_log.StartTask
+         Audit_log.log_action config ~agent_id:"builder" ~action:(Audit_log.task_transition_action submission.action)
            ~details:other ~outcome:Audit_log.Success ());
     List.iter (fun (request_id,_) ->
       Patchbay_fusion_host.For_testing.run_once ~config ~sw ~net ~compute:Compute.compute_for_patch ~request_id |> unwrap;
@@ -1353,7 +1396,42 @@ let task_transition_fusion recovery () = with_workspace (fun env config ->
     let raw = E.state_to_yojson (engine ()) |> Yojson.Safe.Util.member "goal_inputs" in
     check string "last acknowledgement releases the private Task material" "[]" (Yojson.Safe.to_string raw))))
 
+let test_auto_start_after_engine_failure () = with_workspace (fun _env config ->
+  let module I = Patchbay_task_input in
+  let module F = Patchbay_fusion_receipt in
+  let root = config_root config and masc_dir = Workspace.masc_dir config in
+  write_text (Filename.concat root "patches/started.toml")
+    "[patch]\nname=\"Started\"\nenabled=true\noperator_authority=true\n[[cables]]\nid=\"on-start\"\nfrom=\"domain:tasks.out.task_started\"\nto=\"fusion:fixture.in.deliberate\"\n";
+  let path = Patchbay_runtime.state_file_path ~config_root:root in
+  write_text path "{unreadable engine";
+  run_task_child "--commit-auto-start" config.base_path;
+  let backlog = Workspace.read_backlog config in
+  let claim = I.head backlog.patchbay_task_inputs |> Option.get in
+  let start = I.head (I.acknowledge claim backlog.patchbay_task_inputs) |> Option.get in
+  check bool "one primary commit retained two ordered moves" true
+    (claim.input.work=Claimed && start.input.work=Started && claim.sequence < start.sequence
+     && claim.input.event_id <> start.input.event_id && not claim.changed && not start.changed);
+  let task = List.find (fun (task:Masc_domain.task) -> task.id=start.input.task_id) backlog.tasks in
+  check string "Task authority has already committed start" "in_progress" (Masc_domain.task_status_to_string task.task_status);
+  let witness = I.evidence start.input |> Result.get_ok |> Option.get in
+  check (list string) "no native receiver while the engine cannot read its state" []
+    (F.request_ids ~masc_dir |> Result.get_ok);
+  Unix.unlink path;
+  run_task_child "--accept-fusion-tasks" config.base_path;
+  run_task_child "--accept-fusion-tasks" config.base_path;
+  check bool "primary acknowledged both original moves" true
+    (I.head (Workspace.read_backlog config).patchbay_task_inputs = None);
+  match F.request_ids ~masc_dir |> Result.get_ok with
+  | [id] ->
+      (match (F.read_receipt ~masc_dir ~request_id:id |> Result.get_ok |> Option.get).phase with
+       | F.Queued {event;inputs} ->
+           check string "restart delivered the original event once" start.input.event_id event.event_id;
+           check bool "restart retained the same original evidence" true (Patchbay_frozen_input.tasks inputs=[witness])
+       | Dispatched | Terminal_pending_emit _ | Emitted _ -> fail "the native worker had no serving switch")
+  | [] | _ :: _ :: _ -> fail "a single actual start must yield one native Fusion request")
+
 let () = match Array.to_list Sys.argv with
+  | [_;"--commit-auto-start";base_path] -> commit_auto_start base_path
   | [_;"--commit-fusion-task";base_path] -> commit_fusion_task base_path
   | [_;"--accept-fusion-tasks";base_path] -> accept_fusion_tasks base_path
   | _ -> run "patchbay_goal_producer"
@@ -1415,6 +1493,8 @@ let () = match Array.to_list Sys.argv with
         ] )
     ; ( "Task inputs",
         [ test_case "an earlier pending Task retains its engine checkpoint" `Quick test_earlier_task_outbox_hash
+        ; test_case "a committed auto-start reaches Fusion once after the engine handoff fails" `Quick
+            test_auto_start_after_engine_failure
         ; test_case "real started, submitted and approved Task records survive two process cuts and a Join" `Quick
             (task_transition_fusion Fresh_task)
         ; test_case "earlier queued pointers resolve from the Task observer's real audit source" `Quick

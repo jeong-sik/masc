@@ -34,6 +34,9 @@
 val stage_source :
   Workspace_utils_backend_setup.config -> Masc_domain.backlog -> Workspace_hooks.task_observation ->
   Masc_domain.backlog * (unit -> unit) option
+val stage_sources :
+  Workspace_utils_backend_setup.config -> Masc_domain.backlog -> Workspace_hooks.task_observation list ->
+  Masc_domain.backlog * (unit -> unit) option
 
 val with_backlog_lock
   :  Workspace_utils_backend_setup.config

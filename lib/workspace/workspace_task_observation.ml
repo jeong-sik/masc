@@ -224,6 +224,15 @@ let stage_source config (backlog : Masc_domain.backlog) observation =
           ~sequence:(backlog.version + 1) intent backlog.patchbay_task_inputs in
       { backlog with patchbay_task_inputs }, Some (fun () -> committed row)
 
+let stage_sources config backlog observations =
+  let backlog, callbacks = List.fold_left (fun (backlog, callbacks) observation ->
+    let backlog, committed = stage_source config backlog observation in
+    backlog, Option.fold ~none:callbacks ~some:(fun notify -> notify :: callbacks) committed)
+    (backlog, []) observations in
+  match callbacks with
+  | [] -> backlog, None
+  | _ :: _ -> backlog, Some (fun () -> List.iter (fun notify -> notify ()) (List.rev callbacks))
+
 let with_backlog_lock config commit =
   let lock_path = Workspace_backlog.backlog_lock_path config in
   let recorded = ref [] in

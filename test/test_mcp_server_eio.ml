@@ -4029,7 +4029,25 @@ let test_handle_request_resources_read_matrix () =
   Eio.Switch.run @@ fun sw ->
   let base_path = temp_dir () in
   let state = Mcp_eio.For_testing.create_state ~base_path () in
-  ignore (Masc.Workspace.init (Mcp_server.workspace_config state) ~agent_name:(Some "fixture-root"));
+  let config = Mcp_server.workspace_config state in
+  ignore (Masc.Workspace.init config ~agent_name:(Some "fixture-root"));
+  let module I = Patchbay_task_input in
+  let task_id = "task-present" and private_note = "private evidence behind the committed Task pointer" in
+  let intent action event_id =
+    let details = `Assoc ["from_status", `String "claimed"; "to_status", `String "in_progress";
+                          "notes", `String private_note] in
+    let revision_digest = I.Revision.task_transition_revision_digest ~task_id ~action_tag:(I.Action.to_string action) ~details in
+    ({I.event_id; observed_at=1.; task_id; work=I.move action; actor=Some "worker"; owner=Some "worker";
+      goal_ids=[]; revision_digest; canonical_details=Some (Yojson.Safe.to_string (I.Revision.canonicalize_json_for_digest details));
+      causes=[]; turn_ref=None} : I.intent) in
+  let sources,_ = I.record ~sequence:1 (intent I.Action.Start "private-start-occurrence") I.empty in
+  Alcotest.(check bool) "a nonprogress move alone has no public outbox field" true (I.public_to_yojson sources=None);
+  let sources,_ = I.record ~sequence:2 (intent I.Action.Submit_for_verification "public-submit-occurrence") sources in
+  let current = Masc.Workspace.read_backlog config in
+  Workspace_backlog.write_backlog config {current with patchbay_task_inputs=sources};
+  let stored = Masc_domain.backlog_to_yojson (Masc.Workspace.read_backlog config) |> Yojson.Safe.to_string in
+  Alcotest.(check bool) "actual private store holds both records" true
+    (String_util.contains_substring stored private_note && String_util.contains_substring stored "private-start-occurrence");
   let ensure_dir path =
     if not (Sys.file_exists path) then Unix.mkdir path 0o755
   in
@@ -4078,8 +4096,16 @@ Alpha body
       let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state request in
       Alcotest.(check string) (uri ^ " mime type") expected_mime
         (resource_mime_type_exn response);
+      let text = resource_text_exn response in
+      if List.mem uri ["masc://tasks.json";"masc://status.json"] then begin
+        Alcotest.(check bool) (uri ^ " retains public progress metadata") true
+          (String_util.contains_substring text "public-submit-occurrence");
+        List.iter (fun private_value ->
+          Alcotest.(check bool) (uri ^ " excludes " ^ private_value) false
+            (String_util.contains_substring text private_value)) [private_note;"canonical_details";"private-start-occurrence"]
+      end;
       Alcotest.(check bool) (uri ^ " text contains expected") true
-        (String_util.contains_substring (resource_text_exn response) expected_text))
+        (String_util.contains_substring text expected_text))
     cases;
   cleanup_dir base_path
 

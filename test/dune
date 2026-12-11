@@ -2072,6 +2072,8 @@
   h2
   ; test_mcp_server_eio supplies a controlled partial-output Eio sink
   cstruct
+  ; The actual MCP backlog/status resources must exclude frozen Task content.
+  masc.patchbay_task_input
   ; test_mcp_server_eio_call_tool constructs an Add-on wire result
   mcp_protocol
   ; test_tui_decode names the schedule runner status the TUI decodes into

@@ -475,6 +475,9 @@ type backlog =
 val empty_patchbay_task_inputs : Patchbay_task_input.t
 
 val backlog_to_yojson : backlog -> Yojson.Safe.t
+val public_backlog_to_yojson : backlog -> Yojson.Safe.t
+(** The ordinary backlog and routing metadata with private frozen Task content omitted. *)
+
 val backlog_of_yojson : Yojson.Safe.t -> (backlog, string) result
 
 type sse_session =

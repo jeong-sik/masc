@@ -1643,13 +1643,13 @@ let read_recent_lines_result ?offset t n =
 
 (* The first value [f] selects, newest row first, with the day file its row
    is in. *)
-let find_latest_entry_with_its_file_result t f =
+let find_latest_in_day_files_result ~read_day t f =
   let open Result.Syntax in
   let rec visit_days month_path = function
     | [] -> Ok None
     | day :: rest ->
       let path = Filename.concat month_path day in
-      let* found = find_latest_entry_in_file_result path f in
+      let* found = read_day path f in
       (match found with
        | Some value -> Ok (Some (value, path))
        | None -> visit_days month_path rest)
@@ -1666,6 +1666,10 @@ let find_latest_entry_with_its_file_result t f =
   in
   let* months = list_month_dirs_result t in
   visit_months months
+;;
+
+let find_latest_entry_with_its_file_result t f =
+  find_latest_in_day_files_result ~read_day:find_latest_entry_in_file_result t f
 ;;
 
 let find_latest_entry_result t f =
@@ -2682,6 +2686,24 @@ let fold_file_appended_complete_entries_result path =
 
 let fold_private_file_appended_entries_result path =
   fold_file_appended path ~incomplete_tail:Include_private_tail
+;;
+
+let find_committed_entry_result t select =
+  let open Result.Syntax in
+  let incomplete = ref None in
+  let read_day path visit =
+    let* rows = fold_private_file_appended_entries_result path ~cursor:None ~init:None
+        ~f:(fun found entry -> match found with Some _ -> found | None -> visit entry) in
+    match rows with
+    | Appended ((found, _tail), [_, captured, boundary]) ->
+        if boundary <> captured.Unix.st_size then incomplete := Some path;
+        Ok found
+    | Cursor_invalidated | Appended (_, ([] | _ :: _ :: _)) -> Error (appended_read_changed path) in
+  let* found = find_latest_in_day_files_result ~read_day t select in
+  match found, !incomplete with
+  | Some (value,_), _ -> Ok (Some value)
+  | None, None -> Ok None
+  | None, Some path -> Error (Io_error {operation=Read_file;path;detail="incomplete trailing JSONL row"})
 ;;
 
 (* Like [read_range] but bounded to the [n] most recent entries within

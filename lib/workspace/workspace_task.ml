@@ -363,20 +363,15 @@ let recover_owned_task_to_todo_r
            else candidate)
         backlog.tasks
     in
+    let observation = release_move ~actor:operator_actor ~task_id ~from_status:task.task_status ~reason ~handoff:None in
+    let next, after_primary_commit = Workspace_task_observation.stage_source config
+        {(retire_rejections backlog ~task_id) with tasks} observation in
     let* persistence =
-      write_backlog_result
-        config
-        { (retire_rejections backlog ~task_id) with tasks }
+      write_backlog_result ?after_primary_commit config next
       |> Result.map_error (fun message ->
         Masc_domain.System (Masc_domain.System_error.IoError message))
     in
-    record
-      (release_move
-         ~actor:operator_actor
-         ~task_id
-         ~from_status:task.task_status
-         ~reason
-         ~handoff:None);
+    record observation;
     let backlog_version = persistence.committed_revision in
     let post_commit_errors =
       project_task_release_to_todo
@@ -528,18 +523,16 @@ let release_unroutable_rejected_task_r
                    else candidate)
                 backlog.tasks
             in
+            let observation = release_move ~actor ~task_id ~from_status:task.task_status ~reason
+                ~handoff:(Some handoff_context) in
+            let next, after_primary_commit = Workspace_task_observation.stage_source config
+                {(retire_rejections backlog ~task_id) with tasks} observation in
             let* persistence =
-              write_backlog_result config { (retire_rejections backlog ~task_id) with tasks }
+              write_backlog_result ?after_primary_commit config next
               |> Result.map_error (fun message ->
                 Masc_domain.System (Masc_domain.System_error.IoError message))
             in
-            record
-              (release_move
-                 ~actor
-                 ~task_id
-                 ~from_status:task.task_status
-                 ~reason
-                 ~handoff:(Some handoff_context));
+            record observation;
             let post_commit_errors =
               project_task_release_to_todo
                 config

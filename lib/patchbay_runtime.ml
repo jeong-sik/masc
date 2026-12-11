@@ -1383,9 +1383,7 @@ and emit_for_addon_host ~config envelope =
 
 let task_envelope (row : Patchbay_task_input.committed) =
   let i = row.input in
-  let move = match i.work with
-    | Patchbay_task_input.Submitted -> Patchbay_producer.Submitted
-    | Completed -> Patchbay_producer.Transitioned Patchbay_signal.Task_done in
+  let move = Patchbay_producer.task_move_of_action (Patchbay_task_input.action i.work) in
   let event = Patchbay_producer.envelope (Task_moved
       { event_id=i.event_id; task_id=i.task_id; move; goal_ids=i.goal_ids;
         revision_digest=i.revision_digest; actor=i.actor }) in
@@ -1764,14 +1762,9 @@ let linked_goal_ids config ~task_id =
       []
 
 let prepare_patchbay_task_source config (Workspace_hooks.Task_moved m as observation) =
-  let work = match m.action with
-    | Masc_domain.Submit_for_verification -> Some Patchbay_task_input.Submitted
-    | Done_action -> Some Patchbay_task_input.Completed
-    | Claim | Start | Cancel | Release -> None in
-  match work with
-  | None -> None
-  | Some _ when not (Sys.file_exists (Patchbay_toml.patches_dir ~config_root:(config_root_of config))) -> None
-  | Some work ->
+  if not (Sys.file_exists (Patchbay_toml.patches_dir ~config_root:(config_root_of config))) then None
+  else
+      let work = Patchbay_task_input.move m.action in
       let actor = if String.equal (String.trim m.agent_name) "" then None else Some m.agent_name in
       let started = Option.bind (Option.bind actor scope_for) (fun scope -> Atomic.get scope.current) in
       let event_id = next_event_id ~prefix:"task" in
@@ -2039,15 +2032,13 @@ let chain_task_transition prev config observation =
   prev config observation;
   publish ()
 
-let chain_task_publication prev config (Workspace_hooks.Task_moved m as observation) =
+let chain_task_publication prev config observation =
   let published = prev config observation in
-  let patchbay = match m.action with
-    | Masc_domain.Submit_for_verification | Done_action ->
-        (fun () -> match sync_task_sources ~config with
-          | Ok () -> drain_sources_report ~config
-          | Error e -> report_source_error ~label:"committed Task source remains pending" (Error e))
-    | Claim | Start | Cancel | Release -> prepare_task_transition config observation in
-  fun () -> published (); patchbay ()
+  fun () ->
+    published ();
+    match sync_task_sources ~config with
+    | Ok () -> drain_sources_report ~config
+    | Error e -> report_source_error ~label:"committed Task source remains pending" (Error e)
 
 let chain_task_created prev config ~created_by ~task_id ~goal_id =
   prev config ~created_by ~task_id ~goal_id;

@@ -146,16 +146,13 @@ let claim_next_r
                working_tasks
            in
            (* [write_backlog] stamps version/last_updated at the commit point. *)
-           let new_backlog = { backlog with tasks = new_tasks } in
-           write_backlog
+           Workspace_task_claim.commit_claim
+             config ~backlog:{backlog with tasks = new_tasks}
              ~after_commit:(fun () ->
                Task_cache_invariant.clear_stale_agent_task config
                  ~cause:Task_cache_invariant.After_commit
                  ~agent_name ~task_id:task.id ~status:final_status
                  ~module_name:"claim_next_r.claim")
-             config new_backlog;
-           Workspace_task_claim.emit_claim_side_effects
-             config
              ~record
              ~action:"claim_next"
              ~agent_name

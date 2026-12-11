@@ -285,9 +285,9 @@ let with_chain ?manifest ?declaration ?initial_patch ?with_workspace ?with_runti
   with_chain_env ?manifest ?declaration ?initial_patch ?with_workspace ?with_runtime
     (fun ~env:_ ~sw:_ -> f)
 
-let start_recovery ~sw process_mgr ?stdout mode base_path =
+let start_recovery ~sw process_mgr ?stdout ?(arguments=[]) mode base_path =
   let exe = Unix.realpath Sys.executable_name in
-  Eio.Process.spawn ~sw process_mgr ?stdout [exe; mode; base_path]
+  Eio.Process.spawn ~sw process_mgr ?stdout (exe :: mode :: base_path :: arguments)
 
 let await_recovery process expected =
   match Eio.Process.await process with
@@ -932,7 +932,7 @@ let fusion_terminal_recovery ?(prior_v1=false) ?(delayed_ack=false) result () =
   let module F = Patchbay_fusion_receipt in
   let module E = Patchbay_engine in
   let module S = Patchbay_signal in
-  with_chain (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+  with_chain_env (fun ~env ~sw ~clock ~config ~config_root ~worker ~declare:_ ->
     await clock (fun () -> first_observation config (Option.get (live_instance config)));
     let port = match result with S.Fusion_settled -> "settled" | Fusion_degraded -> "degraded" in
     write (Filename.concat config_root "patches/act-chain.toml") (Printf.sprintf
@@ -1064,10 +1064,9 @@ let fusion_terminal_recovery ?(prior_v1=false) ?(delayed_ack=false) result () =
       let delivered = Fs_compat.load_file carry_path in
       check (list string) "exact original output event is carried" [event_id]
         (carried ~config_root |> List.map (text "event_id"));
-      let argv = [|Sys.executable_name;"--recover-fusion-terminal";config.base_path;row.request_id|] in
-      let pid = Unix.create_process Sys.executable_name argv Unix.stdin Unix.stdout Unix.stderr in
-      (match snd (Unix.waitpid [] pid) with Unix.WEXITED 0 -> ()
-       | _ -> fail "a fresh process could not acknowledge the retained terminal");
+      let recovery = start_recovery ~sw env#process_mgr ~arguments:[row.request_id]
+          "--recover-fusion-terminal" config.base_path in
+      await_recovery recovery 0;
       (match phase () with F.Emitted _ -> () | _ -> fail "recovery did not acknowledge the terminal");
       check string "ACK recovery did not rewrite the delivered carry" delivered (Fs_compat.load_file carry_path);
       check int "ACK recovery did not repeat the real Act" 1 (List.length !(worker.calls));
@@ -1082,7 +1081,7 @@ type terminal_route_read = Directory_unreadable | File_unreadable | Readable_emp
 let test_fusion_terminal_route_recovery routing () =
   let module F = Patchbay_fusion_receipt in
   let module E = Patchbay_engine in
-  with_chain (fun ~clock:_ ~config ~config_root ~worker:_ ~declare:_ ->
+  with_chain_env (fun ~env ~sw ~clock:_ ~config ~config_root ~worker:_ ~declare:_ ->
     let patches = Filename.concat config_root "patches" in
     let first = Filename.concat patches "act-chain.toml" and second = Filename.concat patches "second.toml" in
     let patch enabled keeper = Printf.sprintf
@@ -1149,9 +1148,9 @@ let test_fusion_terminal_route_recovery routing () =
      | Directory_unreadable | Readable_empty | Disabled_routes | Invalid_routes -> ());
     restore ();
     let restart () =
-      let argv = [|Sys.executable_name;"--recover-fusion-terminal";config.base_path;row.request_id|] in
-      let pid = Unix.create_process Sys.executable_name argv Unix.stdin Unix.stdout Unix.stderr in
-      match snd (Unix.waitpid [] pid) with Unix.WEXITED 0 -> () | _ -> fail "terminal recovery process failed" in
+      let recovery = start_recovery ~sw env#process_mgr ~arguments:[row.request_id]
+          "--recover-fusion-terminal" config.base_path in
+      await_recovery recovery 0 in
     restart (); restart ();
     (match phase () with F.Emitted _ -> () | _ -> fail "restored routes did not acknowledge the original terminal");
     List.iter (fun keeper ->
@@ -2236,6 +2235,7 @@ let test_person_keeper_uses_only_its_bound_connection () =
 
 let recover_fusion_terminal_in_new_process base_path request_id =
   Eio_main.run (fun env ->
+    Masc_test_deps.init_eio_clock env;
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     Eio.Switch.run (fun sw ->
       let clock = Eio.Stdenv.clock env and net = Eio.Stdenv.net env in

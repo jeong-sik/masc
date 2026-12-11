@@ -1081,7 +1081,13 @@ let test_a_quarantined_call_ends_its_card_as_error () =
     [ "start: card tool-0-1 Read in_progress"
     ; "append s1: card tool-0-1 Read error"
     ; "send: Keeper stream protocol: "
-      ^ Masc.Keeper_chat_events.stream_protocol_error_summary quarantined
+      ^ Masc.Keeper_chat_events.stream_protocol_error_summary
+          { quarantined with
+            reason =
+              Some
+                (Masc.Keeper_chat_events.public_protocol_error_message_of_kind
+                   quarantined.kind)
+          }
     ; "stop s1 active: text Done."
     ]
     (stream_calls_of_run

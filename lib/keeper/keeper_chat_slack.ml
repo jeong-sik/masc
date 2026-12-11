@@ -521,9 +521,9 @@ type stream_transport =
 type stream =
   | Not_started
   | Open of { ts : string; card_ids : string list }
-  | Stopped_by_user of { ts : string; card_ids : string list }
+  | Stopped_by_user of { ts : string }
       (* The person pressed stop, and Slack takes no more appends. Stopping
-         the stream still works. *)
+         the stream still works; it carries no card (RFC §3.3). *)
   | Finished
       (* The run ended its stream, or deleted it. *)
   | Unavailable
@@ -597,6 +597,8 @@ let card_is_open (task : Slack_chat_stream.task) =
   | Slack_chat_stream.Task_complete | Slack_chat_stream.Task_error -> false
 
 let card_id (task : Slack_chat_stream.task) = task.id
+
+let closed_cards tasks = List.filter (fun task -> not (card_is_open task)) tasks
 
 let adapter_loop_with_transport
     ~(events : Keeper_chat_events.t)
@@ -726,15 +728,43 @@ let adapter_loop_with_transport
               cards on. The session stays [processing]. *)
            mark_unsent (List.filter on_message shown);
            let held = unsent_cards card_ids in
-           (match
-              transport.stop_stream ~wait:Slack_chat_stream.Wait_once ~ts
-                ~chunks:(task_chunks held) ~blocks:[]
-                ~session_status:Session_processing
-            with
-            | Ok () -> mark_sent held
-            | Error error -> stream_failed ~call:"chat.stopStream" error);
-           earlier_streams := ts :: !earlier_streams;
-           start_with_cards transport ~also:[]
+           let roll_over ~also =
+             earlier_streams := ts :: !earlier_streams;
+             start_with_cards transport ~also
+           in
+           match
+             transport.stop_stream ~wait:Slack_chat_stream.Wait_once ~ts
+               ~chunks:(task_chunks held) ~blocks:[]
+               ~session_status:Session_processing
+           with
+           | Ok () ->
+             mark_sent held;
+             roll_over ~also:[]
+           | Error Slack_chat_stream.Stopped_by_user -> stream := Stopped_by_user { ts }
+           | Error (Slack_chat_stream.Not_in_streaming_state as error) ->
+             stream_failed ~call:"chat.stopStream" error;
+             roll_over ~also:(closed_cards held)
+           | Error
+               (( Slack_chat_stream.Streaming_mode_mismatch
+                | Slack_chat_stream.Rate_limited _
+                | Slack_chat_stream.Rejected _ ) as error) ->
+             (* Slack took none of it: a stop with no card still ends the
+                message, which would show streaming until Slack ends it. *)
+             stream_failed ~call:"chat.stopStream" error;
+             (match
+                transport.stop_stream ~wait:Slack_chat_stream.Return_at_once ~ts
+                  ~chunks:[] ~blocks:[] ~session_status:Session_processing
+              with
+              | Ok () -> ()
+              | Error error -> stream_failed ~call:"chat.stopStream" error);
+             roll_over ~also:(closed_cards held)
+           | Error
+               ((Slack_chat_stream.Server_error _ | Slack_chat_stream.Transport _) as
+                error) ->
+             (* The closed cards may or may not be on the ended message; a
+                card shown complete twice is better than one left running. *)
+             stream_failed ~call:"chat.stopStream" error;
+             roll_over ~also:(closed_cards held)
          end
          else
            match transport.append_stream ~ts ~chunks:(task_chunks shown) with
@@ -742,14 +772,14 @@ let adapter_loop_with_transport
              mark_sent shown;
              stream := Open { ts; card_ids = card_ids @ added }
            | Error Slack_chat_stream.Not_in_streaming_state ->
-             (* Slack ends a stream 10 minutes after it starts. A card this
-                call closed goes on the new message too: the ended one shows
-                it as Slack left it. *)
+             (* Slack ends a stream 10 minutes after it starts. A card that
+                closed without Slack taking it goes on the new message too:
+                the ended one shows it as Slack left it. *)
+             mark_unsent shown;
              earlier_streams := ts :: !earlier_streams;
              start_with_cards transport
-               ~also:(List.filter (fun task -> not (card_is_open task)) shown)
-           | Error Slack_chat_stream.Stopped_by_user ->
-             stream := Stopped_by_user { ts; card_ids }
+               ~also:(closed_cards (unsent_cards (card_ids @ added)))
+           | Error Slack_chat_stream.Stopped_by_user -> stream := Stopped_by_user { ts }
            | Error
                (( Slack_chat_stream.Streaming_mode_mismatch
                 | Slack_chat_stream.Rate_limited _
@@ -763,7 +793,10 @@ let adapter_loop_with_transport
   in
   let current_stream () =
     match !stream with
-    | Open { ts; card_ids } | Stopped_by_user { ts; card_ids } -> Some (ts, card_ids)
+    | Open { ts; card_ids } -> Some (ts, card_ids)
+    | Stopped_by_user { ts } ->
+      (* No card goes on a stream the person stopped. *)
+      Some (ts, [])
     | Not_started | Finished | Unavailable -> None
   in
   (* The run leaves no message: every stream message it made goes. Each

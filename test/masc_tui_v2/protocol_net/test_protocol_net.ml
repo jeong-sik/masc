@@ -14,6 +14,61 @@ let expect_err label = function
   | Error msg -> msg
   | Ok _ -> Alcotest.failf "%s: expected Error, got Ok" label
 
+(* A [Query.runtimeResolved] answer as the server sends it. [omit] drops a key
+   from a runtime so a test can show the read refuses a runtime without it. *)
+let resolved_standing_json ?(cause = `Null) ?(until = `Null) state =
+  `Assoc [ "state", `String state; "cause", cause; "until", until ]
+
+let resolved_runtime_json ?(omit = []) ?effort ?(transport = "HTTP")
+    ?(is_local = false) ?(credential_state = "CONFIGURED")
+    ?(image_input = false) ?(image_output = false)
+    ?(standing = resolved_standing_json "VERIFIED") ?(admission = `Null) ~id
+    ~provider_id ~provider ~model () : Yojson.Safe.t =
+  let fields =
+    [ "runtimeId", `String id
+    ; "provider", `String provider
+    ; "providerId", `String provider_id
+    ; "model", `String model
+    ; ( "declaredReasoningEffort"
+      , match effort with Some e -> `String e | None -> `Null )
+    ; "transport", `String transport
+    ; "isLocal", `Bool is_local
+    ; "credentialState", `String credential_state
+    ; "supportsImageInput", `Bool image_input
+    ; "supportsImageOutput", `Bool image_output
+    ; "standing", standing
+    ; "admission", admission
+    ]
+  in
+  `Assoc (List.filter (fun (k, _) -> not (List.mem k omit)) fields)
+
+let resolved_lane_json ~id ~declared runtime_ids : Yojson.Safe.t =
+  `Assoc
+    [ "laneId", `String id
+    ; "runtimeIds", `List (List.map (fun r -> `String r) runtime_ids)
+    ; "declared", `Bool declared
+    ]
+
+let runtime_resolved_answer ?(config_path = `Null) ?(default_route = `Null)
+    ?(default_runtime = `Null) ?(lanes = [])
+    ?(media = `Assoc [ "visionReader", `Null; "imageGenerator", `Null ])
+    ~runtimes () : Yojson.Safe.t =
+  `Assoc
+    [ ( "data"
+      , `Assoc
+          [ ( "runtimeResolved"
+            , `Assoc
+                [ "generatedAt", `String "2026-11-22T12:00:00Z"
+                ; "configPath", config_path
+                ; "defaultRoute", default_route
+                ; "defaultRuntime", default_runtime
+                ; "runtimes", `List runtimes
+                ; "lanes", `List lanes
+                ; "media", media
+                ] )
+          ] )
+    ]
+
 let assoc_keys = function
   | `Assoc fields -> List.sort String.compare (List.map fst fields)
   | _ -> Alcotest.fail "expected JSON object"
@@ -4023,39 +4078,33 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
   Alcotest.(check (list string)) "pending molt categories" [ "fact"; "lesson" ]
     mi.librarian_molt.pending_molt_categories;
   (* 3. Wire_runtime provider_id + declared_reasoning_effort + @effort label *)
-  let resolved_json scope =
-    parse_json (Printf.sprintf
-      {|{
-        "generated_at_iso": "2026-11-22T12:00:00Z",
-        "source": "/api/v1/runtime/resolved",
-        "config_path": null,
-        "default_route": "primary",
-        "lanes": [{ "id": "primary", "declared": true, "runtime_ids": ["ollama_cloud.qwen3-high"] }],
-        "runtimes": [{
-          "id": "ollama_cloud.qwen3-high",
-          "provider_id": "ollama_cloud",
-          "provider": "Ollama Cloud",
-          "model": "qwen3-coder",
-          "declared_reasoning_effort": "high",
-          "transport": "http",
-          "is_default": true
-        }],
-        "provider_admission": [{
-          "runtime_id": "ollama_cloud.qwen3-high",
-          "admission": {
-            "scope": "%s", "declared_max": 4,
-            "enforced_for_runtime": true,
-            "snapshot": {"max_slots": 4, "active": 4, "available": 0, "queue_length": 20}
-          }
-        }]
-      }|} scope)
+  let res =
+    expect_ok "runtime admission"
+      (Wire_runtime.decode_runtime_resolved
+         (runtime_resolved_answer ~default_route:(`String "primary")
+            ~lanes:
+              [ resolved_lane_json ~id:"primary" ~declared:true
+                  [ "ollama_cloud.qwen3-high" ] ]
+            ~runtimes:
+              [ resolved_runtime_json ~id:"ollama_cloud.qwen3-high"
+                  ~provider_id:"ollama_cloud" ~provider:"Ollama Cloud"
+                  ~model:"qwen3-coder" ~effort:"high"
+                  ~admission:
+                    (`Assoc
+                      [ "declaredMax", `Int 4
+                      ; "enforcedForRuntime", `Bool true
+                      ; ( "slots"
+                        , `Assoc
+                            [ "maxSlots", `Int 4
+                            ; "active", `Int 4
+                            ; "available", `Int 0
+                            ; "queueLength", `Int 20
+                            ] )
+                      ])
+                  ()
+              ]
+            ()))
   in
-  let decode scope =
-    expect_ok ("runtime admission " ^ scope) (Wire_runtime.decode_runtime_resolved (resolved_json scope))
-  in
-  let res = decode "process_admission_account" in
-  Alcotest.(check bool) "both scopes retain the same queue counts" true
-    (res.provider_admission = (decode "process_endpoint_credential").provider_admission);
   let rt0 = List.hd res.runtimes in
   Alcotest.(check string) "provider_id preserved" "ollama_cloud" rt0.provider_id;
   Alcotest.(check (option string)) "declared_reasoning_effort decoded"
@@ -6047,32 +6096,16 @@ let test_account_cost_state_credit_and_quota () =
   let resolved_dec =
     expect_ok "decode_runtime_resolved credential_state & is_local"
       (Wire_runtime.decode_runtime_resolved
-         (parse_json
-            {|{
-              "generated_at_iso": "2026-12-02T00:00:00Z",
-              "source": "/api/v1/runtime/resolved",
-              "config_path": "config/runtime.toml",
-              "default_route": "default",
-              "lanes": [],
-              "runtimes": [
-                {
-                  "id": "ollama.qwen",
-                  "provider_id": "ollama",
-                  "provider": "Ollama",
-                  "model": "qwen3",
-                  "is_local": true,
-                  "credential_state": "configured"
-                },
-                {
-                  "id": "custom.model",
-                  "provider_id": "custom_remote",
-                  "provider": "Custom Remote",
-                  "model": "m1",
-                  "is_local": false,
-                  "credential_state": "not_required"
-                }
+         (runtime_resolved_answer ~config_path:(`String "config/runtime.toml")
+            ~default_route:(`String "default")
+            ~runtimes:
+              [ resolved_runtime_json ~id:"ollama.qwen" ~provider_id:"ollama"
+                  ~provider:"Ollama" ~model:"qwen3" ~is_local:true ()
+              ; resolved_runtime_json ~id:"custom.model"
+                  ~provider_id:"custom_remote" ~provider:"Custom Remote"
+                  ~model:"m1" ~credential_state:"NOT_REQUIRED" ()
               ]
-            }|}))
+            ()))
   in
   Alcotest.(check int) "decoded 2 runtimes" 2 (List.length resolved_dec.runtimes);
   let r0 = List.nth resolved_dec.runtimes 0 in
@@ -10800,37 +10833,27 @@ let test_layer2_keeper_diagnostics_runtime_standings_and_observer () =
 
   (* 2. Each runtime's standing is the server's: the TUI reads it whole and
      rejects a row it cannot read rather than drawing that runtime usable. *)
+  let standing_runtime id standing =
+    resolved_runtime_json ~id ~provider_id:"p" ~provider:"P" ~model:"m"
+      ~standing ()
+  in
+  let quota_standing =
+    resolved_standing_json "DEFERRED" ~cause:(`String "WINDOW")
+      ~until:(`Assoc [ "at", `Float 1795257600.0; "by", `String "PROVIDER" ])
+  in
   let resolved_json =
-    parse_json
-      {|{
-        "default_runtime": {
-          "id": "rt-quota",
-          "standing": { "state": "deferred", "cause": "window",
-                        "until": 1795257600.0, "until_by": "provider" }
-        },
-        "runtimes": [
-          {
-            "id": "rt-quota",
-            "standing": { "state": "deferred", "cause": "window",
-                          "until": 1795257600.0, "until_by": "provider" }
-          },
-          {
-            "id": "rt-refused",
-            "standing": { "state": "blocked_account", "cause": "credential",
-                          "until": null, "until_by": null }
-          },
-          {
-            "id": "rt-attempt",
-            "standing": { "state": "blocked", "cause": "connection",
-                          "until": null, "until_by": null }
-          },
-          {
-            "id": "rt-ok",
-            "standing": { "state": "verified", "cause": null,
-                          "until": null, "until_by": null }
-          }
+    runtime_resolved_answer
+      ~default_runtime:(standing_runtime "rt-quota" quota_standing)
+      ~runtimes:
+        [ standing_runtime "rt-quota" quota_standing
+        ; standing_runtime "rt-refused"
+            (resolved_standing_json "BLOCKED_ACCOUNT"
+               ~cause:(`String "CREDENTIAL"))
+        ; standing_runtime "rt-attempt"
+            (resolved_standing_json "BLOCKED" ~cause:(`String "CONNECTION"))
+        ; standing_runtime "rt-ok" (resolved_standing_json "VERIFIED")
         ]
-      }|}
+      ()
   in
   let standings =
     expect_ok "decode_runtime_standings"
@@ -10851,18 +10874,23 @@ let test_layer2_keeper_diagnostics_runtime_standings_and_observer () =
         (Wire_runtime_standing.holds_calls_back (List.assoc id standings)))
     [ "rt-quota", true; "rt-refused", true; "rt-attempt", true; "rt-ok", false ];
   let rejects label json =
-    match Wire_runtime.decode_runtime_standings (parse_json json) with
+    match Wire_runtime.decode_runtime_standings json with
     | Ok _ -> Alcotest.failf "%s: expected the read to fail" label
     | Error _ -> ()
   in
+  let one_runtime r = runtime_resolved_answer ~runtimes:[ r ] () in
   rejects "a runtime without a standing"
-    {|{ "runtimes": [ { "id": "rt-a" } ] }|};
+    (one_runtime
+       (resolved_runtime_json ~omit:[ "standing" ] ~id:"rt-a" ~provider_id:"p"
+          ~provider:"P" ~model:"m" ()));
   rejects "a standing this client cannot read"
-    {|{ "runtimes": [ { "id": "rt-a",
-         "standing": { "state": "resting", "cause": null,
-                       "until": null, "until_by": null } } ] }|};
+    (one_runtime (standing_runtime "rt-a" (resolved_standing_json "RESTING")));
   rejects "a default runtime without a standing"
-    {|{ "default_runtime": { "id": "rt-d" }, "runtimes": [] }|};
+    (runtime_resolved_answer
+       ~default_runtime:
+         (resolved_runtime_json ~omit:[ "standing" ] ~id:"rt-d"
+            ~provider_id:"p" ~provider:"P" ~model:"m" ())
+       ~runtimes:[] ());
 
   (* 3. Observer distinguishes chat_operation vs non-chat waiting inventory events *)
   let chat_ev_json =

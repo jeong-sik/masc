@@ -492,9 +492,9 @@ val decode_runtime_resolved :
 val decode_runtime_standings :
   Yojson.Safe.t ->
   ((string * Wire_runtime_standing.t) list, string) result
-(** Each runtime's [standing] in [/api/v1/runtime/resolved], keyed by runtime
-    id: what the server proved about calling it now (RFC D4). A row without an
-    id or a readable standing fails the read. *)
+(** Each runtime's [standing] in GraphQL [Query.runtimeResolved], keyed by runtime
+    id: what the server proved about calling it now (RFC D4). A runtime whose
+    standing this client cannot read fails the read. *)
 
 (** {1 Human Provider & Runtime Slot Aliases} *)
 

@@ -509,20 +509,32 @@ let test_runtime_caps_and_media_failover_purge () =
   | _ -> fail "media_failover must no longer be classified as a special route");
   check bool "media_failover is no longer reserved" true
     (Wire_runtime.is_named_routing_lane "media_failover");
+  let runtime ~id ~provider_id ~model ~image_input ~image_output =
+    Printf.sprintf
+      {|{"runtimeId": %S, "provider": %S, "providerId": %S, "model": %S,
+         "declaredReasoningEffort": null, "transport": "HTTP", "isLocal": false,
+         "credentialState": "CONFIGURED", "supportsImageInput": %b,
+         "supportsImageOutput": %b,
+         "standing": {"state": "VERIFIED", "cause": null, "until": null},
+         "admission": null}|}
+      id provider_id provider_id model image_input image_output
+  in
   let resolved_json =
     Yojson.Safe.from_string
-      {|{
-        "generated_at_iso": "2026-11-27T00:00:00Z",
-        "source": "/api/v1/runtime/resolved",
-        "config_path": ".masc/runtime.toml",
-        "default_route": "primary",
-        "lanes": [{"id": "primary", "declared": true, "runtime_ids": ["claude.sonnet", "gemini.img"]}],
-        "runtimes": [
-          {"id": "claude.sonnet", "provider_id": "anthropic", "provider": "anthropic", "model": "claude-sonnet-4-6", "is_default": true, "supports_image_input": true, "supports_image_output": false},
-          {"id": "gemini.img", "provider_id": "gemini", "provider": "gemini", "model": "gemini-3-pro-image", "vision_input": true, "image_output": true}
-        ],
-        "media": {"vision_reader": "claude.sonnet", "image_generator": "gemini.img"}
-      }|}
+      (Printf.sprintf
+         {|{"data": {"runtimeResolved": {
+           "generatedAt": "2026-11-27T00:00:00Z",
+           "configPath": ".masc/runtime.toml",
+           "defaultRoute": "primary",
+           "defaultRuntime": null,
+           "runtimes": [%s, %s],
+           "lanes": [{"laneId": "primary", "declared": true, "runtimeIds": ["claude.sonnet", "gemini.img"]}],
+           "media": {"visionReader": "claude.sonnet", "imageGenerator": "gemini.img"}
+         }}}|}
+         (runtime ~id:"claude.sonnet" ~provider_id:"anthropic"
+            ~model:"claude-sonnet-4-6" ~image_input:true ~image_output:false)
+         (runtime ~id:"gemini.img" ~provider_id:"gemini"
+            ~model:"gemini-3-pro-image" ~image_input:true ~image_output:true))
   in
   match Wire_runtime.decode_runtime_resolved resolved_json with
   | Error err -> fail ("decode_runtime_resolved failed: " ^ err)
@@ -534,9 +546,9 @@ let test_runtime_caps_and_media_failover_purge () =
         r0.supports_image_input;
       check (option bool) "r0 supports_image_output" (Some false)
         r0.supports_image_output;
-      check (option bool) "r1 vision_input alias" (Some true)
+      check (option bool) "r1 supports_image_input" (Some true)
         r1.supports_image_input;
-      check (option bool) "r1 image_output alias" (Some true)
+      check (option bool) "r1 supports_image_output" (Some true)
         r1.supports_image_output;
       (match snap.media with
       | Some m ->

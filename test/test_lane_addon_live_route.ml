@@ -995,7 +995,7 @@ enabled = true
                 | Ok (Masc_http_client.Pool.Streamed _) -> ()
                 | Ok (Masc_http_client.Pool.Buffered _) | Error _ ->
                     fail "the retired viewer did not complete its SSE stream" in
-              Server_lane_inventory.install ();
+              Masc.Lane_inventory.install ();
               Server_auth.publish_server_state state;
               Fun.protect ~finally:Server_auth.clear_server_state (fun () ->
                 Eio.Switch.run (fun client_sw ->

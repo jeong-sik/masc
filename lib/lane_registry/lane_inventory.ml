@@ -1,4 +1,4 @@
-module Exact_projection = Server_standalone_lane_projection
+module Exact_projection = Standalone_lane_projection
 module Config = Lane_addon_config
 module Addon = Lane_addon_runtime
 
@@ -372,7 +372,7 @@ let refresh ~base_path kind =
   | Addon.Observation_commit
   | Addon.Configuration_changed
   | Addon.Retained_changed ->
-      ignore (Server_lane_subscription_wake.enqueue_due_wakes ~config : int)
+      ignore (Lane_subscription_wake.enqueue_due_wakes ~config : int)
 
 let snapshot ~config =
   with_workspace_cache config.Workspace.base_path (fun cache ->
@@ -384,7 +384,7 @@ let snapshot ~config =
 let install () =
   Addon.install_inventory_change_observer (fun ~base_path kind -> refresh ~base_path kind);
   Lane_addon_subscription.install_save_observer (fun ~config ->
-    ignore (Server_lane_subscription_wake.enqueue_due_wakes ~config : int))
+    ignore (Lane_subscription_wake.enqueue_due_wakes ~config : int))
 
 module For_testing = struct
   let runtime_snapshot ~config ~declarations ~inventory ~browser_observations =

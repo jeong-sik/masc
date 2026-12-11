@@ -972,7 +972,7 @@ let test_observation_commit_announces_lane_inventory () = with_fixture (fun cloc
     (match kind with
      | Runtime.Observation_commit -> commits := !commits + 1
      | Runtime.Configuration_changed | Runtime.Retained_changed -> ());
-    Server_lane_inventory.refresh ~base_path kind in
+    Lane_inventory.refresh ~base_path kind in
   Runtime.For_testing.with_inventory_change_observer observed (fun () ->
   let heard = ref [] in
   let heard_count name () =

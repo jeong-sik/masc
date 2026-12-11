@@ -330,11 +330,11 @@ let add_routes ~sw ~clock router =
             Http.Response.json_value
               ~compress:true
               ~request:req
-              (Server_standalone_lane_projection.snapshot_json ())
+              (Standalone_lane_projection.snapshot_json ())
               reqd)
   |> Server_route.get (Server_route.Token_permission exact_lane_run_permission) "/api/v1/lanes" (fun state _agent_name req reqd ->
-            Server_lane_inventory.snapshot ~config:(Mcp_server.workspace_config state)
-            |> Server_lane_inventory.to_json
+            Lane_inventory.snapshot ~config:(Mcp_server.workspace_config state)
+            |> Lane_inventory.to_json
             |> fun json -> Http.Response.json_value ~compress:true ~request:req json reqd)
   (* Paged, and without detail payloads. [lane=], [run_kind=] and [status=] filter BEFORE
      pagination so the Verifier's task/Goal review registries cannot be hidden behind a busy
@@ -368,14 +368,14 @@ let add_routes ~sw ~clock router =
            match Server_utils.query_param req "run_kind" with
            | None -> Ok None
            | Some value ->
-             Server_standalone_lane_projection.run_kind_of_string value
+             Standalone_lane_projection.run_kind_of_string value
              |> Result.map Option.some
          in
          let status =
            match Server_utils.query_param req "status" with
            | None -> Ok None
            | Some value ->
-             Server_standalone_lane_projection.status_filter_of_string value
+             Standalone_lane_projection.status_filter_of_string value
              |> Result.map Option.some
          in
          match before, run_kind, status with
@@ -383,7 +383,7 @@ let add_routes ~sw ~clock router =
            Keeper_api_types.respond_error ~request:req reqd message
          | Ok before, Ok run_kind, Ok status ->
            (match
-              Server_standalone_lane_projection.recent_run_page_json
+              Standalone_lane_projection.recent_run_page_json
                 ~limit ~before ~lane ~run_kind ~status
             with
             | Error message ->
@@ -404,20 +404,20 @@ let add_routes ~sw ~clock router =
          if String.equal (String.trim run_id) ""
          then Keeper_api_types.respond_error ~request:req reqd "run_id is required"
          else (
-           match Server_standalone_lane_projection.run_detail_json ~run_id with
-           | Server_standalone_lane_projection.Detail_not_found ->
+           match Standalone_lane_projection.run_detail_json ~run_id with
+           | Standalone_lane_projection.Detail_not_found ->
              Keeper_api_types.respond_error
                ~status:`Not_found
                ~request:req
                reqd
                ("no retained standalone lane run named " ^ run_id)
-           | Server_standalone_lane_projection.Detail_ambiguous ->
+           | Standalone_lane_projection.Detail_ambiguous ->
              Keeper_api_types.respond_error
                ~status:`Internal_server_error
                ~request:req
                reqd
                ("multiple standalone run registries contain " ^ run_id)
-           | Server_standalone_lane_projection.Detail_found json ->
+           | Standalone_lane_projection.Detail_found json ->
              Http.Response.json_value
                ~compress:true
                ~request:req

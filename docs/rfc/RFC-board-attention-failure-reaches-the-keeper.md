@@ -176,7 +176,7 @@ related: ["exact-request-waits-only-for-a-seat", "one-slot-fault-judgment-for-ev
 
 - 격리 목록: §2.1 의 4 다. 후보마다 한 줄이다.
 - lane 관찰:
-  - `/api/v1/lanes` 가 lane 마다 `slot_states` 를 보인다. slot 마다 `last_success`·`last_failure` 다(`server_exact_slot_projection.ml:139`).
+  - `/api/v1/lanes` 가 lane 마다 `slot_states` 를 보인다. slot 마다 `last_success`·`last_failure` 다(`exact_slot_projection.ml:139`).
   - `/api/v1/dashboard/exact-lane-runs` 가 run 마다 결과를 보인다. 실패면 `Failed { code; detail }` 다(`exact_lane_run_registry.mli`).
   - 둘 다 Admin 이다(`server_routes_http_routes_dashboard.ml:394`, `:403`).
 - lane 관찰은 slot 과 run 단위다. 어느 Keeper 의 글이 몇 건 기다리거나 실패했는지는 격리 목록만 보인다.

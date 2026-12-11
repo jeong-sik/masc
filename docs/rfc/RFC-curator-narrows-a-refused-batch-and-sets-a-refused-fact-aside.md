@@ -260,7 +260,7 @@ owner 는 가장 최근 `step_end` 와 바닥 기억을 메모리에 든다. 저
 | 운영자가 알고 싶은 것 | 어디서 오는가 |
 |---|---|
 | 밀린 fact 수 | 지금도 있다. World Memory inventory 의 `ordinary_absence` 가 저장소와 원장에서 계산한다(`lib/workspace_memory/workspace_memory_ledger_view.ml` 147~165행) |
-| lane 이 선언됐는지 | 지금도 있다. Lanes projection 이 `Configured`·`Disabled`·`Unconfigured`·`Registry_unavailable` 로 낸다(`lib/server/server_standalone_lane_projection.mli`) |
+| lane 이 선언됐는지 | 지금도 있다. Lanes projection 이 `Configured`·`Disabled`·`Unconfigured`·`Registry_unavailable` 로 낸다(`lib/lane_registry/standalone_lane_projection.mli`) |
 | 큐레이터가 왜 안 묻는지 | 새로 낸다. owner 의 `step_end` |
 | 선 fact 수와 slot 별 거절 종류 | 새로 낸다. 바닥 기억에서 계산한다 |
 | 말하지 않은 slot 을 기다리는 fact 수와 그 slot 의 마지막 결과 | 새로 낸다. 바닥 기억에서 계산한다 |

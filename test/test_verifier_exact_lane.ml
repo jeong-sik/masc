@@ -918,7 +918,7 @@ let verifier_lane_projection () =
   Eio_main.run
   @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
-  Server_standalone_lane_projection.snapshot_json ()
+  Masc.Standalone_lane_projection.snapshot_json ()
   |> Yojson.Safe.Util.member "lanes"
   |> Yojson.Safe.Util.to_list
   |> List.find (fun lane ->

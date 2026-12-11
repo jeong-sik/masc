@@ -12,7 +12,7 @@ type exact_output_source = Declared | Table_only
 type exact_output = {
   output : string;
   source : exact_output_source;
-  configuration : Server_standalone_lane_projection.lane_configuration;
+  configuration : Standalone_lane_projection.lane_configuration;
 }
 type declaration =
   | Valid of { declaration : Lane_addon_config.declaration; exact_outputs : exact_output list;
@@ -39,7 +39,7 @@ type 'a browser_reading =
       (** One is declared on and the runtime runs no installation of it. *)
   | Browser_addon_unavailable of string
 type state =
-  | Exact_state of Server_standalone_lane_projection.lane_configuration
+  | Exact_state of Standalone_lane_projection.lane_configuration
   | Browser_clients of int browser_reading
   | Machine_state of Machine_configuration.activity * machine_publication
   | Package_state of {
@@ -84,7 +84,7 @@ module For_testing : sig
     applications:Lane_addon_runtime.configuration_application list ->
     exact_outputs:(Lane_addon_config.declaration -> exact_output list) -> row list
   val exact_outputs :
-    configuration:(Runtime_schema.addon_lane -> Server_standalone_lane_projection.lane_configuration) ->
+    configuration:(Runtime_schema.addon_lane -> Standalone_lane_projection.lane_configuration) ->
     tables:(declaration_id:string -> string list) -> Lane_addon_config.declaration -> exact_output list
   val row_to_json : row -> Yojson.Safe.t
 end

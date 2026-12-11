@@ -682,7 +682,7 @@ let build_projection ~purpose ~now ~generated_at_iso ~(config : Workspace.config
   let exact_lane_fields =
     match purpose with
     | Read ->
-      [ "exact_lanes", exact_lanes_json (Server_standalone_lane_projection.lane_runtime_ids ()) ]
+      [ "exact_lanes", exact_lanes_json (Standalone_lane_projection.lane_runtime_ids ()) ]
     | Standing_comparison -> []
   in
   `Assoc

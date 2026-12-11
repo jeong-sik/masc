@@ -76,7 +76,7 @@ let lanes_t = result (list (pair string (list string))) string
 
 let test_an_unreadable_registry_is_said () =
   unpublish ();
-  match Server_standalone_lane_projection.lane_runtime_ids () with
+  match Standalone_lane_projection.lane_runtime_ids () with
   | Error _ -> ()
   | Ok lanes ->
     failf "an unpublished registry should be unreadable, read %d lanes" (List.length lanes)
@@ -97,7 +97,7 @@ let test_lanes_in_walk_order () =
        ; key addon, [ "slot-b" ]
        ; key attention, []
        ])
-    (Server_standalone_lane_projection.lane_runtime_ids ())
+    (Standalone_lane_projection.lane_runtime_ids ())
 ;;
 
 let config () = Workspace.default_config (Filename.get_temp_dir_name ())

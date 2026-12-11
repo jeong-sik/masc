@@ -775,7 +775,7 @@ let test_category_edit_preserves_original_export_and_worker () =
         (Lane_addon_tool_export.equal_owner original.owner updated.owner);
       check string "worker history keeps its original immutable package category" "analysis"
         (worker () |> member "package" |> text "ui_category");
-      let inventory = Server_lane_inventory.snapshot ~config |> Server_lane_inventory.to_json in
+      let inventory = Lane_inventory.snapshot ~config |> Lane_inventory.to_json in
       let row = List.find (fun row ->
         let sel = member "selection" row in
         member "kind" sel = `String "declaration"

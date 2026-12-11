@@ -514,7 +514,7 @@ Exact lane run · 도는 것 r
 - 「도는 run」은 저장소에 등록됐고 아직 끝나지 않은 run 이다. 지금 모델을 부르고 있다는 뜻은 아니다.
   - Candle 감정 run 은 Add-on 이 끝난 답(`Finished`)을 주기 전에 서버가 돌아가면 열린 채 다음 차례를 기다린다. 아직 `Pending` 인 답, 제출·읽기 RPC 실패, 맞지 않는 답이 그렇다(`server_candle_appraiser.ml`).
   - Goal 검증 run 은 서버가 다시 뜬 뒤 처음 요청의 `started_at` 으로 다시 등록된다(`goal_verifier_host.ml`). 그래서 시작 시각이 재시작보다 이를 수 있다.
-- run 은 세 저장소에서 온다. run 목록이 이미 합쳐 읽는 저장소와 같다(`server_standalone_lane_projection.ml` 의 `retained_runs`).
+- run 은 세 저장소에서 온다. run 목록이 이미 합쳐 읽는 저장소와 같다(`Retained_lane_runs`, `lib/retained_lane_runs.ml`).
   - Exact 출력 run(`Exact_lane_run_registry`): Librarian, HITL 자동 판정, Board attention, Candle 감정.
     - HITL 자동 판정 run 은 서버 안의 판정기가 적는다(`hitl_summary_worker.ml`). HITL Add-on 은 아직 선언만 있고 서버가 부르지 않는다(`addons/hitl-auto-judge/README.md`).
     - Candle 감정은 Add-on 의 Exact 출력으로 모델을 부른다. 서버가 그 호출을 감싸는 run 을 따로 적어서 여기 보인다(`server_candle_appraiser.ml`).

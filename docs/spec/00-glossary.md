@@ -1843,7 +1843,7 @@ status: reference
   문제이고 다른 처방을 갖기에 여기서는 나눈다. `Lane_slotless`는 서버가
   "degraded"라 부르는 것 — 구성됐으나 catalog slot도 CLI slot도 admit되지
   않은 상태다. 행은 `Standalone_lane.t`의 lane마다 하나다.
-  `server_standalone_lane_projection.ml`의 `lane_spec`이 lane마다 이름·목적·필수
+  `standalone_lane_projection.ml`의 `lane_spec`이 lane마다 이름·목적·필수
   여부를 적고, 표는 필수 lane 둘(`Board_attention`·`Hitl_auto_judge`)을 먼저
   그린다. 고른 lane의 상세 맨 아래 두 줄(Output meaning·Evidence)은
   `Tui_decode.standalone_lane_answer`가 lane마다 따로 적는다.

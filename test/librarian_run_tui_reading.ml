@@ -2,7 +2,7 @@
 
 open Masc
 module Runs = Exact_lane_run_registry
-module Projection = Server_standalone_lane_projection
+module Projection = Standalone_lane_projection
 
 let require = function
   | Ok value -> value

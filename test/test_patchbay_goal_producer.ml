@@ -1174,15 +1174,24 @@ let task_transition_fusion recovery () = with_workspace (fun env config ->
   let unwrap = function Ok value -> value | Error reason -> fail reason in
   let root = config_root config and masc_dir = Workspace.masc_dir config in
   let cable id from target = Printf.sprintf "\n[[cables]]\nid=%S\nfrom=%S\nto=%S\n" id from target in
+  let verdict_utility, verdict_cables, expected_count = match recovery with
+    | Existing_queue -> "", "", 3
+    | Fresh_task ->
+        let utility = "[[utilities]]\nid=\"verdict-join\"\nkind=\"join\"\nslots=[\"work\",\"verdict\"]\n" in
+        let cables = cable "submitted-work" "domain:tasks.out.task_submitted" "utility:verdict-join.in.slot:work"
+          ^ cable "review-verdict" "domain:verifier.out.verdict_approved" "utility:verdict-join.in.slot:verdict"
+          ^ cable "reviewed" "utility:verdict-join.out.fire" "fusion:fixture.in.deliberate" in
+        utility, cables, 4 in
   write_text (Filename.concat root "patches/task-review.toml")
     ("[patch]\nname=\"Task review\"\nenabled=true\noperator_authority=true\n"
      ^ "[[utilities]]\nid=\"joined\"\nkind=\"join\"\nslots=[\"submitted\",\"approved\"]\n"
+     ^ verdict_utility
      ^ cable "started" "domain:tasks.out.task_started" "fusion:fixture.in.deliberate"
      ^ cable "direct" "domain:tasks.out.task_submitted" "fusion:fixture.in.deliberate"
      ^ cable "first" "domain:tasks.out.task_submitted" "utility:joined.in.slot:submitted"
      ^ cable "second" "domain:tasks.out.task_done" "utility:joined.in.slot:approved"
      ^ cable "paired" "utility:joined.out.fire" "fusion:fixture.in.deliberate"
-     ^ cable "wire" "domain:tasks.out.task_done" "keeper:observer.in.inbox" ^ "wake=\"carry\"\n");
+     ^ cable "wire" "domain:tasks.out.task_done" "keeper:observer.in.inbox" ^ "wake=\"carry\"\n" ^ verdict_cables);
   let runtime_path = Fusion_config_loader.runtime_toml_path ~base_path:config.base_path in
   if not (String.starts_with ~prefix:(config.base_path ^ "/") runtime_path) then fail "Fusion policy outside the fixture";
   write_text runtime_path "[fusion]\nenabled=true\ndefault_preset=\"fixture\"\n[fusion.presets.fixture]\npanel=[\"model-a\"]\njudge=\"judge-b\"\npanel_system_prompt=\"review\"\njudge_system_prompt=\"decide\"\n";
@@ -1204,7 +1213,7 @@ let task_transition_fusion recovery () = with_workspace (fun env config ->
                 |> List.sort String.compare in
     let label = row.primary.ref_cable_id in
     let expected_moves = match label with
-      | "direct" -> ["submit_for_verification"]
+      | "direct" | "reviewed" -> ["submit_for_verification"]
       | "started" -> ["start"]
       | "paired" -> ["done";"submit_for_verification"]
       | other -> fail ("unexpected pending Fusion cable " ^ other) in
@@ -1222,7 +1231,7 @@ let task_transition_fusion recovery () = with_workspace (fun env config ->
           ~preset_slug:(FC.slug_to_string preset) ~subject_key:row.event.subject_key ~input_revision_digest:revision_digest |> unwrap
       | E.Keeper _ | Addon_refresh _ | Addon_observation _ | Addon_act _ -> fail "unexpected unfinished receiver" in
     id,records) (E.pending_deliveries (engine ())) in
-  check int "start, submission and submitted/done Join routed" 3 (List.length expected);
+  check int "every selected direct or joined Task cable has a receiver" expected_count (List.length expected);
   let carry = Patchbay_runtime.carry_file_path ~config_root:root ~keeper_name:"observer" |> unwrap in
   check bool "actual Keeper payload excludes private Task notes" false
     (Astring.String.is_infix ~affix:"original approved notes" (Fs_compat.load_file carry));
@@ -1253,12 +1262,22 @@ let task_transition_fusion recovery () = with_workspace (fun env config ->
        let audit = Filename.concat masc_dir Audit_log.store_dirname in
        Unix.rename audit (audit ^ "-held-by-fixture")
    | Existing_queue -> ());
-  let seen = ref [] and judge_calls = ref 0 in
+  let seen = ref [] and judge_calls = ref 0 and verified_ids = ref [] in
   let module Panel = struct
     let run ~base_dir:_ ~sw:_ ~net:_ ~groups:_ ~prompt ?on_tool_trace:_ ?on_seat_routes:_ () =
       let json = Yojson.Safe.from_string prompt in
       let open Yojson.Safe.Util in
-      let records = json |> member "evidence" |> to_list |> List.map (member "record") in
+      let evidence = json |> member "evidence" |> to_list |> List.map (member "record") in
+      let records, linked = List.partition (fun row -> member "transition" row <> `Null) evidence in
+      if linked <> [] then begin
+        let verdict = List.find (fun row -> member "verdict" row <> `Null) linked in
+        let request = member "request" verdict and decision = member "verdict" verdict in
+        let id = request |> member "id" |> to_string in
+        check string "the final Join arrival is the verdict for this submission" id
+          (decision |> member "verification_id" |> to_string);
+        check string "the verifier approved the joined Task" "approved" (decision |> member "verdict" |> to_string);
+        verified_ids := id :: !verified_ids
+      end;
       List.iter (fun record ->
         let details = member "details" record in
         check string "received original performer" "builder" (details |> member "from_performer" |> to_string);
@@ -1323,7 +1342,9 @@ let task_transition_fusion recovery () = with_workspace (fun env config ->
       match evidence.record.body with Settled_evidence _ -> () | Degraded_terminal _ -> fail "exact Task transition was degraded") expected;
     write_text state_path state_bytes;
     Patchbay_runtime.retry_pending_deliveries ~config |> Result.map_error Patchbay_runtime.emit_error_to_string |> unwrap;
-    check int "lost engine ack reconciled without another panel" 3 !judge_calls;
+    check int "lost engine ack reconciled without another panel" expected_count !judge_calls;
+    check int "the cable closed by the real verifier offered its panel once"
+      (match recovery with Fresh_task -> 1 | Existing_queue -> 0) (List.length !verified_ids);
     check int "every receiver obligation acknowledged" 0 (List.length (E.pending_deliveries (engine ())));
     let expected_records = List.map (fun (_,rows) ->
       List.map Patchbay_task_input.contents rows |> List.sort Stdlib.compare) expected in

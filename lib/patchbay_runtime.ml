@@ -1106,76 +1106,7 @@ let settle_carry ~(config : Workspace.config) ~keeper_name ~outcome ~carried
                          items)
                   else Ok ()))
 
-let trigger_addon_refresh ~(config : Workspace.config) ~run_id ~installation_id
-    ~cable_id =
-  try
-    match
-      Lane_addon_runtime.dispatch ~caller:"patchbay_runtime"
-        ~access:Lane_addon_sources.Operator_configuration ~config
-        ~operation:Lane_addon_runtime.Inspect (`Assoc [])
-    with
-    | Error err ->
-        Log.Keeper.info
-          "patchbay_runtime: addon refresh inspect skipped cable=%s %s/%s: %s"
-          cable_id run_id installation_id
-          (Lane_addon_runtime.error_to_string err)
-    | Ok snap_json -> (
-        match
-          Patchbay_addon_chain.resolve_live_instances ~run_id ~installation_id
-            snap_json
-        with
-        | Error detail ->
-            Log.Keeper.warn
-              "patchbay_runtime: addon refresh inspect unreadable cable=%s \
-               %s/%s: %s"
-              cable_id run_id installation_id detail
-        | Ok [] ->
-            Log.Keeper.info
-              "patchbay_runtime: addon refresh target not live cable=%s %s/%s"
-              cable_id run_id installation_id;
-            Lane_addon_runtime.notify_activity ~config
-              ~activity:Lane_addon_sources.Tool_completed
-        | Ok ids ->
-            List.iter
-              (fun instance_id ->
-                match
-                  Lane_addon_runtime.dispatch ~caller:"patchbay_runtime"
-                    ~access:Lane_addon_sources.Operator_configuration ~config
-                    ~operation:Lane_addon_runtime.Observe
-                    (`Assoc [ ("instance_id", `String instance_id) ])
-                with
-                | Ok _ -> ()
-                | Error err ->
-                    Log.Keeper.warn
-                      "patchbay_runtime: addon refresh observe failed cable=%s \
-                       instance=%s: %s"
-                      cable_id instance_id
-                      (Lane_addon_runtime.error_to_string err))
-              ids)
-  with
-  | Eio.Cancel.Cancelled _ as exn -> raise exn
-  | exn ->
-      Log.Keeper.warn
-        "patchbay_runtime: addon refresh raised cable=%s %s/%s: %s" cable_id
-        run_id installation_id (Printexc.to_string exn)
-
-let execute_effect ~(config : Workspace.config) ~config_root ~now
-    ~(emit : Patchbay_addon_host.emit)
-    (effect_ : Patchbay_engine.dispatched_effect) =
-  match effect_ with
-  | Patchbay_engine.Wake_keeper wake -> (
-      let keeper_name = wake.keeper_name in
-      let receipt = Patchbay_engine.receipt_of_wake wake in
-      let result =
-        match wake.wake with
-        | Patchbay_first_class.Wake_now -> enqueue_keeper_wake ~config ~now ~due_at:now ~keeper_name receipt
-        | Patchbay_first_class.Wake_at_tick ->
-            enqueue_keeper_wake ~config ~now ~due_at:(Keeper_keepalive_signal.next_turn_tick ~now ~keeper_name) ~keeper_name receipt
-        | Patchbay_first_class.Wake_carry -> persist_carry_receipt ~config_root ~now ~keeper_name receipt
-      in
-      match result with
-      | Ok () -> ()
-      | Error detail -> Log.Keeper.warn "patchbay_runtime: Keeper delivery failed keeper=%s cable=%s: %s" keeper_name wake.cable_id detail)
+let log_routing_effect = function
   | Patchbay_engine.Enqueued_group_inbox item ->
       Log.Keeper.debug
         "patchbay_runtime: enqueued group inbox group=%s item=%s cable=%s"
@@ -1194,49 +1125,8 @@ let execute_effect ~(config : Workspace.config) ~config_root ~now
          eligible=%d"
         (Patchbay_first_class.slug_to_string group_id)
         cable_id required eligible
-  | Patchbay_engine.Trigger_addon_refresh
-      { patch_id = _; run_id; installation_id; envelope = _; cable_id } ->
-      trigger_addon_refresh ~config ~run_id ~installation_id ~cable_id
-  | Patchbay_engine.Trigger_addon_act
-      { patch_id
-      ; authority = Patchbay_engine.Operator_declared
-      ; run_id
-      ; installation_id
-      ; action_id
-      ; subject_key
-      ; revision_digest
-      ; request_id
-      ; envelope
-      ; cable_id
-      } ->
-      Patchbay_addon_host.dispatch_act ~config ~emit
-        { Patchbay_addon_driver.request_id
-        ; patch_id
-        ; cable_id
-        ; run_id
-        ; installation_id
-        ; action_id
-        ; subject_key
-        ; subject_ref = Patchbay_engine.subject_pointer envelope
-        ; input_revision_digest = revision_digest
-        ; source_event_id = envelope.event_id
-        ; refs = envelope.refs
-        }
-  | Patchbay_engine.Trigger_fusion_deliberate
-      { patch_id
-      ; authority = Patchbay_engine.Operator_declared
-      ; preset
-      ; subject_key
-      ; revision_digest
-      ; envelope = _
-      ; cable_id
-      } ->
-      Log.Keeper.info
-        "patchbay_runtime: operator-declared fusion deliberate recorded \
-         patch=%s cable=%s preset=%s subject=%s digest=%s"
-        patch_id cable_id
-        (Patchbay_first_class.slug_to_string preset)
-        subject_key revision_digest
+  | Patchbay_engine.Wake_keeper _ | Trigger_addon_refresh _ | Trigger_addon_act _
+  | Trigger_fusion_deliberate _ -> ()
 
 let due_for ~now (wake : Patchbay_engine.keeper_wake) =
   match wake.wake with
@@ -1442,7 +1332,6 @@ let rec route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false
       in
       let eval_gate = make_eval_gate ~rosters ~goals ~approvals_clear in
       let module E = Patchbay_engine in
-      let durable = from_goal_ledger || Option.is_some queued_source in
       let step_res =
         let open Result.Syntax in
         with_state_lock ~config_root (fun () ->
@@ -1465,11 +1354,11 @@ let rec route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false
             | Some input, E.New_event ->
                 let routed, effects = E.step_trigger ~patches:enabled_patches ~eval_gate ~rosters
                     ~owner_of_subject ~now_unix:now input envelope in
-                let next, deliveries =
-                  if durable then
-                    E.stage_deliveries ?goal_event:(if from_goal_ledger then Some envelope else None) ~now ~due_for:(due_for ~now) routed effects
-                  else routed, []
-                in
+                (* A Join can close on any producer. Commit the actual recipients
+                   in the same state change that consumes its slots. *)
+                let next, deliveries = E.stage_deliveries
+                    ?goal_event:(if from_goal_ledger then Some envelope else None)
+                    ~now ~due_for:(due_for ~now) routed effects in
                 let json = E.state_to_yojson next in
                 if json = E.state_to_yojson loaded then Ok (effects, deliveries, false)
                 else let+ () = save_state_unlocked ~config_root json in effects, deliveries, true)
@@ -1477,10 +1366,8 @@ let rec route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false
       let open Result.Syntax in
       let* effects, deliveries, changed = step_res in
       let emit = emit_for_addon_host ~config in
-      let* () =
-        if durable then offer_deliveries ~config ~config_root ~emit deliveries
-        else (List.iter (execute_effect ~config ~config_root ~now ~emit) effects; Ok ())
-      in
+      let* () = offer_deliveries ~config ~config_root ~emit deliveries in
+      List.iter log_routing_effect effects;
       if enabled_patches <> [] && (changed || effects <> []) then
         broadcast_patchbay_updated ~effect_count:(List.length effects);
       Ok effects)

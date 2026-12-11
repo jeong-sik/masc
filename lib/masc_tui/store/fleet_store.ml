@@ -1045,6 +1045,18 @@ let active_turn_for ~keeper t =
       | Some k -> k.active_turn
       | None -> None)
 
+let owner_turn_for ~keeper t =
+  match
+    List.find_opt
+      (fun (r : Wire_fleet.keeper_turn_row) ->
+        String.equal r.keeper_name keeper)
+      (turns_list t)
+  with
+  | Some { state = Wire_fleet.Turn_active turn; _ } -> Some turn
+  | Some { state = Wire_fleet.Turn_idle | Wire_fleet.Turn_unavailable _; _ }
+  | None ->
+      None
+
 let apply_shell ~observed_at shell t =
   {
     t with

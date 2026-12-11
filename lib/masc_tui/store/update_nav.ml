@@ -2533,26 +2533,53 @@ let resolve_target_keeper (m : Model.t) =
   | Some _ | None -> Model.selected_keeper_name m
 
 type steer_refusal =
-  | Steer_turn_not_own
+  | Steer_turn_not_cuttable
+  | Steer_no_turn_row
   | Steer_no_control_token
 
 type steer_resolution =
   | Steer_own of { control_token : string; operation_id : string }
+  | Steer_autonomous_turn of { control_token : string; interrupt_token : string }
   | Steer_refused of steer_refusal
 
 let resolve_steer ~keeper (m : Model.t) =
   (* Only direct [Stream_keeper_chat] buffers ([not s.from_observer]) are
      guaranteed to be turns this TUI submitted, and the server keys that
-     request's operation by its [request_id]. Observer-mirrored streams and the
-     turn row's interrupt token can belong to another client or autonomous
-     cycle, so they are never steer targets. *)
+     request's operation by its [request_id]. Without one, the Owner's turn row
+     decides. An autonomous turn has no one waiting for its reply, and the
+     stimuli it admitted stay queued when it is cut, so it is a steer target.
+     A chat operation there is a request another client or Keeper sent
+     (#54475 cut a delegated request that way), so it is not. *)
+  let with_control_token resolve =
+    match Fleet_store.chat_control_token_for ~keeper m.fleet with
+    | Some control_token -> resolve control_token
+    | None -> Steer_refused Steer_no_control_token
+  in
   match Fleet_store.String_map.find_opt keeper m.fleet.chat_streams with
-  | Some s when s.active && not s.from_observer -> (
-      match Fleet_store.chat_control_token_for ~keeper m.fleet with
-      | Some control_token ->
-          Steer_own { control_token; operation_id = s.request_id }
-      | None -> Steer_refused Steer_no_control_token)
-  | Some _ | None -> Steer_refused Steer_turn_not_own
+  | Some s when s.active && not s.from_observer ->
+      with_control_token (fun control_token ->
+          Steer_own { control_token; operation_id = s.request_id })
+  | Some _ | None -> (
+      match Fleet_store.owner_turn_for ~keeper m.fleet with
+      | Some { Wire_fleet.lane = Wire_fleet.Lane_proactive; interrupt_token; _ } ->
+          (* The Owner names an autonomous turn "autonomous", which the turn
+             row decodes to [Lane_proactive]. *)
+          with_control_token (fun control_token ->
+              Steer_autonomous_turn { control_token; interrupt_token })
+      | Some
+          {
+            Wire_fleet.lane =
+              ( Wire_fleet.Lane_chat | Wire_fleet.Lane_maintenance
+              | Wire_fleet.Lane_schedule | Wire_fleet.Lane_board
+              | Wire_fleet.Lane_task | Wire_fleet.Lane_verification
+              | Wire_fleet.Lane_internal );
+            _;
+          } ->
+          (* The Owner's turn row only carries autonomous, chat_operation and
+             maintenance. The other lanes come from other sources, so they are
+             not read as an autonomous turn here. *)
+          Steer_refused Steer_turn_not_cuttable
+      | None -> Steer_refused Steer_no_turn_row)
 
 let build_chat_submit_cmd (m : Model.t) (tx : Drafts.pending_message) ~mode
     ~is_btw =

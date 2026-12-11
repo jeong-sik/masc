@@ -328,6 +328,11 @@ val selected_company_keeper : t -> Wire_fleet.keeper_summary option
 val chat_control_token_for : keeper:string -> t -> string option
 val update_chat_control_token : keeper:string -> token:string -> t -> t
 val active_turn_for : keeper:string -> t -> Wire_fleet.active_turn option
+val owner_turn_for : keeper:string -> t -> Wire_fleet.active_turn option
+(** The running turn as the Owner published it in [GET /api/v1/keepers/turns],
+    or [None] when that row is idle, unavailable or absent. Unlike
+    {!active_turn_for} it never falls back to the Keeper listing, so its
+    [interrupt_token] is the Owner's own and may name the turn to cut. *)
 val has_active_chat_stream : keeper:string -> t -> bool
 
 val apply_shell :

@@ -260,21 +260,31 @@ val palette_filtered_models : Model.t -> Wire_runtime.runtime_option list
 val resolve_target_keeper : Model.t -> string option
 
 type steer_refusal =
-  | Steer_turn_not_own
-      (** No request this TUI submitted is streaming for the Keeper, so the
-          busy turn belongs to someone else (another Keeper's delegated
-          request, an autonomous or scheduled turn). *)
+  | Steer_turn_not_cuttable
+      (** No request this TUI submitted is streaming for the Keeper, and the
+          Owner's turn row shows a chat operation (a request someone else
+          sent: another Keeper's delegated request, a connector message) or a
+          maintenance run. *)
+  | Steer_no_turn_row
+      (** No request this TUI submitted is streaming for the Keeper, and the
+          Owner's turn row is idle, unavailable or not read yet, so there is
+          no running turn to name. *)
   | Steer_no_control_token
       (** The Keeper's chat control token has not reached this TUI yet. *)
 
 type steer_resolution =
   | Steer_own of { control_token : string; operation_id : string }
       (** [operation_id] is this TUI's own streaming request. *)
+  | Steer_autonomous_turn of { control_token : string; interrupt_token : string }
+      (** [interrupt_token] is the token the Owner published with its running
+          autonomous turn ({!Fleet_store.owner_turn_for}). The Owner cuts that
+          turn and gives the next slot to the chat queue. *)
   | Steer_refused of steer_refusal
 
 val resolve_steer : keeper:string -> Model.t -> steer_resolution
-(** What a steer submission may cut on [keeper]: only the operation of a
-    request this TUI submitted and still streams. *)
+(** What a steer submission may cut on [keeper]: the request this TUI submitted
+    and still streams, otherwise the Keeper's running autonomous turn. A
+    request another client sent is never a target. *)
 
 
 val expected_workspace_of : Model.t -> Wire_work.expected_workspace option

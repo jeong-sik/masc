@@ -1122,9 +1122,11 @@ let test_gate_queue_state_roundtrip () =
   | None -> Alcotest.fail "the snapshot must retain the queue failure"
 
 (* POST /api/v1/keepers/chat/stream: a follow-up carries no admission intent,
-   so the server queues it behind the running turn. A steer names only the
-   operation this TUI submitted, never a turn token, because the server
-   cancels any non-maintenance turn that holds a token. *)
+   so the server queues it behind the running turn. A steer on the TUI's own
+   request names that operation. The server cancels any non-maintenance turn
+   that holds a token, so the TUI sends a turn token only for an autonomous
+   turn, and that form must reach the Owner as an observed-turn target. The
+   server reads the token as a UUID, the form the Owner mints. *)
 let test_chat_submit_admission_roundtrip () =
   let parse mode =
     let request : Wire_fleet.chat_submit_request =
@@ -1148,7 +1150,7 @@ let test_chat_submit_admission_roundtrip () =
   | Ok { Stream_route.admission_intent = Stream_route.Interactive _; _ } ->
       Alcotest.fail "a follow-up must queue, not interrupt"
   | Error detail -> Alcotest.failf "server rejected the follow-up: %s" detail);
-  match
+  (match
     parse
       (Wire_fleet.Steer
          { control_token = "ctrl-1"; operation_id = "tui-roundtrip-1" })
@@ -1185,7 +1187,47 @@ let test_chat_submit_admission_roundtrip () =
       Alcotest.fail "a steer must name its own operation"
   | Ok { Stream_route.admission_intent = Stream_route.Queue_only; _ } ->
       Alcotest.fail "a steer must reach the server as an interactive admission"
-  | Error detail -> Alcotest.failf "server rejected the steer: %s" detail
+  | Error detail -> Alcotest.failf "server rejected the steer: %s" detail);
+  match
+    parse
+      (Wire_fleet.Steer_autonomous_turn
+         { control_token = "ctrl-1"; interrupt_token = "3f6c2b1e-8d4a-4c9e-9b27-5a0e1d7c4f83" })
+  with
+  | Ok
+      {
+        Stream_route.admission_intent =
+          Stream_route.Interactive
+            {
+              control_token;
+              target = Some (Owner_registry.Observed_turn_token token);
+            };
+        _;
+      } ->
+      Alcotest.(check string) "autonomous steer keeps the control token"
+        "ctrl-1" control_token;
+      Alcotest.(check string) "autonomous steer names the Owner's turn token"
+        "3f6c2b1e-8d4a-4c9e-9b27-5a0e1d7c4f83"
+        (Masc.Keeper_interrupt_token.to_string token)
+  | Ok
+      {
+        Stream_route.admission_intent =
+          Stream_route.Interactive
+            { target = Some (Owner_registry.Direct_operation_id _); _ };
+        _;
+      } ->
+      Alcotest.fail "an autonomous steer must not name an operation"
+  | Ok
+      {
+        Stream_route.admission_intent =
+          Stream_route.Interactive { target = None; _ };
+        _;
+      } ->
+      Alcotest.fail "an autonomous steer must name the turn token"
+  | Ok { Stream_route.admission_intent = Stream_route.Queue_only; _ } ->
+      Alcotest.fail
+        "an autonomous steer must reach the server as an interactive admission"
+  | Error detail ->
+      Alcotest.failf "server rejected the autonomous steer: %s" detail
 
 (* GET /api/v1/board/<id>?format=flat: the route appends the comment rows to
    the post's own fields. A comment row carries its vote tallies and no

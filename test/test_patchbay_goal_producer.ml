@@ -1748,23 +1748,74 @@ let test_actual_approval_gate_keeps_an_unknown_answer () = with_workspace (fun _
     check int "the original gate query recovers" 1 (routing_carry_count config "observer")))
 
 let test_owner_lookup_cannot_fall_back_after_backlog_read_failure () = with_workspace (fun _ config ->
-  let goal_id = create config in
-  ignore (catch_up config);
   routing_fixture config (fun _ ->
-    write_text (Filename.concat (config_root config) "patches/owner.toml")
+    let root = config_root config in
+    write_text (Filename.concat root "patches/owner.toml")
       ("[patch]\nname=\"Owner routing\"\nenabled=true\n"
-       ^ routing_cable "owner" (goal_addr goal_id ^ ".out.executing") "group:workers.in.route_owner");
-    round_trip config goal_id ~by:(Row.Person "operator");
-    obstruct_routing_path ~directory:true (Workspace_backlog.backlog_path config) (fun () ->
-      (match Producer.catch_up ~config () with
-       | Error (Producer.Engine_refused {error;_}) ->
-           check refusal_testable "owner lookup is unavailable" Patchbay_runtime.Routing_inputs_unavailable error.refusal
-       | Error ((Producer.File_unusable _ | Producer.Ledger_unusable _) as error) -> fail (Producer.error_to_string error)
+       ^ routing_cable "owner" "domain:tasks.out.task_created" "group:workers.in.route_owner");
+    let scan = Patchbay_toml.scan_dir ~config_root:root in
+    check (list string) "no rejected wiring" []
+      (List.map (fun (row : Patchbay_toml.refused_patch) -> row.detail) scan.refused_patches);
+    check (list (pair string (list string))) "one enabled patch with its Task-bearing cable"
+      ["owner", ["owner"]] (List.filter_map (fun (p : Patchbay_toml.patch_doc) ->
+        if p.enabled then Some (p.id, List.map (fun (c : Patchbay_signal.cable) -> c.id) p.cables) else None) scan.active_patches);
+    (* Creation has its own occurrence, but route_owner reads the current Task.
+       Hold the real post-commit notification across a subsequent claim. *)
+    let notify = Atomic.get Workspace_hooks.observe_task_created_fn in
+    let delayed = ref None in
+    let task_id = Fun.protect ~finally:(fun () -> Atomic.set Workspace_hooks.observe_task_created_fn notify)
+      (fun () ->
+         Atomic.set Workspace_hooks.observe_task_created_fn (fun config ~created_by ~task_id ~goal_id ->
+             delayed := Some (fun () -> notify config ~created_by ~task_id ~goal_id));
+         routing_created config ~by:"planner") in
+    Workspace_task.claim_task_r config ~agent_name:"worker-b" ~task_id ()
+      |> Result.map_error Masc_domain.masc_error_to_string |> Result.get_ok |> ignore;
+    Patchbay_runtime.retry_pending_deliveries ~config |> Result.get_ok;
+    let performer backlog =
+      Option.bind (Workspace_backlog.find_task_in_backlog_opt backlog task_id)
+        (fun task -> Masc_domain.task_performer_of_status task.task_status) in
+    check (option string) "the committed Task belongs to worker-b" (Some "worker-b")
+      (performer (Workspace_backlog.read_backlog_r config |> Result.get_ok));
+    let publish = match !delayed with Some f -> f | None -> fail "the Task writer did not notify creation" in
+    let held () = match Patchbay_engine.first_source (routing_engine config) with
+      | Some row when row.owner = Patchbay_engine.Owner_in_backlog && row.envelope.subject_key = task_id
+          && Patchbay_signal.out_port_matches_fact FC.Out_task_created row.envelope.fact -> row.envelope
+      | Some _ | None -> fail "the engine did not retain the original Task creation" in
+    let check_refusal () =
+      (match Workspace_backlog.read_backlog_observation_with_source_r config with
+       | Ok {observed_backlog;recovered_from=Some _} ->
+           check (option string) "the recovery copy names an owner but cannot authorize routing"
+             (Some "worker-b") (performer observed_backlog)
+       | Ok {recovered_from=None;_} -> fail "the primary unexpectedly supplied the observation"
+       | Error error -> fail error);
+      (match Patchbay_runtime.emit_trigger ~config (held ()) with
+       | Error error -> check refusal_testable "owner lookup requires the authoritative primary"
+           Patchbay_runtime.Routing_inputs_unavailable error.refusal
        | Ok _ -> fail "an unreadable owner was treated as unassigned");
-      check bool "the row remains before the cursor" false (Cursor.equal (ledger_end config) (cursor_in config));
-      check int "no fallback recipient was selected" 0 (routing_carry_count config "worker-a" + routing_carry_count config "worker-b"));
-    ignore (catch_up config);
-    check int "readable absence now permits one real fallback" 1 (routing_carry_count config "worker-a" + routing_carry_count config "worker-b")))
+      check int "no owner or fallback carry" 0
+        (routing_carry_count config "worker-a" + routing_carry_count config "worker-b") in
+    let primary = Workspace_backlog.backlog_path config in
+    let occurrence = obstruct_routing_path ~directory:true primary (fun () ->
+      publish (); check_refusal (); (held ()).event_id) in
+    obstruct_routing_path ~directory:false primary (fun () ->
+      write_text primary "{\"tasks\":false}";
+      check_refusal ();
+      check string "the exact source remains held after a malformed primary" occurrence (held ()).event_id);
+    run_task_child "--retry-routing-inputs" config.base_path;
+    let only_receipt keeper = match Patchbay_runtime.carry_file_path ~config_root:root ~keeper_name:keeper
+        |> Result.get_ok |> read_text |> Option.map (fun raw -> field "items" (Yojson.Safe.from_string raw)) with
+      | Some (`List [row]) -> row
+      | _ -> failf "%s should have exactly one carried source" keeper in
+    let owner_receipt = only_receipt "worker-b" in
+    check string "the restored owner receives the original occurrence" occurrence
+      (field "event_id" owner_receipt |> Yojson.Safe.Util.to_string);
+    check int "the first idle member did not take the assigned Task" 0 (routing_carry_count config "worker-a");
+    check bool "the original source left custody" true (Option.is_none (Patchbay_engine.first_source (routing_engine config)));
+    let unassigned = routing_created config ~by:"planner" in
+    let refs = field "refs" (only_receipt "worker-a") |> Yojson.Safe.Util.to_list in
+    check bool "a genuinely unassigned new Task reaches the fallback member" true
+      (List.exists (fun ref_ -> field "kind" ref_ = `String "task" && field "id" ref_ = `String unassigned) refs);
+    check int "the owner's creation was delivered once" 1 (routing_carry_count config "worker-b")))
 
 let retry_routing_inputs_in_fresh_process base_path =
   Eio_main.run (fun env ->

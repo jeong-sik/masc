@@ -205,8 +205,8 @@ val handle_query :
     when it is omitted, queries selecting [Query.boardHearths] fail closed with
     a GraphQL error.
     [authz_state] is the authorization state the request was judged against:
-    when it is omitted, queries selecting [Query.personalKeepers] fail closed
-    with a GraphQL error. *)
+    when it is omitted, queries selecting [Query.personalKeepers] or
+    [Query.providerAccounts] fail closed with a GraphQL error. *)
 
 val handle_request :
   config:Workspace.config ->

@@ -2140,6 +2140,58 @@ let test_personal_keepers_query () =
          p = "Query" && f = "personalKeepers" && g = Graphql_api.Owns_keeper)
        Graphql_api.field_permissions)
 
+(* Query.providerAccounts reads the accounts of the person the caller is, so
+   it needs the authorization state of the request and a membership in it.
+   A Player and a service are refused at the gate, and a person the state
+   does not know fails with that, not as an empty list. *)
+let test_provider_accounts_query () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let query =
+    {|{ providerAccounts { accounts { providerAccountId integrationId kind blocked } runtimes { runtimeId providerAccountId model { __typename } } } }|}
+  in
+  let open Yojson.Safe.Util in
+  let ask ?authz_state caller =
+    let response =
+      Graphql_api.handle_query ~config ~caller ?authz_state ~query ()
+    in
+    Yojson.Safe.from_string response.body
+  in
+  let errors answer = answer |> member "errors" |> to_list in
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let unknown_person = ask ~authz_state:Authz_state.empty worker in
+  Alcotest.(check bool)
+    "a person the state has no membership for is an error, not an empty list"
+    true
+    (List.exists
+       (fun e ->
+         to_string_option (member "message" e)
+         = Some
+             (Masc.Provider_accounts_view.error_message
+                Masc.Provider_accounts_view.No_membership))
+       (errors unknown_person));
+  Alcotest.(check bool) "an entry point that supplied no state fails closed" true
+    (List.length (errors (ask worker)) >= 1);
+  let player = { worker with Auth_gate.role = Masc_domain.Player } in
+  let service =
+    { worker with
+      Auth_gate.principal =
+        Authz_types.Principal.Service
+          (id_or_fail "service_id" (Authz_types.Service_id.of_string "svc-gql-1"))
+    }
+  in
+  List.iter
+    (fun (label, caller) ->
+      let denied = ask ~authz_state:Authz_state.empty caller in
+      Alcotest.(check bool)
+        (label ^ " is refused") true
+        (List.length (errors denied) >= 1))
+    [ ("a Player", player); ("a service", service) ];
+  Alcotest.(check bool) "the field is gated by Owns_provider" true
+    (List.exists
+       (fun (p, f, g) ->
+         p = "Query" && f = "providerAccounts" && g = Graphql_api.Owns_provider)
+       Graphql_api.field_permissions)
+
 (* Query.runtimeResolved renders the loaded runtime state typed: the same
    runtimes, default route and lanes the view reads, a transport and a
    credential state per runtime, and a standing that names a state. *)
@@ -7603,6 +7655,10 @@ let () =
             `Quick test_personal_keepers_view_maps_owned
         ; test_case "answers a person, and refuses a Player, a service and a missing state"
             `Quick test_personal_keepers_query
+        ] )
+    ; ( "providerAccounts"
+      , [ test_case "refuses a Player, a service, a missing state and an unknown person"
+            `Quick test_provider_accounts_query
         ] )
     ; ( "skills"
       , [ test_case "answers with a catalog member" `Quick test_skills_query ] )

@@ -136,6 +136,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Node", "KeeperToolApproval", Holds Masc_domain.CanReadState)
   ; ("Query", "personIntegrations", Owns_provider)
   ; ("Query", "personalKeepers", Owns_keeper)
+  ; ("Query", "providerAccounts", Owns_provider)
   ; ("Mutation", "savePatch", Holds Masc_domain.CanBroadcast)
   ; ("Mutation", "deletePatch", Holds Masc_domain.CanBroadcast)
   ; ("Mutation", "saveKeeperGroup", Holds Masc_domain.CanAdmin)
@@ -9998,6 +9999,168 @@ let personal_keeper_typ =
       ]
 
 (* ------------------------------------------------------------------------- *)
+(* Query.providerAccounts                                                    *)
+(* ------------------------------------------------------------------------- *)
+
+(* What an account is: a login, or a key account with what its key file
+   gave. One enum, so a login has no key state and a key account has one.
+   [Provider_accounts_view.kind] carries the key state in a [Key] block that
+   [load] builds fresh, and graphql compares enum values with [==], so the
+   enum is given this payload-free projection of it. *)
+type provider_account_kind =
+  | Pak_login
+  | Pak_key_readable
+  | Pak_key_missing
+  | Pak_key_unreadable
+  | Pak_key_not_looked_at
+[@@deriving enumerate]
+
+let provider_account_kind_of = function
+  | Provider_accounts_view.Login -> Pak_login
+  | Provider_accounts_view.Key Provider_accounts_view.Key_readable ->
+      Pak_key_readable
+  | Provider_accounts_view.Key Provider_accounts_view.Key_missing ->
+      Pak_key_missing
+  | Provider_accounts_view.Key Provider_accounts_view.Key_unreadable ->
+      Pak_key_unreadable
+  | Provider_accounts_view.Key Provider_accounts_view.Key_not_looked_at ->
+      Pak_key_not_looked_at
+
+let provider_account_kind_name = function
+  | Pak_login -> "LOGIN"
+  | Pak_key_readable -> "KEY_READABLE"
+  | Pak_key_missing -> "KEY_MISSING"
+  | Pak_key_unreadable -> "KEY_UNREADABLE"
+  | Pak_key_not_looked_at -> "KEY_NOT_LOOKED_AT"
+
+let provider_account_kind_typ =
+  Schema.enum "ProviderAccountKind"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (provider_account_kind_name v) ~value:v)
+         all_of_provider_account_kind)
+
+let provider_account_blocked_name = function
+  | Provider_accounts_view.Removal_start_given_up -> "REMOVAL_START_GIVEN_UP"
+  | Provider_accounts_view.Removal_key_not_removed -> "REMOVAL_KEY_NOT_REMOVED"
+  | Provider_accounts_view.Removal_home_not_removed ->
+      "REMOVAL_HOME_NOT_REMOVED"
+  | Provider_accounts_view.Replacement_start_given_up ->
+      "REPLACEMENT_START_GIVEN_UP"
+
+let provider_account_blocked_typ =
+  Schema.enum "ProviderAccountBlocked"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (provider_account_blocked_name v) ~value:v)
+         Provider_accounts_view.all_blocked)
+
+let provider_account_typ =
+  Schema.obj "ProviderAccount"
+    ~fields:
+      [ Schema.field "providerAccountId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (a : Provider_accounts_view.account) ->
+            a.Provider_accounts_view.provider_account_id)
+      ; Schema.field "integrationId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (a : Provider_accounts_view.account) ->
+            a.Provider_accounts_view.integration_id)
+      ; Schema.field "kind"
+          ~typ:(Schema.non_null provider_account_kind_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (a : Provider_accounts_view.account) ->
+            provider_account_kind_of a.Provider_accounts_view.kind)
+      ; Schema.field "blocked" ~typ:provider_account_blocked_typ ~args:Arg.[]
+          ~resolve:(fun _ (a : Provider_accounts_view.account) ->
+            a.Provider_accounts_view.blocked)
+      ]
+
+let provider_unread_name = function
+  | Provider_accounts_view.Unread_configuration_unavailable ->
+      "CONFIGURATION_UNAVAILABLE"
+  | Provider_accounts_view.Unread_template_not_declared ->
+      "TEMPLATE_NOT_DECLARED"
+  | Provider_accounts_view.Unread_model_not_bound -> "MODEL_NOT_BOUND"
+  | Provider_accounts_view.Unread_runtime_not_bound -> "RUNTIME_NOT_BOUND"
+  | Provider_accounts_view.Unread_not_materialized -> "NOT_MATERIALIZED"
+  | Provider_accounts_view.Unread_key_missing -> "KEY_MISSING"
+  | Provider_accounts_view.Unread_key_unreadable -> "KEY_UNREADABLE"
+
+let provider_unread_typ =
+  Schema.enum "ProviderRuntimeUnread"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (provider_unread_name v) ~value:v)
+         Provider_accounts_view.all_unread)
+
+let provider_runtime_model_typ : (ctx, [ `ProviderRuntimeModel ]) Schema.abstract_typ =
+  Schema.union "ProviderRuntimeModel"
+
+let provider_runtime_model_as_known =
+  Schema.add_type provider_runtime_model_typ
+    (Schema.obj "ProviderRuntimeModelKnown"
+       ~fields:
+         [ Schema.field "model"
+             ~typ:(Schema.non_null Schema.string)
+             ~args:Arg.[]
+             ~resolve:(fun _ (model : string) -> model)
+         ])
+
+let provider_runtime_model_as_unread =
+  Schema.add_type provider_runtime_model_typ
+    (Schema.obj "ProviderRuntimeModelUnread"
+       ~fields:
+         [ Schema.field "reason"
+             ~typ:(Schema.non_null provider_unread_typ)
+             ~args:Arg.[]
+             ~resolve:(fun _ (reason : Provider_accounts_view.unread) -> reason)
+         ])
+
+let provider_runtime_typ =
+  Schema.obj "ProviderRuntime"
+    ~fields:
+      [ Schema.field "runtimeId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Provider_accounts_view.runtime) ->
+            r.Provider_accounts_view.runtime_id)
+      ; Schema.field "providerAccountId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Provider_accounts_view.runtime) ->
+            r.Provider_accounts_view.provider_account_id)
+      ; Schema.field "model"
+          ~typ:(Schema.non_null provider_runtime_model_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Provider_accounts_view.runtime) ->
+            match r.Provider_accounts_view.model with
+            | Provider_accounts_view.Model model ->
+                provider_runtime_model_as_known model
+            | Provider_accounts_view.Unread reason ->
+                provider_runtime_model_as_unread reason)
+      ]
+
+let provider_accounts_typ =
+  Schema.obj "ProviderAccounts"
+    ~fields:
+      [ Schema.field "accounts"
+          ~typ:
+            (Schema.non_null (Schema.list (Schema.non_null provider_account_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : Provider_accounts_view.t) ->
+            v.Provider_accounts_view.accounts)
+      ; Schema.field "runtimes"
+          ~typ:
+            (Schema.non_null (Schema.list (Schema.non_null provider_runtime_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : Provider_accounts_view.t) ->
+            v.Provider_accounts_view.runtimes)
+      ]
+
+(* ------------------------------------------------------------------------- *)
 (* Runtime params                                                            *)
 (* ------------------------------------------------------------------------- *)
 
@@ -14408,6 +14571,32 @@ let schema : ctx Schema.schema =
                    Error "only a person owns Keepers"
                | Some state, Authz_types.Principal.Human user_id ->
                    Ok (Personal_keepers_view.load state user_id)))
+    ; Schema.io_field "providerAccounts"
+        ~typ:(Schema.non_null provider_accounts_typ)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"providerAccounts"
+          with
+          | Error msg -> Error msg
+          | Ok live ->
+              (* The accounts and Runtimes of the person the caller is, read
+                 as the REST list reads them. The gate has refused a service
+                 already; the match names it all the same. *)
+              (match live.authz_state, live.caller.Auth_gate.principal with
+               | None, (Authz_types.Principal.Human _ | Authz_types.Principal.Service _) ->
+                   Error
+                     "Query.providerAccounts needs the authorization state, which this entry point did not supply"
+               | Some _, Authz_types.Principal.Service _ ->
+                   Error "only a person owns provider accounts"
+               | Some state, Authz_types.Principal.Human user_id ->
+                   (match
+                      Provider_accounts_view.load_of_person
+                        ~base_path:live.workspace_config.base_path state user_id
+                    with
+                    | Ok view -> Ok view
+                    | Error error ->
+                        Error (Provider_accounts_view.error_message error))))
     ; Schema.io_field "presets"
         ~typ:(Schema.non_null presets_listing_typ)
         ~args:Arg.[]

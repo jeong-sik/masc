@@ -57,6 +57,11 @@ type t =
   ; runtimes : runtime list
   }
 
+(** Every constructor of {!blocked} and {!unread}, for a schema that lists
+    them. {!kind} carries a key state, so it has no such list. *)
+val all_blocked : blocked list
+val all_unread : unread list
+
 (** The accounts of [user_id] that a list shows, in the order of their ids,
     and the Runtimes they own on the accounts a turn would be let onto.
     [runtime_root] is the person's runtime root, where key files are looked
@@ -68,3 +73,21 @@ val load
   -> Authz_state.t
   -> Authz_types.User_id.t
   -> t
+
+(** The person has no membership: the admission that made an active principal
+    made its membership in the same record, so none is a log this build did
+    not write. *)
+type error = No_membership
+
+(** What a caller is told of an {!error}. *)
+val error_message : error -> string
+
+(** {!load} for the person [user_id] the way the REST list reads it: the
+    namespace of their admission names the runtime root under [base_path],
+    and the runtime.toml of the workspace is read from [base_path] ([None]
+    when it could not be read, so every model is unread). *)
+val load_of_person
+  :  base_path:string
+  -> Authz_state.t
+  -> Authz_types.User_id.t
+  -> (t, error) result

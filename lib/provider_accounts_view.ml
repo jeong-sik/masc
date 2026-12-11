@@ -47,6 +47,25 @@ type t =
   ; runtimes : runtime list
   }
 
+let all_blocked =
+  [ Removal_start_given_up
+  ; Removal_key_not_removed
+  ; Removal_home_not_removed
+  ; Replacement_start_given_up
+  ]
+;;
+
+let all_unread =
+  [ Unread_configuration_unavailable
+  ; Unread_template_not_declared
+  ; Unread_model_not_bound
+  ; Unread_runtime_not_bound
+  ; Unread_not_materialized
+  ; Unread_key_missing
+  ; Unread_key_unreadable
+  ]
+;;
+
 let unread_of_error = function
   | Runtime_account_runtime.Template_not_declared (_ : string) -> Unread_template_not_declared
   | Runtime_account_runtime.Model_not_bound _ -> Unread_model_not_bound
@@ -163,4 +182,19 @@ let load ~runtime_root ~config state user_id =
       (Authz_runtime.owned state user_id)
   in
   { accounts = List.map (fun (_, _, account) -> account) shown; runtimes }
+;;
+
+type error = No_membership
+
+let error_message = function
+  | No_membership -> "the principal has no membership"
+;;
+
+let load_of_person ~base_path (state : Authz_state.t) user_id =
+  match Authz_principal_state.find_membership state.Authz_state.principals user_id with
+  | None -> Error No_membership
+  | Some { Authz_principal_state.account_home_namespace = namespace; workspace_id = _ } ->
+    let runtime_root = Runtime_account_home_layout.person_runtime_root ~base_path ~namespace in
+    let config = Result.to_option (Server_runtime_setup_actions.config ~base_path) in
+    Ok (load ~runtime_root ~config state user_id)
 ;;

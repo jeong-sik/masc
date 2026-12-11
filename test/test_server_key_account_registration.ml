@@ -466,6 +466,56 @@ let test_registered =
       (holding ~text:the_key root))
 ;;
 
+(* Query.providerAccounts lists the key account the route above made, as the
+   route answers it: a key account whose file reads is [KEY_READABLE]. This is
+   the success path of the field. A [Key] account carries its key state in a
+   block that [load] builds, and graphql compares enum values with [==], so an
+   enum written from that block answered null here. *)
+let test_graphql_lists_the_key_account =
+  with_zone (fun ~zone ~root:_ ~base_path ->
+    declare ~base_path;
+    let alice = admit zone ~name:"alice" ~hex:'a' in
+    let account = account_in (register alice ~base_path (key_body the_key)) in
+    let caller : Masc.Auth_gate.authenticated =
+      { Masc.Auth_gate.principal = Principal.Human alice.Login.user_id
+      ; binding = Masc.Auth_gate.Session (get (Session_id.of_string "sess-registration-1"))
+      ; pat_binding = Pat_binding.Not_pat
+      ; role = Masc_domain.Worker
+      ; narrowing = Auth.Unnarrowed
+      }
+    in
+    let response =
+      Masc.Graphql_api.handle_query
+        ~config:(Workspace_utils.default_config base_path)
+        ~caller
+        ~authz_state:(state_of alice)
+        ~query:{|{ providerAccounts { accounts { providerAccountId integrationId kind blocked } } }|}
+        ()
+    in
+    let answer = Yojson.Safe.from_string response.Masc.Graphql_api.body in
+    let member name json = Yojson.Safe.Util.member name json in
+    Alcotest.(check bool) "the query is answered without errors" true (member "errors" answer = `Null);
+    let accounts =
+      answer |> member "data" |> member "providerAccounts" |> member "accounts" |> Yojson.Safe.Util.to_list
+    in
+    (match accounts with
+     | [ listed ] ->
+       Alcotest.(check (option string))
+         "the account of the route"
+         (Some (Provider_account_id.to_string account))
+         (Yojson.Safe.Util.to_string_option (member "providerAccountId" listed));
+       Alcotest.(check (option string))
+         "its integration"
+         (Some "claude_code")
+         (Yojson.Safe.Util.to_string_option (member "integrationId" listed));
+       Alcotest.(check (option string))
+         "a key account whose file reads"
+         (Some "KEY_READABLE")
+         (Yojson.Safe.Util.to_string_option (member "kind" listed));
+       Alcotest.(check bool) "nothing blocks it" true (member "blocked" listed = `Null)
+     | other -> Alcotest.failf "expected the one account of the route, got %d" (List.length other)))
+;;
+
 (* A request that is refused before its record leaves nothing: no account in
    the log, and no folder of the person. *)
 let test_refused =
@@ -1512,6 +1562,7 @@ let () =
     [ ( "register"
       , [ Alcotest.test_case "the record, the files, and a runtime on them" `Quick test_registered
         ; Alcotest.test_case "HTTP provider key lifecycle without CLI home" `Quick test_http_provider_key_lifecycle
+        ; Alcotest.test_case "Query.providerAccounts lists the key account" `Quick test_graphql_lists_the_key_account
         ; Alcotest.test_case "a refused request leaves nothing" `Quick test_refused
         ; Alcotest.test_case "a person the zone turns down" `Quick test_not_active
         ; Alcotest.test_case "files that are not made" `Quick test_files_not_made

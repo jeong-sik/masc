@@ -20,6 +20,8 @@ let config = schema_of_name "masc_config"
 let dashboard = schema_of_name "masc_dashboard"
 let gc = schema_of_name "masc_gc"
 let sandbox_volume_gc = schema_of_name "masc_sandbox_volume_gc"
+let gate_connector_bind = schema_of_name "masc_gate_connector_bind"
+let gate_connector_unbind = schema_of_name "masc_gate_connector_unbind"
 let keeper_waiting_inventory = schema_of_name "masc_keeper_waiting_inventory"
 let messages = schema_of_name "masc_messages"
 let pause_status = schema_of_name "masc_pause_status"
@@ -33,5 +35,5 @@ let tool_help = schema_of_name "masc_tool_help"
    from it by design — it is Operator_only, reached as an individual value
    rather than through the Keeper-visible list. *)
 let schemas : Masc_domain.tool_schema list =
-  [ ask; ask_status; ask_withdraw; broadcast; config; dashboard; gc; sandbox_volume_gc; keeper_waiting_inventory; messages; plan_clear_task; plan_get_task; plan_set_task; start; tool_help ]
+  [ ask; ask_status; ask_withdraw; broadcast; config; dashboard; gc; sandbox_volume_gc; gate_connector_bind; gate_connector_unbind; keeper_waiting_inventory; messages; plan_clear_task; plan_get_task; plan_set_task; start; tool_help ]
 ;;

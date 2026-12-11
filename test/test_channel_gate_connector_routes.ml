@@ -593,6 +593,93 @@ let test_slack_direct_messages_bind_over_the_route () =
           check (list (pair string string)) "no row is listed" [] (dm_rows json);
           check (option string) "the DM is unbound again" None (resolved ())))))
 
+(* RFC a-slack-app-is-one-keepers-agent §5 layer 2c-2: the operator binds
+   and unbinds the same rows over MCP. Both tools sit at CanAdmin and judge
+   [keeper_name], as the route does; the change is the route's, so the row
+   routes a direct message, another Keeper's unbind is refused, and the
+   owner's unbind takes it away. *)
+let test_slack_direct_messages_bind_over_the_operator_tools () =
+  List.iter
+    (fun name ->
+       match Tool_catalog.registered_metadata name with
+       | None -> Alcotest.failf "%s has no catalog row" name
+       | Some meta ->
+         check bool (name ^ " needs CanAdmin") true
+           (meta.Tool_catalog.required_permission = Masc_domain.CanAdmin);
+         check bool (name ^ " judges keeper_name as sending it turns") true
+           (Tool_catalog.keeper_column name
+            = Some
+                (Keeper_access_scope.Names_keeper
+                   { argument = "keeper_name"; scope = Keeper_access_scope.Private_mutate })))
+    [ "masc_gate_connector_bind"; "masc_gate_connector_unbind" ];
+  init_runtime_default_for_tests ();
+  with_temp_base_path (fun _env dir state _fx ->
+    with_env Env_config_core.base_path_env_key (Some dir) (fun () ->
+      with_sidecar_paths "slack" dir (fun () ->
+        Channel_gate_connector.register (module Channel_gate_slack_state);
+        let config = Mcp_server.workspace_config state in
+        write_bindable_keeper config "sol";
+        let context =
+          { Masc.Tool_misc.config; agent_name = "operator"; help_schemas = [] }
+        in
+        let call name fields =
+          match Masc.Tool_misc.dispatch context ~name ~args:(`Assoc fields) with
+          | Some result -> result
+          | None -> Alcotest.failf "%s is not dispatched by Tool_misc" name
+        in
+        let dm_row keeper_name =
+          [ ("connector", `String "slack")
+          ; ("target_kind", `String "direct_messages")
+          ; ("target_id", `String "T123")
+          ; ("keeper_name", `String keeper_name)
+          ]
+        in
+        let refused label ~class_ ~reason result =
+          check bool (label ^ " fails") true (Tool_result.is_failed result);
+          check bool (label ^ " class") true
+            (Tool_result.failure_class result = Some class_);
+          check string (label ^ " reason") reason (Tool_result.message result)
+        in
+        let resolved () =
+          match
+            Channel_gate_slack_state.resolve_keeper_result ~channel_id:"D777"
+              ~conversation:(Some Slack_gateway_state.Direct_message)
+              ~team_id:(Some "T123")
+          with
+          | Error err ->
+            Alcotest.failf "resolve failed: %s"
+              (Channel_gate_binding_store.binding_store_error_to_string err)
+          | Ok None -> None
+          | Ok (Some resolution) -> Some resolution.Channel_gate_slack_state.keeper_name
+        in
+        let bound = call "masc_gate_connector_bind" (dm_row "sol") in
+        check bool "bind succeeds" true (Tool_result.is_success bound);
+        check (list (pair string string)) "the row is listed" [ ("T123", "sol") ]
+          (Tool_result.data bound |> U.member "configured_direct_messages" |> U.to_list
+           |> List.map (fun row ->
+                ( row |> U.member "team_id" |> U.to_string
+                , row |> U.member "keeper_name" |> U.to_string )));
+        check (option string) "an unbound DM reaches the row's Keeper" (Some "sol") (resolved ());
+        refused "a missing connector" ~class_:Tool_result.Policy_rejection
+          ~reason:"connector is required"
+          (call "masc_gate_connector_bind" (List.remove_assoc "connector" (dm_row "sol")));
+        refused "an unknown connector" ~class_:Tool_result.Policy_rejection
+          ~reason:"unknown connector: nope"
+          (call "masc_gate_connector_bind" (("connector", `String "nope") :: List.tl (dm_row "sol")));
+        refused "an unknown Keeper" ~class_:Tool_result.Policy_rejection
+          ~reason:"unknown keeper: ghost"
+          (call "masc_gate_connector_bind" (dm_row "ghost"));
+        refused "another Keeper's unbind" ~class_:Tool_result.Workflow_rejection
+          ~reason:"binding changed: the row belongs to another Keeper"
+          (call "masc_gate_connector_unbind" (dm_row "luna"));
+        check (option string) "the row stays" (Some "sol") (resolved ());
+        check bool "the owner's unbind succeeds" true
+          (Tool_result.is_success (call "masc_gate_connector_unbind" (dm_row "sol")));
+        check (option string) "the DM is unbound again" None (resolved ());
+        refused "a second unbind" ~class_:Tool_result.Workflow_rejection
+          ~reason:"binding not found"
+          (call "masc_gate_connector_unbind" (dm_row "sol")))))
+
 let test_keeper_status_http_200_valid_keeper () =
   init_runtime_default_for_tests ();
   with_temp_base_path (fun env _dir state fx ->
@@ -893,6 +980,8 @@ let () =
             test_connector_bind_unbind_requires_admin_session;
           test_case "Slack DM row binds and unbinds over the route" `Quick
             test_slack_direct_messages_bind_over_the_route;
+          test_case "Slack DM row binds and unbinds over the operator tools" `Quick
+            test_slack_direct_messages_bind_over_the_operator_tools;
           test_case "sandbox reads do not monopolize one worker" `Quick
             test_sandbox_reads_share_a_single_worker_without_waiting_for_each_other;
         ] );

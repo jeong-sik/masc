@@ -939,38 +939,8 @@ let handle_gate_keeper_shims state request reqd =
       (Channel_gate.error_json (Keeper_shim_fleet.error_detail error))
       reqd
 
-(** Bind one target: the shared channel row, Discord's channel or server row
-    with its stance, or Slack's row for a workspace's direct messages. *)
-let bind_with_connector (module C : Channel_gate_connector.S)
-    (request : Gate_connector_binding_request.bind) ~actor_name =
-  let keeper_name = request.keeper_name in
-  match request.target with
-  | Gate_connector_binding_request.Shared_channel channel_id ->
-      C.bind ~channel_id ~keeper_name ~actor_name
-  | Gate_connector_binding_request.Discord_row { target; stance } ->
-      Channel_gate_discord_state.bind_target ~target ~keeper_name ~stance
-        ~actor_name
-  | Gate_connector_binding_request.Slack_direct_messages { team_id } ->
-      Channel_gate_slack_state.bind_direct_messages ~team_id ~keeper_name
-        ~actor_name
-
-let unbind_with_connector (module C : Channel_gate_connector.S)
-    (request : Gate_connector_binding_request.unbind) ~actor_name =
-  match request.subject, request.expected_keeper_name with
-  | Gate_connector_binding_request.Shared_channel_id channel_id, None ->
-      C.unbind ~channel_id ~actor_name
-  | Gate_connector_binding_request.Shared_channel_id channel_id,
-    Some expected_keeper_name ->
-      C.unbind_if_keeper ~channel_id ~expected_keeper_name ~actor_name
-  | Gate_connector_binding_request.Discord_target target, expected_keeper_name ->
-      Channel_gate_discord_state.unbind_target ?expected_keeper_name ~target
-        ~actor_name ()
-  | Gate_connector_binding_request.Slack_direct_messages_team team_id,
-    expected_keeper_name ->
-      Channel_gate_slack_state.unbind_direct_messages ?expected_keeper_name
-        ~team_id ~actor_name ()
-
-(** Shared bind handler: parse body, validate keeper, dispatch to connector. *)
+(** Shared bind handler: parse the body and bind through
+    {!Gate_connector_binding_change}, as the operator tool does. *)
 let handle_bind_for_connector ~sw ~clock state request reqd ~connector_name
     ~(connector : (module Channel_gate_connector.S)) =
   Http.Request.read_body_async reqd (fun body_str ->
@@ -979,43 +949,32 @@ let handle_bind_for_connector ~sw ~clock state request reqd ~connector_name
       respond_json_value_with_cors ~status:`Bad_request request reqd
         (Channel_gate.error_json "invalid json")
     | json ->
-      (match
-         Gate_connector_binding_request.parse_bind ~connector_id:connector_name json
-       with
-       | Error message ->
-         respond_json_value_with_cors ~status:`Bad_request request reqd
-           (Channel_gate.error_json message)
-       | Ok bind_request ->
-         let keeper_name = bind_request.keeper_name in
-         (match keeper_exists ~config:(Mcp_server.workspace_config state) keeper_name with
-          | Error err ->
-              respond_json_value_with_cors ~status:`Service_unavailable request reqd
-                (Channel_gate.error_json err)
-          | Ok false ->
-              respond_json_value_with_cors ~status:`Not_found request reqd
-                (Channel_gate.error_json ("unknown keeper: " ^ keeper_name))
-          | Ok true -> (
-              let actor_name =
-                sanitized_dashboard_actor_for_request request
-                |> Option.value ~default:"dashboard"
-                |> String.trim
-              in
-              match bind_with_connector connector bind_request ~actor_name with
-              | Ok payload ->
-                  if
-                    String.equal connector_name
-                      Channel_gate_discord_state.connector_id
-                  then
-                    Server_discord_in_process_gateway.request_directory_refresh
-                      ~sw ~clock
-                      ~base_dir:(Mcp_server.workspace_config state).base_path;
-                  respond_json_value_with_cors ~status:`OK request reqd payload
-              | Error err ->
-                  respond_json_value_with_cors ~status:`Internal_server_error
-                    request reqd (Channel_gate.error_json err)))))
+      let config = Mcp_server.workspace_config state in
+      let actor_name =
+        sanitized_dashboard_actor_for_request request
+        |> Option.value ~default:"dashboard"
+        |> String.trim
+      in
+      let respond status json = respond_json_value_with_cors ~status request reqd json in
+      (match Gate_connector_binding_change.bind ~config ~actor_name connector json with
+       | Ok payload ->
+         if String.equal connector_name Channel_gate_discord_state.connector_id
+         then
+           Server_discord_in_process_gateway.request_directory_refresh
+             ~sw ~clock ~base_dir:config.base_path;
+         respond `OK payload
+       | Error (Gate_connector_binding_change.Bind_invalid message) ->
+         respond `Bad_request (Channel_gate.error_json message)
+       | Error (Gate_connector_binding_change.Bind_keeper_unreadable err) ->
+         respond `Service_unavailable (Channel_gate.error_json err)
+       | Error (Gate_connector_binding_change.Bind_unknown_keeper keeper_name) ->
+         respond `Not_found (Channel_gate.error_json ("unknown keeper: " ^ keeper_name))
+       | Error (Gate_connector_binding_change.Bind_failed err) ->
+         respond `Internal_server_error (Channel_gate.error_json err)))
 
-(** Shared unbind handler: parse body, dispatch to connector. *)
-let handle_unbind_for_connector state request reqd ~connector_name
+(** Shared unbind handler: parse the body and unbind through
+    {!Gate_connector_binding_change}, as the operator tool does. *)
+let handle_unbind_for_connector state request reqd
     ~(connector : (module Channel_gate_connector.S)) =
   Http.Request.read_body_async reqd (fun body_str ->
     match Yojson.Safe.from_string body_str with
@@ -1023,30 +982,22 @@ let handle_unbind_for_connector state request reqd ~connector_name
       respond_json_value_with_cors ~status:`Bad_request request reqd
         (Channel_gate.error_json "invalid json")
     | json ->
-      (match
-         Gate_connector_binding_request.parse_unbind ~connector_id:connector_name json
-       with
-       | Error message ->
-         respond_json_value_with_cors ~status:`Bad_request request reqd
-           (Channel_gate.error_json message)
-       | Ok unbind_request ->
-         let actor_name =
-           sanitized_dashboard_actor_for_request request
-           |> Option.value ~default:"dashboard"
-           |> String.trim
-         in
-         (match unbind_with_connector connector unbind_request ~actor_name with
-          | Ok payload ->
-              respond_json_value_with_cors ~status:`OK request reqd payload
-          | Error "binding not found" ->
-              respond_json_value_with_cors ~status:`Not_found request reqd
-                (Channel_gate.error_json "binding not found")
-          | Error "binding changed" ->
-              respond_json_value_with_cors ~status:`Conflict request reqd
-                (Channel_gate.error_json "binding changed")
-          | Error err ->
-              respond_json_value_with_cors ~status:`Internal_server_error request reqd
-                (Channel_gate.error_json err))))
+      let actor_name =
+        sanitized_dashboard_actor_for_request request
+        |> Option.value ~default:"dashboard"
+        |> String.trim
+      in
+      let respond status json = respond_json_value_with_cors ~status request reqd json in
+      (match Gate_connector_binding_change.unbind ~actor_name connector json with
+       | Ok payload -> respond `OK payload
+       | Error (Gate_connector_binding_change.Unbind_invalid message) ->
+         respond `Bad_request (Channel_gate.error_json message)
+       | Error Gate_connector_binding_change.Unbind_not_found ->
+         respond `Not_found (Channel_gate.error_json "binding not found")
+       | Error Gate_connector_binding_change.Unbind_owner_changed ->
+         respond `Conflict (Channel_gate.error_json "binding changed")
+       | Error (Gate_connector_binding_change.Unbind_failed err) ->
+         respond `Internal_server_error (Channel_gate.error_json err)))
 
 (** POST /api/v1/gate/connector/bind?name=<connector>
 
@@ -1088,8 +1039,7 @@ let handle_gate_connector_unbind _state request reqd =
         respond_json_value_with_cors ~status:`Not_found request reqd
           (Channel_gate.error_json ("unknown connector: " ^ connector_name))
     | Some connector ->
-        handle_unbind_for_connector _state request reqd ~connector_name
-          ~connector
+        handle_unbind_for_connector _state request reqd ~connector
 
 (** Register all gate routes on the router. *)
 let add_gate_keeper_route ~read_candle ~sw ~clock =

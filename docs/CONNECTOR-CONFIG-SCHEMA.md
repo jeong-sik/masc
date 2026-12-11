@@ -353,6 +353,12 @@ partial sends record successful message IDs and do not imply automatic resume.
 
 Connection state comes from `GET /api/v1/gate/connectors`. Keeper bindings use
 `POST /api/v1/gate/connector/bind?name=<id>` and
-`POST /api/v1/gate/connector/unbind?name=<id>`. Configuration panels provide
+`POST /api/v1/gate/connector/unbind?name=<id>`. An operator's MCP client makes
+the same change with `masc_gate_connector_bind` and
+`masc_gate_connector_unbind`: `connector` names the connector and the other
+arguments are the route's body. Both need `CanAdmin`, and a Keeper never sees
+them. A Discord row bound by the tool shows channel names after the gateway's
+next reconnect, since only the route asks the gateway to read them again.
+Configuration panels provide
 credential/permission instructions. Gateways start with the server; connection
 configuration and actual remote connectivity are separate observations.

@@ -197,6 +197,7 @@ let activity_of_misc_operation : Tool_schemas_misc.misc_operation -> activity = 
   | Misc_lane_evidence | Misc_lane_act | Misc_lane_action_status | Misc_lane_updates
   | Misc_ask | Misc_ask_status | Misc_ask_withdraw
   | Misc_config | Misc_dashboard | Misc_gc | Misc_sandbox_volume_gc
+  | Misc_gate_connector_bind | Misc_gate_connector_unbind
   | Misc_keeper_waiting_inventory
   | Misc_candle_balance | Misc_candle_catalog | Misc_candle_purchase | Misc_candle_equip
   | Misc_candle_gift

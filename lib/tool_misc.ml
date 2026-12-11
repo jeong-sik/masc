@@ -155,6 +155,67 @@ let handle_sandbox_volume_gc ~tool_name ~start_time (ctx : context) args : Tool_
                    report))
            ())
 
+(* The operator's connector binding: the change the dashboard makes through
+   POST /api/v1/gate/connector/bind and unbind, made by the same
+   [Gate_connector_binding_change]. [connector] names the connector; the
+   other arguments are the route's body. The catalog holds both tools at
+   CanAdmin and judges [keeper_name] before this runs. *)
+let gate_connector_field = "connector"
+
+let refused_before_effect ~tool_name ~start_time ~class_ message =
+  Tool_result.make_err
+    ~tool_name
+    ~start_time
+    ~class_
+    ~effect_disposition:Tool_result.Proven_pre_effect
+    message
+
+let with_gate_connector ~tool_name ~start_time args run =
+  let refuse = refused_before_effect ~tool_name ~start_time ~class_:Tool_result.Policy_rejection in
+  match args with
+  | `Assoc fields ->
+    (match Option.map String.trim (get_string_opt args gate_connector_field) with
+     | None | Some "" -> refuse "connector is required"
+     | Some name ->
+       (match Channel_gate_connector.find name with
+        | None -> refuse ("unknown connector: " ^ name)
+        | Some connector ->
+          run connector (`Assoc (List.remove_assoc gate_connector_field fields))))
+  | _ -> refuse "arguments must be an object"
+
+let handle_gate_connector_bind ~tool_name ~start_time (ctx : context) args =
+  with_gate_connector ~tool_name ~start_time args (fun connector body ->
+    let refuse = refused_before_effect ~tool_name ~start_time in
+    match
+      Gate_connector_binding_change.bind
+        ~config:ctx.config ~actor_name:ctx.agent_name connector body
+    with
+    | Ok data -> Tool_result.make_ok ~tool_name ~start_time ~data ()
+    | Error (Gate_connector_binding_change.Bind_invalid message) ->
+      refuse ~class_:Tool_result.Policy_rejection message
+    | Error (Gate_connector_binding_change.Bind_unknown_keeper keeper_name) ->
+      refuse ~class_:Tool_result.Policy_rejection ("unknown keeper: " ^ keeper_name)
+    | Error (Gate_connector_binding_change.Bind_keeper_unreadable detail) ->
+      refuse ~class_:Tool_result.Dependency_unavailable detail
+    | Error (Gate_connector_binding_change.Bind_failed detail) ->
+      Tool_result.runtime_err ~tool_name ~start_time detail)
+
+let handle_gate_connector_unbind ~tool_name ~start_time (ctx : context) args =
+  with_gate_connector ~tool_name ~start_time args (fun connector body ->
+    let refuse = refused_before_effect ~tool_name ~start_time in
+    match Gate_connector_binding_change.unbind ~actor_name:ctx.agent_name connector body with
+    | Ok data -> Tool_result.make_ok ~tool_name ~start_time ~data ()
+    | Error (Gate_connector_binding_change.Unbind_invalid message) ->
+      refuse ~class_:Tool_result.Policy_rejection message
+    | Error Gate_connector_binding_change.Unbind_not_found ->
+      refuse ~class_:Tool_result.Workflow_rejection "binding not found"
+    | Error Gate_connector_binding_change.Unbind_owner_changed ->
+      refuse
+        ~class_:Tool_result.Workflow_rejection
+        "binding changed: the row belongs to another Keeper"
+    | Error (Gate_connector_binding_change.Unbind_failed detail) ->
+      Tool_result.runtime_err ~tool_name ~start_time detail)
+
 let handle_keeper_waiting_inventory ~tool_name ~start_time ctx args : Tool_result.result =
   match expect_no_args ~tool_name ~start_time args with
   | Error result -> result
@@ -272,6 +333,8 @@ let dispatch ?ask_source_turn_ref ?(lane_access = Lane_addon_sources.Unauthentic
         | Tool_schemas_misc.Misc_ask_withdraw | Tool_schemas_misc.Misc_config
         | Tool_schemas_misc.Misc_dashboard | Tool_schemas_misc.Misc_gc
         | Tool_schemas_misc.Misc_sandbox_volume_gc
+        | Tool_schemas_misc.Misc_gate_connector_bind
+        | Tool_schemas_misc.Misc_gate_connector_unbind
         | Tool_schemas_misc.Misc_keeper_waiting_inventory | Tool_schemas_misc.Misc_tool_help
         | Tool_schemas_misc.Misc_web_fetch | Tool_schemas_misc.Misc_web_search
         | Tool_schemas_misc.Misc_browser_tabs | Tool_schemas_misc.Misc_browser_read
@@ -384,6 +447,10 @@ let dispatch ?ask_source_turn_ref ?(lane_access = Lane_addon_sources.Unauthentic
       Some (handle_gc ~tool_name:name ~start_time:start ctx args)
   | Some Tool_schemas_misc.Misc_sandbox_volume_gc ->
       Some (handle_sandbox_volume_gc ~tool_name:name ~start_time:start ctx args)
+  | Some Tool_schemas_misc.Misc_gate_connector_bind ->
+      Some (handle_gate_connector_bind ~tool_name:name ~start_time:start ctx args)
+  | Some Tool_schemas_misc.Misc_gate_connector_unbind ->
+      Some (handle_gate_connector_unbind ~tool_name:name ~start_time:start ctx args)
   | Some Tool_schemas_misc.Misc_tool_help ->
       Some (handle_tool_help ~schemas:ctx.help_schemas ~tool_name:name ~start_time:start ctx args)
   | Some Tool_schemas_misc.Misc_ask ->
@@ -489,6 +556,9 @@ let is_read_only = function
   | (* Volume reclamation deletes volumes when asked to execute; the
        report-only call is folded into the same classification. *)
     Tool_schemas_misc.Misc_sandbox_volume_gc
+  (* A binding decides which Keeper receives a channel's messages. *)
+  | Tool_schemas_misc.Misc_gate_connector_bind
+  | Tool_schemas_misc.Misc_gate_connector_unbind
   | (* A navigation reaches the web from a keeper-owned profile — the same
        classification the web fetch carries. *)
     Tool_schemas_misc.Misc_browser_goto

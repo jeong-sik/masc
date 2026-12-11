@@ -406,6 +406,10 @@ let test_registered_cluster_model_projections_are_explicit () =
     ; (* Same tier and the same reason: volume reclamation deletes retired
          keepers' disks, and only the operator reads the report first. *)
       "masc_sandbox_volume_gc"
+    ; (* A binding decides which Keeper receives people's messages; a Keeper
+         must not bind channels to itself or take them from another. *)
+      "masc_gate_connector_bind"
+    ; "masc_gate_connector_unbind"
     ];
   List.iter
     (fun (name, projected_by) ->

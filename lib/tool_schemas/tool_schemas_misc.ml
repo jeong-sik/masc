@@ -155,6 +155,8 @@ type misc_operation =
   | Misc_dashboard
   | Misc_gc
   | Misc_sandbox_volume_gc
+  | Misc_gate_connector_bind
+  | Misc_gate_connector_unbind
   | Misc_keeper_waiting_inventory
   | Misc_tool_help
   | Misc_web_fetch
@@ -214,6 +216,7 @@ let dos_tool_of_operation : misc_operation -> Machine_controller_contract.dos_to
   | Misc_lane_evidence | Misc_lane_act | Misc_lane_action_status | Misc_ask
   | Misc_ask_status | Misc_ask_withdraw | Misc_config | Misc_dashboard
   | Misc_gc | Misc_sandbox_volume_gc | Misc_keeper_waiting_inventory
+  | Misc_gate_connector_bind | Misc_gate_connector_unbind
   | Misc_tool_help | Misc_web_fetch
   | Misc_web_search | Misc_browser_tabs | Misc_browser_read
   | Misc_browser_session | Misc_browser_goto | Misc_browser_act
@@ -253,6 +256,8 @@ let misc_tool_name = function
   | Misc_dashboard -> "masc_dashboard"
   | Misc_gc -> "masc_gc"
   | Misc_sandbox_volume_gc -> "masc_sandbox_volume_gc"
+  | Misc_gate_connector_bind -> "masc_gate_connector_bind"
+  | Misc_gate_connector_unbind -> "masc_gate_connector_unbind"
   | Misc_keeper_waiting_inventory -> "masc_keeper_waiting_inventory"
   | Misc_tool_help -> "masc_tool_help"
   | Misc_web_fetch -> "masc_web_fetch"
@@ -355,6 +360,8 @@ let misc_registered_schema operation : tool_schema option =
   | Misc_dashboard
   | Misc_gc
   | Misc_sandbox_volume_gc
+  | Misc_gate_connector_bind
+  | Misc_gate_connector_unbind
   | Misc_keeper_waiting_inventory
   | Misc_pull_requests
   | Misc_tool_help ->

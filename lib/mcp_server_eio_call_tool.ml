@@ -414,6 +414,7 @@ let retain_runtime_mcp_observation ~keeper_entry ~tool_name ~arguments ~start_ti
           | Misc_lane_detach | Misc_lane_evidence | Misc_lane_act | Misc_lane_action_status
           | Misc_ask | Misc_ask_status | Misc_ask_withdraw | Misc_config | Misc_dashboard
           | Misc_gc | Misc_sandbox_volume_gc
+          | Misc_gate_connector_bind | Misc_gate_connector_unbind
           | Misc_keeper_waiting_inventory | Misc_tool_help | Misc_web_fetch
           | Misc_web_search | Misc_browser_tabs | Misc_browser_session | Misc_browser_goto
           | Misc_browser_act | Misc_browser_interact | Misc_msx _

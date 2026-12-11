@@ -604,6 +604,8 @@ let execute_tool_eio
                     | (Some (Tool_schemas_misc.Misc_dashboard), None)
                     | (Some (Tool_schemas_misc.Misc_gc), None)
                     | (Some (Tool_schemas_misc.Misc_sandbox_volume_gc), None)
+                    | (Some (Tool_schemas_misc.Misc_gate_connector_bind), None)
+                    | (Some (Tool_schemas_misc.Misc_gate_connector_unbind), None)
                     | (Some (Tool_schemas_misc.Misc_keeper_waiting_inventory), None)
                     | (Some (Tool_schemas_misc.Misc_tool_help), None)
                     | (Some (Tool_schemas_misc.Misc_web_fetch), None)

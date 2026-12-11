@@ -102,6 +102,8 @@ type misc_operation =
   | Misc_dashboard
   | Misc_gc
   | Misc_sandbox_volume_gc
+  | Misc_gate_connector_bind
+  | Misc_gate_connector_unbind
   | Misc_keeper_waiting_inventory
   | Misc_tool_help
   | Misc_web_fetch

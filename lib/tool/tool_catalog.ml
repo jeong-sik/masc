@@ -414,6 +414,17 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
     (* Volume reclamation deletes retired keepers' disks; the report-only
        call shares the tier so the tool is one surface, not two. *)
     ("masc_sandbox_volume_gc", No_keeper, admin_tool);
+    (* A binding decides which Keeper receives a channel's or a workspace's
+       messages: it sends that Keeper turns, so [keeper_name] is judged as
+       [Private_mutate]. The dashboard route is CanAdmin with an Admin
+       session and judges no Keeper; through MCP a PAT must also allow Keeper
+       mutation, and a Person Keeper is bound only by its owner. *)
+    ( "masc_gate_connector_bind",
+      Names_keeper { argument = "keeper_name"; scope = Private_mutate },
+      admin_tool );
+    ( "masc_gate_connector_unbind",
+      Names_keeper { argument = "keeper_name"; scope = Private_mutate },
+      admin_tool );
     ("masc_pause_status", No_keeper, read_state_tool);
     ("masc_run_get", No_keeper, broadcast_tool);
     ("masc_run_list", No_keeper, read_state_tool);

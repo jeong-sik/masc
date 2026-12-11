@@ -1,0 +1,55 @@
+name = "masc_gate_connector_bind"
+description = """
+Bind a connector row to a Keeper: the Keeper then receives the messages that \
+row covers. The same change the dashboard's connector bind makes, and \
+operator only. Name the connector, the Keeper, and either channel_id or \
+target_kind with target_id. Binding a row that already exists gives it to \
+this Keeper. Answers with the connector's status after the change."""
+defer_loading = true
+
+[[params]]
+name = "connector"
+type = "string"
+required = true
+description = "The connector's id, such as slack, discord or telegram."
+
+[[params]]
+name = "keeper_name"
+type = "string"
+required = true
+description = "The Keeper that receives the row's messages. It must exist."
+
+[[params]]
+name = "channel_id"
+type = "string"
+description = """
+The channel to bind. Every connector takes it. Do not combine with \
+target_kind."""
+
+[[params]]
+name = "target_kind"
+type = "string"
+description = """
+With target_id, the row to bind. Discord: channel or server. Slack: channel, \
+or direct_messages for every direct message to the app in one workspace, \
+whose target_id is the team id (T...)."""
+
+[[params]]
+name = "target_id"
+type = "string"
+description = "The id of the channel, server or workspace target_kind names."
+
+[[params]]
+name = "trigger"
+type = "string"
+description = """
+Discord only: which messages start a turn, as the dashboard's trigger \
+setting (mention_only, mention_or_thread, all, user_only:<id>). Omit for the \
+default."""
+
+[[params]]
+name = "unmentioned"
+type = "string"
+description = """
+Discord only: what a message that does not start a turn does: ignore, \
+passive or wake. Omit for the default."""

@@ -2488,6 +2488,14 @@ let internal_descriptors : t list =
   ; masc_misc_descriptor ~keeper_model_projection:Operator_only
        "sandbox_volume_gc" "masc_sandbox_volume_gc"
        ~readonly:false
+  (* Same tier: a binding decides which Keeper receives people's messages,
+     so a Keeper does not bind channels to itself or to another Keeper. *)
+  ; masc_misc_descriptor ~keeper_model_projection:Operator_only
+       "gate_connector_bind" "masc_gate_connector_bind"
+       ~readonly:false
+  ; masc_misc_descriptor ~keeper_model_projection:Operator_only
+       "gate_connector_unbind" "masc_gate_connector_unbind"
+       ~readonly:false
   (* The ask chain — store, operator surfaces, answer→wake — was reachable
      only from the MCP lane: nothing in this registry named the tools, so the
      agent-core lane never advertised them and could not dispatch a call.

@@ -16,7 +16,7 @@ import type { KeeperRosterItem } from '../keepers/types'
 import { rackOf } from '../runtime/addon-rack'
 import type { LaneAddonDeclaration, LaneAddonInstanceRow } from '../runtime/types'
 import type { GoalItem, TaskItem } from '../work/types'
-import { buildFlowList } from './lanes-flows'
+import { buildFlowList, type FlowRow, type FlowStation } from './lanes-flows'
 import { buildLanesList, keeperActivity, turnViewOf } from './lanes-model'
 import { preloadLanesSubroute } from './index'
 import { addonAct } from './module-lamps'
@@ -230,6 +230,11 @@ function stagesOf(stages: readonly (readonly Placed[])[]): PatchbayRackLayout {
     })),
     cables: [],
   }
+}
+
+/** Every module a flow row draws: track by track and stage by stage, then the modules no cable touches. */
+function stationsOf(row: FlowRow): readonly FlowStation[] {
+  return [...row.tracks.flatMap((track) => track.stages.flatMap((stage) => stage.stations)), ...row.loose]
 }
 
 function cableOf(id: string, fromJack: string, toJack: string, over: Partial<PatchbayCable> = {}): PatchbayCable {
@@ -525,7 +530,7 @@ describe('buildFlowList: one row per saved patch', () => {
     expect(list.firingsError).toBe('state.json unreadable')
   })
 
-  it('lays the stages out in the order of their bays, each module with the lamp its source holds', () => {
+  it('reads the modules in the order of their bays, each with the lamp its source holds', () => {
     const placed = stagesOf([
       [['domain:tasks', 'TASKS']],
       [['keeper:k-run', 'KEEPER'], ['keeper:k-ghost', 'KEEPER']],
@@ -541,21 +546,16 @@ describe('buildFlowList: one row per saved patch', () => {
       { activityByKeeper: new Map([['k-run', 'turning']]), rack: makeRack([{ id: 'docs', run: 'study' }]) },
     )
     const [row] = list.on
-    expect(row!.stages.map((stage) => stage.stations.map((station) => [station.title, station.lamp]))).toEqual([
+    // This layout routes no cable, so no module is on a track: they read by bay, then by slot.
+    expect(stationsOf(row!).map((station) => [station.title, station.lamp])).toEqual([
       // The Tasks source has no lamp of its own on the list.
-      [['작업', { kind: 'none' }]],
-      [
-        ['k-run', { kind: 'keeper', activity: 'turning', listed: true }],
-        ['k-ghost', { kind: 'keeper', activity: 'unobserved', listed: false }],
-      ],
-      [
-        ['makers', { kind: 'group', busy: 1, members: 2, inbox: 2 }],
-        ['gone', { kind: 'missing_group' }],
-      ],
-      [
-        ['docs', { kind: 'addon', lamp: 'on' }],
-        ['lost', { kind: 'addon', lamp: null }],
-      ],
+      ['작업', { kind: 'none' }],
+      ['k-run', { kind: 'keeper', activity: 'turning', listed: true }],
+      ['k-ghost', { kind: 'keeper', activity: 'unobserved', listed: false }],
+      ['makers', { kind: 'group', busy: 1, members: 2, inbox: 2 }],
+      ['gone', { kind: 'missing_group' }],
+      ['docs', { kind: 'addon', lamp: 'on' }],
+      ['lost', { kind: 'addon', lamp: null }],
     ])
     // What the patch names and its source does not hold is said in words.
     expect(row!.missing).toEqual(['목록에 없는 Keeper k-ghost', '없는 그룹 gone', '없는 Add-on lost'])
@@ -568,7 +568,7 @@ describe('buildFlowList: one row per saved patch', () => {
       }),
       { activityByKeeper: null, rack: null },
     )
-    expect(list.on[0]!.stages[0]!.stations.map((station) => station.lamp)).toEqual([
+    expect(stationsOf(list.on[0]!).map((station) => station.lamp)).toEqual([
       { kind: 'keeper', activity: 'unobserved', listed: true },
       { kind: 'addon', lamp: 'unread' },
     ])
@@ -618,7 +618,7 @@ describe('buildFlowList: one row per saved patch', () => {
         layout: stagesOf([[['utility:open-gate', 'UTILITY'], ['utility:shut-gate', 'UTILITY'], ['utility:both', 'UTILITY']]]),
       })],
     }))
-    expect(list.on[0]!.stages[0]!.stations.map((station) => station.lamp)).toEqual([
+    expect(stationsOf(list.on[0]!).map((station) => station.lamp)).toEqual([
       { kind: 'gate', state: 'open' },
       { kind: 'gate', state: 'closed' },
       { kind: 'join', waiting: 1 },
@@ -1218,7 +1218,9 @@ describe('WorkflowsTab DOM integration', () => {
     expect(q('lanes-flow-missing-handoff')?.textContent).toBe('목록에 없는 Keeper k-ghost')
     // The cable the server placed between the two stages is the arrow in front of the second one.
     expect([...row.querySelectorAll('.ln-flow-hop')].map((hop) => hop.getAttribute('data-state'))).toEqual(['warm'])
-    expect(q('lanes-flow-sides-handoff')).toBeNull()
+    expect(row.querySelector('.ln-flow-sides')).toBeNull()
+    // The Keeper the cable does not reach stands apart from the track.
+    expect(q('lanes-flow-loose-handoff')?.textContent).toContain('k-ghost')
     // A patch switched off wakes nobody: it waits under the fold.
     expect(q('lanes-flows-off')?.textContent).toContain('꺼진 패치 1')
     expect(q('lanes-flows-off')?.hasAttribute('open')).toBe(false)

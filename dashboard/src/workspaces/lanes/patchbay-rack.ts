@@ -195,7 +195,6 @@ const GROUP_DEFAULT_OUT_PORTS: readonly string[] = [
   'task_created',
   'verdict_approved',
   'verdict_rejected',
-  'artifact_published',
   'all_idle',
   'stalled',
 ]
@@ -208,7 +207,6 @@ const FILTER_KIND_OPTIONS: readonly { readonly kind: Exclude<ParsedFilterKind, '
   { kind: 'verdict_rejected', label: '반려 판정만' },
   { kind: 'has_ref_task', label: '작업 첨부됨' },
   { kind: 'has_ref_goal', label: '목표 첨부됨' },
-  { kind: 'has_ref_artifact', label: '산출물 첨부됨' },
   { kind: 'has_ref_verification', label: '검증 첨부됨' },
   { kind: 'has_ref_addon_output', label: 'Add-on 출력' },
   { kind: 'tool', label: '특정 도구' },
@@ -675,7 +673,6 @@ function isParsedFilterKind(raw: string): raw is ParsedFilterKind {
     || raw === 'verdict_rejected'
     || raw === 'has_ref_task'
     || raw === 'has_ref_goal'
-    || raw === 'has_ref_artifact'
     || raw === 'has_ref_verification'
     || raw === 'has_ref_addon_output'
     || raw === 'tool'

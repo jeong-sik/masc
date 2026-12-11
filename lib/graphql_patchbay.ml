@@ -735,7 +735,7 @@ let static_out_ports =
     Patchbay_first_class.Out_task_cancelled;
     Patchbay_first_class.Out_verdict_approved;
     Patchbay_first_class.Out_verdict_rejected;
-    Patchbay_first_class.Out_artifact_published;
+
     Patchbay_first_class.Out_group_all_idle;
     Patchbay_first_class.Out_stalled;
     Patchbay_first_class.Out_goal_phase_changed;
@@ -752,15 +752,15 @@ let static_out_ports =
     Patchbay_first_class.Out_board_post_published;
     Patchbay_first_class.Out_board_comment_published;
     Patchbay_first_class.Out_board_upvoted;
-    Patchbay_first_class.Out_schedule_tick;
-    Patchbay_first_class.Out_schedule_completed;
-    Patchbay_first_class.Out_schedule_failed;
-    Patchbay_first_class.Out_connector_message_received;
-    Patchbay_first_class.Out_connector_mention_received;
+
+
+
+
+
     Patchbay_first_class.Out_tool_called;
     Patchbay_first_class.Out_tool_succeeded;
     Patchbay_first_class.Out_tool_failed;
-    Patchbay_first_class.Out_candle_payout_recorded;
+
     Patchbay_first_class.Out_utility_fire;
     Patchbay_first_class.Out_all;
   ]
@@ -1322,12 +1322,8 @@ let add_group_addr ~valid_group_ids acc = function
   | Patchbay_first_class.Mod_verifier
   | Patchbay_first_class.Mod_fusion _
   | Patchbay_first_class.Mod_board _
-  | Patchbay_first_class.Mod_schedule _
-  | Patchbay_first_class.Mod_connector _
   | Patchbay_first_class.Mod_addon _
   | Patchbay_first_class.Mod_tool _
-  | Patchbay_first_class.Mod_artifacts
-  | Patchbay_first_class.Mod_candle
   | Patchbay_first_class.Mod_utility _ ->
       acc
 
@@ -1841,11 +1837,8 @@ let load_snapshot ~(config : Workspace_utils.config)
       Patchbay_first_class.Mod_goal Patchbay_first_class.All_goals;
       Patchbay_first_class.Mod_verifier;
       Patchbay_first_class.Mod_board Patchbay_first_class.All_boards;
-      Patchbay_first_class.Mod_artifacts;
-      Patchbay_first_class.Mod_candle;
-      Patchbay_first_class.Mod_connector Patchbay_first_class.Connector_discord;
-      Patchbay_first_class.Mod_connector Patchbay_first_class.Connector_slack;
-      Patchbay_first_class.Mod_connector Patchbay_first_class.Connector_broadcast;
+
+
     ]
     @ List.filter_map
         (fun name ->
@@ -2208,8 +2201,8 @@ let save_patch ~(config : Workspace_utils.config)
               in
               Save_patch_ok view))
 
-(* Goals, fusion presets, sub-boards and schedules only feed a question's
-   suggestions. Fusion presets, sub-boards and schedules are not listed yet:
+(* Goals, fusion presets and sub-boards only feed a question's
+   suggestions. Fusion presets and sub-boards are not listed yet:
    their questions take a typed id. *)
 let dock_catalog ~(config : Workspace_utils.config) ~visible ~installed :
     Patchbay_dock.catalog =
@@ -2244,7 +2237,6 @@ let dock_catalog ~(config : Workspace_utils.config) ~visible ~installed :
        | Error _ -> []);
     fusions = [];
     sub_boards = [];
-    schedules = [];
     tools =
       List.map
         (fun (tool : tool_port_view) -> tool.tool_name)

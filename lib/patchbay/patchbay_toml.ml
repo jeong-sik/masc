@@ -1048,12 +1048,8 @@ let utility_slug_of_addr = function
   | Patchbay_first_class.Mod_verifier
   | Patchbay_first_class.Mod_fusion _
   | Patchbay_first_class.Mod_board _
-  | Patchbay_first_class.Mod_schedule _
-  | Patchbay_first_class.Mod_connector _
   | Patchbay_first_class.Mod_addon _
-  | Patchbay_first_class.Mod_tool _
-  | Patchbay_first_class.Mod_artifacts
-  | Patchbay_first_class.Mod_candle ->
+  | Patchbay_first_class.Mod_tool _ ->
       None
 
 let check_placed_utilities ~utilities ~mounted

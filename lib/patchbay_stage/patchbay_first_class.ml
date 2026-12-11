@@ -117,22 +117,6 @@ type board_scope =
   | All_boards
   | Sub_board of slug
 
-type connector_kind =
-  | Connector_discord
-  | Connector_slack
-  | Connector_broadcast
-
-let connector_kind_to_string = function
-  | Connector_discord -> "discord"
-  | Connector_slack -> "slack"
-  | Connector_broadcast -> "broadcast"
-
-let connector_kind_of_string = function
-  | "discord" -> Some Connector_discord
-  | "slack" -> Some Connector_slack
-  | "broadcast" -> Some Connector_broadcast
-  | _ -> None
-
 type module_addr =
   | Mod_keeper of string
   | Mod_group of slug
@@ -141,12 +125,8 @@ type module_addr =
   | Mod_verifier
   | Mod_fusion of slug
   | Mod_board of board_scope
-  | Mod_schedule of string
-  | Mod_connector of connector_kind
   | Mod_addon of { run_id : string; installation_id : string }
   | Mod_tool of string
-  | Mod_artifacts
-  | Mod_candle
   | Mod_utility of slug
 
 let len_prefix s = Printf.sprintf "%d:%s" (String.length s) s
@@ -161,13 +141,9 @@ let module_addr_to_string = function
   | Mod_fusion id -> "fusion:" ^ id
   | Mod_board All_boards -> "domain:board"
   | Mod_board (Sub_board sb) -> "board:" ^ sb
-  | Mod_schedule id -> "schedule:" ^ id
-  | Mod_connector kind -> "connector:" ^ connector_kind_to_string kind
   | Mod_addon { run_id; installation_id } ->
       Printf.sprintf "addon:%s/%s" run_id installation_id
   | Mod_tool name -> "tool:" ^ name
-  | Mod_artifacts -> "domain:artifacts"
-  | Mod_candle -> "domain:candle"
   | Mod_utility id -> "utility:" ^ id
 
 let module_addr_sort_key = function
@@ -180,15 +156,9 @@ let module_addr_sort_key = function
   | Mod_fusion id -> "06:" ^ len_prefix id
   | Mod_board All_boards -> "07:0"
   | Mod_board (Sub_board sb) -> "07:1:" ^ len_prefix sb
-  | Mod_schedule id -> "08:" ^ len_prefix id
-  | Mod_connector Connector_discord -> "09:discord"
-  | Mod_connector Connector_slack -> "09:slack"
-  | Mod_connector Connector_broadcast -> "09:broadcast"
   | Mod_addon { run_id; installation_id } ->
       "10:" ^ len_prefix run_id ^ ":" ^ len_prefix installation_id
   | Mod_tool name -> "11:" ^ len_prefix name
-  | Mod_artifacts -> "12"
-  | Mod_candle -> "13"
   | Mod_utility id -> "14:" ^ len_prefix id
 
 let compare_module_addr a b =
@@ -221,18 +191,6 @@ let parse_module_addr raw =
       Result.map_error
         (fun e -> "invalid sub-board slug: " ^ e)
         (Result.map (fun s -> Mod_board (Sub_board s)) (validate_slug sb))
-  | Some ("schedule", sid) ->
-      Result.map
-        (fun v -> Mod_schedule v)
-        (validate_plain_ident ~context:"schedule id" sid)
-  | Some ("connector", ckind) -> (
-      match connector_kind_of_string ckind with
-      | Some k -> Ok (Mod_connector k)
-      | None ->
-          Error
-            (Printf.sprintf
-               "unknown connector kind '%s' (expected discord, slack, or broadcast)"
-               ckind))
   | Some ("addon", rest) -> (
       match split_once '/' rest with
       | None ->
@@ -263,12 +221,10 @@ let parse_module_addr raw =
       | "tasks" -> Ok Mod_tasks
       | "verifier" -> Ok Mod_verifier
       | "board" -> Ok (Mod_board All_boards)
-      | "artifacts" -> Ok Mod_artifacts
-      | "candle" -> Ok Mod_candle
       | other ->
           Error
             (Printf.sprintf
-               "unknown domain source '%s' (expected goals, tasks, verifier, board, artifacts, or candle)"
+               "unknown domain source '%s' (expected goals, tasks, verifier, or board)"
                other))
   | Some (prefix, _) ->
       Error (Printf.sprintf "unknown module address prefix '%s'" prefix)
@@ -286,11 +242,7 @@ let cycle_boundary_of_addr = function
   | Mod_tasks
   | Mod_verifier
   | Mod_board _
-  | Mod_schedule _
-  | Mod_connector _
-  | Mod_tool _
-  | Mod_artifacts
-  | Mod_candle ->
+  | Mod_tool _ ->
       Combinational_zero_delay
 
 let is_output_only_addr = function
@@ -300,11 +252,7 @@ let is_output_only_addr = function
   | Mod_tasks
   | Mod_verifier
   | Mod_board _
-  | Mod_schedule _
-  | Mod_connector _
-  | Mod_tool _
-  | Mod_artifacts
-  | Mod_candle ->
+  | Mod_tool _ ->
       true
 
 type utility_kind =
@@ -323,7 +271,6 @@ type out_port =
   | Out_task_cancelled
   | Out_verdict_approved
   | Out_verdict_rejected
-  | Out_artifact_published
   | Out_group_all_idle
   | Out_stalled
   | Out_goal_phase_changed
@@ -340,17 +287,11 @@ type out_port =
   | Out_board_post_published
   | Out_board_comment_published
   | Out_board_upvoted
-  | Out_schedule_tick
-  | Out_schedule_completed
-  | Out_schedule_failed
-  | Out_connector_message_received
-  | Out_connector_mention_received
   | Out_addon_output of string
   | Out_addon_action_completed of string
   | Out_tool_called
   | Out_tool_succeeded
   | Out_tool_failed
-  | Out_candle_payout_recorded
   | Out_utility_fire
   | Out_switch_branch of string
 
@@ -365,7 +306,6 @@ let out_port_to_string = function
   | Out_task_cancelled -> "task_cancelled"
   | Out_verdict_approved -> "verdict_approved"
   | Out_verdict_rejected -> "verdict_rejected"
-  | Out_artifact_published -> "artifact_published"
   | Out_group_all_idle -> "all_idle"
   | Out_stalled -> "stalled"
   | Out_goal_phase_changed -> "phase_changed"
@@ -382,17 +322,11 @@ let out_port_to_string = function
   | Out_board_post_published -> "post_published"
   | Out_board_comment_published -> "comment_published"
   | Out_board_upvoted -> "upvoted"
-  | Out_schedule_tick -> "tick"
-  | Out_schedule_completed -> "completed"
-  | Out_schedule_failed -> "failed"
-  | Out_connector_message_received -> "message_received"
-  | Out_connector_mention_received -> "mention_received"
   | Out_addon_output id -> id
   | Out_addon_action_completed id -> "action_completed:" ^ id
   | Out_tool_called -> "called"
   | Out_tool_succeeded -> "succeeded"
   | Out_tool_failed -> "failed"
-  | Out_candle_payout_recorded -> "payout_recorded"
   | Out_utility_fire -> "fire"
   | Out_switch_branch br -> "branch:" ^ br
 
@@ -407,7 +341,6 @@ let out_port_sort_key = function
   | Out_task_cancelled -> "07"
   | Out_verdict_approved -> "08"
   | Out_verdict_rejected -> "09"
-  | Out_artifact_published -> "10"
   | Out_group_all_idle -> "11"
   | Out_stalled -> "12"
   | Out_goal_phase_changed -> "13"
@@ -424,17 +357,11 @@ let out_port_sort_key = function
   | Out_board_post_published -> "24"
   | Out_board_comment_published -> "25"
   | Out_board_upvoted -> "26"
-  | Out_schedule_tick -> "27"
-  | Out_schedule_completed -> "28"
-  | Out_schedule_failed -> "29"
-  | Out_connector_message_received -> "30"
-  | Out_connector_mention_received -> "31"
   | Out_addon_output id -> "32:" ^ len_prefix id
   | Out_addon_action_completed id -> "33:" ^ len_prefix id
   | Out_tool_called -> "34"
   | Out_tool_succeeded -> "35"
   | Out_tool_failed -> "36"
-  | Out_candle_payout_recorded -> "37"
   | Out_utility_fire -> "38"
   | Out_switch_branch br -> "39:" ^ len_prefix br
 
@@ -447,69 +374,47 @@ type payload_ref_kind =
   | Task_ref
   | Goal_ref
   | Verification_ref
-  | Artifact_ref
   | Addon_output_ref
   | Board_post_ref
-  | Turn_receipt_ref
   | Fusion_run_ref
-  | Schedule_occurrence_ref
-  | Connector_message_ref
-  | Candle_event_ref
 
 let all_payload_ref_kinds =
   [
     Task_ref;
     Goal_ref;
     Verification_ref;
-    Artifact_ref;
+
     Addon_output_ref;
     Board_post_ref;
-    Turn_receipt_ref;
+
     Fusion_run_ref;
-    Schedule_occurrence_ref;
-    Connector_message_ref;
-    Candle_event_ref;
+
   ]
 
 let payload_ref_kind_to_string = function
   | Task_ref -> "task"
   | Goal_ref -> "goal"
   | Verification_ref -> "verification"
-  | Artifact_ref -> "artifact"
   | Addon_output_ref -> "addon_output"
   | Board_post_ref -> "board_post"
-  | Turn_receipt_ref -> "turn_receipt"
   | Fusion_run_ref -> "fusion_run"
-  | Schedule_occurrence_ref -> "schedule_occurrence"
-  | Connector_message_ref -> "connector_message"
-  | Candle_event_ref -> "candle_event"
 
 let payload_ref_kind_of_string = function
   | "task" -> Some Task_ref
   | "goal" -> Some Goal_ref
   | "verification" -> Some Verification_ref
-  | "artifact" -> Some Artifact_ref
   | "addon_output" -> Some Addon_output_ref
   | "board_post" -> Some Board_post_ref
-  | "turn_receipt" -> Some Turn_receipt_ref
   | "fusion_run" -> Some Fusion_run_ref
-  | "schedule_occurrence" -> Some Schedule_occurrence_ref
-  | "connector_message" -> Some Connector_message_ref
-  | "candle_event" -> Some Candle_event_ref
   | _ -> None
 
 let payload_ref_kind_rank = function
   | Task_ref -> 0
   | Goal_ref -> 1
   | Verification_ref -> 2
-  | Artifact_ref -> 3
   | Addon_output_ref -> 4
   | Board_post_ref -> 5
-  | Turn_receipt_ref -> 6
   | Fusion_run_ref -> 7
-  | Schedule_occurrence_ref -> 8
-  | Connector_message_ref -> 9
-  | Candle_event_ref -> 10
 
 let compare_payload_ref_kind a b =
   Int.compare (payload_ref_kind_rank a) (payload_ref_kind_rank b)
@@ -536,8 +441,7 @@ let produced_ref_kinds = function
   | Out_task_cancelled ->
       [ Task_ref; Goal_ref ]
   | Out_verdict_approved | Out_verdict_rejected ->
-      [ Verification_ref; Task_ref; Goal_ref; Artifact_ref ]
-  | Out_artifact_published -> [ Artifact_ref; Task_ref; Goal_ref ]
+      [ Verification_ref; Task_ref; Goal_ref ]
   | Out_goal_phase_changed
   | Out_goal_executing
   | Out_goal_verifying
@@ -551,12 +455,7 @@ let produced_ref_kinds = function
   | Out_fusion_settled | Out_fusion_degraded -> [ Fusion_run_ref ]
   | Out_board_post_published | Out_board_comment_published | Out_board_upvoted ->
       [ Board_post_ref ]
-  | Out_schedule_tick | Out_schedule_completed | Out_schedule_failed ->
-      [ Schedule_occurrence_ref ]
-  | Out_connector_message_received | Out_connector_mention_received ->
-      [ Connector_message_ref ]
   | Out_addon_output _ -> [ Addon_output_ref ]
-  | Out_candle_payout_recorded -> [ Candle_event_ref; Goal_ref ]
 
 type payload_ref = {
   kind : payload_ref_kind;
@@ -717,7 +616,6 @@ let parse_out_port_for_owner owner port_raw =
         | "task_created" -> Ok Out_task_created
         | "verdict_approved" -> Ok Out_verdict_approved
         | "verdict_rejected" -> Ok Out_verdict_rejected
-        | "artifact_published" -> Ok Out_artifact_published
         | "stalled" -> Ok Out_stalled
         | other ->
             Error (Printf.sprintf "keeper does not expose out.%s" other))
@@ -728,7 +626,6 @@ let parse_out_port_for_owner owner port_raw =
         | "task_created" -> Ok Out_task_created
         | "verdict_approved" -> Ok Out_verdict_approved
         | "verdict_rejected" -> Ok Out_verdict_rejected
-        | "artifact_published" -> Ok Out_artifact_published
         | "turn_closed" -> Ok Out_turn_closed
         | "all_idle" -> Ok Out_group_all_idle
         | "stalled" -> Ok Out_stalled
@@ -781,21 +678,6 @@ let parse_out_port_for_owner owner port_raw =
         | "upvoted" -> Ok Out_board_upvoted
         | other ->
             Error (Printf.sprintf "board does not expose out.%s" other))
-    | Mod_schedule _ -> (
-        match port_raw with
-        | "all" -> Ok Out_all
-        | "tick" -> Ok Out_schedule_tick
-        | "completed" -> Ok Out_schedule_completed
-        | "failed" -> Ok Out_schedule_failed
-        | other ->
-            Error (Printf.sprintf "schedule does not expose out.%s" other))
-    | Mod_connector _ -> (
-        match port_raw with
-        | "all" -> Ok Out_all
-        | "message_received" -> Ok Out_connector_message_received
-        | "mention_received" -> Ok Out_connector_mention_received
-        | other ->
-            Error (Printf.sprintf "connector does not expose out.%s" other))
     | Mod_addon _ -> (
         if String.equal port_raw "all" then
           Ok Out_all
@@ -816,19 +698,6 @@ let parse_out_port_for_owner owner port_raw =
         | "succeeded" -> Ok Out_tool_succeeded
         | "failed" -> Ok Out_tool_failed
         | other -> Error (Printf.sprintf "tool does not expose out.%s" other))
-    | Mod_artifacts -> (
-        match port_raw with
-        | "all" -> Ok Out_all
-        | "artifact_published" -> Ok Out_artifact_published
-        | other ->
-            Error
-              (Printf.sprintf "domain:artifacts does not expose out.%s" other))
-    | Mod_candle -> (
-        match port_raw with
-        | "all" -> Ok Out_all
-        | "payout_recorded" -> Ok Out_candle_payout_recorded
-        | other ->
-            Error (Printf.sprintf "domain:candle does not expose out.%s" other))
     | Mod_utility _ -> (
         if String.equal port_raw "fire" then
           Ok Out_utility_fire
@@ -909,11 +778,8 @@ let parse_in_port_for_target target port_raw =
       | Mod_tasks
       | Mod_verifier
       | Mod_board _
-      | Mod_schedule _
-      | Mod_connector _
-      | Mod_tool _
-      | Mod_artifacts
-      | Mod_candle ) as src ->
+
+      | Mod_tool _ ) as src ->
         Error
           (Printf.sprintf "%s is output-only and has no In jacks"
              (module_addr_to_string src))
@@ -1002,7 +868,6 @@ let validate_addr_idents = function
   | Mod_keeper name -> validate_plain_ident_err ~context:"keeper name" name
   | Mod_goal (Specific_goal gid) ->
       validate_plain_ident_err ~context:"goal id" gid
-  | Mod_schedule sid -> validate_plain_ident_err ~context:"schedule id" sid
   | Mod_addon { run_id; installation_id } ->
       validate_plain_ident_err ~context:"addon run_id" ~forbid_slash:true run_id
       @ validate_plain_ident_err ~context:"addon installation_id"
@@ -1015,9 +880,6 @@ let validate_addr_idents = function
   | Mod_fusion _
   | Mod_board All_boards
   | Mod_board (Sub_board _)
-  | Mod_connector _
-  | Mod_artifacts
-  | Mod_candle
   | Mod_utility _ ->
       []
 
@@ -1041,7 +903,6 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_task_created
         | Out_verdict_approved
         | Out_verdict_rejected
-        | Out_artifact_published
         | Out_stalled ->
             []
         | Out_task_claimed
@@ -1063,17 +924,11 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_board_post_published
         | Out_board_comment_published
         | Out_board_upvoted
-        | Out_schedule_tick
-        | Out_schedule_completed
-        | Out_schedule_failed
-        | Out_connector_message_received
-        | Out_connector_mention_received
         | Out_addon_output _
         | Out_addon_action_completed _
         | Out_tool_called
         | Out_tool_succeeded
         | Out_tool_failed
-        | Out_candle_payout_recorded
         | Out_utility_fire
         | Out_switch_branch _ ->
             incompat j.owner (Printf.sprintf "keeper does not expose out.%s" port_s))
@@ -1084,7 +939,6 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_task_created
         | Out_verdict_approved
         | Out_verdict_rejected
-        | Out_artifact_published
         | Out_turn_closed
         | Out_group_all_idle
         | Out_stalled ->
@@ -1107,17 +961,11 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_board_post_published
         | Out_board_comment_published
         | Out_board_upvoted
-        | Out_schedule_tick
-        | Out_schedule_completed
-        | Out_schedule_failed
-        | Out_connector_message_received
-        | Out_connector_mention_received
         | Out_addon_output _
         | Out_addon_action_completed _
         | Out_tool_called
         | Out_tool_succeeded
         | Out_tool_failed
-        | Out_candle_payout_recorded
         | Out_utility_fire
         | Out_switch_branch _ ->
             incompat j.owner (Printf.sprintf "group does not expose out.%s" port_s))
@@ -1143,7 +991,6 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_task_cancelled
         | Out_verdict_approved
         | Out_verdict_rejected
-        | Out_artifact_published
         | Out_group_all_idle
         | Out_stalled
         | Out_fusion_settled
@@ -1151,17 +998,11 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_board_post_published
         | Out_board_comment_published
         | Out_board_upvoted
-        | Out_schedule_tick
-        | Out_schedule_completed
-        | Out_schedule_failed
-        | Out_connector_message_received
-        | Out_connector_mention_received
         | Out_addon_output _
         | Out_addon_action_completed _
         | Out_tool_called
         | Out_tool_succeeded
         | Out_tool_failed
-        | Out_candle_payout_recorded
         | Out_utility_fire
         | Out_switch_branch _ ->
             incompat j.owner (Printf.sprintf "goal does not expose out.%s" port_s))
@@ -1178,7 +1019,6 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_turn_closed
         | Out_verdict_approved
         | Out_verdict_rejected
-        | Out_artifact_published
         | Out_group_all_idle
         | Out_stalled
         | Out_goal_phase_changed
@@ -1195,17 +1035,11 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_board_post_published
         | Out_board_comment_published
         | Out_board_upvoted
-        | Out_schedule_tick
-        | Out_schedule_completed
-        | Out_schedule_failed
-        | Out_connector_message_received
-        | Out_connector_mention_received
         | Out_addon_output _
         | Out_addon_action_completed _
         | Out_tool_called
         | Out_tool_succeeded
         | Out_tool_failed
-        | Out_candle_payout_recorded
         | Out_utility_fire
         | Out_switch_branch _ ->
             incompat j.owner
@@ -1220,7 +1054,6 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_task_started
         | Out_task_done
         | Out_task_cancelled
-        | Out_artifact_published
         | Out_group_all_idle
         | Out_stalled
         | Out_goal_phase_changed
@@ -1237,17 +1070,11 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_board_post_published
         | Out_board_comment_published
         | Out_board_upvoted
-        | Out_schedule_tick
-        | Out_schedule_completed
-        | Out_schedule_failed
-        | Out_connector_message_received
-        | Out_connector_mention_received
         | Out_addon_output _
         | Out_addon_action_completed _
         | Out_tool_called
         | Out_tool_succeeded
         | Out_tool_failed
-        | Out_candle_payout_recorded
         | Out_utility_fire
         | Out_switch_branch _ ->
             incompat j.owner
@@ -1264,7 +1091,6 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_task_cancelled
         | Out_verdict_approved
         | Out_verdict_rejected
-        | Out_artifact_published
         | Out_group_all_idle
         | Out_stalled
         | Out_goal_phase_changed
@@ -1279,17 +1105,11 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_board_post_published
         | Out_board_comment_published
         | Out_board_upvoted
-        | Out_schedule_tick
-        | Out_schedule_completed
-        | Out_schedule_failed
-        | Out_connector_message_received
-        | Out_connector_mention_received
         | Out_addon_output _
         | Out_addon_action_completed _
         | Out_tool_called
         | Out_tool_succeeded
         | Out_tool_failed
-        | Out_candle_payout_recorded
         | Out_utility_fire
         | Out_switch_branch _ ->
             incompat j.owner (Printf.sprintf "fusion does not expose out.%s" port_s))
@@ -1309,7 +1129,6 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_task_cancelled
         | Out_verdict_approved
         | Out_verdict_rejected
-        | Out_artifact_published
         | Out_group_all_idle
         | Out_stalled
         | Out_goal_phase_changed
@@ -1323,110 +1142,14 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_goal_criterion_reviewed
         | Out_fusion_settled
         | Out_fusion_degraded
-        | Out_schedule_tick
-        | Out_schedule_completed
-        | Out_schedule_failed
-        | Out_connector_message_received
-        | Out_connector_mention_received
         | Out_addon_output _
         | Out_addon_action_completed _
         | Out_tool_called
         | Out_tool_succeeded
         | Out_tool_failed
-        | Out_candle_payout_recorded
         | Out_utility_fire
         | Out_switch_branch _ ->
             incompat j.owner (Printf.sprintf "board does not expose out.%s" port_s))
-    | Mod_schedule _ -> (
-        match j.port with
-        | Out_all
-        | Out_schedule_tick
-        | Out_schedule_completed
-        | Out_schedule_failed ->
-            []
-        | Out_turn_closed
-        | Out_task_submitted
-        | Out_task_created
-        | Out_task_claimed
-        | Out_task_started
-        | Out_task_done
-        | Out_task_cancelled
-        | Out_verdict_approved
-        | Out_verdict_rejected
-        | Out_artifact_published
-        | Out_group_all_idle
-        | Out_stalled
-        | Out_goal_phase_changed
-        | Out_goal_executing
-        | Out_goal_verifying
-        | Out_goal_awaiting_confirmation
-        | Out_goal_completed
-        | Out_goal_blocked
-        | Out_goal_paused
-        | Out_goal_dropped
-        | Out_goal_criterion_reviewed
-        | Out_fusion_settled
-        | Out_fusion_degraded
-        | Out_board_post_published
-        | Out_board_comment_published
-        | Out_board_upvoted
-        | Out_connector_message_received
-        | Out_connector_mention_received
-        | Out_addon_output _
-        | Out_addon_action_completed _
-        | Out_tool_called
-        | Out_tool_succeeded
-        | Out_tool_failed
-        | Out_candle_payout_recorded
-        | Out_utility_fire
-        | Out_switch_branch _ ->
-            incompat j.owner
-              (Printf.sprintf "schedule does not expose out.%s" port_s))
-    | Mod_connector _ -> (
-        match j.port with
-        | Out_all
-        | Out_connector_message_received
-        | Out_connector_mention_received ->
-            []
-        | Out_turn_closed
-        | Out_task_submitted
-        | Out_task_created
-        | Out_task_claimed
-        | Out_task_started
-        | Out_task_done
-        | Out_task_cancelled
-        | Out_verdict_approved
-        | Out_verdict_rejected
-        | Out_artifact_published
-        | Out_group_all_idle
-        | Out_stalled
-        | Out_goal_phase_changed
-        | Out_goal_executing
-        | Out_goal_verifying
-        | Out_goal_awaiting_confirmation
-        | Out_goal_completed
-        | Out_goal_blocked
-        | Out_goal_paused
-        | Out_goal_dropped
-        | Out_goal_criterion_reviewed
-        | Out_fusion_settled
-        | Out_fusion_degraded
-        | Out_board_post_published
-        | Out_board_comment_published
-        | Out_board_upvoted
-        | Out_schedule_tick
-        | Out_schedule_completed
-        | Out_schedule_failed
-        | Out_addon_output _
-        | Out_addon_action_completed _
-        | Out_tool_called
-        | Out_tool_succeeded
-        | Out_tool_failed
-        | Out_candle_payout_recorded
-        | Out_utility_fire
-        | Out_switch_branch _ ->
-            incompat j.owner
-              (Printf.sprintf "connector does not expose out.%s" port_s))
     | Mod_addon _ -> (
         match j.port with
         | Out_all -> []
@@ -1459,7 +1182,6 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_task_cancelled
         | Out_verdict_approved
         | Out_verdict_rejected
-        | Out_artifact_published
         | Out_group_all_idle
         | Out_stalled
         | Out_goal_phase_changed
@@ -1476,15 +1198,9 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_board_post_published
         | Out_board_comment_published
         | Out_board_upvoted
-        | Out_schedule_tick
-        | Out_schedule_completed
-        | Out_schedule_failed
-        | Out_connector_message_received
-        | Out_connector_mention_received
         | Out_tool_called
         | Out_tool_succeeded
         | Out_tool_failed
-        | Out_candle_payout_recorded
         | Out_utility_fire
         | Out_switch_branch _ ->
             incompat j.owner (Printf.sprintf "addon does not expose out.%s" port_s))
@@ -1500,7 +1216,6 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_task_cancelled
         | Out_verdict_approved
         | Out_verdict_rejected
-        | Out_artifact_published
         | Out_group_all_idle
         | Out_stalled
         | Out_goal_phase_changed
@@ -1517,103 +1232,11 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_board_post_published
         | Out_board_comment_published
         | Out_board_upvoted
-        | Out_schedule_tick
-        | Out_schedule_completed
-        | Out_schedule_failed
-        | Out_connector_message_received
-        | Out_connector_mention_received
         | Out_addon_output _
         | Out_addon_action_completed _
-        | Out_candle_payout_recorded
         | Out_utility_fire
         | Out_switch_branch _ ->
             incompat j.owner (Printf.sprintf "tool does not expose out.%s" port_s))
-    | Mod_artifacts -> (
-        match j.port with
-        | Out_all | Out_artifact_published -> []
-        | Out_turn_closed
-        | Out_task_submitted
-        | Out_task_created
-        | Out_task_claimed
-        | Out_task_started
-        | Out_task_done
-        | Out_task_cancelled
-        | Out_verdict_approved
-        | Out_verdict_rejected
-        | Out_group_all_idle
-        | Out_stalled
-        | Out_goal_phase_changed
-        | Out_goal_executing
-        | Out_goal_verifying
-        | Out_goal_awaiting_confirmation
-        | Out_goal_completed
-        | Out_goal_blocked
-        | Out_goal_paused
-        | Out_goal_dropped
-        | Out_goal_criterion_reviewed
-        | Out_fusion_settled
-        | Out_fusion_degraded
-        | Out_board_post_published
-        | Out_board_comment_published
-        | Out_board_upvoted
-        | Out_schedule_tick
-        | Out_schedule_completed
-        | Out_schedule_failed
-        | Out_connector_message_received
-        | Out_connector_mention_received
-        | Out_addon_output _
-        | Out_addon_action_completed _
-        | Out_tool_called
-        | Out_tool_succeeded
-        | Out_tool_failed
-        | Out_candle_payout_recorded
-        | Out_utility_fire
-        | Out_switch_branch _ ->
-            incompat j.owner
-              (Printf.sprintf "domain:artifacts does not expose out.%s" port_s))
-    | Mod_candle -> (
-        match j.port with
-        | Out_all | Out_candle_payout_recorded -> []
-        | Out_turn_closed
-        | Out_task_submitted
-        | Out_task_created
-        | Out_task_claimed
-        | Out_task_started
-        | Out_task_done
-        | Out_task_cancelled
-        | Out_verdict_approved
-        | Out_verdict_rejected
-        | Out_artifact_published
-        | Out_group_all_idle
-        | Out_stalled
-        | Out_goal_phase_changed
-        | Out_goal_executing
-        | Out_goal_verifying
-        | Out_goal_awaiting_confirmation
-        | Out_goal_completed
-        | Out_goal_blocked
-        | Out_goal_paused
-        | Out_goal_dropped
-        | Out_goal_criterion_reviewed
-        | Out_fusion_settled
-        | Out_fusion_degraded
-        | Out_board_post_published
-        | Out_board_comment_published
-        | Out_board_upvoted
-        | Out_schedule_tick
-        | Out_schedule_completed
-        | Out_schedule_failed
-        | Out_connector_message_received
-        | Out_connector_mention_received
-        | Out_addon_output _
-        | Out_addon_action_completed _
-        | Out_tool_called
-        | Out_tool_succeeded
-        | Out_tool_failed
-        | Out_utility_fire
-        | Out_switch_branch _ ->
-            incompat j.owner
-              (Printf.sprintf "domain:candle does not expose out.%s" port_s))
     | Mod_utility uid -> (
         match utilities with
         | None -> (
@@ -1631,7 +1254,6 @@ let validate_out_jack ?utilities (j : out_jack) =
             | Out_task_cancelled
             | Out_verdict_approved
             | Out_verdict_rejected
-            | Out_artifact_published
             | Out_group_all_idle
             | Out_stalled
             | Out_goal_phase_changed
@@ -1648,17 +1270,11 @@ let validate_out_jack ?utilities (j : out_jack) =
             | Out_board_post_published
             | Out_board_comment_published
             | Out_board_upvoted
-            | Out_schedule_tick
-            | Out_schedule_completed
-            | Out_schedule_failed
-            | Out_connector_message_received
-            | Out_connector_mention_received
             | Out_addon_output _
             | Out_addon_action_completed _
             | Out_tool_called
             | Out_tool_succeeded
-            | Out_tool_failed
-            | Out_candle_payout_recorded ->
+            | Out_tool_failed ->
                 incompat j.owner
                   (Printf.sprintf "utility does not expose out.%s" port_s))
         | Some decls -> (
@@ -1677,7 +1293,6 @@ let validate_out_jack ?utilities (j : out_jack) =
                 | Out_task_cancelled
                 | Out_verdict_approved
                 | Out_verdict_rejected
-                | Out_artifact_published
                 | Out_group_all_idle
                 | Out_stalled
                 | Out_goal_phase_changed
@@ -1694,17 +1309,11 @@ let validate_out_jack ?utilities (j : out_jack) =
                 | Out_board_post_published
                 | Out_board_comment_published
                 | Out_board_upvoted
-                | Out_schedule_tick
-                | Out_schedule_completed
-                | Out_schedule_failed
-                | Out_connector_message_received
-                | Out_connector_mention_received
                 | Out_addon_output _
                 | Out_addon_action_completed _
                 | Out_tool_called
                 | Out_tool_succeeded
                 | Out_tool_failed
-                | Out_candle_payout_recorded
                 | Out_switch_branch _ ->
                     incompat j.owner
                       (Printf.sprintf
@@ -1732,7 +1341,6 @@ let validate_out_jack ?utilities (j : out_jack) =
                 | Out_task_cancelled
                 | Out_verdict_approved
                 | Out_verdict_rejected
-                | Out_artifact_published
                 | Out_group_all_idle
                 | Out_stalled
                 | Out_goal_phase_changed
@@ -1749,17 +1357,11 @@ let validate_out_jack ?utilities (j : out_jack) =
                 | Out_board_post_published
                 | Out_board_comment_published
                 | Out_board_upvoted
-                | Out_schedule_tick
-                | Out_schedule_completed
-                | Out_schedule_failed
-                | Out_connector_message_received
-                | Out_connector_mention_received
                 | Out_addon_output _
                 | Out_addon_action_completed _
                 | Out_tool_called
                 | Out_tool_succeeded
                 | Out_tool_failed
-                | Out_candle_payout_recorded
                 | Out_utility_fire ->
                     incompat j.owner
                       (Printf.sprintf
@@ -1900,11 +1502,7 @@ let validate_in_jack ?utilities (j : in_jack) =
     | Mod_tasks
     | Mod_verifier
     | Mod_board _
-    | Mod_schedule _
-    | Mod_connector _
-    | Mod_tool _
-    | Mod_artifacts
-    | Mod_candle ->
+    | Mod_tool _ ->
         incompat j.target "module is output-only and has no In jacks"
   in
   match addr_errs @ port_errs with
@@ -2002,11 +1600,7 @@ let turnless_node_of_addr ~patch_id = function
   | Mod_tasks
   | Mod_verifier
   | Mod_board _
-  | Mod_schedule _
-  | Mod_connector _
-  | Mod_tool _
-  | Mod_artifacts
-  | Mod_candle ->
+  | Mod_tool _ ->
       None
 
 let bfs_witness_cycle ~scc_set ~neighbors_of start =

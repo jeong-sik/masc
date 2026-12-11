@@ -11,7 +11,6 @@ type catalog =
   ; goals : string list
   ; fusions : FC.slug list
   ; sub_boards : FC.slug list
-  ; schedules : string list
   ; tools : string list
   }
 
@@ -76,7 +75,6 @@ let context ~is_admin ~catalog ~peers (doc : Patchbay_toml.patch_doc) :
   ; known_goals = catalog.goals
   ; known_fusions = catalog.fusions
   ; known_sub_boards = catalog.sub_boards
-  ; known_schedules = catalog.schedules
   ; known_tools = catalog.tools
   }
 

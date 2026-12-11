@@ -582,7 +582,6 @@ let keeper_note ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject ~actor =
           work = named_goal ~refs ~subject;
           change = "had its criterion reviewed" ^ by;
         }
-  | Patchbay_signal.Turn_opened -> seen (subject ^ " started a turn")
   | Patchbay_signal.Turn_closed -> seen (subject ^ " finished a turn")
   | Patchbay_signal.Tool_called { tool_name } ->
       seen (Printf.sprintf "A %s call%s started" tool_name by)
@@ -590,10 +589,6 @@ let keeper_note ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject ~actor =
       seen (Printf.sprintf "A %s call%s succeeded" tool_name by)
   | Patchbay_signal.Tool_failed { tool_name } ->
       seen (Printf.sprintf "A %s call%s failed" tool_name by)
-  | Patchbay_signal.Artifact_published ->
-      seen
-        (Printf.sprintf "An artifact was published for %s%s"
-           (named_work ~refs ~subject) by)
   | Patchbay_signal.Addon_output_committed { output_id } ->
       seen (Printf.sprintf "Add-on output %s was updated" output_id)
   | Patchbay_signal.Addon_action_completed { action_id } ->
@@ -608,9 +603,6 @@ let keeper_note ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject ~actor =
       seen
         (Printf.sprintf "Everything %s was waiting for has arrived"
            (named_work ~refs ~subject))
-  | Patchbay_signal.Quorum_settled ->
-      seen
-        (Printf.sprintf "A quorum on %s was reached" (named_work ~refs ~subject))
 
 let keeper_note_title = function
   | Work_changed { work; change = _ } -> work

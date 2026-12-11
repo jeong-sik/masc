@@ -26,13 +26,8 @@ let verifier = { kind = "VERIFIER"; name = None; addon = None }
 let fusion = { kind = "FUSION"; name = Some "joj"; addon = None }
 let sub_board = { kind = "BOARD"; name = Some "ops"; addon = None }
 let every_board = { kind = "BOARD"; name = None; addon = None }
-let schedule = { kind = "SCHEDULE"; name = Some "nightly"; addon = None }
-let slack = { kind = "CONNECTOR"; name = Some "slack"; addon = None }
-let discord = { kind = "CONNECTOR"; name = Some "discord"; addon = None }
 let addon = { kind = "ADDON"; name = None; addon = Some ("run-1", "inst-1") }
 let tool = { kind = "TOOL"; name = Some "masc_transition"; addon = None }
-let artifacts = { kind = "ARTIFACTS"; name = None; addon = None }
-let candle = { kind = "CANDLE"; name = None; addon = None }
 let pick = { kind = "UTILITY"; name = Some "pick"; addon = None }
 
 type out_row = {
@@ -57,8 +52,6 @@ let out_rows =
     out_row "domain:tasks.out.task_cancelled" tasks "TASK_CANCELLED";
     out_row "domain:verifier.out.verdict_approved" verifier "VERDICT_APPROVED";
     out_row "domain:verifier.out.verdict_rejected" verifier "VERDICT_REJECTED";
-    out_row "domain:artifacts.out.artifact_published" artifacts
-      "ARTIFACT_PUBLISHED";
     out_row "group:builders.out.all_idle" group "GROUP_ALL_IDLE";
     out_row "keeper:alice.out.stalled" keeper "STALLED";
     out_row "goal:g-1.out.phase_changed" one_goal "GOAL_PHASE_CHANGED";
@@ -78,13 +71,6 @@ let out_rows =
     out_row "domain:board.out.comment_published" every_board
       "BOARD_COMMENT_PUBLISHED";
     out_row "board:ops.out.upvoted" sub_board "BOARD_UPVOTED";
-    out_row "schedule:nightly.out.tick" schedule "SCHEDULE_TICK";
-    out_row "schedule:nightly.out.completed" schedule "SCHEDULE_COMPLETED";
-    out_row "schedule:nightly.out.failed" schedule "SCHEDULE_FAILED";
-    out_row "connector:slack.out.message_received" slack
-      "CONNECTOR_MESSAGE_RECEIVED";
-    out_row "connector:discord.out.mention_received" discord
-      "CONNECTOR_MENTION_RECEIVED";
     out_row "addon:run-1/inst-1.out.digest" addon "ADDON_OUTPUT"
       ~argument:"digest";
     out_row "addon:run-1/inst-1.out.action_completed:send" addon
@@ -92,7 +78,6 @@ let out_rows =
     out_row "tool:masc_transition.out.called" tool "TOOL_CALLED";
     out_row "tool:masc_transition.out.succeeded" tool "TOOL_SUCCEEDED";
     out_row "tool:masc_transition.out.failed" tool "TOOL_FAILED";
-    out_row "domain:candle.out.payout_recorded" candle "CANDLE_PAYOUT_RECORDED";
     out_row "utility:pick.out.fire" pick "UTILITY_FIRE";
     out_row "utility:pick.out.branch:yes" pick "SWITCH_BRANCH" ~argument:"yes";
   ]

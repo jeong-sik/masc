@@ -31,7 +31,6 @@ let empty_ctx ?(is_admin = true) ?(operator_authority = false)
     known_goals = [ "goal-42" ];
     known_fusions = [ slug_exn "joj" ];
     known_sub_boards = [ slug_exn "rfc" ];
-    known_schedules = [ "hourly" ];
     known_tools = [ "masc_transition" ];
   }
 
@@ -165,11 +164,11 @@ let test_hysteresis_and_refusals () =
   (* Output-only module cannot splice onto a cable *)
   (match
      SD.evaluate_target_compatibility ~ctx
-       ~subject:(SD.Drag_module_bound (FC.Mod_schedule "hourly"))
+       ~subject:(SD.Drag_module_bound (FC.Mod_tool "hourly"))
        (SD.Snap_cable_splice { cable_id = "a-to-b" })
    with
   | Error (SD.Refuse_output_only_target _) -> ()
-  | Ok () | Error _ -> Alcotest.fail "schedule must not splice onto cable");
+  | Ok () | Error _ -> Alcotest.fail "output-only tool must not splice onto cable");
   (* Turnless addon cycle refused at snap time *)
   (match
      SD.resolve_pointer_snap ~ctx ~thresholds:default_thresholds
@@ -270,10 +269,10 @@ let test_hysteresis_and_refusals () =
       Alcotest.fail "expected switch back to target_b at x=111.0");
   (* Card-drag duplicate cable pre-snap refusals (P3-1) *)
   let dup_ctx =
-    empty_ctx
+    empty_ctx ~utilities:[ { SD.id = slug_exn "counting"; kind = FC.Util_gate; gate_expr = Some "true" } ]
       ~cables:
         [
-          cable "art-b" "domain:artifacts.out.artifact_published"
+          cable "art-b" "utility:counting.out.fire"
             "keeper:b.in.inbox";
         ]
       ()
@@ -282,7 +281,7 @@ let test_hysteresis_and_refusals () =
      SD.evaluate_target_compatibility ~ctx:dup_ctx
        ~subject:
          (SD.Drag_cable_from_jack
-            (out_exn "domain:artifacts.out.artifact_published"))
+            (out_exn "utility:counting.out.fire"))
        (SD.Snap_in_card (FC.Mod_keeper "b"))
    with
   | Error (SD.Refuse_duplicate_cable _) -> ()
@@ -292,7 +291,7 @@ let test_hysteresis_and_refusals () =
         (SD.refusal_reason_to_string r));
   (match
      SD.evaluate_target_compatibility ~ctx:dup_ctx
-       ~subject:(SD.Drag_cable_from_card FC.Mod_artifacts)
+       ~subject:(SD.Drag_cable_from_card (FC.Mod_utility (slug_exn "counting")))
        (SD.Snap_in_jack (in_exn "keeper:b.in.inbox"))
    with
   | Error (SD.Refuse_duplicate_cable _) -> ()
@@ -302,7 +301,7 @@ let test_hysteresis_and_refusals () =
         (SD.refusal_reason_to_string r));
   (match
      SD.evaluate_target_compatibility ~ctx:dup_ctx
-       ~subject:(SD.Drag_cable_from_card FC.Mod_artifacts)
+       ~subject:(SD.Drag_cable_from_card (FC.Mod_utility (slug_exn "counting")))
        (SD.Snap_in_card (FC.Mod_keeper "b"))
    with
   | Error (SD.Refuse_duplicate_cable _) -> ()
@@ -360,7 +359,7 @@ let test_hysteresis_and_refusals () =
         "expected Refuse_incompatible_payload_refs on all_idle -> fusion card");
   (match
      SD.evaluate_target_compatibility ~ctx
-       ~subject:(SD.Drag_cable_from_jack (out_exn "schedule:hourly.out.tick"))
+       ~subject:(SD.Drag_cable_from_jack (out_exn "group:clock.out.all_idle"))
        (SD.Snap_in_jack (in_exn "group:builders.in.route_owner"))
    with
   | Error (SD.Refuse_incompatible_payload_refs _) -> ()
@@ -429,9 +428,9 @@ let test_fast_path_module_drag () =
           cable "fa" "group:ga.out.task_submitted" "keeper:a.in.inbox";
           cable "fb" "group:ga.out.task_submitted" "keeper:b.in.inbox";
           cable "fc" "group:ga.out.task_submitted" "keeper:c.in.inbox";
-          cable "ja" "keeper:a.out.artifact_published" "keeper:na.in.inbox";
-          cable "jb" "keeper:b.out.artifact_published" "keeper:na.in.inbox";
-          cable "jc" "keeper:c.out.artifact_published" "keeper:na.in.inbox";
+          cable "ja" "keeper:a.out.task_submitted" "keeper:na.in.inbox";
+          cable "jb" "keeper:b.out.task_submitted" "keeper:na.in.inbox";
+          cable "jc" "keeper:c.out.task_submitted" "keeper:na.in.inbox";
         ]
       ()
   in
@@ -580,7 +579,7 @@ let test_multi_port_card_drop () =
           };
         ]
       ~cables:
-        [ cable "occ-a" "keeper:a.out.artifact_published" "utility:join-4.in.slot:a" ]
+        [ cable "occ-a" "keeper:a.out.task_submitted" "utility:join-4.in.slot:a" ]
       ()
   in
   (* Drop cable onto Group card -> pick quorum + k=3 *)
@@ -626,7 +625,7 @@ let test_multi_port_card_drop () =
         (SD.intake_error_to_string err));
   (* Drop cable onto Join card where slot:a is occupied -> default_key is slot:b *)
   let j0 =
-    SD.start_drag (SD.Drag_cable_from_jack (out_exn "keeper:b.out.artifact_published"))
+    SD.start_drag (SD.Drag_cable_from_jack (out_exn "keeper:b.out.task_submitted"))
   in
   let j1 =
     SD.move_drag ~ctx ~thresholds:default_thresholds
@@ -1081,7 +1080,7 @@ let test_splice_feedback_defaults_and_templates () =
           Alcotest.failf "Tpl_utility_switch commit failed: %s"
             (SD.intake_error_to_string err))
   | Ok _ | Error _ -> Alcotest.fail "expected intake for Tpl_utility_switch");
-  (* P2-2: Tpl_group splice asks out_port and wires chosen artifact_published *)
+  (* P2-2: Tpl_group splice asks out_port and wires chosen task_submitted *)
   let tpl_grp_drag =
     SD.start_drag (SD.Drag_module_template SD.Tpl_group)
     |> SD.move_drag ~ctx:base_ctx ~thresholds:default_thresholds
@@ -1106,15 +1105,15 @@ let test_splice_feedback_defaults_and_templates () =
             [
               ("group_id", SD.Ans_string "triage");
               ("in_port", SD.Ans_string "dispatch_one");
-              ("out_port", SD.Ans_string "artifact_published");
+              ("out_port", SD.Ans_string "task_submitted");
             ]
           st
       with
       | Ok (SD.Session_idle, commit) ->
           let c_out = List.nth commit.added_cables 1 in
           Alcotest.(check string)
-            "Tpl_group wires chosen out.artifact_published"
-            "group:triage.out.artifact_published"
+            "Tpl_group wires chosen out.task_submitted"
+            "group:triage.out.task_submitted"
             (FC.out_jack_to_string c_out.cable.BL.from_jack)
       | Ok _ -> Alcotest.fail "expected Session_idle for Tpl_group splice"
       | Error (_, err) ->
@@ -1127,7 +1126,7 @@ let test_splice_feedback_defaults_and_templates () =
       ~cables:
         [
           cable "idle-c" "group:builders.out.all_idle" "keeper:b.in.inbox";
-          cable "tick-c" "schedule:hourly.out.tick" "keeper:b.in.inbox";
+          cable "tick-c" "group:clock.out.all_idle" "keeper:b.in.inbox";
         ]
       ()
   in
@@ -1169,7 +1168,7 @@ let test_splice_feedback_defaults_and_templates () =
           ()
       | Ok _ ->
           Alcotest.fail
-            "Tpl_group splice with route_owner onto schedule.tick must be refused"
+            "Tpl_group splice with route_owner onto group.all_idle must be refused"
       | Error (_, err) ->
           Alcotest.failf
             "expected Commit_refused Refuse_incompatible_payload_refs, got %s"

@@ -50,8 +50,6 @@ type template = SD.module_template =
   | Tpl_goal
   | Tpl_fusion
   | Tpl_board
-  | Tpl_schedule
-  | Tpl_connector
   | Tpl_addon
   | Tpl_tool
   | Tpl_utility_join
@@ -65,8 +63,6 @@ let template_name = function
   | Tpl_goal -> "GOAL"
   | Tpl_fusion -> "FUSION"
   | Tpl_board -> "BOARD"
-  | Tpl_schedule -> "SCHEDULE"
-  | Tpl_connector -> "CONNECTOR"
   | Tpl_addon -> "ADDON"
   | Tpl_tool -> "TOOL"
   | Tpl_utility_join -> "UTILITY_JOIN"

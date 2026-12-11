@@ -49,7 +49,6 @@ val goal_phase_to_string : goal_phase -> string
 val goal_phase_of_string : string -> goal_phase option
 
 type trigger_fact =
-  | Turn_opened
   | Tool_called of { tool_name : string }
   | Tool_succeeded of { tool_name : string }
   | Tool_failed of { tool_name : string }
@@ -63,13 +62,11 @@ type trigger_fact =
       verdict : verdict;
       producer : string option;
     }
-  | Artifact_published
   | Addon_output_committed of { output_id : string }
   | Addon_action_completed of { action_id : string }
   | Group_all_idle
   | Patch_stalled
   | Barrier_released
-  | Quorum_settled
 
 val trigger_fact_to_string : trigger_fact -> string
 (** One label per fact for logs and projections; a tool, output or action
@@ -164,9 +161,7 @@ val out_ports_of_fact : trigger_fact -> Patchbay_first_class.out_port list
 (** The dedicated ports a fact fires, [Out_all] apart. A Goal moving to
     [Goal_verifying] fires [Out_goal_phase_changed] and [Out_goal_verifying];
     every Goal phase has its port. [Goal_criterion_reviewed] fires
-    [Out_goal_criterion_reviewed].
-    [Quorum_settled] and [Turn_opened] fire none: only [Out_all] carries
-    them. *)
+    [Out_goal_criterion_reviewed]. *)
 
 val out_port_matches_fact : Patchbay_first_class.out_port -> trigger_fact -> bool
 (** [Out_all] matches every fact except [Patch_stalled], which matches

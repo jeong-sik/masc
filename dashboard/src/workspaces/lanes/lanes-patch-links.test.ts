@@ -38,11 +38,7 @@ const MODULE_BY_KIND: Readonly<Record<ModuleKind, readonly (readonly [Omit<WireM
   VERIFIER: [[NO_IDS, OUTSIDE]],
   FUSION: [[{ ...NO_IDS, name: 'panel' }, OUTSIDE]],
   BOARD: [[NO_IDS, OUTSIDE], [{ ...NO_IDS, name: 'general' }, OUTSIDE]],
-  SCHEDULE: [[{ ...NO_IDS, name: 'nightly' }, OUTSIDE]],
-  CONNECTOR: [[{ ...NO_IDS, name: 'mail' }, OUTSIDE]],
   TOOL: [[{ ...NO_IDS, name: 'search' }, OUTSIDE]],
-  ARTIFACTS: [[NO_IDS, OUTSIDE]],
-  CANDLE: [[NO_IDS, OUTSIDE]],
   UTILITY: [[{ ...NO_IDS, name: 'gate-1' }, OUTSIDE]],
 }
 

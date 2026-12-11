@@ -24,10 +24,7 @@ import type { PatchbayRelayPatch_patch$key } from '../../__generated__/PatchbayR
 import { err, ok, type Result } from '../../lib/result'
 import type { PatchbayPatch } from './patchbay-model'
 
-/** A module that is not on the rack yet, asked for by kind. The server asks
- *  for its name when it is dropped. The server's list also has SCHEDULE,
- *  CONNECTOR, FUSION and BOARD, which the grammar is dropping: no screen
- *  offers them. */
+/** A module the operator can add from the rack. The server supplies its setup questions. */
 export type DockTemplate =
   | 'KEEPER'
   | 'GROUP'

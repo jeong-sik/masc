@@ -170,11 +170,7 @@ function decodeEnd(module: WireModule): Result<CableEnd, string> {
     case 'VERIFIER':
     case 'FUSION':
     case 'BOARD':
-    case 'SCHEDULE':
-    case 'CONNECTOR':
     case 'TOOL':
-    case 'ARTIFACTS':
-    case 'CANDLE':
     case 'UTILITY':
       return ok(OUTSIDE)
     default: {

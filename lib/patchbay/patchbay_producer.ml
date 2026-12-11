@@ -237,18 +237,14 @@ let addon_port_id : FC.out_port -> string option = function
   | FC.Out_all | FC.Out_turn_closed | FC.Out_task_submitted
   | FC.Out_task_created
   | FC.Out_task_claimed | FC.Out_task_started | FC.Out_task_done
-  | FC.Out_task_cancelled | FC.Out_verdict_approved | FC.Out_verdict_rejected
-  | FC.Out_artifact_published | FC.Out_group_all_idle | FC.Out_stalled
+  | FC.Out_task_cancelled | FC.Out_verdict_approved | FC.Out_verdict_rejected | FC.Out_group_all_idle | FC.Out_stalled
   | FC.Out_goal_phase_changed | FC.Out_goal_executing | FC.Out_goal_verifying
   | FC.Out_goal_awaiting_confirmation | FC.Out_goal_completed
   | FC.Out_goal_blocked | FC.Out_goal_paused | FC.Out_goal_dropped
   | FC.Out_goal_criterion_reviewed | FC.Out_fusion_settled
   | FC.Out_fusion_degraded | FC.Out_board_post_published
   | FC.Out_board_comment_published | FC.Out_board_upvoted
-  | FC.Out_schedule_tick | FC.Out_schedule_completed | FC.Out_schedule_failed
-  | FC.Out_connector_message_received | FC.Out_connector_mention_received
-  | FC.Out_tool_called | FC.Out_tool_succeeded | FC.Out_tool_failed
-  | FC.Out_candle_payout_recorded | FC.Out_utility_fire
+  | FC.Out_tool_called | FC.Out_tool_succeeded | FC.Out_tool_failed | FC.Out_utility_fire
   | FC.Out_switch_branch _ ->
       None
 
@@ -260,17 +256,14 @@ let witness_producers_for ({ owner; port } : FC.out_jack) =
     match owner with
     | FC.Mod_keeper k -> k
     | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
-    | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
-    | FC.Mod_connector _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_artifacts
-    | FC.Mod_candle | FC.Mod_utility _ ->
+    | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ ->
         "witness-keeper"
   in
   let tool_name =
     match owner with
     | FC.Mod_tool t -> t
     | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
-    | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
-    | FC.Mod_connector _ | FC.Mod_addon _ | FC.Mod_artifacts | FC.Mod_candle
+    | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_addon _
     | FC.Mod_utility _ ->
         "witness-tool"
   in
@@ -281,8 +274,7 @@ let witness_producers_for ({ owner; port } : FC.out_jack) =
           installation_id,
           Option.value (addon_port_id port) ~default:installation_id )
     | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
-    | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
-    | FC.Mod_connector _ | FC.Mod_tool _ | FC.Mod_artifacts | FC.Mod_candle
+    | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_tool _
     | FC.Mod_utility _ ->
         ("witness-run", "witness-addon", "witness-addon")
   in
@@ -290,18 +282,14 @@ let witness_producers_for ({ owner; port } : FC.out_jack) =
     match owner with
     | FC.Mod_goal (FC.Specific_goal g) -> g
     | FC.Mod_goal FC.All_goals | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_tasks
-    | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
-    | FC.Mod_connector _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_artifacts
-    | FC.Mod_candle | FC.Mod_utility _ ->
+    | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ ->
         "witness-goal"
   in
   let groups_of_keeper k =
     match owner with
     | FC.Mod_group gid when String.equal k keeper_name -> [ gid ]
     | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
-    | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
-    | FC.Mod_connector _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_artifacts
-    | FC.Mod_candle | FC.Mod_utility _ ->
+    | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ ->
         []
   in
   let witnesses =
@@ -382,9 +370,7 @@ let witness_producers_for ({ owner; port } : FC.out_jack) =
       | FC.Mod_group group_id ->
           [ Group_all_idle { event_id = "w-group-idle"; group_id } ]
       | FC.Mod_keeper _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
-      | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
-      | FC.Mod_connector _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_artifacts
-      | FC.Mod_candle | FC.Mod_utility _ ->
+      | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ ->
           [])
   in
   (groups_of_keeper, witnesses)

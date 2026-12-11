@@ -62,7 +62,6 @@ type patch_context = {
   known_goals : string list;
   known_fusions : FC.slug list;
   known_sub_boards : FC.slug list;
-  known_schedules : string list;
   known_tools : string list;
 }
 
@@ -72,8 +71,6 @@ type module_template =
   | Tpl_goal
   | Tpl_fusion
   | Tpl_board
-  | Tpl_schedule
-  | Tpl_connector
   | Tpl_addon
   | Tpl_tool
   | Tpl_utility_join
@@ -86,8 +83,6 @@ let module_template_to_string = function
   | Tpl_goal -> "goal"
   | Tpl_fusion -> "fusion"
   | Tpl_board -> "board"
-  | Tpl_schedule -> "schedule"
-  | Tpl_connector -> "connector"
   | Tpl_addon -> "addon"
   | Tpl_tool -> "tool"
   | Tpl_utility_join -> "utility_join"
@@ -95,7 +90,7 @@ let module_template_to_string = function
   | Tpl_utility_switch -> "utility_switch"
 
 let template_is_output_only = function
-  | Tpl_goal | Tpl_board | Tpl_schedule | Tpl_connector | Tpl_tool -> true
+  | Tpl_goal | Tpl_board | Tpl_tool -> true
   | Tpl_keeper
   | Tpl_group
   | Tpl_fusion
@@ -406,7 +401,6 @@ let group_out_options : intake_option list =
     opt FC.Out_task_created "작업 생성 (task_created)";
     opt FC.Out_verdict_approved "검증 승인 (verdict_approved)";
     opt FC.Out_verdict_rejected "검증 거절 (verdict_rejected)";
-    opt FC.Out_artifact_published "산출물 발행 (artifact_published)";
     opt FC.Out_turn_closed "턴 종료 (turn_closed)";
     opt FC.Out_group_all_idle "전원 대기 (all_idle)";
     opt FC.Out_stalled "정체 탈출 (stalled)";
@@ -426,7 +420,6 @@ let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
           opt FC.Out_task_created "작업 생성 (task_created)";
           opt FC.Out_verdict_approved "검증 승인 (verdict_approved)";
           opt FC.Out_verdict_rejected "검증 거절 (verdict_rejected)";
-          opt FC.Out_artifact_published "산출물 발행 (artifact_published)";
           opt FC.Out_stalled "정체 탈출 (stalled)";
         ]
   | FC.Mod_group _ -> group_out_options
@@ -470,17 +463,6 @@ let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
         opt FC.Out_board_comment_published "댓글 발행 (comment_published)";
         opt FC.Out_board_upvoted "추천 (upvoted)";
       ]
-  | FC.Mod_schedule _ ->
-      [
-        opt FC.Out_schedule_tick "시계 틱 (tick)";
-        opt FC.Out_schedule_completed "실행 완료 (completed)";
-        opt FC.Out_schedule_failed "실행 실패 (failed)";
-      ]
-  | FC.Mod_connector _ ->
-      [
-        opt FC.Out_connector_mention_received "멘션 수신 (mention_received)";
-        opt FC.Out_connector_message_received "메시지 수신 (message_received)";
-      ]
   | FC.Mod_addon { run_id; installation_id } -> (
       match find_addon_entry ctx ~run_id ~installation_id with
       | None -> [ opt FC.Out_all "전체 출력 (all)" ]
@@ -503,10 +485,6 @@ let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
         opt FC.Out_tool_failed "호출 실패 (failed)";
         opt FC.Out_tool_called "호출 시작 (called)";
       ]
-  | FC.Mod_artifacts ->
-      [ opt FC.Out_artifact_published "산출물 발행 (artifact_published)" ]
-  | FC.Mod_candle ->
-      [ opt FC.Out_candle_payout_recorded "보상 지급 (payout_recorded)" ]
   | FC.Mod_utility uid -> (
       match find_utility_decl ctx.utilities uid with
       | None -> []
@@ -631,11 +609,7 @@ let candidate_in_options (ctx : patch_context) (addr : FC.module_addr) =
   | FC.Mod_tasks
   | FC.Mod_verifier
   | FC.Mod_board _
-  | FC.Mod_schedule _
-  | FC.Mod_connector _
-  | FC.Mod_tool _
-  | FC.Mod_artifacts
-  | FC.Mod_candle ->
+  | FC.Mod_tool _ ->
       In_output_only
 
 let baseline_layout (ctx : patch_context) =
@@ -699,11 +673,7 @@ let concrete_card_in_jacks (ctx : patch_context) (dst_addr : FC.module_addr) :
   | FC.Mod_tasks
   | FC.Mod_verifier
   | FC.Mod_board _
-  | FC.Mod_schedule _
-  | FC.Mod_connector _
-  | FC.Mod_tool _
-  | FC.Mod_artifacts
-  | FC.Mod_candle ->
+  | FC.Mod_tool _ ->
       Card_in_finite []
 
 let check_candidate_cable_pairs ~(cables : BL.cable_edge list)
@@ -1017,8 +987,6 @@ let evaluate_target_compatibility ~(ctx : patch_context)
                 | Tpl_group
                 | Tpl_goal
                 | Tpl_board
-                | Tpl_schedule
-                | Tpl_connector
                 | Tpl_addon
                 | Tpl_tool
                 | Tpl_utility_join
@@ -1332,39 +1300,6 @@ let template_identity_questions (ctx : patch_context) (tpl : module_template) =
               };
         };
       ]
-  | Tpl_schedule ->
-      [
-        {
-          field_id = "schedule_id";
-          prompt_ko = "시계/스케줄 ID";
-          required = true;
-          kind =
-            Q_ident
-              {
-                placeholder = "nightly-audit";
-                suggestions = ctx.known_schedules;
-              };
-        };
-      ]
-  | Tpl_connector ->
-      [
-        {
-          field_id = "connector_kind";
-          prompt_ko = "외부 채널 입력 선택";
-          required = true;
-          kind =
-            Q_select_one
-              {
-                options =
-                  [
-                    { key = "slack"; label = "Slack" };
-                    { key = "discord"; label = "Discord" };
-                    { key = "broadcast"; label = "Broadcast" };
-                  ];
-                default_key = Some "slack";
-              };
-        };
-      ]
   | Tpl_addon ->
       [
         {
@@ -1635,8 +1570,6 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
         | Tpl_keeper
         | Tpl_goal
         | Tpl_board
-        | Tpl_schedule
-        | Tpl_connector
         | Tpl_tool
         | Tpl_utility_join
         | Tpl_utility_gate ->
@@ -2060,12 +1993,10 @@ let resolve_in_port_choice (target : FC.module_addr) ~port_key ~answers =
       | FC.Mod_verifier
       | FC.Mod_fusion _
       | FC.Mod_board _
-      | FC.Mod_schedule _
-      | FC.Mod_connector _
+
       | FC.Mod_addon _
       | FC.Mod_tool _
-      | FC.Mod_artifacts
-      | FC.Mod_candle
+
       | FC.Mod_utility _ ),
       _ ) -> (
       let raw =
@@ -2090,12 +2021,8 @@ let resolve_out_port_choice (owner : FC.module_addr) ~port_key =
     | FC.Mod_verifier
     | FC.Mod_fusion _
     | FC.Mod_board _
-    | FC.Mod_schedule _
-    | FC.Mod_connector _
     | FC.Mod_addon _
     | FC.Mod_tool _
-    | FC.Mod_artifacts
-    | FC.Mod_candle
     | FC.Mod_utility _ ->
         port_key
   in
@@ -2195,25 +2122,6 @@ let resolve_template_module (ctx : patch_context) (tpl : module_template)
             | Ok a -> Ok (a, None)
             | Error detail ->
                 Error (Invalid_answer { field_id = "board_scope"; detail }))
-  | Tpl_schedule ->
-      Result.bind (get_string_answer ~required:true "schedule_id" answers)
-        (fun raw ->
-          match FC.parse_module_addr ("schedule:" ^ raw) with
-          | Ok a -> Ok (a, None)
-          | Error detail ->
-              Error (Invalid_answer { field_id = "schedule_id"; detail }))
-  | Tpl_connector ->
-      Result.bind (get_string_answer ~required:true "connector_kind" answers)
-        (fun raw ->
-          match FC.connector_kind_of_string raw with
-          | Some k -> Ok (FC.Mod_connector k, None)
-          | None ->
-              Error
-                (Invalid_answer
-                   {
-                     field_id = "connector_kind";
-                     detail = "expected discord, slack, or broadcast";
-                   }))
   | Tpl_addon ->
       Result.bind (get_string_answer ~required:true "run_id" answers)
         (fun run_id ->
@@ -2741,8 +2649,6 @@ let commit_drop ~(ctx : patch_context) ~(asked_fields : string list)
             | Tpl_goal
             | Tpl_fusion
             | Tpl_board
-            | Tpl_schedule
-            | Tpl_connector
             | Tpl_tool
             | Tpl_utility_join
             | Tpl_utility_gate ->
@@ -2756,8 +2662,6 @@ let commit_drop ~(ctx : patch_context) ~(asked_fields : string list)
             | Tpl_goal
             | Tpl_fusion
             | Tpl_board
-            | Tpl_schedule
-            | Tpl_connector
             | Tpl_tool
             | Tpl_utility_gate
             | Tpl_utility_switch ->

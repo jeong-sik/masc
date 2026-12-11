@@ -91,11 +91,21 @@ let atoms_before_sent_from_stay_as_they_are () =
   let messages = history_with_tool_bodies [ body 0; body 1; body 2 ] in
   let _, atom_count = Window.annotate messages in
   let sent_from = Window.first_atom_at_or_after messages ~message_index:2 in
+  let unsent = List.filteri (fun i _ -> i < 2) messages in
+  let unsent_measured = ref 0 in
+  let counting measure (message : Types.message) =
+    if List.exists (fun (u : Types.message) -> u.content == message.content) unsent
+    then incr unsent_measured;
+    measure message
+  in
   let plan sent_from =
-    Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~sent_from
+    Demotion.plan ~measure_wire_bytes:(counting stored_wire_bytes)
+      ~measure_message_bytes:(counting measure_message_bytes) ~sent_from
       ~demote_before:atom_count messages
   in
-  let whole = plan 0 and from_sent = plan sent_from in
+  let from_sent = plan sent_from in
+  Alcotest.(check int) "no message before the first sent atom is measured" 0 !unsent_measured;
+  let whole = plan 0 in
   Alcotest.(check int) "a plan over every atom demotes all three results" 3
     (List.length whole.Demotion.pending);
   Alcotest.(check int) "the plan from the first sent atom demotes the two it sends" 2

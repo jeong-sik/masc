@@ -1835,17 +1835,9 @@ let project_range_start_with_anchor
       start
       messages
   =
-  let first_atom, allow_empty_history =
-    match start with
-    | From_covered { end_atom; working_state = _ } -> end_atom, true
-    | Past_librarian_point { accepted = seed; _ } | From_seed seed ->
-      ( Keeper_carried_front.clamp_seed ~atom_count seed
-      , Model_input_front.permits_empty seed.Keeper_carried_front.front )
-    | From_turn_boundary (Keeper_carried_front.Turn_boundary { end_atom }) ->
-      Keeper_carried_front.clamp ~atom_count end_atom, false
-    | From_turn_boundary (Keeper_carried_front.Turn_boundary_unknown _) ->
-      Keeper_carried_front.newest_atom ~atom_count, false
-  in
+  (* The same first atom the composition planned from: the plan leaves the
+     atoms before it unmeasured because this projection never sends them. *)
+  let first_atom, allow_empty_history = projection_start ~atom_count start in
   let anchor_ahead =
     match compaction_anchor with
     | Some anchor
@@ -2114,9 +2106,11 @@ let compose_carried_model_input_internal
          , applied_demote_before ~base_path ~demote_before:refused_atom_count ))
   in
   (* What the plan cost (RFC keeper-checkpoint-cost-follows-what-a-turn-touches,
-     S3c2d). The plan measures the messages from [first_atom] up to
-     [demote_before]: the projection below opens at that same atom, so a
-     message before it is never sent and the plan leaves it unmeasured. *)
+     S3c2d). The plan demotes results from [first_atom] up to [demote_before]:
+     the projection below opens at that same atom, so a message before it is
+     never sent and the plan leaves it unmeasured. The preview fallback of a
+     size-refusal resend still walks every closed message below
+     [demote_before]; that resend is rare and its time is in [plan_ms]. *)
   let plan_cost =
     let plan_ms = Mtime.Span.to_float_ns (Mtime.span plan_started (Mtime_clock.now ())) /. 1_000_000. in
     let below bound =

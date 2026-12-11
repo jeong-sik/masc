@@ -264,7 +264,9 @@ describe('a flow row says which of its wakes a Keeper has not taken yet', () => 
   const queuedOf = (list: ReturnType<typeof listOf>) =>
     list.on.map((row) => [
       row.id,
-      row.stages.flatMap((stage) => stage.stations.map((station) => [station.address, station.queued])),
+      row.tracks
+        .flatMap((track) => track.stages)
+        .flatMap((stage) => stage.stations.map((station) => [station.address, station.queued])),
       row.queuedElsewhere,
     ])
 
@@ -295,7 +297,7 @@ describe('a flow row says which of its wakes a Keeper has not taken yet', () => 
       queuedRead([queuedWake({ patchId: 'other' })]),
     )
     const k1 = (rowId: string) =>
-      list.on.find((row) => row.id === rowId)?.stages[1]?.stations[0]?.queued?.count ?? null
+      list.on.find((row) => row.id === rowId)?.tracks[0]?.stages[1]?.stations[0]?.queued?.count ?? null
     expect([k1('handoff'), k1('other')]).toEqual([null, 1])
   })
 

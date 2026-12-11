@@ -109,6 +109,15 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* One line of a row: the modules the patch's cables join, with the cables of that line that join no two
+   neighbouring stages under it. A patch that runs separate hand-offs draws one line for each. */
+.ln-flow-track {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
 /* Stages read left to right; the modules of one stage sit side by side. A row that runs out of room wraps
    whole stations, and the arrow starts the line a stage wrapped onto. The arrow in front of a stage is drawn
    from the cables that reach it (lanes-flow-hops.ts), so it is an element of the stage, not a separator. */

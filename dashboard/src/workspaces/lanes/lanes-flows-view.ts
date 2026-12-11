@@ -1,13 +1,15 @@
 /**
  * The 흐름 section of `Lanes → 목록`: one row per saved patch (`lanes-flows.ts`), each opening that patch on
- * the rack. A patch that is switched off wakes nobody, so it is folded under the rows that are on.
+ * the rack. A row draws one line for each track of the patch (the modules its cables join) and one line for
+ * the modules no cable touches. A patch that is switched off wakes nobody, so it is folded under the rows
+ * that are on.
  */
 
 import { html } from '../../lib/html'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
 import type { Rack } from '../runtime/addon-rack'
 import type { GoalItem } from '../work/types'
-import type { FlowArrival, FlowSideKind } from './lanes-flow-hops'
+import type { FlowArrival, FlowCableGroup, FlowSideKind } from './lanes-flow-hops'
 import { buildFlowList, type FlowRow, type FlowStation } from './lanes-flows'
 import type { LaneActivity } from './lanes-model'
 import { addonAct, LampFace, ModuleLamps } from './module-lamps'
@@ -107,12 +109,38 @@ function StageArrival(props: { readonly arrival: FlowArrival }) {
   }
 }
 
-/** Where a cable that joins no two neighbouring stages runs. */
+/** One module of a row: its name, its lamp, and the wakes still in its queue. */
+function StationBox(props: { readonly station: FlowStation }) {
+  const { station } = props
+  return html`
+    <span className="ln-flow-station">
+      <span className="ln-flow-station-name">${station.title}</span>
+      <${StationLamp} station=${station} />
+      ${station.queued !== null && html`
+        <span className="ln-flow-queued tnum" title=${QUEUED_WAKES_TEXT.hint}>${station.queued.word}</span>
+      `}
+    </span>
+  `
+}
+
+/** Where a cable that joins no two neighbouring stages of its track runs. */
 const SIDE_WORDS: Readonly<Record<FlowSideKind, string>> = {
   back: '되돌아가는 케이블',
   within: '같은 단계 케이블',
   skips: '건너뛰는 케이블',
-  unplaced: '배치에 없는 케이블',
+}
+
+/** The cables the layout does not place: they are on no track. */
+const UNPLACED_CABLES_WORD = '배치에 없는 케이블'
+
+/** How many cables a group holds and, on a patch that is on, what they are doing. */
+function cableGroupText(word: string, group: FlowCableGroup): string {
+  return `${word} ${group.cableCount}${group.signal === null ? '' : ` · ${group.signal.word}`}`
+}
+
+/** A list's name, with which track of the row it belongs to when the row draws more than one. */
+function trackLabel(label: string, index: number, trackCount: number): string {
+  return trackCount === 1 ? label : `${label} ${index + 1}/${trackCount}`
 }
 
 const OPEN_PATCH_HINT = '패치베이에서 이 패치 열기'
@@ -156,37 +184,59 @@ function FlowRowView(props: { readonly row: FlowRow; readonly onOpen: (patchId: 
           `}
           ${status.silent !== null && html`<span className="ln-pill tnum" data-tone="warn">${status.silent}</span>`}
         </span>
-        ${row.stages.length > 0 && html`
-          <ol className="ln-flow-stages" role="list" aria-label=${`${row.name} 단계`}>
-            ${row.stages.map((stage) => html`
-              <li key=${stage.key} className="ln-flow-stage">
-                <${StageArrival} arrival=${stage.arrival} />
-                ${stage.stations.map((station) => html`
-                  <span key=${station.address} className="ln-flow-station">
-                    <span className="ln-flow-station-name">${station.title}</span>
-                    <${StationLamp} station=${station} />
-                    ${station.queued !== null && html`
-                      <span className="ln-flow-queued tnum" title=${QUEUED_WAKES_TEXT.hint}>${station.queued.word}</span>
-                    `}
-                  </span>
-                `)}
-              </li>
-            `)}
-          </ol>
-        `}
-        ${row.sides.length > 0 && html`
-          <ul className="ln-flow-sides" role="list" aria-label=${`${row.name} 단계를 잇지 않는 케이블`} data-testid=${`lanes-flow-sides-${row.id}`}>
-            ${row.sides.map((side) => html`
-              <li
-                key=${side.kind}
-                className="ln-flow-side"
-                data-kind=${side.kind}
-                data-state=${side.signal === null ? 'off' : side.signal.state}
+        ${row.tracks.map((track, index) => html`
+          <div key=${track.key} className="ln-flow-track">
+            <ol
+              className="ln-flow-stages"
+              role="list"
+              aria-label=${trackLabel(`${row.name} 단계`, index, row.tracks.length)}
+            >
+              ${track.stages.map((stage) => html`
+                <li key=${stage.key} className="ln-flow-stage">
+                  <${StageArrival} arrival=${stage.arrival} />
+                  ${stage.stations.map((station) => html`<${StationBox} key=${station.address} station=${station} />`)}
+                </li>
+              `)}
+            </ol>
+            ${track.sides.length > 0 && html`
+              <ul
+                className="ln-flow-sides"
+                role="list"
+                aria-label=${trackLabel(`${row.name} 단계를 잇지 않는 케이블`, index, row.tracks.length)}
               >
-                ${SIDE_WORDS[side.kind]} ${side.cableCount}${side.signal === null ? '' : ` · ${side.signal.word}`}
-              </li>
+                ${track.sides.map((side) => html`
+                  <li
+                    key=${side.kind}
+                    className="ln-flow-side"
+                    data-kind=${side.kind}
+                    data-state=${side.signal === null ? 'off' : side.signal.state}
+                  >
+                    ${cableGroupText(SIDE_WORDS[side.kind], side)}
+                  </li>
+                `)}
+              </ul>
+            `}
+          </div>
+        `)}
+        ${row.loose.length > 0 && html`
+          <ul
+            className="ln-flow-stages"
+            role="list"
+            aria-label=${`${row.name} 케이블이 닿지 않는 모듈`}
+            data-testid=${`lanes-flow-loose-${row.id}`}
+          >
+            ${row.loose.map((station) => html`
+              <li key=${station.address} className="ln-flow-stage"><${StationBox} station=${station} /></li>
             `)}
           </ul>
+        `}
+        ${row.unplaced !== null && html`
+          <span
+            className="ln-flow-side"
+            data-kind="unplaced"
+            data-state=${row.unplaced.signal === null ? 'off' : row.unplaced.signal.state}
+            data-testid=${`lanes-flow-unplaced-${row.id}`}
+          >${cableGroupText(UNPLACED_CABLES_WORD, row.unplaced)}</span>
         `}
         ${row.missing.length > 0 && html`
           <span className="ln-flow-missing" data-testid=${`lanes-flow-missing-${row.id}`}>${row.missing.join(' · ')}</span>

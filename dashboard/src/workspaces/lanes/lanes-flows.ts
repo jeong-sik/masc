@@ -4,7 +4,8 @@
  * A flow is a patch file, nothing else. Its name and kind come from the patch, its stages from the layout the
  * server works out for it, and its state sentence from `readPatchStatus`, the same sentence the rack prints for
  * the patch it shows. The row of a switched-off patch leaves out that reading's passing and held counts, as its
- * arrows do, while the rack keeps them. The arrow in front of a stage and the cables that join no two
+ * arrows do, while the rack keeps them. The tracks a row is drawn in (the modules its cables join, one line
+ * each), the modules no cable touches, the arrow in front of a stage and the cables that join no two
  * neighbouring stages come from `lanes-flow-hops.ts`.
  *
  * Each module on a stage carries the lamp the list already has for it: a Keeper's ACT lamp from the roster, a
@@ -19,7 +20,7 @@
 import type { GoalItem } from '../work/types'
 import { modulesOf, type Rack, type RackLamp } from '../runtime/addon-rack'
 import { LANE_ARCHETYPE_META } from './lane-identity'
-import { readFlowHops, type FlowArrival, type FlowSide } from './lanes-flow-hops'
+import { readFlowHops, type FlowArrival, type FlowCableGroup, type FlowSide } from './lanes-flow-hops'
 import type { LaneActivity } from './lanes-model'
 import {
   flowQueued,
@@ -37,6 +38,7 @@ import {
   type PatchbayGateState,
   type PatchbayGroup,
   type PatchbayPatch,
+  type PatchbayPlacedModule,
   type PatchbayRefusedFile,
   type PatchbaySnapshot,
   type PatchbayUtility,
@@ -66,12 +68,20 @@ export interface FlowStation {
 /** A station before the queued wakes are counted for it. */
 type BareStation = Pick<FlowStation, 'address' | 'title' | 'lamp'>
 
-/** One stage of a flow, left to right as the rack draws it. */
+/** One stage of a track, left to right as the rack draws it. */
 export interface FlowStage {
   readonly key: string
   /** What the cables from the stage before are doing: the arrow drawn in front of this stage. */
   readonly arrival: FlowArrival
   readonly stations: readonly FlowStation[]
+}
+
+/** The modules of a flow that its cables join, directly or through one another: one line of the row. */
+export interface FlowTrack {
+  readonly key: string
+  readonly stages: readonly FlowStage[]
+  /** The track's cables that do not run from one of its stages to the next, by where they run. */
+  readonly sides: readonly FlowSide[]
 }
 
 export interface FlowRow {
@@ -83,10 +93,12 @@ export interface FlowRow {
   readonly status: PatchStatusParts
   /** What the newest signal on any of its cables was about (a Task id, a Goal id…); null when none was kept. */
   readonly lastSubjectKey: string | null
-  /** Empty when the server sent no layout for the patch. */
-  readonly stages: readonly FlowStage[]
-  /** The cables that do not run from one stage to the next, by where they run. Empty without a layout. */
-  readonly sides: readonly FlowSide[]
+  /** One track for each run of modules that shares no cable with another. Empty when the server sent no layout. */
+  readonly tracks: readonly FlowTrack[]
+  /** The modules no cable of the patch touches, as the rack reads them. Empty without a layout. */
+  readonly loose: readonly FlowStation[]
+  /** The cables the layout does not place; null when there is none, and without a layout. */
+  readonly unplaced: FlowCableGroup | null
   /** Modules the patch names that their source does not hold, in words. */
   readonly missing: readonly string[]
   /**
@@ -250,18 +262,22 @@ function rowOf(
     drawnReceivers.add(key)
     return flowQueued(queued.byReceiver.get(key) ?? [], input.nowSec)
   }
-  const stages: FlowStage[] = (hops?.stages ?? []).map(({ bay, arrival }) => ({
-    key: bay.bayId,
-    arrival,
-    stations: [...bay.modules]
-      .sort((a, b) => a.slotIndex - b.slotIndex)
-      .map((placed) => ({
-        ...stationOf(placed.address, input, groupById, utilById, groupNameById, gateContext),
-        queued: stationQueued(placed.address),
-      })),
+  const stationAt = (placed: PatchbayPlacedModule): FlowStation => ({
+    ...stationOf(placed.address, input, groupById, utilById, groupNameById, gateContext),
+    queued: stationQueued(placed.address),
+  })
+  const tracks: FlowTrack[] = (hops?.tracks ?? []).map((track) => ({
+    key: track.key,
+    stages: track.stages.map(({ bay, arrival }) => ({ key: bay.bayId, arrival, stations: bay.modules.map(stationAt) })),
+    sides: track.sides,
   }))
+  const loose = (hops?.loose ?? []).map(stationAt)
   const missing = [
-    ...new Set(stages.flatMap((stage) => stage.stations.map(missingText)).filter((text) => text !== null)),
+    ...new Set(
+      [...tracks.flatMap((track) => track.stages.flatMap((stage) => stage.stations)), ...loose]
+        .map(missingText)
+        .filter((text) => text !== null),
+    ),
   ]
   const queuedElsewhere = flowQueued(
     [
@@ -284,8 +300,9 @@ function rowOf(
       nowSec: input.nowSec,
     }),
     lastSubjectKey: newestSubject(patch),
-    stages,
-    sides: hops?.sides ?? [],
+    tracks,
+    loose,
+    unplaced: hops?.unplaced ?? null,
     missing,
     queuedElsewhere,
   }

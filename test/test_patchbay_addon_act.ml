@@ -161,7 +161,7 @@ let live_instance config =
 
 (* A task submission carrying one revision of the task. *)
 let submitted ~task ~revision : Patchbay_signal.trigger_envelope =
-  { event_id = "ev-" ^ task ^ "-" ^ revision
+  { causes = []; event_id = "ev-" ^ task ^ "-" ^ revision
   ; source = Patchbay_first_class.Mod_tasks
   ; subject_key = task
   ; fact = Patchbay_signal.Task_submitted
@@ -318,7 +318,7 @@ let test_a_completion_published_twice_is_delivered_once () =
     let item = List.hd (carried ~config_root) in
     let pointer = member "refs" item |> Yojson.Safe.Util.to_list |> List.hd in
     let again : Patchbay_signal.trigger_envelope =
-      { event_id = text "event_id" item
+      { causes = []; event_id = text "event_id" item
       ; source = Patchbay_first_class.Mod_addon { run_id = "desk"; installation_id = "composer" }
       ; subject_key = text "subject_key" item
       ; fact = Patchbay_signal.Addon_action_completed { action_id = "compose" }

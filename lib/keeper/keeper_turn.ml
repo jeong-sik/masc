@@ -1338,6 +1338,7 @@ let run_keeper_invocation_turn_admitted
   =
   let base_path = ctx.config.base_path in
   let name = Keeper_invocation_contract.direct_message_target_name direct_message in
+  Patchbay_runtime.with_turn_causality ~keeper_name:name (fun () ->
   (* The turn's number is spent with the Owner before the observation names
      it and before the body writes under it (#52839). *)
   match Keeper_turn_allocation.allocate ~config:ctx.config ~keeper_name:name with
@@ -1426,7 +1427,7 @@ let run_keeper_invocation_turn_admitted
   | exception exn ->
     let backtrace = Printexc.get_raw_backtrace () in
     finish Keeper_transition_audit.Turn_failed;
-    Printexc.raise_with_backtrace exn backtrace
+    Printexc.raise_with_backtrace exn backtrace)
 ;;
 
 let handle_keeper_msg_admitted

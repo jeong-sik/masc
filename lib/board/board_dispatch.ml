@@ -237,6 +237,10 @@ let ensure_flusher_actor store =
       loop ()
 
 
+type content_creation = New_post of Board.post | New_comment of Board.comment
+let content_creation_observer : (content_creation -> unit) Atomic.t = Atomic.make ignore
+let set_content_creation_observer f = Atomic.set content_creation_observer f
+
 let board_signal_hook : (addressed_board_signal -> unit) option Atomic.t =
   Atomic.make None
 
@@ -513,6 +517,7 @@ let emit_post_created ~(audience : Board.audience) (post : Board.post) =
 
 let notify_post_creation (creation : Board.post_creation) =
   try
+    (Atomic.get content_creation_observer) (New_post creation.post);
     emit_post_created ~audience:creation.audience creation.post;
     Ok creation
   with
@@ -890,6 +895,7 @@ let add_comment_with_unresolved ~reader ~post_id ~author ~content ?parent_id
        with
       | Ok creation ->
           let comment = creation.comment in
+          (Atomic.get content_creation_observer) (New_comment comment);
           let cid = Board.Comment_id.to_string comment.id in
           let auth = Board.Agent_id.to_string comment.author in
           (match Board.read_post store ~post_id with

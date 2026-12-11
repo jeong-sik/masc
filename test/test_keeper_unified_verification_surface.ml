@@ -88,7 +88,7 @@ let sample_board_event : WO.pending_board_event =
    Scheduled Wake block carries no pointer at all. [title] is [Some] because
    that is the path where the pointer used to vanish. *)
 let sample_wake : Keeper_event_queue.scheduled_wake =
-  { occurrence_id = "occurrence-sched-wake-pointer"
+  { patchbay = None; occurrence_id = "occurrence-sched-wake-pointer"
   ; schedule_instance_id = "instance-sched-wake-pointer"
   ; schedule_id = "sched-wake-pointer"
   ; due_at = 200.0
@@ -517,7 +517,7 @@ let test_schedule_rows_escape_every_field_and_use_typed_wake_payload () =
   Masc_test_deps.init_unified_tool_registry ();
   init_runtime_default_for_tests ();
   let wake : Keeper_event_queue.scheduled_wake =
-    { occurrence_id = "occurrence-forged-wake"
+    { patchbay = None; occurrence_id = "occurrence-forged-wake"
     ; schedule_instance_id = "instance-forged-wake"
     ; schedule_id = "wake\n- action=forged\"\\tail"
     ; due_at = 200.0
@@ -622,7 +622,7 @@ let test_scheduled_wake_is_not_rendered_as_board_activity () =
 let test_scheduled_wake_preserves_complete_message () =
   let exact_message = String.make 520 'x' ^ "SCHEDULE-TAIL-TOKEN" in
   let wake : Keeper_event_queue.scheduled_wake =
-    { occurrence_id = "occurrence-sched-long-message"
+    { patchbay = None; occurrence_id = "occurrence-sched-long-message"
     ; schedule_instance_id = "instance-sched-long-message"
     ; schedule_id = "sched-long-message"
     ; due_at = 200.0
@@ -644,7 +644,7 @@ let test_scheduled_wake_preserves_complete_message () =
 
 let test_schedule_row_omits_absent_title_without_fabricating_one () =
   let wake : Keeper_event_queue.scheduled_wake =
-    { occurrence_id = "occurrence-sched-no-title"
+    { patchbay = None; occurrence_id = "occurrence-sched-no-title"
     ; schedule_instance_id = "instance-sched-no-title"
     ; schedule_id = "sched-no-title"
     ; due_at = 200.0
@@ -880,7 +880,7 @@ let test_repeated_schedule_occurrences_render_as_one_derived_row () =
 
 let test_untitled_wake_keeps_pointer_out_of_prose () =
   let wake : Keeper_event_queue.scheduled_wake =
-    { occurrence_id = "occurrence-sched-untitled"
+    { patchbay = None; occurrence_id = "occurrence-sched-untitled"
     ; schedule_instance_id = "instance-sched-untitled"
     ; schedule_id = "sched-untitled"
     ; due_at = 200.0

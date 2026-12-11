@@ -1388,7 +1388,7 @@ let test_fresh_lane_serves_queued_schedule_wake_after_warmup () =
         ; arrived_at = 1234.5
         ; payload =
             Keeper_event_queue.Schedule_due
-              { occurrence_id = "schedule-due:fresh-lane-occurrence"
+              { patchbay = None; occurrence_id = "schedule-due:fresh-lane-occurrence"
               ; schedule_instance_id = "fresh-lane-instance"
               ; schedule_id = "fresh-lane-schedule"
               ; due_at = 1200.0

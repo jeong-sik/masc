@@ -145,6 +145,8 @@ let run_keeper_cycle
       ()
   : (turn_success, turn_failure) result
   =
+  let selected = Keeper_heartbeat_source_batch.selections (Keeper_heartbeat_source_batch.sources turn_input) in
+  Patchbay_runtime.with_selected_turn_causality ~keeper_name:meta.name selected (fun () ->
   let wake = Keeper_heartbeat_source_batch.wake turn_input in
   let continuation_channel = continuation_channel_of_wake wake in
   match
@@ -632,10 +634,9 @@ let run_keeper_cycle
                     and exhausted the request window. Persisted user content is utterances
                     only (wake marker, answered Asks, and HITL resolutions). *)
                  let turn_started, carry_block =
-                   Patchbay_runtime.on_keeper_turn_started
-                     ~config
-                     ~keeper_name:meta.name
-                     ~turn:preparation_turn_ref
+                   Patchbay_runtime.on_keeper_turn_started_with_sources
+                     ~config ~keeper_name:meta.name ~turn:preparation_turn_ref
+                     selected
                  in
                  patchbay_turn := Some turn_started;
                  (* The first request of a turn sends the projection whenever
@@ -1374,5 +1375,5 @@ let run_keeper_cycle
      | exception e ->
        let backtrace = Printexc.get_raw_backtrace () in
        finish_observation (Some Keeper_transition_audit.Turn_failed);
-       Printexc.raise_with_backtrace e backtrace)
+       Printexc.raise_with_backtrace e backtrace))
 ;;

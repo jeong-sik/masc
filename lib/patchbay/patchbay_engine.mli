@@ -36,6 +36,7 @@ type cable_ref = { ref_patch_id : string; ref_cable_id : string }
 type wake_receipt = {
   primary : cable_ref;
   also_via : cable_ref list;
+  active_via : cable_ref list;
   event : Patchbay_signal.trigger_envelope;
 }
 (** One event at one Keeper. [primary] delivered its strongest wake mode.
@@ -53,9 +54,19 @@ type keeper_wake = {
   patch_id : string;
   cable_id : string;
   also_via : cable_ref list;
+  active_via : cable_ref list;
 }
 
 val receipt_of_wake : keeper_wake -> wake_receipt
+
+val envelope_to_yojson : Patchbay_signal.trigger_envelope -> Yojson.Safe.t
+val envelope_of_yojson : ctx:string -> Yojson.Safe.t -> (Patchbay_signal.trigger_envelope, string) result
+val roots_of_event : Patchbay_signal.trigger_envelope -> Patchbay_signal.causal_root list
+val causal_roots_to_yojson : Patchbay_signal.causal_root list -> Yojson.Safe.t
+val causal_roots_of_yojson : Yojson.Safe.t -> (Patchbay_signal.causal_root list, string) result
+val admitted_causes : keeper_name:string -> active:bool -> wake_receipt -> Patchbay_signal.causal_root list
+(** Snapshot the upstream event(s) at admission. An active wake records the
+    cables through which the event actually reached this recipient. *)
 
 type dispatched_effect =
   | Wake_keeper of keeper_wake
@@ -102,7 +113,7 @@ type dispatched_effect =
 type state
 
 type delivery_target =
-  | Keeper of { name : string; wake : Patchbay_first_class.wake_mode; also_via : cable_ref list; due_at : float option }
+  | Keeper of { name : string; wake : Patchbay_first_class.wake_mode; also_via : cable_ref list; active_via : cable_ref list; due_at : float option }
   | Addon_refresh of { run_id : string; installation_id : string }
   | Addon_observation of { run_id : string; installation_id : string; instance_id : string }
   | Addon_act of {
@@ -121,6 +132,20 @@ type pending_delivery = private {
   target : delivery_target;
   status : delivery_status;
 }
+
+type source_owner = Owner_in_backlog | Owner_at_event of string option
+type pending_source = private {
+  sequence : int;
+  observed_at : float;
+  owner : source_owner;
+  envelope : Patchbay_signal.trigger_envelope;
+}
+val remember_task_output : state -> keeper_name:string -> task_id:string -> revision_digest:string -> state * bool
+val enqueue_source : state -> now:float -> owner:source_owner -> Patchbay_signal.trigger_envelope -> state
+val first_source : state -> pending_source option
+val take_source : state -> int -> state option
+(** Remove precisely the current first source; route and stage its deliveries
+    in the same durable state change. *)
 
 type goal_replay = New_event | Already_routed | Identity_conflict
 
@@ -213,6 +238,12 @@ val heard_at :
   Patchbay_first_class.module_addr list
 (** Ordered deduplicated module addresses where [trigger_envelope] is heard
     ([RFC-patchbay-stages-first-class-modules-across-bays] §2.2). *)
+
+val has_matching_source :
+  patches:Patchbay_toml.patch_doc list ->
+  eval_gate:(Patchbay_signal.gate_condition -> bool) ->
+  rosters:group_roster list ->
+  Patchbay_signal.trigger_envelope -> bool
 
 val step_trigger :
   patches:Patchbay_toml.patch_doc list ->

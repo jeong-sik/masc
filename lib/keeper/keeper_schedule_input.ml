@@ -1,0 +1,75 @@
+open Result.Syntax
+
+let keeper_queue_urgency_of_schedule_urgency = function
+  | Schedule_supported_kinds.Keeper_wake_immediate -> Keeper_event_queue.Immediate
+  | Schedule_supported_kinds.Keeper_wake_normal -> Keeper_event_queue.Normal
+  | Schedule_supported_kinds.Keeper_wake_low -> Keeper_event_queue.Low
+;;
+
+let keeper_name payload =
+  let* keeper_name =
+    Schedule_payload_projection.body_required_string payload "keeper_name"
+  in
+  if Schedule_supported_kinds.valid_keeper_wake_target_name keeper_name
+  then Ok keeper_name
+  else
+    Error
+      (Schedule_supported_kinds.keeper_wake_target_name_error ~field:"keeper_name")
+;;
+
+let body_keeper_wake_urgency payload =
+  let* raw = Schedule_payload_projection.body_optional_string payload "urgency" in
+  match raw with
+  | None -> Ok None
+  | Some value ->
+    let* urgency = Schedule_supported_kinds.keeper_wake_urgency_of_string value in
+    Ok (Some urgency)
+;;
+
+let for_occurrence
+      ~(request : Schedule_domain.schedule_request)
+      ~occurrence_id ~due_at ~arrived_at
+  =
+  let* kind, payload =
+    Schedule_payload_projection.dispatch_view_detailed request
+    |> Result.map_error Schedule_payload_projection.dispatch_rejection_message
+  in
+  let* () = match kind with
+    | Schedule_payload_projection.Keeper_wake -> Ok ()
+    | Schedule_payload_projection.Lane_act -> Error "schedule is not a keeper wake"
+  in
+  let* keeper_name = keeper_name payload in
+  let* message = Schedule_payload_projection.body_required_string payload "message" in
+  let* title = Schedule_payload_projection.body_optional_string payload "title" in
+  let* result_delivery = Schedule_payload_projection.body_result_delivery payload in
+  let* urgency = body_keeper_wake_urgency payload in
+  (* DET-OK: absent schema-v1 urgency uses the dispatch contract default;
+     invalid urgency was rejected by the shared decoder above. *)
+  let urgency = urgency
+    |> Option.value ~default:Schedule_supported_kinds.default_keeper_wake_urgency
+    |> keeper_queue_urgency_of_schedule_urgency
+  in
+  let* patchbay = match request.source, request.requested_by.kind with
+    | Schedule_domain.System_request, Schedule_domain.System ->
+        let* receipt = Schedule_payload_projection.patchbay_wake_receipt request in
+        (match receipt with
+         | Some r when String.equal request.requested_by.id
+             (Patchbay_runtime.wake_requester_id ~patch_id:r.primary.ref_patch_id
+                ~cable_id:r.primary.ref_cable_id) -> Ok receipt
+         | Some _ -> Error "patchbay wake requester differs from its primary cable"
+         | None -> Ok None)
+    | (Operator_request | Automated_request), _
+    | System_request, (Human_operator | Automated_actor) -> Ok None in
+  let wake : Keeper_event_queue.scheduled_wake =
+    { patchbay; occurrence_id
+    ; schedule_instance_id = request.schedule_instance_id
+    ; schedule_id = request.schedule_id
+    ; due_at
+    ; payload_digest = Schedule_domain.payload_digest request.payload
+    ; title; message; result_delivery
+    }
+  in
+  Ok (keeper_name,
+      { Keeper_event_queue.post_id = occurrence_id; urgency; arrived_at
+      ; payload = Keeper_event_queue.Schedule_due wake })
+;;

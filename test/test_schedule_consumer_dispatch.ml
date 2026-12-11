@@ -1480,7 +1480,7 @@ let test_one_call_cancels_every_pending_occurrence_of_a_schedule () =
   let schedule_id = "sched-piled" in
   let occurrence n : Keeper_event_queue.stimulus =
     let wake : Keeper_event_queue.scheduled_wake =
-      { occurrence_id = Printf.sprintf "piled-occurrence-%d" n
+      { patchbay = None; occurrence_id = Printf.sprintf "piled-occurrence-%d" n
       ; schedule_instance_id = "piled-instance"
       ; schedule_id
       ; due_at = 200.0 +. float_of_int n
@@ -2007,7 +2007,7 @@ let test_schedule_cancel_mid_turn_withdraws_the_running_turns_wake () =
     ~keeper_name
     selection.source;
   let untaken : Keeper_event_queue.scheduled_wake =
-    { occurrence_id = "untaken-occurrence"
+    { patchbay = None; occurrence_id = "untaken-occurrence"
     ; schedule_instance_id = request.schedule_instance_id
     ; schedule_id = request.schedule_id
     ; due_at = 261.0
@@ -2125,7 +2125,7 @@ let test_dispatch_drops_a_wake_withdrawn_after_intake () =
   ignore (persist_keeper_meta config keeper_name : Keeper_meta_contract.keeper_meta);
   let wake ~schedule_id ~occurrence_id : Keeper_event_queue.stimulus =
     let wake : Keeper_event_queue.scheduled_wake =
-      { occurrence_id
+      { patchbay = None; occurrence_id
       ; schedule_instance_id = schedule_id ^ "-instance"
       ; schedule_id
       ; due_at = 201.0
@@ -3815,7 +3815,7 @@ let test_keeper_wake_queue_evidence_rejects_stale_occurrence () =
     | Error message -> fail ("stale payload parse failed: " ^ message)
   in
   let stale_wake : Keeper_event_queue.scheduled_wake =
-    { occurrence_id = "stale-schedule-occurrence"
+    { patchbay = None; occurrence_id = "stale-schedule-occurrence"
     ; schedule_instance_id = request.schedule_instance_id
     ; schedule_id = request.schedule_id
     ; due_at = request.due_at +. 60.0

@@ -163,7 +163,7 @@ let test_emit_trigger_wake_modes_and_persistence () =
      exclude_actor = false\n";
   let now = 1_700_000_050.0 in
   let env : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "ev-wake-1";
       source = Patchbay_first_class.Mod_tasks;
       subject_key = "task-42";
@@ -354,7 +354,7 @@ let task_carry_cable =
     ~to_:"keeper:gamma.in.inbox"
 
 let task_submitted ~event_id ~task_id : Patchbay_signal.trigger_envelope =
-  {
+  { causes = [];
     event_id;
     source = Patchbay_first_class.Mod_tasks;
     subject_key = task_id;
@@ -696,10 +696,10 @@ let test_wake_and_carry_read_one_event_the_same () =
         ~to_:"keeper:lead.in.inbox";
     ];
   with_installed_runtime ~config (fun () ->
-      (Atomic.get Workspace_hooks.observe_task_fn)
+      Workspace_hooks.prepare_task_observation
         config
         (submitted_move ~notes:"ship" ~agent_name:"builder-a"
-           ~task_id:"task-g1" ()));
+           ~task_id:"task-g1" ()) ());
   let wake_body =
     match read_schedules config with
     | [ (schedule : Schedule_domain.schedule_request) ] ->
@@ -1026,6 +1026,8 @@ let test_on_keeper_idle_drains_group_inbox () =
     {|{
         "version": 3,
         "last_goal_event": null,
+        "task_outputs": [],
+        "pending_sources": [],
         "pending_deliveries": [],
         "next_seq": 2,
         "join_arrivals": [],
@@ -1082,7 +1084,7 @@ let test_corrupt_state_refused_without_overwrite () =
   let corrupt = "{corrupt-patchbay-state" in
   write_raw state_path corrupt;
   let env : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "ev-corrupt";
       source = Patchbay_first_class.Mod_tasks;
       subject_key = "task-1";
@@ -1138,7 +1140,7 @@ let test_concurrent_emit_trigger_fibers () =
     List.init 4 (fun i () ->
         let task_id = Printf.sprintf "task-conc-%d" i in
         let env : Patchbay_signal.trigger_envelope =
-          {
+          { causes = [];
             event_id = Printf.sprintf "ev-conc-%d" i;
             source = Patchbay_first_class.Mod_tasks;
             subject_key = task_id;
@@ -1201,10 +1203,10 @@ let test_install_chains_prior_task_transition_hook () =
      registers no second tool observer (one receipt per tool call below). *)
   Patchbay_runtime.register_active_config config;
   Patchbay_runtime.install ();
-  let installed_hook = Atomic.get Workspace_hooks.observe_task_fn in
+  let installed_hook = Atomic.get Workspace_hooks.prepare_task_publication_fn in
   Patchbay_runtime.install ();
   Alcotest.(check bool) "a second install changes no hook" true
-    (Atomic.get Workspace_hooks.observe_task_fn == installed_hook);
+    (Atomic.get Workspace_hooks.prepare_task_publication_fn == installed_hook);
   let move ~notes ~duration_ms =
     submitted_move ~notes ~duration_ms ~agent_name:"worker-1" ~task_id:"task-7"
       ()
@@ -1390,10 +1392,10 @@ let test_runtime_heard_at_keeper_and_group_jacks () =
       saved_task := Some (Atomic.get Workspace_hooks.observe_task_fn);
       saved_verdict :=
         Some (Atomic.get Workspace_hooks.verification_notify_verdict_fn);
-      (Atomic.get Workspace_hooks.observe_task_fn)
+      Workspace_hooks.prepare_task_observation
         config
         (submitted_move ~notes:"ship" ~agent_name:"builder-a"
-           ~task_id:"task-h1" ());
+           ~task_id:"task-h1" ()) ();
       (* Both keeper:builder-a and group:builders cables match, but reviewer is
          woken at most once for that event_id. *)
       Alcotest.(check int)
@@ -1479,9 +1481,9 @@ let test_a_move_goes_to_the_owner_it_committed () =
        exclude_actor = false\n";
     ];
   with_installed_runtime ~config (fun () ->
-      (Atomic.get Workspace_hooks.observe_task_fn)
+      Workspace_hooks.prepare_task_observation
         config
-        (submitted_move ~agent_name:"builder-a" ~task_id ()));
+        (submitted_move ~agent_name:"builder-a" ~task_id ()) ());
   Alcotest.(check (list string))
     "the wake goes to the submitter the move names, not to the owner the \
      backlog names now"
@@ -1619,7 +1621,7 @@ let observed_dataset_frames ~id f =
       List.rev !heard)
 
 let task_submitted_envelope ~event_id : Patchbay_signal.trigger_envelope =
-  {
+  { causes = [];
     event_id;
     source = Patchbay_first_class.Mod_tasks;
     subject_key = "task-7";
@@ -1853,6 +1855,8 @@ let test_boot_nonce_event_ids_and_group_all_idle () =
     {|{
         "version": 3,
         "last_goal_event": null,
+        "task_outputs": [],
+        "pending_sources": [],
         "pending_deliveries": [],
         "next_seq": 2,
         "join_arrivals": [],
@@ -1917,12 +1921,201 @@ let test_boot_nonce_event_ids_and_group_all_idle () =
       Alcotest.failf "expected 1 carry item for coordinator, got %d"
         (List.length items)
 
+let selected_origin selection =
+  let source = selection.Keeper_event_queue_state.source in
+  match Keeper_event_queue.scheduled_wake source with
+  | Some { patchbay = Some receipt; _ } -> Some receipt.event.event_id
+  | None | Some _ -> None
+
+let crash_causal_turn base_path task_id =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let config = Workspace_utils.default_config base_path in
+  let keeper_name = "worker" in
+  let call tool_name =
+    Dispatch_caller.with_keeper keeper_name (fun () ->
+      let result = Tool_dispatch.guarded_external_dispatch ~name:tool_name
+          ~schema:(`Assoc ["type", `String "object"]) ~args:(`Assoc [])
+          ~handler:(fun ~name ~args:_ -> Tool_result.make_ok ~tool_name:name ~start_time:(Tool_timing.start ()) ()) () in
+      assert (Tool_result.is_success result)) in
+  with_installed_runtime ~config (fun () ->
+    let selections = Result.get_ok (Keeper_event_queue_persistence.pending_selections_result ~base_path ~keeper_name) in
+    let input = List.filter (fun s -> selected_origin s = Some "admitted-origin") selections in
+    assert (List.length selections = 2 && List.length input = 1);
+    let batch = Masc.Keeper_heartbeat_source_batch.of_selections input in
+    let batch, _withdrawn = Result.get_ok (Masc.Keeper_heartbeat_source_batch.validate ~diagnostic:None
+          ~standing:(fun selection -> Keeper_event_queue_persistence.admitted_selection_standing_result ~base_path ~keeper_name ~selection)
+          batch) in
+    Patchbay_runtime.with_turn_causality ~keeper_name (fun () ->
+      let turn, _ = Patchbay_runtime.on_keeper_turn_started_with_sources ~config ~keeper_name
+          ~turn:(turn_ref keeper_name) (Masc.Keeper_heartbeat_source_batch.selections batch) in
+      assert (Patchbay_runtime.started_by_active_cable turn);
+      call "before_task";
+      (match Workspace_task.transition_task_r config ~agent_name:keeper_name ~task_id
+          ~action:Masc_domain.Submit_for_verification
+          ~prepare_verification_request:(fun ~task:_ ~assignee:_ ~verification_id:_ ~claim:_ -> Ok ())
+          ~notes:"note:committed-output" () with
+       | Ok _ -> () | Error e -> failwith (Masc_domain.masc_error_to_string e));
+      call "after_task";
+      finish ~config keeper_name (Some Audit.Turn_substantive) turn;
+      (* No switch finalizers, queue drain, or process-local continuation. *)
+      Unix._exit 0))
+
+let enqueue_causal_schedule ~base_path ~keeper_name (request : Schedule_domain.schedule_request) =
+    let occurrence_id = Schedule_occurrence_id.make ~schedule_instance_id:request.schedule_instance_id
+        ~schedule_id:request.schedule_id ~due_at:request.due_at
+        ~payload_digest:(Schedule_domain.payload_digest request.payload) |> Schedule_occurrence_id.to_string in
+    let stimulus request = Result.get_ok (Masc.Keeper_schedule_input.for_occurrence
+        ~request ~occurrence_id ~due_at:request.Schedule_domain.due_at ~arrived_at:t0) |> snd in
+    let untrusted = stimulus { request with source = Operator_request } in
+    Alcotest.(check bool) "an operator payload has no system cable authority" true
+      (Option.bind (Keeper_event_queue.scheduled_wake untrusted) (fun sw -> sw.patchbay) = None);
+    match Masc.Keeper_registry_event_queue.enqueue_stimulus_durable_result ~base_path keeper_name (stimulus request) with
+    | Masc.Keeper_registry_event_queue.Stimulus_enqueued -> ()
+    | Stimulus_already_present -> Alcotest.fail "new occurrence was already admitted"
+    | Stimulus_shutdown_reserved _ -> Alcotest.fail "unexpected shutdown reservation"
+    | Stimulus_storage_error detail -> Alcotest.fail detail
+
+let test_causal_revisions_survive_process_exit () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let keeper_name = "worker" in
+  ignore (Workspace.init config ~agent_name:(Some keeper_name));
+  let task_id = create_one config "actual work" in
+  (match Workspace_task.claim_task_r config ~agent_name:keeper_name ~task_id ~auto_start:true () with
+   | Ok _ -> () | Error e -> Alcotest.fail (Masc_domain.masc_error_to_string e));
+  write_carry_patch ~config_root ~name:"causal"
+    [ "[[cables]]\nid = \"entry\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+       to = \"keeper:worker.in.inbox\"\nwake = \"now\"\nwhen = \"any\"\nexclude_actor = false\n";
+      carry_cable ~id:"before" ~from:"tool:before_task.out.succeeded" ~to_:"keeper:audit-before.in.inbox";
+      carry_cable ~id:"after" ~from:"tool:after_task.out.succeeded" ~to_:"keeper:audit-after.in.inbox";
+      carry_cable ~id:"close" ~from:"keeper:worker.out.turn_closed" ~to_:"keeper:audit-close.in.inbox" ];
+  List.iter (fun id -> emit ~config ~now:t0 (task_submitted ~event_id:id ~task_id:id))
+    ["admitted-origin"; "unselected-neighbor"];
+  List.iter (enqueue_causal_schedule ~base_path ~keeper_name) (read_schedules config);
+  List.iter (fun name -> write_raw (carry_path ~config_root name) "unavailable receiver")
+    ["audit-after"; "audit-close"];
+  let exe = Unix.realpath Sys.executable_name in
+  let child = Unix.create_process exe [|exe; "--crash-patchbay-turn"; base_path; task_id|]
+      Unix.stdin Unix.stdout Unix.stderr in
+  (match snd (Unix.waitpid [] child) with
+   | Unix.WEXITED 0 -> () | Unix.WEXITED n | Unix.WSIGNALED n | Unix.WSTOPPED n ->
+       Alcotest.failf "isolated producer exited %d" n);
+  let snapshot () = read_raw (Patchbay_runtime.state_file_path ~config_root) |> Yojson.Safe.from_string
+      |> Patchbay_engine.state_of_yojson |> Result.get_ok in
+  let state = snapshot () in
+  Alcotest.(check bool) "work is owed on disk when the producer exits" true
+    (Patchbay_engine.first_source state <> None || Patchbay_engine.pending_deliveries state <> []);
+  List.iter (fun name -> Sys.remove (carry_path ~config_root name)) ["audit-after"; "audit-close"];
+  let recover () = match Patchbay_runtime.retry_pending_deliveries ~config with
+    | Ok () -> () | Error e -> Alcotest.fail (Patchbay_runtime.emit_error_to_string e) in
+  recover (); recover ();
+  let roots keeper = match read_carry_items (carry_path ~config_root keeper) with
+    | [ row ] -> json_member "causes" row |> Patchbay_engine.causal_roots_of_yojson |> Result.get_ok
+    | rows -> Alcotest.failf "%s has %d receipts" keeper (List.length rows) in
+  let before = roots "audit-before" and after = roots "audit-after" and closed = roots "audit-close" in
+  Alcotest.(check (list string)) "only the admitted occurrence reaches the earlier tool"
+    ["admitted-origin"] (List.map (fun (x : Patchbay_signal.causal_root) -> x.root_event_id) before);
+  Alcotest.(check (list (triple string string string))) "origin cable and actual recipient"
+    ["causal", "entry", keeper_name] (List.concat_map (fun (x : Patchbay_signal.causal_root) ->
+      List.map (fun (v : Patchbay_signal.cable_visit) -> v.patch_id, v.cable_id, v.recipient) x.visits) before);
+  let receipt = read_schedules config |> List.filter_map (fun req ->
+      match Schedule_payload_projection.patchbay_wake_receipt req with
+      | Ok (Some r) when String.equal r.event.subject_key task_id -> Some r
+      | Ok None | Ok (Some _) | Error _ -> None) |> List.hd in
+  Alcotest.(check (list string)) "later tool keeps its admitted source and adds the committed Task event"
+    (List.sort String.compare ["admitted-origin"; receipt.event.event_id])
+    (List.map (fun (x : Patchbay_signal.causal_root) -> x.root_event_id) after |> List.sort String.compare);
+  Alcotest.(check bool) "tool and close retained the same committed revision across process death" true
+    (after = closed && after = receipt.event.causes && before <> after);
+  Alcotest.(check bool) "source queue and staged deliveries drained" true
+    (Patchbay_engine.first_source (snapshot ()) = None && Patchbay_engine.pending_deliveries (snapshot ()) = [])
+
+let test_preprompt_failure_preserves_selected_root () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let keeper_name = "worker" in
+  write_carry_patch ~config_root ~name:"early"
+    [ "[[cables]]\nid = \"active\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+       to = \"keeper:worker.in.inbox\"\nwake = \"now\"\nwhen = \"any\"\nexclude_actor = false\n";
+      carry_cable ~id:"passive" ~from:"domain:tasks.out.task_submitted" ~to_:"keeper:worker.in.inbox";
+      carry_cable ~id:"after-early" ~from:"keeper:worker.out.turn_closed" ~to_:"keeper:audit-early.in.inbox" ];
+  emit ~config ~now:t0 (task_submitted ~event_id:"actual-root" ~task_id:"next");
+  List.iter (enqueue_causal_schedule ~base_path ~keeper_name) (read_schedules config);
+  let selected = Result.get_ok (Keeper_event_queue_persistence.pending_selections_result ~base_path ~keeper_name) in
+  with_installed_runtime ~config (fun () ->
+      Patchbay_runtime.with_selected_turn_causality ~keeper_name selected (fun () ->
+          Patchbay_runtime.on_keeper_turn_finished ~config ~keeper_name ~started:None ~outcome:(Some Audit.Turn_failed)));
+  let rows = read_carry_items (carry_path ~config_root "audit-early") in
+  match rows with
+  | [r] ->
+      let roots = Result.get_ok (Patchbay_engine.causal_roots_of_yojson (json_member "causes" r)) in
+      Alcotest.(check (list (pair string (list string)))) "failure uses the admitted root and active cable only"
+        ["actual-root", ["active"]] (List.map (fun (root : Patchbay_signal.causal_root) ->
+          root.root_event_id, List.map (fun (v : Patchbay_signal.cable_visit) -> v.cable_id) root.visits) roots)
+  | _ -> Alcotest.fail "missing pre-prompt close"
+
+let test_board_and_measure_content_are_attributable () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let keeper_name = "worker" in
+  let module B = Masc.Board_dispatch in
+  let module Board = Masc_board_handlers.Board in
+  let goal, _, _ = Result.get_ok (Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "planner")
+      ~title:"Observe work" ~measure:Goal_measure_fixture.measure ~procedure:"count" ()) in
+  let measure () =
+    let result = Masc.Workspace_goals.handle_goal_measure ~actor:(Goal_event_row.Keeper keeper_name)
+        ~tool_name:"masc_goal_measure" ~start_time:(Tool_timing.start ())
+        { Masc.Workspace_types.config; agent_name = keeper_name }
+        (`Assoc [ "goal_id", `String goal.id; "criterion_revision", `String goal.criterion_revision;
+                  "observed_value", `String "1"; "evidence", `String "note:seen" ]) in
+    Alcotest.(check bool) "measurement committed" true (Tool_result.is_success result);
+    match Goal_measurement.latest_for_goal (Goal_measurement.load config) goal with
+    | Ok (Some item) -> item | _ -> Alcotest.fail "missing measured row" in
+  B.reset_for_test ();
+  Fun.protect ~finally:B.reset_for_test (fun () ->
+    ignore (Result.get_ok (B.init_jsonl ~base_path ~recipient_lookup:Masc_board_handlers.Recipient_lookup.none_declared ()));
+    write_carry_patch ~config_root ~name:"committed"
+      [carry_cable ~id:"watch" ~from:"keeper:worker.out.turn_closed" ~to_:"keeper:audit.in.inbox"];
+    let first_ids = ref [] and measurement_ids = ref [] in
+    let run n work =
+      with_installed_runtime ~config (fun () ->
+        Patchbay_runtime.with_turn_causality ~keeper_name (fun () ->
+          let turn = Ids.Turn_ref.make ~trace_id:"captured" ~absolute_turn:n in
+          let started, _ = Patchbay_runtime.on_keeper_turn_started ~config ~keeper_name ~turn in
+          work (); finish ~config keeper_name (Some Audit.Turn_substantive) started)) in
+    run 1 (fun () ->
+      let post = Result.get_ok (B.create_post ~author:keeper_name ~content:"committed evidence"
+          ~post_kind:Board.Automation_post ~visibility:Board.Public ()) in
+      let post_id = Board.Post_id.to_string post.id in
+      let reply author = Result.get_ok (B.add_comment ~reader:(Masc_board_handlers.Board_access.named author)
+          ~post_id ~author ~content:"another observation" ()) in
+      let own = reply keeper_name in ignore (reply "different-author");
+      let m = measure () in
+      first_ids := [post_id; Board.Comment_id.to_string own.id; m.id];
+      measurement_ids := [m.id]);
+    run 2 (fun () -> let m = measure () in measurement_ids := !measurement_ids @ [m.id]);
+    let roots row = Result.get_ok (Patchbay_engine.causal_roots_of_yojson (json_member "causes" row))
+      |> List.map (fun (r : Patchbay_signal.causal_root) -> r.root_event_id) |> List.sort String.compare in
+    (match read_carry_items (carry_path ~config_root "audit") with
+     | [first; second] ->
+       Alcotest.(check (list string)) "only this Keeper's accepted post, comment, measurement" (List.sort String.compare !first_ids) (roots first);
+       Alcotest.(check (list string)) "same value and evidence earn no new result" ["captured#2"] (roots second)
+     | _ -> Alcotest.fail "missing committed turn receipts");
+    let measured = read_raw (Goal_store.goal_events_path config) |> String.split_on_char '\n'
+      |> List.filter_map (fun l -> if String.trim l = "" then None else
+        let row = Yojson.Safe.from_string l in
+        if json_member "event_type" row = `String "measured" then Some (json_member "event_id" row |> json_string) else None) in
+    Alcotest.(check (list string)) "each distinct measured row retained its recorded ID" !measurement_ids measured)
+
 let () =
-  Alcotest.run "Patchbay_runtime"
+  match Array.to_list Sys.argv with
+  | [_; "--crash-patchbay-turn"; base_path; task_id] -> crash_causal_turn base_path task_id
+  | _ -> Alcotest.run "Patchbay_runtime"
     [ ( "helpers"
       , [ Alcotest.test_case "tick boundary and carry path validation" `Quick
             test_turn_tick_boundary_and_carry_path
         ] )
+    ; ( "causality", [Alcotest.test_case "admitted revisions survive source reordering and process exit" `Quick test_causal_revisions_survive_process_exit;
+          Alcotest.test_case "failure before the prompt retains the selected source" `Quick test_preprompt_failure_preserves_selected_root;
+          Alcotest.test_case "Board and Goal output is attributed by committed content" `Quick test_board_and_measure_content_are_attributable] )
     ; ( "routing"
       , [ Alcotest.test_case "emit_trigger wake modes, schedule, carry, activity"
             `Quick test_emit_trigger_wake_modes_and_persistence

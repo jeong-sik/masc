@@ -230,7 +230,7 @@ let test_the_batch_holds_a_due_schedule () =
   let due_schedule =
     selection
       (Keeper_event_queue.Schedule_due
-         { Keeper_event_queue.occurrence_id = "schedule-occurrence:periodic"
+         { patchbay = None; Keeper_event_queue.occurrence_id = "schedule-occurrence:periodic"
          ; schedule_instance_id = "instance-periodic"
          ; schedule_id = "sched-periodic"
          ; due_at = 1.0

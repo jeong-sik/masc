@@ -165,7 +165,7 @@ let test_only_scheduled_writes_publish_schedule_notice () =
       ; urgency = Keeper_event_queue.Normal
       ; arrived_at = 1234.5
       ; payload = Schedule_due
-          { occurrence_id; schedule_instance_id = "fixture-instance"
+          { patchbay = None; occurrence_id; schedule_instance_id = "fixture-instance"
           ; schedule_id = "fixture-schedule"; due_at = 1200.0
           ; payload_digest = "fixture-digest"; title = None
           ; message = "Scheduled test wake"; result_delivery = None }

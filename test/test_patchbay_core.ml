@@ -553,7 +553,7 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
       Patchbay_first_class.In_addon_act "publish_card";
     ];
   let mk_env source fact : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "ev";
       source;
       subject_key = "s1";
@@ -1569,7 +1569,7 @@ exclude_actor = true
     ]
   in
   let env1 : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "e1";
       source = Patchbay_first_class.Mod_group builders;
       subject_key = "task-1";
@@ -1727,7 +1727,7 @@ exclude_actor = true
   in
   (* Sticky route_owner picks b2 even though b2 is busy *)
   let rej_env : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "r1";
       source = Patchbay_first_class.Mod_group reviewers;
       subject_key = "task-9";
@@ -1754,7 +1754,7 @@ exclude_actor = true
   Alcotest.(check (list string)) "fallback idle b1" [ "b1" ] (woke_keepers fx_fb);
   (* Broadcast excludes actor b1 *)
   let bcast_env : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "bc1";
       source = Patchbay_first_class.Mod_tasks;
       subject_key = "g-1";
@@ -1771,7 +1771,7 @@ exclude_actor = true
   Alcotest.(check (list string)) "broadcast excludes b1" [ "b2" ] (woke_keepers fx_bc);
   (* Quorum:2 picks 2 idle planners p1, p3 *)
   let q_env : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "q1";
       source = Patchbay_first_class.Mod_tasks;
       subject_key = "qt-1";
@@ -1879,7 +1879,7 @@ exclude_actor = false
     ]
   in
   let submit_d1 : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "s1";
       source = Patchbay_first_class.Mod_group builders;
       subject_key = "t1";
@@ -2116,7 +2116,7 @@ wake = "now"
     Alcotest.(check (pair int int)) label expected got
   in
   let mk_art bot ev aid =
-    {
+    { causes = [];
       Patchbay_signal.event_id = ev;
       source = Patchbay_first_class.Mod_keeper bot;
       subject_key = "rel-1";
@@ -2142,7 +2142,7 @@ wake = "now"
   let st2b, fx_sw =
     Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
       st2
-      {
+      { causes = [];
         event_id = "v-rej";
         source = Patchbay_first_class.Mod_group reviewers;
         subject_key = "rel-1";
@@ -2418,7 +2418,7 @@ exclude_actor = false
   in
   (* 1. tool:masc_transition.out.succeeded -> Trigger_addon_refresh *)
   let tool_ok_env : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "te-1";
       source = Patchbay_first_class.Mod_tool "masc_transition";
       subject_key = "task-42";
@@ -2474,7 +2474,7 @@ exclude_actor = false
     (has_refresh fx3);
   (* 4. group:builders.out.task_submitted -> Trigger_addon_act + S&H out.stalled escalation *)
   let art_env : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "ae-1";
       source = Patchbay_first_class.Mod_group builders;
       subject_key = "card-7";
@@ -2618,7 +2618,7 @@ wake = "now"
   let _, fx_stall_addon =
     Patchbay_engine.step_trigger ~patches:[ stall_guard_patch ] ~eval_gate
       ~rosters:rosters_idle ~owner_of_subject Patchbay_engine.empty_state
-      {
+      { causes = [];
         event_id = "st-addon";
         source =
           Patchbay_first_class.Mod_addon { run_id = "run1"; installation_id = "wkbl" };
@@ -2634,7 +2634,7 @@ wake = "now"
   let _, fx_stall_group =
     Patchbay_engine.step_trigger ~patches:[ stall_guard_patch ] ~eval_gate
       ~rosters:rosters_idle ~owner_of_subject Patchbay_engine.empty_state
-      {
+      { causes = [];
         event_id = "st-group";
         source = Patchbay_first_class.Mod_group builders;
         subject_key = "card-7";
@@ -2655,7 +2655,7 @@ wake = "now"
     (woke_keepers fx_stall_group);
   (* 5. addon:run1/pub.out.action_completed:publish_card -> group:reviewers.in.dispatch_one *)
   let act_other_env : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "ac-0";
       source =
         Patchbay_first_class.Mod_addon { run_id = "run1"; installation_id = "pub" };
@@ -2686,7 +2686,7 @@ wake = "now"
     "action_completed wakes rev-1" [ "rev-1" ] (woke_keepers fx6);
   (* 6. Queue Tool_failed and Addon_action_completed envelopes into inbox for full JSON round-trip *)
   let tool_fail_env : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "tf-1";
       source = Patchbay_first_class.Mod_tool "masc_transition";
       subject_key = "task-99";
@@ -2786,7 +2786,7 @@ wake = "now"
   let eval_gate _ = true in
   let owner_of_subject ~subject_key:_ = None in
   let env : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "e1";
       source = Patchbay_first_class.Mod_keeper "alice";
       subject_key = "s1";
@@ -2830,6 +2830,8 @@ wake = "now"
       [
         ("version", `Int Patchbay_engine.state_version);
         ("last_goal_event", `Null);
+        ("task_outputs", `List []);
+        ("pending_sources", `List []);
         ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
         ("join_arrivals", `List []);
@@ -2865,6 +2867,8 @@ wake = "now"
       [
         ("version", `Int Patchbay_engine.state_version);
         ("last_goal_event", `Null);
+        ("task_outputs", `List []);
+        ("pending_sources", `List []);
         ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
         ("join_arrivals", `List []);
@@ -3193,7 +3197,7 @@ let test_cross_patch_union_save_scan_and_engine () =
   let _, fx_cyc =
     Patchbay_engine.step_trigger ~patches:[ p1; p2; p3 ] ~eval_gate ~rosters:[]
       ~owner_of_subject Patchbay_engine.empty_state
-      {
+      { causes = [];
         event_id = "ev-cyc";
         source = a;
         subject_key = "s1";
@@ -3207,7 +3211,7 @@ let test_cross_patch_union_save_scan_and_engine () =
   let _, fx_ok =
     Patchbay_engine.step_trigger ~patches:[ p1; p2; p3 ] ~eval_gate ~rosters:[]
       ~owner_of_subject Patchbay_engine.empty_state
-      {
+      { causes = [];
         event_id = "ev-ok";
         source = Patchbay_first_class.Mod_tasks;
         subject_key = "t1";
@@ -3236,7 +3240,7 @@ let test_cross_patch_union_save_scan_and_engine () =
   let _, fx_unflagged =
     Patchbay_engine.step_trigger ~patches:[ unflagged_act ] ~eval_gate
       ~rosters:[] ~owner_of_subject Patchbay_engine.empty_state
-      {
+      { causes = [];
         event_id = "ev-unflagged";
         source = Patchbay_first_class.Mod_tasks;
         subject_key = "t2";
@@ -3277,7 +3281,7 @@ let test_cross_patch_union_save_scan_and_engine () =
     }
   in
   let dup_env : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "ev-dup";
       source = Patchbay_first_class.Mod_tasks;
       subject_key = "t3";
@@ -3359,7 +3363,7 @@ wake = "now"
   in
   let owner_of_subject ~subject_key:_ = None in
   let env1 : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "act-e1";
       source = Patchbay_first_class.Mod_tasks;
       subject_key = "task-1";
@@ -3459,7 +3463,7 @@ wake = "now"
        ~cable_id:"c-group");
   (* Enqueue task-2 with timestamp 1700000300.0, then drain WITHOUT ~now_unix -> preserves 1700000300.0 *)
   let env_t2 : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "act-e4";
       source = Patchbay_first_class.Mod_tasks;
       subject_key = "task-2";
@@ -3511,6 +3515,8 @@ wake = "now"
       [
         ("version", `Int Patchbay_engine.state_version);
         ("last_goal_event", `Null);
+        ("task_outputs", `List []);
+        ("pending_sources", `List []);
         ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
         ("join_arrivals", `List []);
@@ -3529,6 +3535,8 @@ wake = "now"
       [
         ("version", `Int Patchbay_engine.state_version);
         ("last_goal_event", `Null);
+        ("task_outputs", `List []);
+        ("pending_sources", `List []);
         ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
         ("join_arrivals", `List []);
@@ -3617,7 +3625,7 @@ wake = "now"
     [ { group_id = reviewers; members = [ ("rev-1", Patchbay_engine.Member_busy) ] } ]
   in
   let env_r1 : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "ev-r1";
       source = Patchbay_first_class.Mod_tasks;
       subject_key = "task-1";
@@ -3698,6 +3706,8 @@ wake = "now"
       [
         ("version", `Int Patchbay_engine.state_version);
         ("last_goal_event", `Null);
+        ("task_outputs", `List []);
+        ("pending_sources", `List []);
         ("pending_deliveries", `List []);
         ("next_seq", `Int 2);
         ("join_arrivals", `List []);
@@ -3960,7 +3970,7 @@ let test_first_class_modules_parse_route_and_persist () =
       fx
   in
   let task_env transition : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "te-1";
       source = Patchbay_first_class.Mod_tasks;
       subject_key = "task-9";
@@ -4012,7 +4022,7 @@ let test_first_class_modules_parse_route_and_persist () =
        fx2);
   (* goal:g-1.out.verifying hears that Goal entering Verifying, not Paused. *)
   let goal_env phase : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "ge-1";
       source = Patchbay_first_class.Mod_goal (Patchbay_first_class.Specific_goal "g-1");
       subject_key = "g-1";
@@ -4247,7 +4257,7 @@ exclude_actor = false
 |}
   in
   let env : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "carry-1";
       source = Patchbay_first_class.Mod_group (must_id "builders");
       subject_key = "t-carry";
@@ -4319,7 +4329,7 @@ let test_heard_at_address_sets_and_wake_deduplication () =
     "goal:<id> heard at goal:<id> and domain:goals"
     [ "goal:g-42"; "domain:goals" ]
     (heard_strings
-       {
+       { causes = [];
          Patchbay_signal.event_id = "e-goal";
          source = FC.Mod_goal (FC.Specific_goal "g-42");
          subject_key = "g-42";
@@ -4332,7 +4342,7 @@ let test_heard_at_address_sets_and_wake_deduplication () =
     "board:<slug> heard at board:<slug> and domain:board"
     [ "board:rfc"; "domain:board" ]
     (heard_strings
-       {
+       { causes = [];
          Patchbay_signal.event_id = "e-board";
          source = FC.Mod_board (FC.Sub_board rfc_board);
          subject_key = "post-1";
@@ -4420,7 +4430,7 @@ let test_heard_at_address_sets_and_wake_deduplication () =
     [ "keeper:alice"; "group:builders" ]
     (heard_strings turn_env);
   let stalled_alice : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "e-stall";
       source = FC.Mod_keeper "alice";
       subject_key = "t-1";
@@ -4956,7 +4966,7 @@ let test_every_queued_fact_survives_the_state_file () =
     List.fold_left
       (fun (state, index) fact ->
         let env : Patchbay_signal.trigger_envelope =
-          {
+          { causes = [];
             event_id = Printf.sprintf "e%d" index;
             source = Patchbay_first_class.Mod_tasks;
             subject_key = Printf.sprintf "s%d" index;

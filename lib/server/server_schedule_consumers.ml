@@ -25,12 +25,6 @@ let record_unsupported_payload_dispatch _request rejection =
   | Schedule_payload_projection.Dispatch_invalid_supported_payload _ -> ()
 ;;
 
-let keeper_queue_urgency_of_schedule_urgency = function
-  | Schedule_supported_kinds.Keeper_wake_immediate -> Keeper_event_queue.Immediate
-  | Schedule_supported_kinds.Keeper_wake_normal -> Keeper_event_queue.Normal
-  | Schedule_supported_kinds.Keeper_wake_low -> Keeper_event_queue.Low
-;;
-
 include Schedule_dispatch_receipt
 
 let accepts request =
@@ -41,25 +35,7 @@ let accepts request =
     Error (Schedule_payload_projection.dispatch_rejection_message rejection)
 ;;
 
-let body_keeper_name payload =
-  let* keeper_name =
-    Schedule_payload_projection.body_required_string payload "keeper_name"
-  in
-  if Schedule_supported_kinds.valid_keeper_wake_target_name keeper_name
-  then Ok keeper_name
-  else
-    Error
-      (Schedule_supported_kinds.keeper_wake_target_name_error ~field:"keeper_name")
-;;
-
-let body_keeper_wake_urgency payload =
-  let* raw = Schedule_payload_projection.body_optional_string payload "urgency" in
-  match raw with
-  | None -> Ok None
-  | Some value ->
-    let* urgency = Schedule_supported_kinds.keeper_wake_urgency_of_string value in
-    Ok (Some urgency)
-;;
+let body_keeper_name = Keeper_schedule_input.keeper_name
 
 let body_keeper_wake_route payload =
   Schedule_payload_projection.body_keeper_wake_route payload
@@ -663,42 +639,7 @@ let accept_keeper_wake_occurrence
           retryable_dispatch_failure detail))
 ;;
 
-let keeper_wake_stimulus_for_occurrence
-      ~(request : Schedule_domain.schedule_request)
-      ~occurrence_id ~due_at ~arrived_at
-  =
-  let* kind, payload =
-    Schedule_payload_projection.dispatch_view_detailed request
-    |> Result.map_error Schedule_payload_projection.dispatch_rejection_message
-  in
-  let* () = match kind with
-    | Schedule_payload_projection.Keeper_wake -> Ok ()
-    | Schedule_payload_projection.Lane_act -> Error "schedule is not a keeper wake"
-  in
-  let* keeper_name = body_keeper_name payload in
-  let* message = Schedule_payload_projection.body_required_string payload "message" in
-  let* title = Schedule_payload_projection.body_optional_string payload "title" in
-  let* result_delivery = Schedule_payload_projection.body_result_delivery payload in
-  let* urgency = body_keeper_wake_urgency payload in
-  (* DET-OK: absent schema-v1 urgency uses the dispatch contract default;
-     invalid urgency was rejected by the shared decoder above. *)
-  let urgency = urgency
-    |> Option.value ~default:Schedule_supported_kinds.default_keeper_wake_urgency
-    |> keeper_queue_urgency_of_schedule_urgency
-  in
-  let wake : Keeper_event_queue.scheduled_wake =
-    { occurrence_id
-    ; schedule_instance_id = request.schedule_instance_id
-    ; schedule_id = request.schedule_id
-    ; due_at
-    ; payload_digest = Schedule_domain.payload_digest request.payload
-    ; title; message; result_delivery
-    }
-  in
-  Ok (keeper_name,
-      { Keeper_event_queue.post_id = occurrence_id; urgency; arrived_at
-      ; payload = Keeper_event_queue.Schedule_due wake })
-;;
+let keeper_wake_stimulus_for_occurrence = Keeper_schedule_input.for_occurrence
 
 let dispatch_keeper_wake
       config

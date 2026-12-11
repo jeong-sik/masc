@@ -132,7 +132,7 @@ let goal_pointers goal_ids ~revision_digest =
 let envelope : t -> S.trigger_envelope = function
   | Task_moved { event_id; task_id; move; goal_ids; revision_digest; actor } ->
       let source, fact = task_voice move in
-      {
+      { causes = [];
         event_id;
         source;
         subject_key = task_id;
@@ -147,7 +147,7 @@ let envelope : t -> S.trigger_envelope = function
     ->
       let producer = normalize_producer producer in
       let source, fact = verdict_voice ~producer verdict in
-      {
+      { causes = [];
         event_id;
         source;
         subject_key = task_id;
@@ -161,10 +161,10 @@ let envelope : t -> S.trigger_envelope = function
       }
   | Tool_settled { event_id; tool_name; outcome; actor } ->
       let source, fact = tool_voice ~tool_name outcome in
-      { event_id; source; subject_key = tool_name; fact; refs = []; actor }
+      { causes = []; event_id; source; subject_key = tool_name; fact; refs = []; actor }
   | Keeper_turn_closed { event_id; keeper_name } ->
       let source, fact = turn_voice ~keeper_name in
-      {
+      { causes = [];
         event_id;
         source;
         subject_key = keeper_name;
@@ -177,7 +177,7 @@ let envelope : t -> S.trigger_envelope = function
       let source, fact =
         addon_output_voice ~run_id ~installation_id ~output_id
       in
-      {
+      { causes = [];
         event_id;
         source;
         subject_key = output_ref.id;
@@ -191,10 +191,10 @@ let envelope : t -> S.trigger_envelope = function
       let source, fact =
         addon_action_voice ~run_id ~installation_id ~action_id
       in
-      { event_id; source; subject_key; fact; refs = [ output_ref ]; actor = None }
+      { causes = []; event_id; source; subject_key; fact; refs = [ output_ref ]; actor = None }
   | Group_all_idle { event_id; group_id } ->
       let source, fact = group_all_idle_voice ~group_id in
-      {
+      { causes = [];
         event_id;
         source;
         subject_key = FC.slug_to_string group_id;
@@ -204,7 +204,7 @@ let envelope : t -> S.trigger_envelope = function
       }
   | Goal_recorded { event_id; goal_id; move; revision_digest; actor } ->
       let source, fact = goal_voice ~goal_id move in
-      {
+      { causes = [];
         event_id;
         source;
         subject_key = goal_id;

@@ -138,6 +138,10 @@ type board_sse_event =
       change : post_change;
     }
 
+type content_creation = New_post of Board.post | New_comment of Board.comment
+val set_content_creation_observer : (content_creation -> unit) -> unit
+(** Observe the committed row before downstream signal or audience projection. *)
+
 val set_board_signal_hook : (addressed_board_signal -> unit) -> unit
 (** Replace the in-process hook invoked from {!create_post}, {!add_comment},
     {!toggle_reaction}, {!vote}, and {!vote_comment}. *)

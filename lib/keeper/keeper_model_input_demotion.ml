@@ -524,9 +524,9 @@ let shrinks_on_the_wire ~before ~after =
 ;;
 
 let plan ?(completed_arguments = Occurrences.empty) ?(min_result_bytes = 0)
-    ~measure_message_bytes ~measure_wire_bytes ~demote_before messages =
+    ~measure_message_bytes ~measure_wire_bytes ~sent_from ~demote_before messages =
   let labelled, _atom_count = Runtime_model_input_tail_window.annotate messages in
-  if demote_before <= 0 && Occurrences.is_empty completed_arguments
+  if demote_before <= sent_from && Occurrences.is_empty completed_arguments
   then { messages; pending = [] }
   else (
     let pending = ref [] in
@@ -534,13 +534,13 @@ let plan ?(completed_arguments = Occurrences.empty) ?(min_result_bytes = 0)
     let rewritten =
       List.mapi
         (fun message_index ((message : Agent_core.Types.message), label) ->
-           let aged =
+           let unsent, aged =
              match label with
-             | Runtime_model_input_tail_window.Pinned -> false
+             | Runtime_model_input_tail_window.Pinned -> false, false
              | Runtime_model_input_tail_window.Atom index ->
-               index < demote_before
+               index < sent_from, sent_from <= index && index < demote_before
            in
-           if not aged && Occurrences.is_empty completed_arguments then message
+           if unsent || (not aged && Occurrences.is_empty completed_arguments) then message
            else
            (
              (* Per-message staging: the candidate and the entries it would add

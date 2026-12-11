@@ -893,17 +893,17 @@ let finished_turn_atoms ~atom_count = function
 
 type plan_cost =
   { plan_ms : float
-  ; aged_messages : int
-  ; aged_before_first_atom : int
+  ; planned_messages : int
+  ; skipped_messages : int
   ; compositions : int
   }
 
-let no_plan_cost = { plan_ms = 0.; aged_messages = 0; aged_before_first_atom = 0; compositions = 0 }
+let no_plan_cost = { plan_ms = 0.; planned_messages = 0; skipped_messages = 0; compositions = 0 }
 
 let add_plan_cost (a : plan_cost) (b : plan_cost) =
   { plan_ms = a.plan_ms +. b.plan_ms
-  ; aged_messages = a.aged_messages + b.aged_messages
-  ; aged_before_first_atom = a.aged_before_first_atom + b.aged_before_first_atom
+  ; planned_messages = a.planned_messages + b.planned_messages
+  ; skipped_messages = a.skipped_messages + b.skipped_messages
   ; compositions = a.compositions + b.compositions
   }
 ;;
@@ -1340,11 +1340,11 @@ let applied_demote_before ~base_path ~demote_before =
 ;;
 
 let demotion_plan ?completed_arguments ?min_result_bytes ~measure_message_bytes
-      ~measure_wire_bytes ~base_path ~demote_before messages =
+      ~measure_wire_bytes ~base_path ~sent_from ~demote_before messages =
   if String.equal base_path ""
   then { Keeper_model_input_demotion.messages; pending = [] }
   else Keeper_model_input_demotion.plan ?completed_arguments ?min_result_bytes
-      ~measure_message_bytes ~measure_wire_bytes ~demote_before messages
+      ~measure_message_bytes ~measure_wire_bytes ~sent_from ~demote_before messages
 ;;
 
 (* Where a request's carried range opens (RFC keeper-context-window-in-tokens
@@ -1835,17 +1835,9 @@ let project_range_start_with_anchor
       start
       messages
   =
-  let first_atom, allow_empty_history =
-    match start with
-    | From_covered { end_atom; working_state = _ } -> end_atom, true
-    | Past_librarian_point { accepted = seed; _ } | From_seed seed ->
-      ( Keeper_carried_front.clamp_seed ~atom_count seed
-      , Model_input_front.permits_empty seed.Keeper_carried_front.front )
-    | From_turn_boundary (Keeper_carried_front.Turn_boundary { end_atom }) ->
-      Keeper_carried_front.clamp ~atom_count end_atom, false
-    | From_turn_boundary (Keeper_carried_front.Turn_boundary_unknown _) ->
-      Keeper_carried_front.newest_atom ~atom_count, false
-  in
+  (* The same first atom the composition planned from: the plan leaves the
+     atoms before it unmeasured because this projection never sends them. *)
+  let first_atom, allow_empty_history = projection_start ~atom_count start in
   let anchor_ahead =
     match compaction_anchor with
     | Some anchor
@@ -2078,7 +2070,7 @@ let compose_carried_model_input_internal
       in
       let blob_planned =
         demotion_plan ?completed_arguments:effective_completed_arguments
-          ~measure_message_bytes ~measure_wire_bytes ~base_path
+          ~measure_message_bytes ~measure_wire_bytes ~base_path ~sent_from:first_atom
           ~demote_before:bounded_demote_before messages
       in
       let planned =
@@ -2106,17 +2098,19 @@ let compose_carried_model_input_internal
             in
             ( demotion_plan ?completed_arguments ~min_result_bytes:aged_result_min_bytes ~measure_message_bytes
                 ~measure_wire_bytes
-                ~base_path ~demote_before:finished messages
+                ~base_path ~sent_from:first_atom ~demote_before:finished messages
             , applied_demote_before ~base_path ~demote_before:finished ))
        | Current_turn_demoted { refused_atom_count } ->
          ( demotion_plan ?completed_arguments ~measure_message_bytes ~measure_wire_bytes ~base_path
-             ~demote_before:refused_atom_count messages
+             ~sent_from:first_atom ~demote_before:refused_atom_count messages
          , applied_demote_before ~base_path ~demote_before:refused_atom_count ))
   in
-  (* What the plan cost and how much of it fell on atoms the request leaves
-     out (RFC keeper-checkpoint-cost-follows-what-a-turn-touches, S3c2d): the
-     plan walks every message below [demote_before], and only those at or past
-     [first_atom] are sent. *)
+  (* What the plan cost (RFC keeper-checkpoint-cost-follows-what-a-turn-touches,
+     S3c2d). The plan demotes results from [first_atom] up to [demote_before]:
+     the projection below opens at that same atom, so a message before it is
+     never sent and the plan leaves it unmeasured. The preview fallback of a
+     size-refusal resend still walks every closed message below
+     [demote_before]; that resend is rare and its time is in [plan_ms]. *)
   let plan_cost =
     let plan_ms = Mtime.Span.to_float_ns (Mtime.span plan_started (Mtime_clock.now ())) /. 1_000_000. in
     let below bound =
@@ -2126,9 +2120,10 @@ let compose_carried_model_input_internal
            | Runtime_model_input_tail_window.Atom _ | Runtime_model_input_tail_window.Pinned -> count)
         0 source_labels
     in
+    let skipped = below (Int.min demote_before first_atom) in
     { plan_ms
-    ; aged_messages = below demote_before
-    ; aged_before_first_atom = below (Int.min demote_before first_atom)
+    ; planned_messages = below demote_before - skipped
+    ; skipped_messages = skipped
     ; compositions = 1
     }
   in
@@ -3061,11 +3056,11 @@ let bounded_model_input_projection
         "model input kept tool argument prefix to preserve signed reasoning replay");
     let composed = view.composed in
     let pending = List.length composed.planned.Keeper_model_input_demotion.pending in
-    if composed.plan_cost.aged_messages > 0 || pending > 0 then
+    if composed.plan_cost.planned_messages > 0 || composed.plan_cost.skipped_messages > 0 || pending > 0 then
       Log.Keeper.info ~keeper_name:ctx.keeper_name
-        "model_input_plan runtime=%s duration_ms=%.3f compositions=%d aged_messages=%d aged_before_first_atom=%d pending=%d history_messages=%d history_atoms=%d first_atom=%d"
+        "model_input_plan runtime=%s duration_ms=%.3f compositions=%d planned_messages=%d skipped_messages=%d pending=%d history_messages=%d history_atoms=%d first_atom=%d"
         ctx.runtime_id composed.plan_cost.plan_ms composed.plan_cost.compositions
-        composed.plan_cost.aged_messages composed.plan_cost.aged_before_first_atom pending
+        composed.plan_cost.planned_messages composed.plan_cost.skipped_messages pending
         (List.length messages) composed.history_atom_count
         composed.projection.Runtime_model_input_tail_window.dropped_atoms;
     Keeper_carried_front.warn_if_origin_is_unknown_start

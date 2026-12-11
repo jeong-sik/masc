@@ -129,6 +129,7 @@ val plan
   -> ?min_result_bytes:int
   -> measure_message_bytes:(Agent_core.Types.message -> int)
   -> measure_wire_bytes:(Agent_core.Types.message -> int option)
+  -> sent_from:int
   -> demote_before:int
   -> Agent_core.Types.message list
   -> plan_result
@@ -147,6 +148,13 @@ val plan
       demoted; [Invalid_marker] is marker-shaped content that failed to parse
       and is left exactly as-is rather than being stored as a blob, which would
       make a corrupt payload content-addressed and permanent.
+    - its atom index is at or past [sent_from], the first atom the caller's
+      request sends. A message of an earlier atom is not sent, so it is left
+      as it is and never measured, its completed arguments too. A history of
+      tens of thousands of messages otherwise spent seconds per request
+      measuring results the request cut off. A caller that chooses its window
+      after the plan passes 0. Pinned messages are not atoms and are planned
+      as before.
     - its atom index is below [demote_before], an atom index into this same
       unmodified message list. The caller owns where that boundary sits and
       owns the consequence: a boundary that moves while the range's front stays

@@ -104,6 +104,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "patchbayReseat", Masc_domain.CanReadState)
   ; ("Query", "patchbayCableWakes", Masc_domain.CanReadState)
   ; ("Query", "keeperIdentityConnections", Masc_domain.CanReadState)
+  ; ("Query", "patchbayQueuedWakes", Masc_domain.CanReadState)
   ; ("Query", "keeperToolApprovals", Masc_domain.CanReadState)
   ; ("Query", "keeperLateApprovalAttempts", Masc_domain.CanAdmin)
   ; ("Query", "prompts", Masc_domain.CanReadState)
@@ -11831,6 +11832,14 @@ let keeper_identity_connections_field =
                         Graphql_keeper_identity_connections.read ~base_path
                           ~keepers:readable))))
 
+let patchbay_queued_wakes_field =
+  Graphql_patchbay_queued_wakes.make_field ~read:(fun ctx ->
+      Result.map
+        (fun live ->
+          Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+              Graphql_patchbay_queued_wakes.read live.workspace_config))
+        (authorize_entry ctx ~parent:"Query" ~field:"patchbayQueuedWakes"))
+
 let with_lane_cover_generator_for_test ~is_available ~generate f =
   Graphql_patchbay.with_lane_cover_generator_for_test
     { is_available; generate } f
@@ -14500,7 +14509,10 @@ let schema : ctx Schema.schema =
                           ^ World_memory_store.error_to_string err))))
     ]
     @ patchbay_query_fields
-    @ [ patchbay_cable_wakes_field; keeper_identity_connections_field ])
+    @ [ patchbay_cable_wakes_field
+      ; keeper_identity_connections_field
+      ; patchbay_queued_wakes_field
+      ])
 
 (* ------------------------------------------------------------------------- *)
 (* Introspection-driven schema index, SDL printer, and upfront validator     *)

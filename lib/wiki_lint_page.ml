@@ -236,6 +236,11 @@ let finding_view finding =
     { view with page = Some page; missing_revision = Some missing }
 ;;
 
+type stored =
+  { pages : loaded_page list
+  ; log : Wiki_log.t
+  }
+
 type analysis =
   { loaded : loaded_page list
   ; graph : Wiki_graph.t
@@ -243,22 +248,29 @@ type analysis =
   ; all_findings : Wiki_lint.finding list
   }
 
-let analyse ~base_path =
+let load_stored ~base_path =
   match Wiki_log_page.read_raw ~base_path with
   | Error msg -> Error msg
   | Ok (_raw, log) ->
     (match load ~base_path with
      | Error msg -> Error msg
-     | Ok loaded ->
-       let graph = graph_of_loaded loaded in
-       let all_findings =
-         Wiki_lint.run
-           ~media_exists:(Workspace_media.exists ~base_path)
-           ~artifact_exists:(artifact_exists_in ~base_path)
-           graph
-           ~log
-       in
-       Ok { loaded; graph; log; all_findings })
+     | Ok pages -> Ok { pages; log })
+;;
+
+let lint_stored ~base_path (stored : stored) : analysis =
+  let graph = graph_of_loaded stored.pages in
+  let all_findings =
+    Wiki_lint.run
+      ~media_exists:(Workspace_media.exists ~base_path)
+      ~artifact_exists:(artifact_exists_in ~base_path)
+      graph
+      ~log:stored.log
+  in
+  { loaded = stored.pages; graph; log = stored.log; all_findings }
+;;
+
+let analyse ~base_path =
+  Result.map (lint_stored ~base_path) (load_stored ~base_path)
 ;;
 
 type t =

@@ -1606,8 +1606,7 @@ let draw_wiki_preview ~show_inline_rail ~zoomed ~scroll ~grid ~cache
                 | None ->
                     H.draw_observed_placeholder ~grid ~rect:content ~theme ~lang k.wiki_index))
 
-(* The name of a lint kind. A kind this build does not know is shown as the
-   server wrote it. *)
+(* The name of a lint kind. *)
 let wiki_lint_kind_say = function
   | Wire_knowledge.Broken_link -> Say.make ~ko:"깨진 링크" ~en:"Broken link"
   | Wire_knowledge.Unsupported_link ->

@@ -163,9 +163,10 @@ let read ~base_path ~slug =
   match Wiki_page_name.validate_page_name slug with
   | Error err -> Error (Invalid_slug (Wiki_page_name.page_name_error_to_string slug err))
   | Ok valid_slug ->
-    (match Wiki_lint_page.analyse ~base_path with
+    (match Wiki_lint_page.load_stored ~base_path with
      | Error msg -> Error (Unavailable msg)
-     | Ok { Wiki_lint_page.loaded = pages; graph; log = _; all_findings } ->
+     | Ok stored ->
+       let pages = stored.Wiki_lint_page.pages in
        let found =
          List.find_opt
            (function
@@ -181,6 +182,9 @@ let read ~base_path ~slug =
             (Unreadable
                (Printf.sprintf "wiki page %s is unreadable: %s" u.file u.reason))
         | Some (Loaded_readable p) ->
+          let { Wiki_lint_page.graph; all_findings; _ } =
+            Wiki_lint_page.lint_stored ~base_path stored
+          in
           Ok
             (of_readable ~base_path ~slug:valid_slug ~graph ~pages ~all_findings p)))
 ;;

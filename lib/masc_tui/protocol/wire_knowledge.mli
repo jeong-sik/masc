@@ -468,7 +468,7 @@ type wiki_put_result = {
 val decode_wiki_put_result : Yojson.Safe.t -> (wiki_put_result, string) result
 (** Decode the [PUT /api/v1/wiki/:slug] answer. It names the revision written
     but carries no rendered page, so the page is read again with
-    [GET /api/v1/wiki/:slug]. *)
+    [Query.wikiPage]. *)
 
 (** {1 Artifacts} *)
 

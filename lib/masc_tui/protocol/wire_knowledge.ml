@@ -1359,7 +1359,7 @@ let decode_wiki_lint_count_list ~what ~duplicates
   in
   Ok counts
 
-let decode_wiki_lint_finding_row ~what (row : Wiki_lint_graphql_t.finding) =
+let decode_wiki_lint_finding_row ~rows (row : Wiki_lint_graphql_t.finding) =
   let blank_is_absent = function
     | None -> None
     | Some text ->
@@ -1368,7 +1368,7 @@ let decode_wiki_lint_finding_row ~what (row : Wiki_lint_graphql_t.finding) =
   in
   let* subject =
     match String.trim row.subject with
-    | "" -> Error (what ^ ".findings[].subject must not be blank")
+    | "" -> Error (rows ^ "[].subject must not be blank")
     | trimmed -> Ok trimmed
   in
   Ok
@@ -1436,7 +1436,7 @@ let decode_wiki_lint json =
   in
   let* findings =
     decode_list "findings"
-      (decode_wiki_lint_finding_row ~what:"wikiLint")
+      (decode_wiki_lint_finding_row ~rows:"wikiLint.findings")
       lint.findings
   in
   Ok
@@ -1493,7 +1493,7 @@ let decode_wiki_index_count_list ~duplicates
        rows)
 
 let decode_wiki_index_finding_row (r : Wiki_index_graphql_t.finding) =
-  decode_wiki_lint_finding_row ~what:"wikiIndex.lint"
+  decode_wiki_lint_finding_row ~rows:"wikiIndex.lint.findings"
     {
       Wiki_lint_graphql_t.kind = lint_kind_of_index_kind r.kind;
       subject = r.subject;
@@ -1664,7 +1664,7 @@ let lint_kind_of_page_kind = function
       Wiki_lint_graphql_t.Kind_revision_log_hole
 
 let decode_wiki_page_finding_row (r : Wiki_page_graphql_t.finding) =
-  decode_wiki_lint_finding_row ~what:"wikiPage"
+  decode_wiki_lint_finding_row ~rows:"wikiPage.lintFindings"
     {
       Wiki_lint_graphql_t.kind = lint_kind_of_page_kind r.kind;
       subject = r.subject;

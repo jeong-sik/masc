@@ -143,6 +143,9 @@ type chain_receipt = private
   ; instance_id : string
   ; action_id : string
   ; subject_key : string
+  ; subject_ref : Patchbay_first_class.payload_ref option
+      (** The input event's pointer to [subject_key], kept so the completion
+          signal carries it. Its id is [subject_key]. *)
   ; input_revision_digest : string
   ; phase : chain_phase
   }
@@ -167,7 +170,8 @@ type dispatch_admission =
     that instance. With a receipt, answers by its phase and returns the stored
     receipt, whose [instance_id] stays the one first recorded even when this
     call names another. A stored receipt that names a different patch, cable,
-    add-on, action, subject or input revision is an [Error].
+    add-on, action, subject, subject pointer or input revision is an [Error].
+    A [subject_ref] whose id is not [subject_key] is an [Error].
 
     The read and the write are two steps with no lock between them. The
     caller runs the calls for one [request_id] one after another; two
@@ -184,6 +188,7 @@ val acquire_dispatch :
   instance_id:string ->
   action_id:string ->
   subject_key:string ->
+  subject_ref:Patchbay_first_class.payload_ref option ->
   input_revision_digest:string ->
   (dispatch_admission, string) result
 

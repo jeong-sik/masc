@@ -2215,6 +2215,54 @@ slots=["submitted","approved"]
     ["goal:shared"] (List.map (fun (_, _, subject, _) -> subject) (Patchbay_engine.active_joins state))
 ;;
 
+(* An add-on act fired by a Task's submission completes under that Task: the
+   completion carries the Task pointer the act's input named, so a Join that
+   waits for the submission and the completion releases once. Without that
+   pointer the completion fills a slot under its bare subject name, and the
+   Join waits forever. *)
+let test_an_act_completion_joins_its_task () =
+  let cable id src dst =
+    Printf.sprintf "[[cables]]\nid=%S\nfrom=%S\nto=%S\nwake=\"now\"\n" id src dst
+  in
+  let patch = must_parse_patch ~id:"act-join"
+    ({|[patch]
+name="Act Join"
+[[utilities]]
+id="tested"
+kind="join"
+slots=["submitted","tested"]
+|} ^ String.concat "\n" [
+     cable "submitted" "domain:tasks.out.task_submitted" "utility:tested.in.slot:submitted";
+     cable "tested" "addon:run1/tester.out.action_completed:test" "utility:tested.in.slot:tested";
+     cable "release" "utility:tested.out.fire" "keeper:reviewer.in.inbox";
+   ]) in
+  let step state event =
+    Patchbay_engine.step_trigger ~patches:[patch] ~rosters:[] ~eval_gate:(fun _ -> true)
+      ~owner_of_subject:(fun ~subject_key:_ -> None) state event
+  in
+  let submitted = Patchbay_producer.envelope (Patchbay_producer.Task_moved
+      { event_id = "task-7-s"; task_id = "task-7"; move = Submitted; goal_ids = [];
+        revision_digest = "task-7-r"; actor = Some "maker" }) in
+  let subject_ref = Patchbay_engine.subject_pointer submitted in
+  Alcotest.(check (option string)) "the submission points at its Task" (Some "task:task-7")
+    (Option.map (fun (pointer : Patchbay_first_class.payload_ref) ->
+         Patchbay_first_class.payload_ref_kind_to_string pointer.kind ^ ":" ^ pointer.id) subject_ref);
+  let completed subject_ref = Patchbay_producer.envelope (Patchbay_producer.Addon_action_completed
+      { event_id = "act-done"; run_id = "run1"; installation_id = "tester"; action_id = "test";
+        subject_key = "task-7";
+        output_ref = { Patchbay_first_class.kind = Patchbay_first_class.Addon_output_ref;
+                       id = "run1/tester:act:test"; revision_digest = "out-1" };
+        subject_ref }) in
+  let state, effects = step Patchbay_engine.empty_state submitted in
+  Alcotest.(check (list string)) "the submission alone waits" [] (woke_keepers effects);
+  let _, unkeyed = step state (completed None) in
+  Alcotest.(check (list string)) "a completion without the Task pointer fills another subject"
+    [] (woke_keepers unkeyed);
+  let _, effects = step state (completed subject_ref) in
+  Alcotest.(check (list string)) "the completion under the same Task releases the Join once"
+    ["reviewer"] (woke_keepers effects)
+;;
+
 let test_engine_join_gate_switch_and_json_round_trip () =
   let reviewers = must_id "reviewers" in
   let patch =
@@ -5305,6 +5353,8 @@ let () =
             `Quick test_engine_carry_repeat_is_quiet;
           Alcotest.test_case "a Join correlates committed business identities across producers"
             `Quick test_join_business_identity;
+          Alcotest.test_case "an add-on act's completion joins the Task it answered"
+            `Quick test_an_act_completion_joins_its_task;
         ] );
       ( "fact_codecs",
         [

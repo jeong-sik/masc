@@ -100,6 +100,10 @@ type t =
       subject_key : string;  (** The subject of the act it completes. *)
       output_ref : Patchbay_first_class.payload_ref;
           (** The [addon_output] pointer at the action's result. *)
+      subject_ref : Patchbay_first_class.payload_ref option;
+          (** The act's input event's [Patchbay_engine.subject_pointer], when
+              it had one. The envelope carries it after [output_ref], so a
+              Join keys the completion under the same typed work. *)
     }
       (** From [addon:<run_id>/<installation_id>] on
           [out.action_completed:<action_id>]. *)

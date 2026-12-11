@@ -539,6 +539,7 @@ let far_completed =
       subject_key = "task-1";
       output_ref =
         { FC.kind = FC.Addon_output_ref; id = "far-go-result"; revision_digest = "rev-1" };
+      subject_ref = None;
     }
 
 let approval =

@@ -211,7 +211,10 @@ let told_reader ~config_root =
     text "cable_id" item,
     member "refs" item |> Yojson.Safe.Util.to_list |> List.map (fun ref_ -> text "kind" ref_, text "id" ref_))
 
-let completion = [ "composed-tells-reader", [ "addon_output", "desk/composer:act:compose" ] ]
+(* The completion carries the act's output and, after it, the Task the act
+   answered, so a Join keys it under that Task. *)
+let completion ~task =
+  [ "composed-tells-reader", [ "addon_output", "desk/composer:act:compose"; "task", task ] ]
 let rows_committed = "rows-tell-reader", [ "addon_output", "desk/composer:rows" ]
 let delivery = list (pair string (list (pair string string)))
 
@@ -270,7 +273,8 @@ let test_a_cable_into_in_act_runs_the_action_and_publishes_its_completion () =
     check delivery "nothing is published before the worker finishes" [] (told_reader ~config_root);
     Eio.Promise.resolve release ();
     await clock (fun () -> ledger config request_id = Confirmed);
-    check delivery "the completion reaches the cable after it" completion (told_reader ~config_root);
+    check delivery "the completion reaches the cable after it" (completion ~task:"task-1")
+      (told_reader ~config_root);
     check int "the worker ran the action once" 1 (List.length !(worker.calls)))
 
 let test_a_worker_that_ends_first_closes_the_receipt_and_publishes_nothing () =
@@ -306,9 +310,10 @@ let test_recovery_settles_a_receipt_a_stopped_server_left_open () =
     check delivery "and its completion was never published" [] (told_reader ~config_root);
     Patchbay_runtime.recover_addon_acts ~config;
     check closed "recovery reads the worker's answer" Confirmed (ledger config request_id);
-    check delivery "and publishes the completion" completion (told_reader ~config_root);
+    check delivery "and publishes the completion" (completion ~task:"task-3") (told_reader ~config_root);
     Patchbay_runtime.recover_addon_acts ~config;
-    check delivery "a second recovery owes nothing" completion (told_reader ~config_root);
+    check delivery "a second recovery owes nothing" (completion ~task:"task-3")
+      (told_reader ~config_root);
     check int "the worker ran the action once" 1 (List.length !(worker.calls)))
 
 (* A settle told by the worker and one made by recovery can both read the same
@@ -318,19 +323,21 @@ let test_a_completion_published_twice_is_delivered_once () =
   with_chain (fun ~clock ~config ~config_root ~worker:_ ~declare:_ ->
     let request_id = fire config (submitted ~task:"task-4" ~revision:"rev-1") in
     await clock (fun () -> ledger config request_id = Confirmed);
-    check delivery "the completion is delivered" completion (told_reader ~config_root);
+    check delivery "the completion is delivered" (completion ~task:"task-4") (told_reader ~config_root);
     let item = List.hd (carried ~config_root) in
-    let pointer = member "refs" item |> Yojson.Safe.Util.to_list |> List.hd in
+    let pointer ref_ : Patchbay_first_class.payload_ref =
+      match Patchbay_first_class.payload_ref_kind_of_string (text "kind" ref_) with
+      | Some kind -> { kind; id = text "id" ref_; revision_digest = text "revision_digest" ref_ }
+      | None -> Alcotest.fail ("unknown ref kind " ^ text "kind" ref_) in
     let again : Patchbay_signal.trigger_envelope =
       { causes = []; event_id = text "event_id" item
       ; source = Patchbay_first_class.Mod_addon { run_id = "desk"; installation_id = "composer" }
       ; subject_key = text "subject_key" item
       ; fact = Patchbay_signal.Addon_action_completed { action_id = "compose" }
-      ; refs = [ { Patchbay_first_class.kind = Patchbay_first_class.Addon_output_ref
-                 ; id = text "id" pointer; revision_digest = text "revision_digest" pointer } ]
+      ; refs = member "refs" item |> Yojson.Safe.Util.to_list |> List.map pointer
       ; actor = None } in
     ignore (emit ~config again);
-    check delivery "the same completion published again is not delivered again" completion
+    check delivery "the same completion published again is not delivered again" (completion ~task:"task-4")
       (told_reader ~config_root))
 
 (* The action's result carries an output, and the installation commits it as
@@ -344,7 +351,7 @@ let test_a_committed_observation_reaches_the_cable_from_its_output () =
     await clock (fun () -> ledger config request_id = Confirmed);
     await clock (fun () -> List.mem rows_committed (told_reader ~config_root));
     check delivery "the output and the completion each reach their own cable"
-      (List.sort_uniq compare (rows_committed :: completion))
+      (List.sort_uniq compare (rows_committed :: completion ~task:"task-5"))
       (List.sort_uniq compare (told_reader ~config_root));
     let revisions = carried ~config_root |> List.filter_map (fun item ->
       if String.equal (text "cable_id" item) "rows-tell-reader"

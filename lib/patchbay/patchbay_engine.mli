@@ -218,9 +218,18 @@ type join_subject =
   | Named_subject of string
   | Event_occurrence of { event_id : string; subject_key : string }
 
+val subject_pointer :
+  Patchbay_signal.trigger_envelope -> Patchbay_first_class.payload_ref option
+(** The pointer in the event's [refs] that names its [subject_key]: the Task
+    pointer for a Task or verdict fact, the Goal pointer for a Goal fact, and
+    any pointer with that id otherwise. An add-on act keeps it and its
+    completion carries it, so the completion fills Join slots under the same
+    typed work as the event the act answered. *)
+
 val join_subject : Patchbay_signal.trigger_envelope -> join_subject
-(** A Task or Goal keeps its own typed identity. A pulse with no business
-    reference can fill slots only while routing that occurrence. *)
+(** A Task or Goal keeps its own typed identity. Another fact takes the kind
+    of its {!subject_pointer}. A pulse with no business reference can fill
+    slots only while routing that occurrence. *)
 
 val active_joins : state -> (string * string * string * string list) list
 (** Patch, utility, subject label and arrived slots for each waiting subject. *)

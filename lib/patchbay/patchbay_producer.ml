@@ -56,6 +56,7 @@ type t =
       action_id : string;
       subject_key : string;
       output_ref : FC.payload_ref;
+      subject_ref : FC.payload_ref option;
     }
   | Group_all_idle of {
       event_id : string;
@@ -186,12 +187,19 @@ let envelope : t -> S.trigger_envelope = function
         actor = None;
       }
   | Addon_action_completed
-      { event_id; run_id; installation_id; action_id; subject_key; output_ref }
+      { event_id; run_id; installation_id; action_id; subject_key; output_ref; subject_ref }
     ->
       let source, fact =
         addon_action_voice ~run_id ~installation_id ~action_id
       in
-      { causes = []; event_id; source; subject_key; fact; refs = [ output_ref ]; actor = None }
+      { causes = [];
+        event_id;
+        source;
+        subject_key;
+        fact;
+        refs = output_ref :: Option.to_list subject_ref;
+        actor = None;
+      }
   | Group_all_idle { event_id; group_id } ->
       let source, fact = group_all_idle_voice ~group_id in
       { causes = [];
@@ -353,6 +361,7 @@ let witness_producers_for ({ owner; port } : FC.out_jack) =
                 ~id:
                   (Printf.sprintf "%s/%s:act:%s" run_id installation_id addon_id)
                 ~revision_digest:"rev-1";
+            subject_ref = None;
           };
       ]
     @ List.map

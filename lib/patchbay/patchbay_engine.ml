@@ -192,25 +192,43 @@ type join_subject =
   | Named_subject of string
   | Event_occurrence of { event_id : string; subject_key : string }
 
+let subject_pointer (env : Patchbay_signal.trigger_envelope) =
+  let open Patchbay_signal in
+  let named ~kind =
+    List.find_opt (fun (pointer : Patchbay_first_class.payload_ref) ->
+        String.equal pointer.id env.subject_key
+        && (match kind with
+            | Some kind -> Patchbay_first_class.equal_payload_ref_kind pointer.kind kind
+            | None -> true))
+      env.refs
+  in
+  match env.fact with
+  | Task_submitted | Task_created | Task_transitioned _ | Verification_verdict _ ->
+      named ~kind:(Some Patchbay_first_class.Task_ref)
+  | Goal_phase_changed _ | Goal_criterion_reviewed -> named ~kind:(Some Patchbay_first_class.Goal_ref)
+  | Turn_closed | Group_all_idle | Tool_called _ | Tool_succeeded _ | Tool_failed _
+  | Addon_output_committed _ | Addon_action_completed _
+  | Patch_stalled | Barrier_released ->
+      named ~kind:None
+
 let join_subject (env : Patchbay_signal.trigger_envelope) =
   let open Patchbay_signal in
   let reference kind = Referenced_subject (kind, env.subject_key) in
-  let matching_pointer () =
-    List.find_map (fun (pointer : Patchbay_first_class.payload_ref) ->
-        if String.equal pointer.id env.subject_key then Some (reference pointer.kind) else None)
-      env.refs
+  let pointed () =
+    Option.map (fun (pointer : Patchbay_first_class.payload_ref) -> reference pointer.kind)
+      (subject_pointer env)
   in
   match env.fact with
   | Task_submitted | Task_created | Task_transitioned _ | Verification_verdict _ ->
       reference Patchbay_first_class.Task_ref
   | Goal_phase_changed _ | Goal_criterion_reviewed -> reference Patchbay_first_class.Goal_ref
   | Turn_closed | Group_all_idle | Tool_called _ | Tool_succeeded _ | Tool_failed _ ->
-      (match matching_pointer () with
+      (match pointed () with
        | Some subject -> subject
        | None -> Event_occurrence { event_id = env.event_id; subject_key = env.subject_key })
   | Addon_output_committed _ | Addon_action_completed _
   | Patch_stalled | Barrier_released ->
-      (match matching_pointer () with
+      (match pointed () with
        | Some subject -> subject
        | None -> Named_subject env.subject_key)
 

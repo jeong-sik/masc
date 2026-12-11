@@ -88,6 +88,7 @@ let producers : P.t list =
           action_id = "compose";
           subject_key = "task-1";
           output_ref = pointer FC.Addon_output_ref "r/i:act:compose";
+          subject_ref = None;
         };
       P.Group_all_idle { event_id = "ev-idle"; group_id = slug "g" };
     ]

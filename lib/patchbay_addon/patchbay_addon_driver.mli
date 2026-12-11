@@ -39,6 +39,9 @@ type request =
   ; installation_id : string
   ; action_id : string
   ; subject_key : string
+  ; subject_ref : Patchbay_first_class.payload_ref option
+      (** The pointer in [refs] that names [subject_key], as
+          [Patchbay_engine.subject_pointer] chose it from the input event. *)
   ; input_revision_digest : string
   ; source_event_id : string
   ; refs : Patchbay_first_class.payload_ref list

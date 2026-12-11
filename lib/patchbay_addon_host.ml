@@ -57,6 +57,7 @@ let completed_envelope (receipt : AC.chain_receipt)
           ; action_id = receipt.action_id
           ; subject_key = receipt.subject_key
           ; output_ref
+          ; subject_ref = receipt.subject_ref
           }))
 
 let log_closed (receipt : AC.chain_receipt) =

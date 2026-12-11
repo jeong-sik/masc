@@ -180,6 +180,7 @@ let acquire_receipt
     ~instance_id
     ~action_id:"verify"
     ~subject_key
+    ~subject_ref:None
     ~input_revision_digest:"rev-1"
 
 let admit label admission =
@@ -765,10 +766,10 @@ let test_unreadable_receipts_do_not_stop_recovery () =
     let good_json = Yojson.Safe.to_string (AC.chain_receipt_to_yojson good) in
     (* Broken JSON. *)
     write_raw_file (Filename.concat dir (file_of '3')) "{bad";
-    (* Another schema version. *)
+    (* Another schema version: the one before receipts kept [subject_ref]. *)
     write_raw_file
       (Filename.concat dir (file_of '4'))
-      {|{"schema_version":2,"request_id":"x"}|};
+      {|{"schema_version":1,"request_id":"x"}|};
     (* A body that names another request than its filename. *)
     write_raw_file (Filename.concat dir (file_of '5')) good_json;
     (* A directory where a receipt file should be: opening it for reading fails. *)
@@ -869,6 +870,7 @@ let driver_request ~request_id : AD.request =
   ; installation_id = "judge"
   ; action_id = "verify"
   ; subject_key = "task-7"
+  ; subject_ref = Some { FC.kind = FC.Task_ref; id = "task-7"; revision_digest = "rev-1" }
   ; input_revision_digest = "rev-1"
   ; source_event_id = "pb-task-1"
   ; refs = [ { FC.kind = FC.Task_ref; id = "task-7"; revision_digest = "rev-1" } ]

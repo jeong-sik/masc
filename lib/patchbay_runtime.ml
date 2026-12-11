@@ -1217,6 +1217,7 @@ let execute_effect ~(config : Workspace.config) ~config_root ~now
         ; installation_id
         ; action_id
         ; subject_key
+        ; subject_ref = Patchbay_engine.subject_pointer envelope
         ; input_revision_digest = revision_digest
         ; source_event_id = envelope.event_id
         ; refs = envelope.refs
@@ -1373,7 +1374,9 @@ let rec offer_delivery ~ended ~config ~config_root ~emit id =
       | E.Addon_act { authority = E.Operator_declared; run_id; installation_id; action_id; request_id; revision_digest } ->
           accept (Patchbay_addon_host.accept_act ~config ~emit
              { Patchbay_addon_driver.patch_id; cable_id; run_id; installation_id; action_id; request_id;
-               subject_key = item.event.subject_key; input_revision_digest = revision_digest;
+               subject_key = item.event.subject_key;
+               subject_ref = Patchbay_engine.subject_pointer item.event;
+               input_revision_digest = revision_digest;
                source_event_id = item.event.event_id; refs = item.event.refs })
       | E.Fusion { authority = E.Operator_declared; preset; revision_digest } ->
           (match receive_fusion ~config ~goal_inputs item ~preset ~revision_digest with

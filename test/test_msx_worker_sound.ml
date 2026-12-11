@@ -21,11 +21,14 @@ let rom size code =
 
 (* Run at reset from page 0 of the main BIOS ROM: DI, PSG channel A at
    period 112 and full volume with only its tone on, then JR $ (as in
-   test_msx_machine_sound). The quiet one only loops, so the PSG keeps its
-   power-on registers and every sample is zero. *)
+   test_msx_machine_sound). The quiet one writes the PPI's mode word, as a
+   BIOS does first, and loops. The key click, PPI port C bit 7, holds high
+   from power-on until port C is driven (ocaml-msx #173); the mode word
+   drives it low a few T-states in. From then on the PSG keeps its power-on
+   registers and every sample is zero. *)
 let psg r v = [ 0x3e; r; 0xd3; 0xa0; 0x3e; v; 0xd3; 0xa1 ]
 let tone = [ 0xf3 ] @ psg 7 0xbe @ psg 0 112 @ psg 1 0 @ psg 8 15 @ [ 0x18; 0xfe ]
-let quiet = [ 0xf3; 0x18; 0xfe ]
+let quiet = [ 0xf3; 0x3e; 0x82; 0xd3; 0xab; 0x18; 0xfe ]
 
 (* Small enough that a 300-frame move (about 5 s, 248,900 samples, 1.3 MB in
    the reply) does not fit, large enough for the screen and the
@@ -158,8 +161,9 @@ let test_a_clip_is_a_wav_file_and_a_big_move_keeps_its_newest_sound () =
       (again_range.first_sample > big.first_sample
        || (again_range.first_sample = big.first_sample && String.equal again_wav.sha256 big_wav.sha256)))
 
-(* Check 7: a move with the PSG at its power-on registers is silent and
-   writes no WAV file. *)
+(* Check 7: a move with the click low and the PSG at its power-on
+   registers is silent and writes no WAV file. The boot's clip is not
+   silent: it holds the click's first T-states. *)
 let test_a_silent_move_writes_no_wav () =
   with_worker quiet (fun ~call ~observe ~store ->
     ignore (kept store (observe ()));
@@ -170,8 +174,7 @@ let test_a_silent_move_writes_no_wav () =
       (match sound with
        | P.Sound_reference.Silent range -> range.P.Sound.samples > 0
        | P.Sound_reference.Off | P.Sound_reference.Clip _ -> false);
-    check int "and wrote no WAV file" before (wav_files store);
-    check int "none at all" 0 before)
+    check int "and wrote no WAV file" before (wav_files store))
 
 let () = run "MSX worker sound" ["observe", [
   test_case "a clip is a WAV file and a big move keeps its newest sound" `Quick

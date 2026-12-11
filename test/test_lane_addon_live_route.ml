@@ -1103,12 +1103,18 @@ let msx_tone =
   let psg r v = [ 0x3e; r; 0xd3; 0xa0; 0x3e; v; 0xd3; 0xa1 ] in
   [ 0xf3 ] @ psg 7 0xbe @ psg 0 112 @ psg 1 0 @ psg 8 15 @ [ 0x18; 0xfe ]
 
-let with_msx_tone f =
+(* test_msx_worker_sound's quiet program: the PPI's mode word drives the key
+   click (port C bit 7) low a few T-states in, then it loops. A machine whose
+   port C is never driven holds the click high and is never silent
+   (ocaml-msx #173). *)
+let msx_quiet = [ 0xf3; 0x3e; 0x82; 0xd3; 0xab; 0x18; 0xfe ]
+
+let with_msx_program program f =
   with_dir "msx-tone-" (fun dir ->
     let write name bytes =
       Out_channel.with_open_bin (Filename.concat dir name) (fun channel -> output_string channel bytes) in
     List.iter2 write [ "cbios_main_msx2.rom"; "cbios_logo_msx2.rom"; "cbios_sub.rom" ]
-      [ msx_rom 32768 msx_tone; msx_rom 16384 []; msx_rom 16384 [] ];
+      [ msx_rom 32768 program; msx_rom 16384 []; msx_rom 16384 [] ];
     (* A blank cartridge: no "AB" header, so nothing jumps into it. *)
     write "blank.rom" (msx_rom 16384 []);
     Fun.protect ~finally:(fun () ->
@@ -1182,7 +1188,7 @@ let test_sound_route () =
                     check string "the quiet program is silent" "silent" (string_member "kind" (sound quiet));
                     check int "a silent mark has no clip" 404 (status_of_response (sound_of "dos_capture" quiet))));
                 with_attached Masc.Machine_lane.Msx (fun ~refresh ->
-                  with_msx_tone (fun () ->
+                  with_msx_program msx_tone (fun () ->
                     refresh ();
                     let toned = frame "msx_capture" in
                     let clip = sound toned in
@@ -1200,10 +1206,16 @@ let test_sound_route () =
                       (int_member "change_count" (frame "msx_capture") > int_member "change_count" toned);
                     check int "an MSX mark the machine moved past is a conflict" 409
                       (status_of_response (sound_of "msx_capture" toned)));
-                  with_machine (fun ~dir:_ ~ledger_dir:_ ->
+                  with_msx_program msx_quiet (fun () ->
+                    (* This refresh observes the boot, whose clip holds the
+                       click's first T-states; the step's clip is the next
+                       one. *)
+                    refresh ();
+                    ok "step" (Lane.step ~frames:10);
                     refresh ();
                     let msx = frame "msx_capture" in
-                    check string "a machine with no ROM is silent" "silent" (string_member "kind" (sound msx));
+                    check string "a move with the click low and the PSG at rest is silent" "silent"
+                      (string_member "kind" (sound msx));
                     check int "so its mark has no clip" 404 (status_of_response (sound_of "msx_capture" msx)))))))))))
 
 let () =

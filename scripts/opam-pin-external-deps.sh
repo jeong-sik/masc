@@ -164,7 +164,22 @@ readonly WS_DIRECT_SHA="d812d6fec4153efc11235661e0d4b4d0d789c45b"
 # and Neo16, which lib/msx_lane does not match on) and disk-loader fixes
 # (#147-#152). The top-level lib source digest moves
 # e01ef0dc768c1ff252b8c78d3ea57038 -> 12b57c3d8eb8dba33f64b936fa9ddf63.
-readonly OCAML_MSX_SHA="2f79bf492d6bf372d6d07313ed422a8c07d99e56"
+# 024fa83 = ocaml-msx main, #175 squash-merged on 86f211c (#174) and 5091053
+# (#173), three commits after 2f79bf4. #173 builds MSX-MUSIC in (Msx.create
+# is create_with ~msx_music:true): a fourth ROM in machine.roms sits at slot
+# 3-1 page 1, where openMSX's C-BIOS_MSX2+ machine puts it; without one, slot
+# 3-1 reads 0xFF and ports 0x7C/0x7D still reach the YM2413, as on 2f79bf4.
+# #173 also mixes the key click (PPI port C bit 7) into the sound. #174 adds
+# the Konami SCC, the empty SCC cartridge and the SCC+ (Msx.cart_mapper gains
+# Scc_cart and Scc_plus, which lib/msx_lane does not match on). #175 plugs a
+# PAC or an FM-PAC into slot 1 (Msx.insert_pac, insert_fmpac), which
+# lib/msx_lane does not call. Save-state format moves 9 -> 12 (v10 MSX-MUSIC
+# and its ROM, v11 the SCC, v12 slot 1) and the reader takes 1-12, so a
+# checkpoint written on 2f79bf4 restores as a machine with MSX-MUSIC and no
+# ROM; one written on this pin is refused by a build on 2f79bf4. The
+# top-level lib source digest moves
+# 12b57c3d8eb8dba33f64b936fa9ddf63 -> 8e860f777bd8b574bda51610dd24f7b3.
+readonly OCAML_MSX_SHA="024fa834cfc454f7e79b0baa0c72dab08e8f03dc"
 # DOS emulator core (8086 + BIOS/DOS interrupt surface + CGA/EGA/VGA video).
 # Path-pinned locally for core development; SHA-pinned here for CI.
 # d887e45 = ocaml-dos #11: keys have names, so lib/dos_lane can take "up" and

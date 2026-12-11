@@ -764,8 +764,8 @@ let apply_http_reply ~now (m : Model.t) reply =
           (Some
              ( Model.Toast_warning
              , Say.make
-                 ~ko:"개인 키퍼 관리 권한 부족 (HTTP 403) — manage_own_keeper 스코프가 필요합니다"
-                 ~en:"Personal keeper access denied (HTTP 403) — PAT lacks manage_own_keeper scope"
+                 ~ko:"개인 키퍼 관리 권한 부족 (HTTP 403) — read_state 및 manage_own_keeper 스코프가 필요합니다"
+                 ~en:"Personal keeper access denied (HTTP 403) — PAT needs read_state and manage_own_keeper scopes"
              ))
         err m
   | Msg.Reply_auth_keepers (Error err) ->

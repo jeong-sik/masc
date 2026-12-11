@@ -2028,7 +2028,9 @@ let test_account_credentials () =
             (Some (None, Some expected_fresh_cookie_hdr)) !machine_stream_seen))
 
 let test_ma_personal_keepers_loopback_http () =
-  (* Loopback HTTP roundtrip for all 7 /api/v1/auth/keepers routes via Cmd_executor *)
+  (* Loopback HTTP roundtrip for the personal Keeper routes via Cmd_executor: the
+     list is GraphQL (Query.personalKeepers), the other 6 are
+     /api/v1/auth/keepers REST routes *)
   let module Wpk = Masc_tui_protocol.Wire_personal_keepers in
   Alcotest.(check bool) "Post_auth_keeper_turn waits until the server answers" true
     (match
@@ -2101,10 +2103,12 @@ let test_ma_personal_keepers_loopback_http () =
                 seen_requests := (meth, target) :: !seen_requests;
                 let status, reason, raw =
                   match (meth, target) with
-                  | "GET", "/api/v1/auth/keepers" ->
+                  | "GET", target
+                    when String.equal target
+                           Masc_tui_protocol.Wire_personal_keepers.keepers_list_path ->
                       ( 200
                       , "OK"
-                      , {|{"keepers":[{"keeper_id":"alpha","runtime_id":"rt-1"}]}|} )
+                      , {|{"data":{"personalKeepers":[{"keeperId":"alpha","runtimeId":"rt-1"}]}}|} )
                   | "POST", "/api/v1/auth/keepers" ->
                       (200, "OK", {|{"keeper_id":"alpha","record":"made"}|})
                   | "POST", "/api/v1/auth/keepers/assign" ->
@@ -2197,7 +2201,7 @@ let test_ma_personal_keepers_loopback_http () =
           let ep = Epoch.initial in
           Cmd_executor.execute exec
             (Cmd.Http_get { epoch = ep; req = Cmd.Get_auth_keepers });
-          Alcotest.(check bool) "GET /api/v1/auth/keepers ok" true
+          Alcotest.(check bool) "GET personal keepers (GraphQL) ok" true
             (match await_reply () with
             | Msg.Reply_auth_keepers (Ok [ { keeper_id = "alpha"; runtime_id = Some "rt-1" } ]) ->
                 true

@@ -1,0 +1,18 @@
+(* TUI read model for GraphQL [Query.personalKeepers].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [personal_keepers_graphql_query.ml] and
+   [personal_keepers_graphql_query.mli].
+
+   The Keepers the signed-in person made, for the personal Keepers list: the
+   Keeper id and the Runtime of its latest assignment, null until the first. *)
+
+type keeper = {
+  keeper_id <json name="keeperId"> : string;
+  runtime_id <json name="runtimeId"> : string nullable;
+}
+
+type query_root = {
+  personal_keepers <json name="personalKeepers"> : keeper list;
+}

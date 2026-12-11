@@ -1,4 +1,4 @@
-module Actions = Server_runtime_setup_actions
+module Actions = Masc.Server_runtime_setup_actions
 let save path text = Out_channel.with_open_bin path (fun channel -> output_string channel text)
 (* #51793: a missing runtime.toml and one that does not parse are told apart
    for the operator, while the person gets one sentence for both. *)

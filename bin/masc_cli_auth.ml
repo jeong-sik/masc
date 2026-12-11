@@ -199,7 +199,7 @@ type declaration =
 let setup_guide_step_6 = "docs/guides/account-server-setup.md, step 6"
 
 let declare_connections ~base_path =
-  let path = Server_runtime_setup_actions.config_path ~base_path in
+  let path = Masc.Server_runtime_setup_actions.config_path ~base_path in
   match Config_root.place_embedded_runtime_toml ~path with
   | Ok placement -> Ok { path; placement }
   | Error (Config_root.Not_published reason) ->

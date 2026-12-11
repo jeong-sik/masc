@@ -110,7 +110,7 @@ let beside path = Array.to_list (Sys.readdir (Filename.dirname path))
 
 let test_placed_runtime_toml_is_what_people_connect () =
   let base_path = fresh_dst () in
-  let path = Server_runtime_setup_actions.config_path ~base_path in
+  let path = Masc.Server_runtime_setup_actions.config_path ~base_path in
   (match placed path with
    | Seed.Embedded_written -> ()
    | Seed.Existing_kept -> fail "an empty base path holds no runtime.toml to keep");
@@ -118,8 +118,8 @@ let test_placed_runtime_toml_is_what_people_connect () =
     (Embedded_config.read "runtime.toml") (Some (read_file path));
   check int "readable by its owner only" 0o600 (Unix.stat path).st_perm;
   check (list string) "the staged file is not left beside it" [ "runtime.toml" ] (beside path);
-  match Server_runtime_setup_actions.config ~base_path with
-  | Error error -> fail (Server_runtime_setup_actions.error_message error)
+  match Masc.Server_runtime_setup_actions.config ~base_path with
+  | Error error -> fail (Masc.Server_runtime_setup_actions.error_message error)
   | Ok config ->
     check bool "a person may connect a provider that offers a model" true
       (List.exists
@@ -134,7 +134,7 @@ let test_placed_runtime_toml_is_what_people_connect () =
    the entry: an entry that came to be there after the look. *)
 let entries_are_kept ~place () =
   let base_path = fresh_dst () in
-  let path = Server_runtime_setup_actions.config_path ~base_path in
+  let path = Masc.Server_runtime_setup_actions.config_path ~base_path in
   Fs_compat.mkdir_p (Filename.dirname path);
   let kept what =
     (match place path with
@@ -413,7 +413,7 @@ let test_seeded_files_keep_0644_and_placed_runtime_stays_0600 () =
     (Unix.stat (Filename.concat copy_dst "runtime.toml")).st_perm;
   (* Account-workspace placement via [place_embedded_runtime_toml] stays 0600. *)
   let account_base = fresh_dst () in
-  let placed_path = Server_runtime_setup_actions.config_path ~base_path:account_base in
+  let placed_path = Masc.Server_runtime_setup_actions.config_path ~base_path:account_base in
   (match placed placed_path with
    | Seed.Embedded_written -> ()
    | Seed.Existing_kept -> fail "expected fresh placed runtime.toml");

@@ -58,7 +58,7 @@ let configured_snapshot
 let config_path = "/tmp/live/runtime.toml"
 
 let ready snapshot =
-  Health.to_yojson (Ok (Server_skill_snapshot_runtime.Ready { snapshot; config_path }))
+  Health.to_yojson (Ok (Masc.Server_skill_snapshot_runtime.Ready { snapshot; config_path }))
 ;;
 
 let member = Yojson.Safe.Util.member
@@ -249,7 +249,7 @@ let test_placeholder_keeps_the_schema () =
 ;;
 
 let test_unpublished_catalog_needs_no_answer_here () =
-  let json = Health.to_yojson (Ok Server_skill_snapshot_runtime.Uninitialized) in
+  let json = Health.to_yojson (Ok Masc.Server_skill_snapshot_runtime.Uninitialized) in
   check string "unpublished catalog is not ready" "snapshot_not_ready" (status json);
   check bool "unpublished catalog asks nothing of the operator" false
     (action_required json)

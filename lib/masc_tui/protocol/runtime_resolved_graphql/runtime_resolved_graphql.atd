@@ -1,0 +1,112 @@
+(* TUI read model for GraphQL [Query.runtimeResolved].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [runtime_resolved_graphql_query.ml] and
+   [runtime_resolved_graphql_query.mli].
+
+   Only what the Runtime screen draws is selected: each runtime's identity,
+   credential state, image support and standing, the provider admission of the
+   runtimes this process admits, the lanes and the media overrides. *)
+
+type transport = [
+  | Http <json name="HTTP">
+  | Cli <json name="CLI">
+] <ocaml repr="classic">
+
+type credential_state = [
+  | Configured <json name="CONFIGURED">
+  | Not_required <json name="NOT_REQUIRED">
+  | Client_managed <json name="CLIENT_MANAGED">
+  | Person_scoped <json name="PERSON_SCOPED">
+  | Missing <json name="MISSING">
+  | Unconfigured <json name="UNCONFIGURED">
+] <ocaml repr="classic">
+
+type standing_state = [
+  | Blocked_account <json name="BLOCKED_ACCOUNT">
+  | Deferred <json name="DEFERRED">
+  | Blocked <json name="BLOCKED">
+  | Verified <json name="VERIFIED">
+  | Unverified <json name="UNVERIFIED">
+] <ocaml repr="classic">
+
+type standing_cause = [
+  | Rate <json name="RATE">
+  | Window <json name="WINDOW">
+  | Payment <json name="PAYMENT">
+  | Credential <json name="CREDENTIAL">
+  | Provider <json name="PROVIDER">
+  | Connection <json name="CONNECTION">
+  | Request <json name="REQUEST">
+  | Key_missing <json name="KEY_MISSING">
+] <ocaml repr="classic">
+
+type standing_until_by = [
+  | By_provider <json name="PROVIDER">
+  | By_masc <json name="MASC">
+] <ocaml repr="classic">
+
+type standing_until = {
+  at : float;
+  by : standing_until_by;
+}
+
+type standing = {
+  state : standing_state;
+  cause : standing_cause nullable;
+  until : standing_until nullable;
+}
+
+type admission_slots = {
+  max_slots <json name="maxSlots"> : int;
+  active : int;
+  available : int;
+  queue_length <json name="queueLength"> : int;
+}
+
+type admission = {
+  declared_max <json name="declaredMax"> : int nullable;
+  enforced_for_runtime <json name="enforcedForRuntime"> : bool;
+  slots : admission_slots nullable;
+}
+
+type runtime = {
+  runtime_id <json name="runtimeId"> : string;
+  provider : string;
+  provider_id <json name="providerId"> : string;
+  model : string;
+  declared_reasoning_effort <json name="declaredReasoningEffort"> : string nullable;
+  transport : transport;
+  is_local <json name="isLocal"> : bool;
+  credential_state <json name="credentialState"> : credential_state;
+  supports_image_input <json name="supportsImageInput"> : bool;
+  supports_image_output <json name="supportsImageOutput"> : bool;
+  standing : standing;
+  admission : admission nullable;
+}
+
+type lane = {
+  lane_id <json name="laneId"> : string;
+  runtime_ids <json name="runtimeIds"> : string list;
+  declared : bool;
+}
+
+type media = {
+  vision_reader <json name="visionReader"> : string nullable;
+  image_generator <json name="imageGenerator"> : string nullable;
+}
+
+type runtime_resolved = {
+  generated_at <json name="generatedAt"> : string;
+  config_path <json name="configPath"> : string nullable;
+  default_route <json name="defaultRoute"> : string nullable;
+  default_runtime <json name="defaultRuntime"> : runtime nullable;
+  runtimes : runtime list;
+  lanes : lane list;
+  media : media;
+}
+
+type query_root = {
+  runtime_resolved <json name="runtimeResolved"> : runtime_resolved;
+}

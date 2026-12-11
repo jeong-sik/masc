@@ -4,7 +4,7 @@ open Wire_common
 
 let ( let* ) = Result.bind
 
-let runtime_resolved_path = "/api/v1/runtime/resolved"
+let runtime_resolved_path = Runtime_resolved_graphql_query.get_path
 let runtime_accounts_path = "/api/v1/runtime/accounts"
 let runtime_config_raw_path = "/api/v1/runtime/config/raw"
 let runtime_config_raw_read_path = Runtime_config_raw_graphql_query.get_path
@@ -1534,181 +1534,193 @@ type runtime_resolved_snapshot = {
   media : runtime_media_overrides option;
 }
 
-let decode_failover_lane json =
-  let* id = required_nonblank_string json "id" in
-  let* declared = required_bool_field json "declared" in
-  let* runtime_ids = required_string_list json "runtime_ids" in
-  let* () =
-    match runtime_ids with
-    | [] -> Error (Printf.sprintf "failover lane %S has no candidates" id)
-    | _ :: _ -> Ok ()
+(* The Runtime screen's read of [Query.runtimeResolved]. One GraphQL answer
+   gives the runtimes and lanes and each runtime's standing, and
+   [decode_runtime_resolved] reads them with one atdgen parse: an enum value
+   this client does not know fails the whole read, never half of it. *)
+let runtime_resolved_graphql json =
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Runtime_resolved_graphql_t.query_root) =
+    try
+      Ok
+        (Runtime_resolved_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("runtime resolved GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("runtime resolved GraphQL JSON error: " ^ msg)
   in
-  Ok { id; declared; runtime_ids }
+  Ok root.runtime_resolved
 
-let first_opt_bool json keys =
-  List.find_map
-    (fun k ->
-      match optional_bool_field json k with
-      | Ok (Some _ as v) -> v
-      | Ok None | Error _ -> None)
-    keys
+let credential_state_of_graphql :
+    Runtime_resolved_graphql_t.credential_state -> credential_state = function
+  | Runtime_resolved_graphql_t.Configured -> Credential_configured
+  | Runtime_resolved_graphql_t.Not_required -> Credential_not_required
+  | Runtime_resolved_graphql_t.Client_managed -> Credential_client_managed
+  | Runtime_resolved_graphql_t.Person_scoped -> Credential_person_scoped
+  | Runtime_resolved_graphql_t.Missing -> Credential_missing
+  | Runtime_resolved_graphql_t.Unconfigured -> Credential_unconfigured
 
-let decode_media_capabilities json =
-  let caps_opt =
-    match optional_object_field json "capabilities" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  let lookup keys =
-    match Option.bind caps_opt (fun c -> first_opt_bool c keys) with
-    | Some _ as v -> v
-    | None -> first_opt_bool json keys
-  in
-  let supports_image_input =
-    lookup [ "supports_image_input"; "vision_input" ]
-  in
-  let supports_image_output =
-    lookup [ "supports_image_output"; "image_output" ]
-  in
-  (supports_image_input, supports_image_output)
+let transport_token : Runtime_resolved_graphql_t.transport -> string = function
+  | Runtime_resolved_graphql_t.Http -> "http"
+  | Runtime_resolved_graphql_t.Cli -> "cli"
 
-let decode_media_overrides body =
-  let obj_opt =
-    match optional_object_field body "media" with
-    | Ok (Some _ as m) -> m
-    | Ok None | Error _ -> (
-        match optional_object_field body "model_routing" with
-        | Ok (Some mr) -> (
-            match optional_object_field mr "media" with
-            | Ok v -> v
-            | Error _ -> None)
-        | Ok None | Error _ -> None)
-  in
-  match obj_opt with
-  | None -> None
-  | Some obj ->
-      let opt_str k =
-        match optional_nonblank_string obj k with Ok v -> v | Error _ -> None
-      in
-      let vision_reader = opt_str "vision_reader" in
-      let image_generator = opt_str "image_generator" in
-      if Option.is_some vision_reader || Option.is_some image_generator then
-        Some { vision_reader; image_generator }
-      else None
+(* [default_runtime] is the runtime the default route enters on. The route
+   itself may name a lane, so a runtime is the default by this id and not by
+   the route string. *)
+let runtime_option_of_graphql
+    ~(default_runtime : Runtime_resolved_graphql_t.runtime option)
+    (r : Runtime_resolved_graphql_t.runtime) : runtime_option =
+  {
+    id = r.runtime_id;
+    provider_id = r.provider_id;
+    provider = r.provider;
+    model = Some r.model;
+    declared_reasoning_effort = r.declared_reasoning_effort;
+    transport = Some (transport_token r.transport);
+    is_local = r.is_local;
+    is_default =
+      (match default_runtime with
+       | Some d -> String.equal d.runtime_id r.runtime_id
+       | None -> false);
+    credential_state = Some (credential_state_of_graphql r.credential_state);
+    supports_image_input = Some r.supports_image_input;
+    supports_image_output = Some r.supports_image_output;
+  }
 
-let decode_runtime_option ~default_route json =
-  let* id = required_nonblank_string json "id" in
-  let* provider = required_nonblank_string json "provider" in
-  let* provider_id_opt = optional_nonblank_string json "provider_id" in
-  let provider_id = Option.value provider_id_opt ~default:provider in
-  let* model = optional_nonblank_string json "model" in
-  let* declared_reasoning_effort =
-    optional_nonblank_string json "declared_reasoning_effort"
-  in
-  let* transport = optional_nonblank_string json "transport" in
-  let* is_local_opt = optional_bool_field json "is_local" in
-  let is_local = Option.value is_local_opt ~default:false in
-  let is_default =
-    match default_route with Some d -> String.equal d id | None -> false
-  in
-  let* credential_state = decode_credential_state_opt json in
-  let supports_image_input, supports_image_output =
-    decode_media_capabilities json
+let provider_admission_of_graphql (r : Runtime_resolved_graphql_t.runtime) =
+  Option.map
+    (fun (a : Runtime_resolved_graphql_t.admission) ->
+      ( r.runtime_id,
+        ({
+           declared_max = a.declared_max;
+           enforced_for_runtime = a.enforced_for_runtime;
+           snapshot =
+             Option.map
+               (fun (s : Runtime_resolved_graphql_t.admission_slots) ->
+                 ({
+                    max_slots = s.max_slots;
+                    active = s.active;
+                    available = s.available;
+                    queue_length = s.queue_length;
+                  }
+                   : provider_admission_snapshot))
+               a.slots;
+         }
+          : provider_admission) ))
+    r.admission
+
+let failover_lane_of_graphql (l : Runtime_resolved_graphql_t.lane) =
+  match l.runtime_ids with
+  | [] -> Error (Printf.sprintf "failover lane %S has no candidates" l.lane_id)
+  | _ :: _ ->
+      Ok
+        ({ id = l.lane_id; declared = l.declared; runtime_ids = l.runtime_ids }
+          : failover_lane)
+
+let rec failover_lanes_of_graphql = function
+  | [] -> Ok []
+  | lane :: rest ->
+      let* lane = failover_lane_of_graphql lane in
+      let* rest = failover_lanes_of_graphql rest in
+      Ok (lane :: rest)
+
+let decode_runtime_resolved_snapshot
+    (r : Runtime_resolved_graphql_t.runtime_resolved) =
+  let* lanes = failover_lanes_of_graphql r.lanes in
+  let media =
+    if Option.is_some r.media.vision_reader
+       || Option.is_some r.media.image_generator
+    then
+      Some
+        ({
+           vision_reader = r.media.vision_reader;
+           image_generator = r.media.image_generator;
+         }
+          : runtime_media_overrides)
+    else None
   in
   Ok
     {
-      id;
-      provider_id;
-      provider;
-      model;
-      declared_reasoning_effort;
-      transport;
-      is_local;
-      is_default;
-      credential_state;
-      supports_image_input;
-      supports_image_output;
+      generated_at_iso = r.generated_at;
+      config_path = r.config_path;
+      default_route = r.default_route;
+      lanes;
+      runtimes =
+        List.map
+          (runtime_option_of_graphql ~default_runtime:r.default_runtime)
+          r.runtimes;
+      provider_admission =
+        List.filter_map provider_admission_of_graphql r.runtimes;
+      media;
     }
 
-let decode_provider_admission json =
-  let* id = required_nonblank_string json "runtime_id" in
-  let* admission = required_object_field json "admission" in
-  let* scope = required_string_field admission "scope" in
-  let* () =
-    match scope with
-    | "process_endpoint_credential" | "process_admission_account" -> Ok ()
-    | _ -> Error "unexpected provider admission scope"
+let standing_of_graphql (s : Runtime_resolved_graphql_t.standing) :
+    Wire_runtime_standing.t =
+  {
+    Wire_runtime_standing.state =
+      (match s.state with
+       | Runtime_resolved_graphql_t.Blocked_account ->
+           Wire_runtime_standing.Blocked_account
+       | Runtime_resolved_graphql_t.Deferred -> Wire_runtime_standing.Deferred
+       | Runtime_resolved_graphql_t.Blocked -> Wire_runtime_standing.Blocked
+       | Runtime_resolved_graphql_t.Verified -> Wire_runtime_standing.Verified
+       | Runtime_resolved_graphql_t.Unverified ->
+           Wire_runtime_standing.Unverified);
+    cause =
+      Option.map
+        (function
+          | Runtime_resolved_graphql_t.Rate -> Wire_runtime_standing.Cause_rate
+          | Runtime_resolved_graphql_t.Window ->
+              Wire_runtime_standing.Cause_window
+          | Runtime_resolved_graphql_t.Payment ->
+              Wire_runtime_standing.Cause_payment
+          | Runtime_resolved_graphql_t.Credential ->
+              Wire_runtime_standing.Cause_credential
+          | Runtime_resolved_graphql_t.Provider ->
+              Wire_runtime_standing.Cause_provider
+          | Runtime_resolved_graphql_t.Connection ->
+              Wire_runtime_standing.Cause_connection
+          | Runtime_resolved_graphql_t.Request ->
+              Wire_runtime_standing.Cause_request
+          | Runtime_resolved_graphql_t.Key_missing ->
+              Wire_runtime_standing.Cause_key_missing)
+        s.cause;
+    until =
+      Option.map
+        (fun (u : Runtime_resolved_graphql_t.standing_until) ->
+          ( u.at,
+            match u.by with
+            | Runtime_resolved_graphql_t.By_provider ->
+                Wire_runtime_standing.Until_by_provider
+            | Runtime_resolved_graphql_t.By_masc ->
+                Wire_runtime_standing.Until_by_masc ))
+        s.until;
+  }
+
+(* The default runtime's row comes first and only when the list does not
+   already hold it. *)
+let runtime_standings_of_graphql
+    (r : Runtime_resolved_graphql_t.runtime_resolved) =
+  let row (rt : Runtime_resolved_graphql_t.runtime) =
+    (rt.runtime_id, standing_of_graphql rt.standing)
   in
-  let* declared_max = required_nullable_int_field admission "declared_max" in
-  let* enforced_for_runtime = required_bool_field admission "enforced_for_runtime" in
-  let* snapshot = required_member admission "snapshot" in
-  let* snapshot =
-    match snapshot with
-    | `Null -> Ok None
-    | row ->
-        let* max_slots = required_nonnegative_int_field row "max_slots" in
-        let* active = required_nonnegative_int_field row "active" in
-        let* available = required_nonnegative_int_field row "available" in
-        let* queue_length = required_nonnegative_int_field row "queue_length" in
-        Ok (Some { max_slots; active; available; queue_length })
+  let from_list = List.map row r.runtimes in
+  let from_default =
+    match r.default_runtime with
+    | None -> []
+    | Some rt ->
+        if List.exists (fun (id, _) -> String.equal id rt.runtime_id) from_list
+        then []
+        else [ row rt ]
   in
-  Ok (id, { declared_max; enforced_for_runtime; snapshot })
+  from_default @ from_list
 
 let decode_runtime_resolved json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* generated_at_iso = required_nonblank_string body "generated_at_iso" in
-  let* source = required_nonblank_string body "source" in
-  let* () =
-    if
-      String.equal source "/api/v1/runtime/resolved"
-      || String.equal source "/api/v1/dashboard/runtime/resolved"
-    then Ok ()
-    else
-      Error
-        (Printf.sprintf "unexpected runtime resolved source %S" source)
-  in
-  let* config_path = required_nullable_string_field body "config_path" in
-  let* default_route = required_nullable_string_field body "default_route" in
-  let* lane_items = optional_list_field body "lanes" in
-  let* lanes = decode_list "lanes" decode_failover_lane lane_items in
-  let* rt_items = optional_list_field body "runtimes" in
-  let* runtimes =
-    decode_list "runtimes" (decode_runtime_option ~default_route) rt_items
-  in
-  let* admission_items = optional_list_field body "provider_admission" in
-  let* provider_admission = decode_list "provider_admission" decode_provider_admission admission_items in
-  let media = decode_media_overrides body in
-  Ok { generated_at_iso; config_path; default_route; lanes; runtimes; provider_admission; media }
-
-(* Every runtime row carries the standing the server proved for it
-   ([lib/runtime/runtime_standing.mli], RFC D4). A row without one, or with
-   one this client cannot read, fails the standings read rather than being
-   dropped; the Runtime screen then draws the runtimes it has no standing for
-   as unread, never as usable. *)
-let decode_runtime_standing_row json =
-  let* id = required_nonblank_string json "id" in
-  let* raw = required_member json "standing" in
-  let* standing =
-    Result.map_error
-      (Printf.sprintf "runtime %S standing: %s" id)
-      (Wire_runtime_standing.decode raw)
-  in
-  Ok (id, standing)
-
-let decode_runtime_standings json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* rt_items = optional_list_field body "runtimes" in
-  let* from_list = decode_list "runtimes" decode_runtime_standing_row rt_items in
-  let* from_default =
-    match optional_object_field body "default_runtime" with
-    | Ok None -> Ok []
-    | Ok (Some def_obj) ->
-        let* ((id, _) as row) = decode_runtime_standing_row def_obj in
-        if List.exists (fun (k, _) -> String.equal k id) from_list then Ok []
-        else Ok [ row ]
-    | Error e -> Error e
-  in
-  Ok (from_default @ from_list)
+  let* r = runtime_resolved_graphql json in
+  let* snapshot = decode_runtime_resolved_snapshot r in
+  Ok (snapshot, runtime_standings_of_graphql r)
 
 let is_hex_char = function
   | '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' -> true

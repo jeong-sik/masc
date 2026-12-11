@@ -1,0 +1,11 @@
+(rule
+ (targets runtime_resolved_graphql_t.ml runtime_resolved_graphql_t.mli)
+ (deps runtime_resolved_graphql.atd)
+ (action
+  (run atdgen -t %{deps})))
+
+(rule
+ (targets runtime_resolved_graphql_j.ml runtime_resolved_graphql_j.mli)
+ (deps runtime_resolved_graphql.atd)
+ (action
+  (run atdgen -j -j-std %{deps})))

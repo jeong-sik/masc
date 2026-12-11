@@ -3003,34 +3003,15 @@ let test_layer2_pulse_honesty_degradation_and_waiting_verifications () =
   let rt_before =
     Runtime_store.apply_runtime_standings [ ("rt-a", degraded_st) ] m0.runtime
   in
-  let m_after_err, _ =
-    Update.step ~now:t0 { m0 with runtime = rt_before }
-      (Msg.Http_reply
-         {
-           epoch = m0.epoch;
-           reply = Msg.Reply_runtime_standings (Error "corrupt standings json");
-         })
-  in
-  Alcotest.(check (option string))
-    "Reply_runtime_standings Error records runtime_standings_error"
-    (Some "corrupt standings json")
-    m_after_err.runtime.runtime_standings_error;
-  Alcotest.(check bool)
-    "Reply_runtime_standings Error preserves prior degraded standings" true
-    (Option.is_some
-       (Runtime_store.standing_for ~runtime_id:"rt-a" m_after_err.runtime));
-  Alcotest.(check bool) "the runtime held before the failed read stays held"
-    true
-    (match
-       Runtime_store.runtime_readiness ~runtime_id:"rt-a" m_after_err.runtime
-     with
+  Alcotest.(check bool) "a runtime with a deferred standing is held" true
+    (match Runtime_store.runtime_readiness ~runtime_id:"rt-a" rt_before with
     | Runtime_store.Runtime_held _ -> true
     | Runtime_store.Runtime_clear _ | Runtime_store.Runtime_standing_unread ->
         false);
   Alcotest.(check bool)
     "a runtime with no standing read is unread, not usable" true
     (match
-       Runtime_store.runtime_readiness ~runtime_id:"rt-b" m_after_err.runtime
+       Runtime_store.runtime_readiness ~runtime_id:"rt-b" rt_before
      with
     | Runtime_store.Runtime_standing_unread -> true
     | Runtime_store.Runtime_clear _ | Runtime_store.Runtime_held _ -> false)

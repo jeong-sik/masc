@@ -300,6 +300,10 @@ interface TurnListItem {
   readonly status: 'ok' | 'unavailable'
   readonly chat_control_token: string | null
   readonly active: KeeperRosterItem['active_turn']
+  /** The running turn's interrupt token, kept only when the Owner names the
+   * turn `autonomous`. A Steer may cut that turn; a chat operation another
+   * client sent and a maintenance run are never Steer targets. */
+  readonly autonomous_interrupt_token: string | null
   readonly waiting: KeeperWaitingSummary | KeeperWaitingUnavailable | null
 }
 
@@ -367,6 +371,7 @@ function decodeTurnsList(raw: unknown): Map<string, TurnListItem> {
       keeper_name: name, status,
       chat_control_token: status === 'ok' ? asStr(row.chat_control_token) : null,
       active,
+      autonomous_interrupt_token: activeRaw?.lane === 'autonomous' ? asStr(activeRaw.interrupt_token) : null,
       waiting,
     })
   }
@@ -795,7 +800,19 @@ export async function loadKeeperRoster(reason: FetchReason = 'mount'): Promise<v
   await Promise.all([loadKeeperRosterSource('listing', reason), loadKeeperRosterSource('turns', reason)])
 }
 
-export async function fetchKeeperControlToken(keeperName: string): Promise<Result<string | null, 'workspace_unconfirmed'>> {
+export interface KeeperChatControl {
+  readonly controlToken: string | null
+  /** Set only while the Keeper runs an autonomous turn, as read just now. */
+  readonly autonomousTurnToken: string | null
+}
+
+/** Why the turn row did not confirm the Steer control:
+ * - `workspace_unconfirmed`: the workspace moved, or this Keeper is not in it.
+ * - `turns_unread`: the turn read failed or is stale, or the server could not
+ *   read this Keeper's row. The workspace has not been shown to change. */
+export type KeeperChatControlError = 'workspace_unconfirmed' | 'turns_unread'
+
+export async function fetchKeeperChatControl(keeperName: string): Promise<Result<KeeperChatControl, KeeperChatControlError>> {
   const epoch = currentSessionEpoch()
   const expected = listingInstance.peek()
   const outcome = await loadKeeperRosterSource('turns', 'manual')
@@ -803,13 +820,17 @@ export async function fetchKeeperControlToken(keeperName: string): Promise<Resul
     return err('workspace_unconfirmed')
   }
   const turns = resourceCache.peek<KeeperTurns>(keeperRosterSources.turns)
-  if (turns?.kind !== 'value' || turns.stale) return err('workspace_unconfirmed')
+  if (turns?.kind !== 'value' || turns.stale) return err('turns_unread')
   // A scoped token belongs to the listing the operator acted on. Older
   // servers can supply an unscoped token before the first listing is read.
   if (turns.data.observerInstance !== (expected ?? null)) return err('workspace_unconfirmed')
   const row = turns.data.rows.get(keeperName)
-  if (turns.data.observerInstance !== null && row?.status !== 'ok') return err('workspace_unconfirmed')
-  return ok(row?.chat_control_token ?? null)
+  if (turns.data.observerInstance !== null && row === undefined) return err('workspace_unconfirmed')
+  if (turns.data.observerInstance !== null && row?.status !== 'ok') return err('turns_unread')
+  return ok({
+    controlToken: row?.chat_control_token ?? null,
+    autonomousTurnToken: row?.autonomous_interrupt_token ?? null,
+  })
 }
 
 export function decodeToolApprovalModes(raw: unknown): KeeperToolApprovalModesData {
@@ -1977,17 +1998,23 @@ export async function recoverCutReplyFromJournal(
   })
 }
 
+/** What a ⌘↵ Steer cuts: this tab's own running request, or the autonomous
+ * turn the Owner published with `interrupt_token`. */
+export type SteerTarget =
+  | { readonly kind: 'operation'; readonly operationId: string }
+  | { readonly kind: 'autonomous_turn'; readonly interruptToken: string }
+
 export type ChatSubmitMode =
   | { readonly kind: 'queue' }
-  | { readonly kind: 'steer'; readonly controlToken: string; readonly interruptTargetOperationId: string | null }
+  | { readonly kind: 'steer'; readonly controlToken: string; readonly target: SteerTarget | null }
   | { readonly kind: 'btw' }
 
 /**
  * Builds the `Origin_bare` POST payload for `/api/v1/keepers/chat/stream`.
  * Strictly omits `channel` (`Origin_bare`), attaches `admission_intent` for `⌘↵` Steer
- * targeting the currently running turn's operation id (the batch execution id once bound;
- * `null` when nothing is running — the new message's own id never matches a running turn),
- * and adds concise `/btw` turn instructions.
+ * targeting this tab's running request by operation id (the batch execution id once bound)
+ * or the Keeper's autonomous turn by its interrupt token (`null` when neither runs — the new
+ * message's own id never matches a running turn), and adds concise `/btw` turn instructions.
  */
 export function buildChatStreamRequestBody(params: {
   readonly keeper: string
@@ -2005,11 +2032,12 @@ export function buildChatStreamRequestBody(params: {
     body.admission_intent = {
       kind: 'interactive',
       control_token: params.mode.controlToken,
-      interrupt_token: null,
       // ⌘↵ must interrupt the RUNNING turn. The new message's own id never
       // matches a running operation, so without a live turn the target is null
       // (the server treats it as "no exact interrupt target" and just queues).
-      operation_id: params.mode.interruptTargetOperationId,
+      // The server takes at most one of the two targets.
+      interrupt_token: params.mode.target?.kind === 'autonomous_turn' ? params.mode.target.interruptToken : null,
+      operation_id: params.mode.target?.kind === 'operation' ? params.mode.target.operationId : null,
     }
   } else if (params.mode.kind === 'btw') {
     body.turn_instructions = 'Answer concisely as an ephemeral /btw side-query.'

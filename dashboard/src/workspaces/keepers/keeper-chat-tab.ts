@@ -10,7 +10,6 @@
  * - Opens the Debug Companion on demand (`⌘.`).
  */
 
-import { ok } from '../../lib/result'
 import type { WorkspaceInspectPayload } from '../types'
 import { html, lazy } from '../../lib/html'
 import { useEagerState } from '../../lib/eager-state'
@@ -89,7 +88,7 @@ import {
   createChatStreamFrameDispatcher,
   enqueueKeeperChat,
   fetchKeeperChatHistoryPageApi,
-  fetchKeeperControlToken,
+  fetchKeeperChatControl,
   fetchKeeperToolResultApi,
   fetchKeeperTurnRecordsApi,
   fetchKeeperWaitingInventoryApi,
@@ -103,8 +102,10 @@ import {
   runQueuedChatOperationNext,
   streamKeeperChat,
   type ChatStreamFrameDispatcher,
+  type ChatSubmitMode,
   type KeeperObserverChatSignal,
   type RecoveredChatOperationState,
+  type SteerTarget,
   type StreamKeeperChatCallbacks,
   type readKeeperRosterSources,
 } from './keepers-api'
@@ -833,6 +834,12 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const btwAbortRef = useRef<AbortController | null>(null)
   const sendingRef = useRef(false)
   const followUpSubmittingRef = useRef(false)
+  // The draft a Steer holds while it reads the turn row. The draft stays in the
+  // composer during that read, so the same draft is not sent a second time.
+  const steerReadDraftRef = useRef<{
+    readonly text: string
+    readonly items: readonly ComposerAttachmentItem[]
+  } | null>(null)
   const streamRunIdRef = useRef(0)
   const sendingOperationRef = useRef<{ operationId: string; executionId: string } | null>(null)
   const observerStreamsRef = useRef<Map<string, ObserverOperationStream>>(new Map())
@@ -2344,6 +2351,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
       sendingRef.current = false
       sendingOperationRef.current = null
       followUpSubmittingRef.current = false
+      steerReadDraftRef.current = null
       streamAbortRef.current?.abort()
       btwAbortRef.current?.abort()
     }
@@ -2593,6 +2601,8 @@ function KeeperChatView(props: KeeperChatTabProps) {
       composerScope !== keeperChatDraftScope(keeper, authSession.peek(), currentSessionEpoch())) return
     const submittedText = composer.text.peek()
     const submittedItems = composer.attachments.peek()
+    const steerRead = steerReadDraftRef.current
+    if (steerRead !== null && steerRead.text === submittedText && steerRead.items === submittedItems) return
     if (hasUploadingAttachments(submittedItems)) {
       setHistoryError('첨부 파일 업로드가 완료된 뒤 전송하세요.')
       return
@@ -2662,22 +2672,34 @@ function KeeperChatView(props: KeeperChatTabProps) {
     // Resolve the Steer control token BEFORE touching the stream slot. Without
     // a token a Steer is only a queued message, and it must not abort the
     // running turn's live stream or take over its slot bookkeeping. Only a
-    // confirmed workspace can fall back to an ordinary send when idle.
+    // confirmed workspace, or one the failed read did not show to change, can
+    // fall back to an ordinary send when idle.
+    // Every Steer reads the turn row again. An autonomous turn there is the
+    // one to cut, also while this tab's own request waits queued behind it,
+    // and an older turn's token cuts nothing. When the read fails without a
+    // workspace change, a cached control token keeps the Steer working as it
+    // did before it read the row: it names this tab's own request, if any.
     let steerToken: string | null = null
+    let steerAutonomousTurn: string | null = null
     if (intent === 'steer') {
-      const control = controlToken === null ? await fetchKeeperControlToken(targetKeeper) : ok(controlToken)
+      const steerReadDraft = { text: submittedText, items: submittedItems }
+      steerReadDraftRef.current = steerReadDraft
+      const control = await fetchKeeperChatControl(targetKeeper).finally(() => {
+        if (steerReadDraftRef.current === steerReadDraft) steerReadDraftRef.current = null
+      })
       if (!mountedRef.current || activeKeeperRef.current !== targetKeeper
         || composerScope !== keeperChatDraftScope(keeper, authSession.peek(), currentSessionEpoch())) {
         return
       }
-      if (!control.ok) {
+      if (!control.ok && (control.error === 'workspace_unconfirmed' || controlToken === null)) {
         setHistoryError('Keeper 워크스페이스를 확인하지 못했습니다. 대상을 확인한 뒤 다시 보내세요.')
         return
       }
-      steerToken = control.value
+      steerToken = (control.ok ? control.value.controlToken : null) ?? controlToken
+      steerAutonomousTurn = control.ok ? control.value.autonomousTurnToken : null
       if (steerToken) {
         setControlToken(steerToken)
-      } else if (sendingRef.current) {
+      } else if (sendingRef.current || steerAutonomousTurn !== null) {
         setHistoryError('실행 중인 턴을 Steer 하려면 control token 이 필요합니다. 잠시 뒤 다시 시도하거나 Enter 로 대기열에 보내세요.')
         return
       }
@@ -2785,11 +2807,19 @@ function KeeperChatView(props: KeeperChatTabProps) {
     const runId = ++streamRunIdRef.current
 
     sendingRef.current = true
-    // Steer (⌘↵) must interrupt the currently running turn, whose id is the batch
-    // execution id once bound (the request id before binding). Capture it BEFORE the
-    // new submission overwrites the ref below — the new message's own id never
-    // matches a running turn, so with no live turn the target is `null`.
-    const steerInterruptTarget = intent === 'steer' ? sendingOperationRef.current?.executionId ?? null : null
+    // Steer (⌘↵) must interrupt the currently running turn. An autonomous turn the
+    // turn row shows is named by its interrupt token; while it holds the Keeper,
+    // this tab's own request cannot be running. Otherwise this tab's own request is
+    // named by the batch execution id once bound (the request id before binding).
+    // Capture it BEFORE the new submission overwrites the ref below — the new
+    // message's own id never matches a running turn, so with neither the target is `null`.
+    const ownOperation = intent === 'steer' ? sendingOperationRef.current?.executionId ?? null : null
+    const steerInterruptTarget: SteerTarget | null =
+      intent === 'steer' && steerAutonomousTurn !== null
+        ? { kind: 'autonomous_turn', interruptToken: steerAutonomousTurn }
+        : ownOperation !== null
+          ? { kind: 'operation', operationId: ownOperation }
+          : null
     sendingOperationRef.current = { operationId, executionId: operationId }
     recordLocalOwnedOp(operationId)
     shadowObserverStreamsForExecution(operationId)
@@ -2816,17 +2846,9 @@ function KeeperChatView(props: KeeperChatTabProps) {
       readonly cancelPending: () => void
     } | null = null
     try {
-      let submitMode:
-        | { readonly kind: 'queue' }
-        | {
-          readonly kind: 'steer'
-          readonly controlToken: string
-          readonly interruptTargetOperationId: string | null
-        } = {
-        kind: 'queue',
-      }
+      let submitMode: ChatSubmitMode = { kind: 'queue' }
       if (steerToken) {
-        submitMode = { kind: 'steer', controlToken: steerToken, interruptTargetOperationId: steerInterruptTarget }
+        submitMode = { kind: 'steer', controlToken: steerToken, target: steerInterruptTarget }
       }
 
       if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch) || streamRunIdRef.current !== runId) {

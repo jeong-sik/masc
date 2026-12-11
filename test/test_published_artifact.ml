@@ -691,7 +691,12 @@ let test_workspace_http_permissions () = with_base (fun base_path ->
       Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" ~unsafe:true fx
     in
     let invalid = [ "authorization", "Bearer invalid" ] in
-    let artifact, _ = publish ~base_path (request "workspace shared document") in
+    let markdown_source =
+      "# Workspace shared document\n\nOption<String>\n\n"
+      ^ "<details>\nA & B\n</details>\n\n"
+      ^ "[unsafe link](javascript:void%280%29)\n"
+    in
+    let artifact, _ = publish ~base_path (request markdown_source) in
     let state = Masc.Mcp_server.For_testing.create_state ~base_path in
     let router = Http.Router.create ()
       |> Server_routes_http_routes_published_artifacts.add_routes in
@@ -707,6 +712,7 @@ let test_workspace_http_permissions () = with_base (fun base_path ->
        | Ok () -> ()
        | Error error -> Alcotest.fail (Masc.Server_startup_state.state_ready_error_to_string error));
       Server_request_authority.with_current authority (fun () ->
+        let publication_request = request in
         let request ?(meth = "GET") ?(body = "") headers path =
           let output = Buffer.create 2048 in
           let connection = Httpun.Server_connection.create (fun reqd ->
@@ -741,6 +747,9 @@ let test_workspace_http_permissions () = with_base (fun base_path ->
         let status ?meth ?body headers path = fst (request ?meth ?body headers path) in
         let check label expected actual = Alcotest.(check int) label expected actual in
         let doc = "/api/v1/published-artifacts/" ^ artifact.id in
+        let view = "/shared/artifacts/" ^ artifact.id in
+        check "private view is not anonymous" 401 (status [] view);
+        check "private view requires sharing even for an admin" 401 (status admin_get view);
         let list = "/api/v1/published-artifacts" in
         List.iter (fun path ->
           check "anonymous workspace listing requires a credential" 401 (status [] path);
@@ -784,9 +793,38 @@ let test_workspace_http_permissions () = with_base (fun base_path ->
         check "Admin enables external sharing" 200 (post ~body:share_body admin_post "/api/v1/published-artifact-shares");
         check "same sharing operation can be reconciled" 200 (post ~body:share_body admin_post "/api/v1/published-artifact-shares");
         check "explicitly shared document is anonymously readable" 200 (status [] doc);
+        let has text response = String_util.contains_substring response text in
+        let view_status, markdown = request [] view in
+        check "shared Markdown view is anonymous" 200 view_status;
+        Alcotest.(check bool) "Markdown becomes a heading" true
+          (has ">Workspace shared document</h1>" markdown);
+        Alcotest.(check bool) "inline HTML remains visible as text" true
+          (has "Option&lt;String&gt;" markdown);
+        Alcotest.(check bool) "block HTML remains visible as text" true
+          (has "&lt;details&gt;\nA &amp; B\n&lt;/details&gt;" markdown);
+        Alcotest.(check bool) "unsafe link target is still suppressed" false
+          (has "javascript:" markdown);
+        let html = "<!doctype html><h1>Shared HTML</h1>" in
+        ignore (publish ~base_path (publication_request ~id:artifact.id ~expected_revision:1 ~format:"html" html));
+        let view_status, rendered = request [] view in
+        check "shared HTML view is anonymous" 200 view_status;
+        Alcotest.(check bool) "HTML body is served verbatim" true (String.ends_with ~suffix:html rendered);
+        let headers = String.lowercase_ascii rendered in
+        List.iter (fun (label, text) -> Alcotest.(check bool) label true (has text headers))
+          [ "HTML content type", "content-type: text/html"
+          ; "opaque sandbox", "content-security-policy: sandbox;"
+          ; "no network subresources by default", "default-src 'none'"
+          ; "no embedded documents", "frame-ancestors 'none'"
+          ; "no sniffing", "x-content-type-options: nosniff"
+          ; "no referrer", "referrer-policy: no-referrer"
+          ; "no cache", "cache-control: no-store"
+          ];
         check "Player token does not bypass its permission even for a shared document" 403 (status player doc);
         check "Service token cannot read shared document as member" 403 (status service doc);
         check "invalid token does not become an anonymous shared read" 401 (status invalid doc);
+        ignore (S.set_shared ~base_path ~id:artifact.id ~shared:false |> store_ok);
+        check "revoked shared view returns 401" 401 (status [] view);
+        ignore (S.set_shared ~base_path ~id:artifact.id ~shared:true |> store_ok);
         Fs_compat.save_file (metadata_path base_path artifact.id) "{corrupt";
         let diagnostic = match S.read ~base_path ~id:artifact.id ~revision:None with
           | Error (S.Unavailable message) -> Yojson.Safe.to_string (`String message)

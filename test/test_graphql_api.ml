@@ -598,6 +598,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("workspaceMemoryContext", "{ workspaceMemoryContext { generatedAt } }")
     ; ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
     ; ("presets", "{ presets { presets { name } } }")
+    ; ("skills", "{ skills { __typename } }")
     ; ("runtimeMetrics", "{ runtimeMetrics { __typename } }")
     ; ("gateConnectors", "{ gateConnectors { connectorId } }")
     ; ( "gateConnectorNames"
@@ -685,6 +686,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; "cacheStats"
     ; "runtimeDefaults"
     ; "presets"
+    ; "skills"
     ; "runtimeParams"
     ; "taskLoop"
     ; "workspaceMemoryContext"
@@ -1951,6 +1953,34 @@ let test_cache_stats_union_and_fail_closed () =
     (legacy_stats |> member "entries_truncated_to" |> to_int)
     (live_stats |> member "entriesTruncatedTo" |> to_int)
 
+(* 17a. Query.skills answers with one of the two catalog members. Which one
+       depends on whether this process has published a snapshot for the
+       workspace, so the test selects both and checks the answer is a member. *)
+let test_skills_query () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let query =
+    {|{
+        skills {
+          __typename
+          ... on SkillCatalogUnready { state }
+          ... on SkillCatalogReady {
+            snapshotRevision
+            surfaces { __typename }
+            shadows { winner { name } shadowed { name } }
+            rejections { sourceId packageId kind }
+          }
+        }
+      }|}
+  in
+  let open Yojson.Safe.Util in
+  let json = exec_ok ~config ~allow_mutations:false query in
+  Alcotest.(check bool) "no errors" true (member "errors" json = `Null);
+  let typename =
+    json |> member "data" |> member "skills" |> member "__typename" |> to_string
+  in
+  Alcotest.(check bool) "a catalog member" true
+    (List.mem typename [ "SkillCatalogReady"; "SkillCatalogUnready" ])
+
 (* 17. Query.runtimeDefaults returns the live immutable snapshot without
        raising when uninitialized, and RBAC denies Player on all 3 Wave 3 fields. *)
 let test_runtime_defaults_query () =
@@ -2016,6 +2046,7 @@ let test_runtime_defaults_query () =
     ; ("worldMemory", "{ worldMemory { state } }")
     ; ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
     ; ("presets", "{ presets { presets { name } } }")
+    ; ("skills", "{ skills { __typename } }")
     ; ("runtimeMetrics", "{ runtimeMetrics { __typename } }")
     ; ("gateConnectors", "{ gateConnectors { connectorId } }")
     ; ( "gateConnectorNames"
@@ -7242,6 +7273,8 @@ let () =
       , [ test_case "live snapshot parity without raising and player RBAC"
             `Quick test_runtime_defaults_query
         ] )
+    ; ( "skills"
+      , [ test_case "answers with a catalog member" `Quick test_skills_query ] )
     ; ( "keeperLateApprovalAttempts"
       , [ test_case "Admin lists the attempts and a Player is refused"
             `Quick test_keeper_late_approval_attempts_query

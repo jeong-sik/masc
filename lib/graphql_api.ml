@@ -72,6 +72,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "cacheStats", Masc_domain.CanReadState)
   ; ("Query", "runtimeDefaults", Masc_domain.CanReadState)
   ; ("Query", "presets", Masc_domain.CanReadState)
+  ; ("Query", "skills", Masc_domain.CanReadState)
   ; ("Query", "runtimeMetrics", Masc_domain.CanAdmin)
   ; ("Query", "gateConnectors", Masc_domain.CanReadState)
   ; ("Query", "gateConnectorNames", Masc_domain.CanReadState)
@@ -13104,6 +13105,213 @@ let world_memory_typ =
                 })
       ]
 
+(* ------------------------------------------------------------------------- *)
+(* Skill catalog: what [GET /api/v1/skills] shows, as typed fields.          *)
+(* ------------------------------------------------------------------------- *)
+
+let skill_identity_typ =
+  Schema.obj "SkillIdentity"
+    ~fields:
+      [ Schema.field "sourceId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (identity : Skill_reference.identity) ->
+            Skill_reference.identity_source_id_to_string identity)
+      ; Schema.field "packageId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (identity : Skill_reference.identity) ->
+            Skill_reference.identity_package_id_to_string identity)
+      ; Schema.field "name"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (identity : Skill_reference.identity) -> identity.name)
+      ]
+
+let skill_reference_typ =
+  Schema.obj "SkillReference"
+    ~fields:
+      [ Schema.field "identity"
+          ~typ:(Schema.non_null skill_identity_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (reference : Skill_reference.t) -> reference.identity)
+      ; Schema.field "contentRevision"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (reference : Skill_reference.t) ->
+            Skill_reference.content_revision_to_string reference.content_revision)
+      ]
+
+let skill_instruction_surface_typ =
+  Schema.obj "SkillInstructionSurface"
+    ~fields:
+      [ Schema.field "reference"
+          ~typ:(Schema.non_null skill_reference_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (reference, _profile, _diagnostics) -> reference)
+      ; Schema.field "activationTool"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_reference, (profile : Keeper_skill_observability.profile), _diagnostics) ->
+            profile.activation_tool)
+      ; Schema.field "execution"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_reference, (profile : Keeper_skill_observability.profile), _diagnostics) ->
+            Keeper_skill_observability.execution_label profile.surface)
+      ; Schema.field "bodyBytes"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_reference, (profile : Keeper_skill_observability.profile), _diagnostics) ->
+            profile.body_bytes)
+      ; Schema.field "diagnostics"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (_reference, _profile, diagnostics) -> diagnostics)
+      ]
+
+let skill_unavailable_surface_typ =
+  Schema.obj "SkillUnavailableSurface"
+    ~fields:
+      [ Schema.field "reference"
+          ~typ:(Schema.non_null skill_reference_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (reference, _error) -> reference)
+      ; Schema.field "error"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_reference, error) -> error)
+      ]
+
+let skill_surface_typ : (ctx, [ `SkillSurface ]) Schema.abstract_typ =
+  Schema.union "SkillSurface"
+
+let skill_surface_as_instruction =
+  Schema.add_type skill_surface_typ skill_instruction_surface_typ
+
+let skill_surface_as_unavailable =
+  Schema.add_type skill_surface_typ skill_unavailable_surface_typ
+
+let wrap_skill_surface = function
+  | Skill_catalog_view.Instruction { reference; profile; diagnostics } ->
+      skill_surface_as_instruction (reference, profile, diagnostics)
+  | Skill_catalog_view.Unavailable { reference; error } ->
+      skill_surface_as_unavailable (reference, error)
+
+let skill_shadow_typ =
+  Schema.obj "SkillShadow"
+    ~fields:
+      [ Schema.field "winner"
+          ~typ:(Schema.non_null skill_identity_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (shadow : Skill_catalog_snapshot.shadow) -> shadow.winner)
+      ; Schema.field "shadowed"
+          ~typ:(Schema.non_null skill_identity_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (shadow : Skill_catalog_snapshot.shadow) -> shadow.shadowed)
+      ]
+
+type skill_rejection_kind =
+  | Skill_document_rejected
+  | Skill_document_unreadable
+  | Skill_exact_identity_duplicate
+  | Skill_invalid_package_id
+
+let skill_rejection_kind_of = function
+  | Skill_catalog_snapshot.Document_rejected _ -> Skill_document_rejected
+  | Skill_catalog_snapshot.Document_unreadable _ -> Skill_document_unreadable
+  | Skill_catalog_snapshot.Exact_identity_duplicate _ ->
+      Skill_exact_identity_duplicate
+  | Skill_catalog_snapshot.Invalid_package_id _ -> Skill_invalid_package_id
+
+let skill_rejection_kind_typ =
+  Schema.enum "SkillRejectionKind"
+    ~values:
+      [ Schema.enum_value "DOCUMENT_REJECTED" ~value:Skill_document_rejected
+      ; Schema.enum_value "DOCUMENT_UNREADABLE" ~value:Skill_document_unreadable
+      ; Schema.enum_value "EXACT_IDENTITY_DUPLICATE"
+          ~value:Skill_exact_identity_duplicate
+      ; Schema.enum_value "INVALID_PACKAGE_ID" ~value:Skill_invalid_package_id
+      ]
+
+let skill_rejection_typ =
+  Schema.obj "SkillRejection"
+    ~fields:
+      [ Schema.field "sourceId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (rejection : Skill_catalog_snapshot.rejection) ->
+            Skill_source_config.source_id_to_string rejection.source_id)
+      ; Schema.field "packageId"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (rejection : Skill_catalog_snapshot.rejection) ->
+            Option.map Skill_catalog_snapshot.package_id_to_string
+              rejection.package_id)
+      ; Schema.field "kind"
+          ~typ:(Schema.non_null skill_rejection_kind_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (rejection : Skill_catalog_snapshot.rejection) ->
+            skill_rejection_kind_of rejection.reason)
+      ]
+
+let skill_catalog_ready_typ =
+  Schema.obj "SkillCatalogReady"
+    ~fields:
+      [ Schema.field "snapshotRevision"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (ready : Skill_catalog_view.ready) ->
+            Skill_catalog_snapshot.snapshot_revision_to_string
+              (Skill_catalog_snapshot.snapshot_revision ready.snapshot))
+      ; Schema.field "surfaces"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null skill_surface_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (ready : Skill_catalog_view.ready) ->
+            List.map wrap_skill_surface ready.surfaces)
+      ; Schema.field "shadows"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null skill_shadow_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (ready : Skill_catalog_view.ready) ->
+            Skill_catalog_snapshot.shadows ready.snapshot)
+      ; Schema.field "rejections"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null skill_rejection_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (ready : Skill_catalog_view.ready) ->
+            Skill_catalog_snapshot.rejections ready.snapshot)
+      ]
+
+let skill_catalog_unready_state_typ =
+  Schema.enum "SkillCatalogUnreadyState"
+    ~values:
+      [ Schema.enum_value "INVALID_WORKSPACE"
+          ~value:Skill_catalog_view.Invalid_workspace
+      ; Schema.enum_value "NOT_REGISTERED" ~value:Skill_catalog_view.Not_registered
+      ; Schema.enum_value "UNINITIALIZED" ~value:Skill_catalog_view.Uninitialized
+      ]
+
+let skill_catalog_unready_typ =
+  Schema.obj "SkillCatalogUnready"
+    ~fields:
+      [ Schema.field "state"
+          ~typ:(Schema.non_null skill_catalog_unready_state_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (state : Skill_catalog_view.unready) -> state)
+      ]
+
+let skill_catalog_typ : (ctx, [ `SkillCatalog ]) Schema.abstract_typ =
+  Schema.union "SkillCatalog"
+
+let skill_catalog_as_ready =
+  Schema.add_type skill_catalog_typ skill_catalog_ready_typ
+
+let skill_catalog_as_unready =
+  Schema.add_type skill_catalog_typ skill_catalog_unready_typ
+
+let wrap_skill_catalog = function
+  | Skill_catalog_view.Ready ready -> skill_catalog_as_ready ready
+  | Skill_catalog_view.Unready state -> skill_catalog_as_unready state
+
 let schema : ctx Schema.schema =
   Schema.schema ~query_name:"Query" ~mutation_name:"Mutation"
     ~mutations:patchbay_mutation_fields
@@ -13631,6 +13839,18 @@ let schema : ctx Schema.schema =
                    (fun () ->
                      Prompt_preset.list
                        ~base_path:live.workspace_config.base_path)))
+    ; Schema.io_field "skills"
+        ~typ:(Schema.non_null skill_catalog_typ)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match authorize_entry info.ctx ~parent:"Query" ~field:"skills" with
+          | Error msg -> Error msg
+          | Ok live ->
+              (* Reads the published snapshot; no file is scanned. *)
+              Ok
+                (wrap_skill_catalog
+                   (Skill_catalog_view.read
+                      ~base_path:live.workspace_config.base_path)))
     ; Schema.io_field "runtimeMetrics"
         ~typ:(Schema.non_null runtime_metrics_observation_typ)
         ~args:Arg.[]

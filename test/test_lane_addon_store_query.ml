@@ -272,6 +272,40 @@ let published_evidence_is_readable_by_keeper () = with_store (fun root store ->
    | _ -> fail "invalid published artifact manifest");
   check bool "external URI was never imported" false
     (List.mem (Store.digest external_bytes) (Tool_blob_store.list_all (Tool_blob_store.create ~base_path:root))))
+(* RFC "The DOS and MSX viewers play the sound each move made" §6: a Keeper
+   is given no sound. A record that names a machine's WAV crosses with its
+   other retained sources; the WAV itself stays in the Lane store. *)
+let a_keeper_is_given_no_machine_sound () = with_store (fun root store ->
+  let open Yojson.Safe.Util in
+  let wav =
+    let data = "\000\032\000\224" in
+    let b = Buffer.create 48 in
+    let add32 n = Buffer.add_int32_le b (Int32.of_int n) and add16 n = Buffer.add_uint16_le b n in
+    Buffer.add_string b "RIFF"; add32 (36 + String.length data); Buffer.add_string b "WAVEfmt ";
+    add32 16; add16 1; add16 1; add32 49716; add32 (49716 * 2); add16 2; add16 16;
+    Buffer.add_string b "data"; add32 (String.length data); Buffer.add_string b data;
+    Buffer.contents b in
+  let sound = unwrap (Store.write_wav_blob store wav) in
+  let screen = unwrap (Store.write_blob store "{\"screen\":1}") in
+  unwrap (append_observation store ~instance_id ~seq:1
+    ~sources:(`List [retained_json screen; retained_json sound]) { rows = [row 1 "machine"]; coverage = [] });
+  let record_bytes = In_channel.with_open_bin (record root 1) In_channel.input_all in
+  let frozen = unwrap (Store.freeze store ~instance_id ~binding:(binding ~seq:1 4096) ~row_ids:[(row 1 "").id]) in
+  let published = unwrap (Store.publish_for_keeper ~base_path:root store frozen) in
+  let manifest = read_as_keeper ~base_path:root (artifact_of_json (published |> member "keeper_artifact"))
+    |> Yojson.Safe.from_string in
+  match Tool_output.artifact_manifest_of_json manifest with
+  | Tool_output.Decoded_artifact_manifest { structured_content; artifact_refs; _ } ->
+      let lane_uris = structured_content |> member "artifacts" |> to_list
+        |> List.map (fun entry -> entry |> member "lane_uri" |> to_string) in
+      check bool "the record that names the sound crosses" true
+        (List.exists (fun (reference : Tool_output.artifact_ref) ->
+           reference.sha256 = Store.digest record_bytes) artifact_refs);
+      check bool "its other source crosses" true (List.mem screen.uri lane_uris);
+      check bool "the WAV does not" false (List.mem sound.uri lane_uris);
+      check bool "nor do its bytes reach the Keeper store" false
+        (List.mem (Store.digest wav) (Tool_blob_store.list_all (Tool_blob_store.create ~base_path:root)))
+  | _ -> fail "invalid published artifact manifest")
 let corrupted_source_is_not_delivered () = with_store (fun root store ->
   let source = unwrap (Store.write_blob store "original source bytes") in
   unwrap (append_observation store ~instance_id ~seq:1
@@ -422,4 +456,5 @@ let () = run "bounded Lane history" ["queries", [
   test_case "targeted bounded evidence" `Quick targeted_evidence;
   test_case "separate ingress and egress envelopes remain preservable" `Quick separate_source_and_output_envelopes;
   test_case "selected evidence crosses the existing Keeper artifact boundary" `Quick published_evidence_is_readable_by_keeper;
-  test_case "changed source bytes prevent publication" `Quick corrupted_source_is_not_delivered]]
+  test_case "changed source bytes prevent publication" `Quick corrupted_source_is_not_delivered;
+  test_case "a Keeper is given no machine sound" `Quick a_keeper_is_given_no_machine_sound]]

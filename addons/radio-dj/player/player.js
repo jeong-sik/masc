@@ -234,7 +234,12 @@ async function refresh(generation) {
       if (terminal[state.phase]) connected = false;
     } else if (segment.stopping) {
       if (active && active.index === segment.index && !active.closed) {
-        await finishTrack(active, 'stopped');
+        const track = active;
+        elements.status.textContent = '플레이어 중지를 확인하는 중입니다.';
+        // Keep the listener lease live while MusicKit finishes an earlier action.
+        void finishTrack(track, 'stopped').catch(() => {
+          if (generation === connection && active === track) void lostConnection();
+        });
       } else if (!active || active.index !== segment.index) {
         await request('/event', { index: segment.index, event: 'stopped' });
       }

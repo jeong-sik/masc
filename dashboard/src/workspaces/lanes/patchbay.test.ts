@@ -298,6 +298,7 @@ function makeFixtureSnapshot(overrides?: { readonly operatorAuthority?: boolean 
         ],
       },
     ],
+    outJacks: [],
     goalThroughput: {
       linkedGoalIds: ['g-alpha', 'g-beta'],
     },
@@ -694,14 +695,14 @@ describe('patchbay-model', () => {
     }
 
     // Never fired -> standby
-    expect(classifyCableTemporalState(baseCable, 'trigger', 'open', { nowSec, isPulsing: false, groups: snap.groups })).toBe('standby')
+    expect(classifyCableTemporalState(baseCable, 'trigger', 'open', { nowSec, isPulsing: false, groups: snap.groups, fromJackSilent: false })).toBe('standby')
     // Fired within 45s window -> live
     expect(
       classifyCableTemporalState(
         { ...baseCable, lastFiredAt: nowSec - LIVE_SIGNAL_WINDOW_SEC, lastSubjectKey: 'task-1' },
         'trigger',
         'open',
-        { nowSec, isPulsing: false, groups: snap.groups },
+        { nowSec, isPulsing: false, groups: snap.groups, fromJackSilent: false },
       ),
     ).toBe('live')
     // Fired 46s ago -> warm (static colored curve, NO moving beads!)
@@ -710,7 +711,7 @@ describe('patchbay-model', () => {
         { ...baseCable, lastFiredAt: nowSec - (LIVE_SIGNAL_WINDOW_SEC + 1), lastSubjectKey: 'task-1' },
         'trigger',
         'open',
-        { nowSec, isPulsing: false, groups: snap.groups },
+        { nowSec, isPulsing: false, groups: snap.groups, fromJackSilent: false },
       ),
     ).toBe('warm')
     // Historical lastDigest without recent timestamp -> warm
@@ -719,7 +720,7 @@ describe('patchbay-model', () => {
         { ...baseCable, lastDigest: 'rev-old' },
         'trigger',
         'open',
-        { nowSec, isPulsing: false, groups: snap.groups },
+        { nowSec, isPulsing: false, groups: snap.groups, fromJackSilent: false },
       ),
     ).toBe('warm')
     // Target group BUSY with matching in-flight subjectKey -> live
@@ -728,18 +729,18 @@ describe('patchbay-model', () => {
         { ...baseCable, toJack: 'group:reviewers.in.dispatch_one', lastSubjectKey: 'task-42', lastFiredAt: nowSec - 120 },
         'trigger',
         'open',
-        { nowSec, isPulsing: false, groups: snap.groups },
+        { nowSec, isPulsing: false, groups: snap.groups, fromJackSilent: false },
       ),
     ).toBe('live')
     // Manual pulse simulation -> live even on standby
-    expect(classifyCableTemporalState(baseCable, 'trigger', 'open', { nowSec, isPulsing: true, groups: snap.groups })).toBe('live')
+    expect(classifyCableTemporalState(baseCable, 'trigger', 'open', { nowSec, isPulsing: true, groups: snap.groups, fromJackSilent: false })).toBe('live')
     // Closed gate -> blocked even with pulse/recent fire
     expect(
       classifyCableTemporalState(
         { ...baseCable, lastFiredAt: nowSec - 2 },
         'gate',
         'closed',
-        { nowSec, isPulsing: true, groups: snap.groups },
+        { nowSec, isPulsing: true, groups: snap.groups, fromJackSilent: false },
       ),
     ).toBe('blocked')
     // Stalled port with history -> stalled
@@ -748,7 +749,7 @@ describe('patchbay-model', () => {
         { ...baseCable, lastDigest: 'rev-stall' },
         'stalled',
         'open',
-        { nowSec, isPulsing: false, groups: snap.groups },
+        { nowSec, isPulsing: false, groups: snap.groups, fromJackSilent: false },
       ),
     ).toBe('stalled')
 
@@ -802,6 +803,18 @@ describe('patchbay-signal-flow & catenary geometry', () => {
     // Feedback cycle back into submit-to-gate is caught without looping infinitely.
     expect(wave.cycleEdgesDetected).toContain('submit-to-gate')
     expect(wave.hops[1]!.delayMs).toBeGreaterThan(wave.hops[0]!.delayMs)
+  })
+
+  it('does not carry a wave out through a jack nothing rings', () => {
+    const snap = makeFixtureSnapshot()
+    const patch = snap.patches[0]!
+    const rejectJack = patch.cables.find((c) => c.id === 'reject-to-builders')!.fromJack
+    const wave = traceSignalFlow('group:builders.out.task_submitted', patch.cables, patch.utilities, {
+      gateContext: { groups: snap.groups },
+      silentJacks: new Set([rejectJack]),
+    })
+    expect(wave.hops.map((h) => h.cableId)).toEqual(['submit-to-gate', 'gate-to-review'])
+    expect(traceSignalFlow(rejectJack, patch.cables, patch.utilities, { silentJacks: new Set([rejectJack]) }).hops).toEqual([])
   })
 
   it('halts propagation at a closed Gate VCA and marks blocked utilities', () => {
@@ -3756,6 +3769,62 @@ describe('PatchbayRack DOM integration', () => {
     expect(names.filter((name, i) => names.indexOf(name) !== i)).toEqual([])
   })
 
+  it('marks a jack the server says nothing rings, and draws its cable 울리지 않음 instead of waiting for a first signal', async () => {
+    const snap = blankRackSnapshot()
+    const cable: PatchbayCable = {
+      id: 'b1-submits-to-r1',
+      fromJack: 'keeper:b-1.out.task_submitted',
+      toJack: 'keeper:r-1.in.inbox',
+      wake: 'NOW',
+      whenFilter: 'any',
+      excludeActor: false,
+      gate: null,
+      lastDigest: null,
+    }
+    await mountRack({
+      ...snap,
+      outJacks: [{ jack: 'keeper:b-1.out.task_submitted', produced: false }, { jack: 'keeper:b-1.out.turn_closed', produced: true }],
+      patches: [{ ...snap.patches[0]!, cables: [cable] }],
+    })
+    const socket = jackEl('keeper:b-1.out.task_submitted')!
+    expect(socket.getAttribute('data-silent')).toBe('true')
+    expect(socket.getAttribute('aria-label')).toContain('울리지 않음')
+    expect(socket.getAttribute('title')).toContain('이 잭은 지금 울릴 수 없어요')
+    expect(container.querySelector('[data-testid="patchbay-cable-b1-submits-to-r1"]')?.getAttribute('data-flow-state')).toBe('silent')
+    expect(container.querySelector('[data-testid="pb-status-line"]')?.textContent).toContain('울리지 않음 1')
+ 
+    // A preview from it would draw a signal that cannot happen, so the rack says why and draws none.
+    const toastMark = Math.max(0, ...shellToasts.peek().map((t) => t.id))
+    await act(async () => {
+      fireEvent.click(socket, { shiftKey: true })
+    })
+    expect(shellToasts.peek().filter((t) => t.id > toastMark).map((t) => t.message))
+      .toEqual(['이 잭은 지금 울릴 수 없어요. 통과 미리보기도 없어요.'])
+    expect(container.querySelector('[data-testid="patchbay-cable-b1-submits-to-r1"]')?.getAttribute('data-pulsing')).not.toBe('true')
+    expect(socket.getAttribute('title')).not.toContain('통과 미리보기')
+  })
+
+  it('takes the saved cable’s answer inside its patch over the snapshot’s for the same jack', async () => {
+    const snap = blankRackSnapshot()
+    const cable: PatchbayCable = {
+      id: 'done-to-r1',
+      fromJack: 'addon:run1/wkbl.out.action_completed:publish_card',
+      toJack: 'keeper:r-1.in.inbox',
+      wake: 'NOW',
+      whenFilter: 'any',
+      excludeActor: false,
+      gate: null,
+      lastDigest: null,
+      fromJackProduced: false,
+    }
+    await mountRack({
+      ...snap,
+      outJacks: [{ jack: 'addon:run1/wkbl.out.action_completed:publish_card', produced: true }],
+      patches: [{ ...snap.patches[0]!, cables: [cable] }],
+    })
+    expect(container.querySelector('[data-testid="patchbay-cable-done-to-r1"]')?.getAttribute('data-flow-state')).toBe('silent')
+  })
+
   describe('보기 and 편집', () => {
     // 「WKBL 넘겨주기」: one domain port wired to three Keepers, on a rack whose Add-on, groups,
     // tools and other Keeper this patch does not use. A second patch has no cable yet.
@@ -5157,6 +5226,10 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                   ],
                 },
               ],
+              outJacks: [
+                { jack: 'domain:tasks.out.task_submitted', produced: true },
+                { jack: 'group:reviewers.out.artifact_published', produced: false },
+              ],
               goalThroughput: {
                 linkedGoalIds: ['g-1'],
               },
@@ -5207,6 +5280,10 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     expect(res.value.availableAddons[0]?.outJacks).toEqual([
       { jack: 'addon:run1/wkbl.out.summary', produced: true },
       { jack: 'addon:run1/wkbl.out.action_completed:publish_card', produced: false },
+    ])
+    expect(res.value.outJacks).toEqual([
+      { jack: 'domain:tasks.out.task_submitted', produced: true },
+      { jack: 'group:reviewers.out.artifact_published', produced: false },
     ])
     expect(res.value.unresolvedKeepers[0]?.groupRef).toBe('ghost')
     expect(res.value.patches[0]?.utilities[0]?.branches).toEqual(['ok=verdict:approved'])

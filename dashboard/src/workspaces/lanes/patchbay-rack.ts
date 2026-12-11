@@ -115,6 +115,8 @@ import {
   type PatchbayTemplate,
   type PatchbayToolPort,
   type PatchbayUtility,
+  SILENT_JACK_REASON,
+  SILENT_JACK_WORD,
 } from './patchbay-model'
 import {
   buildPresetPreviewGroups,
@@ -148,6 +150,7 @@ import {
   chipBlockedReasons,
   chipFlowState,
   drawnCableStates,
+  jackRingsFor,
   PATCH_STATUS_SEPARATOR,
   patchStatusSentence,
   patchStatusTail,
@@ -246,6 +249,9 @@ const REFRESH_KEPT_EDITS_NOTICE = '목록을 다시 읽었습니다. 저장하�
 
 /** Why a jack does not pick up a cable while the rack shows the patch in 보기. */
 const VIEW_MODE_EDIT_NOTE = '보기 중입니다. 연결을 바꾸려면 「편집 시작」을 누르세요.'
+
+/** Why a jack nothing rings shows no 통과 미리보기: a signal from it cannot happen. */
+const SILENT_PULSE_NOTE = `${SILENT_JACK_REASON}. 통과 미리보기도 없어요.`
 
 /** A step that would replace the edited patch on the rack. It waits until the
  *  reader says what happens to the edits. */
@@ -1388,6 +1394,23 @@ export function PatchbayRack(props: PatchbayRackProps) {
     [snapshot?.availableAddons, cables],
   )
 
+  // Whether something rings each out jack, as the server answers it. A jack it does not offer stays unknown.
+  // The saved patch on the rack answers for its own cables' jacks; a jack it does not name falls back on the snapshot.
+  const savedShownCables = useMemo(
+    () => (activePresetId === null && activeWalkthroughId === null && !isNewPatch
+      ? snapshot?.patches.find((p) => p.id === draft?.id)?.cables ?? []
+      : []),
+    [activePresetId, activeWalkthroughId, isNewPatch, snapshot?.patches, draft?.id],
+  )
+  const producedByJack = useMemo(
+    () => jackRingsFor(snapshot?.outJacks ?? [], savedShownCables),
+    [snapshot?.outJacks, savedShownCables],
+  )
+  const silentJacks = useMemo(
+    () => new Set([...producedByJack].filter(([, rings]) => !rings).map(([jack]) => jack)),
+    [producedByJack],
+  )
+
   // Partition plugins so EACH plugin renders EXACTLY ONCE as a unified card (zero duplicates!).
   const { topAddons, botAddons } = useMemo(() => {
     const top: PatchbayAddonPort[] = []
@@ -1504,28 +1527,39 @@ export function PatchbayRack(props: PatchbayRackProps) {
   }, [])
 
   const handlePulseJack = useCallback((fromJack: string) => {
+    if (silentJacks.has(fromJack)) {
+      pushShellToast(SILENT_PULSE_NOTE, 'info')
+      return
+    }
     waveSeqRef.current += 1
     const wave = traceSignalFlow(fromJack, goalScope.visibleCables, utilities, {
       waveId: waveSeqRef.current,
       gateContext,
+      silentJacks,
     })
     triggerWave(wave)
     if (walkthroughProgress?.wiringReadyForPulse) {
       setWalkthroughPulsed(true)
     }
-  }, [goalScope.visibleCables, utilities, gateContext, triggerWave, walkthroughProgress?.wiringReadyForPulse])
+  }, [silentJacks, goalScope.visibleCables, utilities, gateContext, triggerWave, walkthroughProgress?.wiringReadyForPulse])
 
   const handlePulseCable = useCallback((cableId: string) => {
+    const seed = goalScope.visibleCables.find((c) => c.id === cableId)
+    if (seed !== undefined && silentJacks.has(seed.fromJack)) {
+      pushShellToast(SILENT_PULSE_NOTE, 'info')
+      return
+    }
     waveSeqRef.current += 1
     const wave = traceCablePulse(cableId, goalScope.visibleCables, utilities, {
       waveId: waveSeqRef.current,
       gateContext,
+      silentJacks,
     })
     triggerWave(wave)
     if (walkthroughProgress?.wiringReadyForPulse) {
       setWalkthroughPulsed(true)
     }
-  }, [goalScope.visibleCables, utilities, gateContext, triggerWave, walkthroughProgress?.wiringReadyForPulse])
+  }, [silentJacks, goalScope.visibleCables, utilities, gateContext, triggerWave, walkthroughProgress?.wiringReadyForPulse])
 
   const mutateDraft = useCallback((updater: (prev: PatchbayPatch) => PatchbayPatch) => {
     setDraft((prev) => {
@@ -2741,9 +2775,13 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
     if (port.dir === 'out') {
       const isArmed = armedOutJack === port.jack
+      // The server says nothing rings this jack: a cable from it waits for a signal that does not come.
+      const isSilent = producedByJack.get(port.jack) === false
+      const silentNote = isSilent ? ` · ${SILENT_JACK_REASON}` : ''
+      const pulseHint = isSilent ? '' : ', Shift+클릭 또는 더블클릭으로 통과 미리보기'
       const tip = canBeginCable
-        ? `내보냄 · ${name} · 받음 잭으로 끌거나 눌러 연결, Shift+클릭 또는 더블클릭으로 통과 미리보기`
-        : `내보냄 · ${name} · Shift+클릭 또는 더블클릭으로 통과 미리보기`
+        ? `내보냄 · ${name}${silentNote} · 받음 잭으로 끌거나 눌러 연결${pulseHint}`
+        : `내보냄 · ${name}${silentNote}${isSilent ? '' : ' · Shift+클릭 또는 더블클릭으로 통과 미리보기'}`
       const isWalkthroughTarget = walkthroughTargetTestId === `pb-jack-${port.jack}`
       const buttonEl = html`
         <button
@@ -2756,13 +2794,14 @@ export function PatchbayRack(props: PatchbayRackProps) {
           data-tone=${port.tone}
           data-wired=${port.wired ? 'true' : 'false'}
           data-armed=${isArmed ? 'true' : 'false'}
+          data-silent=${isSilent ? 'true' : 'false'}
           data-flashing=${isFlashing ? 'true' : 'false'}
           data-focused=${isSocketFocused ? 'true' : 'false'}
           data-readonly=${canBeginCable ? 'false' : 'true'}
           data-walkthrough-target=${isWalkthroughTarget ? 'true' : undefined}
           aria-disabled=${canBeginCable ? undefined : 'true'}
           aria-pressed=${isArmed}
-          aria-label=${`내보냄 ${name}`}
+          aria-label=${isSilent ? `내보냄 ${name}, ${SILENT_JACK_WORD}` : `내보냄 ${name}`}
           title=${tip}
           onPointerDown=${(e: ReactPointerEvent<HTMLButtonElement>) => jackDrag.press(port.jack, e)}
           onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
@@ -3683,8 +3722,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
   )
   // Each cable's state as the overlay draws it. The chips name it, the 상태 sentence and the head tile count it.
   const cableStates = useMemo(
-    () => drawnCableStates(cables, { utilities, gateContext, groups, nowSec }, pulsingCableSet),
-    [cables, utilities, gateContext, groups, nowSec, pulsingCableSet],
+    () => drawnCableStates(cables, { utilities, gateContext, groups, nowSec, producedByJack }, pulsingCableSet),
+    [cables, utilities, gateContext, groups, nowSec, producedByJack, pulsingCableSet],
   )
 
   const expandedSig = [...expandedStrips].sort().join(',')
@@ -5402,6 +5441,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
           groups=${groups}
           groupNameById=${groupNameById}
           gateContext=${gateContext}
+          producedByJack=${producedByJack}
           nowSec=${nowSec}
           selectedCableId=${selectedCableId}
           hoveredCableId=${hoveredCableId}

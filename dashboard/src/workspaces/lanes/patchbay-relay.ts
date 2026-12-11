@@ -277,6 +277,7 @@ const patchbayRelayPatchFragment = graphql`
     cables {
       id
       fromJack
+      fromJackProduced
       toJack
       wake
       whenFilter
@@ -408,6 +409,10 @@ const patchbayRelayQuery = graphql`
           jack
           produced
         }
+      }
+      outJacks {
+        jack
+        produced
       }
       goalThroughput {
         linkedGoalIds
@@ -765,6 +770,7 @@ function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
     lastDigest: c.lastDigest ?? null,
     lastSubjectKey: c.lastSubjectKey ?? null,
     lastFiredAt: c.lastFiredAt ?? null,
+    fromJackProduced: c.fromJackProduced,
   }))
   const inserts: PatchbayInsert[] = p.inserts.map((ins) => ({
     id: ins.id,
@@ -853,6 +859,7 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
     refusedTemplates: data.refusedTemplates.map(mapRefused),
     availableTools,
     availableAddons,
+    outJacks: data.outJacks.map(mapOutJack),
     configuredKeeperNames: [...data.configuredKeeperNames],
     aiCoverAvailable: data.aiCoverAvailable,
     goalThroughput: {

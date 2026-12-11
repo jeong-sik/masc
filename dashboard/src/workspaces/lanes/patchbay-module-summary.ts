@@ -16,6 +16,7 @@ import type { JackShelf } from './patchbay-cables-svg'
 import {
   cableFlowStateLabel,
   shortJackLabel,
+  SILENT_JACK_WORD,
   type CableFlowState,
   type PatchbayCable,
   type PatchbayOutJack,
@@ -122,7 +123,7 @@ function wiredFirst<T>(items: readonly T[], wired: (item: T) => boolean): readon
 }
 
 export function producedWord(produced: boolean): string {
-  return produced ? '울릴 수 있음' : '울리지 않음'
+  return produced ? '울릴 수 있음' : SILENT_JACK_WORD
 }
 
 /** The 가는 곳 list is about cables leaving the module; one that only receives is still in the patch. */
@@ -317,7 +318,7 @@ function ModuleSummaryCard(props: {
                 ${jack.produced !== null && html`
                   <span className="pb-module-summary-produced" data-produced=${jack.produced ? 'true' : 'false'}>${PATCH_STATUS_SEPARATOR}${producedWord(jack.produced)}</span>
                 `}
-                ${stateWord(jack.state)}
+                ${jack.produced === false && jack.state === 'silent' ? null : stateWord(jack.state)}
               </li>
             `)}
         ${restLine(summary.emits.length)}

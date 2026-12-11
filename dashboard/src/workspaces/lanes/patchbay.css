@@ -793,6 +793,7 @@
 .pb-flow-chip[data-state="warm"] .pb-flow-state { color: var(--pb-blue); }
 .pb-flow-chip[data-state="blocked"] .pb-flow-state { color: var(--pb-closed); }
 .pb-flow-chip[data-state="stalled"] .pb-flow-state { color: var(--pb-ochre); }
+.pb-flow-chip[data-state="silent"] .pb-flow-state { color: var(--pb-muted); }
 
 .pb-flow-num {
   color: var(--chip-color);
@@ -2140,6 +2141,16 @@
   background: var(--sock-accent);
 }
 
+/* Nothing rings this jack: its ring is broken and its core hollow, wired or not. */
+.pb-sock--out[data-silent="true"] {
+  border-style: dashed;
+}
+
+.pb-sock--out[data-silent="true"] .pb-sock-emitter {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--pb-ring-idle);
+}
+
 .pb-sock:hover:not(:disabled) {
   border-color: var(--sock-accent);
   transform: scale(1.1);
@@ -2273,6 +2284,22 @@
   opacity: 0.45;
 }
 
+/* `silent` (울리지 않음): the server says nothing rings the sending jack, so the cord is drawn broken. */
+.pb-cable--silent .pb-cable-core {
+  stroke-width: 1.6;
+  stroke-dasharray: 2 6;
+  stroke-linecap: round;
+  opacity: 0.55;
+}
+
+.pb-cable--silent .pb-cable-shadow {
+  opacity: 0.18;
+}
+
+.pb-cable--silent .pb-plug-dot {
+  opacity: 0.45;
+}
+
 /* State 4a: `blocked` (차단됨) — muted dashed line + circular (×) */
 .pb-cable--closed .pb-cable-core {
   stroke: var(--pb-closed);
@@ -2294,6 +2321,11 @@
 /* Unsaved draft long-dash */
 .pb-cable--unsaved .pb-cable-core {
   stroke-dasharray: 8 4;
+}
+
+/* A new cord from a jack nothing rings keeps the broken dash that says so. */
+.pb-cable--unsaved.pb-cable--silent .pb-cable-core {
+  stroke-dasharray: 2 6;
 }
 
 .pb-cable--hovered .pb-cable-core,
@@ -2364,6 +2396,7 @@
 
 .pb-dir-arrow--warm polygon { opacity: 0.9; }
 .pb-dir-arrow--standby polygon { opacity: 0.44; }
+.pb-dir-arrow--silent polygon { opacity: 0.4; }
 
 .pb-stop-mark circle {
   fill: var(--pb-chassis-bg);

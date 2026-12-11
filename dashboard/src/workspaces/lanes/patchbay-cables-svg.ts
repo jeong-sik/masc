@@ -13,6 +13,7 @@ import { html } from '../../lib/html'
 import { useLayoutEffect, useState, type CSSProperties } from 'react'
 import {
   cableFlowStateLabel,
+  SILENT_JACK_REASON,
   describeCableFlow,
   formatLastActivityKo,
   WAKE_OPTIONS,
@@ -51,6 +52,7 @@ export interface PatchbayCablesSvgProps {
   readonly groups: readonly PatchbayGroup[]
   readonly groupNameById: ReadonlyMap<string, string>
   readonly gateContext: GateEvalContext
+  readonly producedByJack: ReadonlyMap<string, boolean>
   readonly nowSec: number
   readonly selectedCableId: string | null
   readonly hoveredCableId: string | null
@@ -299,6 +301,7 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
     gateContext: props.gateContext,
     groups: props.groups,
     nowSec: props.nowSec,
+    producedByJack: props.producedByJack,
   }
   const hopByCable = new Map<string, SignalHop>()
   if (props.activeWave !== null) {
@@ -434,6 +437,7 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
           `pb-cable--state-${flowState}`,
           isClosedGate ? 'pb-cable--closed' : '',
           isStandby ? 'pb-cable--standby' : '',
+          flowState === 'silent' ? 'pb-cable--silent' : '',
           isWarm ? 'pb-cable--warm' : '',
           isLive ? 'pb-cable--live' : '',
           item.isSelected ? 'pb-cable--selected' : '',
@@ -451,7 +455,9 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
         const beadHalfBegin = `-${(beadDurSec / 2).toFixed(2)}s`
         const tagText = wakeLabel(item.cable.wake)
         const tagW = Math.max(54, tagText.replace(/\s+/g, '').length * 11 + 20)
-        const titleParts = [humanLabel, tagText, stateLabel, activityText].filter((s): s is string => s !== null && s.length > 0)
+        const silentReason = flowState === 'silent' ? SILENT_JACK_REASON : null
+        const titleParts = [humanLabel, tagText, stateLabel, silentReason, activityText]
+          .filter((s): s is string => s !== null && s.length > 0)
 
         return html`
           <g

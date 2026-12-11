@@ -422,6 +422,7 @@ function stubSingleKeeperLaneServer(server: {
               refusedTemplates: [],
               availableTools: [],
               availableAddons: [],
+              outJacks: [],
               goalThroughput: {
                 linkedGoalIds: [],
               },
@@ -5332,6 +5333,7 @@ describe('WorkflowsTab DOM integration', () => {
                 refusedTemplates: [],
                 availableTools: [],
                 availableAddons: [],
+                outJacks: [],
                 goalThroughput: {
                   linkedGoalIds: [],
                 },
@@ -6614,6 +6616,7 @@ describe('WorkflowsTab DOM integration', () => {
                 refusedTemplates: [],
                 availableTools: [],
                 availableAddons: [],
+                outJacks: [],
                 goalThroughput: {
                   linkedGoalIds: [],
                 },
@@ -6711,6 +6714,7 @@ describe('WorkflowsTab DOM integration', () => {
                 refusedTemplates: [],
                 availableTools: [],
                 availableAddons: [],
+                outJacks: [],
                 goalThroughput: {
                   linkedGoalIds: [],
                 },

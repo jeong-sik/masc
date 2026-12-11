@@ -56,5 +56,6 @@
 .pb-module-summary-state[data-state="warm"] { color: var(--pb-blue); }
 .pb-module-summary-state[data-state="blocked"] { color: var(--pb-closed); }
 .pb-module-summary-state[data-state="stalled"] { color: var(--pb-ochre); }
+.pb-module-summary-state[data-state="silent"] { color: var(--pb-muted); }
 
 .pb-module-summary-rest { color: var(--pb-muted); }

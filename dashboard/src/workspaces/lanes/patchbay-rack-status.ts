@@ -22,8 +22,10 @@ import {
   type PatchbayCable,
   type PatchbayGateState,
   type PatchbayGroup,
+  type PatchbayOutJack,
   type PatchbaySignalKind,
   type PatchbayUtility,
+  SILENT_JACK_WORD,
 } from './patchbay-model'
 
 /** The gate a cable passes: its own, or that of the GATE utility it leaves. Null when nothing gates it. */
@@ -52,6 +54,8 @@ export interface CableDrawContext {
   readonly gateContext: GateEvalContext
   readonly groups: readonly PatchbayGroup[]
   readonly nowSec: number
+  /** Whether something rings each out jack the server offers. A jack it does not offer is not in the map. */
+  readonly producedByJack: ReadonlyMap<string, boolean>
 }
 
 export interface DrawnCable {
@@ -64,11 +68,32 @@ export interface DrawnCable {
 export function drawnCableState(cable: PatchbayCable, ctx: CableDrawContext, isPulsing: boolean): DrawnCable {
   const kind = classifyCableSignal(cable, ctx.utilities)
   const gateState = cableGateState(cable, ctx.utilities, ctx.gateContext)
-  const flowState = classifyCableTemporalState(cable, kind, gateState, { nowSec: ctx.nowSec, isPulsing, groups: ctx.groups })
+  const flowState = classifyCableTemporalState(cable, kind, gateState, {
+    nowSec: ctx.nowSec,
+    isPulsing,
+    groups: ctx.groups,
+    fromJackSilent: ctx.producedByJack.get(cable.fromJack) === false,
+  })
   return { kind, gateState, flowState }
 }
 
 /** Each cable's drawn state, keyed by cable id. */
+/**
+ * Whether anything can ring each sending jack. The snapshot answers for a jack outside any patch.
+ * A saved cable carries the answer inside its own patch, which also covers a utility's outputs and an
+ * Add-on's action completions that a cable asks for, so that answer wins for its jack.
+ */
+export function jackRingsFor(
+  outJacks: readonly PatchbayOutJack[],
+  savedCables: readonly Pick<PatchbayCable, 'fromJack' | 'fromJackProduced'>[],
+): ReadonlyMap<string, boolean> {
+  const rings = new Map(outJacks.map((offered) => [offered.jack, offered.produced]))
+  for (const cable of savedCables) {
+    if (cable.fromJackProduced !== undefined) rings.set(cable.fromJack, cable.fromJackProduced)
+  }
+  return rings
+}
+
 export function drawnCableStates(
   cables: readonly PatchbayCable[],
   ctx: CableDrawContext,
@@ -77,9 +102,9 @@ export function drawnCableStates(
   return new Map(cables.map((cable) => [cable.id, drawnCableState(cable, ctx, pulsingCableIds.has(cable.id)).flowState]))
 }
 
-/** A chip stands for one or more cables. A closed gate speaks first, then a stall alert, then a signal now,
- *  then history, then waiting. */
-const CHIP_STATE_ORDER: readonly CableFlowState[] = ['blocked', 'stalled', 'live', 'warm', 'standby']
+/** A chip stands for one or more cables. A closed gate speaks first, then a stall alert, then a jack nothing
+ *  rings, then a signal now, then history, then waiting. */
+const CHIP_STATE_ORDER: readonly CableFlowState[] = ['blocked', 'stalled', 'silent', 'live', 'warm', 'standby']
 
 export function chipFlowState(
   cableIds: readonly string[],
@@ -101,6 +126,8 @@ export interface PatchStatusParts {
   readonly flowing: string | null
   /** Null when no cable is held. */
   readonly blocked: string | null
+  /** Null when every cable's sending jack can ring, or the server does not say. */
+  readonly silent: string | null
   readonly flowingCount: number
   readonly blockedCount: number
 }
@@ -118,7 +145,7 @@ export const PATCH_STATUS_SEPARATOR = ' · '
 
 /** The sentence after 켜짐 or 꺼짐: the rack prints the power word on its own so it can colour it. */
 export function patchStatusTail(parts: PatchStatusParts): string {
-  return [parts.lastPass, parts.flowing, parts.blocked]
+  return [parts.lastPass, parts.flowing, parts.blocked, parts.silent]
     .filter((part): part is string => part !== null)
     .join(PATCH_STATUS_SEPARATOR)
 }
@@ -141,7 +168,7 @@ export function chipBlockedReasons(cableIds: readonly string[], input: PatchStat
 }
 
 /** Which count of the sentence a drawn state adds to. */
-function sentenceShareOf(state: CableFlowState): 'flowing' | 'blocked' | 'none' {
+function sentenceShareOf(state: CableFlowState): 'flowing' | 'blocked' | 'silent' | 'none' {
   switch (state) {
     case 'live':
       return 'flowing'
@@ -150,6 +177,8 @@ function sentenceShareOf(state: CableFlowState): 'flowing' | 'blocked' | 'none' 
     case 'stalled':
       // A stall alert is drawn as its own state. It is not a closed gate, so 차단 does not count it.
       return 'none'
+    case 'silent':
+      return 'silent'
     case 'warm':
     case 'standby':
       return 'none'
@@ -161,6 +190,7 @@ export function readPatchStatus(input: PatchStatusInput): PatchStatusParts {
   let newest: number | null = null
   let passed = false
   let flowing = 0
+  let silent = 0
   const blocked: PatchbayCable[] = []
   for (const cable of input.cables) {
     if (typeof cable.lastFiredAt === 'number' && Number.isFinite(cable.lastFiredAt)) {
@@ -172,6 +202,7 @@ export function readPatchStatus(input: PatchStatusInput): PatchStatusParts {
     const share = sentenceShareOf(state)
     if (share === 'flowing') flowing += 1
     if (share === 'blocked') blocked.push(cable)
+    if (share === 'silent') silent += 1
   }
 
   const passedAgo = formatRelativeTimeKo(newest, input.nowSec)
@@ -191,6 +222,7 @@ export function readPatchStatus(input: PatchStatusInput): PatchStatusParts {
     lastPass,
     flowing: flowing === 0 ? null : `통과 중 ${flowing}`,
     blocked: blockedText,
+    silent: silent === 0 ? null : `${SILENT_JACK_WORD} ${silent}`,
     flowingCount: flowing,
     blockedCount: blocked.length,
   }

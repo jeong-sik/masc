@@ -11,6 +11,7 @@ import {
   chipFlowState,
   drawnCableState,
   drawnCableStates,
+  jackRingsFor,
   patchStatusSentence,
   readPatchStatus,
   type CableDrawContext,
@@ -54,7 +55,7 @@ function group(id: string, name: string, statuses: readonly ('IDLE' | 'BUSY')[])
 const REVIEWERS_BUSY = [group('reviewers', '리뷰어', ['BUSY'])]
 
 function drawContext(utilities: readonly PatchbayUtility[] = []): CableDrawContext {
-  return { utilities, gateContext: { groups: REVIEWERS_BUSY }, groups: REVIEWERS_BUSY, nowSec: NOW }
+  return { utilities, gateContext: { groups: REVIEWERS_BUSY }, groups: REVIEWERS_BUSY, nowSec: NOW, producedByJack: new Map() }
 }
 
 function statusOf(
@@ -165,5 +166,58 @@ describe('readPatchStatus', () => {
 
   it('counts a cable under a simulated pulse as 통과 중, as it is drawn', () => {
     expect(readPatchStatus(statusOf(HANDOFF, { pulsing: new Set(['c3']) })).flowing).toBe('통과 중 2')
+  })
+})
+
+describe('a cable from a jack nothing rings', () => {
+  // The server answers per out jack whether something rings it; group:reviewers.out.artifact_published it says not.
+  const SILENT = cable('s1', 'group:reviewers.out.artifact_published', 'keeper:a.in.inbox')
+  const silentContext = (): CableDrawContext => ({
+    ...drawContext(),
+    producedByJack: new Map([['group:reviewers.out.artifact_published', false], ['domain:tasks.out.task_submitted', true]]),
+  })
+
+  it('is drawn 울리지 않음, not 첫 신호 대기, while nothing has passed it', () => {
+    expect(drawnCableState(SILENT, silentContext(), false).flowState).toBe('silent')
+    expect(cableFlowStateLabel('silent')).toBe('울리지 않음')
+    // A jack the server rings, or one it does not name, still waits for its first signal.
+    expect(drawnCableState(cable('r1', 'domain:tasks.out.task_submitted', 'keeper:a.in.inbox'), silentContext(), false).flowState).toBe('standby')
+    expect(drawnCableState(cable('u1', 'utility:join.out.fire', 'keeper:a.in.inbox'), silentContext(), false).flowState).toBe('standby')
+  })
+
+  it('is drawn 울리지 않음 behind a closed gate too: opening the gate would not let a signal through', () => {
+    const behindGate = cable('gs', 'utility:g.out.fire', 'keeper:a.in.inbox')
+    const ctx = { ...drawContext(CLOSED_GATE), producedByJack: new Map([['utility:g.out.fire', false]]) }
+    expect(drawnCableState(behindGate, ctx, false).flowState).toBe('silent')
+    expect(drawnCableState(behindGate, drawContext(CLOSED_GATE), false).flowState).toBe('blocked')
+  })
+
+  it('takes a saved cable’s answer inside its patch over the snapshot’s, which does not cover utility outputs', () => {
+    const rings = jackRingsFor(
+      [{ jack: 'addon:run1/wkbl.out.action_completed:publish', produced: true }, { jack: 'domain:tasks.out.task_created', produced: true }],
+      [
+        cable('a', 'addon:run1/wkbl.out.action_completed:publish', 'keeper:a.in.inbox', { fromJackProduced: false }),
+        cable('u', 'utility:join.out.fire', 'keeper:a.in.inbox', { fromJackProduced: false }),
+        cable('draft', 'domain:tasks.out.task_created', 'keeper:a.in.inbox'),
+      ],
+    )
+    expect([...rings]).toEqual([
+      ['addon:run1/wkbl.out.action_completed:publish', false],
+      ['domain:tasks.out.task_created', true],
+      ['utility:join.out.fire', false],
+    ])
+  })
+
+  it('keeps its history when a signal did pass it once', () => {
+    const passed = cable('s2', 'group:reviewers.out.artifact_published', 'keeper:a.in.inbox', { lastDigest: 'd1' })
+    expect(drawnCableState(passed, silentContext(), false).flowState).toBe('warm')
+  })
+
+  it('is counted in the 상태 sentence, and a chip with it says so before a signal now', () => {
+    const cables = [SILENT, cable('r1', 'domain:tasks.out.task_submitted', 'keeper:a.in.inbox', { lastFiredAt: NOW - 10 })]
+    const states = drawnCableStates(cables, silentContext(), new Set())
+    const parts = readPatchStatus({ ...statusOf(cables), states })
+    expect(patchStatusSentence(parts)).toBe('켜짐 · 마지막 통과 10초 전 · 통과 중 1 · 울리지 않음 1')
+    expect(chipFlowState(['s1', 'r1'], states)).toBe('silent')
   })
 })

@@ -76,7 +76,6 @@ const STARTER_HANDOFF_PRESET: PatchbayPresetMetadata = {
       instructions: '작성자 본인을 제외하고 제출된 작업을 교차 검토',
     },
   ],
-
 }
 
 const SOLO_WORKBENCH_PRESET: PatchbayPresetMetadata = {
@@ -97,7 +96,6 @@ const SOLO_WORKBENCH_PRESET: PatchbayPresetMetadata = {
       instructions: '도메인 작업 제출과 검증 반려 신호를 순서대로 단독 처리',
     },
   ],
-
 }
 
 const TOOL_TAPOUT_RESCUE_PRESET: PatchbayPresetMetadata = {
@@ -125,7 +123,6 @@ const TOOL_TAPOUT_RESCUE_PRESET: PatchbayPresetMetadata = {
       instructions: '상태 전이 성공 신호를 요약 기록',
     },
   ],
-
 }
 
 const TOOL_SAFETY_AUDIT_PRESET: PatchbayPresetMetadata = {
@@ -153,7 +150,6 @@ const TOOL_SAFETY_AUDIT_PRESET: PatchbayPresetMetadata = {
       instructions: '감사 승인 및 approval_clear 통과 건 후속 처리',
     },
   ],
-
 }
 
 const ADDON_BIDIRECTIONAL_PRESET: PatchbayPresetMetadata = {
@@ -174,7 +170,6 @@ const ADDON_BIDIRECTIONAL_PRESET: PatchbayPresetMetadata = {
       instructions: 'metrics-probe 이상 출력 검토 후 승인/반려 판정',
     },
   ],
-
 }
 
 const GOAL_CAMPAIGN_PRESET: PatchbayPresetMetadata = {
@@ -202,7 +197,6 @@ const GOAL_CAMPAIGN_PRESET: PatchbayPresetMetadata = {
       instructions: '구현+검증 합류 및 승인 통과 시 최종 목표 진행 확인',
     },
   ],
-
 }
 
 const WATCH_RADAR_PRESET: PatchbayPresetMetadata = {
@@ -230,7 +224,6 @@ const WATCH_RADAR_PRESET: PatchbayPresetMetadata = {
       instructions: 'Sample & Hold 정체(stalled) 신호 수신 시 즉시 개입',
     },
   ],
-
 }
 
 const IT_DEV_PRESET: PatchbayPresetMetadata = {
@@ -265,7 +258,6 @@ const IT_DEV_PRESET: PatchbayPresetMetadata = {
       instructions: '릴리스 게이트 통과 후 배포 및 정체 에스컬레이션',
     },
   ],
-
 }
 
 const PRESS_PRESET: PatchbayPresetMetadata = {
@@ -307,7 +299,6 @@ const PRESS_PRESET: PatchbayPresetMetadata = {
       instructions: '최종 인쇄 승인 및 원고 정체 중재',
     },
   ],
-
 }
 
 const AUDIO_PRESET: PatchbayPresetMetadata = {
@@ -342,7 +333,6 @@ const AUDIO_PRESET: PatchbayPresetMetadata = {
       instructions: 'LUFS/헤드룸 2인 합동 마스터링 검수',
     },
   ],
-
 }
 
 export const PATCHBAY_PRESET_CATALOG: readonly PatchbayPresetMetadata[] = [

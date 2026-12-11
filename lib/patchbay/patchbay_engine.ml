@@ -611,27 +611,33 @@ let dispatch_one_in_group st ~patch_id ~gid ~eligible
 (* Only a wake admitted through a cable adds a visit. Identity and content
    come from the producer. Neither the current actor nor a new turn id can
    refresh a returning root. *)
-let all_roots_returned ~patch_id ~cable_id ~recipient (env : Patchbay_signal.trigger_envelope) =
+module Root_revision = Set.Make (struct
+  type t = string * string
+  let compare = Stdlib.compare
+end)
+
+let identity_of_root (root : Patchbay_signal.causal_root) =
+  root.root_event_id, root.revision_digest
+
+let all_roots_returned ~patch_id ~cable_id ~recipient
+    (env : Patchbay_signal.trigger_envelope) =
   let visit = { Patchbay_signal.patch_id; cable_id; recipient } in
-  let roots = env.causes in
-  roots <> []
-  && List.for_all (fun (root : Patchbay_signal.causal_root) ->
-         List.exists (fun (other : Patchbay_signal.causal_root) ->
-           String.equal root.root_event_id other.root_event_id
-           && String.equal root.revision_digest other.revision_digest
-           && List.mem visit other.visits) roots) roots
+  let all, reached =
+    List.fold_left (fun (all, reached) root ->
+        let id = identity_of_root root in
+        let reached = if List.mem visit root.visits then Root_revision.add id reached else reached in
+        Root_revision.add id all, reached)
+      (Root_revision.empty, Root_revision.empty) env.causes
+  in
+  not (Root_revision.is_empty all) && Root_revision.subset all reached
 
 let hold_value (env : Patchbay_signal.trigger_envelope) =
   match env.causes with
   | [] -> Patchbay_signal.envelope_revision_digest env
   | causes ->
-      causes
-      |> List.map (fun (root : Patchbay_signal.causal_root) ->
-             root.root_event_id, root.revision_digest)
-      |> List.sort_uniq Stdlib.compare
-      |> List.map (fun (id, revision) -> `List [`String id; `String revision])
-      |> (fun values -> Yojson.Safe.to_string (`List values))
-      |> Agent_core_sha256.digest_string |> Agent_core_sha256.to_hex
+      let ids = List.map identity_of_root causes |> List.sort_uniq Stdlib.compare in
+      let rows = List.map (fun (id, revision) -> `List [`String id; `String revision]) ids in
+      Agent_core_sha256.(digest_string (Yojson.Safe.to_string (`List rows)) |> to_hex)
 
 let announcement_key ~patch_id (cable : Patchbay_signal.cable) env =
   let channel =
@@ -991,11 +997,14 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
           && Option.fold ~none:false ~some:(fun name ->
                List.mem_assoc name roster && not (can_receive name)) (Lazy.force owner)
         in
-        if (roster <> [] && eligible = []) || owner_already_received then
-          (match check_sample_hold ~returned:true st ~patch_id:patch.id ~cable ~env with
-           | `Stalled -> emit_stalled_for_cable ~allow_stall_route ~stall_source
-               ~patch_id:patch.id st ~cable ~env
-           | `Quiet | `Deliver _ -> st, [])
+        let hold_returned () =
+          match check_sample_hold ~returned:true st ~patch_id:patch.id ~cable ~env with
+          | `Stalled ->
+              emit_stalled_for_cable ~allow_stall_route ~stall_source ~patch_id:patch.id st ~cable ~env
+          | `Quiet | `Deliver _ -> st, []
+        in
+        if (roster <> [] && eligible = []) || owner_already_received
+        then hold_returned ()
         else
         match cable.to_jack.port with
         | Patchbay_first_class.In_group_dispatch_one -> (
@@ -1092,6 +1101,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                       cable_id = cable.id;
                     };
                 ] )
+            else if List.length eligible < k then hold_returned ()
             else (
               match check_sample_hold st ~patch_id:patch.id ~cable ~env with
               | `Stalled ->

@@ -1990,6 +1990,15 @@ exclude_actor = false
   let state, _ = step both state (call "b" "older-b" (historical "b" "different")) in
   let state, first = step both state (call "a" "external" []) in
   let from_a = admitted_wake "a" first in
+  let quorum = {patch with cables = List.map (fun (cable : Patchbay_signal.cable) ->
+    {cable with to_jack = {cable.to_jack with port = Patchbay_first_class.In_group_quorum 2}}) patch.cables} in
+  let _, quorum_effects = Patchbay_engine.step_trigger ~patches:[quorum] ~rosters:both
+      ~eval_gate:(fun _ -> true) ~owner_of_subject:(fun ~subject_key:_ -> None) state
+      (call "a" "same-root-quorum" from_a) in
+  Alcotest.(check (list string)) "a two-person quorum never delivers a partial new round"
+    [] (woke_keepers quorum_effects);
+  Alcotest.(check (list string)) "the causal hold on quorum is visible at the group"
+    ["group:workers"] (feedback_stalls quorum_effects);
   let pending, effects = step (roster Member_idle Member_busy) state (call "a" "wait" from_a) in
   Alcotest.(check (list string)) "an already visited idle Keeper cannot steal the work" [] (woke_keepers effects);
   let pending, stolen = drain_group_on_member_idle ~group_id:gid ~keeper_name:"a" pending in
@@ -4475,8 +4484,7 @@ let test_heard_at_address_sets_and_wake_deduplication () =
     "keeper stalled heard at keeper and group"
     [ "keeper:alice"; "group:builders" ]
     (heard_strings stalled_alice);
-  (* 6. Single-routing wake merge upgrades Wake_carry + Wake_now -> single Wake_now
-        and cable-owner stall_source escalates keeper:alice.out.stalled -> group:builders.out.stalled *)
+  (* The stronger wake keeps both cables; a held event rings at the recipient. *)
   let patch =
     must_parse_patch ~id:"heard-merge"
       {|
@@ -4527,7 +4535,7 @@ wake = "now"
     [ ("now", "c-group-now") ]
     watcher_wakes;
   (* Duplicate submit_alice stalls c-keeper-carry (owner keeper:alice), whose
-     Patch_stalled is heard at group:builders.out.stalled -> wakes arch once! *)
+     The blocked watcher's stalled cable wakes the architect. *)
   let st2, fx2 =
     Patchbay_engine.step_trigger ~patches:[ patch ] ~eval_gate:(fun _ -> true)
       ~rosters ~owner_of_subject:(fun ~subject_key:_ -> None) st1

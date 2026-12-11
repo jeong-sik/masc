@@ -11,6 +11,7 @@
     [sw] by failing it. An exception [body] raises propagates, and the switch
     fails the same way. When the session body returns or raises, [sw] and its
     release handlers settle before [runtime_sw] stops its execution codec
-    workers. Cancellation of an ancestor scope still cancels both switches. *)
+    workers and CPU pools. Cancellation of an ancestor scope still cancels
+    both switches. *)
 
 val run : (runtime_sw:Eio.Switch.t -> Eio.Switch.t -> unit) -> unit

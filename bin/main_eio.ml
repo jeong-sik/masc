@@ -78,8 +78,8 @@ exception Graceful_shutdown
 let run_server ~sw ~runtime_sw ~env ~address ~port ~judged ~input_base_path ~on_ready ~accept_store_quarantine =
   (* Service fibers attach to the session switch. Graceful shutdown fails
      that switch after the signal handler finishes its phases. Codec workers
-     belong to the outer runtime switch, so they remain available until every
-     cancelled service has finished its journal cleanup. *)
+     and the CPU pools belong to the outer runtime switch, so they remain
+     available until every cancelled service has finished its cleanup. *)
   try
     Server_runtime_bootstrap.run ~sw ~runtime_sw ~env ~address ~port ~judged
       ~input_base_path ~on_ready ~accept_store_quarantine ()

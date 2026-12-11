@@ -1772,7 +1772,7 @@ let plan_honours_a_monotonic_boundary () =
   (* Sixty atoms plus slack for the fixed preamble fit; a sixty-first 4KB
      result does not. The authoritative cut must therefore stay at 60 while
      the raw suffix grows from 10 through 60 atoms, then jump to 120. *)
-  let capacity_bytes = bytes (build Window.atoms_per_window) + 1024 in
+  let capacity_bytes = bytes (build Window.messages_per_window) + 1024 in
   let projected atoms =
     let messages = build atoms in
     match
@@ -1793,7 +1793,7 @@ let plan_honours_a_monotonic_boundary () =
       in
       raw.dropped_atoms, List.length planned.Demotion.pending
   in
-  let first_cut = Window.atoms_per_window in
+  let first_cut = Window.messages_per_window in
   List.iter
     (fun atoms ->
        let dropped, demoted = projected atoms in

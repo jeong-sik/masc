@@ -16,8 +16,9 @@
     transmits an over-capacity request at the heavy end (#26551).
 
     Cut placement is quantized to whole windows where the budget allows: the
-    smallest multiple of {!atoms_per_window} whose remaining history fits is
-    used, so the transmitted prefix stays byte-identical while the
+    cut lands on the first atom opened at or after a message number that is a
+    multiple of {!messages_per_window}, the earliest such atom whose remaining
+    history fits, so the transmitted prefix stays byte-identical while the
     conversation grows inside one window, which preserves provider
     prompt-cache reuse between jumps (#26535 measured the alternative: a
     per-turn sliding cut changes the prefix on every request). When no
@@ -29,7 +30,7 @@
     only, but the budget also depends on inputs that shrink: pinned context
     is re-assembled each turn, so a smaller pinned block can move the cut
     back and change the prefix once. The cost of that is a cache miss, never
-    a refusal. And because a window is a fixed atom count against a byte
+    a refusal. And because a window is a fixed message count against a byte
     budget, a jump can free far more room than it needed — a keeper whose
     atoms are heavy transmits well under its budget right after a jump and
     refills toward it, the same sawtooth an atom-count window had, now
@@ -45,10 +46,13 @@
     perturb the quantized prefix. Both are charged against the budget before
     any atom is considered, because no cut can remove them. *)
 
-val atoms_per_window : int
-(** Window quantum for cut placement. This bounds how often the transmitted
-    prefix changes; it does not bound the request size — {!project} does that
-    from measured bytes. *)
+val messages_per_window : int
+(** Window quantum for cut placement, in message numbers. This bounds how
+    often the transmitted prefix changes; it does not bound the request size
+    — {!project} does that from measured bytes. On production checkpoints
+    (2026-12-11, 507,043 messages) an atom averaged 1.8 messages and 60 atoms
+    spanned 80, 113 and 120 messages at p10, p50 and p90, so 120 keeps a jump
+    about as rare as the 60-atom window it replaces. *)
 
 val preamble_marker_key : string
 (** Metadata key tagging the synthetic preamble message, so a captured
@@ -389,9 +393,10 @@ val budget_error_to_core_error : budget_error -> Agent_core.Error.t
     candidate. [limit] is [None] — it is a token count and this window
     measures bytes. *)
 
-val project_with_drop
-  :  ?allow_empty_history:bool
-  -> ?window_atoms:int
+val project_with_drop_from
+  :  first_message:int
+  -> ?allow_empty_history:bool
+  -> ?window_messages:int
   -> measure_message_bytes:(Agent_core.Types.message -> int)
   -> capacity_bytes:int
   -> reserved_bytes:int
@@ -399,11 +404,25 @@ val project_with_drop
   -> (projection, budget_error) result
 (** The canonical projection result, including the exact atom cut selected
     from the unmodified input. [messages] is physically the input list when
-    [dropped_atoms = 0]. *)
+    [dropped_atoms = 0]. [first_message] is the message number of the list's
+    first message, as in {!openings_from}: the quantized grid is counted from
+    message 0 of the whole history, so a list that starts later and the whole
+    history it ends offer the same cuts from the list's first grid line on. *)
+
+val project_with_drop
+  :  ?allow_empty_history:bool
+  -> ?window_messages:int
+  -> measure_message_bytes:(Agent_core.Types.message -> int)
+  -> capacity_bytes:int
+  -> reserved_bytes:int
+  -> Agent_core.Types.message list
+  -> (projection, budget_error) result
+(** {!project_with_drop_from} on a list whose first message is message 0: a
+    whole history, or a range whose grid is counted from its own start. *)
 
 val project
   :  ?allow_empty_history:bool
-  -> ?window_atoms:int
+  -> ?window_messages:int
   -> measure_message_bytes:(Agent_core.Types.message -> int)
   -> capacity_bytes:int
   -> reserved_bytes:int

@@ -1728,7 +1728,7 @@ let text_of (m : Agent_core.Types.message) =
    out of room in the model's context window".
 
    The history is 240 messages because the cut is quantized to
-   [atoms_per_window] (60): a handful of messages has no cut position below
+   [messages_per_window] (120): a handful of messages has no cut position below
    "keep everything", so a small fixture would exercise the refusal path
    instead of the windowing path and prove nothing about either. Real keepers
    carry thousands. *)

@@ -274,7 +274,7 @@ let fanout_model =
   ; explicit_context_cache_ttl_s = None
   ; capabilities = None
   ; context_rollover_threshold = None
-  ; tail_window_atoms = None
+  ; tail_window_messages = None
   ; compaction_keep_ratio = None
   ; agent_compaction_threshold = None
   }

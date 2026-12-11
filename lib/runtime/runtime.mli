@@ -902,7 +902,7 @@ val reasoning_effort_of_runtime_id : string -> Llm_provider.Reasoning_effort.t o
     {!Runtime_inference.resolve_reasoning_effort}. *)
 
 val context_rollover_threshold_of_runtime_id : string -> float option
-val tail_window_atoms_of_runtime_id : string -> int option
+val tail_window_messages_of_runtime_id : string -> int option
 val compaction_keep_ratio_of_runtime_id : string -> float option
 
 val agent_compaction_threshold_of_runtime_id : string -> float option

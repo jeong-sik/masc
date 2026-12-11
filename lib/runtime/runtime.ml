@@ -2057,9 +2057,9 @@ let context_rollover_threshold_of_runtime_id (id : string) : float option =
   | None -> None
 ;;
 
-let tail_window_atoms_of_runtime_id (id : string) : int option =
+let tail_window_messages_of_runtime_id (id : string) : int option =
   match get_runtime_by_id id with
-  | Some rt -> rt.model.tail_window_atoms
+  | Some rt -> rt.model.tail_window_messages
   | None -> None
 ;;
 

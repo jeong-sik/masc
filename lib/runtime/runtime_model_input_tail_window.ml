@@ -1,7 +1,7 @@
 (** Bounded transmission view over provider-bound history — see the
     interface for the contract (#26535, #26551). *)
 
-let atoms_per_window = 60
+let messages_per_window = 120
 let preamble_marker_key = "masc.model_input_tail_window.v1"
 
 let preamble_text =
@@ -537,23 +537,36 @@ let minimum_capacity_bytes = function
     if floor_bytes < rejected_bytes then Some floor_bytes else None
 ;;
 
-(* Smallest multiple of [atoms_per_window] whose remaining suffix fits
-   [available_bytes]. Quantizing keeps the transmitted prefix byte-identical
-   while the conversation grows inside one window, which is what preserves
-   provider prompt-cache reuse between jumps (#26535 measured the
-   alternative: a per-turn sliding cut changes the prefix on every request).
-   [None] means no quantized cut is small enough and the caller must fall
-   back to an exact cut — correctness outranks cache reuse. *)
-let quantized_drop ?(window_atoms : int option) ~available_bytes ~atom_count suffix =
-  let quantum = max 1 (Option.value window_atoms ~default:atoms_per_window) in
-  let rec scan drop =
-    if drop >= atom_count
-    then None
-    else if suffix.(drop) <= available_bytes
-    then Some drop
-    else scan (drop + quantum)
+(* The atoms a quantized cut may land on, in order: for every message number
+   that is a multiple of [quantum], the first atom opened at or after it. Lines
+   that fall inside one atom's span name that atom once. The grid is counted
+   in message numbers, not atoms: a list that starts after message 0 knows
+   the number of its first message but not how many atoms lie before it, so
+   only a message grid gives a tail and the whole history it ends the same
+   candidates past the tail's first line. *)
+let grid_cuts ~first_message ~quantum labelled =
+  let rec walk line next position cuts = function
+    | [] -> List.rev cuts
+    | (_, Pinned) :: rest -> walk line next (position + 1) cuts rest
+    | (_, Atom atom) :: rest when atom <> next -> walk line next (position + 1) cuts rest
+    | (_, Atom atom) :: rest ->
+      let message = first_message + position in
+      if message >= line
+      then walk (((message / quantum) + 1) * quantum) (next + 1) (position + 1) (atom :: cuts) rest
+      else walk line (next + 1) (position + 1) cuts rest
   in
-  scan 0
+  walk ((first_message + quantum - 1) / quantum * quantum) 0 0 [] labelled
+;;
+
+(* The first grid cut whose remaining suffix fits [available_bytes].
+   Quantizing keeps the transmitted prefix byte-identical while the
+   conversation grows inside one window, which is what preserves provider
+   prompt-cache reuse between jumps (#26535 measured the alternative: a
+   per-turn sliding cut changes the prefix on every request). [None] means no
+   quantized cut is small enough and the caller must fall back to an exact
+   cut — correctness outranks cache reuse. *)
+let quantized_drop ~cuts ~available_bytes suffix =
+  List.find_opt (fun drop -> suffix.(drop) <= available_bytes) cuts
 ;;
 
 (* Smallest cut of any size whose remaining suffix fits. Returns [atom_count]
@@ -609,9 +622,10 @@ let assemble ~allow_empty_history ~atom_count ~drop ~messages labelled =
   fst (assemble_with_preamble ~allow_empty_history ~atom_count ~drop ~messages labelled)
 ;;
 
-let project_with_drop
+let project_with_drop_from
+    ~first_message
     ?(allow_empty_history = false)
-    ?window_atoms
+    ?window_messages
     ~measure_message_bytes
     ~capacity_bytes
     ~reserved_bytes
@@ -648,7 +662,13 @@ let project_with_drop
     let per_atom, suffix =
       atom_suffix_bytes ~measure_message_bytes ~atom_count labelled
     in
-    match quantized_drop ?window_atoms ~available_bytes ~atom_count suffix with
+    let cuts =
+      grid_cuts
+        ~first_message
+        ~quantum:(max 1 (Option.value window_messages ~default:messages_per_window))
+        labelled
+    in
+    match quantized_drop ~cuts ~available_bytes suffix with
     | Some drop ->
       Ok
         { messages =
@@ -672,13 +692,31 @@ let project_with_drop
           })
 ;;
 
-let project ?(allow_empty_history = false) ?window_atoms ~measure_message_bytes ~capacity_bytes
+let project_with_drop
+    ?allow_empty_history
+    ?window_messages
+    ~measure_message_bytes
+    ~capacity_bytes
+    ~reserved_bytes
+    messages
+  =
+  project_with_drop_from
+    ~first_message:0
+    ?allow_empty_history
+    ?window_messages
+    ~measure_message_bytes
+    ~capacity_bytes
+    ~reserved_bytes
+    messages
+;;
+
+let project ?(allow_empty_history = false) ?window_messages ~measure_message_bytes ~capacity_bytes
     ~reserved_bytes messages =
   Result.map
     (fun projection -> projection.messages)
     (project_with_drop
        ~allow_empty_history
-       ?window_atoms
+       ?window_messages
        ~measure_message_bytes
        ~capacity_bytes
        ~reserved_bytes

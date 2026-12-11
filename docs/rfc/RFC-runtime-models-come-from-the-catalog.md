@@ -112,7 +112,7 @@ related: []
   ]
   ```
 
-- 후보로 옮기는 값은 지금 모델 표와 계정 묶음에 흩어진 요청 값이다. `temperature`·`top-p`·`top-k`·`min-p`, `reasoning-effort`, `turn-timeout-s`, 압축 값(`context-rollover-threshold`·`tail-window-atoms`·`compaction-keep-ratio`), `cache-retention`, 쓸 `max-context` 다.
+- 후보로 옮기는 값은 지금 모델 표와 계정 묶음에 흩어진 요청 값이다. `temperature`·`top-p`·`top-k`·`min-p`, `reasoning-effort`, `turn-timeout-s`, 압축 값(`context-rollover-threshold`·`tail-window-messages`·`compaction-keep-ratio`), `cache-retention`, 쓸 `max-context` 다.
 - 후보의 `max-context` 는 계정 상한과 카탈로그 창을 넘지 못한다. 지금 `Binding_override_clamped_by_capability` 와 같은 순서로 깎는다(`lib/runtime/runtime_instance.ml`).
 - 후보의 `effort` 는 카탈로그 `accepted_reasoning_efforts` 에 없으면 읽기를 거절한다.
 - 모델 표의 `efforts` 펼치기(`<id>-low` 등)는 없어진다. 같은 모델을 effort 별로 쓰려면 후보를 여럿 둔다.

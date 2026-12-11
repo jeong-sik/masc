@@ -1,6 +1,6 @@
 (** Work committed by the Task authority before routing or receiver I/O. *)
-type cable_visit = { patch_id : string; cable_id : string; recipient : string }
-type causal_root = { root_event_id : string; revision_digest : string; visits : cable_visit list }
+type cable_visit = Patchbay_causes.cable_visit = { patch_id : string; cable_id : string; recipient : string }
+type causal_root = Patchbay_causes.causal_root = { root_event_id : string; revision_digest : string; visits : cable_visit list }
 val roots_to_yojson : causal_root list -> Yojson.Safe.t
 val roots_of_yojson : Yojson.Safe.t -> (causal_root list, string) result
 

@@ -844,6 +844,12 @@ let record_committed_progress ~keeper_name ~event_id ~revision_digest =
 let turn_roots started =
   List.sort_uniq Stdlib.compare (started.admitted @ Atomic.get started.committed)
 
+let capture_measurement_turn ~keeper =
+  Option.bind (scope_for keeper) (fun scope ->
+    Option.map (fun started ->
+      { Goal_event_row.keeper; turn = started.turn; prior_roots = turn_roots started })
+      (Atomic.get scope.current))
+
 let capture_board_work ~author ~content =
   Option.bind (scope_for author) (fun scope ->
     Option.map (fun started ->
@@ -1948,6 +1954,7 @@ let install () =
     chain_atomic_hook Workspace_hooks.observe_task_created_fn chain_task_created;
     chain_atomic_hook Workspace_hooks.verification_notify_verdict_fn
       chain_verification_verdict;
+    Goal_measurement.set_turn_capture capture_measurement_turn;
     Board_dispatch.set_work_capture capture_board_work;
     Board_dispatch.set_work_resolution_observer note_board_resolution;
     Board_dispatch.set_content_creation_observer observe_board_creation;

@@ -946,6 +946,7 @@ describe('PatchbayRack DOM integration', () => {
     const base = makeFixtureSnapshot()
     const snap: PatchbaySnapshot = {
       ...base,
+      availableAddons: base.availableAddons.map((addon) => ({ ...addon, actions: [...addon.actions, 'private_export'] })),
       patches: [{
         ...base.patches[0]!,
         cables: base.patches[0]!.cables.map((c) =>
@@ -1059,6 +1060,7 @@ describe('PatchbayRack DOM integration', () => {
     const inActJack = container.querySelector('[data-testid="pb-jack-addon:run1/wkbl.in.act:publish_card"]') as HTMLButtonElement
     expect(inActJack).not.toBeNull()
     expect(inActJack.dataset.compat).toBe('yes')
+    expect(container.querySelector('[data-testid="pb-jack-addon:run1/wkbl.in.act:private_export"]')).toBeNull()
     expect(container.querySelector('[data-testid="patchbay-armed-strip"]')).not.toBeNull()
 
     // Verify duplicate jack gets dimmed as incompatible.

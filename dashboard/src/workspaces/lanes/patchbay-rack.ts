@@ -501,8 +501,12 @@ function mergeWiredAddons(
     const inp = parseInJack(cable.toJack)
     if (inp?.target.kind === 'addon') {
       const entry = ensure(inp.target.runId, inp.target.installationId)
-      if (inp.port.kind === 'addon_act') entry.actions.add(inp.port.actionId)
-      else if (inp.port.kind === 'addon_refresh') entry.inPorts.add('refresh')
+      if (inp.port.kind === 'addon_act') {
+        entry.actions.add(inp.port.actionId)
+        entry.inPorts.add(`act:${inp.port.actionId}`)
+      } else if (inp.port.kind === 'addon_refresh') {
+        entry.inPorts.add('refresh')
+      }
     }
   }
 
@@ -3065,9 +3069,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
     const key = `addon:${addon.runId}/${addon.installationId}`
     const isExpanded = expandedStrips.has(key)
 
+    const inputActions = addon.actions.filter((name) => addon.inPorts.includes(`act:${name}`))
     const allIn: BayPort[] = [
       { jack: `${key}.in.refresh`, label: '새로고침', tone: 'blue', wired: wiredJacks.has(`${key}.in.refresh`), dir: 'in' },
-      ...addon.actions.map((act) => ({
+      ...inputActions.map((act) => ({
         jack: `${key}.in.act:${act}`,
         label: `실행: ${act}`,
         tone: 'blue' as const,
@@ -3129,7 +3134,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
         </div>
         <h3 className="pb-strip-title">${addon.installationId}</h3>
         <p className="pb-strip-sub">${addon.runId}</p>
-        ${addon.actions.length > 0 && !props.isAdmin && html`
+        ${inputActions.length > 0 && !props.isAdmin && html`
           <span className="pb-subtle-note">액션 연결은 운영자 전용</span>
         `}
       </div>

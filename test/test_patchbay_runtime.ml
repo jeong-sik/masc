@@ -1969,7 +1969,7 @@ let enqueue_causal_schedule ~base_path ~keeper_name (request : Schedule_domain.s
     let occurrence_id = Schedule_occurrence_id.make ~schedule_instance_id:request.schedule_instance_id
         ~schedule_id:request.schedule_id ~due_at:request.due_at
         ~payload_digest:(Schedule_domain.payload_digest request.payload) |> Schedule_occurrence_id.to_string in
-    let stimulus request = Result.get_ok (Server_schedule_consumers.keeper_wake_stimulus_for_occurrence
+    let stimulus request = Result.get_ok (Masc.Keeper_schedule_input.for_occurrence
         ~request ~occurrence_id ~due_at:request.Schedule_domain.due_at ~arrived_at:t0) |> snd in
     let untrusted = stimulus { request with source = Operator_request } in
     Alcotest.(check bool) "an operator payload has no system cable authority" true

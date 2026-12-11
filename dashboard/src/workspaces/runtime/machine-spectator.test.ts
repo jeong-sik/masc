@@ -113,6 +113,7 @@ function frame(source: MachineStreamSource, picture: string, count: number) {
   return {
     source_kind: source.captureKind, state: 'changed', change_count: count, incarnation: 'worker-1',
     screen: { format: 'png', width: 1, height: 1, png: { uri: 'lane-png:' + picture, sha256: picture } },
+    sound: { kind: 'off' },
   }
 }
 
@@ -564,4 +565,90 @@ it('reads the DOS holder again when the controller changes hands without a new s
   act(() => { for (const listener of observerFrames) listener({ data: pass }) })
   await waitFor(() => expect(view.getByText('내 차례입니다 (operator)')).toBeTruthy())
   expect(seat).toHaveBeenCalledTimes(2)
+})
+
+// Web Audio as far as the viewer uses it. Each context starts suspended, as a
+// browser makes one outside a gesture, and runs once resumed.
+function stubAudio() {
+  const made: FakeAudioContext[] = []
+  class FakeAudioContext {
+    state: AudioContextState = 'suspended'
+    onstatechange: (() => void) | null = null
+    destination = {}
+    resume = vi.fn(async () => { this.state = 'running'; this.onstatechange?.() })
+    close = vi.fn(async () => { this.state = 'closed' })
+    createBuffer = vi.fn((channels: number, length: number, rate: number) => {
+      const data = new Float32Array(length)
+      return { numberOfChannels: channels, length, sampleRate: rate, getChannelData: () => data }
+    })
+    played: { buffer: unknown; started: number; stopped: number }[] = []
+    createBufferSource = vi.fn(() => {
+      const node = { buffer: null as unknown, started: 0, stopped: 0, onended: null,
+        connect: vi.fn(), start() { node.started += 1 }, stop() { node.stopped += 1 } }
+      this.played.push(node)
+      return node
+    })
+    constructor() { made.push(this) }
+  }
+  vi.stubGlobal('AudioContext', FakeAudioContext)
+  return made
+}
+
+// A 1000 Hz square wave's first samples, as a mono 16-bit PCM WAV file.
+function toneWav(samples: number): ArrayBuffer {
+  const view = new DataView(new ArrayBuffer(44 + samples * 2))
+  const tag = (at: number, text: string) => { for (let i = 0; i < 4; i += 1) view.setUint8(at + i, text.charCodeAt(i)) }
+  tag(0, 'RIFF'); view.setUint32(4, 36 + samples * 2, true); tag(8, 'WAVE')
+  tag(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true)
+  view.setUint32(24, 49_716, true); view.setUint32(28, 49_716 * 2, true)
+  view.setUint16(32, 2, true); view.setUint16(34, 16, true)
+  tag(36, 'data'); view.setUint32(40, samples * 2, true)
+  for (let i = 0; i < samples; i += 1) view.setInt16(44 + i * 2, Math.floor(i / 25) % 2 === 0 ? 8000 : -8000, true)
+  return view.buffer
+}
+
+const soundPath = '/api/v1/lane-addons/live/sound.wav?'
+const clipSound = (count: number) => ({
+  kind: 'clip', origin: 0, first_sample: count * 100, samples: 100, rate: 49_716,
+  wav: { uri: 'lane-wav:' + 'a'.repeat(64), sha256: 'a'.repeat(64) },
+})
+
+it('makes no AudioContext and reads no clip until its button is pressed, then plays the next move', async () => {
+  const dos = machineStreamSources[0]
+  const made = stubAudio()
+  const stream = machineStream()
+  setObserverSseInstanceId(fixtureInstance)
+  const clips: string[] = []
+  stubFetch(async (input) => {
+    const url = String(input)
+    if (url.includes(soundPath)) {
+      clips.push(url)
+      return new Response(toneWav(100), { headers: { 'Content-Type': 'audio/wav' } })
+    }
+    return url.includes('/press') ? Response.json({ ok: true }) : stream.response
+  })
+  const drawImage = capturePixels()
+  const view = render(html`<${MachineSpectator} source=${dos} epoch=${currentSessionEpoch()} />`)
+  stream.push('machine_frame', { ...frame(dos, red, 1), sound: clipSound(1) })
+  await waitFor(() => expect(drawImage).toHaveBeenCalledTimes(1))
+  const canvas = view.getByLabelText(dos.label + ' 실시간 화면')
+  // A click on the screen and a key are moves, not a request for sound.
+  fireEvent.click(canvas)
+  fireEvent.keyDown(canvas, { key: 'ArrowUp' })
+  await waitFor(() => expect(view.container.textContent).toContain('up 전달됨'))
+  const button = view.getByRole('button', { name: '소리 켜기' })
+  expect(button.getAttribute('aria-pressed')).toBe('false')
+  expect(made).toHaveLength(0)
+  expect(clips).toHaveLength(0)
+
+  fireEvent.click(button)
+  expect(made).toHaveLength(1)
+  expect(made[0]?.resume).toHaveBeenCalledTimes(1)
+  await waitFor(() => expect(button.getAttribute('aria-pressed')).toBe('true'))
+  expect(clips).toHaveLength(0)
+
+  stream.push('machine_frame', { ...frame(dos, green, 2), sound: clipSound(2) })
+  await waitFor(() => expect(made[0]?.played[0]?.started).toBe(1))
+  expect(clips).toEqual([soundPath + 'source_kind=dos_capture&incarnation=worker-1&change_count=2'])
+  expect(made[0]?.createBuffer).toHaveBeenCalledWith(1, 100, 49_716)
 })

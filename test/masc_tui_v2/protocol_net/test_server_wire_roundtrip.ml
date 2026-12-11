@@ -1326,6 +1326,91 @@ let operator_caller () : Masc.Auth_gate.authenticated =
     narrowing = Auth.Unnarrowed;
   }
 
+(* The evidence as the TUI reads it: its own generated query, run by the
+   server's GraphQL handler, decoded by the TUI. *)
+let verification_evidence_read ~config ~task_id ~verification_id =
+  let response =
+    Masc.Graphql_api.handle_query ~config ~caller:(operator_caller ())
+      ~variables_json:
+        (`Assoc
+           [ ("taskId", `String task_id)
+           ; ("verificationId", `String verification_id)
+           ])
+      ~query:Masc_tui_protocol.Verification_evidence_graphql_query.query ()
+  in
+  Wire_work.decode_verification_evidence (Yojson.Safe.from_string response.body)
+
+(* Query.verificationEvidence: a submitted request's note, inline artifact and
+   unreadable artifact each arrive as their own item, read as the operator the
+   caller is. A request read under another task is unavailable, and a blank id
+   is refused. *)
+let test_verification_evidence_roundtrip () =
+  with_workspace (fun config _ ->
+      let base = config.Workspace.base_path in
+      let module Store = Workspace_verification_store in
+      let items =
+        [ Store.Evidence_note "tests are green"
+        ; Store.Evidence_artifact
+            { reference = "report.md"; content = "# OK"; bytes = 4 }
+        ; Store.Evidence_artifact_unreadable
+            { reference = "gone.log"; reason = Store.Evidence_missing }
+        ]
+      in
+      let output =
+        `Assoc
+          [ ("task_title", `String "Change tempo")
+          ; ("required_artifacts", `List [])
+          ; ( "submitted_evidence",
+              `List (List.map Store.submitted_evidence_item_to_yojson items) )
+          ]
+      in
+      let request =
+        match
+          Masc.Verification.create_request ~base_path:base
+            ~task_id:"task-evidence" ~output ~criteria:[ "build green" ]
+            ~worker:"composer" ~request_id:"ver-evidence-1" ()
+        with
+        | Ok request -> request
+        | Error e -> Alcotest.fail ("create_request failed: " ^ e)
+      in
+      (match
+         verification_evidence_read ~config ~task_id:"task-evidence"
+           ~verification_id:request.id
+       with
+       | Error e -> Alcotest.fail ("verification evidence decode failed: " ^ e)
+       | Ok bundle -> (
+           Alcotest.(check bool) "evidence is available" true bundle.available;
+           Alcotest.(check (option string)) "producer" (Some "composer")
+             bundle.producer;
+           Alcotest.(check string) "the operator reads it" "test-operator"
+             bundle.authority_actor;
+           match bundle.items with
+           | [ Wire_work.Verif_ev_note "tests are green"
+             ; Wire_work.Verif_ev_artifact
+                 { reference = "report.md"; content = "# OK"; bytes = 4 }
+             ; Wire_work.Verif_ev_unreadable
+                 { reference = Some "gone.log"; code = "missing"; detail = None }
+             ] -> ()
+           | other ->
+               Alcotest.failf "unexpected evidence items: %d"
+                 (List.length other)));
+      (match
+         verification_evidence_read ~config ~task_id:"another-task"
+           ~verification_id:request.id
+       with
+       | Error e -> Alcotest.fail ("unavailable evidence decode failed: " ^ e)
+       | Ok bundle ->
+           Alcotest.(check bool) "another task's id is unavailable" false
+             bundle.available;
+           Alcotest.(check bool) "unavailable evidence says why" true
+             (Option.is_some bundle.unavailable_reason));
+      match
+        verification_evidence_read ~config ~task_id:"task-evidence"
+          ~verification_id:"  "
+      with
+      | Ok _ -> Alcotest.fail "a blank verification id must be refused"
+      | Error _ -> ())
+
 (* The page as the TUI reads it: its own generated query, run by the server's
    GraphQL handler, decoded by the TUI. *)
 let wiki_page_read ~config ~slug =
@@ -3245,6 +3330,8 @@ let () =
           Alcotest.test_case
             "task_list_rows through the planning view -> decode_task" `Quick
             test_task_row_unanswered_rejection_roundtrip;
+          Alcotest.test_case "verification evidence query -> decode_verification_evidence"
+            `Quick test_verification_evidence_roundtrip;
           Alcotest.test_case "schedule create body -> masc_schedule_create"
             `Quick test_schedule_create_roundtrip;
           Alcotest.test_case "verification requests query -> decode_verification_snapshot"

@@ -1,0 +1,103 @@
+(* TUI read model for GraphQL [Query.verificationEvidence].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [verification_evidence_graphql_query.ml] and
+   [verification_evidence_graphql_query.mli].
+
+   [query_variables] are the arguments of the one field of [query_root]: the
+   generator declares each as a required variable and builds
+   [get_path ~task_id ~verification_id].
+
+   [access] says whether the retained submission could be read. An
+   unreadable artifact is [VerificationEvidenceUnreadable] with a [code];
+   [cap] and [at_least] are set for [Code_too_large] and [detail] for
+   [Code_read_error] and [Code_storage_failed]. An item whose reference did not
+   parse is [VerificationEvidenceInvalidReference], which has no reference. *)
+
+type unreadable_code = [
+  | Code_missing <json name="MISSING">
+  | Code_not_regular_file <json name="NOT_REGULAR_FILE">
+  | Code_outside_worker_playground <json name="OUTSIDE_WORKER_PLAYGROUND">
+  | Code_invalid_utf8 <json name="INVALID_UTF8">
+  | Code_symbolic_link <json name="SYMBOLIC_LINK">
+  | Code_changed_during_read <json name="CHANGED_DURING_READ">
+  | Code_read_error <json name="READ_ERROR">
+  | Code_too_large <json name="TOO_LARGE">
+  | Code_storage_failed <json name="STORAGE_FAILED">
+] <ocaml repr="classic">
+
+type evidence_note = { content : string }
+
+type evidence_artifact = {
+  reference : string;
+  content : string;
+  bytes : int;
+}
+
+type evidence_stored_body = {
+  reference : string;
+  bytes : int;
+  sha256 : string;
+}
+
+type evidence_binary = {
+  reference : string;
+  bytes : int;
+  sha256 : string;
+  format : string;
+  body : string nullable;
+}
+
+type evidence_collaboration = {
+  reference : string;
+  content : string;
+  sha256 : string;
+}
+
+type evidence_unreadable = {
+  reference : string;
+  code : unreadable_code;
+  detail : string nullable;
+  cap : int nullable;
+  at_least <json name="atLeast"> : int nullable;
+}
+
+type evidence_invalid_reference = { invalid_reference <json name="invalidReference"> : bool }
+
+type evidence_item = [
+  | VerificationEvidenceNote <json name="VerificationEvidenceNote"> of evidence_note
+  | VerificationEvidenceArtifact <json name="VerificationEvidenceArtifact"> of evidence_artifact
+  | VerificationEvidenceStoredBody <json name="VerificationEvidenceStoredBody"> of evidence_stored_body
+  | VerificationEvidenceBinary <json name="VerificationEvidenceBinary"> of evidence_binary
+  | VerificationEvidenceCollaboration <json name="VerificationEvidenceCollaboration"> of evidence_collaboration
+  | VerificationEvidenceUnreadable <json name="VerificationEvidenceUnreadable"> of evidence_unreadable
+  | VerificationEvidenceInvalidReference <json name="VerificationEvidenceInvalidReference"> of evidence_invalid_reference
+] <ocaml repr="classic">
+
+type evidence_available = { items : evidence_item list }
+
+type evidence_unavailable = { reason : string }
+
+type evidence_access = [
+  | VerificationEvidenceAvailable <json name="VerificationEvidenceAvailable"> of evidence_available
+  | VerificationEvidenceUnavailable <json name="VerificationEvidenceUnavailable"> of evidence_unavailable
+] <ocaml repr="classic">
+
+type evidence = {
+  task_id <json name="taskId"> : string;
+  verification_id <json name="verificationId"> : string;
+  producer : string nullable;
+  authority_kind <json name="authorityKind"> : string;
+  authority_actor <json name="authorityActor"> : string;
+  access : evidence_access;
+}
+
+type query_variables = {
+  task_id <json name="taskId"> : string;
+  verification_id <json name="verificationId"> : string;
+}
+
+type query_root = {
+  verification_evidence <json name="verificationEvidence"> : evidence;
+}

@@ -115,6 +115,19 @@ function triggerWire(form: BindForm): string | null {
   }
 }
 
+// Discord's body names the kind and the row's stance.
+function discordBindBody(form: BindForm, id: string, keeper_name: string): Record<string, string> {
+  const body: Record<string, string> = {
+    target_kind: form.targetKind,
+    target_id: id,
+    keeper_name,
+    unmentioned: form.unmentioned,
+  }
+  const trigger = triggerWire(form)
+  if (trigger !== null) body.trigger = trigger
+  return body
+}
+
 // A channel without a stance takes the channel body every connector reads.
 export function bindRequestBody(form: BindForm): Record<string, string> {
   const keeper_name = form.keeperName.trim()
@@ -127,17 +140,8 @@ export function bindRequestBody(form: BindForm): Record<string, string> {
         ? { target_kind: 'direct_messages', target_id: id, keeper_name }
         : { channel_id: id, keeper_name }
     case 'discord':
-      break
+      return discordBindBody(form, id, keeper_name)
   }
-  const body: Record<string, string> = {
-    target_kind: form.targetKind,
-    target_id: id,
-    keeper_name,
-    unmentioned: form.unmentioned,
-  }
-  const trigger = triggerWire(form)
-  if (trigger !== null) body.trigger = trigger
-  return body
 }
 
 // The keeper shown on the row goes along, so the server refuses (409) when the

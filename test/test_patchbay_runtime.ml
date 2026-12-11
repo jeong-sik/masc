@@ -1115,8 +1115,20 @@ let test_carry_receipt_arriving_mid_turn_waits () =
   check_lines "the turn consumed only what it carried"
     [ task_line "task-2" ] (pending_lines ~config "gamma")
 
+(* These scenarios start with a known empty fleet, then add its first member.
+   An absent or unreadable declaration directory is unknown and must retain
+   the source instead of committing an empty roster. *)
+let declare_empty_keeper_roster ~base_path =
+  mkdir_p (Config_dir_resolver.keepers_dir_for_base_path ~base_path);
+  match Masc.Keeper_types_profile.read_available_keeper_profile_snapshot ~base_path with
+  | None -> Alcotest.fail "the fixture did not establish a readable fleet directory"
+  | Some snapshot ->
+      Alcotest.(check (list string)) "the declared fleet is authoritatively empty" []
+        (Masc.Keeper_types_profile.snapshot_configured_keeper_names snapshot)
+
 let test_delayed_carry_on_same_named_cable_in_another_patch () =
   with_workspace @@ fun ~base_path ~config_root ~config ->
+  declare_empty_keeper_roster ~base_path;
   let keeper = "reviewer" in
   let cable to_ = carry_cable ~id:"review" ~from:"domain:tasks.out.task_submitted" ~to_ in
   write_raw (Filename.concat (Filename.concat config_root "groups") "reviewers.toml")
@@ -1136,6 +1148,12 @@ let test_delayed_carry_on_same_named_cable_in_another_patch () =
   let first, lines = start ~config keeper in
   check_lines "first turn reads the direct delivery" [task_line "task-1"] lines;
   check "group delivery is still queued" ["direct", false] (receipts ());
+  let queued = read_raw (Patchbay_runtime.state_file_path ~config_root)
+    |> Yojson.Safe.from_string |> Patchbay_engine.state_of_yojson |> Result.get_ok in
+  let group_id = Result.get_ok (Patchbay_first_class.validate_slug "reviewers") in
+  Alcotest.(check (list string)) "the empty group retained the exact original event" ["submission"]
+    (Patchbay_engine.group_inbox queued ~group_id
+     |> List.map (fun (item : Patchbay_engine.group_inbox_item) -> item.envelope.event_id));
   write_raw (Filename.concat (Config_dir_resolver.keepers_dir_for_base_path ~base_path)
       (keeper ^ ".toml"))
     "[keeper]\nname = \"reviewer\"\ngroup = \"reviewers\"\ninstructions = \"Review\"\n";
@@ -1181,6 +1199,7 @@ let test_carry_file_missing_or_unreadable () =
 
 let test_two_tasks_wait_for_group_and_survive_a_failed_carry_turn () =
   with_workspace @@ fun ~base_path ~config_root ~config ->
+  declare_empty_keeper_roster ~base_path;
   write_raw (Filename.concat (Filename.concat config_root "groups") "reviewers.toml")
     {|[group]
 name = "Reviewers"

@@ -16,6 +16,7 @@ let active = null;
 let connected = false;
 let connection = 0;
 let musicKit = null;
+let appleActions = Promise.resolve();
 
 async function request(path, body) {
   const headers = { 'X-Radio-Session': session, 'X-Radio-Client': client };
@@ -137,16 +138,27 @@ async function loadMusicKit() {
   ]);
 }
 
+function appleAction(action) {
+  const next = appleActions.then(action);
+  appleActions = next.catch(() => {});
+  return next;
+}
+
 async function showAppleMusic(track) {
   const { developer_token: developerToken } = await request('/apple-token');
   await loadMusicKit();
   if (track.closed || active !== track) return;
   if (!musicKit) {
-    await MusicKit.configure({ developerToken, app: { name: 'Keeper Radio DJ', build: '1.0' } });
-    musicKit = MusicKit.getInstance();
+    musicKit = Promise.resolve()
+      .then(() => MusicKit.configure({ developerToken, app: { name: 'Keeper Radio DJ', build: '1.0' } }))
+      .then(() => MusicKit.getInstance())
+      .catch(error => {
+        musicKit = null;
+        throw error;
+      });
   }
+  const music = await musicKit;
   if (track.closed || active !== track) return;
-  const music = musicKit;
   const { playbackStateDidChange, mediaPlaybackError } = MusicKit.Events;
   const onStateChange = ({ state }) => {
     const { playing, paused, ended, completed } = MusicKit.PlaybackStates;
@@ -155,23 +167,25 @@ async function showAppleMusic(track) {
     if (state === ended || state === completed) onPlayerEvent(track, 'ended');
   };
   const onError = () => onPlayerEvent(track, 'failed');
-  track.stop = async () => {
+  track.stop = () => {
     music.removeEventListener(playbackStateDidChange, onStateChange);
     if (mediaPlaybackError) music.removeEventListener(mediaPlaybackError, onError);
-    await music.stop();
+    return appleAction(() => music.stop());
   };
   music.addEventListener(playbackStateDidChange, onStateChange);
   if (mediaPlaybackError) music.addEventListener(mediaPlaybackError, onError);
 
+  const onCurrentTrack = action => appleAction(() => {
+    if (active === track && !track.closed) return action();
+  });
   async function queueSong() {
-    if (track.closed || active !== track) return;
-    await music.setQueue({ url: track.url });
+    await onCurrentTrack(() => music.setQueue({ url: track.url }));
     if (track.closed || active !== track) return;
     elements.authorize.hidden = true;
     elements.play.hidden = false;
     elements.pause.hidden = false;
-    elements.play.onclick = () => { void Promise.resolve().then(() => music.play()).catch(onError); };
-    elements.pause.onclick = () => { void Promise.resolve().then(() => music.pause()).catch(onError); };
+    elements.play.onclick = () => { void onCurrentTrack(() => music.play()).catch(onError); };
+    elements.pause.onclick = () => { void onCurrentTrack(() => music.pause()).catch(onError); };
     elements.status.textContent = 'Apple Music 곡을 준비했습니다. 재생을 눌러 주세요.';
   }
 

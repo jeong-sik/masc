@@ -230,7 +230,7 @@ atom 하나는 메시지 하나 이상이다. 그래서 보낸 atom 790개는 �
 | `Keeper_request_start.t.sends_from`. Librarian `closed_messages` 와 견준다(`keeper_request_start.ml:135-139`) | 받은 목록 안 메시지 번호 | 메모리 | S3c2b. `Runtime_model_input_tail_window.sends_from` 이 목록 첫 메시지 번호를 더한다 |
 | official client 의 `first_atom`·`own_first_atom`·`refused_first_atom`·`end_atom`(`keeper_official_client_host.mli:480-537`), ACP 가 request start 에서 구하는 `first_atom`(`keeper_acp_runtime.ml`의 `ledger_request`) | atom | 메모리 | 바꾸지 않는다. 한 요청을 만드는 동안만 산다. ACP 는 S3c2b 부터 request start 를 `atom_at_or_after` 로 읽는다 |
 | 범위를 고르기 전 원천 이력 전체에 거는 용량 자르기(`keeper_official_client_host.ml:1060`). `grid_cuts` 가 후보를, `quantized_drop` 이 첫 맞는 후보를 고른다(`runtime_model_input_tail_window.ml:551, 572`) | 메시지 번호 | 메모리 | S3c2c. 격자를 고정되지 않은 메시지 번호로 센다(`project_with_drop_from ~first_message`) |
-| compaction anchor 이름 `Leading k`, `In_turn {turn; ordinal}`(`keeper_compaction_atom.mli:17-29`)과 그 생산자 `advance`(`keeper_compaction_atom.ml:440-460`) | 목록 앞부터 센 순번 | 디스크 compaction 기록 | S3c3. 이름은 그대로 둔다 |
+| compaction anchor 이름 `Leading k`, `In_turn {turn; ordinal}`(`keeper_compaction_atom.mli:17-29`)과 그 생산자 `advance`(`keeper_compaction_atom.ml:440-460`) | 목록 앞부터 센 순번 | 디스크 compaction 기록 | 이름은 그대로 둔다. 생산자는 S3d, 꼬리 읽기는 S3f |
 
 #### compaction anchor
 
@@ -254,6 +254,14 @@ anchor 는 위치가 아니라 이름이다(RFC-compaction-anchor-names-a-turn-a
   - rollover 로 닫힌 turn 은 마지막 Assistant 앞에서 닫힌다(`keeper_turn_checkpoint.ml:83-107`). Assistant 응답에는 turn ID 가 없다. 그래서 rollover 바로 뒤 꼬리는 한 번 물러난다.
   - 꼬리 안에서 시작한 Keeper turn 은 순번이 전체와 같다. 이것은 turn ID 가 끊겼다가 다시 나오지 않는다는 데 기댄다. 운영에서 0건이었다(위 표).
 - **S3c3 는 운영 anchor 를 모두 꼬리와 전체로 풀어 견준다.** `front` 가 메시지 이력 위에 놓는 `Canonical_turns` 경계도 포함한다(`keeper_compaction_atom.ml:323-369`). 다른 atom 을 가리키는 것이 하나라도 있으면 S3f 로 가지 않는다. rollover 때문에 물러난 횟수도 같이 센다.
+- **S3c3 측정(2026-12-12, 읽기만).**
+  - 대상: 운영 Keeper 의 compaction 저장소 29개에서 frame 마다 마지막 coverage 를 꺼냈다. message history 29개, canonical turns 12개다. 체크포인트 head 가 남은 Keeper 26명을 쟀다. 3명은 coverage 가 가리키는 세션의 head 가 없다.
+  - 방법: main 빌드의 `atoms_of_messages`, `covered_end`, `front` 를 그대로 링크했다. 같은 체크포인트를 전체와 꼬리로 읽고, 꼬리에는 위 물러남 규칙을 건다.
+  - 꼬리 시작: 마지막 300·1,000·3,000·10,000 메시지 지점, 그리고 마지막 3,000 메시지 안의 Keeper turn 시작마다다.
+  - 결과: 꼬리 시작 5,860곳 중 5,859곳에서 꼬리가 덮은 atom 수와 `front` 가 전체에서 옮긴 값과 같다. 그중 5,205곳은 anchor 가 꼬리 안의 atom 을 덮는다.
+  - 물러남: 한 번 92곳, 두 번 0곳이다. `Full_required` 는 1곳이다. 메시지 42개짜리 이력이라 꼬리를 읽을 일이 없다.
+  - 꼬리 안에서 시작한 Keeper turn 의 atom 이름은 6,147,975개를 견줬고 모두 전체와 같다. turn ID 가 끊겼다 다시 나오는 경우가 없다는 가정과 맞는다.
+  - 그래서 S3f 로 간다. 꼬리는 S3f 전까지 생기지 않으므로 S3c3 는 코드를 넣지 않는다. 생산자가 `Full` 을 받는 타입은 `Full` 이 처음 생기는 S3d 에서, 꼬리에서 물러나는 규칙은 base 를 고르는 S3f 로더에서 짠다. 부르는 곳 없는 코드를 미리 넣지 않는다.
 
 #### 용량 자르기
 
@@ -300,12 +308,12 @@ anchor 는 위치가 아니라 이름이다(RFC-compaction-anchor-names-a-turn-a
 | S3c1 | turn 기록 창과 `Model_input_front` 가 메시지 번호를 든다. 저장된 seed 와 거절된 시작점은 읽을 때 atom 으로 바뀐다. turn 기록 hard cut | #58420 병합 |
 | S3c2a | `openings` 가 목록 첫 메시지의 번호를 든다. ledger 표가 위치를 메시지 번호로 저장한다 | #58436 병합 |
 | S3c2b | 메시지 개수로 저장된 값(turn log, Librarian covered, request start)이 `openings` 로 atom 이 된다 | #58452 병합 |
-| S3c2c | 용량 자르기 격자가 메시지 번호로 센다 | #58459 |
-| S3c2d | demotion 계획이 꼬리를 자른 뒤에 돈다. 지금은 평생의 ToolResult 를 모두 잰 뒤에 자른다 | |
-| S3c3 | compaction 생산자는 `Full` 을 쓰고, 읽는 쪽은 위 규칙으로 꼬리에서 이름을 푼다 | |
-| S3d | 턴 경로 밖에서 체크포인트 값을 받는 곳(bridge, hydrate, exact snapshot 참조, forecast)이 꼬리를 받거나 `Full` 을 명시한다 | |
+| S3c2c | 용량 자르기 격자가 메시지 번호로 센다 | #58459 병합 |
+| S3c2d | demotion 계획이 꼬리를 자른 뒤에 돈다. 지금은 평생의 ToolResult 를 모두 잰 뒤에 자른다. 먼저 계획 시간을 운영에서 잰다 | #58463(측정) |
+| S3c3 | 운영 anchor 를 꼬리와 전체로 풀어 견준다. 코드 없음: 생산자의 `Full` 은 S3d, 꼬리 읽기는 S3f | 측정 통과(위) |
+| S3d | 턴 경로 밖에서 체크포인트 값을 받는 곳(bridge, hydrate, exact snapshot 참조, forecast)과 compaction 생산자가 꼬리를 받거나 `Full` 을 명시한다 | |
 | S3e | pinned 메시지 저장을 거절하고 v1 anchor 읽기를 지운다 | |
-| S3f | 턴 경로가 꼬리를 읽는다. 로드에도 `checkpoint_save` 와 같은 시간 줄을 남기고 전후를 잰다. 전환 전에 아래 tool_use id 경우의 처리를 정한다 | |
+| S3f | 턴 경로가 꼬리를 읽는다. base 를 고르는 로더가 anchor 이름이 꼬리에서 맞지 않으면 물러난다(위 규칙). 로드에도 `checkpoint_save` 와 같은 시간 줄을 남기고 전후를 잰다. 전환 전에 아래 tool_use id 경우의 처리를 정한다 | |
 
 - S3c1 의 turn 기록 창은 이렇게 바뀐다.
   - `Model_input_front` 의 증인이 메시지 번호를 같이 든다. `At_atom` 과 `After_history` 는 `{message; digest}` 다.

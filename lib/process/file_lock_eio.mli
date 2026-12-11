@@ -253,3 +253,11 @@ val lock_count : unit -> int
 
 val lock_suffix : string
 (** What {!lock_file_path} appends to a path. *)
+
+
+type 'a liveness_claim = Held_elsewhere | Claimed of 'a
+val try_with_liveness_lock :
+  lock_path:string -> (unit -> 'a) -> ('a liveness_claim, durable_lock_error) result
+(** For one cancellable receiver execution. Creates the private lock file
+    on first use. Its parent directory must exist. Competing processes and
+    fibers receive [Held_elsewhere], and process death releases the claim. *)

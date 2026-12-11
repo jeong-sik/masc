@@ -818,10 +818,16 @@ val tool_domain_to_string : tool_domain -> string
 val tool_domain_rank : tool_domain -> int
 val classify_tool_domain_family : string -> tool_domain * string
 
+type skill_surface_kind =
+  | Skill_instruction
+  | Skill_unavailable
+
+val skill_surface_kind_label : skill_surface_kind -> string
+
 type skill_surface_entry = {
   reference : string;
   reference_json : Yojson.Safe.t option;
-  kind : string; (** ["instruction" | "composition" | "unavailable"] *)
+  kind : skill_surface_kind;
   summary : string option;
   error : string option;
 }
@@ -2176,9 +2182,3 @@ type setup_support_kind =
 
 val classify_setup_support : string -> setup_support_kind
 
-type skill_surface_kind =
-  | Skill_composition
-  | Skill_instruction
-  | Skill_kind_other of string
-
-val classify_skill_surface_kind : string -> skill_surface_kind

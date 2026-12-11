@@ -914,7 +914,7 @@ let filtered_skill_surfaces t =
         List.filter
           (fun (sf : Wire_runtime.skill_surface_entry) ->
             contains_ci ~needle:q sf.reference
-            || contains_ci ~needle:q sf.kind
+            || contains_ci ~needle:q (Wire_runtime.skill_surface_kind_label sf.kind)
             || Option.fold ~none:false ~some:(contains_ci ~needle:q) sf.summary)
           sk.surfaces
 

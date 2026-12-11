@@ -24554,7 +24554,7 @@ let test_skill_mutation_reference () =
   in
   let surface reference source : Wire_runtime.skill_surface_entry =
     { reference; reference_json = Some (reference_json reference source "rev");
-      kind = "instruction"; summary = None; error = None }
+      kind = Wire_runtime.Skill_instruction; summary = None; error = None }
   in
   let alpha = surface "compile-alpha" "workshop" and beta = surface "compile-beta" "team" in
   let catalog surfaces =
@@ -31882,7 +31882,7 @@ let () =
                       {
                         reference = "ocaml-coding";
                         reference_json = Some ref_json;
-                        kind = "instruction";
+                        kind = Wire_runtime.Skill_instruction;
                         summary = Some "OCaml pre-flight";
                         error = None;
                       };

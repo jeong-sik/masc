@@ -89,7 +89,7 @@ let keeper_board_attention_status_path ~keeper =
 let mcp_rpc_path = "/mcp"
 let mcp_protocol_version = Mcp_transport_protocol.protocol_version_2026_07_28
 
-let skills_path = "/api/v1/skills"
+let skills_path = Skills_graphql_query.get_path
 let skill_editor_sources_path = "/api/v1/skills/editor/sources"
 let skill_editor_tools_path = "/api/v1/skills/editor/tools"
 let skill_editor_read_path = "/api/v1/skills/editor/read"
@@ -3127,10 +3127,18 @@ let decode_tools_dashboard ~observed_at json =
           keeper_cleanup_summary;
         }
 
+type skill_surface_kind =
+  | Skill_instruction
+  | Skill_unavailable
+
+let skill_surface_kind_label = function
+  | Skill_instruction -> "instruction"
+  | Skill_unavailable -> "unavailable"
+
 type skill_surface_entry = {
   reference : string;
   reference_json : Yojson.Safe.t option;
-  kind : string;
+  kind : skill_surface_kind;
   summary : string option;
   error : string option;
 }
@@ -3194,104 +3202,106 @@ let string_of_ref_or_obj json =
                           | Ok None | Error _ -> "entry"))))))
   | other -> Yojson.Safe.to_string other
 
-let decode_skill_profile_summary item =
-  let extract_from obj =
-    match optional_nonblank_string obj "summary" with
-    | Ok (Some s) -> Some s
-    | Ok None | Error _ -> (
-        match optional_nonblank_string obj "description" with
-        | Ok (Some d) -> Some d
-        | Ok None | Error _ ->
-            let exec_s =
-              match optional_nonblank_string obj "execution" with
-              | Ok v -> v
-              | Error _ -> None
-            in
-            let act_s =
-              match optional_nonblank_string obj "activation_tool" with
-              | Ok v -> v
-              | Error _ -> None
-            in
-            let bytes_s =
-              match optional_object_field obj "context" with
-              | Ok (Some ctx) -> (
-                  match optional_int_field ctx "body_bytes" with
-                  | Ok (Some b) -> Some (Printf.sprintf "%dB" b)
-                  | Ok None | Error _ -> None)
-              | Ok None | Error _ -> None
-            in
-            let parts = List.filter_map Fun.id [ exec_s; act_s; bytes_s ] in
-            if parts = [] then None else Some (String.concat " · " parts))
-  in
-  match optional_object_field item "profile" with
-  | Ok (Some p) -> (
-      match extract_from p with
-      | Some _ as hit -> hit
-      | None -> extract_from item)
-  | Ok None | Error _ -> extract_from item
+let skill_identity_display (identity : Skills_graphql_t.skill_identity) =
+  if String.equal identity.package_id identity.name then identity.name
+  else Printf.sprintf "%s (%s)" identity.name identity.package_id
+
+(* The editor endpoints take a reference back in the shape the server
+   publishes it: [identity] and [content_revision]. *)
+let skill_reference_json (reference : Skills_graphql_t.skill_reference) =
+  `Assoc
+    [
+      ( "identity",
+        `Assoc
+          [
+            ("source_id", `String reference.identity.source_id);
+            ("package_id", `String reference.identity.package_id);
+            ("name", `String reference.identity.name);
+          ] );
+      ("content_revision", `String reference.content_revision);
+    ]
+
+let skill_rejection_kind_token = function
+  | Skills_graphql_t.Document_rejected -> "document_rejected"
+  | Skills_graphql_t.Document_unreadable -> "document_unreadable"
+  | Skills_graphql_t.Exact_identity_duplicate -> "exact_identity_duplicate"
+  | Skills_graphql_t.Invalid_package_id -> "invalid_package_id"
+
+let skill_unready_state_token = function
+  | Skills_graphql_t.Invalid_workspace -> "invalid_workspace"
+  | Skills_graphql_t.Not_registered -> "not_registered"
+  | Skills_graphql_t.Uninitialized -> "uninitialized"
+
+let decode_skill_surface : Skills_graphql_t.skill_surface -> skill_surface_entry = function
+  | Skills_graphql_t.SkillInstructionSurface (s : Skills_graphql_t.instruction_surface)
+    ->
+      let parts =
+        List.filter
+          (fun part -> String.trim part <> "")
+          [ s.execution; s.activation_tool ]
+        @ [ Printf.sprintf "%dB" s.body_bytes ]
+      in
+      {
+        reference = skill_identity_display s.reference.identity;
+        reference_json = Some (skill_reference_json s.reference);
+        kind = Skill_instruction;
+        summary = Some (String.concat " · " parts);
+        error = None;
+      }
+  | Skills_graphql_t.SkillUnavailableSurface (s : Skills_graphql_t.unavailable_surface)
+    ->
+      {
+        reference = skill_identity_display s.reference.identity;
+        reference_json = Some (skill_reference_json s.reference);
+        kind = Skill_unavailable;
+        summary = None;
+        error = Some s.error;
+      }
 
 let decode_skills_snapshot json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* state = required_nonblank_string body "state" in
-  let* snap_opt = optional_object_field body "snapshot" in
-  let snapshot_revision, shadows, rejections =
-    match snap_opt with
-    | None -> (None, [], [])
-    | Some s ->
-        let rev =
-          match optional_nonblank_string s "snapshot_revision" with
-          | Ok v -> v
-          | Error _ -> None
-        in
-        let sh =
-          match optional_list_field s "shadows" with
-          | Ok xs -> List.map string_of_ref_or_obj xs
-          | Error _ -> []
-        in
-        let rej =
-          match optional_list_field s "rejections" with
-          | Ok xs -> List.map string_of_ref_or_obj xs
-          | Error _ -> []
-        in
-        (rev, sh, rej)
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Skills_graphql_t.query_root) =
+    try
+      Ok (Skills_graphql_j.query_root_of_string (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("skills GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg -> Error ("skills GraphQL JSON error: " ^ msg)
   in
-  let* raw_surfaces = optional_list_field body "surfaces" in
-  let surfaces =
-    List.filter_map
-      (fun item ->
-        let kind_opt =
-          match optional_nonblank_string item "kind" with
-          | Ok (Some k) -> Some k
-          | Ok None | Error _ -> (
-              match optional_object_field item "profile" with
-              | Ok (Some p) -> (
-                  match optional_nonblank_string p "kind" with
-                  | Ok (Some k) -> Some k
-                  | Ok None | Error _ -> (
-                      match optional_nonblank_string p "execution" with
-                      | Ok v -> v
-                      | Error _ -> None))
-              | Ok None | Error _ -> None)
-        in
-        match kind_opt with
-        | Some kind ->
-            let reference, reference_json =
-              if has_field item "reference" then
-                let raw_ref = member "reference" item in
-                (string_of_ref_or_obj raw_ref, Some raw_ref)
-              else ("unknown", None)
-            in
-            let summary = decode_skill_profile_summary item in
-            let error =
-              match optional_nonblank_string item "error" with
-              | Ok v -> v
-              | Error _ -> None
-            in
-            Some { reference; reference_json; kind; summary; error }
-        | None -> None)
-      raw_surfaces
-  in
-  Ok { state; snapshot_revision; surfaces; shadows; rejections }
+  match root.skills with
+  | Skills_graphql_t.SkillCatalogUnready (u : Skills_graphql_t.catalog_unready) ->
+      Ok
+        ({
+          state = skill_unready_state_token u.state;
+          snapshot_revision = None;
+          surfaces = [];
+          shadows = [];
+          rejections = [];
+        } : skills_snapshot)
+  | Skills_graphql_t.SkillCatalogReady (r : Skills_graphql_t.catalog_ready) ->
+      Ok
+        ({
+          state = "ready";
+          snapshot_revision = Some r.snapshot_revision;
+          surfaces = List.map decode_skill_surface r.surfaces;
+          shadows =
+            List.map
+              (fun (sh : Skills_graphql_t.skill_shadow) ->
+                Printf.sprintf "%s (%s) shadows %s (%s)" sh.winner.name
+                  sh.winner.source_id sh.shadowed.name sh.shadowed.source_id)
+              r.shadows;
+          rejections =
+            List.map
+              (fun (rj : Skills_graphql_t.skill_rejection) ->
+                let subject =
+                  match rj.package_id with
+                  | Some package_id -> package_id
+                  | None -> rj.source_id
+                in
+                Printf.sprintf "%s: %s" subject
+                  (skill_rejection_kind_token rj.kind))
+              r.rejections;
+        } : skills_snapshot)
 
 type connector_connection =
   | Connector_connected
@@ -8468,13 +8478,3 @@ let classify_setup_support raw =
   | "unsupported" -> Setup_unsupported
   | _ -> Setup_supported raw
 
-type skill_surface_kind =
-  | Skill_composition
-  | Skill_instruction
-  | Skill_kind_other of string
-
-let classify_skill_surface_kind raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "composition" -> Skill_composition
-  | "instruction" -> Skill_instruction
-  | _ -> Skill_kind_other raw

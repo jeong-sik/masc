@@ -120,6 +120,14 @@ type pending_delivery = {
   status : delivery_status;
 }
 
+type source_owner = Owner_in_backlog | Owner_at_event of string option
+type pending_source = {
+  sequence : int;
+  observed_at : float;
+  owner : source_owner;
+  envelope : Patchbay_signal.trigger_envelope;
+}
+
 type goal_replay = New_event | Already_routed | Identity_conflict
 
 module Delivery_map = Map.Make (Int)
@@ -200,6 +208,7 @@ module Join_map = Map.Make (struct
 end)
 
 type state = {
+  sources : pending_source Delivery_map.t;
   last_goal_event : Patchbay_signal.trigger_envelope option;
   deliveries : pending_delivery Delivery_map.t;
   join_arrivals : (string * Patchbay_signal.trigger_envelope) list Join_map.t;
@@ -213,6 +222,7 @@ type state = {
 
 let empty_state =
   {
+    sources = Delivery_map.empty;
     last_goal_event = None;
     deliveries = Delivery_map.empty;
     join_arrivals = Join_map.empty;
@@ -280,6 +290,19 @@ let cable_last_activity st ~patch_id ~cable_id =
   | Some entry -> Some (entry.subject_key, entry.digest, entry.fired_at)
 
 let alloc_seq st = (st.next_seq, { st with next_seq = st.next_seq + 1 })
+
+let enqueue_source st ~now ~owner envelope =
+  let sequence, st = alloc_seq st in
+  let source = { sequence; observed_at = now; owner; envelope } in
+  { st with sources = Delivery_map.add sequence source st.sources }
+
+let first_source st = Option.map snd (Delivery_map.min_binding_opt st.sources)
+
+let take_source st sequence =
+  match first_source st with
+  | Some first when first.sequence = sequence ->
+      Some { st with sources = Delivery_map.remove sequence st.sources }
+  | None | Some _ -> None
 
 let goal_replay st (event : Patchbay_signal.trigger_envelope) =
   match st.last_goal_event with
@@ -2246,6 +2269,37 @@ let delivery_of_json index json =
 
 let state_version = 3
 
+let source_to_yojson source =
+  let owner = match source.owner with
+    | Owner_in_backlog -> `Assoc [ "kind", `String "backlog" ]
+    | Owner_at_event name -> `Assoc [ "kind", `String "at_event";
+        "name", Option.fold ~none:`Null ~some:(fun name -> `String name) name ] in
+  `Assoc [ "sequence", `Int source.sequence; "observed_at", `Float source.observed_at;
+           "owner", owner; "envelope", envelope_to_yojson source.envelope ]
+
+let source_of_yojson i raw =
+  let ctx = Printf.sprintf "pending_sources[%d]" i in
+  let* fields = expect_json_assoc ~ctx raw in
+  let* () = check_allowed_fields ~ctx ~allowed:[ "sequence"; "observed_at"; "owner"; "envelope" ] fields in
+  let* sequence = require_int ~ctx fields "sequence" in
+  let* stamp = require_float_opt ~ctx fields "observed_at" in
+  let* observed_at = match stamp with Some t when Float.is_finite t -> Ok t
+    | Some _ | None -> Error (ctx ^ ": invalid observed_at") in
+  let* raw = require_field ~ctx fields "owner" in
+  let* owner =
+    let ctx = ctx ^ ".owner" in
+    let* fields = expect_json_assoc ~ctx raw in
+    let* kind = require_string ~ctx fields "kind" in
+    match kind with
+    | "backlog" -> let+ () = check_allowed_fields ~ctx ~allowed:[ "kind" ] fields in Owner_in_backlog
+    | "at_event" ->
+        let* () = check_allowed_fields ~ctx ~allowed:[ "kind"; "name" ] fields in
+        let+ name = require_non_blank_string_opt ~ctx fields "name" in Owner_at_event name
+    | value -> Error (ctx ^ ": unknown kind " ^ value) in
+  let* raw = require_field ~ctx fields "envelope" in
+  let+ envelope = envelope_of_yojson ~ctx:(ctx ^ ".envelope") raw in
+  { sequence; observed_at; owner; envelope }
+
 let state_to_yojson (st : state) : Yojson.Safe.t =
   let joins =
     Join_map.bindings st.join_arrivals
@@ -2309,6 +2363,7 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
     [
       ("version", `Int state_version);
       ("next_seq", `Int st.next_seq);
+      ("pending_sources", `List (List.map (fun (_, source) -> source_to_yojson source) (Delivery_map.bindings st.sources)));
       ("last_goal_event", Option.fold ~none:`Null ~some:envelope_to_yojson st.last_goal_event);
       ("pending_deliveries", `List (List.map delivery_json (pending_deliveries st)));
       ("join_arrivals", `List joins);
@@ -2328,6 +2383,7 @@ let state_of_yojson j =
         [
           "version";
           "next_seq";
+          "pending_sources";
           "last_goal_event";
           "pending_deliveries";
           "join_arrivals";
@@ -2362,6 +2418,13 @@ let state_of_yojson j =
         if goal_fact && Patchbay_first_class.equal_module_addr event.source (Mod_goal (Specific_goal event.subject_key))
         then Ok (Some event) else Error "last_goal_event: not a Goal producer envelope"
   in
+  let* source_rows = require_list ~ctx fields "pending_sources" in
+  let* source_rows = map_result_indexed source_of_yojson source_rows in
+  let* sources = List.fold_left (fun acc source ->
+      let* map = acc in
+      if source.sequence < 1 || source.sequence >= next_seq || Delivery_map.mem source.sequence map
+      then Error "pending_sources: repeated or unallocated sequence"
+      else Ok (Delivery_map.add source.sequence source map)) (Ok Delivery_map.empty) source_rows in
   let* rows = require_list ~ctx fields "pending_deliveries" in
   let* items = map_result_indexed delivery_of_json rows in
   let* deliveries =
@@ -2422,6 +2485,7 @@ let state_of_yojson j =
       inboxes
   in
   {
+    sources;
     last_goal_event;
     deliveries;
     join_arrivals;

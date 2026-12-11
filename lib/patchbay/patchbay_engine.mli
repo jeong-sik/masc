@@ -129,6 +129,19 @@ type pending_delivery = private {
   status : delivery_status;
 }
 
+type source_owner = Owner_in_backlog | Owner_at_event of string option
+type pending_source = private {
+  sequence : int;
+  observed_at : float;
+  owner : source_owner;
+  envelope : Patchbay_signal.trigger_envelope;
+}
+val enqueue_source : state -> now:float -> owner:source_owner -> Patchbay_signal.trigger_envelope -> state
+val first_source : state -> pending_source option
+val take_source : state -> int -> state option
+(** Remove precisely the current first source; route and stage its deliveries
+    in the same durable state change. *)
+
 type goal_replay = New_event | Already_routed | Identity_conflict
 
 val goal_replay : state -> Patchbay_signal.trigger_envelope -> goal_replay

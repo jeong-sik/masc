@@ -92,7 +92,7 @@ let stage_route
       ?retry_failed_attempt
       ~turn_config
       agent
-      prep
+      (prep : Agent_turn.turn_preparation)
   =
   let ( let* ) result next = match result with
     | Ok value -> next value
@@ -101,7 +101,7 @@ let stage_route
   let* provider_config =
     Pipeline_stage_route.provider_config_for_turn ?on_provider_failure ~turn_config agent
   in
-  let dispatch api_strategy =
+  let dispatch prep api_strategy =
     match api_strategy with
     | Sync ->
       Tracing.with_span
@@ -170,8 +170,7 @@ let stage_route
   let result =
     match retry_failed_attempt, api_strategy with
     | Some retry_failed_attempt, Stream { on_event; on_telemetry }
-      when prep.Agent_turn.narrower = []
-           && (Provider_runtime_binding.capabilities_for_provider_config provider_config)
+      when (Provider_runtime_binding.capabilities_for_provider_config provider_config)
                 .supports_native_streaming ->
       let blocked = ref false in
       let on_event event =
@@ -179,18 +178,26 @@ let stage_route
         on_event event
       in
       let strategy = Stream { on_event; on_telemetry } in
-      let first = dispatch strategy in
+      let narrowed = ref false in
+      let track_narrowing narrow refusal =
+        narrowed := true;
+        narrow refusal
+      in
+      let initial =
+        { prep with Agent_turn.narrower = List.map track_narrowing prep.narrower }
+      in
+      let first = dispatch initial strategy in
       (match first.result with
-       | Error error when not !blocked && retryable_stream_failure error ->
+       | Error error when not !blocked && not !narrowed && retryable_stream_failure error ->
          Eio.Switch.check sw;
          (match retry_failed_attempt first.request_provenance with
           | Ok true ->
             Eio.Switch.check sw;
-            dispatch strategy
+            dispatch { prep with Agent_turn.narrower = [] } strategy
           | Ok false -> first
           | Error error -> Llm_provider.Completion_outcome.before_serialization (Error error))
        | Ok _ | Error _ -> first)
-    | None, _ | Some _, (Sync | Stream _) -> dispatch api_strategy
+    | None, _ | Some _, (Sync | Stream _) -> dispatch prep api_strategy
   in
   Llm_provider.Completion_outcome.map_result
     (Result.map (fun (response, sent) -> provider_config, response, sent)) result

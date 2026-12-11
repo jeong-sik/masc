@@ -75,6 +75,7 @@ let make_agent
       ?tool_choice
       ?pre_dispatch_serialization_observer
       ?serialization_executor
+      ?project_input
       ?(native_streaming = false)
       ?first_event_timeout_s
       ?stream_idle_timeout_s
@@ -113,7 +114,8 @@ let make_agent
          | None -> Hooks.empty)
     }
   in
-  Agent.create ~media_store:(Agent_core.History.Memory_store.create ())
+  let media_store = Agent_core.History.Memory_store.create () in
+  Agent.create ~media_store ?model_input_projection:(Option.map (fun f -> f media_store) project_input)
     ~net
     ~config
     ~tools
@@ -399,7 +401,14 @@ data: [DONE]
         (fun _ ->
            incr executions;
            Ok { Types.content = "saved-tool-result"; content_blocks = None; _meta = None }) in
-    let agent = make_agent ~net:env#net ~tools:[tool] ~native_streaming:true
+    let project_input media_store messages =
+      Agent_core.History.to_wire_messages media_store messages
+      |> Result.map_error (fun error -> Error.Media error)
+      |> Result.map (fun wire ->
+        let input = Agent.one_request wire in
+        { input with narrower = [fun _ -> fail "transient retry used an overflow projection"] })
+    in
+    let agent = make_agent ~net:env#net ~tools:[tool] ~native_streaming:true ~project_input
         ~first_event_timeout_s:0.25 ~stream_idle_timeout_s:0.25 (Printf.sprintf "http://127.0.0.1:%d" port) in
     let approvals = ref 0 in
     let partial_seen = ref false in

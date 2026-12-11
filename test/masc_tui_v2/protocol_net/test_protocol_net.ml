@@ -3650,15 +3650,6 @@ let test_v25_data_pipeline_decoders () =
   in
   let verify_post = List.hd verify_feed.posts in
   Alcotest.(check bool) "Verify: post filtered as non-signal" false verify_post.is_signal;
-  let wm_fallback =
-    expect_ok "decode_workspace_memory_inventory_as_world_memory"
-      (Wire_knowledge.decode_workspace_memory_inventory_as_world_memory
-         (parse_json
-            {|{ "status": "available", "claim_count": 42, "conflict_count": 3, "excluded_count": 1, "ordinary_absence": { "facts": 18, "status": "ok" } }|}))
-  in
-  Alcotest.(check int) "world_memory fallback claims_count" 42 wm_fallback.claims_count;
-  Alcotest.(check int) "world_memory fallback facts_count" 18 wm_fallback.facts_count;
-  Alcotest.(check int) "world_memory fallback conflicts_count" 3 wm_fallback.conflicts_count;
   let mk_cfg_field table key : Wire_config.schema_field =
     {
       table;

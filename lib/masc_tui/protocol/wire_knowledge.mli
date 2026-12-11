@@ -39,7 +39,6 @@ val published_artifact_checks_path : string
 val published_artifact_checks_read_path : string
 val published_artifact_shares_path : string
 val world_memory_path : string
-val workspace_memory_inventory_path : string
 
 val memory_diff_path :
   keeper:string option ->
@@ -918,11 +917,6 @@ type memory_act_answer =
   | Memory_act_no_writer
 
 val decode_world_memory : Yojson.Safe.t -> (world_memory, string) result
-val decode_workspace_memory_inventory_as_world_memory :
-  Yojson.Safe.t -> (world_memory, string) result
-(** Decode [GET /api/v1/dashboard/workspace-memory-inventory] into a
-    {!world_memory} summary as a graceful fallback when [/api/v1/memory/world]
-    returns HTTP 404 on older servers. *)
 val decode_memory_diff : Yojson.Safe.t -> (memory_diff, string) result
 val encode_memory_act_request : memory_recovery_act -> Yojson.Safe.t
 val decode_memory_act_answer :

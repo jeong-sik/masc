@@ -16,6 +16,22 @@ val error_to_string : store_error -> string
 
 val database_filename : string
 val db_path : base_path:string -> string
+
+(** Whether the database file is there to read. [Absent] is no file, or one
+    that was created and never written. [Unreadable] is a path that cannot be
+    looked at (permission, I/O) or is not a plain file; the reason is in the
+    string. *)
+type presence =
+  | Absent
+  | Present
+  | Unreadable of string
+
+val presence : base_path:string -> presence
+
+(** [true] only for [Present]. It folds [Unreadable] into [false]: a reader
+    that must not mistake an unreadable database for an empty one uses
+    {!presence}. The Keeper tools, the MCP resources and the ledger observer
+    still call this and should move to {!presence}. *)
 val exists : base_path:string -> bool
 
 (** {1 Lock-Free MVCC Reads} *)

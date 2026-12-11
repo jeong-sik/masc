@@ -1873,26 +1873,11 @@ let rec execute_get t ~epoch req =
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_world_memory ->
-            let primary =
-              fetch_and_decode_get t ~path
-                ~decode:Wire_knowledge.decode_world_memory
+            let reply =
+              Msg.Reply_world_memory
+                (fetch_and_decode_get t ~path
+                   ~decode:Wire_knowledge.decode_world_memory)
             in
-            let resolved =
-              match primary with
-              | Error (Msg.Http_error { status = 404; _ }) ->
-                  fetch_and_decode_get t
-                    ~path:Wire_knowledge.workspace_memory_inventory_path
-                    ~decode:
-                      Wire_knowledge.decode_workspace_memory_inventory_as_world_memory
-              | Ok _
-              | Error
-                  ( Msg.Http_error _
-                  | Msg.Transport _
-                  | Msg.Workspace_mismatch _
-                  | Msg.Decode_error _ ) ->
-                  primary
-            in
-            let reply = Msg.Reply_world_memory resolved in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_memory_diff { keeper; window } ->
             let reply =

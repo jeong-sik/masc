@@ -496,6 +496,76 @@ let test_quiet_result_enters_the_actual_cycle_decision () =
           ~scheduled:scheduling.should_run_turn
           ~event_queue_intake_error:intake.event_queue_intake_error)))
 
+let scheduled_wake_without_delivery () : Keeper_event_queue.stimulus =
+  let occurrence_id = "occurrence-no-delivery" in
+  let now = Time_compat.now () in
+  { Keeper_event_queue.post_id = occurrence_id
+  ; urgency = Keeper_event_queue.Normal
+  ; arrived_at = now
+  ; payload =
+      Keeper_event_queue.Schedule_due
+        { occurrence_id
+        ; schedule_instance_id = "instance-no-delivery"
+        ; schedule_id = "schedule-no-delivery"
+        ; due_at = now
+        ; payload_digest = "digest-no-delivery"
+        ; title = Some "scheduled work"
+        ; message = "a wake that replies nowhere"
+        ; result_delivery = None
+        }
+  }
+
+let admitted_post_ids config meta env =
+  let intake = Eio.Switch.run (fun sw ->
+    let ctx : _ Keeper_types_profile.context =
+      {config;agent_name="tool-result-batch-test";sw;
+       clock=Eio.Stdenv.clock env;proc_mgr=None;net=None;
+       publication_recovery_provider=Masc_test_deps.non_runtime_publication_recovery_provider} in
+    Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
+      ~ctx ~meta_after_triage:meta ~pending_board_events:[]) in
+  check bool "intake reports no error" true
+    (Option.is_none intake.event_queue_intake_error);
+  List.map (fun (source : Keeper_event_queue.stimulus) -> source.post_id)
+    (Keeper_heartbeat_source_batch.stimuli intake.source_batch)
+
+(* A result started by a turn with no channel replies nowhere, like scheduled
+   work that has no result delivery: one turn reads both. Until this held, a
+   Keeper with such a result pending skipped its scheduled wakes turn after
+   turn. *)
+let test_result_without_a_channel_shares_the_turn_with_scheduled_work () =
+  with_workspace (fun config meta env ->
+    retain config (receipt "turn-no-channel");
+    notify config;
+    let result = only_selection config in
+    let scheduled = scheduled_wake_without_delivery () in
+    get (Keeper_registry_event_queue.enqueue_durable_result
+      ~base_path:config.Workspace.base_path keeper_name scheduled);
+    check (list string) "the result and the scheduled wake reach one turn"
+      [result.source.post_id; scheduled.post_id]
+      (admitted_post_ids config meta env))
+
+let test_result_of_a_conversation_leaves_scheduled_work_for_its_own_turn () =
+  with_workspace (fun config meta env ->
+    let channel =
+      get
+        (Keeper_continuation_channel.discord ~guild_id:(Some "guild-1")
+           ~channel_id:"channel-1" ~parent_channel_id:None ~thread_id:None
+           ~reply_to_message_id:"message-1" ~user_id:"user-1" ())
+    in
+    get
+      (Keeper_client_tool_outbox.retain ~origin:channel
+         ~base_path:config.Workspace.base_path ~keeper_name (receipt "turn-discord"));
+    notify config;
+    let result = only_selection config in
+    get (Keeper_registry_event_queue.enqueue_durable_result
+      ~base_path:config.Workspace.base_path keeper_name
+      (scheduled_wake_without_delivery ()));
+    check (list string) "the conversation's result reaches its turn alone"
+      [result.source.post_id]
+      (admitted_post_ids config meta env);
+    check int "the scheduled wake stays pending for its own turn" 2
+      (List.length (pending config)))
+
 let () =
   run "Keeper unread tool result recovery"
     ["durable continuation",[
@@ -518,4 +588,8 @@ let () =
       test_case "multiple Codex candidates remain recoverable" `Quick
         test_multiple_codex_candidates_remain_recoverable;
       test_case "quiet owner consumes result through actual heartbeat scheduling" `Quick
-        test_quiet_result_enters_the_actual_cycle_decision]]
+        test_quiet_result_enters_the_actual_cycle_decision;
+      test_case "a result without a channel shares the turn with scheduled work" `Quick
+        test_result_without_a_channel_shares_the_turn_with_scheduled_work;
+      test_case "a conversation's result leaves scheduled work for its own turn" `Quick
+        test_result_of_a_conversation_leaves_scheduled_work_for_its_own_turn]]

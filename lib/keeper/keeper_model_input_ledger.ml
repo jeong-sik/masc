@@ -410,24 +410,35 @@ let observe_trimmed
     { ledger; event; delta_tokens; tail_delta_bytes }
 ;;
 
+(* The turn context's tokens belong to no atom, so a request that carried it
+   is read like one without usage: its atoms wait for the next sample. Its
+   count still says how large the request was, which the turn growth reads. *)
+let sampled (request : request) (usage : usage option) =
+  if request.turn_context then None else usage
+;;
+
+let restarted ~previous_tail_bytes (request : request) (usage : usage option) event =
+  { ledger = start request ~counted:usage (sampled request usage)
+  ; event
+  ; delta_tokens = None
+  ; tail_delta_bytes =
+      (match previous_tail_bytes with
+       | Some bytes -> request.tail_bytes - bytes
+       | None -> 0)
+  }
+;;
+
 let observe ~digest_at (previous : t option) (request : request) (usage : usage option)
   : observation
   =
-  (* The turn context's tokens belong to no atom, so a request that carried
-     it is read like one without usage: its atoms wait for the next sample.
-     Its count still says how large the request was, which the turn growth
-     reads. *)
   let counted = usage in
-  let usage = if request.turn_context then None else usage in
+  let usage = sampled request usage in
   let restart event =
-    { ledger = start request ~counted usage
-    ; event
-    ; delta_tokens = None
-    ; tail_delta_bytes =
-        (match previous with
-         | Some t -> request.tail_bytes - t.last.tail_bytes
-         | None -> 0)
-    }
+    restarted
+      ~previous_tail_bytes:(Option.map (fun t -> t.last.tail_bytes) previous)
+      request
+      counted
+      event
   in
   match previous with
   | None -> restart Started
@@ -560,13 +571,160 @@ let prefix_digest ~system_prompt ~tools =
   Agent_core_sha256.(digest_string (String.concat "" (part system_prompt :: schemas)) |> to_hex)
 ;;
 
+(* A ledger at rest names its positions by message number (RFC
+   keeper-checkpoint-cost-follows-what-a-turn-touches §4 S3c2a). A position
+   is an atom index only on the list it was counted on, and the next request
+   may compose from another list: a longer history, or a tail whose first
+   message is another one. The representation is [t]'s; only the table holds
+   one, and only these two functions cross between the two readings. Counts
+   (tokens, evicted and unmeasured atoms) do not depend on the list and stay
+   as they are. *)
+type stored = t
+
+module Window = Runtime_model_input_tail_window
+
+let all_some values =
+  List.fold_right
+    (fun value acc ->
+       match value, acc with
+       | Some value, Some rest -> Some (value :: rest)
+       | None, (Some _ | None) | Some _, None -> None)
+    values
+    (Some [])
+;;
+
+(* Rewrites every position of [t] with [identity], [lower_bound] or
+   [boundary]. Each field is named, so a position added to [request], [block]
+   or [t] has to say which reading it takes. [boundary] answers [Some None]
+   for a turn boundary that names none on the target, and [None] when the
+   ledger cannot be rewritten. *)
+let map_positions ~identity ~lower_bound ~boundary (t : t) =
+  let ( let* ) = Option.bind in
+  let request (r : request) =
+    let* first_atom = identity r.first_atom in
+    let* atom_count = identity r.atom_count in
+    let* demote_before = lower_bound r.demote_before in
+    let* turn_boundary =
+      match r.turn_boundary with
+      | None -> Some None
+      | Some position -> boundary position
+    in
+    let* working_state =
+      match r.working_state with
+      | None -> Some None
+      | Some { text; read_end } ->
+        let* read_end = identity read_end in
+        Some (Some { text; read_end })
+    in
+    Some
+      { prefix_digest = r.prefix_digest
+      ; first_atom
+      ; atom_count
+      ; ends = r.ends
+      ; tail_bytes = r.tail_bytes
+      ; turn_context = r.turn_context
+      ; turn_boundary
+      ; finished_turn = r.finished_turn
+      ; demote_before
+      ; working_state
+      }
+  in
+  let block (b : block) =
+    let* block_first_atom = identity b.block_first_atom in
+    let* block_end_atom = identity b.block_end_atom in
+    Some
+      { block_first_atom
+      ; block_end_atom
+      ; block_first_digest = b.block_first_digest
+      ; tokens = b.tokens
+      }
+  in
+  let optional reading = function
+    | None -> Some None
+    | Some position -> Option.map Option.some (reading position)
+  in
+  let* last = request t.last in
+  let* blocks = all_some (List.map block t.blocks) in
+  let* measured_end_atom = optional identity t.measured_end_atom in
+  let* measured_demote_before = optional lower_bound t.measured_demote_before in
+  Some
+    { prefix_digest = t.prefix_digest
+    ; total_tokens = t.total_tokens
+    ; measured_end_atom
+    ; measured_demote_before
+    ; blocks
+    ; last
+    ; last_usage = t.last_usage
+    ; growth = t.growth
+    }
+;;
+
+(* Every position of a ledger counted on the list [openings] reads is one of
+   its atoms or its end, so each has a message number; [None] only for a
+   position outside that list. A demotion boundary is the exception: the
+   refused request's atom count can stand past the list a later request of
+   the same attempt composed from, and a boundary past the end demotes every
+   atom the list has, which the end's number says. *)
+let to_stored ~openings (t : t) : stored option =
+  let number = Window.message_of_position openings in
+  let atom_count = Window.openings_atom_count openings in
+  map_positions
+    ~identity:number
+    ~lower_bound:(fun atom -> number (Int.min atom atom_count))
+    ~boundary:(fun atom -> Option.map Option.some (number atom))
+    t
+;;
+
+(* A stored ledger on the list in hand. A position that names an atom (the
+   front, the blocks, the measured end, the working state's read end) has to
+   lie on the list, or the ledger is not about this list. A demotion boundary
+   below the list's first message demotes every atom the list holds that it
+   demoted before, which is the list's first position. A turn boundary off
+   the list names no boundary of it, which is what [None] says. *)
+let in_list ~openings (stored : stored) : t option =
+  let position message = Window.position_of_message openings message in
+  map_positions
+    ~identity:(fun message ->
+      match position message with
+      | Window.Position atom -> Some atom
+      | Window.Before_list | Window.Past_list -> None)
+    ~lower_bound:(fun message ->
+      match position message with
+      | Window.Position atom -> Some atom
+      | Window.Before_list -> Some 0
+      | Window.Past_list -> None)
+    ~boundary:(fun message ->
+      match position message with
+      | Window.Position atom -> Some (Some atom)
+      | Window.Before_list | Window.Past_list -> Some None)
+    stored
+;;
+
+(* [observe] over a stored ledger, on the list the request was composed from.
+   A stored ledger that names a position off that list restarts as a history
+   that no longer holds it would. *)
+let observe_on_list ~openings (previous : stored option) (request : request) usage =
+  let digest_at = Window.opening_digest openings in
+  match previous with
+  | None -> observe ~digest_at None request usage
+  | Some stored ->
+    (match in_list ~openings stored with
+     | Some t -> observe ~digest_at (Some t) request usage
+     | None ->
+       restarted
+         ~previous_tail_bytes:(Some stored.last.tail_bytes)
+         request
+         usage
+         History_reset)
+;;
+
 module Table = struct
   module M = Map.Make (String)
 
   let max_entries = 512
 
   type entry =
-    { ledger : t
+    { ledger : stored
     ; last_accessed : int
     }
 
@@ -603,16 +761,17 @@ module Table = struct
     else ledgers
   ;;
 
-  let observe ~keeper_name ~runtime_id ~session_id ~digest_at ~request ~usage =
+  let observe ~keeper_name ~runtime_id ~session_id ~openings ~request ~usage =
     let key = key ~keeper_name ~runtime_id ~session_id in
     let rec commit_loop () =
       let prev =
         Eio.Mutex.use_ro global.mutex (fun () ->
           Option.map (fun (e : entry) -> e.ledger) (M.find_opt key global.ledgers))
       in
-      (* Run caller-supplied [digest_at] outside [global.mutex] so an exception
-         cannot poison the process-wide mutex under [~protect:true]. *)
-      let observation = observe ~digest_at prev request usage in
+      (* Hash and convert outside [global.mutex] so an exception cannot
+         poison the process-wide mutex under [~protect:true]. *)
+      let observation = observe_on_list ~openings prev request usage in
+      let stored = to_stored ~openings observation.ledger in
       let committed =
         Eio.Mutex.use_rw ~protect:true global.mutex (fun () ->
           let current =
@@ -628,43 +787,63 @@ module Table = struct
           then false
           else (
             global.clock <- global.clock + 1;
-            let ledgers = evict_if_full ~incoming_key:key global.ledgers in
-            global.ledgers <-
-              M.add key { ledger = observation.ledger; last_accessed = global.clock } ledgers;
+            (match stored with
+             | Some ledger ->
+               let ledgers = evict_if_full ~incoming_key:key global.ledgers in
+               global.ledgers <- M.add key { ledger; last_accessed = global.clock } ledgers
+             | None -> global.ledgers <- M.remove key global.ledgers);
             true))
       in
-      if committed then observation else commit_loop ()
+      if committed
+      then (
+        (match stored with
+         | Some (_ : stored) -> ()
+         | None ->
+           Log.Keeper.warn
+             ~keeper_name
+             "model input ledger not kept runtime=%s: a position it names is not one of \
+              the list its request was composed from ledger=%s"
+             runtime_id
+             (Yojson.Safe.to_string (to_json observation.ledger)));
+        observation)
+      else commit_loop ()
     in
     commit_loop ()
   ;;
 
-  let lookup ~keeper_name ~runtime_id ~session_id =
+  let find_stored ~keeper_name ~runtime_id ~session_id =
     Eio.Mutex.use_ro global.mutex (fun () ->
       Option.map
         (fun (e : entry) -> e.ledger)
         (M.find_opt (key ~keeper_name ~runtime_id ~session_id) global.ledgers))
   ;;
 
+  let lookup ~keeper_name ~runtime_id ~session_id ~openings =
+    Option.bind (find_stored ~keeper_name ~runtime_id ~session_id) (in_list ~openings)
+  ;;
+
   type in_history =
     | Holds of t
-    | Dropped_stale of t
+    | Dropped_stale
     | Absent
 
-  (* The digests are read outside the lock; the removal happens only if the
-     ledger that failed the check is still the pair's, so a ledger another
-     observation wrote in between is not the one dropped. *)
-  let lookup_in_history ~keeper_name ~runtime_id ~session_id ~digest_at =
-    match lookup ~keeper_name ~runtime_id ~session_id with
+  (* The conversion and the digests run outside the lock; the removal
+     happens only if the ledger that failed is still the pair's, so a ledger
+     another observation wrote in between is not the one dropped. *)
+  let lookup_in_history ~keeper_name ~runtime_id ~session_id ~openings =
+    match find_stored ~keeper_name ~runtime_id ~session_id with
     | None -> Absent
-    | Some t when holds ~digest_at t -> Holds t
-    | Some stale ->
-      let key = key ~keeper_name ~runtime_id ~session_id in
-      Eio.Mutex.use_rw ~protect:true global.mutex (fun () ->
-        match M.find_opt key global.ledgers with
-        | Some current when current.ledger == stale ->
-          global.ledgers <- M.remove key global.ledgers
-        | Some _ | None -> ());
-      Dropped_stale stale
+    | Some stored ->
+      (match in_list ~openings stored with
+       | Some t when holds ~digest_at:(Window.opening_digest openings) t -> Holds t
+       | Some (_ : t) | None ->
+         let key = key ~keeper_name ~runtime_id ~session_id in
+         Eio.Mutex.use_rw ~protect:true global.mutex (fun () ->
+           match M.find_opt key global.ledgers with
+           | Some current when current.ledger == stored ->
+             global.ledgers <- M.remove key global.ledgers
+           | Some _ | None -> ());
+         Dropped_stale)
   ;;
 
   module For_testing = struct

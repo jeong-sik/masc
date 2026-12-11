@@ -441,6 +441,7 @@ type range_reads =
   { messages : Agent_core.Types.message list
   ; atom_count : int
   ; digest_at : int -> string option
+  ; openings : Runtime_model_input_tail_window.openings
   ; continuity : Keeper_turn_driver_try_provider.continuity
   ; turn_start : Keeper_carried_front.turn_start
   ; this_turn_start : int option
@@ -470,6 +471,7 @@ let read_range ~config ~keeper_name ~trace_id history =
   { messages
   ; atom_count
   ; digest_at
+  ; openings
   ; continuity
   ; (* Where a candidate with no front starts: the end of the last
        completed turn on this history, as the driver reads it. *)
@@ -508,7 +510,8 @@ type first_request =
 let first_request ~keeper_name ~trace_id ~runtime_id reads =
   let ledger_front, front, counted_tokens, past_max_context, held_window =
     match
-      Keeper_model_input_ledger.Table.lookup ~keeper_name ~runtime_id ~session_id:trace_id
+      Keeper_model_input_ledger.Table.lookup
+        ~keeper_name ~runtime_id ~session_id:trace_id ~openings:reads.openings
     with
     | Some ledger when Keeper_model_input_ledger.holds ~digest_at:reads.digest_at ledger ->
       let front = Keeper_carried_front.of_ledger ledger in

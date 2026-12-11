@@ -2317,7 +2317,7 @@ let reconcile_prepared_tools ?account_home ?continuation ~driver ~native_posture
    range. *)
 type sent_start =
   { source_messages : Agent_core.Types.message list
-  ; digest_at : int -> string option
+  ; openings : Runtime_model_input_tail_window.openings
   ; sends_from : int
   }
 
@@ -2335,9 +2335,10 @@ let first_atom_of_sends_from messages ~sends_from =
   first 0 labelled
 ;;
 
-let ledger_request ~system_prompt ~tools { source_messages; digest_at; sends_from } =
+let ledger_request ~system_prompt ~tools { source_messages; openings; sends_from } =
   let first_atom = first_atom_of_sends_from source_messages ~sends_from in
-  let _, atom_count = Runtime_model_input_tail_window.annotate source_messages in
+  let atom_count = Runtime_model_input_tail_window.openings_atom_count openings in
+  let digest_at = Runtime_model_input_tail_window.opening_digest openings in
   let ends =
     match digest_at first_atom, digest_at (atom_count - 1) with
     | Some front_digest, Some end_digest when first_atom < atom_count ->
@@ -2370,19 +2371,20 @@ let seed_past_max_context
       ~input_limit
       ~librarian_front
       ~turn_start
-      ~digest_at
+      ~openings
       carried_front_seed
   =
+  let digest_at = Runtime_model_input_tail_window.opening_digest openings in
   let ledger =
     match
       Keeper_model_input_ledger.Table.lookup_in_history
         ~keeper_name
         ~runtime_id
         ~session_id
-        ~digest_at
+        ~openings
     with
     | Keeper_model_input_ledger.Table.Holds ledger -> Some ledger
-    | Keeper_model_input_ledger.Table.Dropped_stale _ | Keeper_model_input_ledger.Table.Absent ->
+    | Keeper_model_input_ledger.Table.Dropped_stale | Keeper_model_input_ledger.Table.Absent ->
       None
   in
   match
@@ -2775,7 +2777,7 @@ let run_without_lifecycle
     in
     (* The same list the host composes from, so atom positions agree. *)
     let source_messages = Runtime_model_input_tail_window.for_compaction_replay hydrated in
-    let digest_at = Runtime_model_input_tail_window.atom_opening_digest source_messages in
+    let openings = Runtime_model_input_tail_window.openings source_messages in
     let carried_front_seed =
       match Keeper_request_source.trace_id input_source with
       | None -> carried_front_seed
@@ -2787,11 +2789,11 @@ let run_without_lifecycle
           ~input_limit
           ~librarian_front
           ~turn_start
-          ~digest_at
+          ~openings
           carried_front_seed
     in
     let on_carried_front front ~transmitted_bytes ~sends_from =
-      sent_start := Some { source_messages; digest_at; sends_from };
+      sent_start := Some { source_messages; openings; sends_from };
       Option.iter (fun observe -> observe front ~transmitted_bytes ~sends_from) on_carried_front
     in
     let source_project = Host.project_source model_input_projection in
@@ -3655,7 +3657,7 @@ let run_without_lifecycle
                ~keeper_name
                ~runtime_id
                ~session_id
-               ~digest_at:sent.digest_at
+               ~openings:sent.openings
                ~request:
                  (ledger_request
                     ~system_prompt:prepared.system_prompt

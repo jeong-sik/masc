@@ -229,13 +229,20 @@ let annotate messages = annotate_by Fun.id (for_compaction_replay messages)
    opener's place in [labelled] is its message number in [messages].
 
    Building the value does the labelling once; each digest lookup encodes
-   and hashes one message. *)
+   and hashes one message.
+
+   [first_message] is the message number of the list's first message: 0 for
+   a whole history, the base for a tail. Positions in [openers] count from
+   the list's first message; every message number this module hands out or
+   takes adds or removes [first_message]. *)
 type openings =
-  { atom_count : int
+  { first_message : int
+  ; message_count : int
+  ; atom_count : int
   ; openers : (int * Agent_core.Types.message) array
   }
 
-let openings messages =
+let openings_from ~first_message messages =
   let labelled, atom_count = annotate messages in
   let openers_rev, (_ : int), (_ : int) =
     List.fold_left
@@ -246,8 +253,14 @@ let openings messages =
       ([], 0, 0)
       labelled
   in
-  { atom_count; openers = Array.of_list (List.rev openers_rev) }
+  { first_message
+  ; message_count = List.length labelled
+  ; atom_count
+  ; openers = Array.of_list (List.rev openers_rev)
+  }
 ;;
+
+let openings messages = openings_from ~first_message:0 messages
 
 let openings_atom_count openings = openings.atom_count
 
@@ -263,26 +276,76 @@ let opening_digest openings atom =
 let opening_witness openings atom =
   Option.map
     (fun digest ->
-       let message, (_ : Agent_core.Types.message) = openings.openers.(atom) in
-       { Model_input_front.Stored.message; digest })
+       let position, (_ : Agent_core.Types.message) = openings.openers.(atom) in
+       { Model_input_front.Stored.message = openings.first_message + position; digest })
     (opening_digest openings atom)
 ;;
 
 (* The openers stand in ascending message order, one per atom. *)
 let atom_opened_by openings ~message =
+  let position = message - openings.first_message in
   let rec search low high =
     if low >= high
     then None
     else (
       let middle = low + ((high - low) / 2) in
       let opener, (_ : Agent_core.Types.message) = openings.openers.(middle) in
-      if opener = message
+      if opener = position
       then Some middle
-      else if opener < message
+      else if opener < position
       then search (middle + 1) high
       else search low middle)
   in
   search 0 (Array.length openings.openers)
+;;
+
+(* A position names an atom by its index, or the end of the atoms by the
+   atom count. The end's message number is the one just past the newest
+   atom's opener, not the list's end: a request's list ends with the turn's
+   pinned carriers, which the next list does not hold, and counting them
+   would put the end past the atoms the next list opens there. Whatever
+   follows the newest opener (joiners, carriers, or the next turn's atoms)
+   opens no atom before that number, so it counts the same atoms on any list
+   that keeps the messages up to the newest opener. *)
+let message_of_position openings atom =
+  let opener_number index =
+    let position, (_ : Agent_core.Types.message) = openings.openers.(index) in
+    openings.first_message + position
+  in
+  if atom >= 0 && atom < Array.length openings.openers
+  then Some (opener_number atom)
+  else if atom = openings.atom_count
+  then
+    Some
+      (if openings.atom_count = 0
+       then openings.first_message
+       else opener_number (openings.atom_count - 1) + 1)
+  else None
+;;
+
+type message_position =
+  | Before_list
+  | Position of int
+  | Past_list
+
+(* The atoms opened before message number [message]: the first opener at or
+   after it, by a lower-bound search over the ascending openers. *)
+let position_of_message openings message =
+  let position = message - openings.first_message in
+  if position < 0
+  then Before_list
+  else if position > openings.message_count
+  then Past_list
+  else (
+    let rec lower_bound low high =
+      if low >= high
+      then low
+      else (
+        let middle = low + ((high - low) / 2) in
+        let opener, (_ : Agent_core.Types.message) = openings.openers.(middle) in
+        if opener < position then lower_bound (middle + 1) high else lower_bound low middle)
+    in
+    Position (lower_bound 0 (Array.length openings.openers)))
 ;;
 
 let atom_opening_index messages =

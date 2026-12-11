@@ -943,6 +943,11 @@ type attempt_state =
            recorded when it goes out (RFC librarian-call-only-proposes
            §11.3). *)
   ; ledger : Keeper_model_input_ledger.t option ref
+  ; ledger_unread : bool ref
+        (* Whether [ledger] still waits for its read from the table. The
+           table names positions by message number and gives a ledger only
+           on a list, so the read waits for the first composition's
+           history. *)
   ; current_turn_results : current_turn_results ref
         (* Read by every composition, so every request of a resent attempt
            keeps the same results as markers and the results the resent
@@ -1250,11 +1255,12 @@ let ledger_session (ctx : try_provider_ctx) =
 let new_attempt_state (ctx : try_provider_ctx) =
   { last_request = ref None
   ; request_start = ref None
-  ; ledger = ref (match ctx.request_input with
-      | Completion_review -> None
-      | Keeper_history _ -> Keeper_model_input_ledger.Table.lookup
-          ~keeper_name:ctx.keeper_name ~runtime_id:ctx.runtime_id
-          ~session_id:(ledger_session ctx))
+  ; ledger = ref None
+  ; ledger_unread =
+      ref
+        (match ctx.request_input with
+         | Completion_review -> false
+         | Keeper_history _ -> true)
   ; current_turn_results = ref Current_turn_verbatim
   ; current_turn_demotion = ref None
   ; in_turn_demotion = ref No_in_turn_demotion
@@ -2424,7 +2430,8 @@ let request_view
    on every request while its stale blocks and front still answered the
    refusal path, which then retried the whole history without end. The cold
    seed is read only when no ledger answers. *)
-let carried_front ~ledger ~keeper_name ~runtime_id ~session_id ~digest_at ~after_refusal ~cold =
+let carried_front ~ledger ~keeper_name ~runtime_id ~session_id ~openings ~after_refusal ~cold =
+  let digest_at = Runtime_model_input_tail_window.opening_digest openings in
   let after_refusal =
     Option.bind after_refusal (fun seed ->
       match Keeper_carried_front.for_history ~digest_at seed with
@@ -2448,10 +2455,10 @@ let carried_front ~ledger ~keeper_name ~runtime_id ~session_id ~digest_at ~after
       ledger :=
         (match
            Keeper_model_input_ledger.Table.lookup_in_history
-             ~keeper_name ~runtime_id ~session_id ~digest_at
+             ~keeper_name ~runtime_id ~session_id ~openings
          with
          | Keeper_model_input_ledger.Table.Holds observed -> Some observed
-         | Keeper_model_input_ledger.Table.Dropped_stale _
+         | Keeper_model_input_ledger.Table.Dropped_stale
          | Keeper_model_input_ledger.Table.Absent -> None);
       Some current
     | Some _ | None -> None
@@ -2711,6 +2718,26 @@ let bounded_model_input_projection
       offload_model_input_cpu (fun () -> Runtime_model_input_tail_window.openings messages)
     in
     let history_digest_at = Runtime_model_input_tail_window.opening_digest history_openings in
+    if !(state.ledger_unread)
+    then (
+      state.ledger_unread := false;
+      state.ledger
+      := (match
+            Keeper_model_input_ledger.Table.lookup_in_history
+              ~keeper_name:ctx.keeper_name
+              ~runtime_id:ctx.runtime_id
+              ~session_id:(ledger_session ctx)
+              ~openings:history_openings
+          with
+          | Keeper_model_input_ledger.Table.Holds ledger -> Some ledger
+          | Keeper_model_input_ledger.Table.Dropped_stale ->
+            Log.Keeper.info
+              ~keeper_name:ctx.keeper_name
+              "model input ledger dropped runtime=%s: the history this request composes \
+               from does not hold the positions the table recorded"
+              ctx.runtime_id;
+            None
+          | Keeper_model_input_ledger.Table.Absent -> None));
     (* A turn with no Librarian point still carries the seed: the ledger's
        front, or the range the newest turn record joined to a response
        (RFC keeper-context-window-in-tokens §13.4). Only an absorbed point
@@ -2725,7 +2752,7 @@ let bounded_model_input_projection
         ~keeper_name:ctx.keeper_name
         ~runtime_id:ctx.runtime_id
         ~session_id:(ledger_session ctx)
-        ~digest_at:history_digest_at
+        ~openings:history_openings
         ~after_refusal:(ctx.carried_front_after_refusal ())
         ~cold:(fun () -> (read_cold_seed ~openings:history_openings).Keeper_carried_front.seed)
     in
@@ -3681,7 +3708,6 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
               | Agent_core.Hooks.AfterTurn { response; _ } ->
                 (match !last_request with
                  | Some { request; openings; _ } ->
-                   let digest_at = Runtime_model_input_tail_window.opening_digest openings in
                    let observe_response ~transmitted_atoms model_input_front =
                      Option.iter
                        (fun observe ->
@@ -3748,7 +3774,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
                        ~keeper_name:ctx.keeper_name
                        ~runtime_id:ctx.runtime_id
                        ~session_id:(ledger_session ctx)
-                       ~digest_at
+                       ~openings
                        ~request
                        ~usage
                    in
@@ -5137,7 +5163,6 @@ module For_testing = struct
   let retry_without_thinking_admitted = retry_without_thinking_admitted
   let memoize_message_measurement = memoize_message_measurement
   let memoize_wire_message = memoize_wire_message
-  let carried_front = carried_front
   let message_measurement_hash = Keeper_message_wire_value.hash
   let aged_result_min_bytes = aged_result_min_bytes
   type nonrec in_turn_overflow_demotion = in_turn_overflow_demotion =

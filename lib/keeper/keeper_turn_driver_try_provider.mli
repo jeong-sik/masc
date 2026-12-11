@@ -1162,22 +1162,6 @@ module For_testing : sig
       lane's encoder does not send is never demoted, so fewer bytes here are
       fewer on that lane's wire. *)
 
-  val carried_front :
-    ledger:Keeper_model_input_ledger.t option ref ->
-    keeper_name:string ->
-    runtime_id:string ->
-    session_id:string ->
-    digest_at:(int -> string option) ->
-    after_refusal:Keeper_carried_front.seed option ->
-    cold:(unit -> Keeper_carried_front.seed option) ->
-    Keeper_carried_front.seed option * Keeper_model_input_ledger.t option
-  (** The front a request composes from, [digest_at] being the lookup over
-      the history it composes from: the candidate's working ledger front
-      while that history holds the ledger ({!Keeper_model_input_ledger.holds}), advanced
-      by a valid later [after_refusal] front. With neither, [cold ()]. A ledger
-      that does not hold is returned second; the current table entry is
-      independently checked before discarding or adopting it. *)
-
   val offload_model_input_cpu : (unit -> 'a) -> 'a
 
 end

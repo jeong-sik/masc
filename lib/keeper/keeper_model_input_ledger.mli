@@ -298,31 +298,48 @@ module Table : sig
       the atoms are positions in: a keeper's trace id, or the recovery
       worker's own session, so neither reads the other's front. *)
 
+  (** The table keeps each ledger with its positions as message numbers
+      (RFC keeper-checkpoint-cost-follows-what-a-turn-touches §4 S3c2a), so a
+      ledger outlives the list it was counted on: every call names the list
+      in hand by its {!Runtime_model_input_tail_window.openings}, and the
+      ledgers it takes and gives count atoms of that list. A ledger that
+      names an atom off the list in hand is not about it. *)
+
   val observe
     :  keeper_name:string
     -> runtime_id:string
     -> session_id:string
-    -> digest_at:(int -> string option)
+    -> openings:Runtime_model_input_tail_window.openings
     -> request:request
     -> usage:usage option
     -> observation
+  (** {!observe} on the list [openings] reads, the one [request] was composed
+      from. A stored ledger that names an atom off that list restarts as
+      [History_reset]. *)
 
-  val lookup : keeper_name:string -> runtime_id:string -> session_id:string -> t option
+  val lookup
+    :  keeper_name:string
+    -> runtime_id:string
+    -> session_id:string
+    -> openings:Runtime_model_input_tail_window.openings
+    -> t option
+  (** The pair's ledger on the list [openings] reads; [None] when there is
+      none, or it names an atom off that list. Removes nothing. *)
 
   type in_history =
     | Holds of t  (** The pair's ledger, whose positions this history holds. *)
-    | Dropped_stale of t
-        (** The pair's ledger did not hold ({!holds}) and was removed: its
-            front and blocks name atoms of another history, so it neither
-            chooses the front nor answers a refusal. The next observed
-            request starts a new one. *)
+    | Dropped_stale
+        (** The pair's ledger named an atom off this list or did not hold
+            ({!holds}), and was removed: its front and blocks name atoms of
+            another history, so it neither chooses the front nor answers a
+            refusal. The next observed request starts a new one. *)
     | Absent
 
   val lookup_in_history
     :  keeper_name:string
     -> runtime_id:string
     -> session_id:string
-    -> digest_at:(int -> string option)
+    -> openings:Runtime_model_input_tail_window.openings
     -> in_history
   (** The pair's ledger as the history a request composes from sees it
       (RFC keeper-context-window-in-tokens §10.3: the positions are checked

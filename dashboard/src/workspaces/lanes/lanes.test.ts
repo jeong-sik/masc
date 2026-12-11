@@ -746,8 +746,8 @@ const rosterRow = (name: string) => ({
 /** What the stubbed server answers. Each function is asked at each read, so a test can change the answer. */
 interface StubServer {
   readonly keepers?: () => readonly ReturnType<typeof rosterRow>[]
-  /** While true, the Keeper roster answers 502. */
-  readonly keepersDown?: () => boolean
+  /** When it gives a status, the Keeper roster answers with that status and no rows. */
+  readonly keepersStatus?: () => number
   /** Answers each read of the Tasks. A promise holds the answer back until it settles. */
   readonly tasks?: () => readonly unknown[] | Promise<readonly unknown[]>
   /** While true, the Task list answers 502. */
@@ -777,7 +777,8 @@ function stubServer(server: StubServer = {}): void {
       return jsonResponse({ tasks: await (server.tasks?.() ?? []) })
     }
     if (url.startsWith('/api/v1/gate/keepers')) {
-      if (server.keepersDown?.() === true) return new Response('Bad Gateway', { status: 502 })
+      const status = server.keepersStatus?.()
+      if (status !== undefined) return new Response('roster unavailable', { status })
       return jsonResponse({ keepers: server.keepers?.() ?? [] })
     }
     if (url.includes('/turns')) return server.turns?.() ?? jsonResponse({ keepers: [] })
@@ -977,8 +978,8 @@ describe('WorkflowsTab DOM integration', () => {
     await refreshSettled()
   })
 
-  it('says it is reading the Keepers until the roster, the turns and the Tasks have each answered', async () => {
-    const turns = heldBack()
+  it('says it is reading the Keepers until the roster, the turns and the Tasks have each answered, in each session', async () => {
+    let turns = heldBack()
     const tasks = heldBack()
     stubServer({
       keepers: () => [rosterRow('idle-one')],
@@ -999,6 +1000,20 @@ describe('WorkflowsTab DOM integration', () => {
 
     await act(async () => {
       tasks.open()
+    })
+    await waitFor(() => expect(q('lanes-keepers-quiet')).not.toBeNull())
+    expect(q('lanes-keepers-reading')).toBeNull()
+
+    // Signing in again, or a change of role, starts a new session: its first read says it reads once more.
+    turns = heldBack()
+    await act(async () => {
+      sessionEpoch.value += 1
+    })
+    await waitFor(() => expect(keeperCount()).toBe('실행 … / 전체 1'), { timeout: 4000 })
+    expect(q('lanes-keepers-reading')).not.toBeNull()
+
+    await act(async () => {
+      turns.open()
     })
     await waitFor(() => expect(q('lanes-keepers-quiet')).not.toBeNull())
     expect(q('lanes-keepers-reading')).toBeNull()
@@ -1059,12 +1074,14 @@ describe('WorkflowsTab DOM integration', () => {
     await refreshSettled()
   })
 
-  it('does not say it reads the Keepers when the roster failed, though the turns answered', async () => {
-    stubServer({ keepers: () => [rosterRow('idle-one')], keepersDown: () => true, turns: () => turnsAnswer([]) })
+  it.each([
+    ['failed', 502],
+    ['was not found', 404],
+  ])('does not say it reads the Keepers when the roster %s, though the turns answered', async (_how, status) => {
+    stubServer({ keepers: () => [rosterRow('idle-one')], keepersStatus: () => status, turns: () => turnsAnswer([]) })
     await mount()
-    await waitFor(() => expect(q('lanes-source-warnings')?.textContent).toContain('Keeper 목록'))
     // Without a roster the turns that answered are drawn as unread, yet nothing is left to read.
-    expect(keeperCount()).toBe('실행 — / 전체 —')
+    await waitFor(() => expect(keeperCount()).toBe('실행 — / 전체 —'))
     expect(q('lanes-keepers-reading')).toBeNull()
   })
 

@@ -383,14 +383,16 @@ function useLanesListData(turnPreviews: FleetTurnPreviews, graphql: ResolvedWork
 
 /**
  * Whether the sources behind the Keeper cards (the roster, the turns, the Tasks) have each answered, or one of
- * them failed. A failure ends the first read too: the warnings above the list say what failed, and turns that
- * answered stay `loading` while the roster has no value. The tab keeps the first time this holds in a session.
+ * them answered without a value: failed, absent or unreported. Such an answer ends the first read too, since
+ * turns that answered stay `loading` while the roster has no value. The tab keeps the first time this holds in
+ * a session.
  */
 const keeperCardSourcesAnswered = computed(() => {
   const { roster, turns } = readKeeperRosterSources()
   const tasks = resourceCache.observeKeepingLastValue<ExecutionTasks>(executionKey).value
   const sources: readonly Observed<unknown>[] = [roster, turns, tasks]
-  return sources.some((source) => source.kind === 'failed') || sources.every((source) => source.kind !== 'loading')
+  return sources.some((source) => source.kind !== 'loading' && source.kind !== 'value')
+    || sources.every((source) => source.kind !== 'loading')
 })
 
 type LanesViewMode = 'patchbay' | 'flows'

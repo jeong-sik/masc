@@ -184,8 +184,9 @@ val handle_query :
     When [read_cache_stats] is omitted, queries selecting [Query.cacheStats]
     fail closed with a GraphQL error. [reads_keeper keeper] says whether the
     caller may read that Keeper's private records. When it is omitted, queries
-    selecting [Query.keeperToolApprovals] or a [KeeperToolApproval] node fail
-    closed with a GraphQL error. [board_reader] is the caller's Board reader;
+    selecting [Query.keeperToolApprovals], [Query.keeperIdentityConnections]
+    or a [KeeperToolApproval] node fail closed with a GraphQL error.
+    [board_reader] is the caller's Board reader;
     when it is omitted, queries selecting [Query.boardHearths] fail closed with
     a GraphQL error. *)
 

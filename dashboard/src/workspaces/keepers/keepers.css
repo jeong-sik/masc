@@ -335,9 +335,10 @@
     min-height: 60px;
   }
 
+  /* The third row holds the context pill, the marks of attached services, then the side label. */
   .kp-roster-text {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: auto auto minmax(0, 1fr);
     align-items: center;
   }
 
@@ -365,10 +366,29 @@
     justify-self: start;
   }
 
-  .kp-roster-side {
+  .kp-roster-line > .kp-identity {
     grid-area: 3 / 2;
+    justify-self: start;
+    margin-inline: var(--sp-1);
+  }
+
+  /* Named through its line so the cap below outranks the wide row's fixed cap further down: the label
+     then shrinks to the room the marks leave and is cut there, and never runs over them. */
+  .kp-roster-line > .kp-roster-side {
+    grid-area: 3 / 3;
     justify-self: end;
     max-width: 100%;
+  }
+}
+
+/* Narrower still, the context pill, four marks and the side label no longer fit one row. Measured on a
+   roster 200px wide, the marks ran 13px past the text column and the side label was squeezed to nothing.
+   The marks take a row of their own, and the side label keeps the third. */
+@container keeper-roster (max-width: 250px) {
+  .kp-roster-line > .kp-identity {
+    grid-area: 4 / 1 / auto / -1;
+    margin-inline: 0;
+    margin-block-start: var(--sp-1);
   }
 }
 
@@ -619,6 +639,19 @@
   word-break: keep-all;
   overflow-wrap: anywhere;
   min-width: 0;
+}
+
+/* The roster's notice that the service marks did not read: the reason, then the button that reads again. */
+.kp-identity-unread {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.kp-identity-unread > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .kp-notice[data-tone="info"] { background: var(--info-soft); border-color: var(--info-border); color: var(--info-fg); }

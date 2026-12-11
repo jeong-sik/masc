@@ -2,10 +2,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ObserverFrame } from './observer'
 import {
+  KEEPER_IDENTITY_TOPIC,
   startKeeperOAuthPopupFlow,
   type ActiveKeeperOAuthFlow,
   type KeeperOAuthFlowHandle,
 } from './keeper-oauth-flow'
+import { resourceCache } from './resource-cache'
+import { ok } from '../lib/result'
 
 const frameListeners = new Set<(frame: ObserverFrame) => void>()
 const reconnectListeners = new Set<() => void>()
@@ -104,7 +107,53 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+/** A read that says what a Keeper is attached to, as the roster's service marks are. */
+const ATTACHMENT_READ = 'test:keeper-attachments'
+
+function attachmentReadIsStale(): boolean {
+  const read = resourceCache.peek<number>(ATTACHMENT_READ)
+  return read?.kind === 'value' && read.stale
+}
+
 describe('Keeper OAuth popup flow', () => {
+  it('marks the reads of what a Keeper is attached to stale when the attach completes, not when it fails', async () => {
+    resourceCache.clearAll()
+    await resourceCache.fetch(ATTACHMENT_READ, async () => ok(1), { topics: [KEEPER_IDENTITY_TOPIC] })
+
+    await start()
+    transport.status.push(answer({ kind: 'failed' }))
+    emit(changed('sangsu'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(settled).toBe(false)
+    expect(attachmentReadIsStale()).toBe(false)
+
+    states = []
+    settled = null
+    await start()
+    transport.status.push(answer({ kind: 'completed', tool_discovery: { kind: 'discovered', count: 2 } }))
+    emit(changed('sangsu'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(settled).toBe(true)
+    expect(attachmentReadIsStale()).toBe(true)
+  })
+
+  it('marks those reads stale for an attach the server confirms after the flow was cancelled', async () => {
+    resourceCache.clearAll()
+    await resourceCache.fetch(ATTACHMENT_READ, async () => ok(1), { topics: [KEEPER_IDENTITY_TOPIC] })
+
+    // The start is out when the tab is left, and the server answers that it attached at once.
+    let release: () => void = () => {}
+    transport.startHeld = new Promise<void>((resolve) => { release = resolve })
+    transport.start = { attached: true, message: 'attached' }
+    begin()
+    handle?.cancel()
+    release()
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(settled).toBeNull()
+    expect(attachmentReadIsStale()).toBe(true)
+  })
+
   it('reads the attempt when the server announces a change for its Keeper, not on a timer', async () => {
     await start()
     await vi.advanceTimersByTimeAsync(60_000)

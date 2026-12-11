@@ -1,0 +1,38 @@
+/* The mark of one outside service (identity-mark.ts). */
+
+.identity-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--identity-mark-size, 12px);
+  height: var(--identity-mark-size, 12px);
+  flex: none;
+}
+
+.identity-mark svg {
+  width: 100%;
+  height: 100%;
+  fill: currentColor;
+}
+
+.identity-mark-monogram {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
+  font-size: var(--fs-10);
+  line-height: 1;
+}
+
+/* A service's name with its mark in front, in a list of services. */
+.identity-named {
+  --identity-mark-size: 14px;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}

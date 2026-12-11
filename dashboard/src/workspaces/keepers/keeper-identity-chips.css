@@ -1,0 +1,38 @@
+/* The marks of a Keeper's attached outside services (keeper-identity-chips.ts). */
+
+.kp-identity {
+  --identity-mark-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex: none;
+  color: var(--fg-3);
+}
+
+.kp-identity[data-size="md"] {
+  --identity-mark-size: 14px;
+  color: var(--fg-2);
+}
+
+.kp-identity-chip {
+  display: inline-flex;
+  flex: none;
+}
+
+.kp-identity-more {
+  flex: none;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--fs-10);
+  line-height: 1;
+}
+
+/* Switched off for this Keeper: still attached, so the mark stays and fades. */
+.kp-identity-chip[data-state="off"] {
+  opacity: 0.4;
+}
+
+.kp-identity-chip[data-state="unreadable"],
+.kp-identity-more[data-unreadable="true"] {
+  color: var(--warn);
+}

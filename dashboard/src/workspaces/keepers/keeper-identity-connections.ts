@@ -1,0 +1,218 @@
+/**
+ * Which outside services each Keeper on the roster is attached to (`Query.keeperIdentityConnections`).
+ *
+ * The Config tab lists one Keeper's attachments. The roster and the header show a mark per attachment, so
+ * this asks the server once for every listed Keeper. The server reads the identity catalogs and the switch
+ * list, the same record the Config tab reads, and nothing is stored for it.
+ *
+ * The read is taken when the workspace opens, when the listed Keepers change, and after a change:
+ * - this session attaches, detaches, switches or refreshes a service (`KEEPER_IDENTITY_TOPIC`), wherever
+ *   the call is made;
+ * - the server announces that an OAuth login attempt of a Keeper started, ended or expired
+ *   (`KEEPER_OAUTH_ATTEMPTS_DATASET`), so a login finished in another tab or browser is followed while
+ *   this read holds a value. A read that failed holds nothing to mark: it waits for one of the reads
+ *   above or for the roster's manual read.
+ * The server announces nothing for a switch, a refresh, a disconnect, or an attachment made without a
+ * login attempt (GitHub through the CLI), so one of those made in another browser shows at the next read.
+ *
+ * A refresh that fails for a reason that may pass keeps the marks of the last read; the roster says the
+ * refresh failed and offers to read again.
+ */
+
+import { useEffect } from 'react'
+import { graphql } from 'relay-runtime'
+import type {
+  KeeperIdentityConnectionsQuery,
+  KeeperIdentityConnectionsQuery$data,
+} from '../../__generated__/KeeperIdentityConnectionsQuery.graphql'
+import { authSession, canAccessMemberWorkspace, sessionEpoch } from '../../core/auth'
+import {
+  KEEPER_IDENTITY_TOPIC,
+  KEEPER_OAUTH_ATTEMPTS_DATASET,
+  keeperIdentityChanges,
+} from '../../core/keeper-oauth-flow'
+import { fetchRelayQuery } from '../../core/relay-environment'
+import { observedAbsent, resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
+import type { ApiError } from '../../core/transport'
+import { err, ok, type Result } from '../../lib/result'
+import { readKeeperRosterSources } from './keepers-api'
+
+export const keeperIdentityConnectionsQuery = graphql`
+  query KeeperIdentityConnectionsQuery($keepers: [String!]!) {
+    keeperIdentityConnections(keepers: $keepers) {
+      keeper
+      connections {
+        providerId
+        providerLabel
+        state
+        detail
+      }
+    }
+  }
+`
+
+const CONNECTIONS_KEY_PREFIX = 'keepers:identity-connections:'
+
+/**
+ * The cache entry of one set of Keeper names, whatever order the roster lists them in. Each set has its
+ * own entry, so an answer about one roster is never drawn for another and a read that is still out when
+ * the roster changes is not joined by the read for the new names.
+ */
+export function keeperIdentityConnectionsKey(keepers: readonly string[]): string {
+  return CONNECTIONS_KEY_PREFIX + [...keepers].sort().join('\n')
+}
+
+const SIGNED_OUT = 'signed_out'
+const ROSTER_NOT_READ = 'roster_not_read'
+
+/** How long a read answers a workspace that opens again without asking the server. */
+const CONNECTIONS_TTL_MS = 60_000
+
+export type IdentityConnectionState =
+  /** Attached, and the Keeper's turns are handed the service's tools. */
+  | { readonly kind: 'on' }
+  /** Attached, and an operator switched it off for this Keeper. */
+  | { readonly kind: 'off' }
+  /** A catalog is on file and the server could not read what decides the state. Never drawn as on. */
+  | { readonly kind: 'unreadable'; readonly detail: string }
+
+export interface IdentityConnection {
+  /** The id of `config/identity/<id>.toml`. */
+  readonly providerId: string
+  readonly providerLabel: string
+  readonly state: IdentityConnectionState
+}
+
+export interface KeeperIdentityConnections {
+  readonly byKeeper: ReadonlyMap<string, readonly IdentityConnection[]>
+}
+
+type Payload = KeeperIdentityConnectionsQuery$data['keeperIdentityConnections']
+type ConnectionPayload = Payload[number]['connections'][number]
+
+function decodeState(row: ConnectionPayload): Result<IdentityConnectionState, string> {
+  switch (row.state) {
+    case 'ON':
+    case 'OFF':
+      if (row.detail != null) return err(`${row.providerId}: ${row.state} carries a detail`)
+      return ok(row.state === 'ON' ? { kind: 'on' } : { kind: 'off' })
+    case 'UNREADABLE':
+      if (row.detail == null) return err(`${row.providerId}: UNREADABLE carries no detail`)
+      return ok({ kind: 'unreadable', detail: row.detail })
+    default:
+      return err(`Unknown KeeperIdentityConnectionState: ${row.state}`)
+  }
+}
+
+/** A row the client cannot read fails the whole read: a shorter list would look like a Keeper with fewer services. */
+export function decodeKeeperIdentityConnections(
+  payload: Payload,
+): Result<ReadonlyMap<string, readonly IdentityConnection[]>, string> {
+  const byKeeper = new Map<string, readonly IdentityConnection[]>()
+  for (const row of payload) {
+    const connections: IdentityConnection[] = []
+    for (const connection of row.connections) {
+      const state = decodeState(connection)
+      if (!state.ok) return err(`${row.keeper}: ${state.error}`)
+      connections.push({
+        providerId: connection.providerId,
+        providerLabel: connection.providerLabel,
+        state: state.value,
+      })
+    }
+    byKeeper.set(row.keeper, connections)
+  }
+  return ok(byKeeper)
+}
+
+function decodeFailed(message: string): ApiError {
+  return { kind: 'decode', status: 200, code: 'decode_failed', message, retryable: false }
+}
+
+function listedKeeperNames(): readonly string[] | null {
+  const { roster } = readKeeperRosterSources()
+  return roster.kind === 'value' ? roster.data.rows.map((keeper) => keeper.name) : null
+}
+
+/**
+ * Reads the attachments of the Keepers the roster lists now. A read of the same Keepers inside its TTL
+ * sends no request unless a change marked it stale; `manual` asks the server whatever the last read says.
+ */
+export function loadKeeperIdentityConnections(reason: FetchReason): Promise<Observed<KeeperIdentityConnections>> {
+  if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(observedAbsent(SIGNED_OUT))
+  const keepers = listedKeeperNames()
+  if (keepers === null || keepers.length === 0) return Promise.resolve(observedAbsent(ROSTER_NOT_READ))
+  return resourceCache.fetch<KeeperIdentityConnections>(
+    keeperIdentityConnectionsKey(keepers),
+    async (signal) => {
+      const res = await fetchRelayQuery<KeeperIdentityConnectionsQuery>(
+        keeperIdentityConnectionsQuery,
+        { keepers: [...keepers] },
+        { signal },
+      )
+      if (!res.ok) return res
+      const byKeeper = decodeKeeperIdentityConnections(res.value.keeperIdentityConnections)
+      return byKeeper.ok ? ok({ byKeeper: byKeeper.value }) : err(decodeFailed(byKeeper.error))
+    },
+    { ttlMs: CONNECTIONS_TTL_MS, topics: [KEEPER_IDENTITY_TOPIC, KEEPER_OAUTH_ATTEMPTS_DATASET], reason },
+  )
+}
+
+/**
+ * The last read about the Keepers the roster lists now, for a component to draw from. A refresh that
+ * failed for a reason that may pass leaves the last value, stale, with the failure as `refreshError`.
+ * A session that is not a member, and a roster that is not read yet, see none.
+ */
+export function readKeeperIdentityConnections(): Observed<KeeperIdentityConnections> {
+  if (!canAccessMemberWorkspace(authSession.value)) return observedAbsent(SIGNED_OUT)
+  const keepers = listedKeeperNames()
+  if (keepers === null || keepers.length === 0) return observedAbsent(ROSTER_NOT_READ)
+  return resourceCache.observeKeepingLastValue<KeeperIdentityConnections>(keeperIdentityConnectionsKey(keepers)).value
+}
+
+/** The failure of the last read, when it failed or when its refresh failed and the last value is kept. */
+export function identityConnectionsFailure(read: Observed<KeeperIdentityConnections>): ApiError | null {
+  if (read.kind === 'failed') return read.error
+  return read.kind === 'value' ? read.refreshError ?? null : null
+}
+
+/**
+ * Keeps the marks read while a workspace that draws them is open: when it opens, when the listed Keepers
+ * change, after each attachment change this session makes, and each time the cache publishes a stale
+ * read. A change marks the read stale, and so does an answer that was already out when the change was
+ * made, so the read that follows a change is the one drawn.
+ *
+ * A read that failed is not read again by itself: a value kept through a failed refresh is stale too,
+ * and following it would ask a failing server without end. The next change this session makes reads
+ * again, and the roster offers a manual read.
+ */
+export function useKeeperIdentityConnections(enabled: boolean): void {
+  const epoch = sessionEpoch.value
+  const changes = keeperIdentityChanges.value
+  const names = listedKeeperNames()
+  const key = names === null ? null : keeperIdentityConnectionsKey(names)
+  const read = readKeeperIdentityConnections()
+  const staleRead = read.kind === 'value' && read.stale && read.refreshError === undefined ? read : null
+  useEffect(() => {
+    if (!enabled || key === null) return
+    void loadKeeperIdentityConnections('mount')
+  }, [enabled, epoch, key, changes])
+  useEffect(() => {
+    if (!enabled || staleRead === null) return
+    void loadKeeperIdentityConnections('mount')
+  }, [enabled, staleRead])
+}
+
+const NO_CONNECTIONS: readonly IdentityConnection[] = []
+
+/**
+ * A Keeper's attachments in the last read. None while the first read is out, after a read failed with no
+ * earlier value to keep, or when the read does not name the Keeper.
+ */
+export function identityConnectionsOf(
+  read: Observed<KeeperIdentityConnections>,
+  keeperName: string,
+): readonly IdentityConnection[] {
+  if (read.kind !== 'value') return NO_CONNECTIONS
+  return read.data.byKeeper.get(keeperName) ?? NO_CONNECTIONS
+}

@@ -49,20 +49,65 @@ let identity_dir ~base_path =
   Filename.concat (Common.masc_dir_from_base_path ~base_path) identity_dirname
 ;;
 
-let keeper_file ~base_path ~keeper_name ~provider_id ~under =
+let provider_file_suffix = ".json"
+
+let keeper_dir ~base_path ~keeper_name ~under =
   Filename.concat
-    (Filename.concat
-       (Filename.concat (identity_dir ~base_path) under)
-       (Workspace_utils.safe_filename keeper_name))
-    (provider_id ^ ".json")
+    (Filename.concat (identity_dir ~base_path) under)
+    (Workspace_utils.safe_filename keeper_name)
 ;;
 
+let keeper_file ~base_path ~keeper_name ~provider_id ~under =
+  Filename.concat
+    (keeper_dir ~base_path ~keeper_name ~under)
+    (provider_id ^ provider_file_suffix)
+;;
+
+let catalogs_dirname = "catalogs"
+
 let catalog_path ~base_path ~keeper_name ~provider_id =
-  keeper_file ~base_path ~keeper_name ~provider_id ~under:"catalogs"
+  keeper_file ~base_path ~keeper_name ~provider_id ~under:catalogs_dirname
 ;;
 
 let client_binding_path ~base_path ~keeper_name ~provider_id =
   keeper_file ~base_path ~keeper_name ~provider_id ~under:"clients"
+;;
+
+(* One directory read per Keeper. A fleet screen asks this of every Keeper it
+   lists, and asking [load] of every declared provider instead would be a
+   failed open per (Keeper, provider) pair. *)
+let attached_provider_ids ~base_path ~keeper_name =
+  let dir = keeper_dir ~base_path ~keeper_name ~under:catalogs_dirname in
+  let list () =
+    Sys.readdir dir
+    |> Array.to_list
+    |> List.filter_map (fun entry ->
+         if Filename.check_suffix entry provider_file_suffix
+         then Some (Filename.chop_suffix entry provider_file_suffix)
+         else None)
+    |> List.sort String.compare
+  in
+  match list () with
+  | ids -> Ok ids
+  | exception Sys_error _ ->
+    (* [Sys_error] does not say why. Only a directory that is not there means
+       "never attached": one that cannot be reached, or is not a directory,
+       must not read as that. The reason carries no path, because this text
+       reaches a dashboard. *)
+    (match Unix.stat dir with
+     | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok []
+     | exception Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
+     | { Unix.st_kind; _ } ->
+       (match st_kind with
+        | Unix.S_DIR ->
+          (* The directory is there now. A Keeper's first attach makes it, and
+             that can land between the failed listing and the [stat]: list
+             once more before calling it unreadable. *)
+          (match list () with
+           | ids -> Ok ids
+           | exception Sys_error _ -> Error "the directory cannot be read")
+        | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK ->
+          Error "not a directory"))
 ;;
 
 (* Which Keepers have a catalog for this provider.
@@ -73,11 +118,7 @@ let client_binding_path ~base_path ~keeper_name ~provider_id =
    it was given. The names are the directories masc wrote, which is the
    keeper name put through [Workspace_utils.safe_filename]. *)
 let keepers_with ~base_path ~provider_id ~excluding =
-  let root =
-    Filename.concat
-      (Filename.concat (Common.masc_dir_from_base_path ~base_path) "identity")
-      "catalogs"
-  in
+  let root = Filename.concat (identity_dir ~base_path) catalogs_dirname in
   match Sys.readdir root with
   | exception Sys_error _ -> []
   | entries ->
@@ -87,7 +128,7 @@ let keepers_with ~base_path ~provider_id ~excluding =
          && Sys.file_exists
               (Filename.concat
                  (Filename.concat root keeper)
-                 (provider_id ^ ".json")))
+                 (provider_id ^ provider_file_suffix)))
     |> List.sort String.compare
 ;;
 

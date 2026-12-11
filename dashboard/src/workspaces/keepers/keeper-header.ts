@@ -63,6 +63,8 @@ import { formatTurnLaneLabel } from './chat-blocks'
 import { turnDoing } from './turn-doing'
 import type { KeeperRosterItem, KeeperToolApprovalModesData } from './types'
 import { readSetupInventory, runtimeWithAccount } from '../runtime/setup-inventory-read'
+import { KeeperIdentityChips } from './keeper-identity-chips'
+import { identityConnectionsOf, readKeeperIdentityConnections } from './keeper-identity-connections'
 import { isWaitingUnavailable } from './turn-context'
 import { isImeComposing } from '../../lib/keyboard'
 import {
@@ -89,6 +91,9 @@ const PURGE_ARTIFACTS: readonly string[] = [
 ]
 
 const APPROVAL_RESTORE_WARNING = '승인 모드 복구 오류'
+
+/** How many slots the header gives the marks of the Keeper's attached services. */
+const HEADER_IDENTITY_SLOTS = 8
 
 const ACTIVATION_MODE_LABELS: Readonly<Record<KeeperActivationMode, string>> = {
   manual: '수동',
@@ -187,6 +192,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   const epoch = sessionEpoch.value
   const approvalModesObs = resourceCache.observe<KeeperToolApprovalModesData>('keepers:tool-approval-modes').value
   const setupInventory = readSetupInventory()
+  const identityConnections = readKeeperIdentityConnections()
 
   useEffect(() => {
     if (!isMember) return
@@ -402,6 +408,11 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                   대기 목록 읽기 실패
                 </span>
               `}
+              <${KeeperIdentityChips}
+                connections=${identityConnectionsOf(identityConnections, keeper.name)}
+                slots=${HEADER_IDENTITY_SLOTS}
+                size="md"
+              />
               <${PopoverMenu}
                 key=${keeper.name}
                 triggerLabel=${metaTriggerLabel}

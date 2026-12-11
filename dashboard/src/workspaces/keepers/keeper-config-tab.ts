@@ -12,12 +12,15 @@
 import { html } from '../../lib/html'
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import { copyToClipboard } from '../../components/common/copyable-code'
+import { IdentityMark } from '../../components/common/identity-mark'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { authSession, canAccessMemberWorkspace, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import {
   disconnectKeeperOAuth,
+  refreshKeeperIdentityTools,
+  setKeeperIdentitySwitch,
   saveKeeperOAuthClient,
   startKeeperGithubDeviceFlow,
   startKeeperOAuthPopupFlow,
@@ -44,8 +47,6 @@ import { KeeperRuntimePicker } from './keeper-runtime-picker'
 import {
   fetchKeeperOAuthAttachedToolsApi,
   mutateKeeperSecretApi,
-  refreshKeeperIdentityToolsApi,
-  setKeeperIdentitySwitchApi,
 } from './keepers-api'
 import type {
   KeeperAttachedProvider,
@@ -855,7 +856,10 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
             : providers.map((prov) => html`
                 <div key=${prov.provider} className="kp-field-row">
                   <div>
-                    <div className="kp-roster-name">${prov.provider_label}</div>
+                    <div className="identity-named">
+                      <${IdentityMark} providerId=${prov.provider} providerLabel=${prov.provider_label} />
+                      <div className="kp-roster-name">${prov.provider_label}</div>
+                    </div>
                     <div className="kp-roster-sub">
                       ${prov.problem
                         ? `⚠ ${prov.problem}`
@@ -897,7 +901,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                                 const targetKeeper = keeperName
                                 const startEpoch = currentSessionEpoch()
                                 const next = !(prov.enabled ?? true)
-                                const res = await setKeeperIdentitySwitchApi(targetKeeper, prov.provider, next)
+                                const res = await setKeeperIdentitySwitch(targetKeeper, prov.provider, next)
                                 if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) return
                                 if (res.ok) {
                                   setOauthError(null)
@@ -918,7 +922,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                                 if (!canAdminOperatorKeeper(ownership, cur)) return
                                 const targetKeeper = keeperName
                                 const startEpoch = currentSessionEpoch()
-                                const res = await refreshKeeperIdentityToolsApi(targetKeeper, prov.provider)
+                                const res = await refreshKeeperIdentityTools(targetKeeper, prov.provider)
                                 if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) return
                                 if (res.ok) {
                                   setOauthError(null)

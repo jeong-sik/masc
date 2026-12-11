@@ -32,6 +32,7 @@ import type { ToolsTabMcpClientsQuery } from '../../__generated__/ToolsTabMcpCli
 import type { ToolsTabMcpClients_snapshot$key } from '../../__generated__/ToolsTabMcpClients_snapshot.graphql'
 import type { ToolsTabMcpClientRow_client$key } from '../../__generated__/ToolsTabMcpClientRow_client.graphql'
 import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
+import { IdentityMark } from '../../components/common/identity-mark'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { useStoreRead, type UnansweredRead } from '../../core/relay-store-read'
 import { StoreReadBoundary } from '../../core/store-read-boundary'
@@ -45,6 +46,7 @@ import {
   canAccessMemberWorkspace,
   currentSessionEpoch,
   disconnectKeeperOAuth,
+  setKeeperIdentitySwitch,
   extractObserverTopics,
   isEpochCurrent,
   markViewSynced,
@@ -1219,11 +1221,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   const handleOAuthSwitch = async (providerId: string, enabled: boolean) => {
     if (!hasAdminToolsAccess()) return
     const target = selectedOAuthTarget.current
-    const res = await apiMutate<unknown>(
-      'POST',
-      `/api/v1/keepers/${encodeURIComponent(oauthKeeper)}/identity-switch`,
-      { provider: providerId, enabled },
-    )
+    const res = await setKeeperIdentitySwitch(oauthKeeper, providerId, enabled)
     if (!isCurrentOAuthTarget(target)) return
     if (!res.ok) {
       setBanner({ kind: 'err', text: `스위치 전환 실패: ${res.error.message}` })
@@ -1687,7 +1685,10 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
             : oauthProviders.map((p) => html`
                 <div key=${p.provider} style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', padding: 'var(--sp-2)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)', flexWrap: 'wrap' }}>
                   <div>
-                    <div style=${{ fontWeight: 600, fontSize: 'var(--fs-13)' }}>${p.provider_label ?? p.provider}</div>
+                    <div className="identity-named">
+                      <${IdentityMark} providerId=${p.provider} providerLabel=${p.provider_label ?? p.provider} />
+                      <div style=${{ fontWeight: 600, fontSize: 'var(--fs-13)' }}>${p.provider_label ?? p.provider}</div>
+                    </div>
                     <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
                       ${p.problem
                         ? `오류: ${p.problem}`

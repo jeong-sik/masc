@@ -267,9 +267,8 @@ class LocalBuildInstall(unittest.TestCase):
                 self.assertEqual(installed.read_bytes(), (build / f"{program}.exe").read_bytes())
                 self.assertTrue(os.access(installed, os.X_OK))
 
-    # A worker in the build directory is not installed unless asked for, and a
-    # worker an earlier install left beside the prefix is named.
-    def test_machine_workers_stay_out_of_a_default_install_and_a_left_one_is_named(self):
+    # A worker in the build directory is not installed unless asked for.
+    def test_machine_workers_stay_out_of_a_default_install(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             build = root / "build"
@@ -280,6 +279,60 @@ class LocalBuildInstall(unittest.TestCase):
             fake_masc(build / "main_eio.exe")
             preflight_helper(build)
             prefix = root / "prefix"
+            result = subprocess.run(
+                ["bash", str(SCRIPT), "--skip-build", "--build-dir", str(build),
+                 "--prefix", str(prefix), "--base-path", str(workspace(root))],
+                env=unnamed_env(root), capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for program in MACHINE_WORKERS:
+                self.assertFalse((prefix / program.replace("_", "-")).exists())
+
+    # A worker an earlier install left keeps the format of its own build; a
+    # server of another build refused its DOS screens. The next install
+    # replaces both workers from its build without being asked.
+    def test_a_worker_an_earlier_install_left_is_replaced_from_this_build(self):
+        for left_program in MACHINE_WORKERS:
+            with self.subTest(left=left_program), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                build = root / "build"
+                build.mkdir()
+                binaries(build)
+                for program in MACHINE_WORKERS:
+                    executable(build / f"{program}.exe", program)
+                fake_masc(build / "main_eio.exe")
+                preflight_helper(build)
+                prefix = root / "prefix"
+                prefix.mkdir()
+                executable(prefix / left_program.replace("_", "-"), "from an earlier install")
+                # The release inputs do not depend on what the prefix holds.
+                targets = subprocess.run(
+                    ["bash", str(SCRIPT), "--print-build-targets", "--prefix", str(prefix)],
+                    env=unnamed_env(root), capture_output=True, text=True)
+                self.assertEqual(targets.returncode, 0, targets.stderr)
+                for program in MACHINE_WORKERS:
+                    self.assertNotIn(f"./bin/{program}.exe", targets.stdout.split())
+                result = subprocess.run(
+                    ["bash", str(SCRIPT), "--skip-build", "--build-dir", str(build),
+                     "--prefix", str(prefix), "--base-path", str(workspace(root))],
+                    env=unnamed_env(root), capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                for program in MACHINE_WORKERS:
+                    installed = prefix / program.replace("_", "-")
+                    self.assertEqual(installed.read_bytes(), (build / f"{program}.exe").read_bytes())
+                self.assertIn("installed masc-dos-addon-worker, masc-msx-addon-worker into", result.stdout)
+                self.assertNotIn("WARN", result.stderr)
+
+    # A build without workers would replace the server and leave the worker at
+    # its earlier build, so it installs nothing and says what to do.
+    def test_a_left_worker_with_no_worker_in_the_build_installs_nothing(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            build = root / "build"
+            build.mkdir()
+            binaries(build)
+            fake_masc(build / "main_eio.exe")
+            preflight_helper(build)
+            prefix = root / "prefix"
             prefix.mkdir()
             left = prefix / "masc-dos-addon-worker"
             executable(left, "from an earlier install")
@@ -287,11 +340,36 @@ class LocalBuildInstall(unittest.TestCase):
                 ["bash", str(SCRIPT), "--skip-build", "--build-dir", str(build),
                  "--prefix", str(prefix), "--base-path", str(workspace(root))],
                 env=unnamed_env(root), capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(f"{left} is from an earlier install", result.stderr)
+            self.assertIn("remove the installed machine workers", result.stderr)
+            self.assertNotIn("--machine-workers needs", result.stderr)
+            self.assertEqual(sorted(path.name for path in prefix.iterdir()), ["masc-dos-addon-worker"])
+            self.assertIn("from an earlier install", left.read_text())
+
+    # Without the launcher a host process cannot start, so a left worker is
+    # named and kept rather than rebuilt.
+    def test_a_left_worker_is_named_when_the_browser_addon_is_left_out(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            build = root / "build"
+            build.mkdir()
+            binaries(build)
+            fake_masc(build / "main_eio.exe")
+            preflight_helper(build)
+            prefix = root / "prefix"
+            prefix.mkdir()
+            left = prefix / "masc-dos-addon-worker"
+            executable(left, "from an earlier install")
+            result = subprocess.run(
+                ["bash", str(SCRIPT), "--skip-build", "--build-dir", str(build),
+                 "--prefix", str(prefix), "--no-browser-addon",
+                 "--base-path", str(workspace(root))],
+                env=unnamed_env(root), capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertFalse((prefix / "masc-msx-addon-worker").exists())
             self.assertIn("from an earlier install", left.read_text())
             self.assertIn(f"WARN {left} is from an earlier install", result.stderr)
-            self.assertNotIn("masc-msx-addon-worker is from", result.stderr)
+            self.assertFalse((prefix / "masc-msx-addon-worker").exists())
 
     def test_machine_workers_need_the_native_addon_launcher(self):
         with tempfile.TemporaryDirectory() as temporary:

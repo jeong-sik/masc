@@ -67,17 +67,22 @@ sources = []
   the MASC server's `PATH`, with `masc-native-addon-launcher`. Build the worker
   from the same commit as the server, so the observation format cannot drift
   from the server's reader: `scripts/install-local-build.sh --machine-workers`
-  installs both workers beside the server from one build. Without the option
-  an earlier worker stays where it is and the installer names it.
+  installs both workers beside the server from one build. A later install
+  that finds either worker beside the server builds and replaces both without
+  the option, so the workers follow the server.
 - **Operator only:** only the operator saves `operator_authority = true`. A
   host process has no container isolation, no closed network and no CPU, memory
   or PID limits.
 - **New installation ID:** a configured installation that already holds
   container state refuses a runtime change under the same ID. Use a new
   declaration ID, as above, and detach the container one. Docker volume
-  contents are not moved; copy `.masc/msx` or `.masc/dos` from the volume into
-  the new `state` directory before the first attach if you want the media and
-  saves.
+  contents are not moved. The first attach claims an empty entry
+  `native-state/<hash>` and writes `owner` beside its `state` directory; an
+  entry that holds files and has no `owner` is refused. To keep the media and
+  saves, attach the new installation once and disable it. The entry whose
+  `owner` names the new declaration ID is the one; the worker's `--base-path`
+  names its `state` too. Copy `.masc/msx` or `.masc/dos` from the volume into
+  that `state` directory, then enable it again.
 - **Cleanup:** Detach and disable stop the worker, not its directory. Nothing
   in the host deletes `native-state`.
 

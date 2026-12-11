@@ -67,7 +67,10 @@ val catch_up :
     - On a changed ledger, the next pass finds the last consumed line at its
       new offset. The pass resumes after that line. A missing or ambiguous
       anchor keeps the existing cursor until the ledger provides its lineage.
-      An unreadable complete row similarly stays pending until repaired.
+      An unreadable complete row similarly stays pending until repaired,
+      and the rows after it wait with it.
+    - A ledger missing where the cursor points keeps the cursor and stops
+      the pass until the ledger is back.
     - Bytes after the last line break are not read.
     - A pass that finds no new row takes no lock of the producer's or the
       engine's, and writes nothing, unless the file held why an earlier pass

@@ -1,5 +1,6 @@
 type refusal =
   | Server_starting
+  | No_caller
   | Person_keeper
   | Not_admin_session
   | Invalid_name of string
@@ -7,7 +8,8 @@ type refusal =
 
 let ensure_registered caller engine_name =
   match Runtime_account_access.current_multi_account_zone (), caller with
-  | None, (Some _ | None) | Some _, None -> Error Server_starting
+  | None, (Some _ | None) -> Error Server_starting
+  | Some _, None -> Error No_caller
   | Some (zone, _), Some { Server_auth_context.caller; state } ->
     (match Authz_keeper_state.engine_owner state.Authz_state.keepers engine_name with
      | Some Authz_keeper_state.Operator -> Ok ()

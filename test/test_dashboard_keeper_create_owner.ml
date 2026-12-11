@@ -63,10 +63,22 @@ let status_of = function
   | Error (status, (_ : Yojson.Safe.t)) -> Httpun.Status.to_code status
 ;;
 
+let rec remove_tree path =
+  match Unix.lstat path with
+  | { Unix.st_kind = Unix.S_DIR; _ } ->
+    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
+    Unix.rmdir path
+  | { Unix.st_kind = Unix.S_REG | S_LNK | S_CHR | S_BLK | S_FIFO | S_SOCK; _ } ->
+    Unix.unlink path
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
+;;
+
 let with_fixture f =
   let dir = Filename.temp_file "dashboard-keeper-create" ".dir" in
   Sys.remove dir;
   Unix.mkdir dir 0o700;
+  Fun.protect ~finally:(fun () -> remove_tree dir)
+  @@ fun () ->
   Eio_main.run
   @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -82,12 +94,13 @@ let with_fixture f =
         f ~config:(Workspace_utils.default_config dir) fx))
 ;;
 
-let definition_exists ~config name =
-  Sys.file_exists
-    (Config_dir_resolver.keeper_toml_path_for_base_path
-       ~base_path:config.Workspace.base_path
-       name)
+let definition_path ~config name =
+  Config_dir_resolver.keeper_toml_path_for_base_path
+    ~base_path:config.Workspace.base_path
+    name
 ;;
+
+let definition_exists ~config name = Sys.file_exists (definition_path ~config name)
 
 let test_a_created_keeper_is_an_operator_keeper () =
   with_fixture (fun ~config fx ->
@@ -121,6 +134,21 @@ let test_a_person_keepers_name_is_refused () =
     Alcotest.(check bool) "no operator definition is written" false (definition_exists ~config name))
 ;;
 
+let test_a_refused_create_records_no_owner () =
+  with_fixture (fun ~config fx ->
+    let name = "dashboard-existing" in
+    let path = definition_path ~config name in
+    Fs_compat.mkdir_p (Filename.dirname path);
+    Out_channel.with_open_bin path (fun oc ->
+      Out_channel.output_string oc (Printf.sprintf "[keeper]\nname = %S\n" name));
+    let caller = Some (admin_caller fx) in
+    Alcotest.(check int)
+      "a create over an existing definition is refused as a conflict"
+      409
+      (status_of (create ~config ~caller ~dry_run:false name));
+    Alcotest.(check string) "the refused create records no owner" "none" (owner_label fx name))
+;;
+
 let () =
   Alcotest.run
     "dashboard_keeper_create_owner"
@@ -133,6 +161,10 @@ let () =
             "a person's Keeper name is refused"
             `Quick
             test_a_person_keepers_name_is_refused
+        ; Alcotest.test_case
+            "a refused create records no owner"
+            `Quick
+            test_a_refused_create_records_no_owner
         ] )
     ]
 ;;

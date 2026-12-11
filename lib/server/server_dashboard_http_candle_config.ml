@@ -2998,6 +2998,35 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
           , Printf.sprintf "groups/%s.toml" id
           , None )
        in
+       (* A Keeper made here is an operator Keeper, and the engine runs one only
+          when the authorization log names its owner. A commit records the
+          owner after every check has passed and before the definition is
+          written; a refused patch records nothing. *)
+       let register_created_owner () =
+         match target with
+         | Target_keeper_create ->
+           (match Server_operator_keeper_owner.ensure_registered caller create_name with
+            | Ok () -> Ok ()
+            | Error Server_operator_keeper_owner.Server_starting ->
+              error_result Env.Store_unavailable "the server is still starting"
+            | Error Server_operator_keeper_owner.No_caller ->
+              error_result Env.Store_unavailable "no authenticated caller is bound to this request"
+            | Error Server_operator_keeper_owner.Person_keeper ->
+              error_result
+                ~field:"keeper_name"
+                Env.Conflict_cas
+                (Printf.sprintf "a person's Keeper is named %s" create_name)
+            | Error Server_operator_keeper_owner.Not_admin_session ->
+              error_result
+                Env.Unauthorized
+                "Operator Keeper registration requires an active Admin session"
+            | Error (Server_operator_keeper_owner.Invalid_name detail) ->
+              error_result ~field:"keeper_name" Env.Invalid_param detail
+            | Error (Server_operator_keeper_owner.Not_recorded detail) ->
+              error_result Env.Store_unavailable detail)
+         (* No other target writes a new Keeper. *)
+         | Target_runtime | Target_keeper _ | Target_group _ -> Ok ()
+       in
        let run_patch () =
          let exists = Sys.file_exists target_path in
          if target = Target_keeper_create && exists
@@ -3240,6 +3269,9 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                                 , `List (List.map (fun w -> `String w) warnings) )
                               ]))
                      else (
+                       match register_created_owner () with
+                       | Error _ as refused -> refused
+                       | Ok () ->
                        (* Commit path: snapshot backup of true disk_preimage + atomic commit *)
                        let parent_dir = Filename.dirname target_path in
                        let snaps_dir = snapshots_dir_for_base_path ~base_path in
@@ -3455,36 +3487,6 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                    Env.Store_unavailable
                    ("runtime config lock failed: " ^ detail)))
          | Target_keeper _ | Target_keeper_create | Target_group _ ->
-           (* A Keeper made here is an operator Keeper, and the engine runs
-              one only when the authorization log names its owner. The owner
-              is recorded before the definition is written and before any lock
-              is held, the order the lifecycle [up] keeps. *)
-           let owner_registered =
-             match target with
-             | Target_keeper_create ->
-               (match Server_operator_keeper_owner.ensure_registered caller create_name with
-                | Ok () -> Ok ()
-                | Error Server_operator_keeper_owner.Server_starting ->
-                  error_result Env.Store_unavailable "the server is still starting"
-                | Error Server_operator_keeper_owner.Person_keeper ->
-                  error_result
-                    ~field:"keeper_name"
-                    Env.Conflict_cas
-                    (Printf.sprintf "a person's Keeper is named %s" create_name)
-                | Error Server_operator_keeper_owner.Not_admin_session ->
-                  error_result
-                    Env.Unauthorized
-                    "Operator Keeper registration requires an active Admin session"
-                | Error (Server_operator_keeper_owner.Invalid_name detail) ->
-                  error_result ~field:"keeper_name" Env.Invalid_param detail
-                | Error (Server_operator_keeper_owner.Not_recorded detail) ->
-                  error_result Env.Store_unavailable detail)
-             (* No other target writes a new Keeper. *)
-             | Target_runtime | Target_keeper _ | Target_group _ -> Ok ()
-           in
-           (match owner_registered with
-            | Error _ as refused -> refused
-            | Ok () ->
            let lock_dir = Config_dir_resolver.locks_dir ~base_path in
            (match Fs_compat.mkdir_p lock_dir with
             | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
@@ -3500,7 +3502,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                  error_result
                    Env.Store_unavailable
                    ("config patch lock failed: "
-                    ^ File_lock_eio.durable_lock_error_to_string err))))))
+                    ^ File_lock_eio.durable_lock_error_to_string err)))))
   | _ -> error_result Env.Invalid_param "request body must be a JSON object"
 ;;
 

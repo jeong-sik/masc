@@ -518,6 +518,8 @@ let handle_keeper_lifecycle_post ?body_str ~sw ~clock ~(action : lifecycle_actio
                 | Ok () -> Ok ()
                 | Error Server_operator_keeper_owner.Server_starting ->
                   Error (`Service_unavailable, "the server is still starting")
+                | Error Server_operator_keeper_owner.No_caller ->
+                  Error (`Service_unavailable, "no authenticated caller is bound to this request")
                 | Error Server_operator_keeper_owner.Person_keeper ->
                   Error (`Forbidden, "cannot manage a Person Keeper via Operator lifecycle")
                 | Error Server_operator_keeper_owner.Not_admin_session ->

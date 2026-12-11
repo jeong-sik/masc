@@ -8,17 +8,51 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
+
+
+class SynthesisError(ValueError):
+    def __init__(self, code, detail):
+        self.code = code
+        super().__init__(detail)
+
+
+class ElevenLabsProcess(subprocess.Popen):
+    def __init__(self, command, speech, log_path):
+        # afplay owns the same PID after exec, so its exit code cannot identify
+        # the phase that failed. Only the synthesis helper can write this file.
+        self.synthesis_status = tempfile.TemporaryFile()
+        self.synthesis_error = None
+        try:
+            fd = self.synthesis_status.fileno()
+            with log_path.open("wb") as log:
+                super().__init__([*command, str(fd)], stdin=speech, stdout=subprocess.DEVNULL,
+                                 stderr=log, pass_fds=(fd,))
+        except BaseException:
+            self.synthesis_status.close()
+            raise
+
+    def wait(self, timeout=None):
+        code = super().wait(timeout)
+        if not self.synthesis_status.closed:
+            with self.synthesis_status as status:
+                status.seek(0)
+                self.synthesis_error = status.read().decode("ascii") or None
+        return code
 
 
 class ElevenLabsVoice:
     def __init__(self, key_file: Path, voice_id: str):
         if re.fullmatch(r"[A-Za-z0-9_-]+", voice_id) is None:
             raise ValueError("Use an ElevenLabs voice ID")
-        mode = key_file.stat().st_mode
+        try:
+            mode = key_file.stat().st_mode
+        except OSError as error:
+            raise SynthesisError("elevenlabs_key_file", "Cannot access the ElevenLabs API key file") from error
         if not stat.S_ISREG(mode) or mode & 0o077:
-            raise ValueError("Use a private ElevenLabs API key file (chmod 600)")
+            raise SynthesisError("elevenlabs_key_file", "Use a private ElevenLabs API key file (chmod 600)")
         self.key_file = key_file
         self.voice_id = voice_id
 
@@ -27,9 +61,12 @@ class ElevenLabsVoice:
                 str(self.key_file), self.voice_id, afplay]
 
     def synthesize(self, text, audio):
-        key = self.key_file.read_text(encoding="utf-8").strip()
+        try:
+            key = self.key_file.read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeError) as error:
+            raise SynthesisError("elevenlabs_key_file", "Cannot read the ElevenLabs API key file") from error
         if not key:
-            raise ValueError("The ElevenLabs API key file is empty")
+            raise SynthesisError("elevenlabs_key_file", "The ElevenLabs API key file is empty")
         data = json.dumps({"text": text, "model_id": "eleven_multilingual_v2"},
                           ensure_ascii=False).encode("utf-8")
         path = f"/v1/text-to-speech/{self.voice_id}?output_format=mp3_44100_128"
@@ -37,30 +74,55 @@ class ElevenLabsVoice:
         with closing(http.client.HTTPSConnection("api.elevenlabs.io", timeout=20)) as connection:
             connection.request("POST", path, body=data, headers=headers)
             with connection.getresponse() as response:
-                if response.status != 200 or response.headers.get_content_type() != "audio/mpeg":
-                    raise ValueError("ElevenLabs did not return MP3 audio")
+                if response.status != 200:
+                    raise SynthesisError(f"elevenlabs_http_{response.status}",
+                                         f"ElevenLabs rejected speech with HTTP {response.status}")
+                if response.headers.get_content_type() != "audio/mpeg":
+                    raise SynthesisError("elevenlabs_invalid_audio",
+                                         "ElevenLabs did not return audio/mpeg")
                 # Sized reads can stop at an early EOF without raising IncompleteRead.
                 length = response.length
-                shutil.copyfileobj(response, audio)
+                try:
+                    shutil.copyfileobj(response, audio)
+                except http.client.IncompleteRead as error:
+                    received = audio.tell() + len(error.partial)
+                    raise SynthesisError("elevenlabs_incomplete_audio",
+                                         f"ElevenLabs returned incomplete MP3 audio ({received} bytes)") from error
                 if length is not None and audio.tell() != length:
-                    raise ValueError("ElevenLabs returned incomplete MP3 audio")
+                    raise SynthesisError("elevenlabs_incomplete_audio", "ElevenLabs returned incomplete MP3 audio "
+                                         f"({audio.tell()} of {length} bytes)")
         if not audio.tell():
-            raise ValueError("ElevenLabs returned empty audio")
+            raise SynthesisError("elevenlabs_empty_audio", "ElevenLabs returned empty audio (0 bytes)")
+
+
+def synthesis_failed(fd, code, detail):
+    print(detail, file=sys.stderr, flush=True)
+    os.write(fd, code.encode("ascii"))
+    return 1
 
 
 def main():
-    key_file, voice_id, afplay = sys.argv[1:]
+    key_file, voice_id, afplay, status_fd = sys.argv[1:]
+    fd = int(status_fd)
+    os.set_inheritable(fd, False)
     try:
-        voice = ElevenLabsVoice(Path(key_file), voice_id)
         with tempfile.TemporaryFile() as audio:
-            voice.synthesize(sys.stdin.buffer.read().decode("utf-8"), audio)
+            try:
+                voice = ElevenLabsVoice(Path(key_file), voice_id)
+                voice.synthesize(sys.stdin.buffer.read().decode("utf-8"), audio)
+            except SynthesisError as error:
+                return synthesis_failed(fd, error.code, str(error))
+            except TimeoutError:
+                return synthesis_failed(fd, "elevenlabs_timeout", "The ElevenLabs speech request timed out")
+            except (OSError, ValueError, http.client.HTTPException):
+                return synthesis_failed(fd, "elevenlabs_request_failed", "The ElevenLabs speech request failed")
             audio.seek(0)
-            fd = audio.fileno()
-            os.set_inheritable(fd, True)
+            audio_fd = audio.fileno()
+            os.set_inheritable(audio_fd, True)
             # Keep the same process so Stop also interrupts synthesis and playback.
-            os.execv(afplay, [afplay, f"/dev/fd/{fd}"])
-    except (OSError, ValueError, http.client.HTTPException):
-        print("ElevenLabs Radio DJ speech failed", file=sys.stderr)
+            os.execv(afplay, [afplay, f"/dev/fd/{audio_fd}"])
+    except OSError:
+        print("Radio DJ could not start local speech playback", file=sys.stderr)
         return 1
 
 

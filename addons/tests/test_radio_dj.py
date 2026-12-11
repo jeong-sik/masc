@@ -31,7 +31,7 @@ class TestPlayer:
     def __init__(self, log):
         self.log = log
 
-    def start(self, segment, catalog):
+    def start(self, segment, catalog, *, speech_log):
         if isinstance(segment, Speech):
             body, delay, status, settle_delay = segment.text, 0.08, 0, []
         else:
@@ -97,11 +97,12 @@ released_on = 2026-12-11
         self.addCleanup(self.close)
         self.launch()
 
-    def launch(self, extra=()):
+    def launch(self, extra=(), *, wrapper=WRAPPER, local_voice=True):
+        voice = ("--voice", str(self.log)) if local_voice else ()
         self.worker = subprocess.Popen(
-            [sys.executable, "-B", "-c", WRAPPER, str(PACKAGE), "--keeper", KEEPER,
+            [sys.executable, "-B", "-c", wrapper, str(PACKAGE), "--keeper", KEEPER,
              "--state-dir", str(self.root), "--catalog", str(self.catalog),
-             "--voice", str(self.log), "--max-reply-bytes", "65536", *extra],
+             "--max-reply-bytes", "65536", *voice, *extra],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
         )
         self.seq = 0
@@ -234,6 +235,78 @@ released_on = 2026-12-11
         failed = self.wait_for(lambda status: status["phase"] == "failed")
         self.assertEqual((failed["played"], failed["error"]), (1, "audio_exit_5"))
         self.assertNotIn("begin next", self.events())
+
+    def test_elevenlabs_errors_are_distinct_from_local_playback_failure(self):
+        self.close()
+        key = self.root / "key"
+        key.write_text("test-api-secret", encoding="utf-8")
+        key.chmod(0o600)
+        (self.root / "render-fixture.py").write_text("""
+from http.client import HTTPResponse
+from io import BytesIO
+from pathlib import Path
+import runpy
+import sys
+from unittest.mock import Mock, patch
+
+helper = sys.argv.pop(1)
+socket = Mock()
+socket.makefile.return_value = BytesIO(Path(sys.argv[1]).with_name("response.http").read_bytes())
+response = HTTPResponse(socket)
+response.begin()
+with patch("http.client.HTTPSConnection") as connect:
+    connect.return_value.getresponse.return_value = response
+    runpy.run_path(helper, run_name="__main__")
+""")
+        afplay = self.root / "afplay"
+        afplay.write_text(f"#!{sys.executable}\n" + """
+from pathlib import Path
+import sys
+
+assert Path(sys.argv[1]).read_bytes() == b"ID3"
+print("local player rejected clip", file=sys.stderr)
+raise SystemExit(1)
+""")
+        afplay.chmod(0o700)
+        wrapper = """
+from pathlib import Path
+import sys
+from unittest.mock import patch
+sys.path.insert(0, sys.argv.pop(1))
+from server import main
+from elevenlabs_player import ElevenLabsVoice
+
+command = ElevenLabsVoice.command
+
+def with_provider_fixture(voice, afplay):
+    python, flag, helper, *args = command(voice, afplay)
+    fixture = voice.key_file.with_name("render-fixture.py")
+    return [python, flag, str(fixture), helper, *args]
+
+root = Path(sys.argv[sys.argv.index("--state-dir") + 1])
+with patch.object(ElevenLabsVoice, "command", with_provider_fixture), \
+     patch("radio.shutil.which", return_value=str(root / "afplay")):
+    main()
+"""
+        self.launch(("--elevenlabs-key-file", str(key), "--elevenlabs-voice-id", "test-voice"),
+                    wrapper=wrapper, local_voice=False)
+        for status, content_type, body, error, diagnostic in (
+            ("401 Unauthorized", "application/json", b"test-api-secret", "elevenlabs_http_401", "HTTP 401"),
+            ("200 OK", "audio/mpeg", b"", "elevenlabs_empty_audio", "empty audio (0 bytes)"),
+            ("200 OK", "application/test-api-secret", b"ID3", "elevenlabs_invalid_audio", "did not return audio/mpeg"),
+            ("200 OK", "audio/mpeg", b"ID3", "audio_exit_1", "local player rejected clip"),
+        ):
+            with self.subTest(error=error):
+                (self.root / "response.http").write_bytes(
+                    f"HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {len(body)}\r\n\r\n".encode()
+                    + body
+                )
+                self.call("radio_start", self.plan(error))
+                failed = self.wait_for(lambda row: row["request_id"] == error and row["phase"] == "failed")
+                self.assertEqual((failed["played"], failed["error"]), (0, error))
+                log = (self.root / "speech.log").read_text()
+                self.assertIn(diagnostic, log)
+                self.assertNotIn("test-api-secret", log)
 
     def test_detach_interrupts_and_the_original_request_does_not_replay(self):
         self.one.write_text("30 0")

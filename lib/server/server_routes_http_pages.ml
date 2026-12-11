@@ -666,7 +666,7 @@ let with_graphql_caller reqd f =
       let board_reader =
         Server_auth_context.board_reader_of ~state:ctx.state ctx.caller
       in
-      f ctx.caller reads_keeper board_reader
+      f ctx.caller reads_keeper board_reader ctx.state
   | None ->
       Server_auth_context.respond reqd
         (Server_auth_context.gate_error_answer Auth_gate.Credential_required)
@@ -748,7 +748,7 @@ let handle_get_graphql state request reqd =
           `Bad_request body
       else handle_get_graphql_playground request reqd
   | Some query ->
-      with_graphql_caller reqd @@ fun caller reads_keeper board_reader ->
+      with_graphql_caller reqd @@ fun caller reads_keeper board_reader authz_state ->
       let operation_name =
         match Server_utils.query_param request "operationName" with
         | None | Some "" -> None
@@ -781,6 +781,7 @@ let handle_get_graphql state request reqd =
                ~read_cache_stats:Dashboard_cache.stats_snapshot
                ~reads_keeper
                ~board_reader
+               ~authz_state
                ~allow_mutations:false
                ?variables_json
                ?operation_name
@@ -812,13 +813,13 @@ let handle_get_graphql state request reqd =
 
 let handle_post_graphql state request reqd =
   let prefers_graphql_response = prefers_graphql_response_json request in
-  with_graphql_caller reqd @@ fun caller reads_keeper board_reader ->
+  with_graphql_caller reqd @@ fun caller reads_keeper board_reader authz_state ->
   let config = Mcp_server.workspace_config state in
   Http.Request.read_body_async reqd (fun body_str ->
     let response =
       Graphql_api.handle_request ~config ~caller
         ~read_cache_stats:Dashboard_cache.stats_snapshot ~reads_keeper
-        ~board_reader body_str
+        ~board_reader ~authz_state body_str
     in
     let status =
       (graphql_effective_status ~prefers_graphql_response response

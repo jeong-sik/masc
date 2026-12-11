@@ -2033,6 +2033,18 @@ enum PersonWithheldReason {
   ACCOUNT_NOT_AUTHORIZED
 }
 
+type PersonalKeeper {
+  keeperId: String!
+  engineName: String!
+  runtimeId: String
+  readers: PersonalKeeperReaders!
+}
+
+enum PersonalKeeperReaders {
+  OWNER_ONLY
+  SHARED_POOL
+}
+
 union PlanningResult = GoalStoreUnavailable | PlanningSnapshot
 
 type PlanningSnapshot {
@@ -2296,6 +2308,7 @@ type Query {
   runtimeDefaults: RuntimeDefaultsSnapshot!
   runtimeResolved: RuntimeResolved!
   personIntegrations: [PersonIntegration!]!
+  personalKeepers: [PersonalKeeper!]!
   presets: PresetsListing!
   skills: SkillCatalog!
   runtimeMetrics: RuntimeMetricsObservation!

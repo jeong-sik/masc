@@ -408,7 +408,7 @@
   cursor: pointer;
 }
 .qo-account:hover { text-decoration: underline; text-underline-offset: 2px; }
-.qo-limit-window { color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 8.5rem; }
+.qo-limit-window { color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 8.5rem; flex-shrink: 0; }
 .qo-limit-left { color: var(--fg-1); text-align: end; font-weight: 600; white-space: nowrap; }
 .qo-limit-reset { color: var(--fg-3); font-size: var(--fs-11); text-align: end; white-space: nowrap; }
 

@@ -141,7 +141,7 @@ type core = {
    one, so a SHA bumped alone turns that test red with the new digest in its
    message. Read the digest of a commit from its build:
    _build/default/lib/identity/dos_core_identity.ml. *)
-let pinned_core_source_digest = "adcaaecc1989c31a25824326eb5b3149"
+let pinned_core_source_digest = "17d36f9828b6651e8c8d1ccb4e6ee2f5"
 
 let core =
   { source_digest = Dos_core_identity.source_digest

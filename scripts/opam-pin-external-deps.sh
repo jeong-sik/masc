@@ -209,7 +209,14 @@ readonly OCAML_MSX_SHA="581da9079377968474da3cf10310b5a65b66b505"
 # (#232) asks it before loading; a module longer than memory wraps onto
 # address 0. COMMAND.COM /C runs a built-in COPY (#234), so a guest's SHELL
 # "copy a b" writes new files into the mount table, and keep_writes saves them.
-readonly OCAML_DOS_SHA="7cdb64b748413ad445057e617ed959c877029550"
+# 1b6391b = ocaml-dos main after #245: the OPL2 (388h/389h) synthesizes its
+# voices and mixes them into take_audio's PCM beside the PC speaker and the SB
+# DAC, so a game that plays FM music (samguk3's KOEI FMDRV) is no longer silent.
+# Taking sound never writes machine state, and snapshot format stays 45; the
+# synthesizer is not saved, so a restored machine's held notes are silent until
+# keyed again. Also brings #236 (COMMAND.COM redirects stdout) and #244
+# (protected-mode interrupts through the IDT).
+readonly OCAML_DOS_SHA="1b6391bf649583991deff58db61d7956d9610660"
 # cohttp-eio 6.2.1 carries the partial body read fix and typed response-head
 # errors. The latter lets browser-host distinguish peer EOF (retryable) from
 # malformed HTTP (answered, do not replay). Keep this pin until both changes

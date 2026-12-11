@@ -267,43 +267,50 @@ let screen_source_kind machine =
 
 type since = { count : int; incarnation : string }
 
-let decode_live_query fields =
+(* Each name once, and only the names the route reads. *)
+let known_query_fields ~route ~known fields =
   let names = List.map fst fields in
   if List.length names <> List.length (List.sort_uniq String.compare names)
   then Error "duplicate query field"
   else
-    match List.find_opt (fun name -> not (List.mem name ["source_kind"; "since"; "incarnation"])) names with
-    | Some name -> Error ("unknown live parameter: " ^ name)
-    | None ->
-        let* source = match List.assoc_opt "source_kind" fields with
-          | None -> Error "live requires source_kind"
-          | Some raw ->
-              (match Lane_addon_sources.kind_of_string raw with
-               | None -> Error ("unknown source_kind: " ^ raw)
-               | Some kind ->
-                   (match Lane_addon_sources.machine_of_kind kind with
-                    | Some machine -> Ok machine
-                    | None ->
-                        Error
-                          (raw ^ " has no screen to watch; live accepts "
-                           ^ String.concat " and " (List.map screen_source_kind Machine_lane.all)))) in
-        (* Decimal digits only: int_of_string_opt also reads 0x10 and 1_000.
-           Digits it still cannot read overflow an int. *)
-        let count_of value =
-          if value = "" || not (String.for_all (function '0' .. '9' -> true | _ -> false) value)
-          then Error "since must be a nonnegative decimal integer"
-          else match int_of_string_opt value with
-            | Some count -> Ok count
-            | None -> Error "since is too large to be a change count" in
-        let* since = match List.assoc_opt "since" fields, List.assoc_opt "incarnation" fields with
-          | None, None -> Ok None
-          | Some _, Some "" -> Error "incarnation must be non-empty"
-          | Some value, Some incarnation ->
-              let* count = count_of value in
-              Ok (Some { count; incarnation })
-          | Some _, None | None, Some _ ->
-              Error "since and incarnation come together: a count alone can repeat after a server restart" in
-        Ok (source, since)
+    match List.find_opt (fun name -> not (List.mem name known)) names with
+    | Some name -> Error ("unknown " ^ route ^ " parameter: " ^ name)
+    | None -> Ok ()
+
+let decode_live_source = function
+  | None -> Error "live requires source_kind"
+  | Some raw ->
+      (match Lane_addon_sources.kind_of_string raw with
+       | None -> Error ("unknown source_kind: " ^ raw)
+       | Some kind ->
+           (match Lane_addon_sources.machine_of_kind kind with
+            | Some machine -> Ok machine
+            | None ->
+                Error
+                  (raw ^ " has no screen to watch; live accepts "
+                   ^ String.concat " and " (List.map screen_source_kind Machine_lane.all))))
+
+(* Decimal digits only: int_of_string_opt also reads 0x10 and 1_000.
+   Digits it still cannot read overflow an int. *)
+let decode_change_count ~name value =
+  if value = "" || not (String.for_all (function '0' .. '9' -> true | _ -> false) value)
+  then Error (name ^ " must be a nonnegative decimal integer")
+  else match int_of_string_opt value with
+    | Some count -> Ok count
+    | None -> Error (name ^ " is too large to be a change count")
+
+let decode_live_query fields =
+  let* () = known_query_fields ~route:"live" ~known:["source_kind"; "since"; "incarnation"] fields in
+  let* source = decode_live_source (List.assoc_opt "source_kind" fields) in
+  let* since = match List.assoc_opt "since" fields, List.assoc_opt "incarnation" fields with
+    | None, None -> Ok None
+    | Some _, Some "" -> Error "incarnation must be non-empty"
+    | Some value, Some incarnation ->
+        let* count = decode_change_count ~name:"since" value in
+        Ok (Some { count; incarnation })
+    | Some _, None | None, Some _ ->
+        Error "since and incarnation come together: a count alone can repeat after a server restart" in
+  Ok (source, since)
 
 let marked_json source state ~count ~incarnation =
   [ "source_kind", `String (screen_source_kind source); "state", `String state
@@ -353,7 +360,7 @@ type live_read =
   | Live_superseded
   | Live_full of { blob : Lane_addon_types.evidence; blob_bytes : int; screen : Yojson.Safe.t;
                    picture : Lane_addon_sources.machine_screen; max_bytes : int;
-                   mark : since;
+                   mark : since; evidence : Lane_addon_types.evidence list;
                    fields : (string * Yojson.Safe.t) list; observation_seq : int; refreshing : bool }
 
 let no_worker_message = "No attached shared machine worker is available"
@@ -489,7 +496,7 @@ let live_read ~config source ~since =
                      (match answer_from_publication source ~since publication with
                       | Needs_locked_read ->
                           Ok (Live_full { blob; blob_bytes; screen; picture; max_bytes = snapshot.max_bytes;
-                                          fields; mark = {count; incarnation};
+                                          fields; mark = {count; incarnation}; evidence;
                                           observation_seq = snapshot.observation_seq; refreshing })
                       | Answered (`Assoc unchanged) ->
                           Ok (Live_unchanged (observed (unchanged @ (match List.assoc_opt "activity" fields with
@@ -527,7 +534,7 @@ let stream_sample ~config source ~since =
        frame. Its existing mark already names the bytes seen by this viewer. *)
     | Live_full { mark; _ } when since = Some mark -> Ok Unchanged
     | Live_full { blob; blob_bytes; screen; fields; mark; observation_seq; refreshing;
-                  picture = _; max_bytes = _ } ->
+                  picture = _; max_bytes = _; evidence = _ } ->
         let key = (Workspace.masc_dir config, source) in
         let frame = live_frame key ~blob ~blob_bytes ~screen ~fields ~observation_seq ~refreshing in
         Ok (Frame { mark; event = Eio.Lazy.force frame.stream_event }))
@@ -583,7 +590,7 @@ let get_live = (fun state request reqd ->
          | Ok (Live_no_screen json | Live_unchanged json) -> Http.Response.json_value_on_cpu ~compress:true ~request
              ~extra_headers:(Server_auth.admitted_cors_headers request) json reqd
          | Ok (Live_full { blob; blob_bytes; screen; fields; observation_seq; refreshing; mark = _;
-                           picture = _; max_bytes = _ }) ->
+                           picture = _; max_bytes = _; evidence = _ }) ->
              let key = (Workspace.masc_dir (Mcp_server.workspace_config state), source) in
              respond_live_frame request reqd
                (live_frame key ~blob ~blob_bytes ~screen ~fields ~observation_seq ~refreshing)
@@ -643,6 +650,73 @@ let get_live_screen = (fun state request reqd ->
          | Ok Live_no_worker -> refuse `Service_unavailable no_worker_message
          | Ok Live_superseded -> refuse `Service_unavailable superseded_message
          | Error detail -> refuse `Service_unavailable detail))
+
+(* The sound one mark's moves made, as its WAV file (RFC "The DOS and MSX
+   viewers play the sound each move made", 5.4). Unlike the screen, the URL
+   names a mark: a newer clip would play now and again when its own event
+   arrives, so a mark that is no longer current is a 409 and the view waits
+   for that event. A mark observed again can name a shorter clip that ends
+   at the same sample; the latest observation's clip is the one sent. *)
+let live_sound_path = "/api/v1/lane-addons/live/sound.wav"
+let wav_content_type = "audio/wav"
+
+let decode_live_sound_query fields =
+  let* () = known_query_fields ~route:"sound"
+      ~known:["source_kind"; "incarnation"; "change_count"] fields in
+  let* source = decode_live_source (List.assoc_opt "source_kind" fields) in
+  match List.assoc_opt "incarnation" fields, List.assoc_opt "change_count" fields with
+  | Some "", Some _ -> Error "incarnation must be non-empty"
+  | Some incarnation, Some value ->
+      let* count = decode_change_count ~name:"change_count" value in
+      Ok (source, { count; incarnation })
+  | Some _, None | None, Some _ | None, None ->
+      Error "the sound route names its mark with incarnation and change_count"
+
+let get_live_sound = (fun state request reqd ->
+    let config = Mcp_server.workspace_config state in
+    let refuse status code detail =
+      respond_json_value_with_cors ~status request reqd
+        (Server_refusal.json ~code:(Server_refusal.Code.Lane_addon code) detail) in
+    let unavailable detail =
+      refuse `Service_unavailable Server_refusal.Code.Machine_observation_unavailable detail in
+    match decode_live_sound_query (query_fields request) with
+    | Error detail -> respond request reqd (Error (Runtime.Request_rejected detail))
+    | Ok (source, wanted) ->
+        (match live_read ~config source ~since:None with
+         | Ok (Live_full { mark; fields; evidence; max_bytes; _ })
+           when mark.count = wanted.count && String.equal mark.incarnation wanted.incarnation ->
+             let sound = match List.assoc_opt "sound" fields with
+               | Some json -> Machine_observation_packet.Sound_reference.of_json json
+               | None -> Error "machine observation names no sound" in
+             (match sound with
+              | Error detail -> unavailable detail
+              | Ok (Machine_observation_packet.Sound_reference.Off | Silent _) ->
+                  refuse `Not_found Server_refusal.Code.Machine_sound_absent
+                    "this mark made no sound to send"
+              | Ok (Clip (range, wav)) ->
+                  if not (List.mem { Lane_addon_types.uri = wav.uri; sha256 = Some wav.sha256 } evidence)
+                  then unavailable "machine sound WAV is not declared as row evidence"
+                  else
+                    (match Systhread_host.run ~label:"machine-live-sound-wav" (fun () ->
+                       Lane_addon_sources.read_machine_sound
+                         ~store:(Lane_addon_store.of_config config) ~max_bytes range wav) with
+                     | Ok bytes ->
+                         Http.Response.bytes
+                           ~headers:(Server_auth.admitted_cors_headers request
+                                     @ [ "cache-control", "no-store"; "x-content-type-options", "nosniff" ])
+                           ~content_type:wav_content_type bytes reqd
+                     | Error detail -> unavailable detail))
+         (* Without [since] a loaded machine is always [Live_full]. Another
+            mark, or no machine at all, means the asked mark has passed. *)
+         | Ok (Live_full _ | Live_no_screen _ | Live_unchanged _) ->
+             refuse `Conflict Server_refusal.Code.Machine_mark_superseded
+               "the machine has moved past this mark; its next event follows"
+         (* A newer observation was published during the read. The asked
+            mark is no longer the latest observation, as with another mark. *)
+         | Ok Live_superseded ->
+             refuse `Conflict Server_refusal.Code.Machine_mark_superseded superseded_message
+         | Ok Live_no_worker -> unavailable no_worker_message
+         | Error detail -> unavailable detail))
 
 let post ~operation state caller request reqd =
     let access = source_access caller in
@@ -990,6 +1064,7 @@ let add_routes ~sw ~clock router =
   |> Server_route.get Server_route.Read_auth "/api/v1/lane-addons/actions" get_action
   |> Server_route.get (Server_route.Permission Masc_domain.CanPlayMachine) "/api/v1/lane-addons/live" get_live
   |> Server_route.get (Server_route.Permission Masc_domain.CanPlayMachine) live_screen_path get_live_screen
+  |> Server_route.get (Server_route.Permission Masc_domain.CanPlayMachine) live_sound_path get_live_sound
   |> Server_route.get Server_route.Read_auth "/api/v1/lane-addons/asks" handle_asks
   |> Server_route.post (Server_route.Tool_actor { tool_name = "lane_addon_ask_answer_route" }) "/api/v1/lane-addons/ask-answer"
        (fun state actor request reqd ->

@@ -48,6 +48,8 @@ val read_blob : ?max_bytes:int -> t -> Lane_addon_types.evidence -> (string, str
 (** [max_bytes] rejects a retained file before allocating its complete body. *)
 val read_png_blob : ?max_bytes:int -> t -> Lane_addon_types.evidence -> (string, string) result
 (** [read_blob] of a [lane-png:] reference; any other reference is refused. *)
+val read_wav_blob : ?max_bytes:int -> t -> Lane_addon_types.evidence -> (string, string) result
+(** [read_blob] of a [lane-wav:] reference; any other reference is refused. *)
 type blob_slice = { content : string; snapshot : Fs_compat.owned_regular_file_snapshot }
 val read_blob_slice : ?snapshot:Fs_compat.owned_regular_file_snapshot ->
   t -> Lane_addon_types.evidence -> offset:int -> max_bytes:int ->

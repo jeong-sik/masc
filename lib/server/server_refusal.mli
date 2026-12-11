@@ -123,6 +123,8 @@ module Code : sig
   type lane_addon =
     | Invalid_machine_stream
     | Machine_observation_unavailable
+    | Machine_mark_superseded
+    | Machine_sound_absent
 
   type ide =
     | Invalid_codebase

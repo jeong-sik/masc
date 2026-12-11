@@ -1,5 +1,11 @@
-(** Append one TurnRecord per keeper turn, at the same
-    cadence as the execution receipt. A committed autonomous record emits
+(** Append one TurnRecord per keeper turn. A turn that returns writes it
+    where it writes the execution receipt. A turn left by any exception before
+    that write (an operator interrupt, a restart's stop, any other
+    cancellation or failure) still writes this record before the exception
+    leaves the turn, whether or not its receipt was written, so the accepted
+    start it observed
+    ([Turn_record.response_observed_model_input]) is there for the next turn.
+    A committed autonomous record emits
     [keeper_chat_appended] so an open dashboard transcript re-reads its
     authoritative history without waiting for a page reload. Direct turns
     already emit that invalidation from their chat-store append path. Every
@@ -8,7 +14,9 @@
 
     Append failures never fail the turn: they log a WARN with the
     keeper/trace coordinates (the receipt path already guards turn
-    integrity; this store is an observability surface). *)
+    integrity). The next turn's accepted start is read from this store
+    (RFC librarian-lifecycle §4.10 rule 2), so a lost append can make that
+    turn start from an older point. *)
 
 val context_window_of_turn
   :  turn_budget:int

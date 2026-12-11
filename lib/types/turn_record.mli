@@ -1,5 +1,13 @@
-(** One record per keeper turn, written at the same
-    point that writes the execution receipt.
+(** One record per keeper turn. A turn that returns writes it at the point
+    that writes the execution receipt. A turn left by any exception before that
+    point (an operator interrupt, a restart's stop, any other cancellation or
+    failure) writes it too, before the exception leaves the turn, whether or
+    not its receipt was written. That record keeps what
+    the turn observed before the cut -- the request windows, the accepted start
+    in [response_observed_model_input], a refusal -- so the next turn starts
+    from that accepted start even after a restart. Its selected model, stop
+    reason, usage, latency, context window, raw-trace reference, tool surface
+    and input components are absent. How the turn ended is the turn log's record.
 
     Block *text* is never duplicated into the record; [digest] (sha256
     of the raw block text) joins against the existing prompt/receipt
@@ -198,7 +206,8 @@ type t =
   ; finish_reason : string option
     (* Keeper turn stop reason, serialized via the
        receipt SSOT [Keeper_execution_receipt.stop_reason_to_string].
-       [None] when the turn errored before a stop reason was recorded;
+       [None] when the turn errored before a stop reason was recorded or
+       was cut by an exception;
        an unknown reason is never collapsed to a fake "stop". *)
   ; tool_surface_ref : string option
     (* The tool surface this turn sent, as the canonical Tool_output marker
@@ -214,7 +223,8 @@ type t =
        the maintenance scan walks, and the scan recognises a canonical marker
        wherever it appears.
 
-       [None] when the turn recorded no surface. *)
+       [None] when the turn recorded no surface or was cut by an
+       exception. *)
   ; context_window : int option
     (* keeper-resolved effective context budget (tokens) for
        this turn, the denominator the dashboard ctx-fill% uses. [None] on
@@ -282,8 +292,10 @@ type t =
        The JSON key is required and nullable. *)
   ; raw_trace_run_ref : raw_trace_run_ref option
     (* Exact AGENT_CORE run selected by this turn's completed provider dispatch.
-       [None] is an explicit observation that the raw-trace sink degraded or
-       the turn ended before a run reference existed. *)
+       [None] is an explicit observation that the raw-trace sink degraded,
+       the turn ended before a run reference existed, or the turn was cut by
+       an exception: the cut run never finished, and a strict read of a
+       reference to an unfinished run would fail. *)
     (* Runtime id and exact serialized body size for the latest request AGENT_CORE
        serialized, arriving through AGENT_CORE's pre-dispatch observer. This
        is not derived from prompt blocks or provider token usage. [None] means

@@ -38,16 +38,25 @@
 - A program that never drives PPI port C now plays a constant key-click level
   instead of silence (#58454).
 - The per-model key `tail-window-atoms` is now `tail-window-messages`, counted in messages (default 120). A runtime TOML that still sets `tail-window-atoms` fails to load with an unknown model key; rename the key and choose a message count, about 1.8 messages per atom on measured checkpoints (#58459).
-
 - A chat turn restarted from its input now records the outcome `input_restart`.
   A build before this one does not know that label and fails to read the
-  row with `keeper reply payload contains unknown turn_outcome
-  "input_restart"`. A workspace that ran one of these restarts on v0.83.59
+  row with `reply_details: unknown turn_outcome "input_restart"`. A workspace that ran one of these restarts on v0.83.59
   can stop on that row after a rollback to an earlier build (#58442).
+- Turn on **Interactivity & Shortcuts** in the Slack app settings (#58474). Over Socket Mode no request URL is needed. Feedback clicks arrive as `interactive` envelopes. (#58474)
+- The MSX machine package moves to 0.2.5 (image
+  `masc-lane-msx-machine:0.2.5`). Unpack main's `addons/msx-machine` into a new
+  package folder, point the declaration's `manifest_path` at it, then restart
+  (#58480).
+- A `fmpac.rom` of the wrong size, or a symlinked one, in the MSX BIOS folder
+  refuses every load with its name, whether or not the load asks for the
+  FM-PAC (#58480).
 
 ### Fresh state required
 
 - A turn record names where its model-input window starts by message number, the count of history messages before the message that opens the first carried atom, and no longer carries `total_atoms`. The front is one of `at_atom`, `from_first_atom`, `after_history` (each with `message` and `digest`), `empty_history` or `floor`. A turn record written before this change does not decode. With the server stopped, empty each Keeper's `<base-path>/.masc/keepers/<keeper>/turn-records/` before starting the new build. The turn records' request observations from before the upgrade disappear from the Dashboard, the TUI and GraphQL, and every lane starts its first request after the upgrade from the Librarian point or the turn start. The first new turn record lets retention delete that Keeper's `<base-path>/.masc/keepers/<keeper>/raw-traces/`, because the raw traces it keeps are the ones turn records reference; to keep them, move `turn-records/` and `raw-traces/` aside together (#58420).
+- Before upgrading, inspect saved patches under `<config_root>/patches/`. The new grammar removes `schedule:<id>`, `connector:*`, `domain:candle`, `domain:artifacts` and the Keeper and Group `out.artifact_published` port. It also removes the `has_ref` kinds `artifact`, `turn_receipt`, `schedule_occurrence`, `connector_message` and `candle_event`. A single retired jack or filter puts the entire saved patch in GraphQL `refusedPatches`. Every cable in that patch stops routing. On the old build, remove or reconnect affected cables and filters and save the patch. Check saved copies of the v0.83.58 presets `preset-goal-campaign`, `preset-publishing-house` and `preset-music-studio`, which used `out.artifact_published` (#58362).
+- Add-on chain receipts in `<base-path>/.masc/patchbay/addon-receipts/` move to schema 2, which keeps the act's subject pointer, and the server refuses a schema 1 receipt as unreadable. Before installing, on the old build, wait until every receipt's `phase.state` is `emitted`, stop the server, and remove that directory (#58362).
+- The v3 engine reports an existing v2 `<config_root>/patchbay-state.json` as malformed and leaves the file in place. Before switching versions, let the old build deliver pending group inbox items and finish open Joins, or record the outstanding inputs for deliberate resubmission. Stop the old server and move the v2 file into a backup outside the active path. The new engine starts with empty routing state. Check `refusedPatches` after upgrading to find any saved patch that still needs repair (#58362).
 
 ### Added
 
@@ -65,7 +74,7 @@
   before, and a stopped audio context offers 「다시 켜기」 (#58409).
 - A Keeper that a Slack workspace's direct-messages row woke can post into that direct message with `keeper_surface_post`, during the turn and from a schedule made in it, while the row still names the Keeper (#58412). The continuation records the routing workspace as `direct_messages_team_id`; the Keeper cannot pick another direct message by id, and a channel turn does not open through a direct-messages row. The direct-messages file is read only for such a turn, so a broken file no longer refuses channel posts. The dashboard approval queue reads the new field. (#58412)
 - A Keeper whose only Slack binding is a workspace's direct-messages row can read the `slack` lane with `keeper_surface_read`, and its Connected Surfaces list the row as "slack direct messages T…" (#58413). The direct-messages file is read only for a `slack` read, so a broken file does not loosen the checks on other labels; a read error shows as a presence failure. (#58413)
-- A shared artifact link can open as a rendered document page (#58414): the server renders HTML and Markdown behind the existing share setting with a sandboxed Content Security Policy and `no-store` responses, and the dashboard copies that rendered link. (#58414)
+- A shared artifact link can open as a rendered document page: the server renders HTML and Markdown behind the existing share setting with a sandboxed Content Security Policy and `no-store` responses, and the dashboard copies that rendered link. (#58414)
 - `Query.patchbayQueuedWakes` lists the wakes a saved patch's cables sent that are still pending in the receiving Keeper's queue. It is computed on each call from the schedule ledger and the Keeper queues, and stores nothing. A Keeper whose queue cannot be read is reported by name instead of counting as "none left" (#58416).
 - The Lanes flow rows say beside a Keeper or group how many cable wakes are still in its queue and since when ("큐에 남은 깨움 2건 · 3시간 전부터"), and the rack's wake log labels such a wake "Keeper 큐에 남음" instead of a delivered one. Until now both screens showed a cable as fired while its wake could sit in the queue for hours under a `succeeded` schedule. The queue lets go of a wake only when the turn that took it ends, so the words cover both a wake no turn has taken and one a running turn is reading (#58416).
 - `keeper_surface_react` reacts on Slack as well as Discord (#58419). It takes a required `surface` (`discord` or `slack`); a call without it is refused with the reason. Slack goes through `reactions.add` with the message `ts` and an emoji name (`thumbsup`, `thumbsup::skin-tone-2`; the `:thumbsup:` form from a message is accepted). A reaction reaches a bound channel, or the direct message a direct-messages row gave this turn, and the binding is read again after approval. `already_reacted` counts as done; a rate limit is waited out once when `Retry-After` fits the request timeout. A Slack turn's channel context now names `channel_id`, `thread_ts` and `message_id` (the message `ts`). (#58419)
@@ -86,6 +95,26 @@
 - GraphQL `Query.personalKeepers` lists the Keepers the signed-in person made: `keeperId`, `engineName`, `runtimeId` (null until the first assignment) and `readers` (`OWNER_ONLY` or `SHARED_POOL`). It answers what `GET /api/v1/auth/keepers` answers. Only a human `Admin` or `Worker` is admitted; a `Player` and a service are refused (#58457).
 - The Add-on rack and the top bar's Add-on menu draw each Add-on's category as a small glyph: before a module card's title, before the selected module's heading, and before each menu group's name. Hovering the glyph on a card names the category. An Add-on that declares no category gets the glyph of the uncategorized group (#58458).
 - A Steer (dashboard `⌘↵`, TUI `Alt+Enter`) that cut nothing now says why. The chat stream's RUN_STARTED interactive receipt carries `interruptSkipped` (`not_current`, `settling`, `maintenance_running`, `held_by_autonomous_turn`); the dashboard shows a notice per reason and the TUI shows a warning toast for every Steer that cut nothing, including a stale, paused or failed one. Native clients get the field through the regenerated wire types (#58462).
+- A Lane Add-on can receive signed webhooks on a named Patchbay output and send Task or Goal events from a bound action to an HTTPS receiver. The receiving Keeper can open the original signed input from its cable receipt (#58376).
+- A Keeper owner can provision credentials for a personal webhook installation. Each connection records its owner, port and signing key independently of other Keepers and plugins (#58376).
+- Operators can open a Fusion preset in Patchbay, edit the cables from individual panels to judges, and deliver the settled or degraded result to a Keeper or an installed webhook. Each input keeps its selected wiring through retries and restarts (#58406).
+- A Keeper's Slack answer carries feedback buttons under its last piece (#58474). A click increments `masc_slack_feedback_total{keeper, rating}` and writes one log line with the Keeper, the turn and the rating; nothing is stored and no turn starts. A click counts only when its channel belongs to the Keeper the button names (the channel row, else the workspace's direct-messages row), and only for masc's own buttons. A status, a notice, a turn without an answer and a message sent after Slack refused a stream call carry no buttons. (#58474)
+- GraphQL `Query.providerAccounts` lists a person's provider accounts and the Runtimes on them as typed values (an account kind enum, what blocks an account, and a model that is either known or unread with its reason), from the same data as `GET /api/v1/auth/provider-accounts`; it needs `owns_provider` and answers only the caller's own accounts (#58477).
+- `masc_msx_load` takes `sound_cartridge: "fmpac"` and plugs an FM-PAC into
+  slot 1, beside a cartridge or a disk game. The FM-PAC is built from an
+  operator-supplied `fmpac.rom` (16, 32 or 64 KB) in the MSX BIOS folder; a
+  load that asks for it without the file is refused with the file name and
+  folder. A load that does not ask is unchanged. Observations report
+  `sound_cartridge` (#58480).
+- **Lanes flow rows open a Keeper from its station**: a flow row was one
+  click target that opened the patch in the rack, so a Keeper named in a row
+  could only be opened by finding its card above the rows. The station of a
+  Keeper the roster holds is now a button that opens that Keeper's chat. A
+  group, an Add-on, a utility and a Keeper the roster does not hold stay
+  labels, and a click anywhere else in the row still opens the patch
+  (#58483).
+- GraphQL `Query.keeperAddonSubscriptions` lists the saved Add-on subscriptions (Keeper, run, installation, output, wake) of the Keepers the caller may read. It reads the subscription file and nothing else: no cursor, no producer binding, no subscription lock. A file that does not read as subscriptions is an error without the reason, not an empty list; it needs `CanReadState` (#58485).
+- The Keeper roster and the Keeper header mark the channel connectors each Keeper is bound through (Discord, iMessage, Slack, Telegram). A mark names its targets and its connection state in a tooltip, and a connector whose bindings cannot be read is named above the roster (#58487).
 
 ### Changed
 
@@ -98,6 +127,10 @@
 - A Slack turn marks its agent session `processing` through `agents.sessions.setStatus` and sets it back to `active` when the turn ends, including a turn cut off by a stop, a dashboard stop or a Steer (#58453). The old `assistant.threads.setStatus` call and its tool-name status text are gone. (#58453)
 - Claude Code and new Codex threads cut an over-capacity history on a grid of message numbers instead of every 60th atom: a cut lands on the first atom opened at or after a multiple of 120 unpinned messages. Pinned rows composed per request no longer move the grid (#58459).
 - The TUI personal Keepers list reads `Query.personalKeepers` instead of `GET /api/v1/auth/keepers`. A caller the server refuses now sees `decode error: <server message>` instead of `HTTP 403`, and a token that holds `manage_own_keeper` without `read_state` now gets HTTP 403 at `/graphql`, so the 403 notice names both scopes. Creating a Keeper still uses the REST route (#58460).
+- Patchbay records each cable that delivered a Keeper's input and the work that Keeper committed. Independent work can wake a Keeper again. A return through a cable with no new work emits `stalled` at the receiving module. The rack loads its patch templates from the server (#58362).
+- A Keeper's Slack reply is one Slack stream message (`chat.startStream`, `chat.appendStream`, `chat.stopStream`) instead of a draft edited with `chat.update` every 3 seconds (#58468). Each tool call shows as a task card that turns `complete` or `error` when the call ends; the answer goes on the same message when the turn ends, and text that turned into a tool call is never sent. A reply past Slack's 12,000-character markdown limit goes on in further messages in the thread instead of being cut. The pieces break between top-level blocks; a code block cut in two is closed at the end of one piece and opened again with its info string at the start of the next. The code-block tool trail under the reply is gone. (#58468)
+- A turn cut off by a stop, a dashboard stop or a Steer closes its open cards as `error` and stops its stream without waiting out a Slack rate limit (#58468). A turn that leaves no answer deletes every stream message it made. (#58468)
+- The TUI Accounts overlay reads the person's provider accounts and Runtimes from `Query.providerAccounts` instead of `GET /api/v1/auth/provider-accounts`. A caller the server refuses for `manage_own_provider` now shows `Provider accounts error: decode error: <server message>` instead of `HTTP 403`; a PAT without `read_state` is still refused at the `/graphql` entry with HTTP 403, and the 403 toast and banner name `read_state` (#58482).
 
 ### Fixed
 
@@ -139,16 +172,40 @@
   last line, and a patch whose modules are all joined is drawn as before
   (#58466).
 - A keeper turn cut by an operator Steer, a restart's stop or another exception still writes its turn record, keeping the request start the provider had accepted. The next turn starts there instead of falling back to an older, larger Librarian read point (RFC librarian-lifecycle §4.10 rule 2) (#58469).
+- A verifier verdict that completes a Patchbay Join now hands the selected evidence to Fusion. The engine persists the recipient before consuming the Join slots, so a receiver can recover the same request after a restart (#58362).
+- A Task move and its Patchbay event commit together, including both moves of an automatic start. Fusion receives the transition selected by a cable or Join after restart. Earlier queued requests recover their input from a completed audit row. If that row has been removed, Fusion reports the input as unresolvable. Keeper receipts and MCP backlog views keep the private evidence out of their responses (#58362).
+- An add-on action's completion carries the Task or Goal pointer of the event its act answered. A Join that waits for that Task's submission and the action's completion now releases, because both fill its slots under the same Task (#58362).
+- After a restart, a pending Task, Board or Goal observation can reach the original turn and group. Add-on and Fusion use durable receipts to recover work, including the exact Goal ledger row selected before rotation (#58362).
+- A Goal refresh whose add-on instance ended before the observation ran goes to the installation's next live instance. While none is live, the delivery waits with that reason. A started observation whose outcome is unknown stays in the engine's pending deliveries with that reason and is not sent again. A delivery that turns refused or unknown is logged once when it turns (#58362).
+- A Fusion request whose evidence cannot be read now stays queued and is read again on the next wake. Absent or changed evidence still ends it degraded. A created Task reaches the panel as its creation row, and a Task's Goal link no longer fails as a missing Goal revision (#58362).
+- The MSX BIOS folder is under the worker's own `--base-path` (its state
+  directory), not the operator's workspace. #58454's upgrade note placed
+  `cbios_music.rom` in `.masc/msx/bios/` without saying whose; a host-process
+  worker never read a file put in the operator's folder (#58480).
+- C-BIOS prints "Init ROM in slot: 3.1" on its text screen, which a disk boot
+  shows. A cartridge boot passes it while the bitmap logo is up, so it is not
+  visible there, as #58454's upgrade note implied (#58480).
+- Codex Keeper 턴이 지난 스레드를 지울 때 그 삭제를 기다리지 않고 끝나요. 삭제는 서버에서 따로 돌아서, 1~2분씩 새 메시지를 못 받던 일이 없어져요. (#58489)
 
 ### Documentation
 
-- Keeper tool descriptions and the shared Keeper prompt say how to recover when a tool is refused (#58418): before it runs, runs only partly, or leaves its effect unknown. They cover file path and match errors of Edit, Read, Write and Grep, Board identifier and comment limits, and Lane observation and blob reading. Call schemas, permissions, browser connection choice and Lane cursors are unchanged. (#58418)
+- Keeper tool descriptions and the shared Keeper prompt say how to recover when a tool is refused: before it runs, runs only partly, or leaves its effect unknown. They cover file path and match errors of Edit, Read, Write and Grep, Board identifier and comment limits, and Lane observation and blob reading. Call schemas, permissions, browser connection choice and Lane cursors are unchanged. (#58418)
 
 ### Internal
 
 - The model input ledger table names every position by message number and converts it with the openings of the list a request composes from, so a ledger outlives the list it was counted on. A request's end is the message just past its newest atom's opener, not its list's end, which holds the turn's carriers (#58436).
 - A Keeper turn reads the three message counts it keeps (where the last turn ended, where Memory has read to, and the first message a request sends) through the openings of the list in hand, so a count names the same atom on a list that does not start at message 0. Lists still start at message 0, so behaviour is unchanged (#58452).
 - Each Agent Core request logs `model_input_plan` with the time its demotion plans took, how many compositions ran them, the messages they walked below the demotion boundary and how many of those lie before the request's first sent atom. It measures whether planning only the sent atoms is worth a change, and goes away with that change (#58463).
+- The coding-eval harness turns off the isolated server's HTTPS listener, runs a
+  model that `config/runtime.toml` already binds with that binding unchanged,
+  gives a new binding its provider's `max-concurrent`, and reads SWE-bench
+  Verified from `SWE-bench/SWE-bench_Verified`, the dataset its pinned grader
+  expects (#58439).
+- A Keeper turn logs `checkpoint_load` with the wall time of its turn-start checkpoint load, the messages it decoded and its turn count, or why the load found nothing. It measures what a tail-only load would save before that change (#58475).
+
+### Performance
+
+- A Keeper request on a long history no longer spends seconds measuring old tool results it does not send: the demotion plan starts at the first atom the request carries. On production histories over 20,000 messages the plan took a median 4.5 s per request and up to 32 s, and 98.8% of the messages it walked lay before that atom. The `model_input_plan` log line now reports `planned_messages` and `skipped_messages` (#58491).
 
 ## [0.83.58] - 2026-12-11
 

@@ -205,7 +205,7 @@ PR 하나는 출력 20k 토큰 안이다. native stack 으로 쌓는다.
 | 0 | 이 RFC | 리뷰 |
 | 1 | `subtype`·`channel_type` 해석과 DM 턴 시작(1a), DM 연결 행 파일과 Keeper 찾기(1b), 문서 | DM 한 통이 DM 행의 Keeper 턴이 된다. 수정·삭제 이벤트는 ack 되고 턴이 없다 |
 | 2 | 연결 route·GraphQL·TUI 의 DM 행(2a-1), 대시보드 「DM 전체」(2a-2), surface post(2b-1), surface read·Connected Surfaces(2b-2) | 대시보드에서 연결하고, Keeper 가 그 DM 에 `keeper_surface_post` 로 글을 올린다 |
-| 2c | Slack 반응 도구(2c-1, §3.8), 커넥터 연결 bind·unbind 도구(2c-2, REST route 와 같은 `CanAdmin` 권한, 운영자 결정) | Keeper 가 DM 메시지에 반응을 단다. 운영자 권한을 가진 에이전트가 도구로 DM 행을 연결한다 |
+| 2c | Slack 반응 도구(§3.8) | Keeper 가 DM 메시지에 반응을 단다 |
 | 3 | 에이전트 이벤트, 정지. 화면 정보는 payload 를 받은 뒤 | 정지 버튼을 누르면 그 턴이 멈추고 세션이 `active` 가 된다 |
 | 4 | 스트리밍과 작업 카드, `assistant.threads.setStatus` 와 Slack tool trail 삭제 | 도구 3개를 부르는 턴에서 카드 3개가 완료로 바뀌고, 혼잣말이 보이지 않는다 |
 | 5 | 피드백 버튼 | 누른 피드백이 지표에 잡힌다 |

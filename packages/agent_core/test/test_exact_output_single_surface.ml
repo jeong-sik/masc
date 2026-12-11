@@ -2439,9 +2439,14 @@ let test_glm_http_capacity_classification () =
   run_case ~kind:Provider_config.OpenAI_compat ~status:`Bad_request ~body:overflow ~expected:EO.Invalid_request;
   run_case ~kind:Provider_config.Glm ~status:`Bad_request
     ~body:{|{"error":{"code":"1210","message":"Prompt exceeds max length"}}|} ~expected:EO.Invalid_request;
+  (* The code in this list stays one the catalog classes as invalid_request.
+     1261 does not: #54186 moved it to [run_context_overflow_case] above,
+     because the codec types it as [Provider_context_overflow]. Leaving 1261
+     here made the third body unreachable for the refusal match, so the case
+     failed with "GLM HTTP refusal lost its typed cause or evidence". *)
   List.iter (fun body ->
     run_case ~kind:Provider_config.Glm ~status:`Bad_request ~body ~expected:EO.Invalid_request)
-    [ {|[]|}; {|{"error":"oops"}|}; {|{"error":{"code":"1261","message":7}}|} ]
+    [ {|[]|}; {|{"error":"oops"}|}; {|{"error":{"code":"1210","message":7}}|} ]
 ;;
 
 let () =

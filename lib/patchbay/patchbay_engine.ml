@@ -807,6 +807,30 @@ let is_patch_stalled_fact = function
   | Patchbay_signal.Schedule_tick _ ->
       false
 
+(* The Keeper a schedule tick is for, or [None] for every other fact. *)
+let schedule_tick_keeper = function
+  | Patchbay_signal.Schedule_tick { keeper_name; _ } -> Some keeper_name
+  | Patchbay_signal.Tool_called _
+  | Patchbay_signal.Tool_succeeded _
+  | Patchbay_signal.Tool_failed _
+  | Patchbay_signal.Turn_closed
+  | Patchbay_signal.Task_submitted
+  | Patchbay_signal.Task_created
+  | Patchbay_signal.Task_transitioned _
+  | Patchbay_signal.Goal_phase_changed _
+  | Patchbay_signal.Goal_criterion_reviewed
+  | Patchbay_signal.Verification_verdict _
+  | Patchbay_signal.Addon_output_committed _
+  | Patchbay_signal.Addon_action_completed _
+  | Patchbay_signal.Fusion_finished _
+  | Patchbay_signal.Group_all_idle
+  | Patchbay_signal.Patch_stalled
+  | Patchbay_signal.Barrier_released ->
+      None
+
+let is_keeper_inbox port =
+  Patchbay_first_class.equal_in_port port Patchbay_first_class.In_keeper_inbox
+
 let dedup_roster_members members =
   let rec loop seen acc = function
     | [] -> List.rev acc
@@ -1124,7 +1148,21 @@ let check_sample_hold ?(returned = false) st ~patch_id ~(cable : Patchbay_signal
          Avoid keeping a sample-hold row for every tick. *)
       `Deliver None
   | Patch_stalled -> if returned then `Quiet else `Deliver None
-  | _ ->
+  | Patchbay_signal.Tool_called _
+  | Patchbay_signal.Tool_succeeded _
+  | Patchbay_signal.Tool_failed _
+  | Patchbay_signal.Turn_closed
+  | Patchbay_signal.Task_submitted
+  | Patchbay_signal.Task_created
+  | Patchbay_signal.Task_transitioned _
+  | Patchbay_signal.Goal_phase_changed _
+  | Patchbay_signal.Goal_criterion_reviewed
+  | Patchbay_signal.Verification_verdict _
+  | Patchbay_signal.Addon_output_committed _
+  | Patchbay_signal.Addon_action_completed _
+  | Patchbay_signal.Fusion_finished _
+  | Patchbay_signal.Group_all_idle
+  | Patchbay_signal.Barrier_released ->
       let kind = wake_target_kind cable.to_jack.target in
       let causal_wake = env.causes <> [] && kind = Patchbay_wake_laws.Turn_bearing
                         && cable.wake <> Patchbay_first_class.Wake_carry in
@@ -1272,11 +1310,12 @@ let source_matches ~require_membership ~eval_gate ~heard_addrs ~stalled_only (en
     if stalled_only then Patchbay_first_class.equal_out_port c.from_jack.port Patchbay_first_class.Out_stalled
     else Patchbay_signal.out_port_matches_fact c.from_jack.port env.fact in
   let recipient_ok =
-    match env.fact, c.to_jack.target, c.to_jack.port with
-    | Schedule_tick { keeper_name; _ }, Mod_keeper recipient, In_keeper_inbox ->
-        String.equal keeper_name recipient
-    | Schedule_tick _, _, _ -> false
-    | _ -> true
+    match schedule_tick_keeper env.fact with
+    | None -> true
+    | Some keeper_name ->
+        is_keeper_inbox c.to_jack.port
+        && Patchbay_first_class.equal_module_addr c.to_jack.target
+             (Patchbay_first_class.Mod_keeper keeper_name)
   in
   port_ok && recipient_ok && Patchbay_signal.filter_matches_envelope c.filter env
   && (match c.from_jack.owner with

@@ -820,22 +820,36 @@ let splice_feedback_default_wake ~(orig : BL.cable_edge) ~in_fb ~out_fb =
 (* Compatibility & Schmitt-trigger hysteresis snap resolution                *)
 (* ------------------------------------------------------------------------- *)
 
-let schedule_subject_is_visible (ctx : patch_context) = function
-  | Drag_module_bound (FC.Mod_schedule id as source)
-  | Drag_cable_from_card (FC.Mod_schedule id as source)
-  | Drag_cable_from_jack { FC.owner = (FC.Mod_schedule id as source); _ } ->
-      List.mem id ctx.known_schedules
-      || List.exists (FC.equal_module_addr source) ctx.mounted
-      || List.exists
-           (fun (bay : BL.bay_pin) ->
-             List.exists (FC.equal_module_addr source) bay.modules)
-           ctx.bays
-      || List.exists
-           (fun (c : BL.cable_edge) -> FC.equal_module_addr source c.BL.from_jack.FC.owner)
-           ctx.cables
-  | Drag_module_bound _ | Drag_module_template _ | Drag_cable_from_card _
-  | Drag_cable_from_jack _ ->
-      true
+(* The module a drag starts from; a template has none yet. *)
+let drag_source = function
+  | Drag_module_bound source | Drag_cable_from_card source
+  | Drag_cable_from_jack { FC.owner = source; _ } ->
+      Some source
+  | Drag_module_template _ -> None
+
+let schedule_id_of_module = function
+  | FC.Mod_schedule id -> Some id
+  | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
+  | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_addon _
+  | FC.Mod_tool _ | FC.Mod_utility _ ->
+      None
+
+let schedule_subject_is_visible (ctx : patch_context) subject =
+  match drag_source subject with
+  | None -> true
+  | Some source -> (
+      match schedule_id_of_module source with
+      | None -> true
+      | Some id ->
+          List.mem id ctx.known_schedules
+          || List.exists (FC.equal_module_addr source) ctx.mounted
+          || List.exists
+               (fun (bay : BL.bay_pin) ->
+                 List.exists (FC.equal_module_addr source) bay.modules)
+               ctx.bays
+          || List.exists
+               (fun (c : BL.cable_edge) -> FC.equal_module_addr source c.BL.from_jack.FC.owner)
+               ctx.cables)
 
 let evaluate_target_compatibility ~(ctx : patch_context)
     ~(subject : drag_subject) (target : snap_target) =

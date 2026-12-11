@@ -3,11 +3,15 @@ import { html } from '../../lib/html'
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { authSession, canAccessMemberWorkspace, isEpochCurrent, resolveWorkspaceUrl } from '../../core/auth'
-import { getObserverSseInstanceId, observerSseInstanceId } from '../../core/observer'
-import { apiMutate } from '../../core/transport'
+import { getObserverSseInstanceId, observerSseInstanceId, subscribeObserverFrames } from '../../core/observer'
+import { apiGet, apiMutate } from '../../core/transport'
+import { formatTimeHms } from '../../lib/format-time'
 import { isObserverInstance, OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout } from '../../lib/observer-protocol'
 import { isSseResponse, readSse, scheduleSseRetry } from '../../lib/sse-reader'
 import { isJsonRecord } from '../../lib/wire-decode'
+import {
+  decodeActionFeed, decodeSeat, isSeatChange, screenFit, seatLine, SHOWN_ACTIONS, type ActionFeed, type Seat,
+} from './machine-spectator-facts'
 
 export const machineStreamSources = [
   { id: 'dos', label: 'DOS', addonId: 'dos-machine', captureKind: 'dos_capture' },
@@ -19,18 +23,19 @@ export type MachineStreamSource = typeof machineStreamSources[number]
 type DisplayedFrame = 'empty' | 'live' | 'retained'
 
 type Frame =
-  | { readonly kind: 'no_machine' }
-  | { readonly kind: 'changed' }
+  | { readonly kind: 'no_machine'; readonly feed: ActionFeed }
+  | { readonly kind: 'changed'; readonly feed: ActionFeed }
 
 // A frame event names the screen's PNG blob and size; it carries no pixels.
 function decodeFrame(value: unknown, source: MachineStreamSource): Frame {
   if (isJsonRecord(value) && value.source_kind === source.captureKind) {
-    if (value.state === 'no_machine') return { kind: value.state }
+    // The feed outlives an eject, so the watcher still sees who ejected.
+    if (value.state === 'no_machine') return { kind: value.state, feed: decodeActionFeed(value.activity) }
     const { state, change_count: count, incarnation, screen } = value
     if (state === 'changed' && typeof count === 'number' && Number.isSafeInteger(count) && count >= 0
       && typeof incarnation === 'string' && incarnation.length > 0 && isJsonRecord(screen)
       && screen.format === 'png' && isJsonRecord(screen.png)) {
-      return { kind: state }
+      return { kind: state, feed: decodeActionFeed(value.activity) }
     }
   }
   throw new Error('머신 화면 응답을 읽을 수 없습니다.')
@@ -98,6 +103,18 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
   const displayedFrame = useSignal<DisplayedFrame>('empty')
   const [inputStatus, setInputStatus] = useState('')
   const [sending, setSending] = useState(false)
+  const [feed, setFeed] = useState<ActionFeed>({ kind: 'none' })
+  const [seat, setSeat] = useState<Seat>({ kind: 'unread' })
+  const [frameWidth, setFrameWidth] = useState<number | null>(null)
+  const [available, setAvailable] = useState<number | null>(null)
+  const [fullscreen, setFullscreen] = useState(false)
+  const stage = useRef<HTMLDivElement>(null)
+  const seatReads = useRef(0)
+  const seatReading = useRef(false)
+  const seatAgain = useRef(false)
+  const mounted = useRef(true)
+  // The width the frame is drawn at now; see [screenFit].
+  const shownWidth = useRef(0)
   const inFlight = useRef<string | null>(null)
   const unsent = useRef<string[]>([])
   const reportInput = (line: string) => setInputStatus(unsent.current.length === 0
@@ -136,9 +153,64 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
     void sendInput('/api/v1/' + source.id + '/press', { keys: [key] }, key)
   }
 
-  const releaseController = () => {
-    if (displayedFrame.peek() !== 'empty') void sendInput('/api/v1/dos/pass', {}, '컨트롤러 놓기')
+  // Only DOS has a controller. Its holder is read again whenever the screen
+  // moves, when the server says the controller may have changed hands, and
+  // after this page lets the controller go. One read runs at a time: a GET
+  // in flight answers any other GET of the same path, so a read asked for
+  // meanwhile starts when it ends. A frame cleared since drops the answer.
+  const readSeat = async (): Promise<void> => {
+    if (source.id !== 'dos') return
+    if (seatReading.current) {
+      seatAgain.current = true
+      return
+    }
+    seatReading.current = true
+    const read = ++seatReads.current
+    const result = await apiGet<unknown>('/api/v1/play/seat')
+    seatReading.current = false
+    if (!mounted.current || !isEpochCurrent(epoch)) return
+    if (read === seatReads.current) setSeat(result.ok ? decodeSeat(result.value) : { kind: 'unreadable' })
+    if (seatAgain.current) {
+      seatAgain.current = false
+      void readSeat()
+    }
   }
+
+  const releaseController = () => {
+    if (displayedFrame.peek() !== 'empty') {
+      void sendInput('/api/v1/dos/pass', {}, '컨트롤러 놓기').then(() => readSeat())
+    }
+  }
+
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+
+  useEffect(() => {
+    if (source.id !== 'dos') return
+    return subscribeObserverFrames((frame) => {
+      if (isSeatChange(frame.data) && displayedFrame.peek() !== 'empty') void readSeat()
+    })
+  }, [source, epoch])
+
+  useEffect(() => {
+    const element = stage.current
+    if (!element || typeof ResizeObserver !== 'function') return
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setAvailable(Math.floor(entry.contentRect.width))
+    })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    const document = canvas.current?.ownerDocument
+    if (!document) return
+    const follow = () => setFullscreen(document.fullscreenElement === canvas.current)
+    document.addEventListener('fullscreenchange', follow)
+    return () => document.removeEventListener('fullscreenchange', follow)
+  }, [])
 
   useEffect(() => {
     if (!canAccessMemberWorkspace(authSession.peek())) {
@@ -163,6 +235,9 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
         if (ownerDocument.fullscreenElement === screen) void ownerDocument.exitFullscreen?.().catch(() => {})
       }
       displayedFrame.value = 'empty'
+      setFeed({ kind: 'none' })
+      seatReads.current += 1
+      setSeat({ kind: 'unread' })
     }
     const stopForScopeChange = () => {
       clearFrame()
@@ -221,6 +296,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
           retryAttempt = 0
           if (frame.kind === 'no_machine') {
             clearFrame()
+            setFeed(frame.feed)
             setStatus('현재 실행 중인 머신이 없습니다.')
           } else {
             const turn = ++publication
@@ -231,6 +307,9 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
                 drawFrame(canvas.current, bitmap)
                 displayedFrame.value = 'live'
                 setStatus('실시간 관전')
+                setFrameWidth(bitmap.width)
+                setFeed(frame.feed)
+                void readSeat()
               } finally {
                 bitmap.close()
               }
@@ -257,10 +336,22 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
 
   const hasFrame = displayedFrame.value !== 'empty'
   const canPress = displayedFrame.value === 'live'
+  const fit = available !== null && available > 0 && frameWidth !== null && frameWidth > 0
+    ? screenFit(available, frameWidth, shownWidth.current) : null
+  const fitWidth = fit !== null && fit.crisp ? fit.width : 0
+  useEffect(() => { shownWidth.current = fitWidth }, [fitWidth])
+  const holder = seatLine(seat)
+  const shownFeed = feed.kind === 'unreadable' || (feed.kind === 'entries' && feed.entries.length > 0)
   return html`
-    <div>
+    <div style=${{ display: 'grid', gap: 'var(--sp-2)' }}>
       <div className="wka-h">
-        <span role="status" style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>${status}</span>
+        <span style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)' }}>
+          <span aria-hidden="true" style=${{
+            width: '8px', height: '8px', flex: 'none', borderRadius: 'var(--radius-circle)',
+            background: canPress ? 'var(--ok)' : hasFrame ? 'var(--warn)' : 'var(--fg-3)',
+          }} />
+          <span role="status" style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>${status}</span>
+        </span>
         ${hasFrame && typeof canvas.current?.requestFullscreen === 'function' && html`
           <button type="button" className="btn-ghost" onClick=${() => {
             void canvas.current?.requestFullscreen().catch(() => {
@@ -269,16 +360,26 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
           }}>전체 화면</button>
         `}
       </div>
-      <canvas ref=${canvas} hidden=${!hasFrame} tabIndex=${0}
-        aria-label=${source.label + ' 실시간 화면'}
-        onKeyDown=${(event: ReactKeyboardEvent) => {
-          if (displayedFrame.peek() !== 'live') return
-          const key = machineKey(event)
-          if (key === null) return
-          event.preventDefault()
-          if (!event.repeat) press(key)
-        }}
-        style=${{ width: '100%', height: 'auto', objectFit: 'contain', imageRendering: 'pixelated', background: 'black' }} />
+      <div ref=${stage} hidden=${!hasFrame}
+        style=${{ background: 'black', borderRadius: 'var(--radius-sm)', overflow: 'hidden' }}>
+        <canvas ref=${canvas} hidden=${!hasFrame} tabIndex=${0}
+          aria-label=${source.label + ' 실시간 화면'}
+          onKeyDown=${(event: ReactKeyboardEvent) => {
+            if (displayedFrame.peek() !== 'live') return
+            const key = machineKey(event)
+            if (key === null) return
+            event.preventDefault()
+            if (!event.repeat) press(key)
+          }}
+          style=${{
+            display: 'block', margin: '0 auto', height: 'auto', background: 'black',
+            width: fit === null || !fit.crisp ? '100%' : fit.width + 'px',
+            imageRendering: fit !== null && !fit.crisp && !fullscreen ? 'auto' : 'pixelated',
+          }} />
+      </div>
+      ${hasFrame && holder !== null && html`
+        <div style=${{ fontSize: 'var(--fs-12)' }}>${holder}</div>
+      `}
       ${hasFrame && html`
         <div role="group" aria-label=${source.label + ' 키 입력'} style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
           ${padKeys.map(([label, key]) => html`
@@ -294,6 +395,24 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
         `}
       `}
       <div aria-live="polite" style=${{ fontSize: 'var(--fs-12)' }}>${inputStatus}</div>
+      ${shownFeed && html`
+        <section aria-label=${source.label + ' 최근 기록'} style=${{ display: 'grid', gap: 'var(--sp-1)' }}>
+          <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>최근 기록</div>
+          ${feed.kind === 'entries'
+            ? html`
+              <ol style=${{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: '2px', fontSize: 'var(--fs-12)' }}>
+                ${feed.entries.slice(0, SHOWN_ACTIONS).map((entry, index) => html`
+                  <li key=${index}>
+                    <time dateTime=${new Date(entry.at * 1000).toISOString()}
+                      style=${{ color: 'var(--fg-3)', fontVariantNumeric: 'tabular-nums' }}>${formatTimeHms(entry.at)}</time>
+                    ${' ' + entry.who + ' · ' + entry.action}
+                  </li>
+                `)}
+              </ol>
+            `
+            : html`<div style=${{ fontSize: 'var(--fs-12)' }}>최근 기록을 읽지 못했습니다.</div>`}
+        </section>
+      `}
     </div>
   `
 }

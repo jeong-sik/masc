@@ -261,6 +261,16 @@ val step_trigger :
     cable. The target's [Out_stalled] fires on the transition into the held
     value. Carry has no active visit and cannot start the escape path. *)
 
+val has_pending_group_inputs : state -> bool
+
+val reconcile_group_inboxes :
+  observed:state -> rosters:group_roster list -> unreadable_members:string list ->
+  ?idle_group:Patchbay_first_class.slug -> now:float -> state -> state
+(** Reconsider entries present before reading the roster. If every possible
+    recipient has already consumed the root, retire its entry and stage the
+    group's stall in the same state. Empty groups and passively carried
+    inputs keep their pending entries. *)
+
 val drain_group_on_member_idle :
   group_id:Patchbay_first_class.slug ->
   keeper_name:string ->

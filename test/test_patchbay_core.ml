@@ -2003,6 +2003,32 @@ exclude_actor = false
   Alcotest.(check (list string)) "an already visited idle Keeper cannot steal the work" [] (woke_keepers effects);
   let pending, stolen = drain_group_on_member_idle ~group_id:gid ~keeper_name:"a" pending in
   Alcotest.(check bool) "queued event waits for the eligible member" true (Option.is_none stolen);
+  let survivors = [{group_id = gid; members = ["a", Member_idle]}] in
+  let reconcile ~rosters ~unreadable_members observed current =
+    reconcile_group_inboxes ~observed ~rosters ~unreadable_members ~now:2. current in
+  let queued st = List.length (group_inbox st ~group_id:gid) in
+  Alcotest.(check int) "an empty group can still acquire a recipient" 1
+    (queued (reconcile ~rosters:[{group_id=gid; members=[]}] ~unreadable_members:[] pending pending));
+  Alcotest.(check int) "an unreadable eligible declaration is preserved" 1
+    (queued (reconcile ~rosters:survivors ~unreadable_members:["b"] pending pending));
+  let later, _ = step (roster Member_busy Member_busy) pending (call "b" "unrelated" []) in
+  let later = reconcile ~rosters:survivors ~unreadable_members:[] pending later in
+  Alcotest.(check int) "another pending input remains available" 1 (queued later);
+  let _, ready_for_a = drain_group_on_member_idle ~group_id:gid ~keeper_name:"a" later in
+  ignore (admitted_wake "a" (Option.to_list ready_for_a));
+  let retired = reconcile ~rosters:survivors ~unreadable_members:[] pending pending in
+  Alcotest.(check int) "the departed last eligible member leaves no undrainable entry" 0 (queued retired);
+  let persisted = Result.get_ok (state_of_yojson (state_to_yojson retired)) in
+  let persisted = reconcile ~rosters:survivors ~unreadable_members:[] persisted persisted in
+  let stall = Option.get (first_source persisted) in
+  Alcotest.(check bool) "durable stall belongs to the actual group" true
+    (stall.envelope.fact = Patchbay_signal.Patch_stalled && stall.envelope.source = Patchbay_first_class.Mod_group gid);
+  let after = Option.get (take_source persisted stall.sequence) in
+  let idle = Option.get (first_source after) in
+  Alcotest.(check bool) "retiring the last pending input releases all_idle with its roots" true
+    (idle.envelope.fact = Patchbay_signal.Group_all_idle && idle.envelope.causes <> []);
+  Alcotest.(check bool) "reconciliation emits each edge once" true
+    (Option.is_none (first_source (Option.get (take_source after idle.sequence))));
   let _, ready = drain_group_on_member_idle ~group_id:gid ~keeper_name:"b" pending in
   ignore (admitted_wake "b" (Option.to_list ready));
   let state, second = step both state (call "a" "first-tool" from_a) in

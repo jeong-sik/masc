@@ -657,7 +657,7 @@ let goal_phase_of_input (env : Patchbay_signal.trigger_envelope) =
   | Addon_action_completed _ | Group_all_idle | Patch_stalled | Barrier_released
   | Quorum_settled -> None
 
-let announcement_key ~patch_id (cable : Patchbay_signal.cable) env =
+let stall_key ~patch_id ~cable_id ~target env =
   let channel =
     match env.Patchbay_signal.causes with
     | [] ->
@@ -666,9 +666,23 @@ let announcement_key ~patch_id (cable : Patchbay_signal.cable) env =
          | Some phase -> `List [`String "goal_phase"; `String env.subject_key;
                                 `String (Patchbay_signal.goal_phase_to_string phase)])
     | _ :: _ -> `List [`String "target"; `String
-        (Patchbay_first_class.module_addr_to_string cable.to_jack.target)]
+        (Patchbay_first_class.module_addr_to_string target)]
   in
-  patch_id, cable.id, Yojson.Safe.to_string channel
+  patch_id, cable_id, Yojson.Safe.to_string channel
+
+let announcement_key ~patch_id (cable : Patchbay_signal.cable) env =
+  stall_key ~patch_id ~cable_id:cable.id ~target:cable.to_jack.target env
+
+let announce_stall st ~patch_id ~cable_id ~target ~source env =
+  let value = hold_value env in
+  let key = stall_key ~patch_id ~cable_id ~target env in
+  if Scoped_map.find_opt key st.stall_announcements = Some value then st, None
+  else
+    let id = Yojson.Safe.to_string (`List [`String patch_id; `String cable_id; `String value]) in
+    let stalled = { env with Patchbay_signal.causes = roots_of_event env;
+        event_id = "stalled-" ^ Agent_core_sha256.(digest_string id |> to_hex);
+        source; fact = Patchbay_signal.Patch_stalled } in
+    { st with stall_announcements = Scoped_map.add key value st.stall_announcements }, Some stalled
 
 let wake_target_kind = function
   | Patchbay_first_class.Mod_keeper _ | Patchbay_first_class.Mod_group _ ->
@@ -913,32 +927,18 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
   and emit_stalled_for_cable ~allow_stall_route ~stall_source ~patch_id st
       ~(cable : Patchbay_signal.cable) ~(env : Patchbay_signal.trigger_envelope)
       =
-    let value = hold_value env in
-    let key = announcement_key ~patch_id cable env in
-    let st1 = { st with stall_announcements = Scoped_map.add key value st.stall_announcements } in
-    let stalled_env : Patchbay_signal.trigger_envelope =
-      { causes = roots_of_event env;
-        event_id = "stalled-" ^ Agent_core_sha256.(digest_string
-          (Yojson.Safe.to_string (`List [`String patch_id; `String cable.id; `String value])) |> to_hex);
-        source = (match wake_target_kind cable.to_jack.target with
-          | Patchbay_wake_laws.Turn_bearing -> cable.to_jack.target
-          | Patchbay_wake_laws.Turnless -> stall_source);
-        subject_key = env.subject_key;
-        fact = Patchbay_signal.Patch_stalled;
-        refs = env.refs;
-        actor = env.actor;
-      }
-    in
-    Hashtbl.replace derived_subjects stalled_env.event_id (subject_of_event env);
-    let derived_fx = [ Emit_derived_trigger stalled_env ] in
-    if allow_stall_route then
-      let st2, routed_fx =
-        route_envelope ~allow_stall_route:false ~stalled_only:true st1
-          stalled_env
-      in
-      (st2, derived_fx @ routed_fx)
-    else
-      (st1, derived_fx)
+    let target = cable.to_jack.target in
+    let source = match wake_target_kind target with
+      | Patchbay_wake_laws.Turn_bearing -> target
+      | Patchbay_wake_laws.Turnless -> stall_source in
+    match announce_stall st ~patch_id ~cable_id:cable.id ~target ~source env with
+    | next, None -> next, []
+    | next, Some stalled ->
+        Hashtbl.replace derived_subjects stalled.event_id (subject_of_event env);
+        if allow_stall_route then
+          let next, routed = route_envelope ~allow_stall_route:false ~stalled_only:true next stalled in
+          next, Emit_derived_trigger stalled :: routed
+        else next, [ Emit_derived_trigger stalled ]
   and route_from_utility_port ~allow_stall_route ~stall_source
       ~visited_utilities ~(patch : Patchbay_toml.patch_doc) ~utility_id ~port st
       env =
@@ -1486,6 +1486,55 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
         initial_env
   in
   (final_st, merge_wake_effects raw_fx)
+
+let has_pending_group_inputs st = not (Group_map.is_empty st.group_inboxes)
+
+module Inbox_ids = Set.Make (String)
+
+let reconcile_group_inboxes ~observed ~rosters ~unreadable_members ?idle_group ~now st =
+  let settle_group next (roster : group_roster) =
+    let gid = roster.group_id in
+    let previous = group_inbox observed ~group_id:gid
+      |> List.to_seq |> Seq.map (fun (item : group_inbox_item) -> item.item_id) |> Inbox_ids.of_seq in
+    let can_settle (item : group_inbox_item) =
+      let possible name = item.exclude_actor <> Some name in
+      let members = List.filter_map (fun (name, _) -> if possible name then Some name else None) roster.members in
+      let visited name = all_roots_returned ~patch_id:item.patch_id ~cable_id:item.cable_id
+          ~recipient:name item.envelope in
+      item.wake <> Patchbay_first_class.Wake_carry && item.envelope.causes <> []
+      && members <> [] && List.for_all visited members
+      && List.for_all (fun name -> not (possible name) || visited name) unreadable_members
+    in
+    let exhausted, waiting = List.partition (fun (item : group_inbox_item) ->
+        Inbox_ids.mem item.item_id previous && can_settle item)
+        (group_inbox next ~group_id:gid) in
+    match exhausted with
+    | [] -> next
+    | _ :: _ ->
+        let group_inboxes = match waiting with
+          | [] -> Group_map.remove gid next.group_inboxes
+          | _ :: _ -> Group_map.add gid waiting next.group_inboxes in
+        let source = Patchbay_first_class.Mod_group gid in
+        let next = List.fold_left (fun acc (item : group_inbox_item) ->
+            match announce_stall acc ~patch_id:item.patch_id ~cable_id:item.cable_id
+                    ~target:source ~source item.envelope with
+            | updated, None -> updated
+            | updated, Some stalled -> enqueue_source updated ~now ~owner:Owner_in_backlog stalled)
+          { next with group_inboxes } exhausted in
+        (* The ordinary idle observer owns its group's simultaneous idle edge. *)
+        if waiting <> [] || idle_group = Some gid || unreadable_members <> []
+           || not (List.for_all (fun (_, status) -> status = Member_idle) roster.members)
+        then next
+        else
+          let ids = List.map (fun (item : group_inbox_item) -> `String item.item_id) exhausted in
+          let event_id = "idle-" ^ Agent_core_sha256.(digest_string
+            (Yojson.Safe.to_string (`List [ `String (Patchbay_first_class.slug_to_string gid); `List ids ])) |> to_hex) in
+          let event = Patchbay_producer.envelope (Group_all_idle {event_id; group_id=gid}) in
+          let causes = List.concat_map (fun (item : group_inbox_item) -> roots_of_event item.envelope) exhausted
+              |> List.sort_uniq Stdlib.compare in
+          enqueue_source next ~now ~owner:(Owner_at_event None) {event with causes}
+  in
+  List.fold_left settle_group st rosters
 
 let drain_group_on_member_idle ~group_id ~keeper_name ?now_unix st =
   let items = group_inbox st ~group_id in

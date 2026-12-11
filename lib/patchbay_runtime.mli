@@ -100,6 +100,9 @@ val emit_goal_row :
 (** The sequential Goal ledger producer's entrypoint. The last routed row and
     its pending deliveries commit together before its separate cursor is acknowledged. *)
 
+val on_group_membership_changed : config:Workspace.config -> unit
+(** Reconsider durable group inputs after an authoritative membership change. *)
+
 val on_keeper_idle :
   config:Workspace.config -> ?now:float -> ?causes:Patchbay_signal.causal_root list -> keeper_name:string -> unit -> unit
 (** Drain at most one eligible pending work-stealing inbox item for

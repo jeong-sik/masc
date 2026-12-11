@@ -600,6 +600,7 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
   Host_disk_observer.install ~state ~sw ~clock;
   (* Open pull requests of the registered GitHub repositories, read
      with the server's declared token file and held in memory only. *)
+  Server_keeper_code_progress.install ();
   Server_repository_pulls.start
     ~sw
     ~clock

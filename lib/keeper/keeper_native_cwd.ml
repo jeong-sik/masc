@@ -175,3 +175,29 @@ let muse_home ~config_dir ~base_path ~keeper_name =
   catching_file_errors (fun () ->
     private_folder ~config_dir ~base_path ~keeper_name ~what:"Muse home" ~folder:muse_homes)
 ;;
+
+let existing_private_workspaces ~config_dir ~base_path ~keeper_name =
+  catching_file_errors (fun () ->
+    match config_dir with
+    | None -> Ok []
+    | Some root when Filename.is_relative root -> Error "official client config directory is relative"
+    | Some root ->
+      let canonical_base = Unix.realpath base_path in
+      let root = Fs_compat.realpath_lenient root in
+      if reaches ~dir:canonical_base root then Error "official client config directory is inside the workspace"
+      else
+        List.fold_left (fun result client ->
+          match result with
+          | Error _ as error -> error
+          | Ok paths ->
+            let path = List.fold_left Filename.concat root
+              [official_clients_dirname;sha256_hex canonical_base;private_workspaces client;sha256_hex keeper_name] in
+            match Unix.lstat path with
+            | exception Unix.Unix_error (Unix.ENOENT,_,_) -> Ok paths
+            | stat ->
+              if stat.Unix.st_kind <> Unix.S_DIR || stat.Unix.st_uid <> Unix.geteuid ()
+              then Error "official client workspace is not an owned directory"
+              else if not (String.equal (Unix.realpath path) path)
+              then Error "official client workspace traverses a symbolic link"
+              else Ok (path::paths)) (Ok []) [Codex_app_server;Acp])
+;;

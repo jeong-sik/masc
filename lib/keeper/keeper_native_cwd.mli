@@ -55,3 +55,10 @@ val muse_home
     across starts, so the host's sessions stay where a resumed session looks.
     The host's start places the links to the operator's sign-in in it
     ({!Runtime_muse_home.prepare}). *)
+
+val existing_private_workspaces :
+  config_dir:string option -> base_path:string -> keeper_name:string ->
+  (string list, string) result
+(** Read the already existing official-client workspaces without creating a
+    directory, changing permissions or following a symlink. Missing client
+    folders are absent; unreadable or non-owned folders remain errors. *)

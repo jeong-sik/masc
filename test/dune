@@ -5585,3 +5585,5 @@
  (action (run python3 -I %{dep:../scripts/tests/test_mcp_http_wire.py})))
 (include stanzas/test_runtime_standing_laws.inc)
 (include stanzas/test_runtime_standing_projection.inc)
+
+(include stanzas/test_keeper_code_progress.inc)

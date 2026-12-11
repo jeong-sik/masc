@@ -2202,7 +2202,7 @@ wake = "now"
   let check_prog label st expected =
     let got =
       Patchbay_engine.join_progress ~patches st ~patch_id:"utilities-e2e"
-        ~utility_id:(must_id "release-join") ~subject:(Patchbay_engine.Named_subject "rel-1")
+        ~utility_id:(must_id "release-join") ~subject:(Patchbay_engine.Referenced_subject (Patchbay_first_class.Task_ref, "rel-1"))
     in
     Alcotest.(check (pair int int)) label expected got
   in
@@ -2898,15 +2898,15 @@ wake = "now"
   Alcotest.(check (pair int int))
     "patch-one join 1/2" (1, 2)
     (Patchbay_engine.join_progress ~patches st1 ~patch_id:"patch-one"
-       ~utility_id:(must_id "j") ~subject:(Patchbay_engine.Named_subject "s1"));
+       ~utility_id:(must_id "j") ~subject:(Patchbay_engine.Referenced_subject (Patchbay_first_class.Task_ref, "s1")));
   Alcotest.(check (pair int int))
     "patch-two join 1/2" (1, 2)
     (Patchbay_engine.join_progress ~patches st1 ~patch_id:"patch-two"
-       ~utility_id:(must_id "j") ~subject:(Patchbay_engine.Named_subject "s1"));
+       ~utility_id:(must_id "j") ~subject:(Patchbay_engine.Referenced_subject (Patchbay_first_class.Task_ref, "s1")));
   Alcotest.(check (pair int int))
     "disabled patch join returns 0/0" (0, 0)
     (Patchbay_engine.join_progress ~patches st1 ~patch_id:"patch-off"
-       ~utility_id:(must_id "j") ~subject:(Patchbay_engine.Named_subject "s1"));
+       ~utility_id:(must_id "j") ~subject:(Patchbay_engine.Referenced_subject (Patchbay_first_class.Task_ref, "s1")));
   (* Derived Patch_stalled does NOT re-wake Out_all cable 'c-all' *)
   let _, fx_dup =
     Patchbay_engine.step_trigger ~patches:[ p1 ] ~eval_gate ~rosters:[]

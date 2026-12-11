@@ -46,6 +46,23 @@ let binding_store =
     ~binding_audit_path ~binding_audit_read_path:binding_audit_path
     ~guild_id_field:Store.Omit
 
+(* Direct-message rows have their own file and lock; the audit log is the
+   channel bindings' one, so an operator reads every Slack binding change in
+   one place. The file is not overridable: no test or deployment needs it
+   anywhere but beside the channel bindings' default. *)
+let direct_messages_path () =
+  Filename.concat
+    (Common.connector_state_dir_of_base
+       ~base_path:(Env_config_core.base_path ()) Common.Connector_slack)
+    Channel_gate_slack_dm_binding.filename
+
+let direct_messages_store =
+  Store.create ~connector_id
+    ~binding_store_path:direct_messages_path
+    ~binding_store_read_path:direct_messages_path
+    ~binding_audit_path ~binding_audit_read_path:binding_audit_path
+    ~guild_id_field:Store.Omit
+
 let read_bindings_result () = Store.read_bindings_result binding_store
 let read_recent_audit ~limit = Store.read_recent_audit binding_store ~limit
 
@@ -283,17 +300,35 @@ let unbind_if_keeper ~channel_id ~expected_keeper_name ~actor_name =
 
 (* ---- In-process gateway support ---- *)
 
+type binding_match =
+  | Channel_binding of { bound_channel_id : string }
+  | Direct_messages_binding of { team_id : string }
+
 type keeper_binding_resolution = {
   keeper_name : string;
   incoming_channel_id : string;
-  bound_channel_id : string;
-  via_parent : bool;
+  matched : binding_match;
 }
 
+let direct_messages_keeper ~incoming_channel_id ~team_id =
+  match Channel_gate_slack_dm_binding.read direct_messages_store with
+  | Error error -> Error error
+  | Ok rows ->
+    Ok
+      (Option.map
+         (fun (row : Channel_gate_slack_dm_binding.row) ->
+            { keeper_name = row.keeper_name
+            ; incoming_channel_id
+            ; matched = Direct_messages_binding { team_id = row.team_id } })
+         (Channel_gate_slack_dm_binding.find rows ~team_id))
+
 (* Slack threads share the parent channel id (a thread_ts is a message
-   timestamp, not a channel), so resolution is a single exact lookup — no
-   thread→parent fallback like Discord. *)
-let resolve_keeper_for_channel_result ~channel_id =
+   timestamp, not a channel), so a channel row is a single exact lookup — no
+   thread→parent fallback like Discord. The channel's own row comes first; a
+   direct message no channel row names falls to its workspace's
+   direct-messages row. Whether a message is direct comes from the event's
+   [channel_type], never from the shape of its channel id. *)
+let resolve_keeper_result ~channel_id ~conversation ~team_id =
   let normalized = String.trim channel_id in
   if String.equal normalized "" then Ok None
   else
@@ -308,9 +343,30 @@ let resolve_keeper_for_channel_result ~channel_id =
           (Some
              { keeper_name = b.keeper_name
              ; incoming_channel_id = normalized
-             ; bound_channel_id = b.channel_id
-             ; via_parent = false })
-      | None -> Ok None)
+             ; matched = Channel_binding { bound_channel_id = b.channel_id } })
+      | None -> (
+        match conversation, team_id with
+        | Some Slack_gateway_state.Direct_message, Some team_id ->
+          direct_messages_keeper ~incoming_channel_id:normalized ~team_id
+        | Some Slack_gateway_state.Direct_message, None
+        | ( ( None
+            | Some
+                ( Slack_gateway_state.Public_channel
+                | Slack_gateway_state.Private_channel
+                | Slack_gateway_state.Group_direct_message
+                | Slack_gateway_state.App_home_messages ) )
+          , (Some _ | None) ) ->
+          Ok None))
+
+let bind_direct_messages ~team_id ~keeper_name ~actor_name =
+  Channel_gate_slack_dm_binding.bind direct_messages_store ~team_id ~keeper_name
+    ~actor_name
+  |> Result.map_error Store.mutation_error_to_string
+
+let unbind_direct_messages ?expected_keeper_name ~team_id ~actor_name () =
+  Channel_gate_slack_dm_binding.unbind direct_messages_store ?expected_keeper_name
+    ~team_id ~actor_name ()
+  |> Result.map_error Store.mutation_error_to_string
 
 (* Presence surface. Recomputed per call — no cached state. *)
 let bound_channels ~keeper_name =

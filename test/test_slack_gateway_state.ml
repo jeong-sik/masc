@@ -59,7 +59,7 @@ let mk_event_message ?(channel = "C1") ?(ts = "1700000000.000100")
     ; ts
     ; mentions_bot = mentions
     ; bot_id = None
-    ; files = []; conversation = None
+    ; files = []; conversation = None; team_id = None
     }
 
 (* ---------------------------------------------------------------- *)
@@ -260,7 +260,7 @@ let test_bot_message_is_not_ambient () =
       ; ts = "1700000000.000300"
       ; mentions_bot = false
       ; bot_id = Some "B1"
-      ; files = []; conversation = None
+      ; files = []; conversation = None; team_id = None
       }
   in
   let env = env_events_api ~envelope_id:"EA3" ev in
@@ -591,7 +591,7 @@ let test_parse_envelope_unknown_type_rejected () =
 let test_decode_event_message_missing_fields () =
   (* Missing channel/ts is a schema failure, not Ignored_event. *)
   let payload = `Assoc [ ("type", `String "message"); ("text", `String "x") ] in
-  match S.decode_event ~bot_user_id:None ~event_type:"message" ~payload with
+  match S.decode_event ~bot_user_id:None ~team_id:None ~event_type:"message" ~payload with
   | Error _ -> ()
   | Ok _ -> fail "message missing channel/ts must be Error"
 
@@ -606,7 +606,7 @@ let test_decode_event_reaction_ignored_as_turn () =
         , `Assoc [ ("channel", `String "C1"); ("ts", `String "1.1") ] )
       ]
   in
-  match S.decode_event ~bot_user_id:None ~event_type:"reaction_added" ~payload with
+  match S.decode_event ~bot_user_id:None ~team_id:None ~event_type:"reaction_added" ~payload with
   | Ok (S.Reaction_added _) -> ()
   | Ok _ -> fail "expected Reaction_added"
   | Error e -> failf "reaction decode error: %s" e
@@ -619,13 +619,13 @@ let test_decode_event_reaction_missing_item_rejected () =
       ; ("reaction", `String "thumbsup")
       ]
   in
-  match S.decode_event ~bot_user_id:None ~event_type:"reaction_added" ~payload with
+  match S.decode_event ~bot_user_id:None ~team_id:None ~event_type:"reaction_added" ~payload with
   | Error _ -> ()
   | Ok _ -> fail "reaction_added missing item must be Error"
 
 let test_decode_event_unknown_is_ignored_event () =
   let payload = `Assoc [ ("type", `String "channel_archive") ] in
-  match S.decode_event ~bot_user_id:None ~event_type:"channel_archive" ~payload with
+  match S.decode_event ~bot_user_id:None ~team_id:None ~event_type:"channel_archive" ~payload with
   | Ok (S.Ignored_event name) -> check string "name preserved" "channel_archive" name
   | Ok _ -> fail "unknown event must be Ignored_event, not silent"
   | Error e -> failf "unknown event became Error (should be Ignored): %s" e
@@ -713,6 +713,17 @@ let test_a_file_share_or_me_line_is_a_message () =
               ~text:"이 파일 봐 줘" ())))
     [ "file_share"; "me_message" ]
 
+let test_a_message_names_its_workspace () =
+  match
+    S.parse_envelope ~bot_user_id:None
+      (wire_message ~channel_type:"im" ~user:"U9" ~text:"hi" ())
+  with
+  | Ok { S.event = Some (S.Message_create { conversation; team_id; _ }); _ } ->
+    check bool "a direct message" true (conversation = Some S.Direct_message);
+    check (option string) "the wrapper's workspace" (Some "T1") team_id
+  | Ok _ -> fail "a person's DM decodes as a message"
+  | Error e -> failf "DM parse error: %s" e
+
 let test_the_apps_own_dm_reply_starts_nothing () =
   check (list string) "the app's reply is neither a turn nor ambient" [ "send_ack" ]
     (step_wire ~policy:S.Mention_only
@@ -791,6 +802,8 @@ let () =
             test_an_edit_is_not_a_message
         ; test_case "a file share or /me line is a message" `Quick
             test_a_file_share_or_me_line_is_a_message
+        ; test_case "a message names its workspace" `Quick
+            test_a_message_names_its_workspace
         ; test_case "the app's own DM reply starts nothing" `Quick
             test_the_apps_own_dm_reply_starts_nothing
         ; test_case "a group DM still needs a mention" `Quick

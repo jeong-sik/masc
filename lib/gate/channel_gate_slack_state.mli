@@ -12,19 +12,38 @@ include Channel_gate_connector.S
 
 (** {1 In-process gateway support} *)
 
+(** Which row answered for a message. *)
+type binding_match =
+  | Channel_binding of { bound_channel_id : string }
+  | Direct_messages_binding of { team_id : string }
+      (** The workspace's direct-messages row
+          ({!Channel_gate_slack_dm_binding}). *)
+
 type keeper_binding_resolution = {
   keeper_name : string;
   incoming_channel_id : string;
-  bound_channel_id : string;
-  via_parent : bool;
+  matched : binding_match;
 }
 
-val resolve_keeper_for_channel_result :
+val resolve_keeper_result :
   channel_id:string ->
+  conversation:Slack_gateway_state.conversation_kind option ->
+  team_id:string option ->
   (keeper_binding_resolution option,
    Channel_gate_binding_store.binding_store_error) result
-(** Resolve the keeper for [channel_id]. Store read failures remain typed and
-    distinct from an unbound channel. *)
+(** The channel's own row, else, for a {!Slack_gateway_state.Direct_message}
+    in workspace [team_id], that workspace's direct-messages row. Without a
+    [team_id] a direct message has only its channel row. Store read failures
+    remain typed and distinct from an unbound message. *)
+
+val bind_direct_messages :
+  team_id:string -> keeper_name:string -> actor_name:string -> (unit, string) result
+(** Give every direct message to the app in [team_id] to [keeper_name],
+    replacing the workspace's previous row. *)
+
+val unbind_direct_messages :
+  ?expected_keeper_name:string ->
+  team_id:string -> actor_name:string -> unit -> (unit, string) result
 
 val read_bindings_result :
   unit ->

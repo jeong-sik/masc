@@ -141,7 +141,7 @@ let test_resolve_event_identity_maps_author_names () =
       ; ts = "1786524720.554309"
       ; mentions_bot = true
       ; bot_id = None
-      ; files = []; conversation = None
+      ; files = []; conversation = None; team_id = None
       }
   in
   (match G.For_testing.resolve_event_identity ~user_directory:directory event with

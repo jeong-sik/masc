@@ -108,8 +108,8 @@ let test_slack_binding_store_error_is_typed () =
       ~finally:(fun () -> close_out_noerr oc)
       (fun () -> output_string oc "{not-json");
     match
-      Channel_gate_slack_state.resolve_keeper_for_channel_result
-        ~channel_id:"C123"
+      Channel_gate_slack_state.resolve_keeper_result ~channel_id:"C123"
+        ~conversation:None ~team_id:None
     with
     | Ok _ -> fail "expected invalid Slack binding store to return Error"
     | Error _ -> ())

@@ -182,6 +182,72 @@ let test_a_changed_startup_error_announces_once () =
   Channel_gate_slack_state.clear_startup_error ();
   check int "clearing it announces" (before + 2) !heard
 
+(* RFC a-slack-app-is-one-keepers-agent §3.1: one row gives every direct
+   message to the app in a workspace to one Keeper. The rows live in their own
+   file; the channel bindings keep their shared format. *)
+module Dm = Channel_gate_slack_dm_binding
+
+let test_direct_messages_file_is_strict () =
+  let row team_id keeper_name =
+    `Assoc [ "team_id", `String team_id; "keeper_name", `String keeper_name ]
+  in
+  (match Dm.decode (`List [ row "T2" "sol"; row "T1" "luna" ]) with
+   | Ok rows ->
+     check (list string) "rows come back ordered by workspace" [ "T1"; "T2" ]
+       (List.map (fun (r : Dm.row) -> r.team_id) rows);
+     check bool "encode reads back the same rows" true
+       (Dm.decode (Dm.encode rows) = Ok rows)
+   | Error _ -> fail "two workspaces decode");
+  let refused label json =
+    check bool label true (Result.is_error (Dm.decode json))
+  in
+  refused "one workspace, two rows" (`List [ row "T1" "sol"; row "T1" "luna" ]);
+  refused "an unknown field"
+    (`List [ `Assoc [ "team_id", `String "T1"; "keeper_name", `String "sol"
+                    ; "channel_id", `String "D1" ] ]);
+  refused "a blank workspace" (`List [ row " " "sol" ]);
+  refused "not an array" (row "T1" "sol")
+
+let test_direct_messages_row_resolves_only_a_direct_message () =
+  with_temp_base (fun () ->
+    let resolve ?(conversation = Some Slack_gateway_state.Direct_message)
+        ?(team_id = Some "T1") channel_id =
+      match State.resolve_keeper_result ~channel_id ~conversation ~team_id with
+      | Ok (Some { State.keeper_name
+                 ; matched = State.Direct_messages_binding { team_id }; _ }) ->
+        Some (keeper_name, team_id)
+      | Ok (Some { State.matched = State.Channel_binding _; _ }) ->
+        fail "no channel row was written"
+      | Ok None -> None
+      | Error _ -> fail "the binding files read"
+    in
+    check (option (pair string string)) "nothing bound yet" None (resolve "D1");
+    (match State.bind_direct_messages ~team_id:"T1" ~keeper_name:"sol"
+             ~actor_name:"test" with
+     | Ok () -> ()
+     | Error detail -> fail detail);
+    check (option (pair string string)) "a DM in the workspace"
+      (Some ("sol", "T1")) (resolve "D1");
+    check (option (pair string string)) "another person's DM too"
+      (Some ("sol", "T1")) (resolve "D2");
+    check (option (pair string string)) "a channel message is not a DM" None
+      (resolve ~conversation:(Some Slack_gateway_state.Public_channel) "C1");
+    check (option (pair string string)) "an unknown kind is not a DM" None
+      (resolve ~conversation:None "D1");
+    check (option (pair string string)) "another workspace" None
+      (resolve ~team_id:(Some "T2") "D1");
+    check (option (pair string string)) "no known workspace" None
+      (resolve ~team_id:None "D1");
+    check bool "unbind refuses another owner" true
+      (Result.is_error
+         (State.unbind_direct_messages ~expected_keeper_name:"luna"
+            ~team_id:"T1" ~actor_name:"test" ()));
+    (match State.unbind_direct_messages ~expected_keeper_name:"sol"
+             ~team_id:"T1" ~actor_name:"test" () with
+     | Ok () -> ()
+     | Error detail -> fail detail);
+    check (option (pair string string)) "unbound again" None (resolve "D1"))
+
 let () =
   run "channel_gate_slack_state"
     [ ( "availability"
@@ -202,6 +268,12 @@ let () =
     ; ( "announcements"
       , [ test_case "a changed startup error announces once" `Quick
             test_a_changed_startup_error_announces_once
+        ] )
+    ; ( "direct messages"
+      , [ test_case "the direct-messages file is strict" `Quick
+            test_direct_messages_file_is_strict
+        ; test_case "the row resolves only a direct message" `Quick
+            test_direct_messages_row_resolves_only_a_direct_message
         ] )
     ]
 ;;

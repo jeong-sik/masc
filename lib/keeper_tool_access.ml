@@ -112,10 +112,13 @@ let judge_timeline ~config ~caller ~tool_name ~start_time ~argument ~args =
     No_keeper_named
 ;;
 
+(* [masc_keeper_up] is not here: its argument parser refuses a name the
+   authorization log does not register, so an admission here led to no write.
+   A new operator Keeper is registered by the lifecycle [up] route or the
+   dashboard's Keeper creation, which then write its definition. *)
 let allow_unregistered_for_admin ~tool_name ~args =
-  String.equal tool_name "masc_keeper_up"
-  || (String.equal tool_name "masc_schedule_create"
-      && assoc_bool_true "allow_unregistered_keeper" args)
+  String.equal tool_name "masc_schedule_create"
+  && assoc_bool_true "allow_unregistered_keeper" args
 ;;
 
 let has_duplicate_unregistered_flag ~tool_name ~args =

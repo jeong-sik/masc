@@ -73,9 +73,9 @@ val caller_lacks_own_keeper_pat
 val default_in_process_caller : caller option -> caller
 
 (** Whether [caller] holds [CanAdmin] for naming a not-yet-registered Keeper
-    ([masc_keeper_up] creation, [masc_schedule_create] with
-    [allow_unregistered_keeper = true]): an Admin browser session or
-    [Operator_keeper_turn]. Never a PAT, never a [Person_keeper_turn]. *)
+    ([masc_schedule_create] with [allow_unregistered_keeper = true]): an Admin
+    browser session or [Operator_keeper_turn]. Never a PAT, never a
+    [Person_keeper_turn]. *)
 val holds_admin : caller:caller -> bool
 
 (** Whether [caller] may do [scope] to [keeper] under the process's published

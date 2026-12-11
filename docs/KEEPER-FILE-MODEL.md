@@ -136,6 +136,12 @@ supplying `enable_thinking` at that boundary fails before dispatch.
 update, `instructions`. Persistence writes the operational values and the
 prompt atomically to `keepers/<name>.toml`.
 
+On a multi-account server the engine runs an operator Keeper only when
+`authz.jsonl` registers its name. The lifecycle `up` route
+(`POST /api/v1/keepers/<name>/up`) and the dashboard's new Keeper form register
+a new name before they write its definition. A direct `masc_keeper_up` call
+for a name `authz.jsonl` does not register is refused.
+
 ```text
 masc_keeper_up(
   name: "reviewer",

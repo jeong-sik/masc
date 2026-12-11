@@ -307,10 +307,14 @@ let requested_outputs ~config ~instance_id (row : Lane_addon_output_source.t) =
     | Refresh request_id ->
         if named<>Some request_id then Error "the committed observation was not produced by this refresh" else
         let* receipt = Lane_addon_observation_request.read store ~instance_id ~request_id in
-        (match receipt with
-         | Some {phase=(Calling seq | Observed seq | Outcome_unknown {seq;_});input_causes=Some roots;_}
-           when seq=row.sequence -> Ok (Some roots)
-         | Some _ | None -> Error "the committed observation lacks its original Patchbay refresh input") in
+        let roots = Option.bind receipt (fun (accepted : Lane_addon_observation_request.receipt) ->
+          match accepted.phase with
+          | Queued | Instance_ended -> None
+          | Calling seq | Observed seq | Outcome_unknown {seq;_} ->
+              if seq = row.sequence then accepted.input_causes else None) in
+        (match roots with
+         | Some _ -> Ok roots
+         | None -> Error "the committed observation lacks its original Patchbay refresh input") in
   Ok (List.filter_map (fun output_id ->
     output_envelope ~parents ~run_id:row.run_id ~installation_id:row.installation_id
       ~instance_id ~seq:row.sequence ~output_id) row.output_ids)

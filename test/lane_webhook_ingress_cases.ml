@@ -476,10 +476,10 @@ sources=[]
     let fresh_id = response_field "event_id" ack in
     check bool "independent work has its own source receipt" true (fresh_id <> event_id);
     let contains_fresh keeper =
-      let path = carry keeper in
-      Sys.file_exists path &&
+      let carry_path = carry keeper in
+      Sys.file_exists carry_path &&
       List.exists (fun item -> Yojson.Safe.Util.(item |> member "event_id" |> to_string) = fresh_id)
-        Yojson.Safe.Util.(Yojson.Safe.from_file path |> member "items" |> to_list) in
+        Yojson.Safe.Util.(Yojson.Safe.from_file carry_path |> member "items" |> to_list) in
     recover ();
     await clock (fun () -> contains_fresh future_keeper && contains_fresh "late-reader");
     check int "a newly registered Keeper can receive independent signed work" 1 (count future_keeper);

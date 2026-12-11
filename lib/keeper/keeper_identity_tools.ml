@@ -95,8 +95,11 @@ let attached_provider_ids ~base_path ~keeper_name =
     (match Unix.stat dir with
      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok []
      | exception Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
-     | { Unix.st_kind = Unix.S_DIR; _ } -> Error "the directory cannot be read"
-     | _ -> Error "not a directory")
+     | { Unix.st_kind; _ } ->
+       (match st_kind with
+        | Unix.S_DIR -> Error "the directory cannot be read"
+        | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK ->
+          Error "not a directory"))
 ;;
 
 (* Which Keepers have a catalog for this provider.

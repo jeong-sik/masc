@@ -271,27 +271,41 @@ let row_to_json_with ?observation row = `Assoc (["id",str row.id;"label",str row
   @ (match builtin_category row.selection with None -> []
      | Some category -> ["ui_category",Lane_addon_category.to_json category]))
 let row_to_json row = row_to_json_with row
-let inventory_fields t = ["schema",str "masc.lane-inventory/v1";"observed_at",`Float t.observed_at;
-  "rows",`List (List.map (row_to_json_with ~observation:t.exact) t.rows);"exact_snapshot",Exact_projection.observation_to_json t.exact;
-  "package_read",`Assoc ["directory",str t.directory;"complete",`Bool t.complete;
+let rows_json (t : t) = `List (List.map (row_to_json_with ~observation:t.exact) t.rows)
+let package_read_json (t : t) = `Assoc ["directory",str t.directory;"complete",`Bool t.complete;
     "owner_present",`Bool t.owner_present;"issues",`List (List.map (fun (path,detail) ->
-      `Assoc ["source_path",str path;"message",str detail]) t.issues)]]
+      `Assoc ["source_path",str path;"message",str detail]) t.issues)]
+let inventory_fields t = ["schema",str "masc.lane-inventory/v1";"observed_at",`Float t.observed_at;
+  "rows",rows_json t;"exact_snapshot",Exact_projection.observation_to_json t.exact;
+  "package_read",package_read_json t]
 let to_json t = `Assoc (inventory_fields t)
 let without_fields names fields =
   List.filter (fun (name, _) -> not (List.mem name names)) fields
 
-let display_json t =
-  let fields = without_fields ["observed_at"] (inventory_fields t) in
-  `Assoc (List.map (fun (name, json) ->
-    name, match name, json with
-      | "exact_snapshot", `Assoc exact ->
-          `Assoc (without_fields ["generated_at"; "observed_at_unix"] exact)
-      | _, _ -> json) fields)
+(* A dashboard sees the rows, the package read and the exact snapshot, without
+   the times they were taken. The snapshot is the costly part: about 6 MB of
+   JSON in production. [refresh_live] projects the rows again on every add-on
+   commit but reuses the observation [refresh_full] took, so the check renders
+   the two snapshots only when the projections hold different observations.
+   [observation_to_json] stamps [generated_at] with the time it renders, and
+   [exact_display] drops that field and [observed_at_unix]. Everything else it
+   renders comes from what the observation captured, so one observation always
+   gives the same display. *)
+let exact_display exact =
+  match Exact_projection.observation_to_json exact with
+  | `Assoc fields -> `Assoc (without_fields ["generated_at"; "observed_at_unix"] fields)
+  | json -> json
+
+let display_changed ~(previous : t) ~(next : t) =
+  not (Yojson.Safe.equal (rows_json previous) (rows_json next))
+  || not (Yojson.Safe.equal (package_read_json previous) (package_read_json next))
+  || (previous.exact != next.exact
+      && not (Yojson.Safe.equal (exact_display previous.exact) (exact_display next.exact)))
 
 let publish_if_changed before after =
   let changed = match before with
     | None -> true
-    | Some previous -> not (Yojson.Safe.equal (display_json previous) (display_json after)) in
+    | Some previous -> display_changed ~previous ~next:after in
   if changed then
     Workspace_dataset_event.announce Workspace_dataset_event.Lanes;
   changed
@@ -328,15 +342,17 @@ let merge_inventory ~(live : Addon.inventory) ~(retained : Addon.inventory) =
   ; complete = live.complete && retained.complete
   ; applications = [] }
 
+(* Only an announcing refresh compares. A projection whose display equals the
+   announced one also replaces it: the dashboard's view is the same either
+   way, and the next commit then compares against the observation the cache
+   now holds instead of rendering two snapshots again. *)
 let publish_projection ~announce cache next =
-  let changed = match cache.announced with
-    | Some previous -> not (Yojson.Safe.equal (display_json previous) (display_json next))
-    | None -> true in
+  let changed = announce && (match cache.announced with
+    | Some previous -> display_changed ~previous ~next
+    | None -> true) in
   cache.previous <- Some next;
-  if announce && changed then begin
-    cache.announced <- Some next;
-    Workspace_dataset_event.announce Workspace_dataset_event.Lanes
-  end
+  if announce then cache.announced <- Some next;
+  if changed then Workspace_dataset_event.announce Workspace_dataset_event.Lanes
 
 let refresh_full ~announce cache ~config =
   let sources, next = read_snapshot_parts ~config in

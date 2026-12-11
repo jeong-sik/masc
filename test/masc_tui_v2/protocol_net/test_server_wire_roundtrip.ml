@@ -3110,6 +3110,90 @@ let test_served_path_prefixes_match_server_routes () =
     Media_ref_scan.media_path_prefix
     Masc_tui_protocol.Wire_attachment.media_path_prefix
 
+(* The requests as the TUI reads them: its own generated query, run by the
+   server's GraphQL handler, decoded by the TUI. *)
+let verification_requests_read ~config ~view =
+  let response =
+    Masc.Graphql_api.handle_query ~config ~caller:(operator_caller ())
+      ~variables_json:
+        (`Assoc
+           [ ("view", `String view); ("limit", `Int 50); ("offset", `Int 0) ])
+      ~query:Masc_tui_protocol.Verification_requests_graphql_query.query ()
+  in
+  Alcotest.(check bool) "HTTP 200" true (response.status = `OK);
+  Wire_work.decode_verification_snapshot (Yojson.Safe.from_string response.body)
+
+(* Query.verificationRequests: a submitted request arrives with its contract,
+   its artifacts and its evidence line, and with no review run recorded it is
+   still waiting. The awaiting view carries the backlog join's own count. *)
+let test_verification_requests_roundtrip () =
+  let base = Filename.temp_dir "masc_tui_verification_requests_" "" in
+  Fun.protect
+    ~finally:(fun () -> rm_rf base)
+    (fun () ->
+      mkdir_p (Filename.concat base ".masc/config/keepers");
+      mkdir_p (Filename.concat base ".masc/keepers");
+      let config = Masc.Workspace.default_config base in
+      let output =
+        `Assoc
+          [ ("required_artifacts", `List [ `String "report.md" ])
+          ; ( "submitted_evidence",
+              `List
+                [ `Assoc
+                    [ ("kind", `String "artifact")
+                    ; ("reference", `String "build.log")
+                    ; ("content", `String "")
+                    ; ("bytes", `Int 0)
+                    ]
+                ] )
+          ; ("task_title", `String "Change tempo")
+          ]
+      in
+      (match
+         Masc.Verification.create_request ~base_path:base ~task_id:"task-rt"
+           ~output ~criteria:[ "build green" ] ~worker:"composer"
+           ~request_id:"ver-roundtrip-1" ()
+       with
+       | Ok _ -> ()
+       | Error e -> Alcotest.fail ("create_request failed: " ^ e));
+      (match verification_requests_read ~config ~view:"ALL" with
+       | Error e -> Alcotest.fail ("verification requests decode failed: " ^ e)
+       | Ok snapshot -> (
+           Alcotest.(check bool) "the whole store fits one page" false
+             snapshot.coverage.truncated;
+           Alcotest.(check (option int)) "no record failed to read" (Some 0)
+             snapshot.coverage.unreadable_total;
+           Alcotest.(check bool) "the whole store has no backlog join" true
+             (snapshot.coverage.backlog_issue = None
+              && snapshot.coverage.awaiting_unresolved_total = None);
+           match snapshot.requests with
+           | [ request ] ->
+               Alcotest.(check string) "request id" "ver-roundtrip-1"
+                 request.request_id;
+               Alcotest.(check string) "task title" "Change tempo"
+                 request.task_title;
+               Alcotest.(check string) "submitted by" "composer"
+                 request.submitted_by;
+               Alcotest.(check (list string)) "completion contract"
+                 [ "build green" ] request.completion_contract;
+               Alcotest.(check (list string)) "required artifacts"
+                 [ "report.md" ] request.required_artifacts;
+               Alcotest.(check bool) "evidence line" true
+                 (request.submitted_evidence
+                  = Wire_work.Submitted [ "build.log" ]);
+               Alcotest.(check bool) "no review run is a pending request" true
+                 (Wire_work.verification_outcome request
+                  = Wire_work.Verification_pending)
+           | other ->
+               Alcotest.failf "expected one request, got %d"
+                 (List.length other)));
+      match verification_requests_read ~config ~view:"AWAITING" with
+      | Error e -> Alcotest.fail ("awaiting view decode failed: " ^ e)
+      | Ok snapshot ->
+          Alcotest.(check bool) "the awaiting view names its unresolved count"
+            true
+            (Option.is_some snapshot.coverage.awaiting_unresolved_total))
+
 let () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -3163,6 +3247,8 @@ let () =
             test_task_row_unanswered_rejection_roundtrip;
           Alcotest.test_case "schedule create body -> masc_schedule_create"
             `Quick test_schedule_create_roundtrip;
+          Alcotest.test_case "verification requests query -> decode_verification_snapshot"
+            `Quick test_verification_requests_roundtrip;
         ] );
       ( "runtime",
         [

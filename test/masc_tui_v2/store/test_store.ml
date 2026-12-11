@@ -3303,11 +3303,19 @@ let test_round2_store_regressions () =
     true (has_get (is_schema_for "alpha") cmds_roster_synced)
 
 let test_v25_data_pipeline_and_settings_2pane () =
-  (* 1. HTTP 400 fix: Get_verifications `Pending maps to view=awaiting *)
-  Alcotest.(check string) "Get_verifications Pending -> view=awaiting"
-    "/api/v1/verification/requests?view=awaiting&limit=50&offset=0"
-    (Cmd.get_request_path
-       (Cmd.Get_verifications { view = `Pending; generation = 1; limit = 50; offset = 0 }));
+  (* 1. HTTP 400 fix: Get_verifications `Pending maps to view AWAITING *)
+  let verification_path =
+    Cmd.get_request_path
+      (Cmd.Get_verifications { view = `Pending; generation = 1; limit = 50; offset = 0 })
+  in
+  Alcotest.(check bool) "Get_verifications Pending -> view AWAITING" true
+    (String.starts_with ~prefix:"/graphql?query=" verification_path
+     && String.ends_with
+          ~suffix:
+            ("&variables="
+             ^ Wire_common.percent_encode
+                 {|{"view":"AWAITING","limit":50,"offset":0}|})
+          verification_path);
   (* 2. View_fetches on Pulse fetches telemetry + scorecard sources *)
   let wall_slot = 1_795_251_600 in
   let m0 =
@@ -14283,6 +14291,20 @@ let test_a_refused_read_replaces_the_value_and_keeps_a_notice () =
    guard drops older generations' answers. The newer generation takes the slot,
    so its answer does not inherit the notice on a read whose answer is
    dropped. *)
+(* An empty page of [Query.verificationRequests]. *)
+let empty_verification_page ~awaiting_unresolved_total =
+  `Assoc
+    [ ( "data",
+        `Assoc
+          [ ( "verificationRequests",
+              `Assoc
+                [ ("truncated", `Bool false);
+                  ("requests", `List []);
+                  ("backlogError", `Null);
+                  ("backlogRecovery", `Null);
+                  ("awaitingUnresolvedTotal", `Int awaiting_unresolved_total);
+                  ("unreadableTotal", `Int 0) ] ) ] ) ]
+
 let test_a_newer_verification_generation_takes_the_slot () =
   let base = Model.initial ~auth_session:Rbac.admin_session () in
   let m0 =
@@ -14319,7 +14341,7 @@ let test_a_newer_verification_generation_takes_the_slot () =
   let snapshot =
     match
       Wire_work.decode_verification_snapshot
-        (`Assoc [ ("requests", `List []); ("awaiting_unresolved_total", `Int 0) ])
+        (empty_verification_page ~awaiting_unresolved_total:0)
     with
     | Ok data -> data
     | Error message -> Alcotest.fail message
@@ -31404,7 +31426,7 @@ let () =
               let awaiting, pending_now = toggle all in
               let snapshot =
                 match Wire_work.decode_verification_snapshot
-                        (`Assoc ["requests", `List []; "awaiting_unresolved_total", `Int 1]) with
+                        (empty_verification_page ~awaiting_unresolved_total:1) with
                 | Ok data -> data
                 | Error message -> Alcotest.fail message
               in

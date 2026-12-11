@@ -35,11 +35,12 @@ let merge_causal_roots roots =
 
 let derived_output_causes ~parents ~event_id ~revision_digest =
   let parents = merge_causal_roots parents in
-  let visits = match parents with
-    | [] -> []
-    | first :: rest ->
-        List.filter (fun visit -> List.for_all (fun parent -> List.mem visit parent.visits) rest) first.visits in
-  merge_causal_roots ({root_event_id=event_id; revision_digest; visits} :: parents)
+  if List.exists (fun parent ->
+      String.equal parent.root_event_id event_id && String.equal parent.revision_digest revision_digest) parents
+  then parents
+  else
+    let visits = List.concat_map (fun parent -> parent.visits) parents in
+    merge_causal_roots ({root_event_id=event_id; revision_digest; visits} :: parents)
 
 module Measurement = struct
   type resolution = Recorded | Aborted

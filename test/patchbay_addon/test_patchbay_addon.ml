@@ -755,8 +755,11 @@ let test_completion_keeps_its_selected_input () =
       (recorded = Some (C.merge_causal_roots parents));
     let derived = C.derived_output_causes ~parents:(Option.get recorded) ~event_id:"confirmed" ~revision_digest:"out" in
     let visits id = (List.find (fun (r:C.causal_root) -> r.root_event_id=id) derived).visits in
-    Alcotest.(check bool) "only visits common to every distinct parent are shared with the new output" true
-      (visits "confirmed" = [common] && List.mem first_only (visits "a") && visits "b" = [common]);
+    let combined = List.sort_uniq Stdlib.compare [common;first_only] in
+    Alcotest.(check bool) "the new occurrence inherits both visits and every parent keeps its own" true
+      (visits "confirmed" = combined && visits "a" = combined && visits "b" = [common]);
+    Alcotest.(check bool) "reoffering a known occurrence preserves its recorded visits" true
+      (C.derived_output_causes ~parents:derived ~event_id:"b" ~revision_digest:"revision" = derived);
     let fields = assoc_fields "original native record" (AC.chain_receipt_to_yojson issued) in
     let prior = `Assoc (List.remove_assoc "input_causes" fields) in
     let path = expect_ok "original receipt path" (AC.receipt_path ~masc_dir ~request_id) in

@@ -7,8 +7,9 @@ val roots_to_yojson : causal_root list -> Yojson.Safe.t
 val roots_of_yojson : Yojson.Safe.t -> (causal_root list, string) result
 val merge_causal_roots : causal_root list -> causal_root list
 val derived_output_causes : parents:causal_root list -> event_id:string -> revision_digest:string -> causal_root list
-(** Keep each distinct input occurrence and add the output occurrence, inheriting
-    the recipient visits shared by every input. *)
+(** Keep every input occurrence with its own visits. A new derived occurrence
+    inherits the union of their cable visits. An input that has yet to reach a
+    recipient still makes that cable eligible. *)
 
 module Measurement : sig
   type resolution = Recorded | Aborted

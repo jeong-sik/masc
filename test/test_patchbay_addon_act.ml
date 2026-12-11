@@ -1196,6 +1196,105 @@ let test_requested_named_output_feedback mode () =
       check bool "an independent Observe retains its ordinary source" true
         (List.exists (fun row -> (wake row).event.causes=[]) (schedules keeper))))
 
+let test_named_and_terminal_outputs_converge_in_one_keeper_cohort () =
+  let module S = Patchbay_signal in
+  let module Q = Keeper_registry_event_queue in
+  let keeper = "paired-reader" and auditor = "paired-auditor" in
+  let with_workspace root f =
+    Masc_test_rbac_fixture.with_fixture ~base_path:root ~operator_keepers:[keeper;auditor] (fun _ -> f ()) in
+  with_chain ~initial_patch:output_patch ~with_workspace (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+    (* Let the worker's independent initial observation finish on the initial patch. *)
+    await clock (fun () -> List.mem rows_committed (told_reader ~config_root));
+    let act = "addon:desk/composer.in.act:compose" in
+    let rows = "addon:desk/composer.out.rows" and completed = "addon:desk/composer.out.action_completed:compose" in
+    let inbox name = "keeper:" ^ name ^ ".in.inbox" in
+    let cable id from to_ = Printf.sprintf
+      "[[cables]]\nid=%S\nfrom=%S\nto=%S\nwake=\"now\"\nexclude_actor=false\n" id from to_ in
+    write (Filename.concat config_root "patches/act-chain.toml")
+      ("[patch]\nname=\"Paired returns\"\nenabled=true\noperator_authority=true\n"
+       ^ cable "start" "domain:tasks.out.task_submitted" act
+       ^ cable "close" ("keeper:" ^ keeper ^ ".out.turn_closed") act
+       ^ cable "rows-return" rows (inbox keeper) ^ cable "completion-return" completed (inbox keeper)
+       ^ cable "audit-rows" rows (inbox auditor) ^ cable "audit-completion" completed (inbox auditor));
+    let schedules who =
+      let all = Schedule_store.read_state_result config |> Result.map_error Schedule_store.read_error_to_string |> unwrap in
+      List.filter (fun r -> Schedule_payload_projection.wake_keeper_name r = Some who) all.schedules in
+    let wake r = Schedule_payload_projection.patchbay_wake_receipt r |> unwrap |> Option.get in
+    let finish_actions count =
+      await clock (fun () ->
+        List.length !(worker.calls) = count && List.length (schedules auditor) = 2 * count
+        && List.for_all (fun call -> ledger config (text "request_id" call) = Confirmed) !(worker.calls));
+      retry config in
+    let new_since old =
+      let id (r:Schedule_domain.schedule_request) = r.schedule_id in
+      schedules keeper |> List.filter (fun r -> not (List.exists (fun prior -> id prior=id r) old)) in
+    let cable_ids = ["completion-return";"rows-return"] in
+    let base_path = config.Workspace.base_path in
+    let meta = Masc_test_deps.meta_of_json_fixture (obj ["name", str keeper]) |> unwrap in
+    ignore (Keeper_registry.For_testing.register ~base_path keeper meta);
+    Fun.protect ~finally:(fun () -> Keeper_registry.For_testing.unregister ~base_path keeper) (fun () ->
+      Eio.Switch.run (fun sw ->
+        let ctx : _ Keeper_types_profile.context = {
+          config; agent_name=keeper; sw; clock; proc_mgr=None; net=None;
+          publication_recovery_provider=Masc_test_deps.non_runtime_publication_recovery_provider } in
+        let close_cohort absolute_turn requests =
+          check (list string) "the cohort contains the two original output cables" cable_ids
+            (requests |> List.map (fun r -> (wake r).primary.ref_cable_id) |> List.sort String.compare);
+          List.iter (fun (r:Schedule_domain.schedule_request) ->
+            let occurrence_id = Schedule_occurrence_id.make ~schedule_instance_id:r.schedule_instance_id
+              ~schedule_id:r.schedule_id ~due_at:r.due_at ~payload_digest:(Schedule_domain.payload_digest r.payload)
+              |> Schedule_occurrence_id.to_string in
+            let destination,stimulus = Keeper_schedule_input.for_occurrence ~request:r ~occurrence_id
+              ~due_at:r.due_at ~arrived_at:r.due_at |> unwrap in
+            check string "original concrete Keeper" keeper destination;
+            match Q.enqueue_stimulus_durable_result ~base_path keeper stimulus with
+            | Stimulus_enqueued -> ()
+            | Stimulus_storage_error detail -> fail detail
+            | Stimulus_already_present | Stimulus_shutdown_reserved _ -> fail "a new occurrence was not admitted") requests;
+          let intake = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake ~ctx
+              ~meta_after_triage:meta ~pending_board_events:[] in
+          Option.iter (fun error -> fail (Keeper_heartbeat_stimulus_intake.event_queue_intake_error_to_string error))
+            intake.event_queue_intake_error;
+          let selected = Keeper_heartbeat_source_batch.selections intake.source_batch in
+          check int "one actual Keeper heartbeat selected both schedule occurrences" 2 (List.length selected);
+          Patchbay_runtime.with_selected_turn_causality ~keeper_name:keeper selected (fun () ->
+            let turn = Ids.Turn_ref.make ~trace_id:"paired-addon-returns" ~absolute_turn in
+            let started,_ = Patchbay_runtime.on_keeper_turn_started_with_sources ~config ~keeper_name:keeper ~turn selected in
+            let closure = Patchbay_runtime.prepare_turn_closure ~now:(Time_compat.now ()) ~keeper_name:keeper ~started:(Some started) in
+            Patchbay_runtime.on_keeper_turn_finished ~config ~keeper_name:keeper ~started:(Some started)
+              ~outcome:(Some Keeper_transition_audit.Turn_substantive);
+            List.iter (fun selection -> Q.ack_pending_result ~base_path keeper ~selection |> unwrap) selected;
+            S.merge_causal_roots closure.event.causes) in
+        let seed = submit_committed_task ~title:"Start both native output cables" config in
+        finish_actions 1;
+        let first = schedules keeper in
+        let parents = close_cohort 1 first in
+        List.iter (fun request ->
+          let receipt = wake request in
+          let root = List.find (fun (r:S.causal_root) -> r.root_event_id=receipt.event.event_id) parents in
+          let own : S.cable_visit = {patch_id="act-chain";cable_id=receipt.primary.ref_cable_id;recipient=keeper} in
+          check bool "each input has only its own first visit" true (root.visits=[own])) first;
+        check bool "both original effects still name the committed Task" true
+          (List.exists (fun (r:S.causal_root) -> r.root_event_id=seed.event_id) parents);
+        finish_actions 2;
+        let second = new_since first in
+        let after_crossing = close_cohort 2 second in
+        finish_actions 3;
+        check int "each previously unvisited parent crossed its other cable, then both feedback paths stopped"
+          4 (List.length (schedules keeper));
+        check bool "both return edges have now been visited by every input" true
+          (List.for_all (fun (root:S.causal_root) -> List.for_all (fun cable_id ->
+             List.mem {S.patch_id="act-chain";cable_id;recipient=keeper} root.visits) cable_ids) after_crossing);
+        let before_fresh = schedules keeper in
+        let fresh = submit_committed_task ~title:"Independent work after the two returns settled" config in
+        finish_actions 4;
+        let resumed = new_since before_fresh in
+        check (list string) "the new Task independently wakes the same Keeper over both original cables" cable_ids
+          (resumed |> List.map (fun r -> (wake r).primary.ref_cable_id) |> List.sort String.compare);
+        check bool "both real effects retain the new Task identity" true
+          (List.for_all (fun r -> List.exists (fun (root:S.causal_root) -> root.root_event_id=fresh.event_id)
+             (wake r).event.causes) resumed))))
+
 let check_tls_feedback_return ~config ~config_root ~clock ~keeper ~observed ~check_received =
   let module S = Patchbay_signal in
   let module Queue = Keeper_registry_event_queue in
@@ -1549,4 +1648,6 @@ let () =
         ; test_case "a package Act named output preserves an empty returning Keeper through restart" `Quick
             (test_requested_named_output_feedback `Act)
         ; test_case "an explicit refresh named output preserves an empty returning Keeper through restart" `Quick
-            (test_requested_named_output_feedback `Refresh) ] ) ]
+            (test_requested_named_output_feedback `Refresh)
+        ; test_case "named output and completion converge after the same Keeper admits both" `Quick
+            test_named_and_terminal_outputs_converge_in_one_keeper_cohort ] ) ]

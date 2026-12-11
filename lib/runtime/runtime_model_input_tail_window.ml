@@ -543,17 +543,21 @@ let minimum_capacity_bytes = function
    in message numbers, not atoms: a list that starts after message 0 knows
    the number of its first message but not how many atoms lie before it, so
    only a message grid gives a tail and the whole history it ends the same
-   candidates past the tail's first line. *)
+   candidates past the tail's first line. Only unpinned messages are counted.
+   Pinned rows are composed per request -- a task reference ahead of the
+   history, the working state, the turn's carriers -- and stored history
+   holds none, so a count that skipped them would move the grid between two
+   compositions of the same history. *)
 let grid_cuts ~first_message ~quantum labelled =
-  let rec walk line next position cuts = function
+  let rec walk line next unpinned cuts = function
     | [] -> List.rev cuts
-    | (_, Pinned) :: rest -> walk line next (position + 1) cuts rest
-    | (_, Atom atom) :: rest when atom <> next -> walk line next (position + 1) cuts rest
+    | (_, Pinned) :: rest -> walk line next unpinned cuts rest
+    | (_, Atom atom) :: rest when atom <> next -> walk line next (unpinned + 1) cuts rest
     | (_, Atom atom) :: rest ->
-      let message = first_message + position in
+      let message = first_message + unpinned in
       if message >= line
-      then walk (((message / quantum) + 1) * quantum) (next + 1) (position + 1) (atom :: cuts) rest
-      else walk line (next + 1) (position + 1) cuts rest
+      then walk (((message / quantum) + 1) * quantum) (next + 1) (unpinned + 1) (atom :: cuts) rest
+      else walk line (next + 1) (unpinned + 1) cuts rest
   in
   walk ((first_message + quantum - 1) / quantum * quantum) 0 0 [] labelled
 ;;

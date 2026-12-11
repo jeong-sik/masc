@@ -6,7 +6,7 @@
     2. [tail-window-messages = 90] parses to [Some 90].
     3. [compaction-keep-ratio = 0.5] parses to [Some 0.5].
     4. Absent thresholds parse to [None]; consumers keep the fallback
-       (0.80 rollover, 60 atoms, 0.25 keep ratio).
+       (0.80 rollover, 120 messages, 0.25 keep ratio).
     5. A rollover/keep value outside [0.0, 1.0] fails the parse (fail-closed).
     6. A non-number value fails the parse.
     7. A non-positive [tail-window-messages] fails the parse (fail-closed).

@@ -50,9 +50,10 @@ val messages_per_window : int
 (** Window quantum for cut placement, in message numbers. This bounds how
     often the transmitted prefix changes; it does not bound the request size
     — {!project} does that from measured bytes. On production checkpoints
-    (2026-12-11, 507,043 messages) an atom averaged 1.8 messages and 60 atoms
-    spanned 80, 113 and 120 messages at p10, p50 and p90, so 120 keeps a jump
-    about as rare as the 60-atom window it replaces. *)
+    (2026-12-11, 507,043 messages) an atom averaged 1.8 messages, and in the
+    newest 3,000 messages of each session 60 atoms spanned 80, 113 and 120
+    messages at p10, p50 and p90, so 120 keeps a jump about as rare as the
+    60-atom window it replaces. *)
 
 val preamble_marker_key : string
 (** Metadata key tagging the synthetic preamble message, so a captured
@@ -405,9 +406,12 @@ val project_with_drop_from
 (** The canonical projection result, including the exact atom cut selected
     from the unmodified input. [messages] is physically the input list when
     [dropped_atoms = 0]. [first_message] is the message number of the list's
-    first message, as in {!openings_from}: the quantized grid is counted from
+    first unpinned message. The quantized grid counts unpinned messages from
     message 0 of the whole history, so a list that starts later and the whole
-    history it ends offer the same cuts from the list's first grid line on. *)
+    history it ends offer the same cuts from the list's first grid line on.
+    A list whose first message is off the grid does not offer its atom 0: it
+    is cut back to its first grid candidate even when it fits whole, so
+    [dropped_atoms] cannot tell whether an earlier cut would have fit. *)
 
 val project_with_drop
   :  ?allow_empty_history:bool

@@ -412,9 +412,9 @@ let test_cut_point_is_stable_while_the_budget_holds () =
 ;;
 
 let test_exact_cut_when_no_quantized_cut_fits () =
-  (* Fewer than [k] atoms can ever be dropped by quantization here, so the
-     budget can only be met by an exact cut. Correctness outranks cache
-     reuse, and the result must still fit. *)
+  (* The first grid line past message 0 still keeps about half of this
+     history, which the budget cannot hold, so it can only be met by an exact
+     cut. Correctness outranks cache reuse, and the result must still fit. *)
   let history = atoms (k - 1) in
   let capacity_bytes = total_bytes history / 4 in
   let projected =
@@ -1170,7 +1170,13 @@ let test_the_grid_counts_message_numbers () =
   Alcotest.(check int) "9,000 bytes keep atoms 2 to 6, which open at message 4" 2
     (grid_cut ~available_bytes:9_000 grid_history).dropped_atoms;
   Alcotest.(check int) "4,500 bytes skip atom 5, which opens off the grid, for atom 6" 6
-    (grid_cut ~available_bytes:4_500 grid_history).dropped_atoms
+    (grid_cut ~available_bytes:4_500 grid_history).dropped_atoms;
+  (* Counted with the pinned rows, atoms would open at messages 3, 4, 7, 8, ...
+     and the grid would offer atoms 0, 1, 3 and 5: 9,000 bytes would cut at
+     atom 3. *)
+  let pinned = List.init 3 (fun _ -> extra_context) in
+  Alcotest.(check int) "pinned rows ahead of the history do not move the grid" 2
+    (grid_cut ~available_bytes:(9_000 + total_bytes pinned) (pinned @ grid_history)).dropped_atoms
 ;;
 
 let test_a_tail_cuts_where_the_whole_history_does () =

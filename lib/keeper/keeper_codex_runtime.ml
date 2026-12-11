@@ -411,21 +411,22 @@ type forgotten_thread_delete =
    than a minute to answer thread/delete, and the Keeper takes no message
    until its turn ends. The delete runs in a fiber of the server root switch,
    as the usage read after a quota refusal does
-   ([read_usage_after_quota_refusal]). With no live root switch on the owner
-   domain the turn deletes before it ends. *)
+   ([read_usage_after_quota_refusal]), and like that read it is skipped when
+   the owner domain has no live root switch. *)
 let delete_forgotten_threads_after_turn ~keeper_name ~clock ~cwd ~account config = function
   | [] -> ()
   | thread_ids ->
-    let delete () =
-      delete_forgotten_threads ~keeper_name
-        ~mgr:(Posix_spawn_process_mgr.foreground_mgr ~clock
-          ~grace_seconds:Process_eio.child_exit_grace_seconds)
-        ~clock ~cwd ~account config thread_ids
-    in
     (* A delete that raises only leaves its threads on disk; it must not fail
-       the server's root switch. *)
-    let delete_logged () =
-      match delete () with
+       the server's root switch. Its app-server gets no TERM grace: nothing
+       waits on it, and server shutdown cancels the root switch with a reason
+       that is not [Posix_spawn_process_mgr.Stop_without_grace], so a grace
+       would hold shutdown the way #49684 stopped turn processes from doing. *)
+    let delete () =
+      match
+        delete_forgotten_threads ~keeper_name
+          ~mgr:(Posix_spawn_process_mgr.foreground_mgr ~clock ~grace_seconds:0.)
+          ~clock ~cwd ~account config thread_ids
+      with
       | () -> ()
       | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
       | exception exn ->
@@ -435,13 +436,16 @@ let delete_forgotten_threads_after_turn ~keeper_name ~clock ~cwd ~account config
     let fork_on_root_switch () =
       match Eio_context.get_owner_root_switch_opt () with
       | Some sw ->
-        Eio.Fiber.fork ~sw (fun () -> Pool_lane.with_background delete_logged);
+        Eio.Fiber.fork ~sw (fun () -> Pool_lane.with_background delete);
         Forked_on_root_switch
       | None -> No_owner_root_switch
     in
     (match Eio_context.run_on_owner_domain fork_on_root_switch with
      | Forked_on_root_switch -> ()
-     | No_owner_root_switch -> delete ()
+     | No_owner_root_switch ->
+       Log.Keeper.warn ~keeper_name
+         "Codex thread delete for %d thread(s) not started: no server root switch"
+         (List.length thread_ids)
      | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
      | exception exn ->
        Log.Keeper.warn ~keeper_name "Codex thread delete for %d thread(s) not started: %s"

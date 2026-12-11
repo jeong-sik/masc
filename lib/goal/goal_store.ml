@@ -585,7 +585,8 @@ let transact_goal ?effects config ~goal_id f =
               ; pending_events = state.pending_events @ events
               } in
             let projection_effect =
-              if changed then Projection_changed else Projection_unchanged in
+              if changed || List.exists (fun (event : pending_event) -> event.kind = Measured) events
+              then Projection_changed else Projection_unchanged in
             (match write_state_with_effect ~projection_effect config next with
              | Ok () -> Ok (updated, result)
              | Error detail -> Error (Persist_failed detail)))
@@ -772,6 +773,7 @@ let flush_pending_events_locked config =
       | Unavailable unavailable -> Error (unavailable_to_string unavailable)
       | Available { pending_events = []; _ } -> Ok ()
       | Available state ->
+          let* () = Goal_measurement_snapshot.materialize config state in
           let path = goal_events_path config in
           let append_requested = ref false in
           let outcome = Fun.protect

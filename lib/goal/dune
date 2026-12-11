@@ -11,7 +11,7 @@
  (name masc_goal)
  (public_name masc.masc_goal)
  (wrapped false)
- (private_modules goal_document)
+ (private_modules goal_document goal_measurement_snapshot)
  (libraries
   masc_types
   ; A Goal's criterion carries the typed measure.

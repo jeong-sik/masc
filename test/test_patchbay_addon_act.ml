@@ -850,18 +850,18 @@ let provision_owner_connection accounts ~root ~keeper ~key =
         | _ -> fail "owner provisioning route did not return HTTP" in
       check int "the owner's authenticated POST provisioned the exact connection" 200 status))
 
-let with_person_connection ~keeper ~personal_key root f =
-  Masc_test_rbac_fixture.with_fixture ~base_path:root (fun accounts ->
+let with_person_connection ?(operator_keepers=[]) ~keeper ~personal_key root f =
+  Masc_test_rbac_fixture.with_fixture ~base_path:root ~operator_keepers (fun accounts ->
     Masc_test_rbac_fixture.create_person_keeper accounts ~owner:accounts.worker_user_id
       ~keeper_id:"webhook-owner" ~engine_name:keeper;
     install_secret root "different installation fixture key";
     provision_owner_connection accounts ~root ~keeper ~key:personal_key;
     f ())
 
-let submit_committed_task config =
+let submit_committed_task ?(title="A real Task reaches the personal webhook") config =
   let actor = "task-author" in
   let task_id = Workspace.add_task_with_result ~created_by:actor config
-    ~title:"A real Task reaches the personal webhook" ~priority:2 ~description:"local fixture"
+    ~title ~priority:2 ~description:"local fixture"
     |> Result.map_error Workspace.add_task_error_to_string |> unwrap
     |> fun added -> added.Workspace.task_id in
   let moved result = result |> Result.map_error Masc_domain.masc_error_to_string |> unwrap |> ignore in
@@ -933,12 +933,96 @@ to="addon:desk/composer.in.act:compose"
       request_id,envelope
   | _ -> fail "Goal catch-up did not dispatch its exact webhook action"
 
+let check_tls_feedback_return ~config ~config_root ~clock ~keeper ~observed ~check_received =
+  let module S = Patchbay_signal in
+  let module Queue = Keeper_registry_event_queue in
+  let cable id source target wake = Printf.sprintf
+      "[[cables]]\nid=%S\nfrom=%S\nto=%S\nwake=%S\nexclude_actor=false\n" id source target wake in
+  let output = "addon:desk/composer.out.action_completed:compose" in
+  let send = "addon:desk/composer.in.act:compose" in
+  let target = "keeper:" ^ keeper in
+  let patch = "[patch]\nname=\"Return the webhook result\"\nenabled=true\noperator_authority=true\n" ^
+    String.concat "\n" [ cable "task-sends" "domain:tasks.out.task_submitted" send "now";
+      cable "close-sends" (target ^ ".out.turn_closed") send "now";
+      cable "return" output (target ^ ".in.inbox") "now";
+      cable "audit" output "keeper:close-auditor.in.inbox" "now";
+      cable "held" (target ^ ".out.stalled") "keeper:reader.in.inbox" "carry" ] in
+  write (Filename.concat config_root "patches/act-chain.toml") patch;
+  let received event_id = List.filter_map (fun (signed, bytes) ->
+    let body = Yojson.Safe.from_string bytes in
+    if signed && text "source_event_id" (member "payload" body) = event_id
+    then Some (text "delivery_id" body) else None) !observed in
+  let posted event_id =
+    await clock (fun () -> received event_id <> []);
+    match received event_id with [id] -> id | [] | _::_::_ -> fail "expected one TLS request from this source" in
+  let schedules cable_id =
+    let st = Schedule_store.read_state_result config |> Result.map_error Schedule_store.read_error_to_string |> unwrap in
+    let requester = "patchbay:act-chain/" ^ cable_id in
+    List.filter (fun (r:Schedule_domain.schedule_request) -> String.equal requester r.requested_by.id) st.schedules in
+  let observer cable_id = carried ~config_root |> List.filter (fun row -> text "cable_id" row = cable_id) in
+  let before = List.length !observed in
+  let task = submit_committed_task ~title:"Start the webhook feedback fixture" config in
+  let seed_id = posted task.event_id in
+  check_received seed_id task;
+  let schedule = match schedules "return" with [r] -> r | [] | _::_::_ -> fail "the confirmed Task did not schedule the first return" in
+  let payload_digest = Schedule_domain.payload_digest schedule.payload in
+  let occurrence_id = Schedule_occurrence_id.make ~schedule_instance_id:schedule.schedule_instance_id
+      ~schedule_id:schedule.schedule_id ~due_at:schedule.due_at ~payload_digest |> Schedule_occurrence_id.to_string in
+  let recipient, stimulus = Keeper_schedule_input.for_occurrence ~request:schedule ~occurrence_id
+      ~due_at:schedule.due_at ~arrived_at:schedule.due_at |> unwrap in
+  check string "the return is addressed to the Keeper whose turn will close" keeper recipient;
+  let base_path = config.Workspace.base_path in
+  let meta = Masc_test_deps.meta_of_json_fixture (`Assoc ["name", `String keeper]) |> unwrap in
+  ignore (Keeper_registry.For_testing.register ~base_path keeper meta);
+  Fun.protect ~finally:(fun () -> Keeper_registry.For_testing.unregister ~base_path keeper) (fun () ->
+    (match Queue.enqueue_stimulus_durable_result ~base_path keeper stimulus with
+     | Stimulus_enqueued -> ()
+     | Stimulus_already_present -> fail "the original schedule was already accepted"
+     | Stimulus_shutdown_reserved _ -> fail "the selected Keeper was stopping"
+     | Stimulus_storage_error detail -> fail detail);
+    let selected = Queue.intake_selections_result ~base_path keeper |> unwrap in
+    check (list string) "the original scheduled occurrence is the only admitted input" [occurrence_id]
+      (List.map (fun (s:Keeper_event_queue_state.pending_selection) -> s.source.post_id) selected);
+    let turn = Ids.Turn_ref.make ~trace_id:"trace-webhook-return" ~absolute_turn:1 in
+    let started,_ = Patchbay_runtime.on_keeper_turn_started_with_sources ~config ~keeper_name:keeper ~turn selected in
+    let closure = Patchbay_runtime.prepare_turn_closure ~now:(Time_compat.now ()) ~keeper_name:keeper ~started:(Some started) in
+    let visit : S.cable_visit = {patch_id="act-chain"; cable_id="return"; recipient=keeper} in
+    let visited root = List.mem visit root.S.visits in
+    check bool "the exact Task and confirmed result entered this otherwise empty turn" true
+      (List.exists (fun (r:S.causal_root) -> r.root_event_id = task.event_id) closure.event.causes
+       && List.for_all visited closure.event.causes);
+    let instance_id = Option.get (live_instance config) in
+    let close_id = Runtime.For_testing.with_action_settled_observer
+        (fun ~base_path:_ ~instance_id:_ ~request_id:_ ~requester:_ -> ()) (fun () ->
+      Patchbay_runtime.on_keeper_turn_finished ~config ~keeper_name:keeper ~started:(Some started)
+        ~outcome:(Some Keeper_transition_audit.Turn_substantive);
+      let id = posted closure.event.event_id in
+      await clock (fun () -> match retained config ~instance_id ~request_id:id with
+        | Some row -> row.state = Lane_addon_action.Confirmed | None -> false);
+      id) in
+    let native = AC.read_receipt ~masc_dir:(Workspace.masc_dir config) ~request_id:close_id |> unwrap |> Option.get in
+    check bool "the confirmed POST retains exactly the admitted parents before its callback" true
+      (native.input_causes = Some (S.merge_causal_roots closure.event.causes));
+    check closed "the native callback was interrupted after the peer accepted" Open (ledger config close_id);
+    Patchbay_runtime.recover_addon_acts ~config;
+    check_received close_id closure.event;
+    check int "the already visited completion cable cannot schedule this Keeper again" 1 (List.length (schedules "return"));
+    check int "the empty return emitted stalled from the selected Keeper" 1 (List.length (observer "held"));
+    check int "the other active recipient still gets both actual completions" 2 (List.length (schedules "audit"));
+    let fresh = submit_committed_task ~title:"Independent work after the empty webhook return" config in
+    let fresh_id = posted fresh.event_id in
+    check_received fresh_id fresh;
+    check bool "new Task input and request identities" true (fresh.event_id <> task.event_id && fresh_id <> seed_id);
+    check int "a fresh Task reaches the very same Keeper and its original cable" 2 (List.length (schedules "return"));
+    Patchbay_runtime.recover_addon_acts ~config;
+    check int "three source occurrences produced three settled HTTPS requests" (before + 3) (List.length !observed))
+
 let test_tls_receiver_commits_before_lane_acceptance () =
   let destination = ref webhook_url in
   let observed = ref [] in
   let keeper = "tls-outbound-person" and personal_key = "isolated TLS person credential" in
   let declaration ~enabled = webhook_declaration ~enabled ~keeper ~destination:!destination () in
-  let with_workspace = with_person_connection ~keeper ~personal_key in
+  let with_workspace = with_person_connection ~operator_keepers:["close-auditor"] ~keeper ~personal_key in
   let receiver_path root delivery_id =
     Filename.concat root ("tls-receiver-" ^ AC.sha256_hex delivery_id ^ ".json") in
   let with_runtime ~root ~env ~sw run =
@@ -1036,7 +1120,8 @@ let test_tls_receiver_commits_before_lane_acceptance () =
     check int "the package did not send anything" 0 (List.length !(worker.calls));
     check delivery "each confirmed POST reached the downstream cable"
       (completion ~task:task.subject_key @ completion_for ("goal", goal.subject_key))
-      (told_reader ~config_root))
+      (told_reader ~config_root);
+    check_tls_feedback_return ~config ~config_root ~clock ~keeper ~observed ~check_received)
 
 let test_plugin_export_without_action_tool () =
   let manifest = {|id="export-only"

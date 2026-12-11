@@ -24,6 +24,7 @@ type runtime_blocker_class = Keeper_status_bridge_blocker.runtime_blocker_class 
   | Blocked_by_unresolved_fiber
   | Blocked_by_exception
   | Blocked_by_operator_interrupt
+  | Blocked_by_sandbox_lane
 
 val runtime_blocker_class_to_string : runtime_blocker_class -> string
 
@@ -69,6 +70,17 @@ type runtime_blocker_observation =
 
 val runtime_blocker_observation_opt :
   Workspace_utils.config -> keeper_meta -> runtime_blocker_observation option
+(** The registry's blocker, or when it holds none, the lane blocker of
+    {!sandbox_lane_blocker_observation}. *)
+
+val sandbox_lane_blocker_observation :
+  Workspace_utils.config -> keeper_meta -> runtime_blocker_observation option
+(** [Blocked_by_sandbox_lane] while the Keeper's last probe or dispatch on its
+    execution lane was not delivered ({!Keeper_sandbox_remote.lane_standing}),
+    [None] when the lane answered, was never asked in this process, or the
+    Keeper has no remote lane. Reads one in-memory list; [failed_at_unix] is
+    when the lane last failed. A Keeper that stops dispatching keeps this
+    until its next probe or dispatch is delivered. *)
 
 (** The blocker one registry entry shows. A turn or fiber cause leads; a
     failing workspace heartbeat shows when there is no cause, or when the

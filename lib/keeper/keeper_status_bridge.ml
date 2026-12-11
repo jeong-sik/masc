@@ -116,14 +116,45 @@ let runtime_blocker_observation_of_entry
   | None -> heartbeat ()
 ;;
 
+(* The one blocker the registry cannot hold: Execute failing on a lane whose
+   Keeper keeps completing turns writes no turn or heartbeat failure, so the
+   registry answers "clear" while nothing runs. It is read from the lane's own
+   last observation, not stored: a later probe or dispatch that the lane
+   delivers replaces it. A Keeper with no remote lane has no observation to
+   read. *)
+let sandbox_lane_blocker_observation
+      (config : Workspace_utils.config)
+      (meta : keeper_meta)
+  =
+  match meta.sandbox_profile with
+  | Keeper_types_profile_sandbox.Docker -> None
+  | Keeper_types_profile_sandbox.Remote_ssh | Keeper_types_profile_sandbox.Micro_vm ->
+    (match
+       Keeper_sandbox_remote.lane_standing
+         ~base_path:config.base_path
+         ~keeper_name:meta.name
+     with
+     | Some (Keeper_sandbox_remote.Lane_failed { at; endpoint; detail }) ->
+       Some
+         { surface = runtime_blocker_surface_of_lane_failure ~endpoint ~detail
+         ; failed_at_unix = Some at
+         }
+     | Some (Keeper_sandbox_remote.Lane_answering _) | None -> None)
+;;
+
 let runtime_blocker_observation_opt (config : Workspace_utils.config) (meta : keeper_meta) =
   (* The registry is the only writer of a runtime blocker; the meta field that
      used to shadow it was written on one failure path and cleared on the next
-     success, so it reported a past instant as a present state. *)
-  Option.bind (runtime_registry_entry config meta.name)
-    (runtime_blocker_observation_of_entry
-       ~latest_receipt:(fun () ->
-         Keeper_execution_receipt.read_latest_receipt config meta.name))
+     success, so it reported a past instant as a present state. A registry
+     cause leads: it is the one the Keeper's own turns raised. *)
+  match
+    Option.bind (runtime_registry_entry config meta.name)
+      (runtime_blocker_observation_of_entry
+         ~latest_receipt:(fun () ->
+           Keeper_execution_receipt.read_latest_receipt config meta.name))
+  with
+  | Some _ as registry -> registry
+  | None -> sandbox_lane_blocker_observation config meta
 ;;
 
 let runtime_lifecycle_reading (config : Workspace_utils.config) (meta : keeper_meta) =
@@ -191,6 +222,13 @@ let attention_of_surface
       Some R.Provider_runtime_error
     | Some { blocker_class = Blocked_by_unresolved_fiber; _ } ->
       Some R.Fiber_unresolved
+    (* A lane failure is the last thing the lane did, kept until its next
+       probe or dispatch. A Keeper whose keepalive is gone makes no such
+       call, so its own stopped fiber is the fact to show. *)
+    | Some { blocker_class = Blocked_by_sandbox_lane; _ } ->
+      if runtime_keepalive_running config meta
+      then Some R.Sandbox_lane_failed
+      else Some R.Keepalive_stopped
     | Some
         { blocker_class =
             ( Blocked_by_heartbeat_failures

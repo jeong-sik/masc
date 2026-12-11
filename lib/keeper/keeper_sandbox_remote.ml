@@ -840,8 +840,66 @@ let run_probe_coalescing ~force t =
       result)
 ;;
 
-let run_probe t =
-  run_probe_coalescing ~force:false t
+type lane_standing =
+  | Lane_answering of { at : float }
+  | Lane_failed of
+      { at : float
+      ; endpoint : string
+      ; detail : string
+      }
+
+(* The newest thing this process learned about each Keeper's lane, keyed by
+   the workspace and the Keeper. [report] answers the same question per
+   endpoint and needs the endpoint's declaration to find it; a reader that
+   holds only a Keeper's name (the roster of every Keeper, on every poll)
+   cannot afford to parse runtime.toml for each one. A probe the endpoint
+   fails before any dispatch leaves no per-Keeper dispatch record, so the
+   standing is also written where each Keeper's own probe result comes back,
+   on every path that asks: the first dispatch, and the preflight an Execute
+   runs before it ever reaches the runner. *)
+let lane_standings : ((string * string) * lane_standing) list Atomic.t = Atomic.make []
+
+let is_lane_key ~base_path ~keeper_name (bound_base_path, bound_keeper_name) =
+  String.equal bound_base_path base_path && String.equal bound_keeper_name keeper_name
+;;
+
+let rec set_lane_standing ~base_path ~keeper_name standing =
+  let previous = Atomic.get lane_standings in
+  let remaining =
+    List.filter (fun (key, _) -> not (is_lane_key ~base_path ~keeper_name key)) previous
+  in
+  if not
+       (Atomic.compare_and_set
+          lane_standings
+          previous
+          (((base_path, keeper_name), standing) :: remaining))
+  then set_lane_standing ~base_path ~keeper_name standing
+;;
+
+let lane_standing ~base_path ~keeper_name =
+  List.find_map
+    (fun (key, standing) ->
+       if is_lane_key ~base_path ~keeper_name key then Some standing else None)
+    (Atomic.get lane_standings)
+;;
+
+(* A probe that gives no usable answer leaves this Keeper's Execute refused
+   (the preflight stops at it), so it counts as the lane not delivering
+   whether the endpoint was unreachable or its shim speaks a protocol this
+   server does not. *)
+let run_probe_recording ~force (t : t) =
+  let result = run_probe_coalescing ~force t in
+  let at = Unix.gettimeofday () in
+  set_lane_standing
+    ~base_path:t.base_path
+    ~keeper_name:t.keeper_name
+    (match result with
+     | Ok _major -> Lane_answering { at }
+     | Error detail -> Lane_failed { at; endpoint = t.name; detail });
+  result
+;;
+
+let run_probe (t : t) = run_probe_recording ~force:false t
 ;;
 
 let rec record_dispatch (shared : shared_state) ~keeper_name record =
@@ -851,6 +909,27 @@ let rec record_dispatch (shared : shared_state) ~keeper_name record =
   in
   if not (Atomic.compare_and_set shared.last_dispatches previous ((keeper_name, record) :: remaining))
   then record_dispatch shared ~keeper_name record
+;;
+
+(* A transport failure is the endpoint not delivering the request, and so is
+   a local timeout: the host budget (connect + payload time + slack) ran out
+   before the shim answered, and the shim's own timer fires at the payload's
+   time, so the lane stalled. The other failures are the shim or the payload
+   answering: the lane works, the command did not. *)
+let lane_standing_of_dispatch ~endpoint = function
+  | Payload_finished { at; status = _ } -> Lane_answering { at }
+  | Dispatch_failed { at; failure; detail } ->
+    (match failure with
+     | Transport_failed | Local_timeout -> Lane_failed { at; endpoint; detail }
+     | Shim_refused | Remote_timeout | Trailer_disagreement -> Lane_answering { at })
+;;
+
+let record_dispatch_for (t : t) record =
+  record_dispatch t.shared ~keeper_name:t.keeper_name record;
+  set_lane_standing
+    ~base_path:t.base_path
+    ~keeper_name:t.keeper_name
+    (lane_standing_of_dispatch ~endpoint:t.name record)
 ;;
 
 let report_shared ~scope ~lane ~endpoint (shared : shared_state) =
@@ -1376,7 +1455,7 @@ module Stdio_request = struct
     | Guest_exit of Exec_ssh_protocol.Relay.exit_status
 
   let record_incomplete prepared ~failure ~detail =
-    record_dispatch prepared.endpoint.shared ~keeper_name:prepared.endpoint.keeper_name
+    record_dispatch_for prepared.endpoint
       (Dispatch_failed { at = Unix.gettimeofday (); failure; detail })
 
   type response_failure =
@@ -1448,7 +1527,7 @@ module Stdio_request = struct
       | Ok _ ->
         Option.value (completed_execution_observation dispatch raw_stderr) ~default:prior
     in
-    record_dispatch prepared.endpoint.shared ~keeper_name:prepared.endpoint.keeper_name dispatch;
+    record_dispatch_for prepared.endpoint dispatch;
     { dispatch; execution }
 end
 
@@ -1642,7 +1721,7 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
              (* No byte of the request was written, so it cannot have run. *)
              observation := Execution_unavailable Request_not_sent;
              let error = transport_error t detail in
-             record_dispatch t.shared ~keeper_name:t.keeper_name
+             record_dispatch_for t
                (Dispatch_failed
                   { at = Unix.gettimeofday (); failure = Transport_failed; detail = error });
              transport_failed ~failure:Transport_failed error
@@ -1672,7 +1751,7 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
            let settle record triple =
              Option.iter (fun value -> observation := value)
                (completed_execution_observation record control_tail);
-             record_dispatch t.shared ~keeper_name:t.keeper_name record;
+             record_dispatch_for t record;
              triple
            in
            let failed failure detail =
@@ -2014,7 +2093,7 @@ let available_kib output =
 ;;
 
 let perform_endpoint_preflight ?(force_probe = false) t =
-  let* (_ : Exec_ssh_protocol.major) = run_probe_coalescing ~force:force_probe t in
+  let* (_ : Exec_ssh_protocol.major) = run_probe_recording ~force:force_probe t in
   let* _ =
     run_endpoint_preflight_command t ~error_code:(code t "root_missing")
       [ "test"; "-d"; t.remote_root ]

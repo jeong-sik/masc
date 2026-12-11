@@ -7,5 +7,6 @@
   "turn_configuration_error",
   "fiber_unresolved",
   "exception",
-  "operator_interrupt"
+  "operator_interrupt",
+  "sandbox_lane_failed"
 ]

@@ -520,14 +520,18 @@ let keeper_list_row_json_of_shape ~shape ~runtime_class config name =
           ~keeper_name:meta.name
       in
       let runtime_blocker =
-        Option.bind registry_entry (fun entry ->
-          Keeper_status_bridge.runtime_blocker_observation_of_entry
-            ~latest_receipt:(fun () ->
-              Keeper_execution_receipt.read_latest_receipt config meta.name)
-            entry
-          |> Option.map
-               (fun (observation : Keeper_status_bridge.runtime_blocker_observation) ->
-                  observation.surface))
+        (match
+           Option.bind registry_entry (fun entry ->
+             Keeper_status_bridge.runtime_blocker_observation_of_entry
+               ~latest_receipt:(fun () ->
+                 Keeper_execution_receipt.read_latest_receipt config meta.name)
+               entry)
+         with
+         | Some _ as registry -> registry
+         | None -> Keeper_status_bridge.sandbox_lane_blocker_observation config meta)
+        |> Option.map
+             (fun (observation : Keeper_status_bridge.runtime_blocker_observation) ->
+                observation.surface)
       in
       let runtime_blocker_summary =
         Option.map (fun blocker -> Lazy.force blocker.Keeper_status_bridge.summary)

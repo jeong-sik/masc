@@ -22,6 +22,7 @@ type runtime_blocker_class =
   | Blocked_by_unresolved_fiber
   | Blocked_by_exception
   | Blocked_by_operator_interrupt
+  | Blocked_by_sandbox_lane
 [@@deriving enumerate]
 
 let runtime_blocker_class_to_string = function
@@ -34,6 +35,7 @@ let runtime_blocker_class_to_string = function
   | Blocked_by_unresolved_fiber -> "fiber_unresolved"
   | Blocked_by_exception -> "exception"
   | Blocked_by_operator_interrupt -> "operator_interrupt"
+  | Blocked_by_sandbox_lane -> "sandbox_lane_failed"
 ;;
 
 (* Forcing [summary] may perform a durable-store read: the turn-failure arm
@@ -360,7 +362,8 @@ type fault_owner =
    turns ends one attempt, and the Keeper's next wake tries again. The other
    classes stay until a person acts: a spent runtime, a broken configuration,
    a client that needs recovery, a fiber or exception the runtime could not
-   settle, a heartbeat the supervisor must restart. *)
+   settle, a heartbeat the supervisor must restart, an execution lane whose
+   endpoint stopped answering. *)
 let owner_of_class = function
   | Blocked_by_operator_interrupt -> Owner_nobody
   | Blocked_by_turn_failures
@@ -370,6 +373,7 @@ let owner_of_class = function
   | Blocked_by_official_client_recovery
   | Blocked_by_turn_configuration_error
   | Blocked_by_unresolved_fiber
+  | Blocked_by_sandbox_lane
   | Blocked_by_exception -> Owner_person
 ;;
 
@@ -433,4 +437,21 @@ let attention_to_yojson = function
   | Attention_retrying -> `Assoc [ "state", `String "retrying" ]
   | Attention_blocked summary ->
     `Assoc [ "state", `String "blocked"; "summary", `String (Lazy.force summary) ]
+;;
+
+(* The lane is not a registry failure: the Keeper's turns keep completing while
+   every Execute fails, so no turn or heartbeat reason is ever written for it.
+   The summary carries the endpoint's own failure text whole, as the cause
+   readers of the blocker fields otherwise have to go and find. *)
+let runtime_blocker_surface_of_lane_failure ~endpoint ~detail =
+  { blocker_class = Blocked_by_sandbox_lane
+  ; summary =
+      Lazy.from_val
+        (Printf.sprintf
+           "Execution lane %s did not deliver the last request (%s); Execute fails \
+            until the endpoint answers. Inspect the endpoint."
+           endpoint
+           detail)
+  ; signature = None
+  }
 ;;

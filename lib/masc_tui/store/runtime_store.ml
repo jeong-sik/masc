@@ -2572,7 +2572,8 @@ let filtered_connectors t =
                  | Wire_runtime.Channel_target channel_id ->
                      connector_channel_name ~connector_id:c.connector_id
                        ~channel_id t
-                 | Wire_runtime.Server_target _ -> None
+                 | Wire_runtime.Server_target _
+                 | Wire_runtime.Direct_messages_target _ -> None
                in
                contains_ci ~needle:q (Wire_runtime.binding_target_id b.target)
                || contains_ci ~needle:q b.keeper_name

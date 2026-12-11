@@ -849,14 +849,15 @@ type connector_connection =
   | Connector_offline
   | Connector_stale
 
-(** What a binding row covers: one channel, or every channel of a Discord
-    server. *)
+(** What a binding row covers: one channel, every channel of a Discord
+    server, or every direct message of a Slack workspace (its team id). *)
 type binding_target =
   | Channel_target of string
   | Server_target of string
+  | Direct_messages_target of string
 
 val binding_target_id : binding_target -> string
-(** The channel or server id, whichever the row covers. *)
+(** The channel, server or workspace id, whichever the row covers. *)
 
 val equal_binding_target : binding_target -> binding_target -> bool
 (** A channel and a server with the same id are different targets. *)

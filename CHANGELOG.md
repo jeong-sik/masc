@@ -229,8 +229,15 @@
   answers from the same `Wiki_index_page.read` (#58315).
 - Dashboard: on the patchbay rack, a saved cable that ends at a Keeper's inbox or a group port has a 「깨운 기록」 button on its cable strip. It lists the wakes that cable asked for, newest first, with the Keeper, the delivery status and when it was asked, and reads them only when opened or re-read. A carry cable says it leaves no wakes (#58316).
 - GraphQL: `patchbayCableWakes(patchId, cableId, limit)` reads a cable's wake schedules from the schedule ledger, newest first, with the count the ledger still holds. It needs the same permission as `patchbay` and refuses a `limit` below 1 (#58316).
+- `Query.wikiPage(slug)` answers one wiki page: the frontmatter fields, the
+  body, the outgoing links and embeds (each with a kind enum and the value the
+  kind carries in a nullable field beside it), the backlinks and the lint
+  findings about the page. The permission is `CanReadState`. The TUI Wiki view
+  reads it through the typed fields; `GET /api/v1/wiki/:slug` stays and answers
+  from the same `Wiki_detail_page.read` (#58318).
 
 ### Changed
+- Pulse's Quotas line reads its counts through `standing-view.ts`, the shared read that Quotas · 지금 also uses: open turns from `runningTurnsView`, usable and blocked accounts from `groupAccountsByStanding`, and the 24h cost from `tokenTotals().costUsd`. A member session sees the open turns alone, and the line redraws by itself on turn events (#58319).
 
 - `Auth_gate.is_human_member` holds the human `Admin` or `Worker` rule that
   `with_human_member` carried; the route guard and the new field both call it
@@ -366,6 +373,26 @@
   **Runtime → Add-ons** and `#/runtime/addons` now give **Lanes → Add-ons**
   and `#/lanes/addons`; the old address still forwards. (#58314)
 - A cable's wake schedule is now requested by `patchbay:<patch id>/<cable id>` instead of `patchbay:<cable id>`, and its schedule id also takes the patch id, so two patches that use the same cable id keep separate wakes. Wake schedules written before this keep the old requester id and are not listed by `patchbayCableWakes`; a wake created just before the upgrade can be created once more for the same event (#58316).
+- When a Keeper's compaction anchor is over its byte budget, the oldest turns
+  leave it whole: a turn's tool requests, tool results and what the Keeper
+  said go together, so tool lines no longer outlive the statements of their
+  turn. A turn folded into the anchor again drops its stale copy first
+  (#58285).
+- A Keeper's compaction anchor no longer keeps the request and result lines
+  of tool calls that succeeded, which carried only the tool name and call id.
+  Failed results and requests without a result stay (#58286).
+- `turn.compaction_anchor_max_bytes` in runtime.toml bounds every Keeper
+  compaction anchor, shipped at 65536 bytes. A model whose quarter window is
+  smaller still gets that quarter. Before, a large-window model let the anchor
+  grow to a quarter of its window, about 400 KB for a 400K-token model
+  (#58287).
+- Pulse shows one Quotas line under its strip: open turns, usable and
+  blocked accounts, and the 24h cost, with a link to Quotas. Each number
+  comes from the function Quotas · 지금 and the usage tab use, so the two
+  screens show the same counts; a line over a partial read says what it
+  left out. A member session sees the open turns alone. The Spend / 24h
+  card, the Available Runtimes disclosure and Pulse's provider usage
+  history read are gone; Active Keepers stays (#58320, #58319).
 
 ### Removed
 

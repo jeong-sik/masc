@@ -25,6 +25,7 @@ type dispatched_effect =
       keeper_name : string;
       wake : Patchbay_first_class.wake_mode;
       envelope : Patchbay_signal.trigger_envelope;
+      patch_id : string;
       cable_id : string;
     }
   | Enqueued_group_inbox of group_inbox_item
@@ -250,19 +251,22 @@ let merge_wake_effects (effects : dispatched_effect list) =
       ( string * string,
         Patchbay_first_class.wake_mode
         * Patchbay_signal.trigger_envelope
+        * string
         * string )
       Hashtbl.t =
     Hashtbl.create (List.length effects + 1)
   in
   List.iter
     (function
-      | Wake_keeper { keeper_name; wake; envelope; cable_id } -> (
+      | Wake_keeper { keeper_name; wake; envelope; patch_id; cable_id } -> (
           let key = (keeper_name, envelope.event_id) in
           match Hashtbl.find_opt best_by_key key with
-          | None -> Hashtbl.replace best_by_key key (wake, envelope, cable_id)
-          | Some (prev_wake, _, _) ->
+          | None ->
+              Hashtbl.replace best_by_key key (wake, envelope, patch_id, cable_id)
+          | Some (prev_wake, _, _, _) ->
               if wake_urgency wake > wake_urgency prev_wake then
-                Hashtbl.replace best_by_key key (wake, envelope, cable_id))
+                Hashtbl.replace best_by_key key
+                  (wake, envelope, patch_id, cable_id))
       | Enqueued_group_inbox _
       | Emit_derived_trigger _
       | Quorum_understaffed _
@@ -276,15 +280,18 @@ let merge_wake_effects (effects : dispatched_effect list) =
   in
   List.filter_map
     (function
-      | Wake_keeper { keeper_name; wake = _; envelope; cable_id = _ } ->
+      | Wake_keeper
+          { keeper_name; wake = _; envelope; patch_id = _; cable_id = _ } ->
           let key = (keeper_name, envelope.event_id) in
           if Hashtbl.mem emitted key then
             None
           else (
             Hashtbl.replace emitted key ();
             match Hashtbl.find_opt best_by_key key with
-            | Some (wake, env, cable_id) ->
-                Some (Wake_keeper { keeper_name; wake; envelope = env; cable_id })
+            | Some (wake, env, patch_id, cable_id) ->
+                Some
+                  (Wake_keeper
+                     { keeper_name; wake; envelope = env; patch_id; cable_id })
             | None -> None)
       | ( Enqueued_group_inbox _
         | Emit_derived_trigger _
@@ -372,6 +379,7 @@ let dispatch_one_in_group st ~patch_id ~gid ~eligible
             keeper_name = chosen;
             wake = cable.wake;
             envelope = env;
+            patch_id;
             cable_id = cable.id;
           } )
   | [] ->
@@ -683,6 +691,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                           keeper_name;
                           wake = cable.wake;
                           envelope = env;
+                          patch_id = patch.id;
                           cable_id = cable.id;
                         };
                     ] ))
@@ -741,6 +750,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                             keeper_name = owner;
                             wake = cable.wake;
                             envelope = env;
+                            patch_id = patch.id;
                             cable_id = cable.id;
                           };
                       ] )
@@ -775,6 +785,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                               keeper_name;
                               wake = cable.wake;
                               envelope = env;
+                              patch_id = patch.id;
                               cable_id = cable.id;
                             })
                         eligible
@@ -844,6 +855,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                             keeper_name;
                             wake = cable.wake;
                             envelope = env;
+                            patch_id = patch.id;
                             cable_id = cable.id;
                           })
                       chosen
@@ -1200,6 +1212,7 @@ let drain_group_on_member_idle ~group_id ~keeper_name ?now_unix st =
             keeper_name;
             wake = item.wake;
             envelope = item.envelope;
+            patch_id = item.patch_id;
             cable_id = item.cable_id;
           }
       in

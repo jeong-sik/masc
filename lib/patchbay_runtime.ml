@@ -629,32 +629,42 @@ let build_wake_payload ~keeper_name
   build_wake_payload_parts ~keeper_name ~title:(keeper_note_title note)
     ~message:(keeper_note_sentence note)
 
-let schedule_id_for_wake ~keeper_name ~cable_id ~event_id ~due_at =
+(* One schedule per (Keeper, patch, cable, event, due second): the same wake
+   asked again finds its schedule already there, and two patches that use the
+   same cable id keep a wake each. *)
+let schedule_id_for_wake ~keeper_name ~patch_id ~cable_id ~event_id ~due_at =
   let due_str =
     if Float.is_finite due_at then Printf.sprintf "%.0f" due_at
     else "nonfinite"
   in
-  let hex = sha256_hex_parts [ keeper_name; cable_id; event_id; due_str ] in
+  let hex =
+    sha256_hex_parts [ keeper_name; patch_id; cable_id; event_id; due_str ]
+  in
   "patchbay-wake-" ^ String.sub hex 0 24
 
+(* A patch id is a slug and holds no ['/'], so the first ['/'] after the
+   prefix ends it and two (patch, cable) pairs never share an id. *)
+let wake_requester_id ~patch_id ~cable_id =
+  "patchbay:" ^ patch_id ^ "/" ^ cable_id
+
 let enqueue_keeper_wake ~(config : Workspace.config) ~now ~due_at ~keeper_name
-    ~cable_id ~(envelope : Patchbay_signal.trigger_envelope) =
+    ~patch_id ~cable_id ~(envelope : Patchbay_signal.trigger_envelope) =
   match build_wake_payload ~keeper_name ~envelope with
   | Error detail ->
       Log.Keeper.warn
-        "patchbay_runtime: invalid wake payload keeper=%s cable=%s: %s"
-        keeper_name cable_id detail
+        "patchbay_runtime: invalid wake payload keeper=%s patch=%s cable=%s: %s"
+        keeper_name patch_id cable_id detail
   | Ok payload -> (
       let actor : Schedule_domain.actor =
         {
-          id = "patchbay:" ^ cable_id;
+          id = wake_requester_id ~patch_id ~cable_id;
           kind = Schedule_domain.System;
           display_name = Some "Patchbay Runtime";
         }
       in
       let schedule_id =
-        schedule_id_for_wake ~keeper_name ~cable_id ~event_id:envelope.event_id
-          ~due_at
+        schedule_id_for_wake ~keeper_name ~patch_id ~cable_id
+          ~event_id:envelope.event_id ~due_at
       in
       let runner_tick_sec =
         Env_config_runtime_services.ScheduleRunner.interval_sec
@@ -690,18 +700,18 @@ let enqueue_keeper_wake ~(config : Workspace.config) ~now ~due_at ~keeper_name
           | Schedule_store.Primary_ledger_unavailable _
           | Schedule_store.Corrupt_ledger _ ->
               Log.Keeper.warn
-                "patchbay_runtime: wake schedule failed keeper=%s cable=%s \
-                 schedule_id=%s: %s"
-                keeper_name cable_id schedule_id
+                "patchbay_runtime: wake schedule failed keeper=%s patch=%s \
+                 cable=%s schedule_id=%s: %s"
+                keeper_name patch_id cable_id schedule_id
                 (Schedule_service.service_error_to_string err))
       | Error
           (( Schedule_service.Invalid_request _
            | Schedule_service.Creation_rejected _
            | Schedule_service.Due_already_past _ ) as err) ->
           Log.Keeper.warn
-            "patchbay_runtime: wake schedule failed keeper=%s cable=%s \
-             schedule_id=%s: %s"
-            keeper_name cable_id schedule_id
+            "patchbay_runtime: wake schedule failed keeper=%s patch=%s \
+             cable=%s schedule_id=%s: %s"
+            keeper_name patch_id cable_id schedule_id
             (Schedule_service.service_error_to_string err))
 
 let carry_entry_matches ~cable_id ~event_id entry =
@@ -1030,15 +1040,16 @@ let execute_effect ~(config : Workspace.config) ~config_root ~now
     ~(emit : Patchbay_addon_host.emit)
     (effect_ : Patchbay_engine.dispatched_effect) =
   match effect_ with
-  | Patchbay_engine.Wake_keeper { keeper_name; wake; envelope; cable_id } -> (
+  | Patchbay_engine.Wake_keeper
+      { keeper_name; wake; envelope; patch_id; cable_id } -> (
       match wake with
       | Patchbay_first_class.Wake_now ->
-          enqueue_keeper_wake ~config ~now ~due_at:now ~keeper_name ~cable_id
-            ~envelope
+          enqueue_keeper_wake ~config ~now ~due_at:now ~keeper_name ~patch_id
+            ~cable_id ~envelope
       | Patchbay_first_class.Wake_at_tick ->
           enqueue_keeper_wake ~config ~now
             ~due_at:(Keeper_keepalive_signal.next_turn_tick ~now ~keeper_name)
-            ~keeper_name ~cable_id ~envelope
+            ~keeper_name ~patch_id ~cable_id ~envelope
       | Patchbay_first_class.Wake_carry -> (
           match
             persist_carry_receipt ~config_root ~now ~keeper_name ~cable_id

@@ -25,6 +25,7 @@ import {
 } from 'react'
 import { dismissShellToast, pushShellToast } from '../../shell/shell-state'
 import type { GoalItem } from '../work/types'
+import { CableWakeLog, cableCanWakeKeeper } from './patchbay-cable-wakes'
 import {
   AI_COVER_EXHAUSTED_NOTE,
   isAiCoverQuotaExhausted,
@@ -1331,11 +1332,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
   const wiredModuleKeys = useMemo(() => rackScopeOf(cables), [cables])
   // The modules this reader hid from a saved patch's 보기. A preview, a walkthrough or a new patch opens in 편집.
-  const hiddenPatchId = activePresetId === null && activeWalkthroughId === null && !isNewPatch ? draft?.id ?? null : null
+  const savedPatchId = activePresetId === null && activeWalkthroughId === null && !isNewPatch ? draft?.id ?? null : null
   const hiddenRecord = hiddenModulesByPatch.value
   const hiddenModules = useMemo(
-    () => (hiddenPatchId === null ? new Set<string>() : hiddenIn(hiddenRecord, hiddenPatchId)),
-    [hiddenRecord, hiddenPatchId],
+    () => (savedPatchId === null ? new Set<string>() : hiddenIn(hiddenRecord, savedPatchId)),
+    [hiddenRecord, savedPatchId],
   )
   // 보기 draws the cables' ends less the hidden ones; 편집 still marks every module the cables do not name.
   const shelfScope = useMemo(
@@ -2579,6 +2580,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const selectedCable = selectedCableId !== null
     ? cables.find((c) => c.id === selectedCableId) ?? null
     : null
+  // The picked cable as the saved patch has it: its wake log is read by the saved cable, not the draft's.
+  const savedSelectedCable = selectedCableId !== null
+    ? savedShownCables.find((c) => c.id === selectedCableId)
+    : undefined
   const hoveredCable = hoveredCableId !== null
     ? cables.find((c) => c.id === hoveredCableId) ?? null
     : null
@@ -4239,6 +4244,17 @@ export function PatchbayRack(props: PatchbayRackProps) {
           >
             작성자 본인 제외
           </button>
+          ${savedPatchId !== null && savedSelectedCable !== undefined && cableCanWakeKeeper(savedSelectedCable)
+            && transport.cableWakes !== undefined && html`
+            <${CableWakeLog}
+              key=${`${savedPatchId}/${savedSelectedCable.id}`}
+              patchId=${savedPatchId}
+              cableId=${savedSelectedCable.id}
+              wake=${savedSelectedCable.wake}
+              read=${transport.cableWakes}
+              nowSec=${nowSec}
+            />
+          `}
           <div className="pb-bar2-right">
             <button
               type="button"
@@ -5013,7 +5029,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
               `}
             </div>
 
-            ${viewing && rackView === 'shelf' && hiddenPatchId !== null && moduleItems.length > 0 && html`
+            ${viewing && rackView === 'shelf' && savedPatchId !== null && moduleItems.length > 0 && html`
               <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
                 <button
                   type="button"
@@ -5048,7 +5064,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                           onClick=${() => {
                             hiddenModulesByPatch.value = withModuleHidden(
                               hiddenModulesByPatch.peek(),
-                              hiddenPatchId,
+                              savedPatchId,
                               wiredModuleKeys,
                               item.key,
                               shown,
@@ -5069,7 +5085,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                         className="pb-pop-item"
                         data-testid="pb-modules-show-all"
                         onClick=${() => {
-                          hiddenModulesByPatch.value = withoutPatch(hiddenModulesByPatch.peek(), hiddenPatchId)
+                          hiddenModulesByPatch.value = withoutPatch(hiddenModulesByPatch.peek(), savedPatchId)
                         }}
                       >
                         <span className="pb-pop-title">모두 보이기</span>

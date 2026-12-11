@@ -1,6 +1,7 @@
 (** Stage 2 live runtime unit tests for [Masc.Patchbay_runtime]. *)
 
 module Patchbay_runtime = Masc.Patchbay_runtime
+module Cable_wakes = Masc.Graphql_patchbay_cable_wakes
 module Workspace = Masc.Workspace
 
 let temp_dir () =
@@ -243,7 +244,92 @@ let test_emit_trigger_wake_modes_and_persistence () =
   Alcotest.(check int) "1 carry item persisted" 1 (List.length items);
   Alcotest.(check string)
     "carry item cable_id" "c-carry"
-    (json_string (json_member "cable_id" (List.hd items)))
+    (json_string (json_member "cable_id" (List.hd items)));
+  (* Each wake is read back by the patch and cable that asked for it. The carry
+     cable and a cable of the same id in another patch have none. *)
+  let ledger =
+    match Schedule_store.read_state_result config with
+    | Ok st -> st
+    | Error err -> Alcotest.fail (Schedule_store.read_error_to_string err)
+  in
+  let keepers_of ~patch_id ~cable_id =
+    let read =
+      Cable_wakes.wakes_of_state ledger ~patch_id ~cable_id ~limit:10
+    in
+    (read.total, List.map (fun (w : Cable_wakes.wake) -> w.keeper_name) read.newest)
+  in
+  Alcotest.(check (pair int (list (option string))))
+    "c-now woke alpha" (1, [ Some "alpha" ])
+    (keepers_of ~patch_id:"wakes" ~cable_id:"c-now");
+  Alcotest.(check (pair int (list (option string))))
+    "c-tick asked for beta at its tick" (1, [ Some "beta" ])
+    (keepers_of ~patch_id:"wakes" ~cable_id:"c-tick");
+  Alcotest.(check (pair int (list (option string))))
+    "carry writes no schedule" (0, [])
+    (keepers_of ~patch_id:"wakes" ~cable_id:"c-carry");
+  Alcotest.(check (pair int (list (option string))))
+    "another patch's cable of the same id" (0, [])
+    (keepers_of ~patch_id:"other" ~cable_id:"c-now")
+
+(* A cable's wakes come newest first, at most [limit] of them, and the total
+   counts every one. *)
+let test_cable_wakes_newest_first () =
+  let actor id : Schedule_domain.actor =
+    { id; kind = Schedule_domain.System; display_name = None }
+  in
+  let request ~schedule_id ~requester ~requested_at =
+    let payload =
+      `Assoc
+        [ ("kind", `String Schedule_supported_kinds.keeper_wake)
+        ; ( "body"
+          , `Assoc
+              [ ("keeper_name", `String "alpha")
+              ; ("title", `String "Task task-1")
+              ; ("message", `String "Task task-1 was submitted.")
+              ] )
+        ]
+    in
+    match
+      Schedule_domain.create_request ~schedule_id ~requested_by:(actor requester)
+        ~scheduled_by:(actor requester) ~requested_at ~due_at:requested_at
+        ~payload ~source:Schedule_domain.System_request ()
+    with
+    | Ok r -> r
+    | Error err -> Alcotest.failf "request %s: %s" schedule_id err
+  in
+  let mine = Patchbay_runtime.wake_requester_id ~patch_id:"p" ~cable_id:"c" in
+  let first = request ~schedule_id:"s-first" ~requester:mine ~requested_at:1_700_000_100.0 in
+  let ledger : Schedule_store.state =
+    { version = 1
+    ; updated_at = 0.0
+    ; schedules =
+        [ first
+        ; { (request ~schedule_id:"s-last" ~requester:mine
+               ~requested_at:1_700_000_300.0)
+            with
+            status = Schedule_domain.Succeeded
+          }
+        ; request ~schedule_id:"s-tie" ~requester:mine ~requested_at:1_700_000_100.0
+        ; request ~schedule_id:"s-other-cable"
+            ~requester:(Patchbay_runtime.wake_requester_id ~patch_id:"p" ~cable_id:"c2")
+            ~requested_at:1_700_000_400.0
+        ]
+    ; wakes = []
+    }
+  in
+  let ids (read : Cable_wakes.wakes) =
+    List.map (fun (w : Cable_wakes.wake) -> w.schedule_id) read.newest
+  in
+  let all = Cable_wakes.wakes_of_state ledger ~patch_id:"p" ~cable_id:"c" ~limit:10 in
+  Alcotest.(check (list string)) "newest first, a tie by id"
+    [ "s-last"; "s-first"; "s-tie" ] (ids all);
+  Alcotest.(check int) "total" 3 all.total;
+  Alcotest.(check bool) "the newest one's status" true
+    (List.map (fun (w : Cable_wakes.wake) -> w.status) all.newest
+     = Schedule_domain.[ Succeeded; Scheduled; Scheduled ]);
+  let two = Cable_wakes.wakes_of_state ledger ~patch_id:"p" ~cable_id:"c" ~limit:2 in
+  Alcotest.(check (list string)) "at most limit" [ "s-last"; "s-first" ] (ids two);
+  Alcotest.(check int) "total counts every one" 3 two.total
 
 (* Carry: a receipt rides the target Keeper's next turn context and never
    makes a turn or a schedule (stages RFC §7.7). *)
@@ -1748,6 +1834,8 @@ let () =
     ; ( "routing"
       , [ Alcotest.test_case "emit_trigger wake modes, schedule, carry, activity"
             `Quick test_emit_trigger_wake_modes_and_persistence
+        ; Alcotest.test_case "a cable's wakes: newest first, at most limit"
+            `Quick test_cable_wakes_newest_first
         ; Alcotest.test_case "carry: four receipts ride one turn, no schedule"
             `Quick test_carry_receipts_ride_one_turn
         ; Alcotest.test_case "carry: a rested turn leaves the receipt" `Quick

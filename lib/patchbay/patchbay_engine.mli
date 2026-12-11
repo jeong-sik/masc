@@ -36,6 +36,7 @@ type dispatched_effect =
       keeper_name : string;
       wake : Patchbay_first_class.wake_mode;
       envelope : Patchbay_signal.trigger_envelope;
+      patch_id : string;
       cable_id : string;
     }
   | Enqueued_group_inbox of group_inbox_item

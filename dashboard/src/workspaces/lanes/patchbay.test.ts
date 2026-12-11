@@ -14,6 +14,12 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { SUBSCRIPTIONS_PATH } from '../runtime/addon-subscriptions'
 import { shellToasts } from '../../shell/shell-state'
 import {
+  CABLE_WAKES_SHOWN,
+  CABLE_WAKES_TEXT,
+  cableWakesCountText,
+  cableWakesFailedText,
+} from './patchbay-cable-wakes'
+import {
   BAUHAUS_POSTER_PALETTES,
   computePosterVariation,
 } from './lane-generative-poster'
@@ -3858,6 +3864,126 @@ describe('PatchbayRack DOM integration', () => {
       patches: [{ ...snap.patches[0]!, cables: [cable] }],
     })
     expect(container.querySelector('[data-testid="patchbay-cable-done-to-r1"]')?.getAttribute('data-flow-state')).toBe('silent')
+  })
+
+  it('reads a saved cable’s wakes only when its log is opened, and says why the log is empty', async () => {
+    const asked: Array<{ readonly patchId: string; readonly cableId: string; readonly limit: number }> = []
+    const nowSec = Date.now() / 1000
+    type Answer = Awaited<ReturnType<NonNullable<PatchbayTransport['cableWakes']>>>
+    let answer: Answer = ok({
+      kind: 'wakes',
+      total: 12,
+      newest: [
+        { scheduleId: 's-2', keeperName: 'reviewer-1', requestedAt: nowSec - 125, dueAt: nowSec - 125, status: 'succeeded' },
+        { scheduleId: 's-1', keeperName: null, requestedAt: nowSec - 3700, dueAt: nowSec - 3700, status: 'failed' },
+      ],
+    })
+    let held: ((value: Answer) => void) | null = null
+    const transport: PatchbayTransport = {
+      ...makeMockTransport([]),
+      cableWakes: vi.fn((patchId: string, cableId: string, limit: number) => {
+        asked.push({ patchId, cableId, limit })
+        if (held === null) return Promise.resolve(answer)
+        return new Promise<Answer>((resolve) => {
+          held = resolve
+        })
+      }),
+    }
+    const base = makeFixtureSnapshot()
+    const patch = base.patches[0]!
+    const snapshot: PatchbaySnapshot = {
+      ...base,
+      patches: [{
+        ...patch,
+        cables: [
+          ...patch.cables,
+          { id: 'carry-to-b1', fromJack: 'group:reviewers.out.verdict_rejected', toJack: 'keeper:b-1.in.inbox', wake: 'CARRY', whenFilter: 'any', excludeActor: false, gate: null, lastDigest: null },
+        ],
+      }],
+    }
+    await mountRack(snapshot, { transport })
+    const onRack = (testId: string) => container.querySelector(`[data-testid="${testId}"]`)
+    const press = async (testId: string) => {
+      await act(async () => {
+        fireEvent.click(onRack(testId)!)
+      })
+    }
+    const pickCable = async (id: string) => {
+      await act(async () => {
+        fireEvent.click(container.querySelector(`[data-testid="patchbay-cable-${id}"] .pb-cable-hit`)!)
+      })
+      expect(onRack('patchbay-cable-strip')).not.toBeNull()
+    }
+    const logText = () => onRack('pb-cable-wakes')?.textContent ?? ''
+
+    // A cable into a utility never wakes a Keeper, so it has no log.
+    await pickCable('submit-to-gate')
+    expect(onRack('pb-cable-wakes-btn')).toBeNull()
+
+    await pickCable('gate-to-review')
+    expect(onRack('pb-cable-wakes')).toBeNull()
+    expect(asked).toEqual([])
+    await press('pb-cable-wakes-btn')
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-testid="pb-cable-wake"]')).toHaveLength(2)
+    })
+    expect(asked).toEqual([{ patchId: patch.id, cableId: 'gate-to-review', limit: CABLE_WAKES_SHOWN }])
+    const rows = [...container.querySelectorAll('[data-testid="pb-cable-wake"]')].map((row) => row.textContent ?? '')
+    expect(rows[0]).toContain('reviewer-1')
+    expect(rows[0]).toContain('전달 성공')
+    expect(rows[0]).toContain('2분 전')
+    expect(rows[1]).toContain(CABLE_WAKES_TEXT.unnamedKeeper)
+    expect(rows[1]).toContain('전달 실패')
+    expect(logText()).toContain(cableWakesCountText(2, 12))
+
+    answer = ok({ kind: 'wakes', total: 0, newest: [] })
+    await press('pb-cable-wakes-reread')
+    await waitFor(() => {
+      expect(logText()).toContain(CABLE_WAKES_TEXT.none)
+    })
+
+    answer = ok({ kind: 'unreadable', detail: 'schedules.json: bad json' })
+    await press('pb-cable-wakes-reread')
+    await waitFor(() => {
+      expect(logText()).toContain(cableWakesFailedText('schedules.json: bad json'))
+    })
+
+    answer = err({ kind: 'network', status: 0, code: 'network', message: 'offline', retryable: true })
+    await press('pb-cable-wakes-reread')
+    await waitFor(() => {
+      expect(logText()).toContain(cableWakesFailedText('offline'))
+    })
+
+    // An answer that comes after the log was closed does not open it again.
+    held = () => undefined
+    await press('pb-cable-wakes-reread')
+    expect(logText()).toContain(CABLE_WAKES_TEXT.reading)
+    const late = held
+    await press('pb-cable-wakes-btn')
+    expect(onRack('pb-cable-wakes')).toBeNull()
+    await act(async () => {
+      late(ok({ kind: 'wakes', total: 1, newest: [{ scheduleId: 's-9', keeperName: 'late', requestedAt: nowSec, dueAt: nowSec, status: 'succeeded' }] }))
+      await Promise.resolve()
+    })
+    expect(onRack('pb-cable-wakes')).toBeNull()
+    expect(container.querySelector('[data-testid="pb-cable-wake"]')).toBeNull()
+    held = null
+
+    // A carry cable makes no wake, and the log says so. It keeps saying so while the draft changes the
+    // cable's wake mode, because the log is the saved cable's.
+    answer = ok({ kind: 'wakes', total: 0, newest: [] })
+    await pickCable('carry-to-b1')
+    await press('pb-cable-wakes-btn')
+    await waitFor(() => {
+      expect(logText()).toContain(CABLE_WAKES_TEXT.carry)
+    })
+    await startEditing(container)
+    await press('pb-wake-NOW')
+    await press('pb-cable-wakes-reread')
+    await waitFor(() => {
+      expect(logText()).toContain(CABLE_WAKES_TEXT.carry)
+    })
+    expect(asked.map((a) => a.cableId).slice(-2)).toEqual(['carry-to-b1', 'carry-to-b1'])
   })
 
   describe('보기 and 편집', () => {

@@ -166,6 +166,23 @@ let browser_scope_of_fields fields =
 
 let browser_observation_of_fields fields =
   let ( let* ) = Result.bind in
+  (* A browser observation names each part of its target once. A field list
+     that names one part twice does not say which value the sender meant, and
+     reading the first of them would let a second, contradictory target ride
+     along unread. Refuse it instead of picking one. *)
+  let* () =
+    let names = List.map fst fields in
+    match
+      List.find_opt
+        (fun name -> List.length (List.filter (String.equal name) names) > 1)
+        names
+    with
+    | None -> Ok ()
+    | Some name ->
+        Error
+          (Printf.sprintf
+             "%s browser_observation names %S more than once" event_type name)
+  in
   let* scope = browser_scope_of_fields fields in
   let* revision =
     match List.assoc_opt "revision" fields with

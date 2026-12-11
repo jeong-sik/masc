@@ -37,6 +37,7 @@ val browser_scope_query : browser_scope -> string
 val browser_scope_of_fields :
   (string * Yojson.Safe.t) list -> (browser_scope, string) result
 
+
 type dataset =
   | Repositories
       (** The repository catalog, read by [GET /api/v1/repositories]. *)
@@ -156,7 +157,11 @@ val dataset_name : dataset -> string
 
 val of_fields : (string * Yojson.Safe.t) list -> (dataset, string) result
 (** Read the dataset an event's members name. A missing or unknown name is an
-    error, as are a missing or empty resource scope and an unknown machine. *)
+    error, as are a missing or empty resource scope and an unknown machine. A
+    browser observation that names one member of its target more than once is
+    also an error: the list does not say which value the sender meant, and
+    reading the first would let a second, contradictory target ride along
+    unread. *)
 
 val announce : dataset -> unit
 (** Broadcast the event to the observers. A store calls this after its write,

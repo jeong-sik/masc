@@ -25,7 +25,6 @@ type instruction_surface = {
   activation_tool <json name="activationTool"> : string;
   execution : string;
   body_bytes <json name="bodyBytes"> : int;
-  diagnostics : string list;
 }
 
 type unavailable_surface = {

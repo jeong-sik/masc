@@ -3384,10 +3384,9 @@ let test_wave2_tools_artifacts_board_renders () =
                  "reference": {
                    "identity": { "sourceId": "ws", "packageId": "ocaml-coding", "name": "ocaml-coding" },
                    "contentRevision": "sha1" },
-                 "activationTool": "skill_ocaml_coding",
-                 "execution": "model_orchestrated",
-                 "bodyBytes": 400,
-                 "diagnostics": [] }],
+                 "activationTool": "masc_skill",
+                 "execution": "on_demand",
+                 "bodyBytes": 400 }],
                "shadows": [],
                "rejections": [] }}}|})
     with

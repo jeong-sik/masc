@@ -5226,17 +5226,16 @@ let render_tools_keeper_skills ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             if !y < bot then begin
               let is_sel = Int.equal abs_i sel_idx in
               let kind_tone =
-                match Wire_runtime.classify_skill_surface_kind sf.kind with
-                | Wire_runtime.Skill_composition -> Theme.Status_ai
+                match sf.kind with
                 | Wire_runtime.Skill_instruction -> Theme.Status_ok
-                | Wire_runtime.Skill_kind_other _ -> Theme.Status_attention
+                | Wire_runtime.Skill_unavailable -> Theme.Status_attention
               in
               let prefix =
                 if is_sel && pane1_focused then "▸ "
                 else if is_sel then "· "
                 else "  "
               in
-              let tag = Printf.sprintf "%s[%s] " prefix sf.kind in
+              let tag = Printf.sprintf "%s[%s] " prefix (Wire_runtime.skill_surface_kind_label sf.kind) in
               let adv =
                 H.put_clipped ~grid ~clip:rc ~x:rc.x ~y:!y ~max_w:17
                   ~style:(H.status_style ~theme ~attrs:Attr.bold kind_tone) tag
@@ -7996,7 +7995,7 @@ let render_inspector
                 match Runtime_store.find_skill_surface ~reference:ref_s rt with
                 | Some sf ->
                     Printf.sprintf "Skill %s [%s] — loading SKILL.md…"
-                      sf.reference sf.kind
+                      sf.reference (Wire_runtime.skill_surface_kind_label sf.kind)
                 | None ->
                     Printf.sprintf "Skill %s — press [R] to refresh catalog"
                       ref_s

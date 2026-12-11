@@ -3127,10 +3127,18 @@ let decode_tools_dashboard ~observed_at json =
           keeper_cleanup_summary;
         }
 
+type skill_surface_kind =
+  | Skill_instruction
+  | Skill_unavailable
+
+let skill_surface_kind_label = function
+  | Skill_instruction -> "instruction"
+  | Skill_unavailable -> "unavailable"
+
 type skill_surface_entry = {
   reference : string;
   reference_json : Yojson.Safe.t option;
-  kind : string;
+  kind : skill_surface_kind;
   summary : string option;
   error : string option;
 }
@@ -3236,7 +3244,7 @@ let decode_skill_surface : Skills_graphql_t.skill_surface -> skill_surface_entry
       {
         reference = skill_identity_display s.reference.identity;
         reference_json = Some (skill_reference_json s.reference);
-        kind = "instruction";
+        kind = Skill_instruction;
         summary = Some (String.concat " · " parts);
         error = None;
       }
@@ -3245,7 +3253,7 @@ let decode_skill_surface : Skills_graphql_t.skill_surface -> skill_surface_entry
       {
         reference = skill_identity_display s.reference.identity;
         reference_json = Some (skill_reference_json s.reference);
-        kind = "unavailable";
+        kind = Skill_unavailable;
         summary = None;
         error = Some s.error;
       }
@@ -3279,9 +3287,8 @@ let decode_skills_snapshot json =
           shadows =
             List.map
               (fun (sh : Skills_graphql_t.skill_shadow) ->
-                Printf.sprintf "%s shadows %s"
-                  (skill_identity_display sh.winner)
-                  (skill_identity_display sh.shadowed))
+                Printf.sprintf "%s (%s) shadows %s (%s)" sh.winner.name
+                  sh.winner.source_id sh.shadowed.name sh.shadowed.source_id)
               r.shadows;
           rejections =
             List.map
@@ -8471,13 +8478,3 @@ let classify_setup_support raw =
   | "unsupported" -> Setup_unsupported
   | _ -> Setup_supported raw
 
-type skill_surface_kind =
-  | Skill_composition
-  | Skill_instruction
-  | Skill_kind_other of string
-
-let classify_skill_surface_kind raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "composition" -> Skill_composition
-  | "instruction" -> Skill_instruction
-  | _ -> Skill_kind_other raw

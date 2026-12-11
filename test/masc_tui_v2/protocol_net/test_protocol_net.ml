@@ -7205,10 +7205,9 @@ let test_wave2_live_wire_codecs () =
               "identity": { "sourceId": "ws", "packageId": "core", "name": "ocaml-coding" },
               "contentRevision": "sha1"
             },
-            "activationTool": "skill_ocaml_coding",
-            "execution": "model_orchestrated",
-            "bodyBytes": 1820,
-            "diagnostics": []
+            "activationTool": "masc_skill",
+            "execution": "on_demand",
+            "bodyBytes": 1820
           },
           {
             "__typename": "SkillUnavailableSurface",
@@ -7242,15 +7241,17 @@ let test_wave2_live_wire_codecs () =
   let instruction = List.hd sk.surfaces in
   Alcotest.(check string) "skill ref formatted cleanly" "ocaml-coding (core)"
     instruction.reference;
-  Alcotest.(check string) "instruction kind" "instruction" instruction.kind;
+  Alcotest.(check string) "instruction kind" "instruction"
+    (Wire_runtime.skill_surface_kind_label instruction.kind);
   Alcotest.(check (option string)) "summary names execution, tool and size"
-    (Some "model_orchestrated · skill_ocaml_coding · 1820B") instruction.summary;
+    (Some "on_demand · masc_skill · 1820B") instruction.summary;
   let unavailable = List.nth sk.surfaces 1 in
-  Alcotest.(check string) "unavailable kind" "unavailable" unavailable.kind;
+  Alcotest.(check string) "unavailable kind" "unavailable"
+    (Wire_runtime.skill_surface_kind_label unavailable.kind);
   Alcotest.(check (option string)) "unavailable error" (Some "body is blank")
     unavailable.error;
-  Alcotest.(check (list string)) "shadow names winner and shadowed"
-    [ "dup-skill shadows dup-skill" ] sk.shadows;
+  Alcotest.(check (list string)) "shadow names each entry and its source"
+    [ "dup-skill (ws) shadows dup-skill (builtin)" ] sk.shadows;
   Alcotest.(check (list string)) "rejections name package or source and kind"
     [ "bad: document_rejected"; "ws: invalid_package_id" ] sk.rejections;
   (* A workspace with nothing published is a state, not an empty catalog. *)
@@ -10029,10 +10030,9 @@ let test_wave4_layer3_wire_codecs () =
                     "identity": { "sourceId": "workspace", "packageId": "ocaml-coding", "name": "ocaml-coding" },
                     "contentRevision": "sha256:abc"
                   },
-                  "activationTool": "skill_ocaml_coding",
-                  "execution": "model_orchestrated",
-                  "bodyBytes": 12,
-                  "diagnostics": []
+                  "activationTool": "masc_skill",
+                  "execution": "on_demand",
+                  "bodyBytes": 12
                 }
               ],
               "shadows": [],
@@ -11328,10 +11328,6 @@ let test_r2_pr7_closed_sum_decoders () =
   | Wire_runtime.Setup_unsupported -> ()
   | Wire_runtime.Setup_supported _ ->
       Alcotest.fail "expected Setup_unsupported");
-  (match Wire_runtime.classify_skill_surface_kind "composition" with
-  | Wire_runtime.Skill_composition -> ()
-  | Wire_runtime.Skill_instruction | Wire_runtime.Skill_kind_other _ ->
-      Alcotest.fail "expected Skill_composition");
 
   (* 6. Wire_infra closed classifiers *)
   (match Wire_infra.classify_guest_presence "running" with

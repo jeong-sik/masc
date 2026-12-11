@@ -369,7 +369,7 @@ let register_code_source st ~code_turn_ref (env : Patchbay_signal.trigger_envelo
           (turn.observed_roots @ env.causes)} in
       {st with code_turns=Code_map.update key update st.code_turns}
 
-let remember_code_appointment st (wake : keeper_wake) =
+let reserve_code_delivery st (wake : keeper_wake) =
   if Code_map.is_empty st.code_turns || wake.wake = Patchbay_first_class.Wake_carry then st
   else
     let receipt = receipt_of_wake wake in
@@ -475,7 +475,7 @@ let stage_deliveries ?goal_event ~now ~due_for st effects =
   in
   let stage (state, staged) action =
     let state = match action with
-      | Wake_keeper wake -> remember_code_appointment state wake
+      | Wake_keeper wake -> reserve_code_delivery state wake
       | Trigger_addon_refresh _ | Trigger_addon_act _ | Trigger_fusion_deliberate _
       | Enqueued_group_inbox _ | Emit_derived_trigger _ | Quorum_understaffed _ -> state in
     match command action with
@@ -2742,6 +2742,11 @@ let state_of_yojson j =
       if source.sequence < 1 || source.sequence >= next_seq || Delivery_map.mem source.sequence map
       then Error "pending_sources: repeated or unallocated sequence"
       else Ok (Delivery_map.add source.sequence source map)) (Ok Delivery_map.empty) source_rows in
+  let* () =
+    if Delivery_map.exists (fun _ (source : pending_source) ->
+      match source.code_turn_ref with Some key -> not (Code_map.mem key code_turns) | None -> false) sources
+    then Error "pending source names an absent code turn"
+    else Ok () in
   let* rows = require_list ~ctx fields "pending_deliveries" in
   let* items = map_result_indexed delivery_of_json rows in
   let* deliveries =

@@ -47,6 +47,14 @@ val resolve_turn_frontier : Agent_types.t -> (turn_frontier, Error.t) result
 
 val turn_frontier_ordinal : turn_frontier -> int
 
+type model_retry_failover =
+  { active_provider : unit -> Llm_provider.Provider_config.t option
+  ; next_provider : current:Llm_provider.Provider_config.t ->
+      messages:Llm_provider.Types.message list -> tool_names:string list ->
+      Llm_provider.Provider_config.t option
+  ; select_provider : Llm_provider.Provider_config.t -> unit
+  }
+
 (** Run a single agent turn through the 6-stage pipeline under the identity
     [frontier] from {!resolve_turn_frontier}.
 
@@ -75,6 +83,7 @@ val run_turn
   -> ?allow_model_retry:(turn:int -> bool)
        (** Called after an eligible stream failure. The host must verify the
            saved tool boundary, live ownership and provider retry policy. *)
+  -> ?model_retry_failover:model_retry_failover
   -> ?before_tool_execution:(unit -> unit)
   -> frontier:turn_frontier
   -> Agent_types.t

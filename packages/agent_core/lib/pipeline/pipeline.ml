@@ -79,6 +79,14 @@ let retryable_stream_failure = function
 [@@warning "-4"] (* New failure variants must not opt in to replay. *)
 ;;
 
+type model_retry_failover =
+  { active_provider : unit -> Llm_provider.Provider_config.t option
+  ; next_provider : current:Llm_provider.Provider_config.t ->
+      messages:Llm_provider.Types.message list -> tool_names:string list ->
+      Llm_provider.Provider_config.t option
+  ; select_provider : Llm_provider.Provider_config.t -> unit
+  }
+
 (** Dispatch the API call via the chosen strategy (sync or stream). *)
 let stage_route
       ~sw
@@ -90,6 +98,7 @@ let stage_route
       ~on_reasoning_replay_exclusion
       ?before_provider_attempt
       ?retry_failed_attempt
+      ?model_retry_failover
       ~turn_config
       agent
       (prep : Agent_turn.turn_preparation)
@@ -99,9 +108,12 @@ let stage_route
     | Error error -> Llm_provider.Completion_outcome.before_serialization (Error error)
   in
   let* provider_config =
-    Pipeline_stage_route.provider_config_for_turn ?on_provider_failure ~turn_config agent
+    match Option.bind model_retry_failover (fun failover -> failover.active_provider ()) with
+    | Some current -> Ok (Llm_provider.Provider_config.freeze_for_request current)
+    | None ->
+      Pipeline_stage_route.provider_config_for_turn ?on_provider_failure ~turn_config agent
   in
-  let dispatch prep api_strategy =
+  let send provider_config prep api_strategy =
     match api_strategy with
     | Sync ->
       Tracing.with_span
@@ -167,8 +179,12 @@ let stage_route
                ?before_provider_attempt
                ())
   in
-  let result =
-    match retry_failed_attempt, api_strategy with
+  let dispatch provider prep strategy =
+    Llm_provider.Completion_outcome.map_result
+      (Result.map (fun (response, sent) -> provider, response, sent))
+      (send provider prep strategy)
+  in
+  match retry_failed_attempt, api_strategy with
     | Some retry_failed_attempt, Stream { on_event; on_telemetry }
       when (Provider_runtime_binding.capabilities_for_provider_config provider_config)
                 .supports_native_streaming ->
@@ -186,21 +202,43 @@ let stage_route
       let initial =
         { prep with Agent_turn.narrower = List.map track_narrowing prep.narrower }
       in
-      let first = dispatch initial strategy in
+      let first = dispatch provider_config initial strategy in
+      let fixed = { prep with Agent_turn.narrower = [] } in
+      let failover second =
+        match model_retry_failover, second.Llm_provider.Completion_outcome.result with
+        | Some policy, Error error when not !blocked && retryable_stream_failure error ->
+          Eio.Switch.check sw;
+          (match policy.next_provider ~current:provider_config
+                   ~messages:fixed.request.effective_messages
+                   ~tool_names:fixed.request.visible_tool_names with
+           | Some candidate
+             when (Provider_runtime_binding.capabilities_for_provider_config candidate)
+                      .supports_native_streaming ->
+             (match retry_failed_attempt second.request_provenance with
+              | Ok true ->
+                Eio.Switch.check sw;
+                let candidate = Llm_provider.Provider_config.freeze_for_request candidate in
+                let third = dispatch candidate fixed strategy in
+                (match third.result with
+                 | Ok _ -> policy.select_provider candidate
+                 | Error _ -> ());
+                third
+              | Ok false -> second
+              | Error error -> Llm_provider.Completion_outcome.before_serialization (Error error))
+           | None | Some _ -> second)
+        | (None, _ | Some _, (Ok _ | Error _)) -> second
+      in
       (match first.result with
        | Error error when not !blocked && not !narrowed && retryable_stream_failure error ->
          Eio.Switch.check sw;
          (match retry_failed_attempt first.request_provenance with
           | Ok true ->
             Eio.Switch.check sw;
-            dispatch { prep with Agent_turn.narrower = [] } strategy
+            dispatch provider_config fixed strategy |> failover
           | Ok false -> first
           | Error error -> Llm_provider.Completion_outcome.before_serialization (Error error))
        | Ok _ | Error _ -> first)
-    | None, _ | Some _, (Sync | Stream _) -> dispatch prep api_strategy
-  in
-  Llm_provider.Completion_outcome.map_result
-    (Result.map (fun (response, sent) -> provider_config, response, sent)) result
+    | None, _ | Some _, (Sync | Stream _) -> dispatch provider_config prep api_strategy
 ;;
 
 (* ── Stage 4: Collect ────────────────────────────────────── *)
@@ -873,6 +911,7 @@ let run_new_turn
       ~on_reasoning_replay_exclusion
       ?before_tool_execution
       ?allow_model_retry
+      ?model_retry_failover
       ~turn
       agent
   =
@@ -937,6 +976,7 @@ let run_new_turn
             } in
           true
         else Ok false) allow_model_retry)
+      ?model_retry_failover
       ~turn_config
       agent
       prep
@@ -1002,6 +1042,7 @@ let run_turn
       ?on_provider_failure
       ~on_reasoning_replay_exclusion
       ?allow_model_retry
+      ?model_retry_failover
       ?before_tool_execution
       ~frontier
       agent
@@ -1060,6 +1101,7 @@ let run_turn
         ~on_reasoning_replay_exclusion
         ?before_tool_execution
         ?allow_model_retry
+        ?model_retry_failover
         ~turn
         agent)
 ;;

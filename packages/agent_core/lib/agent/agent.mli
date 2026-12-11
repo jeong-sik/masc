@@ -466,6 +466,18 @@ val execution_store
 (** Advanced host-driven execution.  The regular {!run}, {!run_blocks}, and
     streaming entry points remain the simple run-to-completion API. *)
 module Advanced : sig
+  (** Run-local failover. [next_provider] must authorize the fixed messages
+      and tool catalog for the alternate binding, including replay and data
+      policy. [select_provider] retains the successful binding for
+      [active_provider] to return for subsequent rounds of this execution. *)
+  type model_retry_failover =
+    { active_provider : unit -> Llm_provider.Provider_config.t option
+    ; next_provider : current:Llm_provider.Provider_config.t ->
+        messages:Llm_provider.Types.message list -> tool_names:string list ->
+        Llm_provider.Provider_config.t option
+    ; select_provider : Llm_provider.Provider_config.t -> unit
+    }
+
   type tool_boundary =
     { turn : int
     ; checkpoint_stage : checkpoint_stage
@@ -538,6 +550,7 @@ module Advanced : sig
     -> ?execution_store:execution_store
     -> ?input_metadata:Types.metadata
     -> ?allow_model_retry:(turn:int -> bool)
+    -> ?model_retry_failover:model_retry_failover
     -> api_strategy:api_strategy
     -> on_tool_boundary:(tool_boundary -> boundary_decision)
     -> t
@@ -553,6 +566,7 @@ module Advanced : sig
     -> ?execution_store:execution_store
     -> ?input_metadata:Types.metadata
     -> ?allow_model_retry:(turn:int -> bool)
+    -> ?model_retry_failover:model_retry_failover
     -> api_strategy:api_strategy
     -> on_tool_boundary:(tool_boundary -> boundary_decision)
     -> t

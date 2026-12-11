@@ -337,7 +337,7 @@ let test_agent_run_stream () =
   | Exit -> ()
 ;;
 
-let test_model_round_retry ?(partial = false) ~allowed () =
+let test_model_round_retry ?(partial = false) ?(failover = false) ~allowed () =
   Eio_main.run @@ fun env ->
   try
     Eio.Switch.run @@ fun sw ->
@@ -353,10 +353,12 @@ let test_model_round_retry ?(partial = false) ~allowed () =
     Eio.Switch.on_release sw (fun () -> Eio.Path.rmtree dir);
     let execution_store = Agent.execution_store ~runtime ~dir () in
     let bodies = ref [] in
+    let paths = ref [] in
     let headers = Cohttp.Header.of_list [ "content-type", "text/event-stream" ] in
-    let handler _conn _req body =
+    let handler _conn req body =
       let body = Eio.Buf_read.(of_flow ~max_size:max_int body |> take_all) in
       bodies := body :: !bodies;
+      paths := Cohttp.Request.resource req :: !paths;
       if partial && List.length !bodies = 2 then
         let prefix = Eio.Flow.string_source
           "data: {\"id\":\"partial\",\"model\":\"mock\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"published\"},\"finish_reason\":null}]}\n\n"
@@ -374,15 +376,15 @@ let test_model_round_retry ?(partial = false) ~allowed () =
       else
       let response =
         match List.length !bodies with
-        | 1 ->
-          {|data: {"id":"tool-round","model":"mock","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_retry","type":"function","function":{"name":"lookup","arguments":"{}"}}]},"finish_reason":null}]}
+        | (1 | 4) as index when index = 1 || failover ->
+          Printf.sprintf {|data: {"id":"tool-round","model":"mock","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_retry_%d","type":"function","function":{"name":"lookup","arguments":"{}"}}]},"finish_reason":null}]}
 
 data: {"id":"tool-round","model":"mock","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
 
 data: [DONE]
 
-|}
-        | 2 ->
+|} index
+        | (2 | 3) as index when index = 2 || failover ->
           Eio.Time.sleep env#clock 1.;
           openai_sse "too late"
         | _ -> openai_sse "recovered"
@@ -410,6 +412,15 @@ data: [DONE]
     in
     let agent = make_agent ~net:env#net ~tools:[tool] ~native_streaming:true ~project_input
         ~first_event_timeout_s:0.25 ~stream_idle_timeout_s:0.25 (Printf.sprintf "http://127.0.0.1:%d" port) in
+    let selected = ref None in
+    let model_retry_failover : Agent.Advanced.model_retry_failover option =
+      if failover then Some {
+        active_provider = (fun () -> !selected);
+        next_provider = (fun ~current ~messages:_ ~tool_names:_ ->
+          Some { current with request_path = "/fallback" });
+        select_provider = (fun provider -> selected := Some provider);
+      } else None
+    in
     let approvals = ref 0 in
     let partial_seen = ref false in
     let on_event = function
@@ -421,6 +432,7 @@ data: [DONE]
         ~api_strategy:(Agent.Stream { on_event; on_telemetry = None })
         ~on_tool_boundary:(fun _ -> Agent.Advanced.Continue)
         ~allow_model_retry:(fun ~turn:_ -> incr approvals; allowed)
+        ?model_retry_failover
         agent [Types.Text "read the value"] with
      | Ok (Agent.Advanced.Completed {response; _}) when allowed ->
        check string "final response" "recovered" (extract_text response)
@@ -431,9 +443,15 @@ data: [DONE]
      | Ok _ -> fail "unexpected completion"
      | Error error -> fail (Error.to_string error));
     check bool "partial text observed by stream consumer" partial !partial_seen;
-    check int "one tool execution" 1 !executions;
-    check int "retry approval count" (if partial then 0 else 1) !approvals;
+    check int "tool execution count" (if failover then 2 else 1) !executions;
+    check int "retry approval count" (if partial then 0 else if failover then 2 else 1) !approvals;
     (match List.rev !bodies with
+     | [_; failed; replay; fallback; _] when failover ->
+       check string "first replay" failed replay;
+       check string "fallback request" failed fallback;
+       check (list string) "fallback endpoint" ["/v1/chat/completions"; "/v1/chat/completions";
+         "/v1/chat/completions"; "/fallback"; "/fallback"] (List.rev !paths);
+       check bool "fallback selected" true (Option.is_some !selected)
      | [_; failed; replay] when allowed ->
        check string "tool result request replayed byte for byte" failed replay
      | [_; _] when partial || not allowed -> ()
@@ -1192,6 +1210,8 @@ let () =
             (test_model_round_retry ~allowed:false)
         ; test_case "model round retry stops after published text" `Quick
             (test_model_round_retry ~partial:true ~allowed:true)
+        ; test_case "model round retry sends frozen input to next host candidate" `Quick
+            (test_model_round_retry ~failover:true ~allowed:true)
         ; test_case
             "run_stream pre-dispatch serialization observer"
             `Quick

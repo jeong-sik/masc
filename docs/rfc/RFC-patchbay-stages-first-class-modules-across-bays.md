@@ -173,11 +173,13 @@ type payload_ref_kind =
 4. **결정적 `request_id` (`run_id`)**:
    `request_id = "patchbay-fusion:" ^ sha256_hex(len_prefixed [patch_id; cable_id; preset_slug; subject_key; revision_digest])`
    로 발급하며 이를 `fusion_request.run_id` 로 그대로 사용한다. 서버 재시작·복구 뒤에도 같은 리비전 발화에 새 `run_id` 를 만들지 않는다.
-5. **3단계 크래시 안전 영수증 (`persist_before_model_call` + `unknown outcome` 비재시도 + 미방출 신호 재방출 — 신규 추가)**: `<base-path>/.masc/patchbay/fusion-receipts/` 에 다음 3단계 상태 영수증을 원자적으로 영속 저장한다(`docs/constitution.xml:207-210`):
+5. **Fusion 인수와 실행 영수증**. `<base-path>/.masc/patchbay/fusion-receipts/`에 요청 ID별 상태를 원자적으로 저장한다.
+   - **`Queued`**. 엔진이 정한 원래 사건과 타입이 있는 근거 참조를 저장한다. 부팅할 때 Fusion 수신자가 이 상태에서 실행을 이어 갈 수 있다.
    - **`Dispatched`** (패널/심판 모델 호출 직전 저장): `(request_id, preset_slug, subject_key, revision_digest)`.
    - **`Terminal_pending_emit of { port : [ `Settled | `Degraded ]; run_id : string; revision_digest : string }`** (`Fusion_evidence_store` 에 종단 증거/degrade 봉투를 원자 기록한 직후, 하류 케이블 방출 직전 저장).
    - **`Emitted`** (하류 `out.settled` / `out.degraded` 트리거 방출 커밋 후 저장).
    - **재시작·크래시 복구 규칙**:
+     - `Queued`는 원래 요청 ID로 워커에 넘긴다. 근거의 저장 리비전을 대조할 수 없으면 `Ref_resolution_failed` 종단을 기록한다. 워커의 프로세스 잠금이 살아 있는 동안 다른 수신자는 심의를 다시 시작하거나 중단으로 판정하지 않는다.
      - `Emitted`: 완료됨 — 무시(모델 재호출·신호 재방출 모두 없음).
      - `Dispatched` (`unknown outcome`): **다중 모델 심의를 절대 재실행하지 않고**, `Fusion_evidence_store` 에 `Interrupted_unknown_outcome` degrade 봉투를 기록한 뒤 `Terminal_pending_emit { port = `Degraded; ... }` 로 전이하고 아래 재방출 규칙을 따른다.
      - `Terminal_pending_emit` (종단 영수증 저장 후 케이블 방출 전 크래시): 모델 호출 없이 저장된 `Fusion_run_ref { id = run_id; revision_digest }` 를 해당 포트(`out.settled` \| `out.degraded`)로 **재방출**한 뒤 `Emitted` 로 전이해 신호 유실을 막는다.
@@ -760,7 +762,7 @@ cursor:
 
 - `last_goal_event`는 순서대로 읽는 Goal 생산자가 마지막으로 보낸 봉투다. 바이트 cursor와 Goal별 기억은 생산자 파일에 둔다(§7.3).
 - `pending_deliveries`는 수신자에게 아직 인계하지 못한 요청이다. 각각 기존 `next_seq`에서 부여한 순번, 최초 시각, 케이블과 봉투, 대상, 접수 상태를 갖는다. Keeper는 당시 선택된 이름·모드·예약 시각과 다른 경유 케이블을 갖는다. Add-on refresh는 확인된 각 instance에 요청 하나를 남긴다.
-- Keeper 예약/다음 턴 영수증과 Add-on action 영수증은 원래 요청의 신원으로 다시 확인한다. 요청 한 건의 영속 접수 사실을 알 수 없으면 그 대상과 이유를 남긴다. Fusion 호스트의 확정 영수증이 생기면 같은 사건을 재처리한다.
+- Keeper 예약/다음 턴 영수증과 Add-on action 영수증은 원래 요청의 신원으로 다시 확인한다. 요청 한 건의 영속 접수 사실을 알 수 없으면 그 대상과 이유를 남긴다. Fusion 수신자는 먼저 사건을 저장한다. 패널·심판이 끝나면 엔진이 같은 요청 ID의 종단 근거를 확인한다. 하류 `settled`·`degraded` 포트에 보낼 영수증은 `Terminal_pending_emit`에 남는다.
 - Add-on refresh는 설치의 인스턴스마다 요청 ID를 정한다. Lane은 워커를 깨우기 전에 요청을 저장하고, 실제 관찰 행에 그 ID를 적는다. 재시작하면 해당 인스턴스의 바인딩이 가리키는 순번과 관찰 행의 ID를 함께 확인한다. 호출 도중 워커가 종료됐고 일치하는 관찰이 없으면 Lane 영수증에 결과 불명을 남긴다.
 - Join, 그룹 대기열·커서, 케이블 활동과 digest는 같은 상태 쓰기에 들어간다. 읽기는 필드 구성 전체를 검증한다. v2 및 필수 전달 필드가 없는 별도 v3 레이아웃을 거절한다.
 - 기존 설치에서 구 상태는 그대로 두고 읽기 오류를 노출한다. 새 상태가 필요한 설치는 운영자가 기존의 대기 중인 작업을 보존할 범위를 정한 뒤 전환한다.

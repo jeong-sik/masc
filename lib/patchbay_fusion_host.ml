@@ -4,6 +4,13 @@ module Evidence = Fusion_evidence_store
 module Source = Patchbay_goal_source
 module FC = Patchbay_first_class
 
+type matching_row = No_row | One_row of Yojson.Safe.t | Conflicting_rows
+
+let add_row previous json = match previous with
+  | No_row -> One_row json
+  | One_row prior when prior = json -> previous
+  | One_row _ | Conflicting_rows -> Conflicting_rows
+
 (* Recover the immutable Goal ledger row that produced this Goal ref. A
    present-day goals.json projection can describe a different criterion. *)
 let goal_input ~config ~event_id (pointer : FC.payload_ref) =
@@ -16,19 +23,21 @@ let goal_input ~config ~event_id (pointer : FC.payload_ref) =
       match routed.signal with
       | Some signal when signal.revision_digest = pointer.revision_digest ->
           let json = Yojson.Safe.from_string line in
-          Ok (next, (if row.event_id = event_id then Some json else direct), Some json)
+          Ok (next, (if row.event_id = event_id then add_row direct json else direct), add_row matching json)
       | Some _ | None -> Ok (next, direct, matching)
   in
   match Fs_compat.fold_private_jsonl_locked_result (Goal_store.goal_events_path config)
-          ~init:(Ok (Source.no_memory, None, None)) ~f:visit with
+          ~init:(Ok (Source.no_memory, No_row, No_row)) ~f:visit with
   | Private_file_succeeded window | Private_file_succeeded_with_cleanup_failure {value=window;_} ->
       (match window with
        | Fs_compat.Private_jsonl_fold.Missing -> Error "the Goal ledger is absent"
        | Present {value; _} ->
            let* _, direct, matching = value in
            (match direct, matching with
-            | Some json, _ | None, Some json -> Ok json
-            | None, None -> Error "the Goal ledger has no matching revision"))
+            | One_row json, _ | No_row, One_row json -> Ok json
+            | Conflicting_rows, _ -> Error "the ledger contains conflicting rows for this Goal event"
+            | No_row, Conflicting_rows -> Error "several Goal occurrences share this revision without a unique source event"
+            | No_row, No_row -> Error "the Goal ledger has no matching revision"))
   | Private_file_failed error | Private_file_failed_with_cleanup_failure {error; _} ->
       (match error with
        | Fs_compat.Private_jsonl_fold.Snapshot_changed -> Error "the Goal ledger changed during the read"
@@ -140,7 +149,11 @@ let prepare ~config (event : Patchbay_signal.trigger_envelope) =
         Ok (Prompt prompt)
     | (pointer : FC.payload_ref) :: rest ->
         let kind = FC.payload_ref_kind_to_string pointer.kind in
-        (match resolve ~config ~event_id:event.event_id pointer with
+        let resolved = try resolve ~config ~event_id:event.event_id pointer with
+          | Sys_error detail -> Error detail
+          | Unix.Unix_error (err, fn, arg) -> Error (fn ^ " " ^ arg ^ ": " ^ Unix.error_message err)
+          | Eio.Io _ as exn -> Error (Printexc.to_string exn) in
+        (match resolved with
          | Ok record ->
              let value = `Assoc ["kind", `String kind; "id", `String pointer.id;
                "revision_digest", `String pointer.revision_digest; "record", record] in
@@ -192,19 +205,25 @@ let run ~config ~sw ~net ~masc_dir ~compute ~request_id =
   match held with Some () | None -> Ok ()
 
 let wake ~config ~request_id =
-  let masc_dir = Workspace.masc_dir config in
-  match Eio_context.get_root_switch_opt (), Eio_context.get_net_opt () with
-  | Some sw, Some net ->
-      let compute = Option.value ~default:Fusion_orchestrator.compute_for_patch (Eio.Fiber.get compute_key) in
-      Eio.Fiber.fork ~sw (fun () ->
-        Eio.Fiber.yield ();
-        match run ~config ~sw ~net ~masc_dir ~compute ~request_id with
-        | Ok () -> ()
-        | Error detail -> Log.Misc.warn "Patchbay Fusion %s remains recoverable: %s" request_id detail
-        | exception exn ->
-            Llm_provider.Reserved_exn.reraise_if_reserved exn;
-            Log.Misc.warn "Patchbay Fusion %s interrupted: %s" request_id (Printexc.to_string exn))
-  | None, _ | Some _, None -> ()
+  let context = Eio_guard.execution_context () in
+  let compute = match context with
+    | Eio_guard.Eio_fiber ->
+        Option.value ~default:Fusion_orchestrator.compute_for_patch (Eio.Fiber.get compute_key)
+    | Non_eio -> Fusion_orchestrator.compute_for_patch in
+  let start sw net =
+    Eio.Fiber.yield ();
+    match run ~config ~sw ~net ~masc_dir:(Workspace.masc_dir config) ~compute ~request_id with
+    | Ok () -> ()
+    | Error detail -> Log.Misc.warn "Patchbay Fusion %s remains recoverable: %s" request_id detail
+    | exception exn ->
+        Llm_provider.Reserved_exn.reraise_if_reserved exn;
+        Log.Misc.warn "Patchbay Fusion %s interrupted: %s" request_id (Printexc.to_string exn) in
+  match Eio_context.get_net_opt (), Eio_context.get_owner_root_switch_opt (), Eio_context.owner_post () with
+  | Some net, Some sw, _ when context = Eio_guard.Eio_fiber ->
+      Eio.Fiber.fork ~sw (fun () -> start sw net)
+  | Some net, None, Some post ->
+      post (fun () -> Option.iter (fun sw -> start sw net) (Eio_context.get_owner_root_switch_opt ()))
+  | None, _, _ | Some _, Some _, _ | Some _, None, None -> ()
 
 type delivery = Pending of string | Terminal of string
 

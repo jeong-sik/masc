@@ -401,7 +401,10 @@ let write_receipt_atomic ~masc_dir (receipt : receipt) =
 
 let read_receipt ~masc_dir ~request_id =
   let* path = receipt_path ~masc_dir ~request_id in
-  match Fs_compat.load_file_opt path with
+  let* raw = try Ok (Fs_compat.load_file_opt path) with
+    | Sys_error detail -> Error detail
+    | Unix.Unix_error (err, fn, arg) -> Error (fn ^ " " ^ arg ^ ": " ^ Unix.error_message err) in
+  match raw with
   | None -> Ok None
   | Some raw ->
     let* json =

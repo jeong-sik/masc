@@ -566,7 +566,7 @@ let test_fusion_receiver_runs_a_committed_goal_pending_before_handoff () = with_
   let snapshot = Fs_compat.load_file state_path in
   let pending () = Fs_compat.load_file state_path |> Yojson.Safe.from_string |> E.state_of_yojson |> unwrap |> E.pending_deliveries in
   let stable_id = match pending () with
-    | [{primary;target=Fusion {preset;revision_digest;_};event;_}] ->
+    | [{primary;target=Fusion {preset;revision_digest;_};event;status=Receiver_refused _;_}] ->
       unwrap (F.make_request_id ~patch_id:primary.ref_patch_id ~cable_id:primary.ref_cable_id
         ~preset_slug:(FC.slug_to_string preset) ~subject_key:event.subject_key ~input_revision_digest:revision_digest)
     | _ -> fail "no persisted Goal-to-Fusion request before receiver admission" in
@@ -634,6 +634,9 @@ let test_the_native_fusion_receiver_recovers_an_interrupted_call () = with_works
     move=Phase_moved Goal_executing; revision_digest=revision; actor=None}) in
   let stored = F.enqueue ~masc_dir ~patch_id:"p" ~cable_id:"c" ~preset_slug:"fixture"
     ~subject_key:goal_id ~input_revision_digest:(Patchbay_signal.envelope_revision_digest event) ~event |> unwrap |> Option.get in
+  (match stored.phase with
+   | F.Queued retained -> check string "native queue retained the original occurrence before compute" event.event_id retained.event_id
+   | Dispatched | Terminal_pending_emit _ | Emitted _ -> fail "a newly queued request crossed the model-call boundary");
   let calls = ref 0 in
   let compute ~base_dir:_ ~sw:_ ~net:_ ~policy:_ ~patch_id:_ ~cable_id:_ ~run_id:_ ~prompt:_ ~preset:_ =
     incr calls; raise Exit in

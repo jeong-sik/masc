@@ -1301,11 +1301,11 @@ let refresh_instances ~config ~run_id ~installation_id =
   in
   Patchbay_addon_chain.resolve_live_instances ~run_id ~installation_id snap
 
-let receive_fusion ~config ~goal_inputs (item : Patchbay_engine.pending_delivery) ~preset ~revision_digest =
+let receive_fusion ~config ~inputs (item : Patchbay_engine.pending_delivery) ~preset ~revision_digest =
   let open Result.Syntax in
   let+ status = Patchbay_fusion_host.offer ~config ~patch_id:item.primary.ref_patch_id
     ~cable_id:item.primary.ref_cable_id ~preset_slug:(Patchbay_first_class.slug_to_string preset)
-    ~revision_digest ~goal_inputs item.event in
+    ~revision_digest ~inputs item.event in
   match status with
   | Patchbay_fusion_host.Pending request_id -> Some (Patchbay_engine.Awaiting_receipt request_id)
   | Patchbay_fusion_host.Terminal _ -> None
@@ -1319,7 +1319,7 @@ let rec offer_delivery ~ended ~config ~config_root ~emit id =
   let module O = Lane_addon_observation_request in
   let* selected = change_delivery ~config_root (fun st ->
       st, Option.map (fun (item:E.pending_delivery) ->
-        item,E.goal_inputs_for_event st ~event_id:item.event.event_id) (E.find_delivery st id)) in
+        item,E.frozen_inputs_for_event st ~event_id:item.event.event_id) (E.find_delivery st id)) in
   let finish = set_delivery ~config_root id in
   let accept = function Ok () -> finish None | Error why -> finish (Some (E.Receiver_refused why)) in
   match selected with
@@ -1327,7 +1327,7 @@ let rec offer_delivery ~ended ~config ~config_root ~emit id =
   (* A receiver that cannot tell whether it finished will not answer
      otherwise. The row is the record of that and is not offered again. *)
   | Some ({ E.status = E.Outcome_unknown _; _ }, _) -> Ok ()
-  | Some (({ E.status = E.Ready | E.Receiver_refused _ | E.Awaiting_receipt _; _ } as item), goal_inputs) ->
+  | Some (({ E.status = E.Ready | E.Receiver_refused _ | E.Awaiting_receipt _; _ } as item), inputs) ->
       let patch_id = item.primary.ref_patch_id and cable_id = item.primary.ref_cable_id in
       match item.target with
       | E.Keeper { name; wake; also_via; active_via; due_at } ->
@@ -1379,7 +1379,7 @@ let rec offer_delivery ~ended ~config ~config_root ~emit id =
                input_revision_digest = revision_digest;
                source_event_id = item.event.event_id; refs = item.event.refs })
       | E.Fusion { authority = E.Operator_declared; preset; revision_digest } ->
-          (match receive_fusion ~config ~goal_inputs item ~preset ~revision_digest with
+          (match receive_fusion ~config ~inputs item ~preset ~revision_digest with
            | Ok status -> finish status | Error reason -> accept (Error reason))
 
 and offer_deliveries ?(ended = []) ~config ~config_root ~emit rows =
@@ -1859,19 +1859,6 @@ let on_keeper_idle ~config ?now ?(causes = []) ~keeper_name () =
 (* Lifecycle hook wiring                                                     *)
 (* ------------------------------------------------------------------------- *)
 
-let task_move_of_action = function
-  | Masc_domain.Submit_for_verification -> Patchbay_producer.Submitted
-  | Masc_domain.Claim ->
-      Patchbay_producer.Transitioned Patchbay_signal.Task_claimed
-  | Masc_domain.Start ->
-      Patchbay_producer.Transitioned Patchbay_signal.Task_started
-  | Masc_domain.Done_action ->
-      Patchbay_producer.Transitioned Patchbay_signal.Task_done
-  | Masc_domain.Cancel ->
-      Patchbay_producer.Transitioned Patchbay_signal.Task_cancelled
-  | Masc_domain.Release ->
-      Patchbay_producer.Transitioned Patchbay_signal.Task_released
-
 (* The Goals [task_id] is linked to, sorted and without repeats. The Task
    record names none; the Goal-Task link registry holds them. The read takes
    no file lock. An unreadable registry is logged, and the event goes out
@@ -1901,13 +1888,15 @@ let prepare_patchbay_task_source config (Workspace_hooks.Task_moved m as observa
       let actor = if String.equal (String.trim m.agent_name) "" then None else Some m.agent_name in
       let started = Option.bind (Option.bind actor scope_for) (fun scope -> Atomic.get scope.current) in
       let event_id = next_event_id ~prefix:"task" in
+      let details = Workspace_task_observation.details_json observation in
+      let canonical_details = Some (Yojson.Safe.to_string (Patchbay_revision.canonicalize_json_for_digest details)) in
       let revision_digest = task_transition_revision_digest ~task_id:m.task_id
           ~action_tag:(Masc_domain.task_action_to_string m.action)
-          ~details:(Workspace_task_observation.details_json observation) in
+          ~details in
       let input : Patchbay_task_input.intent =
         { event_id; observed_at=Time_compat.now (); task_id=m.task_id; work; actor;
           owner=Masc_domain.task_performer_of_status m.to_status; goal_ids=linked_goal_ids config ~task_id:m.task_id;
-          revision_digest; causes=Option.fold ~none:[] ~some:turn_roots started;
+          revision_digest; canonical_details; causes=Option.fold ~none:[] ~some:turn_roots started;
           turn_ref=Option.map (fun s -> Ids.Turn_ref.to_string s.turn) started } in
       Some (input, (fun (row : Patchbay_task_input.committed) ->
         Option.iter (fun s ->
@@ -1923,9 +1912,10 @@ let prepare_task_transition config
       let event_id = next_event_id ~prefix:"task" in
       (* Held revisions are digests of this JSON; changing its shape makes
          every held revision stale. *)
+      let details = Workspace_task_observation.details_json observation in
       let revision_digest =
         task_transition_revision_digest ~task_id ~action_tag
-          ~details:(Workspace_task_observation.details_json observation)
+          ~details
       in
       let actor =
         if String.equal (String.trim agent_name) "" then None
@@ -1933,7 +1923,7 @@ let prepare_task_transition config
       in
       let envelope =
         Patchbay_producer.envelope (Task_moved
-          { event_id; task_id; move = task_move_of_action action;
+          { event_id; task_id; move = Patchbay_producer.task_move_of_action action;
             goal_ids = linked_goal_ids config ~task_id; revision_digest; actor }) in
       let owner = Owner_at_event (Masc_domain.task_performer_of_status to_status) in
       let previous_roots = actor_roots actor in
@@ -1942,18 +1932,25 @@ let prepare_task_transition config
       (* The task's original call owns this snapshot and the ordered source
          commit. No receiver runs until the backlog lock is released. *)
       let result =
+        let open Result.Syntax in
         if not (Sys.file_exists (Patchbay_toml.patches_dir ~config_root)) then Ok false else
+        let* evidence = Patchbay_task_input.capture ~occurrence:event_id ~task:task_id ~action
+            ~revision:revision_digest ~details |> Result.map_error (refused Task_input_unavailable) in
         change_delivery ~config_root (fun st ->
-          let st, changed = match action, actor with
-            | (Masc_domain.Submit_for_verification | Done_action), Some keeper_name ->
-                Patchbay_engine.remember_task_output st ~keeper_name ~task_id ~revision_digest
-            | (Claim | Start | Cancel | Release), _
-            | (Submit_for_verification | Done_action), None -> st, false in
-          let causes = if changed then
-              List.sort_uniq Stdlib.compare
-                ({ Patchbay_signal.root_event_id = event_id; revision_digest; visits = [] } :: previous_roots)
-            else previous_roots in
-          Patchbay_engine.enqueue_source st ~now ~owner { envelope with causes }, changed) in
+          match Patchbay_engine.retain_task_input st ~event:envelope evidence with
+          | Error detail -> st, Error (refused Task_input_unavailable detail)
+          | Ok st ->
+              let st, changed = match action, actor with
+                | (Masc_domain.Submit_for_verification | Done_action), Some keeper_name ->
+                    Patchbay_engine.remember_task_output st ~keeper_name ~task_id ~revision_digest
+                | (Claim | Start | Cancel | Release), _
+                | (Submit_for_verification | Done_action), None -> st, false in
+              let causes = if changed then
+                  List.sort_uniq Stdlib.compare
+                    ({ Patchbay_signal.root_event_id = event_id; revision_digest; visits = [] } :: previous_roots)
+                else previous_roots in
+              Patchbay_engine.enqueue_source st ~now ~owner { envelope with causes }, Ok changed)
+        |> Result.join in
       (match result, actor with
        | Ok true, Some keeper_name -> record_committed_progress ~keeper_name ~event_id ~revision_digest
        | Ok false, _ | Ok true, None | Error _, _ -> ());

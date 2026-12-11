@@ -97,6 +97,14 @@ val audit_entry_matches :
 (** The audit query filters as one predicate, so a reader and a
     projection cannot disagree about what was asked for. *)
 
+val task_transition_action : Masc_domain.task_action -> action
+val find_task_transition_details :
+  config -> task_id:string -> transition:Masc_domain.task_action ->
+  accept:(Yojson.Safe.t -> bool) -> (Yojson.Safe.t option,string) result
+(** Search the actual dated audit writer for a successful Task observer record.
+    Only an accepted detail object is returned. A corrupt or inaccessible
+    source is distinguished from a complete scan without a match. *)
+
 val read_entries_matching :
   ?n:int ->
   ?since:float ->

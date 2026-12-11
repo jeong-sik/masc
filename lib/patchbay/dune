@@ -19,6 +19,7 @@
   patchbay_wake_laws
   patchbay_code_obligation
   patchbay_goal_input
+  patchbay_frozen_input
   patchbay_engine)
  (libraries
   yojson

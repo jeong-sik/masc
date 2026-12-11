@@ -6,6 +6,14 @@ type task_move =
   | Submitted
   | Transitioned of S.task_transition
 
+let task_move_of_action : Patchbay_task_input.Action.t -> task_move = function
+  | Submit_for_verification -> Submitted
+  | Claim -> Transitioned S.Task_claimed
+  | Start -> Transitioned S.Task_started
+  | Done_action -> Transitioned S.Task_done
+  | Cancel -> Transitioned S.Task_cancelled
+  | Release -> Transitioned S.Task_released
+
 type tool_outcome =
   | Succeeded
   | Failed

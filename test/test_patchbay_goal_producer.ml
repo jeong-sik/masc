@@ -777,7 +777,7 @@ let test_the_native_fusion_receiver_recovers_an_interrupted_call () = with_works
     move=Phase_moved Goal_executing; revision_digest=revision; actor=None}) in
   let stored = F.enqueue ~masc_dir ~patch_id:"p" ~cable_id:"c" ~preset_slug:"fixture"
     ~subject_key:goal_id ~input_revision_digest:(Patchbay_signal.envelope_revision_digest event)
-    ~goal_inputs:[Patchbay_goal_input.make ~event ~row:(last_line config) |> unwrap] ~event |> unwrap |> Option.get in
+    ~inputs:[Goal (Patchbay_goal_input.make ~event ~row:(last_line config) |> unwrap)] ~event |> unwrap |> Option.get in
   (match stored.phase with
    | F.Queued {event=retained;_} -> check string "native queue retained the original occurrence before compute" event.event_id retained.event_id
    | Dispatched | Terminal_pending_emit _ | Emitted _ -> fail "a newly queued request crossed the model-call boundary");
@@ -801,7 +801,7 @@ let test_the_native_fusion_receiver_recovers_an_interrupted_call () = with_works
         check int "a restarted receiver does not rerun a possibly completed computation" 1 !calls;
         let unknown = {event with refs=[{FC.kind=Goal_ref; id=goal_id; revision_digest="absent-revision"}]} in
         let refused = unwrap (F.enqueue ~masc_dir ~patch_id:"p" ~cable_id:"c" ~preset_slug:"fixture"
-          ~subject_key:goal_id ~input_revision_digest:(Patchbay_signal.envelope_revision_digest unknown) ~goal_inputs:[] ~event:unknown)
+          ~subject_key:goal_id ~input_revision_digest:(Patchbay_signal.envelope_revision_digest unknown) ~inputs:[] ~event:unknown)
           |> Option.get in
         unwrap (Patchbay_fusion_host.recover ~config);
         await (fun () -> match unwrap (F.read_receipt ~masc_dir ~request_id:refused.request_id) with
@@ -827,7 +827,7 @@ let test_a_fusion_ref_that_cannot_be_read_now_stays_queued () = with_workspace (
   Fs_compat.mkdir_p request_path;
   let stored = F.enqueue ~masc_dir ~patch_id:"p" ~cable_id:"c" ~preset_slug:"fixture"
     ~subject_key:"task-1" ~input_revision_digest:(Patchbay_signal.envelope_revision_digest event)
-    ~goal_inputs:[] ~event |> unwrap |> Option.get in
+    ~inputs:[] ~event |> unwrap |> Option.get in
   let calls = ref 0 in
   let compute ~base_dir:_ ~sw:_ ~net:_ ~policy:_ ~invocation:_ =
     incr calls; Fusion_orchestrator.Compute_denied Fusion_types.Disabled in
@@ -881,7 +881,7 @@ let test_a_created_task_and_its_goal_link_reach_the_panel () = with_workspace (f
     actor=Some "planner"}) in
   let stored = F.enqueue ~masc_dir ~patch_id:"p" ~cable_id:"c" ~preset_slug:"fixture"
     ~subject_key:task_id ~input_revision_digest:(Patchbay_signal.envelope_revision_digest event)
-    ~goal_inputs:[] ~event |> unwrap |> Option.get in
+    ~inputs:[] ~event |> unwrap |> Option.get in
   let prompts = ref [] in
   let compute ~base_dir:_ ~sw:_ ~net:_ ~policy:_ ~(invocation : F.patchbay_fusion_invocation) =
     prompts := invocation.prompt :: !prompts; Fusion_orchestrator.Compute_denied Fusion_types.Disabled in
@@ -1101,8 +1101,241 @@ let test_a_goal_write_wakes_the_started_producer () = with_workspace (fun env co
   | () -> fail "the switch ended without the producer"
   | exception Exit -> check cursor_testable "the cursor is at the end" (ledger_end config) (cursor_in config))
 
-let () =
-  run "patchbay_goal_producer"
+type task_recovery = Fresh_task | Existing_queue
+
+let test_earlier_task_outbox_hash () =
+  let module Input = Patchbay_task_input in
+  let task_id = "task-1" and action = Input.Action.Submit_for_verification in
+  let details = `Assoc ["from_status", `String "in_progress"; "to_status", `String "awaiting_verification"] in
+  let revision_digest = Input.Revision.task_transition_revision_digest ~task_id
+      ~action_tag:(Input.Action.to_string action) ~details in
+  let input : Input.intent = {event_id="task-occurrence"; observed_at=42.; task_id; work=Submitted;
+      actor=Some "worker"; owner=Some "worker"; goal_ids=[]; revision_digest; canonical_details=None;
+      causes=[]; turn_ref=None} in
+  let state, row = Input.record ~sequence:1 input Input.empty in
+  let raw = Input.committed_to_yojson row in
+  let replace name f obj = `Assoc (Yojson.Safe.Util.to_assoc obj
+      |> List.map (fun (key,value) -> key, if key=name then f value else value)) in
+  let earlier = replace "input" (fun value -> `Assoc (List.remove_assoc "canonical_details"
+        (Yojson.Safe.Util.to_assoc value))) raw in
+  let stored = replace "pending" (fun _ -> `List [earlier]) (Input.to_yojson state) in
+  let reopened = match Input.of_yojson stored with Ok value -> value | Error error -> fail error in
+  let restored = Input.head reopened |> Option.get in
+  check string "a checkpoint made from an earlier row still recognizes the same bytes"
+    (Yojson.Safe.to_string earlier) (Yojson.Safe.to_string (Input.committed_to_yojson restored));
+  check bool "an earlier source never invents a captured record" true (Input.evidence restored.input = Ok None);
+  let changed = `Assoc ["from_status", `String "todo"; "to_status", `String "done"] in
+  check bool "details of another transition cannot satisfy the committed revision" true
+    (Result.is_error (Input.capture ~occurrence:input.event_id ~task:task_id ~action ~revision:revision_digest ~details:changed))
+
+let commit_fusion_task base_path =
+  Eio_main.run (fun env ->
+    Fs_compat.set_fs (Eio.Stdenv.fs env);
+    let config = Workspace.default_config base_path in
+    Workspace_metric_hooks.install ();
+    Patchbay_runtime.install ();
+    Patchbay_runtime.register_active_config config;
+    let moved r = Result.map_error Masc_domain.masc_error_to_string r |> Result.get_ok |> ignore in
+    let task_id = match Workspace.add_task_with_result config ~created_by:"planner" ~title:"original Task"
+      ~priority:2 ~description:"cut the handoff" with
+      | Ok task -> task.Workspace.task_id | Error e -> fail (Workspace.add_task_error_to_string e) in
+    moved (Workspace_task.claim_task_r config ~agent_name:"builder" ~task_id ());
+    moved (Workspace_task.transition_task_r config ~task_id ~agent_name:"builder"
+      ~action:Masc_domain.Start ~notes:"original start notes" ());
+    let state_path = Patchbay_runtime.state_file_path ~config_root:(config_root config) in
+    let state = Fs_compat.load_file state_path |> Yojson.Safe.from_string in
+    check string "claim and start do not count as committed Task progress" "[]"
+      (Yojson.Safe.Util.member "task_outputs" state |> Yojson.Safe.to_string);
+    moved (Workspace_task.transition_task_r config ~task_id ~agent_name:"builder"
+      ~action:Masc_domain.Submit_for_verification ~notes:"original submitted notes"
+      ~prepare_verification_request:(Verification_protocol.create_submit_request ~config) ());
+    let verification_id = match List.find_opt (fun (t:Masc_domain.task) -> t.id=task_id) (Workspace.get_tasks_raw config) with
+      | Some {task_status=Masc_domain.AwaitingVerification v;_} -> v.verification_id
+      | Some {task_status=(Todo | Claimed _ | InProgress _ | Done _ | Cancelled _);_} | None ->
+          fail "Task writer did not commit its submission" in
+    moved (Workspace_task.commit_verdict_r config ~task_id ~verification_id
+      ~authority:(Masc_domain.Human_operator {operator_id="explicit-reviewer"})
+      ~verdict:Masc_domain.Verdict_approved ~notes:"original approved notes" ());
+    Unix._exit 0)
+
+let accept_fusion_tasks base_path =
+  Eio_main.run (fun env ->
+    Fs_compat.set_fs (Eio.Stdenv.fs env);
+    let config = Workspace.default_config base_path in
+    (* A fresh process has no serving switch: acceptance writes the native
+       queued receipt and no worker starts before this process exits. *)
+    (match Patchbay_runtime.retry_pending_deliveries ~config with
+     | Ok () -> () | Error why -> fail (Patchbay_runtime.emit_error_to_string why));
+    Unix._exit 0)
+
+let task_transition_fusion recovery () = with_workspace (fun env config ->
+  let module E = Patchbay_engine in
+  let module F = Patchbay_fusion_receipt in
+  let unwrap = function Ok value -> value | Error reason -> fail reason in
+  let root = config_root config and masc_dir = Workspace.masc_dir config in
+  let cable id from target = Printf.sprintf "\n[[cables]]\nid=%S\nfrom=%S\nto=%S\n" id from target in
+  write_text (Filename.concat root "patches/task-review.toml")
+    ("[patch]\nname=\"Task review\"\nenabled=true\noperator_authority=true\n"
+     ^ "[[utilities]]\nid=\"joined\"\nkind=\"join\"\nslots=[\"submitted\",\"approved\"]\n"
+     ^ cable "started" "domain:tasks.out.task_started" "fusion:fixture.in.deliberate"
+     ^ cable "direct" "domain:tasks.out.task_submitted" "fusion:fixture.in.deliberate"
+     ^ cable "first" "domain:tasks.out.task_submitted" "utility:joined.in.slot:submitted"
+     ^ cable "second" "domain:tasks.out.task_done" "utility:joined.in.slot:approved"
+     ^ cable "paired" "utility:joined.out.fire" "fusion:fixture.in.deliberate"
+     ^ cable "wire" "domain:tasks.out.task_done" "keeper:observer.in.inbox" ^ "wake=\"carry\"\n");
+  let runtime_path = Fusion_config_loader.runtime_toml_path ~base_path:config.base_path in
+  if not (String.starts_with ~prefix:(config.base_path ^ "/") runtime_path) then fail "Fusion policy outside the fixture";
+  write_text runtime_path "[fusion]\nenabled=true\ndefault_preset=\"fixture\"\n[fusion.presets.fixture]\npanel=[\"model-a\"]\njudge=\"judge-b\"\npanel_system_prompt=\"review\"\njudge_system_prompt=\"decide\"\n";
+  let child operation =
+    let exe = Unix.realpath Sys.executable_name in
+    let pid = Unix.create_process exe [|exe;operation;config.base_path|] Unix.stdin Unix.stdout Unix.stderr in
+    match snd (Unix.waitpid [] pid) with
+    | Unix.WEXITED 0 -> () | _ -> fail ("fixture process failed at " ^ operation) in
+  let native_dir = F.receipts_dir ~masc_dir in
+  write_text native_dir "receiver unavailable before custody";
+  child "--commit-fusion-task";
+  let state_path = Patchbay_runtime.state_file_path ~config_root:root in
+  let state_bytes = Fs_compat.load_file state_path in
+  let engine () = E.state_of_yojson (Yojson.Safe.from_string (Fs_compat.load_file state_path)) |> unwrap in
+  let expected = List.map (fun (row:E.pending_delivery) ->
+    let inputs = E.frozen_inputs_for_event (engine ()) ~event_id:row.event.event_id in
+    let records = Patchbay_frozen_input.tasks inputs in
+    let moves = List.map (fun (r:Patchbay_task_input.evidence) -> Patchbay_task_input.Action.to_string r.action) records
+                |> List.sort String.compare in
+    let label = row.primary.ref_cable_id in
+    let expected_moves = match label with
+      | "direct" -> ["submit_for_verification"]
+      | "started" -> ["start"]
+      | "paired" -> ["done";"submit_for_verification"]
+      | other -> fail ("unexpected pending Fusion cable " ^ other) in
+    check (list string) ("engine retained original occurrences for " ^ label)
+      expected_moves moves;
+    let public = Yojson.Safe.to_string (E.envelope_to_yojson row.event) in
+    check bool "private execution notes never appear on the cable" false
+      (Astring.String.is_infix ~affix:"original " public);
+    let public_wake = E.wake_receipt_to_yojson
+        {primary=row.primary;also_via=[];active_via=[row.primary];event=row.event} in
+    check bool "public wake receipt contains references without notes" false
+      (Astring.String.is_infix ~affix:"original " (Yojson.Safe.to_string public_wake));
+    let id = match row.target with
+      | E.Fusion {preset;revision_digest;_} -> F.make_request_id ~patch_id:"task-review" ~cable_id:label
+          ~preset_slug:(FC.slug_to_string preset) ~subject_key:row.event.subject_key ~input_revision_digest:revision_digest |> unwrap
+      | E.Keeper _ | Addon_refresh _ | Addon_observation _ | Addon_act _ -> fail "unexpected unfinished receiver" in
+    id,records) (E.pending_deliveries (engine ())) in
+  check int "start, submission and submitted/done Join routed" 3 (List.length expected);
+  let carry = Patchbay_runtime.carry_file_path ~config_root:root ~keeper_name:"observer" |> unwrap in
+  check bool "actual Keeper payload excludes private Task notes" false
+    (Astring.String.is_infix ~affix:"original approved notes" (Fs_compat.load_file carry));
+  let view = Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+      ~query:"{ patchbay { state { __typename } patches { id cables { id } } } }" () in
+  check bool "the Patchbay query can read the new state" true
+    (Yojson.Safe.Util.member "errors" (Yojson.Safe.from_string view.body) = `Null);
+  check bool "the Patchbay query exposes no captured Task notes" false
+    (Astring.String.is_infix ~affix:"original start notes" view.body);
+  Unix.unlink native_dir;
+  child "--accept-fusion-tasks";
+  List.iter (fun (id, expected_rows) ->
+    let receipt = F.read_receipt ~masc_dir ~request_id:id |> unwrap |> Option.get in
+    match receipt.phase with
+    | F.Queued {inputs;event} ->
+        check bool "separate receiver process retained the same original records" true
+          (Patchbay_frozen_input.tasks inputs = expected_rows);
+        (match recovery with
+         | Fresh_task -> ()
+         | Existing_queue ->
+             let phase = `Assoc ["state",`String "queued";"event",E.envelope_to_yojson event;"goal_inputs",`List []] in
+             let fields = Yojson.Safe.Util.to_assoc (F.receipt_to_yojson receipt) in
+             write_text (F.receipt_path ~masc_dir ~request_id:id |> unwrap)
+               (Yojson.Safe.to_string (`Assoc (("phase",phase)::List.remove_assoc "phase" fields))))
+    | Dispatched | Terminal_pending_emit _ | Emitted _ -> fail "receiver did not survive as Queued") expected;
+  (match recovery with
+   | Fresh_task ->
+       let audit = Filename.concat masc_dir Audit_log.store_dirname in
+       Unix.rename audit (audit ^ "-held-by-fixture")
+   | Existing_queue -> ());
+  let seen = ref [] and judge_calls = ref 0 in
+  let module Panel = struct
+    let run ~base_dir:_ ~sw:_ ~net:_ ~groups:_ ~prompt ?on_tool_trace:_ ?on_seat_routes:_ () =
+      let json = Yojson.Safe.from_string prompt in
+      let open Yojson.Safe.Util in
+      let records = json |> member "evidence" |> to_list |> List.map (member "record") in
+      List.iter (fun record ->
+        let details = member "details" record in
+        check string "received original performer" "builder" (details |> member "from_performer" |> to_string);
+        match record |> member "transition" |> to_string with
+        | "start" ->
+            check string "received exact start notes" "original start notes" (details |> member "notes" |> to_string);
+            check string "start began in its claimed state" "claimed" (details |> member "from_status" |> to_string);
+            check string "start entered its working state" "in_progress" (details |> member "to_status" |> to_string)
+        | "submit_for_verification" ->
+            check string "received exact submitted notes" "original submitted notes" (details |> member "notes" |> to_string)
+        | "done" ->
+            check string "received exact approved notes" "original approved notes" (details |> member "notes" |> to_string);
+            check string "received the original completion authority" "explicit-reviewer" (details |> member "authority" |> to_string)
+        | other -> fail ("unexpected panel transition " ^ other)) records;
+      seen := (List.sort Stdlib.compare records) :: !seen;
+      [Fusion_types.Answered {model="model-a";answer="read original";usage={input_tokens=1;output_tokens=1}}]
+  end in
+  let module Judge = struct
+    let run ~base_dir:_ ~sw:_ ~net:_ ?max_tokens:_ ?timeout_s:_ ~judge_system_prompt:_ ~judge_model:_
+      ~question:_ ~panel:_ ~web_tools:_ ?tool_trace:_ ?seat_route:_ () =
+      incr judge_calls;
+      Ok ({Fusion_types.consensus=[];contradictions=[];partial_coverage=[];unique_insights=[];blind_spots=[];
+          resolved_answer="confirmed";decision=Answer "confirmed"}, {Fusion_types.input_tokens=1;output_tokens=1})
+    let run_refine ~base_dir:_ ~sw:_ ~net:_ ?max_tokens:_ ?timeout_s:_ ~judge_system_prompt:_ ~judge_model:_
+      ~question:_ ~panel:_ ~prior:_ ~web_tools:_ ?tool_trace:_ ?seat_route:_ () = fail "unexpected refine"
+    let run_meta ~base_dir:_ ~sw:_ ~net:_ ?max_tokens:_ ?timeout_s:_ ~judge_system_prompt:_ ~judge_model:_
+      ~question:_ ~panel:_ ~priors:_ ~web_tools:_ ?tool_trace:_ ?seat_route:_ () = fail "unexpected meta"
+  end in
+  let module Compute = Fusion_orchestrator.For_testing.Make(Panel)(Judge) in
+  Eio.Switch.run (fun sw ->
+    let net = Eio.Stdenv.net env in
+    Eio_context.with_test_env ~sw ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env) ~net (fun () ->
+    (match recovery with
+     | Fresh_task -> ()
+     | Existing_queue ->
+         let audit = Filename.concat masc_dir Audit_log.store_dirname in
+         let saved = audit ^ "-held-by-fixture" in
+         Unix.rename audit saved;
+         write_text audit "unreadable audit directory";
+         List.iter (fun (request_id, _) ->
+           let result = Patchbay_fusion_host.For_testing.run_once ~config ~sw ~net
+               ~compute:Compute.compute_for_patch ~request_id in
+           check bool "historical source I/O failed before dispatch" true (Result.is_error result);
+           match (F.read_receipt ~masc_dir ~request_id |> unwrap |> Option.get).phase with
+           | F.Queued _ -> ()
+           | Dispatched | Terminal_pending_emit _ | Emitted _ -> fail "unreadable historical source finished a request") expected;
+         check int "unreadable historical source ran no judge" 0 !judge_calls;
+         Unix.unlink audit;
+         Unix.rename saved audit;
+         let start = List.concat_map snd expected
+           |> List.find (fun (row:Patchbay_task_input.evidence) -> row.action = Start) in
+         let original = Yojson.Safe.Util.to_assoc (Yojson.Safe.from_string start.details) in
+         let other = `Assoc (["event_family",`String "task_transition"; "transition",`String "start";
+                               "task_id",`String start.task; "agent_id",`String "builder";
+                               "notes",`String "later audit row with a different revision"]
+                              @ List.remove_assoc "notes" original) in
+         Audit_log.log_action config ~agent_id:"builder" ~action:Audit_log.StartTask
+           ~details:other ~outcome:Audit_log.Success ());
+    List.iter (fun (request_id,_) ->
+      Patchbay_fusion_host.For_testing.run_once ~config ~sw ~net ~compute:Compute.compute_for_patch ~request_id |> unwrap;
+      let evidence = Fusion_evidence_store.read_terminal ~masc_dir ~run_id:request_id () |> unwrap in
+      match evidence.record.body with Settled_evidence _ -> () | Degraded_terminal _ -> fail "exact Task transition was degraded") expected;
+    write_text state_path state_bytes;
+    Patchbay_runtime.retry_pending_deliveries ~config |> Result.map_error Patchbay_runtime.emit_error_to_string |> unwrap;
+    check int "lost engine ack reconciled without another panel" 3 !judge_calls;
+    check int "every receiver obligation acknowledged" 0 (List.length (E.pending_deliveries (engine ())));
+    let expected_records = List.map (fun (_,rows) ->
+      List.map Patchbay_task_input.contents rows |> List.sort Stdlib.compare) expected in
+    check bool "each panel got its exact, digest-verified initial transition or Join pair" true
+      (List.sort Stdlib.compare expected_records = List.sort Stdlib.compare !seen);
+    let raw = E.state_to_yojson (engine ()) |> Yojson.Safe.Util.member "goal_inputs" in
+    check string "last acknowledgement releases the private Task material" "[]" (Yojson.Safe.to_string raw))))
+
+let () = match Array.to_list Sys.argv with
+  | [_;"--commit-fusion-task";base_path] -> commit_fusion_task base_path
+  | [_;"--accept-fusion-tasks";base_path] -> accept_fusion_tasks base_path
+  | _ -> run "patchbay_goal_producer"
     [ ( "catch_up",
         [ test_case "a ledger row wakes the keeper on its cable" `Quick
             test_a_ledger_row_wakes_the_keeper_on_its_cable
@@ -1159,6 +1392,12 @@ let () =
         ; test_case "a pass reads again after another reader moved the file" `Quick
             test_a_pass_reads_again_after_another_reader_moved_the_file
         ] )
+    ; ( "Task inputs",
+        [ test_case "an earlier pending Task retains its engine checkpoint" `Quick test_earlier_task_outbox_hash
+        ; test_case "real started, submitted and approved Task records survive two process cuts and a Join" `Quick
+            (task_transition_fusion Fresh_task)
+        ; test_case "earlier queued pointers resolve from the Task observer's real audit source" `Quick
+            (task_transition_fusion Existing_queue) ] )
     ; ( "start",
         [ test_case "a goal write wakes the started producer" `Quick
             test_a_goal_write_wakes_the_started_producer

@@ -191,7 +191,7 @@ let equal_input a b =
   Patchbay_engine.envelope_to_yojson a = Patchbay_engine.envelope_to_yojson b
 
 type receipt_phase =
-  | Queued of { event:Patchbay_signal.trigger_envelope; goal_inputs:Patchbay_goal_input.t list }
+  | Queued of { event:Patchbay_signal.trigger_envelope; inputs:Patchbay_frozen_input.t list }
   | Dispatched
   | Terminal_pending_emit of
       { port : emit_port
@@ -204,7 +204,7 @@ type receipt_phase =
 
 let equal_receipt_phase a b =
   match a, b with
-  | Queued a, Queued b -> equal_input a.event b.event && List.equal Patchbay_goal_input.equal a.goal_inputs b.goal_inputs
+  | Queued a, Queued b -> equal_input a.event b.event && List.equal Patchbay_frozen_input.equal a.inputs b.inputs
   | Queued _, (Dispatched | Emitted _ | Terminal_pending_emit _)
   | (Dispatched | Emitted _ | Terminal_pending_emit _), Queued _ -> false
   | Dispatched, Dispatched -> true
@@ -219,9 +219,9 @@ let equal_receipt_phase a b =
   | Emitted _, (Dispatched | Terminal_pending_emit _) -> false
 
 let receipt_phase_to_yojson = function
-  | Queued {event;goal_inputs} ->
+  | Queued {event;inputs} ->
       `Assoc ["state", `String "queued"; "event", Patchbay_engine.envelope_to_yojson event;
-              "goal_inputs",`List (List.map Patchbay_goal_input.to_yojson goal_inputs)]
+              "goal_inputs",`List (List.map Patchbay_frozen_input.to_yojson inputs)]
   | Dispatched -> `Assoc [ ("state", `String "dispatched") ]
   | Terminal_pending_emit { port; evidence_revision_digest } ->
     `Assoc
@@ -246,11 +246,11 @@ let receipt_phase_of_yojson json =
       let* json = req_field ~context fields "event" in
       let* event = Patchbay_engine.envelope_of_yojson ~ctx:"queued Fusion input" json in
       let* rows = req_list ~context fields "goal_inputs" in
-      let* goal_inputs = List.fold_left (fun result raw ->
-        let* inputs = result in let* input = Patchbay_goal_input.of_yojson raw in Ok (input::inputs)) (Ok []) rows in
-      let* goal_inputs = Patchbay_goal_input.merge goal_inputs in
-      if List.for_all (fun input -> List.exists (Patchbay_goal_input.matches_ref input) event.refs) goal_inputs
-      then Ok (Queued {event;goal_inputs}) else Error "queued Fusion Goal custody does not match its references"
+      let* inputs = List.fold_left (fun result raw ->
+        let* inputs = result in let* input = Patchbay_frozen_input.of_yojson raw in Ok (input::inputs)) (Ok []) rows in
+      let* inputs = Patchbay_frozen_input.merge inputs in
+      if List.for_all (fun input -> List.exists (Patchbay_frozen_input.matches_ref input) event.refs) inputs
+      then Ok (Queued {event;inputs}) else Error "queued Fusion input does not match its references"
   | "dispatched" ->
     let* () = check_allowed_keys ~context ~allowed_keys:[ "state" ] fields in
     Ok Dispatched
@@ -494,12 +494,12 @@ let with_run_claim ~masc_dir ~request_id f =
   | Ok (Claimed result) -> Result.map Option.some result
 
 let enqueue ~masc_dir ~patch_id ~cable_id ~preset_slug ~subject_key ~input_revision_digest
-    ~goal_inputs ~(event : Patchbay_signal.trigger_envelope) =
+    ~inputs ~(event : Patchbay_signal.trigger_envelope) =
   let* () =
     if event.subject_key = subject_key then Ok () else Error "queued Fusion input has a different subject" in
-  let* goal_inputs = Patchbay_goal_input.merge goal_inputs in
-  let* () = if List.for_all (fun input -> List.exists (Patchbay_goal_input.matches_ref input) event.refs) goal_inputs
-    then Ok () else Error "Fusion Goal input does not match the offered references" in
+  let* inputs = Patchbay_frozen_input.merge inputs in
+  let* () = if List.for_all (fun input -> List.exists (Patchbay_frozen_input.matches_ref input) event.refs) inputs
+    then Ok () else Error "Fusion input does not match the offered references" in
   let* request_id = make_request_id ~patch_id ~cable_id ~preset_slug ~subject_key ~input_revision_digest in
   with_run_claim ~masc_dir ~request_id (fun () ->
     let* current = read_receipt ~masc_dir ~request_id in
@@ -507,12 +507,20 @@ let enqueue ~masc_dir ~patch_id ~cable_id ~preset_slug ~subject_key ~input_revis
     | Some r when r.patch_id = patch_id && r.cable_id = cable_id && r.preset_slug = preset_slug
                   && r.subject_key = subject_key && r.input_revision_digest = input_revision_digest ->
         (match r.phase with
+         | Queued previous when String.equal previous.event.event_id event.event_id ->
+             if not (equal_input previous.event event) then Error "a queued Fusion occurrence changed"
+             else
+               let* combined = Patchbay_frozen_input.merge (previous.inputs @ inputs) in
+               if List.equal Patchbay_frozen_input.equal combined previous.inputs then Ok r
+               else
+                 let updated = {r with phase=Queued {event;inputs=combined}} in
+                 let* () = write_receipt_atomic ~masc_dir updated in Ok updated
          | Queued _ | Dispatched -> Ok r
          | Terminal_pending_emit {port; evidence_revision_digest} | Emitted {port; evidence_revision_digest} ->
              let* _ = verify_receipt_evidence ~masc_dir ~receipt:r ~port ~expected_digest:evidence_revision_digest in Ok r)
     | Some _ -> Error ("Fusion request identity is occupied: " ^ request_id)
     | None ->
-        let r = {request_id; patch_id; cable_id; preset_slug; subject_key; input_revision_digest; phase=Queued {event;goal_inputs}} in
+        let r = {request_id; patch_id; cable_id; preset_slug; subject_key; input_revision_digest; phase=Queued {event;inputs}} in
         let* () = write_receipt_atomic ~masc_dir r in Ok r)
 
 let acquire_dispatch

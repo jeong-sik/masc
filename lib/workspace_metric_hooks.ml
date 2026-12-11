@@ -33,16 +33,6 @@ type terminal_delivery_degradation =
   ; degraded_detail : string
   }
 
-let task_action_of_transition : Masc_domain.task_action -> Audit_log.action = function
-  | Masc_domain.Claim -> Audit_log.ClaimTask
-  | Masc_domain.Start -> Audit_log.StartTask
-  | Masc_domain.Done_action -> Audit_log.DoneTask
-  | Masc_domain.Cancel -> Audit_log.CancelTask
-  | Masc_domain.Release -> Audit_log.ReleaseTask
-  | Masc_domain.Submit_for_verification as action ->
-    Audit_log.Custom ("task_" ^ Masc_domain.task_action_to_string action)
-;;
-
 let merge_detail_fields fields details =
   match details with
   | `Assoc extra -> `Assoc (fields @ extra)
@@ -144,7 +134,7 @@ let observe_task_transition_event config (observation : Workspace_hooks.task_obs
      Audit_log.log_action
        config
        ~agent_id:agent_name
-       ~action:(task_action_of_transition transition)
+       ~action:(Audit_log.task_transition_action transition)
        ~details
        ~outcome:Audit_log.Success
        ();

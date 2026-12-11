@@ -275,7 +275,7 @@ type state = {
   task_outputs : string Cable_map.t;
   last_task_input : (int * string) option;
   routed_task_sequence : int;
-  goal_inputs : Patchbay_goal_input.t list Input_map.t;
+  inputs : Patchbay_frozen_input.t list Input_map.t;
   last_goal_event : Patchbay_signal.trigger_envelope option;
   deliveries : pending_delivery Delivery_map.t;
   join_arrivals : (string * Patchbay_signal.trigger_envelope) list Join_map.t;
@@ -295,7 +295,7 @@ let empty_state =
     task_outputs = Cable_map.empty;
     last_task_input = None;
     routed_task_sequence = 0;
-    goal_inputs = Input_map.empty;
+    inputs = Input_map.empty;
     last_goal_event = None;
     deliveries = Delivery_map.empty;
     join_arrivals = Join_map.empty;
@@ -459,16 +459,6 @@ let apply_closed_causes state ~close_id causes =
     | Some _ | None -> row) state.sources in
   {state with sources}
 
-let accept_task_input st (row : Patchbay_task_input.committed) envelope =
-  let json = Patchbay_task_input.committed_to_yojson row |> Yojson.Safe.to_string in
-  let digest = Agent_core_sha256.(digest_string json |> to_hex) in
-  match st.last_task_input with
-  | Some (sequence, previous) when sequence = row.sequence ->
-      if String.equal previous digest then Ok st else Error "Task source content conflicts with its committed revision"
-  | Some (sequence, _) when sequence > row.sequence -> Error "Task source regressed behind the engine checkpoint"
-  | None | Some _ ->
-      let st = enqueue_source ~order:(Commits_task row.sequence) st ~now:row.input.observed_at ~owner:(Owner_at_event row.input.owner) envelope in
-      Ok { st with last_task_input = Some (row.sequence, digest) }
 
 let first_source st = Option.map snd (Delivery_map.min_binding_opt st.sources)
 
@@ -528,33 +518,60 @@ let take_source st sequence =
       Some {st with code_turns; routed_task_sequence; sources = Delivery_map.remove sequence st.sources}
   | None | Some _ -> None
 
-let goal_inputs_for_event st ~event_id =
-  Option.value ~default:[] (Input_map.find_opt event_id st.goal_inputs)
+let frozen_inputs_for_event st ~event_id =
+  Option.value ~default:[] (Input_map.find_opt event_id st.inputs)
 
-let retain_goal_input st ~(event:Patchbay_signal.trigger_envelope) input =
+let goal_inputs_for_event st ~event_id = Patchbay_frozen_input.goals (frozen_inputs_for_event st ~event_id)
+
+let retain_input st ~(event:Patchbay_signal.trigger_envelope) input =
   let ( let* ) = Result.bind in
-  if input.Patchbay_goal_input.event_id <> event.event_id
-     || not (List.exists (Patchbay_goal_input.matches_ref input) event.refs)
-  then Error "frozen Goal input does not belong to the routed occurrence"
+  if Patchbay_frozen_input.event_id input <> event.event_id
+     || not (List.exists (Patchbay_frozen_input.matches_ref input) event.refs)
+  then Error "private input does not belong to the routed occurrence"
   else
-    let all = Input_map.fold (fun _ rows acc -> rows @ acc) st.goal_inputs [input] in
-    let* _ = Patchbay_goal_input.merge all in
-    match Input_map.find_opt event.event_id st.goal_inputs with
-    | Some [prior] when Patchbay_goal_input.equal prior input -> Ok st
-    | Some _ -> Error "Goal source occurrence already names another retained input"
-    | None -> Ok {st with goal_inputs=Input_map.add event.event_id [input] st.goal_inputs}
+    let all = Input_map.fold (fun _ rows acc -> rows @ acc) st.inputs [input] in
+    let* _ = Patchbay_frozen_input.merge all in
+    match Input_map.find_opt event.event_id st.inputs with
+    | Some [prior] when Patchbay_frozen_input.equal prior input -> Ok st
+    | Some _ -> Error "the source event already holds a different private input"
+    | None -> Ok {st with inputs=Input_map.add event.event_id [input] st.inputs}
 
-let inherit_goal_inputs st ~from (event:Patchbay_signal.trigger_envelope) =
-  if Input_map.mem event.event_id st.goal_inputs then st else
+let retain_goal_input st ~event input = retain_input st ~event (Patchbay_frozen_input.Goal input)
+
+let retain_task_input st ~(event:Patchbay_signal.trigger_envelope) (input:Patchbay_task_input.evidence) =
+  let source, fact = Patchbay_producer.task_voice (Patchbay_producer.task_move_of_action input.action) in
+  if Patchbay_first_class.equal_module_addr event.source source && event.fact = fact
+     && String.equal event.subject_key input.task
+  then retain_input st ~event (Patchbay_frozen_input.Task input)
+  else Error "committed Task input disagrees with its source envelope"
+
+let accept_task_input st (row : Patchbay_task_input.committed) envelope =
+  let json = Patchbay_task_input.committed_to_yojson row |> Yojson.Safe.to_string in
+  let digest = Agent_core_sha256.(digest_string json |> to_hex) in
+  let ( let* ) = Result.bind in
+  match st.last_task_input with
+  | Some (sequence, previous) when sequence = row.sequence ->
+      if String.equal previous digest then Ok st else Error "Task source content conflicts with its committed revision"
+  | Some (sequence, _) when sequence > row.sequence -> Error "Task source regressed behind the engine checkpoint"
+  | None | Some _ ->
+      let* evidence = Patchbay_task_input.evidence row.input in
+      let* st = match evidence with
+        | None -> Ok st
+        | Some witness -> retain_task_input st ~event:envelope witness in
+      let st = enqueue_source ~order:(Commits_task row.sequence) st ~now:row.input.observed_at ~owner:(Owner_at_event row.input.owner) envelope in
+      Ok { st with last_task_input = Some (row.sequence, digest) }
+
+let inherit_inputs st ~from (event:Patchbay_signal.trigger_envelope) =
+  if Input_map.mem event.event_id st.inputs then st else
     let rows = from |> List.concat_map (fun (source:Patchbay_signal.trigger_envelope) ->
-        goal_inputs_for_event st ~event_id:source.event_id)
-      |> List.filter (fun input -> List.exists (Patchbay_goal_input.matches_ref input) event.refs)
+        frozen_inputs_for_event st ~event_id:source.event_id)
+      |> List.filter (fun input -> List.exists (Patchbay_frozen_input.matches_ref input) event.refs)
       |> List.sort_uniq Stdlib.compare in
     match rows with [] -> st | _::_ ->
-      {st with goal_inputs=Input_map.add event.event_id rows st.goal_inputs}
+      {st with inputs=Input_map.add event.event_id rows st.inputs}
 
-let prune_goal_inputs st =
-  if Input_map.is_empty st.goal_inputs then st else
+let prune_inputs st =
+  if Input_map.is_empty st.inputs then st else
   let live = Option.fold ~none:[] ~some:(fun (event:Patchbay_signal.trigger_envelope) -> [event.event_id]) st.last_goal_event in
   let live = Join_map.fold (fun _ slots acc ->
       List.fold_left (fun acc (_, (event:Patchbay_signal.trigger_envelope)) -> event.event_id::acc) acc slots) st.join_arrivals live in
@@ -565,7 +582,7 @@ let prune_goal_inputs st =
       row.envelope.event_id :: acc) st.sources live in
   let live = Code_map.fold (fun _ (row : pending_code_source) acc ->
       row.envelope.event_id :: acc) st.code_sources live in
-  {st with goal_inputs=Input_map.filter (fun event_id _ -> List.mem event_id live) st.goal_inputs}
+  {st with inputs=Input_map.filter (fun event_id _ -> List.mem event_id live) st.inputs}
 
 let goal_replay st (event : Patchbay_signal.trigger_envelope) =
   match st.last_goal_event with
@@ -606,7 +623,7 @@ let stage_deliveries ?goal_event ~now ~due_for st effects =
   in
   let st = match goal_event with None -> st | Some _ -> { st with last_goal_event = goal_event } in
   let state, staged = List.fold_left stage (st, []) effects in
-  (prune_goal_inputs (retire_closed_code_turns state), List.rev staged)
+  (prune_inputs (retire_closed_code_turns state), List.rev staged)
 
 let pending_deliveries st = Delivery_map.bindings st.deliveries |> List.map snd
 let find_delivery st id = Delivery_map.find_opt id st.deliveries
@@ -615,7 +632,7 @@ let settle_delivery st ~id status =
     | None -> None
     | Some item -> Option.map (fun status -> { item with status }) status
   in
-  prune_goal_inputs (retire_closed_code_turns {st with deliveries = Delivery_map.update id update st.deliveries})
+  prune_inputs (retire_closed_code_turns {st with deliveries = Delivery_map.update id update st.deliveries})
 
 let bind_refresh_instances st ~id instances =
   match find_delivery st id, instances with
@@ -937,7 +954,7 @@ let announce_stall st ~patch_id ~cable_id ~target ~source env =
     let stalled = { env with Patchbay_signal.causes = roots_of_event env;
         event_id = "stalled-" ^ Agent_core_sha256.(digest_string id |> to_hex);
         source; fact = Patchbay_signal.Patch_stalled } in
-    let st = inherit_goal_inputs st ~from:[env] stalled in
+    let st = inherit_inputs st ~from:[env] stalled in
     { st with stall_announcements = Scoped_map.add key value st.stall_announcements }, Some stalled
 
 let wake_target_kind = function
@@ -1584,7 +1601,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                           actor = env.actor;
                         }
                       in
-                      let st1 = inherit_goal_inputs st1 ~from:(List.map snd updated) derived in
+                      let st1 = inherit_inputs st1 ~from:(List.map snd updated) derived in
                       Hashtbl.replace derived_subjects derived.event_id subject;
                       let st2, routed_fx =
                         route_from_utility_port ~allow_stall_route
@@ -2864,8 +2881,8 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
       ("last_task_input", Option.fold ~none:`Null ~some:(fun (sequence,digest) ->
          `Assoc ["sequence", `Int sequence; "digest", `String digest]) st.last_task_input);
       ("pending_sources", `List (List.map (fun (_, source) -> source_to_yojson source) (Delivery_map.bindings st.sources)));
-      ("goal_inputs", `List (Input_map.bindings st.goal_inputs |> List.map (fun (event_id, rows) ->
-        `Assoc ["event_id",`String event_id;"rows",`List (List.map Patchbay_goal_input.to_yojson rows)])));
+      ("goal_inputs", `List (Input_map.bindings st.inputs |> List.map (fun (event_id, rows) ->
+        `Assoc ["event_id",`String event_id;"rows",`List (List.map Patchbay_frozen_input.to_yojson rows)])));
       ("last_goal_event", Option.fold ~none:`Null ~some:envelope_to_yojson st.last_goal_event);
       ("pending_deliveries", `List (List.map delivery_json (pending_deliveries st)));
       ("join_arrivals", `List joins);
@@ -2921,16 +2938,16 @@ let state_of_yojson j =
     if Code_map.mem row.source_event_id rows then Error "code_sources: repeated source event id"
     else Ok (Code_map.add row.source_event_id row rows)) (Ok Code_map.empty) raw_closures in
   let* input_rows = require_list ~ctx fields "goal_inputs" in
-  let* goal_inputs = List.fold_left (fun result raw ->
+  let* inputs = List.fold_left (fun result raw ->
     let* inputs = result in
     let* fields = expect_json_assoc ~ctx:"goal_inputs" raw in
     let* () = check_allowed_fields ~ctx:"goal_inputs" ~allowed:["event_id";"rows"] fields in
     let* event_id = require_non_blank_string ~ctx:"goal_inputs" fields "event_id" in
     let* raw = require_list ~ctx:"goal_inputs" fields "rows" in
-    let* rows = map_result_indexed (fun _ -> Patchbay_goal_input.of_yojson) raw in
+    let* rows = map_result_indexed (fun _ -> Patchbay_frozen_input.of_yojson) raw in
     if Input_map.mem event_id inputs || rows=[] then Error "goal_inputs repeats an event or contains no row"
     else Ok (Input_map.add event_id rows inputs)) (Ok Input_map.empty) input_rows in
-  let* _ = Patchbay_goal_input.merge (Input_map.bindings goal_inputs |> List.concat_map snd) in
+  let* _ = Patchbay_frozen_input.merge (Input_map.bindings inputs |> List.concat_map snd) in
   let* next_seq = require_int ~ctx fields "next_seq" in
   let* raw = require_field ~ctx fields "last_goal_event" in
   let* last_goal_event =
@@ -3044,7 +3061,7 @@ let state_of_yojson j =
     last_task_input;
     routed_task_sequence;
     task_outputs;
-    goal_inputs;
+    inputs;
     last_goal_event;
     deliveries;
     join_arrivals;

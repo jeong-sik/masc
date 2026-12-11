@@ -90,7 +90,7 @@ val emit_port_of_string : string -> (emit_port, string) result
 
 (** 3-phase crash-safe receipt FSM state. *)
 type receipt_phase =
-  | Queued of { event:Patchbay_signal.trigger_envelope; goal_inputs:Patchbay_goal_input.t list }
+  | Queued of { event:Patchbay_signal.trigger_envelope; inputs:Patchbay_frozen_input.t list }
   | Dispatched
   | Terminal_pending_emit of
       { port : emit_port
@@ -135,7 +135,7 @@ val read_receipt :
 
 val enqueue : masc_dir:string -> patch_id:string -> cable_id:string -> preset_slug:string ->
   subject_key:string -> input_revision_digest:string ->
-  goal_inputs:Patchbay_goal_input.t list -> event:Patchbay_signal.trigger_envelope -> (receipt option, string) result
+  inputs:Patchbay_frozen_input.t list -> event:Patchbay_signal.trigger_envelope -> (receipt option, string) result
 (** Persist the input before offering the job to a worker. [None] means the
     stable request is held by another live writer or worker. Existing input
     is preserved across retries and subsequent changes to source records. *)

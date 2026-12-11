@@ -17,6 +17,9 @@ type task_move =
   | Submitted
   | Transitioned of Patchbay_signal.task_transition
 
+val task_move_of_action : Patchbay_task_input.Action.t -> task_move
+val task_voice : task_move -> Patchbay_first_class.module_addr * Patchbay_signal.trigger_fact
+
 (** How a tool call settled. A deferred call has not settled and publishes
     nothing. *)
 type tool_outcome =

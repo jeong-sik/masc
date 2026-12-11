@@ -4,7 +4,7 @@ type compute = base_dir:string -> sw:Eio.Switch.t -> net:Eio_context.eio_net ->
 type delivery = Pending of string | Terminal of string
 
 val offer : config:Workspace.config -> patch_id:string -> cable_id:string -> preset_slug:string ->
-  revision_digest:string -> ?goal_inputs:Patchbay_goal_input.t list -> Patchbay_signal.trigger_envelope ->
+  revision_digest:string -> inputs:Patchbay_frozen_input.t list -> Patchbay_signal.trigger_envelope ->
   (delivery, string) result
 val recover : config:Workspace.config -> (unit, string) result
 

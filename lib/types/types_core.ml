@@ -95,7 +95,7 @@ let iso8601_of_unix_seconds = Time_codec.rfc3339_of_unix
 
 (** Actions an *agent* may drive on a task. A completion verdict is deliberately
     absent: it is not an agent action. See [completion_authority]. *)
-type task_action =
+type task_action = Shared_types.Task_action.t =
   | Claim
   | Start
   | Done_action
@@ -124,13 +124,7 @@ let task_action_of_string s =
          verdict)
   | other -> Error (Printf.sprintf "Unknown task action: %s" other)
 
-let task_action_to_string = function
-  | Claim -> "claim"
-  | Start -> "start"
-  | Done_action -> "done"
-  | Cancel -> "cancel"
-  | Release -> "release"
-  | Submit_for_verification -> "submit_for_verification"
+let task_action_to_string = Shared_types.Task_action.to_string
 
 (** The actions [task_action_of_string] parses. *)
 let all_task_actions =

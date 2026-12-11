@@ -63,7 +63,7 @@ val iso8601_of_unix_seconds : float -> string
 (** Actions an *agent* may drive. A completion verdict is not among them; a
     trusted operator or judge caller constructs its authority provenance
     outside this surface. *)
-type task_action =
+type task_action = Shared_types.Task_action.t =
   | Claim
   | Start
   | Done_action

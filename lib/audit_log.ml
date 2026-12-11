@@ -267,6 +267,37 @@ let get_audit_store (config : config) : Dated_jsonl.t =
       audit_store_cache := StringMap.add base store !audit_store_cache;
       store)
 
+let task_transition_action : Masc_domain.task_action -> action = function
+  | Claim -> ClaimTask | Start -> StartTask | Done_action -> DoneTask | Cancel -> CancelTask
+  | Release -> ReleaseTask
+  | Submit_for_verification as action -> Custom ("task_" ^ Masc_domain.task_action_to_string action)
+
+let find_task_transition_details config ~task_id ~transition ~accept =
+  let fault = ref None in
+  let expected_action = task_transition_action transition in
+  let tag = Masc_domain.task_action_to_string transition in
+  let select = function
+    | Dated_jsonl.Malformed_json {path; _} ->
+        fault := Some ("malformed Task audit source in " ^ path); None
+    | Parsed json ->
+        match entry_of_json_r json with
+        | Error detail -> fault := Some detail; None
+        | Ok entry ->
+            match entry.details with
+            | `Assoc fields when entry.action = expected_action && entry.outcome = Success
+                  && List.assoc_opt "event_family" fields = Some (`String "task_transition")
+                  && List.assoc_opt "task_id" fields = Some (`String task_id)
+                  && List.assoc_opt "transition" fields = Some (`String tag)
+                  && List.assoc_opt "agent_id" fields = Some (`String entry.agent_id) ->
+                let details = `Assoc (List.filter (fun (key,_) ->
+                  not (List.mem key ["event_family";"transition";"task_id";"agent_id"])) fields) in
+                if accept details then Some details else None
+            | `Assoc _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Null | `Bool _ | `List _ -> None in
+  match Dated_jsonl.find_latest_entry_result (get_audit_store config) select with
+  | Error error -> Error (Dated_jsonl.read_error_to_string error)
+  | Ok (Some details) -> Ok (Some details)
+  | Ok None -> (match !fault with Some detail -> Error detail | None -> Ok None)
+
 (** How many individual corrupt-entry failures {!collect_entries} reports
     before it switches to a suppressed count in the summary. *)
 let max_logged_errors = 5

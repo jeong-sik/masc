@@ -163,9 +163,11 @@ let task_revision (pointer : FC.payload_ref) =
   | Some pos ->
       let tag = String.sub pointer.revision_digest 0 pos in
       if String.equal tag Patchbay_revision.task_created_action_tag then Ok Creation
-      else Result.map (fun action -> Transition action) (Types_core.task_action_of_string tag)
+      else Shared_types.Task_action.of_string tag
+           |> Option.map (fun action -> Transition action)
+           |> Option.to_result ~none:("unknown committed Task action: " ^ tag)
 
-let task_input ~config (pointer : FC.payload_ref) =
+let task_input ~config ~(event:Patchbay_signal.trigger_envelope) ~inputs (pointer : FC.payload_ref) =
   let* revision = unresolvable (task_revision pointer) in
   match revision with
   | Submission verification_id ->
@@ -184,15 +186,28 @@ let task_input ~config (pointer : FC.payload_ref) =
              && Option.bind (field "subject" source) (field "id") = Some (`String pointer.id)
           then Some (`Assoc ["task_id",`String pointer.id;"created",source]) else None)
   | Transition action ->
-      (* The digest covers the move's details as the producer saw them
-         ([Workspace_task_observation.details_json]). Task history keeps the
-         move's statuses by tag and no completion authority, so no store this
-         receiver reads gives those details back. *)
-      Error (Unresolvable (Printf.sprintf
-        "a Task %s move's details are not retained where the receiver can read them"
-        (Types_core.task_action_to_string action)))
+      let matching = List.filter (fun (row:Patchbay_task_input.evidence) ->
+            Patchbay_frozen_input.matches_ref (Task row) pointer
+            && (not (FC.equal_module_addr event.source Mod_tasks) || event.event_id=row.occurrence))
+          (Patchbay_frozen_input.tasks inputs) in
+      (match matching with
+       | first :: rest ->
+           if List.for_all (fun (other:Patchbay_task_input.evidence) -> other.details=first.details) rest
+           then Ok (Patchbay_task_input.contents first)
+           else Error (Unresolvable "one Task revision has conflicting canonical evidence")
+       | [] ->
+           let action_tag = Masc_domain.task_action_to_string action in
+           let accept details = Patchbay_revision.task_transition_revision_digest ~task_id:pointer.id
+               ~action_tag ~details = pointer.revision_digest in
+           let* found = unreadable (Audit_log.find_task_transition_details config ~task_id:pointer.id
+                                       ~transition:action ~accept) in
+           match found with
+           | Some details -> Ok (`Assoc ["task_id", `String pointer.id; "transition", `String action_tag;
+                                  "details", Patchbay_revision.canonicalize_json_for_digest details])
+           | None -> Error (Unresolvable "no retained Task observation proves this transition revision"))
 
-let resolve ~config ~(event:Patchbay_signal.trigger_envelope) ~goal_inputs (pointer : FC.payload_ref) =
+let resolve ~config ~(event:Patchbay_signal.trigger_envelope) ~inputs (pointer : FC.payload_ref) =
+  let goal_inputs = Patchbay_frozen_input.goals inputs in
   let event_id = event.event_id in
   let kind = FC.payload_ref_kind_to_string pointer.kind in
   let item record = `Assoc ["kind", `String kind; "id", `String pointer.id;
@@ -215,7 +230,7 @@ let resolve ~config ~(event:Patchbay_signal.trigger_envelope) ~goal_inputs (poin
            Ok (item (Evidence.terminal_record_to_yojson evidence.record))
        | Some _ -> Error (Unresolvable "the Fusion evidence has another revision"))
   | FC.Verification_ref -> Result.map item (verification_input ~config pointer)
-  | FC.Task_ref -> Result.map item (task_input ~config pointer)
+  | FC.Task_ref -> Result.map item (task_input ~config ~event ~inputs pointer)
   | FC.Addon_output_ref -> Result.map item (addon_action_input ~config ~event_id pointer)
   | FC.Board_post_ref ->
       Error (Unresolvable (Printf.sprintf "the %s source exposes no retained content verified at revision %s"
@@ -225,22 +240,22 @@ type prepared = Invocation of R.patchbay_fusion_invocation | Refused of Evidence
 
 (* [Error] leaves the request queued: a store gave no answer now, and the next
    wake reads again. [Refused] ends it degraded. *)
-let prepare ~config ~goal_inputs ~(receipt : R.receipt) (event : Patchbay_signal.trigger_envelope) =
-  let rec assemble inputs = function
+let prepare ~config ~inputs ~(receipt : R.receipt) (event : Patchbay_signal.trigger_envelope) =
+  let rec assemble records = function
     | [] ->
         let prompt = Yojson.Safe.to_string (`Assoc
-          ["subject", `String event.subject_key; "evidence", `List (List.rev inputs)]) in
+          ["subject", `String event.subject_key; "evidence", `List (List.rev records)]) in
         let+ prepared = R.build_invocation ~request_id:receipt.request_id ~patch_id:receipt.patch_id
           ~cable_id:receipt.cable_id ~preset_slug:receipt.preset_slug ~prompt in
         Invocation prepared
     | (pointer : FC.payload_ref) :: rest ->
         let kind = FC.payload_ref_kind_to_string pointer.kind in
-        let resolved = try resolve ~config ~event ~goal_inputs pointer with
+        let resolved = try resolve ~config ~event ~inputs pointer with
           | Sys_error detail -> Error (Unreadable detail)
           | Unix.Unix_error (err, fn, arg) -> Error (Unreadable (fn ^ " " ^ arg ^ ": " ^ Unix.error_message err))
           | Eio.Io _ as exn -> Error (Unreadable (Printexc.to_string exn)) in
         (match resolved with
-         | Ok value -> assemble (value :: inputs) rest
+         | Ok value -> assemble (value :: records) rest
          | Error (Unreadable detail) ->
              Error (Printf.sprintf "the %s %s cannot be read now: %s" kind pointer.id detail)
          | Error (Unresolvable detail) -> Ok (Refused (Evidence.Ref_resolution_failed
@@ -263,8 +278,8 @@ let run ~config ~sw ~net ~masc_dir ~compute ~request_id =
         (* The execution lock is free. The previous worker did not survive,
            and the receipt/evidence pair determines its true terminal state. *)
         let+ _ = R.recover_under_claim ~masc_dir ~request_id in ()
-    | Some ({phase=R.Queued {event;goal_inputs}; _} as row) ->
-        let* input = prepare ~config ~goal_inputs ~receipt:row event in
+    | Some ({phase=R.Queued {event;inputs}; _} as row) ->
+        let* input = prepare ~config ~inputs ~receipt:row event in
         let* policy = Fusion_config_loader.load ~base_path:config.Workspace.base_path in
         let* admission = R.acquire_dispatch ~masc_dir ~patch_id:row.patch_id ~cable_id:row.cable_id
           ~preset_slug:row.preset_slug ~subject_key:row.subject_key ~input_revision_digest:row.input_revision_digest in
@@ -310,13 +325,13 @@ let wake ~config ~request_id =
 
 type delivery = Pending of string | Terminal of string
 
-let offer ~config ~patch_id ~cable_id ~preset_slug ~revision_digest ?(goal_inputs=[]) event =
+let offer ~config ~patch_id ~cable_id ~preset_slug ~revision_digest ~inputs event =
   let masc_dir = Workspace.masc_dir config in
   let subject_key = event.Patchbay_signal.subject_key in
   let* request_id = R.make_request_id ~patch_id ~cable_id ~preset_slug ~subject_key
       ~input_revision_digest:revision_digest in
   let* state = R.enqueue ~masc_dir ~patch_id ~cable_id ~preset_slug ~subject_key
-      ~input_revision_digest:revision_digest ~goal_inputs ~event in
+      ~input_revision_digest:revision_digest ~inputs ~event in
   match state with
   | Some {phase=R.Terminal_pending_emit _ | Emitted _; _} -> Ok (Terminal request_id)
   | Some {phase=R.Queued _ | Dispatched; _} -> wake ~config ~request_id; Ok (Pending request_id)

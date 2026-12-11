@@ -20,14 +20,31 @@ type group_inbox_item = {
 type act_authority =
   | Operator_declared
 
+type cable_ref = { ref_patch_id : string; ref_cable_id : string }
+
+type wake_receipt = {
+  primary : cable_ref;
+  also_via : cable_ref list;
+  event : Patchbay_signal.trigger_envelope;
+}
+
+type keeper_wake = {
+  keeper_name : string;
+  wake : Patchbay_first_class.wake_mode;
+  envelope : Patchbay_signal.trigger_envelope;
+  patch_id : string;
+  cable_id : string;
+  also_via : cable_ref list;
+}
+
+let cable_of_wake (wake : keeper_wake) =
+  { ref_patch_id = wake.patch_id; ref_cable_id = wake.cable_id }
+
+let receipt_of_wake (wake : keeper_wake) =
+  { primary = cable_of_wake wake; also_via = wake.also_via; event = wake.envelope }
+
 type dispatched_effect =
-  | Wake_keeper of {
-      keeper_name : string;
-      wake : Patchbay_first_class.wake_mode;
-      envelope : Patchbay_signal.trigger_envelope;
-      patch_id : string;
-      cable_id : string;
-    }
+  | Wake_keeper of keeper_wake
   | Enqueued_group_inbox of group_inbox_item
   | Emit_derived_trigger of Patchbay_signal.trigger_envelope
   | Quorum_understaffed of {
@@ -246,53 +263,68 @@ let wake_urgency = function
   | Patchbay_first_class.Wake_at_tick -> 1
   | Patchbay_first_class.Wake_carry -> 0
 
-let merge_wake_effects (effects : dispatched_effect list) =
-  let best_by_key :
-      ( string * string,
-        Patchbay_first_class.wake_mode
-        * Patchbay_signal.trigger_envelope
-        * string
-        * string )
-      Hashtbl.t =
-    Hashtbl.create (List.length effects + 1)
+let dedup_refs refs =
+  let rec loop acc = function
+    | [] -> List.rev acc
+    | r :: rest ->
+        if List.exists (Patchbay_first_class.equal_payload_ref r) acc then
+          loop acc rest
+        else
+          loop (r :: acc) rest
   in
+  loop [] refs
+
+let compare_cable a b =
+  match String.compare a.ref_patch_id b.ref_patch_id with
+  | 0 -> String.compare a.ref_cable_id b.ref_cable_id
+  | order -> order
+
+let merge_wake_effects (effects : dispatched_effect list) =
+  let wakes = Hashtbl.create (List.length effects) in
   List.iter
     (function
-      | Wake_keeper { keeper_name; wake; envelope; patch_id; cable_id } -> (
-          let key = (keeper_name, envelope.event_id) in
-          match Hashtbl.find_opt best_by_key key with
-          | None ->
-              Hashtbl.replace best_by_key key (wake, envelope, patch_id, cable_id)
-          | Some (prev_wake, _, _, _) ->
-              if wake_urgency wake > wake_urgency prev_wake then
-                Hashtbl.replace best_by_key key
-                  (wake, envelope, patch_id, cable_id))
-      | Enqueued_group_inbox _
-      | Emit_derived_trigger _
-      | Quorum_understaffed _
-      | Trigger_addon_refresh _
-      | Trigger_addon_act _
-      | Trigger_fusion_deliberate _ ->
-          ())
+      | Wake_keeper next ->
+          let key = (next.keeper_name, next.envelope.event_id) in
+          let merged =
+            match Hashtbl.find_opt wakes key with
+            | None -> next
+            | Some previous ->
+                let primary, other =
+                  if wake_urgency next.wake > wake_urgency previous.wake then
+                    (next, previous)
+                  else (previous, next)
+                in
+                let envelope =
+                  if primary.envelope.refs == other.envelope.refs then
+                    primary.envelope
+                  else
+                    { primary.envelope with
+                      refs = dedup_refs (primary.envelope.refs @ other.envelope.refs) }
+                in
+                { primary with
+                  envelope;
+                  also_via =
+                    cable_of_wake other
+                    :: List.rev_append other.also_via primary.also_via }
+          in
+          Hashtbl.replace wakes key merged
+      | Enqueued_group_inbox _ | Emit_derived_trigger _ | Quorum_understaffed _
+      | Trigger_addon_refresh _ | Trigger_addon_act _ | Trigger_fusion_deliberate _ -> ())
     effects;
-  let emitted : (string * string, unit) Hashtbl.t =
-    Hashtbl.create (Hashtbl.length best_by_key + 1)
-  in
   List.filter_map
     (function
-      | Wake_keeper
-          { keeper_name; wake = _; envelope; patch_id = _; cable_id = _ } ->
-          let key = (keeper_name, envelope.event_id) in
-          if Hashtbl.mem emitted key then
-            None
-          else (
-            Hashtbl.replace emitted key ();
-            match Hashtbl.find_opt best_by_key key with
-            | Some (wake, env, patch_id, cable_id) ->
-                Some
-                  (Wake_keeper
-                     { keeper_name; wake; envelope = env; patch_id; cable_id })
-            | None -> None)
+      | Wake_keeper wake ->
+          let key = (wake.keeper_name, wake.envelope.event_id) in
+          Option.map
+            (fun merged ->
+              Hashtbl.remove wakes key;
+              let primary = cable_of_wake merged in
+              let also_via =
+                List.sort_uniq compare_cable merged.also_via
+                |> List.filter (fun cable -> compare_cable primary cable <> 0)
+              in
+              Wake_keeper { merged with also_via })
+            (Hashtbl.find_opt wakes key)
       | ( Enqueued_group_inbox _
         | Emit_derived_trigger _
         | Quorum_understaffed _
@@ -338,17 +370,6 @@ let take n items =
   in
   loop n [] items
 
-let dedup_refs refs =
-  let rec loop acc = function
-    | [] -> List.rev acc
-    | r :: rest ->
-        if List.exists (Patchbay_first_class.equal_payload_ref r) acc then
-          loop acc rest
-        else
-          loop (r :: acc) rest
-  in
-  loop [] refs
-
 let dispatch_one_in_group st ~patch_id ~gid ~eligible
     ~(cable : Patchbay_signal.cable) ~(env : Patchbay_signal.trigger_envelope) =
   let idle =
@@ -381,6 +402,7 @@ let dispatch_one_in_group st ~patch_id ~gid ~eligible
             envelope = env;
             patch_id;
             cable_id = cable.id;
+            also_via = [];
           } )
   | [] ->
       let seq, st1 = alloc_seq st in
@@ -693,6 +715,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                           envelope = env;
                           patch_id = patch.id;
                           cable_id = cable.id;
+                          also_via = [];
                         };
                     ] ))
         | Patchbay_first_class.In_group_dispatch_one
@@ -752,6 +775,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                             envelope = env;
                             patch_id = patch.id;
                             cable_id = cable.id;
+                            also_via = [];
                           };
                       ] )
                 | Some _ | None ->
@@ -787,6 +811,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                               envelope = env;
                               patch_id = patch.id;
                               cable_id = cable.id;
+                              also_via = [];
                             })
                         eligible
                     in
@@ -857,6 +882,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                             envelope = env;
                             patch_id = patch.id;
                             cable_id = cable.id;
+                            also_via = [];
                           })
                       chosen
                   in
@@ -1214,6 +1240,7 @@ let drain_group_on_member_idle ~group_id ~keeper_name ?now_unix st =
             envelope = item.envelope;
             patch_id = item.patch_id;
             cable_id = item.cable_id;
+            also_via = [];
           }
       in
       (st2, Some fx)
@@ -1634,6 +1661,42 @@ let envelope_of_yojson ~ctx j =
   in
   let+ actor = require_non_blank_string_opt ~ctx fields "actor" in
   { Patchbay_signal.event_id; source; subject_key; fact; refs; actor }
+
+let cable_ref_to_yojson cable =
+  `Assoc [ "patch_id", `String cable.ref_patch_id; "cable_id", `String cable.ref_cable_id ]
+
+let cable_ref_of_yojson ~ctx json =
+  let* fields = expect_json_assoc ~ctx json in
+  let* () = check_allowed_fields ~ctx ~allowed:[ "patch_id"; "cable_id" ] fields in
+  let* ref_patch_id = require_patch_id ~ctx fields "patch_id" in
+  let+ ref_cable_id = require_non_blank_string ~ctx fields "cable_id" in
+  { ref_patch_id; ref_cable_id }
+
+let wake_cables_to_yojson (receipt : wake_receipt) =
+  `List (List.map cable_ref_to_yojson (receipt.primary :: receipt.also_via))
+
+let wake_receipt_to_yojson (receipt : wake_receipt) =
+  `Assoc [ "cables", wake_cables_to_yojson receipt;
+           "event", envelope_to_yojson receipt.event ]
+
+let wake_receipt_of_yojson json =
+  let ctx = "patchbay wake receipt" in
+  let* fields = expect_json_assoc ~ctx json in
+  let* () = check_allowed_fields ~ctx ~allowed:[ "cables"; "event" ] fields in
+  let* rows = require_list ~ctx fields "cables" in
+  let* cables =
+    map_result_indexed
+      (fun i -> cable_ref_of_yojson ~ctx:(Printf.sprintf "%s.cables[%d]" ctx i))
+      rows
+  in
+  let* raw = require_field ~ctx fields "event" in
+  let* event = envelope_of_yojson ~ctx:(ctx ^ ".event") raw in
+  match cables with
+  | [] -> Error (ctx ^ " requires a cable")
+  | primary :: also_via ->
+      if List.compare_lengths cables (List.sort_uniq compare_cable cables) <> 0 then
+        Error (ctx ^ " repeats a cable")
+      else Ok { primary; also_via; event }
 
 let inbox_item_to_yojson (item : group_inbox_item) : Yojson.Safe.t =
   `Assoc

@@ -470,7 +470,7 @@ let make_owner_of_subject ~(task_owners : string StringMap.t) :
 let broadcast_patchbay_updated ~effect_count:_ =
   Workspace_dataset_event.announce Workspace_dataset_event.Patchbay
 
-let build_wake_payload_parts ~keeper_name ~title ~message =
+let build_wake_payload_parts ~keeper_name ~receipt ~title ~message =
   let base_payload =
     `Assoc
       [ ("kind", `String Schedule_supported_kinds.keeper_wake)
@@ -479,6 +479,7 @@ let build_wake_payload_parts ~keeper_name ~title ~message =
             [ ("keeper_name", `String keeper_name)
             ; ("title", `String title)
             ; ("message", `String message)
+            ; ("patchbay", Patchbay_engine.wake_receipt_to_yojson receipt)
             ] )
       ]
   in
@@ -623,10 +624,9 @@ let envelope_note (envelope : Patchbay_signal.trigger_envelope) =
   keeper_note ~fact:envelope.fact ~refs:envelope.refs
     ~subject:envelope.subject_key ~actor:envelope.actor
 
-let build_wake_payload ~keeper_name
-    ~(envelope : Patchbay_signal.trigger_envelope) =
-  let note = envelope_note envelope in
-  build_wake_payload_parts ~keeper_name ~title:(keeper_note_title note)
+let build_wake_payload ~keeper_name (receipt : Patchbay_engine.wake_receipt) =
+  let note = envelope_note receipt.event in
+  build_wake_payload_parts ~keeper_name ~receipt ~title:(keeper_note_title note)
     ~message:(keeper_note_sentence note)
 
 (* One schedule per (Keeper, patch, cable, event, due second): the same wake
@@ -648,8 +648,9 @@ let wake_requester_id ~patch_id ~cable_id =
   "patchbay:" ^ patch_id ^ "/" ^ cable_id
 
 let enqueue_keeper_wake ~(config : Workspace.config) ~now ~due_at ~keeper_name
-    ~patch_id ~cable_id ~(envelope : Patchbay_signal.trigger_envelope) =
-  match build_wake_payload ~keeper_name ~envelope with
+    (receipt : Patchbay_engine.wake_receipt) =
+  let { Patchbay_engine.ref_patch_id = patch_id; ref_cable_id = cable_id } = receipt.primary in
+  match build_wake_payload ~keeper_name receipt with
   | Error detail ->
       Log.Keeper.warn
         "patchbay_runtime: invalid wake payload keeper=%s patch=%s cable=%s: %s"
@@ -664,7 +665,7 @@ let enqueue_keeper_wake ~(config : Workspace.config) ~now ~due_at ~keeper_name
       in
       let schedule_id =
         schedule_id_for_wake ~keeper_name ~patch_id ~cable_id
-          ~event_id:envelope.event_id ~due_at
+          ~event_id:receipt.event.event_id ~due_at
       in
       let runner_tick_sec =
         Env_config_runtime_services.ScheduleRunner.interval_sec
@@ -758,8 +759,10 @@ let save_carry_items ~path ~keeper_name items =
   Fs_compat.save_file_atomic_strict path
     (Yojson.Safe.pretty_to_string doc ^ "\n")
 
-let persist_carry_receipt ~config_root ~now ~keeper_name ~cable_id
-    ~(envelope : Patchbay_signal.trigger_envelope) : (unit, string) result =
+let persist_carry_receipt ~config_root ~now ~keeper_name
+    (receipt : Patchbay_engine.wake_receipt) : (unit, string) result =
+  let cable_id = receipt.primary.ref_cable_id in
+  let envelope = receipt.event in
   match carry_file_path ~config_root ~keeper_name with
   | Error _ as err -> err
   | Ok path ->
@@ -776,6 +779,7 @@ let persist_carry_receipt ~config_root ~now ~keeper_name ~cable_id
                 let entry : Yojson.Safe.t =
                   `Assoc
                     [ ("cable_id", `String cable_id)
+                    ; ("cables", Patchbay_engine.wake_cables_to_yojson receipt)
                     ; ("event_id", `String envelope.event_id)
                     ; ( "source"
                       , `String
@@ -1040,26 +1044,25 @@ let execute_effect ~(config : Workspace.config) ~config_root ~now
     ~(emit : Patchbay_addon_host.emit)
     (effect_ : Patchbay_engine.dispatched_effect) =
   match effect_ with
-  | Patchbay_engine.Wake_keeper
-      { keeper_name; wake; envelope; patch_id; cable_id } -> (
-      match wake with
+  | Patchbay_engine.Wake_keeper wake -> (
+      let keeper_name = wake.keeper_name in
+      let receipt = Patchbay_engine.receipt_of_wake wake in
+      match wake.wake with
       | Patchbay_first_class.Wake_now ->
-          enqueue_keeper_wake ~config ~now ~due_at:now ~keeper_name ~patch_id
-            ~cable_id ~envelope
+          enqueue_keeper_wake ~config ~now ~due_at:now ~keeper_name receipt
       | Patchbay_first_class.Wake_at_tick ->
           enqueue_keeper_wake ~config ~now
             ~due_at:(Keeper_keepalive_signal.next_turn_tick ~now ~keeper_name)
-            ~keeper_name ~patch_id ~cable_id ~envelope
+            ~keeper_name receipt
       | Patchbay_first_class.Wake_carry -> (
           match
-            persist_carry_receipt ~config_root ~now ~keeper_name ~cable_id
-              ~envelope
+            persist_carry_receipt ~config_root ~now ~keeper_name receipt
           with
           | Ok () -> ()
           | Error detail ->
               Log.Keeper.warn
                 "patchbay_runtime: carry receipt failed keeper=%s cable=%s: %s"
-                keeper_name cable_id detail))
+                keeper_name wake.cable_id detail))
   | Patchbay_engine.Enqueued_group_inbox item ->
       Log.Keeper.debug
         "patchbay_runtime: enqueued group inbox group=%s item=%s cable=%s"

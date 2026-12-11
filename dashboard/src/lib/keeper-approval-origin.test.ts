@@ -55,6 +55,8 @@ describe('approval continuation wire contract', () => {
     { kind: 'dashboard', thread_id: 'dashboard-thread' },
     { kind: 'discord', guild_id: 'guild', channel_id: 'channel', parent_channel_id: 'parent', thread_id: 'thread', reply_to_message_id: 'message', user_id: 'user' },
     { kind: 'slack', team_id: 'team', channel_id: 'channel', thread_ts: '123.456', user_id: 'user' },
+    // A DM the workspace's direct-messages row gave the Keeper (RFC a-slack-app-is-one-keepers-agent §3.1).
+    { kind: 'slack', channel_id: 'D777', user_id: 'user', direct_messages_team_id: 'T123' },
     { kind: 'imessage', chat_identifier: 'conversation', chat_guid: 'guid', user_id: 'user' },
     { kind: 'keeper', keeper_name: 'keeper-a' },
     { kind: 'unrouted', reason: 'no admitted reply route' },
@@ -67,6 +69,7 @@ describe('approval continuation wire contract', () => {
     { kind: 'discord', channel_id: 'channel' },
     { kind: 'discord', channel_id: 'channel', user_id: 'user', thread_id: null },
     { kind: 'slack', channel_id: 'channel', user_id: 'user', thread_ts: '' },
+    { kind: 'slack', channel_id: 'D777', user_id: 'user', direct_messages_team_id: ' ' },
     { kind: 'imessage', chat_identifier: 'conversation', user_id: 'user', chat_guid: 1 },
     { kind: 'dashboard', thread_id: 'thread', unknown: 'fallback' },
     { kind: 'keeper', keeper_name: ' ' },

@@ -88,7 +88,9 @@ related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting
     - DM 행이 메시지를 Keeper 에게 주면, 게이트웨이가 그 워크스페이스를 continuation 의 `direct_messages_team_id` 에 적는다. 채널 행이 준 메시지에는 적지 않는다.
     - 글을 올릴 때 그 워크스페이스의 DM 행이 아직 그 Keeper 를 가리키면 continuation 의 채널에 올린다. 채널 ID 모양(`D…`)으로 DM 을 가리지 않는다.
     - 그래서 DM 행은 채널을 열지 못한다. 연결이 풀린 채널의 continuation 이 DM 행으로 다시 열리는 일도 없다.
-    - 자율 턴과 예약 턴에는 DM continuation 이 없다. 그래서 DM 행만 가진 Keeper 는 그 턴에서 Slack 에 글을 올리지 못한다.
+    - 자율 턴에는 DM continuation 이 없다. 그래서 DM 행만 가진 Keeper 는 그 턴에서 Slack 에 글을 올리지 못한다.
+    - 예약은 만든 턴의 continuation 을 이어받는다. DM 턴에서 만든 예약이 울리면, 그 워크스페이스의 DM 행이 아직 그 Keeper 를 가리키는 동안 그 DM 에 글을 올린다. DM 에서 「내일 알려줘」라고 하면 그 DM 으로 알려 주는 것이다.
+    - DM 파일은 DM 행이 준 턴에서만 읽는다. 파일이 고장 나도 채널 행으로 받은 턴의 글은 막히지 않는다.
   - `keeper_surface_read`, `gate_surface`(Connected Surfaces): DM 행도 그 Keeper 의 Slack 연결로 센다. 읽을 수 있는 범위는 §3.6 이 정한다.
 
 ### 3.2 어떤 메시지가 턴을 시작하는가

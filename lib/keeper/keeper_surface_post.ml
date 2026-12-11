@@ -616,6 +616,8 @@ let resolve_target ~surface ~channel_id ?continuation_channel
               binding reaches only a direct message that binding gave this \
               turn, and it gave none")
     | None, [ only ], _ -> to_slack only
+    (* Not reached while a Slack continuation also fills [channel_id]; the
+       turn's DM is still the only target the types leave here. *)
     | None, [], Some direct_message -> to_slack direct_message
     | None, _ :: _ :: _, _ ->
         Error

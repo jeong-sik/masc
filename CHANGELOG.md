@@ -1,5 +1,445 @@
 ## [Unreleased]
 
+## [0.83.58] - 2026-12-11
+
+### Upgrade notes
+
+- The HTTPS listener port is read from `https_port` in the `[transport]` table
+  of the workspace's `runtime.toml` only, then from the `runtime.toml` this
+  build carries (8938). `MASC_HTTPS_PORT` in the environment no longer sets it.
+  A server whose shell set the port must put it in its workspace's
+  `runtime.toml` before it restarts on this build. `masc auth bootstrap`
+  copies the shipped file, so a second workspace on the same host holds 8938
+  until that key is changed (#58302).
+
+### Added
+
+- `Query.patchbay` sends each cable end and each offered out jack as the
+  server's own parse: `PatchbayCable.from` and `to`, and `PatchbayOutJack.parts`,
+  carry the module (`kind`, `address`, `name`, or an add-on's `runId` and
+  `installationId`), the port as the closed enums `PatchbayOutPort` and
+  `PatchbayInPort`, and the port's `argument` or `quorum`. A client no longer
+  splits `fromJack` or `toJack`; a Goal's `out.completed` and a schedule's
+  `out.completed` come out as different ports (#58178).
+- `Query.prompts` lists every registered prompt with the text it resolves
+  to, and the saved overrides that are not in force, with the same
+  `CanReadState` permission as `GET /api/v1/prompts`. The TUI Prompts
+  section reads it through GraphQL; the REST route stays for the dashboard
+  prompts panel (#58180).
+- `Query.repositoryPulls` serves the server's latest reading of the open
+  pull requests of the registered GitHub repositories, with the same
+  `CanReadState` permission as `GET /api/v1/repositories/pulls`. The reader
+  state, the read state of each repository and the failure of a read are
+  typed unions. The TUI Infra screen reads it through GraphQL; the REST
+  route stays for the dashboard repositories tab (#58181).
+- `Query.publishedArtifactChecks` lists the workspace's published artifact
+  checks and the check record files it could not read, with the same
+  `CanAdmin` permission as `GET /api/v1/published-artifact-checks`. The TUI
+  reads it through GraphQL; the REST route stays for the dashboard
+  artifacts tab (#58182).
+- `Query.keeperToolApprovalModes` lists the Keepers whose tool-approval
+  stance is not `auto`, with the same Keeper read judge as
+  `Query.keeperToolApprovals` and `CanReadState`. The TUI reads it through
+  GraphQL; the REST route stays for the dashboard Keepers header (#58185).
+- `Query.runtimeConfigRaw` answers the path, source revision and text of the
+  runtime.toml the server reads, with the same `CanAdmin` permission as
+  `GET /api/v1/runtime/config/raw`. The TUI Runtime screen and runtime
+  editor read it through GraphQL; the REST route stays for the dashboard
+  runtime editor and the upgrade preparation (#58186).
+- `Query.repositories` answers each managed repository's id, name, url,
+  codebase slug, resolved checkout path, default branch, status
+  (`RepositoryStatus`, with the failure reason in `errorMessage`), keepers and
+  auto-sync flag, with the `CanReadState` permission. The TUI Workspace screen
+  reads it through GraphQL; `GET /api/v1/repositories` stays for the dashboard
+  and shares its path with the add request (#58187).
+- `Query.setupInventory` answers the runtime setup inventory the TUI Setup
+  screen offers: the default runtime id, each integration (origin, setup
+  support, enabled, credential kind, configured runtime ids) and the account
+  each official client is signed in to, with the `CanAdmin` permission of
+  `GET /api/v1/setup/inventory`. `Runtime_wizard_inventory.integrations`
+  returns the typed rows that route's `integrations_json` now projects. The
+  TUI reads the field through GraphQL; the REST route stays for the dashboard
+  (#58188).
+- `Query.tuiPreferences` answers the `[tui]` settings of runtime.toml the TUI
+  starts with (theme, language, board sort, motion, hints, input coalescing,
+  send on stop, audio device, Memory-diagram timeout), with the `CanReadState`
+  permission of `GET /api/v1/tui/preferences`. The TUI reads it through
+  GraphQL; the change request keeps its REST path (#58190).
+- `Query.workspaceMemoryLedger` answers the shared World Memory ledger the
+  Curator writes (claims, conflicts, and per fact the disposition, the current
+  claim and whether its Keeper store still holds it), with the `CanReadState`
+  permission of `GET /api/v1/dashboard/workspace-memory-ledger`. The TUI reads
+  it through GraphQL; the route stays (#58191).
+- `Query.workspaceMemoryContext` answers what each Keeper's ordinary and
+  source-bound memory stores hold now (missing, unreadable with a reason, or
+  the revision and fact count), with the `CanReadState` permission of
+  `GET /api/v1/dashboard/workspace-memory-context`. The TUI reads it through
+  GraphQL; the route stays (#58198).
+- `Query.boardHearths` answers the Board hearths and their post counts for the
+  caller's Board reader, with the `CanReadState` permission and the human
+  member rule of `GET /api/v1/board/hearths`. The TUI reads it through
+  GraphQL; the route stays (#58203).
+- The Keeper row in `GET /api/v1/gate/keepers?detailed=true` carries
+  `attention`: `clear`, `retrying` (the Keeper's next wake clears the fault
+  on its own), or `blocked` with a summary (a person has to act). A declared
+  Keeper that never started carries `clear` (#58207).
+- `Query.runtimeParams` answers every registered runtime param with its
+  current and default value, whether an override is set, and its display
+  metadata. A value is a `RuntimeParamValue` union (`intValue`, `floatValue`,
+  `boolValue`, `textValue`, or `json` for a list or an object) and a JSON null
+  is GraphQL null. The permission is `CanReadState`. The TUI reads the Runtime
+  Params list through it; `GET /api/v1/runtime/params` stays for the web
+  dashboard (#58212).
+- `Query.asyncRequests` answers the async requests that this workspace has
+  accepted and not settled, as `AsyncRequestsReady` (the rows and a count of
+  unreadable records) or `AsyncRequestsUnavailable` (`kind` and `reason`).
+  Each row's `status` is a union that carries only the fields of its state, and
+  `workerOwnership` says whether this process holds the worker. The permission
+  is `CanAdmin`. The TUI reads the Async Requests list through it;
+  `GET /api/v1/async-requests` stays (#58214).
+- `Query.patchbay.availableAddons` answers each Add-on's `description`: the
+  package manifest's `interface.presentation` description, the same text the
+  package catalog lists. A package that writes none answers null (#58217).
+- `Query.runtimeMetrics` answers the runtime history of the last day: the
+  runtimes with their totals and buckets, or the cause the decision log could
+  not be read, with the same `CanAdmin` permission as
+  `GET /api/v1/runtime/metrics`. The TUI reads it through GraphQL; the REST
+  route stays for the dashboard (#58222).
+- `Query.gateConnectors` answers every registered connector with one
+  `connection` value, its bindings (readable, or unreadable with the reason)
+  and its gateway, with the `CanReadState` permission. The TUI reads it
+  through GraphQL; `GET /api/v1/gate/connectors` stays for the dashboard
+  (#58224).
+- `Query.gateConnectorNames` answers the first page of the names a connector
+  has seen for its channels, servers or people, with the `CanReadState`
+  permission of `GET /api/v1/gate/connector/names`. The TUI name picker reads
+  it through GraphQL; the REST route stays for the dashboard (#58226).
+- `Query.keeperBoardAttention` answers one Keeper's Board-attention counts
+  (waiting, failed and held roots, and the ledgers that could not be read)
+  for callers that may read that Keeper's private records. The TUI Keeper
+  screen reads it through GraphQL; the REST route stays (#58229).
+- `Query.keeperWaitingInventory` answers one Keeper's waiting inventory
+  (the Keeper counts, the rows the Keeper waits on and the rows no Keeper
+  owns, and the age of the oldest) for callers that may read that Keeper's
+  private records. The TUI Keeper screen reads it through GraphQL; the REST
+  route stays (#58238).
+- `Query.keeperToolStats` answers one Keeper's tool statistics over a
+  window of recent hours (calls, successes, failures and durations per tool,
+  an hourly timeline, and the verdict on how fresh the source is) for callers
+  that may read that Keeper's private records. The TUI Tools screen reads it
+  through GraphQL; the REST route stays, and both now share one reader
+  (#58241).
+- `Query.keeperTurnRecords` answers the recent turn records of one Keeper
+  (the turn number, the input tokens, what the usage counted, where the
+  input came from and the two context windows) for callers that may read
+  that Keeper's private records. The TUI fleet screen reads it through
+  GraphQL; the REST route stays (#58249).
+- Quotas · 지금 lists the Exact lane runs open now under the running turns,
+  for an Admin session: one row per run with its lane, who asked (or the task
+  or Goal a verification run reviews) and when it started, oldest first. A
+  full page says how many older runs it left out, and the block always names
+  the calls that leave no run. It reads again on `internal_agent_runs_changed`,
+  reconnect, resync and the refresh button, and refuses a page that holds a
+  finished run (#58251).
+- `Query.keeperCheckpoints` answers the head checkpoint and the archived
+  checkpoints of one Keeper (id, size, creation time, message count, system
+  prompt presence, last message preview) and the load failures of both, for
+  callers that may administer the workspace. The TUI trace screen reads it
+  through GraphQL; the REST route stays (#58252).
+- A Keeper turn that fails because the provider stream went silent or the connection dropped or did not open now runs its pending input again from the start after `turn.stall_retry_interval_sec` (10 seconds by default), up to `turn.stall_retry_max` times in a row (10 by default, 0 keeps the plain cadence). A turn that ran and did not stall resets the count (#58253).
+- `Query.keeperMetrics` answers the turn points of one Keeper's newest
+  metrics rows and the window counters (samples, turns, heartbeats,
+  proactive turns, tool calls, the most used tools) for callers that may
+  read that Keeper's private records. The TUI trace screen reads it through
+  GraphQL; the REST route stays (#58254).
+- `Query.keeperEfficiency` answers the current month of the server's clock:
+  the fleet totals, one row per Keeper (turns, tokens, cache reads, cost,
+  calls, failures, tool time) and whether the window is the month so far or
+  a finished month, for callers that may read state. The TUI Runtime screen
+  reads it through GraphQL; the REST route stays (#58257).
+- `Query.laneRuns` answers the newest runs retained by the exact output,
+  Task verification and Goal verification registries as typed rows (run
+  kind, status, lane, subject, start time, and the failure of a failed exact
+  output run) for callers that may administer. `limit` defaults to 50 and is
+  at most 200. The TUI Runtime screen reads it through GraphQL; the REST
+  route stays (#58261).
+- A chat operation whose turn stalled (stream silent, connection dropped or not opened, deadline) and saved no tool result now goes back to the queue and runs again from its admitted input after `turn.stall_retry_interval_sec` (10 seconds by default), up to `turn.stall_retry_max` times per operation (10 by default, 0 ends it as failed). The count and the wait are stored with the operation, so a restart of the server keeps both. A stalled turn that saved tool results still resumes from its checkpoint (#58263).
+- The Lanes list draws a cable that starts at one Goal on the card that holds
+  that Goal, as outgoing, and on the card of the Keeper it wakes, each with a
+  button to the other card. It reads the two ends of a cable from the server's
+  answer (`PatchbayCable.from` and `to`) instead of parsing the jack text in
+  the browser, which did not know a jack that names one Goal. The row names the
+  Goal by its title and the event by its phase name, hovering the title shows
+  the Goal's id, and the last firing does not repeat the Goal's id (#58264).
+- A `host_process` Lane Add-on package may keep `persistent` state. Its command
+  names the state directory with exactly one `{state_dir}` argument, and the
+  host creates `<lane-addons store>/native-state/<digest>/state` for the
+  installation and package before the worker starts, records the owner beside
+  it, and refuses a directory another owner holds. `addons/dos-machine` and
+  `addons/msx-machine` ship `lane.host.toml` declarations that run the same
+  workers without a container image (#58292).
+- `Query.wikiLog(limit)` answers the newest lines of the wiki's `log.md`: the
+  counts of lines read, of unknown actions and of unreadable lines, and for
+  each line its position, time, action, revision, page, author and note. The
+  limit is cut to 1..500 and is 100 when absent. The permission is
+  `CanReadState`. The TUI reads the wiki log through it;
+  `GET /api/v1/wiki/log` stays and answers from the same `Wiki_log_page`
+  (#58298).
+- A cable row in the Lanes list shows what narrows the cable: the signals its
+  `when` filter lets through, its gate, and whether it leaves out the author.
+  A filter on one Goal names the Goal by its title. The left-out author is
+  written only on a cable that ends at a Keeper or a group, the two ends where
+  the engine reads `exclude_actor` (#58299).
+- `Query.wikiSearch(query, limit)` answers the wiki pages that match a query,
+  best first: for each page its slug, title, summary, source, updated time,
+  revision, tags, score, match tier (`WHOLE_QUERY` or `EVERY_TERM`) and up to
+  three matching lines. The limit is cut to 1..100 and is 30 when absent. The
+  permission is `CanReadState`. The TUI reads the wiki search through it;
+  `GET /api/v1/wiki/search` stays and answers from the same `Wiki_search`
+  (#58301).
+- `Query.keeperPromptCaptures(keeper, limit)` answers the index of one
+  Keeper's captured prompts: for each turn its turn reference, trace id,
+  captured time, the blocks (id, bytes, sha256, destination), the ordinary
+  memory ids and the byte totals. The limit is cut to 1..500 and is 50 when
+  absent. The permission is `CanAdmin`. The TUI Prompt Blocks view reads the
+  index through it; `GET /api/v1/keepers/<name>/prompt-captures` stays and
+  answers from the same `Keeper_prompt_capture.list_recent` (#58307).
+- `scripts/install-local-build.sh --machine-workers` builds and installs
+  `masc-dos-addon-worker` and `masc-msx-addon-worker` from the same build as the
+  server, so a DOS or MSX machine that runs as a host process uses the worker of
+  the server that reads its screens. Without the option nothing changes, and a
+  worker an earlier install left in the prefix is named. It cannot be combined
+  with `--no-browser-addon` (#58309).
+- A Goal's lane card in the Lanes list shows the cables that carry only that
+  Goal's signals (`when = "goal:<id>"`) as cables that leave the lane, even
+  when neither end of the cable is the Goal. On the card such a cable ends in,
+  a row whose source is no Keeper, group or Goal offers the way to the Goal's
+  card (#58311).
+- `Query.wikiLint` answers the wiki lint: page and log counts, the findings
+  (kind, subject, page, file, line, target, form, reason and the revision
+  numbers of a log gap or hole), the count of each kind that has a finding, and
+  the duplicate-title candidates. The permission is `CanReadState`. The TUI
+  Wiki lint view reads it through the typed fields; `GET /api/v1/wiki/lint`
+  stays and answers from the same `Wiki_lint_page.read` (#58312).
+- `Query.wikiIndex` answers the wiki index: the page rows (slug, title,
+  summary, source, author, dates, revision, tags, link and source counts,
+  sha256), the unreadable pages, and the lint summary (counts per kind, orphans,
+  duplicate-title candidates, findings). The permission is `CanReadState`. The
+  TUI Wiki view reads it through the typed fields; `GET /api/v1/wiki` stays and
+  answers from the same `Wiki_index_page.read` (#58315).
+- Dashboard: on the patchbay rack, a saved cable that ends at a Keeper's inbox or a group port has a 「깨운 기록」 button on its cable strip. It lists the wakes that cable asked for, newest first, with the Keeper, the delivery status and when it was asked, and reads them only when opened or re-read. A carry cable says it leaves no wakes (#58316).
+- GraphQL: `patchbayCableWakes(patchId, cableId, limit)` reads a cable's wake schedules from the schedule ledger, newest first, with the count the ledger still holds. It needs the same permission as `patchbay` and refuses a `limit` below 1 (#58316).
+
+### Changed
+
+- `Auth_gate.is_human_member` holds the human `Admin` or `Worker` rule that
+  `with_human_member` carried; the route guard and the new field both call it
+  (#58203).
+- The dashboard's Keeper surfaces (Keepers list, Keeper header, group chips,
+  chat turn card, Lanes and Pulse) read the row's `attention` instead of each
+  deciding a Keeper's fault again. A retrying Keeper reads `재시도 중` instead
+  of a red `failing` with the provider's sentence; only a blocked Keeper is
+  red. The chat turn card names the runtime its attempt calls instead of the
+  failure an earlier attempt left (#58208).
+- The TUI fleet reads a Keeper whose row says `attention: retrying` as
+  recovering instead of failing (#58209).
+- The runtime select of a Keeper's configuration groups the runtimes and lanes
+  by the server's standing: verified, no success on record, held back, then
+  blocked, with no value left out. The config schema gains the field kind
+  `runtime_target` for `runtime.assignments.runtime`; a TUI built before this
+  change cannot read the `keeper:<name>` schema until it is reinstalled and
+  relaunched, and a dashboard tab opened before the server restarted on this
+  build cannot until it is reloaded. Quotas · now writes 「뒤로 밀림」 for a
+  deferred runtime and 「성공 기록 없음」 for an unverified one, and folds the accounts
+  no lane uses apart from those without a success (#58219).
+- Dashboard: the Lanes screens call a Lane Add-on "Add-on" everywhere. The flow cards, the patchbay rack and its presets, the Add-ons tab, the Keeper turn step that reads Add-on subscriptions, and the two questions the patchbay asks for an Add-on template no longer say 모듈, 플러그인, 애드온, Lane-Addon or 레인 입력 for it. Example patch 04 is renamed to match (#58231).
+- Dashboard: a card of Lanes -> Workflows is called 흐름 on every screen, not 레인; a server Lane is a different thing. The head popover that a patch also uses says 종류, the rack lists the cards a patch reaches as 닿는 흐름 카드, and the composer says 예약 where it said Schedule (#58232).
+- Dashboard: a flow card of Lanes -> Workflows names what blocks it instead of lighting a red 막힘 lamp: one chip for each faulted Keeper, Keeper that waits for an operator to start it, Blocked Goal and Task with an unanswered rejection, and each chip opens that item. The summary strip holds one number a cell (담당, Task, 예약, 케이블, Add-on); the size word and the repeated group chip are gone; Task progress is a ratio only on a flow that holds a Goal; a flow no cable reaches shows a "+ 케이블 연결" button instead of an empty patchbay band (#58233).
+- In the Keeper config tab, a `runtime_target` field opens a picker instead of
+  the grouped select: a name search, the picked value with each candidate's
+  standing, one line per declared lane with a standing dot per candidate, and
+  runtimes grouped by account behind a fold, with deferred and blocked runtimes
+  folded again. Standing comes from the server's runtime document and is read
+  again when the server reports it moved. While that document is not read, the
+  grouped select stands in. Other screens keep the grouped select (#58236).
+- Dashboard: the patchbay rack opens a saved patch in 보기, drawing only the modules its cables name; 「편집 시작」 shows the whole rack and dims the cards the patch does not use, and 보기 changes neither the patch nor the server. The top bar is laid out as 상태, 설정, 편집 and 보기 groups. The 상태 row says in one sentence whether the patch is on, when a signal last passed, how many cables carry a signal now and how many are 차단, and each 「이 패치가 하는 일」 chip names its cables' state with the drawn cable's own label. Pointing at or focusing an Add-on or group opens a small card that says what it sends, where each of its cables goes and what it takes; Esc closes the card first (#58239).
+- The Lanes list no longer shows a Keeper's runtime lane, sandbox, failure sentence or fault lamp on every card. Observability shows them more clearly, so each Keeper card keeps them behind a `세부` button with a link to Observability. The Patchbay Keeper card still shows the failure (#58243).
+- The runtime select of a Keeper's configuration writes why a lane is held
+  back after its name, as it does for a runtime. A lane in the held back or
+  blocked group names the cause of its first candidate in that group (#58255).
+- The Keeper config tab's runtime picker shows the value the field holds and a
+  button. The button opens a name search over the declared lanes with at least
+  one verified runtime and the verified runtimes; held-back, never-answered and
+  undocumented values are not listed. The held value is still named, with its
+  reason when it is not known to answer. Closing the list returns focus to the
+  button, and a failed re-read says the standing comes from an earlier read
+  (#58265).
+- Dashboard: a Task is written Task on every screen (the Work screen said 태스크), and a Schedule is written 예약 on every screen (the Add-on schedule card and parts of the Work screen said 일정). The command palette finds Work -> Tasks by 예약 as well as 일정, and the Korean user manual names the tab and the button as the screen does (#58266).
+- The TUI's Quotas & Credits tab and the Pulse quota strip hold an account
+  back only when the standing the server sends with it says so (blocked
+  account, deferred or blocked), as the dashboard does. A spent window alone
+  no longer moves an account to the unusable group, an account no runtime
+  uses shows "No runtime", and the selected account's detail names when a
+  hold ends and who set that time. A provider standing notice now re-reads
+  the accounts too, so a new block or an ending deferral shows without
+  waiting for a usage report (#58267).
+- Dashboard runtime fields offer only targets known to answer, as the Keeper
+  config tab's picker does (#58265): the Keeper create dialog's runtime select
+  lists the declared lanes with at least one verified runtime and the verified
+  runtimes, grouped as lanes and runtimes, and keeps the value it holds with its
+  reason when that value is not offered. When nothing is known to answer (the
+  server keeps answers in process memory, so this is the state after a restart
+  until a runtime is called) the select says so. The Lanes screen's default
+  route and Keeper runtime assignment suggest the same set. Its vision runtime
+  field suggests verified runtimes that read images; its image generator field
+  suggests runtimes that make images and are not held back, because image
+  generation records no answer. The Lanes fields still accept any typed id, and
+  the lane editor still suggests every runtime (#58270).
+- Dashboard Lanes screen: the provider slot table lists only runtimes with an
+  enforced request limit or requests in flight, and is hidden when there are
+  none. The runtime probe list opens on the runtimes the lanes use once the
+  runtime document is read, and on every runtime before that. It words each
+  probe status the server sends in plain Korean (an unknown status is shown as
+  itself and marked unknown; a probe the account seal refused reads as skipped),
+  and says how fresh the answer is; an unknown refresh state refuses the read.
+  ACTIVE / OUTSIDE and the band buttons read 레인 안 / 레인 밖 (#58271).
+- Dashboard Keeper create dialog asks only for the name and the runtime. It no
+  longer lists every writable field of the keeper_create schema, the second
+  keeper.name field, or the dry-run diff preview; "만들기" is the one action.
+  When the schema offers no usable runtime field the row says so, one line
+  points to the Keeper's Config tab for every other setting, and a refused
+  create shows the server's reason above the button and keeps the dialog open
+  (#58275).
+- Dashboard Keeper status popover opens with one plain sentence about the
+  Keeper's state and, only when a person has to act, one next step. Phase,
+  health and receipt disposition are read against the server's closed sets; a
+  value outside them reads as unknown, never as fine. A manual Keeper no longer
+  shows "recover", a cancelled or retried turn no longer puts a warning on the
+  trigger, and a lifecycle step names Boot or Resume only for a viewer who has
+  that button. The raw codes move unchanged into a closed "디버깅용 세부 정보"
+  fold (#58276).
+- The TUI's Runtime screen holds a runtime back only when the standing the
+  server sends with it says so (blocked account, deferred or blocked), as the
+  dashboard does. Runtime rows, lane slots and their reach count, probe counts
+  and the paused-runtimes card all follow it; a spent window alone no longer
+  marks a runtime exhausted or cooling down. A runtime whose standing could
+  not be read says so instead of showing Ready (#58278).
+- Dashboard Keeper Config tab: a field this Keeper can write shows where its
+  value comes from only when a person acts on it (a value set for this Keeper,
+  an environment override, or an unknown source), and marks ahead of time a
+  field that needs a server restart; a read-only field shows neither. Reload
+  notices read 바로 반영 / 다음 턴부터 반영 / 서버 재시작 필요 instead of the
+  raw scope, here and on the Settings screen (#58279).
+- Dashboard config schema: a field with no provenance, or one the server does not
+  write, reads as unknown instead of default (#58279).
+- Dashboard Task and lane-composer Goal selects list open Goals by title; a held
+  Goal that closed stays as one option marked closed. Inbox Gate modes read in
+  plain Korean from one list of modes; the values sent are unchanged (#58279).
+- Dashboard: on a crowded patchbay rack the cards narrow to their widest jack before the shelf scrolls, and their jack rows and head buttons wrap; with six groups and twelve Keepers, the wide 보기 and 편집 views now show all 100 cable ends instead of scrolling 59 and 64 of them out of view. Keeper and tool jacks name their Keeper or tool and their event on two lines, every jack's spoken name and tooltip is its module and event instead of its address, flow chips name the sending Keeper or group and split their width between the two ends, and the module summary card shows eight lines under each heading, wired jacks first, and counts the rest (#58280).
+- Dashboard: the patchbay rack calls one thing by one word. A signal passing through the rack is 통과 (지금 통과 중, 통과 미리보기) instead of 흐름, jacks are 받음 and 내보냄 잭 instead of 포트, people are Keeper, the group `dispatch_one` jack is 쉬는 Keeper 1명, and the status line drops zero counts. Utility cards show the patch's own id as their title, and the always-disabled 「중간 훅」 add menu and the builder only it opened are gone; choosing and removing a saved hook is unchanged (#58282).
+- The TUI's Tools → Quality & Gate tab reads tool call quality through the new GraphQL field `Query.toolQuality(n, windowHours)` instead of the REST route. The web dashboard keeps reading the REST route, whose JSON is unchanged (#58289).
+- The quotas RFC lists every TUI place that decided runtime usability on its
+  own, including the Runtime screen's and the runtime read's, and splits its
+  T1 layer into the account half and the runtime half (#58290).
+- Dashboard: the patchbay rack reads whether anything can ring each sending jack (a saved cable's answer inside its patch, else the snapshot's `outJacks`). A jack nothing rings is drawn with a dashed socket and 「울리지 않음」 in its tooltip and spoken name, and a cable from it that has never passed a signal is drawn 「울리지 않음」 instead of waiting for a first signal, ahead of a closed gate. 통과 미리보기 neither starts at nor leaves through such a jack and says why, and the 상태 row and flow chips count these cables (#58291).
+- A package command argument that is exactly `{state_dir}` is refused when the
+  package is ephemeral or runs in a container; it was passed to the worker as
+  the literal text before (#58292).
+- Dashboard: the patchbay rack's patch selector appends a one-line state to every other saved patch (on or off, last pass, passing, blocked and silent cables), computed on the server's groups even while a preset or a walkthrough is previewed. In 보기, a 「모듈 ▾」 menu hides chosen modules' cards and cables from the shelves while the 상태 row and chips still count every cable; the choice is kept per patch in this browser's localStorage, keys a saved patch no longer wires are dropped on save, and a deleted patch's choice is cleared (#58294).
+- Dashboard personal Keeper runtime select and roster: only runtimes the server
+  bound a model to, and whose account can start a client, are offered, named
+  "model · provider". Two options with the same name add login / API key, then
+  the account number the Account tab shows. A held runtime not offered stays as
+  the current value with one plain reason, and a server that cannot read the
+  runtime settings right now says so instead of asking for another runtime (#58295).
+- Dashboard Account provider account rows read the provider name and login / API
+  key instead of the account ref and raw codes; two accounts of the same provider
+  and kind show an account number in the row and in verify and removal messages;
+  the verify model field opens inside the row when 검증 is pressed (#58295).
+- Dashboard: the patchbay rack head, the preset list and the preset sheet no longer print a size word (대형, 표준, 슬림) next to the patch kind, and the cover tile is drawn at one size. The word was an estimate from group, kind and cable counts that no screen or document defined (#58296)
+- Dashboard: on the patchbay rack, each group member and each Keeper a patch names gets a chip that says what the Keeper does now, read from the Lanes list's row, with the running turn's time. It shows on the shelves and on the stages, where the status takes its own line under the name. A Keeper whose turn the viewer may not read is not called idle; the chip then uses the patchbay's own read. Pressing a Keeper's chip opens its status card with the cables that end at it. The turn time on the rack, the Keepers tab and the Lanes list stops while a turn event's re-read is pending and holds the time it showed, instead of going back to the last read; it counts on when the re-read answers (#58308).
+- The dashboard's Add-ons screen is named by its current place in the
+  navigation. Its eyebrow reads `1 LANES · ADD-ONS` instead of
+  `5 RUNTIME · LANE ADD-ONS`, the notice shown when no Music Studio Lane is
+  found points to **Lanes → Add-ons**, and the TUI message for a remote Music
+  Studio Lane names the same menu. The guides and READMEs that sent readers to
+  **Runtime → Add-ons** and `#/runtime/addons` now give **Lanes → Add-ons**
+  and `#/lanes/addons`; the old address still forwards. (#58314)
+- A cable's wake schedule is now requested by `patchbay:<patch id>/<cable id>` instead of `patchbay:<cable id>`, and its schedule id also takes the patch id, so two patches that use the same cable id keep separate wakes. Wake schedules written before this keep the old requester id and are not listed by `patchbayCableWakes`; a wake created just before the upgrade can be created once more for the same event (#58316).
+
+### Removed
+
+- `GET /api/v1/verification/tlc-results` is removed. The TUI TLC Results tab
+  now reads `Query.verificationTlcResults` through GraphQL, which needs
+  `CanReadState` where the REST route only asked for a signed-in session. The
+  status is the closed enum `VerificationTlcStatus` (#58168).
+- `GET /api/v1/verification/summary` is removed. The TUI Verification Dive
+  Summary tab now reads `Query.verificationSummary` through GraphQL, with the
+  same `CanReadState` permission. A request directory that cannot be listed
+  comes back as the `VerificationSummaryUnavailable` member (#58174).
+- `GET /api/v1/verification/specs` is removed. The TUI Verification Dive Specs
+  tab now reads `Query.verificationSpecs` through GraphQL, which needs
+  `CanReadState` where the REST route only asked for a signed-in session
+  (#58176).
+- The TUI no longer reads the provider usage history. No screen drew it. The
+  Quotas screen keeps the account windows, and the dashboard keeps the REST
+  route (#58262).
+- The Runtime lanes row no longer draws the `Exact N` pill, and the TUI no
+  longer reads the standalone lane snapshot. The pill counted the lanes the
+  server declares, a number fixed at build time. The dashboard keeps the REST
+  route (#58268).
+- The TUI no longer reads `GET /api/v1/lanes`: the `All N` pill on Runtime >
+  Failover lanes and the re-read on every Lanes notice and every runtime or
+  add-on save are gone. The server route stays (#58273).
+- Patchbay Add-on library: the workflow chain templates at the end of `Patchbay_addon_chain` (`workflow_chain_template`, `build_observation_delivery_chain`, `build_verification_deliberation_chain`) are gone. Only a test called them; no server or dashboard code read a template. The check that one cable from an Add-on back to itself is refused moved to the `patchbay_stage` cycle test, where the error kind and path are now pinned. (#58284)
+
+### Fixed
+
+- The patchbay rack's `produced` and `fromJackProduced` now say whether a jack
+  can ring by the engine's rules: a Join, Gate or Switch output rings when a
+  cable that rings reaches it, `out.stalled` rings, and an add-on output rings
+  only for an installed, enabled add-on the reader can see. An add-on action
+  completes when an `in.act` cable of this or another running patch with
+  operator authority asks for it. `PatchbayUtility.outJacks` lists each
+  utility's out jacks. `PatchbaySnapshot.refusedAddons` names the add-on
+  declarations the server refused or could not read, so an unreadable
+  declaration directory no longer reads as "no add-on installed"; a reader
+  other than the operator sees only the read failures (#58175).
+- Admin sessions on the account observer stream (`/api/v1/auth/events`)
+  receive `internal_agent_runs_changed` when a run registry changes. The
+  stream dropped this event before, so neither the dashboard nor the TUI,
+  which already handled it, re-read their run lists on it (#58246).
+- The blob and attachment sweep classifies the new `native-state` store, so the
+  first persistent host process does not leave a workspace with an unclassified
+  entry that stops every deletion (#58292).
+- The Machine stream says why a screen cannot be shown. The first `unavailable`
+  event of a refused stretch carries the reason, the server logs it once per
+  connection, and the dashboard card shows it after its fixed sentence instead
+  of leaving a worker output the server cannot read looking like a stopped
+  machine (#58293).
+- Patchbay task events after creation (submitted, claimed, started, done,
+  cancelled, released) and verdict events now carry one `goal` pointer per Goal
+  the Task is linked to, read from the Goal–Task link registry when the event is
+  heard. A cable with `when = "goal:<id>"` on those jacks passed validation but
+  never fired before; it now hears Tasks linked to that Goal (#58297).
+- A wiki page whose header does not read no longer uses up a place of the
+  search limit: `GET /api/v1/wiki/search?q=ops&limit=1` over a header-less
+  `ops.md` and a readable page about ops answered no page at all (#58301).
+- The Lanes flow helper (formerly "+ FLOW") names the Task it creates by id
+  in the wake it schedules, also before an instruction the operator typed,
+  and asks the Keeper to claim it only while nobody holds it. A submit after
+  a failed schedule still names that Task. Before, the wake named the Task
+  by title only, a typed instruction dropped it, and `keeper_task_claim`
+  without an id could take another backlog Task (#58310).
+
+### Documentation
+
+- The Quotas RFC lists the Exact lane runs running now under the now tab's
+  turns, one row per open run with its lane, requester and start time, and
+  records how D13's layers landed: the `status=running` run list read
+  (#58245), the run change event on Admin browser streams (#58246) and the
+  now tab block (#58251) (#58242).
+
 ## [0.83.57] - 2026-12-10
 
 ### Upgrade notes

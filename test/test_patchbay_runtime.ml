@@ -2,6 +2,7 @@
 
 module Patchbay_runtime = Masc.Patchbay_runtime
 module Cable_wakes = Masc.Graphql_patchbay_cable_wakes
+module Queued_wakes = Masc.Graphql_patchbay_queued_wakes
 module Workspace = Masc.Workspace
 
 let temp_dir () =
@@ -330,6 +331,121 @@ let test_cable_wakes_newest_first () =
   let two = Cable_wakes.wakes_of_state ledger ~patch_id:"p" ~cable_id:"c" ~limit:2 in
   Alcotest.(check (list string)) "at most limit" [ "s-last"; "s-first" ] (ids two);
   Alcotest.(check int) "total counts every one" 3 two.total
+
+(* A cable's wake is listed while the Keeper it names still holds it in its
+   queue. A succeeded schedule says the wake was handed over, not that a turn
+   read it. *)
+let test_queued_wakes_follow_the_keeper_queue () =
+  let request ?(kind = Schedule_domain.System) ~schedule_id ~requester ~keeper () =
+    let actor : Schedule_domain.actor = { id = requester; kind; display_name = None } in
+    let payload =
+      `Assoc
+        [ ("kind", `String Schedule_supported_kinds.keeper_wake)
+        ; ( "body"
+          , `Assoc
+              [ ("keeper_name", `String keeper)
+              ; ("title", `String "Task task-1")
+              ; ("message", `String "Task task-1 was submitted.")
+              ] )
+        ]
+    in
+    match
+      Schedule_domain.create_request ~schedule_id ~requested_by:actor
+        ~scheduled_by:actor ~requested_at:1_700_000_000.0
+        ~due_at:1_700_000_000.0 ~payload ~source:Schedule_domain.System_request ()
+    with
+    | Ok r -> { r with status = Schedule_domain.Succeeded }
+    | Error err -> Alcotest.failf "request %s: %s" schedule_id err
+  in
+  let pending ?instance (r : Schedule_domain.schedule_request) ~arrived_at :
+      Keeper_event_queue.stimulus =
+    let occurrence_id = Printf.sprintf "occurrence-%s-%.0f" r.schedule_id arrived_at in
+    { Keeper_event_queue.post_id = occurrence_id
+    ; urgency = Keeper_event_queue.Normal
+    ; arrived_at
+    ; payload =
+        Keeper_event_queue.Schedule_due
+          { occurrence_id
+          ; schedule_instance_id = Option.value instance ~default:r.schedule_instance_id
+          ; schedule_id = r.schedule_id
+          ; due_at = r.due_at
+          ; payload_digest = "digest"
+          ; title = None
+          ; message = "a cable's wake"
+          ; result_delivery = None
+          }
+    }
+  in
+  let cable c = Patchbay_runtime.wake_requester_id ~patch_id:"p" ~cable_id:c in
+  let waiting = request ~schedule_id:"s-waiting" ~requester:(cable "c") ~keeper:"alpha" () in
+  let longer = request ~schedule_id:"s-longer" ~requester:(cable "c2") ~keeper:"alpha" () in
+  let taken = request ~schedule_id:"s-taken" ~requester:(cable "c") ~keeper:"alpha" () in
+  let withdrawn =
+    { (request ~schedule_id:"s-withdrawn" ~requester:(cable "c") ~keeper:"alpha" ()) with
+      status = Schedule_domain.Cancelled
+    }
+  in
+  let unsaved =
+    request ~schedule_id:"s-unsaved"
+      ~requester:(Patchbay_runtime.wake_requester_id ~patch_id:"gone" ~cable_id:"c")
+      ~keeper:"alpha" ()
+  in
+  let by_person =
+    request ~kind:Schedule_domain.Human_operator ~schedule_id:"s-person"
+      ~requester:(cable "c") ~keeper:"alpha" ()
+  in
+  let unread = request ~schedule_id:"s-unread" ~requester:(cable "c") ~keeper:"beta" () in
+  let ledger : Schedule_store.state =
+    { version = 1
+    ; updated_at = 0.0
+    ; schedules = [ waiting; longer; taken; withdrawn; unsaved; by_person; unread ]
+    ; wakes = []
+    }
+  in
+  let alpha_queue =
+    List.fold_left Keeper_event_queue.enqueue Keeper_event_queue.empty
+      [ pending waiting ~arrived_at:1_700_000_200.0
+      ; pending longer ~arrived_at:1_700_000_100.0
+        (* The same public id under another instance is not [taken]'s wake. *)
+      ; pending taken ~instance:"another-instance" ~arrived_at:1_700_000_300.0
+      ; pending withdrawn ~arrived_at:1_700_000_400.0
+      ; pending unsaved ~arrived_at:1_700_000_500.0
+      ; pending by_person ~arrived_at:1_700_000_600.0
+      ]
+  in
+  let asked = ref [] in
+  let read_queue keeper =
+    asked := keeper :: !asked;
+    match keeper with
+    | "alpha" -> Ok alpha_queue
+    | _ -> Error "the queue file does not decode"
+  in
+  let reading =
+    Queued_wakes.queued_of_state
+      ~cables:[ ("p", "c"); ("p", "c2") ]
+      ~read_queue ledger
+  in
+  Alcotest.(check (list (pair string (pair string string))))
+    "the wakes still in the queue, longest waiting first"
+    [ ("s-longer", ("p", "c2")); ("s-waiting", ("p", "c")) ]
+    (List.map
+       (fun (w : Queued_wakes.queued_wake) -> (w.schedule_id, (w.patch_id, w.cable_id)))
+       reading.queued);
+  Alcotest.(check (list (pair string (float 0.0))))
+    "each names its Keeper and when it entered the queue"
+    [ ("alpha", 1_700_000_100.0); ("alpha", 1_700_000_200.0) ]
+    (List.map
+       (fun (w : Queued_wakes.queued_wake) -> (w.keeper_name, w.queued_at))
+       reading.queued);
+  Alcotest.(check (list (pair string string)))
+    "a queue that cannot be read is said, not counted as empty"
+    [ ("beta", "the queue file does not decode") ]
+    (List.map
+       (fun (u : Queued_wakes.unread_queue) -> (u.unread_keeper, u.detail))
+       reading.unread_queues);
+  Alcotest.(check (list string))
+    "each Keeper's queue is read once" [ "alpha"; "beta" ]
+    (List.sort String.compare !asked)
 
 (* Carry: a receipt rides the target Keeper's next turn context and never
    makes a turn or a schedule (stages RFC §7.7). *)
@@ -1993,6 +2109,8 @@ let () =
     ; ( "routing"
       , [ Alcotest.test_case "emit_trigger wake modes, schedule, carry, activity"
             `Quick test_emit_trigger_wake_modes_and_persistence
+        ; Alcotest.test_case "queued wakes: what the Keeper's queue still holds"
+            `Quick test_queued_wakes_follow_the_keeper_queue
         ; Alcotest.test_case "a cable's wakes: newest first, at most limit"
             `Quick test_cable_wakes_newest_first
         ; Alcotest.test_case "carry: four receipts ride one turn, no schedule"

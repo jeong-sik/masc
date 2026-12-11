@@ -18,6 +18,7 @@ import {
   type MutationParameters,
 } from 'relay-runtime'
 import type { PatchbayCableWakesQuery } from '../../__generated__/PatchbayCableWakesQuery.graphql'
+import type { PatchbayQueuedWakesQuery } from '../../__generated__/PatchbayQueuedWakesQuery.graphql'
 import type { PatchbayDockQuery } from '../../__generated__/PatchbayDockQuery.graphql'
 import type { PatchbayDockTargetsQuery } from '../../__generated__/PatchbayDockTargetsQuery.graphql'
 import type { PatchbayRelayDeleteKeeperGroupMutation } from '../../__generated__/PatchbayRelayDeleteKeeperGroupMutation.graphql'
@@ -49,6 +50,7 @@ import {
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import { decodeCableWakes, patchbayCableWakesQuery, type ReadCableWakes } from './patchbay-cable-wakes'
+import { decodeQueuedWakes, patchbayQueuedWakesQuery, type ReadQueuedWakes } from './patchbay-queued-wakes'
 import {
   decodeDockOutcome,
   decodeDockTargetsOutcome,
@@ -193,6 +195,8 @@ export interface PatchbayTransport {
   ) => Promise<Result<DockTargetsOutcome, ApiError>>
   /** The newest Keeper wakes a saved patch's cable asked for. A transport without it shows no wake log. */
   readonly cableWakes?: ReadCableWakes
+  /** The saved cables' wakes still in a Keeper's queue. A transport without it marks no wake as waiting. */
+  readonly queuedWakes?: ReadQueuedWakes
 }
 
 const patchbayRelayGroupFragment = graphql`
@@ -1185,5 +1189,22 @@ export const defaultPatchbayTransport: PatchbayTransport = {
     if (!res.ok) return res
     const outcome = decodeCableWakes(res.value.patchbayCableWakes)
     return outcome.ok ? outcome : err(failClosedDecode(outcome.error))
+  },
+
+  async queuedWakes(signal) {
+    const res = await fetchRelayQuery<PatchbayQueuedWakesQuery>(
+      patchbayQueuedWakesQuery,
+      {},
+      { signal, environment: getPatchbayEnvironment() },
+    )
+    if (!res.ok) return res
+    // The flow rows' snapshot read waits on this one, so an answer of another shape must come back as a
+    // failed read. Thrown, it would take the snapshot down with it.
+    try {
+      const outcome = decodeQueuedWakes(res.value.patchbayQueuedWakes)
+      return outcome.ok ? outcome : err(failClosedDecode(outcome.error))
+    } catch (cause) {
+      return err(failClosedDecode(cause instanceof Error ? cause.message : 'Invalid queued wakes payload', cause))
+    }
   },
 }

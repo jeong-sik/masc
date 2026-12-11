@@ -770,8 +770,21 @@ interface StubServer {
   readonly turns?: () => Response | Promise<Response>
   /** Answers each read of the patchbay, the list's and the rack's. It gets the request's abort signal. */
   readonly patchbay?: (signal: AbortSignal | undefined) => Response | Promise<Response>
+  /** Answers each read of the cable wakes still in a Keeper's queue. Without it, none is waiting. */
+  readonly queuedWakes?: () => Response
   /** While true, a gateway in front of the server answers every request with 502. */
   readonly gatewayDown?: () => boolean
+}
+
+/** The cable wakes still in a Keeper's queue, as `PatchbayQueuedWakesQuery` answers them. */
+function queuedWakesResponse(wakes: ReadonlyArray<{
+  readonly patchId: string
+  readonly cableId: string
+  readonly scheduleId: string
+  readonly keeperName: string
+  readonly queuedAt: number
+}>): Response {
+  return jsonResponse({ data: { patchbayQueuedWakes: { __typename: 'PatchbayQueuedWakes', wakes, unreadQueues: [] } } })
 }
 
 function stubServer(server: StubServer = {}): void {
@@ -781,6 +794,7 @@ function stubServer(server: StubServer = {}): void {
     if (url.startsWith('/graphql')) {
       const asked = `${url} ${typeof init?.body === 'string' ? init.body : ''}`
       if (asked.includes('PatchbayRelayQuery')) return server.patchbay?.(init?.signal ?? undefined) ?? patchbayResponse([])
+      if (asked.includes('PatchbayQueuedWakesQuery')) return server.queuedWakes?.() ?? queuedWakesResponse([])
       return planningResponse(server.planning?.() ?? { __typename: 'PlanningSnapshot', goals: [] })
     }
     if (url === '/api/v1/lane-addons') return jsonResponse(server.addons?.() ?? NO_ADDONS)
@@ -1237,6 +1251,33 @@ describe('WorkflowsTab DOM integration', () => {
     // title, since the button's pane covers the pill.
     expect([...row.querySelectorAll('.ln-pill')].map((pill) => pill.textContent?.trim())).toContain('울리지 않음 1')
     expect(row.querySelector('button.ln-flow-open')?.getAttribute('title')).toContain('울리지 않음 1')
+  })
+
+  it('says beside a Keeper the wakes a cable sent it that are still in its queue', async () => {
+    stubServer({
+      keepers: () => [rosterRow('k-solo')],
+      patchbay: () => patchbayResponse([
+        relayPatch('handoff', {
+          stages: [[['domain:tasks', 'TASKS']], [['keeper:k-solo', 'KEEPER']]],
+          cables: [{ from: TASKS_TO_KEEPER[0], to: TASKS_TO_KEEPER[1], route: [0, 1] }],
+        }),
+      ]),
+      queuedWakes: () => queuedWakesResponse([{
+        patchId: 'handoff',
+        cableId: 'c-0',
+        scheduleId: 'patchbay-wake-1',
+        keeperName: 'k-solo',
+        queuedAt: Math.floor(Date.now() / 1000) - 3 * 3600,
+      }]),
+    })
+    await mount()
+    await waitFor(() => expect(q('lanes-flow-handoff')?.querySelector('.ln-flow-queued')).not.toBeNull())
+    const stations = [...q('lanes-flow-handoff')!.querySelectorAll('.ln-flow-station')]
+    expect(stations.map((station) => [
+      station.querySelector('.ln-flow-station-name')?.textContent,
+      station.querySelector('.ln-flow-queued')?.textContent ?? null,
+    ])).toEqual([['작업', null], ['k-solo', '큐에 남은 깨움 1건 · 3시간 전부터']])
+    expect(q('lanes-flows-queued-failed')).toBeNull()
   })
 
   it('reads the patch list again with the Keeper cards, so a group lamp agrees with the card beside it', async () => {

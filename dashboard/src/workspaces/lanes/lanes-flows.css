@@ -238,6 +238,13 @@
   font-size: var(--fs-11);
 }
 
+/* Wakes a cable sent that are still in the receiving Keeper's queue. The colour of work under way, not of a
+   fault: a running turn may be reading them, and how long they have been there is said in the words. */
+.ln-flow-queued {
+  color: var(--info-fg, var(--fg-1));
+  font-size: var(--fs-10);
+}
+
 .ln-flows-off > summary {
   width: fit-content;
   padding: 2px 0;

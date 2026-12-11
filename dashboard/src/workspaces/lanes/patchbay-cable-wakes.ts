@@ -17,7 +17,20 @@ import { html } from '../../lib/html'
 import { err, ok, type Result } from '../../lib/result'
 import { scheduleStatus } from '../work/schedule-observation'
 import type { ScheduleStatus } from '../work/schedule-status'
-import { formatRelativeTimeKo, parseInJack, type PatchbayCable, type PatchbayWakeMode } from './patchbay-model'
+import {
+  formatRelativeTimeKo,
+  parseInJack,
+  type PatchbayCable,
+  type PatchbayQueuedWakesRead,
+  type PatchbayWakeMode,
+} from './patchbay-model'
+import {
+  QUEUED_WAKES_TEXT,
+  queuedBeyondLogText,
+  queuedWakesFailedText,
+  unreadQueuesText,
+  type ReadQueuedWakes,
+} from './patchbay-queued-wakes'
 import './patchbay-cable-wakes.css'
 
 export const patchbayCableWakesQuery = graphql`
@@ -156,10 +169,63 @@ function wakeTitle(wake: CableWake): string {
   return `요청 ${at(wake.requestedAt)} · 예정 ${at(wake.dueAt)} · ${wake.scheduleId}`
 }
 
+/**
+ * What the log knows about the wakes still in a Keeper's queue, from the read made with the log's own.
+ * `none` is a transport that cannot ask: no row is marked, and nothing is said about it.
+ */
+type QueuedInLog = PatchbayQueuedWakesRead | { readonly kind: 'none' }
+
+/** The schedules of this cable whose wake is still in a Keeper's queue. */
+function queuedScheduleIds(queued: QueuedInLog, patchId: string, cableId: string): ReadonlySet<string> {
+  switch (queued.kind) {
+    case 'queued':
+      return new Set(
+        queued.wakes
+          .filter((wake) => wake.patchId === patchId && wake.cableId === cableId)
+          .map((wake) => wake.scheduleId),
+      )
+    case 'unreadable':
+    case 'failed':
+    case 'none':
+      return new Set()
+  }
+}
+
+/**
+ * What the log says about the queue besides the marks on its rows, one line each:
+ * why a mark may be missing (the queued wakes could not be read, or the queue of a Keeper the log names could
+ * not), how many queued wakes of the cable are older than the rows shown, and what a mark means.
+ */
+function queuedNotes(
+  queued: QueuedInLog,
+  shown: readonly CableWake[],
+  queuedIds: ReadonlySet<string>,
+): readonly string[] {
+  switch (queued.kind) {
+    case 'queued': {
+      const named = new Set(shown.map((wake) => wake.keeperName))
+      const unread = queued.unreadQueues.map((queue) => queue.keeperName).filter((name) => named.has(name))
+      const marked = shown.filter((wake) => queuedIds.has(wake.scheduleId)).length
+      const beyond = queuedIds.size - marked
+      return [
+        ...(unread.length === 0 ? [] : [unreadQueuesText(unread)]),
+        ...(beyond === 0 ? [] : [queuedBeyondLogText(beyond)]),
+        ...(queuedIds.size === 0 ? [] : [QUEUED_WAKES_TEXT.untilTurnEnds]),
+      ]
+    }
+    case 'unreadable':
+      return [queuedWakesFailedText(queued.detail)]
+    case 'failed':
+      return [queuedWakesFailedText(queued.message)]
+    case 'none':
+      return []
+  }
+}
+
 type LogState =
   | { readonly kind: 'closed' }
   | { readonly kind: 'reading' }
-  | { readonly kind: 'read'; readonly outcome: CableWakesOutcome }
+  | { readonly kind: 'read'; readonly outcome: CableWakesOutcome; readonly queued: QueuedInLog }
   | { readonly kind: 'failed'; readonly error: ApiError }
 
 export interface CableWakeLogProps {
@@ -168,6 +234,11 @@ export interface CableWakeLogProps {
   /** The saved cable's wake mode: the log is the saved cable's, whatever the draft says now. */
   readonly wake: PatchbayWakeMode
   readonly read: ReadCableWakes
+  /**
+   * Reads the wakes still in a Keeper's queue. The log asks each time it reads, and marks its rows with the
+   * answer: the ledger calls a wake delivered once it is in the queue, whether or not a turn has taken it.
+   */
+  readonly readQueued?: ReadQueuedWakes
   readonly nowSec: number
 }
 
@@ -185,9 +256,16 @@ export function CableWakeLog(props: CableWakeLogProps) {
     const controller = new AbortController()
     pending.current = controller
     setState({ kind: 'reading' })
-    void props.read(props.patchId, props.cableId, CABLE_WAKES_SHOWN, controller.signal).then((res) => {
+    const readQueued = props.readQueued
+    const queuedRead: Promise<QueuedInLog> = readQueued === undefined
+      ? Promise.resolve({ kind: 'none' })
+      : readQueued(controller.signal).then((res) => (res.ok ? res.value : { kind: 'failed', message: res.error.message }))
+    void Promise.all([
+      props.read(props.patchId, props.cableId, CABLE_WAKES_SHOWN, controller.signal),
+      queuedRead,
+    ]).then(([res, queued]) => {
       if (controller.signal.aborted) return
-      setState(res.ok ? { kind: 'read', outcome: res.value } : { kind: 'failed', error: res.error })
+      setState(res.ok ? { kind: 'read', outcome: res.value, queued } : { kind: 'failed', error: res.error })
     })
   }
   const toggle = () => {
@@ -217,17 +295,35 @@ export function CableWakeLog(props: CableWakeLogProps) {
             ${props.wake === 'CARRY' ? CABLE_WAKES_TEXT.carry : CABLE_WAKES_TEXT.none}
           </p>`
         }
+        const queuedIds = queuedScheduleIds(state.queued, props.patchId, props.cableId)
+        const notes = queuedNotes(state.queued, outcome.newest, queuedIds)
         return html`
           ${outcome.total > outcome.newest.length && html`
             <p className="pb-cable-wakes-note">${cableWakesCountText(outcome.newest.length, outcome.total)}</p>
           `}
+          ${notes.map((note) => html`
+            <p key=${note} className="pb-cable-wakes-note" role="status" data-testid="pb-cable-wakes-queued-note">
+              ${note}
+            </p>
+          `)}
           <ol className="pb-cable-wakes-list">
             ${outcome.newest.map((wake) => {
-              const [label, tone] = scheduleStatus(wake.status)
+              const [statusLabel, statusTone] = scheduleStatus(wake.status)
+              // The ledger's word says the wake reached the queue. While it is still there the row says so,
+              // in the tone of work under way: a running turn may be reading it.
+              const queued = queuedIds.has(wake.scheduleId)
               return html`
-                <li key=${wake.scheduleId} className="pb-cable-wake" title=${wakeTitle(wake)} data-testid="pb-cable-wake">
+                <li
+                  key=${wake.scheduleId}
+                  className="pb-cable-wake"
+                  title=${queued ? `${QUEUED_WAKES_TEXT.hint} · ${statusLabel} · ${wakeTitle(wake)}` : wakeTitle(wake)}
+                  data-testid="pb-cable-wake"
+                  data-queued=${queued ? 'true' : 'false'}
+                >
                   <span className="pb-cable-wake-keeper">${wake.keeperName ?? CABLE_WAKES_TEXT.unnamedKeeper}</span>
-                  <span className="pb-cable-wake-status" data-tone=${tone}>${label}</span>
+                  <span className="pb-cable-wake-status" data-tone=${queued ? 'info' : statusTone}>
+                    ${queued ? QUEUED_WAKES_TEXT.inQueue : statusLabel}
+                  </span>
                   <span className="pb-cable-wake-at">${formatRelativeTimeKo(wake.requestedAt, props.nowSec)}</span>
                 </li>
               `

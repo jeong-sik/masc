@@ -255,6 +255,39 @@ export interface PatchbayTemplate {
   readonly patch: PatchbayPatch
 }
 
+/** A wake a saved cable asked for that the Keeper it names has not taken yet (`Query.patchbayQueuedWakes`). */
+export interface PatchbayQueuedWake {
+  readonly patchId: string
+  readonly cableId: string
+  readonly scheduleId: string
+  readonly keeperName: string
+  /** Unix seconds: when the wake entered the Keeper's queue. */
+  readonly queuedAt: number
+}
+
+/** A Keeper whose queue the server could not read. Its wakes are missing from the list, not known to be taken. */
+export interface PatchbayUnreadKeeperQueue {
+  readonly keeperName: string
+  readonly detail: string
+}
+
+/** What the server answered about queued wakes. */
+export type PatchbayQueuedWakesOutcome =
+  | {
+      readonly kind: 'queued'
+      /** Longest waiting first. */
+      readonly wakes: readonly PatchbayQueuedWake[]
+      readonly unreadQueues: readonly PatchbayUnreadKeeperQueue[]
+    }
+  /** The server could not read the schedule ledger, which says which cable asked for a wake. */
+  | { readonly kind: 'unreadable'; readonly detail: string }
+
+/** What a snapshot's reader learned about queued wakes in the round that read the snapshot. */
+export type PatchbayQueuedWakesRead =
+  | PatchbayQueuedWakesOutcome
+  /** The request itself failed. */
+  | { readonly kind: 'failed'; readonly message: string }
+
 export interface PatchbaySnapshot {
   readonly groups: readonly PatchbayGroup[]
   readonly refusedGroups: readonly PatchbayRefusedFile[]
@@ -273,6 +306,8 @@ export interface PatchbaySnapshot {
   readonly aiCoverAvailable?: boolean
   readonly goalThroughput: PatchbayGoalThroughput
   readonly stateError: string | null
+  /** Absent when the reader did not ask which wakes are still queued (`withQueuedWakes`). */
+  readonly queuedWakes?: PatchbayQueuedWakesRead
 }
 
 export type ParsedModuleAddr =

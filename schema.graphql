@@ -1819,6 +1819,25 @@ type PatchbayPlacedModule {
   slotIndex: Int!
 }
 
+type PatchbayQueuedWake {
+  patchId: String!
+  cableId: String!
+  scheduleId: String!
+  keeperName: String!
+  queuedAt: Float!
+}
+
+type PatchbayQueuedWakes {
+  wakes: [PatchbayQueuedWake!]!
+  unreadQueues: [PatchbayUnreadKeeperQueue!]!
+}
+
+union PatchbayQueuedWakesResult = PatchbayQueuedWakes | PatchbayQueuedWakesUnreadable
+
+type PatchbayQueuedWakesUnreadable {
+  detail: String!
+}
+
 type PatchbayRackLayout {
   bays: [PatchbayStageBay!]!
   cables: [PatchbayRoutedCable!]!
@@ -1923,6 +1942,11 @@ type PatchbayToolPort {
   category: PatchbayToolCategory!
   outPorts: [String!]!
   outJacks: [PatchbayOutJack!]!
+}
+
+type PatchbayUnreadKeeperQueue {
+  keeperName: String!
+  detail: String!
 }
 
 type PatchbayUnresolvedKeeper {
@@ -2260,6 +2284,7 @@ type Query {
   patchbayReseat(occupant: String!, patchId: String!, seat: String!, toml: String!): PatchbayDraftResult!
   patchbayCableWakes(cableId: String!, limit: Int!, patchId: String!): PatchbayCableWakesResult!
   keeperIdentityConnections(keepers: [String!]!): [KeeperIdentityConnections!]!
+  patchbayQueuedWakes: PatchbayQueuedWakesResult!
 }
 
 type Repository {

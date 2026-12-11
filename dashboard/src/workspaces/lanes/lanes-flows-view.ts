@@ -12,6 +12,12 @@ import { buildFlowList, type FlowRow, type FlowStation } from './lanes-flows'
 import type { LaneActivity } from './lanes-model'
 import { addonAct, LampFace, ModuleLamps } from './module-lamps'
 import type { PatchbaySnapshot } from './patchbay-model'
+import {
+  QUEUED_WAKES_TEXT,
+  queuedElsewhereText,
+  queuedWakesFailedText,
+  unreadQueuesText,
+} from './patchbay-queued-wakes'
 import { PATCH_STATUS_SEPARATOR } from './patchbay-rack-status'
 import './lanes-flows.css'
 
@@ -159,6 +165,9 @@ function FlowRowView(props: { readonly row: FlowRow; readonly onOpen: (patchId: 
                   <span key=${station.address} className="ln-flow-station">
                     <span className="ln-flow-station-name">${station.title}</span>
                     <${StationLamp} station=${station} />
+                    ${station.queued !== null && html`
+                      <span className="ln-flow-queued tnum" title=${QUEUED_WAKES_TEXT.hint}>${station.queued.word}</span>
+                    `}
                   </span>
                 `)}
               </li>
@@ -181,6 +190,13 @@ function FlowRowView(props: { readonly row: FlowRow; readonly onOpen: (patchId: 
         `}
         ${row.missing.length > 0 && html`
           <span className="ln-flow-missing" data-testid=${`lanes-flow-missing-${row.id}`}>${row.missing.join(' · ')}</span>
+        `}
+        ${row.queuedElsewhere !== null && html`
+          <span
+            className="ln-flow-queued tnum"
+            title=${QUEUED_WAKES_TEXT.hint}
+            data-testid=${`lanes-flow-queued-elsewhere-${row.id}`}
+          >${queuedElsewhereText(row.queuedElsewhere.word)}</span>
         `}
       </div>
     </li>
@@ -222,6 +238,17 @@ export function FlowSection(props: FlowSectionProps) {
       ${list !== null && list.firingsError !== null && html`
         <p className="ap-error sev-warn" role="status" data-testid="lanes-flows-firings">
           신호 기록을 읽지 못해 마지막 통과 시각이 빠졌을 수 있어요: ${list.firingsError}
+        </p>
+      `}
+
+      ${list !== null && list.queuedError !== null && html`
+        <p className="ap-error sev-warn" role="status" data-testid="lanes-flows-queued-failed">
+          ${queuedWakesFailedText(list.queuedError)}
+        </p>
+      `}
+      ${list !== null && list.unreadQueues.length > 0 && html`
+        <p className="ap-error sev-warn" role="status" data-testid="lanes-flows-queued-unread">
+          ${unreadQueuesText(list.unreadQueues)}
         </p>
       `}
 

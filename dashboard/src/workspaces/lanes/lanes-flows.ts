@@ -10,6 +10,10 @@
  * Each module on a stage carries the lamp the list already has for it: a Keeper's ACT lamp from the roster, a
  * group's busy members and inbox from the patchbay read, an Add-on's rack lamp. A module the patch names and
  * its source does not hold is said to be missing, once that source has been read.
+ *
+ * A Keeper or a group a cable of the patch woke also says how many of those wakes are still in a Keeper's
+ * queue, when the snapshot's reader asked (`withQueuedWakes`). A cable's last pass says the wake was sent, not
+ * that a turn read it.
  */
 
 import type { GoalItem } from '../work/types'
@@ -17,6 +21,14 @@ import { modulesOf, type Rack, type RackLamp } from '../runtime/addon-rack'
 import { LANE_ARCHETYPE_META } from './lane-identity'
 import { readFlowHops, type FlowArrival, type FlowSide } from './lanes-flow-hops'
 import type { LaneActivity } from './lanes-model'
+import {
+  flowQueued,
+  queuedByReceiver,
+  queuedErrorOf,
+  receiverKey,
+  unreadQueuesOf,
+  type FlowQueued,
+} from './lanes-flow-queued'
 import {
   evaluateGateState,
   humanModuleTitle,
@@ -47,7 +59,12 @@ export interface FlowStation {
   readonly address: string
   readonly title: string
   readonly lamp: FlowStationLamp
+  /** The wakes the patch's cables sent to this module that are still queued; null when none is known. */
+  readonly queued: FlowQueued | null
 }
+
+/** A station before the queued wakes are counted for it. */
+type BareStation = Pick<FlowStation, 'address' | 'title' | 'lamp'>
 
 /** One stage of a flow, left to right as the rack draws it. */
 export interface FlowStage {
@@ -72,6 +89,11 @@ export interface FlowRow {
   readonly sides: readonly FlowSide[]
   /** Modules the patch names that their source does not hold, in words. */
   readonly missing: readonly string[]
+  /**
+   * Queued wakes of the patch that no module drawn on a stage receives: the patch has no layout, or the
+   * cable's receiving module is not on a stage. Null when there is none.
+   */
+  readonly queuedElsewhere: FlowQueued | null
 }
 
 export interface FlowList {
@@ -83,6 +105,10 @@ export interface FlowList {
   readonly refused: readonly PatchbayRefusedFile[]
   /** Why the server could not read what each cable last fired for; null when it read the record. */
   readonly firingsError: string | null
+  /** Why the queued wakes could not be read; null when they were read or the reader did not ask. */
+  readonly queuedError: string | null
+  /** Keepers whose queue the server could not read: a wake sent to one may be waiting without a mark. */
+  readonly unreadQueues: readonly string[]
 }
 
 export interface FlowListInput {
@@ -108,7 +134,7 @@ function stationOf(
   utilById: ReadonlyMap<string, PatchbayUtility>,
   groupNameById: ReadonlyMap<string, string>,
   gateContext: GateEvalContext,
-): FlowStation {
+): BareStation {
   const addr = parseModuleAddr(address)
   if (addr === null) return { address, title: address, lamp: { kind: 'none' } }
   const title = humanModuleTitle(addr, groupNameById, utilById)
@@ -162,7 +188,7 @@ function utilityLamp(util: PatchbayUtility | undefined, gateContext: GateEvalCon
   }
 }
 
-function missingText(station: FlowStation): string | null {
+function missingText(station: BareStation): string | null {
   switch (station.lamp.kind) {
     case 'keeper':
       return station.lamp.listed ? null : `목록에 없는 Keeper ${station.title}`
@@ -214,16 +240,36 @@ function rowOf(
   const hops = patch.layout === undefined
     ? null
     : readFlowHops({ layout: patch.layout, cables: drawn, enabled: patch.enabled, nowSec: input.nowSec })
+  const queued = queuedByReceiver(patch, input.snapshot.queuedWakes)
+  // The receivers a station was drawn for. What is left over is said on the row.
+  const drawnReceivers = new Set<string>()
+  const stationQueued = (address: string): FlowQueued | null => {
+    const addr = parseModuleAddr(address)
+    const key = addr === null ? null : receiverKey(addr)
+    if (key === null) return null
+    drawnReceivers.add(key)
+    return flowQueued(queued.byReceiver.get(key) ?? [], input.nowSec)
+  }
   const stages: FlowStage[] = (hops?.stages ?? []).map(({ bay, arrival }) => ({
     key: bay.bayId,
     arrival,
     stations: [...bay.modules]
       .sort((a, b) => a.slotIndex - b.slotIndex)
-      .map((placed) => stationOf(placed.address, input, groupById, utilById, groupNameById, gateContext)),
+      .map((placed) => ({
+        ...stationOf(placed.address, input, groupById, utilById, groupNameById, gateContext),
+        queued: stationQueued(placed.address),
+      })),
   }))
   const missing = [
     ...new Set(stages.flatMap((stage) => stage.stations.map(missingText)).filter((text) => text !== null)),
   ]
+  const queuedElsewhere = flowQueued(
+    [
+      ...queued.unplaced,
+      ...[...queued.byReceiver].flatMap(([key, wakes]) => (drawnReceivers.has(key) ? [] : wakes)),
+    ],
+    input.nowSec,
+  )
   return {
     id: patch.id,
     name: patch.name.trim() === '' ? patch.id : patch.name,
@@ -241,6 +287,7 @@ function rowOf(
     stages,
     sides: hops?.sides ?? [],
     missing,
+    queuedElsewhere,
   }
 }
 
@@ -258,5 +305,7 @@ export function buildFlowList(input: FlowListInput): FlowList {
     off: rows.filter((row) => !row.enabled),
     refused: snapshot.refusedPatches,
     firingsError: snapshot.stateError,
+    queuedError: queuedErrorOf(snapshot.queuedWakes),
+    unreadQueues: unreadQueuesOf(snapshot.queuedWakes),
   }
 }

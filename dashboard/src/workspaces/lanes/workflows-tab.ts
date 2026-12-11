@@ -57,6 +57,7 @@ import { KeeperSection, type CountRead } from './lanes-keeper-section'
 import { buildLanesList, turnViewOf } from './lanes-model'
 import { keeperNowIndex, turnReadNames } from './patchbay-keeper-card'
 import { usePatchbayLiveReread } from './patchbay-live'
+import { withQueuedWakes } from './patchbay-queued-wakes'
 import type { PatchbaySnapshot } from './patchbay-model'
 import { PatchbayRack } from './patchbay-rack'
 import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
@@ -525,6 +526,9 @@ export interface WorkflowsTabProps extends WorkspaceViewProps {
 
 export function WorkflowsTab(props: WorkflowsTabProps) {
   const patchbayTransport = props.patchbayTransport ?? defaultPatchbayTransport
+  // The flow rows say which wakes a Keeper has not taken yet, so their reads ask for that too. The rack
+  // re-reads only when a patch changes, so it asks when its wake log is opened instead.
+  const flowTransport = useMemo(() => withQueuedWakes(patchbayTransport), [patchbayTransport])
   const { onNavigate } = props
   const session = authSession.value
   const epoch = sessionEpoch.value
@@ -854,7 +858,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
         ${!isPatchbayView && isMember && html`
           <${FlowReader}
             key=${epoch}
-            transport=${patchbayTransport}
+            transport=${flowTransport}
             apply=${applyFlowRead}
             asks=${flowAsks.last}
             refreshes=${flowRefreshes}

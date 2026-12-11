@@ -13,7 +13,8 @@ type work_ref = {
 type pull_state = Open | Closed | Merged [@@deriving yojson]
 type pull = {
   canonical_id : string; repository_url : string; head_repository_url : string option;
-  head_branch : string; head : string; title : string; body : string; draft : bool;
+  head_branch : string; head : string; head_tree : string option;
+  title : string; body : string; draft : bool;
   created_at : float; updated_at : float; state : pull_state;
 } [@@deriving yojson]
 type end_ref = { path : string; head : string; branch : string; origin : string option } [@@deriving yojson]
@@ -66,7 +67,8 @@ let validate value =
   let* () = all (fun (baseline:pull_baseline) ->
     let* () = check (oid baseline.work.head && oid baseline.end_work.head) "PR work has a malformed head" in
     all (fun (row:pull) ->
-      check (oid row.head && Float.is_finite row.created_at && Float.is_finite row.updated_at)
+      check (oid row.head && Option.fold ~none:true ~some:oid row.head_tree
+             && Float.is_finite row.created_at && Float.is_finite row.updated_at)
         "PR evidence has a malformed head or time") baseline.pulls) d.pulls in
   match value.status with
   | Waiting_on_source reasons ->

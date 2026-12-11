@@ -5,9 +5,12 @@ module D = Evidence
 open D
 type work_ref = D.work_ref
 type pull = D.pull
-type pull_read = No_route | Fresh of pull list | Failed of string
-type pull_reader = config:Workspace.config -> work_ref -> pull_read
-let pull_reader : pull_reader Atomic.t = Atomic.make (fun ~config:_ _ -> No_route)
+type pull_reader =
+  | Reader_not_declared
+  | Reader_unavailable of string
+  | Read_pulls of (work_ref -> (pull list, string) result)
+type pull_provider = config:Workspace.config -> pull_reader
+let pull_reader : pull_provider Atomic.t = Atomic.make (fun ~config:_ -> Reader_not_declared)
 let install_pull_reader read = Atomic.set pull_reader read
 
 type output =
@@ -25,10 +28,23 @@ let same_repository a b =
   match Agent_observation.canonical_url_of_remote a, Agent_observation.canonical_url_of_remote b with
   | Some a, Some b -> String.equal a b
   | None, Some _ | Some _, None | None, None -> false
-let pull_revision (pull : pull) =
-  digest [pull.canonical_id; pull.repository_url; Option.value pull.head_repository_url ~default:"";
-    pull.head_branch; pull.head; pull.title; pull.body; string_of_bool pull.draft;
-    (match pull.state with D.Open -> "open" | D.Closed -> "closed" | D.Merged -> "merged")]
+let pull_metadata (pull : pull) =
+  [pull.canonical_id; pull.repository_url; Option.value pull.head_repository_url ~default:"";
+   pull.head_branch; pull.title; pull.body; string_of_bool pull.draft;
+   (match pull.state with D.Open -> "open" | D.Closed -> "closed" | D.Merged -> "merged")]
+
+let pull_revision (pull : pull) = digest (pull_metadata pull @ Option.to_list pull.head_tree)
+
+let same_pull_content (before : pull) (after : pull) =
+  if pull_metadata before <> pull_metadata after then Ok false else
+  match before.head_tree, after.head_tree with
+  | Some left, Some right when String.equal before.head after.head && not (String.equal left right) ->
+      Error ("Conflicting trees for the same PR head on " ^ after.canonical_id)
+  | Some left, Some right -> Ok (String.equal left right)
+  | None, _ | Some _, None ->
+      if String.equal before.head after.head then Ok true
+      else Error ("The tree of the changed PR head is unavailable for " ^ after.canonical_id)
+
 let matches_work (work : work_ref) (pull : pull) =
   same_repository work.repository_url pull.repository_url
   && Option.fold ~none:false ~some:(same_repository work.head_repository_url) pull.head_repository_url
@@ -46,11 +62,12 @@ let compare_pulls ~(work : work_ref) ~before ~after =
         combine result (unattestable (pull.canonical_id ^ ": provider no longer identifies the matching head repository"))
       else if not (matches_work work pull) then result
       else
-        let revision = pull_revision pull in
-        match List.find_opt (fun (old : pull) -> String.equal old.canonical_id pull.canonical_id) before with
-        | Some old when String.equal (pull_revision old) revision -> result
-        | Some _ | None ->
-          combine result {empty with outputs = [Pull_work_revision {identity = pull.canonical_id; revision}]})
+        let previous = List.find_opt (fun (old : pull) -> String.equal old.canonical_id pull.canonical_id) before in
+        match Option.fold ~none:(Ok false) ~some:(fun old -> same_pull_content old pull) previous with
+        | Ok true -> result
+        | Error detail -> combine result (unresolved detail)
+        | Ok false -> combine result {empty with outputs =
+            [Pull_work_revision {identity = pull.canonical_id; revision=pull_revision pull}]})
       empty after
 
 type checkout = D.checkout
@@ -206,9 +223,15 @@ let work_refs ~catalog checkouts =
         if List.exists (same_repository repo.url) row.remotes then
           Some {repository_id=repo.id;repository_url=repo.url;head_repository_url=origin;branch=row.branch;head=row.head}
         else None) catalog) checkouts
-let fresh_pulls ~config work =
-  match protected_read (fun () -> Ok ((Atomic.get pull_reader) ~config work)) with
-  | Ok read -> read | Error detail -> Failed detail
+let configured_reader ~config =
+  match protected_read (fun () -> Ok ((Atomic.get pull_reader) ~config)) with
+  | Ok reader -> reader
+  | Error detail -> Reader_unavailable detail
+
+let read_pulls reader work = match reader with
+  | Reader_not_declared -> Error "the admitted PR reader is no longer declared"
+  | Reader_unavailable detail -> Error detail
+  | Read_pulls read -> protected_read (fun () -> read work)
 
 type observation = {
   config : Workspace.config; started : Patchbay_runtime.started_turn;
@@ -226,27 +249,21 @@ let capture_turn ~config ~(meta : Keeper_meta_contract.keeper_meta) started =
       | Ok checkouts -> ({D.scope=source.scope;checkouts;ending=[]}::git),unknown
       | Error detail -> git,D.Baseline_unattestable detail::unknown)
       ([],List.map (fun detail -> D.Baseline_unattestable detail) source_errors) sources in
-    let pulls,unknown = match protected_read (fun () -> Repo_store.load_all ~base_path:config.Workspace.base_path) with
-      | Error detail ->
-        if List.for_all (fun (g:D.git_baseline) -> g.checkouts=[]) git then [],unknown
-        else [],D.Baseline_unattestable ("PR repository catalog unavailable: " ^ detail)::unknown
-      | Ok catalog ->
-        let checkouts = List.concat_map (fun (g:D.git_baseline) -> g.checkouts) git in
-        let refs = work_refs ~catalog checkouts |> List.sort_uniq Stdlib.compare in
-        let unknown = List.fold_left (fun unknown (row:checkout) ->
-          match row.origin with
-          | None -> unknown
-          | Some origin ->
-            if List.exists (fun (work:work_ref) -> same_repository origin work.head_repository_url
-                && work.branch=row.branch && work.head=row.head) refs then unknown
-            else D.Baseline_unattestable (row.path ^ ": owned Git work has no registered PR observation route")::unknown)
-          unknown checkouts in
-        List.fold_left (fun (rows,unknown) work ->
-          match fresh_pulls ~config work with
-          | No_route -> rows,D.Baseline_unattestable ("no authenticated PR observation route for " ^ work.repository_id)::unknown
-          | Fresh pulls -> {D.work;end_work=work;pulls}::rows,unknown
-          | Failed detail -> rows,D.Baseline_unattestable ("PR baseline unavailable: " ^ detail)::unknown)
-          ([],unknown) refs in
+    let checkouts = List.concat_map (fun (g:D.git_baseline) -> g.checkouts) git in
+    let pulls,unknown =
+      if not (List.exists (fun (row:checkout) -> Option.is_some row.origin) checkouts) then [],unknown
+      else match configured_reader ~config with
+      | Reader_not_declared -> [],unknown
+      | (Reader_unavailable _ | Read_pulls _) as reader ->
+          match protected_read (fun () -> Repo_store.load_all ~base_path:config.Workspace.base_path) with
+          | Error detail -> [],D.Baseline_unattestable ("PR repository catalog unavailable: " ^ detail)::unknown
+          | Ok catalog ->
+              let refs = work_refs ~catalog checkouts |> List.sort_uniq Stdlib.compare in
+              List.fold_left (fun (rows,unknown) work ->
+                match read_pulls reader work with
+                | Ok pulls -> {D.work;end_work=work;pulls}::rows,unknown
+                | Error detail -> rows,D.Baseline_unattestable ("PR baseline unavailable: " ^ detail)::unknown)
+                ([],unknown) refs in
     Some {config;started;meta;emitted=[];mutex=Eio.Mutex.create ();descriptor={
       D.keeper_name=meta.name;turn_ref=(Patchbay_runtime.prepare_turn_closure ~now:began_at ~keeper_name:meta.name ~started:(Some started)).event.event_id;began_at;ended_at=began_at;baseline_unknown=unknown;git;pulls}}
 let source_for sources scope =
@@ -315,7 +332,7 @@ let compare_pull_window (descriptor:D.descriptor) (baseline:D.pull_baseline) aft
     let in_window,unknown = List.partition (fun (pull:pull) ->
       pull.updated_at <= descriptor.ended_at
       || List.exists (fun (old:pull) -> old.canonical_id=pull.canonical_id
-           && pull_revision old=pull_revision pull) baseline.pulls) relevant in
+           && same_pull_content old pull = Ok true) baseline.pulls) relevant in
     let result = compare_pulls ~work:baseline.end_work ~before:(Ok baseline.pulls) ~after:(Ok in_window) in
     let result = List.fold_left (fun result (pull:pull) ->
       combine result (unattestable (pull.canonical_id ^ ": provider content changed after this turn's boundary"))) result unknown in
@@ -365,10 +382,9 @@ let evaluate_details ~config (descriptor:D.descriptor) =
               combine result next,after::checkouts) (result,[]) baseline.checkouts in
         result,{baseline with checkouts;ending=[]}::frozen) (initial,[]) descriptor.git in
     let result,pulls = List.fold_left (fun (result,next) (baseline:D.pull_baseline) ->
-      match fresh_pulls ~config baseline.end_work with
-      | Failed detail -> combine result (unresolved ("PR closing read unavailable: " ^ detail)),baseline::next
-      | No_route -> combine result (unresolved "the declared PR reader disappeared"),baseline::next
-      | Fresh after ->
+      match read_pulls (configured_reader ~config) baseline.end_work with
+      | Error detail -> combine result (unresolved ("PR closing read unavailable: " ^ detail)),baseline::next
+      | Ok after ->
         combine result (compare_pull_window descriptor baseline (Ok after)),
         {D.work=baseline.end_work;end_work=baseline.end_work;pulls=after}::next)
       (result,[]) descriptor.pulls in

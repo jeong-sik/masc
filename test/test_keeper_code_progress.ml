@@ -79,11 +79,12 @@ let work head : Code.work_ref = {
   repository_id="repo";repository_url="https://github.com/base/repo";
   head_repository_url="https://github.com/fork/repo";branch="work";head;
 }
-let pull_json head = `Assoc [
+let pull_json head tree = `Assoc [
   "url",`String "https://github.com/base/repo/pull/7";
   "title",`String "Publish unchanged work";"body",`String "Evidence for review";"isDraft",`Bool true;
   "createdAt",`String "2026-12-11T00:00:00Z";"updatedAt",`String "2026-12-11T00:00:00Z";"state",`String "OPEN";
   "headRefName",`String "work";"headRefOid",`String head;
+  "commits",`Assoc ["nodes",`List [`Assoc ["commit",`Assoc ["oid",`String head;"tree",`Assoc ["oid",`String tree]]]]];
   "headRepository",`Assoc ["url",`String "https://github.com/fork/repo"]]
 let response nodes = `Assoc ["data",`Assoc ["repository",`Assoc [
   "url",`String "https://github.com/base/repo";
@@ -92,6 +93,8 @@ let response nodes = `Assoc ["data",`Assoc ["repository",`Assoc [
     "nodes",`List nodes]]]]
 let test_real_pr_only_provider () = with_repo @@ fun ~sw env root ->
   let head = match git root ["rev-parse";"HEAD"] with [head] -> head | _ -> fail "head" in
+  let git_value refspec = match git root ["rev-parse"; refspec] with [value] -> value | _ -> fail refspec in
+  let advertised_head = ref head and advertised_tree = ref (git_value "HEAD^{tree}") in
   let published = ref false in
   let requests = ref 0 in
   let phase = ref "OPEN" in
@@ -103,7 +106,7 @@ let test_real_pr_only_provider () = with_repo @@ fun ~sw env root ->
       check string "fresh baseline reads the admitted repository" "base" owner;
       check string "provider read is scoped to the admitted branch" "work"
         Yojson.Safe.Util.(json |> member "variables" |> member "branch" |> to_string);
-      let row = match pull_json head with `Assoc fields -> `Assoc (("state",`String !phase)::List.remove_assoc "state" fields) | _ -> assert false in
+      let row = match pull_json !advertised_head !advertised_tree with `Assoc fields -> `Assoc (("state",`String !phase)::List.remove_assoc "state" fields) | _ -> assert false in
       `OK,Yojson.Safe.to_string (response (if !published then [row] else [])))) in
   let github ~repository_id =
     check string "registered repository" "repo" repository_id;
@@ -136,6 +139,24 @@ let test_real_pr_only_provider () = with_repo @@ fun ~sw env root ->
   let unresolved = Code.compare_pulls ~work:(work head) ~before ~after:(Ok unrelated) in
   count "same branch/head in another repository cannot correlate" 0 unresolved;
   check bool "unrelated PRs do not create an obligation" true (unresolved.unresolved=[]);
+  let publish_head () =
+    advertised_head := git_value "HEAD";
+    advertised_tree := git_value "HEAD^{tree}";
+    Server_keeper_code_progress.read ~github (work !advertised_head) in
+  ignore (git root ["commit";"--amend";"-m";"message only, same tree"]);
+  let amended = publish_head () in
+  check bool "the provider identifies a different exact commit" true (!advertised_head <> head);
+  let unchanged = Code.compare_pulls ~work:(work !advertised_head) ~before:after ~after:amended in
+  count "an amend with the same Git tree and PR metadata carries no new work" 0 unchanged;
+  check bool "the matching tree resolves the observation" true (unchanged.unresolved = []);
+  write_commit root "new content sent to the PR\n";
+  let updated = publish_head () in
+  count "a changed published Git tree is new input" 1
+    (Code.compare_pulls ~work:(work !advertised_head) ~before:amended ~after:updated);
+  let unreadable_tree = List.map (fun (row:Code.pull) -> {row with head_tree=None}) (ok updated) in
+  let uncertain = Code.compare_pulls ~work:(work !advertised_head) ~before:amended ~after:(Ok unreadable_tree) in
+  count "a new hash with unreadable content creates no progress credit" 0 uncertain;
+  check bool "an unreadable changed head is retained as unknown" true (uncertain.unresolved <> []);
   let missing = Code.compare_pulls ~work:(work head) ~before ~after:(Error "provider unreadable") in
   count "provider failure is not unchanged or new work" 0 missing;
   check bool "provider failure remains explicit" true (missing.unresolved <> [])
@@ -153,6 +174,8 @@ let test_subscribed_tool_observes_actual_git_before_close () = with_repo @@ fun 
   Fs_compat.save_file (Filename.concat repository "code.txt") "baseline\n";
   ignore (git repository ["add";"code.txt"]);
   ignore (git ~name:"fixture" repository ["commit";"-m";"baseline"]);
+  ignore (git repository ["remote";"add";"origin";"https://github.com/example/ordinary-git-checkout"]);
+  Server_keeper_code_progress.install ();
   let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
   let groups = Filename.concat config_root "groups" in
   let keepers = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
@@ -220,6 +243,8 @@ let test_subscribed_tool_observes_actual_git_before_close () = with_repo @@ fun 
       (List.exists (fun (root:Patchbay_signal.causal_root) -> root.revision_digest=tree) first);
     call (fun () -> ());
     await_count 2;
+    check int "a Git-only checkout with no declared PR reader creates no evidence hold" 0
+      (List.length (Patchbay_runtime.pending_code_sources ~config |> runtime_ok));
     let second = List.nth (read_rows ()) 1 |> roots in
     check (list string) "another pulse preserves the same code root identity"
       (List.filter_map (fun (root:Patchbay_signal.causal_root) -> if root.revision_digest=tree then Some root.root_event_id else None) first)

@@ -5,7 +5,8 @@ let query = {|query($owner:String!,$name:String!,$branch:String!,$after:String) 
   url
   pullRequests(headRefName:$branch,states:[OPEN,CLOSED,MERGED],first:100,after:$after) {
    pageInfo { hasNextPage endCursor }
-   nodes { url title body isDraft state createdAt updatedAt headRefName headRefOid headRepository { url } }
+   nodes { url title body isDraft state createdAt updatedAt headRefName headRefOid headRepository { url }
+           commits(last:1) { nodes { commit { oid tree { oid } } } } }
   }
  }
 }|}
@@ -28,6 +29,26 @@ let timestamp name json =
   match Ptime.of_rfc3339 value with
   | Ok (time,_,_) -> Ok (Ptime.to_float_s time)
   | Error _ -> Error ("PR response " ^ name ^ " is not an RFC3339 timestamp")
+let object_id name json =
+  let* value = text name json in
+  if (String.length value=40 || String.length value=64)
+     && String.for_all (function '0'..'9' | 'a'..'f' -> true | _ -> false) value then Ok value
+  else Error ("PR " ^ name ^ " is not a complete Git object name")
+
+let tree_of_head head json =
+  let* commits = field "commits" json in
+  let* nodes = field "nodes" commits in
+  match nodes with
+  | `List [] | `List [`Null] -> Ok None
+  | `List [node] ->
+      let* commit = field "commit" node in
+      let* oid = object_id "oid" commit in
+      if not (String.equal oid head) then Ok None else
+      let* tree = field "tree" commit in
+      Result.map Option.some (object_id "oid" tree)
+  | `List (_ :: _ :: _) | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _
+    -> Error "PR last-commit response did not contain at most one commit"
+
 let decode_pull ~repository_url json =
   let* canonical_id = text "url" json in
   let* title = text "title" json in
@@ -42,16 +63,14 @@ let decode_pull ~repository_url json =
     | "MERGED" -> Ok Patchbay_code_obligation.Merged
     | other -> Error ("unknown PR state: " ^ other) in
   let* head_branch = text "headRefName" json in
-  let* head = text "headRefOid" json in
-  let* () = if (String.length head=40 || String.length head=64)
-      && String.for_all (function '0'..'9' | 'a'..'f' -> true | _ -> false) head
-    then Ok () else Error "PR headRefOid is not a complete Git object name" in
+  let* head = object_id "headRefOid" json in
+  let* head_tree = tree_of_head head json in
   let* repository = field "headRepository" json in
   let* head_repository_url = match repository with
     | `Null -> Ok None
     | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `String _ ->
       Result.map Option.some (text "url" repository) in
-  Ok {Patchbay_code_obligation.canonical_id;repository_url;head_repository_url;head_branch;head;title;body;draft;created_at;updated_at;state}
+  Ok {Patchbay_code_obligation.canonical_id;repository_url;head_repository_url;head_branch;head;head_tree;title;body;draft;created_at;updated_at;state}
 let read ~github (work : Code.work_ref) =
   let* repository = github ~repository_id:work.repository_id in
   let rec pages after collected =
@@ -87,14 +106,12 @@ let read ~github (work : Code.work_ref) =
   in pages None []
 let install () =
   Code.install_recovery ();
-  Code.install_pull_reader (fun ~config work ->
+  Code.install_pull_reader (fun ~config ->
     match Server_repository_pulls.reader_state ~config with
-    | Repository_pulls.Reader_not_declared -> Code.No_route
-    | Reader_declaration_invalid detail -> Code.Failed detail
+    | Repository_pulls.Reader_not_declared -> Code.Reader_not_declared
+    | Reader_declaration_invalid detail -> Code.Reader_unavailable detail
     | Reader_token_unreadable _ as reader ->
-      Code.Failed (Yojson.Safe.to_string (Repository_pulls.reader_to_yojson reader))
+        Code.Reader_unavailable (Yojson.Safe.to_string (Repository_pulls.reader_to_yojson reader))
     | Reader_ready ->
-      match read ~github:(Server_repository_pulls.lane_addon_github ~now:Time_compat.now
-        ~http_post:Server_repository_pulls.default_http_post ~config) work with
-      | Ok rows -> Code.Fresh rows
-      | Error detail -> Code.Failed detail)
+        Code.Read_pulls (read ~github:(Server_repository_pulls.lane_addon_github ~now:Time_compat.now
+          ~http_post:Server_repository_pulls.default_http_post ~config)))

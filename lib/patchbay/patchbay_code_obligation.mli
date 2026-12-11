@@ -13,7 +13,8 @@ type work_ref = {
 type pull_state = Open | Closed | Merged [@@deriving yojson]
 type pull = {
   canonical_id : string; repository_url : string; head_repository_url : string option;
-  head_branch : string; head : string; title : string; body : string; draft : bool;
+  head_branch : string; head : string; head_tree : string option;
+  title : string; body : string; draft : bool;
   created_at : float; updated_at : float; state : pull_state;
 } [@@deriving yojson]
 type end_ref = { path : string; head : string; branch : string; origin : string option } [@@deriving yojson]

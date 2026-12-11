@@ -3,9 +3,12 @@
 module Evidence = Patchbay_code_obligation
 type work_ref = Evidence.work_ref
 type pull = Evidence.pull
-type pull_read = No_route | Fresh of pull list | Failed of string
-type pull_reader = config:Workspace.config -> work_ref -> pull_read
-val install_pull_reader : pull_reader -> unit
+type pull_reader =
+  | Reader_not_declared
+  | Reader_unavailable of string
+  | Read_pulls of (work_ref -> (pull list, string) result)
+type pull_provider = config:Workspace.config -> pull_reader
+val install_pull_reader : pull_provider -> unit
 (** Every call performs a fresh provider read; cached polls cannot implement it. *)
 type output =
   | Git_output of { identity : string; revision : string }

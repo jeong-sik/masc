@@ -603,6 +603,7 @@ val run_blocks :
   ?agent_ref:Agent_core.Agent.t option ref ->
   ?cooperative_yield_probe:cooperative_yield_probe ->
   ?allow_model_retry:(turn:int -> bool) ->
+  ?model_retry_failover:Agent_core.Agent.Advanced.model_retry_failover ->
   ?input_metadata:Agent_core.Types.metadata ->
   execution_capture:execution_capture ->
   Agent_core.Types.content_block list ->

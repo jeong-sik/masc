@@ -514,23 +514,54 @@ let test_the_receiver_recovers_even_after_the_goal_cursor_moved () = with_worksp
   check int "recovery after receiver commit and before ack keeps the same schedule" 1 (schedule_count config);
   check int "the already accepted wake was acknowledged" 0 (List.length (pending ())))
 
-let test_fusion_receiver_runs_a_committed_goal_pending_before_handoff () = with_workspace (fun env config ->
+type custody_cut = Keep_ledger | Remove_prior_goal_context | Replace_goal_occurrence
+
+type custody_route = Direct_goal | Joined_goal
+
+let fusion_receiver_custody route cut = with_workspace (fun env config ->
   let module E = Patchbay_engine in
   let module F = Patchbay_fusion_receipt in
   let unwrap = function Ok value -> value | Error why -> fail why in
   let root = config_root config in
   let masc_dir = Workspace.masc_dir config in
   let goal = create config in
+  let other_goal = create config in
   ignore (catch_up config);
-  write_text (Filename.concat (Filename.concat root "patches") "review.toml") (Printf.sprintf
-    "[patch]\nname=\"Review\"\nenabled=true\noperator_authority=true\n\n[[cables]]\nid=\"c-review\"\nfrom=\"%s.out.executing\"\nto=\"fusion:fixture.in.deliberate\"\n" (goal_addr goal));
+  round_trip config goal ~by:(Row.Person "operator");
+  ignore (catch_up config);
+  move config other_goal ~by:(Row.Person "operator") Goal_phase.Public_action.Pause paused;
+  let other_anchor = last_line config in
+  ignore (catch_up config);
+  let source = goal_addr goal in
+  let cable id from target = Printf.sprintf
+      "\n[[cables]]\nid=%S\nfrom=%S\nto=%S\n" id from target in
+  let wiring = match route with
+    | Direct_goal -> cable "c-review" (source ^ ".out.executing") "fusion:fixture.in.deliberate"
+    | Joined_goal ->
+      "\n[[utilities]]\nid=\"goal-join\"\nkind=\"join\"\nslots=[\"before\",\"after\"]\n"
+      ^ cable "paused" (source ^ ".out.paused") "utility:goal-join.in.slot:before"
+      ^ cable "resumed" (source ^ ".out.executing") "utility:goal-join.in.slot:after"
+      ^ cable "c-review" "utility:goal-join.out.fire" "fusion:fixture.in.deliberate" in
+  write_text (Filename.concat (Filename.concat root "patches") "review.toml")
+    ("[patch]\nname=\"Review\"\nenabled=true\noperator_authority=true\n" ^ wiring
+      ^ cable "wire" (source ^ ".out.executing") "keeper:wire-reader.in.inbox" ^ "wake=\"carry\"\n");
   let runtime_path = Fusion_config_loader.runtime_toml_path ~base_path:config.base_path in
   if not (String.starts_with ~prefix:(config.base_path ^ "/") runtime_path) then
     fail "fixture runtime config resolved outside the isolated workspace";
   write_text runtime_path "[fusion]\nenabled=true\ndefault_preset=\"fixture\"\n[fusion.presets.fixture]\npanel=[\"model-a\"]\njudge=\"judge-b\"\npanel_system_prompt=\"read evidence\"\njudge_system_prompt=\"decide\"\n";
   let native_dir = F.receipts_dir ~masc_dir in
   write_text native_dir "receipt owner unavailable";
-  round_trip config goal ~by:(Row.Person "operator");
+  move config goal ~by:(Row.Keeper "worker") Goal_phase.Public_action.Pause paused;
+  let paused_line = last_line config in
+  move config goal ~by:(Row.Keeper "worker") Goal_phase.Public_action.Resume Goal_phase.Executing;
+  let frozen_line = last_line config in
+  let frozen_json = Yojson.Safe.from_string frozen_line in
+  let frozen_lines = match route with Direct_goal -> [frozen_line] | Joined_goal -> [paused_line;frozen_line] in
+  let frozen_jsons = List.map Yojson.Safe.from_string frozen_lines in
+  let frozen_row = last_row config in
+  ignore (catch_up config);
+  (* Another occurrence can legitimately have the same semantic reference. *)
+  round_trip config goal ~by:(Row.Keeper "worker");
   ignore (catch_up config);
   let state_path = Patchbay_runtime.state_file_path ~config_root:root in
   let snapshot = Fs_compat.load_file state_path in
@@ -540,6 +571,52 @@ let test_fusion_receiver_runs_a_committed_goal_pending_before_handoff () = with_
       unwrap (F.make_request_id ~patch_id:primary.ref_patch_id ~cable_id:primary.ref_cable_id
         ~preset_slug:(FC.slug_to_string preset) ~subject_key:event.subject_key ~input_revision_digest:revision_digest)
     | _ -> fail "no persisted Goal-to-Fusion request before receiver admission" in
+  let obligation = List.hd (pending ()) in
+  let state () = Fs_compat.load_file state_path |> Yojson.Safe.from_string |> E.state_of_yojson |> unwrap in
+  let held = E.goal_inputs_for_event (state ()) ~event_id:obligation.event.event_id in
+  check (list string) "private custody retains exactly the selected direct or Join occurrences"
+    (List.sort String.compare frozen_lines)
+    (List.map (fun (row:Patchbay_goal_input.t) -> row.row) held |> List.sort String.compare);
+  let frozen = List.find (fun (input:Patchbay_goal_input.t) -> input.event_id=frozen_row.event_id) held in
+  let source_event = Patchbay_producer.envelope (Goal_recorded {event_id=frozen.event_id;goal_id=goal;
+    move=Phase_moved Goal_executing;revision_digest=frozen.revision_digest;actor=Some "worker"}) in
+  let conflicting = Patchbay_goal_input.make ~event:source_event ~row:(frozen_line ^ " ") |> unwrap in
+  (match Patchbay_runtime.emit_goal_row ~config ~now:1. ~goal_input:conflicting source_event with
+   | Error _ -> () | Ok _ -> fail "one occurrence cannot replace its frozen bytes");
+  check string "a conflicting occurrence leaves the durable state intact" snapshot (Fs_compat.load_file state_path);
+  let reconstructed = Source.route ~memory:Source.no_memory frozen_row in
+  check bool "this revision needs the producer's earlier Goal context" true
+    (match reconstructed.signal with Some signal -> signal.revision_digest <>
+      (List.find (fun (input:Patchbay_goal_input.t) -> input.event_id=frozen_row.event_id) held).revision_digest
+     | None -> false);
+  let rec contains_original json =
+    List.mem json frozen_jsons || List.exists (fun line -> json=`String line) frozen_lines || match json with
+    | `Assoc fields -> List.exists (fun (_,value) -> contains_original value) fields
+    | `List rows -> List.exists contains_original rows
+    | `Null | `Bool _ | `Float _ | `Int _ | `Intlit _ | `String _ -> false in
+  check bool "ordinary envelope carries references without the Goal row" false
+    (contains_original (E.envelope_to_yojson obligation.event));
+  check bool "Keeper wake receipt carries no private row" false
+    (contains_original (E.wake_receipt_to_yojson {primary=obligation.primary;also_via=[];event=obligation.event}));
+  let carry_path = Patchbay_runtime.carry_file_path ~config_root:root ~keeper_name:"wire-reader" |> unwrap in
+  check bool "actual Keeper carry has no private Goal row" false
+    (contains_original (Fs_compat.load_file carry_path |> Yojson.Safe.from_string));
+  let response = Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+      ~query:"{ patchbay { state { __typename } patches { id cables { id } } } }" () in
+  let response = Yojson.Safe.from_string response.body in
+  check bool "the actual Patchbay query remains readable" true
+    (Yojson.Safe.Util.member "errors" response=`Null);
+  check bool "GraphQL exposes no private Goal row" false (contains_original response);
+  (match cut with
+   | Keep_ledger -> ()
+   | Remove_prior_goal_context -> write_text (ledger_path config) (other_anchor ^ "\n" ^ frozen_line ^ "\n")
+   | Replace_goal_occurrence ->
+      let replaced = match frozen_json with
+        | `Assoc fields -> `Assoc (("goal_id",`String other_goal)::List.remove_assoc "goal_id" fields)
+        | _ -> assert false in
+      write_text (ledger_path config) (other_anchor ^ "\n" ^ Yojson.Safe.to_string replaced ^ "\n"));
+  let retry () = Patchbay_runtime.retry_pending_deliveries ~config
+      |> Result.map_error Patchbay_runtime.emit_error_to_string |> unwrap in
   Unix.unlink native_dir;
   let panel_calls = ref 0 and judge_calls = ref 0 in
   let started, tell_started = Eio.Promise.create () and hold, release = Eio.Promise.create () in
@@ -549,10 +626,9 @@ let test_fusion_receiver_runs_a_committed_goal_pending_before_handoff () = with_
       let data = Yojson.Safe.from_string prompt in
       check string "prompt includes the committed Goal identity" goal (data |> Yojson.Safe.Util.member "subject" |> Yojson.Safe.Util.to_string);
       let rows = data |> Yojson.Safe.Util.member "evidence" |> Yojson.Safe.Util.to_list in
-      (match rows with [row] ->
-        check string "the input resolved the immutable Goal ledger row" (last_row config).event_id
-          (row |> Yojson.Safe.Util.member "record" |> Yojson.Safe.Util.member "event_id" |> Yojson.Safe.Util.to_string)
-       | _ -> fail "missing resolved Goal evidence");
+      let records = List.map (Yojson.Safe.Util.member "record") rows in
+      check bool "the panel receives exactly the frozen direct or Join Goal records" true
+        (List.sort Stdlib.compare records = List.sort Stdlib.compare frozen_jsons);
       Eio.Promise.resolve tell_started ();
       Eio.Promise.await hold;
       [Fusion_types.Answered {model="model-a";answer="seen";usage={input_tokens=1;output_tokens=1}}]
@@ -582,9 +658,9 @@ let test_fusion_receiver_runs_a_committed_goal_pending_before_handoff () = with_
   Eio.Time.with_timeout_exn clock 10. (fun () -> Eio.Switch.run (fun sw ->
     Eio_context.with_test_env ~sw ~clock ~mono_clock:(Eio.Stdenv.mono_clock env) ~net:(Eio.Stdenv.net env) (fun () ->
       Patchbay_fusion_host.For_testing.with_compute compute (fun () ->
-        ignore (catch_up config);
+        retry ();
         Eio.Promise.await started;
-        ignore (catch_up config);
+        retry ();
         check int "a live compute cannot be recovered as interrupted" 0
           (List.length (unwrap (F.recover_all ~masc_dir)));
         Eio.Promise.resolve release ();
@@ -592,12 +668,20 @@ let test_fusion_receiver_runs_a_committed_goal_pending_before_handoff () = with_
           | Some {phase=F.Terminal_pending_emit {port=Emit_settled;_};_} -> ()
           | _ -> Eio.Fiber.yield (); await_receipt () in
         await_receipt ();
-        ignore (catch_up config);
+        retry ();
         write_text state_path snapshot;
-        ignore (catch_up config);
+        retry ();
         check int "no outstanding engine delivery after receiver commit and replay" 0 (List.length (pending ()));
+        check int "acknowledged old custody is released without duplicating Goal history" 0
+          (List.length (E.goal_inputs_for_event (state ()) ~event_id:obligation.event.event_id));
         check int "exactly one real-panel-path invocation" 1 !panel_calls;
         check int "exactly one real-judge-path invocation" 1 !judge_calls)))))
+
+let test_fusion_receiver_runs_a_committed_goal_pending_before_handoff () = fusion_receiver_custody Direct_goal Keep_ledger
+let test_fusion_input_survives_removed_goal_context () = fusion_receiver_custody Direct_goal Remove_prior_goal_context
+let test_fusion_input_survives_replaced_occurrence () = fusion_receiver_custody Direct_goal Replace_goal_occurrence
+
+let test_fusion_join_retains_each_goal_occurrence () = fusion_receiver_custody Joined_goal Replace_goal_occurrence
 
 let test_the_native_fusion_receiver_recovers_an_interrupted_call () = with_workspace (fun env config ->
   let module F = Patchbay_fusion_receipt in
@@ -612,9 +696,10 @@ let test_the_native_fusion_receiver_recovers_an_interrupted_call () = with_works
   let event = Patchbay_producer.envelope (Goal_recorded {goal_id; event_id=row.event_id;
     move=Phase_moved Goal_executing; revision_digest=revision; actor=None}) in
   let stored = F.enqueue ~masc_dir ~patch_id:"p" ~cable_id:"c" ~preset_slug:"fixture"
-    ~subject_key:goal_id ~input_revision_digest:(Patchbay_signal.envelope_revision_digest event) ~event |> unwrap |> Option.get in
+    ~subject_key:goal_id ~input_revision_digest:(Patchbay_signal.envelope_revision_digest event)
+    ~goal_inputs:[Patchbay_goal_input.make ~event ~row:(last_line config) |> unwrap] ~event |> unwrap |> Option.get in
   (match stored.phase with
-   | F.Queued retained -> check string "native queue retained the original occurrence before compute" event.event_id retained.event_id
+   | F.Queued {event=retained;_} -> check string "native queue retained the original occurrence before compute" event.event_id retained.event_id
    | Dispatched | Terminal_pending_emit _ | Emitted _ -> fail "a newly queued request crossed the model-call boundary");
   let calls = ref 0 in
   let compute ~base_dir:_ ~sw:_ ~net:_ ~policy:_ ~invocation:_ =
@@ -636,7 +721,7 @@ let test_the_native_fusion_receiver_recovers_an_interrupted_call () = with_works
         check int "a restarted receiver does not rerun a possibly completed computation" 1 !calls;
         let unknown = {event with refs=[{FC.kind=Goal_ref; id=goal_id; revision_digest="absent-revision"}]} in
         let refused = unwrap (F.enqueue ~masc_dir ~patch_id:"p" ~cable_id:"c" ~preset_slug:"fixture"
-          ~subject_key:goal_id ~input_revision_digest:(Patchbay_signal.envelope_revision_digest unknown) ~event:unknown)
+          ~subject_key:goal_id ~input_revision_digest:(Patchbay_signal.envelope_revision_digest unknown) ~goal_inputs:[] ~event:unknown)
           |> Option.get in
         unwrap (Patchbay_fusion_host.recover ~config);
         await (fun () -> match unwrap (F.read_receipt ~masc_dir ~request_id:refused.request_id) with
@@ -796,6 +881,12 @@ let () =
         ; test_case "state refuses a foreign or old delivery schema" `Quick test_the_state_requires_delivery_identity
         ; test_case "a Goal enters the native Fusion worker once across both handoff windows" `Quick
             test_fusion_receiver_runs_a_committed_goal_pending_before_handoff
+        ; test_case "a retained Goal input survives rotation with another Goal's anchor" `Quick
+            test_fusion_input_survives_removed_goal_context
+        ; test_case "a retained Goal input survives occurrence replacement before handoff" `Quick
+            test_fusion_input_survives_replaced_occurrence
+        ; test_case "a Join retains both Goal occurrences through a ledger replacement" `Quick
+            test_fusion_join_retains_each_goal_occurrence
         ; test_case "a restarted native Fusion receiver closes an interrupted call" `Quick
             test_the_native_fusion_receiver_recovers_an_interrupted_call
         ; test_case "a new cable cannot receive a previous empty routing decision" `Quick

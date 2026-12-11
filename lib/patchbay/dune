@@ -17,6 +17,7 @@
   patchbay_dock
   patchbay_reseat
   patchbay_wake_laws
+  patchbay_goal_input
   patchbay_engine)
  (libraries
   yojson

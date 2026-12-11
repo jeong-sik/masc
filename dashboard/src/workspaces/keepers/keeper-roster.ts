@@ -38,6 +38,14 @@ import { withObservedTurn, type FleetTurnPreviews } from './fleet-turn-previews'
 import { TURN_RUNNING_PHRASE, turnDoing, turnDoingBrief } from './turn-doing'
 import { otherCallsLabel } from './turn-open-work'
 import { readSetupInventory, runtimeWithAccount } from '../runtime/setup-inventory-read'
+import { KeeperAddonChips } from './keeper-addon-chips'
+import {
+  addonMarksOf,
+  addonSubscriptionsFailure,
+  loadKeeperAddonSubscriptions,
+  readKeeperAddonSubscriptions,
+  readLaneAddonDeclarations,
+} from './keeper-addon-subscriptions'
 import {
   channelBindingsFailure,
   channelsOf,
@@ -87,6 +95,12 @@ const WAITING_UNREAD_MARKER = '대기 ?'
  * connectors as there are slots and is attached to a service as well.
  */
 const ROSTER_MARK_SLOTS = 4
+
+/**
+ * How many of the Add-ons a Keeper has saved subscriptions to a row draws, after the channels and the services and
+ * beside their slots. The rest are counted; the header has room for more of them.
+ */
+const ROSTER_ADDON_SLOTS = 1
 
 // A Keeper declared in config that has never started (#55725).
 const NOT_STARTED_LABEL = '시작 안 함'
@@ -171,6 +185,9 @@ export function KeeperRoster(props: KeeperRosterProps) {
       : [`${channelBindings.kind === 'value' ? `묶인 채널 표시 · ${RETAINED_VALUE_NOTE}` : '묶인 채널 표시 읽기 실패'}: ${channelFailure.message}`]),
     ...unreadConnectors.map((connector) => `${connector.displayName} 묶인 채널 읽기 실패: ${connector.reason}`),
   ]
+  const addonSubscriptions = readKeeperAddonSubscriptions()
+  const addonFailure = addonSubscriptionsFailure(addonSubscriptions)
+  const addonDeclarations = readLaneAddonDeclarations()
 
   const visible = useMemo(
     () => filterAndSortRoster(items, mode, query),
@@ -267,6 +284,16 @@ export function KeeperRoster(props: KeeperRosterProps) {
           <${RefreshButton} label="다시 읽기" onRefresh=${() => loadKeeperChannelBindings('manual')} />
         </div>
       `}
+      ${addonFailure !== null && html`
+        <div className="kp-notice kp-identity-unread" role="status" data-testid="keeper-addons-unread">
+          <span>
+            ${addonSubscriptions.kind === 'value'
+              ? `저장된 Add-on 구독 표시 · ${RETAINED_VALUE_NOTE}`
+              : '저장된 Add-on 구독 표시 읽기 실패'}: ${addonFailure.message}
+          </span>
+          <${RefreshButton} label="다시 읽기" onRefresh=${() => loadKeeperAddonSubscriptions('manual')} />
+        </div>
+      `}
       ${props.roster.kind === 'loading'
         ? html`<div className="kp-empty">로스터 불러오는 중…</div>`
         : props.roster.kind === 'failed'
@@ -336,6 +363,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
                       : null
                   const channels = channelsOf(channelBindings, k.name)
                   const services = identityConnectionsOf(identityConnections, k.name)
+                  const addons = addonMarksOf(addonSubscriptions, k.name, addonDeclarations)
                   const rightSub = declaration
                     ? NOT_STARTED_LABEL
                     : mode === 'wall24h'
@@ -371,13 +399,14 @@ export function KeeperRoster(props: KeeperRosterProps) {
                       <span className="kp-roster-text">
                         <span className="kp-roster-line">
                           <span className="kp-roster-name" title=${k.name}>${k.name}</span>
-                          ${(channels.length > 0 || services.length > 0) && html`
+                          ${(channels.length > 0 || services.length > 0 || addons.length > 0) && html`
                             <span className="kp-roster-marks">
                               <${KeeperChannelChips} channels=${channels} />
                               <${KeeperIdentityChips}
                                 connections=${services}
                                 slots=${Math.max(1, ROSTER_MARK_SLOTS - channels.length)}
                               />
+                              <${KeeperAddonChips} addons=${addons} slots=${ROSTER_ADDON_SLOTS} />
                             </span>
                           `}
                           ${declaration === null && html`

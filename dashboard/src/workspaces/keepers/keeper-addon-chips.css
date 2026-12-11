@@ -1,0 +1,52 @@
+/* The marks of the Add-ons a Keeper has saved subscriptions to (keeper-addon-chips.ts). */
+
+.kp-addons {
+  --kp-addon-mark-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex: none;
+  color: var(--fg-3);
+}
+
+.kp-addons[data-size="md"] {
+  --kp-addon-mark-size: 14px;
+  color: var(--fg-2);
+}
+
+/* The Add-ons come last; a hairline parts them from the channels or the services before them. */
+.kp-channels + .kp-addons,
+.kp-identity + .kp-addons {
+  padding-inline-start: var(--sp-2);
+  border-inline-start: 1px solid var(--line-1);
+}
+
+.kp-addon-chip {
+  display: inline-flex;
+  flex: none;
+}
+
+/* The category glyph is sized and coloured for running text; here it takes the size and the colour of
+   the marks beside it. */
+.kp-addon-chip .lane-addon-category-glyph {
+  color: inherit;
+}
+
+.kp-addon-chip .lane-addon-category-glyph svg {
+  width: var(--kp-addon-mark-size);
+  height: var(--kp-addon-mark-size);
+}
+
+/* The Add-on is switched off. The subscription is still saved, so the mark stays and fades. Fading
+   states that switch, and nothing about what the Keeper's turn finds. */
+.kp-addon-chip[data-declaration="disabled"] {
+  opacity: 0.4;
+}
+
+.kp-addons-more {
+  flex: none;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--fs-10);
+  line-height: 1;
+}

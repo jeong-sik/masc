@@ -789,6 +789,13 @@ export const LANE_ADDONS_CACHE_OPTIONS = {
   topics: ['lane_addon', 'lane_addon_exports_changed'],
 } as const
 
+/**
+ * Resource cache key of the saved subscriptions the Keepers workspace marks its Keepers from
+ * (`Query.keeperAddonSubscriptions`). It is named here so the Add-ons tab can mark that read stale after
+ * it saves subscriptions: the server announces nothing when they change.
+ */
+export const KEEPER_ADDON_SUBSCRIPTIONS_KEY = 'keepers:addon-subscriptions'
+
 export interface BrowserClientRow {
   readonly clientId: string
   readonly browser: string

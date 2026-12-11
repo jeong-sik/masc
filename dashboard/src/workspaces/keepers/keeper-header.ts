@@ -63,6 +63,8 @@ import { formatTurnLaneLabel } from './chat-blocks'
 import { turnDoing } from './turn-doing'
 import type { KeeperRosterItem, KeeperToolApprovalModesData } from './types'
 import { readSetupInventory, runtimeWithAccount } from '../runtime/setup-inventory-read'
+import { KeeperAddonChips } from './keeper-addon-chips'
+import { addonMarksOf, readKeeperAddonSubscriptions, readLaneAddonDeclarations } from './keeper-addon-subscriptions'
 import { channelsOf, readKeeperChannelBindings } from './keeper-channel-bindings'
 import { KeeperChannelChips } from './keeper-channel-chips'
 import { KeeperIdentityChips } from './keeper-identity-chips'
@@ -96,6 +98,9 @@ const APPROVAL_RESTORE_WARNING = '승인 모드 복구 오류'
 
 /** How many slots the header gives the marks of the Keeper's attached services. */
 const HEADER_IDENTITY_SLOTS = 8
+
+/** How many of the Add-ons the Keeper subscribes to the header draws before it counts the rest. */
+const HEADER_ADDON_SLOTS = 8
 
 const ACTIVATION_MODE_LABELS: Readonly<Record<KeeperActivationMode, string>> = {
   manual: '수동',
@@ -196,6 +201,8 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   const setupInventory = readSetupInventory()
   const identityConnections = readKeeperIdentityConnections()
   const channelBindings = readKeeperChannelBindings()
+  const addonSubscriptions = readKeeperAddonSubscriptions()
+  const addonDeclarations = readLaneAddonDeclarations()
 
   useEffect(() => {
     if (!isMember) return
@@ -415,6 +422,11 @@ export function KeeperHeader(props: KeeperHeaderProps) {
               <${KeeperIdentityChips}
                 connections=${identityConnectionsOf(identityConnections, keeper.name)}
                 slots=${HEADER_IDENTITY_SLOTS}
+                size="md"
+              />
+              <${KeeperAddonChips}
+                addons=${addonMarksOf(addonSubscriptions, keeper.name, addonDeclarations)}
+                slots=${HEADER_ADDON_SLOTS}
                 size="md"
               />
               <${PopoverMenu}

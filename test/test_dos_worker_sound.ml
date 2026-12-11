@@ -25,6 +25,9 @@ let quiet = "\xb4\x00\xcd\x16\xcd\x20"
    222 KB in the reply) does not fit, large enough for the screen. *)
 let max_reply_bytes = 65_536
 let long_move = 2_000_000
+(* [Dos_worker_sound.most_samples ~max_reply_bytes]: the samples the worker
+   keeps before an observation, which alone fill a reply of this size. *)
+let kept_before_fit = ((max_reply_bytes * 3) + 15) / 16
 
 let rec remove_tree path =
   match (Unix.lstat path).Unix.st_kind with
@@ -116,7 +119,10 @@ let test_a_clip_is_a_wav_file_and_a_big_move_keeps_its_newest_sound () =
     check int "and the file is its header and its data" (44 + (range.samples * 2)) (String.length bytes);
     (* Check 8: a move too big for the reply. *)
     let ended = range.first_sample + range.samples in
-    call ~holder:(Some "fixture") "masc_dos_step" (`Assoc ["steps", `Int long_move]);
+    (* [tone.com] waits for a key after it boots, so a step that stops when
+       the machine is ready would end in the first 50,000 steps. *)
+    call ~holder:(Some "fixture") "masc_dos_step"
+      (`Assoc ["steps", `Int long_move; "until_ready", `Bool false]);
     let reply = observe () in
     let live, sound, _ = kept store reply in
     check string "the screen still changed" "changed" (Yojson.Safe.Util.to_string (member "state" live));
@@ -124,6 +130,8 @@ let test_a_clip_is_a_wav_file_and_a_big_move_keeps_its_newest_sound () =
     let big, big_wav = clip sound in
     check bool "the oldest samples went: the clip no longer follows on" true (big.first_sample > ended);
     check bool "and the newest stayed" true (big.samples > 0);
+    check bool "the reply's limit dropped more than the worker kept" true
+      (big.samples < kept_before_fit);
     (* Observing the same mark again gives the same clip, or its newest part
        when the rest of the reply grew (observed_at can print a digit longer). *)
     let _, again, _ = kept store (observe ()) in

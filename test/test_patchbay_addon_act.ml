@@ -414,6 +414,7 @@ let retry config = Patchbay_runtime.retry_pending_deliveries ~config
 let terminal_child ~cut base_path =
   Eio_main.run (fun env ->
     Masc_test_deps.with_server_eio_ready @@ fun () ->
+    Masc_test_deps.init_eio_clock env;
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     let clock = Eio.Stdenv.clock env in
     Eio.Switch.run (fun sw ->
@@ -431,6 +432,21 @@ let terminal_child ~cut base_path =
               await clock (fun () -> Sys.file_exists (Filename.concat base_path "terminal-end-process")));
             Unix._exit 73) recover
           else recover ())))
+
+(* Preserve the engine under its real writer lock. A concurrent named output
+   can replace malformed file contents by atomic rename; a directory at the
+   state pathname refuses both admission and those competing writers. *)
+let with_unavailable_terminal_engine path f =
+  let locked action =
+    match File_lock_eio.with_durable_lock_observed
+        ~lock_path:(File_lock_eio.lock_file_path path) action with
+    | Lock_not_acquired error -> fail (File_lock_eio.durable_lock_error_to_string error)
+    | Body_completed {value;release_error=None} -> value
+    | Body_completed {release_error=Some error;_} -> fail (File_lock_eio.durable_lock_error_to_string error) in
+  let backup = path ^ ".fixture-original" in
+  locked (fun () -> Unix.rename path backup; Unix.mkdir path 0o700);
+  Fun.protect
+    ~finally:(fun () -> locked (fun () -> Unix.rmdir path; Unix.rename backup path)) f
 
 let test_confirmed_terminal_crosses_a_receiver_ack_crash () =
   with_chain (fun ~clock ~config ~config_root ~worker ~declare:_ ->
@@ -451,23 +467,31 @@ let test_confirmed_terminal_crosses_a_receiver_ack_crash () =
     let held_path = Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"slow-reader" |> unwrap in
     write held_path "unavailable original carry receiver";
     let source = submitted ~task:"terminal-cut" ~revision:"before" in
+    let held,release = Eio.Promise.create () in
+    worker.barrier := Some held;
+    let awaiting request_id = match AC.read_receipt ~masc_dir:(Workspace.masc_dir config) ~request_id |> unwrap with
+      | Some {phase=AC.Settled_pending_emit (AC.Action_confirmed _);_} -> true
+      | None | Some {phase=AC.Emitted _ | AC.Preparing_dispatch | AC.Dispatched_to_worker
+                           | AC.Settled_pending_emit (AC.Action_aborted _);_} -> false in
     let request_id = Runtime.For_testing.with_action_settled_observer
       (fun ~base_path:_ ~instance_id:_ ~request_id:_ ~requester:_ -> ()) (fun () ->
         let id = fire config source in
         let instance_id = Option.get (live_instance config) in
-        await clock (fun () -> match Runtime.retained_action ~config ~instance_id ~request_id:id |> unwrap with
-          | Some row -> row.state = Lane_addon_action.Confirmed | None -> false);
+        await clock (fun () -> List.length !(worker.calls) = 1);
+        (* The actual request is already owned by the native worker, but it
+           cannot complete before the engine obstruction is in place. *)
+        with_unavailable_terminal_engine state_path (fun () ->
+          worker.barrier := None;
+          Eio.Promise.resolve release ();
+          await clock (fun () -> match Runtime.retained_action ~config ~instance_id ~request_id:id |> unwrap with
+            | Some row -> row.state = Lane_addon_action.Confirmed | None -> false);
+          Patchbay_runtime.recover_addon_acts ~config;
+          check bool "the confirmed native source survives failed engine admission" true (awaiting id);
+          check bool "no concurrent writer can replace the engine obstruction" true (Sys.is_directory state_path);
+          check int "no receiver is selected before durable engine admission" 0 (List.length (schedules ())));
         id) in
     let event_id = AC.completed_event_id ~request_id |> unwrap in
-    let saved = Fs_compat.load_file state_path in
-    write state_path "{";
-    Fun.protect ~finally:(fun () -> write state_path saved)
-      (fun () -> Patchbay_runtime.recover_addon_acts ~config);
-    let awaiting () = match AC.read_receipt ~masc_dir:(Workspace.masc_dir config) ~request_id |> unwrap with
-      | Some {phase=AC.Settled_pending_emit (AC.Action_confirmed _);_} -> true
-      | None | Some {phase=AC.Emitted _ | AC.Preparing_dispatch | AC.Dispatched_to_worker
-                           | AC.Settled_pending_emit (AC.Action_aborted _);_} -> false in
-    check bool "the confirmed native source survives failed engine admission" true (awaiting ());
+    let awaiting () = awaiting request_id in
     retry config;
     let original = match schedules () with [row] -> row | [] | _::_::_ -> fail "expected one original active schedule" in
     let remaining = Patchbay_engine.terminal_source_deliveries (state ()) ~event_id in
@@ -478,7 +502,7 @@ let test_confirmed_terminal_crosses_a_receiver_ack_crash () =
               check string "the committed plan retains its original recipient" "slow-reader" name;
               check bool "the refused delivery is still carry" true (wake = Wake_carry)
           | Addon_refresh _ | Addon_observation _ | Addon_act _ | Fusion _ -> fail "expected the original Keeper")
-     | [] | _::_::_ -> fail "the committed plan must still own the refused original carry");
+     | rows -> failf "the committed plan must own only the refused original carry, got %d receivers" (List.length rows));
     check bool "one of two original receivers is outstanding" true (awaiting ());
     write config_path (active ^ cable "installed-later" "new-reader" "now");
     Sys.remove held_path;

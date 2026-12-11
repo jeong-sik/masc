@@ -813,15 +813,13 @@ cursor:
 ### 7.13 남는 것
 
 - 포트별 `produced_ref_kinds` 가 실제보다 넓다. 도구 사건과 `turn_closed` 는 ref 를 싣지 않는데 모든 kind 를 낸다고 적혀 있다.
-- Pause·Resume·Block·Unblock 에 적은 메모는 `last_review_note` 를 덮는다(`lib/workspace_goals.ml:1214-1217`). 거절 → 메모 있는 Pause → Resume 이면 Goal 블록은 메모를 보이고 거절 이유는 사라진다. 판정은 검증 원장에 남는다.
-- Goal 블록의 그 줄에는 판정 결과 낱말, 시각, 기준 리비전이 없다(`config/prompts/keeper.md:157-158`). Drop 이유와 Pause·Reopen 메모도 같은 줄을 쓴다.
 
 ### 7.14 증명
 
 [RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md)(아래 「케이블 RFC」) §6.2 의 깨움 판정은 Rocq suite `patchbay_wake` 가 증명한다.
 
 - 증명 원본은 `proofs/patchbay_wake/PatchbayWakeLaws.v` 다. `bash proofs/verify.sh` 가 `proofs/README.md` 의 다섯 관문으로 검사한다.
-- 추출본은 `lib/patchbay/patchbay_wake_laws.{ml,mli}` 다. 엔진은 `decide` 를 부른다(`check_sample_hold`). `hold_update_of`·`pending_after` 저장과 `progress_of` 배선은 「이미 알렸다」·「아직 돌지 않은 깨우기」 표시가 필요한 상태 v3 층이라 아직 부르지 않는다. 판정을 엔진 코드에 다시 쓰지 않는다.
+- 추출본은 `lib/patchbay/patchbay_wake_laws.{ml,mli}`다. 엔진의 `check_sample_hold`는 실제 원인 리비전과 수신자별 방문에서 `hold`를 계산하고 `decide`에 전달한다. 이 호출의 `pending` 인자는 `false`다. 서로 다른 입력의 보존과 같은 사건의 여러 케이블을 통한 깨움 병합은 엔진·수신 큐에서 처리한다. 아래 Rocq 판정표는 주어진 입력으로 내리는 결정을 증명한다. 실제 영수증의 선택·저장·복구는 §6.2의 실행 시나리오에서 확인한다.
 - 모델과 엔진의 대응은 [PATCHBAY-WAKE-MODEL-CORRESPONDENCE.md](../guides/PATCHBAY-WAKE-MODEL-CORRESPONDENCE.md) 에 적는다.
 
 판정은 네 가지를 본다.

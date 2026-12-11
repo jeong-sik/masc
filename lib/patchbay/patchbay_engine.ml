@@ -122,6 +122,11 @@ type pending_delivery = {
   status : delivery_status;
 }
 
+type group_idle_check = {
+  close_id : string;
+  keeper : string;
+  group : Patchbay_first_class.slug;
+}
 type source_owner = Owner_in_backlog | Owner_at_event of string option
 type source_order = Independent_source | Commits_task of int | Follows_task of int
 type pending_source = {
@@ -130,6 +135,7 @@ type pending_source = {
   required_board : Board_work_ref.t list;
   required_measurements : Patchbay_causes.Measurement.t list;
   code_turn_ref : string option;
+  idle_check : group_idle_check option;
   observed_at : float;
   owner : source_owner;
   envelope : Patchbay_signal.trigger_envelope;
@@ -398,10 +404,38 @@ let retire_closed_code_turns st =
     || Join_map.exists (fun _ slots -> List.exists (fun (_, env) -> refers env) slots) st.join_arrivals in
   {st with code_turns=Code_map.filter outstanding st.code_turns}
 
-let enqueue_source ?(required_measurements=[]) ?(required_board=[]) ?(order=Independent_source) ?code_turn_ref st ~now ~owner envelope =
+let insert_source ?idle_check ?(required_measurements=[]) ?(required_board=[]) ?(order=Independent_source) ?code_turn_ref st ~now ~owner envelope =
   let sequence, st = alloc_seq (register_code_source st ~code_turn_ref envelope) in
-  let source = { sequence; order; required_measurements; required_board; code_turn_ref; observed_at = now; owner; envelope } in
+  let source = { sequence; order; required_measurements; required_board; code_turn_ref; idle_check; observed_at = now; owner; envelope } in
   { st with sources = Delivery_map.add sequence source st.sources }
+
+let enqueue_source ?required_measurements ?required_board ?order ?code_turn_ref st ~now ~owner env =
+  insert_source ?required_measurements ?required_board ?order ?code_turn_ref st ~now ~owner env
+
+let idle_event_id check =
+  let identity = `List [`String "group_all_idle"; `String check.close_id; `String check.keeper;
+                         `String (Patchbay_first_class.slug_to_string check.group)] in
+  "idle:" ^ Agent_core_sha256.(digest_string (Yojson.Safe.to_string identity) |> to_hex)
+
+let pending_idle_checks st = Delivery_map.bindings st.sources |> List.filter_map (fun (_, (r:pending_source)) ->
+  match r.idle_check with None -> None | Some _ -> Some r)
+
+let enqueue_idle_check state check ~now ~order ~required_board ~required_measurements ~code_turn_ref
+    (close : Patchbay_signal.trigger_envelope) =
+  let already_staged (r:pending_source) = match r.idle_check with
+    | Some first -> String.equal first.close_id check.close_id && String.equal first.keeper check.keeper
+    | None -> false in
+  if List.exists already_staged (pending_idle_checks state) then state else
+  let event = Patchbay_producer.envelope (Group_all_idle {event_id=idle_event_id check;group_id=check.group}) in
+  insert_source ~idle_check:check ~required_measurements ~required_board ~order ?code_turn_ref state ~now
+    ~owner:Owner_in_backlog {event with causes=close.causes}
+
+let apply_closed_causes state ~close_id causes =
+  let sources = Delivery_map.map (fun (row:pending_source) -> match row.idle_check with
+    | Some check when String.equal check.close_id close_id ->
+        {row with envelope={row.envelope with causes=Patchbay_signal.merge_causal_roots (row.envelope.causes @ causes)}}
+    | Some _ | None -> row) state.sources in
+  {state with sources}
 
 let accept_task_input st (row : Patchbay_task_input.committed) envelope =
   let json = Patchbay_task_input.committed_to_yojson row |> Yojson.Safe.to_string in
@@ -453,7 +487,7 @@ let settle_measurement st ((w : Patchbay_causes.Measurement.t),resolution) =
 
 let first_ready_source st =
   st.sources |> Delivery_map.to_seq |> Seq.find_map (fun (_, (source:pending_source)) ->
-    if source.required_board <> [] || source.required_measurements <> [] then None else match source.order with
+    if Option.is_some source.idle_check || source.required_board <> [] || source.required_measurements <> [] then None else match source.order with
     | Independent_source | Commits_task _ -> Some source
     | Follows_task required when required <= st.routed_task_sequence -> Some source
     | Follows_task _ -> None)
@@ -1773,6 +1807,37 @@ let drain_group_on_member_idle ~group_id ~keeper_name ?now_unix st =
       in
       (st2, Some fx)
 
+(* Check the same source again after roster I/O. It can drain the idle member's
+   waiting item while code evidence is pending. A later close cannot issue a
+   second check after this one consumed or declined the group opportunity. *)
+let decide_idle_check state ~(expected : pending_source) ~roster ~complete =
+  match Delivery_map.find_opt expected.sequence state.sources, expected.idle_check with
+  | Some current, Some check when current = expected ->
+    let remove st = {st with sources=Delivery_map.remove current.sequence st.sources} in
+    (match roster with
+     | None -> if complete then retire_closed_code_turns (remove state), None else state,None
+     | Some (r:group_roster) ->
+       if not (Patchbay_first_class.equal_slug r.group_id check.group) then state,None
+       else match List.assoc_opt check.keeper r.members with
+       | None -> if complete then retire_closed_code_turns (remove state),None else state,None
+       | Some Member_busy -> retire_closed_code_turns (remove state),None
+       | Some Member_idle ->
+         let next,effect = drain_group_on_member_idle ~group_id:check.group ~keeper_name:check.keeper
+             ~now_unix:current.observed_at state in
+         (match effect with
+          | Some wake -> remove next,Some wake
+          | None when not complete -> state,None
+          | None when group_inbox next ~group_id:check.group <> []
+                    || List.exists (fun (_,s) -> s=Member_busy) r.members ->
+              retire_closed_code_turns (remove next),None
+          | None when Code_map.mem check.close_id state.code_sources -> state,None
+          | None ->
+              let base = remove next in
+              let env = envelope_with_reserved_visits base current.envelope in
+              enqueue_source ~required_measurements:current.required_measurements ~required_board:current.required_board
+                ~order:current.order ?code_turn_ref:current.code_turn_ref base ~now:current.observed_at ~owner:current.owner env, None))
+  | (Some _ | None),(Some _ | None) -> state,None
+
 (* --- Strict Yojson 3.x serialization (zero Yojson.Safe.Util opens) --- *)
 
 let ( let* ) = Result.bind
@@ -2571,7 +2636,9 @@ let source_to_yojson (source:pending_source) =
     | Independent_source -> `Assoc ["kind", `String "independent"]
     | Commits_task revision -> `Assoc ["kind", `String "commits_task"; "revision", `Int revision]
     | Follows_task revision -> `Assoc ["kind", `String "follows_task"; "revision", `Int revision] in
-  `Assoc [ "sequence", `Int source.sequence; "order", order;
+  let idle_check = Option.map (fun check -> `Assoc ["close_id",`String check.close_id;
+      "keeper",`String check.keeper; "group",`String (Patchbay_first_class.slug_to_string check.group)]) source.idle_check in
+  `Assoc [ "sequence", `Int source.sequence; "order", order; "idle_check", Option.value ~default:`Null idle_check;
            "required_board", `List (List.map Board_work_ref.to_yojson source.required_board);
            "required_measurements", `List (List.map Patchbay_causes.Measurement.to_yojson source.required_measurements);
            "code_turn_ref", Option.fold ~none:`Null ~some:(fun key -> `String key) source.code_turn_ref;
@@ -2581,7 +2648,7 @@ let source_to_yojson (source:pending_source) =
 let source_of_yojson i raw =
   let ctx = Printf.sprintf "pending_sources[%d]" i in
   let* fields = expect_json_assoc ~ctx raw in
-  let* () = check_allowed_fields ~ctx ~allowed:[ "sequence"; "order"; "required_board"; "required_measurements"; "code_turn_ref"; "observed_at"; "owner"; "envelope" ] fields in
+  let* () = check_allowed_fields ~ctx ~allowed:[ "sequence"; "order"; "required_board"; "required_measurements"; "code_turn_ref"; "idle_check"; "observed_at"; "owner"; "envelope" ] fields in
   let* code_turn_ref = require_non_blank_string_opt ~ctx fields "code_turn_ref" in
   let* sequence = require_int ~ctx fields "sequence" in
   let* raw_measurements = require_list ~ctx fields "required_measurements" in
@@ -2616,8 +2683,23 @@ let source_of_yojson i raw =
         let+ name = require_non_blank_string_opt ~ctx fields "name" in Owner_at_event name
     | value -> Error (ctx ^ ": unknown kind " ^ value) in
   let* raw = require_field ~ctx fields "envelope" in
-  let+ envelope = envelope_of_yojson ~ctx:(ctx ^ ".envelope") raw in
-  { sequence; order; required_measurements; required_board; code_turn_ref; observed_at; owner; envelope }
+  let* envelope = envelope_of_yojson ~ctx:(ctx ^ ".envelope") raw in
+  let* raw_check = require_field ~ctx fields "idle_check" in
+  let+ idle_check = match raw_check with
+    | `Null -> Ok None
+    | json ->
+      let* f = expect_json_assoc ~ctx json in
+      let* () = check_allowed_fields ~ctx ~allowed:["close_id";"keeper";"group"] f in
+      let* close_id = require_non_blank_string ~ctx f "close_id" in
+      let* keeper = require_non_blank_string ~ctx f "keeper" in
+      let* raw_group = require_non_blank_string ~ctx f "group" in
+      let* group = Patchbay_first_class.validate_slug raw_group in
+      let check = {close_id;keeper;group} in
+      if envelope.source=Patchbay_first_class.Mod_group group &&
+         Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_group_all_idle envelope.fact &&
+         String.equal envelope.event_id (idle_event_id check) then Ok (Some check)
+      else Error (ctx ^ ": idle check does not match its original group and event") in
+  { sequence; order; required_measurements; required_board; code_turn_ref; idle_check; observed_at; owner; envelope }
 
 let code_turn_to_yojson (key, turn) =
   `Assoc ["turn_ref", `String key; "close_routed", `Bool turn.close_routed;

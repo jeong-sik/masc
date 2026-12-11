@@ -77,6 +77,7 @@ let make_agent
       ?serialization_executor
       ?(native_streaming = false)
       ?first_event_timeout_s
+      ?stream_idle_timeout_s
       ?(model_id = "mock-model")
       base_url
   =
@@ -105,6 +106,7 @@ let make_agent
     { Agent.default_options with
       provider_config = Some provider_config
     ; first_event_timeout_s
+    ; stream_idle_timeout_s
     ; hooks =
         (match hooks with
          | Some h -> h
@@ -333,7 +335,7 @@ let test_agent_run_stream () =
   | Exit -> ()
 ;;
 
-let test_model_round_retry ~allowed () =
+let test_model_round_retry ?(partial = false) ~allowed () =
   Eio_main.run @@ fun env ->
   try
     Eio.Switch.run @@ fun sw ->
@@ -353,6 +355,21 @@ let test_model_round_retry ~allowed () =
     let handler _conn _req body =
       let body = Eio.Buf_read.(of_flow ~max_size:max_int body |> take_all) in
       bodies := body :: !bodies;
+      if partial && List.length !bodies = 2 then
+        let prefix = Eio.Flow.string_source
+          "data: {\"id\":\"partial\",\"model\":\"mock\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"published\"},\"finish_reason\":null}]}\n\n"
+        in
+        let module Source = struct
+          type t = unit
+          let read_methods = []
+          let single_read () buf =
+            match Eio.Flow.single_read prefix buf with
+            | count -> count
+            | exception End_of_file -> Eio.Time.sleep env#clock 1.; raise End_of_file
+        end in
+        let body = Eio.Resource.T ((), Eio.Flow.Pi.source (module Source)) in
+        Cohttp_eio.Server.respond ~status:`OK ~headers ~body ()
+      else
       let response =
         match List.length !bodies with
         | 1 ->
@@ -383,25 +400,34 @@ data: [DONE]
            incr executions;
            Ok { Types.content = "saved-tool-result"; content_blocks = None; _meta = None }) in
     let agent = make_agent ~net:env#net ~tools:[tool] ~native_streaming:true
-        ~first_event_timeout_s:0.25 (Printf.sprintf "http://127.0.0.1:%d" port) in
+        ~first_event_timeout_s:0.25 ~stream_idle_timeout_s:0.25 (Printf.sprintf "http://127.0.0.1:%d" port) in
     let approvals = ref 0 in
+    let partial_seen = ref false in
+    let on_event = function
+      | Types.ContentBlockDelta { delta = TextDelta "published"; _ } ->
+        partial_seen := true
+      | _ -> ()
+    in
     (match Agent.Advanced.run_blocks ~sw ~clock:env#clock ~execution_store
-        ~api_strategy:(Agent.Stream { on_event = ignore; on_telemetry = None })
+        ~api_strategy:(Agent.Stream { on_event; on_telemetry = None })
         ~on_tool_boundary:(fun _ -> Agent.Advanced.Continue)
         ~allow_model_retry:(fun ~turn:_ -> incr approvals; allowed)
         agent [Types.Text "read the value"] with
      | Ok (Agent.Advanced.Completed {response; _}) when allowed ->
        check string "final response" "recovered" (extract_text response)
      | Error (Error.Provider (Llm_provider.Error.Timeout
+         {timeout_phase = Some (Stream_idle _); _})) when partial -> ()
+     | Error (Error.Provider (Llm_provider.Error.Timeout
          {timeout_phase = Some First_token; _})) when not allowed -> ()
      | Ok _ -> fail "unexpected completion"
      | Error error -> fail (Error.to_string error));
+    check bool "partial text observed by stream consumer" partial !partial_seen;
     check int "one tool execution" 1 !executions;
-    check int "one retry approval" 1 !approvals;
+    check int "retry approval count" (if partial then 0 else 1) !approvals;
     (match List.rev !bodies with
      | [_; failed; replay] when allowed ->
        check string "tool result request replayed byte for byte" failed replay
-     | [_; _] when not allowed -> ()
+     | [_; _] when partial || not allowed -> ()
      | requests -> failf "unexpected HTTP request count: %d" (List.length requests));
     Eio.Switch.fail sw Exit
   with Exit -> ()
@@ -1155,6 +1181,8 @@ let () =
             (test_model_round_retry ~allowed:true)
         ; test_case "model round retry stops when checkpoint is refused" `Quick
             (test_model_round_retry ~allowed:false)
+        ; test_case "model round retry stops after published text" `Quick
+            (test_model_round_retry ~partial:true ~allowed:true)
         ; test_case
             "run_stream pre-dispatch serialization observer"
             `Quick

@@ -184,7 +184,9 @@ let stage_route
        | Error error when not !blocked && retryable_stream_failure error ->
          Eio.Switch.check sw;
          (match retry_failed_attempt first.request_provenance with
-          | Ok true -> dispatch strategy
+          | Ok true ->
+            Eio.Switch.check sw;
+            dispatch strategy
           | Ok false -> first
           | Error error -> Llm_provider.Completion_outcome.before_serialization (Error error))
        | Ok _ | Error _ -> first)

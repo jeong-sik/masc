@@ -8,10 +8,10 @@
       canonical finite enumerations.
     - [decide]: the total 3 x 2 x 2 x 4 = 48-cell decision table, with no
       catch-all over a constructor.
-    - [hold_update_of] and [pending_after]: what the caller writes back after
-      a decision.
-    - [progress_of]: whether newly committed content counts as progress
-      (stages RFC §7.5).
+    - [hold_update_of], [pending_after], and [progress_of]: transition and
+      content-comparison functions for the abstract model below. Extraction
+      does not establish that the engine uses these helpers to update its
+      state or register committed work.
 
     Proof-only mechanization (not extracted):
     - One cable's Sample & Hold slot ([cable_state]) driven by an arbitrary
@@ -28,18 +28,24 @@
       announcement on every block.
 
     Outside the proof boundary (the engine's correspondence duties):
-    - Computing the comparison value (sha256 of the origin digest and the
-      target progress digest for turn-bearing targets,
-      [envelope_revision_digest] for turnless targets) and comparing it with
-      the stored value to build [hold]. If the engine builds [hold] by
-      equality alone, the digests of a trace can be numbered injectively and
-      replayed in this model; [decisions_depend_only_on_value_equality] shows
-      the numbering does not change a decision.
-    - Progress digests, sha256 collisions, the Goal ledger, and state-file I/O.
-    - Keying [pending] like the slot, [(patch_id, cable_id, subject_key)],
-      and clearing it when a turn of any woken Keeper starts, when the wake
-      could not be created or was dropped, and at boot ([Turn_started] in the
-      trace model). *)
+    - Building [hold] from actual inputs: subject revisions, retained state,
+      or causal roots and the cable/recipient visits carried by a receipt.
+      The engine calls [decide] with [pending=false]; this does not establish
+      a correspondence between its queues and the model's pending flag.
+    - Selecting a recipient and the input actually read by its turn; keeping
+      independent occurrences, joining causes, acknowledging delivery, and
+      consuming or retaining that input after the turn's outcome.
+    - Computing digests, sha256 collisions, the Goal ledger, state-file I/O,
+      locking, restart recovery, and routing a stall announcement.
+
+    The single-slot trace uses equality with its last stored natural number.
+    Its theorems do not prove an engine with causal visit history refines that
+    trace: an old root may return after another input and still be held at a
+    recipient which already read it. Injective renaming preserves the abstract
+    equality decisions, not arbitrary receipt or consumption transitions.
+    Concrete engine, queue, and scheduler tests must establish those separate
+    correspondences. These proofs also make no liveness claim that a retained
+    input will eventually run. *)
 
 From Coq Require Import Bool List Arith Lia.
 Import ListNotations.

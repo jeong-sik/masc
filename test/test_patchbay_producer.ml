@@ -103,12 +103,8 @@ let modules =
     FC.Mod_fusion (slug "f");
     FC.Mod_board FC.All_boards;
     FC.Mod_board (FC.Sub_board (slug "b"));
-
-
     FC.Mod_addon { run_id = "r"; installation_id = "i" };
     FC.Mod_tool "t";
-
-
     FC.Mod_utility (slug "u");
   ]
 
@@ -125,7 +121,6 @@ let ports =
       Out_task_cancelled;
       Out_verdict_approved;
       Out_verdict_rejected;
-
       Out_group_all_idle;
       Out_stalled;
       Out_goal_phase_changed;
@@ -142,17 +137,11 @@ let ports =
       Out_board_post_published;
       Out_board_comment_published;
       Out_board_upvoted;
-
-
-
-
-
       Out_addon_output "rows";
       Out_addon_action_completed "compose";
       Out_tool_called;
       Out_tool_succeeded;
       Out_tool_failed;
-
       Out_utility_fire;
       Out_switch_branch "x";
     ]

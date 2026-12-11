@@ -76,14 +76,8 @@ let test_first_class_roundtrip () =
       "fusion:joj-panel";
       "board:rfc";
       "domain:board";
-
-
-
-
       "addon:run1/ego";
       "tool:masc_transition";
-
-
       "utility:join-4";
     ]
   in
@@ -106,17 +100,10 @@ let test_first_class_roundtrip () =
       "fusion:joj-panel.out.settled";
       "board:rfc.out.post_published";
       "domain:board.out.comment_published";
-
-
-
-
-
       "addon:run1/ego.out.snapshot";
       "addon:run1/ego.out.action_completed:publish";
       "tool:masc_transition.out.succeeded";
       "tool:masc_transition.out.failed";
-
-
       "utility:join-4.out.fire";
       "utility:router.out.branch:fast";
     ]
@@ -670,12 +657,8 @@ let test_task_created_is_offered_where_task_submitted_is () =
       FC.Mod_fusion (slug_exn "f");
       FC.Mod_board FC.All_boards;
       FC.Mod_board (FC.Sub_board (slug_exn "b"));
-
-
       FC.Mod_addon { run_id = "r"; installation_id = "i" };
       FC.Mod_tool "t";
-
-
       FC.Mod_utility (slug_exn "u");
     ]
   in

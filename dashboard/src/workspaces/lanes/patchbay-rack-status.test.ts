@@ -171,11 +171,11 @@ describe('readPatchStatus', () => {
 })
 
 describe('a cable from a jack nothing rings', () => {
-  // The server answers per out jack whether something rings it; group:reviewers.out.artifact_published it says not.
-  const SILENT = cable('s1', 'group:reviewers.out.artifact_published', 'keeper:a.in.inbox')
+  // The server answers per out jack whether something rings it; for an add-on that is not installed it says not.
+  const SILENT = cable('s1', 'addon:gone/wkbl.out.action_completed:publish', 'keeper:a.in.inbox')
   const silentContext = (): CableDrawContext => ({
     ...drawContext(),
-    producedByJack: new Map([['group:reviewers.out.artifact_published', false], ['domain:tasks.out.task_submitted', true]]),
+    producedByJack: new Map([['addon:gone/wkbl.out.action_completed:publish', false], ['domain:tasks.out.task_submitted', true]]),
   })
 
   it('is drawn 울리지 않음, not 첫 신호 대기, while nothing has passed it', () => {
@@ -210,7 +210,7 @@ describe('a cable from a jack nothing rings', () => {
   })
 
   it('keeps its history when a signal did pass it once', () => {
-    const passed = cable('s2', 'group:reviewers.out.artifact_published', 'keeper:a.in.inbox', { lastDigest: 'd1' })
+    const passed = cable('s2', 'addon:gone/wkbl.out.action_completed:publish', 'keeper:a.in.inbox', { lastDigest: 'd1' })
     expect(drawnCableState(passed, silentContext(), false).flowState).toBe('warm')
   })
 

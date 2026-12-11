@@ -4770,7 +4770,6 @@ let test_parse_gate_keeps_shape_and_refuses_malformed () =
 let fact_samples : Patchbay_signal.trigger_fact list =
   let open Patchbay_signal in
   [
-
     Tool_called { tool_name = "t" };
     Tool_succeeded { tool_name = "t" };
     Tool_failed { tool_name = "t" };
@@ -4800,13 +4799,11 @@ let fact_samples : Patchbay_signal.trigger_fact list =
       Verification_verdict { verdict = Verdict_approved; producer = Some "w1" };
     ]
   @ [
-
       Addon_output_committed { output_id = "rows" };
       Addon_action_completed { action_id = "compose" };
       Group_all_idle;
       Patch_stalled;
       Barrier_released;
-
     ]
 
 (* A new fact constructor stops this match from compiling. Give it the next

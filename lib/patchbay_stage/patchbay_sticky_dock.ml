@@ -1993,10 +1993,8 @@ let resolve_in_port_choice (target : FC.module_addr) ~port_key ~answers =
       | FC.Mod_verifier
       | FC.Mod_fusion _
       | FC.Mod_board _
-
       | FC.Mod_addon _
       | FC.Mod_tool _
-
       | FC.Mod_utility _ ),
       _ ) -> (
       let raw =

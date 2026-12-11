@@ -383,12 +383,9 @@ let all_payload_ref_kinds =
     Task_ref;
     Goal_ref;
     Verification_ref;
-
     Addon_output_ref;
     Board_post_ref;
-
     Fusion_run_ref;
-
   ]
 
 let payload_ref_kind_to_string = function
@@ -778,7 +775,6 @@ let parse_in_port_for_target target port_raw =
       | Mod_tasks
       | Mod_verifier
       | Mod_board _
-
       | Mod_tool _ ) as src ->
         Error
           (Printf.sprintf "%s is output-only and has no In jacks"

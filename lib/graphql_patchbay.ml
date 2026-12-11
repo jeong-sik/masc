@@ -776,7 +776,6 @@ let static_out_ports =
     Patchbay_first_class.Out_task_cancelled;
     Patchbay_first_class.Out_verdict_approved;
     Patchbay_first_class.Out_verdict_rejected;
-
     Patchbay_first_class.Out_group_all_idle;
     Patchbay_first_class.Out_stalled;
     Patchbay_first_class.Out_goal_phase_changed;
@@ -793,15 +792,9 @@ let static_out_ports =
     Patchbay_first_class.Out_board_post_published;
     Patchbay_first_class.Out_board_comment_published;
     Patchbay_first_class.Out_board_upvoted;
-
-
-
-
-
     Patchbay_first_class.Out_tool_called;
     Patchbay_first_class.Out_tool_succeeded;
     Patchbay_first_class.Out_tool_failed;
-
     Patchbay_first_class.Out_utility_fire;
     Patchbay_first_class.Out_all;
   ]
@@ -1880,8 +1873,6 @@ let load_snapshot ~(config : Workspace_utils.config)
       Patchbay_first_class.Mod_goal Patchbay_first_class.All_goals;
       Patchbay_first_class.Mod_verifier;
       Patchbay_first_class.Mod_board Patchbay_first_class.All_boards;
-
-
     ]
     @ List.filter_map
         (fun name ->

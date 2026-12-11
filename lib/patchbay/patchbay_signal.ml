@@ -299,8 +299,8 @@ let keeper_and_group_addrs ~groups_of_keeper raw_keeper =
   | Ok
       ( FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
       | FC.Mod_fusion _ | FC.Mod_board _
- | FC.Mod_addon _ | FC.Mod_tool _
- | FC.Mod_utility _ )
+      | FC.Mod_addon _ | FC.Mod_tool _
+      | FC.Mod_utility _ )
   | Error _ ->
       []
 
@@ -553,7 +553,7 @@ let validate_tool_filter (cable : cable) =
       (Filter_any | Filter_verdict _ | Filter_goal_id _ | Filter_has_ref _) )
   | ( ( FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
       | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _
- | FC.Mod_addon _
+      | FC.Mod_addon _
       | FC.Mod_utility _ ),
       ( Filter_any | Filter_verdict _ | Filter_tool_name _ | Filter_goal_id _
       | Filter_has_ref _ ) ) ->

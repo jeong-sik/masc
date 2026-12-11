@@ -381,15 +381,6 @@ let all_changes =
   @ List.map (fun event -> mode event workspace) C.mode_events
 ;;
 
-let apply_ok state entries =
-  List.fold_left
-    (fun state entry ->
-      match S.apply state entry with
-      | Ok state -> state
-      | Error violation -> Alcotest.failf "the fixture breaks a rule: %s" (S.violation_to_string violation))
-    state
-    entries
-;;
 
 (* The entries hold hashes, ids and variants only, so [=] compares every member. *)
 let check_reads_back label state entry =

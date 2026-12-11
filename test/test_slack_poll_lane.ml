@@ -350,8 +350,7 @@ poll_enabled = "yes"
 
 let () =
   run "slack_poll_lane"
-    [ ( "request"
-    ; ( "parse"
+    [ ( "parse"
       , [ test_case "ok page" `Quick test_parse_ok_page
         ; test_case "slack_api error" `Quick test_parse_slack_api_error
         ; test_case "http status" `Quick test_parse_http_status

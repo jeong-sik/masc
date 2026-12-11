@@ -154,7 +154,7 @@ type recorded =
   | Updated_recorded
   | Edited_recorded
   | Proof_reopened_recorded
-  | Measured_recorded
+  | Measured_recorded of { criterion_revision : string; observed_value : string; evidence : string }
   | Phase_recorded of
       { phase : Goal_phase.t  (** The phase the Goal moved to. *)
       ; criterion_revision : string

@@ -250,7 +250,7 @@ type recorded =
   | Updated_recorded
   | Edited_recorded
   | Proof_reopened_recorded
-  | Measured_recorded
+  | Measured_recorded of { criterion_revision : string; observed_value : string; evidence : string }
   | Phase_recorded of
       { phase : Goal_phase.t
       ; criterion_revision : string
@@ -321,7 +321,11 @@ let ledger_row_of_line line =
     | Goal_document.Updated -> Ok Updated_recorded
     | Goal_document.Edited -> Ok Edited_recorded
     | Goal_document.Proof_reopened -> Ok Proof_reopened_recorded
-    | Goal_document.Measured -> Ok Measured_recorded
+    | Goal_document.Measured ->
+        let* criterion_revision = text_field event.payload "criterion_revision" in
+        let* observed_value = text_field event.payload "observed_value" in
+        let* evidence = text_field event.payload "evidence" in
+        Ok (Measured_recorded { criterion_revision; observed_value; evidence })
     | Goal_document.Phase ->
         let* phase = phase_field event.payload in
         let* criterion_revision = text_field event.payload "criterion_revision" in

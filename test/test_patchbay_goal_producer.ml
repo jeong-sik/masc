@@ -103,7 +103,7 @@ let criterion_revision_of (row : Row.ledger_row) =
   | Row.Phase_recorded { criterion_revision; phase = _; actor_kind = _; actor_id = _ } ->
     criterion_revision
   | Row.Created_recorded | Row.Updated_recorded | Row.Edited_recorded
-  | Row.Proof_reopened_recorded | Row.Measured_recorded | Row.Criterion_reviewed_recorded _ ->
+  | Row.Proof_reopened_recorded | Row.Measured_recorded _ | Row.Criterion_reviewed_recorded _ ->
     fail "expected a phase row"
 
 let ledger_end config =
@@ -434,6 +434,32 @@ let test_an_outside_move_changes_the_revision () = with_workspace (fun _ config 
     (event_ids (catch_up config));
   check int "two wakes in all" 2 (schedule_count config))
 
+(* One cable hears both phases. Equal inputs on different ports must not
+   erase one another. A measured row carries new content into the next turn
+   but never rings a phase jack merely because its timestamp or id changed. *)
+let test_returning_goal_phases_and_measurements () = with_workspace (fun _ config ->
+  let goal_id = create config in
+  ignore (catch_up config);
+  write_patch config ~goal_id ~port:FC.Out_goal_phase_changed;
+  let cycle () =
+    round_trip config goal_id ~by:(Row.Keeper "keeper-a");
+    List.length (wakes (catch_up config)) in
+  check int "the first occurrences of both phases reach the cable" 2 (cycle ());
+  let criterion_revision = criterion_revision_of (last_row config) in
+  check int "the two phases cannot endlessly replace one another" 0 (cycle ());
+  let measure observed_value =
+    match Goal_measurement.record config ~goal_id ~criterion_revision ~observed_value
+      ~evidence:"note:measured-artifact" ~actor:(Row.Keeper "keeper-a") with
+    | Error e -> fail (Goal_measurement.error_to_string e)
+    | Ok _ ->
+        check int "the measurement itself reserves no wake" 0 (List.length (wakes (catch_up config))) in
+  measure "2";
+  check int "each phase can carry the new observation" 2 (cycle ());
+  measure "2";
+  check int "a new id and timestamp for equal content grant no new wake" 0 (cycle ());
+  measure "3";
+  check int "a changed measurement reopens the held cable" 2 (cycle ()))
+
 (* A Goal that is dropped leaves the file. *)
 let test_a_dropped_goal_leaves_the_file () = with_workspace (fun _ config ->
   let goal_id = create config in
@@ -688,6 +714,8 @@ let () =
             test_a_review_after_a_criterion_edit_rings_on_one_cable
         ; test_case "an outside move changes the revision" `Quick
             test_an_outside_move_changes_the_revision
+        ; test_case "returning Goal phases advance with real measured content" `Quick
+            test_returning_goal_phases_and_measurements
         ; test_case "a dropped goal leaves the file" `Quick test_a_dropped_goal_leaves_the_file
         ; test_case "reading a row again does not wake twice" `Quick
             test_reading_a_row_again_does_not_wake_twice

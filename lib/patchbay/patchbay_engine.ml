@@ -209,13 +209,20 @@ module Join_map = Map.Make (struct
   let compare = Stdlib.compare
 end)
 
+(* Each declared Goal phase has its own reading on an all/phase_changed
+   cable. A neighbouring phase cannot overwrite the last input of this one. *)
+type held_input = {
+  latest_revision : string;
+  goal_phases : (Patchbay_signal.goal_phase * string) list;
+}
+
 type state = {
   sources : pending_source Delivery_map.t;
   task_outputs : string Cable_map.t;
   last_goal_event : Patchbay_signal.trigger_envelope option;
   deliveries : pending_delivery Delivery_map.t;
   join_arrivals : (string * Patchbay_signal.trigger_envelope) list Join_map.t;
-  sample_hold_digests : string Scoped_map.t;
+  sample_hold_digests : held_input Scoped_map.t;
   stall_announcements : string Scoped_map.t;
   cable_activity : cable_activity_entry Cable_map.t;
   group_rr_cursor : int Group_map.t;
@@ -283,7 +290,8 @@ let group_inbox st ~group_id =
   Option.value (Group_map.find_opt group_id st.group_inboxes) ~default:[]
 
 let last_sample_hold_digest st ~patch_id ~cable_id ~subject_key =
-  Scoped_map.find_opt (patch_id, cable_id, subject_key) st.sample_hold_digests
+  Option.map (fun held -> held.latest_revision)
+    (Scoped_map.find_opt (patch_id, cable_id, subject_key) st.sample_hold_digests)
 
 let cable_last_activity st ~patch_id ~cable_id =
   match Cable_map.find_opt (patch_id, cable_id) st.cable_activity with
@@ -639,10 +647,24 @@ let hold_value (env : Patchbay_signal.trigger_envelope) =
       let rows = List.map (fun (id, revision) -> `List [`String id; `String revision]) ids in
       Agent_core_sha256.(digest_string (Yojson.Safe.to_string (`List rows)) |> to_hex)
 
+let goal_phase_of_input (env : Patchbay_signal.trigger_envelope) =
+  let open Patchbay_signal in
+  match env.fact with
+  | Goal_phase_changed phase -> Some phase
+  | Goal_criterion_reviewed | Turn_opened | Turn_closed | Task_created | Task_submitted
+  | Task_transitioned _ | Tool_called _ | Tool_succeeded _ | Tool_failed _
+  | Verification_verdict _ | Artifact_published | Addon_output_committed _
+  | Addon_action_completed _ | Group_all_idle | Patch_stalled | Barrier_released
+  | Quorum_settled -> None
+
 let announcement_key ~patch_id (cable : Patchbay_signal.cable) env =
   let channel =
     match env.Patchbay_signal.causes with
-    | [] -> `List [`String "subject"; `String env.subject_key]
+    | [] ->
+        (match goal_phase_of_input env with
+         | None -> `List [`String "subject"; `String env.subject_key]
+         | Some phase -> `List [`String "goal_phase"; `String env.subject_key;
+                                `String (Patchbay_signal.goal_phase_to_string phase)])
     | _ :: _ -> `List [`String "target"; `String
         (Patchbay_first_class.module_addr_to_string cable.to_jack.target)]
   in
@@ -684,8 +706,14 @@ let check_sample_hold ?(returned = false) st ~patch_id ~(cable : Patchbay_signal
     let digest = if causal_wake then hold_value env
       else Patchbay_signal.envelope_revision_digest env in
     let repeated = if causal_wake then returned
-      else Scoped_map.find_opt (patch_id, cable.id, env.subject_key)
-             st.sample_hold_digests = Some digest in
+      else
+        match Scoped_map.find_opt (patch_id, cable.id, env.subject_key) st.sample_hold_digests with
+        | None -> false
+        | Some held ->
+            (match goal_phase_of_input env with
+             | None -> String.equal held.latest_revision digest
+             | Some phase -> List.assoc_opt phase held.goal_phases = Some digest)
+    in
     let announced = Scoped_map.find_opt (announcement_key ~patch_id cable env)
         st.stall_announcements = Some digest in
     let hold = if repeated then Patchbay_wake_laws.Held_same announced
@@ -699,16 +727,18 @@ let check_sample_hold ?(returned = false) st ~patch_id ~(cable : Patchbay_signal
     | Patchbay_wake_laws.Block_announce -> `Stalled
     | Patchbay_wake_laws.Block_quiet -> `Quiet
 
-let record_sample_hold st ~(patch_id : string) ~(cable_id : string)
-    ~(subject_key : string) = function
+let record_sample_hold st ~patch_id ~cable_id (env : Patchbay_signal.trigger_envelope) = function
   | None -> st
-  | Some digest ->
-      {
-        st with
-        sample_hold_digests =
-          Scoped_map.add (patch_id, cable_id, subject_key) digest
-            st.sample_hold_digests;
-      }
+  | Some latest_revision ->
+      let key = patch_id, cable_id, env.subject_key in
+      let update previous =
+        let phases = Option.fold ~none:[] ~some:(fun held -> held.goal_phases) previous in
+        let goal_phases = match goal_phase_of_input env with
+          | None -> phases
+          | Some phase -> (phase, latest_revision) :: List.remove_assoc phase phases in
+        Some { latest_revision; goal_phases }
+      in
+      { st with sample_hold_digests = Scoped_map.update key update st.sample_hold_digests }
 
 let sanitize_now_unix = function
   | Some ts when Float.is_finite ts -> Some ts
@@ -734,8 +764,7 @@ let record_dispatch st ~patch_id ~(cable : Patchbay_signal.cable)
     | None | Some _ -> st
   in
   let st1 =
-    record_sample_hold st ~patch_id ~cable_id ~subject_key:env.subject_key
-      digest_opt
+    record_sample_hold st ~patch_id ~cable_id env digest_opt
   in
   let digest =
     match digest_opt with
@@ -2064,6 +2093,27 @@ let decode_digest_row ~section i row =
   let+ digest = require_non_blank_string ~ctx:rctx rf "digest" in
   ((patch_id, cable_id, subject_key), digest)
 
+let decode_held_input i row =
+  let ctx = Printf.sprintf "sample_hold_digests[%d]" i in
+  let* fields = expect_json_assoc ~ctx row in
+  let* key, latest_revision =
+    decode_digest_row ~section:"sample_hold_digests" i (`Assoc (List.remove_assoc "goal_phases" fields)) in
+  let* goal_phases = match List.assoc_opt "goal_phases" fields with
+    | None -> Ok []
+    | Some raw ->
+        let* phases = expect_json_assoc ~ctx:(ctx ^ ".goal_phases") raw in
+        let rec read acc = function
+          | [] -> Ok (List.rev acc)
+          | (label, value) :: rest ->
+              let* digest = expect_json_string ~ctx value in
+              match Patchbay_signal.goal_phase_of_string label with
+              | Some phase when not (is_blank digest) && not (List.mem_assoc phase acc) ->
+                  read ((phase, digest) :: acc) rest
+              | Some _ | None -> Error (ctx ^ ": invalid or repeated Goal phase " ^ label)
+        in read [] phases
+  in
+  Ok (key, {latest_revision; goal_phases})
+
 let decode_cable_activity_row i row =
   let rctx = Printf.sprintf "cable_activity[%d]" i in
   let* rf = expect_json_assoc ~ctx:rctx row in
@@ -2181,16 +2231,17 @@ let build_unique_group_map ~section ~keep_value rows =
   in
   loop [] Group_map.empty rows
 
-let encode_digest_map map =
+let encode_digest_map entry map =
   Scoped_map.bindings map
-  |> List.map (fun ((patch_id, cable_id, subject_key), digest) ->
+  |> List.map (fun ((patch_id, cable_id, subject_key), value) ->
+         let digest, extra = entry value in
          `Assoc
-           [
+           ([
              ("patch_id", `String patch_id);
              ("cable_id", `String cable_id);
              ("subject_key", `String subject_key);
              ("digest", `String digest);
-           ])
+           ] @ extra))
 
 (* 2: a module address is its jack string and a fact names a closed Task
    transition or Goal phase. *)
@@ -2363,8 +2414,14 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
                       slots) );
              ])
   in
-  let digests = encode_digest_map st.sample_hold_digests in
-  let announcements = encode_digest_map st.stall_announcements in
+  let digests = encode_digest_map (fun held ->
+    let extra = match held.goal_phases with
+      | [] -> []
+      | phases ->
+          ["goal_phases", `Assoc (List.map (fun (phase, digest) ->
+            Patchbay_signal.goal_phase_to_string phase, `String digest) phases)] in
+    held.latest_revision, extra) st.sample_hold_digests in
+  let announcements = encode_digest_map (fun d -> d, []) st.stall_announcements in
   let activity =
     Cable_map.bindings st.cable_activity
     |> List.map (fun ((patch_id, cable_id), (entry : cable_activity_entry)) ->
@@ -2497,8 +2554,7 @@ let state_of_yojson j =
   let* digest_rows = require_list ~ctx fields "sample_hold_digests" in
   let* digests =
     map_result_indexed
-      (decode_digest_row ~section:"sample_hold_digests")
-      digest_rows
+      decode_held_input digest_rows
   in
   let* announcement_rows = require_list ~ctx fields "stall_announcements" in
   let* announcements =

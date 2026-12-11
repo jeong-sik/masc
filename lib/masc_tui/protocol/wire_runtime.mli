@@ -487,14 +487,14 @@ type runtime_resolved_snapshot = {
 }
 
 val decode_runtime_resolved :
-  Yojson.Safe.t -> (runtime_resolved_snapshot, string) result
-
-val decode_runtime_standings :
   Yojson.Safe.t ->
-  ((string * Wire_runtime_standing.t) list, string) result
-(** Each runtime's [standing] in GraphQL [Query.runtimeResolved], keyed by runtime
-    id: what the server proved about calling it now (RFC D4). A runtime whose
-    standing this client cannot read fails the read. *)
+  (runtime_resolved_snapshot * (string * Wire_runtime_standing.t) list, string)
+  result
+(** Reads GraphQL [Query.runtimeResolved] with one parse. The second part is
+    each runtime's [standing], keyed by runtime id: what the server proved
+    about calling it now (RFC D4). The default runtime's row comes first when
+    the list does not hold it. A runtime whose standing, credential state or
+    transport this client cannot read fails the whole read. *)
 
 (** {1 Human Provider & Runtime Slot Aliases} *)
 

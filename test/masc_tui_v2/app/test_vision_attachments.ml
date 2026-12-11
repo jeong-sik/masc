@@ -538,7 +538,7 @@ let test_runtime_caps_and_media_failover_purge () =
   in
   match Wire_runtime.decode_runtime_resolved resolved_json with
   | Error err -> fail ("decode_runtime_resolved failed: " ^ err)
-  | Ok snap ->
+  | Ok (snap, _) ->
       check int "2 runtimes decoded" 2 (List.length snap.runtimes);
       let r0 = List.nth snap.runtimes 0 in
       let r1 = List.nth snap.runtimes 1 in

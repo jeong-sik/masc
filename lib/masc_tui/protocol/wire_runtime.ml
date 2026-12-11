@@ -1535,8 +1535,9 @@ type runtime_resolved_snapshot = {
 }
 
 (* The Runtime screen's read of [Query.runtimeResolved]. One GraphQL answer
-   gives the runtimes and lanes ([decode_runtime_resolved]) and each runtime's
-   standing ([decode_runtime_standings]). *)
+   gives the runtimes and lanes and each runtime's standing, and
+   [decode_runtime_resolved] reads them with one atdgen parse: an enum value
+   this client does not know fails the whole read, never half of it. *)
 let runtime_resolved_graphql json =
   let* data = Planning_graphql_normalize.extract_normalized_data json in
   let* (root : Runtime_resolved_graphql_t.query_root) =
@@ -1565,7 +1566,11 @@ let transport_token : Runtime_resolved_graphql_t.transport -> string = function
   | Runtime_resolved_graphql_t.Http -> "http"
   | Runtime_resolved_graphql_t.Cli -> "cli"
 
-let runtime_option_of_graphql ~default_route
+(* [default_runtime] is the runtime the default route enters on. The route
+   itself may name a lane, so a runtime is the default by this id and not by
+   the route string. *)
+let runtime_option_of_graphql
+    ~(default_runtime : Runtime_resolved_graphql_t.runtime option)
     (r : Runtime_resolved_graphql_t.runtime) : runtime_option =
   {
     id = r.runtime_id;
@@ -1576,8 +1581,8 @@ let runtime_option_of_graphql ~default_route
     transport = Some (transport_token r.transport);
     is_local = r.is_local;
     is_default =
-      (match default_route with
-       | Some d -> String.equal d r.runtime_id
+      (match default_runtime with
+       | Some d -> String.equal d.runtime_id r.runtime_id
        | None -> false);
     credential_state = Some (credential_state_of_graphql r.credential_state);
     supports_image_input = Some r.supports_image_input;
@@ -1621,10 +1626,9 @@ let rec failover_lanes_of_graphql = function
       let* rest = failover_lanes_of_graphql rest in
       Ok (lane :: rest)
 
-let decode_runtime_resolved json =
-  let* r = runtime_resolved_graphql json in
+let decode_runtime_resolved_snapshot
+    (r : Runtime_resolved_graphql_t.runtime_resolved) =
   let* lanes = failover_lanes_of_graphql r.lanes in
-  let default_route = r.default_route in
   let media =
     if Option.is_some r.media.vision_reader
        || Option.is_some r.media.image_generator
@@ -1641,10 +1645,14 @@ let decode_runtime_resolved json =
     {
       generated_at_iso = r.generated_at;
       config_path = r.config_path;
-      default_route;
+      default_route = r.default_route;
       lanes;
-      runtimes = List.map (runtime_option_of_graphql ~default_route) r.runtimes;
-      provider_admission = List.filter_map provider_admission_of_graphql r.runtimes;
+      runtimes =
+        List.map
+          (runtime_option_of_graphql ~default_runtime:r.default_runtime)
+          r.runtimes;
+      provider_admission =
+        List.filter_map provider_admission_of_graphql r.runtimes;
       media;
     }
 
@@ -1693,8 +1701,8 @@ let standing_of_graphql (s : Runtime_resolved_graphql_t.standing) :
 
 (* The default runtime's row comes first and only when the list does not
    already hold it. *)
-let decode_runtime_standings json =
-  let* r = runtime_resolved_graphql json in
+let runtime_standings_of_graphql
+    (r : Runtime_resolved_graphql_t.runtime_resolved) =
   let row (rt : Runtime_resolved_graphql_t.runtime) =
     (rt.runtime_id, standing_of_graphql rt.standing)
   in
@@ -1707,7 +1715,12 @@ let decode_runtime_standings json =
         then []
         else [ row rt ]
   in
-  Ok (from_default @ from_list)
+  from_default @ from_list
+
+let decode_runtime_resolved json =
+  let* r = runtime_resolved_graphql json in
+  let* snapshot = decode_runtime_resolved_snapshot r in
+  Ok (snapshot, runtime_standings_of_graphql r)
 
 let is_hex_char = function
   | '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' -> true

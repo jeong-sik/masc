@@ -4078,33 +4078,47 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
   Alcotest.(check (list string)) "pending molt categories" [ "fact"; "lesson" ]
     mi.librarian_molt.pending_molt_categories;
   (* 3. Wire_runtime provider_id + declared_reasoning_effort + @effort label *)
-  let res =
+  let qwen =
+    resolved_runtime_json ~id:"ollama_cloud.qwen3-high"
+      ~provider_id:"ollama_cloud" ~provider:"Ollama Cloud" ~model:"qwen3-coder"
+      ~effort:"high"
+      ~admission:
+        (`Assoc
+          [ "declaredMax", `Int 4
+          ; "enforcedForRuntime", `Bool true
+          ; ( "slots"
+            , `Assoc
+                [ "maxSlots", `Int 4
+                ; "active", `Int 4
+                ; "available", `Int 0
+                ; "queueLength", `Int 20
+                ] )
+          ])
+      ()
+  in
+  let other =
+    resolved_runtime_json ~id:"other.model" ~provider_id:"other"
+      ~provider:"Other" ~model:"m" ()
+  in
+  (* [primary] is a lane, so the default route names no runtime; the default
+     runtime is the lane's head. *)
+  let res, _ =
     expect_ok "runtime admission"
       (Wire_runtime.decode_runtime_resolved
          (runtime_resolved_answer ~default_route:(`String "primary")
+            ~default_runtime:qwen
             ~lanes:
               [ resolved_lane_json ~id:"primary" ~declared:true
                   [ "ollama_cloud.qwen3-high" ] ]
-            ~runtimes:
-              [ resolved_runtime_json ~id:"ollama_cloud.qwen3-high"
-                  ~provider_id:"ollama_cloud" ~provider:"Ollama Cloud"
-                  ~model:"qwen3-coder" ~effort:"high"
-                  ~admission:
-                    (`Assoc
-                      [ "declaredMax", `Int 4
-                      ; "enforcedForRuntime", `Bool true
-                      ; ( "slots"
-                        , `Assoc
-                            [ "maxSlots", `Int 4
-                            ; "active", `Int 4
-                            ; "available", `Int 0
-                            ; "queueLength", `Int 20
-                            ] )
-                      ])
-                  ()
-              ]
-            ()))
+            ~runtimes:[ qwen; other ] ()))
   in
+  Alcotest.(check (list string))
+    "a lane as the default route marks its head runtime as the default"
+    [ "ollama_cloud.qwen3-high" ]
+    (List.filter_map
+       (fun (r : Wire_runtime.runtime_option) ->
+         if r.is_default then Some r.id else None)
+       res.runtimes);
   let rt0 = List.hd res.runtimes in
   Alcotest.(check string) "provider_id preserved" "ollama_cloud" rt0.provider_id;
   Alcotest.(check (option string)) "declared_reasoning_effort decoded"
@@ -6093,7 +6107,7 @@ let test_account_cost_state_credit_and_quota () =
          true (has_sub 0)
    | Ok _ -> Alcotest.fail "expected unknown credential_state to be rejected");
   (* decode_runtime_resolved decodes runtime_option credential_state & is_local *)
-  let resolved_dec =
+  let resolved_dec, _ =
     expect_ok "decode_runtime_resolved credential_state & is_local"
       (Wire_runtime.decode_runtime_resolved
          (runtime_resolved_answer ~config_path:(`String "config/runtime.toml")
@@ -10856,8 +10870,9 @@ let test_layer2_keeper_diagnostics_runtime_standings_and_observer () =
       ()
   in
   let standings =
-    expect_ok "decode_runtime_standings"
-      (Wire_runtime.decode_runtime_standings resolved_json)
+    snd
+      (expect_ok "decode_runtime_resolved standings"
+         (Wire_runtime.decode_runtime_resolved resolved_json))
   in
   Alcotest.(check (list string)) "one standing per runtime id"
     [ "rt-quota"; "rt-refused"; "rt-attempt"; "rt-ok" ]
@@ -10874,7 +10889,7 @@ let test_layer2_keeper_diagnostics_runtime_standings_and_observer () =
         (Wire_runtime_standing.holds_calls_back (List.assoc id standings)))
     [ "rt-quota", true; "rt-refused", true; "rt-attempt", true; "rt-ok", false ];
   let rejects label json =
-    match Wire_runtime.decode_runtime_standings json with
+    match Wire_runtime.decode_runtime_resolved json with
     | Ok _ -> Alcotest.failf "%s: expected the read to fail" label
     | Error _ -> ()
   in
@@ -10891,6 +10906,30 @@ let test_layer2_keeper_diagnostics_runtime_standings_and_observer () =
          (resolved_runtime_json ~omit:[ "standing" ] ~id:"rt-d"
             ~provider_id:"p" ~provider:"P" ~model:"m" ())
        ~runtimes:[] ());
+  rejects "a transport this client cannot read"
+    (one_runtime
+       (resolved_runtime_json ~transport:"SSH" ~id:"rt-a" ~provider_id:"p"
+          ~provider:"P" ~model:"m" ()));
+  rejects "a credential state this client cannot read"
+    (one_runtime
+       (resolved_runtime_json ~credential_state:"BOGUS" ~id:"rt-a"
+          ~provider_id:"p" ~provider:"P" ~model:"m" ()));
+  rejects "a lane without candidates"
+    (runtime_resolved_answer
+       ~lanes:[ resolved_lane_json ~id:"empty" ~declared:true [] ]
+       ~runtimes:[] ());
+  Alcotest.(check (list string))
+    "a default runtime outside the list comes first" [ "rt-d"; "rt-a" ]
+    (List.map fst
+       (snd
+          (expect_ok "default runtime outside the list"
+             (Wire_runtime.decode_runtime_resolved
+                (runtime_resolved_answer
+                   ~default_runtime:
+                     (standing_runtime "rt-d" (resolved_standing_json "VERIFIED"))
+                   ~runtimes:
+                     [ standing_runtime "rt-a" (resolved_standing_json "VERIFIED") ]
+                   ())))));
 
   (* 3. Observer distinguishes chat_operation vs non-chat waiting inventory events *)
   let chat_ev_json =

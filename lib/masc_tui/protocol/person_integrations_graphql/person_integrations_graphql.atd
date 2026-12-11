@@ -1,0 +1,67 @@
+(* TUI read model for GraphQL [Query.personIntegrations].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [person_integrations_graphql_query.ml] and
+   [person_integrations_graphql_query.mli].
+
+   What the Accounts overlay lists for each provider a person may connect: how
+   they connect it, the models they may name, the models withheld with why, and
+   whether the runtime calls it. [calls] is a union, so a refusal always names
+   its reason. *)
+
+type connect_method = [
+  | Login <json name="LOGIN">
+  | Key <json name="KEY">
+] <ocaml repr="classic">
+
+type refusal = [
+  | Native_unpublished <json name="NATIVE_UNPUBLISHED">
+  | Native_tools_reach_other_homes <json name="NATIVE_TOOLS_REACH_OTHER_HOMES">
+  | Native_tools_reach_person_homes <json name="NATIVE_TOOLS_REACH_PERSON_HOMES">
+  | Person_homes_unread <json name="PERSON_HOMES_UNREAD">
+] <ocaml repr="classic">
+
+type withheld_reason = [
+  | Model_undeclared <json name="MODEL_UNDECLARED">
+  | Runtime_declaration_invalid <json name="RUNTIME_DECLARATION_INVALID">
+  | Missing_credential <json name="MISSING_CREDENTIAL">
+  | Invalid_credential <json name="INVALID_CREDENTIAL">
+  | Unsupported_runtime <json name="UNSUPPORTED_RUNTIME">
+  | Tools_not_declared <json name="TOOLS_NOT_DECLARED">
+  | Invalid_configuration <json name="INVALID_CONFIGURATION">
+  | Client_not_authenticated <json name="CLIENT_NOT_AUTHENTICATED">
+  | Client_not_started <json name="CLIENT_NOT_STARTED">
+  | Account_not_authorized <json name="ACCOUNT_NOT_AUTHORIZED">
+] <ocaml repr="classic">
+
+type withheld_model = {
+  model : string;
+  reason : withheld_reason;
+}
+
+type calls_allowed = {
+  allowed : bool;
+}
+
+type calls_refused = {
+  refusal : refusal;
+}
+
+type calls = [
+  | PersonIntegrationCallsAllowed <json name="PersonIntegrationCallsAllowed"> of calls_allowed
+  | PersonIntegrationCallsRefused <json name="PersonIntegrationCallsRefused"> of calls_refused
+] <ocaml repr="classic">
+
+type integration = {
+  integration_id <json name="integrationId"> : string;
+  display_name <json name="displayName"> : string;
+  connect : connect_method list;
+  models : string list;
+  withheld : withheld_model list;
+  calls : calls;
+}
+
+type query_root = {
+  person_integrations <json name="personIntegrations"> : integration list;
+}

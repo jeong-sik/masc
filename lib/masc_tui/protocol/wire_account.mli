@@ -1,16 +1,18 @@
 (** Strict fail-closed wire codecs for Multi-Account own-provider inspection
     and management endpoints:
     - [GET /api/v1/auth/provider-accounts]
-    - [GET /api/v1/auth/integrations]
     - [POST /api/v1/setup/accounts/verify]
     - [POST /api/v1/setup/accounts/key]
     - [PUT /api/v1/setup/accounts/key/:provider_account_id]
     - [DELETE /api/v1/setup/accounts/key/:provider_account_id]
     - [POST /api/v1/setup/accounts/login/:login_id/cancel]
 
-    Every decoder rejects non-object roots, non-array lists, non-object rows,
-    missing required fields, contradictory field combinations, and unknown enum
-    values without silent defaults or lossy filtering. *)
+    Every REST decoder rejects non-object roots, non-array lists, non-object
+    rows, missing required fields, contradictory field combinations, and
+    unknown enum values without silent defaults or lossy filtering. The
+    person-integrations read is GraphQL [Query.personIntegrations]: its
+    decoder parses with atdgen, so a missing field or an unknown enum value is
+    an [Error] there too. *)
 
 val auth_provider_accounts_path : string
 val auth_integrations_path : string
@@ -81,7 +83,7 @@ type provider_accounts_snapshot = {
 val decode_provider_accounts_snapshot :
   Yojson.Safe.t -> (provider_accounts_snapshot, string) result
 
-(** {1 Person Integrations ([GET /api/v1/auth/integrations])} *)
+(** {1 Person Integrations ([Query.personIntegrations])} *)
 
 type connect_method =
   | Connect_login
@@ -90,9 +92,25 @@ type connect_method =
 val equal_connect_method : connect_method -> connect_method -> bool
 val connect_method_to_string : connect_method -> string
 
+(** Why a model of an integration is withheld. [withheld_reason_to_string] is
+    the lower-case word the Accounts overlay prints. *)
+type withheld_reason =
+  | Withheld_model_undeclared
+  | Withheld_runtime_declaration_invalid
+  | Withheld_missing_credential
+  | Withheld_invalid_credential
+  | Withheld_unsupported_runtime
+  | Withheld_tools_not_declared
+  | Withheld_invalid_configuration
+  | Withheld_client_not_authenticated
+  | Withheld_client_not_started
+  | Withheld_account_not_authorized
+
+val withheld_reason_to_string : withheld_reason -> string
+
 type withheld_model = {
   model : string;
-  reason : string;
+  reason : withheld_reason;
 }
 
 type integration_refusal =

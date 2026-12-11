@@ -6213,7 +6213,8 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
                (match e.configuration with
                 | Some applied when applied.revision = d.revision && e.running && not e.stopping
                     && same_access e.source_access authority.reads_as
-                    && e.webhook_outputs = Lane_webhook_config.inbound_output_ids d.webhooks ->
+                    && List.equal String.equal e.webhook_outputs (Lane_webhook_config.inbound_output_ids d.webhooks)
+                    && List.equal String.equal e.webhook_actions (Lane_webhook_config.outbound_action_ids d.webhooks) ->
                     (* The count is outside the revision: the next pass of this
                        worker reads it. *)
                     e.max_exact_in_flight <- d.max_exact_in_flight;

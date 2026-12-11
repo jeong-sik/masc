@@ -949,6 +949,33 @@ let test_webhook_revoked_after_dns () =
       check int "neither credential was sent" 0 (List.length !posts);
       check int "no ordinary fallback" 0 (List.length !(worker.calls))))
 
+let test_reconcile_adds_and_removes_a_live_webhook_port () =
+  let ordinary ~enabled = "operator_authority=true\n" ^ declaration ~enabled in
+  with_webhook ~declaration:ordinary (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+    let directory = Filename.concat config_root "lane-addons" in
+    let replace bytes =
+      let current = Option.get (live_instance config) in
+      write (Filename.concat directory "composer.toml") bytes;
+      await clock (fun () ->
+        ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
+        match live_instance config with Some next -> not (String.equal next current) | None -> false) in
+    with_receiver accepted (fun posts ->
+      let send task =
+        let request_id = fire config (submitted ~task ~revision:"rev") in
+        await clock (fun () -> match ledger config request_id with
+          | Confirmed | Aborted -> true | Missing | Open -> false);
+        check closed "each chosen executor answered" Confirmed (ledger config request_id) in
+      send "ordinary-before-connection";
+      check int "the initial declared worker ran" 1 (List.length !(worker.calls));
+      replace (webhook_declaration ~enabled:true ());
+      send "admitted-webhook";
+      check int "same package, newly applied host port" 1 (List.length !posts);
+      check int "the worker did not also run" 1 (List.length !(worker.calls));
+      replace (ordinary ~enabled:true);
+      send "ordinary-after-removal";
+      check int "the removed host port was not reused" 1 (List.length !posts);
+      check int "the original worker action is available again" 2 (List.length !(worker.calls))))
+
 let test_person_keeper_uses_only_its_bound_connection () =
   let keeper = "outbound-person" and personal_key = "isolated person-only fixture key" in
   let source = "fixture-webhook-owner-run" in
@@ -1004,6 +1031,8 @@ let () =
             test_webhook_unknown_is_not_replayed
         ; test_case "the original grant is rechecked after address resolution" `Quick
             test_webhook_revoked_after_dns
+        ; test_case "reconciliation applies and removes the port without changing the package" `Quick
+            test_reconcile_adds_and_removes_a_live_webhook_port
         ; test_case "a personal Keeper signs through the actual installation owner" `Quick
             test_person_keeper_uses_only_its_bound_connection ] )
     ; ( "goal refresh", [ test_case "a named native observation survives both handoffs" `Quick

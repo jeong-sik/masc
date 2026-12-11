@@ -256,6 +256,11 @@ let read_png_blob ?max_bytes t reference =
   match kind with
   | Blob Png -> read_blob ?max_bytes t reference
   | Blob (Json | Wav) | Sequence -> Error "evidence is not a retained PNG blob"
+let read_wav_blob ?max_bytes t reference =
+  let* kind, _ = retained_address reference in
+  match kind with
+  | Blob Wav -> read_blob ?max_bytes t reference
+  | Blob (Json | Png) | Sequence -> Error "evidence is not a retained WAV blob"
 
 type blob_slice = { content : string; snapshot : Fs_compat.owned_regular_file_snapshot }
 let read_blob_slice ?snapshot t reference ~offset ~max_bytes = protect (fun () ->

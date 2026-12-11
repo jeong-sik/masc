@@ -459,6 +459,13 @@ let read_machine_screen ~store ~max_bytes screen =
   if Rgb_png.dimensions png = Some (screen.width, screen.height) && Rgb_png.has_complete_chunks png
   then Ok png
   else Error "machine screen blob is not the PNG its observation names"
+let read_machine_sound ~store ~max_bytes (range : Machine_observation_packet.Sound.range)
+    (wav : Machine_observation_packet.Sound_reference.wav) =
+  let* bytes = Lane_addon_store.read_wav_blob ~max_bytes store
+    { Lane_addon_types.uri = wav.uri; sha256 = Some wav.sha256 } in
+  match Machine_observation_packet.Wav.read bytes with
+  | Ok { rate; samples } when rate = range.rate && samples = range.samples -> Ok bytes
+  | Ok _ | Error _ -> Error "machine sound blob is not the WAV its observation names"
 let machine_capture ~store ~resolve_machine_output ~machine ~id =
   let* captured = resolve_machine_output machine in
   let* row = match List.filter (fun (row : Lane_addon_types.row) ->

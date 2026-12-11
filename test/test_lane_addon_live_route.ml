@@ -546,6 +546,31 @@ let tree root =
   List.sort String.compare
     (Array.fold_left (fun acc name -> go name acc) [] (Sys.readdir root))
 
+(* An attached worker for [machine]; [refresh] asks it to observe and waits
+   for the new observation to be published. *)
+let with_attached ~config ~clock ~sw ~base_path machine f =
+  let run ~detach =
+    let name = match machine with Masc.Machine_lane.Msx -> "masc_msx_screen" | Dos -> "masc_dos_screen" in
+    let snapshot () = Masc.Lane_addon_runtime.observation_for_export ~config
+      ~access:Sources.Unauthenticated ~name in
+    let refresh () =
+      let previous = match snapshot () with Ok (Some snapshot) -> snapshot.observation_seq | _ -> 0 in
+      let exports = (Masc.Lane_addon_runtime.tool_export_snapshot ~config ~access:Sources.Unauthenticated ~reserved:[]).exports in
+      let export = List.find (fun (export : Masc.Lane_addon_tool_export.t) -> export.tool.name=name) exports in
+      (match Masc.Lane_addon_runtime.dispatch ~config ~access:Sources.Operator_configuration
+        ~operation:Masc.Lane_addon_runtime.Observe (`Assoc ["instance_id",`String export.instance_id]) with
+       | Ok _ -> () | Error error -> fail (Masc.Lane_addon_runtime.error_to_string error));
+      let rec wait () = match snapshot () with
+        | Ok (Some snapshot) when snapshot.observation_seq > previous && not snapshot.refreshing -> ()
+        | _ -> Eio.Time.sleep clock 0.001; wait () in
+      wait () in
+    refresh ();
+    f ~refresh;
+    detach () in
+  match machine with
+  | Masc.Machine_lane.Msx -> Machine_worker_fixture.with_msx ~clock ~sw ~base_path (fun ~invoke:_ ~detach -> run ~detach)
+  | Dos -> Machine_worker_fixture.with_dos ~clock ~sw ~base_path (fun ~invoke:_ ~detach -> run ~detach)
+
 let test_live_route () =
   with_dir "lane-live-route-" (fun base_path ->
     Eio_main.run (fun env ->
@@ -562,29 +587,7 @@ let test_live_route () =
         let get ?(auth_headers = admin) ?headers target =
           dispatch_get ?headers ~sw ~clock ~state ~auth_headers target
         in
-        let with_attached machine f =
-          let run ~detach =
-            let name = match machine with Masc.Machine_lane.Msx -> "masc_msx_screen" | Dos -> "masc_dos_screen" in
-            let snapshot () = Masc.Lane_addon_runtime.observation_for_export ~config
-              ~access:Sources.Unauthenticated ~name in
-            let refresh () =
-              let previous = match snapshot () with Ok (Some snapshot) -> snapshot.observation_seq | _ -> 0 in
-              let exports = (Masc.Lane_addon_runtime.tool_export_snapshot ~config ~access:Sources.Unauthenticated ~reserved:[]).exports in
-              let export = List.find (fun (export : Masc.Lane_addon_tool_export.t) -> export.tool.name=name) exports in
-              (match Masc.Lane_addon_runtime.dispatch ~config ~access:Sources.Operator_configuration
-                ~operation:Masc.Lane_addon_runtime.Observe (`Assoc ["instance_id",`String export.instance_id]) with
-               | Ok _ -> () | Error error -> fail (Masc.Lane_addon_runtime.error_to_string error));
-              let rec wait () = match snapshot () with
-                | Ok (Some snapshot) when snapshot.observation_seq > previous && not snapshot.refreshing -> ()
-                | _ -> Eio.Time.sleep clock 0.001; wait () in
-              wait () in
-            refresh ();
-            f ~refresh;
-            detach () in
-          match machine with
-          | Masc.Machine_lane.Msx -> Machine_worker_fixture.with_msx ~clock ~sw ~base_path (fun ~invoke:_ ~detach -> run ~detach)
-          | Dos -> Machine_worker_fixture.with_dos ~clock ~sw ~base_path (fun ~invoke:_ ~detach -> run ~detach)
-        in
+        let with_attached = with_attached ~config ~clock ~sw ~base_path in
         let live = "/api/v1/lane-addons/live?source_kind=msx_capture" in
         eject_if_loaded ();
         let refused = get ~auth_headers:[] live in
@@ -1076,6 +1079,86 @@ enabled = true
                             check int "the retired stream cannot resume in the replacement workspace" 409
                               (get ~headers:[owner_header, operator_instance] operator target)))))))))))))
 
+(* GET /api/v1/lane-addons/live/sound.wav (RFC "The DOS and MSX viewers play
+   the sound each move made", check 9), read with a Player bearer: the
+   current mark's clip is the WAV file its frame names, a mark the machine
+   has moved past is a 409, and a silent or unrecorded sound is a 404. *)
+
+(* PIT channel 2 in mode 3 with count 1193 (1000 Hz), the speaker on, then a
+   wait for a key: test_dos_worker_sound's tone. The quiet one only waits. *)
+let w16 n = Printf.sprintf "%c%c" (Char.chr (n land 0xff)) (Char.chr ((n lsr 8) land 0xff))
+let tone_com =
+  "\xb0\xb6\xe6\x43" ^ "\xb8" ^ w16 1193 ^ "\xe6\x42\x88\xe0\xe6\x42"
+  ^ "\xe4\x61\x0c\x03\xe6\x61" ^ "\xb4\x00\xcd\x16" ^ "\xe4\x61\x24\xfc\xe6\x61" ^ "\xcd\x20"
+let quiet_com = "\xb4\x00\xcd\x16\xcd\x20"
+
+let test_sound_route () =
+  with_dir "lane-live-sound-" (fun base_path ->
+    Eio_main.run (fun env ->
+      Fs_compat.set_fs (Eio.Stdenv.fs env);
+      Fun.protect ~finally:(fun () -> Fs_compat.clear_fs (); Server_auth.clear_server_state ()) (fun () ->
+        Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
+          let player =
+            Masc_test_rbac_fixture.player_credential_headers
+              (Masc_test_rbac_fixture.issue_player_credential fx ~player_name:"invited-guest")
+          in
+          let state = Masc.Mcp_server.For_testing.create_state ~base_path in
+          let clock = (Eio.Stdenv.clock env :> float Eio.Time.clock_ty Eio.Resource.t) in
+          Eio.Time.with_timeout_exn clock 30. (fun () ->
+            Eio.Switch.run (fun sw ->
+              Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env) ~clock
+                ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
+                Masc.Lane_addon_runtime.For_testing.reset ();
+                let config = Masc.Workspace.default_config base_path in
+                let with_attached = with_attached ~config ~clock ~sw ~base_path in
+                let get target = dispatch_get ~sw ~clock ~state ~auth_headers:player target in
+                let frame source_kind =
+                  let answer = get ("/api/v1/lane-addons/live?source_kind=" ^ source_kind) in
+                  check int "the frame reads" 200 (status_of_response answer);
+                  body_json answer in
+                let sound frame = match member "sound" frame with
+                  | Some sound -> sound | None -> fail "every frame names its sound" in
+                let sound_of source_kind frame =
+                  get (Printf.sprintf "/api/v1/lane-addons/live/sound.wav?source_kind=%s&incarnation=%s&change_count=%d"
+                    source_kind (string_member "incarnation" frame) (int_member "change_count" frame)) in
+                eject_if_loaded ();
+                dos_eject_if_loaded ();
+                with_attached Masc.Machine_lane.Dos (fun ~refresh ->
+                  with_dos (fun ~dir ->
+                    dos_ok "load" (dos_load ~dir tone_com);
+                    refresh ();
+                    let toned = frame "dos_capture" in
+                    let clip = sound toned in
+                    check string "the tone is a clip" "clip" (string_member "kind" clip);
+                    let wav = match member "wav" clip with Some wav -> wav | None -> fail "a clip names its WAV" in
+                    let answer = sound_of "dos_capture" toned in
+                    check int "the current mark's clip is sent" 200 (status_of_response answer);
+                    let body = body_bytes answer in
+                    check string "the bytes are the WAV the frame names"
+                      (string_member "sha256" wav) (Agent_core_sha256.(to_hex (digest_string body)));
+                    check (list (option string)) "as audio/wav of its length, never cached or sniffed"
+                      [Some "audio/wav"; Some (string_of_int (String.length body)); Some "no-store"; Some "nosniff"]
+                      (List.map (fun name -> header_value name answer)
+                         ["content-type"; "content-length"; "cache-control"; "x-content-type-options"]);
+                    dos_ok "step" (Dos_lane.step ~who ~steps:100_000 ~until_ready:false);
+                    refresh ();
+                    check bool "the step moved the mark" true
+                      (int_member "change_count" (frame "dos_capture") > int_member "change_count" toned);
+                    check int "a mark the machine moved past is a conflict" 409
+                      (status_of_response (sound_of "dos_capture" toned)));
+                  with_dos (fun ~dir ->
+                    dos_ok "load" (dos_load ~dir quiet_com);
+                    refresh ();
+                    let quiet = frame "dos_capture" in
+                    check string "the quiet program is silent" "silent" (string_member "kind" (sound quiet));
+                    check int "a silent mark has no clip" 404 (status_of_response (sound_of "dos_capture" quiet))));
+                with_attached Masc.Machine_lane.Msx (fun ~refresh ->
+                  with_machine (fun ~dir:_ ~ledger_dir:_ ->
+                    refresh ();
+                    let msx = frame "msx_capture" in
+                    check string "MSX records no sound" "off" (string_member "kind" (sound msx));
+                    check int "so its mark has no clip" 404 (status_of_response (sound_of "msx_capture" msx)))))))))))
+
 let () =
   run "lane addon live route"
     [ ( "change counter"
@@ -1098,5 +1181,6 @@ let () =
         ; test_case "the play seat reads the last DOS observation" `Quick
             test_seat_reads_the_last_dos_observation
         ; test_case "machine viewers follow publications without advancing MSX" `Quick
-            test_the_machine_stream_is_passive ] )
+            test_the_machine_stream_is_passive
+        ; test_case "the sound route sends the current mark's clip" `Quick test_sound_route ] )
     ]

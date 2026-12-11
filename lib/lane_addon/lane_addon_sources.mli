@@ -38,6 +38,13 @@ val read_machine_screen :
 (** The PNG bytes of the screen's [lane-png:] blob. Any other reference, or
     bytes that are not a complete PNG of the size the observation names, is an
     error. *)
+val read_machine_sound :
+  store:Lane_addon_store.t -> max_bytes:int ->
+  Machine_observation_packet.Sound.range -> Machine_observation_packet.Sound_reference.wav ->
+  (string, string) result
+(** The WAV file of a clip's [lane-wav:] blob. Any other reference, or a file
+    whose header does not name the clip's rate and sample count, is an
+    error. *)
 val offers : Lane_id.builtin -> kind list
 (** The source kinds a built-in lane offers a binding. [parse] accepts a
     [browser_document] source only from a Browser Lane backend listed here. *)

@@ -116,6 +116,8 @@ module Code = struct
   type lane_addon =
     | Invalid_machine_stream
     | Machine_observation_unavailable
+    | Machine_mark_superseded
+    | Machine_sound_absent
   [@@deriving enumerate]
 
   type ide =
@@ -455,6 +457,8 @@ module Code = struct
   let lane_addon_to_string = function
     | Invalid_machine_stream -> "invalid_machine_stream"
     | Machine_observation_unavailable -> "machine_observation_unavailable"
+    | Machine_mark_superseded -> "machine_mark_superseded"
+    | Machine_sound_absent -> "machine_sound_absent"
 
   let ide_to_string = function
     | Invalid_codebase -> "invalid_codebase"
@@ -773,6 +777,8 @@ module Code = struct
   let lane_addon_default_status : lane_addon -> Httpun.Status.t = function
     | Invalid_machine_stream -> `Bad_request
     | Machine_observation_unavailable -> `Service_unavailable
+    | Machine_mark_superseded -> `Conflict
+    | Machine_sound_absent -> `Not_found
 
   let ide_default_status : ide -> Httpun.Status.t = function
     | Invalid_codebase

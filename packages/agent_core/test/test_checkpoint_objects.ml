@@ -1854,9 +1854,8 @@ let test_a_tail_is_the_end_of_what_a_load_reads () =
     ; 2 * segment; (2 * segment) + 1; closed - 2; closed - 1; closed; closed + 1; 10_000 ]
 ;;
 
-(* A tail reads the header objects, the bundles it returns, the open
-   messages, and a segment only when the boundary is in it or before it --
-   plus the segment before the boundary's when the boundary turn opens one. *)
+(* A tail reads the header objects, every segment for its turns' counts,
+   the bundles it returns and the open messages: each object once. *)
 let test_a_tail_reads_only_what_it_returns () =
   let store, _plans, _messages, plan = tail_fixture () in
   let head = head_of plan in
@@ -1872,17 +1871,17 @@ let test_a_tail_reads_only_what_it_returns () =
     let (_ : Checkpoint.t * O.tail_base) = tail_ok ~read_object:counted ~from head in
     !reads
   in
-  let header_and_open = 2 + 2 in
-  Alcotest.(check int) "only the open turn" header_and_open (reads_from closed);
-  Alcotest.(check int) "the last closed turn" (header_and_open + 1) (reads_from (closed - 2));
-  Alcotest.(check int) "every turn the head names, and no segment"
-    (header_and_open + head_turns)
+  let header_open_and_segments = 2 + 2 + 2 in
+  Alcotest.(check int) "only the open turn" header_open_and_segments (reads_from closed);
+  Alcotest.(check int) "the last closed turn" (header_open_and_segments + 1) (reads_from (closed - 2));
+  Alcotest.(check int) "every turn the head names"
+    (header_open_and_segments + head_turns)
     (reads_from (closed - (2 * head_turns)));
-  Alcotest.(check int) "the last segment's last turn: that segment and its one bundle"
-    (header_and_open + 1 + 1 + head_turns)
+  Alcotest.(check int) "the last segment's last turn"
+    (header_open_and_segments + 1 + head_turns)
     (reads_from (closed - (2 * head_turns) - 2));
-  Alcotest.(check int) "the last segment's first turn: the segment before it for the base chain"
-    (header_and_open + 2 + O.turns_per_segment + head_turns)
+  Alcotest.(check int) "the last segment's first turn"
+    (header_open_and_segments + O.turns_per_segment + head_turns)
     (reads_from (2 * O.turns_per_segment))
 ;;
 
@@ -1987,8 +1986,10 @@ let with_turn_chain head_bytes ~index chain =
     if String.equal name "history" then name, edit_history value else name, value)
 ;;
 
-(* What a tail does not reach may be absent; what it reads must be stored and
-   must continue the chain it starts from. *)
+(* A bundle before the base may be absent. Every segment must be stored and
+   hold the messages the head counts in the segments, wherever the boundary
+   is; what the tail reads must be stored and continue the chain it starts
+   from. *)
 let test_a_tail_refuses_only_damage_it_reads () =
   let store, _plans, _messages, plan = tail_fixture () in
   let head = head_of plan in
@@ -2031,8 +2032,8 @@ let test_a_tail_refuses_only_damage_it_reads () =
   in
   Alcotest.(check bool) "a segment chain its turns do not give, read through" true
     (tail_error ~read_object:(read store) ~from:(head_start - 2) segment_changed = `Segment_invalid);
-  Alcotest.(check bool) "a segment chain the head's turns do not continue" true
-    (tail_error ~read_object:(read store) ~from:head_start segment_changed = `Turn_mismatch);
+  Alcotest.(check bool) "a segment chain the segments do not end at, from where they end" true
+    (tail_error ~read_object:(read store) ~from:head_start segment_changed = `Segment_invalid);
   let with_segment_messages count =
     head_of_bytes
       (with_head_edited plan.head_bytes (fun (name, value) ->
@@ -2058,7 +2059,15 @@ let test_a_tail_refuses_only_damage_it_reads () =
          true
          (tail_error ~read_object:(read store) ~from (with_segment_messages count)
           = `Segment_invalid))
-    [ head_start - 6, -1; head_start - 6, 0; head_start + 6, 6 ];
+    [ head_start - 6, -1
+    ; head_start - 6, 0
+    ; head_start + 6, 6
+    ; O.turns_per_segment, -1
+    ; O.turns_per_segment, 0
+    ; head_start + 6, head_start + 2
+    ; head_start + 6, closed - 2
+    ; head_start - 6, closed
+    ];
   let store, _plans, _messages, plan = tail_fixture () in
   let head = head_of plan in
   let last_bundle = (List.nth head.history.turns (turns - 1)).bundle in
@@ -2090,11 +2099,11 @@ let test_a_tail_refuses_only_damage_it_reads () =
   in
   Hashtbl.remove store first_segment;
   let segment = 2 * O.turns_per_segment in
-  let (_ : Checkpoint.t * O.tail_base) =
-    tail_ok ~read_object:(read store) ~from:(segment + 2) head
-  in
-  Alcotest.(check bool) "a missing segment whose last chain the boundary starts from" true
-    (tail_error ~read_object:(read store) ~from:segment head = `Object_missing)
+  List.iter
+    (fun from ->
+       Alcotest.(check bool) (Printf.sprintf "a missing segment before the base, from %d" from) true
+         (tail_error ~read_object:(read store) ~from head = `Object_missing))
+    [ segment; segment + 2; closed ]
 ;;
 
 (* ── Saving onto a tail ── *)

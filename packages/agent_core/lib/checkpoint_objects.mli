@@ -367,19 +367,22 @@ val load_proven
     so [from] at or below 0 reads every closed turn; [from] at or past the
     closed messages reads only the open ones.
 
-    It reads the head's turns first and a turn segment only when the turns
-    after it all start past [from], plus the segment before the boundary's
-    when the boundary turn opens a segment, for the chain it starts from.
-    Every object read gets {!load}'s digest and decode checks. The chain is
-    stepped from the base through every closed message returned and compared
-    with each turn's chain and with the segment chain the head names, and
-    the first segment, when it is read, must start at message 0.
+    It reads every turn segment the head names, back to the first, and the
+    bundles of the closed turns from the boundary on. Every object read gets
+    {!load}'s digest and decode checks. The segments' turns must hold the
+    messages the head counts in them, so the first segment starts at message
+    0; when the boundary is in the head's turns, the last segment must also
+    end at the chain the head names. The chain is stepped from the base
+    through every closed message returned and compared with each turn's
+    chain and with the segment chain the head names.
 
-    Objects before the base are not read, so this does not prove they are
-    stored. The base is the head's word for them: its count comes from the
-    head's counts and its chain from the turn before it, checked only by
-    stepping the tail's closed turns from it. With no closed turn in the
-    tail it is not checked at all.
+    Bundles before the base are not read, so this does not prove they are
+    stored or hold the messages their turns count. The base's count is the
+    sum of the turn counts the head and its segments name before the
+    boundary. Its chain is the one they name for the turn before it, checked
+    only by stepping the tail's closed turns from it; with no closed turn in
+    the tail it is checked only against the segments when it is where the
+    segments end.
 
     The returned value's messages are the tail's and its other fields the
     header's, with the proof of [head] for those messages: its base

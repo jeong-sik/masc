@@ -433,23 +433,43 @@ type proof_encoding =
   | Encoded_by_this_build
   | Stored_bytes
 
+(* Where a tail starts: the closed messages before it and the chain through
+   them. A whole history starts at message 0 and [chain_start]. *)
+type tail_base =
+  { base_messages : int
+  ; base_chain : chain
+  }
+
+let whole = { base_messages = 0; base_chain = chain_start }
+
+(* The proof's messages are the head's from [proof_base] on: the caller
+   holds a tail of the history, or the whole of it from [whole]. *)
 type proof =
   { proof_content : digest
   ; proof_chain : chain  (** over every message the proven head holds *)
   ; proof_encoding : proof_encoding
   ; decoded_encoding : decoded_encoding
+  ; proof_base : tail_base
   ; proof_messages : Types.message Weak.t
   }
 
-let proof_of ~content ~chain ~encoding ~decoded_encoding (messages : Types.message array) =
+let proof_of ~content ~chain ~encoding ~decoded_encoding ~base (messages : Types.message array) =
   let held = Weak.create (Array.length messages) in
   Array.iteri (fun index message -> Weak.set held index (Some message)) messages;
-  { proof_content = content; proof_chain = chain; proof_encoding = encoding; decoded_encoding; proof_messages = held }
+  { proof_content = content
+  ; proof_chain = chain
+  ; proof_encoding = encoding
+  ; decoded_encoding
+  ; proof_base = base
+  ; proof_messages = held
+  }
 ;;
 
 let proof_encoding proof = proof.proof_encoding
 
-let proof_message_count proof = Weak.length proof.proof_messages
+let proof_base proof = proof.proof_base
+
+let proof_message_count proof = proof.proof_base.base_messages + Weak.length proof.proof_messages
 
 type plan =
   { objects : (digest * string) list
@@ -702,7 +722,7 @@ let plan_save memo ?previous ?(absent = []) boundary (cp : Checkpoint_types.t) =
     ; head_bytes = Yojson.Safe.to_string (head_json head)
     ; head
     ; content
-    ; written = proof_of ~content ~chain:chains.(length) ~encoding ~decoded_encoding messages
+    ; written = proof_of ~content ~chain:chains.(length) ~encoding ~decoded_encoding ~base:whole messages
     }
 ;;
 
@@ -1296,15 +1316,10 @@ let load_proven ~read_object head =
   let+ checkpoint = load_read_only ~read_object head in
   checkpoint,
   proof_of ~content:(head_content_digest head) ~chain:(history_chain head.history)
-    ~encoding:Stored_bytes ~decoded_encoding:Same_as_held (Array.of_list checkpoint.messages)
+    ~encoding:Stored_bytes ~decoded_encoding:Same_as_held ~base:whole (Array.of_list checkpoint.messages)
 ;;
 
 (* ── Reading the tail ─────────────────────────────────────── *)
-
-type tail_base =
-  { base_messages : int
-  ; base_chain : chain
-  }
 
 (* Turns taken from a newest-first list, whose newest ends at [end_], while
    the boundary reached is still past [from]. [Reached] stops at the first
@@ -1472,7 +1487,10 @@ let load_tail ~read_object ~from head =
       head.history.open_messages
   in
   let+ header = decode_header ~system_prompt ~tools head in
-  { header with messages = List.rev_append rev_messages open_messages }, base
+  let messages = List.rev_append rev_messages open_messages in
+  ( { header with messages }
+  , proof_of ~content:(head_content_digest head) ~chain:(history_chain head.history)
+      ~encoding:Stored_bytes ~decoded_encoding:Same_as_held ~base (Array.of_list messages) )
 ;;
 
 (* ── Closing the open turn ──────────────────────────────── *)
@@ -1550,7 +1568,7 @@ let onto_error_to_string = function
 (* How many of [messages] are, position by position, the messages [proof]
    holds. *)
 let proven_prefix proof (messages : Types.message array) =
-  let limit = min (proof_message_count proof) (Array.length messages) in
+  let limit = min (Weak.length proof.proof_messages) (Array.length messages) in
   let rec count index =
     if index < limit
        && (match Weak.get proof.proof_messages index with
@@ -1580,7 +1598,7 @@ let digest_onto_error_to_string = function
    first message that is not the proof's, so trying a proof that does not
    cover the checkpoint costs about one comparison. *)
 let after_proven proof messages =
-  let held = proof_message_count proof in
+  let held = Weak.length proof.proof_messages in
   let rec walk index messages =
     if index = held
     then Some messages
@@ -1595,11 +1613,9 @@ let after_proven proof messages =
   walk 0 messages
 ;;
 
-(* The proof's chain covers its messages, so a checkpoint that begins with
-   all of them continues that chain over the messages after them. Only those
-   are encoded. A shorter proven prefix would need the chain at a position
-   inside the proof, which the proof does not hold. *)
-let digest_after_proven proof newer (cp : Checkpoint_types.t) =
+(* The content digest of a head with [cp]'s header whose history is [chain]
+   stepped over [messages]: only those messages are encoded. *)
+let digest_over ~chain messages (cp : Checkpoint_types.t) =
   let* (before_messages, after_messages), _decoded_header =
     Checkpoint_codec.validated_fields_around_messages cp
   in
@@ -1612,7 +1628,7 @@ let digest_after_proven proof newer (cp : Checkpoint_types.t) =
       let* entry = encoded_entry message in
       chain_over (chain_step chain entry.digest) rest
   in
-  let* chain = chain_over proof.proof_chain newer in
+  let* chain = chain_over chain messages in
   let header_objects =
     { system_prompt = fst (object_of_json system_prompt_json)
     ; tools = fst (object_of_json tools_json)
@@ -1620,6 +1636,12 @@ let digest_after_proven proof newer (cp : Checkpoint_types.t) =
   in
   Ok (content_digest_of ~header_bytes:(content_header_bytes ~header_json ~header_objects) ~chain)
 ;;
+
+(* The proof's chain covers its messages, so a checkpoint that begins with
+   all of them continues that chain over the messages after them. Only those
+   are encoded. A shorter proven prefix would need the chain at a position
+   inside the proof, which the proof does not hold. *)
+let digest_after_proven proof newer cp = digest_over ~chain:proof.proof_chain newer cp
 
 let content_digest_onto proof (cp : Checkpoint_types.t) =
   match after_proven proof cp.messages, proof.proof_encoding with
@@ -1633,7 +1655,7 @@ let content_digest_onto proof (cp : Checkpoint_types.t) =
    digests are the digests this build gives them: a chain step hashes the
    chain before it with the message's digest. *)
 let confirm_proof proof (cp : Checkpoint_types.t) =
-  let* full = content_digest (create_memo ()) cp in
+  let* full = digest_over ~chain:proof.proof_base.base_chain cp.messages cp in
   let confirmed =
     match after_proven proof cp.messages, proof.proof_encoding with
     | None, (Encoded_by_this_build | Stored_bytes) -> None
@@ -1726,8 +1748,10 @@ let plan_onto ~read_object ~onto ?(absent = []) proof boundary (cp : Checkpoint_
   else (
     let messages = Array.of_list cp.messages in
     let length = Array.length messages in
+    (* [proven] counts the checkpoint's messages, which start at the proof's
+       base; the head's positions count from its first message. *)
     let proven = proven_prefix proof messages in
-    match find_onto_start history ~count ~proven with
+    match find_onto_start history ~count ~proven:(proof.proof_base.base_messages + proven) with
     | Error refusal -> refused refusal
     | Ok start ->
       let unencodable result = Result.map_error (fun error -> Onto_unencodable error) result in
@@ -1845,6 +1869,8 @@ let plan_onto ~read_object ~onto ?(absent = []) proof boundary (cp : Checkpoint_
         ; head_bytes = Yojson.Safe.to_string (head_json head)
         ; head
         ; content
-        ; written = proof_of ~content ~chain ~encoding:proof.proof_encoding ~decoded_encoding messages
+        ; written =
+            proof_of ~content ~chain ~encoding:proof.proof_encoding ~decoded_encoding
+              ~base:proof.proof_base messages
         })
 ;;

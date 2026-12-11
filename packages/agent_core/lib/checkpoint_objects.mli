@@ -137,19 +137,35 @@ type memo
 
 val create_memo : unit -> memo
 
+(** Where a tail starts: the closed messages before it and the chain through
+    them. *)
+type tail_base =
+  { base_messages : int
+  ; base_chain : chain
+  }
+
 (** What a load or a save knows about the head it read or wrote: that head's
-    content digest, the chain over its messages and, one per position, the
-    messages the caller holds for it. {!load_proven} makes one for the messages it returns, and a plan for
-    the checkpoint it was given ([written]). Nothing else makes one, so
-    a proof's messages are the decode of the bytes the head names or the
-    source of those bytes.
+    content digest, the chain over its messages, its base, and, one per
+    position from the base on, the messages the caller holds for it.
+    {!load_proven} makes one for the whole history it returns, {!load_tail}
+    for a tail of it, and a plan for the checkpoint it was given
+    ([written]), with the base of the proof it was planned onto. Nothing else
+    makes one, so a proof's messages are the decode of the bytes the head
+    names or the source of those bytes.
 
     A proof holds its messages weakly. It keeps none of them, or the fields
     a writer drops from them, alive: it costs a word per message. *)
 type proof
 
-(** The number of messages the proven head holds. *)
+(** The number of messages the proven head holds, those before the base
+    included. *)
 val proof_message_count : proof -> int
+
+(** The messages before the proof's first: none and {!chain_start} for a
+    proof of a whole history. The checkpoints a proof is used with begin
+    at its base: their first message is the head's message at
+    [base_messages]. *)
+val proof_base : proof -> tail_base
 
 (** Whether a proof's chain is over the bytes this build encodes for its
     messages. {!plan_save} gives [Encoded_by_this_build] when every entry
@@ -219,10 +235,13 @@ type digest_onto_error =
 
 val digest_onto_error_to_string : digest_onto_error -> string
 
-(** [content_digest_onto proof checkpoint] is {!content_digest} of
-    [checkpoint] with a fresh memo when it begins with every message [proof] holds
-    and [proof] is {!Encoded_by_this_build}. The proof's chain covers those
-    messages, so only the messages after them are encoded; nothing is read.
+(** [content_digest_onto proof checkpoint] is the content digest of a head
+    with [checkpoint]'s header whose messages are the proven head's before
+    the proof's base, then [checkpoint]'s: {!content_digest} of [checkpoint]
+    with a fresh memo for a proof of a whole history. It needs [checkpoint]
+    to begin with every message [proof] holds and [proof] to be
+    {!Encoded_by_this_build}. The proof's chain covers those messages, so
+    only the messages after them are encoded; nothing is read.
     A refusal stops at the first message that is not the proof's, so a caller
     can try several proofs. *)
 val content_digest_onto
@@ -230,8 +249,11 @@ val content_digest_onto
   -> Checkpoint_types.t
   -> (digest, digest_onto_error) result
 
-(** [confirm_proof proof checkpoint] is {!content_digest} of [checkpoint],
-    which encodes every message, and [proof] as {!Encoded_by_this_build}
+(** [confirm_proof proof checkpoint] is the content digest of the head whose
+    messages are the proven head's before the proof's base, then
+    [checkpoint]'s ({!content_digest} of [checkpoint] for a proof of a whole
+    history), which encodes every message of [checkpoint], and [proof] as
+    {!Encoded_by_this_build}
     when [checkpoint] begins with every message it holds and its chain gives
     the same digest: then this build encodes the proven messages to the
     bytes the proof's chain is over. [None] when it does not cover
@@ -337,13 +359,6 @@ val load_proven
   -> head
   -> (Checkpoint_types.t * proof, load_error) result
 
-(** Where a tail starts: the closed messages before it and the chain through
-    them. *)
-type tail_base =
-  { base_messages : int
-  ; base_chain : chain
-  }
-
 (** [load_tail ~read_object ~from head] reads the checkpoint from the latest
     closed-turn boundary at or before [from] to its end: that turn and every
     closed turn after it, then the open messages. Position 0 is a boundary,
@@ -365,13 +380,16 @@ type tail_base =
     tail it is not checked at all.
 
     The returned value's messages are the tail's and its other fields the
-    header's. It is not the whole checkpoint: a save planned from it with
-    {!plan_save} writes a head that holds only the tail. *)
+    header's, with the proof of [head] for those messages: its base
+    ({!proof_base}) is where the tail starts. It is not the whole
+    checkpoint: a save of it and more is planned onto [head] with the proof
+    ({!plan_onto}). A save planned from it with {!plan_save} writes a head
+    that holds only the tail. *)
 val load_tail
   :  read_object:(digest -> (string option, string) result)
   -> from:int
   -> head
-  -> (Checkpoint_types.t * tail_base, load_error) result
+  -> (Checkpoint_types.t * proof, load_error) result
 
 (** Validate the complete header with its actual system-prompt and tools
     objects, reading and digest-checking those two objects in that order.
@@ -469,6 +487,12 @@ val onto_error_to_string : onto_error -> string
     store holds now, and [absent] the objects of [onto] the store lacks, as
     for {!plan_save}.
 
+    [checkpoint]'s messages begin at the proof's base ({!proof_base}): its
+    message [i] stands at the head's position [base_messages + i], and the
+    head keeps every message before the base as it names them. For a proof
+    of a whole history the base is 0. [Turn_closes_before]'s [open_from]
+    counts [checkpoint]'s messages.
+
     The messages of [checkpoint] that are, position by position, the
     messages [proof] holds ([==]) are the ones [onto] names, since [proof]
     names [onto]'s content digest and message count. Only the messages after
@@ -486,8 +510,9 @@ val onto_error_to_string : onto_error -> string
     Building the message array and the new weak proof each takes time and
     space proportional to the total number of messages.
 
-    The plan names the content digest a {!plan_save} of [checkpoint] names,
-    and its head loads back [checkpoint]'s messages. When [checkpoint] holds
+    The plan names the content digest a {!plan_save} of the head's messages
+    before the base and [checkpoint]'s would name, and its head loads back
+    those messages. When [checkpoint] holds
     the proven messages and more, its head bytes are a {!plan_save}'s too.
     Refused when [proof] does not name [onto], when [absent] is not empty,
     and when the messages leave the proven ones before the last closed turn

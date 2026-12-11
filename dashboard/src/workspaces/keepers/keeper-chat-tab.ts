@@ -32,6 +32,7 @@ import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { decodeSourcePayload } from '../../components/common/source-payload'
 import { KeeperWaitingStrip } from './keeper-waiting-strip'
 import { KeeperChatQueueStrip } from './keeper-chat-queue-strip'
+import { KeeperChatVoiceInput } from './keeper-chat-voice-input'
 import { KeeperSourcePayload } from './keeper-code-outline'
 import { keeperChatDraftScope, useKeeperChatDraft, type KeeperChatDraft } from './keeper-chat-draft'
 import {
@@ -101,7 +102,6 @@ import {
   recoverCutReplyFromJournal,
   runQueuedChatOperationNext,
   streamKeeperChat,
-  transcribeVoiceAudio,
   type ChatStreamFrameDispatcher,
   type KeeperObserverChatSignal,
   type RecoveredChatOperationState,
@@ -703,7 +703,6 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const [followUpSubmitting, setFollowUpSubmitting] = useState(false)
   const composerSubmitDisabled = followUpSubmitting
     || hasUploadingAttachments(composerAttachments) || hasFailedAttachments(composerAttachments)
-  const [voiceBusy, setVoiceBusy] = useState(false)
   const [controlToken, setControlToken] = useState<string | null>(keeper.chat_control_token)
   const [companionOpen, setCompanionOpen] = useState(false)
   const [companionFocusTurn, setCompanionFocusTurn] = useState<DebugCompanionFocusTurn | null>(null)
@@ -830,7 +829,6 @@ function KeeperChatView(props: KeeperChatTabProps) {
     }
   }, [composer])
   const openAttachmentPickerRef = useRef<(() => void) | null>(null)
-  const voiceInputRef = useRef<HTMLInputElement>(null)
   const streamAbortRef = useRef<AbortController | null>(null)
   const btwAbortRef = useRef<AbortController | null>(null)
   const sendingRef = useRef(false)
@@ -2961,35 +2959,6 @@ function KeeperChatView(props: KeeperChatTabProps) {
     }
   }
 
-  const handleVoiceFile = async (e: SyntheticEvent) => {
-    const input = e.currentTarget as HTMLInputElement
-    // The draft can outlive this Chat view, but this voice input belongs to the view.
-    const ownsVoiceDraft = () => {
-      const session = authSession.peek()
-      return voiceInputRef.current === input && activeKeeperRef.current === keeper.name &&
-        composerScope !== null && composerScope === keeperChatDraftScope(keeper, session, currentSessionEpoch()) &&
-        canAccessAdmin(session)
-    }
-    if (!ownsVoiceDraft()) {
-      input.value = ''
-      return
-    }
-    const file = input.files?.[0]
-    if (!file) return
-    setVoiceBusy(true)
-    try {
-      const buf = await file.arrayBuffer()
-      if (!ownsVoiceDraft()) return
-      const res = await transcribeVoiceAudio(buf, file.type || 'audio/webm')
-      if (ownsVoiceDraft() && res.ok && res.value.trim()) {
-        setDraft((cur) => (cur.trim() ? `${cur.trim()} ${res.value.trim()}` : res.value.trim()))
-      }
-    } finally {
-      if (voiceInputRef.current === input) setVoiceBusy(false)
-      input.value = ''
-    }
-  }
-
   const ctxObs = observeRosterContextPct(keeper)
   const ctxPct = ctxObs.kind === 'value' ? ctxObs.data : null
   const ringOffset = ctxPct !== null
@@ -4279,14 +4248,6 @@ function KeeperChatView(props: KeeperChatTabProps) {
             onKeyDown=${handleComposerKeyDown}
           />
 
-          <input
-            ref=${voiceInputRef}
-            type="file"
-            accept="audio/*"
-            className="kp-hidden-input"
-            onChange=${(e: SyntheticEvent) => void handleVoiceFile(e)}
-          />
-
           <div className="kp-composer-footer">
             <div className="kp-composer-meta">
               <!-- Circular SVG Context Ring % (zero inline HTML style) -->
@@ -4315,15 +4276,12 @@ function KeeperChatView(props: KeeperChatTabProps) {
                   첨부
                 </button>
               `}
-              ${canTranscribeVoice && html`
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  disabled=${voiceBusy}
-                  onClick=${() => voiceInputRef.current?.click()}
-                >
-                  ${voiceBusy ? 'STT 인식 중…' : '음성 STT'}
-                </button>
+              ${canTranscribeVoice && composerScope !== null && html`
+                <${KeeperChatVoiceInput}
+                  key=${composerScope}
+                  onTranscript=${(text: string) =>
+                    setDraft(current => current.trim() ? `${current.trim()} ${text}` : text)}
+                />
               `}
             </div>
 

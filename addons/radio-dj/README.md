@@ -39,7 +39,7 @@ scripts/install-radio-dj-lane.py --base-path ~/work --catalog ~/Music/radio/trac
 - “오늘은 저녁 산책을 주제로 멘트하고 앰비언트 두 곡 틀어 줘.”
 - “다음 곡 틀어 줘.” 또는 “방송 끝내 줘.”
 
-Keeper 채팅의 마이크로 말하면 기존 MASC STT로 질문을 보낼 수 있습니다. Keeper의 대화 답변은 `keeper_voice_speak`를 사용합니다. 라디오 방송 멘트는 로컬 TTS로 음악과 같은 출력에서 차례대로 재생됩니다. [Voice Runbook](../../docs/VOICE-RUNBOOK.md)의 STT/TTS 설정을 따릅니다. 채팅에 도구 승인 카드가 나타나면 승인 후 대화가 이어집니다.
+Keeper 채팅에서 **마이크**를 누르고 브라우저의 마이크 권한을 허용하세요. 말한 뒤 **녹음 완료**를 누르면 전사된 텍스트가 채팅 입력란에 들어갑니다. 내용을 확인한 뒤 전송하세요. 이미 녹음한 파일은 **음성 파일 전사**로 열 수 있습니다. Keeper의 대화 답변은 `keeper_voice_speak`를 사용합니다. 라디오 방송 멘트는 로컬 TTS로 음악과 같은 출력에서 차례대로 재생됩니다. [Voice Runbook](../../docs/VOICE-RUNBOOK.md)의 STT/TTS 설정을 따릅니다. 채팅에 도구 승인 카드가 나타나면 승인 후 대화가 이어집니다.
 
 ### 요일별 편성
 

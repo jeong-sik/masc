@@ -490,8 +490,8 @@ describe('the link', () => {
     Reflect.deleteProperty(window.navigator, 'clipboard')
   })
 
-  it('points readers at the API path of the artifact', () => {
-    expect(artifactShareUrl(ID, 'https://example.test')).toBe(`https://example.test/api/v1/published-artifacts/${ID}`)
+  it('points readers at the rendered artifact', () => {
+    expect(artifactShareUrl(ID, 'https://example.test')).toBe(`https://example.test/shared/artifacts/${ID}`)
   })
 
   it.each([
@@ -509,7 +509,7 @@ describe('the link', () => {
     fireEvent.click(view.getByTestId('artifact-share-copy'))
 
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
-    expect(writeText.mock.calls[0]?.[0]).toBe(`${window.location.origin}/api/v1/published-artifacts/${ID}`)
+    expect(writeText.mock.calls[0]?.[0]).toBe(`${window.location.origin}/shared/artifacts/${ID}`)
     await waitFor(() => expect(toasts().join('\n')).toContain('이 컴퓨터에서만 열립니다'))
   })
 })

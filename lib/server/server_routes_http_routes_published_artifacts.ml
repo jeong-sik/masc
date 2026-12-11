@@ -204,22 +204,25 @@ let list ~host_detail ~base_path =
          `Assoc ["id", `String id; "error", `String error])
          listing.diagnostics)])
 
-let read ~host_detail ~base_path ~actor ~request =
-  match extract_path_param ~prefix:"/api/v1/published-artifacts/" (Http.Request.path request),
-        revision_param request with
-  | None, _ -> Response (artifact_error (Store.Invalid "artifact id required"))
-  | Some _, Error error -> Response (artifact_error error)
+let read_document ~prefix ~host_detail ~base_path ~allow_private request =
+  match extract_path_param ~prefix (Http.Request.path request), revision_param request with
+  | None, _ -> Error (artifact_error (Store.Invalid "artifact id required"))
+  | Some _, Error error -> Error (artifact_error error)
   | Some id, Ok revision ->
     match Eio_unix.run_in_systhread (fun () ->
-      Store.read_with_share ~base_path ~id ~revision ~allow_private:(Option.is_some actor)) with
-    | Error (`Share Store.Share_missing) when Option.is_none actor -> Private
-    | Error (`Share (( Store.Share_invalid _ | Store.Share_missing
-                     | Store.Share_operation_reused | Store.Share_unavailable _
-                     | Store.Share_commit_uncertain _ ) as error)) ->
-      Response (response_of_pair (share_error_response (share_error_for host_detail error)))
-    | Error (`Artifact error) -> Response (artifact_error (error_for host_detail error))
-    | Ok `Private -> Private
-    | Ok (`Allowed (snapshot, artifact, selected, content)) ->
+      Store.read_with_share ~base_path ~id ~revision ~allow_private) with
+    | Error (`Share Store.Share_missing) when not allow_private -> Ok `Private
+    | Error (`Share error) ->
+      Error (response_of_pair (share_error_response (share_error_for host_detail error)))
+    | Error (`Artifact error) -> Error (artifact_error (error_for host_detail error))
+    | Ok result -> Ok result
+
+let read ~host_detail ~base_path ~actor ~request =
+  match read_document ~prefix:"/api/v1/published-artifacts/" ~host_detail ~base_path
+          ~allow_private:(Option.is_some actor) request with
+  | Error response -> Response response
+  | Ok `Private -> Private
+  | Ok (`Allowed (snapshot, artifact, selected, content)) ->
       let media_refs =
         Published_artifact.extract_media_refs selected.Published_artifact.format content
       in
@@ -292,6 +295,44 @@ let set_share ~config ~body =
 let respond_operation ?cors request reqd response =
   respond_no_store_json_value ?cors ~status:response.status request reqd response.json
 
+let respond_private request reqd =
+  respond_auth_error request reqd
+    (Masc_domain.Auth
+       (Masc_domain.Auth_error.Unauthorized
+          { reason = Missing_token
+          ; message = "Authentication required unless external sharing is enabled for this artifact."
+          }))
+
+let shared_view_prefix = "/shared/artifacts/"
+
+let shared_view_headers =
+  [ "content-security-policy",
+    "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; \
+     base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+  ; "x-content-type-options", "nosniff"
+  ; "referrer-policy", "no-referrer"
+  ; "cache-control", "no-store"
+  ]
+
+let render_document (format : Published_artifact.format) content =
+  match format with
+  | Html -> content
+  | Markdown ->
+    let body = Cmarkit.Doc.of_string ~strict:false content |> Cmarkit_html.of_doc ~safe:true in
+    "<!doctype html><meta charset=\"utf-8\">\n"
+    ^ "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
+    ^ "<title>Shared artifact</title><main>" ^ body ^ "</main>"
+
+let view_shared state request reqd =
+  let base_path = (Mcp_server.workspace_config state).base_path in
+  match read_document ~prefix:shared_view_prefix ~host_detail:Withheld ~base_path
+          ~allow_private:false request with
+  | Error response -> respond_operation request reqd response
+  | Ok `Private -> respond_private request reqd
+  | Ok (`Allowed (_, _, selected, content)) ->
+    Http.Response.html ~headers:shared_view_headers
+      (render_document selected.Published_artifact.format content) reqd
+
 let add_routes router =
   router
   |> Server_route.get Server_route.Read_auth "/api/v1/published-artifacts" (fun state request reqd ->
@@ -312,13 +353,8 @@ let add_routes router =
     let base_path = (Mcp_server.workspace_config state).base_path in
     match read ~host_detail ~base_path ~actor ~request with
     | Response response -> respond_operation request reqd response
-    | Private ->
-      respond_auth_error request reqd
-        (Masc_domain.Auth
-           (Masc_domain.Auth_error.Unauthorized
-              { reason = Missing_token
-              ; message = "Authentication required unless external sharing is enabled for this artifact."
-              }))))
+    | Private -> respond_private request reqd))
+  |> Server_route.prefix_get Server_route.Ready_read_anyone shared_view_prefix view_shared
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/published-artifacts" (fun state actor request reqd ->
     let config = Mcp_server.workspace_config state in
     let cors = public_read_cors_headers request in

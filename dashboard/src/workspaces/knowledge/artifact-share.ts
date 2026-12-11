@@ -33,7 +33,7 @@ export type ArtifactShareOutcome =
  * so it covers versions that do not exist yet.
  */
 const REACH_OF_A_SHARE =
-  '링크를 아는 사람은 로그인 없이, 지금 있는 모든 버전과 앞으로 올라오는 버전을 JSON 으로 읽습니다.'
+  '링크를 아는 사람은 로그인 없이, 지금 있는 모든 버전과 앞으로 올라오는 버전을 읽을 수 있습니다.'
 
 const NEWER_REVISION_ON = '새 버전이 올라와서 공유를 켜지 않았습니다. 다시 누르면 새 버전도 함께 공개됩니다.'
 const NEWER_REVISION_OFF = '새 버전이 올라와서 공유를 끄지 않았습니다. 다시 누르면 끕니다.'
@@ -47,9 +47,9 @@ export function opensOnlyOnThisComputer(hostname: string): boolean {
   return isLoopbackHostname(hostname) || hostname.endsWith('.localhost')
 }
 
-/** The link a reader without an account uses. It answers the document as JSON. */
+/** The link a reader without an account uses. It opens the rendered document. */
 export function artifactShareUrl(id: string, origin: string = window.location.origin): string {
-  return new URL(resolveWorkspaceUrl(`/api/v1/published-artifacts/${encodeURIComponent(id)}`), origin).href
+  return new URL(resolveWorkspaceUrl(`/shared/artifacts/${encodeURIComponent(id)}`), origin).href
 }
 
 export async function changeArtifactShare(
@@ -214,7 +214,7 @@ export function ArtifactShareControl(props: {
     } else if (opensOnlyOnThisComputer(window.location.hostname)) {
       pushShellToast('공유 링크를 복사했습니다. 이 주소는 이 컴퓨터에서만 열립니다. 바깥 사람에게는 바깥에서 열리는 주소로 바꿔 보내세요.', 'warning')
     } else {
-      pushShellToast('공유 링크 복사됨 (JSON 으로 열립니다)', 'success')
+      pushShellToast('공유 링크를 복사했습니다.', 'success')
     }
   }
 

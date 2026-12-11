@@ -252,6 +252,7 @@ export default defineConfig(({ command }) => {
           proxy: {
             '/health': proxyTarget,
             '/api': proxyTarget,
+            '/shared/artifacts/': proxyTarget,
             '/graphql': proxyTarget,
             // core/auth.ts reads /auth/session and logs out through /auth/logout.
             '/auth': proxyTarget,

@@ -792,7 +792,7 @@ let run_keeper_invocation_turn_admitted_inner
                   ~keeper_name:meta.name
                   ~turn:turn_ref
               in
-              on_patchbay_turn_started turn_started;
+              on_patchbay_turn_started meta turn_started;
               (* [prepare] leaves out blank fragments. *)
               let carry_text = Option.value carry_block ~default:"" in
               let prepared_context =
@@ -1382,7 +1382,11 @@ let run_keeper_invocation_turn_admitted
   (* What the patchbay saw of this turn's start. The prompt builder sets it,
      so a turn that never built its prompt settles nothing. *)
   let patchbay_turn = ref None in
-  let on_patchbay_turn_started turn = patchbay_turn := Some turn in
+  let code_progress = ref None in
+  let on_patchbay_turn_started meta turn =
+    patchbay_turn := Some turn;
+    code_progress := Keeper_code_progress.begin_turn ~config:ctx.config ~meta turn
+  in
   let finish outcome =
     let outcome =
       if !continuation_committed then Keeper_transition_audit.Turn_deferred else outcome
@@ -1393,8 +1397,9 @@ let run_keeper_invocation_turn_admitted
      with
      | exn -> (* cancel-guard-ok: the body is Eio.Cancel.protect, so the ambient cancellation cannot fire inside it. *)
        Keeper_context_core.log_keeper_exn ~label:"mark_turn_finished in chat turn cleanup" exn);
-    Patchbay_runtime.on_keeper_turn_finished ~config:ctx.config ~keeper_name:name
+    Patchbay_runtime.on_keeper_turn_finished_with ~config:ctx.config ~keeper_name:name
       ~started:!patchbay_turn ~outcome:(Some outcome)
+      ~publish:(Keeper_code_progress.close_turn ~config:ctx.config !code_progress)
   in
   match
     run_keeper_invocation_turn_admitted_inner

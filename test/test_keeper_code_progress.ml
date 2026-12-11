@@ -1,0 +1,326 @@
+open Alcotest
+open Masc
+module Code = Keeper_code_progress
+let ( let* ) = Result.bind
+
+let ok = function Ok value -> value | Error detail -> fail detail
+let git ?(name="maker") root args =
+  Repo_git.run_git ~cwd:root
+    ~env:["GIT_AUTHOR_NAME",name;"GIT_COMMITTER_NAME",name;
+      "GIT_AUTHOR_EMAIL","fixture@example.test";"GIT_COMMITTER_EMAIL","fixture@example.test"]
+    args |> ok
+let with_repo f =
+  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  Masc_test_deps.init_eio_clock ~sw env;
+  Fs_compat.set_fs env#fs;
+  let root = Filename.temp_dir "code-progress-" "" in
+  Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree root);
+  ignore (git root ["init";"-b";"work"]);
+  Fs_compat.save_file (Filename.concat root "code.txt") "baseline\n";
+  ignore (git root ["add";"code.txt"]);
+  ignore (git ~name:"fixture" root ["commit";"-m";"baseline"]);
+  f ~sw env root
+let write_commit ?(name="maker") root content =
+  Fs_compat.save_file (Filename.concat root "code.txt") content;
+  ignore (git root ["add";"code.txt"]);
+  ignore (git ~name root ["commit";"-m";"change"])
+let observe root f = Code.For_testing.observe_host ~root ~keeper_name:"maker" ~before:f
+let count label expected result = check int label expected (List.length result.Code.outputs)
+
+let test_real_commit () = with_repo @@ fun ~sw:_ _env root ->
+  let result = observe root (fun () -> write_commit root "new code\n") in
+  count "new authored tree counts without Task or Board" 1 result;
+  check bool "all Git reads resolved" true (result.unresolved=[]);
+  count "same tree does not count again" 0 (observe root (fun () -> ()))
+
+let test_no_content () = with_repo @@ fun ~sw:_ _env root ->
+  count "empty commit has no content progress" 0
+    (observe root (fun () -> ignore (git root ["commit";"--allow-empty";"-m";"empty"])));
+  count "amending only the message has no content progress" 0
+    (observe root (fun () -> ignore (git root ["commit";"--amend";"--allow-empty";"-m";"renamed"])));
+  count "uncommitted code is not a commit output" 0
+    (observe root (fun () -> Fs_compat.save_file (Filename.concat root "code.txt") "dirty\n"))
+
+let test_author_range () = with_repo @@ fun ~sw:_ _env root ->
+  let other = observe root (fun () -> write_commit ~name:"someone-else" root "foreign\n") in
+  count "foreign content is not attributed" 0 other;
+  check bool "foreign content was observed without personal attribution" true (other.unresolved=[]);
+  let both = observe root (fun () ->
+    write_commit root "maker's content\n";
+    write_commit ~name:"someone-else" root "maker's content\nforeign addition\n") in
+  count "a later foreign commit does not hide the Keeper's commit" 1 both;
+  ignore (git root ["checkout";"-b";"foreign-input"]);
+  write_commit ~name:"someone-else" root "content to integrate\n";
+  ignore (git root ["checkout";"work"]);
+  count "authored merge with new content is integration output" 1
+    (observe root (fun () -> ignore (git root ["merge";"--no-ff";"foreign-input";"-m";"integrate work"])))
+
+let test_known_branch_switch_and_new_branch () = with_repo @@ fun ~sw:_ _env root ->
+  ignore (git root ["checkout";"-b";"already-existing"]);
+  write_commit root "existing branch content\n";
+  ignore (git root ["checkout";"work"]);
+  count "switching to an existing authored branch is not new output" 0
+    (observe root (fun () -> ignore (git root ["checkout";"already-existing"])));
+  count "a branch created and committed during the turn is output" 1
+    (observe root (fun () ->
+      ignore (git root ["checkout";"-b";"new-work"]);
+      write_commit root "new branch output\n"));
+  let result = observe root (fun () ->
+    ignore (git root ["commit";"--allow-empty";"-m";"empty maker commit"]);
+    write_commit ~name:"someone-else" root "foreign change after empty commit\n") in
+  count "empty Keeper commit does not adopt foreign content" 0 result
+
+let test_unreadable () = with_repo @@ fun ~sw:_ _env root ->
+  let result = observe root (fun () -> Unix.rename (Filename.concat root ".git") (Filename.concat root "lost-git")) in
+  count "vanished Git authority is not output" 0 result;
+  check bool "vanished checkout is explicitly unresolved" true (result.unresolved <> [])
+
+let work head : Code.work_ref = {
+  repository_id="repo";repository_url="https://github.com/base/repo";
+  head_repository_url="https://github.com/fork/repo";branch="work";head;
+}
+let pull_json head = `Assoc [
+  "url",`String "https://github.com/base/repo/pull/7";
+  "title",`String "Publish unchanged work";"body",`String "Evidence for review";"isDraft",`Bool true;
+  "createdAt",`String "2026-12-11T00:00:00Z";"updatedAt",`String "2026-12-11T00:00:00Z";"state",`String "OPEN";
+  "headRefName",`String "work";"headRefOid",`String head;
+  "headRepository",`Assoc ["url",`String "https://github.com/fork/repo"]]
+let response nodes = `Assoc ["data",`Assoc ["repository",`Assoc [
+  "url",`String "https://github.com/base/repo";
+  "pullRequests",`Assoc [
+    "pageInfo",`Assoc ["hasNextPage",`Bool false;"endCursor",`Null];
+    "nodes",`List nodes]]]]
+let test_real_pr_only_provider () = with_repo @@ fun ~sw env root ->
+  let head = match git root ["rev-parse";"HEAD"] with [head] -> head | _ -> fail "head" in
+  let published = ref false in
+  let requests = ref 0 in
+  let phase = ref "OPEN" in
+  let server = Exact_output_fixture.start_server ~sw ~net:env#net ~clock:env#clock
+    (Exact_output_fixture.Reply_with (fun _ body ->
+      incr requests;
+      let json = Yojson.Safe.from_string body in
+      let owner = Yojson.Safe.Util.(json |> member "variables" |> member "owner" |> to_string) in
+      check string "fresh baseline reads the admitted repository" "base" owner;
+      check string "provider read is scoped to the admitted branch" "work"
+        Yojson.Safe.Util.(json |> member "variables" |> member "branch" |> to_string);
+      let row = match pull_json head with `Assoc fields -> `Assoc (("state",`String !phase)::List.remove_assoc "state" fields) | _ -> assert false in
+      `OK,Yojson.Safe.to_string (response (if !published then [row] else [])))) in
+  let github ~repository_id =
+    check string "registered repository" "repo" repository_id;
+    Ok {Lane_addon_records.owner="base";name="repo";post=(fun body ->
+      let* result = Server_repository_pulls.default_http_post ~url:server.base_url ~token:"fixture-only" ~body in
+      if result.status <> 200 then Error "fixture provider rejected request"
+      else Ok (Yojson.Safe.from_string result.body))} in
+  let before = Server_keeper_code_progress.read ~github (work head) in
+  let git_result = observe root (fun () -> published := true) in
+  let after = Server_keeper_code_progress.read ~github (work head) in
+  count "PR publication changes no Git content" 0 git_result;
+  count "actual provider PR-only response is new external work" 1 (Code.compare_pulls ~work:(work head) ~before ~after);
+  check int "two fresh HTTP reads, no stale poll" 2 !requests;
+  count "unchanged fresh PR content does not repeat" 0 (Code.compare_pulls ~work:(work head) ~before:after
+    ~after:(Server_keeper_code_progress.read ~github (work head)));
+  check int "unchanged comparison still made a fresh request" 3 !requests;
+  phase := "MERGED";
+  let merged = Server_keeper_code_progress.read ~github (work head) in
+  count "merging a draft is new external work without code changes" 1
+    (Code.compare_pulls ~work:(work head) ~before:after ~after:merged);
+  phase := "CLOSED";
+  let closed = Server_keeper_code_progress.read ~github (work head) in
+  count "a PR opened and closed between observations is observable" 1
+    (Code.compare_pulls ~work:(work head) ~before ~after:closed);
+  phase := "OPEN";
+  count "reopening a closed PR is a semantic transition" 1
+    (Code.compare_pulls ~work:(work head) ~before:closed ~after:(Server_keeper_code_progress.read ~github (work head)));
+  let rows = ok after in
+  let unrelated = List.map (fun (pull : Code.pull) -> {pull with head_repository_url=Some "https://github.com/other/repo"}) rows in
+  let unresolved = Code.compare_pulls ~work:(work head) ~before ~after:(Ok unrelated) in
+  count "same branch/head in another repository cannot correlate" 0 unresolved;
+  check bool "unrelated PRs do not create an obligation" true (unresolved.unresolved=[]);
+  let missing = Code.compare_pulls ~work:(work head) ~before ~after:(Error "provider unreadable") in
+  count "provider failure is not unchanged or new work" 0 missing;
+  check bool "provider failure remains explicit" true (missing.unresolved <> [])
+
+let runtime_ok = function Ok value -> value | Error error -> fail (Patchbay_runtime.emit_error_to_string error)
+let test_subscribed_tool_observes_actual_git_before_close () = with_repo @@ fun ~sw env base_path ->
+  let config = Workspace.default_config base_path in
+  ignore (Workspace.init config ~agent_name:None);
+  let meta = Masc_test_deps.meta_of_json_fixture
+      (`Assoc ["name",`String "maker";"trace_id",`String "code-tool-fixture"]) |> ok in
+  Keeper_meta_store.replace_snapshot config meta |> ok;
+  let repository = Keeper_sandbox.host_root_abs_of_meta ~config meta in
+  Fs_compat.mkdir_p repository;
+  ignore (git repository ["init";"-b";"work"]);
+  Fs_compat.save_file (Filename.concat repository "code.txt") "baseline\n";
+  ignore (git repository ["add";"code.txt"]);
+  ignore (git ~name:"fixture" repository ["commit";"-m";"baseline"]);
+  let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+  let groups = Filename.concat config_root "groups" in
+  let keepers = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  Fs_compat.mkdir_p groups;
+  Fs_compat.mkdir_p keepers;
+  Fs_compat.save_file (Filename.concat groups "builders.toml")
+    "[group]\nname=\"Builders\"\ndescription=\"\"\ninstructions=\"\"\ngoals=[]\n";
+  Fs_compat.save_file (Filename.concat keepers "maker.toml")
+    "[keeper]\nname=\"maker\"\ngroup=\"builders\"\ninstructions=\"fixture\"\n";
+  let patches = Filename.concat config_root "patches" in
+  Fs_compat.mkdir_p patches;
+  Fs_compat.save_file (Filename.concat patches "code-tool.toml")
+    "[patch]\nname=\"code tool\"\nenabled=true\noperator_authority=false\n\n\
+     [[cables]]\nid=\"entry\"\nfrom=\"domain:tasks.out.task_submitted\"\nto=\"keeper:maker.in.inbox\"\nwake=\"now\"\nwhen=\"any\"\n\
+     [[cables]]\nid=\"code\"\nfrom=\"tool:fixture_execute.out.succeeded\"\nto=\"keeper:downstream.in.inbox\"\nwake=\"carry\"\nwhen=\"any\"\n\n\
+     [[cables]]\nid=\"idle-code\"\nfrom=\"group:builders.out.all_idle\"\nto=\"keeper:idle-observer.in.inbox\"\nwake=\"carry\"\nwhen=\"any\"\n";
+  Patchbay_runtime.register_active_config config;
+  Patchbay_runtime.install ();
+  let previous_eio = Eio_context.snapshot_state () in
+  Eio.Switch.on_release sw (fun () -> Eio_context.restore_state previous_eio);
+  Eio_context.set_switch sw;
+  let input = Patchbay_producer.envelope (Task_moved {
+      event_id="code-work";task_id="work";move=Submitted;goal_ids=[];revision_digest="input";actor=Some "operator"}) in
+  ignore (Patchbay_runtime.emit_trigger ~config input |> runtime_ok);
+  let requests = (Schedule_store.read_state_result config |> Result.map_error Schedule_store.read_error_to_string |> ok).schedules in
+  List.iter (fun (request:Schedule_domain.schedule_request) ->
+    let occurrence_id = Schedule_occurrence_id.make ~schedule_instance_id:request.schedule_instance_id
+        ~schedule_id:request.schedule_id ~due_at:request.due_at
+        ~payload_digest:(Schedule_domain.payload_digest request.payload) |> Schedule_occurrence_id.to_string in
+    let _,stimulus = Server_schedule_consumers.keeper_wake_stimulus_for_occurrence ~request ~occurrence_id
+        ~due_at:request.due_at ~arrived_at:(Time_compat.now ()) |> ok in
+    match Keeper_registry_event_queue.enqueue_stimulus_durable_result ~base_path "maker" stimulus with
+    | Stimulus_enqueued -> ()
+    | Stimulus_already_present | Stimulus_shutdown_reserved _ | Stimulus_storage_error _ -> fail "source admission failed") requests;
+  let selections = Keeper_event_queue_persistence.pending_selections_result ~base_path ~keeper_name:"maker" |> ok in
+  let batch = Keeper_heartbeat_source_batch.of_selections selections in
+  let batch,_ = Keeper_heartbeat_source_batch.validate ~diagnostic:None
+      ~standing:(fun selection -> Keeper_event_queue_persistence.admitted_selection_standing_result ~base_path ~keeper_name:"maker" ~selection) batch |> ok in
+  Patchbay_runtime.with_turn_causality ~keeper_name:"maker" (fun () ->
+    let started,_ = Patchbay_runtime.on_keeper_turn_started_with_sources ~config ~keeper_name:"maker"
+        ~turn:(Ids.Turn_ref.make ~trace_id:"code-tool-fixture" ~absolute_turn:1)
+        (Keeper_heartbeat_source_batch.selections batch) in
+    check bool "actual selected source is active" true (Patchbay_runtime.started_by_active_cable started);
+    let observed = Code.begin_turn ~config ~meta started in
+    let carry = Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"downstream" |> ok in
+    let read_rows () = if not (Sys.file_exists carry) then [] else
+      Yojson.Safe.Util.(Yojson.Safe.from_file carry |> member "items" |> to_list) in
+    let call change =
+      Dispatch_caller.with_keeper "maker" (fun () ->
+        let result = Tool_dispatch.guarded_external_dispatch ~name:"fixture_execute"
+            ~schema:(`Assoc ["type",`String "object"]) ~args:(`Assoc [])
+            ~handler:(fun ~name ~args:_ ->
+              change ();
+              Tool_result.make_ok ~tool_name:name ~start_time:(Tool_timing.start ()) ()) () in
+        check bool "actual tool dispatch completed" true (Tool_result.is_success result)) in
+    let await_count count =
+      Eio.Time.with_timeout_exn env#clock 10. (fun () ->
+        while List.length (read_rows ()) < count do Eio.Fiber.yield () done) in
+    call (fun () -> write_commit repository "first code output\n");
+    await_count 1;
+    let roots row = Yojson.Safe.Util.member "causes" row |> Patchbay_engine.causal_roots_of_yojson |> ok in
+    let first = List.hd (read_rows ()) |> roots in
+    let tree = match git repository ["rev-parse";"HEAD^{tree}"] with [tree] -> tree | _ -> fail "tree" in
+    check bool "downstream sees actual Git revision before any turn close" true
+      (List.exists (fun (root:Patchbay_signal.causal_root) -> root.revision_digest=tree) first);
+    call (fun () -> ());
+    await_count 2;
+    let second = List.nth (read_rows ()) 1 |> roots in
+    check (list string) "another pulse preserves the same code root identity"
+      (List.filter_map (fun (root:Patchbay_signal.causal_root) -> if root.revision_digest=tree then Some root.root_event_id else None) first)
+      (List.filter_map (fun (root:Patchbay_signal.causal_root) -> if root.revision_digest=tree then Some root.root_event_id else None) second);
+    call (fun () -> write_commit repository "second code output\n");
+    await_count 3;
+    let tree2 = match git repository ["rev-parse";"HEAD^{tree}"] with [tree] -> tree | _ -> fail "tree" in
+    let third = List.nth (read_rows ()) 2 |> roots in
+    check bool "a second commit in one turn is sampled" true
+      (List.exists (fun (root:Patchbay_signal.causal_root) -> root.revision_digest=tree2) third);
+    let old_head = match git repository ["rev-parse";"HEAD"] with [head] -> head | _ -> fail "head" in
+    let object_path = Filename.concat repository
+        (".git/objects/" ^ String.sub old_head 0 2 ^ "/" ^ String.sub old_head 2 (String.length old_head-2)) in
+    let saved_object = Filename.concat base_path "temporarily-unreadable-commit" in
+    call (fun () ->
+      write_commit repository "output recovered after lineage read failure\n";
+      Unix.rename object_path saved_object);
+    let pending () = Patchbay_runtime.pending_code_sources ~config |> runtime_ok in
+    check int "the actual tool fact waits for unreadable commit lineage" 1 (List.length (pending ()));
+    check int "unknown output has not reached the downstream carry" 3 (List.length (read_rows ()));
+    check bool "the immutable source can be retried" true
+      (match (List.hd (pending ())).source.status with
+       | Patchbay_code_obligation.Waiting_on_source _ -> true
+       | Unattestable _ -> false);
+    Unix.rename saved_object object_path;
+    Code.install_recovery ();
+    Patchbay_runtime.retry_pending_deliveries ~config |> runtime_ok;
+    await_count 4;
+    let recovered_tree = match git repository ["rev-parse";"HEAD^{tree}"] with [tree] -> tree | _ -> fail "tree" in
+    check bool "recovery observes the actual frozen Git output" true
+      (List.exists (fun (root:Patchbay_signal.causal_root) -> root.revision_digest=recovered_tree)
+        (List.nth (read_rows ()) 3 |> roots));
+    check int "successful read discharges that exact source obligation" 0 (List.length (pending ()));
+    Patchbay_runtime.on_keeper_turn_finished_with ~config ~keeper_name:"maker" ~started:(Some started)
+      ~outcome:None ~publish:(Code.close_turn ~config observed);
+    let idle_carry = Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"idle-observer" |> ok in
+    Eio.Time.with_timeout_exn env#clock 10. (fun () ->
+      while not (Sys.file_exists idle_carry) do Eio.Fiber.yield () done);
+    let idle_rows = Yojson.Safe.Util.(Yojson.Safe.from_file idle_carry |> member "items" |> to_list) in
+    check bool "group all-idle receives the actual admitted code-bearing close" true
+      (List.exists (fun (root:Patchbay_signal.causal_root) -> root.revision_digest=recovered_tree)
+        (List.hd idle_rows |> roots)))
+
+let test_durable_obligation_and_atomic_discharge () = with_repo @@ fun ~sw _env base_path ->
+  let previous_eio = Eio_context.snapshot_state () in
+  Eio.Switch.on_release sw (fun () -> Eio_context.restore_state previous_eio);
+  Eio_context.set_switch sw;
+  let config = Workspace.default_config base_path in
+  ignore (Workspace.init config ~agent_name:None);
+  let event = Patchbay_producer.envelope (Tool_settled {event_id="tool-fixed";tool_name="fixture_execute";outcome=Succeeded;actor=Some "maker"}) in
+  let descriptor : Patchbay_code_obligation.descriptor = {
+    keeper_name="maker";turn_ref="turn-fixed";began_at=10.;ended_at=11.;
+    baseline_unknown=[];git=[];pulls=[]} in
+  let source : Patchbay_code_obligation.t = {descriptor;status=Waiting_on_source [Source_unreadable "reader offline"]} in
+  let closed : Patchbay_runtime.closed_turn = {observed_at=11.;event;required_task=Some 1;required_board=[]} in
+  Patchbay_runtime.park_code_source ~config closed source |> runtime_ok;
+  let response = Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+      ~query:"{ patchbay { codeSourceHolds { eventId turnRef keeperName state reasons } } }" () in
+  let holds = Yojson.Safe.Util.(Yojson.Safe.from_string response.body |> member "data" |> member "patchbay" |> member "codeSourceHolds" |> to_list) in
+  check int "the actual query exposes an unresolved source" 1 (List.length holds);
+  check string "unknown is not reported as empty or stalled" "WAITING_ON_SOURCE"
+    Yojson.Safe.Util.(List.hd holds |> member "state" |> to_string);
+  let rows () = Patchbay_runtime.pending_code_sources ~config |> runtime_ok in
+  let row = match rows () with [row] -> row | _ -> fail "one durable source obligation" in
+  let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+  let file = Patchbay_runtime.state_file_path ~config_root in
+  let read_state () = Yojson.Safe.from_file file |> Patchbay_engine.state_of_yojson |> ok in
+  check int "restart decoder retains source obligation" 1 (List.length (Patchbay_engine.pending_code_sources (read_state ())));
+  let independent = Patchbay_producer.envelope (Keeper_turn_closed {event_id="independent";keeper_name="other"}) in
+  let state = Patchbay_engine.enqueue_source (read_state ()) ~now:12. ~owner:Owner_in_backlog independent in
+  Fs_compat.save_file_atomic file (Yojson.Safe.to_string (Patchbay_engine.state_to_yojson state));
+  check bool "unknown does not occupy the source FIFO" true
+    (Option.fold ~none:false ~some:(fun (source:Patchbay_engine.pending_source) -> source.envelope.event_id="independent")
+      (Patchbay_engine.first_source (read_state ())));
+  Patchbay_runtime.resolve_code_source ~config ~expected:row (Code_waiting [Source_unreadable "still offline"]) |> runtime_ok;
+  check int "transient failure remains durable" 1 (List.length (rows ()));
+  let current = List.hd (rows ()) in
+  let proof : Patchbay_signal.causal_root = {root_event_id="actual-output";revision_digest="actual-revision";visits=[]} in
+  Patchbay_runtime.resolve_code_source ~config ~expected:current (Code_produced [proof]) |> runtime_ok;
+  let state = read_state () in
+  check int "resolved source is discharged" 0 (List.length (Patchbay_engine.pending_code_sources state));
+  let first = Option.get (Patchbay_engine.first_source state) in
+  let state = Option.get (Patchbay_engine.take_source state first.sequence) in
+  let released = Option.get (Patchbay_engine.first_source state) in
+  check string "exact original event is queued after independent input" "tool-fixed" released.envelope.event_id;
+  check bool "source preserves its originating Task fence" true
+    (released.order=Patchbay_engine.Follows_task 1);
+  check bool "code recovery cannot overtake the committing Task input" true
+    (Patchbay_engine.first_ready_source state=None);
+  check (float 0.) "original observed time is preserved" 11. released.observed_at;
+  check bool "new evidence travels with the recovered fact" true (List.mem proof released.envelope.causes);
+  Patchbay_runtime.resolve_code_source ~config ~expected:current (Code_produced [proof]) |> runtime_ok;
+  check int "stale retry cannot republish discharged evidence" 0 (List.length (rows ()))
+
+let () = Alcotest.run "Keeper code progress" ["outputs",[
+  test_case "subscribed tool sees code before close" `Quick test_subscribed_tool_observes_actual_git_before_close;
+  test_case "durable unknown and atomic recovery" `Quick test_durable_obligation_and_atomic_discharge;
+  test_case "real commit-only output" `Quick test_real_commit;
+  test_case "empty/amend/dirty is not committed output" `Quick test_no_content;
+  test_case "all new commits, exact Keeper identity" `Quick test_author_range;
+  test_case "new branch versus an existing branch switch" `Quick test_known_branch_switch_and_new_branch;
+  test_case "unavailable checkout is unknown" `Quick test_unreadable;
+  test_case "real PR-only HTTP response without code change" `Quick test_real_pr_only_provider;
+]]

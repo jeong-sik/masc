@@ -621,3 +621,17 @@ let validate_graph ~patch_id ~utilities ~cables =
   match utility_errors @ cable_id_errors @ cable_errors @ cycle_errors with
   | [] -> Ok ()
   | errors -> Error errors
+
+let merge_causal_roots roots =
+  let module Roots = Map.Make (struct
+    type t = string * string
+    let compare = Stdlib.compare
+  end) in
+  List.fold_left (fun merged (root:causal_root) ->
+    let key = root.root_event_id,root.revision_digest in
+    let visits = match Roots.find_opt key merged with
+      | None -> root.visits
+      | Some previous -> previous.visits @ root.visits in
+    Roots.add key {root with visits=List.sort_uniq Stdlib.compare visits} merged)
+    Roots.empty roots
+  |> Roots.bindings |> List.map snd

@@ -789,7 +789,10 @@ let equal_carry_key a b =
 
 (* What the patchbay saw of one Keeper turn's start: the turn's ref and the
    receipts its first request names, none when nothing was pending. *)
-type tool_source_route = Admit_tool_source of Patchbay_signal.trigger_envelope | Tool_source_awaiting_evidence
+type tool_source_route =
+  | Admit_tool_source of Patchbay_signal.trigger_envelope
+  | Admit_code_tool_source of { turn_ref : string; event : Patchbay_signal.trigger_envelope }
+  | Tool_source_awaiting_evidence
 type tool_source_observer = observed_at:float -> Patchbay_signal.trigger_envelope -> tool_source_route
 
 type started_turn = {
@@ -1415,7 +1418,11 @@ let reconcile_waiting_groups ~(config : Workspace.config) ~now ?idle_group () =
           ?idle_group ~now state in
       next, next != state)
 
+let code_source_recovery = Atomic.make (fun ~config:(_ : Workspace.config) -> ())
+let install_code_source_recovery recover = Atomic.set code_source_recovery recover
+
 let retry_pending_deliveries ~config =
+  (Atomic.get code_source_recovery) ~config;
   let open Result.Syntax in
   let task_transfer = sync_task_sources ~config in
   let* _ = reconcile_waiting_groups ~config ~now:(Time_compat.now ()) () in
@@ -1512,7 +1519,7 @@ let schedule_source_drain ~(config : Workspace.config) =
       | Some _, None -> ()
       | None, _ -> drain_sources_report ~config
 
-let persist_source ~config ?now ?required_task ?(required_board=[]) ?(owner=Owner_in_backlog) envelope =
+let persist_source ~config ?now ?required_task ?(required_board=[]) ?code_turn_ref ?(owner=Owner_in_backlog) envelope =
   let config_root = config_root_of config in
   let now = Option.value ~default:(Time_compat.now ()) now in
   if not (Sys.file_exists (Patchbay_toml.patches_dir ~config_root)) then Ok false else
@@ -1523,10 +1530,10 @@ let persist_source ~config ?now ?required_task ?(required_board=[]) ?(owner=Owne
            in the engine. An unrelated source can still be admitted. *)
         (match sync_task_sources ~config with Ok () -> () | Error e -> report_source_error ~label:"Task source" (Error e));
         Patchbay_engine.Follows_task sequence in
-  change_delivery ~config_root (fun st -> Patchbay_engine.enqueue_source ~required_board ~order st ~now ~owner envelope, true)
+  change_delivery ~config_root (fun st -> Patchbay_engine.enqueue_source ~required_board ~order ?code_turn_ref st ~now ~owner envelope, true)
 
-let emit_ordered ~config ~label ~defer ?now ?required_task ?required_board ?owner envelope =
-  match persist_source ~config ?now ?required_task ?required_board ?owner envelope with
+let emit_ordered ~config ~label ~defer ?now ?required_task ?required_board ?code_turn_ref ?owner envelope =
+  match persist_source ~config ?now ?required_task ?required_board ?code_turn_ref ?owner envelope with
   | Ok true -> if defer then schedule_source_drain ~config else drain_sources_report ~config
   | Ok false -> ()
   | Error error -> report_source_error ~label (Error error)
@@ -1805,6 +1812,8 @@ let dispatch_tool_envelope ~config (envelope : Patchbay_signal.trigger_envelope)
   match route with
   | Tool_source_awaiting_evidence -> ()
   | Admit_tool_source accepted -> emit_ordered ~config ~now ?required_task ?required_board ~label:"tool_dispatch" ~defer:true accepted
+  | Admit_code_tool_source {turn_ref; event} ->
+      emit_ordered ~config ~now ?required_task ?required_board ~code_turn_ref:turn_ref ~label:"tool_dispatch" ~defer:true event
 
 let observe_tool_dispatch outcome result =
   match (outcome, result) with
@@ -1949,7 +1958,7 @@ let install () =
   end
 
 type closed_turn = { observed_at : float; event : Patchbay_signal.trigger_envelope; required_task : int option; required_board : Board_work_ref.t list }
-type close_route = Closure_admitted | Closure_awaiting_source
+type close_route = Closure_admitted of closed_turn | Closure_awaiting_source
 
 let prepare_turn_closure ~now ~keeper_name ~started =
   let event_id = match started with
@@ -1962,9 +1971,9 @@ let prepare_turn_closure ~now ~keeper_name ~started =
   { observed_at = now; event = { event with causes }; required_task = Option.bind started required_task_revision;
     required_board = Option.fold ~none:[] ~some:required_board_work started }
 
-let admit_turn_closure ~config closed =
+let admit_turn_closure ~config ?code_turn_ref closed =
   let open Result.Syntax in
-  let+ committed = persist_source ~config ~now:closed.observed_at ?required_task:closed.required_task ~required_board:closed.required_board closed.event in
+  let+ committed = persist_source ~config ~now:closed.observed_at ?required_task:closed.required_task ~required_board:closed.required_board ?code_turn_ref closed.event in
   if committed then schedule_source_drain ~config
 
 let on_keeper_turn_finished_with ~(config : Workspace.config) ~keeper_name ~started ~outcome ~publish =
@@ -1973,7 +1982,9 @@ let on_keeper_turn_finished_with ~(config : Workspace.config) ~keeper_name ~star
      | Some active, Some sw ->
          let closed = prepare_turn_closure ~now:(Time_compat.now ()) ~keeper_name ~started in
          let route = Eio.Cancel.protect (fun () -> publish closed) in
-         let announce_idle = match route with Closure_admitted -> true | Closure_awaiting_source -> false in
+         let closed,announce_idle = match route with
+           | Closure_admitted admitted -> admitted,true
+           | Closure_awaiting_source -> closed,false in
          (try Eio.Fiber.fork ~sw (fun () ->
             Eio.Fiber.yield ();
             observe_idle ~config:active ~keeper_name ?required_task:closed.required_task ~required_board:closed.required_board ~causes:closed.event.causes ~announce_idle ())
@@ -2001,7 +2012,59 @@ let on_keeper_turn_finished_with ~(config : Workspace.config) ~keeper_name ~star
 let on_keeper_turn_finished ~config ~keeper_name ~started ~outcome =
   on_keeper_turn_finished_with ~config ~keeper_name ~started ~outcome ~publish:(fun closed ->
     match admit_turn_closure ~config closed with
-    | Ok () -> Closure_admitted
+    | Ok () -> Closure_admitted closed
     | Error error ->
         report_source_error ~label:"turn_closed" (Error error);
         Closure_awaiting_source)
+
+
+type code_source_resolution =
+  | Code_proven_empty
+  | Code_produced of Patchbay_signal.causal_root list
+  | Code_waiting of Patchbay_code_obligation.unresolved list
+  | Code_unattestable of Patchbay_code_obligation.unresolved list
+
+let park_code_source ~config closed source =
+  change_delivery ~config_root:(config_root_of config) (fun state ->
+    let row : Patchbay_engine.pending_code_source = {
+      source_event_id=closed.event.event_id; required_task=closed.required_task; required_board=closed.required_board; observed_at=closed.observed_at;
+      envelope=closed.event; source } in
+    Patchbay_engine.park_code_source state row, ())
+
+let pending_code_sources ~config =
+  Result.map Patchbay_engine.pending_code_sources
+    (load_state_unlocked ~config_root:(config_root_of config))
+
+let resolve_code_source ~config ~(expected : Patchbay_engine.pending_code_source) resolution =
+  let open Result.Syntax in
+  let* admitted = change_delivery ~config_root:(config_root_of config) (fun state ->
+    match Patchbay_engine.find_code_source state ~source_event_id:expected.source_event_id with
+    | None -> state,None
+    | Some current when current <> expected -> state,None
+    | Some current ->
+      match resolution with
+      | Code_waiting reasons ->
+        Patchbay_engine.park_code_source state
+          {current with source={current.source with status=Waiting_on_source reasons}},None
+      | Code_unattestable reasons ->
+        Patchbay_engine.park_code_source state
+          {current with source={current.source with status=Unattestable reasons}},None
+      | Code_proven_empty | Code_produced _ ->
+        let event = match resolution with
+          | Code_proven_empty -> current.envelope
+          | Code_produced roots -> {current.envelope with causes=Patchbay_signal.merge_causal_roots (current.envelope.causes @ roots)}
+          | Code_waiting _ | Code_unattestable _ -> current.envelope in
+        let state = Patchbay_engine.remove_code_source state ~source_event_id:current.source_event_id in
+        let order = match current.required_task with
+          | None -> Patchbay_engine.Independent_source
+          | Some revision -> Patchbay_engine.Follows_task revision in
+        Patchbay_engine.enqueue_source ~required_board:current.required_board ~order ~code_turn_ref:current.source.descriptor.turn_ref
+          state ~now:current.observed_at ~owner:Owner_in_backlog event,
+        Some (current.source.descriptor.keeper_name,event)) in
+  match admitted with
+  | None -> Ok ()
+  | Some (keeper_name,event) ->
+    schedule_source_drain ~config;
+    if Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_turn_closed event.fact then
+      observe_idle ~config ~keeper_name ~causes:event.causes ~announce_idle:true ();
+    Ok ()

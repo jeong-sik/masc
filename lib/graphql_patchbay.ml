@@ -343,6 +343,12 @@ type patchbay_state_load =
   | Patchbay_state_unreadable of string
   | Patchbay_state_malformed of string
 
+type code_source_state = Code_source_waiting | Code_source_unattestable
+type code_source_view = {
+  code_event_id : string; code_turn_ref : string; code_keeper_name : string;
+  code_state : code_source_state; code_reasons : string list;
+}
+
 type snapshot_view = {
   groups : group_view list;
   refused_groups : refused_file_view list;
@@ -358,6 +364,7 @@ type snapshot_view = {
   goal_throughput : goal_throughput_view;
   state_load : patchbay_state_load;
   goal_producer : Patchbay_goal_producer.stopped option;
+  code_sources : code_source_view list;
   configured_keeper_names : string list;
   ai_cover_available : bool;
 }
@@ -1896,6 +1903,18 @@ let load_snapshot ~(config : Workspace_utils.config)
        | Patchbay_state_malformed detail ->
            Patchbay_state_malformed
              (sanitize_host_paths ~base_path ~config_root ~access detail));
+    code_sources =
+      (let sanitize = sanitize_host_paths ~base_path ~config_root ~access in
+       Patchbay_engine.pending_code_sources state
+       |> List.map (fun (row:Patchbay_engine.pending_code_source) ->
+         let code_state,reasons = match row.source.status with
+           | Patchbay_code_obligation.Waiting_on_source reasons -> Code_source_waiting,reasons
+           | Unattestable reasons -> Code_source_unattestable,reasons in
+         {code_event_id=row.source_event_id;code_turn_ref=row.source.descriptor.turn_ref;
+          code_keeper_name=row.source.descriptor.keeper_name;code_state;
+          code_reasons=List.map (function
+            | Patchbay_code_obligation.Source_unreadable detail -> sanitize detail
+            | Baseline_unattestable detail -> sanitize detail) reasons}));
     goal_producer =
       (let sanitize = sanitize_host_paths ~base_path ~config_root ~access in
        Option.map
@@ -3509,6 +3528,20 @@ let make_fields (type ctx)
     | Patchbay_goal_producer.Unreadable detail ->
         goal_producer_as_unreadable detail
   in
+  let code_source_state_typ = Schema.enum "PatchbayCodeSourceState"
+      ~values:[Schema.enum_value "WAITING_ON_SOURCE" ~value:Code_source_waiting;
+               Schema.enum_value "UNATTESTABLE" ~value:Code_source_unattestable] in
+  let code_source_typ = Schema.obj "PatchbayCodeSourceHold" ~fields:[
+      Schema.field "eventId" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+        ~resolve:(fun _ (row:code_source_view) -> row.code_event_id);
+      Schema.field "turnRef" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+        ~resolve:(fun _ (row:code_source_view) -> row.code_turn_ref);
+      Schema.field "keeperName" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+        ~resolve:(fun _ (row:code_source_view) -> row.code_keeper_name);
+      Schema.field "state" ~typ:(Schema.non_null code_source_state_typ) ~args:Arg.[]
+        ~resolve:(fun _ (row:code_source_view) -> row.code_state);
+      Schema.field "reasons" ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string))) ~args:Arg.[]
+        ~resolve:(fun _ (row:code_source_view) -> row.code_reasons)] in
   let snapshot_typ =
     Schema.obj "PatchbaySnapshot"
       ~fields:
@@ -3578,6 +3611,10 @@ let make_fields (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (s : snapshot_view) ->
               Option.map goal_producer_hold s.goal_producer)
+        ; Schema.field "codeSourceHolds"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null code_source_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (s:snapshot_view) -> s.code_sources)
         ; Schema.field "configuredKeeperNames"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]

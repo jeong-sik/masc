@@ -180,7 +180,10 @@ val with_selected_turn_causality :
   keeper_name:string -> Keeper_event_queue_state.pending_selection list -> (unit -> 'a) -> 'a
 (** Preserve actual dispatch intake even if the turn fails before its first prompt. *)
 
-type tool_source_route = Admit_tool_source of Patchbay_signal.trigger_envelope | Tool_source_awaiting_evidence
+type tool_source_route =
+  | Admit_tool_source of Patchbay_signal.trigger_envelope
+  | Admit_code_tool_source of { turn_ref : string; event : Patchbay_signal.trigger_envelope }
+  | Tool_source_awaiting_evidence
 type tool_source_observer = observed_at:float -> Patchbay_signal.trigger_envelope -> tool_source_route
 val set_tool_source_observer : started_turn -> tool_source_observer -> unit
 (** Called by the originating active turn on a subscribed tool outcome before
@@ -218,11 +221,11 @@ val on_keeper_turn_started :
     Carry never reserves a wake. *)
 
 type closed_turn = { observed_at : float; event : Patchbay_signal.trigger_envelope; required_task : int option; required_board : Board_work_ref.t list }
-type close_route = Closure_admitted | Closure_awaiting_source
+type close_route = Closure_admitted of closed_turn | Closure_awaiting_source
 
 val prepare_turn_closure :
   now:float -> keeper_name:string -> started:started_turn option -> closed_turn
-val admit_turn_closure : config:Workspace.config -> closed_turn -> (unit, emit_error) result
+val admit_turn_closure : config:Workspace.config -> ?code_turn_ref:string -> closed_turn -> (unit, emit_error) result
 val on_keeper_turn_finished_with :
   config:Workspace.config ->
   keeper_name:string ->
@@ -254,3 +257,22 @@ val on_keeper_turn_finished :
     turn's first request was built. The Keeper's next turn reads the carry
     file after this returns. A settle that fails is logged and leaves the
     receipts pending. [Eio.Cancel.Cancelled] propagates. *)
+
+type code_source_resolution =
+  | Code_proven_empty
+  | Code_produced of Patchbay_signal.causal_root list
+  | Code_waiting of Patchbay_code_obligation.unresolved list
+  | Code_unattestable of Patchbay_code_obligation.unresolved list
+val park_code_source :
+  config:Workspace.config -> closed_turn -> Patchbay_code_obligation.t ->
+  (unit, emit_error) result
+val pending_code_sources :
+  config:Workspace.config -> (Patchbay_engine.pending_code_source list, emit_error) result
+val resolve_code_source :
+  config:Workspace.config -> expected:Patchbay_engine.pending_code_source ->
+  code_source_resolution -> (unit, emit_error) result
+(** Compare the exact pending row, then discharge and enqueue a proven closure
+    in one engine-state write. External observations occur before this call. *)
+val install_code_source_recovery : (config:Workspace.config -> unit) -> unit
+(** The hook schedules recovery outside the engine lock; ordinary FIFO intake
+    and receiver handoff continue independently. *)

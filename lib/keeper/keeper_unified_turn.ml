@@ -292,6 +292,7 @@ let run_keeper_cycle
   (* What the patchbay saw of this turn's start. [build_turn_prompt] sets it,
      so a turn that never built its prompt settles nothing. *)
   let patchbay_turn = ref None in
+  let code_progress = ref None in
   let finish_observation outcome =
     (* The final turn result owns the audit. The registry's token check also
        makes cleanup safe when the main path raised before installing it. *)
@@ -310,8 +311,9 @@ let run_keeper_cycle
          Keeper_metrics.(to_string TurnCleanupFailures)
          ~labels:[ "keeper", meta.name; "site", Keeper_turn_cleanup_failure_site.(to_label Mark_turn_finished) ]
          ());
-    Patchbay_runtime.on_keeper_turn_finished ~config ~keeper_name:meta.name
+    Patchbay_runtime.on_keeper_turn_finished_with ~config ~keeper_name:meta.name
       ~started:!patchbay_turn ~outcome
+      ~publish:(Keeper_code_progress.close_turn ~config !code_progress)
   in
   let main_path (turn_state : Keeper_unified_turn_execution.turn_state)
     : (turn_success, Agent_core.Error.t) result
@@ -639,6 +641,7 @@ let run_keeper_cycle
                      selected
                  in
                  patchbay_turn := Some turn_started;
+                 code_progress := Keeper_code_progress.begin_turn ~config ~meta turn_started;
                  (* The first request of a turn sends the projection whenever
                     there is one, so the carry rides there too. *)
                  let with_carry world =

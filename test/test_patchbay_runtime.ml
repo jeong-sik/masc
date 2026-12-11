@@ -2,6 +2,7 @@
 
 module Patchbay_runtime = Masc.Patchbay_runtime
 module Cable_wakes = Masc.Graphql_patchbay_cable_wakes
+module Schedule_payload_projection = Masc.Schedule_payload_projection
 module Workspace = Masc.Workspace
 
 let temp_dir () =
@@ -1092,6 +1093,8 @@ let test_on_keeper_idle_drains_group_inbox () =
         "routed_task_sequence": 0,
         "last_task_input": null,
         "pending_sources": [],
+        "code_sources": [],
+        "code_turns": [],
         "pending_deliveries": [],
         "next_seq": 2,
         "join_arrivals": [],
@@ -1181,7 +1184,7 @@ let test_corrupt_state_refused_without_overwrite () =
       {
         refusal =
           ( Patchbay_runtime.State_lock_failed | Patchbay_runtime.State_unreadable
-          | Patchbay_runtime.State_unsaved ) as refusal;
+          | Patchbay_runtime.State_unsaved | Patchbay_runtime.Task_input_unavailable ) as refusal;
         _;
       } ->
       Alcotest.failf "expected state_malformed, got %s"
@@ -1923,6 +1926,8 @@ let test_boot_nonce_event_ids_and_group_all_idle () =
         "routed_task_sequence": 0,
         "last_task_input": null,
         "pending_sources": [],
+        "code_sources": [],
+        "code_turns": [],
         "pending_deliveries": [],
         "next_seq": 2,
         "join_arrivals": [],

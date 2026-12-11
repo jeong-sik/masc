@@ -1987,6 +1987,69 @@ to = "keeper:a.in.inbox"
   Alcotest.(check (list string)) "a new committed revision crosses the same cable"
     [] (feedback_stalls forwarded)
 
+let test_code_publications_reserve_each_real_recipient () =
+  let module E = Patchbay_engine in
+  let patch = must_parse_patch ~id:"code-output" {|
+[patch]
+name = "Code output fan-out"
+[[utilities]]
+id = "through"
+kind = "gate"
+gate = "approval_clear"
+[[cables]]
+id = "tool"
+from = "tool:inspect.out.succeeded"
+to = "utility:through.in.trigger"
+[[cables]]
+id = "close"
+from = "keeper:maker.out.turn_closed"
+to = "utility:through.in.trigger"
+[[cables]]
+id = "same"
+from = "utility:through.out.fire"
+to = "keeper:shared.in.inbox"
+[[cables]]
+id = "close-only"
+from = "keeper:maker.out.turn_closed"
+to = "keeper:auditor.in.inbox"
+|} in
+  let scope = "maker-turn" in
+  let committed : Patchbay_signal.causal_root =
+    {root_event_id="actual-code"; revision_digest="tree-change"; visits=[]} in
+  let admitted = E.roots_of_event
+      (Patchbay_producer.envelope (Task_moved {event_id="task-input"; task_id="work";
+         goal_ids=[]; move=Submitted; revision_digest="new"; actor=Some "producer"})) in
+  let causes = committed :: admitted in
+  let tool id =
+    let env = Patchbay_producer.envelope
+      (Tool_settled {event_id=id; tool_name="inspect"; outcome=Succeeded; actor=Some "maker"}) in
+    {env with causes} in
+  let route st env =
+    let st = E.enqueue_source ~code_turn_ref:scope st ~now:1. ~owner:(E.Owner_at_event None) env in
+    let source = Option.get (E.first_ready_source st) in
+    let st = Option.get (E.take_source st source.sequence) in
+    let st, effects = E.step_trigger ~patches:[patch] ~eval_gate:(fun _ -> true)
+        ~rosters:[] ~owner_of_subject:(fun ~subject_key:_ -> None) st source.envelope in
+    let st, deliveries = E.stage_deliveries ~now:1. ~due_for:(fun _ -> Some 1.) st effects in
+    st, deliveries, List.sort String.compare (woke_keepers effects) in
+  let reopen st = Result.get_ok (E.state_of_yojson (E.state_to_yojson st)) in
+  let ack st rows = List.fold_left (fun st (row:E.pending_delivery) -> E.settle_delivery st ~id:row.id None) st rows in
+  let st, first, receivers = route E.empty_state (tool "first") in
+  Alcotest.(check (list string)) "a new code revision reaches the shared cable" ["shared"] receivers;
+  let new_revision = {committed with revision_digest="next-tree"} in
+  let _, _, received = route (reopen st) {(tool "next") with causes=new_revision :: admitted} in
+  Alcotest.(check (list string)) "a genuinely different output crosses the shared cable" ["shared"] received;
+  let st, _, duplicates = route (reopen st) (tool "same-code-before-ack") in
+  Alcotest.(check (list string)) "a pending wake already owns its actual recipient" [] duplicates;
+  let st = ack st first |> reopen in
+  let st, final, receivers = route st (close_event "maker" scope causes) in
+  Alcotest.(check (list string)) "after ack and restart a distinct close cable still reaches its recipient"
+    ["auditor"] receivers;
+  let clean = ack st final |> reopen |> E.state_to_yojson in
+  let turns = match clean with `Assoc fields -> List.assoc "code_turns" fields | _ -> assert false in
+  Alcotest.(check bool) "the completed invocation releases its receipt map" true (turns = `List [])
+
+
 let test_causal_dispatch_one () =
   let patch = must_parse_patch ~id:"workers" {|
 [patch]
@@ -2925,6 +2988,8 @@ wake = "now"
         ("routed_task_sequence", `Int 0);
         ("last_task_input", `Null);
         ("pending_sources", `List []);
+        ("code_sources", `List []);
+        ("code_turns", `List []);
         ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
         ("join_arrivals", `List []);
@@ -2964,6 +3029,8 @@ wake = "now"
         ("routed_task_sequence", `Int 0);
         ("last_task_input", `Null);
         ("pending_sources", `List []);
+        ("code_sources", `List []);
+        ("code_turns", `List []);
         ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
         ("join_arrivals", `List []);
@@ -3614,6 +3681,8 @@ wake = "now"
         ("routed_task_sequence", `Int 0);
         ("last_task_input", `Null);
         ("pending_sources", `List []);
+        ("code_sources", `List []);
+        ("code_turns", `List []);
         ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
         ("join_arrivals", `List []);
@@ -3636,6 +3705,8 @@ wake = "now"
         ("routed_task_sequence", `Int 0);
         ("last_task_input", `Null);
         ("pending_sources", `List []);
+        ("code_sources", `List []);
+        ("code_turns", `List []);
         ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
         ("join_arrivals", `List []);
@@ -3809,6 +3880,8 @@ wake = "now"
         ("routed_task_sequence", `Int 0);
         ("last_task_input", `Null);
         ("pending_sources", `List []);
+        ("code_sources", `List []);
+        ("code_turns", `List []);
         ("pending_deliveries", `List []);
         ("next_seq", `Int 2);
         ("join_arrivals", `List []);
@@ -5164,6 +5237,8 @@ let () =
             test_engine_sample_and_hold;
           Alcotest.test_case "A1 direct wake terminates and productive revision passes" `Quick
             test_causal_direct_loop;
+          Alcotest.test_case "code output survives between tool and close across receiver acknowledgement" `Quick
+            test_code_publications_reserve_each_real_recipient;
           Alcotest.test_case "A2 common tool cannot alternate historical work" `Quick
             test_causal_dispatch_one;
           Alcotest.test_case "join barrier, gate, switch, JSON round-trip"

@@ -236,3 +236,7 @@ val validate_graph :
     {!Patchbay_first_class}'s; this function adds the cable id and the filter.
     Cycles across patches are {!Patchbay_first_class.validate_turnless_cycles}
     over {!patch_edges} of every enabled patch. *)
+
+val merge_causal_roots : causal_root list -> causal_root list
+(** One value per event id and revision, with the union of its visited edges.
+    An unvisited copy never erases a path an existing copy already traversed. *)

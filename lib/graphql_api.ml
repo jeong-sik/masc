@@ -103,6 +103,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "patchbayDraft", Masc_domain.CanReadState)
   ; ("Query", "patchbayReseat", Masc_domain.CanReadState)
   ; ("Query", "patchbayCableWakes", Masc_domain.CanReadState)
+  ; ("Query", "keeperIdentityConnections", Masc_domain.CanReadState)
   ; ("Query", "keeperToolApprovals", Masc_domain.CanReadState)
   ; ("Query", "keeperLateApprovalAttempts", Masc_domain.CanAdmin)
   ; ("Query", "prompts", Masc_domain.CanReadState)
@@ -11798,6 +11799,38 @@ let patchbay_cable_wakes_field =
                 ~cable_id ~limit))
         (authorize_entry ctx ~parent:"Query" ~field:"patchbayCableWakes"))
 
+(* Each asked name is judged by the caller's per-Keeper read right, as
+   [visible_keeper_tool_approval_modes] judges its rows. The judge runs on the
+   request fiber; only the store read goes to the I/O pool. *)
+let keeper_identity_connections_field =
+  Graphql_keeper_identity_connections.make_field
+    ~read:(fun ctx ~keepers ->
+      match
+        authorize_entry ctx ~parent:"Query" ~field:"keeperIdentityConnections"
+      with
+      | Error msg -> Error msg
+      | Ok live ->
+          (match live.reads_keeper with
+           | None -> Error "Keeper read judge is not configured"
+           | Some reads_keeper ->
+               (* The judge comes first, as in [read_readable_keeper]: a name
+                  the caller may not read gets no row and no word about its
+                  shape. A readable name becomes a path segment of the store,
+                  so it has to be a Keeper name. *)
+               let readable = List.filter reads_keeper keepers in
+               (match
+                  List.find_opt
+                    (fun keeper -> not (Keeper_config.validate_name keeper))
+                    readable
+                with
+                | Some invalid -> Error (Keeper_config.invalid_name_error invalid)
+                | None ->
+                    let base_path = live.workspace_config.base_path in
+                    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                      (fun () ->
+                        Graphql_keeper_identity_connections.read ~base_path
+                          ~keepers:readable))))
+
 let with_lane_cover_generator_for_test ~is_available ~generate f =
   Graphql_patchbay.with_lane_cover_generator_for_test
     { is_available; generate } f
@@ -14467,7 +14500,7 @@ let schema : ctx Schema.schema =
                           ^ World_memory_store.error_to_string err))))
     ]
     @ patchbay_query_fields
-    @ [ patchbay_cable_wakes_field ])
+    @ [ patchbay_cable_wakes_field; keeper_identity_connections_field ])
 
 (* ------------------------------------------------------------------------- *)
 (* Introspection-driven schema index, SDL printer, and upfront validator     *)

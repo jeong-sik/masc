@@ -33,6 +33,14 @@ val keepers_with :
     [excluding] is the Keeper being looked at, left out because the screen
     already says whether that one has it. *)
 
+val attached_provider_ids :
+  base_path:string -> keeper_name:string -> (string list, string) result
+(** The ids of the providers this Keeper holds a catalog file for, sorted.
+    [Ok []] for a Keeper that has never attached to anything; an [Error] when
+    the Keeper's catalog directory is there and cannot be listed.
+
+    A file is named here whether or not it reads: {!load} says which. *)
+
 val load :
   base_path:string ->
   keeper_name:string ->
@@ -42,6 +50,10 @@ val load :
     has never attached to this provider; an [Error] means the file is there
     and unreadable, which is not the same thing and must not be read as
     "no tools". *)
+
+val catalog_path :
+  base_path:string -> keeper_name:string -> provider_id:string -> string
+(** The file {!load} reads for this Keeper and provider. *)
 
 val save :
   publication:Keeper_oauth_pending.catalog_publication -> catalog ->

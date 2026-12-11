@@ -29,6 +29,11 @@ val path : base_path:string -> string
 val disabled_rows : base_path:string -> (off_row list, string) result
 (** Every switch an operator has thrown, in the order they were thrown. *)
 
+val is_off : off_row list -> keeper_name:string -> provider_id:string -> bool
+(** Whether [rows], as {!disabled_rows} returned them, switch this provider
+    off for this Keeper. For a caller that judges several Keepers against one
+    read of the list. *)
+
 val is_disabled :
   base_path:string ->
   keeper_name:string ->

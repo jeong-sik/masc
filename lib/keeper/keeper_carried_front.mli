@@ -189,8 +189,9 @@ type recorded_refusal =
 type dropped_front =
   | Front_atom_missing
       (** No atom of the history opens at the recorded message, or at
-          [first_atom]; or the record names no front at all: a floor
-          (#39013) always drops this way, whatever the history holds. *)
+          [first_atom]; or a refused start names no front at all: a floor
+          (#39013) drops this way, whatever the history holds. A floor that
+          is the newest response reads as no seed and drops nothing. *)
   | Front_message_differs
       (** That atom opens with another message: messages before the front
           were removed or replaced. *)

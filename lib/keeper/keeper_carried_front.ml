@@ -225,6 +225,10 @@ let in_history ~openings ~seed ~refusal =
   let seed, dropped_seed =
     match seed with
     | None -> None, []
+    (* A floor (#39013) is an answer, not a position: the newest response
+       carried none of its history, so the range starts as with no seed and
+       no position was lost to say. *)
+    | Some ((_ : int), Model_input_front.Stored.Floor) -> None, []
     | Some (turn, front) ->
       (match seed_of_recorded ~openings ~source:(Turn_record { turn }) front with
        | Ok seed -> Some seed, []

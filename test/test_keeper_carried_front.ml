@@ -476,9 +476,8 @@ let test_a_floor_record_drops_the_seed () =
       ; recorded ~turn:5 ~transmitted_atoms:0 Model_input_front.Stored.Floor
       ]
   in
-  check bool "the floor leaves no seed" true (Option.is_none read.seed);
-  check dropped_t "and is not passed over for the older front"
-    [ "seed", 5, Front.Front_atom_missing ] (dropped_reasons read)
+  check bool "the floor leaves no seed, not the older front" true (Option.is_none read.seed);
+  check dropped_t "and drops no position" [] (dropped_reasons read)
 ;;
 
 let test_a_refused_whole_history_starts_at_the_first_atom () =

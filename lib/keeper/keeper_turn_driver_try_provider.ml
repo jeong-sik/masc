@@ -3701,16 +3701,29 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
                       this history and the record outlives it. *)
                    (match request.Keeper_model_input_ledger.ends with
                     | Keeper_model_input_ledger.Carried_atoms _ ->
-                      Option.iter
-                        (fun witness ->
-                           observe_response
-                             ~transmitted_atoms:(request.atom_count - request.first_atom)
-                             (if request.first_atom = 0
-                              then Model_input_front.Stored.From_first_atom witness
-                              else Model_input_front.Stored.At_atom witness))
-                        (Runtime_model_input_tail_window.opening_witness
+                      (match
+                         Runtime_model_input_tail_window.opening_witness
                            openings
-                           request.first_atom)
+                           request.first_atom
+                       with
+                       | Some witness ->
+                         observe_response
+                           ~transmitted_atoms:(request.atom_count - request.first_atom)
+                           (if request.first_atom = 0
+                            then Model_input_front.Stored.From_first_atom witness
+                            else Model_input_front.Stored.At_atom witness)
+                       | None ->
+                         (* [ends] was read off the same openings, so a
+                            carried front always has its opener; the line
+                            says so if that ever stops holding. *)
+                         Log.Keeper.warn
+                           ~keeper_name:ctx.keeper_name
+                           "model input response window not recorded runtime=%s \
+                            first_atom=%d atom_count=%d: the history the request \
+                            composed from opens no atom at its front"
+                           ctx.runtime_id
+                           request.first_atom
+                           request.atom_count)
                     | Keeper_model_input_ledger.No_atom_carried ->
                       (* The floor (#39013) is an answer: the response
                          carried none of its history, so the scan must meet

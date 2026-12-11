@@ -51,6 +51,7 @@ import { getWorkspaceComponent, preloadEntrySubroute, preloadWorkspace, Workspac
 import { WorkspaceLoading } from './workspaces/workspace-loading'
 import { ShellIcon } from './shell/icons'
 import { MobileNav } from './shell/mobile-nav'
+import { installShellNotifications, refreshShellNotifications } from './shell/notifications/install'
 import { NavRail } from './shell/nav-rail'
 import { ServerBootCard } from './shell/server-boot-view'
 import { TopBar } from './shell/top-bar'
@@ -102,6 +103,10 @@ const LazyQueueContextOverlayBody = lazy(async () => ({
 
 const LazyIncidentsOverlayBody = lazy(async () => ({
   default: (await import('./shell/incidents-overlay')).IncidentsOverlayBody,
+}))
+
+const LazyNotificationsOverlayBody = lazy(async () => ({
+  default: (await import('./shell/notifications-overlay')).NotificationsOverlayBody,
 }))
 
 /**
@@ -501,6 +506,21 @@ function QuickPeekHost(): ReactElement | null {
     `
   }
 
+  if (overlay.kind === 'notifications') {
+    return html`
+      <${Suspense} fallback=${null}>
+        <${LazyQuickPeekDrawer}
+          open=${true}
+          title="알림"
+          subtitle="Board · Task 판정 · Ask 답변 · Schedule"
+          onClose=${closeActiveOverlay}
+        >
+          <${LazyNotificationsOverlayBody} />
+        <//>
+      <//>
+    `
+  }
+
   const { payload } = overlay
   return html`
     <${Suspense} fallback=${null}>
@@ -565,6 +585,7 @@ export function App(): ReactElement {
     const stopRouter = initAPlusRouter()
     const stopAuthGuards = installAuthLifecycleGuards()
     const stopShellObservers = installShellObservers()
+    const stopShellNotifications = installShellNotifications()
     const stopServerBootWatch = startServerBootWatch()
     const unsubEpochObserver = sessionEpoch.subscribe((epoch) => {
       if (disposed || !bootstrapped || epoch === lastObserverEpoch) return
@@ -582,6 +603,7 @@ export function App(): ReactElement {
       if (canAccessMemberWorkspace(session)) {
         void startObserverStream()
         void refreshPendingHitl()
+        void refreshShellNotifications('mount')
       }
     })
 
@@ -592,6 +614,7 @@ export function App(): ReactElement {
       stopRouter()
       stopAuthGuards()
       stopShellObservers()
+      stopShellNotifications()
       stopServerBootWatch()
       stopObserverStream()
       releaseAllViewStreams()

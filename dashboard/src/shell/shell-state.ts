@@ -45,6 +45,7 @@ import { readCode, type CodeRead, type SentCode } from '../lib/wire-decode'
 import { DEFAULT_GET_TIMEOUT_MS, TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_JITTER_MS, TRANSPORT_RETRY_MAX_MS } from '../config/constants'
 import type { ReviewObservation } from '../lib/review-observation'
 import type { WorkspaceInspectPayload } from '../workspaces/types'
+import { clearShellNotifications } from './notifications/store'
 
 export {
   parseGateQueuePayload,
@@ -142,6 +143,7 @@ export type ShellOverlay =
   | { readonly kind: 'inspect'; readonly payload: WorkspaceInspectPayload; readonly epoch: number }
   | { readonly kind: 'queue_context' }
   | { readonly kind: 'incidents' }
+  | { readonly kind: 'notifications' }
 
 export const activeOverlay = signal<ShellOverlay>(null)
 // Inspect payloads can contain workspace-owned data and render closures.
@@ -193,6 +195,16 @@ export function toggleIncidentsOverlay(): void {
       activeOverlay.value = { kind: 'incidents' }
     })
   }
+}
+
+/**
+ * Unlike incidents, opening the notification panel does not mark everything
+ * read: rows keep their own read state, and only what arrives while the panel
+ * is on screen is seen at once.
+ */
+export function toggleNotificationsOverlay(): void {
+  const cur = activeOverlay.peek()
+  activeOverlay.value = cur?.kind === 'notifications' ? null : { kind: 'notifications' }
 }
 
 export function closeActiveOverlay(): void {
@@ -1590,6 +1602,7 @@ export function resetShellStateForTests(): void {
     commandPaletteMounted.value = false
     mobileMoreOpen.value = false
     incidentsSignal.value = []
+    clearShellNotifications()
     pendingApprovals.value = []
     pendingAsks.value = []
     visibleInboxAsk.value = null

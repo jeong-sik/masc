@@ -1467,6 +1467,71 @@
   justify-content: flex-end;
 }
 
+/* ── Notification panel (Board · Task verdict · Ask answer · Schedule) ── */
+.ap-notif-toolbar .ap-notif-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--line-1);
+  background: transparent;
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+
+.ap-notif-toolbar .ap-notif-filter .tnum {
+  color: var(--fg-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+}
+
+.ap-notif-toolbar .ap-notif-filter.is-active {
+  border-color: var(--fg-3);
+  color: var(--fg-1);
+}
+
+.ap-notif-toolbar .ap-notif-filter:focus-visible {
+  outline: 2px solid var(--fg-3);
+  outline-offset: 1px;
+}
+
+.ap-notif-push-note,
+.ap-notif-empty {
+  margin: 0;
+  font-size: var(--fs-12);
+}
+
+/* A row is one target: the whole card is the button that opens the event. */
+.ap-notif-list .ap-notif-item {
+  width: 100%;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ap-notif-list .ap-notif-item:hover {
+  border-color: var(--fg-3);
+}
+
+.ap-notif-list .ap-notif-item:focus-visible {
+  outline: 2px solid var(--fg-3);
+  outline-offset: 1px;
+}
+
+.ap-notif-list .ap-notif-item.is-unread {
+  border-left: 3px solid var(--accent, var(--fg-1));
+}
+
+.ap-notif-kind {
+  font-family: var(--font-mono);
+  font-size: var(--fs-10);
+  font-weight: 700;
+  color: var(--fg-2);
+}
+
 
 /* ── Workspaces, Placeholders, Gates & Unified /account Surface ── */
 .ap-workspace,

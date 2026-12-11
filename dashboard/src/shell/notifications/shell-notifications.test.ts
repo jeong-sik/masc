@@ -1,0 +1,199 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render } from '@testing-library/react'
+import { h } from '../../lib/html'
+import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { resourceCache } from '../../core/resource-cache'
+import { currentRoute, resetRouterForTests } from '../../routes/router'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { NotificationsOverlayBody } from '../notifications-overlay'
+import { activeOverlay, resetShellStateForTests } from '../shell-state'
+import { TopBar } from '../top-bar'
+import { resetNotificationEngine } from './engine'
+import { refreshShellNotifications } from './install'
+import { pushPermission } from './push'
+import {
+  addShellNotifications,
+  clearShellNotifications,
+  shellNotifications,
+  unreadNotificationCount,
+} from './store'
+
+function json(payload: unknown, status = 200): Response {
+  return new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json' } })
+}
+
+/** What the four feeds answer. A test changes it between two refreshes. */
+const world: {
+  posts: unknown[]
+  tasks: unknown[]
+  asks: unknown[]
+  schedules: unknown[]
+} = { posts: [], tasks: [], asks: [], schedules: [] }
+
+const T0 = '2026-12-11T06:00:00.000Z'
+const T1 = '2026-12-11T07:00:00.000Z'
+const T2 = '2026-12-11T07:30:00.000Z'
+
+function post(id: string, createdAt: string, over: Record<string, unknown> = {}): Record<string, unknown> {
+  return { id, author: 'sangsu', title: `글 ${id}`, post_kind: 'human', comment_count: 0, created_at: createdAt, ...over }
+}
+
+function task(id: string, status: string, updatedAt: string): Record<string, unknown> {
+  return { id, title: `작업 ${id}`, status, assignee: 'sangsu', updated_at: updatedAt }
+}
+
+function ask(askId: string): Record<string, unknown> {
+  return {
+    ask_id: askId,
+    keeper: 'sangsu',
+    asked_at: 1_796_960_000,
+    questions: [{ question_id: 'q1', header: '결정', prompt: '이 대로 갈까요', mode: 'single', choices: [] }],
+  }
+}
+
+describe('shell notifications · feeds to badge to panel', () => {
+  let container: HTMLDivElement
+
+  beforeEach(() => {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    resetAuthStateForTests()
+    resetRouterForTests('/pulse')
+    resetShellStateForTests()
+    resetNotificationEngine()
+    resourceCache.clearAll()
+    clearShellNotifications()
+    pushPermission.value = 'unsupported'
+    authSession.value = makeSignedInSession()
+    world.posts = [post('p-1', T0)]
+    world.tasks = [task('task-1', 'in_progress', T0)]
+    world.asks = [ask('ask-1'), ask('ask-2')]
+    world.schedules = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), location.href).pathname
+      if (path === '/api/v1/dashboard/board') return json({ posts: world.posts })
+      if (path === '/api/v1/dashboard/execution') return json({ tasks: world.tasks })
+      if (path === '/api/v1/keepers/asks') return json({ asks: world.asks })
+      if (path === '/api/v1/dashboard/scheduled-automation') {
+        return json({ status: 'ok', schedule_store_known: true, requests: world.schedules })
+      }
+      return json({})
+    }))
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    render(null, { container })
+    container.remove()
+  })
+
+  it('primes on the first read, then reports each of the four kinds once', async () => {
+    const quietSchedule = { schedule_id: 'sched-1', status: 'scheduled', payload_keeper_name: 'sangsu', payload_summary: '순찰' }
+    world.schedules = [quietSchedule]
+    await refreshShellNotifications('manual')
+    expect(shellNotifications.value).toEqual([])
+
+    // A Task moves to verification and another one enters the list: no event.
+    world.tasks = [task('task-1', 'awaiting_verification', T1), task('task-9', 'awaiting_verification', T1)]
+    await refreshShellNotifications('manual')
+    expect(shellNotifications.value).toEqual([])
+
+    // The world moves on all four feeds.
+    world.posts = [post('p-2', T2), post('p-1', T0, { comment_count: 2 })]
+    world.tasks = [task('task-1', 'done', T2), task('task-9', 'in_progress', T2)]
+    world.asks = [ask('ask-1'), ask('ask-3')]
+    world.schedules = [{
+      ...quietSchedule,
+      last_wake: { attempt_id: 'att-1', status: 'succeeded', finished_at_iso: T2 },
+    }]
+    await refreshShellNotifications('manual')
+
+    expect([...shellNotifications.value.map((item) => item.id)].sort()).toEqual([
+      'ask:settled:ask-2',
+      'board:comment:p-1:2',
+      'board:post:p-2',
+      'schedule:run:sched-1:att-1:delivered',
+      `task:verdict:task-1:${T2}`,
+      `task:verdict:task-9:${T2}`,
+    ])
+    expect(shellNotifications.value.every((item) => !item.read)).toBe(true)
+    expect(unreadNotificationCount.value).toBe(6)
+    // Listed by when it happened, not by which feed answered first.
+    const times = shellNotifications.value.map((item) => item.at)
+    expect(times).toEqual([...times].sort((a, b) => b - a))
+
+    // Reading the same world again adds nothing.
+    await refreshShellNotifications('manual')
+    expect(shellNotifications.value).toHaveLength(6)
+  })
+
+  it('shows the unread count on the pill, and the pill opens the panel', async () => {
+    await act(async () => {
+      render(h(TopBar, {}), { container })
+    })
+    const pill = () => container.querySelector('[data-testid="notifications-pill"]') as HTMLButtonElement
+    expect(pill()).not.toBeNull()
+    expect(pill().querySelector('[data-testid="notifications-badge"]')).toBeNull()
+    expect(pill().getAttribute('aria-label')).toBe('알림 빠른 보기 (읽지 않음 0건)')
+
+    await act(async () => {
+      addShellNotifications([{ id: 'n1', kind: 'board', title: '새 글', body: 'b', at: 1, href: null }])
+    })
+    expect(pill().querySelector('[data-testid="notifications-badge"]')?.textContent).toBe('1')
+    expect(pill().getAttribute('aria-label')).toBe('알림 빠른 보기 (읽지 않음 1건)')
+
+    await act(async () => {
+      pill().click()
+    })
+    expect(activeOverlay.value?.kind).toBe('notifications')
+    await act(async () => {
+      pill().click()
+    })
+    expect(activeOverlay.value).toBeNull()
+  })
+
+  it('lists rows in the panel, filters by kind, and a click opens where it happened', async () => {
+    await act(async () => {
+      render(h('div', {}, h(TopBar, {}), h(NotificationsOverlayBody, {})), { container })
+    })
+    expect(container.querySelector('[data-testid="notifications-empty"]')?.textContent)
+      .toContain('도착한 알림이 없습니다')
+
+    await act(async () => {
+      addShellNotifications([
+        { id: 't1', kind: 'task', title: 'Task 승인 · sangsu', body: '[task-1] 작업', at: 20, href: '/work/tasks/task-1' },
+        { id: 'b1', kind: 'board', title: '새 글 · code-reviewer', body: '글', at: 10, href: '/knowledge/board/p-1' },
+      ])
+    })
+    const rows = () => [...container.querySelectorAll('[data-testid="notification-item"]')]
+    expect(rows().map((row) => row.getAttribute('data-kind'))).toEqual(['task', 'board'])
+    expect(rows().every((row) => row.getAttribute('data-read') === 'false')).toBe(true)
+
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="notifications-filter-board"]') as HTMLButtonElement)
+    })
+    expect(rows().map((row) => row.getAttribute('data-kind'))).toEqual(['board'])
+
+    await act(async () => {
+      (rows()[0] as HTMLElement).click()
+    })
+    expect(currentRoute.value.path).toBe('/knowledge/board/p-1')
+    expect(unreadNotificationCount.value).toBe(1)
+
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="notifications-mark-all-read"]') as HTMLButtonElement)
+    })
+    expect(unreadNotificationCount.value).toBe(0)
+  })
+
+  it('keeps the badge and the panel when the browser denied push', async () => {
+    pushPermission.value = 'denied'
+    await act(async () => {
+      render(h(NotificationsOverlayBody, {}), { container })
+    })
+    expect(container.querySelector('[data-testid="notifications-push-state"]')?.textContent)
+      .toContain('브라우저 알림이 차단되어 있습니다')
+    expect(container.querySelector('[data-testid="notifications-enable-push"]')).toBeNull()
+  })
+})

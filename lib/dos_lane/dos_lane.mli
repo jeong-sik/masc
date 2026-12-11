@@ -414,6 +414,30 @@ val live : since:change_mark option -> live
     an Eio caller uses {!current_publication} first and runs this in
     [Eio_unix.run_in_systhread] when it sees [Running] or a different mark. *)
 
+type sound_clip = {
+  origin : int;
+      (** The CPU cycle this machine's sample 0 starts at: the cycle its load
+          or restore made it at. *)
+  first_sample : int;
+      (** This clip's first sample, counted from [origin]. The next clip
+          starts at [first_sample] plus this clip's samples. *)
+  rate : int;  (** Samples a second, {!Dos_audio.opl2_rate}. *)
+  pcm : string;  (** Signed 16-bit little-endian mono samples. *)
+}
+(** The PC speaker's sound between two observations ({!Dos_audio}). *)
+
+val live_with_sound : unit -> (change_mark * frame * sound_clip) option
+(** The current mark, its frame and its sound under one hold of the machine
+    lock; [None] with no machine. Reading seals the samples every completed
+    run made since the last such read into the mark's clip, and a second read
+    of the same mark returns the same clip. A load, a restore and an eject
+    start a new incarnation with no samples. Never runs the guest; like
+    {!live}, it waits for a run that holds the lock. *)
+
+val sound_samples : sound_clip -> int
+val sound_wav : sound_clip -> string
+(** The clip as one WAV file, with {!Dos_audio.wav_header}'s 44 bytes. *)
+
 val entry_json : entry -> Yojson.Safe.t
 (** One ledger line: [{"step", "who", "key"}], the shape written to
     [ledger.jsonl]. *)

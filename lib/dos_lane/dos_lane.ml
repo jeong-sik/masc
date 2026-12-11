@@ -190,6 +190,20 @@ type replaced =
    repaint that follows a key finishes inside one of these. *)
 let settle_chunk = 50_000
 
+type sound_clip = { origin : int; first_sample : int; rate : int; pcm : string }
+
+(* The sound a machine makes, from when it was made. Every completed run hands
+   the core's new samples to [pending]; an observation seals them into the clip
+   of the change count it reads, so one count names one sound. [taken] counts
+   every sample handed over, sealed or not. *)
+type recorder = {
+  sound_origin : int;
+  sound_rate : int;
+  mutable taken : int;
+  pending : Buffer.t;
+  mutable sealed : (int * sound_clip) option;
+}
+
 type machine = {
   m : Dos_machine.t;
   mutable steps : int;
@@ -225,6 +239,9 @@ type machine = {
       (* Whether this incarnation wrote the resume mark since it last removed
          it, so a successful autosave writes the mark once, not on every call.
          See [resume_mark_path]. *)
+  sound : recorder;
+      (* Made with the machine by [attach_observers]: a load, a restore and an
+         eject each start a new incarnation, and none carries samples over. *)
 }
 
 let state : machine option ref = ref None
@@ -343,9 +360,39 @@ let recent_ints_json () =
        (recent_ints ()))
 ;;
 
-(* 스냅숏은 관찰자를 싣지 않으므로 기계가 만들어지는 두 지점 — 로드의
-   [Dos_machine.create] 와 복원의 [Dos_snapshot.restore] — 에서 각각 단다. *)
-let attach_int_observer m = Dos_machine.on_int m record_int
+(* 스냅숏은 관찰자도 소리도 싣지 않으므로 기계가 만들어지는 두 지점 — 로드의
+   [Dos_machine.create] 와 복원의 [Dos_snapshot.restore] — 에서 각각 단다.
+   소리는 그때의 사이클을 표본 0 의 자리로 삼는다(Dos_audio.create ~start).
+   표본은 기계가 간 길을 바꾸지 않는다. *)
+let attach_observers m =
+  Dos_machine.on_int m record_int;
+  Dos_machine.start_audio m ~rate:Dos_audio.opl2_rate;
+  { sound_origin = Cpu86.cycles (Dos_machine.cpu_of m); sound_rate = Dos_audio.opl2_rate;
+    taken = 0; pending = Buffer.create 0; sealed = None }
+
+(* The samples a run made wait for the next observation. A machine's sound
+   starts when the machine is made, so the core always has samples to give. *)
+let record_sound st =
+  match Dos_machine.take_audio st.m with
+  | Some pcm ->
+    Buffer.add_bytes st.sound.pending pcm;
+    st.sound.taken <- st.sound.taken + (Bytes.length pcm / 2)
+  | None -> invalid_arg "Dos_lane: a machine's sound starts when the machine is made"
+
+(* The clip of change count [count]: what the machine played since the last
+   clip was sealed. A second observation of the same count gets the same clip.
+   Samples a later run makes while the count stays wait for the next count. *)
+let seal_sound st ~count =
+  let r = st.sound in
+  match r.sealed with
+  | Some (sealed, clip) when sealed = count -> clip
+  | Some _ | None ->
+    let pcm = Buffer.contents r.pending in
+    Buffer.reset r.pending;
+    let clip = { origin = r.sound_origin; first_sample = r.taken - (String.length pcm / 2);
+                 rate = r.sound_rate; pcm } in
+    r.sealed <- Some (count, clip);
+    clip
 
 (* 도구 스레드가 부르는 읽기 입구. 기록은 레인 잠금 안에서만 일어나므로
    읽기도 같은 잠금을 짧게 잡는다 — 잠금 없이 읽으면 진행 중인 실행의
@@ -457,7 +504,10 @@ let with_machine f =
    arguments: the core meets an instruction it does not implement (ocaml-dos
    raises rather than misbehave quietly), or the ledger file will not take a
    line. Both come back as errors, not exceptions out of the tool. *)
-let running f =
+(* A run's samples join [st.sound] before the count moves, so the clip sealed
+   at the new count holds them. A run that raises leaves its samples in the
+   core, and the next run's take carries them. *)
+let running st f =
   publish_running ();
   let result =
     match f () with
@@ -469,6 +519,7 @@ let running f =
       mark_change ();
       Printexc.raise_with_backtrace exn backtrace
   in
+  record_sound st;
   (match result with
    | Ok _ | Error (Unreadable _ | Guest_fault _) -> mark_change ()
    | Error
@@ -495,7 +546,7 @@ let with_control ~who f =
       let before = st.controller in
       st.controller <- Some who;
       let result =
-        match running (fun () -> f st) with
+        match running st (fun () -> f st) with
         | result -> result
         | exception exn ->
           (* Not one of the outcomes [running] types, so nothing says the call
@@ -1171,7 +1222,7 @@ let load_image machine = function
 ;;
 
 type prepared_load = {
-  load_machine : (Dos_machine.t * (string, string) Hashtbl.t) option ref;
+  load_machine : (Dos_machine.t * (string, string) Hashtbl.t * recorder) option ref;
   load_program : string;
   load_ledger_dir : string;
   load_saves_dir : string;
@@ -1257,11 +1308,11 @@ let prepare_load ~ledger_dir ~saves_dir ~checkpoint_dir ~previous_autosave ~prog
   | None ->
       let* () = check_previous_autosave_consent ~dir:checkpoint_dir previous_autosave in
       let m = Dos_machine.create () in
-      attach_int_observer m;
+      let sound = attach_observers m in
       let* () = mount_files m files in
       load_image m image;
       let kept = kept_of_mounted m in
-      Ok {load_machine=ref (Some (m, kept)); load_program=program_name;
+      Ok {load_machine=ref (Some (m, kept, sound)); load_program=program_name;
           load_ledger_dir=ledger_dir; load_saves_dir=saves_dir;
           load_checkpoint_dir=checkpoint_dir; load_change_count}
 ;;
@@ -1274,7 +1325,7 @@ let commit_load ~who prepared ~announce =
       Error (Invalid_request "DOS machine changed during load preparation; request the load again")
     else match !(prepared.load_machine) with
     | None -> Error (Invalid_request "DOS load preparation was already consumed")
-    | Some (m, kept) ->
+    | Some (m, kept, sound) ->
       match remove_resume_mark_for_install ~dir:prepared.load_checkpoint_dir with
       | Error message -> Error (refused_for_mark ~nothing_was:"loaded" message)
       | Ok () ->
@@ -1293,7 +1344,7 @@ let commit_load ~who prepared ~announce =
         let st = {m; steps=0; program=prepared.load_program; ledger_path; entries=[];
           saves_dir=prepared.load_saves_dir; checkpoint_dir=prepared.load_checkpoint_dir; kept;
           controller=Some who; incarnation=Random_id.uuid_v7 (); previous_kept=false;
-          resume_marked=false} in
+          resume_marked=false; sound} in
         state := Some st;
         mark_change ();
         note_activity ~who (Printf.sprintf "load %s" prepared.load_program);
@@ -1305,7 +1356,7 @@ let commit_load ~who prepared ~announce =
            that is a boot fault too. Cancellation is not a fault. *)
         let booted =
           match
-            running (fun () ->
+            running st (fun () ->
               let ran = advance st ~budget:boot_steps ~until_ready:true in
               ran_then_kept st ~who ran)
           with
@@ -1431,6 +1482,25 @@ let live ~since =
        | Some _ | None ->
          let width, height = Dos_machine.frame_dims st.m in
          Changed (mark, { width; height; rgb = Dos_machine.frame_rgb st.m })))
+;;
+
+(* An observation: the mark, the pixels and the sound of the same machine
+   state, under one lock hold. Reading seals the samples waiting since the
+   last observation into the mark's clip. *)
+let live_with_sound () =
+  locked (fun () ->
+    match !state with
+    | None -> None
+    | Some st ->
+      let mark = { count = !change_count; incarnation = st.incarnation } in
+      let width, height = Dos_machine.frame_dims st.m in
+      Some (mark, { width; height; rgb = Dos_machine.frame_rgb st.m }, seal_sound st ~count:mark.count))
+;;
+
+let sound_samples clip = String.length clip.pcm / 2
+
+let sound_wav clip =
+  Bytes.to_string (Dos_audio.wav_header ~rate:clip.rate ~data_bytes:(String.length clip.pcm)) ^ clip.pcm
 ;;
 
 let step ~who ~steps ~until_ready =
@@ -1633,6 +1703,7 @@ let save ~who ~dir ~slot =
 
 type restore_payload = {
   restore_machine : Dos_machine.t;
+  restore_sound : recorder;
   restore_kept : (string, string) Hashtbl.t;
   restore_meta : restored_meta;
   restore_entries : entry list;
@@ -1718,8 +1789,8 @@ let prepare_restore ~dir ~slot ~previous_autosave ~ledger_dir ~saves_dir_of =
          | Machine_checkpoint.Other_format _
          | Machine_checkpoint.Corrupt _) as e) -> Error (Checkpoint_refused e) in
   let* meta = meta_of_json checkpoint.Machine_checkpoint.meta in
-  let* m = match Dos_snapshot.restore checkpoint.machine_bytes with
-    | Ok m -> attach_int_observer m; Ok m
+  let* m, sound = match Dos_snapshot.restore checkpoint.machine_bytes with
+    | Ok m -> Ok (m, attach_observers m)
     | Error e -> Error (Checkpoint_refused (snapshot_error_to_checkpoint_error e)) in
   let kept = kept_of_mounted m in
   let lines = String.concat ""
@@ -1737,7 +1808,7 @@ let prepare_restore ~dir ~slot ~previous_autosave ~ledger_dir ~saves_dir_of =
         output_string channel lines;
         close_out channel;
         let prepared = Atomic.make (Some {
-          restore_machine=m;restore_kept=kept;restore_meta=meta;restore_entries=entries;
+          restore_machine=m;restore_sound=sound;restore_kept=kept;restore_meta=meta;restore_entries=entries;
           restore_staged_ledger=temporary;restore_ledger_path=Filename.concat ledger_dir "ledger.jsonl";
           restore_saves_dir=saves_dir;restore_checkpoint_dir=dir;restore_slot=classified;
           restore_slot_writes;restore_previous_writes}) in
@@ -1783,7 +1854,7 @@ let commit_admitted ~controller ~by prepared ~announce =
           kept=owned.restore_kept;controller;
           incarnation=Random_id.uuid_v7 ();
           previous_kept=previous_kept_on_restore owned.restore_slot;
-          resume_marked=false} in
+          resume_marked=false; sound=owned.restore_sound} in
         (* Read before anything changes: the core's readers can raise, and a
            machine must not be published, nor the mark removed, for a commit
            that then fails. *)

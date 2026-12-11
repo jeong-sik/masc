@@ -358,7 +358,7 @@ let direct_messages_keeper ~incoming_channel_id ~team_id =
    direct message no channel row names falls to its workspace's
    direct-messages row. Whether a message is direct comes from the event's
    [channel_type], never from the shape of its channel id. *)
-let resolve_keeper_result ~channel_id ~conversation ~team_id =
+let channel_row_else_direct_messages ~channel_id ~direct_messages_team_id =
   let normalized = String.trim channel_id in
   if String.equal normalized "" then Ok None
   else
@@ -375,18 +375,29 @@ let resolve_keeper_result ~channel_id ~conversation ~team_id =
              ; incoming_channel_id = normalized
              ; matched = Channel_binding { bound_channel_id = b.channel_id } })
       | None -> (
-        match conversation, team_id with
-        | Some Slack_gateway_state.Direct_message, Some team_id ->
+        match direct_messages_team_id with
+        | Some team_id ->
           direct_messages_keeper ~incoming_channel_id:normalized ~team_id
-        | Some Slack_gateway_state.Direct_message, None
-        | ( ( None
-            | Some
-                ( Slack_gateway_state.Public_channel
-                | Slack_gateway_state.Private_channel
-                | Slack_gateway_state.Group_direct_message
-                | Slack_gateway_state.App_home_messages ) )
-          , (Some _ | None) ) ->
-          Ok None))
+        | None -> Ok None))
+
+let resolve_keeper_result ~channel_id ~conversation ~team_id =
+  let direct_messages_team_id =
+    match conversation, team_id with
+    | Some Slack_gateway_state.Direct_message, Some team_id -> Some team_id
+    | Some Slack_gateway_state.Direct_message, None
+    | ( ( None
+        | Some
+            ( Slack_gateway_state.Public_channel
+            | Slack_gateway_state.Private_channel
+            | Slack_gateway_state.Group_direct_message
+            | Slack_gateway_state.App_home_messages ) )
+      , (Some _ | None) ) ->
+      None
+  in
+  channel_row_else_direct_messages ~channel_id ~direct_messages_team_id
+
+let resolve_session_keeper_result ~channel_id ~team_id =
+  channel_row_else_direct_messages ~channel_id ~direct_messages_team_id:team_id
 
 let bind_direct_messages ~team_id ~keeper_name ~actor_name =
   Channel_gate_slack_dm_binding.bind direct_messages_store ~team_id ~keeper_name

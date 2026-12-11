@@ -117,9 +117,9 @@ related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting
 **정지.** 멈출 작업은 Owner 의 저장된 상태에서 찾는다. 새 표를 만들지 않는다.
 
 1. 정지 이벤트의 `channel` 로 Keeper 를 찾는다. 채널 행이 없으면 DM 행이다. DM 인지 채널 ID 모양으로 가르지 않는다.
-2. 그 Keeper 의 실행 중 작업과 대기 작업의 `source` 를 continuation 코덱으로 읽는다. `Slack { channel_id; thread_ts }` 가 정지 이벤트와 같은 작업을 고른다.
-3. 실행 중이면 `Keeper_owner.interrupt_turn (Direct_operation id)`, 대기 중이면 `cancel_queued_operation` 이다.
-4. `streaming_message_ts[]` 에 든 스트림을 `chat.stopStream` 으로 닫는다. 세션은 그 호출의 `session_status` 기본값으로 `active` 가 된다.
+2. 그 Keeper 의 실행 중 작업과 대기 작업의 `source` 를 continuation 코덱으로 읽는다. `Slack { channel_id; thread_ts }` 가 정지 이벤트와 같고, 그 작업을 만든 메시지의 `ts`(`external_message_id`)가 정지 이벤트의 `event_ts` 보다 늦지 않은 작업을 고른다. 다시 연결하는 동안 보낸 이벤트는 1~6분 늦게 왔다(§6). 늦게 온 정지가 그 뒤에 같은 스레드에 쓴 새 메시지의 턴을 멈추지 않게 한다. 두 값 모두 Slack 의 시계다.
+3. 실행 중이면 `Keeper_owner.interrupt_turn (Direct_operation id)`, 대기 중이면 `cancel_queued_operation` 이다. Keeper 는 멈추지 않는다. 저장소가 답하지 못하면 ACK 를 보내지 않아 Slack 이 정지를 다시 보낸다.
+4. `streaming_message_ts[]` 에 든 스트림을 `chat.stopStream` 으로 닫는다. 세션은 그 호출의 `session_status` 기본값으로 `active` 가 된다. 스트림이 없는 층 3 에서는 턴을 전하던 쪽이 끝날 때 `setStatus active` 를 부른다. 정지로 끊겨 끝나도 부른다. 이 호출은 끊김에 취소되지 않고, 요청 제한 시간(10초) 안에서 끝난다.
 5. 그 스트림은 사용자가 멈춘 것으로 적어 두고, 더 덧붙이지도 다시 열지도 않는다(§3.4). Slack 은 정지 뒤의 덧붙이기를 막지 않는다(실측). 그래서 막는 쪽은 masc 다.
 
 ### 3.4 답은 공식 스트리밍으로 보낸다
@@ -206,8 +206,8 @@ PR 하나는 출력 20k 토큰 안이다. native stack 으로 쌓는다.
 | 1 | `subtype`·`channel_type` 해석과 DM 턴 시작(1a), DM 연결 행 파일과 Keeper 찾기(1b), 문서 | DM 한 통이 DM 행의 Keeper 턴이 된다. 수정·삭제 이벤트는 ack 되고 턴이 없다 |
 | 2 | 연결 route·GraphQL·TUI 의 DM 행(2a-1), 대시보드 「DM 전체」(2a-2), surface post(2b-1), surface read·Connected Surfaces(2b-2) | 대시보드에서 연결하고, Keeper 가 그 DM 에 `keeper_surface_post` 로 글을 올린다 |
 | 2c | Slack 반응 도구(§3.8) | Keeper 가 DM 메시지에 반응을 단다 |
-| 3 | 에이전트 이벤트, 정지. 화면 정보는 payload 를 받은 뒤 | 정지 버튼을 누르면 그 턴이 멈추고 세션이 `active` 가 된다 |
-| 4 | 스트리밍과 작업 카드, `assistant.threads.setStatus` 와 Slack tool trail 삭제 | 도구 3개를 부르는 턴에서 카드 3개가 완료로 바뀌고, 혼잣말이 보이지 않는다 |
+| 3 | 세션 상태(`assistant.threads.setStatus` 를 `agents.sessions.setStatus` 로), 정지. 정지 버튼은 세션이 `processing` 일 때만 보여서 세션 상태가 이 층에 온다. 화면 정보는 payload 를 받은 뒤 | 정지 버튼을 누르면 그 턴이 멈추고 세션이 `active` 가 된다 |
+| 4 | 스트리밍과 작업 카드, Slack tool trail 삭제 | 도구 3개를 부르는 턴에서 카드 3개가 완료로 바뀌고, 혼잣말이 보이지 않는다 |
 | 5 | 피드백 버튼 | 누른 피드백이 지표에 잡힌다 |
 
 ## 6. 측정한 것
@@ -226,6 +226,7 @@ PR 하나는 출력 20k 토큰 안이다. native stack 으로 쌓는다.
 | 화면 정보 필드 | 재지 못했다. Messages 탭과 채널 옆 패널 모두에서 `app_context_changed` 가 오지 않았다 |
 | `action_token` | 검색 scope 가 없는 앱에는 없었다 |
 | 10분이 지난 스트림 | 재지 않았다. 문서대로 `message_not_in_streaming_state` 로 본다 |
+| Socket Mode 를 다시 연결하는 동안 보낸 이벤트 | 1~6분 늦게 왔다. DM 두 통이 다시 붙은 뒤에 왔다 |
 
 ## 7. 운영자가 할 일
 

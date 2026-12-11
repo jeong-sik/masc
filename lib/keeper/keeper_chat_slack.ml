@@ -353,21 +353,29 @@ let build_update_message_body ~channel ~message_id ~content ~blocks =
   in
   `Assoc fields |> Yojson.Safe.to_string
 
-let build_thread_status_body ~channel ~thread_ts ~status =
+type session_status = Session_processing | Session_active
+
+let session_status_wire = function
+  | Session_processing -> "processing"
+  | Session_active -> "active"
+
+(* [thread_ts] is required in a DM as well as in a channel: without it Slack
+   answers [thread_ts_required] (RFC a-slack-app-is-one-keepers-agent §6). *)
+let build_session_status_body ~channel ~thread_ts ~status =
   `Assoc
     [ "channel_id", `String channel
     ; "thread_ts", `String thread_ts
-    ; "status", `String status
+    ; "status", `String (session_status_wire status)
     ]
   |> Yojson.Safe.to_string
 
-let set_thread_status ?clock
+let set_session_status ?clock
     ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
     ~token ~channel ~thread_ts ~status () =
-  let body = build_thread_status_body ~channel ~thread_ts ~status in
+  let body = build_session_status_body ~channel ~thread_ts ~status in
   match
     Masc_http_client.post_sync ?clock ~timeout_sec
-      ~url:"https://slack.com/api/assistant.threads.setStatus"
+      ~url:"https://slack.com/api/agents.sessions.setStatus"
       ~headers:
         [ "Authorization", "Bearer " ^ token
         ; "Content-Type", "application/json"
@@ -581,12 +589,20 @@ let adapter_loop_with_transport
            | Error error when not !activity_error_logged ->
                activity_error_logged := true;
                Log.Keeper.warn
-                 "keeper_chat_slack: native activity update failed: %s"
+                 "keeper_chat_slack: agent session status update failed: %s"
                  (Format.asprintf "%a" pp_error error)
            | Error _ -> ())
     end
   in
-  let clear_activity () = update_activity "" in
+  (* The session stays [processing], and its stop button shown, until the
+     turn ends: Slack does not end it when a reply arrives. [setStatus]
+     creates a session it does not find, so only a turn that set
+     [processing] sets [active]. *)
+  let end_activity () =
+    match !last_activity_status with
+    | Some Session_processing -> update_activity Session_active
+    | Some Session_active | None -> ()
+  in
   let pace_edit last_edit_time =
     let remaining = min_edit_interval_s -. (now () -. last_edit_time) in
     if remaining > 0.0 then sleep remaining
@@ -702,14 +718,13 @@ let adapter_loop_with_transport
          | None, _ | Some _, None -> ());
         on_send_result
           (Error (Other "Keeper turn closed its event bus without a terminal event"));
-        clear_activity ()
+        end_activity ()
     | Keeper_chat_events.Next event ->
     (* The internal bus retains private diagnostics. Project errors before
        formatting anything that can reach a channel or an accepted reply. *)
     let event = Keeper_chat_events.public_content ~redact_text:Fun.id event in
-    (* Tool activity shows here as a transient "사용 중" line that the next one
-       overwrites; the trail keeps the same events so the delivered reply can
-       still name the work. See keeper_chat_tool_trail.mli. *)
+    (* The trail keeps tool events so the delivered reply can name the work.
+       See keeper_chat_tool_trail.mli. *)
     Keeper_chat_tool_trail.on_event !tool_trail event;
     match event with
     | Text_delta {text; response} ->
@@ -777,7 +792,7 @@ let adapter_loop_with_transport
           in
           on_send_result result
         end;
-        clear_activity ();
+        end_activity ();
         Keeper_chat_events.reader_gone events
     | External_effect_completed _ ->
         (* Reply_details names what the run delivers. A settled effect left
@@ -794,7 +809,7 @@ let adapter_loop_with_transport
           | _ -> send_plain ~content
         in
         on_send_result result;
-        clear_activity ();
+        end_activity ();
         Keeper_chat_events.reader_gone events
     | Run_started { run_id; thread_id = _ } ->
         (match streaming_transport, message_id with
@@ -808,7 +823,7 @@ let adapter_loop_with_transport
                 (Format.asprintf "%a" pp_error error))
          | _ -> ());
         settled_by_effect := false;
-        update_activity "답변을 준비하고 있어요…";
+        update_activity Session_processing;
         (* A new run's work is its own; the previous run's trail went out with
            the previous run's reply. *)
         tool_trail := Keeper_chat_tool_trail.create ();
@@ -874,14 +889,7 @@ let adapter_loop_with_transport
              "keeper_chat_slack: protocol diagnostic delivery failed: %s"
              (Format.asprintf "%a" pp_error error));
         continue ()
-    | Tool_call_start { tool_call_name; _ } ->
-        update_activity (Printf.sprintf "🔧 %s 사용 중…" tool_call_name);
-        take_out_narration ~ownership ~draft
-    | Native_tool_start { tool_call_name; _ } ->
-        update_activity
-          (match tool_call_name with
-           | Some name -> Printf.sprintf "🔧 %s 사용 중…" name
-           | None -> "🔧 Native tool 사용 중…");
+    | Tool_call_start _ | Native_tool_start _ ->
         take_out_narration ~ownership ~draft
     | Tool_call_admitted _ | Tool_call_args _ | Tool_call_args_snapshot _
     | Tool_call_end _ ->
@@ -917,11 +925,23 @@ let adapter_loop_with_transport
     | Tool_context_block _ ->
         continue ()
   in
-  loop ~draft:Keeper_chat_reply_draft.empty ~acc_blocks:[] ~run_id_opt:None
-    ~message_id:None
-    ~last_edit_time:0.0 ~last_edited_text:"" ~held_narration:false
-    ~post_attempts_left:2
-    ~ownership:(Keeper_chat_response_ownership.create ())
+  (* An interrupted turn -- the session's stop button, a dashboard stop, a
+     Steer -- fails the switch this fiber runs on, so it leaves mid-wait
+     without a terminal event. Slack does not move a session out of
+     [processing] by itself, so the way out sets [active], shielded from the
+     cancellation that is ending the fiber. *)
+  match
+    loop ~draft:Keeper_chat_reply_draft.empty ~acc_blocks:[] ~run_id_opt:None
+      ~message_id:None
+      ~last_edit_time:0.0 ~last_edited_text:"" ~held_narration:false
+      ~post_attempts_left:2
+      ~ownership:(Keeper_chat_response_ownership.create ())
+  with
+  | () -> ()
+  | exception exn ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    Eio.Cancel.protect end_activity;
+    Printexc.raise_with_backtrace exn backtrace
 
 let adapter_loop ~clock ~token ~channel ?thread_ts ~events ?base_url
     ?on_send_result () =
@@ -930,10 +950,10 @@ let adapter_loop ~clock ~token ~channel ?thread_ts ~events ?base_url
     | Some thread_ts ->
         Some
           (fun ~status ->
-             set_thread_status ~clock ~token ~channel ~thread_ts ~status ())
+             set_session_status ~clock ~token ~channel ~thread_ts ~status ())
     | None ->
         Log.Keeper.debug
-          "keeper_chat_slack: native activity unavailable without thread_ts";
+          "keeper_chat_slack: agent session status unavailable without thread_ts";
         None
   in
   adapter_loop_with_transport
@@ -987,7 +1007,6 @@ module For_testing = struct
   let final_message_blocks = final_message_blocks
   let live_content = live_content
   let build_message_body = build_message_body
-  let build_thread_status_body = build_thread_status_body
 
   let adapter_loop = adapter_loop_with_transport
 end

@@ -72,6 +72,12 @@ type slack_event =
       ; user_id : string
       ; reaction : string
       }
+  | Agent_session_stopped of
+      { channel_id : string
+      ; thread_ts : string
+      ; event_ts : string
+      ; team_id : string option
+      }
   | Ignored_event of string
 
 type envelope =
@@ -198,6 +204,10 @@ let passes_policy (cfg : config) = function
         m.mentions_bot || Option.is_some m.thread_ts)
   | App_mention _ -> true  (* An app_mention is, by definition, a mention. *)
   | Reaction_added _ -> false  (* Reactions are ambient; not turn-starters yet. *)
+  | Agent_session_stopped _ ->
+    (* The policy chooses which messages start turns. The stop button is not
+       a message: it reaches only work that answers its own thread. *)
+    true
   | Ignored_event _ -> false
 ;;
 
@@ -254,6 +264,7 @@ let step t ~now_mono input =
       | Some (Message_create { bot_id = Some _; _ })
       | Some (Reaction_added _)
       | Some (App_mention _)
+      | Some (Agent_session_stopped _)
       | Some (Ignored_event _)
       | None ->
         []
@@ -490,6 +501,14 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
        if String.equal channel_id "" || String.equal message_ts "" then
          Error "reaction_added event missing item.channel/ts"
        else Ok (Reaction_added { channel_id; message_ts; user_id; reaction }))
+  | "agent_session_stopped" ->
+    let channel_id = string_field "channel" payload in
+    let thread_ts = string_field "thread_ts" payload in
+    let event_ts = string_field "event_ts" payload in
+    if String.equal channel_id "" || String.equal thread_ts ""
+       || String.equal event_ts "" then
+      Error "agent_session_stopped event missing channel/thread_ts/event_ts"
+    else Ok (Agent_session_stopped { channel_id; thread_ts; event_ts; team_id })
   | other -> Ok (Ignored_event other)
 ;;
 

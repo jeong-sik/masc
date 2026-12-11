@@ -36,6 +36,17 @@ val resolve_keeper_result :
     [team_id] a direct message has only its channel row. Store read failures
     remain typed and distinct from an unbound message. *)
 
+val resolve_session_keeper_result :
+  channel_id:string ->
+  team_id:string option ->
+  (keeper_binding_resolution option,
+   Channel_gate_binding_store.binding_store_error) result
+(** The Keeper an agent session in [channel_id] can belong to: the channel's
+    own row, else workspace [team_id]'s direct-messages row. A session event
+    names no conversation kind, so this does not decide whether the channel
+    is a direct message: the caller compares the Keeper's operation sources
+    with the session's channel and thread. *)
+
 val bind_direct_messages :
   team_id:string -> keeper_name:string -> actor_name:string ->
   (Yojson.Safe.t, string) result

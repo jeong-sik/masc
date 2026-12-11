@@ -76,6 +76,7 @@ let make_agent
       ?pre_dispatch_serialization_observer
       ?serialization_executor
       ?(native_streaming = false)
+      ?first_event_timeout_s
       ?(model_id = "mock-model")
       base_url
   =
@@ -103,6 +104,7 @@ let make_agent
   let options =
     { Agent.default_options with
       provider_config = Some provider_config
+    ; first_event_timeout_s
     ; hooks =
         (match hooks with
          | Some h -> h
@@ -329,6 +331,80 @@ let test_agent_run_stream () =
     | Error e -> fail (Error.to_string e)
   with
   | Exit -> ()
+;;
+
+let test_model_round_retry ~allowed () =
+  Eio_main.run @@ fun env ->
+  try
+    Eio.Switch.run @@ fun sw ->
+    let runtime =
+      match Agent.create_execution_runtime ~sw ~domain_mgr:env#domain_mgr ~domain_count:1 with
+      | Ok runtime -> runtime
+      | Error error -> fail (Error.to_string error)
+    in
+    let dir_name = Filename.temp_file "agent-round-retry-" "" in
+    Sys.remove dir_name;
+    Unix.mkdir dir_name 0o700;
+    let dir = Eio.Path.(env#fs / dir_name) in
+    Eio.Switch.on_release sw (fun () -> Eio.Path.rmtree dir);
+    let execution_store = Agent.execution_store ~runtime ~dir () in
+    let bodies = ref [] in
+    let headers = Cohttp.Header.of_list [ "content-type", "text/event-stream" ] in
+    let handler _conn _req body =
+      let body = Eio.Buf_read.(of_flow ~max_size:max_int body |> take_all) in
+      bodies := body :: !bodies;
+      let response =
+        match List.length !bodies with
+        | 1 ->
+          {|data: {"id":"tool-round","model":"mock","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_retry","type":"function","function":{"name":"lookup","arguments":"{}"}}]},"finish_reason":null}]}
+
+data: {"id":"tool-round","model":"mock","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+
+|}
+        | 2 ->
+          Eio.Time.sleep env#clock 1.;
+          openai_sse "too late"
+        | _ -> openai_sse "recovered"
+      in
+      Cohttp_eio.Server.respond_string ~status:`OK ~headers ~body:response ()
+    in
+    let socket = Eio.Net.listen env#net ~sw ~backlog:8 ~reuse_addr:true
+        (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0)) in
+    let port = match Eio.Net.listening_addr socket with
+      | `Tcp (_, port) -> port
+      | `Unix _ -> fail "expected a TCP socket" in
+    let server = Cohttp_eio.Server.make ~callback:handler () in
+    Eio.Fiber.fork ~sw (fun () -> Cohttp_eio.Server.run socket server ~on_error:(fun _ -> ()));
+    let executions = ref 0 in
+    let tool = Tool.create ~name:"lookup" ~description:"Read a value" ~parameters:[]
+        (fun _ ->
+           incr executions;
+           Ok { Types.content = "saved-tool-result"; content_blocks = None; _meta = None }) in
+    let agent = make_agent ~net:env#net ~tools:[tool] ~native_streaming:true
+        ~first_event_timeout_s:0.25 (Printf.sprintf "http://127.0.0.1:%d" port) in
+    let approvals = ref 0 in
+    (match Agent.Advanced.run_blocks ~sw ~clock:env#clock ~execution_store
+        ~api_strategy:(Agent.Stream { on_event = ignore; on_telemetry = None })
+        ~on_tool_boundary:(fun _ -> Agent.Advanced.Continue)
+        ~allow_model_retry:(fun ~turn:_ -> incr approvals; allowed)
+        agent [Types.Text "read the value"] with
+     | Ok (Agent.Advanced.Completed {response; _}) when allowed ->
+       check string "final response" "recovered" (extract_text response)
+     | Error (Error.Provider (Llm_provider.Error.Timeout
+         {timeout_phase = Some First_token; _})) when not allowed -> ()
+     | Ok _ -> fail "unexpected completion"
+     | Error error -> fail (Error.to_string error));
+    check int "one tool execution" 1 !executions;
+    check int "one retry approval" 1 !approvals;
+    (match List.rev !bodies with
+     | [_; failed; replay] when allowed ->
+       check string "tool result request replayed byte for byte" failed replay
+     | [_; _] when not allowed -> ()
+     | requests -> failf "unexpected HTTP request count: %d" (List.length requests));
+    Eio.Switch.fail sw Exit
+  with Exit -> ()
 ;;
 
 let check_pre_dispatch_serialization ~label ~body observations =
@@ -1075,6 +1151,10 @@ let () =
         ] )
     ; ( "streaming"
       , [ test_case "run_stream" `Quick test_agent_run_stream
+        ; test_case "model round retry reuses tool results" `Quick
+            (test_model_round_retry ~allowed:true)
+        ; test_case "model round retry stops when checkpoint is refused" `Quick
+            (test_model_round_retry ~allowed:false)
         ; test_case
             "run_stream pre-dispatch serialization observer"
             `Quick

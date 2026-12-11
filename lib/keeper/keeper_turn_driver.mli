@@ -512,6 +512,7 @@ val run_named :
   ?checkpoint_sidecar:Yojson.Safe.t ->
   ?cache_system_prompt:bool ->
   ?checkpoint_sink:Agent_core.Agent.checkpoint_sink ->
+  ?saved_tool_boundary_is_current:(turn:int -> bool) ->
   ?context_injector:Agent_core.Hooks.context_injector ->
   ?context:Agent_core.Context.t ->
   ?terminal_effect_state:(unit -> Keeper_tools_agent_core.terminal_effect_state) ->

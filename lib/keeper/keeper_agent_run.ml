@@ -1656,6 +1656,11 @@ let run_turn
                       ~agent_core_tools
                       ~project_for_runtime:s.Keeper_run_tools_hooks.project_for_runtime
                       ~checkpoint_sink:(Keeper_turn_checkpoint.sink checkpoints)
+                      ?saved_tool_boundary_is_current:(
+                        match turn_kind with
+                        | Turn_record.Autonomous ->
+                          Some (Keeper_turn_checkpoint.saved_tool_boundary_is_current checkpoints)
+                        | Turn_record.Direct -> None)
                       ~initial_messages
                       ~argument_demotion_seed
                       ~this_turn_opening:

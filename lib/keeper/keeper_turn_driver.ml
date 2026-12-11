@@ -1978,6 +1978,7 @@ let run_named
     ?checkpoint_sidecar
     ?(cache_system_prompt = false)
     ?checkpoint_sink
+    ?saved_tool_boundary_is_current
     ?context_injector
     ?context
     ?(terminal_effect_state = fun () -> Keeper_tools_agent_core.Terminal_effect_open)
@@ -3703,6 +3704,7 @@ let run_named
                   (Keeper_attempt_checkpoint.canonical_sink ~projection:replay_prefix_projection)
                   checkpoint_sink
             ; checkpoint_progress
+            ; saved_tool_boundary_is_current
             ; context_injector
             ; context
             ; enable_thinking = inference_policy.attempt_enable_thinking

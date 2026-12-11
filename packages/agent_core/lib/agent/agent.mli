@@ -537,6 +537,7 @@ module Advanced : sig
     -> ?on_resume:(unit -> unit)
     -> ?execution_store:execution_store
     -> ?input_metadata:Types.metadata
+    -> ?allow_model_retry:(turn:int -> bool)
     -> api_strategy:api_strategy
     -> on_tool_boundary:(tool_boundary -> boundary_decision)
     -> t
@@ -551,6 +552,7 @@ module Advanced : sig
     -> ?on_resume:(unit -> unit)
     -> ?execution_store:execution_store
     -> ?input_metadata:Types.metadata
+    -> ?allow_model_retry:(turn:int -> bool)
     -> api_strategy:api_strategy
     -> on_tool_boundary:(tool_boundary -> boundary_decision)
     -> t

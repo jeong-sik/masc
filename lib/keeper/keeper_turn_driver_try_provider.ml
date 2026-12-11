@@ -388,6 +388,7 @@ type try_provider_ctx =
   ; cache_system_prompt : bool
   ; checkpoint_sink : Agent_core.Agent.checkpoint_sink option
   ; checkpoint_progress : Keeper_checkpoint_progress.t
+  ; saved_tool_boundary_is_current : (turn:int -> bool) option
   ; context_injector : Agent_core.Hooks.context_injector option
   ; context : Agent_core.Context.t option
   ; enable_thinking : bool option
@@ -4271,8 +4272,22 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
                 | Some blocks -> blocks
                 | None -> [Agent_core.Types.Text ctx.goal] in
               Native.New_input { blocks; metadata = ctx.goal_metadata }, ctx.agent_core_checkpoint in
+          let allow_model_retry =
+            match ctx.native_binding, input, ctx.on_event with
+            | None, Native.New_input _, Some _ ->
+              Option.map
+                (fun is_current ~turn ->
+                   !preparing_provider_turn = Some turn
+                   && Keeper_checkpoint_progress.tool_result_saves ctx.checkpoint_progress
+                      > tool_result_saves_before
+                   && is_current ~turn)
+                ctx.saved_tool_boundary_is_current
+            | (Some _, _, _ | None, Native.Continue_from_checkpoint, _
+              | None, Native.New_input _, None) -> None
+          in
           let journal_required =
-            observe_requests || Option.is_some ctx.on_request_execution_ready in
+            observe_requests || Option.is_some ctx.on_request_execution_ready
+            || Option.is_some allow_model_retry in
           let prepared, request_execution = match ctx.native_binding, journal_required with
             | None, false -> Ok (config, checkpoint, input), None
             | None, true ->
@@ -4341,6 +4356,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
                   ~on_resume
                   ~agent_ref:attempt_agent_ref
                   ?cooperative_yield_probe
+                  ?allow_model_retry
                   ~input_metadata:metadata
                   ~execution_capture
                   blocks

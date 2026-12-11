@@ -144,6 +144,7 @@ let project_detailed_error result =
 (** Run a single turn via the 6-stage pipeline, converting [Pipeline.turn_outcome]
     to the polymorphic variant interface expected by [run_loop] and the public API. *)
 let run_turn_core_detailed
+      ?allow_model_retry
       ~sw
       ?clock
       ~api_strategy
@@ -176,6 +177,7 @@ let run_turn_core_detailed
            ~sw
            ?clock
            ~api_strategy:api_strat
+           ?allow_model_retry
            ?raw_trace_run
            ?before_tool_execution
            ~on_provider_failure:(fun attribution -> provider_failure := attribution)
@@ -937,6 +939,7 @@ module Advanced = struct
   ;;
 
   let run_loop_turns_detailed
+        ?allow_model_retry
         ~sw
         ?clock
         ~api_strategy
@@ -964,6 +967,7 @@ module Advanced = struct
             ~api_strategy
             ?raw_trace_run
             ?before_tool_execution:release.before_tool_execution
+            ?allow_model_retry:(if !tool_rounds > 0 then allow_model_retry else None)
             ~frontier
             agent
         with
@@ -1034,6 +1038,7 @@ module Advanced = struct
   ;;
 
   let run_loop_detailed
+        ?allow_model_retry
         ~sw
         ?clock
         ~api_strategy
@@ -1073,6 +1078,7 @@ module Advanced = struct
         ?on_yield
         ?on_resume
         ?raw_trace_run
+        ?allow_model_retry
         ~on_tool_boundary
         agent
     in
@@ -1086,6 +1092,7 @@ module Advanced = struct
         ?on_resume
         ?execution_store
         ?(input_metadata = [])
+        ?allow_model_retry
         ~api_strategy
         ~on_tool_boundary
         agent
@@ -1113,6 +1120,7 @@ module Advanced = struct
                ?on_yield
                ?on_resume
                ?execution_store
+               ?allow_model_retry
                ~on_tool_boundary
                ~input_metadata
                agent
@@ -1126,6 +1134,7 @@ module Advanced = struct
         ?on_resume
         ?execution_store
         ?input_metadata
+        ?allow_model_retry
         ~api_strategy
         ~on_tool_boundary
         agent
@@ -1138,6 +1147,7 @@ module Advanced = struct
       ?on_resume
       ?execution_store
       ?input_metadata
+      ?allow_model_retry
       ~api_strategy
       ~on_tool_boundary
       agent

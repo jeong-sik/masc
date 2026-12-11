@@ -165,6 +165,9 @@ val open_provider_attempt
   -> Binding_identity.t
   -> (provider_attempt, error) result
 
+(** Resolve the last attempt. Earlier attempts must be consecutive, closed
+    as failed before the next attempt opens, and have no collected response
+    or children. A closed failure at the frontier stays a recovery error. *)
 val resume_provider_attempt : turn -> (provider_resume, error) result
 
 (** Persist the returned request fact once on its exact provider attempt,

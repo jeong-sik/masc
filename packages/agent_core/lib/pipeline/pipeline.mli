@@ -72,6 +72,9 @@ val run_turn
   -> ?on_provider_failure:(Provider_failure_attribution.t option -> unit)
   -> on_reasoning_replay_exclusion:
        (Llm_provider.Reasoning_history_projection.replay_exclusion -> unit)
+  -> ?allow_model_retry:(turn:int -> bool)
+       (** Called after an eligible stream failure. The host must verify the
+           saved tool boundary, live ownership and provider retry policy. *)
   -> ?before_tool_execution:(unit -> unit)
   -> frontier:turn_frontier
   -> Agent_types.t

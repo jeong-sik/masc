@@ -57,6 +57,28 @@ let dispatch_sync = Pipeline_stage_route.dispatch_sync
 
 let dispatch_stream = Pipeline_stage_route.dispatch_stream
 
+let blocks_model_retry : Types.sse_event -> bool = function
+  | Connected | Ping | MessageStart _ | PromptProgress _ | Timeout _ -> false
+  | ContentBlockStart _ | ContentBlockDelta _ | ContentBlockStop _
+  | MessageDelta _ | InlineContentReplay _ | ResponsesOutputItems _ | MessageStop
+  | SSEError _ | NDJSONError _ | SSEParseFailed _ | NDJSONParseFailed _
+  | SSEUnknownEventType _ | SSEUnsupportedPart _ | SSEUnsupportedResponse _
+  | StreamIncomplete _ -> true
+;;
+
+let retryable_stream_failure = function
+  | Error.Api (Llm_provider.Retry.Connect_failed
+      { kind = Connection_refused | Dns_failure | Unreachable | Timeout; _ })
+  | Error.Api (Llm_provider.Retry.NetworkError
+      { kind = Connection_reset | End_of_file; _ })
+  | Error.Api (Llm_provider.Retry.Timeout
+      { phase = Some (First_token | Stream_body | Stream_idle _); _ })
+  | Error.Provider (Llm_provider.Error.Timeout
+      { timeout_phase = Some (First_token | Stream_body | Stream_idle _); _ }) -> true
+  | _ -> false
+[@@warning "-4"] (* New failure variants must not opt in to replay. *)
+;;
+
 (** Dispatch the API call via the chosen strategy (sync or stream). *)
 let stage_route
       ~sw
@@ -67,6 +89,7 @@ let stage_route
       ?on_provider_failure
       ~on_reasoning_replay_exclusion
       ?before_provider_attempt
+      ?retry_failed_attempt
       ~turn_config
       agent
       prep
@@ -78,7 +101,7 @@ let stage_route
   let* provider_config =
     Pipeline_stage_route.provider_config_for_turn ?on_provider_failure ~turn_config agent
   in
-  let result =
+  let dispatch api_strategy =
     match api_strategy with
     | Sync ->
       Tracing.with_span
@@ -143,6 +166,29 @@ let stage_route
                ~on_reasoning_replay_exclusion
                ?before_provider_attempt
                ())
+  in
+  let result =
+    match retry_failed_attempt, api_strategy with
+    | Some retry_failed_attempt, Stream { on_event; on_telemetry }
+      when prep.Agent_turn.narrower = []
+           && (Provider_runtime_binding.capabilities_for_provider_config provider_config)
+                .supports_native_streaming ->
+      let blocked = ref false in
+      let on_event event =
+        if blocks_model_retry event then blocked := true;
+        on_event event
+      in
+      let strategy = Stream { on_event; on_telemetry } in
+      let first = dispatch strategy in
+      (match first.result with
+       | Error error when not !blocked && retryable_stream_failure error ->
+         Eio.Switch.check sw;
+         (match retry_failed_attempt first.request_provenance with
+          | Ok true -> dispatch strategy
+          | Ok false -> first
+          | Error error -> Llm_provider.Completion_outcome.before_serialization (Error error))
+       | Ok _ | Error _ -> first)
+    | None, _ | Some _, (Sync | Stream _) -> dispatch api_strategy
   in
   Llm_provider.Completion_outcome.map_result
     (Result.map (fun (response, sent) -> provider_config, response, sent)) result
@@ -817,6 +863,7 @@ let run_new_turn
       ?on_provider_failure
       ~on_reasoning_replay_exclusion
       ?before_tool_execution
+      ?allow_model_retry
       ~turn
       agent
   =
@@ -871,6 +918,16 @@ let run_new_turn
       ~on_reasoning_replay_exclusion
       ~before_provider_attempt:
         (Pipeline_execution_scope.before_provider_attempt execution)
+      ?retry_failed_attempt:(Option.map (fun allow provenance ->
+        if Option.is_some (Pipeline_execution_scope.provider execution) && allow ~turn then
+          let+ () = Pipeline_execution_scope.close_provider_attempt_for_retry execution
+            ~provenance
+            { Execution_event.kind = Provider_failure
+            ; detail = "provider stream failed before content"
+            ; data = None
+            } in
+          true
+        else Ok false) allow_model_retry)
       ~turn_config
       agent
       prep
@@ -935,6 +992,7 @@ let run_turn
       ?raw_trace_run
       ?on_provider_failure
       ~on_reasoning_replay_exclusion
+      ?allow_model_retry
       ?before_tool_execution
       ~frontier
       agent
@@ -992,6 +1050,7 @@ let run_turn
         ?on_provider_failure
         ~on_reasoning_replay_exclusion
         ?before_tool_execution
+        ?allow_model_retry
         ~turn
         agent)
 ;;

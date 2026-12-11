@@ -18,4 +18,3 @@ let roots_of_yojson = function
              | Error detail -> Error detail) in
       loop [] rows
   | _ -> Error "causal roots must be an array"
-

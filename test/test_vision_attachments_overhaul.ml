@@ -564,9 +564,17 @@ max-context = 128000
         ~args:(`Assoc ["prompt", `String "draw a lighthouse"]) ()
     in
     check int ("fallback calls after " ^ error_info) expected_calls !calls;
-    let body = Yojson.Safe.from_string outcome.raw_output in
-    check bool "the fallback persisted an image" (expected_calls = 1)
-      (match json_member "attachment_id" body with `String _ -> true | _ -> false)
+    match outcome.disposition with
+    | Tool_result.Completed _ when expected_calls = 1 ->
+      let body = Yojson.Safe.from_string outcome.raw_output in
+      let id = json_string "attachment_id" body in
+      let store = Attachment_store.create ~base_path:base_dir in
+      (match Attachment_store.get_meta store ~id with
+       | Ok (Some _) -> ()
+       | Ok None -> fail "the fallback attachment was not persisted"
+       | Error error -> fail (Attachment_store.get_error_to_string error))
+    | Tool_result.Failed _ when expected_calls = 0 -> ()
+    | _ -> failf "unexpected image generation outcome: %s" outcome.raw_output
   in
   Eio_context.set_env env;
   Eio_context.with_test_env ~sw ~net:env#net ~clock:env#clock ~mono_clock:env#mono_clock (fun () ->

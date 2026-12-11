@@ -549,7 +549,7 @@ Seven 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
      Detail Dive** (description, schema, live per-tool series, and `[e]`
      stateless MCP `2026-07-28` Tool Executor).
    - **Keeper Surface & Skills**: `<`/`>` steps keepers to inspect live
-     `effective_keeper_surface` budgets/origins alongside `/api/v1/skills`
+     `effective_keeper_surface` budgets/origins alongside GraphQL `Query.skills`
      (`Enter` opens **Skill Dive** for SKILL.md read/edit/preview/delete/create/refresh;
      `n` creates a skill, `R` refreshes the skill catalog).
    - **Quality & Gate**: tool-quality success/latency/failure telemetry

@@ -1,0 +1,11 @@
+(rule
+ (targets skills_graphql_t.ml skills_graphql_t.mli)
+ (deps skills_graphql.atd)
+ (action
+  (run atdgen -t %{deps})))
+
+(rule
+ (targets skills_graphql_j.ml skills_graphql_j.mli)
+ (deps skills_graphql.atd)
+ (action
+  (run atdgen -j -j-std %{deps})))

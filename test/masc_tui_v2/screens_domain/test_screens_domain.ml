@@ -3376,9 +3376,20 @@ let test_wave2_tools_artifacts_board_renders () =
     match
       Wire_runtime.decode_skills_snapshot
         (Yojson.Safe.from_string
-           {|{ "state": "loaded",
-               "snapshot": { "snapshot_revision": "rev-1", "shadows": [], "rejections": [] },
-               "surfaces": [{ "reference": "ocaml-coding", "kind": "instruction", "summary": "OCaml 5.5" }] }|})
+           {|{"data":{"skills":{
+               "__typename": "SkillCatalogReady",
+               "snapshotRevision": "rev-1",
+               "surfaces": [{
+                 "__typename": "SkillInstructionSurface",
+                 "reference": {
+                   "identity": { "sourceId": "ws", "packageId": "ocaml-coding", "name": "ocaml-coding" },
+                   "contentRevision": "sha1" },
+                 "activationTool": "skill_ocaml_coding",
+                 "execution": "model_orchestrated",
+                 "bodyBytes": 400,
+                 "diagnostics": [] }],
+               "shadows": [],
+               "rejections": [] }}}|})
     with
     | Ok s -> s
     | Error e -> Alcotest.fail e

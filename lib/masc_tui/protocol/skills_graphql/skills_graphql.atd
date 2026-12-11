@@ -1,0 +1,81 @@
+(* TUI read model for GraphQL [Query.skills].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [skills_graphql_query.ml] and [skills_graphql_query.mli].
+
+   Only what the Skills screen draws is selected. [skills] is
+   [SkillCatalogReady] once the workspace has published a snapshot, and
+   [SkillCatalogUnready] before that. A surface is an instruction Skill or an
+   entry the Keeper catalog could not project ([SkillUnavailableSurface]). *)
+
+type skill_identity = {
+  source_id <json name="sourceId"> : string;
+  package_id <json name="packageId"> : string;
+  name : string;
+}
+
+type skill_reference = {
+  identity : skill_identity;
+  content_revision <json name="contentRevision"> : string;
+}
+
+type instruction_surface = {
+  reference : skill_reference;
+  activation_tool <json name="activationTool"> : string;
+  execution : string;
+  body_bytes <json name="bodyBytes"> : int;
+  diagnostics : string list;
+}
+
+type unavailable_surface = {
+  reference : skill_reference;
+  error : string;
+}
+
+type skill_surface = [
+  | SkillInstructionSurface <json name="SkillInstructionSurface"> of instruction_surface
+  | SkillUnavailableSurface <json name="SkillUnavailableSurface"> of unavailable_surface
+] <ocaml repr="classic">
+
+type skill_shadow = {
+  winner : skill_identity;
+  shadowed : skill_identity;
+}
+
+type rejection_kind = [
+  | Document_rejected <json name="DOCUMENT_REJECTED">
+  | Document_unreadable <json name="DOCUMENT_UNREADABLE">
+  | Exact_identity_duplicate <json name="EXACT_IDENTITY_DUPLICATE">
+  | Invalid_package_id <json name="INVALID_PACKAGE_ID">
+] <ocaml repr="classic">
+
+type skill_rejection = {
+  source_id <json name="sourceId"> : string;
+  package_id <json name="packageId"> : string nullable;
+  kind : rejection_kind;
+}
+
+type catalog_ready = {
+  snapshot_revision <json name="snapshotRevision"> : string;
+  surfaces : skill_surface list;
+  shadows : skill_shadow list;
+  rejections : skill_rejection list;
+}
+
+type unready_state = [
+  | Invalid_workspace <json name="INVALID_WORKSPACE">
+  | Not_registered <json name="NOT_REGISTERED">
+  | Uninitialized <json name="UNINITIALIZED">
+] <ocaml repr="classic">
+
+type catalog_unready = { state : unready_state }
+
+type skill_catalog = [
+  | SkillCatalogReady <json name="SkillCatalogReady"> of catalog_ready
+  | SkillCatalogUnready <json name="SkillCatalogUnready"> of catalog_unready
+] <ocaml repr="classic">
+
+type query_root = {
+  skills : skill_catalog;
+}

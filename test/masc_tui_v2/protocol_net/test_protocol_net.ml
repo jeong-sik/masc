@@ -7192,66 +7192,76 @@ let test_wave2_live_wire_codecs () =
     (Wire_runtime.tool_domain_to_string dom_read);
   Alcotest.(check string) "masc_read family is files" "files" fam_read;
 
-  (* 7. Live /api/v1/skills (nested reference.identity + profile + object rejections/shadows) *)
+  (* 7. GraphQL Query.skills: typed surfaces, shadows and rejections *)
   let skills_json =
     parse_json
-      {|{
-        "state": "ready",
-        "snapshot": {
-          "snapshot_revision": "rev-7",
-          "shadows": [
-            { "name": "dup-skill", "winner": { "source_id": "ws" }, "shadowed": { "source_id": "builtin" } }
-          ],
-          "rejections": [
-            { "path": "/skills/bad", "reason": "missing_name", "detail": "SKILL.md has no name" }
-          ]
-        },
+      {|{"data":{"skills":{
+        "__typename": "SkillCatalogReady",
+        "snapshotRevision": "rev-7",
         "surfaces": [
           {
+            "__typename": "SkillInstructionSurface",
             "reference": {
-              "identity": { "source_id": "ws", "package_id": "core", "name": "ocaml-coding" },
-              "content_revision": "sha1"
+              "identity": { "sourceId": "ws", "packageId": "core", "name": "ocaml-coding" },
+              "contentRevision": "sha1"
             },
-            "profile": {
-              "execution": "instruction",
-              "activation_tool": null,
-              "context": { "body_bytes": 1820, "discovery_bytes": 120 }
-            }
+            "activationTool": "skill_ocaml_coding",
+            "execution": "model_orchestrated",
+            "bodyBytes": 1820,
+            "diagnostics": []
           },
           {
+            "__typename": "SkillUnavailableSurface",
             "reference": {
-              "identity": { "source_id": "ws", "package_id": "ops", "name": "release-flow" },
-              "content_revision": "sha2"
+              "identity": { "sourceId": "ws", "packageId": "ops", "name": "release-flow" },
+              "contentRevision": "sha2"
             },
-            "profile": {
-              "execution": "composition",
-              "activation_tool": "masc_release_run",
-              "context": { "body_bytes": 940, "discovery_bytes": 80 }
-            }
+            "error": "body is blank"
           }
+        ],
+        "shadows": [
+          {
+            "winner": { "sourceId": "ws", "packageId": "dup-skill", "name": "dup-skill" },
+            "shadowed": { "sourceId": "builtin", "packageId": "dup-skill", "name": "dup-skill" }
+          }
+        ],
+        "rejections": [
+          { "sourceId": "ws", "packageId": "bad", "kind": "DOCUMENT_REJECTED" },
+          { "sourceId": "ws", "packageId": null, "kind": "INVALID_PACKAGE_ID" }
         ]
-      }|}
+      }}}|}
   in
   let sk =
-    expect_ok "decode_skills_snapshot live nested shape"
+    expect_ok "decode_skills_snapshot ready catalog"
       (Wire_runtime.decode_skills_snapshot skills_json)
   in
-  Alcotest.(check string) "live skills state ready" "ready" sk.state;
+  Alcotest.(check string) "skills state ready" "ready" sk.state;
+  Alcotest.(check (option string)) "snapshot revision" (Some "rev-7")
+    sk.snapshot_revision;
   Alcotest.(check int) "2 skill surfaces" 2 (List.length sk.surfaces);
-  Alcotest.(check string) "live skill ref formatted cleanly" "ocaml-coding (core)"
-    (List.hd sk.surfaces).reference;
-  Alcotest.(check string) "live skill kind instruction" "instruction"
-    (List.hd sk.surfaces).kind;
-  Alcotest.(check string) "live skill 2 kind composition" "composition"
-    (List.nth sk.surfaces 1).kind;
-  Alcotest.(check int) "1 rejected skill formatted without raw JSON" 1
-    (List.length sk.rejections);
-  Alcotest.(check bool) "rejection does not start with {" false
-    (String.starts_with ~prefix:"{" (List.hd sk.rejections));
-  Alcotest.(check int) "1 shadowed skill formatted without raw JSON" 1
-    (List.length sk.shadows);
-  Alcotest.(check bool) "shadow does not start with {" false
-    (String.starts_with ~prefix:"{" (List.hd sk.shadows));
+  let instruction = List.hd sk.surfaces in
+  Alcotest.(check string) "skill ref formatted cleanly" "ocaml-coding (core)"
+    instruction.reference;
+  Alcotest.(check string) "instruction kind" "instruction" instruction.kind;
+  Alcotest.(check (option string)) "summary names execution, tool and size"
+    (Some "model_orchestrated · skill_ocaml_coding · 1820B") instruction.summary;
+  let unavailable = List.nth sk.surfaces 1 in
+  Alcotest.(check string) "unavailable kind" "unavailable" unavailable.kind;
+  Alcotest.(check (option string)) "unavailable error" (Some "body is blank")
+    unavailable.error;
+  Alcotest.(check (list string)) "shadow names winner and shadowed"
+    [ "dup-skill shadows dup-skill" ] sk.shadows;
+  Alcotest.(check (list string)) "rejections name package or source and kind"
+    [ "bad: document_rejected"; "ws: invalid_package_id" ] sk.rejections;
+  (* A workspace with nothing published is a state, not an empty catalog. *)
+  let unready =
+    expect_ok "decode_skills_snapshot unready catalog"
+      (Wire_runtime.decode_skills_snapshot
+         (parse_json
+            {|{"data":{"skills":{"__typename":"SkillCatalogUnready","state":"NOT_REGISTERED"}}}|}))
+  in
+  Alcotest.(check string) "unready state" "not_registered" unready.state;
+  Alcotest.(check int) "unready has no surfaces" 0 (List.length unready.surfaces);
 
   (* GraphQL gateConnectors answer: the configured channel bindings decode *)
   let connectors_answer rows =
@@ -10004,30 +10014,42 @@ let test_wave4_layer2_wire_codecs () =
   Alcotest.(check bool) "mcp call error flagged" true mcp_err.is_error
 
 let test_wave4_layer3_wire_codecs () =
-  (* 1. Skills snapshot preserves exact reference_json *)
+  (* 1. Skills snapshot hands the editor the reference in the published shape *)
   let sk_snap =
-    expect_ok "decode_skills_snapshot preserves reference_json"
+    expect_ok "decode_skills_snapshot rebuilds reference_json"
       (Wire_runtime.decode_skills_snapshot
          (parse_json
-            {|{
-              "schema": "masc.skill-snapshot/v1",
-              "state": "ready",
-              "snapshot": { "snapshot_revision": "snap-rev-1", "shadows": [], "rejections": [] },
+            {|{"data":{"skills":{
+              "__typename": "SkillCatalogReady",
+              "snapshotRevision": "snap-rev-1",
               "surfaces": [
                 {
+                  "__typename": "SkillInstructionSurface",
                   "reference": {
-                    "identity": { "source_id": "workspace", "package_id": "ocaml-coding", "name": "ocaml-coding" },
-                    "content_revision": "sha256:abc"
+                    "identity": { "sourceId": "workspace", "packageId": "ocaml-coding", "name": "ocaml-coding" },
+                    "contentRevision": "sha256:abc"
                   },
-                  "kind": "instruction",
-                  "profile": { "summary": "OCaml rules" }
+                  "activationTool": "skill_ocaml_coding",
+                  "execution": "model_orchestrated",
+                  "bodyBytes": 12,
+                  "diagnostics": []
                 }
-              ]
-            }|}))
+              ],
+              "shadows": [],
+              "rejections": []
+            }}}|}))
   in
   Alcotest.(check int) "skills surface count" 1 (List.length sk_snap.surfaces);
-  Alcotest.(check bool) "reference_json preserved" true
-    (Option.is_some (List.hd sk_snap.surfaces).reference_json);
+  Alcotest.(check bool) "reference_json has the published shape" true
+    ((List.hd sk_snap.surfaces).reference_json
+     = Some
+         (`Assoc
+            [ ( "identity",
+                `Assoc
+                  [ ("source_id", `String "workspace");
+                    ("package_id", `String "ocaml-coding");
+                    ("name", `String "ocaml-coding") ] );
+              ("content_revision", `String "sha256:abc") ]));
   (* 2. Skill editor sources, tools, loaded, preview, outcome, refresh *)
   let sources =
     expect_ok "decode_skill_editor_sources"

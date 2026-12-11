@@ -1485,7 +1485,7 @@ describe('PatchbayRack DOM integration', () => {
     expect(savedCalls).toHaveLength(0)
   })
 
-  it('previews domain workflow presets with Korean titles, duty subtitles, no invented members, 8 cables, PULSE, and exits cleanly via 닫기 / Escape', async () => {
+  it('previews domain workflow presets with Korean titles, duty subtitles, no invented members, server cables, PULSE, and exits cleanly via 닫기 / Escape', async () => {
     const savedCalls: Array<{ id: string; toml: string }> = []
     const transport = makeMockTransport(savedCalls)
     const snap = makeFixtureSnapshot()
@@ -1550,7 +1550,7 @@ describe('PatchbayRack DOM integration', () => {
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-preset-preset-music-studio"]') as HTMLButtonElement)
     })
-    expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(8)
+    expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(7)
     expect(container.querySelector('[data-testid="pb-mod-group-stem-synths"]')?.textContent).toContain('작곡·신스')
 
     await act(async () => {

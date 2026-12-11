@@ -1030,6 +1030,8 @@ let test_on_keeper_idle_drains_group_inbox () =
     {|{
         "version": 3,
         "last_goal_event": null,
+        "task_outputs": [],
+        "pending_sources": [],
         "pending_deliveries": [],
         "next_seq": 2,
         "join_arrivals": [],
@@ -1857,6 +1859,8 @@ let test_boot_nonce_event_ids_and_group_all_idle () =
     {|{
         "version": 3,
         "last_goal_event": null,
+        "task_outputs": [],
+        "pending_sources": [],
         "pending_deliveries": [],
         "next_seq": 2,
         "join_arrivals": [],

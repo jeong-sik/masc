@@ -3725,6 +3725,8 @@ let test_patchbay_query_and_state_error () =
     {|{
         "version": 3,
         "last_goal_event": null,
+        "task_outputs": [],
+        "pending_sources": [],
         "pending_deliveries": [],
         "next_seq": 3,
         "join_arrivals": [
@@ -5741,6 +5743,8 @@ let test_patchbay_cable_activity_and_set_keeper_group () =
     {|{
         "version": 3,
         "last_goal_event": null,
+        "task_outputs": [],
+        "pending_sources": [],
         "pending_deliveries": [],
         "next_seq": 2,
         "join_arrivals": [],

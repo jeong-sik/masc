@@ -170,19 +170,25 @@ let of_pending (event : Goal_document.pending_event) =
          actor = Goal_event_row.caller_id caller; recorded_at }
   else Error ("measured payload and event name different Goals: " ^ event.event_id)
 
+let without_goal rows goal_id =
+  List.filter (fun row -> not (String.equal row.goal_id goal_id)) rows
+
 let with_pending (state : Goal_document.state) rows =
+  let live goal_id =
+    List.exists (fun (goal : Goal_document.goal) -> String.equal goal.id goal_id) state.goals in
   let rec apply rows = function
     | [] -> Ok rows
-    | event :: rest when is_measured event ->
-        let* item = of_pending event in
-        let current = List.exists (fun (goal : Goal_document.goal) ->
-          String.equal goal.id item.goal_id
-          && String.equal goal.criterion_revision item.criterion_revision) state.goals in
-        let rows = if current then
-          item :: List.filter (fun row -> not (String.equal row.goal_id item.goal_id)) rows
-        else rows in
-        apply rows rest
-    | _ :: rest -> apply rows rest
+    | (event : Goal_document.pending_event) :: rest ->
+        match event.kind with
+        | Measured ->
+            let* item = of_pending event in
+            let rows = without_goal rows item.goal_id in
+            apply (if live item.goal_id then item :: rows else rows) rest
+        | Created ->
+            (* Recreating a deleted ID starts a different Goal. Its creation
+               follows every pending measurement of the previous incarnation. *)
+            apply (without_goal rows event.goal_id) rest
+        | Updated | Phase | Edited | Proof_reopened | Criterion_reviewed -> apply rows rest
   in
   apply rows state.pending_events
 

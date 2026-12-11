@@ -316,15 +316,11 @@ export function TokensSection(props: {
     return html`<${Section} title="토큰 · 24시간" testId="qo-tokens"><p className="qo-note">${metrics.reason}</p><//>`
   }
   const totals = tokenTotals(metrics.runtimes)
-  const cost = metrics.runtimes.reduce<number | null>(
-    (sum, row) => (row.total_cost_usd === null ? sum : (sum ?? 0) + row.total_cost_usd),
-    null,
-  )
   return html`
     <${Section} title="토큰 · 24시간" testId="qo-tokens"
       aside=${html`
         <span className="qo-totals mono tnum" data-testid="qo-token-totals">
-          입력 ${count(totals.input)}${totals.avgInputPerTurn !== null ? ` (평균 ${formatCompactNumber(totals.avgInputPerTurn)}/턴)` : ''} · 캐시 히트 ${pct(totals.cacheHitPct)} · 출력 ${count(totals.output)} · 턴 ${totals.turns}${cost !== null ? ` · 비용 ${formatUsd(cost)}` : ''}
+          입력 ${count(totals.input)}${totals.avgInputPerTurn !== null ? ` (평균 ${formatCompactNumber(totals.avgInputPerTurn)}/턴)` : ''} · 캐시 히트 ${pct(totals.cacheHitPct)} · 출력 ${count(totals.output)} · 턴 ${totals.turns}${totals.costUsd !== null ? ` · 비용 ${formatUsd(totals.costUsd)}` : ''}
         </span>
       `}>
       <${TokensBody} metrics=${metrics} formatRuntimeName=${props.formatRuntimeName} />

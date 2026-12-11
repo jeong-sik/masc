@@ -44,6 +44,7 @@ import { PulseObservabilityPanel } from './pulse-observability-panel'
 import { loadPulseBundle, PULSE_OBSERVER_TOPICS, PULSE_TASK_LOOP_TOPICS, readPulseBundle } from './pulse-data'
 import { formatUsd } from '../runtime/types'
 import { buildPulseRuntimeUsage } from './pulse-runtime-usage'
+import { PulseQuotasLine, type PulseOperatorReads } from './pulse-quotas-line'
 import {
   canReadOperatorAccounts,
   OPERATOR_ACCOUNTS_ADMIN_ONLY,
@@ -509,6 +510,13 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   // Only a session that is not Admin sees who may read the accounts; a 403 to
   // an Admin session is a failed read with its error.
   const accountsAdminOnly = !canReadOperatorAccounts(authSession.value)
+  const quotasOperator = useMemo<PulseOperatorReads | null>(
+    () =>
+      accountsAdminOnly
+        ? null
+        : { accounts: bundle.runtimeAccounts, resolved: bundle.runtimeResolved, metrics: bundle.runtimeMetrics24h },
+    [accountsAdminOnly, bundle.runtimeAccounts, bundle.runtimeResolved, bundle.runtimeMetrics24h],
+  )
   const runtimeUsage = useMemo(() => {
     if (bundle.runtimeAccounts.kind !== 'value' || bundle.runtimeResolved.kind !== 'value') return null
     return buildPulseRuntimeUsage({
@@ -638,6 +646,8 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
           `
         })}
       </section>
+
+      <${PulseQuotasLine} operator=${quotasOperator} onNavigate=${props.onNavigate} />
 
       <div className="pulse-grid">
         <div className="pulse-col">

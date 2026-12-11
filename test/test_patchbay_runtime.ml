@@ -1510,6 +1510,165 @@ let test_install_routes_a_created_task () =
       let (_ : string) = create_one ~created_by:"coordinator" config "hand out" in
       Alcotest.(check int) "one worker woken" 1 (List.length (woken_keepers config)))
 
+(* A worker the engine does not admit by its owner, such as a definition
+   nobody owns, never runs. Under a host-tool access the engine admits no
+   name: the Task the coordinator creates wakes no worker and waits in the
+   group inbox for one that runs. *)
+let test_a_worker_the_engine_does_not_admit_takes_no_work () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  write_hand_out ~base_path ~config_root;
+  with_installed_runtime ~config (fun () ->
+      Runtime_account_access.For_testing.with_published
+        (Runtime_account_access.Host_tool { base_path })
+        (fun () ->
+          let (_ : string) = create_one ~created_by:"coordinator" config "hand out" in
+          ()));
+  Alcotest.(check (list string)) "no worker woken" [] (woken_keepers config);
+  let workers =
+    match Patchbay_first_class.validate_slug "workers" with
+    | Ok g -> g
+    | Error e -> Alcotest.fail e
+  in
+  let state =
+    match
+      Patchbay_engine.state_of_yojson
+        (Yojson.Safe.from_string
+           (read_raw (Patchbay_runtime.state_file_path ~config_root)))
+    with
+    | Ok st -> st
+    | Error e -> Alcotest.fail e
+  in
+  Alcotest.(check int) "the Task waits in the group inbox" 1
+    (List.length (Patchbay_engine.group_inbox state ~group_id:workers))
+
+(* An authorization zone whose log another writer moved: the next commit
+   finds the end moved and stops the log, so the zone cannot be trusted. *)
+let stopped_zone ~root =
+  let ok what = function
+    | Ok value -> value
+    | Error (_ : Authz_id.error) -> Alcotest.failf "%s refused" what
+  in
+  let base = Filename.concat root "zone" in
+  mkdir_p base;
+  let store = Filename.concat (Filename.concat root "store") "external.jsonl" in
+  let now_ms () = 1_700_000_000_000 in
+  (match
+     Authz_bootstrap.fresh_bootstrap
+       { Authz_bootstrap.base_path = base
+       ; config_dir = None
+       ; external_store = store
+       ; workspace_id = ok "workspace id" (Authz_types.Workspace_id.of_string "workspace-1")
+       ; now_ms
+       }
+   with
+   | Ok (_ : Authz_bootstrap.completed) -> ()
+   | Error error ->
+       Alcotest.failf "bootstrap refused: %s" (Authz_bootstrap.error_to_string error));
+  let log_path = Authz_log.path_of_base_path ~base_path:base in
+  let zone =
+    match Authz_zone.open_at_start ~changes:None ~now_ms ~log_path ~store_path:store with
+    | Ok zone -> zone
+    | Error error ->
+        Alcotest.failf "zone not opened: %s" (Authz_zone.open_error_to_string error)
+  in
+  Out_channel.with_open_gen [ Open_append; Open_binary ] 0o600 log_path (fun oc ->
+      output_string oc "{}\n");
+  let body =
+    match
+      Authz_invite_event.to_body
+        (Authz_invite_event.Issued
+           { invite_id = ok "invite id" (Authz_types.Invite_id.of_string "invite-late")
+           ; token_digest = Authz_invite_event.Token_digest.of_token "late-token"
+           ; expires_at_ms = now_ms () + 60_000
+           ; role = Authz_invite_event.Admin
+           })
+    with
+    | Ok body -> body
+    | Error (_ : Authz_body.error) -> Alcotest.fail "invitation body refused"
+  in
+  (match
+     Authz_zone.commit zone
+       { Authz_zone.author = Authz_records.Author.Local_operator
+       ; kind = Authz_record.Kind.Invite
+       ; body
+       }
+   with
+   | Ok (_ : Authz_zone.committed) ->
+       Alcotest.fail "the zone wrote over a log another writer moved"
+   | Error (_ : Authz_zone.error) -> ());
+  (match Authz_zone.read zone with
+   | Error (_ : Authz_zone.uncertain) -> ()
+   | Ok (_ : Authz_zone.trusted) -> Alcotest.fail "the zone is trusted after its log moved");
+  (zone, base)
+
+(* While the zone cannot be trusted the engine refuses every turn, and a
+   Keeper may turn out unowned once it can be trusted again. A member whose
+   turn ends then takes nothing from the group inbox: the item stays for a
+   member that runs, and no wake is queued. *)
+let test_an_uncertain_zone_leaves_the_group_inbox () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let groups_dir = Filename.concat config_root "groups" in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  write_raw (Filename.concat groups_dir "reviewers.toml")
+    "[group]\nname = \"Reviewers\"\ndescription = \"\"\ninstructions = \"\"\ngoals = []\n";
+  write_raw (Filename.concat keepers_dir "rev-a.toml")
+    "[keeper]\nname = \"rev-a\"\ngroup = \"reviewers\"\ninstructions = \"review\"\n";
+  let state_path = Patchbay_runtime.state_file_path ~config_root in
+  write_raw state_path
+    {|{
+        "version": 2,
+        "next_seq": 2,
+        "join_arrivals": [],
+        "sample_hold_digests": [],
+        "turn_feedback_digests": [],
+        "cable_activity": [],
+        "group_rr_cursor": [],
+        "group_inboxes": [
+          {
+            "group_id": "reviewers",
+            "items": [
+              {
+                "item_id": "item-1",
+                "group_id": "reviewers",
+                "envelope": {
+                  "event_id": "ev-inbox-1",
+                  "source": "domain:tasks",
+                  "subject_key": "task-99",
+                  "fact": { "kind": "task_submitted" },
+                  "refs": [],
+                  "actor": "author-b"
+                },
+                "wake": "now",
+                "exclude_actor": "author-b",
+                "patch_id": "review-loop",
+                "cable_id": "c-rev"
+              }
+            ]
+          }
+        ]
+      }|};
+  let zone, zone_base = stopped_zone ~root:base_path in
+  Runtime_account_access.For_testing.with_published
+    (Runtime_account_access.Multi_account
+       { zone; base_path = zone_base; now = (fun () -> 1_700_000_600.0) })
+    (fun () ->
+      Patchbay_runtime.on_keeper_idle ~config ~now:1_700_000_600.0
+        ~keeper_name:"rev-a" ());
+  Alcotest.(check int) "no wake is queued" 0 (List.length (read_schedules config));
+  let gid =
+    match Patchbay_first_class.validate_slug "reviewers" with
+    | Ok g -> g
+    | Error e -> Alcotest.fail e
+  in
+  let after_state =
+    match Patchbay_engine.state_of_yojson (Yojson.Safe.from_string (read_raw state_path)) with
+    | Ok st -> st
+    | Error e -> Alcotest.fail e
+  in
+  Alcotest.(check int)
+    "the item stays in the group inbox" 1
+    (List.length (Patchbay_engine.group_inbox after_state ~group_id:gid))
+
 (* The dataset frames an observer hears while [f] runs, oldest first. *)
 let observed_dataset_frames ~id f =
   let heard = ref [] in
@@ -1909,6 +2068,12 @@ let () =
             test_a_goal_filter_hears_an_approved_task_linked_to_its_goal
         ; Alcotest.test_case "install routes a created Task" `Quick
             test_install_routes_a_created_task
+        ; Alcotest.test_case
+            "a worker the engine does not admit takes no work" `Quick
+            test_a_worker_the_engine_does_not_admit_takes_no_work
+        ; Alcotest.test_case
+            "an uncertain zone leaves the group inbox" `Quick
+            test_an_uncertain_zone_leaves_the_group_inbox
         ; Alcotest.test_case "a batch announces each Goal trimmed" `Quick
             test_a_batch_announces_each_goal_trimmed
         ] )

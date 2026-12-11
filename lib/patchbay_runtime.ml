@@ -296,10 +296,47 @@ let load_group_table ~config_root =
   in
   (tbl, valid_ids)
 
+(* Whether [keeper_name] stays a group member: the engine admits a Keeper by
+   its owner and does not start one the log names no owner for, or whose
+   owner is disabled. While the zone is uncertain the log decides nothing:
+   the member stays, its wake is queued as before, and the engine refuses
+   the turn it would start, where the refusal is seen. Leaving it out would
+   drop a broadcast without a trace. *)
+let engine_admits keeper_name =
+  match Runtime_account_access.engine_keeper_admission keeper_name with
+  | Runtime_account_access.Registered_operator_keeper
+  | Runtime_account_access.Active_person_keeper _
+  | Runtime_account_access.Authz_uncertain ->
+      true
+  | Runtime_account_access.Owner_disabled _
+  | Runtime_account_access.Unregistered_keeper ->
+      false
+
+(* Whether [keeper_name] takes work out of a group inbox: only a Keeper the
+   engine starts now. While the zone is uncertain the engine refuses the turn
+   an item would wake, and the Keeper may turn out unowned once the zone can
+   be trusted again, so the item stays in the inbox for a member that runs. *)
+let engine_runs keeper_name =
+  match Runtime_account_access.engine_keeper_admission keeper_name with
+  | Runtime_account_access.Registered_operator_keeper
+  | Runtime_account_access.Active_person_keeper _ ->
+      true
+  | Runtime_account_access.Authz_uncertain
+  | Runtime_account_access.Owner_disabled _
+  | Runtime_account_access.Unregistered_keeper ->
+      false
+
+(* A group holds the Keepers the engine runs. A definition it does not admit,
+   such as one nobody owns, is no member: work a group cable hands out waits
+   in the group inbox for a member that runs, a broadcast does not reach it,
+   and a quorum does not count it. *)
 let load_rosters ~base_path ~config_root : Patchbay_engine.group_roster list =
   let group_table, valid_ids = load_group_table ~config_root in
   let snap = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
-  let names = Keeper_types_profile.snapshot_configured_keeper_names snap in
+  let names =
+    Keeper_types_profile.snapshot_configured_keeper_names snap
+    |> List.filter engine_admits
+  in
   let by_group =
     List.fold_left
       (fun acc keeper_name ->
@@ -1259,6 +1296,13 @@ let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
   let snap = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
   match Keeper_types_profile.snapshot_keeper_declaration snap keeper_name with
   | Error _ -> ()
+  | Ok (_ : Keeper_types_profile.keeper_declaration)
+    when not (engine_runs keeper_name) ->
+      (* A Keeper the engine does not start now takes nothing: one whose owner
+         was disabled during its turn, or any Keeper while the zone is
+         uncertain. An item it took from the inbox would wake a turn the
+         engine refuses, so the item stays for a member that runs. *)
+      ()
   | Ok (decl : Keeper_types_profile.keeper_declaration) -> (
       match
         Keeper_group_config.resolve_membership ~groups:group_table

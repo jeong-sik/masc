@@ -372,6 +372,29 @@
   **Runtime → Add-ons** and `#/runtime/addons` now give **Lanes → Add-ons**
   and `#/lanes/addons`; the old address still forwards. (#58314)
 - A cable's wake schedule is now requested by `patchbay:<patch id>/<cable id>` instead of `patchbay:<cable id>`, and its schedule id also takes the patch id, so two patches that use the same cable id keep separate wakes. Wake schedules written before this keep the old requester id and are not listed by `patchbayCableWakes`; a wake created just before the upgrade can be created once more for the same event (#58316).
+- Patchbay: the dock's questions and choices use the rack's words. Jacks are 받음 잭 and 내보냄 잭 instead of 입력(In)/출력(Out) 포트, `dispatch_one` is 쉬는 Keeper 1명, and the event choices read 검증 승인, 검증 반려, 정체, 산출물 완료 and 작업 맡음 as the rack does. Question keys, choice keys and their order are unchanged (#58281).
+- When a Keeper's compaction anchor is over its byte budget, the oldest turns
+  leave it whole: a turn's tool requests, tool results and what the Keeper
+  said go together, so tool lines no longer outlive the statements of their
+  turn. A turn folded into the anchor again drops its stale copy first
+  (#58285).
+- A Keeper's compaction anchor no longer keeps the request and result lines
+  of tool calls that succeeded, which carried only the tool name and call id.
+  Failed results and requests without a result stay (#58286).
+- `turn.compaction_anchor_max_bytes` in runtime.toml bounds every Keeper
+  compaction anchor, shipped at 65536 bytes. A model whose quarter window is
+  smaller still gets that quarter. Before, a large-window model let the anchor
+  grow to a quarter of its window, about 400 KB for a 400K-token model
+  (#58287).
+- Pulse's Quotas line is its own component: it reads open turns from `runningTurnsView`, usable and blocked accounts from `groupAccountsByStanding` and the 24h cost from `tokenTotals().costUsd` through the `standing-view.ts` read that Quotas · 지금 also uses. A member session sees the open turns alone, and the line redraws by itself on turn events (#58319).
+- Pulse shows one Quotas line under its strip: open turns, usable and
+  blocked accounts, and the 24h cost, with a link to Quotas. Each number
+  comes from the function Quotas · 지금 and the usage tab use, so the two
+  screens show the same counts; a line over a partial read says what it
+  left out. A member session sees the open turns alone. The Spend / 24h
+  card, the Available Runtimes disclosure and Pulse's provider usage
+  history read are gone; Active Keepers stays (#58320, #58319).
+- `masc_keeper_up` called over MCP with a Keeper name that `authz.jsonl` does not register is now refused by the Keeper-name check ("caller is not authorized for this Keeper") instead of passing it and being refused by the argument parser. Nothing was written either way. The tool description and `docs/KEEPER-FILE-MODEL.md` now say a new name is registered through `POST /api/v1/keepers/<name>/up` or the dashboard's new Keeper form (#58342).
 
 ### Removed
 
@@ -437,6 +460,14 @@
   a failed schedule still names that Task. Before, the wake named the Task
   by title only, a typed instruction dropped it, and `keeper_task_claim`
   without an id could take another backlog Task (#58310).
+- A Keeper whose remote execution lane (ssh endpoint or microVM guest) stops delivering requests now shows a `sandbox_lane_failed` runtime blocker and the `sandbox_lane_failed` attention reason, so the roster, the operator digest and the status JSON no longer report it healthy while every Execute fails. The blocker clears when the lane delivers again (#58230).
+- Keep a Goal's proof verdict visible in each Keeper turn while it awaits human confirmation, without offering it as active work. Its observation row names the Goal's title and does not ask the Keeper to measure a baseline for it. Transition notes remain separate from the current-criterion proof verdict. #58325 (#58325)
+- A Browser observation whose scope names the same part twice, such as a field list with `clientId` repeated, is now rejected as an invalid scope. Before, the decoder read the first value alone and admitted the observation; `test_browser_spectator` has expected the rejection since the test and the decoder were introduced together (#58326).
+- Goal measurements now survive an interruption between accepting the observation, updating its latest value, and appending its history. Recovery reuses each measurement's original ledger identity (#58328).
+- The patchbay rack's 「새 패치」 button sits beside the patch list and
+  shows in 보기 too, so a reader on a saved patch with cables can start
+  another patch; the 「+ 추가 ▾」 menu holds modules only (#58329).
+- A Keeper made with the dashboard's "new Keeper" form is registered as an operator Keeper before its definition is written, as the lifecycle `up` route already did. Before, the form wrote only the definition: on a multi-account server the engine refused the new Keeper's turns and a Patchbay group left it out. A preview or a refused create records nothing (#58336).
 
 ### Documentation
 
@@ -445,6 +476,21 @@
   records how D13's layers landed: the `status=running` run list read
   (#58245), the run change event on Admin browser streams (#58246) and the
   now tab block (#58251) (#58242).
+
+### Internal
+
+- Nine test cases that had gone stale against the product they check are
+  removed, so the main suite stops reporting them as failures: the Slack poll
+  request builder, the authz external store event count, the keeper surface
+  `offline` fallback (now `unknown`, #58116), the authz cancel event body, the
+  dashboard official-client `cli_unavailable` probe, the keeper stale
+  last-error reply-delivery row, the runtime `dev_mutation_origins` blank
+  default (now the shipped list, #56955), the provider admission seat case
+  that expected two queue entries for one shared account (the contract queues
+  once), and the telemetry `run_stream` no-event-bus case. The
+  `test_exec_ssh_bootstrap` keeper-identity case now compares the decoded
+  shell words instead of one quoting spelling. No product code changes
+  (#58322).
 
 ## [0.83.57] - 2026-12-10
 

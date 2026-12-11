@@ -29,6 +29,10 @@ function microphoneConstraints(): MediaTrackConstraints {
   }
 }
 
+export function requestMicrophone(): Promise<MediaStream> {
+  return navigator.mediaDevices.getUserMedia({ audio: microphoneConstraints() })
+}
+
 export interface MicLevelProbeOptions {
   readonly signal?: AbortSignal
   readonly onLevel: (rms: number) => void
@@ -97,7 +101,7 @@ export async function startMicLevelProbe(
 
   signal?.addEventListener('abort', stop, { once: true })
   try {
-    const acquiredStream = await navigator.mediaDevices.getUserMedia({ audio: microphoneConstraints() })
+    const acquiredStream = await requestMicrophone()
     if (stopped) {
       // The browser permission request itself is not abortable.
       stopTracks(acquiredStream)

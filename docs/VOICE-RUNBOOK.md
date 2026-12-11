@@ -1046,6 +1046,12 @@ and no such field. whisper-cli detects the language (`-l auto`) but reports it
 on its own stderr, not on the wire. A caller that names a language is answered
 with that name.
 
+In Keeper Chat, select `마이크` and grant microphone access if prompted.
+Select `녹음 완료` to put the transcript in the editable draft, then send
+the message when ready. `취소` discards the operation. Select `음성 파일 전사`
+to transcribe a saved recording. Mic recording stops at the duration that
+fits within the default HTTP request size (20 MiB).
+
 The dashboard microphone uploads WAV. `MediaRecorder` records WebM in
 Chromium, which whisper-cli does not read, so `voice-wav.ts` decodes the
 recording with the browser's own decoder at 16 kHz, mixes it to mono and
@@ -1059,11 +1065,11 @@ Chromium 149, with a synthesized sentence as the fake microphone and a
 | the same recording after `recordingToWav`, 22ms in the page | 78,764 bytes | `200 {"status":"transcribed","text":"오늘 음성 설정을 마쳤습니다.", …}` in 2.0s |
 | the source file the fake microphone played | — | the same text |
 
-A recording the browser cannot decode is not uploaded; the dashboard shows
-`녹음을 WAV 로 바꾸지 못했습니다: …` in an error toast. The upload is 32KB per
-second whatever is said — twice the WebM in the measurement above.
+A recording the browser cannot decode produces an error beside the microphone
+control without an upload. The upload is 32KB per second whatever is said,
+twice the WebM in the measurement above.
 
-The same, through the dashboard page itself: headless Chromium 149 opened
+An earlier dashboard used different controls for the same audio path. Headless Chromium 149 opened
 `/dashboard?agent=admin&token=…#keepers?keeper=imp` on that workspace, with
 `question.wav` (4.8s) as the fake microphone.
 

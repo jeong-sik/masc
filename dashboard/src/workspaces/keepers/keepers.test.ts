@@ -3895,7 +3895,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     aliceHdr.unmount()
 
     const aliceChat = render(html`<${KeeperChatTab} keeper=${otherPersonKeeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
-    expect(aliceChat.queryByRole('button', { name: '음성 STT' })).toBeNull()
+    expect(aliceChat.queryByRole('button', { name: '마이크' })).toBeNull()
+    expect(aliceChat.queryByRole('button', { name: '음성 파일 전사' })).toBeNull()
     aliceChat.unmount()
 
     authSession.value = makeSignedInSession({ accountId: 'acct-admin', role: 'admin' })

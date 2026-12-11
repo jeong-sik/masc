@@ -208,13 +208,43 @@ let classified_load
     unread (Superseded_version { expected; got })
   | Error error -> unread error
 
+let checkpoint_load_error_label : Keeper_checkpoint_store.checkpoint_load_error -> string =
+  function
+  | Not_found -> "absent"
+  | Store_error _ -> "unread:store"
+  | Parse_error _ -> "unread:parse"
+  | Superseded_version _ -> "unread:superseded"
+  | Newer_version _ -> "unread:newer"
+  | Io_error _ -> "unread:io"
+  | Read_failed _ -> "unread:read_failed"
+  | Agent_core_error _ -> "unread:agent_core"
+  | Objects_invalid _ -> "unread:objects"
+;;
+
 (* The turn saves this checkpoint next, so its load keeps the proof of the
-   head it read. *)
+   head it read. Each load logs one [checkpoint_load] line with its wall time
+   and the messages it decoded, the turn-start cost RFC
+   keeper-checkpoint-cost-follows-what-a-turn-touches weighs before a turn
+   reads only the tail. The time includes any wait for the CPU pool. *)
 let load_context_from_checkpoint_classified ~keeper_name ~trace_id ~base_dir =
-  classified_load
-    ~load:(Keeper_checkpoint_store.load_agent_core_for_save ~keeper_name)
-    ~trace_id
-    ~base_dir
+  let load ~session_dir ~session_id =
+    let started = Mtime_clock.now () in
+    let result =
+      Keeper_checkpoint_store.load_agent_core_for_save ~keeper_name ~session_dir ~session_id
+    in
+    let duration_ms = Mtime.Span.to_float_ns (Mtime.span started (Mtime_clock.now ())) /. 1_000_000. in
+    (match result with
+     | Ok (checkpoint : Agent_core.Checkpoint.t) ->
+       Log.Keeper.info ~keeper_name
+         "checkpoint_load trace_id=%s duration_ms=%.3f messages=%d turn_count=%d outcome=loaded"
+         session_id duration_ms (List.length checkpoint.messages) checkpoint.turn_count
+     | Error error ->
+       Log.Keeper.info ~keeper_name
+         "checkpoint_load trace_id=%s duration_ms=%.3f outcome=%s"
+         session_id duration_ms (checkpoint_load_error_label error));
+    result
+  in
+  classified_load ~load ~trace_id ~base_dir
 
 let load_context_from_checkpoint ~trace_id ~base_dir =
   let session, load =

@@ -1820,7 +1820,7 @@ let test_a_worker_the_engine_does_not_admit_takes_no_work () =
 
 (* An authorization zone whose log another writer moved: the next commit
    finds the end moved and stops the log, so the zone cannot be trusted. *)
-let stopped_zone ~root =
+let stopped_zone ~root ~config_dir =
   let ok what = function
     | Ok value -> value
     | Error (_ : Authz_id.error) -> Alcotest.failf "%s refused" what
@@ -1832,7 +1832,7 @@ let stopped_zone ~root =
   (match
      Authz_bootstrap.fresh_bootstrap
        { Authz_bootstrap.base_path = base
-       ; config_dir = None
+       ; config_dir = Some config_dir
        ; external_store = store
        ; workspace_id = ok "workspace id" (Authz_types.Workspace_id.of_string "workspace-1")
        ; now_ms
@@ -1931,7 +1931,14 @@ let test_an_uncertain_zone_leaves_the_group_inbox () =
   let zone, zone_base =
     Masc_test_deps.with_process_env "HOME" (Some home) (fun () ->
       Masc_test_deps.with_process_env "XDG_CONFIG_HOME" (Some xdg) (fun () ->
-        stopped_zone ~root:base_path)) in
+        (* Bootstrap receives the resolved installation directory, just as
+           server startup does; [None] does not ask it to read HOME/XDG. *)
+        let config_dir = match Env_config_core.masc_config_dir_opt () with
+          | Some dir -> dir
+          | None -> Alcotest.fail "the private config home did not resolve" in
+        Alcotest.(check string) "bootstrap uses only the private config home"
+          (Filename.concat xdg "masc") config_dir;
+        stopped_zone ~root:base_path ~config_dir)) in
   Runtime_account_access.For_testing.with_published
     (Runtime_account_access.Multi_account
        { zone; base_path = zone_base; now = (fun () -> 1_700_000_600.0) })
@@ -2709,6 +2716,9 @@ let test_group_survives_departing_closer () =
 
 let crash_between_goal_primary_and_callback ~before_primary base_path goal_id criterion_revision =
   Eio_main.run @@ fun env ->
+  (* The source worker can contend with the still-running Goal writer's
+     lease. Its sleep must yield on this child's actual scheduler clock. *)
+  Masc_test_deps.init_eio_clock env;
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let config = Workspace_utils.default_config base_path in
   let keeper_name = "worker" in

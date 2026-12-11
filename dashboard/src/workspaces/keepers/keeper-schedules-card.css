@@ -1,5 +1,7 @@
 /* The schedules card of the Keeper Config tab: one line per active schedule. */
 
+/* One page of the ledger holds up to 200 schedules. The list scrolls inside
+   the card past about eight lines, so the settings below it stay in reach. */
 .kp-schedules {
   display: flex;
   flex-direction: column;
@@ -7,10 +9,13 @@
   padding: 0;
   list-style: none;
   min-width: 0;
+  max-height: 24rem;
+  overflow-y: auto;
 }
 
 .kp-schedule {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2);

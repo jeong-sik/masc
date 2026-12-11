@@ -75,25 +75,20 @@ let parse_operator_verdict_json = function
 ;;
 
 let operator_evidence_projection ~item_index ~config ~operator_id ~task_id ~verification_id =
-  if task_id="" || task_id<>String.trim task_id || verification_id=""
-     || verification_id<>String.trim verification_id
-     || Filename.basename verification_id<>verification_id then
-    Error "exact task_id and verification_id are required"
-  else
-    let authority=Masc_domain.Human_operator {operator_id} in
-    let evidence=Workspace_verification_store.inspect_submitted_evidence_for_operator
-      ~base_path:config.Workspace.base_path ~request_id:verification_id ~task_id ~operator_id in
-    let producer=match evidence with
-      | Workspace_verification_store.Evidence_available {request;_} -> `String request.worker
-      | Evidence_unavailable _ -> `Null in
-    match item_index with
-    | Some index -> Workspace_verification_operator_evidence.file_to_yojson
-        ~base_path:config.Workspace.base_path ~index evidence
-    | None -> Ok (`Assoc ["task_id",`String task_id;"verification_id",`String verification_id;
-      "producer",producer;"authority_kind",`String (Masc_domain.completion_authority_kind authority);
-      "authority_actor",`String (Masc_domain.completion_authority_actor authority);
-      "evidence",Workspace_verification_operator_evidence.access_to_yojson
-        ~base_path:config.Workspace.base_path evidence])
+  let module E = Workspace_verification_operator_evidence in
+  let base_path = config.Workspace.base_path in
+  Result.bind
+    (E.inspect ~base_path ~operator_id ~task_id ~verification_id)
+    (fun (inspection : E.inspection) ->
+      match item_index with
+      | Some index -> E.file_to_yojson ~base_path ~index inspection.access
+      | None ->
+        Ok (`Assoc ["task_id",`String inspection.task_id;
+          "verification_id",`String inspection.verification_id;
+          "producer",(match inspection.producer with Some w -> `String w | None -> `Null);
+          "authority_kind",`String inspection.authority_kind;
+          "authority_actor",`String inspection.authority_actor;
+          "evidence",E.access_to_yojson ~base_path inspection.access]))
 ;;
 
 let operator_evidence_json ~config ~operator_id ~task_id ~verification_id =

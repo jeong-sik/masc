@@ -2185,6 +2185,7 @@ type Query {
   verificationRuns: VerificationRunsResult!
   verificationSpecs: VerificationSpecsSnapshot!
   verificationTlcResults: VerificationTlcResultsSnapshot!
+  verificationEvidence(taskId: String!, verificationId: String!): VerificationEvidence!
   verificationSummary: VerificationSummaryResult!
   verificationRequests(limit: Int, offset: Int, view: VerificationRequestsView!): VerificationRequestsResult!
   goalVerificationRuns: GoalVerificationRunsSnapshot!
@@ -2784,6 +2785,81 @@ enum TurnUsageScope {
   TURN_TOTAL
   CONVERSATION_CUMULATIVE
   UNAVAILABLE
+}
+
+type VerificationEvidence {
+  taskId: String!
+  verificationId: String!
+  producer: String
+  authorityKind: String!
+  authorityActor: String!
+  access: VerificationEvidenceAccess!
+}
+
+union VerificationEvidenceAccess = VerificationEvidenceAvailable | VerificationEvidenceUnavailable
+
+type VerificationEvidenceArtifact {
+  reference: String!
+  content: String!
+  bytes: Int!
+}
+
+type VerificationEvidenceAvailable {
+  items: [VerificationEvidenceItem!]!
+}
+
+type VerificationEvidenceBinary {
+  reference: String!
+  bytes: Int!
+  sha256: String!
+  format: String!
+  body: String
+}
+
+type VerificationEvidenceCollaboration {
+  reference: String!
+  content: String!
+  sha256: String!
+}
+
+type VerificationEvidenceInvalidReference {
+  invalidReference: Boolean!
+}
+
+union VerificationEvidenceItem = VerificationEvidenceArtifact | VerificationEvidenceBinary | VerificationEvidenceCollaboration | VerificationEvidenceInvalidReference | VerificationEvidenceNote | VerificationEvidenceStoredBody | VerificationEvidenceUnreadable
+
+type VerificationEvidenceNote {
+  content: String!
+}
+
+type VerificationEvidenceStoredBody {
+  reference: String!
+  bytes: Int!
+  sha256: String!
+}
+
+type VerificationEvidenceUnavailable {
+  reason: String!
+}
+
+type VerificationEvidenceUnreadable {
+  reference: String!
+  code: VerificationEvidenceUnreadableCode!
+  detail: String
+  cap: Int
+  atLeast: Int
+}
+
+enum VerificationEvidenceUnreadableCode {
+  MISSING
+  NOT_REGULAR_FILE
+  OUTSIDE_WORKER_PLAYGROUND
+  INVALID_UTF8
+  SYMBOLIC_LINK
+  CHANGED_DURING_READ
+  READ_ERROR
+  TOO_LARGE
+  STORAGE_FAILED
 }
 
 enum VerificationInfrastructureStage {

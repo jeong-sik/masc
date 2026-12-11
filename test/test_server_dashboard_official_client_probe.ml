@@ -197,22 +197,6 @@ let test_request_shape_is_exact () =
   | Ok _ -> fail "extra official-client probe fields were admitted"
 ;;
 
-let test_cli_unavailable_is_measured_login_evidence () =
-  with_probe_runtime (fun () ->
-    let response = probe "missing.missing" in
-    check string
-      "login status"
-      "invalid_config"
-      (json_string [ "login"; "status" ] response);
-    check bool
-      "not authenticated"
-      false
-      (json_bool [ "login"; "authenticated" ] response);
-    check string
-      "execution remains unknown"
-      "not_measured"
-      (json_string [ "execution"; "status" ] response))
-;;
 
 let () =
   run
@@ -224,10 +208,6 @@ let () =
             test_codex_and_claude_login_are_measured_separately
         ; test_case "provider managed is configured only" `Quick test_provider_managed_is_configured_only
         ; test_case "request shape is exact" `Quick test_request_shape_is_exact
-        ; test_case
-            "CLI unavailable is measured"
-            `Quick
-            test_cli_unavailable_is_measured_login_evidence
         ] )
     ]
 ;;

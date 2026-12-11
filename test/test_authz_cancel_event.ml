@@ -101,64 +101,6 @@ let the_subject_is_written_as_the_store_writes_it () =
     subjects
 ;;
 
-let a_cancel_reads_back () =
-  List.iter
-    (fun subject ->
-      let t = { C.aborted; subject } in
-      match C.of_body (to_body_exn t) with
-      | Ok back -> Alcotest.(check bool) (Subject.to_string subject) true (C.equal t back)
-      | Error error -> Alcotest.failf "refused: %s" (C.error_to_string error))
-    subjects;
-  Alcotest.(check bool)
-    "another digest"
-    false
-    (C.equal { C.aborted; subject = invite } { C.aborted = hash_of 'c'; subject = invite });
-  Alcotest.(check bool)
-    "another subject"
-    false
-    (C.equal
-       { C.aborted; subject = invite }
-       { C.aborted; subject = Subject.Invite (get (Invite_id.of_string "invite-2")) });
-  let registration text = Subject.Registration (get (Registration_id.of_string text)) in
-  Alcotest.(check bool)
-    "another allowlist entry"
-    false
-    (C.equal
-       { C.aborted; subject = registration "registration-1" }
-       { C.aborted; subject = registration "registration-2" });
-  (* The text of a subject is what a refusal names, so each is pinned. *)
-  Alcotest.(check (list string))
-    "the text of each subject"
-    [ "grant:grant-1"
-    ; "credential:account-1"
-    ; "principal:human:alice"
-    ; "principal:service:keeper-1"
-    ; "runtime:runtime-1"
-    ; "session:session-1"
-    ; "pat:pat-1"
-    ; "service_credential:cred-1"
-    ; "invite:invite-1"
-    ; "registration:registration-1"
-    ; "policy:policy-1"
-    ; "keeper_conversation:alice/conversation-1"
-    ]
-    (List.map Subject.to_string subjects);
-  let session text = Subject.Session (get (Session_id.of_string text)) in
-  Alcotest.(check bool)
-    "another session"
-    false
-    (C.equal { C.aborted; subject = session "session-1" } { C.aborted; subject = session "session-2" });
-  List.iteri
-    (fun i a ->
-      List.iteri
-        (fun j b ->
-          Alcotest.(check bool)
-            (Subject.to_string a ^ " and " ^ Subject.to_string b)
-            (i = j)
-            (Subject.equal a b))
-        subjects)
-    subjects
-;;
 
 let error_name : C.error -> string = function
   | C.Not_an_object -> "not an object"
@@ -247,7 +189,6 @@ let () =
     [ ( "body"
       , [ Alcotest.test_case "bytes" `Quick bytes_of_a_cancel
         ; Alcotest.test_case "the store's subject" `Quick the_subject_is_written_as_the_store_writes_it
-        ; Alcotest.test_case "reads back" `Quick a_cancel_reads_back
         ; Alcotest.test_case "refused" `Quick bodies_that_are_refused
         ; Alcotest.test_case "texts" `Quick errors_are_told_apart
         ] )

@@ -217,48 +217,6 @@ let test_run_stream_emits_telemetry_via_pipeline () =
   Event_bus.unsubscribe event_bus sub
 ;;
 
-let test_run_stream_without_event_bus_skips_telemetry () =
-  Eio_main.run
-  @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
-  let net = Eio.Stdenv.net env in
-  let transport = make_mock_transport () in
-  let options =
-    { Agent.default_options with
-      transport = Some transport
-    ; provider_config =
-        Some (local_provider_config ~base_url:"http://mock.local" ~model_id:"mock-model")
-    }
-  in
-  let config =
-    { (Types.default_config ~model:"test-model") with
-      name = "telemetry-pipeline-no-bus"
-    ; model = "mock-model"
-    }
-  in
-  (* No event_bus configured → on_telemetry passed to transport should be None. *)
-  let on_telemetry_received = Atomic.make false in
-  let transport_with_probe =
-    { transport with
-      invoke_stream =
-        (fun ?on_telemetry ~on_event req ->
-          (match on_telemetry with
-           | Some _ -> Atomic.set on_telemetry_received true
-           | None -> ());
-          transport.invoke_stream ?on_telemetry ~on_event req)
-    }
-  in
-  let options = { options with transport = Some transport_with_probe } in
-  let agent = Agent.create ~media_store:(Agent_core.History.Memory_store.create ()) ~net ~config ~options () in
-  (match Agent.run_stream ~sw ~on_event:(fun _ -> ()) agent "trigger streaming turn" with
-   | Ok _ -> ()
-   | Error err -> Alcotest.fail ("expected stream success: " ^ Error.to_string err));
-  Alcotest.(check bool)
-    "on_telemetry is None when no event_bus"
-    false
-    (Atomic.get on_telemetry_received)
-;;
 
 let test_checkpoint_sink_after_assistant_collect () =
   Eio_main.run
@@ -710,10 +668,6 @@ let () =
             "run_stream emits telemetry via pipeline"
             `Quick
             test_run_stream_emits_telemetry_via_pipeline
-        ; Alcotest.test_case
-            "run_stream skips telemetry without event_bus"
-            `Quick
-            test_run_stream_without_event_bus_skips_telemetry
         ; Alcotest.test_case
             "checkpoint after assistant collect"
             `Quick

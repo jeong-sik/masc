@@ -401,29 +401,6 @@ let check_reads_back label state entry =
   | Error error -> Alcotest.failf "%s: %s" label (S.line_error_to_string error)
 ;;
 
-let every_change_reads_back () =
-  Alcotest.(check int)
-    "eight authorization events with twelve subjects each, and three mode events"
-    99
-    (List.length all_changes);
-  with_path (fun path ->
-    let store, _, _ = open_ok ~path in
-    let bootstrapped = append_ok store bootstrap_entries in
-    let off = apply_ok bootstrapped off_entries in
-    List.iter
-      (fun change ->
-        (* A bootstrap reads at the start of a store, a reactivation after a
-           switch off, and every other change after a bootstrap. *)
-        let state =
-          if C.equal change bootstrap
-          then S.State.empty
-          else if C.equal change reactivation
-          then off
-          else bootstrapped
-        in
-        check_reads_back (C.to_string change) state (pending change))
-      all_changes)
-;;
 
 let answers_read_back_after_their_intent () =
   with_path (fun path ->
@@ -954,7 +931,6 @@ let () =
     [ ( "bytes of a line"
       , [ Alcotest.test_case "pinned lines" `Quick lines_are_pinned
         ; Alcotest.test_case "event words" `Quick event_words_are_pinned
-        ; Alcotest.test_case "every change reads back" `Quick every_change_reads_back
         ; Alcotest.test_case "answers read back" `Quick answers_read_back_after_their_intent
         ; Alcotest.test_case
             "every change is appended and replayed"

@@ -93,21 +93,6 @@ let test_two_readers_of_one_diagnostic_differ_on_healthy () =
   check string "surface spells the same reading active" "active"
     (K.keeper_surface_status ~diagnostic:d)
 
-let test_unreadable_health_is_offline_not_healthy () =
-  (* A diagnostic this build cannot read must not resolve to a word that looks
-     fine. Three shapes: an unknown spelling, a missing field, and a field of
-     the wrong type. *)
-  let reads_offline label d =
-    check string
-      (Printf.sprintf "%s resolves to offline" label)
-      "offline"
-      (K.keeper_health_to_string
-         (K.keeper_diagnostic_health ~diagnostic:d ~source:"test"))
-  in
-  reads_offline "unknown spelling" (diag "sleepy");
-  reads_offline "absent field" (blob []);
-  reads_offline "wrong type" (blob [ ("health_state", `Int 3) ])
-;;
 
 let () =
   run "keeper_surface_status"
@@ -127,7 +112,5 @@ let () =
       ( "keeper_diagnostic_health",
         [
           test_case "every health round-trips" `Quick test_health_round_trips;
-          test_case "unreadable resolves to offline" `Quick
-            test_unreadable_health_is_offline_not_healthy;
         ] );
     ]

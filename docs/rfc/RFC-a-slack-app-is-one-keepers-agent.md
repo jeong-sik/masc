@@ -119,7 +119,7 @@ related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting
 1. 정지 이벤트의 `channel` 로 Keeper 를 찾는다. 채널 행이 없으면 DM 행이다. DM 인지 채널 ID 모양으로 가르지 않는다.
 2. 그 Keeper 의 실행 중 작업과 대기 작업의 `source` 를 continuation 코덱으로 읽는다. `Slack { channel_id; thread_ts }` 가 정지 이벤트와 같고, 그 작업을 만든 메시지의 `ts`(`external_message_id`)가 정지 이벤트의 `event_ts` 보다 늦지 않은 작업을 고른다. 다시 연결하는 동안 보낸 이벤트는 1~6분 늦게 왔다(§6). 늦게 온 정지가 그 뒤에 같은 스레드에 쓴 새 메시지의 턴을 멈추지 않게 한다. 두 값 모두 Slack 의 시계다.
 3. 실행 중이면 `Keeper_owner.interrupt_turn (Direct_operation id)`, 대기 중이면 `cancel_queued_operation` 이다. Keeper 는 멈추지 않는다. 저장소가 답하지 못하면 ACK 를 보내지 않아 Slack 이 정지를 다시 보낸다.
-4. 끊긴 턴을 전하던 쪽이 자기 스트림을 `chat.stopStream` 으로 닫는다. 열린 카드는 `error` 로 닫는다. 세션은 그 호출의 `session_status` 기본값으로 `active` 가 된다. 스트림이 없던 턴이면 `setStatus active` 를 부른다. 이 호출들은 끊김에 취소되지 않고, 요청 제한 시간(10초) 안에서 끝난다. 정지 처리기는 이벤트의 `streaming_message_ts[]` 를 따로 닫지 않는다. 그 스트림을 연 턴이 닫는다.
+4. 끊긴 턴을 전하던 쪽이 자기 스트림을 `chat.stopStream` 으로 닫는다. 열린 카드는 `error` 로 닫는다. 세션은 그 호출의 `session_status` 기본값으로 `active` 가 된다. 스트림이 없던 턴이면 `setStatus active` 를 부른다. 이 호출들은 끊김에 취소되지 않는다. 요청 제한(429)을 기다리지 않아서, 호출마다 요청 제한 시간(10초) 안에서 끝난다. 정지 처리기는 이벤트의 `streaming_message_ts[]` 를 따로 닫지 않는다. 그 스트림을 연 턴이 닫는다.
 5. 그 스트림은 사용자가 멈춘 것으로 적어 두고, 더 덧붙이지도 다시 열지도 않는다(§3.4). Slack 은 정지 뒤의 덧붙이기를 막지 않는다(실측). 그래서 막는 쪽은 masc 다.
 
 ### 3.4 답은 공식 스트리밍으로 보낸다
@@ -150,6 +150,9 @@ related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting
   - `appendStream` 이 거절되면 새 스트림을 열고 열린 카드를 다시 쓴다.
   - `stopStream` 이 거절되면 답을 같은 스레드에 `chat.postMessage` 로 보낸다.
 - 「거절」은 Slack 이 아무것도 적용하지 않았다고 답한 경우다(`ok: false` 의 오류 코드, 요청 제한). 서버 오류(`internal_error` 등)와 전송 실패는 일부가 적용됐을 수 있어서 다시 보내지 않고 실패로 남긴다. 같은 답이 두 번 보이지 않게 하려는 것이다.
+- 마지막 `stopStream` 이 거절되면 카드만 실은 `stopStream` 으로 스트림을 한 번 더 닫는다. 그대로 두면 Slack 이 끝낼 때까지 스트리밍 중으로 보인다.
+- 덧붙이기가 실패한 카드는 그 메시지의 마지막 호출에 다시 싣는다. 사용자가 멈춘 스트림에는 싣지 않는다(§3.3).
+- 답 없이 끝난 턴은 자기가 만든 스트림 메시지를 모두 지운다. 50개나 10분으로 넘긴 앞 메시지도 지운다.
 - 한 메시지에 카드가 50개를 넘으면 그 메시지를 `session_status = processing` 으로 멈추고 새 스트림을 연다. 새 스트림은 열린 카드를 이어 받는다. 50 은 Slack 의 한도라서 상수로 둔다.
 - 도구 없이 답만 하는 턴은 답으로 스트림을 열고 바로 멈춘다. 끝날 때까지 세션의 「처리 중」 표시만 보인다.
 

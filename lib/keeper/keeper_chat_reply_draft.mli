@@ -6,18 +6,21 @@
     text before a tool call is narration on the way to the answer. The server
     already names the answer: {!Keeper_chat_events.Reply_details} carries the
     turn's reply and outcome. Telegram and iMessage send only a visible reply
-    ({!Keeper_chat_run_signal.visible_text}). {!Keeper_chat_discord} and
-    {!Keeper_chat_slack} stream, so they also need a live preview; this module
-    keeps the preview and, through {!Keeper_chat_blocks.connector_projection},
-    the answer or status they leave.
+    ({!Keeper_chat_run_signal.visible_text}). {!Keeper_chat_discord} streams,
+    so it also needs a live preview; this module keeps the preview and,
+    through {!Keeper_chat_blocks.connector_projection}, the answer or status
+    a streaming connector leaves. {!Keeper_chat_slack} shows tool cards while
+    the run is live and only the answer it leaves: a Slack stream only
+    appends, so narration it showed could not be taken back.
 
     The preview is the text of the provider response that is still open.
     Text of a new response replaces it. A tool call start means the open
     response turned into a tool call, so its text leaves the preview. Both are
     read from event kinds and response tags, never from the text itself.
 
-    The narration is visible until its tool call starts. That cost buys a
-    reply that fills in as it streams (docs/rfc/RFC-a-connector-reply-is-the-turns-answer.md). *)
+    On Discord the narration is visible until its tool call starts. That
+    cost buys a reply that fills in as it streams
+    (docs/rfc/RFC-a-connector-reply-is-the-turns-answer.md). *)
 
 type t
 

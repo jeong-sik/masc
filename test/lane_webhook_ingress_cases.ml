@@ -312,32 +312,55 @@ sources=[]
          let current = Store.owned_body ~config ~access:(Keeper "active-target") ~event_id |> disk |> Option.get in
          check string "signed body is already readable at the instant the active wake becomes visible" body (snd current));
     recover (); recover ();
+    let row,raw = Store.owned_body ~config ~access:(Keeper target) ~event_id |> disk |> Option.get in
+    let event = Store.envelope row |> disk in
     (match protocol,active_receipts () with
      | Config.Masc_v1,[] -> ()
      | Standard_v1,[receipt] ->
          check string "the TCP delivery creates the deployed wake-now scheduler payload" "active" receipt.primary.ref_cable_id;
-         check bool "the scheduled event retains its real active root and carries its output ref" true
-           (List.mem receipt.primary receipt.active_via && receipt.event.refs<>[])
+         check string "the primary belongs to the installed patch" "inbound" receipt.primary.ref_patch_id;
+         (* [active_via] contains only secondary active cables. The primary
+            is admitted separately by the real scheduled-wake consumer. *)
+         check int "one cable creates no secondary delivery" 0 (List.length receipt.also_via);
+         check int "the primary is not a fabricated secondary active route" 0 (List.length receipt.active_via);
+         check bool "the scheduled input retains the exact verified producer and output" true
+           (receipt.event.event_id=event.event_id && receipt.event.source=event.source
+            && receipt.event.subject_key=event.subject_key && receipt.event.fact=event.fact
+            && receipt.event.refs=event.refs && receipt.event.actor=event.actor);
+         let admitted = Patchbay_engine.admitted_causes ~keeper_name:"active-target" ~active:true receipt in
+         let expected : Patchbay_signal.causal_root =
+           {root_event_id=event_id;revision_digest=Patchbay_signal.envelope_revision_digest event;
+            visits=[{patch_id="inbound";cable_id="active";recipient="active-target"}]} in
+         check bool "scheduled admission visits only its actual primary and recipient" true (admitted=[expected])
      | _ -> fail "the configured active Keeper did not receive exactly the original scheduled event");
     check int "one actual Keeper receipt after two recoveries" 1 (count target);
     check int "a Keeper registered after selection cannot get past work" 0 (count future_keeper);
     check int "untrusted target never receives input" 0 (count "unrelated-reader");
-    let original = Store.owned_body ~config ~access:(Keeper target) ~event_id |> disk |> Option.get in
-    let row,raw = original in
+    let entry = Yojson.Safe.Util.(Yojson.Safe.from_file (carry target) |> member "items" |> to_list) |> List.hd in
+    check string "carry retains the original signed event" event_id (Yojson.Safe.Util.(entry |> member "event_id" |> to_string));
+    let carried_roots = Yojson.Safe.Util.member "causes" entry |> Patchbay_engine.causal_roots_of_yojson |> disk in
+    check bool "carry preserves the source without claiming an active visit" true
+      (carried_roots=Patchbay_engine.roots_of_event event);
     check string "the actual recipient reads exact original bytes" body raw;
     check bool "a different Keeper cannot read the body" true
       (Store.owned_body ~config ~access:(Keeper "unrelated-reader") ~event_id |> disk = None);
     let read_tool keeper =
-      let desc = Keeper_tool_descriptor_resolution.descriptor_for_tool_name "lane_evidence" |> Option.get in
-      let args = Keeper_tool_descriptor.translate_input_for_descriptor desc (`Assoc ["webhook_event_id",`String event_id]) in
+      let tool_name = Tool_schemas_misc.misc_tool_name Misc_lane_evidence in
+      let desc,args =
+        match Keeper_tool_descriptor_resolution.validated_descriptor_and_input_for_tool_call
+          ~tool_name ~input:(`Assoc ["webhook_event_id",`String event_id]) with
+        | Some (Ok prepared) -> prepared
+        | Some (Error _) -> fail "the canonical Keeper evidence schema refused its webhook input"
+        | None -> fail "the canonical Lane evidence tool is not offered to the Keeper" in
       let ctx : Tool_misc.context = {config;agent_name="spoofed-session-name";help_schemas=[]} in
-      Tool_misc.dispatch ~lane_access:(Lane_addon_sources.Keeper keeper) ctx ~name:desc.internal_name ~args |> Option.get in
+      match Tool_misc.dispatch ~lane_access:(Lane_addon_sources.Keeper keeper) ctx ~name:desc.internal_name ~args with
+      | Some result -> result
+      | None -> fail "the canonical Lane evidence tool has no runtime handler" in
     (match read_tool target, read_tool "unrelated-reader" with
      | Tool_result.Completed result, Tool_result.Failed _ ->
          check bool "the real Keeper tool returns the original application payload" true
            (Yojson.Safe.Util.member "payload" result.data = Yojson.Safe.from_string payload)
      | _ -> fail "scoped Keeper runtime evidence dispatch did not follow the actual recipient");
-    let event = Store.envelope row |> disk in
     check (option string) "client payload does not supply a MASC actor" None event.actor;
     (match event.refs with
      | [reference] ->

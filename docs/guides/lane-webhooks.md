@@ -161,7 +161,7 @@ original receipt and cable choice across key rotation. HTTP 202 confirms durable
 receipt. The Keeper schedule or carry records the next handoff.
 
 The receiving Keeper can pass `webhook_event_id` from its cable receipt to
-`lane_evidence`. Authenticated HTTP readers can use
+`masc_lane_evidence`. Authenticated HTTP readers can use
 `GET /api/v1/lane-webhook-receipts/<event_id>` for the origin, body digest and
 decoded payload. Append `/body` for the original signed bytes. Access follows
 the installation or personal owner and the concrete wired recipients.

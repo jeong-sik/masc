@@ -39,6 +39,7 @@ import {
   type AccountWindowChip,
   type ProviderPoolQuotaView,
   type ProviderPoolRow,
+  type RowObservation,
 } from './quotas-overview-model'
 import { NowAccountStandings, NowLaneLines, type NowStandingsProps } from './quotas-now-accounts'
 import { NowRunningTurns } from './quotas-now-running'
@@ -352,22 +353,22 @@ function resetText(resetsAt: number | null, nowUnix: number): string {
   return formatReleaseSummary(resetsAt, true, nowUnix).countdown
 }
 
-/** 「· 관측 오늘 10:50」 after a window's value, with how long ago in its
- *  title (D11). One line, so the clock never breaks from its label; put a
- *  space before it so a narrow chip breaks there. A window whose reset
- *  passed says 「마지막 관측」: its value is not shown. */
-function ObservedTag(props: {
-  readonly observedAt: number
-  readonly nowUnix: number
-  readonly lastBeforeReset: boolean
-}) {
-  const { observedAt, nowUnix, lastBeforeReset } = props
-  const prefix = lastBeforeReset ? '마지막 ' : ''
-  return html`
-    <span style=${{ whiteSpace: 'nowrap' }} title=${`${prefix}${formatObservedInstant(observedAt, nowUnix)}`}>
-      ${`· ${prefix}${formatObservedClock(observedAt, nowUnix)}`}
-    </span>
-  `
+/** 「관측 오늘 10:50」, or 「마지막 관측 …」 for a value the screen no longer
+ *  shows because its reset passed; how long ago goes in the title (D11). */
+function observationText(observed: RowObservation, nowUnix: number): { readonly text: string; readonly title: string } {
+  const prefix = observed.lastBeforeReset ? '마지막 ' : ''
+  return {
+    text: `${prefix}${formatObservedClock(observed.at, nowUnix)}`,
+    title: `${prefix}${formatObservedInstant(observed.at, nowUnix)}`,
+  }
+}
+
+/** 「· 관측 오늘 10:50」 after a window's value. One line, so the clock never
+ *  breaks from its label; put a space before it so a narrow chip breaks
+ *  there. */
+function ObservedTag(props: { readonly observed: RowObservation; readonly nowUnix: number }) {
+  const { text, title } = observationText(props.observed, props.nowUnix)
+  return html`<span style=${{ whiteSpace: 'nowrap' }} title=${title}>${`· ${text}`}</span>`
 }
 
 function WindowChipView(props: {
@@ -392,7 +393,7 @@ function WindowChipView(props: {
           <span className="qo-mini-meter" aria-hidden="true">
             <span className=${`qo-meter-fill ${tone}`} style=${{ width: `${pct}%` }}></span>
           </span>
-          <span className="mono tnum"><span style=${{ whiteSpace: 'nowrap' }}>${pctText}${resetHint}</span>${' '}<${ObservedTag} observedAt=${chip.observedAt} nowUnix=${nowUnix} lastBeforeReset=${false} /></span>
+          <span className="mono tnum"><span style=${{ whiteSpace: 'nowrap' }}>${pctText}${resetHint}</span>${' '}<${ObservedTag} observed=${{ at: chip.observedAt, lastBeforeReset: false }} nowUnix=${nowUnix} /></span>
         </span>
       `
     }
@@ -400,14 +401,14 @@ function WindowChipView(props: {
       return html`
         <span className="qo-wchip qo-wchip-dim" title=${`${chip.label} · ${chip.text}`}>
           <span className="qo-limit-window" title=${chip.label}>${chip.label}</span>
-          <span>${chip.text}${' '}<${ObservedTag} observedAt=${chip.observedAt} nowUnix=${nowUnix} lastBeforeReset=${true} /></span>
+          <span>${chip.text}${' '}<${ObservedTag} observed=${{ at: chip.observedAt, lastBeforeReset: true }} nowUnix=${nowUnix} /></span>
         </span>
       `
     case 'credit_or_note':
       return html`
         <span className=${`qo-wchip ${chip.isCredit ? 'qo-wchip-credit' : 'qo-wchip-dim'}`} title=${`${chip.label} · ${chip.text}`}>
           <span className="qo-limit-window" title=${chip.label}>${chip.label}</span>
-          <span className=${chip.isCredit ? 'mono tnum' : ''}>${chip.text}${' '}<${ObservedTag} observedAt=${chip.observedAt} nowUnix=${nowUnix} lastBeforeReset=${false} /></span>
+          <span className=${chip.isCredit ? 'mono tnum' : ''}>${chip.text}${' '}<${ObservedTag} observed=${{ at: chip.observedAt, lastBeforeReset: false }} nowUnix=${nowUnix} /></span>
         </span>
       `
   }
@@ -487,9 +488,9 @@ function SingleAccountPoolRow(props: {
           title=${formatLocalReleaseTime(pool.timingResetAt, nowUnix) ?? ''}
         >
           ${pool.timingLabel}
-          ${acc.summaryObservedAt !== null && html`
-            <span style=${{ display: 'block' }} title=${formatObservedInstant(acc.summaryObservedAt, nowUnix)}>
-              ${formatObservedClock(acc.summaryObservedAt, nowUnix)}
+          ${acc.summaryObserved !== null && html`
+            <span style=${{ display: 'block' }} title=${observationText(acc.summaryObserved, nowUnix).title}>
+              ${observationText(acc.summaryObserved, nowUnix).text}
             </span>
           `}
         </span>

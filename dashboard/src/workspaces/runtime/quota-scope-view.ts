@@ -494,10 +494,11 @@ function extractCreditFlags(scope: ProviderUsageScope, nowUnix: number): readonl
   let hasUnlimited = false
   let overageInUse: boolean | null = null
   for (const w of scope.windows) {
-    if (isWindowResetElapsed(w, nowUnix)) continue
     if (w.utilization.unit === 'credit_unlimited') hasUnlimited = true
     if (w.utilization.unit === 'credit_overage') {
-      overageInUse = (overageInUse ?? false) || w.utilization.in_use
+      // An overage read in use before its reset is enabled, not known in use
+      // (as classifyQuotaScope reads it).
+      overageInUse = (overageInUse ?? false) || (w.utilization.in_use && !isWindowResetElapsed(w, nowUnix))
     }
   }
   if (hasUnlimited) flags.push('무제한 크레딧')

@@ -1,0 +1,11 @@
+(rule
+ (targets personal_keepers_graphql_t.ml personal_keepers_graphql_t.mli)
+ (deps personal_keepers_graphql.atd)
+ (action
+  (run atdgen -t %{deps})))
+
+(rule
+ (targets personal_keepers_graphql_j.ml personal_keepers_graphql_j.mli)
+ (deps personal_keepers_graphql.atd)
+ (action
+  (run atdgen -j -j-std %{deps})))

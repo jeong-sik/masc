@@ -3,6 +3,7 @@
 
     Contracts match server ground truth in:
     - [lib/auth_preview_keeper.ml]
+    - [lib/personal_keepers_view.ml] (the list, as [Query.personalKeepers])
     - [lib/server/server_preview_keeper_conversation.ml]
     - [lib/server/server_preview_keeper_turn.ml]
     - [lib/server/server_preview_keeper_error.ml]
@@ -13,6 +14,11 @@
 open Masc_tui_core
 
 val keepers_path : string
+
+(** [GET /graphql?query=...] for [Query.personalKeepers]: the list of the Keepers
+    the signed-in person made. {!keepers_path} stays the path of the create
+    request. *)
+val keepers_list_path : string
 val assign_path : string
 val turn_path : string
 val conversation_path : string

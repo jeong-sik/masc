@@ -5,6 +5,7 @@ open Wire_common
 let ( let* ) = Result.bind
 
 let keepers_path = "/api/v1/auth/keepers"
+let keepers_list_path = Personal_keepers_graphql_query.get_path
 let assign_path = "/api/v1/auth/keepers/assign"
 let turn_path = "/api/v1/auth/keepers/turn"
 let conversation_path = "/api/v1/auth/keepers/conversation"
@@ -335,29 +336,24 @@ let required_nullable_nonblank_string json key =
 
 (* ---- Fail-Closed Response Decoders ---- *)
 
-let decode_personal_keeper json =
-  let* obj = require_object ~context:"personal_keeper" json in
-  let* keeper_id = required_nonblank_string obj "keeper_id" in
-  let* runtime_id = required_nullable_nonblank_string obj "runtime_id" in
-  Ok { keeper_id; runtime_id }
-
 let decode_keepers_list json =
-  let* obj = require_object ~context:keepers_path json in
-  let* items = required_list_field obj "keepers" in
-  let* rows = decode_list "keepers" decode_personal_keeper items in
-  let seen = Hashtbl.create (List.length rows) in
-  let rec check_dups = function
-    | [] -> Ok rows
-    | (k : personal_keeper) :: rest ->
-        if Hashtbl.mem seen k.keeper_id then
-          Error
-            (Printf.sprintf "duplicate keeper_id %S in %s response" k.keeper_id
-               keepers_path)
-        else (
-          Hashtbl.add seen k.keeper_id ();
-          check_dups rest)
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Personal_keepers_graphql_t.query_root) =
+    try
+      Ok
+        (Personal_keepers_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("personal keepers GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("personal keepers GraphQL JSON error: " ^ msg)
   in
-  check_dups rows
+  Ok
+    (List.map
+       (fun (k : Personal_keepers_graphql_t.keeper) : personal_keeper ->
+         { keeper_id = k.keeper_id; runtime_id = k.runtime_id })
+       root.personal_keepers)
 
 let decode_made_keeper ~expected_keeper_id json =
   let* obj = require_object ~context:("POST " ^ keepers_path) json in

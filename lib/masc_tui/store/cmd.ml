@@ -775,7 +775,7 @@ let get_request_path = function
   | Get_auth_whoami -> Wire_common.auth_whoami_path
   | Get_auth_provider_accounts -> Wire_account.auth_provider_accounts_path
   | Get_auth_integrations -> Wire_account.auth_integrations_path
-  | Get_auth_keepers -> Wire_personal_keepers.keepers_path
+  | Get_auth_keepers -> Wire_personal_keepers.keepers_list_path
   | Get_auth_keeper_conversation { keeper_id; conversation_id } ->
       Wire_personal_keepers.conversation_read_path ~keeper_id ?conversation_id ()
   | Get_dashboard_shell -> Wire_fleet.dashboard_shell_path

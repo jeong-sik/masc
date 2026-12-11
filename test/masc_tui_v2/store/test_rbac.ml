@@ -879,7 +879,7 @@ let test_dual_mode_keepers_and_account_flows () =
     match
       Wire_personal_keepers.decode_keepers_list
         (Yojson.Safe.from_string
-           {|{ "keepers": [ { "keeper_id": "kp-1", "runtime_id": "rt-1" } ] }|})
+           {|{ "data": { "personalKeepers": [ { "keeperId": "kp-1", "runtimeId": "rt-1" } ] } }|})
     with
     | Ok ks -> ks
     | Error e -> Alcotest.fail ("decode personal keepers: " ^ e)

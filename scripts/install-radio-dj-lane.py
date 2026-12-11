@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -16,12 +17,14 @@ PANEL_VOICES_NAME = "panel-voices.toml"
 
 
 def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_token_file=None,
-            spotify_soloist_dir=None, *, elevenlabs_key_file=None, elevenlabs_voice_id=None, panel_voices_file=None):
+            spotify_soloist_dir=None, *, elevenlabs_key_file=None, elevenlabs_voice_id=None,
+            panel_voices_file=None, runtime_tts=None):
     if sys.version_info < (3, 11) or sys.platform != "darwin":
         raise ValueError("Radio DJ requires macOS and Python 3.11 or later")
     sys.dont_write_bytecode = True
     sys.path[:0] = [str(PACKAGE), str(SOURCE)]
     from radio import Catalog, MacPlayer, Soloist, panel_voices, speech_voice, text
+    from runtime_voice_player import RuntimeVoice
     from media import ProviderTrack
 
     text(keeper, "keeper")
@@ -29,7 +32,13 @@ def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_toke
         raise ValueError("Use the exact Keeper name")
     if voice is not None:
         text(voice, "voice")
-    selected = speech_voice(voice, elevenlabs_key_file, elevenlabs_voice_id)
+    runtime_voice = RuntimeVoice(runtime_tts, base_path, keeper) if runtime_tts is not None else None
+    selected = speech_voice(voice, elevenlabs_key_file, elevenlabs_voice_id, runtime_voice)
+    if runtime_voice is not None:
+        supported = subprocess.run([str(runtime_tts), "voice-render", "--help=plain"],
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if supported.returncode != 0:
+            raise ValueError("Runtime TTS requires a MASC executable with the voice-render command")
     panel_config = panel_voices_file.read_bytes() if panel_voices_file is not None else None
     MacPlayer(selected, panel_voices(panel_config, selected))
     library = Catalog(catalog)
@@ -57,6 +66,8 @@ def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_toke
         command += ["--voice", voice]
     if elevenlabs_key_file is not None:
         command += ["--elevenlabs-key-file", str(elevenlabs_key_file), "--elevenlabs-voice-id", elevenlabs_voice_id]
+    if runtime_voice is not None:
+        command += ["--runtime-tts", str(runtime_tts), "--runtime-base-path", str(base_path)]
     if panel_config is not None:
         command += ["--panel-voices", PANEL_VOICES_NAME]
     if listener_port:
@@ -67,7 +78,8 @@ def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_toke
         command += ["--spotify-soloist-dir", str(spotify_soloist_dir)]
     manifest = "\n".join("command = " + json.dumps(command, ensure_ascii=False)
                          if line.startswith("command = ") else line for line in manifest.splitlines()) + "\n"
-    package_files = ("radio.py", "server.py", "listener.py", "media.py", "elevenlabs_player.py", "skills/radio-dj/SKILL.md",
+    package_files = ("radio.py", "server.py", "listener.py", "media.py", "elevenlabs_player.py", "runtime_voice_player.py",
+                     "skills/radio-dj/SKILL.md",
                      "player/index.html", "player/player.js", "player/player.css")
     files = {name: (PACKAGE / name).read_bytes() for name in package_files}
     files.update({"lane.toml": manifest.encode(), "protocol.py": (SOURCE / "protocol.py").read_bytes()})
@@ -124,6 +136,7 @@ def main():
     parser.add_argument("--voice", help="Installed macOS voice. Defaults to the system voice.")
     parser.add_argument("--elevenlabs-key-file", type=Path, help="Private file containing a local ElevenLabs API key.")
     parser.add_argument("--elevenlabs-voice-id", help="Voice ID for ElevenLabs broadcast announcements.")
+    parser.add_argument("--runtime-tts", type=Path, help="MASC executable used to render speech with runtime TTS.")
     parser.add_argument("--panel-voices", type=Path, help="TOML file mapping guest Keeper names to ElevenLabs voice IDs.")
     parser.add_argument("--listener-port", type=int, default=0, help="Loopback player port. Defaults to an available port.")
     parser.add_argument("--apple-music-token-file", type=Path, help="Local file containing a signed MusicKit developer token.")
@@ -136,11 +149,12 @@ def main():
         soloist_dir = args.spotify_soloist_dir.expanduser().resolve() if args.spotify_soloist_dir else None
         elevenlabs_key = args.elevenlabs_key_file.expanduser().resolve() if args.elevenlabs_key_file else None
         voices_file = args.panel_voices.expanduser().resolve() if args.panel_voices else None
+        runtime_tts = args.runtime_tts.expanduser().resolve() if args.runtime_tts else None
         path, declaration = prepare(args.base_path.expanduser().resolve(),
                                     args.catalog.expanduser().resolve(strict=True), args.keeper, args.voice,
                                     args.listener_port, token_file, soloist_dir,
                                     elevenlabs_key_file=elevenlabs_key, elevenlabs_voice_id=args.elevenlabs_voice_id,
-                                    panel_voices_file=voices_file)
+                                    panel_voices_file=voices_file, runtime_tts=runtime_tts)
         if args.write:
             install(path, declaration)
             print(f"Saved {path}", file=sys.stderr)

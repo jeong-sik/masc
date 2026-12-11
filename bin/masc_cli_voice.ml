@@ -29,6 +29,49 @@ let voice_verify_show heading = function
     print_endline heading;
     print_endline ("  " ^ reason)
 
+let with_voice_context run =
+  Eio_main.run (fun env ->
+    Eio.Switch.run (fun sw ->
+      Eio_context.set_env env;
+      Eio_context.set_switch sw;
+      Eio_context.set_net (Eio.Stdenv.net env);
+      Eio_context.set_clock (Eio.Stdenv.clock env);
+      Eio_context.set_mono_clock (Eio.Stdenv.mono_clock env);
+      Masc_http_client.with_scoped_pool ~sw ~env run))
+
+let voice_render_exit base_path agent_id =
+  let result =
+    with_voice_context (fun () ->
+      let ( let* ) = Result.bind in
+      let* () =
+        Runtime_account_access.publish_host_tool ~base_path
+          ~config_dir:(Env_config_core.masc_config_dir_opt ())
+        |> Result.map_error (fun (message, rest) -> String.concat "\n" (message :: rest))
+      in
+      Masc.Voice_bridge.render_audio ~account_request:Runtime_account_access.Operator_call
+        ~agent_id ~message:(In_channel.input_all stdin))
+  in
+  match result with
+  | Error reason -> Printf.eprintf "%s\n%!" reason; 1
+  | Ok path ->
+    Fun.protect ~finally:(fun () -> try Sys.remove path with Sys_error _ -> ()) (fun () ->
+      In_channel.with_open_bin path (fun clip ->
+        let buffer = Bytes.create 8192 in
+        let rec copy () =
+          let count = input clip buffer 0 (Bytes.length buffer) in
+          if count > 0 then (output stdout buffer 0 count; copy ())
+        in
+        set_binary_mode_out stdout true;
+        copy ();
+        flush stdout));
+    0
+
+let voice_render_cmd ~base_path =
+  let agent = Arg.(required & opt (some string) None & info ["agent"] ~docv:"KEEPER"
+    ~doc:"Keeper whose configured voice to use.") in
+  Cmd.v (Cmd.info "voice-render" ~doc:"Render text on stdin with the workspace TTS and write audio to stdout.")
+    Term.(const voice_render_exit $ base_path $ agent)
+
 let voice_verify_cmd_exit message audio agent as_json () =
   (* The keeper whose voice is being checked, when one is named. A voice is
      resolved per keeper and per endpoint, so "does this configuration work"
@@ -46,13 +89,7 @@ let voice_verify_cmd_exit message audio agent as_json () =
      the key of the host (plan D2-4). *)
   let account_request = Runtime_account_access.Operator_call in
   let tts, stt =
-    Eio_main.run (fun env ->
-      Eio.Switch.run (fun sw ->
-        Eio_context.set_env env;
-        Eio_context.set_switch sw;
-        Eio_context.set_net (Eio.Stdenv.net env);
-        Eio_context.set_clock (Eio.Stdenv.clock env);
-        Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
+    with_voice_context (fun () ->
           let tts =
             match agent with
             | Some agent_id ->
@@ -65,7 +102,7 @@ let voice_verify_cmd_exit message audio agent as_json () =
                 audio_file, Masc.Voice_bridge.probe_stt ~account_request ~audio_file ())
               audio
           in
-          tts, stt)))
+          tts, stt)
   in
   let section name = function
     | Ok attempts -> name, `List (List.map Masc.Voice_bridge.probe_attempt_json attempts)

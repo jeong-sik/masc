@@ -46,6 +46,12 @@ ElevenLabs에서 목소리의 **Voice ID**를 복사하고 TTS 권한이 있는 
 
 방송 멘트는 `eleven_multilingual_v2`로 합성하고, Mac에서 음성이 끝나면 다음 곡을 시작합니다. 합성할 때 ElevenLabs에 멘트 텍스트를 전송합니다. 목소리를 바꾸려면 새 Voice ID로 선언을 다시 준비합니다. [ElevenLabs TTS API](https://elevenlabs.io/docs/api-reference/text-to-speech/convert)
 
+### MASC 런타임 방송 음성
+
+`voice-render` 명령이 있는 MASC 실행 파일을 설치 옵션 `--runtime-tts "$(command -v masc)"`로 지정합니다. 방송은 워크스페이스의 `[voice.tts]`에서 사용할 수 있는 HTTP TTS 공급자와 모델을 고릅니다. OpenAI 호환 TTS와 ElevenLabs에서 Keeper별 목소리 설정을 사용합니다.
+
+이 방식의 패널 설정 파일에는 Keeper 이름을 `keepers = ["guest-keeper"]`로 적습니다. 패널마다 해당 Keeper에 지정된 런타임 음성으로 답변을 읽습니다.
+
 ### 음악 서비스
 
 - **YouTube**. 영상 링크를 보내고 Keeper가 돌려준 청취 페이지를 엽니다. 연결 버튼을 누른 뒤 화면에 나타난 공식 플레이어 안에서 재생을 시작합니다. 영상이 끝나면 다음 멘트가 시작됩니다. 탭을 옮기거나 영상의 절반 넘게 화면 밖으로 나가면 일시정지합니다. 청취 페이지로 돌아와 재생을 다시 누르면 이어집니다. [YouTube IFrame Player API](https://developers.google.com/youtube/iframe_api_reference)

@@ -116,6 +116,7 @@ type mcp_call_error = Voice_speak.mcp_call_error =
   | Malformed_body of string
 let mcp_call_error_to_string = Voice_speak.mcp_call_error_to_string
 let probe_tts = Voice_speak.probe_tts
+let render_audio = Voice_speak.render_audio
 let agent_speak = Voice_speak.agent_speak
 let get_agent_voice = Voice_speak.get_agent_voice
 

@@ -196,6 +196,14 @@ val probe_stt
 
 val public_config_json : unit -> (Yojson.Safe.t, Yojson.Safe.t) result
 
+val render_audio :
+  account_request:Runtime_account_access.request ->
+  agent_id:string ->
+  message:string ->
+  (string, string) result
+(** Render an audio file using the configured HTTP TTS endpoints in order.
+    The caller owns the file and its cleanup. *)
+
 val agent_speak :
   sw:Eio.Switch.t ->
   clock:_ Eio.Time.clock ->

@@ -512,6 +512,32 @@ with (root.parent / "audio-events").open("a") as log:
         self.assertIn("Soloist playback failed", (self.root / "soloist.log").read_text())
 
 
+class RuntimeVoiceTest(unittest.TestCase):
+    def test_plays_audio_rendered_for_the_selected_keeper(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            masc = root / "masc"
+            masc.write_text(f"#!{sys.executable}\n" + """
+import sys
+assert sys.argv[1] == "voice-render"
+assert sys.argv[2] == "--base-path"
+assert sys.argv[4:] == ["--agent", "guest-keeper"]
+assert sys.stdin.buffer.read() == "안녕하세요".encode("utf-8")
+sys.stdout.buffer.write(b"rendered clip")
+""")
+            player = root / "afplay"
+            player.write_text(f"#!{sys.executable}\n" + """
+import sys
+with open(sys.argv[1], "rb") as clip:
+    assert clip.read() == b"rendered clip"
+""")
+            masc.chmod(0o700)
+            player.chmod(0o700)
+            subprocess.run([sys.executable, "-B", str(PACKAGE / "runtime_voice_player.py"),
+                            str(masc), str(root), "guest-keeper", str(player)],
+                           input="안녕하세요".encode("utf-8"), check=True, timeout=5)
+
+
 class ElevenLabsTest(unittest.TestCase):
     def test_truncated_speech_response_cannot_start_audio(self):
         spec = importlib.util.spec_from_file_location("elevenlabs_player", PACKAGE / "elevenlabs_player.py")

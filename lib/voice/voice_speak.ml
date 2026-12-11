@@ -345,6 +345,19 @@ let try_http_tts_for_browser_audio
   try_endpoints http_endpoints
 ;;
 
+let render_audio ~account_request ~agent_id ~message =
+  if String.trim message = "" then Error "Voice rendering needs text on stdin"
+  else
+    match Voice_config.load_detailed () with
+    | Error error -> Error (Voice_config.load_error_to_string error)
+    | Ok { Voice_config.tts = None; _ } -> Error "No runtime TTS is configured"
+    | Ok { Voice_config.tts = Some tts; _ } ->
+      (match try_http_tts_for_browser_audio ~account_request ~tts ~agent_id ~message
+               (available_tts_endpoints tts) with
+       | Some (path, _) -> Ok path
+       | None -> Error "No configured HTTP TTS endpoint produced audio")
+;;
+
 let result_has_audio_file = function
   | `Assoc fields -> List.assoc_opt "audio_file" fields <> None
   | _ -> false

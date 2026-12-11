@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from enum import StrEnum
 import json
@@ -22,6 +22,7 @@ from protocol import InvalidInput, object_value, stable_id
 from elevenlabs_player import ElevenLabsProcess, ElevenLabsVoice
 from listener import Listener, Result
 from media import Provider, ProviderTrack, provider_track
+from runtime_voice_player import RuntimeVoice, RuntimeVoiceProcess
 
 
 MEDIA_SUFFIXES = {".aif", ".aiff", ".caf", ".flac", ".m4a", ".mp3", ".wav"}
@@ -166,7 +167,11 @@ class Speech:
 Segment = Speech | Track
 
 
-def speech_voice(mac_voice: str | None, key_file: Path | None, voice_id: str | None):
+def speech_voice(mac_voice: str | None, key_file: Path | None, voice_id: str | None, runtime_voice=None):
+    if runtime_voice is not None:
+        if any(setting is not None for setting in (mac_voice, key_file, voice_id)):
+            raise InvalidInput("Choose one speech configuration for the broadcast")
+        return runtime_voice
     if key_file is None and voice_id is None:
         return mac_voice
     if mac_voice is not None or key_file is None or voice_id is None:
@@ -174,12 +179,18 @@ def speech_voice(mac_voice: str | None, key_file: Path | None, voice_id: str | N
     return ElevenLabsVoice(key_file, voice_id)
 
 
-def panel_voices(config: bytes | None, voice: str | ElevenLabsVoice | None):
+def panel_voices(config: bytes | None, voice: str | ElevenLabsVoice | RuntimeVoice | None):
     if config is None:
         return {}
+    data = tomllib.loads(config.decode("utf-8"))
+    if isinstance(voice, RuntimeVoice):
+        keepers = fields(data, ("keepers",))["keepers"]
+        if not isinstance(keepers, list):
+            raise InvalidInput("Runtime panels need a list of Keeper names")
+        return {keeper: replace(voice, agent=keeper) for keeper in (text(name, "panel Keeper") for name in keepers)}
     if not isinstance(voice, ElevenLabsVoice):
-        raise InvalidInput("Panel voices require an ElevenLabs configuration")
-    panel = fields(tomllib.loads(config.decode("utf-8")), ("voices",))["voices"]
+        raise InvalidInput("Panel voices require runtime TTS or ElevenLabs")
+    panel = fields(data, ("voices",))["voices"]
     return {text(name, "panel Keeper"): ElevenLabsVoice(voice.key_file, text(voice_id, "panel voice ID"))
             for name, voice_id in object_value(panel, "voices").items()}
 
@@ -197,14 +208,15 @@ def guest_announcements(value):
 
 
 class MacPlayer:
-    def __init__(self, voice: str | ElevenLabsVoice | None, panel=None):
+    def __init__(self, voice: str | ElevenLabsVoice | RuntimeVoice | None, panel=None):
         afplay = shutil.which("afplay", path=os.defpath)
         if afplay is None:
             raise InvalidInput("Radio DJ requires the macOS afplay player")
         self.afplay = afplay
         self.guests = {name: guest.command(afplay) for name, guest in (panel or {}).items()}
         self.elevenlabs = isinstance(voice, ElevenLabsVoice)
-        if isinstance(voice, ElevenLabsVoice):
+        self.runtime_voice = isinstance(voice, RuntimeVoice)
+        if self.elevenlabs or self.runtime_voice:
             self.speech = voice.command(afplay)
             return
         say = shutil.which("say", path=os.defpath)
@@ -229,6 +241,8 @@ class MacPlayer:
                 with tempfile.TemporaryFile() as speech:
                     speech.write(value.encode("utf-8"))
                     speech.seek(0)
+                    if self.runtime_voice:
+                        return RuntimeVoiceProcess(command, stdin=speech, start_new_session=True, **stdio)
                     if self.elevenlabs:
                         return ElevenLabsProcess(command, speech, speech_log)
                     return subprocess.Popen(command, stdin=speech, **stdio)

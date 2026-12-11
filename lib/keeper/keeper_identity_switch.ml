@@ -102,13 +102,7 @@ let set (config : Workspace.config) ~actor ~keeper_name ~provider_id ~enabled =
       match disabled_rows ~base_path with
       | Error _ as error -> error
       | Ok rows ->
-        let currently_disabled =
-          List.exists
-            (fun row ->
-              String.equal row.keeper_name keeper_name
-              && String.equal row.provider_id provider_id)
-            rows
-        in
+        let currently_disabled = is_off rows ~keeper_name ~provider_id in
         let already_as_requested = enabled = not currently_disabled in
         if already_as_requested
         then Ok None

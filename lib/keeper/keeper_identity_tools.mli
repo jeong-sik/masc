@@ -36,8 +36,10 @@ val keepers_with :
 val attached_provider_ids :
   base_path:string -> keeper_name:string -> (string list, string) result
 (** The ids of the providers this Keeper holds a catalog file for, sorted.
-    [Ok []] for a Keeper that has never attached to anything; an [Error] when
-    the Keeper's catalog directory is there and cannot be listed.
+    [Ok []] for a Keeper that has never attached to anything, which is a
+    catalog directory that does not exist. An [Error] when the directory is
+    there and cannot be listed, is not a directory, or cannot be reached
+    (a parent that denies the search). The reason names no path.
 
     A file is named here whether or not it reads: {!load} says which. *)
 

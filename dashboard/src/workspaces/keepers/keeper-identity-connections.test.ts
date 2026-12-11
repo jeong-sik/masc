@@ -4,7 +4,7 @@
 // (`Query.keeperIdentityConnections`).
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { err, ok } from '../../lib/result'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
@@ -13,7 +13,7 @@ import {
   refreshKeeperIdentityTools,
   setKeeperIdentitySwitch,
 } from '../../core/keeper-oauth-flow'
-import { resetObserverStateForTests } from '../../core/observer'
+import { extractObserverTopics, observerFrame, resetObserverStateForTests } from '../../core/observer'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { observedValue, resourceCache } from '../../core/resource-cache'
 import { apiMutate } from '../../core/transport'
@@ -330,6 +330,86 @@ describe('Keeper identity connections', () => {
       expect(read?.kind === 'value' && !read.stale).toBe(true)
     })
     expect(answers).toHaveLength(3)
+  })
+
+  it('keeps the marks through a refresh that fails, says so without asking again, and reads on request', async () => {
+    const asked = () => vi.mocked(fetchRelayQuery).mock.calls.length
+    const github = (state: string) => [{ keeper: 'alpha', connections: [{ providerId: 'github', providerLabel: 'GitHub', state, detail: null }] }]
+    const Screen = () => {
+      useKeeperIdentityConnections(true)
+      return html`<${KeeperRoster} roster=${observedValue([keeper('alpha')])} turnsObservation=${null} selectedKeeper=${null} onSelectKeeper=${vi.fn()} onCreatedKeeper=${vi.fn()} />`
+    }
+    listKeepers(['alpha'])
+    answerWith(github('ON'))
+    const view = render(html`<${Screen} />`)
+    const marks = () => chipsOf(view.container.querySelector('[data-keeper="alpha"]')).map(([provider, state]) => `${provider}:${state}`)
+    const notice = () => view.container.querySelector('[data-testid="keeper-identity-unread"]')
+    await waitFor(() => expect(marks()).toEqual(['github:on']))
+    expect(notice()).toBeNull()
+
+    // The read after a switch meets a server that is down. A hook that followed the kept value would ask
+    // without end, so past a few answers the server stops answering and the count below fails instead.
+    const down = err({ kind: 'http', status: 502, code: 'bad_gateway', message: 'Bad Gateway', retryable: true })
+    vi.mocked(fetchRelayQuery).mockImplementation(
+      () => (asked() > 5 ? new Promise<never>(() => {}) : Promise.resolve(down as never)),
+    )
+    vi.mocked(apiMutate).mockResolvedValue(ok({}) as never)
+    await setKeeperIdentitySwitch('alpha', 'github', false)
+    await waitFor(() => expect(notice()?.textContent).toContain('연결된 서비스 표시 · 마지막 조회 · 갱신 실패: Bad Gateway'))
+    expect(marks()).toEqual(['github:on'])
+    // The kept value is stale, and following it would ask the failing server without end.
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(asked()).toBe(2)
+
+    answerWith(github('OFF'))
+    const again = [...(notice()?.querySelectorAll('button') ?? [])].find((button) => button.getAttribute('data-label') === '다시 읽기')
+    if (!again) throw new Error('the notice offers no manual read')
+    fireEvent.click(again)
+    await waitFor(() => expect(marks()).toEqual(['github:off']))
+    expect(notice()).toBeNull()
+    expect(asked()).toBe(3)
+  })
+
+  it('reads again after a change when the last read failed with nothing to keep', async () => {
+    const asked = () => vi.mocked(fetchRelayQuery).mock.calls.length
+    const Marks = () => {
+      useKeeperIdentityConnections(true)
+      return null
+    }
+    listKeepers(['alpha'])
+    vi.mocked(fetchRelayQuery).mockResolvedValue(
+      err({ kind: 'http', status: 502, code: 'bad_gateway', message: 'Bad Gateway', retryable: true }) as never,
+    )
+    render(html`<${Marks} />`)
+    const read = () => resourceCache.peek<KeeperIdentityConnections>(keeperIdentityConnectionsKey(['alpha']))
+    await waitFor(() => expect(read()?.kind).toBe('failed'))
+    expect(asked()).toBe(1)
+
+    answerWith([{ keeper: 'alpha', connections: [] }])
+    vi.mocked(apiMutate).mockResolvedValue(ok({}) as never)
+    await setKeeperIdentitySwitch('alpha', 'github', false)
+    await waitFor(() => expect(read()?.kind).toBe('value'))
+    expect(asked()).toBe(2)
+  })
+
+  it('reads again when the server announces an OAuth attempt of a Keeper', async () => {
+    const asked = () => vi.mocked(fetchRelayQuery).mock.calls.length
+    const Marks = () => {
+      useKeeperIdentityConnections(true)
+      return null
+    }
+    listKeepers(['alpha'])
+    answerWith([{ keeper: 'alpha', connections: [] }])
+    render(html`<${Marks} />`)
+    await waitFor(() => expect(asked()).toBe(1))
+
+    // The frame as the server sends it; the observer marks the topics it names stale.
+    const announced = observerFrame(
+      'message',
+      JSON.stringify({ type: 'workspace_dataset_changed', dataset: 'keeper_oauth_attempts', keeper: 'alpha', ts_unix: 1 }),
+    )
+    resourceCache.invalidateTopics(extractObserverTopics(announced))
+    await waitFor(() => expect(asked()).toBe(2))
   })
 
   it('sends nothing for a session that is not a member, or before the roster is read', async () => {

@@ -19,10 +19,11 @@ import { isWaitingUnavailable } from './turn-context'
 import { KeeperTurnElapsed, type KeeperTurnsObservation } from './turn-elapsed'
 import { authSession, canAccessAdmin } from '../../core/auth'
 import { useLateRead } from '../../core/late-read'
-import { formatObserved, type Observed } from '../../core/resource-cache'
+import { formatObserved, RETAINED_VALUE_NOTE, type Observed } from '../../core/resource-cache'
 import { formatTimeHmMs } from '../../lib/format-time'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
+import { RefreshButton } from '../../components/primitives/refresh-button'
 import { VirtualList } from '../../components/primitives/virtual-list'
 import {
   contextPillTone,
@@ -38,7 +39,12 @@ import { TURN_RUNNING_PHRASE, turnDoing, turnDoingBrief } from './turn-doing'
 import { otherCallsLabel } from './turn-open-work'
 import { readSetupInventory, runtimeWithAccount } from '../runtime/setup-inventory-read'
 import { KeeperIdentityChips } from './keeper-identity-chips'
-import { identityConnectionsOf, readKeeperIdentityConnections } from './keeper-identity-connections'
+import {
+  identityConnectionsFailure,
+  identityConnectionsOf,
+  loadKeeperIdentityConnections,
+  readKeeperIdentityConnections,
+} from './keeper-identity-connections'
 import type {
   KeeperDeclaration,
   KeeperPreparationRequirement,
@@ -141,6 +147,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
   const items: readonly KeeperRosterItem[] = props.roster.kind === 'value' ? props.roster.data : []
   const setupInventory = readSetupInventory()
   const identityConnections = readKeeperIdentityConnections()
+  const identityFailure = identityConnectionsFailure(identityConnections)
 
   const visible = useMemo(
     () => filterAndSortRoster(items, mode, query),
@@ -221,9 +228,14 @@ export function KeeperRoster(props: KeeperRosterProps) {
       ${props.roster.kind === 'value' && props.roster.refreshError && html`
         <div className="kp-notice" role="status">마지막 목록 · 갱신 실패: ${props.roster.refreshError.message}</div>
       `}
-      ${identityConnections.kind === 'failed' && html`
-        <div className="kp-notice" role="status" data-testid="keeper-identity-unread">
-          연결된 서비스 표시 읽기 실패: ${identityConnections.error.message}
+      ${identityFailure !== null && html`
+        <div className="kp-notice kp-identity-unread" role="status" data-testid="keeper-identity-unread">
+          <span>
+            ${identityConnections.kind === 'value'
+              ? `연결된 서비스 표시 · ${RETAINED_VALUE_NOTE}`
+              : '연결된 서비스 표시 읽기 실패'}: ${identityFailure.message}
+          </span>
+          <${RefreshButton} label="다시 읽기" onRefresh=${() => loadKeeperIdentityConnections('manual')} />
         </div>
       `}
       ${props.roster.kind === 'loading'

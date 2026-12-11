@@ -14,9 +14,9 @@
  *    explicit disconnect (`POST /api/v1/keepers/oauth/disconnect`).
  * 4. The on/off switch and the tool list refresh of one attached service.
  *
- * Every call here that changes what a Keeper is attached to marks `KEEPER_IDENTITY_TOPIC` stale when
- * it succeeds, so a read drawn elsewhere (the roster's service marks) follows it without the calling
- * tab having to stay open.
+ * Every call here that changes what a Keeper is attached to marks `KEEPER_IDENTITY_TOPIC` stale as
+ * soon as the server confirms the change, before the flow asks whether anyone still watches it. A read
+ * drawn elsewhere (the roster's service marks) then follows the change after the calling tab is left.
  */
 
 import {
@@ -27,6 +27,7 @@ import {
   resolveWorkspaceUrl,
   sessionEpoch,
 } from './auth'
+import { signal } from '@preact/signals-react'
 import { subscribeObserverFrames, subscribeObserverReconnect, type ObserverFrame } from './observer'
 import { resourceCache } from './resource-cache'
 import { apiGet, apiMutate, type ApiError } from './transport'
@@ -38,8 +39,22 @@ import { isRecord } from '../lib/type-guards'
 /** Cache topic of the reads that say which services a Keeper is attached to. */
 export const KEEPER_IDENTITY_TOPIC = 'keeper_identity'
 
+/**
+ * The dataset the server announces when an OAuth attempt of a Keeper starts, ends or expires. The
+ * observer marks the cache topic of the same name stale for each announcement.
+ */
+export const KEEPER_OAUTH_ATTEMPTS_DATASET = 'keeper_oauth_attempts'
+
+/**
+ * How many attachment changes this session has made. Marking the topic stale reaches a read that holds
+ * a value. A read that failed holds nothing to mark, so a view that reads again after each change
+ * follows this count as well.
+ */
+export const keeperIdentityChanges = signal(0)
+
 function keeperIdentityChanged(): void {
   resourceCache.invalidateTopic(KEEPER_IDENTITY_TOPIC)
+  keeperIdentityChanges.value += 1
 }
 
 function markingIdentityChange<T>(res: Result<T, ApiError>): Result<T, ApiError> {
@@ -135,7 +150,7 @@ export function isKeeperOAuthAttemptsChange(frame: ObserverFrame, keeper: string
   const event = frame.data
   return isRecord(event)
     && event.type === 'workspace_dataset_changed'
-    && event.dataset === 'keeper_oauth_attempts'
+    && event.dataset === KEEPER_OAUTH_ATTEMPTS_DATASET
     && event.keeper === keeper
 }
 
@@ -266,6 +281,8 @@ export function startKeeperOAuthPopupFlow(params: {
       `/api/v1/keepers/${encodeURIComponent(params.keeper)}/oauth-login`,
       { provider: params.provider },
     )
+    // An attachment the server made stands whether or not this flow is still watched.
+    if (res.ok && res.value.attached === true) keeperIdentityChanged()
     if (disposed || !isEpochCurrent(startEpoch)) return
 
     if (!res.ok) {
@@ -596,6 +613,8 @@ export function startKeeperGithubDeviceFlow(params: {
         `/api/v1/keepers/${encodeURIComponent(params.keeper)}/oauth-login`,
         { provider: 'github' },
       )
+      // An attachment the server made stands whether or not this flow is still watched.
+      if (attachRes.ok && attachRes.value.attached === true) keeperIdentityChanged()
       if (disposed || !isEpochCurrent(startEpoch)) return
       if (!attachRes.ok || attachRes.value.attached !== true || attachRes.value.keeper !== params.keeper
           || attachRes.value.provider !== 'github') {
@@ -608,7 +627,6 @@ export function startKeeperGithubDeviceFlow(params: {
         ? attachRes.value.message.trim()
         : 'GitHub CLI 인증 및 MCP 도구 연결 완료 — 도구 목록을 자동 갱신합니다.'
       emit({ phase: 'completed', message: attachMsg })
-      keeperIdentityChanged()
       params.onSettled(true)
     } catch (e: unknown) {
       if (disposed || controller.signal.aborted) return

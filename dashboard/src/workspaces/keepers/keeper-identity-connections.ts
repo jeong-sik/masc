@@ -5,10 +5,16 @@
  * this asks the server once for every listed Keeper. The server reads the identity catalogs and the switch
  * list, the same record the Config tab reads, and nothing is stored for it.
  *
- * The server sends no event when a Keeper attaches or a switch is thrown. The read is taken when the
- * workspace opens, when the listed Keepers change, and after this session attaches, detaches, switches or
- * refreshes a service: those calls mark the read stale (`KEEPER_IDENTITY_TOPIC`), wherever they are made.
- * A change made in another browser shows at the next of those.
+ * The read is taken when the workspace opens, when the listed Keepers change, and after a change:
+ * - this session attaches, detaches, switches or refreshes a service (`KEEPER_IDENTITY_TOPIC`), wherever
+ *   the call is made;
+ * - the server announces that an OAuth attempt of a Keeper started, ended or expired
+ *   (`KEEPER_OAUTH_ATTEMPTS_DATASET`), so an attachment finished in another tab or browser is followed.
+ * The server announces nothing for a switch, a refresh or a disconnect, so one made in another browser
+ * shows at the next read.
+ *
+ * A refresh that fails for a reason that may pass keeps the marks of the last read; the roster says the
+ * refresh failed and offers to read again.
  */
 
 import { useEffect } from 'react'
@@ -18,7 +24,11 @@ import type {
   KeeperIdentityConnectionsQuery$data,
 } from '../../__generated__/KeeperIdentityConnectionsQuery.graphql'
 import { authSession, canAccessMemberWorkspace, sessionEpoch } from '../../core/auth'
-import { KEEPER_IDENTITY_TOPIC } from '../../core/keeper-oauth-flow'
+import {
+  KEEPER_IDENTITY_TOPIC,
+  KEEPER_OAUTH_ATTEMPTS_DATASET,
+  keeperIdentityChanges,
+} from '../../core/keeper-oauth-flow'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { observedAbsent, resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import type { ApiError } from '../../core/transport'
@@ -142,37 +152,49 @@ export function loadKeeperIdentityConnections(reason: FetchReason): Promise<Obse
       const byKeeper = decodeKeeperIdentityConnections(res.value.keeperIdentityConnections)
       return byKeeper.ok ? ok({ byKeeper: byKeeper.value }) : err(decodeFailed(byKeeper.error))
     },
-    { ttlMs: CONNECTIONS_TTL_MS, topics: [KEEPER_IDENTITY_TOPIC], reason },
+    { ttlMs: CONNECTIONS_TTL_MS, topics: [KEEPER_IDENTITY_TOPIC, KEEPER_OAUTH_ATTEMPTS_DATASET], reason },
   )
 }
 
 /**
- * The last read about the Keepers the roster lists now, for a component to draw from. A session that is
- * not a member, and a roster that is not read yet, see none.
+ * The last read about the Keepers the roster lists now, for a component to draw from. A refresh that
+ * failed for a reason that may pass leaves the last value, stale, with the failure as `refreshError`.
+ * A session that is not a member, and a roster that is not read yet, see none.
  */
 export function readKeeperIdentityConnections(): Observed<KeeperIdentityConnections> {
   if (!canAccessMemberWorkspace(authSession.value)) return observedAbsent(SIGNED_OUT)
   const keepers = listedKeeperNames()
   if (keepers === null || keepers.length === 0) return observedAbsent(ROSTER_NOT_READ)
-  return resourceCache.observe<KeeperIdentityConnections>(keeperIdentityConnectionsKey(keepers)).value
+  return resourceCache.observeKeepingLastValue<KeeperIdentityConnections>(keeperIdentityConnectionsKey(keepers)).value
+}
+
+/** The failure of the last read, when it failed or when its refresh failed and the last value is kept. */
+export function identityConnectionsFailure(read: Observed<KeeperIdentityConnections>): ApiError | null {
+  if (read.kind === 'failed') return read.error
+  return read.kind === 'value' ? read.refreshError ?? null : null
 }
 
 /**
  * Keeps the marks read while a workspace that draws them is open: when it opens, when the listed Keepers
- * change, and each time the cache publishes a stale read. A change to a Keeper's attachments marks the
- * read stale, and so does an answer that was already out when the change was made, so the read that
- * follows a change is the one drawn. A failed read is not read again here; the roster says it failed.
+ * change, after each attachment change this session makes, and each time the cache publishes a stale
+ * read. A change marks the read stale, and so does an answer that was already out when the change was
+ * made, so the read that follows a change is the one drawn.
+ *
+ * A read that failed is not read again by itself: a value kept through a failed refresh is stale too,
+ * and following it would ask a failing server without end. The next change this session makes reads
+ * again, and the roster offers a manual read.
  */
 export function useKeeperIdentityConnections(enabled: boolean): void {
   const epoch = sessionEpoch.value
+  const changes = keeperIdentityChanges.value
   const names = listedKeeperNames()
   const key = names === null ? null : keeperIdentityConnectionsKey(names)
   const read = readKeeperIdentityConnections()
-  const staleRead = read.kind === 'value' && read.stale ? read : null
+  const staleRead = read.kind === 'value' && read.stale && read.refreshError === undefined ? read : null
   useEffect(() => {
     if (!enabled || key === null) return
     void loadKeeperIdentityConnections('mount')
-  }, [enabled, epoch, key])
+  }, [enabled, epoch, key, changes])
   useEffect(() => {
     if (!enabled || staleRead === null) return
     void loadKeeperIdentityConnections('mount')
@@ -181,7 +203,10 @@ export function useKeeperIdentityConnections(enabled: boolean): void {
 
 const NO_CONNECTIONS: readonly IdentityConnection[] = []
 
-/** A Keeper's attachments in the last read. None while the read is out, failed, or does not name the Keeper. */
+/**
+ * A Keeper's attachments in the last read. None while the first read is out, after a read failed with no
+ * earlier value to keep, or when the read does not name the Keeper.
+ */
 export function identityConnectionsOf(
   read: Observed<KeeperIdentityConnections>,
   keeperName: string,

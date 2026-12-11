@@ -87,8 +87,16 @@ let attached_provider_ids ~base_path ~keeper_name =
             then Some (Filename.chop_suffix entry provider_file_suffix)
             else None)
        |> List.sort String.compare)
-  | exception Sys_error _ when not (Sys.file_exists dir) -> Ok []
-  | exception Sys_error message -> Error message
+  | exception Sys_error _ ->
+    (* [Sys_error] does not say why. Only a directory that is not there means
+       "never attached": one that cannot be reached, or is not a directory,
+       must not read as that. The reason carries no path, because this text
+       reaches a dashboard. *)
+    (match Unix.stat dir with
+     | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok []
+     | exception Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
+     | { Unix.st_kind = Unix.S_DIR; _ } -> Error "the directory cannot be read"
+     | _ -> Error "not a directory")
 ;;
 
 (* Which Keepers have a catalog for this provider.

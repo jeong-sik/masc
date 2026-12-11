@@ -18,13 +18,23 @@ let attached_keeper = "acme-daycare"
 let bare_keeper = "acme-nursery"
 let provider_id = "atlassian"
 
+let temp_bases = ref []
+
+let rec remove_tree path =
+  if Sys.is_directory path
+  then (
+    Array.iter (fun entry -> remove_tree (Filename.concat path entry)) (Sys.readdir path);
+    Sys.rmdir path)
+  else Sys.remove path
+
+(* Every base path is removed when the run ends. *)
+let () =
+  at_exit (fun () ->
+    List.iter (fun path -> try remove_tree path with Sys_error _ -> ()) !temp_bases)
+
 let temp_base () =
-  let path =
-    Filename.concat (Filename.get_temp_dir_name ())
-      (Printf.sprintf "masc-identity-connections-%d-%d" (Unix.getpid ())
-         (Random.int 1_000_000))
-  in
-  Unix.mkdir path 0o700;
+  let path = Filename.temp_dir "masc-identity-connections-" "" in
+  temp_bases := path :: !temp_bases;
   path
 
 let rec ensure_dir path =
@@ -122,6 +132,26 @@ let test_a_name_asked_twice_has_one_row () =
     [ "acme-daycare: atlassian(Atlassian)=on"; "acme-nursery: " ]
     (lines (read ~base_path [ attached_keeper; bare_keeper; attached_keeper ]))
 
+(* A file sits where the other Keeper's catalog directory would be. *)
+let block_catalog_directory ~base_path ~keeper_name =
+  write_file
+    (Filename.dirname (catalog_file ~base_path ~keeper_name ()))
+    "a file, not a directory"
+
+let unlistable_nursery =
+  "identity catalogs of acme-nursery cannot be listed: not a directory"
+
+let test_a_catalog_directory_that_cannot_be_listed_fails_the_read () =
+  let base_path = temp_base () in
+  write_file (catalog_file ~base_path ~keeper_name:attached_keeper ()) readable_catalog;
+  block_catalog_directory ~base_path ~keeper_name:bare_keeper;
+  match Connections.read ~base_path ~keepers:[ attached_keeper; bare_keeper ] with
+  | Ok rows ->
+    Alcotest.failf "answered %d rows for a store it could not list" (List.length rows)
+  | Error message ->
+    Alcotest.(check string) "the error names the Keeper and no path" unlistable_nursery
+      message
+
 (* ---- Query.keeperIdentityConnections ---- *)
 
 let field_query keepers =
@@ -161,7 +191,8 @@ let error_messages json =
   | _ -> []
 
 (* One line per row of a read that raised no error:
-   "keeper: provider(label)=STATE[detail]". *)
+   "keeper: provider(label)=STATE" when [detail] is null, and
+   "keeper: provider(label)=STATE[detail]" when it is a string. *)
 let field_lines json =
   Alcotest.(check (list string)) "the read raised no error" [] (error_messages json);
   let open Yojson.Safe.Util in
@@ -172,13 +203,13 @@ let field_lines json =
       (String.concat ", "
          (row |> member "connections" |> to_list
           |> List.map (fun c ->
-            Printf.sprintf "%s(%s)=%s[%s]"
+            Printf.sprintf "%s(%s)=%s%s"
               (c |> member "providerId" |> to_string)
               (c |> member "providerLabel" |> to_string)
               (c |> member "state" |> to_string)
               (match c |> member "detail" with
                | `Null -> ""
-               | `String detail -> detail
+               | `String detail -> "[" ^ detail ^ "]"
                | _ -> Alcotest.fail "detail is neither null nor a string")))))
 
 let reads_only_attached keeper = String.equal keeper attached_keeper
@@ -189,18 +220,18 @@ let test_field_answers_only_the_keepers_the_caller_may_read () =
   write_file (catalog_file ~base_path ~keeper_name:attached_keeper ()) readable_catalog;
   write_file (catalog_file ~base_path ~keeper_name:bare_keeper ()) readable_catalog;
   check_lines "a caller who may read both gets both"
-    [ "acme-daycare: atlassian(Atlassian)=ON[]"; "acme-nursery: atlassian(Atlassian)=ON[]" ]
+    [ "acme-daycare: atlassian(Atlassian)=ON"; "acme-nursery: atlassian(Atlassian)=ON" ]
     (field_lines (ask ~reads_keeper:reads_every_keeper [ attached_keeper; bare_keeper ]));
   check_lines "a caller who may read one gets no row for the other"
-    [ "acme-daycare: atlassian(Atlassian)=ON[]" ]
+    [ "acme-daycare: atlassian(Atlassian)=ON" ]
     (field_lines (ask ~reads_keeper:reads_only_attached [ attached_keeper; bare_keeper ]))
 
 let test_field_says_off_and_unreadable_with_its_reason () =
   with_field @@ fun ~base_path ~ask ->
   write_file (catalog_file ~base_path ~keeper_name:attached_keeper ()) readable_catalog;
   throw_switch ~base_path ~enabled:false;
-  check_lines "a thrown switch is OFF and carries no detail"
-    [ "acme-daycare: atlassian(Atlassian)=OFF[]" ]
+  check_lines "a thrown switch is OFF and its detail is null"
+    [ "acme-daycare: atlassian(Atlassian)=OFF" ]
     (field_lines (ask ~reads_keeper:reads_every_keeper [ attached_keeper ]));
   write_file (Switch.path ~base_path) "not json";
   match field_lines (ask ~reads_keeper:reads_every_keeper [ attached_keeper ]) with
@@ -225,8 +256,16 @@ let test_field_fails_without_a_judge_and_for_a_name_that_is_no_keeper () =
     [ Masc.Keeper_config.invalid_name_error shouted ]
     (error_messages (ask ~reads_keeper:reads_every_keeper [ shouted ]));
   check_lines "and one the caller may not read is dropped before its shape is looked at"
-    [ "acme-daycare: atlassian(Atlassian)=ON[]" ]
+    [ "acme-daycare: atlassian(Atlassian)=ON" ]
     (field_lines (ask ~reads_keeper:reads_only_attached [ attached_keeper; shouted ]))
+
+let test_field_fails_whole_when_one_keepers_catalogs_cannot_be_listed () =
+  with_field @@ fun ~base_path ~ask ->
+  write_file (catalog_file ~base_path ~keeper_name:attached_keeper ()) readable_catalog;
+  block_catalog_directory ~base_path ~keeper_name:bare_keeper;
+  Alcotest.(check (list string)) "an error, and no row for the Keeper that does read"
+    [ unlistable_nursery ]
+    (error_messages (ask ~reads_keeper:reads_every_keeper [ attached_keeper; bare_keeper ]))
 
 let () =
   Alcotest.run "keeper_identity_connections"
@@ -241,6 +280,8 @@ let () =
             `Quick test_a_catalog_of_an_undeclared_provider_is_not_an_attachment;
           Alcotest.test_case "a name asked twice has one row" `Quick
             test_a_name_asked_twice_has_one_row;
+          Alcotest.test_case "a catalog directory that cannot be listed fails the read"
+            `Quick test_a_catalog_directory_that_cannot_be_listed_fails_the_read;
         ] );
       ( "field",
         [ Alcotest.test_case "answers only the Keepers the caller may read" `Quick
@@ -249,5 +290,7 @@ let () =
             test_field_says_off_and_unreadable_with_its_reason;
           Alcotest.test_case "fails without a judge and for a name that is no Keeper"
             `Quick test_field_fails_without_a_judge_and_for_a_name_that_is_no_keeper;
+          Alcotest.test_case "fails whole when one Keeper's catalogs cannot be listed"
+            `Quick test_field_fails_whole_when_one_keepers_catalogs_cannot_be_listed;
         ] );
     ]

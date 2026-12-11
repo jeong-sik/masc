@@ -18,7 +18,7 @@
  * changes.
  */
 import { html } from '../../lib/html'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 export interface RefreshButtonProps {
   /** Starts the read. Its promise ends when the read does, whatever the
@@ -49,6 +49,13 @@ export function RefreshButton(props: RefreshButtonProps) {
   // The label comes down for the press that put it up last. An earlier press,
   // whose read or minimum time ends while a later read is out, leaves it up.
   const lastPress = useRef(0)
+  // A read may end after the toolbar is gone, and the page with it. Nothing is
+  // left to show the label on, so the press leaves the state alone then.
+  const shown = useRef(true)
+  useEffect(() => {
+    shown.current = true
+    return () => { shown.current = false }
+  }, [])
 
   const label = props.label ?? DEFAULT_LABEL
   const shownBusy = busy || props.reading === true
@@ -63,10 +70,8 @@ export function RefreshButton(props: RefreshButtonProps) {
     try {
       await props.onRefresh()
     } finally {
-      // A read may end after the toolbar is gone: React drops a state set on
-      // a component that is no longer there.
       await shownLongEnough
-      if (lastPress.current === thisPress) setBusy(false)
+      if (shown.current && lastPress.current === thisPress) setBusy(false)
     }
   }
 

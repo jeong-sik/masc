@@ -278,6 +278,10 @@ sources=[]
       Masc_test_deps.with_process_env "MASC_BASE_PATH" (Some replacement_base) @@ fun () ->
       Masc_test_deps.with_process_env "MASC_CONFIG_DIR" (Some replacement_root) @@ fun () ->
       let replacement_config = Workspace.default_config replacement_base in
+      (* Recovery reads all participating producers, including the workspace
+         Task backlog. Create the replacement workspace before restoring its
+         old receiver records, just as for the original account above. *)
+      ignore (Workspace.init replacement_config ~agent_name:None);
       let database = Store.database_path replacement_config in
       Fs_compat.mkdir_p (Filename.dirname database);
       (* SQLite's own snapshot includes committed WAL contents. Restore the

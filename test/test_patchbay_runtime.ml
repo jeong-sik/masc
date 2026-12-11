@@ -1924,8 +1924,11 @@ let test_an_uncertain_zone_leaves_the_group_inbox () =
   let state = E.enqueue_idle_check state check ~now:1. ~order:E.Independent_source
       ~required_board:[] ~required_measurements:[] ~code_turn_ref:None close in
   write_raw state_path (Yojson.Safe.to_string (E.state_to_yojson state));
-  let home = Filename.concat (Unix.realpath base_path) "owner-home" in
-  let xdg = Filename.concat home ".config" in
+  let private_root = Unix.realpath base_path in
+  let home = Filename.concat private_root "owner-home" in
+  (* Test writes under HOME are refused, even when HOME is private. XDG
+     configuration is independently writable in the same isolated workspace. *)
+  let xdg = Filename.concat private_root "owner-config" in
   Unix.mkdir home 0o700;
   Unix.mkdir xdg 0o700;
   let zone, zone_base =

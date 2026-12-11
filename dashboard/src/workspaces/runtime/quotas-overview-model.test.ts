@@ -286,6 +286,38 @@ describe('provider pool grouping and human naming', () => {
       .toMatchObject({ kind: 'reset_elapsed', text: RESET_WITHOUT_OBSERVATION, observedAt: NOW - 2 * DAY })
     expect(byLabel.get(windowLengthLabel({ kind: 'seven_day' })))
       .toMatchObject({ kind: 'gating_pct', remainingPct: 80, observedAt: NOW - 30 })
+    // The open window is the one the row's gauge reads.
+    expect(buildProviderPoolView(enrich(scopes), new Map(), NOW).pools[0]!.accounts[0]!.summaryObservedAt).toBe(NOW - 30)
+  })
+
+  it('waits on an observation only when a window that gates calls reset unread, and keeps a credit account a credit account', () => {
+    const SPEND = { kind: 'provider_label', label: 'API key credit limit' } as const
+    const OVERAGE = { kind: 'provider_label', label: 'overage credits' } as const
+    const capped = scope('router', {
+      standing: standingOf('verified'),
+      windows: [window({ window: SPEND, utilization: { unit: 'usd', value: 40, limit: 100 }, resets_at: NOW - DAY, observed_at: NOW - 2 * DAY })],
+    })
+    expect(buildProviderPoolView(enrich([capped]), new Map(), NOW).pools[0]!.accounts[0]!).toMatchObject({
+      status: 'reset_ready',
+      statusLabel: '관측 대기',
+      summaryText: RESET_WITHOUT_OBSERVATION,
+      summaryObservedAt: null,
+    })
+    // Both plan windows spent, calls go on overage; the overage window aged
+    // out. It does not gate calls, so the account does not wait on it.
+    const onOverage = scope('claude', {
+      standing: standingOf('verified'),
+      windows: [
+        window({ window: { kind: 'five_hour' }, utilization: { unit: 'percent', value: 100 }, resets_at: NOW + HOUR }),
+        window({ window: { kind: 'seven_day' }, utilization: { unit: 'percent', value: 100 }, resets_at: NOW + DAY }),
+        window({ window: OVERAGE, utilization: { unit: 'credit_overage', in_use: true }, role: 'counts_other_use', resets_at: NOW - HOUR, observed_at: NOW - 2 * HOUR }),
+      ],
+    })
+    expect(buildProviderPoolView(enrich([onOverage]), new Map(), NOW).pools[0]!.accounts[0]!).toMatchObject({
+      status: 'credit',
+      statusLabel: '추가 크레딧',
+      summaryText: RESET_WITHOUT_OBSERVATION,
+    })
   })
 
   it('shows exact credit balance instead of a 0% bar for exhausted credit_balance accounts', () => {

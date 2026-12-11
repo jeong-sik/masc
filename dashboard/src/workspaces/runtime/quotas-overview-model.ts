@@ -323,6 +323,8 @@ export type AccountWindowChip =
       readonly label: string
       readonly text: string
       readonly observedAt: number
+      /** The window gates model calls (`role = gates_model_calls`). */
+      readonly gatesCalls: boolean
     }
   | {
       readonly kind: 'credit_or_note'
@@ -352,6 +354,10 @@ export interface AccountQuotaRow {
   readonly soonestRecoveryAt: number | null
   readonly windows: readonly AccountWindowChip[]
   readonly summaryText: string
+  /** When the oldest window the summary or the gauge reads was observed;
+   *  null when they read no window value (a standing, a reset with no report
+   *  since). */
+  readonly summaryObservedAt: number | null
   readonly keeperCount: number
   readonly enriched: EnrichedQuotaScope
 }
@@ -406,6 +412,10 @@ function roleNoteSuffix(role: ProviderUsageWindow['role']): string {
   }
 }
 
+function oldestObservedAt(chips: readonly AccountWindowChip[]): number | null {
+  return chips.length > 0 ? Math.min(...chips.map((chip) => chip.observedAt)) : null
+}
+
 function noteChip(
   window: ProviderUsageWindow,
   label: string,
@@ -415,7 +425,13 @@ function noteChip(
   // A value read before the window reset says nothing of the new window,
   // whatever its unit.
   if (isWindowResetElapsed(window, nowUnix)) {
-    return { kind: 'reset_elapsed', label, text: RESET_WITHOUT_OBSERVATION, observedAt }
+    return {
+      kind: 'reset_elapsed',
+      label,
+      text: RESET_WITHOUT_OBSERVATION,
+      observedAt,
+      gatesCalls: window.role === 'gates_model_calls',
+    }
   }
   const u = window.utilization
   switch (u.unit) {
@@ -552,13 +568,17 @@ function buildAccountRow(
     (chip): chip is Extract<AccountWindowChip, { kind: 'credit_or_note' }> =>
       chip.kind === 'credit_or_note' && chip.isCredit,
   )
-  const hasResetElapsed = windows.some((chip) => chip.kind === 'reset_elapsed')
+  // Only a window that gates calls makes the account wait on a reset; an
+  // overage or a balance that aged out does not.
+  const hasResetElapsed = windows.some((chip) => chip.kind === 'reset_elapsed' && chip.gatesCalls)
+  const isCreditAccount = item.usability.kind === 'usable_credit' || item.usability.kind === 'usable_overage'
   const soonestRecoveryAt = isUsable ? null : accountRecoveryAt(item)
 
   let status: AccountEffectiveStatus
   let statusLabel: string
   let effectiveRemainingPct: number | null
   let summaryText: string
+  let summaryObservedAt: number | null = null
 
   if (item.usability.kind === 'held_back') {
     const held = item.usability.standing
@@ -570,12 +590,15 @@ function buildAccountRow(
       summaryText = creditChips.length > 0
         ? `${statusLabel} · ${creditChips.map((chip) => chip.text).join(' · ')}`
         : statusLabel
+      summaryObservedAt = oldestObservedAt(creditChips)
     } else if (bottleneckChip !== null && bottleneckChip.spent) {
       statusLabel = bottleneckChip.isProviderLabel ? '한도 소진' : `${bottleneckChip.label} 소진`
       summaryText = `${bottleneckChip.label} 0% 남음`
+      summaryObservedAt = bottleneckChip.observedAt
     } else if (bottleneckChip === null && creditChips.length > 0) {
       statusLabel = '잔액 소진'
       summaryText = creditChips.map((chip) => chip.text).join(' · ')
+      summaryObservedAt = oldestObservedAt(creditChips)
     } else {
       statusLabel = standingShortLabel(held)
       summaryText = statusLabel
@@ -590,16 +613,21 @@ function buildAccountRow(
     statusLabel = '가용'
     effectiveRemainingPct = bottleneckChip.remainingPct
     summaryText = `${bottleneckChip.label} ${formatRemainingPct(bottleneckChip.remainingPct)} 남음`
-  } else if (creditChips.length > 0) {
+    summaryObservedAt = bottleneckChip.observedAt
+  } else if (creditChips.length > 0 || isCreditAccount) {
     status = 'credit'
     statusLabel = item.usability.kind === 'usable_overage' ? '추가 크레딧' : '크레딧'
     effectiveRemainingPct = null
-    summaryText = creditChips.map((chip) => chip.text).join(' · ')
+    // A credit account whose every credit window aged out has no amount to show.
+    summaryText = creditChips.length > 0
+      ? creditChips.map((chip) => chip.text).join(' · ')
+      : RESET_WITHOUT_OBSERVATION
+    summaryObservedAt = oldestObservedAt(creditChips)
   } else if (hasResetElapsed) {
     status = 'reset_ready'
-    statusLabel = '리셋 대기'
+    statusLabel = '관측 대기'
     effectiveRemainingPct = null
-    summaryText = '리셋 경과 · 다음 호출 대기'
+    summaryText = RESET_WITHOUT_OBSERVATION
   } else {
     status = 'note_only'
     statusLabel = '가용'
@@ -608,6 +636,7 @@ function buildAccountRow(
       .map((chip) => (chip.kind === 'credit_or_note' || chip.kind === 'reset_elapsed' ? chip.text : ''))
       .filter((t) => t.length > 0)
       .join(' · ') || '가용'
+    summaryObservedAt = oldestObservedAt(windows.filter((chip) => chip.kind === 'credit_or_note'))
   }
 
   return {
@@ -626,6 +655,7 @@ function buildAccountRow(
     soonestRecoveryAt,
     windows,
     summaryText,
+    summaryObservedAt,
     keeperCount: item.impact.keepers.length,
     enriched: item,
   }
@@ -669,7 +699,7 @@ function buildMultiAccountSummary(accounts: readonly AccountQuotaRow[]): string 
     parts.push(usableCredits.slice(0, 2).join(' · '))
   }
   if (resetReadyCount > 0) {
-    parts.push(`리셋 완료 ${resetReadyCount}`)
+    parts.push(`${RESET_WITHOUT_OBSERVATION} ${resetReadyCount}`)
   }
   if (parts.length > 0) return parts.join(' · ')
   const firstUnusable = accounts.find((acc) => !acc.isUsable)

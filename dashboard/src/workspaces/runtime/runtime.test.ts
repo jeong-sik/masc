@@ -404,6 +404,33 @@ describe('workspaces/runtime', () => {
     vi.restoreAllMocks()
   })
 
+  it('does not count an amount, a balance or an overage read before its window reset (RFC quotas D5-3)', () => {
+    const now = 1_794_500_000
+    const aged = { resets_at: now - 3600, observed_at: now - 7200, source: 'fixture', limit_id: null } as const
+    const scopeWith = (windows: ProviderUsageScope['windows']) =>
+      ({ ...account({ scope: 'x', runtime_ids: ['x.model'], providers: [{ id: 'x', display_name: 'X' }], state: 'reported', windows: [] }), windows })
+    // A spend cap read before the month turned: no amount is known now.
+    expect(classifyQuotaScope(scopeWith([{
+      ...aged,
+      window: { kind: 'provider_label', label: 'API key credit limit' },
+      utilization: { unit: 'usd', value: 40, limit: 100 },
+      role: 'gates_model_calls',
+    }]), now).kind).toBe('unreported')
+    // An included allowance read before its period ended: it renews, as a
+    // spent one already did.
+    expect(classifyQuotaScope(scopeWith([{
+      ...aged,
+      window: { kind: 'provider_label', label: 'included credit period' },
+      utilization: { unit: 'credit_balance', currency: 'USD', total: 20, remaining: 5 },
+      role: 'gates_model_calls',
+    }]), now)).toEqual({ kind: 'subscription_zero', badge: '$0 Sub' })
+    // An overage read in use before its reset is not in use now.
+    expect(classifyQuotaScope(scopeWith([
+      { ...aged, resets_at: now + 3600, window: { kind: 'five_hour' }, utilization: { unit: 'percent', value: 100 }, role: 'gates_model_calls' },
+      { ...aged, window: { kind: 'provider_label', label: 'overage credits' }, utilization: { unit: 'credit_overage', in_use: true }, role: 'counts_other_use' },
+    ]), now)).toEqual({ kind: 'overage', inUse: false, badge: '추가 크레딧 활성' })
+  })
+
   it('classifies $0 Sub / $0 Exhausted / ? Unreported, draws what each gating window has left, folds silent accounts, clamps history to {1,7,14} and opens Config Key from the account drawer', async () => {
     const scopes: ProviderUsageScope[] = [
       account({

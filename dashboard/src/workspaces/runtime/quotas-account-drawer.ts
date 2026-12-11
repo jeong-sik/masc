@@ -39,7 +39,7 @@ export function drawerWindowText(
   if (window !== undefined && window.resets_at !== null && isWindowResetElapsed(window, nowUnix)) {
     return {
       value: RESET_WITHOUT_OBSERVATION,
-      reset: ` · 리셋 ${formatPastClock(window.resets_at, nowUnix)}`,
+      reset: ` · 리셋 ${formatPastInstant(window.resets_at, nowUnix)}`,
       resetElapsed: true,
     }
   }
@@ -332,7 +332,7 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
                                     </div>
                                   `}
                         <div className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-                          ${burn.windowStartSec !== null && html`<span>추정 시작 ${formatPastInstant(burn.windowStartSec, nowUnix)}</span>`}
+                          ${burn.windowStartSec !== null && !text.resetElapsed && html`<span>추정 시작 ${formatPastInstant(burn.windowStartSec, nowUnix)}</span>`}
                           <span>마지막 관측 ${formatPastInstant(burn.observedAtSec, nowUnix)}</span>
                           <span>출처 ${burn.source}</span>
                         </div>

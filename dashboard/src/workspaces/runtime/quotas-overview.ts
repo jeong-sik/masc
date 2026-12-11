@@ -21,7 +21,7 @@ import type { Observed } from '../../core'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import type { WorkspaceInspectPayload } from '../types'
 import { formatLocalReleaseTime, formatReleaseSummary } from './quota-rest-groups'
-import { formatPastClock, formatPastInstant } from './quotas-freshness'
+import { formatObservedClock, formatObservedInstant } from './quotas-freshness'
 import type { EnrichedQuotaScope, RuntimeMetrics24hSnapshot } from './quota-scope-view'
 import {
   computeSevenDayCapacity,
@@ -352,6 +352,23 @@ function resetText(resetsAt: number | null, nowUnix: number): string {
   return formatReleaseSummary(resetsAt, true, nowUnix).countdown
 }
 
+/** 「 · 관측 오늘 10:50」 after a window's value, with how long ago in its
+ *  title (D11). One line, so the clock never breaks from its label. A window
+ *  whose reset passed says 「마지막 관측」: its value is not shown. */
+function ObservedTag(props: {
+  readonly observedAt: number
+  readonly nowUnix: number
+  readonly lastBeforeReset: boolean
+}) {
+  const { observedAt, nowUnix, lastBeforeReset } = props
+  const prefix = lastBeforeReset ? '마지막 ' : ''
+  return html`
+    <span style=${{ whiteSpace: 'nowrap' }} title=${`${prefix}${formatObservedInstant(observedAt, nowUnix)}`}>
+      ${` · ${prefix}${formatObservedClock(observedAt, nowUnix)}`}
+    </span>
+  `
+}
+
 function WindowChipView(props: {
   readonly chip: AccountWindowChip
   readonly accountUsable: boolean
@@ -367,29 +384,29 @@ function WindowChipView(props: {
       const dimmed = !accountUsable && !chip.spent
       const tone = dimmed ? 'qo-meter-idle' : meterToneClass(chip.remainingPct, !chip.spent)
       const resetHint = chip.resetsAt !== null ? ` · ${resetText(chip.resetsAt, nowUnix)}` : ''
-      const fullTitle = `${chip.label}: ${pctText} 남음${chip.resetsAt !== null ? ` (${formatLocalReleaseTime(chip.resetsAt, nowUnix) ?? resetText(chip.resetsAt, nowUnix)})` : ''}${dimmed ? ' · 다른 창 소진으로 대기 중' : ''} · 관측 ${formatPastInstant(chip.observedAt, nowUnix)}`
+      const fullTitle = `${chip.label}: ${pctText} 남음${chip.resetsAt !== null ? ` (${formatLocalReleaseTime(chip.resetsAt, nowUnix) ?? resetText(chip.resetsAt, nowUnix)})` : ''}${dimmed ? ' · 다른 창 소진으로 대기 중' : ''}`
       return html`
         <span className=${`qo-wchip ${dimmed ? 'qo-wchip-dim' : ''} ${chip.spent ? 'qo-wchip-spent' : ''}`} title=${fullTitle}>
           <span className="qo-limit-window" title=${chip.label}>${chip.label}</span>
           <span className="qo-mini-meter" aria-hidden="true">
             <span className=${`qo-meter-fill ${tone}`} style=${{ width: `${pct}%` }}></span>
           </span>
-          <span className="mono tnum">${pctText}${resetHint} · 관측 ${formatPastClock(chip.observedAt, nowUnix)}</span>
+          <span className="mono tnum">${pctText}${resetHint}<${ObservedTag} observedAt=${chip.observedAt} nowUnix=${nowUnix} lastBeforeReset=${false} /></span>
         </span>
       `
     }
     case 'reset_elapsed':
       return html`
-        <span className="qo-wchip qo-wchip-dim" title=${`${chip.label} · ${chip.text} · 마지막 관측 ${formatPastInstant(chip.observedAt, nowUnix)}`}>
+        <span className="qo-wchip qo-wchip-dim" title=${`${chip.label} · ${chip.text}`}>
           <span className="qo-limit-window" title=${chip.label}>${chip.label}</span>
-          <span>${chip.text}</span>
+          <span>${chip.text}<${ObservedTag} observedAt=${chip.observedAt} nowUnix=${nowUnix} lastBeforeReset=${true} /></span>
         </span>
       `
     case 'credit_or_note':
       return html`
-        <span className=${`qo-wchip ${chip.isCredit ? 'qo-wchip-credit' : 'qo-wchip-dim'}`} title=${`${chip.label} · ${chip.text} · 관측 ${formatPastInstant(chip.observedAt, nowUnix)}`}>
+        <span className=${`qo-wchip ${chip.isCredit ? 'qo-wchip-credit' : 'qo-wchip-dim'}`} title=${`${chip.label} · ${chip.text}`}>
           <span className="qo-limit-window" title=${chip.label}>${chip.label}</span>
-          <span className=${chip.isCredit ? 'mono tnum' : ''}>${chip.text} · 관측 ${formatPastClock(chip.observedAt, nowUnix)}</span>
+          <span className=${chip.isCredit ? 'mono tnum' : ''}>${chip.text}<${ObservedTag} observedAt=${chip.observedAt} nowUnix=${nowUnix} lastBeforeReset=${false} /></span>
         </span>
       `
   }
@@ -457,10 +474,10 @@ function SingleAccountPoolRow(props: {
                     style=${{ width: `${Math.max(0, Math.min(100, acc.effectiveRemainingPct))}%` }}
                   ></span>
                 </span>
-                <span className="qo-limit-left mono tnum">${formatRemainingPct(acc.effectiveRemainingPct)} 남음</span>
+                <span className="qo-limit-left mono tnum">${formatRemainingPct(acc.effectiveRemainingPct)} 남음${acc.summaryObservedAt !== null && html`<${ObservedTag} observedAt=${acc.summaryObservedAt} nowUnix=${nowUnix} lastBeforeReset=${false} />`}</span>
               `
             : html`
-                <span className=${`qo-provider-text ${acc.status === 'credit' || acc.windows.some((w) => w.kind === 'credit_or_note' && w.isCredit) ? 'mono tnum' : ''}`}>${pool.primarySummary}</span>
+                <span className=${`qo-provider-text ${acc.status === 'credit' || acc.windows.some((w) => w.kind === 'credit_or_note' && w.isCredit) ? 'mono tnum' : ''}`}>${pool.primarySummary}${acc.summaryObservedAt !== null && html`<${ObservedTag} observedAt=${acc.summaryObservedAt} nowUnix=${nowUnix} lastBeforeReset=${false} />`}</span>
               `}
         </div>
 

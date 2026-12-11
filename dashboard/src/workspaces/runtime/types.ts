@@ -932,6 +932,9 @@ export function classifyQuotaScope(
   for (const w of scope.windows) {
     const u = w.utilization
     const currentlySpent = isWindowCurrentlySpent(w, nowSec)
+    // Read before its reset passed: the amount, balance or overage it holds is
+    // of the old window (RFC quotas D5-3).
+    const resetElapsed = isWindowResetElapsed(w, nowSec)
     const gatesCalls = w.role === 'gates_model_calls'
     if (w.source === 'antigravity.usage' || w.source === 'deepseek.balance') {
       hasEveryWindowMustBeSpentSource = true
@@ -952,18 +955,18 @@ export function classifyQuotaScope(
       case 'credit_overage':
         hasSub = true
         hasOverage = true
-        if (u.in_use) overageInUse = true
+        if (u.in_use && !resetElapsed) overageInUse = true
         break
       case 'credit_balance':
-        if (!currentlySpent && u.remaining > 0) {
+        if (resetElapsed) {
+          hasResetCreditAllowance = true
+        } else if (!currentlySpent && u.remaining > 0) {
           positiveCredits.push({
             remaining: u.remaining,
             total: u.total,
             currency: canonicalizeCurrency(u.currency || 'USD'),
             displayOnlyBooster: isDisplayOnlyBoosterCredit(w),
           })
-        } else if (!currentlySpent && u.remaining <= 0 && isWindowResetElapsed(w, nowSec)) {
-          hasResetCreditAllowance = true
         } else if (currentlySpent) {
           hasSpentAnyCreditBalance = true
           if (gatesCalls) spentGatingCreditBalanceCount += 1
@@ -972,7 +975,7 @@ export function classifyQuotaScope(
       case 'usd':
         if (currentlySpent && gatesCalls) {
           hasSpentGatingUsdCap = true
-        } else if (!currentlySpent) {
+        } else if (!currentlySpent && !resetElapsed) {
           bestUsdUsage = { value: u.value, limit: u.limit }
         }
         break

@@ -402,6 +402,52 @@ let delete_forgotten_threads ~keeper_name ~mgr ~clock ~cwd ~account config = fun
          results)
 ;;
 
+type forgotten_thread_delete =
+  | Forked_on_root_switch
+  | No_owner_root_switch
+
+(* The turn does not wait for the delete. The store has already settled, so
+   the delete cannot change the turn, but a fresh app-server can take more
+   than a minute to answer thread/delete, and the Keeper takes no message
+   until its turn ends. The delete runs in a fiber of the server root switch,
+   as the usage read after a quota refusal does
+   ([read_usage_after_quota_refusal]). With no live root switch on the owner
+   domain the turn deletes before it ends. *)
+let delete_forgotten_threads_after_turn ~keeper_name ~clock ~cwd ~account config = function
+  | [] -> ()
+  | thread_ids ->
+    let delete () =
+      delete_forgotten_threads ~keeper_name
+        ~mgr:(Posix_spawn_process_mgr.foreground_mgr ~clock
+          ~grace_seconds:Process_eio.child_exit_grace_seconds)
+        ~clock ~cwd ~account config thread_ids
+    in
+    (* A delete that raises only leaves its threads on disk; it must not fail
+       the server's root switch. *)
+    let delete_logged () =
+      match delete () with
+      | () -> ()
+      | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
+      | exception exn ->
+        Log.Keeper.warn ~keeper_name "Codex thread delete for %d thread(s) raised: %s"
+          (List.length thread_ids) (Printexc.to_string exn)
+    in
+    let fork_on_root_switch () =
+      match Eio_context.get_owner_root_switch_opt () with
+      | Some sw ->
+        Eio.Fiber.fork ~sw (fun () -> Pool_lane.with_background delete_logged);
+        Forked_on_root_switch
+      | None -> No_owner_root_switch
+    in
+    (match Eio_context.run_on_owner_domain fork_on_root_switch with
+     | Forked_on_root_switch -> ()
+     | No_owner_root_switch -> delete ()
+     | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
+     | exception exn ->
+       Log.Keeper.warn ~keeper_name "Codex thread delete for %d thread(s) not started: %s"
+         (List.length thread_ids) (Printexc.to_string exn))
+;;
+
 (* The newest request: the context it occupied, in the inclusive convention
    [Runtime_observation.request_context] uses (OpenAI's input count already
    includes the cached prefix), and its output, final once the frame for
@@ -2169,10 +2215,8 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~on_failed
     in
     (* After the store settled, so a refused delete cannot change the turn:
        the store no longer names these threads and no run resumes them. *)
-    delete_forgotten_threads ~keeper_name
-      ~mgr:(Posix_spawn_process_mgr.foreground_mgr ~clock
-        ~grace_seconds:Process_eio.child_exit_grace_seconds)
-      ~clock ~cwd:process_cwd ~account client_config
+    delete_forgotten_threads_after_turn ~keeper_name ~clock ~cwd:process_cwd ~account
+      client_config
       (forgotten_threads ~keeper_name ~visited:!visited_sessions ~final:!session_state);
     outcome
 ;;

@@ -229,7 +229,11 @@ let in_history ~openings ~seed ~refusal =
        carried none of its history, so the range starts as with no seed and
        no position was lost to say. *)
     | Some ((_ : int), Model_input_front.Stored.Floor) -> None, []
-    | Some (turn, front) ->
+    | Some
+        ( turn
+        , (( Model_input_front.Stored.At_atom _ | Model_input_front.Stored.From_first_atom _
+           | Model_input_front.Stored.After_history _ | Model_input_front.Stored.Empty_history )
+           as front) ) ->
       (match seed_of_recorded ~openings ~source:(Turn_record { turn }) front with
        | Ok seed -> Some seed, []
        | Error reason -> None, [ Dropped_seed { turn; front; reason } ])

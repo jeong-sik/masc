@@ -1081,13 +1081,24 @@ type terminal_route_read = Directory_unreadable | File_unreadable | Readable_emp
 let test_fusion_terminal_route_recovery routing () =
   let module F = Patchbay_fusion_receipt in
   let module E = Patchbay_engine in
-  with_chain_env (fun ~env ~sw ~clock:_ ~config ~config_root ~worker:_ ~declare:_ ->
+  with_chain_env ~initial_patch:output_patch (fun ~env ~sw ~clock ~config ~config_root ~worker ~declare:_ ->
+    let read_state () = Fs_compat.load_file (Patchbay_runtime.state_file_path ~config_root)
+        |> Yojson.Safe.from_string |> E.state_of_yojson |> unwrap in
+    await clock (fun () -> List.mem rows_committed (told_reader ~config_root)
+        && E.pending_deliveries (read_state ()) = []);
+    let attach_event, attach_revision = match carried ~config_root with
+      | [item] ->
+          (match member "refs" item with
+           | `List [pointer] -> text "event_id" item, text "revision_digest" pointer
+           | _ -> fail "the installation's rows observation must name its one output")
+      | _ -> fail "expected the installation's original rows observation" in
     let patches = Filename.concat config_root "patches" in
     let first = Filename.concat patches "act-chain.toml" and second = Filename.concat patches "second.toml" in
     let patch enabled keeper = Printf.sprintf
       "[patch]\nname=\"Terminal receiver\"\nenabled=%b\noperator_authority=false\n[[cables]]\nid=\"result\"\nfrom=\"fusion:fixture.out.degraded\"\nto=\"keeper:%s.in.inbox\"\nwake=\"carry\"\n" enabled keeper in
     let ordinary = "\n[[cables]]\nid=\"ordinary\"\nfrom=\"domain:tasks.out.task_submitted\"\nto=\"keeper:ordinary-reader.in.inbox\"\nwake=\"carry\"\n" in
-    let save_routes () = write first (patch true "first-reader" ^ ordinary); write second (patch true "second-reader") in
+    let observation_route = "\n[[cables]]\nid=\"observed\"\nfrom=\"addon:desk/composer.out.rows\"\nto=\"keeper:observation-reader.in.inbox\"\nwake=\"carry\"\n" in
+    let save_routes () = write first (patch true "first-reader" ^ ordinary ^ observation_route); write second (patch true "second-reader") in
     save_routes ();
     let restore,io_failure = match routing with
       | Directory_unreadable ->
@@ -1112,6 +1123,34 @@ let test_fusion_terminal_route_recovery routing () =
          check int "another original receiver remains readable" 1 (List.length scan.active_patches)
      | Invalid_routes -> check bool "known invalid graph remains a policy refusal" true (refused Refused_invalid_graph)
      | Readable_empty | Disabled_routes -> check int "readable configuration has no IO refusal" 0 (List.length scan.refused_patches));
+    let ready_events state =
+      let rec collect deferred events =
+        match E.first_ready_source ~deferred state with
+        | None -> List.rev events
+        | Some source -> collect (source.sequence :: deferred) (source.envelope :: events)
+      in collect [] [] in
+    let observation = if not io_failure then None else begin
+      let instance = Option.get (live_instance config) in
+      let calls = !(worker.observations) in
+      ignore (Runtime.dispatch ~config ~caller:"test" ~access:Lane_addon_sources.Operator_configuration
+        ~operation:Runtime.Observe (`Assoc ["instance_id", `String instance])
+        |> Result.map_error Runtime.error_to_string |> unwrap);
+      let rows () = ready_events (read_state ()) |> List.filter (fun (event:Patchbay_signal.trigger_envelope) ->
+        event.source = Patchbay_first_class.Mod_addon {run_id="desk"; installation_id="composer"}
+        && Patchbay_signal.out_port_matches_fact (Patchbay_first_class.Out_addon_output "rows") event.fact) in
+      await clock (fun () -> rows () <> []);
+      match rows () with
+      | [event] ->
+          check int "one new worker observation committed during the refusal" (calls + 1) !(worker.observations);
+          check bool "the retained observation has its own occurrence" true (event.event_id <> attach_event);
+          (match event.refs with
+           | [{kind=Patchbay_first_class.Addon_output_ref; id="desk/composer:rows"; revision_digest}] ->
+               check bool "the new rows pointer names a different committed revision" true
+                 (revision_digest <> attach_revision)
+           | _ -> fail "the retained worker observation lost its named rows pointer");
+          Some event
+      | _ -> fail "expected exactly one new committed rows observation"
+    end in
     let masc_dir = Workspace.masc_dir config in
     let origin = submitted ~task:"task-route-recovery" ~revision:"unchanged" in
     let revision = Patchbay_signal.envelope_revision_digest origin in
@@ -1122,7 +1161,7 @@ let test_fusion_terminal_route_recovery routing () =
     let _,evidence = F.record_degraded ~masc_dir ~request_id:row.request_id
       ~reason:Fusion_evidence_store.Interrupted_unknown_outcome |> unwrap in
     let phase () = (F.read_receipt ~masc_dir ~request_id:row.request_id |> unwrap |> Option.get).phase in
-    let event_id = row.request_id ^ ":terminal" in
+    let event_id = F.terminal_event_id row.request_id in
     let carries keeper =
       let path = Patchbay_runtime.carry_file_path ~config_root ~keeper_name:keeper |> unwrap in
       if Sys.file_exists path then Fs_compat.load_file path |> Yojson.Safe.from_string
@@ -1131,21 +1170,28 @@ let test_fusion_terminal_route_recovery routing () =
       let compute ~base_dir:_ ~sw:_ ~net:_ ~policy:_ ~invocation:_ = fail "route recovery repeated Fusion models" in
       Patchbay_fusion_host.For_testing.run_once ~config ~sw ~net:(Option.get (Eio_context.get_net_opt ()))
         ~compute ~request_id:row.request_id |> unwrap);
-    List.iter (fun keeper -> check int "no partial terminal delivery" 0 (List.length (carries keeper))) ["first-reader";"second-reader"];
+    List.iter (fun keeper -> check int "no partial delivery of either producer" 0 (List.length (carries keeper)))
+      ["first-reader";"second-reader";"observation-reader"];
     (match io_failure,phase () with
      | true,F.Terminal_pending_emit _ ->
-         let state = Fs_compat.load_file (Patchbay_runtime.state_file_path ~config_root)
-           |> Yojson.Safe.from_string |> E.state_of_yojson |> unwrap in
+         let state = read_state () in
          check int "failed scan stages no partial receiver obligations" 0 (List.length (E.pending_deliveries state));
-         let pending = E.first_source state |> Option.get in
-         check string "the durable original terminal still awaits a routing decision" event_id pending.envelope.event_id
+         let observed = Option.get observation in
+         check (list string) "both original producer occurrences still await a routing decision"
+           (List.sort String.compare [event_id; observed.event_id])
+           (ready_events state |> List.map (fun (event:Patchbay_signal.trigger_envelope) -> event.event_id)
+                               |> List.sort String.compare)
      | false,F.Emitted _ -> ()
      | _ -> fail "routing availability was confused with a deliberate no-route policy");
     (match routing with
      | File_unreadable ->
-         ignore (emit ~config origin);
-         check int "the existing non-Fusion receiver boundary is unchanged" 1 (List.length (carries "ordinary-reader"))
+         (match Patchbay_runtime.emit_trigger ~config origin with
+          | Error error -> check bool "ordinary callers receive the graph read refusal" true
+              (Patchbay_runtime.equal_emit_refusal error.refusal Routing_inputs_unavailable)
+          | Ok _ -> fail "ordinary input routed through a partial graph");
+         check int "ordinary callers also deliver no partial work" 0 (List.length (carries "ordinary-reader"))
      | Directory_unreadable | Readable_empty | Disabled_routes | Invalid_routes -> ());
+    let observe_calls = !(worker.observations) in
     restore ();
     let restart () =
       let recovery = start_recovery ~sw env#process_mgr ~arguments:[row.request_id]
@@ -1158,6 +1204,20 @@ let test_fusion_terminal_route_recovery routing () =
       check int "each original receiver gets one event, known empty decisions never replay" (if io_failure then 1 else 0) (List.length rows);
       List.iter (fun item -> check string "same event after restart" event_id (text "event_id" item)) rows)
       ["first-reader";"second-reader"];
+    check int "recovery never invokes another observation" observe_calls !(worker.observations);
+    Option.iter (fun (event:Patchbay_signal.trigger_envelope) ->
+      match carries "observation-reader" with
+      | [item] ->
+          check string "both restarts deliver the original observation once" event.event_id (text "event_id" item);
+          check bool "the observation retains its original public reference and revision" true
+            (Yojson.Safe.equal (member "refs" item) (member "refs" (E.envelope_to_yojson event)))
+      | _ -> fail "the original observation must reach its own receiver once") observation;
+    (match routing with
+     | File_unreadable ->
+         ignore (emit ~config origin);
+         check (list string) "the caller can reoffer its original input after repair" [origin.event_id]
+           (List.map (text "event_id") (carries "ordinary-reader"))
+     | Directory_unreadable | Readable_empty | Disabled_routes | Invalid_routes -> ());
     let recovered = Fusion_evidence_store.read_terminal ~masc_dir ~run_id:row.request_id () |> unwrap in
     check string "route repair reuses the same evidence revision" evidence.revision_digest recovered.revision_digest)
 

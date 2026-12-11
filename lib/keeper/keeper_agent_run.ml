@@ -1549,13 +1549,186 @@ let run_turn
         ~keeper_name:meta.name
         ~downstream:on_event
     in
+    (* The turn record, assembled in one place for both ways a turn ends. A
+       turn that returns passes what it settled and measured. A turn cut by an
+       exception passes only what it observed before the cut
+       ([write_cut_turn_record] below). What both carry -- above all the
+       accepted start, [response_observed_model_input], which the next turn
+       reads after a restart or a lane switch (RFC-librarian-lifecycle §4.10
+       rule 2) -- is read here from the turn's own cells. *)
+    let usage_unavailable : Turn_record.usage =
+      { input_tokens = None
+      ; output_tokens = None
+      ; cache_creation_input_tokens = None
+      ; cache_read_input_tokens = None
+      ; scope = Runtime_usage_scope.Usage_scope_unavailable
+      ; input_provenance = None
+      }
+    in
+    (* [take_execution_ids] empties the accumulator's committed inline ids,
+       so the first take is kept: a cut that lands after the returning path
+       took them still writes the same list. *)
+    let turn_record_execution_ids_taken = ref None in
+    let turn_record_execution_ids () =
+      match !turn_record_execution_ids_taken with
+      | Some taken -> taken
+      | None ->
+        let trajectory_execution_ids =
+          match trajectory_acc with
+          | None -> []
+          | Some tacc ->
+            (* entries are prepended on record; rev restores call order *)
+            List.rev
+              (List.filter_map
+                 (fun (e : Trajectory.tool_call_entry) ->
+                    Option.map Ids.Execution_id.of_string e.execution_id)
+                 tacc.Trajectory.entries)
+        in
+        let taken =
+          Keeper_run_tools_hook_accumulator.take_execution_ids acc
+            ~trajectory_execution_ids
+        in
+        turn_record_execution_ids_taken := Some taken;
+        taken
+    in
+    let turn_record_blocks () =
+      match Request_evidence.attribution !request_evidence_ref with
+      | Some (attribution : Request_evidence.attribution) ->
+        attribution.prompt_blocks
+      | None -> acc.prompt_blocks
+    in
+    let write_turn_record
+          ~runtime_profile
+          ~selected_model
+          ~finish_reason
+          ~context_window
+          ?provider_context_window
+          ~request_latency_ms
+          ~ttfrc_ms
+          ~raw_trace_run_ref
+          ~usage
+          ~turn_output_tokens
+          ~execution_ids
+          ~blocks
+          ~input_components
+          ~tool_surface_ref
+          ()
+      =
+      let tctx =
+        Keeper_tool_call_log_context.get_turn_context_record
+          ~cell:turn_ctx_cell ()
+      in
+      (* Ground ctx-window/cost in real runtime facts so the
+         dashboard stops fabricating 200K / Claude $3·$15. [context_window]
+         is the keeper-resolved effective budget ([max_context]); pricing
+         comes from the runtime binding retained in the Runtime singleton
+         ([Runtime.pricing_of_runtime_id] projects binding.price_input/output
+         — both option, None when the operator left runtime.toml unset, in
+         which case the dashboard renders absence rather than a default). *)
+      let (price_input_per_million, price_output_per_million) =
+        Runtime.pricing_of_runtime_id runtime_profile
+      in
+      Keeper_turn_record_writer.write
+        ~config
+        ~keeper_name:meta.name
+        ~agent_name:meta.name
+        ~turn_kind
+        ~trace_id
+        ~absolute_turn:manifest_keeper_turn_id
+        ~runtime_profile
+        ~selected_model
+        ~finish_reason
+        ~context_window
+        ?provider_context_window
+        ~price_input_per_million
+        ~price_output_per_million
+        ~request_latency_ms
+        ~ttfrc_ms
+        ~request_wire_observation:
+          (Option.map
+             (fun (evidence : Request_evidence.wire_evidence) ->
+              evidence.wire_observation)
+             (Request_evidence.wire_evidence !request_evidence_ref))
+        ~model_input_window:
+          (Option.map
+             (fun
+               ( (measurement : Turn_record.model_input_measurement)
+               , (observation :
+                   Runtime_model_input_tail_window.window_observation) )
+             ->
+                { Turn_record.transmitted_atoms =
+                    observation
+                      .Runtime_model_input_tail_window.transmitted_atoms
+                ; measurement
+                ; model_input_front =
+                    observation.Runtime_model_input_tail_window.model_input_front
+                })
+             !model_input_window_ref)
+        ~response_observed_model_input:
+          !response_observed_model_input_ref
+        ~refused_model_input:!refused_model_input_ref
+        ~raw_trace_run_ref
+        ~request_observations:(List.rev !request_observations_rev)
+        ~sampling:
+          { temperature = Some temperature
+          ; top_p = Runtime.top_p_of_runtime_id runtime_profile
+          ; max_tokens = None
+          ; enable_thinking = tctx.thinking_enabled
+          }
+        ~usage
+        ~turn_output_tokens
+        ~execution_ids
+        ~blocks
+        ~input_components
+        ~tool_surface_ref
+        ()
+    in
+    (* A turn cut by an exception -- an operator interrupt, a restart's stop,
+       any other cancellation -- never reaches the write the returning path
+       makes, yet the provider may already have accepted its request. Its
+       record keeps what the turn observed and writes the absences the error
+       path writes: no stop reason, usage, latency or context window. It names
+       the requested lane, so it names no model: after a failover the model
+       another lane served would not match it. No raw-trace reference: the cut
+       run never finished, and a strict chat-history read of a reference to an
+       unfinished run would fail. No tool surface and no input
+       components: they cost a blob write and a CPU pass a cut turn does not
+       wait for. How the turn ended is the turn log's to say
+       ([Keeper_turn_log_turn.around]); the record names no outcome. *)
+    let write_cut_turn_record () =
+      write_turn_record
+        ~runtime_profile:runtime_id_string
+        ~selected_model:None
+        ~finish_reason:None
+        ~context_window:
+          (Keeper_turn_record_writer.context_window_of_turn
+             ~turn_budget:max_context `Errored)
+        ~request_latency_ms:None
+        ~ttfrc_ms:None
+        ~raw_trace_run_ref:None
+        ~usage:usage_unavailable
+        ~turn_output_tokens:None
+        ~execution_ids:(turn_record_execution_ids ())
+        ~blocks:(turn_record_blocks ())
+        ~input_components:None
+        ~tool_surface_ref:None
+        ()
+    in
+    (* Set once the returning path has written its record, so a later
+       exception in the turn's tail does not write a second one. *)
+    let turn_record_written = ref false in
     ignore (Keeper_alerting_path.ensure_sandbox_bundle ~config ~meta);
     let keeper_visible_sandbox_root = ctx.workspace_root in
     (* Tool/path confinement stays owned by MASC dispatch. Each filesystem and
        shell operation resolves its concrete target through
        [Keeper_alerting_path] and [Keeper_sandbox_containment]; AGENT_CORE receives no
-       ambient path capability. *)
-    (
+       ambient path capability.
+
+       Every way out of the dispatch and the tail below leaves one turn
+       record. The returning path writes its own; an exception that leaves
+       before that write -- the dispatch cut, or the tail cut before the
+       record was written -- writes the cut turn's record on its way out. *)
+    (match
        (* Section 3: Dispatch — call Keeper_turn_driver.run_named / Agent.run. *)
        let raw_trace = raw_trace_for_dispatch ~config ~meta in
        let turn_result =
@@ -2236,25 +2409,7 @@ let run_turn
           collector. Sampling reads the last agent-core turn's effective values
           from the turn context cell. *)
        let reply_capture =
-        let tctx =
-          Keeper_tool_call_log_context.get_turn_context_record
-            ~cell:turn_ctx_cell ()
-        in
-        let trajectory_execution_ids =
-          match trajectory_acc with
-          | None -> []
-          | Some tacc ->
-            (* entries are prepended on record; rev restores call order *)
-            List.rev
-              (List.filter_map
-                 (fun (e : Trajectory.tool_call_entry) ->
-                    Option.map Ids.Execution_id.of_string e.execution_id)
-                 tacc.Trajectory.entries)
-        in
-        let execution_ids =
-          Keeper_run_tools_hook_accumulator.take_execution_ids acc
-            ~trajectory_execution_ids
-        in
+        let execution_ids = turn_record_execution_ids () in
         let usage : Turn_record.usage =
           match turn_result with
           | Ok
@@ -2295,14 +2450,7 @@ let run_turn
               ~scope:result.usage_scope
               ~usage:result.usage
               ~telemetry:result.inference_telemetry
-          | Ok _ | Error _ ->
-            { input_tokens = None
-            ; output_tokens = None
-            ; cache_creation_input_tokens = None
-            ; cache_read_input_tokens = None
-            ; scope = Runtime_usage_scope.Usage_scope_unavailable
-            ; input_provenance = None
-            }
+          | Ok _ | Error _ -> usage_unavailable
         in
         (* The turn's output rides apart from [usage] only when [usage] is
            the newest request's: then the spend is a client-turn total and
@@ -2372,16 +2520,6 @@ let run_turn
            ([Keeper_execution_receipt.stop_reason_to_string]). Both are
            [None] on the error path (receipt refs unset), never a
            fabricated value. *)
-        (* Ground ctx-window/cost in real runtime facts so the
-           dashboard stops fabricating 200K / Claude $3·$15. [context_window]
-           is the keeper-resolved effective budget ([max_context]); pricing
-           comes from the runtime binding retained in the Runtime singleton
-           ([Runtime.pricing_of_runtime_id] projects binding.price_input/output
-           — both option, None when the operator left runtime.toml unset, in
-           which case the dashboard renders absence rather than a default). *)
-        let (price_input_per_million, price_output_per_million) =
-          Runtime.pricing_of_runtime_id settled_runtime_id
-        in
         (* The names and schema sizes of the surface this request carried.
            [input_components] records what the schemas cost; without this the
            byte total can never be resolved back into which tools it was.
@@ -2459,12 +2597,7 @@ let run_turn
                        })
                     segments))
         in
-        let blocks =
-          match Request_evidence.attribution !request_evidence_ref with
-          | Some (attribution : Request_evidence.attribution) ->
-            attribution.prompt_blocks
-          | None -> acc.prompt_blocks
-        in
+        let blocks = turn_record_blocks () in
         let raw_trace_run_ref =
           let turn_trace_ref =
             match turn_result with
@@ -2550,13 +2683,7 @@ let run_turn
          | Some { wire_system_prompt = None; _ }
          | None -> Keeper_reply_capture.Unobserved
         in
-        Keeper_turn_record_writer.write
-          ~config
-          ~keeper_name:meta.name
-          ~agent_name:meta.name
-          ~turn_kind
-          ~trace_id
-          ~absolute_turn:manifest_keeper_turn_id
+        write_turn_record
           ~runtime_profile:settled_runtime_id
           ~selected_model:!receipt_model_used_ref
           ~finish_reason:
@@ -2567,41 +2694,9 @@ let run_turn
           ?provider_context_window:
             (Option.bind provider_context
                (fun observation -> observation.reported_context_window))
-          ~price_input_per_million
-          ~price_output_per_million
           ~request_latency_ms
           ~ttfrc_ms
-          ~request_wire_observation:
-            (Option.map
-               (fun (evidence : Request_evidence.wire_evidence) ->
-                evidence.wire_observation)
-               (Request_evidence.wire_evidence !request_evidence_ref))
-          ~model_input_window:
-            (Option.map
-               (fun
-                 ( (measurement : Turn_record.model_input_measurement)
-                 , (observation :
-                     Runtime_model_input_tail_window.window_observation) )
-               ->
-                  { Turn_record.transmitted_atoms =
-                      observation
-                        .Runtime_model_input_tail_window.transmitted_atoms
-                  ; measurement
-                  ; model_input_front =
-                      observation.Runtime_model_input_tail_window.model_input_front
-                  })
-               !model_input_window_ref)
-          ~response_observed_model_input:
-            !response_observed_model_input_ref
-          ~refused_model_input:!refused_model_input_ref
           ~raw_trace_run_ref
-          ~request_observations:(List.rev !request_observations_rev)
-          ~sampling:
-            { temperature = Some temperature
-            ; top_p = Runtime.top_p_of_runtime_id settled_runtime_id
-            ; max_tokens = None
-            ; enable_thinking = tctx.thinking_enabled
-            }
           ~usage
           ~turn_output_tokens
           ~execution_ids
@@ -2609,6 +2704,7 @@ let run_turn
           ~input_components
           ~tool_surface_ref
           ();
+        turn_record_written := true;
         prune_raw_traces_after_turn_record ~config ~meta raw_trace;
         (* Retire source-bound invalidations strictly after BOTH the turn
            succeeded AND its receipt committed ([failure_keeps_evidence]).
@@ -2672,7 +2768,24 @@ let run_turn
                  | No_visible_reply); _ }
         | Error _ -> None
        in
-       { receipt_result with reply_capture })
+       { receipt_result with reply_capture }
+     with
+     | settlement -> settlement
+     | exception exn ->
+       let backtrace = Printexc.get_raw_backtrace () in
+       (* Protected: a cancelled fiber cannot write a file, and this record is
+          what the cut keeps. Nothing raised here replaces [exn]: a failed
+          write is logged, and the turn's own exception -- its cancellation
+          included -- is raised again below. *)
+       if not !turn_record_written then
+         Eio.Cancel.protect (fun () ->
+           match write_cut_turn_record () with
+           | () -> ()
+           | exception write_exn ->
+             Log.Keeper.warn ~keeper_name:meta.name
+               "turn record of a cut turn not written: trace=%s turn=%d err=%s"
+               trace_id manifest_keeper_turn_id (Printexc.to_string write_exn));
+       Printexc.raise_with_backtrace exn backtrace)
 with
 | exn when Keeper_registry_types.is_operator_interrupt exn ->
   (* Every delivery shape — bare at the [Switch.run] boundary,

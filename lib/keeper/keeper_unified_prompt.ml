@@ -433,7 +433,7 @@ let format_goals_awaiting_proof (summaries : goal_summary list) : string option 
        ^ "\n\n")
 ;;
 
-(** Each Active Goal's latest review, proof verdict and measurement and this
+(** Each observed Goal's latest transition note, proof verdict and measurement and this
     keeper's held-Task link, one row per Goal named by its id. A measurement is
     recorded, a review lands or a Task is claimed without any Goal event, so
     these rows ride the turn's trailing context instead of the System prompt. *)
@@ -1317,7 +1317,8 @@ let proof_verdict_of_record ~(goal : Goal_store.goal) record =
 
 (* Titles, phases and stored criteria of Goals open to progress or awaiting
    human confirmation. Active-work selection remains in the world observation
-   and Active Goals renderer. The phase rides along so the Goals_awaiting_proof layer can name a
+   and Active Goals renderer. The phase rides along so the
+   Goals_awaiting_proof layer can name a
    [Verifying] goal: the gate must not make the goal read as ordinary open
    work, nor disappear.
 

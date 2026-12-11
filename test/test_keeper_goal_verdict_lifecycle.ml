@@ -199,7 +199,20 @@ let test_proven_awaits_human_without_becoming_active_work () = with_fixture @@ f
   check bool "restored human wait is visible" true (contains wire "Phase: awaiting human confirmation");
   transition ~note:"no longer needed" config goal.id "drop";
   let wire, _, _ = read () in
-  check bool "terminal Goal is not offered" false (contains wire goal.id)
+  check bool "dropped Goal is not offered" false (contains wire goal.id);
+  let completed = create config in
+  commit config completed.id Goals.Proof_proven;
+  let verdict = match Goal_verification.get_record_authoritative config ~goal_id:completed.id with
+    | Ok (Some {completion = Goal_verification.Proof_proven verdict; _}) -> verdict
+    | Ok None | Ok (Some _) -> fail "proven verdict missing before human confirmation"
+    | Error detail -> fail detail in
+  (match Goals.confirm_completion config ~goal_id:completed.id ~operator_id:"operator"
+      ~request_id:verdict.request_id ~verification_run_id:verdict.verification_run_id
+      ~criterion_revision:completed.criterion_revision with
+   | Ok _ -> () | Error error -> fail (Goal_store.write_error_to_string error));
+  phase config completed.id Goal_phase.Completed;
+  let wire, _, _ = read () in
+  check bool "completed Goal is not offered" false (contains wire completed.id)
 
 let () = Alcotest.run "Keeper Goal verdict lifecycle" ["lifecycle", [
   test_case "refuted, pause with note, resume" `Quick test_refutation_survives_pause_note_resume;

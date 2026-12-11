@@ -4947,7 +4947,7 @@
 (test
  (name test_lane_addon_declaration)
  (modules test_lane_addon_declaration lane_webhook_ingress_cases)
- (libraries masc_test_deps masc.fusion_core masc.server masc.patchbay masc.patchbay_stage digestif base64 bigstringaf httpun str eio eio_main yojson unix))
+ (libraries masc_test_deps masc.fusion_core masc.server masc.patchbay masc.patchbay_stage masc_schedule digestif base64 bigstringaf httpun str eio eio_main yojson unix))
 
 (test
  (name test_lane_addon_composition)

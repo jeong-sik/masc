@@ -205,8 +205,9 @@ let rec drain ~config ~accept =
       (match accept row with
        | Ok () ->
           let* () = with_db ~config ~mode:Acknowledge ~missing:() (fun db ->
-            execute db ~operation:"acknowledge webhook source"
-              "UPDATE observations SET accepted=1 WHERE event=? AND receipt=?" [text row.event_id;text row.receipt])
+            let* () = execute db ~operation:"acknowledge webhook source"
+              "UPDATE observations SET accepted=1 WHERE event=? AND receipt=?" [text row.event_id;text row.receipt] in
+            if Sqlite3.changes db=1 then Ok () else Error (Storage_error "original webhook receipt missing at acknowledgement"))
             |> Result.map_error error_to_string in
           drain ~config ~accept
        | Error detail ->

@@ -1115,20 +1115,25 @@ let test_carry_receipt_arriving_mid_turn_waits () =
   check_lines "the turn consumed only what it carried"
     [ task_line "task-2" ] (pending_lines ~config "gamma")
 
-(* These scenarios start with a known empty fleet, then add its first member.
-   An absent or unreadable declaration directory is unknown and must retain
-   the source instead of committing an empty roster. *)
-let declare_empty_keeper_roster ~base_path =
-  mkdir_p (Config_dir_resolver.keepers_dir_for_base_path ~base_path);
-  match Masc.Keeper_types_profile.read_available_keeper_profile_snapshot ~base_path with
-  | None -> Alcotest.fail "the fixture did not establish a readable fleet directory"
-  | Some snapshot ->
-      Alcotest.(check (list string)) "the declared fleet is authoritatively empty" []
-        (Masc.Keeper_types_profile.snapshot_configured_keeper_names snapshot)
+(* Match a fresh server's configuration creation authority. Bare Workspace.init
+   owns state/runtime directories, not configuration provisioning. The normal
+   refilled root establishes an empty declaration roster without seeding Keepers. *)
+let bootstrap_empty_keeper_roster ~base_path =
+  match Server_bootstrap_maintenance.with_initial_configuration ~base_path
+      ~fresh_root:Server_bootstrap_maintenance.Refilled
+      (fun ~runtime_config_path:_ ->
+        ignore (Workspace.init (Workspace.default_config base_path) ~agent_name:None);
+        match Masc.Keeper_types_profile.read_available_keeper_profile_snapshot ~base_path with
+        | None -> Alcotest.fail "server bootstrap did not establish a readable fleet directory"
+        | Some snapshot ->
+            Alcotest.(check (list string)) "the bootstrapped fleet is authoritatively empty" []
+              (Masc.Keeper_types_profile.snapshot_configured_keeper_names snapshot)) with
+  | Ok () -> ()
+  | Error detail -> Alcotest.fail detail
 
 let test_delayed_carry_on_same_named_cable_in_another_patch () =
   with_workspace @@ fun ~base_path ~config_root ~config ->
-  declare_empty_keeper_roster ~base_path;
+  bootstrap_empty_keeper_roster ~base_path;
   let keeper = "reviewer" in
   let cable to_ = carry_cable ~id:"review" ~from:"domain:tasks.out.task_submitted" ~to_ in
   write_raw (Filename.concat (Filename.concat config_root "groups") "reviewers.toml")
@@ -1199,7 +1204,7 @@ let test_carry_file_missing_or_unreadable () =
 
 let test_two_tasks_wait_for_group_and_survive_a_failed_carry_turn () =
   with_workspace @@ fun ~base_path ~config_root ~config ->
-  declare_empty_keeper_roster ~base_path;
+  bootstrap_empty_keeper_roster ~base_path;
   write_raw (Filename.concat (Filename.concat config_root "groups") "reviewers.toml")
     {|[group]
 name = "Reviewers"
@@ -1249,6 +1254,65 @@ instructions = "Review"
     (pending_receipt_ids ~config_root keeper);
   Alcotest.(check int) "group carry produced no active wake" 0 (schedule_count config)
 ;;
+
+let test_runtime_only_bootstrap_routes_empty_registered_fleet () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let runtime_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
+  (match Server_runtime_config_root_bootstrap.place_embedded_runtime_toml ~path:runtime_path with
+   | Ok _ -> () | Error _ -> Alcotest.fail "the auth-bootstrap runtime declaration was not placed");
+  let declarations = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  (match Server_bootstrap_maintenance.with_initial_configuration ~base_path
+      ~fresh_root:Server_bootstrap_maintenance.Refilled
+      (fun ~runtime_config_path:_ -> ignore (Workspace.init config ~agent_name:None)) with
+   | Ok () -> () | Error detail -> Alcotest.fail detail);
+  Alcotest.(check bool) "an existing runtime-only root is not silently scaffolded" false
+    (Sys.file_exists declarations);
+  write_raw (Filename.concat (Filename.concat config_root "groups") "reviewers.toml")
+    "[group]\nname=\"Reviewers\"\n";
+  write_carry_patch ~config_root ~name:"empty-registration" [
+    carry_cable ~id:"created" ~from:"domain:tasks.out.task_created"
+      ~to_:"group:reviewers.in.dispatch_one" ];
+  let gid = Result.get_ok (Patchbay_first_class.validate_slug "reviewers") in
+  let state () = read_raw (Patchbay_runtime.state_file_path ~config_root)
+    |> Yojson.Safe.from_string |> Patchbay_engine.state_of_yojson |> Result.get_ok in
+  Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[] (fun accounts ->
+    let trusted = Result.get_ok (Authz_zone.read accounts.zone) in
+    let keepers = (trusted :> Authz_zone.snapshot).state.keepers in
+    Alcotest.(check bool) "both registration namespaces are empty" true
+      (Authz_keeper_state.operator_engine_names keepers = [] && Authz_keeper_state.all keepers = []);
+    let previous = Atomic.get Workspace_hooks.observe_task_created_fn in
+    Atomic.set Workspace_hooks.observe_task_created_fn
+      (Patchbay_runtime.chain_task_created (fun _ ~created_by:_ ~task_id:_ ~goal_id:_ -> ()));
+    Fun.protect ~finally:(fun () -> Atomic.set Workspace_hooks.observe_task_created_fn previous) (fun () ->
+      let create title = match Workspace.add_task_with_result config ~title ~priority:2 ~description:"" with
+        | Ok task -> task.Workspace.task_id | Error error -> Alcotest.fail (Workspace.add_task_error_to_string error) in
+      let first = create "Wait for the installation's first Keeper" in
+      Alcotest.(check (list string)) "the real Task reaches known-empty group custody" [first]
+        (Patchbay_engine.group_inbox (state ()) ~group_id:gid
+         |> List.map (fun (item : Patchbay_engine.group_inbox_item) -> item.envelope.subject_key));
+      Alcotest.(check bool) "empty registration required no invented directory" false (Sys.file_exists declarations);
+      Masc_test_rbac_fixture.register_operator_keeper accounts "reviewer";
+      write_raw (Filename.concat declarations "reviewer.toml")
+        "[keeper]\nname=\"reviewer\"\ngroup=\"reviewers\"\ninstructions=\"Review\"\n";
+      Patchbay_runtime.on_keeper_idle ~config ~now:t0 ~keeper_name:"reviewer" ();
+      let delivered_tasks () = read_carry_items (carry_path ~config_root "reviewer")
+        |> List.map (fun entry -> json_string (json_member "subject_key" entry)) in
+      Alcotest.(check (list string)) "the first registered Keeper receives the original Task" [first] (delivered_tasks ());
+      Alcotest.(check bool) "the original group item was handed off" true
+        (Patchbay_engine.group_inbox (state ()) ~group_id:gid = []);
+      let saved = declarations ^ ".saved" in
+      Unix.rename declarations saved;
+      let second = Fun.protect ~finally:(fun () -> Unix.rename saved declarations) (fun () ->
+        ignore (Workspace.init config ~agent_name:None);
+        Alcotest.(check bool) "reinit does not recreate an established missing fleet" false (Sys.file_exists declarations);
+        let second = create "Retain work while the registered fleet is unavailable" in
+        (match Patchbay_engine.first_source (state ()) with
+         | Some source -> Alcotest.(check string) "registered membership uncertainty preserves the actual source" second source.envelope.subject_key
+         | None -> Alcotest.fail "a disappeared registered fleet was treated as empty");
+        second) in
+      Result.get_ok (Patchbay_runtime.retry_pending_deliveries ~config);
+      Alcotest.(check (list string)) "restoring the established roster delivers the exact held Task once"
+        [first;second] (delivered_tasks ())))
 
 let test_membership_change_releases_exhausted_group () =
   with_workspace @@ fun ~base_path ~config_root ~config ->
@@ -3171,6 +3235,8 @@ let () =
             test_carry_file_missing_or_unreadable
         ; Alcotest.test_case "different tasks on one cable survive a failed carry turn"
             `Quick test_two_tasks_wait_for_group_and_survive_a_failed_carry_turn
+        ; Alcotest.test_case "runtime-only bootstrap uses the trusted empty Keeper registration"
+            `Quick test_runtime_only_bootstrap_routes_empty_registered_fleet
         ; Alcotest.test_case "membership change settles an exhausted group through the real receivers" `Quick
             test_membership_change_releases_exhausted_group
         ; Alcotest.test_case "on_keeper_idle drains durable group inbox" `Quick

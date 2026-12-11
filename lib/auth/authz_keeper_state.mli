@@ -50,6 +50,9 @@ type engine_owner =
 
 val empty : t
 
+(** True when the installation has zero registered Keepers across both owner kinds. *)
+val is_empty : t -> bool
+
 (** The owner registered for an installation-wide engine name. [None] means
     the name has no Keeper record, or is invalid. *)
 val engine_owner : t -> string -> engine_owner option

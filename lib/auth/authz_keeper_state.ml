@@ -37,6 +37,7 @@ type t =
   }
 
 let empty = { keepers = Keeper_map.empty; by_engine_name = Engine_name_map.empty }
+let is_empty t = Engine_name_map.is_empty t.by_engine_name
 let find t ~owner keeper_id = Keeper_map.find_opt (owner, keeper_id) t.keepers
 
 let engine_owner t raw_name =

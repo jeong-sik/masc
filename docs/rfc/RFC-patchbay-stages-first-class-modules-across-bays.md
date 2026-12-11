@@ -108,6 +108,7 @@ type module_addr =
 | 그 밖의 사실 | 출처 하나 |
 
 - `G(K)` 는 그 사건을 라우팅할 때 읽은 그룹 명단에서 정한다. 그룹에 속하지 않은 Keeper 는 그룹 주소가 없다.
+- 다중 계정 설치의 권한 원장이 운영자 Keeper와 개인 Keeper 모두 0명임을 확인하면, 선언 디렉터리가 아직 없어도 유효한 그룹의 명단은 비어 있다. `dispatch_one`은 첫 구성원이 올 때까지 원래 사건을 그룹 대기함에 둔다. 등록된 Keeper가 있고 선언 디렉터리를 읽을 수 없으면 그 명단이 필요한 사건을 보관하고 복구 후에 전달한다.
 - `task_created` 의 `K` 는 Task 를 만든 이(`created_by`)다. 만든 이가 없는 Task 는 `domain:tasks` 에서만 들린다. 사건은 만들 때 잡은 잠금이 모두 풀린 뒤에 나간다. backlog 잠금과, Goal 아래에서 만들면 Goal 저장소 잠금까지다. 패치베이가 실패해도 Task 는 만들어진다. Goal 아래에서 만든 Task 의 사건은 그 Goal 을 가리키는 `goal` 포인터를 함께 싣는다. 그 뒤의 Task 사건과 판정도 Task 가 연결된 Goal 을 가리킨다(§2.3).
 - 판정의 `P` 는 판정 hook 이 받는 `producer` 다. 판정을 내린 주체(검증 실행, 운영자)는 지금처럼 `actor` 로 남는다.
 - 거절된 작업의 producer Keeper 는 케이블 없이도 깨어난다. 내장 durable 전달이 거절을 그 Keeper 큐에 먼저 넣는다(`lib/completion_authority_wakeup.mli:1-8`). 이 길은 그대로 둔다. `keeper:P.out.verdict_*` 는 그 밖의 반응에 쓴다. 예: 그룹이나 다른 Keeper 를 깨운다.

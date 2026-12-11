@@ -377,15 +377,20 @@ let preload_routing_rosters ~(config : Workspace.config) ~patches =
   | [] -> [], (fun ~group_id:_ _ -> ()), ignore
   | _ :: _ ->
   let config_root = config_root_of config in
-  let admitted = match Runtime_account_access.keeper_access_environment () with
-    | No_keeper_access -> (fun _ -> false)
-    | Test_operator_access -> (fun _ -> true)
+  let admitted, registered_empty = match Runtime_account_access.keeper_access_environment () with
+    | No_keeper_access -> (fun _ -> false), false
+    | Test_operator_access -> (fun _ -> true), false
     | Multi_account_zone zone ->
         (match Authz_zone.read zone with
-         | Error _ -> (fun _ -> true)
-         | Ok trusted -> (fun keeper -> match Runtime_account_access.trusted_engine_keeper_admission trusted keeper with
-             | Registered_operator_keeper | Active_person_keeper _ | Authz_uncertain -> true
-             | Owner_disabled _ | Unregistered_keeper -> false)) in
+         | Error _ -> (fun _ -> true), false
+         | Ok trusted ->
+             let state = (trusted :> Authz_zone.snapshot).state in
+             let registered_empty = match state.mode with
+               | Authz_mode_state.Multi_account _ -> Authz_keeper_state.is_empty state.keepers
+               | Not_bootstrapped | Off _ -> false in
+             (fun keeper -> match Runtime_account_access.trusted_engine_keeper_admission trusted keeper with
+                | Registered_operator_keeper | Active_person_keeper _ | Authz_uncertain -> true
+                | Owner_disabled _ | Unregistered_keeper -> false), registered_empty) in
   let group_scan = try Keeper_group_config.scan_dir ~config_root with
     | (Sys_error _ | Unix.Unix_error _ | Eio.Io _) as exn ->
         {Keeper_group_config.groups=[];invalid_files=[];dir_error=Some (Printexc.to_string exn)} in
@@ -424,7 +429,11 @@ let preload_routing_rosters ~(config : Workspace.config) ~patches =
       end;
       [])) in
   let require_roster gid =
-    if group_exists gid then begin
+    (* Auth bootstrap may legitimately publish runtime.toml before any Keeper
+       declaration directory exists. The same trusted registration snapshot
+       proves an empty admitted roster only before any Keeper is registered.
+       A missing established fleet or an uncertain log remains unknown. *)
+    if group_exists gid && not registered_empty then begin
       let snapshot = require_routing_input snapshot in
       Keeper_types_profile.snapshot_configured_keeper_names snapshot
       |> List.filter admitted

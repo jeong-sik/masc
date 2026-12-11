@@ -217,8 +217,9 @@ let told_reader ~config_root =
 
 (* The completion carries the act's output and, after it, the Task the act
    answered, so a Join keys it under that Task. *)
-let completion ~task =
-  [ "composed-tells-reader", [ "addon_output", "desk/composer:act:compose"; "task", task ] ]
+let completion_for subject =
+  [ "composed-tells-reader", [ "addon_output", "desk/composer:act:compose"; subject ] ]
+let completion ~task = completion_for ("task", task)
 let rows_committed = "rows-tell-reader", [ "addon_output", "desk/composer:rows" ]
 let delivery = list (pair string (list (pair string string)))
 
@@ -1021,7 +1022,8 @@ let test_tls_receiver_commits_before_lane_acceptance () =
     Patchbay_runtime.recover_addon_acts ~config;
     check int "one actual POST per committed Task or Goal" 2 (List.length !observed);
     check int "the package did not send anything" 0 (List.length !(worker.calls));
-    check delivery "each confirmed POST reached the downstream cable" (completion @ completion)
+    check delivery "each confirmed POST reached the downstream cable"
+      (completion ~task:task.subject_key @ completion_for ("goal", goal.subject_key))
       (told_reader ~config_root))
 
 let test_plugin_export_without_action_tool () =
@@ -1045,7 +1047,7 @@ max_reply_bytes=65536
       let request_id = fire config envelope in
       await clock (fun () -> ledger config request_id = Confirmed);
       ignore (check_posted ~key:fixture_key ~request_id envelope posts);
-      check delivery "the selected completion rang through the cable" completion (told_reader ~config_root);
+      check delivery "the selected completion rang through the cable" (completion ~task:envelope.subject_key) (told_reader ~config_root);
       check int "there is no package action tool to execute" 0 (List.length !(worker.calls));
       let instance_id = Option.get (live_instance config) in
       let other = obj ["instance_id",str instance_id;"expected_incarnation",str instance_id;

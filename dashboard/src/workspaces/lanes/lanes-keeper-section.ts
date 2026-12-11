@@ -27,6 +27,11 @@ export interface KeeperSectionProps {
    * waiting queue, and the Tasks. Only then does a section without cards say nobody works.
    */
   readonly cardsRead: boolean
+  /**
+   * True until the first read of those sources in this session ended, each answering or one failing: a section
+   * without cards then says it is reading.
+   */
+  readonly cardsReading: boolean
   /** False while the Goals are loading or could not be read: the Goal pill then says nothing. */
   readonly goalsRead: boolean
   /** When the turns were read and whether that read is current, for the elapsed time of a running turn. */
@@ -181,9 +186,9 @@ export function KeeperSection(props: KeeperSectionProps) {
       </header>
       ${visible.length > 0
         ? html`<div className="ln-spotlight-grid">${visible.map(renderCard)}</div>`
-        : props.cardsRead && html`
-            <p className="ap-muted" data-testid="lanes-keepers-quiet">지금 턴을 돌거나 일을 쥔 Keeper가 없어요.</p>
-          `}
+        : props.cardsRead
+          ? html`<p className="ap-muted" data-testid="lanes-keepers-quiet">지금 턴을 돌거나 일을 쥔 Keeper가 없어요.</p>`
+          : props.cardsReading && html`<p className="ap-muted" data-testid="lanes-keepers-reading">Keeper를 읽는 중…</p>`}
     </section>
   `
 }

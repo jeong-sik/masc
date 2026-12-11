@@ -5,6 +5,8 @@
 
 import { html } from '../../lib/html'
 import { shortIdentifier } from '../../lib/short-id'
+import { LaneAddonCategoryTitled } from '../../shell/lane-addon-category-glyph'
+import { readLaneAddonCategory } from '../../shell/lane-addon-menu'
 import { useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { formatTimeHms } from '../../lib/format-time'
 import { DECLARATION_STATE_LABEL } from './addon-configuration'
@@ -217,7 +219,9 @@ function ModulePanel(props: { readonly module: RackModule; readonly selected: bo
         <span>${LAMP_LABEL[module.lamp]}</span>
         ${module.openAsks > 0 && html`<span className="rack-module-ask">질문 ${module.openAsks}</span>`}
       </span>
-      <span className="rack-module-title">${module.title}</span>
+      <span className="rack-module-title">
+        <${LaneAddonCategoryTitled} category=${readLaneAddonCategory(module.uiCategory)} says=${true}>${module.title}<//>
+      </span>
       ${module.title !== module.id && html`<span className="rack-module-id mono">${module.id}</span>`}
       <span className="rack-module-jacks">
         ${wiring !== null
@@ -472,7 +476,7 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
   return html`
     <section className="wka-card rack-facts" aria-label=${`${module.title} 모듈`} data-testid="addon-module-facts" data-lamp=${module.lamp}>
       <div className="wka-h">
-        <h3>${module.title}</h3>
+        <h3><${LaneAddonCategoryTitled} category=${readLaneAddonCategory(module.uiCategory)} says=${true}>${module.title}<//></h3>
         <span className="rack-module-top"><span className="rack-lamp" aria-hidden="true"></span>${LAMP_LABEL[module.lamp]}</span>
       </div>
       ${module.reasons.map((reason, idx) => html`<div key=${idx} className="rack-reason">${reason}</div>`)}

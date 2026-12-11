@@ -1,0 +1,32 @@
+.lane-addon-category-glyph {
+  display: inline-flex;
+  color: var(--fg-2);
+}
+
+/* The glyph follows the size of the text it sits in. */
+.lane-addon-category-glyph svg {
+  width: 1.1em;
+  height: 1.1em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.lane-addon-category-titled {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-1);
+}
+
+/* One line tall with the glyph in its middle, so the glyph sits on the title's first line. */
+.lane-addon-category-titled > .lane-addon-category-glyph {
+  flex: none;
+  align-items: center;
+  height: 1lh;
+}
+
+.lane-addon-category-titled-text {
+  min-width: 0;
+}

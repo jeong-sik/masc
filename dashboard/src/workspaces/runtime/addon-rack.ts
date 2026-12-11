@@ -314,6 +314,12 @@ function lampOf(line: DeclarationLine | null, live: LaneAddonInstanceRow | null,
   return workerHidden ? 'on' : 'off'
 }
 
+/** The category a worker's package declares, as the instance row carries it; null when it declares none. */
+function packageCategory(record: LaneAddonInstanceRow | null): string | null {
+  const category = record?.package?.ui_category
+  return typeof category === 'string' ? category : null
+}
+
 function moduleOf(
   identity: {
     readonly id: string
@@ -345,7 +351,7 @@ function moduleOf(
     workerHidden,
     runId: record?.run_id ?? declaration?.run_id ?? null,
     wiring: record !== null ? decodeWiring(record) : declaration !== null ? decodeDeclarationWiring(declaration) : null,
-    uiCategory: declaration?.ui_category ?? null,
+    uiCategory: declaration !== null ? declaration.ui_category : packageCategory(record),
     openAsks: installationId === null ? 0 : asks.filter((ask) => ask.declaration_id === installationId).length,
     pastRecords: installationId === null
       ? 0

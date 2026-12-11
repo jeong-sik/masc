@@ -694,6 +694,8 @@ export interface LaneAddonInstanceRow {
     readonly model_access?: unknown
     readonly web_search?: unknown
     readonly service?: unknown
+    /** Absent when the package declares no category. */
+    readonly ui_category?: unknown
   }
   /** The binding the worker was attached with; parsed by the rack model. */
   readonly binding?: unknown

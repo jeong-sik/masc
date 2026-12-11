@@ -40,6 +40,12 @@ scripts/install-radio-dj-lane.py --base-path ~/work --catalog ~/Music/radio/trac
 
 **Lanes → Add-ons → Keeper Radio DJ**에서 설치 상태를 확인합니다. 방송 시작·제어는 MASC가 인증한 `--keeper`와 비공개 운영자에게 열립니다. 브라우저 플레이어가 필요한 방송은 MASC 서버가 실행되는 Mac에서 청취 주소를 엽니다. 주소는 해당 방송 세션에만 유효합니다.
 
+### ElevenLabs 방송 음성
+
+ElevenLabs에서 목소리의 **Voice ID**를 복사하고 TTS 권한이 있는 API 키를 Mac의 비공개 파일에 저장합니다. `chmod 600 "$key_file"`로 권한을 맞춥니다. 기존 설치 옵션에 `--elevenlabs-key-file "$key_file" --elevenlabs-voice-id "$voice_id"`를 넣고 `--voice` 옵션은 빼세요. 기존 설치라면 `--write` 없이 준비한 선언을 운영자 편집기에 적용합니다.
+
+방송 멘트는 `eleven_multilingual_v2`로 합성하고, Mac에서 음성이 끝나면 다음 곡을 시작합니다. 합성할 때 ElevenLabs에 멘트 텍스트를 전송합니다. 목소리를 바꾸려면 새 Voice ID로 선언을 다시 준비합니다. [ElevenLabs TTS API](https://elevenlabs.io/docs/api-reference/text-to-speech/convert)
+
 ### 음악 서비스
 
 - **YouTube**. 영상 링크를 보내고 Keeper가 돌려준 청취 페이지를 엽니다. 연결 버튼을 누른 뒤 화면에 나타난 공식 플레이어 안에서 재생을 시작합니다. 영상이 끝나면 다음 멘트가 시작됩니다. 탭을 옮기거나 영상의 절반 넘게 화면 밖으로 나가면 일시정지합니다. 청취 페이지로 돌아와 재생을 다시 누르면 이어집니다. [YouTube IFrame Player API](https://developers.google.com/youtube/iframe_api_reference)
@@ -68,7 +74,7 @@ mkdir -p "$soloist_dir/data"
 - “오늘은 저녁 산책을 주제로 멘트하고 앰비언트 두 곡 틀어 줘.”
 - “다음 곡 틀어 줘.” 또는 “방송 끝내 줘.”
 
-Keeper 채팅에서 **마이크**를 누르고 브라우저의 마이크 권한을 허용하세요. 말한 뒤 **녹음 완료**를 누르면 전사된 텍스트가 채팅 입력란에 들어갑니다. 내용을 확인한 뒤 전송하세요. 이미 녹음한 파일은 **음성 파일 전사**로 열 수 있습니다. Keeper의 대화 답변은 `keeper_voice_speak`를 사용합니다. 라디오 방송 멘트는 로컬 TTS로 음악과 같은 출력에서 차례대로 재생됩니다. [Voice Runbook](../../docs/VOICE-RUNBOOK.md)의 STT/TTS 설정을 따릅니다. 채팅에 도구 승인 카드가 나타나면 승인 후 대화가 이어집니다.
+Keeper 채팅에서 **마이크**를 누르고 브라우저의 마이크 권한을 허용하세요. 말한 뒤 **녹음 완료**를 누르면 전사된 텍스트가 채팅 입력란에 들어갑니다. 내용을 확인한 뒤 전송하세요. 이미 녹음한 파일은 **음성 파일 전사**로 열 수 있습니다. Keeper의 대화 답변은 `keeper_voice_speak`를 사용합니다. 채팅에 도구 승인 카드가 나타나면 승인 후 대화가 이어집니다. [Voice Runbook](../../docs/VOICE-RUNBOOK.md)
 
 ### 요일별 편성
 

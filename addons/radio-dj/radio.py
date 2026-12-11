@@ -18,6 +18,7 @@ import time
 import tomllib
 
 from protocol import InvalidInput, object_value, stable_id
+from elevenlabs_player import ElevenLabsVoice
 from listener import Listener, Result
 from media import Provider, ProviderTrack, provider_track
 
@@ -156,12 +157,26 @@ class Speech:
 Segment = Speech | Track
 
 
+def speech_voice(mac_voice: str | None, key_file: Path | None, voice_id: str | None):
+    if key_file is None and voice_id is None:
+        return mac_voice
+    if mac_voice is not None or key_file is None or voice_id is None:
+        raise InvalidInput("Use --elevenlabs-key-file and --elevenlabs-voice-id together in place of --voice")
+    return ElevenLabsVoice(key_file, voice_id)
+
+
 class MacPlayer:
-    def __init__(self, voice: str | None):
-        say = shutil.which("say", path=os.defpath)
+    def __init__(self, voice: str | ElevenLabsVoice | None):
         afplay = shutil.which("afplay", path=os.defpath)
-        if say is None or afplay is None:
-            raise InvalidInput("Radio DJ requires the macOS say and afplay players")
+        if afplay is None:
+            raise InvalidInput("Radio DJ requires the macOS afplay player")
+        self.afplay = afplay
+        if isinstance(voice, ElevenLabsVoice):
+            self.speech = voice.command(afplay)
+            return
+        say = shutil.which("say", path=os.defpath)
+        if say is None:
+            raise InvalidInput("Radio DJ requires macOS say for local speech")
         if voice is not None:
             try:
                 listing = subprocess.check_output([say, "-v", "?"], text=True)
@@ -171,8 +186,7 @@ class MacPlayer:
                      if len(parts := line.split("#", 1)[0].rsplit(maxsplit=1)) == 2]
             if voice.casefold() not in names:
                 raise InvalidInput("Choose an installed voice from say -v '?'")
-        self.say = [say, "-f", "-"] if voice is None else [say, "-v", voice, "-f", "-"]
-        self.afplay = afplay
+        self.speech = [say, "-f", "-"] if voice is None else [say, "-v", voice, "-f", "-"]
 
     def start(self, segment: Segment, catalog: Catalog):
         stdio = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
@@ -181,7 +195,7 @@ class MacPlayer:
                 with tempfile.TemporaryFile() as speech:
                     speech.write(value.encode("utf-8"))
                     speech.seek(0)
-                    return subprocess.Popen(self.say, stdin=speech, **stdio)
+                    return subprocess.Popen(self.speech, stdin=speech, **stdio)
             case Track():
                 return subprocess.Popen([self.afplay, str(catalog.audio_path(segment))],
                                         stdin=subprocess.DEVNULL, **stdio)

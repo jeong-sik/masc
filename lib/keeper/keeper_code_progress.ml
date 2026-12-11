@@ -460,14 +460,24 @@ let recover ~config =
         | Ok () -> () | Error error -> report error) rows
 let install_recovery () =
   Patchbay_runtime.install_code_source_recovery (fun ~config ->
-    match Eio_context.get_root_switch_opt () with
-    | None -> ()
-    | Some sw ->
+    let schedule sw spawn =
+      Eio.Switch.check sw;
       if acquire_recovery config.Workspace.base_path then
-        try Eio.Fiber.fork ~sw (fun () ->
-          Fun.protect ~finally:(fun () -> release_recovery config.base_path) (fun () ->
-            Eio.Fiber.yield (); recover ~config))
-        with Eio.Cancel.Cancelled _ as error -> release_recovery config.base_path; raise error)
+        try
+          Eio.Switch.check sw;
+          spawn (fun () ->
+            Fun.protect ~finally:(fun () -> release_recovery config.base_path) (fun () ->
+              Eio.Fiber.yield (); recover ~config))
+        with
+        | Eio.Cancel.Cancelled _ as error -> release_recovery config.base_path; raise error
+        | error -> release_recovery config.base_path;
+          Log.Keeper.warn "code source recovery could not start: %s" (Printexc.to_string error) in
+    match Eio_context.get_owner_root_switch_opt () with
+    | Some sw -> schedule sw (fun work -> Eio.Fiber.fork ~sw work)
+    | None ->
+      match Eio_context.get_root_switch_opt (),Eio_context.owner_post () with
+      | Some sw,Some post -> schedule sw post
+      | Some _,None | None,_ -> ())
 module For_testing = struct
   let observe_host ~root ~keeper_name ~before =
     let initial = observe_paths (budgeted host_raw) (fun () -> scan_host root) in

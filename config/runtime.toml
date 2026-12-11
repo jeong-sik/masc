@@ -80,13 +80,15 @@ crash_persist_drain_interval_sec = 2.0
 # silent or its connection dropped, before the input runs again from its
 # start, above 0. A chat operation that saved no tool result before the stall
 # waits the same time; one that saved some resumes from its checkpoint
-# instead.
+# instead. A chat operation that resumed its checkpoint and could not open a
+# connection to the provider waits the same time on that checkpoint again.
 stall_retry_interval_sec = 10.0
 # Times the input runs again after that wait, from 0 to 1000; 0 keeps the
 # plain cadence for a heartbeat turn and ends a stalled chat operation as
 # failed. A heartbeat turn counts in a row and a turn that finishes resets the
 # count; a chat operation counts its own restarts, which a server restart
-# keeps.
+# keeps. A chat operation waiting on its checkpoint is not a restart and is
+# not counted.
 stall_retry_max = 10
 # Largest batch one Keeper cycle processes, from 10 to 2000.
 batch_limit = 200

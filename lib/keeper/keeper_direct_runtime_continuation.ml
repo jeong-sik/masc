@@ -168,14 +168,29 @@ let consume ~base_path ~keeper_name ~operation_id admission =
   Owner.resume_direct_runtime_retry ~base_path ~keeper_name ~operation_id
     ~observed:admission.observed |> owner_result
 
-(* A deferred chat retry is claimable when the next dispatch the heartbeat
-   would make is (RFC-provider-path-rest §3.4). Both lanes read
+(* When a deferred chat retry becomes claimable, and what holds it until then.
+   A retry is claimable when the next dispatch the heartbeat would make is
+   (RFC-provider-path-rest §3.4). Both lanes read
    [Keeper_turn_driver.next_dispatch_after_failure], so they answer one failure
    the same way: a suffix whose walk head serves is claimable now; a resting
-   head keeps the retry until its release. Claiming a
-   retry on a resting path re-issues a refused call in a tight loop (the chat
-   lane retry storm of the 2026-09-10 drain investigation). *)
-let retry_not_before ?keeper_name ~now (lane : Keeper_turn_driver.deferred_runtime_lane) =
+   head keeps the retry until its release ([After_path_rest]), and the Owner
+   re-reads that rest while the retry cools. Claiming a retry on a resting path
+   re-issues a refused call in a tight loop (the chat lane retry storm of the
+   2026-09-10 drain investigation).
+   A connection that did not open marks no path (#38403), so the walk head
+   still serves after it. When that head is the runtime that could not
+   connect, the retry waits the stall retry interval, the wait the heartbeat
+   lane takes after the same failure with no suffix to hand over
+   ([After_stall_interval]). No path standing releases it early: the path
+   never received the request, so its standing says nothing about this
+   host's network. A suffix whose head is another candidate is claimable at
+   once, as the heartbeat lane continues on it. *)
+type retry_start =
+  | Claimable_now
+  | After_path_rest of float
+  | After_stall_interval of float
+
+let retry_start ?keeper_name ~now (lane : Keeper_turn_driver.deferred_runtime_lane) =
   let route =
     Keeper_runtime_failure_route.route_of_error
       ~boundary:Keeper_runtime_failure_route.Agent_core_execution
@@ -189,9 +204,20 @@ let retry_not_before ?keeper_name ~now (lane : Keeper_turn_driver.deferred_runti
       ~assignment_id:lane.assignment_id
       (Some lane)
   with
-  | None | Some (Keeper_turn_driver.Dispatch_now { runtime_id = _ }) -> None
   | Some (Keeper_turn_driver.Wait_until { release_at; waiting_on = _; basis = _ }) ->
-    Some release_at
+    After_path_rest release_at
+  | Some (Keeper_turn_driver.Dispatch_now { runtime_id }) ->
+    if Keeper_runtime_failure_route.route_connection_not_opened route
+       && String.equal runtime_id lane.failed_runtime_id
+    then
+      After_stall_interval
+        (now +. Env_config_keeper.KeeperKeepalive.stall_retry_interval_sec ())
+    else Claimable_now
+  | None -> Claimable_now
+
+let not_before_of_start = function
+  | Claimable_now -> None
+  | After_path_rest at | After_stall_interval at -> Some at
 
 let defer ~base_path ~keeper_name ~operation_id ~session_dir ~session_id ~dispatch_snapshot
     (lane : Keeper_turn_driver.deferred_runtime_lane) =
@@ -201,7 +227,8 @@ let defer ~base_path ~keeper_name ~operation_id ~session_dir ~session_id ~dispat
     |> Result.map ignore
     |> Result.map_error (fun _ -> "direct runtime checkpoint retention is not durably confirmed") in
   let checkpoint = Checkpoint.exact_snapshot_reference snapshot in
-  let not_before = retry_not_before ~keeper_name ~now:(Time_compat.now ()) lane in
+  let start = retry_start ~keeper_name ~now:(Time_compat.now ()) lane in
+  let not_before = not_before_of_start start in
   let* continuation = Semantic.runtime_retry ~not_before ~checkpoint ~assignment_id:lane.assignment_id
     ~failed_runtime_id:lane.failed_runtime_id ~next_runtime_id:lane.next_runtime_id
     ~later_runtime_ids:lane.later_runtime_ids in
@@ -211,15 +238,19 @@ let defer ~base_path ~keeper_name ~operation_id ~session_dir ~session_id ~dispat
   | Some operation ->
     Owner.defer_direct_runtime_retry ~base_path ~keeper_name ~operation_id
       ~execution_digest:operation.execution_digest ~continuation
-      ~retry_wait:(match not_before with
-        | None -> None
-        | Some _ -> Some (retry_wait ~keeper_name ~dispatch_snapshot ~lane))
+      ~retry_wait:(match start with
+        | After_path_rest _ -> Some (retry_wait ~keeper_name ~dispatch_snapshot ~lane)
+        | Claimable_now | After_stall_interval _ -> None)
     |> owner_result |> Result.map (fun _ -> ())
 
 module For_testing = struct
   let current_assignment = current_assignment
   let validate_scope = validate_scope
-  let retry_not_before ~now lane = retry_not_before ~now lane
+  type nonrec retry_start = retry_start =
+    | Claimable_now
+    | After_path_rest of float
+    | After_stall_interval of float
+  let retry_start ~now lane = retry_start ~now lane
   let retry_wait = retry_wait
   let restore_retry = restore_retry
 end

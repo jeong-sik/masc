@@ -334,6 +334,13 @@ val route_is_stall : route -> bool
     [false]. A [Provider_timeout] also covers a wall-clock deadline, not only a
     silent stream, because the route does not keep the timeout phase. *)
 
+val route_connection_not_opened : route -> bool
+(** Whether the host could not open a connection to the provider, so the
+    request was not sent: [Connection_not_opened] only. [Network_transient]
+    opened a connection and may have sent the request, and
+    [Local_admission_timeout] is MASC's own queue, not the host's network.
+    Every other route is [false]. *)
+
 val route_resumes_on_same_path : route -> bool
 (** Whether a failure passes with time on the path that answered it, so a chat
     operation whose last candidate failed after saving tool results continues

@@ -140,7 +140,7 @@ let resume_chat_operation =
         (match Keeper_operation_id.of_string "kmsg-walk-under-test" with
          | Ok operation_id -> operation_id
          | Error detail -> failwith detail)
-    ; on_input_restart = (fun () -> false)
+    ; start = Driver.From_admitted_input { on_input_restart = (fun () -> false) }
     }
 ;;
 
@@ -4161,17 +4161,29 @@ let test_fence_on_attempted_effect_does_not_resume () =
    saved: it resumes from its checkpoint, or, with nothing to resume from, it
    runs again from its admitted input. A failure the clock does not heal, and
    an attempted effect, take neither. *)
-let check_stalled_turn_takes_one_way ~label ~tool_results_saved ~error ~effect_disposition
-    ~expected_resumes ~expected_restarts =
+type stalled_turn_start =
+  | Ran_admitted_input
+  | Resumed_runtime_retry
+  | Resumed_other_continuation
+
+let check_stalled_turn_takes_one_way ~start ~label ~tool_results_saved ~error
+    ~effect_disposition ~expected_resumes ~expected_restarts =
   let deferred = ref [] in
   let restarts = ref 0 in
+  let start =
+    match start with
+    | Ran_admitted_input ->
+      Driver.From_admitted_input { on_input_restart = (fun () -> incr restarts; true) }
+    | Resumed_runtime_retry -> Driver.From_runtime_retry
+    | Resumed_other_continuation -> Driver.From_other_continuation
+  in
   let continuation =
     Driver.Resume_operation_checkpoint
       { operation_id =
           (match Keeper_operation_id.of_string "kmsg-walk-under-test" with
            | Ok operation_id -> operation_id
            | Error detail -> failwith detail)
-      ; on_input_restart = (fun () -> incr restarts; true)
+      ; start
       }
   in
   let _ =
@@ -4195,6 +4207,7 @@ let check_stalled_turn_takes_one_way ~label ~tool_results_saved ~error ~effect_d
 
 let test_a_stall_with_nothing_saved_restarts_from_the_input () =
   check_stalled_turn_takes_one_way
+    ~start:Ran_admitted_input
     ~label:"stall, nothing saved"
     ~tool_results_saved:false
     ~error:(retryable_network_error "stream went silent")
@@ -4204,6 +4217,7 @@ let test_a_stall_with_nothing_saved_restarts_from_the_input () =
 
 let test_a_fenced_stall_with_nothing_saved_restarts_from_the_input () =
   check_stalled_turn_takes_one_way
+    ~start:Ran_admitted_input
     ~label:"fenced stall, nothing saved"
     ~tool_results_saved:false
     ~error:(retryable_network_error "stream stalled after text was shown")
@@ -4213,6 +4227,7 @@ let test_a_fenced_stall_with_nothing_saved_restarts_from_the_input () =
 
 let test_a_stall_with_tool_results_saved_resumes_and_does_not_restart () =
   check_stalled_turn_takes_one_way
+    ~start:Ran_admitted_input
     ~label:"stall, tool results saved"
     ~tool_results_saved:true
     ~error:(retryable_network_error "stream went silent")
@@ -4220,8 +4235,56 @@ let test_a_stall_with_tool_results_saved_resumes_and_does_not_restart () =
     ~expected_resumes:1
     ~expected_restarts:0
 
+(* A turn that resumed a runtime retry and saved nothing goes back to the
+   checkpoint it resumed when its request was not sent: the provider received
+   nothing, so the operation is where the turn found it. *)
+let test_a_resumed_retry_whose_request_was_not_sent_waits_on_its_checkpoint () =
+  check_stalled_turn_takes_one_way
+    ~start:Resumed_runtime_retry
+    ~label:"resumed retry, connection did not open"
+    ~tool_results_saved:false
+    ~error:
+      (Agent_core.Error.Api
+         (Agent_core.Retry.Connect_failed
+            { message = "failed to resolve hostname"
+            ; kind = Llm_provider.Http_client.Dns_failure
+            }))
+    ~effect_disposition:Masc.Keeper_provider_attempt_effect.No_effect_observed
+    ~expected_resumes:1
+    ~expected_restarts:0
+
+(* A request that went out and then stalled may have reached the provider, so
+   a resumed retry that saved nothing does not wait on its checkpoint again. *)
+let test_a_resumed_retry_whose_sent_request_stalled_does_not_wait_again () =
+  check_stalled_turn_takes_one_way
+    ~start:Resumed_runtime_retry
+    ~label:"resumed retry, sent request stalled"
+    ~tool_results_saved:false
+    ~error:(retryable_network_error "stream went silent")
+    ~effect_disposition:Masc.Keeper_provider_attempt_effect.No_effect_observed
+    ~expected_resumes:0
+    ~expected_restarts:0
+
+(* A native, Gate or official checkpoint continuation has no way back, so a
+   request that was not sent still ends its turn. *)
+let test_another_continuation_whose_request_was_not_sent_does_not_wait () =
+  check_stalled_turn_takes_one_way
+    ~start:Resumed_other_continuation
+    ~label:"other continuation, connection did not open"
+    ~tool_results_saved:false
+    ~error:
+      (Agent_core.Error.Api
+         (Agent_core.Retry.Connect_failed
+            { message = "failed to resolve hostname"
+            ; kind = Llm_provider.Http_client.Dns_failure
+            }))
+    ~effect_disposition:Masc.Keeper_provider_attempt_effect.No_effect_observed
+    ~expected_resumes:0
+    ~expected_restarts:0
+
 let test_an_attempted_effect_neither_resumes_nor_restarts () =
   check_stalled_turn_takes_one_way
+    ~start:Ran_admitted_input
     ~label:"attempted effect"
     ~tool_results_saved:false
     ~error:(retryable_network_error "stream stalled inside a tool call")
@@ -4231,6 +4294,7 @@ let test_an_attempted_effect_neither_resumes_nor_restarts () =
 
 let test_a_failure_the_clock_does_not_heal_does_not_restart () =
   check_stalled_turn_takes_one_way
+    ~start:Ran_admitted_input
     ~label:"server error"
     ~tool_results_saved:false
     ~error:
@@ -6605,9 +6669,19 @@ let test_a_chat_retry_follows_the_shared_next_dispatch () =
       Runtime_candidate_backpressure.note_rate_limit
         ~candidate:(quota_lane_candidate "shared_a.test_model") ~retry_after:(Some 300.);
       let not_before lane =
-        match Masc.Keeper_direct_runtime_continuation.For_testing.retry_not_before ~now lane with
-        | None -> "claimable now"
-        | Some at -> Printf.sprintf "claimable in %.0fs" (at -. now)
+        let open Masc.Keeper_direct_runtime_continuation.For_testing in
+        match retry_start ~now lane with
+        | Claimable_now -> "claimable now"
+        | After_path_rest at -> Printf.sprintf "claimable in %.0fs" (at -. now)
+        | After_stall_interval at ->
+          Printf.sprintf "after the stall interval in %.0fs" (at -. now)
+      in
+      let not_opened =
+        Agent_core.Error.Api
+          (Agent_core.Retry.Connect_failed
+             { message = "failed to resolve hostname"
+             ; kind = Llm_provider.Http_client.Dns_failure
+             })
       in
       let rate_limited =
         Agent_core.Error.Provider
@@ -6633,7 +6707,22 @@ let test_a_chat_retry_follows_the_shared_next_dispatch () =
         (not_before (quota_lane_suffix ~failure:rate_limited [ "shared_a.test_model" ]));
       Alcotest.(check string) "a provider's capacity refusal walks to a serving suffix head"
         "claimable now"
-        (not_before (quota_lane_suffix ~failure:capacity [ "other.test_model" ]))))
+        (not_before (quota_lane_suffix ~failure:capacity [ "other.test_model" ]));
+      (* A connection that did not open marks no path, so the head still
+         serves. A retry that would call the runtime that could not connect
+         waits the heartbeat's stall interval instead of being claimed again
+         at once; a suffix headed by another candidate is claimable at once,
+         as the heartbeat continues on it. *)
+      Alcotest.(check string) "a connection that did not open waits the stall interval"
+        (Printf.sprintf "after the stall interval in %.0fs"
+           (Env_config_keeper.KeeperKeepalive.stall_retry_interval_sec ()))
+        (not_before
+           (Driver.For_testing.make_deferred_runtime_lane
+              ~assignment_id:"quota_lane" ~failed_runtime_id:"other.test_model"
+              ~next_runtime_id:"other.test_model" ~later_runtime_ids:[] ~failure:not_opened));
+      Alcotest.(check string) "a suffix headed by another candidate is claimable at once"
+        "claimable now"
+        (not_before (quota_lane_suffix ~failure:not_opened [ "other.test_model" ]))))
 ;;
 
 let test_rate_limit_candidate_survives_unchanged_reload_only () =
@@ -10002,6 +10091,18 @@ let () =
             "a stall with tool results saved resumes and does not restart"
             `Quick
             test_a_stall_with_tool_results_saved_resumes_and_does_not_restart;
+          Alcotest.test_case
+            "a resumed retry whose request was not sent waits on its checkpoint"
+            `Quick
+            test_a_resumed_retry_whose_request_was_not_sent_waits_on_its_checkpoint;
+          Alcotest.test_case
+            "a resumed retry whose sent request stalled does not wait again"
+            `Quick
+            test_a_resumed_retry_whose_sent_request_stalled_does_not_wait_again;
+          Alcotest.test_case
+            "another continuation whose request was not sent does not wait"
+            `Quick
+            test_another_continuation_whose_request_was_not_sent_does_not_wait;
           Alcotest.test_case
             "an attempted effect neither resumes nor restarts"
             `Quick

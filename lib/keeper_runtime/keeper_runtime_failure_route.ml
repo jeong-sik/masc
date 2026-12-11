@@ -783,6 +783,26 @@ let route_is_stall = function
        false)
   | Rotate_now _ | Exhausted_visible_alive _ -> false
 
+let route_connection_not_opened = function
+  | Retry_after_observed { retry_class; retry_after = _ } ->
+    (match retry_class with
+     | Connection_not_opened ->
+       (* the host did not open a connection, so the request was not sent. *)
+       true
+     | Network_transient
+     (* the connection opened, so the request may have gone out. *)
+     | Local_admission_timeout
+     (* MASC's own admission queue, not the host's network. *)
+     | Rate_limited
+     | Hard_quota _
+     | Provider_capacity
+     | Empty_completion _
+     | Server_error
+     | Provider_timeout ->
+       (* the provider received the request. *)
+       false)
+  | Rotate_now _ | Exhausted_visible_alive _ -> false
+
 let route_resumes_on_same_path = function
   | Retry_after_observed { retry_class; retry_after } ->
     (match retry_class with

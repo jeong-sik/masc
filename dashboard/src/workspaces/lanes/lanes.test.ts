@@ -751,7 +751,8 @@ interface StubServer {
   readonly tasksDown?: () => boolean
   readonly planning?: () => unknown
   readonly addons?: () => unknown
-  readonly turns?: () => Response
+  /** Answers each read of the turns. A promise holds the answer back until it settles. */
+  readonly turns?: () => Response | Promise<Response>
   /** Answers each read of the patchbay, the list's and the rack's. It gets the request's abort signal. */
   readonly patchbay?: (signal: AbortSignal | undefined) => Response | Promise<Response>
   /** While true, a gateway in front of the server answers every request with 502. */
@@ -957,6 +958,51 @@ describe('WorkflowsTab DOM integration', () => {
     tasksDown = false
     await pressRefresh()
     await waitFor(() => expect(q('lanes-keepers-quiet')).not.toBeNull())
+    await refreshSettled()
+  })
+
+  it('says it is reading the Keepers only on the first read, not when a failed source is read again', async () => {
+    // Every read of the turns waits until the test lets it through, then answers with what the server holds then.
+    let letThrough: () => void = () => {}
+    let held = new Promise<void>((resolve) => {
+      letThrough = resolve
+    })
+    let turnsUp = false
+    const holdTurns = () => {
+      held = new Promise<void>((resolve) => {
+        letThrough = resolve
+      })
+    }
+    const count = () => q('lanes-keeper-count')?.textContent?.replace(/\s+/g, ' ').trim()
+    stubServer({
+      keepers: () => [rosterRow('idle-one')],
+      turns: () => held.then(() => turnsUp ? turnsAnswer([]) : new Response('turns are down', { status: 500 })),
+    })
+    await mount()
+    // The roster is read and the turns are not: the section says it is reading instead of standing empty.
+    await waitFor(() => expect(q('lanes-keepers-reading')?.textContent).toBe('Keeper를 읽는 중…'))
+    expect(q('lanes-keepers-quiet')).toBeNull()
+
+    // The turns fail: the warning says so, and the section says neither that it reads nor that nobody works.
+    await act(async () => {
+      letThrough()
+    })
+    await waitFor(() => expect(count()).toBe('실행 — / 전체 1'))
+    expect(q('lanes-keepers-reading')).toBeNull()
+    expect(q('lanes-keepers-quiet')).toBeNull()
+
+    // Read again after the failure, the turns are loading once more, and the section still does not say it reads.
+    holdTurns()
+    turnsUp = true
+    await pressRefresh()
+    await waitFor(() => expect(count()).toBe('실행 … / 전체 1'))
+    expect(q('lanes-keepers-reading')).toBeNull()
+
+    await act(async () => {
+      letThrough()
+    })
+    await waitFor(() => expect(q('lanes-keepers-quiet')).not.toBeNull())
+    expect(q('lanes-keepers-reading')).toBeNull()
     await refreshSettled()
   })
 

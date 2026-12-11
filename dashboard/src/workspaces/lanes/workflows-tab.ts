@@ -372,13 +372,26 @@ function useLanesListData(turnPreviews: FleetTurnPreviews, graphql: ResolvedWork
     && turnView === 'live'
     && waitingUnread === undefined
     && execTasksObs.kind === 'value' && execTasksObs.refreshError === undefined
+  // One of those reads has not answered: it never has, or it reads again after a failure.
+  const cardSourceLoading =
+    listingObs.kind === 'loading' || turnsObs.kind === 'loading' || execTasksObs.kind === 'loading'
 
   const snapshot = useMemo(
     () => buildLanesList({ keepers: mergedKeepers, tasks, goals, rack, turns: turnView }),
     [mergedKeepers, tasks, goals, rack, turnView],
   )
 
-  return { listingObs, turnsObs, anyInitialLoading, sourceWarnings, retainedSources, snapshot, rack, cardsRead }
+  return {
+    listingObs,
+    turnsObs,
+    anyInitialLoading,
+    sourceWarnings,
+    retainedSources,
+    snapshot,
+    rack,
+    cardsRead,
+    cardSourceLoading,
+  }
 }
 
 type LanesViewMode = 'patchbay' | 'flows'
@@ -879,10 +892,11 @@ function WorkflowsTabBoard(props: {
 }) {
   const { graphql, settledLoad, onNavigate } = props
   const epoch = sessionEpoch.value
-  const { listingObs, turnsObs, sourceWarnings, retainedSources, snapshot, rack, cardsRead } = useLanesListData(
-    props.turnPreviews,
-    graphql,
-  )
+  const { listingObs, turnsObs, sourceWarnings, retainedSources, snapshot, rack, cardsRead, cardSourceLoading } =
+    useLanesListData(props.turnPreviews, graphql)
+  // Only the page's first read says the Keepers are being read. A source read again after a failure shows
+  // `loading` on every event that reads it, and the warnings above the list already say what failed.
+  const firstLoadSettled = settledLoad !== null && settledLoad.epoch === epoch
 
   const turnsObservation = useMemo(() => keeperTurnsObservation(turnsObs), [turnsObs])
 
@@ -929,6 +943,7 @@ function WorkflowsTabBoard(props: {
       rosterRead=${countReadOf(listingObs)}
       turnsRead=${countReadOf(turnsObs)}
       cardsRead=${cardsRead}
+      cardsReading=${cardSourceLoading && !firstLoadSettled}
       goalsRead=${graphql.goalsKnown}
       turnsObservation=${turnsObservation}
       showAll=${props.showAllKeepers}

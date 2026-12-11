@@ -829,6 +829,24 @@ let test_append_failure_observer_reraises_cancelled () =
    with Eio.Cancel.Cancelled _ -> raised := true);
   check bool "cancel is re-raised" true !raised
 
+(* A shutdown or operator stop is a cancelled turn; a cancellation whose cause
+   is anything else stays a failure. *)
+let test_raised_outcome_names_deliberate_stops () =
+  let stop = Masc.Keeper_owner_signals.Stop_active_child in
+  let interrupt = Masc.Keeper_registry_types.Operator_interrupt in
+  let fault = Failure "owner drain fault" in
+  let outcome_is name expected exn =
+    check bool name true (Audit.completed_turn_outcome_of_raised exn = expected)
+  in
+  outcome_is "shutdown stop" Audit.Turn_cancelled (Eio.Cancel.Cancelled stop);
+  outcome_is "operator interrupt" Audit.Turn_cancelled interrupt;
+  outcome_is "interrupt inside a finaliser" Audit.Turn_cancelled
+    (Fun.Finally_raised (Eio.Cancel.Cancelled interrupt));
+  outcome_is "cancellation by a fault" Audit.Turn_failed (Eio.Cancel.Cancelled fault);
+  outcome_is "plain error" Audit.Turn_failed fault;
+  outcome_is "stop mixed with a fault" Audit.Turn_failed
+    (Eio.Exn.Multiple [ stop, Printexc.get_callstack 0; fault, Printexc.get_callstack 0 ])
+
 (* ── Run ───────────────────────────────────────────────────────── *)
 
 let () =
@@ -893,5 +911,10 @@ let () =
             test_turn_fsm_sink_failure_is_observed;
           test_case "observer re-raises cancellation" `Quick
             test_append_failure_observer_reraises_cancelled;
+        ] );
+      ( "completed_turn_outcome_of_raised",
+        [
+          test_case "deliberate stops are cancelled, other raises failed" `Quick
+            test_raised_outcome_names_deliberate_stops;
         ] );
     ]

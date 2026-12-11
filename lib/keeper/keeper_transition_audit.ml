@@ -10,6 +10,17 @@
 
 include Keeper_transition_audit_types
 
+(* A deliberate stop is typed: shutdown fails a turn with [Stop_active_child]
+   or [Operator_interrupt], an operator interrupt with [Operator_interrupt].
+   Any other cancellation (an owner fault cancelling its switch, a race leaking
+   [Cancelled]) has an unknown cause and stays a failure, the same split the
+   runtime adapters make with this classifier. *)
+let completed_turn_outcome_of_raised exn =
+  match Keeper_owner_signals.is_owner_cancel_reason exn with
+  | true -> Turn_cancelled
+  | false -> Turn_failed
+;;
+
 (* ================================================================ *)
 
 (** Per-keeper ring buffer: stores the last N transition records.

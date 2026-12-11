@@ -7,7 +7,10 @@ assignment and commits compare-and-swap: if another writer commits first, \
 the call fails with keeper_config_revision_conflict and no side effects. \
 Retry the same call — it re-snapshots the current manifest and runtime \
 assignment and applies only the fields you pass, so a retry cannot revert \
-another writer's change."""
+another writer's change. On a multi-account server a new name must first be \
+registered in authz.jsonl: create it with POST /api/v1/keepers/<name>/up or \
+the dashboard's new Keeper form. A call naming an unregistered Keeper is \
+refused."""
 defer_loading = true
 
 [[params]]

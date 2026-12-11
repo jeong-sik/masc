@@ -38,8 +38,8 @@ type caller =
     - [Operator_keeper_turn]: every scope on an Operator Keeper; on a Person
       Keeper, [Private_read] only when in the shared pool with an acting owner,
       [Sandbox_or_stop] always, and never [Private_mutate] or [Operator_admin].
-    - An unregistered Keeper is false for every caller (creation and
-      [allow_unregistered_keeper] go through {!judge_named_keeper}). *)
+    - An unregistered Keeper is false for every caller ([masc_schedule_create]
+      with [allow_unregistered_keeper] goes through {!judge_named_keeper}). *)
 val check
   :  state:Authz_state.t
   -> caller:caller
@@ -73,9 +73,9 @@ val caller_lacks_own_keeper_pat
 val default_in_process_caller : caller option -> caller
 
 (** Whether [caller] holds [CanAdmin] for naming a not-yet-registered Keeper
-    ([masc_keeper_up] creation, [masc_schedule_create] with
-    [allow_unregistered_keeper = true]): an Admin browser session or
-    [Operator_keeper_turn]. Never a PAT, never a [Person_keeper_turn]. *)
+    ([masc_schedule_create] with [allow_unregistered_keeper = true]): an Admin
+    browser session or [Operator_keeper_turn]. Never a PAT, never a
+    [Person_keeper_turn]. *)
 val holds_admin : caller:caller -> bool
 
 (** Whether [caller] may do [scope] to [keeper] under the process's published

@@ -324,6 +324,39 @@ describe('lane cable band: what narrows a cable', () => {
   })
 })
 
+describe('lane cable band: a cable that carries one Goal\'s signals, on the card of that Goal', () => {
+  it('lists it as a cable that leaves the lane, beside the filter that put it there and the way to where it ends', () => {
+    const rows = cablesReachingLane(
+      [
+        patch('handoff', [
+          cable('one-goal', 'domain:tasks.out.task_submitted', 'keeper:lead.in.inbox', {
+            whenFilter: 'goal:g-1',
+            wake: 'CARRY',
+            lastFiredAt: 1_797_000_000,
+            lastSubjectKey: 'task-005',
+          }),
+          cable('every-task', 'domain:tasks.out.task_submitted', 'keeper:lead.in.inbox'),
+        ]),
+      ],
+      { keeperNames: [], groups: [], goalIds: ['g-1'], addonModules: [] },
+    )
+    // The twin with no filter carries Tasks of every Goal and of none, so it is no cable of this lane.
+    expect(rows.map((row) => row.cable.id)).toEqual(['one-goal'])
+    expect(laneCableCountParts(laneCableCounts(rows))).toEqual(['나감 1'])
+    const view = render(h(LaneCableBand, bandProps(rows, {
+      laneId: 'lane:goal:g-1',
+      goalTitleOf: (goalId) => (goalId === 'g-1' ? '출시 준비' : null),
+      peerLaneOf: (row) => (row.peer?.kind === 'keeper' ? { id: `lane:keeper:${row.peer.name}`, title: `${row.peer.name} 작업 흐름` } : null),
+    })))
+    const row = view.getByTestId('lane-cable-lane:goal:g-1-handoff/one-goal')
+    expect([row.getAttribute('data-direction'), row.getAttribute('data-effect')]).toEqual(['out', 'leaves'])
+    expect(row.querySelector('.ln-cable-dir')?.textContent).toBe('나감')
+    expect([...row.querySelectorAll('.ln-cable-cond')].map((pill) => pill.textContent)).toEqual(['목표 「출시 준비」 신호만'])
+    expect(row.querySelector('.ln-cable-last')?.textContent).toContain('task-005')
+    expect(view.getByTestId('lane-cable-peer-lane:goal:g-1-handoff/one-goal').getAttribute('title')).toBe('lead 작업 흐름 카드로 이동')
+  })
+})
+
 describe('the titles of the Goals the list holds', () => {
   it('names a Goal on a lane card and an active Goal no lane holds by its own title', () => {
     const titles = goalTitlesById(

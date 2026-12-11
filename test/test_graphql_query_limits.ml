@@ -271,10 +271,41 @@ let test_fragments_open_no_level () =
   accepted "fragment spreads chained past the depth limit"
     (validate ~label:"fragment spreads" (spread_chain levels))
 
-let test_fragment_nesting_is_bounded_by_the_visit_budget () =
-  refused_with "inline fragments nested past the visit budget" visits_error
-    (validate ~label:"inline fragments"
-       (inline_fragment_chain (Graphql_schema_meta.max_selection_visits + 1)))
+(* The visit budget counts field selections only: inline fragments and
+   fragment spreads are transparent (Graphql_schema_meta.mli, "Inline
+   fragments and fragment spreads are transparent and do not count; DAG
+   fragment-spread expansion is bounded because every expanded leaf is a
+   counted field"). A chain of empty inline fragments therefore never reaches
+   the budget however deep it is, and a document that does reach it has to
+   carry that many field selections. Each spread of a wide fragment expands to
+   those counted fields again, and that is the expansion the budget bounds. *)
+let wide_fragment_document ~spreads ~fields =
+  (* Distinct response keys keep the merge pair budget out of the way: one
+     response key repeated [fields] times asks for every pair of them, which is
+     [fields] * ([fields] - 1) / 2 merge visits and passes the merge budget long
+     before the visit budget is in question. What this test measures is the
+     field visit budget, so each selection gets its own alias. *)
+  let selected =
+    String.concat " "
+      (List.init fields (fun i -> Printf.sprintf "f%d: __typename" i))
+  in
+  let spread = String.concat " " (List.init spreads (fun _ -> "...Wide")) in
+  String.concat "\n"
+    [ Printf.sprintf "{ __schema { %s } }" spread
+    ; Printf.sprintf "fragment Wide on __Schema { %s }" selected ]
+
+let test_a_spread_expands_to_counted_fields () =
+  let budget = Graphql_schema_meta.max_selection_visits in
+  (* One spread of a wide fragment stays under the budget with room for the
+     fields the operation adds around it. *)
+  accepted "a fragment of many fields under the budget"
+    (validate ~label:"wide fragment"
+       (wide_fragment_document ~spreads:1 ~fields:(budget - 64)));
+  (* The same fragment spread twice passes it: the budget bounds the fields the
+     executor walks, and every spread walks them again. *)
+  refused_with "a fragment spread twice past the visit budget" visits_error
+    (validate ~label:"wide fragment twice"
+       (wide_fragment_document ~spreads:2 ~fields:(budget / 2 + 8)))
 
 let test_a_shared_fragment_is_compared_once () =
   accepted "36 fragments that share one fragment"
@@ -403,7 +434,7 @@ let () =
         ; Alcotest.test_case "inline fragments and spreads open no level"
             `Quick test_fragments_open_no_level
         ; Alcotest.test_case "fragment nesting is bounded by the visit budget"
-            `Quick test_fragment_nesting_is_bounded_by_the_visit_budget
+            `Quick test_a_spread_expands_to_counted_fields
         ; Alcotest.test_case "a fragment that spreads itself is refused"
             `Quick test_a_fragment_that_spreads_itself_is_refused
         ] )

@@ -682,6 +682,10 @@ type attempt_inference_policy =
 module For_testing : sig
   val model_retry_same_account : Runtime_instance.t -> Runtime_instance.t -> bool
 
+  val model_retry_candidate_admitted :
+    tool_requirement:Keeper_required_tools.t ->
+    Runtime_instance.t -> Llm_provider.Provider_config.t -> bool
+
   val model_retry_same_endpoint :
     current:Llm_provider.Provider_config.t -> Llm_provider.Provider_config.t -> bool
 

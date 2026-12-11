@@ -486,6 +486,13 @@ let model_retry_same_endpoint
   && String.equal candidate.request_path current.request_path
 ;;
 
+let model_retry_candidate_admitted ~tool_requirement (candidate : Runtime_instance.t) config =
+  match Runtime_instance.validate_dispatch_credential ~provider_config:config candidate,
+        Keeper_required_tools.check_provider tool_requirement ~runtime_id:candidate.id config with
+  | Ok (), Ok () -> true
+  | Error _, _ | _, Error _ -> false
+;;
+
 (* [runtime_path_rest] of the runtime the table resolves [runtime_id] to. An
    id the table cannot resolve is no evidence of a rest. *)
 let path_rest ~now runtime_id =
@@ -3636,12 +3643,8 @@ let run_named
                                                 || Option.fold ~none:false
                                                    ~some:(fun (caps : Llm_provider.Capabilities.capabilities) ->
                                                      caps.supports_tools)
-                                                   (Llm_provider.Provider_config.capabilities_for_config_model config)) ->
-                             (match Runtime_instance.validate_dispatch_credential
-                                      ~provider_config:config next,
-                                    Keeper_required_tools.check_provider tool_requirement
-                                      ~runtime_id:next.id config with
-                              | Ok (), Ok () ->
+                                                   (Llm_provider.Provider_config.capabilities_for_config_model config))
+                                            && model_retry_candidate_admitted ~tool_requirement next config ->
                                 pending := Some next;
                                 Some { current with
                                   model_id = config.model_id;
@@ -3654,7 +3657,6 @@ let run_named
                                   credential_source = config.credential_source;
                                   headers = config.headers;
                                 }
-                              | Error _, _ | _, Error _ -> None)
                            | Ok _ | Error _ -> None)
                         | Path_resting _, _
                         | Path_serving, (Runtime_execution.Codex_app_server _
@@ -3908,6 +3910,7 @@ let run_named
 module For_testing = struct
   let model_retry_same_account = model_retry_same_account
   let model_retry_same_endpoint = model_retry_same_endpoint
+  let model_retry_candidate_admitted = model_retry_candidate_admitted
 
   let official_client_turn_start = official_client_turn_start
 

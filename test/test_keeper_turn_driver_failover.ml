@@ -9894,6 +9894,23 @@ supports_tools = true
     in
     Alcotest.(check bool) "same provider with a different quota scope" false
       (Driver.For_testing.model_retry_same_account primary distinct_quota);
+    let next_config = match next.execution with
+      | Runtime_execution.Agent_core sealed -> Masc_test_deps.api_config sealed
+      | _ -> Alcotest.fail "expected a direct HTTP runtime"
+    in
+    let account = Authz_types.Provider_account_id.of_string "retry-other-account" |> Result.get_ok in
+    let distinct_account =
+      { next with execution = Runtime_execution.Agent_core
+          (Runtime_account_access.seal_person_api ~provider_account_id:account next_config) }
+    in
+    Alcotest.(check bool) "same provider and quota scope with a different account ID" false
+      (Driver.For_testing.model_retry_same_account primary distinct_account);
+    let admitted = Driver.For_testing.model_retry_candidate_admitted
+        ~tool_requirement:Masc.Keeper_required_tools.Required in
+    Alcotest.(check bool) "eligible candidate passes credential and tool admission" true
+      (admitted next next_config);
+    Alcotest.(check bool) "credential admission unavailable" false
+      (admitted { next with credential_admission = None } next_config);
     let session_id = "keeper-model-retry" in
     let trace_id = Keeper_id.Trace_id.of_string session_id |> Result.get_ok in
     let turn_ref = Ids.Turn_ref.make ~trace_id:session_id ~absolute_turn:1 in

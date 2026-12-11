@@ -6284,12 +6284,12 @@ let test_patchbay_mounted_bays_and_layout () =
      again, and a cable back from the join to one branch. *)
   let diamond_toml =
     "[patch]\nname = \"Diamond\"\ndescription = \"\"\nenabled = true\n\
-     operator_authority = false\nmounted = [\"schedule:hourly\"]\n\n\
+     operator_authority = false\nmounted = [\"tool:masc_transition\"]\n\n\
      [[bays]]\nid = \"intake\"\ntitle = \"입구\"\nmodules = [\"domain:tasks\"]\n"
     ^ cable "f1" "domain:tasks.out.task_submitted" "keeper:a.in.inbox"
     ^ cable "f2" "domain:tasks.out.task_submitted" "keeper:b.in.inbox"
-    ^ cable "j1" "keeper:a.out.artifact_published" "keeper:na.in.inbox"
-    ^ cable "j2" "keeper:b.out.artifact_published" "keeper:na.in.inbox"
+    ^ cable "j1" "keeper:a.out.task_submitted" "keeper:na.in.inbox"
+    ^ cable "j2" "keeper:b.out.task_submitted" "keeper:na.in.inbox"
     ^ cable "fb" "keeper:na.out.turn_closed" "keeper:a.in.inbox"
   in
   let saved = run_save "diamond" diamond_toml in
@@ -6298,7 +6298,7 @@ let test_patchbay_mounted_bays_and_layout () =
     (gql_string (gql_member "__typename" saved));
   let check_patch label patch =
     Alcotest.(check (list string))
-      (label ^ ": mounted") [ "schedule:hourly" ]
+      (label ^ ": mounted") [ "tool:masc_transition" ]
       (List.map gql_string (gql_list (gql_member "mounted" patch)));
     Alcotest.(check (list (triple string string (list string))))
       (label ^ ": pinned bays")
@@ -6312,7 +6312,7 @@ let test_patchbay_mounted_bays_and_layout () =
     let toml = gql_string (gql_member "toml" patch) in
     Alcotest.(check bool)
       (label ^ ": toml keeps mounted") true
-      (has_substr ~needle:"mounted = [\"schedule:hourly\"]" toml);
+      (has_substr ~needle:"mounted = [\"tool:masc_transition\"]" toml);
     Alcotest.(check bool)
       (label ^ ": toml keeps the bay") true
       (has_substr ~needle:"[[bays]]\nid = \"intake\"" toml);
@@ -6344,7 +6344,7 @@ let test_patchbay_mounted_bays_and_layout () =
       (label ^ ": one card per module, top to bottom")
       [
         [ ("domain:tasks", "TASKS", 0) ];
-        [ ("schedule:hourly", "SCHEDULE", 0) ];
+        [ ("tool:masc_transition", "TOOL", 0) ];
         [ ("keeper:a", "KEEPER", 0); ("keeper:b", "KEEPER", 1) ];
         [ ("keeper:na", "KEEPER", 0) ];
       ]
@@ -7099,7 +7099,7 @@ let test_patchbay_out_jacks_produced () =
      [[cables]]\nid = \"c-live\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
      to = \"keeper:alice.in.inbox\"\nwake = \"now\"\nwhen = \"any\"\n\
      exclude_actor = false\n\n\
-     [[cables]]\nid = \"c-dead\"\nfrom = \"domain:artifacts.out.artifact_published\"\n\
+     [[cables]]\nid = \"c-dead\"\nfrom = \"tool:masc_transition.out.called\"\n\
      to = \"keeper:alice.in.inbox\"\nwake = \"now\"\nwhen = \"any\"\n\
      exclude_actor = false\n";
   (* RFC §7.9: PatchbayOutJack is not a Node and must not carry an id field. *)
@@ -7143,8 +7143,9 @@ let test_patchbay_out_jacks_produced () =
     "keeper:alice.out.turn_closed produced" true
     (find_jack out_jacks "keeper:alice.out.turn_closed");
   Alcotest.(check bool)
-    "domain:artifacts.out.artifact_published unproduced" false
-    (find_jack out_jacks "domain:artifacts.out.artifact_published");
+    "the removed Artifacts source is absent from the catalog" false
+    (List.exists (fun row -> String.equal (gql_string (gql_member "jack" row))
+       "domain:artifacts.out.artifact_published") out_jacks);
   let tool_row =
     gql_list (gql_member "availableTools" snap)
     |> List.find (fun r ->

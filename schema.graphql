@@ -1449,14 +1449,6 @@ type PatchbayCableWakesUnreadable {
   detail: String!
 }
 
-input PatchbayDockAnswerInput {
-  fieldId: String!
-  text: String
-  number: Int
-  flag: Boolean
-  items: [String!]
-}
-
 type PatchbayCodeSourceHold {
   eventId: String!
   turnRef: String!
@@ -1468,6 +1460,14 @@ type PatchbayCodeSourceHold {
 enum PatchbayCodeSourceState {
   WAITING_ON_SOURCE
   UNATTESTABLE
+}
+
+input PatchbayDockAnswerInput {
+  fieldId: String!
+  text: String
+  number: Int
+  flag: Boolean
+  items: [String!]
 }
 
 type PatchbayDockAuthorityQuestion {
@@ -1598,6 +1598,7 @@ type PatchbayDraftView {
 }
 
 enum PatchbayEngineRefusal {
+  TASK_INPUT_UNAVAILABLE
   STATE_LOCK_FAILED
   STATE_UNREADABLE
   STATE_MALFORMED

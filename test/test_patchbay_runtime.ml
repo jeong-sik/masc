@@ -2217,7 +2217,7 @@ exclude_actor = false
         (Ids.Turn_ref.absolute_turn repeated.origin.turn, repeated.changed_content)
     | _ -> Alcotest.fail "two canonical measured rows required")
 
-let crash_between_goal_primary_and_callback base_path goal_id criterion_revision =
+let crash_between_goal_primary_and_callback ~before_primary base_path goal_id criterion_revision =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let config = Workspace_utils.default_config base_path in
@@ -2232,11 +2232,13 @@ let crash_between_goal_primary_and_callback base_path goal_id criterion_revision
         | Goal_measurement.Preparing _ as notice ->
             Patchbay_runtime.observe_measurement_work notice;
             Eio.Promise.resolve send_prepared ();
-            Eio.Promise.await on_disk
+            Eio.Promise.await on_disk;
+            if before_primary then Unix._exit 42
         | Committed _ ->
             (* The domain has persisted goals.json. No runtime callback, latest
                snapshot update or ledger append is allowed to run first. *)
-            Unix._exit 41);
+            Unix._exit 41
+        | Uncommitted _ -> Alcotest.fail "unexpected refused source before the requested cut");
       Eio.Fiber.both
         (fun () ->
           ignore (Goal_measurement.record config ~goal_id ~criterion_revision ~observed_value:"seen"
@@ -2250,32 +2252,64 @@ let crash_between_goal_primary_and_callback base_path goal_id criterion_revision
           Eio.Promise.resolve send_on_disk ())))
 
 let test_goal_work_recovers_without_the_commit_callback () =
-  List.iter (fun materialize -> with_workspace (fun ~base_path ~config_root ~config ->
+  List.iter (fun boundary -> with_workspace (fun ~base_path ~config_root ~config ->
     ignore (Workspace.init config ~agent_name:(Some "worker"));
     let goal, _, _ = Result.get_ok (Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "planner")
        ~title:"Recover committed Keeper measurements" ~measure:Goal_measure_fixture.measure ~procedure:"count" ()) in
+    ignore (Result.get_ok (Goal_store.flush_pending_events config));
     write_carry_patch ~config_root ~name:"goal-durable"
       [carry_cable ~id:"close" ~from:"keeper:worker.out.turn_closed" ~to_:"keeper:audit.in.inbox"];
+    let committed = match boundary with
+      | `Before_primary | `Rival_commit | `Primary_unavailable -> false
+      | `Primary_only | `In_ledger | `Torn_ledger -> true in
+    let mode = if committed then "--cut-goal-primary" else "--cut-before-goal-primary" in
     let exe = Unix.realpath Sys.executable_name in
-    let child = Unix.create_process exe [|exe;"--cut-goal-primary";base_path;goal.id;goal.criterion_revision|]
+    let child = Unix.create_process exe [|exe;mode;base_path;goal.id;goal.criterion_revision|]
         Unix.stdin Unix.stdout Unix.stderr in
-    (match snd (Unix.waitpid [] child) with Unix.WEXITED 41 -> ()
-     | _ -> Alcotest.fail "Goal writer did not stop before the runtime callback");
-    let state = read_raw (Patchbay_runtime.state_file_path ~config_root) |> Yojson.Safe.from_string
+    (match snd (Unix.waitpid [] child) with Unix.WEXITED code when code=(if committed then 41 else 42) -> ()
+     | _ -> Alcotest.fail "Goal writer did not stop at the requested primary boundary");
+    let engine () = read_raw (Patchbay_runtime.state_file_path ~config_root) |> Yojson.Safe.from_string
         |> Patchbay_engine.state_of_yojson |> Result.get_ok in
-    let witness = match Patchbay_engine.measurement_witnesses state with
+    let witness = match Patchbay_engine.measurement_witnesses (engine ()) with
       | [w] -> w | _ -> Alcotest.fail "missing original witness in the dependent source" in
-    Alcotest.(check bool) "unacknowledged close has not fired" false (Sys.file_exists (carry_path ~config_root "audit"));
-    if materialize then ignore (Result.get_ok (Goal_store.flush_pending_events config));
+    let receiver = carry_path ~config_root "audit" in
     let recover () = Result.get_ok (Patchbay_runtime.retry_pending_deliveries ~config) in
+    let remains_parked () =
+      Alcotest.(check bool) "the one unresolved Goal remains in durable state" true
+        (Patchbay_engine.measurement_witnesses (engine ()) = [witness]);
+      Alcotest.(check bool) "a source with indeterminate evidence cannot fire" false (Sys.file_exists receiver) in
+    remains_parked ();
+    (match boundary with
+     | `Primary_only | `Before_primary -> ()
+     | `Rival_commit ->
+         ignore (Result.get_ok (Goal_measurement.record config ~goal_id:goal.id ~criterion_revision:goal.criterion_revision
+             ~observed_value:"different transaction" ~evidence:"note:confirmed by operator" ~actor:(Person "planner")))
+     | `In_ledger -> ignore (Result.get_ok (Goal_store.flush_pending_events config))
+     | `Torn_ledger ->
+         ignore (Result.get_ok (Goal_store.flush_pending_events config));
+         let path = Goal_store.goal_events_path config in
+         let whole = read_raw path in
+         assert (String.ends_with ~suffix:"\n" whole);
+         write_raw path (String.sub whole 0 (String.length whole - 1));
+         recover (); remains_parked ();
+         write_raw path whole
+     | `Primary_unavailable ->
+         let path = Goal_store.goals_path config in
+         let whole = read_raw path in
+         write_raw path "{";
+         recover (); remains_parked ();
+         write_raw path whole);
     recover (); recover ();
-    match read_carry_items (carry_path ~config_root "audit") with
+    match read_carry_items receiver with
     | [row] ->
         let roots = json_member "causes" row |> Patchbay_engine.causal_roots_of_yojson |> Result.get_ok in
-        Alcotest.(check (list (pair string string))) "one exact original revision survives two recoveries"
-          [witness.measurement_id,witness.revision]
-          (List.map (fun (r : Patchbay_signal.causal_root) -> r.root_event_id,r.revision_digest) roots)
-    | _ -> Alcotest.fail "expected one recovered original close")) [false;true]
+        Alcotest.(check bool) "the original work advances only if it actually committed" committed
+          (List.exists (fun (r : Patchbay_signal.causal_root) ->
+             String.equal r.root_event_id witness.measurement_id && String.equal r.revision_digest witness.revision) roots);
+        Alcotest.(check int) "the original waiting source has a terminal result" 0
+          (List.length (Patchbay_engine.measurement_witnesses (engine ())))
+    | _ -> Alcotest.fail "expected one recovered original close"))
+    [`Primary_only;`In_ledger;`Torn_ledger;`Before_primary;`Rival_commit;`Primary_unavailable]
 
 let run_task_recovery_child operation base_path task_id =
   Eio_main.run @@ fun env ->
@@ -2328,7 +2362,8 @@ let test_task_outbox_after_engine_and_ack_failure () =
 
 let () =
   match Array.to_list Sys.argv with
-  | [_; "--cut-goal-primary"; base_path; goal_id; revision] -> crash_between_goal_primary_and_callback base_path goal_id revision
+  | [_; "--cut-goal-primary"; base_path; goal_id; revision] -> crash_between_goal_primary_and_callback ~before_primary:false base_path goal_id revision
+  | [_; "--cut-before-goal-primary"; base_path; goal_id; revision] -> crash_between_goal_primary_and_callback ~before_primary:true base_path goal_id revision
   | [_; "--commit-patchbay-task"; base_path; task_id] -> run_task_recovery_child `Commit base_path task_id
   | [_; "--recover-patchbay-task"; base_path; task_id] -> run_task_recovery_child `Recover base_path task_id
   | [_; "--crash-patchbay-turn"; base_path; task_id] -> crash_causal_turn base_path task_id

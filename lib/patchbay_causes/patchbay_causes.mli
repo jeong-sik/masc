@@ -7,6 +7,7 @@ val roots_to_yojson : causal_root list -> Yojson.Safe.t
 val roots_of_yojson : Yojson.Safe.t -> (causal_root list, string) result
 
 module Measurement : sig
+  type resolution = Recorded | Aborted
   type t = {
     measurement_id : string;
     goal_id : string;
@@ -14,6 +15,7 @@ module Measurement : sig
     turn : Ids.Turn_ref.t;
     revision : string;
     prior_roots : causal_root list;
+    store_revision : int;
   }
   val to_yojson : t -> Yojson.Safe.t
   val of_yojson : Yojson.Safe.t -> (t, string) result

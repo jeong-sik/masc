@@ -434,13 +434,15 @@ let measurement_witnesses st =
   Delivery_map.fold (fun _ (source : pending_source) all ->
       List.rev_append source.required_measurements all) st.sources [] |> List.sort_uniq Stdlib.compare
 
-let confirm_measurement st (w : Patchbay_causes.Measurement.t) =
+let settle_measurement st ((w : Patchbay_causes.Measurement.t),resolution) =
   let changed = ref false in
   let sources = Delivery_map.map (fun (source : pending_source) ->
     if not (List.mem w source.required_measurements) then source else begin
       changed := true;
       let root = { Patchbay_signal.root_event_id=w.measurement_id; revision_digest=w.revision; visits=[] } in
-      let envelope = {source.envelope with causes=Patchbay_signal.merge_causal_roots (root :: source.envelope.causes)} in
+      let envelope = match resolution with
+        | Patchbay_causes.Measurement.Recorded -> {source.envelope with causes=Patchbay_signal.merge_causal_roots (root :: source.envelope.causes)}
+        | Aborted -> source.envelope in
       {source with envelope; required_measurements = List.filter ((<>) w) source.required_measurements}
     end) st.sources in
   if !changed then {st with sources} else st

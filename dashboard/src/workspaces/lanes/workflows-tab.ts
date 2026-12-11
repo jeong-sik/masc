@@ -436,6 +436,25 @@ function WorkflowsTabPatchbayHost(props: {
 }
 
 /**
+ * The tab's asks to read the patch list again, numbered. `bar` is the newest ask the page must see answered
+ * before it says it caught up: a Refresh, or the read after the event stream reconnects or reports a gap. An
+ * ask that follows an ordinary change reads too but leaves the bar, since while changes come faster than one
+ * read takes, no read answers the newest of them.
+ */
+interface FlowAsks {
+  readonly last: number
+  readonly bar: number
+}
+
+const NO_FLOW_ASKS: FlowAsks = { last: 0, bar: 0 }
+
+/** One more ask. One the page must see answered raises the bar to itself. */
+function nextFlowAsk(asks: FlowAsks, raisesBar: boolean): FlowAsks {
+  const last = asks.last + 1
+  return { last, bar: raisesBar ? last : asks.bar }
+}
+
+/**
  * Reads the patch list while the list is shown: once when it is shown, at each of the tab's asks, and when the
  * server says the patchbay changed. The tab asks on Refresh and in the refresh that reads the Keeper cards
  * again. A group's lamp counts the members the server's registry holds a turn for when the patches are read,
@@ -537,10 +556,10 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   const [turnPreviews, setTurnPreviews] = useState<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
   // The last load of every source that ran to its end, and the session it ran in.
   const [settledLoad, setSettledLoad] = useState<SettledLoadState | null>(null)
-  // What the list holds of the patch list. The tab numbers each ask to read it again; `flowAnswered` is the
-  // highest number a read that ran to its end answered. Refresh also counts in `flowRefreshes`.
+  // What the list holds of the patch list. The tab numbers each ask to read it again (`FlowAsks`); `flowAnswered`
+  // is the highest number a read that ran to its end answered. Refresh also counts in `flowRefreshes`.
   const [flowRead, setFlowRead] = useState<FlowRead>({ kind: 'loading' })
-  const [flowAsks, setFlowAsks] = useState(0)
+  const [flowAsks, setFlowAsks] = useState<FlowAsks>(NO_FLOW_ASKS)
   const [flowAnswered, setFlowAnswered] = useState(0)
   const [flowRefreshes, setFlowRefreshes] = useState(0)
   // What the reader opened, held here: the board is drawn again from nothing when the Relay store answers.
@@ -649,7 +668,8 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
         pendingFullResync = false
         if (!isEpochCurrent(epoch)) return
         void loadAll(full ? 'manual' : 'sse')
-        setFlowAsks((asks) => asks + 1)
+        // After a reconnect or a gap the page waits for the patch list too. After an ordinary change it does not.
+        setFlowAsks((asks) => nextFlowAsk(asks, full))
       }, 250)
     }
 
@@ -702,7 +722,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
     isMember && preparation.kind === 'answered' && preparation.environment === environment
 
   const openPatch = useCallback((patchId: string) => onNavigate(patchbayPatchPath(patchId)), [onNavigate])
-  const flowsAnswered = flowAnswered >= flowAsks
+  const flowsAnswered = flowAnswered >= flowAsks.bar
 
   const renderBoard = useCallback(
     (graphql: ResolvedWorkflowsGraphql, suppressSyncMark = false) => html`
@@ -783,7 +803,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
                 if (isPatchbayView) {
                   setPatchbayRefreshToken((n) => n + 1)
                 } else {
-                  setFlowAsks((n) => n + 1)
+                  setFlowAsks((asks) => nextFlowAsk(asks, true))
                   setFlowRefreshes((n) => n + 1)
                 }
                 return loadAll('manual')
@@ -813,7 +833,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
             key=${epoch}
             transport=${patchbayTransport}
             apply=${applyFlowRead}
-            asks=${flowAsks}
+            asks=${flowAsks.last}
             refreshes=${flowRefreshes}
           />
         `}
@@ -869,7 +889,8 @@ function WorkflowsTabBoard(props: {
   // A load that ran to its end leaves the page caught up, unless the page
   // still draws a value it could not read again or is rendering a loading fallback.
   // On the list the flow rows count too: their first read has not landed, a later one failed, or the read that
-  // answers the last refresh has not ended yet.
+  // answers the last Refresh or reconnect has not ended yet. A first read that failed draws no rows, only the
+  // failure, so like a source the page never read it does not hold the mark back.
   const drawsKeptReading = retainedSources.length > 0
   const flowsBehind =
     props.viewMode === 'flows'

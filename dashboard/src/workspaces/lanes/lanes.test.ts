@@ -759,6 +759,14 @@ function graphqlReads(queryName: string): number {
   }).length
 }
 
+/** How many requests the stubbed server got at an address that starts with `prefix`. */
+function restReads(prefix: string): number {
+  return vi.mocked(globalThis.fetch).mock.calls.filter(([input]) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    return url.startsWith(prefix)
+  }).length
+}
+
 /** Hands observer frames to the list's listeners, as the server's event stream would. */
 function captureObserverFrames() {
   const listeners: Array<(frame: observer.ObserverFrame) => void> = []
@@ -1150,6 +1158,86 @@ describe('WorkflowsTab DOM integration', () => {
       expect(viewProvenance.peek()).toBe('SYNCED')
     })
     await refreshSettled()
+  })
+
+  it('calls the page caught up once the read that answers a refresh ends, while changes keep the patch list reading', async () => {
+    const send = captureObserverFrames()
+    const handoff = () => patchbayResponse([relayPatch('handoff', { name: '넘겨주기' })])
+    let answer: (signal: AbortSignal | undefined) => Response | Promise<Response> = handoff
+    stubServer({ keepers: () => [rosterRow('k-solo')], patchbay: (signal) => answer(signal) })
+    resetObserverStateForTests()
+    await mount()
+    await waitFor(() => {
+      expect(q('lanes-flow-handoff')).not.toBeNull()
+      expect(viewProvenance.peek()).toBe('SYNCED')
+    })
+
+    // The page fell behind, and the read that answers the refresh takes a while.
+    markViewSnapshot()
+    let answerRefresh: (response: Response) => void = () => {}
+    answer = () => new Promise<Response>((resolve) => { answerRefresh = resolve })
+    await pressRefresh()
+    await refreshSettled()
+    expect(viewProvenance.peek()).toBe('SNAPSHOT')
+
+    // A change comes while that read runs. The read it asks for starts after that one and never answers, as when
+    // changes come faster than a read takes.
+    answer = (signal) => new Promise<Response>((_resolve, reject) => {
+      signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+    })
+    const rosterReads = restReads('/api/v1/gate/keepers')
+    await send('keeper_turn_changed', { keeper_name: 'k-solo' })
+    await waitFor(() => expect(restReads('/api/v1/gate/keepers')).toBeGreaterThan(rosterReads))
+    const patchReads = graphqlReads('PatchbayRelayQuery')
+    await act(async () => {
+      answerRefresh(handoff())
+    })
+    await waitFor(() => {
+      expect(graphqlReads('PatchbayRelayQuery')).toBe(patchReads + 1)
+      expect(viewProvenance.peek()).toBe('SYNCED')
+    })
+  })
+
+  it('calls the page caught up after the stream reconnects only once a patch read that started after the tab asked has ended', async () => {
+    const reconnects = new Set<() => void>()
+    vi.spyOn(observer, 'subscribeObserverReconnect').mockImplementation((listener) => {
+      reconnects.add(listener)
+      return () => { reconnects.delete(listener) }
+    })
+    const handoff = () => patchbayResponse([relayPatch('handoff', { name: '넘겨주기' })])
+    const pending: Array<(response: Response) => void> = []
+    let slow = false
+    stubServer({
+      keepers: () => [rosterRow('k-solo')],
+      patchbay: () => slow ? new Promise<Response>((resolve) => { pending.push(resolve) }) : handoff(),
+    })
+    resetObserverStateForTests()
+    await mount()
+    await waitFor(() => {
+      expect(q('lanes-flow-handoff')).not.toBeNull()
+      expect(viewProvenance.peek()).toBe('SYNCED')
+    })
+
+    // The stream was cut and is back, so anything may have been missed. The patch list reads again at once, and
+    // the tab reads the whole page a moment later.
+    markViewSnapshot()
+    slow = true
+    const rosterReads = restReads('/api/v1/gate/keepers')
+    await act(async () => {
+      for (const listener of reconnects) listener()
+    })
+    await waitFor(() => expect(restReads('/api/v1/gate/keepers')).toBeGreaterThan(rosterReads))
+    // The page's load has had time to end. One patch read runs, and it started before the tab asked.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)) })
+    expect(pending).toHaveLength(1)
+    expect(viewProvenance.peek()).toBe('SNAPSHOT')
+
+    // That read does not answer the tab's ask. The read after it does.
+    await act(async () => { pending[0]?.(handoff()) })
+    await waitFor(() => expect(pending).toHaveLength(2))
+    expect(viewProvenance.peek()).toBe('SNAPSHOT')
+    await act(async () => { pending[1]?.(handoff()) })
+    await waitFor(() => expect(viewProvenance.peek()).toBe('SYNCED'))
   })
 
   it('says there is no flow until a patch is saved, and offers the patchbay', async () => {

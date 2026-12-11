@@ -146,6 +146,13 @@ val active_goal_summaries :
     without using or repairing the recovery copy. The verification ledger is
     read once, primary only, when a Goal is open. *)
 
+val active_work_goal_ids : goal_summary list -> string list
+(** The ids of the summaries offered as active work, in order: phases admitted
+    by {!Goal_phase.admits_self_directed_progress}, and a summary stated without
+    a phase. The Active Goals layer and the direct turn's world observation
+    select with it, so a Goal awaiting human confirmation is observed but not
+    offered as work on either path. *)
+
 val format_active_goal_summaries :
   (goal_summary list, Goal_store.unavailable) result -> string option
 (** The shared Active Goals prompt layer: each Goal's id, title and current

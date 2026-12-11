@@ -225,9 +225,46 @@ let test_proven_awaits_human_without_becoming_active_work () = with_fixture @@ f
   let wire, _, _ = read () in
   check bool "completed Goal is not offered" false (contains wire completed.id)
 
+(* An awaiting Goal and an Executing Goal side by side: only the Executing row
+   asks for a baseline measurement, the awaiting row names its Goal, and only
+   the Executing Goal is active work for the direct turn's world observation. *)
+let test_awaiting_row_asks_for_no_measurement () = with_fixture @@ fun config read ->
+  let awaiting = create config in
+  commit config awaiting.id Goals.Proof_proven;
+  phase config awaiting.id Goal_phase.Awaiting_confirmation;
+  let executing = create config in
+  phase config executing.id Goal_phase.Executing;
+  let summaries = Prompt.active_goal_summaries ~config ~keeper_name in
+  let observations = match Prompt.format_goal_observation_summaries summaries with
+    | Some text -> text
+    | None -> fail "both Goals are observed" in
+  let row id = match Astring.String.find_sub ~sub:("- " ^ id) observations with
+    | None -> fail ("no observation row for " ^ id)
+    | Some start ->
+      let stop = match Astring.String.find_sub ~start:(start + 1) ~sub:"\n- " observations with
+        | Some stop -> stop
+        | None -> String.length observations in
+      String.sub observations start (stop - start) in
+  let baseline_request = "Current criterion has no recorded measurement" in
+  check bool "awaiting row asks for no measurement" false
+    (contains (row awaiting.id) baseline_request);
+  check bool "executing row still asks for its baseline" true
+    (contains (row executing.id) baseline_request);
+  check bool "awaiting row names its Goal" true
+    (contains (row awaiting.id) "\"Inspect the isolated result\"");
+  (match summaries with
+   | Ok summaries ->
+     let ids = Prompt.active_work_goal_ids summaries in
+     check bool "awaiting Goal is not active work" false (List.mem awaiting.id ids);
+     check bool "executing Goal is active work" true (List.mem executing.id ids)
+   | Error error -> fail (Goal_store.unavailable_to_string error));
+  let wire, _, _ = read () in
+  check bool "provider receives the awaiting row" true (contains wire (row awaiting.id))
+
 let () = Alcotest.run "Keeper Goal verdict lifecycle" ["lifecycle", [
   test_case "refuted, pause with note, resume" `Quick test_refutation_survives_pause_note_resume;
   test_case "criterion replacement" `Quick test_replaced_criterion_hides_old_refutation;
   test_case "unreadable verdict" `Quick test_unreadable_verdict_is_unknown;
   test_case "proven, awaiting human, suspended, terminal" `Quick test_proven_awaits_human_without_becoming_active_work;
+  test_case "awaiting row asks for no measurement" `Quick test_awaiting_row_asks_for_no_measurement;
 ]]

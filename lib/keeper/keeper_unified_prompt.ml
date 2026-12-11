@@ -455,13 +455,22 @@ let format_goal_observations (summaries : goal_summary list) : string =
                   Prompt_names.keeper_world_active_goals_held_task_link_unreadable_annotation []
             | Not_served_by_held_task -> base
           in
-          let phase =
+          (* A Goal awaiting a person is not work for the Keeper: its row names
+             the Goal and the wait, and a missing measurement is not turned into
+             a request to measure it. Active Goals no longer lists it, so the
+             title travels on this row. *)
+          let phase, measurement_not_recorded =
             match summary.summary_phase with
             | Some Goal_phase.Awaiting_confirmation ->
-              [ render_fragment Prompt_names.keeper_world_goal_observations_awaiting_confirmation [] ]
+              ( [ render_fragment Prompt_names.keeper_world_goal_observations_awaiting_confirmation
+                    [ "title", Yojson.Safe.to_string (`String summary.summary_title) ] ]
+              , [] )
             | Some (Goal_phase.Executing | Goal_phase.Verifying | Goal_phase.Completed
                    | Goal_phase.Dropped | Goal_phase.Paused _ | Goal_phase.Blocked _)
-            | None -> []
+            | None ->
+              ( []
+              , [ render_fragment
+                    Prompt_names.keeper_world_active_goals_measurement_not_recorded [] ] )
           in
           let review =
             match summary.summary_review_note with
@@ -500,20 +509,18 @@ let format_goal_observations (summaries : goal_summary list) : string =
           in
           let measurement =
             match summary.summary_measurement with
-            | Ok None ->
-              render_fragment
-                Prompt_names.keeper_world_active_goals_measurement_not_recorded []
+            | Ok None -> measurement_not_recorded
             | Ok (Some record) ->
-              render_fragment
-                Prompt_names.keeper_world_active_goals_measurement_reported
-                [ "measurement", Goal_measurement.to_yojson record
-                  |> Yojson.Safe.to_string ]
+              [ render_fragment
+                  Prompt_names.keeper_world_active_goals_measurement_reported
+                  [ "measurement", Goal_measurement.to_yojson record
+                    |> Yojson.Safe.to_string ] ]
             | Error reason ->
-              render_fragment
-                Prompt_names.keeper_world_active_goals_measurement_unavailable
-                [ "reason", reason ]
+              [ render_fragment
+                  Prompt_names.keeper_world_active_goals_measurement_unavailable
+                  [ "reason", reason ] ]
           in
-          String.concat "\n" (base :: phase @ review @ verdict @ [ measurement ]))
+          String.concat "\n" (base :: phase @ review @ verdict @ measurement))
        summaries)
 
 (** Render the keeper's own claimed task as standing context.
@@ -1426,15 +1433,29 @@ let goal_store_unavailable_fragment_vars
   ]
 ;;
 
+(* The active-work selection over the observed Goals: a Goal awaiting a person
+   is observed but not offered. A summary stated without a phase is kept. *)
+let offered_as_active_work summary =
+  match summary.summary_phase with
+  | Some phase -> Goal_phase.admits_self_directed_progress phase
+  | None -> true
+;;
+
+let active_work_goal_ids summaries =
+  List.filter_map
+    (fun summary ->
+       match offered_as_active_work summary with
+       | true -> Some summary.summary_goal_id
+       | false -> None)
+    summaries
+;;
+
 let format_active_goal_summaries = function
   | Error unavailable ->
     Some (render_fragment Prompt_names.keeper_world_active_goals_unavailable
             (goal_store_unavailable_fragment_vars unavailable) ^ "\n\n")
   | Ok summaries ->
-    let summaries = List.filter (fun summary ->
-        match summary.summary_phase with
-        | Some phase -> Goal_phase.admits_self_directed_progress phase
-        | None -> true) summaries in
+    let summaries = List.filter offered_as_active_work summaries in
     Some
       (render_fragment Prompt_names.keeper_world_active_goals_heading
          [ "count", string_of_int (List.length summaries) ]

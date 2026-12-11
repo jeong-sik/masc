@@ -722,12 +722,7 @@ let run_keeper_invocation_turn_admitted_inner
                 ~config:ctx.config ~keeper_name:meta.name
             in
             let active_goals =
-              Result.map
-                (List.filter_map (fun (summary : Keeper_unified_prompt.goal_summary) ->
-                   match summary.summary_phase with
-                   | Some phase when not (Goal_phase.admits_self_directed_progress phase) -> None
-                   | Some _ | None -> Some summary.summary_goal_id))
-                active_goal_summaries
+              Result.map Keeper_unified_prompt.active_work_goal_ids active_goal_summaries
             in
             let world_observation =
               direct_turn_observation ~config:ctx.config ~active_goals meta

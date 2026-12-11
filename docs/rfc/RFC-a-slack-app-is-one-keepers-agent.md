@@ -163,9 +163,11 @@ related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting
 
 ### 3.5 피드백 버튼
 
-- 답에만 `context_actions{feedback_buttons}` 를 붙인다. 상태, 안내, 답 없는 턴에는 붙이지 않는다. 답이 스트림으로 가면 마지막 `stopStream` 의 `blocks` 에, 보통 메시지로 가면 그 메시지에 붙는다.
+- 답에만 `context_actions{feedback_buttons}` 를 붙인다. 상태, 안내, 답 없는 턴에는 붙이지 않는다. 답의 마지막 조각 아래에 붙는다. 답이 한 조각이고 스트림으로 가면 마지막 `stopStream` 의 `blocks` 에, 보통 메시지로 가면 그 메시지에 붙는다.
+- Slack 이 스트림 호출을 거절해 보통 메시지로 다시 보낼 때는 버튼을 빼고 보낸다. 거절된 까닭이 버튼일 수 있어서, 같은 블록을 다시 보내면 답까지 잃는다.
 - 버튼마다 `value` 에 Keeper 이름, 턴(`trace_id#번호`), 좋아요·아쉬워요를 JSON 으로 넣는다. 누른 값만으로 무엇을 평가했는지 알 수 있어서, 바인딩을 다시 찾지 않는다. `value` 가 Slack 한도(2,000자)를 넘으면 버튼을 붙이지 않는다. 넘으면 Slack 이 메시지 전체를 거절한다.
-- `interactive` envelope 의 `block_actions` 를 읽는다. 피드백은 `actions[]` 중 `type = "feedback_buttons"` 인 것이고, `value` 는 그 action 의 `value`, 답 메시지는 `container.message_ts` 다(실측).
+- `interactive` envelope 의 `block_actions` 를 읽는다. 피드백은 `actions[]` 중 `type = "feedback_buttons"` 이고 `action_id` 가 masc 의 것인 action 이다. `value` 는 그 action 의 `value`, 답 메시지는 `container.message_ts` 다(실측).
+- 봇은 아무 값으로나 버튼을 올릴 수 있다(`keeper_surface_post` 의 blocks). 그래서 클릭한 채널이 버튼이 말하는 Keeper 의 것일 때만 센다. Keeper 는 세션 정지처럼 찾는다(채널 행, 없으면 워크스페이스의 DM 행).
 - 피드백은 `masc_slack_feedback_total{keeper, rating}` 과 로그 한 줄(Keeper, 턴, 좋아요·아쉬워요)로 남긴다. 저장소에는 쓰지 않는다. 읽는 쪽이 운영자 지표뿐이기 때문이다. 누를 때마다 센다. 한 사람이 두 번 누르면 두 번이다.
 - masc 가 쓰지 않은 값이나 피드백이 아닌 interactive payload 는 ACK 하고 로그만 남긴다. ACK 하지 않으면 Slack 이 같은 클릭을 다시 보내고 사람에게 오류를 보인다.
 - 앱 설정에서 Interactivity 를 켜야 한다. 시험 앱은 켜 둔 채로 클릭을 받았다. 꺼 둔 Socket Mode 앱이 클릭을 받는지는 재지 않았다.

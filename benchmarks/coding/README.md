@@ -85,7 +85,10 @@ manifest is included when supplied. The same `--out` can resume only those
 unchanged inputs. Changed inputs, old unbound evidence or a foreign receipt
 are refused; use a new output directory for a new experiment. Increasing the
 repeat count with identical inputs adds new runs to the same experiment.
-Runtime aliases hash the complete original provider/model pair. Run IDs hash
+A `provider:model` that names a binding in the copied `config/runtime.toml`,
+such as `glm-coding:glm-5-4`, runs with that binding and its model row
+unchanged. Any other request is declared under an alias that hashes the
+complete original provider/model pair. Run IDs hash
 provider, model, case, repeat index, experiment digest and memory mode; names
 that differ only in punctuation remain independent. A resumed receipt must
 match every original identity field with the correct JSON type.

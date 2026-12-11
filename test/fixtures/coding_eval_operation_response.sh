@@ -30,6 +30,7 @@ grade_case_stages() {
   printf '%s\n' '{"verify":0,"regression":null,"build":null}' > "$3/grading.json"
 }
 mkdir -p "${CONFIG_DIR}"
+: > "${CONFIG_DIR}/runtime.toml"
 if [[ -n "${5:-}" ]]; then
   case_request="$(cat "$5")"
   case_dir="${repo}/benchmarks/coding/cases/$(jq -r '.id' <<< "${case_request}")"

@@ -187,11 +187,12 @@ context_recovery_cases_selected() {
   return 1
 }
 
-# The complete original identity owns the binding. Replacing punctuation would
-# merge distinct provider/model names into one runtime or run directory.
+# A binding the copied config already declares is used as configured. Any
+# other request is bound by its complete original identity: replacing
+# punctuation would merge distinct provider/model names into one runtime.
 model_alias_of() {
   python3 "${ROOT_DIR}/scripts/harness/lib/coding_eval_inputs.py" model-alias \
-    --provider "$1" --model "$2"
+    --runtime-config "${CONFIG_DIR}/runtime.toml" --provider "$1" --model "$2"
 }
 
 run_id_of() {
@@ -747,7 +748,9 @@ TOML
     coding_keeper_instructions
     printf '"""\n'
   } > "${profile_dir}/${keeper_name}.toml"
-  local runtime_id="${provider}.$(model_alias_of "${provider}" "${model}")"
+  local runtime_alias runtime_id
+  runtime_alias="$(model_alias_of "${provider}" "${model}")" || return 1
+  runtime_id="${provider}.${runtime_alias}"
   local start_ns end_ns started_at recorded_at duration_ms clock_reading
   clock_reading="$(coding_eval_clock)" || return 1
   read -r start_ns started_at <<< "${clock_reading}"

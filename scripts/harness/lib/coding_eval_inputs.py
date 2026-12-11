@@ -158,6 +158,20 @@ def model_identity(args):
     return {"provider": args.provider, "model": args.model}
 
 
+def model_alias(args):
+    # A model the copied config already binds runs as configured: its catalog
+    # window, thinking settings and the max-concurrent its sibling bindings
+    # share. Any other request gets an alias that hashes the original pair.
+    with regular_input(args.runtime_config) as stream:
+        config = tomllib.loads(stream.read().decode())
+    providers = config.get("providers")
+    bindings = config.get(args.provider)
+    if (isinstance(providers, dict) and args.provider in providers
+            and isinstance(bindings, dict) and isinstance(bindings.get(args.model), dict)):
+        return args.model
+    return "model-" + digest_bytes(encode(model_identity(args)))
+
+
 def run_identity(args):
     return {**model_identity(args), "case_id": args.case_id, "run_index": args.run_index,
             "experiment_digest": args.experiment_digest, "memory_mode": args.memory_mode}
@@ -337,7 +351,9 @@ def main():
         identity_parser = commands.add_parser(command)
         identity_parser.add_argument("--provider", required=True)
         identity_parser.add_argument("--model", required=True)
-        if command != "model-alias":
+        if command == "model-alias":
+            identity_parser.add_argument("--runtime-config", required=True, type=Path)
+        else:
             identity_parser.add_argument("--case-id", required=True)
             identity_parser.add_argument("--run-index", required=True, type=int)
             identity_parser.add_argument("--experiment-digest", required=True)
@@ -364,7 +380,7 @@ def main():
         elif args.command == "collect":
             collect(args)
         elif args.command == "model-alias":
-            print("model-" + digest_bytes(encode(model_identity(args))))
+            print(model_alias(args))
         elif args.command == "run-id":
             print("run-" + digest_bytes(encode(run_identity(args))))
         else:

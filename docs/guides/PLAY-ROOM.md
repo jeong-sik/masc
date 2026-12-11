@@ -17,13 +17,20 @@ it opens and sends new frames as the worker publishes them. Opening or
 reconnecting a viewer leaves the machine clock and game controls alone.
 The viewers close their stream when you leave the screen.
 
-For the room conversation, open a Play invite issued by an operator.
-**게임룸** opens the room page.
+While a viewer is open on the **Machine 스트림** card, the **공용 게임 대화**
+panel below the screen shows the same room. It reads the room when it opens,
+when the dashboard's observer stream announces a `play_room` change, and after
+that stream reconnects. It does not open `/api/v1/play/events`, so it neither
+joins the member list nor advances MSX; that stream is the invite page's. It
+sends messages tagged with the machine being watched. Enter sends a message,
+Shift+Enter adds a newline. A send that failed keeps its message id, so sending
+the same text again posts it once.
 
-Operators with an administrator bearer can list and issue invitations at
-`/api/v1/play/invites`. Send the link returned by the issue request to the
-intended guest. The list shows issued invitations and expiry, and the issue
-response is the only response that includes the link.
+Guests reach the room through a Play invite. Administrators open **같이 하기 초대**
+on the **Machine 스트림** card to issue, list and revoke invitations; the same
+operations are available at `/api/v1/play/invites`. Send the link returned by
+the issue request to the intended guest. The list shows issued invitations and
+expiry, and the issue response is the only response that includes the link.
 
 Play links show the same room next to the game on wide screens and below it on
 phones. The game selector switches DOS/MSX observation. DOS controls are enabled

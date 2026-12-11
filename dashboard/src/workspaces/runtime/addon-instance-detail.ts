@@ -204,7 +204,7 @@ export function buildAction(variant: Json, draft: Readonly<Record<string, string
   return Object.fromEntries(action)
 }
 
-const inputStyle = {
+export const inputStyle = {
   padding: 'var(--sp-1) var(--sp-2)',
   background: 'var(--input-bg)',
   border: '1px solid var(--input-border)',

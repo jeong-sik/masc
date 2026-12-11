@@ -442,6 +442,7 @@ let classify_official_failure (failure : Fusion_official_client.failure)
   | Fusion_official_client.Claude_failure _
   | Fusion_official_client.Acp_failure _ ->
     Terminal_no_failover Tool_result.Runtime_failure
+[@@warning "-4"] (* New provider failure variants are terminal by default. *)
 
 let unseal_agent_core ~account (runtime : Runtime_instance.t) =
   match runtime.Runtime_instance.execution with

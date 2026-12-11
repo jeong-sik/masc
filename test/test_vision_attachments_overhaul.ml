@@ -529,7 +529,7 @@ IFS= read -r request
 printf '%%s\n' '{"id":3,"result":{"thread":{"id":"thread-1"},"model":"codex-fixture"}}'
 IFS= read -r request
 printf '%%s\n' '{"id":4,"result":{"turn":{"id":"turn-1"}}}'
-%sprintf '%%s\n' '{"method":"error","params":{"threadId":"thread-1","turnId":"turn-1","willRetry":false,"error":{"message":"fixture refusal","codexErrorInfo":"%s"}}}'
+%sprintf '%%s\n' '{"method":"error","params":{"threadId":"thread-1","turnId":"turn-1","willRetry":false,"error":{"message":"fixture refusal","codexErrorInfo":%s}}}'
 while IFS= read -r request; do :; done
 |} image_seen error_info);
     Unix.chmod path 0o700;
@@ -569,10 +569,10 @@ max-context = 128000
       (match json_member "attachment_id" body with `String _ -> true | _ -> false)
   in
   Eio_context.set_env env;
-  Eio_context.with_test_env ~sw ~net:env#net ~clock:env#clock (fun () ->
-    check_official_fallback ~error_info:"usageLimitExceeded" ~partial:false ~expected_calls:1;
-    check_official_fallback ~error_info:"usageLimitExceeded" ~partial:true ~expected_calls:0;
-    check_official_fallback ~error_info:"responseStreamDisconnected" ~partial:false ~expected_calls:0);
+  Eio_context.with_test_env ~sw ~net:env#net ~clock:env#clock ~mono_clock:env#mono_clock (fun () ->
+    check_official_fallback ~error_info:{|"usageLimitExceeded"|} ~partial:false ~expected_calls:1;
+    check_official_fallback ~error_info:{|"usageLimitExceeded"|} ~partial:true ~expected_calls:0;
+    check_official_fallback ~error_info:{|{"responseStreamDisconnected":{"httpStatusCode":502}}|} ~partial:false ~expected_calls:0);
   let postcard_claim = "I wrapped the brass lantern in cobalt-blue paper." in
   let read_claim () = Ok postcard_claim in
   let reserve_dispatch () = Ok () in

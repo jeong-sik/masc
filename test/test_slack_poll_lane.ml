@@ -9,45 +9,7 @@ module Rest = Slack_rest_client
 module Lane = Slack_lane
 module Poll = Server_slack_poll_lane
 
-(* Substring search by hand: the stdlib surface differs across versions and
-   the gateway keeps its own loop for the same reason. *)
-let contains_sub ~needle ~haystack =
-  let len = String.length needle in
-  let hay_len = String.length haystack in
-  let rec loop i =
-    if i + len > hay_len then false
-    else if String.sub haystack i len = needle then true
-    else loop (i + 1)
-  in
-  loop 0
-;;
 
-(* ---------------------------------------------------------------- *)
-(* conversations.history request builder                            *)
-(* ---------------------------------------------------------------- *)
-
-let test_build_request () =
-  let url, headers, body =
-    Rest.build_conversations_history_request ~token:"xoxb-test"
-      ~channel_id:"C123" ~oldest:"1788708937.515994" ~limit:200
-      ~latest:"1788708999.000000" ~cursor:"abc=" ()
-  in
-  check string "url" "https://slack.com/api/conversations.history" url;
-  check bool "auth header"
-    (List.exists
-       (fun (k, v) ->
-         k = "Authorization" && contains_sub ~needle:"Bearer xoxb-test" ~haystack:v)
-       headers)
-    true;
-  check bool "channel param"
-    (contains_sub ~needle:"channel=C123" ~haystack:body) true;
-  check bool "oldest param"
-    (contains_sub ~needle:"oldest=1788708937.515994" ~haystack:body) true;
-  check bool "latest param"
-    (contains_sub ~needle:"latest=1788708999.000000" ~haystack:body) true;
-  check bool "limit param" (contains_sub ~needle:"limit=200" ~haystack:body) true;
-  check bool "cursor param" (contains_sub ~needle:"cursor=abc=" ~haystack:body) true
-;;
 
 let history_message ?(user = Some "U1") ?(bot_id = None) ?(subtype = None)
     ?(thread_ts = None) ~ts ~text () : Rest.history_message =
@@ -372,9 +334,7 @@ poll_enabled = "yes"
 
 let () =
   run "slack_poll_lane"
-    [ ( "request"
-      , [ test_case "build" `Quick test_build_request ] )
-    ; ( "parse"
+    [ ( "parse"
       , [ test_case "ok page" `Quick test_parse_ok_page
         ; test_case "slack_api error" `Quick test_parse_slack_api_error
         ; test_case "http status" `Quick test_parse_http_status

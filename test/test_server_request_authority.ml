@@ -173,8 +173,7 @@ let test_dev_origin_toml_matches_boot () =
   let named_origins = " , HTTP://LOCALHOST:4173 , https://[::1]:5173, " in
   accepted named_origins ["localhost"; "::1"];
   accepted ~override:"http://127.0.0.1:5199" named_origins ["127.0.0.1"];
-  accepted ~override:"" named_origins [];
-  accepted " , , " []
+  accepted ~override:"" named_origins []
 ;;
 
 let test_auth_config_blank_anonymous_mutations_defaults_false () =

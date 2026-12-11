@@ -186,9 +186,20 @@ exit 1
         commands = [json.loads(line)[-1] for line in self.events.read_text().splitlines()]
         setup = [command for command in commands if "gh auth setup-git" in command]
         self.assertEqual(len(setup), 1)
-        self.assertIn("HOME=" + shlex.quote(str(keeper_root)), setup[0])
-        self.assertIn("GH_CONFIG_DIR=" + shlex.quote(str(keeper_root / ".config/gh")), setup[0])
-        self.assertIn("GIT_CONFIG_GLOBAL=" + shlex.quote(str(keeper_root / ".gitconfig")), setup[0])
+        # The product quotes a path with the POSIX single-quote form (a
+        # quoted word with every inner quote closed and re-opened), which is
+        # the same shell word shlex.quote produces but a different spelling.
+        # Compare the decoded words instead of one spelling.
+        def shell_words(command):
+            return shlex.split(command)
+
+        words = shell_words(setup[0])
+        # The assignment words follow [env]; [shlex.split] already decoded each
+        # quoted path, so compare the resulting words.
+        assignments = [word for word in words if "=" in word and not word.startswith("-")]
+        self.assertIn("HOME=" + str(keeper_root), assignments)
+        self.assertIn("GH_CONFIG_DIR=" + str(keeper_root / ".config/gh"), assignments)
+        self.assertIn("GIT_CONFIG_GLOBAL=" + str(keeper_root / ".gitconfig"), assignments)
         self.assertEqual(account_gitconfig.read_text(),
                          "[user]\n\tname = account\n\temail = account@example.invalid\n")
 

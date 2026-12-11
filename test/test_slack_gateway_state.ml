@@ -59,7 +59,7 @@ let mk_event_message ?(channel = "C1") ?(ts = "1700000000.000100")
     ; ts
     ; mentions_bot = mentions
     ; bot_id = None
-    ; files = []
+    ; files = []; conversation = None
     }
 
 (* ---------------------------------------------------------------- *)
@@ -260,7 +260,7 @@ let test_bot_message_is_not_ambient () =
       ; ts = "1700000000.000300"
       ; mentions_bot = false
       ; bot_id = Some "B1"
-      ; files = []
+      ; files = []; conversation = None
       }
   in
   let env = env_events_api ~envelope_id:"EA3" ev in
@@ -631,6 +631,90 @@ let test_decode_event_unknown_is_ignored_event () =
   | Error e -> failf "unknown event became Error (should be Ignored): %s" e
 
 (* ---------------------------------------------------------------- *)
+(* Direct messages to the agent app (RFC a-slack-app-is-one-keepers-agent) *)
+(* ---------------------------------------------------------------- *)
+
+(* The wire shape of a Socket Mode message event, with the fields this gateway
+   reads: [channel_type] and [subtype] decide whether it is a direct message
+   and whether a person wrote it. *)
+let wire_message ?subtype ?thread_ts ~channel_type ~user ~text () =
+  let optional key = function None -> [] | Some v -> [ (key, `String v) ] in
+  `Assoc
+    [ ("type", `String "events_api")
+    ; ("envelope_id", `String "EDM")
+    ; ( "payload"
+      , `Assoc
+          [ ("type", `String "event_callback")
+          ; ("team_id", `String "T1")
+          ; ( "event"
+            , `Assoc
+                ([ ("type", `String "message")
+                 ; ("channel", `String "D1")
+                 ; ("channel_type", `String channel_type)
+                 ; ("user", `String user)
+                 ; ("text", `String text)
+                 ; ("ts", `String "1700000000.000700")
+                 ]
+                 @ optional "subtype" subtype
+                 @ optional "thread_ts" thread_ts) )
+          ] )
+    ]
+
+let step_wire ~policy json =
+  match S.parse_envelope ~bot_user_id:(Some "UBOT") json with
+  | Error e -> failf "wire message did not parse: %s" e
+  | Ok env ->
+    let t = full_connect_config (cfg ~policy ~bot_user_id:"UBOT" ()) in
+    effects_of t (S.Envelope_received env)
+
+let test_direct_message_starts_a_turn_without_a_mention () =
+  let effects =
+    step_wire ~policy:S.Mention_or_thread
+      (wire_message ~channel_type:"im" ~user:"U9" ~text:"오늘 일정 알려줘" ())
+  in
+  check (list string) "a DM to the app is a turn" [ "emit_event" ] effects
+
+let test_user_only_still_narrows_a_direct_message () =
+  let effects =
+    step_wire ~policy:(S.User_only "UOWNER")
+      (wire_message ~channel_type:"im" ~user:"U9" ~text:"hi" ())
+  in
+  check (list string) "another person's DM is recorded, not answered"
+    [ "emit_ambient" ] effects
+
+let test_channel_message_still_needs_a_mention () =
+  let effects =
+    step_wire ~policy:S.Mention_or_thread
+      (wire_message ~channel_type:"channel" ~user:"U9" ~text:"hi" ())
+  in
+  check (list string) "a channel message without a mention is ambient"
+    [ "emit_ambient" ] effects
+
+let test_an_edit_is_not_a_message () =
+  let json =
+    wire_message ~subtype:"message_changed" ~channel_type:"im" ~user:"" ~text:""
+      ()
+  in
+  (match S.parse_envelope ~bot_user_id:None json with
+   | Ok { S.event = Some (S.Ignored_event name); _ } ->
+     check string "named by its subtype" "message.message_changed" name
+   | Ok _ -> fail "an edit must not decode as a new message"
+   | Error e -> failf "an edit must not be a parse error: %s" e);
+  check (list string) "acked and nothing else" [ "send_ack" ]
+    (step_wire ~policy:S.All json)
+
+let test_a_file_share_is_a_message () =
+  match
+    S.parse_envelope ~bot_user_id:None
+      (wire_message ~subtype:"file_share" ~channel_type:"im" ~user:"U9"
+         ~text:"이 파일 봐 줘" ())
+  with
+  | Ok { S.event = Some (S.Message_create { conversation; _ }); _ } ->
+    check bool "a direct message" true (conversation = Some S.Direct_message)
+  | Ok _ -> fail "a file share is a person's message"
+  | Error e -> failf "file share parse error: %s" e
+
+(* ---------------------------------------------------------------- *)
 
 (* A reader is told about a phase change, not about a new retry inside one
    (RFC-0480 §3.4). *)
@@ -679,6 +763,18 @@ let () =
         ; test_case "human reaction emits ambient" `Quick
             test_human_reaction_emits_ambient
         ; test_case "self reaction dropped" `Quick test_self_reaction_dropped
+        ]
+    ; "direct message"
+      , [ test_case "a DM starts a turn without a mention" `Quick
+            test_direct_message_starts_a_turn_without_a_mention
+        ; test_case "user_only still narrows a DM" `Quick
+            test_user_only_still_narrows_a_direct_message
+        ; test_case "a channel message still needs a mention" `Quick
+            test_channel_message_still_needs_a_mention
+        ; test_case "an edit is not a message" `Quick
+            test_an_edit_is_not_a_message
+        ; test_case "a file share is a message" `Quick
+            test_a_file_share_is_a_message
         ]
     ; "reconnect"
       , [ test_case "disconnect envelope reconnects" `Quick

@@ -301,7 +301,7 @@ type accepted_inbound =
   }
 
 let accept_inbound ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id ~channel_id
-    ~thread_ts ~user_id ~user_name ~text ~ts ~mentions_bot ~is_app_mention =
+    ~thread_ts ~user_id ~user_name ~text ~ts ~mentions_bot ~is_app_mention ~conversation =
   Option.iter State.record_workspace_id team_id;
   match resolved_binding with
   | None ->
@@ -365,12 +365,11 @@ let accept_inbound ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id ~
        live. Only the gate's [channel_user_name] needs a string, and that one
        keeps its documented fallback. *)
     let urgency =
-      if mentions_bot || is_app_mention then Keeper_external_attention.Mention
-      else
-        (* A Slack DM is indistinguishable from a channel message at this
-           layer (the FSM does not decode [channel_type]); a non-mention
-           triggered message in a bound channel is ambient-grade attention.
-           [Direct_message] stays for a future channel_type-aware event. *)
+      match mentions_bot || is_app_mention, conversation with
+      | true, _ -> Keeper_external_attention.Mention
+      | false, Some Gw.Direct_message -> Keeper_external_attention.Direct_message
+      | false, (None | Some (Gw.Public_channel | Gw.Private_channel
+                            | Gw.Group_direct_message | Gw.App_home_messages)) ->
         Keeper_external_attention.Ambient
     in
     let channel_name =
@@ -490,7 +489,7 @@ let accept_event ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id
   match ev with
   | Gw.Message_create
       { channel_id; thread_ts; user_id; user_name; text; ts; mentions_bot
-      ; bot_id; files } -> (
+      ; bot_id; files; conversation } -> (
     (* Files posted with no message arrive with [text] empty; the files are
        then the whole message. Both lanes compose the same body. *)
     let text = Gw.text_with_files ~text ~files in
@@ -507,7 +506,7 @@ let accept_event ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id
         ~route:Slack_observability.Triggered Slack_observability.Message_create;
       accept_inbound ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id
         ~channel_id ~thread_ts ~user_id ~user_name ~text ~ts ~mentions_bot
-        ~is_app_mention:false)
+        ~is_app_mention:false ~conversation)
   | Gw.App_mention { channel_id; thread_ts; user_id; text; ts; files } ->
     let text = Gw.text_with_files ~text ~files in
     Slack_observability.record_gateway_event ~route:Slack_observability.Triggered
@@ -515,6 +514,7 @@ let accept_event ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id
     accept_inbound ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id
       ~channel_id ~thread_ts ~user_id
       ~user_name:None ~text ~ts ~mentions_bot:true ~is_app_mention:true
+      ~conversation:None
   | Gw.Reaction_added _ ->
     (* Unreachable from the FSM's triggered lane: reactions are emitted on the
        ambient lane only (see {!Slack_gateway_state.step}). Kept explicit for
@@ -748,7 +748,7 @@ let on_ambient ~recover_triggered ?team_id ?user_directory ?bot_user_id ~base_di
   Option.iter State.record_workspace_id team_id;
   match ev with
   | Gw.Message_create {channel_id; thread_ts; user_id; user_name; text; ts; mentions_bot;
-      bot_id=None; files} ->
+      bot_id=None; files; conversation=_} ->
     handle_ambient ~recover_triggered ?user_directory ?bot_user_id ~base_dir ~team_id
       ~channel_id ~thread_ts ~user_id ~user_name ~text ~files ~ts ~mentions_bot ()
   | Gw.Message_create {bot_id=Some _;_} | Gw.App_mention _ ->
@@ -771,7 +771,8 @@ let submit_ambient_event ?team_id ?user_directory ?bot_user_id ingress
         ~ts:message.message_id ~user_id original in
       let original_event = Gw.Message_create {channel_id=surface.channel_id;
         thread_ts=surface.thread_ts; user_id; user_name=original.actor.display_name;
-        text=original.content_preview; ts=message.message_id; mentions_bot; bot_id=None; files=[]} in
+        text=original.content_preview; ts=message.message_id; mentions_bot; bot_id=None; files=[];
+        conversation=None} in
       submit_event ?team_id:surface.team_id ingress ~dispatch_for_delivery ~clock ~base_dir original_event
     | (Surface_ref.Slack _ | Surface_ref.Dashboard _ | Surface_ref.Discord _ | Surface_ref.Webhook _
       | Surface_ref.Agent | Surface_ref.Broadcast | Surface_ref.Gate _), (Some _ | None), (Some _ | None) ->

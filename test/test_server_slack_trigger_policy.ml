@@ -289,7 +289,7 @@ let slack_message ?(user_name = Some "operator") ~ts () =
     ; ts
     ; mentions_bot = true
     ; bot_id = None
-    ; files = []
+    ; files = []; conversation = None
     }
 ;;
 
@@ -961,7 +961,7 @@ let test_own_bot_mention_reads_as_the_bound_keeper () =
   let message ts : Gw.slack_event =
     Gw.Message_create { channel_id = "C123"; thread_ts = None; user_id = "U123"
       ; user_name = Some "operator"; text; ts; mentions_bot = true; bot_id = None
-      ; files = [] } in
+      ; files = []; conversation = None } in
   triggered ~bot_user_id:"UBOT" (message "1710000010.000001");
   triggered ~bot_user_id:"UBOT"
     (Gw.App_mention { channel_id = "C123"; thread_ts = None; user_id = "U123"; text

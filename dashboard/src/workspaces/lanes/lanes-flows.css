@@ -110,7 +110,8 @@
 }
 
 /* Stages read left to right; the modules of one stage sit side by side. A row that runs out of room wraps
-   whole stations, and the arrow starts the line a stage wrapped onto. */
+   whole stations, and the arrow starts the line a stage wrapped onto. The arrow in front of a stage is drawn
+   from the cables that reach it (lanes-flow-hops.ts), so it is an element of the stage, not a separator. */
 .ln-flow-stages {
   display: flex;
   flex-wrap: wrap;
@@ -131,10 +132,55 @@
   max-width: 100%;
 }
 
-.ln-flow-stage + .ln-flow-stage::before {
-  content: "→";
-  color: var(--fg-3);
-  font-size: var(--fs-11);
+/* The arrow: a shaft, the word for what the cables are doing, and a shaft that ends in the head. Cables a
+   signal has passed draw a solid arrow; cables still waiting for one, or unable to carry one, a dashed one.
+   A patch that is switched off draws the second shaft alone. */
+.ln-flow-hop {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--fg-2);
+  font-size: var(--fs-10);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ln-flow-hop-shaft {
+  position: relative;
+  width: 12px;
+  border-top: 1px solid currentColor;
+}
+
+.ln-flow-hop-shaft[data-end="true"] { width: 16px; }
+
+/* The head sits on the end of the second shaft: a 5px corner turned 45 degrees, centred on the 1px line. */
+.ln-flow-hop-shaft[data-end="true"]::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  right: 0;
+  width: 5px;
+  height: 5px;
+  border-top: 1px solid currentColor;
+  border-right: 1px solid currentColor;
+  transform: rotate(45deg);
+}
+
+.ln-flow-hop[data-state="standby"],
+.ln-flow-hop[data-state="off"] { color: var(--fg-3); }
+.ln-flow-hop[data-state="live"] { color: var(--info-fg, var(--fg-1)); }
+.ln-flow-hop[data-state="silent"],
+.ln-flow-hop[data-state="stalled"] { color: var(--warn-fg); }
+.ln-flow-hop[data-state="blocked"] { color: var(--err-fg, var(--warn-fg)); }
+
+.ln-flow-hop[data-state="standby"] .ln-flow-hop-shaft,
+.ln-flow-hop[data-state="silent"] .ln-flow-hop-shaft,
+.ln-flow-hop[data-state="blocked"] .ln-flow-hop-shaft { border-top-style: dashed; }
+
+/* Two stages no cable joins: a divider, so the next stage does not read as part of this one. */
+.ln-flow-gap {
+  align-self: stretch;
+  border-left: 1px solid var(--line-2);
 }
 
 .ln-flow-station {
@@ -163,6 +209,29 @@
   border: 0;
   background: transparent;
 }
+
+/* Cables that join no two neighbouring stages, by where they run. */
+.ln-flow-sides {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--sp-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ln-flow-side {
+  color: var(--fg-3);
+  font-size: var(--fs-10);
+  font-variant-numeric: tabular-nums;
+}
+
+.ln-flow-side[data-state="warm"] { color: var(--fg-2); }
+.ln-flow-side[data-state="live"] { color: var(--info-fg, var(--fg-1)); }
+.ln-flow-side[data-state="silent"],
+.ln-flow-side[data-state="stalled"],
+.ln-flow-side[data-kind="unplaced"] { color: var(--warn-fg); }
+.ln-flow-side[data-state="blocked"] { color: var(--err-fg, var(--warn-fg)); }
 
 .ln-flow-missing {
   color: var(--warn-fg);

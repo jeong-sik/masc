@@ -7,6 +7,7 @@ import { html } from '../../lib/html'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
 import type { Rack } from '../runtime/addon-rack'
 import type { GoalItem } from '../work/types'
+import type { FlowArrival, FlowSideKind } from './lanes-flow-hops'
 import { buildFlowList, type FlowRow, type FlowStation } from './lanes-flows'
 import type { LaneActivity } from './lanes-model'
 import { addonAct, LampFace, ModuleLamps } from './module-lamps'
@@ -67,6 +68,47 @@ function StationLamp(props: { readonly station: FlowStation }) {
   }
 }
 
+/**
+ * The arrow in front of a stage, drawn from the cables that reach it from the stage before. It carries the
+ * rack's word for what those cables are doing, or when a signal last passed cables that hold history and
+ * nothing else. A patch that is switched off passes no signal, so its arrow carries no word. Two stages no
+ * cable joins get a divider, not an arrow.
+ */
+function StageArrival(props: { readonly arrival: FlowArrival }) {
+  const { arrival } = props
+  switch (arrival.kind) {
+    case 'first':
+      return null
+    case 'unlinked':
+      return html`<span className="ln-flow-gap"><span className="sr-only">앞 단계와 잇는 케이블 없음</span></span>`
+    case 'linked':
+      if (arrival.signal === null) {
+        return html`
+          <span className="ln-flow-hop" data-state="off">
+            <span className="sr-only">앞 단계에서 오는 케이블 ${arrival.cableCount}개</span>
+            <span className="ln-flow-hop-shaft" data-end="true" aria-hidden="true"></span>
+          </span>
+        `
+      }
+      return html`
+        <span className="ln-flow-hop" data-state=${arrival.signal.state}>
+          <span className="ln-flow-hop-shaft" aria-hidden="true"></span>
+          <span className="sr-only">앞 단계에서 오는 케이블 ${arrival.cableCount}개 · </span>
+          <span className="ln-flow-hop-word">${arrival.signal.word}</span>
+          <span className="ln-flow-hop-shaft" data-end="true" aria-hidden="true"></span>
+        </span>
+      `
+  }
+}
+
+/** Where a cable that joins no two neighbouring stages runs. */
+const SIDE_WORDS: Readonly<Record<FlowSideKind, string>> = {
+  back: '되돌아가는 케이블',
+  within: '같은 단계 케이블',
+  skips: '건너뛰는 케이블',
+  unplaced: '배치에 없는 케이블',
+}
+
 const OPEN_PATCH_HINT = '패치베이에서 이 패치 열기'
 
 /**
@@ -107,6 +149,7 @@ function FlowRowView(props: { readonly row: FlowRow; readonly onOpen: (patchId: 
           <ol className="ln-flow-stages" role="list" aria-label=${`${row.name} 단계`}>
             ${row.stages.map((stage) => html`
               <li key=${stage.key} className="ln-flow-stage">
+                <${StageArrival} arrival=${stage.arrival} />
                 ${stage.stations.map((station) => html`
                   <span key=${station.address} className="ln-flow-station">
                     <span className="ln-flow-station-name">${station.title}</span>
@@ -116,6 +159,20 @@ function FlowRowView(props: { readonly row: FlowRow; readonly onOpen: (patchId: 
               </li>
             `)}
           </ol>
+        `}
+        ${row.sides.length > 0 && html`
+          <ul className="ln-flow-sides" role="list" aria-label=${`${row.name} 단계를 잇지 않는 케이블`} data-testid=${`lanes-flow-sides-${row.id}`}>
+            ${row.sides.map((side) => html`
+              <li
+                key=${side.kind}
+                className="ln-flow-side"
+                data-kind=${side.kind}
+                data-state=${side.signal === null ? 'off' : side.signal.state}
+              >
+                ${SIDE_WORDS[side.kind]} ${side.cableCount}${side.signal === null ? '' : ` · ${side.signal.word}`}
+              </li>
+            `)}
+          </ul>
         `}
         ${row.missing.length > 0 && html`
           <span className="ln-flow-missing" data-testid=${`lanes-flow-missing-${row.id}`}>${row.missing.join(' · ')}</span>

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, currentSessionEpoch, registerWorkspaceTargets } from '../../core/auth'
@@ -53,16 +53,26 @@ const screenPath = '/api/v1/lane-addons/live/screen.png?source_kind='
 const shownPictures = new Map<string, string>()
 const png = (body: string) => new Response(body, { headers: { 'Content-Type': 'image/png' } })
 
-// Stream and input requests go to [requests]; screen reads go to [screen],
-// so a test counts and orders the first kind on their own.
+// DOS reads its controller holder after each drawn frame.
+const seatPath = '/api/v1/play/seat'
+const seatOf = (controller: string | null) => ({
+  name: 'operator', machine: true, controller, controller_recoverable: false, saves_name: null, connected: true,
+})
+const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
+
+// Stream and input requests go to [requests]; screen reads go to [screen] and
+// seat reads to [seat], so a test counts and orders the first kind on their own.
 function stubFetch(requests: typeof fetch,
-  screen: (kind: string) => Response = kind => png(shownPictures.get(kind) ?? '')) {
+  screen: (kind: string) => Response = kind => png(shownPictures.get(kind) ?? ''),
+  seat: () => Response = () => json(seatOf(null))) {
   const screenFetch = vi.fn<typeof fetch>(async (input) => {
     const url = String(input)
     return screen(url.slice(url.indexOf(screenPath) + screenPath.length))
   })
+  const seatFetch = vi.fn<typeof fetch>(async () => seat())
   vi.stubGlobal('fetch', ((input, init) => String(input).includes(screenPath)
-    ? screenFetch(input, init) : requests(input, init)) satisfies typeof fetch)
+    ? screenFetch(input, init)
+    : String(input).includes(seatPath) ? seatFetch(input, init) : requests(input, init)) satisfies typeof fetch)
   return screenFetch
 }
 
@@ -454,4 +464,80 @@ it('leaves browser shortcuts and unknown keys alone', () => {
   expect(machineKey({ ...plain, key: ' ' })).toBe('space')
   expect(machineKey({ ...plain, key: 'Tab' })).toBeNull()
   expect(machineKey({ ...plain, key: 'r', metaKey: true })).toBeNull()
+})
+
+it('names the DOS controller holder and lists the newest actions under the screen', async () => {
+  const dos = machineStreamSources[0]
+  const stream = machineStream()
+  setObserverSseInstanceId(fixtureInstance)
+  const seat = vi.fn(() => json(seatOf('goo-yang-bong')))
+  stubFetch(vi.fn<typeof fetch>().mockResolvedValue(stream.response), undefined, seat)
+  const drawImage = capturePixels()
+  const view = render(html`<${MachineSpectator} source=${dos} epoch=${currentSessionEpoch()} />`)
+  const at = (second: number) => new Date(2026, 11, 11, 14, 0, second).getTime() / 1000
+  const activity = Array.from({ length: 7 }, (_, index) => ({
+    at: at(10 - index), who: index === 0 ? 'goo-yang-bong' : 'worker start', action: 'press ' + index,
+  }))
+  stream.push('machine_frame', { ...frame(dos, red, 1), activity })
+  await waitFor(() => expect(view.getByText('goo-yang-bong 님 차례입니다')).toBeTruthy())
+  const rows = within(view.getByRole('region', { name: 'DOS 최근 기록' })).getAllByRole('listitem')
+    .map(row => row.textContent?.replace(/\s+/g, ' ').trim())
+  expect(rows).toEqual([
+    '14:00:10 goo-yang-bong · press 0', '14:00:09 worker start · press 1', '14:00:08 worker start · press 2',
+    '14:00:07 worker start · press 3', '14:00:06 worker start · press 4',
+  ])
+
+  stream.push('machine_frame', { ...frame(dos, green, 2), activity })
+  await waitFor(() => expect(drawImage).toHaveBeenCalledTimes(2))
+  await waitFor(() => expect(seat).toHaveBeenCalledTimes(2))
+})
+
+it('reads no controller for MSX and lists nothing when its frames carry no feed', async () => {
+  const msx = machineStreamSources[1]
+  const stream = machineStream()
+  setObserverSseInstanceId(fixtureInstance)
+  const seat = vi.fn(() => json(seatOf(null)))
+  stubFetch(vi.fn<typeof fetch>().mockResolvedValue(stream.response), undefined, seat)
+  const drawImage = capturePixels()
+  const view = render(html`<${MachineSpectator} source=${msx} epoch=${currentSessionEpoch()} />`)
+  stream.push('machine_frame', frame(msx, red, 1))
+  await waitFor(() => expect(drawImage).toHaveBeenCalledTimes(1))
+  expect(seat).not.toHaveBeenCalled()
+  expect(view.queryByRole('region', { name: 'MSX 최근 기록' })).toBeNull()
+})
+
+it('still draws a frame whose feed it cannot read, and says so', async () => {
+  const dos = machineStreamSources[0]
+  const stream = machineStream()
+  setObserverSseInstanceId(fixtureInstance)
+  stubFetch(vi.fn<typeof fetch>().mockResolvedValue(stream.response), undefined, () => new Response('', { status: 500 }))
+  capturePixels()
+  const view = render(html`<${MachineSpectator} source=${dos} epoch=${currentSessionEpoch()} />`)
+  const canvas = view.getByLabelText(dos.label + ' 실시간 화면') as HTMLCanvasElement
+  stream.push('machine_frame', { ...frame(dos, red, 1), activity: 'press up' })
+  await waitFor(() => expect(view.getByText('최근 기록을 읽지 못했습니다.')).toBeTruthy())
+  expect(canvas.hidden).toBe(false)
+  await waitFor(() => expect(view.getByText('조종권을 확인하지 못했습니다.')).toBeTruthy())
+})
+
+it.each([
+  { panel: 700, frameWidth: 320, width: '640px' },
+  { panel: 600, frameWidth: 640, width: '600px' },
+])('draws a $frameWidth px frame $width wide in a $panel px panel', async ({ panel, frameWidth, width }) => {
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly report: ResizeObserverCallback) {}
+    observe() { this.report([{ contentRect: { width: panel } } as ResizeObserverEntry], this as unknown as ResizeObserver) }
+    disconnect() {}
+  })
+  const msx = machineStreamSources[1]
+  const stream = machineStream()
+  setObserverSseInstanceId(fixtureInstance)
+  stubFetch(vi.fn<typeof fetch>().mockResolvedValue(stream.response))
+  const drawImage = capturePixels()
+  vi.stubGlobal('createImageBitmap', async () => ({ width: frameWidth, height: 200, close() {} }))
+  const view = render(html`<${MachineSpectator} source=${msx} epoch=${currentSessionEpoch()} />`)
+  const canvas = view.getByLabelText(msx.label + ' 실시간 화면') as HTMLCanvasElement
+  stream.push('machine_frame', frame(msx, red, 1))
+  await waitFor(() => expect(drawImage).toHaveBeenCalledTimes(1))
+  await waitFor(() => expect(canvas.style.width).toBe(width))
 })

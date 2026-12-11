@@ -1,0 +1,153 @@
+import { html } from '../../lib/html'
+import { useState } from 'react'
+import { isEpochCurrent } from '../../core/auth'
+import { apiGet, apiMutate } from '../../core/transport'
+import { inputStyle } from './addon-instance-detail'
+import { decodeInvites, decodeIssuedInvite, type Invite, type IssuedInvite } from './play-wire'
+
+const INVITES_PATH = '/api/v1/play/invites'
+// What the form starts with; the server decides the allowed range.
+const DEFAULT_INVITE_HOURS = '24'
+// lib/play/play_invite.ml `max_name_length`; the server refuses a longer name.
+const INVITE_NAME_MAX = 32
+
+type InviteList =
+  | { readonly kind: 'unread' }
+  | { readonly kind: 'loading' }
+  | { readonly kind: 'unreadable'; readonly reason: string }
+  | { readonly kind: 'read'; readonly invites: readonly Invite[] }
+
+function expiryText(invite: Invite): string {
+  const at = new Date(invite.expiresAt)
+  const when = Number.isNaN(at.getTime())
+    ? invite.expiresAt
+    : at.toLocaleString('ko-KR', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+  return invite.expired ? when + '에 끝났습니다' : when + '까지'
+}
+
+/**
+ * Invitations to the shared game room, for an administrator. A guest opens
+ * the link the issue answer returns; the list never shows a link again.
+ */
+export function PlayInvitesPanel({ epoch }: { epoch: number }) {
+  const [list, setList] = useState<InviteList>({ kind: 'unread' })
+  const [name, setName] = useState('')
+  const [hours, setHours] = useState(DEFAULT_INVITE_HOURS)
+  const [busy, setBusy] = useState(false)
+  const [issued, setIssued] = useState<IssuedInvite | null>(null)
+  const [confirming, setConfirming] = useState<string | null>(null)
+  const [status, setStatus] = useState('')
+
+  const load = async () => {
+    setList({ kind: 'loading' })
+    const result = await apiGet<unknown>(INVITES_PATH)
+    if (!isEpochCurrent(epoch)) return
+    const invites = result.ok ? decodeInvites(result.value) : null
+    setList(invites !== null
+      ? { kind: 'read', invites }
+      : { kind: 'unreadable', reason: result.ok ? '초대 목록의 형식을 읽을 수 없습니다.' : result.error.message })
+  }
+
+  const issue = async () => {
+    const count = Number(hours)
+    if (!Number.isInteger(count)) {
+      setStatus('유효 시간은 정수 시간으로 적어 주세요.')
+      return
+    }
+    setBusy(true)
+    setStatus('초대를 만드는 중…')
+    const result = await apiMutate<unknown>('POST', INVITES_PATH, { name: name.trim(), hours: count })
+    setBusy(false)
+    if (!isEpochCurrent(epoch)) return
+    const invite = result.ok ? decodeIssuedInvite(result.value) : null
+    if (invite === null) {
+      setStatus('초대를 만들지 못했습니다: ' + (result.ok ? '응답의 형식을 읽을 수 없습니다.' : result.error.message))
+      return
+    }
+    setIssued(invite)
+    setName('')
+    setStatus('')
+    void load()
+  }
+
+  const revoke = async (target: string) => {
+    setBusy(true)
+    setStatus(target + ' 초대를 취소하는 중…')
+    const result = await apiMutate<unknown>('DELETE', INVITES_PATH + '/' + encodeURIComponent(target))
+    setBusy(false)
+    setConfirming(null)
+    if (!isEpochCurrent(epoch)) return
+    setStatus(result.ok ? target + ' 초대를 취소했습니다.' : target + ' 초대를 취소하지 못했습니다: ' + result.error.message)
+    if (result.ok && issued?.name === target) setIssued(null)
+    void load()
+  }
+
+  const copy = async (link: string) => {
+    try {
+      await navigator.clipboard.writeText(link)
+      setStatus('링크를 복사했습니다.')
+    } catch {
+      setStatus('링크를 복사하지 못했습니다. 직접 선택해 복사해 주세요.')
+    }
+  }
+
+  return html`
+    <details aria-label="같이 하기 초대" onToggle=${(event: { currentTarget: HTMLDetailsElement }) => {
+      if (event.currentTarget.open && list.kind === 'unread') void load()
+    }}>
+      <summary style=${{ cursor: 'pointer', fontSize: 'var(--fs-12)' }}>같이 하기 초대</summary>
+      <div style=${{ display: 'grid', gap: 'var(--sp-2)', marginTop: 'var(--sp-2)' }}>
+        <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
+          초대 링크를 받은 사람은 로그인 없이 화면을 보고, 공용 대화에 말하고, 차례가 오면 DOS를 조종합니다.
+        </div>
+        <form style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)', alignItems: 'center' }}
+          onSubmit=${(event: { preventDefault(): void }) => { event.preventDefault(); void issue() }}>
+          <input aria-label="초대할 사람 이름" placeholder="이름" value=${name} maxLength=${INVITE_NAME_MAX} style=${inputStyle}
+            onChange=${(event: { currentTarget: HTMLInputElement }) => setName(event.currentTarget.value)} />
+          <input aria-label="유효 시간(시간)" type="number" min=${1} step=${1} value=${hours} style=${{ ...inputStyle, width: '6em' }}
+            onChange=${(event: { currentTarget: HTMLInputElement }) => setHours(event.currentTarget.value)} />
+          <span style=${{ fontSize: 'var(--fs-12)' }}>시간</span>
+          <button type="submit" className="btn-ghost" disabled=${busy || name.trim() === ''}>초대 링크 만들기</button>
+        </form>
+        ${issued !== null && html`
+          <div role="group" aria-label="새 초대 링크" style=${{ display: 'grid', gap: 'var(--sp-1)' }}>
+            <div style=${{ fontSize: 'var(--fs-12)' }}>
+              ${issued.name} 님 초대 링크입니다. 이 링크는 지금 한 번만 보입니다.
+            </div>
+            <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
+              <input aria-label="초대 링크" readOnly value=${issued.link} style=${{ ...inputStyle, flex: 1, minWidth: 0 }}
+                onFocus=${(event: { currentTarget: HTMLInputElement }) => event.currentTarget.select()} />
+              <button type="button" className="btn-ghost" onClick=${() => { void copy(issued.link) }}>복사</button>
+            </div>
+          </div>
+        `}
+        ${list.kind === 'loading' && html`<div style=${{ fontSize: 'var(--fs-12)' }}>초대 목록을 읽고 있습니다.</div>`}
+        ${list.kind === 'unreadable' && html`
+          <div role="alert" style=${{ fontSize: 'var(--fs-12)' }}>초대 목록을 읽지 못했습니다: ${list.reason}</div>
+        `}
+        ${list.kind === 'read' && (list.invites.length === 0
+          ? html`<div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>열린 초대가 없습니다.</div>`
+          : html`
+            <ul aria-label="열린 초대" style=${{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 'var(--sp-1)' }}>
+              ${list.invites.map(invite => html`
+                <li key=${invite.name} style=${{ display: 'flex', gap: 'var(--sp-1)', alignItems: 'center', fontSize: 'var(--fs-12)' }}>
+                  <span style=${{ flex: 1 }}>${invite.name}
+                    <span style=${{ color: 'var(--fg-2)' }}>${' · ' + expiryText(invite)}</span></span>
+                  ${confirming === invite.name
+                    ? html`
+                      <button type="button" className="btn-ghost" disabled=${busy}
+                        onClick=${() => { void revoke(invite.name) }}>취소 확정</button>
+                      <button type="button" className="btn-ghost" disabled=${busy}
+                        onClick=${() => setConfirming(null)}>그대로 두기</button>
+                    `
+                    : html`<button type="button" className="btn-ghost" disabled=${busy}
+                        onClick=${() => setConfirming(invite.name)}>${invite.expired ? '목록에서 지우기' : '초대 취소'}</button>`}
+                </li>
+              `)}
+            </ul>
+          `)}
+        <div aria-live="polite" style=${{ fontSize: 'var(--fs-12)' }}>${status}</div>
+      </div>
+    </details>
+  `
+}

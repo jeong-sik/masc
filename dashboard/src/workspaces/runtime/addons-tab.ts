@@ -86,6 +86,8 @@ import {
 import { actionSchemaOf, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
 import { isActiveMusicLane, musicCapability, refreshMusicInstallation, useMusicInstallation } from '../../api/music'
 import { MachineSpectator, machineStreamSources, type MachineStreamSource } from './machine-spectator'
+import { PlayInvitesPanel } from './play-invites-panel'
+import { PlayRoomPanel } from './play-room-panel'
 import type {
   BrowserClientRow,
   BrowserClientsPayload,
@@ -1628,10 +1630,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 `)}
               </div>
               ${spectator !== null && html`<button type="button" className="btn-ghost" onClick=${closeSpectator}>관전 닫기</button>`}
-              <a className="btn-ghost" href="/play" target="_blank" rel="noopener noreferrer">게임룸</a>
             </div>
           </div>
           ${spectator !== null && html`<${MachineSpectator} key=${epoch + ':' + spectator.id} source=${spectator} epoch=${epoch} />`}
+          ${spectator !== null && html`<${PlayRoomPanel} key=${epoch + ':room'} machine=${spectator.id} label=${spectator.label} epoch=${epoch} />`}
+          ${canAdminAddons && html`<${PlayInvitesPanel} key=${epoch + ':invites'} epoch=${epoch} />`}
         </section>
       `}
 

@@ -140,6 +140,26 @@ let grant_sql config sql =
     let rc = Db.exec db sql in
     if not (Db.Rc.is_success rc) then fail (Db.errmsg db))
 
+let admit_beside_grant ~clock ~await ~config ~grant post =
+  let module Db = Masc_sqlite3.Sqlite3 in
+  Eio.Switch.run (fun sw ->
+    with_inbox_db config (fun reader ->
+      let exec sql =
+        if not (Db.Rc.is_success (Db.exec reader sql)) then fail (Db.errmsg reader) in
+      exec "BEGIN";
+      exec "SELECT event FROM observations LIMIT 1";
+      let response = Eio.Fiber.fork_promise ~sw post in
+      (* The signed POST has written to SQLite's rollback journal. This
+         reader still owns its snapshot, so the writer cannot commit yet. *)
+      let journal = Store.database_path config ^ "-journal" in
+      await clock (fun () -> Sys.file_exists journal || Eio.Promise.is_resolved response);
+      let pending = not (Eio.Promise.is_resolved response) in
+      let granted = Eio.Fiber.fork_promise ~sw grant in
+      exec "COMMIT";
+      check bool "signed admission waited for the existing read transaction" true pending;
+      Eio.Promise.await_exn granted |> disk;
+      Eio.Promise.await_exn response))
+
 let check_source_ack config event_id accepted =
   let module Db = Masc_sqlite3.Sqlite3 in
   let rows = with_inbox_db config (fun db ->
@@ -447,7 +467,11 @@ sources=[]
     check int "a different signed body with the same delivery ID conflicts" 409
       (fst (post ~key:rotated (body_for protocol id "{}")));
     let another = "independent-delivery" in
-    let status,ack = post ~key:rotated ~delivery:another (body_for protocol another payload) in
+    let status,ack =
+      admit_beside_grant ~clock ~await ~config
+        ~grant:(fun () -> Store.grant_keeper ~config ~keeper:target
+          ~expected_principal:(Some original_subject) event)
+        (fun () -> post ~key:rotated ~delivery:another (body_for protocol another payload)) in
     check int "independent signed work is accepted" 202 status;
     let fresh_id = response_field "event_id" ack in
     check bool "independent work has its own source receipt" true (fresh_id <> event_id);

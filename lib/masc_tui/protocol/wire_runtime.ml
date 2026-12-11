@@ -5,7 +5,7 @@ open Wire_common
 let ( let* ) = Result.bind
 
 let runtime_resolved_path = Runtime_resolved_graphql_query.get_path
-let runtime_accounts_path = "/api/v1/runtime/accounts"
+let runtime_accounts_path = Runtime_accounts_graphql_query.get_path
 let runtime_config_raw_path = "/api/v1/runtime/config/raw"
 let runtime_config_raw_read_path = Runtime_config_raw_graphql_query.get_path
 let runtime_assignment_path = "/api/v1/runtime/config/assignment"
@@ -200,7 +200,7 @@ type usage_window_role =
 
 type usage_window_source =
   | Antigravity_usage
-  | Other_usage of string
+  | Other_usage
 
 type usage_utilization =
   | Util_fraction of float
@@ -227,7 +227,10 @@ type usage_window = {
 
 type account_usage_state =
   | Account_not_reported_since_start
-  | Account_reported_no_windows of { observed_at_unix : float; source : string }
+  | Account_reported_no_windows of {
+      observed_at_unix : float;
+      source : usage_window_source;
+    }
   | Account_reported of usage_window list
 
 type credential_state =
@@ -243,7 +246,7 @@ type usage_provider_ref = {
   display_name : string;
 }
 
-(** Where an account's credential lives, as [/api/v1/runtime/accounts] names
+(** Where an account's credential lives, as [Query.runtimeAccounts] names
     it: a reference, never the secret. *)
 type credential_source =
   | Source_env of string  (** the environment variable name *)
@@ -266,22 +269,7 @@ type account_usage = {
           standing (D4). *)
 }
 
-type provider_usage_windows = {
-  since_unix : float;
-  accounts : account_usage list;
-}
-
-let decode_credential_state_opt json =
-  let* raw = optional_nonblank_string json "credential_state" in
-  match raw with
-  | None -> Ok None
-  | Some "configured" -> Ok (Some Credential_configured)
-  | Some "not_required" -> Ok (Some Credential_not_required)
-  | Some "client_managed" -> Ok (Some Credential_client_managed)
-  | Some "person_scoped" -> Ok (Some Credential_person_scoped)
-  | Some "missing" -> Ok (Some Credential_missing)
-  | Some "unconfigured" -> Ok (Some Credential_unconfigured)
-  | Some other -> Error (Printf.sprintf "unknown credential_state %S" other)
+type provider_usage_windows = { accounts : account_usage list }
 
 let is_display_only_booster_credit (w : usage_window) =
   match w.role with
@@ -322,7 +310,7 @@ let spent_gating_windows ~is_spent windows =
       (fun (w : usage_window) ->
         match w.source with
         | Some Antigravity_usage -> true
-        | Some (Other_usage _) | None -> false)
+        | Some Other_usage | None -> false)
       gating
   in
   let spent = List.filter is_spent other in
@@ -519,100 +507,100 @@ let classify_account_cost_state = function
                             if has_sub then Format_val.Subscription_zero
                             else Format_val.Unreported))
 
-let decode_window_kind json =
-  let* kind = required_nonblank_string json "kind" in
-  match kind with
-  | "five_hour" -> Ok Window_five_hour
-  | "seven_day" -> Ok Window_seven_day
-  | "duration_minutes" ->
-      let* minutes = required_int_field json "minutes" in
-      if minutes > 0 then Ok (Window_duration_minutes minutes)
-      else Error (Printf.sprintf "usage window minutes must be > 0, got %d" minutes)
-  | "provider_label" ->
-      let* label = required_nonblank_string json "label" in
-      Ok (Window_provider_label label)
-  | other -> Error (Printf.sprintf "unknown usage window kind %S" other)
+(* The Accounts read of [Query.runtimeAccounts]. [decode_provider_usage_windows]
+   reads the answer with one atdgen parse: an enum value or a union member this
+   client does not know fails the whole read, never half of it. Each sum below
+   maps to a TUI variant with every case written out. *)
+module Accounts_gql = Runtime_accounts_graphql_t
 
-let decode_window_role json =
-  let* role = required_nonblank_string json "role" in
-  match role with
-  | "gates_model_calls" -> Ok Role_gates_model_calls
-  | "counts_other_use" -> Ok Role_counts_other_use
-  | "unclassified_limit" -> Ok Role_unclassified_limit
-  | other -> Error (Printf.sprintf "unknown usage window role %S" other)
+let credential_state_of_accounts_graphql :
+    Accounts_gql.credential_state -> credential_state = function
+  | Accounts_gql.Configured -> Credential_configured
+  | Accounts_gql.Not_required -> Credential_not_required
+  | Accounts_gql.Client_managed -> Credential_client_managed
+  | Accounts_gql.Person_scoped -> Credential_person_scoped
+  | Accounts_gql.Missing -> Credential_missing
+  | Accounts_gql.Unconfigured -> Credential_unconfigured
 
-let decode_utilization json =
-  let* unit_word = required_nonblank_string json "unit" in
-  match unit_word with
-  | "fraction" ->
-      let* value = required_finite_float json "value" in
-      Ok (Util_fraction value)
-  | "percent" ->
-      let* value = required_int_field json "value" in
-      Ok (Util_percent value)
-  | "usd" ->
-      let* used = required_nonnegative_float json "value" in
-      let* limit = required_nullable_float_field json "limit" in
-      let* () =
-        match limit with
-        | Some l when (not (Float.is_finite l)) || l <= 0.0 ->
-            Error "invalid USD usage limit"
-        | Some _ | None -> Ok ()
-      in
-      Ok (Util_usd { used; limit })
-  | "credit_balance" ->
-      let* currency = required_nonblank_string json "currency" in
-      let* total = required_nullable_float_field json "total" in
-      let* remaining = required_nonnegative_float json "remaining" in
-      let* () =
-        match total with
-        | Some t when (not (Float.is_finite t)) || t < 0.0 || remaining > t ->
-            Error "invalid credit_balance total or remaining"
-        | Some _ | None -> Ok ()
-      in
-      Ok (Util_credit_balance { currency; total; remaining })
-  | "credit_unlimited" -> Ok Util_credit_unlimited
-  | "credit_overage" ->
-      let* in_use = required_bool_field json "in_use" in
-      Ok (Util_credit_overage { in_use })
-  | "credit_retracted" -> Ok Util_credit_retracted
-  | other -> Error (Printf.sprintf "unknown usage unit %S" other)
+(* Only an Antigravity report lists alternatives that gate together
+   ([spent_gating_windows]); every other source gates by itself. *)
+let usage_source_of_accounts_graphql :
+    Accounts_gql.usage_source -> usage_window_source = function
+  | Accounts_gql.Antigravity_usage_read -> Antigravity_usage
+  | Accounts_gql.Claude_code_rate_limit_event
+  | Accounts_gql.Codex_account_rate_limits_updated
+  | Accounts_gql.Codex_account_rate_limits_read
+  | Accounts_gql.Openrouter_key_read
+  | Accounts_gql.Openrouter_credits_read
+  | Accounts_gql.Zai_quota_limit_read
+  | Accounts_gql.Kimi_coding_usages_read
+  | Accounts_gql.Ollama_balance_read
+  | Accounts_gql.Deepseek_balance_read
+  | Accounts_gql.Muse_usage_read ->
+      Other_usage
 
-let decode_usage_window json =
-  let* limit_id = required_nullable_string_field json "limit_id" in
-  let* kind_obj = required_object_field json "window" in
-  let* kind = decode_window_kind kind_obj in
-  let* role = decode_window_role json in
-  let* source = optional_nonblank_string json "source" in
-  let source =
-    Option.map
-      (function "antigravity.usage" -> Antigravity_usage | other -> Other_usage other)
-      source
-  in
-  let* util_obj = required_object_field json "utilization" in
-  let* utilization = decode_utilization util_obj in
-  let* resets_at_unix = optional_finite_float json "resets_at" in
-  let* observed_at_unix = required_finite_float json "observed_at" in
-  Ok { limit_id; kind; role; source; utilization; resets_at_unix; observed_at_unix }
+let usage_role_of_accounts_graphql :
+    Accounts_gql.window_role -> usage_window_role = function
+  | Accounts_gql.Gates_model_calls -> Role_gates_model_calls
+  | Accounts_gql.Counts_other_use -> Role_counts_other_use
+  | Accounts_gql.Unclassified_limit -> Role_unclassified_limit
 
-let decode_credential_source json =
-  let* source = required_object_field json "credential_source" in
-  let* kind = required_nonblank_string source "kind" in
-  match kind with
-  | "env" ->
-      let* name = required_nonblank_string source "name" in
-      Ok (Source_env name)
-  | "file" ->
-      let* path = required_nonblank_string source "path" in
-      Ok (Source_file path)
-  | "official_client_home" ->
-      let* client = required_nonblank_string source "client" in
-      let* home = required_nonblank_string source "home" in
-      Ok (Source_official_client_home { client; home })
-  | "provider_row" ->
-      let* provider = required_nonblank_string source "provider" in
-      Ok (Source_provider_row provider)
-  | other -> Error (Printf.sprintf "unknown credential_source kind %S" other)
+let usage_window_kind_of_accounts_graphql :
+    Accounts_gql.window_kind -> usage_window_kind = function
+  | Accounts_gql.UsageWindowKindLabel { label } -> Window_provider_label label
+  | Accounts_gql.UsageWindowKindMinutes { minutes } ->
+      Window_duration_minutes minutes
+  | Accounts_gql.UsageWindowKindNamed { name = Accounts_gql.Five_hour } ->
+      Window_five_hour
+  | Accounts_gql.UsageWindowKindNamed { name = Accounts_gql.Seven_day } ->
+      Window_seven_day
+
+let usage_utilization_of_accounts_graphql :
+    Accounts_gql.utilization -> usage_utilization = function
+  | Accounts_gql.UsageUtilizationFraction { fraction } -> Util_fraction fraction
+  | Accounts_gql.UsageUtilizationPercent { percent } -> Util_percent percent
+  | Accounts_gql.UsageUtilizationUsd { used; limit } -> Util_usd { used; limit }
+  | Accounts_gql.UsageUtilizationCreditBalance { currency; total; remaining } ->
+      Util_credit_balance { currency; total; remaining }
+  | Accounts_gql.UsageUtilizationCreditOverage { in_use } ->
+      Util_credit_overage { in_use }
+  | Accounts_gql.UsageUtilizationCreditMark { mark = Accounts_gql.Unlimited } ->
+      Util_credit_unlimited
+  | Accounts_gql.UsageUtilizationCreditMark { mark = Accounts_gql.Retracted } ->
+      Util_credit_retracted
+
+let usage_window_of_accounts_graphql (w : Accounts_gql.window) : usage_window =
+  {
+    limit_id = w.limit_id;
+    kind = usage_window_kind_of_accounts_graphql w.window;
+    role = usage_role_of_accounts_graphql w.role;
+    source = Some (usage_source_of_accounts_graphql w.source);
+    utilization = usage_utilization_of_accounts_graphql w.utilization;
+    resets_at_unix = w.resets_at;
+    observed_at_unix = w.observed_at;
+  }
+
+let account_usage_state_of_accounts_graphql :
+    Accounts_gql.usage -> account_usage_state = function
+  | Accounts_gql.RuntimeAccountUsageNotReported _ ->
+      Account_not_reported_since_start
+  | Accounts_gql.RuntimeAccountUsageReportedNoWindows { source; observed_at } ->
+      Account_reported_no_windows
+        {
+          observed_at_unix = observed_at;
+          source = usage_source_of_accounts_graphql source;
+        }
+  | Accounts_gql.RuntimeAccountUsageReported { windows } ->
+      Account_reported (List.map usage_window_of_accounts_graphql windows)
+
+let credential_source_of_accounts_graphql :
+    Accounts_gql.credential_source -> credential_source = function
+  | Accounts_gql.RuntimeAccountCredentialEnv { name } -> Source_env name
+  | Accounts_gql.RuntimeAccountCredentialFile { path } -> Source_file path
+  | Accounts_gql.RuntimeAccountCredentialOfficialClientHome { client; home } ->
+      Source_official_client_home { client; home }
+  | Accounts_gql.RuntimeAccountCredentialProviderRow { provider } ->
+      Source_provider_row provider
 
 let credential_source_line = function
   | Source_env name -> "env " ^ name
@@ -620,84 +608,72 @@ let credential_source_line = function
   | Source_official_client_home { client; home } -> client ^ " " ^ home
   | Source_provider_row provider -> "row " ^ provider
 
-let decode_account_usage json =
-  let* scope = required_nonblank_string json "scope" in
-  let* scope_id = required_nonblank_string json "scope_id" in
-  let* credential_source = decode_credential_source json in
-  let* runtime_id_items = required_list_field json "runtime_ids" in
-  let* runtime_ids =
-    decode_list "runtime_ids"
-      (fun item ->
-        match item with
-        | `String id when String.trim id <> "" -> Ok id
-        | _ -> Error "runtime_ids must hold non-blank strings")
-      runtime_id_items
-  in
-  let* credential_state = decode_credential_state_opt json in
-  let* provider_items = required_list_field json "providers" in
-  let* providers =
-    decode_list "providers"
-      (fun p ->
-        let* id = required_nonblank_string p "id" in
-        let* display_name = required_nonblank_string p "display_name" in
-        Ok { id; display_name })
-      provider_items
-  in
-  let* state_str = required_nonblank_string json "state" in
-  let* window_items = required_list_field json "windows" in
-  let* windows = decode_list "windows" decode_usage_window window_items in
-  let* state =
-    match (state_str, windows) with
-    | "reported", _ :: _ -> Ok (Account_reported windows)
-    | "reported", [] ->
-        Error (Printf.sprintf "account %S is reported with no window" scope)
-    | "not_reported_since_start", [] -> Ok Account_not_reported_since_start
-    | "not_reported_since_start", _ :: _ ->
-        Error
-          (Printf.sprintf "account %S has windows but is not_reported_since_start"
-             scope)
-    | "reported_no_windows", [] ->
-        let* observed_at_unix = required_finite_float json "observed_at" in
-        let* source = required_nonblank_string json "source" in
-        Ok (Account_reported_no_windows { observed_at_unix; source })
-    | "reported_no_windows", _ :: _ ->
-        Error
-          (Printf.sprintf "account %S has windows under reported_no_windows" scope)
-    | other, _ -> Error (Printf.sprintf "unknown usage state %S" other)
-  in
-  let cost_state = classify_account_cost_state state in
-  let* standing =
-    let* raw = required_member json "standing" in
-    match raw with
-    | `Null -> Ok None
-    | `Assoc _ ->
-        Result.map Option.some
-          (Result.map_error
-             (Printf.sprintf "account %S standing: %s" scope)
-             (Wire_runtime_standing.decode raw))
-    | bad -> field_type_error "standing" "an object or null" bad
-  in
-  Ok
-    {
-      scope;
-      scope_id;
-      credential_source;
-      runtime_ids;
-      credential_state;
-      providers;
-      state;
-      cost_state;
-      standing;
-    }
+let standing_of_accounts_graphql (s : Accounts_gql.standing) :
+    Wire_runtime_standing.t =
+  {
+    Wire_runtime_standing.state =
+      (match s.state with
+       | Accounts_gql.Blocked_account -> Wire_runtime_standing.Blocked_account
+       | Accounts_gql.Deferred -> Wire_runtime_standing.Deferred
+       | Accounts_gql.Blocked -> Wire_runtime_standing.Blocked
+       | Accounts_gql.Verified -> Wire_runtime_standing.Verified
+       | Accounts_gql.Unverified -> Wire_runtime_standing.Unverified);
+    cause =
+      Option.map
+        (function
+          | Accounts_gql.Rate -> Wire_runtime_standing.Cause_rate
+          | Accounts_gql.Window -> Wire_runtime_standing.Cause_window
+          | Accounts_gql.Payment -> Wire_runtime_standing.Cause_payment
+          | Accounts_gql.Credential -> Wire_runtime_standing.Cause_credential
+          | Accounts_gql.Provider -> Wire_runtime_standing.Cause_provider
+          | Accounts_gql.Connection -> Wire_runtime_standing.Cause_connection
+          | Accounts_gql.Request -> Wire_runtime_standing.Cause_request
+          | Accounts_gql.Key_missing -> Wire_runtime_standing.Cause_key_missing)
+        s.cause;
+    until =
+      Option.map
+        (fun (u : Accounts_gql.standing_until) ->
+          ( u.at,
+            match u.by with
+            | Accounts_gql.By_provider -> Wire_runtime_standing.Until_by_provider
+            | Accounts_gql.By_masc -> Wire_runtime_standing.Until_by_masc ))
+        s.until;
+  }
+
+let account_usage_of_accounts_graphql (a : Accounts_gql.account) :
+    account_usage =
+  let state = account_usage_state_of_accounts_graphql a.usage in
+  {
+    scope = a.label;
+    scope_id = a.scope_id;
+    credential_source = credential_source_of_accounts_graphql a.credential_source;
+    runtime_ids = a.runtime_ids;
+    credential_state =
+      Some (credential_state_of_accounts_graphql a.credential_state);
+    providers =
+      List.map
+        (fun (p : Accounts_gql.provider_ref) ->
+          { id = p.provider_id; display_name = p.display_name })
+        a.providers;
+    state;
+    cost_state = classify_account_cost_state state;
+    standing = Option.map standing_of_accounts_graphql a.standing;
+  }
 
 let decode_provider_usage_windows json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* since_unix =
-    required_finite_float body "provider_usage_windows_since"
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Accounts_gql.query_root) =
+    try
+      Ok
+        (Runtime_accounts_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("runtime accounts GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("runtime accounts GraphQL JSON error: " ^ msg)
   in
-  let* items = required_list_field body "provider_usage_windows" in
-  let* accounts = decode_list "provider_usage_windows" decode_account_usage items in
-  Ok { since_unix; accounts }
+  Ok { accounts = List.map account_usage_of_accounts_graphql root.runtime_accounts }
 
 type keeper_cost_row = {
   keeper_name : string;

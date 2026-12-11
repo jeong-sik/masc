@@ -39,11 +39,6 @@ type t = {
       (** When the last rest that holds it ends, and who set that time. *)
 }
 
-val decode : Yojson.Safe.t -> (t, string) result
-(** Decode the server's [standing] object. An unknown [state], [cause] or
-    [until_by] is an error, and so is an [until] without an [until_by] or the
-    other way round. *)
-
 val holds_calls_back : t -> bool
 (** [true] for [Blocked_account], [Deferred] and [Blocked]. A held-back
     runtime is still called when its lane has no other candidate (D2), so

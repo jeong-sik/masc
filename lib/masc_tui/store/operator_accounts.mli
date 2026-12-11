@@ -3,7 +3,7 @@
     provider accounts, and an operator account's detail.
 
     Pure projection of the model. The data comes from reads other screens
-    share through the store: [/api/v1/runtime/accounts] for the accounts,
+    share through the store: [Query.runtimeAccounts] for the accounts,
     the fleet roster and [runtime/resolved] lanes for the Keepers that run on
     an account, and the setup inventory for its login email and plan. *)
 

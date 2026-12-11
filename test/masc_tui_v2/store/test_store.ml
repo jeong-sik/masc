@@ -3623,7 +3623,6 @@ let test_v25_data_pipeline_and_settings_2pane () =
   in
   let usage : Wire_runtime.provider_usage_windows =
     {
-      since_unix = 1795250000.0;
       accounts =
         [
           mk_acc ~standing:None "unrep-a" Format_val.Unreported
@@ -17698,7 +17697,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
         m0.runtime
         |> Runtime_store.set_tab Nav.Runtime_quotas_credits
         |> Runtime_store.apply_usage_windows ~observed_at:t0
-             { since_unix = 1795250000.0; accounts = [ acc1 ] };
+             { accounts = [ acc1 ] };
     }
   in
   let _, q_copy_cmds = step m_quotas (char_key "y") in
@@ -29369,7 +29368,6 @@ let test_runtime_usability_partition_and_currency_summary () =
     |> Runtime_store.apply_runtime_resolved ~observed_at:t0 resolved
     |> Runtime_store.apply_usage_windows ~observed_at:t0
          {
-            since_unix = now_unix -. 3600.0;
             accounts =
               [
                 acc_openrouter;
@@ -29402,7 +29400,7 @@ let test_runtime_usability_partition_and_currency_summary () =
     rt
     |> Runtime_store.apply_runtime_resolved ~observed_at:t0 scoped
     |> Runtime_store.apply_usage_windows ~observed_at:t0
-         { since_unix = now_unix; accounts = [ blocked; ready ] }
+         { accounts = [ blocked; ready ] }
   in
   Alcotest.(check bool) "a sibling using the same provider stays ready" true
     (Runtime_store.account_usability scoped_store ready
@@ -29484,55 +29482,50 @@ let test_runtime_usability_partition_and_currency_summary () =
 let test_antigravity_subscription_gates () =
   let now_unix = 1_795_250_000.0 in
   let reset = now_unix +. 60.0 in
-  let bucket ?(source = "antigravity.usage") id fraction =
+  let bucket ?(source = "ANTIGRAVITY_USAGE_READ") id fraction =
     `Assoc
       [
-        ("limit_id", `String id);
-        ("window", `Assoc [ ("kind", `String "seven_day") ]);
-        ("utilization", `Assoc [ ("unit", `String "fraction"); ("value", `Float fraction) ]);
-        ("resets_at", `Float reset);
-        ("observed_at", `Float now_unix);
+        ("limitId", `String id);
+        ( "window",
+          `Assoc [ ("__typename", `String "UsageWindowKindNamed"); ("name", `String "SEVEN_DAY") ] );
+        ( "utilization",
+          `Assoc
+            [ ("__typename", `String "UsageUtilizationFraction"); ("fraction", `Float fraction) ] );
+        ("resetsAt", `Float reset);
+        ("observedAt", `Float now_unix);
         ("source", `String source);
-        ("role", `String "gates_model_calls");
+        ("role", `String "GATES_MODEL_CALLS");
       ]
   in
   let account windows =
     let account_json =
       `Assoc
         [
-          ("scope", `String "account:1");
-          ("scope_id", `String "antigravity-scope");
-          ( "credential_source",
+          ("label", `String "account:1");
+          ("scopeId", `String "antigravity-scope");
+          ( "credentialSource",
             `Assoc
               [
-                ("kind", `String "official_client_home");
+                ("__typename", `String "RuntimeAccountCredentialOfficialClientHome");
                 ("client", `String "antigravity");
                 ("home", `String "/home/op/.antigravity");
               ] );
-          ("runtime_ids", `List [ `String "antigravity.gemini" ]);
-          ("credential_state", `String "configured");
-          ("providers", `List [ `Assoc [ ("id", `String "cli"); ("display_name", `String "CLI") ] ]);
-          ("state", `String "reported");
-          ("windows", `List windows);
-          ( "standing",
+          ("runtimeIds", `List [ `String "antigravity.gemini" ]);
+          ("credentialState", `String "CONFIGURED");
+          ( "providers",
+            `List [ `Assoc [ ("providerId", `String "cli"); ("displayName", `String "CLI") ] ] );
+          ( "usage",
             `Assoc
-              [
-                ("state", `String "verified");
-                ("cause", `Null);
-                ("until", `Null);
-                ("until_by", `Null);
-              ] );
+              [ ("__typename", `String "RuntimeAccountUsageReported"); ("windows", `List windows) ] );
+          ( "standing",
+            `Assoc [ ("state", `String "VERIFIED"); ("cause", `Null); ("until", `Null) ] );
         ]
     in
     let json =
-      `Assoc
-        [
-          ("provider_usage_windows_since", `Float now_unix);
-          ("provider_usage_windows", `List [ account_json ]);
-        ]
+      `Assoc [ ("data", `Assoc [ ("runtimeAccounts", `List [ account_json ]) ]) ]
     in
     match Wire_runtime.decode_provider_usage_windows json with
-    | Ok { accounts = [ account ]; _ } -> account
+    | Ok { accounts = [ account ] } -> account
     | Ok _ -> Alcotest.fail "expected one quota account"
     | Error err -> Alcotest.fail err
   in
@@ -29541,7 +29534,7 @@ let test_antigravity_subscription_gates () =
   let partial = account [ spent; open_limit ] in
   let all_spent = account [ spent; bucket "gemini-weekly" 1.0 ] in
   let independently_blocked =
-    account [ spent; open_limit; bucket ~source:"kimi_coding.usages" "weekly" 1.0 ]
+    account [ spent; open_limit; bucket ~source:"KIMI_CODING_USAGES_READ" "weekly" 1.0 ]
   in
   (* The windows say whether the Quotas row draws a spent limit; whether
      calls are held back is the server's standing alone (D4). *)
@@ -29607,7 +29600,7 @@ let test_runtime_ids_separate_accounts_sharing_a_provider () =
     }
   in
   let usage : Wire_runtime.provider_usage_windows =
-    { since_unix = now_unix -. 3600.0; accounts = [ acc_team_a; acc_team_b; acc_legacy ] }
+    { accounts = [ acc_team_a; acc_team_b; acc_legacy ] }
   in
   let resolved : Wire_runtime.runtime_resolved_snapshot =
     {
@@ -29737,7 +29730,6 @@ let test_held_back_accounts_order () =
   let rt =
     Runtime_store.apply_usage_windows ~observed_at:t0
       {
-        since_unix = now_unix;
         accounts =
           [
             account "a-unused" None;
@@ -29767,13 +29759,16 @@ let test_account_standing_wire () =
     let account =
       `Assoc
         ([
-           ("scope", `String "account:1");
-           ("scope_id", `String "acct");
-           ("credential_source", `Assoc [ ("kind", `String "env"); ("name", `String "K") ]);
-           ("runtime_ids", `List [ `String "rt.a" ]);
+           ("label", `String "account:1");
+           ("scopeId", `String "acct");
+           ( "credentialSource",
+             `Assoc [ ("__typename", `String "RuntimeAccountCredentialEnv"); ("name", `String "K") ] );
+           ("runtimeIds", `List [ `String "rt.a" ]);
+           ("credentialState", `String "CONFIGURED");
            ("providers", `List []);
-           ("state", `String "not_reported_since_start");
-           ("windows", `List []);
+           ( "usage",
+             `Assoc
+               [ ("__typename", `String "RuntimeAccountUsageNotReported"); ("since", `Float 1795250000.0) ] );
          ]
         @ fields)
     in
@@ -29781,23 +29776,23 @@ let test_account_standing_wire () =
       (fun (u : Wire_runtime.provider_usage_windows) ->
         List.map (fun (a : Wire_runtime.account_usage) -> a.standing) u.accounts)
       (Wire_runtime.decode_provider_usage_windows
-         (`Assoc
-            [
-              ("provider_usage_windows_since", `Float 1795250000.0);
-              ("provider_usage_windows", `List [ account ]);
-            ]))
+         (`Assoc [ ("data", `Assoc [ ("runtimeAccounts", `List [ account ]) ]) ]))
   in
-  let standing_json ?(cause = `Null) ?(until = `Null) ?(until_by = `Null) state =
+  let standing_json ?(cause = `Null) ?(until = `Null) state =
     ( "standing",
-      `Assoc
-        [ ("state", `String state); ("cause", cause); ("until", until); ("until_by", until_by) ] )
+      `Assoc [ ("state", `String state); ("cause", cause); ("until", until) ] )
+  in
+  let until_json ?by at =
+    `Assoc
+      (("at", `Float at)
+       :: (match by with None -> [] | Some by -> [ ("by", `String by) ]))
   in
   Alcotest.(check bool) "a verified standing decodes" true
-    (decode [ standing_json "verified" ] = Ok [ verified_standing ]);
+    (decode [ standing_json "VERIFIED" ] = Ok [ verified_standing ]);
   Alcotest.(check bool) "a deferral keeps its end and who set it" true
     (decode
-       [ standing_json ~cause:(`String "rate") ~until:(`Float 1795250600.0)
-           ~until_by:(`String "masc") "deferred" ]
+       [ standing_json ~cause:(`String "RATE")
+           ~until:(until_json ~by:"MASC" 1795250600.0) "DEFERRED" ]
      = Ok
          [ Some
              { Wire_runtime_standing.state = Wire_runtime_standing.Deferred;
@@ -29806,11 +29801,12 @@ let test_account_standing_wire () =
   Alcotest.(check bool) "null is an account no runtime uses" true
     (decode [ ("standing", `Null) ] = Ok [ None ]);
   Alcotest.(check bool) "an unknown state is refused" true
-    (Result.is_error (decode [ standing_json "resting" ]));
+    (Result.is_error (decode [ standing_json "RESTING" ]));
   Alcotest.(check bool) "an unknown cause is refused" true
-    (Result.is_error (decode [ standing_json ~cause:(`String "quota") "blocked" ]));
+    (Result.is_error (decode [ standing_json ~cause:(`String "QUOTA") "BLOCKED" ]));
   Alcotest.(check bool) "an end without who set it is refused" true
-    (Result.is_error (decode [ standing_json ~until:(`Float 1795250600.0) "deferred" ]));
+    (Result.is_error
+       (decode [ standing_json ~until:(until_json 1795250600.0) "DEFERRED" ]));
   Alcotest.(check bool) "an account without standing is refused" true
     (Result.is_error (decode []))
 

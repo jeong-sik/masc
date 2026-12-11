@@ -676,7 +676,6 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
   in
   let usage_windows : Wire_runtime.provider_usage_windows =
     {
-      since_unix = 1700000000.0;
       accounts =
         [
           {
@@ -2370,7 +2369,6 @@ let test_journeys_tab_multipane_dives_safety () =
   let m_rq =
     let many_windows : Wire_runtime.provider_usage_windows =
       {
-        since_unix = 1700000000.0;
         accounts =
           List.init 40 (fun i : Wire_runtime.account_usage ->
               {
@@ -4935,7 +4933,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
         base.runtime
         |> Runtime_store.set_tab Nav.Runtime_quotas_credits
         |> Runtime_store.apply_usage_windows ~observed_at:t0
-             { since_unix = 1700000000.0; accounts = twenty_quota_accts };
+             { accounts = twenty_quota_accts };
     }
   in
   assert_scroll_exact ~label:"Runtime > Quotas pane 0 (20 windows)"

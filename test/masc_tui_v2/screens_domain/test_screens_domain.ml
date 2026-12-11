@@ -1052,7 +1052,6 @@ let make_rich_model ~lang ~cols ~rows =
     |> Runtime_store.apply_runtime_resolved ~observed_at:now_mono resolved
     |> Runtime_store.apply_usage_windows ~observed_at:now_mono
          ({
-            since_unix = now_unix -. 86400.0;
             accounts =
               [
                 acct_sub_active;
@@ -2461,7 +2460,6 @@ let test_v25_runtime_quotas_collapsed_and_expanded_unreported () =
     |> Runtime_store.apply_runtime_resolved ~observed_at:now_mono resolved
     |> Runtime_store.apply_usage_windows ~observed_at:now_mono
          ({
-            since_unix = now_unix -. 3600.0;
             accounts =
               [
                 mk_unrep ~runtime_ids:[ "alice.opus" ] "claude_code_1c0558f0"
@@ -3189,7 +3187,7 @@ let test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns () =
         m0.runtime
         |> Runtime_store.apply_runtime_resolved ~observed_at:now_mono resolved
         |> Runtime_store.apply_usage_windows ~observed_at:now_mono
-             ({ since_unix = now_unix -. 3600.0; accounts })
+             ({ accounts })
         |> Runtime_store.apply_runtime_probe ~observed_at:now_mono probe
       in
       (* A. Quotas & Credits tab *)
@@ -3248,7 +3246,7 @@ let test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns () =
         m0.runtime
         |> Runtime_store.apply_runtime_resolved ~observed_at:now_mono resolved_exh_429
         |> Runtime_store.apply_usage_windows ~observed_at:now_mono
-             { since_unix = now_unix -. 3600.0; accounts }
+             { accounts }
         |> Runtime_store.apply_runtime_probe ~observed_at:now_mono probe_exh_429
         |> Runtime_store.set_tab Nav.Runtime_failover_lanes
       in
@@ -3934,7 +3932,7 @@ let test_runtime_quotas_grouped_paused_runtimes_parity () =
     |> Runtime_store.set_tab Nav.Runtime_quotas_credits
     |> Runtime_store.apply_runtime_resolved ~observed_at:now_mono resolved
     |> Runtime_store.apply_usage_windows ~observed_at:now_mono
-         ({ since_unix = now_unix -. 3600.0; accounts = [] })
+         ({ accounts = [] })
     |> Runtime_store.apply_runtime_standings standings
   in
   let g =
@@ -4068,7 +4066,7 @@ let test_pr2_rail_focus_and_runtime_p3_invariants () =
         |> Runtime_store.set_tab Nav.Runtime_quotas_credits
         |> Runtime_store.apply_runtime_resolved ~observed_at:now_mono resolved
         |> Runtime_store.apply_usage_windows ~observed_at:now_mono
-             ({ since_unix = now_unix -. 3600.0; accounts = [] })
+             ({ accounts = [] })
         |> Runtime_store.apply_runtime_standings standings
       in
       let m_rt =

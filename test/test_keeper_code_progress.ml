@@ -360,8 +360,11 @@ let test_recovered_idle_waits_for_the_same_commits_as_close () =
   let turn_ref = Ids.Turn_ref.to_string turn in
   let post = Result.get_ok (Board_types.Post_id.of_string ("p-" ^ String.make 32 'a')) in
   let witness : Board_work_ref.t = {target=Post post; producer="maker"; turn; revision="content"} in
+  let measurement : Patchbay_causes.Measurement.t =
+    {measurement_id=String.make 32 'b';goal_id="goal-work";keeper="maker";turn;revision="reading";prior_roots=[]} in
   let event = Patchbay_producer.envelope (Keeper_turn_closed {event_id=turn_ref; keeper_name="maker"}) in
-  let closed : Patchbay_runtime.closed_turn = {observed_at=11.; event; required_task=Some 7; required_board=[witness]} in
+  let closed : Patchbay_runtime.closed_turn = {observed_at=11.; event; required_task=Some 7; required_board=[witness];
+      required_measurements=[measurement]} in
   let descriptor : Patchbay_code_obligation.descriptor = {keeper_name="maker"; turn_ref;
     began_at=10.; ended_at=11.; baseline_unknown=[]; git=[]; pulls=[]} in
   Patchbay_runtime.park_code_source ~config closed {descriptor; status=Waiting_on_source [Source_unreadable "offline"]} |> runtime_ok;
@@ -377,7 +380,9 @@ let test_recovered_idle_waits_for_the_same_commits_as_close () =
   List.iter (fun src ->
     check int "both events wait for the captured Task revision" 7 (src |> member "order" |> member "revision" |> to_int);
     check bool "both events retain the identical Board work reference" true
-      (src |> member "required_board" |> to_list = [Board_work_ref.to_yojson witness])) rows
+      (src |> member "required_board" |> to_list = [Board_work_ref.to_yojson witness]);
+    Alcotest.(check bool) "the same exact Goal witness gates close and its group idle" true
+      (src |> member "required_measurements" |> to_list = [Patchbay_causes.Measurement.to_yojson measurement])) rows
 
 let () = Alcotest.run "Keeper code progress" ["outputs",[
   test_case "subscribed tool sees code before close" `Quick test_subscribed_tool_observes_actual_git_before_close;

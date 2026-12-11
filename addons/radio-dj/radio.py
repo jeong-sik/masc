@@ -624,9 +624,10 @@ class Radio:
                 exit_code = await asyncio.to_thread(child.wait)
                 playback.child = None
                 control = playback.control
+                stop_signal = child.stop_signal if isinstance(child, RuntimeVoiceProcess) else signal.SIGKILL
                 if exit_code == 0:
                     self.receipts.advance(request, skipped=False)
-                elif exit_code == -signal.SIGKILL and control is not None:
+                elif exit_code == -stop_signal and control is not None:
                     if control is Control.SKIP:
                         self.receipts.advance(request, skipped=True)
                 else:

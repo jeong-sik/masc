@@ -21,20 +21,28 @@ from urllib.request import Request, urlopen
 PACKAGE = Path(__file__).resolve().parents[1] / "radio-dj"
 KEEPER = "test-dj"
 WRAPPER = """
-import sys, subprocess
+import sys, subprocess, tempfile
 from pathlib import Path
 sys.path.insert(0, sys.argv.pop(1))
 log_path = sys.argv.pop(1)
 from server import main
 from radio import Speech
+from runtime_voice_player import RuntimeVoice, RuntimeVoiceProcess
 
 class TestPlayer:
     def __init__(self, voice, panel):
+        self.voice = voice
         self.log = log_path
         self.panel = panel
 
     def start(self, segment, catalog, *, speech_log):
         if isinstance(segment, Speech):
+            if isinstance(self.voice, RuntimeVoice):
+                command = self.voice.command(str(Path(self.log).parent / "afplay"))
+                with tempfile.TemporaryFile() as speech:
+                    speech.write(segment.text.encode("utf-8"))
+                    speech.seek(0)
+                    return RuntimeVoiceProcess(command, stdin=speech)
             body, delay, status, settle_delay = segment.text, 0.08, 0, []
             if segment.speaker is not None:
                 body = self.panel[segment.speaker].voice_id + ": " + body
@@ -165,6 +173,38 @@ released_on = 2026-12-11
 
     def events(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def test_stop_runtime_voice_during_render_and_playback(self):
+        self.close()
+        renderer = self.root / "masc"
+        renderer.write_text(f"#!{sys.executable}\n" + """
+from pathlib import Path
+import sys, time
+if sys.stdin.read() == "hold during render":
+    Path(__file__).with_name("rendering").touch()
+    time.sleep(30)
+sys.stdout.buffer.write(b"clip")
+""")
+        player = self.root / "afplay"
+        player.write_text(f"#!{sys.executable}\n" + """
+from pathlib import Path
+import time
+Path(__file__).with_name("speaking").touch()
+time.sleep(30)
+""")
+        renderer.chmod(0o700)
+        player.chmod(0o700)
+        self.launch(("--runtime-tts", str(renderer), "--runtime-base-path", str(self.root)))
+        for marker, intro in (("rendering", "hold during render"), ("speaking", "hold during playback")):
+            self.call("radio_start", {"request_id": marker, "title": "Stop test",
+                                     "tracks": [{"intro": intro, "track_id": "one"}]})
+            self.wait_for(lambda status: (self.root / marker).exists())
+            self.call("radio_control", {"request_id": marker, "command": "stop"})
+            stopped = self.wait_for(lambda status: status["phase"] == "stopped")
+            self.assertEqual(stopped["request_id"], marker)
+            self.assertEqual(stopped["played"], 0)
+            self.assertIsNone(stopped["error"])
+        self.assertEqual(self.events(), [])
 
     def test_panel_voice_plays_in_the_show_order(self):
         self.close()

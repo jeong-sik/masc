@@ -1,6 +1,7 @@
 """Render speech through MASC's runtime and play the resulting clip."""
 
 from dataclasses import dataclass
+import os
 from pathlib import Path
 import signal
 import subprocess
@@ -22,10 +23,12 @@ class RuntimeVoice:
 
 
 class RuntimeVoiceProcess(subprocess.Popen):
+    stop_signal = signal.SIGTERM
+
     def kill(self):
         # The helper handles SIGTERM while it owns the renderer. Once it
         # execs the audio player, SIGTERM stops playback directly.
-        self.terminate()
+        self.send_signal(self.stop_signal)
 
 
 def interrupt_synthesis(_signum, _frame):
@@ -43,6 +46,8 @@ def main():
                 raise ValueError("MASC rendered an empty audio clip")
             play_audio(afplay, audio)
     except KeyboardInterrupt:
+        signal.signal(RuntimeVoiceProcess.stop_signal, signal.SIG_DFL)
+        os.kill(os.getpid(), RuntimeVoiceProcess.stop_signal)
         return 1
     except (OSError, ValueError, subprocess.CalledProcessError):
         print("Runtime TTS could not render or play the Radio DJ announcement", file=sys.stderr)

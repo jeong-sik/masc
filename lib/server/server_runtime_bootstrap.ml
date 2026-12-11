@@ -1086,8 +1086,16 @@ let initialize_owner_state_blocking
     | Ok budget -> budget
     | Error error -> raise (Owner_initialization_failed (Domain_budget_exceeded error))
   in
+  (* The pools belong to the outer runtime switch, like the codec runtime
+     below. Graceful shutdown fails the session switch [sw]. A cancelled
+     service may still submit pool work from a [Cancel.protect] cleanup (a
+     cancelled completion review rereads its verifier records through
+     [Lane_addon_tool_request_owner.load_scope]). Workers on [sw] are
+     cancelled with it, and [Eio.Executor_pool.submit] waits for a worker to
+     take the job. The session switch then never finished, and the process
+     deadline ended the shutdown. *)
   let domain_pool, read_pool =
-    create_domain_pools ~sw ~domain_mgr ~shared:budget.Domain_budget.shared_pool
+    create_domain_pools ~sw:runtime_sw ~domain_mgr ~shared:budget.Domain_budget.shared_pool
       ~read:budget.Domain_budget.read_pool
   in
   install_domain_pool_references ~read:read_pool domain_pool;

@@ -852,6 +852,7 @@ type started_turn = {
   active_cable : bool;
   tool_source_observer : tool_source_observer option Atomic.t;
   task_barrier : int option Atomic.t;
+  board_barrier : Board_work_ref.t list Atomic.t;
   committed : Patchbay_signal.causal_root list Atomic.t;
 }
 
@@ -872,6 +873,7 @@ let scope_for keeper_name =
 
 let set_tool_source_observer started f = Atomic.set started.tool_source_observer (Some f)
 
+let required_board_work started = Atomic.get started.board_barrier
 let required_task_revision started = Atomic.get started.task_barrier
 let started_by_active_cable started = started.active_cable
 let turn_has_committed_progress started = Atomic.get started.committed <> []
@@ -889,23 +891,35 @@ let record_committed_progress ~keeper_name ~event_id ~revision_digest =
   Option.iter (fun started -> record_turn_progress started ~event_id ~revision_digest)
     (Option.bind (scope_for keeper_name) (fun scope -> Atomic.get scope.current))
 
-let observe_board_creation row =
-  let author, event_id, content = match row with
-    | Board_dispatch.New_post p ->
-        Board.Agent_id.to_string p.author, Board.Post_id.to_string p.id,
-        (p.title :: p.body :: p.attachment_ids)
-    | Board_dispatch.New_comment c ->
-        Board.Agent_id.to_string c.author, Board.Comment_id.to_string c.id,
-        (Board.Post_id.to_string c.post_id :: c.content :: c.attachment_ids) in
-  match Option.bind (scope_for author) (fun scope -> Atomic.get scope.current) with
-  | None -> ()
-  | Some turn ->
-      let revision = `List (List.map (fun item -> `String item) content) in
-      record_turn_progress turn ~event_id
-        ~revision_digest:Agent_core_sha256.(digest_string (Yojson.Safe.to_string revision) |> to_hex)
-
 let turn_roots started =
   List.sort_uniq Stdlib.compare (started.admitted @ Atomic.get started.committed)
+
+let capture_board_work ~author ~content =
+  Option.bind (scope_for author) (fun scope ->
+    Option.map (fun started ->
+      let json = `List (List.map (fun item -> `String item) content) in
+      let content_revision = Agent_core_sha256.(digest_string (Yojson.Safe.to_string json) |> to_hex) in
+      { Board_types.producer = author; source_turn = started.turn; content_revision
+      ; prior_roots = turn_roots started }) (Atomic.get scope.current))
+
+let note_board_resolution (witness : Board_work_ref.t) resolution =
+  Option.iter (fun started ->
+    if Ids.Turn_ref.equal witness.turn started.turn then begin
+      let rec change () =
+        let before = Atomic.get started.board_barrier in
+        let after = match resolution with
+          | Masc_board_handlers.Board_work.Awaiting_confirmation -> List.sort_uniq Stdlib.compare (witness :: before)
+          | Confirmed | Rejected -> List.filter ((<>) witness) before in
+        if after <> before && not (Atomic.compare_and_set started.board_barrier before after) then change () in
+      (match resolution with
+       | Confirmed -> record_turn_progress started ~event_id:(Board_work_ref.event_id witness) ~revision_digest:witness.revision
+       | Awaiting_confirmation | Rejected -> ());
+      change ()
+    end) (Option.bind (scope_for witness.producer) (fun scope -> Atomic.get scope.current))
+
+let observe_board_creation row =
+  Option.iter (fun witness -> note_board_resolution witness Masc_board_handlers.Board_work.Confirmed)
+    (Masc_board_handlers.Board_work.reference row)
 
 let actor_roots actor =
   match Option.bind actor scope_for with
@@ -1003,7 +1017,7 @@ let on_keeper_turn_started_with_sources ~(config : Workspace.config) ~keeper_nam
   let inputs = List.map (admitted_source ~keeper_name) selections in
   let admitted = inputs |> List.concat_map snd |> List.sort_uniq Stdlib.compare in
   let active_cable = List.exists fst inputs in
-  let started = { turn; carried = List.map fst lines; admitted; active_cable; task_barrier = Atomic.make None; tool_source_observer = Atomic.make None; committed = Atomic.make [] } in
+  let started = { turn; carried = List.map fst lines; admitted; active_cable; task_barrier = Atomic.make None; board_barrier = Atomic.make []; tool_source_observer = Atomic.make None; committed = Atomic.make [] } in
   Option.iter (fun scope -> Atomic.set scope.current (Some started)) (scope_for keeper_name);
   let block = match lines with
     | [] -> None
@@ -1433,7 +1447,25 @@ let sync_task_sources ~config =
       receive_committed_task ~config row |> Result.map_error emit_error_to_string)
   |> Result.map_error (refused Task_input_unavailable)
 
-let rec drain_sources ~config =
+let resolve_board_sources ~config =
+  let open Result.Syntax in
+  let config_root = config_root_of config in
+  let* snapshot = load_state_unlocked ~config_root in
+  let witnesses = Patchbay_engine.board_witnesses snapshot in
+  let resolutions = Board_dispatch.read_work ~base_path:config.Workspace.base_path witnesses in
+  let settled = List.filter_map (fun (w, result) ->
+      match result with
+      | Ok Masc_board_handlers.Board_work.Confirmed -> Some (w, true)
+      | Ok Rejected -> Some (w, false)
+      | Ok Awaiting_confirmation -> None
+      | Error detail ->
+        Log.Keeper.warn "patchbay_runtime: pending Board source %s: %s" (Board_work_ref.event_id w) detail;
+        None) resolutions in
+  if settled = [] then Ok () else
+    change_delivery ~config_root (fun state -> List.fold_left (fun st (w, confirmed) ->
+        Patchbay_engine.resolve_board_witness st w ~confirmed) state settled, ())
+
+let rec drain_ready_sources ~config =
   let open Result.Syntax in
   let* snapshot = load_state_unlocked ~config_root:(config_root_of config) in
   match Patchbay_engine.first_ready_source snapshot with
@@ -1441,7 +1473,12 @@ let rec drain_sources ~config =
   | Some source ->
       let* _ = route_trigger ~config ~now:source.observed_at ~queued_source:source.sequence
           ~subject_owner:source.owner source.envelope in
-      drain_sources ~config
+      drain_ready_sources ~config
+
+let drain_sources ~config =
+  let open Result.Syntax in
+  let* () = resolve_board_sources ~config in
+  drain_ready_sources ~config
 
 let retry_pending_deliveries ~config =
   let open Result.Syntax in
@@ -1539,7 +1576,7 @@ let schedule_source_drain ~(config : Workspace.config) =
       | Some _, None -> ()
       | None, _ -> drain_sources_report ~config
 
-let persist_source ~config ?now ?required_task ?(owner=Owner_in_backlog) envelope =
+let persist_source ~config ?now ?required_task ?(required_board=[]) ?(owner=Owner_in_backlog) envelope =
   let config_root = config_root_of config in
   let now = Option.value ~default:(Time_compat.now ()) now in
   if not (Sys.file_exists (Patchbay_toml.patches_dir ~config_root)) then Ok false else
@@ -1550,15 +1587,15 @@ let persist_source ~config ?now ?required_task ?(owner=Owner_in_backlog) envelop
            in the engine. An unrelated source can still be admitted. *)
         (match sync_task_sources ~config with Ok () -> () | Error e -> report_source_error ~label:"Task source" (Error e));
         Patchbay_engine.Follows_task sequence in
-  change_delivery ~config_root (fun st -> Patchbay_engine.enqueue_source ~order st ~now ~owner envelope, true)
+  change_delivery ~config_root (fun st -> Patchbay_engine.enqueue_source ~required_board ~order st ~now ~owner envelope, true)
 
-let emit_ordered ~config ~label ~defer ?now ?required_task ?owner envelope =
-  match persist_source ~config ?now ?required_task ?owner envelope with
+let emit_ordered ~config ~label ~defer ?now ?required_task ?required_board ?owner envelope =
+  match persist_source ~config ?now ?required_task ?required_board ?owner envelope with
   | Ok true -> if defer then schedule_source_drain ~config else drain_sources_report ~config
   | Ok false -> ()
   | Error error -> report_source_error ~label (Error error)
 
-let observe_idle ~(config : Workspace.config) ?now ~causes ~announce_idle ~keeper_name () : unit =
+let observe_idle ~(config : Workspace.config) ?now ?required_task ?required_board ~causes ~announce_idle ~keeper_name () : unit =
   let now = match now with Some t -> t | None -> Time_compat.now () in
   let base_path = config.base_path in
   let config_root = config_root_of config in
@@ -1608,7 +1645,7 @@ let observe_idle ~(config : Workspace.config) ?now ~causes ~announce_idle ~keepe
                          group_id = group.id;
                        })
                 in
-                emit_ordered ~label:"group_all_idle" ~config ~now ~defer:false { envelope with causes }
+                emit_ordered ~label:"group_all_idle" ~config ~now ?required_task ?required_board ~defer:false { envelope with causes }
           | Ok (Some deliveries, _) ->
               (match offer_deliveries ~config ~config_root ~emit:(emit_for_addon_host ~config) deliveries with
                | Ok () -> broadcast_patchbay_updated ~effect_count:1
@@ -1805,6 +1842,8 @@ let tool_has_subscriber ~(config : Workspace.config) envelope =
 
 let dispatch_tool_envelope ~config (envelope : Patchbay_signal.trigger_envelope) =
   let now = Time_compat.now () in
+  let required_board = Option.bind (Option.bind envelope.actor scope_for) (fun scope ->
+    Option.map required_board_work (Atomic.get scope.current)) in
   let required_task = Option.bind (Option.bind envelope.actor scope_for) (fun scope ->
     Option.bind (Atomic.get scope.current) required_task_revision) in
   let sampler = match Option.bind envelope.actor scope_for with
@@ -1819,7 +1858,7 @@ let dispatch_tool_envelope ~config (envelope : Patchbay_signal.trigger_envelope)
     | Some _ | None -> Admit_tool_source envelope in
   match route with
   | Tool_source_awaiting_evidence -> ()
-  | Admit_tool_source accepted -> emit_ordered ~config ~now ?required_task ~label:"tool_dispatch" ~defer:true accepted
+  | Admit_tool_source accepted -> emit_ordered ~config ~now ?required_task ?required_board ~label:"tool_dispatch" ~defer:true accepted
 
 let observe_tool_dispatch outcome result =
   match (outcome, result) with
@@ -1954,6 +1993,8 @@ let install () =
     chain_atomic_hook Workspace_hooks.observe_task_created_fn chain_task_created;
     chain_atomic_hook Workspace_hooks.verification_notify_verdict_fn
       chain_verification_verdict;
+    Board_dispatch.set_work_capture capture_board_work;
+    Board_dispatch.set_work_resolution_observer note_board_resolution;
     Board_dispatch.set_content_creation_observer observe_board_creation;
     Tool_dispatch.register_dispatch_observer observe_tool_dispatch;
     Lane_addon_runtime.install_action_settled_observer on_addon_action_settled;
@@ -1961,7 +2002,7 @@ let install () =
       on_addon_observation_committed
   end
 
-type closed_turn = { observed_at : float; event : Patchbay_signal.trigger_envelope; required_task : int option }
+type closed_turn = { observed_at : float; event : Patchbay_signal.trigger_envelope; required_task : int option; required_board : Board_work_ref.t list }
 type close_route = Closure_admitted | Closure_awaiting_source
 
 let prepare_turn_closure ~now ~keeper_name ~started =
@@ -1972,11 +2013,12 @@ let prepare_turn_closure ~now ~keeper_name ~started =
     | Some turn -> turn_roots turn
     | None -> Option.fold ~none:[] ~some:(fun scope -> scope.before_prompt) (scope_for keeper_name) in
   let event = Patchbay_producer.envelope (Keeper_turn_closed { event_id; keeper_name }) in
-  { observed_at = now; event = { event with causes }; required_task = Option.bind started required_task_revision }
+  { observed_at = now; event = { event with causes }; required_task = Option.bind started required_task_revision;
+    required_board = Option.fold ~none:[] ~some:required_board_work started }
 
 let admit_turn_closure ~config closed =
   let open Result.Syntax in
-  let+ committed = persist_source ~config ~now:closed.observed_at ?required_task:closed.required_task closed.event in
+  let+ committed = persist_source ~config ~now:closed.observed_at ?required_task:closed.required_task ~required_board:closed.required_board closed.event in
   if committed then schedule_source_drain ~config
 
 let on_keeper_turn_finished_with ~(config : Workspace.config) ~keeper_name ~started ~outcome ~publish =
@@ -1988,7 +2030,7 @@ let on_keeper_turn_finished_with ~(config : Workspace.config) ~keeper_name ~star
          let announce_idle = match route with Closure_admitted -> true | Closure_awaiting_source -> false in
          (try Eio.Fiber.fork ~sw (fun () ->
             Eio.Fiber.yield ();
-            observe_idle ~config:active ~keeper_name ~causes:closed.event.causes ~announce_idle ())
+            observe_idle ~config:active ~keeper_name ?required_task:closed.required_task ~required_board:closed.required_board ~causes:closed.event.causes ~announce_idle ())
           with Eio.Cancel.Cancelled _ -> ())
      | None, _ | Some _, None -> ());
   (* Settle on the turn's own fiber, with the config its first request read

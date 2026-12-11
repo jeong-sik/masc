@@ -237,9 +237,34 @@ let ensure_flusher_actor store =
       loop ()
 
 
-type content_creation = New_post of Board.post | New_comment of Board.comment
-let content_creation_observer : (content_creation -> unit) Atomic.t = Atomic.make ignore
-let set_content_creation_observer f = Atomic.set content_creation_observer f
+type content_creation = Board_work.creation = New_post of Board.post | New_comment of Board.comment
+let set_content_creation_observer = Board_work.set_observer
+let set_work_capture = Board_work.set_capture
+let set_work_resolution_observer = Board_work.set_resolution_observer
+
+(* Resolve only the original creation. A fresh load is essential: a live
+   process may hold an old provisional row while another process confirms it.
+   This creates no global Board or flusher and never takes the engine lock. *)
+let read_work ~base_path witnesses =
+  match witnesses with
+  | [] -> []
+  | _ :: _ ->
+    let store = Board.create_store ~base_path () in
+    let load f = Result.map_error (fun (_, e) -> Printexc.to_string e) (f store) in
+    let posts = lazy (load Board_store_load.load_persisted_posts) in
+    let comments = lazy (load Board_store_load.load_persisted_comments) in
+    List.map (fun (w : Board_work_ref.t) ->
+      let open Result.Syntax in
+      let work = match w.target with
+        | Board_work_ref.Post _ ->
+          let* _ = Lazy.force posts in
+          let+ () = Board.require_posts_source_readable store |> Result.map_error Board.show_board_error in
+          Option.bind (Hashtbl.find_opt store.posts (Board_work_ref.event_id w)) (fun (p : Board.post) -> p.patchbay_work)
+        | Comment _ ->
+          let* _ = Lazy.force comments in
+          let+ () = Board.require_comments_source_readable store |> Result.map_error Board.show_board_error in
+          Option.bind (Hashtbl.find_opt store.comments (Board_work_ref.event_id w)) (fun (c : Board.comment) -> c.patchbay_work) in
+      w, Result.bind work (Board_work.check w)) witnesses
 
 let board_signal_hook : (addressed_board_signal -> unit) option Atomic.t =
   Atomic.make None
@@ -517,7 +542,6 @@ let emit_post_created ~(audience : Board.audience) (post : Board.post) =
 
 let notify_post_creation (creation : Board.post_creation) =
   try
-    (Atomic.get content_creation_observer) (New_post creation.post);
     emit_post_created ~audience:creation.audience creation.post;
     Ok creation
   with
@@ -895,7 +919,6 @@ let add_comment_with_unresolved ~reader ~post_id ~author ~content ?parent_id
        with
       | Ok creation ->
           let comment = creation.comment in
-          (Atomic.get content_creation_observer) (New_comment comment);
           let cid = Board.Comment_id.to_string comment.id in
           let auth = Board.Agent_id.to_string comment.author in
           (match Board.read_post store ~post_id with

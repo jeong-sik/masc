@@ -203,7 +203,8 @@ let add_comment_with_audience
            | Ok () ->
              let now = Time_compat.now () in
              Ok
-               { id = Comment_id.generate ()
+               { patchbay_work = None
+               ; id = Comment_id.generate ()
                ; post_id = pid
                ; parent_id = parent_cid
                ; author = author_id
@@ -225,6 +226,7 @@ let add_comment_with_audience
     (match staged with
      | Error _ as e -> e
      | Ok comment ->
+        let comment = Board_work.stage_comment comment in
         with_persist_lock store (fun () ->
           (* A display-only parent cannot authorize a durable comment or its
              later participant routing. Check before the append while holding
@@ -240,6 +242,7 @@ let add_comment_with_audience
               require_reply_parent_unlocked store pid parent_cid)
           in
           let* receipt = append_comment store ~reader comment in
+          Board_work.report_resolution (New_comment comment) Awaiting_confirmation;
           let committed = with_lock store (fun () ->
               (* Commit from a fresh read: the post can change or vanish
                  while the append is in flight; bumping the stale staged
@@ -295,12 +298,20 @@ let add_comment_with_audience
              its known receipt. An exception leaves publication unfinished. *)
           (match committed with
            | Ok _ -> ()
-           | Error _ -> with_lock store (fun () ->
-               mark_dirty_comment store (Comment_id.to_string comment.id)));
-          let* () = publish_comment_append store receipt in
+           | Error _ ->
+             Board_work.report_resolution (New_comment comment) Rejected;
+             with_lock store (fun () -> mark_dirty_comment store (Comment_id.to_string comment.id)));
           (match committed with
-           | Ok _ as ok -> ok
+           | Ok creation ->
+             (match comment.patchbay_work with
+              | None -> let* () = publish_comment_append store receipt in Ok creation
+              | Some (Confirmed_work _) -> Error (Io_error "Unexpected staged Board comment")
+              | Some (Provisional_work origin) ->
+                let confirmed = { comment with patchbay_work = Some (Confirmed_work origin) } in
+                let* () = confirm_comment_work store receipt confirmed in
+                Ok { creation with comment = confirmed })
            | Error _ as error ->
+             let* () = publish_comment_append store receipt in
              (* Retain the same persistence interval and exact append receipt.
                 A foreign append makes cleanup CAS fail instead of deleting
                 its rows. Dirty retry is volatile; a restart or a

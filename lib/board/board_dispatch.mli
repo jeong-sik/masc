@@ -138,7 +138,10 @@ type board_sse_event =
       change : post_change;
     }
 
-type content_creation = New_post of Board.post | New_comment of Board.comment
+type content_creation = Board_work.creation = New_post of Board.post | New_comment of Board.comment
+val set_work_resolution_observer : (Board_work_ref.t -> Board_work.resolution -> unit) -> unit
+val read_work : base_path:string -> Board_work_ref.t list -> (Board_work_ref.t * (Board_work.resolution, string) result) list
+val set_work_capture : (author:string -> content:string list -> Board_types.work_origin option) -> unit
 val set_content_creation_observer : (content_creation -> unit) -> unit
 (** Observe the committed row before downstream signal or audience projection. *)
 

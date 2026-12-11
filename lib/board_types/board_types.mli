@@ -174,7 +174,16 @@ type post_close_state = {
 (** Replaced in [posts], never changed in place: a snapshot reuses the row
     it rendered while the table holds the same physical post, so a field
     that could change in place would leave that row stale. *)
+type work_origin = {
+  producer : string;
+  source_turn : Ids.Turn_ref.t;
+  content_revision : string;
+  prior_roots : Patchbay_task_input.causal_root list;
+}
+type work_publication = Provisional_work of work_origin | Confirmed_work of work_origin
+
 type post = {
+  patchbay_work : work_publication option;
   id : Post_id.t;
   author : Agent_id.t;
   title : string;
@@ -217,6 +226,7 @@ type comment_intake =
 
 (** Replaced in [comments], never changed in place, as [post] is. *)
 type comment = {
+  patchbay_work : work_publication option;
   id : Comment_id.t;
   post_id : Post_id.t;
   parent_id : Comment_id.t option;

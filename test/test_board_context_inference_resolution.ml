@@ -56,7 +56,8 @@ let agent_id_of_string s =
 
 let make_post ~id ~author =
   let created_at = Unix.gettimeofday () in
-  { Board.id = post_id_of_string id;
+  { patchbay_work = None
+  ; Board.id = post_id_of_string id;
     author = agent_id_of_string author;
     title = "Test post";
     body = "Test body";

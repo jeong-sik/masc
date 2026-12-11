@@ -127,6 +127,7 @@ type source_order = Independent_source | Commits_task of int | Follows_task of i
 type pending_source = {
   sequence : int;
   order : source_order;
+  required_board : Board_work_ref.t list;
   observed_at : float;
   owner : source_owner;
   envelope : Patchbay_signal.trigger_envelope;
@@ -312,9 +313,9 @@ let remember_task_output st ~keeper_name ~task_id ~revision_digest =
   | Some previous when String.equal previous revision_digest -> st, false
   | None | Some _ -> { st with task_outputs = Cable_map.add key revision_digest st.task_outputs }, true
 
-let enqueue_source ?(order=Independent_source) st ~now ~owner envelope =
+let enqueue_source ?(required_board=[]) ?(order=Independent_source) st ~now ~owner envelope =
   let sequence, st = alloc_seq st in
-  let source = { sequence; order; observed_at = now; owner; envelope } in
+  let source = { sequence; order; required_board; observed_at = now; owner; envelope } in
   { st with sources = Delivery_map.add sequence source st.sources }
 
 let accept_task_input st (row : Patchbay_task_input.committed) envelope =
@@ -330,9 +331,27 @@ let accept_task_input st (row : Patchbay_task_input.committed) envelope =
 
 let first_source st = Option.map snd (Delivery_map.min_binding_opt st.sources)
 
+let board_witnesses st =
+  Delivery_map.fold (fun _ source acc -> List.rev_append source.required_board acc) st.sources []
+  |> List.sort_uniq Stdlib.compare
+
+let resolve_board_witness st (witness : Board_work_ref.t) ~confirmed =
+  let root = { Patchbay_signal.root_event_id = Board_work_ref.event_id witness;
+               revision_digest = witness.revision; visits = [] } in
+  let found = ref false in
+  let sources = Delivery_map.map (fun source ->
+    if not (List.mem witness source.required_board) then source else begin
+      found := true;
+      let envelope = if confirmed then
+        {source.envelope with causes = List.sort_uniq Stdlib.compare (root :: source.envelope.causes)}
+        else source.envelope in
+      {source with required_board = List.filter ((<>) witness) source.required_board; envelope}
+    end) st.sources in
+  if !found then {st with sources} else st
+
 let first_ready_source st =
   st.sources |> Delivery_map.to_seq |> Seq.find_map (fun (_, source) ->
-    match source.order with
+    if source.required_board <> [] then None else match source.order with
     | Independent_source | Commits_task _ -> Some source
     | Follows_task required when required <= st.routed_task_sequence -> Some source
     | Follows_task _ -> None)
@@ -2369,14 +2388,17 @@ let source_to_yojson source =
     | Independent_source -> `Assoc ["kind", `String "independent"]
     | Commits_task revision -> `Assoc ["kind", `String "commits_task"; "revision", `Int revision]
     | Follows_task revision -> `Assoc ["kind", `String "follows_task"; "revision", `Int revision] in
-  `Assoc [ "sequence", `Int source.sequence; "order", order; "observed_at", `Float source.observed_at;
+  `Assoc [ "sequence", `Int source.sequence; "order", order;
+           "required_board", `List (List.map Board_work_ref.to_yojson source.required_board); "observed_at", `Float source.observed_at;
            "owner", owner; "envelope", envelope_to_yojson source.envelope ]
 
 let source_of_yojson i raw =
   let ctx = Printf.sprintf "pending_sources[%d]" i in
   let* fields = expect_json_assoc ~ctx raw in
-  let* () = check_allowed_fields ~ctx ~allowed:[ "sequence"; "order"; "observed_at"; "owner"; "envelope" ] fields in
+  let* () = check_allowed_fields ~ctx ~allowed:[ "sequence"; "order"; "required_board"; "observed_at"; "owner"; "envelope" ] fields in
   let* sequence = require_int ~ctx fields "sequence" in
+  let* witnesses = require_list ~ctx fields "required_board" in
+  let* required_board = map_result_indexed (fun _ -> Board_work_ref.of_yojson) witnesses in
   let* raw_order = require_field ~ctx fields "order" in
   let* order =
     let ctx = ctx ^ ".order" in
@@ -2406,7 +2428,7 @@ let source_of_yojson i raw =
     | value -> Error (ctx ^ ": unknown kind " ^ value) in
   let* raw = require_field ~ctx fields "envelope" in
   let+ envelope = envelope_of_yojson ~ctx:(ctx ^ ".envelope") raw in
-  { sequence; order; observed_at; owner; envelope }
+  { sequence; order; required_board; observed_at; owner; envelope }
 
 let state_to_yojson (st : state) : Yojson.Safe.t =
   let joins =

@@ -5,7 +5,7 @@ import { render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
-import { KeeperPromptTab, KeeperPromptView } from './keeper-prompt-tab'
+import { KeeperPromptTab } from './keeper-prompt-tab'
 import { PROMPT_CAPTURE_INDEX_SCHEMA, PROMPT_CAPTURE_SCHEMA, PROMPT_DIFF_SCHEMA } from './prompt-capture-wire'
 
 function jsonResponse(body: unknown, status = 200): Response {

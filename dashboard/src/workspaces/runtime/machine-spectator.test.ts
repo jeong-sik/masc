@@ -9,6 +9,8 @@ import { OBSERVER_IDLE_TIMEOUT_HEADER, OBSERVER_INSTANCE_HEADER } from '../../li
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { MachineSpectator, machineKey, machineStreamSources, type MachineStreamSource } from './machine-spectator'
 
+const observerFrames = vi.hoisted(() => new Set<(frame: { data: unknown }) => void>())
+
 vi.mock('../../core/observer', async () => {
   const { signal } = await import('@preact/signals-react')
   const observerSseInstanceId = signal<string | null>(null)
@@ -16,6 +18,10 @@ vi.mock('../../core/observer', async () => {
     observerSseInstanceId,
     getObserverSseInstanceId: () => observerSseInstanceId.peek(),
     setObserverSseInstanceId: (instance: string | null) => { observerSseInstanceId.value = instance },
+    subscribeObserverFrames: (listener: (frame: { data: unknown }) => void) => {
+      observerFrames.add(listener)
+      return () => { observerFrames.delete(listener) }
+    },
   }
 })
 
@@ -522,7 +528,7 @@ it('still draws a frame whose feed it cannot read, and says so', async () => {
 
 it.each([
   { panel: 700, frameWidth: 320, width: '640px' },
-  { panel: 600, frameWidth: 640, width: '600px' },
+  { panel: 600, frameWidth: 640, width: '100%' },
 ])('draws a $frameWidth px frame $width wide in a $panel px panel', async ({ panel, frameWidth, width }) => {
   vi.stubGlobal('ResizeObserver', class {
     constructor(private readonly report: ResizeObserverCallback) {}
@@ -540,4 +546,22 @@ it.each([
   stream.push('machine_frame', frame(msx, red, 1))
   await waitFor(() => expect(drawImage).toHaveBeenCalledTimes(1))
   await waitFor(() => expect(canvas.style.width).toBe(width))
+})
+
+it('reads the DOS holder again when the controller changes hands without a new screen', async () => {
+  const dos = machineStreamSources[0]
+  const stream = machineStream()
+  setObserverSseInstanceId(fixtureInstance)
+  const holders = ['goo-yang-bong', 'operator']
+  const seat = vi.fn(() => json(seatOf(holders.shift() ?? 'operator')))
+  stubFetch(vi.fn<typeof fetch>().mockResolvedValue(stream.response), undefined, seat)
+  capturePixels()
+  const view = render(html`<${MachineSpectator} source=${dos} epoch=${currentSessionEpoch()} />`)
+  stream.push('machine_frame', frame(dos, red, 1))
+  await waitFor(() => expect(view.getByText('goo-yang-bong 님 차례입니다')).toBeTruthy())
+
+  const pass = { type: 'workspace_dataset_changed', dataset: 'machine_live', machine: 'dos', ts_unix: 2 }
+  act(() => { for (const listener of observerFrames) listener({ data: pass }) })
+  await waitFor(() => expect(view.getByText('내 차례입니다 (operator)')).toBeTruthy())
+  expect(seat).toHaveBeenCalledTimes(2)
 })

@@ -895,7 +895,18 @@ type plan_cost =
   { plan_ms : float
   ; aged_messages : int
   ; aged_before_first_atom : int
+  ; compositions : int
   }
+
+let no_plan_cost = { plan_ms = 0.; aged_messages = 0; aged_before_first_atom = 0; compositions = 0 }
+
+let add_plan_cost (a : plan_cost) (b : plan_cost) =
+  { plan_ms = a.plan_ms +. b.plan_ms
+  ; aged_messages = a.aged_messages + b.aged_messages
+  ; aged_before_first_atom = a.aged_before_first_atom + b.aged_before_first_atom
+  ; compositions = a.compositions + b.compositions
+  }
+;;
 
 type composed =
   { planned : Keeper_model_input_demotion.plan_result
@@ -2118,6 +2129,7 @@ let compose_carried_model_input_internal
     { plan_ms
     ; aged_messages = below demote_before
     ; aged_before_first_atom = below (Int.min demote_before first_atom)
+    ; compositions = 1
     }
   in
   (* A response-observed persisted seed is evidence for the range it names.
@@ -2386,14 +2398,24 @@ let request_view
         | Ok closed_args -> Some closed_args
         | Error (_ : Keeper_transcript_unit.structural_error) -> completed_arguments)
   in
+  (* One request can compose up to three times (candidate, baseline, final);
+     the view it returns carries the cost of every plan they ran. *)
+  let plan_costs = ref no_plan_cost in
+  let with_plan_costs (view : request_view) =
+    { view with composed = { view.composed with plan_cost = !plan_costs } }
+  in
   let materialized ?(materialize = materialize) completed_arguments =
-    materialize_request_history ?continuity ?compaction_anchor ?completed_arguments ?past_max_context
-      ?held_window ?finished_turn_results ?images ?this_turn_start ?same_turn_result_as_pointer
-      ~in_turn_demotion ~dropped_current_turn_atoms
-      ~measure_message_bytes ~measure_wire_bytes ~front ~accepted
-      ~history_digest_at
-      ~current_turn_results ~base_path ~turn_boundary ~materialize
-      messages
+    let ((composed, _) as result) =
+      materialize_request_history ?continuity ?compaction_anchor ?completed_arguments ?past_max_context
+        ?held_window ?finished_turn_results ?images ?this_turn_start ?same_turn_result_as_pointer
+        ~in_turn_demotion ~dropped_current_turn_atoms
+        ~measure_message_bytes ~measure_wire_bytes ~front ~accepted
+        ~history_digest_at
+        ~current_turn_results ~base_path ~turn_boundary ~materialize
+        messages
+    in
+    plan_costs := add_plan_cost !plan_costs composed.plan_cost;
+    result
   in
   let first = materialized completed_arguments in
   (* Range selection and storage precede reader effects. The first selected
@@ -2406,6 +2428,8 @@ let request_view
   let build ?materialize completed_arguments =
     project completed_arguments (materialized ?materialize completed_arguments) in
   let* candidate = project completed_arguments first in
+  Result.map with_plan_costs
+  @@
   match completed_arguments with
   | None -> Ok candidate
   | Some arguments ->
@@ -3036,13 +3060,14 @@ let bounded_model_input_projection
       Log.Keeper.info ~keeper_name:ctx.keeper_name
         "model input kept tool argument prefix to preserve signed reasoning replay");
     let composed = view.composed in
-    Log.Keeper.info ~keeper_name:ctx.keeper_name
-      "model_input_plan duration_ms=%.3f aged_messages=%d aged_before_first_atom=%d pending=%d history_atoms=%d first_atom=%d"
-      composed.plan_cost.plan_ms composed.plan_cost.aged_messages
-      composed.plan_cost.aged_before_first_atom
-      (List.length composed.planned.Keeper_model_input_demotion.pending)
-      composed.history_atom_count
-      composed.projection.Runtime_model_input_tail_window.dropped_atoms;
+    let pending = List.length composed.planned.Keeper_model_input_demotion.pending in
+    if composed.plan_cost.aged_messages > 0 || pending > 0 then
+      Log.Keeper.info ~keeper_name:ctx.keeper_name
+        "model_input_plan runtime=%s duration_ms=%.3f compositions=%d aged_messages=%d aged_before_first_atom=%d pending=%d history_messages=%d history_atoms=%d first_atom=%d"
+        ctx.runtime_id composed.plan_cost.plan_ms composed.plan_cost.compositions
+        composed.plan_cost.aged_messages composed.plan_cost.aged_before_first_atom pending
+        (List.length messages) composed.history_atom_count
+        composed.projection.Runtime_model_input_tail_window.dropped_atoms;
     Keeper_carried_front.warn_if_origin_is_unknown_start
       ~keeper_name:ctx.keeper_name composed.origin;
     let history_atom_count = composed.history_atom_count in

@@ -574,7 +574,7 @@ let serve_preview ~base_path ~store ~port github =
            is published above. *)
         List.iter
           (fun line -> Printf.printf "%s.\n%!" line)
-          (Server_person_integrations.start_lines ~base_path);
+          (Masc.Server_person_integrations.start_lines ~base_path);
         (* What a stopped preview left ends beside the routes, as at the
            start of the account server. The access is published above. *)
         Server_stopped_work.start ~sw ~env ~zone ~base_path;

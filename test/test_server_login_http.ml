@@ -918,7 +918,7 @@ disable-parallel-tool-use = true
     Alcotest.(check int)
       "the Admin joins" 200
       (sign_in t admin ~fields:[ "invite", admin_token ] ~user_id:583231).status;
-    let reply = send admin router ~meth:"GET" ~path:Server_person_integrations.path in
+    let reply = send admin router ~meth:"GET" ~path:Masc.Server_person_integrations.path in
     Alcotest.(check int) ("integrations: " ^ reply.body) 200 reply.status;
     let open Yojson.Safe.Util in
     let rows = Yojson.Safe.from_string reply.body |> member "integrations" |> to_list in
@@ -1339,7 +1339,7 @@ let the_preview_follows_a_login () =
     (* Plan L2a: the integrations are read with the session. This workspace
        has no runtime.toml, so the server says it cannot read one. *)
     let integrations () =
-      let reply = send admin router ~meth:"GET" ~path:Server_person_integrations.path in
+      let reply = send admin router ~meth:"GET" ~path:Masc.Server_person_integrations.path in
       reply.status, reply.body
     in
     check_reply
@@ -1421,7 +1421,7 @@ let the_preview_follows_a_login () =
     Alcotest.(check int)
       "and no integrations"
       401
-      (send admin router ~meth:"GET" ~path:Server_person_integrations.path).status)
+      (send admin router ~meth:"GET" ~path:Masc.Server_person_integrations.path).status)
 ;;
 
 (* A PAT through the routes a browser calls (plan C4-10): the person issues
@@ -2367,7 +2367,7 @@ streaming = true
       200
       (sign_in t admin ~fields:[ "invite", admin_token ] ~user_id:583231).status;
     let csrf = csrf_of t admin in
-    let integrations = send admin router ~meth:"GET" ~path:Server_person_integrations.path in
+    let integrations = send admin router ~meth:"GET" ~path:Masc.Server_person_integrations.path in
     Alcotest.(check int) ("integrations 200: " ^ integrations.body) 200 integrations.status;
     let offered =
       match Yojson.Safe.from_string integrations.body with

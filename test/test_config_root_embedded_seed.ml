@@ -123,9 +123,9 @@ let test_placed_runtime_toml_is_what_people_connect () =
   | Ok config ->
     check bool "a person may connect a provider that offers a model" true
       (List.exists
-         (fun (integration : Server_person_integrations.integration) ->
+         (fun (integration : Masc.Server_person_integrations.integration) ->
             integration.models <> [])
-         (Server_person_integrations.of_config config))
+         (Masc.Server_person_integrations.of_config config))
 
 (* An entry at the path is the operator's. A file keeps its bytes, a directory
    stays one, and a link keeps where it points, also when nothing is there.

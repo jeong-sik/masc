@@ -8,12 +8,15 @@ let text fields key =
   match List.filter (fun (name,_) -> name=key) fields with
   | [_,`String value] when String.trim value<>"" -> Ok value
   | _ -> Error ("frozen Goal input requires one nonblank " ^ key)
-let validate row =
-  let* json = try Ok (Yojson.Safe.from_string row.row) with
+let row_identity raw =
+  let* json = try Ok (Yojson.Safe.from_string raw) with
     | Yojson.Json_error detail -> Error detail in
   let* fields = match json with `Assoc fields -> Ok fields | _ -> Error "frozen Goal row is not an object" in
   let* event_id = text fields "event_id" in
   let* goal_id = text fields "goal_id" in
+  Ok (event_id,goal_id)
+let validate row =
+  let* event_id,goal_id = row_identity row.row in
   if event_id=row.event_id && goal_id=row.goal_id && String.trim row.revision_digest<>""
      && digest row.row=row.row_sha256
   then Ok () else Error "frozen Goal occurrence disagrees with its row or revision"
@@ -21,12 +24,12 @@ let matches_ref input (pointer:FC.payload_ref) =
   FC.equal_payload_ref_kind pointer.kind FC.Goal_ref
   && pointer.id=input.goal_id && pointer.revision_digest=input.revision_digest
 let make ~(event:S.trigger_envelope) ~row =
-  let* goal_id = match event.source with
-    | FC.Mod_goal (Specific_goal id) -> Ok id
-    | FC.Mod_goal All_goals | Mod_keeper _ | Mod_group _ | Mod_tasks | Mod_verifier
-    | Mod_fusion _ | Mod_board _ | Mod_addon _
-    | Mod_tool _ | Mod_utility _ ->
-      Error "only the Goal source can freeze a ledger occurrence" in
+  let* _,goal_id = row_identity row in
+  let* () = if FC.equal_module_addr event.source (FC.Mod_goal (Specific_goal goal_id))
+      && event.subject_key=goal_id
+      && (S.out_port_matches_fact FC.Out_goal_phase_changed event.fact
+          || S.out_port_matches_fact FC.Out_goal_criterion_reviewed event.fact)
+    then Ok () else Error "only the Goal source can freeze its ledger occurrence" in
   let* pointer = match List.filter (fun (pointer:FC.payload_ref) ->
       FC.equal_payload_ref_kind pointer.kind FC.Goal_ref && pointer.id=goal_id) event.refs with
     | [pointer] -> Ok pointer

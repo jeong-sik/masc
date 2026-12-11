@@ -56,6 +56,18 @@ export function formatPastInstant(unixSec: number, nowUnix: number): string {
   return `${clock} (${formatRelativeSec(Math.max(0, Math.round(nowUnix - unixSec)))})`
 }
 
+const OBSERVED = '관측'
+
+/** When a window's value was read, beside the value: 「관측 오늘 10:50」. */
+export function formatObservedClock(unixSec: number, nowUnix: number): string {
+  return `${OBSERVED} ${formatPastClock(unixSec, nowUnix)}`
+}
+
+/** The same with how long ago, for a title: 「관측 오늘 10:50 (12분 전)」. */
+export function formatObservedInstant(unixSec: number, nowUnix: number): string {
+  return `${OBSERVED} ${formatPastInstant(unixSec, nowUnix)}`
+}
+
 export type TabFreshness =
   | { readonly kind: 'unread' }
   | { readonly kind: 'read'; readonly oldestAtMs: number }

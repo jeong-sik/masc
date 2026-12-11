@@ -16,6 +16,7 @@ import type {
   SetupAccountEmail,
 } from './types'
 import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
+import { RESET_WITHOUT_OBSERVATION } from './types'
 
 const NOW = 1_794_500_000
 const HOUR = 3600
@@ -261,6 +262,97 @@ describe('provider pool grouping and human naming', () => {
     ]
     const view = buildProviderPoolView(enrich(scopes), new Map(), NOW)
     expect(view.pools[0]!.statusLabel).toBe('한도 소진')
+  })
+
+  it('says no value for a window whose reset passed with no report since, whatever its unit, and dates every window (RFC quotas D5-3)', () => {
+    const SPEND = { kind: 'provider_label', label: 'monthly spend' } as const
+    const scopes = [
+      scope('api', {
+        standing: standingOf('verified'),
+        windows: [
+          // Read before their reset: 90% and $40 of the old windows.
+          window({ window: { kind: 'five_hour' }, utilization: { unit: 'percent', value: 90 }, resets_at: NOW - HOUR, observed_at: NOW - 2 * HOUR }),
+          window({ window: SPEND, utilization: { unit: 'usd', value: 40, limit: 100 }, resets_at: NOW - DAY, observed_at: NOW - 2 * DAY }),
+          // Read after its reset passed: the reading is of the new window.
+          window({ window: { kind: 'seven_day' }, utilization: { unit: 'percent', value: 20 }, resets_at: NOW - 60, observed_at: NOW - 30 }),
+        ],
+      }),
+    ]
+    const chips = buildProviderPoolView(enrich(scopes), new Map(), NOW).pools[0]!.accounts[0]!.windows
+    const byLabel = new Map(chips.map((chip) => [chip.label, chip]))
+    expect(byLabel.get(windowLengthLabel({ kind: 'five_hour' })))
+      .toMatchObject({ kind: 'reset_elapsed', text: RESET_WITHOUT_OBSERVATION, observedAt: NOW - 2 * HOUR })
+    expect(byLabel.get(windowLengthLabel(SPEND)))
+      .toMatchObject({ kind: 'reset_elapsed', text: RESET_WITHOUT_OBSERVATION, observedAt: NOW - 2 * DAY })
+    expect(byLabel.get(windowLengthLabel({ kind: 'seven_day' })))
+      .toMatchObject({ kind: 'gating_pct', remainingPct: 80, observedAt: NOW - 30 })
+    // The open window is the one the row's gauge reads.
+    expect(buildProviderPoolView(enrich(scopes), new Map(), NOW).pools[0]!.accounts[0]!.summaryObserved).toEqual({ at: NOW - 30, lastBeforeReset: false })
+  })
+
+  it('waits on an observation only when a window that gates calls reset unread, and keeps a credit account a credit account', () => {
+    const SPEND = { kind: 'provider_label', label: 'API key credit limit' } as const
+    const OVERAGE = { kind: 'provider_label', label: 'overage credits' } as const
+    const capped = scope('router', {
+      standing: standingOf('verified'),
+      windows: [window({ window: SPEND, utilization: { unit: 'usd', value: 40, limit: 100 }, resets_at: NOW - DAY, observed_at: NOW - 2 * DAY })],
+    })
+    expect(buildProviderPoolView(enrich([capped]), new Map(), NOW).pools[0]!.accounts[0]!).toMatchObject({
+      status: 'reset_ready',
+      statusLabel: '관측 대기',
+      summaryText: RESET_WITHOUT_OBSERVATION,
+      // Its only window is not shown: the row says when it was last read.
+      summaryObserved: { at: NOW - 2 * DAY, lastBeforeReset: true },
+    })
+    // Both plan windows spent, calls go on overage; the overage window aged
+    // out. It does not gate calls, so the account does not wait on it.
+    const onOverage = scope('claude', {
+      standing: standingOf('verified'),
+      windows: [
+        window({ window: { kind: 'five_hour' }, utilization: { unit: 'percent', value: 100 }, resets_at: NOW + HOUR }),
+        window({ window: { kind: 'seven_day' }, utilization: { unit: 'percent', value: 100 }, resets_at: NOW + DAY }),
+        window({ window: OVERAGE, utilization: { unit: 'credit_overage', in_use: true }, role: 'counts_other_use', resets_at: NOW - HOUR, observed_at: NOW - 2 * HOUR }),
+      ],
+    })
+    expect(buildProviderPoolView(enrich([onOverage]), new Map(), NOW).pools[0]!.accounts[0]!).toMatchObject({
+      status: 'credit',
+      statusLabel: '추가 크레딧',
+      summaryText: RESET_WITHOUT_OBSERVATION,
+    })
+    // The drawer's flag line reads the aged-out overage as the badge does:
+    // enabled, not known in use.
+    expect(enrich([onOverage])[0]!.creditFlags).toEqual(['추가 크레딧 활성'])
+    // Ollama's included allowance gates calls while the purchased balance is
+    // empty. The allowance aged out: the empty purchased balance does not say
+    // the account has nothing.
+    const ollama = scope('ollama', {
+      standing: standingOf('verified'),
+      windows: [
+        window({ window: { kind: 'provider_label', label: 'included credit period' }, utilization: { unit: 'credit_balance', currency: 'USD', total: 20, remaining: 5 }, resets_at: NOW - HOUR, observed_at: NOW - 2 * HOUR }),
+        window({ window: { kind: 'provider_label', label: 'purchased credit balance' }, utilization: { unit: 'credit_balance', currency: 'USD', total: null, remaining: 0 }, role: 'counts_other_use', resets_at: null, observed_at: NOW - 2 * HOUR }),
+      ],
+    })
+    expect(buildProviderPoolView(enrich([ollama]), new Map(), NOW).pools[0]!.accounts[0]!).toMatchObject({
+      status: 'reset_ready',
+      statusLabel: '관측 대기',
+      summaryText: RESET_WITHOUT_OBSERVATION,
+    })
+    // In one Claude Code pool: a credit row with no amount left to show
+    // adds nothing to the pool's summary; a row waiting on a reset is counted.
+    const claudeHome = (n: number, id: string, windows: ProviderUsageScope['windows']) => scope(`cc${n}`, {
+      standing: standingOf('verified'),
+      credential_source: { kind: 'official_client_home', client: 'claude-code', home: `/home/op/.claude-${n}` },
+      providers: [{ id, display_name: id }],
+      windows,
+    })
+    const claudePool = buildProviderPoolView(enrich([
+      claudeHome(1, 'claude_code_aaaa0001', onOverage.windows),
+      claudeHome(2, 'claude_code_aaaa0002', [
+        window({ window: { kind: 'five_hour' }, utilization: { unit: 'percent', value: 100 }, resets_at: NOW - HOUR, observed_at: NOW - 2 * HOUR }),
+      ]),
+    ]), new Map(), NOW).pools
+    expect(claudePool).toHaveLength(1)
+    expect(claudePool[0]!.primarySummary).toBe(`${RESET_WITHOUT_OBSERVATION} 1`)
   })
 
   it('shows exact credit balance instead of a 0% bar for exhausted credit_balance accounts', () => {

@@ -6,6 +6,7 @@ import {
   canonicalizeCurrency,
   classifyQuotaScope,
   formatCreditBalance,
+  isWindowResetElapsed,
   maxUtilizationPct,
   windowKindLabel,
   type ProviderUsageHistoryPoint,
@@ -476,7 +477,7 @@ function extractScopeCreditBalances(
   for (const w of scope.windows) {
     const u = w.utilization
     if (u.unit !== 'credit_balance') continue
-    if (isWindowCurrentlySpent(w, nowUnix) || u.remaining <= 0) continue
+    if (isWindowCurrentlySpent(w, nowUnix) || isWindowResetElapsed(w, nowUnix) || u.remaining <= 0) continue
     const currency = canonicalizeCurrency(u.currency || 'USD')
     balances.push({
       remaining: u.remaining,
@@ -488,14 +489,16 @@ function extractScopeCreditBalances(
   return balances
 }
 
-function extractCreditFlags(scope: ProviderUsageScope): readonly string[] {
+function extractCreditFlags(scope: ProviderUsageScope, nowUnix: number): readonly string[] {
   const flags: string[] = []
   let hasUnlimited = false
   let overageInUse: boolean | null = null
   for (const w of scope.windows) {
     if (w.utilization.unit === 'credit_unlimited') hasUnlimited = true
     if (w.utilization.unit === 'credit_overage') {
-      overageInUse = (overageInUse ?? false) || w.utilization.in_use
+      // An overage read in use before its reset is enabled, not known in use
+      // (as classifyQuotaScope reads it).
+      overageInUse = (overageInUse ?? false) || (w.utilization.in_use && !isWindowResetElapsed(w, nowUnix))
     }
   }
   if (hasUnlimited) flags.push('무제한 크레딧')
@@ -594,7 +597,7 @@ export function enrichQuotaScopes(params: {
     const isUsable = isScopeUsable(usability)
     const group = usabilityToGroup(usability)
     const creditBalances = extractScopeCreditBalances(scope, nowUnix)
-    const creditFlags = extractCreditFlags(scope)
+    const creditFlags = extractCreditFlags(scope, nowUnix)
     const creditHighlights = [...creditBalances.map((b) => b.label), ...creditFlags]
     const isLocalOnly =
       (scopeRuntimes.length > 0 && scopeRuntimes.every((rt) => rt.is_local))

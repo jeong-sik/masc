@@ -258,6 +258,7 @@ let test_config_schema_server_to_tui_roundtrip () =
               Candle_cfg_api.config_patch_json
                 ~config
                 ~actor:"tui-test"
+                ~caller:None
                 ~body_str:(Yojson.Safe.to_string (Wc.encode_patch_request patch_req))
                 ()
               |> ok_or_fail "POST /api/v1/config/patch (keeper tools/skills dry_run)"
@@ -359,6 +360,7 @@ let test_keeper_instructions_keep_line_breaks () =
       Candle_cfg_api.config_patch_json
         ~config
         ~actor:"tui-test"
+        ~caller:None
         ~body_str:(Yojson.Safe.to_string (Wc.encode_patch_request patch_req))
         ()
       |> ok_or_fail "POST /api/v1/config/patch (keeper.instructions)"
@@ -421,6 +423,7 @@ let test_keeper_file_write_announces_the_patchbay () =
             (Candle_cfg_api.config_patch_json
                ~config
                ~actor:"tui-test"
+               ~caller:None
                ~body_str:(Yojson.Safe.to_string (Wc.encode_patch_request request))
                ()
              |> ok_or_fail "POST /api/v1/config/patch (keeper.instructions)"

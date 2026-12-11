@@ -1243,12 +1243,15 @@ let handle_surface_read_with_outcome ~config ~(meta : keeper_meta) ~args =
              | Ok { Channel_gate_discord_state.channels = bound_discord_channels
                   ; servers = bound_discord_servers } ->
                (match
-                  Channel_gate_slack_state.bound_channels ~keeper_name:meta.name
+                  Channel_gate_slack_state.bound_channels ~keeper_name:meta.name,
+                  Channel_gate_slack_state.bound_direct_messages
+                    ~keeper_name:meta.name
                 with
-                | Error _ -> None
-                | Ok bound_slack_channels ->
+                | Error _, _ | _, Error _ -> None
+                | Ok bound_slack_channels, Ok bound_slack_direct_messages ->
                   Some
                     { Keeper_surface_read.slack = bound_slack_channels;
+                      slack_direct_messages = bound_slack_direct_messages;
                       discord = bound_discord_channels;
                       discord_servers = bound_discord_servers })
            in

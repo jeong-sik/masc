@@ -128,8 +128,31 @@ let discord_server_surfaces ~keeper_name =
            servers
        , [] ))
 
+(* RFC a-slack-app-is-one-keepers-agent §3.1: a Keeper with a Slack
+   direct-messages row hears every DM to the app in that workspace, so the
+   surface names the workspace and no channel. *)
+let slack_direct_messages_surfaces ~keeper_name =
+  match Channel_gate_connector.find Channel_gate_slack_state.connector_id with
+  | None -> [], []
+  | Some _ ->
+    (match Channel_gate_slack_state.bound_direct_messages ~keeper_name with
+     | Error error ->
+       [], [ { connector_id = Channel_gate_slack_state.connector_id; error } ]
+     | Ok teams ->
+       let alive = Channel_gate_slack_state.connected () in
+       ( List.map
+           (fun team_id ->
+              { surface = Slack { workspace_id = Some team_id; channel_id = None }
+              ; alive
+              })
+           teams
+       , [] ))
+
 let connected_surfaces_for_keeper ~keeper_name =
   let server_surfaces, server_failures = discord_server_surfaces ~keeper_name in
+  let direct_messages_surfaces, direct_messages_failures =
+    slack_direct_messages_surfaces ~keeper_name
+  in
   let connector_surfaces, failures =
     Channel_gate_connector.all ()
     |> List.fold_left
@@ -152,7 +175,7 @@ let connected_surfaces_for_keeper ~keeper_name =
          ([], [])
   in
   let surfaces =
-    server_surfaces @ connector_surfaces
+    server_surfaces @ direct_messages_surfaces @ connector_surfaces
     (* Registry iteration order is a Hashtbl fold; sort for stable
        prompt rendering. *)
     |> List.sort compare_surface_presence
@@ -160,5 +183,7 @@ let connected_surfaces_for_keeper ~keeper_name =
   { surfaces = { surface = Dashboard; alive = true } :: surfaces
     (* The channel read and the server read can fail on the same file; one
        line says so. *)
-  ; failures = List.sort_uniq compare_presence_failure (server_failures @ failures)
+  ; failures =
+      List.sort_uniq compare_presence_failure
+        (server_failures @ direct_messages_failures @ failures)
   }

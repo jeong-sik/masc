@@ -185,6 +185,45 @@ let test_bound_channels_blank_keeper_is_empty () =
            ~keeper_name:"surface-keeper"
          |> Result.get_ok))
 
+(* RFC a-slack-app-is-one-keepers-agent §3.1: a Slack direct-messages row
+   names the workspace and no channel, the way a Discord server row names the
+   server. The row lives beside the Slack bindings under the base path.
+   Registering Slack is global for this process, so this case runs last. *)
+let test_direct_messages_row_listed_as_a_workspace_surface () =
+  Channel_gate_connector.register (module Channel_gate_slack_state);
+  let previous = Sys.getenv_opt "MASC_BASE_PATH" in
+  let dir = Filename.temp_dir "gate-surface-base" "" in
+  Unix.putenv "MASC_BASE_PATH" dir;
+  Fun.protect
+    ~finally:(fun () ->
+      Unix.putenv "MASC_BASE_PATH" (Option.value previous ~default:""))
+    (fun () ->
+      (match
+         Channel_gate_slack_state.bind_direct_messages ~team_id:"T123"
+           ~keeper_name:"surface-keeper" ~actor_name:"test"
+       with
+       | Ok _ -> ()
+       | Error detail -> fail detail);
+      let snapshot =
+        Surface.connected_surfaces_for_keeper ~keeper_name:"surface-keeper"
+      in
+      check int "no presence failures" 0 (List.length snapshot.failures);
+      check bool "the workspace's DM row is a surface" true
+        (List.mem
+           { Surface.surface =
+               Surface.Slack { workspace_id = Some "T123"; channel_id = None }
+           ; alive = false
+           }
+           snapshot.surfaces);
+      check bool "another Keeper does not get it" false
+        (List.exists
+           (fun (p : Surface.surface_presence) ->
+              match p.surface with
+              | Surface.Slack _ -> true
+              | Surface.Dashboard | Surface.Discord _ | Surface.Gate _ -> false)
+           (Surface.connected_surfaces_for_keeper ~keeper_name:"other-keeper")
+             .surfaces))
+
 let test_discord_not_connected_without_run_loop () =
   check bool "no gateway => not connected" false
     (Channel_gate_discord_state.connected ())
@@ -208,5 +247,7 @@ let () =
             test_binding_failure_is_not_empty_presence;
           test_case "discord not connected without run loop" `Quick
             test_discord_not_connected_without_run_loop;
+          test_case "a Slack DM row is a workspace surface" `Quick
+            test_direct_messages_row_listed_as_a_workspace_surface;
         ] );
     ]

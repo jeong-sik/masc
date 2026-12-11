@@ -2071,42 +2071,43 @@ type code_source_resolution =
   | Code_waiting of Patchbay_code_obligation.unresolved list
   | Code_unattestable of Patchbay_code_obligation.unresolved list
 
-let park_code_closure ~config closed source =
+let park_code_source ~config closed source =
   change_delivery ~config_root:(config_root_of config) (fun state ->
-    let row : Patchbay_engine.pending_code_closure = {
-      turn_ref=closed.event.event_id; observed_at=closed.observed_at;
+    let row : Patchbay_engine.pending_code_source = {
+      source_event_id=closed.event.event_id; observed_at=closed.observed_at;
       envelope=closed.event; source } in
-    Patchbay_engine.park_code_closure state row, ())
+    Patchbay_engine.park_code_source state row, ())
 
-let pending_code_closures ~config =
-  Result.map Patchbay_engine.pending_code_closures
+let pending_code_sources ~config =
+  Result.map Patchbay_engine.pending_code_sources
     (load_state_unlocked ~config_root:(config_root_of config))
 
-let resolve_code_closure ~config ~(expected : Patchbay_engine.pending_code_closure) resolution =
+let resolve_code_source ~config ~(expected : Patchbay_engine.pending_code_source) resolution =
   let open Result.Syntax in
   let* admitted = change_delivery ~config_root:(config_root_of config) (fun state ->
-    match Patchbay_engine.find_code_closure state ~turn_ref:expected.turn_ref with
+    match Patchbay_engine.find_code_source state ~source_event_id:expected.source_event_id with
     | None -> state,None
     | Some current when current <> expected -> state,None
     | Some current ->
       match resolution with
       | Code_waiting reasons ->
-        Patchbay_engine.park_code_closure state
+        Patchbay_engine.park_code_source state
           {current with source={current.source with status=Waiting_on_source reasons}},None
       | Code_unattestable reasons ->
-        Patchbay_engine.park_code_closure state
+        Patchbay_engine.park_code_source state
           {current with source={current.source with status=Unattestable reasons}},None
       | Code_proven_empty | Code_produced _ ->
         let event = match resolution with
           | Code_proven_empty -> current.envelope
           | Code_produced roots -> {current.envelope with causes=Patchbay_signal.merge_causal_roots (current.envelope.causes @ roots)}
           | Code_waiting _ | Code_unattestable _ -> current.envelope in
-        let state = Patchbay_engine.remove_code_closure state ~turn_ref:current.turn_ref in
+        let state = Patchbay_engine.remove_code_source state ~source_event_id:current.source_event_id in
         Patchbay_engine.enqueue_source state ~now:current.observed_at ~owner:Owner_in_backlog event,
-        Some (current.source.descriptor.keeper_name,event.causes)) in
+        Some (current.source.descriptor.keeper_name,event)) in
   match admitted with
   | None -> Ok ()
-  | Some (keeper_name,causes) ->
+  | Some (keeper_name,event) ->
     schedule_source_drain ~config;
-    observe_idle ~config ~keeper_name ~causes ~announce_idle:true ();
+    if Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_turn_closed event.fact then
+      observe_idle ~config ~keeper_name ~causes:event.causes ~announce_idle:true ();
     Ok ()

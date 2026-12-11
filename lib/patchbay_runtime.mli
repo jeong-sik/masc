@@ -257,13 +257,13 @@ type code_source_resolution =
   | Code_produced of Patchbay_signal.causal_root list
   | Code_waiting of Patchbay_code_obligation.unresolved list
   | Code_unattestable of Patchbay_code_obligation.unresolved list
-val park_code_closure :
+val park_code_source :
   config:Workspace.config -> closed_turn -> Patchbay_code_obligation.t ->
   (unit, emit_error) result
-val pending_code_closures :
-  config:Workspace.config -> (Patchbay_engine.pending_code_closure list, emit_error) result
-val resolve_code_closure :
-  config:Workspace.config -> expected:Patchbay_engine.pending_code_closure ->
+val pending_code_sources :
+  config:Workspace.config -> (Patchbay_engine.pending_code_source list, emit_error) result
+val resolve_code_source :
+  config:Workspace.config -> expected:Patchbay_engine.pending_code_source ->
   code_source_resolution -> (unit, emit_error) result
 (** Compare the exact pending row, then discharge and enqueue a proven closure
     in one engine-state write. External observations occur before this call. *)

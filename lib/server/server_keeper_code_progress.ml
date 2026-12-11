@@ -1,9 +1,9 @@
 module Code = Keeper_code_progress
 let ( let* ) = Result.bind
-let query = {|query($owner:String!,$name:String!,$after:String) {
+let query = {|query($owner:String!,$name:String!,$branch:String!,$after:String) {
  repository(owner:$owner,name:$name) {
   url
-  pullRequests(states:[OPEN],first:100,after:$after) {
+  pullRequests(headRefName:$branch,states:[OPEN,CLOSED,MERGED],first:100,after:$after) {
    pageInfo { hasNextPage endCursor }
    nodes { url title body isDraft state createdAt updatedAt headRefName headRefOid headRepository { url } }
   }
@@ -55,6 +55,7 @@ let read ~github (work : Code.work_ref) =
     let variables = `Assoc [
       "owner",`String repository.Lane_addon_records.owner;
       "name",`String repository.name;
+      "branch",`String work.branch;
       "after",(match after with None -> `Null | Some cursor -> `String cursor)] in
     let* response = repository.post (`Assoc ["query",`String query;"variables",variables]) in
     let* data = field "data" response in

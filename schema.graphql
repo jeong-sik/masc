@@ -1438,6 +1438,19 @@ input PatchbayDockAnswerInput {
   items: [String!]
 }
 
+type PatchbayCodeSourceHold {
+  eventId: String!
+  turnRef: String!
+  keeperName: String!
+  state: PatchbayCodeSourceState!
+  reasons: [String!]!
+}
+
+enum PatchbayCodeSourceState {
+  WAITING_ON_SOURCE
+  UNATTESTABLE
+}
+
 type PatchbayDockAuthorityQuestion {
   fieldId: String!
   prompt: String!
@@ -1835,6 +1848,7 @@ type PatchbaySnapshot {
   goalThroughput: PatchbayGoalThroughput!
   state: PatchbayStateRead!
   goalProducerHold: PatchbayGoalProducerHold
+  codeSourceHolds: [PatchbayCodeSourceHold!]!
   configuredKeeperNames: [String!]!
   aiCoverAvailable: Boolean!
 }

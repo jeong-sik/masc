@@ -25,6 +25,7 @@ type unresolved =
 [@@deriving yojson]
 type descriptor = {
   keeper_name : string;
+  turn_ref : string;
   began_at : float;
   ended_at : float;
   baseline_unknown : unresolved list;
@@ -36,3 +37,7 @@ type status =
   | Unattestable of unresolved list
 [@@deriving yojson]
 type t = { descriptor : descriptor; status : status } [@@deriving yojson]
+
+val validate : t -> (unit,string) result
+(** Reject malformed immutable Git references and contradictory observation
+    states before a recovered row is allowed to perform source reads. *)

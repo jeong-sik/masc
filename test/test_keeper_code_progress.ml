@@ -89,13 +89,17 @@ let test_real_pr_only_provider () = with_repo @@ fun ~sw env root ->
   let head = match git root ["rev-parse";"HEAD"] with [head] -> head | _ -> fail "head" in
   let published = ref false in
   let requests = ref 0 in
+  let phase = ref "OPEN" in
   let server = Exact_output_fixture.start_server ~sw ~net:env#net ~clock:env#clock
     (Exact_output_fixture.Reply_with (fun _ body ->
       incr requests;
       let json = Yojson.Safe.from_string body in
       let owner = Yojson.Safe.Util.(json |> member "variables" |> member "owner" |> to_string) in
       check string "fresh baseline reads the admitted repository" "base" owner;
-      `OK,Yojson.Safe.to_string (response (if !published then [pull_json head] else [])))) in
+      check string "provider read is scoped to the admitted branch" "work"
+        Yojson.Safe.Util.(json |> member "variables" |> member "branch" |> to_string);
+      let row = match pull_json head with `Assoc fields -> `Assoc (("state",`String !phase)::List.remove_assoc "state" fields) | _ -> assert false in
+      `OK,Yojson.Safe.to_string (response (if !published then [row] else [])))) in
   let github ~repository_id =
     check string "registered repository" "repo" repository_id;
     Ok {Lane_addon_records.owner="base";name="repo";post=(fun body ->
@@ -111,6 +115,17 @@ let test_real_pr_only_provider () = with_repo @@ fun ~sw env root ->
   count "unchanged fresh PR content does not repeat" 0 (Code.compare_pulls ~work:(work head) ~before:after
     ~after:(Server_keeper_code_progress.read ~github (work head)));
   check int "unchanged comparison still made a fresh request" 3 !requests;
+  phase := "MERGED";
+  let merged = Server_keeper_code_progress.read ~github (work head) in
+  count "merging a draft is new external work without code changes" 1
+    (Code.compare_pulls ~work:(work head) ~before:after ~after:merged);
+  phase := "CLOSED";
+  let closed = Server_keeper_code_progress.read ~github (work head) in
+  count "a PR opened and closed between observations is observable" 1
+    (Code.compare_pulls ~work:(work head) ~before ~after:closed);
+  phase := "OPEN";
+  count "reopening a closed PR is a semantic transition" 1
+    (Code.compare_pulls ~work:(work head) ~before:closed ~after:(Server_keeper_code_progress.read ~github (work head)));
   let rows = ok after in
   let unrelated = List.map (fun (pull : Code.pull) -> {pull with head_repository_url=Some "https://github.com/other/repo"}) rows in
   let unresolved = Code.compare_pulls ~work:(work head) ~before ~after:(Ok unrelated) in
@@ -120,7 +135,137 @@ let test_real_pr_only_provider () = with_repo @@ fun ~sw env root ->
   count "provider failure is not unchanged or new work" 0 missing;
   check bool "provider failure remains explicit" true (missing.unresolved <> [])
 
+let runtime_ok = function Ok value -> value | Error error -> fail (Patchbay_runtime.emit_error_to_string error)
+let test_subscribed_tool_observes_actual_git_before_close () = with_repo @@ fun ~sw env base_path ->
+  let config = Workspace.default_config base_path in
+  ignore (Workspace.init config ~agent_name:None);
+  let meta = Masc_test_deps.meta_of_json_fixture
+      (`Assoc ["name",`String "maker";"trace_id",`String "code-tool-fixture"]) |> ok in
+  Keeper_meta_store.replace_snapshot config meta |> ok;
+  let repository = Keeper_sandbox.host_root_abs_of_meta ~config meta in
+  Fs_compat.mkdir_p repository;
+  ignore (git repository ["init";"-b";"work"]);
+  Fs_compat.save_file (Filename.concat repository "code.txt") "baseline\n";
+  ignore (git repository ["add";"code.txt"]);
+  ignore (git ~name:"fixture" repository ["commit";"-m";"baseline"]);
+  let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+  let patches = Filename.concat config_root "patches" in
+  Fs_compat.mkdir_p patches;
+  Fs_compat.save_file (Filename.concat patches "code-tool.toml")
+    "[patch]\nname=\"code tool\"\nenabled=true\noperator_authority=false\n\n\
+     [[cables]]\nid=\"entry\"\nfrom=\"domain:tasks.out.task_submitted\"\nto=\"keeper:maker.in.inbox\"\nwake=\"now\"\nwhen=\"any\"\n\
+     [[cables]]\nid=\"code\"\nfrom=\"tool:fixture_execute.out.succeeded\"\nto=\"keeper:downstream.in.inbox\"\nwake=\"carry\"\nwhen=\"any\"\n";
+  Patchbay_runtime.register_active_config config;
+  Patchbay_runtime.install ();
+  let previous_eio = Eio_context.snapshot_state () in
+  Eio.Switch.on_release sw (fun () -> Eio_context.restore_state previous_eio);
+  Eio_context.set_switch sw;
+  let input = Patchbay_producer.envelope (Task_moved {
+      event_id="code-work";task_id="work";move=Submitted;goal_ids=[];revision_digest="input";actor=Some "operator"}) in
+  ignore (Patchbay_runtime.emit_trigger ~config input |> runtime_ok);
+  let requests = (Schedule_store.read_state_result config |> Result.map_error Schedule_store.read_error_to_string |> ok).schedules in
+  List.iter (fun (request:Schedule_domain.schedule_request) ->
+    let occurrence_id = Schedule_occurrence_id.make ~schedule_instance_id:request.schedule_instance_id
+        ~schedule_id:request.schedule_id ~due_at:request.due_at
+        ~payload_digest:(Schedule_domain.payload_digest request.payload) |> Schedule_occurrence_id.to_string in
+    let _,stimulus = Server_schedule_consumers.keeper_wake_stimulus_for_occurrence ~request ~occurrence_id
+        ~due_at:request.due_at ~arrived_at:(Time_compat.now ()) |> ok in
+    match Keeper_registry_event_queue.enqueue_stimulus_durable_result ~base_path "maker" stimulus with
+    | Stimulus_enqueued -> ()
+    | Stimulus_already_present | Stimulus_shutdown_reserved _ | Stimulus_storage_error _ -> fail "source admission failed") requests;
+  let selections = Keeper_event_queue_persistence.pending_selections_result ~base_path ~keeper_name:"maker" |> ok in
+  let batch = Keeper_heartbeat_source_batch.of_selections selections in
+  let batch,_ = Keeper_heartbeat_source_batch.validate ~diagnostic:None
+      ~standing:(fun selection -> Keeper_event_queue_persistence.admitted_selection_standing_result ~base_path ~keeper_name:"maker" ~selection) batch |> ok in
+  Patchbay_runtime.with_turn_causality ~keeper_name:"maker" (fun () ->
+    let started,_ = Patchbay_runtime.on_keeper_turn_started_with_sources ~config ~keeper_name:"maker"
+        ~turn:(Ids.Turn_ref.make ~trace_id:"code-tool-fixture" ~absolute_turn:1)
+        (Keeper_heartbeat_source_batch.selections batch) in
+    check bool "actual selected source is active" true (Patchbay_runtime.started_by_active_cable started);
+    ignore (Code.begin_turn ~config ~meta started);
+    let carry = Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"downstream" |> ok in
+    let read_rows () = if not (Sys.file_exists carry) then [] else
+      Yojson.Safe.Util.(Yojson.Safe.from_file carry |> member "items" |> to_list) in
+    let call change =
+      Dispatch_caller.with_keeper "maker" (fun () ->
+        let result = Tool_dispatch.guarded_external_dispatch ~name:"fixture_execute"
+            ~schema:(`Assoc ["type",`String "object"]) ~args:(`Assoc [])
+            ~handler:(fun ~name ~args:_ ->
+              change ();
+              Tool_result.make_ok ~tool_name:name ~start_time:(Tool_timing.start ()) ()) () in
+        check bool "actual tool dispatch completed" true (Tool_result.is_success result)) in
+    let await_count count =
+      Eio.Time.with_timeout_exn env#clock 10. (fun () ->
+        while List.length (read_rows ()) < count do Eio.Fiber.yield () done) in
+    call (fun () -> write_commit repository "first code output\n");
+    await_count 1;
+    let roots row = Yojson.Safe.Util.member "causes" row |> Patchbay_engine.causal_roots_of_yojson |> ok in
+    let first = List.hd (read_rows ()) |> roots in
+    let tree = match git repository ["rev-parse";"HEAD^{tree}"] with [tree] -> tree | _ -> fail "tree" in
+    check bool "downstream sees actual Git revision before any turn close" true
+      (List.exists (fun (root:Patchbay_signal.causal_root) -> root.revision_digest=tree) first);
+    call (fun () -> ());
+    await_count 2;
+    let second = List.nth (read_rows ()) 1 |> roots in
+    check bool "the same content is not reissued as fresh on another pulse" false
+      (List.exists (fun (root:Patchbay_signal.causal_root) -> root.revision_digest=tree) second);
+    call (fun () -> write_commit repository "second code output\n");
+    await_count 3;
+    let tree2 = match git repository ["rev-parse";"HEAD^{tree}"] with [tree] -> tree | _ -> fail "tree" in
+    let third = List.nth (read_rows ()) 2 |> roots in
+    check bool "a second commit in one turn is sampled" true
+      (List.exists (fun (root:Patchbay_signal.causal_root) -> root.revision_digest=tree2) third))
+
+let test_durable_obligation_and_atomic_discharge () = with_repo @@ fun ~sw _env base_path ->
+  let previous_eio = Eio_context.snapshot_state () in
+  Eio.Switch.on_release sw (fun () -> Eio_context.restore_state previous_eio);
+  Eio_context.set_switch sw;
+  let config = Workspace.default_config base_path in
+  ignore (Workspace.init config ~agent_name:None);
+  let event = Patchbay_producer.envelope (Tool_settled {event_id="tool-fixed";tool_name="fixture_execute";outcome=Succeeded;actor=Some "maker"}) in
+  let descriptor : Patchbay_code_obligation.descriptor = {
+    keeper_name="maker";turn_ref="turn-fixed";began_at=10.;ended_at=11.;
+    baseline_unknown=[];git=[];pulls=[]} in
+  let source : Patchbay_code_obligation.t = {descriptor;status=Waiting_on_source [Source_unreadable "reader offline"]} in
+  let closed : Patchbay_runtime.closed_turn = {observed_at=11.;event} in
+  Patchbay_runtime.park_code_source ~config closed source |> runtime_ok;
+  let response = Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+      ~query:"{ patchbay { codeSourceHolds { eventId turnRef keeperName state reasons } } }" () in
+  let holds = Yojson.Safe.Util.(Yojson.Safe.from_string response.body |> member "data" |> member "patchbay" |> member "codeSourceHolds" |> to_list) in
+  check int "the actual query exposes an unresolved source" 1 (List.length holds);
+  check string "unknown is not reported as empty or stalled" "WAITING_ON_SOURCE"
+    Yojson.Safe.Util.(List.hd holds |> member "state" |> to_string);
+  let rows () = Patchbay_runtime.pending_code_sources ~config |> runtime_ok in
+  let row = match rows () with [row] -> row | _ -> fail "one durable source obligation" in
+  let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+  let file = Patchbay_runtime.state_file_path ~config_root in
+  let read_state () = Yojson.Safe.from_file file |> Patchbay_engine.state_of_yojson |> ok in
+  check int "restart decoder retains source obligation" 1 (List.length (Patchbay_engine.pending_code_sources (read_state ())));
+  let independent = Patchbay_producer.envelope (Keeper_turn_closed {event_id="independent";keeper_name="other"}) in
+  let state = Patchbay_engine.enqueue_source (read_state ()) ~now:12. ~owner:Owner_in_backlog independent in
+  Fs_compat.save_file_atomic file (Yojson.Safe.to_string (Patchbay_engine.state_to_yojson state));
+  check bool "unknown does not occupy the source FIFO" true
+    (Option.fold ~none:false ~some:(fun (source:Patchbay_engine.pending_source) -> source.envelope.event_id="independent")
+      (Patchbay_engine.first_source (read_state ())));
+  Patchbay_runtime.resolve_code_source ~config ~expected:row (Code_waiting [Source_unreadable "still offline"]) |> runtime_ok;
+  check int "transient failure remains durable" 1 (List.length (rows ()));
+  let current = List.hd (rows ()) in
+  let proof : Patchbay_signal.causal_root = {root_event_id="actual-output";revision_digest="actual-revision";visits=[]} in
+  Patchbay_runtime.resolve_code_source ~config ~expected:current (Code_produced [proof]) |> runtime_ok;
+  let state = read_state () in
+  check int "resolved source is discharged" 0 (List.length (Patchbay_engine.pending_code_sources state));
+  let first = Option.get (Patchbay_engine.first_source state) in
+  let state = Option.get (Patchbay_engine.take_source state first.sequence) in
+  let released = Option.get (Patchbay_engine.first_source state) in
+  check string "exact original event is queued after independent input" "tool-fixed" released.envelope.event_id;
+  check (float 0.) "original observed time is preserved" 11. released.observed_at;
+  check bool "new evidence travels with the recovered fact" true (List.mem proof released.envelope.causes);
+  Patchbay_runtime.resolve_code_source ~config ~expected:current (Code_produced [proof]) |> runtime_ok;
+  check int "stale retry cannot republish discharged evidence" 0 (List.length (rows ()))
+
 let () = Alcotest.run "Keeper code progress" ["outputs",[
+  test_case "subscribed tool sees code before close" `Quick test_subscribed_tool_observes_actual_git_before_close;
+  test_case "durable unknown and atomic recovery" `Quick test_durable_obligation_and_atomic_discharge;
   test_case "real commit-only output" `Quick test_real_commit;
   test_case "empty/amend/dirty is not committed output" `Quick test_no_content;
   test_case "all new commits, exact Keeper identity" `Quick test_author_range;

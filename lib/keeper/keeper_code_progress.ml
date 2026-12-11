@@ -33,13 +33,16 @@ let matches_work (work : work_ref) (pull : pull) =
   same_repository work.repository_url pull.repository_url
   && Option.fold ~none:false ~some:(same_repository work.head_repository_url) pull.head_repository_url
   && String.equal work.branch pull.head_branch && String.equal work.head pull.head
+let ambiguous_work (work:work_ref) (pull:pull) =
+  same_repository work.repository_url pull.repository_url
+  && pull.head_repository_url=None && pull.head_branch=work.branch && pull.head=work.head
 let compare_pulls ~(work : work_ref) ~before ~after =
   match before, after with
   | Error detail, _ -> unattestable ("PR baseline unavailable: " ^ detail)
   | Ok _, Error detail -> unresolved ("PR completion read unavailable: " ^ detail)
   | Ok before, Ok after ->
     List.fold_left (fun result (pull : pull) ->
-      if pull.head_repository_url=None && pull.head_branch=work.branch && pull.head=work.head then
+      if ambiguous_work work pull then
         combine result (unattestable (pull.canonical_id ^ ": provider no longer identifies the matching head repository"))
       else if not (matches_work work pull) then result
       else
@@ -79,11 +82,10 @@ let inspect (read : git_reader) path =
 let scan_host root : (string list, string) result =
   match Keeper_playground_checkouts.discover ~root with
   | Error (Keeper_playground_checkouts.Root_missing _) -> Ok []
-  | Error error -> Error (Keeper_playground_checkouts.scan_error_to_string error)
+  | Error ((Keeper_playground_checkouts.Root_not_directory _ | Root_unreadable _ | Root_probe_unreachable _) as error) -> Error (Keeper_playground_checkouts.scan_error_to_string error)
   | Ok (Keeper_playground_checkouts.Complete checkouts) ->
     Ok (List.map (fun (checkout : Keeper_playground_checkouts.checkout) -> checkout.absolute_path) checkouts)
   | Ok (Keeper_playground_checkouts.Partial _) -> Error "checkout discovery is partial"
-let host_read ~path args = Repo_git.run_git ~cwd:path args
 let observe_paths read paths =
   let* paths = paths () in
   Ok (List.map (fun path -> path, inspect read path) paths)
@@ -186,7 +188,7 @@ let source_readers ~config ~(meta : Keeper_meta_contract.keeper_meta) =
       match Keeper_sandbox_remote_checkouts.discover_layout ~read_authority:authority
           ~timeout_sec:Keeper_sandbox_remote_checkouts.probe_budget_sec ~config ~meta () with
       | Error (Keeper_playground_checkouts.Root_missing _) -> Ok []
-      | Error error -> Error (Keeper_playground_checkouts.scan_error_to_string error)
+      | Error ((Keeper_playground_checkouts.Root_not_directory _ | Root_unreadable _ | Root_probe_unreachable _) as error) -> Error (Keeper_playground_checkouts.scan_error_to_string error)
       | Ok {discovery=Keeper_playground_checkouts.Partial _;_} -> Error "endpoint checkout discovery is partial"
       | Ok {discovery=Keeper_playground_checkouts.Complete checkouts;_} ->
         Ok (List.map (fun (checkout : Keeper_playground_checkouts.checkout) -> checkout.absolute_path) checkouts) in
@@ -215,7 +217,7 @@ type observation = {
   meta : Keeper_meta_contract.keeper_meta; mutable descriptor : D.descriptor;
   mutable emitted : Patchbay_signal.causal_root list;
 }
-let begin_turn ~config ~(meta : Keeper_meta_contract.keeper_meta) started =
+let capture_turn ~config ~(meta : Keeper_meta_contract.keeper_meta) started =
   if not (Patchbay_runtime.started_by_active_cable started) then None
   else
     let began_at = Time_compat.now () in
@@ -239,7 +241,7 @@ let begin_turn ~config ~(meta : Keeper_meta_contract.keeper_meta) started =
           | Failed detail -> rows,D.Baseline_unattestable ("PR baseline unavailable: " ^ detail)::unknown)
           ([],unknown) refs in
     Some {config;started;meta;emitted=[];descriptor={
-      D.keeper_name=meta.name;began_at;ended_at=began_at;baseline_unknown=unknown;git;pulls}}
+      D.keeper_name=meta.name;turn_ref=(Patchbay_runtime.prepare_turn_closure ~now:began_at ~keeper_name:meta.name ~started:(Some started)).event.event_id;began_at;ended_at=began_at;baseline_unknown=unknown;git;pulls}}
 let source_for sources scope =
   List.find_opt (fun source -> source.scope=scope) sources
 let freeze_end observation =
@@ -278,6 +280,13 @@ let freeze_end observation =
     match replacement with None -> baseline | Some end_work -> {baseline with end_work})
     observation.descriptor.pulls in
   {observation.descriptor with git;pulls;ended_at=Time_compat.now ();baseline_unknown=unknown}
+let freeze_end_safe observation =
+  match protected_read (fun () -> Ok (freeze_end observation)) with
+  | Ok descriptor -> descriptor
+  | Error detail ->
+    {observation.descriptor with ended_at=Time_compat.now ();
+      baseline_unknown=D.Baseline_unattestable ("source boundary unavailable: " ^ detail)
+        ::observation.descriptor.baseline_unknown}
 let inspect_frozen read (old:checkout) (ending:D.end_ref) =
   let* common_dir = read_one read old.path ["rev-parse";"--path-format=absolute";"--git-common-dir"] "Git repository" in
   if common_dir <> old.common_dir then Error "Git repository identity changed"
@@ -288,7 +297,7 @@ let compare_pull_window (descriptor:D.descriptor) (baseline:D.pull_baseline) aft
   match after with
   | Error detail -> unresolved ("PR closing read unavailable: " ^ detail)
   | Ok after ->
-    let relevant = List.filter (matches_work baseline.end_work) after in
+    let relevant = List.filter (fun pull -> matches_work baseline.end_work pull || ambiguous_work baseline.end_work pull) after in
     let in_window,unknown = List.partition (fun (pull:pull) ->
       pull.updated_at <= descriptor.ended_at
       || List.exists (fun (old:pull) -> old.canonical_id=pull.canonical_id
@@ -298,44 +307,64 @@ let compare_pull_window (descriptor:D.descriptor) (baseline:D.pull_baseline) aft
       combine result (unattestable (pull.canonical_id ^ ": provider content changed after this turn's boundary"))) result unknown in
     if baseline.work.branch=baseline.end_work.branch then result
     else
-      let outputs = List.filter (function
+      let outputs,rejected = List.partition (function
         | Git_output _ -> true
         | Pull_work_revision {identity;_} ->
           List.exists (fun (pull:pull) -> pull.canonical_id=identity
             && (List.exists (fun (old:pull) -> old.canonical_id=identity) baseline.pulls
-                || pull.created_at >= descriptor.began_at)) in_window) result.outputs in
-      {result with outputs}
-let evaluate ~config (descriptor:D.descriptor) =
-  match Keeper_meta_store.read_effective_meta config descriptor.keeper_name with
-  | Error detail -> unresolved ("Keeper source metadata unreadable: " ^ detail)
-  | Ok None -> unattestable "the source Keeper no longer exists"
-  | Ok (Some meta) ->
+                || pull.created_at >= floor descriptor.began_at)) in_window) result.outputs in
+      if rejected=[] then {result with outputs}
+      else combine {result with outputs}
+          (unattestable "PR on the new branch predates the admitted source baseline")
+
+let evaluate_details ~config (descriptor:D.descriptor) =
+  match Keeper_meta_store.read_effective_meta_presence config descriptor.keeper_name with
+  | Error detail -> unresolved ("Keeper source metadata unreadable: " ^ detail),descriptor
+  | Ok Keeper_meta_store.Meta_absent -> unattestable "the source Keeper no longer exists",descriptor
+  | Ok (Meta_not_current detail) -> unresolved ("Keeper source metadata cannot be decoded: " ^ detail),descriptor
+  | Ok (Meta_present meta) ->
     let sources,errors = source_readers ~config ~meta in
-    let result = {empty with unresolved=descriptor.baseline_unknown} in
-    let result = List.fold_left (fun result (baseline:D.git_baseline) ->
-      if baseline.checkouts=[] then result
+    let initial = {empty with unresolved=descriptor.baseline_unknown} in
+    let result,git = List.fold_left (fun (result,frozen) (baseline:D.git_baseline) ->
+      if baseline.checkouts=[] then result,baseline::frozen
       else match source_for sources baseline.scope with
       | None ->
         let detail = match errors with [] -> "code source route changed" | values -> String.concat "; " values in
-        combine result (unresolved detail)
+        combine result (unresolved detail),baseline::frozen
       | Some source ->
+        let owned_paths = protected_read source.paths in
         let read = budgeted source.raw_read in
-        List.fold_left (fun result (old:checkout) ->
+        let result,checkouts = List.fold_left (fun (result,checkouts) (old:checkout) ->
+          match owned_paths with
+          | Error detail -> combine result (unresolved detail),old::checkouts
+          | Ok paths when not (List.mem old.path paths) ->
+            combine result (unresolved (old.path ^ ": admitted checkout is not currently observable in its owned source")),old::checkouts
+          | Ok _ ->
           match List.find_opt (fun (ending:D.end_ref) -> ending.path=old.path) baseline.ending with
-          | None -> combine result (unattestable (old.path ^ ": no immutable closing ref"))
+          | None -> combine result (unattestable (old.path ^ ": no immutable closing ref")),old::checkouts
           | Some ending ->
-            let next = match inspect_frozen read old ending with
-              | Error detail -> unresolved (old.path ^ ": " ^ detail)
-              | Ok after -> changed_git ~keeper_name:descriptor.keeper_name ~read old after in
-            combine result next) result baseline.checkouts) result descriptor.git in
-    List.fold_left (fun result (baseline:D.pull_baseline) ->
-      let after = match fresh_pulls ~config baseline.end_work with
-        | Fresh rows -> Ok rows | Failed detail -> Error detail
-        | No_route -> Error "the declared PR reader disappeared" in
-      combine result (compare_pull_window descriptor baseline after)) result descriptor.pulls
-let evaluate_safe ~config descriptor =
-  match protected_read (fun () -> Ok (evaluate ~config descriptor)) with
-  | Ok result -> result | Error detail -> unresolved ("code source read failed: " ^ detail)
+            match inspect_frozen read old ending with
+            | Error detail -> combine result (unresolved (old.path ^ ": " ^ detail)),old::checkouts
+            | Ok after ->
+              let next = changed_git ~keeper_name:descriptor.keeper_name ~read old after in
+              let after = {after with known_heads=List.sort_uniq String.compare (old.head::after.head::old.known_heads)} in
+              combine result next,after::checkouts) (result,[]) baseline.checkouts in
+        result,{baseline with checkouts;ending=[]}::frozen) (initial,[]) descriptor.git in
+    let result,pulls = List.fold_left (fun (result,next) (baseline:D.pull_baseline) ->
+      match fresh_pulls ~config baseline.end_work with
+      | Failed detail -> combine result (unresolved ("PR closing read unavailable: " ^ detail)),baseline::next
+      | No_route -> combine result (unresolved "the declared PR reader disappeared"),baseline::next
+      | Fresh after ->
+        combine result (compare_pull_window descriptor baseline (Ok after)),
+        {D.work=baseline.end_work;end_work=baseline.end_work;pulls=after}::next)
+      (result,[]) descriptor.pulls in
+    result,{descriptor with git;pulls;began_at=descriptor.ended_at;baseline_unknown=[]}
+let evaluate_details_safe ~config descriptor =
+  match protected_read (fun () -> Ok (evaluate_details ~config descriptor)) with
+  | Ok result -> result
+  | Error detail -> unresolved ("code source read failed: " ^ detail),descriptor
+let evaluate_safe ~config descriptor = fst (evaluate_details_safe ~config descriptor)
+
 let roots outputs =
   List.map (function Git_output {identity;revision} | Pull_work_revision {identity;revision} ->
     {Patchbay_signal.root_event_id=identity;revision_digest=revision;visits=[]}) outputs
@@ -361,7 +390,7 @@ let close_turn ~config observation (closed:Patchbay_runtime.closed_turn) =
     admit ~config {closed with event={closed.event with
       causes=Patchbay_signal.merge_causal_roots (closed.event.causes @ observation.emitted)}}
   | Some observation ->
-    let descriptor = freeze_end observation in
+    let descriptor = freeze_end_safe observation in
     let comparison = evaluate_safe ~config descriptor in
     match resolution comparison with
     | Patchbay_runtime.Code_proven_empty -> admit ~config closed
@@ -371,9 +400,37 @@ let close_turn ~config observation (closed:Patchbay_runtime.closed_turn) =
         | Code_waiting _ -> D.Waiting_on_source reasons
         | Code_unattestable _ -> D.Unattestable reasons
         | Code_proven_empty | Code_produced _ -> D.Unattestable reasons in
-      (match Patchbay_runtime.park_code_closure ~config closed {D.descriptor;status} with
+      (match Patchbay_runtime.park_code_source ~config closed {D.descriptor;status} with
        | Ok () -> () | Error error -> report error);
       Patchbay_runtime.Closure_awaiting_source
+let sample_tool observation ~observed_at (event:Patchbay_signal.trigger_envelope) =
+  let descriptor = freeze_end_safe observation in
+  let comparison,next = evaluate_details_safe ~config:observation.config descriptor in
+  let unseen = List.filter (function
+    | Git_output {identity;revision} | Pull_work_revision {identity;revision} ->
+      not (List.exists (fun (root:Patchbay_signal.causal_root) ->
+        root.root_event_id=identity && root.revision_digest=revision) observation.emitted)) comparison.outputs in
+  if comparison.unresolved=[] then observation.descriptor <- next;
+  match resolution {comparison with outputs=unseen} with
+  | Patchbay_runtime.Code_proven_empty -> Patchbay_runtime.Admit_tool_source event
+  | Code_produced fresh ->
+    observation.emitted <- Patchbay_signal.merge_causal_roots (observation.emitted @ fresh);
+    Admit_tool_source {event with causes=Patchbay_signal.merge_causal_roots (event.causes @ fresh)}
+  | (Code_waiting reasons | Code_unattestable reasons) as decision ->
+    let status = match decision with
+      | Code_waiting _ -> D.Waiting_on_source reasons
+      | Code_unattestable _ -> D.Unattestable reasons
+      | Code_proven_empty | Code_produced _ -> D.Unattestable reasons in
+    (match Patchbay_runtime.park_code_source ~config:observation.config {observed_at;event} {D.descriptor;status} with
+     | Ok () -> () | Error error -> report error);
+    Tool_source_awaiting_evidence
+
+let begin_turn ~config ~meta started =
+  let observed = capture_turn ~config ~meta started in
+  Option.iter (fun observation ->
+    Patchbay_runtime.set_tool_source_observer started (sample_tool observation)) observed;
+  observed
+
 let recovery_running = Atomic.make []
 let acquire_recovery base =
   let rec take () =
@@ -385,15 +442,15 @@ let release_recovery base =
     let before=Atomic.get recovery_running in
     if not (Atomic.compare_and_set recovery_running before (List.filter ((<>) base) before)) then release () in release ()
 let recover ~config =
-  match Patchbay_runtime.pending_code_closures ~config with
+  match Patchbay_runtime.pending_code_sources ~config with
   | Error error -> report error
   | Ok rows ->
-    List.iter (fun (row:Patchbay_engine.pending_code_closure) ->
+    List.iter (fun (row:Patchbay_engine.pending_code_source) ->
       match row.source.status with
       | D.Unattestable _ -> ()
       | Waiting_on_source _ ->
         let result = evaluate_safe ~config row.source.descriptor |> resolution in
-        match Patchbay_runtime.resolve_code_closure ~config ~expected:row result with
+        match Patchbay_runtime.resolve_code_source ~config ~expected:row result with
         | Ok () -> () | Error error -> report error) rows
 let install_recovery () =
   Patchbay_runtime.install_code_source_recovery (fun ~config ->

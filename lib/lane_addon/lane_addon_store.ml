@@ -1276,8 +1276,21 @@ let observation_write_error_to_string = function
       let detail=Fs_compat.atomic_replace_failure_to_string failure in
       match verification_error with None -> detail
       | Some error -> detail ^ "; publication verification: " ^ error
-let append_observation_with ~replace_file t ~instance_id ~seq ~sources output =
-  let json = `Assoc ["sources", sources; "output", output_to_json output] in
+let observation_request_path ~instance_id ~request_id =
+  Filename.concat "observation-requests"
+    (Filename.concat (digest instance_id) (digest request_id ^ ".json"))
+
+let save_observation_request t ~instance_id ~request_id json =
+  save_record_with ~sync_parent:sync_parent_directory t
+    (observation_request_path ~instance_id ~request_id) json
+
+let load_observation_request t ~instance_id ~request_id =
+  load_record_with ~what:"observation request" ~sync_file:Unix.fsync ~sync_parent:Unix.fsync t
+    (observation_request_path ~instance_id ~request_id)
+
+let append_observation_named ~request_id ~replace_file t ~instance_id ~seq ~sources output =
+  let identity = Option.fold ~none:[] ~some:(fun id -> ["request_id", `String id]) request_id in
+  let json = `Assoc (identity @ ["sources", sources; "output", output_to_json output]) in
   let bytes = Yojson.Safe.to_string json in
   let relative = Filename.concat (observation_dir instance_id) (Printf.sprintf "%020d.json" seq) in
   let* path = protect (fun () ->
@@ -1297,7 +1310,10 @@ let append_observation_with ~replace_file t ~instance_id ~seq ~sources output =
         | Ok _ -> Some "published bytes differ from the proposed observation"
         | Error detail -> Some detail in
       Error (Publication_failed {failure;verification_error})
+let append_observation_with ~replace_file = append_observation_named ~request_id:None ~replace_file
 let append_observation = append_observation_with ~replace_file:Fs_compat.save_file_atomic_strict_staged
+let append_requested_observation ~request_id =
+  append_observation_named ~request_id:(Some request_id) ~replace_file:Fs_compat.save_file_atomic_strict_staged
 (* The sequence is part of the row identity issued by the host, so evidence
    selection can read exactly its files without scanning unrelated history. *)
 let sequence_of_row ~instance_id id =
@@ -1440,6 +1456,25 @@ let retained_read_limit max_bytes =
   then Error "invalid retained record byte envelope"
   (* Ingress sources and namespaced output each have the declared bound. *)
   else Ok (2 * max_bytes + envelope_bytes)
+(* The binding is the authority for publication. A sequence with a different
+   request (or no request) can never acknowledge a named observation. *)
+let committed_observation_request t ~instance_id ~request_id ~seq =
+  let* binding = read_binding t ~instance_id in
+  match binding.readable, binding.unreadable with
+  | [], [] -> Ok false
+  | [row], [] ->
+      let* id, through, _ = binding_sequence row in
+      if id <> instance_id then Error "observation request binding identity changed"
+      else if through < seq then Ok false
+      else
+        let path = Filename.concat (observation_dir instance_id) (Printf.sprintf "%020d.json" seq) in
+        let* row = load_record_with ~what:"named observation" ~sync_file:Unix.fsync ~sync_parent:Unix.fsync t path in
+        (match row with
+         | Some (`Assoc fields) -> Ok (List.assoc_opt "request_id" fields = Some (`String request_id))
+         | None | Some _ -> Error "the committed observation cannot be read")
+  | _, first :: _ -> Error first.detail
+  | _ :: _ :: _, [] -> Error "observation request binding is ambiguous"
+
 let read_observation_with ~sync_file ~sync_parent ~instance_id ~seq ~max_bytes t =
   if seq <= 0 then Error "observation sequence must be positive" else
   let* max_record_bytes = retained_read_limit max_bytes in

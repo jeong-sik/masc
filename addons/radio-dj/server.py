@@ -32,6 +32,7 @@ INDEX = {"type": "integer", "minimum": 0}
 REQUEST = {"request_id": TEXT}
 TRACK_SELECTION = {"intro": TEXT, "track_id": TEXT, "url": TEXT}
 INVITE = {"speaker": TEXT, "operation_id": TEXT}
+GUEST_NAMES = {"type": "array", "minItems": 1, "items": TEXT}
 PANEL = {"type": "array", "minItems": 1,
          "items": closed({"text": TEXT, **INVITE, "message_id": TEXT}, ("text", "speaker", "operation_id", "message_id"))}
 TOOLS = {
@@ -43,13 +44,14 @@ TOOLS = {
                                  "plan": closed({"title": TEXT, "closing": TEXT,
                                                  "tracks": {"type": "array", "minItems": 1,
                                                             "items": closed(TRACK_SELECTION, ("intro",))},
-                                                 "guests": {"type": "array", "minItems": 1, "items": TEXT}},
+                                                 "guests": GUEST_NAMES},
                                                 ("title", "tracks", "guests"))}), False),
-    "radio_start": ("Accept a personal show. Supply intro and either track_id or an exact track URL. Each track can include a panel of replies between its DJ intro and the song. Use closing_panel for guests before the DJ closing. Each guest uses a recorded radio_panel_plan invite and the original Keeper reply's message ID and text. Use a separate show for Spotify and browser players. Share listener_url when returned so the listener can play in the visible browser. Use the wake occurrence ID for scheduled shows. Check radio_status for playback.",
+    "radio_start": ("Accept a personal show. Supply intro and either track_id or an exact track URL. Each track can include a panel of replies between its DJ intro and the song. Use closing_panel for guests before the DJ closing. Each guest uses a recorded radio_panel_plan invite and the original Keeper reply's message ID and text. List guests with terminal unavailable replies in unavailable_guests. Use a separate show for Spotify and browser players. Share listener_url when returned so the listener can play in the visible browser. Use the wake occurrence ID for scheduled shows. Check radio_status for playback.",
                     closed({**REQUEST, "title": TEXT, "tracks": {
                         "type": "array", "minItems": 1,
                         "items": closed({**TRACK_SELECTION, "panel": PANEL}, ("intro",))},
-                        "closing": TEXT, "closing_panel": PANEL}, ("request_id", "title", "tracks")), False),
+                        "closing": TEXT, "closing_panel": PANEL, "unavailable_guests": GUEST_NAMES},
+                           ("request_id", "title", "tracks")), False),
     "radio_status": ("Read the latest show or its exact request ID. not_found means the ID has no receipt. accepted means queued locally. completed means all segments played or were explicitly skipped. See played, skipped, track_id and segment_index.",
                      closed(REQUEST), True),
     "radio_control": ("Stop the named show, or skip its currently playing song. Skip requires the exact segment_index from radio_status. Check status for settlement.",

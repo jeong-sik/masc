@@ -435,7 +435,7 @@ class Radio:
         return {**draft, "phase": self.status(draft["request_id"])["phase"]}
 
     def start(self, args):
-        fields(args, ("request_id", "title", "tracks"), ("closing", "closing_panel"))
+        fields(args, ("request_id", "title", "tracks"), ("closing", "closing_panel", "unavailable_guests"))
         request = text(args["request_id"], "request_id", 128)
         title = text(args["title"], "title", 180)
         entries = args["tracks"]
@@ -460,7 +460,12 @@ class Radio:
         if closing_panel:
             guests.extend(args["closing_panel"])
         closing_key = [closing, args["closing_panel"]] if closing_panel else closing
-        digest = stable_id(title, track_keys, closing_key)
+        unavailable = args.get("unavailable_guests", [])
+        if not isinstance(unavailable, list):
+            raise InvalidInput("unavailable_guests must be a list of Keeper names")
+        unavailable = {text(name, "unavailable guest") for name in unavailable}
+        digest = (stable_id(title, track_keys, closing_key, sorted(unavailable)) if unavailable
+                  else stable_id(title, track_keys, closing_key))
         if self.receipts_unavailable:
             raise Refusal("receipt_unavailable", "The playback receipt must be recovered before starting again")
         previous = self.receipts.get(request)
@@ -477,6 +482,18 @@ class Radio:
             invites = {(invite["speaker"], invite["operation_id"]) for invite in draft["invites"]} if draft else set()
             if any((guest["speaker"], guest["operation_id"]) not in invites for guest in guests):
                 raise Refusal("panel_invite_missing", "Use a recorded panel invite for each guest reply")
+        if draft is not None:
+            saved = {key: value for key, value in draft["plan"].items() if key != "guests"}
+            show = {"title": title, "tracks": [{key: value for key, value in entry.items() if key != "panel"}
+                                              for entry in entries]}
+            if closing is not None:
+                show["closing"] = closing
+            if show != saved:
+                raise Refusal("request_conflict", "Use the saved title, tracks, and closing for this panel")
+        expected = set(draft["plan"]["guests"]) if draft else set()
+        included = {guest["speaker"] for guest in guests}
+        if included & unavailable or included | unavailable != expected:
+            raise Refusal("panel_replies_pending", "Include a recorded reply or explicitly mark each unavailable guest")
         if self.active is not None:
             raise Refusal("player_busy", "A show is already using this player. Read radio_status")
         available = self.catalog.read()

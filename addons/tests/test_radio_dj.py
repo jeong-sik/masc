@@ -194,6 +194,8 @@ released_on = 2026-12-11
                          ("panel", [invite], "preparing_panel"))
         self.assertEqual(self.call("radio_panel_plan", {"operation_id": "late-guest"})["phase"], "stopped")
         self.assertEqual(self.call("radio_start", {**plan, "request_id": "cancelled"})["phase"], "stopped")
+        self.call("radio_start", plan, error="panel_replies_pending")
+        self.call("radio_start", {**plan, "title": "different episode"}, error="request_conflict")
         reply = {**invite, "text": "after the first song", "message_id": "guest-message"}
         plan["tracks"][1]["panel"] = [{**reply, "speaker": "unknown"}]
         self.call("radio_start", plan, error="panel_voice_missing")

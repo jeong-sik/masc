@@ -1336,7 +1336,7 @@ let rec offer_delivery ~ended ~config ~config_root ~emit id =
       | E.Keeper { name; wake; also_via; active_via; due_at } ->
           let receipt = { E.primary = item.primary; also_via; active_via; event = item.event } in
           let deliver publish =
-            accept (Result.bind (Lane_webhook_ingress_store.grant_keeper ~config ~keeper:name item.event.refs) publish) in
+            accept (Result.bind (Lane_webhook_ingress_store.grant_keeper ~config ~keeper:name item.event) publish) in
           (match wake, due_at with
            | Patchbay_first_class.Wake_carry, None ->
                deliver (fun () -> persist_carry_receipt ~config_root ~now:item.planned_at ~keeper_name:name receipt)

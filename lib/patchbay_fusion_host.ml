@@ -232,21 +232,11 @@ let resolve ~config ~(event:Patchbay_signal.trigger_envelope) ~inputs (pointer :
   | FC.Verification_ref -> Result.map item (verification_input ~config pointer)
   | FC.Task_ref -> Result.map item (task_input ~config ~event ~inputs pointer)
   | FC.Addon_output_ref ->
-      let action () = addon_action_input ~config ~event_id pointer in
-      let direct_action = match event.source, event.fact with
-        | FC.Mod_addon {run_id; installation_id}, Patchbay_signal.Addon_action_completed {action_id} ->
-            (match Patchbay_addon_chain.make_action_completed_ref ~run_id ~installation_id ~action_id
-                     ~revision_digest:pointer.revision_digest with
-             | Ok expected -> FC.equal_payload_ref expected pointer
-             | Error _ -> false)
-        | _ -> false in
-      let* record =
-        if direct_action then action ()
-        else
-          let* webhook = unreadable (Lane_webhook_ingress_store.read_ref
-            ~decode:Lane_webhook_wire.payload ~config pointer) in
-          match webhook with Some record -> Ok record | None -> action () in
-      Ok (item record)
+      let* webhook = unreadable (Lane_webhook_ingress_store.read_event_ref
+        ~decode:Lane_webhook_wire.payload ~config ~event pointer) in
+      (match webhook with
+       | Some record -> Ok (item record)
+       | None -> Result.map item (addon_action_input ~config ~event_id pointer))
   | FC.Board_post_ref ->
       Error (Unresolvable (Printf.sprintf "the %s source exposes no retained content verified at revision %s"
         kind pointer.revision_digest))

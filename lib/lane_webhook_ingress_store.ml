@@ -270,7 +270,17 @@ let evidence ~decode ~config ~access ~event_id =
   match found with None -> Ok None | Some (row,body) ->
     let+ value = evidence_json ~decode row body in Some (row,value)
 
-let read_ref ~decode ~config (reference:F.payload_ref) =
+let source_event_ids (event:Patchbay_signal.trigger_envelope) =
+  let original = if is_event_id event.event_id then [event.event_id] else [] in
+  let revisions = event.refs |> List.filter_map (fun (pointer:F.payload_ref) ->
+    if F.equal_payload_ref_kind pointer.kind F.Addon_output_ref then
+      Some (Patchbay_signal.envelope_revision_digest {event with refs=[pointer]}) else None) in
+  List.fold_left (fun ids (root:Patchbay_signal.causal_root) ->
+    if is_event_id root.root_event_id && List.mem root.revision_digest revisions
+    then root.root_event_id::ids else ids) original event.causes
+  |> List.sort_uniq String.compare
+
+let resolve_ref ~decode ~config ~owns (reference:F.payload_ref) =
   if not (F.equal_payload_ref_kind reference.kind F.Addon_output_ref) then Ok None else
   let* row = with_db ~config ~mode:Read ~missing:None (fun db ->
     lookup db "WHERE revision=?" [text reference.revision_digest]) |> Result.map_error error_to_string in
@@ -278,20 +288,40 @@ let read_ref ~decode ~config (reference:F.payload_ref) =
   | None -> Ok None
   | Some (row,body) ->
       let* expected = pointer row in
-      if F.equal_payload_ref expected reference then Result.map Option.some (evidence_json ~decode row body)
-      else Error "the webhook receipt belongs to a different Add-on output"
+      if F.equal_payload_ref expected reference && owns row then Result.map Option.some (evidence_json ~decode row body)
+      else Error "the webhook receipt belongs to a different source or Add-on output"
 
-let grant_keeper ~config ~keeper refs =
-  let outputs = List.filter (fun (ref_:F.payload_ref) -> F.equal_payload_ref_kind ref_.kind F.Addon_output_ref) refs in
-  if outputs=[] then Ok () else
-  let* events = with_db ~config ~mode:Read ~missing:[] (fun db ->
-    List.fold_left (fun result (ref_:F.payload_ref) ->
-      let* events = result in
-      let+ found = choose db ~operation:"identify routed webhook output"
-        "SELECT event FROM observations WHERE revision=? AND (run || '/' || installation || ':' || output)=?"
-        [text ref_.revision_digest;text ref_.id] (fun st -> Ok (Sqlite3.column_text st 0)) in
-      match found with None -> events | Some event -> event::events) (Ok []) outputs)
+let read_ref ~decode ~config reference =
+  resolve_ref ~decode ~config ~owns:(fun _ -> true) reference
+
+let read_event_ref ~decode ~config ~event reference =
+  match source_event_ids {event with refs=[reference]} with
+  | [] -> Ok None
+  | ids ->
+      let* found = resolve_ref ~decode ~config ~owns:(fun row -> List.mem row.event_id ids) reference in
+      match found with
+      | Some _ -> Ok found
+      | None -> Error "the original webhook receipt named by this output is unavailable"
+
+let grant_keeper ~config ~keeper (event:Patchbay_signal.trigger_envelope) =
+  let ids = source_event_ids event in
+  let outputs = List.filter (fun (ref_:F.payload_ref) -> F.equal_payload_ref_kind ref_.kind F.Addon_output_ref) event.refs in
+  if ids=[] then Ok () else
+  let direct = is_event_id event.event_id in
+  if outputs=[] then (if direct then Error "original webhook lacks its output pointer" else Ok ()) else
+  let* found = with_db ~config ~mode:Read ~missing:None (fun db ->
+    let+ rows = List.fold_left (fun result id ->
+      let* selected = result in
+      let* matched = lookup db "WHERE event=?" [text id] in
+      match matched with
+      | None -> Error (Storage_error "original webhook receipt is unavailable")
+      | Some (row,_) ->
+          let* expected = pointer row |> Result.map_error (fun err -> Storage_error err) in
+          if List.exists (F.equal_payload_ref expected) outputs then Ok (row.event_id::selected)
+          else if direct && id=event.event_id then Error (Storage_error "original webhook output pointer has changed")
+          else Ok selected) (Ok []) ids in Some rows)
     |> Result.map_error error_to_string in
+  let* events = match found with Some events -> Ok events | None -> Error "original webhook store is unavailable" in
   if events=[] then Ok () else
   let* principal = Lane_webhook_binding.keeper_subject keeper |> Result.map_error Lane_webhook_binding.error_to_string in
   with_db ~config ~mode:Acknowledge ~missing:() (fun db ->

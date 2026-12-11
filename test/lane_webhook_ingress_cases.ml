@@ -287,11 +287,17 @@ sources=[]
          let empty = Workspace.default_config (Filename.concat base_path "unrelated-empty-workspace") in
          check bool "a direct webhook cannot publish if its original source store is lost" true
            (Result.is_error (Store.grant_keeper ~config:empty ~keeper:target event));
+         check bool "Fusion keeps a missing original output eligible for recovery" true
+           (Result.is_error (Store.read_event_ref ~decode:Lane_webhook_wire.payload
+             ~config:empty ~event reference));
          let other = {event with event_id="different-native-observation";
            refs=[{reference with revision_digest="an independent revision"}];
            causes=[{Patchbay_signal.root_event_id=event_id;revision_digest=Patchbay_signal.envelope_revision_digest event;visits=[]}]} in
          check bool "a prior cause cannot grant an unrelated output or block independent delivery"
            true (Store.grant_keeper ~config:empty ~keeper:target other=Ok ());
+         check bool "a different native output has no dependency on the webhook store" true
+           (Store.read_event_ref ~decode:Lane_webhook_wire.payload
+              ~config:empty ~event:other (List.hd other.refs) = Ok None);
          let data = Store.read_ref ~decode:Lane_webhook_wire.payload ~config reference |> disk |> Option.get in
          check string "real host dereference of the actual producer" installation (Yojson.Safe.Util.(data |> member "installation_id" |> to_string));
          check bool "the verified payload survives the process exit" true

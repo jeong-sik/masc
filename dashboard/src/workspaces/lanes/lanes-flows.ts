@@ -3,7 +3,8 @@
  *
  * A flow is a patch file, nothing else. Its name and kind come from the patch, its stages from the layout the
  * server works out for it, and its state sentence from `readPatchStatus`, the same sentence the rack prints for
- * the patch it shows. So the list and the rack never say two things about one patch.
+ * the patch it shows. So the list and the rack never say two things about one patch. The arrow in front of a
+ * stage and the cables that join no two neighbouring stages come from `lanes-flow-hops.ts`.
  *
  * Each module on a stage carries the lamp the list already has for it: a Keeper's ACT lamp from the roster, a
  * group's busy members and inbox from the patchbay read, an Add-on's rack lamp. A module the patch names and
@@ -13,6 +14,7 @@
 import type { GoalItem } from '../work/types'
 import { modulesOf, type Rack, type RackLamp } from '../runtime/addon-rack'
 import { LANE_ARCHETYPE_META } from './lane-identity'
+import { readFlowHops, type FlowArrival, type FlowSide } from './lanes-flow-hops'
 import type { LaneActivity } from './lanes-model'
 import {
   evaluateGateState,
@@ -49,6 +51,8 @@ export interface FlowStation {
 /** One stage of a flow, left to right as the rack draws it. */
 export interface FlowStage {
   readonly key: string
+  /** What the cables from the stage before are doing: the arrow drawn in front of this stage. */
+  readonly arrival: FlowArrival
   readonly stations: readonly FlowStation[]
 }
 
@@ -63,6 +67,8 @@ export interface FlowRow {
   readonly lastSubjectKey: string | null
   /** Empty when the server sent no layout for the patch. */
   readonly stages: readonly FlowStage[]
+  /** The cables that do not run from one stage to the next, by where they run. Empty without a layout. */
+  readonly sides: readonly FlowSide[]
   /** Modules the patch names that their source does not hold, in words. */
   readonly missing: readonly string[]
 }
@@ -193,13 +199,6 @@ function rowOf(
   gateContext: GateEvalContext,
 ): FlowRow {
   const utilById = new Map(patch.utilities.map((u) => [u.id, u]))
-  // In the order of each bay's index, as the rack draws them.
-  const stages: FlowStage[] = [...(patch.layout?.bays ?? [])].sort((a, b) => a.index - b.index).map((bay) => ({
-    key: bay.bayId,
-    stations: [...bay.modules]
-      .sort((a, b) => a.slotIndex - b.slotIndex)
-      .map((placed) => stationOf(placed.address, input, groupById, utilById, groupNameById, gateContext)),
-  }))
   const states = drawnCableStates(
     patch.cables,
     {
@@ -212,6 +211,16 @@ function rowOf(
     },
     new Set(),
   )
+  const hops = patch.layout === undefined
+    ? null
+    : readFlowHops({ layout: patch.layout, cables: patch.cables, states, nowSec: input.nowSec })
+  const stages: FlowStage[] = (hops?.stages ?? []).map(({ bay, arrival }) => ({
+    key: bay.bayId,
+    arrival,
+    stations: [...bay.modules]
+      .sort((a, b) => a.slotIndex - b.slotIndex)
+      .map((placed) => stationOf(placed.address, input, groupById, utilById, groupNameById, gateContext)),
+  }))
   const missing = [
     ...new Set(stages.flatMap((stage) => stage.stations.map(missingText)).filter((text) => text !== null)),
   ]
@@ -230,6 +239,7 @@ function rowOf(
     }),
     lastSubjectKey: newestSubject(patch),
     stages,
+    sides: hops?.sides ?? [],
     missing,
   }
 }

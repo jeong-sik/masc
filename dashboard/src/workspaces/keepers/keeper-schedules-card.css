@@ -1,0 +1,70 @@
+/* The schedules card of the Keeper Config tab: one line per active schedule. */
+
+/* One page of the ledger holds up to 200 schedules. The list scrolls inside
+   the card past about eight lines, so the settings below it stay in reach. */
+.kp-schedules {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+  max-height: 24rem;
+  overflow-y: auto;
+}
+
+.kp-schedule {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) 0;
+  border-top: 1px solid var(--line-1);
+  min-width: 0;
+}
+
+.kp-schedule:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.kp-schedule-main {
+  display: flex;
+  flex: 1 1 220px;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.kp-schedule-title {
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--fg-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kp-schedule-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-3);
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+  min-width: 0;
+}
+
+.kp-schedule-meta > span {
+  overflow-wrap: anywhere;
+}
+
+.kp-schedule-repeat {
+  color: var(--fg-2);
+}
+
+.kp-schedule-actions {
+  display: inline-flex;
+  flex: none;
+  gap: var(--sp-1);
+}

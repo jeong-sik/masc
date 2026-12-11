@@ -3569,6 +3569,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       }
       if (url.includes('/identity-switch')) return json({ ok: true })
       if (url.includes('/oauth-login')) return json({ authorize_url: 'https://slack.com/oauth/v2/authorize?client_id=123' })
+      // The Config tab's schedules card: this Keeper has no active schedule.
+      if (url.includes('/api/v1/dashboard/scheduled-automation')) return json({ status: 'ok', requests: [], request_count: 0 })
       return json({ entries: [], turns: [] })
     })
     vi.stubGlobal('fetch', mockFetch)

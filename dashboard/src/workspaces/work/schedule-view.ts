@@ -8,6 +8,9 @@ import {
   scheduleRunFailure, scheduleStatus, scheduleTime, scheduleTimeParts, turnOutcome,
   type ScheduleDetail, type ScheduleLabel, type ScheduleProjection, type ScheduleRow, type ScheduleRun,
 } from './schedule-observation'
+// The badge and clock styles, so a screen outside Work can draw them.
+import './work.css'
+import './schedule.css'
 
 export function ScheduleTime({ at }: { readonly at: string | null }) {
   return at ? html`<time className="tnum" dateTime=${at}>${scheduleTime(at)}</time>` : '—'
@@ -130,6 +133,13 @@ function ScheduleResults({ row, detail }: {
   `
 }
 
+/** What the time shown for a schedule (`nextDueAt ?? dueAt`) is the time of. */
+export function scheduleDueLabel(row: ScheduleRow): string {
+  if (isTerminalSchedule(row.status)) return '마지막 예정 시각'
+  const watch = row.definition?.kind === 'keeper' ? row.definition.watch : null
+  return watch ? 'GitHub 완료 대기 마감' : row.nextDueAt ? '다음 예정' : '현재 회차 예정 시각'
+}
+
 export function ScheduleOverview({ row, detail, actions }: {
   readonly row: ScheduleRow
   readonly detail: ScheduleDetail | null
@@ -150,8 +160,7 @@ export function ScheduleOverview({ row, detail, actions }: {
     </header>
     <div className="wk-schedule-hero">
       <div className="wk-schedule-hero-content">
-        <span className="wk-schedule-hero-label">${terminal ? '마지막 예정 시각'
-          : watch ? 'GitHub 완료 대기 마감' : row.nextDueAt ? '다음 예정' : '현재 회차 예정 시각'}</span>
+        <span className="wk-schedule-hero-label">${scheduleDueLabel(row)}</span>
         <${ScheduleClock} at=${row.nextDueAt ?? row.dueAt} />
         ${terminal && html`<span className="wk-schedule-hero-repeat">다음 예정 없음</span>`}
         ${row.recurrence && html`<span className="wk-schedule-hero-repeat">

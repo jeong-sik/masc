@@ -1,11 +1,13 @@
 module FC = Patchbay_first_class
 module S = Patchbay_signal
 
+type action_ports = Package_actions | Webhook_actions of string list
+
 type installed_addon = {
   run_id : string;
   installation_id : string;
   outputs : string list;
-  acts : bool;
+  actions : action_ports;
 }
 
 type source =
@@ -144,12 +146,16 @@ let rings ~installed ~kinds ~asks ~fired (jack : FC.out_jack) =
       declares ~installed jack (fun addon ->
           List.exists (String.equal output_id) addon.outputs)
   | Addon_action action_id ->
-      declares ~installed jack (fun addon -> addon.acts)
+      declares ~installed jack (fun addon -> match addon.actions with
+          | Package_actions -> true
+          | Webhook_actions ids -> List.mem action_id ids)
       && asked asks jack.owner (String.equal action_id)
   | Addon_any ->
       declares ~installed jack (fun addon ->
           (not (List.is_empty addon.outputs))
-          || (addon.acts && asked asks jack.owner (fun (_ : string) -> true)))
+          || match addon.actions with
+             | Package_actions -> asked asks jack.owner (fun (_ : string) -> true)
+             | Webhook_actions ids -> List.exists (fun id -> asked asks jack.owner (String.equal id)) ids)
 
 (* Whether [port] is one the utility rings on once it passes something on. *)
 let passes_on (spec : S.utility_spec) (port : FC.out_port) =

@@ -1,0 +1,22 @@
+(** The host-owned sender for a Lane installation's declared Patchbay Act port.
+    One POST carries the original occurrence, public references and delivery ID.
+    The existing Lane action receipt owns dispatch and terminal recovery. *)
+
+val prepare :
+  config:Workspace.config -> Patchbay_addon_driver.request ->
+  (Lane_addon_runtime.patchbay_host_action, Lane_webhook_binding.error) result
+(** Reauthorize the port selected by the applied installation. If the
+    declaration or grant changed, it refuses before either transport runs. *)
+
+module For_testing : sig
+  type transport = {
+    resolve : Uri.t -> (Eio.Net.Ipaddr.v4v6 list, Outbound_address.host_refusal) result;
+    post : resolved_addresses:Eio.Net.Ipaddr.v4v6 list -> url:string ->
+      headers:(string * string) list -> body:string -> max_reply_bytes:int ->
+      (Masc_http_client.response, Masc_http_client.failure) result;
+  }
+  val with_transport : transport -> (unit -> 'a) -> 'a
+  (** Substitutes only DNS and the HTTP exchange in the calling fiber and its
+      children. Production binding resolution, signing, receipt state and routing
+      run normally. *)
+end

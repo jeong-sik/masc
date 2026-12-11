@@ -94,6 +94,24 @@ val dispatch : ?caller:string -> ?access:Lane_addon_sources.access ->
   config:Workspace.config -> operation:operation -> Yojson.Safe.t ->
   (Yojson.Safe.t, error) result
 (** [caller] is provenance. An omitted [access] is [Unauthenticated]. *)
+type patchbay_host_action = {
+  identity : Lane_webhook_config.identity;
+  configuration_revision : string;
+  retained_input : Yojson.Safe.t;
+  perform : max_reply_bytes:int -> Lane_addon_action.package_result * string;
+}
+val patchbay_action_requester : string
+val dispatch_patchbay_act :
+  config:Workspace.config -> run_id:string -> installation_id:string ->
+  action_id:string -> prepare_host:(unit -> (patchbay_host_action, error) result) ->
+  Yojson.Safe.t ->
+  (Yojson.Safe.t, error) result
+(** Only the engine's typed Act ingress can queue a host action. Its selected
+    installation must own the named live incarnation. A live declaration
+    selects its exact host ports. [prepare_host] reauthorizes that selection.
+    Its typed input and authority are written to the same Lane receipt before
+    [perform] can run. Other actions use the package's original schema. A stopped incarnation is recovered by {!retained_action}. *)
+
 val notify_activity : config:Workspace.config -> activity:Lane_addon_sources.activity -> unit
 val notify_fusion_run : run_id:string -> unit
 (** Capture hints for exact-run bindings against the process-wide Fusion registry.

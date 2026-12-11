@@ -46,14 +46,14 @@ let action_schema =
         ; "patch_id", string_schema
         ; "cable_id", string_schema ] ]
 
-let manifest = {|id="composer-package"
+let package_manifest ~action_tool = Printf.sprintf {|id="composer-package"
 revision="1"
 title="Patch cable act fixture"
 contributions=["observe","act"]
 image="fixture/image"
 command=["fixture"]
 [world.actions]
-tool="lane_act"
+tool="%s"
 [world.outputs.rows]
 all_lanes = true
 [resources]
@@ -61,7 +61,8 @@ cpus=0.5
 memory_bytes=67108864
 pids=16
 max_reply_bytes=65536
-|}
+|} action_tool
+let manifest = package_manifest ~action_tool:"lane_act"
 let declaration ~enabled =
   Printf.sprintf "id=\"composer\"\nenabled=%b\nrun_id=\"desk\"\nmanifest_path=\"../../package.toml\"\n[binding]\nsources=[]\n"
     enabled
@@ -112,7 +113,7 @@ type worker = { calls : Yojson.Safe.t list ref; barrier : unit Eio.Promise.t opt
 let output : Lane_addon_types.output = { rows = []; coverage = [] }
 
 let backend worker : Runtime.For_testing.backend = {
-  start = (fun ~sw:_ ~state_owner:_ ~instance_id ~installation_id:_ ~package:_ ~binding:_ ~on_authority ~is_live_instance:_ ~on_created ->
+  start = (fun ~sw:_ ~state_owner:_ ~instance_id ~installation_id:_ ~package ~binding:_ ~on_authority ~is_live_instance:_ ~on_created ->
     let connection : Runtime.For_testing.connection = {browser=None;
         await_exit = (fun () -> Eio.Fiber.await_cancel ());
         resolved_image = (match Lane_addon_engine.image_of_inspect Lane_addon_types.Docker ("sha256:" ^ String.make 64 'a') with
@@ -121,13 +122,16 @@ let backend worker : Runtime.For_testing.backend = {
         incr worker.observations;
         Option.iter Eio.Promise.await !(worker.observation_barrier);
         Ok output);
-      exported_tools = (fun () -> []);
+      exported_tools = (fun () ->
+        List.map (fun name -> Mcp_protocol.Mcp_types.tool_of_yojson
+          (obj ["name",str name;"description",str "fixture export";"inputSchema",object_schema []]) |> unwrap)
+          package.exported_tools);
       call_exported_tool = (fun ~on_result:_ ~on_dispatch:_ ~authorize:_ ~principal:_ ~name:_ ~arguments:_ ->
         Error (Lane_addon_call_context.Transport_error "no exported tools"));
       operator_schema=(fun () -> None);
       observation_effect=(fun _ -> Lane_addon_call_context.May_change);
       call_operator=(fun ~admit:_ ~arguments:_ -> Error Lane_addon_worker_protocol.Operator_unavailable);
-      action_schema = (fun () -> Some action_schema);
+      action_schema = (fun () -> Option.map (fun _ -> action_schema) package.action_tool);
       act = (fun ~arguments ->
         worker.calls := arguments :: !(worker.calls);
         Option.iter Eio.Promise.await !(worker.barrier);
@@ -220,7 +224,8 @@ let delivery = list (pair string (list (pair string string)))
 
 (* A declared installation [composer] on run [desk] with a live worker, the
    patch above, and the runtime installed as the server installs it. *)
-let with_chain f =
+let with_chain ?(manifest = manifest) ?(declaration = declaration)
+    ?(with_workspace = fun _root f -> f ()) f =
   let root = Filename.temp_dir "patchbay-addon-act-" "" |> Unix.realpath in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
     let config_root = Filename.concat root ".masc/config" in
@@ -247,6 +252,7 @@ let with_chain f =
               let declare ~enabled =
                 write (Filename.concat directory "composer.toml") (declaration ~enabled);
                 reconcile () in
+              with_workspace root @@ fun () ->
               Runtime.For_testing.with_backend (backend worker) (fun () ->
                 reconcile ();
                 await clock (fun () -> Option.is_some (live_instance config));
@@ -661,6 +667,233 @@ let test_one_rotated_goal_row_reaches_both_receivers () =
       Printf.printf "A10 joint event=%s delivery_addon=%d delivery_fusion=%d cursor_bytes=%d pending_before=2 committed=0 restored=2 after_replay=0 observation_seq=%d observe_calls=%d panel_calls=%d judge_calls=%d carry=1\n%!"
         event_id addon.id fusion.id (String.length relocated) seq (!(worker.observations)-baseline) !panel_calls !judge_calls))
 
+let webhook_url = "https://receiver.example.test/events"
+let webhook_label = "compose-deliver"
+let fixture_key = "isolated outbound fixture signing key"
+
+let webhook_declaration ?(sources = "[]") ?keeper ~enabled () =
+  let identity = match keeper with None -> {|{ kind="installation" }|}
+    | Some keeper -> Printf.sprintf {|{ kind="keeper", keeper="%s" }|} keeper in
+  Printf.sprintf {|id="composer"
+enabled=%b
+run_id="desk"
+operator_authority=true
+manifest_path="../../package.toml"
+[binding]
+sources=%s
+[[webhooks]]
+id="%s"
+protocol="masc_v1"
+direction="outbound"
+action_id="compose"
+destination="%s"
+secret_name="signing"
+identity=%s
+|} enabled sources webhook_label webhook_url identity
+
+let install_secret ?keeper root key =
+  let directory = match keeper with
+    | None -> Filename.concat root ".masc/secrets/lane-webhooks"
+    | Some keeper_name ->
+        Filename.concat (Keeper_secret_projection.secret_root ~base_path:root ~keeper_name) "files/webhooks" in
+  let path = List.fold_left Filename.concat directory ["composer"; webhook_label; "signing"] in
+  write path key;
+  Unix.chmod path 0o600
+
+let with_webhook ?(manifest = package_manifest ~action_tool:"compose") ?(declaration = fun ~enabled -> webhook_declaration ~enabled ())
+    ?(with_workspace = fun root f -> install_secret root fixture_key; f ()) f =
+  with_chain ~manifest ~declaration ~with_workspace f
+
+type posted = { destination : string; headers : (string * string) list; bytes : string;
+                pins : Eio.Net.Ipaddr.v4v6 list; response_limit : int }
+
+let with_receiver ?(on_resolve = fun _uri -> ()) answer f =
+  let requests = ref [] in
+  let pins = [Eio.Net.Ipaddr.V4.loopback] in
+  let transport : Patchbay_webhook_outbound.For_testing.transport = {
+    resolve = (fun uri -> on_resolve uri; Ok pins);
+    post = (fun ~resolved_addresses ~url ~headers ~body ~max_reply_bytes ->
+      requests := {destination = url; headers; bytes = body; pins = resolved_addresses;
+                   response_limit = max_reply_bytes} :: !requests;
+      answer ());
+  } in
+  Patchbay_webhook_outbound.For_testing.with_transport transport (fun () -> f requests)
+
+let accepted () : (Masc_http_client.response, Masc_http_client.failure) result =
+  Ok {status = 202; headers = []; body = {|{"state":"retained"}|}}
+
+let retained config ~instance_id ~request_id =
+  Runtime.retained_action ~config ~instance_id ~request_id |> unwrap
+
+let header name headers =
+  List.find_map (fun (key, value) ->
+    if String.equal (String.lowercase_ascii key) (String.lowercase_ascii name)
+    then Some value else None) headers
+
+let check_posted ~key ~request_id (envelope : Patchbay_signal.trigger_envelope) posts =
+  let request = match !posts with [request] -> request | requests ->
+    failf "expected one outbound HTTP exchange, observed %d" (List.length requests) in
+  check string "the configured HTTPS destination" webhook_url request.destination;
+  check bool "the transport receives precisely the one admitted address" true
+    (request.pins = [Eio.Net.Ipaddr.V4.loopback]);
+  check int "the package owns the response bound" 65536 request.response_limit;
+  check (option string) "the HTTP idempotency key is the engine delivery" (Some request_id)
+    (header "Idempotency-Key" request.headers);
+  let signature = "sha256=" ^ Digestif.SHA256.(to_hex (hmac_string ~key request.bytes)) in
+  check (option string) "the connection signed the exact posted bytes" (Some signature)
+    (header "X-MASC-Signature" request.headers);
+  let body = Yojson.Safe.from_string request.bytes in
+  check string "delivery ID is signed in the body" request_id (text "delivery_id" body);
+  let payload = member "payload" body in
+  check string "source is the original committed occurrence" envelope.event_id (text "source_event_id" payload);
+  check (list string) "the actual patch, cable, action and subject are signed"
+    ["act-chain"; "submitted-acts"; "compose"; envelope.subject_key]
+    (List.map (fun field -> text field payload) ["patch_id"; "cable_id"; "action_id"; "subject_key"]);
+  check bool "every public ref includes its original revision"
+    true (Yojson.Safe.equal (Yojson.Safe.sort (member "refs" payload))
+      (Yojson.Safe.sort (`List (List.map Patchbay_addon_chain.payload_ref_to_yojson envelope.refs))));
+  payload
+
+let test_webhook_confirmed_recovery () =
+  with_webhook (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+    with_receiver accepted (fun posts ->
+      let instance_id = Option.get (live_instance config) in
+      let envelope = submitted ~task:"task-webhook-confirmation" ~revision:"revision-abc" in
+      let request_id =
+        Runtime.For_testing.with_action_settled_observer
+          (fun ~base_path:_ ~instance_id:_ ~request_id:_ ~requester:_ -> ())
+          (fun () ->
+            let request_id = fire config envelope in
+            await clock (fun () -> match retained config ~instance_id ~request_id with
+              | Some receipt -> receipt.state = Lane_addon_action.Confirmed | None -> false);
+            request_id) in
+      let payload = check_posted ~key:fixture_key ~request_id envelope posts in
+      let connection = member "connection" payload in
+      check (list string) "the receiving installation's declared connection" ["desk";"composer";webhook_label]
+        (List.map (fun field -> text field connection) ["run_id";"installation_id";"binding_id"]);
+      check string "the connection signs as its installation" "installation"
+        (connection |> member "identity" |> text "kind");
+      let receipt = Option.get (retained config ~instance_id ~request_id) in
+      check bool "durable input has the signed event" true
+        (Yojson.Safe.equal (Yojson.Safe.sort (member "payload" receipt.action)) (Yojson.Safe.sort payload));
+      check int "worker custody retains the grant fingerprint" 64
+        (String.length (text "authority_revision" receipt.action));
+      check int "remote HTTP acceptance is recorded" 202
+        (Option.get receipt.result |> member "http_status" |> Yojson.Safe.Util.to_int);
+      check bool "the worker was not named as the HTTP executor" true (Option.is_none receipt.executor);
+      check closed "the completion callback was interrupted" Open (ledger config request_id);
+      Patchbay_runtime.recover_addon_acts ~config;
+      Patchbay_runtime.recover_addon_acts ~config;
+      check closed "recovery settles the original cable" Confirmed (ledger config request_id);
+      check delivery "exactly one downstream completion" completion (told_reader ~config_root);
+      check int "recovery issued no second POST" 1 (List.length !posts);
+      check int "package action does not also execute on this port" 0 (List.length !(worker.calls));
+      let forged = obj ["instance_id",str instance_id;"expected_incarnation",str instance_id;
+        "request_id",str request_id;"action",receipt.action] in
+      match Runtime.dispatch ~config ~caller:Patchbay_addon_host.requester
+        ~access:Lane_addon_sources.Operator_configuration ~operation:Runtime.Act forged with
+      | Error (Runtime.Policy_rejected _) -> ()
+      | Ok _ | Error (Runtime.Request_rejected _ | Runtime.Runtime_failed _) ->
+          fail "generic Act accepted or misclassified a forged native delivery ID"))
+
+let test_plugin_export_without_action_tool () =
+  let manifest = {|id="export-only"
+revision="1"
+title="Export-only plugin"
+image="fixture/image"
+command=["fixture"]
+contributions=["observe"]
+[world.tools]
+export=["compose","other"]
+[resources]
+cpus=0.5
+memory_bytes=67108864
+pids=16
+max_reply_bytes=65536
+|} in
+  with_webhook ~manifest (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+    with_receiver accepted (fun posts ->
+      let envelope = submitted ~task:"task-from-plugin-export" ~revision:"rev" in
+      let request_id = fire config envelope in
+      await clock (fun () -> ledger config request_id = Confirmed);
+      ignore (check_posted ~key:fixture_key ~request_id envelope posts);
+      check delivery "the selected completion rang through the cable" completion (told_reader ~config_root);
+      check int "there is no package action tool to execute" 0 (List.length !(worker.calls));
+      let instance_id = Option.get (live_instance config) in
+      let other = obj ["instance_id",str instance_id;"expected_incarnation",str instance_id;
+        "request_id",str "ordinary-nonpatch-delivery";"action",obj ["action_id",str "other"]] in
+      match Runtime.dispatch ~config ~caller:"fixture" ~access:Lane_addon_sources.Operator_configuration
+              ~operation:Runtime.Act other with
+      | Error (Runtime.Request_rejected _) ->
+          check int "unbound export obtained no HTTP authority" 1 (List.length !posts)
+      | Ok _ | Error (Runtime.Policy_rejected _ | Runtime.Runtime_failed _) ->
+          fail "an unbound plugin export was treated as a host action"))
+
+let test_webhook_unknown_is_not_replayed () =
+  with_webhook (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+    let lost () = Error (Masc_http_client.Request_failed (Masc_http_client.Pool.Exchange_failed "reply lost")) in
+    with_receiver lost (fun posts ->
+      let instance_id = Option.get (live_instance config) in
+      let envelope = submitted ~task:"task-webhook-lost-response" ~revision:"rev-lost" in
+      let request_id = fire config envelope in
+      await clock (fun () -> ledger config request_id = Aborted);
+      let receipt = Option.get (retained config ~instance_id ~request_id) in
+      check bool "the peer may already have committed the POST" true
+        (receipt.state = Lane_addon_action.Outcome_unknown);
+      ignore (check_posted ~key:fixture_key ~request_id envelope posts);
+      Patchbay_runtime.recover_addon_acts ~config;
+      check int "the ambiguous external request was sent once" 1 (List.length !posts);
+      check int "the ordinary worker did not run" 0 (List.length !(worker.calls));
+      check delivery "an ambiguous response publishes no acceptance" [] (told_reader ~config_root)))
+
+let test_webhook_revoked_after_dns () =
+  with_webhook (fun ~clock ~config ~config_root:_ ~worker ~declare:_ ->
+    let on_resolve _uri = install_secret config.Workspace.base_path "replacement test credential" in
+    with_receiver ~on_resolve accepted (fun posts ->
+      let instance_id = Option.get (live_instance config) in
+      let envelope = submitted ~task:"task-webhook-revoked" ~revision:"rev" in
+      let request_id = fire config envelope in
+      await clock (fun () -> ledger config request_id = Aborted);
+      let receipt = Option.get (retained config ~instance_id ~request_id) in
+      check bool "the rotated grant was refused before HTTP" true
+        (receipt.state = Lane_addon_action.Failed_before_effect);
+      check (option string) "the retained refusal identifies the changed authority"
+        (Some (Lane_webhook_binding.error_to_string Authority_changed)) receipt.detail;
+      Patchbay_runtime.recover_addon_acts ~config;
+      check int "neither credential was sent" 0 (List.length !posts);
+      check int "no ordinary fallback" 0 (List.length !(worker.calls))))
+
+let test_person_keeper_uses_only_its_bound_connection () =
+  let keeper = "outbound-person" and personal_key = "isolated person-only fixture key" in
+  let source = "fixture-webhook-owner-run" in
+  let sources = Printf.sprintf {|[{kind="fusion_run",source_id="owner",run_id="%s"}]|} source in
+  let declaration ~enabled = webhook_declaration ~keeper ~sources ~enabled () in
+  let with_workspace root f =
+    Masc_test_rbac_fixture.with_fixture ~base_path:root (fun accounts ->
+      Masc_test_rbac_fixture.create_person_keeper accounts ~owner:accounts.worker_user_id
+        ~keeper_id:"webhook-owner" ~engine_name:keeper;
+      install_secret ~keeper root personal_key;
+      install_secret root "different installation fixture key";
+      Fusion_run_registry.register_running (Fusion_run_registry.global ()) ~run_id:source ~keeper
+        ~preset:"default" ~roster:Fusion_types.preset_roster ~topology:Fusion_types.Simple ~started_at:1.;
+      Fun.protect ~finally:(fun () ->
+        Fusion_run_registry.mark_completed (Fusion_run_registry.global ()) ~run_id:source ~outcome:Succeeded) f) in
+  with_webhook ~declaration ~with_workspace (fun ~clock ~config ~config_root:_ ~worker:_ ~declare:_ ->
+    with_receiver accepted (fun posts ->
+      let envelope = submitted ~task:"task-owned-connection" ~revision:"rev-person" in
+      let request_id = fire config envelope in
+      await clock (fun () -> ledger config request_id = Confirmed);
+      let payload = check_posted ~key:personal_key ~request_id envelope posts in
+      let identity = payload |> member "connection" |> member "identity" in
+      check string "the connection identifies the registered personal Keeper" keeper (text "keeper" identity);
+      check string "the installed grant is a Keeper grant" "keeper" (text "kind" identity);
+      let principal = Lane_webhook_binding.keeper_subject keeper
+        |> Result.map_error Lane_webhook_binding.error_to_string |> unwrap in
+      check string "the authenticated account owns that Keeper" principal
+        (payload |> member "connection" |> text "principal_fingerprint");
+      check bool "the submitted task's actor was a different principal" true
+        (envelope.actor <> Some keeper)))
+
 let () =
   run "Patchbay_addon_act"
     [ ( "in.act",
@@ -674,6 +907,17 @@ let () =
             test_a_completion_published_twice_is_delivered_once
         ; test_case "with no live worker nothing is sent and no receipt is written" `Quick
             test_with_no_live_worker_nothing_is_sent_and_no_receipt_is_written ] )
+    ; ( "webhook delivery",
+        [ test_case "a signed Act POST and its settled receipt survive lost notification" `Quick
+            test_webhook_confirmed_recovery
+        ; test_case "an export-only plugin has one declared host port" `Quick
+            test_plugin_export_without_action_tool
+        ; test_case "the original HTTP exchange is not replayed after a lost response" `Quick
+            test_webhook_unknown_is_not_replayed
+        ; test_case "the original grant is rechecked after address resolution" `Quick
+            test_webhook_revoked_after_dns
+        ; test_case "a personal Keeper signs through the actual installation owner" `Quick
+            test_person_keeper_uses_only_its_bound_connection ] )
     ; ( "goal refresh", [ test_case "a named native observation survives both handoffs" `Quick
             test_goal_refresh_survives_both_handoffs
         ; test_case "a started observation with unknown outcome is not reissued" `Quick

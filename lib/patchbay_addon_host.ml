@@ -5,7 +5,7 @@ let ( let* ) = Result.bind
 
 type emit = Patchbay_signal.trigger_envelope -> (unit, string) result
 
-let requester = "patchbay_runtime"
+let requester = Lane_addon_runtime.patchbay_action_requester
 
 (* The ledger reads a receipt and writes it back in two steps. Only this
    module writes receipts, so one mutex keeps those steps from interleaving.
@@ -18,7 +18,7 @@ let with_request ~config ~masc_dir ~request_id f =
   let* path = AC.receipt_path ~masc_dir ~request_id in
   Workspace_utils.with_file_lock config path (fun () -> with_ledger f)
 
-let lane ~(config : Workspace.config) : AD.lane =
+let lane ?request ~(config : Workspace.config) () : AD.lane =
   let call operation body =
     Lane_addon_runtime.dispatch ~caller:requester
       ~access:Lane_addon_sources.Operator_configuration ~config ~operation body
@@ -29,7 +29,16 @@ let lane ~(config : Workspace.config) : AD.lane =
         |> Result.map_error Lane_addon_runtime.error_to_string)
   ; act =
       (fun body ->
-        match call Lane_addon_runtime.Act body with
+        let dispatch = match request with
+          | None -> Error (Lane_addon_runtime.Request_rejected "receipt recovery cannot submit an action")
+          | Some (req : AD.request) ->
+              let prepare_host () =
+                Patchbay_webhook_outbound.prepare ~config req
+                |> Result.map_error (fun error -> Lane_addon_runtime.Policy_rejected
+                    (Lane_webhook_binding.error_to_string error)) in
+              Lane_addon_runtime.dispatch_patchbay_act ~config ~run_id:req.run_id
+                ~installation_id:req.installation_id ~action_id:req.action_id ~prepare_host body in
+        match dispatch with
         | Ok json -> Ok json
         | Error (Lane_addon_runtime.Request_rejected detail)
         | Error (Lane_addon_runtime.Policy_rejected detail) ->
@@ -38,8 +47,12 @@ let lane ~(config : Workspace.config) : AD.lane =
             Error (AD.Act_failed detail))
   ; action_status =
       (fun ~instance_id ~request_id ->
-        Lane_addon_runtime.retained_action ~config ~instance_id ~request_id
-        |> Result.map (Option.map Lane_addon_action.to_json))
+        let* retained = Lane_addon_runtime.retained_action ~config ~instance_id ~request_id in
+        match retained with
+        | None -> Ok None
+        | Some receipt when String.equal receipt.requester requester ->
+            Ok (Some (Lane_addon_action.to_json receipt))
+        | Some _ -> Error "Lane action receipt belongs to a different requester")
   }
 
 (* The same request always publishes the same event id, so a signal sent again
@@ -108,13 +121,13 @@ let guarded ~what f =
 
 let advance ~(config : Workspace.config) ~masc_dir ~request_id =
   with_request ~config ~masc_dir ~request_id (fun () ->
-      AD.advance_request ~masc_dir ~lane:(lane ~config) ~request_id)
+      AD.advance_request ~masc_dir ~lane:(lane ~config ()) ~request_id)
 
 let accept_act ~(config : Workspace.config) ~emit (req : AD.request) =
   let masc_dir = Workspace.masc_dir config in
   let request_id = req.request_id in
   match with_request ~config ~masc_dir ~request_id (fun () ->
-          AD.dispatch ~masc_dir ~lane:(lane ~config) req) with
+          AD.dispatch ~masc_dir ~lane:(lane ~request:req ~config ()) req) with
   | Ok (AD.Not_dispatched AD.No_live_instance) -> Error "no live add-on instance"
   | Ok (AD.Not_dispatched (AD.Ambiguous_instances ids)) ->
       Error ("several live add-on instances: " ^ String.concat ", " ids)

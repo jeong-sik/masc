@@ -1225,8 +1225,8 @@ let visible_declarations ~(access : Lane_addon_sources.access) declarations =
    declaration. A disabled one has no worker and refuses its actions, so its
    jacks do not ring. Narrowing to the reader keeps a draft from asking
    whether an add-on it cannot see is installed. [outputs] are its
-   [announced_outputs]; [acts] is whether the package names an action tool,
-   without which every act is refused. *)
+   [announced_outputs]. A package action tool accepts actions directly. A
+   plugin without that tool can hand its declared webhook ports to the host. *)
 let installed_addons (Visible declarations) :
     Patchbay_jack_rings.installed_addon list =
   declarations
@@ -1237,7 +1237,9 @@ let installed_addons (Visible declarations) :
                Patchbay_jack_rings.run_id = decl.run_id;
                installation_id = decl.id;
                outputs = announced_outputs decl;
-               acts = Option.is_some decl.package.action_tool;
+               actions = (match decl.package.action_tool with
+                 | Some _ -> Patchbay_jack_rings.Package_actions
+                 | None -> Webhook_actions (Lane_webhook_config.outbound_action_ids decl.webhooks));
              }
          else None)
 
@@ -1259,12 +1261,15 @@ let addon_port_views ~rings (Visible declarations) : addon_port_view list =
            Patchbay_first_class.Mod_addon
              { run_id = decl.run_id; installation_id = decl.id }
          in
+         let input_actions = match decl.package.action_tool with
+           | Some _ -> actions
+           | None -> jack_names (Lane_webhook_config.outbound_action_ids decl.webhooks) in
          let addon_in_ports =
            List.filter_map (offered_in_jack owner)
              (Patchbay_first_class.In_addon_refresh
              :: List.map
                   (fun action_id -> Patchbay_first_class.In_addon_act action_id)
-                  actions)
+                  input_actions)
          in
          let addon_out_jacks =
            List.filter_map

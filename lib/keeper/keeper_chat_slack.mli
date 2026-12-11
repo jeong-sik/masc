@@ -71,6 +71,7 @@ val adapter_loop :
   channel:string ->
   ?thread_ts:string ->
   ?recipient:Slack_chat_stream.recipient ->
+  keeper_name:string ->
   events:Keeper_chat_events.t ->
   ?base_url:string ->
   ?on_send_result:((unit, error) result -> unit) ->
@@ -94,6 +95,10 @@ val adapter_loop :
     Slack may have partly applied is not sent again. A turn that leaves no
     answer deletes every stream message it made. Without [thread_ts] or
     [recipient] there is no stream, and the answer is a plain message.
+
+    The answer carries feedback buttons under it ({!Slack_feedback}) naming
+    [keeper_name] and the turn Reply_details names. A status, a notice or a
+    turn without an answer carries none.
 
     Rich events ([Link_block], [Image_block], [Audio_block]) are rendered as
     Slack Block Kit sections under the answer. They go out on their own when
@@ -175,6 +180,7 @@ module For_testing : sig
     }
 
   val adapter_loop :
+    keeper_name:string ->
     events:Keeper_chat_events.t ->
     ?stream_transport:stream_transport ->
     send_plain:(content:string -> (unit, error) result) ->

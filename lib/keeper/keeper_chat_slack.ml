@@ -735,6 +735,7 @@ let card_id (task : Slack_chat_stream.task) = task.id
 let closed_cards tasks = List.filter (fun task -> not (card_is_open task)) tasks
 
 let adapter_loop_with_transport
+    ~keeper_name
     ~(events : Keeper_chat_events.t)
     ?stream_transport
     ~(send_plain : content:string -> (unit, error) result)
@@ -758,6 +759,8 @@ let adapter_loop_with_transport
      that carried it failed. The next call on their message carries them. *)
   let unsent = ref [] in
   let draft = ref Keeper_chat_reply_draft.empty in
+  (* The turn Reply_details names: the feedback buttons rate it. *)
+  let answer_turn = ref None in
   let acc_blocks = ref [] in
   let ownership = ref (Keeper_chat_response_ownership.create ()) in
   (* Reply_details said an external effect settled the turn: the effect
@@ -1150,13 +1153,21 @@ let adapter_loop_with_transport
            | Keeper_turn_outcome.Input_restart
            | Keeper_turn_outcome.Awaiting_gate_approval -> false);
         draft := Keeper_chat_reply_draft.settle !draft details;
+        answer_turn := Some details.turn_ref;
         loop ()
     | Run_finished { run_id = _ } ->
         let event_blocks = List.rev !acc_blocks in
         let result =
           match Keeper_chat_reply_draft.final !draft with
           | Some (Keeper_chat_blocks.Connector_text reply) ->
-            deliver_reply ~reply ~event_blocks
+            (* The answer, and only the answer, can be rated. *)
+            let feedback =
+              match !answer_turn with
+              | Some turn ->
+                Option.to_list (Slack_feedback.buttons_block ~keeper_name ~turn)
+              | None -> []
+            in
+            deliver_reply ~reply ~event_blocks:(event_blocks @ feedback)
           | Some (Keeper_chat_blocks.Connector_status status) ->
             (* The status stands in for the turn's text as a block of its
                own. *)
@@ -1200,6 +1211,7 @@ let adapter_loop_with_transport
         tool_trail := Keeper_chat_tool_trail.create ();
         cards := Keeper_chat_slack_cards.create ();
         draft := Keeper_chat_reply_draft.empty;
+        answer_turn := None;
         acc_blocks := [];
         ownership := Keeper_chat_response_ownership.create ();
         loop ()
@@ -1311,8 +1323,8 @@ let stream_recipient ~direct_messages_team_id ~team_id ~user_id =
     Some (Slack_chat_stream.Channel_member { user_id; team_id })
   | None, (Some _ | None) -> None
 
-let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient ~events ?base_url
-    ?on_send_result () =
+let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient ~keeper_name ~events
+    ?base_url ?on_send_result () =
   let set_activity_status =
     match thread_ts with
     | Some thread_ts ->
@@ -1355,7 +1367,7 @@ let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient ~events ?base_url
       send_message ~clock ?thread_ts ~token ~channel ~content ())
     ~send_blocks:(fun ~content ~blocks ->
       send_message_with_blocks ~clock ?thread_ts ~token ~channel ~content ~blocks ())
-    ~events ?set_activity_status ?base_url ?on_send_result ()
+    ~keeper_name ~events ?set_activity_status ?base_url ?on_send_result ()
 
 module For_testing = struct
   type nonrec stream_transport = stream_transport =

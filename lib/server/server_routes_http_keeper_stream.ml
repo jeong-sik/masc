@@ -3263,6 +3263,7 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
                       ?recipient:
                         (Keeper_chat_slack.stream_recipient ~direct_messages_team_id
                            ~team_id ~user_id)
+                      ~keeper_name
                       ~events
                       ~on_send_result:(fun result ->
                         settle_delivery

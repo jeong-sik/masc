@@ -94,6 +94,7 @@ let operator_principal keeper = `Assoc ["kind",`String "operator_keeper";"keeper
 let principal = function
   | Installation -> Ok (`Assoc ["kind",`String "installation"])
   | Keeper keeper -> Lane_webhook_grant.principal_json keeper |> Result.map_error (fun _ -> Identity_unavailable)
+let keeper_recipient_at_selection = Lane_webhook_grant.keeper_recipient_at_selection
 let keeper_subject keeper = Lane_webhook_grant.keeper_subject keeper |> Result.map_error (fun _ -> Identity_unavailable)
 let load ~config ~installation_id =
   let base_path = config.Workspace.base_path in

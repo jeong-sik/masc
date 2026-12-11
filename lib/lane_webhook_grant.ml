@@ -18,6 +18,17 @@ let principal_json keeper = match Runtime_account_access.engine_keeper_admission
   | Active_person_keeper {owner;keeper_id;runtime_assigned=_} -> Ok (person_json keeper owner keeper_id)
   | Owner_disabled _ | Unregistered_keeper | Authz_uncertain -> Error "webhook Keeper principal unavailable"
 let keeper_subject keeper = Result.map digest (principal_json keeper)
+
+let keeper_recipient_at_selection keeper =
+  match Runtime_account_access.keeper_access_environment () with
+  | No_keeper_access -> `Uncertain
+  | Test_operator_access | Multi_account_zone _ ->
+      (match Runtime_account_access.engine_keeper_admission keeper with
+       | Registered_operator_keeper -> `Principal (digest (operator_json keeper))
+       | Active_person_keeper {owner; keeper_id; runtime_assigned=_}
+       | Owner_disabled {owner; keeper_id} -> `Principal (digest (person_json keeper owner keeper_id))
+       | Unregistered_keeper -> `Unregistered
+       | Authz_uncertain -> `Uncertain)
 let authorized_subject ~caller ~keeper =
   match Runtime_account_access.keeper_access_environment () with
   | No_keeper_access -> Error Permission_denied

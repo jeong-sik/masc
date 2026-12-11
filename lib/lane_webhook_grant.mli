@@ -4,6 +4,10 @@
 type error = Permission_denied | Declaration_changed | Connection_denied | Storage_unavailable
 val error_to_string : error -> string
 val principal_json : string -> (Yojson.Safe.t, string) result
+val keeper_recipient_at_selection : string -> [ `Principal of string | `Unregistered | `Uncertain ]
+(** The currently registered immutable subject for freezing a private delivery.
+    A disabled owner's subject can remain bound while publication waits for
+    the separate active [keeper_subject] check. *)
 val keeper_subject : string -> (string, string) result
 val decode_key : Lane_webhook_config.protocol -> string -> (string, string) result
 val approval_revision : Lane_addon_config.declaration -> Lane_webhook_config.t -> string

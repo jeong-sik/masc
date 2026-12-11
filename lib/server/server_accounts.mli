@@ -103,6 +103,14 @@ type refusal =
           after the boot judged them. *)
   | Zone_not_multi_account of Authz_mode_state.t
       (** The log that opened is not in the mode the boot judged. *)
+  | Keeper_definitions_not_read of
+      { folder : string
+      ; detail : string
+      }
+      (** The folder the engine reads Keeper definitions from
+          ([Config_dir_resolver.keepers_dir_for_base_path]) could not be
+          stat-ed or listed, or is not a directory, so whether it holds a
+          definition is not known. A missing path holds no definitions. *)
   | Keeper_configuration_change_left of { journal : string }
       (** A change of a Keeper configuration did not finish, and [journal]
           ([Keeper_config_journal.journal_path_for_base_path]) records it.
@@ -142,22 +150,13 @@ val refusal_to_string : refusal -> string
 
 type keeper_migration_refusal =
   | Boot_check_refused of refusal
-  | Keeper_definitions_not_read of
-      { folder : string
-      ; detail : string
-      }
-      (** The folder the engine reads Keeper definitions from
-          ([Config_dir_resolver.keepers_dir_for_base_path]) could not be
-          stat-ed or listed, or is not a directory. A missing path holds no
-          definitions. *)
   | Invalid_definition of { path : string; detail : string }
 
 val keeper_migration_refusal_to_string : keeper_migration_refusal -> string
 
 (** Lists and validates the existing Keeper TOMLs before an operator migration.
-    Uses the journal check of account boot ({!validate_keepers_for_boot}), a
-    listing of the folder that refuses one it cannot read
-    ([Keeper_definitions_not_read]), and the materialization validator for
+    Uses the folder and journal checks of account boot
+    ({!validate_keepers_for_boot}) and the materialization validator for
     each definition. The result
     contains engine names only and makes no registration or Runtime change.
     The caller must hold the workspace lease. *)
@@ -165,8 +164,10 @@ val preflight_operator_keepers
   :  base_path:string
   -> (Authz_types.Engine_name.t list, keeper_migration_refusal) result
 
-(** Validates that no interrupted Keeper configuration journal remains.
-    Shared between HTTP and stdio boots.
+(** Validates that the folder of Keeper definitions can be listed
+    ([Keeper_definitions_not_read] when it cannot) and that no interrupted
+    Keeper configuration journal remains. Shared between HTTP and stdio
+    boots.
 
     A TOML under [keepers/] that the authorization log names neither as a
     Person Keeper nor as an Operator Keeper does not stop the boot. The
@@ -229,8 +230,8 @@ val health_version : string -> string option
     to is read from the kernel
     ({!Server_startup_takeover.account_server_port_holder}). *)
 
-(** Reads the HTTP mode, opens the zone and reads it again, looks for a
-    Keeper configuration journal, builds the login clients, judges the shared source, makes the table, binds [address]:[port], binds the HTTPS listener of the environment,
+(** Reads the HTTP mode, opens the zone and reads it again, lists the
+    folder of Keeper definitions and looks for a Keeper configuration journal, builds the login clients, judges the shared source, makes the table, binds [address]:[port], binds the HTTPS listener of the environment,
     makes the trust policy, announces the port to the host under [lease]
     ({!Server_startup_takeover.announce_account_server}), publishes the
     access, gives the environment and [sw] to the transport of a login

@@ -13,6 +13,10 @@ type refusal =
   | Zone_not_opened of Authz_zone.open_error
   | Zone_not_trusted of Authz_zone.uncertain
   | Zone_not_multi_account of Authz_mode_state.t
+  | Keeper_definitions_not_read of
+      { folder : string
+      ; detail : string
+      }
   | Keeper_configuration_change_left of { journal : string }
   | Keeper_configuration_journal_not_read of
       { journal : string
@@ -42,6 +46,8 @@ let refusal_to_string = function
     Printf.sprintf
       "the authorization log changed since the boot judged it Multi_account: its mode is now %s"
       (Authz_mode_state.to_string mode)
+  | Keeper_definitions_not_read { folder; detail } ->
+    Printf.sprintf "the folder of Keeper definitions %s cannot be read: %s" folder detail
   | Keeper_configuration_change_left { journal } ->
     Printf.sprintf
       "%s records a change of a Keeper configuration that did not finish. From a journal \
@@ -218,16 +224,10 @@ let judged_again zone =
 
 type keeper_migration_refusal =
   | Boot_check_refused of refusal
-  | Keeper_definitions_not_read of
-      { folder : string
-      ; detail : string
-      }
   | Invalid_definition of { path : string; detail : string }
 
 let keeper_migration_refusal_to_string = function
   | Boot_check_refused refusal -> refusal_to_string refusal
-  | Keeper_definitions_not_read { folder; detail } ->
-    Printf.sprintf "the folder of Keeper definitions %s cannot be read: %s" folder detail
   | Invalid_definition { path; detail } -> Printf.sprintf "%s: %s" path detail
 ;;
 
@@ -263,15 +263,21 @@ let no_keeper_configuration_change ~base_path =
 (* A definition the authorization log does not name does not stop the boot:
    the engine admits each Keeper by its owner
    ([Runtime_account_access.engine_keeper_admission]) and does not start one
-   it finds no owner for, and a Patchbay group does not count it. *)
-let validate_keepers_for_boot ~base_path = no_keeper_configuration_change ~base_path
+   it finds no owner for, and a Patchbay group does not count it. The folder
+   is still listed. One the boot cannot read hides whether it holds a
+   definition, and the engine would read it as holding none, so the boot
+   stops instead of starting over an empty roster it cannot confirm. *)
+let validate_keepers_for_boot ~base_path =
+  let folder = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let* (_ : string list) = keeper_definition_paths folder in
+  no_keeper_configuration_change ~base_path
 ;;
 
 let preflight_operator_keepers ~base_path =
   let boot_check result = Result.map_error (fun refusal -> Boot_check_refused refusal) result in
   let* () = boot_check (no_keeper_configuration_change ~base_path) in
   let folder = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-  let* paths = keeper_definition_paths folder in
+  let* paths = boot_check (keeper_definition_paths folder) in
   let read names path =
     let* names = names in
     let invalid detail = Error (Invalid_definition { path; detail }) in

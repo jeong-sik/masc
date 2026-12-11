@@ -98,13 +98,18 @@ let authenticate ~inbound ~now ~headers ~body =
     | Config.Masc_v1, Some _ | Config.Standard_v1, None -> Error Invalid_authentication in
   check_idempotency_header headers accepted
 
+let json_body value =
+  let bytes = Yojson.Safe.to_string value in
+  if String.is_valid_utf_8 bytes then Ok bytes
+  else Error "webhook payload contains invalid UTF-8"
+
 let encode ~outbound ~now ~delivery_id ~payload =
   let* _ = Lane_addon_json.canonical payload in
   let connection = Binding.outbound_connection outbound in
   let headers = ["Content-Type", "application/json"; "Idempotency-Key", delivery_id] in
   match connection.protocol with
   | Config.Masc_v1 when valid_id delivery_id ->
-      let body = Yojson.Safe.to_string (`Assoc ["delivery_id", `String delivery_id; "payload", payload]) in
+      let* body = json_body (`Assoc ["delivery_id", `String delivery_id; "payload", payload]) in
       let* signature = Result.map_error Binding.error_to_string (Binding.sign outbound ~body) in
       Ok {body; headers=("X-MASC-Signature", signature) :: headers}
   | Config.Standard_v1 when valid_standard_id delivery_id ->
@@ -112,7 +117,7 @@ let encode ~outbound ~now ~delivery_id ~payload =
       then Error "webhook delivery has no valid attempt timestamp"
       else
         let timestamp = Int64.to_string (Int64.of_float (Float.floor now)) in
-        let body = Yojson.Safe.to_string payload in
+        let* body = json_body payload in
         let mac = Binding.mac outbound ~message:(signed_message delivery_id timestamp body) in
         Ok {body; headers=[
           "webhook-id", delivery_id; "webhook-timestamp", timestamp;

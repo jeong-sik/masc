@@ -207,6 +207,8 @@ let test_masc_webhook_wire () = with_declaration (fun ~base_path ~packages:_ ~di
   let sent = W.encode ~outbound ~now:10. ~delivery_id:"job-1" ~payload |> ok in
   let received = W.authenticate ~inbound ~now:10. ~headers:sent.headers ~body:sent.body |> wire_ok in
   check string "signed delivery id" "job-1" received.delivery_id;
+  check bool "invalid UTF-8 is rejected before signing" true
+    (Result.is_error (W.encode ~outbound ~now:10. ~delivery_id:"job-2" ~payload:(`String "\xff")));
   check bool "signed business data" true (received.payload=payload);
   let conflict = ("idempotency-key","other") :: List.remove_assoc "Idempotency-Key" sent.headers in
   check bool "a proxy cannot replace the signed identity" true

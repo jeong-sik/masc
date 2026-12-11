@@ -17,7 +17,10 @@ Each run logs in as that fresh workspace's local operator through the normal HTT
 route. Playwright selects IT Studio from the shipped presets, previews eight
 cables, applies/saves the disabled patch, reads the real GraphQL projection,
 reloads and reopens it, and compares all eight source/target pairs with the
-server template. After a clean server shutdown, the driver writes a version-2
+server template. Independent GraphQL readbacks use native Chromium `fetch` from
+the authenticated same-origin page. Playwright APIRequestContext does not share
+Chromium's handling of Secure session cookies on HTTP IP loopback; the refusal
+phase therefore also navigates to the actual Dashboard before its fresh query. After a clean server shutdown, the driver writes a version-2
 engine-state probe and four retired source-family patches, then starts the same
 installation again. GraphQL must report the v2 hard cut and individually reject
 Schedule, Connector, Candle and Artifacts, while retaining the valid saved patch.
@@ -33,7 +36,9 @@ The original v2 file bytes must remain unchanged after shutdown.
 The sibling `private/` tree holds disposable auth files and raw process logs and
 is **not uploaded**. Playwright errors can include request/response cookies and
 CSRF headers: its stdout/stderr and original diagnostics stay in `private/`.
-Public failures contain only fixed stage/kind values, never exception messages. No host provider credentials or connector configuration are
+Public failures contain fixed stage/check/kind values and allowlisted HTTP
+status, JSON-decode/error counts, fixture-presence booleans and cable counts,
+never exception messages or response headers. No host provider credentials or connector configuration are
 inherited. The existing Item HTTP fixture supplies an inert loopback provider;
 Keepers are absent, autonomous/reactive work is disabled, and browser requests
 outside the owned loopback origin are blocked. The readiness deadline bounds a

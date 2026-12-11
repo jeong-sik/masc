@@ -886,6 +886,15 @@ let source_scope (selection : Keeper_event_queue_state.pending_selection) =
   | Keeper_event_queue.Schedule_due { result_delivery = None; _ } -> Unrouted_scheduled_work
   | Keeper_event_queue.Schedule_due { result_delivery = Some channel; _ } ->
     Scheduled_delivery channel
+  (* A tool result always carries a channel. One started by a turn without a
+     channel carries the kind that names no conversation, so it replies
+     nowhere and shares a turn with scheduled work that has no result
+     delivery. The other kinds below keep any channel as a conversation: an
+     approval resolved without a channel is not admitted with scheduled work,
+     because an approved replay turn does not write the message that carries
+     a scheduled request. *)
+  | Keeper_event_queue.Tool_result_ready { tr_channel; _ }
+    when not (Keeper_continuation_channel.is_routable tr_channel) -> General_sources
   | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _ | Board_attention _ | Bootstrap
   | Fusion_completed _ | Connector_attention _ | Hitl_resolved _
   | Ask_answered _ | Completion_authority_rejected _ | Task_cancelled _

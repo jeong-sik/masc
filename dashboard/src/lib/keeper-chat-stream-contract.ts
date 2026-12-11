@@ -129,6 +129,7 @@ export type KeeperStreamProtocolErrorKind = (typeof KEEPER_STREAM_PROTOCOL_ERROR
 export type KeeperTurnOutcome =
   | 'visible_reply'
   | 'continuation_checkpoint'
+  | 'input_restart'
   | 'external_effect_completed'
   | 'external_effect_pending'
   | 'no_visible_reply'

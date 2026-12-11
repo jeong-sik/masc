@@ -1156,8 +1156,8 @@ let assoc_replace key value fields =
 let public_reply_of_outcome ~turn_outcome ~reply =
   match (turn_outcome : Keeper_turn_outcome.t) with
   | Terminal_effect_settled -> None
-  | Visible_reply | Continuation_checkpoint | Awaiting_gate_approval
-  | No_visible_reply -> Some reply
+  | Visible_reply | Continuation_checkpoint | Input_restart
+  | Awaiting_gate_approval | No_visible_reply -> Some reply
 
 let canonical_reply_payload_of_body ~redact_text body =
   let open Result.Syntax in
@@ -1193,6 +1193,7 @@ let canonical_reply_payload_of_body ~redact_text body =
       match turn_outcome with
       | Keeper_turn_outcome.Terminal_effect_settled -> true, true
       | Keeper_turn_outcome.Continuation_checkpoint -> false, true
+      | Keeper_turn_outcome.Input_restart
       | Keeper_turn_outcome.Visible_reply
       | Keeper_turn_outcome.Awaiting_gate_approval
       | Keeper_turn_outcome.No_visible_reply -> false, false
@@ -1303,6 +1304,7 @@ let direct_reply_terminal_error ?(has_visible_blocks = false) payload_json_opt v
        turn_outcome, String_util.trim_nonempty visible_reply, has_visible_blocks
      with
      | Keeper_turn_outcome.Continuation_checkpoint, _, _ -> None
+     | Keeper_turn_outcome.Input_restart, _, _ -> None
      | Keeper_turn_outcome.Terminal_effect_settled, _, _ -> None
      | Keeper_turn_outcome.Awaiting_gate_approval, _, _ -> None
      | Keeper_turn_outcome.No_visible_reply, _, true -> None
@@ -1336,7 +1338,8 @@ let persisted_reply_blocks ~reply ~turn_outcome media_blocks =
   | Keeper_turn_outcome.Visible_reply, Some media_blocks ->
     Some (Keeper_chat_blocks.parse_text_to_blocks reply @ media_blocks)
   | Keeper_turn_outcome.Visible_reply, None -> None
-  | ( Keeper_turn_outcome.Terminal_effect_settled
+  | ( Keeper_turn_outcome.Input_restart
+    | Keeper_turn_outcome.Terminal_effect_settled
     | Keeper_turn_outcome.No_visible_reply ), media_blocks -> media_blocks
 
 type keeper_stream_terminal_status =
@@ -1457,12 +1460,14 @@ let empty_reply_delivery_plan ~has_visible_blocks ~has_tool_calls =
 
 (* A settled terminal tool already owns the delivery. Its tool record is
    persisted without a second assistant row, even when the source run contains
-   diagnostic prose. Pending control boundaries still preserve their words. *)
+   diagnostic prose. Pending control boundaries still preserve their words.
+   An input restart has no words to keep: the operation runs again from its
+   input, and the row that answers is the next attempt's. *)
 let control_turn_delivery ~turn_outcome ~spoken =
   match (turn_outcome : Keeper_turn_outcome.t), spoken with
   | (Continuation_checkpoint | Awaiting_gate_approval), spoken ->
     `Assistant_row (Option.value spoken ~default:"")
-  | Terminal_effect_settled, _ -> `Tool_calls_only
+  | (Terminal_effect_settled | Input_restart), _ -> `Tool_calls_only
   | (Visible_reply | No_visible_reply), spoken ->
     (* Reached by their own arms, which carry the same answer for words. *)
     `Assistant_row (Option.value spoken ~default:"")
@@ -2272,6 +2277,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                    in
                    match turn_outcome, spoken with
                    | ( ( Keeper_turn_outcome.Continuation_checkpoint
+                       | Keeper_turn_outcome.Input_restart
                        | Keeper_turn_outcome.Awaiting_gate_approval
                        | Keeper_turn_outcome.Terminal_effect_settled ) as
                        control_outcome )
@@ -2798,6 +2804,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
           let suppress_terminal_reply =
             match turn_outcome with
             | Keeper_turn_outcome.Continuation_checkpoint
+            | Keeper_turn_outcome.Input_restart
             | Keeper_turn_outcome.Terminal_effect_settled
             | Keeper_turn_outcome.Awaiting_gate_approval
             | Keeper_turn_outcome.No_visible_reply ->

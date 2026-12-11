@@ -3,7 +3,15 @@ let deliver ~events ~load_blocks ~send =
   let rec loop terminal =
     match Keeper_chat_run_signal.read events with
     | Keeper_chat_run_signal.Closed -> Error "Telegram event stream closed before terminal completion"
-    | Keeper_chat_run_signal.Failed message -> Error message
+    | Keeper_chat_run_signal.Failed message ->
+      (* An input-restart attempt sends nothing, so the run's failure is the
+         only word the asker gets once its restarts run out. Discord and
+         Slack send the same notice; the send's own result is the delivery. *)
+      let* messages =
+        Keeper_telegram_render.render
+          ~reply:(Keeper_chat_run_signal.failure_notice message) ~blocks:None
+      in
+      send messages
     | Keeper_chat_run_signal.Reply details -> loop (Some details)
     | Keeper_chat_run_signal.Finished ->
       (match terminal with
@@ -19,6 +27,6 @@ let deliver ~events ~load_blocks ~send =
          | Awaiting_gate_approval ->
            let* messages = Keeper_telegram_render.render ~reply:"" ~blocks:(Some [Keeper_chat_blocks.Status {kind=Awaiting_gate_approval}]) in
            send messages
-         | Terminal_effect_settled | No_visible_reply -> Ok ())
+         | Input_restart | Terminal_effect_settled | No_visible_reply -> Ok ())
     | Keeper_chat_run_signal.Progress -> loop terminal
   in loop None

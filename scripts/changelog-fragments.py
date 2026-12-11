@@ -112,6 +112,9 @@ SECTION_HEADING = "## [{}]"
 # (English entries end "(#N).", Korean ones "(#N)"). A number named inside
 # another entry's text ("fixes #N") is a passing mention, not ownership.
 OWNER_CITE = re.compile(r"\(#([1-9][0-9]*)(?:, [^)]*)?\)\s*[.!]?\s*$")
+# A bullet that ends with its PR number written bare ("… receipts. #58432")
+# cites the PR all the same: the author's citation, minus the parentheses.
+BARE_OWNER_TAIL = re.compile(r"(?<=\s)#([1-9][0-9]*)([.!?]?)$")
 
 
 # {section heading: [bullet text]}; a bullet keeps its continuation lines.
@@ -302,6 +305,42 @@ def parse_body(body: list[str]) -> tuple[list[str], list[tuple[str, list[str]]]]
     return preamble, [(name, ["\n".join(b) for b in bullets]) for name, bullets in sections]
 
 
+def single_terminal_citation(bullet: str, number: str) -> str:
+    """Return `bullet` carrying its own `(#number)` citation only at the end.
+
+    `missing`, `folded` and `release-coverage` read a PR's ownership from the
+    terminal "(#N)" of its CHANGELOG bullet, so a folded bullet always ends
+    with one. A bare "#N" standing at the very end is parenthesized where it
+    stands, and a "(#N)" written earlier in the bullet is taken out so that
+    the appended one is not its second. A terminal joint list that names the
+    number after another ("(#347, #348)" in 348.md) moves it to the front,
+    since the first number of that list is the one that owns the bullet. A
+    number named inside the sentence ("a build before #N") is a passing
+    mention and is left as written.
+    """
+    bare = BARE_OWNER_TAIL.search(bullet)
+    if bare is not None and bare.group(1) == number:
+        bullet = f"{bullet[:bare.start()]}(#{number}){bare.group(2)}"
+    owner = OWNER_CITE.search(bullet)
+    if owner is not None and owner.group(1) != number:
+        close = bullet.index(")", owner.start())
+        items = bullet[owner.start() + 1:close].split(", ")
+        own = f"#{number}"
+        if own in items:
+            items = [own, *(item for item in items if item != own)]
+            bullet = f"{bullet[:owner.start()]}({', '.join(items)}){bullet[close + 1:]}"
+            owner = OWNER_CITE.search(bullet)
+    terminal = (
+        owner.start()
+        if owner is not None and owner.group(1) == number
+        else len(bullet)
+    )
+    earlier = re.compile(
+        rf"(?:^|(?<=[^\s]))[ \t]*\(#{number}\)(?=$|[\s.!?,;:])"
+    )
+    return earlier.sub("", bullet[:terminal]).lstrip(" ") + bullet[terminal:]
+
+
 def entries_to_fold(path: pathlib.Path, sections: Sections,
                     already_written: set[tuple[str, str]]) -> Sections:
     # Older fragments may cite their owner anywhere in a bullet. Preserve
@@ -310,6 +349,7 @@ def entries_to_fold(path: pathlib.Path, sections: Sections,
     for heading, bullets in sections.items():
         result[heading] = []
         for bullet in bullets:
+            bullet = single_terminal_citation(bullet, path.stem)
             owner = OWNER_CITE.search(bullet)
             if ((owner is None or owner.group(1) != path.stem)
                     and (heading, bullet) not in already_written):

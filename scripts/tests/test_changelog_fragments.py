@@ -298,6 +298,164 @@ class AssembleTests(unittest.TestCase):
         self.assertFalse((self.frag_dir / "300.md").exists())
 
 
+class FoldCitationTests(unittest.TestCase):
+    """A folded bullet cites its own PR once, as the terminal "(#N)"."""
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory(prefix="masc-changelog-cite-")
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.frag_dir = self.root / "changelog.d"
+        self.frag_dir.mkdir()
+        self.changelog = self.root / "CHANGELOG.md"
+        self.changelog.write_text(CHANGELOG_TEMPLATE, encoding="utf-8")
+
+    def fold(self, number: str, body: str) -> str:
+        """Fold one fragment and return the resulting CHANGELOG text."""
+        (self.frag_dir / f"{number}.md").write_text(body, encoding="utf-8")
+        res = _run_cli(
+            "assemble",
+            "--dir",
+            str(self.frag_dir),
+            "--changelog",
+            str(self.changelog),
+            cwd=self.root,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertFalse((self.frag_dir / f"{number}.md").exists())
+        return self.changelog.read_text(encoding="utf-8")
+
+    def test_bare_number_ending_a_bullet_is_parenthesized_not_repeated(
+        self,
+    ) -> None:
+        # v0.83.59 folded #58432 as "… receipts. #58432 (#58432)".
+        content = self.fold(
+            "58432",
+            "### Added\n\n"
+            "- Add a radio lane with themed wakes and durable playback receipts."
+            " #58432\n",
+        )
+        self.assertIn(
+            "- Add a radio lane with themed wakes and durable playback receipts."
+            " (#58432)\n",
+            content,
+        )
+        self.assertEqual(content.count("#58432"), 1)
+        owners, _ = CF.index_entries(content.splitlines())
+        self.assertIn(58432, owners)
+
+    def test_bare_number_before_a_full_stop_also_moves_into_parentheses(
+        self,
+    ) -> None:
+        content = self.fold(
+            "301",
+            "### Fixed\n\n- Keep the receipts of past moves #301.\n",
+        )
+        self.assertIn("- Keep the receipts of past moves (#301).\n", content)
+        self.assertEqual(content.count("#301"), 1)
+
+    def test_own_number_later_in_a_joint_list_moves_to_its_front(self) -> None:
+        # Review of #58496: 348.md ending "(#347, #348)." folded as
+        # "… (#347, #348). (#348)".
+        content = self.fold(
+            "348",
+            "### Changed\n\n- Set it in runtime.toml (#347, #348).\n",
+        )
+        self.assertIn("- Set it in runtime.toml (#348, #347).\n", content)
+        self.assertEqual(content.count("#348"), 1)
+        owners, _ = CF.index_entries(content.splitlines())
+        self.assertIn(348, owners)
+        self.assertNotIn(347, owners)
+
+    def test_citation_written_earlier_in_the_bullet_moves_to_its_end(self) -> None:
+        # v0.83.59 folded #58413 as "… \"slack direct messages —\" (#58413). The
+        # direct-messages file … a presence failure (#58413)".
+        content = self.fold(
+            "58413",
+            "### Added\n\n"
+            "- A Keeper bound only by direct messages can read the `slack` lane"
+            " as \"slack direct messages —\" (#58413). A read error shows as a"
+            " presence failure.\n",
+        )
+        self.assertIn(
+            "- A Keeper bound only by direct messages can read the `slack` lane"
+            " as \"slack direct messages —\". A read error shows as a presence"
+            " failure. (#58413)\n",
+            content,
+        )
+        self.assertEqual(content.count("#58413"), 1)
+        owners, _ = CF.index_entries(content.splitlines())
+        self.assertIn(58413, owners)
+
+    def test_citation_glued_to_a_korean_sentence_moves_to_its_end(self) -> None:
+        content = self.fold(
+            "302",
+            "### Upgrade notes\n\n"
+            "- 슬랙 앱에 `reactions:write` 범위를 더하고 다시 설치하세요(#302)."
+            " 그 전까지 슬랙은 반응을 거절합니다.\n",
+        )
+        self.assertIn(
+            "- 슬랙 앱에 `reactions:write` 범위를 더하고 다시 설치하세요."
+            " 그 전까지 슬랙은 반응을 거절합니다. (#302)\n",
+            content,
+        )
+        self.assertEqual(content.count("#302"), 1)
+
+    def test_leading_citation_moves_to_the_end_of_the_bullet(self) -> None:
+        content = self.fold("303", "### Added\n\n- (#303) Add a lane.\n")
+        self.assertIn("- Add a lane. (#303)\n", content)
+        self.assertEqual(content.count("#303"), 1)
+
+    def test_citation_earlier_and_at_the_end_leaves_only_the_last(self) -> None:
+        content = self.fold("304", "### Fixed\n\n- First (#304). Second (#304)\n")
+        self.assertIn("- First. Second (#304)\n", content)
+        self.assertEqual(content.count("#304"), 1)
+
+    def test_number_named_inside_a_sentence_stays_and_the_end_is_cited(
+        self,
+    ) -> None:
+        # "a build before #N" names the build; it is not the citation.
+        content = self.fold(
+            "305",
+            "### Upgrade notes\n\n"
+            "- A build before #305 refuses these records. Clear pending turns"
+            " before rolling back.\n",
+        )
+        self.assertIn(
+            "- A build before #305 refuses these records. Clear pending turns"
+            " before rolling back. (#305)\n",
+            content,
+        )
+        self.assertEqual(content.count("#305"), 2)
+
+    def test_another_pr_at_the_end_is_kept_and_the_owner_is_appended(self) -> None:
+        content = self.fold(
+            "306",
+            "### Fixed\n\n- Lands the wiring of #306 after the earlier change"
+            " (#400).\n",
+        )
+        self.assertIn(
+            "- Lands the wiring of #306 after the earlier change (#400). (#306)\n",
+            content,
+        )
+        owners, _ = CF.index_entries(content.splitlines())
+        self.assertIn(306, owners)
+        self.assertNotIn(400, owners)
+
+    def test_every_bullet_of_a_fragment_ends_with_its_single_citation(
+        self,
+    ) -> None:
+        content = self.fold(
+            "307",
+            "### Added\n\n- One lane (#307).\n\n### Fixed\n\n- Two lanes #307\n",
+        )
+        self.assertIn("- One lane (#307).\n", content)
+        self.assertIn("- Two lanes (#307)\n", content)
+        self.assertEqual(content.count("#307"), 2)
+        owners, _ = CF.index_entries(content.splitlines())
+        self.assertIn(307, owners)
+
+
 CHANGELOG_WITH_SECTION = (
     "# Changelog\n\n"
     "## [Unreleased]\n\n"

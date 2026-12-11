@@ -355,7 +355,9 @@ Keeper_turn_history.t =
 - 열린 도구 묶음이 base 앞에 남을 수 있다. 저장 검사는 열린 묶음이 뒤의 도구 없는 메시지를 건너 남는 것을 허락한다(`keeper_transcript_unit.ml:180-186, 244-248`). CAS 저장(approval, direct 재개, history clear, 입력 대기 응답, boot 꼬리 복구, purge)은 이 검사를 거치지 않는다(`keeper_checkpoint_store_cas_save.ml:90-106`).
   - 그러면 꼬리 admission 이 그 묶음을 닫지 못한다. 꼬리의 다음 tool_use 는 꼬리 검사를 지나고, 저장된 이력은 전체 검사에서 `Overlapping_tool_cycle` 이 된다. 아무도 알리지 않는다.
   - 운영 head 39개(2026-12-12, 읽기만)에서 열린 묶음은 2개였고 둘 다 마지막 메시지 하나였다.
-  - S3f 로더는 열린 묶음 앞에 base 를 두지 않는다. 방법은 S3d5 에서 정한다. 저장할 때 bundle 끝에 열린 묶음이 있는지 적고 그 끝을 base 로 쓰지 않거나, 모든 쓰는 쪽이 열린 묶음을 남기지 않음을 보인다.
+  - S3f 로더는 base 를 열린 묶음 뒤에 두지 않는다. 방법은 S3d5 에서 정한다.
+    - 하나: 저장할 때 bundle 마다 그 끝에서 도구 묶음이 열려 있는지 적는다. 앞 bundle 에서 열린 묶음이 이어지는 경우도 포함한다. CAS 저장도 `plan_save` 로 계획하므로 같이 적는다. 로더는 열려 있는 끝을 base 로 쓰지 않는다.
+    - 다른 하나: 모든 쓰는 쪽이 열린 묶음을 남기지 않음을 보인다.
 - cold-seed 실패 넘김(`keeper_turn_driver_try_provider.ml:3020-3043`)은 요청에 working state 가 없으면 provider 시도마다 compaction 생산자를 부를 수 있다. 그래서 생산자는 꼬리에서 먼저 coverage 를 본다.
 
 사용자 결정(2026-12-12).
@@ -403,7 +405,7 @@ S3d 는 여덟 PR 로 나눈다. 턴이 전체를 읽는 동안 S3d4 와 S3d8 �
 | S3c3 | 운영 anchor 를 꼬리와 전체로 풀어 견준다. 코드 없음: 생산자의 `Full` 은 S3d, 꼬리 읽기는 S3f | 측정 통과(위) |
 | S3d | 턴 경로 밖의 소비자가 꼬리를 받거나 `Full` 을 명시한다. 여덟 PR(S3d1~S3d8, 위). 먼저 턴 로드 시간을 운영에서 잰다 | #58475(측정) |
 | S3e | pinned 메시지 저장을 거절하고 v1 anchor 읽기를 지운다 | |
-| S3f | 턴 경로가 꼬리를 읽는다. base 를 고르는 로더가 anchor 이름이 꼬리에서 맞지 않으면 물러난다(위 규칙). base 는 마지막 닫힌 turn 의 시작과 pending bridged turn 의 닫힌 개수 이하이고, 열린 도구 묶음 앞에 두지 않는다. 로드 시간 줄(#58475)로 전후를 잰다 | |
+| S3f | 턴 경로가 꼬리를 읽는다. base 를 고르는 로더가 anchor 이름이 꼬리에서 맞지 않으면 물러난다(위 규칙). base 는 마지막 닫힌 turn 의 시작과 pending bridged turn 의 닫힌 개수 이하이고, 열린 도구 묶음 뒤에 두지 않는다. 로드 시간 줄(#58475)로 전후를 잰다 | |
 
 - S3c1 의 turn 기록 창은 이렇게 바뀐다.
   - `Model_input_front` 의 증인이 메시지 번호를 같이 든다. `At_atom` 과 `After_history` 는 `{message; digest}` 다.

@@ -50,6 +50,11 @@ let addon_action_input ~config ~event_id (pointer : FC.payload_ref) =
   match row with
   | None -> Error "the native Add-on action receipt is absent"
   | Some r ->
+      let* () = match r.phase with
+        | A.Settled_pending_emit (Action_confirmed {result_revision_digest})
+        | A.Emitted (Action_confirmed {result_revision_digest}) when result_revision_digest = pointer.revision_digest -> Ok ()
+        | A.Preparing_dispatch | Dispatched_to_worker | Settled_pending_emit _ | Emitted _ ->
+            Error "the Add-on chain has no confirmed output at this revision" in
       let* expected = A.make_action_completed_ref ~run_id:r.run_id ~installation_id:r.installation_id
         ~action_id:r.action_id ~revision_digest:pointer.revision_digest in
       if not (FC.equal_payload_ref expected pointer) then Error "the effect targets another Add-on output"
@@ -83,7 +88,7 @@ let find_task_record ~config ~task_id match_row =
           | [wrapped] ->
               let* event = Option.to_result ~none:"Task history has no source event" (field "event" wrapped) in
               let candidates = event :: List.filter_map (fun name -> field name event) ["details";"payload"] in
-              Ok (List.find_map match_row candidates)
+              Ok (List.find_map (match_row ~source:event) candidates)
           | _ :: _ :: _ -> Error "Task history returned more than the requested row" in
         (match found, page.next_cursor with
          | Some value, _ -> Ok value
@@ -96,9 +101,20 @@ let verification_input ~config (pointer : FC.payload_ref) =
   let* expected = Option.to_result ~none:"unrecognized verification revision"
     (Patchbay_signal.verdict_of_string pointer.revision_digest) in
   let field = Json_util.assoc_member_opt in
-  find_task_record ~config ~task_id:request.task_id (fun row ->
+  let authoritative source =
+    match Workspace_task_loop_event.of_json source with
+    | Event (Verdict {task_id; verdict; _}) ->
+        task_id = request.task_id && Masc_domain.Completion_verdict_tag.to_string verdict = pointer.revision_digest
+    | Event (Transition _) | Not_a_loop_row | Unreadable_loop_row ->
+        let activity = match expected with
+          | Patchbay_signal.Verdict_approved -> Event_kind.Task.Approved
+          | Verdict_rejected -> Event_kind.Task.Rejected in
+        field "kind" source = Some (`String (Event_kind.Task.to_string activity))
+        && Option.bind (field "subject" source) (field "id") = Some (`String request.task_id)
+  in
+  find_task_record ~config ~task_id:request.task_id (fun ~source row ->
     match field "verification_id" row, field "verdict" row with
-    | Some (`String id), Some (`String verdict) when id = request.id
+    | Some (`String id), Some (`String verdict) when id = request.id && authoritative source
           && Option.equal Patchbay_signal.equal_verdict (Patchbay_signal.verdict_of_string verdict) (Some expected) ->
         Some (`Assoc ["request",Verification.request_to_yojson request; "verdict",row])
     | _ -> None)
@@ -115,7 +131,7 @@ let task_input ~config (pointer : FC.payload_ref) =
       let action = String.sub pointer.revision_digest 0 pos in
       let* transition = Types_core.task_action_of_string action in
       let action_tag = Types_core.task_action_to_string transition in
-      find_task_record ~config ~task_id:pointer.id (function
+      find_task_record ~config ~task_id:pointer.id (fun ~source:_ -> function
         | `Assoc fields when List.assoc_opt "event_family" fields = Some (`String "task_transition")
                         && List.assoc_opt "transition" fields = Some (`String action_tag)
                         && List.assoc_opt "task_id" fields = Some (`String pointer.id) ->
@@ -139,14 +155,16 @@ let resolve ~config ~event_id (pointer : FC.payload_ref) =
   else Error (Printf.sprintf "the %s source exposes no retained content verified at revision %s"
     (FC.payload_ref_kind_to_string pointer.kind) pointer.revision_digest)
 
-type prepared = Prompt of string | Refused of Evidence.degrade_reason
+type prepared = Invocation of R.patchbay_fusion_invocation | Refused of Evidence.degrade_reason
 
-let prepare ~config (event : Patchbay_signal.trigger_envelope) =
+let prepare ~config ~(receipt : R.receipt) (event : Patchbay_signal.trigger_envelope) =
   let rec assemble inputs = function
     | [] ->
         let prompt = Yojson.Safe.to_string (`Assoc
           ["subject", `String event.subject_key; "evidence", `List (List.rev inputs)]) in
-        Ok (Prompt prompt)
+        let+ prepared = R.build_invocation ~request_id:receipt.request_id ~patch_id:receipt.patch_id
+          ~cable_id:receipt.cable_id ~preset_slug:receipt.preset_slug ~prompt in
+        Invocation prepared
     | (pointer : FC.payload_ref) :: rest ->
         let kind = FC.payload_ref_kind_to_string pointer.kind in
         let resolved = try resolve ~config ~event_id:event.event_id pointer with
@@ -164,8 +182,7 @@ let prepare ~config (event : Patchbay_signal.trigger_envelope) =
   match event.refs with [] -> Ok (Refused Evidence.Empty_payload_refs) | refs -> assemble [] refs
 
 type compute = base_dir:string -> sw:Eio.Switch.t -> net:Eio_context.eio_net ->
-  policy:Fusion_policy.t -> patch_id:string -> cable_id:string -> run_id:string ->
-  prompt:string -> preset:string -> Fusion_orchestrator.compute_outcome
+  policy:Fusion_policy.t -> invocation:R.patchbay_fusion_invocation -> Fusion_orchestrator.compute_outcome
 
 let compute_key : compute Eio.Fiber.key = Eio.Fiber.create_key ()
 
@@ -180,7 +197,7 @@ let run ~config ~sw ~net ~masc_dir ~compute ~request_id =
            and the receipt/evidence pair determines its true terminal state. *)
         let+ _ = R.recover_under_claim ~masc_dir ~request_id in ()
     | Some ({phase=R.Queued event; _} as row) ->
-        let* input = prepare ~config event in
+        let* input = prepare ~config ~receipt:row event in
         let* policy = Fusion_config_loader.load ~base_path:config.Workspace.base_path in
         let* admission = R.acquire_dispatch ~masc_dir ~patch_id:row.patch_id ~cable_id:row.cable_id
           ~preset_slug:row.preset_slug ~subject_key:row.subject_key ~input_revision_digest:row.input_revision_digest in
@@ -189,9 +206,8 @@ let run ~config ~sw ~net ~masc_dir ~compute ~request_id =
              let degraded reason = let+ _ = R.record_degraded ~masc_dir ~request_id ~reason in () in
              (match input with
               | Refused reason -> degraded reason
-              | Prompt prompt ->
-                  (match compute ~base_dir:config.base_path ~sw ~net ~policy ~patch_id:row.patch_id
-                           ~cable_id:row.cable_id ~run_id:request_id ~prompt ~preset:row.preset_slug with
+              | Invocation invocation ->
+                  (match compute ~base_dir:config.base_path ~sw ~net ~policy ~invocation with
                    | Fusion_orchestrator.Compute_denied reason -> degraded (Evidence.Gate_denied reason)
                    | Computed evidence ->
                        (match evidence.Fusion_types.judge with

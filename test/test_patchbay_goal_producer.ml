@@ -569,10 +569,19 @@ let test_fusion_receiver_runs_a_committed_goal_pending_before_handoff () = with_
         ~question:_ ~panel:_ ~priors:_ ~web_tools:_ ?tool_trace:_ ?seat_route:_ () = fail "unexpected meta"
   end in
   let module Compute = Fusion_orchestrator.For_testing.Make(Panel)(Judge) in
+  let compute ~base_dir ~sw ~net ~policy ~(invocation : F.patchbay_fusion_invocation) =
+    check string "the model runs under the receiver's original ID" stable_id invocation.run_id;
+    check bool "the operator is the actual trigger" true
+      (Fusion_types.equal_fusion_trigger invocation.trigger Operator_requested);
+    (match invocation.target with
+     | Fusion_evidence_store.Patchbay_signal_target {patch_id;cable_id} ->
+         check (pair string string) "the receiver is the selected patch and cable" ("review","c-review") (patch_id,cable_id)
+     | Keeper_chat_lane _ -> fail "a cabled Fusion request invented a Keeper");
+    Compute.compute_for_patch ~base_dir ~sw ~net ~policy ~invocation in
   let clock = Eio.Stdenv.clock env in
   Eio.Time.with_timeout_exn clock 10. (fun () -> Eio.Switch.run (fun sw ->
     Eio_context.with_test_env ~sw ~clock ~mono_clock:(Eio.Stdenv.mono_clock env) ~net:(Eio.Stdenv.net env) (fun () ->
-      Patchbay_fusion_host.For_testing.with_compute Compute.compute_for_patch (fun () ->
+      Patchbay_fusion_host.For_testing.with_compute compute (fun () ->
         ignore (catch_up config);
         Eio.Promise.await started;
         ignore (catch_up config);
@@ -608,7 +617,7 @@ let test_the_native_fusion_receiver_recovers_an_interrupted_call () = with_works
    | F.Queued retained -> check string "native queue retained the original occurrence before compute" event.event_id retained.event_id
    | Dispatched | Terminal_pending_emit _ | Emitted _ -> fail "a newly queued request crossed the model-call boundary");
   let calls = ref 0 in
-  let compute ~base_dir:_ ~sw:_ ~net:_ ~policy:_ ~patch_id:_ ~cable_id:_ ~run_id:_ ~prompt:_ ~preset:_ =
+  let compute ~base_dir:_ ~sw:_ ~net:_ ~policy:_ ~invocation:_ =
     incr calls; raise Exit in
   let clock = Eio.Stdenv.clock env in
   Eio.Time.with_timeout_exn clock 10. (fun () -> Eio.Switch.run (fun sw ->

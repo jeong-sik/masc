@@ -527,7 +527,10 @@ let markdown_chunk text =
      |> fun value -> truncate_to_limit value slack_markdown_limit)
 
 (* The reply cut at Slack's markdown limit. The first piece goes on the
-   stream; each other piece is a message of its own in the same thread. *)
+   stream; each other piece is a message of its own in the same thread. The
+   cut comes after the redaction and mention escaping every piece gets: the
+   escaping lengthens the text, and the limit then cuts nothing off a piece.
+   Both are idempotent, so the pass each piece gets again changes nothing. *)
 let reply_pieces text =
   let rec cut rest pieces =
     if String.equal rest "" then List.rev pieces
@@ -535,7 +538,7 @@ let reply_pieces text =
       let piece, rest = split_at_codepoint rest ~limit:slack_markdown_limit in
       cut rest (piece :: pieces)
   in
-  cut text []
+  cut (redact text |> escape_markdown_mentions) []
 
 let task_chunks tasks =
   List.map (fun task -> Slack_chat_stream.Task_update task) tasks

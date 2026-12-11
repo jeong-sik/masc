@@ -66,7 +66,7 @@ export function KeeperProgressTag(props: {
         <${KeeperTurnElapsed}
           startedAt=${runningSince}
           observedAt=${props.observation.observedAt}
-          live=${true}
+          live=${!props.observation.stale}
         />
       `}
     </span>

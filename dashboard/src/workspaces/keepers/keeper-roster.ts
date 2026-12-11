@@ -270,7 +270,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
                     ? html`<span className="kp-roster-sub kp-roster-elapsed" data-roster-elapsed><${KeeperTurnElapsed}
                         startedAt=${k.active_turn.started_at_unix * 1000}
                         observedAt=${turnsObservation.observedAt}
-                        live=${true}
+                        live=${!turnsObservation.stale}
                       />${' · '}</span>`
                     : null
                   const actionableDisposition =

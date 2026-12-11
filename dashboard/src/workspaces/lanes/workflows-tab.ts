@@ -2429,7 +2429,7 @@ function WorkflowsTabBoard(
               <${KeeperTurnElapsed}
                 startedAt=${item.startedAtMs}
                 observedAt=${turnsObservation.observedAt}
-                live=${true}
+                live=${!turnsObservation.stale}
               />
             `}
           </span>
@@ -2807,7 +2807,7 @@ function WorkflowsTabBoard(
                 <${KeeperTurnElapsed}
                   startedAt=${k.activeTurnStartedAtMs}
                   observedAt=${turnsObservation.observedAt}
-                  live=${true}
+                  live=${!turnsObservation.stale}
                 />
               `}
             </div>

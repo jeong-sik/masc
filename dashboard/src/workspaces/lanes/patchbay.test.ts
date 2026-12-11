@@ -4946,7 +4946,7 @@ describe('PatchbayRack DOM integration', () => {
                 whereText: '로컬 · reviewers',
               }]],
             ]),
-            turnsObservation: { observedAt: Date.now() },
+            turnsObservation: { observedAt: Date.now(), stale: false },
           }),
           { container },
         )

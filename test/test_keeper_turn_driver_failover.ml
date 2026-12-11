@@ -9713,6 +9713,23 @@ let test_a_pipeline_refusal_is_not_a_dispatched_attempt () =
     (dispatch ~request_serialized:true (Error unreadable_media))
 ;;
 
+let test_model_retry_requires_same_endpoint () =
+  let module Config = Llm_provider.Provider_config in
+  let current =
+    Config.make ~kind:OpenAI_compat ~provider_id:"primary"
+      ~api_key:"" ~base_url:"http://127.0.0.1:1"
+      ~request_path:"/v1/chat/completions" ~model_id:"first" ()
+  in
+  let matches = Driver.For_testing.model_retry_same_endpoint ~current in
+  Alcotest.(check bool) "next model at the same endpoint" true
+    (matches { current with model_id = "next" });
+  Alcotest.(check bool) "different protocol" false
+    (matches { current with kind = Config.Anthropic });
+  Alcotest.(check bool) "different base URL" false
+    (matches { current with base_url = "http://127.0.0.1:2" });
+  Alcotest.(check bool) "different request path" false
+    (matches { current with request_path = "/v1/responses" })
+
 let test_model_retry_uses_eligible_runtime () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -9868,6 +9885,15 @@ supports_tools = true
     reset_timeouts ();
     Alcotest.(check bool) "other provider is installed in the runtime registry" true
       (Option.is_some (Runtime.get_runtime_by_id "other.other_model"));
+    let primary = Option.get (Runtime.get_runtime_by_id "primary.test_model") in
+    let next = Option.get (Runtime.get_runtime_by_id "primary.next_model") in
+    Alcotest.(check bool) "same provider and quota scope" true
+      (Driver.For_testing.model_retry_same_account primary next);
+    let distinct_quota =
+      { next with quota_scope = Runtime_quota_window.scope_of_provider_row ~provider_id:"other" }
+    in
+    Alcotest.(check bool) "same provider with a different quota scope" false
+      (Driver.For_testing.model_retry_same_account primary distinct_quota);
     let session_id = "keeper-model-retry" in
     let trace_id = Keeper_id.Trace_id.of_string session_id |> Result.get_ok in
     let turn_ref = Ids.Turn_ref.make ~trace_id:session_id ~absolute_turn:1 in
@@ -9919,7 +9945,9 @@ let () =
     [
       ( "model_retry"
       , [ Alcotest.test_case "eligible runtime serves the replay and next round" `Quick
-            test_model_retry_uses_eligible_runtime ] );
+            test_model_retry_uses_eligible_runtime
+        ; Alcotest.test_case "requires the same endpoint and protocol" `Quick
+            test_model_retry_requires_same_endpoint ] );
       ( "runtime_lane_resolution"
       , [
           Alcotest.test_case

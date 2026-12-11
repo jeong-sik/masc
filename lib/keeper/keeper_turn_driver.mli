@@ -680,6 +680,11 @@ type attempt_inference_policy =
   }
 
 module For_testing : sig
+  val model_retry_same_account : Runtime_instance.t -> Runtime_instance.t -> bool
+
+  val model_retry_same_endpoint :
+    current:Llm_provider.Provider_config.t -> Llm_provider.Provider_config.t -> bool
+
   val official_client_turn_start :
     session_id:string option ->
     read_boundary:(unit -> Keeper_carried_front.turn_start) ->

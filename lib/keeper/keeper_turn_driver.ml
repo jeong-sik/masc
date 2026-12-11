@@ -469,6 +469,23 @@ let runtime_path_rest ~now (runtime : Runtime_instance.t) =
   | Some _ | None -> Path_serving
 ;;
 
+let model_retry_same_account (current : Runtime_instance.t) (candidate : Runtime_instance.t) =
+  String.equal current.provider.id candidate.provider.id
+  && Runtime_execution.provider_account_id current.execution
+     = Runtime_execution.provider_account_id candidate.execution
+  && Runtime_quota_window.scope_equal
+       (Runtime_instance.quota_scope_of_runtime current)
+       (Runtime_instance.quota_scope_of_runtime candidate)
+;;
+
+let model_retry_same_endpoint
+    ~(current : Llm_provider.Provider_config.t)
+    (candidate : Llm_provider.Provider_config.t) =
+  candidate.kind = current.kind
+  && String.equal candidate.base_url current.base_url
+  && String.equal candidate.request_path current.request_path
+;;
+
 (* [runtime_path_rest] of the runtime the table resolves [runtime_id] to. An
    id the table cannot resolve is no evidence of a rest. *)
 let path_rest ~now runtime_id =
@@ -3606,24 +3623,15 @@ let run_named
                   List.find_map (function
                     | Missing_runtime _ -> None
                     | Resolved_runtime next ->
-                      let same_account =
-                        Runtime_execution.provider_account_id runtime.execution
-                        = Runtime_execution.provider_account_id next.execution
-                        && Runtime_quota_window.scope_equal
-                             (Runtime_instance.quota_scope_of_runtime runtime)
-                             (Runtime_instance.quota_scope_of_runtime next)
-                      in
-                      if List.mem next.id !attempted_runtime_ids || not same_account
-                         || not (String.equal next.provider.id runtime.provider.id)
+                      if List.mem next.id !attempted_runtime_ids
+                         || not (model_retry_same_account runtime next)
                       then None
                       else
                         match runtime_path_rest ~now:(Unix.gettimeofday ()) next, next.execution with
                         | Path_serving, Runtime_execution.Agent_core next_sealed ->
                           (match Keeper_turn_account.authorize_api
                               (account_request walk_owner ~runtime_id:next.id) next_sealed with
-                           | Ok config when config.kind = current.kind
-                                            && String.equal config.base_url current.base_url
-                                            && String.equal config.request_path current.request_path
+                           | Ok config when model_retry_same_endpoint ~current config
                                             && (tool_names = []
                                                 || Option.fold ~none:false
                                                    ~some:(fun (caps : Llm_provider.Capabilities.capabilities) ->
@@ -3898,6 +3906,9 @@ let run_named
 
 
 module For_testing = struct
+  let model_retry_same_account = model_retry_same_account
+  let model_retry_same_endpoint = model_retry_same_endpoint
+
   let official_client_turn_start = official_client_turn_start
 
   let run_result_answered = run_result_answered

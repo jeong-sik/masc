@@ -180,6 +180,10 @@ val with_selected_turn_causality :
   keeper_name:string -> Keeper_event_queue_state.pending_selection list -> (unit -> 'a) -> 'a
 (** Preserve actual dispatch intake even if the turn fails before its first prompt. *)
 
+val note_turn_profile_group : keeper_name:string -> string option -> unit
+(** Retain the group declared in this invocation's admitted profile. A close
+    whose current declaration is unreadable can recheck this group on recovery. *)
+
 type tool_source_route =
   | Admit_tool_source of Patchbay_signal.trigger_envelope
   | Admit_code_tool_source of { turn_ref : string; event : Patchbay_signal.trigger_envelope }
@@ -223,7 +227,7 @@ val on_keeper_turn_started :
     reading it raised, which is logged. [Eio.Cancel.Cancelled] propagates.
     Carry never reserves a wake. *)
 
-type closed_turn = { observed_at : float; event : Patchbay_signal.trigger_envelope; required_task : int option; required_board : Board_work_ref.t list; required_measurements : Patchbay_causes.Measurement.t list }
+type closed_turn = { observed_at : float; event : Patchbay_signal.trigger_envelope; profile_group : Patchbay_first_class.slug option; required_task : int option; required_board : Board_work_ref.t list; required_measurements : Patchbay_causes.Measurement.t list }
 type close_route = Closure_admitted of closed_turn | Closure_awaiting_source
 
 val prepare_turn_closure :

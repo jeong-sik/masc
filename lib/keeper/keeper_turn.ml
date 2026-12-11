@@ -482,6 +482,7 @@ let run_keeper_invocation_turn_admitted_inner
          in
          dispatch_failed ~class_:Tool_result.Runtime_failure cause
        | Ok (profile_defaults, meta) ->
+            Patchbay_runtime.note_turn_profile_group ~keeper_name:meta.name profile_defaults.group;
             (* RFC-0233 §7: mint the turn's join key ONCE — the admitted trace and
                the number the Owner allocated before this body ran, the same pair
                the Turn_record writer stamps ([Keeper_agent_run.run_turn] receives

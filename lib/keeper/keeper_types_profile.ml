@@ -751,10 +751,8 @@ let profile_snapshot_cache : (string * string, profile_snapshot_entry) Hashtbl.t
   Hashtbl.create 4
 let profile_snapshot_mu = Stdlib.Mutex.create ()
 
-let read_keeper_profile_snapshot_with ~after_read ~base_path =
-  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+let read_profile_snapshot_from_paths ~after_read ~base_path ~keepers_dir toml_paths =
   let key = (base_path, keepers_dir) in
-  let toml_paths = Keeper_types_profile_toml.keeper_toml_paths keepers_dir in
   (* Capture the exact bytes of the fleet in one blocking job. Submitting a
      separate filesystem job per declaration makes this read wait in the
      system-thread queue once per Keeper under load. *)
@@ -803,7 +801,17 @@ let read_keeper_profile_snapshot_with ~after_read ~base_path =
     snapshot
 ;;
 
+let read_keeper_profile_snapshot_with ~after_read ~base_path =
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  Keeper_types_profile_toml.keeper_toml_paths keepers_dir
+  |> read_profile_snapshot_from_paths ~after_read ~base_path ~keepers_dir
+
 let read_keeper_profile_snapshot = read_keeper_profile_snapshot_with ~after_read:ignore
+
+let read_available_keeper_profile_snapshot ~base_path =
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  Option.map (read_profile_snapshot_from_paths ~after_read:ignore ~base_path ~keepers_dir)
+    (Keeper_types_profile_toml.keeper_toml_files keepers_dir)
 
 module For_testing = struct
   let read_keeper_profile_snapshot = read_keeper_profile_snapshot_with

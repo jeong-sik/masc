@@ -192,6 +192,7 @@ let run_keeper_cycle
       ; deferred_runtime_lane = None
       }
   | Ok (entry_profile_defaults, meta) ->
+  Patchbay_runtime.note_turn_profile_group ~keeper_name:meta.name entry_profile_defaults.group;
   let lane =
     match execution_path with
     | Keeper_unified_metrics_decision.Direct_turn -> Keeper_execution_outcome.Direct

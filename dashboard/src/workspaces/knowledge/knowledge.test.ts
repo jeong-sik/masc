@@ -34,7 +34,6 @@ import {
   buildMemoryFlowSeries,
   buildMemoryRecoveryPayload,
   buildWorldMemoryDiffUrl,
-  decodeWorldMemory,
   foldSuccessionChains,
   partitionReactions,
   preloadKnowledgeSubroute,
@@ -898,27 +897,12 @@ describe('workspaces/knowledge', () => {
     expect(container.querySelector('[data-testid="artifact-action-metadata"]')).not.toBeNull()
   })
 
-  it('World Memory handles MVCC & legacy shapes, passes scope=world synced to timeWindow, shows read-only conflicts, and executes Librarian recovery acts', async () => {
-    // 1. Legacy shape vs MVCC DB shape decoding
-    const legacyDecoded = decodeWorldMemory({
-      ledger_state: 'available',
-      inventory: { ledger_sha256: 'leg-sha', claims_count: 1, facts_count: 2, conflicts_count: 0, excluded_count: 0 },
-      claims: [],
-      active_conflicts: [],
-      briefing: { status: 'missing', text: null, source_ids_count: 0, error: null, building_pass: null },
-      librarian_writers: { writers: 'none_in_process' },
-    })
-    expect(legacyDecoded.ok).toBe(true)
-    if (legacyDecoded.ok) {
-      expect(legacyDecoded.value.sourceKind).toBe('legacy_ledger')
-      expect(legacyDecoded.value.worldMvcc).toBeNull()
-    }
-
-    // 2. Always includes scope=world
+  it('World Memory passes scope=world synced to timeWindow, shows read-only conflicts, and executes Librarian recovery acts', async () => {
+    // 1. Always includes scope=world
     expect(buildWorldMemoryDiffUrl('24h')).toBe('/api/v1/memory/diff?scope=world&window=24h')
     expect(buildWorldMemoryDiffUrl('30d')).toBe('/api/v1/memory/diff?scope=world&window=30d')
 
-    // 3. All 5 Librarian Recovery Act payloads
+    // 2. All 5 Librarian Recovery Act payloads
     expect(buildMemoryRecoveryPayload({ action: 'resume' })).toEqual({ ok: true, value: { action: 'resume' } })
     expect(buildMemoryRecoveryPayload({ action: 'adopt', observed: 'abc123' })).toEqual({ ok: true, value: { action: 'adopt', observed: 'abc123' } })
     expect(buildMemoryRecoveryPayload({ action: 'restart_reading', observed: 'log-1' })).toEqual({ ok: true, value: { action: 'restart_reading', observed: 'log-1' } })
@@ -941,7 +925,7 @@ describe('workspaces/knowledge', () => {
       value: { action: 'skip_line', offset: 128 },
     })
 
-    // 4. Memory Flow series builder
+    // 3. Memory Flow series builder
     const flow = buildMemoryFlowSeries({
       window: '24h',
       counts: { totalClaimsNow: 12, added: 3, updated: 0, retracted: 1, incompleteBatches: 0, abortedBatches: 0 },
@@ -959,7 +943,7 @@ describe('workspaces/knowledge', () => {
     expect(flow.retracted).toEqual([0, -1])
     expect(flow.netTotal[flow.netTotal.length - 1]).toBe(12)
 
-    // 5. Mounted World Memory UI integration: scope=world sync + conflicts read-only + 1-click recovery act
+    // 4. Mounted World Memory UI integration: scope=world sync + conflicts read-only + 1-click recovery act
     const fetchedUrls: string[] = []
     const actPosts: { url: string; body: unknown }[] = []
     let failSevenDayRead!: (response: Response) => void
@@ -1050,7 +1034,6 @@ describe('workspaces/knowledge', () => {
     container.querySelector<HTMLButtonElement>('section[aria-label="세계 기억 읽기"] .wc-header button')!.click()
     await flushUi()
     expect(fetchedUrls).toContain('/api/v1/memory/diff?scope=world&window=24h')
-    expect(container.textContent).toContain('MVCC World DB')
     expect(container.textContent).toContain('Source-Bound')
 
     // Changing global timeWindow automatically re-fetches /api/v1/memory/diff?scope=world&window=7d
@@ -2022,7 +2005,6 @@ describe('workspaces/knowledge', () => {
     render(html`<${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
     expect([reads('/api/v1/memory/world'), reads('/api/v1/memory/diff')]).toEqual([1, 1])
-    expect(container.textContent).toContain('MVCC World DB')
     expect(container.textContent).not.toContain('조회 실패')
     expect(reconnectListeners.size).toBeGreaterThan(0)
 

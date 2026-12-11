@@ -468,67 +468,140 @@ let test_prefix_digest_is_stable_and_separates_prompts () =
   check int "sha256 hex" 64 (String.length a)
 ;;
 
-let test_table_observations_are_session_scoped () =
+module Window = Runtime_model_input_tail_window
+module Types = Agent_core.Types
+
+let said role text : Types.message =
+  { origin = Llm_provider.Types.Conversation
+  ; role
+  ; content = [ Types.Text text ]
+  ; name = None
+  ; tool_call_id = None
+  ; metadata = []
+  }
+;;
+
+let tool_result id : Types.message =
+  { (said Types.Tool ("result " ^ id)) with tool_call_id = Some id }
+;;
+
+(* Exchanges [from] to [from + n - 1]: each message opens its own atom. *)
+let exchanges ~from n =
+  List.concat_map
+    (fun i -> [ said Types.User (Printf.sprintf "ask %d" i); said Types.Assistant (Printf.sprintf "answer %d" i) ])
+    (List.init n (fun i -> from + i))
+;;
+
+let rec drop n = function
+  | _ :: rest when n > 0 -> drop (n - 1) rest
+  | list -> list
+;;
+
+let on_list openings ~first_atom ?(demote_before = 0) () : Ledger.request =
+  request
+    ~digest_at:(Window.opening_digest openings)
+    ~first_atom
+    ~atom_count:(Window.openings_atom_count openings)
+    ~demote_before
+    ()
+;;
+
+let position = testable
+    (fun format -> function
+       | Window.Before_list -> Format.pp_print_string format "before"
+       | Window.Position atom -> Format.fprintf format "position %d" atom
+       | Window.Past_list -> Format.pp_print_string format "past")
+    ( = )
+
+(* A pinned row opens no atom and a tool result joins the atom before it, so
+   message numbers and atom indexes part ways. A tail names the same
+   messages by the same numbers. *)
+let test_a_position_and_its_message_number_name_each_other () =
+  let pinned = { (said Types.System "rules") with origin = Llm_provider.Types.System_context } in
+  let whole =
+    [ pinned; said Types.User "u0"; said Types.Assistant "a0"; tool_result "c0"
+    ; said Types.User "u1"; said Types.Assistant "a1" ]
+  in
+  let openings = Window.openings whole in
+  check int "four atoms" 4 (Window.openings_atom_count openings);
+  check (list (option int)) "each atom by its opener, the end by the list end"
+    [ Some 1; Some 2; Some 4; Some 5; Some 6; None ]
+    (List.map (Window.message_of_position openings) [ 0; 1; 2; 3; 4; 5 ]);
+  check (list position) "each number by the atoms opened before it"
+    [ Window.Position 0; Window.Position 2; Window.Position 4; Window.Past_list ]
+    (List.map (Window.position_of_message openings) [ 1; 3; 6; 7 ]);
+  let tail = Window.openings_from ~first_message:4 (drop 4 whole) in
+  check (list (option int)) "a tail's atoms keep their openers' numbers"
+    [ Some 4; Some 5; Some 6 ]
+    (List.map (Window.message_of_position tail) [ 0; 1; 2 ]);
+  check (list position) "a number before the tail is not on it"
+    [ Window.Before_list; Window.Position 0; Window.Position 2 ]
+    (List.map (Window.position_of_message tail) [ 2; 4; 6 ]);
+  let joined = Window.openings (whole @ [ tool_result "c1" ]) in
+  check position "the old end still counts the same atoms after a joiner" (Window.Position 4)
+    (Window.position_of_message joined 6)
+;;
+
+(* RFC keeper-checkpoint-cost-follows-what-a-turn-touches §4 S3c2a: the
+   table names a ledger's positions by message number, so a ledger observed
+   on the whole history is the same ledger on a tail that keeps its front,
+   counted from the tail's first atom, and the next request on that tail
+   continues it. *)
+let test_a_ledger_stored_on_the_whole_history_reads_on_a_tail () =
   Ledger.Table.For_testing.reset ();
-  let keeper_name = "alpha" and runtime_id = "r" and session_id = "trace-1" in
+  let keeper_name = "tail" and runtime_id = "r" and session_id = "trace-tail" in
+  let whole = Window.openings (exchanges ~from:0 4) in
   let observed =
-    Ledger.Table.observe ~keeper_name ~runtime_id ~session_id
-      ~digest_at:(history ~atom_count:10)
-      ~request:(request ~first_atom:0 ~atom_count:10 ()) ~usage:(Some (usage 1_000))
+    Ledger.Table.observe ~keeper_name ~runtime_id ~session_id ~openings:whole
+      ~request:(on_list whole ~first_atom:4 ~demote_before:2 ()) ~usage:(Some (usage 1_000))
   in
-  check bool "a recovery session reads no front from the keeper's turns" true
-    (Option.is_none (Ledger.Table.lookup ~keeper_name ~runtime_id ~session_id:"recovery-1"));
-  check bool "the original session retains its response observation" true
-    (Ledger.Table.lookup ~keeper_name ~runtime_id ~session_id = Some observed.ledger);
+  check bool "the whole history reads back what was observed" true
+    (Ledger.Table.lookup ~keeper_name ~runtime_id ~session_id ~openings:whole
+     = Some observed.ledger);
+  let tail = Window.openings_from ~first_message:2 (drop 2 (exchanges ~from:0 4)) in
+  (match Ledger.Table.lookup ~keeper_name ~runtime_id ~session_id ~openings:tail with
+   | None -> fail "a tail that keeps the front holds the ledger"
+   | Some on_tail ->
+     check int "the front counts from the tail's first atom" 2 on_tail.last.first_atom;
+     check int "the end is the tail's atom count" 6 on_tail.last.atom_count;
+     check int "a demotion boundary at the tail's first message is its first position" 0
+       on_tail.last.demote_before;
+     check bool "the tail opens the front and the newest atom with the recorded messages" true
+       (Ledger.holds ~digest_at:(Window.opening_digest tail) on_tail));
+  let longer = Window.openings_from ~first_message:2 (drop 2 (exchanges ~from:0 5)) in
+  let next =
+    Ledger.Table.observe ~keeper_name ~runtime_id ~session_id ~openings:longer
+      ~request:(on_list longer ~first_atom:2 ()) ~usage:(Some (usage 1_200))
+  in
+  check string "the next request on a longer tail appends" "appended_measured"
+    (Ledger.event_to_string next.event);
+  check (option int) "and is measured by the difference" (Some 200) next.delta_tokens;
   Ledger.Table.For_testing.reset ()
 ;;
 
-let test_table_observe_exception_does_not_poison_mutex () =
+(* A tail that starts past the front does not hold the messages the ledger
+   was counted on: the table gives no ledger on it, and the read that composes
+   a request drops the entry, as for a history that no longer opens its
+   front with the recorded message. *)
+let test_a_tail_past_the_front_drops_the_ledger () =
   Ledger.Table.For_testing.reset ();
-  let keeper_name = "alpha" and runtime_id = "r" and session_id = "trace-poison" in
+  let keeper_name = "tail" and runtime_id = "r" and session_id = "trace-past" in
+  let messages = exchanges ~from:0 4 in
+  let whole = Window.openings messages in
   ignore
-    (Ledger.Table.observe ~keeper_name ~runtime_id ~session_id
-       ~digest_at:(history ~atom_count:10)
-       ~request:(request ~first_atom:0 ~atom_count:10 ()) ~usage:(Some (usage 1_000)));
-  let raised =
-    try
-      ignore
-        (Ledger.Table.observe ~keeper_name ~runtime_id ~session_id
-           ~digest_at:(fun _ -> failwith "boom in digest_at")
-           ~request:(request ~first_atom:0 ~atom_count:12 ()) ~usage:(Some (usage 1_200)));
-      false
-    with
-    | Failure msg -> String.equal msg "boom in digest_at"
-  in
-  check bool "digest_at exception propagates to caller" true raised;
-  let after =
-    Ledger.Table.observe ~keeper_name ~runtime_id ~session_id
-      ~digest_at:(history ~atom_count:12)
-      ~request:(request ~first_atom:0 ~atom_count:12 ()) ~usage:(Some (usage 1_200))
-  in
-  check bool "table remains usable after digest_at raises" true
-    (Ledger.Table.lookup ~keeper_name ~runtime_id ~session_id = Some after.ledger);
-  Ledger.Table.For_testing.reset ()
-;;
-
-let test_table_evicts_oldest_entries_beyond_cap () =
-  Ledger.Table.For_testing.reset ();
-  let keeper_name = "alpha" and runtime_id = "r" in
-  for i = 1 to 520 do
-    ignore
-      (Ledger.Table.observe ~keeper_name ~runtime_id
-         ~session_id:(Printf.sprintf "session-%03d" i)
-         ~digest_at:(history ~atom_count:10)
-         ~request:(request ~first_atom:0 ~atom_count:10 ()) ~usage:(Some (usage 1_000)))
-  done;
-  check bool "oldest session beyond 512 cap is evicted" true
-    (Option.is_none (Ledger.Table.lookup ~keeper_name ~runtime_id ~session_id:"session-001"));
-  check bool "8th oldest session beyond 512 cap is evicted" true
-    (Option.is_none (Ledger.Table.lookup ~keeper_name ~runtime_id ~session_id:"session-008"));
-  check bool "newest 512th session survives" true
-    (Option.is_some (Ledger.Table.lookup ~keeper_name ~runtime_id ~session_id:"session-009"));
-  check bool "most recent session survives" true
-    (Option.is_some (Ledger.Table.lookup ~keeper_name ~runtime_id ~session_id:"session-520"));
+    (Ledger.Table.observe ~keeper_name ~runtime_id ~session_id ~openings:whole
+       ~request:(on_list whole ~first_atom:4 ()) ~usage:(Some (usage 1_000)));
+  let past = Window.openings_from ~first_message:6 (drop 6 messages) in
+  check bool "no ledger on a tail past its front" true
+    (Option.is_none (Ledger.Table.lookup ~keeper_name ~runtime_id ~session_id ~openings:past));
+  check bool "a read that only looks removes nothing" true
+    (Option.is_some (Ledger.Table.lookup ~keeper_name ~runtime_id ~session_id ~openings:whole));
+  check bool "the composing read drops it" true
+    (match Ledger.Table.lookup_in_history ~keeper_name ~runtime_id ~session_id ~openings:past with
+     | Ledger.Table.Dropped_stale -> true
+     | Ledger.Table.Holds _ | Ledger.Table.Absent -> false);
+  check bool "and it is gone for every list" true
+    (Option.is_none (Ledger.Table.lookup ~keeper_name ~runtime_id ~session_id ~openings:whole));
   Ledger.Table.For_testing.reset ()
 ;;
 
@@ -1016,12 +1089,13 @@ let () =
       , [ test_case "zero usage" `Quick test_zero_input_tokens_is_not_a_usage
         ; test_case "prefix digest" `Quick test_prefix_digest_is_stable_and_separates_prompts
         ] )
-    ; ( "table"
-      , [ test_case "session-scoped observation" `Quick test_table_observations_are_session_scoped
-        ; test_case "digest_at exception does not poison mutex" `Quick
-            test_table_observe_exception_does_not_poison_mutex
-        ; test_case "bounded table evicts oldest entries" `Quick
-            test_table_evicts_oldest_entries_beyond_cap
+    ; ( "message numbers"
+      , [ test_case "a position and its message number name each other" `Quick
+            test_a_position_and_its_message_number_name_each_other
+        ; test_case "a ledger stored on the whole history reads on a tail" `Quick
+            test_a_ledger_stored_on_the_whole_history_reads_on_a_tail
+        ; test_case "a tail past the front drops the ledger" `Quick
+            test_a_tail_past_the_front_drops_the_ledger
         ] )
     ]
 ;;

@@ -223,12 +223,12 @@ atom 하나는 메시지 하나 이상이다. 그래서 보낸 atom 790개는 �
 | turn 기록 창 `transmitted_atoms`·`total_atoms`(`turn_record.mli:95-104`)와 `Model_input_front.validate`. seed 가 `total - transmitted` 로 시작 atom 을 만든다(`keeper_carried_front.ml:76-84`) | atom 개수 | 디스크 `turn-records` | S3c1 |
 | seed·refused start 의 `first_atom`(`keeper_carried_front.mli:70-80, 187-192`)과 seed 가 읽는 ledger 값(`of_ledger`, `keeper_carried_front.mli:133`) | atom | 메모리 | S3c2. S3c1 은 저장된 seed 를 읽을 때만 바꾼다 |
 | TUI 와 대시보드의 turn 기록 창 표시(`keeper_context_view.ml:378-418`, `dashboard/src/api/dashboard-turn-records.ts`) | atom 개수 | wire | S3c1 |
-| forecast `first_atom`(`keeper_next_request_forecast.mli:67`, `wire_keeper_context.ml:479`) | atom | wire | S3c2 |
-| `Turn_boundary`·`Covered` 의 `end_atom`. turn log 와 Librarian 의 메시지 개수를 메시지 0 부터 훑어 atom 으로 바꾼다(`keeper_turn_driver_try_provider.ml:97-147`, `keeper_covered_point.ml:81-101`) | atom | 메모리. 저장 값은 이미 메시지 개수 | S3c2 |
-| 나머지 ledger 값(`keeper_model_input_ledger.mli:67, 115-134, 146-147, 184-186`) | atom | 메모리. 턴을 넘어 산다 | S3c2 |
-| demotion `demote_before`(`keeper_model_input_demotion.mli:150-160`), occurrence `(message_index, block_index)`(`keeper_model_input_demotion.ml:526-636`) | atom, 받은 목록 안 번호 | 메모리 | S3c2 |
-| `Keeper_request_start.sends_from`. Librarian `closed_messages` 와 견준다(`keeper_request_start.ml:135-139`) | 받은 목록 안 메시지 번호 | 메모리 | S3c2 |
-| official client 의 `first_atom`·`own_first_atom`·`refused_first_atom`·`end_atom`(`keeper_official_client_host.mli:480-537`), ACP `first_atom_of_sends_from`(`keeper_acp_runtime.ml:2327-2337`) | atom | 메모리 | S3c2 |
+| forecast `first_atom`(`keeper_next_request_forecast.mli:67`, `wire_keeper_context.ml:479`) | atom | wire | 바꾸지 않는다. 한 목록 안에서 계산한다. 꼬리를 받을지는 S3d |
+| `Turn_boundary`·`Covered` 의 `end_atom`. turn log 와 Librarian 의 메시지 개수를 메시지 0 부터 훑어 atom 으로 바꾼다(`keeper_turn_driver_try_provider.ml:97-147`, `keeper_covered_point.ml:81-101`) | atom | 메모리. 저장 값은 이미 메시지 개수 | S3c2b. 바꾸는 자리만 `openings` 로 옮긴다 |
+| 나머지 ledger 값(`keeper_model_input_ledger.mli:67, 115-134, 146-147, 184-186`) | atom | 메모리. 턴을 넘어 산다 | S3c2a. 표에 넣고 꺼낼 때만 바꾼다 |
+| demotion `demote_before`(`keeper_model_input_demotion.mli:150-160`), occurrence `(message_index, block_index)`(`keeper_model_input_demotion.ml:526-636`) | atom, 받은 목록 안 번호 | 메모리 | `demote_before` 는 ledger 와 함께 S3c2a. occurrence 는 한 목록 안이라 그대로 둔다 |
+| `Keeper_request_start.sends_from`. Librarian `closed_messages` 와 견준다(`keeper_request_start.ml:135-139`) | 받은 목록 안 메시지 번호 | 메모리 | S3c2b. 목록 첫 메시지 번호를 더한다 |
+| official client 의 `first_atom`·`own_first_atom`·`refused_first_atom`·`end_atom`(`keeper_official_client_host.mli:480-537`), ACP `first_atom_of_sends_from`(`keeper_acp_runtime.ml:2327-2337`) | atom | 메모리 | 바꾸지 않는다. 한 요청을 만드는 동안만 산다 |
 | 범위를 고르기 전 원천 이력 전체에 거는 용량 자르기(`keeper_official_client_host.ml:1060`). `quantized_drop` 이 받은 목록의 atom 0 부터 quantum 씩 센다(`runtime_model_input_tail_window.ml:399-410`) | 목록 안 atom | 메모리 | S3c2. 격자를 메시지 번호로 센다 |
 | compaction anchor 이름 `Leading k`, `In_turn {turn; ordinal}`(`keeper_compaction_atom.mli:17-29`)과 그 생산자 `advance`(`keeper_compaction_atom.ml:440-460`) | 목록 앞부터 센 순번 | 디스크 compaction 기록 | S3c3. 이름은 그대로 둔다 |
 
@@ -294,7 +294,10 @@ anchor 는 위치가 아니라 이름이다(RFC-compaction-anchor-names-a-turn-a
 | S3b1 | agent_core `plan_after_base`: 꼬리를 그 base 뒤에 저장하는 계획 | #58374 병합 |
 | S3b2 | Keeper 저장소가 꼬리를 읽고, 꼬리를 자기 base 뒤에 저장한다 | #58384 병합 |
 | S3c1 | turn 기록 창과 `Model_input_front` 가 메시지 번호를 든다. 저장된 seed 와 거절된 시작점은 읽을 때 atom 으로 바뀐다. turn 기록 hard cut | 진행 중 |
-| S3c2 | 메모리 위치(seed, ledger, origin, demotion, official client, ACP)와 용량 자르기 격자가 메시지 번호를 쓴다. demotion 계획은 꼬리를 자른 뒤에 돈다. 지금은 평생의 ToolResult 를 모두 잰 뒤에 자른다 | |
+| S3c2a | `openings` 가 목록 첫 메시지의 번호를 든다. ledger 표가 위치를 메시지 번호로 저장한다 | |
+| S3c2b | 메시지 개수로 저장된 값(turn log, Librarian covered, request start)이 `openings` 로 atom 이 된다 | |
+| S3c2c | 용량 자르기 격자가 메시지 번호로 센다 | |
+| S3c2d | demotion 계획이 꼬리를 자른 뒤에 돈다. 지금은 평생의 ToolResult 를 모두 잰 뒤에 자른다 | |
 | S3c3 | compaction 생산자는 `Full` 을 쓰고, 읽는 쪽은 위 규칙으로 꼬리에서 이름을 푼다 | |
 | S3d | 턴 경로 밖에서 체크포인트 값을 받는 곳(bridge, hydrate, exact snapshot 참조, forecast)이 꼬리를 받거나 `Full` 을 명시한다 | |
 | S3e | pinned 메시지 저장을 거절하고 v1 anchor 읽기를 지운다 | |
@@ -315,6 +318,22 @@ anchor 는 위치가 아니라 이름이다(RFC-compaction-anchor-names-a-turn-a
 - S3c2 가 함께 풀 것(S3c1 리뷰).
   - 메시지 번호는 요청 목록의 자리로 센다. Claude Code 와 Codex lane 은 저장된 이력 앞에 task reference 메시지를 하나 붙일 수 있다(`keeper_claude_code_runtime.ml`, `keeper_codex_runtime.ml`). 그러면 번호가 저장된 이력보다 하나 크다. 지금은 task reference 가 Resume 에만 붙고 Resume 은 시작 범위를 고르지 않아 이 경우가 없다. 생겨도 증인이 달라 seed 를 버린다. S3c2 는 꼬리를 이 번호로 읽기 전에 저장된 이력 기준으로 센다.
   - ledger 의 `Carried_atoms` 는 digest 만 든다. 응답 기록은 같은 `openings` 에서 증인을 다시 구한다. ledger 위치가 메시지 번호가 되면 `Carried_atoms` 가 증인을 들어 이 재계산이 사라진다.
+- S3c2 는 메모리 위치를 모두 메시지 번호로 바꾸지 않는다. 한 목록 안에서 계산하고 버리는 위치는 그 목록의 atom 번호로 둔다. 한 목록 안에서는 atom 번호끼리 서로 맞는다.
+  - 목록을 넘어 사는 값만 메시지 번호로 둔다. ledger 표는 턴을 넘어 살고, 다음 턴의 꼬리는 base 가 다를 수 있다. turn 기록, turn log, Librarian covered, request start 는 이미 메시지 번호다.
+  - official client, ACP, origin, demotion occurrence, forecast 의 위치는 한 요청을 만드는 동안만 산다. 들어오는 값을 바꾸면 그대로 맞는다.
+  - 개수(뺀 atom 수, 재지 않은 atom 수)는 base 와 상관없다. 그대로 둔다.
+  - 앞 판은 이 값들을 모두 메시지 번호로 바꾼다고 적었다. 그러면 30개 파일의 541곳이 바뀌고, 한 목록 안의 계산마다 변환이 생긴다.
+- `openings` 는 목록 첫 메시지의 번호를 든다. 지금은 0 이고, S3f 가 꼬리의 base 를 넣는다. 메시지 번호와 atom 사이 변환은 모두 `openings` 로 한다.
+  - atom 에서 메시지: 그 atom 을 여는 메시지의 번호다. 끝 위치(atom 개수)는 목록 끝의 번호다.
+  - 메시지에서 atom: 그 번호 앞에서 열린 atom 의 수다. 목록 첫 메시지보다 앞선 번호는 이 목록에 없다.
+  - 목록 끝에 다른 atom 에 붙는 메시지가 늘어도, 옛 끝 번호는 같은 atom 수로 돌아온다. 그 메시지는 atom 을 열지 않는다.
+- S3c2a 의 ledger 표는 넣을 때 그 요청 목록의 `openings` 로 위치를 메시지 번호로 바꾼다. 꺼낼 때는 손에 든 목록의 `openings` 로 atom 으로 바꾼다.
+  - 바꿀 수 없는 위치가 있으면 그 ledger 는 이 목록에 맞지 않는다. 지금 `holds` 가 실패할 때와 같다.
+  - 순수 `observe` 와 `holds` 는 atom 번호로 계산한다. 표만 바뀐다.
+  - demotion 경계는 아래쪽 경계다. 꺼낼 때 목록 첫 메시지보다 앞선 경계는 목록의 첫 위치가 된다. 그 목록의 atom 은 모두 경계 뒤에 있다.
+  - 넣을 때 목록 끝을 넘은 demotion 경계는 목록 끝 번호로 적는다. 거절된 요청의 atom 개수가 그 뒤 요청의 목록보다 클 수 있다. 끝을 넘은 경계는 목록의 atom 을 모두 강등한다.
+  - 넣을 때 바꿀 수 없는 위치가 있으면 표에 넣지 않고 WARN 을 남긴다. 다음 요청은 새 ledger 로 시작한다.
+  - 후보 하나가 쓰는 ledger 는 첫 요청을 만들 때 표에서 읽는다. 그때 처음 목록을 손에 든다. 앞 판은 후보를 만들 때 읽었다.
 - S3c1 의 hard cut 은 #51625 와 같은 절차다. 업그레이드 때 각 Keeper 의 `turn-records` 저장소를 비운다.
   - 비우지 않으면 옛 행은 decode 되지 않는다. `Turn_record.of_json` 은 모르는 키와 빠진 키를 거절한다.
   - 업그레이드 전 turn 의 요청 관찰(요청 크기, 창, 값)이 대시보드, TUI, GraphQL 에서 사라진다. autonomous turn 이력, context observation 의 지난 값, 지난 실행의 도구 결과 원문 조회(`server_keeper_tool_result.ml`)도 사라진다.

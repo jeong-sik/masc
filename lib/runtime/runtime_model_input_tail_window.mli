@@ -130,10 +130,21 @@ val annotate
     where an atom begins. *)
 
 type openings
-(** The message that opens each atom of one history, from one application of
-    {!annotate}. Building it hashes no message. *)
+(** The message that opens each atom of one list of messages, from one
+    application of {!annotate}, and the message number of the list's first
+    message. Building it hashes no message. *)
 
 val openings : Agent_core.Types.message list -> openings
+(** [openings history] for a whole history: its first message is message
+    number 0. *)
+
+val openings_from : first_message:int -> Agent_core.Types.message list -> openings
+(** [openings_from ~first_message messages] for a list whose first message is
+    message number [first_message], as a checkpoint tail is (RFC
+    keeper-checkpoint-cost-follows-what-a-turn-touches §4 S3c2). Atom indexes
+    count from the list's first atom; message numbers count from the whole
+    history's first message. The list must start on a message that opens an
+    atom, or a pinned one, for its atoms to be the whole history's. *)
 
 val openings_atom_count : openings -> int
 (** The history's atom count, as {!annotate} gives it. *)
@@ -154,6 +165,26 @@ val atom_opened_by : openings -> message:int -> int option
 (** The atom whose opening message is message number [message]; [None] when
     that message opens no atom of this history, or the history is shorter.
     The inverse of {!opening_witness}'s position. *)
+
+val message_of_position : openings -> int -> int option
+(** The message number that names position [atom]: the number of the message
+    that opens that atom, or the number just past the list for the end
+    position, the atom count. [None] for any other index. A position named
+    this way outlives the list: {!position_of_message} turns it back into an
+    atom index of any later list that holds the same messages, whatever its
+    first message. *)
+
+type message_position =
+  | Before_list  (** The number is below the list's first message. *)
+  | Position of int
+      (** The atoms the list opens before that message: the position the
+          number names. A message that joins an atom names the next atom's
+          position. *)
+  | Past_list  (** The number is past the list's end. *)
+
+val position_of_message : openings -> int -> message_position
+(** Where message number [message] falls on the list. {!message_of_position}
+    round-trips through [Position]. *)
 
 val atom_opening_index
   :  Agent_core.Types.message list

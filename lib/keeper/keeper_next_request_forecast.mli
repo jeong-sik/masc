@@ -202,6 +202,8 @@ type range_reads =
             as [digest_at], shared by every candidate of this observation. *)
   ; digest_at : int -> string option
         (** Opening-digest lookup for [messages]. *)
+  ; openings : Runtime_model_input_tail_window.openings
+        (** The openings [atom_count] and [digest_at] come from. *)
   ; continuity : Keeper_turn_driver_try_provider.continuity
         (** {!Keeper_turn_driver_try_provider.read_keeper_continuity}; its
             note is not logged. *)

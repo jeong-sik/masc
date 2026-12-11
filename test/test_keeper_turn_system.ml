@@ -678,7 +678,7 @@ let observe_request world ~runtime_id =
   in
   ignore
     (Ledger.Table.observe ~keeper_name:world.meta.name ~runtime_id ~session_id:world.trace_id
-       ~digest_at ~request ~usage:None)
+       ~openings:(Runtime_model_input_tail_window.openings history) ~request ~usage:None)
 ;;
 
 (* The Memory writer has read the first [end_atom] atoms, so the next range

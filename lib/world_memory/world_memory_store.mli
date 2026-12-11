@@ -28,8 +28,10 @@ type presence =
 
 val presence : base_path:string -> presence
 
-(** [true] only for [Present]: an unreadable database reads as not there. A
-    reader that must tell the two apart uses {!presence}. *)
+(** [true] only for [Present]. It folds [Unreadable] into [false]: a reader
+    that must not mistake an unreadable database for an empty one uses
+    {!presence}. The Keeper tools, the MCP resources and the ledger observer
+    still call this and should move to {!presence}. *)
 val exists : base_path:string -> bool
 
 (** {1 Lock-Free MVCC Reads} *)

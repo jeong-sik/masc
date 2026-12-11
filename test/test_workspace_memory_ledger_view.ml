@@ -486,6 +486,48 @@ let test_world_database_presence_tells_unreadable_from_absent () =
     Alcotest.(check bool) "an unreadable database is not 'exists'" false
       (Masc.World_memory_store.exists ~base_path))
 
+(* The routes' answer for the three database states: a database that cannot be
+   looked at is a 503, and an absent one is an empty world and an empty diff. *)
+let test_world_routes_answer_by_database_state () =
+  let open Yojson.Safe.Util in
+  let module Route = Server_dashboard_http_memory_v2 in
+  with_base (fun base_path ->
+    Sys.mkdir (Filename.concat base_path ".masc") 0o755;
+    let config = Masc.Workspace.default_config base_path in
+    let data json = json |> member "data" in
+    (match Route.world_json ~config () with
+     | Error _ -> Alcotest.fail "an absent database answers an empty world"
+     | Ok json ->
+       Alcotest.(check string) "world: absent database is missing" "missing"
+         (data json |> member "ledger_state" |> to_string);
+       Alcotest.(check string) "world: still the database source" "world_memory_db"
+         (data json |> member "source" |> to_string));
+    (match
+       Route.diff_json ~config ~scope:Route.Scope_world
+         ~range:(Route.Range_window Route.Window_24h) ()
+     with
+     | Error _ -> Alcotest.fail "an absent database answers an empty diff"
+     | Ok json ->
+       Alcotest.(check int) "diff: no revision observed" 0
+         (data json |> member "observed_rev" |> to_int);
+       Alcotest.(check string) "diff: the database source" "world_memory_db"
+         (data json |> member "source" |> to_string);
+       Alcotest.(check int) "diff: nothing added" 0
+         (data json |> member "counts" |> member "added" |> to_int));
+    Sys.mkdir (Masc.World_memory_store.db_path ~base_path) 0o755;
+    let check_unavailable label = function
+      | Ok _ -> Alcotest.fail (label ^ ": an unreadable database is not an empty answer")
+      | Error (status, json) ->
+        Alcotest.(check bool) (label ^ " is 503") true
+          (status = `Service_unavailable);
+        Alcotest.(check string) (label ^ " names the store") "store_unavailable"
+          (json |> member "error" |> member "code" |> to_string)
+    in
+    check_unavailable "world" (Route.world_json ~config ());
+    check_unavailable "diff"
+      (Route.diff_json ~config ~scope:Route.Scope_world
+         ~range:(Route.Range_window Route.Window_24h) ()))
+
 let () = Alcotest.run "workspace memory ledger view"
   [ "summary consistency",
     [ Alcotest.test_case "atomic replacement never mixes versions" `Quick
@@ -515,4 +557,6 @@ let () = Alcotest.run "workspace memory ledger view"
       Alcotest.test_case "bounded World history retains endpoints and typed writers" `Quick
         test_world_history_ends_and_writer_are_retained;
       Alcotest.test_case "an unreadable World database is told from an absent one" `Quick
-        test_world_database_presence_tells_unreadable_from_absent ] ]
+        test_world_database_presence_tells_unreadable_from_absent;
+      Alcotest.test_case "the world routes answer by database state" `Quick
+        test_world_routes_answer_by_database_state ] ]

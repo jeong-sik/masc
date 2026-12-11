@@ -1139,6 +1139,86 @@ let run_task_child operation base_path =
   | Unix.WEXITED 0 -> ()
   | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> fail ("fixture process failed at " ^ operation)
 
+let with_audit_child args f =
+  let input, send = Unix.pipe ~cloexec:true () in
+  let receive, output = Unix.pipe ~cloexec:true () in
+  let exe = Unix.realpath Sys.executable_name in
+  let pid = Unix.create_process exe (Array.of_list (exe :: args)) input output Unix.stderr in
+  Unix.close input; Unix.close output;
+  let send = Unix.out_channel_of_descr send and receive = Unix.in_channel_of_descr receive in
+  let reaped = ref false in
+  let wait () =
+    let _, status = Unix.waitpid [] pid in
+    reaped := true;
+    match status with Unix.WEXITED 0 -> ()
+    | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> fail "audit fixture child failed" in
+  Fun.protect ~finally:(fun () ->
+    close_out_noerr send; close_in_noerr receive;
+    if not !reaped then begin
+      (try Unix.kill pid Sys.sigkill with Unix.Unix_error (Unix.ESRCH,_,_) -> ());
+      ignore (Unix.waitpid [] pid)
+    end) (fun () -> f ~send ~receive ~wait)
+
+let cut_audit_append base_path source_path =
+  Eio_main.run (fun env ->
+    Fs_compat.set_fs (Eio.Stdenv.fs env);
+    let config = Workspace.default_config base_path in
+    let audit = Filename.concat (Workspace.masc_dir config) Audit_log.store_dirname in
+    let prepare ~path =
+      if not (String.starts_with ~prefix:(audit ^ "/") path) || Sys.file_exists path
+      then fail "audit fixture writer did not select a new day file in its workspace";
+      write_text path (Fs_compat.load_file source_path);
+      let partial = ref false in
+      fun fd bytes offset length ->
+        if !partial then begin
+          print_endline path;
+          if input_line stdin <> "rollback" then fail "missing rollback instruction";
+          raise (Unix.Unix_error (Unix.ENOSPC,"write",path))
+        end else begin
+          if length < 2 || String.sub bytes offset 2 <> "\n{" then fail "writer did not frame the interrupted row";
+          let written = Unix.single_write_substring fd bytes offset 2 in
+          if written <> 2 then fail "short audit cut";
+          partial := true;
+          written
+        end in
+    (match Fs_compat.with_locked_jsonl_write_for_testing ~prepare (fun () ->
+       Audit_log.log_action config ~agent_id:"fixture" ~action:Audit_log.Broadcast ~outcome:Audit_log.Success ()) with
+     | () -> fail "audit writer acknowledged its failed append"
+     | exception Fs_compat.Append_io_error {errno=Some Unix.ENOSPC;_} -> ());
+    Unix._exit 0)
+
+let read_during_audit_rollback base_path path request_id =
+  Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
+    Fs_compat.set_fs (Eio.Stdenv.fs env);
+    let config = Workspace.default_config base_path in
+    let compute ~base_dir:_ ~sw:_ ~net:_ ~policy:_ ~invocation:_ =
+      fail "native Fusion dispatched on an uncommitted audit append" in
+    let result = Dated_jsonl.For_testing.with_settled_read_contention ~path
+      ~contended:(fun () -> print_endline "writer holds the file") (fun () ->
+        Patchbay_fusion_host.For_testing.run_once ~config ~sw ~net:(Eio.Stdenv.net env) ~compute ~request_id) in
+    check bool "native reader retained the unresolved source after rollback" true (Result.is_error result);
+    let receipt = Patchbay_fusion_receipt.read_receipt ~masc_dir:(Workspace.masc_dir config) ~request_id
+        |> Result.get_ok |> Option.get in
+    (match receipt.phase with Queued _ -> ()
+     | Dispatched | Terminal_pending_emit _ | Emitted _ -> fail "the cut crossed native custody");
+    Unix._exit 0))
+
+let exercise_audit_rollback config ~request_id original =
+  let base_path = config.Workspace.base_path in
+  let seed = Filename.concat base_path "original-audit-row" in
+  write_text seed original;
+  with_audit_child ["--cut-audit-append";base_path;seed] (fun ~send ~receive ~wait:writer ->
+    let day = input_line receive in
+    check string "real writer placed its separator and the next row prefix" (original ^ "\n{")
+      (In_channel.with_open_bin day In_channel.input_all);
+    with_audit_child ["--read-audit-rollback";base_path;day;request_id] (fun ~send:_ ~receive ~wait:reader ->
+      check string "the native reader reached the writer's exclusive file lock" "writer holds the file" (input_line receive);
+      output_string send "rollback\n"; Stdlib.flush send;
+      writer (); reader ());
+    check string "failed append rolled back its separator and partial next row" original
+      (In_channel.with_open_bin day In_channel.input_all);
+    day)
+
 let commit_auto_start base_path =
   Eio_main.run (fun env ->
     Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -1355,8 +1435,7 @@ let task_transition_fusion recovery () = with_workspace (fun env config ->
                Yojson.Safe.Util.member "action" (Yojson.Safe.from_string line) = `String "start_task")
            else None in
          let line = start_line saved |> Option.get in
-         let day = Filename.concat audit "2024-02/01.jsonl" in
-         write_text day line;
+         let day = exercise_audit_rollback config ~request_id:start_id line in
          let run_start () = Patchbay_fusion_host.For_testing.run_once ~config ~sw ~net
              ~compute:Compute.compute_for_patch ~request_id:start_id in
          check bool "parseable original bytes without their final LF stay uncommitted" true (Result.is_error (run_start ()));
@@ -1364,8 +1443,13 @@ let task_transition_fusion recovery () = with_workspace (fun env config ->
           | F.Queued _ -> ()
           | Dispatched | Terminal_pending_emit _ | Emitted _ -> fail "Fusion consumed an unterminated audit row");
          check int "the incomplete row reached no model" 0 !judge_calls;
-         Out_channel.with_open_gen [Open_binary;Open_append;Open_wronly] 0o600 day
-           (fun channel -> output_char channel '\n');
+         (* The actual interrupted day is explicit here even if midnight passed
+            during the two-process cut. Both writes use the Audit append lock. *)
+         let followup = Yojson.Safe.Util.to_assoc (Yojson.Safe.from_string line) |> List.map (function
+           | "action",_ -> "action", `String (Audit_log.action_to_string Audit_log.Broadcast)
+           | "details",_ -> "details", `Null
+           | field -> field) in
+         Fs_compat.append_jsonl_rows_locked day (Yojson.Safe.to_string (`Assoc followup) ^ "\n");
          run_start () |> unwrap;
          check int "completing the same original row recovers the native request once" 1 !judge_calls;
          Fs_compat.remove_tree audit;
@@ -1431,6 +1515,8 @@ let test_auto_start_after_engine_failure () = with_workspace (fun _env config ->
   | [] | _ :: _ :: _ -> fail "a single actual start must yield one native Fusion request")
 
 let () = match Array.to_list Sys.argv with
+  | [_;"--cut-audit-append";base_path;source_path] -> cut_audit_append base_path source_path
+  | [_;"--read-audit-rollback";base_path;day;request_id] -> read_during_audit_rollback base_path day request_id
   | [_;"--commit-auto-start";base_path] -> commit_auto_start base_path
   | [_;"--commit-fusion-task";base_path] -> commit_fusion_task base_path
   | [_;"--accept-fusion-tasks";base_path] -> accept_fusion_tasks base_path

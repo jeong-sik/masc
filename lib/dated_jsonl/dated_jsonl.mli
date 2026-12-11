@@ -130,6 +130,10 @@ val append_at : t -> ts:float -> Yojson.Safe.t -> unit
 (** As {!append}, using the UTC day of a timestamp already recorded by the
     owner. Readers can open that same day without scanning other days. *)
 
+val append_with_file_lock : t -> Yojson.Safe.t -> unit
+(** Append under the same whole-file lock used to capture a settled extent
+    for {!find_committed_entry_result}. *)
+
 exception Append_guard_skipped
 (** The append guard returned without allowing a commit-aware append. *)
 
@@ -759,6 +763,9 @@ module Reader : sig
 end
 
 module For_testing : sig
+  val with_settled_read_contention : path:string -> contended:(unit -> unit) -> (unit -> 'a) -> 'a
+  (** Report an actual conflicting writer lock before the reader waits for it. *)
+
   val count_entries_after_read : t -> after_read:(unit -> unit) -> int
   (** Count through the normal cache path with a callback after each successful
       file scan and before its cache publication. *)

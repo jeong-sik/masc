@@ -2656,6 +2656,13 @@ val append_jsonl : string -> Yojson.Safe.t -> unit
     commit acknowledgement boundary are {!append_jsonl}'s. *)
 val append_jsonl_rows : string -> string -> unit
 
+val append_jsonl_rows_locked : string -> string -> unit
+(** Append to a regular file while holding its POSIX write lock over the
+    entire file, including tail observation and rollback after a failed write. *)
+
+val with_locked_jsonl_write_for_testing :
+  prepare:(path:string -> Unix.file_descr -> string -> int -> int -> int) -> (unit -> 'a) -> 'a
+
 (** [append_jsonl_batch path jsons] writes multiple JSON entries to [path]
     under one hold of the path lock, as one append. When it fails and its
     bytes cannot be taken back (see {!append_lines}), the entries written

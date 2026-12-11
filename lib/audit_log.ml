@@ -575,15 +575,16 @@ let load_cached_day_file path =
         let loaded =
           Domain_pool_ref.submit_io_or_inline ~name:"audit_log:read_day_file" (fun () ->
             let now_io = Time_compat.now () in
-            match Unix.openfile path [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 with
-            | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Day_missing
-            | exception Unix.Unix_error _ -> Day_fallback
-            | fd ->
-              Fun.protect
-                ~finally:(fun () ->
-                  try Unix.close fd with Unix.Unix_error _ -> ())
-                (fun () ->
-                  match Unix.fstat fd with
+            (* A POSIX lock is released by closing any descriptor on the same
+               file in this process. The Audit writer and reader use the same
+               canonical path mutex for descriptor acquisition and close. *)
+            let open_input path = match Unix.openfile path [Unix.O_RDONLY;Unix.O_CLOEXEC] 0 with
+              | fd -> Ok (Unix.in_channel_of_descr fd)
+              | exception Unix.Unix_error (Unix.ENOENT,_,_) -> Error Day_missing
+              | exception Unix.Unix_error _ -> Error Day_fallback in
+            match Fs_compat.Input.with_open_result ~path ~open_input (fun channel ->
+                  let fd = Unix.descr_of_in_channel channel in
+                  Ok (match Unix.fstat fd with
                   | exception Unix.Unix_error _ -> Day_fallback
                   | opened ->
                     if opened.Unix.st_kind <> Unix.S_REG
@@ -687,7 +688,8 @@ let load_cached_day_file path =
                                  ~prefix_sample ~boundary_sample
                                  ~complete_rows_rev ~complete_valid_count
                                  ~complete_has_corrupt ~trailing_row)
-                      | Some _ | None -> full_read ()))
+                      | Some _ | None -> full_read ())) with
+            | Ok result | Error result -> result)
         in
         (match loaded with
          | Day_missing ->
@@ -1115,7 +1117,7 @@ let read_entries_matching ?(n = 10_000) ?since ?until ~keep (config : config)
 (** Append a single entry to the audit log (thread-safe via Dated_jsonl). *)
 let append_entry (config : config) (entry : audit_entry) =
   let store = get_audit_store config in
-  Dated_jsonl.append store (entry_to_json entry)
+  Dated_jsonl.append_with_file_lock store (entry_to_json entry)
 
 (** {1 Logging API} *)
 

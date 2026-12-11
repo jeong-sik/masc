@@ -326,10 +326,10 @@ let () =
    cached writer's name. [Unix.realpath] keeps the runtime lock for the whole
    call on OCaml 5.5.2, so a second resolution held every other thread of
    this domain for as long again. *)
-let append_lines_unix_result ~io path content =
+let append_lines_unix_result ~append ~io path content =
   let canonical = capture_append_path_mutex_key path in
   let write target =
-    match Fd_append_whole.run ~io target content with
+    match append ~io target content with
     | Ok () -> Ok ()
     | Error
         (Fd_append_whole.Write_failed
@@ -353,14 +353,36 @@ let append_lines_unix_result ~io path content =
       Error { errno = Some error; detail = canonical ^ ": " ^ Unix.error_message error })
 ;;
 
-let append_lines_unix_with_io ~io path lines =
-  match append_lines_unix_result ~io path lines with
+let append_lines_unix_with ~append ~io path lines =
+  match append_lines_unix_result ~append ~io path lines with
   | Ok () -> ()
   | Error error -> raise (Append_io_error error)
 ;;
 
+let append_lines_unix_with_io ~io = append_lines_unix_with ~append:Fd_append_whole.run ~io
 let append_lines_unix = append_lines_unix_with_io ~io:Fd_append_whole.unix_io
 let append_lines_unix_with_io_for_testing = append_lines_unix_with_io
+
+let append_lines_locked_unix ~write path lines =
+  let rec lock_from_start fd command =
+    try
+      ignore (Unix.lseek fd 0 Unix.SEEK_SET);
+      Unix.lockf fd command 0
+    with
+    | Unix.Unix_error (Unix.EINTR,_,_) -> lock_from_start fd command
+    | Unix.Unix_error (errno,fn,_) ->
+        raise (Append_io_error {errno=Some errno;detail=fn ^ " " ^ path ^ ": " ^ Unix.error_message errno}) in
+  let append ~io target content = match target with
+    | Fd_append_whole.Stream _ ->
+        raise (Append_io_error {errno=Some Unix.EINVAL;detail="locked JSONL append requires a regular file: " ^ path})
+    | Fd_append_whole.Regular_file fd ->
+        (* A cached O_APPEND file can point at its old EOF. POSIX lockf
+           measures its range from the descriptor's current position. *)
+        lock_from_start fd Unix.F_LOCK;
+        Fun.protect ~finally:(fun () -> lock_from_start fd Unix.F_ULOCK)
+          (fun () -> Fd_append_whole.run ~io target content) in
+  let io = {Fd_append_whole.unix_io with write} in
+  append_lines_unix_with ~append ~io path lines
 
 let mkdir_p_unix (path : string) : unit =
   let require_directory p =

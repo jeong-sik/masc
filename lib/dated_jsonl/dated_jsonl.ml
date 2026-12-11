@@ -1185,7 +1185,7 @@ let removing_files t removal =
     forget_kept entry;
     result)
 
-let append_unlocked ?ts ~on_committed t json =
+let append_unlocked ?(write_rows=Fs_compat.append_jsonl_rows) ?ts ~on_committed t json =
   (* [Fs_compat.append_jsonl_rows] provides per-path cross-domain atomicity
      through its own mutex registry and cached descriptor. *)
   (* [append] reaches here from OS threads too: the audit log is written from
@@ -1203,7 +1203,7 @@ let append_unlocked ?ts ~on_committed t json =
         | Some ts -> Store.dated_path t.location ~ts
       in
       let before = see_kept entry in
-      Fs_compat.append_jsonl_rows dated.path rendered.rows;
+      write_rows dated.path rendered.rows;
       (* The facts first, then the caller's acknowledgement: whoever the
          acknowledgement wakes reads the facts with the row in them. *)
       settle_kept entry before (written_row ~dated ~line:rendered.line rendered.parsed);
@@ -1216,6 +1216,10 @@ let append_inner t json = append_unlocked ~on_committed:ignore t json
 
 let append t json =
   (Atomic.get append_guard) (fun () -> append_inner t json)
+
+let append_with_file_lock t json =
+  (Atomic.get append_guard) (fun () ->
+    append_unlocked ~write_rows:Fs_compat.append_jsonl_rows_locked ~on_committed:ignore t json)
 
 let append_at t ~ts json =
   (Atomic.get append_guard) (fun () -> append_unlocked ~ts ~on_committed:ignore t json)
@@ -2590,10 +2594,21 @@ let rec shared_file_lock fd =
   | exception Unix.Unix_error (Unix.EINTR, _, _) -> shared_file_lock fd
 ;;
 
+let settled_lock_probe = Atomic.make None
+let rec observe_shared_lock fd contended =
+  match Unix.lockf fd Unix.F_TRLOCK 0 with
+  | () -> ()
+  | exception Unix.Unix_error ((Unix.EACCES | Unix.EAGAIN),_,_) ->
+      contended (); shared_file_lock fd
+  | exception Unix.Unix_error (Unix.EINTR,_,_) -> observe_shared_lock fd contended
+;;
+
 let inspect_settled_descriptor path channel =
   let fd = Unix.descr_of_in_channel channel in
   try
-    shared_file_lock fd;
+    (match Atomic.get settled_lock_probe with
+     | Some (target,contended) when String.equal target path -> observe_shared_lock fd contended
+     | Some _ | None -> shared_file_lock fd);
     (* The path opener already holds the in-process append mutex. The shared
        descriptor lock synchronizes with other processes. Once this extent
        is captured, later appends can write and roll back only beyond it. *)
@@ -3053,6 +3068,10 @@ let read_fact t fact =
    module so tests can verify mutex-registry sharing without
    widening the public API surface. *)
 module For_testing = struct
+  let with_settled_read_contention ~path ~contended f =
+    let previous = Atomic.exchange settled_lock_probe (Some (path,contended)) in
+    Fun.protect ~finally:(fun () -> Atomic.set settled_lock_probe previous) f
+
   let cross_context_mutex = store_mutex
 
   let in_registry location =

@@ -39,7 +39,11 @@ class ElevenLabsVoice:
             with connection.getresponse() as response:
                 if response.status != 200 or response.headers.get_content_type() != "audio/mpeg":
                     raise ValueError("ElevenLabs did not return MP3 audio")
+                # Sized reads can stop at an early EOF without raising IncompleteRead.
+                length = response.length
                 shutil.copyfileobj(response, audio)
+                if length is not None and audio.tell() != length:
+                    raise ValueError("ElevenLabs returned incomplete MP3 audio")
         if not audio.tell():
             raise ValueError("ElevenLabs returned empty audio")
 

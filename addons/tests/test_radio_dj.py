@@ -1,5 +1,8 @@
 """Exercise the worker's MCP surface and its subprocess lifecycle."""
 
+from http.client import HTTPResponse
+import importlib.util
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -9,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.parse import urldefrag
 from urllib.request import Request, urlopen
@@ -383,6 +387,29 @@ with (root.parent / "audio-events").open("a") as log:
         self.assertEqual((failed["played"], failed["error"]), (1, "spotify_exit_1"))
         self.assertEqual(self.events()[-2:], ["begin unable to play", "end unable to play"])
         self.assertIn("Soloist playback failed", (self.root / "soloist.log").read_text())
+
+
+class ElevenLabsTest(unittest.TestCase):
+    def test_truncated_speech_response_cannot_start_audio(self):
+        spec = importlib.util.spec_from_file_location("elevenlabs_player", PACKAGE / "elevenlabs_player.py")
+        player = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(player)
+        with tempfile.TemporaryDirectory() as directory:
+            key = Path(directory) / "key"
+            key.write_text("test-key", encoding="utf-8")
+            key.chmod(0o600)
+            voice = player.ElevenLabsVoice(key, "test-voice")
+
+            socket = Mock()
+            socket.makefile.return_value = BytesIO(
+                b"HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nContent-Length: 10\r\n\r\nID3"
+            )
+            response = HTTPResponse(socket)
+            response.begin()
+            with patch.object(player.http.client, "HTTPSConnection") as connect:
+                connect.return_value.getresponse.return_value = response
+                with self.assertRaisesRegex(ValueError, "incomplete MP3"):
+                    voice.synthesize("안녕하세요", BytesIO())
 
 
 if __name__ == "__main__":

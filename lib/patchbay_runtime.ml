@@ -680,8 +680,12 @@ let enqueue_keeper_wake ~(config : Workspace.config) ~now ~due_at ~keeper_name
       | Error (Schedule_service.Store_error Schedule_store.Schedule_already_exists) ->
           (match Schedule_store.read_state_observed config with
            | Ok (state, Schedule_store.Primary_ledger) ->
+               let open Result.Syntax in
+               let* expected = Schedule_domain.payload_of_yojson payload in
                (match Schedule_store.find_schedule state ~schedule_id with
-                | Some row when row.requested_by = actor && row.payload = payload && Float.equal row.due_at due_at ->
+                | Some row when row.requested_by = actor && Float.equal row.due_at due_at
+                    && String.equal (Schedule_domain.payload_digest row.payload)
+                         (Schedule_domain.payload_digest expected) ->
                     Ok ()
                 | Some _ -> Error ("another schedule occupies " ^ schedule_id)
                 | None -> Error ("the schedule disappeared: " ^ schedule_id))

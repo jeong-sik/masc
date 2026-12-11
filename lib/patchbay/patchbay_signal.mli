@@ -49,7 +49,6 @@ val goal_phase_to_string : goal_phase -> string
 val goal_phase_of_string : string -> goal_phase option
 
 type trigger_fact =
-  | Turn_opened
   | Tool_called of { tool_name : string }
   | Tool_succeeded of { tool_name : string }
   | Tool_failed of { tool_name : string }
@@ -63,13 +62,11 @@ type trigger_fact =
       verdict : verdict;
       producer : string option;
     }
-  | Artifact_published
   | Addon_output_committed of { output_id : string }
   | Addon_action_completed of { action_id : string }
   | Group_all_idle
   | Patch_stalled
   | Barrier_released
-  | Quorum_settled
 
 val trigger_fact_to_string : trigger_fact -> string
 (** One label per fact for logs and projections; a tool, output or action
@@ -80,6 +77,12 @@ val trigger_fact_of_string : string -> trigger_fact option
     a verdict's producer, so a verdict reads back with [producer = None]. Any
     other string is [None]. *)
 
+type cable_visit = Patchbay_task_input.cable_visit = { patch_id : string; cable_id : string; recipient : string }
+type causal_root = Patchbay_task_input.causal_root = { root_event_id : string; revision_digest : string; visits : cable_visit list }
+(** The committed upstream occurrence and revision. A visit names a cable and
+    an actual Keeper reached by an active wake. A carried receipt has no
+    active visit of its own. Distinct input paths may share the same root. *)
+
 type trigger_envelope = {
   event_id : string;
   source : Patchbay_first_class.module_addr;
@@ -87,6 +90,9 @@ type trigger_envelope = {
   fact : trigger_fact;
   refs : Patchbay_first_class.payload_ref list;
   actor : string option;
+  causes : causal_root list;
+  (** Inputs actually admitted to the producing turn. An empty list means no
+      upstream cause was observed. Business payload references stay separate. *)
 }
 
 type gate_condition =
@@ -164,9 +170,7 @@ val out_ports_of_fact : trigger_fact -> Patchbay_first_class.out_port list
 (** The dedicated ports a fact fires, [Out_all] apart. A Goal moving to
     [Goal_verifying] fires [Out_goal_phase_changed] and [Out_goal_verifying];
     every Goal phase has its port. [Goal_criterion_reviewed] fires
-    [Out_goal_criterion_reviewed].
-    [Quorum_settled] and [Turn_opened] fire none: only [Out_all] carries
-    them. *)
+    [Out_goal_criterion_reviewed]. *)
 
 val out_port_matches_fact : Patchbay_first_class.out_port -> trigger_fact -> bool
 (** [Out_all] matches every fact except [Patch_stalled], which matches
@@ -232,3 +236,7 @@ val validate_graph :
     {!Patchbay_first_class}'s; this function adds the cable id and the filter.
     Cycles across patches are {!Patchbay_first_class.validate_turnless_cycles}
     over {!patch_edges} of every enabled patch. *)
+
+val merge_causal_roots : causal_root list -> causal_root list
+(** One value per event id and revision, with the union of its visited edges.
+    An unvisited copy never erases a path an existing copy already traversed. *)

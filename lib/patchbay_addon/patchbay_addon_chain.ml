@@ -213,6 +213,20 @@ let make_observation_output_ref ~run_id ~installation_id ~output_id ~revision_di
 
 (* --- 2. Colon-free receipt paths --- *)
 
+let completed_event_prefix = "pb-addon-act-"
+
+let completed_event_id ~request_id =
+  Result.map (fun hex -> completed_event_prefix ^ hex) (hex_digest_of_request_id request_id)
+
+let request_of_completed_event ~event_id =
+  if not (String.starts_with ~prefix:completed_event_prefix event_id)
+  then Error "the event does not identify an action completion"
+  else
+    let start = String.length completed_event_prefix in
+    let hex = String.sub event_id start (String.length event_id - start) in
+    let request_id = request_id_prefix ^ hex in
+    Result.map (fun _ -> request_id) (hex_digest_of_request_id request_id)
+
 let receipts_dir ~masc_dir =
   Filename.concat (Filename.concat masc_dir "patchbay") "addon-receipts"
 

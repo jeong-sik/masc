@@ -633,7 +633,7 @@ let extract_post_fields fields =
   fill fields
 ;;
 
-let post_of_yojson (json : Yojson.Safe.t) : post decoded =
+let post_without_work_of_yojson (json : Yojson.Safe.t) : post decoded =
   match json with
   | `Assoc fields ->
     (match extract_post_fields fields with
@@ -707,7 +707,8 @@ let post_of_yojson (json : Yojson.Safe.t) : post decoded =
            with
            | Ok id, Some author, Some visibility, Some post_kind ->
               let post =
-                { id
+                { patchbay_work = None
+                ; id
                 ; author
                 ; title
                 ; body
@@ -870,7 +871,7 @@ let extract_comment_fields fields =
   fill fields
 ;;
 
-let comment_of_yojson (json : Yojson.Safe.t) : comment decoded =
+let comment_without_work_of_yojson (json : Yojson.Safe.t) : comment decoded =
   match json with
   | `Assoc fields ->
     (match extract_comment_fields fields with
@@ -918,7 +919,8 @@ let comment_of_yojson (json : Yojson.Safe.t) : comment decoded =
            with
            | Ok id, Ok post_id, Some author ->
              Some
-               { id
+               { patchbay_work = None
+               ; id
                ; post_id
                ; parent_id
                ; author
@@ -946,3 +948,58 @@ let comment_of_yojson (json : Yojson.Safe.t) : comment decoded =
           , (Ok _ | Error _) ) -> { value = None; diagnostics = audience_diagnostics }))
   | _ -> quiet None
 ;;
+
+
+let encode_work work =
+  let kind, origin = match work with
+    | Provisional_work origin -> "provisional", origin
+    | Confirmed_work origin -> "confirmed", origin in
+  `Assoc [ "kind", `String kind; "producer", `String origin.producer
+         ; "source_turn", Ids.Turn_ref.to_yojson origin.source_turn
+         ; "content_revision", `String origin.content_revision
+         ; "prior_roots", Patchbay_task_input.roots_to_yojson origin.prior_roots ]
+
+let persisted work json = match work, json with
+  | Some work, `Assoc fields -> `Assoc (("patchbay_work", encode_work work) :: fields)
+  | _ -> json
+
+let persisted_post_to_yojson (p : post) = persisted p.patchbay_work (post_to_yojson p)
+let persisted_comment_to_yojson (c : comment) = persisted c.patchbay_work (comment_to_yojson c)
+
+let decode_work = function
+  | `Assoc raw ->
+    (match List.sort (fun (a, _) (b, _) -> String.compare a b) raw with
+     | [ "content_revision", `String content_revision; "kind", `String kind
+       ; "prior_roots", roots; "producer", `String producer; "source_turn", turn ]
+       when String.trim content_revision <> "" ->
+       (match Agent_id.parse producer, Ids.Turn_ref.of_yojson turn, Patchbay_task_input.roots_of_yojson roots with
+        | Ok actor, Ok source_turn, Ok prior_roots when String.equal producer (Agent_id.to_string actor) ->
+          let origin = { producer; source_turn; content_revision; prior_roots } in
+          (match kind with
+           | "provisional" -> Some (Provisional_work origin)
+           | "confirmed" -> Some (Confirmed_work origin)
+           | _ -> None)
+        | (Ok _ | Error _), (Ok _ | Error _), (Ok _ | Error _) -> None)
+     | _ -> None)
+  | _ -> None
+
+let decode_with_work decode install = function
+  | `Assoc rows ->
+    let fields, ordinary = List.partition (fun (key, _) -> String.equal key "patchbay_work") rows in
+    let result = decode (`Assoc ordinary) in
+    (match fields with
+     | [] -> result
+     | [ _, value ] ->
+       { result with value = Option.bind result.value (fun row -> Option.bind (decode_work value) (install row)) }
+     | _ -> { result with value = None })
+  | other -> decode other
+
+let post_of_yojson json =
+  decode_with_work post_without_work_of_yojson
+    (fun (row : post) -> function
+       | Provisional_work _ -> None
+       | Confirmed_work _ as work -> Some { row with patchbay_work = Some work }) json
+
+let comment_of_yojson json =
+  decode_with_work comment_without_work_of_yojson
+    (fun (row : comment) work -> Some { row with patchbay_work = Some work }) json

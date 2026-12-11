@@ -466,6 +466,13 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
   (* A receipt left open by the previous server names a request no worker of
      this server holds, so it is settled once here and never sent again. *)
   Eio.Fiber.fork ~sw (fun () -> Patchbay_runtime.recover_addon_acts ~config);
+  Eio.Fiber.fork ~sw (fun () ->
+    match Patchbay_fusion_host.recover ~config with
+    | Ok () -> ()
+    | Error detail -> Log.Misc.warn "Patchbay Fusion recovery: %s" detail
+    | exception exn ->
+        Llm_provider.Reserved_exn.reraise_if_reserved exn;
+        Log.Misc.warn "Patchbay Fusion recovery failed: %s" (Printexc.to_string exn));
   (* Goal ledger rows ring goal:<id> jacks. The producer reads now, after
      every ledger write, and after each maintenance pass over the Goal
      outbox (stages RFC section 7.3). *)
@@ -600,6 +607,7 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
   Host_disk_observer.install ~state ~sw ~clock;
   (* Open pull requests of the registered GitHub repositories, read
      with the server's declared token file and held in memory only. *)
+  Server_keeper_code_progress.install ();
   Server_repository_pulls.start
     ~sw
     ~clock

@@ -6,4 +6,4 @@
  (name test_patchbay_goal_producer)
  (modules test_patchbay_goal_producer)
  (libraries goal_measure_fixture masc.goal_measure masc_test_deps masc.patchbay
-  masc.patchbay_stage masc_schedule))
+  masc.patchbay_stage masc.patchbay_fusion masc.fusion_core masc_schedule))

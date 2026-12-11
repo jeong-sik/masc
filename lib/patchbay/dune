@@ -7,7 +7,7 @@
  (flags (:standard -w +4 -w +27 -w +32 -w +33 -w +37 -w +69))
  ; Codecs read a kind back by the names of the kinds the type lists.
  (preprocess
-  (pps ppx_enumerate))
+  (pps ppx_enumerate ppx_deriving_yojson))
  (modules
   keeper_group_config
   patchbay_signal
@@ -17,6 +17,8 @@
   patchbay_dock
   patchbay_reseat
   patchbay_wake_laws
+  patchbay_code_obligation
+  patchbay_goal_input
   patchbay_engine)
  (libraries
   yojson
@@ -25,6 +27,9 @@
   masc.agent_core.digest
   masc.patchbay_heard_at_laws
   masc.patchbay_join_laws
+  masc.patchbay_causes
+  masc.patchbay_task_input
+  masc.masc_board
   masc.patchbay_stage
   ; Goal ids in filters and gates follow the rule the Goal store uses.
   ; The rule has its own library so this one stays below the Goal library.

@@ -61,6 +61,8 @@ val append : store -> admission:Board_comment_admission.t -> comment -> append_r
     paired with this call's intended bytes. It never substitutes a reread.
     Guard refusal means the append never ran. Executed guards preserve the
     actual append result and inner-to-outer cleanup diagnostics. *)
+val confirm : store -> original:append_receipt -> comment -> append_receipt write_outcome
+(** Append the final accepted row at the exact original provisional receipt. *)
 val publish_append : store -> append_receipt -> unit write_outcome
 (** Acknowledge the exact store-owned receipt after a normal state callback.
     Rejected publication must first record the owned row's cleanup as dirty.

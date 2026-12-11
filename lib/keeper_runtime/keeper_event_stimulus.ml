@@ -262,6 +262,7 @@ and scheduled_wake = {
   title : string option;
   message : string;
   result_delivery : Keeper_continuation_channel.t option;
+  patchbay : Patchbay_engine.wake_receipt option;
 }
 
 and completion_authority_rejection = {

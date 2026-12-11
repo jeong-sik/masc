@@ -3896,7 +3896,16 @@ let test_patchbay_query_and_state_error () =
   let state_path = Filename.concat config_root "patchbay-state.json" in
   let valid_state_json =
     {|{
-        "version": 2,
+        "version": 3,
+        "goal_inputs": [],
+        "last_goal_event": null,
+        "task_outputs": [],
+        "routed_task_sequence": 0,
+        "last_task_input": null,
+        "pending_sources": [],
+        "code_sources": [],
+        "code_turns": [],
+        "pending_deliveries": [],
         "next_seq": 3,
         "join_arrivals": [
           {
@@ -3928,7 +3937,7 @@ let test_patchbay_query_and_state_error () =
             "digest": "task:6:task-1@2:r1"
           }
         ],
-        "turn_feedback_digests": [],
+        "stall_announcements": [],
         "cable_activity": [],
         "group_rr_cursor": [],
         "group_inboxes": [
@@ -5910,11 +5919,20 @@ let test_patchbay_cable_activity_and_set_keeper_group () =
      exclude_actor = false\n";
   write_raw (Filename.concat config_root "patchbay-state.json")
     {|{
-        "version": 2,
+        "version": 3,
+        "goal_inputs": [],
+        "last_goal_event": null,
+        "task_outputs": [],
+        "routed_task_sequence": 0,
+        "last_task_input": null,
+        "pending_sources": [],
+        "code_sources": [],
+        "code_turns": [],
+        "pending_deliveries": [],
         "next_seq": 2,
         "join_arrivals": [],
         "sample_hold_digests": [],
-        "turn_feedback_digests": [],
+        "stall_announcements": [],
         "cable_activity": [
           {
             "patch_id": "live-flow",

@@ -3147,7 +3147,7 @@ let f1_seed config keeper_name schedule_id occurrence =
     { post_id = "f1-" ^ occurrence; urgency = Keeper_event_queue.Normal
     ; arrived_at = 1.0
     ; payload = Schedule_due
-        { schedule_id; schedule_instance_id = "instance-" ^ occurrence
+        { patchbay = None; schedule_id; schedule_instance_id = "instance-" ^ occurrence
         ; occurrence_id = occurrence; due_at = 1.0; payload_digest = "f1-digest"
         ; title = None; message = "old occurrence"; result_delivery = None }
     }

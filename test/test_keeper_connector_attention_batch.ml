@@ -236,7 +236,7 @@ let scheduled_wake_stimulus ~occurrence ~arrived_at : Q.stimulus =
   ; arrived_at
   ; payload =
       Q.Schedule_due
-        { occurrence_id
+        { patchbay = None; occurrence_id
         ; schedule_instance_id = "instance-batch"
         ; schedule_id = "schedule-batch"
         ; due_at = arrived_at
@@ -394,7 +394,7 @@ let test_scheduled_batches_preserve_result_delivery () =
     let scheduled id arrived_at result_delivery : Q.stimulus =
       { post_id = id; urgency = Q.Immediate; arrived_at
       ; payload = Q.Schedule_due
-          { occurrence_id = id; schedule_instance_id = "instance-" ^ id
+          { patchbay = None; occurrence_id = id; schedule_instance_id = "instance-" ^ id
           ; schedule_id = "schedule-" ^ id; due_at = arrived_at
           ; payload_digest = "digest-" ^ id; title = None
           ; message = "independent request " ^ id; result_delivery } } in

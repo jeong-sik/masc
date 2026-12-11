@@ -26,7 +26,7 @@ related: ["keeper-group-is-a-config-file-that-names-its-goals", "lane-patch-feed
   2. **3종 닫힌 신호 규격**: `Trigger`(펄스 사건), `Gate`(지속 불리언 조건), `Payload_ref`(원문 산문이 아닌 불변 ID + `revision_digest` 포인터). 모든 `Trigger Out` 은 모든 `Trigger In` 에 꽂을 수 있으며, 저장·부팅 시점에 필수 `payload_ref_kind` 호환성과 0-delay 조합 루프를 정적 검사한다.
   3. **중간 Hooks 의 이분화 (`Tap Out` vs `Insert / Send-Return`)**: MCP 도구 사건(`tool:<tool_name>.out.called | succeeded | failed | all`)과 Add-on 액션 완료(`out.action_completed:<action_id>`)를 포함한 비동기 1:N 팬아웃(`Tap Out`)과 턴 중간 동기 개입(`Insert`: `Before_turn`, `Before_tool`, `After_tool`, `Before_transition`)을 분리한다. 동기 `Insert` 는 **결정적 `Gate` 규칙과 유계 Add-on MCP 워커만** 허용하고, 다른 LLM Keeper 턴을 기다리며 파이버를 멈추는 배선은 금지한다.
   4. **Group 1급 모듈과 폴리포닉 4종 In 잭**: 한 Keeper 는 최대 한 그룹에 속한다(`keeper.group` -> `<config_root>/groups/<id>.toml`). 여러 그룹에 걸치는 흐름은 Y-분배 케이블로 짠다. 그룹 입력은 `in.dispatch_one`(영속 Group Work-stealing Inbox + `exclude_actor` 자기리뷰 방지), `in.route_owner`, `in.broadcast`, `in.quorum:<k>` 네 가지다.
-  5. **피드백 루프와 Sample & Hold 리비전 전진 법칙**: `Mod_keeper` 또는 `Mod_group` 턴 경계를 하나 이상 지나는 `Trigger` 케이블의 순환(`A -> B -> A`)은 **숫자 홉 상한 없이 허용**한다(`docs/constitution.xml:373-396` `magic_number` / `budget_gate` 준수). 반면 턴 보유 주체 없이 `Mod_utility`·`Mod_addon` 만으로 닫히는 순환은 `validate_graph` 가 저장 시 정적으로 거절한다(`Combinational_utility_cycle` / `Turnless_async_cycle`). 케이블이 Keeper·그룹을 깨울 때 출발 쪽 내용이나 깨울 대상의 진척이 바뀌었을 때만 전한다. 둘 다 그대로면 막고 대상에서 `out.stalled` (`out.all` 제외)를 낸다(§6.2).
+  5. **피드백 루프와 Sample & Hold 리비전 전진 법칙**: `Mod_keeper` 또는 `Mod_group` 턴 경계를 하나 이상 지나는 `Trigger` 케이블의 순환(`A -> B -> A`)은 **숫자 홉 상한 없이 허용**한다(`docs/constitution.xml:373-396` `magic_number` / `budget_gate` 준수). 반면 턴 보유 주체 없이 `Mod_utility`·`Mod_addon` 만으로 닫히는 순환은 `validate_graph` 가 저장 시 정적으로 거절한다(`Combinational_utility_cycle` / `Turnless_async_cycle`). Keeper·그룹을 깨울 때 실제 수신자가 이 케이블을 통해 받은 원인 리비전을 확인한다. 새 원인이 있으면 전달한다. 모든 원인이 같은 수신자에게 돌아오면 대상에서 `out.stalled`를 한 번 낸다(§6.2).
   6. **내장 유틸 모듈 + 2단계 권한 TOML**: 짧은 속성(`wake`, `when`, `exclude_actor`)은 `[[cables]]` 에 두고, 상태가 있는 다중 배선(`Join`, `Gate`, `Switch`)은 `[[utilities]]` 모듈로 올려 관측 가능한 진행률(`Join [k/n]`)을 제공한다. 패치 파일 `<config_root>/patches/<id>.toml` 은 서버만 쓴다(`RFC-0482`). Keeper 는 일반 Trigger/Group/Utility 패치를 동적으로 저장할 수 있고, `in.act:<action_id>` (`In_addon_act`) 케이블, `operator_authority = true` 패치의 작성·변경·삭제는 Operator(`CanAdmin`)만 가능하다. `[[inserts]]` 배선은 Stage 3 실행기 전까지 Operator 도 저장하지 못한다(§7.3, #58026).
   7. **레거시 구독 흡수 및 삭제**: `lane-subscriptions.toml` 과 `Lane_addon_subscription` 을 패치베이 케이블과 `Payload_ref` 전달 영수증으로 흡수·삭제해 이중 경로를 남기지 않는다(`docs/constitution.xml:417-424` `legacy_residue`).
   8. **GraphQL 전용 계약과 Signal-Flow UI 통합**: 새 API 는 REST 대신 GraphQL(`Query.patchbay`, `Mutation.savePatch`, `Mutation.deletePatch`, `Mutation.saveKeeperGroup`, `Mutation.deleteKeeperGroup`)로만 노출하고, 대시보드 `Lanes` 의 **Signal-Flow Eurorack 패치베이 UI**(상단 Goal/Task 효율 스트립 + 최소 텍스트 하드웨어 페이스플레이트)로 통합한다.
@@ -330,43 +330,21 @@ type insert_decision =
   - **Stage 2 호스트 디스패치 비합성**: Stage 2 의 `Trigger_addon_act` 호스트 디스패치는 Keeper 의 `tool:masc_lane_act.out.*` 사건을 합성 발행하지 않는다(`Mod_tool` 은 `In` 잭이 없음). 따라서 `tool:masc_lane_act.out.called -> addon:X.in.act:y` 는 자기 순환을 만들지 않는다.
 - **허용 (런타임 Sample & Hold 규율)**: **`Mod_keeper` 또는 `Mod_group` 턴 보유 주체를 하나 이상 지나** 커밋된 사건으로 이어지는 `Trigger` 케이블 순환(예: `group:reviewers -> addon:run1/pub.in.act:publish_card -> addon:run1/pub.out.action_completed:publish_card -> group:reviewers`, `addon -> group -> gate -> addon`). 숫자 홉 상한 없이 §6.2 의 Sample & Hold 리비전 전진 검사로 규율한다.
 
-### 6.2 Sample & Hold 전진 조건 (깨울 때 한 번 검사)
+### 6.2 Sample & Hold와 실제 수신자
 
-케이블이 봉투를 전하려 할 때 한 번 검사한다. 턴 끝 검사는 두지 않는다(2026-12-08 개정, [RFC-patchbay-stages-first-class-modules-across-bays.md](RFC-patchbay-stages-first-class-modules-across-bays.md) §7.5).
+Keeper를 깨우는 순간 엔진은 이번 입력이 어느 케이블로 누구에게 이미 전달됐는지 확인한다. 큐에서 실제로 선택된 예약 영수증이 최초 사건 ID, 당시의 내용 리비전, 이미 깨운 `(patch, cable, keeper)`를 다음 턴에 넘긴다. 한 턴에서 새 결과를 커밋하면 그 결과가 다음 사건의 원인이 된다. 진척의 출처는 단계 RFC §7.5에 정의한다.
 
-1. **턴 있는 대상(`Mod_keeper`, `Mod_group`)**: 비교 값은 `sha256(출발 digest, 대상 진척 digest)` 다.
-   - 출발 digest 는 봉투에 따라 정한다.
-     - ref 를 싣는 봉투: `envelope_revision_digest` 다. ref 를 정렬·중복 제거해 묶은 값이다.
-     - ref 가 없는 봉투는 사건 id 로 견주지 않는다. 봉투의 actor Keeper 의 진척 digest 를 쓴다. 도구 `called`·`succeeded`·`failed` 와 Keeper `turn_closed` 가 여기에 든다. actor 가 없거나 진척을 남긴 적 없는 actor 는 빈 진척이다.
-     - 그룹 `all_idle`: 그 그룹의 진척 digest 다.
-     - Join 해제: 슬롯마다 도착한 봉투의 출발 digest 를 슬롯 이름순으로 묶은 digest 다. Gate·Switch 는 받은 봉투의 출발 digest 를 그대로 쓴다.
-   - 대상 진척 digest: 깨울 Keeper 의 진척이다. 대상이 그룹이면 그룹 진척이다.
-   - 비교 값이 `(patch_id, cable_id, subject_key)` 에 저장된 값과 같으면 전하지 않는다. 출발 쪽에 새 내용이 없고, 대상도 지난번 뒤로 남긴 것이 없다는 뜻이다. 대상 모듈(`keeper:K` 또는 `group:G`)에서 `Patch_stalled` 를 낸다(2 참고).
-   - 다르면 전하고 저장 값을 바꾼다.
-   - 진척은 [RFC-patchbay-stages-first-class-modules-across-bays.md](RFC-patchbay-stages-first-class-modules-across-bays.md) §7.5 의 넷이다. 내용이 같으면 두 번 세지 않는다.
-2. **막힘 알림은 저장 값마다 한 번이다.** 막혀서 `Patch_stalled` 를 내면 그 저장 값에 「알렸다」 표시를 한다.
-   - 같은 저장 값에서 다시 막히면 `Patch_stalled` 를 또 내지 않는다. 그 케이블로 다음에 전하면 표시를 지운다.
-   - 턴 있는 대상으로 가는 `wake = "carry"` 케이블은 막혀도 `Patch_stalled` 를 내지 않는다. carry 는 깨우지 않아서 고리를 돌리지 않는다. 턴 없는 대상은 `wake` 를 보지 않고 3을 따른다.
-   - 같은 `(patch_id, cable_id, subject_key)` 로 보낸 앞 깨우기가 아직 턴으로 돌지 않았으면 새 깨우기는 보내지 않는다. 예: `at_tick` 대기, 그룹 `dispatch_one` 대기열. 앞 깨우기가 돌 때 지금 상태를 읽기 때문이다. 이것은 막힘이 아니라서 `Patch_stalled` 를 내지 않고 저장 값도 그대로 둔다.
-     - 이 표시(`pending`)의 열쇠는 Sample & Hold 와 같다. subject 가 여럿인 케이블에서 다른 Task 가 합쳐져 묻히지 않게 한다. 예: Task 제출 → 리뷰 그룹 `dispatch_one`.
-     - 표시는 아래 때 지운다.
-       - 깨운 Keeper 가운데 누구든 턴이 시작될 때. 까닭은 묻지 않는다.
-       - 깨우기를 만들지 못했을 때, 깨우기가 버려졌을 때, 부팅할 때.
-     - 일찍 지워져도 깨우기를 잃지 않는다. 시작한 턴도 앞 깨우기도 지금 상태를 읽는다. 손해는 많아야 깨우기 하나가 더 가는 것이다.
-3. **턴 없는 대상(`Mod_addon`, `Mod_fusion`)**: 비교 값은 `envelope_revision_digest` 다. 같은 값이 이미 그 케이블로 전해졌으면 막고 봉투 출처에서 `Patch_stalled` 를 낸다. 같은 리비전으로 Add-on 갱신·액션이나 심의를 두 번 돌리지 않는다.
-4. **`Patch_stalled` 격리 (`out.all` 제외)**: `Patch_stalled` 는 `out.stalled` 에만 매칭되고 `out.all` 에는 매칭되지 않는다. 다시 들어온 `Patch_stalled` 봉투는 `stalled_only = true`, `allow_stall_route = false` 로 라우팅한다. 그래서 stall 봉투가 재발화 순환의 동력이 되지 않는다.
-5. 예:
-   - 5까지 세기: `keeper:c.out.turn_closed -> utility:still-counting.in.trigger`, `utility:still-counting.out.fire -> keeper:c.in.inbox`. 바퀴마다 새 측정값을 남기면 진척이 바뀌어 다시 깨운다. 측정을 못 남긴 턴 뒤에는 비교 값이 같아서 막히고 `keeper:c.out.stalled` 가 한 번 울린다.
-   - 거절 뒤 다시 하기: `goal:g.out.executing -> keeper:c.in.inbox`. 같은 증거로 다시 요청해 또 거절되면 단계 digest 도 진척도 그대로라서 막힌다. 새 측정을 남긴 뒤 거절되면 다시 깨운다. 운영자가 Pause 뒤 Resume 하면 단계 digest 가 바뀌어 진척 없이도 다시 깨운다.
-   - 도구 사건 고리: `tool:masc_tasks.out.succeeded -> keeper:k.in.inbox` 에서 `k` 가 턴마다 그 도구만 부른다. 출발 digest 는 `k` 의 진척이고 대상도 `k` 라서, 진척이 없으면 두 번째 깨우기에서 막힌다. 도구 사건은 부른 때의 진척으로 견준다. 같은 턴에서 도구를 부른 뒤에 남긴 진척은 그다음 사건부터 보인다.
-   - Join 고리: `keeper:c.out.turn_closed -> utility:pair.in.slot:a`, `keeper:c.out.turn_closed -> utility:check.in.trigger`, `utility:check.out.fire -> utility:pair.in.slot:b`, `utility:pair.out.fire -> keeper:c.in.inbox`. `check` 는 Gate 다.
-     - Join 은 도착을 `(patch, utility, subject)` 로 묶는다. 두 슬롯 모두 `c` 의 `turn_closed`(subject `c`)라서 한 Join 에서 만난다.
-     - 다른 Keeper 의 `turn_closed` 나 도구 사건은 subject 가 달라서 만나지 않는다. 도구 사건의 subject 는 도구 이름이다.
-     - 여럿이 만나는 Join 은 subject 가 같은 사건으로 짠다. 예: 같은 Task 의 `task_submitted` 와 `verdict_approved`.
-     - `c` 가 턴에서 아무것도 남기지 않으면 두 슬롯의 출발 digest 가 지난번과 같다. 그래서 Join 해제가 막히고 `keeper:c.out.stalled` 가 한 번 울린다. `c` 가 새로 남겼으면 다시 깨운다.
-   - 한 방향 흐름: `keeper:a.out.turn_closed -> keeper:b.in.inbox`. `a` 가 새로 남겼으면 `b` 가 아무것도 남기지 않았어도 `b` 를 깨운다.
-6. 숫자 홉 상한은 두지 않는다. 몇 번을 돌든 진척이 있으면 멈추지 않는다.
-7. 운영자나 상위 패치는 `group:builders.out.stalled -> group:architects.in.dispatch_one` 처럼 `out.stalled` 를 에스컬레이션 그룹이나 운영자 알림에 꽂아 정체된 루프를 인계할 수 있다.
+1. **Keeper.** 들어온 모든 원인 리비전이 같은 케이블로 이 Keeper를 이미 깨웠으면 깨움을 보류한다. 새 원인이 하나라도 있으면 전한다. 다른 케이블로 받은 일은 그 케이블의 영수증을 갖는다. 여러 입력을 한 턴이 받으면 각각의 원인을 보존한다.
+2. **Group.** `dispatch_one`은 해당 원인을 아직 받지 않은 적격 구성원 중에서 고른다. 그 구성원이 바쁘면 입력을 대기열에 둔다. 이미 받은 다른 구성원이 먼저 쉬기 시작해도 그 입력은 대기열에 남는다. 구성원이 떠나서 남은 적격 구성원이 모두 그 입력을 이미 받은 경우, 대기 항목을 마감하고 그룹의 `stalled`를 같은 저장 단계에 남긴다. 그룹이 비었거나 아직 받을 수 있는 구성원의 소속을 읽을 수 없으면 입력을 보존한다. `route_owner`는 지정된 주인을 따른다. `broadcast`는 남은 구성원에게 전달하고 `quorum:k`는 필요한 인원을 함께 깨울 수 있을 때 전달한다.
+3. **보류 신호.** 같은 값이 처음 막히면 대상 Keeper 또는 Group이 `out.stalled`를 한 번 낸다. 엔진은 이미 알린 값을 저장하므로 서버 재시작이나 도구 사건 ID 변경만으로 같은 알림이 다시 울리지 않는다. 이 신호는 `out.stalled`를 들을 때만 전달된다. `wake = "carry"`는 내용을 다음 턴에 실으며 활성 깨움이나 보류 알림을 만들지 않는다.
+4. **업무 리비전.** 독립적으로 들어온 같은 Task 내용에는 기존 케이블의 업무 리비전 비교가 적용된다. Add-on과 Fusion 입력은 각 케이블에서 `envelope_revision_digest`로 같은 리비전을 확인한다. Join은 같은 업무에 속한 슬롯을 채우고, 풀릴 때 모든 슬롯의 원인과 업무 참조를 넘긴다. 작업 참조가 없는 독립된 턴·도구 사건은 각각의 발생 ID로 구분한다.
+5. **실제 흐름.**
+   - `a.out.turn_closed → b.in.inbox → b.out.turn_closed → a.in.inbox`에서 두 턴이 새 결과를 남기지 않으면 다음 B 깨움이 멈춘다. A가 새 결과를 커밋하면 B로 다시 전한다.
+   - A와 B가 같은 도구를 불러 그룹의 `dispatch_one`을 번갈아 울려도, 각자의 과거 진척이나 호출 ID는 새 입력을 만들지 않는다. 두 구성원이 원래 입력을 한 번씩 받으면 그룹이 보류 신호를 낸다.
+   - Gate와 Switch는 받은 원인을 유지한다. 같은 Task의 제출과 판정이 Join을 거치면 둘의 리비전이 함께 전달된다. 독립된 두 Task나 같은 문자열 ID의 Task와 Goal이 하나의 업무로 합쳐지지 않는다.
+   - Goal이 같은 기준으로 돌아왔을 때는 실제로 달라진 측정이나 외부 단계 변경을 따른다. `stalled`를 운영자 알림이나 다른 그룹에 연결하는 것은 패치 작성자가 결정한다.
+
+비어 있는 턴도 실제 종료 사건을 남긴다. 다시 깨울지는 입력 영수증과 새 결과가 결정하므로 홉 수나 경과 시간을 세지 않는다.
 
 ## 7. 내장 유틸 모듈, TOML 형식, 2단계 권한, GraphQL·UI
 

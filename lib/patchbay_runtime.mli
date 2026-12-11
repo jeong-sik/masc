@@ -61,6 +61,7 @@ val carry_file_path :
 (** Why {!emit_trigger} did not route an event. Each leaves
     [<config_root>/patchbay-state.json] as it was. *)
 type emit_refusal =
+  | Task_input_unavailable
   | State_lock_failed  (** Its directory or its lock could not be had. *)
   | State_unreadable  (** It could not be read. *)
   | State_malformed  (** It is not JSON, or not engine state. *)
@@ -90,8 +91,24 @@ val emit_trigger :
     corrupt / unreadable or cannot be persisted atomically, without overwriting
     the file. *)
 
+val receive_committed_task : config:Workspace.config -> Patchbay_task_input.committed -> (unit, emit_error) result
+(** Transfer the original Task source to the engine once, before domain acknowledgement. *)
+
+val retry_pending_deliveries : config:Workspace.config -> (unit, emit_error) result
+(** Offer durable routing obligations to their receiver outside the engine
+    lock. A recorded but unconfirmed action is reconciled by identity. *)
+
+val emit_goal_row :
+  config:Workspace.config -> now:float -> ?goal_input:Patchbay_goal_input.t -> Patchbay_signal.trigger_envelope ->
+  (Patchbay_engine.dispatched_effect list, emit_error) result
+(** The sequential Goal ledger producer's entrypoint. The last routed row and
+    its pending deliveries commit together before its separate cursor is acknowledged. *)
+
+val on_group_membership_changed : config:Workspace.config -> unit
+(** Reconsider durable group inputs after an authoritative membership change. *)
+
 val on_keeper_idle :
-  config:Workspace.config -> ?now:float -> keeper_name:string -> unit -> unit
+  config:Workspace.config -> ?now:float -> ?causes:Patchbay_signal.causal_root list -> keeper_name:string -> unit -> unit
 (** Drain at most one eligible pending work-stealing inbox item for
     [keeper_name]'s resolved group via
     {!Patchbay_engine.drain_group_on_member_idle}, persisting the updated state
@@ -105,8 +122,8 @@ val chain_task_transition :
   Workspace.config ->
   Workspace_hooks.task_observation ->
   unit
-(** [chain_task_transition prev] is the Task observer {!install} puts in
-    place of [prev]: it runs [prev], then routes the move. A cable into a
+(** [chain_task_transition prev] observes a committed move, runs [prev], then
+    offers its durable routing obligations. A cable into a
     group's [route_owner] jack goes to the performer the move's [to_status]
     names, not to the one the backlog names when the move is observed. *)
 
@@ -126,8 +143,7 @@ val chain_task_created :
 
 val install : unit -> unit
 (** Idempotently chain workspace lifecycle hooks
-    ({!Workspace_hooks.observe_task_fn} with
-    {!chain_task_transition}, {!Workspace_hooks.observe_task_created_fn} with
+    ({!Workspace_hooks.prepare_task_publication_fn}, {!Workspace_hooks.observe_task_created_fn} with
     {!chain_task_created},
     {!Workspace_hooks.verification_notify_verdict_fn}) preserving any previously
     installed hooks first, register the {!Tool_dispatch} dispatch observer, and
@@ -157,6 +173,40 @@ type started_turn
     pending. Only that turn holds it, so a restart drops it and the receipts
     stay pending (stages RFC §7.7). *)
 
+val with_turn_causality : keeper_name:string -> (unit -> 'a) -> 'a
+(** Bind the concrete invocation across prompt construction and tool dispatch. *)
+
+val with_selected_turn_causality :
+  keeper_name:string -> Keeper_event_queue_state.pending_selection list -> (unit -> 'a) -> 'a
+(** Preserve actual dispatch intake even if the turn fails before its first prompt. *)
+
+type tool_source_route =
+  | Admit_tool_source of Patchbay_signal.trigger_envelope
+  | Admit_code_tool_source of { turn_ref : string; event : Patchbay_signal.trigger_envelope }
+  | Tool_source_awaiting_evidence
+type tool_source_observer = observed_at:float -> Patchbay_signal.trigger_envelope -> tool_source_route
+val set_tool_source_observer : started_turn -> tool_source_observer -> unit
+(** Called by the originating active turn on a subscribed tool outcome before
+    routing. An awaiting outcome has its own durable evidence obligation. *)
+
+val observe_measurement_work : Goal_measurement.work_notice -> unit
+(** The primary Goal writer feeds its exact prepared and committed witnesses here. *)
+val required_measurement_work : started_turn -> Patchbay_causes.Measurement.t list
+val required_board_work : started_turn -> Board_work_ref.t list
+val required_task_revision : started_turn -> int option
+val started_by_active_cable : started_turn -> bool
+val turn_has_committed_progress : started_turn -> bool
+val record_turn_progress : started_turn -> event_id:string -> revision_digest:string -> unit
+
+val record_committed_progress :
+  keeper_name:string -> event_id:string -> revision_digest:string -> unit
+(** Record an attributable committed output in the invocation that produced it. *)
+
+val on_keeper_turn_started_with_sources :
+  config:Workspace.config -> keeper_name:string -> turn:Ids.Turn_ref.t ->
+  Keeper_event_queue_state.pending_selection list -> started_turn * string option
+(** Use the exact queue selections the provider dispatch admitted. *)
+
 val on_keeper_turn_started :
   config:Workspace.config ->
   keeper_name:string ->
@@ -173,6 +223,21 @@ val on_keeper_turn_started :
     reading it raised, which is logged. [Eio.Cancel.Cancelled] propagates.
     Carry never reserves a wake. *)
 
+type closed_turn = { observed_at : float; event : Patchbay_signal.trigger_envelope; required_task : int option; required_board : Board_work_ref.t list; required_measurements : Patchbay_causes.Measurement.t list }
+type close_route = Closure_admitted of closed_turn | Closure_awaiting_source
+
+val prepare_turn_closure :
+  now:float -> keeper_name:string -> started:started_turn option -> closed_turn
+val admit_turn_closure : config:Workspace.config -> ?code_turn_ref:string -> closed_turn -> (unit, emit_error) result
+val on_keeper_turn_finished_with :
+  config:Workspace.config ->
+  keeper_name:string ->
+  started:started_turn option ->
+  outcome:Keeper_transition_audit.completed_turn_outcome option ->
+  publish:(closed_turn -> close_route) -> unit
+(** A parked closure defers its all-idle pulse. The group may still dispatch
+    independent pending work to its idle member. *)
+
 val on_keeper_turn_finished :
   config:Workspace.config ->
   keeper_name:string ->
@@ -183,12 +248,11 @@ val on_keeper_turn_finished :
     with its config, what {!on_keeper_turn_started} returned for it ([None]
     when it ended before building its first request) and its outcome.
 
-    When {!install} has run and an Eio root switch is live, first forks a
-    fiber that yields, emits [Turn_closed] and calls {!on_keeper_idle} with
-    the registered config of [config]'s workspace. The [Turn_closed] event's
-    id is the turn's ref when [started] is [Some], and a minted one
-    otherwise. That part is skipped when
-    uninstalled, shutting down, or the workspace is not the registered one.
+    With an installed workspace and a live root switch, the caller first
+    persists [Turn_closed] with the causal revision observed at close. Source
+    routing, delivery and group-idle inspection run on the root switch. The
+    turn ref identifies a started turn. A turn ending before prompt
+    construction receives an independent event identity.
 
     Then, on the calling fiber, marks the receipts [started] names consumed
     when [outcome] is [Some Turn_substantive]. Any other outcome, or none,
@@ -196,3 +260,22 @@ val on_keeper_turn_finished :
     turn's first request was built. The Keeper's next turn reads the carry
     file after this returns. A settle that fails is logged and leaves the
     receipts pending. [Eio.Cancel.Cancelled] propagates. *)
+
+type code_source_resolution =
+  | Code_proven_empty
+  | Code_produced of Patchbay_signal.causal_root list
+  | Code_waiting of Patchbay_code_obligation.unresolved list
+  | Code_unattestable of Patchbay_code_obligation.unresolved list
+val park_code_source :
+  config:Workspace.config -> closed_turn -> Patchbay_code_obligation.t ->
+  (unit, emit_error) result
+val pending_code_sources :
+  config:Workspace.config -> (Patchbay_engine.pending_code_source list, emit_error) result
+val resolve_code_source :
+  config:Workspace.config -> expected:Patchbay_engine.pending_code_source ->
+  code_source_resolution -> (unit, emit_error) result
+(** Compare the exact pending row, then discharge and enqueue a proven closure
+    in one engine-state write. External observations occur before this call. *)
+val install_code_source_recovery : (config:Workspace.config -> unit) -> unit
+(** The hook schedules recovery outside the engine lock; ordinary FIFO intake
+    and receiver handoff continue independently. *)

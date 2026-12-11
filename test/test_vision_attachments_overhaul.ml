@@ -1113,7 +1113,8 @@ let test_board_attachments_roundtrip_and_dashboard_projection () =
   let post_id = Board.Post_id.of_string "p-att-test-1" |> Result.get_ok in
   let author = Board.Agent_id.of_string "alice" |> Result.get_ok in
   let make_post attachment_ids : Board.post =
-    { id = post_id
+    { patchbay_work = None
+    ; id = post_id
     ; author
     ; title = "Visual report"
     ; body = "See attached screenshot"
@@ -1164,7 +1165,8 @@ let test_board_attachments_roundtrip_and_dashboard_projection () =
    | other -> failf "expected 1 dashboard post attachment, got %s" (Yojson.Safe.to_string other));
 
   let comment : Board.comment =
-    { id = Board.Comment_id.generate ()
+    { patchbay_work = None
+    ; id = Board.Comment_id.generate ()
     ; post_id
     ; parent_id = None
     ; author

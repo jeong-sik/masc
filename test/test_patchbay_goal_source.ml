@@ -86,14 +86,14 @@ let end_cursor = function
   | Source.Row _ -> fail "expected the end of the ledger"
 
 let next_row = function
-  | Source.Row { row; after } -> row, after
+  | Source.Row { row; after; _ } -> row, after
   | Source.End _ -> fail "expected a row"
 
 let is_phase_row (row : Row.ledger_row) =
   match row.recorded with
   | Row.Phase_recorded _ -> true
   | Row.Created_recorded | Row.Updated_recorded | Row.Edited_recorded
-  | Row.Proof_reopened_recorded | Row.Measured_recorded | Row.Criterion_reviewed_recorded _ ->
+  | Row.Proof_reopened_recorded | Row.Measured_recorded _ | Row.Criterion_reviewed_recorded _ ->
     false
 
 (* {1 Reading} *)
@@ -128,7 +128,7 @@ let test_each_step_reads_the_next_row () = with_workspace (fun config ->
      check bool "keeper" true (actor_kind = Row.Keeper_actor);
      check string "actor id" "keeper-a" actor_id
    | Row.Created_recorded | Row.Updated_recorded | Row.Edited_recorded
-   | Row.Proof_reopened_recorded | Row.Measured_recorded | Row.Criterion_reviewed_recorded _ ->
+   | Row.Proof_reopened_recorded | Row.Measured_recorded _ | Row.Criterion_reviewed_recorded _ ->
      fail "expected the phase row");
   check cursor_testable "the cursor holds the row's line and stands after it"
     (Cursor.after_line ~position:(length config) (last_line config)) after;
@@ -266,7 +266,7 @@ let test_rows_read_back_as_the_store_writes_them () = with_workspace (fun config
     [ "review-1", Row.Deferred; "review-2", Row.Superseded ];
   let rec rows cursor acc =
     match read config (Some cursor) with
-    | Source.Row { row; after } -> rows after (row :: acc)
+    | Source.Row { row; after; _ } -> rows after (row :: acc)
     | Source.End _ -> List.rev acc in
   let describe (row : Row.ledger_row) =
     match row.recorded with
@@ -284,7 +284,7 @@ let test_rows_read_back_as_the_store_writes_them () = with_workspace (fun config
          | Row.Review_viable -> "viable" | Row.Review_needs_revision -> "needs_revision"
          | Row.Review_deferred -> "deferred" | Row.Review_superseded -> "superseded")
     | Row.Updated_recorded -> "updated" | Row.Edited_recorded -> "edited"
-    | Row.Proof_reopened_recorded -> "proof_reopened" | Row.Measured_recorded -> "measured" in
+    | Row.Proof_reopened_recorded -> "proof_reopened" | Row.Measured_recorded _ -> "measured" in
   check (list string) "every row, in order"
     [ "created"; "phase paused by service:ci"; "reviewed at paused: deferred"
     ; "reviewed at paused: superseded" ]
@@ -293,7 +293,7 @@ let test_rows_read_back_as_the_store_writes_them () = with_workspace (fun config
 (* {1 Routing} *)
 
 let phase_row ?(goal_id = "goal-1") event_id (phase : Goal_phase.t) ~revision (actor_kind, actor_id) =
-  { Row.event_id; goal_id
+  { Row.event_id; goal_id; measurement_work = None
   ; recorded = Row.Phase_recorded { phase; criterion_revision = revision; actor_kind; actor_id } }
 
 let signal_of (routed : Source.routed) =
@@ -314,7 +314,7 @@ let remembered (routed : Source.routed) =
 let outside event_id = { Source.no_memory with outside_move = Some event_id }
 
 let review_row ?(goal_id = "goal-1") event_id ~revision outcome =
-  { Row.event_id; goal_id
+  { Row.event_id; goal_id; measurement_work = None
   ; recorded = Row.Criterion_reviewed_recorded
         { phase = Goal_phase.Executing; criterion_revision = revision; outcome } }
 
@@ -377,12 +377,12 @@ let test_a_criterion_review_rings_with_its_goal_revision () =
 let test_rows_the_producer_reads_past () =
   List.iter (fun (recorded, label) ->
       let routed = Source.route ~memory:(outside "outside-0")
-          { Row.event_id = label; goal_id = "goal-1"; recorded } in
+          { Row.event_id = label; goal_id = "goal-1"; recorded; measurement_work = None } in
       check bool (label ^ " rings nothing") true (Option.is_none routed.signal);
       check (option string) (label ^ " keeps the outside move") (Some "outside-0")
         (remembered routed).outside_move)
     [ Row.Created_recorded, "created"; Row.Updated_recorded, "updated"; Row.Edited_recorded, "edited"
-    ; Row.Proof_reopened_recorded, "proof_reopened"; Row.Measured_recorded, "measured" ]
+    ; Row.Proof_reopened_recorded, "proof_reopened"; Row.Measured_recorded {criterion_revision="r1"; observed_value="1"; evidence="note:one"}, "measured" ]
 
 (* Moves inside the loop that come back to a phase give it the digest it had;
    an outside resume and a new criterion revision give it a new one. *)

@@ -70,7 +70,6 @@ let equal_goal_phase a b =
   String.equal (goal_phase_to_string a) (goal_phase_to_string b)
 
 type trigger_fact =
-  | Turn_opened
   | Tool_called of { tool_name : string }
   | Tool_succeeded of { tool_name : string }
   | Tool_failed of { tool_name : string }
@@ -84,16 +83,13 @@ type trigger_fact =
       verdict : verdict;
       producer : string option;
     }
-  | Artifact_published
   | Addon_output_committed of { output_id : string }
   | Addon_action_completed of { action_id : string }
   | Group_all_idle
   | Patch_stalled
   | Barrier_released
-  | Quorum_settled
 
 let trigger_fact_to_string = function
-  | Turn_opened -> "turn_opened"
   | Tool_called { tool_name } -> "tool_called:" ^ tool_name
   | Tool_succeeded { tool_name } -> "tool_succeeded:" ^ tool_name
   | Tool_failed { tool_name } -> "tool_failed:" ^ tool_name
@@ -107,7 +103,6 @@ let trigger_fact_to_string = function
   | Goal_criterion_reviewed -> "goal_criterion_reviewed"
   | Verification_verdict { verdict; producer = _ } ->
       "verification_verdict:" ^ verdict_to_string verdict
-  | Artifact_published -> "artifact_published"
   | Addon_output_committed { output_id } ->
       "addon_output_committed:" ^ output_id
   | Addon_action_completed { action_id } ->
@@ -115,7 +110,6 @@ let trigger_fact_to_string = function
   | Group_all_idle -> "group_all_idle"
   | Patch_stalled -> "patch_stalled"
   | Barrier_released -> "barrier_released"
-  | Quorum_settled -> "quorum_settled"
 
 let trigger_fact_of_string raw =
   let head, name =
@@ -126,7 +120,6 @@ let trigger_fact_of_string raw =
           Some (String.sub raw (at + 1) (String.length raw - at - 1)) )
   in
   match (head, name) with
-  | "turn_opened", None -> Some Turn_opened
   | "tool_called", Some tool_name -> Some (Tool_called { tool_name })
   | "tool_succeeded", Some tool_name -> Some (Tool_succeeded { tool_name })
   | "tool_failed", Some tool_name -> Some (Tool_failed { tool_name })
@@ -146,7 +139,6 @@ let trigger_fact_of_string raw =
       Option.map
         (fun verdict -> Verification_verdict { verdict; producer = None })
         (verdict_of_string verdict)
-  | "artifact_published", None -> Some Artifact_published
   | "addon_output_committed", Some output_id ->
       Some (Addon_output_committed { output_id })
   | "addon_action_completed", Some action_id ->
@@ -154,8 +146,10 @@ let trigger_fact_of_string raw =
   | "group_all_idle", None -> Some Group_all_idle
   | "patch_stalled", None -> Some Patch_stalled
   | "barrier_released", None -> Some Barrier_released
-  | "quorum_settled", None -> Some Quorum_settled
   | _, (None | Some _) -> None
+
+type cable_visit = Patchbay_task_input.cable_visit = { patch_id : string; cable_id : string; recipient : string }
+type causal_root = Patchbay_task_input.causal_root = { root_event_id : string; revision_digest : string; visits : cable_visit list }
 
 type trigger_envelope = {
   event_id : string;
@@ -164,6 +158,7 @@ type trigger_envelope = {
   fact : trigger_fact;
   refs : FC.payload_ref list;
   actor : string option;
+  causes : causal_root list;
 }
 
 type gate_condition =
@@ -250,7 +245,6 @@ let out_port_of_goal_phase = function
   | Goal_blocked -> FC.Out_goal_blocked
 
 let out_ports_of_fact = function
-  | Turn_opened | Quorum_settled -> []
   | Tool_called _ -> [ FC.Out_tool_called ]
   | Tool_succeeded _ -> [ FC.Out_tool_succeeded ]
   | Tool_failed _ -> [ FC.Out_tool_failed ]
@@ -268,7 +262,6 @@ let out_ports_of_fact = function
       [ FC.Out_verdict_approved ]
   | Verification_verdict { verdict = Verdict_rejected; producer = _ } ->
       [ FC.Out_verdict_rejected ]
-  | Artifact_published -> [ FC.Out_artifact_published ]
   | Addon_output_committed { output_id } -> [ FC.Out_addon_output output_id ]
   | Addon_action_completed { action_id } ->
       [ FC.Out_addon_action_completed action_id ]
@@ -278,12 +271,11 @@ let out_ports_of_fact = function
 
 let is_patch_stalled = function
   | Patch_stalled -> true
-  | Turn_opened | Tool_called _ | Tool_succeeded _ | Tool_failed _
+  | Tool_called _ | Tool_succeeded _ | Tool_failed _
   | Turn_closed | Task_submitted | Task_created | Task_transitioned _
   | Goal_phase_changed _ | Goal_criterion_reviewed
-  | Verification_verdict _ | Artifact_published | Addon_output_committed _
-  | Addon_action_completed _ | Group_all_idle | Barrier_released
-  | Quorum_settled ->
+  | Verification_verdict _ | Addon_output_committed _
+  | Addon_action_completed _ | Group_all_idle | Barrier_released ->
       false
 
 let out_port_matches_fact port fact =
@@ -310,9 +302,9 @@ let keeper_and_group_addrs ~groups_of_keeper raw_keeper =
       :: List.map (fun gid -> FC.Mod_group gid) (groups_of_keeper keeper_name)
   | Ok
       ( FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
-      | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
-      | FC.Mod_connector _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_artifacts
-      | FC.Mod_candle | FC.Mod_utility _ )
+      | FC.Mod_fusion _ | FC.Mod_board _
+ | FC.Mod_addon _ | FC.Mod_tool _
+ | FC.Mod_utility _ )
   | Error _ ->
       []
 
@@ -325,8 +317,8 @@ let heard_source_kind = function
   | FC.Mod_tasks -> Patchbay_heard_at_laws.SK_Tasks
   | FC.Mod_verifier -> Patchbay_heard_at_laws.SK_Verifier
   | FC.Mod_keeper _ -> Patchbay_heard_at_laws.SK_Keeper
-  | FC.Mod_group _ | FC.Mod_fusion _ | FC.Mod_schedule _ | FC.Mod_connector _
-  | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_artifacts | FC.Mod_candle
+  | FC.Mod_group _ | FC.Mod_fusion _
+  | FC.Mod_addon _ | FC.Mod_tool _
   | FC.Mod_utility _ -> Patchbay_heard_at_laws.SK_Other
 ;;
 
@@ -337,10 +329,9 @@ let heard_fact_class = function
       Patchbay_heard_at_laws.FK_Verification_verdict
   | Turn_closed -> Patchbay_heard_at_laws.FK_Turn_closed
   | Patch_stalled -> Patchbay_heard_at_laws.FK_Patch_stalled
-  | Turn_opened | Tool_called _ | Tool_succeeded _ | Tool_failed _
-  | Task_transitioned _ | Goal_phase_changed _ | Goal_criterion_reviewed
-  | Artifact_published | Addon_output_committed _ | Addon_action_completed _
-  | Group_all_idle | Barrier_released | Quorum_settled -> Patchbay_heard_at_laws.FK_Other
+  | Tool_called _ | Tool_succeeded _ | Tool_failed _
+  | Task_transitioned _ | Goal_phase_changed _ | Goal_criterion_reviewed | Addon_output_committed _ | Addon_action_completed _
+  | Group_all_idle | Barrier_released -> Patchbay_heard_at_laws.FK_Other
 ;;
 
 let heard_keeper_ref (env : trigger_envelope) =
@@ -349,14 +340,14 @@ let heard_keeper_ref (env : trigger_envelope) =
   | FC.Mod_verifier -> (
       match env.fact with
       | Verification_verdict { producer; _ } -> producer
-      | Turn_opened | Tool_called _ | Tool_succeeded _ | Tool_failed _
+      | Tool_called _ | Tool_succeeded _ | Tool_failed _
       | Turn_closed | Task_submitted | Task_created | Task_transitioned _
-      | Goal_phase_changed _ | Goal_criterion_reviewed | Artifact_published
+      | Goal_phase_changed _ | Goal_criterion_reviewed
       | Addon_output_committed _ | Addon_action_completed _ | Group_all_idle
-      | Patch_stalled | Barrier_released | Quorum_settled -> None)
+      | Patch_stalled | Barrier_released -> None)
   | FC.Mod_goal _ | FC.Mod_board _ | FC.Mod_keeper _ | FC.Mod_group _
-  | FC.Mod_fusion _ | FC.Mod_schedule _ | FC.Mod_connector _
-  | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_artifacts | FC.Mod_candle
+  | FC.Mod_fusion _
+  | FC.Mod_addon _ | FC.Mod_tool _
   | FC.Mod_utility _ -> None
 ;;
 
@@ -385,8 +376,8 @@ let heard_at ~groups_of_keeper (env : trigger_envelope) =
                   (fun gid -> FC.Mod_group gid)
                   (groups_of_keeper keeper_name))
       | FC.Mod_goal _ | FC.Mod_board _ | FC.Mod_tasks | FC.Mod_verifier
-  | FC.Mod_group _ | FC.Mod_fusion _ | FC.Mod_schedule _ | FC.Mod_connector _
-  | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_artifacts | FC.Mod_candle
+  | FC.Mod_group _ | FC.Mod_fusion _
+  | FC.Mod_addon _ | FC.Mod_tool _
   | FC.Mod_utility _ -> [ env.source ])
   | Patchbay_heard_at_laws.HS_Source_and_keeper_groups -> (
       let keeper = heard_keeper_ref env in
@@ -404,11 +395,11 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       match env.fact with
       | Verification_verdict { verdict = actual; producer = _ } ->
           equal_verdict expected actual
-      | Turn_opened | Tool_called _ | Tool_succeeded _ | Tool_failed _
+      | Tool_called _ | Tool_succeeded _ | Tool_failed _
       | Turn_closed | Task_submitted | Task_created | Task_transitioned _
-      | Goal_phase_changed _ | Goal_criterion_reviewed | Artifact_published | Addon_output_committed _
+      | Goal_phase_changed _ | Goal_criterion_reviewed | Addon_output_committed _
       | Addon_action_completed _ | Group_all_idle | Patch_stalled
-      | Barrier_released | Quorum_settled ->
+      | Barrier_released ->
           false)
   | Filter_tool_name expected -> (
       match env.fact with
@@ -416,11 +407,11 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Tool_succeeded { tool_name }
       | Tool_failed { tool_name } ->
           String.equal expected tool_name
-      | Turn_opened | Turn_closed | Task_submitted | Task_created
+      | Turn_closed | Task_submitted | Task_created
       | Task_transitioned _
-      | Goal_phase_changed _ | Goal_criterion_reviewed | Verification_verdict _ | Artifact_published
+      | Goal_phase_changed _ | Goal_criterion_reviewed | Verification_verdict _
       | Addon_output_committed _ | Addon_action_completed _ | Group_all_idle
-      | Patch_stalled | Barrier_released | Quorum_settled ->
+      | Patch_stalled | Barrier_released ->
           false)
   | Filter_goal_id expected ->
       List.exists
@@ -565,8 +556,8 @@ let validate_tool_filter (cable : cable) =
   | ( FC.Mod_tool _,
       (Filter_any | Filter_verdict _ | Filter_goal_id _ | Filter_has_ref _) )
   | ( ( FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
-      | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
-      | FC.Mod_connector _ | FC.Mod_addon _ | FC.Mod_artifacts | FC.Mod_candle
+      | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _
+ | FC.Mod_addon _
       | FC.Mod_utility _ ),
       ( Filter_any | Filter_verdict _ | Filter_tool_name _ | Filter_goal_id _
       | Filter_has_ref _ ) ) ->
@@ -630,3 +621,17 @@ let validate_graph ~patch_id ~utilities ~cables =
   match utility_errors @ cable_id_errors @ cable_errors @ cycle_errors with
   | [] -> Ok ()
   | errors -> Error errors
+
+let merge_causal_roots roots =
+  let module Roots = Map.Make (struct
+    type t = string * string
+    let compare = Stdlib.compare
+  end) in
+  List.fold_left (fun merged (root:causal_root) ->
+    let key = root.root_event_id,root.revision_digest in
+    let visits = match Roots.find_opt key merged with
+      | None -> root.visits
+      | Some previous -> previous.visits @ root.visits in
+    Roots.add key {root with visits=List.sort_uniq Stdlib.compare visits} merged)
+    Roots.empty roots
+  |> Roots.bindings |> List.map snd

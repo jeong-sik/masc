@@ -1,0 +1,42 @@
+type cable_visit = { patch_id : string; cable_id : string; recipient : string } [@@deriving yojson, show]
+type causal_root = { root_event_id : string; revision_digest : string; visits : cable_visit list } [@@deriving yojson, show]
+let text s = String.trim s <> ""
+let unique values = List.compare_lengths values (List.sort_uniq Stdlib.compare values) = 0
+let valid_root root =
+  text root.root_event_id && text root.revision_digest && unique root.visits
+  && List.for_all (fun v -> Result.is_ok (Patchbay_first_class.validate_slug v.patch_id)
+                    && text v.cable_id && text v.recipient) root.visits
+let roots_to_yojson roots = `List (List.map causal_root_to_yojson roots)
+let roots_of_yojson = function
+  | `List rows ->
+      let rec loop acc = function
+        | [] -> if unique acc then Ok (List.rev acc) else Error "duplicate causal root"
+        | raw :: rest ->
+            (match causal_root_of_yojson raw with
+             | Ok root when valid_root root -> loop (root :: acc) rest
+             | Ok _ -> Error "invalid cable visit or causal root identity"
+             | Error detail -> Error detail) in
+      loop [] rows
+  | _ -> Error "causal roots must be an array"
+
+module Measurement = struct
+  type resolution = Recorded | Aborted
+  type t = {
+    measurement_id : string; goal_id : string; keeper : string;
+    turn : Ids.Turn_ref.t; revision : string; prior_roots : causal_root list; store_revision : int;
+  }
+  let to_yojson w =
+    `Assoc ["measurement_id", `String w.measurement_id; "goal_id", `String w.goal_id;
+            "keeper", `String w.keeper; "turn", Ids.Turn_ref.to_yojson w.turn; "revision", `String w.revision;
+            "prior_roots", roots_to_yojson w.prior_roots; "store_revision", `Int w.store_revision]
+  let of_yojson = function
+    | `Assoc members ->
+      (match List.sort (fun (a,_) (b,_) -> String.compare a b) members with
+       | ["goal_id",`String goal_id; "keeper",`String keeper; "measurement_id",`String measurement_id;
+          "prior_roots",raw_roots; "revision",`String revision; "store_revision",`Int store_revision; "turn",raw_turn]
+         when store_revision > 0 && List.for_all text [goal_id;keeper;measurement_id;revision] ->
+         Result.bind (roots_of_yojson raw_roots) (fun prior_roots ->
+           Result.map (fun turn -> {measurement_id;goal_id;keeper;turn;revision;prior_roots;store_revision}) (Ids.Turn_ref.of_yojson raw_turn))
+       | _ -> Error "invalid pending Goal measurement witness")
+    | _ -> Error "expected a Goal measurement witness object"
+end

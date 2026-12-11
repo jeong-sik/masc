@@ -65,6 +65,7 @@ val read_backlog_observation_r : Workspace_utils_backend_setup.config ->
     the primary backlog is unreadable. *)
 val read_backlog : Workspace_utils_backend_setup.config -> Masc_domain.backlog
 val write_backlog :
+  ?after_primary_commit:(unit -> unit) ->
   ?after_commit:(unit -> unit) ->
   Workspace_utils_backend_setup.config ->
   Masc_domain.backlog ->
@@ -106,6 +107,7 @@ val announce_committed : Workspace_utils_backend_setup.config -> unit
     committed. The Goal link store calls it at its own commit boundary. *)
 
 val write_backlog_result :
+  ?after_primary_commit:(unit -> unit) ->
   ?after_commit:(unit -> unit) ->
   Workspace_utils_backend_setup.config ->
   Masc_domain.backlog ->

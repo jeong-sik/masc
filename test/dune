@@ -2430,7 +2430,7 @@
 (test
  (name test_schedule_consumer_dispatch)
  (modules test_schedule_consumer_dispatch)
- (libraries masc_test_deps masc_schedule masc_server))
+ (libraries masc_test_deps masc_schedule masc_server masc.patchbay))
 
 (test
  (name test_server_dashboard_http_schedule_actions)
@@ -2615,6 +2615,7 @@
 (include stanzas/test_board_deletion_recovery.inc)
 (include stanzas/test_board_comments_source.inc)
 (include stanzas/test_board_comment_admission.inc)
+(include stanzas/test_patchbay_board_commits.inc)
 (include stanzas/test_board_post_policy_admission.inc)
 (include stanzas/test_board_target_admission.inc)
 (include stanzas/test_board_cleanup_admission.inc)
@@ -5584,7 +5585,7 @@
 (test
  (name test_patchbay_runtime)
  (modules test_patchbay_runtime)
- (libraries masc_test_deps masc.patchbay masc.patchbay_stage masc_schedule))
+ (libraries masc_test_deps masc.patchbay masc.patchbay_task_input masc.patchbay_stage masc_schedule goal_measure_fixture masc.patchbay_causes))
 
 
 (rule
@@ -5593,3 +5594,5 @@
  (action (run python3 -I %{dep:../scripts/tests/test_mcp_http_wire.py})))
 (include stanzas/test_runtime_standing_laws.inc)
 (include stanzas/test_runtime_standing_projection.inc)
+
+(include stanzas/test_keeper_code_progress.inc)

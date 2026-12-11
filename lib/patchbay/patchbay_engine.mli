@@ -4,9 +4,8 @@
     - [Gate] (VCA) and [Switch] utility evaluation
     - 4 polyphonic Group [In] jacks ([dispatch_one] + durable work-stealing
       inbox, [route_owner], [broadcast], [quorum:k]) with [exclude_actor]
-    - Dual-point Sample & Hold revision-advance feedback guard (per-cable check
-      at [step_trigger] + turn-boundary check at [evaluate_turn_feedback]) with
-      automatic [out.stalled] escape and zero numeric hop caps
+    - Wake-time feedback detection on the actual cable, Keeper and admitted
+      source revisions, with one [out.stalled] edge per held value
     - Strict JSON state serialization ([state_to_yojson] / [state_of_yojson]). *)
 
 type member_status =
@@ -31,14 +30,45 @@ type group_inbox_item = {
 type act_authority =
   | Operator_declared
 
+type cable_ref = { ref_patch_id : string; ref_cable_id : string }
+
+type wake_receipt = {
+  primary : cable_ref;
+  also_via : cable_ref list;
+  active_via : cable_ref list;
+  event : Patchbay_signal.trigger_envelope;
+}
+(** One event at one Keeper. [primary] delivered its strongest wake mode.
+    [also_via] names each other cable that delivered it in the routing step. *)
+
+val wake_receipt_to_yojson : wake_receipt -> Yojson.Safe.t
+val wake_receipt_of_yojson : Yojson.Safe.t -> (wake_receipt, string) result
+val wake_cables_to_yojson : wake_receipt -> Yojson.Safe.t
+(** The primary cable followed by every other cable in this receipt. *)
+
+type keeper_wake = {
+  keeper_name : string;
+  wake : Patchbay_first_class.wake_mode;
+  envelope : Patchbay_signal.trigger_envelope;
+  patch_id : string;
+  cable_id : string;
+  also_via : cable_ref list;
+  active_via : cable_ref list;
+}
+
+val receipt_of_wake : keeper_wake -> wake_receipt
+
+val envelope_to_yojson : Patchbay_signal.trigger_envelope -> Yojson.Safe.t
+val envelope_of_yojson : ctx:string -> Yojson.Safe.t -> (Patchbay_signal.trigger_envelope, string) result
+val roots_of_event : Patchbay_signal.trigger_envelope -> Patchbay_signal.causal_root list
+val causal_roots_to_yojson : Patchbay_signal.causal_root list -> Yojson.Safe.t
+val causal_roots_of_yojson : Yojson.Safe.t -> (Patchbay_signal.causal_root list, string) result
+val admitted_causes : keeper_name:string -> active:bool -> wake_receipt -> Patchbay_signal.causal_root list
+(** Snapshot the upstream event(s) at admission. An active wake records the
+    cables through which the event actually reached this recipient. *)
+
 type dispatched_effect =
-  | Wake_keeper of {
-      keeper_name : string;
-      wake : Patchbay_first_class.wake_mode;
-      envelope : Patchbay_signal.trigger_envelope;
-      patch_id : string;
-      cable_id : string;
-    }
+  | Wake_keeper of keeper_wake
   | Enqueued_group_inbox of group_inbox_item
   | Emit_derived_trigger of Patchbay_signal.trigger_envelope
   | Quorum_understaffed of {
@@ -48,6 +78,7 @@ type dispatched_effect =
       cable_id : string;
     }
   | Trigger_addon_refresh of {
+      patch_id : string;
       run_id : string;
       installation_id : string;
       envelope : Patchbay_signal.trigger_envelope;
@@ -80,17 +111,105 @@ type dispatched_effect =
 
 type state
 
+type delivery_target =
+  | Keeper of { name : string; wake : Patchbay_first_class.wake_mode; also_via : cable_ref list; active_via : cable_ref list; due_at : float option }
+  | Addon_refresh of { run_id : string; installation_id : string }
+  | Addon_observation of { run_id : string; installation_id : string; instance_id : string }
+  | Addon_act of {
+      authority : act_authority; run_id : string; installation_id : string;
+      action_id : string; request_id : string; revision_digest : string;
+    }
+  | Fusion of { authority : act_authority; preset : Patchbay_first_class.slug; revision_digest : string }
+
+type delivery_status = Ready | Receiver_refused of string | Awaiting_receipt of string
+
+type pending_delivery = private {
+  id : int;
+  planned_at : float;
+  primary : cable_ref;
+  event : Patchbay_signal.trigger_envelope;
+  target : delivery_target;
+  status : delivery_status;
+}
+
+type source_owner = Owner_in_backlog | Owner_at_event of string option
+type source_order = Independent_source | Commits_task of int | Follows_task of int
+type pending_source = private {
+  sequence : int;
+  order : source_order;
+  required_board : Board_work_ref.t list;
+  required_measurements : Patchbay_causes.Measurement.t list;
+  code_turn_ref : string option;
+  observed_at : float;
+  owner : source_owner;
+  envelope : Patchbay_signal.trigger_envelope;
+}
+val remember_task_output : state -> keeper_name:string -> task_id:string -> revision_digest:string -> state * bool
+val measurement_witnesses : state -> Patchbay_causes.Measurement.t list
+val settle_measurement : state -> (Patchbay_causes.Measurement.t * Patchbay_causes.Measurement.resolution) -> state
+val board_witnesses : state -> Board_work_ref.t list
+val resolve_board_witness : state -> Board_work_ref.t -> confirmed:bool -> state
+val enqueue_source : ?required_measurements:Patchbay_causes.Measurement.t list -> ?required_board:Board_work_ref.t list -> ?order:source_order -> ?code_turn_ref:string -> state -> now:float -> owner:source_owner -> Patchbay_signal.trigger_envelope -> state
+(** [code_turn_ref] associates the observed roots of a code-producing invocation
+    with its durable receiver reservations. A pending or acknowledged delivery
+    counts only for its actual recipient and active cables. The invocation's
+    close and pending source obligations determine the receipt lifetime. *)
+
+val accept_task_input : state -> Patchbay_task_input.committed -> Patchbay_signal.trigger_envelope -> (state, string) result
+val first_source : state -> pending_source option
+val first_ready_source : state -> pending_source option
+val take_source : state -> int -> state option
+(** Remove precisely the current first source; route and stage its deliveries
+    in the same durable state change. *)
+
+type goal_replay = New_event | Already_routed | Identity_conflict
+
+val envelope_to_yojson : Patchbay_signal.trigger_envelope -> Yojson.Safe.t
+val envelope_of_yojson : ctx:string -> Yojson.Safe.t -> (Patchbay_signal.trigger_envelope, string) result
+
+val retain_goal_input : state -> event:Patchbay_signal.trigger_envelope -> Patchbay_goal_input.t -> (state,string) result
+val goal_inputs_for_event : state -> event_id:string -> Patchbay_goal_input.t list
+(** Private custody for the last Goal checkpoint and live engine references.
+    Never serialize these rows through envelope or wake codecs. *)
+val goal_replay : state -> Patchbay_signal.trigger_envelope -> goal_replay
+val stage_deliveries :
+  ?goal_event:Patchbay_signal.trigger_envelope -> now:float ->
+  due_for:(keeper_wake -> float option) ->
+  state -> dispatched_effect list -> state * pending_delivery list
+(** Allocate an identity and freeze the recipient and timing of each external
+    delivery. Engine-local effects already belong to the same state write. *)
+val pending_deliveries : state -> pending_delivery list
+val find_delivery : state -> int -> pending_delivery option
+val settle_delivery : state -> id:int -> delivery_status option -> state
+(** [None] acknowledges custody by the receiver. *)
+
+val bind_refresh_instances : state -> id:int -> string list -> state * pending_delivery list
+(** Replace one refresh discovery with a separate durable request for every
+    selected live instance. Repeating the bind does not change its result. *)
+
 val empty_state : state
+
+type join_subject =
+  | Referenced_subject of Patchbay_first_class.payload_ref_kind * string
+  | Named_subject of string
+  | Event_occurrence of { event_id : string; subject_key : string }
+
+val join_subject : Patchbay_signal.trigger_envelope -> join_subject
+(** A Task or Goal keeps its own typed identity. A pulse with no business
+    reference can fill slots only while routing that occurrence. *)
+
+val active_joins : state -> (string * string * string * string list) list
+(** Patch, utility, subject label and arrived slots for each waiting subject. *)
 
 val join_progress :
   patches:Patchbay_toml.patch_doc list ->
   state ->
   patch_id:string ->
   utility_id:Patchbay_first_class.slug ->
-  subject_key:string ->
+  subject:join_subject ->
   int * int
 (** Return [(arrived_slots, total_declared_slots)] for a [Join] barrier in the
-    enabled patch [patch_id] on [subject_key]. Returns [(0, 0)] when [patch_id]
+    enabled patch [patch_id] on [subject]. Returns [(0, 0)] when [patch_id]
     is absent or disabled, or when [utility_id] is not a declared [Join] in
     that patch. *)
 
@@ -118,13 +237,6 @@ val wake_mode_of_cable :
 (** The extracted [wake_mode] for a cable, so callers and tests compare the
     engine's classifier with [Patchbay_wake_laws] instead of restating it. *)
 
-val last_turn_feedback_digest :
-  state ->
-  patch_id:string ->
-  cable_id:string ->
-  subject_key:string ->
-  string option
-
 val cable_last_activity :
   state ->
   patch_id:string ->
@@ -141,6 +253,12 @@ val heard_at :
   Patchbay_first_class.module_addr list
 (** Ordered deduplicated module addresses where [trigger_envelope] is heard
     ([RFC-patchbay-stages-first-class-modules-across-bays] §2.2). *)
+
+val has_matching_source :
+  patches:Patchbay_toml.patch_doc list ->
+  eval_gate:(Patchbay_signal.gate_condition -> bool) ->
+  rosters:group_roster list ->
+  Patchbay_signal.trigger_envelope -> bool
 
 val step_trigger :
   patches:Patchbay_toml.patch_doc list ->
@@ -160,15 +278,21 @@ val step_trigger :
     & Hold digests. Join barriers and Sample
     & Hold digests are scoped by [patch.id]. [Trigger_addon_act] and
     [Trigger_fusion_deliberate] are emitted only for patches carrying
-    [operator_authority = true] (witnessed by [Operator_declared]). For non-[Patch_stalled] deliveries to a [Keeper],
-    [Group], [Addon], or [Fusion], if the envelope's revision digest equals the Sample &
-    Hold digest already delivered on [(patch.id, cable_id, subject_key)],
-    suppresses duplicate delivery and emits a [Patch_stalled] trigger from
-    [envelope.source], routing it only to [Out_stalled] cables. Incoming or
-    re-injected [Patch_stalled] envelopes are routed strictly with
-    [stalled_only = true] and [allow_stall_route = false], so they match only
-    [Out_stalled] cables (never [Out_all]) and cannot cascade further
-    stalls. *)
+    [operator_authority = true] (witnessed by [Operator_declared]). An active Keeper wake carrying only
+    roots that already visited this cable and Keeper is held. Group dispatch
+    considers each concrete recipient. A new committed root can cross the same
+    cable. The target's [Out_stalled] fires on the transition into the held
+    value. Carry has no active visit and cannot start the escape path. *)
+
+val has_pending_group_inputs : state -> bool
+
+val reconcile_group_inboxes :
+  observed:state -> rosters:group_roster list -> unreadable_members:string list ->
+  ?idle_group:Patchbay_first_class.slug -> now:float -> state -> state
+(** Reconsider entries present before reading the roster. If every possible
+    recipient has already consumed the root, retire its entry and stage the
+    group's stall in the same state. Empty groups and passively carried
+    inputs keep their pending entries. *)
 
 val drain_group_on_member_idle :
   group_id:Patchbay_first_class.slug ->
@@ -182,30 +306,6 @@ val drain_group_on_member_idle :
     {!cable_last_activity} for [(item.patch_id, item.cable_id)] to [Some ts];
     otherwise preserves existing activity unchanged. *)
 
-type feedback_outcome =
-  | Feedback_advance of { next_digest : string }
-  | Feedback_stalled of Patchbay_signal.trigger_envelope
-
-val evaluate_turn_feedback :
-  actor:string ->
-  group_id_opt:Patchbay_first_class.slug option ->
-  patch_id:string ->
-  cable_id:string ->
-  subject_key:string ->
-  consumed_digest:string ->
-  produced_digest_opt:string option ->
-  ?refs:Patchbay_first_class.payload_ref list ->
-  state ->
-  state * feedback_outcome
-(** Evaluate a completed feedback turn without any numeric hop cap:
-    - Advances only when [produced_digest_opt = Some next_digest] is non-blank,
-      differs from [consumed_digest], and differs from the most recent recorded
-      turn-feedback digest for [(patch_id, cable_id, subject_key)] (tracked
-      independently from outbound [step_trigger] Sample & Hold digests).
-    - Otherwise suppresses re-fire and emits [Feedback_stalled] carrying a
-      [Patch_stalled] envelope sourced from [Mod_group gid] (or [Mod_keeper
-      actor] when ungrouped). *)
-
 val state_version : int
 (** The [version] {!state_to_yojson} writes and the only one
     {!state_of_yojson} reads. A state file with another version is an [Error]:
@@ -213,3 +313,17 @@ val state_version : int
 
 val state_to_yojson : state -> Yojson.Safe.t
 val state_of_yojson : Yojson.Safe.t -> (state, string) result
+
+type pending_code_source = {
+  source_event_id : string;
+  required_task : int option;
+  required_board : Board_work_ref.t list;
+  required_measurements : Patchbay_causes.Measurement.t list;
+  observed_at : float;
+  envelope : Patchbay_signal.trigger_envelope;
+  source : Patchbay_code_obligation.t;
+}
+val pending_code_sources : state -> pending_code_source list
+val park_code_source : state -> pending_code_source -> state
+val remove_code_source : state -> source_event_id:string -> state
+val find_code_source : state -> source_event_id:string -> pending_code_source option

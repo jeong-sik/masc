@@ -106,7 +106,8 @@ exclude_actor = false
 
 (* The worker: the arguments of every action it ran, newest first, and a
    barrier its action waits on. *)
-type worker = { calls : Yojson.Safe.t list ref; barrier : unit Eio.Promise.t option ref }
+type worker = { calls : Yojson.Safe.t list ref; barrier : unit Eio.Promise.t option ref;
+                observations : int ref; observation_barrier : unit Eio.Promise.t option ref }
 
 let output : Lane_addon_types.output = { rows = []; coverage = [] }
 
@@ -116,7 +117,10 @@ let backend worker : Runtime.For_testing.backend = {
         await_exit = (fun () -> Eio.Fiber.await_cancel ());
         resolved_image = (match Lane_addon_engine.image_of_inspect Lane_addon_types.Docker ("sha256:" ^ String.make 64 'a') with
           | Ok image -> Some image | Error detail -> Alcotest.fail detail);
-      observe = (fun ~binding:_ ~sources:_ -> Ok output);
+      observe = (fun ~binding:_ ~sources:_ ->
+        incr worker.observations;
+        Option.iter Eio.Promise.await !(worker.observation_barrier);
+        Ok output);
       exported_tools = (fun () -> []);
       call_exported_tool = (fun ~on_result:_ ~on_dispatch:_ ~authorize:_ ~principal:_ ~name:_ ~arguments:_ ->
         Error (Lane_addon_call_context.Transport_error "no exported tools"));
@@ -161,7 +165,7 @@ let live_instance config =
 
 (* A task submission carrying one revision of the task. *)
 let submitted ~task ~revision : Patchbay_signal.trigger_envelope =
-  { event_id = "ev-" ^ task ^ "-" ^ revision
+  { causes = []; event_id = "ev-" ^ task ^ "-" ^ revision
   ; source = Patchbay_first_class.Mod_tasks
   ; subject_key = task
   ; fact = Patchbay_signal.Task_submitted
@@ -235,7 +239,7 @@ let with_chain f =
               ignore (Workspace.init config ~agent_name:(Some "test"));
               Patchbay_runtime.register_active_config config;
               Patchbay_runtime.install ();
-              let worker = { calls = ref []; barrier = ref None } in
+              let worker = { calls = ref []; barrier = ref None; observations = ref 0; observation_barrier = ref None } in
               let reconcile () = ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap) in
               let declare ~enabled =
                 write (Filename.concat directory "composer.toml") (declaration ~enabled);
@@ -318,7 +322,7 @@ let test_a_completion_published_twice_is_delivered_once () =
     let item = List.hd (carried ~config_root) in
     let pointer = member "refs" item |> Yojson.Safe.Util.to_list |> List.hd in
     let again : Patchbay_signal.trigger_envelope =
-      { event_id = text "event_id" item
+      { causes = []; event_id = text "event_id" item
       ; source = Patchbay_first_class.Mod_addon { run_id = "desk"; installation_id = "composer" }
       ; subject_key = text "subject_key" item
       ; fact = Patchbay_signal.Addon_action_completed { action_id = "compose" }
@@ -360,6 +364,238 @@ let test_with_no_live_worker_nothing_is_sent_and_no_receipt_is_written () =
     check int "no action" 0 (List.length !(worker.calls));
     check delivery "no completion" [] (told_reader ~config_root))
 
+let goal_refresh config config_root =
+  write (Filename.concat config_root "patches/refresh.toml")
+    "[patch]\nname=\"Refresh\"\nenabled=true\noperator_authority=false\n\n[[cables]]\nid=\"ask-observation\"\nfrom=\"goal:obs-goal.out.criterion_reviewed\"\nto=\"addon:desk/composer.in.refresh\"\n";
+  let env = Patchbay_producer.envelope (Goal_recorded { event_id="goal-observe-1";
+    goal_id="obs-goal"; move=Criterion_reviewed; revision_digest="revision-1"; actor=None }) in
+  Patchbay_runtime.emit_goal_row ~config ~now:45. env
+  |> Result.map_error Patchbay_runtime.emit_error_to_string |> unwrap |> ignore
+
+let pending config_root =
+  let path = Patchbay_runtime.state_file_path ~config_root in
+  Fs_compat.load_file path |> Yojson.Safe.from_string |> Patchbay_engine.state_of_yojson |> unwrap
+  |> Patchbay_engine.pending_deliveries
+
+let retry config = Patchbay_runtime.retry_pending_deliveries ~config
+  |> Result.map_error Patchbay_runtime.emit_error_to_string |> unwrap
+
+let named_receipts store =
+  let directory = Filename.concat (Lane_addon_store.root store) "observation-requests" in
+  Array.to_list (Sys.readdir directory) |> List.concat_map (fun instance ->
+    let dir = Filename.concat directory instance in
+    Array.to_list (Sys.readdir dir) |> List.filter_map (fun file ->
+      if Filename.check_suffix file ".json" then
+        Some (Fs_compat.load_file (Filename.concat dir file) |> Yojson.Safe.from_string)
+      else None))
+
+let first_observation config instance =
+  let store = Lane_addon_store.of_config config in
+  match (Lane_addon_store.read_binding store ~instance_id:instance |> unwrap).readable with
+  | [json] -> let _, seq, _ = Lane_addon_store.binding_sequence json |> unwrap in seq > 0
+  | [] | _ :: _ :: _ -> false
+
+let test_goal_refresh_survives_both_handoffs () =
+  with_chain (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+    let module E = Patchbay_engine in
+    let module R = Lane_addon_observation_request in
+    let instance = Option.get (live_instance config) in
+    await clock (fun () -> first_observation config instance);
+    let baseline = !(worker.observations) in
+    let store = Lane_addon_store.of_config config in
+    let blocker = Filename.concat (Lane_addon_store.root store) "observation-requests" in
+    write blocker "native receipt directory unavailable";
+    goal_refresh config config_root;
+    let state_path = Patchbay_runtime.state_file_path ~config_root in
+    let committed = Fs_compat.load_file state_path in
+    (match pending config_root with
+     | [{E.target=Addon_observation {instance_id; _}; status=Receiver_refused _; _}] ->
+         check string "engine kept the chosen frozen instance" instance instance_id
+     | _ -> fail "native receiver refused before admission");
+    check int "no worker call before handoff" baseline !(worker.observations);
+    Sys.remove blocker;
+    let hold, release = Eio.Promise.create () in
+    worker.observation_barrier := Some hold;
+    retry config;
+    await clock (fun () -> !(worker.observations) > baseline);
+    let calling = match named_receipts store with
+      | [json] -> json | _ -> fail "expected one native receipt" in
+    let request = text "request_id" calling in
+    retry config;
+    check int "an in-flight retry did not invoke again" (baseline + 1) !(worker.observations);
+    Eio.Promise.resolve release ();
+    await clock (fun () -> match Runtime.offer_named_observation ~config ~instance_id:instance ~request_id:request |> unwrap with
+      | R.Terminal {phase=Observed _;_} -> true
+      | Terminal _ | Waiting_for_worker | Running -> false);
+    retry config;
+    check int "receiver acknowledgement cleared the engine delivery" 0 (List.length (pending config_root));
+    write state_path committed;
+    (* The worker had committed its binding; neither its receipt update nor
+       the engine's acknowledgement survived in this crash image. *)
+    Lane_addon_store.save_observation_request store ~instance_id:instance ~request_id:request calling |> unwrap;
+    retry config;
+    (match Runtime.offer_named_observation ~config ~instance_id:instance ~request_id:request |> unwrap with
+     | R.Terminal {phase=Observed _;_} -> ()
+     | R.Terminal _ | Waiting_for_worker | Running -> fail "the committed observation was lost on recovery");
+    check int "lost engine ack consumed the same native receipt" 0 (List.length (pending config_root));
+    check int "one worker call across both windows" (baseline+1) !(worker.observations))
+
+let test_a_started_observation_with_unknown_outcome_is_not_reissued () =
+  with_chain (fun ~clock ~config ~config_root ~worker ~declare ->
+    let module R = Lane_addon_observation_request in
+    let instance = Option.get (live_instance config) in
+    await clock (fun () -> first_observation config instance);
+    let baseline = !(worker.observations) in
+    let blocker, _ = Eio.Promise.create () in
+    worker.observation_barrier := Some blocker;
+    goal_refresh config config_root;
+    await clock (fun () -> !(worker.observations) > baseline);
+    let store = Lane_addon_store.of_config config in
+    let request = match named_receipts store with [json] -> text "request_id" json | _ -> fail "expected one native receipt" in
+    declare ~enabled:false;
+    await clock (fun () -> Option.is_none (live_instance config));
+    let status = Runtime.offer_named_observation ~config ~instance_id:instance ~request_id:request |> unwrap in
+    (match status with R.Terminal {phase=Outcome_unknown _;_} -> ()
+     | R.Terminal _ | Waiting_for_worker | Running -> fail "expected an indeterminate durable outcome");
+    retry config;
+    check int "a lost worker call is not repeated" (baseline+1) !(worker.observations);
+    check int "the engine can recover the receiver's terminal uncertainty" 0 (List.length (pending config_root)))
+
+let test_one_rotated_goal_row_reaches_both_receivers () =
+  let module E = Patchbay_engine in
+  let module F = Patchbay_fusion_receipt in
+  let module C = Patchbay_goal_source.Cursor in
+  let module O = Lane_addon_observation_request in
+  with_chain (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+    let instance = Option.get (live_instance config) in
+    await clock (fun () -> first_observation config instance);
+    let baseline = !(worker.observations) in
+    let store = Lane_addon_store.of_config config in
+    let masc_dir = Workspace.masc_dir config in
+    let catch_up () = Patchbay_goal_producer.catch_up ~config ()
+      |> Result.map_error Patchbay_goal_producer.error_to_string |> unwrap |> ignore in
+    let actor = Goal_event_row.Person "fixture-operator" in
+    let committed x = Result.map_error Goal_store.write_error_to_string x |> unwrap in
+    let goal, _, _ = Goal_store.upsert_goal_with_events config ~actor ~title:"Receiver custody"
+      ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"evaluate" () |> committed in
+    let flush () = Goal_store.flush_pending_events config |> unwrap in
+    let move action phase =
+      Goal_store.transact_goal config ~goal_id:goal.id
+        ~effects:(fun _ () -> [Goal_event_row.Phase_changed (Public_action {action;by=actor})])
+        (fun current -> Ok ({current with phase}, ())) |> committed |> ignore;
+      flush () in
+    let ledger = Goal_store.goal_events_path config in
+    let last_line () =
+      Fs_compat.load_file ledger |> String.split_on_char '\n' |> List.rev
+      |> function "" :: line :: _ -> line | _ -> fail "missing complete Goal ledger row" in
+    let cursor_path = Patchbay_runtime.goal_producer_file_path ~config_root in
+    let cursor () = Fs_compat.load_file cursor_path |> Yojson.Safe.from_string |> member "cursor"
+      |> C.of_yojson |> unwrap in
+    flush ();
+    catch_up ();
+    move Goal_phase.Public_action.Pause (Goal_phase.Paused Resume_executing);
+    catch_up ();
+    let anchor = last_line () and previous = cursor () in
+    let jack = Patchbay_first_class.(module_addr_to_string (Mod_goal (Specific_goal goal.id))) in
+    let cable id target extra = Printf.sprintf
+      "\n[[cables]]\nid=%S\nfrom=%S\nto=%S\n%s" id (jack ^ ".out.executing") target extra in
+    write (Filename.concat config_root "patches/joint-goal.toml")
+      ("[patch]\nname=\"Goal custody\"\nenabled=true\noperator_authority=true\n"
+       ^ cable "observe" "addon:desk/composer.in.refresh" ""
+       ^ cable "deliberate" "fusion:fixture.in.deliberate" ""
+       ^ cable "notify" "keeper:joint-reader.in.inbox" "wake=\"carry\"\n");
+    let runtime_path = Fusion_config_loader.runtime_toml_path ~base_path:config.base_path in
+    if not (String.starts_with ~prefix:(config.base_path ^ "/") runtime_path) then
+      fail "runtime config must be inside the temporary workspace";
+    write runtime_path "[fusion]\nenabled=true\ndefault_preset=\"fixture\"\n[fusion.presets.fixture]\npanel=[\"model-a\"]\njudge=\"judge-b\"\npanel_system_prompt=\"read evidence\"\njudge_system_prompt=\"decide\"\n";
+    let addon_dir = Filename.concat (Lane_addon_store.root store) "observation-requests" in
+    let fusion_dir = F.receipts_dir ~masc_dir in
+    List.iter (fun path -> write path "receiver cannot claim the request yet") [addon_dir;fusion_dir];
+    move Goal_phase.Public_action.Resume Goal_phase.Executing;
+    let resumed = last_line () in
+    let event_id = (Goal_event_row.ledger_row_of_line resumed |> unwrap).event_id in
+    let relocated = anchor ^ "\n" ^ resumed ^ "\n" in
+    write ledger relocated;
+    check bool "old cursor byte position differs from its relocated predecessor" false
+      (C.equal previous (C.after_line ~position:(String.length anchor + 1) anchor));
+    catch_up ();
+    check bool "cursor reached the actual resumed Goal after finding the old complete row" true
+      (C.equal (C.after_line ~position:(String.length relocated) resumed) (cursor ()));
+    let obligations = pending config_root in
+    check int "both unavailable owners retain an obligation after the cursor advances" 2 (List.length obligations);
+    List.iter (fun (d : E.pending_delivery) ->
+      check string "the selected effect retains the ledger occurrence" event_id d.event.event_id;
+      match d.status with Receiver_refused _ -> () | Ready | Awaiting_receipt _ -> fail "wrong receiver status")
+      obligations;
+    let effect cable_id =
+      List.find (fun (d : E.pending_delivery) -> d.primary.ref_cable_id = cable_id) obligations in
+    let addon = effect "observe" and fusion = effect "deliberate" in
+    check bool "the two delivery obligations have separate engine identities" true (addon.id <> fusion.id);
+    (match addon.target with
+     | Addon_observation {instance_id;_} -> check string "frozen worker instance" instance instance_id
+     | Keeper _ | Addon_refresh _ | Addon_act _ | Fusion _ -> fail "expected named observation");
+    let run_id = match fusion.target with
+      | Fusion {preset;revision_digest;_} -> F.make_request_id ~patch_id:fusion.primary.ref_patch_id
+          ~cable_id:fusion.primary.ref_cable_id ~preset_slug:(Patchbay_first_class.slug_to_string preset)
+          ~subject_key:fusion.event.subject_key ~input_revision_digest:revision_digest |> unwrap
+      | Keeper _ | Addon_refresh _ | Addon_observation _ | Addon_act _ -> fail "expected Fusion obligation" in
+    let carried_event_ids () =
+      let path = Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"joint-reader" |> unwrap in
+      Fs_compat.load_file path |> Yojson.Safe.from_string |> member "items" |> Yojson.Safe.Util.to_list
+      |> List.map (text "event_id") in
+    check (list string) "the third receiver already carries that one event" [event_id] (carried_event_ids ());
+    check int "no additional worker calls while admission is unavailable" baseline !(worker.observations);
+    let state_path = Patchbay_runtime.state_file_path ~config_root in
+    let pre_ack = Fs_compat.load_file state_path in
+    List.iter Sys.remove [addon_dir;fusion_dir];
+    let panel_calls = ref 0 and judge_calls = ref 0 in
+    let module Panel = struct
+      let run ~base_dir:_ ~sw:_ ~net:_ ~groups:_ ~prompt ?on_tool_trace:_ ?on_seat_routes:_ () =
+        incr panel_calls;
+        let refs = Yojson.Safe.from_string prompt |> member "evidence" |> Yojson.Safe.Util.to_list in
+        check (list string) "the panel sees the immutable resumed row" [event_id]
+          (List.map (fun row -> row |> member "record" |> text "event_id") refs);
+        [Fusion_types.Answered {model="model-a";answer="read";usage={input_tokens=1;output_tokens=1}}]
+    end in
+    let module Judge = struct
+      let run ~base_dir:_ ~sw:_ ~net:_ ?max_tokens:_ ?timeout_s:_ ~judge_system_prompt:_ ~judge_model:_
+          ~question:_ ~panel:_ ~web_tools:_ ?tool_trace:_ ?seat_route:_ () =
+        incr judge_calls;
+        Ok ({Fusion_types.consensus=[];contradictions=[];partial_coverage=[];unique_insights=[];blind_spots=[];
+            resolved_answer="confirmed";decision=Answer "confirmed"}, {Fusion_types.input_tokens=1;output_tokens=1})
+      let run_refine ~base_dir:_ ~sw:_ ~net:_ ?max_tokens:_ ?timeout_s:_ ~judge_system_prompt:_ ~judge_model:_
+          ~question:_ ~panel:_ ~prior:_ ~web_tools:_ ?tool_trace:_ ?seat_route:_ () = fail "unexpected refine"
+      let run_meta ~base_dir:_ ~sw:_ ~net:_ ?max_tokens:_ ?timeout_s:_ ~judge_system_prompt:_ ~judge_model:_
+          ~question:_ ~panel:_ ~priors:_ ~web_tools:_ ?tool_trace:_ ?seat_route:_ () = fail "unexpected meta"
+    end in
+    let module Compute = Fusion_orchestrator.For_testing.Make(Panel)(Judge) in
+    Patchbay_fusion_host.For_testing.with_compute Compute.compute_for_patch (fun () ->
+      catch_up ();
+      await clock (fun () -> retry config; pending config_root = []);
+      let request_id = match named_receipts store with
+        | [row] -> text "request_id" row | _ -> fail "expected exactly one durable named observation" in
+      let observed_seq () =
+        match Runtime.offer_named_observation ~config ~instance_id:instance ~request_id |> unwrap with
+        | O.Terminal {phase=Observed seq;_} -> seq
+        | Terminal _ | Running | Waiting_for_worker -> fail "native observation was not committed" in
+      let seq = observed_seq () in
+      let evidence () = Fusion_evidence_store.read_terminal ~masc_dir ~run_id () |> unwrap in
+      let first = evidence () in
+      (match first.record.body with Settled_evidence _ -> ()
+       | Degraded_terminal _ -> fail "the real Fusion owner did not settle the resumed evidence");
+      check int "the current engine snapshot has acknowledged both receivers" 0 (List.length (pending config_root));
+      write state_path pre_ack;
+      check int "the restored engine lost both acknowledgements" 2 (List.length (pending config_root));
+      catch_up ();
+      check int "the original receiver acknowledgements clear both reoffered effects" 0 (List.length (pending config_root));
+      check int "unchanged committed observation sequence after replay" seq (observed_seq ());
+      check string "identical durable Fusion evidence after replay" first.revision_digest (evidence ()).revision_digest;
+      check (list string) "the acknowledged Keeper carry remains unique" [event_id] (carried_event_ids ());
+      check (triple int int int) "named observation, panel and judge were each called once"
+        (1,1,1) (!(worker.observations)-baseline,!panel_calls,!judge_calls);
+      Printf.printf "A10 joint event=%s delivery_addon=%d delivery_fusion=%d cursor_bytes=%d pending_before=2 committed=0 restored=2 after_replay=0 observation_seq=%d observe_calls=%d panel_calls=%d judge_calls=%d carry=1\n%!"
+        event_id addon.id fusion.id (String.length relocated) seq (!(worker.observations)-baseline) !panel_calls !judge_calls))
+
 let () =
   run "Patchbay_addon_act"
     [ ( "in.act",
@@ -373,6 +609,12 @@ let () =
             test_a_completion_published_twice_is_delivered_once
         ; test_case "with no live worker nothing is sent and no receipt is written" `Quick
             test_with_no_live_worker_nothing_is_sent_and_no_receipt_is_written ] )
+    ; ( "goal refresh", [ test_case "a named native observation survives both handoffs" `Quick
+            test_goal_refresh_survives_both_handoffs
+        ; test_case "a started observation with unknown outcome is not reissued" `Quick
+            test_a_started_observation_with_unknown_outcome_is_not_reissued ] )
+    ; ( "joint Goal receivers", [ test_case "a rotated Goal survives both receiver acknowledgements" `Quick
+            test_one_rotated_goal_row_reaches_both_receivers ] )
     ; ( "out.<output_id>",
         [ test_case "a committed observation reaches the cable from its output" `Quick
             test_a_committed_observation_reaches_the_cable_from_its_output ] ) ]

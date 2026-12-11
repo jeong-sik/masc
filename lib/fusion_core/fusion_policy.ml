@@ -410,12 +410,15 @@ let effective_preset ~(policy : t) ~preset ~roster =
    발동 이유 라벨일 뿐 적격성 판정에 쓰이지 않는다.
    size 재검증은 없다 — [find_preset]이 [Validated_preset.t]를 돌려주므로 size는
    타입으로 증명됨. *)
-let decide ~(policy : t)
-    (req : Fusion_types.fusion_request) : Fusion_types.gate_decision =
-  match decide_top_level ~policy ~preset:req.preset with
-  | Error reason -> Fusion_types.Deny reason
+let admit ~policy ~preset ~depth =
+  match decide_top_level ~policy ~preset with
+  | Error _ as err -> err
   | Ok () ->
-    (match req.depth with
-     | Fusion_types.Fusion_depth.Nested ->
-       Fusion_types.Deny Fusion_types.Depth_exceeded
-     | Fusion_types.Fusion_depth.Top -> Fusion_types.Allow req)
+      match depth with
+      | Fusion_types.Fusion_depth.Nested -> Error Fusion_types.Depth_exceeded
+      | Fusion_types.Fusion_depth.Top -> Ok ()
+
+let decide ~(policy : t) (req : Fusion_types.fusion_request) : Fusion_types.gate_decision =
+  match admit ~policy ~preset:req.preset ~depth:req.depth with
+  | Error reason -> Fusion_types.Deny reason
+  | Ok () -> Fusion_types.Allow req

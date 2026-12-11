@@ -14,6 +14,10 @@ let requester = "patchbay_runtime"
 let ledger_mutex = Eio.Mutex.create ()
 let with_ledger f = Eio.Mutex.use_ro ledger_mutex f
 
+let with_request ~config ~masc_dir ~request_id f =
+  let* path = AC.receipt_path ~masc_dir ~request_id in
+  Workspace_utils.with_file_lock config path (fun () -> with_ledger f)
+
 let lane ~(config : Workspace.config) : AD.lane =
   let call operation body =
     Lane_addon_runtime.dispatch ~caller:requester
@@ -43,11 +47,11 @@ let lane ~(config : Workspace.config) : AD.lane =
    action come from the receipt, where the driver's jack also comes from. *)
 let completed_envelope (receipt : AC.chain_receipt)
     ~(output_ref : Patchbay_first_class.payload_ref) =
-  let* digest = AC.hex_digest_of_request_id receipt.request_id in
+  let* event_id = AC.completed_event_id ~request_id:receipt.request_id in
   Ok
     (Patchbay_producer.envelope
        (Patchbay_producer.Addon_action_completed
-          { event_id = "pb-addon-act-" ^ digest
+          { event_id
           ; run_id = receipt.run_id
           ; installation_id = receipt.installation_id
           ; action_id = receipt.action_id
@@ -102,38 +106,31 @@ let guarded ~what f =
         (Printexc.to_string exn)
 
 let advance ~(config : Workspace.config) ~masc_dir ~request_id =
-  with_ledger (fun () ->
+  with_request ~config ~masc_dir ~request_id (fun () ->
       AD.advance_request ~masc_dir ~lane:(lane ~config) ~request_id)
 
-let dispatch_act ~(config : Workspace.config) ~emit (req : AD.request) =
+let accept_act ~(config : Workspace.config) ~emit (req : AD.request) =
   let masc_dir = Workspace.masc_dir config in
   let request_id = req.request_id in
-  guarded ~what:("addon act dispatch request_id=" ^ request_id) (fun () ->
-      match
-        with_ledger (fun () -> AD.dispatch ~masc_dir ~lane:(lane ~config) req)
-      with
-      | Ok (AD.Not_dispatched AD.No_live_instance) ->
-          Log.Keeper.warn
-            "patchbay_addon_host: addon act not sent, no live instance \
-             patch=%s cable=%s target=%s/%s action=%s request_id=%s"
-            req.patch_id req.cable_id req.run_id req.installation_id
-            req.action_id request_id
-      | Ok (AD.Not_dispatched (AD.Ambiguous_instances instance_ids)) ->
-          Log.Keeper.warn
-            "patchbay_addon_host: addon act not sent, %d live instances \
-             patch=%s cable=%s target=%s/%s action=%s request_id=%s"
-            (List.length instance_ids)
-            req.patch_id req.cable_id req.run_id req.installation_id
-            req.action_id request_id
-      | Ok (AD.Dispatched progress) ->
-          conclude ~masc_dir ~emit ~request_id (Ok (Some progress))
-      | Error detail ->
-          (* [Act] may have reached the worker without an answer. Reading its
-             receipt now settles which, and nothing is sent a second time. *)
-          Log.Keeper.warn "patchbay_addon_host: addon act request_id=%s: %s"
-            request_id detail;
-          conclude ~masc_dir ~emit ~request_id
-            (advance ~config ~masc_dir ~request_id))
+  match with_request ~config ~masc_dir ~request_id (fun () ->
+          AD.dispatch ~masc_dir ~lane:(lane ~config) req) with
+  | Ok (AD.Not_dispatched AD.No_live_instance) -> Error "no live add-on instance"
+  | Ok (AD.Not_dispatched (AD.Ambiguous_instances ids)) ->
+      Error ("several live add-on instances: " ^ String.concat ", " ids)
+  | Ok (AD.Dispatched progress) ->
+      conclude ~masc_dir ~emit ~request_id (Ok (Some progress));
+      Ok ()
+  | Error detail ->
+      (* A worker may already hold the action. Reconcile its durable request
+         on retry; the driver never sends Act again for an existing receipt. *)
+      conclude ~masc_dir ~emit ~request_id (advance ~config ~masc_dir ~request_id);
+      Error detail
+
+let dispatch_act ~(config : Workspace.config) ~emit (req : AD.request) =
+  guarded ~what:("addon act dispatch request_id=" ^ req.request_id) (fun () ->
+      match accept_act ~config ~emit req with
+      | Ok () -> ()
+      | Error detail -> Log.Keeper.warn "patchbay_addon_host: addon act request_id=%s: %s" req.request_id detail)
 
 let settle ~(config : Workspace.config) ~emit ~request_id =
   let masc_dir = Workspace.masc_dir config in

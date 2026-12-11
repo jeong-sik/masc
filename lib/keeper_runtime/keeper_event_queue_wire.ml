@@ -233,7 +233,7 @@ let payload_to_yojson = function
       ]
   | Schedule_due sw ->
     `Assoc
-      [ "kind", `String "schedule_due"
+      ([ "kind", `String "schedule_due"
       ; "occurrence_id", `String sw.occurrence_id
       ; "schedule_instance_id", `String sw.schedule_instance_id
       ; "schedule_id", `String sw.schedule_id
@@ -245,7 +245,8 @@ let payload_to_yojson = function
         , match sw.result_delivery with
           | None -> `Null
           | Some channel -> Keeper_continuation_channel.to_yojson channel )
-      ]
+      ] @ (match sw.patchbay with None -> [] | Some receipt ->
+          [ "patchbay", Patchbay_engine.wake_receipt_to_yojson receipt ]))
   | Ask_answered a ->
     `Assoc
       [ "kind", `String "ask_answered"
@@ -525,6 +526,7 @@ let payload_of_yojson json =
       ; "payload_digest"
       ; "title"
       ; "message"
+      ; "patchbay"
       ; "result_delivery"
       ]
     in
@@ -557,6 +559,9 @@ let payload_of_yojson json =
     let* payload_digest = string_field ~context "payload_digest" fields in
     let* title = optional_string_field ~context "title" fields in
     let* message = string_field ~context "message" fields in
+    let* patchbay = match List.assoc_opt "patchbay" fields with
+      | None -> Ok None
+      | Some raw -> Result.map Option.some (Patchbay_engine.wake_receipt_of_yojson raw) in
     let* result_delivery =
       match List.assoc_opt "result_delivery" fields with
       | None | Some `Null -> Ok None
@@ -575,7 +580,7 @@ let payload_of_yojson json =
     in
     Ok
       (Schedule_due
-         { occurrence_id
+         { patchbay; occurrence_id
          ; schedule_instance_id
          ; schedule_id
          ; due_at

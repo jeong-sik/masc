@@ -101,8 +101,13 @@ type dispatched_effect =
       cable_id : string;
     }
 
+type evidence_recipient = Public_input | Unregistered_recipient | Recipient of string
+
 type delivery_target =
-  | Keeper of { name : string; wake : Patchbay_first_class.wake_mode; also_via : cable_ref list; active_via : cable_ref list; due_at : float option }
+  | Keeper of {
+      name : string; wake : Patchbay_first_class.wake_mode; also_via : cable_ref list;
+      active_via : cable_ref list; due_at : float option; evidence_recipient : evidence_recipient;
+    }
   | Addon_refresh of { run_id : string; installation_id : string }
   | Addon_observation of { run_id : string; installation_id : string; instance_id : string }
   | Addon_act of {
@@ -512,21 +517,21 @@ let settle_measurement st ((w : Patchbay_causes.Measurement.t),resolution) =
     end) st.sources in
   if !changed then {st with sources} else st
 
-let first_ready_source ?(except=[]) st =
+let first_ready_source ?(deferred=[]) st =
   (* A Task commit cannot overtake an earlier Task source even if that source
      is waiting on configuration or a witness. Independent inputs may pass it. *)
   let first_task = Delivery_map.to_seq st.sources |> Seq.find_map (fun (_, (source:pending_source)) ->
     match source.order with Commits_task _ -> Some source.sequence | Independent_source | Follows_task _ -> None) in
   st.sources |> Delivery_map.to_seq |> Seq.find_map (fun (_, (source:pending_source)) ->
-    if List.mem source.sequence except || Option.is_some source.idle_check
+    if List.mem source.sequence deferred || Option.is_some source.idle_check
        || source.required_board <> [] || source.required_measurements <> [] then None else match source.order with
     | Independent_source -> Some source
     | Commits_task _ when first_task = Some source.sequence -> Some source
     | Follows_task required when required <= st.routed_task_sequence -> Some source
     | Commits_task _ | Follows_task _ -> None)
 
-let take_source ?(except=[]) st sequence =
-  match first_ready_source ~except st with
+let take_source ?(deferred=[]) st sequence =
+  match first_ready_source ~deferred st with
   | Some first when first.sequence = sequence ->
       let routed_task_sequence = match first.order with
         | Commits_task revision -> revision
@@ -611,13 +616,13 @@ let goal_replay st (event : Patchbay_signal.trigger_envelope) =
       if prior = event then Already_routed else Identity_conflict
   | Some _ | None -> New_event
 
-let stage_deliveries ?goal_event ~now ~due_for st effects =
+let stage_deliveries ?goal_event ?(recipient_for = fun _ -> Public_input) ~now ~due_for st effects =
   let make ~primary ~event target = Some (primary, event, target) in
   let cable patch_id cable_id = { ref_patch_id = patch_id; ref_cable_id = cable_id } in
   let command = function
     | Wake_keeper wake ->
         make ~primary:(cable_of_wake wake) ~event:wake.envelope
-          (Keeper { name = wake.keeper_name; wake = wake.wake; also_via = wake.also_via; active_via = wake.active_via; due_at = due_for wake })
+          (Keeper { name = wake.keeper_name; wake = wake.wake; also_via = wake.also_via; active_via = wake.active_via; due_at = due_for wake; evidence_recipient = recipient_for wake })
     | Trigger_addon_refresh r ->
         make ~primary:(cable r.patch_id r.cable_id) ~event:r.envelope
           (Addon_refresh { run_id = r.run_id; installation_id = r.installation_id })
@@ -2644,8 +2649,12 @@ let status_json = function
 let delivery_json (item : pending_delivery) =
   let target =
     match item.target with
-    | Keeper { name; wake; also_via; active_via; due_at } ->
-        [ "kind", `String "keeper"; "name", `String name;
+    | Keeper { name; wake; also_via; active_via; due_at; evidence_recipient } ->
+        let recipient = match evidence_recipient with
+          | Public_input -> []
+          | Unregistered_recipient -> ["evidence_recipient", `Assoc ["kind", `String "unregistered"]]
+          | Recipient fingerprint -> ["evidence_recipient", `Assoc ["kind", `String "keeper"; "fingerprint", `String fingerprint]] in
+        recipient @ [ "kind", `String "keeper"; "name", `String name;
           "wake", `String (Patchbay_first_class.wake_mode_to_string wake);
           "also_via", `List (List.map cable_ref_to_yojson also_via);
           "due_at", Option.fold ~none:`Null ~some:(fun t -> `Float t) due_at ] @ active_via_fields active_via
@@ -2689,7 +2698,21 @@ let delivery_of_json index json =
     let* kind = text "kind" in
     match kind with
     | "keeper" ->
-        let* () = exact [ "name"; "wake"; "due_at"; "also_via"; "active_via" ] in
+        let* () = exact [ "name"; "wake"; "due_at"; "also_via"; "active_via"; "evidence_recipient" ] in
+        let* evidence_recipient = match List.assoc_opt "evidence_recipient" t with
+          | None -> Ok Public_input
+          | Some raw ->
+              let ctx = ctx ^ ".evidence_recipient" in
+              let* fields = expect_json_assoc ~ctx raw in
+              let* kind = require_string ~ctx fields "kind" in
+              (match kind with
+               | "unregistered" ->
+                   let+ () = check_allowed_fields ~ctx ~allowed:["kind"] fields in Unregistered_recipient
+               | "keeper" ->
+                   let* () = check_allowed_fields ~ctx ~allowed:["kind";"fingerprint"] fields in
+                   let* digest = require_non_blank_string ~ctx fields "fingerprint" in
+                   if valid_receipt_digest digest then Ok (Recipient digest) else Error (ctx ^ ": invalid fingerprint")
+               | _ -> Error (ctx ^ ": unknown recipient kind")) in
         let* name = text "name" in
         let* wake = text "wake" in
         let* wake = Option.to_result ~none:(ctx ^ ": unknown wake mode") (Patchbay_first_class.wake_mode_of_string wake) in
@@ -2701,8 +2724,8 @@ let delivery_of_json index json =
           else Error (ctx ^ ": repeated cable") in
         let* due_at = require_float_opt ~ctx t "due_at" in
         (match wake, due_at with
-         | Patchbay_first_class.Wake_carry, None -> Ok (Keeper { name; wake; also_via; active_via; due_at })
-         | (Wake_now | Wake_at_tick), Some t when Float.is_finite t -> Ok (Keeper { name; wake; also_via; active_via; due_at })
+         | Patchbay_first_class.Wake_carry, None -> Ok (Keeper { name; wake; also_via; active_via; due_at; evidence_recipient })
+         | (Wake_now | Wake_at_tick), Some t when Float.is_finite t -> Ok (Keeper { name; wake; also_via; active_via; due_at; evidence_recipient })
          | (Wake_now | Wake_at_tick | Wake_carry), _ -> Error (ctx ^ ": due_at does not match the wake mode"))
     | "addon_refresh" ->
         let* () = exact [ "run_id"; "installation_id" ] in

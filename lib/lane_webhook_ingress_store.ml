@@ -126,6 +126,7 @@ let with_db ~config ~mode ~missing run =
             ~close:Sqlite3.db_close ~journal:Sqlite_file.Delete ~create:write ~path (fun db ->
             let exec = Sql.exec ~error:sql_error db in
             let* () = if write then
+              let* () = exec ~operation:"require the original webhook for each grant" "PRAGMA foreign_keys=ON" in
               let* () = Sqlite_file.set_journal db Delete |> Result.map_error (fun e ->
                 Storage_error (Sqlite_file.journal_error_to_string e)) in
               exec ~operation:"set inbox durability" "PRAGMA synchronous=EXTRA"
@@ -303,7 +304,7 @@ let read_event_ref ~decode ~config ~event reference =
       | Some _ -> Ok found
       | None -> Error "the original webhook receipt named by this output is unavailable"
 
-let grant_keeper ~config ~keeper (event:Patchbay_signal.trigger_envelope) =
+let grant_keeper ~config ~keeper ~expected_principal (event:Patchbay_signal.trigger_envelope) =
   let ids = source_event_ids event in
   let outputs = List.filter (fun (ref_:F.payload_ref) -> F.equal_payload_ref_kind ref_.kind F.Addon_output_ref) event.refs in
   if ids=[] then Ok () else
@@ -323,7 +324,9 @@ let grant_keeper ~config ~keeper (event:Patchbay_signal.trigger_envelope) =
     |> Result.map_error error_to_string in
   let* events = match found with Some events -> Ok events | None -> Error "original webhook store is unavailable" in
   if events=[] then Ok () else
-  let* principal = Lane_webhook_binding.keeper_subject keeper |> Result.map_error Lane_webhook_binding.error_to_string in
+  let* principal = Option.to_result ~none:"no authenticated recipient was selected for this webhook" expected_principal in
+  let* current = Lane_webhook_binding.keeper_subject keeper |> Result.map_error Lane_webhook_binding.error_to_string in
+  if not (String.equal current principal) then Error "the selected webhook recipient identity has changed" else
   with_db ~config ~mode:Acknowledge ~missing:() (fun db ->
     List.fold_left (fun result event ->
       let* () = result in

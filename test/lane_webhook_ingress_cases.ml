@@ -131,8 +131,11 @@ let check_installed ~protocol ~await ~one_live ~reconcile clock config directory
     | Config.Masc_v1 -> "relay-fixture","received","masc_v1"
     | Standard_v1 -> "vendor-monitor","incident","standard_v1" in
   let binding = "incoming" and target = "hook-target" and ordinary = "native-output" in
+  let future_keeper = "registered-later" in
   ignore (Workspace.init config ~agent_name:None);
-  Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[target;ordinary;"unrelated-reader";"late-reader";"active-target"] (fun fx ->
+  Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[ordinary;"unrelated-reader";"late-reader";"active-target"] (fun fx ->
+  Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+    ~keeper_id:"original-webhook-recipient" ~engine_name:target;
   let state = Mcp_server.For_testing.create_state ~base_path in
   let saved = Server_auth.For_testing.snapshot_server_state () in
   Fun.protect ~finally:(fun () -> Server_auth.For_testing.restore_server_state saved) (fun () ->
@@ -182,7 +185,7 @@ sources=[]
       "[[cables]]\nid=%S\nfrom=%S\nto=%S\nwake=%S\nwhen=\"any\"\nexclude_actor=false\n"
       id ("addon:webhook-world/" ^ installation ^ ".out." ^ output) ("keeper:" ^ keeper ^ ".in.inbox") wake in
     let routes late = write patch ("[patch]\nname=\"inbound\"\ndescription=\"\"\nenabled=true\noperator_authority=false\n" ^
-      cable "accepted" port target ^ cable "ordinary" "ordinary" ordinary ^
+      cable "accepted" port target ^ cable "ordinary" "ordinary" ordinary ^ cable "future" port future_keeper ^
       (match protocol with Config.Masc_v1 -> "" | Standard_v1 -> cable ~wake:"now" "active" port "active-target") ^
       (if late then cable "late" port "late-reader" else "")) in
     routes false;
@@ -231,6 +234,11 @@ sources=[]
     let child = Unix.create_process exe [|exe;"--cut-webhook-after-engine";base_path|] Unix.stdin Unix.stdout Unix.stderr in
     (match snd (Unix.waitpid [] child) with Unix.WEXITED 43 -> () | _ -> fail "webhook ended outside the engine/ack boundary");
     let recover () = Runtime.retry_pending_deliveries ~config |> engine in
+    Runtime_account_access.For_testing.with_published (Runtime_account_access.Host_tool {base_path}) (fun () ->
+      recover ();
+      let state = Yojson.Safe.from_file engine_file |> Patchbay_engine.state_of_yojson |> disk in
+      let pending = Patchbay_engine.first_source state |> Option.get in
+      check string "missing trusted local accounts keeps the signed input for later selection" event_id pending.envelope.event_id);
     let active_receipts () =
       let schedules = (Schedule_store.read_state_result config |> ok Schedule_store.read_error_to_string).schedules in
       schedules |> List.filter_map (fun schedule ->
@@ -245,7 +253,22 @@ sources=[]
     check bool "the recipient cannot read before the failed grant is repaired" true
       (Store.owned_body ~config ~access:(Keeper target) ~event_id |> disk = None);
     routes true;
+    Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+      ~keeper_id:"registered-after-webhook" ~engine_name:future_keeper;
     grant_sql config "DROP TRIGGER refuse_test_grant";
+    let original_subject = Lane_webhook_binding.keeper_subject target |> ok Lane_webhook_binding.error_to_string in
+    (* The account log itself forbids rebinding an engine name. Reopen the
+       real persisted delivery with a different isolated account zone which
+       uses the same spelling for a distinct Person Keeper. *)
+    Masc_test_rbac_fixture.with_fixture (fun replacement ->
+      Masc_test_rbac_fixture.create_person_keeper replacement ~owner:replacement.admin_user_id
+        ~keeper_id:"other-webhook-recipient" ~engine_name:target;
+      let other = Lane_webhook_binding.keeper_subject target |> ok Lane_webhook_binding.error_to_string in
+      check bool "the re-opened name has another immutable recipient" true (other <> original_subject);
+      recover ();
+      check int "an intervening account cannot take the selected carry" 0 (count target);
+      check bool "a failed grant never lets the new account read the signed body" true
+        (Store.owned_body ~config ~access:(Keeper target) ~event_id |> disk = None));
     (match protocol with
      | Config.Masc_v1 -> ()
      | Standard_v1 ->
@@ -264,6 +287,7 @@ sources=[]
            (List.mem receipt.primary receipt.active_via && receipt.event.refs<>[])
      | _ -> fail "the configured active Keeper did not receive exactly the original scheduled event");
     check int "one actual Keeper receipt after two recoveries" 1 (count target);
+    check int "a Keeper registered after selection cannot get past work" 0 (count future_keeper);
     check int "untrusted target never receives input" 0 (count "unrelated-reader");
     let original = Store.owned_body ~config ~access:(Keeper target) ~event_id |> disk |> Option.get in
     let row,raw = original in
@@ -286,7 +310,7 @@ sources=[]
      | [reference] ->
          let empty = Workspace.default_config (Filename.concat base_path "unrelated-empty-workspace") in
          check bool "a direct webhook cannot publish if its original source store is lost" true
-           (Result.is_error (Store.grant_keeper ~config:empty ~keeper:target event));
+           (Result.is_error (Store.grant_keeper ~config:empty ~keeper:target ~expected_principal:(Some original_subject) event));
          check bool "Fusion keeps a missing original output eligible for recovery" true
            (Result.is_error (Store.read_event_ref ~decode:Lane_webhook_wire.payload
              ~config:empty ~event reference));
@@ -294,7 +318,7 @@ sources=[]
            refs=[{reference with revision_digest="an independent revision"}];
            causes=[{Patchbay_signal.root_event_id=event_id;revision_digest=Patchbay_signal.envelope_revision_digest event;visits=[]}]} in
          check bool "a prior cause cannot grant an unrelated output or block independent delivery"
-           true (Store.grant_keeper ~config:empty ~keeper:target other=Ok ());
+           true (Store.grant_keeper ~config:empty ~keeper:target ~expected_principal:None other=Ok ());
          check bool "a different native output has no dependency on the webhook store" true
            (Store.read_event_ref ~decode:Lane_webhook_wire.payload
               ~config:empty ~event:other (List.hd other.refs) = Ok None);
@@ -322,4 +346,5 @@ sources=[]
     let another = "independent-delivery" in
     check int "independent signed work is accepted" 202 (fst (post ~key:rotated ~delivery:another (body_for protocol another payload)));
     recover ();
+    check int "a newly registered Keeper can receive independent signed work" 1 (count future_keeper);
     check int "newly configured cable receives a fresh delivery" 1 (count "late-reader"))))

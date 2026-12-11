@@ -1257,6 +1257,30 @@ let change_delivery ~config_root f =
       if next == state then Ok value else
       let+ () = save_state_unlocked ~config_root (Patchbay_engine.state_to_yojson next) in value)
 
+let webhook_wake (wake:Patchbay_engine.keeper_wake) =
+  Lane_webhook_ingress_store.source_event_ids wake.envelope <> []
+
+(* These identities come from the native account zone's published in-memory
+   snapshot. No storage or receiver call occurs while the engine holds its lock. *)
+let stage_deliveries ?goal_event ~now state effects =
+  let open Result.Syntax in
+  let module E = Patchbay_engine in
+  let rec resolve seen = function
+    | [] -> Ok seen
+    | E.Wake_keeper wake :: rest when webhook_wake wake && not (StringMap.mem wake.keeper_name seen) ->
+        (match Lane_webhook_binding.keeper_recipient_at_selection wake.keeper_name with
+         | `Principal fingerprint -> resolve (StringMap.add wake.keeper_name (E.Recipient fingerprint) seen) rest
+         | `Unregistered -> resolve (StringMap.add wake.keeper_name E.Unregistered_recipient seen) rest
+         | `Uncertain -> Error (refused Webhook_input_unavailable
+             ("the account zone cannot identify webhook recipient " ^ wake.keeper_name)))
+    | (E.Wake_keeper _ | Enqueued_group_inbox _ | Emit_derived_trigger _ | Quorum_understaffed _
+       | Trigger_addon_refresh _ | Trigger_addon_act _ | Trigger_fusion_deliberate _) :: rest -> resolve seen rest in
+  let+ recipients = resolve StringMap.empty effects in
+  let recipient_for (wake:E.keeper_wake) =
+    if webhook_wake wake then StringMap.find wake.keeper_name recipients
+    else E.Public_input in
+  E.stage_deliveries ?goal_event ~recipient_for ~now ~due_for:(due_for ~now) state effects
+
 let delivery_target_label (target : Patchbay_engine.delivery_target) =
   match target with
   | Patchbay_engine.Keeper { name; _ } -> "keeper " ^ name
@@ -1333,10 +1357,18 @@ let rec offer_delivery ~ended ~config ~config_root ~emit id =
   | Some (({ E.status = E.Ready | E.Receiver_refused _ | E.Awaiting_receipt _; _ } as item), inputs) ->
       let patch_id = item.primary.ref_patch_id and cable_id = item.primary.ref_cable_id in
       match item.target with
-      | E.Keeper { name; wake; also_via; active_via; due_at } ->
+      | E.Keeper { name; wake; also_via; active_via; due_at; evidence_recipient } ->
           let receipt = { E.primary = item.primary; also_via; active_via; event = item.event } in
           let deliver publish =
-            accept (Result.bind (Lane_webhook_ingress_store.grant_keeper ~config ~keeper:name item.event) publish) in
+            let grant expected_principal =
+              accept (Result.bind (Lane_webhook_ingress_store.grant_keeper ~config ~keeper:name
+                  ~expected_principal item.event) publish) in
+            match evidence_recipient with
+            | E.Public_input -> grant None
+            | Recipient fingerprint -> grant (Some fingerprint)
+            | Unregistered_recipient ->
+                Log.Keeper.warn "patchbay_runtime: signed event %s has no registered cable recipient %s" item.event.event_id name;
+                finish None in
           (match wake, due_at with
            | Patchbay_first_class.Wake_carry, None ->
                deliver (fun () -> persist_carry_receipt ~config_root ~now:item.planned_at ~keeper_name:name receipt)
@@ -1404,7 +1436,7 @@ type subject_owner = Patchbay_engine.source_owner =
       (** The performer the event itself names: a Task move's, as the move
           committed it. [None] when it names none. *)
 
-let rec route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false) ?goal_input ?queued_source ?(except_sources=[]) ~subject_owner
+let rec route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false) ?goal_input ?queued_source ?(deferred=[]) ~subject_owner
     (envelope : Patchbay_signal.trigger_envelope) :
     (Patchbay_engine.dispatched_effect list, emit_error) result =
   try
@@ -1452,7 +1484,7 @@ let rec route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false
                   |> Result.map_error (refused State_malformed) in
             let pending = match queued_source with
               | None -> Some prior
-              | Some sequence -> E.take_source ~except:except_sources prior sequence in
+              | Some sequence -> E.take_source ~deferred prior sequence in
             match pending, (if from_goal_ledger then E.goal_replay prior envelope else E.New_event) with
             | _, E.Identity_conflict ->
                 Error (refused State_malformed ("a different Goal event holds ID " ^ envelope.event_id))
@@ -1465,14 +1497,19 @@ let rec route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false
                   try Ok (E.step_trigger ~require_membership ~require_roster ~patches:enabled_patches ~eval_gate ~rosters
                       ~owner_of_subject ~now_unix:now input envelope)
                   with Routing_input_unavailable detail -> Error (refused Routing_inputs_unavailable detail) in
-                (* A Join can close on any producer. Commit the actual recipients
-                   in the same state change that consumes its slots. *)
-                let next, deliveries = E.stage_deliveries
-                    ?goal_event:(if from_goal_ledger then Some envelope else None)
-                    ~now ~due_for:(due_for ~now) routed effects in
-                let json = E.state_to_yojson next in
-                if json = E.state_to_yojson loaded then Ok (effects, deliveries, false)
-                else let+ () = save_state_unlocked ~config_root json in effects, deliveries, true)
+                (* A Join can close on any producer. Resolve private recipients
+                   before committing its slots and the native delivery obligations. *)
+                (match stage_deliveries ?goal_event:(if from_goal_ledger then Some envelope else None)
+                         ~now routed effects with
+                 | Error error when not from_goal_ledger && Option.is_none queued_source
+                                    && equal_emit_refusal error.refusal Webhook_input_unavailable ->
+                     let pending = E.enqueue_source loaded ~now ~owner:subject_owner envelope in
+                     let+ () = save_state_unlocked ~config_root (E.state_to_yojson pending) in [],[],true
+                 | Error error -> Error error
+                 | Ok (next, deliveries) ->
+                     let json = E.state_to_yojson next in
+                     if json = E.state_to_yojson loaded then Ok (effects, deliveries, false)
+                     else let+ () = save_state_unlocked ~config_root json in effects, deliveries, true))
       in
       let open Result.Syntax in
       let* effects, deliveries, changed = step_res in
@@ -1618,8 +1655,9 @@ let evaluate_pending_idles ~config =
       match wake with
       | None -> next,deliveries
       | Some wake ->
-        let staged,added = E.stage_deliveries ~now:row.observed_at ~due_for:(due_for ~now:row.observed_at) next [wake] in
-        staged,List.rev_append added deliveries) (state,[]) observations) in
+        (match stage_deliveries ~now:row.observed_at next [wake] with
+         | Ok (staged,added) -> staged,List.rev_append added deliveries
+         | Error _ -> st,deliveries)) (state,[]) observations) in
   (match offer_deliveries ~config ~config_root ~emit:(emit_for_addon_host ~config) (List.rev due) with
    | Ok () -> ()
    | Error error -> Log.Keeper.warn "patchbay_runtime: idle member delivery remains pending: %s" (emit_error_to_string error));
@@ -1637,16 +1675,20 @@ let source_drain_result ?event_id report =
 
 let drain_ready_sources ~config =
   let open Result.Syntax in
-  let rec drain except held =
+  let rec drain deferred held =
     let* snapshot = load_state_unlocked ~config_root:(config_root_of config) in
-    match Patchbay_engine.first_ready_source ~except snapshot with
+    match Patchbay_engine.first_ready_source ~deferred snapshot with
     | None -> Ok { held = List.rev held }
     | Some source ->
         match route_trigger ~config ~now:source.observed_at ~queued_source:source.sequence
-            ~except_sources:except ~subject_owner:source.owner source.envelope with
-        | Ok _ -> drain except held
+            ~deferred ~subject_owner:source.owner source.envelope with
+        | Ok _ -> drain deferred held
         | Error error when equal_emit_refusal error.refusal Routing_inputs_unavailable ->
-            drain (source.sequence :: except) ((source.envelope.event_id, error) :: held)
+            drain (source.sequence :: deferred) ((source.envelope.event_id, error) :: held)
+        | Error error when equal_emit_refusal error.refusal Webhook_input_unavailable
+               && source.order = Patchbay_engine.Independent_source
+               && Lane_webhook_ingress_store.is_event_id source.envelope.event_id ->
+            drain (source.sequence :: deferred) held
         | Error error -> Error error in
   drain [] []
 
@@ -1873,10 +1915,10 @@ let observe_idle ~(config : Workspace.config) ?now ?required_task ?required_meas
                     match effect_opt with
                     | None -> Ok (None, inbox_empty)
                     | Some eff ->
-                        let staged, deliveries = Patchbay_engine.stage_deliveries ~now ~due_for:(due_for ~now)
-                            next_state [ eff ] in
-                        Result.map (fun () -> Some deliveries, inbox_empty)
-                          (save_state_unlocked ~config_root (Patchbay_engine.state_to_yojson staged))))
+                        let open Result.Syntax in
+                        let* staged, deliveries = stage_deliveries ~now next_state [eff] in
+                        let+ () = save_state_unlocked ~config_root (Patchbay_engine.state_to_yojson staged) in
+                        Some deliveries, inbox_empty))
           in
           match drain_res with
           | Ok (None, inbox_empty) ->

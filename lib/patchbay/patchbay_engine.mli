@@ -112,8 +112,13 @@ type dispatched_effect =
 
 type state
 
+type evidence_recipient = Public_input | Unregistered_recipient | Recipient of string
+
 type delivery_target =
-  | Keeper of { name : string; wake : Patchbay_first_class.wake_mode; also_via : cable_ref list; active_via : cable_ref list; due_at : float option }
+  | Keeper of {
+      name : string; wake : Patchbay_first_class.wake_mode; also_via : cable_ref list;
+      active_via : cable_ref list; due_at : float option; evidence_recipient : evidence_recipient;
+    }
   | Addon_refresh of { run_id : string; installation_id : string }
   | Addon_observation of { run_id : string; installation_id : string; instance_id : string }
   | Addon_act of {
@@ -184,12 +189,11 @@ val accept_webhook_source : state -> previous:string option -> receipt:string ->
     workspace has never accepted an authenticated webhook source. *)
 val accept_task_input : state -> Patchbay_task_input.committed -> Patchbay_signal.trigger_envelope -> (state, string) result
 val first_source : state -> pending_source option
-val first_ready_source : ?except:int list -> state -> pending_source option
-val take_source : ?except:int list -> state -> int -> state option
-(** [except] is the set of inputs whose declarations were unavailable in this
-    drain pass. They remain durable; later Task commits cannot pass them.
-    Remove precisely the current eligible source; route and stage its deliveries
-    in the same durable state change. *)
+val first_ready_source : ?deferred:int list -> state -> pending_source option
+val take_source : ?deferred:int list -> state -> int -> state option
+(** Sources held for routing inputs or signed occurrence authority remain durable.
+    Later Task commits cannot pass the earliest unsettled Task commit. Selection
+    and removal use the same deferred set for this drain pass. *)
 
 type goal_replay = New_event | Already_routed | Identity_conflict
 
@@ -204,7 +208,7 @@ val goal_inputs_for_event : state -> event_id:string -> Patchbay_goal_input.t li
     Never serialize these rows through envelope or wake codecs. *)
 val goal_replay : state -> Patchbay_signal.trigger_envelope -> goal_replay
 val stage_deliveries :
-  ?goal_event:Patchbay_signal.trigger_envelope -> now:float ->
+  ?goal_event:Patchbay_signal.trigger_envelope -> ?recipient_for:(keeper_wake -> evidence_recipient) -> now:float ->
   due_for:(keeper_wake -> float option) ->
   state -> dispatched_effect list -> state * pending_delivery list
 (** Allocate an identity and freeze the recipient and timing of each external

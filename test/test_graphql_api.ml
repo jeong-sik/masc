@@ -2042,6 +2042,104 @@ let test_person_integrations_query () =
         (List.length (denied |> member "errors" |> to_list) >= 1))
     [ ("a Player", player); ("a service", service) ]
 
+(* Query.personalKeepers lists the Keepers the caller owns from the
+   authorization state of the request. [of_owned] maps a Keeper the state
+   holds, and the field refuses a caller who owns none and an entry point that
+   supplied no state. *)
+let test_personal_keepers_view_maps_owned () =
+  let owner = id_or_fail "owner" (Authz_types.User_id.of_string "user-pk-1") in
+  let turn_scope =
+    { Authz_types.Authorization_scope.runtimes = Authz_types.Runtime_scope.all
+    ; channels =
+        Authz_types.Channel_scope.only
+          (Authz_types.Channel.Set.of_list
+             Authz_types.Channel.[ Autonomous; Direct ])
+    ; allowed_effects = Authz_types.Effect_scope.all
+    }
+  in
+  let keeper ~engine ?runtime readers : Authz_keeper_state.keeper =
+    { owner
+    ; engine_name = id_or_fail "engine" (Authz_types.Engine_name.of_string engine)
+    ; policy_id = id_or_fail "policy" (Authz_types.Policy_id.of_string "policy-pk-1")
+    ; turn_scope
+    ; runtime =
+        Option.map
+          (fun r -> id_or_fail "runtime" (Authz_types.Runtime_id.of_string r))
+          runtime
+    ; readers
+    }
+  in
+  let keeper_id name = id_or_fail "keeper" (Authz_types.Keeper_id.of_string name) in
+  let rows =
+    Masc.Personal_keepers_view.of_owned
+      [ ( keeper_id "alpha"
+        , keeper ~engine:"kp-aaaa" Authz_keeper_event.Owner_only )
+      ; ( keeper_id "beta"
+        , keeper ~engine:"kp-bbbb" ~runtime:"claude-code-pk.claude-sonnet-5-5"
+            Authz_keeper_event.Shared_pool )
+      ]
+  in
+  Alcotest.(check (list (pair string (pair string (pair (option string) bool)))))
+    "keeper id, engine name, latest runtime and readers, in the given order"
+    [ ("alpha", ("kp-aaaa", (None, false)))
+    ; ( "beta"
+      , ( "kp-bbbb"
+        , (Some "claude-code-pk.claude-sonnet-5-5", true) ) )
+    ]
+    (List.map
+       (fun (k : Masc.Personal_keepers_view.keeper) ->
+         ( k.Masc.Personal_keepers_view.keeper_id
+         , ( k.Masc.Personal_keepers_view.engine_name
+           , ( k.Masc.Personal_keepers_view.runtime_id
+             , (match k.Masc.Personal_keepers_view.readers with
+                | Authz_keeper_event.Owner_only -> false
+                | Authz_keeper_event.Shared_pool -> true) ) ) ))
+       rows)
+
+let test_personal_keepers_query () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let query =
+    {|{ personalKeepers { keeperId engineName runtimeId readers } }|}
+  in
+  let open Yojson.Safe.Util in
+  let ask ?authz_state caller =
+    let response =
+      Graphql_api.handle_query ~config ~caller ?authz_state ~query ()
+    in
+    Yojson.Safe.from_string response.body
+  in
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let answer = ask ~authz_state:Authz_state.empty worker in
+  Alcotest.(check bool) "a human Worker is admitted" true
+    (member "errors" answer = `Null);
+  Alcotest.(check int) "a person who made no Keeper owns none" 0
+    (answer |> member "data" |> member "personalKeepers" |> to_list
+     |> List.length);
+  let without_state = ask worker in
+  Alcotest.(check bool)
+    "an entry point that supplied no state fails closed" true
+    (List.length (without_state |> member "errors" |> to_list) >= 1);
+  let player = { worker with Auth_gate.role = Masc_domain.Player } in
+  let service =
+    { worker with
+      Auth_gate.principal =
+        Authz_types.Principal.Service
+          (id_or_fail "service_id" (Authz_types.Service_id.of_string "svc-gql-1"))
+    }
+  in
+  List.iter
+    (fun (label, caller) ->
+      let denied = ask ~authz_state:Authz_state.empty caller in
+      Alcotest.(check bool)
+        (label ^ " is refused") true
+        (List.length (denied |> member "errors" |> to_list) >= 1))
+    [ ("a Player", player); ("a service", service) ];
+  Alcotest.(check bool) "the field is gated by Owns_keeper" true
+    (List.exists
+       (fun (p, f, g) ->
+         p = "Query" && f = "personalKeepers" && g = Graphql_api.Owns_keeper)
+       Graphql_api.field_permissions)
+
 (* Query.runtimeResolved renders the loaded runtime state typed: the same
    runtimes, default route and lanes the view reads, a transport and a
    credential state per runtime, and a standing that names a state. *)
@@ -7499,6 +7597,12 @@ let () =
     ; ( "personIntegrations"
       , [ test_case "answers a member and refuses a Player and a service"
             `Quick test_person_integrations_query
+        ] )
+    ; ( "personalKeepers"
+      , [ test_case "maps the Keepers a person owns"
+            `Quick test_personal_keepers_view_maps_owned
+        ; test_case "answers a person, and refuses a Player, a service and a missing state"
+            `Quick test_personal_keepers_query
         ] )
     ; ( "skills"
       , [ test_case "answers with a catalog member" `Quick test_skills_query ] )

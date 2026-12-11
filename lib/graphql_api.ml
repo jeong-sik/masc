@@ -54,11 +54,13 @@ let harness_health_cache_max_entries = 64
 (* ------------------------------------------------------------------------- *)
 
 (* Who may enter a field. [Holds] asks the role the caller has; [Owns_provider]
-   asks whether the caller manages providers of their own, which no role
-   permission says: a [Player] and a service hold [CanReadState] and own none. *)
+   and [Owns_keeper] ask whether the caller manages providers or Keepers of
+   their own, which no role permission says: a [Player] and a service hold
+   [CanReadState] and own none. *)
 type field_gate =
   | Holds of Masc_domain.permission
   | Owns_provider
+  | Owns_keeper
 
 let field_permissions : (string * string * field_gate) list =
   [ ("Query", "node", Holds Masc_domain.CanReadState)
@@ -133,6 +135,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Node", "GoalVerificationReviewRun", Holds Masc_domain.CanReadState)
   ; ("Node", "KeeperToolApproval", Holds Masc_domain.CanReadState)
   ; ("Query", "personIntegrations", Owns_provider)
+  ; ("Query", "personalKeepers", Owns_keeper)
   ; ("Mutation", "savePatch", Holds Masc_domain.CanBroadcast)
   ; ("Mutation", "deletePatch", Holds Masc_domain.CanBroadcast)
   ; ("Mutation", "saveKeeperGroup", Holds Masc_domain.CanAdmin)
@@ -770,6 +773,10 @@ type live_ctx = {
      when the entry point did not supply one; a field that reads the Board
      then fails instead of reading it as anyone. *)
   board_reader : Masc_board_handlers.Board_access.reader option;
+  (* The authorization state the request was judged against. [None] when the
+     entry point did not supply it; a field that reads a person's own records
+     from it then fails instead of reading no records. *)
+  authz_state : Authz_state.t option;
   criterion_review_lookup : (Goal_store.goal -> criterion_review_view) Lazy.t;
   verification_lookup :
     (Goal_store.goal -> (verification_record_view, string) result) Lazy.t;
@@ -1349,7 +1356,7 @@ let project_goal_activity config goal_links_lookup =
       Ok lookup
 
 let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
-    ?reads_keeper ?board_reader () =
+    ?reads_keeper ?board_reader ?authz_state () =
   let tasks_cache = ref None in
   let load_tasks () =
     memoize "tasks" tasks_cache (fun () -> load_tasks_uncached config)
@@ -1372,6 +1379,7 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
       read_cache_stats;
       reads_keeper;
       board_reader;
+      authz_state;
       criterion_review_lookup =
         lazy (project_criterion_review (Goal_criterion_review.load config));
       verification_lookup = lazy (project_verification config);
@@ -1559,6 +1567,7 @@ let authorize (ctx : ctx) (gate : field_gate) =
         match gate with
         | Holds perm -> Auth_gate.holds live.caller perm
         | Owns_provider -> Auth_gate.owns_provider live.caller
+        | Owns_keeper -> Auth_gate.owns_keeper live.caller
       in
       (match admitted with
        | Ok _ -> Ok live
@@ -9953,6 +9962,41 @@ let person_integration_typ =
                 person_calls_as_refused refusal)
       ]
 
+let personal_keeper_readers_name = function
+  | Authz_keeper_event.Owner_only -> "OWNER_ONLY"
+  | Authz_keeper_event.Shared_pool -> "SHARED_POOL"
+
+let personal_keeper_readers_typ =
+  Schema.enum "PersonalKeeperReaders"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (personal_keeper_readers_name v) ~value:v)
+         [ Authz_keeper_event.Owner_only; Authz_keeper_event.Shared_pool ])
+
+let personal_keeper_typ =
+  Schema.obj "PersonalKeeper"
+    ~fields:
+      [ Schema.field "keeperId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (k : Personal_keepers_view.keeper) ->
+            k.Personal_keepers_view.keeper_id)
+      ; Schema.field "engineName"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (k : Personal_keepers_view.keeper) ->
+            k.Personal_keepers_view.engine_name)
+      ; Schema.field "runtimeId" ~typ:Schema.string ~args:Arg.[]
+          ~resolve:(fun _ (k : Personal_keepers_view.keeper) ->
+            k.Personal_keepers_view.runtime_id)
+      ; Schema.field "readers"
+          ~typ:(Schema.non_null personal_keeper_readers_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (k : Personal_keepers_view.keeper) ->
+            k.Personal_keepers_view.readers)
+      ]
+
 (* ------------------------------------------------------------------------- *)
 (* Runtime params                                                            *)
 (* ------------------------------------------------------------------------- *)
@@ -14343,6 +14387,27 @@ let schema : ctx Schema.schema =
                  is the error, as it is that route's 503. *)
               Person_integrations_view.load
                 ~base_path:live.workspace_config.base_path)
+    ; Schema.io_field "personalKeepers"
+        ~typ:
+          (Schema.non_null (Schema.list (Schema.non_null personal_keeper_typ)))
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"personalKeepers"
+          with
+          | Error msg -> Error msg
+          | Ok live ->
+              (* The Keepers of the person the caller is, read from the
+                 authorization state of the request. The gate has refused a
+                 service already; the match names it all the same. *)
+              (match live.authz_state, live.caller.Auth_gate.principal with
+               | None, (Authz_types.Principal.Human _ | Authz_types.Principal.Service _) ->
+                   Error
+                     "Query.personalKeepers needs the authorization state, which this entry point did not supply"
+               | Some _, Authz_types.Principal.Service _ ->
+                   Error "only a person owns Keepers"
+               | Some state, Authz_types.Principal.Human user_id ->
+                   Ok (Personal_keepers_view.load state user_id)))
     ; Schema.io_field "presets"
         ~typ:(Schema.non_null presets_listing_typ)
         ~args:Arg.[]
@@ -15039,7 +15104,7 @@ let parse_query_safe query =
   with Failure msg -> Error ("Invalid query literal: " ^ msg)
 
 let handle_query ~config ~caller ?read_cache_stats ?reads_keeper ?board_reader
-    ?(allow_mutations = true) ?variables_json ?operation_name ~query () :
+    ?authz_state ?(allow_mutations = true) ?variables_json ?operation_name ~query () :
     response =
   let operation_name = normalize_operation_name operation_name in
   match parse_raw_variables variables_json with
@@ -15062,7 +15127,7 @@ let handle_query ~config ~caller ?read_cache_stats ?reads_keeper ?board_reader
                  | Ok variables ->
                      let ctx =
                        make_live_ctx ~config ~caller ?read_cache_stats
-                         ?reads_keeper ?board_reader ()
+                         ?reads_keeper ?board_reader ?authz_state ()
                      in
                      let result =
                        match variables with
@@ -15087,7 +15152,7 @@ let handle_query ~config ~caller ?read_cache_stats ?reads_keeper ?board_reader
                           }))))
 
 let handle_request ~config ~caller ?read_cache_stats ?reads_keeper
-    ?board_reader body_str :
+    ?board_reader ?authz_state body_str :
     response =
   match Safe_ops.parse_json_safe ~context:"graphql" body_str with
   | Error msg -> { status = `Bad_request; body = graphql_error msg }
@@ -15115,7 +15180,7 @@ let handle_request ~config ~caller ?read_cache_stats ?reads_keeper
             | Ok operation_name, Ok () ->
                 let variables_json = List.assoc_opt "variables" fields in
                 handle_query ~config ~caller ?read_cache_stats ?reads_keeper
-                  ?board_reader ~allow_mutations:true ?variables_json ?operation_name ~query
+                  ?board_reader ?authz_state ~allow_mutations:true ?variables_json ?operation_name ~query
                   ())
        | Some _ ->
            {

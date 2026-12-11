@@ -81,6 +81,10 @@ type field_gate =
           ({!Auth_gate.owns_provider}): a human [Admin] or [Worker], whose PAT
           scope allows it. A [Player] and a service own none, and hold
           [CanReadState] all the same. *)
+  | Owns_keeper
+      (** The caller manages Keepers of their own ({!Auth_gate.owns_keeper}):
+          a human [Admin] or [Worker], whose PAT scope allows it. A [Player]
+          and a service own none, and hold [CanReadState] all the same. *)
 
 val field_permissions : (string * string * field_gate) list
 (** Declarative field- and node-type-level authorization table:
@@ -180,6 +184,7 @@ val handle_query :
   ?read_cache_stats:(unit -> cache_stats_snapshot) ->
   ?reads_keeper:(string -> bool) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
+  ?authz_state:Authz_state.t ->
   ?allow_mutations:bool ->
   ?variables_json:Yojson.Safe.t ->
   ?operation_name:string ->
@@ -198,7 +203,10 @@ val handle_query :
     or a [KeeperToolApproval] node fail closed with a GraphQL error.
     [board_reader] is the caller's Board reader;
     when it is omitted, queries selecting [Query.boardHearths] fail closed with
-    a GraphQL error. *)
+    a GraphQL error.
+    [authz_state] is the authorization state the request was judged against:
+    when it is omitted, queries selecting [Query.personalKeepers] fail closed
+    with a GraphQL error. *)
 
 val handle_request :
   config:Workspace.config ->
@@ -206,6 +214,7 @@ val handle_request :
   ?read_cache_stats:(unit -> cache_stats_snapshot) ->
   ?reads_keeper:(string -> bool) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
+  ?authz_state:Authz_state.t ->
   string ->
   response
 (** Parse a JSON HTTP POST body ([\{ "query": ..., "variables"?, "operationName"? \}])

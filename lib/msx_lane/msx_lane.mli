@@ -46,6 +46,25 @@ type sprite = {
   color : int;  (** raw color byte: low nibble color, bit 7 = EC (x-32) *)
 }
 
+(** A sound cartridge in slot 1, beside the image: the cartridge and the
+    disk interface ROM both sit in slot 2, so slot 1 takes it with either.
+    An SCC sound cartridge is not offered: the core keeps it in slot 2's
+    buffer, the one the cartridge and the disk interface use. *)
+type sound_cartridge =
+  | Fm_pac
+      (** Panasoft's FM-PAC: a YM2413 at 0x7FF4/0x7FF5 (and at ports
+          0x7C/0x7D while 0x7FF6 bit 0 is set), the FM-BIOS from
+          [fmpac.rom] ({!read_bios}) and 8190 bytes of SRAM, answering in
+          page 1 of slot 1. Each load plugs one with blank SRAM; a
+          checkpoint keeps it with its SRAM. *)
+
+val sound_cartridge_to_string : sound_cartridge -> string
+(** The wire spelling: ["fmpac"]. *)
+
+val sound_cartridge_of_string : string -> (sound_cartridge, string) result
+(** Inverse of {!sound_cartridge_to_string}; any other text is [Error]
+    naming it and the spellings taken. *)
+
 type observation = {
   frame : int;  (** frames stepped since power-on *)
   mode : Msx.display_mode;
@@ -68,6 +87,9 @@ type observation = {
       (** floppy image file name (.dsk), if one is in the drive. A disk boots
           through the interface ROM that takes the cartridge slot, so a disk
           and a cartridge cannot both run — see {!load}. *)
+  sound_cartridge : sound_cartridge option;
+      (** the sound cartridge in slot 1, read from the machine itself: a
+          restored checkpoint names the one it holds. *)
 }
 
 type entry = { at_frame : int; who : string; key_name : string; down : bool }
@@ -180,9 +202,22 @@ type msx_music =
           installs that hold only the three ROMs below. Ports 0x7C/0x7D reach
           the YM2413 either way. *)
 
-type bios_roms = { main : string; logo : string; sub : string; music : msx_music }
+type fmpac_rom
+(** An FM-PAC BIOS image the core takes: 16, 32 or 64 KB. Only {!read_bios}
+    makes one. *)
+
+(** Whether a BIOS directory holds [fmpac.rom]. *)
+type fmpac_bios =
+  | Fmpac_rom of fmpac_rom
+      (** a load that asks for {!Fm_pac} plugs one made from it. *)
+  | No_fmpac_rom
+      (** a load that asks for {!Fm_pac} is refused, naming the file. *)
+
+type bios_roms =
+  { main : string; logo : string; sub : string; music : msx_music; fmpac : fmpac_bios }
 (** The C-BIOS ROM images, as bytes: main, logo and sub, in the order the
-    core wants them, then MSX-MUSIC's when there is one. *)
+    core wants them, then MSX-MUSIC's when there is one, and the FM-PAC's
+    BIOS when the operator put one beside them. *)
 
 (** Whether the C-BIOS is there to boot from. *)
 type bios =
@@ -195,9 +230,14 @@ type image =
       (** a raw .dsk floppy image, into drive A: and booted through the
           warm-up replay *)
 
+val main_rom_file : string
+(** [cbios_main_msx2.rom], the C-BIOS main ROM: the file whose presence
+    makes a directory a BIOS inventory. *)
+
 val bios_file_names : string list
 (** Every file {!read_bios} reads from a BIOS directory: the three it
-    requires, then [cbios_music.rom]. *)
+    requires, then [cbios_music.rom] and [fmpac.rom]. {!read_bios} reads
+    exactly these names. *)
 
 val read_bios : dir:string -> (bios_roms, error) result
 (** Reads [cbios_main_msx2.rom], [cbios_logo_msx2.rom] and [cbios_sub.rom] from
@@ -208,14 +248,31 @@ val read_bios : dir:string -> (bios_roms, error) result
     [cbios_music.rom] is read when [dir] holds it ([Music_rom]); without it
     the result is [No_music_rom]. The file comes from C-BIOS 0.29a
     ([roms/cbios_music.rom], BSD-licensed). One that is there and is not a
-    power of two up to 16 KB is [Unreadable], never a machine without it. *)
+    power of two up to 16 KB is [Unreadable], never a machine without it.
 
-val load : ledger_dir:string -> bios:bios -> image:image -> (loaded, error) result
+    [fmpac.rom], the FM-PAC's BIOS, is read when [dir] holds it
+    ([Fmpac_rom]); without it the result is [No_fmpac_rom]. The image is the
+    operator's own: Panasoft's FM-BIOS is copyrighted and nothing here ships
+    it. One that is there and that the core would not take (16, 32 or 64 KB)
+    is [Unreadable] naming the file, on every load, whether or not the load
+    asks for the FM-PAC. *)
+
+val load :
+  ledger_dir:string ->
+  bios:bios ->
+  image:image ->
+  sound_cartridge:sound_cartridge option ->
+  (loaded, error) result
 (** Creates the workspace machine from [image], replacing any previous one. The
     ledger is [ledger_dir/ledger.jsonl], truncated: a new machine starts a new
     ledger. An image needs a C-BIOS to run: with [Absent] the load is refused as
     {!Dependency_unavailable} naming the ROMs it lacks, rather than starting a
     machine that runs blind.
+
+    [sound_cartridge] plugs a sound cartridge into slot 1 at power-on, before
+    the boot runs; [None] leaves slot 1 empty. [Some Fm_pac] with a BIOS
+    whose [fmpac] is [No_fmpac_rom] is refused as {!Dependency_unavailable}
+    naming [fmpac.rom]; nothing is replaced.
 
     A [Disk_file] boots through the warm-up replay: {!disk_boot_frames} of
     C-BIOS, then [Msx.boot_disk] re-enters the image's boot sector with the
@@ -377,7 +434,8 @@ type sound_clip = {
   pcm : string;  (** Signed 16-bit little-endian mono samples. *)
 }
 (** The machine's sound between two observations ({!Msx.take_audio}): the
-    PSG, the key click, MSX-MUSIC's YM2413 and a cartridge's SCC. *)
+    PSG, the key click, MSX-MUSIC's YM2413, an FM-PAC's YM2413 and a
+    cartridge's SCC. *)
 
 val live_with_sound : unit -> (change_mark * frame * sound_clip) option
 (** The current mark, its frame and its sound under one hold of the machine

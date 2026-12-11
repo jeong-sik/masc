@@ -22,4 +22,10 @@ description = "A file name from the inventory (masc_msx_meta with include_invent
 [[params]]
 name = "roms_dir"
 type = "string"
-description = "All three C-BIOS ROMs; a missing one is refused by name. cbios_music.rom beside them, when present, puts MSX-MUSIC in slot 3-1. Default: MSX_ROMS, else .masc/msx/bios/ with cbios_main_msx2.rom. With none of them the load is refused, naming the missing ROMs."
+description = "All three C-BIOS ROMs; a missing one is refused by name. cbios_music.rom beside them, when present, puts MSX-MUSIC in slot 3-1. Default: MSX_ROMS, else .masc/msx/bios/ with cbios_main_msx2.rom inside the MSX worker's own state directory (its --base-path), not the operator's workspace. With none of them the load is refused, naming the missing ROMs."
+
+[[params]]
+name = "sound_cartridge"
+type = "string"
+enum = ["fmpac"]
+description = "A sound cartridge for slot 1, beside the game in slot 2 or the drive. fmpac plugs in an FM-PAC (a YM2413 FM chip, its FM-BIOS and 8 KB of SRAM) at power-on; it needs the operator's FM-PAC BIOS image, fmpac.rom (16, 32 or 64 KB), in the same folder as the C-BIOS ROMs, and without it the load is refused, naming the file. Omit for an empty slot 1. Checkpoints keep the FM-PAC with its SRAM."

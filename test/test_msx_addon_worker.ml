@@ -332,7 +332,8 @@ let test_frame_pixels_follow_the_guest () =
     let roms_dir, cart_path = write_toggle_guest base_path in
     (match Result.bind (Msx_lane.read_bios ~dir:roms_dir) (fun triple ->
        Msx_lane.load ~ledger_dir:(Filename.concat base_path "ledger")
-         ~bios:(Msx_lane.Present triple) ~image:(Msx_lane.Cartridge_file cart_path)) with
+         ~bios:(Msx_lane.Present triple) ~image:(Msx_lane.Cartridge_file cart_path)
+         ~sound_cartridge:None) with
      | Ok _ -> ()
      | Error error -> fail (Msx_lane.error_to_string error));
     with_stdio_worker ~base_path (fun client ->

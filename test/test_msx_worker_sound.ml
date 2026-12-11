@@ -91,7 +91,8 @@ let with_worker program run =
               let bios = require (Msx_lane.read_bios ~dir:base_path) in
               ignore (require (Msx_lane.load ~ledger_dir:(Filename.concat base_path "ledger")
                 ~bios:(Msx_lane.Present bios)
-                ~image:(Msx_lane.Cartridge_file (Filename.concat base_path "blank.rom"))));
+                ~image:(Msx_lane.Cartridge_file (Filename.concat base_path "blank.rom"))
+                ~sound_cartridge:None));
               let raw name arguments = unwrap (Client.call_tool client ~name ~arguments ()) in
               let call name arguments =
                 let result = raw Lane_addon_call_context.tool_name

@@ -3,10 +3,40 @@ module R = Patchbay_fusion_receipt
 module Evidence = Fusion_evidence_store
 module FC = Patchbay_first_class
 
+(* Why a pointer gave no input. [Unresolvable]: the store answered, and the
+   record is absent or not at the pointer's revision; reading again changes
+   nothing, so the request ends degraded. [Unreadable]: the store gave no
+   answer now (an I/O failure, a file that changed or does not read), so the
+   request stays queued and the next wake reads again. *)
+type failure = Unreadable of string | Unresolvable of string
+
+let unresolvable result = Result.map_error (fun detail -> Unresolvable detail) result
+let unreadable result = Result.map_error (fun detail -> Unreadable detail) result
+
+(* What a [goal] pointer names. A Goal ledger row's pointer names a Goal
+   revision. A Task or verdict event carries one [goal] pointer per linked
+   Goal at the revision of its own [task] pointer
+   ([Patchbay_producer.goal_pointers]): it names the link, not a Goal
+   revision, and the ledger has no row for it. *)
+type goal_pointer = Goal_revision | Task_goal_link of { task_id : string }
+
+let goal_pointer ~(event : Patchbay_signal.trigger_envelope) ~goal_inputs (pointer : FC.payload_ref) =
+  let frozen = List.exists (fun input -> Patchbay_goal_input.matches_ref input pointer) goal_inputs in
+  let from_goal = FC.equal_module_addr event.source (FC.Mod_goal (Specific_goal pointer.id)) in
+  let linking_task = List.find_opt (fun (other : FC.payload_ref) ->
+      FC.equal_payload_ref_kind other.kind FC.Task_ref
+      && String.equal other.revision_digest pointer.revision_digest) event.refs in
+  match frozen || from_goal, linking_task with
+  | true, (Some _ | None) | false, None -> Goal_revision
+  | false, Some task -> Task_goal_link { task_id = task.id }
+
 (* The producer froze these rows before acknowledging its ledger cursor.
    Direct delivery selects that occurrence; a Join supplies its retained
-   contributing occurrences for the exact semantic reference. *)
+   contributing occurrences for the exact semantic reference. The rows travel
+   in the receipt, so a failure here is never a read that could succeed
+   later. *)
 let goal_input ~event_id ~direct ~goal_inputs (pointer:FC.payload_ref) =
+  unresolvable (
   let matching = List.filter (fun input -> Patchbay_goal_input.matches_ref input pointer) goal_inputs in
   let chosen = if direct then
       List.filter (fun (input:Patchbay_goal_input.t) -> input.event_id=event_id) matching
@@ -20,67 +50,85 @@ let goal_input ~event_id ~direct ~goal_inputs (pointer:FC.payload_ref) =
   match List.rev records with
   | [] -> Error "the receiver has no producer-validated occurrence for this Goal revision"
   | [record] -> Ok record
-  | records -> Ok (`Assoc ["occurrences",`List records])
+  | records -> Ok (`Assoc ["occurrences",`List records]))
 
 let addon_action_input ~config ~event_id (pointer : FC.payload_ref) =
   let module A = Patchbay_addon_chain in
-  let* request_id = A.request_of_completed_event ~event_id in
-  let* row = A.read_receipt ~masc_dir:(Workspace.masc_dir config) ~request_id in
+  let* request_id = unresolvable (A.request_of_completed_event ~event_id) in
+  let* row = unreadable (A.read_receipt ~masc_dir:(Workspace.masc_dir config) ~request_id) in
   match row with
-  | None -> Error "the native Add-on action receipt is absent"
+  | None -> Error (Unresolvable "the native Add-on action receipt is absent")
   | Some r ->
       let* () = match r.phase with
         | A.Settled_pending_emit (Action_confirmed {result_revision_digest})
         | A.Emitted (Action_confirmed {result_revision_digest}) ->
             if result_revision_digest = pointer.revision_digest then Ok ()
-            else Error "the confirmed Add-on action has a different revision"
+            else Error (Unresolvable "the confirmed Add-on action has a different revision")
         | A.Preparing_dispatch | Dispatched_to_worker
         | Settled_pending_emit (Action_aborted _) | Emitted (Action_aborted _) ->
-            Error "the Add-on chain has no confirmed output at this revision" in
-      let* expected = A.make_action_completed_ref ~run_id:r.run_id ~installation_id:r.installation_id
-        ~action_id:r.action_id ~revision_digest:pointer.revision_digest in
-      if not (FC.equal_payload_ref expected pointer) then Error "the effect targets another Add-on output"
+            Error (Unresolvable "the Add-on chain has no confirmed output at this revision") in
+      let* expected = unresolvable (A.make_action_completed_ref ~run_id:r.run_id
+        ~installation_id:r.installation_id ~action_id:r.action_id ~revision_digest:pointer.revision_digest) in
+      if not (FC.equal_payload_ref expected pointer) then Error (Unresolvable "the effect targets another Add-on output")
       else
-        let* json = Lane_addon_store.load_action (Lane_addon_store.of_config config)
-          ~instance_id:r.instance_id ~request_id in
+        let* json = unreadable (Lane_addon_store.load_action (Lane_addon_store.of_config config)
+          ~instance_id:r.instance_id ~request_id) in
         match json with
-        | None -> Error "the native worker result is absent"
+        | None -> Error (Unresolvable "the native worker result is absent")
         | Some json ->
-            let* state = A.decode_lane_action_receipt ~expected_instance_id:r.instance_id ~expected_request_id:request_id json in
+            (* The store returned these bytes whole; a decode failure is the
+               record, not the read. *)
+            let* state = unresolvable (A.decode_lane_action_receipt ~expected_instance_id:r.instance_id
+              ~expected_request_id:request_id json) in
             (match state with
              | A.Worker_confirmed {result_json; result_revision_digest} when result_revision_digest = pointer.revision_digest -> Ok result_json
              | Worker_confirmed _ | Worker_queued | Worker_running | Worker_failed_before_effect _ | Worker_outcome_unknown _ ->
-                 Error "the worker has no confirmed result with this revision")
+                 Error (Unresolvable "the worker has no confirmed result with this revision"))
 
 let verification_record ~config id =
   if String.trim id = "" || Filename.basename id <> id || id = "." || id = ".."
-     || String.contains id '\000' then Error "invalid verification record identity"
+     || String.contains id '\000' then Error (Unresolvable "invalid verification record identity")
   else
-    let* row = Verification.load_request config.Workspace.base_path id in
-    if row.id = id then Ok row else Error "the retained verification request has another identity"
+    let* row = unreadable (Verification.load_request_opt config.Workspace.base_path id) in
+    match row with
+    | None -> Error (Unresolvable "the verification request is absent")
+    | Some row when row.id = id -> Ok row
+    | Some _ -> Error (Unresolvable "the retained verification request has another identity")
+
+(* A read that did not finish, and a row or layout that does not read, give no
+   answer now; the next wake reads again. A request the reader refuses is
+   never answered. *)
+let history_failure : Task.History_page.error -> failure = function
+  | Task.History_page.Source_changed -> Unreadable "Task history changed during the read"
+  | Task.History_page.Source_unavailable -> Unreadable "Task history is unavailable"
+  | Task.History_page.Invalid_event { file; offset } ->
+      Unreadable (Printf.sprintf "Task history row %s at %d does not read" file offset)
+  | Task.History_page.Invalid_layout { entry } -> Unreadable ("Task history layout does not read at " ^ entry)
+  | Task.History_page.Invalid_request -> Unresolvable "Task history refuses this Task"
+  | Task.History_page.Invalid_cursor -> Unresolvable "Task history refuses its own continuation"
 
 let find_task_record ~config ~task_id match_row =
   let field = Json_util.assoc_member_opt in
   let rec search cursor =
     match Task.History_page.read ~config ~task_id ~max_events:1 ?cursor () with
-    | Error _ -> Error "the authoritative Task history cannot be read"
+    | Error error -> Error (history_failure error)
     | Ok page ->
         let* found = match page.events with
           | [] -> Ok None
           | [wrapped] ->
-              let* event = Option.to_result ~none:"Task history has no source event" (field "event" wrapped) in
+              let* event = Option.to_result ~none:(Unreadable "Task history has no source event") (field "event" wrapped) in
               let candidates = event :: List.filter_map (fun name -> field name event) ["details";"payload"] in
               Ok (List.find_map (match_row ~source:event) candidates)
-          | _ :: _ :: _ -> Error "Task history returned more than the requested row" in
+          | _ :: _ :: _ -> Error (Unreadable "Task history returned more than the requested row") in
         (match found, page.next_cursor with
          | Some value, _ -> Ok value
          | None, Some next -> search (Some next)
-         | None, None -> Error "the exact revision was not retained in Task history")
+         | None, None -> Error (Unresolvable "the exact revision was not retained in Task history"))
   in search None
 
 let verification_input ~config (pointer : FC.payload_ref) =
   let* request = verification_record ~config pointer.id in
-  let* expected = Option.to_result ~none:"unrecognized verification revision"
+  let* expected = Option.to_result ~none:(Unresolvable "unrecognized verification revision")
     (Patchbay_signal.verdict_of_string pointer.revision_digest) in
   let field = Json_util.assoc_member_opt in
   let authoritative source =
@@ -101,45 +149,82 @@ let verification_input ~config (pointer : FC.payload_ref) =
         Some (`Assoc ["request",Verification.request_to_yojson request; "verdict",row])
     | _ -> None)
 
-let task_input ~config (pointer : FC.payload_ref) =
-  (* A transition revision names its closed action and a digest of that
-     move's contents. A verdict instead points to its immutable submission. *)
+(* What a [task] pointer's revision names, read back from the forms
+   [Patchbay_revision] writes: a verdict points to its immutable submission,
+   a creation and a move each name a tag before their digest. *)
+type task_revision =
+  | Submission of string
+  | Creation
+  | Transition of Masc_domain.task_action
+
+let task_revision (pointer : FC.payload_ref) =
   match String.index_opt pointer.revision_digest ':' with
-  | None ->
-      let* request = verification_record ~config pointer.revision_digest in
-      if request.task_id = pointer.id then Ok (Verification.request_to_yojson request)
-      else Error "the immutable submission belongs to another Task"
+  | None -> Ok (Submission pointer.revision_digest)
   | Some pos ->
-      let action = String.sub pointer.revision_digest 0 pos in
-      let* transition = Types_core.task_action_of_string action in
-      let action_tag = Types_core.task_action_to_string transition in
-      find_task_record ~config ~task_id:pointer.id (fun ~source:_ -> function
-        | `Assoc fields when List.assoc_opt "event_family" fields = Some (`String "task_transition")
-                        && List.assoc_opt "transition" fields = Some (`String action_tag)
-                        && List.assoc_opt "task_id" fields = Some (`String pointer.id) ->
-            let details = `Assoc (List.filter (fun (key,_) ->
-              not (List.mem key ["event_family";"transition";"task_id";"agent_id"])) fields) in
-            if Patchbay_revision.task_transition_revision_digest ~task_id:pointer.id ~action_tag ~details = pointer.revision_digest
-            then Some (`Assoc ["task_id",`String pointer.id;"transition",`String action_tag;
-                              "details",Patchbay_revision.canonicalize_json_for_digest details]) else None
-        | _ -> None)
+      let tag = String.sub pointer.revision_digest 0 pos in
+      if String.equal tag Patchbay_revision.task_created_action_tag then Ok Creation
+      else Result.map (fun action -> Transition action) (Types_core.task_action_of_string tag)
+
+let task_input ~config (pointer : FC.payload_ref) =
+  let* revision = unresolvable (task_revision pointer) in
+  match revision with
+  | Submission verification_id ->
+      let* request = verification_record ~config verification_id in
+      if request.task_id = pointer.id then Ok (Verification.request_to_yojson request)
+      else Error (Unresolvable "the immutable submission belongs to another Task")
+  | Creation ->
+      if not (String.equal pointer.revision_digest
+                (Patchbay_revision.task_created_revision_digest ~task_id:pointer.id))
+      then Error (Unresolvable "the creation revision names another Task")
+      else
+        let field = Json_util.assoc_member_opt in
+        let created = `String (Event_kind.Task.to_string Event_kind.Task.Created) in
+        find_task_record ~config ~task_id:pointer.id (fun ~source _ ->
+          if field "kind" source = Some created
+             && Option.bind (field "subject" source) (field "id") = Some (`String pointer.id)
+          then Some (`Assoc ["task_id",`String pointer.id;"created",source]) else None)
+  | Transition action ->
+      (* The digest covers the move's details as the producer saw them
+         ([Workspace_task_observation.details_json]). Task history keeps the
+         move's statuses by tag and no completion authority, so no store this
+         receiver reads gives those details back. *)
+      Error (Unresolvable (Printf.sprintf
+        "a Task %s move's details are not retained where the receiver can read them"
+        (Types_core.task_action_to_string action)))
 
 let resolve ~config ~(event:Patchbay_signal.trigger_envelope) ~goal_inputs (pointer : FC.payload_ref) =
   let event_id = event.event_id in
-  if FC.equal_payload_ref_kind pointer.kind FC.Goal_ref then goal_input ~event_id ~direct:(FC.equal_module_addr event.source (FC.Mod_goal (Specific_goal pointer.id))) ~goal_inputs pointer
-  else if FC.equal_payload_ref_kind pointer.kind FC.Fusion_run_ref then
-    let+ evidence = Evidence.read_terminal ~masc_dir:(Workspace.masc_dir config)
-        ~run_id:pointer.id ~expected_digest:pointer.revision_digest () in
-    Evidence.terminal_record_to_yojson evidence.record
-  else if FC.equal_payload_ref_kind pointer.kind FC.Verification_ref then verification_input ~config pointer
-  else if FC.equal_payload_ref_kind pointer.kind FC.Task_ref then task_input ~config pointer
-  else if FC.equal_payload_ref_kind pointer.kind FC.Addon_output_ref then
-    addon_action_input ~config ~event_id pointer
-  else Error (Printf.sprintf "the %s source exposes no retained content verified at revision %s"
-    (FC.payload_ref_kind_to_string pointer.kind) pointer.revision_digest)
+  let kind = FC.payload_ref_kind_to_string pointer.kind in
+  let item record = `Assoc ["kind", `String kind; "id", `String pointer.id;
+    "revision_digest", `String pointer.revision_digest; "record", record] in
+  match pointer.kind with
+  | FC.Goal_ref ->
+      (match goal_pointer ~event ~goal_inputs pointer with
+       | Task_goal_link { task_id } ->
+           Ok (`Assoc ["kind", `String kind; "id", `String pointer.id; "linked_task", `String task_id])
+       | Goal_revision ->
+           let+ record = goal_input ~event_id
+               ~direct:(FC.equal_module_addr event.source (FC.Mod_goal (Specific_goal pointer.id))) ~goal_inputs pointer in
+           item record)
+  | FC.Fusion_run_ref ->
+      let* evidence = unreadable (Evidence.read_terminal_opt ~masc_dir:(Workspace.masc_dir config)
+          ~run_id:pointer.id ()) in
+      (match evidence with
+       | None -> Error (Unresolvable "the Fusion evidence is absent")
+       | Some evidence when String.equal evidence.revision_digest pointer.revision_digest ->
+           Ok (item (Evidence.terminal_record_to_yojson evidence.record))
+       | Some _ -> Error (Unresolvable "the Fusion evidence has another revision"))
+  | FC.Verification_ref -> Result.map item (verification_input ~config pointer)
+  | FC.Task_ref -> Result.map item (task_input ~config pointer)
+  | FC.Addon_output_ref -> Result.map item (addon_action_input ~config ~event_id pointer)
+  | FC.Board_post_ref ->
+      Error (Unresolvable (Printf.sprintf "the %s source exposes no retained content verified at revision %s"
+        kind pointer.revision_digest))
 
 type prepared = Invocation of R.patchbay_fusion_invocation | Refused of Evidence.degrade_reason
 
+(* [Error] leaves the request queued: a store gave no answer now, and the next
+   wake reads again. [Refused] ends it degraded. *)
 let prepare ~config ~goal_inputs ~(receipt : R.receipt) (event : Patchbay_signal.trigger_envelope) =
   let rec assemble inputs = function
     | [] ->
@@ -151,15 +236,14 @@ let prepare ~config ~goal_inputs ~(receipt : R.receipt) (event : Patchbay_signal
     | (pointer : FC.payload_ref) :: rest ->
         let kind = FC.payload_ref_kind_to_string pointer.kind in
         let resolved = try resolve ~config ~event ~goal_inputs pointer with
-          | Sys_error detail -> Error detail
-          | Unix.Unix_error (err, fn, arg) -> Error (fn ^ " " ^ arg ^ ": " ^ Unix.error_message err)
-          | Eio.Io _ as exn -> Error (Printexc.to_string exn) in
+          | Sys_error detail -> Error (Unreadable detail)
+          | Unix.Unix_error (err, fn, arg) -> Error (Unreadable (fn ^ " " ^ arg ^ ": " ^ Unix.error_message err))
+          | Eio.Io _ as exn -> Error (Unreadable (Printexc.to_string exn)) in
         (match resolved with
-         | Ok record ->
-             let value = `Assoc ["kind", `String kind; "id", `String pointer.id;
-               "revision_digest", `String pointer.revision_digest; "record", record] in
-             assemble (value :: inputs) rest
-         | Error detail -> Ok (Refused (Evidence.Ref_resolution_failed
+         | Ok value -> assemble (value :: inputs) rest
+         | Error (Unreadable detail) ->
+             Error (Printf.sprintf "the %s %s cannot be read now: %s" kind pointer.id detail)
+         | Error (Unresolvable detail) -> Ok (Refused (Evidence.Ref_resolution_failed
                {ref_kind=kind; ref_id=pointer.id; detail})))
   in
   match event.refs with [] -> Ok (Refused Evidence.Empty_payload_refs) | refs -> assemble [] refs
@@ -253,4 +337,7 @@ let recover ~config =
 
 module For_testing = struct
   let with_compute compute f = Eio.Fiber.with_binding compute_key compute f
+
+  let run_once ~config ~sw ~net ~compute ~request_id =
+    run ~config ~sw ~net ~masc_dir:(Workspace.masc_dir config) ~compute ~request_id
 end

@@ -47,3 +47,9 @@ let task_transition_revision_digest ~task_id ~action_tag
     ~(details : Yojson.Safe.t) : string =
   let canonical = Yojson.Safe.to_string (canonicalize_json_for_digest details) in
   action_tag ^ ":" ^ sha256_hex_parts [ task_id; action_tag; canonical ]
+
+let task_created_action_tag = "created"
+
+let task_created_revision_digest ~task_id =
+  task_transition_revision_digest ~task_id ~action_tag:task_created_action_tag
+    ~details:`Null

@@ -10,4 +10,9 @@ val recover : config:Workspace.config -> (unit, string) result
 
 module For_testing : sig
   val with_compute : compute -> (unit -> 'a) -> 'a
+
+  val run_once : config:Workspace.config -> sw:Eio.Switch.t -> net:Eio_context.eio_net ->
+    compute:compute -> request_id:string -> (unit, string) result
+  (** One worker pass over the request, in the caller's fiber. [Error] leaves
+      the request as it was. *)
 end

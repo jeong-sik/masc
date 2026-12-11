@@ -1961,11 +1961,6 @@ let prepare_task_transition config
         | Ok _ -> drain_sources_report ~config
         | Error error -> report_source_error ~label:"task_transition" (Error error)
 
-(* The revision tag of a Task's creation. No task action is named this
-   ([Masc_domain.task_action_to_string]), so a creation's revision never
-   equals a move's. *)
-let task_created_action_tag = "created"
-
 (* A new Task has no transition details, so its revision is the Task itself. *)
 let observe_task_created config ~created_by ~task_id ~goal_id =
   let actor =
@@ -1980,9 +1975,7 @@ let observe_task_created config ~created_by ~task_id ~goal_id =
       move = Patchbay_producer.Created;
       (* The creation names the Goal it linked, so the registry is not read. *)
       goal_ids = Option.to_list goal_id;
-      revision_digest =
-        task_transition_revision_digest ~task_id
-          ~action_tag:task_created_action_tag ~details:`Null;
+      revision_digest = Patchbay_revision.task_created_revision_digest ~task_id;
       actor;
     }
   |> Patchbay_producer.envelope

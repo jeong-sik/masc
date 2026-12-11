@@ -812,6 +812,107 @@ let test_the_native_fusion_receiver_recovers_an_interrupted_call () = with_works
          | _ -> fail "the unresolvable ref has no typed reason");
         check int "an unverified revision never reaches a panel" 1 !calls)))))
 
+(* A pointer whose store gives no answer now leaves the request queued, and
+   the next pass reads again. Once the store answers that the record is
+   absent, the request ends degraded. Neither pass reaches a panel. *)
+let test_a_fusion_ref_that_cannot_be_read_now_stays_queued () = with_workspace (fun env config ->
+  let module F = Patchbay_fusion_receipt in
+  let masc_dir = Workspace.masc_dir config in
+  let unwrap = function Ok value -> value | Error why -> fail why in
+  let verification_id = "vr-unreadable" in
+  let event = Patchbay_producer.envelope (Verdict_given {event_id="verdict-1"; task_id="task-1";
+    verification_id; verdict=Patchbay_signal.Verdict_approved; goal_ids=[]; producer=None; actor=None}) in
+  (* A directory where the request file belongs: the read fails. *)
+  let request_path = Workspace_verification_store.request_path config.base_path verification_id in
+  Fs_compat.mkdir_p request_path;
+  let stored = F.enqueue ~masc_dir ~patch_id:"p" ~cable_id:"c" ~preset_slug:"fixture"
+    ~subject_key:"task-1" ~input_revision_digest:(Patchbay_signal.envelope_revision_digest event)
+    ~goal_inputs:[] ~event |> unwrap |> Option.get in
+  let calls = ref 0 in
+  let compute ~base_dir:_ ~sw:_ ~net:_ ~policy:_ ~invocation:_ =
+    incr calls; Fusion_orchestrator.Compute_denied Fusion_types.Disabled in
+  let phase () = match unwrap (F.read_receipt ~masc_dir ~request_id:stored.request_id) with
+    | Some {phase; _} -> phase
+    | None -> fail "the request disappeared" in
+  let clock = Eio.Stdenv.clock env in
+  Eio.Switch.run (fun sw ->
+    Eio_context.with_test_env ~sw ~clock ~mono_clock:(Eio.Stdenv.mono_clock env) ~net:(Eio.Stdenv.net env) (fun () ->
+      let net = Option.get (Eio_context.get_net_opt ()) in
+      let pass () = Patchbay_fusion_host.For_testing.run_once ~config ~sw ~net ~compute
+          ~request_id:stored.request_id in
+      (match pass () with
+       | Error _ -> ()
+       | Ok () -> fail "a pass that could not read its record finished");
+      (match phase () with
+       | F.Queued _ -> ()
+       | Dispatched | Terminal_pending_emit _ | Emitted _ -> fail "a read with no answer ended the request");
+      (match Fusion_evidence_store.read_terminal_opt ~masc_dir ~run_id:stored.request_id () with
+       | Ok None -> ()
+       | Ok (Some _) -> fail "a read with no answer recorded evidence"
+       | Error why -> fail why);
+      Unix.rmdir request_path;
+      unwrap (pass ());
+      (match phase () with
+       | F.Terminal_pending_emit {port = Emit_degraded; _} -> ()
+       | Queued _ | Dispatched | Terminal_pending_emit _ | Emitted _ ->
+           fail "an absent record did not end the request");
+      (match (unwrap (Fusion_evidence_store.read_terminal ~masc_dir ~run_id:stored.request_id ())).record.body with
+       | Degraded_terminal (Ref_resolution_failed {ref_kind; _}) ->
+           check string "the Task pointer is the one that did not resolve" "task" ref_kind
+       | _ -> fail "the absent record has no typed reason");
+      check int "no pass reached a panel" 0 !calls)))
+
+(* A Task's creation reaches the panel as the creation row Task history keeps.
+   The [goal] pointer the creation carries reaches it as a link to that Task:
+   the Goal ledger has no row at the Task's revision. *)
+let test_a_created_task_and_its_goal_link_reach_the_panel () = with_workspace (fun env config ->
+  let module F = Patchbay_fusion_receipt in
+  let masc_dir = Workspace.masc_dir config in
+  let unwrap = function Ok value -> value | Error why -> fail why in
+  Workspace_metric_hooks.install ();
+  let goal_id = create config in
+  let title = "Fusion reads this creation" in
+  let task_id = match Task.Goal_assignment.add_task_with_result ~goal_id ~created_by:"planner" config ~title
+      ~priority:2 ~description:"" with
+    | Ok created -> created.task_id
+    | Error error -> fail (Workspace_task.add_task_error_to_string error) in
+  let event = Patchbay_producer.envelope (Task_moved {event_id="task-created-1"; task_id; move=Created;
+    goal_ids=[goal_id]; revision_digest=Patchbay_revision.task_created_revision_digest ~task_id;
+    actor=Some "planner"}) in
+  let stored = F.enqueue ~masc_dir ~patch_id:"p" ~cable_id:"c" ~preset_slug:"fixture"
+    ~subject_key:task_id ~input_revision_digest:(Patchbay_signal.envelope_revision_digest event)
+    ~goal_inputs:[] ~event |> unwrap |> Option.get in
+  let prompts = ref [] in
+  let compute ~base_dir:_ ~sw:_ ~net:_ ~policy:_ ~(invocation : F.patchbay_fusion_invocation) =
+    prompts := invocation.prompt :: !prompts; Fusion_orchestrator.Compute_denied Fusion_types.Disabled in
+  let field name = function `Assoc fields -> List.assoc_opt name fields | _ -> None in
+  let text = function Some (`String value) -> Some value | Some _ | None -> None in
+  let clock = Eio.Stdenv.clock env in
+  Eio.Switch.run (fun sw ->
+    Eio_context.with_test_env ~sw ~clock ~mono_clock:(Eio.Stdenv.mono_clock env) ~net:(Eio.Stdenv.net env) (fun () ->
+      let net = Option.get (Eio_context.get_net_opt ()) in
+      (match Patchbay_fusion_host.For_testing.run_once ~config ~sw ~net ~compute
+               ~request_id:stored.request_id with
+       | Ok () -> ()
+       | Error why -> fail ("the creation pass did not finish: " ^ why));
+      match !prompts with
+      | [prompt] ->
+          let evidence = match field "evidence" (Yojson.Safe.from_string prompt) with
+            | Some (`List items) -> items
+            | Some _ | None -> fail "the prompt has no evidence list" in
+          check (list (option string)) "the Task, then its Goal link"
+            [Some "task"; Some "goal"] (List.map (fun item -> text (field "kind" item)) evidence);
+          (match evidence with
+           | [task; goal] ->
+               let record = Option.map Yojson.Safe.to_string (field "record" task) in
+               check bool "the creation row names the Task's title" true
+                 (Option.fold ~none:false ~some:(fun record -> Astring.String.is_infix ~affix:title record) record);
+               check (option string) "the Goal link names its Task" (Some task_id) (text (field "linked_task" goal));
+               check (option string) "the Goal link claims no Goal revision" None
+                 (text (field "revision_digest" goal))
+           | _ -> fail "expected the Task and its Goal link")
+      | _ -> fail "expected one panel call")))
+
 let test_the_state_requires_delivery_identity () =
   let module E = Patchbay_engine in
   match E.state_to_yojson E.empty_state with
@@ -1041,6 +1142,10 @@ let () =
             test_returned_group_preserves_its_private_goal_input
         ; test_case "a restarted native Fusion receiver closes an interrupted call" `Quick
             test_the_native_fusion_receiver_recovers_an_interrupted_call
+        ; test_case "a Fusion pointer that cannot be read now stays queued" `Quick
+            test_a_fusion_ref_that_cannot_be_read_now_stays_queued
+        ; test_case "a created Task and its Goal link reach the Fusion panel" `Quick
+            test_a_created_task_and_its_goal_link_reach_the_panel
         ; test_case "a new cable cannot receive a previous empty routing decision" `Quick
             test_replaying_an_empty_route_after_adding_a_cable
         ; test_case "a ledger that cannot be read is shown" `Quick

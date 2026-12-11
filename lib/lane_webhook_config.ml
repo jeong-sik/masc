@@ -95,3 +95,8 @@ let outbound_action_ids items =
   List.filter_map (fun item -> match item.direction with
     | Inbound _ -> None | Outbound {action_id;_} -> Some action_id) items
   |> List.sort_uniq String.compare
+
+let inbound_output_ids items =
+  List.filter_map (fun item -> match item.direction with
+    | Inbound {output_id} -> Some output_id | Outbound _ -> None) items
+  |> List.sort_uniq String.compare

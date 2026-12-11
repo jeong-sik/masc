@@ -234,6 +234,7 @@ type entry = {
   mutable configuration : configuration_owner option;
   webhook_actions : string list;
   input_installations : string list;
+  webhook_outputs : string list;
   action_queue : queued_action Queue.t;
   named_observations : string Queue.t;
   mutable current_action : Lane_addon_action.receipt option;
@@ -937,7 +938,7 @@ let notify_observation_committed m (e : entry) ~seq =
   | Some (owner : configuration_owner) ->
       try !observation_committed_observer ~base_path:m.base_path ~run_id:e.run_id
         ~installation_id:owner.id ~instance_id:e.instance_id ~seq
-        ~output_ids:(List.map fst e.package.outputs)
+        ~output_ids:(List.map fst e.package.outputs |> List.filter (fun id -> not (List.mem id e.webhook_outputs)))
       with
       | Eio.Cancel.Cancelled _ as exn -> raise exn
       | exn -> Log.Misc.warn "Lane observation committed observer failed instance=%s seq=%d: %s"
@@ -4179,7 +4180,7 @@ let log_observe_requested (e : entry) =
       "run_id", `String e.run_id ])
     (Printf.sprintf "observe requested for %s instance %s" e.package.id e.instance_id)
 
-let attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_actions ~source_access ~visibility ~max_exact_in_flight ~caller_opened =
+let attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_actions ~webhook_outputs ~source_access ~visibility ~max_exact_in_flight ~caller_opened =
   (* An image that is not on the host is not a worker that failed. Creating one
      would fail the same way on every attempt and leave an instance behind each
      time (#37897). Every caller looks first, so a declaration and a direct
@@ -4214,7 +4215,7 @@ let attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_ac
     host_due = false; host_status = { cycles = 0; waiting = []; exact_waiting = []; observed_at = None; issue = None };
     host_cycle_resolved_asks = None;
     cancel_worker = None; cancel_exact = Hashtbl.create 4; max_exact_in_flight; configuration;
-    input_installations } in
+    input_installations; webhook_outputs } in
   let* () = validate_live_connections m e in
   (* Construction only validates the registered host boundary. Discard this
      root-switch closure: backend.start constructs the actual callback with
@@ -4227,8 +4228,8 @@ let attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_ac
   wake e; run ~sw ~read_browser_document:(read_browser_document m)
     (backend ~store:m.store ~artifact_store:m.artifact_store ()) m e;
   Ok e
-let attach_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_actions ~source_access ~visibility ~max_exact_in_flight =
-  attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_actions ~source_access ~visibility ~max_exact_in_flight
+let attach_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_actions ~webhook_outputs ~source_access ~visibility ~max_exact_in_flight =
+  attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_actions ~webhook_outputs ~source_access ~visibility ~max_exact_in_flight
     ~caller_opened:false
   |> Result.map entry_json
 
@@ -4495,7 +4496,7 @@ let open_ego_space ~replacing ~config ~access ~name ~profile =
              the middle of it would leave an installation nobody watches, so
              the attach and its watcher are one step. *)
           let* e = Eio.Cancel.protect (fun () ->
-            let* e = attach_live_entry ~sw m ~run_id:source.run_id ~package:source.package ~binding ~webhook_actions:[]
+            let* e = attach_live_entry ~sw m ~run_id:source.run_id ~package:source.package ~binding ~webhook_actions:[] ~webhook_outputs:[]
                 ~configuration:None ~source_access:access ~visibility:source.visibility
                 ~max_exact_in_flight:source.max_exact_in_flight ~caller_opened:true in
             attached_here := Some (m, e);
@@ -5733,7 +5734,7 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
         | Shared | Operator_only -> source_access in
       let* () = request_result (Lane_addon_sources.authorize ~workspace:config.Workspace.base_path ~access:source_access binding) in
       (* A manual Attach has no declaration to name a count. *)
-      runtime_result (attach_entry ~sw m ~run_id ~package ~binding ~configuration:None ~webhook_actions:[] ~source_access ~visibility
+      runtime_result (attach_entry ~sw m ~run_id ~package ~binding ~configuration:None ~webhook_actions:[] ~webhook_outputs:[] ~source_access ~visibility
         ~max_exact_in_flight:Lane_addon_config.one_exact_at_a_time)) in
       let attached = attempt () in
       (match attached with
@@ -6211,7 +6212,8 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
                   pass, and the same revision runs the same package. *)
                (match e.configuration with
                 | Some applied when applied.revision = d.revision && e.running && not e.stopping
-                    && same_access e.source_access authority.reads_as ->
+                    && same_access e.source_access authority.reads_as
+                    && e.webhook_outputs = Lane_webhook_config.inbound_output_ids d.webhooks ->
                     (* The count is outside the revision: the next pass of this
                        worker reads it. *)
                     e.max_exact_in_flight <- d.max_exact_in_flight;
@@ -6235,6 +6237,7 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
                      d visibility authority in
                    attach_entry ~sw m ~run_id:d.run_id ~package:d.package ~binding:d.binding ~configuration:owner
                      ~webhook_actions:(Lane_webhook_config.outbound_action_ids d.webhooks)
+                     ~webhook_outputs:(Lane_webhook_config.inbound_output_ids d.webhooks)
                      ~source_access:authority.reads_as ~visibility ~max_exact_in_flight:d.max_exact_in_flight in
                  match attached with
                  | Ok _ -> () | Error message -> add_issue ~id:d.id d.source_path message)

@@ -14,3 +14,6 @@ val validate_ports : outputs:Lane_addon_types.output_ports -> action_ids:string 
 
 val outbound_action_ids : t list -> string list
 (** Declared outbound action ports, unique and sorted. *)
+
+val inbound_output_ids : t list -> string list
+(** Outputs whose events are exclusively committed by authenticated host ingress. *)

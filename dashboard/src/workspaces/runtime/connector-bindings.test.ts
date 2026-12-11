@@ -8,12 +8,43 @@ import {
   unbindRequestBody,
 } from './connector-bindings'
 
-const discordForm = { ...emptyBindForm({ connector_id: 'discord', targets: [] }), keeperName: ' luna ' }
-const slackForm = { ...emptyBindForm({ connector_id: 'slack', targets: null }), targetId: ' C1 ', keeperName: 'luna' }
+const discordForm = {
+  ...emptyBindForm({ connector_id: 'discord', targets: [], directMessages: null }),
+  keeperName: ' luna ',
+}
+const channelForm = {
+  ...emptyBindForm({ connector_id: 'telegram', targets: null, directMessages: null }),
+  targetId: ' C1 ',
+  keeperName: 'luna',
+}
+const slackForm = emptyBindForm({
+  connector_id: 'slack',
+  targets: null,
+  directMessages: { workspaceId: 'T1', rows: { kind: 'read', rows: [] } },
+})
 
 describe('bindRequestBody', () => {
   it('sends the channel body to a connector that binds channels only', () => {
-    expect(bindRequestBody(slackForm)).toEqual({ channel_id: 'C1', keeper_name: 'luna' })
+    expect(bindRequestBody(channelForm)).toEqual({ channel_id: 'C1', keeper_name: 'luna' })
+  })
+
+  // RFC a-slack-app-is-one-keepers-agent §3.1: Slack binds a channel as every
+  // connector does, or every direct message of its workspace by team id.
+  it('names a workspace for Slack direct messages and keeps the channel body for a channel', () => {
+    expect(slackForm.shape).toBe('slack')
+    expect(slackForm.workspaceId).toBe('T1')
+    expect(bindRequestBody({ ...slackForm, targetId: ' C9 ', keeperName: 'sol' })).toEqual({ channel_id: 'C9', keeper_name: 'sol' })
+    expect(bindRequestBody({ ...slackForm, targetKind: 'direct_messages', targetId: ' T1 ', keeperName: 'sol' })).toEqual({
+      target_kind: 'direct_messages',
+      target_id: 'T1',
+      keeper_name: 'sol',
+    })
+    expect(unbindRequestBody({ team_id: 'T1', keeper_name: 'sol' })).toEqual({
+      target_kind: 'direct_messages',
+      target_id: 'T1',
+      keeper_name: 'sol',
+    })
+    expect(targetLabel('direct_messages', 'T1')).toBe('DM 전체 T1')
   })
 
   it('names the kind and the stance for Discord, and leaves trigger out when it inherits', () => {

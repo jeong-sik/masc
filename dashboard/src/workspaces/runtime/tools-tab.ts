@@ -70,7 +70,16 @@ import {
   type GateConnectorsResponse,
 } from '../../api/schemas/gate-connectors'
 import { GateConnectorStatus } from './gate-connector-status'
-import { ConnectorBindForm, ConnectorBindingRows, bindRequestBody, canSubmitBind, emptyBindForm, type BindForm } from './connector-bindings'
+import {
+  BIND_BUTTON_LABEL,
+  ConnectorBindForm,
+  ConnectorBindingRows,
+  bindRequestBody,
+  bindShapeOf,
+  canSubmitBind,
+  emptyBindForm,
+  type BindForm,
+} from './connector-bindings'
 import { currentRoute } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -1511,7 +1520,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                           style=${{ alignSelf: 'flex-start' }}
                           onClick=${() => setBindTarget(emptyBindForm(c))}
                         >
-                          ${c.targets !== null ? '+ 채널·서버 바인딩' : '+ 채널 바인딩'}
+                          ${BIND_BUTTON_LABEL[bindShapeOf(c)]}
                         </button>
                       `}
                     </article>

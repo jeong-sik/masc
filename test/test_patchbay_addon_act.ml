@@ -1196,9 +1196,9 @@ let exercise_refresh_republication store ~config ~config_root ~instance_id ~requ
       | Error detail -> check string label expected_error detail
       | Ok _ -> fail label in
     let changed = "republished named observation changed its original input or did not advance" in
-    let unrelated : Patchbay_causes.causal_root = {root_event_id="unrelated-task"; revision_digest="elsewhere"; visits=[]} in
+    let unrelated : Patchbay_signal.causal_root = {root_event_id="unrelated-task"; revision_digest="elsewhere"; visits=[]} in
     reject "a replacement cannot take another Task's roots" calling
-      (fun () -> save (change "input_causes" (Patchbay_causes.roots_to_yojson [unrelated]) terminal)) changed;
+      (fun () -> save (change "input_causes" (Patchbay_engine.causal_roots_to_yojson [unrelated]) terminal)) changed;
     reject "a replacement cannot change the worker's assigned sequence" calling
       (fun () -> save (change "phase" (`List [`String "Observed"; `Int (seq+1)]) terminal)) changed;
     reject "another instance's logical receipt is refused" calling

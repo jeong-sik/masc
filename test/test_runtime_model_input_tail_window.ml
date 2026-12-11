@@ -1107,8 +1107,9 @@ let test_outside_context_pinned_and_excluded_from_atoms () =
 ;;
 
 (* A whole history whose message numbers differ from its atom indexes: a
-   pinned row heads it, and tool rows join the atom their call opened.
-   Messages 5 onwards are the tail, which drops atoms 0 and 1. *)
+   pinned row heads it, another stands inside the tail, and tool rows join
+   the atom their call opened. Messages 5 onwards are the tail, which drops
+   atoms 0 and 1. *)
 let numbered_history =
   [ extra_context
   ; user 0
@@ -1118,6 +1119,7 @@ let numbered_history =
   ; user 1
   ; assistant 1
   ; tool 2
+  ; extra_context
   ; user 2
   ; assistant 2
   ]
@@ -1142,6 +1144,9 @@ let test_a_message_count_on_a_tail_reads_the_whole_history_atom () =
   Alcotest.check message_position "a count that ends on a tool result gives the atom it joins"
     (Window.Position 1)
     (Window.atom_at_or_after whole ~message:3);
+  Alcotest.check message_position "a count that ends on a pinned row gives the next atom"
+    (Window.Position (4 - tail_dropped_atoms))
+    (Window.atom_at_or_after tail ~message:8);
   for message = tail_first_message to List.length numbered_history do
     let on_whole =
       match Window.atom_at_or_after whole ~message with
@@ -1164,6 +1169,8 @@ let test_a_request_start_on_a_tail_is_a_whole_history_number () =
   let tail = Window.openings_from ~first_message:tail_first_message numbered_tail in
   Alcotest.(check int) "a request that leaves out nothing starts at message 0" 0
     (Window.sends_from whole ~first_atom:0);
+  Alcotest.(check int) "a pinned row before the first sent atom is sent with it" 8
+    (Window.sends_from tail ~first_atom:(4 - tail_dropped_atoms));
   for first_atom = 0 to Window.openings_atom_count tail do
     Alcotest.(check int)
       (Printf.sprintf "a request from tail atom %d starts where the whole history says" first_atom)

@@ -125,19 +125,24 @@ let test_a_tail_reads_the_start_from_the_whole_history_count =
   with_workspace
   @@ fun ~config ->
   start config ~trace_id ~closed_messages:(List.length completed);
-  let boundary_on_tail first_message =
-    (Driver.turn_starts ~config ~keeper_name ~trace_id
-       ~openings:
-         (Window.openings_from ~first_message
-            (List.filteri (fun index _ -> index >= first_message) resumed)))
-      .Driver.boundary
+  open_turn config ~trace_id ~closed_messages:(List.length (completed @ failed));
+  let on_tail first_message =
+    Driver.turn_starts ~config ~keeper_name ~trace_id
+      ~openings:
+        (Window.openings_from ~first_message
+           (List.filteri (fun index _ -> index >= first_message) resumed))
   in
   check_boundary "a tail that starts inside the completed turn counts atoms from its own start"
-    1 (boundary_on_tail 1);
+    1 (on_tail 1).Driver.boundary;
   check_boundary "a tail that starts at the completed turn's end starts at its first atom"
-    0 (boundary_on_tail (List.length completed));
+    0 (on_tail (List.length completed)).Driver.boundary;
   check_unknown "a tail that starts past the completed turn's end cannot name its start"
-    (boundary_on_tail (List.length completed + 1))
+    (on_tail (List.length completed + 1)).Driver.boundary;
+  check (option int) "this turn began at the tail's atom after the failed turn"
+    (Some (List.length failed))
+    (on_tail (List.length completed)).Driver.this_turn;
+  check (option int) "a tail that starts past where this turn began cannot name it" None
+    (on_tail (List.length resumed)).Driver.this_turn
 ;;
 
 let test_a_rewritten_closed_message_keeps_the_start =

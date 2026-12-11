@@ -341,7 +341,8 @@ anchor 는 위치가 아니라 이름이다(RFC-compaction-anchor-names-a-turn-a
   - 넣을 때 바꿀 수 없는 turn 경계도 표에 넣지 않는다. 꺼낼 때 목록 밖의 turn 경계는 경계 없음이다.
 - S3f 가 꼬리를 넣을 때 볼 것(S3c2a 독립 리뷰).
   - ledger 의 `read_end` 와 `measured_end_atom` 은 꺼낼 때 목록 안에 있어야 한다. 꼬리가 그 둘과 front 사이에서 시작하면, front 가 꼬리 안에 있어도 ledger 를 버린다. base 를 이 둘보다 앞에 두거나 읽는 규칙을 아래쪽 경계로 바꾼다.
-  - `openings_from` 의 목록은 atom 을 여는 메시지나 고정 메시지로 시작해야 한다. 도구 결과로 시작하면 그 메시지가 atom 0 을 연다. 지금은 문서에만 적혀 있다. base 를 고르는 자리에서 막는다.
+  - `openings_from` 의 목록에서 첫 고정되지 않은 메시지가 atom 을 열어야 한다. 고정 메시지 뒤라도 도구 결과가 먼저 오면 그 메시지가 atom 0 을 열어, 모든 위치가 전체와 어긋난다. 지금은 문서에만 적혀 있다. base 를 고르는 자리에서 막는다.
+  - base 바로 앞의 고정 메시지는 꼬리에 넣는다. base 는 꼬리의 첫 atom 앞에서 마지막으로 고정되지 않은 메시지 바로 뒤에 둔다. 고정 메시지가 base 앞에 남으면, 꼬리 첫 atom 부터 보내는 요청의 request start 가 전체 이력에서 구한 값보다 커진다. 그러면 Librarian 끝과 견주는 W2 가 전체에서는 Not_behind, 꼬리에서는 Behind 가 된다(S3c2b 독립 리뷰).
 - S3c1 의 hard cut 은 #51625 와 같은 절차다. 업그레이드 때 각 Keeper 의 `turn-records` 저장소를 비운다.
   - 비우지 않으면 옛 행은 decode 되지 않는다. `Turn_record.of_json` 은 모르는 키와 빠진 키를 거절한다.
   - 업그레이드 전 turn 의 요청 관찰(요청 크기, 창, 값)이 대시보드, TUI, GraphQL 에서 사라진다. autonomous turn 이력, context observation 의 지난 값, 지난 실행의 도구 결과 원문 조회(`server_keeper_tool_result.ml`)도 사라진다.

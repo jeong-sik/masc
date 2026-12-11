@@ -2759,34 +2759,6 @@ let test_acp_80_pct_rollover_marker_and_overflow_classification () =
        { capacity_bytes = 900_000; observed_bytes = 1_800_000 })
     (trigger ~previous_capacity:(max_int / 2) ~refused_sent_bytes:(Some 1_800_000)
        ~capacity:900_000);
-  (* The ledger names the start range by its first atom; the host reports it
-     as a message position. The two must agree for every start. *)
-  let msg role text : Agent_core.Types.message =
-    { origin = Agent_core.Llm_provider.Types.Conversation
-    ; role
-    ; content = [ Agent_core.Types.Text text ]
-    ; name = None
-    ; tool_call_id = None
-    ; metadata = []
-    }
-  in
-  let history =
-    [ msg Agent_core.Types.User "u0"
-    ; msg Agent_core.Types.Assistant "a0"
-    ; msg Agent_core.Types.User "u1"
-    ; msg Agent_core.Types.Assistant "a1"
-    ]
-  in
-  let openings = Runtime_model_input_tail_window.openings history in
-  let atom_count = Runtime_model_input_tail_window.openings_atom_count openings in
-  for first_atom = 0 to atom_count do
-    check bool
-      (Printf.sprintf "sends_from maps back to first atom %d" first_atom)
-      true
-      (Runtime_model_input_tail_window.atom_at_or_after openings
-         ~message:(Runtime_model_input_tail_window.sends_from openings ~first_atom)
-       = Runtime_model_input_tail_window.Position first_atom)
-  done;
   (* Durable rollover marker roundtrip under <masc_root>/runtime/acp-rollover/
      (classified by Server_tool_blob_scope so Tool_blob_sweep.reclaim is never blocked). *)
   let base_path = Filename.temp_dir "acp-rollover-" "" in

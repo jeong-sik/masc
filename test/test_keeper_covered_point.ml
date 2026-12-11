@@ -362,7 +362,10 @@ let test_a_workspace_without_writers_has_no_view () =
   Fun.protect ~finally:Fs_compat.clear_fs
   @@ fun () ->
   let config = Workspace.default_config base in
-  match Point.read ~config ~keeper_name:"covered-keeper" ~trace_id ~messages:history with
+  match
+    Point.read ~config ~keeper_name:"covered-keeper" ~trace_id
+      ~openings:(Window.openings history)
+  with
   | Error `Writers_not_started -> ()
   | Error (`Booting | `Stopped (_ : Librarian_store.stop) | `No_writer) ->
     fail "a workspace with no writers answered as if it had a writer"

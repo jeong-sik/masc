@@ -2127,18 +2127,18 @@ let run_named
 	     to the next). *)
       (* Freeze the pair for the whole dispatch, including provider failover.
          The checkpoint remains the source of every atom index. *)
-      (* The end of the last completed turn on this history: where a request
-         with no absorbed point starts (RFC keeper-context-window-in-tokens
-         §13.4) and the boundary before which completed arguments bind. With
-         it, where this turn began, which rules 7 and 8 read (RFC
-         librarian-lifecycle §4.10). Both come from one read of the turn log,
-         once per turn for every lane. *)
       (* The turn log and the Memory read end both count messages of the
          history the turn was seeded with; one set of openings turns either
          count into an atom. *)
       let initial_openings = Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
         Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
           Runtime_model_input_tail_window.openings initial_messages)) in
+      (* The end of the last completed turn on this history: where a request
+         with no absorbed point starts (RFC keeper-context-window-in-tokens
+         §13.4) and the boundary before which completed arguments bind. With
+         it, where this turn began, which rules 7 and 8 read (RFC
+         librarian-lifecycle §4.10). Both come from one read of the turn log,
+         once per turn for every lane. *)
       let turn_starts = Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
         match session_id with
         | Some trace_id ->

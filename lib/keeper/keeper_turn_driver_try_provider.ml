@@ -113,7 +113,15 @@ let turn_starts ~config ~keeper_name ~trace_id ~openings =
     ; continues = Keeper_turn_log_store.No_rolled_over_turn
     }
   | Ok ((Keeper_turn_log_store.Nothing_written as tail), unit_end) ->
-    { boundary = Keeper_carried_front.Turn_boundary { end_atom = 0 }
+    { boundary =
+        (* No turn has ended: every message is after the boundary, which a
+           tail cannot hold when it starts past message 0. *)
+        (match atom_after 0 with
+         | Runtime_model_input_tail_window.Position end_atom ->
+           Keeper_carried_front.Turn_boundary { end_atom }
+         | Runtime_model_input_tail_window.Before_list
+         | Runtime_model_input_tail_window.Past_list ->
+           unknown "no turn has ended, so the boundary is before the history in hand")
     ; this_turn = None
     ; continues = Keeper_turn_log_store.continuation ~trace_id tail unit_end
     }

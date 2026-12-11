@@ -329,16 +329,28 @@
   flex-shrink: 0;
 }
 
+/* What a Keeper is connected to: the channels it is bound through, then its attached services. One box,
+   so the narrow row below places the two strips together. */
+.kp-roster-marks {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex: none;
+}
+
 @container keeper-roster (max-width: 260px) {
   .kp-roster-row {
     height: auto;
     min-height: 60px;
   }
 
-  /* The third row holds the context pill, the marks of attached services, then the side label. */
+  /* The third row holds the context pill and the side label, and the marks of what the Keeper is
+     connected to take a fourth. Beside the label they cut it: measured on a roster 252px wide, four
+     channel marks and a count left a group label 10px of the 78px it needs, and on one 200px wide four
+     marks ran 13px past the text column. */
   .kp-roster-text {
     display: grid;
-    grid-template-columns: auto auto minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
   }
 
@@ -366,29 +378,18 @@
     justify-self: start;
   }
 
-  .kp-roster-line > .kp-identity {
-    grid-area: 3 / 2;
+  .kp-roster-line > .kp-roster-marks {
+    grid-area: 4 / 1 / auto / -1;
     justify-self: start;
-    margin-inline: var(--sp-1);
+    margin-block-start: var(--sp-1);
   }
 
   /* Named through its line so the cap below outranks the wide row's fixed cap further down: the label
-     then shrinks to the room the marks leave and is cut there, and never runs over them. */
+     then shrinks to the room the context pill leaves and is cut there, and never runs over it. */
   .kp-roster-line > .kp-roster-side {
-    grid-area: 3 / 3;
+    grid-area: 3 / 2;
     justify-self: end;
     max-width: 100%;
-  }
-}
-
-/* Narrower still, the context pill, four marks and the side label no longer fit one row. Measured on a
-   roster 200px wide, the marks ran 13px past the text column and the side label was squeezed to nothing.
-   The marks take a row of their own, and the side label keeps the third. */
-@container keeper-roster (max-width: 250px) {
-  .kp-roster-line > .kp-identity {
-    grid-area: 4 / 1 / auto / -1;
-    margin-inline: 0;
-    margin-block-start: var(--sp-1);
   }
 }
 
@@ -641,7 +642,8 @@
   min-width: 0;
 }
 
-/* The roster's notice that the service marks did not read: the reason, then the button that reads again. */
+/* The roster's notice that the service marks or the channel marks did not read: the reason, then the
+   button that reads again. */
 .kp-identity-unread {
   display: flex;
   align-items: center;

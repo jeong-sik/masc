@@ -1,0 +1,37 @@
+/* The marks of the channels a Keeper is bound through (keeper-channel-chips.ts). */
+
+.kp-channels {
+  --identity-mark-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex: none;
+  color: var(--fg-3);
+}
+
+.kp-channels[data-size="md"] {
+  --identity-mark-size: 14px;
+  color: var(--fg-2);
+}
+
+/* The channels come first; a hairline parts them from the attached services that follow. */
+.kp-channels + .kp-identity {
+  padding-inline-start: var(--sp-2);
+  border-inline-start: 1px solid var(--line-1);
+}
+
+.kp-channel-chip {
+  display: inline-flex;
+  flex: none;
+}
+
+/* Not set up to run: the binding stays, so the mark stays and fades. */
+.kp-channel-chip[data-connection="offline"] {
+  opacity: 0.4;
+}
+
+.kp-channel-chip[data-connection="unavailable"],
+.kp-channel-chip[data-connection="disconnected"],
+.kp-channel-chip[data-connection="stale"] {
+  color: var(--warn);
+}

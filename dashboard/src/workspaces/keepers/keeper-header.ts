@@ -63,6 +63,8 @@ import { formatTurnLaneLabel } from './chat-blocks'
 import { turnDoing } from './turn-doing'
 import type { KeeperRosterItem, KeeperToolApprovalModesData } from './types'
 import { readSetupInventory, runtimeWithAccount } from '../runtime/setup-inventory-read'
+import { channelsOf, readKeeperChannelBindings } from './keeper-channel-bindings'
+import { KeeperChannelChips } from './keeper-channel-chips'
 import { KeeperIdentityChips } from './keeper-identity-chips'
 import { identityConnectionsOf, readKeeperIdentityConnections } from './keeper-identity-connections'
 import { isWaitingUnavailable } from './turn-context'
@@ -193,6 +195,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   const approvalModesObs = resourceCache.observe<KeeperToolApprovalModesData>('keepers:tool-approval-modes').value
   const setupInventory = readSetupInventory()
   const identityConnections = readKeeperIdentityConnections()
+  const channelBindings = readKeeperChannelBindings()
 
   useEffect(() => {
     if (!isMember) return
@@ -408,6 +411,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                   대기 목록 읽기 실패
                 </span>
               `}
+              <${KeeperChannelChips} channels=${channelsOf(channelBindings, keeper.name)} size="md" />
               <${KeeperIdentityChips}
                 connections=${identityConnectionsOf(identityConnections, keeper.name)}
                 slots=${HEADER_IDENTITY_SLOTS}

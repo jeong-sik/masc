@@ -12196,8 +12196,8 @@ let wiki_page_typ =
    what was ever submitted. The names are the ones the route's [view] takes,
    upper-cased. *)
 let verification_requests_view_name = function
-  | Dashboard_verification.Ask_awaiting -> "AWAITING"
-  | Dashboard_verification.Ask_all -> "ALL"
+  | Verification_requests_page.Ask_awaiting -> "AWAITING"
+  | Verification_requests_page.Ask_all -> "ALL"
 
 let verification_requests_view_arg_typ =
   Arg.enum "VerificationRequestsView"
@@ -12205,22 +12205,22 @@ let verification_requests_view_arg_typ =
       (List.map
          (fun v ->
            Schema.enum_value (verification_requests_view_name v) ~value:v)
-         Dashboard_verification.all_of_requested_view)
+         Verification_requests_page.all_of_requested_view)
 
 let verification_review_state_name = function
-  | Dashboard_verification.Review_unobserved -> "UNOBSERVED"
-  | Dashboard_verification.Review_running -> "RUNNING"
-  | Dashboard_verification.Review_approved -> "APPROVED"
-  | Dashboard_verification.Review_rejected -> "REJECTED"
-  | Dashboard_verification.Review_unavailable -> "UNAVAILABLE"
-  | Dashboard_verification.Review_not_reviewed -> "NOT_REVIEWED"
-  | Dashboard_verification.Review_commit_failed -> "COMMIT_FAILED"
-  | Dashboard_verification.Review_execution_pending -> "EXECUTION_PENDING"
-  | Dashboard_verification.Review_execution_repair_required ->
+  | Verification_requests_page.Review_unobserved -> "UNOBSERVED"
+  | Verification_requests_page.Review_running -> "RUNNING"
+  | Verification_requests_page.Review_approved -> "APPROVED"
+  | Verification_requests_page.Review_rejected -> "REJECTED"
+  | Verification_requests_page.Review_unavailable -> "UNAVAILABLE"
+  | Verification_requests_page.Review_not_reviewed -> "NOT_REVIEWED"
+  | Verification_requests_page.Review_commit_failed -> "COMMIT_FAILED"
+  | Verification_requests_page.Review_execution_pending -> "EXECUTION_PENDING"
+  | Verification_requests_page.Review_execution_repair_required ->
       "EXECUTION_REPAIR_REQUIRED"
-  | Dashboard_verification.Review_failed -> "FAILED"
-  | Dashboard_verification.Review_cancelled -> "CANCELLED"
-  | Dashboard_verification.Review_superseded -> "SUPERSEDED"
+  | Verification_requests_page.Review_failed -> "FAILED"
+  | Verification_requests_page.Review_cancelled -> "CANCELLED"
+  | Verification_requests_page.Review_superseded -> "SUPERSEDED"
 
 let verification_review_state_typ =
   Schema.enum "VerificationReviewState"
@@ -12228,7 +12228,7 @@ let verification_review_state_typ =
       (List.map
          (fun v ->
            Schema.enum_value (verification_review_state_name v) ~value:v)
-         Dashboard_verification.all_of_review_state)
+         Verification_requests_page.all_of_review_state)
 
 let verification_review_typ =
   Schema.obj "VerificationReview"
@@ -12236,15 +12236,15 @@ let verification_review_typ =
       [ Schema.field "state"
           ~typ:(Schema.non_null verification_review_state_typ)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : Dashboard_verification.review) -> r.state)
+          ~resolve:(fun _ (r : Verification_requests_page.review) -> r.state)
       ; Schema.field "detail"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : Dashboard_verification.review) -> r.detail)
+          ~resolve:(fun _ (r : Verification_requests_page.review) -> r.detail)
       ; Schema.field "actor"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : Dashboard_verification.review) -> r.actor)
+          ~resolve:(fun _ (r : Verification_requests_page.review) -> r.actor)
       ]
 
 let verification_request_typ =
@@ -12253,58 +12253,58 @@ let verification_request_typ =
       [ Schema.field "requestId"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (o : Dashboard_verification.observed) ->
+          ~resolve:(fun _ (o : Verification_requests_page.observed) ->
             o.request.request_id)
       ; Schema.field "taskId"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (o : Dashboard_verification.observed) ->
+          ~resolve:(fun _ (o : Verification_requests_page.observed) ->
             o.request.task_id)
       ; Schema.field "taskTitle"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (o : Dashboard_verification.observed) ->
+          ~resolve:(fun _ (o : Verification_requests_page.observed) ->
             o.request.task_title)
       ; Schema.field "createdAt"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (o : Dashboard_verification.observed) ->
+          ~resolve:(fun _ (o : Verification_requests_page.observed) ->
             (* The scan kept only requests whose time this can show. *)
             Masc_domain.iso8601_of_unix_seconds o.request.created_at)
       ; Schema.field "submittedBy"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (o : Dashboard_verification.observed) ->
+          ~resolve:(fun _ (o : Verification_requests_page.observed) ->
             o.request.submitted_by)
       ; Schema.field "completionContract"
           ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
           ~args:Arg.[]
-          ~resolve:(fun _ (o : Dashboard_verification.observed) ->
+          ~resolve:(fun _ (o : Verification_requests_page.observed) ->
             o.request.completion_contract)
       ; Schema.field "requiredArtifacts"
           ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
           ~args:Arg.[]
-          ~resolve:(fun _ (o : Dashboard_verification.observed) ->
+          ~resolve:(fun _ (o : Verification_requests_page.observed) ->
             o.request.required_artifacts)
       ; Schema.field "submittedEvidence"
           ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
           ~args:Arg.[]
-          ~resolve:(fun _ (o : Dashboard_verification.observed) ->
+          ~resolve:(fun _ (o : Verification_requests_page.observed) ->
             o.request.submitted_evidence)
       ; Schema.field "submittedEvidenceError"
           ~typ:Schema.string
           ~args:Arg.[]
-          ~resolve:(fun _ (o : Dashboard_verification.observed) ->
+          ~resolve:(fun _ (o : Verification_requests_page.observed) ->
             o.request.submitted_evidence_error)
       ; Schema.field "evidenceProjectionError"
           ~typ:Schema.string
           ~args:Arg.[]
-          ~resolve:(fun _ (o : Dashboard_verification.observed) ->
+          ~resolve:(fun _ (o : Verification_requests_page.observed) ->
             o.request.evidence_projection_error)
       ; Schema.field "review"
           ~typ:(Schema.non_null verification_review_typ)
           ~args:Arg.[]
-          ~resolve:(fun _ (o : Dashboard_verification.observed) -> o.review)
+          ~resolve:(fun _ (o : Verification_requests_page.observed) -> o.review)
       ]
 
 let verification_requests_typ =
@@ -12313,35 +12313,35 @@ let verification_requests_typ =
       [ Schema.field "truncated"
           ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]
-          ~resolve:(fun _ (p : Dashboard_verification.page) -> p.truncated)
+          ~resolve:(fun _ (p : Verification_requests_page.page) -> p.truncated)
       ; Schema.field "requests"
           ~typ:
             (Schema.non_null
                (Schema.list (Schema.non_null verification_request_typ)))
           ~args:Arg.[]
-          ~resolve:(fun _ (p : Dashboard_verification.page) -> p.requests)
+          ~resolve:(fun _ (p : Verification_requests_page.page) -> p.requests)
       ; Schema.field "backlogError"
           ~typ:Schema.string
           ~args:Arg.[]
-          ~resolve:(fun _ (p : Dashboard_verification.page) ->
+          ~resolve:(fun _ (p : Verification_requests_page.page) ->
             Option.bind p.awaiting (fun a -> a.backlog_error))
       ; Schema.field "backlogRecovery"
           ~typ:Schema.string
           ~args:Arg.[]
-          ~resolve:(fun _ (p : Dashboard_verification.page) ->
+          ~resolve:(fun _ (p : Verification_requests_page.page) ->
             Option.bind p.awaiting (fun a -> a.backlog_recovery))
       ; Schema.field "awaitingUnresolvedTotal"
           ~typ:Schema.int
           ~args:Arg.[]
-          ~resolve:(fun _ (p : Dashboard_verification.page) ->
+          ~resolve:(fun _ (p : Verification_requests_page.page) ->
             Option.map
-              (fun (a : Dashboard_verification.awaiting_report) ->
+              (fun (a : Verification_requests_page.awaiting_report) ->
                 List.length a.unresolved)
               p.awaiting)
       ; Schema.field "unreadableTotal"
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
-          ~resolve:(fun _ (p : Dashboard_verification.page) ->
+          ~resolve:(fun _ (p : Verification_requests_page.page) ->
             List.length p.unreadable)
       ]
 
@@ -12602,9 +12602,9 @@ let schema : ctx Schema.schema =
                     (fun () ->
                       Result.map_error
                         (fun detail -> "verification requests unavailable: " ^ detail)
-                        (Dashboard_verification.read_page
+                        (Verification_requests_page.read_page
                            ~base_path:config.base_path ?limit ?offset
-                           ~view:(Dashboard_verification.queue_view ~config view)
+                           ~view:(Verification_requests_page.queue_view ~config view)
                            ()))))
     ; Schema.io_field "goalVerificationRuns"
         ~typ:(Schema.non_null goal_verification_runs_snapshot_typ)

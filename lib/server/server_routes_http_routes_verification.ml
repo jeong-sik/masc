@@ -441,8 +441,8 @@ let add_routes router =
          in
          let requested =
            match trimmed_query_param req "view" with
-           | None -> Ok Dashboard_verification.Ask_all
-           | Some s -> Dashboard_verification.requested_view_of_string s
+           | None -> Ok Verification_requests_page.Ask_all
+           | Some s -> Verification_requests_page.requested_view_of_string s
          in
          (match offset, requested with
           | Error detail, _ | _, Error detail ->
@@ -450,7 +450,7 @@ let add_routes router =
               (error_json detail)
           | Ok offset, Ok requested ->
             let config = Mcp_server.workspace_config state in
-            let view = Dashboard_verification.queue_view ~config requested in
+            let view = Verification_requests_page.queue_view ~config requested in
             let json =
               Dashboard_verification.requests_json ~base_path:config.base_path
                 ?task_id ?limit ?offset ~view ()

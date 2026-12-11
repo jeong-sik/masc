@@ -12,6 +12,7 @@ let () = Mirage_crypto_rng_unix.use_default ()
 module V = Masc.Verification
 module S = Masc.Verification_summary
 module D = Dashboard_verification
+module P = Masc.Verification_requests_page
 module FD = Keeper_fd_pressure
 
 (* ── Fixture helpers ────────────────────────────────── *)
@@ -794,7 +795,7 @@ let string_list_field name j =
   | _ -> Alcotest.fail (name ^ " is not a list")
 
 (* A task waiting on a request is one that names it. *)
-let waits_on request_id = { D.request_id }
+let waits_on request_id = { P.request_id }
 
 let test_awaiting_tasks_read_the_id_the_task_waits_on () =
   let backlog =
@@ -807,7 +808,7 @@ let test_awaiting_tasks_read_the_id_the_task_waits_on () =
   Alcotest.(check (list string))
     "only awaiting tasks name a request"
     [ "vrf-1"; "vrf-3" ]
-    (List.map (fun (t : D.awaiting_task) -> t.D.request_id) (D.awaiting_tasks backlog))
+    (List.map (fun (t : P.awaiting_task) -> t.P.request_id) (P.awaiting_tasks backlog))
 
 (* The store keeps every submission, so a task re-submitted twice leaves two
    records and is waiting on one of them. Matching on task status alone drew
@@ -827,7 +828,7 @@ let test_awaiting_view_joins_on_the_request_the_task_waits_on () =
         ~worker:"keeper-beta" ~criteria:[] ~evidence:[ "ref-3" ]
     in
     let view =
-      D.Awaiting_operator (D.Backlog_read { live = [ waits_on live.V.id ] })
+      P.Awaiting_operator (P.Backlog_read { live = [ waits_on live.V.id ] })
     in
     let queue = D.requests_json ~base_path ~view () in
     Alcotest.(check int) "queue holds one row" 1 (int_field "total" queue);
@@ -856,8 +857,8 @@ let test_awaiting_view_reports_an_id_with_no_record () =
         ~worker:"keeper-alpha" ~criteria:[] ~evidence:[]
     in
     let view =
-      D.Awaiting_operator
-        (D.Backlog_read
+      P.Awaiting_operator
+        (P.Backlog_read
            { live = [ waits_on live.V.id; waits_on "vrf-no-such-record" ] })
     in
     let queue = D.requests_json ~base_path ~view () in
@@ -885,7 +886,7 @@ let test_the_awaiting_view_opens_only_the_files_it_names () =
       (fun id -> Fs_compat.save_file (Filename.concat dir (id ^ ".json")) "{")
       others;
     let view =
-      D.Awaiting_operator (D.Backlog_read { live = [ waits_on live.V.id ] })
+      P.Awaiting_operator (P.Backlog_read { live = [ waits_on live.V.id ] })
     in
     let queue = D.requests_json ~base_path ~view () in
     Alcotest.(check (list string)) "the queue is the named request"
@@ -905,7 +906,7 @@ let test_an_awaited_file_that_cannot_be_read_is_unreadable_not_unresolved () =
     Fs_compat.mkdir_p dir;
     Fs_compat.save_file (Filename.concat dir "vrf-broken.json") "{";
     let view =
-      D.Awaiting_operator (D.Backlog_read { live = [ waits_on "vrf-broken" ] })
+      P.Awaiting_operator (P.Backlog_read { live = [ waits_on "vrf-broken" ] })
     in
     let queue = D.requests_json ~base_path ~view () in
     Alcotest.(check int) "no row" 0 (int_field "total" queue);
@@ -930,8 +931,8 @@ let test_an_awaited_id_that_is_a_path_is_not_opened () =
     Fs_compat.mkdir_p (Filename.concat base_path ".masc/verifications");
     Fs_compat.save_file outside "{}";
     let view =
-      D.Awaiting_operator
-        (D.Backlog_read { live = [ waits_on "../outside" ] })
+      P.Awaiting_operator
+        (P.Backlog_read { live = [ waits_on "../outside" ] })
     in
     let queue = D.requests_json ~base_path ~view () in
     Alcotest.(check int) "no row" 0 (int_field "total" queue);
@@ -1039,7 +1040,7 @@ let test_awaiting_view_without_a_readable_backlog_carries_the_reason () =
       create_pending_request ~base_path ~task_id:"task-live"
         ~worker:"keeper-alpha" ~criteria:[] ~evidence:[]
     in
-    let view = D.Awaiting_operator (D.Backlog_unreadable "backlog.json: bad json") in
+    let view = P.Awaiting_operator (P.Backlog_unreadable "backlog.json: bad json") in
     let queue = D.requests_json ~base_path ~view () in
     Alcotest.(check int) "no queue without a join" 0 (int_field "total" queue);
     Alcotest.(check (list string)) "and no rows" [] (request_ids queue);
@@ -1293,10 +1294,10 @@ let test_offset_pages_the_history_without_overlap () =
 
 let test_requested_view_of_string_refuses_an_unknown_name () =
   Alcotest.(check bool) "awaiting" true
-    (D.requested_view_of_string "awaiting" = Ok D.Ask_awaiting);
+    (P.requested_view_of_string "awaiting" = Ok P.Ask_awaiting);
   Alcotest.(check bool) "all" true
-    (D.requested_view_of_string "all" = Ok D.Ask_all);
-  match D.requested_view_of_string "pending" with
+    (P.requested_view_of_string "all" = Ok P.Ask_all);
+  match P.requested_view_of_string "pending" with
   | Ok _ -> Alcotest.fail "an unknown view must not resolve to a default"
   | Error detail ->
       Alcotest.(check bool) "the refusal names the input" true
@@ -1316,8 +1317,8 @@ let test_a_task_filter_does_not_invent_unresolved_ids () =
         ~worker:"keeper-beta" ~criteria:[] ~evidence:[]
     in
     let view =
-      D.Awaiting_operator
-        (D.Backlog_read { live = [ waits_on mine.V.id; waits_on other.V.id ] })
+      P.Awaiting_operator
+        (P.Backlog_read { live = [ waits_on mine.V.id; waits_on other.V.id ] })
     in
     let queue = D.requests_json ~base_path ~task_id:"task-mine" ~view () in
     Alcotest.(check int) "one row for the task asked about" 1
@@ -1337,8 +1338,8 @@ let test_a_recovered_backlog_answers_with_its_provenance () =
         ~worker:"keeper-alpha" ~criteria:[] ~evidence:[]
     in
     let view =
-      D.Awaiting_operator
-        (D.Backlog_recovered
+      P.Awaiting_operator
+        (P.Backlog_recovered
            { live = [ waits_on live.V.id ]
            ; detail = "read from backlog.json.last-good: primary is bad json"
            })
@@ -1374,7 +1375,7 @@ let test_every_queue_answer_carries_the_same_keys () =
       | _ -> Alcotest.fail "the projection is not an object"
     in
     let of_join join =
-      queue_keys (D.requests_json ~base_path ~view:(D.Awaiting_operator join) ())
+      queue_keys (D.requests_json ~base_path ~view:(P.Awaiting_operator join) ())
     in
     let expected =
       (* Pinned, not merely compared between the arms: three arms that all
@@ -1385,13 +1386,13 @@ let test_every_queue_answer_carries_the_same_keys () =
       ; "backlog_recovery"
       ]
     in
-    let read = of_join (D.Backlog_read { live = [] }) in
+    let read = of_join (P.Backlog_read { live = [] }) in
     Alcotest.(check (list string)) "the queue names all four" expected read;
     Alcotest.(check (list string)) "an unreadable backlog agrees" expected
-      (of_join (D.Backlog_unreadable "backlog.json: bad json"));
+      (of_join (P.Backlog_unreadable "backlog.json: bad json"));
     Alcotest.(check (list string)) "a recovered one agrees" expected
       (of_join
-         (D.Backlog_recovered { live = []; detail = "stale" })))
+         (P.Backlog_recovered { live = []; detail = "stale" })))
 
 (* The count is exact and the list is one page of it. Unbounded, the list rode
    every page of every response. *)
@@ -1399,7 +1400,7 @@ let test_the_unresolved_list_is_bounded_by_the_page () =
   with_temp_base_path (fun base_path ->
     let missing = List.init 5 (Printf.sprintf "vrf-missing-%d") in
     let view =
-      D.Awaiting_operator (D.Backlog_read { live = List.map waits_on missing })
+      P.Awaiting_operator (P.Backlog_read { live = List.map waits_on missing })
     in
     let queue = D.requests_json ~base_path ~limit:2 ~view () in
     Alcotest.(check int) "the count is all of them" 5

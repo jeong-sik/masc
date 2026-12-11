@@ -86,6 +86,7 @@ import {
   type WorkspaceViewProps,
 } from './types'
 import { mapRelayAgentStatus } from './runtime-relay'
+import { ToolQualityPanel, loadToolQuality } from './tool-quality'
 import {
   MCP_CLIENTS_CHANGE_TOPICS,
   mcpClientsRead,
@@ -93,7 +94,7 @@ import {
   readMcpClientsAfterChange,
 } from './mcp-clients-reads'
 
-type ToolsSubSection = 'catalog' | 'skills' | 'connectors' | 'oauth' | 'clients'
+type ToolsSubSection = 'catalog' | 'quality' | 'skills' | 'connectors' | 'oauth' | 'clients'
 
 const toolsTabMcpClientsQuery = graphql`
   query ToolsTabMcpClientsQuery {
@@ -695,6 +696,9 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
         (signal) => apiGet<unknown>('/api/v1/dashboard/tools', { signal }),
         { ttlMs: 20_000, topics: ['tools', 'tool_metrics', 'skills', 'async_requests'], reason },
       )
+    }
+    if (targetSection === 'quality') {
+      return loadToolQuality(win, reason)
     }
     if (targetSection === 'skills') {
       return resourceCache.fetch<SkillsApiPayload>(
@@ -1302,6 +1306,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       <div className="ap-viewseg" role="tablist" aria-label="플러그인 서피스 선택" style=${{ alignSelf: 'flex-start', flexWrap: 'wrap' }}>
         ${([
           ['catalog', 'Tools 카탈로그'],
+          ['quality', '호출 품질'],
           ['skills', 'Skills (SKILL.md)'],
           ['connectors', 'Gate 커넥터'],
           ['oauth', 'Keeper OAuth'],
@@ -1727,6 +1732,10 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                 </div>
               `)}
         </div>
+      `}
+
+      ${section === 'quality' && canReadMember && html`
+        <${ToolQualityPanel} win=${win} />
       `}
 
       ${section === 'clients' && canReadMember && html`

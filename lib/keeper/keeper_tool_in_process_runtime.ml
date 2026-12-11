@@ -667,25 +667,25 @@ let discord_rest_error (error : Discord_rest_client.error) =
     (Format.asprintf "Discord read failed: %a" Discord_rest_client.pp_error error)
 ;;
 
-type discord_channel_selection_error =
+type channel_selection_error =
   | Invalid_channel_request of string
   | Binding_lookup_failed of string
   | No_channel_binding of string
 
-let discord_channel_selection_cause = function
+let channel_selection_cause = function
   | Invalid_channel_request message -> Tool_args.Validation_error, message
   | Binding_lookup_failed message -> Tool_args.Internal_error, message
   | No_channel_binding message -> Tool_args.Precondition_failed, message
 ;;
 
-let discord_channel_selection_failure error =
-  let code, message = discord_channel_selection_cause error in
+let channel_selection_failure error =
+  let code, message = channel_selection_cause error in
   discord_tool_error ~code message
 ;;
 
 (* For a write: the same refusal, marked as made before any effect. *)
-let discord_channel_selection_refusal error =
-  let code, message = discord_channel_selection_cause error in
+let channel_selection_refusal error =
+  let code, message = channel_selection_cause error in
   Keeper_tool_execution.failure
     ~class_:(Tool_args.failure_class_of_error_code code)
     ~effect_disposition:Tool_result.Proven_pre_effect
@@ -960,7 +960,7 @@ let handle_discord_surface_read ~meta ~args ~mode =
   | Ok (Some "discord") ->
     (match discord_bound_channel ~meta ~args, discord_token () with
      | Error message, _ ->
-       discord_channel_selection_failure message
+       channel_selection_failure message
      | _, Error message -> discord_tool_error ~code:Tool_args.Auth_required message
      | Ok raw_channel_id, Ok token ->
        (match discord_snowflake ~field:"channel_id" raw_channel_id with
@@ -1937,6 +1937,85 @@ let discord_reaction_channel ~meta ?continuation_channel requested =
   discord_bound_channel_of ?conversation ~meta requested
 ;;
 
+(* The Slack channel a reaction goes to: the one asked for, else the channel
+   of the Slack conversation in hand, else the only bound channel. A direct
+   message is reachable only as the DM this turn came from (RFC
+   a-slack-app-is-one-keepers-agent §3.1), and the direct-messages rows are
+   read only for such a turn. *)
+let slack_reaction_channel ~(meta : keeper_meta) ?continuation_channel requested =
+  let conversation_channel =
+    match continuation_channel with
+    | Some (Keeper_continuation_channel.Slack { channel_id; _ }) -> Some channel_id
+    | Some
+        ( Keeper_continuation_channel.Dashboard _
+        | Keeper_continuation_channel.Discord _
+        | Keeper_continuation_channel.Telegram _
+        | Keeper_continuation_channel.Imessage _
+        | Keeper_continuation_channel.Gate _
+        | Keeper_continuation_channel.Keeper _
+        | Keeper_continuation_channel.Unrouted _ )
+    | None -> None
+  in
+  let bound_direct_messages =
+    if Keeper_surface_post.slack_direct_messages_turn continuation_channel then
+      Channel_gate_slack_state.bound_direct_messages ~keeper_name:meta.name
+    else Ok []
+  in
+  match
+    Channel_gate_slack_state.bound_channels ~keeper_name:meta.name, bound_direct_messages
+  with
+  | Error detail, _ | _, Error detail ->
+    Error
+      (Binding_lookup_failed
+         (Channel_gate_binding_store.binding_store_error_to_string detail))
+  | Ok bound_channels, Ok bound_slack_direct_messages ->
+    let turn_direct_message =
+      Keeper_surface_post.slack_turn_direct_message ~bound_slack_direct_messages
+        continuation_channel
+    in
+    let allowed channel_id =
+      List.mem channel_id bound_channels
+      || Option.equal String.equal turn_direct_message (Some channel_id)
+    in
+    let requested =
+      match requested with
+      | Some _ -> requested
+      | None -> conversation_channel
+    in
+    (match requested with
+     | Some "" -> Error (Invalid_channel_request "channel_id must not be empty")
+     | Some channel_id when allowed channel_id -> Ok channel_id
+     | Some channel_id ->
+       Error
+         (Invalid_channel_request
+            (Printf.sprintf "channel_id %S is not bound to keeper %s" channel_id
+               meta.name))
+     | None ->
+       (match bound_channels with
+        | [ channel_id ] -> Ok channel_id
+        | [] -> Error (No_channel_binding "this keeper has no bound Slack channel")
+        | channels ->
+          Error
+            (Invalid_channel_request
+               (Printf.sprintf
+                  "channel_id is required; this keeper has %d bound Slack channels: %s"
+                  (List.length channels)
+                  (String.concat ", " channels)))))
+;;
+
+(* Whether Slack applied a reaction that answered with an error. Slack says
+   only fatal_error and internal_error may leave a call partly applied; a
+   failed transport proves nothing either way. *)
+let slack_reaction_disposition = function
+  | Channel_gate_slack_state.Reaction_missing_token -> Tool_result.Proven_pre_effect
+  | Channel_gate_slack_state.Reaction_failed
+      (Slack_rest_client.Rate_limited _ | Slack_rest_client.Rejected _) ->
+    Tool_result.Proven_pre_effect
+  | Channel_gate_slack_state.Reaction_failed
+      (Slack_rest_client.Server_error _ | Slack_rest_client.Transport _) ->
+    Tool_result.Effect_outcome_unknown
+;;
+
 (* Whether Discord applied a request that answered with an error. A reaction
    and a thread start are one request each, so nothing is applied in parts. *)
 let discord_single_request_disposition = function
@@ -1974,27 +2053,53 @@ let replay_connector_reaction_with_outcome
   @@ fun () ->
   (* The binding is read again after approval: a channel unbound while the
      approval waited gets no reaction. *)
-  let channel_id = Discord_rest_client.snowflake_to_string reaction.channel_id in
-  match discord_reaction_channel ~meta ?continuation_channel (Some channel_id) with
-  | Error selection_error -> discord_channel_selection_refusal selection_error
-  | Ok (_ : string) ->
-    (match
-       Channel_gate_discord_state.add_reaction
-         ?clock:(Eio_context.get_clock_opt ())
-         ~channel_id:reaction.channel_id
-         ~message_id:reaction.message_id
-         ~emoji:reaction.emoji
-         ()
-     with
-     | Ok () -> Keeper_tool_execution.success (Keeper_surface_reaction.result_json reaction)
-     | Error send_error ->
-       let detail =
-         Format.asprintf "%a" Channel_gate_discord_state.pp_send_error send_error
-       in
-       fail
-         ~class_:Tool_result.Runtime_failure
-         ~effect_disposition:(discord_single_request_disposition send_error)
-         ("discord reaction failed: " ^ detail))
+  match reaction with
+  | Keeper_surface_reaction.Discord { channel_id; message_id; emoji } ->
+    let requested = Discord_rest_client.snowflake_to_string channel_id in
+    (match discord_reaction_channel ~meta ?continuation_channel (Some requested) with
+     | Error selection_error -> channel_selection_refusal selection_error
+     | Ok (_ : string) ->
+       (match
+          Channel_gate_discord_state.add_reaction
+            ?clock:(Eio_context.get_clock_opt ())
+            ~channel_id
+            ~message_id
+            ~emoji
+            ()
+        with
+        | Ok () ->
+          Keeper_tool_execution.success (Keeper_surface_reaction.result_json reaction)
+        | Error send_error ->
+          let detail =
+            Format.asprintf "%a" Channel_gate_discord_state.pp_send_error send_error
+          in
+          fail
+            ~class_:Tool_result.Runtime_failure
+            ~effect_disposition:(discord_single_request_disposition send_error)
+            ("discord reaction failed: " ^ detail)))
+  | Keeper_surface_reaction.Slack { channel_id; message_ts; emoji } ->
+    (match slack_reaction_channel ~meta ?continuation_channel (Some channel_id) with
+     | Error selection_error -> channel_selection_refusal selection_error
+     | Ok (_ : string) ->
+       (match
+          Channel_gate_slack_state.add_reaction
+            ?clock:(Eio_context.get_clock_opt ())
+            ~channel_id
+            ~timestamp:message_ts
+            ~name:emoji
+            ()
+        with
+        | Ok (Slack_rest_client.Reaction_added | Slack_rest_client.Reaction_already_present)
+          ->
+          Keeper_tool_execution.success (Keeper_surface_reaction.result_json reaction)
+        | Error reaction_error ->
+          let detail =
+            Format.asprintf "%a" Channel_gate_slack_state.pp_reaction_error reaction_error
+          in
+          fail
+            ~class_:Tool_result.Runtime_failure
+            ~effect_disposition:(slack_reaction_disposition reaction_error)
+            ("slack reaction failed: " ^ detail)))
 ;;
 
 let handle_surface_react_with_outcome
@@ -2014,9 +2119,9 @@ let handle_surface_react_with_outcome
   in
   match Keeper_surface_reaction.request_of_args args with
   | Error message -> refuse ~class_:Tool_result.Policy_rejection message
-  | Ok { Keeper_surface_reaction.channel_id; message_id; emoji } ->
+  | Ok (Keeper_surface_reaction.Discord_request { channel_id; message_id; emoji }) ->
     (match discord_reaction_channel ~meta ?continuation_channel channel_id with
-     | Error selection_error -> discord_channel_selection_refusal selection_error
+     | Error selection_error -> channel_selection_refusal selection_error
      | Ok channel_id ->
        (match Discord_rest_client.snowflake_of_string channel_id with
         | Error message ->
@@ -2028,7 +2133,18 @@ let handle_surface_react_with_outcome
             ?continuation_channel
             ?gate_context
             ?gate_grant
-            { Keeper_surface_reaction.channel_id; message_id; emoji }))
+            (Keeper_surface_reaction.Discord { channel_id; message_id; emoji })))
+  | Ok (Keeper_surface_reaction.Slack_request { channel_id; message_ts; emoji }) ->
+    (match slack_reaction_channel ~meta ?continuation_channel channel_id with
+     | Error selection_error -> channel_selection_refusal selection_error
+     | Ok channel_id ->
+       replay_connector_reaction_with_outcome
+         ~config
+         ~meta
+         ?continuation_channel
+         ?gate_context
+         ?gate_grant
+         (Keeper_surface_reaction.Slack { channel_id; message_ts; emoji }))
 ;;
 
 (* The channel a thread starts in: the one asked for, else the channel of the
@@ -2096,7 +2212,7 @@ let replay_connector_thread_with_outcome
      approval waited gets no thread. *)
   let channel_id = Discord_rest_client.snowflake_to_string thread.channel_id in
   match discord_thread_start_channel ~meta ?continuation_channel (Some channel_id) with
-  | Error selection_error -> discord_channel_selection_refusal selection_error
+  | Error selection_error -> channel_selection_refusal selection_error
   | Ok (_ : string) ->
     (match
        Channel_gate_discord_state.start_thread
@@ -2154,7 +2270,7 @@ let handle_surface_start_thread_with_outcome
        , discord_thread_start_channel ~meta ?continuation_channel channel_id )
      with
      | Error message, _ -> refuse ~class_:Tool_result.Policy_rejection message
-     | Ok _, Error selection_error -> discord_channel_selection_refusal selection_error
+     | Ok _, Error selection_error -> channel_selection_refusal selection_error
      | Ok name, Ok channel_id ->
        (match Discord_rest_client.snowflake_of_string channel_id with
         | Error message ->
@@ -2291,22 +2407,7 @@ let handle_surface_post_with_outcome
       (* The direct-messages file is read only for a turn a direct-messages
          row started, so a broken file never refuses a channel post. *)
       let slack_direct_messages_turn =
-        match continuation_channel with
-        | Some
-            (Keeper_continuation_channel.Slack
-               { direct_messages_team_id = Some _; _ }) ->
-          true
-        | Some
-            ( Keeper_continuation_channel.Slack _
-            | Keeper_continuation_channel.Dashboard _
-            | Keeper_continuation_channel.Discord _
-            | Keeper_continuation_channel.Telegram _
-            | Keeper_continuation_channel.Imessage _
-            | Keeper_continuation_channel.Gate _
-            | Keeper_continuation_channel.Keeper _
-            | Keeper_continuation_channel.Unrouted _ )
-        | None ->
-          false
+        Keeper_surface_post.slack_direct_messages_turn continuation_channel
       in
       (match (if (Keeper_continuation_channel.kind_of_channel_word surface = Keeper_continuation_channel.Kind_slack) then
                 Result.bind

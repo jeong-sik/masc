@@ -175,6 +175,18 @@ A 가 DM 으로 한 말은 Keeper 의 기억과 대화 기록에 남고, B 와 �
 
 실제 payload 를 받은 뒤 별도 RFC 로 쓴다.
 
+### 3.8 Keeper 가 Slack 메시지에 반응을 단다
+
+`keeper_surface_react` 가 `surface` 로 커넥터를 고른다(`discord`, `slack`). Slack 은 `reactions.add` 를 부른다.
+
+- 본문은 JSON `{channel, timestamp, name}` 이다. `timestamp` 는 메시지의 `ts` 다.
+- Keeper 는 그 `ts` 를 두 곳에서 본다. Slack 턴의 채널 맥락은 Discord 처럼 `channel_id`·`thread_ts`·`message_id` 를 보여 준다. `keeper_surface_read` 에서는 `external_message_id` 다. 그 결과의 `ts` 필드는 masc 가 행을 저장한 시각이라 쓰면 안 된다.
+- `name` 은 `thumbsup` 같은 이름이다. 피부색은 `thumbsup::skin-tone-2` 처럼 붙인다. 메시지 글에 보이는 `:thumbsup:` 은 콜론을 떼고 보낸다. 이름이 있는지는 Slack 이 판정한다(`invalid_name`).
+- 바인딩은 글쓰기와 같다. 연결된 채널, 그리고 이 턴이 온 DM 에만 단다(§3.1). 승인을 기다린 뒤에는 바인딩을 다시 읽는다.
+- `already_reacted` 는 성공으로 본다. 반응이 이미 달려 있다는 뜻이기 때문이다.
+- 속도 제한은 HTTP 429 와 `Retry-After`(초)로 온다. 기다림이 요청 제한 시간 안이면 한 번 기다렸다가 다시 보낸다. Discord 반응과 같다.
+- `fatal_error`·`internal_error` 는 Slack 이 일부 적용했을 수 있다고 적은 코드다. 이 둘과 전송 실패만 「적용 여부 모름」으로 남기고, 나머지 `ok=false` 는 적용 전 실패로 본다.
+
 ## 4. 하지 않는 것
 
 - `assistant_view`, `assistant.threads.*`, `assistant_thread_started` 는 다루지 않는다.
@@ -191,7 +203,7 @@ PR 하나는 출력 20k 토큰 안이다. native stack 으로 쌓는다.
 | 0 | 이 RFC | 리뷰 |
 | 1 | `subtype`·`channel_type` 해석과 DM 턴 시작(1a), DM 연결 행 파일과 Keeper 찾기(1b), 문서 | DM 한 통이 DM 행의 Keeper 턴이 된다. 수정·삭제 이벤트는 ack 되고 턴이 없다 |
 | 2 | 연결 route·GraphQL·TUI 의 DM 행(2a-1), 대시보드 「DM 전체」(2a-2), surface post(2b-1), surface read·Connected Surfaces(2b-2) | 대시보드에서 연결하고, Keeper 가 그 DM 에 `keeper_surface_post` 로 글을 올린다 |
-| 2c | Slack 반응 도구, 커넥터 연결 bind·unbind 도구(운영자 결정) | Keeper 가 DM 메시지에 반응을 단다. 에이전트가 도구로 DM 행을 연결한다 |
+| 2c | Slack 반응 도구(2c-1, §3.8), 커넥터 연결 bind·unbind 도구(2c-2, REST route 와 같은 `CanAdmin` 권한, 운영자 결정) | Keeper 가 DM 메시지에 반응을 단다. 운영자 권한을 가진 에이전트가 도구로 DM 행을 연결한다 |
 | 3 | 에이전트 이벤트, 화면 정보, 정지 | 정지 버튼을 누르면 그 턴이 멈추고 세션이 `active` 가 된다 |
 | 4 | 스트리밍과 작업 카드, `assistant.threads.setStatus` 와 Slack tool trail 삭제 | 도구 3개를 부르는 턴에서 카드 3개가 완료로 바뀌고, 혼잣말이 보이지 않는다 |
 | 5 | 피드백 버튼 | 누른 피드백이 지표에 잡힌다 |
@@ -207,6 +219,7 @@ PR 하나는 출력 20k 토큰 안이다. native stack 으로 쌓는다.
 
 코드가 들어간 뒤 앱 설정에서 한다. masc 는 앱 설정을 바꾸지 않는다.
 
+- 봇 scope 더하기: `reactions:write`(§3.8). 이미 설치한 앱은 다시 설치해야 새 scope 가 토큰에 붙는다
 - 봇 이벤트 더하기: `app_context_changed`, `agent_session_stopped`, `agent_session_title_changed`
 - `agent_view.suggested_prompts` 에 고정 질문 넣기
 - 서버 환경에 그 앱의 `SLACK_APP_TOKEN`·`SLACK_BOT_TOKEN` 넣기

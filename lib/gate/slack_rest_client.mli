@@ -227,3 +227,68 @@ val parse_conversations_history_response :
     [Http_status]; 2xx Slack [ok=false] is [Slack_api]; a message entry
     without [ts] is [Other] — Slack keys messages by [ts], so its absence is
     a broken page, not a skippable entry. *)
+
+(** {1 reactions.add}
+
+    https://docs.slack.dev/reference/methods/reactions.add — the bot token
+    needs [reactions:write]. *)
+
+type reaction_name
+(** The [name] argument: an emoji name such as [thumbsup], with an optional
+    skin-tone suffix such as [thumbsup::skin-tone-2]. *)
+
+val reaction_name_of_string : string -> (reaction_name, string) result
+(** Takes the documented name, or the [:name:] form a Slack message shows, and
+    keeps the name between the colons. Refuses an empty name, one that still
+    starts or ends with a colon, and one with whitespace. Whether a name exists is Slack's call: it answers
+    [invalid_name]. *)
+
+val reaction_name_to_string : reaction_name -> string
+
+type reaction_outcome =
+  | Reaction_added
+  | Reaction_already_present
+      (** Slack answered [already_reacted]: the bot's reaction is already
+          on the message. *)
+
+type add_reaction_error =
+  | Rate_limited of { retry_after_sec : float option }
+      (** HTTP 429 or [ratelimited]; [retry_after_sec] is the [Retry-After]
+          header Slack sends with it. Nothing was applied. *)
+  | Server_error of { error : string }
+      (** [fatal_error] or [internal_error]: Slack says the call may have been
+          partly applied. *)
+  | Rejected of { error : string }
+      (** Any other [ok=false] code. Nothing was applied. *)
+  | Transport of error
+      (** No Slack verdict: the request failed, the status was not 2xx, or
+          the body was not Slack's JSON. *)
+
+val pp_add_reaction_error : Format.formatter -> add_reaction_error -> unit
+
+val add_reaction :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  token:string ->
+  channel_id:string ->
+  timestamp:string ->
+  name:reaction_name ->
+  unit ->
+  (reaction_outcome, add_reaction_error) result
+(** [reactions.add] on the message [timestamp] (its [ts]) in [channel_id].
+    With [clock], a rate limit whose wait fits in
+    {!default_http_timeout_sec} is waited out and the request sent once
+    more. *)
+
+val build_add_reaction_request :
+  token:string ->
+  channel_id:string ->
+  timestamp:string ->
+  name:reaction_name ->
+  string * (string * string) list * string
+(** Pure request builder for [reactions.add], exposed for unit tests. *)
+
+val parse_add_reaction_response :
+  Masc_http_client.response -> (reaction_outcome, add_reaction_error) result
+(** Classifies a [reactions.add] response, reading [Retry-After] from its
+    headers. *)

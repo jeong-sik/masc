@@ -883,9 +883,11 @@ let test_reply_to_message_id_args_decode () =
 let test_reaction_args_and_approved_input () =
   let module Reaction = Masc.Keeper_surface_reaction in
   let message = "message_id", `String "400000000000000001" in
-  let request fields = Reaction.request_of_args (`Assoc fields) in
+  let request fields =
+    Reaction.request_of_args (`Assoc (("surface", `String "discord") :: fields))
+  in
   (match request [ message; "emoji", `String "<:ship_it:500000000000000005>" ] with
-   | Ok { Reaction.channel_id = None; emoji; _ } ->
+   | Ok (Reaction.Discord_request { channel_id = None; emoji; _ }) ->
      check string "server emoji" "ship_it:500000000000000005"
        (Discord_rest_client.reaction_emoji_to_string emoji)
    | Ok _ | Error _ -> fail "expected a server emoji request");
@@ -921,7 +923,7 @@ let test_reaction_args_and_approved_input () =
        | Ok _ -> fail (label ^ " was replayed"))
     [ "an extra field", ("note", `String "x") :: fields ()
     ; "a non-canonical emoji", fields ~emoji:"<:ship_it:500000000000000005>" ()
-    ; "another connector", fields ~connector:"slack" ()
+    ; "another connector", fields ~connector:"telegram" ()
     ];
   check bool "the host replays an approved reaction" true
     (Masc.Keeper_gate.replayable_operation Masc.Keeper_gate.connector_reaction_gate_operation
@@ -1046,7 +1048,10 @@ let test_reaction_channel_comes_from_the_conversation () =
            ?continuation_channel
            ~args:
              (`Assoc
-                ([ "message_id", `String "400000000000000001"; "emoji", `String "👀" ]
+                ([ "surface", `String "discord"
+                 ; "message_id", `String "400000000000000001"
+                 ; "emoji", `String "👀"
+                 ]
                  @ fields))
            ()
        in
@@ -1200,6 +1205,149 @@ let test_reaction_channel_comes_from_the_conversation () =
        refused "a thread channel unbound since approval" ~reason:"is not bound to keeper"
          (Masc.Keeper_tool_in_process_runtime.replay_connector_thread_with_outcome
             ~config ~meta approved_thread))
+
+(* RFC a-slack-app-is-one-keepers-agent §3.1 and reactions.add: a Slack
+   reaction reaches a bound channel and the DM this turn came from, never
+   another DM. The gate is Manual, so an accepted reaction waits there and
+   names exactly the channel, message and emoji Slack will receive. *)
+let test_slack_reaction_reaches_bound_channels_and_the_turns_dm () =
+  let base_path = Filename.temp_dir "surface-react-slack-" "" in
+  Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some base_path)
+  @@ fun () ->
+  Masc_test_deps.with_process_env "MASC_SLACK_BINDING_STORE_PATH" None
+  @@ fun () ->
+  Masc_test_deps.with_process_env "MASC_SLACK_BINDING_AUDIT_PATH" None
+  @@ fun () ->
+  Masc_test_deps.with_process_env "SLACK_BOT_TOKEN" (Some "")
+  @@ fun () ->
+  Eio_main.run @@ fun env ->
+  Masc.Keeper_approval_queue.For_testing.reset_runtime_state ();
+  Fun.protect
+    ~finally:(fun () ->
+      Masc.Keeper_approval_queue.For_testing.reset_runtime_state ();
+      Fs_compat.remove_tree base_path)
+    (fun () ->
+       if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
+       let config = Masc.Workspace.default_config base_path in
+       ignore (Masc.Workspace.init config ~agent_name:(Some "reaction-test"));
+       let expect label = function
+         | Ok (_ : Yojson.Safe.t) -> ()
+         | Error detail -> failf "%s: %s" label detail
+       in
+       expect "channel row"
+         (Channel_gate_slack_state.bind ~channel_id:"C123" ~keeper_name:"alice"
+            ~actor_name:"test");
+       expect "direct-messages row"
+         (Channel_gate_slack_state.bind_direct_messages ~team_id:"T123"
+            ~keeper_name:"alice" ~actor_name:"test");
+       let meta =
+         match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String "alice" ]) with
+         | Ok meta -> meta
+         | Error detail -> fail detail
+       in
+       (match Masc.Keeper_meta_store.replace_snapshot config meta with
+        | Ok () -> ()
+        | Error detail -> fail detail);
+       (match Masc.Keeper_approval_queue.install_persistence ~base_path with
+        | Ok (_ : Masc.Keeper_approval_queue_result.install_report) -> ()
+        | Error error -> fail (Masc.Keeper_approval_queue_result.install_error_to_string error));
+       (match Masc.Keeper_gate_mode.set config ~actor:"operator" Masc.Keeper_gate_mode.Manual with
+        | Ok (_ : Masc.Keeper_gate_mode.change) -> ()
+        | Error detail -> fail detail);
+       let continuation = function
+         | Ok channel -> channel
+         | Error detail -> fail detail
+       in
+       let dm_turn =
+         continuation
+           (Keeper_continuation_channel.slack_direct_message
+              ~direct_messages_team_id:"T123" ~team_id:(Some "T123") ~channel_id:"D777"
+              ~thread_ts:None ~user_id:"U1")
+       in
+       let channel_turn =
+         continuation
+           (Keeper_continuation_channel.slack ~team_id:(Some "T123") ~channel_id:"C123"
+              ~thread_ts:None ~user_id:"U1")
+       in
+       let react ?continuation_channel ?(surface = "slack") fields =
+         Masc.Keeper_tool_in_process_runtime.handle_surface_react_with_outcome ~config ~meta
+           ?continuation_channel
+           ~args:
+             (`Assoc
+                ([ "surface", `String surface
+                 ; "message_id", `String "1712345678.000100"
+                 ; "emoji", `String ":thumbsup:"
+                 ]
+                 @ fields))
+           ()
+       in
+       let refused label ~reason (result : Masc.Keeper_tool_execution.t) =
+         (match result.disposition, result.failure_effect_disposition with
+          | Tool_result.Failed _, Tool_result.Proven_pre_effect -> ()
+          | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
+            failf "%s: not refused before any effect: %s" label result.raw_output);
+         check bool (label ^ ": refused by that check") true
+           (Astring.String.is_infix ~affix:reason result.raw_output)
+       in
+       let waits label (result : Masc.Keeper_tool_execution.t) =
+         match result.disposition with
+         | Tool_result.Deferred () -> ()
+         | Tool_result.Completed () | Tool_result.Failed _ ->
+           failf "%s did not wait at the gate: %s" label result.raw_output
+       in
+       let queued () =
+         match
+           Masc.Keeper_approval_queue.list_pending_dashboard_json_for_workspace
+             ~base_path:config.base_path
+         with
+         | Error error ->
+           fail (Masc.Keeper_approval_queue_result.storage_error_to_string error)
+         | Ok entries ->
+           List.sort String.compare
+             (List.map
+                (fun entry -> Yojson.Safe.to_string (Yojson.Safe.Util.member "input" entry))
+                entries)
+       in
+       let input channel_id =
+         Yojson.Safe.to_string
+           (`Assoc
+              [ "connector", `String "slack"
+              ; "channel_id", `String channel_id
+              ; "message_id", `String "1712345678.000100"
+              ; "emoji", `String "thumbsup"
+              ])
+       in
+       waits "a reaction in the DM this turn came from" (react ~continuation_channel:dm_turn []);
+       check (list string) "the DM, the ts and the emoji name wait for approval"
+         [ input "D777" ] (queued ());
+       refused "another DM" ~reason:"is not bound to keeper"
+         (react ~continuation_channel:dm_turn [ "channel_id", `String "D888" ]);
+       refused "the DM from a channel turn" ~reason:"is not bound to keeper"
+         (react ~continuation_channel:channel_turn [ "channel_id", `String "D777" ]);
+       refused "an unbound channel" ~reason:"is not bound to keeper"
+         (react [ "channel_id", `String "C999" ]);
+       refused "a surface without reactions" ~reason:"takes no reaction"
+         (react ~surface:"telegram" []);
+       waits "the only bound channel" (react []);
+       check (list string) "each reaction keeps its own channel"
+         [ input "C123"; input "D777" ] (queued ());
+       (* The rows are read again when an approved reaction runs. *)
+       (match Masc.Keeper_gate_mode.set config ~actor:"operator" Masc.Keeper_gate_mode.Always_allow with
+        | Ok (_ : Masc.Keeper_gate_mode.change) -> ()
+        | Error detail -> fail detail);
+       let approved =
+         match Masc.Keeper_surface_reaction.of_gate_input (Yojson.Safe.from_string (input "D777")) with
+         | Ok reaction -> reaction
+         | Error detail -> fail detail
+       in
+       refused "an approved DM reaction reaches the connector" ~reason:"no Slack bot token"
+         (Masc.Keeper_tool_in_process_runtime.replay_connector_reaction_with_outcome ~config ~meta
+            ~continuation_channel:dm_turn approved);
+       expect "unbind the direct-messages row"
+         (Channel_gate_slack_state.unbind_direct_messages ~team_id:"T123" ~actor_name:"test" ());
+       refused "a DM row unbound since approval" ~reason:"is not bound to keeper"
+         (Masc.Keeper_tool_in_process_runtime.replay_connector_reaction_with_outcome ~config ~meta
+            ~continuation_channel:dm_turn approved))
 
 let test_discord_files_args_decode () =
   let id c = "att_" ^ String.make 64 c in
@@ -1703,6 +1851,8 @@ let () =
             test_a_bound_channels_thread_takes_a_post;
           test_case "a reaction channel comes from the conversation" `Quick
             test_reaction_channel_comes_from_the_conversation;
+          test_case "a Slack reaction reaches bound channels and the turn's DM" `Quick
+            test_slack_reaction_reaches_bound_channels_and_the_turns_dm;
           test_case "attachment_ids and as_voice_message decode closes its domain" `Quick
             test_discord_files_args_decode;
           test_case "approved Discord input carries a reply target" `Quick

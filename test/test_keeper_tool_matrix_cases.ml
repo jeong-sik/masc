@@ -486,7 +486,9 @@ let keeper_arguments fixture (schema : Masc_domain.tool_schema) =
           ("content", `String "tool matrix surface post") ]
   | "keeper_surface_react" ->
       (* No binding in the fresh workspace, so this is a refusal. *)
-      `Assoc [ ("message_id", `String "1"); ("emoji", `String "👍") ]
+      `Assoc
+        [ ("surface", `String "discord"); ("message_id", `String "1");
+          ("emoji", `String "👍") ]
   | "keeper_surface_start_thread" ->
       (* No binding in the fresh workspace, so this is a refusal. *)
       `Assoc [ ("message_id", `String "1"); ("name", `String "tool matrix") ]

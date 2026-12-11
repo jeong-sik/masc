@@ -50,6 +50,8 @@ let of_event (event : Keeper_chat_events.keeper_chat_event) =
   | Audio_block _
   | Tool_context_block _ -> Progress
 
+let failure_notice message = "Keeper error: " ^ message
+
 let is_terminal event =
   match of_event event with
   | Finished | Failed _ -> true

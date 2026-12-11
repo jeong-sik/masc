@@ -22,6 +22,11 @@ val read : Keeper_chat_events.t -> t
 (** The next event of the bus, classified. Blocks like
     {!Keeper_chat_events.subscribe}. *)
 
+val failure_notice : string -> string
+(** The text a chat channel sends when the run ends in [Failed message].
+    Discord, Slack and Telegram send this same notice, so the asker learns
+    the run failed whichever channel asked. *)
+
 val visible_text : Keeper_chat_events.reply_details -> string option
 (** The text a plain-text channel sends for a reply: the reply of a
     [Visible_reply] turn when it is not blank. Every other outcome has no text

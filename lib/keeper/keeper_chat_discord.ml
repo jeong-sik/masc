@@ -571,7 +571,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
            leaves its status here. *)
         continue ()
     | Event_error { message = error_message } ->
-        let content = "Keeper error: " ^ error_message in
+        let content = Keeper_chat_run_signal.failure_notice error_message in
         let result =
           match message with
           | Created mid ->

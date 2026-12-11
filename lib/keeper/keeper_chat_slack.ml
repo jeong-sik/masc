@@ -785,7 +785,7 @@ let adapter_loop_with_transport
            leaves its status here. *)
         continue ()
     | Event_error { message } ->
-        let content = "Keeper error: " ^ message in
+        let content = Keeper_chat_run_signal.failure_notice message in
         let result =
           match streaming_transport, message_id with
           | Some { edit_stream; _ }, Some message_id ->

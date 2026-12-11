@@ -195,6 +195,20 @@ let test_adapter_requires_terminal_and_actual_send () = Eio_main.run(fun _ ->
   let bus=Keeper_chat_events.create () in Keeper_chat_events.publish bus (Run_finished{run_id="r"});
   check bool "missing terminal details not completed" true
     (Result.is_error(Keeper_chat_telegram.deliver ~events:bus ~load_blocks:(fun _ -> Ok None) ~send:(fun _ -> fail "uncommitted send"))))
+let test_input_restart_is_silent_and_failure_is_sent () = Eio_main.run(fun _ ->
+  let bus=Keeper_chat_events.create () in
+  Keeper_chat_events.publish bus (terminal Keeper_turn_outcome.Input_restart "");
+  Keeper_chat_events.publish bus (Run_finished{run_id="r"});
+  check bool "an input restart attempt is delivered by sending nothing" true
+    (Result.is_ok(Keeper_chat_telegram.deliver ~events:bus ~load_blocks:(fun _ -> fail "no blocks for a restart")
+       ~send:(fun _ -> fail "an input restart attempt sends nothing")));
+  let bus=Keeper_chat_events.create () in
+  Keeper_chat_events.publish bus (Keeper_chat_events.Event_error{message="restarts ran out"});
+  let sent=ref [] in
+  let result=Keeper_chat_telegram.deliver ~events:bus ~load_blocks:(fun _ -> fail "no blocks for a failure")
+    ~send:(fun messages -> sent:=messages;Ok ()) in
+  check bool "the failure notice is the delivery" true (Result.is_ok result);
+  check (list string) "the asker gets the run's failure" ["Keeper error: restarts ran out"] !sent)
 let test_committed_blocks_and_html () = Eio_main.run(fun _ ->
   let bus=Keeper_chat_events.create () in
   Keeper_chat_events.publish bus (Keeper_chat_events.Image_block{url="https://abandoned.example/image";caption=None});
@@ -413,6 +427,7 @@ let ()=run "Telegram native gateway" ["continuity",[
   test_case "rate limit retry count, cap, and floor" `Quick test_rate_limit_retry_bounds;
   test_case "direct topic and UTF-8 preservation" `Quick test_direct_topic_and_chunk_bytes;
   test_case "terminal and delivery evidence" `Quick test_adapter_requires_terminal_and_actual_send;
+  test_case "input restart silent, final failure sent" `Quick test_input_restart_is_silent_and_failure_is_sent;
   test_case "committed rich blocks and HTML boundaries" `Quick test_committed_blocks_and_html;
   test_case "configured binding read write and audit authority" `Quick test_binding_path_authority;
   test_case "accept_update remembers group chat title" `Quick test_accept_update_remembers_group_title]]

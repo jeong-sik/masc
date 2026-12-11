@@ -34,7 +34,7 @@ it('issues an invite, shows its link once, and revokes only after a confirmation
     }
     if (call.method === 'DELETE') {
       invites = invites.filter(invite => !call.url.endsWith('/' + invite.name))
-      return json({ revoked: 'minsu' })
+      return json({ name: 'minsu', revoked: true, released_controller: false })
     }
     return json({ invites, controller: null })
   }) satisfies typeof fetch)
@@ -61,4 +61,32 @@ it('issues an invite, shows its link once, and revokes only after a confirmation
   expect(calls.filter(call => call.method === 'DELETE').map(call => call.url)).toEqual(['/api/v1/play/invites/minsu'])
   await waitFor(() => expect(view.queryByText('minsu')).toBeNull())
   expect(view.getByText('jiwoo')).toBeTruthy()
+})
+
+it('puts one button on a name, the live invite\'s, and says when the controller was not let go', async () => {
+  const calls: Call[] = []
+  vi.stubGlobal('fetch', (async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({ url: String(input), method: init?.method ?? 'GET', body: undefined })
+    if (init?.method === 'DELETE') {
+      return json({ name: 'minsu', revoked: true, released_controller: false, release_error: 'worker unavailable' })
+    }
+    return json({ controller: null, invites: [
+      { name: 'minsu', expires_at: '2026-12-10T06:00:00Z', expired: true },
+      { name: 'minsu', expires_at: '2026-12-12T06:00:00Z', expired: false },
+    ] })
+  }) satisfies typeof fetch)
+
+  const view = render(html`<${PlayInvitesPanel} epoch=${currentSessionEpoch()} />`)
+  const details = view.container.querySelector('details')!
+  details.open = true
+  fireEvent(details, new Event('toggle'))
+  const rows = await view.findAllByText('minsu')
+  expect(rows).toHaveLength(2)
+  expect(view.getAllByRole('button', { name: /초대 취소|목록에서 지우기/ })).toHaveLength(1)
+  expect(within(rows[1]!.closest('li')!).getByRole('button', { name: '초대 취소' })).toBeTruthy()
+
+  fireEvent.click(view.getByRole('button', { name: '초대 취소' }))
+  fireEvent.click(view.getByRole('button', { name: '취소 확정' }))
+  await view.findByText('minsu 초대는 취소했지만 DOS 조종권을 놓지 못했습니다: worker unavailable')
+  expect(view.getByRole('button', { name: 'minsu 님의 조종권 다시 놓기' })).toBeTruthy()
 })

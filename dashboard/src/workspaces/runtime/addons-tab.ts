@@ -1633,7 +1633,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
             </div>
           </div>
           ${spectator !== null && html`<${MachineSpectator} key=${epoch + ':' + spectator.id} source=${spectator} epoch=${epoch} />`}
-          ${spectator !== null && html`<${PlayRoomPanel} key=${epoch + ':room'} machine=${spectator.id} label=${spectator.label} epoch=${epoch} />`}
+          ${spectator !== null && html`<${PlayRoomPanel} key=${epoch + ':room:' + spectator.id} machine=${spectator.id} label=${spectator.label} epoch=${epoch} />`}
           ${canAdminAddons && html`<${PlayInvitesPanel} key=${epoch + ':invites'} epoch=${epoch} />`}
         </section>
       `}

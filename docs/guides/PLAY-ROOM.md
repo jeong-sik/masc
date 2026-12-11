@@ -18,9 +18,11 @@ reconnecting a viewer leaves the machine clock and game controls alone.
 The viewers close their stream when you leave the screen.
 
 While a viewer is open on the **Machine 스트림** card, the **공용 게임 대화**
-panel below the screen shows the same room. It joins the room as the signed-in
-session, reads the room again when `/api/v1/play/events` reports a room change,
-and sends messages tagged with the machine being watched. Enter sends a message,
+panel below the screen shows the same room. It reads the room when it opens,
+when the dashboard's observer stream announces a `play_room` change, and after
+that stream reconnects. It does not open `/api/v1/play/events`, so it neither
+joins the member list nor advances MSX; that stream is the invite page's. It
+sends messages tagged with the machine being watched. Enter sends a message,
 Shift+Enter adds a newline. A send that failed keeps its message id, so sending
 the same text again posts it once.
 

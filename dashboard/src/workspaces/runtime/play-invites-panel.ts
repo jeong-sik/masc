@@ -1,9 +1,9 @@
 import { html } from '../../lib/html'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { isEpochCurrent } from '../../core/auth'
 import { apiGet, apiMutate } from '../../core/transport'
 import { inputStyle } from './addon-instance-detail'
-import { decodeInvites, decodeIssuedInvite, type Invite, type IssuedInvite } from './play-wire'
+import { decodeInvites, decodeIssuedInvite, decodeRevokedInvite, type Invite, type IssuedInvite } from './play-wire'
 
 const INVITES_PATH = '/api/v1/play/invites'
 // What the form starts with; the server decides the allowed range.
@@ -25,6 +25,18 @@ function expiryText(invite: Invite): string {
   return invite.expired ? when + '에 끝났습니다' : when + '까지'
 }
 
+// The server revokes by name: every open invite with that name at once. So
+// one row per name carries the button, the live one when there is one; an
+// expired row beside a live one of the same name has none.
+function actionRows(invites: readonly Invite[]): ReadonlySet<Invite> {
+  const chosen = new Map<string, Invite>()
+  for (const invite of invites) {
+    const held = chosen.get(invite.name)
+    if (held === undefined || (held.expired && !invite.expired)) chosen.set(invite.name, invite)
+  }
+  return new Set(chosen.values())
+}
+
 /**
  * Invitations to the shared game room, for an administrator. A guest opens
  * the link the issue answer returns; the list never shows a link again.
@@ -37,11 +49,15 @@ export function PlayInvitesPanel({ epoch }: { epoch: number }) {
   const [issued, setIssued] = useState<IssuedInvite | null>(null)
   const [confirming, setConfirming] = useState<string | null>(null)
   const [status, setStatus] = useState('')
+  // A revoke that let the invite go but not the DOS controller: sending it again releases again.
+  const [unreleased, setUnreleased] = useState<string | null>(null)
+  const loads = useRef(0)
 
   const load = async () => {
-    setList({ kind: 'loading' })
+    const reading = ++loads.current
+    setList(held => held.kind === 'read' ? held : { kind: 'loading' })
     const result = await apiGet<unknown>(INVITES_PATH)
-    if (!isEpochCurrent(epoch)) return
+    if (!isEpochCurrent(epoch) || reading !== loads.current) return
     const invites = result.ok ? decodeInvites(result.value) : null
     setList(invites !== null
       ? { kind: 'read', invites }
@@ -77,7 +93,17 @@ export function PlayInvitesPanel({ epoch }: { epoch: number }) {
     setBusy(false)
     setConfirming(null)
     if (!isEpochCurrent(epoch)) return
-    setStatus(result.ok ? target + ' 초대를 취소했습니다.' : target + ' 초대를 취소하지 못했습니다: ' + result.error.message)
+    const revoked = result.ok ? decodeRevokedInvite(result.value) : null
+    if (revoked === null) {
+      setStatus(target + ' 초대를 취소하지 못했습니다: '
+        + (result.ok ? '응답의 형식을 읽을 수 없습니다.' : result.error.message))
+    } else if (revoked.releaseError !== null) {
+      setUnreleased(target)
+      setStatus(target + ' 초대는 취소했지만 DOS 조종권을 놓지 못했습니다: ' + revoked.releaseError)
+    } else {
+      setUnreleased(held => held === target ? null : held)
+      setStatus(target + ' 초대를 취소했습니다.')
+    }
     if (result.ok && issued?.name === target) setIssued(null)
     void load()
   }
@@ -90,6 +116,8 @@ export function PlayInvitesPanel({ epoch }: { epoch: number }) {
       setStatus('링크를 복사하지 못했습니다. 직접 선택해 복사해 주세요.')
     }
   }
+
+  const withAction = list.kind === 'read' ? actionRows(list.invites) : new Set<Invite>()
 
   return html`
     <details aria-label="같이 하기 초대" onToggle=${(event: { currentTarget: HTMLDetailsElement }) => {
@@ -125,15 +153,19 @@ export function PlayInvitesPanel({ epoch }: { epoch: number }) {
         ${list.kind === 'unreadable' && html`
           <div role="alert" style=${{ fontSize: 'var(--fs-12)' }}>초대 목록을 읽지 못했습니다: ${list.reason}</div>
         `}
+        ${unreleased !== null && html`
+          <button type="button" className="btn-ghost" style=${{ justifySelf: 'start' }} disabled=${busy}
+            onClick=${() => { void revoke(unreleased) }}>${unreleased} 님의 조종권 다시 놓기</button>
+        `}
         ${list.kind === 'read' && (list.invites.length === 0
           ? html`<div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>열린 초대가 없습니다.</div>`
           : html`
             <ul aria-label="열린 초대" style=${{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 'var(--sp-1)' }}>
-              ${list.invites.map(invite => html`
-                <li key=${invite.name} style=${{ display: 'flex', gap: 'var(--sp-1)', alignItems: 'center', fontSize: 'var(--fs-12)' }}>
+              ${list.invites.map((invite, index) => html`
+                <li key=${invite.name + '\0' + invite.expiresAt + '\0' + index} style=${{ display: 'flex', gap: 'var(--sp-1)', alignItems: 'center', fontSize: 'var(--fs-12)' }}>
                   <span style=${{ flex: 1 }}>${invite.name}
                     <span style=${{ color: 'var(--fg-2)' }}>${' · ' + expiryText(invite)}</span></span>
-                  ${confirming === invite.name
+                  ${!withAction.has(invite) ? null : confirming === invite.name
                     ? html`
                       <button type="button" className="btn-ghost" disabled=${busy}
                         onClick=${() => { void revoke(invite.name) }}>취소 확정</button>

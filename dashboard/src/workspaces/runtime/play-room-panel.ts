@@ -1,16 +1,18 @@
 import { html } from '../../lib/html'
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { isEpochCurrent, resolveWorkspaceUrl } from '../../core/auth'
+import { isEpochCurrent } from '../../core/auth'
+import { subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { apiGet, apiMutate } from '../../core/transport'
 import { formatTimeHms } from '../../lib/format-time'
 import { inputStyle } from './addon-instance-detail'
-import { isSseResponse, readSse, scheduleSseRetry } from '../../lib/sse-reader'
 import {
-  decodePlayChange, decodeRoomPage, mergeMessages, roomIdentifier,
+  decodeRoomPage, isPlayRoomChange, mergeMessages, roomIdentifier, ROOM_TEXT_MAX_BYTES,
   type PlayMachine, type RoomMember, type RoomMessage, type RoomPage,
 } from './play-wire'
 
 const ROOM_PATH = '/api/v1/play/room'
+// How close to the bottom, in pixels, still counts as reading the newest line.
+const PINNED_SLACK_PX = 8
 
 type Room =
   | { readonly kind: 'loading' }
@@ -22,19 +24,24 @@ type Room =
       readonly members: readonly RoomMember[]
       /** Messages older than the oldest one held exist on the server. */
       readonly olderAvailable: boolean
+      /** Counts the times the held messages were replaced instead of extended. */
+      readonly generation: number
     }
 
 // The newest page joins what is held unless messages it skipped could lie
 // between them; then the held ones are dropped rather than shown with a gap.
 function withLatest(room: Room, page: RoomPage): Room {
-  if (room.kind !== 'read') {
-    return { kind: 'read', viewer: page.viewer, messages: page.messages, members: page.members, olderAvailable: page.hasMore }
-  }
-  const newestHeld = room.messages.at(-1)?.id
+  const fresh = (generation: number): Room => ({
+    kind: 'read', viewer: page.viewer, messages: page.messages, members: page.members,
+    olderAvailable: page.hasMore, generation,
+  })
+  if (room.kind !== 'read') return fresh(0)
+  if (room.messages.length === 0) return fresh(room.generation + 1)
+  const newestHeld = room.messages.at(-1)!.id
   const oldestNew = page.messages[0]?.id
-  const gap = page.hasMore && newestHeld !== undefined && oldestNew !== undefined && newestHeld < oldestNew - 1
+  const gap = page.hasMore && oldestNew !== undefined && newestHeld < oldestNew - 1
   return gap
-    ? { kind: 'read', viewer: page.viewer, messages: page.messages, members: page.members, olderAvailable: true }
+    ? fresh(room.generation + 1)
     : { ...room, viewer: page.viewer, messages: mergeMessages(room.messages, page.messages), members: page.members }
 }
 
@@ -44,13 +51,16 @@ function memberLine(members: readonly RoomMember[], viewer: string | null): stri
   return names.length === 0 ? '지금 함께 보는 사람이 없습니다.' : '함께 보는 사람: ' + names.join(', ')
 }
 
+const encoder = new TextEncoder()
+
 /**
- * The workspace's shared game conversation beside a machine screen. It joins
- * the room as this page's own client, so others see the operator watching,
- * and reads the room again whenever the room's event stream says it changed.
+ * The workspace's shared game conversation beside a machine screen. It reads
+ * the room when it opens, when the observer stream says the room changed, and
+ * after that stream reconnects or reports a gap. It does not open the guest
+ * page's `/api/v1/play/events`: that stream advances MSX while it is open.
  */
 export function PlayRoomPanel({ machine, label, epoch }: { machine: PlayMachine; label: string; epoch: number }) {
-  const clientId = useRef(roomIdentifier('dashboard'))
+  const [clientId] = useState(() => roomIdentifier('dashboard'))
   const [room, setRoom] = useState<Room>({ kind: 'loading' })
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
@@ -58,26 +68,59 @@ export function PlayRoomPanel({ machine, label, epoch }: { machine: PlayMachine;
   const [readingOlder, setReadingOlder] = useState(false)
   // A failed send keeps its id: the same text sent again is posted once.
   const pending = useRef<{ readonly id: string; readonly text: string } | null>(null)
-  const reads = useRef(0)
   const list = useRef<HTMLOListElement>(null)
+  const pinned = useRef(true)
 
-  const readLatest = async (current: () => boolean) => {
-    const read = ++reads.current
-    const result = await apiGet<unknown>(ROOM_PATH)
-    if (read !== reads.current || !current()) return
-    if (!result.ok) {
-      setRoom(held => held.kind === 'read' ? held : { kind: 'unreadable', reason: result.error.message })
-      return
+  useEffect(() => {
+    let disposed = false
+    let inFlight: AbortController | null = null
+    let again = false
+    // One read at a time. A change heard while one runs starts one more read
+    // when it ends, so the last read always starts after the last change.
+    const read = async (): Promise<void> => {
+      if (inFlight !== null) {
+        again = true
+        return
+      }
+      const controller = new AbortController()
+      inFlight = controller
+      const result = await apiGet<unknown>(ROOM_PATH, { signal: controller.signal })
+      inFlight = null
+      if (disposed || !isEpochCurrent(epoch)) return
+      if (!result.ok) {
+        if (result.error.kind !== 'aborted') {
+          setRoom(held => held.kind === 'read' ? held : { kind: 'unreadable', reason: result.error.message })
+        }
+      } else {
+        const page = decodeRoomPage(result.value)
+        setRoom(held => page !== null ? withLatest(held, page)
+          : held.kind === 'read' ? held : { kind: 'unreadable', reason: '대화 응답의 형식을 읽을 수 없습니다.' })
+      }
+      if (again) {
+        again = false
+        void read()
+      }
     }
-    const page = decodeRoomPage(result.value)
-    if (page === null) setRoom({ kind: 'unreadable', reason: '대화 응답의 형식을 읽을 수 없습니다.' })
-    else setRoom(held => withLatest(held, page))
-  }
+    const readSoon = () => { void read() }
+    readSoon()
+    const unsubscribeFrames = subscribeObserverFrames((frame) => { if (isPlayRoomChange(frame.data)) readSoon() })
+    const unsubscribeReconnect = subscribeObserverReconnect(readSoon)
+    const unsubscribeResync = subscribeObserverResync(readSoon)
+    return () => {
+      disposed = true
+      inFlight?.abort()
+      unsubscribeFrames()
+      unsubscribeReconnect()
+      unsubscribeResync()
+    }
+  }, [epoch])
 
   const readOlder = async () => {
     if (room.kind !== 'read' || room.messages.length === 0 || readingOlder) return
+    const { generation } = room
+    const oldest = room.messages[0]!.id
     setReadingOlder(true)
-    const result = await apiGet<unknown>(ROOM_PATH + '?before=' + room.messages[0]!.id)
+    const result = await apiGet<unknown>(ROOM_PATH + '?before=' + oldest)
     setReadingOlder(false)
     if (!isEpochCurrent(epoch)) return
     const page = result.ok ? decodeRoomPage(result.value) : null
@@ -85,7 +128,8 @@ export function PlayRoomPanel({ machine, label, epoch }: { machine: PlayMachine;
       setStatus('이전 대화를 읽지 못했습니다.' + (result.ok ? '' : ' ' + result.error.message))
       return
     }
-    setRoom(held => held.kind === 'read'
+    // A page asked for before the held messages were replaced belongs to them, not to these.
+    setRoom(held => held.kind === 'read' && held.generation === generation && held.messages[0]?.id === oldest
       ? { ...held, messages: mergeMessages(page.messages, held.messages), olderAvailable: page.hasMore }
       : held)
   }
@@ -93,70 +137,40 @@ export function PlayRoomPanel({ machine, label, epoch }: { machine: PlayMachine;
   const send = async () => {
     const text = draft
     if (sending || text.trim() === '') return
+    if (encoder.encode(text).length > ROOM_TEXT_MAX_BYTES) {
+      setStatus('한 번에 ' + ROOM_TEXT_MAX_BYTES + '바이트까지 보낼 수 있습니다.')
+      return
+    }
     const id = pending.current?.text === text ? pending.current.id : roomIdentifier('say')
     pending.current = { id, text }
     setSending(true)
     setStatus('보내는 중…')
     const result = await apiMutate<unknown>('POST', ROOM_PATH, {
-      action: 'say', client_id: clientId.current, machine, message_id: id, text,
+      action: 'say', client_id: clientId, machine, message_id: id, text,
     })
     setSending(false)
     if (!isEpochCurrent(epoch)) return
     if (!result.ok) {
-      setStatus('보내지 못했습니다: ' + result.error.message + ' 같은 글을 다시 보내도 한 번만 올라갑니다.')
+      // The server refused this message as sent; another try needs a new id.
+      const refused = result.error.status !== null && result.error.status >= 400 && result.error.status < 500
+      if (refused) pending.current = null
+      setStatus('보내지 못했습니다: ' + result.error.message
+        + (refused ? '' : ' 같은 글을 다시 보내도 한 번만 올라갑니다.'))
       return
     }
     pending.current = null
-    setDraft('')
+    pinned.current = true
+    setDraft(current => current === text ? '' : current)
     setStatus('')
     const page = decodeRoomPage(result.value)
     if (page !== null) setRoom(held => withLatest(held, page))
   }
 
-  useEffect(() => {
-    const controller = new AbortController()
-    const { signal } = controller
-    const current = () => !signal.aborted && isEpochCurrent(epoch)
-    let retry: (() => void) | undefined
-    const target = '/api/v1/play/events?machine=' + machine + '&client_id=' + encodeURIComponent(clientId.current)
-    const connect = async (attempt: number) => {
-      if (!current()) return
-      let next = attempt + 1
-      try {
-        const response = await fetch(resolveWorkspaceUrl(target), {
-          signal, credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'text/event-stream' },
-        })
-        const isStream = isSseResponse(response)
-        if (!current()) {
-          if (isStream) void response.body.cancel().catch(() => {})
-          return
-        }
-        if (response.status === 401 || response.status === 403) {
-          setRoom({ kind: 'unreadable', reason: '공용 대화를 볼 권한이 없습니다.' })
-          return
-        }
-        if (!isStream) throw new Error('play events unavailable')
-        await readSse(response.body, (event, data) => {
-          if (!current() || event !== 'play') return
-          next = 0
-          const change = decodePlayChange(data)
-          if (change === 'snapshot' || change === 'room') void readLatest(current)
-        }, { signal })
-      } catch {
-        if (!current()) return
-      }
-      if (!current()) return
-      retry = scheduleSseRetry(next, null, () => { void connect(next) })
-    }
-    void connect(0)
-    return () => { controller.abort(); retry?.() }
-  }, [machine, epoch])
-
-  // Keep the newest message in sight when one arrives.
+  // Keep the newest message in sight when one arrives, unless the person scrolled up to read.
   const newestId = room.kind === 'read' ? room.messages.at(-1)?.id : undefined
   useEffect(() => {
     const element = list.current
-    if (element && newestId !== undefined) element.scrollTop = element.scrollHeight
+    if (element && newestId !== undefined && pinned.current) element.scrollTop = element.scrollHeight
   }, [newestId])
 
   return html`
@@ -176,15 +190,21 @@ export function PlayRoomPanel({ machine, label, epoch }: { machine: PlayMachine;
       `}
       ${room.kind === 'read' && html`
         ${room.olderAvailable && html`
-          <button type="button" className="btn-ghost" style=${{ justifySelf: 'start' }} disabled=${readingOlder} onClick=${() => { void readOlder() }}>이전 대화</button>
+          <button type="button" className="btn-ghost" style=${{ justifySelf: 'start' }} disabled=${readingOlder}
+            onClick=${() => { void readOlder() }}>이전 대화</button>
         `}
         ${room.messages.length === 0
           ? html`<div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>아직 대화가 없습니다.</div>`
           : html`
-            <ol ref=${list} aria-label=${label + ' 대화 기록'} style=${{
-              listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 'var(--sp-1)',
-              maxHeight: '260px', overflowY: 'auto', fontSize: 'var(--fs-12)',
-            }}>
+            <ol ref=${list} aria-label=${label + ' 대화 기록'}
+              onScroll=${(event: { currentTarget: HTMLOListElement }) => {
+                const element = event.currentTarget
+                pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight <= PINNED_SLACK_PX
+              }}
+              style=${{
+                listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 'var(--sp-1)',
+                maxHeight: '260px', overflowY: 'auto', fontSize: 'var(--fs-12)',
+              }}>
               ${room.messages.map(message => html`
                 <li key=${message.id}>
                   <time dateTime=${new Date(message.at * 1000).toISOString()}

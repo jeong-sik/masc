@@ -1,3 +1,4 @@
+import { randomUuid } from '../../lib/uuid'
 import { isJsonRecord } from '../../lib/wire-decode'
 
 // Wire shapes of the shared game room (`/api/v1/play/*`). The server writes
@@ -74,21 +75,13 @@ export function mergeMessages(held: readonly RoomMessage[], page: readonly RoomM
   return [...byId.values()].sort((left, right) => left.id - right.id)
 }
 
-/** A `play` event on `/api/v1/play/events` names what changed. */
-export type PlayChange = 'snapshot' | 'machine' | 'seats' | 'room' | 'keeper'
-
-export function decodePlayChange(data: string): PlayChange | null {
-  let value: unknown
-  try {
-    value = JSON.parse(data)
-  } catch {
-    return null
-  }
-  if (!isJsonRecord(value)) return null
-  const { change } = value
-  return change === 'snapshot' || change === 'machine' || change === 'seats' || change === 'room' || change === 'keeper'
-    ? change : null
+/** The observer frame the server sends when the room's messages or members change. */
+export function isPlayRoomChange(data: unknown): boolean {
+  return isJsonRecord(data) && data.type === 'workspace_dataset_changed' && data.dataset === 'play_room'
 }
+
+/** A room message's text limit in UTF-8 bytes (play_room.ml `parse_action`). */
+export const ROOM_TEXT_MAX_BYTES = 4096
 
 export type Invite = { readonly name: string; readonly expiresAt: string; readonly expired: boolean }
 
@@ -105,6 +98,16 @@ export function decodeInvites(value: unknown): readonly Invite[] | null {
 /** The only answer that carries an invite's link; the list never does. */
 export type IssuedInvite = { readonly name: string; readonly expiresAt: string; readonly link: string }
 
+/** `DELETE /api/v1/play/invites/<name>`: whether the guest's DOS controller was let go too. */
+export type RevokedInvite = { readonly releasedController: boolean; readonly releaseError: string | null }
+
+export function decodeRevokedInvite(value: unknown): RevokedInvite | null {
+  if (!isJsonRecord(value) || typeof value.released_controller !== 'boolean') return null
+  const releaseError = value.release_error === undefined ? null : value.release_error
+  return releaseError === null || typeof releaseError === 'string'
+    ? { releasedController: value.released_controller, releaseError } : null
+}
+
 export function decodeIssuedInvite(value: unknown): IssuedInvite | null {
   if (!isJsonRecord(value)) return null
   const { name, expires_at: expiresAt, link } = value
@@ -114,5 +117,5 @@ export function decodeIssuedInvite(value: unknown): IssuedInvite | null {
 
 // Room client and message ids: 1..128 of [A-Za-z0-9._-] (play_room.ml `identifier`).
 export function roomIdentifier(prefix: string): string {
-  return prefix + '-' + crypto.randomUUID()
+  return prefix + '-' + randomUuid()
 }

@@ -101,12 +101,29 @@ type interrupt_error = {
   incident_id <json name="incidentId"> : string;
 }
 
+(* Why an applied interactive submit did not interrupt the turn it named:
+   the turn is no longer the running one, it has returned and only its
+   settle is pending, a maintenance run holds the Keeper, or the named chat
+   operation still reads as running while an autonomous turn holds the
+   Keeper. *)
+type interrupt_skipped = [
+  | Not_current <json name="not_current">
+  | Settling <json name="settling">
+  | Maintenance_running <json name="maintenance_running">
+  | Held_by_autonomous_turn <json name="held_by_autonomous_turn">
+] <ocaml repr="classic">
+
+(* signalled, interruptError and interruptSkipped are what the submit's
+   interrupt target came to. interruptSkipped comes only with signalled false
+   and no interruptError. None of the three reports anything when the submit
+   named no target or its outcome is not applied. *)
 type interactive_receipt = {
   outcome : interactive_outcome;
   chat_control_token <json name="chatControlToken"> : string;
   signalled : bool;
   resumed : bool;
   ?interrupt_error <json name="interruptError"> : interrupt_error option;
+  ?interrupt_skipped <json name="interruptSkipped"> : interrupt_skipped option;
 }
 
 (* metadata.masc on RUN_STARTED: how the server took the request this

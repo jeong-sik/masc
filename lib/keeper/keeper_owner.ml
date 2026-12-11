@@ -78,7 +78,7 @@ type run_next_result =
 type interactive_outcome = Applied | Stale_control | Paused | Replayed
 type interactive_receipt =
   { outcome : interactive_outcome; chat_control_token : string
-  ; signalled : bool; resumed : bool; interrupt_error : string option }
+  ; interrupt : operation_interrupt_result option; resumed : bool }
 type interactive_intent = { control_token : string; target : interrupt_target option }
 
 type turn_lane =
@@ -2359,16 +2359,22 @@ let start_impl
                   | Some running -> Operation_id.equal running expected
                   | None -> false)))
         in
+        (* What interrupting [target] came to; [None] when there is no
+           target to interrupt. *)
         let signal_exact target =
-          let resolved = match target with None -> Ok Interrupt_not_current | Some target -> exact_interrupt target in
-          match resolved with
-          | Error error -> false, Some (error_to_string error)
-          | Ok (Interrupt_not_current | Interrupt_settling | Interrupt_maintenance_running
-                | Interrupt_held_by_autonomous_turn) -> false, None
-          | Ok (Interrupt_now interrupt) ->
-            (try interrupt (); true, None with
-             | Eio.Cancel.Cancelled _ as exn -> raise exn
-             | exn -> false, Some (Printexc.to_string exn))
+          Option.map (fun target ->
+            match exact_interrupt target with
+            | Error error -> Operation_interrupt_failed (error_to_string error)
+            | Ok Interrupt_not_current ->
+              Operation_not_current
+                { running_operation_id = (Atomic.get t.operation_projection).running_operation_id }
+            | Ok Interrupt_settling -> Operation_settling
+            | Ok Interrupt_maintenance_running -> Operation_maintenance_running
+            | Ok Interrupt_held_by_autonomous_turn -> Operation_slot_held_by_autonomous_turn
+            | Ok (Interrupt_now interrupt) ->
+              (try interrupt (); Operation_interrupt_signalled with
+               | Eio.Cancel.Cancelled _ as exn -> raise exn
+               | exn -> Operation_interrupt_failed (Printexc.to_string exn))) target
         in
         match Eio.Stream.take t.mailbox with
         | Command (Exact_projection, resolve) ->
@@ -3125,7 +3131,12 @@ let start_impl
           (match prioritized with
            | Error error -> Eio.Promise.resolve resolve (Error error); loop state
            | Ok () ->
-             let signalled, interrupt_error = signal_exact observed in
+             let signalled, interrupt_error = match signal_exact observed with
+               | Some Operation_interrupt_signalled -> true, None
+               | Some (Operation_interrupt_failed detail) -> false, Some detail
+               | Some ( Operation_not_current _ | Operation_settling
+                      | Operation_maintenance_running | Operation_slot_held_by_autonomous_turn )
+               | None -> false, None in
              contended_slot := Cs_operator_chose_chat;
              Eio.Promise.resolve resolve (Ok (Run_next_applied { signalled; interrupt_error }));
              start_next_turn state shutdown_operation_id;
@@ -3171,17 +3182,20 @@ let start_impl
                | Existing operation -> operation, true in
              let acceptance = {operation; existing; queued_count = projection.queued_count} in
              let outcome = if existing then Replayed else if not current then Stale_control else if not permitted then Paused else Applied in
-             let signalled, interrupt_error = if outcome <> Applied then false, None
-               else signal_exact intent.target in
+             let interrupt = match outcome with
+               | Applied -> signal_exact intent.target
+               | Stale_control | Paused | Replayed -> None in
              (* A message that interrupted the running turn is the operator
                 ending that turn for chat. One that interrupted nothing -- no
                 target, or a target that is not the running turn, as the
                 dashboard's Steer names its own queued message -- only joins
                 the queue, which keeps its order. *)
-             (match outcome, signalled with
-              | Applied, true -> contended_slot := Cs_operator_chose_chat
-              | Applied, false | (Stale_control | Paused | Replayed), (true | false) -> ());
-             let receipt = {outcome; chat_control_token = chat_control_token t; signalled; resumed = false; interrupt_error} in
+             (match interrupt with
+              | Some Operation_interrupt_signalled -> contended_slot := Cs_operator_chose_chat
+              | Some ( Operation_not_current _ | Operation_settling | Operation_maintenance_running
+                     | Operation_slot_held_by_autonomous_turn | Operation_interrupt_failed _ )
+              | None -> ());
+             let receipt = {outcome; chat_control_token = chat_control_token t; interrupt; resumed = false} in
              Eio.Promise.resolve resolve (Ok (acceptance, receipt));
              start_next_turn state shutdown_operation_id;
              loop state)

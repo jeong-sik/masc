@@ -328,25 +328,51 @@ public struct InterruptError: Equatable, Sendable, WireValue, WireWritable {
     }
 }
 
+public enum InterruptSkipped: String, Equatable, Sendable, WireValue, WireWritable {
+    case notCurrent = "not_current"
+    case settling = "settling"
+    case maintenanceRunning = "maintenance_running"
+    case heldByAutonomousTurn = "held_by_autonomous_turn"
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
+        let name = try String(wire: wire)
+        guard let value = Self(rawValue: name), value.rawValue.utf8.elementsEqual(name.utf8) else {
+            throw .unknownName(name)
+        }
+        self = value
+    }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.string(rawValue)
+    }
+}
+
 public struct InteractiveReceipt: Equatable, Sendable, WireValue, WireWritable {
     public let outcome: InteractiveOutcome
     public let chatControlToken: String
     public let signalled: Bool
     public let resumed: Bool
     public let interruptError: InterruptError?
+    public let interruptSkipped: InterruptSkipped?
 
     public init(
         outcome: InteractiveOutcome,
         chatControlToken: String,
         signalled: Bool,
         resumed: Bool,
-        interruptError: InterruptError? = nil
+        interruptError: InterruptError? = nil,
+        interruptSkipped: InterruptSkipped? = nil
     ) {
         self.outcome = outcome
         self.chatControlToken = chatControlToken
         self.signalled = signalled
         self.resumed = resumed
         self.interruptError = interruptError
+        self.interruptSkipped = interruptSkipped
     }
 
     public init(wire: JSONValue) throws(WireDecodingError) {
@@ -356,6 +382,7 @@ public struct InteractiveReceipt: Equatable, Sendable, WireValue, WireWritable {
         self.signalled = try wire.required("signalled")
         self.resumed = try wire.required("resumed")
         self.interruptError = try wire.optional("interruptError")
+        self.interruptSkipped = try wire.optional("interruptSkipped")
     }
 
     public func encode() throws(WireEncodingError) -> Data {
@@ -369,6 +396,7 @@ public struct InteractiveReceipt: Equatable, Sendable, WireValue, WireWritable {
             ("signalled", .some(self.signalled)),
             ("resumed", .some(self.resumed)),
             ("interruptError", self.interruptError),
+            ("interruptSkipped", self.interruptSkipped),
         ])
     }
 }

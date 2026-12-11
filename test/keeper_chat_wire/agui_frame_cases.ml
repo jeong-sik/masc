@@ -49,6 +49,7 @@ let interactive : Keeper_chat_wire.Keeper_chat_wire_t.masc_run_started =
         ; resumed = false
         ; interrupt_error =
             Some { message = "The interrupt failed."; code = "interrupt_failed"; incident_id = "op-1" }
+        ; interrupt_skipped = None
         }
   }
 

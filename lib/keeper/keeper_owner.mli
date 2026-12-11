@@ -96,7 +96,10 @@ type run_next_result =
 type interactive_outcome = Applied | Stale_control | Paused | Replayed
 type interactive_receipt =
   { outcome : interactive_outcome; chat_control_token : string
-  ; signalled : bool; resumed : bool; interrupt_error : string option }
+  ; interrupt : operation_interrupt_result option; resumed : bool }
+(** [interrupt] is what the intent's target came to: [None] when no
+    interrupt was tried, because the intent named no target or the outcome
+    is not [Applied]. *)
 type interactive_intent = { control_token : string; target : interrupt_target option }
 
 type turn_lane =
@@ -650,8 +653,8 @@ val submit_interactive_operation : t -> operation_id:Chat_operation.Operation_id
     not reorder queued work; explicit queue-priority operations can do so.
     Replayed admissions and stale control tokens perform no control effects.
     An applied intent whose [target] interrupted the running turn
-    ([signalled]) also gives the chat line the next turn the two lines
-    contend for (see {!turn_in_flight}). *)
+    ([interrupt] is [Some Operation_interrupt_signalled]) also gives the chat
+    line the next turn the two lines contend for (see {!turn_in_flight}). *)
 val run_next_operation : ?priority_predecessors:Chat_operation.Operation_id.t list ->
   t -> operation_id:Chat_operation.Operation_id.t ->
   observed:interrupt_target option -> (run_next_result, error) result

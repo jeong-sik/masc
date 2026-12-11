@@ -2023,7 +2023,7 @@ let test_causal_revisions_survive_process_exit () =
     ["causal", "entry", keeper_name] (List.concat_map (fun (x : Patchbay_signal.causal_root) ->
       List.map (fun (v : Patchbay_signal.cable_visit) -> v.patch_id, v.cable_id, v.recipient) x.visits) before);
   let receipt = read_schedules config |> List.filter_map (fun req ->
-      match Schedule_payload_projection.patchbay_wake_receipt req with
+      match Masc.Schedule_payload_projection.patchbay_wake_receipt req with
       | Ok (Some r) when String.equal r.event.subject_key task_id -> Some r
       | Ok None | Ok (Some _) | Error _ -> None) |> List.hd in
   Alcotest.(check (list string)) "later tool keeps its admitted source and adds the committed Task event"

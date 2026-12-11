@@ -580,7 +580,14 @@ let test_the_state_requires_delivery_identity () =
       let refuses label json = match E.state_of_yojson json with
         | Error _ -> () | Ok _ -> fail (label ^ ": unexpectedly accepted")
       in
-      refuses "the old engine state" (`Assoc (("version", `Int 2) :: List.remove_assoc "version" fields));
+      let old_state = `Assoc
+        ["version", `Int 2; "next_seq", `Int 1; "join_arrivals", `List [];
+         "sample_hold_digests", `List []; "turn_feedback_digests", `List [];
+         "cable_activity", `List []; "group_rr_cursor", `List []; "group_inboxes", `List []] in
+      (match E.state_of_yojson old_state with
+       | Error reason -> check string "the persisted v2 reports its version" (Printf.sprintf
+           "unsupported patchbay state version 2 (this build reads %d)" E.state_version) reason
+       | Ok _ -> fail "v2 was admitted");
       refuses "a version 3 layout without delivery records" (`Assoc (List.remove_assoc "pending_deliveries" fields));
       refuses "a version 3 layout without the producer identity" (`Assoc (List.remove_assoc "last_goal_event" fields))
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> fail "state must be an object"

@@ -2475,6 +2475,15 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
 let state_of_yojson j =
   let ctx = "patchbay_state" in
   let* fields = expect_json_assoc ~ctx j in
+  let* ver = require_int ~ctx fields "version" in
+  let* () =
+    if ver = state_version then
+      Ok ()
+    else
+      Error
+        (Printf.sprintf "unsupported patchbay state version %d (this build reads %d)"
+           ver state_version)
+  in
   let* () =
     check_allowed_fields ~ctx
       ~allowed:
@@ -2493,15 +2502,6 @@ let state_of_yojson j =
           "group_inboxes";
         ]
       fields
-  in
-  let* ver = require_int ~ctx fields "version" in
-  let* () =
-    if ver = state_version then
-      Ok ()
-    else
-      Error
-        (Printf.sprintf "unsupported patchbay state version %d (this build reads %d)"
-           ver state_version)
   in
   let* next_seq = require_int ~ctx fields "next_seq" in
   let* raw = require_field ~ctx fields "last_goal_event" in

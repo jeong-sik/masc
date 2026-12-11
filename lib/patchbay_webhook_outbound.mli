@@ -2,11 +2,21 @@
     One POST carries the original occurrence, public references and delivery ID.
     The existing Lane action receipt owns dispatch and terminal recovery. *)
 
+type terminal
+val terminal_of_event : Patchbay_signal.trigger_envelope -> terminal option
+
+type error = Binding of Lane_webhook_binding.error | Fusion_evidence of string
+val error_to_string : error -> string
+
 val prepare :
-  config:Workspace.config -> Patchbay_addon_driver.request ->
-  (Lane_addon_runtime.patchbay_host_action, Lane_webhook_binding.error) result
-(** Reauthorize the port selected by the applied installation. If the
-    declaration or grant changed, it refuses before either transport runs. *)
+  config:Workspace.config -> ?terminal:terminal -> Patchbay_addon_driver.request ->
+  (Lane_addon_runtime.patchbay_host_action, error) result
+
+val preflight :
+  config:Workspace.config -> terminal:terminal -> Patchbay_addon_driver.request ->
+  (Lane_addon_runtime.patchbay_host_action option, error) result
+(** Resolves a genuine terminal and its bound destination before first Act
+    custody. A read failure leaves the original engine delivery available to retry. *)
 
 module For_testing : sig
   type transport = {

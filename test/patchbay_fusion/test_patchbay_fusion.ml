@@ -134,6 +134,15 @@ let test_settled_evidence_roundtrip () =
       "loaded digest equals"
       stored.ES.revision_digest
       loaded.ES.revision_digest;
+    let delivered = ES.read_delivery_result ~masc_dir ~run_id:record.run_id
+        ~expected_digest:stored.revision_digest |> expect_ok "read the published judgement" in
+    let answer = "adopt RFC 2.4" in
+    Alcotest.(check bool) "only the final answer and decision are published" true
+      (delivered = `Assoc ["outcome", `String "settled";
+                           "decision", `Assoc ["kind", `String "answer"; "answer", `String answer];
+                           "resolved_answer", `String answer]);
+    ignore (ES.read_delivery_result ~masc_dir ~run_id:record.run_id ~expected_digest:"unrelated"
+            |> expect_error "different evidence cannot be substituted");
     let keeper_record : ES.terminal_record =
       ES.
         { record with
@@ -144,6 +153,8 @@ let test_settled_evidence_roundtrip () =
     let (k_stored : ES.stored_evidence) =
       expect_ok "write keeper target" (ES.write_terminal ~masc_dir keeper_record)
     in
+    ignore (ES.read_delivery_result ~masc_dir ~run_id:keeper_record.run_id
+              ~expected_digest:k_stored.revision_digest |> expect_error "private Keeper result");
     let (k_loaded : ES.stored_evidence) =
       expect_ok
         "read keeper target"
@@ -175,6 +186,7 @@ let test_all_degrade_reasons_roundtrip () =
         , ES.Judge_failed_terminal Fusion_types.Timeout )
       ; ( "judge-parse"
         , ES.Judge_failed_terminal (Fusion_types.Parse_error "bad schema") )
+      ; ("invalid-graph", ES.Invalid_seat_graph "internal route detail")
       ; ("empty-refs", ES.Empty_payload_refs)
       ; ( "ref-failed"
         , ES.Ref_resolution_failed
@@ -204,6 +216,14 @@ let test_all_degrade_reasons_roundtrip () =
          let stored =
            expect_ok ("write " ^ tag) (ES.write_terminal ~masc_dir record)
          in
+         let published = ES.read_delivery_result ~masc_dir ~run_id ~expected_digest:stored.revision_digest
+             |> expect_ok ("read recipient result " ^ tag) in
+         Alcotest.(check bool) ("delivered a typed failure " ^ tag) true
+           (Yojson.Safe.Util.member "outcome" published = `String "degraded");
+         if String.equal tag "judge-parse" then
+           Alcotest.(check bool) "provider diagnostics are removed from the public outcome" true
+             (Yojson.Safe.Util.member "reason" published =
+                `Assoc ["kind", `String "judge_failed_terminal"; "cause", `String "parse_error"]);
          let loaded =
            expect_ok
              ("read " ^ tag)
@@ -889,6 +909,25 @@ let test_sample_hold_ledger () =
           ~subject_key:"task:1"
           ~revision_digest:"  "))
 
+let test_prior_queued_receipt_preserves_its_actual_source () =
+  with_temp_masc_dir (fun masc_dir ->
+    let event : Patchbay_signal.trigger_envelope = {event_id="original-event";
+      source=Patchbay_first_class.Mod_tasks;subject_key="task-original";
+      fact=Patchbay_signal.Task_submitted;refs=[];actor=None;
+      causes=[{root_event_id="original-root";revision_digest="original-revision";visits=[]}]} in
+    let row = expect_ok "enqueue" (FR.enqueue ~masc_dir ~patch_id:"p" ~cable_id:"c"
+      ~preset_slug:"review" ~subject_key:event.subject_key ~input_revision_digest:"input"
+      ~inputs:[] ~event) |> Option.get in
+    let old_json = match FR.receipt_to_yojson row with
+      | `Assoc fields -> `Assoc (List.remove_assoc "source_event" fields)
+      | _ -> Alcotest.fail "receipt is not an object" in
+    let restored = expect_ok "read existing v1 queued" (FR.receipt_of_yojson old_json) in
+    Alcotest.(check bool) "only the event actually stored in the queue supplies provenance" true
+      (restored.source_event=Some event);
+    let invalid = match old_json with `Assoc fields -> `Assoc (("source_event",`Null)::fields)
+      | _ -> assert false in
+    ignore (expect_error "malformed explicit source is not absent" (FR.receipt_of_yojson invalid)))
+
 let () =
   Alcotest.run
     "patchbay_fusion"
@@ -917,6 +956,8 @@ let () =
             "3-phase lifecycle and illegal transition rejection"
             `Quick
             test_three_phase_lifecycle
+        ; Alcotest.test_case "existing v1 queued source is retained without invention" `Quick
+            test_prior_queued_receipt_preserves_its_actual_source
         ] )
     ; ( "crash_recovery"
       , [ Alcotest.test_case

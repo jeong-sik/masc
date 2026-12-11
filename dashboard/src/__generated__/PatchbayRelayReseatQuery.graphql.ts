@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<e5611b144deceed27cecc299bccfb16a>>
+ * @generated SignedSource<<b0cbee68ed011473263312a52fce42e5>>
  * @lightSyntaxTransform
  */
 
@@ -336,6 +336,20 @@ v12 = [
         "alias": null,
         "args": null,
         "kind": "ScalarField",
+        "name": "fusionPreset",
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "fusionMember",
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
         "name": "slots",
         "storageKey": null
       },
@@ -618,12 +632,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "cc12a66bde9a95f61d4ede83b7081803",
+    "cacheID": "2c34ec21bbd0d3f8b735f3cc518f669b",
     "id": null,
     "metadata": {},
     "name": "PatchbayRelayReseatQuery",
     "operationKind": "query",
-    "text": "query PatchbayRelayReseatQuery(\n  $patchId: String!\n  $toml: String!\n  $seat: String!\n  $occupant: String!\n) {\n  patchbayReseat(patchId: $patchId, toml: $toml, seat: $seat, occupant: $occupant) {\n    __typename\n    ... on PatchbayDraftView {\n      patch {\n        ...PatchbayRelayPatch_patch\n      }\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  name\n  description\n  enabled\n  operatorAuthority\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    slots\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n    joinProgress {\n      subjectKey\n      arrived\n      total\n      arrivedSlots\n    }\n  }\n  cables {\n    id\n    fromJack\n    fromJackProduced\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    lastDigest\n    lastSubjectKey\n    lastFiredAt\n  }\n  inserts {\n    id\n    targetScope\n    point\n    handlerAddon\n    gate\n  }\n}\n"
+    "text": "query PatchbayRelayReseatQuery(\n  $patchId: String!\n  $toml: String!\n  $seat: String!\n  $occupant: String!\n) {\n  patchbayReseat(patchId: $patchId, toml: $toml, seat: $seat, occupant: $occupant) {\n    __typename\n    ... on PatchbayDraftView {\n      patch {\n        ...PatchbayRelayPatch_patch\n      }\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  name\n  description\n  enabled\n  operatorAuthority\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    fusionPreset\n    fusionMember\n    slots\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n    joinProgress {\n      subjectKey\n      arrived\n      total\n      arrivedSlots\n    }\n  }\n  cables {\n    id\n    fromJack\n    fromJackProduced\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    lastDigest\n    lastSubjectKey\n    lastFiredAt\n  }\n  inserts {\n    id\n    targetScope\n    point\n    handlerAddon\n    gate\n  }\n}\n"
   }
 };
 })();

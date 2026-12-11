@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<0ce6c688f0a96837bd6947d45fef23ca>>
+ * @generated SignedSource<<dccab7b65e214b90c5f501b8f4a5d55f>>
  * @lightSyntaxTransform
  */
 
@@ -430,6 +430,20 @@ v13 = [
     "selections": [
       (v7/*:: as any*/),
       (v10/*:: as any*/),
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "fusionPreset",
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "fusionMember",
+        "storageKey": null
+      },
       {
         "alias": null,
         "args": null,
@@ -962,12 +976,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "3df5c8d5bcd884e7895134461da10d63",
+    "cacheID": "38fd448bf7538b757c449f061deb59e8",
     "id": null,
     "metadata": {},
     "name": "PatchbayDockQuery",
     "operationKind": "query",
-    "text": "query PatchbayDockQuery(\n  $patchId: String!\n  $toml: String!\n  $subject: PatchbayDockSubjectInput!\n  $target: PatchbayDockTargetInput!\n  $answers: [PatchbayDockAnswerInput!]!\n) {\n  patchbayDock(patchId: $patchId, toml: $toml, subject: $subject, target: $target, answers: $answers) {\n    __typename\n    ... on PatchbayDocked {\n      patch {\n        ...PatchbayRelayPatch_patch\n      }\n      focusModule\n    }\n    ... on PatchbayDockNeedsAnswers {\n      questions {\n        __typename\n        ... on PatchbayDockTextQuestion {\n          fieldId\n          prompt\n          required\n          placeholder\n          suggestions\n          slug\n        }\n        ... on PatchbayDockSelectQuestion {\n          fieldId\n          prompt\n          required\n          options {\n            key\n            label\n          }\n          defaultKey\n        }\n        ... on PatchbayDockNumberQuestion {\n          fieldId\n          prompt\n          required\n          minNumber\n          defaultNumber\n        }\n        ... on PatchbayDockListQuestion {\n          fieldId\n          prompt\n          required\n          minItems\n          defaultItems\n        }\n        ... on PatchbayDockFlagQuestion {\n          fieldId\n          prompt\n          required\n          defaultFlag\n        }\n        ... on PatchbayDockAuthorityQuestion {\n          fieldId\n          prompt\n          required\n          detail\n        }\n      }\n      rejected {\n        fieldId\n        refusal\n        detail\n      }\n    }\n    ... on PatchbayDockRefused {\n      code\n      detail\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  name\n  description\n  enabled\n  operatorAuthority\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    slots\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n    joinProgress {\n      subjectKey\n      arrived\n      total\n      arrivedSlots\n    }\n  }\n  cables {\n    id\n    fromJack\n    fromJackProduced\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    lastDigest\n    lastSubjectKey\n    lastFiredAt\n  }\n  inserts {\n    id\n    targetScope\n    point\n    handlerAddon\n    gate\n  }\n}\n"
+    "text": "query PatchbayDockQuery(\n  $patchId: String!\n  $toml: String!\n  $subject: PatchbayDockSubjectInput!\n  $target: PatchbayDockTargetInput!\n  $answers: [PatchbayDockAnswerInput!]!\n) {\n  patchbayDock(patchId: $patchId, toml: $toml, subject: $subject, target: $target, answers: $answers) {\n    __typename\n    ... on PatchbayDocked {\n      patch {\n        ...PatchbayRelayPatch_patch\n      }\n      focusModule\n    }\n    ... on PatchbayDockNeedsAnswers {\n      questions {\n        __typename\n        ... on PatchbayDockTextQuestion {\n          fieldId\n          prompt\n          required\n          placeholder\n          suggestions\n          slug\n        }\n        ... on PatchbayDockSelectQuestion {\n          fieldId\n          prompt\n          required\n          options {\n            key\n            label\n          }\n          defaultKey\n        }\n        ... on PatchbayDockNumberQuestion {\n          fieldId\n          prompt\n          required\n          minNumber\n          defaultNumber\n        }\n        ... on PatchbayDockListQuestion {\n          fieldId\n          prompt\n          required\n          minItems\n          defaultItems\n        }\n        ... on PatchbayDockFlagQuestion {\n          fieldId\n          prompt\n          required\n          defaultFlag\n        }\n        ... on PatchbayDockAuthorityQuestion {\n          fieldId\n          prompt\n          required\n          detail\n        }\n      }\n      rejected {\n        fieldId\n        refusal\n        detail\n      }\n    }\n    ... on PatchbayDockRefused {\n      code\n      detail\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  name\n  description\n  enabled\n  operatorAuthority\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    fusionPreset\n    fusionMember\n    slots\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n    joinProgress {\n      subjectKey\n      arrived\n      total\n      arrivedSlots\n    }\n  }\n  cables {\n    id\n    fromJack\n    fromJackProduced\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    lastDigest\n    lastSubjectKey\n    lastFiredAt\n  }\n  inserts {\n    id\n    targetScope\n    point\n    handlerAddon\n    gate\n  }\n}\n"
   }
 };
 })();

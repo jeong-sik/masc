@@ -104,6 +104,7 @@ type dispatched_effect =
       patch_id : string;
       authority : act_authority;
       preset : Patchbay_first_class.slug;
+      graph : Fusion_seat_graph.t option;
       subject_key : string;
       revision_digest : string;
       envelope : Patchbay_signal.trigger_envelope;
@@ -125,7 +126,7 @@ type delivery_target =
       authority : act_authority; run_id : string; installation_id : string;
       action_id : string; request_id : string; revision_digest : string;
     }
-  | Fusion of { authority : act_authority; preset : Patchbay_first_class.slug; revision_digest : string }
+  | Fusion of { authority : act_authority; preset : Patchbay_first_class.slug; graph : Fusion_seat_graph.t option; revision_digest : string }
 
 type delivery_status =
   | Ready

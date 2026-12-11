@@ -587,11 +587,88 @@ let compute_for_patch ~base_dir ~sw ~net ~policy
     ~preset:invocation.preset ~roster:invocation.roster ~web_tools:invocation.web_tools
     ~depth:invocation.depth ()
 
+let compute_graph_for_patch ~base_dir ~sw ~net ~policy ~graph
+    ~(invocation:Patchbay_fusion_receipt.patchbay_fusion_invocation) =
+  let module G = Fusion_seat_graph in
+  let module T = Fusion_types in
+  let module P = Fusion_policy in
+  let ( let* ) = Result.bind in
+  let policy_result result = Result.map_error (fun reason -> G.Policy_denied reason) result in
+  let* () = policy_result (P.admit ~policy ~preset:invocation.preset ~depth:invocation.depth) in
+  let* preset = policy_result (P.effective_preset ~policy ~preset:invocation.preset ~roster:invocation.roster) in
+  let* plan = G.validate_preset preset graph in
+  let policy_preset = P.Validated_preset.preset preset in
+  let groups = List.map (fun (group:P.panel_group) ->
+      {group with web_tools=invocation.web_tools || group.web_tools}) plan.panels in
+  let traces = ref [] and panel_routes = ref [] and judge_routes = ref [] in
+  let lock = Stdlib.Mutex.create () in
+  let record cell entry = Stdlib.Mutex.protect lock (fun () -> cell := entry :: !cell) in
+  let record_trace = record traces in
+  let panel = Panel.run ~base_dir ~sw ~net ~groups ~prompt:invocation.prompt
+      ~on_tool_trace:record_trace ~on_seat_routes:(fun routes -> panel_routes := routes) () in
+  let panel_id : T.panel_outcome -> string = function Answered a -> a.model | Failed e -> e.failed_model in
+  let expected = List.concat_map (fun (group:P.panel_group) ->
+      List.map (fun model -> P.panelist_id ~label:group.label ~model) group.models) groups in
+  let actual = List.map panel_id panel in
+  if expected<>actual then Error (G.Panel_results_mismatch {expected;actual}) else
+  let panels_by_id = List.combine actual panel in
+  let question = invocation.prompt in
+  let judge_web_tools = P.judge_web_tools_of ~req_web_tools:invocation.web_tools plan.panels in
+  let quorum = T.judge_skip_reason ~panel ~min_answered:policy_preset.min_answered in
+  let run_step prior (step:G.judge_step) =
+    let selected = List.map (fun id -> List.assoc id panels_by_id) step.panel_inputs in
+    let dependencies = List.map (fun role -> let identity,outcome,_ = List.assoc role prior in identity,outcome) step.judge_inputs in
+    let successful = List.filter_map (function
+      | _,T.Judge_failed _ -> None
+      | name,T.Synthesized row -> Some (name,row.synthesis)) dependencies in
+    (* The preset's quorum covers the run. Once it is met, a judge may use
+       only its own connected evidence, which can consist entirely of priors. *)
+    let unavailable = match quorum with
+      | Some reason -> Some (T.Panels_unavailable reason)
+      | None when successful <> [] || T.answered_of selected <> [] -> None
+      | None ->
+          let failure = List.find_map (function
+            | _, T.Judge_failed row -> Some row.failure
+            | _, T.Synthesized _ -> None) dependencies in
+          Some (Option.value failure ~default:(T.Panels_unavailable
+            (T.No_panel_answers {total=List.length selected}))) in
+    let spec = step.spec in
+    let identity = step.identity in
+    let outcome,attempted = match unavailable with
+      | Some reason -> Error (reason,T.zero_usage),false
+      | None ->
+          let execute = match successful with
+            | [] -> Judge.run
+            | _::_ -> Judge.run_meta ~priors:successful in
+          execute ~base_dir ~sw ~net
+            ?max_tokens:(Fusion_orchestrator_judge_wave.first_judge_max_tokens ~preset:policy_preset spec)
+            ?timeout_s:(Fusion_orchestrator_judge_wave.first_judge_timeout_s ~preset:policy_preset spec)
+            ~judge_system_prompt:spec.jsystem_prompt ~judge_model:spec.jmodel
+            ~question ~panel:selected ~web_tools:(Fusion_orchestrator_judge_wave.first_judge_web_tools ~judge_web_tools spec)
+            ~tool_trace:(T.Judge_actor {role=step.role;identity},record_trace)
+            ~seat_route:(step.role,record judge_routes) (),true in
+    let node = match outcome with
+      | Ok (synthesis,usage) -> T.Synthesized {role=step.role;synthesis;usage}
+      | Error (failure,usage) -> T.Judge_failed {failed_role=step.role;failure;usage;elapsed_s=None} in
+    step.role,(identity,node,attempted) in
+  let finished = List.fold_left (fun prior wave ->
+      prior @ Eio.Fiber.List.map (run_step prior) wave) [] plan.judge_waves in
+  let judges = List.filter_map (fun (_,(_,node,attempted)) -> if attempted then Some node else None) finished in
+  let judge_usage = List.fold_left (fun total node ->
+      T.add_usage total (match node with T.Synthesized row -> row.usage | T.Judge_failed row -> row.usage)) T.zero_usage judges in
+  let _,terminal,_ = List.assoc plan.terminal finished in
+  let judge = match terminal with
+    | T.Synthesized row -> Ok row.synthesis | T.Judge_failed row -> Error row.failure in
+  let seat_routes = !panel_routes @ List.filter_map (fun (role,_) ->
+      List.find_opt (fun (route:T.seat_route) -> T.equal_seat route.seat (T.Judge_seat role)) !judge_routes) finished in
+  Ok (Computed {question;panel;judges;judge;judge_usage;tool_trace=T.merge_tool_traces (List.rev !traces);seat_routes})
+
 end
 
 module Production = Compute_with (Fusion_panel) (Fusion_judge)
 let compute = Production.compute
 let compute_for_patch = Production.compute_for_patch
+let compute_graph_for_patch = Production.compute_graph_for_patch
 
 module For_testing = struct
   module Make = Compute_with

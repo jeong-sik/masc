@@ -52,3 +52,9 @@ val to_refused_patch : refusal -> Patchbay_toml.refused_patch
     patch scan would skip, gets [Refused_invalid_filename]. [id_or_file] is
     the path for {!Invalid_file_name} and the template id otherwise; the
     detail of {!Unreadable} names the file under [config/]. *)
+
+(** Editable operator templates made from the effective Fusion policy. A disabled
+    policy offers none. Invalid profiles or colliding template ids have an explicit refusal. *)
+val fusion :
+  reserved:string list -> (Fusion_policy.t, string) result ->
+  Patchbay_toml.patch_doc list * Patchbay_toml.refused_patch list

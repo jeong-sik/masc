@@ -27,6 +27,17 @@ let wire_decision_insufficient = "insufficient"
 let wire_field_recommend_action = "action"
 let wire_field_recommend_rationale = "rationale"
 
+let decision_to_wire (decision : Fusion_types.judge_decision) =
+  let tagged tag fields = `Assoc ((wire_field_decision_kind, `String tag) :: fields) in
+  match decision with
+  | Answer answer -> tagged wire_decision_answer [wire_field_answer, `String answer]
+  | Recommend {action; rationale} ->
+      tagged wire_decision_recommend
+        [wire_field_recommend_action, `String action; wire_field_recommend_rationale, `String rationale]
+  | Insufficient {missing_for_decision} ->
+      tagged wire_decision_insufficient
+        [wire_field_missing, `List (List.map (fun value -> `String value) missing_for_decision)]
+
 (* One typed field definition supplies both the JSON schema and its decoder.
    A present malformed array element fails the whole synthesis; no element is
    silently omitted while constructing a judge result. *)

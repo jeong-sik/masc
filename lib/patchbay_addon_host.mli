@@ -41,7 +41,7 @@ val dispatch_act :
     this returns. *)
 
 val accept_act :
-  config:Workspace.config -> Patchbay_addon_driver.request -> (unit, string) result
+  ?event:Patchbay_signal.trigger_envelope -> config:Workspace.config -> Patchbay_addon_driver.request -> (unit, string) result
 (** Dispatches or reconciles the same request. Success means the add-on
     receipt ledger has taken custody. A refusal before acceptance remains
     an obligation of the caller. *)

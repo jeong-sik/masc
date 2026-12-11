@@ -258,6 +258,7 @@ let is_output_only_addr = function
 type utility_kind =
   | Util_join of string list
   | Util_gate
+  | Util_fusion_seat
   | Util_switch of string list
 
 type out_port =
@@ -1280,7 +1281,7 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Some decls -> (
             match find_utility decls uid with
             | None -> [ Undeclared_utility { utility_id = uid } ]
-            | Some (Util_join _ | Util_gate) -> (
+            | Some (Util_join _ | Util_gate | Util_fusion_seat) -> (
                 match j.port with
                 | Out_utility_fire -> []
                 | Out_all
@@ -1482,7 +1483,7 @@ let validate_in_jack ?utilities (j : in_jack) =
                       (Printf.sprintf
                          "join utility '%s' only exposes in.slot:<name>, got in.%s"
                          uid port_s))
-            | Some (Util_gate | Util_switch _) -> (
+            | Some (Util_gate | Util_switch _ | Util_fusion_seat) -> (
                 match j.port with
                 | In_utility_trigger -> []
                 | In_keeper_inbox

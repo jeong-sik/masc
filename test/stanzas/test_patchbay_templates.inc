@@ -6,4 +6,4 @@
 (test
  (name test_patchbay_templates)
  (modules test_patchbay_templates)
- (libraries masc_test_deps masc.patchbay masc.patchbay_stage unix))
+ (libraries masc_test_deps masc.patchbay masc.patchbay_stage masc.fusion_core unix))

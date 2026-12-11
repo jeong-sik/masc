@@ -67,6 +67,10 @@ let producers : P.t list =
        )
   @ List.map verdict S.[ Verdict_approved; Verdict_rejected ]
   @ List.map tool P.[ Succeeded; Failed ]
+  @ List.map (fun result -> P.Fusion_finished {event_id="ev-fusion";preset=slug "f";
+      subject_key="task-1";result;subject_ref=Some (pointer FC.Task_ref "task-1");
+      output_ref=pointer FC.Fusion_run_ref "fusion-1";causes=[]})
+      S.[Fusion_settled;Fusion_degraded]
   @ List.map goal
       (P.Criterion_reviewed
       :: List.map (fun phase -> P.Phase_moved phase) S.all_of_goal_phase)

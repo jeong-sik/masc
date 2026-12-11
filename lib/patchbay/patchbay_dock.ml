@@ -43,6 +43,7 @@ type outcome =
 let utility_decl ((id, spec) : FC.slug * Patchbay_signal.utility_spec) :
     SD.utility_decl =
   match spec with
+  | `Fusion_seat _ -> { id; kind = FC.Util_fusion_seat; gate_expr = None }
   | `Join slots -> { id; kind = FC.Util_join slots; gate_expr = None }
   | `Gate condition ->
       { id
@@ -102,6 +103,7 @@ let utility_after ~(doc : Patchbay_toml.patch_doc) (decl : SD.utility_decl) =
   | Some declared -> Ok declared
   | None -> (
       match decl.kind with
+      | FC.Util_fusion_seat -> Error "a Fusion seat must come from its configured preset"
       | FC.Util_join slots -> Ok (decl.id, `Join slots)
       | FC.Util_switch branches ->
           Ok

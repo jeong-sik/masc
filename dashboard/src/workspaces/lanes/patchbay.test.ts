@@ -2898,10 +2898,67 @@ describe('PatchbayRack DOM integration', () => {
     expect(first.toml).not.toContain('the server')
     expect(patchFromTemplate(template, ['make-and-review']).id).toBe('make-and-review-1')
     expect(patchFromTemplate(template, ['make-and-review', 'make-and-review-1']).id).toBe('make-and-review-2')
+    const fullLength = 'a'.repeat(64)
+    const copied = patchFromTemplate({ ...template, templateId: fullLength }, [fullLength])
+    expect(validatePatchSlug(copied.id)).toBe(true)
+    expect(copied.id).not.toBe(fullLength)
     // A template file that is switched on still opens off: its modules are role seats.
     const on = patchFromTemplate({ ...template, patch: { ...template.patch, enabled: true } }, [])
     expect(on.enabled).toBe(false)
     expect(on.toml).toContain('enabled = false')
+  })
+
+  it('edits the direction of configured Fusion seat wires and saves the actual panel, judges and external result', async () => {
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    const snapshot = blankRackSnapshot()
+    const ordinary = makeAndReview().patch
+    const fields = { slots: [], branches: [], joinProgress: [], gate: null, fusionPreset: 'workshop' }
+    const utilities: PatchbayUtility[] = [
+      { ...fields, kind: 'FUSION_INPUT', id: 'input' },
+      { ...fields, kind: 'FUSION_PANEL', id: 'panel-1', fusionMember: 'review-one' },
+      { ...fields, kind: 'FUSION_PANEL', id: 'panel-2', fusionMember: 'review-two' },
+      { ...fields, kind: 'FUSION_JUDGE', id: 'judge-1', fusionMember: 'left (review-judge)' },
+      { ...fields, kind: 'FUSION_FINAL', id: 'final-judge' },
+      { ...fields, kind: 'FUSION_OUTPUT', id: 'output' },
+    ]
+    const edge = (id: string, fromJack: string, toJack: string): PatchbayCable =>
+      ({ ...ordinary.cables[0]!, id, fromJack, toJack, excludeActor: false })
+    const wire = (id: string, a: string, b: string) => edge(id, `utility:${a}.out.fire`, `utility:${b}.in.trigger`)
+    const patch = { ...ordinary, id: 'fusion-workshop', name: 'Fusion · workshop', operatorAuthority: true, utilities,
+      mounted: ['fusion:workshop'], cables: [
+        edge('task-submitted', 'domain:tasks.out.task_submitted', 'fusion:workshop.in.deliberate'),
+        wire('input-a', 'input', 'panel-1'), wire('input-b', 'input', 'panel-2'),
+        wire('a-first', 'panel-1', 'judge-1'), wire('b-first', 'panel-2', 'judge-1'),
+        wire('first-final', 'judge-1', 'final-judge'), wire('final-output', 'final-judge', 'output'),
+      ],
+    }
+    await mountRack({ ...snapshot, templates: [{ templateId: patch.id, patch }],
+      outJacks: [{ jack: 'fusion:workshop.out.settled', produced: true }, { jack: 'fusion:workshop.out.degraded', produced: true }],
+    }, { savedCalls })
+    const click = async (selector: string) => {
+      const el = container.querySelector(selector)
+      expect(el).not.toBeNull()
+      await act(async () => { fireEvent.click(el!) })
+    }
+    const jack = (address: string) => click(`[data-testid="pb-jack-${address}"]`)
+    await openPresetMenu()
+    await click('[data-testid="pb-template-fusion-workshop"]')
+    expect(container.querySelector('[data-testid="pb-mod-util-judge-1"]')?.textContent).toContain('left (review-judge)')
+    expect(container.querySelector('[data-testid="pb-mod-util-panel-2"]')?.textContent).toContain('review-two')
+    await click('[data-testid="patchbay-cable-b-first"] .pb-cable-hit')
+    expect(container.querySelector('[data-testid="pb-wake-AT_TICK"]')).toBeNull()
+    await click('[data-testid="pb-cable-unplug"]')
+    await jack('utility:panel-2.out.fire')
+    await jack('utility:final-judge.in.trigger')
+    await jack('fusion:workshop.out.settled')
+    await jack('addon:run1/wkbl.in.act:publish_card')
+    await click('[data-testid="patchbay-save-btn"]')
+    await waitFor(() => expect(savedCalls).toHaveLength(1))
+    const toml = savedCalls[0]!.toml
+    expect(toml).toContain('kind = "fusion_judge"\npreset = "workshop"\nseat = "left (review-judge)"')
+    expect(toml).toContain('from = "utility:panel-2.out.fire"\nto = "utility:final-judge.in.trigger"')
+    expect(toml).not.toContain('from = "utility:panel-2.out.fire"\nto = "utility:judge-1.in.trigger"')
+    expect(toml).toContain('from = "fusion:workshop.out.settled"\nto = "addon:run1/wkbl.in.act:publish_card"')
   })
 
   it('lists the server\'s templates in the preset menu and opens one as an unsaved patch that is off', async () => {

@@ -142,6 +142,26 @@ The same action can receive a Goal event. For example, wire
 The outgoing request includes the original event ID, revision, typed references
 and the originating patch and cable.
 
+Wire `fusion:review.out.settled` or `fusion:review.out.degraded` to the
+installed send action to deliver the final result. The receiver reads
+`payload.fusion_result` from the signed request. A settled result contains
+`outcome`, the final judge's structured `decision`, and `resolved_answer`.
+A degraded result contains `outcome` and a `reason` object with its public
+`kind`. For example, a settled recommendation can look like this.
+
+```json
+{
+  "outcome": "settled",
+  "decision": {"kind": "recommend", "action": "publish", "rationale": "Review complete"},
+  "resolved_answer": "Ready to publish."
+}
+```
+
+`refs` identifies the Fusion run and evidence revision checked by the host.
+A Gate or Switch can forward that same terminal occurrence. A Join emits its
+own event and carries the references without a `fusion_result` field. Panel
+answers, prompts and internal diagnostics stay in the Fusion evidence store.
+
 ## Receive and read an event
 
 Send a POST with `Content-Type: application/json` to

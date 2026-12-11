@@ -2341,6 +2341,108 @@ slots = ["result"]
       ["auditor", ["r4"; "r5"]] state (reject "r5" "colleague"))
 ;;
 
+
+let test_fusion_terminal_custody_and_join () =
+  let module E = Patchbay_engine in
+  let module FC = Patchbay_first_class in
+  let module S = Patchbay_signal in
+  let get = function Ok value -> value | Error why -> Alcotest.fail why in
+  let origin = Patchbay_producer.envelope (Task_moved {event_id="task-7-s";task_id="task-7";
+    move=Submitted;goal_ids=[];revision_digest="task-7-r";actor=Some "maker"}) in
+  let result = Patchbay_producer.envelope (Fusion_finished {event_id="terminal-7";preset=must_id "review";
+    subject_key=origin.subject_key;subject_ref=E.subject_pointer origin;result=S.Fusion_settled;
+    output_ref={FC.kind=Fusion_run_ref;id="run-7";revision_digest="evidence-7"};causes=[]}) in
+  let patch = must_parse_patch ~id:"terminal" {|[patch]
+name="Final result"
+operator_authority=true
+[[cables]]
+id="refresh"
+from="fusion:review.out.settled"
+to="addon:desk/composer.in.refresh"
+|} in
+  let reopen st = get (E.state_of_yojson (E.state_to_yojson st)) in
+  let retained = E.retain_terminal_source E.empty_state ~now:1. result |> get |> reopen in
+  let addon = Patchbay_producer.envelope (Addon_action_completed {
+    event_id="pb-addon-act-" ^ String.make 64 'a';parents=[];
+    run_id="desk";installation_id="composer";action_id="publish";
+    subject_key=origin.subject_key;subject_ref=E.subject_pointer origin;
+    output_ref={FC.kind=Addon_output_ref;id="desk/composer:act:publish";revision_digest="action-7"}}) in
+  let both = E.retain_terminal_source retained ~now:2. addon |> get |> reopen in
+  let fields = E.state_to_yojson both |> Yojson.Safe.Util.to_assoc in
+  let family key = List.assoc key fields |> Yojson.Safe.Util.to_list in
+  Alcotest.(check int) "the existing v3 Fusion section keeps its original custody" 1
+    (List.length (family "fusion_sources"));
+  Alcotest.(check int) "Add-on custody shares the state but retains its typed wire family" 1
+    (List.length (family "addon_terminal_sources"));
+  List.iter (fun (key,wrong) ->
+    let changed = `Assoc ((key,`List wrong)::List.remove_assoc key fields) in
+    Alcotest.(check bool) "the strict decoder refuses a terminal in the other producer's section" true
+      (Result.is_error (E.state_of_yojson changed)))
+    ["fusion_sources",family "addon_terminal_sources";
+     "addon_terminal_sources",family "fusion_sources"];
+  Alcotest.(check bool) "each family still identifies the original queued event after reopen" true
+    (E.state_to_yojson both = E.state_to_yojson (reopen both));
+  let missing_custody = E.state_to_yojson retained |> Yojson.Safe.Util.to_assoc
+      |> List.remove_assoc "fusion_sources" in
+  Alcotest.(check bool) "a queued terminal requires its producer custody" true
+    (Result.is_error (E.state_of_yojson (`Assoc missing_custody)));
+  let same = E.retain_terminal_source retained ~now:2. result |> get in
+  Alcotest.(check bool) "reoffering unacknowledged output retains one queue entry" true
+    (E.state_to_yojson same = E.state_to_yojson retained);
+  (match E.retain_terminal_source retained ~now:2. {result with subject_key="other"} with
+   | Error _ -> () | Ok _ -> Alcotest.fail "same terminal identity accepted different content");
+  let pending = Option.get (E.first_ready_source same) in
+  let st = Option.get (E.take_source same pending.sequence) in
+  let st,effects = E.step_trigger ~patches:[patch] ~eval_gate:(fun _ -> true) ~rosters:[]
+    ~owner_of_subject:(fun ~subject_key:_ -> None) st result in
+  let st,rows = E.stage_deliveries ~now:1. ~due_for:(fun _ -> None) st effects in
+  let st = E.note_terminal_source_routed st ~event:result ~deliveries:rows |> reopen in
+  let original = List.hd rows in
+  let st,children = E.bind_refresh_instances st ~id:original.id ["first-instance";"second-instance"] in
+  let st = reopen st in
+  Alcotest.(check bool) "refresh fanout does not acknowledge the terminal" false
+    (E.terminal_source_ready st ~event_id:result.event_id);
+  let first = List.hd children and second = List.nth children 1 in
+  let st = E.settle_delivery st ~id:first.id None |> reopen in
+  Alcotest.(check bool) "one receiver still owns the unacknowledged terminal" false
+    (E.terminal_source_ready st ~event_id:result.event_id);
+  Alcotest.(check int) "an earlier receiver ACK cannot finish its producer" 0
+    (List.length (E.ready_terminal_sources ~delivery_id:first.id st));
+  let st = E.settle_delivery st ~id:second.id None |> reopen in
+  Alcotest.(check bool) "all actual instance ACKs finish delivery custody" true
+    (E.terminal_source_ready st ~event_id:result.event_id);
+  Alcotest.(check (list string)) "the last actual child ACK identifies its original producer" [result.event_id]
+    (E.ready_terminal_sources ~delivery_id:second.id st |> List.map (fun (event:Patchbay_signal.trigger_envelope) -> event.event_id));
+  Alcotest.(check int) "the replaced refresh reservation cannot stand in for a child ACK" 0
+    (List.length (E.ready_terminal_sources ~delivery_id:original.id st));
+  let joined = must_parse_patch ~id:"join-terminal" {|[patch]
+name="Join result with original Task"
+[[utilities]]
+id="reviewed"
+kind="join"
+slots=["work","review"]
+[[cables]]
+id="work"
+from="domain:tasks.out.task_submitted"
+to="utility:reviewed.in.slot:work"
+[[cables]]
+id="review"
+from="fusion:review.out.settled"
+to="utility:reviewed.in.slot:review"
+[[cables]]
+id="read"
+from="utility:reviewed.out.fire"
+to="keeper:reader.in.inbox"
+|} in
+  let step st event = E.step_trigger ~patches:[joined] ~eval_gate:(fun _ -> true) ~rosters:[]
+    ~owner_of_subject:(fun ~subject_key:_ -> None) st event in
+  let st,_ = step E.empty_state origin in
+  let _,effects = step (reopen st) result in
+  Alcotest.(check (list string)) "Fusion preserves business correlation without republishing input payload"
+    ["reader"] (woke_keepers effects);
+  Alcotest.(check (list string)) "published payload is only exact Fusion evidence" ["run-7"]
+    (List.map (fun (ref_:FC.payload_ref) -> ref_.id) result.refs)
+
 let test_engine_join_gate_switch_and_json_round_trip () =
   let reviewers = must_id "reviewers" in
   let patch =
@@ -5214,6 +5316,8 @@ let fact_samples : Patchbay_signal.trigger_fact list =
 
       Addon_output_committed { output_id = "rows" };
       Addon_action_completed { action_id = "compose" };
+      Fusion_finished {result=Fusion_settled;subject=None};
+      Fusion_finished {result=Fusion_degraded;subject=None};
       Group_all_idle;
       Patch_stalled;
       Barrier_released;
@@ -5238,8 +5342,9 @@ let fact_constructor_rank : Patchbay_signal.trigger_fact -> int = function
   | Patchbay_signal.Group_all_idle -> 12
   | Patchbay_signal.Patch_stalled -> 13
   | Patchbay_signal.Barrier_released -> 14
+  | Patchbay_signal.Fusion_finished _ -> 15
 
-let fact_constructor_count = 15
+let fact_constructor_count = 16
 
 let test_every_fact_constructor_has_a_sample () =
   Alcotest.(check (list int))
@@ -5431,6 +5536,8 @@ let () =
             `Quick test_engine_carry_repeat_is_quiet;
           Alcotest.test_case "a Join correlates committed business identities across producers"
             `Quick test_join_business_identity;
+          Alcotest.test_case "Fusion terminal custody waits for instance ACKs and joins its business subject" `Quick
+            test_fusion_terminal_custody_and_join;
           Alcotest.test_case "an add-on act's completion joins the Task it answered"
             `Quick test_an_act_completion_joins_its_task;
           Alcotest.test_case "each Join slot takes an occurrence once across alternate cables"

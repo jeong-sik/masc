@@ -30,6 +30,13 @@ val compute_for_patch :
   base_dir:string -> sw:Eio.Switch.t -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t ->
   policy:Fusion_policy.t -> invocation:Patchbay_fusion_receipt.patchbay_fusion_invocation -> compute_outcome
 
+val compute_graph_for_patch :
+  base_dir:string -> sw:Eio.Switch.t -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t ->
+  policy:Fusion_policy.t -> graph:Fusion_seat_graph.t -> invocation:Patchbay_fusion_receipt.patchbay_fusion_invocation ->
+  (compute_outcome, Fusion_seat_graph.error) result
+(** Run this invocation's input through precisely the selected panel and judge
+    cables. Invalid wiring returns before allocating a model call. *)
+
 (** Project one already-computed deliberation to the existing sink. *)
 val project
   :  ?source_context:Fusion_request_context.t
@@ -132,5 +139,9 @@ module For_testing : sig
     val compute_for_patch :
       base_dir:string -> sw:Eio.Switch.t -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t ->
       policy:Fusion_policy.t -> invocation:Patchbay_fusion_receipt.patchbay_fusion_invocation -> compute_outcome
+    val compute_graph_for_patch :
+      base_dir:string -> sw:Eio.Switch.t -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t ->
+      policy:Fusion_policy.t -> graph:Fusion_seat_graph.t -> invocation:Patchbay_fusion_receipt.patchbay_fusion_invocation ->
+      (compute_outcome, Fusion_seat_graph.error) result
   end
 end

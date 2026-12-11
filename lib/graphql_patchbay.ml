@@ -44,12 +44,19 @@ type utility_kind =
   | Utility_join
   | Utility_gate
   | Utility_switch
+  | Utility_fusion_input | Utility_fusion_panel | Utility_fusion_judge
+  | Utility_fusion_final | Utility_fusion_output
 [@@deriving enumerate]
 
 let utility_kind_name = function
   | Utility_join -> "JOIN"
   | Utility_gate -> "GATE"
   | Utility_switch -> "SWITCH"
+  | Utility_fusion_input -> "FUSION_INPUT"
+  | Utility_fusion_panel -> "FUSION_PANEL"
+  | Utility_fusion_judge -> "FUSION_JUDGE"
+  | Utility_fusion_final -> "FUSION_FINAL"
+  | Utility_fusion_output -> "FUSION_OUTPUT"
 
 type wake_mode =
   | Wake_now
@@ -199,6 +206,8 @@ type join_progress_view = {
 type utility_view = {
   utility_id : string;
   utility_kind : utility_kind;
+  fusion_preset : string option;
+  fusion_member : string option;
   slots : string list;
   utility_gate : string option;
   branches : switch_branch_view list;
@@ -338,6 +347,7 @@ let engine_refusal_name : Patchbay_runtime.emit_refusal -> string = function
   | Patchbay_runtime.Terminal_routes_unavailable -> "TERMINAL_ROUTES_UNAVAILABLE"
   | Patchbay_runtime.Addon_output_unavailable -> "ADDON_OUTPUT_UNAVAILABLE"
   | Patchbay_runtime.Webhook_input_unavailable -> "WEBHOOK_INPUT_UNAVAILABLE"
+  | Patchbay_runtime.Keeper_recipient_unavailable -> "KEEPER_RECIPIENT_UNAVAILABLE"
   | Patchbay_runtime.State_lock_failed -> "STATE_LOCK_FAILED"
   | Patchbay_runtime.State_unreadable -> "STATE_UNREADABLE"
   | Patchbay_runtime.State_malformed -> "STATE_MALFORMED"
@@ -951,6 +961,16 @@ let project_patch ~installed ~all_patches ~state ~(state_index : state_index)
             (Patchbay_signal.utility_out_ports spec)
         in
         match spec with
+        | `Fusion_seat seat ->
+            let utility_kind, fusion_member = match seat.role with
+              | Fusion_input -> Utility_fusion_input, None
+              | Fusion_panel id -> Utility_fusion_panel, Some id
+              | Fusion_first_judge id -> Utility_fusion_judge, Some id
+              | Fusion_final_judge -> Utility_fusion_final, None
+              | Fusion_output -> Utility_fusion_output, None in
+            { utility_id; utility_kind;
+              fusion_preset=Some (Patchbay_first_class.slug_to_string seat.preset); fusion_member;
+              slots=[];utility_gate=None;branches=[];join_progress=[];utility_out_jacks=out_jacks }
         | `Join slots ->
             let progress_entries =
               match
@@ -975,6 +995,7 @@ let project_patch ~installed ~all_patches ~state ~(state_index : state_index)
             {
               utility_id;
               utility_kind = Utility_join;
+              fusion_preset = None; fusion_member = None;
               slots;
               utility_gate = None;
               branches = [];
@@ -985,6 +1006,7 @@ let project_patch ~installed ~all_patches ~state ~(state_index : state_index)
             {
               utility_id;
               utility_kind = Utility_gate;
+              fusion_preset = None; fusion_member = None;
               slots = [];
               utility_gate = Some (Patchbay_toml.gate_to_string cond);
               branches = [];
@@ -1004,6 +1026,7 @@ let project_patch ~installed ~all_patches ~state ~(state_index : state_index)
             {
               utility_id;
               utility_kind = Utility_switch;
+              fusion_preset = None; fusion_member = None;
               slots = [];
               utility_gate = None;
               branches;
@@ -1350,6 +1373,16 @@ let add_group_addr ~valid_group_ids acc = function
 let is_operator_access = function
   | Lane_addon_sources.Operator_configuration -> true
   | Lane_addon_sources.Keeper _ | Lane_addon_sources.Unauthenticated -> false
+
+let operator_fusion_policy ~base_path access =
+  if is_operator_access access then Fusion_config_loader.load ~base_path
+  else Ok Fusion_config.disabled
+
+let fusion_profiles = function
+  | Ok (policy : Fusion_policy.t) when policy.enabled ->
+      policy.presets |> List.filter_map (fun p ->
+        Result.to_option (Patchbay_fusion_wiring.profile_address (Fusion_policy.Validated_preset.preset p).name))
+  | Ok _ | Error _ -> []
 
 let replace_substring ~needle ~replacement text =
   let nlen = String.length needle in
@@ -1770,7 +1803,7 @@ let load_snapshot ~(config : Workspace_utils.config)
             List.fold_left
               (fun acc (_, spec) ->
                 match spec with
-                | `Join _ -> acc
+                | `Join _ | `Fusion_seat _ -> acc
                 | `Gate cond -> collect_gate_goal_ids acc cond
                 | `Switch branches ->
                     List.fold_left
@@ -1851,6 +1884,10 @@ let load_snapshot ~(config : Workspace_utils.config)
   in
   let available_tools = load_available_tools ~rings in
   let available_addons = addon_port_views ~rings visible in
+  let fusion_policy = operator_fusion_policy ~base_path access in
+  let fusion_templates, fusion_refusals = Patchbay_templates.fusion
+      ~reserved:(List.map (fun (template : template_view) -> template.template_id) shipped_template_views)
+      fusion_policy in
   let static_owners =
     [
       Patchbay_first_class.Mod_tasks;
@@ -1860,6 +1897,7 @@ let load_snapshot ~(config : Workspace_utils.config)
 
 
     ]
+    @ List.map (fun slug -> Patchbay_first_class.Mod_fusion slug) (fusion_profiles fusion_policy)
     @ List.filter_map
         (fun name ->
           match Patchbay_first_class.parse_module_addr ("keeper:" ^ name) with
@@ -1895,8 +1933,8 @@ let load_snapshot ~(config : Workspace_utils.config)
       List.map
         (sanitize_refused ~base_path ~config_root ~access ~dir_label:"patches")
         refused_patches;
-    templates = shipped_template_views;
-    refused_templates = shipped_template_refusals;
+    templates = shipped_template_views @ List.map project_template fusion_templates;
+    refused_templates = shipped_template_refusals @ List.map refused_file_of_patch fusion_refusals;
     available_tools;
     available_addons;
     refused_addons =
@@ -2114,6 +2152,26 @@ let toml_declares_operator_cable toml =
    refused when a file already holds the id, read inside the lock that the
    write takes: the id may have been taken since the editor last listed the
    patches, and a file that does not parse is not in that list at all. *)
+let check_enabled_fusion_wiring ~base_path (patch : Patchbay_toml.patch_doc) =
+  let open Result.Syntax in
+  let presets = Patchbay_fusion_wiring.presets ~utilities:patch.utilities in
+  if not patch.enabled || List.is_empty presets then Ok ()
+  else
+    let* policy = Fusion_config_loader.load ~base_path in
+    let check preset =
+      let name = Patchbay_first_class.slug_to_string preset in
+      match Patchbay_fusion_wiring.resolve_profile ~policy preset with
+      | Error _ as error -> error
+      | Ok declared ->
+          match Patchbay_fusion_wiring.of_patch ~utilities:patch.utilities ~cables:patch.cables ~preset with
+          | None -> Error ("Fusion seat declaration disappeared: " ^ name)
+          | Some graph ->
+              Fusion_seat_graph.validate_preset declared graph
+              |> Result.map (fun _ -> ())
+              |> Result.map_error (fun error -> "Fusion preset " ^ name ^ ": " ^
+                   Fusion_seat_graph.error_to_string error) in
+    List.fold_left (fun result preset -> Result.bind result (fun () -> check preset)) (Ok ()) presets
+
 let save_patch ~(config : Workspace_utils.config)
     ~(caller : Patchbay_toml.caller) ~(access : Lane_addon_sources.access)
     ~create_only ~id ~toml : save_patch_outcome =
@@ -2188,9 +2246,11 @@ let save_patch ~(config : Workspace_utils.config)
                               (Save_patch_authority_denied
                                  (Patchbay_toml.auth_error_to_string auth_err))
                         | Ok () -> (
-                            match
+                            let checked = check_enabled_fusion_wiring ~base_path:config.base_path candidate
+                              |> Result.map_error (fun detail -> Patchbay_toml.Save_rejected detail) in
+                            match Result.bind checked (fun () ->
                               Patchbay_toml.save_atomic ~config_root ~caller
-                                ~existing candidate
+                                ~existing candidate)
                             with
                             | Error (Patchbay_toml.Save_rejected reason) ->
                                 Error (Save_patch_validation_failure reason)
@@ -2233,10 +2293,8 @@ let save_patch ~(config : Workspace_utils.config)
               in
               Save_patch_ok view))
 
-(* Goals, fusion presets and sub-boards only feed a question's
-   suggestions. Fusion presets and sub-boards are not listed yet:
-   their questions take a typed id. *)
-let dock_catalog ~(config : Workspace_utils.config) ~visible ~installed :
+(* Catalog entries populate the dock's selectable suggestions. *)
+let dock_catalog ~(config : Workspace_utils.config) ~access ~visible ~installed :
     Patchbay_dock.catalog =
   let rings = rings_outside_patch ~installed in
   let base_path = config.base_path in
@@ -2267,7 +2325,7 @@ let dock_catalog ~(config : Workspace_utils.config) ~visible ~installed :
       (match Goal_store.list_goals_result config () with
        | Ok goals -> List.map (fun (goal : Goal_store.goal) -> goal.id) goals
        | Error _ -> []);
-    fusions = [];
+    fusions = fusion_profiles (operator_fusion_policy ~base_path access);
     sub_boards = [];
     tools =
       List.map
@@ -2323,7 +2381,7 @@ let dock_ground ~(config : Workspace_utils.config)
            | Patchbay_toml.Operator -> true
            | Patchbay_toml.Keeper _ -> false);
         dock_catalog =
-          dock_catalog ~config ~visible ~installed:dock_installed;
+          dock_catalog ~config ~access ~visible ~installed:dock_installed;
         dock_installed;
       })
     (draft_among_stored ~config_root:(config_root_of config) draft)
@@ -2985,6 +3043,10 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null utility_kind_typ)
             ~args:Arg.[]
             ~resolve:(fun _ (u : utility_view) -> u.utility_kind)
+        ; Schema.field "fusionPreset" ~typ:Schema.string ~args:Arg.[]
+            ~resolve:(fun _ (u : utility_view) -> u.fusion_preset)
+        ; Schema.field "fusionMember" ~typ:Schema.string ~args:Arg.[]
+            ~resolve:(fun _ (u : utility_view) -> u.fusion_member)
         ; Schema.field "slots"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]

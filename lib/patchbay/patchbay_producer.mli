@@ -113,6 +113,11 @@ type t =
     }
       (** From [addon:<run_id>/<installation_id>] on
           [out.action_completed:<action_id>]. *)
+  | Fusion_finished of {
+      event_id : string; preset : Patchbay_first_class.slug; subject_key : string;
+      result : Patchbay_signal.fusion_result; subject_ref : Patchbay_first_class.payload_ref option;
+      output_ref : Patchbay_first_class.payload_ref; causes : Patchbay_signal.causal_root list;
+    }
   | Group_all_idle of {
       event_id : string;
       group_id : Patchbay_first_class.slug;

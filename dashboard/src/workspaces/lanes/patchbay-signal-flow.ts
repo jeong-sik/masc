@@ -86,7 +86,7 @@ function downstreamCablesFromTarget(
       return cables.filter((c) => c.fromJack === `${prefix}fire`)
     }
 
-    if (util.kind === 'JOIN') {
+    if (util.kind === 'JOIN' || 'fusionPreset' in util) {
       return cables.filter((c) => c.fromJack === `${prefix}fire`)
     }
 

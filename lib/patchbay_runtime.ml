@@ -171,6 +171,7 @@ type emit_refusal =
   | Webhook_input_unavailable
   | Terminal_routes_unavailable
   | Addon_output_unavailable
+  | Keeper_recipient_unavailable
   | State_lock_failed
   | State_unreadable
   | State_malformed
@@ -185,6 +186,7 @@ let emit_refusal_to_string = function
   | Terminal_routes_unavailable -> "terminal_routes_unavailable"
   | Addon_output_unavailable -> "addon_output_unavailable"
   | Webhook_input_unavailable -> "webhook_input_unavailable"
+  | Keeper_recipient_unavailable -> "keeper_recipient_unavailable"
   | State_lock_failed -> "state_lock_failed"
   | State_unreadable -> "state_unreadable"
   | State_malformed -> "state_malformed"
@@ -471,7 +473,7 @@ let collect_patch_needs acc (patch : Patchbay_toml.patch_doc) =
       (fun a (_, spec) ->
         match spec with
         | `Gate cond -> collect_gate_needs a cond
-        | `Join _ | `Switch _ -> a)
+        | `Join _ | `Switch _ | `Fusion_seat _ -> a)
       acc patch.utilities
   in
   List.fold_left
@@ -705,6 +707,10 @@ let keeper_note ~event_id ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject 
       seen
         (Printf.sprintf "Add-on action %s finished for %s" action_id
            (named_work ~refs ~subject))
+  | Patchbay_signal.Fusion_finished {result;_} ->
+      seen (Printf.sprintf "Fusion %s for %s"
+        (match result with Fusion_settled -> "settled" | Fusion_degraded -> "finished degraded")
+        (named_work ~refs ~subject))
   | Patchbay_signal.Group_all_idle ->
       seen (Printf.sprintf "Every Keeper in group %s is idle" subject)
   | Patchbay_signal.Patch_stalled ->
@@ -860,10 +866,15 @@ let save_carry_items ~path ~keeper_name items =
       ; ("items", `List items)
       ]
   in
-  Fs_compat.save_file_atomic_strict path
-    (Yojson.Safe.pretty_to_string doc ^ "\n")
+  let bytes = Yojson.Safe.pretty_to_string doc ^ "\n" in
+  if List.exists (fun row -> Option.is_some (Json_util.assoc_member_opt "fusion_result" row)) items then
+    Fs_compat.write_file_atomic_strict_staged path ~write:(fun oc ->
+      Unix.fchmod (Unix.descr_of_out_channel oc) 0o600;
+      output_string oc bytes)
+    |> Result.map_error Fs_compat.atomic_replace_failure_to_string
+  else Fs_compat.save_file_atomic_strict path bytes
 
-let persist_carry_receipt ~config_root ~now ~keeper_name
+let persist_carry_receipt ~config_root ~now ~keeper_name ?fusion_result
     (receipt : Patchbay_engine.wake_receipt) : (unit, string) result =
   let cable_id = receipt.primary.ref_cable_id in
   let envelope = receipt.event in
@@ -877,7 +888,8 @@ let persist_carry_receipt ~config_root ~now ~keeper_name
           | Ok existing ->
                 let entry : Yojson.Safe.t =
                   `Assoc
-                    [ ("cable_id", `String cable_id)
+                    (Option.fold ~none:[] ~some:(fun value -> ["fusion_result", value]) fusion_result
+                     @ [ ("cable_id", `String cable_id)
                     ; ("cables", Patchbay_engine.wake_cables_to_yojson receipt)
                     ; ("causes", Patchbay_engine.causal_roots_to_yojson (Patchbay_engine.admitted_causes ~keeper_name ~active:false receipt))
                     ; ("event_id", `String envelope.event_id)
@@ -898,7 +910,7 @@ let persist_carry_receipt ~config_root ~now ~keeper_name
                         | Some a -> `String a )
                     ; ( "recorded_at"
                       , if Float.is_finite now then `Float now else `Null )
-                    ]
+                    ])
                 in
                 match List.find_opt (carry_entry_matches key) existing with
                 | None -> save_carry_items ~path ~keeper_name (existing @ [ entry ])
@@ -1104,7 +1116,7 @@ let with_selected_turn_causality ~keeper_name selections f =
    would send. Two receipts can read the same, so the carry section is sent
    on every resume ({!Keeper_context_layers.resend_on_resume}). An entry
    [persist_carry_receipt] could not have written has no line. *)
-let carry_line entry =
+let carry_line ~config ~keeper_name ~selected entry =
   match
     ( carry_entry_key entry,
       Option.bind
@@ -1113,19 +1125,24 @@ let carry_line entry =
       carry_refs entry,
       carry_field_string entry "subject_key" )
   with
-  | Some _, Some fact, Some refs, Some subject ->
+  | Some key, Some fact, Some refs, Some subject ->
       let note =
         keeper_note ~event_id:key.carried_event_id ~fact ~refs ~subject
           ~actor:(carry_field_string entry "actor")
       in
-      Some (entry, "- " ^ keeper_note_sentence note)
+      (match Json_util.assoc_member_opt "fusion_result" entry with
+       | None -> Some (entry, "- " ^ keeper_note_sentence note)
+       | Some grant ->
+           (match Patchbay_keeper_fusion_result.view ~config ~keeper:keeper_name ~selected ~refs grant with
+            | Visible lines -> Some (entry, "- " ^ String.concat "\n" lines)
+            | Recipient_changed | Unavailable -> None))
   | (Some _ | None), (Some _ | None), (Some _ | None), (Some _ | None) -> None
 
 (* The Keeper's pending receipts with their lines, in recorded order.
    Writers replace the file by atomic rename under the lock, so this read sees
    one whole version without taking the lock, and a Keeper with no file gets
    no directory or lock file from it. *)
-let pending_carry ~(config : Workspace.config) ~keeper_name =
+let pending_carry ~(config : Workspace.config) ~keeper_name ~selected =
   match carry_file_path ~config_root:(config_root_of config) ~keeper_name with
   | Error detail ->
       Log.Keeper.warn "patchbay_runtime: carry path refused keeper=%s: %s"
@@ -1143,26 +1160,67 @@ let pending_carry ~(config : Workspace.config) ~keeper_name =
               (fun entry -> not (carry_field_present entry "consumed_at"))
               items
           in
-          let lines = List.filter_map carry_line pending in
-          (match List.length pending - List.length lines with
+          let lines, unreadable = List.fold_left (fun (lines, unreadable) entry ->
+            match carry_line ~config ~keeper_name ~selected entry with
+            | Some line -> line::lines, unreadable
+            | None when Option.is_some (Json_util.assoc_member_opt "fusion_result" entry) -> lines, unreadable
+            | None -> lines, unreadable + 1) ([], 0) pending in
+          (match unreadable with
            | 0 -> ()
            | unreadable ->
                Log.Keeper.warn
                  "patchbay_runtime: carry skipped %d unreadable receipts \
                   keeper=%s"
                  unreadable keeper_name);
-          lines)
+          List.rev lines)
 
 let carry_block_heading = "--- Since your last turn ---"
 
+let selected_fusion_schedule ~keeper_name (selection : Keeper_event_queue_state.pending_selection) =
+  match Keeper_event_queue.scheduled_wake selection.source with
+  | Some {patchbay=Some receipt; occurrence_id; schedule_id; due_at; _}
+    when String.equal occurrence_id selection.source.post_id && Patchbay_keeper_fusion_result.has_result receipt.event ->
+      let expected = schedule_id_for_wake ~keeper_name ~patch_id:receipt.primary.ref_patch_id
+          ~cable_id:receipt.primary.ref_cable_id ~event_id:receipt.event.event_id ~due_at in
+      if String.equal expected schedule_id then
+        Some (receipt, Patchbay_keeper_fusion_result.selected_schedule receipt ~schedule_id) else None
+  | Some _ | None -> None
+
+type fusion_selection = Ordinary_selection | Result_ready | Result_unavailable | Result_consumed | Recipient_changed
+
+let fusion_selection ~config ~keeper_name selection =
+  let module F = Patchbay_keeper_fusion_result in
+  match selected_fusion_schedule ~keeper_name selection with
+  | None -> Ordinary_selection
+  | Some (receipt, selected) ->
+      let read () =
+        let open Result.Syntax in
+        let* path = carry_file_path ~config_root:(config_root_of config) ~keeper_name in
+        let* items = read_carry_items ~path in
+        let matching entry =
+          let ( let* ) = Option.bind in
+          let* grant = Json_util.assoc_member_opt "fusion_result" entry in
+          if Json_util.assoc_member_opt "selection" grant = Some selected then Some (entry,grant) else None in
+        Ok (match List.find_map matching items with
+        | None -> Result_unavailable
+        | Some (entry,grant) ->
+            match F.view ~config ~keeper:keeper_name ~selected:[selected] ~refs:receipt.event.refs grant with
+            | Recipient_changed -> Recipient_changed
+            | Unavailable -> Result_unavailable
+            | Visible _ -> if carry_field_present entry "consumed_at" then Result_consumed else Result_ready) in
+      Cancel_safe.protect ~on_exn:(fun _ -> Result_unavailable) (fun () ->
+        Result.value ~default:Result_unavailable (read ()))
+
 let on_keeper_turn_started_with_sources ~(config : Workspace.config) ~keeper_name ~turn selections =
+  let selected = List.filter_map (fun selection ->
+    Option.map snd (selected_fusion_schedule ~keeper_name selection)) selections in
   let lines =
     Cancel_safe.protect
       ~on_exn:(fun exn ->
         Log.Keeper.warn "patchbay_runtime: carry read raised keeper=%s: %s"
           keeper_name (Printexc.to_string exn);
         [])
-      (fun () -> pending_carry ~config ~keeper_name)
+      (fun () -> pending_carry ~config ~keeper_name ~selected)
   in
   let inputs = List.map (admitted_source ~keeper_name) selections in
   let admitted = inputs |> List.concat_map snd |> List.sort_uniq Stdlib.compare in
@@ -1264,6 +1322,9 @@ let change_delivery ~config_root f =
 let webhook_wake (wake:Patchbay_engine.keeper_wake) =
   Lane_webhook_ingress_store.source_event_ids wake.envelope <> []
 
+let private_wake (wake:Patchbay_engine.keeper_wake) =
+  webhook_wake wake || Patchbay_keeper_fusion_result.has_result wake.envelope
+
 (* These identities come from the native account zone's published in-memory
    snapshot. No storage or receiver call occurs while the engine holds its lock. *)
 let stage_deliveries ?goal_event ~now state effects =
@@ -1271,17 +1332,18 @@ let stage_deliveries ?goal_event ~now state effects =
   let module E = Patchbay_engine in
   let rec resolve seen = function
     | [] -> Ok seen
-    | E.Wake_keeper wake :: rest when webhook_wake wake && not (StringMap.mem wake.keeper_name seen) ->
+    | E.Wake_keeper wake :: rest when private_wake wake && not (StringMap.mem wake.keeper_name seen) ->
         (match Lane_webhook_binding.keeper_recipient_at_selection wake.keeper_name with
          | `Principal fingerprint -> resolve (StringMap.add wake.keeper_name (E.Recipient fingerprint) seen) rest
          | `Unregistered -> resolve (StringMap.add wake.keeper_name E.Unregistered_recipient seen) rest
-         | `Uncertain -> Error (refused Webhook_input_unavailable
-             ("the account zone cannot identify webhook recipient " ^ wake.keeper_name)))
+         | `Uncertain ->
+             let reason = if webhook_wake wake then Webhook_input_unavailable else Keeper_recipient_unavailable in
+             Error (refused reason ("the account zone cannot identify the Keeper recipient " ^ wake.keeper_name)))
     | (E.Wake_keeper _ | Enqueued_group_inbox _ | Emit_derived_trigger _ | Quorum_understaffed _
        | Trigger_addon_refresh _ | Trigger_addon_act _ | Trigger_fusion_deliberate _) :: rest -> resolve seen rest in
   let+ recipients = resolve StringMap.empty effects in
   let recipient_for (wake:E.keeper_wake) =
-    if webhook_wake wake then StringMap.find wake.keeper_name recipients
+    if private_wake wake then StringMap.find wake.keeper_name recipients
     else E.Public_input in
   E.stage_deliveries ?goal_event ~recipient_for ~now ~due_for:(due_for ~now) state effects
 
@@ -1299,7 +1361,9 @@ let delivery_target_label (target : Patchbay_engine.delivery_target) =
 (* This runs only after the state write released its lock. The producer's
    live custody survives any failed ACK write for the next ordinary retry. *)
 let acknowledge_terminal_source ~config event =
-  Patchbay_addon_host.acknowledge_terminal ~config event
+  if Patchbay_signal.is_fusion_terminal event then
+    Patchbay_fusion_host.acknowledge_terminal ~config event
+  else Patchbay_addon_host.acknowledge_terminal ~config event
 
 let acknowledge_ready_terminal ~config ~event_id =
   let open Result.Syntax in
@@ -1360,9 +1424,9 @@ let refresh_instances ~config ~run_id ~installation_id =
   in
   Patchbay_addon_chain.resolve_live_instances ~run_id ~installation_id snap
 
-let receive_fusion ~config ~inputs (item : Patchbay_engine.pending_delivery) ~preset ~revision_digest =
+let receive_fusion ~config ~inputs (item : Patchbay_engine.pending_delivery) ~preset ~graph ~revision_digest =
   let open Result.Syntax in
-  let+ status = Patchbay_fusion_host.offer ~config ~patch_id:item.primary.ref_patch_id
+  let+ status = Patchbay_fusion_host.offer ?graph ~config ~patch_id:item.primary.ref_patch_id
     ~cable_id:item.primary.ref_cable_id ~preset_slug:(Patchbay_first_class.slug_to_string preset)
     ~revision_digest ~inputs item.event in
   match status with
@@ -1393,19 +1457,33 @@ let rec offer_delivery ~ended ~config ~config_root id =
           let receipt = { E.primary = item.primary; also_via; active_via; event = item.event } in
           let deliver publish =
             let grant expected_principal =
-              accept (Result.bind (Lane_webhook_ingress_store.grant_keeper ~config ~keeper:name
-                  ~expected_principal item.event) publish) in
+              accept (let* () = Lane_webhook_ingress_store.grant_keeper ~config ~keeper:name ~expected_principal item.event in
+                publish expected_principal) in
             match evidence_recipient with
             | E.Public_input -> grant None
             | Recipient fingerprint -> grant (Some fingerprint)
             | Unregistered_recipient ->
-                Log.Keeper.warn "patchbay_runtime: signed event %s has no registered cable recipient %s" item.event.event_id name;
+                Log.Keeper.warn "patchbay_runtime: event %s has no registered cable recipient %s" item.event.event_id name;
                 finish None in
+          let private_result ~schedule_id principal =
+            if not (Patchbay_keeper_fusion_result.has_result item.event) then Ok None else
+            match principal with
+            | None -> Error "the selected Fusion result has no Keeper principal"
+            | Some principal ->
+                Result.map Option.some (Patchbay_keeper_fusion_result.grant ~config ~keeper:name ~principal ~schedule_id receipt) in
           (match wake, due_at with
            | Patchbay_first_class.Wake_carry, None ->
-               deliver (fun () -> persist_carry_receipt ~config_root ~now:item.planned_at ~keeper_name:name receipt)
+               deliver (fun principal ->
+                 let* fusion_result = private_result ~schedule_id:None principal in
+                 persist_carry_receipt ~config_root ~now:item.planned_at ~keeper_name:name ?fusion_result receipt)
            | (Wake_now | Wake_at_tick), Some due_at ->
-               deliver (fun () -> enqueue_keeper_wake ~config ~now:item.planned_at ~due_at ~keeper_name:name receipt)
+               deliver (fun principal ->
+                 let schedule_id = schedule_id_for_wake ~keeper_name:name ~patch_id ~cable_id ~event_id:item.event.event_id ~due_at in
+                 let* result = private_result ~schedule_id:(Some schedule_id) principal in
+                 let* () = match result with
+                   | None -> Ok ()
+                   | Some fusion_result -> persist_carry_receipt ~config_root ~now:item.planned_at ~keeper_name:name ~fusion_result receipt in
+                 enqueue_keeper_wake ~config ~now:item.planned_at ~due_at ~keeper_name:name receipt)
            | (Wake_carry | Wake_now | Wake_at_tick), _ -> Error (refused State_malformed "Keeper delivery timing disagrees with its wake"))
       | E.Addon_refresh { run_id; installation_id } ->
           (match refresh_instances ~config ~run_id ~installation_id with
@@ -1442,15 +1520,15 @@ let rec offer_delivery ~ended ~config ~config_root id =
            | Ok (O.Terminal { O.phase = O.Queued | O.Calling _; _ }) ->
                finish (Some (E.Awaiting_receipt ("named observation " ^ request_id ^ " has not finished"))))
       | E.Addon_act { authority = E.Operator_declared; run_id; installation_id; action_id; request_id; revision_digest } ->
-          accept (Patchbay_addon_host.accept_act ~config
+          accept (Patchbay_addon_host.accept_act ~event:item.event ~config
              { Patchbay_addon_driver.patch_id; cable_id; run_id; installation_id; action_id; request_id;
                subject_key = item.event.subject_key;
                subject_ref = Patchbay_engine.subject_pointer item.event;
                input_causes = Patchbay_engine.roots_of_event item.event;
                input_revision_digest = revision_digest;
                source_event_id = item.event.event_id; refs = item.event.refs })
-      | E.Fusion { authority = E.Operator_declared; preset; revision_digest } ->
-          (match receive_fusion ~config ~inputs item ~preset ~revision_digest with
+      | E.Fusion { authority = E.Operator_declared; preset; graph; revision_digest } ->
+          (match receive_fusion ~config ~inputs item ~preset ~graph ~revision_digest with
            | Ok status -> finish status | Error reason -> accept (Error reason))
 
 and offer_deliveries ?(ended = []) ~config ~config_root rows =
@@ -1544,7 +1622,8 @@ let route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false) ?g
                 (match stage_deliveries ?goal_event:(if from_goal_ledger then Some envelope else None)
                          ~now routed effects with
                  | Error error when not from_goal_ledger && Option.is_none queued_source
-                                    && equal_emit_refusal error.refusal Webhook_input_unavailable ->
+                                    && (equal_emit_refusal error.refusal Webhook_input_unavailable
+                                     || equal_emit_refusal error.refusal Keeper_recipient_unavailable) ->
                      let pending = E.enqueue_source loaded ~now ~owner:subject_owner envelope in
                      let+ () = save_state_unlocked ~config_root (E.state_to_yojson pending) in [],[],true
                  | Error error -> Error error
@@ -1730,6 +1809,10 @@ let drain_ready_sources ~config =
         | Error error when equal_emit_refusal error.refusal Webhook_input_unavailable
                && source.order = Patchbay_engine.Independent_source
                && Lane_webhook_ingress_store.is_event_id source.envelope.event_id ->
+            drain (source.sequence :: deferred) held
+        | Error error when equal_emit_refusal error.refusal Keeper_recipient_unavailable
+               && source.order = Patchbay_engine.Independent_source
+               && Patchbay_keeper_fusion_result.has_result source.envelope ->
             drain (source.sequence :: deferred) held
         | Error error when equal_emit_refusal error.refusal Terminal_routes_unavailable
                && source.order = Patchbay_engine.Independent_source
@@ -2399,6 +2482,8 @@ let chain_verification_verdict prev config ~task_id ~producer ~authority
 let install () =
   if Atomic.compare_and_set installed false true then begin
     Patchbay_addon_host.install_terminal_receiver ~receive:receive_terminal ~forget:forget_terminal
+      ~after_release:acknowledge_ready_terminal;
+    Patchbay_fusion_host.install_terminal_receiver ~receive:receive_terminal ~forget:forget_terminal
       ~after_release:acknowledge_ready_terminal;
     Atomic.set Workspace_hooks.prepare_patchbay_task_source_fn prepare_patchbay_task_source;
     chain_atomic_hook Workspace_hooks.prepare_task_publication_fn chain_task_publication;

@@ -18,7 +18,7 @@ let with_request ~config ~masc_dir ~request_id f =
   let* path = AC.receipt_path ~masc_dir ~request_id in
   Workspace_utils.with_file_lock config path (fun () -> with_ledger f)
 
-let lane ?request ~(config : Workspace.config) () : AD.lane =
+let lane ?request ?terminal ?prepared ~(config : Workspace.config) () : AD.lane =
   let call operation body =
     Lane_addon_runtime.dispatch ~caller:requester
       ~access:Lane_addon_sources.Operator_configuration ~config ~operation body
@@ -32,10 +32,11 @@ let lane ?request ~(config : Workspace.config) () : AD.lane =
         let dispatch = match request with
           | None -> Error (Lane_addon_runtime.Request_rejected "receipt recovery cannot submit an action")
           | Some (req : AD.request) ->
-              let prepare_host () =
-                Patchbay_webhook_outbound.prepare ~config req
-                |> Result.map_error (fun error -> Lane_addon_runtime.Policy_rejected
-                    (Lane_webhook_binding.error_to_string error)) in
+              let prepare_host () = match prepared with
+                | Some action -> Ok action
+                | None -> Patchbay_webhook_outbound.prepare ~config ?terminal req
+                  |> Result.map_error (fun error -> Lane_addon_runtime.Policy_rejected
+                      (Patchbay_webhook_outbound.error_to_string error)) in
               Lane_addon_runtime.dispatch_patchbay_act ~config ~run_id:req.run_id
                 ~installation_id:req.installation_id ~action_id:req.action_id ~prepare_host body in
         match dispatch with
@@ -214,11 +215,20 @@ let advance ~(config : Workspace.config) ~masc_dir ~request_id =
   with_request ~config ~masc_dir ~request_id (fun () ->
       AD.advance_request ~masc_dir ~lane:(lane ~config ()) ~request_id)
 
-let accept_act ~(config : Workspace.config) (req : AD.request) =
+let accept_act ?event ~(config : Workspace.config) (req : AD.request) =
   let masc_dir = Workspace.masc_dir config in
   let request_id = req.request_id in
+  let terminal = Option.bind event Patchbay_webhook_outbound.terminal_of_event in
+  let* prepared = match terminal with
+    | None -> Ok None
+    | Some terminal ->
+        let* existing = AC.read_receipt ~masc_dir ~request_id in
+        (match existing with
+        | Some _ -> Ok None
+        | None -> Patchbay_webhook_outbound.preflight ~config ~terminal req
+                 |> Result.map_error Patchbay_webhook_outbound.error_to_string) in
   match with_request ~config ~masc_dir ~request_id (fun () ->
-          AD.dispatch ~masc_dir ~lane:(lane ~request:req ~config ()) req) with
+          AD.dispatch ~masc_dir ~lane:(lane ~request:req ?terminal ?prepared ~config ()) req) with
   | Ok (AD.Not_dispatched AD.No_live_instance) -> Error "no live add-on instance"
   | Ok (AD.Not_dispatched (AD.Ambiguous_instances ids)) ->
       Error ("several live add-on instances: " ^ String.concat ", " ids)

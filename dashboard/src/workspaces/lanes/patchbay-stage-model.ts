@@ -193,7 +193,11 @@ export function stageCardName(
     }
     case 'UTILITY': {
       const utility = utilities.find((u) => u.id === name)
-      return utility === undefined ? { title: name, sub: null } : { title: utilityKindLabel(utility.kind), sub: name }
+      if (utility === undefined) return { title: name, sub: null }
+      if ('fusionPreset' in utility) {
+        return { title: utilityKindLabel(utility.kind), sub: 'fusionMember' in utility ? utility.fusionMember : utility.fusionPreset }
+      }
+      return { title: utilityKindLabel(utility.kind), sub: name }
     }
     case 'ADDON': {
       const slash = name.indexOf('/')

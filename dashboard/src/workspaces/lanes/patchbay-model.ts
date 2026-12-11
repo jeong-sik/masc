@@ -17,7 +17,9 @@ export type { LaneArchetype }
 
 export type PatchbayWakeMode = 'NOW' | 'AT_TICK' | 'CARRY'
 
-export type PatchbayUtilityKind = 'JOIN' | 'GATE' | 'SWITCH'
+export type PatchbayControlKind = 'JOIN' | 'GATE' | 'SWITCH'
+export type FusionUtilityKind = 'FUSION_INPUT' | 'FUSION_PANEL' | 'FUSION_JUDGE' | 'FUSION_FINAL' | 'FUSION_OUTPUT'
+export type PatchbayUtilityKind = PatchbayControlKind | FusionUtilityKind
 
 export type PatchbayMemberStatus = 'IDLE' | 'BUSY'
 
@@ -36,6 +38,7 @@ export type PatchbayPayloadRefKind =
   | 'task'
   | 'goal'
   | 'verification'
+  | 'fusion_run'
   | 'addon_output'
   | 'board_post'
 
@@ -103,13 +106,22 @@ export interface PatchbayJoinProgress {
   readonly requiredCount: number
 }
 
-export interface PatchbayUtility {
+interface PatchbayUtilityFields {
   readonly id: string
-  readonly kind: PatchbayUtilityKind
   readonly slots: readonly string[]
   readonly gate: string | null
   readonly branches: readonly string[]
   readonly joinProgress: readonly PatchbayJoinProgress[]
+}
+
+type FusionSeatBinding =
+  | { readonly kind: 'FUSION_PANEL' | 'FUSION_JUDGE'; readonly fusionPreset: string; readonly fusionMember: string }
+  | { readonly kind: 'FUSION_INPUT' | 'FUSION_FINAL' | 'FUSION_OUTPUT'; readonly fusionPreset: string }
+
+export type PatchbayUtility = PatchbayUtilityFields & ({ readonly kind: PatchbayControlKind } | FusionSeatBinding)
+
+export function isFusionSeat(utility: PatchbayUtility | undefined): utility is PatchbayUtilityFields & FusionSeatBinding {
+  return utility !== undefined && 'fusionPreset' in utility
 }
 
 export interface PatchbayCable {
@@ -312,6 +324,7 @@ export type ParsedModuleAddr =
   | { readonly kind: 'domain'; readonly source: PatchbayDomainSource }
   | { readonly kind: 'utility'; readonly id: string }
   | { readonly kind: 'tool'; readonly name: string }
+  | { readonly kind: 'fusion'; readonly id: string }
 
 export type ParsedOutPort =
   | { readonly kind: 'all' }
@@ -324,6 +337,7 @@ export type ParsedOutPort =
   | { readonly kind: 'turn_closed' }
   | { readonly kind: 'group_all_idle' }
   | { readonly kind: 'stalled' }
+  | { readonly kind: 'fusion_settled' | 'fusion_degraded' }
   | { readonly kind: 'utility_fire' }
   | { readonly kind: 'switch_branch'; readonly branch: string }
   | { readonly kind: 'tool_called' }
@@ -340,6 +354,7 @@ export type ParsedInPort =
   | { readonly kind: 'group_quorum'; readonly required: number }
   | { readonly kind: 'utility_slot'; readonly slot: string }
   | { readonly kind: 'utility_trigger' }
+  | { readonly kind: 'fusion_deliberate' }
   | { readonly kind: 'addon_refresh' }
   | { readonly kind: 'addon_act'; readonly actionId: string }
 
@@ -382,6 +397,7 @@ export const ALL_PAYLOAD_REF_KINDS: readonly PatchbayPayloadRefKind[] = [
   'task',
   'goal',
   'verification',
+  'fusion_run',
   'addon_output',
   'board_post',
 ]
@@ -438,6 +454,7 @@ export function parsePayloadRefKind(raw: string): PatchbayPayloadRefKind | null 
     case 'task':
     case 'goal':
     case 'verification':
+    case 'fusion_run':
     case 'addon_output':
     case 'board_post':
       return raw
@@ -455,6 +472,8 @@ export function parseModuleAddr(raw: string): ParsedModuleAddr | null {
   switch (prefix) {
     case 'keeper':
       return { kind: 'keeper', name: rest }
+    case 'fusion':
+      return validatePatchSlug(rest) ? { kind: 'fusion', id: rest } : null
     case 'group':
       return validatePatchSlug(rest) ? { kind: 'group', id: rest } : null
     case 'goal':
@@ -488,6 +507,8 @@ export function moduleAddrKey(addr: ParsedModuleAddr): string {
       return `group:${addr.id}`
     case 'goal':
       return `goal:${addr.id}`
+    case 'fusion':
+      return `fusion:${addr.id}`
     case 'addon':
       return `addon:${addr.runId}/${addr.installationId}`
     case 'domain':
@@ -528,6 +549,14 @@ export function parseOutJack(raw: string): ParsedOutJack | null {
     return phase ? { raw, owner, port: { kind: 'goal_event', event: phase.phase } } : null
   }
 
+  if (owner.kind === 'fusion') {
+    switch (portRaw) {
+      case 'all': return { raw, owner, port: { kind: 'all' } }
+      case 'settled': return { raw, owner, port: { kind: 'fusion_settled' } }
+      case 'degraded': return { raw, owner, port: { kind: 'fusion_degraded' } }
+      default: return null
+    }
+  }
   if (owner.kind === 'tool') {
     switch (portRaw) {
       case 'all':
@@ -621,6 +650,10 @@ export function parseInJack(raw: string): ParsedInJack | null {
     return null
   }
 
+  if (target.kind === 'fusion') {
+    return portRaw === 'deliberate' ? { raw, target, port: { kind: 'fusion_deliberate' } } : null
+  }
+
   if (portRaw === 'inbox') return { raw, target, port: { kind: 'keeper_inbox' } }
   if (portRaw === 'dispatch_one') return { raw, target, port: { kind: 'group_dispatch_one' } }
   if (portRaw === 'route_owner') return { raw, target, port: { kind: 'group_route_owner' } }
@@ -658,6 +691,9 @@ export function producedRefKinds(port: ParsedOutPort): readonly PatchbayPayloadR
     case 'verdict_approved':
     case 'verdict_rejected':
       return ['verification', 'task', 'goal']
+    case 'fusion_settled':
+    case 'fusion_degraded':
+      return ['fusion_run']
     case 'addon_output':
       return ['addon_output']
     case 'group_all_idle':
@@ -684,6 +720,7 @@ export function requiredRefKinds(port: ParsedInPort): readonly PatchbayPayloadRe
     case 'group_quorum':
     case 'utility_slot':
     case 'utility_trigger':
+    case 'fusion_deliberate':
     case 'addon_refresh':
     case 'addon_act':
       return []
@@ -710,7 +747,7 @@ export function parseSwitchBranches(utility: PatchbayUtility): readonly { readon
 }
 
 interface TurnlessNode {
-  readonly kind: 'utility' | 'addon'
+  readonly kind: 'utility' | 'addon' | 'fusion'
   readonly key: string
 }
 
@@ -726,6 +763,8 @@ function turnlessNodeOf(addr: ParsedModuleAddr, scope: string): TurnlessNode | n
       // Scope utilities per patch with length-prefix so candidate and peer IDs
       // never collide with each other or with shared add-on vertices.
       return { kind: 'utility', key: `u:${scope.length}:${scope}:${addr.id}` }
+    case 'fusion':
+      return { kind: 'fusion', key: `f:${addr.id}` }
     case 'addon':
       // Add-ons are shared across enabled peer patches; length-prefix runId.
       return { kind: 'addon', key: `a:${addr.runId.length}:${addr.runId}:${addr.installationId}` }
@@ -793,13 +832,13 @@ function detectTurnlessCycle(
   const toNode = turnlessNodeOf(toAddr, CANDIDATE_PATCH_SCOPE)
   if (fromNode === null || toNode === null) return null
 
-  const candidateHasAddon = fromNode.kind === 'addon' || toNode.kind === 'addon'
+  const crossesSharedModule = fromNode.kind !== 'utility' || toNode.kind !== 'utility'
   if (fromNode.key === toNode.key) {
-    return candidateHasAddon ? 'turnless_addon_cycle' : 'combinational_cycle'
+    return crossesSharedModule ? 'turnless_addon_cycle' : 'combinational_cycle'
   }
 
   const allAdj = new Map<string, string[]>()
-  const utilAdj = candidateHasAddon ? null : new Map<string, string[]>()
+  const utilAdj = crossesSharedModule ? null : new Map<string, string[]>()
   addScopedTurnlessEdges(existingCables, CANDIDATE_PATCH_SCOPE, allAdj, utilAdj)
   for (const peer of peerEnabledPatches) {
     if (!peer.enabled) continue
@@ -820,9 +859,10 @@ export function hasAddonActCable(cables: readonly Pick<PatchbayCable, 'toJack'>[
 }
 
 export function patchRequiresOperatorAuthority(
-  patch: Pick<PatchbayPatch, 'operatorAuthority' | 'inserts' | 'cables'>,
+  patch: Pick<PatchbayPatch, 'operatorAuthority' | 'inserts' | 'cables'> & Partial<Pick<PatchbayPatch, 'utilities'>>,
 ): boolean {
-  return patch.operatorAuthority || patch.inserts.length > 0 || hasAddonActCable(patch.cables)
+  return patch.operatorAuthority || patch.inserts.length > 0 || patch.utilities?.some(isFusionSeat) === true
+    || hasAddonActCable(patch.cables) || patch.cables.some((cable) => parseInJack(cable.toJack)?.port.kind === 'fusion_deliberate')
 }
 
 export interface ConnectJackOptions {
@@ -872,6 +912,19 @@ export function canConnectJacks(
 
   const utilById = new Map(utilities.map((u) => [u.id, u]))
 
+  const sourceSeat = from.owner.kind === 'utility' ? utilById.get(from.owner.id) : undefined
+  const targetSeat = to.target.kind === 'utility' ? utilById.get(to.target.id) : undefined
+  if (isFusionSeat(sourceSeat) || isFusionSeat(targetSeat)) {
+    if (options?.isAdmin === false) return { ok: false, reason: 'operator_authority_required' }
+    if (!isFusionSeat(sourceSeat) || !isFusionSeat(targetSeat) || sourceSeat.fusionPreset !== targetSeat.fusionPreset
+      || sourceSeat.id === targetSeat.id || whenFilter !== 'any') return { ok: false, reason: 'incompatible_module_port' }
+    const judge = targetSeat.kind === 'FUSION_JUDGE' || targetSeat.kind === 'FUSION_FINAL'
+    const allowed = sourceSeat.kind === 'FUSION_INPUT' ? targetSeat.kind === 'FUSION_PANEL'
+      : sourceSeat.kind === 'FUSION_PANEL' ? judge
+      : (sourceSeat.kind === 'FUSION_JUDGE' || sourceSeat.kind === 'FUSION_FINAL') && (judge || targetSeat.kind === 'FUSION_OUTPUT')
+    if (!allowed) return { ok: false, reason: 'incompatible_module_port' }
+  }
+
   if (from.owner.kind === 'utility') {
     const util = utilById.get(from.owner.id)
     if (util === undefined) return { ok: false, reason: 'undeclared_utility' }
@@ -888,6 +941,10 @@ export function canConnectJacks(
   }
 
   switch (to.target.kind) {
+    case 'fusion':
+      if (options?.isAdmin === false) return { ok: false, reason: 'operator_authority_required' }
+      if (producedRefKinds(from.port).length === 0) return { ok: false, reason: 'incompatible_payload_ref' }
+      break
     case 'keeper':
       if (to.port.kind !== 'keeper_inbox') {
         return { ok: false, reason: 'incompatible_module_port' }
@@ -1223,6 +1280,15 @@ export function renderPatchToml(patch: PatchbayPatch): string {
         lines.push('kind = "gate"')
         lines.push(`gate = ${quoteTomlString(util.gate?.trim() || 'true')}`)
         break
+      case 'FUSION_INPUT':
+      case 'FUSION_PANEL':
+      case 'FUSION_JUDGE':
+      case 'FUSION_FINAL':
+      case 'FUSION_OUTPUT':
+        lines.push(`kind = ${quoteTomlString(util.kind.toLowerCase())}`)
+        lines.push(`preset = ${quoteTomlString(util.fusionPreset)}`)
+        if ('fusionMember' in util) lines.push(`seat = ${quoteTomlString(util.fusionMember)}`)
+        break
       case 'SWITCH':
         lines.push('kind = "switch"')
         lines.push(`branches = ${renderTomlStringArray(util.branches)}`)
@@ -1383,11 +1449,12 @@ export function nextUniqueSlug(prefix: string, existing: Iterable<string>): stri
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, '-')
     .replace(/^-+|-+$/g, '') || 'item'
-  let n = 1
-  while (taken.has(`${cleanPrefix}-${n}`)) {
-    n += 1
+  for (let n = 1; ; n += 1) {
+    const suffix = `-${n}`
+    const stem = cleanPrefix.slice(0, PATCH_SLUG_MAX_LEN - suffix.length).replace(/-+$/, '')
+    const candidate = stem + suffix
+    if (!taken.has(candidate)) return candidate
   }
-  return `${cleanPrefix}-${n}`
 }
 
 /** The id for a new patch whose own id `takenId` turned out to be used: the
@@ -1449,6 +1516,11 @@ function humanTokenLabel(token: string): string {
 
 export function utilityKindLabel(kind: PatchbayUtilityKind): string {
   switch (kind) {
+    case 'FUSION_INPUT': return 'Fusion 입력'
+    case 'FUSION_PANEL': return 'Panel'
+    case 'FUSION_JUDGE': return '1차 Judge'
+    case 'FUSION_FINAL': return '최종 Judge'
+    case 'FUSION_OUTPUT': return 'Fusion 결과'
     case 'JOIN':
       return '합류 대기'
     case 'GATE':
@@ -1528,6 +1600,9 @@ export function humanGateLabel(
 
 export function shortPortLabel(port: string): string {
   switch (port) {
+    case 'deliberate': return '심의 요청'
+    case 'settled': return '심의 완료'
+    case 'degraded': return '심의 미완료'
     case 'task_submitted':
       return '작업 제출'
     case 'task_created':
@@ -1588,6 +1663,8 @@ export function humanModuleTitle(
   utilById?: ReadonlyMap<string, PatchbayUtility>,
 ): string {
   switch (addr.kind) {
+    case 'fusion':
+      return `Fusion ${addr.id}`
     case 'domain':
       return domainSourceLabel(addr.source)
     case 'goal':

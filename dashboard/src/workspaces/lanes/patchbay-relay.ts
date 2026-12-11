@@ -269,6 +269,8 @@ const patchbayRelayPatchFragment = graphql`
     utilities {
       id
       kind
+      fusionPreset
+      fusionMember
       slots
       gate
       branches {
@@ -615,7 +617,11 @@ function mapUnresolvedStatus(raw: string): PatchbayUnresolvedStatus {
 }
 
 function mapUtilityKind(raw: string): PatchbayUtilityKind {
-  if (raw === 'JOIN' || raw === 'GATE' || raw === 'SWITCH') return raw
+  switch (raw) {
+    case 'JOIN': case 'GATE': case 'SWITCH':
+    case 'FUSION_INPUT': case 'FUSION_PANEL': case 'FUSION_JUDGE': case 'FUSION_FINAL': case 'FUSION_OUTPUT':
+      return raw
+  }
   throw new Error(`Unknown PatchbayUtilityKind: ${raw}`)
 }
 
@@ -754,13 +760,22 @@ function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
       arrivedCount: jp.arrived,
       requiredCount: jp.total,
     }))
-    return {
+    const fields = {
       id: u.id,
-      kind: mapUtilityKind(u.kind),
       slots,
       gate: u.gate ?? null,
       branches: u.branches.map((b) => `${b.branch}=${b.whenFilter}`),
       joinProgress,
+    }
+    const kind = mapUtilityKind(u.kind)
+    switch (kind) {
+      case 'JOIN': case 'GATE': case 'SWITCH': return { ...fields, kind }
+      case 'FUSION_INPUT': case 'FUSION_FINAL': case 'FUSION_OUTPUT':
+        if (!u.fusionPreset || u.fusionMember != null) throw new Error(`Invalid Fusion binding for ${u.id}`)
+        return { ...fields, kind, fusionPreset: u.fusionPreset }
+      case 'FUSION_PANEL': case 'FUSION_JUDGE':
+        if (!u.fusionPreset || !u.fusionMember) throw new Error(`Missing named Fusion seat for ${u.id}`)
+        return { ...fields, kind, fusionPreset: u.fusionPreset, fusionMember: u.fusionMember }
     }
   })
   const cables: PatchbayCable[] = p.cables.map((c) => ({

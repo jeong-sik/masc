@@ -1,5 +1,5 @@
 ; Standalone alcotest for masc.patchbay_fusion (RFC §2.3 & §2.4).
-; Links only masc.patchbay_fusion and masc.fusion_core, not the main masc lib.
+; Uses the native evidence and Patchbay signal types without linking the full server.
 
 (tests
  (names test_patchbay_fusion)
@@ -9,4 +9,6 @@
   yojson
   fs_compat
   masc.fusion_core
+  masc.patchbay
+  masc.patchbay_stage
   masc.patchbay_fusion))

@@ -232,7 +232,7 @@ let test_every_join_slot_has_a_cable dir () =
                            (FC.slug_to_string utility_id)
                            slot))
                   slots
-            | `Gate _ | `Switch _ -> [])
+            | `Gate _ | `Switch _ | `Fusion_seat _ -> [])
           doc.Toml.utilities)
       (patch_names dir)
   in

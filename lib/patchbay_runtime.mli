@@ -66,6 +66,7 @@ type emit_refusal =
   | Webhook_input_unavailable
   | Terminal_routes_unavailable
   | Addon_output_unavailable
+  | Keeper_recipient_unavailable
   | State_lock_failed  (** Its directory or its lock could not be had. *)
   | State_unreadable  (** It could not be read. *)
   | State_malformed  (** It is not JSON, or not engine state. *)
@@ -110,7 +111,9 @@ val offer_webhook_sources : config:Workspace.config -> (unit, emit_error) result
 
 val retry_pending_deliveries : config:Workspace.config -> (unit, emit_error) result
 (** Offer durable routing obligations to their receiver outside the engine
-    lock. A recorded but unconfirmed action is reconciled by identity. *)
+    lock. A recorded but unconfirmed action is reconciled by identity. Once
+    all terminal Fusion receivers have accepted, wait for any current publisher
+    before attempting the native ACK under its execution claim. *)
 
 val emit_goal_row :
   config:Workspace.config -> now:float -> ?goal_input:Patchbay_goal_input.t -> Patchbay_signal.trigger_envelope ->
@@ -219,6 +222,12 @@ val record_turn_progress : started_turn -> event_id:string -> revision_digest:st
 val record_committed_progress :
   keeper_name:string -> event_id:string -> revision_digest:string -> unit
 (** Record an attributable committed output in the invocation that produced it. *)
+
+type fusion_selection = Ordinary_selection | Result_ready | Result_unavailable | Result_consumed | Recipient_changed
+val fusion_selection : config:Workspace.config -> keeper_name:string -> Keeper_event_queue_state.pending_selection -> fusion_selection
+(** Inspect the grant for this exact active Fusion schedule. A substantive turn
+    that saw the result leaves a durable consumption record. Other stimuli do
+    not read the private store. *)
 
 val on_keeper_turn_started_with_sources :
   config:Workspace.config -> keeper_name:string -> turn:Ids.Turn_ref.t ->

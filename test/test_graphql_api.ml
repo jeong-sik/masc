@@ -235,7 +235,7 @@ let test_enum_exhaustiveness () =
     ; ( "PatchbayUnresolvedStatus"
       , [ "MISSING_GROUP"; "INVALID_REFERENCE"; "UNREADABLE_GROUP" ] )
     ; ( "PatchbayUtilityKind"
-      , [ "JOIN"; "GATE"; "SWITCH" ] )
+      , [ "JOIN"; "GATE"; "SWITCH"; "FUSION_INPUT"; "FUSION_PANEL"; "FUSION_JUDGE"; "FUSION_FINAL"; "FUSION_OUTPUT" ] )
     ; ( "PatchbayWakeMode"
       , [ "NOW"; "AT_TICK"; "CARRY" ] )
     ; ( "RuntimeStorePartialReason"
@@ -4254,6 +4254,74 @@ let test_patchbay_mutations_announce_only_what_they_store () =
 
 (* 15. Mutation.savePatch / deletePatch enforce strict TOML validation and
        2-tier authority (Worker -> Keeper vs Admin -> Operator). *)
+let test_patchbay_fusion_template_edit_and_save () =
+  with_workspace @@ fun ~base_path ~config ->
+  let config_root = Filename.concat (Filename.concat base_path ".masc") "config" in
+  Masc_test_deps.with_process_env "MASC_CONFIG_DIR" (Some config_root) @@ fun () ->
+  mkdir_p config_root;
+  let runtime = Filename.concat config_root Config_dir_resolver.runtime_toml_filename in
+  write_raw runtime {|[fusion]
+enabled = true
+default_preset = "workshop"
+[fusion.presets.workshop]
+panel = ["review-one", "review-two"]
+panel_system_prompt = "Private panel prompt."
+judge = "review-final"
+judge_system_prompt = "Private judge prompt."
+[[fusion.presets.workshop.judges]]
+label = "left"
+model = "review-judge"
+system_prompt = "Left lens."
+[[fusion.presets.workshop.judges]]
+label = "right"
+model = "review-judge"
+system_prompt = "Right lens."
+|};
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let list_templates caller =
+    exec_ok ~config ~caller {|{ patchbay { templates { templateId patch { toml
+      utilities { id kind fusionPreset fusionMember } } } } }|}
+    |> gql_member "data" |> gql_member "patchbay" |> gql_member "templates" |> gql_list in
+  let is_workshop row = gql_member "templateId" row = `String "fusion-workshop" in
+  let row = List.find is_workshop (list_templates admin) |> gql_member "patch" in
+  Alcotest.(check bool) "raw operator Fusion catalog stays scoped" false
+    (List.exists is_workshop (list_templates worker));
+  let seats = gql_list (gql_member "utilities" row) in
+  let seat kind member = List.find (fun u -> gql_member "kind" u = `String kind
+    && gql_member "fusionMember" u = member && gql_member "fusionPreset" u = `String "workshop") seats
+    |> gql_member "id" |> gql_string in
+  let panel = seat "FUSION_PANEL" (`String "review-one") in
+  let judge = seat "FUSION_JUDGE" (`String (Fusion_policy.panelist_id ~label:"left" ~model:"review-judge")) in
+  let terminal = seat "FUSION_FINAL" `Null in
+  let original = gql_member "toml" row |> gql_string in
+  let doc = match Patchbay_toml.parse_toml ~id:"editable-workshop" original with
+    | Ok doc -> doc | Error e -> Alcotest.fail (Patchbay_toml.parse_error_to_string e) in
+  let wire_from key = "utility:" ^ key ^ ".out.fire" and wire_to key = "utility:" ^ key ^ ".in.trigger" in
+  let matches a b (c:Patchbay_signal.cable) =
+    Patchbay_first_class.out_jack_to_string c.from_jack = wire_from a
+    && Patchbay_first_class.in_jack_to_string c.to_jack = wire_to b in
+  Alcotest.(check bool) "a real configured panel feeds its first judge" true
+    (List.exists (matches panel judge) doc.cables);
+  Alcotest.(check bool) "first judge feeds the configured final judge" true
+    (List.exists (matches judge terminal) doc.cables);
+  let edited = { doc with enabled=true; cables=List.filter (fun c -> not (matches panel judge c)) doc.cables } in
+  let toml = Patchbay_toml.to_toml_string edited in
+  let save caller = exec_ok ~config ~caller ~variables_json:(`Assoc ["t",`String toml])
+    {|mutation($t:String!) { savePatch(id:"editable-workshop",toml:$t) { __typename
+        ... on SavePatchSuccess {patch {toml}} ... on PatchValidationFailure {reason} } }|}
+    |> gql_member "data" |> gql_member "savePatch" in
+  let admitted = save admin in
+  Alcotest.(check string) "operator saves an edited effective graph" "SavePatchSuccess"
+    (gql_string (gql_member "__typename" admitted));
+  let saved = exec_ok ~config ~caller:admin "{ patchbay { patches {id toml} } }"
+    |> gql_member "data" |> gql_member "patchbay" |> gql_member "patches" |> gql_list
+    |> List.find (fun patch -> gql_member "id" patch = `String "editable-workshop")
+    |> gql_member "toml" |> gql_string in
+  Alcotest.(check string) "reread keeps the edited directed cables and the exact seats" toml saved;
+  Alcotest.(check string) "a Keeper cannot edit the protected graph" "PatchAuthorityDenied"
+    (gql_string (gql_member "__typename" (save worker)))
+
 let test_patchbay_save_and_delete_patch_authority () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
@@ -7582,6 +7650,8 @@ let () =
             `Quick test_patchbay_goal_producer_hold
         ; test_case "savePatch and deletePatch validation and 2-tier authority"
             `Quick test_patchbay_save_and_delete_patch_authority
+      ; Alcotest.test_case "Fusion preset template survives a directed edit and GraphQL save"
+            `Quick test_patchbay_fusion_template_edit_and_save
         ; test_case "a patchbay mutation announces only what it stores"
             `Quick test_patchbay_mutations_announce_only_what_they_store
         ; test_case "savePatch createOnly refuses an id a file already holds"

@@ -69,6 +69,8 @@ let goal_phase_of_string raw =
 let equal_goal_phase a b =
   String.equal (goal_phase_to_string a) (goal_phase_to_string b)
 
+type fusion_result = Fusion_settled | Fusion_degraded
+
 type trigger_fact =
   | Tool_called of { tool_name : string }
   | Tool_succeeded of { tool_name : string }
@@ -85,6 +87,7 @@ type trigger_fact =
     }
   | Addon_output_committed of { output_id : string }
   | Addon_action_completed of { action_id : string }
+  | Fusion_finished of { result : fusion_result; subject : Patchbay_first_class.payload_ref option }
   | Group_all_idle
   | Patch_stalled
   | Barrier_released
@@ -107,6 +110,8 @@ let trigger_fact_to_string = function
       "addon_output_committed:" ^ output_id
   | Addon_action_completed { action_id } ->
       "addon_action_completed:" ^ action_id
+  | Fusion_finished {result=Fusion_settled;_} -> "fusion_settled"
+  | Fusion_finished {result=Fusion_degraded;_} -> "fusion_degraded"
   | Group_all_idle -> "group_all_idle"
   | Patch_stalled -> "patch_stalled"
   | Barrier_released -> "barrier_released"
@@ -143,6 +148,8 @@ let trigger_fact_of_string raw =
       Some (Addon_output_committed { output_id })
   | "addon_action_completed", Some action_id ->
       Some (Addon_action_completed { action_id })
+  | "fusion_settled", None -> Some (Fusion_finished {result=Fusion_settled;subject=None})
+  | "fusion_degraded", None -> Some (Fusion_finished {result=Fusion_degraded;subject=None})
   | "group_all_idle", None -> Some Group_all_idle
   | "patch_stalled", None -> Some Patch_stalled
   | "barrier_released", None -> Some Barrier_released
@@ -171,9 +178,21 @@ let is_addon_action_terminal (event : trigger_envelope) =
   | Tool_called _ | Tool_succeeded _ | Tool_failed _ | Turn_closed
   | Task_submitted | Task_created | Task_transitioned _ | Goal_phase_changed _
   | Goal_criterion_reviewed | Verification_verdict _ | Addon_output_committed _
-  | Group_all_idle | Patch_stalled | Barrier_released -> false
+  | Fusion_finished _ | Group_all_idle | Patch_stalled | Barrier_released -> false
 
-let is_native_terminal = is_addon_action_terminal
+let is_fusion_terminal (event : trigger_envelope) =
+  match event.fact with
+  | Fusion_finished _ ->
+      (match event.source with
+       | FC.Mod_fusion _ -> true
+       | Mod_keeper _ | Mod_group _ | Mod_goal _ | Mod_tasks | Mod_verifier
+       | Mod_board _ | Mod_addon _ | Mod_tool _ | Mod_utility _ -> false)
+  | Tool_called _ | Tool_succeeded _ | Tool_failed _ | Turn_closed
+  | Task_submitted | Task_created | Task_transitioned _ | Goal_phase_changed _
+  | Goal_criterion_reviewed | Verification_verdict _ | Addon_output_committed _
+  | Addon_action_completed _ | Group_all_idle | Patch_stalled | Barrier_released -> false
+
+let is_native_terminal event = is_fusion_terminal event || is_addon_action_terminal event
 
 type gate_condition =
   | Gate_const of bool
@@ -232,18 +251,53 @@ type insert_binding = {
   gate : gate_condition option;
 }
 
+type fusion_seat_role =
+  | Fusion_input | Fusion_panel of string | Fusion_first_judge of string
+  | Fusion_final_judge | Fusion_output
+
+type fusion_seat = {
+  preset : Patchbay_first_class.slug;
+  node : Fusion_seat_graph.node;
+  role : fusion_seat_role;
+}
+
+let fusion_seat ~preset node =
+  let open Fusion_seat_graph in
+  let make role = Ok {preset; node; role} in
+  match node with
+  | Input -> make Fusion_input
+  | Output -> make Fusion_output
+  | Seat (Panel_seat id | Judge_seat (First id)) when String.trim id = "" ->
+      Error "named Fusion seats require a non-blank member"
+  | Seat (Panel_seat id) -> make (Fusion_panel id)
+  | Seat (Judge_seat (First id)) -> make (Fusion_first_judge id)
+  | Seat (Judge_seat Single) -> make Fusion_final_judge
+  | Seat (Judge_seat (Refine_pass | Meta | Stage_meta _ | Final_meta)) ->
+      Error ("not an editable Fusion preset seat: " ^ node_to_string node)
+
+let fusion_seat_fields = function
+  | Fusion_input -> ("fusion_input", None)
+  | Fusion_panel id -> ("fusion_panel", Some id)
+  | Fusion_first_judge id -> ("fusion_judge", Some id)
+  | Fusion_final_judge -> ("fusion_final", None)
+  | Fusion_output -> ("fusion_output", None)
+
 type utility_spec =
   [ `Join of string list
+  | `Fusion_seat of fusion_seat
   | `Gate of gate_condition
   | `Switch of (string * cable_filter) list
   ]
 
 let utility_kind_of_spec : utility_spec -> FC.utility_kind = function
   | `Join slots -> FC.Util_join slots
+  | `Fusion_seat _ -> FC.Util_fusion_seat
   | `Gate _ -> FC.Util_gate
   | `Switch branches -> FC.Util_switch (List.map fst branches)
 
 let utility_out_ports : utility_spec -> FC.out_port list = function
+  | `Fusion_seat {role=Fusion_output; _} -> []
+  | `Fusion_seat {role=(Fusion_input | Fusion_panel _ | Fusion_first_judge _ | Fusion_final_judge); _}
   | `Join (_ : string list) | `Gate (_ : gate_condition) -> [ FC.Out_utility_fire ]
   | `Switch branches ->
       List.map (fun (branch, (_ : cable_filter)) -> FC.Out_switch_branch branch)
@@ -279,6 +333,8 @@ let out_ports_of_fact = function
   | Addon_output_committed { output_id } -> [ FC.Out_addon_output output_id ]
   | Addon_action_completed { action_id } ->
       [ FC.Out_addon_action_completed action_id ]
+  | Fusion_finished {result=Fusion_settled;_} -> [FC.Out_fusion_settled]
+  | Fusion_finished {result=Fusion_degraded;_} -> [FC.Out_fusion_degraded]
   | Group_all_idle -> [ FC.Out_group_all_idle ]
   | Patch_stalled -> [ FC.Out_stalled ]
   | Barrier_released -> [ FC.Out_utility_fire ]
@@ -289,7 +345,7 @@ let is_patch_stalled = function
   | Turn_closed | Task_submitted | Task_created | Task_transitioned _
   | Goal_phase_changed _ | Goal_criterion_reviewed
   | Verification_verdict _ | Addon_output_committed _
-  | Addon_action_completed _ | Group_all_idle | Barrier_released ->
+  | Addon_action_completed _ | Fusion_finished _ | Group_all_idle | Barrier_released ->
       false
 
 let out_port_matches_fact port fact =
@@ -345,7 +401,7 @@ let heard_fact_class = function
   | Patch_stalled -> Patchbay_heard_at_laws.FK_Patch_stalled
   | Tool_called _ | Tool_succeeded _ | Tool_failed _
   | Task_transitioned _ | Goal_phase_changed _ | Goal_criterion_reviewed | Addon_output_committed _ | Addon_action_completed _
-  | Group_all_idle | Barrier_released -> Patchbay_heard_at_laws.FK_Other
+  | Fusion_finished _ | Group_all_idle | Barrier_released -> Patchbay_heard_at_laws.FK_Other
 ;;
 
 let heard_keeper_ref (env : trigger_envelope) =
@@ -357,7 +413,7 @@ let heard_keeper_ref (env : trigger_envelope) =
       | Tool_called _ | Tool_succeeded _ | Tool_failed _
       | Turn_closed | Task_submitted | Task_created | Task_transitioned _
       | Goal_phase_changed _ | Goal_criterion_reviewed
-      | Addon_output_committed _ | Addon_action_completed _ | Group_all_idle
+      | Addon_output_committed _ | Addon_action_completed _ | Fusion_finished _ | Group_all_idle
       | Patch_stalled | Barrier_released -> None)
   | FC.Mod_goal _ | FC.Mod_board _ | FC.Mod_keeper _ | FC.Mod_group _
   | FC.Mod_fusion _
@@ -412,7 +468,7 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Tool_called _ | Tool_succeeded _ | Tool_failed _
       | Turn_closed | Task_submitted | Task_created | Task_transitioned _
       | Goal_phase_changed _ | Goal_criterion_reviewed | Addon_output_committed _
-      | Addon_action_completed _ | Group_all_idle | Patch_stalled
+      | Addon_action_completed _ | Fusion_finished _ | Group_all_idle | Patch_stalled
       | Barrier_released ->
           false)
   | Filter_tool_name expected -> (
@@ -424,7 +480,7 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Turn_closed | Task_submitted | Task_created
       | Task_transitioned _
       | Goal_phase_changed _ | Goal_criterion_reviewed | Verification_verdict _
-      | Addon_output_committed _ | Addon_action_completed _ | Group_all_idle
+      | Addon_output_committed _ | Addon_action_completed _ | Fusion_finished _ | Group_all_idle
       | Patch_stalled | Barrier_released ->
           false)
   | Filter_goal_id expected ->
@@ -538,7 +594,7 @@ let validate_utility (utility_id, (spec : utility_spec)) =
       match check_unique_non_blank slots with
       | Ok () -> []
       | Error reason -> [ Invalid_join_slots { utility_id; reason } ])
-  | `Gate _ -> []
+  | `Gate _ | `Fusion_seat _ -> []
   | `Switch branches -> (
       match check_unique_non_blank (List.map fst branches) with
       | Ok () -> []

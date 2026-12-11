@@ -70,6 +70,7 @@ export function cableCanWakeKeeper(cable: Pick<PatchbayCable, 'toJack'>): boolea
       return true
     case 'utility_slot':
     case 'utility_trigger':
+    case 'fusion_deliberate':
     case 'addon_refresh':
     case 'addon_act':
       return false

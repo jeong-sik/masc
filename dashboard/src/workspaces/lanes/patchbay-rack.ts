@@ -84,6 +84,7 @@ import {
   humanHookPointLabel,
   humanHookScopeLabel,
   isGoalSource,
+  isFusionSeat,
   moduleAddrKey,
   nextFreePatchId,
   nextUniqueSlug,
@@ -92,6 +93,7 @@ import {
   parseGateExpr,
   parseHookPoint,
   parseInJack,
+  parseModuleAddr,
   parseOutJack,
   parseSwitchBranches,
   patchRequiresOperatorAuthority,
@@ -110,6 +112,7 @@ import {
   type PatchbayAddonPort,
   type PatchbayCable,
   type PatchbayCategoryFilter,
+  type PatchbayControlKind,
   type PatchbayGroup,
   type PatchbayInsert,
   type PatchbayOutJack,
@@ -1738,8 +1741,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const openTemplate = (template: PatchbayTemplate, alsoTaken: readonly string[]) => {
     const opened = patchFromTemplate(template, [...takenPatchIds, ...alsoTaken])
     startNewPatch(opened)
+    const hint = opened.utilities.some(isFusionSeat)
+      ? '패널과 심판 배선을 고르고 결과를 받을 잭에 연결하세요.'
+      : '모듈 이름은 역할 자리입니다. 실제 Keeper·그룹으로 바꾸고 켠 뒤 저장하세요.'
     pushShellToast(
-      `템플릿 「${template.patch.name || template.templateId}」 을 꺼진 초안 ${opened.id} 로 열었습니다. 모듈 이름은 역할 자리입니다. 실제 Keeper·그룹으로 바꾸고 켠 뒤 저장하세요.`,
+      `템플릿 「${template.patch.name || template.templateId}」 을 꺼진 초안 ${opened.id} 로 열었습니다. ${hint}`,
       'info',
     )
   }
@@ -2392,7 +2398,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     }
   }
 
-  const handleAddUtility = (kind: PatchbayUtility['kind']) => {
+  const handleAddUtility = (kind: PatchbayControlKind) => {
     setOpenPopover(null)
     if (shapeLocked || draft === null) return
     const prefix = kind === 'JOIN' ? 'join' : kind === 'GATE' ? 'gate' : 'switch'
@@ -2660,6 +2666,32 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const addonKey = (a: PatchbayAddonPort) => moduleAddrKey({ kind: 'addon', runId: a.runId, installationId: a.installationId })
   const shelfSources = onShelf(rackMode, shelfScope, DOMAIN_SOURCES, (d) => moduleAddrKey({ kind: 'domain', source: d.source }))
   const shelfGoalSources = onShelf(rackMode, shelfScope, goalSources, (goal) => goal.address)
+  const fusionPorts = useMemo(() => {
+    const profiles = new Map<string, Set<string>>()
+    const ports = (id: string) => {
+      const existing = profiles.get(id)
+      if (existing) return existing
+      const outputs = new Set<string>()
+      profiles.set(id, outputs)
+      return outputs
+    }
+    for (const address of draft?.mounted ?? []) {
+      const owner = parseModuleAddr(address)
+      if (owner?.kind === 'fusion') ports(owner.id)
+    }
+    for (const output of snapshot?.outJacks ?? []) {
+      const out = parseOutJack(output.jack)
+      if (out?.owner.kind === 'fusion') ports(out.owner.id).add(output.jack)
+    }
+    for (const cable of cables) {
+      const out = parseOutJack(cable.fromJack)
+      const input = parseInJack(cable.toJack)
+      if (out?.owner.kind === 'fusion') ports(out.owner.id).add(cable.fromJack)
+      if (input?.target.kind === 'fusion') ports(input.target.id)
+    }
+    return [...profiles]
+  }, [draft?.mounted, snapshot?.outJacks, cables])
+  const shelfFusions = onShelf(rackMode, shelfScope, fusionPorts, ([id]) => moduleAddrKey({ kind: 'fusion', id }))
   const shelfTopAddons = onShelf(rackMode, shelfScope, topAddons, addonKey)
   const shelfBotAddons = onShelf(rackMode, shelfScope, botAddons, addonKey)
   const shelfTools = onShelf(rackMode, shelfScope, filteredTools, (t) => moduleAddrKey({ kind: 'tool', name: t.toolName }))
@@ -3111,6 +3143,21 @@ export function PatchbayRack(props: PatchbayRackProps) {
     `
   }
 
+  const renderFusionStrip = ([id, outputs]: [string, Set<string>]) => {
+    const address = moduleAddrKey({ kind: 'fusion', id })
+    const target = `${address}.in.deliberate`
+    const input: BayPort = { jack: target, label: shortPortLabel('deliberate'), tone: 'blue', wired: wiredJacks.has(target), dir: 'in' }
+    const out: BayPort[] = [...outputs].map((jack) => ({
+      jack, label: shortPortLabel(jack.slice(jack.lastIndexOf('.out.') + 5)), tone: 'blue', wired: wiredJacks.has(jack), dir: 'out',
+    }))
+    return html`
+      <article key=${address} className="pb-strip-card pb-strip-card--top" data-testid=${`pb-mod-${address}`}
+        data-unused=${unusedCard([address])} data-dimmed=${stripDimmed([address]) ? 'true' : 'false'}>
+        <div className="pb-strip-body"><span className="pb-kicker">Fusion</span><h3 className="pb-strip-title">${id}</h3></div>
+        ${renderJackBay('top', `Fusion ${id}`, [input], out)}
+      </article>`
+  }
+
   /** Unified bidirectional Plugin card (renders ONCE per plugin, zero duplicates!). */
   const renderUnifiedAddonStrip = (addon: PatchbayAddonPort, shelf: JackShelf) => {
     const key = `addon:${addon.runId}/${addon.installationId}`
@@ -3298,7 +3345,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             }])
       : []
 
-    const allIn: BayPort[] = util.kind === 'JOIN'
+    const allIn: BayPort[] = util.kind === 'FUSION_INPUT' ? [] : util.kind === 'JOIN'
       ? util.slots.map((slot) => {
           const jack = `${key}.in.slot:${slot}`
           return { jack, label: shortPortLabel(`slot:${slot}`), tone: 'ochre', wired: wiredJacks.has(jack), dir: 'in' }
@@ -3311,7 +3358,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
           dir: 'in',
         }]
 
-    const allOut: BayPort[] = util.kind === 'SWITCH'
+    const allOut: BayPort[] = util.kind === 'FUSION_OUTPUT' ? [] : util.kind === 'SWITCH'
       ? branches.map((br) => {
           const jack = `${key}.out.branch:${br.name}`
           return { jack, label: shortPortLabel(`branch:${br.name}`), tone: 'blue', wired: wiredJacks.has(jack), dir: 'out' }
@@ -3328,7 +3375,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     const outFiltered = filterBayPorts(allOut, isExpanded, armedOutJack, isCompatibleTarget, true, walkthroughTargetJack)
     const hiddenCount = inFiltered.hiddenCount + outFiltered.hiddenCount
     // The id is the name the patch gives the module; the kicker above it says what kind it is.
-    const title = util.id
+    const title = 'fusionMember' in util ? util.fusionMember : 'fusionPreset' in util ? util.fusionPreset : util.id
     const tip = moduleFlowTooltip(key, `${utilityKindLabel(util.kind)} ${title}`)
 
     return html`
@@ -4183,6 +4230,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
     }
 
     if (selectedCable !== null) {
+      const target = parseInJack(selectedCable.toJack)?.target
+      const internalSeat = target?.kind === 'utility' && isFusionSeat(utilById.get(target.id))
       const parsedFilter = parseFilterExpr(selectedCable.whenFilter)
       const activityMeta = formatLastActivityKo(selectedCable, nowSec)
       return html`
@@ -4193,7 +4242,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
           ${activityMeta && html`
             <span className="pb-activity-meta" data-testid="pb-cable-activity">${activityMeta}</span>
           `}
-          <div className="pb-seg-group" role="group" aria-label="전달 시점">
+          ${!internalSeat && html`<div className="pb-seg-group" role="group" aria-label="전달 시점">
             ${WAKE_OPTIONS.map((opt) => html`
               <button
                 key=${opt.mode}
@@ -4288,7 +4337,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             onClick=${() => updateSelectedCable({ excludeActor: !selectedCable.excludeActor })}
           >
             작성자 본인 제외
-          </button>
+          </button>`}
           ${savedPatchId !== null && savedSelectedCable !== undefined && cableCanWakeKeeper(savedSelectedCable)
             && transport.cableWakes !== undefined && html`
             <${CableWakeLog}
@@ -5537,6 +5586,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
           dock=${transport.dock}
           dockTargets=${transport.dockTargets}
           roster=${stageRoster}
+          fusionAvailable=${props.isAdmin && snapshot?.outJacks.some(({ jack }) => parseOutJack(jack)?.owner.kind === 'fusion')}
           reseat=${transport.reseat}
           seatOccupants=${seatOccupants}
           connectBlockedReason=${editBlockedReason
@@ -5589,13 +5639,14 @@ export function PatchbayRack(props: PatchbayRackProps) {
       >
         <div className="pb-shelf pb-shelf--top" data-pb-shelf-scroll="top" aria-label="신호원 · Add-on · 논리 제어">
           <${ShelfMoreCue} edge="start" />
-          ${(domainOnShelf || (showPlugins && shelfTopAddons.length > 0) || toolsOnShelf) && html`
+          ${(domainOnShelf || (showPlugins && (shelfFusions.length > 0 || shelfTopAddons.length > 0)) || toolsOnShelf) && html`
             <div className="pb-zone pb-zone--top pb-zone--sources" data-testid="pb-zone-sources">
               <div className="pb-zone-head">
                 <span>신호원 · Add-on</span>
               </div>
               <div className="pb-zone-cards">
                 ${domainOnShelf && renderDomainStrip()}
+                ${showPlugins && shelfFusions.map(renderFusionStrip)}
                 ${showPlugins && shelfTopAddons.map((a) => renderUnifiedAddonStrip(a, 'top'))}
                 ${toolsOnShelf && renderToolsStrip()}
               </div>

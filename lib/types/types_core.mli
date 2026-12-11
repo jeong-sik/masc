@@ -453,6 +453,7 @@ type task_creation_receipt = {
     never an ordering input. *)
 type backlog =
   { tasks : task list
+  ; patchbay_task_inputs : Patchbay_task_input.t
   ; pending_completion_rejections : pending_completion_rejection list
   ; delivered_completion_rejections : pending_completion_rejection list
     (** Current relation after delivery ACK. An absent wire field means no
@@ -470,6 +471,8 @@ type backlog =
   ; version : int
   }
 [@@deriving show]
+
+val empty_patchbay_task_inputs : Patchbay_task_input.t
 
 val backlog_to_yojson : backlog -> Yojson.Safe.t
 val backlog_of_yojson : Yojson.Safe.t -> (backlog, string) result

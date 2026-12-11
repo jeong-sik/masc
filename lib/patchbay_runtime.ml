@@ -207,6 +207,7 @@ let task_transition_revision_digest ~task_id ~action_tag
   action_tag ^ ":" ^ sha256_hex_parts [ task_id; action_tag; canonical ]
 
 type emit_refusal =
+  | Task_input_unavailable
   | State_lock_failed
   | State_unreadable
   | State_malformed
@@ -216,6 +217,7 @@ type emit_refusal =
 type emit_error = { refusal : emit_refusal; detail : string }
 
 let emit_refusal_to_string = function
+  | Task_input_unavailable -> "task_input_unavailable"
   | State_lock_failed -> "state_lock_failed"
   | State_unreadable -> "state_unreadable"
   | State_malformed -> "state_malformed"
@@ -849,6 +851,7 @@ type started_turn = {
   admitted : Patchbay_signal.causal_root list;
   active_cable : bool;
   tool_source_observer : tool_source_observer option Atomic.t;
+  task_barrier : int option Atomic.t;
   committed : Patchbay_signal.causal_root list Atomic.t;
 }
 
@@ -869,6 +872,7 @@ let scope_for keeper_name =
 
 let set_tool_source_observer started f = Atomic.set started.tool_source_observer (Some f)
 
+let required_task_revision started = Atomic.get started.task_barrier
 let started_by_active_cable started = started.active_cable
 let turn_has_committed_progress started = Atomic.get started.committed <> []
 
@@ -999,7 +1003,7 @@ let on_keeper_turn_started_with_sources ~(config : Workspace.config) ~keeper_nam
   let inputs = List.map (admitted_source ~keeper_name) selections in
   let admitted = inputs |> List.concat_map snd |> List.sort_uniq Stdlib.compare in
   let active_cable = List.exists fst inputs in
-  let started = { turn; carried = List.map fst lines; admitted; active_cable; tool_source_observer = Atomic.make None; committed = Atomic.make [] } in
+  let started = { turn; carried = List.map fst lines; admitted; active_cable; task_barrier = Atomic.make None; tool_source_observer = Atomic.make None; committed = Atomic.make [] } in
   Option.iter (fun scope -> Atomic.set scope.current (Some started)) (scope_for keeper_name);
   let block = match lines with
     | [] -> None
@@ -1402,10 +1406,37 @@ and emit_for_addon_host ~config envelope =
     ~error:(fun error -> Error (emit_error_to_string error))
     (route_trigger ~config ~subject_owner:Owner_in_backlog envelope)
 
+let task_envelope (row : Patchbay_task_input.committed) =
+  let i = row.input in
+  let move = match i.work with
+    | Patchbay_task_input.Submitted -> Patchbay_producer.Submitted
+    | Completed -> Patchbay_producer.Transitioned Patchbay_signal.Task_done in
+  let event = Patchbay_producer.envelope (Task_moved
+      { event_id=i.event_id; task_id=i.task_id; move; goal_ids=i.goal_ids;
+        revision_digest=i.revision_digest; actor=i.actor }) in
+  let causes = if row.changed then
+    List.sort_uniq Stdlib.compare ({ Patchbay_signal.root_event_id=i.event_id;
+       revision_digest=i.revision_digest; visits=[] } :: i.causes) else i.causes in
+  { event with causes }
+
+let receive_committed_task ~config row =
+  let config_root = config_root_of config in
+  let event = task_envelope row in
+  change_delivery ~config_root (fun st ->
+    match Patchbay_engine.accept_task_input st row event with
+    | Ok next -> next, Ok ()
+    | Error detail -> st, Error (refused Task_input_unavailable detail))
+  |> Result.join
+
+let sync_task_sources ~config =
+  Workspace_patchbay_task_outbox.drain config ~accept:(fun row ->
+      receive_committed_task ~config row |> Result.map_error emit_error_to_string)
+  |> Result.map_error (refused Task_input_unavailable)
+
 let rec drain_sources ~config =
   let open Result.Syntax in
   let* snapshot = load_state_unlocked ~config_root:(config_root_of config) in
-  match Patchbay_engine.first_source snapshot with
+  match Patchbay_engine.first_ready_source snapshot with
   | None -> Ok ()
   | Some source ->
       let* _ = route_trigger ~config ~now:source.observed_at ~queued_source:source.sequence
@@ -1414,10 +1445,13 @@ let rec drain_sources ~config =
 
 let retry_pending_deliveries ~config =
   let open Result.Syntax in
+  let task_transfer = sync_task_sources ~config in
   let* () = drain_sources ~config in
   let config_root = config_root_of config in
   let* snapshot = load_state_unlocked ~config_root in
-  offer_deliveries ~config ~config_root ~emit:(emit_for_addon_host ~config) (Patchbay_engine.pending_deliveries snapshot)
+  let* () = offer_deliveries ~config ~config_root ~emit:(emit_for_addon_host ~config)
+      (Patchbay_engine.pending_deliveries snapshot) in
+  task_transfer
 
 let emit_goal_row ~config ~now envelope =
   route_trigger ~config ~now ~from_goal_ledger:true ~subject_owner:Owner_in_backlog envelope
@@ -1505,14 +1539,21 @@ let schedule_source_drain ~(config : Workspace.config) =
       | Some _, None -> ()
       | None, _ -> drain_sources_report ~config
 
-let persist_source ~config ?now ?(owner=Owner_in_backlog) envelope =
+let persist_source ~config ?now ?required_task ?(owner=Owner_in_backlog) envelope =
   let config_root = config_root_of config in
   let now = Option.value ~default:(Time_compat.now ()) now in
   if not (Sys.file_exists (Patchbay_toml.patches_dir ~config_root)) then Ok false else
-  change_delivery ~config_root (fun st -> Patchbay_engine.enqueue_source st ~now ~owner envelope, true)
+  let order = match required_task with
+    | None -> Patchbay_engine.Independent_source
+    | Some sequence ->
+        (* A temporarily unavailable Task store parks this dependent source
+           in the engine. An unrelated source can still be admitted. *)
+        (match sync_task_sources ~config with Ok () -> () | Error e -> report_source_error ~label:"Task source" (Error e));
+        Patchbay_engine.Follows_task sequence in
+  change_delivery ~config_root (fun st -> Patchbay_engine.enqueue_source ~order st ~now ~owner envelope, true)
 
-let emit_ordered ~config ~label ~defer ?now ?owner envelope =
-  match persist_source ~config ?now ?owner envelope with
+let emit_ordered ~config ~label ~defer ?now ?required_task ?owner envelope =
+  match persist_source ~config ?now ?required_task ?owner envelope with
   | Ok true -> if defer then schedule_source_drain ~config else drain_sources_report ~config
   | Ok false -> ()
   | Error error -> report_source_error ~label (Error error)
@@ -1618,6 +1659,31 @@ let linked_goal_ids config ~task_id =
          task=%s: %s"
         task_id reason;
       []
+
+let prepare_patchbay_task_source config (Workspace_hooks.Task_moved m as observation) =
+  let work = match m.action with
+    | Masc_domain.Submit_for_verification -> Some Patchbay_task_input.Submitted
+    | Done_action -> Some Patchbay_task_input.Completed
+    | Claim | Start | Cancel | Release -> None in
+  match work with
+  | None -> None
+  | Some _ when not (Sys.file_exists (Patchbay_toml.patches_dir ~config_root:(config_root_of config))) -> None
+  | Some work ->
+      let actor = if String.equal (String.trim m.agent_name) "" then None else Some m.agent_name in
+      let started = Option.bind (Option.bind actor scope_for) (fun scope -> Atomic.get scope.current) in
+      let event_id = next_event_id ~prefix:"task" in
+      let revision_digest = task_transition_revision_digest ~task_id:m.task_id
+          ~action_tag:(Masc_domain.task_action_to_string m.action)
+          ~details:(Workspace_task_observation.details_json observation) in
+      let input : Patchbay_task_input.intent =
+        { event_id; observed_at=Time_compat.now (); task_id=m.task_id; work; actor;
+          owner=Masc_domain.task_performer_of_status m.to_status; goal_ids=linked_goal_ids config ~task_id:m.task_id;
+          revision_digest; causes=Option.fold ~none:[] ~some:turn_roots started;
+          turn_ref=Option.map (fun s -> Ids.Turn_ref.to_string s.turn) started } in
+      Some (input, (fun (row : Patchbay_task_input.committed) ->
+        Option.iter (fun s ->
+          Atomic.set s.task_barrier (Some row.sequence);
+          if row.changed then record_turn_progress s ~event_id ~revision_digest) started))
 
 let prepare_task_transition config
     (observation : Workspace_hooks.task_observation) =
@@ -1739,6 +1805,8 @@ let tool_has_subscriber ~(config : Workspace.config) envelope =
 
 let dispatch_tool_envelope ~config (envelope : Patchbay_signal.trigger_envelope) =
   let now = Time_compat.now () in
+  let required_task = Option.bind (Option.bind envelope.actor scope_for) (fun scope ->
+    Option.bind (Atomic.get scope.current) required_task_revision) in
   let sampler = match Option.bind envelope.actor scope_for with
     | Some scope ->
         (match Atomic.get scope.current with
@@ -1751,7 +1819,7 @@ let dispatch_tool_envelope ~config (envelope : Patchbay_signal.trigger_envelope)
     | Some _ | None -> Admit_tool_source envelope in
   match route with
   | Tool_source_awaiting_evidence -> ()
-  | Admit_tool_source accepted -> emit_ordered ~config ~now ~label:"tool_dispatch" ~defer:true accepted
+  | Admit_tool_source accepted -> emit_ordered ~config ~now ?required_task ~label:"tool_dispatch" ~defer:true accepted
 
 let observe_tool_dispatch outcome result =
   match (outcome, result) with
@@ -1859,9 +1927,14 @@ let chain_task_transition prev config observation =
   prev config observation;
   publish ()
 
-let chain_task_publication prev config observation =
+let chain_task_publication prev config (Workspace_hooks.Task_moved m as observation) =
   let published = prev config observation in
-  let patchbay = prepare_task_transition config observation in
+  let patchbay = match m.action with
+    | Masc_domain.Submit_for_verification | Done_action ->
+        (fun () -> match sync_task_sources ~config with
+          | Ok () -> drain_sources_report ~config
+          | Error e -> report_source_error ~label:"committed Task source remains pending" (Error e))
+    | Claim | Start | Cancel | Release -> prepare_task_transition config observation in
   fun () -> published (); patchbay ()
 
 let chain_task_created prev config ~created_by ~task_id ~goal_id =
@@ -1876,6 +1949,7 @@ let chain_verification_verdict prev config ~task_id ~producer ~authority
 
 let install () =
   if Atomic.compare_and_set installed false true then begin
+    Atomic.set Workspace_hooks.prepare_patchbay_task_source_fn prepare_patchbay_task_source;
     chain_atomic_hook Workspace_hooks.prepare_task_publication_fn chain_task_publication;
     chain_atomic_hook Workspace_hooks.observe_task_created_fn chain_task_created;
     chain_atomic_hook Workspace_hooks.verification_notify_verdict_fn
@@ -1887,7 +1961,7 @@ let install () =
       on_addon_observation_committed
   end
 
-type closed_turn = { observed_at : float; event : Patchbay_signal.trigger_envelope }
+type closed_turn = { observed_at : float; event : Patchbay_signal.trigger_envelope; required_task : int option }
 type close_route = Closure_admitted | Closure_awaiting_source
 
 let prepare_turn_closure ~now ~keeper_name ~started =
@@ -1898,11 +1972,11 @@ let prepare_turn_closure ~now ~keeper_name ~started =
     | Some turn -> turn_roots turn
     | None -> Option.fold ~none:[] ~some:(fun scope -> scope.before_prompt) (scope_for keeper_name) in
   let event = Patchbay_producer.envelope (Keeper_turn_closed { event_id; keeper_name }) in
-  { observed_at = now; event = { event with causes } }
+  { observed_at = now; event = { event with causes }; required_task = Option.bind started required_task_revision }
 
 let admit_turn_closure ~config closed =
   let open Result.Syntax in
-  let+ committed = persist_source ~config ~now:closed.observed_at closed.event in
+  let+ committed = persist_source ~config ~now:closed.observed_at ?required_task:closed.required_task closed.event in
   if committed then schedule_source_drain ~config
 
 let on_keeper_turn_finished_with ~(config : Workspace.config) ~keeper_name ~started ~outcome ~publish =

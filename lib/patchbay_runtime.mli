@@ -61,6 +61,7 @@ val carry_file_path :
 (** Why {!emit_trigger} did not route an event. Each leaves
     [<config_root>/patchbay-state.json] as it was. *)
 type emit_refusal =
+  | Task_input_unavailable
   | State_lock_failed  (** Its directory or its lock could not be had. *)
   | State_unreadable  (** It could not be read. *)
   | State_malformed  (** It is not JSON, or not engine state. *)
@@ -89,6 +90,9 @@ val emit_trigger :
     Otherwise returns [Error] if [<config_root>/patchbay-state.json] is
     corrupt / unreadable or cannot be persisted atomically, without overwriting
     the file. *)
+
+val receive_committed_task : config:Workspace.config -> Patchbay_task_input.committed -> (unit, emit_error) result
+(** Transfer the original Task source to the engine once, before domain acknowledgement. *)
 
 val retry_pending_deliveries : config:Workspace.config -> (unit, emit_error) result
 (** Offer durable routing obligations to their receiver outside the engine
@@ -179,6 +183,7 @@ val set_tool_source_observer : started_turn -> tool_source_observer -> unit
 (** Called by the originating active turn on a subscribed tool outcome before
     routing. An awaiting outcome has its own durable evidence obligation. *)
 
+val required_task_revision : started_turn -> int option
 val started_by_active_cable : started_turn -> bool
 val turn_has_committed_progress : started_turn -> bool
 val record_turn_progress : started_turn -> event_id:string -> revision_digest:string -> unit
@@ -208,7 +213,7 @@ val on_keeper_turn_started :
     reading it raised, which is logged. [Eio.Cancel.Cancelled] propagates.
     Carry never reserves a wake. *)
 
-type closed_turn = { observed_at : float; event : Patchbay_signal.trigger_envelope }
+type closed_turn = { observed_at : float; event : Patchbay_signal.trigger_envelope; required_task : int option }
 type close_route = Closure_admitted | Closure_awaiting_source
 
 val prepare_turn_closure :

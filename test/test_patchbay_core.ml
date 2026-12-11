@@ -2872,6 +2872,8 @@ wake = "now"
         ("version", `Int Patchbay_engine.state_version);
         ("last_goal_event", `Null);
         ("task_outputs", `List []);
+        ("routed_task_sequence", `Int 0);
+        ("last_task_input", `Null);
         ("pending_sources", `List []);
         ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
@@ -2909,6 +2911,8 @@ wake = "now"
         ("version", `Int Patchbay_engine.state_version);
         ("last_goal_event", `Null);
         ("task_outputs", `List []);
+        ("routed_task_sequence", `Int 0);
+        ("last_task_input", `Null);
         ("pending_sources", `List []);
         ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
@@ -3557,6 +3561,8 @@ wake = "now"
         ("version", `Int Patchbay_engine.state_version);
         ("last_goal_event", `Null);
         ("task_outputs", `List []);
+        ("routed_task_sequence", `Int 0);
+        ("last_task_input", `Null);
         ("pending_sources", `List []);
         ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
@@ -3577,6 +3583,8 @@ wake = "now"
         ("version", `Int Patchbay_engine.state_version);
         ("last_goal_event", `Null);
         ("task_outputs", `List []);
+        ("routed_task_sequence", `Int 0);
+        ("last_task_input", `Null);
         ("pending_sources", `List []);
         ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
@@ -3748,6 +3756,8 @@ wake = "now"
         ("version", `Int Patchbay_engine.state_version);
         ("last_goal_event", `Null);
         ("task_outputs", `List []);
+        ("routed_task_sequence", `Int 0);
+        ("last_task_input", `Null);
         ("pending_sources", `List []);
         ("pending_deliveries", `List []);
         ("next_seq", `Int 2);

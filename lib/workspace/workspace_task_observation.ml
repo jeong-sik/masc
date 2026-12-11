@@ -216,6 +216,14 @@ let first_appearances keys =
   |> List.rev
 ;;
 
+let stage_source config (backlog : Masc_domain.backlog) observation =
+  match (Atomic.get Workspace_hooks.prepare_patchbay_task_source_fn) config observation with
+  | None -> backlog, None
+  | Some (intent, committed) ->
+      let patchbay_task_inputs, row = Patchbay_task_input.record
+          ~sequence:(backlog.version + 1) intent backlog.patchbay_task_inputs in
+      { backlog with patchbay_task_inputs }, Some (fun () -> committed row)
+
 let with_backlog_lock config commit =
   let lock_path = Workspace_backlog.backlog_lock_path config in
   let recorded = ref [] in

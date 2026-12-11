@@ -484,6 +484,46 @@ let perform_task_transition
                   }
               }
           in
+          (* Completion side effects key off the RESULT (Done), not
+             the action — a verdict-produced completion arrives through
+             [decide_verdict] and never as an agent action, so keying off the
+             action would record no duration for it. The value measures from
+             the start the status carries ([task_started_at_unix]: claimed_at
+             for claimed, started_at for in_progress and
+             awaiting_verification). *)
+          let completes_task =
+            Masc_domain.task_status_is_done new_status
+            && not (Masc_domain.task_status_is_done task.task_status)
+          in
+          let phase_duration_ms () =
+            task_duration_ms_since ~now:now_ts task.task_status
+          in
+          let duration_ms =
+            if completes_task
+            then phase_duration_ms ()
+            else (
+              match action with
+              | Masc_domain.Cancel -> phase_duration_ms ()
+              | Masc_domain.Done_action
+              | Masc_domain.Claim
+              | Masc_domain.Start
+              | Masc_domain.Release
+              | Masc_domain.Submit_for_verification -> None)
+          in
+          let observation = Workspace_hooks.Task_moved
+               { task_id
+               ; agent_name
+               ; action
+               ; from_status = task.task_status
+               ; to_status = new_status
+               ; notes = (if notes = "" then None else Some notes)
+               ; reason = (if reason = "" then None else Some reason)
+               ; handoff = backlog_update.persisted_handoff_context
+               ; duration_ms
+               ; authority = None
+               } in
+          let committed_backlog, after_primary_commit =
+            Workspace_task_observation.stage_source config backlog_update.backlog observation in
           (* [write_backlog] is the atomic commit point for the
              task outcome. A transition into [AwaitingVerification] writes the
              verification record before this commit (content the verifier
@@ -500,7 +540,7 @@ let perform_task_transition
              id. *)
           let persistence =
           (try
-             match write_backlog_result config backlog_update.backlog with
+             match write_backlog_result ?after_primary_commit config committed_backlog with
              | Ok persistence -> persistence
              | Error message -> raise (Backlog_write_failed message)
            with
@@ -548,45 +588,7 @@ let perform_task_transition
               ; task = backlog_update.transitioned_task }
             else None
           in
-          (* Completion side effects key off the RESULT (Done), not
-             the action — a verdict-produced completion arrives through
-             [decide_verdict] and never as an agent action, so keying off the
-             action would record no duration for it. The value measures from
-             the start the status carries ([task_started_at_unix]: claimed_at
-             for claimed, started_at for in_progress and
-             awaiting_verification). *)
-          let completes_task =
-            Masc_domain.task_status_is_done new_status
-            && not (Masc_domain.task_status_is_done task.task_status)
-          in
-          let phase_duration_ms () =
-            task_duration_ms_since ~now:now_ts task.task_status
-          in
-          let duration_ms =
-            if completes_task
-            then phase_duration_ms ()
-            else (
-              match action with
-              | Masc_domain.Cancel -> phase_duration_ms ()
-              | Masc_domain.Done_action
-              | Masc_domain.Claim
-              | Masc_domain.Start
-              | Masc_domain.Release
-              | Masc_domain.Submit_for_verification -> None)
-          in
-          record
-            (Workspace_hooks.Task_moved
-               { task_id
-               ; agent_name
-               ; action
-               ; from_status = task.task_status
-               ; to_status = new_status
-               ; notes = (if notes = "" then None else Some notes)
-               ; reason = (if reason = "" then None else Some reason)
-               ; handoff = backlog_update.persisted_handoff_context
-               ; duration_ms
-               ; authority = None
-               });
+          record observation;
           (* A projection error changes the public result, not the committed
              submission or terminal snapshot. Cancellation still escapes. *)
           let result =
@@ -1091,17 +1093,9 @@ let commit_verdict_r
                      backlog.tasks
                }
              in
-             (* [write_backlog] stamps version/last_updated at the commit point. *)
-             write_backlog config new_backlog;
-             (* Only an approval is a Task move for the observer; the
-                patchbay hears a rejection as a verdict
-                ([verification_notify_verdict_fn]). The move is told under
-                the producer — never the authority, which is not an agent and
-                owns no task; the authority rides along. *)
-             (match new_status with
+             let observation = match new_status with
               | Masc_domain.Done { assignee; _ } ->
-                record
-                  (Workspace_hooks.Task_moved
+                Some (Workspace_hooks.Task_moved
                      { task_id
                      ; agent_name = assignee
                      ; action = Masc_domain.Done_action
@@ -1119,7 +1113,12 @@ let commit_verdict_r
               | Masc_domain.Claimed _
               | Masc_domain.InProgress _
               | Masc_domain.AwaitingVerification _
-              | Masc_domain.Cancelled _ -> ());
+              | Masc_domain.Cancelled _ -> None in
+             let new_backlog, after_primary_commit = match observation with
+               | None -> new_backlog, None
+               | Some move -> Workspace_task_observation.stage_source config new_backlog move in
+             write_backlog ?after_primary_commit config new_backlog;
+             Option.iter record observation;
              run_post_commit ~authority_actor "producer_task_binding" (fun () ->
                match decided.Workspace_task_lifecycle.decision.set_current with
                | Some rejected_task ->

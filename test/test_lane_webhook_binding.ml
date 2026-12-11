@@ -260,6 +260,105 @@ let test_personal_provision_and_name_reuse () = with_declaration (fun ~base_path
       (Result.is_ok (provision (caller ()) "receive" "synthetic-replacement-key"));
     check string "new principal reads only its newly approved bytes" "synthetic-replacement-key"
       (G.read ~base_path ~subject ~declaration:d ~connection |> ok)))
+let with_env name value f =
+  let previous = Sys.getenv_opt name in
+  Unix.putenv name value;
+  Fun.protect ~finally:(fun () -> Unix.putenv name (Option.value ~default:"" previous)) f
+
+(* Real HTTP method dispatch and browser authentication, without a socket or a
+   worker. Connection: close lets the collector await the complete response,
+   including handlers that yield while reading the request body. *)
+let credential_request router ~meth ~headers ~body =
+  let authority = match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
+    | Ok authority -> authority | Error `Malformed -> fail "invalid fixture authority" in
+  Server_request_authority.with_current authority (fun () ->
+    let headers = List.map (fun (name,value) -> name ^ ": " ^ value ^ "\r\n") headers |> String.concat "" in
+    let raw = Printf.sprintf "%s /api/v1/keepers/maker/webhook-credentials HTTP/1.1\r\nHost: 127.0.0.1:8935\r\nConnection: close\r\n%sContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
+      meth headers (String.length body) body in
+    let connection = Httpun.Server_connection.create (fun reqd ->
+      Http_server_eio.Router.dispatch router (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd)) in
+    let input = Bigstringaf.of_string ~off:0 ~len:(String.length raw) raw in
+    ignore (Httpun.Server_connection.read_eof connection input ~off:0 ~len:(Bigstringaf.length input));
+    let bytes = Buffer.create 256 in
+    let rec collect () = match Httpun.Server_connection.next_write_operation connection with
+      | `Write vectors ->
+          let written = List.fold_left (fun size (v : Bigstringaf.t Httpun.IOVec.t) ->
+            Buffer.add_string bytes (Bigstringaf.substring v.buffer ~off:v.off ~len:v.len);
+            size + v.len) 0 vectors in
+          Httpun.Server_connection.report_write_result connection (`Ok written);
+          collect ()
+      | `Yield ->
+          let ready, resolver = Eio.Promise.create () in
+          Httpun.Server_connection.yield_writer connection (fun () -> Eio.Promise.resolve resolver ());
+          Eio.Promise.await ready;
+          collect ()
+      | `Close _ -> () in
+    collect ();
+    let response = Buffer.contents bytes in
+    let status = match String.split_on_char ' ' response with
+      | _version :: status :: _ -> int_of_string status
+      | _ -> fail "credential route returned no HTTP response" in
+    status,response)
+
+let test_personal_http_method_and_csrf () =
+  with_declaration (fun ~base_path ~packages ~directory:_ ~path:_ ~load:_ _ ->
+    Eio_main.run (fun env ->
+      let clock = Eio.Stdenv.clock env in
+      Eio.Time.with_timeout_exn clock 15. (fun () -> Eio.Switch.run (fun sw ->
+        Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env) ~clock
+          ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
+          Masc_test_rbac_fixture.with_fixture ~base_path (fun accounts ->
+            Masc_test_rbac_fixture.create_person_keeper accounts ~owner:accounts.worker_user_id
+              ~keeper_id:"http-webhook-owner" ~engine_name:"maker";
+            let config_root = Filename.concat base_path ".masc/config" in
+            let directory = Lane_addon_config.directory ~config_root in
+            Fs_compat.mkdir_p directory;
+            let source_text = source () |> String.split_on_char '\n'
+              |> List.map (fun line -> if String.starts_with ~prefix:"manifest_path=" line then
+                Printf.sprintf "manifest_path=%S" (Filename.concat packages "lane.toml") else line)
+              |> String.concat "\n" in
+            let path = Filename.concat directory "fixture.toml" in
+            write path source_text;
+            let declaration = Lane_addon_config.load_source ~packages
+              ~manifest_scope:(Declared_authority base_path) ~source_path:path ~source_text |> ok in
+            with_env "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" "true" (fun () ->
+              with_env "MASC_CONFIG_DIR" config_root (fun () ->
+                let previous = Server_auth.For_testing.snapshot_server_state () in
+                Fun.protect ~finally:(fun () -> Server_auth.For_testing.restore_server_state previous) (fun () ->
+                  Server_auth.For_testing.restore_server_state
+                    (Some (Mcp_server.For_testing.create_state ~base_path));
+                  let router = Server_routes_http_routes_keepers.add_routes ~sw ~clock (Http_server_eio.Router.create ()) in
+                  let key = "synthetic-http-owner-key-do-not-echo" in
+                  let body = Yojson.Safe.to_string (`Assoc ["installation_id",`String "installation";
+                    "binding_id",`String "receive";"expected_source_revision",`String declaration.source_revision;
+                    "key",`String key]) in
+                  let subject = Lane_webhook_grant.keeper_subject "maker" |> ok in
+                  let read () = Lane_webhook_grant.read ~base_path ~subject ~declaration
+                    ~connection:(List.hd declaration.webhooks) in
+                  let request meth headers =
+                    let status,response = credential_request router ~meth ~headers ~body in
+                    let rec contains offset = offset + String.length key <= String.length response &&
+                      (String.sub response offset (String.length key) = key || contains (offset+1)) in
+                    check bool "HTTP response never echoes the submitted key" false (contains 0);
+                    status in
+                  let no_grant label =
+                    check bool label true (Result.is_error (read ()));
+                    check bool "refusal creates no private credential directory" false
+                      (Sys.file_exists (Filename.concat (Common.masc_dir_from_base_path ~base_path) "secrets/webhook-keepers")) in
+                  check int "GET with a credential body has no mutation route" 404
+                    (request "GET" (Masc_test_rbac_fixture.worker_headers accounts));
+                  no_grant "GET did not provision";
+                  let without_csrf = Masc_test_rbac_fixture.worker_headers ~unsafe:true accounts
+                    |> List.filter (fun (name,_) -> not (String.equal (String.lowercase_ascii name) "x-masc-csrf-token")) in
+                  check int "owner POST without CSRF is refused" 403 (request "POST" without_csrf);
+                  no_grant "CSRF refusal did not provision";
+                  check int "admin cannot provision a person's private connection" 403
+                    (request "POST" (Masc_test_rbac_fixture.admin_headers ~unsafe:true accounts));
+                  no_grant "foreign principal did not provision";
+                  check int "owner POST with CSRF provisions" 200
+                    (request "POST" (Masc_test_rbac_fixture.worker_headers ~unsafe:true accounts));
+                  check string "only the authorized POST persisted the key" key (read () |> ok))))))))))
+
 let () = run "lane webhook binding" ["authority",[
   test_case "owner before exact secret" `Quick test_authority_and_key_selection;
   test_case "signed body and identity" `Quick test_exact_signed_bytes;
@@ -267,6 +366,7 @@ let () = run "lane webhook binding" ["authority",[
   test_case "declaration editor and strict config" `Quick test_editor_roundtrip_and_strict_config;
   test_case "private credential files" `Quick test_credential_files;
   test_case "only the original Keeper owner can provision a connection" `Quick test_personal_provision_and_name_reuse;
+  test_case "personal HTTP method and CSRF" `Quick test_personal_http_method_and_csrf;
   test_case "standard protocol and HMAC vector" `Quick test_standard_keys_and_protocol];
   "wire", [
     test_case "Standard Webhooks v1 accepts an independent sender" `Quick test_standard_webhook_wire;

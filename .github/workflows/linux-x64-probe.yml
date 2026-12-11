@@ -29,6 +29,11 @@ on:
         type: boolean
         default: false
 
+      capture_patchbay_http:
+        description: A12 two isolated installed server and dashboard preset journeys (Linux/macOS runtime target)
+        type: boolean
+        default: false
+
       exec_shim_notices:
         description: Exec shim targets only. Also write its license notice archive as the release build does (the candidate's build-shim.sh must accept --notices)
         type: boolean
@@ -180,7 +185,7 @@ jobs:
           retention-days: 7
 
   linux-x64-probe:
-    if: inputs.target == 'linux-x64' || (inputs.target == 'macos-arm64' && inputs.capture_item_http)
+    if: inputs.target == 'linux-x64' || (inputs.target == 'macos-arm64' && (inputs.capture_item_http || inputs.capture_patchbay_http))
     name: Build ${{ inputs.target }} runtime probe
     runs-on: ${{ inputs.target == 'macos-arm64' && 'macos-15' || 'ubuntu-24.04' }}
     timeout-minutes: 90
@@ -250,14 +255,16 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Set up Node for Item HTTP acceptance
-        if: inputs.capture_item_http
+      - name: Set up Node for installed HTTP acceptance
+        if: inputs.capture_item_http || inputs.capture_patchbay_http
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
 
-      - name: Build exact-source production dashboard for Item HTTP acceptance
-        if: inputs.capture_item_http
+      - name: Build exact-source production dashboard for installed HTTP acceptance
+        if: inputs.capture_item_http || inputs.capture_patchbay_http
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/probe-playwright-browsers
         working-directory: dashboard
         run: |
           corepack enable && corepack prepare pnpm@12.26.0 --activate
@@ -269,10 +276,31 @@ jobs:
             pnpm exec playwright install chromium
           fi
 
+      - name: Exercise A12 twice with independently installed server and dashboard
+        if: inputs.capture_patchbay_http
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          python3 scripts/patchbay-installed-acceptance.py \
+            --binary "$PROBE_OUT/main_eio.exe" \
+            --dashboard assets/dashboard --source-sha "$SOURCE_SHA" \
+            --browser-cache "$RUNNER_TEMP/probe-playwright-browsers" \
+            --output "$RUNNER_TEMP/patchbay-installed-acceptance"
+
+      - name: Upload A12 public evidence only
+        if: always() && inputs.capture_patchbay_http
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: a12-installed-${{ inputs.target }}-${{ github.sha }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/patchbay-installed-acceptance/evidence/
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Exercise isolated Item HTTP routes
         if: inputs.capture_item_http
         env:
           SOURCE_SHA: ${{ github.sha }}
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/probe-playwright-browsers
         run: |
           python3 scripts/item-http-acceptance.py \
             --binary "$PROBE_OUT/main_eio.exe" \

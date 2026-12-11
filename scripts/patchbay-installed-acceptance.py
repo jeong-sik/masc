@@ -1,0 +1,194 @@
+"""A12: two independent installed server/dashboard runs, without a live workspace.
+
+Invoked only by the existing Manual probe artifacts workflow. Browser checks
+are adapted from the original #58340 installed HTTP proof. No API is mocked.
+Only evidence/ is publishable; private/ contains disposable auth and logs.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+import time
+import urllib.request
+
+
+def require(condition, detail):
+    if not condition:
+        raise RuntimeError(detail)
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--binary', required=True, type=Path)
+parser.add_argument('--dashboard', required=True, type=Path)
+parser.add_argument('--source-sha', required=True)
+parser.add_argument('--browser-cache', required=True, type=Path)
+parser.add_argument('--output', required=True, type=Path)
+args = parser.parse_args()
+repo = Path(__file__).resolve().parents[1]
+output = args.output.resolve()
+output.mkdir(parents=True, exist_ok=False)
+private = output / 'private'
+private.mkdir(mode=0o700)
+evidence = output / 'evidence'
+evidence.mkdir()
+binary = args.binary.resolve()
+dashboard = args.dashboard.resolve()
+identity = json.loads((dashboard / '.build-identity.json').read_text())
+require(identity['schema'] == 'masc.dashboard-build.v1', 'unexpected dashboard identity schema')
+require(identity['source_commit'] == args.source_sha, 'dashboard commit differs')
+identities = set(re.findall(rb'MASC_SOURCE_IDENTITY=([0-9a-f]{40}/(?:clean|modified:[0-9a-f]{40}));', binary.read_bytes()))
+require(identities == {f'{args.source_sha}/clean'.encode()}, 'binary is not the exact clean source')
+# Refuse edited drivers: the evidence names the actual committed inputs.
+inputs = ['scripts/patchbay-installed-acceptance.py', 'dashboard/e2e/patchbay-installed.mjs',
+          'scripts/lib/install-dashboard-beside-binary.sh', 'test/fixtures/item-http/runtime.toml']
+manifest = {'source_sha': args.source_sha, 'binary_sha256': digest(binary),
+            'dashboard_identity': identity, 'inputs': {}, 'runs': [], 'passed': False}
+# This shell calls the production installer transaction, without building.
+install = r'''
+set -euo pipefail
+source "$1/scripts/lib/install-dashboard-beside-binary.sh"
+source_identity_of() { printf '%s/clean\n' "$("$1" build-commit)"; }
+workspace() { :; }
+lock_local_install_prefix "$3"
+install_server_and_dashboard "$2" "$3" "$4" workspace
+'''
+
+
+def save_manifest():
+    (evidence / 'acceptance.json').write_text(json.dumps(manifest, indent=2) + '\n')
+
+
+try:
+    for number in (1, 2):
+        run = private / f'run-{number}'
+        run.mkdir(mode=0o700)
+        home, workspace, prefix = run / 'home', run / 'workspace', run / 'prefix'
+        home.mkdir(mode=0o700)
+        workspace.mkdir()
+        env = {key: os.environ[key] for key in ('PATH', 'LANG', 'LC_ALL', 'LD_LIBRARY_PATH')
+               if key in os.environ}
+        for key, value in {'HOME': home, 'XDG_CONFIG_HOME': home / 'config',
+                           'XDG_CACHE_HOME': home / 'cache', 'XDG_DATA_HOME': home / 'data',
+                           'XDG_STATE_HOME': home / 'state', 'TMPDIR': run / 'tmp'}.items():
+            value.mkdir(parents=True, exist_ok=True)
+            env[key] = str(value)
+        env.update(MASC_BASE_PATH=str(workspace), MASC_HOST='127.0.0.1',
+                   MASC_KEEPER_AUTONOMOUS_ENABLED='0', MASC_OTEL_ENABLED='0',
+                   PLAYWRIGHT_BROWSERS_PATH=str(args.browser_cache.resolve()))
+        for relative in inputs:
+            committed = subprocess.check_output(['git', '-C', str(repo), 'show',
+                                                 f'{args.source_sha}:{relative}'], env=env)
+            require(committed == (repo / relative).read_bytes(), f'edited input: {relative}')
+            manifest['inputs'][relative] = hashlib.sha256(committed).hexdigest()
+        actual = subprocess.check_output([str(binary), 'build-commit'], env=env, text=True).strip()
+        require(actual == args.source_sha, 'binary build-commit differs')
+        with (run / 'install.log').open('wb') as log:
+            subprocess.run(['bash', '-c', install, 'patchbay-install', str(repo), str(dashboard),
+                            str(prefix), str(binary)], cwd=run, env=env, stdout=log,
+                           stderr=subprocess.STDOUT, check=True)
+        installed = prefix / 'masc'
+        require(digest(installed) == manifest['binary_sha256'], 'installed binary differs')
+        require(json.loads((prefix / 'assets/dashboard/.build-identity.json').read_text()) == identity,
+                'installed dashboard differs')
+        with (run / 'init.log').open('wb') as log:
+            subprocess.run([str(installed), 'init', '--config-only', '--base-path', str(workspace)],
+                           cwd=run, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
+        config = workspace / '.masc/config'
+        runtime = config / 'runtime.toml'
+        # Reuse the established HTTP fixture's inert loopback provider; no host credentials.
+        runtime.write_text((repo / 'test/fixtures/item-http/runtime.toml').read_text()
+                           + '\n[transport]\nhost = \"127.0.0.1\"\nhttps_port = 0\n'
+                           + '\n[autonomous]\nenabled = false\n[reactive]\nenabled = false\n')
+        # A UI configuration test has no running Keepers or connector declarations.
+        for keeper in (config / 'keepers').glob('*.toml'):
+            keeper.unlink()
+        env['MASC_CONFIG_BOOTSTRAP'] = 'skip'
+        result_dir = evidence / f'run-{number}'
+        result_dir.mkdir()
+        record = {'run': number, 'private_home': str(home), 'private_prefix': str(prefix),
+                  'isolated_environment': {key: env[key] for key in ('HOME', 'XDG_CONFIG_HOME',
+                      'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'TMPDIR')},
+                  'binary_sha256': digest(installed), 'server_exits': [], 'passed': False}
+        manifest['runs'].append(record)
+        save_manifest()
+        state = config / 'patchbay-state.json'
+        obsolete = b'{"version":2}\n'
+        for phase in ('preset', 'refusals'):
+            # Inject only while the original server is stopped. No racing writer.
+            if phase == 'refusals':
+                state.write_bytes(obsolete)
+                patch_dir = config / 'patches'
+                patch_dir.mkdir(exist_ok=True)
+                for index, source in enumerate(('schedule:probe.out.tick', 'connector:probe.out.received',
+                                                'domain:candle.out.paid', 'domain:artifacts.out.published')):
+                    (patch_dir / f'removed-{index}.toml').write_text(
+                        '[patch]\nname = "Removed grammar fixture"\nenabled = false\n'
+                        'operator_authority = false\n\n[[cables]]\nid = "removed"\n'
+                        f'from = "{source}"\nto = "keeper:fixture.in.inbox"\n'
+                        'wake = "now"\nwhen = "any"\nexclude_actor = false\n')
+            with socket.socket() as reservation:
+                reservation.bind(('127.0.0.1', 0))
+                port = reservation.getsockname()[1]
+            origin = f'http://127.0.0.1:{port}'
+            with (run / f'{phase}-server.log').open('wb') as log:
+                server = subprocess.Popen([str(installed), '--port', str(port), '--base-path', str(workspace)],
+                                          cwd=run, env=env, stdout=log, stderr=subprocess.STDOUT)
+                try:
+                    deadline = time.monotonic() + 120
+                    while True:
+                        require(server.poll() is None, 'owned server exited before readiness')
+                        observed = subprocess.run([str(installed), 'setup-server', '--base-path',
+                                                   str(workspace), '--port', str(port)],
+                                                  env=env, capture_output=True, text=True, timeout=30)
+                        owner = json.loads(observed.stdout)
+                        if owner.get('status') == 'same_workspace' and owner.get('server_pid') == server.pid:
+                            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                            try:
+                                with opener.open(origin + '/health/ready', timeout=2) as response:
+                                    if response.status == 200:
+                                        break
+                            except OSError:
+                                pass
+                        elif (owner.get('status') == 'owner_unannounced'
+                              and owner.get('server_pid') != server.pid):
+                            raise RuntimeError('unannounced listener is not the owned child')
+                        elif owner.get('status') not in (None, 'free', 'owner_unannounced'):
+                            raise RuntimeError('listener belongs to another process; no credentials sent')
+                        require(time.monotonic() < deadline, 'owned server readiness deadline exceeded')
+                        time.sleep(0.2)
+                    request = {'origin': origin, 'workspace': str(workspace), 'output': str(result_dir),
+                               'phase': phase, 'sourceSha': args.source_sha}
+                    subprocess.run(['node', str(repo / 'dashboard/e2e/patchbay-installed.mjs')],
+                                   input=json.dumps(request), text=True, cwd=run, env=env, check=True)
+                finally:
+                    if server.poll() is None:
+                        server.terminate()
+                        try:
+                            server.wait(timeout=30)
+                        except subprocess.TimeoutExpired:
+                            server.kill()
+                            server.wait()
+                    record['server_exits'].append({'phase': phase, 'code': server.returncode,
+                                                   'stopped': server.poll() is not None})
+                    save_manifest()
+                require(server.returncode == 0, 'server did not exit cleanly')
+            if phase == 'refusals':
+                require(state.read_bytes() == obsolete, 'v2 state was rewritten')
+                record['v2_bytes_unchanged'] = True
+                record['v2_sha256'] = digest(state)
+        record['passed'] = True
+        save_manifest()
+    manifest['passed'] = True
+except Exception as error:
+    manifest['error'] = str(error)
+    raise
+finally:
+    save_manifest()

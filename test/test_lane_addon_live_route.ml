@@ -1124,7 +1124,7 @@ let with_msx_program program f =
       let bios = match Lane.read_bios ~dir with
         | Ok bios -> bios | Error e -> fail (Lane.error_to_string e) in
       ok "load" (Lane.load ~ledger_dir:(Filename.concat dir "ledger") ~bios:(Lane.Present bios)
-        ~image:(Lane.Cartridge_file (Filename.concat dir "blank.rom")));
+        ~image:(Lane.Cartridge_file (Filename.concat dir "blank.rom")) ~sound_cartridge:None);
       f ()))
 
 let test_sound_route () =

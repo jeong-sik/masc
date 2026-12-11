@@ -4,7 +4,8 @@
     sound, across a restore, and under the waiting-sample bound (RFC §8,
     checks 3 to 6). Then MSX-MUSIC's ROM: with [cbios_music.rom] in the
     BIOS directory the machine shows it at slot 3-1, without it slot 3-1
-    is empty, and the YM2413 answers its ports either way. *)
+    is empty, and the YM2413 answers its ports either way. Last the
+    FM-PAC: a load that asks for it shows its BIOS in page 1 of slot 1. *)
 open Alcotest
 
 let require = function Ok value -> value | Error error -> fail (Msx_lane.error_to_string error)
@@ -26,12 +27,13 @@ let rom size code =
 let roms = [ rom 32768 tone_bios; rom 16384 []; rom 16384 [] ]
 let cartridge = rom 16384 []
 
-let with_loaded ?(roms = roms) ?music ?(cartridge = cartridge) run =
+let with_loaded ?(roms = roms) ?music ?fmpac ?sound_cartridge ?(cartridge = cartridge) run =
   let directory = Filename.temp_dir "masc-msx-sound-" "" in
   let write name bytes =
     Out_channel.with_open_bin (Filename.concat directory name) (fun channel -> output_string channel bytes) in
   List.iter2 write [ "cbios_main_msx2.rom"; "cbios_logo_msx2.rom"; "cbios_sub.rom" ] roms;
   Option.iter (write "cbios_music.rom") music;
+  Option.iter (write "fmpac.rom") fmpac;
   write "blank.rom" cartridge;
   Msx_lane.install_activity_observer (Some (fun () -> Machine_configuration.Enabled));
   let rec remove path =
@@ -45,7 +47,8 @@ let with_loaded ?(roms = roms) ?music ?(cartridge = cartridge) run =
     remove directory) (fun () ->
     let bios = require (Msx_lane.read_bios ~dir:directory) in
     ignore (require (Msx_lane.load ~ledger_dir:(Filename.concat directory "ledger")
-      ~bios:(Msx_lane.Present bios) ~image:(Msx_lane.Cartridge_file (Filename.concat directory "blank.rom"))));
+      ~bios:(Msx_lane.Present bios) ~image:(Msx_lane.Cartridge_file (Filename.concat directory "blank.rom"))
+      ~sound_cartridge));
     run directory)
 
 let observe () = match Msx_lane.live_with_sound () with
@@ -223,6 +226,31 @@ let test_a_peek_leaves_an_scc_cartridge_as_it_was () =
       ignore (signature ());
       check string "the machine after the peek is the machine before it" before (saved "after.json"))
 
+(* The FM-PAC answers in page 1 of slot 1. This boot ROM puts page 1 in
+   slot 1 (PPI port A = 0x04, the other pages in slot 0) and loops. The
+   FM-PAC BIOS is 16 KB of zeros with the signature software looks for at
+   0x4018, so bank 0 shows it there; no FM-BIOS byte is needed. *)
+let fmpac_roms = [ rom 32768 [ 0xf3; 0x3e; 0x04; 0xd3; 0xa8; 0x18; 0xfe ]; rom 16384 []; rom 16384 [] ]
+
+let fmpac_rom =
+  let bytes = Bytes.make 16384 '\000' in
+  Bytes.blit_string "PAC2OPLL" 0 bytes 0x18 8;
+  Bytes.to_string bytes
+
+let slot1 () = signature (), (require (Msx_lane.screen ())).Msx_lane.sound_cartridge
+
+(* fmpac.rom in the folder plugs nothing by itself: only the load that asks
+   for the FM-PAC gets one. *)
+let test_the_fmpac_a_load_asks_for_answers_in_slot_1 () =
+  let asked = with_loaded ~roms:fmpac_roms ~fmpac:fmpac_rom ~sound_cartridge:Msx_lane.Fm_pac
+      (fun _ -> slot1 ()) in
+  let not_asked = with_loaded ~roms:fmpac_roms ~fmpac:fmpac_rom (fun _ -> slot1 ()) in
+  check string "page 1 of slot 1 shows the FM-PAC's BIOS" (hex "PAC2OPLL") (fst asked);
+  check bool "and the observation names the FM-PAC" true (snd asked = Some Msx_lane.Fm_pac);
+  check string "a load that does not ask leaves slot 1 empty" (hex (String.make 8 '\255'))
+    (fst not_asked);
+  check bool "and names no sound cartridge" true (snd not_asked = None)
+
 let () = run "MSX machine sound" ["clips", [
   test_case "three moves follow on as the core plays them" `Quick
     test_three_moves_follow_on_as_the_core_plays_them;
@@ -236,4 +264,7 @@ let () = run "MSX machine sound" ["clips", [
   test_case "a music ROM the core would not take is refused" `Quick
     test_a_music_rom_the_core_would_not_take_is_refused;
   test_case "a peek leaves an SCC cartridge as it was" `Quick
-    test_a_peek_leaves_an_scc_cartridge_as_it_was]]
+    test_a_peek_leaves_an_scc_cartridge_as_it_was];
+  "FM-PAC", [
+  test_case "the FM-PAC a load asks for answers in slot 1" `Quick
+    test_the_fmpac_a_load_asks_for_answers_in_slot_1]]

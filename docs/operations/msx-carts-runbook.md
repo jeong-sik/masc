@@ -5,8 +5,16 @@ can load.
 
 ## Where they live
 
-The MSX Add-on worker owns the inventory. Its named volume is mounted at
-`/state`, and the images sit in `/state/.masc/msx/carts/`. `masc_msx_meta` with
+The MSX Add-on worker owns the inventory. Every folder below sits in the
+worker's own state directory, the one its `--base-path` names. That is `/state`
+in the container, where the Add-on's named volume is mounted. A worker run as a
+host process gets a private directory below the Lane store instead, as "Run a
+machine as a host process" in
+[MSX and DOS Add-on state](../guides/machine-addon-state.md) describes. It is
+never the operator's workspace `.masc/`: a file put there is not seen. Below,
+`/state` stands for that directory.
+
+The images sit in `/state/.masc/msx/carts/`. `masc_msx_meta` with
 `include_inventory=true` lists them as `inventory.carts`. A Keeper passes one
 of those names (with or without `.rom`) as `cart` to `masc_msx_load`; a path is
 refused.
@@ -16,8 +24,8 @@ operator places the files in the Add-on's volume, following "Provision or
 transfer state" in [MSX and DOS Add-on state](../guides/machine-addon-state.md).
 
 The C-BIOS ROMs the machine boots from are separate. The worker takes them from
-the `roms_dir` argument, else from `MSX_ROMS`, else from
-`/state/.masc/msx/bios/` when it holds `cbios_main_msx2.rom`. The directory must
+the `roms_dir` argument, else from `MSX_ROMS`, else from `/state/.masc/msx/bios/`
+in its state directory when that holds `cbios_main_msx2.rom`. The directory must
 hold all three (`cbios_main_msx2.rom`, `cbios_logo_msx2.rom`, `cbios_sub.rom`);
 a load names the first one missing and refuses. With no source at all the load
 is refused too, naming the three ROMs: a cartridge or disk never starts on a
@@ -31,6 +39,37 @@ and one that calls the FM-BIOS does not. Without the file the machine boots as
 it did before: the ports still reach the YM2413, but software that checks for
 the signature finds no FM. A `cbios_music.rom` that is not a power of two up
 to 16 KB is refused by name; the load never falls back to a machine without it.
+
+## FM-PAC
+
+`masc_msx_load` with `"sound_cartridge":"fmpac"` plugs an FM-PAC into slot 1
+at power-on, beside the game in slot 2 or the disk in the drive. The FM-PAC
+carries a YM2413, its FM-BIOS and 8 KB of SRAM. Software that looks for the
+"PAC2OPLL" signature reads it from the image in slot 1, and the FM-BIOS it
+calls is the one in that image.
+
+The FM-BIOS is the FM-PAC's own ROM; C-BIOS has none. The operator puts that
+image in the same directory as the C-BIOS ROMs, named `fmpac.rom`. It must be
+16, 32 or 64 KB.
+
+- A load that asks for the FM-PAC without `fmpac.rom` is refused, naming the
+  file and the directory.
+- An `fmpac.rom` of another size is refused by name on every load, whether the
+  load asks for the FM-PAC or not. A load reads the whole BIOS folder, so a
+  broken file shows on the next load, not on the first one that asks for the
+  FM-PAC. Remove or replace the file.
+- A symlinked `fmpac.rom` in the `roms_dir` folder or in `bios/` is refused on
+  every load too, as any symlinked BIOS file there is. In the folder
+  `MSX_ROMS` names, the link is followed; one that points nowhere is refused
+  by name.
+- A load that does not ask leaves slot 1 empty, even with `fmpac.rom` present.
+
+The observation names the plugged cartridge under `sound_cartridge` (`fmpac`
+or null). A checkpoint keeps the FM-PAC with its SRAM, and a restore brings
+them back. A new load starts the SRAM blank.
+
+The SCC and SCC+ sound cartridges are not offered. The core keeps them in
+slot 2, which the game cartridge or the disk interface already holds.
 
 ## What the machine accepts
 

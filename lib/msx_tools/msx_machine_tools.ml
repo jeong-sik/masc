@@ -47,6 +47,10 @@ let observation_fields ?(sprites = false) (o : Msx_lane.observation) =
   ; ("halted", `Bool o.halted)
   ; ("cartridge", match o.cartridge with Some c -> `String c | None -> `Null)
   ; ("disk", match o.disk with Some d -> `String d | None -> `Null)
+  ; ( "sound_cartridge"
+    , match o.sound_cartridge with
+      | Some c -> `String (Msx_lane.sound_cartridge_to_string c)
+      | None -> `Null )
   ; ("screen_text", `String o.screen_text)
   ; ("screen_view", `String o.screen_view)
   ; ("tiles", `List (List.map (fun row -> `String row) o.tiles))
@@ -98,10 +102,11 @@ let of_lane ?(extra = []) ?sprites ?metadata ~tool_name ~start_time
       (Msx_lane.error_to_string e)
 ;;
 
-(* The lane's files live under <.masc>/msx: the ledger, and the two
-   inventories an operator fills by hand — bios/ with the C-BIOS triple (and
-   MSX-MUSIC's ROM when the operator has it) and carts/ with game images.
-   Names in [cart] resolve in carts/, so a Keeper never needs a host path. *)
+(* The lane's files live under <.masc>/msx of the worker's own base path:
+   the ledger, and the two inventories an operator fills by hand — bios/
+   with the C-BIOS triple (and MSX-MUSIC's ROM and the FM-PAC's BIOS when
+   the operator has them) and carts/ with game images. Names in [cart]
+   resolve in carts/, so a Keeper never needs a host path. *)
 let msx_dir ~base_path = Filename.concat (Common.masc_dir_from_base_path ~base_path) Common.msx_dirname
 let carts_dir ~base_path = Filename.concat (msx_dir ~base_path) "carts"
 let bios_dir ~base_path = Filename.concat (msx_dir ~base_path) "bios"
@@ -154,7 +159,7 @@ let resolve_roms_dir ~base_path args =
     | Some dir when dir <> "" -> Env dir
     | Some _ | None ->
       let dir = bios_dir ~base_path in
-      if Sys.file_exists (Filename.concat dir "cbios_main_msx2.rom") then Inventory dir
+      if Sys.file_exists (Filename.concat dir Msx_lane.main_rom_file) then Inventory dir
       else None_available)
   | dir -> Argument dir
 ;;
@@ -210,8 +215,8 @@ let authorized_argument_roms_dir ~base_path dir =
               dir base_path))
     else
       (* Every file the lane reads from the directory, the optional
-         MSX-MUSIC ROM included: a link out of it is refused whichever one
-         it is. *)
+         MSX-MUSIC ROM and FM-PAC BIOS included: a link out of it is refused
+         whichever one it is. *)
       let symlink_escape =
         List.find_opt
           (fun name ->
@@ -355,30 +360,45 @@ let handle_load ?(after_load = fun () -> ()) ~relay ~tool_name
      | Error _ -> ());
     Result.map (fun (l : Msx_lane.loaded) -> l.Msx_lane.observation) loaded
   in
-  (* The lane names the ROMs it lacks; this adds where an operator puts them. *)
-  let explain_missing_bios = function
+  (* The lane names the ROM it lacks; this adds where an operator puts it.
+     With no source at all, the C-BIOS can come from any of three places.
+     With a source, the BIOS is there and the folder it named lacks the
+     FM-PAC's BIOS. *)
+  let explain_missing_bios source = function
     | Error (Msx_lane.Dependency_unavailable message) ->
-      Error (Msx_lane.Dependency_unavailable
-        (Printf.sprintf "%s. Pass roms_dir, set MSX_ROMS, or put them in %s" message
-           (bios_dir ~base_path)))
+      let where =
+        match source with
+        | None_available ->
+          Printf.sprintf "Pass roms_dir, set MSX_ROMS, or put them in %s" (bios_dir ~base_path)
+        | Argument dir | Env dir | Inventory dir -> Printf.sprintf "Put it in %s" dir
+      in
+      Error (Msx_lane.Dependency_unavailable (Printf.sprintf "%s. %s" message where))
     | Ok _ | Error ( Msx_lane.Activity_disabled | Msx_lane.Activity_unobserved
                    | Msx_lane.No_machine | Msx_lane.Invalid_request _
                    | Msx_lane.Effect_unknown _ | Msx_lane.Unreadable _ ) as other -> other
   in
-  let boot image =
-    match resolve_roms_dir ~base_path args |> bios_of_source ~base_path with
+  let boot ~sound_cartridge image =
+    let source = resolve_roms_dir ~base_path args in
+    match bios_of_source ~base_path source with
     | Error e -> of_lane ~tool_name ~start_time (Error e)
     | Ok bios ->
       of_lane ~tool_name ~start_time
         (relayed
-           (explain_missing_bios
-              (Msx_lane.load ~ledger_dir:(msx_dir ~base_path) ~bios ~image)))
+           (explain_missing_bios source
+              (Msx_lane.load ~ledger_dir:(msx_dir ~base_path) ~bios ~image ~sound_cartridge)))
   in
-  match media with
-  | Some (Error message) -> reject ~tool_name ~start_time message
-  | Some (Ok path) when is_dsk_path path -> boot (Msx_lane.Disk_file path)
-  | Some (Ok path) -> boot (Msx_lane.Cartridge_file path)
-  | None ->
+  (* The closed choice goes past this point; the text stops here. *)
+  let sound_cartridge =
+    match get_string_opt args "sound_cartridge" with
+    | None -> Ok None
+    | Some name -> Result.map Option.some (Msx_lane.sound_cartridge_of_string name)
+  in
+  match media, sound_cartridge with
+  | Some (Error message), _ | _, Error message -> reject ~tool_name ~start_time message
+  | Some (Ok path), Ok sound_cartridge when is_dsk_path path ->
+    boot ~sound_cartridge (Msx_lane.Disk_file path)
+  | Some (Ok path), Ok sound_cartridge -> boot ~sound_cartridge (Msx_lane.Cartridge_file path)
+  | None, Ok _ ->
     (* A load replaces the running machine and truncates its input ledger, so
        it never runs without something to load. The inventory is read through
        masc_msx_meta, which changes nothing. *)

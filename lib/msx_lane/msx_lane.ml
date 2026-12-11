@@ -7,6 +7,23 @@ type key = Msx.key
 
 type sprite = { index : int; x : int; y : int; pattern : int; color : int }
 
+type sound_cartridge = Fm_pac [@@deriving enumerate]
+
+let sound_cartridge_to_string = function Fm_pac -> "fmpac"
+
+let sound_cartridge_of_string text =
+  match
+    List.find_opt
+      (fun cartridge -> String.equal (sound_cartridge_to_string cartridge) text)
+      all_of_sound_cartridge
+  with
+  | Some cartridge -> Ok cartridge
+  | None ->
+    Error
+      (Printf.sprintf "unknown sound cartridge %S: use %s" text
+         (String.concat ", " (List.map sound_cartridge_to_string all_of_sound_cartridge)))
+;;
+
 type observation = {
   frame : int;
   mode : Msx.display_mode;
@@ -18,6 +35,7 @@ type observation = {
   sprites : sprite list;
   cartridge : string option;
   disk : string option;
+  sound_cartridge : sound_cartridge option;
 }
 
 type entry = { at_frame : int; who : string; key_name : string; down : bool }
@@ -64,15 +82,44 @@ let boot_frames = 45
    takes the replay -- the path a loader runs to its title screen on. *)
 let disk_boot_frames = 720
 
-(* C-BIOS file names, in the order Msx.create wants them: main, logo, sub. *)
-let bios_files = [ "cbios_main_msx2.rom"; "cbios_logo_msx2.rom"; "cbios_sub.rom" ]
+(* Every file [read_bios] reads from a BIOS directory, each spelled once in
+   [bios_file_name]. The reads, the refusal that names a missing ROM and the
+   tool's symlink check ([bios_file_names]) all go through it, and
+   [all_of_bios_file] lists every constructor, so a file the lane reads cannot
+   be left out of the check. The three C-BIOS ROMs come first, in the order
+   Msx.create wants them. *)
+type bios_file =
+  | Main_rom
+  | Logo_rom
+  | Sub_rom
+  | Music_rom_file
+      (* C-BIOS's MSX-MUSIC ROM. The core mounts it fourth, at slot 3-1 page 1,
+         where software looks for "APRLOPLL" at 0x4018. A BIOS directory may
+         lack it: installs before this file was read hold the three above. *)
+  | Fmpac_rom_file
+      (* The operator's FM-PAC BIOS, for a load that asks for the FM-PAC.
+         Panasoft's FM-BIOS is copyrighted: neither the core nor masc ships
+         one. *)
+[@@deriving enumerate]
 
-(* C-BIOS's MSX-MUSIC ROM. The core mounts it fourth, at slot 3-1 page 1,
-   where software looks for "APRLOPLL" at 0x4018. A BIOS directory may lack
-   it: installs before this file was read hold the three above. *)
-let music_rom_file = "cbios_music.rom"
+let bios_file_name = function
+  | Main_rom -> "cbios_main_msx2.rom"
+  | Logo_rom -> "cbios_logo_msx2.rom"
+  | Sub_rom -> "cbios_sub.rom"
+  | Music_rom_file -> "cbios_music.rom"
+  | Fmpac_rom_file -> "fmpac.rom"
+;;
 
-let bios_file_names = bios_files @ [ music_rom_file ]
+(* A directory without one of these is no BIOS. The other two are read when
+   the directory holds them. *)
+let required_bios_file = function
+  | Main_rom | Logo_rom | Sub_rom -> true
+  | Music_rom_file | Fmpac_rom_file -> false
+;;
+
+let required_bios_files = List.filter required_bios_file all_of_bios_file
+let main_rom_file = bios_file_name Main_rom
+let bios_file_names = List.map bios_file_name all_of_bios_file
 
 let key_of_string s : (key, string) result =
   match String.lowercase_ascii s with
@@ -320,6 +367,16 @@ let is_bitmap_mode (mode : Msx.display_mode) =
     -> false
 ;;
 
+(* Read from the machine, not kept beside it: the core's save state carries
+   slot 1 (format v12), so a restored checkpoint and the copy a disk change
+   runs on name what they hold, however the machine was made. A PAC is SRAM,
+   not sound, and the lane never plugs one. *)
+let sound_cartridge_of_machine m =
+  match Msx.slot1 m with
+  | Msx.Fmpac_slot1 _ -> Some Fm_pac
+  | Msx.Pac_slot1 _ | Msx.Empty_slot1 -> None
+;;
+
 let observe st =
   let mode = Msx.display_mode st.m in
   { frame = st.frame
@@ -331,6 +388,7 @@ let observe st =
   ; sprites = sprites_of st.m mode
   ; cartridge = st.cart
   ; disk = st.disk
+  ; sound_cartridge = sound_cartridge_of_machine st.m
   ; screen_view =
       (let w, h, rgb = rendered_pixels st in
        ascii_view rgb ~w ~h)
@@ -387,7 +445,14 @@ type msx_music =
   | Music_rom of music_rom
   | No_music_rom
 
-type bios_roms = { main : string; logo : string; sub : string; music : msx_music }
+type fmpac_rom = string
+
+type fmpac_bios =
+  | Fmpac_rom of fmpac_rom
+  | No_fmpac_rom
+
+type bios_roms =
+  { main : string; logo : string; sub : string; music : msx_music; fmpac : fmpac_bios }
 
 type bios =
   | Present of bios_roms
@@ -401,21 +466,30 @@ type image =
    raises otherwise (Msx.create_with); a smaller one repeats over the page. *)
 let music_rom_max_bytes = 16384
 
-(* No [cbios_music.rom] is a machine without the ROM, as before the lane read
-   it. A file that is there and that the core would not take is refused,
-   never a machine without it; the core asks nothing of the ROM but its
-   size. A link that points nowhere is there too: it fails the read. *)
-let read_music ~dir =
-  let path = Filename.concat dir music_rom_file in
+let bios_path ~dir file = Filename.concat dir (bios_file_name file)
+
+(* An optional BIOS file that is not there is [None]: a machine without it,
+   as before the lane read it. A link that points nowhere is there too: it
+   fails the read. *)
+let read_optional_bios_file path =
   let present =
     match Unix.lstat path with
     | (_ : Unix.stats) -> true
     | exception Unix.Unix_error (Unix.ENOENT, _, _) -> false
     | exception Unix.Unix_error _ -> true
   in
-  if not present then Ok No_music_rom
-  else
-    let* bytes = read_file_result path in
+  if not present then Ok None
+  else Result.map Option.some (read_file_result path)
+;;
+
+(* A file that is there and that the core would not take is refused, never a
+   machine without it; the core asks nothing of the ROM but its size. *)
+let read_music ~dir =
+  let path = bios_path ~dir Music_rom_file in
+  let* bytes = read_optional_bios_file path in
+  match bytes with
+  | None -> Ok No_music_rom
+  | Some bytes ->
     let size = String.length bytes in
     if size > 0 && size <= music_rom_max_bytes && size land (size - 1) = 0
     then Ok (Music_rom bytes)
@@ -426,20 +500,38 @@ let read_music ~dir =
               path size music_rom_max_bytes))
 ;;
 
+(* The core is the judge of an FM-PAC ROM: [Fmpac.create] takes 16, 32 or
+   64 KB and names the size otherwise. Asking it here refuses a ROM it would
+   not take by its file name, on every load, the way a bad MSX-MUSIC ROM is
+   refused; the cartridge each load plugs is made afresh from the bytes. *)
+let read_fmpac ~dir =
+  let path = bios_path ~dir Fmpac_rom_file in
+  let* bytes = read_optional_bios_file path in
+  match bytes with
+  | None -> Ok No_fmpac_rom
+  | Some bytes ->
+    (match Fmpac.create (Bytes.of_string bytes) with
+     | Ok (_ : Fmpac.t) -> Ok (Fmpac_rom bytes)
+     | Error message -> Error (Unreadable (Printf.sprintf "%s: %s" path message)))
+;;
+
 (* A directory must hold the whole C-BIOS triple -- a missing logo or sub ROM
    used to board as an empty string and the machine booted with a hole in it,
    which is no evidence of anything. The first file that is not there names
    the refusal. *)
 let read_bios ~dir =
-  match List.find_opt (fun f -> not (Sys.file_exists (Filename.concat dir f))) bios_files with
-  | Some missing -> Error (Unreadable (Printf.sprintf "no %s in %s" missing dir))
+  match
+    List.find_opt (fun file -> not (Sys.file_exists (bios_path ~dir file))) required_bios_files
+  with
+  | Some missing -> Error (Unreadable (Printf.sprintf "no %s in %s" (bios_file_name missing) dir))
   | None ->
-    let read f = read_file_result (Filename.concat dir f) in
-    let* main = read "cbios_main_msx2.rom" in
-    let* logo = read "cbios_logo_msx2.rom" in
-    let* sub = read "cbios_sub.rom" in
+    let read file = read_file_result (bios_path ~dir file) in
+    let* main = read Main_rom in
+    let* logo = read Logo_rom in
+    let* sub = read Sub_rom in
     let* music = read_music ~dir in
-    Ok { main; logo; sub; music }
+    let* fmpac = read_fmpac ~dir in
+    Ok { main; logo; sub; music; fmpac }
 ;;
 
 let load_cart = function
@@ -576,10 +668,21 @@ let seal_sound (r : recorder) ~count =
     clip
 ;;
 
+(* An FM-PAC with blank SRAM, from bytes [read_fmpac] already had the core
+   accept. Each load gets its own: the core shares the cartridge with the
+   machine it is plugged into. *)
+let fmpac_cartridge rom =
+  match Fmpac.create (Bytes.of_string rom) with
+  | Ok cartridge -> cartridge
+  | Error message ->
+    invalid_arg ("Msx_lane: read_fmpac accepted an FM-PAC ROM the core refuses: " ^ message)
+;;
+
 (* The machine installs from a BIOS (three or four ROMs, or none for a bare
-   machine) and at most one image. A disk wins over a cartridge in the old
-   call shape; the image type carries only one, so that rule is gone. *)
-let install ~ledger_dir ~roms ~cart_path ~disk_path =
+   machine), at most one image in slot 2 or the drive, and at most an FM-PAC
+   in slot 1. A disk wins over a cartridge in the old call shape; the image
+   type carries only one, so that rule is gone. *)
+let install ~ledger_dir ~roms ~fmpac ~cart_path ~disk_path =
   locked (fun () ->
     (* Read under the lock the load commits under: two loads that serialise
        here see the machine each one replaced, not the one both started
@@ -589,6 +692,11 @@ let install ~ledger_dir ~roms ~cart_path ~disk_path =
     | Error e, _ | _, Error e -> Error e
     | Ok cart, Ok disk ->
       let m = Msx.create ~machine:{ Msx.ram_kb = 512; vram_kb = 128; roms } in
+      (* Plugged at power-on, as openMSX plugs an extension, so the C-BIOS
+         slot scan finds the FM-BIOS during the boot. Slot 1 is the FM-PAC's
+         alone: the cartridge and the disk interface ROM both sit in slot 2,
+         so it goes with either. *)
+      Option.iter (fun rom -> Msx.insert_fmpac m (fmpac_cartridge rom)) fmpac;
       (* Before the boot runs, so the first clip holds the boot's sound. *)
       let sound = start_sound m in
       (* A disk wins over a cartridge: the image boots through the warm-up
@@ -637,18 +745,26 @@ let install ~ledger_dir ~roms ~cart_path ~disk_path =
            ; transition = { before; after = medium_of (Some st) } })
 ;;
 
+let image_name = function Cartridge_file path | Disk_file path -> Filename.basename path
+
 let bios_missing_message image =
-  let name = match image with Cartridge_file path | Disk_file path -> Filename.basename path in
   Printf.sprintf
     "no C-BIOS is available, so %s cannot boot: it needs %s"
-    name (String.concat ", " bios_files)
+    (image_name image)
+    (String.concat ", " (List.map bios_file_name required_bios_files))
 ;;
 
-let load ~ledger_dir ~bios ~image =
+let fmpac_missing_message image =
+  Printf.sprintf
+    "%s cannot boot with the FM-PAC: the BIOS folder has no %s, the FM-PAC's own BIOS image"
+    (image_name image) (bios_file_name Fmpac_rom_file)
+;;
+
+let load ~ledger_dir ~bios ~image ~sound_cartridge =
   let* () = require_activity () in
   match bios with
   | Absent -> Error (Dependency_unavailable (bios_missing_message image))
-  | Present { main; logo; sub; music } ->
+  | Present { main; logo; sub; music; fmpac } ->
     (* Msx.create builds MSX-MUSIC in: ports 0x7C/0x7D reach its YM2413 with
        or without the ROM, and a fourth ROM sits at slot 3-1 page 1. *)
     let roms =
@@ -656,15 +772,23 @@ let load ~ledger_dir ~bios ~image =
       | Music_rom rom -> [ main; logo; sub; rom ]
       | No_music_rom -> [ main; logo; sub ]
     in
+    let slot1 =
+      match sound_cartridge, fmpac with
+      | None, (Fmpac_rom _ | No_fmpac_rom) -> Ok None
+      | Some Fm_pac, Fmpac_rom rom -> Ok (Some rom)
+      | Some Fm_pac, No_fmpac_rom -> Error (Dependency_unavailable (fmpac_missing_message image))
+    in
+    let* fmpac = slot1 in
     (match image with
-     | Cartridge_file path -> install ~ledger_dir ~roms ~cart_path:(Some path) ~disk_path:None
-     | Disk_file path -> install ~ledger_dir ~roms ~cart_path:None ~disk_path:(Some path))
+     | Cartridge_file path ->
+       install ~ledger_dir ~roms ~fmpac ~cart_path:(Some path) ~disk_path:None
+     | Disk_file path -> install ~ledger_dir ~roms ~fmpac ~cart_path:None ~disk_path:(Some path))
 ;;
 
 module For_testing = struct
   let load_bare_machine ~ledger_dir =
     let* () = require_activity () in
-    install ~ledger_dir ~roms:[] ~cart_path:None ~disk_path:None
+    install ~ledger_dir ~roms:[] ~fmpac:None ~cart_path:None ~disk_path:None
   ;;
 end
 

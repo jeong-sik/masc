@@ -56,7 +56,8 @@ let blank_bios =
     { Msx_lane.main = String.make 32768 '\000'
     ; logo = String.make 16384 '\000'
     ; sub = String.make 16384 '\000'
-    ; music = Msx_lane.No_music_rom }
+    ; music = Msx_lane.No_music_rom
+    ; fmpac = Msx_lane.No_fmpac_rom }
 ;;
 
 (* The same BIOS as files, for a tool call that names roms_dir. *)
@@ -73,7 +74,7 @@ let blank_bios_dir base_path =
 ;;
 
 let load_blank_bios_image ~ledger_dir image =
-  Msx_lane.load ~ledger_dir ~bios:blank_bios ~image
+  Msx_lane.load ~ledger_dir ~bios:blank_bios ~image ~sound_cartridge:None
 ;;
 
 (* Boot an image with the BIOS that [roms_dir] holds. *)
@@ -81,7 +82,7 @@ let load_image ~ledger_dir ~roms_dir image =
   match Msx_lane.read_bios ~dir:roms_dir with
   | Error e -> Error e
   | Ok triple ->
-    Msx_lane.load ~ledger_dir ~bios:(Msx_lane.Present triple) ~image
+    Msx_lane.load ~ledger_dir ~bios:(Msx_lane.Present triple) ~image ~sound_cartridge:None
 ;;
 
 (* A machine for the tests that exercise something other than load. The load
@@ -462,6 +463,82 @@ let test_inventory () =
      has "hero.rom" && has "big")
 ;;
 
+(* The FM-PAC's BIOS is the operator's fmpac.rom beside the C-BIOS. A load
+   that asks for the FM-PAC plugs one only from a file the core takes, and
+   the machine keeps it through a checkpoint and a disk swap. MSX has no
+   autosave, so those are the only ways a machine outlives its load. A
+   folder without the file
+   refuses that load, naming the file and the folder; a file of the wrong
+   size refuses every load by its name. No refusal replaces the machine. *)
+let test_load_plugs_the_fmpac_only_from_a_usable_bios () =
+  with_workspace @@ fun base_path ->
+  Fs_compat.mkdir_p (carts_dir base_path);
+  write_cart (carts_dir base_path) "hero.rom" (String.make 0x4000 '\000');
+  let roms_dir = blank_bios_dir base_path in
+  let write_fmpac size = write_cart roms_dir "fmpac.rom" (String.make size '\000') in
+  let call name args = dispatch ~base_path name args in
+  let load extra =
+    call "masc_msx_load" ([ ("roms_dir", `String roms_dir); ("cart", `String "hero") ] @ extra) in
+  let fmpac = [ ("sound_cartridge", `String "fmpac") ] in
+  let sound_cartridge r =
+    match member "sound_cartridge" (Tool_result.data r) with
+    | Some (`String name) -> Some name
+    | _ -> None in
+  let failure_class r =
+    Option.map Tool_result.tool_failure_class_to_string (Tool_result.failure_class r) in
+  let contains ~needle haystack =
+    let n = String.length needle and h = String.length haystack in
+    let rec go i = i + n <= h && (String.sub haystack i n = needle || go (i + 1)) in
+    go 0 in
+  let r = load fmpac in
+  check (option string) "asking without fmpac.rom is a missing dependency"
+    (Some (Tool_result.tool_failure_class_to_string Tool_result.Dependency_unavailable))
+    (failure_class r);
+  check bool "it took no effect" true (took_no_effect r);
+  check bool "it names the file and the folder" true
+    (contains ~needle:"fmpac.rom" (Tool_result.message r)
+     && contains ~needle:roms_dir (Tool_result.message r));
+  check bool "no machine was started" true (Option.is_none (Msx_lane.frame ()));
+  check bool "a sound cartridge the lane does not know is refused" true
+    (rejected (load [ ("sound_cartridge", `String "scc") ]));
+  let r = load [] in
+  check bool "a load that does not ask boots" true (is_completed r);
+  check (option string) "with slot 1 empty" None (sound_cartridge r);
+  write_fmpac 0x4000;
+  let r = load fmpac in
+  check bool "with fmpac.rom the load boots" true (is_completed r);
+  check (option string) "with the FM-PAC in slot 1" (Some "fmpac") (sound_cartridge r);
+  check bool "the checkpoint is saved" true
+    (is_completed (call "masc_msx_save" [ ("slot", `String "fmpac") ]));
+  ignore (call "masc_msx_eject" [] : Tool_result.result);
+  let r = call "masc_msx_restore" [ ("slot", `String "fmpac") ] in
+  check bool "the checkpoint restores" true (is_completed r);
+  check (option string) "with the FM-PAC still in slot 1" (Some "fmpac") (sound_cartridge r);
+  (* A disk swap copies the machine and keeps the outgoing one as a backup
+     checkpoint; the FM-PAC stays in both. *)
+  List.iter (fun name -> write_cart (carts_dir base_path) name (String.make (720 * 1024) '\xf9'))
+    [ "war.dsk"; "peace.dsk" ];
+  let r = call "masc_msx_load"
+      ([ ("roms_dir", `String roms_dir); ("cart", `String "war.dsk") ] @ fmpac) in
+  check (option string) "a disk boots with the FM-PAC" (Some "fmpac") (sound_cartridge r);
+  let r = call "masc_msx_change_disk" [ ("disk", `String "peace.dsk") ] in
+  check bool "the disk swaps" true (is_completed r);
+  check (option string) "the swapped machine keeps the FM-PAC" (Some "fmpac") (sound_cartridge r);
+  ignore (call "masc_msx_eject" [] : Tool_result.result);
+  let r = call "masc_msx_restore" [ ("slot", `String "before-disk-change") ] in
+  check bool "the disk-change backup restores" true (is_completed r);
+  check (option string) "with the FM-PAC" (Some "fmpac") (sound_cartridge r);
+  let restored = incarnation () in
+  write_fmpac 0x3000;
+  let r = load [] in
+  check (option string) "a 12 KB fmpac.rom fails the read"
+    (Some (Tool_result.tool_failure_class_to_string Tool_result.Runtime_failure))
+    (failure_class r);
+  check bool "on a load that does not ask, naming the file" true
+    (took_no_effect r && contains ~needle:"fmpac.rom" (Tool_result.message r));
+  check string "the restored machine is left alone" restored (incarnation ())
+;;
+
 (* A cartridge or disk loaded with no C-BIOS used to "succeed": the machine ran
    blind, the screen stayed black, and step and press changed nothing. With no
    BIOS in any source the load is now refused as a missing dependency that names
@@ -506,7 +583,7 @@ let test_lane_boot_needs_a_bios_value () =
   let cart = Filename.concat base_path "hero.rom" in
   Out_channel.with_open_bin cart (fun oc -> output_string oc (String.make 0x4000 '\000'));
   List.iter (fun (label, image) ->
-    match Msx_lane.load ~ledger_dir ~bios:Msx_lane.Absent ~image with
+    match Msx_lane.load ~ledger_dir ~bios:Msx_lane.Absent ~image ~sound_cartridge:None with
     | Error (Msx_lane.Dependency_unavailable message) ->
       check bool (label ^ " names the main ROM") true
         (let needle = "cbios_main_msx2.rom" in
@@ -1650,7 +1727,7 @@ let test_load_file_failures_are_typed () =
   with_workspace @@ fun base_path ->
   let ledger_dir = Filename.concat base_path "ledger" in
   let load ?(ledger_dir = ledger_dir) image =
-    Msx_lane.load ~ledger_dir ~bios:blank_bios ~image in
+    Msx_lane.load ~ledger_dir ~bios:blank_bios ~image ~sound_cartridge:None in
   (match Msx_lane.For_testing.load_bare_machine ~ledger_dir with
    | Ok _ -> ()
    | Error e -> fail (Msx_lane.error_to_string e));
@@ -1676,7 +1753,7 @@ let test_load_file_failures_are_typed () =
 let test_missing_media_path_is_the_callers_argument () =
   with_workspace @@ fun base_path ->
   let ledger_dir = Filename.concat base_path "ledger" in
-  let load image = Msx_lane.load ~ledger_dir ~bios:blank_bios ~image in
+  let load image = Msx_lane.load ~ledger_dir ~bios:blank_bios ~image ~sound_cartridge:None in
   let missing label = function
     | Error (Msx_lane.Invalid_request _) -> ()
     | Error _ -> fail (label ^ ": not Invalid_request")
@@ -1926,6 +2003,8 @@ let () =
         ; test_case "a cart is a name, never a path" `Quick test_cart_is_a_name_never_a_path
         ; test_case "a load without media changes nothing" `Quick test_load_without_media_changes_nothing
         ; test_case "an image without a BIOS is refused" `Quick test_image_without_bios_is_refused
+        ; test_case "load plugs the FM-PAC only from a usable BIOS" `Quick
+            test_load_plugs_the_fmpac_only_from_a_usable_bios
         ; test_case "the lane boots an image only with a BIOS value" `Quick test_lane_boot_needs_a_bios_value
         ; test_case "arcade relay posts once per medium change" `Quick
             test_arcade_relay_posts_once_per_medium_change

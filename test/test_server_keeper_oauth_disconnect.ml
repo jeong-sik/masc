@@ -346,6 +346,7 @@ let test_disconnect_revokes_with_the_logins_client_and_forgets_it () =
             (fun ~deadline:_ ~url:_ ~headers:_ ~body:_ ->
               Alcotest.fail "disconnect reached the MCP server")
         }
+    ; endpoint_post = (fun _ -> Alcotest.fail "reached a Remote_ssh endpoint")
     ; token_post = (fun ~url ~headers:_ ~body ->
           revoked := (url, body) :: !revoked;
           Ok (200, "{}"))
@@ -408,6 +409,7 @@ let test_disconnect_sends_no_revoke_without_the_logins_client () =
               (fun ~deadline:_ ~url:_ ~headers:_ ~body:_ ->
                 Alcotest.fail "disconnect reached the MCP server")
           }
+      ; endpoint_post = (fun _ -> Alcotest.fail "reached a Remote_ssh endpoint")
       ; token_post = (fun ~url:_ ~headers:_ ~body:_ ->
             incr posted;
             Ok (200, "{}"))
@@ -651,6 +653,7 @@ let test_a_login_names_the_callback_its_provider_accepts () =
             (fun ~deadline:_ ~url:_ ~headers:_ ~body:_ ->
               Alcotest.fail "a login start reached the MCP server")
         }
+    ; endpoint_post = (fun _ -> Alcotest.fail "reached a Remote_ssh endpoint")
     ; token_post = (fun ~url:_ ~headers:_ ~body:_ -> Alcotest.fail "a login start redeemed a token")
     ; discover = Fake_provider.discover
     }
@@ -706,6 +709,7 @@ let test_a_login_gives_the_seconds_left_to_consent () =
             (fun ~deadline:_ ~url:_ ~headers:_ ~body:_ ->
               Alcotest.fail "a login start reached the MCP server")
         }
+    ; endpoint_post = (fun _ -> Alcotest.fail "reached a Remote_ssh endpoint")
     ; token_post = (fun ~url:_ ~headers:_ ~body:_ -> Alcotest.fail "a login start redeemed a token")
     ; discover = Fake_provider.discover
     }

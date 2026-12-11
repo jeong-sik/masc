@@ -220,7 +220,10 @@ let test_the_keeper_threshold_reaches_the_wire () =
    Nothing below reaches a network: the transport answers as a live one
    would once its deadline has passed. *)
 
-let deadline_error = Printf.sprintf "timeout after %.1fs" shortest_declared_threshold_s
+(* A host HTTP failure may have reached the server, as a deadline that ends
+   the wait does. *)
+let deadline_error =
+  Mcp_client.Uncertain (Printf.sprintf "timeout after %.1fs" shortest_declared_threshold_s)
 
 let json_answer body =
   Ok { Masc_http_client.status = 200; headers = [ "content-type", "application/json" ]; body }
@@ -254,6 +257,7 @@ let never_token_post ~url:_ ~headers:_ ~body:_ =
 ;;
 
 let never_discover ~mcp_url:_ = fail "renewal reached discovery when it should not have"
+let never_endpoint_post _ = fail "a host-token call reached a Remote_ssh endpoint"
 
 let run_with send =
   let mcp_post : Mcp_client.post = { deadline_s = 60.; send = (fun ~deadline:_ -> send) } in
@@ -262,7 +266,11 @@ let run_with send =
   project_token ~base_path;
   Keeper_identity_tools.run_call
     ~transports:
-      { Keeper_identity_tools.mcp_post; token_post = never_token_post; discover = never_discover }
+      { Keeper_identity_tools.mcp_post
+      ; token_post = never_token_post
+      ; discover = never_discover
+      ; endpoint_post = never_endpoint_post
+      }
     ~config:(Workspace.default_config base_path)
     ~keeper_name
     ~provider:(provider ())
@@ -302,7 +310,7 @@ let test_a_deadline_before_the_session_opened_is_a_safe_retry () =
   match run_with transport_that_never_opens with
   | Error
       (Keeper_identity_tools.Mcp
-         { phase = Keeper_identity_tools.Session_open; error = Mcp_client.Transport _ } as
+         { phase = Keeper_identity_tools.Session_open; error = Mcp_client.Transport _; _ } as
        call_error) as answer ->
     check
       effect_disposition
@@ -322,7 +330,7 @@ let test_a_deadline_on_the_call_itself_is_not_a_blind_retry () =
   match run_with transport_that_times_out_the_call with
   | Error
       (Keeper_identity_tools.Mcp
-         { phase = Keeper_identity_tools.Tool_call; error = Mcp_client.Transport _ } as
+         { phase = Keeper_identity_tools.Tool_call; error = Mcp_client.Transport _; _ } as
        call_error) as answer ->
     check
       effect_disposition
@@ -347,7 +355,7 @@ let test_a_deadline_on_the_call_itself_is_not_a_blind_retry () =
          true
          (contains ~needle:"read the service's state" err.Agent_core.Types.message)
      | Ok _ -> fail "the call did not fail")
-  | Error (Keeper_identity_tools.Mcp { phase; error }) ->
+  | Error (Keeper_identity_tools.Mcp { phase; error; _ }) ->
     failf
       "not a transport fault on the tool call: %s (%s)"
       (Mcp_client.error_to_string error)

@@ -354,7 +354,8 @@ let test_actual_channel_reply_survives_late_failure late_failure () =
      | Cancel_after_reply,Remote.Execution_unavailable (Remote.Transport_unavailable _) -> ()
      | Receipt_failure,Remote.Execution_unavailable _
      | Cancel_after_reply,Remote.Execution_observed _
-     | Cancel_after_reply,Remote.Execution_unavailable (Remote.Request_not_sent | Remote.Peer_receipt_missing
+     | Cancel_after_reply,Remote.Execution_unavailable (Remote.Request_not_sent
+         | Remote.Request_withheld_at_deadline | Remote.Peer_receipt_missing
          | Remote.Invalid_receipt _ | Remote.Shim_refused_without_receipt) -> fail "receipt fabricated a cleanup boundary");
     check bool "transport publication makes no domain commit" true
       (match Progress.phase (Owner.record reopened).progress with
@@ -378,7 +379,7 @@ let test_transport_full_codec () =
       Remote.Execution_observed ({mode=Observe;boundary},trailer))
       [Sandbox_applied;Setup_failed;Exec_failed;Child_ack_unavailable;Refused;Refused_socket;Refused_write]
     @ List.map (fun reason -> Remote.Execution_unavailable reason)
-      [Remote.Request_not_sent;Transport_unavailable Acceptance_not_asked;
+      [Remote.Request_not_sent;Request_withheld_at_deadline;Transport_unavailable Acceptance_not_asked;
        Transport_unavailable Acceptance_not_read;Transport_unavailable Acceptance_read;
        Peer_receipt_missing;Invalid_receipt "exact invalid detail";Shim_refused_without_receipt] in
   List.iter (fun observation ->

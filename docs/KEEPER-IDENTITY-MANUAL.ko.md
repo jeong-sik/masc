@@ -28,7 +28,9 @@ callback 주소로 클라이언트를 새로 등록합니다. 그래서 서버 b
 
 GitHub 은 어느 쪽도 아닙니다. 그 Keeper 의 GitHub CLI 가 이미 가진 토큰으로
 붙습니다. 그러니 먼저 `masc keeper-github login --keeper <이름>` 으로 Keeper 를
-로그인시킵니다.
+로그인시킵니다. `remote_ssh` Keeper 의 로그인은 그 기기에 남습니다. masc 는 그
+Keeper 의 GitHub 요청을 그 기기에서 보냅니다. 그래서 그 기기에는 `gh` 와 `curl` 이
+있어야 합니다.
 
 ## 바로 되는 것
 

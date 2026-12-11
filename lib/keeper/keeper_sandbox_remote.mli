@@ -356,6 +356,10 @@ type acceptance_evidence =
 
 type receipt_unavailable =
   | Request_not_sent
+  | Request_withheld_at_deadline
+      (** The caller's deadline left no time to start the request, so no byte
+          of it was written. A later call may start; a [Request_not_sent]
+          refusal of the request itself would refuse it again. *)
   | Transport_unavailable of acceptance_evidence
   | Peer_receipt_missing
   | Invalid_receipt of string
@@ -489,10 +493,15 @@ type stdout_mode = Text_capture | Binary_bytes
     [Binary_bytes] collects every raw stdout chunk without those limits. Both
     carry the endpoint's bytes unchanged. *)
 
+val dispatch_overhead_sec : t -> float
+(** What the local wall-clock budget adds to a request's payload time on this
+    endpoint: its connect timeout and the shim's bounded drain grace. *)
+
 val runner :
   ?stdout_mode:stdout_mode ->
   ?mode:Exec_ssh_protocol.mode ->
   ?on_receipt:(execution_observation -> unit) ->
+  ?deadline:Monotonic_deadline.t ->
   timeout_sec:float -> t -> Masc_exec.Sandbox_target.runner
 (** Construct a Shell IR runner. [mode] is the box the request asks the shim
     to build, {!Exec_ssh_protocol.Effect} when omitted; a caller passes
@@ -508,7 +517,23 @@ val runner :
     [on_receipt] receives only this runner call's response evidence. The caller
     owns its collection; endpoint-wide [last_dispatch] is never consulted.
     Final control frames are retained independently of the bounded payload
-    stderr preview, so a large Observe receipt is not parsed from clipped text. *)
+    stderr preview, so a large Observe receipt is not parsed from clipped text.
+
+    With [deadline], each call waits for the endpoint's first version probe
+    and for one of its shared session slots only while [deadline] still
+    leaves more than {!dispatch_overhead_sec}, since a slot taken later could
+    not start the request. The payload time is then the smaller of
+    [timeout_sec] and the time left after {!dispatch_overhead_sec}. A call
+    that cannot start in time ends [Transport_failed] with
+    [Request_withheld_at_deadline] and records no lane failure.
+
+    The probe keeps its own timeout rather than the caller's deadline: every
+    Keeper on the endpoint reads its answer, and a probe that timed out would
+    record a lane failure for all of them. If the call running the probe
+    reaches the end of its wait, that probe is cancelled instead. A cancelled
+    probe records neither an answer nor a failure, and the next call waiting
+    for the probe runs its own. The cancelled call can return up to the probe
+    child's two-second exit grace after its wait ends. *)
 
 val bootstrap_keeper_control_root :
   timeout_sec:float -> t -> Masc_exec.Sandbox_target.run_outcome

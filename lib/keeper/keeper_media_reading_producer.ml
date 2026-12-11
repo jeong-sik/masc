@@ -68,7 +68,8 @@ let pending_observation retained disposition : Media.pending_observation =
 let pending first rest = Media.Owned (Media.Pending (first, rest))
 
 let request_not_sent = function
-  | Some (Remote.Execution_unavailable Remote.Request_not_sent) -> true
+  | Some (Remote.Execution_unavailable (Remote.Request_not_sent | Remote.Request_withheld_at_deadline)) ->
+    true
   | None | Some (Remote.Execution_observed _ | Remote.Execution_unavailable
       (Transport_unavailable _ | Peer_receipt_missing | Invalid_receipt _ | Shim_refused_without_receipt)) -> false
 
@@ -570,6 +571,7 @@ let transport_projection = function
   | Some (Remote.Execution_unavailable reason) ->
     let reason = match reason with
       | Remote.Request_not_sent -> "request_not_sent"
+      | Remote.Request_withheld_at_deadline -> "request_withheld_at_deadline"
       | Transport_unavailable _ -> "transport_unavailable"
       | Peer_receipt_missing -> "peer_receipt_missing"
       | Invalid_receipt _ -> "invalid_receipt"

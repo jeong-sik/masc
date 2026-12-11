@@ -113,7 +113,7 @@ reader 상태(`Repository_pulls.reader`)는 이렇게 바뀐다.
   - `not_declared`: 「PR 을 읽을 GitHub 토큰 파일이 정해져 있지 않습니다. runtime.toml `[repositories] github_token_file` 에 적으세요.」
   - `token_unreadable`: 「GitHub 토큰 파일을 읽지 못했습니다: <코드의 문구>」
 - §1 의 나머지 세 곳(`lane_addon_github`, `Server_github_run_reader`, `Tool_pull_requests`)은 같은 reader 를 받는다. variant 가 바뀌니 match 와 문구만 고친다.
-- `Keeper_github_login_lane.stored_token` 은 `Keeper_identity_tools` 가 계속 쓴다. 이 RFC 는 그 함수를 고치지 않는다.
+- `Keeper_github_login_lane.credential` 은 `Keeper_identity_tools` 가 계속 쓴다. 이 RFC 는 그 함수를 고치지 않는다.
 
 ### 3.2 `[board] moderators` 를 지운다
 

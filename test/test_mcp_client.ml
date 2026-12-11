@@ -456,7 +456,7 @@ let test_timed_out_call_id_is_not_reused () =
   let failing_then_answering ~url:_ ~headers:_ ~body =
     ids := request_id body :: !ids;
     incr calls;
-    if !calls = 1 then Error "timeout"
+    if !calls = 1 then Error (Mcp_client.Uncertain "timeout")
     else Ok (response (Printf.sprintf
         {|{"jsonrpc":"2.0","id":%d,"result":{"content":[]}}|} (request_id body)))
   in
@@ -629,7 +629,7 @@ let test_continuation_rechecks_catalog_and_does_not_replay_lost_response () =
       incr calls;
       if !calls = 1 then Ok (response (Printf.sprintf
         {|{"jsonrpc":"2.0","id":%d,"result":{"resultType":"input_required","requestState":"opaque"}}|} id))
-      else Error "response lost"
+      else Error (Mcp_client.Uncertain "response lost")
     | _ -> Ok (response "{}") in
   let post = bounded post in
   let client = match Mcp_client.connect ~post ~url:"https://mcp.example.com" ~access_token:"token" () with

@@ -368,8 +368,9 @@ let test_primary_exception_survives_receipt_failure () =
     (match !seen with
      | [Remote.Execution_unavailable (Remote.Transport_unavailable _)] -> ()
      | [Remote.Execution_observed _]
-     | [Remote.Execution_unavailable (Remote.Request_not_sent | Remote.Peer_receipt_missing
-          | Remote.Invalid_receipt _ | Remote.Shim_refused_without_receipt)]
+     | [Remote.Execution_unavailable (Remote.Request_not_sent | Remote.Request_withheld_at_deadline
+          | Remote.Peer_receipt_missing | Remote.Invalid_receipt _
+          | Remote.Shim_refused_without_receipt)]
      | [] | _ :: _ :: _ -> fail "interrupted remote execution was claimed settled");
     let old_pid = int_of_string (load (Filename.concat fixture.dir "carrier.pid")) in
     check bool "the owned local carrier was cleaned" false (running old_pid))
@@ -396,8 +397,9 @@ let test_mismatched_peer_receipts_are_not_authoritative () =
       (match completion.execution with
        | Remote.Execution_unavailable (Remote.Invalid_receipt _) -> ()
        | Remote.Execution_observed _
-       | Remote.Execution_unavailable (Remote.Request_not_sent | Remote.Transport_unavailable _
-           | Remote.Peer_receipt_missing | Remote.Shim_refused_without_receipt) ->
+       | Remote.Execution_unavailable (Remote.Request_not_sent | Remote.Request_withheld_at_deadline
+           | Remote.Transport_unavailable _ | Remote.Peer_receipt_missing
+           | Remote.Shim_refused_without_receipt) ->
          fail "mismatched version or mode granted execution evidence"))
     ["wrong-major";"wrong-mode"]
 

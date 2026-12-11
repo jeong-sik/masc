@@ -661,7 +661,8 @@ let zai_location = "us"
 (* What an MCP failure says to the chain. The server's own message is left
    out, as for the other providers: it can echo the query. *)
 let rec zai_error_of_mcp : Mcp_client.error -> provider_error = function
-  | Mcp_client.Transport detail -> provider_transport_error detail
+  | Mcp_client.Transport detail | Mcp_client.Unsent detail | Mcp_client.Unsendable detail ->
+    provider_transport_error detail
   | Mcp_client.Unauthorized _ -> Server "provider refused the key"
   | Mcp_client.Http { status; _ } -> provider_http_status_error status
   | Mcp_client.Rpc { code; _ } -> Server (Printf.sprintf "provider refused the call (%d)" code)
@@ -720,7 +721,8 @@ let search_via_zai ~post ~url ~api_key ~query ~limit =
         (match !refused with
          | Some code -> Server (Printf.sprintf "provider refused the call (%d)" code)
          | None -> zai_error_of_mcp error)
-    | Mcp_client.Transport _ | Mcp_client.Unauthorized _ | Mcp_client.Http _
+    | Mcp_client.Transport _ | Mcp_client.Unsent _ | Mcp_client.Unsendable _
+    | Mcp_client.Unauthorized _ | Mcp_client.Http _
     | Mcp_client.Rpc _ | Mcp_client.Input_required _ | Mcp_client.Tool_schema_changed
     | Mcp_client.Before_tool_call _ -> zai_error_of_mcp error
   in
@@ -762,7 +764,7 @@ let curl_mcp_post ~timeout_sec : Mcp_client.post =
     Tool_local_runtime_http.http_post_json_response_with_headers ~deadline ~timeout_sec
       ~headers ~url ~body_json:body ()
   with
-  | Error detail -> Error detail
+  | Error detail -> Error (Mcp_client.Uncertain detail)
   | Ok { Tool_local_runtime_http.status; headers; body } ->
       Ok { Masc_http_client.status; headers; body }) }
 

@@ -107,6 +107,10 @@ val detach_local :
     does not run. *)
 type transports = {
   mcp_post : Mcp_client.post;
+      (** Sends from this host, with a bearer this host holds. *)
+  endpoint_post : Keeper_github_login_lane.endpoint -> Mcp_client.post;
+      (** Sends from a Remote_ssh Keeper's endpoint, with the GitHub login gh
+          holds there; the token never reaches this host. *)
   token_post : Keeper_oauth_flow.post;
   discover : mcp_url:string -> (Keeper_oauth_discovery.t, Keeper_oauth_discovery.error) result;
 }
@@ -131,7 +135,7 @@ val http_transports : clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> trans
 
 val refresh :
   attachment:Keeper_oauth_pending.attachment ->
-  mcp_post:Mcp_client.post ->
+  transports:transports ->
   config:Workspace.config ->
   keeper_name:string ->
   provider:Keeper_oauth_provider.t ->
@@ -143,8 +147,10 @@ val refresh :
     The token comes from the Keeper's own projected environment -- the same
     array its runtime would be handed -- rather than from this process's
     environment, so a variable of the same name here cannot be mistaken for
-    a Keeper's credential. A GitHub CLI provider's token is the Keeper's gh
-    login, read through {!Keeper_github_login_lane.stored_token}. *)
+    a Keeper's credential. A GitHub CLI provider's credential is the Keeper's
+    gh login, found through {!Keeper_github_login_lane.credential}: a token
+    read on this host, or, for a Remote_ssh Keeper, a session whose every
+    request is sent from its endpoint. *)
 
 type offered_tool = {
   schema : Agent_core.Types.tool_schema;
@@ -192,6 +198,15 @@ type call_phase =
           host, and whether the effect happened, is the service's to say,
           not this process's *)
 
+(** Where the credential a session presented lives, which is where a refused
+    one has to be renewed. *)
+type credential_place =
+  | This_host
+      (** a bearer this host holds: a projected access token, or the gh
+          login in the Keeper's host directory *)
+  | Keeper_endpoint
+      (** the gh login on the Keeper's Remote_ssh endpoint *)
+
 type call_error =
   | Precondition of string
       (** no credential, or a renewal this Keeper needed failed permanently;
@@ -202,6 +217,7 @@ type call_error =
   | Mcp of {
       phase : call_phase;
       error : Mcp_client.error;
+      credential : credential_place;
     }
 
 val run_call :

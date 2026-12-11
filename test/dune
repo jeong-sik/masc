@@ -4240,6 +4240,11 @@
  (libraries masc_test_deps exec_ssh_protocol eio_main))
 
 (test
+ (name test_keeper_github_endpoint_mcp)
+ (modules test_keeper_github_endpoint_mcp)
+ (libraries masc_test_deps exec_ssh_protocol eio_main))
+
+(test
  (name test_keeper_tool_filesystem_remote_write)
  (modules test_keeper_tool_filesystem_remote_write)
  (libraries astring masc_test_deps exec_ssh_protocol eio_main))

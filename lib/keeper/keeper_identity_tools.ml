@@ -13,6 +13,7 @@ open Result.Syntax
 
 type transports = {
   mcp_post : Mcp_client.post;
+  endpoint_post : Keeper_github_login_lane.endpoint -> Mcp_client.post;
   token_post : Keeper_oauth_flow.post;
   discover : mcp_url:string -> (Keeper_oauth_discovery.t, Keeper_oauth_discovery.error) result;
 }
@@ -30,10 +31,10 @@ type transports = {
    calls, and run under the shared request timeout those use. *)
 let http_transports ~clock =
   let rest_timeout_sec = Masc_http_client.default_request_timeout_sec in
-  { mcp_post =
-      Mcp_client.http_post
-        ~clock
-        ~deadline_s:(Keeper_runtime_resolved.provider_call_deadline_sec ());
+  let deadline_s = Keeper_runtime_resolved.provider_call_deadline_sec () in
+  { mcp_post = Mcp_client.http_post ~clock ~deadline_s;
+    endpoint_post =
+      (fun endpoint -> Keeper_github_login_lane.endpoint_post endpoint ~deadline_s);
     token_post = Keeper_oauth_flow.http_post ~clock ~timeout_sec:rest_timeout_sec;
     discover =
       (fun ~mcp_url ->
@@ -323,21 +324,57 @@ let projected_env_value ~base_path ~keeper_name ~name =
             name))
 ;;
 
-(* One place decides where a provider's bearer comes from. The two call paths
-   below -- cataloguing tools and running one -- would otherwise each carry
-   the decision, and the day a third source appears they drift. *)
-let access_token_for ~(config : Workspace.config) ~keeper_name ~(provider : Provider.t) =
+(* Where the credential a session presented lives. A refused one is renewed
+   on that machine, so a refusal names it. *)
+type credential_place =
+  | This_host
+  | Keeper_endpoint
+
+(* What a session presents to the provider: a bearer this host sends, or the
+   GitHub login on a Remote_ssh Keeper's endpoint, which only a request sent
+   from that endpoint can carry. *)
+type presented =
+  | Bearer of string
+  | Endpoint of Keeper_github_login_lane.endpoint
+
+(* One place decides where a provider's credential comes from. The two call
+   paths below -- cataloguing tools and running one -- would otherwise each
+   carry the decision, and the day a third source appears they drift. *)
+let presented_for ~(config : Workspace.config) ~keeper_name ~(provider : Provider.t) =
   match provider.Provider.credential_source with
   | Provider.Oauth_exchange ->
     projected_env_value ~base_path:config.Workspace.base_path ~keeper_name
       ~name:provider.Provider.access_token_env
+    |> Result.map (fun token -> Bearer token)
   | Provider.Github_cli { hostname } ->
-    Keeper_github_login_lane.stored_token ~config ~keeper_name ~hostname
-    |> Result.map_error Keeper_github_login_lane.stored_token_error_to_string
+    (match Keeper_github_login_lane.credential ~config ~keeper_name ~hostname with
+     | Ok (Keeper_github_login_lane.Host_token token) -> Ok (Bearer token)
+     | Ok (Keeper_github_login_lane.Endpoint_login endpoint) -> Ok (Endpoint endpoint)
+     | Error error -> Error (Keeper_github_login_lane.credential_error_to_string error))
 ;;
 
-let refresh ~attachment ~mcp_post ~(config : Workspace.config) ~keeper_name ~(provider : Provider.t)
-      ~now () =
+let credential_place_of = function
+  | Bearer _ -> This_host
+  | Endpoint _ -> Keeper_endpoint
+;;
+
+(* The session and the post every later request of it goes through: a
+   session the endpoint opened has to keep sending from the endpoint. *)
+let connect_presented ~transports ~(provider : Provider.t) presented =
+  let url = provider.Provider.mcp_url in
+  match presented with
+  | Bearer access_token ->
+    let post = transports.mcp_post in
+    Mcp_client.connect ~post ~url ~access_token ()
+    |> Result.map (fun client -> client, post)
+  | Endpoint endpoint ->
+    let post = transports.endpoint_post endpoint in
+    Mcp_client.connect_authorized_by_transport ~post ~url ()
+    |> Result.map (fun client -> client, post)
+;;
+
+let refresh ~attachment ~transports ~(config : Workspace.config) ~keeper_name
+      ~(provider : Provider.t) ~now () =
   let base_path = config.Workspace.base_path in
   let* publication =
     if not (attachment_matches attachment ~base_path ~keeper_name ~provider) then
@@ -347,13 +384,13 @@ let refresh ~attachment ~mcp_post ~(config : Workspace.config) ~keeper_name ~(pr
       | None -> Error superseded_operation
       | Some publication -> Ok publication
   in
-  let* access_token = access_token_for ~config ~keeper_name ~provider in
-  let* client =
+  let* presented = presented_for ~config ~keeper_name ~provider in
+  let* client, post =
     Result.map_error Mcp_client.error_to_string
-      (Mcp_client.connect ~post:mcp_post ~url:provider.Provider.mcp_url ~access_token ())
+      (connect_presented ~transports ~provider presented)
   in
   let* tools =
-    Result.map_error Mcp_client.error_to_string (Mcp_client.list_tools ~post:mcp_post client)
+    Result.map_error Mcp_client.error_to_string (Mcp_client.list_tools ~post client)
   in
   let catalog =
     { provider_id = provider.Provider.id
@@ -398,10 +435,12 @@ let stale_catalog_sign = function
      | Some (Mcp_error_code.Quiet _) -> None)
   | Mcp_client.Before_tool_call Mcp_client.Tool_schema_changed -> Some Schema_refused_before_send
   | Mcp_client.Before_tool_call
-      ( Mcp_client.Transport _ | Mcp_client.Unauthorized _ | Mcp_client.Http _
+      ( Mcp_client.Transport _ | Mcp_client.Unsent _ | Mcp_client.Unsendable _
+      | Mcp_client.Unauthorized _ | Mcp_client.Http _
       | Mcp_client.Rpc _ | Mcp_client.Malformed _ | Mcp_client.Input_required _
       | Mcp_client.Before_tool_call _ )
-  | Mcp_client.Transport _ | Mcp_client.Unauthorized _ | Mcp_client.Http _
+  | Mcp_client.Transport _ | Mcp_client.Unsent _ | Mcp_client.Unsendable _
+  | Mcp_client.Unauthorized _ | Mcp_client.Http _
   | Mcp_client.Malformed _ | Mcp_client.Input_required _ | Mcp_client.Tool_schema_changed -> None
 ;;
 
@@ -524,6 +563,7 @@ type call_error =
   | Mcp of {
       phase : call_phase;
       error : Mcp_client.error;
+      credential : credential_place;
     }
 
 let failed ~recoverable ~error_class message =
@@ -538,7 +578,10 @@ let call_proof_of_call_error : call_error -> call_proof = function
   | Precondition _ | Transient_precondition _ -> Effect_never_began
   (* A session that never came up carries proof the call was not sent. *)
   | Mcp { phase = Session_open; _ } -> Effect_never_began
-  | Mcp { phase = Tool_call; error = Mcp_client.Before_tool_call _ } -> Effect_never_began
+  | Mcp { phase = Tool_call; error = Mcp_client.Before_tool_call _; _ } -> Effect_never_began
+  (* The post itself says the request did not leave. *)
+  | Mcp { phase = Tool_call; error = Mcp_client.Unsent _ | Mcp_client.Unsendable _; _ } ->
+    Effect_never_began
   (* After send, neither a remote error code nor an HTTP status proves that
      an untrusted provider performed no effect. *)
   | Mcp
@@ -546,6 +589,7 @@ let call_proof_of_call_error : call_error -> call_proof = function
       ; error =
           Mcp_client.Unauthorized _ | Mcp_client.Rpc _ | Mcp_client.Http _ | Mcp_client.Malformed _
           | Mcp_client.Transport _ | Mcp_client.Input_required _ | Mcp_client.Tool_schema_changed
+      ; _
       } -> Outcome_unknown
 ;;
 
@@ -721,16 +765,27 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
   | Error (Transient_precondition message) ->
     failed_with ~recoverable:true ~error_class:(Some Agent_core.Types.Transient)
       ~compose:Fun.id message
-  | Error (Mcp { phase = Tool_call; error = Mcp_client.Unauthorized _ }) ->
+  | Error (Mcp { phase = Tool_call; error = Mcp_client.Unauthorized _; _ }) ->
     failed ~recoverable:false ~error_class:(Some Agent_core.Types.Unknown)
       "the service returned an authorization error after the request was sent; the effect may have occurred, so check its state before retrying"
-  | Error (Mcp { phase = Session_open; error = Mcp_client.Unauthorized _ })
-  | Error (Mcp { phase = (Session_open | Tool_call); error = Mcp_client.Before_tool_call (Mcp_client.Unauthorized _) }) ->
+  | Error (Mcp { phase = Session_open; error = Mcp_client.Unauthorized _; credential })
+  | Error
+      (Mcp
+         { phase = (Session_open | Tool_call)
+         ; error = Mcp_client.Before_tool_call (Mcp_client.Unauthorized _)
+         ; credential
+         }) ->
     (* Not something the model can fix by trying again. Whoever attached
-       this Keeper has to attach it again. *)
+       this Keeper has to attach it again, or log in again where the login
+       lives. *)
     failed ~recoverable:false ~error_class:(Some Agent_core.Types.Deterministic)
-      "this keeper's credential for that service is no longer accepted; attach \
-       it again"
+      (match credential with
+       | This_host ->
+         "this keeper's credential for that service is no longer accepted; attach \
+          it again"
+       | Keeper_endpoint ->
+         "the service no longer accepts the GitHub login on this keeper's \
+          Remote_ssh endpoint; log in again on that endpoint")
   | Error (Mcp { error = Mcp_client.Input_required _; _ }) ->
     failed ~recoverable:false ~error_class:(Some Agent_core.Types.Unknown)
       "the service requires additional input; this operation has not completed and may already have applied effects, so check its state before starting it again"
@@ -738,6 +793,25 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
     failed ~recoverable:false ~error_class:(Some Agent_core.Types.Deterministic)
       (Mcp_client.error_to_string error
        ^ ". Refresh the service catalog and authorize a new request.")
+  (* Neither left, so the effect never began. Only an [Unsent] one can work
+     without someone fixing the endpoint first. Matched before the generic
+     arm below, which would call both worth retrying. *)
+  | Error
+      (Mcp
+         { error =
+             (Mcp_client.Unsendable _ | Mcp_client.Before_tool_call (Mcp_client.Unsendable _))
+             as error
+         ; _
+         }) ->
+    failed_with ~recoverable:false ~error_class:(Some Agent_core.Types.Deterministic)
+      ~compose:Fun.id (Mcp_client.error_to_string error)
+  | Error
+      (Mcp
+         { error = (Mcp_client.Unsent _ | Mcp_client.Before_tool_call (Mcp_client.Unsent _)) as error
+         ; _
+         }) ->
+    failed_with ~recoverable:true ~error_class:(Some Agent_core.Types.Transient)
+      ~compose:Fun.id (Mcp_client.error_to_string error)
   | Error (Mcp { error = Mcp_client.Before_tool_call error; _ }) ->
     failed_with ~recoverable:true ~error_class:(Some Agent_core.Types.Deterministic)
       ~compose:(fun detail -> "the tool request was not sent: " ^ detail)
@@ -752,8 +826,8 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
     let detail = Mcp_client.error_to_string error in
     let error_class =
       match error with
-      | Mcp_client.Transport _ -> Agent_core.Types.Transient
-      | Mcp_client.Rpc _ | Mcp_client.Http _ | Mcp_client.Malformed _
+      | Mcp_client.Transport _ | Mcp_client.Unsent _ -> Agent_core.Types.Transient
+      | Mcp_client.Unsendable _ | Mcp_client.Rpc _ | Mcp_client.Http _ | Mcp_client.Malformed _
       | Mcp_client.Unauthorized _ | Mcp_client.Input_required _ | Mcp_client.Tool_schema_changed
       | Mcp_client.Before_tool_call _ -> Agent_core.Types.Deterministic
     in
@@ -1012,37 +1086,40 @@ let renew_if_needed ~attachment ~token_post ~discover ~base_path ~keeper_name
 let run_call_once ~attachment ~transports ~(config : Workspace.config) ~keeper_name
       ~(provider : Provider.t) ~remote_name ~arguments ~catalog_authority () =
   let base_path = config.Workspace.base_path in
-  let { mcp_post; token_post; discover } = transports in
-  let credential =
-    let* stored_token =
+  let { token_post; discover; _ } = transports in
+  let ready =
+    let* presented =
       Result.map_error (fun message -> Precondition message)
-        (access_token_for ~config ~keeper_name ~provider)
+        (presented_for ~config ~keeper_name ~provider)
     in
-    Result.map_error (function
-      | Renew_permanent message -> Precondition message
-      | Renew_transient message -> Transient_precondition message)
-      (renew_if_needed ~attachment ~token_post ~discover ~base_path ~keeper_name ~provider
-        (* [Time_compat.now] rather than the raw clock: masc reads time
-           through one module so a deterministic boundary has one place to
-           look, and the determinism gate flags anything that goes around
-           it. *)
-        ~now:(Time_compat.now ()) ~access_token:stored_token ())
+    match presented with
+    (* gh on the endpoint owns that login; this host holds nothing to renew. *)
+    | Endpoint _ -> Ok (presented, attachment)
+    | Bearer stored_token ->
+      Result.map
+        (fun (credential : credential) -> Bearer credential.access_token, credential.attachment)
+        (Result.map_error (function
+           | Renew_permanent message -> Precondition message
+           | Renew_transient message -> Transient_precondition message)
+           (renew_if_needed ~attachment ~token_post ~discover ~base_path ~keeper_name ~provider
+             (* [Time_compat.now] rather than the raw clock: masc reads time
+                through one module so a deterministic boundary has one place to
+                look, and the determinism gate flags anything that goes around
+                it. *)
+             ~now:(Time_compat.now ()) ~access_token:stored_token ()))
   in
-  match credential with
+  match ready with
   | Error error -> Error error, attachment
-  | Ok credential ->
-    let attachment = credential.attachment in
+  | Ok (presented, attachment) ->
+    let credential = credential_place_of presented in
     let result =
-      match
-        Mcp_client.connect ~post:mcp_post ~url:provider.Provider.mcp_url
-          ~access_token:credential.access_token ()
-      with
+      match connect_presented ~transports ~provider presented with
       (* A session that never came up carries proof the call was not sent;
          an error after [call_tool] does not, and the two must stay apart
          because replay reads the phase as the effect's disposition. *)
-      | Error error -> Error (Mcp { phase = Session_open; error })
-      | Ok client -> (
-        match Mcp_client.call_tool ~post:mcp_post ~catalog_authority client ~name:remote_name ~arguments with
+      | Error error -> Error (Mcp { phase = Session_open; error; credential })
+      | Ok (client, post) -> (
+        match Mcp_client.call_tool ~post ~catalog_authority client ~name:remote_name ~arguments with
         | Ok result -> Ok result
         | Error error ->
           (match stale_catalog_sign error with
@@ -1051,7 +1128,7 @@ let run_call_once ~attachment ~transports ~(config : Workspace.config) ~keeper_n
              (match load ~base_path ~keeper_name ~provider_id:provider.Provider.id with
               | Ok (Some previous)
                 when rediscovery_due sign ~previous:previous.tools ~remote_name ->
-                rediscover_catalog ~attachment ~mcp_post ~keeper_name ~provider
+                rediscover_catalog ~attachment ~mcp_post:post ~keeper_name ~provider
                   ~remote_name ~sign ~previous client
               | Error problem ->
                 Log.Keeper.emit Log.Warn ~keeper_name
@@ -1061,7 +1138,7 @@ let run_call_once ~attachment ~transports ~(config : Workspace.config) ~keeper_n
                      provider.Provider.id (stale_catalog_sign_to_string sign)
                      remote_name problem)
               | Ok None | Ok (Some _) -> ()));
-          Error (Mcp { phase = Tool_call; error }))
+          Error (Mcp { phase = Tool_call; error; credential }))
     in
     result, attachment
 ;;
@@ -1081,7 +1158,7 @@ let run_call ~transports ~(config : Workspace.config) ~keeper_name
       ~remote_name ~arguments ~catalog_authority ()
   in
   match result with
-  | (Error (Mcp { phase = Session_open; error = Mcp_client.Unauthorized _ })
+  | (Error (Mcp { phase = Session_open; error = Mcp_client.Unauthorized _; _ })
     | Error (Mcp { error = Mcp_client.Before_tool_call (Mcp_client.Unauthorized _); _ })) as unauthorized -> (
     match provider.Provider.credential_source with
     (* gh owns this credential and rewrites its own file; masc holds no refresh
@@ -1097,11 +1174,13 @@ let run_call ~transports ~(config : Workspace.config) ~keeper_name
         fst (run_call_once ~attachment:credential.attachment ~transports ~config ~keeper_name ~provider
           ~remote_name ~arguments ~catalog_authority ())))
   | (Ok _ | Error (Precondition _ | Transient_precondition _)
-    | Error (Mcp { phase = Tool_call; error = Mcp_client.Unauthorized _ })
+    | Error (Mcp { phase = Tool_call; error = Mcp_client.Unauthorized _; _ })
     | Error (Mcp { phase = (Session_open | Tool_call)
-                 ; error = (Mcp_client.Transport _ | Mcp_client.Http _ | Mcp_client.Rpc _
+                 ; error = (Mcp_client.Transport _ | Mcp_client.Unsent _ | Mcp_client.Unsendable _
+                           | Mcp_client.Http _ | Mcp_client.Rpc _
                            | Mcp_client.Malformed _ | Mcp_client.Input_required _
-                           | Mcp_client.Tool_schema_changed | Mcp_client.Before_tool_call _) })) as other -> other
+                           | Mcp_client.Tool_schema_changed | Mcp_client.Before_tool_call _)
+                 ; _ })) as other -> other
 ;;
 
 let agent_tools ~(provider : Provider.t) catalog =

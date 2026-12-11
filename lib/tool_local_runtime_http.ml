@@ -279,7 +279,6 @@ let curl_get_argv_for_test = curl_get_argv
 let curl_get_config_for_test = curl_get_config
 let curl_post_json_argv_for_test = curl_post_json_argv
 let curl_post_json_response_argv_for_test = curl_post_json_response_argv
-let curl_post_json_config_for_test = curl_post_json_config
 
 type transport_failure =
   | Curl_exited of int

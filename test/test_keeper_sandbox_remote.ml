@@ -1517,7 +1517,8 @@ let test_interrupted_wire_publishes_unknown_receipt () =
   | [] | _ :: _ :: _
   | [Execution_observed _]
   | [Execution_unavailable
-       (Request_not_sent | Peer_receipt_missing | Invalid_receipt _ | Shim_refused_without_receipt)] ->
+       (Request_not_sent | Request_withheld_at_deadline | Peer_receipt_missing | Invalid_receipt _
+       | Shim_refused_without_receipt)] ->
     fail "an interrupted wire did not publish its uncertain effect"
 ;;
 
@@ -1564,6 +1565,69 @@ let test_cancelled_request_ends_its_transport_process () =
    | `Returned -> fail "the runner swallowed cancellation");
   check bool "the cancelled request ended and reaped its transport process" false
     (process_alive pid)
+;;
+
+(* Every session slot of this endpoint is taken. A request with a deadline
+   waits for one only while the deadline still leaves time beyond the
+   endpoint's connect and drain allowance, then ends withheld: no byte is
+   written, and the lane keeps no failure, because the endpoint did nothing
+   wrong. *)
+let test_a_full_endpoint_withholds_a_request_at_its_deadline () =
+  with_eio_env @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  let saved_context = Eio_context.snapshot_state () in
+  Eio_context.set_clock clock;
+  Fun.protect ~finally:(fun () -> Eio_context.restore_state saved_context) @@ fun () ->
+  let base_path = temp_dir () in
+  let cli, frame_path = make_stub ~dir:base_path ~mode:"hold-until-eof" in
+  let pid_path = frame_path ^ ".pid" in
+  let state =
+    Keeper_sandbox_remote.of_container_exec ~base_path ~keeper_name:"keeper-a"
+      ~remote_root ~gh_config_dir ~injected_env:[] ~env_allowlist:[ "LANG" ]
+      ~connect_timeout_sec:1 ~max_concurrent_sessions:1 (guest ~cli ())
+  in
+  let run ?on_receipt ?deadline ~timeout_sec () =
+    Keeper_sandbox_remote.runner ?on_receipt ?deadline ~timeout_sec state
+      ~on_stdout_chunk:None ~on_stderr_chunk:None ~stdin_content:None
+      ~argv:[ "true" ] ~env:[||] ~cwd:None
+  in
+  Eio.Switch.run @@ fun sw ->
+  let holder_context, provide_holder_context = Eio.Promise.create () in
+  Eio.Fiber.fork ~sw (fun () ->
+    try
+      Eio.Cancel.sub (fun context ->
+        Eio.Promise.resolve provide_holder_context context;
+        ignore (run ~timeout_sec:600.0 ()))
+    with Eio.Cancel.Cancelled _ -> ());
+  let holder = Eio.Promise.await holder_context in
+  Eio.Time.with_timeout_exn clock 10.0 (fun () ->
+    while not (Sys.file_exists pid_path) do Eio.Time.sleep clock 0.05 done);
+  let overhead = Keeper_sandbox_remote.dispatch_overhead_sec state in
+  let receipts = ref [] in
+  let started = Monotonic_deadline.start () in
+  (* A runner that ignored the deadline would wait for the holder's 600 s. *)
+  let outcome =
+    Eio.Time.with_timeout_exn clock 10.0 (fun () ->
+      run ~on_receipt:(fun receipt -> receipts := receipt :: !receipts)
+        ~deadline:(Monotonic_deadline.after ~seconds:(overhead +. 0.3)) ~timeout_sec:30.0 ())
+  in
+  let waited = Monotonic_deadline.elapsed_seconds started in
+  let lane = Keeper_sandbox_remote.report state in
+  Eio.Cancel.cancel holder Exit;
+  (match outcome with
+   | Masc_exec.Sandbox_target.Transport_failed
+       { failure = Masc_exec.Sandbox_target.Lane_unavailable; _ } -> ()
+   | Masc_exec.Sandbox_target.Transport_failed
+       { failure = Masc_exec.Sandbox_target.Payload_timed_out; _ }
+   | Masc_exec.Sandbox_target.Ran _ ->
+     fail "a request that had no slot in time was started");
+  (match !receipts with
+   | [ Keeper_sandbox_remote.Execution_unavailable
+         Keeper_sandbox_remote.Request_withheld_at_deadline ] -> ()
+   | _ -> fail "the request did not say it was withheld at its deadline");
+  check bool "the wait ended when no payload time was left, before the deadline" true
+    (waited < overhead);
+  check bool "the lane keeps no failure" true (Option.is_none lane.last_dispatch)
 ;;
 
 let test_trusted_remote_timeout_retains_receipt () =
@@ -2014,6 +2078,8 @@ let () =
               test_interrupted_wire_publishes_unknown_receipt
           ; test_case "a cancelled request ends its transport process" `Quick
               test_cancelled_request_ends_its_transport_process
+          ; test_case "a full endpoint withholds a request at its deadline" `Quick
+              test_a_full_endpoint_withholds_a_request_at_its_deadline
           ; test_case "transport + probe argv" `Quick test_transport_and_probe_argv
           ; test_case "latest probe and boot comparison" `Quick test_fresh_probe_and_boot_comparison
           ; test_case "shared endpoint probes cannot reorder boots" `Quick test_concurrent_probes_do_not_reorder_boots

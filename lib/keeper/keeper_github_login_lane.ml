@@ -238,44 +238,74 @@ let observe ~config ~(meta : Keeper_meta_contract.keeper_meta) ~hostname =
         endpoint
 ;;
 
-type stored_token_error =
+type endpoint = {
+  remote : Keeper_sandbox_remote.t;
+  base_path : string;
+  keeper_name : string;
+  hostname : string;
+}
+
+type github_credential =
+  | Host_token of string
+  | Endpoint_login of endpoint
+
+type credential_error =
   | Keeper_meta_unreadable of string
-  | Remote_ssh_identity_on_endpoint of { keeper_name : string }
+  | Endpoint_unresolved of string
   | Host_identity_unavailable of string
 
-let stored_token_error_to_string = function
+let credential_error_to_string = function
   | Keeper_meta_unreadable message ->
     Printf.sprintf "keeper meta could not be read to find its GitHub identity: %s" message
-  | Remote_ssh_identity_on_endpoint { keeper_name } ->
+  | Endpoint_unresolved message ->
     Printf.sprintf
-      "remote_ssh_github_token_not_on_host: keeper %S is a Remote_ssh Keeper; its \
-       GitHub CLI login lives on its endpoint and masc does not copy that token \
-       back to this host, so a GitHub identity that calls from this host cannot \
-       use it"
-      keeper_name
+      "the Remote_ssh endpoint that holds this keeper's GitHub login could not be \
+       resolved: %s"
+      message
   | Host_identity_unavailable message -> message
 ;;
 
-let host_stored_token ~config ~keeper_name ~hostname =
+let host_token ~config ~keeper_name ~hostname =
   Keeper_github_identity.stored_token ~config ~keeper_name ~hostname
+  |> Result.map (fun token -> Host_token token)
   |> Result.map_error (fun message -> Host_identity_unavailable message)
 ;;
 
 (* No meta means no declared profile and so no endpoint: nothing but this
    host's directory can hold the login, which is where the read goes. Only a
-   meta that says Remote_ssh sends it elsewhere. A meta that exists and cannot
-   be read is not absence, so it is its own refusal. *)
-let stored_token ~config ~keeper_name ~hostname =
+   meta that says Remote_ssh sends it elsewhere, and then the token stays on
+   the endpoint: a request that needs it is sent from there. A meta that
+   exists and cannot be read is not absence, so it is its own refusal. *)
+let credential ~config ~keeper_name ~hostname =
   match Keeper_meta_store.read_effective_meta config keeper_name with
   | Error message -> Error (Keeper_meta_unreadable message)
-  | Ok None -> host_stored_token ~config ~keeper_name ~hostname
+  | Ok None -> host_token ~config ~keeper_name ~hostname
   | Ok (Some meta) ->
     (match
        (meta.Keeper_meta_contract.sandbox_profile
          : Keeper_types_profile_sandbox.sandbox_profile)
      with
      | Keeper_types_profile_sandbox.Docker | Keeper_types_profile_sandbox.Micro_vm ->
-       host_stored_token ~config ~keeper_name ~hostname
+       host_token ~config ~keeper_name ~hostname
      | Keeper_types_profile_sandbox.Remote_ssh ->
-       Error (Remote_ssh_identity_on_endpoint { keeper_name }))
+       (match resolve ~config ~keeper_name with
+        | Error message -> Error (Endpoint_unresolved message)
+        | Ok remote ->
+          Ok
+            (Endpoint_login
+               { remote; base_path = config.Workspace.base_path; keeper_name; hostname })))
+;;
+
+let endpoint_post endpoint ~deadline_s =
+  let redact text =
+    Keeper_secret_redaction.redact_text
+      (Keeper_secret_redaction.snapshot
+         ~base_path:endpoint.base_path
+         ~keeper_name:endpoint.keeper_name)
+      text
+  in
+  Keeper_github_endpoint_mcp.post
+    (Keeper_github_endpoint_mcp.dispatch endpoint.remote ~redact)
+    ~hostname:endpoint.hostname
+    ~deadline_s
 ;;

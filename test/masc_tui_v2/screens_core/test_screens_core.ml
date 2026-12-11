@@ -508,7 +508,6 @@ let populated_model ~cols ~rows ~lang =
       claims_count = 1025;
       facts_count = 1134;
       conflicts_count = 2;
-      excluded_count = 0;
       claims = [];
       edges = [];
       active_conflicts = [];
@@ -517,11 +516,8 @@ let populated_model ~cols ~rows ~lang =
           status = Wire_knowledge.Briefing_current;
           text = Some "3-Stack Native Overhaul active across 5 companies";
           source_ids_count = 12;
-          error = None;
-          building_pass = None;
         };
       librarian_writers = Wire_knowledge.Writers_none_in_process;
-      ordinary_absence_detail = None;
     }
   in
   let wiki_index : Wire_knowledge.wiki_index =

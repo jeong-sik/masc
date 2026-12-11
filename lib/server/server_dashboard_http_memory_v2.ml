@@ -139,13 +139,9 @@ let rfc3339_of_unix ts =
   | None -> ""
 ;;
 
-let world_fact_supporting_keepers (fact : World_memory_types.world_fact) =
-  World_memory_types.keepers_of_provenance fact.provenance
-;;
-
 let world_fact_as_competing_claim_json (fact : World_memory_types.world_fact) =
   let keeper_id =
-    match world_fact_supporting_keepers fact with
+    match World_memory_view.supporting_keepers fact with
     | first :: _ -> first
     | [] -> "world"
   in
@@ -163,191 +159,139 @@ let world_fact_as_competing_claim_json (fact : World_memory_types.world_fact) =
     ]
 ;;
 
-let visible_world_change = function
-  | World_memory_store.Private_change | Missing_change_evidence -> false
-  | Claim_added _ | Claim_updated _ | Claim_retracted _
-  | Shared_edge _ | Shared_index | Shared_digest -> true
+let world_conflict_json (c : World_memory_view.conflict) =
+  `Assoc
+    [ "conflict_id", `String (c.from_fact_id ^ ":" ^ c.to_fact_id)
+    ; "description", `String c.reason
+    ; "member_count", `Int (List.length c.members)
+    ; "competing_claims", `List (List.map world_fact_as_competing_claim_json c.members)
+    ]
 ;;
 
-let world_json_from_mvcc_db ~now ~base_path ~writer_health =
-  (* Read with [include_inactive:true] so [Superseded]/[Molted] keeper-private
-     facts still seed [private_fact_ids] and never leak through change-log rows,
-     while [public_facts] stays filtered to active shared workspace facts. *)
-  match World_memory_store.read_history_snapshot ~base_path ~page:Tail ~limit:200 with
-  | Error err ->
-    error_result
-      Env.Store_unavailable
-      ("world memory db unavailable: " ^ World_memory_store.error_to_string err)
-  | Ok (snapshot, change_log) ->
-    (* Never leak keeper-private scoped facts into workspace-shared World Memory views. *)
-    let public_facts =
-      List.filter
-        (fun (f : World_memory_types.world_fact) ->
-           (not (World_memory_types.is_private_scope f.scope))
-           && World_memory_types.is_active_lifecycle f.lifecycle)
-        snapshot.facts
-    in
-    let public_fact_tbl : (string, World_memory_types.world_fact) Hashtbl.t =
-      Hashtbl.create (max 16 (List.length public_facts))
-    in
-    List.iter
-      (fun (f : World_memory_types.world_fact) -> Hashtbl.replace public_fact_tbl f.fact_id f)
-      public_facts;
-    let classify_change = World_memory_store.shared_change_of_snapshot snapshot in
-    let public_edges =
-      List.filter
-        (fun (e : World_memory_types.world_edge) ->
-           Hashtbl.mem public_fact_tbl e.from_fact_id
-           && Hashtbl.mem public_fact_tbl e.to_fact_id)
-        snapshot.edges
-    in
-    let active_conflicts_json =
-      public_edges
-      |> List.filter_map (fun (e : World_memory_types.world_edge) ->
-           match e.kind with
-           | World_memory_types.Contradicts ->
-             let members =
-               List.filter_map
-                 (Hashtbl.find_opt public_fact_tbl)
-                 [ e.from_fact_id; e.to_fact_id ]
-             in
-             Some
-               (`Assoc
-                 [ "conflict_id", `String (e.from_fact_id ^ ":" ^ e.to_fact_id)
-                 ; "description", `String e.reason
-                 ; "member_count", `Int (List.length members)
-                 ; ( "competing_claims"
-                   , `List (List.map world_fact_as_competing_claim_json members) )
-                 ])
-           | Supersedes | Refines -> None)
-    in
-    let public_provenance_json (prov : World_memory_types.provenance) =
-      World_memory_types.scrub_provenance_for_workspace_reader prov
-      |> World_memory_types.provenance_to_json
-    in
-    let claims_json =
-      List.map
-        (fun (fact : World_memory_types.world_fact) ->
-           let keepers = world_fact_supporting_keepers fact in
-           `Assoc
-             [ "claim_id", `String fact.fact_id
-             ; "claim", `String fact.claim
-             ; "stage", `String (World_memory_types.lifecycle_to_string fact.lifecycle)
-             ; "supporting_keepers", `List (List.map (fun k -> `String k) keepers)
-             ; "support_count", `Int (max 1 (List.length keepers))
-             ; "has_source_bound", `Bool false
-             ; "category", `String (Types.category_to_string fact.category)
-             ; "scope", `String (World_memory_types.scope_to_string fact.scope)
-             ; "facets", `List (List.map (fun fc -> `String fc) fact.facets)
-             ; "revision", `Int fact.revision
-             ; "provenance", public_provenance_json fact.provenance
-             ])
-        public_facts
-    in
-    let edges_json = List.map World_memory_types.world_edge_to_json public_edges in
-    let briefing_obj, digest_sha256, mvcc_summary =
-      match snapshot.digest with
-      | None ->
-        ( `Assoc
-            [ "status", `String "missing"
-            ; "text", `Null
-            ; "source_ids_count", `Int 0
-            ; "error", `Null
-            ; "building_pass", `Null
-            ]
-        , `Null
-        , `Assoc
-            [ "digest_revision", `Null
-            ; "digest_sha256", `Null
-            ; "edges_count", `Int (List.length public_edges)
-            ; "index_count", `Int (List.length snapshot.entries)
-            ; "canonical_count", `Int 0
-            ; "wiki_count", `Int 0
-            ; "artifact_count", `Int 0
-            ; "resource_count", `Int 0
-            ] )
-      | Some d ->
-        ( `Assoc
-            [ "status", `String "current"
-            ; "text", `String d.rendered
-            ; "source_ids_count", `Int d.fact_count
-            ; "error", `Null
-            ; "building_pass", `Null
-            ]
-        , `String d.digest_sha256
-        , `Assoc
-            [ "digest_revision", `Int d.digest_revision
-            ; "digest_sha256", `String d.digest_sha256
-            ; "edges_count", `Int (List.length public_edges)
-            ; "index_count", `Int (List.length snapshot.entries)
-            ; "canonical_count", `Int d.canonical_count
-            ; "wiki_count", `Int d.wiki_count
-            ; "artifact_count", `Int d.artifact_count
-            ; "resource_count", `Int d.resource_count
-            ] )
-    in
-    let log_report_json =
-      match change_log with
-      | Error err ->
-        `Assoc
-          [ "status", `String "unavailable"
-          ; "error", `String (World_memory_store.error_to_string err)
-          ; "last_committed_seq", `Int 0
-          ; "committed_changes_count", `Int 0
-          ; "incomplete_batches_count", `Int 0
-          ; "aborted_batches_count", `Int 0
-          ; "recent_changes", `List []
-          ]
-      | Ok (events, max_seq) ->
-        let visible_events = List.filter (fun event -> visible_world_change (classify_change event)) events in
-        let recent =
-          visible_events
-          |> List.rev
-          |> Server_utils.take 20
-          |> List.map (fun (ev : World_memory_types.change_event) ->
-               `Assoc
-                 [ "seq", `Int ev.seq
-                 ; ( "batch_id"
-                   , `String (World_memory_types.change_event_kind_to_string ev.kind) )
-                 ; "fact_id", `String ev.target_id
-                 ; "summary", `String ev.summary
-                 ; "recorded_at", `String (rfc3339_of_unix ev.recorded_at)
-                 ])
-        in
-        `Assoc
-          [ "status", `String "available"
+let world_claim_json (fact : World_memory_types.world_fact) =
+  let keepers = World_memory_view.supporting_keepers fact in
+  let public_provenance =
+    World_memory_types.scrub_provenance_for_workspace_reader fact.provenance
+    |> World_memory_types.provenance_to_json
+  in
+  `Assoc
+    [ "claim_id", `String fact.fact_id
+    ; "claim", `String fact.claim
+    ; "stage", `String (World_memory_types.lifecycle_to_string fact.lifecycle)
+    ; "supporting_keepers", `List (List.map (fun k -> `String k) keepers)
+    ; "support_count", `Int (World_memory_view.support_count fact)
+    ; "has_source_bound", `Bool false
+    ; "category", `String (Types.category_to_string fact.category)
+    ; "scope", `String (World_memory_types.scope_to_string fact.scope)
+    ; "facets", `List (List.map (fun fc -> `String fc) fact.facets)
+    ; "revision", `Int fact.revision
+    ; "provenance", public_provenance
+    ]
+;;
+
+let world_log_json : World_memory_view.log -> Yojson.Safe.t = function
+  | Log_unavailable err ->
+    `Assoc
+      [ "status", `String "unavailable"
+      ; "error", `String (World_memory_store.error_to_string err)
+      ; "last_committed_seq", `Int 0
+      ; "committed_changes_count", `Int 0
+      ; "incomplete_batches_count", `Int 0
+      ; "aborted_batches_count", `Int 0
+      ; "recent_changes", `List []
+      ]
+  | Log_available { last_committed_seq; committed_changes_count; recent } ->
+    `Assoc
+      [ "status", `String "available"
+      ; "error", `Null
+      ; "last_committed_seq", `Int last_committed_seq
+      ; "committed_changes_count", `Int committed_changes_count
+      ; "incomplete_batches_count", `Int 0
+      ; "aborted_batches_count", `Int 0
+      ; ( "recent_changes"
+        , `List
+            (List.map
+               (fun (c : World_memory_view.change) ->
+                  `Assoc
+                    [ "seq", `Int c.seq
+                    ; "batch_id", `String (World_memory_types.change_event_kind_to_string c.kind)
+                    ; "fact_id", `String c.fact_id
+                    ; "summary", `String c.summary
+                    ; "recorded_at", `String (rfc3339_of_unix c.recorded_at)
+                    ])
+               recent) )
+      ]
+;;
+
+let world_json_of_available ~now ~writer_health (v : World_memory_view.available) =
+  let conflicts_json = List.map world_conflict_json v.conflicts in
+  let claims_json = List.map world_claim_json v.facts in
+  let edges_json = List.map World_memory_types.world_edge_to_json v.edges in
+  let briefing_obj, digest_sha256, mvcc_summary =
+    match v.digest with
+    | None ->
+      ( `Assoc
+          [ "status", `String "missing"
+          ; "text", `Null
+          ; "source_ids_count", `Int 0
           ; "error", `Null
-          ; "last_committed_seq", `Int max_seq
-          ; "committed_changes_count", `Int (List.length visible_events)
-          ; "incomplete_batches_count", `Int 0
-          ; "aborted_batches_count", `Int 0
-          ; "recent_changes", `List recent
+          ; "building_pass", `Null
           ]
-    in
-    let data =
-      `Assoc
-        [ "source", `String "world_memory_db"
-        ; "ledger_state", `String "available"
-        ; ( "inventory"
-          , `Assoc
-              [ "ledger_sha256", digest_sha256
-              ; "claims_count", `Int (List.length claims_json)
-              ; "facts_count", `Int (List.length public_facts)
-              ; "classified_count", `Int (List.length public_facts)
-              ; "conflicts_count", `Int (List.length active_conflicts_json)
-              ; "excluded_count", `Int 0
-              ; "ordinary_absence", `Null
-              ] )
-        ; "world_mvcc", mvcc_summary
-        ; "claims", `List claims_json
-        ; "edges", `List edges_json
-        ; "active_conflicts", `List active_conflicts_json
-        ; "briefing", briefing_obj
-        ; "recent_batches", log_report_json
-        ; "librarian_writers", writer_health
-        ]
-    in
-    Ok (Env.ok ~now data)
+      , `Null
+      , `Assoc
+          [ "digest_revision", `Null
+          ; "digest_sha256", `Null
+          ; "edges_count", `Int (List.length v.edges)
+          ; "index_count", `Int v.index_count
+          ; "canonical_count", `Int 0
+          ; "wiki_count", `Int 0
+          ; "artifact_count", `Int 0
+          ; "resource_count", `Int 0
+          ] )
+    | Some d ->
+      ( `Assoc
+          [ "status", `String "current"
+          ; "text", `String d.rendered
+          ; "source_ids_count", `Int d.fact_count
+          ; "error", `Null
+          ; "building_pass", `Null
+          ]
+      , `String d.digest_sha256
+      , `Assoc
+          [ "digest_revision", `Int d.digest_revision
+          ; "digest_sha256", `String d.digest_sha256
+          ; "edges_count", `Int (List.length v.edges)
+          ; "index_count", `Int v.index_count
+          ; "canonical_count", `Int d.canonical_count
+          ; "wiki_count", `Int d.wiki_count
+          ; "artifact_count", `Int d.artifact_count
+          ; "resource_count", `Int d.resource_count
+          ] )
+  in
+  let data =
+    `Assoc
+      [ "source", `String "world_memory_db"
+      ; "ledger_state", `String "available"
+      ; ( "inventory"
+        , `Assoc
+            [ "ledger_sha256", digest_sha256
+            ; "claims_count", `Int (List.length claims_json)
+            ; "facts_count", `Int (List.length v.facts)
+            ; "classified_count", `Int (List.length v.facts)
+            ; "conflicts_count", `Int (List.length conflicts_json)
+            ; "excluded_count", `Int 0
+            ; "ordinary_absence", `Null
+            ] )
+      ; "world_mvcc", mvcc_summary
+      ; "claims", `List claims_json
+      ; "edges", `List edges_json
+      ; "active_conflicts", `List conflicts_json
+      ; "briefing", briefing_obj
+      ; "recent_batches", world_log_json v.log
+      ; "librarian_writers", writer_health
+      ]
+  in
+  Ok (Env.ok ~now data)
 ;;
 
 (* No [world_memory.db] yet: the answer is the empty world, with the same
@@ -395,14 +339,13 @@ let world_json_without_db ~now ~writer_health =
 let world_json ?(now = Time_compat.now ()) ~config () =
   let base_path = config.Workspace.base_path in
   let writer_health = Keeper_memory_writer_health.section_json ~config in
-  match World_memory_store.presence ~base_path with
-  | Present -> world_json_from_mvcc_db ~now ~base_path ~writer_health
-  | Absent -> world_json_without_db ~now ~writer_health
-  | Unreadable detail ->
+  match World_memory_view.read ~base_path with
+  | Error err ->
     error_result
       Env.Store_unavailable
-      ("world memory db unavailable: "
-       ^ World_memory_store.error_to_string (Db_unavailable detail))
+      ("world memory db unavailable: " ^ World_memory_store.error_to_string err)
+  | Ok Missing -> world_json_without_db ~now ~writer_health
+  | Ok (Available v) -> world_json_of_available ~now ~writer_health v
 ;;
 
 type heat_stats =

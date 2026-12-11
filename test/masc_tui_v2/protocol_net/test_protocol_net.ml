@@ -1249,83 +1249,122 @@ let test_wire_knowledge () =
   Alcotest.(check bool) "put create omits expected_revision" false
     (Wire_common.has_field put_create "expected_revision");
   (* Real World Memory *)
+  let world_claim_json id claim stage keeper category =
+    Printf.sprintf
+      {|{ "claimId": "%s", "claim": "%s", "stage": "%s", "supportingKeepers": ["%s"], "supportCount": 1, "category": "%s", "scope": "workspace" }|}
+      id claim stage keeper category
+  in
+  let writer_json keeper state =
+    Printf.sprintf
+      {|{ "keeper": "%s", "state": "%s", "stopReason": null, "availableActs": [], "snapshotFile": null }|}
+      keeper state
+  in
   let world_mem =
     expect_ok "world memory"
       (Wire_knowledge.decode_world_memory
          (parse_json
-            {|{
-              "schema_version": 1, "instance_id": "srv-1", "generated_at_unix": 1795252092.0,
-              "data": {
-                "ledger_state": "available",
-                "inventory": { "ledger_sha256": "dead", "claims_count": 2, "facts_count": 5, "conflicts_count": 1, "excluded_count": 0 },
-                "claims": [{ "claim_id": "c1", "claim": "OCaml 5.5", "stage": "corroborated", "supporting_keepers": ["k1"], "support_count": 1, "has_source_bound": false }],
-                "active_conflicts": [{
-                  "conflict_id": "cf1", "description": "Port conflict", "member_count": 2,
-                  "competing_claims": [{ "store_kind": "ordinary", "keeper_id": "k1", "path": null, "claim_sha256": "aa", "resolved": true, "claim": "8935", "category": "net", "origin": "observed", "first_seen_unix": 100.0, "last_seen_unix": 200.0 }]
+            (Printf.sprintf
+               {|{ "data": { "worldMemory": {
+                "state": "AVAILABLE",
+                "digest": null,
+                "claims": [ %s, %s ],
+                "edges": [],
+                "conflicts": [{
+                  "fromFactId": "c1", "toFactId": "c2", "reason": "Port conflict",
+                  "members": [ %s, %s ]
                 }],
-                "briefing": { "status": "missing", "text": null, "source_ids_count": 0, "error": null, "building_pass": null },
-                "librarian_writers": {
-                  "writers": "running", "error": 0, "warn": 1,
-                  "keepers": [
-                    { "keeper": "k1", "row": { "state": "idle" } },
-                    { "keeper": "k2", "row": { "state": "asking" } },
-                    { "keeper": "k3", "row": { "state": "resting" } },
-                    { "keeper": "k4", "row": { "state": "refused_at_bottom" } }
-                  ]
+                "writers": {
+                  "errorCount": 0, "warnCount": 1,
+                  "keepers": [ %s, %s, %s, %s ]
                 }
-              }
-            }|}))
+              } } }|}
+               (world_claim_json "c1" "OCaml 5.5" "CONSOLIDATED" "k1" "fact")
+               (world_claim_json "c2" "8935" "WORKING" "k2" "net")
+               (world_claim_json "c1" "OCaml 5.5" "CONSOLIDATED" "k1" "fact")
+               (world_claim_json "c2" "8935" "WORKING" "k2" "net")
+               (writer_json "k1" "IDLE") (writer_json "k2" "ASKING")
+               (writer_json "k3" "RESTING") (writer_json "k4" "REFUSED_AT_BOTTOM"))))
   in
   Alcotest.(check int) "claims_count" 2 world_mem.claims_count;
-  Alcotest.(check int) "legacy world_memory without edges decodes empty edges" 0
-    (List.length world_mem.edges);
-  Alcotest.(check bool) "briefing missing" true (world_mem.briefing.status = Wire_knowledge.Briefing_missing);
-  (* World Memory with MVCC category/scope/edges and strict edge kind validation *)
+  Alcotest.(check int) "no edges" 0 (List.length world_mem.edges);
+  Alcotest.(check bool) "no digest is a missing briefing" true
+    (world_mem.briefing.status = Wire_knowledge.Briefing_missing
+     && world_mem.ledger_sha256 = None);
+  (match world_mem.active_conflicts with
+  | [ { conflict_id = "c1:c2"; description = "Port conflict"; member_count = 2;
+        competing_claims =
+          [ { keeper_id = "k1"; claim_sha256 = "c1"; claim = "OCaml 5.5";
+              origin = "consolidated" };
+            { keeper_id = "k2"; _ } ] } ] -> ()
+  | _ -> Alcotest.fail "expected one conflict between c1 and c2");
+  (* World Memory with a digest, edges and a stopped writer *)
   let world_mem_mvcc =
     expect_ok "world memory mvcc edges"
       (Wire_knowledge.decode_world_memory
          (parse_json
-            {|{
-              "schema_version": 1, "instance_id": "srv-1", "generated_at_unix": 1795252092.0,
-              "data": {
-                "ledger_state": "available",
-                "inventory": { "ledger_sha256": "dead", "claims_count": 2, "facts_count": 2, "conflicts_count": 1, "excluded_count": 0 },
-                "claims": [
-                  { "claim_id": "w1", "claim": "Policy A", "stage": "canonical", "supporting_keepers": ["k1"], "support_count": 1, "has_source_bound": false, "category": "constraint", "scope": "workspace" },
-                  { "claim_id": "w2", "claim": "Policy B", "stage": "working", "supporting_keepers": ["k2"], "support_count": 1, "has_source_bound": false, "category": "lesson", "scope": "tui" }
-                ],
+            (Printf.sprintf
+               {|{ "data": { "worldMemory": {
+                "state": "AVAILABLE",
+                "digest": { "sha256": "dead", "text": "ok", "factCount": 2 },
+                "claims": [ %s, %s ],
                 "edges": [
-                  { "from_fact_id": "w1", "to_fact_id": "w2", "kind": "contradicts", "reason": "conflict" },
-                  { "from_fact_id": "w2", "to_fact_id": "w1", "kind": "refines", "reason": "narrows" }
+                  { "fromFactId": "w1", "toFactId": "w2", "kind": "CONTRADICTS", "reason": "conflict" },
+                  { "fromFactId": "w2", "toFactId": "w1", "kind": "REFINES", "reason": "narrows" }
                 ],
-                "active_conflicts": [],
-                "briefing": { "status": "current", "text": "ok", "source_ids_count": 2, "error": null, "building_pass": null },
-                "librarian_writers": { "writers": "none_in_process" }
-              }
-            }|}))
+                "conflicts": [],
+                "writers": { "errorCount": 1, "warnCount": 0, "keepers": [{
+                  "keeper": "k5", "state": "STOPPED", "stopReason": "log diverged",
+                  "availableActs": ["RESUME", "ADOPT"],
+                  "snapshotFile": { "kind": "PRESENT", "sha": "abc", "bytes": 12 }
+                }] }
+              } } }|}
+               (world_claim_json "w1" "Policy A" "CANONICAL" "k1" "constraint")
+               (world_claim_json "w2" "Policy B" "WORKING" "k2" "lesson"))))
   in
-  Alcotest.(check (option string)) "claim0 category" (Some "constraint")
+  Alcotest.(check string) "claim0 category" "constraint"
     (List.hd world_mem_mvcc.claims).category;
-  Alcotest.(check (option string)) "claim0 scope" (Some "workspace")
+  Alcotest.(check string) "claim0 scope" "workspace"
     (List.hd world_mem_mvcc.claims).scope;
   Alcotest.(check int) "decoded 2 world edges" 2 (List.length world_mem_mvcc.edges);
   Alcotest.(check bool) "edge0 kind contradicts" true
     (Wire_knowledge.equal_world_edge_kind
        (List.hd world_mem_mvcc.edges).kind
        Wire_knowledge.World_edge_contradicts);
+  Alcotest.(check bool) "a digest is the current briefing" true
+    (world_mem_mvcc.briefing
+     = { status = Wire_knowledge.Briefing_current; text = Some "ok";
+         source_ids_count = 2 }
+     && world_mem_mvcc.ledger_sha256 = Some "dead");
+  (match world_mem_mvcc.librarian_writers with
+  | Wire_knowledge.Writers_running
+      { error_count = 1; keepers =
+          [ { keeper = "k5"; state = Wire_knowledge.Writer_stopped "log diverged";
+              available_act_tokens = [ "resume"; "adopt" ];
+              snapshot_file =
+                Some (Wire_knowledge.Snapshot_file_present { sha = "abc"; bytes = 12 }) } ];
+        _ } -> ()
+  | Wire_knowledge.Writers_none_in_process | Wire_knowledge.Writers_running _ ->
+      Alcotest.fail "expected one stopped writer with its acts and snapshot file");
   ignore
     (expect_err "reject unknown world edge kind"
        (Wire_knowledge.decode_world_memory
           (parse_json
-             {|{
-               "ledger_state": "available",
-               "inventory": { "ledger_sha256": null, "claims_count": 0, "facts_count": 0, "conflicts_count": 0, "excluded_count": 0 },
-               "claims": [],
-               "edges": [{ "from_fact_id": "w1", "to_fact_id": "w2", "kind": "invented_edge", "reason": "bad" }],
-               "active_conflicts": [],
-               "briefing": { "status": "missing", "text": null, "source_ids_count": 0, "error": null, "building_pass": null },
-               "librarian_writers": { "writers": "none_in_process" }
-             }|})));
+             {|{ "data": { "worldMemory": {
+               "state": "AVAILABLE", "digest": null, "claims": [],
+               "edges": [{ "fromFactId": "w1", "toFactId": "w2", "kind": "INVENTED_EDGE", "reason": "bad" }],
+               "conflicts": [], "writers": null
+             } } }|})));
+  ignore
+    (expect_err "reject a stopped writer without its reason"
+       (Wire_knowledge.decode_world_memory
+          (parse_json
+             {|{ "data": { "worldMemory": {
+               "state": "AVAILABLE", "digest": null, "claims": [], "edges": [],
+               "conflicts": [],
+               "writers": { "errorCount": 0, "warnCount": 0, "keepers": [{
+                 "keeper": "k5", "state": "STOPPED", "stopReason": null,
+                 "availableActs": [], "snapshotFile": null }] }
+             } } }|})));
   (match world_mem.librarian_writers with
   | Wire_knowledge.Writers_running
       {

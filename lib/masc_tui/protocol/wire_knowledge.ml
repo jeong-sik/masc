@@ -70,7 +70,7 @@ let published_artifact_checks_read_path =
   Published_artifact_checks_graphql_query.get_path
 let published_artifact_shares_path = "/api/v1/published-artifact-shares"
 
-let world_memory_path = "/api/v1/memory/world"
+let world_memory_path = World_memory_graphql_query.get_path
 
 let keeper_memory_os_internals_path ~keeper =
   Printf.sprintf "/api/v1/keepers/%s/memory-os-internals" (percent_encode keeper)
@@ -2189,8 +2189,6 @@ type world_ledger_state =
 type briefing_status =
   | Briefing_missing
   | Briefing_current
-  | Briefing_stale
-  | Briefing_unavailable
 
 type writer_state =
   | Writer_open
@@ -2223,13 +2221,6 @@ let world_edge_kind_rank = function
 let equal_world_edge_kind a b =
   Int.equal (world_edge_kind_rank a) (world_edge_kind_rank b)
 
-let world_edge_kind_of_string raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "supersedes" -> Some World_edge_supersedes
-  | "refines" -> Some World_edge_refines
-  | "contradicts" -> Some World_edge_contradicts
-  | _ -> None
-
 type world_memory_edge = {
   from_fact_id : string;
   to_fact_id : string;
@@ -2243,22 +2234,15 @@ type world_claim = {
   stage : string;
   supporting_keepers : string list;
   support_count : int;
-  has_source_bound : bool;
-  category : string option;
-  scope : string option;
+  category : string;
+  scope : string;
 }
 
 type competing_claim = {
-  store_kind : string;
   keeper_id : string;
-  path : string option;
   claim_sha256 : string;
-  resolved : bool;
-  claim : string option;
-  category : string option;
-  origin : string option;
-  first_seen_unix : float option;
-  last_seen_unix : float option;
+  claim : string;
+  origin : string;
 }
 
 type memory_conflict = {
@@ -2291,8 +2275,6 @@ type world_briefing = {
   status : briefing_status;
   text : string option;
   source_ids_count : int;
-  error : string option;
-  building_pass : (int * int) option;
 }
 
 type world_memory = {
@@ -2301,13 +2283,11 @@ type world_memory = {
   claims_count : int;
   facts_count : int;
   conflicts_count : int;
-  excluded_count : int;
   claims : world_claim list;
   edges : world_memory_edge list;
   active_conflicts : memory_conflict list;
   briefing : world_briefing;
   librarian_writers : librarian_writers_section;
-  ordinary_absence_detail : string option;
 }
 
 type memory_scope =
@@ -2540,19 +2520,6 @@ type memory_act_answer =
   | Memory_act_invalid of string
   | Memory_act_no_writer
 
-let world_ledger_state_of_string = function
-  | "missing" -> Some World_ledger_missing
-  | "available" -> Some World_ledger_available
-  | _ -> None
-
-let briefing_status_of_string raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "missing" -> Some Briefing_missing
-  | "current" -> Some Briefing_current
-  | "stale" -> Some Briefing_stale
-  | "unavailable" -> Some Briefing_unavailable
-  | _ -> None
-
 let decode_writer_state_string json field =
   let* raw = required_nonblank_string json field in
   match String.lowercase_ascii raw with
@@ -2582,69 +2549,6 @@ let decode_writer_state_string json field =
       Ok (Writer_stopped reason)
   | other -> Error (Printf.sprintf "unknown memory writer state %S" other)
 
-let decode_world_claim json =
-  let* claim_id = required_nonblank_string json "claim_id" in
-  let* claim = required_string_field json "claim" in
-  let* stage = required_nonblank_string json "stage" in
-  let* supporting_keepers = required_string_list json "supporting_keepers" in
-  let* support_count = required_nonnegative_int_field json "support_count" in
-  let* has_source_bound = required_bool_field json "has_source_bound" in
-  let* category = optional_nonblank_string json "category" in
-  let* scope = optional_nonblank_string json "scope" in
-  Ok
-    {
-      claim_id;
-      claim;
-      stage;
-      supporting_keepers;
-      support_count;
-      has_source_bound;
-      category;
-      scope;
-    }
-
-let decode_world_memory_edge json =
-  let* from_fact_id = required_nonblank_string json "from_fact_id" in
-  let* to_fact_id = required_nonblank_string json "to_fact_id" in
-  let* kind = decode_enum ~field:"kind" world_edge_kind_of_string json in
-  let* reason = required_string_field json "reason" in
-  Ok { from_fact_id; to_fact_id; kind; reason }
-
-let decode_competing_claim json =
-  let* store_kind = required_nonblank_string json "store_kind" in
-  let* keeper_id = required_nonblank_string json "keeper_id" in
-  let* path = optional_nonblank_string json "path" in
-  let* claim_sha256 = required_nonblank_string json "claim_sha256" in
-  let* resolved = required_bool_field json "resolved" in
-  let* claim = optional_nonblank_string json "claim" in
-  let* category = optional_nonblank_string json "category" in
-  let* origin = optional_nonblank_string json "origin" in
-  let* first_seen_unix = optional_finite_float json "first_seen_unix" in
-  let* last_seen_unix = optional_finite_float json "last_seen_unix" in
-  Ok
-    {
-      store_kind;
-      keeper_id;
-      path;
-      claim_sha256;
-      resolved;
-      claim;
-      category;
-      origin;
-      first_seen_unix;
-      last_seen_unix;
-    }
-
-let decode_conflict json =
-  let* conflict_id = required_nonblank_string json "conflict_id" in
-  let* description = required_string_field json "description" in
-  let* member_count = required_nonnegative_int_field json "member_count" in
-  let* items = required_list_field json "competing_claims" in
-  let* competing_claims =
-    decode_list "competing_claims" decode_competing_claim items
-  in
-  Ok { conflict_id; description; member_count; competing_claims }
-
 let decode_snapshot_file_opt json =
   match optional_object_field json "snapshot_file" with
   | Ok None -> Ok None
@@ -2662,97 +2566,196 @@ let decode_snapshot_file_opt json =
           | Error _ as err -> err)
       | Error _ as err, _ | _, (Error _ as err) -> err)
 
-let decode_librarian_writer_entry json =
-  let* keeper = required_nonblank_string json "keeper" in
-  let* row_obj = required_object_field json "row" in
-  let* state = decode_writer_state_string row_obj "state" in
-  let* available_act_tokens = optional_string_list row_obj "available_acts" in
-  let* snapshot_file = decode_snapshot_file_opt row_obj in
-  Ok { keeper; state; available_act_tokens; snapshot_file }
+let world_memory_nonblank field value =
+  match String.trim value with
+  | "" -> Error (Printf.sprintf "worldMemory.%s must not be blank" field)
+  | trimmed -> Ok trimmed
 
-let decode_librarian_writers_section json =
-  let* writers_mode = required_nonblank_string json "writers" in
-  match writers_mode with
-  | "none_in_process" -> Ok Writers_none_in_process
-  | "running" ->
-      let* error_count = required_nonnegative_int_field json "error" in
-      let* warn_count = required_nonnegative_int_field json "warn" in
-      let* keeper_items = required_list_field json "keepers" in
+let world_memory_nonnegative field n =
+  if n < 0 then
+    Error (Printf.sprintf "worldMemory.%s must not be negative" field)
+  else Ok n
+
+(* A claim's stage is its lifecycle token, as the screens parse it. *)
+let world_memory_stage_token = function
+  | World_memory_graphql_t.Stage_working -> "working"
+  | World_memory_graphql_t.Stage_consolidated -> "consolidated"
+  | World_memory_graphql_t.Stage_canonical -> "canonical"
+  | World_memory_graphql_t.Stage_superseded -> "superseded"
+  | World_memory_graphql_t.Stage_molted -> "molted"
+
+let decode_world_memory_claim (c : World_memory_graphql_t.claim) =
+  let* claim_id = world_memory_nonblank "claimId" c.claim_id in
+  let* support_count =
+    world_memory_nonnegative "supportCount" c.support_count
+  in
+  Ok
+    {
+      claim_id;
+      claim = c.claim;
+      stage = world_memory_stage_token c.stage;
+      supporting_keepers = c.supporting_keepers;
+      support_count;
+      category = c.category;
+      scope = c.scope;
+    }
+
+let decode_world_memory_edge (e : World_memory_graphql_t.edge) =
+  let* from_fact_id = world_memory_nonblank "fromFactId" e.from_fact_id in
+  let* to_fact_id = world_memory_nonblank "toFactId" e.to_fact_id in
+  let kind =
+    match e.kind with
+    | World_memory_graphql_t.Edge_supersedes -> World_edge_supersedes
+    | World_memory_graphql_t.Edge_refines -> World_edge_refines
+    | World_memory_graphql_t.Edge_contradicts -> World_edge_contradicts
+  in
+  Ok ({ from_fact_id; to_fact_id; kind; reason = e.reason } : world_memory_edge)
+
+(* The first Keeper that supports the fact speaks for it in a conflict. *)
+let decode_competing_claim (c : World_memory_graphql_t.claim) =
+  let* claim_sha256 = world_memory_nonblank "claimId" c.claim_id in
+  let* keeper_id =
+    match c.supporting_keepers with
+    | first :: _ -> world_memory_nonblank "supportingKeepers" first
+    | [] -> Error "worldMemory.supportingKeepers must name a Keeper"
+  in
+  Ok
+    {
+      keeper_id;
+      claim_sha256;
+      claim = c.claim;
+      origin = world_memory_stage_token c.stage;
+    }
+
+let decode_world_memory_conflict (c : World_memory_graphql_t.conflict) =
+  let* from_fact_id = world_memory_nonblank "fromFactId" c.from_fact_id in
+  let* to_fact_id = world_memory_nonblank "toFactId" c.to_fact_id in
+  let* competing_claims = decode_list "members" decode_competing_claim c.members in
+  Ok
+    {
+      conflict_id = from_fact_id ^ ":" ^ to_fact_id;
+      description = c.reason;
+      member_count = List.length competing_claims;
+      competing_claims;
+    }
+
+let world_memory_act_token = function
+  | World_memory_graphql_t.Act_resume -> "resume"
+  | World_memory_graphql_t.Act_adopt -> "adopt"
+  | World_memory_graphql_t.Act_restart_reading -> "restart_reading"
+  | World_memory_graphql_t.Act_skip_item -> "skip_item"
+  | World_memory_graphql_t.Act_skip_line -> "skip_line"
+
+let decode_world_memory_snapshot_file (f : World_memory_graphql_t.snapshot_file)
+    =
+  match f.kind with
+  | World_memory_graphql_t.Snapshot_present -> (
+      match (f.sha, f.bytes) with
+      | Some sha, Some bytes ->
+          let* sha = world_memory_nonblank "snapshotFile.sha" sha in
+          let* bytes = world_memory_nonnegative "snapshotFile.bytes" bytes in
+          Ok (Snapshot_file_present { sha; bytes })
+      | _ -> Error "worldMemory.snapshotFile PRESENT needs sha and bytes")
+  | World_memory_graphql_t.Snapshot_absent -> Ok (Snapshot_file_fault "absent")
+  | World_memory_graphql_t.Snapshot_not_a_snapshot_file ->
+      Ok (Snapshot_file_fault "not_a_snapshot_file")
+  | World_memory_graphql_t.Snapshot_not_read ->
+      Ok (Snapshot_file_fault "not_read")
+
+let decode_world_memory_writer (w : World_memory_graphql_t.writer) =
+  let* keeper = world_memory_nonblank "keeper" w.keeper in
+  let* state =
+    match w.state with
+    | World_memory_graphql_t.Writer_booting -> Ok Writer_booting
+    | World_memory_graphql_t.Writer_retired -> Ok Writer_retired
+    | World_memory_graphql_t.Writer_idle -> Ok Writer_idle
+    | World_memory_graphql_t.Writer_asking -> Ok Writer_asking
+    | World_memory_graphql_t.Writer_resting -> Ok Writer_resting
+    | World_memory_graphql_t.Writer_refused_at_bottom ->
+        Ok Writer_refused_at_bottom
+    | World_memory_graphql_t.Writer_stopped -> (
+        match w.stop_reason with
+        | Some reason ->
+            let* reason = world_memory_nonblank "stopReason" reason in
+            Ok (Writer_stopped reason)
+        | None -> Error "worldMemory STOPPED writer needs stopReason")
+  in
+  let* snapshot_file =
+    match w.snapshot_file with
+    | None -> Ok None
+    | Some f ->
+        let* status = decode_world_memory_snapshot_file f in
+        Ok (Some status)
+  in
+  Ok
+    {
+      keeper;
+      state;
+      available_act_tokens = List.map world_memory_act_token w.available_acts;
+      snapshot_file;
+    }
+
+let decode_world_memory_writers = function
+  | None -> Ok Writers_none_in_process
+  | Some (w : World_memory_graphql_t.writers) ->
+      let* error_count = world_memory_nonnegative "errorCount" w.error_count in
+      let* warn_count = world_memory_nonnegative "warnCount" w.warn_count in
       let* keepers =
-        decode_list "keepers" decode_librarian_writer_entry keeper_items
+        decode_list "writers.keepers" decode_world_memory_writer w.keepers
       in
       Ok (Writers_running { error_count; warn_count; keepers })
-  | other -> Error (Printf.sprintf "unknown librarian_writers state %S" other)
 
-let decode_world_briefing json =
-  let* status = decode_enum ~field:"status" briefing_status_of_string json in
-  let* text = optional_nonblank_string json "text" in
-  let* source_ids_count =
-    required_nonnegative_int_field json "source_ids_count"
-  in
-  let* error = optional_nonblank_string json "error" in
-  let* building_pass =
-    match optional_object_field json "building_pass" with
-    | Ok None -> Ok None
-    | Ok (Some bp) ->
-        let* target = required_nonnegative_int_field bp "target" in
-        let* remaining = required_nonnegative_int_field bp "remaining" in
-        Ok (Some (target, remaining))
-    | Error _ as err -> err
-  in
-  Ok { status; text; source_ids_count; error; building_pass }
+(* The digest is the briefing: no digest is a missing briefing. *)
+let decode_world_memory_digest = function
+  | None ->
+      Ok (None, { status = Briefing_missing; text = None; source_ids_count = 0 })
+  | Some (d : World_memory_graphql_t.digest) ->
+      let* sha256 = world_memory_nonblank "digest.sha256" d.sha256 in
+      let* source_ids_count =
+        world_memory_nonnegative "digest.factCount" d.fact_count
+      in
+      let text =
+        match String.trim d.text with "" -> None | _ -> Some d.text
+      in
+      Ok (Some sha256, { status = Briefing_current; text; source_ids_count })
 
 let decode_world_memory json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* ledger_state =
-    decode_enum ~field:"ledger_state" world_ledger_state_of_string body
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : World_memory_graphql_t.query_root) =
+    try
+      Ok
+        (World_memory_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("worldMemory GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg -> Error ("worldMemory GraphQL JSON error: " ^ msg)
   in
-  let* inv_obj = required_object_field body "inventory" in
-  let* ledger_sha256 = optional_nonblank_string inv_obj "ledger_sha256" in
-  let* claims_count = required_nonnegative_int_field inv_obj "claims_count" in
-  let* facts_count = required_nonnegative_int_field inv_obj "facts_count" in
-  let* conflicts_count =
-    required_nonnegative_int_field inv_obj "conflicts_count"
+  let wm = root.World_memory_graphql_t.world_memory in
+  let ledger_state =
+    match wm.state with
+    | World_memory_graphql_t.World_missing -> World_ledger_missing
+    | World_memory_graphql_t.World_available -> World_ledger_available
   in
-  let* excluded_count =
-    required_nonnegative_int_field inv_obj "excluded_count"
-  in
-  let* ordinary_absence_detail =
-    match optional_object_field inv_obj "ordinary_absence" with
-    | Ok (Some oa) -> optional_nonblank_string oa "detail"
-    | Ok None -> Ok None
-    | Error _ as err -> err
-  in
-  let* claim_items = required_list_field body "claims" in
-  let* claims = decode_list "claims" decode_world_claim claim_items in
-  let* edges =
-    if has_field body "edges" then
-      let* edge_items = required_list_field body "edges" in
-      decode_list "edges" decode_world_memory_edge edge_items
-    else Ok []
-  in
-  let* conflict_items = required_list_field body "active_conflicts" in
+  let* ledger_sha256, briefing = decode_world_memory_digest wm.digest in
+  let* claims = decode_list "claims" decode_world_memory_claim wm.claims in
+  let* edges = decode_list "edges" decode_world_memory_edge wm.edges in
   let* active_conflicts =
-    decode_list "active_conflicts" decode_conflict conflict_items
+    decode_list "conflicts" decode_world_memory_conflict wm.conflicts
   in
-  let* briefing_obj = required_object_field body "briefing" in
-  let* briefing = decode_world_briefing briefing_obj in
-  let* writers_obj = required_object_field body "librarian_writers" in
-  let* librarian_writers = decode_librarian_writers_section writers_obj in
+  let* librarian_writers = decode_world_memory_writers wm.writers in
   Ok
     {
       ledger_state;
       ledger_sha256;
-      claims_count;
-      facts_count;
-      conflicts_count;
-      excluded_count;
+      claims_count = List.length claims;
+      facts_count = List.length claims;
+      conflicts_count = List.length active_conflicts;
       claims;
       edges;
       active_conflicts;
       briefing;
       librarian_writers;
-      ordinary_absence_detail;
     }
 
 let memory_heat_of_string raw =

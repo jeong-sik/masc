@@ -3265,10 +3265,7 @@ let filtered_memory_conflicts t =
         || List.exists
              (fun (cl : Wire_knowledge.competing_claim) ->
                contains_ci ~needle:q cl.keeper_id
-               ||
-               match cl.claim with
-               | Some s -> contains_ci ~needle:q s
-               | None -> false)
+               || contains_ci ~needle:q cl.claim)
              c.competing_claims)
       all
 

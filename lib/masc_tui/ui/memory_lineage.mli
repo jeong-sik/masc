@@ -238,7 +238,6 @@ type world_claim_node = {
   stage : world_claim_stage;
   supporting_keepers : string list;
   support_count : int;
-  has_source_bound : bool;
 }
 
 type world_graph_edge = {

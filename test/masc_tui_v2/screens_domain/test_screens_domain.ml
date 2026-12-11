@@ -505,7 +505,6 @@ let make_rich_model ~lang ~cols ~rows =
       claims_count = 1025;
       facts_count = 1134;
       conflicts_count = 2;
-      excluded_count = 11;
       claims =
         [
           {
@@ -514,9 +513,8 @@ let make_rich_model ~lang ~cols ~rows =
             stage = "confirmed";
             supporting_keepers = [ "e-masc-the-leader"; "code-reviewer" ];
             support_count = 2;
-            has_source_bound = true;
-            category = Some "constraint";
-            scope = Some "workspace";
+            category = "constraint";
+            scope = "workspace";
           };
         ];
       edges = [];
@@ -529,28 +527,16 @@ let make_rich_model ~lang ~cols ~rows =
             competing_claims =
               [
                 {
-                  store_kind = "keeper";
                   keeper_id = "e-masc-the-leader";
-                  path = Some "board:p-1";
                   claim_sha256 = "1111aaaa";
-                  resolved = false;
-                  claim = Some "cron-minimal every 30m only";
-                  category = Some "constraint";
-                  origin = Some "derived:board:p-1";
-                  first_seen_unix = Some (now_unix -. 7200.0);
-                  last_seen_unix = Some (now_unix -. 300.0);
+                  claim = "cron-minimal every 30m only";
+                  origin = "derived:board:p-1";
                 };
                 {
-                  store_kind = "keeper";
                   keeper_id = "ci-watcher";
-                  path = Some "board:p-2";
                   claim_sha256 = "2222bbbb";
-                  resolved = false;
-                  claim = Some "full PR trigger on push";
-                  category = Some "constraint";
-                  origin = Some "derived:board:p-2";
-                  first_seen_unix = Some (now_unix -. 3600.0);
-                  last_seen_unix = Some (now_unix -. 200.0);
+                  claim = "full PR trigger on push";
+                  origin = "derived:board:p-2";
                 };
               ];
           };
@@ -560,8 +546,6 @@ let make_rich_model ~lang ~cols ~rows =
           status = Wire_knowledge.Briefing_current;
           text = Some "3-Stack Overhaul active; 2 live conflicts pending";
           source_ids_count = 18;
-          error = None;
-          building_pass = None;
         };
       librarian_writers =
         Wire_knowledge.Writers_running
@@ -585,7 +569,6 @@ let make_rich_model ~lang ~cols ~rows =
                 };
               ];
           };
-      ordinary_absence_detail = None;
     }
   in
   let fact_added : Wire_knowledge.memory_fact_entry =

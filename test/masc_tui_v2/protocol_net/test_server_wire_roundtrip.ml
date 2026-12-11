@@ -1337,6 +1337,105 @@ let wiki_page_read ~config ~slug =
   Alcotest.(check bool) "HTTP 200" true (response.status = `OK);
   Wire_knowledge.decode_wiki_page_detail (Yojson.Safe.from_string response.body)
 
+(* The world memory as the TUI reads it: its own generated query, run by the
+   server's GraphQL handler, decoded by the TUI. *)
+let world_memory_read ?reads_keeper ~config () =
+  let response =
+    Masc.Graphql_api.handle_query ~config ~caller:(operator_caller ())
+      ?reads_keeper ~variables_json:(`Assoc [])
+      ~query:Masc_tui_protocol.World_memory_graphql_query.query ()
+  in
+  Alcotest.(check bool) "HTTP 200" true (response.status = `OK);
+  Wire_knowledge.decode_world_memory (Yojson.Safe.from_string response.body)
+
+(* Query.worldMemory: no database is the missing state with nothing in it, and
+   two shared facts joined by a contradicts edge arrive as two claims, the
+   edge and one conflict with a member for each fact. *)
+let test_world_memory_roundtrip () =
+  let base = Filename.temp_dir "masc_tui_world_memory_" "" in
+  Fun.protect
+    ~finally:(fun () -> rm_rf base)
+    (fun () ->
+      mkdir_p (Filename.concat base ".masc/config/keepers");
+      mkdir_p (Filename.concat base ".masc/keepers");
+      let config = Masc.Workspace.default_config base in
+      (match world_memory_read ~reads_keeper:(Fun.const true) ~config () with
+       | Error e -> Alcotest.fail ("world memory decode failed: " ^ e)
+       | Ok wm ->
+           Alcotest.(check bool) "no database is the missing state" true
+             (wm.ledger_state = Wire_knowledge.World_ledger_missing);
+           Alcotest.(check int) "no claims" 0 (List.length wm.claims);
+           Alcotest.(check bool) "no digest is a missing briefing" true
+             (wm.briefing.status = Wire_knowledge.Briefing_missing);
+           Alcotest.(check bool) "this process runs no writer table" true
+             (wm.librarian_writers = Wire_knowledge.Writers_none_in_process));
+      (match world_memory_read ~config () with
+       | Ok _ -> Alcotest.fail "a read with no Keeper judge must be refused"
+       | Error _ -> ());
+      let scope = "workspace" in
+      let fact_id claim =
+        Masc.World_memory_types.fact_id_of_claim
+          ~scope:
+            (match Masc.World_memory_types.scope_of_string scope with
+             | Ok s -> s
+             | Error e -> Alcotest.fail e)
+          ~claim
+      in
+      let upsert ~keeper claim =
+        let id = fact_id claim in
+        (match
+           Masc.World_memory_store.upsert_fact ~base_path:base ~now:100.
+             ~actor:keeper ~fact_id:id ~claim ~scope
+             ~category:Masc.Keeper_memory_os_types.Fact ~facets:[]
+             ~provenance:
+               (Masc.World_memory_types.Proposed_by
+                  { keeper_id = keeper; source_fact_ids = [] })
+             ~lifecycle:Masc.World_memory_types.Working
+         with
+         | Ok _ -> ()
+         | Error e ->
+             Alcotest.fail (Masc.World_memory_store.error_to_string e));
+        id
+      in
+      let first = upsert ~keeper:"alpha" "The port is 8935" in
+      let second = upsert ~keeper:"beta" "The port is 8936" in
+      (match
+         Masc.World_memory_store.add_edge ~base_path:base ~now:101.
+           ~actor:"alpha" ~from_fact_id:first ~to_fact_id:second
+           ~kind:Masc.World_memory_types.Contradicts ~reason:"two ports"
+       with
+       | Ok _ -> ()
+       | Error e -> Alcotest.fail (Masc.World_memory_store.error_to_string e));
+      match world_memory_read ~reads_keeper:(Fun.const true) ~config () with
+      | Error e -> Alcotest.fail ("world memory decode failed: " ^ e)
+      | Ok wm -> (
+          Alcotest.(check bool) "the database is available" true
+            (wm.ledger_state = Wire_knowledge.World_ledger_available);
+          Alcotest.(check int) "two claims" 2 (List.length wm.claims);
+          Alcotest.(check (list string)) "claims keep their supporters"
+            [ "alpha"; "beta" ]
+            (List.sort String.compare
+               (List.concat_map
+                  (fun (c : Wire_knowledge.world_claim) -> c.supporting_keepers)
+                  wm.claims));
+          (match wm.edges with
+           | [ { from_fact_id; to_fact_id; kind; reason = "two ports" } ] ->
+               Alcotest.(check (pair string string)) "the edge joins the facts"
+                 (first, second) (from_fact_id, to_fact_id);
+               Alcotest.(check bool) "the edge contradicts" true
+                 (Wire_knowledge.equal_world_edge_kind kind
+                    Wire_knowledge.World_edge_contradicts)
+           | _ -> Alcotest.fail "expected one edge");
+          match wm.active_conflicts with
+          | [ { member_count = 2; competing_claims; _ } ] ->
+              Alcotest.(check (list string)) "each member speaks for its Keeper"
+                [ "alpha"; "beta" ]
+                (List.sort String.compare
+                   (List.map
+                      (fun (c : Wire_knowledge.competing_claim) -> c.keeper_id)
+                      competing_claims))
+          | _ -> Alcotest.fail "expected one conflict"))
+
 (* Query.wikiPage: one row per link in the page body. The server
    sends an unsupported link's raw text as its target, and that text is blank
    for [[x]()] and [[x](<>)]. *)
@@ -3308,6 +3407,8 @@ let () =
             `Quick test_wiki_page_embeds_roundtrip;
           Alcotest.test_case "wiki PUT answer -> decode_wiki_put_result" `Quick
             test_wiki_put_roundtrip;
+          Alcotest.test_case "worldMemory query -> decode_world_memory" `Quick
+            test_world_memory_roundtrip;
         ] );
       ( "infra",
         [

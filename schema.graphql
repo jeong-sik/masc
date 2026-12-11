@@ -2230,6 +2230,7 @@ type Query {
   wikiLint: WikiLint!
   wikiPage(slug: String!): WikiPage!
   wikiSearch(limit: Int, query: String!): WikiSearch!
+  worldMemory: WorldMemory!
   patchbay: PatchbaySnapshot!
   patchbayDock(answers: [PatchbayDockAnswerInput!]!, patchId: String!, subject: PatchbayDockSubjectInput!, target: PatchbayDockTargetInput!, toml: String!): PatchbayDockResult!
   patchbayDockTargets(patchId: String!, subject: PatchbayDockSubjectInput!, targets: [PatchbayDockTargetInput!]!, toml: String!): PatchbayDockTargetsResult!
@@ -3303,4 +3304,107 @@ enum WorkspaceMemoryLedgerSourceState {
 enum WorkspaceMemoryLedgerStatus {
   MISSING
   AVAILABLE
+}
+
+type WorldMemory {
+  state: WorldMemoryState!
+  digest: WorldMemoryDigest
+  claims: [WorldMemoryClaim!]!
+  edges: [WorldMemoryEdge!]!
+  conflicts: [WorldMemoryConflict!]!
+  writers: WorldMemoryWriters
+}
+
+enum WorldMemoryAct {
+  RESUME
+  ADOPT
+  RESTART_READING
+  SKIP_ITEM
+  SKIP_LINE
+}
+
+type WorldMemoryClaim {
+  claimId: String!
+  claim: String!
+  stage: WorldMemoryStage!
+  supportingKeepers: [String!]!
+  supportCount: Int!
+  category: String!
+  scope: String!
+}
+
+type WorldMemoryConflict {
+  fromFactId: String!
+  toFactId: String!
+  reason: String!
+  members: [WorldMemoryClaim!]!
+}
+
+type WorldMemoryDigest {
+  sha256: String!
+  text: String!
+  factCount: Int!
+}
+
+type WorldMemoryEdge {
+  fromFactId: String!
+  toFactId: String!
+  kind: WorldMemoryEdgeKind!
+  reason: String!
+}
+
+enum WorldMemoryEdgeKind {
+  SUPERSEDES
+  REFINES
+  CONTRADICTS
+}
+
+type WorldMemorySnapshotFile {
+  kind: WorldMemorySnapshotKind!
+  sha: String
+  bytes: Int
+}
+
+enum WorldMemorySnapshotKind {
+  PRESENT
+  ABSENT
+  NOT_A_SNAPSHOT_FILE
+  NOT_READ
+}
+
+enum WorldMemoryStage {
+  WORKING
+  CONSOLIDATED
+  CANONICAL
+  SUPERSEDED
+  MOLTED
+}
+
+enum WorldMemoryState {
+  MISSING
+  AVAILABLE
+}
+
+type WorldMemoryWriter {
+  keeper: String!
+  state: WorldMemoryWriterState!
+  stopReason: String
+  availableActs: [WorldMemoryAct!]!
+  snapshotFile: WorldMemorySnapshotFile
+}
+
+enum WorldMemoryWriterState {
+  BOOTING
+  RETIRED
+  IDLE
+  ASKING
+  RESTING
+  REFUSED_AT_BOTTOM
+  STOPPED
+}
+
+type WorldMemoryWriters {
+  errorCount: Int!
+  warnCount: Int!
+  keepers: [WorldMemoryWriter!]!
 }

@@ -567,7 +567,6 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
       claims_count = 2;
       facts_count = 10;
       conflicts_count = 2;
-      excluded_count = 0;
       claims =
         [
           {
@@ -576,9 +575,8 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
             stage = "accepted";
             supporting_keepers = [ "alpha" ];
             support_count = 1;
-            has_source_bound = true;
-            category = None;
-            scope = None;
+            category = "uncategorized";
+            scope = "unreported";
           };
         ];
       edges = [];
@@ -588,11 +586,8 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
           status = Wire_knowledge.Briefing_current;
           text = Some "All systems nominal";
           source_ids_count = 3;
-          error = None;
-          building_pass = None;
         };
       librarian_writers = Wire_knowledge.Writers_none_in_process;
-      ordinary_absence_detail = None;
     }
   in
   let memory_diff : Wire_knowledge.memory_diff =
@@ -4328,7 +4323,6 @@ let test_pillar2_scroll_bounds_all_surfaces () =
         claims_count = 0;
         facts_count = 0;
         conflicts_count = 0;
-        excluded_count = 0;
         claims = [];
         edges = [];
         active_conflicts = [];
@@ -4337,13 +4331,10 @@ let test_pillar2_scroll_bounds_all_surfaces () =
             status = Wire_knowledge.Briefing_missing;
             text = None;
             source_ids_count = 0;
-            error = None;
-            building_pass = None;
           };
         librarian_writers =
           Wire_knowledge.Writers_running
             { error_count = 0; warn_count = 0; keepers = many_writers };
-        ordinary_absence_detail = None;
       }
     in
     {

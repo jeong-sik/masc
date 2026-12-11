@@ -2827,18 +2827,10 @@ let briefing_status_display ~lang = function
       ( Glyph.Live_healthy
       , Theme.Status_ok
       , Say.resolve lang (Say.make ~ko:"최신" ~en:"Current") )
-  | Wire_knowledge.Briefing_stale ->
-      ( Glyph.Transport_stale
-      , Theme.Status_attention
-      , Say.resolve lang (Say.make ~ko:"오래됨" ~en:"Stale") )
   | Wire_knowledge.Briefing_missing ->
       ( Glyph.Live_idle
       , Theme.Status_historical
       , Say.resolve lang (Say.make ~ko:"미생성" ~en:"Missing") )
-  | Wire_knowledge.Briefing_unavailable ->
-      ( Glyph.Live_failing
-      , Theme.Status_critical
-      , Say.resolve lang (Say.make ~ko:"조회 불가" ~en:"Unavailable") )
 
 let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     ~bp ~lang ~(auth_session : Rbac.auth_session) ~(k : Knowledge_store.t)
@@ -2933,23 +2925,15 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         (* Row 2: Briefing freshness *)
         if !y < bottom then begin
           let bg_g, bt, bl = briefing_status_display ~lang wm.briefing.status in
-          let pass_s =
-            match wm.briefing.building_pass with
-            | Some (cur, tot) -> Printf.sprintf " (%d/%d)" cur tot
-            | None -> ""
-          in
           let text_s =
             match wm.briefing.text with
             | Some t -> Typography.sep_dot ^ H.sanitize_single_line t
-            | None -> (
-                match wm.briefing.error with
-                | Some e -> Typography.sep_dot ^ e
-                | None -> "")
+            | None -> ""
           in
           let prefix =
-            Printf.sprintf "%s %s: %s (%d src%s)" (Glyph.to_utf8 bg_g)
+            Printf.sprintf "%s %s: %s (%d src)" (Glyph.to_utf8 bg_g)
               (Say.resolve lang (Say.make ~ko:"브리핑" ~en:"Briefing"))
-              bl wm.briefing.source_ids_count pass_s
+              bl wm.briefing.source_ids_count
           in
           let pw =
             H.put_clipped ~grid ~clip:content ~x:content.x ~y:!y
@@ -3037,14 +3021,8 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                     in
                     Card.draw_left_rail ~tone grid ~x:content.x ~y:!y
                       ~h:rows_used ~theme;
-                    let orig =
-                      match cl.origin with Some o -> o | None -> cl.store_kind
-                    in
-                    let txt =
-                      match cl.claim with
-                      | Some s -> s
-                      | None -> Glyph.to_utf8 Glyph.Missing_absent
-                    in
+                    let orig = cl.origin in
+                    let txt = cl.claim in
                     let tx = content.x + 2 in
                     let tw = Int.max 0 (content.w - 2) in
                     if rows_used >= 2 then begin

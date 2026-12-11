@@ -112,6 +112,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "wikiLint", Masc_domain.CanReadState)
   ; ("Query", "wikiPage", Masc_domain.CanReadState)
   ; ("Query", "wikiSearch", Masc_domain.CanReadState)
+  ; ("Query", "worldMemory", Masc_domain.CanReadState)
   ; ("Node", "Goal", Masc_domain.CanReadState)
   ; ("Node", "McpClient", Masc_domain.CanReadState)
   ; ("Node", "Task", Masc_domain.CanReadState)
@@ -12345,6 +12346,421 @@ let verification_requests_typ =
             List.length p.unreadable)
       ]
 
+(* ------------------------------------------------------------------------- *)
+(* World Memory: what [GET /api/v1/memory/world] answers, read from the same *)
+(* World_memory_view. Only what a screen draws: the shared active claims,    *)
+(* their edges and contradictions, the digest, and each Librarian writer.    *)
+(* ------------------------------------------------------------------------- *)
+
+type world_memory_state =
+  | World_memory_missing
+  | World_memory_available
+[@@deriving enumerate]
+
+let world_memory_state_name = function
+  | World_memory_missing -> "MISSING"
+  | World_memory_available -> "AVAILABLE"
+
+let world_memory_state_typ =
+  Schema.enum "WorldMemoryState"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (world_memory_state_name v) ~value:v)
+         all_of_world_memory_state)
+
+type world_memory_stage =
+  | World_memory_stage_working
+  | World_memory_stage_consolidated
+  | World_memory_stage_canonical
+  | World_memory_stage_superseded
+  | World_memory_stage_molted
+[@@deriving enumerate]
+
+let world_memory_stage = function
+  | World_memory_types.Working -> World_memory_stage_working
+  | World_memory_types.Consolidated -> World_memory_stage_consolidated
+  | World_memory_types.Canonical -> World_memory_stage_canonical
+  | World_memory_types.Superseded -> World_memory_stage_superseded
+  | World_memory_types.Molted -> World_memory_stage_molted
+
+let world_memory_stage_name = function
+  | World_memory_stage_working -> "WORKING"
+  | World_memory_stage_consolidated -> "CONSOLIDATED"
+  | World_memory_stage_canonical -> "CANONICAL"
+  | World_memory_stage_superseded -> "SUPERSEDED"
+  | World_memory_stage_molted -> "MOLTED"
+
+let world_memory_stage_typ =
+  Schema.enum "WorldMemoryStage"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (world_memory_stage_name v) ~value:v)
+         all_of_world_memory_stage)
+
+type world_memory_edge_kind =
+  | World_memory_edge_supersedes
+  | World_memory_edge_refines
+  | World_memory_edge_contradicts
+[@@deriving enumerate]
+
+let world_memory_edge_kind = function
+  | World_memory_types.Supersedes -> World_memory_edge_supersedes
+  | World_memory_types.Refines -> World_memory_edge_refines
+  | World_memory_types.Contradicts -> World_memory_edge_contradicts
+
+let world_memory_edge_kind_name = function
+  | World_memory_edge_supersedes -> "SUPERSEDES"
+  | World_memory_edge_refines -> "REFINES"
+  | World_memory_edge_contradicts -> "CONTRADICTS"
+
+let world_memory_edge_kind_typ =
+  Schema.enum "WorldMemoryEdgeKind"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (world_memory_edge_kind_name v) ~value:v)
+         all_of_world_memory_edge_kind)
+
+type world_memory_writer_state =
+  | World_memory_writer_booting
+  | World_memory_writer_retired
+  | World_memory_writer_idle
+  | World_memory_writer_asking
+  | World_memory_writer_resting
+  | World_memory_writer_refused_at_bottom
+  | World_memory_writer_stopped
+[@@deriving enumerate]
+
+let world_memory_writer_state_name = function
+  | World_memory_writer_booting -> "BOOTING"
+  | World_memory_writer_retired -> "RETIRED"
+  | World_memory_writer_idle -> "IDLE"
+  | World_memory_writer_asking -> "ASKING"
+  | World_memory_writer_resting -> "RESTING"
+  | World_memory_writer_refused_at_bottom -> "REFUSED_AT_BOTTOM"
+  | World_memory_writer_stopped -> "STOPPED"
+
+let world_memory_writer_state_typ =
+  Schema.enum "WorldMemoryWriterState"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (world_memory_writer_state_name v) ~value:v)
+         all_of_world_memory_writer_state)
+
+(* The state and, for a stopped store, why it stopped. *)
+let world_memory_writer_state : Keeper_memory_writer_health.state ->
+    world_memory_writer_state * string option = function
+  | Keeper_memory_writer_health.State_booting -> World_memory_writer_booting, None
+  | State_retired -> World_memory_writer_retired, None
+  | State_idle -> World_memory_writer_idle, None
+  | State_asking -> World_memory_writer_asking, None
+  | State_resting -> World_memory_writer_resting, None
+  | State_refused_at_bottom -> World_memory_writer_refused_at_bottom, None
+  | State_stopped reason -> World_memory_writer_stopped, Some reason
+
+type world_memory_act =
+  | World_memory_act_resume
+  | World_memory_act_adopt
+  | World_memory_act_restart_reading
+  | World_memory_act_skip_item
+  | World_memory_act_skip_line
+[@@deriving enumerate]
+
+let world_memory_act = function
+  | Keeper_memory_writer_health.Act_resume -> World_memory_act_resume
+  | Act_adopt -> World_memory_act_adopt
+  | Act_restart_reading -> World_memory_act_restart_reading
+  | Act_skip_item -> World_memory_act_skip_item
+  | Act_skip_line -> World_memory_act_skip_line
+
+let world_memory_act_name = function
+  | World_memory_act_resume -> "RESUME"
+  | World_memory_act_adopt -> "ADOPT"
+  | World_memory_act_restart_reading -> "RESTART_READING"
+  | World_memory_act_skip_item -> "SKIP_ITEM"
+  | World_memory_act_skip_line -> "SKIP_LINE"
+
+let world_memory_act_typ =
+  Schema.enum "WorldMemoryAct"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (world_memory_act_name v) ~value:v)
+         all_of_world_memory_act)
+
+type world_memory_snapshot_kind =
+  | World_memory_snapshot_present
+  | World_memory_snapshot_absent
+  | World_memory_snapshot_not_a_snapshot_file
+  | World_memory_snapshot_not_read
+[@@deriving enumerate]
+
+let world_memory_snapshot_kind = function
+  | Keeper_memory_writer_health.Snapshot_present _ -> World_memory_snapshot_present
+  | Snapshot_fault Librarian_snapshot_fault.Absent -> World_memory_snapshot_absent
+  | Snapshot_fault Not_a_snapshot_file -> World_memory_snapshot_not_a_snapshot_file
+  | Snapshot_fault Not_read -> World_memory_snapshot_not_read
+
+let world_memory_snapshot_kind_name = function
+  | World_memory_snapshot_present -> "PRESENT"
+  | World_memory_snapshot_absent -> "ABSENT"
+  | World_memory_snapshot_not_a_snapshot_file -> "NOT_A_SNAPSHOT_FILE"
+  | World_memory_snapshot_not_read -> "NOT_READ"
+
+let world_memory_snapshot_kind_typ =
+  Schema.enum "WorldMemorySnapshotKind"
+    ~values:
+      (List.map
+         (fun v ->
+            Schema.enum_value (world_memory_snapshot_kind_name v) ~value:v)
+         all_of_world_memory_snapshot_kind)
+
+let world_memory_snapshot_file_typ =
+  Schema.obj "WorldMemorySnapshotFile"
+    ~fields:
+      [ Schema.field "kind"
+          ~typ:(Schema.non_null world_memory_snapshot_kind_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : Keeper_memory_writer_health.snapshot_file) ->
+            world_memory_snapshot_kind f)
+      ; Schema.field "sha"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : Keeper_memory_writer_health.snapshot_file) ->
+            match f with
+            | Snapshot_present { sha; bytes = _ } -> Some sha
+            | Snapshot_fault _ -> None)
+      ; Schema.field "bytes"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : Keeper_memory_writer_health.snapshot_file) ->
+            match f with
+            | Snapshot_present { sha = _; bytes } -> Some bytes
+            | Snapshot_fault _ -> None)
+      ]
+
+let world_memory_writer_typ =
+  Schema.obj "WorldMemoryWriter"
+    ~fields:
+      [ Schema.field "keeper"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((keeper, _) : string * Keeper_memory_writer_health.row) ->
+            keeper)
+      ; Schema.field "state"
+          ~typ:(Schema.non_null world_memory_writer_state_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((_, row) : string * Keeper_memory_writer_health.row) ->
+            fst (world_memory_writer_state row.state))
+      ; Schema.field "stopReason"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ ((_, row) : string * Keeper_memory_writer_health.row) ->
+            snd (world_memory_writer_state row.state))
+      ; Schema.field "availableActs"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null world_memory_act_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ ((_, row) : string * Keeper_memory_writer_health.row) ->
+            List.map world_memory_act row.available_acts)
+      ; Schema.field "snapshotFile"
+          ~typ:world_memory_snapshot_file_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ ((_, row) : string * Keeper_memory_writer_health.row) ->
+            row.snapshot_file)
+      ]
+
+type world_memory_writers =
+  { wm_error_count : int
+  ; wm_warn_count : int
+  ; wm_keepers : (string * Keeper_memory_writer_health.row) list
+  }
+
+let world_memory_writers_typ =
+  Schema.obj "WorldMemoryWriters"
+    ~fields:
+      [ Schema.field "errorCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (w : world_memory_writers) -> w.wm_error_count)
+      ; Schema.field "warnCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (w : world_memory_writers) -> w.wm_warn_count)
+      ; Schema.field "keepers"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null world_memory_writer_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (w : world_memory_writers) -> w.wm_keepers)
+      ]
+
+let world_memory_claim_typ =
+  Schema.obj "WorldMemoryClaim"
+    ~fields:
+      [ Schema.field "claimId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : World_memory_types.world_fact) -> f.fact_id)
+      ; Schema.field "claim"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : World_memory_types.world_fact) -> f.claim)
+      ; Schema.field "stage"
+          ~typ:(Schema.non_null world_memory_stage_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : World_memory_types.world_fact) ->
+            world_memory_stage f.lifecycle)
+      ; Schema.field "supportingKeepers"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : World_memory_types.world_fact) ->
+            World_memory_view.supporting_keepers f)
+      ; Schema.field "supportCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : World_memory_types.world_fact) ->
+            World_memory_view.support_count f)
+      ; Schema.field "category"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : World_memory_types.world_fact) ->
+            Keeper_memory_os_types.category_to_string f.category)
+      ; Schema.field "scope"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : World_memory_types.world_fact) ->
+            World_memory_types.scope_to_string f.scope)
+      ]
+
+let world_memory_edge_typ =
+  Schema.obj "WorldMemoryEdge"
+    ~fields:
+      [ Schema.field "fromFactId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : World_memory_types.world_edge) -> e.from_fact_id)
+      ; Schema.field "toFactId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : World_memory_types.world_edge) -> e.to_fact_id)
+      ; Schema.field "kind"
+          ~typ:(Schema.non_null world_memory_edge_kind_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : World_memory_types.world_edge) ->
+            world_memory_edge_kind e.kind)
+      ; Schema.field "reason"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : World_memory_types.world_edge) -> e.reason)
+      ]
+
+let world_memory_conflict_typ =
+  Schema.obj "WorldMemoryConflict"
+    ~fields:
+      [ Schema.field "fromFactId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : World_memory_view.conflict) -> c.from_fact_id)
+      ; Schema.field "toFactId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : World_memory_view.conflict) -> c.to_fact_id)
+      ; Schema.field "reason"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : World_memory_view.conflict) -> c.reason)
+      ; Schema.field "members"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null world_memory_claim_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : World_memory_view.conflict) -> c.members)
+      ]
+
+let world_memory_digest_typ =
+  Schema.obj "WorldMemoryDigest"
+    ~fields:
+      [ Schema.field "sha256"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (d : World_memory_types.world_digest) -> d.digest_sha256)
+      ; Schema.field "text"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (d : World_memory_types.world_digest) -> d.rendered)
+      ; Schema.field "factCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (d : World_memory_types.world_digest) -> d.fact_count)
+      ]
+
+type world_memory_read =
+  { wm_view : World_memory_view.t
+  ; wm_writers : Keeper_memory_writer_health.section
+  }
+
+let world_memory_available (r : world_memory_read) =
+  match r.wm_view with
+  | World_memory_view.Missing -> None
+  | World_memory_view.Available a -> Some a
+
+let world_memory_typ =
+  Schema.obj "WorldMemory"
+    ~fields:
+      [ Schema.field "state"
+          ~typ:(Schema.non_null world_memory_state_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : world_memory_read) ->
+            match r.wm_view with
+            | World_memory_view.Missing -> World_memory_missing
+            | World_memory_view.Available _ -> World_memory_available)
+      ; Schema.field "digest"
+          ~typ:world_memory_digest_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : world_memory_read) ->
+            Option.bind (world_memory_available r)
+              (fun (a : World_memory_view.available) -> a.digest))
+      ; Schema.field "claims"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null world_memory_claim_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : world_memory_read) ->
+            match world_memory_available r with
+            | None -> []
+            | Some a -> a.facts)
+      ; Schema.field "edges"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null world_memory_edge_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : world_memory_read) ->
+            match world_memory_available r with
+            | None -> []
+            | Some a -> a.edges)
+      ; Schema.field "conflicts"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null world_memory_conflict_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : world_memory_read) ->
+            match world_memory_available r with
+            | None -> []
+            | Some a -> a.conflicts)
+      ; Schema.field "writers"
+          ~typ:world_memory_writers_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : world_memory_read) ->
+            match r.wm_writers with
+            | Keeper_memory_writer_health.Section_none_in_process -> None
+            | Section_running { error_count; warn_count; keepers } ->
+                Some
+                  { wm_error_count = error_count
+                  ; wm_warn_count = warn_count
+                  ; wm_keepers = keepers
+                })
+      ]
+
 let schema : ctx Schema.schema =
   Schema.schema ~query_name:"Query" ~mutation_name:"Mutation"
     ~mutations:patchbay_mutation_fields
@@ -13429,6 +13845,38 @@ let schema : ctx Schema.schema =
                | Error Wiki_search.Blank_query -> Error "query must not be blank"
                | Error (Wiki_search.Pages_unavailable detail) ->
                    Error ("wiki pages unavailable: " ^ detail)))
+    ; Schema.io_field "worldMemory"
+        ~typ:(Schema.non_null world_memory_typ)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match authorize_entry info.ctx ~parent:"Query" ~field:"worldMemory" with
+          | Error msg -> Error msg
+          | Ok live -> (
+              (* The writer rows name Keepers, so each is judged by the
+                 caller's per-Keeper read right; an entry point without a
+                 judge fails the read rather than listing every Keeper. *)
+              match live.reads_keeper with
+              | None -> Error "Keeper read judge is not configured"
+              | Some visible ->
+                  let config = live.workspace_config in
+                  (* Reads world_memory.db, and each writer's turn log. *)
+                  (match
+                     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                       (fun () ->
+                          Result.map
+                            (fun wm_view ->
+                               { wm_view
+                               ; wm_writers =
+                                   Keeper_memory_writer_health.section
+                                     ~visible ~config
+                               })
+                            (World_memory_view.read ~base_path:config.base_path))
+                   with
+                   | Ok read -> Ok read
+                   | Error err ->
+                       Error
+                         ("world memory db unavailable: "
+                          ^ World_memory_store.error_to_string err))))
     ]
     @ patchbay_query_fields
     @ [ patchbay_cable_wakes_field ])

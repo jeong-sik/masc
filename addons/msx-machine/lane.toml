@@ -1,9 +1,9 @@
 id = "msx-machine"
-revision = "0.2.1"
+revision = "0.2.2"
 title = "MSX machine"
 ui_category = "execution_environment"
 contributions = ["observe"]
-image = "masc-lane-msx-machine:0.2.1"
+image = "masc-lane-msx-machine:0.2.2"
 command = ["/usr/local/bin/masc-msx-addon-worker", "--base-path", "/state"]
 
 [world.skills]

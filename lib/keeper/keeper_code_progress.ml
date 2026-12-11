@@ -262,6 +262,12 @@ let freeze_end observation =
         let value =
           let* head = read_one read old.path ["rev-parse";"HEAD"] "closing Git head" in
           let* branch = read_one read old.path ["rev-parse";"--abbrev-ref";"HEAD"] "closing Git branch" in
+          let* names = read ~path:old.path ["remote"] in
+          let* origin = if List.mem "origin" names then
+              Result.map Option.some (read_one read old.path ["remote";"get-url";"origin"] "closing Git origin")
+            else Ok None in
+          let* () = if origin=old.origin then Ok ()
+            else Error "the owned Git work's remote identity changed during this source observation" in
           Ok {D.path=old.path;head;branch} in
         match value with
         | Ok reference -> reference::refs,unknown

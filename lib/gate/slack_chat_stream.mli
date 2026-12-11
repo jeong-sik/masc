@@ -1,0 +1,105 @@
+(** Slack_chat_stream — one streamed Slack message: [chat.startStream],
+    [chat.appendStream] and [chat.stopStream].
+
+    https://docs.slack.dev/reference/methods/chat.startStream and the
+    appendStream and stopStream pages beside it. Each call needs the bot
+    scope [chat:write]. A stream stays open at most 10 minutes from its
+    start, however often it is appended to, and its markdown text is at most
+    12,000 characters in all (RFC a-slack-app-is-one-keepers-agent §3.4).
+
+    Every call here sends [chunks], never [markdown_text]: a stream takes one
+    of the two for its whole life, and task cards only come as chunks. *)
+
+(** The agent-session state a call leaves the thread in
+    ([agents.sessions.setStatus], [chat.stopStream]'s [session_status]). *)
+type session_status = Session_processing | Session_active
+
+val session_status_wire : session_status -> string
+
+(** A task card's state. Slack's [pending] is left out: the default
+    [timeline] display does not show a pending card. *)
+type task_status = Task_in_progress | Task_complete | Task_error
+
+type task = { id : string; title : string; status : task_status }
+(** One task card. A later update with the same [id] changes that card. Slack
+    keeps at most 50 distinct ids on one message and drops the rest with
+    only a warning. *)
+
+type chunk =
+  | Markdown_text of string
+  | Task_update of task
+
+(** Who a stream answers. A stream into a channel names that person
+    ([recipient_user_id], [recipient_team_id]); Slack refuses one without
+    them. A stream into a DM names nobody. *)
+type recipient =
+  | Direct_message
+  | Channel_member of { user_id : string; team_id : string }
+
+type error =
+  | Not_in_streaming_state
+      (** [message_not_in_streaming_state]: the stream has ended. It was
+          stopped, or Slack finalized it 10 minutes after it started. *)
+  | Stopped_by_user
+      (** [stopped_by_user]: the person pressed stop, and Slack takes no
+          more appends. *)
+  | Streaming_mode_mismatch
+      (** [streaming_mode_mismatch]: the stream got [markdown_text] after
+          starting with [chunks]. This module sends only [chunks], so this is
+          a defect here. *)
+  | Rate_limited of { retry_after_sec : float option }
+      (** HTTP 429 or [ratelimited]. Nothing was applied. *)
+  | Server_error of { error : string }
+      (** [fatal_error] or [internal_error]: Slack says part of the call may
+          have been applied. *)
+  | Rejected of { error : string }
+      (** Any other [ok=false] code. Nothing was applied. *)
+  | Transport of Slack_rest_client.error
+      (** No Slack verdict: the request failed, the status was not 2xx, or
+          the body was not Slack's JSON. *)
+
+val pp_error : Format.formatter -> error -> unit
+
+(** With [clock], a rate limit whose [Retry-After] fits in
+    {!Slack_rest_client.default_http_timeout_sec} is waited out and the call
+    sent once more; Slack applied nothing the first time. *)
+
+val start :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  token:string ->
+  channel_id:string ->
+  thread_ts:string ->
+  recipient:recipient ->
+  chunks:chunk list ->
+  unit ->
+  (string, error) result
+(** [chat.startStream] as a reply in [thread_ts]. Slack refuses a stream
+    without [thread_ts] ([invalid_thread_ts]) in a DM and in a channel.
+    Returns the stream message's [ts]. *)
+
+val append :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  token:string ->
+  channel_id:string ->
+  ts:string ->
+  chunks:chunk list ->
+  unit ->
+  (unit, error) result
+(** [chat.appendStream] onto the stream message [ts]. *)
+
+val stop :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  token:string ->
+  channel_id:string ->
+  ts:string ->
+  chunks:chunk list ->
+  blocks:Yojson.Safe.t list ->
+  session_status:session_status ->
+  unit ->
+  (unit, error) result
+(** [chat.stopStream]: [chunks] are the stream's last content, [blocks] (at
+    most 50) render under it, and the thread's agent session becomes
+    [session_status]. *)

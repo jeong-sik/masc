@@ -28,12 +28,6 @@ let pp_error fmt = function
    limit for callers that do. *)
 let message_text_limit = 12_000
 
-(* Slack's agent guidance says streaming messages updated through
-   [chat.update] must be edited no more than once every three seconds. Keep
-   this wire constraint beside the endpoint contract rather than duplicating
-   it in the gateway. *)
-let streaming_update_min_interval_sec = 3.0
-
 (* Default outbound-request timeout. [Masc_http_client.post_sync] applies a
    deadline only when a clock {b and} [timeout_sec > 0.0] are both supplied, so
    this default takes effect once a caller threads [~clock] (the in-process

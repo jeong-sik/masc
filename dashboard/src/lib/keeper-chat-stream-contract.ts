@@ -46,12 +46,20 @@ export interface KeeperInterruptError {
   incidentId: string
 }
 
+/** Why an applied interactive submit did not interrupt the turn it named. */
+export type KeeperInterruptSkipped =
+  | 'not_current'
+  | 'settling'
+  | 'maintenance_running'
+  | 'held_by_autonomous_turn'
+
 export interface KeeperInteractiveReceipt {
   outcome: 'applied' | 'stale_control' | 'paused' | 'replayed'
   chatControlToken: string
   signalled: boolean
   resumed: boolean
   interruptError?: KeeperInterruptError
+  interruptSkipped?: KeeperInterruptSkipped
 }
 
 export type KeeperOperationState = 'Queued' | 'Running' | 'Succeeded' | 'Failed' | 'Cancelled'

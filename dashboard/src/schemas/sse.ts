@@ -10,7 +10,7 @@ import {
   KEEPER_CHAT_CUSTOM_EVENT_NAMES,
   KEEPER_STREAM_PROTOCOL_ERROR_KINDS,
 } from '../lib/keeper-chat-stream-contract'
-import type { KeeperChatCustomEventName, KeeperChatStreamEvent } from '../lib/keeper-chat-stream-contract'
+import type { KeeperChatCustomEventName, KeeperChatStreamEvent, KeeperInterruptSkipped } from '../lib/keeper-chat-stream-contract'
 import { isRecord } from '../lib/type-guards'
 
 type SchemaIssue = { path: string; message: string }
@@ -902,13 +902,18 @@ function validateRunStartedMetadata(metadata: unknown): SafeParseResult<true> {
   return interactive === undefined ? ok(true) : validateInteractiveReceipt(interactive, operationId)
 }
 
+const KEEPER_INTERRUPT_SKIPPED: ReadonlySet<string> = new Set<KeeperInterruptSkipped>([
+  'not_current', 'settling', 'maintenance_running', 'held_by_autonomous_turn',
+])
+
 function validateInteractiveReceipt(raw: unknown, operationId: string): SafeParseResult<true> {
   const path = `${RUN_ACCEPTANCE_PATH}.interactive`
   const receipt = exactCustomObject(
-    raw, 'interactive', ['outcome', 'chatControlToken', 'signalled', 'resumed', 'interruptError'], path,
+    raw, 'interactive',
+    ['outcome', 'chatControlToken', 'signalled', 'resumed', 'interruptError', 'interruptSkipped'], path,
   )
   if (!receipt.success) return receipt
-  const { outcome, chatControlToken, signalled, resumed, interruptError } = receipt.data
+  const { outcome, chatControlToken, signalled, resumed, interruptError, interruptSkipped } = receipt.data
   if (outcome !== 'applied' && outcome !== 'stale_control' && outcome !== 'paused' && outcome !== 'replayed') {
     return fail(`${path}.outcome`, 'Unknown interactive admission outcome')
   }
@@ -918,8 +923,16 @@ function validateInteractiveReceipt(raw: unknown, operationId: string): SafePars
   if (typeof signalled !== 'boolean' || typeof resumed !== 'boolean') {
     return fail(path, 'Invalid interactive control receipt')
   }
-  if (outcome !== 'applied' && (signalled || resumed || interruptError !== undefined)) {
+  if (outcome !== 'applied' && (signalled || resumed || interruptError !== undefined || interruptSkipped !== undefined)) {
     return fail(path, 'Inactive admission cannot report control effects')
+  }
+  if (interruptSkipped !== undefined) {
+    if (!KEEPER_INTERRUPT_SKIPPED.has(interruptSkipped as string)) {
+      return fail(`${path}.interruptSkipped`, 'Unknown interrupt skip reason')
+    }
+    if (signalled || interruptError !== undefined) {
+      return fail(path, 'A skipped interrupt cannot also be signalled or failed')
+    }
   }
   if (interruptError === undefined) return ok(true)
   const error = exactCustomObject(interruptError, 'interruptError', ['message', 'code', 'incidentId'], `${path}.interruptError`)

@@ -2186,7 +2186,7 @@ type Query {
   verificationSpecs: VerificationSpecsSnapshot!
   verificationTlcResults: VerificationTlcResultsSnapshot!
   verificationSummary: VerificationSummaryResult!
-  verificationRequests(view: VerificationRequestsView!, limit: Int, offset: Int): VerificationRequestsResult!
+  verificationRequests(limit: Int, offset: Int, view: VerificationRequestsView!): VerificationRequestsResult!
   goalVerificationRuns: GoalVerificationRunsSnapshot!
   laneRuns(limit: Int): [LaneRun!]!
   runtimeObservables: RuntimeObservablesSnapshot!

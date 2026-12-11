@@ -440,7 +440,7 @@ let test_curl_post_response_argv_includes_headers_and_one_content_type () =
       ~headers ~url:"https://example.invalid/mcp" ~body_json ()
   in
   let config =
-    Masc.Tool_local_runtime_http.curl_post_json_config_for_test ~headers ~body_json
+    Masc.Tool_local_runtime_http.curl_post_json_config ~headers ~body_json
   in
   check string "argv0" "curl" (List.hd argv);
   check string "-q first so ~/.curlrc is not read" "-q" (List.nth argv 1);

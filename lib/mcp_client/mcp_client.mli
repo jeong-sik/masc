@@ -38,8 +38,29 @@ type tool_result = {
           have any shape; it is not necessarily an object. *)
 }
 
+(** Why a {!post} has no response to give. The three differ in whether the
+    request can have reached the server, which decides whether sending it
+    again is safe and whether it can succeed. *)
+type send_error =
+  | Uncertain of string
+      (** The request may have reached the server. Every failure of
+          {!http_post} is this. *)
+  | Unsent of string
+      (** The request did not leave. The same request may succeed later. *)
+  | Unsendable of string
+      (** The request did not leave, and will not until the endpoint that
+          sends it is fixed: a program or login it lacks, or a request it
+          refuses to carry. *)
+
 type error =
   | Transport of string
+      (** The answer was not read: an [Uncertain] send, or an operation
+          deadline that had passed before the request. *)
+  | Unsent of string
+      (** An [Unsent] send: nothing was sent, and a later attempt may work. *)
+  | Unsendable of string
+      (** An [Unsendable] send: nothing was sent, and sending again fails the
+          same way. *)
   | Unauthorized of { resource_metadata : string option }
       (** The server reported that it refused the token. [resource_metadata] is what its
           [WWW-Authenticate] pointed at, which is where an OAuth client goes
@@ -90,7 +111,7 @@ type post = {
     url:string ->
     headers:(string * string) list ->
     body:string ->
-    (Masc_http_client.response, string) result;
+    (Masc_http_client.response, send_error) result;
 }
 (** [deadline_s] bounds one catalog enumeration or tool operation. [send]
     must honor the supplied absolute deadline, including its remaining
@@ -133,6 +154,13 @@ val connect :
     A legacy session id, if the server minted one, is carried on later
     requests. Modern requests carry their version and client capabilities in
     each request instead. *)
+
+val connect_authorized_by_transport :
+  post:post -> url:string -> unit -> (t, error) result
+(** {!connect} for a [post] that writes the [Authorization] header itself,
+    such as one that sends from the endpoint where the login lives. Requests
+    on this connection carry no [Authorization] of their own: sent through
+    {!http_post}, they reach the server without one and it refuses them. *)
 
 val negotiated_protocol_version : t -> string
 (** The version the {e server} named, not the one this offered. A server

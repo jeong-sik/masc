@@ -236,8 +236,23 @@ val curl_post_json_response_argv_for_test :
   unit ->
   string list
 
-val curl_post_json_config_for_test :
+val default_json_max_response_bytes : int
+(** The most response bytes a JSON POST through curl reads: its
+    [--max-filesize], and the bound a caller collecting curl's output keeps. *)
+
+val curl_post_json_config :
   headers:(string * string) list ->
   body_json:string ->
   string
+(** The curl config, read with [-K -], for a JSON POST: a [Content-Type]
+    header, then [headers], then the body. Each header is sanitized and
+    quoted for the config syntax, and the config ends with a newline. A caller
+    must not pass its own [Content-Type]: it would be sent twice. *)
+
+val curl_post_json_response_argv_with_timeout :
+  timeout_sec:float -> url:string -> string list
+(** curl's argv for the POST that config describes: it reads the config from
+    stdin, writes the status line and headers ahead of the body ([-i]), stops
+    at [timeout_sec] seconds and refuses bodies over
+    {!default_json_max_response_bytes}. *)
 

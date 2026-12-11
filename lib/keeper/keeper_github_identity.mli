@@ -139,8 +139,8 @@ val stored_token
     masc keeps no second copy: gh rewrites that file on login and logout, so
     a copy would answer with a credential the Keeper no longer has. This reads
     the host directory only; a caller that does not already know the Keeper's
-    sandbox profile goes through {!Keeper_github_login_lane.stored_token},
-    which refuses a Remote_ssh Keeper whose identity lives on its endpoint.
+    sandbox profile goes through {!Keeper_github_login_lane.credential},
+    which answers a Remote_ssh Keeper with its endpoint instead.
     An absent or logged-out identity is an error naming what to do, not an
     empty string. *)
 val ensure_config_dir : config:Workspace.config -> keeper_name:string -> (string, string) result

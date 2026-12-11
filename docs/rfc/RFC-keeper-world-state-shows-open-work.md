@@ -322,7 +322,7 @@ checkout 이 있는 Keeper 는 S3a 뒤 `row_remote` 로 masc checkout 여부를 
 |---|---|
 | `repositories.toml` 의 저장소 `keepers` 목록 | [사실] 런타임에서 읽는 곳이 없다(읽고 쓰는 곳은 `lib/repo_manager/repo_store.ml` 뿐). 라이브 값이 틀렸다: masc 는 `[]`, wkbl 은 지금 없는 Keeper 이름 넷. 운영자는 저장소 쪽이 아니라 Keeper 쪽 선언을 골랐다. 같은 사실을 두 곳에 두지 않도록 이 칸은 따로 지운다(§7) |
 | `board_interests` | 관심사 문자열과 PR 제목·파일을 맞춰 보는 것은 글자 분류다 |
-| GitHub 자격이 있는 모든 Keeper | 자격 유무는 `hosts.yml` 읽기로 알 수 있다(`Keeper_github_login_lane.stored_token`). 하지만 자격이 있다는 것은 그 저장소에서 일한다는 뜻이 아니다. [사실] 24명 중 20명이 자격이 있다 |
+| GitHub 자격이 있는 모든 Keeper | 자격 유무는 `hosts.yml` 읽기로 알 수 있다(`Keeper_github_identity.stored_token`). 하지만 자격이 있다는 것은 그 저장소에서 일한다는 뜻이 아니다. [사실] 24명 중 20명이 자격이 있다 |
 | 모든 Keeper | [사실] GitHub 자격이 없는 Keeper 가 넷이다(geek-scout, msx-retro-mania, rust-hwp-guy, won-chik). 행동할 수 없는 목록을 매 턴 싣는다 |
 
 ### 4.2 무엇을 보이나

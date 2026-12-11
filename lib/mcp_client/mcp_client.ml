@@ -14,8 +14,15 @@ type tool_result = {
   structured_content : Yojson.Safe.t option;
 }
 
+type send_error =
+  | Uncertain of string
+  | Unsent of string
+  | Unsendable of string
+
 type error =
   | Transport of string
+  | Unsent of string
+  | Unsendable of string
   | Unauthorized of { resource_metadata : string option }
   | Http of
       { status : int
@@ -41,6 +48,9 @@ type error =
 
 let rec error_to_string = function
   | Transport detail -> Printf.sprintf "the request did not complete: %s" detail
+  | Unsent detail -> Printf.sprintf "the request was not sent: %s" detail
+  | Unsendable detail ->
+    Printf.sprintf "the request was not sent, and will not be until this is fixed: %s" detail
   | Unauthorized { resource_metadata } ->
     (match resource_metadata with
      | Some url ->
@@ -70,7 +80,7 @@ type post = {
     url:string ->
     headers:(string * string) list ->
     body:string ->
-    (Masc_http_client.response, string) result;
+    (Masc_http_client.response, send_error) result;
 }
 
 let operation_deadline post = Monotonic_deadline.after ~seconds:post.deadline_s
@@ -88,10 +98,15 @@ let http_post ~clock ~deadline_s : post =
   { deadline_s
   ; send = (fun ~deadline ~url ~headers ~body ->
       let timeout_sec = min deadline_s (Monotonic_deadline.remaining_seconds deadline) in
-      if timeout_sec <= 0. then Error "MCP operation deadline expired"
-      else Masc_http_client.post_response_sync
-          ~clock ~timeout_sec ~url ~headers ~body ())
+      if timeout_sec <= 0. then Error (Uncertain "MCP operation deadline expired")
+      else
+        Masc_http_client.post_response_sync ~clock ~timeout_sec ~url ~headers ~body ()
+        |> Result.map_error (fun detail -> Uncertain detail))
   }
+
+(* Who writes the Authorization header: this client from a token it holds,
+   or the post, which keeps the credential where the request is sent from. *)
+type authorization = Bearer of string | By_transport
 
 type era = Legacy | Modern
 
@@ -114,7 +129,7 @@ let next_request_id ids ~slot ~primary =
 
 type t = {
   url : string;
-  access_token : string;
+  authorization : authorization;
   session : string option;
   protocol_version : string;
   era : era;
@@ -209,8 +224,10 @@ let headers_for t ~include_protocol_version ~method_ ~name ~extra_headers =
     (* Both, because either is a legal answer and refusing one would make
        the server's choice into our failure. *)
   ; "Accept", "application/json, text/event-stream"
-  ; "Authorization", "Bearer " ^ t.access_token
   ]
+  @ (match t.authorization with
+     | Bearer token -> [ "Authorization", "Bearer " ^ token ]
+     | By_transport -> [])
   @ (if include_protocol_version
      then [ "MCP-Protocol-Version", t.protocol_version ]
      else [])
@@ -234,7 +251,9 @@ let request ?deadline ~post t ~include_protocol_version ~method_ ~name ~extra_he
   let* () = check_deadline deadline in
   match post.send ~deadline ~url:t.url
           ~headers:(headers_for t ~include_protocol_version ~method_ ~name ~extra_headers) ~body with
-  | Error detail -> Error (Transport detail)
+  | Error (Uncertain detail) -> Error (Transport detail)
+  | Error (Unsent detail : send_error) -> Error (Unsent detail : error)
+  | Error (Unsendable detail : send_error) -> Error (Unsendable detail : error)
   | Ok response ->
     let status = response.Masc_http_client.status in
     if status = 401
@@ -322,10 +341,10 @@ let rpc ?deadline ~extra_headers ~post t ~include_protocol_version ~id ~method_ 
                   [ -32700; -32600; -32601; -32602; -32603; -32020; -32021; -32022 ])
                || (status = 404 && code = -32601) ->
           Error (Rpc { code; message; data; http_status = Some status })
-        | Ok _ | Error (Transport _ | Unauthorized _ | Http _ | Rpc _
+        | Ok _ | Error (Transport _ | Unsent _ | Unsendable _ | Unauthorized _ | Http _ | Rpc _
                         | Input_required _ | Tool_schema_changed | Before_tool_call _ | Malformed _) -> Error original)
      | exception Yojson.Json_error _ -> Error original)
-  | Error ((Transport _ | Unauthorized _ | Http _ | Rpc _
+  | Error ((Transport _ | Unsent _ | Unsendable _ | Unauthorized _ | Http _ | Rpc _
            | Input_required _ | Tool_schema_changed | Before_tool_call _ | Malformed _) as error) -> Error error
 
 let notify ~post t ~method_ =
@@ -340,11 +359,11 @@ let notify ~post t ~method_ =
   Result.map (fun _ -> ())
     (request ~post t ~include_protocol_version:true ~method_ ~name:None ~extra_headers:[] ~body)
 
-let connect_legacy ~post ~url ~access_token () =
+let connect_legacy ~post ~url ~authorization () =
   let offered = Mcp_transport_protocol.default_protocol_version in
   let opening =
     { url
-    ; access_token
+    ; authorization
     ; session = None
     ; protocol_version = offered
     ; era = Legacy
@@ -385,8 +404,8 @@ let connect_legacy ~post ~url ~access_token () =
   let* () = notify ~post connected ~method_:"notifications/initialized" in
   Ok connected
 
-let connect ~post ~url ~access_token () =
-  let fallback () = connect_legacy ~post ~url ~access_token () in
+let connect_with ~post ~url ~authorization () =
+  let fallback () = connect_legacy ~post ~url ~authorization () in
   let modern_version =
     List.find_opt Mcp_transport_protocol.is_stateless_protocol_version
       Mcp_transport_protocol.supported_protocol_versions
@@ -395,7 +414,7 @@ let connect ~post ~url ~access_token () =
   | None -> fallback ()
   | Some initial_version ->
     let rec probe version tried =
-    let opening = { url; access_token; session = None; protocol_version = version; era = Modern; tools = Atomic.make None; request_ids = request_ids () } in
+    let opening = { url; authorization; session = None; protocol_version = version; era = Modern; tools = Atomic.make None; request_ids = request_ids () } in
     match rpc ~extra_headers:[] ~post opening ~include_protocol_version:true ~id:1
             ~method_:"server/discover" ~params:(`Assoc []) with
     | Ok (_, result) ->
@@ -433,9 +452,18 @@ let connect ~post ~url ~access_token () =
     | Error (Rpc { code = -32601; http_status = Some 404; _ } as error) -> Error error
     | Error (Http { status = (400 | 404); _ }) -> fallback ()
     | Error (Rpc _ | Malformed _) -> fallback ()
-    | Error ((Transport _ | Unauthorized _ | Http _ | Input_required _ | Tool_schema_changed | Before_tool_call _) as error) -> Error error
+    (* An unsent probe is not a refusal of the probe: asking again in the
+       older handshake would meet the same endpoint failure. *)
+    | Error ((Transport _ | Unsent _ | Unsendable _ | Unauthorized _ | Http _ | Input_required _
+             | Tool_schema_changed | Before_tool_call _) as error) -> Error error
     in
     probe initial_version [ initial_version ]
+
+let connect ~post ~url ~access_token () =
+  connect_with ~post ~url ~authorization:(Bearer access_token) ()
+
+let connect_authorized_by_transport ~post ~url () =
+  connect_with ~post ~url ~authorization:By_transport ()
 
 type header_kind = Header_string | Header_integer | Header_boolean
 
@@ -814,7 +842,7 @@ let state_only_step ~deadline ~client ~name ~arguments ~catalog_authority = func
              ; consumed = Atomic.make false; deadline })
      | Modern, (Unbound | Bound None) -> Error (Malformed "the original tool schema was not observed")
      | Legacy, (Unbound | Bound _) -> Error error)
-  | Error (Transport _ | Unauthorized _ | Http _ | Rpc _ | Input_required _
+  | Error (Transport _ | Unsent _ | Unsendable _ | Unauthorized _ | Http _ | Rpc _ | Input_required _
           | Tool_schema_changed | Before_tool_call _ | Malformed _ as error) -> Error error
 
 let start_tool_with_continuation ~post ?(catalog_authority = Unbound) client ~name ~arguments =

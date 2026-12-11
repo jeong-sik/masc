@@ -31,26 +31,41 @@ val observe
     reading. [meta] comes from {!Keeper_meta_store.read_effective_meta}, for the
     reason {!for_keeper} gives. *)
 
-type stored_token_error =
+type endpoint
+(** A Remote_ssh Keeper's resolved endpoint, holding its GitHub login for one
+    hostname. Only {!credential} makes one. *)
+
+type github_credential =
+  | Host_token of string
+      (** The token the Keeper's gh CLI holds on this host, which a caller
+          here sends itself. *)
+  | Endpoint_login of endpoint
+      (** The login stays on the endpoint; a request that needs it is sent
+          from there ({!endpoint_post}). *)
+
+type credential_error =
   | Keeper_meta_unreadable of string
       (** The Keeper has a meta file and it could not be read. A Keeper with
           no meta at all declares no endpoint and is read on this host. *)
-  | Remote_ssh_identity_on_endpoint of { keeper_name : string }
-      (** The login lives on a Remote_ssh endpoint. Reading it would copy a
-          credential from the endpoint back to this host, which nothing in
-          masc does, so the read is refused rather than answered from a host
-          directory the login never wrote. *)
+  | Endpoint_unresolved of string
+      (** The meta says Remote_ssh and its endpoint could not be resolved. *)
   | Host_identity_unavailable of string
       (** {!Keeper_github_identity.stored_token}'s own refusal. *)
 
-val stored_token_error_to_string : stored_token_error -> string
+val credential_error_to_string : credential_error -> string
 
-val stored_token
+val credential
   :  config:Workspace.config
   -> keeper_name:string
   -> hostname:string
-  -> (string, stored_token_error) result
-(** The token the Keeper's gh CLI holds for [hostname], for a caller on this
-    host that sends it itself (the GitHub MCP identity). Reads the Keeper's
-    effective meta to find the profile, then the host directory for Docker,
-    Micro_vm and a Keeper with no meta. *)
+  -> (github_credential, credential_error) result
+(** Where the Keeper's GitHub login for [hostname] lives, for the GitHub MCP
+    identity. Reads the Keeper's effective meta to find the profile. Docker,
+    Micro_vm and a Keeper with no meta get the token from the host directory;
+    a Remote_ssh Keeper gets its resolved endpoint, and no token crosses to
+    this host. *)
+
+val endpoint_post : endpoint -> deadline_s:float -> Mcp_client.post
+(** An MCP transport that sends each request from the endpoint with the login
+    gh holds there ({!Keeper_github_endpoint_mcp.post}). Endpoint text in its
+    failures goes through the Keeper's secret redaction. *)

@@ -328,25 +328,13 @@ let runtime_resolution_json ~purpose ~now (rt : Runtime_instance.t) : Yojson.Saf
     @ evidence_fields)
 ;;
 
-(* Where a lane on this surface comes from. [Declared] is a
-   [runtime.lanes.<id>] table: the routing endpoint edits it, and a keeper
-   assigned to it walks every candidate. [From_assignment] is the
-   one-candidate lane [Runtime.resolve_assignment] makes on the spot for an
-   assignment that names a runtime rather than a lane -- no table declares it,
-   so it has no failover to walk and [remove] has nothing to delete. The two
-   used to reach the surface as the same row, which left the reader no way to
-   tell a lane that walks from one that cannot. *)
-type lane_origin =
-  | Declared
-  | From_assignment
-
-let lane_json ((lane : Runtime_lane.t), origin) : Yojson.Safe.t =
+let lane_json ((lane : Runtime_lane.t), (origin : Runtime_dispatch_lanes.origin)) : Yojson.Safe.t =
   `Assoc
     [ "id", `String (Runtime_lane.id lane)
     ; "runtime_ids", Json_util.json_string_list (Runtime_lane.ordered_candidates lane)
     ; "order", `String (Runtime_lane.order_to_string (Runtime_lane.order lane))
     ; ( "declared"
-      , `Bool (match origin with Declared -> true | From_assignment -> false) )
+      , `Bool (match origin with Runtime_dispatch_lanes.Declared -> true | From_assignment -> false) )
     ]
 ;;
 
@@ -371,25 +359,10 @@ let resolved_assignment_json
   | `Missing -> `Assoc [ "kind", `String "missing"; "id", `Null ]
 ;;
 
-(* Mirrors [Keeper_meta_contract.runtime_id_of_meta]: a keeper with no
-   [\[runtime.assignments\]] entry (or a blank one) runs on [\[runtime\].default].
-   Duplicating that exact fallback here (rather than only reporting explicit
-   assignments) is bug #14's fix — the resolved document must match what a
-   turn actually dispatches to. *)
-let assignment_target (snapshot : Runtime.dashboard_runtime_resolved_snapshot) (keeper_name : string)
-  : string * string option
-  =
-  match List.assoc_opt keeper_name snapshot.rs_assignments with
-  | Some id when String.trim id <> "" -> "explicit", Some (String.trim id)
-  | Some _ | None ->
-    (* The route the default names, which is what [resolve_assignment] is given
-       for a keeper with no assignment; [default] is only the runtime it enters
-       on. *)
-    "default", Option.bind snapshot.rs_default_runtime (fun _ -> snapshot.rs_default_route)
-;;
-
 let assignment_json (snapshot : Runtime.dashboard_runtime_resolved_snapshot) (keeper_name : string) : Yojson.Safe.t =
-  let assignment_source, runtime_id = assignment_target snapshot keeper_name in
+  let assignment_source, runtime_id =
+    Runtime_dispatch_lanes.assignment_target snapshot keeper_name
+  in
   let resolved =
     match runtime_id with
     | Some id -> resolved_assignment_json (snapshot.rs_resolve_assignment id)
@@ -397,49 +370,9 @@ let assignment_json (snapshot : Runtime.dashboard_runtime_resolved_snapshot) (ke
   in
   `Assoc
     [ "keeper", `String keeper_name
-    ; "assignment_source", `String assignment_source
+    ; "assignment_source", `String (Runtime_dispatch_lanes.assignment_source_to_wire assignment_source)
     ; "resolved", resolved
     ]
-;;
-
-(* Union of explicit [\[runtime.assignments\]] keys and the keeper registry:
-   an assignment can name a keeper whose directory has not materialized yet,
-   and the registry can list keepers with no assignment at all (the default
-   riders bug #14 is about). *)
-let all_keeper_names ~snapshot ~(config : Workspace.config) : string list =
-  let assigned = List.map fst snapshot.Runtime.rs_assignments in
-  let registered =
-    (match Keeper_meta_store.keeper_names_result config with
-     | Ok names -> names
-     | Error detail ->
-       Log.Keeper.warn "all_keeper_names: keeper names unread: %s" detail;
-       [])
-  in
-  assigned @ registered |> List.sort_uniq String.compare
-;;
-
-(* Declared lanes plus the lanes an assignment resolves to on its own. A keeper
-   assigned to a bare runtime id dispatches through a lane that no
-   [\[runtime.lanes\]] table declares, and reporting only declared lanes would
-   hide that lane's candidates from the document that is supposed to say what
-   dispatch will do. *)
-let dispatchable_lanes ~keeper_names (snapshot : Runtime.dashboard_runtime_resolved_snapshot)
-  : (Runtime_lane.t * lane_origin) list
-  =
-  let declared = snapshot.rs_lanes in
-  let seen = List.map Runtime_lane.id declared in
-  let implicit =
-    keeper_names
-    |> List.filter_map (fun keeper -> snd (assignment_target snapshot keeper))
-    |> List.filter_map (fun id ->
-      match snapshot.rs_resolve_assignment id with
-      | `Lane lane when not (List.mem (Runtime_lane.id lane) seen) -> Some lane
-      | `Lane _ | `Missing | `Unavailable _ -> None)
-    |> List.sort_uniq (fun a b ->
-      String.compare (Runtime_lane.id a) (Runtime_lane.id b))
-  in
-  List.map (fun lane -> lane, Declared) declared
-  @ List.map (fun lane -> lane, From_assignment) implicit
 ;;
 
 (* The Exact lanes and the runtimes each walks (RFC quotas D12). A Librarian
@@ -659,7 +592,7 @@ let build_projection ~purpose ~now ~generated_at_iso ~(config : Workspace.config
   let runtimes = snapshot.rs_runtimes in
   (* The keeper directory is listed once too: the lanes an assignment
      implies and the assignment rows then name the same fleet. *)
-  let keeper_names = all_keeper_names ~snapshot ~config in
+  let keeper_names = Runtime_dispatch_lanes.all_keeper_names ~snapshot ~config in
   let admission_fields =
     match purpose with
     | Read ->
@@ -700,7 +633,7 @@ let build_projection ~purpose ~now ~generated_at_iso ~(config : Workspace.config
           [ "vision_reader", string_opt_json snapshot.rs_media.vision_reader
           ; "image_generator", string_opt_json snapshot.rs_media.image_generator
           ] )
-    ; "lanes", `List (List.map lane_json (dispatchable_lanes ~keeper_names snapshot))
+    ; "lanes", `List (List.map lane_json (Runtime_dispatch_lanes.dispatchable_lanes ~keeper_names snapshot))
     ; "assignments", `List (List.map (assignment_json snapshot) keeper_names)
     ] @ exact_lane_fields @ admission_fields)
 ;;

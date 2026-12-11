@@ -46,18 +46,23 @@ function loadScript(url) {
   return scripts.get(url);
 }
 
-async function closeTrack(track) {
-  track.closed = true;
-  if (track.stop) await track.stop();
+function closeTrack(track) {
+  if (!track.closed) {
+    track.closed = true;
+    track.closePromise = Promise.resolve().then(() => track.stop?.());
+  }
+  return track.closePromise;
 }
 
 async function finishTrack(track, outcome) {
   if (track.closed || active !== track) return;
+  const generation = connection;
   await closeTrack(track);
   // Deliver any already-observed playback state before settling this segment.
   if (track.playing) await (outcome === 'ended' ? track.playing : track.playing.catch(() => {}));
+  if (generation !== connection || active !== track) return;
   await request('/event', { index: track.index, event: outcome });
-  if (active === track) elements.segment.hidden = true;
+  if (generation === connection && active === track) elements.segment.hidden = true;
   // Keep the settled index until a different segment is offered.
 }
 
@@ -256,14 +261,22 @@ async function refresh(generation) {
 
 async function lostConnection() {
   connected = false;
-  connection += 1;
+  const generation = ++connection;
   const interrupted = active;
-  active = null;
-  if (interrupted && !interrupted.closed) await closeTrack(interrupted).catch(() => {});
   elements.segment.hidden = true;
   elements.join.hidden = false;
-  elements.join.disabled = false;
+  elements.join.disabled = true;
   elements.status.textContent = '방송 연결을 확인해 주세요.';
+  // Rejoining must wait for the previous player to confirm it stopped.
+  try {
+    if (interrupted) await closeTrack(interrupted);
+  } catch {
+    if (generation === connection) elements.status.textContent = '플레이어 중지를 확인하지 못했습니다. 청취 페이지를 닫아 주세요.';
+    return;
+  }
+  if (generation !== connection) return;
+  active = null;
+  elements.join.disabled = false;
 }
 
 function handle(work) {

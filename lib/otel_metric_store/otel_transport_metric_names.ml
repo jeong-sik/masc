@@ -94,6 +94,10 @@ let metric_slack_outbound_replies =
   Otel_metric_store_core.declare_counter "masc_slack_outbound_replies_total"
 ;;
 
+let metric_slack_feedback =
+  Otel_metric_store_core.declare_counter "masc_slack_feedback_total"
+;;
+
 let metric_dashboard_execution_render_phase_sec =
   "masc_dashboard_execution_render_phase_seconds"
 ;;

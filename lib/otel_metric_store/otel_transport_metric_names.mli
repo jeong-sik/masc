@@ -83,6 +83,11 @@ val metric_slack_ambient_record : string
     Labels: [outcome] = [sent | send_error | empty]. *)
 val metric_slack_outbound_replies : string
 
+(** Feedback button clicks under Keeper answers. Each click counts, so one
+    person pressing twice counts twice.
+    Labels: [keeper] = the Keeper that answered, [rating] = [good | bad]. *)
+val metric_slack_feedback : string
+
 (** Dashboard execution render phase latency histogram. Labels:
     [phase] = total | snapshot | operations | enrich | enrich_per_keeper
             | data_load | assemble.

@@ -40,3 +40,7 @@ val record_ambient : ambient_outcome -> unit
 val record_reply : reply_outcome -> unit
 (** Increment [masc_slack_outbound_replies_total] with an [outcome] label for a
     reply send/edit attempt. *)
+
+val record_feedback : Slack_feedback.t -> unit
+(** Increment [masc_slack_feedback_total] with [keeper] and [rating] labels
+    for one feedback button click. *)

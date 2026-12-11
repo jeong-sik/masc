@@ -206,26 +206,15 @@ run_id_of() {
 # declaration goes into this invocation's isolated config copy only; the repo
 # config is not touched.
 declare_requested_runtimes() {
-  local runtime_toml="${CONFIG_DIR}/runtime.toml"
   local entry provider model alias
   local -a entries
   IFS=',' read -r -a entries <<< "${MODELS}"
   for entry in "${entries[@]}"; do
     provider="${entry%%:*}"
     model="${entry#*:}"
-    alias="$(model_alias_of "${provider}" "${model}")"
-    if grep -qF "[${provider}.${alias}]" "${runtime_toml}" \
-      || grep -qF "[${provider}.\"${alias}\"]" "${runtime_toml}"; then
-      continue
-    fi
-    if ! grep -qF "[models.${alias}]" "${runtime_toml}" \
-      && ! grep -qF "[models.\"${alias}\"]" "${runtime_toml}"; then
-      printf '\n[models."%s"]\napi-name = "%s"\nmax-context = 32768\ntools-support = true\nstreaming = true\n' \
-        "${alias}" "${model}" >> "${runtime_toml}"
-    fi
-    printf '\n[%s."%s"]\nmax-concurrent = 1\n' \
-      "${provider}" "${alias}" >> "${runtime_toml}"
-    echo "[coding-eval] declared runtime ${provider}.${alias} (api-name ${model}) in the isolated config copy" >&2
+    alias="$(python3 "${ROOT_DIR}/scripts/harness/lib/coding_eval_inputs.py" declare-runtime \
+      --runtime-config "${CONFIG_DIR}/runtime.toml" --provider "${provider}" --model "${model}")"
+    echo "[coding-eval] runtime ${provider}.${alias} serves ${provider}:${model} in the isolated config copy" >&2
   done
 }
 

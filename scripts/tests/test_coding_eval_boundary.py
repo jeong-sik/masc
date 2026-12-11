@@ -978,6 +978,27 @@ jq -cn --arg first_alias "$(model_alias_of ollama org/model)" --arg second_alias
         self.assertEqual(observed.returncode, 0, observed.stderr)
         return json.loads(observed.stdout)
 
+    def test_requested_runtimes_reuse_a_configured_binding_and_share_its_allowance(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "config").mkdir()
+            seed = ('[providers.pool]\nendpoint = "https://pool.invalid"\n\n'
+                    '[models.known]\napi-name = "known.1"\n\n[pool.known]\nmax-concurrent = 4\n')
+            (root / "config/runtime.toml").write_text(seed)
+            observed = self.driver(root, '''MODELS=pool:known,pool:known.1
+declare_requested_runtimes
+model_alias_of pool known
+''')
+            self.assertEqual(observed.returncode, 0, observed.stderr)
+            self.assertEqual(observed.stdout.strip(), "known")
+            text = (root / "config/runtime.toml").read_text()
+            self.assertTrue(text.startswith(seed), "the configured binding is left as written")
+            config = tomllib.loads(text)
+            added = [key for key in config["pool"] if key != "known"]
+            self.assertEqual(len(added), 1)
+            self.assertEqual(config["pool"][added[0]], {"max-concurrent": 4})
+            self.assertEqual(config["models"][added[0]]["api-name"], "known.1")
+
     def test_original_cohorts_have_separate_runtime_and_run_identities(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

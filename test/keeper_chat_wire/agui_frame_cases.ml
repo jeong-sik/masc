@@ -45,7 +45,7 @@ let interactive : Keeper_chat_wire.Keeper_chat_wire_t.masc_run_started =
       Some
         { outcome = Applied
         ; chat_control_token = "ctl-1"
-        ; signalled = true
+        ; signalled = false
         ; resumed = false
         ; interrupt_error =
             Some { message = "The interrupt failed."; code = "interrupt_failed"; incident_id = "op-1" }

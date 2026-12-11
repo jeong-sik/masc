@@ -927,7 +927,7 @@ function validateInteractiveReceipt(raw: unknown, operationId: string): SafePars
     return fail(path, 'Inactive admission cannot report control effects')
   }
   if (interruptSkipped !== undefined) {
-    if (!KEEPER_INTERRUPT_SKIPPED.has(interruptSkipped as string)) {
+    if (typeof interruptSkipped !== 'string' || !KEEPER_INTERRUPT_SKIPPED.has(interruptSkipped)) {
       return fail(`${path}.interruptSkipped`, 'Unknown interrupt skip reason')
     }
     if (signalled || interruptError !== undefined) {

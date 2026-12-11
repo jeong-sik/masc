@@ -1876,16 +1876,16 @@ let steer_outcome_notice = function
         (match reason with
         | Wire_fleet.Skipped_not_current ->
             Say.make
-              ~ko:"끊으려던 턴이 이미 끝나서 끊지 않았습니다. 메시지는 차례대로 실행됩니다"
-              ~en:"The turn you steered at had already ended: nothing was cut, your message runs in order"
+              ~ko:"Steer 가 가리킨 턴이 지금 도는 턴이 아니라서 끊지 않았습니다. 메시지는 차례대로 실행됩니다"
+              ~en:"The turn you steered at is not the one running: nothing was cut, your message runs in order"
         | Wire_fleet.Skipped_settling ->
             Say.make
               ~ko:"끊으려던 턴이 이미 마무리 중이라 끊지 않았습니다. 메시지는 차례대로 실행됩니다"
               ~en:"The turn was already finishing: nothing was cut, your message runs in order"
         | Wire_fleet.Skipped_maintenance_running ->
             Say.make
-              ~ko:"정리 작업이 돌고 있어서 끊지 않았습니다. 메시지는 정리 작업 뒤에 실행됩니다"
-              ~en:"A maintenance run holds the Keeper: nothing was cut, your message runs after it"
+              ~ko:"정리 작업이 돌고 있어서 끊지 않았습니다. 메시지는 차례대로 실행됩니다"
+              ~en:"A maintenance run holds the Keeper: nothing was cut, your message runs in order"
         | Wire_fleet.Skipped_held_by_autonomous_turn ->
             Say.make
               ~ko:"자율 턴이 돌고 있어서 끊지 않았습니다. 메시지는 차례대로 실행됩니다"
@@ -1893,7 +1893,7 @@ let steer_outcome_notice = function
   | Some (Wire_fleet.Interactive_applied (Wire_fleet.Applied_interrupt_failed message)) ->
       Some
         (Say.make
-           ~ko:("턴을 끊지 못했습니다. 메시지는 접수됐습니다: " ^ message)
+           ~ko:"턴을 끊지 못했습니다. 메시지는 접수됐습니다"
            ~en:("The interrupt failed, your message is admitted: " ^ message))
   | Some Wire_fleet.Interactive_stale_control ->
       Some

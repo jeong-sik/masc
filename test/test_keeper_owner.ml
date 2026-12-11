@@ -2869,7 +2869,7 @@ let test_interactive_admission_respects_stop_authority () =
   check bool "accepted stop invalidates captured Enter" false (String.equal original_token stop_token);
   let admitted, stale = submit "interactive-before-stop" original_token in
   check bool "stale Enter is durably queued" false admitted.existing;
-  check bool "stale Enter has no control effect" true (stale.outcome = Owner.Stale_control && not stale.resumed && not stale.signalled);
+  check bool "stale Enter has no control effect" true (stale.outcome = Owner.Stale_control && not stale.resumed && stale.interrupt = None);
   check bool "stop does not pause admission" false (Option.get (Owner.projection owner).meta).paused;
   let _, applied = submit "interactive-after-stop" stop_token in
   check bool "new Enter applies with current authority" true (applied.outcome = Owner.Applied && not applied.resumed);

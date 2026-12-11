@@ -465,6 +465,24 @@ let test_reading_a_row_again_does_not_wake_twice () = with_workspace (fun _ conf
   check int "one wake in all" 1 (schedule_count config);
   check cursor_testable "the cursor is at the end again" (ledger_end config) (cursor_in config))
 
+let test_replaying_an_empty_route_after_adding_a_cable () = with_workspace (fun _ config ->
+  let goal_id = create config in
+  ignore (catch_up config);
+  let before = Option.get (read_text (producer_path config)) in
+  let by = Row.Person "operator" in
+  move config goal_id ~by Goal_phase.Public_action.Pause paused;
+  check (list string) "no cable heard the original event" [] (event_ids (catch_up config));
+  (* Only the cursor write is lost. Someone installs a cable before restart. *)
+  write_text (producer_path config) before;
+  write_patch config ~goal_id ~port:FC.Out_goal_paused;
+  check (list string) "the new cable cannot hear an already decided event" []
+    (event_ids (catch_up config));
+  check int "no old reservation appeared" 0 (schedule_count config);
+  move config goal_id ~by Goal_phase.Public_action.Resume Goal_phase.Executing;
+  move config goal_id ~by Goal_phase.Public_action.Pause paused;
+  check (list string) "the new cable hears the next pause" [ (last_row config).event_id ]
+    (event_ids (catch_up config)))
+
 let test_the_receiver_recovers_even_after_the_goal_cursor_moved () = with_workspace (fun _ config ->
   let goal_id = create config in
   ignore (catch_up config);
@@ -682,6 +700,8 @@ let () =
         ; test_case "state refuses a foreign or old delivery schema" `Quick test_the_state_requires_delivery_identity
         ; test_case "Fusion without a receipt keeps the request through an uncertain run" `Quick
             test_a_fusion_without_a_receipt_retains_the_exact_request
+        ; test_case "a new cable cannot receive a previous empty routing decision" `Quick
+            test_replaying_an_empty_route_after_adding_a_cable
         ; test_case "a ledger that cannot be read is shown" `Quick
             test_a_ledger_that_cannot_be_read_is_shown
         ; test_case "a pass without new rows takes no lock" `Quick

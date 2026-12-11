@@ -1237,13 +1237,18 @@ let rec route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false
       (fun (p : Patchbay_toml.patch_doc) -> p.enabled)
       scan.active_patches
   in
+  (* The Goal cursor is saved after this decision. A replay must retain an
+     empty recipient set if a cable was installed in the meantime. *)
   match enabled_patches with
-  | [] -> Ok []
-  | _ :: _ -> (
+  | [] when not from_goal_ledger -> Ok []
+  | [] | _ :: _ -> (
       let now = match now with Some t -> t | None -> Time_compat.now () in
       (* Preload all external workspace reads strictly outside the durable
          patchbay-state lock to avoid nested I/O or lock-order inversion. *)
-      let rosters = load_rosters ~base_path:config.base_path ~config_root in
+      let rosters = match enabled_patches with
+        | [] -> []
+        | _ :: _ -> load_rosters ~base_path:config.base_path ~config_root
+      in
       let needs = preload_needs_of_patches enabled_patches in
       let goals =
         if needs.needs_goals then preload_goals ~config else StringMap.empty
@@ -1293,7 +1298,8 @@ let rec route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false
         if durable then offer_deliveries ~config ~config_root ~emit deliveries
         else (List.iter (execute_effect ~config ~config_root ~now ~emit) effects; Ok ())
       in
-      if changed || effects <> [] then broadcast_patchbay_updated ~effect_count:(List.length effects);
+      if enabled_patches <> [] && (changed || effects <> []) then
+        broadcast_patchbay_updated ~effect_count:(List.length effects);
       Ok effects)
 
 (* What an add-on act publishes when it completes. It starts a routing pass of

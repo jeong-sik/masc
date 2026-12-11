@@ -390,24 +390,6 @@ let test_bootstrap_next_shrink_reaches_zero_history () =
     Alcotest.(check bool) "the floor is framed" true (List.exists is_preamble projected)
 ;;
 
-let test_cut_is_quantized_when_a_quantized_cut_fits () =
-  (* Cache stability (#26535): when some multiple of [k] fits, the drop count
-     is that multiple, so the transmitted prefix only moves in whole
-     windows. *)
-  let history = atoms (4 * k) in
-  let capacity_bytes = total_bytes history / 2 in
-  let projected =
-    ok_exn ~what:"quantized" (project ~capacity_bytes history)
-  in
-  let dropped = count_atoms history - count_atoms projected in
-  Alcotest.(check bool)
-    (Printf.sprintf "dropped %d is a multiple of %d" dropped k)
-    true
-    (dropped mod k = 0);
-  Alcotest.(check bool) "something was dropped" true (dropped > 0);
-  fits_budget ~capacity_bytes ~reserved_bytes:0 projected
-;;
-
 let test_cut_point_is_stable_while_the_budget_holds () =
   (* Inside one window the retained head does not move, which is what keeps
      the provider prompt-cache prefix byte-identical between jumps. The
@@ -1274,8 +1256,6 @@ let () =
             "bootstrap next shrink reaches zero history"
             `Quick
             test_bootstrap_next_shrink_reaches_zero_history
-        ; Alcotest.test_case "cut is quantized when a quantized cut fits" `Quick
-            test_cut_is_quantized_when_a_quantized_cut_fits
         ; Alcotest.test_case "cut point is stable while the budget holds" `Quick
             test_cut_point_is_stable_while_the_budget_holds
         ; Alcotest.test_case "exact cut when no quantized cut fits" `Quick

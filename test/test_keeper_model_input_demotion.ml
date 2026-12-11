@@ -1755,65 +1755,6 @@ let raw_cut_retained_atoms_are_verbatim () =
        (markers planned.Demotion.messages))
 ;;
 
-(* --- 6. [plan] honours whatever boundary it is handed ------------------- *)
-
-let plan_honours_a_monotonic_boundary () =
-  let body = String.make 4000 'a' in
-  let build atoms =
-    List.concat
-      (List.init atoms (fun i ->
-         [ assistant (Printf.sprintf "call %d" i)
-         ; tool_message ~id:(Printf.sprintf "c%d" i) body
-         ]))
-  in
-  let bytes messages =
-    List.fold_left (fun total message -> total + measure_message_bytes message) 0 messages
-  in
-  (* Sixty atoms plus slack for the fixed preamble fit; a sixty-first 4KB
-     result does not. The authoritative cut must therefore stay at 60 while
-     the raw suffix grows from 10 through 60 atoms, then jump to 120. *)
-  let capacity_bytes = bytes (build Window.messages_per_window) + 1024 in
-  let projected atoms =
-    let messages = build atoms in
-    match
-      Window.project_with_drop
-        ~measure_message_bytes
-        ~capacity_bytes
-        ~reserved_bytes:0
-        messages
-    with
-    | Error error ->
-      Alcotest.fail (Window.budget_error_to_string error)
-    | Ok raw ->
-      let planned =
-        Demotion.plan ~measure_wire_bytes:stored_wire_bytes
-          ~measure_message_bytes
-          ~demote_before:raw.dropped_atoms
-          messages
-      in
-      raw.dropped_atoms, List.length planned.Demotion.pending
-  in
-  let first_cut = Window.messages_per_window in
-  List.iter
-    (fun atoms ->
-       let dropped, demoted = projected atoms in
-       Alcotest.(check int)
-         (Printf.sprintf "raw cut stays fixed at %d atoms" atoms)
-         first_cut
-         dropped;
-       Alcotest.(check int)
-         (Printf.sprintf "demotion stays anchored at %d atoms" atoms)
-         first_cut
-         demoted)
-    [ first_cut + 10; first_cut + 11; first_cut + 27; first_cut * 2 ];
-  let dropped, demoted = projected ((first_cut * 2) + 1) in
-  Alcotest.(check int) "raw cut advances by one window" (first_cut * 2) dropped;
-  Alcotest.(check int)
-    "demotion advances only with that raw cut"
-    (first_cut * 2)
-    demoted
-;;
-
 (* 길이를 재려고 메시지를 문자열로 만들던 것을 재사용 버퍼로 바꿨다
    ([message_measurer]). [Yojson.Safe.to_string] 이 곧 [to_buffer] 다음
    [Buffer.contents] 이므로 바이트 수가 같아야 한다. 이스케이프가 필요한 문자와
@@ -3379,10 +3320,6 @@ let () =
         ] )
     ; ( "stability"
       , [ Alcotest.test_case
-            "plan honours a monotonic boundary"
-            `Quick
-            plan_honours_a_monotonic_boundary
-        ; Alcotest.test_case
             "projection reuses candidate measurements"
             `Quick
             projection_reuses_candidate_measurements

@@ -117,8 +117,13 @@ let verify_rejected_cleanup () =
     let w = get_ref base in
     (match w.target with
      | Board_work_ref.Post _ -> Alcotest.fail "expected a comment witness"
-     | Comment id -> check "restart confirms that cleanup removed the rejected comment" true
-         (Result.is_error (Board.get_comment (store base) ~comment_id:(Board.Comment_id.to_string id))));
+     | Comment id ->
+         let comment_id = Board.Comment_id.to_string id in
+         match Board.get_comment (store base) ~comment_id with
+         | Error (Board.Comment_not_found missing) ->
+             Alcotest.(check string) "restart confirms removal of this exact comment" comment_id missing
+         | Error error -> Alcotest.fail (Board.show_board_error error)
+         | Ok _ -> Alcotest.fail "the rejected comment survived cleanup");
     let state = Yojson.Safe.from_file (rejected_input_path base) |> Engine.state_of_yojson |> Result.get_ok in
     check "a definitive rejection leaves no pending Board reference" true (Engine.board_witnesses state = []);
     let ready = Option.get (Engine.first_ready_source state) in

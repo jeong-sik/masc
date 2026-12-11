@@ -13,6 +13,10 @@ type unresolved =
       { closed_messages : int
       ; in_hand : int
       }
+  | History_starts_after of
+      { closed_messages : int
+      ; first_message : int
+      }
   | Reset_unread of { offset : int }
   | Turn_log_unread of { detail : string }
 
@@ -73,43 +77,50 @@ let read_unread_lines ~turns_path ~line ~(within : Librarian_log.within) =
 
 (* The same reading as the turn boundary's ([Keeper_turn_driver_try_provider.
    turn_starts]): a count of closed messages becomes the atom that opens at or
-   after it, once the history is known to hold that many messages of the same
+   after it, once the list in hand is known to reach that count on the same
    trace. How far into its last unit the writer read ([Through.within]) is
    already in [covered], which is where the stores ended at that position.
    The turn log is scanned last, and only for a view the two cheap checks
    pass. *)
-let place_of ~trace_id ~messages ~unread_lines ~covers_through ~(covered : Log.mark) =
+let place_of ~trace_id ~openings ~unread_lines ~covers_through ~(covered : Log.mark) =
   match (covers_through : Librarian_log.position) with
   | Librarian_log.Before_first -> Nothing_read
   | Librarian_log.Through { line; within } ->
-    let in_hand = List.length messages in
     if not (String.equal covered.trace trace_id)
     then Front_unresolved (Other_trace { covered = covered.trace })
-    else if in_hand < covered.closed_messages
-    then Front_unresolved (History_shorter { closed_messages = covered.closed_messages; in_hand })
     else (
-      match (unread_lines ~line ~within : unread_lines) with
-      | Reset_at { offset } -> Front_unresolved (Reset_unread { offset })
-      | Not_scanned { detail } -> Front_unresolved (Turn_log_unread { detail })
-      | No_reset ->
-        Covered
-          { end_atom =
-              Runtime_model_input_tail_window.first_atom_at_or_after
-                messages
-                ~message_index:covered.closed_messages
-          })
+      match
+        Runtime_model_input_tail_window.atom_at_or_after openings ~message:covered.closed_messages
+      with
+      | Runtime_model_input_tail_window.Past_list ->
+        Front_unresolved
+          (History_shorter
+             { closed_messages = covered.closed_messages
+             ; in_hand = Runtime_model_input_tail_window.openings_message_end openings
+             })
+      | Runtime_model_input_tail_window.Before_list ->
+        Front_unresolved
+          (History_starts_after
+             { closed_messages = covered.closed_messages
+             ; first_message = Runtime_model_input_tail_window.openings_first_message openings
+             })
+      | Runtime_model_input_tail_window.Position end_atom ->
+        (match (unread_lines ~line ~within : unread_lines) with
+         | Reset_at { offset } -> Front_unresolved (Reset_unread { offset })
+         | Not_scanned { detail } -> Front_unresolved (Turn_log_unread { detail })
+         | No_reset -> Covered { end_atom }))
 ;;
 
 let of_view
       ~trace_id
-      ~messages
+      ~openings
       ~unread_lines
       ({ covers_through; covered; working_state } : Librarian_writer.view)
   =
-  { place = place_of ~trace_id ~messages ~unread_lines ~covers_through ~covered; working_state }
+  { place = place_of ~trace_id ~openings ~unread_lines ~covers_through ~covered; working_state }
 ;;
 
-let read ~(config : Workspace.config) ~keeper_name ~trace_id ~messages =
+let read ~(config : Workspace.config) ~keeper_name ~trace_id ~openings =
   match Keeper_memory_writers.find ~base_path:config.base_path with
   | None -> Error `Writers_not_started
   | Some writers ->
@@ -120,7 +131,7 @@ let read ~(config : Workspace.config) ~keeper_name ~trace_id ~messages =
            ~keepers_dir:(Workspace.keepers_runtime_dir config)
            ~keeper_id:keeper_name
        in
-       Ok (of_view ~trace_id ~messages ~unread_lines:(read_unread_lines ~turns_path) view)
+       Ok (of_view ~trace_id ~openings ~unread_lines:(read_unread_lines ~turns_path) view)
      | Error ((`Booting | `Stopped (_ : Librarian_store.stop) | `No_writer) as no_view) ->
        Error no_view)
 ;;

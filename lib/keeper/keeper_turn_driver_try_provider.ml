@@ -94,15 +94,14 @@ type turn_starts =
   ; continues : Keeper_turn_log_store.continuation
   }
 
-let turn_starts ~config ~keeper_name ~trace_id ~messages =
+let turn_starts ~config ~keeper_name ~trace_id ~openings =
   let unknown reason = Keeper_carried_front.Turn_boundary_unknown { reason } in
   let path =
     Keeper_turn_log_store.path_for_keepers_dir
       ~keepers_dir:(Workspace.keepers_runtime_dir config) ~keeper_id:keeper_name
   in
-  let in_hand = List.length messages in
   let atom_after closed_messages =
-    Runtime_model_input_tail_window.first_atom_at_or_after messages ~message_index:closed_messages
+    Runtime_model_input_tail_window.atom_at_or_after openings ~message:closed_messages
   in
   match Keeper_turn_log_store.read_tail_and_unit_end path with
   | Error error ->
@@ -114,7 +113,15 @@ let turn_starts ~config ~keeper_name ~trace_id ~messages =
     ; continues = Keeper_turn_log_store.No_rolled_over_turn
     }
   | Ok ((Keeper_turn_log_store.Nothing_written as tail), unit_end) ->
-    { boundary = Keeper_carried_front.Turn_boundary { end_atom = 0 }
+    { boundary =
+        (* No turn has ended: every message is after the boundary, which a
+           tail cannot hold when it starts past message 0. *)
+        (match atom_after 0 with
+         | Runtime_model_input_tail_window.Position end_atom ->
+           Keeper_carried_front.Turn_boundary { end_atom }
+         | Runtime_model_input_tail_window.Before_list
+         | Runtime_model_input_tail_window.Past_list ->
+           unknown "no turn has ended, so the boundary is before the history in hand")
     ; this_turn = None
     ; continues = Keeper_turn_log_store.continuation ~trace_id tail unit_end
     }
@@ -124,21 +131,33 @@ let turn_starts ~config ~keeper_name ~trace_id ~messages =
     let boundary =
       if not (String.equal point.Keeper_turn_log.trace trace_id)
       then unknown (Printf.sprintf "the turn log's last unit ends on trace %s" point.trace)
-      else if in_hand < point.closed_messages
-      then
-        unknown
-          (Printf.sprintf
-             "the turn log's last unit ends after %d closed messages; the history holds %d"
-             point.closed_messages in_hand)
-      else Keeper_carried_front.Turn_boundary { end_atom = atom_after point.closed_messages }
+      else (
+        match atom_after point.closed_messages with
+        | Runtime_model_input_tail_window.Position end_atom ->
+          Keeper_carried_front.Turn_boundary { end_atom }
+        | Runtime_model_input_tail_window.Past_list ->
+          unknown
+            (Printf.sprintf
+               "the turn log's last unit ends after %d closed messages; the history holds %d"
+               point.closed_messages
+               (Runtime_model_input_tail_window.openings_message_end openings))
+        | Runtime_model_input_tail_window.Before_list ->
+          unknown
+            (Printf.sprintf
+               "the turn log's last unit ends after %d closed messages, before the history in \
+                hand starts"
+               point.closed_messages))
     in
     let this_turn =
       match open_turn with
       | None | Some { Keeper_turn_log_store.reset_since = true; _ } -> None
       | Some { Keeper_turn_log_store.baseline; reset_since = false; opened = (_ : int) } ->
         if String.equal baseline.Keeper_turn_log.trace trace_id
-           && in_hand >= baseline.closed_messages
-        then Some (atom_after baseline.closed_messages)
+        then (
+          match atom_after baseline.closed_messages with
+          | Runtime_model_input_tail_window.Position atom -> Some atom
+          | Runtime_model_input_tail_window.Before_list
+          | Runtime_model_input_tail_window.Past_list -> None)
         else None
     in
     { boundary
@@ -193,6 +212,9 @@ let unresolved_to_string = function
   | Keeper_covered_point.History_shorter { closed_messages; in_hand } ->
     Printf.sprintf "the view counts %d closed messages and the history holds %d"
       closed_messages in_hand
+  | Keeper_covered_point.History_starts_after { closed_messages; first_message } ->
+    Printf.sprintf "the view counts %d closed messages and the history in hand starts at %d"
+      closed_messages first_message
   | Keeper_covered_point.Reset_unread { offset } ->
     Printf.sprintf "the turn log holds a Reset at byte %d that the writer has not read" offset
   | Keeper_covered_point.Turn_log_unread { detail } ->
@@ -222,8 +244,8 @@ let log_continuity_note ~keeper_name = function
 ;;
 
 (* The keeper's view, read the way every turn reads it. *)
-let read_keeper_continuity ~config ~keeper_name ~trace_id ~messages =
-  continuity_of_read (Keeper_covered_point.read ~config ~keeper_name ~trace_id ~messages)
+let read_keeper_continuity ~config ~keeper_name ~trace_id ~openings =
+  continuity_of_read (Keeper_covered_point.read ~config ~keeper_name ~trace_id ~openings)
 ;;
 
 (** Explicit context record for the extracted [try_provider] function.
@@ -3220,8 +3242,7 @@ let bounded_model_input_projection
          Option.map
            (fun trace_id ->
               let sends_from =
-                offload_model_input_cpu (fun () ->
-                  Keeper_request_start.sends_from messages ~first_atom)
+                Runtime_model_input_tail_window.sends_from history_openings ~first_atom
               in
               Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                 Keeper_request_start.of_request

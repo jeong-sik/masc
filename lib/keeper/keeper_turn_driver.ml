@@ -2127,6 +2127,12 @@ let run_named
 	     to the next). *)
       (* Freeze the pair for the whole dispatch, including provider failover.
          The checkpoint remains the source of every atom index. *)
+      (* The turn log and the Memory read end both count messages of the
+         history the turn was seeded with; one set of openings turns either
+         count into an atom. *)
+      let initial_openings = Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
+        Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+          Runtime_model_input_tail_window.openings initial_messages)) in
       (* The end of the last completed turn on this history: where a request
          with no absorbed point starts (RFC keeper-context-window-in-tokens
          §13.4) and the boundary before which completed arguments bind. With
@@ -2136,10 +2142,11 @@ let run_named
       let turn_starts = Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
         match session_id with
         | Some trace_id ->
+          let openings = Eio.Lazy.force initial_openings in
           Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
             Keeper_turn_driver_try_provider.turn_starts
               ~config:(Workspace.default_config base_path) ~keeper_name ~trace_id
-              ~messages:initial_messages)
+              ~openings)
         | None ->
           { Keeper_turn_driver_try_provider.boundary = Keeper_carried_front.Turn_boundary { end_atom = 0 }
           ; this_turn = None
@@ -2159,11 +2166,12 @@ let run_named
              Keeper_turn_driver_try_provider.Keeper_history
                { trace_id; continuity = No_read_end }
            | Fleet_keeper_turn _ | One_shot_walk ->
+             let openings = Eio.Lazy.force initial_openings in
              Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                let continuity, note =
                  Keeper_turn_driver_try_provider.read_keeper_continuity
                    ~config:(Workspace.default_config base_path)
-                   ~keeper_name ~trace_id ~messages:initial_messages
+                   ~keeper_name ~trace_id ~openings
                in
                Option.iter
                  (Keeper_turn_driver_try_provider.log_continuity_note ~keeper_name)

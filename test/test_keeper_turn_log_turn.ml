@@ -680,7 +680,9 @@ let test_the_next_request_starts_after_the_failed_turns =
   let boundary_after history =
     let next = history @ [ message User "a asks again" ] in
     match
-      (Driver.turn_starts ~config ~keeper_name ~trace_id:session_id ~messages:next).Driver.boundary
+      (Driver.turn_starts ~config ~keeper_name ~trace_id:session_id
+         ~openings:(Runtime_model_input_tail_window.openings next))
+        .Driver.boundary
     with
     | Masc.Keeper_carried_front.Turn_boundary { end_atom } -> end_atom
     | Masc.Keeper_carried_front.Turn_boundary_unknown { reason } ->
@@ -716,7 +718,11 @@ let test_a_turn_that_rolled_over_leaves_its_last_round_to_the_next_turn =
     { place with keepers_dir = Masc.Workspace.keepers_runtime_dir config }
   in
   let boundary_of messages =
-    match (Driver.turn_starts ~config ~keeper_name ~trace_id:session_id ~messages).Driver.boundary with
+    match
+      (Driver.turn_starts ~config ~keeper_name ~trace_id:session_id
+         ~openings:(Runtime_model_input_tail_window.openings messages))
+        .Driver.boundary
+    with
     | Masc.Keeper_carried_front.Turn_boundary { end_atom } -> end_atom
     | Masc.Keeper_carried_front.Turn_boundary_unknown { reason } ->
       failf "the boundary is unknown: %s" reason

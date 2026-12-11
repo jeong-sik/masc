@@ -16,17 +16,22 @@ let trace_id = "request-start-trace"
 let keeper_name = "request-start-keeper"
 let text role body = T.make_message ~role [ T.Text body ]
 
+let sends_from messages ~first_atom =
+  Runtime_model_input_tail_window.sends_from
+    (Runtime_model_input_tail_window.openings messages) ~first_atom
+;;
+
 let exchanges =
   [ text T.User "ask 0"; text T.Assistant "answer 0"; text T.User "ask 1"; text T.Assistant "answer 1" ]
 ;;
 
 let test_it_counts_the_messages_of_the_atoms_left_out () =
   check int "a request that carries every atom sends from the first message" 0
-    (Start.sends_from exchanges ~first_atom:0);
+    (sends_from exchanges ~first_atom:0);
   check int "one that opens at atom 2 leaves out two messages" 2
-    (Start.sends_from exchanges ~first_atom:2);
+    (sends_from exchanges ~first_atom:2);
   check int "one past every atom leaves out the whole history" 4
-    (Start.sends_from exchanges ~first_atom:4)
+    (sends_from exchanges ~first_atom:4)
 ;;
 
 let test_a_tool_result_goes_with_its_atom () =
@@ -47,7 +52,7 @@ let test_a_tool_result_goes_with_its_atom () =
     ]
   in
   check int "leaving out atom 1 leaves out the result that joined it" 3
-    (Start.sends_from history ~first_atom:2)
+    (sends_from history ~first_atom:2)
 ;;
 
 let test_a_pinned_message_does_not_move_it () =
@@ -55,8 +60,8 @@ let test_a_pinned_message_does_not_move_it () =
     [ text T.User "ask 0"; text T.Assistant "answer 0"; text T.System "context"; text T.User "ask 1" ]
   in
   check int "the pinned message rides the request, so nothing after atom 1 stays home" 2
-    (Start.sends_from history ~first_atom:2);
-  check int "past every atom" 4 (Start.sends_from history ~first_atom:3)
+    (sends_from history ~first_atom:2);
+  check int "past every atom" 4 (sends_from history ~first_atom:3)
 ;;
 
 let mark ?(trace = trace_id) closed_messages : Log.mark =

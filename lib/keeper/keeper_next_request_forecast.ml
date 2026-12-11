@@ -452,6 +452,9 @@ let read_range ~config ~keeper_name ~trace_id history =
   let wake, (_ : int) = wake_line () in
   let messages = history @ [ wake ] in
   let openings = Runtime_model_input_tail_window.openings messages in
+  (* The turn log and the Memory read end count messages of the stored
+     history, as the driver reads them before the wake line joins it. *)
+  let history_openings = Runtime_model_input_tail_window.openings history in
   let atom_count = Runtime_model_input_tail_window.openings_atom_count openings in
   let digest_at = Runtime_model_input_tail_window.opening_digest openings in
   (* The read end every candidate of the turn starts from, as the driver
@@ -461,7 +464,7 @@ let read_range ~config ~keeper_name ~trace_id history =
     match Runtime_account_access.engine_keeper_admission keeper_name with
     | Runtime_account_access.Registered_operator_keeper ->
       Keeper_turn_driver_try_provider.read_keeper_continuity
-        ~config ~keeper_name ~trace_id ~messages:history
+        ~config ~keeper_name ~trace_id ~openings:history_openings
     | Runtime_account_access.Active_person_keeper _
     | Runtime_account_access.Owner_disabled _
     | Runtime_account_access.Unregistered_keeper
@@ -477,11 +480,11 @@ let read_range ~config ~keeper_name ~trace_id history =
        completed turn on this history, as the driver reads it. *)
     turn_start =
       (Keeper_turn_driver_try_provider.turn_starts
-         ~config ~keeper_name ~trace_id ~messages:history)
+         ~config ~keeper_name ~trace_id ~openings:history_openings)
         .Keeper_turn_driver_try_provider.boundary
   ; (* The next turn is not open yet. It begins from the history as it is
        stored now, after its every atom, before the wake line. *)
-    this_turn_start = Some (snd (Runtime_model_input_tail_window.annotate history))
+    this_turn_start = Some (Runtime_model_input_tail_window.openings_atom_count history_openings)
   ; (* Stdlib lazy: private to the synchronous reader of these values, never
        shared across fibers. A ledger that holds needs no store scan unless a
        Librarian point weighs the accepted start; candidates share the one

@@ -45,6 +45,9 @@ let place_label = function
     Printf.sprintf "unresolved: the view ends on trace %s" covered
   | Point.Front_unresolved (Point.History_shorter { closed_messages; in_hand }) ->
     Printf.sprintf "unresolved: %d closed messages read, %d in hand" closed_messages in_hand
+  | Point.Front_unresolved (Point.History_starts_after { closed_messages; first_message }) ->
+    Printf.sprintf "unresolved: %d closed messages read, the tail starts at %d" closed_messages
+      first_message
   | Point.Front_unresolved (Point.Reset_unread { offset }) ->
     Printf.sprintf "unresolved: a reset at byte %d is not read" offset
   | Point.Front_unresolved (Point.Turn_log_unread { detail }) ->
@@ -59,7 +62,8 @@ let not_asked ~line:(_ : int) ~within:(_ : Librarian_log.within) : Point.unread_
 ;;
 
 let placed ?(unread_lines = no_reset) messages view =
-  place_label (Point.of_view ~trace_id ~messages ~unread_lines view).Point.place
+  place_label
+    (Point.of_view ~trace_id ~openings:(Window.openings messages) ~unread_lines view).Point.place
 ;;
 let covered_to messages = Printf.sprintf "covered to atom %d" (snd (Window.annotate messages))
 
@@ -292,9 +296,38 @@ let test_a_position_that_is_no_unit_line_is_not_scanned () =
   check string "a negative byte is no position" "not scanned" (scanned turns_path (-1))
 ;;
 
+let test_a_read_end_on_a_tail_counts_from_the_whole_history () =
+  let whole =
+    history @ [ text T.Assistant "The patch looks fine."; text T.User "Ship it." ]
+  in
+  let first_message = List.length read_turn in
+  let tail = List.filteri (fun index _ -> index >= first_message) whole in
+  let on_tail ?(unread_lines = no_reset) closed_messages =
+    place_label
+      (Point.of_view ~trace_id
+         ~openings:(Window.openings_from ~first_message tail)
+         ~unread_lines (view closed_messages))
+        .Point.place
+  in
+  check string "a read end at the tail's first message" "covered to atom 0"
+    (on_tail first_message);
+  check string "a read end inside the tail" "covered to atom 2" (on_tail (first_message + 2));
+  check string "a read end at the tail's end" "covered to atom 3"
+    (on_tail (List.length whole));
+  check string "a read end before the tail"
+    (Printf.sprintf "unresolved: %d closed messages read, the tail starts at %d"
+       (first_message - 1) first_message)
+    (on_tail ~unread_lines:not_asked (first_message - 1));
+  check string "a read end past the tail"
+    (Printf.sprintf "unresolved: %d closed messages read, %d in hand"
+       (List.length whole + 1) (List.length whole))
+    (on_tail ~unread_lines:not_asked (List.length whole + 1))
+;;
+
 let test_the_working_state_comes_with_every_place () =
   let working_state_of view =
-    (Point.of_view ~trace_id ~messages:history ~unread_lines:no_reset view).Point.working_state
+    (Point.of_view ~trace_id ~openings:(Window.openings history) ~unread_lines:no_reset view)
+      .Point.working_state
   in
   let working_state = "shipping the patch" in
   check (option string) "with a read end" (Some working_state)
@@ -329,7 +362,10 @@ let test_a_workspace_without_writers_has_no_view () =
   Fun.protect ~finally:Fs_compat.clear_fs
   @@ fun () ->
   let config = Workspace.default_config base in
-  match Point.read ~config ~keeper_name:"covered-keeper" ~trace_id ~messages:history with
+  match
+    Point.read ~config ~keeper_name:"covered-keeper" ~trace_id
+      ~openings:(Window.openings history)
+  with
   | Error `Writers_not_started -> ()
   | Error (`Booting | `Stopped (_ : Librarian_store.stop) | `No_writer) ->
     fail "a workspace with no writers answered as if it had a writer"
@@ -340,6 +376,8 @@ let () =
   run "keeper_covered_point"
     [ ( "read end"
       , [ test_case "the read end is an atom of the history" `Quick test_the_read_end_is_an_atom
+        ; test_case "a read end on a tail counts from the whole history" `Quick
+            test_a_read_end_on_a_tail_counts_from_the_whole_history
         ; test_case "a history read to its end" `Quick test_everything_read_ends_after_the_history
         ; test_case "a rewritten closed message keeps the place" `Quick
             test_a_rewritten_closed_message_keeps_the_place

@@ -217,12 +217,35 @@ val atom_opening_digest
     that application, and each lookup encodes and hashes a single
     message. *)
 
+val openings_first_message : openings -> int
+(** The message number of the list's first message in the whole history. *)
+
+val openings_message_end : openings -> int
+(** The message number just past the list's last message: the count of
+    messages up to the list's end in the whole history. *)
+
+val atom_at_or_after : openings -> message:int -> message_position
+(** Where message count [message] falls in the atom vocabulary: [Position]
+    of the first message at or after it that is not pinned, which for a count
+    that ends on a [Tool] message or a historical context row is the atom
+    that message joins, or the atom count when no such message follows.
+    [Before_list] for a count before the list's first message, [Past_list]
+    for one past its end. {!first_atom_at_or_after} on a list that may start
+    past message 0. *)
+
+val sends_from : openings -> first_atom:int -> int
+(** The message number a request that starts at atom [first_atom] sends
+    from: just past the last message labelled below [first_atom], so the
+    pinned rows between it and the first sent atom count as sent. The list's
+    first message number when the request leaves out none of the list. *)
+
 val first_atom_at_or_after
   :  Agent_core.Types.message list
   -> message_index:int
   -> int
 (** Atom index of the first atom whose message sits at or after
-    [message_index]; the atom count when none does.
+    [message_index]; the atom count when none does. {!atom_at_or_after} on a
+    whole history, which starts at message 0.
 
     Converts a position in the message list into the atom vocabulary the cut
     and the demotion boundary both speak. A caller that knows a boundary as a

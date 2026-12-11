@@ -173,8 +173,6 @@ module For_testing : sig
     -> threshold:float option
     -> (int * int) option
 
-  val first_atom_of_sends_from : Agent_core.Types.message list -> sends_from:int -> int
-
   val should_fence_tool_call_started
     :  ?server_isolation:Runtime_acp_client.mcp_server_isolation
     -> native_posture:Runtime_native_tools.posture

@@ -1106,6 +1106,83 @@ let test_outside_context_pinned_and_excluded_from_atoms () =
     (List.exists (fun (m : Types.message) -> m.origin = Types.Outside_context) projected)
 ;;
 
+(* A whole history whose message numbers differ from its atom indexes: a
+   pinned row heads it, another stands inside the tail, and tool rows join
+   the atom their call opened. Messages 5 onwards are the tail, which drops
+   atoms 0 and 1. *)
+let numbered_history =
+  [ extra_context
+  ; user 0
+  ; assistant 0
+  ; tool 0
+  ; tool 1
+  ; user 1
+  ; assistant 1
+  ; tool 2
+  ; extra_context
+  ; user 2
+  ; assistant 2
+  ]
+;;
+
+let tail_first_message = 5
+let tail_dropped_atoms = 2
+let numbered_tail = List.filteri (fun index _ -> index >= tail_first_message) numbered_history
+
+let message_position =
+  Alcotest.testable
+    (fun formatter -> function
+       | Window.Before_list -> Format.pp_print_string formatter "before the list"
+       | Window.Position atom -> Format.fprintf formatter "atom %d" atom
+       | Window.Past_list -> Format.pp_print_string formatter "past the list")
+    ( = )
+;;
+
+let test_a_message_count_on_a_tail_reads_the_whole_history_atom () =
+  let whole = Window.openings numbered_history in
+  let tail = Window.openings_from ~first_message:tail_first_message numbered_tail in
+  Alcotest.check message_position "a count that ends on a tool result gives the atom it joins"
+    (Window.Position 1)
+    (Window.atom_at_or_after whole ~message:3);
+  Alcotest.check message_position "a count that ends on a pinned row gives the next atom"
+    (Window.Position (4 - tail_dropped_atoms))
+    (Window.atom_at_or_after tail ~message:8);
+  for message = tail_first_message to List.length numbered_history do
+    let on_whole =
+      match Window.atom_at_or_after whole ~message with
+      | Window.Position atom -> Window.Position (atom - tail_dropped_atoms)
+      | (Window.Before_list | Window.Past_list) as off -> off
+    in
+    Alcotest.check message_position
+      (Printf.sprintf "count %d names the same atom on the tail" message)
+      on_whole
+      (Window.atom_at_or_after tail ~message)
+  done;
+  Alcotest.check message_position "a count before the tail" Window.Before_list
+    (Window.atom_at_or_after tail ~message:(tail_first_message - 1));
+  Alcotest.check message_position "a count past the tail" Window.Past_list
+    (Window.atom_at_or_after tail ~message:(List.length numbered_history + 1))
+;;
+
+let test_a_request_start_on_a_tail_is_a_whole_history_number () =
+  let whole = Window.openings numbered_history in
+  let tail = Window.openings_from ~first_message:tail_first_message numbered_tail in
+  Alcotest.(check int) "a request that leaves out nothing starts at message 0" 0
+    (Window.sends_from whole ~first_atom:0);
+  Alcotest.(check int) "a pinned row before the first sent atom is sent with it" 8
+    (Window.sends_from tail ~first_atom:(4 - tail_dropped_atoms));
+  for first_atom = 0 to Window.openings_atom_count tail do
+    Alcotest.(check int)
+      (Printf.sprintf "a request from tail atom %d starts where the whole history says" first_atom)
+      (Window.sends_from whole ~first_atom:(first_atom + tail_dropped_atoms))
+      (Window.sends_from tail ~first_atom);
+    Alcotest.check message_position
+      (Printf.sprintf "the start of tail atom %d reads back as that atom" first_atom)
+      (Window.Position first_atom)
+      (Window.atom_at_or_after tail ~message:(Window.sends_from tail ~first_atom))
+  done
+;;
+
 let () =
   Alcotest.run
     "runtime_model_input_tail_window"
@@ -1199,6 +1276,12 @@ let () =
         ; Alcotest.test_case "from-atom view measures only what it sends" `Quick
             test_from_atom_view_measures_only_what_it_sends
         ; Alcotest.test_case "deterministic" `Quick test_deterministic
+        ] )
+    ; ( "message counts"
+      , [ Alcotest.test_case "a count on a tail reads the whole history's atom" `Quick
+            test_a_message_count_on_a_tail_reads_the_whole_history_atom
+        ; Alcotest.test_case "a request start on a tail is a whole-history number" `Quick
+            test_a_request_start_on_a_tail_is_a_whole_history_number
         ] )
     ]
 ;;

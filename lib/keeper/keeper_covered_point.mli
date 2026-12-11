@@ -32,9 +32,15 @@ type unresolved =
       ; in_hand : int
       }
   (** The view counts [closed_messages] closed messages and the list in hand
-      holds [in_hand] messages, open ones included. This only keeps the atom
+      ends at message [in_hand], open ones included. This only keeps the atom
       lookup inside the list: a head that fell below the read end and grew
       again is {!Reset_unread}. *)
+  | History_starts_after of
+      { closed_messages : int
+      ; first_message : int
+      }
+  (** The view counts [closed_messages] closed messages and the list in hand
+      is a tail that starts at message [first_message], past the read end. *)
   | Reset_unread of { offset : int }
   (** The turn log holds a [Reset] at byte [offset] after the view's
       position: the history was cleared, was found below the last mark, or
@@ -58,15 +64,16 @@ type t =
   (** What the Keeper was doing, as the writer last committed it. *)
   }
 
-(** The view's read end in [messages], the history of trace [trace_id] a
-    request is about to be cut from. [covered.closed_messages] closed
-    messages are before the end; the place is the atom that opens at or
-    after that message. [unread_lines] is asked about the view's position
-    only when the view has one, ends on this trace and counts no more
-    messages than the list holds. *)
+(** The view's read end in the list [openings] were taken of, the history
+    of trace [trace_id] a request is about to be cut from, or a tail of it.
+    [covered.closed_messages] closed messages are before the end; the place
+    is the atom of the first message at or after that count that is not
+    pinned ({!Runtime_model_input_tail_window.atom_at_or_after}).
+    [unread_lines] is asked about the view's position only when the view has
+    one, ends on this trace and its count falls on the list. *)
 val of_view
   :  trace_id:string
-  -> messages:Agent_core.Types.message list
+  -> openings:Runtime_model_input_tail_window.openings
   -> unread_lines:(line:int -> within:Librarian_log.within -> unread_lines)
   -> Librarian_writer.view
   -> t
@@ -92,7 +99,7 @@ val read
   :  config:Workspace.config
   -> keeper_name:string
   -> trace_id:string
-  -> messages:Agent_core.Types.message list
+  -> openings:Runtime_model_input_tail_window.openings
   -> ( t
        , [ `Writers_not_started | `Booting | `Stopped of Librarian_store.stop | `No_writer ] )
        result

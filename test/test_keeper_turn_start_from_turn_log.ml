@@ -91,7 +91,8 @@ let reset_after_open config =
          (Keeper_turn_log_recorder.Not_appended error))
 ;;
 
-let starts config messages = Driver.turn_starts ~config ~keeper_name ~trace_id ~messages
+let starts config messages =
+  Driver.turn_starts ~config ~keeper_name ~trace_id ~openings:(Window.openings messages)
 let turn_start config messages = (starts config messages).Driver.boundary
 let this_turn config messages = (starts config messages).Driver.this_turn
 
@@ -118,6 +119,30 @@ let test_the_last_unit_end_is_the_start =
   check_boundary "the start is where the completed turn's atoms end"
     (snd (Window.annotate completed))
     (turn_start config history)
+;;
+
+let test_a_tail_reads_the_start_from_the_whole_history_count =
+  with_workspace
+  @@ fun ~config ->
+  start config ~trace_id ~closed_messages:(List.length completed);
+  open_turn config ~trace_id ~closed_messages:(List.length (completed @ failed));
+  let on_tail first_message =
+    Driver.turn_starts ~config ~keeper_name ~trace_id
+      ~openings:
+        (Window.openings_from ~first_message
+           (List.filteri (fun index _ -> index >= first_message) resumed))
+  in
+  check_boundary "a tail that starts inside the completed turn counts atoms from its own start"
+    1 (on_tail 1).Driver.boundary;
+  check_boundary "a tail that starts at the completed turn's end starts at its first atom"
+    0 (on_tail (List.length completed)).Driver.boundary;
+  check_unknown "a tail that starts past the completed turn's end cannot name its start"
+    (on_tail (List.length completed + 1)).Driver.boundary;
+  check (option int) "this turn began at the tail's atom after the failed turn"
+    (Some (List.length failed))
+    (on_tail (List.length completed)).Driver.this_turn;
+  check (option int) "a tail that starts past where this turn began cannot name it" None
+    (on_tail (List.length resumed)).Driver.this_turn
 ;;
 
 let test_a_rewritten_closed_message_keeps_the_start =
@@ -234,6 +259,8 @@ let () =
   run "keeper_turn_start_from_turn_log"
     [ ( "turn start"
       , [ test_case "a log with no line starts at zero" `Quick test_a_log_with_no_line_starts_at_zero
+        ; test_case "a tail reads the start from the whole history's count" `Quick
+            test_a_tail_reads_the_start_from_the_whole_history_count
         ; test_case "the last unit's end is the start" `Quick test_the_last_unit_end_is_the_start
         ; test_case "a rewritten closed message keeps the start" `Quick
             test_a_rewritten_closed_message_keeps_the_start

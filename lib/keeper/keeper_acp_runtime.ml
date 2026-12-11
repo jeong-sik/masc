@@ -2316,28 +2316,22 @@ let reconcile_prepared_tools ?account_home ?continuation ~driver ~native_posture
    the prompt answers so the agent's count is written against that very
    range. *)
 type sent_start =
-  { source_messages : Agent_core.Types.message list
-  ; openings : Runtime_model_input_tail_window.openings
+  { openings : Runtime_model_input_tail_window.openings
   ; sends_from : int
   }
 
-(* The host reports where the request starts as a message position
-   ({!Keeper_request_start.sends_from}). The first atom whose opening message
-   sits at or past it is the range's first atom. *)
-let first_atom_of_sends_from messages ~sends_from =
-  let labelled, atom_count = Runtime_model_input_tail_window.annotate messages in
-  let rec first index = function
-    | [] -> atom_count
-    | (_, Runtime_model_input_tail_window.Atom atom) :: _ when index >= sends_from -> atom
-    | (_, (Runtime_model_input_tail_window.Atom _ | Runtime_model_input_tail_window.Pinned))
-      :: rest -> first (index + 1) rest
-  in
-  first 0 labelled
-;;
-
-let ledger_request ~system_prompt ~tools { source_messages; openings; sends_from } =
-  let first_atom = first_atom_of_sends_from source_messages ~sends_from in
+let ledger_request ~system_prompt ~tools { openings; sends_from } =
   let atom_count = Runtime_model_input_tail_window.openings_atom_count openings in
+  (* The host reports where the request starts as a message number
+     ({!Runtime_model_input_tail_window.sends_from}) taken on these openings,
+     so it falls on the list; the range's first atom is the one that message
+     or the next unpinned one opens or joins. *)
+  let first_atom =
+    match Runtime_model_input_tail_window.atom_at_or_after openings ~message:sends_from with
+    | Runtime_model_input_tail_window.Position atom -> atom
+    | Runtime_model_input_tail_window.Before_list -> 0
+    | Runtime_model_input_tail_window.Past_list -> atom_count
+  in
   let digest_at = Runtime_model_input_tail_window.opening_digest openings in
   let ends =
     match digest_at first_atom, digest_at (atom_count - 1) with
@@ -2793,7 +2787,7 @@ let run_without_lifecycle
           carried_front_seed
     in
     let on_carried_front front ~transmitted_bytes ~sends_from =
-      sent_start := Some { source_messages; openings; sends_from };
+      sent_start := Some { openings; sends_from };
       Option.iter (fun observe -> observe front ~transmitted_bytes ~sends_from) on_carried_front
     in
     let source_project = Host.project_source model_input_projection in
@@ -4517,7 +4511,6 @@ module For_testing = struct
       (rollover_of_usage ~context_used ~context_size ~input_limit ~threshold)
   ;;
 
-  let first_atom_of_sends_from = first_atom_of_sends_from
   let should_fence_tool_call_started = should_fence_tool_call_started
   let process_config_sha256 = process_config_sha256
   let rollover_threshold = rollover_threshold

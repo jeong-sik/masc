@@ -550,8 +550,8 @@ describe('buildFlowList: one row per saved patch', () => {
     expect(stationsOf(row!).map((station) => [station.title, station.lamp])).toEqual([
       // The Tasks source has no lamp of its own on the list.
       ['작업', { kind: 'none' }],
-      ['k-run', { kind: 'keeper', activity: 'turning', listed: true }],
-      ['k-ghost', { kind: 'keeper', activity: 'unobserved', listed: false }],
+      ['k-run', { kind: 'keeper', name: 'k-run', activity: 'turning', listed: true }],
+      ['k-ghost', { kind: 'keeper', name: 'k-ghost', activity: 'unobserved', listed: false }],
       ['makers', { kind: 'group', busy: 1, members: 2, inbox: 2 }],
       ['gone', { kind: 'missing_group' }],
       ['docs', { kind: 'addon', lamp: 'on' }],
@@ -569,7 +569,7 @@ describe('buildFlowList: one row per saved patch', () => {
       { activityByKeeper: null, rack: null },
     )
     expect(stationsOf(list.on[0]!).map((station) => station.lamp)).toEqual([
-      { kind: 'keeper', activity: 'unobserved', listed: true },
+      { kind: 'keeper', name: 'k-any', activity: 'unobserved', listed: true },
       { kind: 'addon', lamp: 'unread' },
     ])
     expect(list.on[0]!.missing).toEqual([])

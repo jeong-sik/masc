@@ -39,6 +39,8 @@ export interface FlowSectionProps {
   readonly offOpen: boolean
   readonly onOffOpenChange: (open: boolean) => void
   readonly onOpenPatch: (patchId: string) => void
+  /** Opens the Keeper a row's module stands for, by the Keeper's name. */
+  readonly onOpenKeeper: (name: string) => void
   readonly onOpenPatchbay: () => void
 }
 
@@ -109,18 +111,34 @@ function StageArrival(props: { readonly arrival: FlowArrival }) {
   }
 }
 
-/** One module of a row: its name, its lamp, and the wakes still in its queue. */
-function StationBox(props: { readonly station: FlowStation }) {
+const OPEN_KEEPER_HINT = 'Keeper 대화 열기'
+
+/**
+ * One module of a row: its name, its lamp, and the wakes still in its queue. A Keeper the roster holds is a
+ * button that opens that Keeper; a click anywhere else in the row opens the patch. A Keeper the roster was
+ * read without has nothing to open, so it stays a label, as a group, an Add-on and a utility do.
+ */
+function StationBox(props: { readonly station: FlowStation; readonly onOpenKeeper: (name: string) => void }) {
   const { station } = props
-  return html`
-    <span className="ln-flow-station">
-      <span className="ln-flow-station-name">${station.title}</span>
-      <${StationLamp} station=${station} />
-      ${station.queued !== null && html`
-        <span className="ln-flow-queued tnum" title=${QUEUED_WAKES_TEXT.hint}>${station.queued.word}</span>
-      `}
-    </span>
+  const { lamp } = station
+  const parts = html`
+    <span className="ln-flow-station-name">${station.title}</span>
+    <${StationLamp} station=${station} />
+    ${station.queued !== null && html`
+      <span className="ln-flow-queued tnum" title=${QUEUED_WAKES_TEXT.hint}>${station.queued.word}</span>
+    `}
   `
+  if (lamp.kind === 'keeper' && lamp.listed) {
+    return html`
+      <button
+        type="button"
+        className="ln-flow-station"
+        title=${OPEN_KEEPER_HINT}
+        onClick=${() => props.onOpenKeeper(lamp.name)}
+      >${parts}</button>
+    `
+  }
+  return html`<span className="ln-flow-station">${parts}</span>`
 }
 
 /** Where a cable that joins no two neighbouring stages of its track runs. */
@@ -149,12 +167,16 @@ function trackLabel(label: string, index: number, trackCount: number): string {
 const OPEN_PATCH_HINT = '패치베이에서 이 패치 열기'
 
 /**
- * The patch's name is the row's one button. Its pane stretches over the whole row, so a click anywhere opens
+ * The patch's name is the row's button. Its pane stretches over the whole row, so a click anywhere opens
  * the patch, while the stages stay a list outside the button: a screen reader reads them, not one long name.
  * The pane also covers the pills, so the button's title carries how many cables cannot ring and, on a patch that
- * is on, why signals were blocked.
+ * is on, why signals were blocked. A Keeper's station is the one thing drawn over the pane: it opens the Keeper.
  */
-function FlowRowView(props: { readonly row: FlowRow; readonly onOpen: (patchId: string) => void }) {
+function FlowRowView(props: {
+  readonly row: FlowRow
+  readonly onOpen: (patchId: string) => void
+  readonly onOpenKeeper: (name: string) => void
+}) {
   const { row } = props
   const { status } = row
   // A switched-off patch passes nothing, so its row names no signal passing or held, as its arrows draw it
@@ -197,7 +219,9 @@ function FlowRowView(props: { readonly row: FlowRow; readonly onOpen: (patchId: 
               ${track.stages.map((stage) => html`
                 <li key=${stage.key} className="ln-flow-stage">
                   <${StageArrival} arrival=${stage.arrival} />
-                  ${stage.stations.map((station) => html`<${StationBox} key=${station.address} station=${station} />`)}
+                  ${stage.stations.map((station) => html`
+                    <${StationBox} key=${station.address} station=${station} onOpenKeeper=${props.onOpenKeeper} />
+                  `)}
                 </li>
               `)}
             </ol>
@@ -229,7 +253,9 @@ function FlowRowView(props: { readonly row: FlowRow; readonly onOpen: (patchId: 
             data-testid=${`lanes-flow-loose-${row.id}`}
           >
             ${row.loose.map((station) => html`
-              <li key=${station.address} className="ln-flow-stage"><${StationBox} station=${station} /></li>
+              <li key=${station.address} className="ln-flow-stage">
+                <${StationBox} station=${station} onOpenKeeper=${props.onOpenKeeper} />
+              </li>
             `)}
           </ul>
         `}
@@ -314,7 +340,7 @@ export function FlowSection(props: FlowSectionProps) {
 
       ${list !== null && (list.on.length > 0 || list.refused.length > 0) && html`
         <ul className="ln-flow-list">
-          ${list.on.map((row) => html`<${FlowRowView} key=${row.id} row=${row} onOpen=${props.onOpenPatch} />`)}
+          ${list.on.map((row) => html`<${FlowRowView} key=${row.id} row=${row} onOpen=${props.onOpenPatch} onOpenKeeper=${props.onOpenKeeper} />`)}
           ${list.refused.map((file) => html`
             <li key=${`refused:${file.idOrFile}`} className="ln-flow" data-refused="true" data-testid=${`lanes-flow-refused-${file.idOrFile}`}>
               <div className="ln-flow-main">
@@ -338,7 +364,7 @@ export function FlowSection(props: FlowSectionProps) {
         >
           <summary>꺼진 패치 ${list.off.length}</summary>
           <ul className="ln-flow-list">
-            ${list.off.map((row) => html`<${FlowRowView} key=${row.id} row=${row} onOpen=${props.onOpenPatch} />`)}
+            ${list.off.map((row) => html`<${FlowRowView} key=${row.id} row=${row} onOpen=${props.onOpenPatch} onOpenKeeper=${props.onOpenKeeper} />`)}
           </ul>
         </details>
       `}

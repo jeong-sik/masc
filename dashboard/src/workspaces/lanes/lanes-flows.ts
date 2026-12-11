@@ -47,8 +47,8 @@ import { drawnCableState, jackRingsFor, readPatchStatus, type PatchStatusParts }
 
 /** What a module on a flow's stage shows beside its name. */
 export type FlowStationLamp =
-  /** `listed` is false when the roster was read and does not hold the Keeper. */
-  | { readonly kind: 'keeper'; readonly activity: LaneActivity; readonly listed: boolean }
+  /** `name` is the Keeper's own name. `listed` is false when the roster was read and does not hold the Keeper. */
+  | { readonly kind: 'keeper'; readonly name: string; readonly activity: LaneActivity; readonly listed: boolean }
   | { readonly kind: 'group'; readonly busy: number; readonly members: number; readonly inbox: number }
   | { readonly kind: 'missing_group' }
   /** `lamp` is null when the rack was read and holds no such Add-on, `unread` while it was not read. */
@@ -158,6 +158,7 @@ function stationOf(
         title,
         lamp: {
           kind: 'keeper',
+          name: addr.name,
           activity: activity ?? 'unobserved',
           listed: input.activityByKeeper === null || activity !== undefined,
         },

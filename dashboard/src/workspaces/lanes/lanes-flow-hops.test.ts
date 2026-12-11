@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
-import { render } from '@testing-library/react'
+import { fireEvent, render } from '@testing-library/react'
 import { h } from '../../lib/html'
 import { readFlowHops, type DrawnFlowCable, type FlowArrival } from './lanes-flow-hops'
 import { buildFlowList } from './lanes-flows'
 import { FlowSection } from './lanes-flows-view'
+import type { LaneActivity } from './lanes-model'
 import type {
   CableFlowState,
   PatchbayCable,
@@ -445,6 +446,7 @@ describe('a flow row carries how far signals have come', () => {
       offOpen: true,
       onOffOpenChange: () => undefined,
       onOpenPatch: () => undefined,
+      onOpenKeeper: () => undefined,
       onOpenPatchbay: () => undefined,
     }))
     const text = (el: Element | null | undefined) => el?.textContent?.replace(/\s+/g, ' ').trim() ?? null
@@ -513,6 +515,44 @@ describe('a flow row carries how far signals have come', () => {
       arrows: [null, ['off', null], ['off', null]],
       sides: ['되돌아가는 케이블 1'],
     }])
+    view.unmount()
+  })
+
+  it('opens a Keeper from its station and the patch from the row, and leaves a Keeper the roster lacks a label', () => {
+    const opened: string[] = []
+    const view = render(h(FlowSection, {
+      read: {
+        kind: 'value',
+        snapshot: snapshotOf([
+          handoffPatch(Date.now() / 1000 - 3 * HOUR),
+          unjoinedPatch(),
+          handoffPatch(Date.now() / 1000 - 3 * HOUR, { id: 'night', name: '꺼진 패치', enabled: false }),
+        ]),
+        refreshError: null,
+      },
+      // The roster was read: it holds k-0 and k-1 and has no k-2.
+      activityByKeeper: new Map<string, LaneActivity>([['k-0', 'turning'], ['k-1', 'idle']]),
+      rack: null,
+      goals: [],
+      offOpen: false,
+      onOffOpenChange: () => undefined,
+      onOpenPatch: (patchId) => { opened.push(`patch:${patchId}`) },
+      onOpenKeeper: (name) => { opened.push(`keeper:${name}`) },
+      onOpenPatchbay: () => undefined,
+    }))
+    const row = view.getByTestId('lanes-flow-handoff')
+    const stations = [...row.querySelectorAll('.ln-flow-station')]
+    expect(stations.map((station) => [station.tagName, station.querySelector('.ln-flow-station-name')?.textContent]))
+      .toEqual([['BUTTON', 'k-0'], ['BUTTON', 'k-1'], ['SPAN', 'k-2']])
+
+    fireEvent.click(stations[1]!)
+    // A label has no click of its own.
+    fireEvent.click(stations[2]!)
+    fireEvent.click(row.querySelector('.ln-flow-open')!)
+    // A module no cable touches and a module of a switched-off patch open their Keeper the same way.
+    fireEvent.click(view.getByTestId('lanes-flow-loose-unjoined').querySelector('.ln-flow-station')!)
+    fireEvent.click(view.getByTestId('lanes-flow-night').querySelector('.ln-flow-station')!)
+    expect(opened).toEqual(['keeper:k-1', 'patch:handoff', 'keeper:k-1', 'keeper:k-0'])
     view.unmount()
   })
 })

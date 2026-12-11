@@ -1159,22 +1159,31 @@ let with_audit_child args f =
       ignore (Unix.waitpid [] pid)
     end) (fun () -> f ~send ~receive ~wait)
 
+let descriptor_still_names fd (original:Unix.stats) =
+  match Unix.fstat fd with
+  | now -> now.st_dev=original.st_dev && now.st_ino=original.st_ino
+  | exception Unix.Unix_error (Unix.EBADF,_,_) -> false
+
 let cut_audit_append base_path source_path =
   Eio_main.run (fun env ->
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     let config = Workspace.default_config base_path in
     let audit = Filename.concat (Workspace.masc_dir config) Audit_log.store_dirname in
+    let written = ref None in
     let prepare ~path =
       if not (String.starts_with ~prefix:(audit ^ "/") path) || Sys.file_exists path
       then fail "audit fixture writer did not select a new day file in its workspace";
+      print_endline path;
+      if input_line stdin <> "start append" then fail "missing reader setup";
       write_text path (Fs_compat.load_file source_path);
       let partial = ref false in
       fun fd bytes offset length ->
         if !partial then begin
-          print_endline path;
+          print_endline "partial write";
           if input_line stdin <> "rollback" then fail "missing rollback instruction";
           raise (Unix.Unix_error (Unix.ENOSPC,"write",path))
         end else begin
+          written := Some (fd,Unix.fstat fd);
           if length < 2 || String.sub bytes offset 2 <> "\n{" then fail "writer did not frame the interrupted row";
           let written = Unix.single_write_substring fd bytes offset 2 in
           if written <> 2 then fail "short audit cut";
@@ -1185,16 +1194,42 @@ let cut_audit_append base_path source_path =
        Audit_log.log_action config ~agent_id:"fixture" ~action:Audit_log.Broadcast ~outcome:Audit_log.Success ()) with
      | () -> fail "audit writer acknowledged its failed append"
      | exception Fs_compat.Append_io_error {errno=Some Unix.ENOSPC;_} -> ());
+    let fd, inode = Option.get !written in
+    check bool "actual failed Audit writer released its descriptor" false (descriptor_still_names fd inode);
     Unix._exit 0)
 
 let read_during_audit_rollback base_path path request_id =
   Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     let config = Workspace.default_config base_path in
+    let written = ref None in
+    Fs_compat.with_locked_jsonl_write_for_testing ~prepare:(fun ~path:_ fd bytes offset length ->
+      written := Some (fd, Unix.fstat fd);
+      Unix.single_write_substring fd bytes offset length) (fun () ->
+        Fs_compat.append_jsonl_rows_locked path "{}\n");
+    let prior, inode = Option.get !written in
+    check bool "completed locked writer left no cache-owned fd for the Audit inode" false
+      (descriptor_still_names prior inode);
+    let cache_dir = Filename.concat base_path "ordinary-cached-writers" in
+    Fs_compat.mkdir_p cache_dir;
+    let first, first_inode = Fs_compat.with_cached_writer_for_testing (Filename.concat cache_dir "first")
+        (fun fd -> fd,Unix.fstat fd) in
+    print_endline "reader prepared";
+    if input_line stdin <> "read" then fail "no partial writer";
+    let acquired () =
+      (* Exercise actual LRU closure in the process owning the Audit read lock.
+         The parent probes that same file before allowing fstat to continue. *)
+      for i = 1 to Fs_compat_internal.Fd_cache.max_entries + 1 do
+        Fs_compat.append_jsonl (Filename.concat cache_dir (string_of_int i)) (`Int i)
+      done;
+      check bool "unrelated writes evicted the original ordinary cached descriptor" false
+        (descriptor_still_names first first_inode);
+      print_endline "evicted while read-locked";
+      if input_line stdin <> "capture" then fail "unconfirmed read lock" in
     let compute ~base_dir:_ ~sw:_ ~net:_ ~policy:_ ~invocation:_ =
       fail "native Fusion dispatched on an uncommitted audit append" in
     let result = Dated_jsonl.For_testing.with_settled_read_contention ~path
-      ~contended:(fun () -> print_endline "writer holds the file") (fun () ->
+      ~contended:(fun () -> print_endline "writer holds the file") ~acquired (fun () ->
         Patchbay_fusion_host.For_testing.run_once ~config ~sw ~net:(Eio.Stdenv.net env) ~compute ~request_id) in
     check bool "native reader retained the unresolved source after rollback" true (Result.is_error result);
     let receipt = Patchbay_fusion_receipt.read_receipt ~masc_dir:(Workspace.masc_dir config) ~request_id
@@ -1207,14 +1242,28 @@ let exercise_audit_rollback config ~request_id original =
   let base_path = config.Workspace.base_path in
   let seed = Filename.concat base_path "original-audit-row" in
   write_text seed original;
-  with_audit_child ["--cut-audit-append";base_path;seed] (fun ~send ~receive ~wait:writer ->
+  let instruct channel message = output_string channel (message ^ "\n"); Stdlib.flush channel in
+  with_audit_child ["--cut-audit-append";base_path;seed] (fun ~send:to_writer ~receive ~wait:writer ->
     let day = input_line receive in
-    check string "real writer placed its separator and the next row prefix" (original ^ "\n{")
-      (In_channel.with_open_bin day In_channel.input_all);
-    with_audit_child ["--read-audit-rollback";base_path;day;request_id] (fun ~send:_ ~receive ~wait:reader ->
-      check string "the native reader reached the writer's exclusive file lock" "writer holds the file" (input_line receive);
-      output_string send "rollback\n"; Stdlib.flush send;
-      writer (); reader ());
+    with_audit_child ["--read-audit-rollback";base_path;day;request_id] (fun ~send:to_reader ~receive:from_reader ~wait:reader ->
+      check string "reader closed its prior Audit writer" "reader prepared" (input_line from_reader);
+      instruct to_writer "start append";
+      check string "writer reached the cut" "partial write" (input_line receive);
+      check string "real writer placed its separator and next row prefix" (original ^ "\n{")
+        (In_channel.with_open_bin day In_channel.input_all);
+      instruct to_reader "read";
+      check string "native reader reached the writer's exclusive lock" "writer holds the file" (input_line from_reader);
+      instruct to_writer "rollback";
+      writer ();
+      check string "ordinary LRU eviction completed before the native snapshot" "evicted while read-locked" (input_line from_reader);
+      let probe = Unix.openfile day [Unix.O_RDWR;Unix.O_CLOEXEC] 0 in
+      let blocked = Fun.protect ~finally:(fun () -> Unix.close probe) (fun () ->
+        match Unix.lockf probe Unix.F_TLOCK 0 with
+        | () -> Unix.lockf probe Unix.F_ULOCK 0; false
+        | exception Unix.Unix_error ((Unix.EACCES|Unix.EAGAIN),_,_) -> true) in
+      check bool "eviction preserved the other process's shared Audit lock" true blocked;
+      instruct to_reader "capture";
+      reader ());
     check string "failed append rolled back its separator and partial next row" original
       (In_channel.with_open_bin day In_channel.input_all);
     day)

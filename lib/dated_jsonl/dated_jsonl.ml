@@ -2605,15 +2605,18 @@ let rec observe_shared_lock fd contended =
 
 let inspect_settled_descriptor path channel =
   let fd = Unix.descr_of_in_channel channel in
+  let probe = match Atomic.get settled_lock_probe with
+    | Some (target,contended,acquired) when String.equal target path -> Some (contended,acquired)
+    | Some _ | None -> None in
   try
-    (match Atomic.get settled_lock_probe with
-     | Some (target,contended) when String.equal target path -> observe_shared_lock fd contended
-     | Some _ | None -> shared_file_lock fd);
+    (match probe with Some (contended,_) -> observe_shared_lock fd contended | None -> shared_file_lock fd);
     (* The path opener already holds the in-process append mutex. The shared
        descriptor lock synchronizes with other processes. Once this extent
        is captured, later appends can write and roll back only beyond it. *)
     Ok (Fun.protect ~finally:(fun () -> Unix.lockf fd Unix.F_ULOCK 0)
-          (fun () -> Unix.fstat fd))
+          (fun () ->
+             Option.iter (fun (_,acquired) -> acquired ()) probe;
+             Unix.fstat fd))
   with Unix.Unix_error (error, _, _) ->
     Error (Io_error {operation=Inspect;path;detail=Unix.error_message error})
 ;;
@@ -3068,8 +3071,8 @@ let read_fact t fact =
    module so tests can verify mutex-registry sharing without
    widening the public API surface. *)
 module For_testing = struct
-  let with_settled_read_contention ~path ~contended f =
-    let previous = Atomic.exchange settled_lock_probe (Some (path,contended)) in
+  let with_settled_read_contention ~path ~contended ~acquired f =
+    let previous = Atomic.exchange settled_lock_probe (Some (path,contended,acquired)) in
     Fun.protect ~finally:(fun () -> Atomic.set settled_lock_probe previous) f
 
   let cross_context_mutex = store_mutex

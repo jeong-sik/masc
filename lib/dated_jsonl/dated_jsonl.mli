@@ -763,8 +763,9 @@ module Reader : sig
 end
 
 module For_testing : sig
-  val with_settled_read_contention : path:string -> contended:(unit -> unit) -> (unit -> 'a) -> 'a
-  (** Report an actual conflicting writer lock before the reader waits for it. *)
+  val with_settled_read_contention : path:string -> contended:(unit -> unit) ->
+    acquired:(unit -> unit) -> (unit -> 'a) -> 'a
+  (** Report a conflicting writer lock and the acquired read lock before fstat. *)
 
   val count_entries_after_read : t -> after_read:(unit -> unit) -> int
   (** Count through the normal cache path with a callback after each successful

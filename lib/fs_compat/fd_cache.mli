@@ -46,6 +46,9 @@
     Exceptions from [f] propagate unchanged. *)
 val with_writer : string -> (Fd_append_whole.target -> 'a) -> ('a, Unix.error) result
 
+val max_entries : int
+(** Capacity of the shared writer cache. *)
+
 (** [invalidate path] closes and drops the cached writer for
     [path] when present (a no-op otherwise). Call it after the inode at
     [path] is replaced (e.g. an atomic-rename save) so a later

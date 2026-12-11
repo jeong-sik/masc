@@ -2658,7 +2658,8 @@ val append_jsonl_rows : string -> string -> unit
 
 val append_jsonl_rows_locked : string -> string -> unit
 (** Append to a regular file while holding its POSIX write lock over the
-    entire file, including tail observation and rollback after a failed write. *)
+    entire file, including tail observation and rollback after a failed write.
+    Its dedicated descriptor is closed before releasing the per-path mutex. *)
 
 val with_locked_jsonl_write_for_testing :
   prepare:(path:string -> Unix.file_descr -> string -> int -> int -> int) -> (unit -> 'a) -> 'a

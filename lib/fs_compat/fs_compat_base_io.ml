@@ -326,7 +326,7 @@ let () =
    cached writer's name. [Unix.realpath] keeps the runtime lock for the whole
    call on OCaml 5.5.2, so a second resolution held every other thread of
    this domain for as long again. *)
-let append_lines_unix_result ~append ~io path content =
+let append_lines_unix_result ~with_writer ~append ~io path content =
   let canonical = capture_append_path_mutex_key path in
   let write target =
     match append ~io target content with
@@ -347,23 +347,42 @@ let append_lines_unix_result ~append ~io path content =
       Error { errno = None; detail = canonical ^ ": " ^ Fd_append_whole.failure_to_string failure }
   in
   with_captured_append_path_mutex canonical (fun () ->
-    match Fd_cache.with_writer canonical write with
+    match with_writer canonical write with
     | Ok result -> result
     | Error error ->
       Error { errno = Some error; detail = canonical ^ ": " ^ Unix.error_message error })
 ;;
 
-let append_lines_unix_with ~append ~io path lines =
-  match append_lines_unix_result ~append ~io path lines with
+let append_lines_unix_with ~with_writer ~append ~io path lines =
+  match append_lines_unix_result ~with_writer ~append ~io path lines with
   | Ok () -> ()
   | Error error -> raise (Append_io_error error)
 ;;
 
-let append_lines_unix_with_io ~io = append_lines_unix_with ~append:Fd_append_whole.run ~io
+let append_lines_unix_with_io ~io =
+  append_lines_unix_with ~with_writer:Fd_cache.with_writer ~append:Fd_append_whole.run ~io
 let append_lines_unix = append_lines_unix_with_io ~io:Fd_append_whole.unix_io
 let append_lines_unix_with_io_for_testing = append_lines_unix_with_io
 
 let append_lines_locked_unix ~write path lines =
+  (* A POSIX lock belongs to the process. An idle cached writer for this
+     inode could be evicted by another path and silently release a reader's
+     lock. No descriptor for this append outlives its canonical path mutex. *)
+  let with_writer path operation =
+    match Fd_append_whole.open_target path with
+    | exception Unix.Unix_error (errno,_,_) -> Error errno
+    | target ->
+        let fd = Fd_append_whole.descriptor target in
+        match operation target with
+        | result ->
+            (match Unix.close fd with
+             | () -> Ok result
+             | exception Unix.Unix_error (errno,_,_) ->
+                 (match result with Error _ -> Ok result | Ok () -> Error errno))
+        | exception exn ->
+            let backtrace = Printexc.get_raw_backtrace () in
+            (try Unix.close fd with Unix.Unix_error _ -> ());
+            Printexc.raise_with_backtrace exn backtrace in
   let rec lock_from_start fd command =
     try
       ignore (Unix.lseek fd 0 Unix.SEEK_SET);
@@ -376,13 +395,13 @@ let append_lines_locked_unix ~write path lines =
     | Fd_append_whole.Stream _ ->
         raise (Append_io_error {errno=Some Unix.EINVAL;detail="locked JSONL append requires a regular file: " ^ path})
     | Fd_append_whole.Regular_file fd ->
-        (* A cached O_APPEND file can point at its old EOF. POSIX lockf
-           measures its range from the descriptor's current position. *)
+        (* POSIX lockf measures its range from the descriptor's current
+           position, which the completed append or rollback changed. *)
         lock_from_start fd Unix.F_LOCK;
         Fun.protect ~finally:(fun () -> lock_from_start fd Unix.F_ULOCK)
           (fun () -> Fd_append_whole.run ~io target content) in
   let io = {Fd_append_whole.unix_io with write} in
-  append_lines_unix_with ~append ~io path lines
+  append_lines_unix_with ~with_writer ~append ~io path lines
 
 let mkdir_p_unix (path : string) : unit =
   let require_directory p =

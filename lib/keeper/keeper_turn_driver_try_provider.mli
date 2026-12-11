@@ -906,8 +906,20 @@ val accept_rejected_error :
   response:Agent_core.Types.api_response ->
   Agent_core.Error.t
 
+(** What the demotion plans behind one composed view cost: their wall time,
+    the messages below the demotion boundary they walked, how many of those
+    lie before the request's first atom, which the request leaves out, and
+    how many compositions ran them. A request composes up to three times. *)
+type plan_cost =
+  { plan_ms : float
+  ; aged_messages : int
+  ; aged_before_first_atom : int
+  ; compositions : int
+  }
+
 type composed =
   { planned : Keeper_model_input_demotion.plan_result
+  ; plan_cost : plan_cost
   ; projection : Runtime_model_input_tail_window.projection
   ; transmitted_bytes : int
         (** Pinned messages, the carried atoms and the preamble, as the

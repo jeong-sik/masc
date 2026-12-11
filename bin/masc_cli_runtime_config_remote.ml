@@ -38,7 +38,9 @@ let find_owner ~follow_port ~clock ~base_path ~port =
     match Upgrade.owner_without_making root ~base_path ~port with
     | Ok (Upgrade.Server_elsewhere { port; _ }) when follow_port ->
       Upgrade.owner_without_making root ~base_path ~port
-    | result -> result
+    | (Ok (Upgrade.Unowned | Upgrade.Server_here _ | Upgrade.Server_elsewhere _
+          | Upgrade.Owner_unannounced _) | Error _) as result ->
+      result
   in
   match owner with
   | Ok Upgrade.Unowned -> Ok No_server
@@ -91,8 +93,11 @@ let find_owner ~follow_port ~clock ~base_path ~port =
          owner
        ^ " Nothing was saved.")
 
-let find = find_owner ~follow_port:false
-let find_voice_server = find_owner ~follow_port:true
+let find ~clock ~base_path ~port =
+  find_owner ~follow_port:false ~clock ~base_path ~port
+
+let find_voice_server ~clock ~base_path ~port =
+  find_owner ~follow_port:true ~clock ~base_path ~port
 
 (* Every send of the bearer asks the kernel again, right
    before it, whether it still names the server [find] found. A command that

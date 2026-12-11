@@ -299,7 +299,7 @@ let test_durable_obligation_and_atomic_discharge () = with_repo @@ fun ~sw _env 
     keeper_name="maker";turn_ref="turn-fixed";began_at=10.;ended_at=11.;
     baseline_unknown=[];git=[];pulls=[]} in
   let source : Patchbay_code_obligation.t = {descriptor;status=Waiting_on_source [Source_unreadable "reader offline"]} in
-  let closed : Patchbay_runtime.closed_turn = {observed_at=11.;event;required_task=Some 1;required_board=[];required_measurements=[]} in
+  let closed : Patchbay_runtime.closed_turn = {observed_at=11.;event;profile_group=None;required_task=Some 1;required_board=[];required_measurements=[]} in
   Patchbay_runtime.park_code_source ~config closed source |> runtime_ok;
   let response = Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~query:"{ patchbay { codeSourceHolds { eventId turnRef keeperName state reasons } } }" () in
@@ -363,7 +363,7 @@ let test_recovered_idle_waits_for_the_same_commits_as_close () =
   let measurement : Patchbay_causes.Measurement.t =
     {measurement_id=String.make 32 'b';goal_id="goal-work";keeper="maker";turn;revision="reading";prior_roots=[];store_revision=18} in
   let event = Patchbay_producer.envelope (Keeper_turn_closed {event_id=turn_ref; keeper_name="maker"}) in
-  let closed : Patchbay_runtime.closed_turn = {observed_at=11.; event; required_task=Some 7; required_board=[witness];
+  let closed : Patchbay_runtime.closed_turn = {observed_at=11.; event; profile_group=None; required_task=Some 7; required_board=[witness];
       required_measurements=[measurement]} in
   let descriptor : Patchbay_code_obligation.descriptor = {keeper_name="maker"; turn_ref;
     began_at=10.; ended_at=11.; baseline_unknown=[]; git=[]; pulls=[]} in

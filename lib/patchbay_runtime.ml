@@ -298,9 +298,8 @@ let load_group_table ~config_root =
   in
   (tbl, valid_ids)
 
-let load_roster_snapshot ~base_path ~config_root =
+let rosters_for_profile_snapshot ~base_path ~config_root snap =
   let group_table, valid_ids = load_group_table ~config_root in
-  let snap = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
   let names = Keeper_types_profile.snapshot_configured_keeper_names snap in
   let by_group, unreadable_members =
     List.fold_left
@@ -338,6 +337,10 @@ let load_roster_snapshot ~base_path ~config_root =
       in
       { Patchbay_engine.group_id = gid; members })
     valid_ids, unreadable_members
+
+let load_roster_snapshot ~base_path ~config_root =
+  rosters_for_profile_snapshot ~base_path ~config_root
+    (Keeper_types_profile.read_keeper_profile_snapshot ~base_path)
 
 let load_rosters ~base_path ~config_root = fst (load_roster_snapshot ~base_path ~config_root)
 
@@ -852,6 +855,7 @@ type tool_source_observer = observed_at:float -> Patchbay_signal.trigger_envelop
 
 type started_turn = {
   turn : Ids.Turn_ref.t;
+  admitted_group : Patchbay_first_class.slug option;
   carried : carry_key list;
   admitted : Patchbay_signal.causal_root list;
   active_cable : bool;
@@ -862,11 +866,16 @@ type started_turn = {
   committed : Patchbay_signal.causal_root list Atomic.t;
 }
 
-type turn_scope = { name : string; before_prompt : Patchbay_signal.causal_root list; current : started_turn option Atomic.t }
+type turn_scope = {
+  name : string;
+  before_prompt : Patchbay_signal.causal_root list;
+  profile_group_on_entry : Patchbay_first_class.slug option Atomic.t;
+  current : started_turn option Atomic.t;
+}
 let turn_scope_key : turn_scope Eio.Fiber.key = Eio.Fiber.create_key ()
 
 let with_invocation_roots ~keeper_name before_prompt f =
-  let scope = { name = keeper_name; before_prompt; current = Atomic.make None } in
+  let scope = { name = keeper_name; before_prompt; profile_group_on_entry = Atomic.make None; current = Atomic.make None } in
   Eio.Fiber.with_binding turn_scope_key scope (fun () ->
     Fun.protect ~finally:(fun () -> Atomic.set scope.current None) f)
 
@@ -876,6 +885,15 @@ let scope_for keeper_name =
   match (try Eio.Fiber.get turn_scope_key with Effect.Unhandled _ -> None) with
   | Some scope when String.equal scope.name keeper_name -> Some scope
   | Some _ | None -> None
+
+let profile_group_slug group =
+  Option.bind group (fun raw -> Result.to_option (Patchbay_first_class.validate_slug raw))
+
+let note_turn_profile_group ~keeper_name group =
+  Option.iter (fun scope -> Atomic.set scope.profile_group_on_entry (profile_group_slug group)) (scope_for keeper_name)
+
+let invocation_group keeper_name =
+  Option.bind (scope_for keeper_name) (fun scope -> Atomic.get scope.profile_group_on_entry)
 
 let set_tool_source_observer started f = Atomic.set started.tool_source_observer (Some f)
 
@@ -1047,7 +1065,7 @@ let on_keeper_turn_started_with_sources ~(config : Workspace.config) ~keeper_nam
   let inputs = List.map (admitted_source ~keeper_name) selections in
   let admitted = inputs |> List.concat_map snd |> List.sort_uniq Stdlib.compare in
   let active_cable = List.exists fst inputs in
-  let started = { turn; carried = List.map fst lines; admitted; active_cable; task_barrier = Atomic.make None; measurement_barrier = Atomic.make []; board_barrier = Atomic.make []; tool_source_observer = Atomic.make None; committed = Atomic.make [] } in
+  let started = { turn; admitted_group = invocation_group keeper_name; carried = List.map fst lines; admitted; active_cable; task_barrier = Atomic.make None; measurement_barrier = Atomic.make []; board_barrier = Atomic.make []; tool_source_observer = Atomic.make None; committed = Atomic.make [] } in
   Option.iter (fun scope -> Atomic.set scope.current (Some started)) (scope_for keeper_name);
   let block = match lines with
     | [] -> None
@@ -1495,19 +1513,20 @@ let resolve_board_sources ~config =
     change_delivery ~config_root (fun state -> List.fold_left (fun st (w, confirmed) ->
         Patchbay_engine.resolve_board_witness st w ~confirmed) state settled, ())
 
-let group_check_for_close ~(config : Workspace.config) (close : Patchbay_signal.trigger_envelope) =
+let group_check_for_close ~(config : Workspace.config) ~profile_group (close : Patchbay_signal.trigger_envelope) =
   if not (Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_turn_closed close.fact) then None
   else match close.actor with
     | Some keeper when String.equal keeper close.subject_key && close.source=Patchbay_first_class.Mod_keeper keeper ->
-      let snap = Keeper_types_profile.read_keeper_profile_snapshot ~base_path:config.base_path in
-      (match Keeper_types_profile.snapshot_keeper_declaration snap keeper with
-       | Error _ -> None
-       | Ok (decl : Keeper_types_profile.keeper_declaration) ->
-         Option.bind decl.declared_group (fun raw ->
-           Option.bind (Result.to_option (Patchbay_first_class.validate_slug raw)) (fun group ->
-             match Keeper_group_config.load_one ~config_root:(config_root_of config) ~id:group with
-             | Ok None -> None
-             | Ok (Some _) | Error _ -> Some {Patchbay_engine.close_id=close.event_id; keeper; group})))
+      let group =
+        match Keeper_types_profile.load_keeper_declaration_for_base_path ~base_path:config.base_path keeper with
+        | Ok declaration -> profile_group_slug declaration.declared_group
+        | Error _ -> profile_group in
+      (* A read failure can retain only the group this invocation actually loaded.
+         Recovery validates that same member and group against the whole roster. *)
+      Option.bind group (fun group ->
+        match Keeper_group_config.load_one ~config_root:(config_root_of config) ~id:group with
+        | Ok None -> None
+        | Ok (Some _) | Error _ -> Some {Patchbay_engine.close_id=close.event_id; keeper; group})
     | Some _ | None -> None
 
 let evaluate_pending_idles ~config =
@@ -1517,14 +1536,26 @@ let evaluate_pending_idles ~config =
   let* snapshot = load_state_unlocked ~config_root in
   let checks = E.pending_idle_checks snapshot in
   if checks=[] then Ok () else
-  let rosters,unreadable = load_roster_snapshot ~base_path:config.Workspace.base_path ~config_root in
+  let base_path = config.Workspace.base_path in
+  let rosters, complete =
+    try
+      match Keeper_types_profile.read_available_keeper_profile_snapshot ~base_path with
+      | None -> [], false
+      | Some profiles ->
+          let rosters, unreadable = rosters_for_profile_snapshot ~base_path ~config_root profiles in
+          rosters, unreadable = []
+    with (Sys_error _ | Unix.Unix_error _ | Eio.Io _) as exn ->
+      Log.Keeper.warn "patchbay_runtime: group roster read failed: %s" (Printexc.to_string exn);
+      [], false in
   let observations = List.filter_map (fun (row:E.pending_source) ->
     Option.map (fun check ->
         let roster,complete = match Keeper_group_config.load_one ~config_root ~id:check.E.group with
           | Ok None -> None,true
           | Error _ -> None,false
           | Ok (Some _) ->
-            List.find_opt (fun (r:E.group_roster) -> Patchbay_first_class.equal_slug r.group_id check.group) rosters,unreadable=[] in
+            let roster = List.find_opt (fun (r:E.group_roster) ->
+                Patchbay_first_class.equal_slug r.group_id check.group) rosters in
+            roster, complete && Option.is_some roster in
         row,roster,complete) row.idle_check) checks in
   let* due = change_delivery ~config_root (fun state ->
     List.fold_left (fun (st,deliveries) ((row:E.pending_source),roster,complete) ->
@@ -2101,7 +2132,7 @@ let install () =
       on_addon_observation_committed
   end
 
-type closed_turn = { observed_at : float; event : Patchbay_signal.trigger_envelope; required_task : int option; required_board : Board_work_ref.t list; required_measurements : Patchbay_causes.Measurement.t list }
+type closed_turn = { observed_at : float; event : Patchbay_signal.trigger_envelope; profile_group : Patchbay_first_class.slug option; required_task : int option; required_board : Board_work_ref.t list; required_measurements : Patchbay_causes.Measurement.t list }
 type close_route = Closure_admitted of closed_turn | Closure_awaiting_source
 
 let prepare_turn_closure ~now ~keeper_name ~started =
@@ -2112,13 +2143,14 @@ let prepare_turn_closure ~now ~keeper_name ~started =
     | Some turn -> turn_roots turn
     | None -> Option.fold ~none:[] ~some:(fun scope -> scope.before_prompt) (scope_for keeper_name) in
   let event = Patchbay_producer.envelope (Keeper_turn_closed { event_id; keeper_name }) in
-  { observed_at = now; event = { event with causes }; required_task = Option.bind started required_task_revision;
+  let profile_group = match started with Some s -> s.admitted_group | None -> invocation_group keeper_name in
+  { observed_at = now; event = { event with causes }; profile_group; required_task = Option.bind started required_task_revision;
     required_board = Option.fold ~none:[] ~some:required_board_work started;
     required_measurements = Option.fold ~none:[] ~some:required_measurement_work started }
 
 let admit_turn_closure ~config ?code_turn_ref closed =
   let open Result.Syntax in
-  let idle_check = group_check_for_close ~config closed.event in
+  let idle_check = group_check_for_close ~config ~profile_group:closed.profile_group closed.event in
   let+ committed = persist_source ~config ~now:closed.observed_at ?idle_check ?required_task:closed.required_task ~required_measurements:closed.required_measurements ~required_board:closed.required_board ?code_turn_ref closed.event in
   if committed then schedule_source_drain ~config
 
@@ -2165,7 +2197,7 @@ type code_source_resolution =
 
 let park_code_source ~config closed source =
   let open Result.Syntax in
-  let idle_check = group_check_for_close ~config closed.event in
+  let idle_check = group_check_for_close ~config ~profile_group:closed.profile_group closed.event in
   let+ () = change_delivery ~config_root:(config_root_of config) (fun state ->
     let row : Patchbay_engine.pending_code_source = {
       source_event_id=closed.event.event_id; required_task=closed.required_task; required_board=closed.required_board;

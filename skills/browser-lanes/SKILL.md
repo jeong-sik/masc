@@ -187,7 +187,9 @@ description: "Reads and operates web pages in a connected browser: lists tabs, r
 
 **방법**
 
-- 인자 오류는 실제 스키마와 관측된 식별자로 고친다.
+- `workflow`와 snapshot `target`에는 관측한 탭 URL을 `expectedUrl`로 전달한다. Native `type_text`·`press_key`에는 같은 탭에서 새로 읽은 scene의 `documentId`도 전달한다.
+- 실행 전 거절이면 명시된 입력이나 전제 조건을 고친다. 일부 실행 또는 효과 불명이면 영수증의 `completed`, `pendingAction` 등 반환된 상태를 읽고 현재 화면을 확인한다. 남았음이 확인된 동작부터 잇고 전체 workflow를 다시 보내지 않는다.
+- `ambiguous_browsers`에서는 반환된 후보에서 작업 Space의 lane·clientId를 고른다. `selected_client_disconnected`에서는 `BrowserTabs mode=connections`로 새 연결을 찾고 탭과 참조를 다시 관측한다.
 - URL·문서·영역이 바뀌었으면 같은 연결·탭에서 [읽기와 관측 복구](references/observation.md)를 읽고
   현재 관측으로 참조를 갱신한다. 받은 navigationSource는 후속 scene/regions 읽기에서도 유지한다.
 - 탭이 사라졌으면 같은 연결의 탭 목록으로, 연결이 사라졌으면 연결 선택으로 돌아간다.

@@ -68,7 +68,9 @@ questions, provide feedback, or continue a discussion thread only after the \
 post_id is visible from board activity, masc_board_list, masc_board_search, \
 or masc_board_post_get. A closed post, and a post at the comment cap, take no \
 more comments; the post header from masc_board_post_get, masc_board_list and \
-masc_board_search marks such a post."""
+masc_board_search marks such a post. Follow the named successor, if available. \
+When the cap is reached, use an existing continuation or open a linked successor \
+if authorized to post. parent_id must come from a comment on the target post."""
 
 [[keeper_projection.params]]
 name = "post_id"

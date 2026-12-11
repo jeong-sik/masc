@@ -4,6 +4,7 @@ Manage explicit Lane subscriptions and read their retained changes.
 inspect returns configuration and its revision; save replaces the subscriptions using that revision.
 read returns the caller's next immutable observation and receipt, without advancing its cursor.
 acknowledge confirms reading that exact receipt; it does not verify source completeness or semantic correctness.
+On no unread completed observation, await a new observation (wake=true can notify) before reading again. If a receipt no longer identifies the next observation, read the current observation and acknowledge its returned receipt after reviewing it.
 read and acknowledge never wake a Keeper or inject original source bodies; save may set wake=true on a subscription to enqueue a one-shot Keeper wake when unread observations arrive.
 """
 defer_loading = true

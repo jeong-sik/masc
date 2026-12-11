@@ -3,7 +3,7 @@ description = """
 Read one existing file, or a line range of one file, from the keeper sandbox \
 or an allowed path with no implicit cwd. Read targets a single FILE; to list \
 a directory use the Execute tool with ls. Pass cwd explicitly for \
-repo-relative reads. Read never inherits Execute cwd. For a line range, pass \
+repo-relative reads. Read never inherits Execute cwd. Use this Keeper's workspace-relative path, not a host path or another Keeper's checkout. On path_not_found, locate the file with rg --files in the intended directory. For a line range, pass \
 offset (1-based line) and limit (max lines) — do not run sed -n via Execute \
 for this. The payload carries the exact current bytes (no line numbers) plus \
 offset, returned_lines, truncated; when truncated=true a next_offset field \

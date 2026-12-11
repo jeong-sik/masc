@@ -28,6 +28,7 @@ export function receiverKey(addr: ParsedModuleAddr): string | null {
       return `keeper:${addr.name}`
     case 'group':
       return `group:${addr.id}`
+    case 'fusion':
     case 'goal':
     case 'addon':
     case 'domain':

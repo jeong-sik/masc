@@ -68,6 +68,11 @@ type t =
       subject_ref : FC.payload_ref option;
       parents : S.causal_root list;
     }
+  | Fusion_finished of {
+      event_id : string; preset : FC.slug; subject_key : string;
+      result : S.fusion_result; subject_ref : FC.payload_ref option;
+      output_ref : FC.payload_ref; causes : S.causal_root list;
+    }
   | Group_all_idle of {
       event_id : string;
       group_id : FC.slug;
@@ -211,6 +216,9 @@ let envelope : t -> S.trigger_envelope = function
         refs = output_ref :: Option.to_list subject_ref;
         actor = None;
       }
+  | Fusion_finished {event_id;preset;subject_key;result;subject_ref;output_ref;causes} ->
+      {S.event_id;source=FC.Mod_fusion preset;subject_key;
+       fact=S.Fusion_finished {result;subject=subject_ref};refs=[output_ref];actor=None;causes}
   | Group_all_idle { event_id; group_id } ->
       let source, fact = group_all_idle_voice ~group_id in
       { causes = [];
@@ -271,6 +279,10 @@ let addon_port_id : FC.out_port -> string option = function
    module names so [produces] asks the exact same [heard_at] and
    [out_port_matches_fact] questions the engine asks. *)
 let witness_producers_for ({ owner; port } : FC.out_jack) =
+  let fusion_preset = match owner with
+    | FC.Mod_fusion slug -> Some slug
+    | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
+    | FC.Mod_board _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ -> None in
   let keeper_name =
     match owner with
     | FC.Mod_keeper k -> k
@@ -388,6 +400,12 @@ let witness_producers_for ({ owner; port } : FC.out_jack) =
               actor = Some keeper_name;
             })
         goal_moves
+    @ (match fusion_preset with
+       | None -> []
+       | Some preset -> List.map (fun result -> Fusion_finished {
+           event_id="w-fusion";preset;subject_key="task-1";result;subject_ref=None;
+           output_ref=pointer FC.Fusion_run_ref ~id:"w-run" ~revision_digest:"rev-1";causes=[]})
+           [S.Fusion_settled;S.Fusion_degraded])
     @ (match owner with
       | FC.Mod_group group_id ->
           [ Group_all_idle { event_id = "w-group-idle"; group_id } ]

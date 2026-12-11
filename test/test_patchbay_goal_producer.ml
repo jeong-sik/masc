@@ -19,6 +19,7 @@ let with_workspace run =
       Eio_context.set_clock (Eio.Stdenv.clock env);
       let config = Workspace.default_config directory in
       ignore (Workspace.init config ~agent_name:(Some "planner"));
+      Patchbay_runtime.install ();
       run env config))
 
 let config_root (config : Workspace.config) =
@@ -695,7 +696,7 @@ let fusion_receiver_custody route cut = with_workspace (fun env config ->
           (List.length (unwrap (F.recover_all ~masc_dir)));
         Eio.Promise.resolve release ();
         let rec await_receipt () = match unwrap (F.read_receipt ~masc_dir ~request_id:stable_id) with
-          | Some {phase=F.Terminal_pending_emit {port=Emit_settled;_};_} -> ()
+          | Some {phase=F.Emitted {port=Emit_settled;_};_} -> ()
           | _ -> Eio.Fiber.yield (); await_receipt () in
         await_receipt ();
         retry ();
@@ -706,6 +707,105 @@ let fusion_receiver_custody route cut = with_workspace (fun env config ->
           (List.length (E.goal_inputs_for_event (state ()) ~event_id:obligation.event.event_id));
         check int "exactly one real-panel-path invocation" 1 !panel_calls;
         check int "exactly one real-judge-path invocation" 1 !judge_calls)))))
+
+(* The host keeps its original wiring even when the operator edits the patch
+   after an input commits but before the receiver can create its request. *)
+let test_edited_fusion_wiring_reaches_the_actual_judge () = with_workspace (fun env config ->
+  let module R = Patchbay_fusion_receipt in
+  let root = config_root config and masc_dir = Workspace.masc_dir config in
+  let first = create config and second = create config in
+  ignore (catch_up config);
+  let profile = "Review / A" in
+  let address = Patchbay_fusion_wiring.profile_address profile |> Result.get_ok |> FC.slug_to_string in
+  let patch_path = Filename.concat (Filename.concat root "patches") "review.toml" in
+  let wire id source target =
+    Printf.sprintf "\n[[cables]]\nid=%S\nfrom=%S\nto=%S\n" id source target in
+  let seat id kind name =
+    Printf.sprintf "\n[[utilities]]\nid=%S\nkind=%S\npreset=%S\n%s"
+      id kind address (Option.fold ~none:"" ~some:(Printf.sprintf "seat=%S\n") name) in
+  let submit goal = wire goal (goal_addr goal ^ ".out.executing") ("fusion:" ^ address ^ ".in.deliberate") in
+  let save model =
+    let patch = String.concat ""
+      ["[patch]\nname=\"Edited Fusion\"\nenabled=true\noperator_authority=true\n";
+       seat "start" "fusion_input" None; seat "answer" "fusion_output" None;
+       seat "left" "fusion_panel" (Some "model-a"); seat "right" "fusion_panel" (Some "model-b");
+       seat "judge" "fusion_final" None; submit first; submit second;
+       wire "input-left" "utility:start.out.fire" "utility:left.in.trigger";
+       wire "input-right" "utility:start.out.fire" "utility:right.in.trigger";
+       wire "selected-panel" ("utility:" ^ model ^ ".out.fire") "utility:judge.in.trigger";
+       wire "answer" "utility:judge.out.fire" "utility:answer.in.trigger"] in
+    let doc = Patchbay_toml.parse_toml ~id:"review" patch
+      |> Result.map_error Patchbay_toml.parse_error_to_string |> Result.get_ok in
+    write_text patch_path (Patchbay_toml.to_toml_string doc) in
+  let runtime = Fusion_config_loader.runtime_toml_path ~base_path:config.Workspace.base_path in
+  check bool "policy is inside this workspace" true (String.starts_with ~prefix:(config.base_path ^ "/") runtime);
+  write_text runtime {|[fusion]
+enabled=true
+default_preset="Review / A"
+[fusion.presets."Review / A"]
+panel=["model-a","model-b"]
+judge="judge-b"
+panel_system_prompt="Read the evidence"
+judge_system_prompt="Review the selected panels"
+|};
+  let receipt_dir = R.receipts_dir ~masc_dir in
+  write_text receipt_dir "temporarily unavailable";
+  let emit goal = round_trip config goal ~by:(Row.Person "operator"); ignore (catch_up config) in
+  save "left"; emit first;
+  save "right"; emit second;
+  let offered = ref [] in
+  let usage = {Fusion_types.input_tokens=1;output_tokens=1} in
+  let module Panel = struct
+    let run ~base_dir:_ ~sw:_ ~net:_ ~groups ~prompt ?on_tool_trace:_ ?on_seat_routes:_ () =
+      let subject = Yojson.Safe.from_string prompt |> Yojson.Safe.Util.member "subject"
+          |> Yojson.Safe.Util.to_string in
+      List.concat_map (fun (g:Fusion_policy.panel_group) ->
+        List.map (fun model -> Fusion_types.Answered {model; answer=subject ^ "/" ^ model; usage}) g.models) groups
+  end in
+  let module Judge = struct
+    let run ~base_dir:_ ~sw:_ ~net:_ ?max_tokens:_ ?timeout_s:_ ~judge_system_prompt:_ ~judge_model:_
+        ~question:_ ~panel ~web_tools:_ ?tool_trace:_ ?seat_route:_ () =
+      let answers = Fusion_types.answered_of panel |> List.map (fun (p:Fusion_types.panel_answer) -> p.answer) in
+      offered := answers :: !offered;
+      Ok ({Fusion_types.consensus=[];contradictions=[];partial_coverage=[];unique_insights=[];blind_spots=[];
+           resolved_answer="reviewed";decision=Answer "reviewed"}, usage)
+    let run_refine ~base_dir:_ ~sw:_ ~net:_ ?max_tokens:_ ?timeout_s:_ ~judge_system_prompt:_ ~judge_model:_
+        ~question:_ ~panel:_ ~prior:_ ~web_tools:_ ?tool_trace:_ ?seat_route:_ () = fail "unexpected refine"
+    let run_meta ~base_dir:_ ~sw:_ ~net:_ ?max_tokens:_ ?timeout_s:_ ~judge_system_prompt:_ ~judge_model:_
+        ~question:_ ~panel:_ ~priors:_ ~web_tools:_ ?tool_trace:_ ?seat_route:_ () = fail "unexpected meta"
+  end in
+  let module Compute = Fusion_orchestrator.For_testing.Make(Panel)(Judge) in
+  let flat ~base_dir:_ ~sw:_ ~net:_ ~policy:_ ~invocation:_ = fail "edited seats fell through to a flat review" in
+  Unix.unlink receipt_dir;
+  Patchbay_fusion_host.For_testing.with_graph_compute Compute.compute_graph_for_patch (fun () ->
+    Patchbay_fusion_host.For_testing.with_compute flat (fun () ->
+      let retry () = Patchbay_runtime.retry_pending_deliveries ~config
+        |> Result.map_error Patchbay_runtime.emit_error_to_string |> Result.get_ok in
+      retry ();
+      let ids = R.request_ids ~masc_dir |> Result.get_ok in
+      check int "both original occurrences reached the native receiver" 2 (List.length ids);
+      Eio.Switch.run (fun sw ->
+        let run id = Patchbay_fusion_host.For_testing.run_once ~config ~sw ~net:(Eio.Stdenv.net env)
+          ~compute:flat ~request_id:id |> Result.get_ok in
+        List.iter run ids; List.iter run ids);
+      check (list (list string)) "each judge consumed the panel selected at the original cable decision"
+        (List.sort compare [[first ^ "/model-a"];[second ^ "/model-b"]])
+        (List.sort compare !offered)));
+  let direct = create config in
+  write_text patch_path ("[patch]\nname=\"Direct Fusion\"\nenabled=true\noperator_authority=true\n" ^ submit direct);
+  let direct_compute ~base_dir ~sw ~net ~policy ~(invocation : R.patchbay_fusion_invocation) =
+    check string "a direct cable resolves the same configured profile" profile invocation.preset;
+    Compute.compute_for_patch ~base_dir ~sw ~net ~policy ~invocation in
+  Patchbay_fusion_host.For_testing.with_compute direct_compute (fun () ->
+    emit direct;
+    let ids = R.request_ids ~masc_dir |> Result.get_ok in
+    check int "the direct cable also reached native custody" 3 (List.length ids);
+    Eio.Switch.run (fun sw -> List.iter (fun request_id ->
+        Patchbay_fusion_host.For_testing.run_once ~config ~sw ~net:(Eio.Stdenv.net env)
+          ~compute:direct_compute ~request_id |> Result.get_ok) ids);
+    check bool "the flat judge received both panels from its configured profile" true
+      (List.exists (fun answers -> List.sort String.compare answers =
+           [direct ^ "/model-a"; direct ^ "/model-b"]) !offered)))
 
 let test_fusion_receiver_runs_a_committed_goal_pending_before_handoff () = fusion_receiver_custody Direct_goal Keep_ledger
 let test_fusion_input_survives_removed_goal_context () = fusion_receiver_custody Direct_goal Remove_prior_goal_context
@@ -793,7 +893,7 @@ let test_the_native_fusion_receiver_recovers_an_interrupted_call () = with_works
         await (fun () -> !calls = 1);
         unwrap (Patchbay_fusion_host.recover ~config);
         await (fun () -> match F.read_receipt ~masc_dir ~request_id:stored.request_id |> unwrap with
-          | Some {phase=F.Terminal_pending_emit {port=Emit_degraded;_};_} -> true | _ -> false);
+          | Some {phase=F.Emitted {port=Emit_degraded;_};_} -> true | _ -> false);
         let evidence = Fusion_evidence_store.read_terminal ~masc_dir ~run_id:stored.request_id () |> unwrap in
         (match evidence.record.body with Degraded_terminal Interrupted_unknown_outcome -> ()
          | _ -> fail "lost computation was not recorded as an unknown outcome");
@@ -805,7 +905,7 @@ let test_the_native_fusion_receiver_recovers_an_interrupted_call () = with_works
           |> Option.get in
         unwrap (Patchbay_fusion_host.recover ~config);
         await (fun () -> match unwrap (F.read_receipt ~masc_dir ~request_id:refused.request_id) with
-          | Some {phase=F.Terminal_pending_emit {port=Emit_degraded;_};_} -> true | _ -> false);
+          | Some {phase=F.Emitted {port=Emit_degraded;_};_} -> true | _ -> false);
         let rejected = unwrap (Fusion_evidence_store.read_terminal ~masc_dir ~run_id:refused.request_id ()) in
         (match rejected.record.body with
          | Degraded_terminal (Ref_resolution_failed {ref_id;_}) -> check string "typed unresolvable Goal" goal_id ref_id
@@ -853,7 +953,7 @@ let test_a_fusion_ref_that_cannot_be_read_now_stays_queued () = with_workspace (
       Unix.rmdir request_path;
       unwrap (pass ());
       (match phase () with
-       | F.Terminal_pending_emit {port = Emit_degraded; _} -> ()
+       | F.Emitted {port = Emit_degraded; _} -> ()
        | Queued _ | Dispatched | Terminal_pending_emit _ | Emitted _ ->
            fail "an absent record did not end the request");
       (match (unwrap (Fusion_evidence_store.read_terminal ~masc_dir ~run_id:stored.request_id ())).record.body with
@@ -1895,7 +1995,9 @@ let () = match Array.to_list Sys.argv with
             test_a_pass_reads_again_after_another_reader_moved_the_file
         ] )
     ; ( "Task inputs",
-        [ test_case "an earlier pending Task retains its engine checkpoint" `Quick test_earlier_task_outbox_hash
+        [ test_case "edited Fusion cables select real judge inputs across a delayed handoff" `Quick
+            test_edited_fusion_wiring_reaches_the_actual_judge
+        ; test_case "an earlier pending Task retains its engine checkpoint" `Quick test_earlier_task_outbox_hash
         ; test_case "a committed auto-start reaches Fusion once after the engine handoff fails" `Quick
             test_auto_start_after_engine_failure
         ; test_case "real started, submitted and approved Task records survive two process cuts and a Join" `Quick

@@ -39,6 +39,10 @@ val hex_digest_of_request_id : string -> (string, string) result
     concatenated across all segments). *)
 val len_prefixed : string list -> string
 
+val revision_for_wiring : graph:Fusion_seat_graph.t option -> string -> string
+(** Bind the source revision and the saved panel-to-judge cables used for
+    this deliberation. An ordinary module retains its original revision. *)
+
 (** Deterministic [request_id] — also used verbatim as [fusion_request.run_id],
     [Fusion_run_registry.run.run_id], {!Fusion_evidence_store} [<run_id>], and
     [Fusion_run_ref.id] (RFC §2.4.4):
@@ -69,6 +73,9 @@ type patchbay_fusion_invocation = private
   ; trigger : Fusion_types.fusion_trigger
   }
 
+(** Original Patchbay occurrence that publishes this native request's outcome. *)
+val terminal_event_id : string -> string
+
 (** Builds a {!patchbay_fusion_invocation} whose [run_id] equals [request_id]
     (validated via {!hex_digest_of_request_id}). *)
 val build_invocation :
@@ -78,6 +85,11 @@ val build_invocation :
   preset_slug:string ->
   prompt:string ->
   (patchbay_fusion_invocation, string) result
+
+(** Select the configured profile for this Patchbay address while preserving
+    the admitted request, target, trigger, and evidence. *)
+val with_configured_preset :
+  patchbay_fusion_invocation -> Fusion_policy.Validated_preset.t -> patchbay_fusion_invocation
 
 (** Downstream output port of a [fusion:<slug>] module. *)
 type emit_port =
@@ -112,6 +124,11 @@ type receipt =
   ; preset_slug : string
   ; subject_key : string
   ; input_revision_digest : string
+  ; graph : Fusion_seat_graph.t option
+  ; source_event : Patchbay_signal.trigger_envelope option
+    (** Retained at enqueue through terminal ACK. Existing v1 Queued records
+        recover it from their event. Older dispatched/terminal records have
+        no observed provenance; their result does not claim a typed subject. *)
   ; phase : receipt_phase
   }
 
@@ -132,6 +149,10 @@ val receipt_path :
     absent. *)
 val read_receipt :
   masc_dir:string -> request_id:string -> (receipt option, string) result
+
+val enqueue_for_graph : graph:Fusion_seat_graph.t option -> masc_dir:string -> patch_id:string -> cable_id:string -> preset_slug:string ->
+  subject_key:string -> input_revision_digest:string ->
+  inputs:Patchbay_frozen_input.t list -> event:Patchbay_signal.trigger_envelope -> (receipt option, string) result
 
 val enqueue : masc_dir:string -> patch_id:string -> cable_id:string -> preset_slug:string ->
   subject_key:string -> input_revision_digest:string ->

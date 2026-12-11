@@ -186,6 +186,13 @@ let utilities_that_fire ~rings_alone ~utilities ~cables =
     (fun (utility_id, spec) ->
       Hashtbl.replace specs (FC.slug_to_string utility_id) spec)
     utilities;
+  let fusion_inputs = Hashtbl.create (List.length utilities) in
+  List.iter (fun (uid, (spec : S.utility_spec)) ->
+    match spec with
+    | `Fusion_seat {role=Fusion_input; preset; _} ->
+        Hashtbl.add fusion_inputs (FC.slug_to_string preset) (FC.slug_to_string uid)
+    | `Fusion_seat {role=(Fusion_panel _ | Fusion_first_judge _ | Fusion_final_judge | Fusion_output); _}
+    | `Gate _ | `Switch _ | `Join _ -> ()) utilities;
   let outgoing = Hashtbl.create (List.length cables) in
   let walk = Queue.create () in
   List.iter
@@ -206,39 +213,38 @@ let utilities_that_fire ~rings_alone ~utilities ~cables =
     match spec with
     | `Gate condition ->
         Hashtbl.mem triggered utility_id && may_open (Some condition)
-    | `Switch (_ : (string * S.cable_filter) list) ->
+    | `Fusion_seat _ | `Switch (_ : (string * S.cable_filter) list) ->
         Hashtbl.mem triggered utility_id
     | `Join slots ->
         (not (List.is_empty slots))
         && List.for_all (fun slot -> Hashtbl.mem filled (utility_id, slot)) slots
   in
-  let arrive (cable : S.cable) =
-    match utility_id_of cable.to_jack.target with
+  let arrive_utility utility_id port =
+    match Hashtbl.find_opt specs utility_id with
     | None -> ()
-    | Some utility_id -> (
-        match Hashtbl.find_opt specs utility_id with
-        | None -> ()
-        | Some spec ->
-            (match cable.to_jack.port with
-            | FC.In_utility_trigger -> Hashtbl.replace triggered utility_id ()
-            | FC.In_utility_slot slot ->
-                Hashtbl.replace filled (utility_id, slot) ()
-            | FC.In_keeper_inbox | FC.In_group_dispatch_one
-            | FC.In_group_route_owner | FC.In_group_broadcast
-            | FC.In_group_quorum _ | FC.In_fusion_deliberate
-            | FC.In_addon_refresh | FC.In_addon_act _ ->
-                ());
-            if
-              (not (Hashtbl.mem fired utility_id))
-              && passes_something utility_id spec
-            then begin
-              Hashtbl.replace fired utility_id ();
-              List.iter
-                (fun (out : S.cable) ->
-                  if may_open out.gate && passes_on spec out.from_jack.port then
-                    Queue.add out walk)
-                (Hashtbl.find_all outgoing utility_id)
-            end)
+    | Some spec ->
+        (match port with
+        | FC.In_utility_trigger -> Hashtbl.replace triggered utility_id ()
+        | FC.In_utility_slot slot -> Hashtbl.replace filled (utility_id, slot) ()
+        | FC.In_keeper_inbox | FC.In_group_dispatch_one | FC.In_group_route_owner
+        | FC.In_group_broadcast | FC.In_group_quorum _ | FC.In_fusion_deliberate
+        | FC.In_addon_refresh | FC.In_addon_act _ -> ());
+        if not (Hashtbl.mem fired utility_id) && passes_something utility_id spec then begin
+          Hashtbl.replace fired utility_id ();
+          List.iter (fun (out : S.cable) ->
+            if may_open out.gate && passes_on spec out.from_jack.port then Queue.add out walk)
+            (Hashtbl.find_all outgoing utility_id)
+        end
+  in
+  let arrive (cable : S.cable) =
+    match cable.to_jack.target with
+    | FC.Mod_utility uid -> arrive_utility (FC.slug_to_string uid) cable.to_jack.port
+    | FC.Mod_fusion profile ->
+        if FC.equal_in_port cable.to_jack.port FC.In_fusion_deliberate then
+          List.iter (fun uid -> arrive_utility uid FC.In_utility_trigger)
+            (Hashtbl.find_all fusion_inputs (FC.slug_to_string profile))
+    | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
+    | FC.Mod_board _ | FC.Mod_addon _ | FC.Mod_tool _ -> ()
   in
   while not (Queue.is_empty walk) do
     arrive (Queue.pop walk)

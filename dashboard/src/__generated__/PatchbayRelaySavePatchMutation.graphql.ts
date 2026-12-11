@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<57c1f2be23632a07f9e50ef19be9c9dc>>
+ * @generated SignedSource<<4cb84337ca15ac476eb4bced6400c9b4>>
  * @lightSyntaxTransform
  */
 
@@ -334,6 +334,20 @@ v11 = [
         "alias": null,
         "args": null,
         "kind": "ScalarField",
+        "name": "fusionPreset",
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "fusionMember",
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
         "name": "slots",
         "storageKey": null
       },
@@ -641,12 +655,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "cc2ad9c5d54f1a772a531364b3edbe29",
+    "cacheID": "f452192d2f9276142ce3750d89d89864",
     "id": null,
     "metadata": {},
     "name": "PatchbayRelaySavePatchMutation",
     "operationKind": "mutation",
-    "text": "mutation PatchbayRelaySavePatchMutation(\n  $id: String!\n  $toml: String!\n  $createOnly: Boolean!\n) {\n  savePatch(id: $id, toml: $toml, createOnly: $createOnly) {\n    __typename\n    ... on SavePatchSuccess {\n      patch {\n        ...PatchbayRelayPatch_patch\n      }\n    }\n    ... on PatchAlreadyExists {\n      id\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n    ... on PatchAuthorityDenied {\n      reason\n    }\n    ... on PatchStorageFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  name\n  description\n  enabled\n  operatorAuthority\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    slots\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n    joinProgress {\n      subjectKey\n      arrived\n      total\n      arrivedSlots\n    }\n  }\n  cables {\n    id\n    fromJack\n    fromJackProduced\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    lastDigest\n    lastSubjectKey\n    lastFiredAt\n  }\n  inserts {\n    id\n    targetScope\n    point\n    handlerAddon\n    gate\n  }\n}\n"
+    "text": "mutation PatchbayRelaySavePatchMutation(\n  $id: String!\n  $toml: String!\n  $createOnly: Boolean!\n) {\n  savePatch(id: $id, toml: $toml, createOnly: $createOnly) {\n    __typename\n    ... on SavePatchSuccess {\n      patch {\n        ...PatchbayRelayPatch_patch\n      }\n    }\n    ... on PatchAlreadyExists {\n      id\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n    ... on PatchAuthorityDenied {\n      reason\n    }\n    ... on PatchStorageFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  name\n  description\n  enabled\n  operatorAuthority\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    fusionPreset\n    fusionMember\n    slots\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n    joinProgress {\n      subjectKey\n      arrived\n      total\n      arrivedSlots\n    }\n  }\n  cables {\n    id\n    fromJack\n    fromJackProduced\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    lastDigest\n    lastSubjectKey\n    lastFiredAt\n  }\n  inserts {\n    id\n    targetScope\n    point\n    handlerAddon\n    gate\n  }\n}\n"
   }
 };
 })();

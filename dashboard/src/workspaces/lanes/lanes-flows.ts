@@ -183,6 +183,7 @@ function stationOf(
     case 'utility':
       return { address, title, lamp: utilityLamp(utilById.get(addr.id), gateContext) }
     // These source modules have no lamp of their own on the list.
+    case 'fusion':
     case 'domain':
     case 'goal':
     case 'tool':
@@ -197,6 +198,7 @@ function utilityLamp(util: PatchbayUtility | undefined, gateContext: GateEvalCon
       return { kind: 'join', waiting: util.joinProgress.length }
     case 'GATE':
       return { kind: 'gate', state: evaluateGateState(util.gate, gateContext) }
+    case 'FUSION_INPUT': case 'FUSION_PANEL': case 'FUSION_JUDGE': case 'FUSION_FINAL': case 'FUSION_OUTPUT':
     case 'SWITCH':
       return { kind: 'none' }
   }

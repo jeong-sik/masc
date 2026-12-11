@@ -44,6 +44,58 @@ let with_temp_dir fn =
   let dir = Filename.temp_dir "masc_patchbay_templates_test_" "" in
   Fun.protect ~finally:(fun () -> rm_rf dir) (fun () -> fn dir)
 
+let test_fusion_template_refusals () =
+  let snapshot enabled = Fusion_config.of_toml (Otoml.Parser.from_string
+    (Printf.sprintf {|[fusion]
+enabled=%b
+default_preset="custom"
+[fusion.presets.custom]
+panel=["one"]
+panel_system_prompt="panel"
+judge="judge"
+judge_system_prompt="judge"
+|} enabled)) |> Result.map_error (fun errors ->
+      String.concat ", " (List.map Fusion_config.config_error_message errors)) in
+  let refused = { Patchbay_toml.id_or_file="custom"; reason=Refused_duplicate_id;
+    detail="duplicate template id fusion-custom" } in
+  let templates, refusals = Patchbay_templates.fusion ~reserved:["fusion-custom"] (snapshot true) in
+  Alcotest.(check int) "reserved id cannot silently overwrite a template" 0 (List.length templates);
+  Alcotest.(check (list string)) "conflicting identity and template" [refusal_to_string refused]
+    (List.map refusal_to_string refusals);
+  let disabled, errors = Patchbay_templates.fusion ~reserved:[] (snapshot false) in
+  Alcotest.(check (pair int int)) "disabled policy installs no template" (0,0)
+    (List.length disabled, List.length errors);
+  let broken, errors = Patchbay_templates.fusion ~reserved:[] (Error "unreadable policy") in
+  Alcotest.(check int) "a bad policy offers no seats" 0 (List.length broken);
+  Alcotest.(check (list string)) "the reason survives" ["unreadable policy"]
+    (List.map (fun (e : Patchbay_toml.refused_patch) -> e.detail) errors)
+
+let test_fusion_profiles_preserve_configured_names () =
+  let profile name = Printf.sprintf {|[fusion.presets."%s"]
+panel=["dialect"]
+panel_system_prompt="Panel lens."
+judge="arbiter"
+judge_system_prompt="Judge lens."
+|} name in
+  let names = ["Build.QA"; "Build QA"; "build-qa"] in
+  let config = "[fusion]\nenabled=true\ndefault_preset=\"Build.QA\"\n" ^ String.concat "\n" (List.map profile names) in
+  let policy = match Fusion_config.of_toml (Otoml.Parser.from_string config) with
+    | Ok value -> value
+    | Error errors -> Alcotest.fail (String.concat ", " (List.map Fusion_config.config_error_message errors)) in
+  let docs, refused = Patchbay_templates.fusion ~reserved:[] (Ok policy) in
+  Alcotest.(check (list string)) "all valid names are addressable" [] (List.map refusal_to_string refused);
+  Alcotest.(check int) "non-colliding template selectors" 3
+    (List.length (List.sort_uniq String.compare (List.map (fun (d : Patchbay_toml.patch_doc) -> d.id) docs)));
+  List.iter (fun name ->
+    let doc = List.find (fun (d : Patchbay_toml.patch_doc) -> d.name = "Fusion · " ^ name) docs in
+    match Patchbay_fusion_wiring.presets ~utilities:doc.utilities with
+    | [address] ->
+        (match Patchbay_fusion_wiring.resolve_profile ~policy address with
+         | Error error -> Alcotest.fail error
+         | Ok selected -> Alcotest.(check string) "same policy identity" name
+              (Fusion_policy.Validated_preset.preset selected).name)
+    | [] | _ :: _ :: _ -> Alcotest.fail "expected one bound Fusion profile") names
+
 let test_every_template_reads () =
   List.iter
     (fun r ->
@@ -389,6 +441,9 @@ let test_query_offers_the_shipped_templates () =
   with_temp_dir (fun base_path ->
       let config = Workspace_utils.default_config base_path in
       ignore (Masc.Workspace.init config ~agent_name:None : string);
+      let config_root = Filename.concat base_path "empty-fusion-config" in
+      Unix.mkdir config_root 0o700;
+      Masc_test_deps.with_process_env "MASC_CONFIG_DIR" (Some config_root) @@ fun () ->
       let response =
         Masc.Graphql_api.handle_query ~config
           ~caller:(Masc_test_deps.operator_caller ())
@@ -578,6 +633,8 @@ let () =
         ] );
       ( "scan",
         [
+          Alcotest.test_case "Fusion template names round-trip without slug collisions" `Quick test_fusion_profiles_preserve_configured_names;
+          Alcotest.test_case "effective Fusion template policy and collisions" `Quick test_fusion_template_refusals;
           Alcotest.test_case "reports what it cannot offer" `Quick
             test_scan_reports_what_it_cannot_offer;
           Alcotest.test_case "sorts templates by id" `Quick

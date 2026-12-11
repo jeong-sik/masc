@@ -285,9 +285,9 @@ let with_chain ?manifest ?declaration ?initial_patch ?with_workspace ?with_runti
   with_chain_env ?manifest ?declaration ?initial_patch ?with_workspace ?with_runtime
     (fun ~env:_ ~sw:_ -> f)
 
-let start_recovery ~sw process_mgr ?stdout mode base_path =
+let start_recovery ~sw process_mgr ?stdout ?(arguments=[]) mode base_path =
   let exe = Unix.realpath Sys.executable_name in
-  Eio.Process.spawn ~sw process_mgr ?stdout [exe; mode; base_path]
+  Eio.Process.spawn ~sw process_mgr ?stdout (exe :: mode :: base_path :: arguments)
 
 let await_recovery process expected =
   match Eio.Process.await process with
@@ -924,11 +924,308 @@ let test_one_rotated_goal_row_reaches_both_receivers () =
       Printf.printf "A10 joint event=%s delivery_addon=%d delivery_fusion=%d cursor_bytes=%d pending_before=2 committed=0 restored=2 after_replay=0 observation_seq=%d observe_calls=%d panel_calls=%d judge_calls=%d carry=1\n%!"
         event_id addon.id fusion.id (String.length relocated) seq (!(worker.observations)-baseline) !panel_calls !judge_calls))
 
+(* The final result is already immutable when emission starts. Exercise both
+   closed result variants through real routing, carry and the native Act queue,
+   with a failed receiver and the crash cut after receiver ACK / before producer
+   ACK. Each pass reopens the actual state and receipt from disk. *)
+let fusion_terminal_recovery ?(prior_v1=false) ?(delayed_ack=false) result () =
+  let module F = Patchbay_fusion_receipt in
+  let module E = Patchbay_engine in
+  let module S = Patchbay_signal in
+  with_chain_env (fun ~env ~sw ~clock ~config ~config_root ~worker ~declare:_ ->
+    await clock (fun () -> first_observation config (Option.get (live_instance config)));
+    let port = match result with S.Fusion_settled -> "settled" | Fusion_degraded -> "degraded" in
+    write (Filename.concat config_root "patches/act-chain.toml") (Printf.sprintf
+      "[patch]\nname=\"Terminal receivers\"\nenabled=true\noperator_authority=true\n\n[[cables]]\nid=\"result-carry\"\nfrom=\"fusion:fixture.out.%s\"\nto=\"keeper:reader.in.inbox\"\nwake=\"carry\"\n\n[[cables]]\nid=\"result-act\"\nfrom=\"fusion:fixture.out.%s\"\nto=\"addon:desk/composer.in.act:compose\"\n" port port);
+    let masc_dir = Workspace.masc_dir config in
+    let origin = submitted ~task:"task-terminal" ~revision:"source-revision" in
+    let origin = match result with
+      | S.Fusion_settled -> origin
+      | S.Fusion_degraded -> {origin with causes=[{S.root_event_id="inherited-source";
+            revision_digest="inherited-revision";visits=[]}]} in
+    let revision = S.envelope_revision_digest origin in
+    let row = F.enqueue ~masc_dir ~patch_id:"original" ~cable_id:"deliberate" ~preset_slug:"fixture"
+      ~subject_key:origin.subject_key ~input_revision_digest:revision ~inputs:[] ~event:origin |> unwrap |> Option.get in
+    F.acquire_dispatch ~masc_dir ~patch_id:row.patch_id ~cable_id:row.cable_id ~preset_slug:row.preset_slug
+      ~subject_key:row.subject_key ~input_revision_digest:revision |> unwrap |> ignore;
+    let _,stored = match result with
+      | S.Fusion_degraded -> F.record_degraded ~masc_dir ~request_id:row.request_id
+          ~reason:Fusion_evidence_store.Interrupted_unknown_outcome |> unwrap
+      | Fusion_settled ->
+          let open Fusion_types in
+          let synthesis = {consensus=[];contradictions=[];partial_coverage=[];unique_insights=[];
+            blind_spots=[];resolved_answer="accepted";decision=Answer "accepted"} in
+          let usage = {input_tokens=1;output_tokens=1} in
+          let evidence : deliberation_evidence = {question="original question";
+            panel=[Answered {model="panel";answer="answer";usage}];judge=Ok synthesis;
+            judges=[Synthesized {role=Single;synthesis;usage}];judge_usage=usage;
+            tool_trace=empty_tool_trace;seat_routes=[]} in
+          F.record_settled ~masc_dir ~request_id:row.request_id ~evidence |> unwrap in
+    let evidence_path = Fusion_evidence_store.evidence_path ~masc_dir ~run_id:row.request_id |> unwrap in
+    let original_evidence = Fs_compat.load_file evidence_path in
+    if prior_v1 then begin
+      let path = F.receipt_path ~masc_dir ~request_id:row.request_id |> unwrap in
+      let json = Fs_compat.load_file path |> Yojson.Safe.from_string in
+      let json = match json with `Assoc fields -> `Assoc (List.remove_assoc "source_event" fields)
+        | _ -> fail "receipt is not an object" in
+      write path (Yojson.Safe.to_string json);
+      let older = F.read_receipt ~masc_dir ~request_id:row.request_id |> unwrap |> Option.get in
+      check bool "an existing terminal receipt has no invented provenance" true (older.source_event=None)
+    end;
+    let carry_path = Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"reader" |> unwrap in
+    write carry_path "unreadable receiver record";
+    let hold,release = Eio.Promise.create () in
+    worker.barrier := Some hold;
+    let event_id = F.terminal_event_id row.request_id in
+    let read_state () = Fs_compat.load_file (Patchbay_runtime.state_file_path ~config_root)
+      |> Yojson.Safe.from_string |> E.state_of_yojson |> unwrap in
+    let phase () = F.read_receipt ~masc_dir ~request_id:row.request_id |> unwrap |> Option.get |> fun row -> row.F.phase in
+    let pending_phase () = match phase () with
+      | F.Terminal_pending_emit _ -> () | _ -> fail "terminal was acknowledged before every receiver" in
+    Eio.Switch.run (fun sw ->
+      let compute ~base_dir:_ ~sw:_ ~net:_ ~policy:_ ~invocation:_ = fail "recovery invoked models again" in
+      let pass () = Patchbay_fusion_host.For_testing.run_once ~config ~sw
+        ~net:(Option.get (Eio_context.get_net_opt ())) ~compute ~request_id:row.request_id in
+      write evidence_path "damaged evidence";
+      (match pass () with Error _ -> () | Ok () -> fail "corrupt evidence was published");
+      check int "corrupt evidence reached no Act" 0 (List.length !(worker.calls));
+      pending_phase ();
+      write evidence_path original_evidence;
+      pass () |> unwrap;
+      await clock (fun () -> List.length !(worker.calls) = 1);
+      pending_phase ();
+      check bool "failed carry and outstanding Act keep source custody" false
+        (E.terminal_source_ready (read_state ()) ~event_id);
+      let deliveries = E.terminal_source_deliveries (read_state ()) ~event_id in
+      let pending = List.hd deliveries in
+      let incoming_roots = E.roots_of_event origin in
+      let carries_origin = List.for_all (fun root ->
+          List.mem root pending.event.causes) incoming_roots in
+      check bool "an original source keeps its causal identity and a prior receipt invents none"
+        (not prior_v1) carries_origin;
+      let args = List.hd !(worker.calls) in
+      let action = member "action" args in
+      check string "Act retains the original business subject" origin.subject_key (text "subject_key" action);
+      let refs = member "refs" action |> Yojson.Safe.Util.to_list in
+      check int "the result exposes one evidence pointer" 1 (List.length refs);
+      check (triple string string string) "exact Fusion evidence reaches the real worker"
+        ("fusion_run",row.request_id,stored.revision_digest)
+        (text "kind" (List.hd refs),text "id" (List.hd refs),text "revision_digest" (List.hd refs));
+      let finish_receivers () =
+        Sys.remove carry_path;
+        Eio.Promise.resolve release ();
+        let act_request = text "request_id" args in
+        await clock (fun () -> ledger config act_request = Confirmed) in
+      if delayed_ack then begin
+        let observed, signal_observed = Eio.Promise.create () in
+        let resume, release_publisher = Eio.Promise.create () in
+        let hold_publisher ack =
+          check bool "the live publisher read the incomplete receiver set" false ack;
+          Eio.Promise.resolve signal_observed ();
+          Eio.Promise.await resume;
+          Ok () in
+        let publisher = Eio.Fiber.fork_promise ~sw (fun () ->
+          Patchbay_fusion_host.For_testing.with_terminal_ack hold_publisher pass |> unwrap) in
+        Eio.Promise.await observed;
+        let reoffered = Patchbay_fusion_host.offer ~config ~patch_id:row.patch_id
+            ~cable_id:row.cable_id ~preset_slug:row.preset_slug
+            ~revision_digest:revision ~inputs:[] origin |> unwrap in
+        (match reoffered with
+         | Patchbay_fusion_host.Pending id -> check string "unpublished result retains its input obligation" row.request_id id
+         | Terminal _ -> fail "the original input was released before its result was acknowledged");
+        pending_phase ();
+        finish_receivers ();
+        retry config;
+        check bool "ordinary retry returns while the publisher still owns its claim" false
+          (Eio.Promise.is_resolved publisher);
+        check bool "the complete receiver set is durable while the publisher owns its claim" true
+          (E.terminal_source_ready (read_state ()) ~event_id);
+        pending_phase ();
+        Eio.Promise.resolve release_publisher ();
+        Eio.Promise.await_exn publisher;
+        (match phase () with F.Emitted _ -> () | _ -> fail "the last delayed receiver ACK did not finish its producer");
+        check bool "publisher release finishes the exact durable receiver ACK without another retry" false
+          (E.terminal_source_ready (read_state ()) ~event_id);
+        check (list string) "the delayed receiver carries the original output exactly once" [event_id]
+          (carried ~config_root |> List.map (text "event_id"));
+        let delivered = Fs_compat.load_file carry_path in
+        retry config;
+        check string "further normal retry does not rewrite that delivery" delivered (Fs_compat.load_file carry_path);
+        check int "delayed ACK does not send the native Act again" 1 (List.length !(worker.calls));
+        check string "delayed ACK does not recompute evidence" original_evidence (Fs_compat.load_file evidence_path)
+      end else begin
+      finish_receivers ();
+      let cut = Patchbay_fusion_host.For_testing.with_terminal_ack (fun ack ->
+        check bool "the cut is after all receiver ACKs" true ack;
+        Error "fixture process stop before producer ACK") pass in
+      (match cut with Error _ -> () | Ok () -> fail "the crash cut was not reached");
+      pending_phase ();
+      check bool "engine ACK is durable across state reload" true (E.terminal_source_ready (read_state ()) ~event_id);
+      let delivered = Fs_compat.load_file carry_path in
+      check (list string) "exact original output event is carried" [event_id]
+        (carried ~config_root |> List.map (text "event_id"));
+      let recovery = start_recovery ~sw env#process_mgr ~arguments:[row.request_id]
+          "--recover-fusion-terminal" config.base_path in
+      await_recovery recovery 0;
+      (match phase () with F.Emitted _ -> () | _ -> fail "recovery did not acknowledge the terminal");
+      check string "ACK recovery did not rewrite the delivered carry" delivered (Fs_compat.load_file carry_path);
+      check int "ACK recovery did not repeat the real Act" 1 (List.length !(worker.calls));
+      check string "recovery reused immutable evidence" original_evidence (Fs_compat.load_file evidence_path);
+      check bool "producer ACK releases its live source custody" false (E.terminal_source_ready (read_state ()) ~event_id);
+      pass () |> unwrap;
+      check int "an acknowledged producer does not emit again" 1 (List.length !(worker.calls))
+      end))
+
+type terminal_route_read = Directory_unreadable | File_unreadable | Readable_empty | Disabled_routes | Invalid_routes
+
+let test_fusion_terminal_route_recovery routing () =
+  let module F = Patchbay_fusion_receipt in
+  let module E = Patchbay_engine in
+  with_chain_env ~initial_patch:output_patch (fun ~env ~sw ~clock ~config ~config_root ~worker ~declare:_ ->
+    let read_state () = Fs_compat.load_file (Patchbay_runtime.state_file_path ~config_root)
+        |> Yojson.Safe.from_string |> E.state_of_yojson |> unwrap in
+    await clock (fun () -> List.mem rows_committed (told_reader ~config_root)
+        && E.pending_deliveries (read_state ()) = []);
+    let attach_event, attach_revision = match carried ~config_root with
+      | [item] ->
+          (match member "refs" item with
+           | `List [pointer] -> text "event_id" item, text "revision_digest" pointer
+           | _ -> fail "the installation's rows observation must name its one output")
+      | _ -> fail "expected the installation's original rows observation" in
+    let patches = Filename.concat config_root "patches" in
+    let first = Filename.concat patches "act-chain.toml" and second = Filename.concat patches "second.toml" in
+    let patch enabled keeper = Printf.sprintf
+      "[patch]\nname=\"Terminal receiver\"\nenabled=%b\noperator_authority=false\n[[cables]]\nid=\"result\"\nfrom=\"fusion:fixture.out.degraded\"\nto=\"keeper:%s.in.inbox\"\nwake=\"carry\"\n" enabled keeper in
+    let ordinary = "\n[[cables]]\nid=\"ordinary\"\nfrom=\"domain:tasks.out.task_submitted\"\nto=\"keeper:ordinary-reader.in.inbox\"\nwake=\"carry\"\n" in
+    let observation_route = "\n[[cables]]\nid=\"observed\"\nfrom=\"addon:desk/composer.out.rows\"\nto=\"keeper:observation-reader.in.inbox\"\nwake=\"carry\"\n" in
+    let save_routes () = write first (patch true "first-reader" ^ ordinary ^ observation_route); write second (patch true "second-reader") in
+    save_routes ();
+    let restore,io_failure = match routing with
+      | Directory_unreadable ->
+          let retained = Filename.concat config_root "retained-terminal-patches" in
+          Unix.rename patches retained;
+          write patches "temporarily not a directory";
+          (fun () -> Sys.remove patches; Unix.rename retained patches),true
+      | File_unreadable ->
+          Sys.remove second; Unix.mkdir second 0o700;
+          (fun () -> Unix.rmdir second; save_routes ()),true
+      | Readable_empty -> Sys.remove first; Sys.remove second; save_routes,false
+      | Disabled_routes -> write first (patch false "first-reader"); write second (patch false "second-reader"); save_routes,false
+      | Invalid_routes ->
+          write first "[patch]\nname=\"Invalid loop\"\nenabled=true\noperator_authority=true\n[[cables]]\nid=\"loop\"\nfrom=\"fusion:fixture.out.degraded\"\nto=\"fusion:fixture.in.deliberate\"\n";
+          Sys.remove second; save_routes,false in
+    let scan = Patchbay_toml.scan_dir ~config_root in
+    let refused expected = List.exists (fun (row:Patchbay_toml.refused_patch) -> row.reason=expected) scan.refused_patches in
+    (match routing with
+     | Directory_unreadable -> check bool "fixture produces a real directory read refusal" true (refused Refused_dir_error)
+     | File_unreadable ->
+         check bool "fixture produces a real per-file read refusal" true (refused Refused_io_error);
+         check int "another original receiver remains readable" 1 (List.length scan.active_patches)
+     | Invalid_routes -> check bool "known invalid graph remains a policy refusal" true (refused Refused_invalid_graph)
+     | Readable_empty | Disabled_routes -> check int "readable configuration has no IO refusal" 0 (List.length scan.refused_patches));
+    let ready_events state =
+      let rec collect deferred events =
+        match E.first_ready_source ~deferred state with
+        | None -> List.rev events
+        | Some source -> collect (source.sequence :: deferred) (source.envelope :: events)
+      in collect [] [] in
+    let observation = if not io_failure then None else begin
+      let instance = Option.get (live_instance config) in
+      let calls = !(worker.observations) in
+      ignore (Runtime.dispatch ~config ~caller:"test" ~access:Lane_addon_sources.Operator_configuration
+        ~operation:Runtime.Observe (`Assoc ["instance_id", `String instance])
+        |> Result.map_error Runtime.error_to_string |> unwrap);
+      let rows () = ready_events (read_state ()) |> List.filter (fun (event:Patchbay_signal.trigger_envelope) ->
+        event.source = Patchbay_first_class.Mod_addon {run_id="desk"; installation_id="composer"}
+        && Patchbay_signal.out_port_matches_fact (Patchbay_first_class.Out_addon_output "rows") event.fact) in
+      await clock (fun () -> rows () <> []);
+      match rows () with
+      | [event] ->
+          check int "one new worker observation committed during the refusal" (calls + 1) !(worker.observations);
+          check bool "the retained observation has its own occurrence" true (event.event_id <> attach_event);
+          (match event.refs with
+           | [{kind=Patchbay_first_class.Addon_output_ref; id="desk/composer:rows"; revision_digest}] ->
+               check bool "the new rows pointer names a different committed revision" true
+                 (revision_digest <> attach_revision)
+           | _ -> fail "the retained worker observation lost its named rows pointer");
+          Some event
+      | _ -> fail "expected exactly one new committed rows observation"
+    end in
+    let masc_dir = Workspace.masc_dir config in
+    let origin = submitted ~task:"task-route-recovery" ~revision:"unchanged" in
+    let revision = Patchbay_signal.envelope_revision_digest origin in
+    let row = F.enqueue ~masc_dir ~patch_id:"source" ~cable_id:"review" ~preset_slug:"fixture"
+      ~subject_key:origin.subject_key ~input_revision_digest:revision ~inputs:[] ~event:origin |> unwrap |> Option.get in
+    F.acquire_dispatch ~masc_dir ~patch_id:row.patch_id ~cable_id:row.cable_id ~preset_slug:row.preset_slug
+      ~subject_key:row.subject_key ~input_revision_digest:revision |> unwrap |> ignore;
+    let _,evidence = F.record_degraded ~masc_dir ~request_id:row.request_id
+      ~reason:Fusion_evidence_store.Interrupted_unknown_outcome |> unwrap in
+    let phase () = (F.read_receipt ~masc_dir ~request_id:row.request_id |> unwrap |> Option.get).phase in
+    let event_id = F.terminal_event_id row.request_id in
+    let carries keeper =
+      let path = Patchbay_runtime.carry_file_path ~config_root ~keeper_name:keeper |> unwrap in
+      if Sys.file_exists path then Fs_compat.load_file path |> Yojson.Safe.from_string
+        |> member "items" |> Yojson.Safe.Util.to_list else [] in
+    Eio.Switch.run (fun sw ->
+      let compute ~base_dir:_ ~sw:_ ~net:_ ~policy:_ ~invocation:_ = fail "route recovery repeated Fusion models" in
+      Patchbay_fusion_host.For_testing.run_once ~config ~sw ~net:(Option.get (Eio_context.get_net_opt ()))
+        ~compute ~request_id:row.request_id |> unwrap);
+    List.iter (fun keeper -> check int "no partial delivery of either producer" 0 (List.length (carries keeper)))
+      ["first-reader";"second-reader";"observation-reader"];
+    (match io_failure,phase () with
+     | true,F.Terminal_pending_emit _ ->
+         let state = read_state () in
+         check int "failed scan stages no partial receiver obligations" 0 (List.length (E.pending_deliveries state));
+         let observed = Option.get observation in
+         check (list string) "both original producer occurrences still await a routing decision"
+           (List.sort String.compare [event_id; observed.event_id])
+           (ready_events state |> List.map (fun (event:Patchbay_signal.trigger_envelope) -> event.event_id)
+                               |> List.sort String.compare)
+     | false,F.Emitted _ -> ()
+     | _ -> fail "routing availability was confused with a deliberate no-route policy");
+    (match routing with
+     | File_unreadable ->
+         (match Patchbay_runtime.emit_trigger ~config origin with
+          | Error error -> check bool "ordinary callers receive the graph read refusal" true
+              (Patchbay_runtime.equal_emit_refusal error.refusal Routing_inputs_unavailable)
+          | Ok _ -> fail "ordinary input routed through a partial graph");
+         check int "ordinary callers also deliver no partial work" 0 (List.length (carries "ordinary-reader"))
+     | Directory_unreadable | Readable_empty | Disabled_routes | Invalid_routes -> ());
+    let observe_calls = !(worker.observations) in
+    restore ();
+    let restart () =
+      let recovery = start_recovery ~sw env#process_mgr ~arguments:[row.request_id]
+          "--recover-fusion-terminal" config.base_path in
+      await_recovery recovery 0 in
+    restart (); restart ();
+    (match phase () with F.Emitted _ -> () | _ -> fail "restored routes did not acknowledge the original terminal");
+    List.iter (fun keeper ->
+      let rows = carries keeper in
+      check int "each original receiver gets one event, known empty decisions never replay" (if io_failure then 1 else 0) (List.length rows);
+      List.iter (fun item -> check string "same event after restart" event_id (text "event_id" item)) rows)
+      ["first-reader";"second-reader"];
+    check int "recovery never invokes another observation" observe_calls !(worker.observations);
+    Option.iter (fun (event:Patchbay_signal.trigger_envelope) ->
+      match carries "observation-reader" with
+      | [item] ->
+          check string "both restarts deliver the original observation once" event.event_id (text "event_id" item);
+          check bool "the observation retains its original public reference and revision" true
+            (Yojson.Safe.equal (member "refs" item) (member "refs" (E.envelope_to_yojson event)))
+      | _ -> fail "the original observation must reach its own receiver once") observation;
+    (match routing with
+     | File_unreadable ->
+         ignore (emit ~config origin);
+         check (list string) "the caller can reoffer its original input after repair" [origin.event_id]
+           (List.map (text "event_id") (carries "ordinary-reader"))
+     | Directory_unreadable | Readable_empty | Disabled_routes | Invalid_routes -> ());
+    let recovered = Fusion_evidence_store.read_terminal ~masc_dir ~run_id:row.request_id () |> unwrap in
+    check string "route repair reuses the same evidence revision" evidence.revision_digest recovered.revision_digest)
+
 let webhook_url = "https://receiver.example.test/events"
 let webhook_label = "compose-deliver"
 let fixture_key = "isolated outbound fixture signing key"
 
-let webhook_declaration ?keeper ?(destination = webhook_url) ~enabled () =
+let webhook_declaration ?keeper ?(action_id = "compose") ?(destination = webhook_url) ~enabled () =
   let identity = match keeper with None -> {|{ kind="installation" }|}
     | Some keeper -> Printf.sprintf {|{ kind="keeper", keeper="%s" }|} keeper in
   Printf.sprintf {|id="composer"
@@ -942,11 +1239,11 @@ sources=[]
 id="%s"
 protocol="masc_v1"
 direction="outbound"
-action_id="compose"
+action_id="%s"
 destination="%s"
 secret_name="signing"
 identity=%s
-|} enabled webhook_label destination identity
+|} enabled webhook_label action_id destination identity
 
 let install_secret root key =
   let directory = Filename.concat root ".masc/secrets/lane-webhooks" in
@@ -1592,11 +1889,14 @@ let check_tls_feedback_return ~config ~config_root ~clock ~keeper ~observed ~che
     Patchbay_runtime.recover_addon_acts ~config;
     check int "three source occurrences produced three settled HTTPS requests" (before + 3) (List.length !observed))
 
-let test_tls_receiver_commits_before_lane_acceptance () =
+let tls_webhook_keeper = "tls-outbound-person"
+
+let with_tls_webhook_receiver ?(action_id = "compose") ?(before_response = fun () -> ())
+    ?(read_payload = fun (_ : Yojson.Safe.t) -> ()) f =
   let destination = ref webhook_url in
   let observed = ref [] in
-  let keeper = "tls-outbound-person" and personal_key = "isolated TLS person credential" in
-  let declaration ~enabled = webhook_declaration ~enabled ~keeper ~destination:!destination () in
+  let keeper = tls_webhook_keeper and personal_key = "isolated TLS person credential" in
+  let declaration ~enabled = webhook_declaration ~enabled ~keeper ~action_id ~destination:!destination () in
   let with_workspace = with_person_connection ~operator_keepers:["close-auditor"] ~keeper ~personal_key in
   let receiver_path root delivery_id =
     Filename.concat root ("tls-receiver-" ^ AC.sha256_hex delivery_id ^ ".json") in
@@ -1634,10 +1934,12 @@ let test_tls_receiver_commits_before_lane_acceptance () =
         let status =
           match signed_id with
           | Some id when verified ->
+              read_payload (Yojson.Safe.from_string bytes |> member "payload");
               (match Fs_compat.save_file_atomic_strict_staged (receiver_path root id) bytes with
                | Ok () -> `Accepted | Error _ -> `Internal_server_error)
           | Some _ | None -> `Unauthorized in
         let headers = Httpun.Headers.of_list ["content-length","0"] in
+        before_response ();
         Httpun.Reqd.respond_with_string reqd (Httpun.Response.create ~headers status) "" in
       let rec read () = Httpun.Body.Reader.schedule_read reader ~on_eof:finish
         ~on_read:(fun chunk ~off ~len ->
@@ -1655,7 +1957,8 @@ let test_tls_receiver_commits_before_lane_acceptance () =
       (fun () -> Masc_test_deps.with_process_env "SSL_CERT_FILE" (Some cert_path) (fun () ->
          Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
            Patchbay_webhook_outbound.For_testing.with_resolver resolve run))) in
-  with_webhook ~with_runtime ~declaration ~with_workspace (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+  with_webhook ~with_runtime ~manifest:(package_manifest ~action_tool:action_id) ~declaration ~with_workspace
+    (fun ~clock ~config ~config_root ~worker ~declare:_ ->
     let instance_id = Option.get (live_instance config) in
     let subject = Lane_webhook_binding.keeper_subject keeper
       |> Result.map_error Lane_webhook_binding.error_to_string |> unwrap in
@@ -1677,6 +1980,13 @@ let test_tls_receiver_commits_before_lane_acceptance () =
         (payload |> member "connection" |> text "principal_fingerprint");
       check int "Lane retained the real peer's HTTP response" 202
         (Option.get receipt.result |> member "http_status" |> Yojson.Safe.Util.to_int) in
+    f ~clock ~config ~config_root ~worker ~observed ~check_received)
+
+let test_tls_receiver_commits_before_lane_acceptance () =
+  let read_payload payload =
+    check bool "non-Fusion delivery keeps the pointer-only schema" false
+      (List.mem_assoc "fusion_result" (Yojson.Safe.Util.to_assoc payload)) in
+  with_tls_webhook_receiver ~read_payload (fun ~clock ~config ~config_root ~worker ~observed ~check_received ->
     let task = submit_committed_task config in
     await clock (fun () -> !observed <> []);
     let task_delivery_id = match !observed with
@@ -1696,7 +2006,178 @@ let test_tls_receiver_commits_before_lane_acceptance () =
     check delivery "each confirmed POST reached the downstream cable"
       (completion ~task:task.subject_key @ completion_for ("goal", goal.subject_key))
       (told_reader ~config_root);
-    check_tls_feedback_return ~config ~config_root ~clock ~keeper ~observed ~check_received)
+    check_tls_feedback_return ~config ~config_root ~clock ~keeper:tls_webhook_keeper ~observed ~check_received)
+
+(* Fusion's Emitted receipt acknowledges native receiver custody. A host Act
+   can still be queued then; only the independently retained 202 plus the exact
+   signed bytes committed by this TLS peer prove HTTP acceptance. *)
+let test_fusion_terminal_reaches_tls_webhook result () =
+  let module F = Patchbay_fusion_receipt in
+  let module S = Patchbay_signal in
+  let module FC = Patchbay_first_class in
+  let port, expected = match result with
+    | S.Fusion_settled -> "settled", obj ["outcome",str "settled"; "resolved_answer",str "accepted";
+        "decision",obj ["kind",str "recommend";"action",str "publish";"rationale",str "review complete"]]
+    | S.Fusion_degraded -> "degraded", obj ["outcome",str "degraded";
+        "reason",obj ["kind",str "ref_resolution_failed";"ref_kind",str "task"]] in
+  let read_payload payload =
+    match text "cable_id" payload with
+    | "fusion-send" ->
+        check bool "HTTPS recipient reads precisely the public terminal result before its 202" true
+          (Yojson.Safe.equal (Yojson.Safe.sort (member "fusion_result" payload)) (Yojson.Safe.sort expected))
+    | "joined-send" ->
+        check bool "a Join did not grant access to the decision" false
+          (List.mem_assoc "fusion_result" (Yojson.Safe.Util.to_assoc payload));
+        check bool "the Join still sent the Fusion reference" true
+          (List.exists (fun ref_ -> String.equal (text "kind" ref_) "fusion_run")
+             (Yojson.Safe.Util.to_list (member "refs" payload)))
+    | other -> fail ("unexpected receiving cable: " ^ other) in
+  let response_ready,release_response = Eio.Promise.create () in
+  with_tls_webhook_receiver ~action_id:"send" ~read_payload ~before_response:(fun () -> Eio.Promise.await response_ready)
+    (fun ~clock ~config ~config_root ~worker ~observed ~check_received ->
+      write (Filename.concat config_root "patches/act-chain.toml") (Printf.sprintf {|[patch]
+name="Send Fusion result"
+enabled=true
+operator_authority=true
+[[cables]]
+id="fusion-send"
+from="fusion:fixture.out.%s"
+to="addon:desk/composer.in.act:send"
+|} port);
+      let origin = submit_committed_task config in
+      check int "the original Task is not itself an outbound send" 0 (List.length !observed);
+      let masc_dir = Workspace.masc_dir config in
+      let revision = S.envelope_revision_digest origin in
+      let row = F.enqueue ~masc_dir ~patch_id:"review" ~cable_id:"deliberate" ~preset_slug:"fixture"
+        ~subject_key:origin.subject_key ~input_revision_digest:revision ~inputs:[] ~event:origin
+        |> unwrap |> Option.get in
+      F.acquire_dispatch ~masc_dir ~patch_id:row.patch_id ~cable_id:row.cable_id ~preset_slug:row.preset_slug
+        ~subject_key:row.subject_key ~input_revision_digest:revision |> unwrap |> ignore;
+      let evidence : Fusion_types.deliberation_evidence =
+        let open Fusion_types in
+        let synthesis = {consensus=[];contradictions=[];partial_coverage=[];unique_insights=[];
+          blind_spots=["private analysis"];resolved_answer="accepted";
+          decision=Recommend {action="publish";rationale="review complete"}} in
+        let usage = {input_tokens=1;output_tokens=1} in
+        {question="review the committed Task";
+         panel=[Answered {model="panel";answer="answer";usage}];judge=Ok synthesis;
+         judges=[Synthesized {role=Single;synthesis;usage}];judge_usage=usage;
+         tool_trace=empty_tool_trace;seat_routes=[]} in
+      let _,stored = match result with
+        | S.Fusion_settled -> F.record_settled ~masc_dir ~request_id:row.request_id ~evidence |> unwrap
+        | S.Fusion_degraded -> F.record_degraded ~masc_dir ~request_id:row.request_id
+            ~reason:(Fusion_evidence_store.Ref_resolution_failed
+              {ref_kind="task";ref_id="private-task-id";detail="private source body"}) |> unwrap in
+      let source_event_id = F.terminal_event_id row.request_id in
+      let event = Patchbay_producer.envelope (Fusion_finished {event_id=source_event_id;
+        preset=FC.validate_slug "fixture" |> unwrap;subject_key=origin.subject_key;
+        subject_ref=Patchbay_engine.subject_pointer origin;result;
+        output_ref={FC.kind=Fusion_run_ref;id=row.request_id;revision_digest=stored.revision_digest};causes=[]}) in
+      Eio.Switch.run (fun sw ->
+        let compute ~base_dir:_ ~sw:_ ~net:_ ~policy:_ ~invocation:_ = fail "terminal retry must not compute again" in
+        let publish () = Patchbay_fusion_host.For_testing.run_once ~config ~sw
+          ~net:(Option.get (Eio_context.get_net_opt ())) ~compute ~request_id:row.request_id |> unwrap in
+        let action_for cable effects =
+          match List.filter_map (function
+            | Patchbay_engine.Trigger_addon_act act when String.equal act.cable_id cable ->
+                Some (act.request_id, act.envelope)
+            | Trigger_addon_act _ | Wake_keeper _ | Enqueued_group_inbox _ | Emit_derived_trigger _
+            | Quorum_understaffed _ | Trigger_addon_refresh _ | Trigger_fusion_deliberate _ -> None) effects with
+          | [one] -> one
+          | [] | _ :: _ :: _ -> fail ("expected a single selected action on " ^ cable) in
+        let pending_id = match result with
+          | S.Fusion_settled -> None
+          | Fusion_degraded ->
+              let path = Fusion_evidence_store.evidence_path ~masc_dir ~run_id:row.request_id |> unwrap in
+              let original = In_channel.with_open_bin path In_channel.input_all in
+              let pending = Fun.protect ~finally:(fun () -> write path original) (fun () ->
+                write path (original ^ " ");
+                let id,_ = action_for "fusion-send" (emit ~config event) in
+                Patchbay_runtime.retry_pending_deliveries ~config
+                  |> Result.map_error Patchbay_runtime.emit_error_to_string |> unwrap;
+                check bool "digest mismatch leaves the selected delivery before native Act custody" true
+                  (Option.is_none (AC.read_receipt ~masc_dir ~request_id:id |> unwrap));
+                check int "unverified evidence never reached HTTPS" 0 (List.length !observed);
+                id) in
+              Patchbay_runtime.retry_pending_deliveries ~config
+                |> Result.map_error Patchbay_runtime.emit_error_to_string |> unwrap;
+              Some pending in
+        publish ();
+        await clock (fun () -> !observed <> []);
+        let delivery_id,bytes = match !observed with
+          | [true,bytes] -> text "delivery_id" (Yojson.Safe.from_string bytes),bytes
+          | _ -> fail "the terminal did not arrive as one authentic HTTPS request" in
+        Option.iter (fun id -> check string "repair delivered the original admitted action" id delivery_id) pending_id;
+        (match (F.read_receipt ~masc_dir ~request_id:row.request_id |> unwrap |> Option.get).phase with
+         | F.Emitted _ -> () | _ -> fail "the Lane receiver did not take native custody");
+        let instance_id = Option.get (live_instance config) in
+        let awaiting_response = retained config ~instance_id ~request_id:delivery_id |> Option.get in
+        check bool "native custody is not HTTP confirmation while the peer holds its reply" true
+          (awaiting_response.state = Lane_addon_action.Running && awaiting_response.result=None);
+        Eio.Promise.resolve release_response ();
+        check_received delivery_id event;
+        let payload = Yojson.Safe.from_string bytes |> member "payload" in
+        check (list string) "the received request names the actual settled cable and installed send port"
+          ["act-chain";"fusion-send";"send";origin.subject_key]
+          (List.map (fun name -> text name payload) ["patch_id";"cable_id";"action_id";"subject_key"]);
+        let receipt = AC.read_receipt ~masc_dir ~request_id:delivery_id |> unwrap |> Option.get in
+        check string "HTTPS ID is the native action receipt's stable ID" delivery_id receipt.request_id;
+        check string "native action receipt keeps the original input revision"
+          (S.envelope_revision_digest event) receipt.input_revision_digest;
+        let retained_action = awaiting_response.action in
+        check bool "ordinary Lane status stores only the result pointer" false
+          (List.mem_assoc "fusion_result" (retained_action |> member "payload" |> Yojson.Safe.Util.to_assoc));
+        publish ();
+        Patchbay_runtime.recover_addon_acts ~config;
+        publish ();
+        check int "terminal replay and native receipt recovery send one HTTPS request" 1 (List.length !observed);
+        check int "the package worker never performs the external transport" 0 (List.length !(worker.calls));
+        (match (F.read_receipt ~masc_dir ~request_id:row.request_id |> unwrap |> Option.get).phase with
+         | F.Emitted _ -> () | _ -> fail "native custody was not acknowledged");
+        match result with
+        | S.Fusion_degraded -> ()
+        | Fusion_settled ->
+            write (Filename.concat config_root "patches/act-chain.toml") {|[patch]
+name="Join the original Task and its Fusion result"
+enabled=true
+operator_authority=true
+[[utilities]]
+id="both"
+kind="join"
+slots=["task","terminal"]
+[[cables]]
+id="task-slot"
+from="domain:tasks.out.task_submitted"
+to="utility:both.in.slot:task"
+[[cables]]
+id="fusion-slot"
+from="fusion:fixture.out.settled"
+to="utility:both.in.slot:terminal"
+[[cables]]
+id="joined-send"
+from="utility:both.out.fire"
+to="addon:desk/composer.in.act:send"
+|};
+            ignore (emit ~config origin);
+            let joined_id,joined = action_for "joined-send" (emit ~config event) in
+            check bool "the second source is the actual released barrier" true (joined.fact = S.Barrier_released);
+            check_received joined_id joined;
+            check int "one signed POST for each distinct source" 2 (List.length !observed);
+            write (Filename.concat config_root "patches/act-chain.toml") {|[patch]
+name="Only the selected Fusion profile is authorized"
+enabled=true
+operator_authority=true
+[[cables]]
+id="other-profile"
+from="fusion:other.out.settled"
+to="addon:desk/composer.in.act:send"
+|};
+            let other_profile = FC.validate_slug "other" |> unwrap in
+            let borrowed = {event with source=FC.Mod_fusion other_profile} in
+            let refused,_ = action_for "other-profile" (emit ~config borrowed) in
+            check bool "another profile cannot claim the real terminal receipt" true
+              (Option.is_none (AC.read_receipt ~masc_dir ~request_id:refused |> unwrap));
+            check int "a valid digest alone grants no new external POST" 2 (List.length !observed)))
 
 let test_plugin_export_without_action_tool () =
   let manifest = {|id="export-only"
@@ -1812,12 +2293,25 @@ let test_person_keeper_uses_only_its_bound_connection () =
       check bool "the submitted task's actor was a different principal" true
         (envelope.actor <> Some keeper)))
 
+let recover_fusion_terminal_in_new_process base_path request_id =
+  Eio_main.run (fun env ->
+    Masc_test_deps.init_eio_clock env;
+    Fs_compat.set_fs (Eio.Stdenv.fs env);
+    Eio.Switch.run (fun sw ->
+      let clock = Eio.Stdenv.clock env and net = Eio.Stdenv.net env in
+      Eio_context.with_test_env ~sw ~clock ~net ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
+        let config = Workspace.default_config base_path in
+        Patchbay_runtime.install ();
+        let compute ~base_dir:_ ~sw:_ ~net:_ ~policy:_ ~invocation:_ = fail "restart repeated models" in
+        Patchbay_fusion_host.For_testing.run_once ~config ~sw ~net ~compute ~request_id |> unwrap)))
+
 let () =
   match Array.to_list Sys.argv with
   | [_; "--recover-named-outputs"; base] -> recover_named_outputs_in_child ~expect_held_engine:false base
   | [_; "--recover-named-output-with-owner"; base] -> recover_named_outputs_in_child ~expect_held_engine:true base
   | [_; "--cut-addon-terminal"; base] -> terminal_child ~cut:true base
   | [_; "--recover-addon-terminal"; base] -> terminal_child ~cut:false base
+  | [_; "--recover-fusion-terminal"; base; request_id] -> recover_fusion_terminal_in_new_process base request_id
   | _ -> run "Patchbay_addon_act"
     [ ( "in.act",
         [ test_case "a cable into in.act runs the action and publishes its completion" `Quick
@@ -1841,6 +2335,10 @@ let () =
             test_webhook_confirmed_recovery
         ; test_case "a loopback TLS receiver commits the signed POST and returns 202" `Quick
             test_tls_receiver_commits_before_lane_acceptance
+        ; test_case "a settled Fusion result reaches the installed send port over real TLS" `Quick
+            (test_fusion_terminal_reaches_tls_webhook Patchbay_signal.Fusion_settled)
+        ; test_case "a degraded Fusion result reaches the installed send port over real TLS" `Quick
+            (test_fusion_terminal_reaches_tls_webhook Patchbay_signal.Fusion_degraded)
         ; test_case "an export-only plugin has one declared host port" `Quick
             test_plugin_export_without_action_tool
         ; test_case "the original HTTP exchange is not replayed after a lost response" `Quick
@@ -1857,6 +2355,26 @@ let () =
             test_a_started_observation_with_unknown_outcome_is_not_reissued
         ; test_case "an observation an ended instance never ran goes to the next instance" `Quick
             test_an_observation_an_ended_instance_never_ran_goes_to_the_next_instance ] )
+    ; ( "Fusion terminal routing", [
+          test_case "unreadable directory retains the original terminal through restart" `Quick
+            (test_fusion_terminal_route_recovery Directory_unreadable);
+          test_case "one unreadable file cannot discard either original receiver" `Quick
+            (test_fusion_terminal_route_recovery File_unreadable);
+          test_case "readable empty routing is a completed decision" `Quick
+            (test_fusion_terminal_route_recovery Readable_empty);
+          test_case "disabled routing is a completed decision" `Quick
+            (test_fusion_terminal_route_recovery Disabled_routes);
+          test_case "known invalid graph keeps its existing quarantine policy" `Quick
+            (test_fusion_terminal_route_recovery Invalid_routes) ] )
+    ; ( "Fusion terminal output", [
+          test_case "ordinary delayed receiver retry acknowledges Fusion without restarting" `Quick
+            (fusion_terminal_recovery ~delayed_ack:true Patchbay_signal.Fusion_settled);
+          test_case "settled reaches carry and Act and recovers both ACK boundaries" `Quick
+            (fusion_terminal_recovery Patchbay_signal.Fusion_settled);
+          test_case "degraded reaches carry and Act and recovers both ACK boundaries" `Quick
+            (fusion_terminal_recovery Patchbay_signal.Fusion_degraded);
+          test_case "an existing v1 terminal delivers its original result without invented provenance" `Quick
+            (fusion_terminal_recovery ~prior_v1:true Patchbay_signal.Fusion_degraded) ] )
     ; ( "joint Goal receivers", [ test_case "a rotated Goal survives both receiver acknowledgements" `Quick
             test_one_rotated_goal_row_reaches_both_receivers ] )
     ; ( "out.<output_id>",

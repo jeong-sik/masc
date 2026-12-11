@@ -20,6 +20,7 @@
   patchbay_code_obligation
   patchbay_goal_input
   patchbay_frozen_input
+  patchbay_fusion_wiring
   patchbay_engine)
  (libraries
   yojson
@@ -32,6 +33,7 @@
   masc.patchbay_task_input
   masc.masc_board
   masc.patchbay_stage
+  masc.fusion_core
   ; Goal ids in filters and gates follow the rule the Goal store uses.
   ; The rule has its own library so this one stays below the Goal library.
   masc.goal_id_rule

@@ -152,7 +152,7 @@ let test_a_new_join_keeps_the_slots_it_was_given () =
        (fun (id, spec) ->
          match spec with
          | `Join slots -> Some (FC.slug_to_string id, slots)
-         | `Gate _ | `Switch _ -> None)
+         | `Gate _ | `Switch _ | `Fusion_seat _ -> None)
        (stored doc).utilities)
 
 let test_a_card_that_only_sends_refuses_a_cable () =

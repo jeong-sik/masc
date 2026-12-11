@@ -1694,12 +1694,11 @@ let run_keepalive_unified_turn
         settlement.settled
       in
       let terminalize_completed_selection ~selection =
-        Keeper_registry_event_queue.terminalize_pending_turn_completed_result
-          ~base_path:ctx.config.base_path
-          meta_after_triage.name
-          ~applied_at:(Time_compat.now ())
-          ~selection
-        |> record_terminal_selection_result ~label:"turn completion" ~selection
+        match Stimulus_intake.complete_selected_source ~config:ctx.config
+                ~keeper_name:meta_after_triage.name ~selection with
+        | Ok None -> false
+        | Ok (Some result) -> record_terminal_selection_result ~label:"turn completion" ~selection (Ok result)
+        | Error _ as error -> record_terminal_selection_result ~label:"turn completion" ~selection error
       in
       let disposition =
         batch_disposition_of_cycle_outcome !cycle_outcome_ref

@@ -46,6 +46,7 @@ import {
 import './patchbay-stage.css'
 
 export interface PatchbayStageViewProps {
+  readonly fusionAvailable?: boolean
   /** The patch on the rack, as the reader has edited it. */
   readonly patch: PatchbayPatch | null
   /** True when `patch` is no longer the document the server laid out. */
@@ -80,6 +81,7 @@ const MODULE_TEMPLATES: readonly { readonly template: DockTemplate; readonly not
   { template: 'KEEPER', note: 'Keeper 한 명. 받은함으로 깨우고, 턴이 끝나면 알려요.' },
   { template: 'GROUP', note: '여러 Keeper 의 묶음. 쉬는 한 명이나 전체에게 보내요.' },
   { template: 'TOOL', note: '도구 호출이 성공하거나 실패했을 때 알려요.' },
+  { template: 'FUSION', note: '정책에 등록된 프리셋으로 심의를 요청하고 결과를 받습니다.' },
   { template: 'ADDON', note: '설치한 Add-on 의 산출물을 받고, 실행을 맡겨요.' },
   { template: 'UTILITY_JOIN', note: '여러 신호가 다 모이면 통과시켜요.' },
   { template: 'UTILITY_GATE', note: '조건이 맞을 때만 통과시켜요.' },
@@ -91,6 +93,7 @@ const TEMPLATE_LABEL: Readonly<Record<DockTemplate, string>> = {
   KEEPER: 'Keeper',
   GROUP: '그룹',
   GOAL: '목표',
+  FUSION: 'Fusion',
   TOOL: '도구',
   ADDON: 'Add-on',
   UTILITY_JOIN: '합류',
@@ -528,7 +531,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
           </button>
           ${drawerOpen && html`
             <div className="pb-stage-drawer" data-testid="pb-stage-templates" role="group" aria-label="꽂을 모듈 고르기">
-              ${MODULE_TEMPLATES.map((entry) => html`
+              ${MODULE_TEMPLATES.filter((entry) => entry.template !== 'FUSION' || props.fusionAvailable).map((entry) => html`
                 <button
                   key=${entry.template}
                   type="button"

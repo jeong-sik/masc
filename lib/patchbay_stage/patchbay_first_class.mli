@@ -50,6 +50,7 @@ val is_output_only_addr : module_addr -> bool
 type utility_kind =
   | Util_join of string list
   | Util_gate
+  | Util_fusion_seat
   | Util_switch of string list
 
 type out_port =

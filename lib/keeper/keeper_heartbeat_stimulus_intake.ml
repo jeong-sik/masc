@@ -921,6 +921,26 @@ let extended_source_scope admitted selection =
   let scope = source_scope selection in
   match admitted with None -> Some scope | Some current -> merge_source_scope current scope
 
+let fusion_selection_ready ~config ~keeper_name selection =
+  match Patchbay_runtime.fusion_selection ~config ~keeper_name selection with
+  | Ordinary_selection | Result_ready -> Ok true
+  | Result_unavailable -> Ok false
+  | Recipient_changed ->
+      Result.map (fun () -> false) (Keeper_registry_event_queue.ack_pending_result
+        ~base_path:config.Workspace_utils.base_path keeper_name ~selection)
+  | Result_consumed ->
+      (* The prior turn committed the private result but stopped before its
+         queue ACK. Complete that exact selection without replaying the turn. *)
+      Result.map (fun _ -> false) (Keeper_registry_event_queue.terminalize_pending_turn_completed_result
+        ~base_path:config.Workspace_utils.base_path keeper_name ~selection ~applied_at:(Time_compat.now ()))
+
+let complete_selected_source ~config ~keeper_name ~selection =
+  match Patchbay_runtime.fusion_selection ~config ~keeper_name selection with
+  | Ordinary_selection | Result_consumed ->
+      Result.map Option.some (Keeper_registry_event_queue.terminalize_pending_turn_completed_result
+        ~base_path:config.Workspace_utils.base_path keeper_name ~selection ~applied_at:(Time_compat.now ()))
+  | Result_ready | Result_unavailable | Recipient_changed -> Ok None
+
 let heartbeat_event_intake
       ~ctx
       ~meta_after_triage
@@ -975,6 +995,13 @@ let heartbeat_event_intake
                   ~base_path ~keeper_name batch resolution with
                 | Ok joined -> hitl_batch := Ok joined; true
                 | Error error -> hitl_batch := Error error; false)
+           | Keeper_event_queue.Schedule_due _ ->
+               (match fusion_selection_ready ~config:ctx.config ~keeper_name selection with
+                | Ok ready -> ready
+                | Error detail ->
+                    Log.Keeper.warn "could not retire a Fusion schedule keeper=%s occurrence=%s: %s"
+                      keeper_name selection.source.post_id detail;
+                    false)
            (* Every other kind is eligible here; the Connector snapshot
               below selects one readable conversation. A new kind is listed here on
               purpose, so whether it may share a batch is decided, not
@@ -983,7 +1010,6 @@ let heartbeat_event_intake
            | Keeper_event_queue.Board_attention _
            | Keeper_event_queue.Bootstrap
            | Keeper_event_queue.Fusion_completed _
-           | Keeper_event_queue.Schedule_due _
            | Keeper_event_queue.Connector_attention _
            | Keeper_event_queue.Ask_answered _
            | Keeper_event_queue.Completion_authority_rejected _

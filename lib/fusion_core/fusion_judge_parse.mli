@@ -53,6 +53,9 @@ val wire_decision_insufficient : string
 val wire_field_recommend_action : string
 val wire_field_recommend_rationale : string
 
+(** Encode a judge decision with the same named fields accepted by this codec. *)
+val decision_to_wire : Fusion_types.judge_decision -> Yojson.Safe.t
+
 (** [of_string]이 쓰는 typed field 정의에서 파생된 JSON output schema. *)
 val output_schema : Yojson.Safe.t
 

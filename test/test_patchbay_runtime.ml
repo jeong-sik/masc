@@ -38,7 +38,7 @@ let write_raw path content =
 let read_raw path =
   In_channel.with_open_bin path In_channel.input_all
 
-let with_workspace f =
+let with_workspace_env f =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = temp_dir () in
@@ -50,7 +50,10 @@ let with_workspace f =
       let config_root =
         Config_dir_resolver.config_root_path_for_base_path ~base_path
       in
-      f ~base_path ~config_root ~config)
+      f ~env ~base_path ~config_root ~config)
+
+let with_workspace f =
+  with_workspace_env (fun ~env:_ ~base_path ~config_root ~config -> f ~base_path ~config_root ~config)
 
 let json_member key = function
   | `Assoc fields -> (
@@ -939,7 +942,7 @@ let _every_fact_has_a_row : S.trigger_fact -> unit = function
   | S.Turn_closed | S.Task_submitted | S.Task_created | S.Task_transitioned _
   | S.Goal_phase_changed _ | S.Goal_criterion_reviewed
   | S.Verification_verdict _
-  | S.Addon_output_committed _ | S.Addon_action_completed _ | S.Group_all_idle
+  | S.Addon_output_committed _ | S.Addon_action_completed _ | S.Fusion_finished _ | S.Group_all_idle
   | S.Patch_stalled | S.Barrier_released ->
       ()
 
@@ -1005,6 +1008,10 @@ let test_every_fact_reads_as_work () =
       ; (S.Addon_action_completed { action_id = "lint" }, "task-42",
          [ (FC.Addon_output_ref, "run-1/inst-1:act:lint") ], None,
          "Add-on action lint finished for task-42." ^ look)
+      ; (S.Fusion_finished {result=Fusion_settled;subject=None}, "task-42",
+         [ (FC.Fusion_run_ref, "result-1") ], None, "Fusion settled for task-42." ^ look)
+      ; (S.Fusion_finished {result=Fusion_degraded;subject=None}, "task-42",
+         [ (FC.Fusion_run_ref, "result-2") ], None, "Fusion finished degraded for task-42." ^ look)
       ; (S.Group_all_idle, "builders", [], None,
          "Every Keeper in group builders is idle." ^ look)
       ; (S.Patch_stalled, "task-1", task, Some "ana",
@@ -1481,7 +1488,8 @@ let test_corrupt_state_refused_without_overwrite () =
           ( Patchbay_runtime.State_lock_failed | Patchbay_runtime.State_unreadable
           | Patchbay_runtime.State_unsaved | Patchbay_runtime.Task_input_unavailable
           | Patchbay_runtime.Routing_inputs_unavailable | Patchbay_runtime.Webhook_input_unavailable
-          | Patchbay_runtime.Terminal_routes_unavailable | Patchbay_runtime.Addon_output_unavailable ) as refusal;
+          | Patchbay_runtime.Terminal_routes_unavailable | Patchbay_runtime.Addon_output_unavailable
+          | Patchbay_runtime.Keeper_recipient_unavailable ) as refusal;
         _;
       } ->
       Alcotest.failf "expected state_malformed, got %s"
@@ -2526,6 +2534,332 @@ let crash_causal_turn base_path task_id =
       (* No switch finalizers, queue drain, or process-local continuation. *)
       Unix._exit 0))
 
+let fusion_fixture_result ~keeper operation = function
+  | Ok value -> value
+  | Error detail -> Alcotest.failf "%s for %s: %s" operation keeper detail
+
+let with_fusion_fixture_reader ~config ~env ~sw keeper_name f =
+  let module Registry = Masc.Keeper_registry.For_testing in
+  let module Intake = Masc.Keeper_heartbeat_stimulus_intake in
+  let ctx : _ Masc.Keeper_types_profile.context =
+    {config; agent_name="fusion-fixture"; sw; clock=Eio.Stdenv.clock env; proc_mgr=None; net=None;
+     publication_recovery_provider=Masc_test_deps.non_runtime_publication_recovery_provider} in
+  let meta = Masc_test_deps.meta_of_json_fixture (`Assoc ["name", `String keeper_name])
+    |> fusion_fixture_result ~keeper:keeper_name "read Keeper metadata" in
+  (* Register in the process doing the intake. Registration restores the
+     durable queue cell; authorization still comes from the account zone. *)
+  ignore (Registry.register ~base_path:config.base_path keeper_name meta);
+  Fun.protect ~finally:(fun () -> Registry.unregister ~base_path:config.base_path keeper_name) (fun () ->
+    let intake () =
+      let observed = Intake.heartbeat_event_intake ~ctx ~meta_after_triage:meta ~pending_board_events:[] in
+      match observed.event_queue_intake_error with
+      | Some reason -> Alcotest.failf "heartbeat intake for %s: %s" keeper_name (Intake.event_queue_intake_error_to_string reason)
+      | None -> Masc.Keeper_heartbeat_source_batch.selections observed.source_batch in
+    f intake)
+
+let test_fusion_return_preserves_visited_work work () =
+  let module R = Patchbay_fusion_receipt in
+  let module Host = Masc.Patchbay_fusion_host in
+  let module Intake = Masc.Keeper_heartbeat_stimulus_intake in
+  with_workspace_env @@ fun ~env ~base_path ~config_root ~config ->
+  Masc_test_deps.with_server_eio_ready @@ fun () ->
+  let prior = Eio_context.snapshot_state () in
+  let prior_clock = if Time_compat.has_clock () then Eio_context.get_clock_opt () else None in
+  Fun.protect ~finally:(fun () ->
+    Eio_context.restore_state prior;
+    match prior_clock with Some clock -> Time_compat.set_clock clock | None -> Time_compat.clear_clock ()) (fun () ->
+  Masc_test_deps.init_eio_clock env;
+  let keeper_name = "worker" in
+  ignore (Workspace.init config ~agent_name:(Some keeper_name));
+  Masc_test_rbac_fixture.with_fixture ~base_path
+    ~operator_keepers:[keeper_name; "observer"; "stall-reader"] @@ fun _ ->
+  Eio.Switch.run @@ fun sw ->
+  with_fusion_fixture_reader ~config ~env ~sw keeper_name @@ fun intake ->
+  let task = create_one config "a real independent submission" in
+  (match Workspace_task.claim_task_r config ~agent_name:keeper_name ~task_id:task ~auto_start:true () with
+   | Ok _ -> () | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error));
+  let goal,_,_ = Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "planner")
+      ~title:"independent measurement" ~measure:Goal_measure_fixture.measure ~procedure:"observe" () |> Result.get_ok in
+  ignore (Goal_store.flush_pending_events config |> Result.get_ok);
+  let cable id from target = Printf.sprintf
+      "[[cables]]\nid=%S\nfrom=%S\nto=%S\nwake=\"now\"\nexclude_actor=false\n" id from target in
+  let routes ~extra =
+    write_raw (Filename.concat (Patchbay_toml.patches_dir ~config_root) "fusion-return.toml")
+      ("[patch]\nname=\"Fusion return\"\ndescription=\"\"\nenabled=true\noperator_authority=true\n" ^
+       cable "deliberate" "keeper:worker.out.turn_closed" "fusion:review.in.deliberate" ^
+       cable "return" "fusion:review.out.degraded" "keeper:worker.in.inbox" ^
+       (if extra then
+          cable "new-return" "fusion:review.out.degraded" "keeper:worker.in.inbox" ^
+          cable "one-way" "fusion:review.out.degraded" "keeper:observer.in.inbox"
+        else "") ^
+       carry_cable ~id:"stalled" ~from:"keeper:worker.out.stalled" ~to_:"keeper:stall-reader.in.inbox") in
+  routes ~extra:false;
+  let masc_dir = Workspace.masc_dir config in
+  let requests () = R.request_ids ~masc_dir |> Result.get_ok in
+  let compute ~base_dir:_ ~sw:_ ~net:_ ~policy:_ ~invocation:_ =
+    Alcotest.fail "an empty turn must degrade before a model is called" in
+  let schedules_for keeper = read_schedules config |> List.filter (fun schedule ->
+    Schedule_payload_projection.wake_keeper_name schedule = Some keeper) in
+  let receipt schedule = Schedule_payload_projection.patchbay_wake_receipt schedule |> Result.get_ok |> Option.get in
+  let roots_after_close = ref [] in
+  let close ~number ~selected ~produce =
+    let before = requests () in
+    let turn = Ids.Turn_ref.make ~trace_id:"fusion-return" ~absolute_turn:number in
+    Host.For_testing.with_compute compute (fun () ->
+    with_installed_runtime ~config (fun () ->
+      Patchbay_runtime.with_turn_causality ~keeper_name (fun () ->
+        let started,block = Patchbay_runtime.on_keeper_turn_started_with_sources ~config ~keeper_name ~turn selected in
+        if selected <> [] then Alcotest.(check bool) "the selected Keeper sees its native degradation" true
+          (Option.fold ~none:false ~some:(fun text -> String_util.contains_substring text "empty_payload_refs") block);
+        (match produce with
+         | `None -> ()
+         | `Task -> submit_domain_task config ~keeper_name task
+         | `Measurement ->
+             ignore (Goal_measurement.record config ~goal_id:goal.id ~criterion_revision:goal.criterion_revision
+               ~observed_value:"observed" ~evidence:"note:new observation" ~actor:(Goal_event_row.Keeper keeper_name) |> Result.get_ok));
+        Alcotest.(check bool) "only a real domain commit creates new turn progress" (produce <> `None)
+          (Patchbay_runtime.turn_has_committed_progress started);
+        finish ~config keeper_name (Some Audit.Turn_substantive) started)));
+    List.iter (fun selection ->
+      match Intake.complete_selected_source ~config ~keeper_name ~selection |> Result.get_ok with
+      | Some _ -> () | None -> Alcotest.fail "the original Fusion selection was not consumed") selected;
+    let id = match List.filter (fun id -> not (List.mem id before)) (requests ()) with
+      | [id] -> id | _ -> Alcotest.fail "one real close must retain one new native Fusion request" in
+    let row = R.read_receipt ~masc_dir ~request_id:id |> Result.get_ok |> Option.get in
+    let original = Option.get row.source_event in
+    Alcotest.(check string) "the native request retains the actual closed turn" (Ids.Turn_ref.to_string turn) original.event_id;
+    Alcotest.(check bool) "close has no fabricated content reference" true (original.refs=[]);
+    roots_after_close := original.causes;
+    id in
+  let publish id =
+    Host.For_testing.with_compute compute (fun () ->
+      with_installed_runtime ~config (fun () -> Eio.Switch.run (fun sw ->
+        Host.For_testing.run_once ~config ~sw ~net:(Eio.Stdenv.net env) ~compute ~request_id:id |> Result.get_ok)));
+    Patchbay_runtime.retry_pending_deliveries ~config |> Result.get_ok;
+    let stored = Fusion_evidence_store.read_terminal ~masc_dir ~run_id:id () |> Result.get_ok in
+    Alcotest.(check bool) "the genuine native failure is retained" true
+      (stored.record.body=Fusion_evidence_store.Degraded_terminal Empty_payload_refs);
+    let row = R.read_receipt ~masc_dir ~request_id:id |> Result.get_ok |> Option.get in
+    Alcotest.(check bool) "routing acknowledges the original native terminal" true
+      (match row.phase with
+       | Emitted {port=Emit_degraded;_} -> true
+       | Emitted {port=Emit_settled;_} | Queued _ | Dispatched | Terminal_pending_emit _ -> false) in
+  let select schedule =
+    enqueue_causal_schedule ~base_path ~keeper_name schedule;
+    let selected = intake () in
+    Alcotest.(check int) "the real scheduled occurrence reaches Keeper intake" 1 (List.length selected);
+    selected in
+  let first = close ~number:1 ~selected:[] ~produce:`None in
+  publish first;
+  let first_schedule = match schedules_for keeper_name with [one] -> one | _ -> Alcotest.fail "first Fusion result did not wake its Keeper once" in
+  let first_receipt = receipt first_schedule in
+  let first_roots = Patchbay_engine.admitted_causes ~keeper_name ~active:true first_receipt in
+  let selected = select first_schedule in
+  if work = `New_route then routes ~extra:true;
+  let produce = match work with `Empty | `New_route -> `None | `Task -> `Task | `Measurement -> `Measurement in
+  let second = close ~number:2 ~selected ~produce in
+  let return_visit : S.cable_visit = {patch_id="fusion-return";cable_id="return";recipient=keeper_name} in
+  Alcotest.(check bool) "the close preserves every admitted root and its exact recipient visits" true
+    (List.for_all (fun root -> List.mem root !roots_after_close) first_roots);
+  Alcotest.(check bool) "only committed work adds an unvisited root to the close" (produce <> `None)
+    (List.exists (fun (root:S.causal_root) -> not (List.mem return_visit root.visits)) !roots_after_close);
+  publish second;
+  let expected_count = if work=`Empty then 1 else 2 in
+  Alcotest.(check int) "empty feedback stops but independent work or a new route still arrives" expected_count
+    (List.length (schedules_for keeper_name));
+  if work <> `Empty then begin
+    let next = schedules_for keeper_name |> List.find (fun schedule -> (receipt schedule).event.event_id=R.terminal_event_id second) in
+    let next_receipt = receipt next in
+    if work=`New_route then begin
+      Alcotest.(check string) "the old return is held while the distinct cable delivers" "new-return" next_receipt.primary.ref_cable_id;
+      Alcotest.(check int) "the old return is not smuggled in as another cable" 0 (List.length next_receipt.also_via);
+      Alcotest.(check int) "a one-way result still reaches another recipient" 1 (List.length (schedules_for "observer"))
+    end;
+    let third = close ~number:3 ~selected:(select next) ~produce:`None in
+    publish third;
+    Alcotest.(check int) "the next empty close cannot create another wake through either visited return" 2
+      (List.length (schedules_for keeper_name));
+    if work=`New_route then Alcotest.(check int) "another recipient's unvisited one-way path remains deliverable" 2
+      (List.length (schedules_for "observer"))
+  end;
+  let state = read_raw (Patchbay_runtime.state_file_path ~config_root) |> Yojson.Safe.from_string |> Patchbay_engine.state_of_yojson |> Result.get_ok in
+  Alcotest.(check bool) "no source is left spinning in the engine" true
+    (Option.is_none (Patchbay_engine.first_source state));
+  Alcotest.(check bool) "a returning result emits the Keeper's real stalled output" true
+    (Sys.file_exists (carry_path ~config_root "stall-reader"));
+  let before = schedules_for keeper_name |> List.length in
+  List.iter publish (requests ());
+  Alcotest.(check int) "recovery reuses the same retained results without another Keeper wake" before
+    (List.length (schedules_for keeper_name)))
+
+let read_selected_fusion base_path expected run_id =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Eio.Switch.run @@ fun sw ->
+  let config = Workspace_utils.default_config base_path in
+  let module Intake = Masc.Keeper_heartbeat_stimulus_intake in
+  let module Queue = Masc.Keeper_registry_event_queue in
+  let keeper_name = "active-reader" in
+  with_fusion_fixture_reader ~config ~env ~sw keeper_name @@ fun intake ->
+  let pending () = Queue.pending_selections_result ~base_path keeper_name
+      |> fusion_fixture_result ~keeper:keeper_name "read pending selections" in
+  let complete selection = Intake.complete_selected_source ~config ~keeper_name ~selection
+      |> fusion_fixture_result ~keeper:keeper_name "complete selected source" in
+  let ids rows = List.map (fun (row:Keeper_event_queue_state.pending_selection) -> row.source.post_id) rows in
+  let selected = intake () in
+  Alcotest.(check int) "one real schedule occurrence for the recipient" 1 (List.length selected);
+  let original = List.hd selected in
+  let context keeper sources =
+    Patchbay_runtime.on_keeper_turn_started_with_sources ~config ~keeper_name:keeper ~turn:(turn_ref keeper) sources in
+  let contains text key = Option.fold ~none:false ~some:(fun body -> String_util.contains_substring body key) text in
+  let check_visible label visible text =
+    Alcotest.(check bool) (label ^ " decision") visible (contains text expected);
+    Alcotest.(check bool) (label ^ " request ID") visible (contains text run_id);
+    Alcotest.(check bool) (label ^ " no source diagnostics") false (contains text "private-fusion-source") in
+  check_visible "an earlier independent turn" false (snd (context "active-reader" []));
+  check_visible "a different Keeper handed the selected occurrence" false (snd (context "outsider" selected));
+  let failed,view = context keeper_name selected in
+  check_visible "the original selected occurrence" true view;
+  finish ~config keeper_name (Some Audit.Turn_failed) failed;
+  let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+  let path = carry_path ~config_root keeper_name in
+  let backup = path ^ ".original" in
+  Unix.rename path backup;
+  Unix.mkdir path 0o700;
+  Fun.protect ~finally:(fun () -> Unix.rmdir path; Unix.rename backup path) (fun () ->
+    let unread,view = context keeper_name selected in
+    check_visible "carry read failed after this exact occurrence was admitted" false view;
+    finish ~config keeper_name (Some Audit.Turn_substantive) unread;
+    Alcotest.(check bool) "a turn that missed its private result cannot ACK its selection" true
+      (Option.is_none (complete original));
+    let independent : Keeper_event_queue.stimulus =
+      {post_id="independent-fusion-fixture"; payload=Bootstrap; urgency=Normal; arrived_at=t0} in
+    Queue.enqueue_durable_result ~base_path keeper_name independent
+    |> fusion_fixture_result ~keeper:keeper_name "enqueue independent work";
+    let other = intake () in
+    Alcotest.(check (list string)) "unrelated work can proceed while that result is unreadable"
+      [independent.post_id] (ids other);
+    (match complete (List.hd other) with
+     | Some (Queue.Turn_source_acked (Queue.Acked _)) -> ()
+     | Some (Queue.Turn_source_acked (Already_acked _ | Ack_committed_followup_failed _) | Turn_selection_withdrawn)
+     | None -> Alcotest.fail "the independent input was not acknowledged");
+    Alcotest.(check (list string)) "only the original occurrence remains pending" (ids selected) (ids (pending ())));
+  let original_bytes = read_raw path in
+  let doc = Yojson.Safe.from_string original_bytes in
+  let set_field key value json =
+    `Assoc ((key, value) :: List.remove_assoc key (Yojson.Safe.Util.to_assoc json)) in
+  let row = match json_list (json_member "items" doc) with
+    | [row] -> row
+    | _ -> Alcotest.fail "the active occurrence should own exactly one result grant" in
+  let primary = match json_list (json_member "cables" row) with
+    | [primary] -> primary
+    | _ -> Alcotest.fail "the active result should name its single cable" in
+  let held label rows =
+    write_raw path (Yojson.Safe.to_string (set_field "items" (`List rows) doc));
+    Alcotest.(check (list string)) (label ^ " cannot start a turn") [] (ids (intake ()));
+    Alcotest.(check bool) (label ^ " cannot settle the selection") true (Option.is_none (complete original));
+    Alcotest.(check (list string)) (label ^ " retains the original occurrence") (ids selected) (ids (pending ())) in
+  Fun.protect ~finally:(fun () -> write_raw path original_bytes) (fun () ->
+    held "same local cable in a different patch"
+      [set_field "cables" (`List [set_field "patch_id" (`String "another-patch") primary]) row];
+    held "different carrier event" [set_field "event_id" (`String "another-event") row];
+    held "different public references" [set_field "refs" (`List []) row];
+    held "unreadable carrier fact" [set_field "fact" (`String "unknown") row];
+    held "two copies claiming the same selection" [row; row]);
+  let recovered = intake () in
+  Alcotest.(check (list string)) "repair admits the same occurrence" (ids selected) (ids recovered);
+  let turn,received = context "active-reader" recovered in
+  check_visible "the repaired selection projects the result on its successful turn" true received;
+  finish ~config "active-reader" (Some Audit.Turn_substantive) turn;
+  check_visible "substantive turn acknowledged that grant" false (snd (context "active-reader" selected));
+  Alcotest.(check (list string)) "intake recovers the completed grant without offering another turn" [] (ids (intake ()));
+  Alcotest.(check (list string)) "the recovered completion consumes its original queue entry" [] (ids (pending ()));
+  let passive,received = context "carry-reader" [] in
+  check_visible "the selected carry recipient" true received;
+  finish ~config "carry-reader" (Some Audit.Turn_substantive) passive;
+  check_visible "carry consumption" false (snd (context "carry-reader" []))
+
+let test_fusion_result_reaches_only_selected_keepers () =
+  let module F = Patchbay_fusion_receipt in
+  let module Evidence = Fusion_evidence_store in
+  List.iter (fun settled -> with_workspace_env (fun ~env ~base_path ~config_root ~config ->
+    let masc_dir = Workspace.masc_dir config in
+    let origin = task_submitted ~event_id:"reviewed-input" ~task_id:"task-result" in
+    let revision = S.envelope_revision_digest origin in
+    let native = F.enqueue ~masc_dir ~patch_id:"input" ~cable_id:"deliberate" ~preset_slug:"review"
+      ~subject_key:origin.subject_key ~input_revision_digest:revision ~inputs:[] ~event:origin |> Result.get_ok |> Option.get in
+    ignore (Result.get_ok (F.acquire_dispatch ~masc_dir ~patch_id:native.patch_id ~cable_id:native.cable_id
+      ~preset_slug:native.preset_slug ~subject_key:native.subject_key ~input_revision_digest:revision));
+    let port,expected,stored = if settled then
+      let open Fusion_types in
+      let answer = "Keep the original conclusion." in
+      let synthesis = {consensus=[];contradictions=[];partial_coverage=[];unique_insights=[];
+        blind_spots=[];resolved_answer=answer; decision=Answer answer} in
+      let evidence : deliberation_evidence = {question="private-fusion-source question";
+        panel=[Answered {model="panel";answer="private-fusion-source panel answer";usage=zero_usage}];
+        judges=[Synthesized {role=Single;synthesis;usage=zero_usage}]; judge=Ok synthesis;
+        judge_usage=zero_usage; tool_trace=empty_tool_trace; seat_routes=[]} in
+      let _,stored = F.record_settled ~masc_dir ~request_id:native.request_id ~evidence |> Result.get_ok in
+      "settled",answer,stored
+    else
+      let _,stored = F.record_degraded ~masc_dir ~request_id:native.request_id
+        ~reason:(Evidence.Ref_resolution_failed {ref_kind="task";ref_id="private-fusion-source id";
+                 detail="private-fusion-source diagnostics"}) |> Result.get_ok in
+      "degraded","ref_resolution_failed",stored in
+    let from = "fusion:review.out." ^ port in
+    let active keeper = Printf.sprintf "[[cables]]\nid=%S\nfrom=%S\nto=%S\nwake=\"now\"\n"
+        keeper from ("keeper:" ^ keeper ^ ".in.inbox") in
+    write_carry_patch ~config_root ~name:"result" [active "active-reader"; active "reassigned-reader";
+      carry_cable ~id:"passive" ~from ~to_:"keeper:carry-reader.in.inbox"];
+    with_installed_runtime ~config (fun () -> Eio.Switch.run (fun sw ->
+      let compute ~base_dir:_ ~sw:_ ~net:_ ~policy:_ ~invocation:_ = Alcotest.fail "the persisted result was recomputed" in
+      let publish () = Masc.Patchbay_fusion_host.For_testing.run_once ~config ~sw ~net:(Eio.Stdenv.net env)
+          ~compute ~request_id:native.request_id |> Result.get_ok in
+      publish (); publish ()));
+    Alcotest.(check (list string)) "both configured active recipients got a schedule"
+      ["active-reader";"reassigned-reader"] (woken_keepers config);
+    List.iter (fun (schedule:Schedule_domain.schedule_request) ->
+      let payload = Schedule_domain.payload_to_yojson schedule.payload in
+      Alcotest.(check bool) "the shared schedule contains no private result" false
+        (String_util.contains_substring (Yojson.Safe.to_string payload) expected);
+      enqueue_causal_schedule ~base_path ~keeper_name:(payload |> json_member "body" |> json_member "keeper_name" |> json_string) schedule)
+      (read_schedules config);
+    let active_file = carry_path ~config_root "active-reader" in
+    Alcotest.(check int) "result bytes are published owner-only" 0o600 ((Unix.stat active_file).st_perm land 0o777);
+    Alcotest.(check bool) "the private receipt also excludes raw responses and diagnostics" false
+      (String_util.contains_substring (read_raw active_file) "private-fusion-source");
+    Masc_test_rbac_fixture.with_fixture ~base_path (fun accounts ->
+      Masc_test_rbac_fixture.create_person_keeper accounts ~owner:accounts.worker_user_id
+        ~keeper_id:"new-owner" ~engine_name:"carry-reader";
+      let _,view = Patchbay_runtime.on_keeper_turn_started ~config ~keeper_name:"carry-reader" ~turn:(turn_ref "carry-reader") in
+      Alcotest.(check bool) "the same name under another principal cannot consume the stored result" true (view=None);
+      let keeper_name = "reassigned-reader" in
+      Masc_test_rbac_fixture.create_person_keeper accounts ~owner:accounts.worker_user_id ~keeper_id:"replacement" ~engine_name:keeper_name;
+      Eio.Switch.run @@ fun sw ->
+      with_fusion_fixture_reader ~config ~env ~sw keeper_name @@ fun intake ->
+      let pending () = Masc.Keeper_registry_event_queue.pending_selections_result ~base_path keeper_name
+        |> fusion_fixture_result ~keeper:keeper_name "read reassigned Keeper queue" in
+      let old = pending () in
+      Alcotest.(check int) "the old principal's original occurrence exists" 1 (List.length old);
+      let _, view = Patchbay_runtime.on_keeper_turn_started_with_sources ~config ~keeper_name ~turn:(turn_ref keeper_name) old in
+      Alcotest.(check bool) "the reused name cannot read the prior principal's decision" true (view=None);
+      Alcotest.(check int) "the new owner is free of the old schedule" 0 (List.length (intake ()));
+      Alcotest.(check int) "a confirmed recipient change retires only the original occurrence" 0 (List.length (pending ())));
+    write_raw (carry_path ~config_root "outsider") (read_raw active_file);
+    let exe = Unix.realpath Sys.executable_name in
+    let child = Unix.create_process exe [|exe;"--read-selected-fusion";base_path;expected;native.request_id|]
+        Unix.stdin Unix.stdout Unix.stderr in
+    (match snd (Unix.waitpid [] child) with Unix.WEXITED 0 -> () | _ -> Alcotest.fail "Keeper restart lost or disclosed the decision");
+    write_carry_patch ~config_root ~name:"result" [carry_cable ~id:"forged" ~from ~to_:"keeper:forged-reader.in.inbox"];
+    let preset = FC.validate_slug "review" |> Result.get_ok in
+    let forged = Patchbay_producer.envelope (Fusion_finished {
+      event_id="unrelated-occurrence";preset;subject_key=origin.subject_key;
+      result=(if settled then S.Fusion_settled else S.Fusion_degraded);
+      subject_ref=None;output_ref={kind=FC.Fusion_run_ref;id=native.request_id;revision_digest=stored.revision_digest};causes=[]}) in
+    emit ~config ~now:t0 forged;
+    Alcotest.(check bool) "reusing a genuine pointer on an unrelated terminal grants no result" false
+      (Sys.file_exists (carry_path ~config_root "forged-reader")))) [true;false]
+
 let test_causal_revisions_survive_process_exit () =
   with_workspace @@ fun ~base_path ~config_root ~config ->
   let keeper_name = "worker" in
@@ -3168,6 +3502,7 @@ let test_task_outbox_after_engine_and_ack_failure () =
 let () =
   match Array.to_list Sys.argv with
   | [_; "--cut-after-group-reservation"; base_path] -> cut_after_group_wake_reservation base_path
+  | [_; "--read-selected-fusion"; base_path; expected; run_id] -> read_selected_fusion base_path expected run_id
   | [_; "--cut-idle-egress"; base_path; profile] ->
       cut_after_idle_egress ~recover_code:false ~profile_cut:(profile_cut_of_arg profile) base_path
   | [_; "--cut-recovered-idle-egress"; base_path; profile] ->
@@ -3255,6 +3590,16 @@ let () =
         ; Alcotest.test_case
             "live task_submitted and verdict producer heard at keeper and group"
             `Quick test_runtime_heard_at_keeper_and_group_jacks
+        ; Alcotest.test_case "a Fusion decision survives only in its selected Keeper contexts" `Quick
+            test_fusion_result_reaches_only_selected_keepers
+        ; Alcotest.test_case "native Fusion degradation cannot refresh an empty returning turn" `Quick
+            (test_fusion_return_preserves_visited_work `Empty)
+        ; Alcotest.test_case "a real Task submission permits one new Fusion return" `Quick
+            (test_fusion_return_preserves_visited_work `Task)
+        ; Alcotest.test_case "a real Goal measurement permits one new Fusion return" `Quick
+            (test_fusion_return_preserves_visited_work `Measurement)
+        ; Alcotest.test_case "a held Fusion return still crosses a new cable and a one-way recipient" `Quick
+            (test_fusion_return_preserves_visited_work `New_route)
         ; Alcotest.test_case
             "16-hex boot_nonce event_ids and group out.all_idle emission"
             `Quick test_boot_nonce_event_ids_and_group_all_idle

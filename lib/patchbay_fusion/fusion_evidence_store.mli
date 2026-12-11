@@ -46,6 +46,7 @@ type degrade_reason =
   | Panel_quorum_skipped of Fusion_types.skip_reason
   | Judge_failed_terminal of Fusion_types.judge_failure
   | Empty_payload_refs
+  | Invalid_seat_graph of string
   | Ref_resolution_failed of
       { ref_kind : string
       ; ref_id : string
@@ -123,3 +124,9 @@ val read_terminal :
   ?expected_digest:string ->
   unit ->
   (stored_evidence, string) result
+
+(** Open an immutable Patchbay result for an admitted receiver using the
+    digest from its delivery. The public answer and decision, or typed failure
+    cause, are the only fields selected from the evidence. *)
+val read_delivery_result :
+  masc_dir:string -> run_id:string -> expected_digest:string -> (Yojson.Safe.t, string) result

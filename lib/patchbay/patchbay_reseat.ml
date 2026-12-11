@@ -212,7 +212,7 @@ let utility swap (id, (spec : Patchbay_signal.utility_spec)) :
              branches)
       in
       ((id, `Switch branches), List.concat places)
-  | `Join _ as kept -> ((id, kept), [])
+  | (`Join _ | `Fusion_seat _) as kept -> ((id, kept), [])
 
 let cable swap (cable : Patchbay_signal.cable) =
   let when_, filter_left = filter swap cable.filter in

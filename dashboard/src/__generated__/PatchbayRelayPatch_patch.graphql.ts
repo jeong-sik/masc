@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<ccfe18c73bb7abe1a607445fc4047990>>
+ * @generated SignedSource<<3679eee7cba024114cc9a7e1767066fc>>
  * @lightSyntaxTransform
  */
 
@@ -11,7 +11,7 @@ import { ReaderInlineDataFragment } from 'relay-runtime';
 export type PatchbayCableGeometry = "FEEDBACK" | "FORWARD" | "INTRA_BAY" | "%future added value";
 export type PatchbayLaneArchetype = "GOAL" | "PIPELINE" | "SOLO" | "WATCH" | "%future added value";
 export type PatchbayModuleKind = "ADDON" | "BOARD" | "FUSION" | "GOAL" | "GROUP" | "KEEPER" | "TASKS" | "TOOL" | "UTILITY" | "VERIFIER" | "%future added value";
-export type PatchbayUtilityKind = "GATE" | "JOIN" | "SWITCH" | "%future added value";
+export type PatchbayUtilityKind = "FUSION_FINAL" | "FUSION_INPUT" | "FUSION_JUDGE" | "FUSION_OUTPUT" | "FUSION_PANEL" | "GATE" | "JOIN" | "SWITCH" | "%future added value";
 export type PatchbayWakeMode = "AT_TICK" | "CARRY" | "NOW" | "%future added value";
 import { FragmentRefs } from "relay-runtime";
 export type PatchbayRelayPatch_patch$data = {
@@ -75,6 +75,8 @@ export type PatchbayRelayPatch_patch$data = {
       readonly branch: string;
       readonly whenFilter: string;
     }>;
+    readonly fusionMember: string | null | undefined;
+    readonly fusionPreset: string | null | undefined;
     readonly gate: string | null | undefined;
     readonly id: string;
     readonly joinProgress: ReadonlyArray<{
@@ -98,6 +100,6 @@ const node: ReaderInlineDataFragment = {
   "name": "PatchbayRelayPatch_patch"
 };
 
-(node as any).hash = "dc8e72eee90ebfeb1d32bbad14fab577";
+(node as any).hash = "96b082e3dc187abcbce923f16dc67862";
 
 export default node;

@@ -95,6 +95,7 @@ type dispatched_effect =
       patch_id : string;
       authority : act_authority;
       preset : Patchbay_first_class.slug;
+      graph : Fusion_seat_graph.t option;
       subject_key : string;
       revision_digest : string;
       envelope : Patchbay_signal.trigger_envelope;
@@ -114,7 +115,7 @@ type delivery_target =
       authority : act_authority; run_id : string; installation_id : string;
       action_id : string; request_id : string; revision_digest : string;
     }
-  | Fusion of { authority : act_authority; preset : Patchbay_first_class.slug; revision_digest : string }
+  | Fusion of { authority : act_authority; preset : Patchbay_first_class.slug; graph : Fusion_seat_graph.t option; revision_digest : string }
 
 type delivery_status =
   | Ready
@@ -208,6 +209,7 @@ let subject_pointer (env : Patchbay_signal.trigger_envelope) =
       env.refs
   in
   match env.fact with
+  | Fusion_finished {subject;_} -> subject
   | Task_submitted | Task_created | Task_transitioned _ | Verification_verdict _ ->
       named ~kind:(Some Patchbay_first_class.Task_ref)
   | Goal_phase_changed _ | Goal_criterion_reviewed -> named ~kind:(Some Patchbay_first_class.Goal_ref)
@@ -231,7 +233,7 @@ let join_subject (env : Patchbay_signal.trigger_envelope) =
       (match pointed () with
        | Some subject -> subject
        | None -> Event_occurrence { event_id = env.event_id; subject_key = env.subject_key })
-  | Addon_output_committed _ | Addon_action_completed _
+  | Fusion_finished _ | Addon_output_committed _ | Addon_action_completed _
   | Patch_stalled | Barrier_released ->
       (match pointed () with
        | Some subject -> subject
@@ -336,7 +338,7 @@ let find_join_slots ~patches ~patch_id ~utility_id =
         else (
           match List.assoc_opt utility_id p.utilities with
           | Some (`Join slots) -> Some slots
-          | Some (`Gate _) | Some (`Switch _) | None -> scan_patches rest)
+          | Some (`Gate _) | Some (`Switch _) | Some (`Fusion_seat _) | None -> scan_patches rest)
   in
   scan_patches patches
 
@@ -513,7 +515,7 @@ let requested_output_envelope (event:Patchbay_signal.trigger_envelope) =
       Result.is_ok (Patchbay_first_class.validate_out_jack {owner=event.source;port=Out_addon_output output_id})
   | Tool_called _ | Tool_succeeded _ | Tool_failed _ | Turn_closed | Task_created | Task_submitted
   | Task_transitioned _ | Goal_phase_changed _ | Goal_criterion_reviewed | Verification_verdict _
-  | Addon_action_completed _ | Group_all_idle | Patch_stalled | Barrier_released -> false
+  | Addon_action_completed _ | Fusion_finished _ | Group_all_idle | Patch_stalled | Barrier_released -> false
 
 let addon_observation_checkpoint st ~instance_id = Code_map.find_opt instance_id st.addon_observations
 
@@ -720,7 +722,7 @@ let stage_deliveries ?goal_event ?(recipient_for = fun _ -> Public_input) ~now ~
                        action_id = r.action_id; request_id = r.request_id; revision_digest = r.revision_digest })
     | Trigger_fusion_deliberate r ->
         make ~primary:(cable r.patch_id r.cable_id) ~event:r.envelope
-          (Fusion { authority = r.authority; preset = r.preset; revision_digest = r.revision_digest })
+          (Fusion { authority = r.authority; preset = r.preset; graph = r.graph; revision_digest = r.revision_digest })
     | Enqueued_group_inbox _ | Emit_derived_trigger _ | Quorum_understaffed _ -> None
   in
   let stage (state, staged) action =
@@ -789,6 +791,7 @@ let is_patch_stalled_fact = function
   | Patchbay_signal.Verification_verdict _
   | Patchbay_signal.Addon_output_committed _
   | Patchbay_signal.Addon_action_completed _
+  | Patchbay_signal.Fusion_finished _
   | Patchbay_signal.Group_all_idle
   | Patchbay_signal.Barrier_released ->
       false
@@ -1049,7 +1052,7 @@ let goal_phase_of_input (env : Patchbay_signal.trigger_envelope) =
   | Goal_criterion_reviewed | Turn_closed | Task_created | Task_submitted
   | Task_transitioned _ | Tool_called _ | Tool_succeeded _ | Tool_failed _
   | Verification_verdict _ | Addon_output_committed _
-  | Addon_action_completed _ | Group_all_idle | Patch_stalled | Barrier_released -> None
+  | Fusion_finished _ | Addon_action_completed _ | Group_all_idle | Patch_stalled | Barrier_released -> None
 
 let stall_key ~patch_id ~cable_id ~target env =
   let channel =
@@ -1617,7 +1620,7 @@ let step_trigger ?(require_membership=(fun ~group_id:_ _ -> ())) ?(require_roste
         else
           let visited' = uid :: visited_utilities in
           match List.assoc_opt uid patch.utilities with
-          | None -> (st, [])
+          | None | Some (`Fusion_seat _) -> (st, [])
           | Some (`Gate cond) -> (
               match cable.to_jack.port with
               | Patchbay_first_class.In_utility_trigger ->
@@ -1869,6 +1872,8 @@ let step_trigger ?(require_membership=(fun ~group_id:_ _ -> ())) ?(require_roste
                           patch_id = patch.id;
                           authority = Operator_declared;
                           preset;
+                          graph = Patchbay_fusion_wiring.of_patch ~utilities:patch.utilities
+                            ~cables:patch.cables ~preset;
                           subject_key = env.subject_key;
                           revision_digest;
                           envelope = env;
@@ -2279,6 +2284,10 @@ let trigger_fact_to_yojson (f : Patchbay_signal.trigger_fact) : Yojson.Safe.t =
           ("kind", `String "addon_action_completed");
           ("action_id", `String action_id);
         ]
+  | Patchbay_signal.Fusion_finished {result;subject} ->
+      `Assoc ["kind",`String "fusion_finished";
+        "result",`String (match result with Fusion_settled -> "settled" | Fusion_degraded -> "degraded");
+        "subject",Option.fold ~none:`Null ~some:payload_ref_to_yojson subject]
   | Patchbay_signal.Group_all_idle ->
       `Assoc [ ("kind", `String "group_all_idle") ]
   | Patchbay_signal.Patch_stalled ->
@@ -2370,6 +2379,17 @@ let trigger_fact_of_yojson ~ctx j =
       in
       let+ action_id = require_non_blank_string ~ctx fields "action_id" in
       Patchbay_signal.Addon_action_completed { action_id }
+  | "fusion_finished" ->
+      let* () = check_allowed_fields ~ctx ~allowed:["kind";"result";"subject"] fields in
+      let* raw = require_string ~ctx fields "result" in
+      let* result = match raw with
+        | "settled" -> Ok Patchbay_signal.Fusion_settled
+        | "degraded" -> Ok Patchbay_signal.Fusion_degraded
+        | _ -> Error (ctx ^ ": unknown Fusion result") in
+      let* raw = require_field ~ctx fields "subject" in
+      let+ subject = match raw with `Null -> Ok None | raw ->
+        let+ pointer = payload_ref_of_yojson ~ctx:(ctx ^ ".subject") raw in Some pointer in
+      Patchbay_signal.Fusion_finished {result;subject}
   | "goal_criterion_reviewed" ->
       only_kind fields Patchbay_signal.Goal_criterion_reviewed
   | "group_all_idle" -> only_kind fields Patchbay_signal.Group_all_idle
@@ -2762,9 +2782,10 @@ let delivery_json (item : pending_delivery) =
     | Addon_act { authority = Operator_declared; run_id; installation_id; action_id; request_id; revision_digest } ->
         [ "kind", `String "addon_act"; "authority", `String "operator_declared"; "run_id", `String run_id; "installation_id", `String installation_id;
           "action_id", `String action_id; "request_id", `String request_id; "revision_digest", `String revision_digest ]
-    | Fusion { authority = Operator_declared; preset; revision_digest } ->
+    | Fusion { authority = Operator_declared; preset; graph; revision_digest } ->
         [ "kind", `String "fusion"; "authority", `String "operator_declared"; "preset", `String (Patchbay_first_class.slug_to_string preset);
           "revision_digest", `String revision_digest ]
+        @ Option.fold ~none:[] ~some:(fun graph -> ["graph", Fusion_seat_graph.to_yojson graph]) graph
   in
   `Assoc [ "id", `Int item.id; "planned_at", `Float item.planned_at; "primary", cable_ref_to_yojson item.primary;
            "event", envelope_to_yojson item.event; "target", `Assoc target; "status", status_json item.status ]
@@ -2843,11 +2864,14 @@ let delivery_of_json index json =
         let+ revision_digest = text "revision_digest" in
         Addon_act { authority; run_id; installation_id; action_id; request_id; revision_digest }
     | "fusion" ->
-        let* () = exact [ "authority"; "preset"; "revision_digest" ] in
+        let* () = exact [ "authority"; "preset"; "revision_digest"; "graph" ] in
         let* authority = authority () in
         let* preset = text "preset" in
         let* preset = Patchbay_first_class.validate_slug preset in
-        let+ revision_digest = text "revision_digest" in Fusion { authority; preset; revision_digest }
+        let* graph = match List.assoc_opt "graph" t with
+          | None -> Ok None
+          | Some raw -> Result.map Option.some (Fusion_seat_graph.of_yojson raw) in
+        let+ revision_digest = text "revision_digest" in Fusion { authority; preset; graph; revision_digest }
     | _ -> Error (ctx ^ ": unknown delivery target " ^ kind)
   in
   let* raw = require_field ~ctx f "status" in
@@ -3092,13 +3116,15 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
   let webhook = match st.last_webhook_receipt with
     | None -> []
     | Some digest -> ["last_webhook_receipt", `String digest] in
-  let action_terminals = match Code_map.bindings st.terminal_sources with
+  let terminals key accept = match Code_map.bindings st.terminal_sources
+      |> List.filter (fun (_,row) -> accept row.event) with
     | [] -> []
-    | rows -> ["addon_terminal_sources", `List (List.map terminal_source_to_yojson rows)] in
+    | rows -> [key, `List (List.map terminal_source_to_yojson rows)] in
   let observations = if Code_map.is_empty st.addon_observations then [] else
     ["addon_observations", `List (Code_map.bindings st.addon_observations |> List.map (fun (id,(seq,digest)) ->
        `Assoc ["instance",`String id;"sequence",`Int seq;"digest",`String digest]))] in
-  `Assoc (observations @ webhook @ action_terminals @
+  `Assoc (observations @ webhook @ terminals "addon_terminal_sources" Patchbay_signal.is_addon_action_terminal
+    @ terminals "fusion_sources" Patchbay_signal.is_fusion_terminal @
     [
       ("version", `Int state_version);
       ("next_seq", `Int st.next_seq);
@@ -3147,6 +3173,7 @@ let state_of_yojson j =
           "code_sources";
           "code_turns";
           "addon_terminal_sources";
+          "fusion_sources";
           "goal_inputs";
           "last_goal_event";
           "last_webhook_receipt";
@@ -3182,11 +3209,17 @@ let state_of_yojson j =
         let* digest = expect_json_string ~ctx:"last_webhook_receipt" value in
         if valid_receipt_digest digest then Ok (Some digest)
         else Error "last_webhook_receipt: invalid receipt digest" in
-  let* terminal_sources = match List.assoc_opt "addon_terminal_sources" fields with
+  let terminal_family ctx accept = match List.assoc_opt ctx fields with
     | None -> Ok Code_map.empty
     | Some (`List rows) ->
-        read_terminal_sources ~ctx:"addon_terminal_sources" ~accept:Patchbay_signal.is_addon_action_terminal rows
-    | Some _ -> Error "addon_terminal_sources: expected a list" in
+        read_terminal_sources ~ctx ~accept rows
+    | Some _ -> Error (ctx ^ ": expected a list") in
+  let* addon_sources = terminal_family "addon_terminal_sources" Patchbay_signal.is_addon_action_terminal in
+  let* fusion_sources = terminal_family "fusion_sources" Patchbay_signal.is_fusion_terminal in
+  let* terminal_sources = Code_map.fold (fun id row result ->
+    let* combined = result in
+    if Code_map.mem id combined then Error "terminal_sources: repeated event across producer families"
+    else Ok (Code_map.add id row combined)) fusion_sources (Ok addon_sources) in
   let* raw_turns = require_list ~ctx fields "code_turns" in
   let* code_turns = read_code_turns raw_turns in
   let* raw_closures = require_list ~ctx fields "code_sources" in
@@ -3312,6 +3345,12 @@ let state_of_yojson j =
       ~keep_value:(fun items -> items <> [])
       inboxes
   in
+  let* () =
+    if Delivery_map.exists (fun _ (source : pending_source) ->
+         Patchbay_signal.is_fusion_terminal source.envelope
+         && not (Code_map.mem source.envelope.event_id terminal_sources)) sources
+    then Error "fusion_sources: queued terminal has no producer custody"
+    else Ok () in
   let* () = Code_map.fold (fun _ row result ->
     let* () = result in
     let queued = Delivery_map.bindings sources |> List.filter (fun (_, (source:pending_source)) ->

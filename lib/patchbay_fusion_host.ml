@@ -273,10 +273,100 @@ type compute = base_dir:string -> sw:Eio.Switch.t -> net:Eio_context.eio_net ->
 
 let compute_key : compute Eio.Fiber.key = Eio.Fiber.create_key ()
 
+type graph_compute = base_dir:string -> sw:Eio.Switch.t -> net:Eio_context.eio_net ->
+  policy:Fusion_policy.t -> graph:Fusion_seat_graph.t -> invocation:R.patchbay_fusion_invocation ->
+  (Fusion_orchestrator.compute_outcome, Fusion_seat_graph.error) result
+
+let graph_compute_key : graph_compute Eio.Fiber.key = Eio.Fiber.create_key ()
+
+
+type terminal_receiver = {
+  receive : config:Workspace.config -> Patchbay_signal.trigger_envelope -> (bool,string) result;
+  forget : config:Workspace.config -> event_id:string -> (unit,string) result;
+  after_release : config:Workspace.config -> event_id:string -> (unit,string) result;
+}
+
+let terminal_receiver = Atomic.make {
+  receive=(fun ~config:_ _ -> Error "Fusion terminal receiver is not installed");
+  forget=(fun ~config:_ ~event_id:_ -> Error "Fusion terminal receiver is not installed");
+  after_release=(fun ~config:_ ~event_id:_ -> Error "Fusion terminal receiver is not installed");
+}
+let install_terminal_receiver ~receive ~forget ~after_release = Atomic.set terminal_receiver {receive;forget;after_release}
+let terminal_ack_key : (bool -> (unit,string) result) Eio.Fiber.key = Eio.Fiber.create_key ()
+let observe_terminal_ack acknowledged =
+  match Eio_guard.execution_context () with
+  | Non_eio -> Ok ()
+  | Eio_fiber ->
+      match Eio.Fiber.get terminal_ack_key with
+      | None -> Ok ()
+      | Some observe -> observe acknowledged
+
+let acknowledge_terminal ~config (event:Patchbay_signal.trigger_envelope) =
+  let* pointer = match event.refs with
+    | [pointer] when Patchbay_signal.is_fusion_terminal event
+                    && FC.equal_payload_ref_kind pointer.kind FC.Fusion_run_ref -> Ok pointer
+    | [] | [_] | _::_::_ -> Error "Fusion ACK requires one original terminal evidence reference" in
+  let request_id = pointer.id in
+  let* () = if event.event_id = R.terminal_event_id request_id then Ok ()
+    else Error "Fusion ACK has another terminal event identity" in
+  let masc_dir = Workspace.masc_dir config in
+  let validate_terminal () =
+    let* current = R.read_receipt ~masc_dir ~request_id in
+    let* row = Option.to_result ~none:"Fusion ACK receipt is absent" current in
+    let* preset = FC.validate_slug row.preset_slug in
+    let* () = if event.subject_key = row.subject_key && FC.equal_module_addr event.source (FC.Mod_fusion preset)
+      then Ok () else Error "Fusion ACK has another source or subject" in
+    let* port,digest = match row.phase with
+      | R.Terminal_pending_emit {port;evidence_revision_digest} | Emitted {port;evidence_revision_digest} ->
+          Ok (port,evidence_revision_digest)
+      | Queued _ | Dispatched -> Error "Fusion ACK precedes terminal evidence" in
+    let output = match port with R.Emit_settled -> FC.Out_fusion_settled | Emit_degraded -> FC.Out_fusion_degraded in
+    if pointer.revision_digest = digest && Patchbay_signal.out_port_matches_fact output event.fact
+    then Ok () else Error "Fusion ACK has another result or evidence revision" in
+  let commit () =
+    let* () = validate_terminal () in
+    let* _ = R.mark_emitted ~masc_dir ~request_id in
+    (Atomic.get terminal_receiver).forget ~config ~event_id:event.event_id in
+  let* claimed = R.with_run_claim ~masc_dir ~request_id commit in
+  match claimed with Some () | None -> Ok ()
+
+let publish_terminal ~config ~masc_dir ~request_id =
+  let receiver = Atomic.get terminal_receiver in
+  let* pending = R.recover_under_claim ~masc_dir ~request_id in
+  let* current = R.read_receipt ~masc_dir ~request_id in
+  match pending,current with
+  | None,Some {phase=R.Emitted _;_} ->
+      receiver.forget ~config ~event_id:(R.terminal_event_id request_id)
+  | None,Some {phase=R.Queued _;_} -> Ok ()
+  | Some terminal,Some row ->
+      let subject_ref = Option.bind row.source_event Patchbay_engine.subject_pointer in
+      let original_causes = Option.fold ~none:[] ~some:Patchbay_engine.roots_of_event row.source_event in
+      let* preset = FC.validate_slug row.preset_slug in
+      let result = match terminal.R.port with
+        | R.Emit_settled -> Patchbay_signal.Fusion_settled
+        | Emit_degraded -> Patchbay_signal.Fusion_degraded in
+      let event_id = R.terminal_event_id request_id in
+      let output_ref : FC.payload_ref = {kind=FC.Fusion_run_ref;id=request_id;
+        revision_digest=terminal.evidence_revision_digest} in
+      let event = Patchbay_producer.envelope (Patchbay_producer.Fusion_finished {
+        event_id;preset;subject_key=row.subject_key;result;
+        subject_ref;output_ref;
+        causes=Patchbay_signal.derived_output_causes ~parents:original_causes
+          ~event_id ~revision_digest:terminal.evidence_revision_digest}) in
+      let* acknowledged = receiver.receive ~config event in
+      let* () = observe_terminal_ack acknowledged in
+      if not acknowledged then Ok () else
+      let* _ = R.mark_emitted ~masc_dir ~request_id in
+      receiver.forget ~config ~event_id
+  | Some _,None -> Error ("Fusion terminal receipt disappeared: " ^ request_id)
+  | None,None -> Error ("Fusion terminal receipt disappeared: " ^ request_id)
+  | None,Some {phase=R.Dispatched | R.Terminal_pending_emit _;_} ->
+      Error ("Fusion terminal recovery returned no evidence: " ^ request_id)
+
 let run ~config ~sw ~net ~masc_dir ~compute ~request_id =
   let* held = R.with_run_claim ~masc_dir ~request_id (fun () ->
     let* current = R.read_receipt ~masc_dir ~request_id in
-    match current with
+    let* () = match current with
     | None -> Error ("native Fusion request disappeared: " ^ request_id)
     | Some {phase = R.Emitted _ | R.Terminal_pending_emit _; _} -> Ok ()
     | Some {phase=R.Dispatched; _} ->
@@ -294,9 +384,31 @@ let run ~config ~sw ~net ~masc_dir ~compute ~request_id =
              (match input with
               | Refused reason -> degraded reason
               | Invocation invocation ->
-                  (match compute ~base_dir:config.base_path ~sw ~net ~policy ~invocation with
-                   | Fusion_orchestrator.Compute_denied reason -> degraded (Evidence.Gate_denied reason)
-                   | Computed evidence ->
+                  let outcome =
+                    let selected = Result.bind (FC.validate_slug row.preset_slug)
+                        (Patchbay_fusion_wiring.lookup_profile ~policy) in
+                    match selected, row.graph with
+                    | Error detail, _ -> Error (Fusion_seat_graph.Profile_unavailable detail)
+                    | Ok None, Some _ ->
+                        Error (Fusion_seat_graph.Profile_unavailable ("unknown Fusion profile: " ^ row.preset_slug))
+                    | Ok resolved, graph ->
+                        let invocation = match resolved with
+                          | Some selected -> R.with_configured_preset invocation selected
+                          | None -> invocation in
+                        match graph with
+                        | None -> Ok (compute ~base_dir:config.base_path ~sw ~net ~policy ~invocation)
+                        | Some graph ->
+                            let compute_graph = Eio.Fiber.get graph_compute_key
+                              |> Option.value ~default:Fusion_orchestrator.compute_graph_for_patch in
+                            compute_graph ~base_dir:config.base_path ~sw ~net ~policy ~graph ~invocation in
+                  (match outcome with
+                   | Error (Fusion_seat_graph.Policy_denied reason)
+                   | Ok (Fusion_orchestrator.Compute_denied reason) -> degraded (Evidence.Gate_denied reason)
+                   | Error ((Profile_unavailable _ | Unknown_seat _ | Invalid_cable _ | Duplicate_cable _ | Cycle _
+                            | Missing_output | Multiple_outputs | Unreachable_output
+                            | Panel_results_mismatch _) as reason) ->
+                       degraded (Evidence.Invalid_seat_graph (Fusion_seat_graph.error_to_string reason))
+                   | Ok (Computed evidence) ->
                        (match evidence.Fusion_types.judge with
                         | Ok _ -> let+ _ = R.record_settled ~masc_dir ~request_id ~evidence in ()
                         | Error (Panels_unavailable reason) -> degraded (Evidence.Panel_quorum_skipped reason)
@@ -304,8 +416,16 @@ let run ~config ~sw ~net ~masc_dir ~compute ~request_id =
                                  | Parse_error _ | Unknown_route _ | Route_unavailable _ | Internal_error _) as why) ->
                             degraded (Evidence.Judge_failed_terminal why))))
          | R.Skip_already_emitted _ | R.Needs_signal_reemit _ | R.Interrupted_during_prior_run _ ->
-             Error ("native Fusion admission changed under its execution claim: " ^ request_id))) in
-  match held with Some () | None -> Ok ()
+             Error ("native Fusion admission changed under its execution claim: " ^ request_id)) in
+    publish_terminal ~config ~masc_dir ~request_id) in
+  match held with
+  | None -> Ok ()
+  | Some () ->
+      (* The last receiver may have completed while [receive] returned an
+         earlier snapshot. Its durable ACK is checked after the actual claim
+         release, including an ACK written by another process. No re-enqueue
+         or model invocation is needed, and a live publisher never blocks it. *)
+      (Atomic.get terminal_receiver).after_release ~config ~event_id:(R.terminal_event_id request_id)
 
 let wake ~config ~request_id =
   let context = Eio_guard.execution_context () in
@@ -330,16 +450,21 @@ let wake ~config ~request_id =
 
 type delivery = Pending of string | Terminal of string
 
-let offer ~config ~patch_id ~cable_id ~preset_slug ~revision_digest ~inputs event =
+let offer ?graph ~config ~patch_id ~cable_id ~preset_slug ~revision_digest ~inputs event =
+  let revision_digest = R.revision_for_wiring ~graph revision_digest in
   let masc_dir = Workspace.masc_dir config in
   let subject_key = event.Patchbay_signal.subject_key in
   let* request_id = R.make_request_id ~patch_id ~cable_id ~preset_slug ~subject_key
       ~input_revision_digest:revision_digest in
-  let* state = R.enqueue ~masc_dir ~patch_id ~cable_id ~preset_slug ~subject_key
+  let* state = R.enqueue_for_graph ~graph ~masc_dir ~patch_id ~cable_id ~preset_slug ~subject_key
       ~input_revision_digest:revision_digest ~inputs ~event in
   match state with
-  | Some {phase=R.Terminal_pending_emit _ | Emitted _; _} -> Ok (Terminal request_id)
-  | Some {phase=R.Queued _ | Dispatched; _} -> wake ~config ~request_id; Ok (Pending request_id)
+  | Some {phase=R.Emitted _; _} -> wake ~config ~request_id; Ok (Terminal request_id)
+  | Some {phase=R.Queued _ | Dispatched | Terminal_pending_emit _; _} ->
+      (* Keep the original engine obligation until the result has reached its
+         receivers. A failed first publication can then resume on normal retry. *)
+      wake ~config ~request_id;
+      Ok (Pending request_id)
   | None -> Ok (Pending request_id)
 
 let recover ~config =
@@ -350,13 +475,15 @@ let recover ~config =
     | request_id :: rest ->
         let failure = match R.read_receipt ~masc_dir ~request_id with
           | Error detail -> Some (Option.value ~default:detail failure)
-          | Ok (Some {phase=R.Queued _ | Dispatched; _}) -> wake ~config ~request_id; failure
-          | Ok (None | Some {phase=R.Terminal_pending_emit _ | Emitted _; _}) -> failure in
+          | Ok (Some _) -> wake ~config ~request_id; failure
+          | Ok None -> failure in
         next failure rest
   in next None ids
 
 module For_testing = struct
+  let with_terminal_ack observe f = Eio.Fiber.with_binding terminal_ack_key observe f
   let with_compute compute f = Eio.Fiber.with_binding compute_key compute f
+  let with_graph_compute compute f = Eio.Fiber.with_binding graph_compute_key compute f
 
   let run_once ~config ~sw ~net ~compute ~request_id =
     run ~config ~sw ~net ~masc_dir:(Workspace.masc_dir config) ~compute ~request_id

@@ -48,6 +48,8 @@ val equal_goal_phase : goal_phase -> goal_phase -> bool
 val goal_phase_to_string : goal_phase -> string
 val goal_phase_of_string : string -> goal_phase option
 
+type fusion_result = Fusion_settled | Fusion_degraded
+
 type trigger_fact =
   | Tool_called of { tool_name : string }
   | Tool_succeeded of { tool_name : string }
@@ -64,6 +66,7 @@ type trigger_fact =
     }
   | Addon_output_committed of { output_id : string }
   | Addon_action_completed of { action_id : string }
+  | Fusion_finished of { result : fusion_result; subject : Patchbay_first_class.payload_ref option }
   | Group_all_idle
   | Patch_stalled
   | Barrier_released
@@ -74,8 +77,9 @@ val trigger_fact_to_string : trigger_fact -> string
 
 val trigger_fact_of_string : string -> trigger_fact option
 (** Reads back a label {!trigger_fact_to_string} wrote. The label leaves out
-    a verdict's producer, so a verdict reads back with [producer = None]. Any
-    other string is [None]. *)
+    a verdict's producer and a Fusion result's typed subject, so these read
+    back with [None]. Durable envelopes use the full typed codec. Any other
+    string is [None]. *)
 
 type cable_visit = Patchbay_task_input.cable_visit = { patch_id : string; cable_id : string; recipient : string }
 type causal_root = Patchbay_task_input.causal_root = { root_event_id : string; revision_digest : string; visits : cable_visit list }
@@ -96,6 +100,7 @@ type trigger_envelope = {
 }
 
 val is_addon_action_terminal : trigger_envelope -> bool
+val is_fusion_terminal : trigger_envelope -> bool
 
 val is_native_terminal : trigger_envelope -> bool
 (** A native producer can retain this output until its downstream receivers acknowledge. *)
@@ -157,8 +162,22 @@ type insert_binding = {
   gate : gate_condition option;
 }
 
+type fusion_seat_role =
+  | Fusion_input | Fusion_panel of string | Fusion_first_judge of string
+  | Fusion_final_judge | Fusion_output
+
+type fusion_seat = private {
+  preset : Patchbay_first_class.slug;
+  node : Fusion_seat_graph.node;
+  role : fusion_seat_role;
+}
+
+val fusion_seat : preset:Patchbay_first_class.slug -> Fusion_seat_graph.node -> (fusion_seat, string) result
+val fusion_seat_fields : fusion_seat_role -> string * string option
+
 type utility_spec =
   [ `Join of string list
+  | `Fusion_seat of fusion_seat
   | `Gate of gate_condition
   | `Switch of (string * cable_filter) list
   ]

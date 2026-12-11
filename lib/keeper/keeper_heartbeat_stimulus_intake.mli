@@ -161,6 +161,12 @@ val observe_single_heartbeat_stimulus
   -> Keeper_event_queue.stimulus
   -> stimulus_intake_result
 
+val complete_selected_source :
+  config:Workspace_utils.config -> keeper_name:string -> selection:Keeper_event_queue_state.pending_selection ->
+  (Keeper_registry_event_queue.turn_ack_result option, string) result
+(** Complete the exact admitted source. A selected Fusion whose private result
+    was not consumed remains pending. *)
+
 val stimulus_ready_for_intake
   :  base_path:string
   -> Keeper_event_queue.stimulus

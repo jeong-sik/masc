@@ -587,7 +587,7 @@ let check_addressable_ports ~ctx id (spec : Patchbay_signal.utility_spec) =
                    port = Patchbay_first_class.In_utility_slot slot;
                  }))
           slots
-    | `Gate _ -> []
+    | `Gate _ | `Fusion_seat _ -> []
     | `Switch branches ->
         List.concat_map
           (fun (branch, _) ->
@@ -606,6 +606,42 @@ let check_addressable_ports ~ctx id (spec : Patchbay_signal.utility_spec) =
         (Invalid_schema
            (Printf.sprintf "%s: %s" ctx
               (Patchbay_first_class.jack_error_to_string first)))
+
+let parse_fusion_utility ~ctx ~kind entries =
+  let ( let* ) = Result.bind in
+  let field key =
+    match List.filter (fun (k, _) -> String.equal key k) entries with
+    | [] -> Ok None
+    | [ (_, v) ] -> Result.map Option.some (expect_string ~ctx:(ctx ^ "." ^ key) v)
+    | _ :: _ -> Error (Invalid_schema (ctx ^ ": duplicate " ^ key))
+  in
+  let required key =
+    let* value = field key in
+    match value with
+    | Some s when String.trim s <> "" -> Ok s
+    | Some _ | None -> Error (Invalid_schema (ctx ^ ": missing or blank " ^ key))
+  in
+  match List.find_opt (fun (k, _) -> not (List.mem k ["id"; "kind"; "preset"; "seat"])) entries with
+  | Some (k, _) -> Error (Invalid_schema (ctx ^ ": unexpected Fusion seat field " ^ k))
+  | None ->
+      let* id = required "id" in
+      let* _ = required "kind" in
+      let* raw_preset = required "preset" in
+      let* preset = map_schema_err ~ctx:(ctx ^ ".preset") (Patchbay_first_class.validate_slug raw_preset) in
+      let* seat = field "seat" in
+      let open Fusion_seat_graph in
+      let node = match kind, seat with
+        | "fusion_input", None -> Some Input
+        | "fusion_output", None -> Some Output
+        | "fusion_final", None -> Some (Seat (Judge_seat Single))
+        | "fusion_panel", Some who -> Some (Seat (Panel_seat who))
+        | "fusion_judge", Some who -> Some (Seat (Judge_seat (First who)))
+        | _ -> None in
+      match node with
+      | None -> Error (Invalid_schema (ctx ^ ": only named panels and first judges require seat"))
+      | Some node ->
+          let* binding = map_schema_err ~ctx (Patchbay_signal.fusion_seat ~preset node) in
+          Ok (id, `Fusion_seat binding)
 
 let parse_utility idx entries =
   let ctx = Printf.sprintf "[[utilities]][%d]" idx in
@@ -720,7 +756,15 @@ let parse_utility idx entries =
               (Invalid_schema
                  (Printf.sprintf "%s: unknown key '%s'" ctx unknown)))
   in
-  Result.bind (walk None None None None None entries) (fun (raw_id, spec) ->
+  let parsed =
+    match List.assoc_opt "kind" entries with
+    | None -> walk None None None None None entries
+    | Some raw -> Result.bind (expect_string ~ctx:(ctx ^ ".kind") raw) (function
+        | ("fusion_input" | "fusion_output" | "fusion_panel" | "fusion_judge" | "fusion_final") as kind ->
+            parse_fusion_utility ~ctx ~kind entries
+        | _ -> walk None None None None None entries)
+  in
+  Result.bind parsed (fun (raw_id, spec) ->
       match Patchbay_first_class.validate_slug raw_id with
       | Ok id -> check_addressable_ports ~ctx id spec
       | Error msg ->
@@ -1112,7 +1156,9 @@ let parse_toml ~id content =
                     let cables = Option.value cables ~default:[] in
                     let inserts = Option.value inserts ~default:[] in
                     let bays = Option.value bays ~default:[] in
-                    if inserts <> [] && not operator_authority then
+                    if Patchbay_fusion_wiring.presets ~utilities <> [] && not operator_authority then
+                      Error (Invalid_schema "Fusion seats require [patch].operator_authority = true")
+                    else if inserts <> [] && not operator_authority then
                       Error
                         (Invalid_schema
                            "patches declaring [[inserts]] must set [patch].operator_authority = true")
@@ -1127,7 +1173,9 @@ let parse_toml ~id content =
                     else
                       match
                         Result.bind (check_unique_insert_ids inserts) (fun () ->
-                            check_placed_utilities ~utilities ~mounted ~bays)
+                            Result.bind (check_placed_utilities ~utilities ~mounted ~bays) (fun () ->
+                              Result.map_error (fun msg -> Invalid_schema msg)
+                                (Patchbay_fusion_wiring.check ~utilities ~cables)))
                       with
                       | Error _ as err -> err
                       | Ok () -> (
@@ -1302,6 +1350,12 @@ let to_toml_string (doc : patch_doc) =
         (Printf.sprintf "\n[[utilities]]\nid = %s\n"
            (quote_toml_string (Patchbay_first_class.slug_to_string uid)));
       match spec with
+      | `Fusion_seat (seat : Patchbay_signal.fusion_seat) ->
+          let kind, member = Patchbay_signal.fusion_seat_fields seat.role in
+          Buffer.add_string buf (Printf.sprintf "kind = %s\npreset = %s\n"
+            (quote_toml_string kind) (quote_toml_string (Patchbay_first_class.slug_to_string seat.preset)));
+          Option.iter (fun who -> Buffer.add_string buf
+            (Printf.sprintf "seat = %s\n" (quote_toml_string who))) member
       | `Join slots ->
           Buffer.add_string buf
             (Printf.sprintf "kind = \"join\"\nslots = %s\n"
@@ -1377,11 +1431,13 @@ let auth_error_to_string = function
         id
 
 let is_protected (doc : patch_doc) =
-  doc.operator_authority || doc.inserts <> []
+  doc.operator_authority || doc.inserts <> [] || Patchbay_fusion_wiring.presets ~utilities:doc.utilities <> []
   || needs_operator_authority doc.cables
 
 let authorize_write ~caller ~existing ~(candidate : patch_doc) =
-  if candidate.inserts <> [] && not candidate.operator_authority then
+  if Patchbay_fusion_wiring.presets ~utilities:candidate.utilities <> [] && not candidate.operator_authority then
+    Error (Operator_authority_required "Fusion seats require operator_authority = true")
+  else if candidate.inserts <> [] && not candidate.operator_authority then
     Error
       (Operator_authority_required
          "patches declaring [[inserts]] must set operator_authority = true")

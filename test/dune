@@ -5612,7 +5612,8 @@
 (test
  (name test_patchbay_runtime)
  (modules test_patchbay_runtime)
- (libraries masc_test_deps masc.patchbay masc.patchbay_task_input masc.patchbay_stage masc_schedule goal_measure_fixture masc.patchbay_causes))
+ (libraries masc_test_deps masc.patchbay masc.patchbay_task_input masc.patchbay_stage masc_schedule
+  goal_measure_fixture masc.patchbay_causes masc.fusion_core masc.patchbay_fusion))
 
 
 (rule

@@ -1603,6 +1603,7 @@ enum PatchbayEngineRefusal {
   WEBHOOK_INPUT_UNAVAILABLE
   TERMINAL_ROUTES_UNAVAILABLE
   ADDON_OUTPUT_UNAVAILABLE
+  KEEPER_RECIPIENT_UNAVAILABLE
   STATE_LOCK_FAILED
   STATE_UNREADABLE
   STATE_MALFORMED
@@ -1971,6 +1972,8 @@ enum PatchbayUnresolvedStatus {
 type PatchbayUtility {
   id: String!
   kind: PatchbayUtilityKind!
+  fusionPreset: String
+  fusionMember: String
   slots: [String!]!
   gate: String
   branches: [PatchbaySwitchBranch!]!
@@ -1982,6 +1985,11 @@ enum PatchbayUtilityKind {
   JOIN
   GATE
   SWITCH
+  FUSION_INPUT
+  FUSION_PANEL
+  FUSION_JUDGE
+  FUSION_FINAL
+  FUSION_OUTPUT
 }
 
 enum PatchbayWakeMode {

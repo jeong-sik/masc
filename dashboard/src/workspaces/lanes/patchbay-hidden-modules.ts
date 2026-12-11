@@ -98,6 +98,8 @@ function kindLabel(addr: ParsedModuleAddr): string {
       return '그룹'
     case 'goal':
       return '목표'
+    case 'fusion':
+      return 'Fusion'
     case 'addon':
       return 'Add-on'
     case 'domain':
@@ -122,6 +124,7 @@ function nameOf(addr: ParsedModuleAddr, groupNameById: ReadonlyMap<string, strin
       return `${addr.installationId} (${addr.runId})`
     case 'domain':
       return domainSourceLabel(addr.source)
+    case 'fusion':
     case 'utility':
       return addr.id
     case 'tool':
@@ -148,6 +151,7 @@ export function moduleListItems(
     tool: 1,
     addon: 2,
     utility: 3,
+    fusion: 3,
     group: 4,
     keeper: 5,
   }

@@ -488,7 +488,7 @@ let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
   | FC.Mod_utility uid -> (
       match find_utility_decl ctx.utilities uid with
       | None -> []
-      | Some { kind = FC.Util_join _ | FC.Util_gate; _ } ->
+      | Some { kind = FC.Util_join _ | FC.Util_gate | FC.Util_fusion_seat; _ } ->
           [ opt FC.Out_utility_fire "통과 (fire)" ]
       | Some { kind = FC.Util_switch branches; _ } ->
           List.map
@@ -581,7 +581,7 @@ let candidate_in_options (ctx : patch_context) (addr : FC.module_addr) =
   | FC.Mod_utility uid -> (
       match find_utility_decl ctx.utilities uid with
       | None -> In_empty
-      | Some { kind = FC.Util_gate | FC.Util_switch _; _ } ->
+      | Some { kind = FC.Util_gate | FC.Util_switch _ | FC.Util_fusion_seat; _ } ->
           In_available
             {
               options = [ { key = "trigger"; label = "입력 (trigger)" } ];
@@ -661,7 +661,7 @@ let concrete_card_in_jacks (ctx : patch_context) (dst_addr : FC.module_addr) :
   | FC.Mod_utility uid -> (
       match find_utility_decl ctx.utilities uid with
       | None -> Card_in_finite []
-      | Some { kind = FC.Util_gate | FC.Util_switch _; _ } ->
+      | Some { kind = FC.Util_gate | FC.Util_switch _ | FC.Util_fusion_seat; _ } ->
           Card_in_finite
             [ { FC.target = dst_addr; FC.port = FC.In_utility_trigger } ]
       | Some { kind = FC.Util_join slots; _ } ->

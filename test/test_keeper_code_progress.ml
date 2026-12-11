@@ -162,7 +162,45 @@ let test_real_pr_only_provider () = with_repo @@ fun ~sw env root ->
   check bool "provider failure remains explicit" true (missing.unresolved <> [])
 
 let runtime_ok = function Ok value -> value | Error error -> fail (Patchbay_runtime.emit_error_to_string error)
-let test_subscribed_tool_observes_actual_git_before_close () = with_repo @@ fun ~sw env base_path ->
+
+type subscribed_output = Git_commits | Pull_publication
+
+let install_publication_fixture ~sw ~net ~clock ~base_path ~repository =
+  let repo_head refspec = match git repository ["rev-parse"; refspec] with
+    | [value] -> value | _ -> fail ("missing Git revision " ^ refspec) in
+  let head = repo_head "HEAD" and tree = repo_head "HEAD^{tree}" in
+  let scope = work head in
+  ignore (git repository ["remote"; "set-url"; "origin"; scope.head_repository_url]);
+  ignore (git repository ["remote"; "add"; "upstream"; scope.repository_url]);
+  let entry : Repo_manager_types.repository = {
+    id=scope.repository_id; name="repo"; url=scope.repository_url; local_path=repository;
+    aliases=[]; default_branch="main"; keepers=[]; status=Active; auto_sync=false;
+    sync_interval=0; created_at=0L; updated_at=0L } in
+  Repo_store.save_all ~base_path [entry] |> ok;
+  let published_at = ref None in
+  let server = Exact_output_fixture.start_server ~sw ~net ~clock
+      (Exact_output_fixture.Reply_with (fun _ _ ->
+        let nodes = match !published_at, pull_json head tree with
+          | None, _ -> []
+          | Some date, `Assoc fields ->
+              let fields = List.remove_assoc "updatedAt" (List.remove_assoc "createdAt" fields) in
+              [`Assoc (("createdAt", `String date) :: ("updatedAt", `String date) :: fields)]
+          | Some _, _ -> fail "fixture PR must be an object" in
+        `OK, Yojson.Safe.to_string (response nodes))) in
+  let github ~repository_id =
+    check string "reader selected the registered repository" scope.repository_id repository_id;
+    Ok { Lane_addon_records.owner="base"; name="repo"; post=(fun body ->
+      let* reply = Server_repository_pulls.default_http_post ~url:server.base_url
+          ~token:"fixture-only" ~body in
+      if reply.status = 200 then Ok (Yojson.Safe.from_string reply.body)
+      else Error "fixture PR reader rejected the request") } in
+  Code.install_pull_reader (fun ~config:_ -> Code.Read_pulls (Server_keeper_code_progress.read ~github));
+  Eio.Switch.on_release sw Server_keeper_code_progress.install;
+  (fun () ->
+    let time = Ptime.of_float_s (Time_compat.now ()) |> Option.get in
+    published_at := Some (Ptime.to_rfc3339 time))
+
+let test_subscribed_tool output () = with_repo @@ fun ~sw env base_path ->
   let config = Workspace.default_config base_path in
   ignore (Workspace.init config ~agent_name:None);
   let meta = Masc_test_deps.meta_of_json_fixture
@@ -176,6 +214,11 @@ let test_subscribed_tool_observes_actual_git_before_close () = with_repo @@ fun 
   ignore (git ~name:"fixture" repository ["commit";"-m";"baseline"]);
   ignore (git repository ["remote";"add";"origin";"https://github.com/example/ordinary-git-checkout"]);
   Server_keeper_code_progress.install ();
+  let publish, extra_cable = match output with
+    | Git_commits -> None, ""
+    | Pull_publication ->
+        Some (install_publication_fixture ~sw ~net:env#net ~clock:env#clock ~base_path ~repository),
+        "\n[[cables]]\nid=\"pr-review\"\nfrom=\"tool:fixture_execute.out.succeeded\"\nto=\"keeper:reviewer.in.inbox\"\nwake=\"now\"\nwhen=\"any\"\n" in
   let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
   let groups = Filename.concat config_root "groups" in
   let keepers = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
@@ -185,13 +228,16 @@ let test_subscribed_tool_observes_actual_git_before_close () = with_repo @@ fun 
     "[group]\nname=\"Builders\"\ndescription=\"\"\ninstructions=\"\"\ngoals=[]\n";
   Fs_compat.save_file (Filename.concat keepers "maker.toml")
     "[keeper]\nname=\"maker\"\ngroup=\"builders\"\ninstructions=\"fixture\"\n";
+  if Option.is_some publish then
+    Fs_compat.save_file (Filename.concat keepers "reviewer.toml")
+      "[keeper]\nname=\"reviewer\"\ninstructions=\"Review the recorded PR\"\n";
   let patches = Filename.concat config_root "patches" in
   Fs_compat.mkdir_p patches;
   Fs_compat.save_file (Filename.concat patches "code-tool.toml")
-    "[patch]\nname=\"code tool\"\nenabled=true\noperator_authority=false\n\n\
+    ("[patch]\nname=\"code tool\"\nenabled=true\noperator_authority=false\n\n\
      [[cables]]\nid=\"entry\"\nfrom=\"domain:tasks.out.task_submitted\"\nto=\"keeper:maker.in.inbox\"\nwake=\"now\"\nwhen=\"any\"\n\
      [[cables]]\nid=\"code\"\nfrom=\"tool:fixture_execute.out.succeeded\"\nto=\"keeper:downstream.in.inbox\"\nwake=\"carry\"\nwhen=\"any\"\n\n\
-     [[cables]]\nid=\"idle-code\"\nfrom=\"group:builders.out.all_idle\"\nto=\"keeper:idle-observer.in.inbox\"\nwake=\"carry\"\nwhen=\"any\"\n";
+     [[cables]]\nid=\"idle-code\"\nfrom=\"group:builders.out.all_idle\"\nto=\"keeper:idle-observer.in.inbox\"\nwake=\"carry\"\nwhen=\"any\"\n" ^ extra_cable);
   Patchbay_runtime.register_active_config config;
   Patchbay_runtime.install ();
   let previous_eio = Eio_context.snapshot_state () in
@@ -234,9 +280,39 @@ let test_subscribed_tool_observes_actual_git_before_close () = with_repo @@ fun 
     let await_count count =
       Eio.Time.with_timeout_exn env#clock 10. (fun () ->
         while List.length (read_rows ()) < count do Eio.Fiber.yield () done) in
+    let roots row = Yojson.Safe.Util.member "causes" row |> Patchbay_engine.causal_roots_of_yojson |> ok in
+    match publish with
+    | Some publish ->
+      let head () = git repository ["rev-parse"; "HEAD"] in
+      let original_head = head () in
+      let pull_id = "https://github.com/base/repo/pull/7" in
+      let is_pull (root:Patchbay_signal.causal_root) = root.root_event_id = pull_id in
+      call (fun () -> ());
+      await_count 1;
+      check bool "empty tool carries no PR result" false
+        (List.exists is_pull (roots (List.hd (read_rows ()))));
+      call publish;
+      await_count 2;
+      check (list string) "publication leaves Git completely unchanged" original_head (head ());
+      let received = List.filter is_pull (roots (List.nth (read_rows ()) 1)) in
+      let revision = match received with
+        | [root] -> root.revision_digest | _ -> fail "PR-only result missing from the downstream cable" in
+      let reviewer_received () =
+        let schedules = Schedule_store.read_state_result config |> Result.map_error Schedule_store.read_error_to_string |> ok in
+        List.exists (fun request -> match Schedule_payload_projection.patchbay_wake_receipt request |> ok with
+          | Some receipt when receipt.primary.ref_cable_id = "pr-review" ->
+              List.exists (fun (root:Patchbay_signal.causal_root) ->
+                is_pull root && root.revision_digest = revision) receipt.event.causes
+          | _ -> false) schedules.schedules in
+      Eio.Time.with_timeout_exn env#clock 10. (fun () ->
+        while not (reviewer_received ()) do Eio.Fiber.yield () done);
+      check int "PR-only work is delivered without a source hold" 0
+        (List.length (Patchbay_runtime.pending_code_sources ~config |> runtime_ok));
+      Patchbay_runtime.on_keeper_turn_finished_with ~config ~keeper_name:"maker" ~started:(Some started)
+        ~outcome:None ~publish:(Code.close_turn ~config observed)
+    | None ->
     call (fun () -> write_commit repository "first code output\n");
     await_count 1;
-    let roots row = Yojson.Safe.Util.member "causes" row |> Patchbay_engine.causal_roots_of_yojson |> ok in
     let first = List.hd (read_rows ()) |> roots in
     let tree = match git repository ["rev-parse";"HEAD^{tree}"] with [tree] -> tree | _ -> fail "tree" in
     check bool "downstream sees actual Git revision before any turn close" true
@@ -385,7 +461,8 @@ let test_recovered_idle_waits_for_the_same_commits_as_close () =
       (src |> member "required_measurements" |> to_list = [Patchbay_causes.Measurement.to_yojson measurement])) rows
 
 let () = Alcotest.run "Keeper code progress" ["outputs",[
-  test_case "subscribed tool sees code before close" `Quick test_subscribed_tool_observes_actual_git_before_close;
+  test_case "subscribed tool sees code before close" `Quick (test_subscribed_tool Git_commits);
+  test_case "PR-only work reaches the carry and the active review cable" `Quick (test_subscribed_tool Pull_publication);
   test_case "recovered idle waits for the close Task and Board commits" `Quick test_recovered_idle_waits_for_the_same_commits_as_close;
   test_case "durable unknown and atomic recovery" `Quick test_durable_obligation_and_atomic_discharge;
   test_case "real commit-only output" `Quick test_real_commit;

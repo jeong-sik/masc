@@ -827,18 +827,11 @@ let drag_source = function
       Some source
   | Drag_module_template _ -> None
 
-let schedule_id_of_module = function
-  | FC.Mod_schedule id -> Some id
-  | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
-  | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_addon _
-  | FC.Mod_tool _ | FC.Mod_utility _ ->
-      None
-
 let schedule_subject_is_visible (ctx : patch_context) subject =
   match drag_source subject with
   | None -> true
   | Some source -> (
-      match schedule_id_of_module source with
+      match FC.schedule_id_of_module_addr source with
       | None -> true
       | Some id ->
           List.mem id ctx.known_schedules

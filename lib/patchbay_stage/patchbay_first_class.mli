@@ -38,6 +38,9 @@ type module_addr =
 val module_addr_to_string : module_addr -> string
 val parse_module_addr : string -> (module_addr, string) result
 val equal_module_addr : module_addr -> module_addr -> bool
+
+val schedule_id_of_module_addr : module_addr -> string option
+(** The schedule id of a [Mod_schedule] address; [None] for every other module. *)
 val compare_module_addr : module_addr -> module_addr -> int
 
 type cycle_boundary =

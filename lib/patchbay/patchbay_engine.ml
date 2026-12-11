@@ -808,25 +808,8 @@ let is_patch_stalled_fact = function
       false
 
 (* The Keeper a schedule tick is for, or [None] for every other fact. *)
-let schedule_tick_keeper = function
-  | Patchbay_signal.Schedule_tick { keeper_name; _ } -> Some keeper_name
-  | Patchbay_signal.Tool_called _
-  | Patchbay_signal.Tool_succeeded _
-  | Patchbay_signal.Tool_failed _
-  | Patchbay_signal.Turn_closed
-  | Patchbay_signal.Task_submitted
-  | Patchbay_signal.Task_created
-  | Patchbay_signal.Task_transitioned _
-  | Patchbay_signal.Goal_phase_changed _
-  | Patchbay_signal.Goal_criterion_reviewed
-  | Patchbay_signal.Verification_verdict _
-  | Patchbay_signal.Addon_output_committed _
-  | Patchbay_signal.Addon_action_completed _
-  | Patchbay_signal.Fusion_finished _
-  | Patchbay_signal.Group_all_idle
-  | Patchbay_signal.Patch_stalled
-  | Patchbay_signal.Barrier_released ->
-      None
+let schedule_tick_keeper fact =
+  Option.map fst (Patchbay_signal.schedule_tick_of_fact fact)
 
 let is_keeper_inbox port =
   Patchbay_first_class.equal_in_port port Patchbay_first_class.In_keeper_inbox

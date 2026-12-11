@@ -895,9 +895,9 @@ let persist_carry_receipt ~config_root ~now ~keeper_name ?fusion_result
                 let entry : Yojson.Safe.t =
                   `Assoc
                     (Option.fold ~none:[] ~some:(fun value -> ["fusion_result", value]) fusion_result
-                     @ (match envelope.fact with
-                        | Schedule_tick { message; _ } -> [ "schedule_message", `String message ]
-                        | _ -> [])
+                     @ (match Patchbay_signal.schedule_tick_of_fact envelope.fact with
+                        | Some (_, message) -> [ "schedule_message", `String message ]
+                        | None -> [])
                      @ [ ("cable_id", `String cable_id)
                     ; ("cables", Patchbay_engine.wake_cables_to_yojson receipt)
                     ; ("causes", Patchbay_engine.causal_roots_to_yojson (Patchbay_engine.admitted_causes ~keeper_name ~active:false receipt))
@@ -1594,9 +1594,13 @@ let route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false) ?g
         | Some _ | None ->
             if Patchbay_signal.is_native_terminal envelope
             then refused Terminal_routes_unavailable error.detail else error) in
-  let schedule = match envelope.source, envelope.fact with
-    | Mod_schedule schedule_id, Schedule_tick _ -> Some (schedule_id, envelope.subject_key)
-    | _ -> None in
+  let schedule =
+    match
+      Patchbay_first_class.schedule_id_of_module_addr envelope.source,
+      Patchbay_signal.schedule_tick_of_fact envelope.fact
+    with
+    | Some schedule_id, Some _ -> Some (schedule_id, envelope.subject_key)
+    | Some _, None | None, (Some _ | None) -> None in
   (* A queued source or producer checkpoint commits its routing decision even
      when no cable is installed. A later patch cannot receive a replay. *)
   match enabled_patches, queued_source with

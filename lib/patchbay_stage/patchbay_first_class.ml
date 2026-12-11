@@ -169,6 +169,12 @@ let compare_module_addr a b =
 
 let equal_module_addr a b = Int.equal (compare_module_addr a b) 0
 
+let schedule_id_of_module_addr = function
+  | Mod_schedule id -> Some id
+  | Mod_keeper _ | Mod_group _ | Mod_goal _ | Mod_tasks | Mod_verifier
+  | Mod_fusion _ | Mod_board _ | Mod_addon _ | Mod_tool _ | Mod_utility _ ->
+      None
+
 let parse_module_addr raw =
   match split_once ':' raw with
   | None ->

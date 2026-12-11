@@ -93,6 +93,26 @@ type trigger_fact =
   | Patch_stalled
   | Barrier_released
 
+let schedule_tick_of_fact = function
+  | Schedule_tick { keeper_name; message } -> Some (keeper_name, message)
+  | Tool_called _
+  | Tool_succeeded _
+  | Tool_failed _
+  | Turn_closed
+  | Task_submitted
+  | Task_created
+  | Task_transitioned _
+  | Goal_phase_changed _
+  | Goal_criterion_reviewed
+  | Verification_verdict _
+  | Addon_output_committed _
+  | Addon_action_completed _
+  | Fusion_finished _
+  | Group_all_idle
+  | Patch_stalled
+  | Barrier_released ->
+      None
+
 let trigger_fact_to_string = function
   | Tool_called { tool_name } -> "tool_called:" ^ tool_name
   | Tool_succeeded { tool_name } -> "tool_succeeded:" ^ tool_name

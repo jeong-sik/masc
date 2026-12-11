@@ -72,6 +72,9 @@ type trigger_fact =
   | Patch_stalled
   | Barrier_released
 
+val schedule_tick_of_fact : trigger_fact -> (string * string) option
+(** [(keeper_name, message)] of a schedule tick; [None] for every other fact. *)
+
 val trigger_fact_to_string : trigger_fact -> string
 (** One label per fact for logs and projections; a tool, output or action
     name follows a [':']. *)

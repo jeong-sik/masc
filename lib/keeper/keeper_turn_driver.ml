@@ -2145,12 +2145,19 @@ let run_named
 	      (* The front this turn moved replaces the stored seed. A runtime's
 	         own stored refusal still stands beside it: the moved front can
 	         sit exactly where that runtime was refused. *)
-	      let refused_start =
+	      let refused_start, dropped =
 	        match carried_front_seed with
-	        | Some read -> (read ~runtime_id ~openings).Keeper_carried_front.refused_start
-	        | None -> None
+	        | Some read ->
+	          let stored = read ~runtime_id ~openings in
+	          ( stored.Keeper_carried_front.refused_start
+	          , List.filter
+	              (function
+	                | Keeper_carried_front.Dropped_refused_start _ -> true
+	                | Keeper_carried_front.Dropped_seed _ -> false)
+	              stored.dropped )
+	        | None -> None, []
 	      in
-	      { Keeper_carried_front.no_seed_read with seed = Some seed; refused_start }
+	      { Keeper_carried_front.no_seed_read with seed = Some seed; refused_start; dropped }
 	    | None ->
 	      (match carried_front_seed with
 	       | Some read -> read ~runtime_id ~openings

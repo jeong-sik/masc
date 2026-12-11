@@ -1,5 +1,4 @@
 open Alcotest
-open Turn_record
 
 module Server_keeper_turn_records = Masc.Server_keeper_turn_records
 
@@ -38,11 +37,8 @@ let test_storage_failure_is_not_empty_memory () =
     | Error _ -> ()
     | Ok _ -> fail "unreadable turn store became a successful empty page")
 
-module Turn_reads = Server_dashboard_http_keeper_turn_reads
-
 let () =
   Eio_main.run (fun _ ->
     run "Memory input storage boundary"
       ["recorded input", [
-        test_case "storage failure is not empty" `Quick test_storage_failure_is_not_empty_memory];
-       "exact original turn", []])
+        test_case "storage failure is not empty" `Quick test_storage_failure_is_not_empty_memory]])

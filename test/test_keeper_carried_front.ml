@@ -163,13 +163,12 @@ let test_a_tool_result_joining_the_front_atom_keeps_the_front () =
     (Front.for_history ~digest_at:(Window.atom_opening_digest later) s)
 ;;
 
-(* The drop is not an accident of the reading history's length: a floor
-   ([Empty_history] at a past-end position) names no front, so it falls as
-   [Front_atom_missing] on the very history it was measured on — every atom
-   of which the floor had skipped. Under the #39166 sentinel (an empty-string
-   digest) the same seed fell as [Front_message_differs] there, a reason that
-   reads as corrupted history. *)
-let test_a_floor_seed_drops_as_atom_missing_on_its_own_history () =
+(* An [Empty_history] seed opens at atom 0. One that names a later atom names
+   no front, so it falls as [Front_atom_missing] even on a history that holds
+   that many atoms. A record no longer makes such a seed: a floor is written as
+   [Floor] and dropped before it becomes one. This checks the guard in
+   [for_history] that keeps the seed type total. *)
+let test_an_empty_history_seed_past_atom_0_names_no_atom () =
   let history = exchanges 100 in
   let floor =
     { Front.first_atom = List.length history
@@ -177,7 +176,7 @@ let test_a_floor_seed_drops_as_atom_missing_on_its_own_history () =
     ; source = Front.Turn_record { turn = 2 }
     }
   in
-  check kept_or_dropped "a floor seed names no atom of its own history"
+  check kept_or_dropped "an empty-history seed past atom 0 names no atom"
     (Error Front.Front_atom_missing)
     (Front.for_history ~digest_at:(Window.atom_opening_digest history) floor)
 ;;
@@ -519,8 +518,8 @@ let () =
             test_the_composer_is_read_from_the_execution_kind
         ; test_case "a seed read reports each failure once" `Quick
             test_a_seed_read_reports_each_failure_once
-        ; test_case "a floor seed drops as atom missing on its own history" `Quick
-            test_a_floor_seed_drops_as_atom_missing_on_its_own_history
+        ; test_case "an empty-history seed past atom 0 names no atom" `Quick
+            test_an_empty_history_seed_past_atom_0_names_no_atom
         ] )
     ; ( "recorded front"
       , [ test_case "observe names the front by its message" `Quick

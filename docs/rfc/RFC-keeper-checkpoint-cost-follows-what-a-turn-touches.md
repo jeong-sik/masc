@@ -307,9 +307,13 @@ anchor 는 위치가 아니라 이름이다(RFC-compaction-anchor-names-a-turn-a
     - floor(#39013)는 atom 이 있는 이력에서 atom 을 하나도 싣지 않은 응답이다. 지금은 `Empty_history` 에 끝 너머 위치를 붙여 적는다. 이것을 `Floor` 로 적는다. `Empty_history` 는 이력에 atom 이 없을 때만 쓴다.
   - 저장된 seed 와 거절된 시작점은 메시지 번호를 든다. seed 를 읽는 함수(`seed_reader`)가 손에 든 이력의 여는 메시지 목록(`openings`)을 받는다. 그 자리에서 번호를 atom 으로 바꾸며 증인을 확인한다. 이것이 저장된 위치를 메모리 위치로 바꾸는 유일한 자리다.
     - `for_history` 가 아니라 읽는 자리에서 바꾸는 까닭: ACP 는 `for_history` 앞에서 기록된 seed 의 `first_atom` 을 옮겨 간 위치와 견준다(`keeper_acp_runtime.ml`). 거절된 시작점도 `for_history` 를 지나지 않고 쓰인다.
-    - 번호가 이력의 여는 메시지가 아니면 `Front_atom_missing`, 증인이 다르면 `Front_message_differs` 로 버린다. 버린 기록은 seed 를 남기지 않고 경고 줄 하나를 남긴다.
+    - 번호가 이력의 여는 메시지가 아니면 `Front_atom_missing`, 증인이 다르면 `Front_message_differs` 로 버린다. `Floor` 는 `Front_atom_missing` 으로 버린다. 버린 seed 는 WARN 한 줄, 버린 거절된 시작점은 INFO 한 줄을 남긴다.
+    - ACP 는 버린 seed 를 seed 없음으로 보고, 자기 ledger 가 옮긴 위치(`moved_to`)에서 시작한다. 전에는 floor seed 가 `moved_to` 보다 뒤라서 남았다가 `for_history` 에서 버려져, seed 없이 시작했다.
   - 메모리의 seed, ledger, 그 밖의 위치는 S3c2 까지 atom 을 쓴다. 그래서 바꾸는 자리는 창을 적을 때(`observe`, ledger 의 응답 기록)와 seed 를 읽을 때 둘뿐이다. S3c2 가 메모리 위치를 메시지 번호로 바꾸면 두 자리의 변환이 사라진다.
-  - TUI 와 대시보드는 `보낸 atom 수 / 전체 atom 수` 대신 보낸 atom 수와 앞 메시지 번호를 보여 준다.
+  - TUI 는 `보낸 atom 수 / 전체 atom 수` 대신 보낸 atom 수와 앞 메시지 번호를 보여 준다. 대시보드는 새 모양을 디코드하지만 창을 그리지 않는다.
+- S3c2 가 함께 풀 것(S3c1 리뷰).
+  - 메시지 번호는 요청 목록의 자리로 센다. Claude Code 와 Codex lane 은 저장된 이력 앞에 task reference 메시지를 하나 붙일 수 있다(`keeper_claude_code_runtime.ml`, `keeper_codex_runtime.ml`). 그러면 번호가 저장된 이력보다 하나 크다. 지금은 task reference 가 Resume 에만 붙고 Resume 은 시작 범위를 고르지 않아 이 경우가 없다. 생겨도 증인이 달라 seed 를 버린다. S3c2 는 꼬리를 이 번호로 읽기 전에 저장된 이력 기준으로 센다.
+  - ledger 의 `Carried_atoms` 는 digest 만 든다. 응답 기록은 같은 `openings` 에서 증인을 다시 구한다. ledger 위치가 메시지 번호가 되면 `Carried_atoms` 가 증인을 들어 이 재계산이 사라진다.
 - S3c1 의 hard cut 은 #51625 와 같은 절차다. 업그레이드 때 각 Keeper 의 `turn-records` 저장소를 비운다.
   - 비우지 않으면 옛 행은 decode 되지 않는다. `Turn_record.of_json` 은 모르는 키와 빠진 키를 거절한다.
   - 업그레이드 전 turn 의 요청 관찰(요청 크기, 창, 값)이 대시보드, TUI, GraphQL 에서 사라진다. autonomous turn 이력, context observation 의 지난 값, 지난 실행의 도구 결과 원문 조회(`server_keeper_tool_result.ml`)도 사라진다.

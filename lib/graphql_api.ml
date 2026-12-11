@@ -9515,8 +9515,9 @@ let runtime_defaults_snapshot_typ =
 (*                                                                           *)
 (* What the Runtime screen reads from [/api/v1/runtime/resolved]: each       *)
 (* runtime's credential, admission and standing, and the lanes. The REST     *)
-(* document and this one are built from the same [Runtime_resolved_view]     *)
-(* pieces.                                                                   *)
+(* builder reads each runtime's fields from                                  *)
+(* [Runtime_resolved_view.runtime_of] and its lanes from the same            *)
+(* [Runtime_dispatch_lanes].                                                 *)
 (* ------------------------------------------------------------------------- *)
 
 let runtime_transport_name = function
@@ -14123,7 +14124,8 @@ let schema : ctx Schema.schema =
           | Error msg -> Error msg
           | Ok live ->
               (* Reads the runtime snapshot and the quota cells held in
-                 memory, and the Keeper names the registry lists. *)
+                 memory, and lists the keeper directory, as the REST
+                 builder does. *)
               Ok
                 { rr_generated_at = Masc_domain.now_iso ()
                 ; rr_view =

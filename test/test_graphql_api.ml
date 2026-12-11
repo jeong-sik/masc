@@ -1955,9 +1955,6 @@ let test_cache_stats_union_and_fail_closed () =
     (legacy_stats |> member "entries_truncated_to" |> to_int)
     (live_stats |> member "entriesTruncatedTo" |> to_int)
 
-(* 17a. Query.skills answers with one of the two catalog members. Which one
-       depends on whether this process has published a snapshot for the
-       workspace, so the test selects both and checks the answer is a member. *)
 (* Query.runtimeResolved renders the loaded runtime state typed: the same
    runtimes, default route and lanes the view reads, a transport and a
    credential state per runtime, and a standing that names a state. *)
@@ -2033,6 +2030,9 @@ let test_runtime_resolved_query () =
       Alcotest.(check (option string)) "defaultRoute is the loaded default"
         (Some "rr_claude.sonnet")
         (resolved |> member "defaultRoute" |> to_string_option);
+      Alcotest.(check (option string)) "defaultRuntime is the loaded default"
+        (Some "rr_claude.sonnet")
+        (resolved |> member "defaultRuntime" |> member "runtimeId" |> to_string_option);
       let runtimes = resolved |> member "runtimes" |> to_list in
       Alcotest.(check (list string)) "runtimes are the loaded ones, in order"
         (List.map
@@ -2082,6 +2082,9 @@ let test_runtime_resolved_query () =
            (fun l -> l |> member "runtimeIds" |> to_list |> List.map to_string = [ "rr_codex.sol" ])
            lanes))
 
+(* 17a. Query.skills answers with one of the two catalog members. Which one
+       depends on whether this process has published a snapshot for the
+       workspace, so the test selects both and checks the answer is a member. *)
 let test_skills_query () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let query =

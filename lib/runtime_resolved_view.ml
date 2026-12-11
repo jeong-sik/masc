@@ -15,6 +15,7 @@ type runtime =
   ; supports_image_input : bool
   ; supports_image_output : bool
   ; standing : Runtime_standing.standing
+  ; last_answered : Runtime_candidate_backpressure.answered option
   ; admission : Runtime_admission.t option
   }
 
@@ -33,22 +34,18 @@ type t =
   ; media : Runtime_schema.media_overrides
   }
 
-let standing_of_runtime ~now (rt : Runtime_instance.t) =
-  Runtime_standing.runtime
-    ~now
-    ~rest_sec:Keeper_turn_driver.rate_limit_rest_sec
-    (Runtime_standing.read_scope
-       ~now
-       ~key_missing:
-         (Runtime_credential_state.key_missing (Runtime_credential_state.of_runtime rt))
-       ~scope:(Runtime_instance.quota_scope_of_runtime rt))
-    rt.candidate_backpressure
-;;
-
 let runtime_of ~now (rt : Runtime_instance.t) : runtime =
   let media_caps = Runtime_instance.effective_media_capabilities rt in
-  let standing, (_ : Runtime_candidate_backpressure.answered option) =
-    standing_of_runtime ~now rt
+  let credential_state = Runtime_credential_state.of_runtime rt in
+  let standing, last_answered =
+    Runtime_standing.runtime
+      ~now
+      ~rest_sec:Keeper_turn_driver.rate_limit_rest_sec
+      (Runtime_standing.read_scope
+         ~now
+         ~key_missing:(Runtime_credential_state.key_missing credential_state)
+         ~scope:(Runtime_instance.quota_scope_of_runtime rt))
+      rt.candidate_backpressure
   in
   { runtime_id = rt.id
   ; provider = rt.provider.display_name
@@ -61,12 +58,13 @@ let runtime_of ~now (rt : Runtime_instance.t) : runtime =
        | Runtime_schema.Http _ -> Http
        | Runtime_schema.Cli _ -> Cli)
   ; is_local = Runtime_instance.is_local_runtime rt
-  ; credential_state = Runtime_credential_state.of_runtime rt
+  ; credential_state
   ; supports_image_input =
       Llm_provider.Capabilities.supports_image_input_of_media media_caps
   ; supports_image_output =
       Llm_provider.Capabilities.supports_image_output_of_media media_caps
   ; standing
+  ; last_answered
   ; admission = Runtime_admission.of_runtime rt
   }
 ;;

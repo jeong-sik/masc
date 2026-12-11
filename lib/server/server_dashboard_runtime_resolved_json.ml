@@ -130,19 +130,18 @@ let runtime_resolution_json ~purpose ~now (rt : Runtime_instance.t) : Yojson.Saf
      It reads the cell, window and refusal table again, so a write between
      the two reads can leave the fields above one observation behind it.
      Those fields move out in a later layer of the RFC (A1). *)
-  let standing, last_answered = Runtime_resolved_view.standing_of_runtime ~now rt in
+  let view = Runtime_resolved_view.runtime_of ~now rt in
   let evidence_fields =
     match purpose with
-    | Read -> [ "last_success", Runtime_standing.answered_to_json last_answered ]
+    | Read ->
+      [ ( "last_success"
+        , Runtime_standing.answered_to_json view.Runtime_resolved_view.last_answered )
+      ]
     | Standing_comparison -> []
   in
   let media_caps = Runtime_instance.effective_media_capabilities rt in
-  let supports_image_input =
-    Llm_provider.Capabilities.supports_image_input_of_media media_caps
-  in
-  let supports_image_output =
-    Llm_provider.Capabilities.supports_image_output_of_media media_caps
-  in
+  let supports_image_input = view.Runtime_resolved_view.supports_image_input in
+  let supports_image_output = view.Runtime_resolved_view.supports_image_output in
   let capabilities_json =
     `Assoc
       [ "supports_image_input", `Bool supports_image_input
@@ -157,12 +156,12 @@ let runtime_resolution_json ~purpose ~now (rt : Runtime_instance.t) : Yojson.Saf
   in
   `Assoc
     ([ "id", `String rt.id
-    ; "provider", `String rt.provider.display_name
+    ; "provider", `String view.Runtime_resolved_view.provider
       (* The [providers.<id>] table this binding belongs to. The display name
          above is prose; an editor that opens the provider's table needs the
          key. *)
-    ; "provider_id", `String rt.provider.id
-    ; "model", `String rt.model.api_name
+    ; "provider_id", `String view.Runtime_resolved_view.provider_id
+    ; "model", `String view.Runtime_resolved_view.model
     ; "supports_image_input", `Bool supports_image_input
     ; "supports_image_output", `Bool supports_image_output
     ; "vision_input", `Bool supports_image_input
@@ -202,12 +201,13 @@ let runtime_resolution_json ~purpose ~now (rt : Runtime_instance.t) : Yojson.Saf
          Actual client results remain the execution evidence. Surfacing
          admitted effort belongs to the detail view. *)
     ; ( "declared_reasoning_effort"
-      , match rt.model.reasoning_effort with
-        | Some effort -> `String (Llm_provider.Reasoning_effort.to_string effort)
+      , match view.Runtime_resolved_view.declared_reasoning_effort with
+        | Some effort -> `String effort
         | None -> `Null )
-    ; "is_local", `Bool (Runtime_instance.is_local_runtime rt)
+    ; "is_local", `Bool view.Runtime_resolved_view.is_local
     ; "is_default", `Bool rt.binding.is_default
-    ; "credential_state", `String (Runtime_credential_state.to_wire (Runtime_credential_state.of_runtime rt))
+    ; ( "credential_state"
+      , `String (Runtime_credential_state.to_wire view.Runtime_resolved_view.credential_state) )
     ; "quota_rest", quota_rest
     ; ( "credential_refused_at"
       , match credential_refused_at with Some t -> `Float t | None -> `Null )
@@ -215,7 +215,7 @@ let runtime_resolution_json ~purpose ~now (rt : Runtime_instance.t) : Yojson.Saf
     ; ( "rate_limit_resets_at"
       , match rate_limit_resets_at with Some t -> `Float t | None -> `Null )
     ; "failed_attempt", runtime_failed_attempt_json observed
-    ; "standing", Runtime_standing.to_json standing
+    ; "standing", Runtime_standing.to_json view.Runtime_resolved_view.standing
     ]
     @ evidence_fields)
 ;;

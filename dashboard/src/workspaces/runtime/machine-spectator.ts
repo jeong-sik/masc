@@ -10,7 +10,8 @@ import { isObserverInstance, OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout }
 import { isSseResponse, readSse, scheduleSseRetry } from '../../lib/sse-reader'
 import { isJsonRecord } from '../../lib/wire-decode'
 import {
-  decodeActionFeed, decodeSeat, isSeatChange, screenFit, seatLine, SHOWN_ACTIONS, type ActionFeed, type Seat,
+  decodeActionFeed, decodeMachineSound, decodeSeat, isSeatChange, readWav, screenFit, seatLine, SHOWN_ACTIONS,
+  wavChannel, type ActionFeed, type MachineSound, type Seat, type WavClip,
 } from './machine-spectator-facts'
 
 export const machineStreamSources = [
@@ -22,9 +23,12 @@ export type MachineStreamSource = typeof machineStreamSources[number]
 
 type DisplayedFrame = 'empty' | 'live' | 'retained'
 
+// The change count and incarnation a frame was published under.
+type Mark = { readonly count: number; readonly incarnation: string }
+
 type Frame =
   | { readonly kind: 'no_machine'; readonly feed: ActionFeed }
-  | { readonly kind: 'changed'; readonly feed: ActionFeed }
+  | { readonly kind: 'changed'; readonly feed: ActionFeed; readonly mark: Mark; readonly sound: MachineSound }
 
 // A frame event names the screen's PNG blob and size; it carries no pixels.
 function decodeFrame(value: unknown, source: MachineStreamSource): Frame {
@@ -35,7 +39,10 @@ function decodeFrame(value: unknown, source: MachineStreamSource): Frame {
     if (state === 'changed' && typeof count === 'number' && Number.isSafeInteger(count) && count >= 0
       && typeof incarnation === 'string' && incarnation.length > 0 && isJsonRecord(screen)
       && screen.format === 'png' && isJsonRecord(screen.png)) {
-      return { kind: state, feed: decodeActionFeed(value.activity) }
+      return {
+        kind: state, feed: decodeActionFeed(value.activity), mark: { count, incarnation },
+        sound: decodeMachineSound(value.sound),
+      }
     }
   }
   throw new Error('머신 화면 응답을 읽을 수 없습니다.')
@@ -55,6 +62,38 @@ async function readPicture(source: MachineStreamSource, signal: AbortSignal): Pr
   if (picture.type !== 'image/png') throw new Error('머신 화면 그림이 PNG가 아닙니다.')
   return createImageBitmap(picture)
 }
+
+const machineSoundPath = '/api/v1/lane-addons/live/sound.wav?'
+
+type ClipRead =
+  | { readonly kind: 'clip'; readonly clip: WavClip }
+  | { readonly kind: 'none' }
+  | { readonly kind: 'failed' }
+
+// The clip one mark's moves made (RFC "The DOS and MSX viewers play the
+// sound each move made", 5.4). The route answers only the mark asked for.
+// Two answers leave nothing to play and nothing to report: 409 means the
+// machine has moved on and the newer frame's event follows, and 404 means
+// the mark's latest observation kept no sound (a re-observed tail can be
+// silent).
+async function readClip(source: MachineStreamSource, mark: Mark, signal: AbortSignal): Promise<ClipRead> {
+  const query = new URLSearchParams({
+    source_kind: source.captureKind, incarnation: mark.incarnation, change_count: String(mark.count),
+  })
+  const response = await fetch(resolveWorkspaceUrl(machineSoundPath + query.toString()), {
+    signal, credentials: 'same-origin', cache: 'no-store',
+  })
+  if (response.status === 409 || response.status === 404) return { kind: 'none' }
+  if (!response.ok || response.headers.get('content-type') !== 'audio/wav') return { kind: 'failed' }
+  const clip = readWav(await response.arrayBuffer())
+  return clip.ok ? { kind: 'clip', clip: clip.value } : { kind: 'failed' }
+}
+
+type SoundSwitch = 'off' | 'on' | 'stalled'
+
+const SOUND_UNREADABLE = '소리 정보를 읽지 못했습니다.'
+const SOUND_FAILED = '소리를 받지 못했습니다.'
+const SOUND_UNSUPPORTED = '이 브라우저에서는 소리를 낼 수 없습니다.'
 
 function drawFrame(canvas: HTMLCanvasElement, bitmap: ImageBitmap) {
   const { width, height } = bitmap
@@ -116,6 +155,15 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
   // The width the frame is drawn at now; see [screenFit].
   const shownWidth = useRef(0)
   const inFlight = useRef<string | null>(null)
+  // Sound starts off and stays off until its button is pressed: with it off
+  // there is no AudioContext and no clip is read.
+  const [soundSwitch, setSoundSwitch] = useState<SoundSwitch>('off')
+  const [soundNote, setSoundNote] = useState('')
+  const audio = useRef<AudioContext | null>(null)
+  const clipNode = useRef<AudioBufferSourceNode | null>(null)
+  const clipTurn = useRef(0)
+  const clipRead = useRef<AbortController | null>(null)
+  const clipMark = useRef<string | null>(null)
   const unsent = useRef<string[]>([])
   const reportInput = (line: string) => setInputStatus(unsent.current.length === 0
     ? line
@@ -176,6 +224,96 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
     }
   }
 
+  const followAudio = (context: AudioContext) => {
+    if (audio.current === context) setSoundSwitch(context.state === 'running' ? 'on' : 'stalled')
+  }
+  const stopClip = () => {
+    clipTurn.current += 1
+    clipRead.current?.abort()
+    clipRead.current = null
+    clipNode.current?.stop()
+    clipNode.current = null
+  }
+  const closeAudio = () => {
+    stopClip()
+    const context = audio.current
+    audio.current = null
+    clipMark.current = null
+    if (context !== null) {
+      context.onstatechange = null
+      void context.close().catch(() => {})
+    }
+  }
+  // Only this button's click makes and resumes the AudioContext: a browser
+  // starts audio only inside a user gesture, and a click on the screen or a
+  // key is a move, not a request for sound.
+  const toggleSound = () => {
+    if (audio.current !== null) {
+      closeAudio()
+      setSoundSwitch('off')
+      setSoundNote('')
+      return
+    }
+    let context: AudioContext
+    try {
+      context = new AudioContext()
+    } catch {
+      setSoundNote(SOUND_UNSUPPORTED)
+      return
+    }
+    audio.current = context
+    context.onstatechange = () => followAudio(context)
+    setSoundSwitch('on')
+    setSoundNote('')
+    void context.resume().then(() => followAudio(context), () => followAudio(context))
+  }
+  // A context the browser stopped is resumed only from this click, never by itself.
+  const resumeSound = () => {
+    const context = audio.current
+    if (context !== null) void context.resume().then(() => followAudio(context), () => followAudio(context))
+  }
+  // The newest clip plays and stops the one before; an older read that ends
+  // later is dropped. A mark already asked for is not asked again, so a
+  // reconnect that resends the current frame does not play it twice.
+  const playClip = (from: MachineStreamSource, mark: Mark, signal: AbortSignal) => {
+    const context = audio.current
+    const key = mark.incarnation + '#' + mark.count
+    if (context === null || context.state !== 'running' || clipMark.current === key) return
+    clipMark.current = key
+    clipRead.current?.abort()
+    const turn = ++clipTurn.current
+    const reading = new AbortController()
+    clipRead.current = reading
+    const stop = () => reading.abort()
+    signal.addEventListener('abort', stop, { once: true })
+    const newest = () => turn === clipTurn.current && audio.current === context
+    void readClip(from, mark, reading.signal).then((read) => {
+      if (!newest()) return
+      clipRead.current = null
+      switch (read.kind) {
+        case 'none':
+          return
+        case 'failed':
+          setSoundNote(SOUND_FAILED)
+          return
+        case 'clip': {
+          if (read.clip.samples === 0) return
+          const buffer = context.createBuffer(1, read.clip.samples, read.clip.rate)
+          buffer.getChannelData(0).set(wavChannel(read.clip))
+          const node = context.createBufferSource()
+          node.buffer = buffer
+          node.connect(context.destination)
+          clipNode.current?.stop()
+          clipNode.current = node
+          node.onended = () => { if (clipNode.current === node) clipNode.current = null }
+          node.start()
+        }
+      }
+    }).catch(() => {
+      if (newest() && !reading.signal.aborted) setSoundNote(SOUND_FAILED)
+    }).finally(() => signal.removeEventListener('abort', stop))
+  }
+
   const releaseController = () => {
     if (displayedFrame.peek() !== 'empty') {
       void sendInput('/api/v1/dos/pass', {}, '컨트롤러 놓기').then(() => readSeat())
@@ -184,7 +322,10 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
 
   useEffect(() => {
     mounted.current = true
-    return () => { mounted.current = false }
+    return () => {
+      mounted.current = false
+      closeAudio()
+    }
   }, [])
 
   useEffect(() => {
@@ -235,6 +376,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
         if (ownerDocument.fullscreenElement === screen) void ownerDocument.exitFullscreen?.().catch(() => {})
       }
       displayedFrame.value = 'empty'
+      stopClip()
       setFeed({ kind: 'none' })
       seatReads.current += 1
       setSeat({ kind: 'unread' })
@@ -318,6 +460,14 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
               clearFrame()
               setStatus('화면을 읽지 못했습니다.')
             })
+            // The clip follows the picture with its own read and never holds
+            // the picture back. A newer frame without a clip cuts the clip
+            // before it, so only the newest move sounds. A note about one
+            // frame's sound gives way to the next frame's.
+            setSoundNote((note) => frame.sound.kind === 'unreadable' ? SOUND_UNREADABLE
+              : note === SOUND_UNSUPPORTED ? note : '')
+            if (frame.sound.kind === 'clip') playClip(source, frame.mark, signal)
+            else stopClip()
           }
         }, { signal, idleTimeoutMs: readObserverIdleTimeout(response.headers) })
       } catch {
@@ -351,6 +501,14 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
             background: canPress ? 'var(--ok)' : hasFrame ? 'var(--warn)' : 'var(--fg-3)',
           }} />
           <span role="status" style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>${status}</span>
+        </span>
+        <span style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)' }}>
+          <button type="button" className="btn-ghost" aria-pressed=${soundSwitch !== 'off'}
+            onClick=${toggleSound}>소리 켜기</button>
+          ${soundSwitch === 'stalled' && html`
+            <button type="button" className="btn-ghost" onClick=${resumeSound}>소리가 멈췄어요 · 다시 켜기</button>
+          `}
+          ${soundNote !== '' && html`<span style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>${soundNote}</span>`}
         </span>
         ${hasFrame && typeof canvas.current?.requestFullscreen === 'function' && html`
           <button type="button" className="btn-ghost" onClick=${() => {

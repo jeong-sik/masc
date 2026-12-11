@@ -133,7 +133,8 @@
 }
 
 /* The arrow: a shaft, the word for what the cables are doing, and a shaft that ends in the head. Cables a
-   signal has passed draw a solid arrow; cables still waiting for one, or unable to carry one, a dashed one. */
+   signal has passed draw a solid arrow; cables still waiting for one, or unable to carry one, a dashed one.
+   A patch that is switched off draws the second shaft alone. */
 .ln-flow-hop {
   display: inline-flex;
   align-items: center;
@@ -165,7 +166,8 @@
   transform: rotate(45deg);
 }
 
-.ln-flow-hop[data-state="standby"] { color: var(--fg-3); }
+.ln-flow-hop[data-state="standby"],
+.ln-flow-hop[data-state="off"] { color: var(--fg-3); }
 .ln-flow-hop[data-state="live"] { color: var(--info-fg, var(--fg-1)); }
 .ln-flow-hop[data-state="silent"],
 .ln-flow-hop[data-state="stalled"] { color: var(--warn-fg); }

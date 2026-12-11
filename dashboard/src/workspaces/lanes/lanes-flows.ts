@@ -28,7 +28,7 @@ import {
   type PatchbaySnapshot,
   type PatchbayUtility,
 } from './patchbay-model'
-import { drawnCableStates, jackRingsFor, readPatchStatus, type PatchStatusParts } from './patchbay-rack-status'
+import { drawnCableState, jackRingsFor, readPatchStatus, type PatchStatusParts } from './patchbay-rack-status'
 
 /** What a module on a flow's stage shows beside its name. */
 export type FlowStationLamp =
@@ -199,21 +199,20 @@ function rowOf(
   gateContext: GateEvalContext,
 ): FlowRow {
   const utilById = new Map(patch.utilities.map((u) => [u.id, u]))
-  const states = drawnCableStates(
-    patch.cables,
-    {
-      utilities: patch.utilities,
-      gateContext,
-      groups: input.snapshot.groups,
-      nowSec: input.nowSec,
-      // Each saved patch answers for its own cables' jacks, as the rack's patch list reads them.
-      producedByJack: jackRingsFor(input.snapshot.outJacks, patch.cables),
-    },
-    new Set(),
-  )
+  const drawContext = {
+    utilities: patch.utilities,
+    gateContext,
+    groups: input.snapshot.groups,
+    nowSec: input.nowSec,
+    // Each saved patch answers for its own cables' jacks, as the rack's patch list reads them.
+    producedByJack: jackRingsFor(input.snapshot.outJacks, patch.cables),
+  }
+  // Each cable with the state the rack draws it in. The arrows read the pairs, the status sentence the map.
+  const drawn = patch.cables.map((cable) => ({ cable, state: drawnCableState(cable, drawContext, false).flowState }))
+  const states = new Map(drawn.map(({ cable, state }) => [cable.id, state]))
   const hops = patch.layout === undefined
     ? null
-    : readFlowHops({ layout: patch.layout, cables: patch.cables, states, nowSec: input.nowSec })
+    : readFlowHops({ layout: patch.layout, cables: drawn, enabled: patch.enabled, nowSec: input.nowSec })
   const stages: FlowStage[] = (hops?.stages ?? []).map(({ bay, arrival }) => ({
     key: bay.bayId,
     arrival,

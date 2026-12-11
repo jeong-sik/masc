@@ -3,11 +3,12 @@
  * stages are doing, and what the cables that do not run to the next stage are doing.
  *
  * A cable's place comes from the server's layout (`layout.cables`: the stage it leaves and the stage it
- * reaches), never from a jack's name. Its state is the one the rack draws it in (`drawnCableStates`), and
- * several cables read as one state by the order a rack chip uses (`chipFlowState`). So an arrow on the list
- * and the cables on the rack never say two things.
+ * reaches), never from a jack's name. Its state is the one the rack draws it in, and several cables read as
+ * one state by the order a rack chip uses (`chipFlowState`): an arrow says what a rack chip standing for the
+ * same cables says.
  *
- * Every cable of the patch lands in exactly one reading: the arrival of one stage, or one side group.
+ * Each entry of the patch's cable list is counted in exactly one reading: the arrival of one stage, or one
+ * side group.
  */
 
 import {
@@ -20,12 +21,27 @@ import {
 } from './patchbay-model'
 import { chipFlowState } from './patchbay-rack-status'
 
+/** A cable with the state the rack draws it in. */
+export interface DrawnFlowCable {
+  readonly cable: PatchbayCable
+  readonly state: CableFlowState
+}
+
+/** What several cables are doing, as one state and its word. */
+export interface FlowSignal {
+  readonly state: CableFlowState
+  /**
+   * The rack's word for the state. Cables that hold history and nothing else (`warm`) say when a signal
+   * last passed instead, when the server kept the time.
+   */
+  readonly word: string
+}
+
 /** Several cables read as one. */
 export interface FlowCableGroup {
   readonly cableCount: number
-  readonly state: CableFlowState
-  /** When a signal last passed, or the rack's word for the state when none passed or no time was kept. */
-  readonly word: string
+  /** Null on a patch that is switched off: no signal can pass it, so its cables say nothing about one. */
+  readonly signal: FlowSignal | null
 }
 
 /** How signals reach a stage from the stage drawn before it. */
@@ -60,9 +76,10 @@ export interface FlowHops {
 
 export interface FlowHopsInput {
   readonly layout: PatchbayRackLayout
-  readonly cables: readonly PatchbayCable[]
-  /** The state each cable is drawn in, keyed by cable id. */
-  readonly states: ReadonlyMap<string, CableFlowState>
+  /** Every cable of the patch, each with its state. */
+  readonly cables: readonly DrawnFlowCable[]
+  /** Whether the patch is switched on. */
+  readonly enabled: boolean
   readonly nowSec: number
 }
 
@@ -82,7 +99,7 @@ function placeOf(from: number | undefined, to: number | undefined): CablePlace {
   return { kind: 'side', side: 'back' }
 }
 
-function groupWord(state: CableFlowState, lastFiredAt: number | null, nowSec: number): string {
+function signalWord(state: CableFlowState, lastFiredAt: number | null, nowSec: number): string {
   switch (state) {
     // A cable can have passed a signal the server kept no time for; then the rack's word stands.
     case 'warm':
@@ -96,15 +113,23 @@ function groupWord(state: CableFlowState, lastFiredAt: number | null, nowSec: nu
   }
 }
 
-function groupOf(cables: readonly PatchbayCable[], input: FlowHopsInput): FlowCableGroup {
+function signalOf(drawn: readonly DrawnFlowCable[], nowSec: number): FlowSignal {
   let lastFiredAt: number | null = null
-  for (const cable of cables) {
+  for (const { cable } of drawn) {
     const at = cable.lastFiredAt
     if (typeof at !== 'number' || !Number.isFinite(at)) continue
     if (lastFiredAt === null || at > lastFiredAt) lastFiredAt = at
   }
-  const state = chipFlowState(cables.map((cable) => cable.id), input.states)
-  return { cableCount: cables.length, state, word: groupWord(state, lastFiredAt, input.nowSec) }
+  // The rack's own order for several cables, read from the states these cables came with.
+  const state = chipFlowState(
+    drawn.map(({ cable }) => cable.id),
+    new Map(drawn.map(({ cable, state: drawnAs }) => [cable.id, drawnAs])),
+  )
+  return { state, word: signalWord(state, lastFiredAt, nowSec) }
+}
+
+function groupOf(drawn: readonly DrawnFlowCable[], input: FlowHopsInput): FlowCableGroup {
+  return { cableCount: drawn.length, signal: input.enabled ? signalOf(drawn, input.nowSec) : null }
 }
 
 export function readFlowHops(input: FlowHopsInput): FlowHops {
@@ -112,19 +137,19 @@ export function readFlowHops(input: FlowHopsInput): FlowHops {
   const positionOf = new Map(ordered.map((bay, position) => [bay.index, position]))
   const routeOf = new Map(input.layout.cables.map((routed) => [routed.cableId, routed]))
 
-  const arriving = new Map<number, PatchbayCable[]>()
-  const beside = new Map<FlowSideKind, PatchbayCable[]>()
-  for (const cable of input.cables) {
-    const routed = routeOf.get(cable.id)
+  const arriving = new Map<number, DrawnFlowCable[]>()
+  const beside = new Map<FlowSideKind, DrawnFlowCable[]>()
+  for (const drawn of input.cables) {
+    const routed = routeOf.get(drawn.cable.id)
     const place = routed === undefined
       ? placeOf(undefined, undefined)
       : placeOf(positionOf.get(routed.fromBay), positionOf.get(routed.toBay))
     switch (place.kind) {
       case 'arrival':
-        arriving.set(place.position, [...(arriving.get(place.position) ?? []), cable])
+        arriving.set(place.position, [...(arriving.get(place.position) ?? []), drawn])
         break
       case 'side':
-        beside.set(place.side, [...(beside.get(place.side) ?? []), cable])
+        beside.set(place.side, [...(beside.get(place.side) ?? []), drawn])
         break
     }
   }

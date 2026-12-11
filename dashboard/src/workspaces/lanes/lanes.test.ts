@@ -639,6 +639,8 @@ function relayPatch(
     readonly cables?: ReadonlyArray<{
       readonly from: string
       readonly to: string
+      /** The stage the cable leaves and the stage it reaches. The server places every cable it answers. */
+      readonly route: readonly [fromBay: number, toBay: number]
       readonly lastFiredAt?: number
       readonly lastSubjectKey?: string
       /** False when the server says nothing rings the sending jack. */
@@ -657,7 +659,17 @@ function relayPatch(
     cover: null,
     mounted: [],
     bays: [],
-    layout: stagesOf(over.stages ?? []),
+    layout: {
+      ...stagesOf(over.stages ?? []),
+      cables: (over.cables ?? []).map(({ route: [fromBay, toBay] }, i) => ({
+        cableId: `c-${i}`,
+        geometry: toBay > fromBay ? 'FORWARD' : toBay === fromBay ? 'INTRA_BAY' : 'FEEDBACK',
+        fromBay,
+        fromSlot: 0,
+        toBay,
+        toSlot: 0,
+      })),
+    },
     toml: `[patch]\nname = "${name}"\n`,
     utilities: [],
     cables: (over.cables ?? []).map((cable, i) => ({
@@ -1169,7 +1181,13 @@ describe('WorkflowsTab DOM integration', () => {
           name: 'WKBL 넘겨주기',
           archetype: 'PIPELINE',
           stages: [[['domain:tasks', 'TASKS']], [['keeper:k-solo', 'KEEPER'], ['keeper:k-ghost', 'KEEPER']]],
-          cables: [{ from: TASKS_TO_KEEPER[0], to: TASKS_TO_KEEPER[1], lastFiredAt: Math.floor(Date.now() / 1000) - 180, lastSubjectKey: 't-9' }],
+          cables: [{
+            from: TASKS_TO_KEEPER[0],
+            to: TASKS_TO_KEEPER[1],
+            route: [0, 1],
+            lastFiredAt: Math.floor(Date.now() / 1000) - 180,
+            lastSubjectKey: 't-9',
+          }],
         }),
         relayPatch('night', { name: '야간 점검', enabled: false }),
       ]),
@@ -1184,6 +1202,9 @@ describe('WorkflowsTab DOM integration', () => {
     expect(q('lanes-flow-when-handoff')?.textContent).toContain('마지막 통과 3분 전 · t-9')
     expect([...row.querySelectorAll('.ln-flow-station-name')].map((el) => el.textContent)).toEqual(['작업', 'k-solo', 'k-ghost'])
     expect(q('lanes-flow-missing-handoff')?.textContent).toBe('목록에 없는 Keeper k-ghost')
+    // The cable the server placed between the two stages is the arrow in front of the second one.
+    expect([...row.querySelectorAll('.ln-flow-hop')].map((hop) => hop.getAttribute('data-state'))).toEqual(['warm'])
+    expect(q('lanes-flow-sides-handoff')).toBeNull()
     // A patch switched off wakes nobody: it waits under the fold.
     expect(q('lanes-flows-off')?.textContent).toContain('꺼진 패치 1')
     expect(q('lanes-flows-off')?.hasAttribute('open')).toBe(false)
@@ -1205,7 +1226,7 @@ describe('WorkflowsTab DOM integration', () => {
       patchbay: () => patchbayResponse([
         relayPatch('mute', {
           stages: [[['domain:tasks', 'TASKS']], [['keeper:k-solo', 'KEEPER']]],
-          cables: [{ from: TASKS_TO_KEEPER[0], to: TASKS_TO_KEEPER[1], produced: false }],
+          cables: [{ from: TASKS_TO_KEEPER[0], to: TASKS_TO_KEEPER[1], route: [0, 1], produced: false }],
         }),
       ]),
     })
@@ -1231,6 +1252,7 @@ describe('WorkflowsTab DOM integration', () => {
           cables: [{
             from: TASKS_TO_KEEPER[0],
             to: TASKS_TO_KEEPER[1],
+            route: [0, 1],
             ...(fired ? { lastFiredAt: Math.floor(Date.now() / 1000) - 120, lastSubjectKey: 't-1' } : {}),
           }],
         })],

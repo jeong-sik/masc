@@ -69,8 +69,10 @@ function StationLamp(props: { readonly station: FlowStation }) {
 }
 
 /**
- * The arrow in front of a stage, drawn from the cables that reach it from the stage before: when a signal
- * last passed them, or the rack's word for why none has. Two stages no cable joins get a divider, not an arrow.
+ * The arrow in front of a stage, drawn from the cables that reach it from the stage before. It carries the
+ * rack's word for what those cables are doing, or when a signal last passed cables that hold history and
+ * nothing else. A patch that is switched off passes no signal, so its arrow carries no word. Two stages no
+ * cable joins get a divider, not an arrow.
  */
 function StageArrival(props: { readonly arrival: FlowArrival }) {
   const { arrival } = props
@@ -80,11 +82,19 @@ function StageArrival(props: { readonly arrival: FlowArrival }) {
     case 'unlinked':
       return html`<span className="ln-flow-gap"><span className="sr-only">앞 단계와 잇는 케이블 없음</span></span>`
     case 'linked':
+      if (arrival.signal === null) {
+        return html`
+          <span className="ln-flow-hop" data-state="off">
+            <span className="sr-only">앞 단계에서 오는 케이블 ${arrival.cableCount}개</span>
+            <span className="ln-flow-hop-shaft" data-end="true" aria-hidden="true"></span>
+          </span>
+        `
+      }
       return html`
-        <span className="ln-flow-hop" data-state=${arrival.state}>
+        <span className="ln-flow-hop" data-state=${arrival.signal.state}>
           <span className="ln-flow-hop-shaft" aria-hidden="true"></span>
           <span className="sr-only">앞 단계에서 오는 케이블 ${arrival.cableCount}개 · </span>
-          <span className="ln-flow-hop-word">${arrival.word}</span>
+          <span className="ln-flow-hop-word">${arrival.signal.word}</span>
           <span className="ln-flow-hop-shaft" data-end="true" aria-hidden="true"></span>
         </span>
       `
@@ -153,8 +163,13 @@ function FlowRowView(props: { readonly row: FlowRow; readonly onOpen: (patchId: 
         ${row.sides.length > 0 && html`
           <ul className="ln-flow-sides" role="list" aria-label=${`${row.name} 단계를 잇지 않는 케이블`} data-testid=${`lanes-flow-sides-${row.id}`}>
             ${row.sides.map((side) => html`
-              <li key=${side.kind} className="ln-flow-side" data-kind=${side.kind} data-state=${side.state}>
-                ${SIDE_WORDS[side.kind]} ${side.cableCount} · ${side.word}
+              <li
+                key=${side.kind}
+                className="ln-flow-side"
+                data-kind=${side.kind}
+                data-state=${side.signal === null ? 'off' : side.signal.state}
+              >
+                ${SIDE_WORDS[side.kind]} ${side.cableCount}${side.signal === null ? '' : ` · ${side.signal.word}`}
               </li>
             `)}
           </ul>

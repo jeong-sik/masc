@@ -443,7 +443,7 @@ modules = ["keeper:na"]
   - 이 행의 주체 종류는 `criterion_review` 이고, id 는 검토 요청이다.
   - 이 행에는 검토가 끝난 때의 Goal 단계(`phase`)와 판정한 기준 리비전도 적는다. 생산자는 이 행과, 그 Goal 에 대해 기억한 바깥 주체 행과 검토 결과(아래)로 `Goal_ref.revision_digest` 를 만든다. goals.json 은 읽지 않는다.
 - 기준 검토는 검토 장부를 먼저 쓰고 goals.json 을 쓴다.
-  - 두 쓰기 사이에 서버가 죽거나 goals.json 쓰기가 실패하면, 검토는 끝난 채로 남고 그 행만 빠진다. §7.11 이 `measured` 행에 받아들인 것과 같은 창이다.
+  - 두 쓰기 사이에 서버가 죽거나 goals.json 쓰기가 실패하면, 검토는 끝난 채로 남고 그 행만 빠진다.
   - 빠진 행을 같은 `event_id` 로 다시 내지 않는다. 다시 낸 행은 시각과 store revision 이 달라서, outbox 가 같은 id·다른 내용으로 거절한다.
 - `Goal_ref.revision_digest` 는 `sha256(goal_id, Goal_phase, criterion_revision, 고리 밖 주체가 낸 마지막 단계 행의 event_id, 그 criterion_revision 의 마지막 검토 결과)` 다(§2.3).
   - 고리 밖 주체는 사람과 서비스다. Keeper, 검증 실행, 기준 검토는 고리 안이다.
@@ -825,11 +825,11 @@ Goal 생명주기는 옮기지 않는다. 기준 검토, 검증자 시작·재�
 ### 7.11 Goal 측정 사건
 
 - 측정을 기록하면 원장에 `measured` 행이 붙는다. 행에는 `measurement_id`, `goal_id`, `criterion_revision`, `observed_value`, `evidence`, `actor`, `recorded_at` 가 있다.
-- `measured` 사건은 측정 행을 쓰는 Goal 트랜잭션 안에서 `goals.json` `pending_events` 에 넣는다. 측정 기록은 `transact_goal` 안에서 `goal_measurements.json` 을 쓴다(`Goal_measurement.record`).
+- `Goal_measurement.record`는 현재 기준 리비전을 확인한 뒤 `transact_goal`에서 측정 전체를 담은 `measured` 행을 `goals.json`의 `pending_events`에 커밋한다.
 - 대기열을 하나만 두므로 원장의 행 순서가 커밋 순서와 같다.
 - `goal_measurements.json` 에는 새 칸이 없다. 스키마는 version 1 그대로이고, 지우는 것도 없다.
 - `transact_goal` 은 Goal 행이 그대로이고 넣을 사건도 없으면 아무것도 쓰지 않는다. `measured` 사건이 있으면 Goal 행이 그대로여도 `goals.json` 을 쓴다.
-- 측정 행을 먼저 쓴다. 두 쓰기 사이에 죽으면 최신 값은 남고 이력 행은 빠진다.
+- 최신값 조회는 대기 중인 행까지 커밋 순서로 읽는다. 전달기는 최신값 파일과 원장을 모두 반영한 뒤 대기 행을 지운다. 중단 후에는 같은 사건 ID와 측정 ID로 전달을 재개한다.
 - 기록한 호출이 바로 원장에 옮긴다. 60초 정비 단계는 실패한 옮기기만 다시 한다(§7.3).
 - 측정 저장소는 지금처럼 Goal 마다 최신 한 행이다. 이력은 원장에서 읽는다(GraphQL `Goal.measurements`).
 - 행의 `actor` 는 §7.3 처럼 자격 증명이 대신하는 쪽을 `{kind, id}` 로 적는다. 측정 저장소의 `actor` 문자열은 그 `id` 다. 누구인지 모르면 측정을 받지 않는다.

@@ -7,6 +7,8 @@ type caller =
   | Keeper of string
   | Service of string
 
+let caller_id = function Person id | Keeper id | Service id -> id
+
 (* Who acted, as a row records it. *)
 type actor =
   | Caller of caller
@@ -286,6 +288,16 @@ let actor_field payload =
        | Some kind -> Ok (kind, id)
        | None -> Error ("unknown actor kind " ^ kind))
   | None -> Error "actor is missing"
+
+let caller_of_payload payload =
+  let open Result.Syntax in
+  let* kind, id = actor_field payload in
+  match kind with
+  | Person_actor -> Ok (Person id)
+  | Keeper_actor -> Ok (Keeper id)
+  | Service_actor -> Ok (Service id)
+  | Verification_run_actor | Criterion_review_actor ->
+      Error "a measured row must name the caller that recorded it"
 
 let outcome_field payload =
   let open Result.Syntax in

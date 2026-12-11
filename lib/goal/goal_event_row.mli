@@ -24,6 +24,10 @@ type caller =
           MCP call whose transport passes no authenticated caller reads its
           principal as a person. *)
 
+val caller_id : caller -> string
+val caller_of_payload : Yojson.Safe.t -> (caller, string) result
+(** The person, Keeper or service in a committed measured row's actor field. *)
+
 type proof_outcome =
   | Proven
   | Refuted of { reason : string }

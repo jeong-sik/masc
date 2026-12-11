@@ -39,6 +39,12 @@
   instead of silence (#58454).
 - The per-model key `tail-window-atoms` is now `tail-window-messages`, counted in messages (default 120). A runtime TOML that still sets `tail-window-atoms` fails to load with an unknown model key; rename the key and choose a message count, about 1.8 messages per atom on measured checkpoints (#58459).
 
+- A chat turn restarted from its input now records the outcome `input_restart`.
+  A build before this one does not know that label and fails to read the
+  row with `keeper reply payload contains unknown turn_outcome
+  "input_restart"`. A workspace that ran one of these restarts on v0.83.59
+  can stop on that row after a rollback to an earlier build (#58442).
+
 ### Fresh state required
 
 - A turn record names where its model-input window starts by message number, the count of history messages before the message that opens the first carried atom, and no longer carries `total_atoms`. The front is one of `at_atom`, `from_first_atom`, `after_history` (each with `message` and `digest`), `empty_history` or `floor`. A turn record written before this change does not decode. With the server stopped, empty each Keeper's `<base-path>/.masc/keepers/<keeper>/turn-records/` before starting the new build. The turn records' request observations from before the upgrade disappear from the Dashboard, the TUI and GraphQL, and every lane starts its first request after the upgrade from the Librarian point or the turn start. The first new turn record lets retention delete that Keeper's `<base-path>/.masc/keepers/<keeper>/raw-traces/`, because the raw traces it keeps are the ones turn records reference; to keep them, move `turn-records/` and `raw-traces/` aside together (#58420).

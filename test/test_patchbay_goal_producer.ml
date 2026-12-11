@@ -713,6 +713,56 @@ let test_fusion_input_survives_replaced_occurrence () = fusion_receiver_custody 
 
 let test_fusion_join_retains_each_goal_occurrence () = fusion_receiver_custody Joined_goal Replace_goal_occurrence
 
+let test_returned_group_preserves_its_private_goal_input () = with_workspace (fun _ config ->
+  let module E = Patchbay_engine in
+  let unwrap = function Ok value -> value | Error detail -> fail detail in
+  let goal_id = create config in
+  round_trip config goal_id ~by:(Row.Person "operator");
+  let raw = last_line config in
+  let signal = Option.get (Source.route ~memory:Source.no_memory (Row.ledger_row_of_line raw |> unwrap)).signal in
+  let event = Patchbay_producer.envelope (Goal_recorded {event_id=signal.event_id;goal_id;move=signal.fact;
+      revision_digest=signal.revision_digest;actor=signal.actor}) in
+  let patch_id = "private-group" and cable_id = "choose" in
+  let visit : Patchbay_signal.cable_visit = {patch_id;cable_id;recipient="a"} in
+  let root : Patchbay_signal.causal_root = {root_event_id=event.event_id;revision_digest=signal.revision_digest;visits=[visit]} in
+  let event = { event with causes=[root] } in
+  let input = Patchbay_goal_input.make ~event ~row:raw |> unwrap in
+  let gid = FC.validate_slug "workers" |> unwrap in
+  let patch = Patchbay_toml.parse_toml ~id:patch_id (Printf.sprintf
+      "[patch]\nname=\"Group custody\"\nenabled=true\noperator_authority=true\n[[cables]]\nid=\"choose\"\nfrom=%S\nto=\"group:workers.in.dispatch_one\"\nexclude_actor=false\n[[cables]]\nid=\"inspect-stall\"\nfrom=\"group:workers.out.stalled\"\nto=\"fusion:fixture.in.deliberate\"\n"
+      (goal_addr goal_id ^ ".out.executing")) |> Result.map_error Patchbay_toml.parse_error_to_string |> unwrap in
+  let roster members = [{E.group_id=gid;members}] in
+  let step st members env = E.step_trigger ~patches:[patch] ~eval_gate:(fun _ -> true) ~rosters:(roster members)
+      ~owner_of_subject:(fun ~subject_key:_ -> None) st env in
+  let state = E.retain_goal_input E.empty_state ~event input |> unwrap in
+  let waiting,_ = step state ["a",E.Member_idle;"b",E.Member_busy] event in
+  check int "the already visited recipient leaves this Goal in the group inbox" 1
+    (List.length (E.group_inbox waiting ~group_id:gid));
+  let close = Patchbay_producer.envelope (Keeper_turn_closed {event_id="original-close";keeper_name="a"}) in
+  let check_id : E.group_idle_check = {close_id=close.event_id;keeper="a";group=gid} in
+  let waiting = E.enqueue_idle_check waiting check_id ~now:2. ~order:E.Independent_source
+      ~required_board:[] ~required_measurements:[] ~code_turn_ref:None close in
+  let retired = E.reconcile_group_inboxes ~observed:waiting ~rosters:(roster ["a",E.Member_idle])
+      ~unreadable_members:[] ~now:2. waiting in
+  let trimmed,_ = E.stage_deliveries ~now:2. ~due_for:(fun _ -> None) retired [] in
+  let restored = E.state_of_yojson (E.state_to_yojson trimmed) |> unwrap in
+  let stalled = Option.get (E.first_ready_source restored) in
+  check bool "the group enqueued its stall" true (stalled.envelope.fact = Patchbay_signal.Patch_stalled);
+  check int "the original close still owns one idle decision" 1 (List.length (E.pending_idle_checks restored));
+  check (list string) "the stalled queue retained the exact ledger row" [raw]
+    (E.goal_inputs_for_event restored ~event_id:stalled.envelope.event_id |> List.map (fun (i:Patchbay_goal_input.t) -> i.row));
+  let taken = Option.get (E.take_source restored stalled.sequence) in
+  check bool "inbox retirement did not enqueue a second group idle" true (Option.is_none (E.first_ready_source taken));
+  let routed,effects = step taken ["a",E.Member_idle] stalled.envelope in
+  let staged,deliveries = E.stage_deliveries ~now:3. ~due_for:(fun _ -> None) routed effects in
+  let id = match deliveries with
+    | [{E.target=Fusion _;id;_}] -> id | _ -> fail "the group's stall did not reach Fusion" in
+  check (list string) "Fusion custody survived until the real delivery acknowledgement" [raw]
+    (E.goal_inputs_for_event staged ~event_id:stalled.envelope.event_id |> List.map (fun (i:Patchbay_goal_input.t) -> i.row));
+  let acknowledged = E.settle_delivery staged ~id None in
+  check int "acknowledged stall released its private input" 0
+    (List.length (E.goal_inputs_for_event acknowledged ~event_id:stalled.envelope.event_id)))
+
 let test_the_native_fusion_receiver_recovers_an_interrupted_call () = with_workspace (fun env config ->
   let module F = Patchbay_fusion_receipt in
   let masc_dir = Workspace.masc_dir config in
@@ -987,6 +1037,8 @@ let () =
             test_fusion_input_survives_replaced_occurrence
         ; test_case "a Join retains both Goal occurrences through a ledger replacement" `Quick
             test_fusion_join_retains_each_goal_occurrence
+        ; test_case "a returned group retains the private Goal through stalled Fusion and acknowledges once" `Quick
+            test_returned_group_preserves_its_private_goal_input
         ; test_case "a restarted native Fusion receiver closes an interrupted call" `Quick
             test_the_native_fusion_receiver_recovers_an_interrupted_call
         ; test_case "a new cable cannot receive a previous empty routing decision" `Quick

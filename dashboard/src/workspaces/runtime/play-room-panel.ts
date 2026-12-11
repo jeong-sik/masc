@@ -74,8 +74,10 @@ export function PlayRoomPanel({ machine, label, epoch }: { machine: PlayMachine;
   const [sending, setSending] = useState(false)
   const [status, setStatus] = useState('')
   const [readingOlder, setReadingOlder] = useState(false)
-  // A failed send keeps its id: the same text sent again is posted once.
-  const pending = useRef<{ readonly id: string; readonly text: string } | null>(null)
+  // A failed send keeps its id and machine: the same text sent again is posted
+  // once, even after the viewer moved to the other machine. The server refuses
+  // a known id that comes with another machine.
+  const pending = useRef<{ readonly id: string; readonly text: string; readonly machine: PlayMachine } | null>(null)
   const list = useRef<HTMLOListElement>(null)
   const pinned = useRef(true)
   // The effect below owns the one-at-a-time read; the retry button asks it for one.
@@ -152,12 +154,13 @@ export function PlayRoomPanel({ machine, label, epoch }: { machine: PlayMachine;
       setStatus('한 번에 ' + ROOM_TEXT_MAX_BYTES + '바이트까지 보낼 수 있습니다.')
       return
     }
-    const id = pending.current?.text === text ? pending.current.id : roomIdentifier('say')
-    pending.current = { id, text }
+    const retry = pending.current?.text === text ? pending.current : null
+    const sent = retry ?? { id: roomIdentifier('say'), text, machine }
+    pending.current = sent
     setSending(true)
     setStatus('보내는 중…')
     const result = await apiMutate<unknown>('POST', ROOM_PATH, {
-      action: 'say', client_id: clientId, machine, message_id: id, text,
+      action: 'say', client_id: clientId, machine: sent.machine, message_id: sent.id, text,
     })
     setSending(false)
     if (!isEpochCurrent(epoch)) return

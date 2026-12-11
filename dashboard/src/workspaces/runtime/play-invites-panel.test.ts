@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, currentSessionEpoch, registerWorkspaceTargets } from '../../core/auth'
@@ -89,4 +89,53 @@ it('puts one button on a name, the live invite\'s, and says when the controller 
   fireEvent.click(view.getByRole('button', { name: '취소 확정' }))
   await view.findByText('minsu 초대는 취소했지만 DOS 조종권을 놓지 못했습니다: worker unavailable')
   expect(view.getByRole('button', { name: 'minsu 님의 조종권 다시 놓기' })).toBeTruthy()
+})
+
+it('reads the list each time it opens, after a failed issue, and drops a release nothing is left to release', async () => {
+  const calls: Call[] = []
+  const gets = [
+    () => json({ error: { code: 'unavailable', message: 'down' } }, 503),
+    () => json({ controller: null, invites: [] }),
+    () => json({ controller: null, invites: [{ name: 'minsu', expires_at: '2026-12-12T06:00:00Z', expired: false }] }),
+    () => json({ controller: null, invites: [] }),
+    () => json({ controller: null, invites: [] }),
+  ]
+  const deletes = [
+    () => json({ name: 'minsu', revoked: true, released_controller: false, release_error: 'worker unavailable' }),
+    () => json({ error: { code: 'no_such_invite', message: 'no invite is named minsu' } }, 404),
+  ]
+  vi.stubGlobal('fetch', (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const method = init?.method ?? 'GET'
+    calls.push({ url: String(input), method, body: undefined })
+    if (method === 'POST') return json({ error: { code: 'conflict', message: 'name in use' } }, 409)
+    if (method === 'DELETE') return deletes.shift()!()
+    return gets.shift()!()
+  }) satisfies typeof fetch)
+
+  const view = render(html`<${PlayInvitesPanel} epoch=${currentSessionEpoch()} />`)
+  const details = view.container.querySelector('details')!
+  // jsdom fires `toggle` itself when `open` changes, after the current task.
+  const toggle = async (open: boolean) => {
+    await act(async () => {
+      details.open = open
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+  }
+  await toggle(true)
+  await view.findByText(/초대 목록을 읽지 못했습니다/)
+  await toggle(false)
+  await toggle(true)
+  await view.findByText('열린 초대가 없습니다.')
+
+  fireEvent.change(view.getByLabelText('초대할 사람 이름'), { target: { value: 'minsu' } })
+  fireEvent.click(view.getByRole('button', { name: '초대 링크 만들기' }))
+  await view.findByText(/초대를 만들지 못했습니다/)
+  await view.findByText('minsu')
+
+  fireEvent.click(view.getByRole('button', { name: '초대 취소' }))
+  fireEvent.click(view.getByRole('button', { name: '취소 확정' }))
+  fireEvent.click(await view.findByRole('button', { name: 'minsu 님의 조종권 다시 놓기' }))
+  await view.findByText('minsu 이름으로 열린 초대도 쥔 조종권도 없습니다.')
+  expect(view.queryByRole('button', { name: 'minsu 님의 조종권 다시 놓기' })).toBeNull()
+  expect(calls.filter(call => call.method === 'GET')).toHaveLength(5)
 })

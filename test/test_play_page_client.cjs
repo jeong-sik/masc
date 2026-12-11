@@ -3672,3 +3672,34 @@ test('sound stays off until its button, and then the next move plays its clip', 
   assert.deepEqual(made[0].buffers.map(({ channels, length, rate }) => [channels, length, rate]), [[1, 100, 49716]]);
   assert.equal(made[0].played[0].started, 1, 'the clip plays');
 });
+
+test('a newer move without a clip cuts the clip still on its way', async () => {
+  const { made, FakeAudioContext } = fakeAudio();
+  const sha256 = 'a'.repeat(64);
+  const range = count => ({ origin: 0, first_sample: count * 100, samples: 100, rate: 49716 });
+  let count = 3;
+  const held = [];
+  const page = fixture(request => {
+    if (request.url.startsWith(SOUND_PATH))
+      return new Promise(resolve => held.push(() => resolve({ ok: true, status: 200,
+        headers: new Headers({ 'content-type': 'audio/wav' }), arrayBuffer: async () => toneWav(100) })));
+    if (request.url.startsWith('/api/v1/lane-addons/live?'))
+      return response(request.url.includes('since=' + count + '&') ? { ...frame, state: 'unchanged', change_count: count }
+        : { ...frame, change_count: count, sound: count === 5 ? { kind: 'silent', ...range(count) }
+          : { kind: 'clip', ...range(count), wav: { uri: 'lane-wav:' + sha256, sha256 } } });
+    return gameReply(request);
+  }, { audioContext: FakeAudioContext });
+  await page.settle();
+  page.get('sound-toggle').handlers.click();
+  await page.settle();
+  count = 4;
+  await page.machineChanged();
+  await page.settle();
+  assert.equal(held.length, 1, 'the clip of move 4 is on its way');
+  count = 5;
+  await page.machineChanged();
+  await page.settle();
+  held.shift()();
+  await page.settle();
+  assert.equal(made[0].played.length, 0, 'move 5 made no sound, so move 4 does not sound under it');
+});

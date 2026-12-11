@@ -67,12 +67,15 @@ const machineSoundPath = '/api/v1/lane-addons/live/sound.wav?'
 
 type ClipRead =
   | { readonly kind: 'clip'; readonly clip: WavClip }
-  | { readonly kind: 'superseded' }
+  | { readonly kind: 'none' }
   | { readonly kind: 'failed' }
 
 // The clip one mark's moves made (RFC "The DOS and MSX viewers play the
-// sound each move made", 5.4). The route answers only the mark asked for:
-// 409 means the machine has moved on, and the newer frame's event follows.
+// sound each move made", 5.4). The route answers only the mark asked for.
+// Two answers leave nothing to play and nothing to report: 409 means the
+// machine has moved on and the newer frame's event follows, and 404 means
+// the mark's latest observation kept no sound (a re-observed tail can be
+// silent).
 async function readClip(source: MachineStreamSource, mark: Mark, signal: AbortSignal): Promise<ClipRead> {
   const query = new URLSearchParams({
     source_kind: source.captureKind, incarnation: mark.incarnation, change_count: String(mark.count),
@@ -80,7 +83,7 @@ async function readClip(source: MachineStreamSource, mark: Mark, signal: AbortSi
   const response = await fetch(resolveWorkspaceUrl(machineSoundPath + query.toString()), {
     signal, credentials: 'same-origin', cache: 'no-store',
   })
-  if (response.status === 409) return { kind: 'superseded' }
+  if (response.status === 409 || response.status === 404) return { kind: 'none' }
   if (!response.ok || response.headers.get('content-type') !== 'audio/wav') return { kind: 'failed' }
   const clip = readWav(await response.arrayBuffer())
   return clip.ok ? { kind: 'clip', clip: clip.value } : { kind: 'failed' }
@@ -90,6 +93,7 @@ type SoundSwitch = 'off' | 'on' | 'stalled'
 
 const SOUND_UNREADABLE = '소리 정보를 읽지 못했습니다.'
 const SOUND_FAILED = '소리를 받지 못했습니다.'
+const SOUND_UNSUPPORTED = '이 브라우저에서는 소리를 낼 수 없습니다.'
 
 function drawFrame(canvas: HTMLCanvasElement, bitmap: ImageBitmap) {
   const { width, height } = bitmap
@@ -254,7 +258,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
     try {
       context = new AudioContext()
     } catch {
-      setSoundNote('이 브라우저에서는 소리를 낼 수 없습니다.')
+      setSoundNote(SOUND_UNSUPPORTED)
       return
     }
     audio.current = context
@@ -287,7 +291,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       if (!newest()) return
       clipRead.current = null
       switch (read.kind) {
-        case 'superseded':
+        case 'none':
           return
         case 'failed':
           setSoundNote(SOUND_FAILED)
@@ -439,10 +443,6 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
           } else {
             const turn = ++publication
             const newest = () => current() && turn === publication
-            // The picture is drawn as soon as it is read; the clip follows
-            // with its own read, and never holds the picture back.
-            setSoundNote(frame.sound.kind === 'unreadable' ? SOUND_UNREADABLE : '')
-            if (frame.sound.kind === 'clip') playClip(source, frame.mark, signal)
             void readPicture(source, signal).then((bitmap) => {
               try {
                 if (!newest() || !canvas.current) return
@@ -460,6 +460,14 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
               clearFrame()
               setStatus('화면을 읽지 못했습니다.')
             })
+            // The clip follows the picture with its own read and never holds
+            // the picture back. A newer frame without a clip cuts the clip
+            // before it, so only the newest move sounds. A note about one
+            // frame's sound gives way to the next frame's.
+            setSoundNote((note) => frame.sound.kind === 'unreadable' ? SOUND_UNREADABLE
+              : note === SOUND_UNSUPPORTED ? note : '')
+            if (frame.sound.kind === 'clip') playClip(source, frame.mark, signal)
+            else stopClip()
           }
         }, { signal, idleTimeoutMs: readObserverIdleTimeout(response.headers) })
       } catch {

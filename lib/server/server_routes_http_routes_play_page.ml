@@ -390,6 +390,7 @@ function end(text, { terminalAuth = false } = {}) {
   // would otherwise stay open after the page says it has disconnected.
   stopFrames();
   soundOff();
+  el('sound-toggle').disabled = true;
   if (!observationOnly) {
     try { sessionStorage.removeItem(DEPARTURE_KEY); sessionStorage.removeItem(DOCUMENT_KEY); } catch (_) { /* No bearer remains in storage. */ }
   }
@@ -1063,6 +1064,8 @@ const WAV_BYTES_PER_SAMPLE = WAV_BITS_PER_SAMPLE / 8;
 const INT16_FULL_SCALE = 32768;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const SOUND_FAILED = '소리를 받지 못했어요.';
+const SOUND_UNREADABLE = '소리 정보를 읽지 못했어요.';
+const SOUND_UNSUPPORTED = '이 브라우저에서는 소리를 낼 수 없어요.';
 let audio = null;
 let clipNode = null;
 let clipTurn = 0;
@@ -1139,10 +1142,11 @@ function soundOff() {
   if (context) { context.onstatechange = null; context.close().catch(() => {}); }
 }
 el('sound-toggle').addEventListener('click', () => {
+  if (ended) return;
   if (audio) { soundOff(); return; }
   let context;
   try { context = new AudioContext(); }
-  catch (_) { setSoundStatus('이 브라우저에서는 소리를 낼 수 없어요.'); return; }
+  catch (_) { setSoundStatus(SOUND_UNSUPPORTED); return; }
   audio = context;
   context.onstatechange = () => followAudio(context);
   el('sound-toggle').setAttribute('aria-pressed', 'true');
@@ -1156,8 +1160,10 @@ el('sound-resume').addEventListener('click', () => {
 });
 
 // The newest clip plays and stops the one before; an older read that ends
-// later is dropped. 409 means the machine moved on and a newer frame is on
-// its way. A mark already asked for is not asked again, so a frame read
+// later is dropped. Two answers leave nothing to play and nothing to report:
+// 409 means the machine moved on and a newer frame is on its way, and 404
+// means the mark's latest observation kept no sound (a re-observed tail can
+// be silent). A mark already asked for is not asked again, so a frame read
 // twice does not play twice.
 function playClip(watched, live, signal) {
   const context = audio;
@@ -1176,7 +1182,7 @@ function playClip(watched, live, signal) {
   fetch(SOUND_PATH + query, { signal: reading.signal,
     headers: { Authorization: 'Bearer ' + token }, cache: 'no-store', credentials: 'omit' })
     .then(async response => {
-      if (!newest() || response.status === 409) return;
+      if (!newest() || response.status === 409 || response.status === 404) return;
       const clip = response.ok && response.headers.get('content-type') === 'audio/wav'
         ? readWav(await response.arrayBuffer()) : null;
       if (!newest()) return;
@@ -1445,12 +1451,16 @@ async function readFrame(revision, signal) {
       }
       // Reading and decoding the picture wait; the seat and activity below
       // do not wait for them. The clip follows with its own read and never
-      // holds the picture back.
+      // holds the picture back. A newer frame without a clip cuts the clip
+      // before it, so only the newest move sounds. A note about one frame's
+      // sound gives way to the next frame's.
       drawing = draw(live.screen, watched, signal,
         () => !ended && !signal.aborted && revision === viewRevision);
       const sound = soundKind(live.sound);
-      setSoundStatus(sound === null ? '소리 정보를 읽지 못했어요.' : '');
+      const note = el('sound-status').textContent;
+      setSoundStatus(sound === null ? SOUND_UNREADABLE : note === SOUND_UNSUPPORTED ? note : '');
       if (sound === 'clip') playClip(watched, live, signal);
+      else stopClip();
     }
     const activity = live.activity || [];
     renderActivity(activity);

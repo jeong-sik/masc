@@ -76,6 +76,9 @@ val projection :
 (** Observe a Goal and serialize that observation with
     {!observation_to_yojson}; the wire states and fields are unchanged. *)
 
+val set_turn_capture : (keeper:string -> Goal_event_row.writing_turn option) -> unit
+(** Resolve the authenticated Keeper against the invocation currently writing. *)
+
 val content_revision : t -> string
 (** Digest of the Goal, criterion revision, observed value and evidence. *)
 

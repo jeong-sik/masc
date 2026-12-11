@@ -7,4 +7,4 @@
  (name test_goal_ledger_rows)
  (modules test_goal_ledger_rows)
  (deps (source_tree %{workspace_root}/config/prompts))
- (libraries goal_measure_fixture masc.goal_measure masc_test_deps))
+ (libraries goal_measure_fixture masc.goal_measure masc.patchbay_causes masc_test_deps))

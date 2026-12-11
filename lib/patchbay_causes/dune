@@ -1,0 +1,5 @@
+(library
+ (name patchbay_causes)
+ (public_name masc.patchbay_causes)
+ (libraries yojson masc.patchbay_stage)
+ (preprocess (pps ppx_deriving_yojson ppx_deriving.show)))

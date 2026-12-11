@@ -23,6 +23,13 @@ type error =
   | Conflict of string
   | Store_error of string
 
+let turn_capture : (keeper:string -> Goal_event_row.writing_turn option) Atomic.t =
+  Atomic.make (fun ~keeper:_ -> None)
+let set_turn_capture capture = Atomic.set turn_capture capture
+let capture_writing_turn = function
+  | Goal_event_row.Keeper id -> (Atomic.get turn_capture) ~keeper:id
+  | Person _ | Service _ -> None
+
 let error_to_string = function
   | Invalid_request detail | Conflict detail | Store_error detail -> detail
 
@@ -136,8 +143,11 @@ let record ?observe_commit config ~goal_id ~criterion_revision ~observed_value ~
 
        The complete event is committed before either the snapshot or the
        ledger is written. Both views can then be recovered using the same row. *)
+    let writing_turn = capture_writing_turn actor in
     let effects _goal = function
-      | Ok ((item : t), _changed_content) ->
+      | Ok ((item : t), changed_content) ->
+          let work = Option.map (fun origin ->
+            { Goal_event_row.origin; revision = content_revision item; changed_content }) writing_turn in
           [ Goal_event_row.Measured
               { measurement_id = item.id
               ; criterion_revision = item.criterion_revision
@@ -145,6 +155,7 @@ let record ?observe_commit config ~goal_id ~criterion_revision ~observed_value ~
               ; evidence = item.evidence
               ; by = actor
               ; recorded_at = item.recorded_at
+              ; work
               } ]
       | Error (_ : error) -> []
     in

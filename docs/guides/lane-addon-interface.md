@@ -37,10 +37,10 @@ even when its previous worker has a category.
 ### Dashboard menu and instance address
 
 The Dashboard reads the category to build navigation groups. Under
-Lanes → Add-ons the top bar lists every declaration that has a live
-`instance_id`, grouped by `ui_category` in the order above, with unclassified
-packages in a trailing `기타` group. Each entry is a link to that installation's
-address:
+Lanes → Add-ons the top bar lists every declaration, grouped by `ui_category`
+in the order above, with unclassified packages in a trailing `기타` group. An
+entry is marked `●` when its declaration has a live `instance_id` and `○` when
+it has none. Each entry is a link to that installation's address:
 
 ```
 #/lanes/addons/<installation_id>

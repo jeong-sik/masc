@@ -1,5 +1,5 @@
 /**
- * Runtime L1 Tab 5: the Lane Add-on rack
+ * Lanes → Add-ons: the Lane Add-on rack
  *
  * - 2-pane MasterDetail:
  *   Left = the rack: one module per declaration and per live worker, grouped by run

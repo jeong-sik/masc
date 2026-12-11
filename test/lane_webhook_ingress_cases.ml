@@ -154,7 +154,11 @@ let admit_beside_grant ~clock ~await ~config ~grant post =
       let journal = Store.database_path config ^ "-journal" in
       await clock (fun () -> Sys.file_exists journal || Eio.Promise.is_resolved response);
       let pending = not (Eio.Promise.is_resolved response) in
-      let granted = Eio.Fiber.fork_promise ~sw grant in
+      let entered, mark_entered = Eio.Promise.create () in
+      let granted = Eio.Fiber.fork_promise ~sw (fun () ->
+        Eio.Promise.resolve mark_entered ();
+        grant ()) in
+      Eio.Promise.await entered;
       exec "COMMIT";
       check bool "signed admission waited for the existing read transaction" true pending;
       Eio.Promise.await_exn granted |> disk;

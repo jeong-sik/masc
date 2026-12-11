@@ -1,6 +1,5 @@
 module Store = Keeper_turn_log_store
 module Scan = Private_jsonl_scan
-module Window = Runtime_model_input_tail_window
 
 type log_end =
   | Ended_at of int
@@ -11,22 +10,6 @@ type t =
   ; sends_from : int
   ; log_end : log_end
   }
-
-(* Atom labels never go down along the history, so the last message labelled
-   below [first_atom] is the last one the request leaves out. *)
-let sends_from messages ~first_atom =
-  let labelled, (_ : int) = Window.annotate messages in
-  let (_ : int), sends_from =
-    List.fold_left
-      (fun (position, sends_from) ((_ : Agent_core.Types.message), (label : Window.label)) ->
-         match label with
-         | Atom atom when atom < first_atom -> position + 1, position + 1
-         | Atom _ | Pinned -> position + 1, sends_from)
-      (0, 0)
-      labelled
-  in
-  sends_from
-;;
 
 let turns_path ~config ~keeper_name =
   Store.path_for_keepers_dir

@@ -552,7 +552,7 @@ val carried_start_front_to_string : carried_start_front -> string
 
 (** What a lane reports for the range it sends: the front, the range's bytes,
     and where the request starts in the history
-    ({!Keeper_request_start.sends_from}). *)
+    ({!Runtime_model_input_tail_window.sends_from}). *)
 type carried_front_observer =
   carried_start_front -> transmitted_bytes:int -> sends_from:int -> unit
 
@@ -717,7 +717,7 @@ val start_range_projection :
     the latest of the capacity, seed, Librarian, and turn-start fronts is
     composed. [on_carried_front] gets the front once, with the range's bytes
     and where the request starts in the history
-    ({!Keeper_request_start.sends_from}).
+    ({!Runtime_model_input_tail_window.sends_from}).
     Without [librarian_front] the turn has no read end.
 
     [finish] is the rest of the lane's input: its rollover anchor, its

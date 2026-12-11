@@ -24,17 +24,12 @@ type log_end =
 type t =
   { trace_id : string
   ; sends_from : int
-  (** The request sends every history message from this position on, and
-      leaves out the one just before it. 0 when it sends the whole history. *)
+  (** The request sends every message from this message number of the
+      whole history on, and leaves out the one just before it
+      ({!Runtime_model_input_tail_window.sends_from}). The number of the
+      list's first message when it sends the whole list. *)
   ; log_end : log_end
   }
-
-(** [sends_from history ~first_atom] is the position just after the last
-    message of an atom before [first_atom]: the [sends_from] of a request
-    that carries [history] from [first_atom] on. Pinned messages ride every
-    request, so a pinned message never moves it. Atoms are numbered by
-    {!Runtime_model_input_tail_window.annotate}. *)
-val sends_from : Agent_core.Types.message list -> first_atom:int -> int
 
 (** The start of a request composed now. Reads the tail of [keeper_name]'s
     turn log for {!log_end}, and logs why when that read fails. *)

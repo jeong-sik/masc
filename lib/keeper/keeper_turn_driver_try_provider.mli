@@ -91,9 +91,11 @@ type turn_starts =
 
 val turn_starts :
   config:Workspace.config -> keeper_name:string -> trace_id:string ->
-  messages:Agent_core.Types.message list -> turn_starts
+  openings:Runtime_model_input_tail_window.openings -> turn_starts
 (** Both starts from one read of the turn log's tail, each a count of closed
-    messages turned into the atom of [messages] that the next message opens.
+    messages turned into an atom of the list [openings] were taken of
+    ({!Runtime_model_input_tail_window.atom_at_or_after}). A count off that
+    list gives no start.
     No digest is compared: a purge that rewrites a closed message keeps its
     number (RFC librarian-call-only-proposes §5.6). Reading it logs nothing;
     the request whose range it opens warns
@@ -132,7 +134,7 @@ val read_keeper_continuity :
   config:Workspace.config ->
   keeper_name:string ->
   trace_id:string ->
-  messages:Agent_core.Types.message list ->
+  openings:Runtime_model_input_tail_window.openings ->
   continuity * continuity_note option
 (** {!continuity_of_read} over [keeper_name]'s view
     ({!Keeper_covered_point.read}). It does not wait for the writer. The turn

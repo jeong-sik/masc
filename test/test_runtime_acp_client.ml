@@ -2777,13 +2777,15 @@ let test_acp_80_pct_rollover_marker_and_overflow_classification () =
     ; msg Agent_core.Types.Assistant "a1"
     ]
   in
-  let _, atom_count = Runtime_model_input_tail_window.annotate history in
+  let openings = Runtime_model_input_tail_window.openings history in
+  let atom_count = Runtime_model_input_tail_window.openings_atom_count openings in
   for first_atom = 0 to atom_count do
-    check int
+    check bool
       (Printf.sprintf "sends_from maps back to first atom %d" first_atom)
-      first_atom
-      (Keeper_acp_runtime.For_testing.first_atom_of_sends_from history
-         ~sends_from:(Keeper_request_start.sends_from history ~first_atom))
+      true
+      (Runtime_model_input_tail_window.atom_at_or_after openings
+         ~message:(Runtime_model_input_tail_window.sends_from openings ~first_atom)
+       = Runtime_model_input_tail_window.Position first_atom)
   done;
   (* Durable rollover marker roundtrip under <masc_root>/runtime/acp-rollover/
      (classified by Server_tool_blob_scope so Tool_blob_sweep.reclaim is never blocked). *)

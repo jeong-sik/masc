@@ -240,6 +240,11 @@ type openings =
   ; message_count : int
   ; atom_count : int
   ; openers : (int * Agent_core.Types.message) array
+  ; labels : label array
+        (* One per message, as [annotate] labels it: the questions about a
+           message count (where a turn ended, where Memory read to, where a
+           request starts) depend on whether the message there is pinned,
+           opens an atom or joins one. *)
   }
 
 let openings_from ~first_message messages =
@@ -257,8 +262,12 @@ let openings_from ~first_message messages =
   ; message_count = List.length labelled
   ; atom_count
   ; openers = Array.of_list (List.rev openers_rev)
+  ; labels = Array.of_list (List.map snd labelled)
   }
 ;;
+
+let openings_first_message openings = openings.first_message
+let openings_message_end openings = openings.first_message + openings.message_count
 
 let openings messages = openings_from ~first_message:0 messages
 
@@ -348,6 +357,50 @@ let position_of_message openings message =
     Position (lower_bound 0 (Array.length openings.openers)))
 ;;
 
+(* The atom of the first message at or after [message] that is not pinned: a
+   count that ends on a joiner gives the atom it joins. The same reading as
+   [first_atom_at_or_after], on a list that may start past message 0. *)
+let atom_at_or_after openings ~message =
+  let position = message - openings.first_message in
+  if position < 0
+  then Before_list
+  else if position > openings.message_count
+  then Past_list
+  else (
+    let rec scan index =
+      if index >= openings.message_count
+      then openings.atom_count
+      else (
+        match openings.labels.(index) with
+        | Atom atom -> atom
+        | Pinned -> scan (index + 1))
+    in
+    Position (scan position))
+;;
+
+(* Atom labels never go down along the list, so the last message labelled
+   below [first_atom] is the last one a request that starts at [first_atom]
+   leaves out; it stands before the opener of [first_atom], or anywhere when
+   the request carries no atom. *)
+let sends_from openings ~first_atom =
+  let from =
+    if first_atom <= 0
+    then 0
+    else if first_atom < Array.length openings.openers
+    then fst openings.openers.(first_atom)
+    else openings.message_count
+  in
+  let rec last_left_out index =
+    if index < 0
+    then 0
+    else (
+      match openings.labels.(index) with
+      | Atom atom when atom < first_atom -> index + 1
+      | Atom _ | Pinned -> last_left_out (index - 1))
+  in
+  openings.first_message + last_left_out (from - 1)
+;;
+
 let atom_opening_index messages =
   let openings = openings messages in
   openings.atom_count, opening_digest openings
@@ -356,15 +409,10 @@ let atom_opening_index messages =
 let atom_opening_digest messages = opening_digest (openings messages)
 
 let first_atom_at_or_after messages ~message_index =
-  let labelled, atom_count = annotate messages in
-  let rec scan position = function
-    | [] -> atom_count
-    | (_, label) :: rest ->
-      (match label with
-       | Atom index when position >= message_index -> index
-       | Atom _ | Pinned -> scan (position + 1) rest)
-  in
-  scan 0 labelled
+  let openings = openings messages in
+  match atom_at_or_after openings ~message:(Int.max 0 message_index) with
+  | Position atom -> atom
+  | Before_list | Past_list -> openings.atom_count
 ;;
 
 (* [suffix.(i)] is the measured size of atoms [i .. atom_count - 1];

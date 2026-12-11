@@ -1119,10 +1119,9 @@ let start_range_projection ~input_source ?argument_projection
               (fun total message -> total + measure_message_bytes message)
               0 selected.selected_messages)
          ~sends_from:
-           (Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-              Keeper_request_start.sends_from source_messages
-                ~first_atom:
-                  selected.selected_projection.Runtime_model_input_tail_window.dropped_atoms)))
+           (Runtime_model_input_tail_window.sends_from source_openings
+              ~first_atom:
+                selected.selected_projection.Runtime_model_input_tail_window.dropped_atoms))
     on_carried_front;
   Ok finished
 ;;

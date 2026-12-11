@@ -3531,8 +3531,8 @@ let apply_http_reply ~now (m : Model.t) reply =
           (fun { settle_failed_read } ->
             (on_runtime (fun (x : Runtime_store.t) ->
                { x with runtime_resolved = settle_failed_read x.runtime_resolved })))
-        ~source:(Health.Source_runtime "resolved") ~ko:"페일오버 레인 조회"
-        ~en:"Runtime lanes fetch" err
+        ~source:(Health.Source_runtime "resolved") ~ko:"런타임 현황 조회"
+        ~en:"Runtime overview fetch" err
   | Msg.Reply_runtime_config_raw (Ok meta) ->
       ( {
           m with

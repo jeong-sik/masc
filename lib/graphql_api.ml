@@ -8205,6 +8205,7 @@ let gate_connector_directory_phase_typ =
 type gate_connector_target_kind =
   | Gtk_channel
   | Gtk_server
+  | Gtk_direct_messages
 [@@deriving enumerate]
 
 let gate_connector_target_kind_of
@@ -8212,10 +8213,12 @@ let gate_connector_target_kind_of
   function
   | Channel_target -> Gtk_channel
   | Server_target -> Gtk_server
+  | Direct_messages_target -> Gtk_direct_messages
 
 let gate_connector_target_kind_name = function
   | Gtk_channel -> "CHANNEL"
   | Gtk_server -> "SERVER"
+  | Gtk_direct_messages -> "DIRECT_MESSAGES"
 
 let gate_connector_target_kind_typ =
   Schema.enum "GateConnectorTargetKind"

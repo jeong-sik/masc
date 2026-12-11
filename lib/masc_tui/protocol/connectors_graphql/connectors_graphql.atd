@@ -38,6 +38,7 @@ type directory_phase = [
 type target_kind = [
   | Target_channel <json name="CHANNEL">
   | Target_server <json name="SERVER">
+  | Target_direct_messages <json name="DIRECT_MESSAGES">
 ] <ocaml repr="classic">
 
 type unmentioned = [

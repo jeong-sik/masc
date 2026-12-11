@@ -66,7 +66,7 @@ let snapshot ?(audit_limit = 10) () : Channel_gate_connector.snapshot =
   ; stale = false
   ; error
   ; binding_read
-  ; targets = None
+  ; target_rows = Channel_gate_connector.Channel_rows
   ; binding_store_path = binding_store_path ()
   ; audit_path = binding_audit_path ()
   ; recent_audit = Store.read_recent_audit store ~limit:audit_limit

@@ -511,6 +511,88 @@ let init_runtime_default_for_tests () =
   | Ok () -> ()
   | Error e -> Alcotest.failf "Runtime.init_default failed: %s" e
 
+(* A Keeper the bind route accepts: the runtime snapshot, and the config file
+   whose sandbox profile gives it an effective meta. *)
+let write_bindable_keeper (config : Workspace.config) name =
+  let json = `Assoc [ ("name", `String name); ("trace_id", `String ("trace-" ^ name)) ] in
+  (match Masc_test_deps.meta_of_json_fixture json with
+   | Error err -> Alcotest.failf "meta_of_json_fixture failed: %s" err
+   | Ok meta ->
+     (match Keeper_meta_store.replace_snapshot config meta with
+      | Ok () -> ()
+      | Error err -> Alcotest.failf "replace_snapshot failed: %s" err));
+  let keepers_dir =
+    Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.Workspace.base_path
+  in
+  Fs_compat.mkdir_p keepers_dir;
+  Out_channel.with_open_bin (Filename.concat keepers_dir (name ^ ".toml")) (fun oc ->
+    output_string oc
+      "[keeper]\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\ninstructions = \"gate route fixture\"\n")
+
+(* RFC a-slack-app-is-one-keepers-agent §3.1, layer 2: an operator gives a
+   workspace's direct messages to one Keeper over the bind route. The
+   connector lists the row, a direct message no channel row names reaches that
+   Keeper, an unbind naming another Keeper is refused, and the owner's unbind
+   takes the row away. A stance belongs to Discord and is refused for Slack. *)
+let test_slack_direct_messages_bind_over_the_route () =
+  init_runtime_default_for_tests ();
+  with_temp_base_path (fun env dir state fx ->
+    with_env Env_config_core.base_path_env_key (Some dir) (fun () ->
+      with_sidecar_paths "slack" dir (fun () ->
+        Channel_gate_connector.register (module Channel_gate_slack_state);
+        write_bindable_keeper (Mcp_server.workspace_config state) "sol";
+        let clock = Eio.Stdenv.clock env in
+        Eio.Switch.run (fun sw ->
+          let headers =
+            Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" ~unsafe:true fx
+          in
+          let post path body =
+            parse_http_response
+              (dispatch_gate_route ~meth:"POST" ~body ~sw ~clock state ~headers path)
+          in
+          let dm_rows json =
+            json |> U.member "configured_direct_messages" |> U.to_list
+            |> List.map (fun row ->
+                 ( row |> U.member "team_id" |> U.to_string
+                 , row |> U.member "keeper_name" |> U.to_string ))
+          in
+          let resolved () =
+            match
+              Channel_gate_slack_state.resolve_keeper_result ~channel_id:"D777"
+                ~conversation:(Some Slack_gateway_state.Direct_message)
+                ~team_id:(Some "T123")
+            with
+            | Error err ->
+              Alcotest.failf "resolve failed: %s"
+                (Channel_gate_binding_store.binding_store_error_to_string err)
+            | Ok None -> None
+            | Ok (Some resolution) -> Some resolution.Channel_gate_slack_state.keeper_name
+          in
+          let status, json =
+            post "/api/v1/gate/connector/bind?name=slack"
+              {|{"target_kind":"direct_messages","target_id":"T123","keeper_name":"sol"}|}
+          in
+          check int "bind 200" 200 status;
+          check (list (pair string string)) "the row is listed" [ ("T123", "sol") ] (dm_rows json);
+          check (option string) "an unbound DM reaches the row's Keeper" (Some "sol") (resolved ());
+          let status, _ =
+            post "/api/v1/gate/connector/bind?name=slack"
+              {|{"target_kind":"direct_messages","target_id":"T123","keeper_name":"sol","unmentioned":"wake"}|}
+          in
+          check int "a stance is refused for Slack" 400 status;
+          let status, _ =
+            post "/api/v1/gate/connector/unbind?name=slack"
+              {|{"target_kind":"direct_messages","target_id":"T123","keeper_name":"luna"}|}
+          in
+          check int "another Keeper's unbind is refused" 409 status;
+          let status, json =
+            post "/api/v1/gate/connector/unbind?name=slack"
+              {|{"target_kind":"direct_messages","target_id":"T123","keeper_name":"sol"}|}
+          in
+          check int "unbind 200" 200 status;
+          check (list (pair string string)) "no row is listed" [] (dm_rows json);
+          check (option string) "the DM is unbound again" None (resolved ())))))
+
 let test_keeper_status_http_200_valid_keeper () =
   init_runtime_default_for_tests ();
   with_temp_base_path (fun env _dir state fx ->
@@ -809,6 +891,8 @@ let () =
             test_keeper_status_http_502_dispatch_failure;
           test_case "POST /api/v1/gate/connector/bind and unbind require admin session" `Quick
             test_connector_bind_unbind_requires_admin_session;
+          test_case "Slack DM row binds and unbinds over the route" `Quick
+            test_slack_direct_messages_bind_over_the_route;
           test_case "sandbox reads do not monopolize one worker" `Quick
             test_sandbox_reads_share_a_single_worker_without_waiting_for_each_other;
         ] );

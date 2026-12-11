@@ -66,6 +66,9 @@ type gateway = {
 type target_kind =
   | Channel_target
   | Server_target
+  | Direct_messages_target
+      (** Every direct message of one workspace that no channel row names
+          (Slack). The row's id is the workspace's team id. *)
 
 type unmentioned =
   | Unmentioned_ignore
@@ -95,6 +98,26 @@ type stanced_target = {
   row_stance : stance;
 }
 
+(** Slack's workspace row: the direct messages of workspace [dm_team_id] that
+    no channel row names go to [dm_keeper_name]. *)
+type direct_messages_row = {
+  dm_team_id : string;
+  dm_keeper_name : string;
+}
+
+(** The rows a connector keeps besides, or in place of, the shared channel
+    rows of [binding_read]. *)
+type target_rows =
+  | Channel_rows
+      (** Only the shared channel rows. *)
+  | Stanced_rows of stanced_target list
+      (** Every row with its stance (Discord), in place of the channel rows;
+          empty when the binding store cannot be read. *)
+  | Channel_and_direct_messages_rows of (direct_messages_row list, string) result
+      (** The shared channel rows, and the rows of a direct-messages file
+          (Slack). [Error] is that file's read error, worded for an operator;
+          the connector also names it in [error]. *)
+
 type bindings =
   | Bindings_read of bound_target list
   | Bindings_unreadable of string
@@ -105,7 +128,7 @@ type snapshot = {
   stale : bool;
   error : string;
   binding_read : (Channel_gate_binding_store.binding list, string) result;
-  targets : stanced_target list option;
+  target_rows : target_rows;
   binding_store_path : string;
   audit_path : string;
   recent_audit : Yojson.Safe.t list;
@@ -114,11 +137,9 @@ type snapshot = {
   details : (string * Yojson.Safe.t) list;
   descriptor_details : (string * Yojson.Safe.t) list;
 }
-(** One immutable observation. [gateway] and [targets] are the typed parts the
-    wire projections read; the projections write their JSON fields from them,
-    so a connector does not repeat those fields in [details]. [targets] is
-    [Some] only for a connector whose rows name a server or a stance (Discord):
-    it holds every row, and is empty when the binding store cannot be read.
+(** One immutable observation. [gateway] and [target_rows] are the typed parts
+    the wire projections read; the projections write their JSON fields from
+    them, so a connector does not repeat those fields in [details].
     Transport-specific fields stay in [details]; [descriptor_details] adds
     descriptor-only fields. Neither extension repeats common fields or module
     identity. A binding read error remains explicit, even though its wire
@@ -138,8 +159,11 @@ val connection : available:bool -> connected:bool -> stale:bool -> connection
     [Disconnected]. *)
 
 val bindings : snapshot -> bindings
-(** The rows of one reading: [targets] when the connector has them, else the
-    channel rows without a stance; the store's error when it was unreadable. *)
+(** The rows of one reading: Discord's stanced rows, or the channel rows
+    without a stance followed by Slack's direct-messages rows. An unreadable
+    channel store makes the reading unreadable with its error. An unreadable
+    direct-messages file leaves the channel rows, which still route; the
+    connector names that error in [error]. *)
 
 val snapshot_status_json : channel:string -> snapshot -> Yojson.Safe.t
 val snapshot_connector_json :

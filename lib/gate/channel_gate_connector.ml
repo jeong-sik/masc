@@ -47,6 +47,7 @@ type gateway = {
 type target_kind =
   | Channel_target
   | Server_target
+  | Direct_messages_target
 
 type unmentioned =
   | Unmentioned_ignore
@@ -73,6 +74,16 @@ type stanced_target = {
   row_stance : stance;
 }
 
+type direct_messages_row = {
+  dm_team_id : string;
+  dm_keeper_name : string;
+}
+
+type target_rows =
+  | Channel_rows
+  | Stanced_rows of stanced_target list
+  | Channel_and_direct_messages_rows of (direct_messages_row list, string) result
+
 type bindings =
   | Bindings_read of bound_target list
   | Bindings_unreadable of string
@@ -83,7 +94,7 @@ type snapshot = {
   stale : bool;
   error : string;
   binding_read : (Channel_gate_binding_store.binding list, string) result;
-  targets : stanced_target list option;
+  target_rows : target_rows;
   binding_store_path : string;
   audit_path : string;
   recent_audit : Yojson.Safe.t list;
@@ -164,6 +175,7 @@ let directory_phase_label = function
 let target_kind_label = function
   | Channel_target -> "channel"
   | Server_target -> "server"
+  | Direct_messages_target -> "direct_messages"
 
 let unmentioned_label = function
   | Unmentioned_ignore -> "ignore"
@@ -174,26 +186,42 @@ let bindings snapshot =
   match snapshot.binding_read with
   | Error reason -> Bindings_unreadable reason
   | Ok channel_rows ->
-    Bindings_read
-      (match snapshot.targets with
-       | Some targets ->
-         List.map
-           (fun (target : stanced_target) ->
-             { kind = target.row_kind
-             ; id = target.row_id
-             ; keeper_name = target.row_keeper_name
-             ; stance = Some target.row_stance
-             })
-           targets
-       | None ->
-         List.map
-           (fun (binding : Channel_gate_binding_store.binding) ->
-             { kind = Channel_target
-             ; id = binding.channel_id
-             ; keeper_name = binding.keeper_name
-             ; stance = None
-             })
-           channel_rows)
+    let channel_targets =
+      List.map
+        (fun (binding : Channel_gate_binding_store.binding) ->
+          { kind = Channel_target
+          ; id = binding.channel_id
+          ; keeper_name = binding.keeper_name
+          ; stance = None
+          })
+        channel_rows
+    in
+    (match snapshot.target_rows with
+     | Channel_rows -> Bindings_read channel_targets
+     | Stanced_rows targets ->
+       Bindings_read
+         (List.map
+            (fun (target : stanced_target) ->
+              { kind = target.row_kind
+              ; id = target.row_id
+              ; keeper_name = target.row_keeper_name
+              ; stance = Some target.row_stance
+              })
+            targets)
+     (* The direct-messages file's error is in the connector's [error]; the
+        channel rows still route, so they stay listed and unbindable. *)
+     | Channel_and_direct_messages_rows (Error _) -> Bindings_read channel_targets
+     | Channel_and_direct_messages_rows (Ok rows) ->
+       Bindings_read
+         (channel_targets
+          @ List.map
+              (fun (row : direct_messages_row) ->
+                { kind = Direct_messages_target
+                ; id = row.dm_team_id
+                ; keeper_name = row.dm_keeper_name
+                ; stance = None
+                })
+              rows))
 
 let strings values = `List (List.map (fun value -> `String value) values)
 
@@ -239,6 +267,13 @@ let target_json (target : stanced_target) =
     ; "unmentioned", `String (unmentioned_label target.row_stance.unmentioned)
     ]
 
+(* The row as the direct-messages file keeps it. *)
+let direct_messages_json (row : direct_messages_row) =
+  `Assoc
+    [ "team_id", `String row.dm_team_id
+    ; "keeper_name", `String row.dm_keeper_name
+    ]
+
 let snapshot_fields snapshot =
   let channel_rows, binding_store_read_ok, binding_store_error =
     match snapshot.binding_read with
@@ -260,9 +295,13 @@ let snapshot_fields snapshot =
   ; "recent_audit", `List snapshot.recent_audit
   ; "updated_at", `String snapshot.updated_at
   ]
-  @ (match snapshot.targets with
-     | None -> []
-     | Some targets -> [ "configured_targets", `List (List.map target_json targets) ])
+  @ (match snapshot.target_rows with
+     | Channel_rows -> []
+     | Stanced_rows targets -> [ "configured_targets", `List (List.map target_json targets) ]
+     | Channel_and_direct_messages_rows (Ok rows) ->
+       [ "configured_direct_messages", `List (List.map direct_messages_json rows) ]
+     | Channel_and_direct_messages_rows (Error error) ->
+       [ "direct_messages_error", `String error ])
   @ (match snapshot.gateway with
      | None -> []
      | Some gateway -> gateway_fields gateway)

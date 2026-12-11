@@ -37,13 +37,17 @@ val resolve_keeper_result :
     remain typed and distinct from an unbound message. *)
 
 val bind_direct_messages :
-  team_id:string -> keeper_name:string -> actor_name:string -> (unit, string) result
+  team_id:string -> keeper_name:string -> actor_name:string ->
+  (Yojson.Safe.t, string) result
 (** Give every direct message to the app in [team_id] to [keeper_name],
-    replacing the workspace's previous row. *)
+    replacing the workspace's previous row. [Ok] is the connector's status
+    after the change, as [bind] answers. *)
 
 val unbind_direct_messages :
   ?expected_keeper_name:string ->
-  team_id:string -> actor_name:string -> unit -> (unit, string) result
+  team_id:string -> actor_name:string -> unit -> (Yojson.Safe.t, string) result
+(** Remove the workspace's row, only while [expected_keeper_name] owns it when
+    given. The errors are [bind]'s: ["binding not found"], ["binding changed"]. *)
 
 val read_bindings_result :
   unit ->

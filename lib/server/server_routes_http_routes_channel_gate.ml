@@ -939,8 +939,8 @@ let handle_gate_keeper_shims state request reqd =
       (Channel_gate.error_json (Keeper_shim_fleet.error_detail error))
       reqd
 
-(** Bind one target: the shared channel row, or Discord's channel or server
-    row with its stance. *)
+(** Bind one target: the shared channel row, Discord's channel or server row
+    with its stance, or Slack's row for a workspace's direct messages. *)
 let bind_with_connector (module C : Channel_gate_connector.S)
     (request : Gate_connector_binding_request.bind) ~actor_name =
   let keeper_name = request.keeper_name in
@@ -949,6 +949,9 @@ let bind_with_connector (module C : Channel_gate_connector.S)
       C.bind ~channel_id ~keeper_name ~actor_name
   | Gate_connector_binding_request.Discord_row { target; stance } ->
       Channel_gate_discord_state.bind_target ~target ~keeper_name ~stance
+        ~actor_name
+  | Gate_connector_binding_request.Slack_direct_messages { team_id } ->
+      Channel_gate_slack_state.bind_direct_messages ~team_id ~keeper_name
         ~actor_name
 
 let unbind_with_connector (module C : Channel_gate_connector.S)
@@ -962,6 +965,10 @@ let unbind_with_connector (module C : Channel_gate_connector.S)
   | Gate_connector_binding_request.Discord_target target, expected_keeper_name ->
       Channel_gate_discord_state.unbind_target ?expected_keeper_name ~target
         ~actor_name ()
+  | Gate_connector_binding_request.Slack_direct_messages_team team_id,
+    expected_keeper_name ->
+      Channel_gate_slack_state.unbind_direct_messages ?expected_keeper_name
+        ~team_id ~actor_name ()
 
 (** Shared bind handler: parse body, validate keeper, dispatch to connector. *)
 let handle_bind_for_connector ~sw ~clock state request reqd ~connector_name

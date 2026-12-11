@@ -6038,8 +6038,13 @@ let connector_status_display ~lang = function
 
 let server_word ~lang = Say.resolve lang (Say.make ~ko:"서버" ~en:"server")
 
+(* Slack's row for every direct message of one workspace. *)
+let direct_messages_word ~lang =
+  Say.resolve lang (Say.make ~ko:"DM 전체" ~en:"all DMs")
+
 (* A channel shows its name when one has been seen, else its id; a server shows
-   the word "server" and its id. *)
+   the word "server" and its id; a workspace's DM row shows "all DMs" and the
+   workspace's team id. *)
 let bound_target_label ~lang ~rt ~connector_id
     (b : Wire_runtime.connector_binding) =
   match b.target with
@@ -6051,6 +6056,8 @@ let bound_target_label ~lang ~rt ~connector_id
       | None -> channel_id)
   | Wire_runtime.Server_target server_id ->
       Printf.sprintf "%s %s" (server_word ~lang) server_id
+  | Wire_runtime.Direct_messages_target team_id ->
+      Printf.sprintf "%s %s" (direct_messages_word ~lang) team_id
 
 (* What the row does with messages that do not start a turn, then which
    messages start one. The first part is the short one, so a cell that clips the
@@ -6198,6 +6205,7 @@ let connector_binding_detail_lines ~lang (b : Wire_runtime.connector_binding) =
     | Wire_runtime.Channel_target _ ->
         Say.resolve lang (Say.make ~ko:"채널" ~en:"channel")
     | Wire_runtime.Server_target _ -> server_word ~lang
+    | Wire_runtime.Direct_messages_target _ -> direct_messages_word ~lang
   in
   let stance =
     match b.stance with
@@ -6329,6 +6337,9 @@ let draw_connector_bindings ~(model : Model.t) ~cache ~(rect : Rect.t)
                         , "channel:" ^ channel_id )
                     | Wire_runtime.Server_target server_id ->
                         (server_word ~lang, "server:" ^ server_id)
+                    | Wire_runtime.Direct_messages_target team_id ->
+                        ( direct_messages_word ~lang
+                        , "direct_messages:" ^ team_id )
                   in
                   let stance =
                     match b.stance with

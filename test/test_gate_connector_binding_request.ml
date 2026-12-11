@@ -25,7 +25,9 @@ let bind_text = function
      | Request.Shared_channel channel_id ->
        Printf.sprintf "shared %s -> %s" channel_id keeper_name
      | Request.Discord_row { target; stance } ->
-       Printf.sprintf "%s -> %s (%s)" (target_text target) keeper_name (stance_text stance))
+       Printf.sprintf "%s -> %s (%s)" (target_text target) keeper_name (stance_text stance)
+     | Request.Slack_direct_messages { team_id } ->
+       Printf.sprintf "direct messages %s -> %s" team_id keeper_name)
 ;;
 
 let unbind_text = function
@@ -36,7 +38,9 @@ let unbind_text = function
      | Request.Shared_channel_id channel_id ->
        Printf.sprintf "shared %s (%s)" channel_id expected
      | Request.Discord_target target ->
-       Printf.sprintf "%s (%s)" (target_text target) expected)
+       Printf.sprintf "%s (%s)" (target_text target) expected
+     | Request.Slack_direct_messages_team team_id ->
+       Printf.sprintf "direct messages %s (%s)" team_id expected)
 ;;
 
 let bind ~connector body = bind_text (Request.parse_bind ~connector_id:connector (json body))
@@ -57,11 +61,31 @@ let test_other_connectors_refuse_discord_fields () =
   List.iter
     (fun field ->
        check string field
-         (Printf.sprintf "error: %s is only supported by the discord connector" field)
+         (Printf.sprintf "error: %s is not read by the telegram connector" field)
          (bind ~connector:"telegram"
             (Printf.sprintf {|{"channel_id":"C1","keeper_name":"luna","%s":"x"}|} field)))
     [ "target_kind"; "target_id"; "trigger"; "unmentioned" ];
-  check string "unbind" "error: target_kind is only supported by the discord connector"
+  check string "unbind" "error: target_kind is not read by the telegram connector"
+    (unbind ~connector:"telegram" {|{"channel_id":"C1","target_kind":"channel"}|})
+;;
+
+(* RFC a-slack-app-is-one-keepers-agent §3.1: Slack names a channel, or every
+   direct message of one workspace by team id, and keeps no stance. *)
+let test_slack_reads_a_kind_and_no_stance () =
+  check string "direct messages" "direct messages T1 -> sol"
+    (bind ~connector:"slack"
+       {|{"target_kind":"direct_messages","target_id":" T1 ","keeper_name":"sol"}|});
+  check string "channel by kind" "shared C2 -> sol"
+    (bind ~connector:"slack" {|{"target_kind":"channel","target_id":"C2","keeper_name":"sol"}|});
+  check string "no server" "error: target_kind must be channel or direct_messages"
+    (bind ~connector:"slack" {|{"target_kind":"server","target_id":"G1","keeper_name":"sol"}|});
+  check string "no stance" "error: unmentioned is not read by the slack connector"
+    (bind ~connector:"slack"
+       {|{"target_kind":"direct_messages","target_id":"T1","keeper_name":"sol","unmentioned":"wake"}|});
+  check string "unbind direct messages" "direct messages T1 (sol)"
+    (unbind ~connector:"slack"
+       {|{"target_kind":"direct_messages","target_id":"T1","keeper_name":"sol"}|});
+  check string "never both" "error: channel_id cannot be combined with target_kind"
     (unbind ~connector:"slack" {|{"channel_id":"C1","target_kind":"channel"}|})
 ;;
 
@@ -132,6 +156,7 @@ let () =
     [ ( "bind"
       , [ test_case "other connectors keep the channel form" `Quick test_other_connectors_keep_the_channel_form
         ; test_case "other connectors refuse Discord fields" `Quick test_other_connectors_refuse_discord_fields
+        ; test_case "Slack reads a kind and no stance" `Quick test_slack_reads_a_kind_and_no_stance
         ; test_case "Discord channel form keeps the default stance" `Quick test_discord_channel_form_keeps_the_default_stance
         ; test_case "Discord server row with a stance" `Quick test_discord_server_row_with_a_stance
         ; test_case "Discord refuses what it cannot read" `Quick test_discord_refuses_what_it_cannot_read

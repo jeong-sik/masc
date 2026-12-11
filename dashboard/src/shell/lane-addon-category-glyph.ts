@@ -3,28 +3,19 @@
  * Add-ons that declare none. One glyph per category, so the modules of a rack can be told apart by
  * kind before their titles are read.
  *
- * With `says` the glyph is an image that names the category. Without it the glyph is decoration
- * beside words that already name it, and is hidden from screen readers.
+ * With `says` the glyph is an image named by its `title`, which is also what pointing at it shows.
+ * Without it the glyph is decoration beside words that already name the category, and is hidden from
+ * screen readers.
+ *
+ * `LaneAddonCategoryTitled` is a title led by the glyph: the glyph stays on the title's first line
+ * however the title wraps.
  */
 
-import { AudioLines, Brain, ChartColumn, Globe, MessagesSquare, Puzzle, Terminal, type LucideIcon } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { html } from '../lib/html'
+import { LANE_ADDON_CATEGORY_GLYPH_PATHS, LANE_ADDON_CATEGORY_GLYPH_VIEWBOX } from './lane-addon-category-glyph-paths'
 import { laneAddonCategoryLabel, type LaneAddonCategoryOrNone } from './lane-addon-menu'
 import './lane-addon-category-glyph.css'
-
-const GLYPHS: Readonly<Record<LaneAddonCategoryOrNone, LucideIcon>> = {
-  memory_judgment: Brain,
-  browser: Globe,
-  external_communications: MessagesSquare,
-  voice_media: AudioLines,
-  execution_environment: Terminal,
-  analysis: ChartColumn,
-  uncategorized: Puzzle,
-}
-
-/** The glyph follows the size of the text it sits in. */
-const GLYPH_SIZE = '1.1em'
-const GLYPH_STROKE_WIDTH = 1.75
 
 export interface LaneAddonCategoryGlyphProps {
   readonly category: LaneAddonCategoryOrNone
@@ -33,17 +24,30 @@ export interface LaneAddonCategoryGlyphProps {
 }
 
 export function LaneAddonCategoryGlyph({ category, says = false }: LaneAddonCategoryGlyphProps) {
-  const label = `분류: ${laneAddonCategoryLabel(category)}`
   return html`
     <span
       className="lane-addon-category-glyph"
       data-category-glyph=${category}
       role=${says ? 'img' : undefined}
-      aria-label=${says ? label : undefined}
+      title=${says ? `분류: ${laneAddonCategoryLabel(category)}` : undefined}
       aria-hidden=${says ? undefined : 'true'}
-      title=${says ? label : undefined}
     >
-      <${GLYPHS[category]} size=${GLYPH_SIZE} strokeWidth=${GLYPH_STROKE_WIDTH} aria-hidden="true" />
+      <svg viewBox=${LANE_ADDON_CATEGORY_GLYPH_VIEWBOX} aria-hidden="true">
+        <path d=${LANE_ADDON_CATEGORY_GLYPH_PATHS[category]} />
+      </svg>
+    </span>
+  `
+}
+
+export interface LaneAddonCategoryTitledProps extends LaneAddonCategoryGlyphProps {
+  readonly children: ReactNode
+}
+
+export function LaneAddonCategoryTitled({ category, says = false, children }: LaneAddonCategoryTitledProps) {
+  return html`
+    <span className="lane-addon-category-titled">
+      <${LaneAddonCategoryGlyph} category=${category} says=${says} />
+      <span className="lane-addon-category-titled-text">${children}</span>
     </span>
   `
 }

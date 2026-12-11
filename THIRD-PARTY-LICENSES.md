@@ -46,6 +46,13 @@ Sonivox SoundFont retains `@coderline/alphatab/dist/soundfont/LICENSE`.
 The official-source test examples in `tools/alphatex/test/upstream.test.mjs`
 are attributed to the pinned alphaTab v1.8.4 source (MPL-2.0).
 
+## Dashboard icon shapes
+
+`dashboard/src/shell/lane-addon-category-glyph-paths.ts` holds seven icon shapes copied from
+[Lucide](https://github.com/lucide-icons/lucide) 1.14.0 (ISC, Copyright (c) 2026 Lucide Icons and
+Contributors). The file carries the ISC notice; none of the seven is among the Lucide icons derived from
+Feather.
+
 ## Bundled Skill files
 
 Built-in Skills ship inside the binary and are installed into a workspace's Skill

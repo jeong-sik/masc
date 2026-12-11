@@ -895,9 +895,7 @@ let observe_board_creation row =
         ~revision_digest:Agent_core_sha256.(digest_string (Yojson.Safe.to_string revision) |> to_hex)
 
 let turn_roots started =
-  match Atomic.get started.committed with
-  | [] -> started.admitted
-  | outputs -> List.sort_uniq Stdlib.compare outputs
+  List.sort_uniq Stdlib.compare (started.admitted @ Atomic.get started.committed)
 
 let actor_roots actor =
   match Option.bind actor scope_for with
@@ -1651,7 +1649,8 @@ let prepare_task_transition config
             | (Claim | Start | Cancel | Release), _
             | (Submit_for_verification | Done_action), None -> st, false in
           let causes = if changed then
-              [ { Patchbay_signal.root_event_id = event_id; revision_digest; visits = [] } ]
+              List.sort_uniq Stdlib.compare
+                ({ Patchbay_signal.root_event_id = event_id; revision_digest; visits = [] } :: previous_roots)
             else previous_roots in
           Patchbay_engine.enqueue_source st ~now ~owner { envelope with causes }, changed) in
       (match result, actor with

@@ -2017,8 +2017,9 @@ let test_causal_revisions_survive_process_exit () =
       match Schedule_payload_projection.patchbay_wake_receipt req with
       | Ok (Some r) when String.equal r.event.subject_key task_id -> Some r
       | Ok None | Ok (Some _) | Error _ -> None) |> List.hd in
-  Alcotest.(check (list string)) "later tool names the actual committed Task event"
-    [receipt.event.event_id] (List.map (fun (x : Patchbay_signal.causal_root) -> x.root_event_id) after);
+  Alcotest.(check (list string)) "later tool keeps its admitted source and adds the committed Task event"
+    (List.sort String.compare ["admitted-origin"; receipt.event.event_id])
+    (List.map (fun (x : Patchbay_signal.causal_root) -> x.root_event_id) after |> List.sort String.compare);
   Alcotest.(check bool) "tool and close retained the same committed revision across process death" true
     (after = closed && after = receipt.event.causes && before <> after);
   Alcotest.(check bool) "source queue and staged deliveries drained" true

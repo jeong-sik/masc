@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   summarizeCreditBalanceEntries,
-  summarizeRuntimeCalls,
   analyzeWindowBurn,
   computeScopeImpact,
   countQuotaFilters,
@@ -21,6 +20,7 @@ import type {
   SetupAccountEmail,
 } from './types'
 import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
+import { tokenTotals } from './quotas-tokens-model'
 
 const NOW = 1_795_760_000
 
@@ -101,7 +101,7 @@ describe('quota-scope-view', () => {
     expect(tooEarly.projectedTotalSec).toBeNull()
   })
 
-  it('decodes runtime metrics and aggregates 24-hour calls by runtime ID', () => {
+  it('decodes runtime metrics and totals the 24-hour calls of every runtime', () => {
     expect(decodeRuntimeMetrics24h({}).state).toBe('unavailable')
     expect(decodeRuntimeMetrics24h({ history: { state: 'unavailable', decision_read: { cause: 'directory_unavailable' } } })).toEqual({
       state: 'unavailable',
@@ -160,15 +160,10 @@ describe('quota-scope-view', () => {
     })
     expect(decoded.state).toBe('ready')
 
-    const summary = summarizeRuntimeCalls(decoded)
-    expect(summary).not.toBeNull()
-    expect(summary!.calls).toBe(45)
-    expect(summary!.success).toBe(43)
-    expect(summary!.errors).toBe(2)
-    expect(summary!.toolCalls).toBe(60)
-    expect(summary!.inputTokens).toBe(140_000)
-    expect(summary!.cacheReadTokens).toBe(90_000)
-    expect(summary!.runtimes.map((r) => r.runtime_id)).toEqual(['claude_a.sonnet', 'claude_a.haiku', 'glm.glm-5-4'])
+    const totals = tokenTotals(decoded.state === 'ready' ? decoded.runtimes : [])
+    expect(totals.turns).toBe(45)
+    expect(totals.input).toBe(140_000)
+    expect(totals.costUsd).toBe(0)
   })
 
   it('summarizes scope history exhausted days and peak utilization', () => {
@@ -1031,10 +1026,8 @@ describe('quota-scope-view', () => {
     })
     expect(rebound.map((item) => item.scopeRuntimes.map((rt) => rt.id)))
       .toEqual([[], ['openai.gpt5_a', 'openai.gpt5_b']])
-    const summary = summarizeRuntimeCalls(metrics24h)
-    expect(summary?.calls).toBe(29)
-    expect(summary?.costUsd).toBeCloseTo(7.2)
-    expect(summary?.runtimes.map((row) => row.runtime_id))
-      .toEqual(['openai.deleted_model', 'openai.gpt5_a', 'openai.unscoped', 'openai.gpt5_b'])
+    const totals = tokenTotals(metrics24h.state === 'ready' ? metrics24h.runtimes : [])
+    expect(totals.turns).toBe(29)
+    expect(totals.costUsd).toBeCloseTo(7.2)
   })
 })

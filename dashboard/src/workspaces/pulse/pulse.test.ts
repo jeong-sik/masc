@@ -25,7 +25,6 @@ import {
   buildCompanyFleetGroups,
   buildPulseKpis,
   buildTeamHandoffPulse,
-  classifySpendStatus,
   failingStreakLabel,
   formatCompactCount,
   formatMilliCandle,
@@ -43,8 +42,8 @@ import {
   type HitlSourceStatusMap,
 } from '../../shell/shell-state'
 import type { ReviewObservation } from '../../lib/review-observation'
-import { buildPulseRuntimeUsage } from './pulse-runtime-usage'
 import { PulseWorkspace } from './index'
+import { ROUTE } from '../../routes/paths'
 import { REFRESH_BUSY_LABEL, REFRESH_MIN_BUSY_MS } from '../../components/primitives/refresh-button'
 import type { PulseKeeperRow } from './types'
 import type { ProviderUsageScope, RuntimeAccountsPayload, RuntimeResolvedPayload } from '../runtime/types'
@@ -138,15 +137,6 @@ function resolvedFor(accounts: RuntimeAccountsPayload): RuntimeResolvedPayload {
   }
 }
 
-/** The accounts and a runtime document that holds their runtimes. */
-function joinedAccounts(rows: readonly AccountRow[]): {
-  readonly accounts: RuntimeAccountsPayload
-  readonly resolved: RuntimeResolvedPayload
-} {
-  const accounts = accountsOf(rows)
-  return { accounts, resolved: resolvedFor(accounts) }
-}
-
 describe('Pulse Workspace — Model & Formatters', () => {
   it('formats compact counts with exact tooltips and preserves zero vs absent', () => {
     expect(formatCompactCount(63_200_000)).toEqual({ short: '63.2M', exact: '63,200,000' })
@@ -160,84 +150,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
     expect(formatObserved(absentCtx, (v) => `${v}%`)).toBe('없음')
   })
 
-  it('classifies $0 Sub, $0 Exhausted, ? Unreported, and reported USD honestly', () => {
-    const subZero = classifySpendStatus(
-      observedValue([
-        { keeper_name: 'k1', total_cost_usd: null, cost_reported_samples: 0, cost_unreported_samples: 12, total_tokens: 1000, sample_count: 12 },
-      ]),
-      observedValue({
-        state: 'available',
-        days: 1,
-        reported_no_windows: [],
-        undecodable_points: 0,
-        points: [{ scope_id: 'claude', source: 'sub', kind: 'subscription', limit_id: null, observed_at: USAGE_NOW - 60, resets_at: null, utilization: { unit: 'credit_unlimited' } }],
-      }),
-      0,
-      USAGE_NOW,
-    )
-    expect(subZero.kind).toBe('subscription_zero')
-
-    const realWindowSub = classifySpendStatus(
-      observedValue([
-        { keeper_name: 'k1', total_cost_usd: null, cost_reported_samples: 0, cost_unreported_samples: 5, total_tokens: 500, sample_count: 5 },
-      ]),
-      observedValue({
-        state: 'available',
-        days: 1,
-        reported_no_windows: [],
-        undecodable_points: 0,
-        points: [
-          { scope_id: 'claude', source: 'quota', kind: '5h', limit_id: null, observed_at: USAGE_NOW - 60, resets_at: USAGE_NOW + 3600, utilization: { unit: 'fraction', value: 0.35 } },
-          { scope_id: 'codex', source: 'quota', kind: 'weekly', limit_id: null, observed_at: USAGE_NOW - 60, resets_at: USAGE_NOW + 86400, utilization: { unit: 'percent', value: 42 } },
-        ],
-      }),
-      0,
-      USAGE_NOW,
-    )
-    expect(realWindowSub.kind).toBe('subscription_zero')
-    if (realWindowSub.kind === 'subscription_zero') {
-      expect(realWindowSub.quota.subscription).toBe(2)
-    }
-
-    const exhaustedZero = classifySpendStatus(
-      observedValue([
-        { keeper_name: 'k1', total_cost_usd: null, cost_reported_samples: 0, cost_unreported_samples: 3, total_tokens: 500, sample_count: 3 },
-      ]),
-      observedValue({
-        state: 'available',
-        days: 1,
-        reported_no_windows: [],
-        undecodable_points: 0,
-        points: [{ scope_id: 'codex', source: 'quota', kind: 'rate', limit_id: null, observed_at: USAGE_NOW - 60, resets_at: USAGE_NOW + 1800, utilization: { unit: 'fraction', value: 1.0 } }],
-      }),
-      0,
-      USAGE_NOW,
-    )
-    expect(exhaustedZero.kind).toBe('exhausted_zero')
-
-    const unreported = classifySpendStatus(
-      observedAbsent(),
-      observedValue({ state: 'unavailable', reason: 'ledger store offline' }),
-      null,
-      USAGE_NOW,
-    )
-    expect(unreported.kind).toBe('unreported')
-
-    const reported = classifySpendStatus(
-      observedValue([
-        { keeper_name: 'k1', total_cost_usd: 14.25, cost_reported_samples: 10, cost_unreported_samples: 0, total_tokens: 400_000, sample_count: 10 },
-      ]),
-      observedAbsent(),
-      null,
-      USAGE_NOW,
-    )
-    expect(reported.kind).toBe('reported')
-    if (reported.kind === 'reported') {
-      expect(reported.usd).toBeCloseTo(14.25)
-    }
-  })
-
-  it('builds strictly 4 KPI hero cards with zero orphan 7th card', () => {
+  it('builds the three hero cards; accounts and cost are the Quotas line (RFC quotas D10)', () => {
     const kpis = buildPulseKpis({
       shell: observedValue({
         generated_at: null,
@@ -251,7 +164,6 @@ describe('Pulse Workspace — Model & Formatters', () => {
           unanswered_rejections: null,
           oldest_unanswered_rejection_at: null,
           turns_24h: 400_000,
-          cost_24h_usd: 0,
           verifications_passed_24h: 10,
           verifications_rejected_24h: 1,
           goals_completed_24h: 1,
@@ -262,22 +174,12 @@ describe('Pulse Workspace — Model & Formatters', () => {
       costs: observedValue([
         { keeper_name: 'code-reviewer-sister', total_cost_usd: null, cost_reported_samples: 0, cost_unreported_samples: 5, total_tokens: 63_200_000, sample_count: 5 },
       ]),
-      usage: observedValue({
-        state: 'available',
-        days: 1,
-        reported_no_windows: [],
-        undecodable_points: 0,
-        points: [{ scope_id: 'claude', source: 'sub', kind: 'subscription', limit_id: null, observed_at: USAGE_NOW - 60, resets_at: null, utilization: { unit: 'credit_unlimited' } }],
-      }),
-      window: '24h',
-      nowSec: USAGE_NOW,
     })
 
-    expect(kpis).toHaveLength(4)
-    expect(kpis.map((k) => k.id)).toEqual(['active_keepers', 'tasks_24h', 'turns_24h', 'spend_24h'])
+    expect(kpis).toHaveLength(3)
+    expect(kpis.map((k) => k.id)).toEqual(['active_keepers', 'tasks_24h', 'turns_24h'])
     expect(formatObserved(kpis[2]!.value)).toBe('400k')
     expect(kpis[2]!.secondary).toBe('63.2M tokens')
-    expect(formatObserved(kpis[3]!.value)).toBe('$0 Sub')
   })
 
   it('keeps unknown task totals unknown when only the other task metric is reported', () => {
@@ -293,7 +195,6 @@ describe('Pulse Workspace — Model & Formatters', () => {
         unanswered_rejections: null,
         oldest_unanswered_rejection_at: null,
         turns_24h: null,
-        cost_24h_usd: null,
         verifications_passed_24h: null,
         verifications_rejected_24h: null,
         goals_completed_24h: null,
@@ -304,9 +205,6 @@ describe('Pulse Workspace — Model & Formatters', () => {
       shell: makeShell(done, awaiting),
       keepers: observedAbsent(),
       costs: observedAbsent(),
-      usage: observedAbsent(),
-      window: '24h',
-      nowSec: USAGE_NOW,
     })
 
     const doneUnknown = makeKpis(null, 3).find((kpi) => kpi.id === 'tasks_24h')!
@@ -409,39 +307,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
     ])
   })
 
-  it('keeps Turns/Spend KPIs honestly labeled 24h even when global timeWindow is 7d/30d', () => {
-    const kpis = buildPulseKpis({
-      shell: observedValue({
-        generated_at: null,
-        project: 'masc',
-        version: '0.81.0',
-        counts: { agents: 1, tasks: 1, tasks_done_24h: 1, keepers: 1, configured_keepers: 1, total_runtimes: 1 },
-        scorecard: {
-          tasks_done_24h: 1,
-          tasks_awaiting_verification: 0,
-          tasks_in_progress: 0,
-          unanswered_rejections: null,
-          oldest_unanswered_rejection_at: null,
-          turns_24h: 10,
-          cost_24h_usd: 1.5,
-          verifications_passed_24h: 1,
-          verifications_rejected_24h: 0,
-          goals_completed_24h: 0,
-        },
-        groups: [],
-      }),
-      keepers: observedValue([makeKeeper()]),
-      costs: observedAbsent(),
-      usage: observedAbsent(),
-      window: '30d',
-      nowSec: USAGE_NOW,
-    })
-    expect(kpis[2]!.label).toBe('Turns / 24h')
-    expect(kpis[3]!.label).toBe('Spend / 24h')
-    expect(kpis[3]!.secondary).toContain('비용 24h')
-  })
-
-  it('says on the Spend and Turns KPIs that the Keeper costs refresh failed while keeping the last figures', () => {
+  it('says on the Turns KPI that the Keeper costs refresh failed while keeping the last figures', () => {
     const shell = observedValue({
       generated_at: null,
       project: 'masc',
@@ -454,7 +320,6 @@ describe('Pulse Workspace — Model & Formatters', () => {
         unanswered_rejections: null,
         oldest_unanswered_rejection_at: null,
         turns_24h: 10,
-        cost_24h_usd: null,
         verifications_passed_24h: 1,
         verifications_rejected_24h: 0,
         goals_completed_24h: 0,
@@ -472,30 +337,16 @@ describe('Pulse Workspace — Model & Formatters', () => {
       retryable: true,
     }
     type KpiInput = Parameters<typeof buildPulseKpis>[0]
-    const build = (costs: KpiInput['costs'], usage: KpiInput['usage'] = observedAbsent()) => {
-      const kpis = buildPulseKpis({
-        shell,
-        keepers: observedValue([makeKeeper()]),
-        costs,
-        usage,
-        window: '24h',
-        nowSec: USAGE_NOW,
-      })
-      return { turns: kpis[2]!, spend: kpis[3]! }
+    const build = (costs: KpiInput['costs']) => {
+      const kpis = buildPulseKpis({ shell, keepers: observedValue([makeKeeper()]), costs })
+      return { turns: kpis[2]! }
     }
 
     const fresh = build(observedValue(rows))
-    expect(fresh.spend.secondary).not.toContain('갱신 실패')
-    expect(fresh.spend.tone).toBe('default')
     expect(fresh.turns.secondary).toContain('tokens')
     expect(fresh.turns.secondary).not.toContain('갱신 실패')
 
     const retained = build({ kind: 'value', data: rows, stale: true, updatedAt: 0, refreshError })
-    expect(retained.spend.value).toMatchObject({ kind: 'value', data: '$14.25' })
-    expect(retained.spend.secondary).toContain('마지막 조회 · 갱신 실패')
-    expect(retained.spend.exactTooltip).toContain('costs computation timed out')
-    expect(retained.spend.exactTooltip).toContain(fresh.spend.exactTooltip!)
-    expect(retained.spend.tone).toBe('warn')
     // The turn count does not come from the costs answer. Each build stamps its
     // own `updatedAt` on the value, so compare what the card shows.
     expect(retained.turns.value).toMatchObject({ kind: 'value', data: '10' })
@@ -513,20 +364,9 @@ describe('Pulse Workspace — Model & Formatters', () => {
     })
     expect(retainedNoTokens.turns.secondary).toBe('토큰 미보고 (마지막 조회 · 갱신 실패)')
 
-    // A first read that failed is a failure on both cards, not unreported spend or tokens.
+    // A first read that failed is a failure, not unreported tokens.
     const failed = build(observedFailed(refreshError))
-    expect(failed.spend.value).toMatchObject({ kind: 'failed' })
-    expect(failed.spend.secondary).toContain('조회 실패')
-    expect(failed.spend.tone).toBe('bad')
     expect(failed.turns.secondary).toBe('토큰 조회 실패')
-    // The reason the usage read gave stays on the failed card beside the costs error.
-    const failedNoUsage = build(
-      observedFailed(refreshError),
-      observedValue({ state: 'unavailable', reason: 'ledger store offline' }),
-    )
-    expect(failedNoUsage.spend.value).toMatchObject({ kind: 'failed' })
-    expect(failedNoUsage.spend.exactTooltip).toContain('costs computation timed out')
-    expect(failedNoUsage.spend.exactTooltip).toContain('ledger store offline')
   })
 
   it('extracts multi-keeper team handoff & succession entries without Cytoscape', () => {
@@ -699,191 +539,6 @@ describe('Pulse Workspace — Model & Formatters', () => {
     expect(formatObserved(formatMilliCandle(null))).toBe('없음')
   })
 
-  it('projects usable runtime balances and subscriptions for Pulse while hiding unusable scopes', () => {
-    const summary = buildPulseRuntimeUsage({
-      ...joinedAccounts([
-        {
-          scope: 'provider:deepseek',
-          runtime_ids: ['deepseek.chat'],
-          credential_state: 'configured',
-          providers: [{ id: 'deepseek', display_name: 'DeepSeek' }],
-          state: 'reported',
-          windows: [
-            {
-              limit_id: 'CNY',
-              window: { kind: 'provider_label', label: 'account credit balance' },
-              utilization: { unit: 'credit_balance', currency: 'CNY', total: null, remaining: 50 },
-              resets_at: null,
-              observed_at: USAGE_NOW - 30,
-              source: 'deepseek.balance',
-              role: 'gates_model_calls',
-            },
-            {
-              limit_id: 'USD',
-              window: { kind: 'provider_label', label: 'account credit balance' },
-              utilization: { unit: 'credit_balance', currency: 'USD', total: null, remaining: 0 },
-              resets_at: null,
-              observed_at: USAGE_NOW - 30,
-              source: 'deepseek.balance',
-              role: 'gates_model_calls',
-            },
-          ],
-        },
-        {
-          scope: 'provider:claude',
-          runtime_ids: ['claude.sonnet'],
-          credential_state: 'client_managed',
-          providers: [{ id: 'claude', display_name: 'Claude' }],
-          state: 'reported',
-          windows: [
-            {
-              limit_id: null,
-              window: { kind: 'five_hour' },
-              utilization: { unit: 'fraction', value: 0.3 },
-              resets_at: USAGE_NOW + 3600,
-              observed_at: USAGE_NOW - 30,
-              source: 'claude_code.rate_limit_event',
-              role: 'gates_model_calls',
-            },
-          ],
-        },
-        {
-          scope: 'provider:xai',
-          runtime_ids: ['xai.grok'],
-          credential_state: 'missing',
-          standing: standingOf('blocked_account', 'key_missing'),
-          providers: [{ id: 'xai', display_name: 'xAI' }],
-          state: 'not_reported_since_start',
-          windows: [],
-        },
-      ]),
-      metrics24h: null,
-      nowSec: USAGE_NOW,
-    })
-
-    expect(summary.usableCount).toBe(2)
-    expect(summary.hiddenUnusableCount).toBe(1)
-    expect(summary.creditTotals).toEqual(['CNY 50.00'])
-    expect(summary.items.map((i) => [i.providerId, i.primaryBadge])).toEqual([
-      ['deepseek', 'CNY 50.00'],
-      ['claude', '30% 사용'],
-    ])
-  })
-
-  it('handles credit_unlimited, stale reset windows, highest active gating window, and multi-currency parity on Pulse', () => {
-    const summary = buildPulseRuntimeUsage({
-      ...joinedAccounts([
-        // Codex: 5h 100% + credit_unlimited -> '무제한 크레딧' (no red 100% bar)
-        {
-          scope: 'provider:codex',
-          runtime_ids: ['codex.gpt'],
-          credential_state: 'client_managed',
-          providers: [{ id: 'codex', display_name: 'Codex' }],
-          state: 'reported',
-          windows: [
-            {
-              limit_id: null,
-              window: { kind: 'five_hour' },
-              utilization: { unit: 'percent', value: 100 },
-              resets_at: USAGE_NOW + 3600,
-              observed_at: USAGE_NOW - 30,
-              source: 'codex.account_rate_limits_read',
-              role: 'gates_model_calls',
-            },
-            {
-              limit_id: 'codex',
-              window: { kind: 'provider_label', label: 'credit balance' },
-              utilization: { unit: 'credit_unlimited' },
-              resets_at: null,
-              observed_at: USAGE_NOW - 30,
-              source: 'codex.account_rate_limits_read',
-              role: 'counts_other_use',
-            },
-          ],
-        },
-        // DeepSeek: [CNY 50, USD 10] -> primary USD ($10.00), detail includes CNY 50.00
-        {
-          scope: 'provider:deepseek',
-          runtime_ids: ['deepseek.chat'],
-          credential_state: 'configured',
-          providers: [{ id: 'deepseek', display_name: 'DeepSeek' }],
-          state: 'reported',
-          windows: [
-            {
-              limit_id: 'CNY',
-              window: { kind: 'provider_label', label: 'account credit balance' },
-              utilization: { unit: 'credit_balance', currency: 'CNY', total: null, remaining: 50 },
-              resets_at: null,
-              observed_at: USAGE_NOW - 30,
-              source: 'deepseek.balance',
-              role: 'gates_model_calls',
-            },
-            {
-              limit_id: 'USD',
-              window: { kind: 'provider_label', label: 'account credit balance' },
-              utilization: { unit: 'credit_balance', currency: 'USD', total: null, remaining: 10 },
-              resets_at: null,
-              observed_at: USAGE_NOW - 30,
-              source: 'deepseek.balance',
-              role: 'gates_model_calls',
-            },
-          ],
-        },
-        // Stale elapsed 5h 100% + active 7d 40% + aux counts_other_use 100% -> 40% 사용 & '7d 40%'
-        {
-          scope: 'provider:zai',
-          runtime_ids: ['zai.glm'],
-          credential_state: 'configured',
-          providers: [{ id: 'zai', display_name: 'Z.AI' }],
-          state: 'reported',
-          windows: [
-            {
-              limit_id: '5h',
-              window: { kind: 'five_hour' },
-              utilization: { unit: 'percent', value: 100 },
-              resets_at: USAGE_NOW - 60,
-              observed_at: USAGE_NOW - 600,
-              source: 'zai.quota_limit',
-              role: 'gates_model_calls',
-            },
-            {
-              limit_id: '7d',
-              window: { kind: 'seven_day' },
-              utilization: { unit: 'percent', value: 40 },
-              resets_at: USAGE_NOW + 86_400,
-              observed_at: USAGE_NOW - 30,
-              source: 'zai.quota_limit',
-              role: 'gates_model_calls',
-            },
-            {
-              limit_id: 'time',
-              window: { kind: 'provider_label', label: 'TIME_LIMIT' },
-              utilization: { unit: 'percent', value: 100 },
-              resets_at: null,
-              observed_at: USAGE_NOW - 30,
-              source: 'zai.quota_limit',
-              role: 'counts_other_use',
-            },
-          ],
-        },
-      ]),
-      metrics24h: null,
-      nowSec: USAGE_NOW,
-    })
-
-    const byId = new Map(summary.items.map((i) => [i.providerId, i]))
-    expect(byId.get('codex')?.primaryBadge).toBe('무제한 크레딧')
-    expect(byId.get('codex')?.usagePct).toBeNull()
-    expect(byId.get('codex')?.tone).toBe('ok')
-    expect(byId.get('deepseek')?.primaryBadge).toBe('$10.00')
-    expect(byId.get('deepseek')?.detailText).toContain('CNY 50.00')
-    expect(byId.get('zai')?.primaryBadge).toBe('40% 사용')
-    expect(byId.get('zai')?.usagePct).toBe(40)
-    expect(byId.get('zai')?.barTone).toBe('ok')
-    expect(byId.get('zai')?.detailText).toContain('7d 40%')
-    expect(byId.get('zai')?.detailText).not.toContain('5h 100%')
-  })
-
   it('uses zero raw hex colors and zero off-grid px spacing literals in pulse.css', () => {
     const cssPath = resolve(process.cwd(), 'src/workspaces/pulse/pulse.css')
     const css = readFileSync(cssPath, 'utf8')
@@ -919,9 +574,7 @@ describe('PulseWorkspace DOM Integration', () => {
     resetShellStateForTests()
   })
 
-  it('renders 4-KPI Hero Strip, Attention Queue, Fleet Groups, and navigates on click with <1200 DOM nodes', async () => {
-    let releaseUsage!: () => void
-    const waitForUsage = new Promise<void>((resolve) => { releaseUsage = resolve })
+  it('renders the Hero Strip, the Quotas line, Attention Queue, Fleet Groups, and navigates on click with <1200 DOM nodes', async () => {
     const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       const json = (data: unknown) =>
@@ -943,10 +596,6 @@ describe('PulseWorkspace DOM Integration', () => {
       }
       if (url.includes('/api/v1/dashboard/keeper-costs')) {
         return json({ keepers: [{ keeper_name: 'code-reviewer-sister', total_cost_usd: null, cost_reported_samples: 0, cost_unreported_samples: 8, total_tokens: 400_000, sample_count: 8 }] })
-      }
-      if (url.includes('/api/v1/dashboard/provider-usage-history')) {
-        await waitForUsage
-        return json({ days: 1, reported_no_windows: [], points: [{ scope_id: 'claude', source: 'sub', kind: 'subscription', observed_at: Date.now() / 1000 - 60, resets_at: null, unit: 'credit_unlimited' }] })
       }
       if (url.includes('/api/v1/runtime/resolved')) {
         // The runtimes the accounts below list.
@@ -1083,16 +732,12 @@ describe('PulseWorkspace DOM Integration', () => {
     )
 
     await waitFor(() => {
-      expect(container.querySelectorAll('[data-kpi-id]').length).toBe(4)
+      expect(container.querySelectorAll('[data-kpi-id]').length).toBe(3)
       expect(container.textContent).toContain('Ship Proposal A+')
       expect(getAllByRole('button', { name: '이동' }).length).toBeGreaterThan(0)
     })
-    expect(container.textContent).not.toContain('$0 Sub')
     fireEvent.click(getAllByRole('button', { name: '이동' })[0]!)
     expect(onNavigate).toHaveBeenCalledWith('/work/inbox')
-
-    releaseUsage()
-    await waitFor(() => expect(container.textContent).toContain('$0 Sub'))
 
     // Zero empty 0.000 Candle box when policy is off; Candle digest is omitted when disabled/empty
     expect(queryByText('0.000 C')).toBeNull()
@@ -1111,20 +756,17 @@ describe('PulseWorkspace DOM Integration', () => {
     // DOM node budget check (<1,200)
     expect(container.querySelectorAll('*').length).toBeLessThan(1200)
 
-    // Available Runtimes · Usage & Balance strip shows usable runtimes and hides missing-key xAI
+    // The Quotas line counts as Quotas · 지금 does: no lane holds these
+    // accounts, so none is usable or blocked; the cost is the metrics' sum.
     await waitFor(() => {
-      const rtStrip = container.querySelector<HTMLDetailsElement>('[data-testid="pulse-runtime-usage"]')!
-      expect(rtStrip).not.toBeNull()
-      expect(rtStrip.open).toBe(false)
-      expect(rtStrip.textContent).toContain('OpenRouter')
-      expect(rtStrip.textContent).toContain('$74.75 / $100.00')
-      expect(rtStrip.textContent).toContain('OpenAI')
-      expect(rtStrip.textContent).toContain('잔액 미확인')
-      expect(rtStrip.textContent).toContain('호출 12')
-      expect(rtStrip.textContent).toContain('$1.45')
-      expect(rtStrip.textContent).not.toContain('xAI')
-      expect(container.querySelector('[data-testid="pulse-runtime-hidden-count"]')?.textContent).toContain('숨김 1')
+      const line = container.querySelector('[data-testid="pulse-quotas-line"]')!
+      expect(line.querySelector('[data-part="usable_accounts"]')?.textContent).toContain('쓸 수 있는 계정 0')
+      expect(line.querySelector('[data-part="blocked_accounts"]')?.textContent).toContain('막힘 0')
+      expect(line.querySelector('[data-part="cost_24h"]')?.textContent).toContain('$1.45')
     })
+    expect(container.querySelector('[data-testid="pulse-runtime-usage"]')).toBeNull()
+    fireEvent.click(getAllByRole('button', { name: 'Quotas →' })[0]!)
+    expect(onNavigate).toHaveBeenCalledWith(ROUTE.runtimeQuotas)
 
     // Zero inline style attributes on Pulse elements (outside uPlot/primitive internals)
     const inlineStyled = Array.from(container.querySelectorAll('[style]')).filter(
@@ -1242,7 +884,7 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(attention.textContent).toContain('처리가 필요한 대기 항목이 없습니다.')
   })
 
-  it('clamps /api/v1/dashboard/keeper-costs?window=1440 on 7d and 30d windows (P1-4)', async () => {
+  it('reads one day of keeper costs and no provider usage history (RFC quotas D10)', async () => {
     const requestedUrls: string[] = []
     vi.stubGlobal(
       'fetch',
@@ -1255,10 +897,9 @@ describe('PulseWorkspace DOM Integration', () => {
       }),
     )
 
-    await loadPulseBundle('30d', 'manual')
+    await loadPulseBundle('manual')
     expect(requestedUrls).toContain('/api/v1/dashboard/keeper-costs?window=1440')
-    expect(requestedUrls.some((u) => u.includes('keeper-costs?window=43200'))).toBe(false)
-    expect(requestedUrls).toContain('/api/v1/dashboard/provider-usage-history?days=14')
+    expect(requestedUrls.some((u) => u.includes('provider-usage-history'))).toBe(false)
   })
 
   it('keeps the last Keeper costs in the Pulse bundle through a retryable refresh failure; a failed first read stays failed', async () => {
@@ -1287,17 +928,17 @@ describe('PulseWorkspace DOM Integration', () => {
     )
 
     costsDown = true
-    await loadPulseBundle('24h', 'manual')
-    expect(readPulseBundle('24h').costs).toMatchObject({ kind: 'failed', retryable: true })
+    await loadPulseBundle('manual')
+    expect(readPulseBundle().costs).toMatchObject({ kind: 'failed', retryable: true })
 
     resourceCache.clearAll()
     costsDown = false
-    await loadPulseBundle('24h', 'manual')
-    expect(readPulseBundle('24h').costs).toMatchObject({ kind: 'value', stale: false })
+    await loadPulseBundle('manual')
+    expect(readPulseBundle().costs).toMatchObject({ kind: 'value', stale: false })
 
     costsDown = true
-    await loadPulseBundle('24h', 'manual')
-    const retained = readPulseBundle('24h').costs
+    await loadPulseBundle('manual')
+    const retained = readPulseBundle().costs
     expect(retained).toMatchObject({ kind: 'value', stale: true, refreshError: { status: 504 } })
     if (retained.kind === 'value') {
       expect(retained.data).toHaveLength(1)
@@ -1342,7 +983,7 @@ describe('PulseWorkspace DOM Integration', () => {
 
     // 1. Player session makes zero workspace fetches (D2 fail-closed)
     authSession.value = makePlayerSession()
-    await loadPulseBundle('24h', 'manual')
+    await loadPulseBundle('manual')
     expect(requestedUrls).toEqual([])
 
     // 2. Signed-in worker loads unified member routes (skips admin-only /api/v1/runtime/metrics);
@@ -1363,11 +1004,12 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(requestedUrls.some(isKeeperToolApprovalsRead)).toBe(true)
     expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(true)
     expect(requestedUrls.some((u) => u.includes('/api/v1/runtime/metrics'))).toBe(false)
-    // The operator accounts and their history are Admin reads: a worker sends neither and reads one line.
+    // The operator accounts are an Admin read: a worker sends none and sees
+    // the open turns alone on the Quotas line.
     expect(requestedUrls.some((u) => u.includes('/api/v1/runtime/accounts'))).toBe(false)
     expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/provider-usage-history'))).toBe(false)
-    expect(view.container.querySelector('[data-testid="pulse-runtime-usage-admin-only"]')?.textContent)
-      .toBe('운영자 계정 한도는 admin 만 봅니다')
+    const parts = view.container.querySelectorAll('[data-testid="pulse-quotas-line"] [data-part]')
+    expect(Array.from(parts, (el) => el.getAttribute('data-part'))).toEqual(['open_turns'])
   })
 
   it('says how many attention rows the closed queue leaves out, opens all of them, and closes again', async () => {
@@ -1779,7 +1421,7 @@ describe('PulseWorkspace DOM Integration', () => {
     if (url.includes('/api/v1/auth/whoami')) {
       return json({ principal: { kind: 'human', id: 'acct-admin-1' }, role: whoamiRole })
     }
-    if (url.includes('/api/v1/runtime/accounts') || url.includes('/api/v1/dashboard/provider-usage-history')) {
+    if (url.includes('/api/v1/runtime/accounts')) {
       return json({ error: ACCOUNTS_REFUSAL }, 403)
     }
     if (url.includes('/api/v1/runtime/resolved')) return json(EMPTY_RESOLVED)
@@ -1793,22 +1435,23 @@ describe('PulseWorkspace DOM Integration', () => {
       html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
     await waitFor(() => {
-      const usageCard = view.container.querySelector('[data-testid="pulse-runtime-usage"]')
-      expect(usageCard?.querySelector('[role="alert"]')?.textContent).toContain(ACCOUNTS_REFUSAL)
+      const usable = view.container.querySelector('[data-testid="pulse-quotas-line"] [data-part="usable_accounts"]')
+      expect(usable?.textContent).toContain('오류')
+      expect(usable?.getAttribute('title')).toContain(ACCOUNTS_REFUSAL)
       expect(fetchMock.mock.calls.some(([input]) => String(input).includes('/api/v1/auth/whoami'))).toBe(true)
     })
     expect(authSession.value).toMatchObject({ kind: 'signed_in', role: 'admin' })
-    expect(view.container.querySelector('[data-testid="pulse-runtime-usage-admin-only"]')).toBeNull()
   })
 
-  it('ends on the admin-only line when the role re-check after a 403 finds the session lost Admin', async () => {
+  it('ends on the open turns alone when the role re-check after a 403 finds the session lost Admin', async () => {
     vi.stubGlobal('fetch', refusedAccountsFetch('worker'))
     const view = render(
       html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
     await waitFor(() => {
       expect(authSession.value).toMatchObject({ kind: 'signed_in', role: 'worker' })
-      expect(view.container.querySelector('[data-testid="pulse-runtime-usage-admin-only"]')).not.toBeNull()
+      const parts = view.container.querySelectorAll('[data-testid="pulse-quotas-line"] [data-part]')
+      expect(Array.from(parts, (el) => el.getAttribute('data-part'))).toEqual(['open_turns'])
     })
     expect(view.container.textContent).not.toContain(ACCOUNTS_REFUSAL)
   })
@@ -1834,76 +1477,6 @@ describe('PulseWorkspace DOM Integration', () => {
       expect(alerts.some((t) => t.includes('Candle 조회 실패'))).toBe(true)
     })
     expect(view.container.textContent).not.toContain('등록된 Keeper 없음')
-  })
-
-  it('folds unmeasured usable runtimes behind a collapsed disclosure when more than two lack balance data and keeps zero inline style', async () => {
-    authSession.value = makeSignedInSession({ accountId: 'acc-pulse-fold', role: 'admin' })
-    const now = Math.floor(Date.now() / 1000)
-    const accounts = [
-      {
-        scope: 'provider:openrouter',
-        scope_id: 'scope-openrouter',
-        credential_source: { kind: 'env' as const, name: 'OPENROUTER_API_KEY' },
-        runtime_ids: ['openrouter.claude'] as const,
-        credential_state: 'configured' as const,
-        providers: [{ id: 'openrouter', display_name: 'OpenRouter' }],
-        standing: UNVERIFIED,
-        state: 'reported' as const,
-        windows: [{
-          limit_id: null,
-          window: { kind: 'provider_label' as const, label: 'account credit balance' },
-          utilization: { unit: 'credit_balance' as const, currency: 'USD', total: 100, remaining: 80 },
-          resets_at: null,
-          observed_at: now - 30,
-          source: 'openrouter.credits',
-          role: 'counts_other_use' as const,
-        }],
-      },
-      ...['openai', 'anthropic', 'google', 'groq'].map((id) => ({
-        scope: `provider:${id}`,
-        scope_id: `scope-${id}`,
-        credential_source: { kind: 'provider_row' as const, provider: id },
-        runtime_ids: [`${id}.default`] as const,
-        credential_state: 'configured' as const,
-        providers: [{ id, display_name: id.toUpperCase() }],
-        standing: UNVERIFIED,
-        state: 'not_reported_since_start' as const,
-        windows: [],
-      })),
-    ]
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      const json = (data: unknown) => new Response(JSON.stringify(data), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      })
-      if (url.includes('/api/v1/runtime/resolved')) {
-        return json(resolvedFor(accountsOf(accounts)))
-      }
-      if (url.includes('/api/v1/runtime/accounts')) {
-        return json({
-          generated_at_iso: '2026-12-03T00:00:00Z',
-          source: 'runtime.toml',
-          provider_usage_windows_since: now - 3600,
-          provider_usage_windows: accounts,
-        })
-      }
-      return json({ keepers: [], points: [], tree: [], posts: [], pending: [], asks: [] })
-    }))
-
-    const view = render(html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
-    await waitFor(() => {
-      const disclosure = view.container.querySelector<HTMLDetailsElement>('[data-testid="pulse-rt-unmeasured-disclosure"]')
-      expect(disclosure).not.toBeNull()
-      expect(disclosure?.open).toBe(false)
-      expect(disclosure?.querySelector('summary')?.textContent).toContain('잔액 미확인 런타임 4개 보기')
-      expect(view.container.querySelector('[data-testid="pulse-rt-tile-openrouter"]')).not.toBeNull()
-    })
-
-    const inlineStyled = Array.from(view.container.querySelectorAll('[style]')).filter(
-      (el) => !el.closest('.uplot-mount'),
-    )
-    expect(inlineStyled).toHaveLength(0)
   })
 
   it('refetches taskLoop on task SSE topic while ignoring unrelated board/keeper_turn/candle SSE topics', async () => {

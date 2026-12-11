@@ -172,18 +172,6 @@ export type RuntimeMetrics24hSnapshot =
       readonly reason: string
     }
 
-interface RuntimeCallSummary {
-  readonly calls: number
-  readonly success: number
-  readonly errors: number
-  readonly toolCalls: number
-  readonly inputTokens: number | null
-  readonly outputTokens: number | null
-  readonly cacheReadTokens: number | null
-  readonly costUsd: number | null
-  readonly runtimes: readonly RuntimeCallMetricRow[]
-}
-
 export interface WindowBurnAnalysis {
   readonly label: string
   readonly limitId: string | null
@@ -434,38 +422,6 @@ export function analyzeWindowBurn(w: ProviderUsageWindow, nowUnix: number): Wind
     projectedTotalSec,
     source: w.source,
     role: w.role,
-  }
-}
-
-function sumOptionalNumbers(values: readonly (number | null)[]): number | null {
-  let sum = 0
-  let seen = false
-  for (const v of values) {
-    if (typeof v === 'number' && Number.isFinite(v)) {
-      sum += v
-      seen = true
-    }
-  }
-  return seen ? sum : null
-}
-
-/** Decision records carry the executed runtime ID. Its account binding can change. */
-export function summarizeRuntimeCalls(
-  metrics: RuntimeMetrics24hSnapshot | null,
-): RuntimeCallSummary | null {
-  if (!metrics || metrics.state !== 'ready') return null
-  const runtimes = [...metrics.runtimes]
-    .sort((a, b) => (b.entry_count - a.entry_count) || a.runtime_id.localeCompare(b.runtime_id))
-  return {
-    calls: runtimes.reduce((acc, r) => acc + r.entry_count, 0),
-    success: runtimes.reduce((acc, r) => acc + r.success_count, 0),
-    errors: runtimes.reduce((acc, r) => acc + r.error_count, 0),
-    toolCalls: runtimes.reduce((acc, r) => acc + r.total_tool_calls, 0),
-    inputTokens: sumOptionalNumbers(runtimes.map((r) => r.total_input_tokens)),
-    outputTokens: sumOptionalNumbers(runtimes.map((r) => r.total_output_tokens)),
-    cacheReadTokens: sumOptionalNumbers(runtimes.map((r) => r.total_cache_read_tokens)),
-    costUsd: sumOptionalNumbers(runtimes.map((r) => r.total_cost_usd)),
-    runtimes,
   }
 }
 

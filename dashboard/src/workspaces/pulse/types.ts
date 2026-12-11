@@ -103,7 +103,6 @@ export interface PulseShellSnapshot {
     readonly unanswered_rejections: number | null
     readonly oldest_unanswered_rejection_at: string | null
     readonly turns_24h: number | null
-    readonly cost_24h_usd: number | null
     readonly verifications_passed_24h: number | null
     readonly verifications_rejected_24h: number | null
     readonly goals_completed_24h: number | null
@@ -118,67 +117,6 @@ export interface PulseKeeperCostRow {
   readonly cost_unreported_samples: number
   readonly total_tokens: number | null
   readonly sample_count: number
-}
-
-/**
- * One reading of a provider usage window, as `utilization_fields`
- * (lib/runtime/runtime_provider_usage_window.ml) writes it. A unit the
- * server does not write is not decoded into one of these.
- */
-export type PulseUsageUtilization =
-  | { readonly unit: 'fraction'; readonly value: number }
-  | { readonly unit: 'percent'; readonly value: number }
-  | { readonly unit: 'usd'; readonly value: number; readonly limit: number | null }
-  | { readonly unit: 'credit_balance'; readonly remaining: number }
-  | { readonly unit: 'credit_unlimited' }
-  | { readonly unit: 'credit_overage'; readonly in_use: boolean }
-
-export interface PulseProviderUsagePoint {
-  readonly scope_id: string
-  readonly source: string
-  readonly kind: string
-  readonly limit_id: string | null
-  /** Unix seconds the provider reported this reading. */
-  readonly observed_at: number
-  /** Unix seconds the window resets; `null` when the provider did not say. */
-  readonly resets_at: number | null
-  readonly utilization: PulseUsageUtilization
-}
-
-export interface PulseReportedNoWindows {
-  readonly scope_id: string
-  readonly observed_at: number
-}
-
-export type PulseProviderUsageSnapshot =
-  | { readonly state: 'unavailable'; readonly reason: string }
-  | {
-      readonly state: 'available'
-      readonly days: number
-      readonly points: readonly PulseProviderUsagePoint[]
-      /** Scope-days whose latest report stated no window at all. */
-      readonly reported_no_windows: readonly PulseReportedNoWindows[]
-      /** Points the decoder could not read (missing identity, time, or unit). */
-      readonly undecodable_points: number
-    }
-
-/** Whether a provider window refuses calls at `now`, read from its latest reading. */
-export type PulseQuotaWindowStanding =
-  | { readonly kind: 'exhausted'; readonly resetsAt: number }
-  | { readonly kind: 'spent_reset_unknown'; readonly observedAt: number }
-  | { readonly kind: 'reset_since_report'; readonly resetsAt: number }
-  | { readonly kind: 'room_left' }
-  | { readonly kind: 'no_limit' }
-
-export interface PulseQuotaSummary {
-  /** Spent windows whose reset is still ahead of now. */
-  readonly exhausted: number
-  /** The earliest reset among {@link exhausted} windows. */
-  readonly nextReturnAt: number | null
-  /** Spent windows whose provider stated no reset time. */
-  readonly spentResetUnknown: number
-  /** Fraction/percent windows with room, and unlimited credit. */
-  readonly subscription: number
 }
 
 export interface PulseApprovalItem {
@@ -269,20 +207,8 @@ export interface PulseCandleDigest {
   readonly active_keepers: number
 }
 
-export type SpendClassification =
-  | {
-      readonly kind: 'reported'
-      readonly usd: number
-      readonly quota: PulseQuotaSummary
-      readonly unreportedCount: number
-    }
-  | { readonly kind: 'subscription_zero'; readonly quota: PulseQuotaSummary }
-  | { readonly kind: 'exhausted_zero'; readonly quota: PulseQuotaSummary }
-  | { readonly kind: 'unreported'; readonly reason: string }
-  | { readonly kind: 'absent' }
-
 export interface PulseKpiCard {
-  readonly id: 'active_keepers' | 'tasks_24h' | 'turns_24h' | 'spend_24h'
+  readonly id: 'active_keepers' | 'tasks_24h' | 'turns_24h'
   readonly label: string
   readonly value: Observed<string>
   readonly exactTooltip: string | null

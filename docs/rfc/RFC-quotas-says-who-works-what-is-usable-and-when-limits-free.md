@@ -446,7 +446,8 @@ Exact lane   확인된 계정 없음 x
 
 ### D10 Pulse
 
-- Pulse 의 런타임 카드(「Active Keepers」, 「Available Runtimes」, 「Spend / 24h」, 「한도 소진 N」)를 지운다.
+- Pulse 의 런타임 카드(「Available Runtimes」, 「Spend / 24h」, 「한도 소진 N」)를 지운다.
+- 「Active Keepers」는 남긴다. 런타임이 아니라 Keeper 상태(실행 중·주의 필요·경로 휴식)를 세는 카드라 지금 탭과 정의가 겹치지 않는다.
 - 그 자리에 지금 탭과 같은 데이터·같은 정의의 요약 한 줄을 둔다.
 
 ```

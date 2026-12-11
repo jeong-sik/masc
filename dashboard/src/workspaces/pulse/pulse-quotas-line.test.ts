@@ -99,7 +99,7 @@ describe('Pulse Quotas line (RFC quotas D10)', () => {
       resolved: observedFailed({ kind: 'server', status: 500, code: null, message: 'boom', retryable: true }),
     }))
     expect(part(parts, 'open_turns')?.text).toBe('불러오는 중…')
-    expect(part(parts, 'usable_accounts')?.text).toBe('오류')
+    expect(part(parts, 'usable_accounts')).toMatchObject({ text: '오류', failure: 'boom' })
     expect(part(parts, 'blocked_accounts')?.tone).toBe('plain')
   })
 

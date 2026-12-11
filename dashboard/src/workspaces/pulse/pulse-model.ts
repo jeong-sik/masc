@@ -2,7 +2,7 @@ import { compareKeeperGroupNames } from '../../lib/keeper-group'
 import type { DashboardShellGroup } from '../../types/dashboard-execution'
 import type { KeeperGroupName } from '../../lib/keeper-group'
 /**
- * Pure Pulse domain models, compact human formatters, spend classifier,
+ * Pure Pulse domain models, compact human formatters,
  * attention aggregator, company fleet sparklines & multi-keeper handoff extractor.
  */
 
@@ -20,7 +20,6 @@ import {
 import type { TimeWindow } from '../../core/time-window'
 import { earliestFirst } from '../../lib/earliest-first'
 import { formatRelativeUntilSec } from '../../lib/format-time'
-import { formatQuotaSpentNote, summarizeQuotaWindows } from './pulse-quota'
 import type {
   PulseApprovalItem,
   PulseAskItem,
@@ -31,9 +30,7 @@ import type {
   PulseKeeperCostRow,
   PulseKeeperRow,
   PulseKpiCard,
-  PulseProviderUsageSnapshot,
   PulseShellSnapshot,
-  SpendClassification,
 } from './types'
 import { ROUTE, entityPath, keeperPath } from '../../routes/paths'
 
@@ -158,84 +155,16 @@ export function isKeeperFailing(keeper: PulseKeeperRow): boolean {
 }
 
 /**
- * Classifies 24h/window spend honestly into:
- * - reported USD (with the quota summary and unreported sample count)
- * - `$0 Sub` (subscription-covered lanes where cost_usd is null/0)
- * - `$0 Exhausted` (a provider window is spent and its reset is still ahead)
- * - `? Unreported` (telemetry absent/unreported)
- * - `absent` (no spend samples in window)
- */
-export function classifySpendStatus(
-  costs: Observed<readonly PulseKeeperCostRow[]>,
-  usage: Observed<PulseProviderUsageSnapshot>,
-  shellCostUsd: number | null,
-  nowSec: number,
-): SpendClassification {
-  const quota = summarizeQuotaWindows(usage, nowSec)
-
-  if (costs.kind === 'value') {
-    const rows = costs.data
-    let totalUsd = 0
-    let reportedSamples = 0
-    let unreportedSamples = 0
-
-    for (const row of rows) {
-      reportedSamples += row.cost_reported_samples
-      unreportedSamples += row.cost_unreported_samples
-      if (row.total_cost_usd !== null) {
-        totalUsd += row.total_cost_usd
-      }
-    }
-
-    if (reportedSamples > 0 && totalUsd > 0) {
-      return { kind: 'reported', usd: totalUsd, quota, unreportedCount: unreportedSamples }
-    }
-    if (quota.exhausted > 0 && totalUsd === 0) {
-      return { kind: 'exhausted_zero', quota }
-    }
-    if ((quota.subscription > 0 || unreportedSamples > 0) && totalUsd === 0) {
-      return quota.subscription > 0
-        ? { kind: 'subscription_zero', quota }
-        : { kind: 'unreported', reason: `${unreportedSamples}건 비용 미보고 (구독/로컬 레인)` }
-    }
-    if (reportedSamples > 0) {
-      return { kind: 'reported', usd: 0, quota, unreportedCount: unreportedSamples }
-    }
-    if (rows.length === 0 && shellCostUsd === null) {
-      return { kind: 'absent' }
-    }
-  }
-
-  if (shellCostUsd !== null && Number.isFinite(shellCostUsd)) {
-    if (shellCostUsd === 0 && quota.exhausted > 0) {
-      return { kind: 'exhausted_zero', quota }
-    }
-    if (shellCostUsd === 0 && quota.subscription > 0) {
-      return { kind: 'subscription_zero', quota }
-    }
-    return { kind: 'reported', usd: shellCostUsd, quota, unreportedCount: 0 }
-  }
-
-  if (usage.kind === 'value' && usage.data.state === 'unavailable') {
-    return { kind: 'unreported', reason: usage.data.reason }
-  }
-
-  return { kind: 'unreported', reason: '비용 원장 미보고' }
-}
-
-/**
- * Builds the exact 4-KPI Hero Strip for `1 Pulse`.
- * Never adds an orphan 7th card or empty `0.000 Candle` box.
+ * Builds the Hero Strip for `1 Pulse`: Active Keepers, Tasks and Turns. The
+ * runtime accounts and the day's cost are the Quotas line under it (RFC
+ * quotas D10).
  */
 export function buildPulseKpis(params: {
   readonly shell: Observed<PulseShellSnapshot>
   readonly keepers: Observed<readonly PulseKeeperRow[]>
   readonly costs: Observed<readonly PulseKeeperCostRow[]>
-  readonly usage: Observed<PulseProviderUsageSnapshot>
-  readonly window: TimeWindow
-  readonly nowSec: number
 }): readonly PulseKpiCard[] {
-  const { shell, keepers, costs, usage, window: win, nowSec } = params
+  const { shell, keepers, costs } = params
 
   // 1. Active Keepers
   let activeKpi: PulseKpiCard
@@ -426,120 +355,7 @@ export function buildPulseKpis(params: {
           }
         })()
 
-  // 4. Spend / 24h ($0 Sub / $0 Exhausted / ? Unreported aware; keeper-costs caps at 1440m)
-  const shellCost = shell.kind === 'value' ? shell.data.scorecard.cost_24h_usd : null
-  const cls = classifySpendStatus(costs, usage, shellCost, nowSec)
-  const scopeNote = win === '24h' ? '' : ` (비용 24h · 쿼터 ${win === '7d' ? '7d' : '14d'})`
-  let spendKpi: PulseKpiCard
-  if ((cls.kind === 'absent' || cls.kind === 'unreported')
-      && (costs.kind === 'loading' || shell.kind === 'loading' || usage.kind === 'loading')) {
-    spendKpi = {
-      id: 'spend_24h',
-      label: 'Spend / 24h',
-      value: observedLoading(),
-      exactTooltip: null,
-      secondary: null,
-      tone: 'default',
-      route: ROUTE.runtimeQuotas,
-    }
-  } else if (costs.kind === 'failed' && cls.kind === 'unreported') {
-    // No other source gave a figure. A costs read that failed is not spend nobody reported.
-    spendKpi = {
-      id: 'spend_24h',
-      label: 'Spend / 24h',
-      value: observedFailed(costs.error),
-      exactTooltip: usage.kind === 'value' && usage.data.state === 'unavailable'
-        ? `${costs.error.message} · ${usage.data.reason}`
-        : costs.error.message,
-      secondary: `조회 실패${scopeNote}`,
-      tone: 'bad',
-      route: ROUTE.runtimeQuotas,
-    }
-  } else {
-    switch (cls.kind) {
-      case 'reported': {
-        const spentNote = formatQuotaSpentNote(cls.quota, nowSec)
-        spendKpi = {
-          id: 'spend_24h',
-          label: 'Spend / 24h',
-          value: observedValue(formatCompactUsd(cls.usd)),
-          exactTooltip: `24h 정확한 비용 $${cls.usd.toFixed(4)} · 구독 레인 ${cls.quota.subscription} · 미보고 ${cls.unreportedCount}${spentNote ? ` · ${spentNote}` : ''}${scopeNote}`,
-          secondary: spentNote
-            ? `${spentNote}${scopeNote}`
-            : cls.quota.subscription > 0
-              ? `구독 ${cls.quota.subscription} 병행${scopeNote}`
-              : cls.unreportedCount > 0
-                ? `? 미보고 ${cls.unreportedCount} 포함${scopeNote}`
-                : `API 과금 측정${scopeNote}`,
-          tone: spentNote ? 'warn' : 'default',
-          route: ROUTE.runtimeQuotas,
-        }
-        break
-      }
-      case 'subscription_zero': {
-        const spentNote = formatQuotaSpentNote(cls.quota, nowSec)
-        spendKpi = {
-          id: 'spend_24h',
-          label: 'Spend / 24h',
-          value: observedValue('$0 Sub'),
-          exactTooltip: `구독 플랜 레인 ${cls.quota.subscription}개 활성 (24h API 직접 과금 $0.00)${spentNote ? ` · ${spentNote}` : ''}${scopeNote}`,
-          secondary: spentNote
-            ? `구독 ${cls.quota.subscription} · ${spentNote}${scopeNote}`
-            : `구독 플랜 ${cls.quota.subscription}개 활성${scopeNote}`,
-          tone: spentNote ? 'warn' : 'ok',
-          route: ROUTE.runtimeQuotas,
-        }
-        break
-      }
-      case 'exhausted_zero': {
-        const spentNote = formatQuotaSpentNote(cls.quota, nowSec)
-        spendKpi = {
-          id: 'spend_24h',
-          label: 'Spend / 24h',
-          value: observedValue('$0 Exhausted'),
-          exactTooltip: `${spentNote}${scopeNote}`,
-          secondary: `${spentNote}${scopeNote}`,
-          tone: 'bad',
-          route: ROUTE.runtimeQuotas,
-        }
-        break
-      }
-      case 'unreported':
-        spendKpi = {
-          id: 'spend_24h',
-          label: 'Spend / 24h',
-          value: observedUnreported(cls.reason),
-          exactTooltip: `${cls.reason}${scopeNote}`,
-          secondary: `? Unreported${scopeNote}`,
-          tone: 'default',
-          route: ROUTE.runtimeQuotas,
-        }
-        break
-      case 'absent':
-        spendKpi = {
-          id: 'spend_24h',
-          label: 'Spend / 24h',
-          value: observedAbsent(),
-          exactTooltip: `24h 비용 기록 없음${scopeNote}`,
-          secondary: `24h 기록 없음${scopeNote}`,
-          tone: 'default',
-          route: ROUTE.runtimeQuotas,
-        }
-        break
-    }
-    // The last costs answer decided what this card shows, and the refresh after it failed.
-    if (costs.kind === 'value' && costs.refreshError) {
-      const failedDetail = `${RETAINED_VALUE_NOTE}: ${costs.refreshError.message}`
-      spendKpi = {
-        ...spendKpi,
-        exactTooltip: spendKpi.exactTooltip ? `${failedDetail} · ${spendKpi.exactTooltip}` : failedDetail,
-        secondary: spendKpi.secondary ? `${RETAINED_VALUE_NOTE} · ${spendKpi.secondary}` : RETAINED_VALUE_NOTE,
-        tone: spendKpi.tone === 'bad' ? 'bad' : 'warn',
-      }
-    }
-  }
-
-  return [activeKpi, tasksKpi, turnsKpi, spendKpi]
+  return [activeKpi, tasksKpi, turnsKpi]
 }
 
 /** What a failing Keeper's row says ahead of the cause: how many turns in a

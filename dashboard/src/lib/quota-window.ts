@@ -2,7 +2,7 @@
  * Shared SSOT quota window utilization predicates (mirrors server
  * `window_is_spent` in `lib/runtime/runtime_provider_usage_window.ml`).
  *
- * Used by Pulse (`pulse-quota.ts`), Runtime (`runtime/types.ts`, `quotas-tab.ts`).
+ * Used by Runtime (`runtime/types.ts`, `quota-scope-view.ts`, `quotas-usage-view.ts`).
  */
 
 export type QuotaUtilizationLike =

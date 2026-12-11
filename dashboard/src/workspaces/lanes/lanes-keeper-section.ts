@@ -28,8 +28,8 @@ export interface KeeperSectionProps {
    */
   readonly cardsRead: boolean
   /**
-   * True while the page's first read has not ended and one of those sources has not answered: a section without
-   * cards then says it is reading.
+   * True until the first read of those sources in this session ended, each answering or one failing: a section
+   * without cards then says it is reading.
    */
   readonly cardsReading: boolean
   /** False while the Goals are loading or could not be read: the Goal pill then says nothing. */

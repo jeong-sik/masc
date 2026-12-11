@@ -746,7 +746,10 @@ const rosterRow = (name: string) => ({
 /** What the stubbed server answers. Each function is asked at each read, so a test can change the answer. */
 interface StubServer {
   readonly keepers?: () => readonly ReturnType<typeof rosterRow>[]
-  readonly tasks?: () => readonly unknown[]
+  /** While true, the Keeper roster answers 502. */
+  readonly keepersDown?: () => boolean
+  /** Answers each read of the Tasks. A promise holds the answer back until it settles. */
+  readonly tasks?: () => readonly unknown[] | Promise<readonly unknown[]>
   /** While true, the Task list answers 502. */
   readonly tasksDown?: () => boolean
   readonly planning?: () => unknown
@@ -771,9 +774,12 @@ function stubServer(server: StubServer = {}): void {
     if (url === '/api/v1/lane-addons') return jsonResponse(server.addons?.() ?? NO_ADDONS)
     if (url.startsWith('/api/v1/dashboard/execution')) {
       if (server.tasksDown?.() === true) return new Response('Bad Gateway', { status: 502 })
-      return jsonResponse({ tasks: server.tasks?.() ?? [] })
+      return jsonResponse({ tasks: await (server.tasks?.() ?? []) })
     }
-    if (url.startsWith('/api/v1/gate/keepers')) return jsonResponse({ keepers: server.keepers?.() ?? [] })
+    if (url.startsWith('/api/v1/gate/keepers')) {
+      if (server.keepersDown?.() === true) return new Response('Bad Gateway', { status: 502 })
+      return jsonResponse({ keepers: server.keepers?.() ?? [] })
+    }
     if (url.includes('/turns')) return server.turns?.() ?? jsonResponse({ keepers: [] })
     return jsonResponse({})
   })
@@ -793,6 +799,15 @@ function restReads(prefix: string): number {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     return url.startsWith(prefix)
   }).length
+}
+
+/** A hold on the stubbed server's answers: whatever waits on `passed` answers once the test calls `open`. */
+function heldBack(): { readonly passed: Promise<void>; readonly open: () => void } {
+  let open: () => void = () => {}
+  const passed = new Promise<void>((resolve) => {
+    open = resolve
+  })
+  return { passed, open }
 }
 
 /** Hands observer frames to the list's listeners, as the server's event stream would. */
@@ -841,6 +856,7 @@ describe('WorkflowsTab DOM integration', () => {
       render(h(WorkflowsTab, { subroute: 'workflows', onNavigate, onInspect: vi.fn() }), { container })
     })
   const q = (testId: string) => container.querySelector(`[data-testid="${testId}"]`)
+  const keeperCount = () => q('lanes-keeper-count')?.textContent?.replace(/\s+/g, ' ').trim()
   const pressRefresh = () => act(async () => {
     fireEvent.click(container.querySelector('.refresh-btn') as HTMLButtonElement)
   })
@@ -961,49 +977,95 @@ describe('WorkflowsTab DOM integration', () => {
     await refreshSettled()
   })
 
-  it('says it is reading the Keepers only on the first read, not when a failed source is read again', async () => {
-    // Every read of the turns waits until the test lets it through, then answers with what the server holds then.
-    let letThrough: () => void = () => {}
-    let held = new Promise<void>((resolve) => {
-      letThrough = resolve
-    })
-    let turnsUp = false
-    const holdTurns = () => {
-      held = new Promise<void>((resolve) => {
-        letThrough = resolve
-      })
-    }
-    const count = () => q('lanes-keeper-count')?.textContent?.replace(/\s+/g, ' ').trim()
+  it('says it is reading the Keepers until the roster, the turns and the Tasks have each answered', async () => {
+    const turns = heldBack()
+    const tasks = heldBack()
     stubServer({
       keepers: () => [rosterRow('idle-one')],
-      turns: () => held.then(() => turnsUp ? turnsAnswer([]) : new Response('turns are down', { status: 500 })),
+      turns: () => turns.passed.then(() => turnsAnswer([])),
+      tasks: () => tasks.passed.then(() => []),
     })
     await mount()
     // The roster is read and the turns are not: the section says it is reading instead of standing empty.
-    await waitFor(() => expect(q('lanes-keepers-reading')?.textContent).toBe('Keeper를 읽는 중…'))
-    expect(q('lanes-keepers-quiet')).toBeNull()
+    await waitFor(() => expect(keeperCount()).toBe('실행 … / 전체 1'))
+    expect(q('lanes-keepers-reading')?.textContent).toBe('Keeper를 읽는 중…')
 
-    // The turns fail: the warning says so, and the section says neither that it reads nor that nobody works.
+    // The turns answer and the Tasks do not: a Task may still give a Keeper a card.
     await act(async () => {
-      letThrough()
+      turns.open()
     })
-    await waitFor(() => expect(count()).toBe('실행 — / 전체 1'))
+    await waitFor(() => expect(keeperCount()).toBe('실행 0 / 전체 1'))
+    expect(q('lanes-keepers-reading')).not.toBeNull()
+
+    await act(async () => {
+      tasks.open()
+    })
+    await waitFor(() => expect(q('lanes-keepers-quiet')).not.toBeNull())
+    expect(q('lanes-keepers-reading')).toBeNull()
+  })
+
+  it('still says it is reading the Keepers when an event reads them again before they answered', async () => {
+    const send = captureObserverFrames()
+    const turns = heldBack()
+    stubServer({ keepers: () => [rosterRow('idle-one')], turns: () => turns.passed.then(() => turnsAnswer([])) })
+    await mount()
+    await waitFor(() => expect(q('lanes-keepers-reading')).not.toBeNull())
+
+    // A Keeper's turn changes. The list reads the roster and the turns again in place of the reads still out,
+    // and the load those reads belonged to ends with nothing answered. The pause gives that load time to end.
+    const turnReads = restReads('/api/v1/keepers/turns')
+    await send('keeper_turn_changed', { keeper_name: 'idle-one' })
+    await waitFor(() => expect(restReads('/api/v1/keepers/turns')).toBeGreaterThan(turnReads), { timeout: 4000 })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    })
+    expect(keeperCount()).toBe('실행 … / 전체 1')
+    expect(q('lanes-keepers-reading')).not.toBeNull()
+
+    await act(async () => {
+      turns.open()
+    })
+    await waitFor(() => expect(q('lanes-keepers-quiet')).not.toBeNull())
+    expect(q('lanes-keepers-reading')).toBeNull()
+  })
+
+  it('does not say it reads the Keepers once a source failed, nor while that source is read again', async () => {
+    // Every read of the turns waits on the gate open at the time, then answers with what the server holds then.
+    let turns = heldBack()
+    turns.open()
+    let turnsUp = false
+    stubServer({
+      keepers: () => [rosterRow('idle-one')],
+      turns: () => turns.passed.then(() => (turnsUp ? turnsAnswer([]) : new Response('turns are down', { status: 500 }))),
+    })
+    await mount()
+    // The warning says the turns failed, and the section says neither that it reads nor that nobody works.
+    await waitFor(() => expect(q('lanes-source-warnings')?.textContent).toContain('Keeper 실행 상태'))
+    expect(keeperCount()).toBe('실행 — / 전체 1')
     expect(q('lanes-keepers-reading')).toBeNull()
     expect(q('lanes-keepers-quiet')).toBeNull()
 
     // Read again after the failure, the turns are loading once more, and the section still does not say it reads.
-    holdTurns()
+    turns = heldBack()
     turnsUp = true
     await pressRefresh()
-    await waitFor(() => expect(count()).toBe('실행 … / 전체 1'))
+    await waitFor(() => expect(keeperCount()).toBe('실행 … / 전체 1'))
     expect(q('lanes-keepers-reading')).toBeNull()
 
     await act(async () => {
-      letThrough()
+      turns.open()
     })
     await waitFor(() => expect(q('lanes-keepers-quiet')).not.toBeNull())
-    expect(q('lanes-keepers-reading')).toBeNull()
     await refreshSettled()
+  })
+
+  it('does not say it reads the Keepers when the roster failed, though the turns answered', async () => {
+    stubServer({ keepers: () => [rosterRow('idle-one')], keepersDown: () => true, turns: () => turnsAnswer([]) })
+    await mount()
+    await waitFor(() => expect(q('lanes-source-warnings')?.textContent).toContain('Keeper 목록'))
+    // Without a roster the turns that answered are drawn as unread, yet nothing is left to read.
+    expect(keeperCount()).toBe('실행 — / 전체 —')
+    expect(q('lanes-keepers-reading')).toBeNull()
   })
 
   it('keeps what it drew and names each source when a refresh fails for a reason that may pass', async () => {

@@ -6,7 +6,7 @@
 
 import { html } from '../../lib/html'
 import { Suspense, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useSignal } from '@preact/signals-react'
+import { computed, useSignal } from '@preact/signals-react'
 import { RelayEnvironmentProvider, usePreloadedQuery, useRelayEnvironment } from 'react-relay'
 import { readInlineData } from 'relay-runtime'
 import goalsTabCoreGoalFragment, {
@@ -372,27 +372,26 @@ function useLanesListData(turnPreviews: FleetTurnPreviews, graphql: ResolvedWork
     && turnView === 'live'
     && waitingUnread === undefined
     && execTasksObs.kind === 'value' && execTasksObs.refreshError === undefined
-  // One of those reads has not answered: it never has, or it reads again after a failure.
-  const cardSourceLoading =
-    listingObs.kind === 'loading' || turnsObs.kind === 'loading' || execTasksObs.kind === 'loading'
 
   const snapshot = useMemo(
     () => buildLanesList({ keepers: mergedKeepers, tasks, goals, rack, turns: turnView }),
     [mergedKeepers, tasks, goals, rack, turnView],
   )
 
-  return {
-    listingObs,
-    turnsObs,
-    anyInitialLoading,
-    sourceWarnings,
-    retainedSources,
-    snapshot,
-    rack,
-    cardsRead,
-    cardSourceLoading,
-  }
+  return { listingObs, turnsObs, anyInitialLoading, sourceWarnings, retainedSources, snapshot, rack, cardsRead }
 }
+
+/**
+ * Whether the sources behind the Keeper cards (the roster, the turns, the Tasks) have each answered, or one of
+ * them failed. A failure ends the first read too: the warnings above the list say what failed, and turns that
+ * answered stay `loading` while the roster has no value. The tab keeps the first time this holds in a session.
+ */
+const keeperCardSourcesAnswered = computed(() => {
+  const { roster, turns } = readKeeperRosterSources()
+  const tasks = resourceCache.observeKeepingLastValue<ExecutionTasks>(executionKey).value
+  const sources: readonly Observed<unknown>[] = [roster, turns, tasks]
+  return sources.some((source) => source.kind === 'failed') || sources.every((source) => source.kind !== 'loading')
+})
 
 type LanesViewMode = 'patchbay' | 'flows'
 
@@ -579,6 +578,13 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   const [showAllKeepers, setShowAllKeepers] = useState(false)
   const [offFlowsOpen, setOffFlowsOpen] = useState(false)
   const toggleShowAllKeepers = useCallback(() => setShowAllKeepers((shown) => !shown), [])
+  // The session in which the first read of the sources behind the Keeper cards ended, held here for the same
+  // reason. Only that read says the Keepers are being read: a source that failed shows `loading` again while a
+  // later read retries it, and a read that replaces another ends the one it replaced before either answered.
+  // Once it is kept for this session, the tab no longer reads those sources.
+  const [keeperCardsFirstReadEndedIn, setKeeperCardsFirstReadEndedIn] = useState<number | null>(null)
+  if (keeperCardsFirstReadEndedIn !== epoch && keeperCardSourcesAnswered.value) setKeeperCardsFirstReadEndedIn(epoch)
+  const keeperCardsFirstReadEnded = keeperCardsFirstReadEndedIn === epoch
 
   const applyFlowRead = useCallback((result: Result<PatchbaySnapshot, ApiError>, answered: number) => {
     setFlowAnswered((prev) => Math.max(prev, answered))
@@ -749,6 +755,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
         flowsAnswered=${flowsAnswered}
         showAllKeepers=${showAllKeepers}
         onToggleShowAllKeepers=${toggleShowAllKeepers}
+        keeperCardsFirstReadEnded=${keeperCardsFirstReadEnded}
         offFlowsOpen=${offFlowsOpen}
         onOffFlowsOpenChange=${setOffFlowsOpen}
         onNavigate=${onNavigate}
@@ -763,6 +770,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
       flowsAnswered,
       showAllKeepers,
       toggleShowAllKeepers,
+      keeperCardsFirstReadEnded,
       offFlowsOpen,
       onNavigate,
       openPatch,
@@ -885,6 +893,8 @@ function WorkflowsTabBoard(props: {
   readonly flowsAnswered: boolean
   readonly showAllKeepers: boolean
   readonly onToggleShowAllKeepers: () => void
+  /** The first read of the sources behind the Keeper cards ended in this session. */
+  readonly keeperCardsFirstReadEnded: boolean
   readonly offFlowsOpen: boolean
   readonly onOffFlowsOpenChange: (open: boolean) => void
   readonly onNavigate: (path: string) => void
@@ -892,11 +902,10 @@ function WorkflowsTabBoard(props: {
 }) {
   const { graphql, settledLoad, onNavigate } = props
   const epoch = sessionEpoch.value
-  const { listingObs, turnsObs, sourceWarnings, retainedSources, snapshot, rack, cardsRead, cardSourceLoading } =
-    useLanesListData(props.turnPreviews, graphql)
-  // Only the page's first read says the Keepers are being read. A source read again after a failure shows
-  // `loading` on every event that reads it, and the warnings above the list already say what failed.
-  const firstLoadSettled = settledLoad !== null && settledLoad.epoch === epoch
+  const { listingObs, turnsObs, sourceWarnings, retainedSources, snapshot, rack, cardsRead } = useLanesListData(
+    props.turnPreviews,
+    graphql,
+  )
 
   const turnsObservation = useMemo(() => keeperTurnsObservation(turnsObs), [turnsObs])
 
@@ -943,7 +952,7 @@ function WorkflowsTabBoard(props: {
       rosterRead=${countReadOf(listingObs)}
       turnsRead=${countReadOf(turnsObs)}
       cardsRead=${cardsRead}
-      cardsReading=${cardSourceLoading && !firstLoadSettled}
+      cardsReading=${!props.keeperCardsFirstReadEnded}
       goalsRead=${graphql.goalsKnown}
       turnsObservation=${turnsObservation}
       showAll=${props.showAllKeepers}

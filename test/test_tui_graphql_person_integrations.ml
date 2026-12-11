@@ -14,7 +14,7 @@ module Integrations_query = Masc_tui_protocol.Person_integrations_graphql_query
 module View = Masc.Person_integrations_view
 
 let temp_dir () =
-  let dir = Filename.temp_file "test_tui_graphql_runtime_resolved_" "" in
+  let dir = Filename.temp_file "test_tui_graphql_person_integrations_" "" in
   Unix.unlink dir;
   Unix.mkdir dir 0o755;
   dir

@@ -1,16 +1,18 @@
 (** Strict fail-closed wire codecs for Multi-Account own-provider inspection
     and management endpoints:
     - [GET /api/v1/auth/provider-accounts]
-    - [GET /api/v1/auth/integrations]
     - [POST /api/v1/setup/accounts/verify]
     - [POST /api/v1/setup/accounts/key]
     - [PUT /api/v1/setup/accounts/key/:provider_account_id]
     - [DELETE /api/v1/setup/accounts/key/:provider_account_id]
     - [POST /api/v1/setup/accounts/login/:login_id/cancel]
 
-    Every decoder rejects non-object roots, non-array lists, non-object rows,
-    missing required fields, contradictory field combinations, and unknown enum
-    values without silent defaults or lossy filtering. *)
+    Every REST decoder rejects non-object roots, non-array lists, non-object
+    rows, missing required fields, contradictory field combinations, and
+    unknown enum values without silent defaults or lossy filtering. The
+    person-integrations read is GraphQL [Query.personIntegrations]: its
+    decoder parses with atdgen, so a missing field or an unknown enum value is
+    an [Error] there too. *)
 
 val auth_provider_accounts_path : string
 val auth_integrations_path : string

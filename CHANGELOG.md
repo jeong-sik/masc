@@ -229,6 +229,12 @@
   answers from the same `Wiki_index_page.read` (#58315).
 - Dashboard: on the patchbay rack, a saved cable that ends at a Keeper's inbox or a group port has a 「깨운 기록」 button on its cable strip. It lists the wakes that cable asked for, newest first, with the Keeper, the delivery status and when it was asked, and reads them only when opened or re-read. A carry cable says it leaves no wakes (#58316).
 - GraphQL: `patchbayCableWakes(patchId, cableId, limit)` reads a cable's wake schedules from the schedule ledger, newest first, with the count the ledger still holds. It needs the same permission as `patchbay` and refuses a `limit` below 1 (#58316).
+- `Query.wikiPage(slug)` answers one wiki page: the frontmatter fields, the
+  body, the outgoing links and embeds (each with a kind enum and the value the
+  kind carries in a nullable field beside it), the backlinks and the lint
+  findings about the page. The permission is `CanReadState`. The TUI Wiki view
+  reads it through the typed fields; `GET /api/v1/wiki/:slug` stays and answers
+  from the same `Wiki_detail_page.read` (#58318).
 
 ### Changed
 

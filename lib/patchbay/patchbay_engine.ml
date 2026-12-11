@@ -119,8 +119,45 @@ end
 
 module Group_map = Map.Make (Group_key)
 
+type join_subject =
+  | Referenced_subject of Patchbay_first_class.payload_ref_kind * string
+  | Named_subject of string
+  | Event_occurrence of { event_id : string; subject_key : string }
+
+let join_subject (env : Patchbay_signal.trigger_envelope) =
+  let open Patchbay_signal in
+  let reference kind = Referenced_subject (kind, env.subject_key) in
+  let matching_pointer () =
+    List.find_map (fun (pointer : Patchbay_first_class.payload_ref) ->
+        if String.equal pointer.id env.subject_key then Some (reference pointer.kind) else None)
+      env.refs
+  in
+  match env.fact with
+  | Task_submitted | Task_created | Task_transitioned _ | Verification_verdict _ ->
+      reference Patchbay_first_class.Task_ref
+  | Goal_phase_changed _ | Goal_criterion_reviewed -> reference Patchbay_first_class.Goal_ref
+  | Turn_opened | Turn_closed | Group_all_idle | Tool_called _ | Tool_succeeded _ | Tool_failed _ ->
+      (match matching_pointer () with
+       | Some subject -> subject
+       | None -> Event_occurrence { event_id = env.event_id; subject_key = env.subject_key })
+  | Artifact_published | Addon_output_committed _ | Addon_action_completed _
+  | Patch_stalled | Barrier_released | Quorum_settled ->
+      (match matching_pointer () with
+       | Some subject -> subject
+       | None -> Named_subject env.subject_key)
+
+let subject_label = function
+  | Referenced_subject (kind, id) -> Patchbay_first_class.payload_ref_kind_to_string kind ^ ":" ^ id
+  | Named_subject name -> name
+  | Event_occurrence { event_id; _ } -> "event:" ^ event_id
+
+module Join_map = Map.Make (struct
+  type t = string * string * join_subject
+  let compare = Stdlib.compare
+end)
+
 type state = {
-  join_arrivals : (string * Patchbay_signal.trigger_envelope) list Scoped_map.t;
+  join_arrivals : (string * Patchbay_signal.trigger_envelope) list Join_map.t;
   sample_hold_digests : string Scoped_map.t;
   turn_feedback_digests : string Scoped_map.t;
   cable_activity : cable_activity_entry Cable_map.t;
@@ -131,7 +168,7 @@ type state = {
 
 let empty_state =
   {
-    join_arrivals = Scoped_map.empty;
+    join_arrivals = Join_map.empty;
     sample_hold_digests = Scoped_map.empty;
     turn_feedback_digests = Scoped_map.empty;
     cable_activity = Cable_map.empty;
@@ -153,15 +190,20 @@ let find_join_slots ~patches ~patch_id ~utility_id =
   in
   scan_patches patches
 
-let join_progress ~patches st ~patch_id ~utility_id ~subject_key =
+let active_joins st =
+  Join_map.bindings st.join_arrivals
+  |> List.map (fun ((patch_id, utility_id, subject), arrivals) ->
+      patch_id, utility_id, subject_label subject, (List.map fst arrivals |> List.sort String.compare))
+
+let join_progress ~patches st ~patch_id ~utility_id ~subject =
   match find_join_slots ~patches ~patch_id ~utility_id with
   | None -> (0, 0)
   | Some slots ->
       let total = List.length slots in
       let arrivals =
         Option.value
-          (Scoped_map.find_opt
-             (patch_id, Patchbay_first_class.slug_to_string utility_id, subject_key)
+          (Join_map.find_opt
+             (patch_id, Patchbay_first_class.slug_to_string utility_id, subject)
              st.join_arrivals)
           ~default:[]
       in
@@ -551,6 +593,35 @@ let addon_act_request_id ~patch_id ~cable_id ~subject_key ~revision_digest =
 
 let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
     initial_state (initial_env : Patchbay_signal.trigger_envelope) =
+  (* A pulse can ring several slots in one routing pass. It does not leave
+     an arrival that an unrelated later turn or tool invocation can satisfy. *)
+  let occurrence_joins = ref Join_map.empty in
+  let derived_subjects = Hashtbl.create (List.length patches) in
+  let subject_of_event (env : Patchbay_signal.trigger_envelope) =
+    match Hashtbl.find_opt derived_subjects env.event_id with
+    | Some subject -> subject
+    | None -> join_subject env
+  in
+  let arrivals_for st ((_, _, subject) as key) =
+    match subject with
+    | Referenced_subject _ | Named_subject _ -> Join_map.find_opt key st.join_arrivals
+    | Event_occurrence _ ->
+        (match Join_map.find_opt key !occurrence_joins with
+         | Some _ as found -> found
+         | None -> Join_map.find_opt key st.join_arrivals)
+  in
+  let store_arrivals st ((_, _, subject) as key) arrivals =
+    let update map = match arrivals with
+      | [] -> Join_map.remove key map
+      | _ :: _ -> Join_map.add key arrivals map
+    in
+    match subject with
+    | Event_occurrence _ ->
+        occurrence_joins := update !occurrence_joins;
+        { st with join_arrivals = Join_map.remove key st.join_arrivals }
+    | Referenced_subject _ | Named_subject _ ->
+        { st with join_arrivals = update st.join_arrivals }
+  in
   let fired_at = sanitize_now_unix now_unix in
   let raw_enabled =
     List.filter (fun (p : Patchbay_toml.patch_doc) -> p.enabled) patches
@@ -649,6 +720,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
         actor = env.actor;
       }
     in
+    Hashtbl.replace derived_subjects stalled_env.event_id (subject_of_event env);
     let derived_fx = [ Emit_derived_trigger stalled_env ] in
     if allow_stall_route then
       let st2, routed_fx =
@@ -975,16 +1047,9 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                   if not (List.exists (String.equal slot) slots) then
                     (st, [])
                   else
-                    let key =
-                      ( patch.id,
-                        Patchbay_first_class.slug_to_string uid,
-                        env.subject_key )
-                    in
-                    let prev =
-                      Option.value
-                        (Scoped_map.find_opt key st.join_arrivals)
-                        ~default:[]
-                    in
+                    let subject = subject_of_event env in
+                    let key = (patch.id, Patchbay_first_class.slug_to_string uid, subject) in
+                    let prev = Option.value (arrivals_for st key) ~default:[] in
                     let updated = upsert_slot ~slot ~env prev in
                     let complete =
                       match
@@ -1007,11 +1072,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                         ~fired_at
                     in
                     if not complete then
-                      ( {
-                          st_act with
-                          join_arrivals =
-                            Scoped_map.add key updated st_act.join_arrivals;
-                        },
+                      ( store_arrivals st_act key updated,
                         [] )
                     else
                       let combined_refs =
@@ -1023,11 +1084,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                         |> dedup_refs
                       in
                       let cleared =
-                        {
-                          st_act with
-                          join_arrivals =
-                            Scoped_map.remove key st_act.join_arrivals;
-                        }
+                        store_arrivals st_act key []
                       in
                       let seq, st1 = alloc_seq cleared in
                       let derived : Patchbay_signal.trigger_envelope =
@@ -1043,6 +1100,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                           actor = env.actor;
                         }
                       in
+                      Hashtbl.replace derived_subjects derived.event_id subject;
                       let st2, routed_fx =
                         route_from_utility_port ~allow_stall_route
                           ~stall_source:(Patchbay_first_class.Mod_utility uid)
@@ -1855,6 +1913,36 @@ let decode_inbox_row i row =
   in
   (gid, items)
 
+(* The complete envelope in each row owns its work identity. Rows of a
+   Task and Goal with the same raw id are independent, including on restart. *)
+let build_join_arrivals rows =
+  let insert ~patch_id ~utility_id ~subject_key acc (slot, (env : Patchbay_signal.trigger_envelope)) =
+    let* map = acc in
+    if not (String.equal subject_key env.subject_key) then
+      Error "join_arrivals: row subject differs from the arrival"
+    else
+      let subject = join_subject env in
+      let key = (patch_id, utility_id, subject) in
+      let slots = Option.value (Join_map.find_opt key map) ~default:[] in
+      Ok (Join_map.add key ((slot, env) :: slots) map)
+  in
+  let read_row acc ((patch_id, utility_id, subject_key), arrivals) =
+    let* map = acc in
+    let* groups =
+      List.fold_left (insert ~patch_id ~utility_id ~subject_key)
+        (Ok Join_map.empty) arrivals
+    in
+    Join_map.fold
+      (fun ((_, _, subject) as key) slots acc ->
+        let* map = acc in
+        if Join_map.mem key map then
+          Error (Printf.sprintf "join_arrivals: duplicate key (%s, %s, %s)"
+                   patch_id utility_id (subject_label subject))
+        else Ok (Join_map.add key (List.rev slots) map))
+      groups (Ok map)
+  in
+  List.fold_left read_row (Ok Join_map.empty) rows
+
 let build_unique_scoped_map ~section rows =
   let rec loop acc = function
     | [] -> Ok acc
@@ -1912,8 +2000,11 @@ let state_version = 2
 
 let state_to_yojson (st : state) : Yojson.Safe.t =
   let joins =
-    Scoped_map.bindings st.join_arrivals
-    |> List.map (fun ((patch_id, utility_id, subject_key), slots) ->
+    Join_map.bindings st.join_arrivals
+    |> List.map (fun ((patch_id, utility_id, subject), slots) ->
+           let subject_key = match subject with
+             | Referenced_subject (_, id) | Named_subject id -> id
+             | Event_occurrence { subject_key; _ } -> subject_key in
            `Assoc
              [
                ("patch_id", `String patch_id);
@@ -2035,7 +2126,7 @@ let state_of_yojson j =
   let* inbox_rows = require_list ~ctx fields "group_inboxes" in
   let* inboxes = map_result_indexed decode_inbox_row inbox_rows in
   let* join_arrivals =
-    build_unique_scoped_map ~section:"join_arrivals" joins
+    build_join_arrivals joins
   in
   let* sample_hold_digests =
     build_unique_scoped_map ~section:"sample_hold_digests" digests

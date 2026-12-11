@@ -102,15 +102,27 @@ type state
 
 val empty_state : state
 
+type join_subject =
+  | Referenced_subject of Patchbay_first_class.payload_ref_kind * string
+  | Named_subject of string
+  | Event_occurrence of { event_id : string; subject_key : string }
+
+val join_subject : Patchbay_signal.trigger_envelope -> join_subject
+(** A Task or Goal keeps its own typed identity. A pulse with no business
+    reference can fill slots only while routing that occurrence. *)
+
+val active_joins : state -> (string * string * string * string list) list
+(** Patch, utility, subject label and arrived slots for each waiting subject. *)
+
 val join_progress :
   patches:Patchbay_toml.patch_doc list ->
   state ->
   patch_id:string ->
   utility_id:Patchbay_first_class.slug ->
-  subject_key:string ->
+  subject:join_subject ->
   int * int
 (** Return [(arrived_slots, total_declared_slots)] for a [Join] barrier in the
-    enabled patch [patch_id] on [subject_key]. Returns [(0, 0)] when [patch_id]
+    enabled patch [patch_id] on [subject]. Returns [(0, 0)] when [patch_id]
     is absent or disabled, or when [utility_id] is not a declared [Join] in
     that patch. *)
 

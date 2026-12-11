@@ -1950,6 +1950,70 @@ exclude_actor = false
   | Patchbay_engine.Feedback_advance _ ->
       Alcotest.fail "expected Feedback_stalled on unchanged d3"
 
+(* Real producers choose the task id as their subject. Interleave a second
+   Task and a Goal whose id is literally the first Task's id. Only slots for
+   the same typed work can release the barrier, also after reopening state. *)
+let test_join_business_identity () =
+  let cable id src dst =
+    Printf.sprintf "[[cables]]\nid=%S\nfrom=%S\nto=%S\nwake=\"now\"\n" id src dst
+  in
+  let patch = must_parse_patch ~id:"work-join"
+    ({|[patch]
+name="Work Join"
+[[utilities]]
+id="review"
+kind="join"
+slots=["submitted","approved"]
+|} ^ String.concat "\n" [
+     cable "submitted" "domain:tasks.out.task_submitted" "utility:review.in.slot:submitted";
+     cable "approved" "domain:verifier.out.verdict_approved" "utility:review.in.slot:approved";
+     cable "goal" "goal:shared.out.executing" "utility:review.in.slot:approved";
+     cable "closed" "keeper:same.out.turn_closed" "utility:review.in.slot:submitted";
+     cable "tool" "tool:same.out.succeeded" "utility:review.in.slot:approved";
+     cable "release" "utility:review.out.fire" "keeper:reviewer.in.inbox";
+   ]) in
+  let step state event =
+    Patchbay_engine.step_trigger ~patches:[patch] ~rosters:[] ~eval_gate:(fun _ -> true)
+      ~owner_of_subject:(fun ~subject_key:_ -> None) state (Patchbay_producer.envelope event)
+  in
+  let submit task_id = Patchbay_producer.Task_moved
+      { event_id = task_id ^ "-s"; task_id; move = Submitted; goal_ids = ["shared"];
+        revision_digest = task_id ^ "-r"; actor = Some "maker" } in
+  let verdict task_id = Patchbay_producer.Verdict_given
+      { event_id = task_id ^ "-v"; task_id; verification_id = task_id ^ "-proof";
+        verdict = Verdict_approved; goal_ids = ["shared"]; producer = Some "maker";
+        actor = Some "verifier" } in
+  let quiet state event =
+    let state, effects = step state event in
+    Alcotest.(check (list string)) "unrelated or incomplete work waits" [] (woke_keepers effects);
+    state in
+  let released state task_id =
+    let state, effects = step state (verdict task_id) in
+    let refs = List.filter_map (function
+        | Patchbay_engine.Wake_keeper wake ->
+            Alcotest.(check string) "the released Task" task_id wake.envelope.subject_key;
+            Some (List.filter_map (fun (r : Patchbay_first_class.payload_ref) ->
+                if r.kind = Task_ref then Some r.revision_digest else None) wake.envelope.refs)
+        | _ -> None) effects in
+    Alcotest.(check (list (list string))) "one wake contains only this Task's two revisions"
+      [[task_id ^ "-r"; task_id ^ "-proof"]] refs;
+    state in
+  let state = quiet Patchbay_engine.empty_state (submit "shared") in
+  let state = quiet state (Patchbay_producer.Goal_recorded
+      { event_id = "goal-event"; goal_id = "shared"; move = Phase_moved Goal_executing;
+        revision_digest = "criterion"; actor = None }) in
+  let state = quiet state (submit "second") in
+  let reopen state = match Patchbay_engine.state_of_yojson (Patchbay_engine.state_to_yojson state) with
+    | Ok state -> state | Error detail -> Alcotest.fail detail in
+  let state = released (reopen state) "second" in
+  let state = released (reopen state) "shared" in
+  let state = quiet state (Patchbay_producer.Keeper_turn_closed { event_id="turn"; keeper_name="same" }) in
+  let state = quiet (reopen state) (Patchbay_producer.Tool_settled
+      { event_id="tool"; tool_name="same"; outcome=Succeeded; actor=Some "same" }) in
+  Alcotest.(check (list string)) "only the Goal is still waiting"
+    ["goal:shared"] (List.map (fun (_, _, subject, _) -> subject) (Patchbay_engine.active_joins state))
+;;
+
 let test_engine_join_gate_switch_and_json_round_trip () =
   let reviewers = must_id "reviewers" in
   let patch =
@@ -2023,7 +2087,7 @@ wake = "now"
   let check_prog label st expected =
     let got =
       Patchbay_engine.join_progress ~patches st ~patch_id:"utilities-e2e"
-        ~utility_id:(must_id "release-join") ~subject_key:"rel-1"
+        ~utility_id:(must_id "release-join") ~subject:(Patchbay_engine.Named_subject "rel-1")
     in
     Alcotest.(check (pair int int)) label expected got
   in
@@ -2719,15 +2783,15 @@ wake = "now"
   Alcotest.(check (pair int int))
     "patch-one join 1/2" (1, 2)
     (Patchbay_engine.join_progress ~patches st1 ~patch_id:"patch-one"
-       ~utility_id:(must_id "j") ~subject_key:"s1");
+       ~utility_id:(must_id "j") ~subject:(Patchbay_engine.Named_subject "s1"));
   Alcotest.(check (pair int int))
     "patch-two join 1/2" (1, 2)
     (Patchbay_engine.join_progress ~patches st1 ~patch_id:"patch-two"
-       ~utility_id:(must_id "j") ~subject_key:"s1");
+       ~utility_id:(must_id "j") ~subject:(Patchbay_engine.Named_subject "s1"));
   Alcotest.(check (pair int int))
     "disabled patch join returns 0/0" (0, 0)
     (Patchbay_engine.join_progress ~patches st1 ~patch_id:"patch-off"
-       ~utility_id:(must_id "j") ~subject_key:"s1");
+       ~utility_id:(must_id "j") ~subject:(Patchbay_engine.Named_subject "s1"));
   (* Derived Patch_stalled does NOT re-wake Out_all cable 'c-all' *)
   let _, fx_dup =
     Patchbay_engine.step_trigger ~patches:[ p1 ] ~eval_gate ~rosters:[]
@@ -4989,6 +5053,8 @@ let () =
           Alcotest.test_case
             "a repeated revision on a carry cable is quiet, not stalled"
             `Quick test_engine_carry_repeat_is_quiet;
+          Alcotest.test_case "a Join correlates committed business identities across producers"
+            `Quick test_join_business_identity;
         ] );
       ( "fact_codecs",
         [

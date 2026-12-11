@@ -335,6 +335,7 @@ type goal_throughput_view = {
 let engine_refusal_name : Patchbay_runtime.emit_refusal -> string = function
   | Patchbay_runtime.Routing_inputs_unavailable -> "ROUTING_INPUTS_UNAVAILABLE"
   | Patchbay_runtime.Task_input_unavailable -> "TASK_INPUT_UNAVAILABLE"
+  | Patchbay_runtime.Terminal_routes_unavailable -> "TERMINAL_ROUTES_UNAVAILABLE"
   | Patchbay_runtime.Webhook_input_unavailable -> "WEBHOOK_INPUT_UNAVAILABLE"
   | Patchbay_runtime.State_lock_failed -> "STATE_LOCK_FAILED"
   | Patchbay_runtime.State_unreadable -> "STATE_UNREADABLE"

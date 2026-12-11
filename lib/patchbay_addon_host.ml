@@ -55,9 +55,7 @@ let lane ?request ~(config : Workspace.config) () : AD.lane =
         | Some _ -> Error "Lane action receipt belongs to a different requester")
   }
 
-(* The same request always publishes the same event id, so a signal sent again
-   after a restart is the one the engine already knows. The add-on and the
-   action come from the receipt, where the driver's jack also comes from. *)
+(* The source and its work identity come from the committed native receipt. *)
 let completed_envelope (receipt : AC.chain_receipt)
     ~(output_ref : Patchbay_first_class.payload_ref) =
   let* event_id = AC.completed_event_id ~request_id:receipt.request_id in
@@ -87,8 +85,82 @@ let log_closed (receipt : AC.chain_receipt) =
   | AC.Settled_pending_emit _ ->
       ()
 
-let conclude ~masc_dir ~(emit : emit) ~request_id
-    (step : (AD.progress option, string) result) =
+type terminal_receiver = {
+  receive : config:Workspace.config -> Patchbay_signal.trigger_envelope -> (bool, string) result;
+  forget : config:Workspace.config -> event_id:string -> (unit, string) result;
+}
+
+let terminal_receiver = Atomic.make {
+  receive = (fun ~config:_ _ -> Error "Add-on terminal receiver is not installed");
+  forget = (fun ~config:_ ~event_id:_ -> Error "Add-on terminal receiver is not installed");
+}
+let install_terminal_receiver ~receive ~forget = Atomic.set terminal_receiver {receive; forget}
+
+let before_terminal_ack : (unit -> (unit, string) result) Eio.Fiber.key = Eio.Fiber.create_key ()
+
+(* A producer can race a recovery that already read the same owed step. Refresh
+   the receipt under a separate, process-lifetime publication claim so that a
+   late publisher cannot re-offer an event after ACK and release. The native
+   receipt lock and the engine lock are never held over downstream delivery. *)
+let with_publication ~masc_dir ~request_id f =
+  let* path = AC.receipt_path ~masc_dir ~request_id in
+  match File_lock_eio.try_with_liveness_lock ~lock_path:(path ^ ".publication") f with
+  | Error err -> Error (File_lock_eio.durable_lock_error_to_string err)
+  | Ok Held_elsewhere -> Ok ()
+  | Ok (Claimed result) -> result
+
+(* A failed first transfer has no engine entry yet. Retry only those live
+   requests here; after process exit [recover] finds them in the native ledger. *)
+module Publications = Set.Make (struct
+  type t = string * string
+  let compare = Stdlib.compare
+end)
+
+let transfer_retries = Atomic.make Publications.empty
+
+let publish_terminal ~config ~request_id ~acknowledged_event =
+  let masc_dir = Workspace.masc_dir config in
+  let key = masc_dir, request_id in
+  if Option.is_none acknowledged_event then Atomic_util.update transfer_retries (Publications.add key);
+  with_publication ~masc_dir ~request_id (fun () ->
+    let* current = AC.read_receipt ~masc_dir ~request_id in
+    let* row = Option.to_result ~none:"Add-on terminal receipt is absent" current in
+    let* emitted, revision_digest = match row.phase with
+      | AC.Emitted (AC.Action_confirmed {result_revision_digest}) -> Ok (true, result_revision_digest)
+      | AC.Settled_pending_emit (AC.Action_confirmed {result_revision_digest}) -> Ok (false, result_revision_digest)
+      | AC.Preparing_dispatch | AC.Dispatched_to_worker
+      | AC.Settled_pending_emit (AC.Action_aborted _) | AC.Emitted (AC.Action_aborted _) ->
+          Error "Add-on terminal does not have a confirmed native result" in
+    let* output_ref = AC.make_action_completed_ref ~run_id:row.run_id
+        ~installation_id:row.installation_id ~action_id:row.action_id ~revision_digest in
+    let* event = completed_envelope row ~output_ref in
+    let* () = match acknowledged_event with
+      | Some ack when ack <> event -> Error "Add-on ACK does not match its native receipt"
+      | Some _ | None -> Ok () in
+    let receiver = Atomic.get terminal_receiver in
+    let forget () = receiver.forget ~config ~event_id:event.event_id in
+    let* () = if emitted then forget () else
+      let* ready = match acknowledged_event with
+        | Some _ -> Ok true
+        | None -> receiver.receive ~config event in
+      if not ready then Ok () else
+      let* () = match Eio.Fiber.get before_terminal_ack with
+        | None -> Ok () | Some hook -> hook () in
+      let* _ = with_request ~config ~masc_dir ~request_id (fun () ->
+        AC.mark_emitted ~masc_dir ~request_id) in
+      forget () in
+    Atomic_util.update transfer_retries (Publications.remove key);
+    Ok ())
+
+let acknowledge_terminal ~config (event : Patchbay_signal.trigger_envelope) =
+  let* request_id = AC.request_of_completed_event ~event_id:event.event_id in
+  publish_terminal ~config ~request_id ~acknowledged_event:(Some event)
+
+module For_testing = struct
+  let with_before_terminal_ack hook f = Eio.Fiber.with_binding before_terminal_ack hook f
+end
+
+let conclude ~config ~request_id (step : (AD.progress option, string) result) =
   let result =
     let* progress = step in
     match progress with
@@ -96,14 +168,8 @@ let conclude ~masc_dir ~(emit : emit) ~request_id
     | Some (AD.Closed receipt) ->
         log_closed receipt;
         Ok ()
-    | Some (AD.Owes_completed_signal { receipt; out_jack = _; output_ref }) ->
-        let* envelope = completed_envelope receipt ~output_ref in
-        let* () = emit envelope in
-        let* (_ : AC.chain_receipt) =
-          with_ledger (fun () ->
-              AC.mark_emitted ~masc_dir ~request_id:receipt.request_id)
-        in
-        Ok ()
+    | Some (AD.Owes_completed_signal _) ->
+        publish_terminal ~config ~request_id ~acknowledged_event:None
   in
   match result with
   | Ok () -> ()
@@ -120,11 +186,21 @@ let guarded ~what f =
       Log.Keeper.warn "patchbay_addon_host: %s raised: %s" what
         (Printexc.to_string exn)
 
+let retry_publications ~config =
+  let masc_dir = Workspace.masc_dir config in
+  Publications.iter (fun (origin, request_id) ->
+    if String.equal origin masc_dir then
+      guarded ~what:("Add-on terminal transfer " ^ request_id) (fun () ->
+        match publish_terminal ~config ~request_id ~acknowledged_event:None with
+        | Ok () -> ()
+        | Error detail -> Log.Keeper.warn "Add-on terminal %s still pending: %s" request_id detail))
+    (Atomic.get transfer_retries)
+
 let advance ~(config : Workspace.config) ~masc_dir ~request_id =
   with_request ~config ~masc_dir ~request_id (fun () ->
       AD.advance_request ~masc_dir ~lane:(lane ~config ()) ~request_id)
 
-let accept_act ~(config : Workspace.config) ~emit (req : AD.request) =
+let accept_act ~(config : Workspace.config) (req : AD.request) =
   let masc_dir = Workspace.masc_dir config in
   let request_id = req.request_id in
   match with_request ~config ~masc_dir ~request_id (fun () ->
@@ -133,24 +209,24 @@ let accept_act ~(config : Workspace.config) ~emit (req : AD.request) =
   | Ok (AD.Not_dispatched (AD.Ambiguous_instances ids)) ->
       Error ("several live add-on instances: " ^ String.concat ", " ids)
   | Ok (AD.Dispatched progress) ->
-      conclude ~masc_dir ~emit ~request_id (Ok (Some progress));
+      conclude ~config ~request_id (Ok (Some progress));
       Ok ()
   | Error detail ->
       (* A worker may already hold the action. Reconcile its durable request
          on retry; the driver never sends Act again for an existing receipt. *)
-      conclude ~masc_dir ~emit ~request_id (advance ~config ~masc_dir ~request_id);
+      conclude ~config ~request_id (advance ~config ~masc_dir ~request_id);
       Error detail
 
-let dispatch_act ~(config : Workspace.config) ~emit (req : AD.request) =
+let dispatch_act ~(config : Workspace.config) (req : AD.request) =
   guarded ~what:("addon act dispatch request_id=" ^ req.request_id) (fun () ->
-      match accept_act ~config ~emit req with
+      match accept_act ~config req with
       | Ok () -> ()
       | Error detail -> Log.Keeper.warn "patchbay_addon_host: addon act request_id=%s: %s" req.request_id detail)
 
-let settle ~(config : Workspace.config) ~emit ~request_id =
+let settle ~(config : Workspace.config) ~request_id =
   let masc_dir = Workspace.masc_dir config in
   guarded ~what:("addon act settle request_id=" ^ request_id) (fun () ->
-      conclude ~masc_dir ~emit ~request_id
+      conclude ~config ~request_id
         (advance ~config ~masc_dir ~request_id))
 
 (* Length-prefixed, so two different lists of parts never give the same bytes. *)
@@ -215,7 +291,7 @@ let publish_outputs ~(emit : emit) ~run_id ~installation_id ~instance_id ~seq
                     run_id installation_id output_id seq detail))
         output_ids)
 
-let recover ~(config : Workspace.config) ~emit =
+let recover ~(config : Workspace.config) =
   let masc_dir = Workspace.masc_dir config in
   guarded ~what:"addon act recovery" (fun () ->
       match AC.recover_all ~masc_dir with
@@ -234,5 +310,5 @@ let recover ~(config : Workspace.config) ~emit =
               | AC.Finalize_aborted receipt
               | AC.Reemit_action_completed
                   { receipt; out_jack = _; output_ref = _ } ->
-                  settle ~config ~emit ~request_id:receipt.request_id)
+                  settle ~config ~request_id:receipt.request_id)
             owed)

@@ -64,6 +64,7 @@ type emit_refusal =
   | Routing_inputs_unavailable (** A relevant routing declaration could not be read. *)
   | Task_input_unavailable
   | Webhook_input_unavailable
+  | Terminal_routes_unavailable
   | State_lock_failed  (** Its directory or its lock could not be had. *)
   | State_unreadable  (** It could not be read. *)
   | State_malformed  (** It is not JSON, or not engine state. *)

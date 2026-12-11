@@ -169,6 +169,7 @@ type emit_refusal =
   | Routing_inputs_unavailable
   | Task_input_unavailable
   | Webhook_input_unavailable
+  | Terminal_routes_unavailable
   | State_lock_failed
   | State_unreadable
   | State_malformed
@@ -180,6 +181,7 @@ type emit_error = { refusal : emit_refusal; detail : string }
 let emit_refusal_to_string = function
   | Routing_inputs_unavailable -> "routing_inputs_unavailable"
   | Task_input_unavailable -> "task_input_unavailable"
+  | Terminal_routes_unavailable -> "terminal_routes_unavailable"
   | Webhook_input_unavailable -> "webhook_input_unavailable"
   | State_lock_failed -> "state_lock_failed"
   | State_unreadable -> "state_unreadable"
@@ -361,7 +363,7 @@ let readable_patches ~config_root =
   match unavailable with
   | [] -> Ok (List.filter (fun (p : Patchbay_toml.patch_doc) -> p.enabled) scan.active_patches)
   | rows -> Error (refused Routing_inputs_unavailable
-      (String.concat "; " (List.map (fun (r : Patchbay_toml.refused_patch) -> r.detail) rows)))
+      (String.concat "; " (List.map (fun (r : Patchbay_toml.refused_patch) -> r.id_or_file ^ ": " ^ r.detail) rows)))
   with (Sys_error _ | Unix.Unix_error _ | Eio.Io _) as exn ->
     Error (refused Routing_inputs_unavailable (Printexc.to_string exn))
 
@@ -1292,17 +1294,34 @@ let delivery_target_label (target : Patchbay_engine.delivery_target) =
       Printf.sprintf "add-on %s/%s act %s" run_id installation_id action_id
   | Patchbay_engine.Fusion { preset; _ } -> "fusion " ^ Patchbay_first_class.slug_to_string preset
 
+(* This runs only after the state write released its lock. The producer's
+   live custody survives any failed ACK write for the next ordinary retry. *)
+let acknowledge_terminal_sources ~config events =
+  List.iter (fun (event:Patchbay_signal.trigger_envelope) ->
+    match Patchbay_addon_host.acknowledge_terminal ~config event with
+    | Ok () -> ()
+    | Error detail -> Log.Misc.warn "Patchbay native terminal ACK %s remains pending: %s" event.event_id detail
+    | exception exn ->
+        Llm_provider.Reserved_exn.reraise_if_reserved exn;
+        Log.Misc.warn "Patchbay native terminal ACK %s interrupted: %s" event.event_id (Printexc.to_string exn)) events
+
 (* A row that turns refused or unknown is logged when it turns. A retry pass
    that finds the same answer writes nothing and logs nothing. *)
-let set_delivery ~config_root id status =
+let set_delivery ~config ~config_root id status =
   let open Result.Syntax in
-  let+ turned =
+  let+ turned,ready =
     change_delivery ~config_root (fun st ->
         match Patchbay_engine.find_delivery st id with
-        | None -> st, None
-        | Some row when Some row.status = status -> st, None
-        | Some row -> Patchbay_engine.settle_delivery st ~id status, Some row)
+        | None -> st, (None,[])
+        | Some row when Some row.status = status -> st, (None,[])
+        | Some row ->
+            let next = Patchbay_engine.settle_delivery st ~id status in
+            let ready = match status with
+              | None -> Patchbay_engine.ready_terminal_sources ~delivery_id:id next
+              | Some (Ready | Receiver_refused _ | Awaiting_receipt _ | Outcome_unknown _) -> [] in
+            next, (Some row,ready))
   in
+  acknowledge_terminal_sources ~config ready;
   let warn kind (row : Patchbay_engine.pending_delivery) why =
     Log.Keeper.warn "patchbay_runtime: delivery %s patch=%s cable=%s target=%s event=%s: %s" kind
       row.primary.ref_patch_id row.primary.ref_cable_id (delivery_target_label row.target)
@@ -1340,14 +1359,14 @@ let receive_fusion ~config ~inputs (item : Patchbay_engine.pending_delivery) ~pr
 (* [ended] names the instances this offer already found ended before their
    request ran; a refresh asked again does not choose them. Each one found
    ended joins the list, so the asking stops once no other instance is live. *)
-let rec offer_delivery ~ended ~config ~config_root ~emit id =
+let rec offer_delivery ~ended ~config ~config_root id =
   let open Result.Syntax in
   let module E = Patchbay_engine in
   let module O = Lane_addon_observation_request in
   let* selected = change_delivery ~config_root (fun st ->
       st, Option.map (fun (item:E.pending_delivery) ->
         item,E.frozen_inputs_for_event st ~event_id:item.event.event_id) (E.find_delivery st id)) in
-  let finish = set_delivery ~config_root id in
+  let finish = set_delivery ~config ~config_root id in
   let accept = function Ok () -> finish None | Error why -> finish (Some (E.Receiver_refused why)) in
   match selected with
   | None -> Ok ()
@@ -1387,7 +1406,7 @@ let rec offer_delivery ~ended ~config ~config_root ~emit id =
                       (String.concat ", " ended)))
                 | (_ :: _ as ids), _ ->
                     let* rows = change_delivery ~config_root (fun st -> E.bind_refresh_instances st ~id ids) in
-                    offer_deliveries ~ended ~config ~config_root ~emit rows))
+                    offer_deliveries ~ended ~config ~config_root rows))
       | E.Addon_observation { instance_id; run_id; installation_id } ->
           let request_id = "patchbay-observe-" ^ sha256_hex_parts
             [patch_id; cable_id; item.event.event_id; run_id; installation_id; instance_id] in
@@ -1405,11 +1424,11 @@ let rec offer_delivery ~ended ~config ~config_root ~emit id =
                (* The instance ended before the request ran, so no call was
                   made. The installation's live instances are asked again. *)
                let* () = change_delivery ~config_root (fun st -> E.reopen_refresh st ~id, ()) in
-               offer_delivery ~ended:(instance_id :: ended) ~config ~config_root ~emit id
+               offer_delivery ~ended:(instance_id :: ended) ~config ~config_root id
            | Ok (O.Terminal { O.phase = O.Queued | O.Calling _; _ }) ->
                finish (Some (E.Awaiting_receipt ("named observation " ^ request_id ^ " has not finished"))))
       | E.Addon_act { authority = E.Operator_declared; run_id; installation_id; action_id; request_id; revision_digest } ->
-          accept (Patchbay_addon_host.accept_act ~config ~emit
+          accept (Patchbay_addon_host.accept_act ~config
              { Patchbay_addon_driver.patch_id; cable_id; run_id; installation_id; action_id; request_id;
                subject_key = item.event.subject_key;
                subject_ref = Patchbay_engine.subject_pointer item.event;
@@ -1420,9 +1439,9 @@ let rec offer_delivery ~ended ~config ~config_root ~emit id =
           (match receive_fusion ~config ~inputs item ~preset ~revision_digest with
            | Ok status -> finish status | Error reason -> accept (Error reason))
 
-and offer_deliveries ?(ended = []) ~config ~config_root ~emit rows =
+and offer_deliveries ?(ended = []) ~config ~config_root rows =
   List.fold_left (fun result (item : Patchbay_engine.pending_delivery) ->
-      Result.bind result (fun () -> offer_delivery ~ended ~config ~config_root ~emit item.id)) (Ok ()) rows
+      Result.bind result (fun () -> offer_delivery ~ended ~config ~config_root item.id)) (Ok ()) rows
 
 (* ------------------------------------------------------------------------- *)
 (* Public routing entrypoints                                                *)
@@ -1437,13 +1456,16 @@ type subject_owner = Patchbay_engine.source_owner =
       (** The performer the event itself names: a Task move's, as the move
           committed it. [None] when it names none. *)
 
-let rec route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false) ?goal_input ?queued_source ?(deferred=[]) ~subject_owner
+let route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false) ?goal_input ?queued_source ?(deferred=[]) ~subject_owner
     (envelope : Patchbay_signal.trigger_envelope) :
     (Patchbay_engine.dispatched_effect list, emit_error) result =
   try
   let config_root = config_root_of config in
   let open Result.Syntax in
-  let* enabled_patches = readable_patches ~config_root in
+  let* enabled_patches = readable_patches ~config_root
+    |> Result.map_error (fun error ->
+        if Patchbay_signal.is_native_terminal envelope
+        then refused Terminal_routes_unavailable error.detail else error) in
   (* A queued source or Goal checkpoint commits its routing decision even
      when no cable is installed. A later patch cannot receive a replay. *)
   match enabled_patches, queued_source with
@@ -1508,24 +1530,24 @@ let rec route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false
                      let+ () = save_state_unlocked ~config_root (E.state_to_yojson pending) in [],[],true
                  | Error error -> Error error
                  | Ok (next, deliveries) ->
+                     let next = match queued_source with
+                       | Some _ -> E.note_terminal_source_routed next ~event:envelope ~deliveries
+                       | None -> next in
                      let json = E.state_to_yojson next in
                      if json = E.state_to_yojson loaded then Ok (effects, deliveries, false)
                      else let+ () = save_state_unlocked ~config_root json in effects, deliveries, true))
       in
       let open Result.Syntax in
       let* effects, deliveries, changed = step_res in
-      let emit = emit_for_addon_host ~config in
-      let* () = offer_deliveries ~config ~config_root ~emit deliveries in
+      let* () = offer_deliveries ~config ~config_root deliveries in
       List.iter log_routing_effect effects;
       if enabled_patches <> [] && (changed || effects <> []) then
         broadcast_patchbay_updated ~effect_count:(List.length effects);
       Ok effects)
   with Routing_input_unavailable detail -> Error (refused Routing_inputs_unavailable detail)
 
-(* What an add-on act publishes when it completes. It starts a routing pass of
-   its own, taken after the pass that dispatched the act has released the
-   state lock. *)
-and emit_for_addon_host ~config envelope =
+(* Named worker observations use the ordinary event routing entry. *)
+let emit_for_addon_host ~config envelope =
   match route_trigger ~config ~subject_owner:Owner_in_backlog envelope with
   | Ok _ -> Ok ()
   | Error error when equal_emit_refusal error.refusal Routing_inputs_unavailable ->
@@ -1659,7 +1681,7 @@ let evaluate_pending_idles ~config =
         (match stage_deliveries ~now:row.observed_at next [wake] with
          | Ok (staged,added) -> staged,List.rev_append added deliveries
          | Error _ -> st,deliveries)) (state,[]) observations) in
-  (match offer_deliveries ~config ~config_root ~emit:(emit_for_addon_host ~config) (List.rev due) with
+  (match offer_deliveries ~config ~config_root (List.rev due) with
    | Ok () -> ()
    | Error error -> Log.Keeper.warn "patchbay_runtime: idle member delivery remains pending: %s" (emit_error_to_string error));
   Ok ()
@@ -1689,6 +1711,12 @@ let drain_ready_sources ~config =
         | Error error when equal_emit_refusal error.refusal Webhook_input_unavailable
                && source.order = Patchbay_engine.Independent_source
                && Lane_webhook_ingress_store.is_event_id source.envelope.event_id ->
+            (* A signed occurrence waiting for its selected recipient stays in
+               custody. The engine preserves Task ordering across this pass. *)
+            drain (source.sequence :: deferred) held
+        | Error error when equal_emit_refusal error.refusal Terminal_routes_unavailable
+               && source.order = Patchbay_engine.Independent_source
+               && Patchbay_signal.is_native_terminal source.envelope ->
             drain (source.sequence :: deferred) held
         | Error error -> Error error in
   drain [] []
@@ -1712,6 +1740,28 @@ let drain_sources_with ~config =
 let drain_sources ~config =
   Result.bind (drain_sources_with ~config) (source_drain_result ?event_id:None)
 
+let receive_terminal ~config event =
+  let open Result.Syntax in
+  let config_root = config_root_of config in
+  let result =
+    let* () = with_state_lock ~config_root (fun () ->
+      let* prior = load_state_unlocked ~config_root in
+      let* next = Patchbay_engine.retain_terminal_source prior ~now:(Time_compat.now ()) event
+        |> Result.map_error (refused State_malformed) in
+      if next == prior then Ok () else save_state_unlocked ~config_root (Patchbay_engine.state_to_yojson next)) in
+    let* () = drain_sources ~config in
+    let* snapshot = load_state_unlocked ~config_root in
+    let* () = offer_deliveries ~config ~config_root
+      (Patchbay_engine.terminal_source_deliveries snapshot ~event_id:event.Patchbay_signal.event_id) in
+    let+ state = load_state_unlocked ~config_root in
+    Patchbay_engine.terminal_source_ready state ~event_id:event.event_id in
+  Result.map_error emit_error_to_string result
+
+let forget_terminal ~config ~event_id =
+  change_delivery ~config_root:(config_root_of config) (fun state ->
+    Patchbay_engine.forget_terminal_source state ~event_id, ())
+  |> Result.map_error emit_error_to_string
+
 let reconcile_waiting_groups ~(config : Workspace.config) ~now ?idle_group () =
   let open Result.Syntax in
   let config_root = config_root_of config in
@@ -1730,6 +1780,7 @@ let install_code_source_recovery recover = Atomic.set code_source_recovery recov
 
 let retry_pending_deliveries ~config =
   (Atomic.get code_source_recovery) ~config;
+  Patchbay_addon_host.retry_publications ~config;
   let open Result.Syntax in
   let task_transfer = sync_task_sources ~config in
   let webhook_transfer = sync_webhook_sources ~config in
@@ -1737,8 +1788,10 @@ let retry_pending_deliveries ~config =
   let source_drain = drain_sources ~config in
   let config_root = config_root_of config in
   let* snapshot = load_state_unlocked ~config_root in
-  let* () = offer_deliveries ~config ~config_root ~emit:(emit_for_addon_host ~config)
+  let* () = offer_deliveries ~config ~config_root
       (Patchbay_engine.pending_deliveries snapshot) in
+  let* completed = load_state_unlocked ~config_root in
+  acknowledge_terminal_sources ~config (Patchbay_engine.ready_terminal_sources completed);
   let* () = task_transfer in
   let* () = webhook_transfer in
   source_drain
@@ -1938,7 +1991,7 @@ let observe_idle ~(config : Workspace.config) ?now ?required_task ?required_meas
                 in
                 emit_ordered ~label:"group_all_idle" ~config ~now ?required_task ?required_measurements ?required_board ~defer:false { envelope with causes }
           | Ok (Some deliveries, _) ->
-              (match offer_deliveries ~config ~config_root ~emit:(emit_for_addon_host ~config) deliveries with
+              (match offer_deliveries ~config ~config_root deliveries with
                | Ok () -> broadcast_patchbay_updated ~effect_count:1
                | Error error -> Log.Keeper.warn "patchbay_runtime: group delivery remains pending: %s" (emit_error_to_string error))
           | Error error ->
@@ -2205,7 +2258,7 @@ let fork_for_addon ~base_path (work : Workspace.config -> unit) =
 let on_addon_action_settled ~base_path ~instance_id:_ ~request_id ~requester =
   if String.equal requester Patchbay_addon_host.requester then
     fork_for_addon ~base_path (fun config ->
-        Patchbay_addon_host.settle ~config ~emit:(emit_for_addon_host ~config)
+        Patchbay_addon_host.settle ~config
           ~request_id)
 
 (* The outputs some enabled patch draws a cable from. This is the source side
@@ -2245,7 +2298,7 @@ let on_addon_observation_committed ~base_path ~run_id ~installation_id
             ~instance_id ~seq ~output_ids)
 
 let recover_addon_acts ~(config : Workspace.config) =
-  Patchbay_addon_host.recover ~config ~emit:(emit_for_addon_host ~config)
+  Patchbay_addon_host.recover ~config
 
 let chain_task_transition prev config observation =
   let publish = prepare_task_transition config observation in
@@ -2272,6 +2325,7 @@ let chain_verification_verdict prev config ~task_id ~producer ~authority
 
 let install () =
   if Atomic.compare_and_set installed false true then begin
+    Patchbay_addon_host.install_terminal_receiver ~receive:receive_terminal ~forget:forget_terminal;
     Atomic.set Workspace_hooks.prepare_patchbay_task_source_fn prepare_patchbay_task_source;
     chain_atomic_hook Workspace_hooks.prepare_task_publication_fn chain_task_publication;
     chain_atomic_hook Workspace_hooks.observe_task_created_fn chain_task_created;

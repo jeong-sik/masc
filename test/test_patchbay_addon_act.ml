@@ -408,6 +408,113 @@ let pending config_root =
 let retry config = Patchbay_runtime.retry_pending_deliveries ~config
   |> Result.map_error Patchbay_runtime.emit_error_to_string |> unwrap
 
+(* A fresh process can only observe the native ledger and the engine file.
+   [cut] exits after every original receiver accepted, before the source ACK.
+   A competing process runs while this publisher still owns that exact request. *)
+let terminal_child ~cut base_path =
+  Eio_main.run (fun env ->
+    Masc_test_deps.with_server_eio_ready @@ fun () ->
+    Fs_compat.set_fs (Eio.Stdenv.fs env);
+    let clock = Eio.Stdenv.clock env in
+    Eio.Switch.run (fun sw ->
+      Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env) ~clock
+        ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
+          let config = Workspace.default_config base_path in
+          Patchbay_runtime.register_active_config config;
+          Patchbay_runtime.install ();
+          let recover () =
+            Patchbay_runtime.recover_addon_acts ~config;
+            retry config in
+          if cut then Patchbay_addon_host.For_testing.with_before_terminal_ack (fun () ->
+            write (Filename.concat base_path "terminal-receivers-accepted") "accepted";
+            Eio.Time.with_timeout_exn clock 12. (fun () ->
+              await clock (fun () -> Sys.file_exists (Filename.concat base_path "terminal-end-process")));
+            Unix._exit 73) recover
+          else recover ())))
+
+let test_confirmed_terminal_crosses_a_receiver_ack_crash () =
+  with_chain (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+    let base = config.Workspace.base_path in
+    let config_path = Filename.concat config_root "patches/act-chain.toml" in
+    let state_path = Patchbay_runtime.state_file_path ~config_root in
+    let state () = Fs_compat.load_file state_path |> Yojson.Safe.from_string
+      |> Patchbay_engine.state_of_yojson |> unwrap in
+    let schedules () =
+      let s = Schedule_store.read_state_result config |> Result.map_error Schedule_store.read_error_to_string |> unwrap in
+      List.filter (fun (row:Schedule_domain.schedule_request) ->
+        String.starts_with ~prefix:"patchbay:act-chain/" row.requested_by.id) s.schedules in
+    let cable id keeper wake = Printf.sprintf
+      "\n[[cables]]\nid = \"%s\"\nfrom = \"addon:desk/composer.out.action_completed:compose\"\nto = \"keeper:%s.in.inbox\"\nwake = \"%s\"\nexclude_actor = false\n" id keeper wake in
+    let active = String.split_on_char '\n' patch |> List.map (function
+      | "wake = \"carry\"" -> "wake = \"now\"" | line -> line) |> String.concat "\n" in
+    write config_path (active ^ cable "original-carry" "slow-reader" "carry");
+    let held_path = Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"slow-reader" |> unwrap in
+    write held_path "unavailable original carry receiver";
+    let source = submitted ~task:"terminal-cut" ~revision:"before" in
+    let request_id = Runtime.For_testing.with_action_settled_observer
+      (fun ~base_path:_ ~instance_id:_ ~request_id:_ ~requester:_ -> ()) (fun () ->
+        let id = fire config source in
+        let instance_id = Option.get (live_instance config) in
+        await clock (fun () -> match Runtime.retained_action ~config ~instance_id ~request_id:id |> unwrap with
+          | Some row -> row.state = Lane_addon_action.Confirmed | None -> false);
+        id) in
+    let event_id = AC.completed_event_id ~request_id |> unwrap in
+    let saved = Fs_compat.load_file state_path in
+    write state_path "{";
+    Fun.protect ~finally:(fun () -> write state_path saved)
+      (fun () -> Patchbay_runtime.recover_addon_acts ~config);
+    let awaiting () = match AC.read_receipt ~masc_dir:(Workspace.masc_dir config) ~request_id |> unwrap with
+      | Some {phase=AC.Settled_pending_emit (AC.Action_confirmed _);_} -> true
+      | None | Some {phase=AC.Emitted _ | AC.Preparing_dispatch | AC.Dispatched_to_worker
+                           | AC.Settled_pending_emit (AC.Action_aborted _);_} -> false in
+    check bool "the confirmed native source survives failed engine admission" true (awaiting ());
+    retry config;
+    let original = match schedules () with [row] -> row | [] | _::_::_ -> fail "expected one original active schedule" in
+    let remaining = Patchbay_engine.terminal_source_deliveries (state ()) ~event_id in
+    (match remaining with
+     | [row] ->
+         (match row.target with
+          | Keeper {name; wake;_} ->
+              check string "the committed plan retains its original recipient" "slow-reader" name;
+              check bool "the refused delivery is still carry" true (wake = Wake_carry)
+          | Addon_refresh _ | Addon_observation _ | Addon_act _ | Fusion _ -> fail "expected the original Keeper")
+     | [] | _::_::_ -> fail "the committed plan must still own the refused original carry");
+    check bool "one of two original receivers is outstanding" true (awaiting ());
+    write config_path (active ^ cable "installed-later" "new-reader" "now");
+    Sys.remove held_path;
+    await clock (fun () -> Time_compat.now () > original.due_at +. 1.1);
+    let exe = Unix.realpath Sys.executable_name in
+    let start mode = Unix.create_process exe [|exe;mode;base|] Unix.stdin Unix.stdout Unix.stderr in
+    let reap pid code = match snd (Unix.waitpid [] pid) with
+      | Unix.WEXITED actual -> check int "fresh recovery exited at its expected boundary" code actual
+      | Unix.WSIGNALED n | Unix.WSTOPPED n -> failf "fresh recovery interrupted by signal %d" n in
+    let first = start "--cut-addon-terminal" in
+    Fun.protect ~finally:(fun () -> write (Filename.concat base "terminal-end-process") "release"; reap first 73)
+      (fun () ->
+        await clock (fun () -> Sys.file_exists (Filename.concat base "terminal-receivers-accepted"));
+        reap (start "--recover-addon-terminal") 0;
+        check bool "competing recovery cannot close the emitter owning this publication" true (awaiting ());
+        let ready = Patchbay_engine.ready_terminal_sources (state ()) in
+        (match ready with
+         | [event] ->
+             check string "the retained source is the original completion" event_id event.event_id;
+             check bool "the original Task is still a cause of that completion" true
+               (List.exists (fun (root:Patchbay_signal.causal_root) -> root.root_event_id = source.event_id) event.causes)
+         | _ -> fail "both native receiver ACKs must leave one original source waiting for its own ACK"));
+    reap (start "--recover-addon-terminal") 0;
+    reap (start "--recover-addon-terminal") 0;
+    check closed "the restarted publisher durably acknowledged the original completion" Confirmed (ledger config request_id);
+    check int "the producer ACK releases its engine custody" 0 (List.length (Patchbay_engine.ready_terminal_sources (state ())));
+    check (list (pair string (float 0.))) "no new due time and no newly wired recipient on replay"
+      [original.schedule_id,original.due_at] (schedules () |> List.map (fun (r:Schedule_domain.schedule_request) -> r.schedule_id,r.due_at));
+    let held = Fs_compat.load_file held_path |> Yojson.Safe.from_string |> member "items" |> Yojson.Safe.Util.to_list in
+    check (list string) "the removed cable still delivered its original work exactly once" [event_id] (List.map (text "event_id") held);
+    check int "recovering never ran the original action again" 1 (List.length !(worker.calls));
+    let next = fire config (submitted ~task:"next-independent" ~revision:"after") in
+    await clock (fun () -> ledger config next = Confirmed);
+    check int "the existing and newly installed cables both receive the independent action" 3 (List.length (schedules ()));
+    check int "one actual worker action per original source" 2 (List.length !(worker.calls)))
+
 let named_receipts store =
   let directory = Filename.concat (Lane_addon_store.root store) "observation-requests" in
   Array.to_list (Sys.readdir directory) |> List.concat_map (fun instance ->
@@ -1238,7 +1345,10 @@ let test_person_keeper_uses_only_its_bound_connection () =
         (envelope.actor <> Some keeper)))
 
 let () =
-  run "Patchbay_addon_act"
+  match Array.to_list Sys.argv with
+  | [_; "--cut-addon-terminal"; base] -> terminal_child ~cut:true base
+  | [_; "--recover-addon-terminal"; base] -> terminal_child ~cut:false base
+  | _ -> run "Patchbay_addon_act"
     [ ( "in.act",
         [ test_case "a cable into in.act runs the action and publishes its completion" `Quick
             test_a_cable_into_in_act_runs_the_action_and_publishes_its_completion
@@ -1246,6 +1356,8 @@ let () =
             test_a_worker_that_ends_first_closes_the_receipt_and_publishes_nothing
         ; test_case "recovery settles a receipt a stopped server left open" `Quick
             test_recovery_settles_a_receipt_a_stopped_server_left_open
+        ; test_case "confirmed output retains only its original receivers through a publisher crash" `Quick
+            test_confirmed_terminal_crosses_a_receiver_ack_crash
         ; test_case "a completion published twice is delivered once" `Quick
             test_a_completion_published_twice_is_delivered_once
         ; test_case "with no live worker nothing is sent and no receipt is written" `Quick

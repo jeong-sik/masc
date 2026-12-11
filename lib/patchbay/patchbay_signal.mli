@@ -95,6 +95,11 @@ type trigger_envelope = {
       upstream cause was observed. Business payload references stay separate. *)
 }
 
+val is_addon_action_terminal : trigger_envelope -> bool
+
+val is_native_terminal : trigger_envelope -> bool
+(** A native producer can retain this output until its downstream receivers acknowledge. *)
+
 type gate_condition =
   | Gate_const of bool
   | Gate_goal_phase_is of { goal_id : string; phase : goal_phase }

@@ -170,11 +170,17 @@ let with_source ~base_path ~bytes f =
       body ~on_release:(fun root ->
         Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree root))
     | Eio_guard.Non_eio ->
+      (* No switch here, so [Fun.protect] carries the guarantee the comment
+         above promises: the directory goes away when [body] answers, fails or
+         raises something [body] does not catch. A plain call after [body]
+         would leak the 0700 directory and its 0400 copy of the PDF whenever an
+         uncaught exception (for example an [Effect.Unhandled] out of the child
+         process runner) escaped. [created] is [None] when [body] failed before
+         the directory existed, so [Option.iter] is safe there. *)
       let created = ref None in
-      let result =
-        body ~on_release:(fun root -> created := Some root) in
-      Option.iter Fs_compat.remove_tree !created;
-      result
+      Fun.protect
+        ~finally:(fun () -> Option.iter Fs_compat.remove_tree !created)
+        (fun () -> body ~on_release:(fun root -> created := Some root))
 
 let inspect_with_budget ~poppler_budget_sec ?(max_pages = max_pages) ?(max_total_image_bytes = max_total_image_bytes)
       ?(max_extracted_bytes = max_extracted_bytes)

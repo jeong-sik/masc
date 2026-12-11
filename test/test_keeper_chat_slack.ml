@@ -847,6 +847,19 @@ let test_a_code_block_past_the_limit_is_closed_and_opened_again () =
     ]
     (stream_calls_of_run [ reply_details answer; run_finished ])
 
+(* A cut that would fall in a long code block's opening line moves the
+   block to the next message instead of splitting its info string. *)
+let test_a_cut_never_splits_a_fence_opening_line () =
+  let before = String.make 11_990 'a' ^ "\n\n" in
+  let answer = before ^ "```ocaml\n" ^ code_lines 150 ^ "```" in
+  check (list string) "the opening line stays whole"
+    [ "start: text " ^ before
+    ; "stop s1 active: "
+    ; "send blocks: ```ocaml\n" ^ code_lines 118 ^ String.make 99 'x' ^ "\n```"
+    ; "send blocks: ```ocaml\n" ^ code_lines 31 ^ "```"
+    ]
+    (stream_calls_of_run [ reply_details answer; run_finished ])
+
 (* A code block that would cross the cut but fits in one piece starts the
    next message whole. *)
 let test_a_code_block_that_fits_a_piece_starts_the_next_message () =
@@ -1361,6 +1374,8 @@ let () =
             test_a_code_block_past_the_limit_is_closed_and_opened_again
         ; test_case "a code block that fits a piece starts the next message" `Quick
             test_a_code_block_that_fits_a_piece_starts_the_next_message
+        ; test_case "a cut never splits a fence opening line" `Quick
+            test_a_cut_never_splits_a_fence_opening_line
         ; test_case "a settled external effect deletes the stream" `Quick
             test_a_settled_external_effect_deletes_the_stream
         ; test_case "a settled external effect keeps its blocks out" `Quick

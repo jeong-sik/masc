@@ -690,13 +690,13 @@ let reply_pieces text =
       in
       if block.first > start && fits_a_piece () then (block.first, block.first)
       else
-        (* A cut right after a fence's opening line leaves an empty block. *)
-        let floor =
-          match block.fence with
-          | Some fence -> fence.opening_end
-          | None -> block.first
-        in
-        at_line_end ~floor:(Int.max start floor)
+        match block.fence with
+        | Some fence when block.first > start && max_end <= fence.opening_end + 1 ->
+          (* The cut would split the fence's opening line, or leave it with
+             no code under it: the block starts the next piece. *)
+          (block.first, block.first)
+        | Some fence -> at_line_end ~floor:(Int.max start fence.opening_end)
+        | None -> at_line_end ~floor:(Int.max start block.first)
   in
   let rec cut ~start ~reopen pieces =
     if start >= length then List.rev pieces

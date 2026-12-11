@@ -411,6 +411,7 @@ let load ~config ~meta ~operation_id ~session_dir =
 
 type pending = Bound_checkpoint of Keeper_checkpoint_ref.t | Bound_official_client of Semantic.official_client_checkpoint | Checkpoint_reconciliation
   | Input_wait of Semantic.input_wait
+  | Input_restart of Semantic.input_restart
 let pending ~base_path ~keeper_name ~operation_id =
   let* input_wait = Owner.direct_input_wait ~base_path ~keeper_name ~operation_id |> owner in
   match input_wait with
@@ -424,6 +425,10 @@ let pending ~base_path ~keeper_name ~operation_id =
   let* retry = Owner.direct_runtime_retry ~base_path ~keeper_name ~operation_id |> owner in
   match retry with
   | Some retry -> Ok (Some (Bound_checkpoint retry.Semantic.checkpoint))
+  | None ->
+  let* restart = Owner.direct_input_restart ~base_path ~keeper_name ~operation_id |> owner in
+  match restart with
+  | Some restart -> Ok (Some (Input_restart restart))
   | None ->
     let* state = Owner.direct_gate_state ~base_path ~keeper_name ~operation_id |> owner in
     match state with

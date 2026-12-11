@@ -1758,6 +1758,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
       | Some (Keeper_direct_gate_continuation.Bound_official_client checkpoint) ->
         Some (Keeper_semantic_execution.Official_client checkpoint)
       | Some (Keeper_direct_gate_continuation.Input_wait _)
+      | Some (Keeper_direct_gate_continuation.Input_restart _)
       | Some Keeper_direct_gate_continuation.Checkpoint_reconciliation | None -> None) in
   let persist_operation_attempt ~settlement ?(tool_calls=[]) ?blocks ?turn_ref
       ?reply_capture ?stream_lifecycle () =

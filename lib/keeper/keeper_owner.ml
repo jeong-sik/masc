@@ -307,6 +307,7 @@ type _ command =
   | Commit_direct_input_response : input_response_writer * Keeper_input_wait_response.receipt ->
       (unit,error) result command
   | Direct_input_wait : Operation_id.t -> (Keeper_semantic_execution.input_wait option, error) result command
+  | Direct_input_restart : Operation_id.t -> (Keeper_semantic_execution.input_restart option, error) result command
   | Defer_direct_input_wait : {operation_id:Operation_id.t; child:Keeper_interrupt_token.t;
       request:Agent_core.Agent_input_request.t} ->
       (Chat_operation.t, error) result command
@@ -346,6 +347,12 @@ type _ command =
   | Resume_direct_runtime_retry :
       { operation_id : Operation_id.t; observed : Keeper_semantic_execution.runtime_retry } ->
       (unit, error) result command
+  | Defer_direct_input_restart :
+      { operation_id : Operation_id.t; execution_digest : string;
+        restart : Keeper_semantic_execution.input_restart } ->
+      (Chat_operation.t, error) result command
+  | Begin_direct_input_restart : Operation_id.t ->
+      (Keeper_semantic_execution.input_restart option, error) result command
   | Direct_gate_bindings : ((Operation_id.t * Keeper_semantic_execution.gate_binding) list, error) result command
   | Reconcile_direct_gate_binding : {operation_id:Operation_id.t; binding:Keeper_semantic_execution.gate_binding;
       waiting:Keeper_semantic_execution.gate_wait} -> (unit, error) result command
@@ -746,6 +753,7 @@ let answer : type response. response command -> answer = function
   | Direct_checkpoint _ -> In_its_drain_step
   | Begin_direct_input_response _ | Prepare_direct_input_response _ | Commit_direct_input_response _ -> In_its_drain_step
   | Direct_native_call _ | Native_call_writer _ | Direct_input_wait _ | Defer_direct_input_wait _ -> In_its_drain_step
+  | Direct_input_restart _ -> In_its_drain_step
   | Current_input_checkpoint | Input_checkpoint _ | Begin_input_checkpoint _ | Advance_input_checkpoint _
   | Begin_history_clear _ | Commit_history_clear _ -> In_its_drain_step
   | Update_direct_native_call _ | Bind_retired_input_cut _ -> In_its_drain_step
@@ -756,6 +764,8 @@ let answer : type response. response command -> answer = function
   | Direct_runtime_retry _ -> In_its_drain_step
   | Defer_direct_runtime_retry _ -> In_its_drain_step
   | Resume_direct_runtime_retry _ -> In_its_drain_step
+  | Defer_direct_input_restart _ -> In_its_drain_step
+  | Begin_direct_input_restart _ -> In_its_drain_step
   | Direct_gate_bindings -> In_its_drain_step
   | Reconcile_direct_gate_binding _ -> In_its_drain_step
   | Direct_gate_waits -> In_its_drain_step
@@ -1956,6 +1966,7 @@ let start_impl
                  ; probe (Chat_operation_store.direct_gate_state t.operation_store)
                  ; probe (Chat_operation_store.direct_gate_binding t.operation_store)
                  ; probe (Chat_operation_store.direct_input_wait t.operation_store)
+                 ; probe (Chat_operation_store.direct_input_restart t.operation_store)
                  ]
              | Chat_operation.Cancelled _ -> Ok ()
              | Chat_operation.Running _ | Chat_operation.Succeeded _ | Chat_operation.Failed _ ->
@@ -2859,6 +2870,11 @@ let start_impl
             Chat_operation_store.direct_input_wait t.operation_store ~operation_id) in
           Eio.Promise.resolve resolve response;
           loop state
+        | Command (Direct_input_restart operation_id, resolve) ->
+          let response = run_operation_read t ~label:"read original direct input restart" (fun () ->
+            Chat_operation_store.direct_input_restart t.operation_store ~operation_id) in
+          Eio.Promise.resolve resolve response;
+          loop state
         | Command (Defer_direct_input_wait {operation_id;child;request}, resolve) ->
           let response = match (Keeper_owner_reducer.projection state).meta,
               Atomic.get t.turn_in_flight, Atomic.get t.child_cancel,
@@ -2974,6 +2990,22 @@ let start_impl
           let response = run_operation_command t ~label:"resume direct runtime continuation" (fun () ->
             Chat_operation_store.resume_direct_runtime_retry t.operation_store ~now:(t.now ())
               ~operation_id ~observed) |> Result.map fst in
+          Eio.Promise.resolve resolve response;
+          loop state
+        | Command (Defer_direct_input_restart {operation_id; execution_digest; restart}, resolve) ->
+          let response = run_operation_command t ~label:"defer direct input restart" (fun () ->
+            Chat_operation_store.defer_direct_input_restart t.operation_store ~now:(t.now ())
+              ~operation_id ~execution_digest ~restart) |> Result.map fst in
+          (* The restart is claimable only from its earliest start. The wake
+             that offers it again rides the same projection a cooling retry
+             does, so a restart before that time also finds it. *)
+          rearm_cooling_retry_wake ();
+          Eio.Promise.resolve resolve response;
+          loop state
+        | Command (Begin_direct_input_restart operation_id, resolve) ->
+          let response = run_operation_command t ~label:"begin direct input restart" (fun () ->
+            Chat_operation_store.begin_direct_input_restart t.operation_store ~now:(t.now ())
+              ~operation_id) |> Result.map fst in
           Eio.Promise.resolve resolve response;
           loop state
         | Command (Direct_gate_bindings, resolve) ->
@@ -3648,6 +3680,7 @@ let receipt_arrived t ~request_id ~resolution =
   request t (Receipt_arrived {request_id; resolution})
 let settle_lost_receipt t ~request_id ~retain = request t (Settle_lost_receipt {request_id; retain})
 let direct_input_wait t ~operation_id = request t (Direct_input_wait operation_id)
+let direct_input_restart t ~operation_id = request t (Direct_input_restart operation_id)
 let defer_direct_input_wait t ~operation_id ~request:visible_request =
   match Keeper_turn_preview_owner.current () with
   | Some child -> request t (Defer_direct_input_wait {operation_id;child;request=visible_request})
@@ -3705,6 +3738,9 @@ let defer_direct_runtime_retry ?retry_wait t ~operation_id ~execution_digest ~co
   request t (Defer_direct_runtime_retry {operation_id; execution_digest; continuation; retry_wait})
 let resume_direct_runtime_retry t ~operation_id ~observed =
   request t (Resume_direct_runtime_retry {operation_id; observed})
+let defer_direct_input_restart t ~operation_id ~execution_digest ~restart =
+  request t (Defer_direct_input_restart {operation_id; execution_digest; restart})
+let begin_direct_input_restart t ~operation_id = request t (Begin_direct_input_restart operation_id)
 
 let exact_operation t operation_id = request t (Exact_operation operation_id)
 

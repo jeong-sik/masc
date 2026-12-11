@@ -427,6 +427,9 @@ val bind_direct_input_checkpoint : t -> now:float ->
 
 val direct_input_wait : t -> operation_id:Operation.Operation_id.t ->
   (Keeper_semantic_execution.input_wait option, error) result
+val direct_input_restart : t -> operation_id:Operation.Operation_id.t ->
+  (Keeper_semantic_execution.input_restart option, error) result
+(** The restart a stalled operation waits on, or [None] when it waits on none. *)
 val defer_direct_input_wait : t -> now:float -> operation_id:Operation.Operation_id.t ->
   execution_digest:string -> waiting:Keeper_semantic_execution.input_wait -> (Operation.t, error) result
 (** Atomic original direct-operation input wait. The Owner must first validate
@@ -523,6 +526,21 @@ val update_direct_runtime_retry_wait :
 (** Update only the exactly observed queued retry after a dependency change. The retained checkpoint,
     operation input and effect scope stay owned by the same execution. Returns
     [false] when another transition has replaced or consumed the witness. *)
+val defer_direct_input_restart :
+  t -> now:float -> operation_id:Operation.Operation_id.t -> execution_digest:string ->
+  restart:Semantic.input_restart -> (Operation.t, error) result
+(** Return a running direct operation whose turn stalled before it saved any
+    tool result to the queue, holding its admitted input, the run count and the
+    earliest start. It resumes nothing: the next run begins from the input.
+    Refused while a Gate obligation, an input branch or an unsettled native
+    call exists, so a decision or an unknown effect is never dropped. An
+    uncertain commit is read back before it is reported. *)
+val begin_direct_input_restart :
+  t -> now:float -> operation_id:Operation.Operation_id.t ->
+  (Semantic.input_restart option, error) result
+(** For the running operation a claim just took: [Some restart] when it was
+    deferred by {!defer_direct_input_restart}, and its execution is [Running]
+    again; [None] when it carries no restart. *)
 val resume_direct_runtime_retry :
   t -> now:float -> operation_id:Operation.Operation_id.t ->
   observed:Semantic.runtime_retry -> (unit, error) result

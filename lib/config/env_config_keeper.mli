@@ -337,14 +337,16 @@ module KeeperKeepalive : sig
 
   val stall_retry_interval_sec : unit -> float
   (** Seconds a Keeper waits after a turn failed on a silent stream or a
-      dropped connection, before its pending input runs again from the start.
-      Above 0, else {!Env_config_core.Config_error}. Setting: runtime.toml
+      dropped connection, before its input runs again from the start; a chat
+      operation that saved no tool result waits the same time. Above 0, else
+      {!Env_config_core.Config_error}. Setting: runtime.toml
       [turn.stall_retry_interval_sec]; the default is the runtime.toml this
       build carries. *)
 
   val stall_retry_max : unit -> int
-  (** Consecutive stalled turns run again at that gap; 0 keeps the plain
-      cadence. Setting: runtime.toml [turn.stall_retry_max]; the default is
+  (** Times a stalled turn runs its input again at that gap: heartbeat turns
+      in a row, a chat operation in total. 0 keeps the plain cadence and ends
+      a stalled chat operation as failed. Setting: runtime.toml [turn.stall_retry_max]; the default is
       the runtime.toml this build carries. *)
 
   val sleep_chunk_sec_env : string

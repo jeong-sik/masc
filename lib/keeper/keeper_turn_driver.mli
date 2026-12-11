@@ -115,10 +115,18 @@ val deferred_runtime_ids : deferred_runtime_lane -> string list
       again. It carries the operation because only a lane that has one can
       resume: the heartbeat lane runs no chat operation, and a cycle that
       resumed a path this way would never end. The driver reports the
-      operation when it defers one to the path it failed on.
+      operation when it defers one to the path it failed on. When the turn
+      stalled and saved no tool result there is nothing to resume from, and
+      the driver calls [on_input_restart] instead. It answers whether the
+      operation runs again from its admitted input; [false] leaves the
+      failure as it is. A turn takes one of the two, by whether tool results
+      were saved.
     - [Restart_cycle]: the heartbeat lane. The next cycle is a new turn. *)
 type failure_continuation =
-  | Resume_operation_checkpoint of { operation_id : Keeper_operation_id.t }
+  | Resume_operation_checkpoint of
+      { operation_id : Keeper_operation_id.t
+      ; on_input_restart : unit -> bool
+      }
   | Restart_cycle
 
 (** Where a lane walk hands the suffix a failed turn defers to, and how that

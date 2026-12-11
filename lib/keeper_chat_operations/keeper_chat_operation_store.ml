@@ -536,7 +536,7 @@ let interrupted_without_references (execution : Semantic.t) =
   | (Semantic.Preparing | Semantic.Ready | Semantic.Running | Semantic.Preparing_checkpoint _
     | Semantic.Preparation_wait _ | Semantic.Resuming_runtime_retry _ | Semantic.Resuming_gate _
     | Semantic.Suspended _ | Semantic.Settled _
-    | Semantic.Recovering {origin = (Semantic.Unconfirmed_sources | Semantic.Confirmed_undispatched
+    | Semantic.Recovering {origin = (Semantic.Unconfirmed_sources | Semantic.Confirmed_undispatched | Semantic.Input_restart _
         | Semantic.Checkpointed _ | Semantic.Official_checkpointed _ | Semantic.Runtime_retry _
         | Semantic.Gate_wait _ | Semantic.Gate_binding _ | Semantic.Input_wait _); _}),
     (Keeper_native_call.No_native_call | Keeper_native_call.Active _
@@ -1410,7 +1410,7 @@ let input_wait_state = function
   | Some {Semantic.phase=Semantic.Recovering {origin=Semantic.Input_wait waiting;_};_} -> Some waiting
   | Some {Semantic.phase=(Semantic.Preparing | Semantic.Ready | Semantic.Running
       | Semantic.Preparing_checkpoint _ | Semantic.Resuming_runtime_retry _ | Semantic.Resuming_gate _ | Semantic.Preparation_wait _ | Semantic.Suspended _ | Semantic.Settled _
-      | Semantic.Recovering {origin=(Semantic.Unconfirmed_sources | Semantic.Confirmed_undispatched
+      | Semantic.Recovering {origin=(Semantic.Unconfirmed_sources | Semantic.Confirmed_undispatched | Semantic.Input_restart _
           | Semantic.Checkpointed _ | Semantic.Official_checkpointed _ | Semantic.Interrupted_execution
           | Semantic.Runtime_retry _ | Semantic.Gate_wait _ | Semantic.Gate_binding _);_});_}
   | None -> None
@@ -1420,7 +1420,7 @@ let gate_state = function
   | Some {Semantic.phase=(Semantic.Preparing | Semantic.Ready | Semantic.Running
       | Semantic.Preparing_checkpoint _ | Semantic.Resuming_runtime_retry _ | Semantic.Resuming_gate _ | Semantic.Preparation_wait _ | Semantic.Suspended _ | Semantic.Settled _
       | Semantic.Recovering {origin=(Semantic.Runtime_retry _ | Semantic.Checkpointed _ | Semantic.Official_checkpointed _
-          | Semantic.Unconfirmed_sources | Semantic.Confirmed_undispatched | Semantic.Interrupted_execution | Semantic.Gate_binding _ | Semantic.Input_wait _); _}); _}
+          | Semantic.Unconfirmed_sources | Semantic.Confirmed_undispatched | Semantic.Input_restart _ | Semantic.Interrupted_execution | Semantic.Gate_binding _ | Semantic.Input_wait _); _}); _}
   | None -> None
 
 type readiness = Blocked | Claimable
@@ -1442,10 +1442,15 @@ let queued_readiness ~now (execution : Semantic.t) =
         live dependency witness commits a replacement wait. *)
      | Semantic.Recovering {origin=Semantic.Runtime_retry {Semantic.not_before=Some not_before; _}; _}
          when not_before > now -> Blocked
+     (* A turn that stalled runs again from its input only after the wait the
+        restart named: claiming it sooner would call the path that just
+        stalled again at once. *)
+     | Semantic.Recovering {origin=Semantic.Input_restart {Semantic.earliest_start; _}; _}
+         when earliest_start > now -> Blocked
      | Semantic.Preparing | Semantic.Ready | Semantic.Running | Semantic.Preparing_checkpoint _ | Semantic.Resuming_runtime_retry _
      | Semantic.Resuming_gate _ | Semantic.Suspended _ | Semantic.Settled _
      | Semantic.Recovering {origin=(Semantic.Runtime_retry _ | Semantic.Gate_wait _ | Semantic.Checkpointed _ | Semantic.Official_checkpointed _
-         | Semantic.Unconfirmed_sources | Semantic.Confirmed_undispatched | Semantic.Interrupted_execution); _} -> Claimable)
+         | Semantic.Unconfirmed_sources | Semantic.Confirmed_undispatched | Semantic.Input_restart _ | Semantic.Interrupted_execution); _} -> Claimable)
 
 let blocked_queued_scopes db ~now =
   let* executions = semantic_rows db ~active_only:true in
@@ -1501,6 +1506,12 @@ let next_runtime_retry_wake store ~now =
                  | Some current when current <= not_before -> earliest
                  | Some _ | None -> Some not_before)
               | Some _ | None -> earliest)
+           | Semantic.Input_restart restart ->
+             if restart.Semantic.earliest_start > now
+             then (match earliest with
+               | Some current when current <= restart.Semantic.earliest_start -> earliest
+               | Some _ | None -> Some restart.Semantic.earliest_start)
+             else earliest
            | Semantic.Unconfirmed_sources | Semantic.Confirmed_undispatched
            | Semantic.Checkpointed _ | Semantic.Official_checkpointed _ | Semantic.Interrupted_execution
            | Semantic.Gate_wait _ | Semantic.Gate_binding _ | Semantic.Input_wait _ -> earliest)
@@ -2033,7 +2044,16 @@ let pending_retry = function
   | Some { Semantic.phase = (Semantic.Preparing | Semantic.Ready | Semantic.Running | Semantic.Preparing_checkpoint _ | Semantic.Resuming_runtime_retry _ | Semantic.Resuming_gate _
       | Semantic.Preparation_wait _ | Semantic.Suspended _ | Semantic.Settled _
       | Semantic.Recovering {origin = (Semantic.Checkpointed _ | Semantic.Official_checkpointed _ | Semantic.Unconfirmed_sources
-          | Semantic.Confirmed_undispatched | Semantic.Interrupted_execution | Semantic.Gate_wait _ | Semantic.Gate_binding _ | Semantic.Input_wait _); _}); _ }
+          | Semantic.Confirmed_undispatched | Semantic.Input_restart _ | Semantic.Interrupted_execution | Semantic.Gate_wait _ | Semantic.Gate_binding _ | Semantic.Input_wait _); _}); _ }
+  | None -> None
+;;
+
+let pending_input_restart = function
+  | Some { Semantic.phase = Semantic.Recovering { origin = Semantic.Input_restart restart; _ }; _ } -> Some restart
+  | Some { Semantic.phase = (Semantic.Preparing | Semantic.Ready | Semantic.Running | Semantic.Preparing_checkpoint _ | Semantic.Resuming_runtime_retry _ | Semantic.Resuming_gate _
+      | Semantic.Preparation_wait _ | Semantic.Suspended _ | Semantic.Settled _
+      | Semantic.Recovering {origin = (Semantic.Checkpointed _ | Semantic.Official_checkpointed _ | Semantic.Unconfirmed_sources
+          | Semantic.Confirmed_undispatched | Semantic.Interrupted_execution | Semantic.Runtime_retry _ | Semantic.Gate_wait _ | Semantic.Gate_binding _ | Semantic.Input_wait _); _}); _ }
   | None -> None
 ;;
 
@@ -2044,7 +2064,7 @@ let pending_checkpoint = function
   | Some { Semantic.phase = Semantic.Recovering { origin = Semantic.Official_checkpointed checkpoint; _ }; _ } -> Some (Semantic.Official_client checkpoint)
   | Some { Semantic.phase = (Semantic.Preparing | Semantic.Ready | Semantic.Running
       | Semantic.Preparing_checkpoint _ | Semantic.Resuming_runtime_retry _ | Semantic.Resuming_gate _ | Semantic.Settled _
-      | Semantic.Recovering {origin = (Semantic.Unconfirmed_sources | Semantic.Confirmed_undispatched
+      | Semantic.Recovering {origin = (Semantic.Unconfirmed_sources | Semantic.Confirmed_undispatched | Semantic.Input_restart _
           | Semantic.Interrupted_execution | Semantic.Runtime_retry _ | Semantic.Gate_wait _ | Semantic.Gate_binding _ | Semantic.Input_wait _); _}); _ }
   | None -> None
 ;;
@@ -2142,6 +2162,12 @@ let direct_input_wait store ~operation_id =
   let* operation = operation_or_unknown store.db operation_id in
   let* execution = direct_execution_with_db store.db operation in
   Ok (input_wait_state execution)
+
+let direct_input_restart store ~operation_id =
+  let* () = ensure_open store in
+  let* operation = operation_or_unknown store.db operation_id in
+  let* execution = direct_execution_with_db store.db operation in
+  Ok (pending_input_restart execution)
 
 let defer_direct_input_wait store ~now ~operation_id ~execution_digest ~(waiting:Semantic.input_wait) =
   let* () = ensure_open store in
@@ -2325,6 +2351,97 @@ let update_direct_runtime_retry_wait store ~now ~operation_id ~observed ~replace
         let* _operation = reorder_released_execution_with_db store.db ~now operation ~expected next in
         Ok true
       | Some _, Some _ | Some _, None | None, Some _ | None, None -> Ok false)
+;;
+
+(* A chat turn that stalled before it saved any tool result has nothing to
+   resume from. It returns to the queue holding only its admitted input, a run
+   count and the earliest time the next run may start. This is the function
+   [defer_direct_runtime_retry] is not: that one keeps a checkpoint and asks the
+   failed step again, this one keeps no progress and starts over. *)
+let defer_direct_input_restart store ~now ~operation_id ~execution_digest ~restart =
+  let* () = ensure_open store in
+  let read_existing () =
+    let* operation = operation_or_unknown store.db operation_id in
+    let* execution = direct_execution_with_db store.db operation in
+    match operation.state, pending_input_restart execution with
+    | Operation.Queued, Some existing when String.equal operation.execution_digest execution_digest
+        && Semantic.equal_input_restart existing restart -> Ok operation
+    | (Operation.Queued | Operation.Running _ | Operation.Succeeded _
+       | Operation.Failed _ | Operation.Cancelled _), (Some _ | None) ->
+      Error (Integrity_error "direct input restart commit is not confirmed") in
+  let result = with_transaction store (fun () ->
+    let* operation = operation_or_unknown store.db operation_id in
+    if not (String.equal operation.execution_digest execution_digest)
+    then Error (Invalid_input "direct input restart execution digest changed")
+    else match operation.state with
+    | Operation.Queued -> read_existing ()
+    | Operation.Succeeded _ | Operation.Failed _ | Operation.Cancelled _ -> Error (Not_running operation_id)
+    | Operation.Running _ ->
+      let* current = direct_execution_with_db store.db operation in
+      let* execution = match current with
+        | Some execution -> Ok execution
+        | None ->
+          (match operation.input with
+           | None -> Error (Integrity_error "running direct operation has no input")
+           | Some input ->
+             let* created = Semantic.create ~id:(Keeper_execution_scope_id.direct_operation operation_id)
+                 ~input ~sources:[] ~now
+               |> Result.map_error (fun error -> Invalid_input (Semantic.error_to_string error)) in
+             let* ready = semantic_transition ~now Semantic.Confirm_sources created in
+             semantic_transition ~now Semantic.Begin_execution ready) in
+      let* suspended = semantic_transition ~now (Semantic.Suspend_input_restart restart) execution in
+      let* () = match current with
+        | None -> insert_semantic store.db suspended
+        | Some current -> update_semantic store ~expected:current suspended in
+      requeue_continuation_with_db store.db operation) in
+  match result with
+  | Ok _ -> read_existing ()
+  | Error (Store_unavailable _ as error) ->
+    (match read_existing () with Ok operation -> Ok operation | Error _ -> Error error)
+  | Error (Invalid_input _ | Unknown_operation _ | Not_queued _ | Not_running _
+      | Idempotency_conflict _ | Integrity_error _ | Native_call_unsettled) as error -> error
+;;
+
+(* The claimed operation takes up its restart: the execution leaves
+   [Recovering] for [Running] and the turn that follows starts from the
+   admitted input. [None] means the operation carries no restart, which is
+   every operation that was not deferred by [defer_direct_input_restart]. *)
+let begin_direct_input_restart store ~now ~operation_id =
+  let* () = ensure_open store in
+  let begun = ref None in
+  let result = with_transaction store (fun () ->
+    let* operation = operation_or_unknown store.db operation_id in
+    match operation.state with
+    | Operation.Queued | Operation.Succeeded _ | Operation.Failed _ | Operation.Cancelled _ -> Error (Not_running operation_id)
+    | Operation.Running _ ->
+      let* execution = direct_execution_with_db store.db operation in
+      match execution with
+      | None -> Ok None
+      | Some expected ->
+        (match pending_input_restart execution with
+         | None -> Ok None
+         | Some restart ->
+           let* next = semantic_transition ~now (Semantic.Resume_input_restart restart) expected in
+           let* outstanding = semantic_rows store.db ~active_only:true in
+           if List.exists (fun (entry : Semantic.t) -> semantic_is_running entry.phase
+               && not (Keeper_execution_scope_id.equal entry.id expected.id)) outstanding
+           then Error (Integrity_error "another semantic execution owns the running slot")
+           else begin
+             begun := Some (next, restart);
+             let* () = update_semantic store ~expected next in
+             Ok (Some restart)
+           end)) in
+  match result with
+  | Ok _ as ok -> ok
+  | Error (Store_unavailable _ as error) ->
+    (match !begun with
+     | None -> Error error
+     | Some (expected, restart) ->
+       (match semantic_get_with_db store.db expected.id with
+        | Ok (Some observed) when Semantic.to_json observed = Semantic.to_json expected -> Ok (Some restart)
+        | Ok _ | Error _ -> Error error))
+  | Error (Invalid_input _ | Unknown_operation _ | Not_queued _ | Not_running _
+      | Idempotency_conflict _ | Integrity_error _ | Native_call_unsettled) as error -> error
 ;;
 
 let resume_direct_runtime_retry store ~now ~operation_id ~observed =
@@ -2699,7 +2816,7 @@ let direct_gate_bindings store =
         let* operation = operation_or_unknown store.db operation_id in
         let* _ = direct_execution_with_db store.db operation in
         Ok ((operation_id, binding) :: rows)
-      | Semantic.Recovering {origin=(Semantic.Unconfirmed_sources | Semantic.Confirmed_undispatched
+      | Semantic.Recovering {origin=(Semantic.Unconfirmed_sources | Semantic.Confirmed_undispatched | Semantic.Input_restart _
           | Semantic.Checkpointed _ | Semantic.Official_checkpointed _ | Semantic.Interrupted_execution | Semantic.Runtime_retry _ | Semantic.Gate_wait _ | Semantic.Input_wait _); _}
       | Semantic.Preparing | Semantic.Ready | Semantic.Running | Semantic.Preparing_checkpoint _ | Semantic.Resuming_runtime_retry _
       | Semantic.Resuming_gate _ | Semantic.Preparation_wait _ | Semantic.Suspended _ | Semantic.Settled _ -> Ok rows) (Ok []) executions |> Result.map List.rev
@@ -2719,7 +2836,7 @@ let direct_gate_binding store ~operation_id =
   | Some {Semantic.phase=(Semantic.Preparing | Semantic.Ready | Semantic.Running | Semantic.Preparing_checkpoint _ | Semantic.Resuming_runtime_retry _
       | Semantic.Resuming_gate _ | Semantic.Preparation_wait _ | Semantic.Suspended _ | Semantic.Settled _
       | Semantic.Recovering {origin=(Semantic.Runtime_retry _ | Semantic.Gate_wait _ | Semantic.Checkpointed _ | Semantic.Official_checkpointed _
-          | Semantic.Unconfirmed_sources | Semantic.Confirmed_undispatched | Semantic.Interrupted_execution | Semantic.Input_wait _); _}); _}
+          | Semantic.Unconfirmed_sources | Semantic.Confirmed_undispatched | Semantic.Input_restart _ | Semantic.Interrupted_execution | Semantic.Input_wait _); _}); _}
   | None -> Ok None
 
 let defer_direct_gate store ~now ~operation_id ~execution_digest ~waiting =
@@ -2986,7 +3103,7 @@ let settle_direct_semantic store current command =
       | Semantic.Recovering {origin = (Semantic.Unconfirmed_sources
           | Semantic.Confirmed_undispatched | Semantic.Interrupted_execution); _}); _} -> Ok ()
   | Some ({Semantic.phase = (Semantic.Running | Semantic.Preparation_wait _ | Semantic.Suspended _ | Semantic.Preparing_checkpoint _ | Semantic.Resuming_runtime_retry _ | Semantic.Resuming_gate _
-      | Semantic.Recovering {origin = (Semantic.Checkpointed _ | Semantic.Official_checkpointed _ | Semantic.Runtime_retry _ | Semantic.Gate_wait _ | Semantic.Gate_binding _ | Semantic.Input_wait _); _}); _} as expected) ->
+      | Semantic.Recovering {origin = (Semantic.Checkpointed _ | Semantic.Official_checkpointed _ | Semantic.Runtime_retry _ | Semantic.Input_restart _ | Semantic.Gate_wait _ | Semantic.Gate_binding _ | Semantic.Input_wait _); _}); _} as expected) ->
     let* now, terminal = match command with
       | Reducer.Cancel_queued {completed_at} -> Ok (completed_at, Semantic.Cancelled)
       | Reducer.Succeed_running {completed_at; _} -> Ok (completed_at, Semantic.Completed)
@@ -3300,10 +3417,16 @@ let settle_running_without_executor_with_journal_terminal
             ~detail:"official checkpoint preparation interrupted before dispatch admission" operation execution in
         (match blocked with
          | Some _ -> Ok interrupted
-         | None -> match pending_checkpoint execution, pending_retry execution, gate_state execution with
-         | None, None, None -> Ok (operation :: interrupted)
-         | Some _, _, _ | None, Some _, _ | None, None, Some _ ->
-           requeue_continuation_with_db store.db operation |> Result.map (fun _ -> interrupted))) (Ok []) running in
+         | None ->
+           (* A claimed restart has not begun yet: its row is still
+              [Recovering Input_restart], so a process that died between the
+              claim and [begin_direct_input_restart] puts it back in the queue
+              instead of failing the operation under a live restart row. *)
+           match pending_checkpoint execution, pending_retry execution, gate_state execution,
+                 pending_input_restart execution with
+           | None, None, None, None -> Ok (operation :: interrupted)
+           | Some _, _, _, _ | None, Some _, _, _ | None, None, Some _, _ | None, None, None, Some _ ->
+             requeue_continuation_with_db store.db operation |> Result.map (fun _ -> interrupted))) (Ok []) running in
     let interrupted = List.rev interrupted in
     let* _reconciled = reconcile_semantic_running store ~now in
     let* count = List.fold_left (fun result (operation : Operation.t) ->

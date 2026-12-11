@@ -140,6 +140,7 @@ let resume_chat_operation =
         (match Keeper_operation_id.of_string "kmsg-walk-under-test" with
          | Ok operation_id -> operation_id
          | Error detail -> failwith detail)
+    ; on_input_restart = (fun () -> false)
     }
 ;;
 
@@ -4155,6 +4156,89 @@ let test_fence_on_attempted_effect_does_not_resume () =
     "effect attempted"
     Masc.Keeper_provider_attempt_effect.Effect_attempted
     ~resumed:false
+
+(* A stalled chat turn takes one of two ways on, by whether tool results were
+   saved: it resumes from its checkpoint, or, with nothing to resume from, it
+   runs again from its admitted input. A failure the clock does not heal, and
+   an attempted effect, take neither. *)
+let check_stalled_turn_takes_one_way ~label ~tool_results_saved ~error ~effect_disposition
+    ~expected_resumes ~expected_restarts =
+  let deferred = ref [] in
+  let restarts = ref 0 in
+  let continuation =
+    Driver.Resume_operation_checkpoint
+      { operation_id =
+          (match Keeper_operation_id.of_string "kmsg-walk-under-test" with
+           | Ok operation_id -> operation_id
+           | Error detail -> failwith detail)
+      ; on_input_restart = (fun () -> incr restarts; true)
+      }
+  in
+  let _ =
+    Driver.For_testing.attempt_runtime_candidates
+      ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+      ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ -> true)
+      ~tool_results_saved:(fun () -> tool_results_saved)
+      ~retry_deferral:(collecting_deferral continuation deferred)
+      ~runtime_id:"primary.test_model"
+      ~runtime_id_of:Fun.id
+      ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+      ~run_attempt:(fun ~idx:_ ~runtime_id:_ _ ->
+        ( Error error
+        , None
+        , effect_disposition
+        , Masc.Keeper_attempt_dispatch.Dispatched ))
+      [ "primary.test_model" ]
+  in
+  Alcotest.(check int) (label ^ ": resumes") expected_resumes (List.length !deferred);
+  Alcotest.(check int) (label ^ ": restarts from the input") expected_restarts !restarts
+
+let test_a_stall_with_nothing_saved_restarts_from_the_input () =
+  check_stalled_turn_takes_one_way
+    ~label:"stall, nothing saved"
+    ~tool_results_saved:false
+    ~error:(retryable_network_error "stream went silent")
+    ~effect_disposition:Masc.Keeper_provider_attempt_effect.No_effect_observed
+    ~expected_resumes:0
+    ~expected_restarts:1
+
+let test_a_fenced_stall_with_nothing_saved_restarts_from_the_input () =
+  check_stalled_turn_takes_one_way
+    ~label:"fenced stall, nothing saved"
+    ~tool_results_saved:false
+    ~error:(retryable_network_error "stream stalled after text was shown")
+    ~effect_disposition:Masc.Keeper_provider_attempt_effect.Observation_unavailable
+    ~expected_resumes:0
+    ~expected_restarts:1
+
+let test_a_stall_with_tool_results_saved_resumes_and_does_not_restart () =
+  check_stalled_turn_takes_one_way
+    ~label:"stall, tool results saved"
+    ~tool_results_saved:true
+    ~error:(retryable_network_error "stream went silent")
+    ~effect_disposition:Masc.Keeper_provider_attempt_effect.No_effect_observed
+    ~expected_resumes:1
+    ~expected_restarts:0
+
+let test_an_attempted_effect_neither_resumes_nor_restarts () =
+  check_stalled_turn_takes_one_way
+    ~label:"attempted effect"
+    ~tool_results_saved:false
+    ~error:(retryable_network_error "stream stalled inside a tool call")
+    ~effect_disposition:Masc.Keeper_provider_attempt_effect.Effect_attempted
+    ~expected_resumes:0
+    ~expected_restarts:0
+
+let test_a_failure_the_clock_does_not_heal_does_not_restart () =
+  check_stalled_turn_takes_one_way
+    ~label:"server error"
+    ~tool_results_saved:false
+    ~error:
+      (Agent_core.Error.Api
+         (Agent_core.Retry.ServerError { status = 503; message = "unavailable" }))
+    ~effect_disposition:Masc.Keeper_provider_attempt_effect.No_effect_observed
+    ~expected_resumes:0
+    ~expected_restarts:0
 
 let test_no_effect_observed_and_account_busy_rotate_to_backup () =
   (* Observed stream drop with zero tool calls ([No_effect_observed]) and
@@ -9906,6 +9990,26 @@ let () =
             "fence on an attempted effect does not resume"
             `Quick
             test_fence_on_attempted_effect_does_not_resume;
+          Alcotest.test_case
+            "a stall with nothing saved restarts from the input"
+            `Quick
+            test_a_stall_with_nothing_saved_restarts_from_the_input;
+          Alcotest.test_case
+            "a fenced stall with nothing saved restarts from the input"
+            `Quick
+            test_a_fenced_stall_with_nothing_saved_restarts_from_the_input;
+          Alcotest.test_case
+            "a stall with tool results saved resumes and does not restart"
+            `Quick
+            test_a_stall_with_tool_results_saved_resumes_and_does_not_restart;
+          Alcotest.test_case
+            "an attempted effect neither resumes nor restarts"
+            `Quick
+            test_an_attempted_effect_neither_resumes_nor_restarts;
+          Alcotest.test_case
+            "a failure the clock does not heal does not restart"
+            `Quick
+            test_a_failure_the_clock_does_not_heal_does_not_restart;
           Alcotest.test_case
             "No_effect_observed and Account_busy rotate cleanly to backup"
             `Quick

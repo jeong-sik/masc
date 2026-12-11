@@ -452,26 +452,9 @@ let after_failure ?keeper_name ~now ~assignment_id (failure : Keeper_unified_tur
     (* No path rests and no suffix is deferred: the turn's input is still
        pending and the plain cadence would run it again. A failure that only
        the clock heals is the one worth running again at once. *)
-    (match failure.route with
-     | Keeper_runtime_failure_route.Retry_after_observed
-         { retry_class =
-             ( Keeper_runtime_failure_route.Network_transient
-             | Keeper_runtime_failure_route.Connection_not_opened
-             | Keeper_runtime_failure_route.Provider_timeout )
-         ; retry_after = _
-         } -> Some (Turn_stalled { runtime_id = failure.runtime_id })
-     | Keeper_runtime_failure_route.Retry_after_observed
-         { retry_class =
-             ( Keeper_runtime_failure_route.Rate_limited
-             | Keeper_runtime_failure_route.Hard_quota _
-             | Keeper_runtime_failure_route.Provider_capacity
-             | Keeper_runtime_failure_route.Empty_completion _
-             | Keeper_runtime_failure_route.Server_error
-             | Keeper_runtime_failure_route.Local_admission_timeout )
-         ; retry_after = _
-         }
-     | Keeper_runtime_failure_route.Rotate_now _
-     | Keeper_runtime_failure_route.Exhausted_visible_alive _ -> None)
+    if Keeper_runtime_failure_route.route_is_stall failure.route
+    then Some (Turn_stalled { runtime_id = failure.runtime_id })
+    else None
   | Some (Keeper_turn_driver.Dispatch_now { runtime_id }) ->
     Some (Continue_on_deferred_lane { next_runtime_id = runtime_id })
   | Some (Keeper_turn_driver.Wait_until { release_at; waiting_on; basis }) ->

@@ -30,6 +30,18 @@ val runtime_retry : not_before:float option -> checkpoint:Keeper_checkpoint_ref.
   failed_runtime_id:string -> next_runtime_id:string -> later_runtime_ids:string list ->
   (runtime_retry, string) result
 val equal_runtime_retry : runtime_retry -> runtime_retry -> bool
+
+(** A chat operation whose turn stalled before it saved any tool result runs
+    again from its admitted input. [attempt] counts the runs started this way,
+    the first being 1. [earliest_start] is the wall-clock time the next run may
+    start; the operation is not claimable before it. Only [attempt] is part of
+    the identity {!equal_input_restart} compares. *)
+type input_restart = private
+  { attempt : int
+  ; earliest_start : float
+  }
+val input_restart : attempt:int -> earliest_start:float -> (input_restart, string) result
+val equal_input_restart : input_restart -> input_restart -> bool
 type gate_obligation = private
   { approval_id : string; tool_name : string; input_hash : string }
 val gate_obligation : approval_id:string -> tool_name:string -> input_hash:string ->
@@ -137,6 +149,9 @@ type recovery_origin =
   | Gate_wait of gate_wait_state
   | Gate_binding of gate_binding
   | Input_wait of input_wait
+  | Input_restart of input_restart
+      (** The turn stalled with no saved tool result, so the next run starts
+          from the admitted input. Nothing is resumed. *)
 type recovery = { origin : recovery_origin; diagnostic : string }
 type preparation_wait = private { checkpoint : gate_checkpoint; detail : string }
 type phase =
@@ -209,6 +224,16 @@ type action =
   | Suspend_runtime_retry of runtime_retry
   | Resume_runtime_retry of runtime_retry
   | Update_runtime_retry_wait of { observed : runtime_retry; replacement : runtime_retry }
+  | Suspend_input_restart of input_restart
+      (** [Running] to [Recovering (Input_restart _)]. Refused while a Gate
+          obligation or an input branch exists: the restart would drop that
+          decision. A native call must already be settled with a retiring
+          disposition; an unknown effect refuses it, because running the turn
+          again could repeat that effect. *)
+  | Resume_input_restart of input_restart
+      (** [Recovering (Input_restart _)] back to [Running], when the observed
+          restart equals the stored one. The run that follows starts from the
+          admitted input. *)
   | Suspend_gate_reconciliation of gate_binding * string
   | Suspend_gate of gate_wait
   | Suspend_input of input_wait

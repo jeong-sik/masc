@@ -24,7 +24,10 @@ val discharge : config:Workspace.config -> keeper_name:string -> operation_id:Ke
     resume reference. The original request and obligations remain durable. *)
 type pending = Bound_checkpoint of Keeper_checkpoint_ref.t | Bound_official_client of Keeper_semantic_execution.official_client_checkpoint | Checkpoint_reconciliation
   | Input_wait of Keeper_semantic_execution.input_wait
-(** Input_wait is a nonterminal original operation, not a resumable checkpoint. *)
+  | Input_restart of Keeper_semantic_execution.input_restart
+(** Input_wait and Input_restart are nonterminal original operations, not
+    resumable checkpoints: the first awaits a person, the second runs again
+    from its admitted input. *)
 val pending : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t ->
   (pending option, string) result
 

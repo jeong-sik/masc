@@ -1007,6 +1007,7 @@ let references_in_chat_operation_store ~mode ~ownership_root path =
                     after_record)
                | Keeper_semantic_execution.Unconfirmed_sources
                | Keeper_semantic_execution.Confirmed_undispatched
+               | Keeper_semantic_execution.Input_restart _
                | Keeper_semantic_execution.Checkpointed _
                | Keeper_semantic_execution.Official_checkpointed _
                | Keeper_semantic_execution.Interrupted_execution

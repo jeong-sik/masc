@@ -597,6 +597,8 @@ val respond_direct_input_wait : t -> net:Eio_context.eio_net ->
     installation or uncertain journal acknowledgement remains Error. *)
 val direct_input_wait : t -> operation_id:Chat_operation.Operation_id.t ->
   (Keeper_semantic_execution.input_wait option, error) result
+val direct_input_restart : t -> operation_id:Chat_operation.Operation_id.t ->
+  (Keeper_semantic_execution.input_restart option, error) result
 val defer_direct_input_wait : t -> operation_id:Chat_operation.Operation_id.t ->
   request:Agent_core.Agent_input_request.t ->
   (Chat_operation.t, error) result
@@ -623,6 +625,18 @@ val defer_direct_runtime_retry : ?retry_wait:runtime_retry_wait -> t -> operatio
     eligibility. *)
 val resume_direct_runtime_retry : t -> operation_id:Chat_operation.Operation_id.t ->
   observed:Keeper_semantic_execution.runtime_retry -> (unit, error) result
+
+val defer_direct_input_restart : t -> operation_id:Chat_operation.Operation_id.t ->
+  execution_digest:string -> restart:Keeper_semantic_execution.input_restart ->
+  (Chat_operation.t, error) result
+(** Queue a running operation whose turn stalled before it saved any tool
+    result, to run again from its admitted input once the restart's earliest
+    start has passed. The Owner re-offers it at that time, also after a
+    restart of the process. *)
+val begin_direct_input_restart : t -> operation_id:Chat_operation.Operation_id.t ->
+  (Keeper_semantic_execution.input_restart option, error) result
+(** For a claimed operation: [Some restart] when it was queued by
+    {!defer_direct_input_restart}, now running again; [None] otherwise. *)
 
 val pause_and_interrupt : ?expected_control_token:string -> t -> interrupt_target -> (pause_result * string, error) result
 val interrupt_turn : ?expected_control_token:string -> t -> interrupt_target -> (pause_result * string, error) result

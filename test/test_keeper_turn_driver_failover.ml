@@ -9808,7 +9808,36 @@ max-concurrent = 1
 [primary.next_model]
 max-concurrent = 1
 |} port in
+  let catalog = {|
+[[models]]
+model_id = "test-model"
+provider_name = "primary"
+base = "openai_chat"
+max_context_tokens = 200000
+max_output_tokens = 4096
+supports_native_streaming = true
+supports_tools = true
+
+[[models]]
+model_id = "test-without-tools"
+provider_name = "primary"
+base = "openai_chat"
+max_context_tokens = 200000
+max_output_tokens = 4096
+supports_native_streaming = true
+supports_tools = false
+
+[[models]]
+model_id = "test-next"
+provider_name = "primary"
+base = "openai_chat"
+max_context_tokens = 200000
+max_output_tokens = 4096
+supports_native_streaming = true
+supports_tools = true
+|} in
   let reset_timeouts = Masc.Keeper_runtime_resolved.reset_for_tests in
+  with_model_catalog_content catalog (fun () ->
   Fun.protect ~finally:reset_timeouts (fun () ->
   with_env "MASC_KEEPER_FIRST_EVENT_TIMEOUT_SEC" "0.25" (fun () ->
   with_runtime_config toml (fun () ->
@@ -9855,7 +9884,7 @@ max-concurrent = 1
       Yojson.Safe.from_string body |> Yojson.Safe.Util.member "model" |> Yojson.Safe.Util.to_string)
         !requests in
     Alcotest.(check (list string)) "retry, eligible candidate, and next round"
-      ["test-model"; "test-model"; "test-model"; "test-next"; "test-next"] models)))
+      ["test-model"; "test-model"; "test-model"; "test-next"; "test-next"] models))))
 ;;
 
 let () =

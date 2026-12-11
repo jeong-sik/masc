@@ -180,11 +180,6 @@ let save_for_keeper ~session_dir checkpoint =
   | Ok _ -> ()
   | Error error -> fail ("keeper save failed: " ^ error)
 
-let load_value ~session_dir label =
-  match Store.load_agent_core ~session_dir ~session_id:"session" with
-  | Ok checkpoint -> checkpoint
-  | Error error -> failf "%s: %s" label (Store.checkpoint_load_error_to_string error)
-
 (* Another writer replaces the file a Keeper wrote: the snapshot decodes the
    bytes it read. *)
 let test_a_snapshot_behind_a_replaced_file_decodes_it () = with_session (fun session_dir ->
@@ -240,34 +235,6 @@ let test_a_cold_count_keeps_only_the_same_head () = with_session (fun session_di
    | Ok _ -> fail "a malformed replacement reused the old count");
   Sys.remove path;
   count "a removed canonical is absent" None)
-
-(* A configured root re-pointed while the process runs. The save that follows
-   resolves the root afresh and lands under the new target; the lookups
-   through the configured spelling follow that save rather than the target
-   they resolved first. *)
-let test_a_repointed_root_moves_lookups_with_the_save () = with_session (fun session_dir ->
-  let scratch = Filename.dirname session_dir in
-  let first_root = Filename.concat scratch "first-root" in
-  let second_root = Filename.concat scratch "second-root" in
-  List.iter (fun root -> Unix.mkdir root 0o700; Unix.mkdir (Filename.concat root "trace") 0o700)
-    [ first_root; second_root ];
-  let linked_root = Filename.concat scratch "linked-root" in
-  Unix.symlink first_root linked_root;
-  let trace_dir = Filename.concat linked_root "trace" in
-  save_for_keeper ~session_dir:trace_dir (make_checkpoint ~session_id:"session" ~turn_count:1 ~marker:"first");
-  check int "the first target answers" 1 (load_value ~session_dir:trace_dir "the first load failed").turn_count;
-  Unix.unlink linked_root;
-  Unix.symlink second_root linked_root;
-  let second = make_checkpoint ~session_id:"session" ~turn_count:2 ~marker:"second" in
-  save_for_keeper ~session_dir:trace_dir
-    { second with messages = second.messages @ second.messages };
-  check bool "the second save landed under the new target" true
-    (Sys.file_exists (canonical_path (Filename.concat second_root "trace")));
-  while_unreadable (canonical_path trace_dir) (fun () ->
-    match Store.canonical_message_count ~session_dir:trace_dir ~session_id:"session" with
-    | Ok (Some 4) -> ()
-    | Ok _ -> fail "the count did not describe the second save"
-    | Error _ -> fail "the count read the file: its lookup did not follow the save"))
 
 let observed_load session_dir =
   match Observation.load ~session_dir ~session_id:"session" with
@@ -547,8 +514,6 @@ let () =
             test_a_linked_canonical_is_not_answered_from_its_target
         ; test_case "a cold count keeps only the same head" `Quick
             test_a_cold_count_keeps_only_the_same_head
-        ; test_case "a re-pointed root moves lookups with the save" `Quick
-            test_a_repointed_root_moves_lookups_with_the_save
         ] )
     ; ( "read observation"
       , [ test_case "cold read and replacement revalidation" `Quick

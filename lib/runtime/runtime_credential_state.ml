@@ -1,0 +1,101 @@
+type t =
+  | Configured
+  | Not_required
+  | Client_managed
+  | Person_scoped
+  | Missing
+  | Unconfigured
+
+let to_wire = function
+  | Configured -> "configured"
+  | Not_required -> "not_required"
+  | Client_managed -> "client_managed"
+  | Person_scoped -> "person_scoped"
+  | Missing -> "missing"
+  | Unconfigured -> "unconfigured"
+;;
+
+let rank = function
+  | Configured -> 0
+  | Person_scoped -> 1
+  | Client_managed -> 2
+  | Not_required -> 3
+  | Missing -> 4
+  | Unconfigured -> 5
+;;
+
+let of_runtime (rt : Runtime_instance.t) : t =
+  match rt.execution with
+  | Runtime_execution.Agent_core sealed ->
+    if Runtime_account_access.is_person_api sealed
+    then Person_scoped
+    else (
+      match Runtime_account_access.api_credential_kind sealed with
+      | Runtime_account_access.Person_scoped -> Person_scoped
+      | Runtime_account_access.External_refreshable -> Client_managed
+      | Runtime_account_access.Static_present -> Configured
+      | Runtime_account_access.Static_absent ->
+        (match rt.credential_admission with
+         | None -> Missing
+         | Some admission ->
+           (match Runtime_credential_selection.requirement admission with
+            | Runtime_credential_selection.Not_required -> Not_required
+            | Runtime_credential_selection.Unknown_provider
+            | Runtime_credential_selection.Required_undeclared
+            | Runtime_credential_selection.Required_env _
+            | Runtime_credential_selection.Required_inline
+            | Runtime_credential_selection.Required_file -> Missing)))
+  | Runtime_execution.Claude_code _ ->
+    if Runtime_execution.is_person_execution rt.execution
+    then Person_scoped
+    else (
+      (* [Runtime_adapter.claude_code_execution] already validated and captured
+         [File] keys at load time via [Runtime_official_account.capture_on_key];
+         avoid re-statting the live file on every read. *)
+      match rt.provider.credentials with
+      | Some (Runtime_schema.File _) -> Configured
+      | Some (Runtime_schema.Env env_key) ->
+        if Option.fold ~none:false ~some:(fun v -> String.trim v <> "") (Sys.getenv_opt env_key)
+        then Configured
+        else Missing
+      | Some (Runtime_schema.Inline raw) ->
+        if String.trim raw <> "" then Configured else Missing
+      | None -> Client_managed)
+  | Runtime_execution.Acp _ ->
+    if Runtime_execution.is_person_execution rt.execution
+    then Person_scoped
+    else Client_managed
+  | Runtime_execution.Codex_app_server _ ->
+    if Runtime_execution.is_person_execution rt.execution
+    then Person_scoped
+    else (
+      match rt.provider.credentials with
+      | Some (Runtime_schema.File path) ->
+        if Result.is_ok (Runtime_api_key_file.read_file path)
+        then Configured
+        else Missing
+      | Some (Runtime_schema.Env env_key) ->
+        if Option.fold ~none:false ~some:(fun v -> String.trim v <> "") (Sys.getenv_opt env_key)
+        then Configured
+        else Missing
+      | Some (Runtime_schema.Inline raw) ->
+        if String.trim raw <> "" then Configured else Missing
+      | None -> Client_managed)
+;;
+
+let best (states : t list) : t =
+  List.fold_left
+    (fun best cur ->
+      if rank cur < rank best then cur else best)
+    Unconfigured
+    states
+;;
+
+(* RFC quotas D4, order 1: no key, or no credential declared at all. *)
+let key_missing = function
+  | Missing | Unconfigured -> true
+  | Configured
+  | Not_required
+  | Client_managed
+  | Person_scoped -> false
+;;

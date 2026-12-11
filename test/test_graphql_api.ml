@@ -593,6 +593,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("wikiLint", "{ wikiLint { pagesTotal } }")
     ; ("wikiPage", "{ wikiPage(slug: \"ops\") { slug } }")
     ; ("wikiSearch", "{ wikiSearch(query: \"ops\") { query } }")
+    ; ("worldMemory", "{ worldMemory { state } }")
     ; ("workspaceMemoryLedger", "{ workspaceMemoryLedger { status } }")
     ; ("workspaceMemoryContext", "{ workspaceMemoryContext { generatedAt } }")
     ; ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
@@ -693,6 +694,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; "wikiLint"
     ; "wikiPage"
     ; "wikiSearch"
+    ; "worldMemory"
     ; "tuiPreferences"
     ; "node"
     ];
@@ -2009,6 +2011,7 @@ let test_runtime_defaults_query () =
     ; ("wikiLint", "{ wikiLint { pagesTotal } }")
     ; ("wikiPage", "{ wikiPage(slug: \"ops\") { slug } }")
     ; ("wikiSearch", "{ wikiSearch(query: \"ops\") { query } }")
+    ; ("worldMemory", "{ worldMemory { state } }")
     ; ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
     ; ("presets", "{ presets { presets { name } } }")
     ; ("runtimeMetrics", "{ runtimeMetrics { __typename } }")

@@ -179,7 +179,7 @@ let world_claim_json (fact : World_memory_types.world_fact) =
     ; "claim", `String fact.claim
     ; "stage", `String (World_memory_types.lifecycle_to_string fact.lifecycle)
     ; "supporting_keepers", `List (List.map (fun k -> `String k) keepers)
-    ; "support_count", `Int (max 1 (List.length keepers))
+    ; "support_count", `Int (World_memory_view.support_count fact)
     ; "has_source_bound", `Bool false
     ; "category", `String (Types.category_to_string fact.category)
     ; "scope", `String (World_memory_types.scope_to_string fact.scope)

@@ -40,6 +40,8 @@ let supporting_keepers (fact : World_memory_types.world_fact) =
   World_memory_types.keepers_of_provenance fact.provenance
 ;;
 
+let support_count fact = max 1 (List.length (supporting_keepers fact))
+
 let visible_change = function
   | World_memory_store.Private_change | Missing_change_evidence -> false
   | Claim_added _ | Claim_updated _ | Claim_retracted _

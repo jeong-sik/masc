@@ -514,38 +514,126 @@ let test_the_receiver_recovers_even_after_the_goal_cursor_moved () = with_worksp
   check int "recovery after receiver commit and before ack keeps the same schedule" 1 (schedule_count config);
   check int "the already accepted wake was acknowledged" 0 (List.length (pending ())))
 
-let test_a_fusion_without_a_receipt_retains_the_exact_request () = with_workspace (fun _ config ->
+let test_fusion_receiver_runs_a_committed_goal_pending_before_handoff () = with_workspace (fun env config ->
   let module E = Patchbay_engine in
   let module F = Patchbay_fusion_receipt in
+  let unwrap = function Ok value -> value | Error why -> fail why in
+  let root = config_root config in
+  let masc_dir = Workspace.masc_dir config in
   let goal = create config in
   ignore (catch_up config);
-  let root = config_root config in
-  let toml = Printf.sprintf
-      "[patch]\nname = \"Review\"\nenabled = true\noperator_authority = true\n\n[[cables]]\nid = \"c-review\"\nfrom = \"%s.out.executing\"\nto = \"fusion:joj.in.deliberate\"\n" (goal_addr goal) in
-  write_text (Filename.concat (Filename.concat root "patches") "review.toml") toml;
+  write_text (Filename.concat (Filename.concat root "patches") "review.toml") (Printf.sprintf
+    "[patch]\nname=\"Review\"\nenabled=true\noperator_authority=true\n\n[[cables]]\nid=\"c-review\"\nfrom=\"%s.out.executing\"\nto=\"fusion:fixture.in.deliberate\"\n" (goal_addr goal));
+  let runtime_path = Fusion_config_loader.runtime_toml_path ~base_path:config.base_path in
+  if not (String.starts_with ~prefix:(config.base_path ^ "/") runtime_path) then
+    fail "fixture runtime config resolved outside the isolated workspace";
+  write_text runtime_path "[fusion]\nenabled=true\ndefault_preset=\"fixture\"\n[fusion.presets.fixture]\npanel=[\"model-a\"]\njudge=\"judge-b\"\npanel_system_prompt=\"read evidence\"\njudge_system_prompt=\"decide\"\n";
+  let native_dir = F.receipts_dir ~masc_dir in
+  write_text native_dir "receipt owner unavailable";
   round_trip config goal ~by:(Row.Person "operator");
   ignore (catch_up config);
-  let pending () =
-    let json = Yojson.Safe.from_string (Fs_compat.load_file (Patchbay_runtime.state_file_path ~config_root:root)) in
-    match E.state_of_yojson json with Ok state -> E.pending_deliveries state | Error why -> fail why
-  in
-  let unwrap = function Ok value -> value | Error detail -> fail detail in
-  match pending () with
-  | [ { id; primary; target = Fusion { preset; revision_digest; _ }; event; status = Awaiting_receipt _; _ } ] ->
-      let masc_dir = Workspace.masc_dir config in
-      let patch_id = primary.ref_patch_id and cable_id = primary.ref_cable_id in
-      let preset_slug = FC.slug_to_string preset in
-      let request_id = unwrap (F.make_request_id ~patch_id ~cable_id ~preset_slug ~subject_key:event.subject_key
-        ~input_revision_digest:revision_digest) in
-      let admitted = unwrap (F.acquire_dispatch ~masc_dir ~patch_id ~cable_id ~preset_slug
-        ~subject_key:event.subject_key ~input_revision_digest:revision_digest) in
-      (match admitted with F.Admit_new_dispatch _ -> () | _ -> fail "the engine issued a Fusion call on its own");
-      ignore (catch_up config);
-      check (list int) "a started call still has the same delivery" [ id ] (List.map (fun (row : E.pending_delivery) -> row.id) (pending ()));
-      ignore (unwrap (F.record_degraded ~masc_dir ~request_id ~reason:Fusion_evidence_store.Interrupted_unknown_outcome));
-      ignore (catch_up config);
-      check int "the durable terminal receipt settles the original request" 0 (List.length (pending ()))
-  | _ -> fail "expected a retained Fusion request")
+  let state_path = Patchbay_runtime.state_file_path ~config_root:root in
+  let snapshot = Fs_compat.load_file state_path in
+  let pending () = Fs_compat.load_file state_path |> Yojson.Safe.from_string |> E.state_of_yojson |> unwrap |> E.pending_deliveries in
+  let stable_id = match pending () with
+    | [{primary;target=Fusion {preset;revision_digest;_};event;_}] ->
+      unwrap (F.make_request_id ~patch_id:primary.ref_patch_id ~cable_id:primary.ref_cable_id
+        ~preset_slug:(FC.slug_to_string preset) ~subject_key:event.subject_key ~input_revision_digest:revision_digest)
+    | _ -> fail "no persisted Goal-to-Fusion request before receiver admission" in
+  Unix.unlink native_dir;
+  let panel_calls = ref 0 and judge_calls = ref 0 in
+  let started, tell_started = Eio.Promise.create () and hold, release = Eio.Promise.create () in
+  let module Panel = struct
+    let run ~base_dir:_ ~sw:_ ~net:_ ~groups:_ ~prompt ?on_tool_trace:_ ?on_seat_routes:_ () =
+      incr panel_calls;
+      let data = Yojson.Safe.from_string prompt in
+      check string "prompt includes the committed Goal identity" goal (data |> Yojson.Safe.Util.member "subject" |> Yojson.Safe.Util.to_string);
+      let rows = data |> Yojson.Safe.Util.member "evidence" |> Yojson.Safe.Util.to_list in
+      (match rows with [row] ->
+        check string "the input resolved the immutable Goal ledger row" (last_row config).event_id
+          (row |> Yojson.Safe.Util.member "record" |> Yojson.Safe.Util.member "event_id" |> Yojson.Safe.Util.to_string)
+       | _ -> fail "missing resolved Goal evidence");
+      Eio.Promise.resolve tell_started ();
+      Eio.Promise.await hold;
+      [Fusion_types.Answered {model="model-a";answer="seen";usage={input_tokens=1;output_tokens=1}}]
+  end in
+  let module Judge = struct
+    let run ~base_dir:_ ~sw:_ ~net:_ ?max_tokens:_ ?timeout_s:_ ~judge_system_prompt:_ ~judge_model:_
+      ~question:_ ~panel:_ ~web_tools:_ ?tool_trace:_ ?seat_route:_ () =
+      incr judge_calls;
+      Ok ({Fusion_types.consensus=[];contradictions=[];partial_coverage=[];unique_insights=[];blind_spots=[];
+          resolved_answer="confirmed";decision=Answer "confirmed"}, {Fusion_types.input_tokens=1;output_tokens=1})
+    let run_refine ~base_dir:_ ~sw:_ ~net:_ ?max_tokens:_ ?timeout_s:_ ~judge_system_prompt:_ ~judge_model:_
+        ~question:_ ~panel:_ ~prior:_ ~web_tools:_ ?tool_trace:_ ?seat_route:_ () = fail "unexpected refine"
+    let run_meta ~base_dir:_ ~sw:_ ~net:_ ?max_tokens:_ ?timeout_s:_ ~judge_system_prompt:_ ~judge_model:_
+        ~question:_ ~panel:_ ~priors:_ ~web_tools:_ ?tool_trace:_ ?seat_route:_ () = fail "unexpected meta"
+  end in
+  let module Compute = Fusion_orchestrator.For_testing.Make(Panel)(Judge) in
+  let clock = Eio.Stdenv.clock env in
+  Eio.Time.with_timeout_exn clock 10. (fun () -> Eio.Switch.run (fun sw ->
+    Eio_context.with_test_env ~sw ~clock ~mono_clock:(Eio.Stdenv.mono_clock env) ~net:(Eio.Stdenv.net env) (fun () ->
+      Patchbay_fusion_host.For_testing.with_compute Compute.compute_for_patch (fun () ->
+        ignore (catch_up config);
+        Eio.Promise.await started;
+        ignore (catch_up config);
+        check int "a live compute cannot be recovered as interrupted" 0
+          (List.length (unwrap (F.recover_all ~masc_dir)));
+        Eio.Promise.resolve release ();
+        let rec await_receipt () = match unwrap (F.read_receipt ~masc_dir ~request_id:stable_id) with
+          | Some {phase=F.Terminal_pending_emit {port=Emit_settled;_};_} -> ()
+          | _ -> Eio.Fiber.yield (); await_receipt () in
+        await_receipt ();
+        ignore (catch_up config);
+        write_text state_path snapshot;
+        ignore (catch_up config);
+        check int "no outstanding engine delivery after receiver commit and replay" 0 (List.length (pending ()));
+        check int "exactly one real-panel-path invocation" 1 !panel_calls;
+        check int "exactly one real-judge-path invocation" 1 !judge_calls)))))
+
+let test_the_native_fusion_receiver_recovers_an_interrupted_call () = with_workspace (fun env config ->
+  let module F = Patchbay_fusion_receipt in
+  let masc_dir = Workspace.masc_dir config in
+  let unwrap = function Ok value -> value | Error why -> fail why in
+  let goal_id = create config in
+  ignore (catch_up config);
+  round_trip config goal_id ~by:(Row.Person "reader");
+  let row = last_row config in
+  let revision = executing_revision ~goal_id ~criterion_revision:(criterion_revision_of row)
+    ~outside_move:(Some row.event_id) in
+  let event = Patchbay_producer.envelope (Goal_recorded {goal_id; event_id=row.event_id;
+    move=Phase_moved Goal_executing; revision_digest=revision; actor=None}) in
+  let stored = F.enqueue ~masc_dir ~patch_id:"p" ~cable_id:"c" ~preset_slug:"fixture"
+    ~subject_key:goal_id ~input_revision_digest:(Patchbay_signal.envelope_revision_digest event) ~event |> unwrap |> Option.get in
+  let calls = ref 0 in
+  let compute ~base_dir:_ ~sw:_ ~net:_ ~policy:_ ~patch_id:_ ~cable_id:_ ~run_id:_ ~prompt:_ ~preset:_ =
+    incr calls; raise Exit in
+  let clock = Eio.Stdenv.clock env in
+  Eio.Time.with_timeout_exn clock 10. (fun () -> Eio.Switch.run (fun sw ->
+    Eio_context.with_test_env ~sw ~clock ~mono_clock:(Eio.Stdenv.mono_clock env) ~net:(Eio.Stdenv.net env) (fun () ->
+      Patchbay_fusion_host.For_testing.with_compute compute (fun () ->
+        let rec await test = if test () then () else (Eio.Fiber.yield (); await test) in
+        unwrap (Patchbay_fusion_host.recover ~config);
+        await (fun () -> !calls = 1);
+        unwrap (Patchbay_fusion_host.recover ~config);
+        await (fun () -> match F.read_receipt ~masc_dir ~request_id:stored.request_id |> unwrap with
+          | Some {phase=F.Terminal_pending_emit {port=Emit_degraded;_};_} -> true | _ -> false);
+        let evidence = Fusion_evidence_store.read_terminal ~masc_dir ~run_id:stored.request_id () |> unwrap in
+        (match evidence.record.body with Degraded_terminal Interrupted_unknown_outcome -> ()
+         | _ -> fail "lost computation was not recorded as an unknown outcome");
+        unwrap (Patchbay_fusion_host.recover ~config);
+        check int "a restarted receiver does not rerun a possibly completed computation" 1 !calls;
+        let unknown = {event with refs=[{FC.kind=Goal_ref; id=goal_id; revision_digest="absent-revision"}]} in
+        let refused = unwrap (F.enqueue ~masc_dir ~patch_id:"p" ~cable_id:"c" ~preset_slug:"fixture"
+          ~subject_key:goal_id ~input_revision_digest:(Patchbay_signal.envelope_revision_digest unknown) ~event:unknown)
+          |> Option.get in
+        unwrap (Patchbay_fusion_host.recover ~config);
+        await (fun () -> match unwrap (F.read_receipt ~masc_dir ~request_id:refused.request_id) with
+          | Some {phase=F.Terminal_pending_emit {port=Emit_degraded;_};_} -> true | _ -> false);
+        let rejected = unwrap (Fusion_evidence_store.read_terminal ~masc_dir ~run_id:refused.request_id ()) in
+        (match rejected.record.body with
+         | Degraded_terminal (Ref_resolution_failed {ref_id;_}) -> check string "typed unresolvable Goal" goal_id ref_id
+         | _ -> fail "the unresolvable ref has no typed reason");
+        check int "an unverified revision never reaches a panel" 1 !calls)))))
 
 let test_the_state_requires_delivery_identity () =
   let module E = Patchbay_engine in
@@ -694,8 +782,10 @@ let () =
         ; test_case "a receiver recovers after the Goal cursor advanced and after receipt before ack" `Quick
             test_the_receiver_recovers_even_after_the_goal_cursor_moved
         ; test_case "state refuses a foreign or old delivery schema" `Quick test_the_state_requires_delivery_identity
-        ; test_case "Fusion without a receipt keeps the request through an uncertain run" `Quick
-            test_a_fusion_without_a_receipt_retains_the_exact_request
+        ; test_case "a Goal enters the native Fusion worker once across both handoff windows" `Quick
+            test_fusion_receiver_runs_a_committed_goal_pending_before_handoff
+        ; test_case "a restarted native Fusion receiver closes an interrupted call" `Quick
+            test_the_native_fusion_receiver_recovers_an_interrupted_call
         ; test_case "a new cable cannot receive a previous empty routing decision" `Quick
             test_replaying_an_empty_route_after_adding_a_cable
         ; test_case "a ledger that cannot be read is shown" `Quick

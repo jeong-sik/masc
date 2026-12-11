@@ -65,6 +65,9 @@ val request_id_prefix : string
 (** Validates ["patchbay:<64-lowercase-hex>"] and returns the 64-char hex
     stem used for the colon-free receipt filename. *)
 val hex_digest_of_request_id : string -> (string, string) result
+val completed_event_id : request_id:string -> (string, string) result
+val request_of_completed_event : event_id:string -> (string, string) result
+
 
 (** [<masc_dir>/patchbay/addon-receipts]. Caller supplies resolved [.masc]. *)
 val receipts_dir : masc_dir:string -> string

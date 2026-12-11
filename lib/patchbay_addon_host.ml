@@ -47,11 +47,11 @@ let lane ~(config : Workspace.config) : AD.lane =
    action come from the receipt, where the driver's jack also comes from. *)
 let completed_envelope (receipt : AC.chain_receipt)
     ~(output_ref : Patchbay_first_class.payload_ref) =
-  let* digest = AC.hex_digest_of_request_id receipt.request_id in
+  let* event_id = AC.completed_event_id ~request_id:receipt.request_id in
   Ok
     (Patchbay_producer.envelope
        (Patchbay_producer.Addon_action_completed
-          { event_id = "pb-addon-act-" ^ digest
+          { event_id
           ; run_id = receipt.run_id
           ; installation_id = receipt.installation_id
           ; action_id = receipt.action_id

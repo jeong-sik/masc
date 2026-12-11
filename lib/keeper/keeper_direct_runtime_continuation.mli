@@ -20,9 +20,18 @@ module For_testing : sig
   val validate_scope : operation_id:Keeper_chat_operation.Operation_id.t ->
     Agent_core.Checkpoint.t -> (unit, string) result
 
-  (** When a deferred chat retry becomes claimable: [None] now, [Some t] at
-      [t] (RFC-provider-path-rest §3.4). *)
-  val retry_not_before : now:float -> Keeper_turn_driver.deferred_runtime_lane -> float option
+  (** When a deferred chat retry becomes claimable (RFC-provider-path-rest
+      §3.4), and what holds it until then. [After_path_rest]: the walk head
+      rests until then, and the Owner re-reads that rest while the retry
+      cools. [After_stall_interval]: the connection did not open, which marks
+      no path, so the retry waits the stall retry interval and no path
+      standing releases it early. *)
+  type retry_start =
+    | Claimable_now
+    | After_path_rest of float
+    | After_stall_interval of float
+
+  val retry_start : now:float -> Keeper_turn_driver.deferred_runtime_lane -> retry_start
   val restore_retry : keeper_name:string -> Keeper_semantic_execution.runtime_retry ->
     (Keeper_semantic_execution.runtime_retry, string) result
   val retry_wait : keeper_name:string -> dispatch_snapshot:Runtime.keeper_dispatch_snapshot ->

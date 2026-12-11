@@ -109,23 +109,40 @@ type lane_terminal_error =
 val deferred_runtime_ids : deferred_runtime_lane -> string list
 (** The suffix the lane names: [next_runtime_id], then [later_runtime_ids]. *)
 
+(** Where a chat operation's turn started, which says what the operation can
+    go back to when the turn fails before it saves anything.
+    - [From_admitted_input]: the turn ran the operation's admitted input.
+      [on_input_restart] answers whether a stalled turn runs that input again;
+      [false] leaves the failure as it is.
+    - [From_runtime_retry]: the turn resumed a runtime retry whose checkpoint
+      {!Keeper_direct_runtime_continuation.load} checked against the
+      operation's original input and effects and saved as the session's
+      current checkpoint. A request that was not sent changes nothing in that
+      checkpoint, so the operation waits on it again.
+    - [From_other_continuation]: the turn resumed a native session, a Gate
+      approval or an official checkpoint continuation. Neither way back
+      applies. *)
+type operation_start =
+  | From_admitted_input of { on_input_restart : unit -> bool }
+  | From_runtime_retry
+  | From_other_continuation
+
 (** How the lane that dispatched a turn continues after the turn fails.
     - [Resume_operation_checkpoint]: the chat lane. The named operation resumes
       from its latest saved checkpoint, so tool results it saved are not run
       again. It carries the operation because only a lane that has one can
       resume: the heartbeat lane runs no chat operation, and a cycle that
       resumed a path this way would never end. The driver reports the
-      operation when it defers one to the path it failed on. When the turn
-      stalled and saved no tool result there is nothing to resume from, and
-      the driver calls [on_input_restart] instead. It answers whether the
-      operation runs again from its admitted input; [false] leaves the
-      failure as it is. A turn takes one of the two, by whether tool results
-      were saved.
+      operation when it defers one to the path it failed on. A turn that saved
+      a checkpoint resumes from it. A turn that saved none goes back to where
+      it started: a stalled turn from [From_admitted_input] runs the input
+      again, and a turn from [From_runtime_retry] whose request was not sent
+      waits on the checkpoint it resumed.
     - [Restart_cycle]: the heartbeat lane. The next cycle is a new turn. *)
 type failure_continuation =
   | Resume_operation_checkpoint of
       { operation_id : Keeper_operation_id.t
-      ; on_input_restart : unit -> bool
+      ; start : operation_start
       }
   | Restart_cycle
 
@@ -857,7 +874,9 @@ module For_testing : sig
       tool results; without it the walk reads [false]. A [retry_deferral] with
       [Resume_operation_checkpoint] defers a candidate to itself only when no
       [Untried] candidate is left to defer to, it reads [true], and the
-      failure's route passes with time. An attempt fenced with
+      failure's route passes with time. A turn that started
+      [From_runtime_retry] also defers to itself when it reads [false] and
+      the connection did not open, so the request was not sent. An attempt fenced with
       [Observation_unavailable] defers to itself on the same terms, even
       with candidates left: the fence stops the hand-over, not the resume.
       [member_of] says what each candidate

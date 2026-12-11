@@ -562,10 +562,27 @@ let run_keeper_invocation_turn_admitted_inner
            (Keeper_request_failure.Turn_continuation_unpersisted
               { stage = Keeper_request_failure.Continuation_load; detail })
        | Ok input_restarts_used ->
-      let starts_from_input = match native_resume, direct_resume with
-        | None, None -> true
-        | Some _, (None | Some _) | None, Some _ -> false in
       let input_restart_requested = ref false in
+      (* Where this turn starts, which says what the operation goes back to
+         when the turn fails before it saves anything. A runtime retry's
+         checkpoint was checked and saved by its [load] above; a native,
+         Gate or official checkpoint continuation has no way back. *)
+      let operation_start : Keeper_turn_driver.operation_start =
+        match native_resume, direct_resume with
+        | None, None ->
+          Keeper_turn_driver.From_admitted_input
+            { on_input_restart =
+                (fun () ->
+                  let admitted =
+                    Keeper_direct_input_restart.admits ~restarts_so_far:input_restarts_used in
+                  if admitted then input_restart_requested := true;
+                  admitted)
+            }
+        | None, Some (Keeper_agent_run.Runtime_continuation _) ->
+          Keeper_turn_driver.From_runtime_retry
+        | Some _, (None | Some _)
+        | None, Some (Keeper_agent_run.Checkpoint_continuation _ | Keeper_agent_run.Gate_continuation _) ->
+          Keeper_turn_driver.From_other_continuation in
       let person_caller = source.person_caller in
       let connector_recall () =
         match continuation_channel, native_resume, direct_resume,
@@ -899,14 +916,7 @@ let run_keeper_invocation_turn_admitted_inner
                                         { Keeper_turn_driver.continuation =
                                             Keeper_turn_driver.Resume_operation_checkpoint
                                               { operation_id
-                                              ; on_input_restart =
-                                                  (fun () ->
-                                                    let admitted =
-                                                      starts_from_input
-                                                      && Keeper_direct_input_restart.admits
-                                                           ~restarts_so_far:input_restarts_used in
-                                                    if admitted then input_restart_requested := true;
-                                                    admitted)
+                                              ; start = operation_start
                                               }
                                         ; on_deferred = (fun lane -> deferred_lane := Some lane)
                                         }

@@ -152,10 +152,15 @@ let resumed_member hint runtime_id =
   then Failed_last
   else Retry_of_tried
 
+type operation_start =
+  | From_admitted_input of { on_input_restart : unit -> bool }
+  | From_runtime_retry
+  | From_other_continuation
+
 type failure_continuation =
   | Resume_operation_checkpoint of
       { operation_id : Keeper_operation_id.t
-      ; on_input_restart : unit -> bool
+      ; start : operation_start
       }
   | Restart_cycle
 
@@ -163,6 +168,17 @@ type runtime_retry_deferral =
   { continuation : failure_continuation
   ; on_deferred : deferred_runtime_lane -> unit
   }
+
+(* Why a chat operation goes back to the candidate it failed on: its turn
+   saved a checkpoint, or its turn resumed a runtime retry and the request was
+   not sent. *)
+type same_path_basis =
+  | Checkpoint_saved
+  | Request_not_sent
+
+let same_path_basis_label = function
+  | Checkpoint_saved -> "checkpoint_saved"
+  | Request_not_sent -> "request_not_sent"
 
 (* The request a candidate composed last in one walk attempt, counted as the
    carried range line counts it (RFC-0521 §4.3). An official client sends its
@@ -1423,65 +1439,84 @@ let attempt_runtime_candidates
          ; held = []
          }
        in
-       (* A chat operation that
-          saved tool results before a failure that passes with time, and has
-          no untried candidate left to hand its input to, continues on the
-          candidate it failed on from its latest checkpoint. Each such resume
-          needs tool results saved after the previous one, so resumes cannot
-          outnumber the tool rounds the operation ran. A cycle-restarting lane
-          starts a new turn that regains progress with its first tool, so it
-          never resumes here. *)
+       (* A chat operation whose last callable candidate failed goes back to
+          that candidate. A turn that saved a checkpoint resumes from it when
+          the failure passes with time. Each such resume needs a checkpoint
+          saved after the previous one, so resumes cannot outnumber the tool
+          rounds the operation ran. A turn that saved none goes back to where
+          it started. One that resumed a runtime retry and whose request was
+          not sent waits on that same checkpoint: the provider received
+          nothing, so the attempt is no evidence about the operation. One
+          that ran the admitted input and stalled runs it again. A
+          cycle-restarting lane starts a new turn that regains progress with
+          its first tool, so it never resumes here. *)
+       let defer_same_path ~operation_id ~on_deferred basis =
+         Log.Keeper.info
+           "deferred operation %s to the path it failed on \
+            (runtime_id=%s assignment=%s route=%s:%s basis=%s)"
+           (Keeper_operation_id.to_string operation_id)
+           attempt_runtime_id
+           runtime_id
+           (Keeper_runtime_failure_route.route_kind_label route)
+           (Keeper_runtime_failure_route.route_class_label route)
+           (same_path_basis_label basis);
+         (* The row a reader counts this decision by. Only a lane that
+            named an operation reaches it, so a lane that must not resume
+            is the lane whose walks never carry this status. *)
+         emit_runtime_manifest
+           ~status:"deferred_same_path"
+           ~decision:
+             (`Assoc
+               [ "idx", `Int idx
+               ; "runtime_id", `String attempt_runtime_id
+               ; "operation_id", `String (Keeper_operation_id.to_string operation_id)
+               ; ( "route"
+                 , `String
+                     (Keeper_runtime_failure_route.route_kind_label route
+                      ^ ":"
+                      ^ Keeper_runtime_failure_route.route_class_label route) )
+               ; "basis", `String (same_path_basis_label basis)
+               ])
+           Keeper_runtime_manifest.Runtime_routed;
+         on_deferred
+           { assignment_id = runtime_id
+           ; failed_runtime_id = attempt_runtime_id
+           ; next_runtime_id = attempt_runtime_id
+           ; later_runtime_ids = []
+           ; failure = error
+           ; resumed = Not_resumed
+           }
+       in
        let defer_to_the_failed_path () =
          match retry_deferral with
          | Some
-             { continuation = Resume_operation_checkpoint { operation_id; on_input_restart = _ }
+             { continuation = Resume_operation_checkpoint { operation_id; start = _ }
              ; on_deferred
              }
            when tool_results_saved ()
                 && Keeper_runtime_failure_route.route_resumes_on_same_path route ->
-           Log.Keeper.info
-             "deferred operation %s to the path it failed on \
-              (runtime_id=%s assignment=%s route=%s:%s)"
-             (Keeper_operation_id.to_string operation_id)
-             attempt_runtime_id
-             runtime_id
-             (Keeper_runtime_failure_route.route_kind_label route)
-             (Keeper_runtime_failure_route.route_class_label route);
-           (* The row a reader counts this decision by. Only a lane that
-              named an operation reaches it, so a lane that must not resume
-              is the lane whose walks never carry this status. *)
-           emit_runtime_manifest
-             ~status:"deferred_same_path"
-             ~decision:
-               (`Assoc
-                 [ "idx", `Int idx
-                 ; "runtime_id", `String attempt_runtime_id
-                 ; "operation_id", `String (Keeper_operation_id.to_string operation_id)
-                 ; ( "route"
-                   , `String
-                       (Keeper_runtime_failure_route.route_kind_label route
-                        ^ ":"
-                        ^ Keeper_runtime_failure_route.route_class_label route) )
-                 ])
-             Keeper_runtime_manifest.Runtime_routed;
-           on_deferred
-             { assignment_id = runtime_id
-             ; failed_runtime_id = attempt_runtime_id
-             ; next_runtime_id = attempt_runtime_id
-             ; later_runtime_ids = []
-             ; failure = error
-             ; resumed = Not_resumed
-             }
+           defer_same_path ~operation_id ~on_deferred Checkpoint_saved
          | Some
-             { continuation = Resume_operation_checkpoint { operation_id; on_input_restart }
+             { continuation =
+                 Resume_operation_checkpoint { operation_id; start = From_runtime_retry }
+             ; on_deferred
+             }
+           when (not (tool_results_saved ()))
+                && Keeper_runtime_failure_route.route_connection_not_opened route ->
+           defer_same_path ~operation_id ~on_deferred Request_not_sent
+         | Some
+             { continuation =
+                 Resume_operation_checkpoint
+                   { operation_id; start = From_admitted_input { on_input_restart } }
              ; on_deferred = _
              }
            when (not (tool_results_saved ()))
                 && Keeper_runtime_failure_route.route_is_stall route ->
-           (* Nothing saved means nothing to resume from: the operation runs
-              again from its admitted input. Which of the two a stalled chat
-              turn takes is decided by whether tool results were saved, so a
-              turn never resumes and restarts at once. *)
+           (* Nothing saved and nothing resumed means nothing to resume
+              from: the operation runs again from its admitted input.
+              Whether tool results were saved decides which way a stalled
+              chat turn takes, so a turn never resumes and restarts at
+              once. *)
            if on_input_restart ()
            then begin
              Log.Keeper.info
@@ -1508,7 +1543,12 @@ let attempt_runtime_candidates
                Keeper_runtime_manifest.Runtime_routed
            end
          | Some
-             { continuation = Resume_operation_checkpoint _ | Restart_cycle
+             { continuation =
+                 ( Resume_operation_checkpoint
+                     { operation_id = _
+                     ; start = From_admitted_input _ | From_runtime_retry | From_other_continuation
+                     }
+                 | Restart_cycle )
              ; on_deferred = _
              }
          | None -> ()

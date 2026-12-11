@@ -62,11 +62,12 @@ val catch_up :
     pass reads again from there. The end of the ledger saves the rows read
     since, if any.
 
-    - No file: the producer starts after the last complete line, so rows
-      written before it first ran never ring.
-    - A cursor that no longer follows its line, stands past the end, or names
-      a ledger that is gone: logged once, and the cursor moves to the
-      ledger's end. Rows before that end never ring.
+    - No file: the producer saves its initial cursor just after the last
+      complete line before routing any new row.
+    - On a changed ledger, the next pass finds the last consumed line at its
+      new offset. The pass resumes after that line. A missing or ambiguous
+      anchor keeps the existing cursor until the ledger provides its lineage.
+      An unreadable complete row similarly stays pending until repaired.
     - Bytes after the last line break are not read.
     - A pass that finds no new row takes no lock of the producer's or the
       engine's, and writes nothing, unless the file held why an earlier pass

@@ -269,39 +269,43 @@ let memory_json ?(outside_move = `Null) () =
 let file_json ~cursor ~goals =
   Yojson.Safe.to_string (`Assoc [ "cursor", Cursor.to_yojson cursor; "goals", `Assoc goals; "held", `Null ])
 
-(* A cursor the ledger no longer bears out moves to the ledger's end: the
-   rows before that end never ring, the next row does, and what the file
-   held for the Goal stays. *)
-let test_a_bad_cursor_moves_to_the_end () =
-  List.iter (fun (label, bad_cursor) -> with_workspace (fun _ config ->
-      let goal_id = create config in
-      ignore (catch_up config);
-      write_patch config ~goal_id ~port:FC.Out_goal_executing;
-      let start = cursor_in config in
-      round_trip config goal_id ~by:(Row.Person "operator");
-      write_text (producer_path config)
-        (file_json ~cursor:(bad_cursor start)
-           ~goals:[ goal_id, memory_json ~outside_move:(`String "outside-0") () ]);
-      check (list string) (label ^ ": nothing before the end rings") [] (event_ids (catch_up config));
-      check cursor_testable (label ^ ": the cursor stands at the end") (ledger_end config) (cursor_in config);
-      round_trip config goal_id ~by:(Row.Keeper "keeper-a");
-      let effects = catch_up config in
-      let resumed = last_row config in
-      check (list string) (label ^ ": the next row rings") [ resumed.event_id ] (event_ids effects);
-      check string (label ^ ": the outside move the file held stays")
-        (executing_revision ~goal_id ~criterion_revision:(criterion_revision_of resumed)
-           ~outside_move:(Some "outside-0"))
-        (goal_revision (List.hd (wakes effects)))))
-    [ ( "a cursor off its line"
-      , function
-        | Cursor.After_line { position; line_sha256 = _ } ->
-          Cursor.After_line { position; line_sha256 = "another line" }
-        | Cursor.Start_of_file -> fail "the ledger has rows" )
-    ; ( "a cursor past the end"
-      , function
-        | Cursor.After_line { position; line_sha256 } ->
-          Cursor.After_line { position = position + 100_000; line_sha256 }
-        | Cursor.Start_of_file -> fail "the ledger has rows" ) ]
+let test_a_replaced_ledger_resumes_after_its_anchor () = with_workspace (fun _ config ->
+  let goal_id = create config in
+  move config goal_id ~by:(Row.Person "operator") Goal_phase.Public_action.Pause paused;
+  ignore (catch_up config);
+  let anchor = last_line config in
+  let before = cursor_in config in
+  write_patch config ~goal_id ~port:FC.Out_goal_executing;
+  move config goal_id ~by:(Row.Person "operator") Goal_phase.Public_action.Resume Goal_phase.Executing;
+  let next = last_line config in
+  let resumed = last_row config in
+  let ledger = ledger_path config in
+  let replace contents =
+    Fs_compat.invalidate_cached_writer ledger;
+    let replacement = ledger ^ ".replacement" in
+    write_text replacement contents;
+    Unix.rename replacement ledger
+  in
+  let unchanged_failure label =
+    (match Producer.catch_up ~config () with
+     | Error (Producer.Ledger_unusable _) -> ()
+     | Error (Producer.Engine_refused _ | Producer.File_unusable _ as error) ->
+         fail (label ^ ": " ^ Producer.error_to_string error)
+     | Ok _ -> fail (label ^ ": unrelated history was consumed"));
+    check cursor_testable (label ^ ": the cursor is retained") before (cursor_in config);
+    check bool (label ^ ": the producer records the obligation") true (Option.is_some (Producer.stopped ~config));
+    check int (label ^ ": no wake") 0 (schedule_count config)
+  in
+  replace (next ^ "\n");
+  unchanged_failure "the replacement lacks the predecessor";
+  replace (anchor ^ "\n" ^ anchor ^ "\n" ^ next ^ "\n");
+  unchanged_failure "two rows claim the predecessor";
+  replace (anchor ^ "\n" ^ next ^ "\n");
+  check (list string) "after the consumed prefix is cut, resume at the relocated anchor"
+    [ resumed.event_id ] (event_ids (catch_up config));
+  check (list string) "a later pass does not replay it" [] (event_ids (catch_up config));
+  check int "one stored wake" 1 (schedule_count config);
+  check bool "the lineage error cleared" true (Option.is_none (Producer.stopped ~config)))
 
 (* A file this module did not write is refused, left as it is, and shown as
    unreadable. *)
@@ -776,7 +780,7 @@ let () =
             test_the_cursor_moves_only_after_the_engine_saves
         ; test_case "without a file the producer starts at the end" `Quick
             test_without_a_file_the_producer_starts_at_the_end
-        ; test_case "a bad cursor moves to the end" `Quick test_a_bad_cursor_moves_to_the_end
+        ; test_case "a replaced ledger resumes after its anchor" `Quick test_a_replaced_ledger_resumes_after_its_anchor
         ; test_case "a malformed file is refused" `Quick test_a_malformed_file_is_refused
         ; test_case "the file takes back every id the ledger writes" `Quick
             test_the_file_takes_back_every_id_the_ledger_writes

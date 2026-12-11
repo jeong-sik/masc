@@ -189,6 +189,15 @@ let test_bound_channels_blank_keeper_is_empty () =
    names the workspace and no channel, the way a Discord server row names the
    server. The row lives beside the Slack bindings under the base path.
    Registering Slack is global for this process, so this case runs last. *)
+let rec remove_tree path =
+  if Sys.is_directory path then begin
+    Array.iter
+      (fun name -> remove_tree (Filename.concat path name))
+      (Sys.readdir path);
+    Sys.rmdir path
+  end
+  else Sys.remove path
+
 let test_direct_messages_row_listed_as_a_workspace_surface () =
   Channel_gate_connector.register (module Channel_gate_slack_state);
   let previous = Sys.getenv_opt "MASC_BASE_PATH" in
@@ -196,7 +205,8 @@ let test_direct_messages_row_listed_as_a_workspace_surface () =
   Unix.putenv "MASC_BASE_PATH" dir;
   Fun.protect
     ~finally:(fun () ->
-      Unix.putenv "MASC_BASE_PATH" (Option.value previous ~default:""))
+      Unix.putenv "MASC_BASE_PATH" (Option.value previous ~default:"");
+      remove_tree dir)
     (fun () ->
       (match
          Channel_gate_slack_state.bind_direct_messages ~team_id:"T123"

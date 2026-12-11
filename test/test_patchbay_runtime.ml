@@ -1938,8 +1938,10 @@ let crash_causal_turn base_path task_id =
   let keeper_name = "worker" in
   let call tool_name =
     Dispatch_caller.with_keeper keeper_name (fun () ->
-      let result = Tool_result.make_ok ~tool_name ~start_time:(Tool_timing.start ()) () in
-      Tool_dispatch.run_dispatch_observers Dispatch_outcome.Handled (Some result)) in
+      let result = Tool_dispatch.guarded_external_dispatch ~name:tool_name
+          ~schema:(`Assoc ["type", `String "object"]) ~args:(`Assoc [])
+          ~handler:(fun ~name ~args:_ -> Tool_result.make_ok ~tool_name:name ~start_time:(Tool_timing.start ()) ()) () in
+      assert (Tool_result.is_success result)) in
   with_installed_runtime ~config (fun () ->
     let selections = Result.get_ok (Keeper_event_queue_persistence.pending_selections_result ~base_path ~keeper_name) in
     let input = List.filter (fun s -> selected_origin s = Some "admitted-origin") selections in
@@ -1972,8 +1974,11 @@ let enqueue_causal_schedule ~base_path ~keeper_name (request : Schedule_domain.s
     let untrusted = stimulus { request with source = Operator_request } in
     Alcotest.(check bool) "an operator payload has no system cable authority" true
       (Option.bind (Keeper_event_queue.scheduled_wake untrusted) (fun sw -> sw.patchbay) = None);
-    ignore (Result.get_ok (Keeper_event_queue_persistence.enqueue_stimulus_if_absent_result
-        ~base_path ~keeper_name (stimulus request)))
+    match Masc.Keeper_registry_event_queue.enqueue_stimulus_durable_result ~base_path keeper_name (stimulus request) with
+    | Masc.Keeper_registry_event_queue.Stimulus_enqueued -> ()
+    | Stimulus_already_present -> Alcotest.fail "new occurrence was already admitted"
+    | Stimulus_shutdown_reserved _ -> Alcotest.fail "unexpected shutdown reservation"
+    | Stimulus_storage_error detail -> Alcotest.fail detail
 
 let test_causal_revisions_survive_process_exit () =
   with_workspace @@ fun ~base_path ~config_root ~config ->

@@ -4,7 +4,6 @@ module Cur = Keeper_memory_os_current
 module Types = Keeper_memory_os_types
 module Events = Keeper_memory_os_events
 module Ledger = Workspace_memory_ledger
-module Briefing = Workspace_memory_briefing
 module Wlog = Workspace_memory_log
 
 type diff_scope =
@@ -158,76 +157,6 @@ let fact_lookup_for_keeper ~cache ~keepers_dir keeper_id =
      | Ok None | Error _ -> ());
     Hashtbl.replace cache keeper_id tbl;
     tbl
-;;
-
-let resolve_fact_ref_json ~cache ~keepers_dir (ref_ : Ledger.fact_ref) =
-  match ref_ with
-  | Ledger.Ordinary { keeper_id; claim_sha256 } ->
-    let tbl = fact_lookup_for_keeper ~cache ~keepers_dir keeper_id in
-    let resolved_fields =
-      match Hashtbl.find_opt tbl claim_sha256 with
-      | Some fact ->
-        [ "resolved", `Bool true
-        ; "claim", `String fact.claim
-        ; "category", `String (Types.category_to_string fact.category)
-        ; "origin", `String (Types.origin_kind_to_string fact.origin.kind)
-        ; "first_seen_unix", `Float fact.first_seen
-        ; "last_seen_unix", `Float fact.last_seen
-        ]
-      | None ->
-        [ "resolved", `Bool false
-        ; "claim", `Null
-        ; "category", `Null
-        ; "origin", `Null
-        ; "first_seen_unix", `Null
-        ; "last_seen_unix", `Null
-        ]
-    in
-    `Assoc
-      ([ "store_kind", `String "ordinary"
-       ; "keeper_id", `String keeper_id
-       ; "path", `Null
-       ; "claim_sha256", `String claim_sha256
-       ]
-       @ resolved_fields)
-  | Ledger.Source_bound { keeper_id; path; claim_sha256 } ->
-    `Assoc
-      [ "store_kind", `String "source_bound"
-      ; "keeper_id", `String keeper_id
-      ; "path", `String path
-      ; "claim_sha256", `String claim_sha256
-      ; "resolved", `Bool false
-      ; "claim", `Null
-      ; "category", `Null
-      ; "origin", `Null
-      ; "first_seen_unix", `Null
-      ; "last_seen_unix", `Null
-      ]
-;;
-
-let briefing_json ~briefing ~building =
-  let status, text, source_ids_count, error =
-    match briefing with
-    | Error detail -> "unavailable", `Null, 0, Some detail
-    | Ok Briefing.Missing -> "missing", `Null, 0, None
-    | Ok (Briefing.Current summary) ->
-      "current", `String summary.text, List.length summary.source_ids, None
-    | Ok (Briefing.Stale summary) ->
-      "stale", `String summary.text, List.length summary.source_ids, None
-  in
-  let building_json =
-    match building with
-    | Ok (Some (pass : Briefing.pass)) ->
-      `Assoc [ "target", `Int pass.target; "remaining", `Int pass.remaining ]
-    | Ok None | Error _ -> `Null
-  in
-  `Assoc
-    [ "status", `String status
-    ; "text", text
-    ; "source_ids_count", `Int source_ids_count
-    ; "error", Json_util.string_opt_to_json error
-    ; "building_pass", building_json
-    ]
 ;;
 
 let rfc3339_of_unix ts =
@@ -447,168 +376,54 @@ let world_json_from_mvcc_db ~now ~base_path ~writer_health =
     Ok (Env.ok ~now data)
 ;;
 
+(* No [world_memory.db] yet: the answer is the empty world, with the same
+   keys as an available one so a reader needs no second shape. *)
+let world_json_without_db ~now ~writer_health =
+  let data =
+    `Assoc
+      [ "source", `String "world_memory_db"
+      ; "ledger_state", `String "missing"
+      ; ( "inventory"
+        , `Assoc
+            [ "ledger_sha256", `Null
+            ; "claims_count", `Int 0
+            ; "facts_count", `Int 0
+            ; "conflicts_count", `Int 0
+            ; "excluded_count", `Int 0
+            ] )
+      ; "claims", `List []
+      ; "edges", `List []
+      ; "active_conflicts", `List []
+      ; ( "briefing"
+        , `Assoc
+            [ "status", `String "missing"
+            ; "text", `Null
+            ; "source_ids_count", `Int 0
+            ; "error", `Null
+            ; "building_pass", `Null
+            ] )
+      ; ( "recent_batches"
+        , `Assoc
+            [ "status", `String "missing"
+            ; "error", `Null
+            ; "last_committed_seq", `Int 0
+            ; "committed_changes_count", `Int 0
+            ; "incomplete_batches_count", `Int 0
+            ; "aborted_batches_count", `Int 0
+            ; "recent_changes", `List []
+            ] )
+      ; "librarian_writers", writer_health
+      ]
+  in
+  Ok (Env.ok ~now data)
+;;
+
 let world_json ?(now = Time_compat.now ()) ~config () =
   let base_path = config.Workspace.base_path in
   let writer_health = Keeper_memory_writer_health.section_json ~config in
   if World_memory_store.exists ~base_path
   then world_json_from_mvcc_db ~now ~base_path ~writer_health
-  else (
-  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-  let obs = Ledger.observe_curator ~base_path in
-  let log_report_json =
-    match Wlog.recover_file ~path:(Wlog.log_path ~base_path) with
-    | Error err ->
-      `Assoc
-        [ "status", `String "unavailable"
-        ; "error", `String (Wlog.error_to_string err)
-        ; "last_committed_seq", `Int 0
-        ; "committed_changes_count", `Int 0
-        ; "incomplete_batches_count", `Int 0
-        ; "aborted_batches_count", `Int 0
-        ; "recent_changes", `List []
-        ]
-    | Ok report ->
-      let recent =
-        report.Wlog.committed_changes
-        |> List.rev
-        |> Server_utils.take 20
-        |> List.map (fun (c : Wlog.change_entry) ->
-             `Assoc
-               [ "seq", `Int c.seq
-               ; "batch_id", `String c.batch_id
-               ; "fact_id", `String c.fact_id
-               ; "summary", `String c.summary
-               ; "recorded_at", `String c.recorded_at
-               ])
-      in
-      `Assoc
-        [ "status", `String "available"
-        ; "error", `Null
-        ; "last_committed_seq", `Int report.last_committed_seq
-        ; "committed_changes_count", `Int (List.length report.committed_changes)
-        ; "incomplete_batches_count", `Int (List.length report.incomplete_batches)
-        ; "aborted_batches_count", `Int (List.length report.aborted_batches)
-        ; "recent_changes", `List recent
-        ]
-  in
-  match obs with
-  | Ledger.Unavailable detail ->
-    error_result Env.Store_unavailable ("world memory ledger unavailable: " ^ detail)
-  | Ledger.Missing ->
-    let data =
-      `Assoc
-        [ "ledger_state", `String "missing"
-        ; ( "inventory"
-          , `Assoc
-              [ "ledger_sha256", `Null
-              ; "claims_count", `Int 0
-              ; "facts_count", `Int 0
-              ; "conflicts_count", `Int 0
-              ; "excluded_count", `Int 0
-              ] )
-        ; "claims", `List []
-        ; "edges", `List []
-        ; "active_conflicts", `List []
-        ; ( "briefing"
-          , `Assoc
-              [ "status", `String "missing"
-              ; "text", `Null
-              ; "source_ids_count", `Int 0
-              ; "error", `Null
-              ; "building_pass", `Null
-              ] )
-        ; "recent_batches", log_report_json
-        ; "librarian_writers", writer_health
-        ]
-    in
-    Ok (Env.ok ~now data)
-  | Ledger.Available
-      { ledger_sha256
-      ; claim_count
-      ; conflict_count
-      ; classified_count
-      ; excluded_count
-      ; briefing
-      ; building
-      } ->
-    (match Ledger.load ~base_path with
-     | Error detail ->
-       error_result Env.Store_unavailable ("world memory ledger load failed: " ^ detail)
-     | Ok ledger ->
-       let fact_cache = Hashtbl.create 16 in
-       let conflict_members = Hashtbl.create 8 in
-       List.iter
-         (fun (fact_ref, disp) ->
-            match disp with
-            | Ledger.Conflict_member cid ->
-              let prev =
-                match Hashtbl.find_opt conflict_members cid with
-                | Some lst -> lst
-                | None -> []
-              in
-              Hashtbl.replace conflict_members cid (fact_ref :: prev)
-            | Ledger.Claim_member _ | Ledger.Excluded _ -> ())
-         (Ledger.dispositions ledger);
-       let active_conflicts_json =
-         Ledger.conflicts ledger
-         |> List.map (fun (conflict_id, description) ->
-              let refs =
-                match Hashtbl.find_opt conflict_members conflict_id with
-                | Some lst -> List.rev lst
-                | None -> []
-              in
-              `Assoc
-                [ "conflict_id", `String conflict_id
-                ; "description", `String description
-                ; "member_count", `Int (List.length refs)
-                ; ( "competing_claims"
-                  , `List
-                      (List.map (resolve_fact_ref_json ~cache:fact_cache ~keepers_dir) refs) )
-                ])
-       in
-       let claims_json =
-         Ledger.all_claim_provenance ledger
-         |> List.map (fun (prov : Ledger.claim_provenance) ->
-              `Assoc
-                [ "claim_id", `String prov.claim_id
-                ; "claim", `String prov.claim
-                ; "stage", `String (Ledger.corroboration_stage_to_string prov.stage)
-                ; ( "supporting_keepers"
-                  , `List (List.map (fun k -> `String k) prov.supporting_keepers) )
-                ; "support_count", `Int prov.support_count
-                ; "has_source_bound", `Bool prov.has_source_bound
-                ])
-       in
-       let ordinary_absence_json =
-         match Workspace_memory_ledger_view.inventory ~now ~base_path () with
-         | Ok inv ->
-           (match Json_util.assoc_member_opt "ordinary_absence" inv with
-            | Some v -> v
-            | None -> `Null)
-         | Error _ -> `Null
-       in
-       let data =
-         `Assoc
-           [ "ledger_state", `String "available"
-           ; ( "inventory"
-             , `Assoc
-                 [ "ledger_sha256", `String ledger_sha256
-                 ; "claims_count", `Int claim_count
-                 ; "facts_count", `Int (classified_count + excluded_count)
-                 ; "classified_count", `Int classified_count
-                 ; "conflicts_count", `Int conflict_count
-                 ; "excluded_count", `Int excluded_count
-                 ; "ordinary_absence", ordinary_absence_json
-                 ] )
-           ; "claims", `List claims_json
-           ; "edges", `List []
-           ; "active_conflicts", `List active_conflicts_json
-           ; "briefing", briefing_json ~briefing ~building
-           ; "recent_batches", log_report_json
-           ; "librarian_writers", writer_health
-           ]
-       in
-       Ok (Env.ok ~now data)))
+  else world_json_without_db ~now ~writer_health
 ;;
 
 type heat_stats =

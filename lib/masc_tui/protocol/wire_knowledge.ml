@@ -71,7 +71,6 @@ let published_artifact_checks_read_path =
 let published_artifact_shares_path = "/api/v1/published-artifact-shares"
 
 let world_memory_path = "/api/v1/memory/world"
-let workspace_memory_inventory_path = "/api/v1/dashboard/workspace-memory-inventory"
 
 let keeper_memory_os_internals_path ~keeper =
   Printf.sprintf "/api/v1/keepers/%s/memory-os-internals" (percent_encode keeper)
@@ -2807,91 +2806,6 @@ let decode_world_memory json =
       active_conflicts;
       briefing;
       librarian_writers;
-      ordinary_absence_detail;
-    }
-
-let decode_workspace_memory_inventory_as_world_memory json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* status_str = required_nonblank_string body "status" in
-  let* ledger_state =
-    match String.lowercase_ascii (String.trim status_str) with
-    | "available" -> Ok World_ledger_available
-    | "missing" -> Ok World_ledger_missing
-    | other ->
-        Error
-          (Printf.sprintf "unknown workspace-memory-inventory status %S" other)
-  in
-  let* ledger_sha256 = optional_nonblank_string body "ledger_sha256" in
-  let* claims_count = optional_nonnegative_count body "claim_count" in
-  let* conflicts_count = optional_nonnegative_count body "conflict_count" in
-  let* excluded_count = optional_nonnegative_count body "excluded_count" in
-  let* oa_opt = optional_object_field body "ordinary_absence" in
-  let* facts_count, ordinary_absence_detail =
-    match oa_opt with
-    | None -> Ok (0, None)
-    | Some oa ->
-        let* facts = optional_nonnegative_count oa "facts" in
-        let* detail = optional_nonblank_string oa "detail" in
-        let* status_oa = optional_nonblank_string oa "status" in
-        let detail' =
-          match detail with Some _ as d -> d | None -> status_oa
-        in
-        Ok (facts, detail')
-  in
-  let* briefing_opt = optional_object_field body "briefing" in
-  let* briefing =
-    match briefing_opt with
-    | None ->
-        Ok
-          {
-            status = Briefing_missing;
-            text = None;
-            source_ids_count = 0;
-            error = None;
-            building_pass = None;
-          }
-    | Some br ->
-        let* raw_status = required_nonblank_string br "status" in
-        let* status =
-          match String.lowercase_ascii (String.trim raw_status) with
-          | "current" -> Ok Briefing_current
-          | "stale" -> Ok Briefing_stale
-          | "missing" | "pending" -> Ok Briefing_missing
-          | "unavailable" -> Ok Briefing_unavailable
-          | other ->
-              Error (Printf.sprintf "unknown inventory briefing status %S" other)
-        in
-        let* building_pass =
-          match optional_object_field br "building" with
-          | Ok None -> Ok None
-          | Ok (Some bp) ->
-              let* target = required_nonnegative_int_field bp "target" in
-              let* remaining = required_nonnegative_int_field bp "remaining" in
-              Ok (Some (target, remaining))
-          | Error _ as err -> err
-        in
-        Ok
-          {
-            status;
-            text = None;
-            source_ids_count = claims_count;
-            error = None;
-            building_pass;
-          }
-  in
-  Ok
-    {
-      ledger_state;
-      ledger_sha256;
-      claims_count;
-      facts_count;
-      conflicts_count;
-      excluded_count;
-      claims = [];
-      edges = [];
-      active_conflicts = [];
-      briefing;
-      librarian_writers = Writers_none_in_process;
       ordinary_absence_detail;
     }
 

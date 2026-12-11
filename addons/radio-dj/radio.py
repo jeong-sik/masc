@@ -242,7 +242,7 @@ class MacPlayer:
                     speech.write(value.encode("utf-8"))
                     speech.seek(0)
                     if self.runtime_voice:
-                        return RuntimeVoiceProcess(command, stdin=speech, start_new_session=True, **stdio)
+                        return RuntimeVoiceProcess(command, stdin=speech, **stdio)
                     if self.elevenlabs:
                         return ElevenLabsProcess(command, speech, speech_log)
                     return subprocess.Popen(command, stdin=speech, **stdio)

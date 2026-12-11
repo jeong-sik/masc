@@ -48,7 +48,7 @@ ElevenLabs에서 목소리의 **Voice ID**를 복사하고 TTS 권한이 있는 
 
 ### MASC 런타임 방송 음성
 
-`voice-render` 명령이 있는 MASC 실행 파일을 설치 옵션 `--runtime-tts "$(command -v masc)"`로 지정합니다. 방송은 워크스페이스의 `[voice.tts]`에서 사용할 수 있는 HTTP TTS 공급자와 모델을 고릅니다. OpenAI 호환 TTS와 ElevenLabs에서 Keeper별 목소리 설정을 사용합니다.
+`voice-render`를 지원하는 MASC 서버를 실행하고, 같은 버전의 실행 파일을 설치 옵션 `--runtime-tts "$(command -v masc)"`로 지정합니다. 서버가 워크스페이스의 `[voice.tts]`에 연결된 HTTP TTS로 합성하고 애드온에 오디오를 보냅니다. OpenAI 호환 TTS와 ElevenLabs에서 Keeper별 목소리 설정을 사용합니다.
 
 이 방식의 패널 설정 파일에는 Keeper 이름을 `keepers = ["guest-keeper"]`로 적습니다. 패널마다 해당 Keeper에 지정된 런타임 음성으로 답변을 읽습니다.
 

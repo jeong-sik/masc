@@ -346,7 +346,7 @@ let try_http_tts_for_browser_audio
 ;;
 
 let render_audio ~account_request ~agent_id ~message =
-  if String.trim message = "" then Error "Voice rendering needs text on stdin"
+  if String.trim message = "" then Error "Voice rendering needs a message"
   else
     match Voice_config.load_detailed () with
     | Error error -> Error (Voice_config.load_error_to_string error)

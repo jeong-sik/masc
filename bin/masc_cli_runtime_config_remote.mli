@@ -25,6 +25,16 @@ val find :
     and a local-operator session is available. Every other answer is an
     [Error] that says what holds the workspace and that nothing was saved. *)
 
+val find_voice_server :
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  base_path:string -> port:int -> (target, string) result
+(** Like [find], following the workspace lease owner's announced port. *)
+
+val render_voice :
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> server ->
+  agent_id:string -> message:string -> (string, string) result
+(** Authorized synthesis on the running workspace server. Returns encoded audio bytes. *)
+
 (** The runtime.toml text the server reads, with the revision and path it
     read it at. *)
 type source = { text : string; revision : string; path : string }

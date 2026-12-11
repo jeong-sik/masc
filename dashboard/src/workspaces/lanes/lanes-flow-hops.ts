@@ -4,7 +4,7 @@
  *
  * A cable's place comes from the server's layout (`layout.cables`: the stage it leaves and the stage it
  * reaches), never from a jack's name. Its state is the one the rack draws it in, and several cables read as
- * one state by the order a rack chip uses (`chipFlowState`): an arrow says what a rack chip standing for the
+ * one state by the order a rack chip uses (`combinedFlowState`): an arrow says what a rack chip standing for the
  * same cables says.
  *
  * Each entry of the patch's cable list is counted in exactly one reading: the arrival of one stage, or one
@@ -19,7 +19,7 @@ import {
   type PatchbayRackLayout,
   type PatchbayStageBay,
 } from './patchbay-model'
-import { chipFlowState } from './patchbay-rack-status'
+import { combinedFlowState } from './patchbay-rack-status'
 
 /** A cable with the state the rack draws it in. */
 export interface DrawnFlowCable {
@@ -121,10 +121,7 @@ function signalOf(drawn: readonly DrawnFlowCable[], nowSec: number): FlowSignal 
     if (lastFiredAt === null || at > lastFiredAt) lastFiredAt = at
   }
   // The rack's own order for several cables, read from the states these cables came with.
-  const state = chipFlowState(
-    drawn.map(({ cable }) => cable.id),
-    new Map(drawn.map(({ cable, state: drawnAs }) => [cable.id, drawnAs])),
-  )
+  const state = combinedFlowState(drawn.map((one) => one.state))
   return { state, word: signalWord(state, lastFiredAt, nowSec) }
 }
 

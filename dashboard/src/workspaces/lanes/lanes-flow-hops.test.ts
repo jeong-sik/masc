@@ -162,6 +162,9 @@ describe('readFlowHops: what the cables between two neighbouring stages are doin
     expect(signalFor('warm', 'silent')).toEqual({ state: 'silent', word: '울리지 않음' })
     expect(signalFor('live', 'warm')).toEqual({ state: 'live', word: '지금 통과 중' })
     expect(signalFor('warm', 'standby')).toEqual({ state: 'warm', word: '1시간 전' })
+    // Each cable brings its own state: two entries under one id are still read as two.
+    const twice = hopsOf(layoutOf([0, 1], [routed('x', 0, 1)]), [drawn('x', 'blocked'), drawn('x', 'standby')])
+    expect(twice.stages[1]?.arrival).toEqual({ kind: 'linked', cableCount: 2, signal: { state: 'blocked', word: '차단됨' } })
   })
 
   it('says the rack’s word for history when the server kept no time for the signal that passed', () => {

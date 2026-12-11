@@ -106,16 +106,21 @@ export function drawnCableStates(
  *  rings, then a signal now, then history, then waiting. */
 const CHIP_STATE_ORDER: readonly CableFlowState[] = ['blocked', 'stalled', 'silent', 'live', 'warm', 'standby']
 
+/** Several cables' states read as one, by the chip's order. No state at all reads as waiting. */
+export function combinedFlowState(states: readonly CableFlowState[]): CableFlowState {
+  return CHIP_STATE_ORDER.find((state) => states.includes(state)) ?? 'standby'
+}
+
 export function chipFlowState(
   cableIds: readonly string[],
   states: ReadonlyMap<string, CableFlowState>,
 ): CableFlowState {
-  const present = new Set<CableFlowState>()
+  const present: CableFlowState[] = []
   for (const id of cableIds) {
     const state = states.get(id)
-    if (state !== undefined) present.add(state)
+    if (state !== undefined) present.push(state)
   }
-  return CHIP_STATE_ORDER.find((state) => present.has(state)) ?? 'standby'
+  return combinedFlowState(present)
 }
 
 export interface PatchStatusParts {

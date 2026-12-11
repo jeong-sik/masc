@@ -144,13 +144,8 @@ val replace
   -> body:string
   -> Login_routes.answer
 
-(** Whether {!register} takes a key for an official-client provider of this
-    client: the keys of Claude Code (RFC
-    a-persons-api-key-is-their-own-provider-account 3.8). HTTP API-key
-    providers are classified separately by {!http_takes_key}. The list of
-    what a person connects reads both ({!Server_person_integrations}). *)
-val takes_key : Runtime_setup_login_client.client -> bool
-
 (** Whether {!register} takes a key for this HTTP [Agent_core] provider
-    configuration (RFC a-persons-api-key-is-their-own-provider-account 3.9). *)
+    configuration (RFC a-persons-api-key-is-their-own-provider-account 3.9).
+    The official clients that take a key are classified by
+    {!Runtime_setup_login_client.takes_key}. *)
 val http_takes_key : Runtime_schema.provider -> bool

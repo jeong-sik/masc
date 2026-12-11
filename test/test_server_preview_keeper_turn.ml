@@ -776,10 +776,10 @@ let test_turn () =
              Unix.chdir gone;
              Unix.rmdir gone;
              let target =
-               Server_setup_account_login.person_target every_kind ~integration_id:"claude_code"
+               Person_login_target.person_target every_kind ~integration_id:"claude_code"
              in
              let missing_directory =
-               Server_setup_account_login.No_login
+               Person_login_target.No_login
                  (Executable_path_unavailable (Working_directory_unavailable Unix.ENOENT))
              in
              Alcotest.(check bool) "login reports a missing working directory" true

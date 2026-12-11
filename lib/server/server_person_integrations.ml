@@ -86,7 +86,7 @@ let models_and_withheld_by ~verdict (config : Runtime_schema.config) provider_id
 let of_config (config : Runtime_schema.config) =
   List.filter_map
     (fun (provider : Runtime_schema.provider) ->
-      if Server_key_account.http_takes_key provider
+      if Runtime_account_runtime.http_provider_takes_key provider
       then
         let models, withheld =
           models_and_withheld_by ~verdict:(http_verdict config provider) config provider.id
@@ -101,8 +101,8 @@ let of_config (config : Runtime_schema.config) =
           ; takes_key = true
           }
       else
-        (match Server_setup_account_login.person_client config ~integration_id:provider.id with
-         | Error (_ : Server_setup_account_login.person_refusal) -> None
+        (match Person_login_target.person_client config ~integration_id:provider.id with
+         | Error (_ : Person_login_target.person_refusal) -> None
          | Ok client ->
            let models, withheld =
              models_and_withheld_by ~verdict:(official_verdict config provider) config provider.id
@@ -114,7 +114,7 @@ let of_config (config : Runtime_schema.config) =
              ; withheld
              ; calls = calls_of client
              ; takes_login = true
-             ; takes_key = Server_key_account.takes_key client
+             ; takes_key = Client.takes_key client
              }))
     config.providers
 ;;

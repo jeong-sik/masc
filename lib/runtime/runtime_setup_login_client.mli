@@ -2,6 +2,12 @@
     before calling [observe]; authentication and invocation are
     separate observations. No operation changes the host process environment. *)
 type client = Codex | Claude | Mistral_vibe | Kimi_code | Antigravity_acp
+
+(** Whether a person registers an API key of their own for an official-client
+    provider of this client: the keys of Claude Code (RFC
+    a-persons-api-key-is-their-own-provider-account 3.8). *)
+val takes_key : client -> bool
+
 type native = Runtime_account_home_layout.client = Codex_home | Claude_home
 (** A client that signs in to an account home. *)
 type t

@@ -11,6 +11,16 @@
   `runtime.toml` before it restarts on this build. `masc auth bootstrap`
   copies the shipped file, so a second workspace on the same host holds 8938
   until that key is changed (#58302).
+- The DOS and MSX machine packages move to 0.2.6 and 0.2.2. The host refuses
+  a capture without `sound`, so a worker built before this change has every
+  capture refused: install the new workers with the new server, and build the
+  0.2.6 / 0.2.2 container images with `lane-addon-images.yml` before running
+  the machines in containers (#58395).
+- The DOS machine package moves to 0.2.7. Its worker requires
+  `--max-reply-bytes`, which the 0.2.7 manifests pass; an older worker
+  refuses the flag and a newer one refuses to start without it, so install
+  the worker and its manifest together. Build the 0.2.7 container image with
+  `lane-addon-images.yml` before running DOS in a container (#58396).
 
 ### Added
 
@@ -235,6 +245,44 @@
   findings about the page. The permission is `CanReadState`. The TUI Wiki view
   reads it through the typed fields; `GET /api/v1/wiki/:slug` stays and answers
   from the same `Wiki_detail_page.read` (#58318).
+- GraphQL `Query.verificationRequests(view, limit, offset)` answers the
+  verification request list: each request with its completion contract,
+  required artifacts, submitted evidence lines and the last observed review
+  state (`VerificationReviewState`), plus the awaiting view's backlog error,
+  backlog recovery and unresolved count. It needs `CanReadState` like
+  `GET /api/v1/verification/requests` and refuses a negative `offset` (#58353).
+- Dashboard Lanes → 목록 says "Keeper를 읽는 중…" in its Keeper section until
+  the Keepers, their turns and the Tasks have each answered once in the
+  session, or one of them could not be read, instead of standing empty. Later
+  reads, a reread of a source that could not be read among them, do not show
+  it (#58356).
+- GraphQL `Query.worldMemory` answers the World Memory view: the shared active
+  claims with their stage (`WorldMemoryStage`), the edges and
+  contradictions between them, the digest, and each Librarian writer's state,
+  recovery acts and stopped-store snapshot file. It needs `CanReadState`, lists
+  only the writers whose Keeper the caller may read, and refuses the read where
+  no Keeper read judge is configured. A missing `world_memory.db` is the
+  `MISSING` state with empty lists (#58363).
+- GraphQL `Query.verificationEvidence(taskId, verificationId)` answers the
+  operator's view of a verification request's submitted evidence: each item is
+  a union member (note, inline artifact, stored body, binary, collaboration
+  post, unreadable artifact with a `VerificationEvidenceUnreadableCode`, or an
+  unparsable reference), and a request that cannot be read is
+  `VerificationEvidenceUnavailable` with a reason. It needs `CanAdmin` like
+  `GET /api/v1/verification/evidence` (#58366).
+- GraphQL `Query.skills` returns the Skill catalog (`SkillCatalogReady` with surfaces, shadows and rejections, or `SkillCatalogUnready` with the reason) from the same view as `GET /api/v1/skills`, which keeps its JSON unchanged (#58375).
+- The dashboard's Runtime → Tools view has a Call quality tab that reads `GET /api/v1/dashboard/tool-quality`: totals, success rate, per-tool success, time and truncated output, top failure causes, and success by keeper and runtime. The 30-day window asks for the server's 7-day maximum and says so (#58387).
+- A Slack workspace's direct messages to the app can all go to one Keeper: a row `{"team_id","keeper_name"}` in the new `.masc/connectors/slack/direct_messages.json` answers every direct message no channel binding names, matched by the workspace in the Events API wrapper (`payload.team_id`). Channel bindings keep their file and format, and an unreadable direct-messages file is reported in the Slack connector's status error. Binding it from the API or dashboard is not offered yet (#58392).
+- Machine observations carry a `sound` field (`off`, `silent` or `clip`), and
+  the Lane store keeps a clip as a content-addressed WAV blob
+  (`lane-wav:<sha256>`) beside the screen PNG. Evidence handed to a Keeper
+  leaves the WAV out. The MSX worker reports `off` (#58395).
+- The DOS machine records the sound each move made, and each observation
+  carries the sound made since the one before, bound to the screen's mark.
+  A clip that would not fit the host's reply limit drops its oldest samples
+  and `first_sample` shows the gap; the screen always arrives. The host
+  passes its reply limit to a worker through the `{max_reply_bytes}` command
+  placeholder (#58396).
 
 ### Changed
 
@@ -393,8 +441,93 @@
   screens show the same counts; a line over a partial read says what it
   left out. A member session sees the open turns alone. The Spend / 24h
   card, the Available Runtimes disclosure and Pulse's provider usage
-  history read are gone; Active Keepers stays (#58320, #58319).
+  history read are gone; Active Keepers stays (#58320).
 - `masc_keeper_up` called over MCP with a Keeper name that `authz.jsonl` does not register is now refused by the Keeper-name check ("caller is not authorized for this Keeper") instead of passing it and being refused by the argument parser. Nothing was written either way. The tool description and `docs/KEEPER-FILE-MODEL.md` now say a new name is registered through `POST /api/v1/keepers/<name>/up` or the dashboard's new Keeper form (#58342).
+- A complete Goal ledger line that this build cannot read as a row now stops
+  Patchbay's Goal delivery at that line instead of being skipped. The cursor
+  stays before it, the stop is shown in the producer's `stopped` state, and
+  the rows after it ring once the line is repaired (#58327).
+- A Goal ledger missing where the producer's cursor points now stops Goal
+  delivery and keeps the cursor, instead of moving the cursor to the end of
+  the ledger. To start Goal delivery over on a new ledger on purpose, remove
+  the Patchbay Goal producer file with it (#58327).
+- `GET /api/v1/memory/world` answers from `world_memory.db` only. Without the
+  database it answers an empty world (`ledger_state: "missing"`, `source:
+  "world_memory_db"`) instead of the workspace ledger, so an installation with
+  no `world_memory.db` shows no ledger claims, conflicts or briefing in the
+  Dashboard and the TUI. The TUI no longer retries the workspace memory
+  inventory route when the read answers 404 (#58332).
+- `GET /api/v1/memory/world` and `GET /api/v1/memory/diff?scope=world` answer
+  503 `Store_unavailable` when `world_memory.db` cannot be looked at (a
+  permission or I/O error) or is not a regular file, instead of reading as an
+  empty world. `World_memory_store.presence` returns `Absent`, `Present` or
+  `Unreadable` (#58332).
+- `GET /api/v1/memory/diff?scope=world` answers from `world_memory.db` only. Without
+  the database it answers the same shape with no revisions (`observed_rev: 0`,
+  `source: "world_memory_db"`) instead of the workspace memory log and ledger,
+  so it agrees with `GET /api/v1/memory/world` (#58332).
+- Dashboard Lanes → 목록 shows a card only for a Keeper that runs a turn or
+  holds work, under one running / total count. A card shows its Task and the
+  last two lines of its reply, with a chat icon. A Goal chip and an Add-on
+  problem chip appear only when there is something to check. When the server
+  says a Keeper is blocked, or the attempt in view failed, the card shows "!"
+  with the reason, which opens Observability; a Keeper the server says is
+  retrying has no "!". The `세부` button (#58243) is gone (#58337).
+- Dashboard Lanes → 목록 shows one flow row per saved patch: its modules in the
+  server's bay order with a lamp each, the last pass, the modules the list
+  cannot find, refused files, and disabled patches folded away. A row opens
+  that patch in the patchbay, and the rows are read again with the Keeper
+  cards (#58337).
+- `scripts/install-local-build.sh` builds and replaces the DOS and MSX machine
+  workers whenever it finds one an earlier install left beside masc, so a
+  host-process worker writes screens in the format the new server reads. A
+  build directory without workers then installs nothing and names the left
+  worker; `--no-browser-addon` still only names it (#58348).
+- Quotas · 한도 and the account drawer no longer show a value read before
+  its window reset. Such a window, of any unit, says 「리셋 뒤 관측 없음」
+  with its last observation, and the drawer drops its burn projection. Its
+  amount, balance or in-use overage no longer sets the drawer's badge,
+  balance line or flags. Every window chip says when it was read
+  (「관측 오늘 10:50」), and a single-account row says it under its reset.
+  Only a window that gates calls makes a row wait, now named 「관측 대기」
+  (#58352).
+- The TUI Work screen reads verification requests through
+  `Query.verificationRequests` instead of `GET /api/v1/verification/requests`.
+  The route stays for the web Dashboard and answers from the same
+  `Verification_requests_page.read_page`, so its JSON is unchanged (#58353).
+- The TUI Memory screen reads World Memory through `Query.worldMemory` instead
+  of `GET /api/v1/memory/world`. The route stays for the web Dashboard and
+  answers from the same `World_memory_view.read`, so its JSON is unchanged
+  (#58363).
+- Dashboard Lanes → 목록: on a flow row, the arrow in front of a stage is drawn
+  from the cables the server places between that stage and the one before it.
+  It carries the rack's word for what those cables are doing (첫 신호 대기,
+  차단됨, 울리지 않음, 지금 통과 중, 정체), or when a signal last passed cables
+  that hold history and nothing else. Two stages no cable joins get a divider
+  instead of an arrow. Cables that run back, inside one stage, or over a stage
+  are counted under the row. A patch that is switched off draws its arrows
+  without a state word (#58364).
+- The TUI Work screen reads verification evidence through
+  `Query.verificationEvidence` instead of `GET /api/v1/verification/evidence`.
+  The route stays for the web Dashboard and answers from the same
+  `Workspace_verification_operator_evidence.inspect`, so its JSON is unchanged
+  (#58366).
+- A Slack direct message to the app (`channel_type: im`) from a person now starts a Keeper turn under the `mention_only` and `mention_or_thread` trigger policies; `user_only:<id>` still admits only that person. The app's own replies in the DM start nothing (#58372).
+- Slack `message` events count as a new message only when a person wrote them: no `subtype`, `file_share`, `thread_broadcast` or `me_message`. Edits, deletions, joins and bot posts are acknowledged and no longer recorded as ambient lines, and the history poll now keeps file shares and `/me` lines the same way (#58372).
+- The TUI Skills screen reads the catalog through GraphQL `Query.skills` with typed fields instead of `GET /api/v1/skills`, and a shadowed skill now shows the source of both entries (#58379).
+- The Dashboard machine viewer draws the screen at the largest whole multiple
+  of the machine's width that fits, so MSX pixels stay even, and shrinks it
+  smoothly only when the panel is narrower. Under a DOS screen it names who
+  holds the controller, read again when the controller changes hands without
+  a new screen, and lists the five newest actions from the frame's
+  `activity` feed (#58381).
+- The Dashboard machine card no longer links to `/play`, which always ended
+  at "no invite token". Opening the viewer shows the shared game room below
+  it, read again on the observer stream's `play_room` change without opening
+  `/api/v1/play/events`, so watching MSX does not run it. Admins also issue,
+  list and revoke play invites there; a revoke whose controller release
+  failed says so and offers to release again (#58382).
+- `masc.opam` and `dune-project` bound `otoml` below 2.0.0, so a build that resolves without `masc.opam.locked` stays on 1.x. The Linux release build met otoml 2.0.0 on the day that was published, and a second `masc voice-local-setup --voice` then appended a duplicate endpoint instead of editing the one already there (#58385).
 
 ### Removed
 
@@ -421,6 +554,18 @@
   Failover lanes and the re-read on every Lanes notice and every runtime or
   add-on save are gone. The server route stays (#58273).
 - Patchbay Add-on library: the workflow chain templates at the end of `Patchbay_addon_chain` (`workflow_chain_template`, `build_observation_delivery_chain`, `build_verification_deliberation_chain`) are gone. Only a test called them; no server or dashboard code read a template. The check that one cable from an Add-on back to itself is refused moved to the `patchbay_stage` cycle test, where the error kind and path are now pinned. (#58284)
+- Dashboard Lanes → 목록 no longer infers flow cards from Task owners,
+  schedules, groups and subscriptions. What this release added to those cards
+  goes with them: the blocker chips (#58233), the cable
+  rows (#58264, #58311) and the conditions shown on them (#58299), the kind
+  filter, search and buttons, the composer, and the flow helper (formerly
+  "+ FLOW", #58310). The patchbay rack no longer lists the flow cards a patch
+  reaches (닿는 흐름 카드, #58232), and a Keeper's status card on the rack has
+  no button to its lane (#58337).
+- The Dashboard Memory tab no longer shows the "MVCC World DB" / "Legacy Ledger"
+  source badge, and the World Memory decoder no longer maps an unknown `source`
+  to a legacy ledger. The world route answers from `world_memory.db` only
+  (#58368).
 
 ### Fixed
 
@@ -461,13 +606,43 @@
   by title only, a typed instruction dropped it, and `keeper_task_claim`
   without an id could take another backlog Task (#58310).
 - A Keeper whose remote execution lane (ssh endpoint or microVM guest) stops delivering requests now shows a `sandbox_lane_failed` runtime blocker and the `sandbox_lane_failed` attention reason, so the roster, the operator digest and the status JSON no longer report it healthy while every Execute fails. The blocker clears when the lane delivers again (#58230).
-- Keep a Goal's proof verdict visible in each Keeper turn while it awaits human confirmation, without offering it as active work. Its observation row names the Goal's title and does not ask the Keeper to measure a baseline for it. Transition notes remain separate from the current-criterion proof verdict. #58325 (#58325)
+- Keep a Goal's proof verdict visible in each Keeper turn while it awaits human confirmation, without offering it as active work. Its observation row names the Goal's title and does not ask the Keeper to measure a baseline for it. Transition notes remain separate from the current-criterion proof verdict (#58325).
 - A Browser observation whose scope names the same part twice, such as a field list with `clientId` repeated, is now rejected as an invalid scope. Before, the decoder read the first value alone and admitted the observation; `test_browser_spectator` has expected the rejection since the test and the decoder were introduced together (#58326).
 - Goal measurements now survive an interruption between accepting the observation, updating its latest value, and appending its history. Recovery reuses each measurement's original ledger identity (#58328).
 - The patchbay rack's 「새 패치」 button sits beside the patch list and
   shows in 보기 too, so a reader on a saved patch with cables can start
   another patch; the 「+ 추가 ▾」 menu holds modules only (#58329).
 - A Keeper made with the dashboard's "new Keeper" form is registered as an operator Keeper before its definition is written, as the lifecycle `up` route already did. Before, the form wrote only the definition: on a multi-account server the engine refused the new Keeper's turns and a Patchbay group left it out. A preview or a refused create records nothing (#58336).
+- A Patchbay group counts only the Keepers the engine admits by their owner. A definition nobody owns, or one whose owner is disabled, no longer takes `dispatch_one` work, a broadcast wake or a quorum seat: the work waits in the group inbox for a member that runs, and such a Keeper takes nothing from the inbox when a turn of it ends. While the authorization zone cannot be trusted, no member takes an item from the group inbox when its turn ends: the engine would refuse the turn the item wakes, so the item waits for a member that runs (#58303).
+- A multi-account server no longer refuses to boot when `keepers/` holds a definition the authorization log does not name. The engine still does not start a Keeper it finds no owner for. The boot still stops when that folder cannot be read (`Keeper_definitions_not_read`), since the engine would read it as holding no Keeper, and on a leftover Keeper configuration journal (#58304).
+- Patchbay resumes Goal events after the last consumed row when a restored
+  ledger moves that row. It retains the cursor on missing lineage and retries
+  after the ledger is repaired (#58327).
+- A Keeper turn stopped by server shutdown (`Stop_active_child`) or an operator interrupt is now written to the transition audit as `completed_turn.outcome = "cancelled"` instead of `"failed"`, in both the autonomous and the chat writer; a cancellation with any other cause stays `"failed"` (#58333).
+- A server shutdown with a completion review in flight ends normally instead of being killed by the 10-second process deadline. The CPU pools now live on the runtime switch, as the codec workers already did. Before, phase 4 cancelled their workers, and the cancelled review's protected cleanup waited for a pool worker that no longer existed (#58346).
+- A Keeper turn now reads a scheduled wake that has no result delivery together with a pending tool result whose channel is `Unrouted`; since #57349 every tool result counted as tied to a conversation, so a Keeper holding one skipped its scheduled wakes, Patchbay wakes included, until a later turn. A tool result started from a real conversation still keeps such scheduled work for its own turn (#58380).
+- Dashboard Lanes → 목록: the row of a switched-off patch no longer shows the
+  「통과 중」 and 「차단」 pills, and its title no longer carries the blocked
+  reason, matching its arrows, which carry no state word. The 「울리지 않음」
+  pill stays. The patchbay rack still shows both counts for that patch
+  (#58393).
+- The Dashboard game room keeps a draft when the viewer moves between DOS
+  and MSX, and a failed message sent again goes out with the machine it was
+  first sent with, so the server does not refuse its id. The invite list is
+  read each time it opens and after a failed issue, and a controller release
+  that answers 404 drops its button (#58394).
+
+### Performance
+
+- An add-on observation commit no longer renders the whole lane inventory,
+  exact snapshot included, twice on the main domain to decide whether to
+  announce a Lanes change. The exact snapshot is compared only when the two
+  projections hold different observations, and `GET /api/v1/lanes` no longer
+  runs the comparison it discarded (#58358).
+- `GET /api/v1/lanes` no longer lists, in every slot row, each retained
+  observation without a finish time. The list had no reader and made up
+  most of the response on a busy installation; the runs still keep those
+  observations (#58367).
 
 ### Documentation
 
@@ -476,6 +651,13 @@
   records how D13's layers landed: the `status=running` run list read
   (#58245), the run change event on Admin browser streams (#58246) and the
   now tab block (#58251) (#58242).
+- `docs/guides/machine-addon-state.md` moves volume state to a host-process
+  installation in the order the server accepts: attach once, disable, copy,
+  enable (#58348).
+- RFC a-slack-app-is-one-keepers-agent designs a Slack `agent_view` app as one Keeper's agent: a direct-messages binding row in its own Slack file that leaves the channel bindings as they are, message `subtype`/`channel_type` parsing, agent session events with the stop button, `chat.startStream` replies with one `task_update` card per tool call, and feedback buttons (#58369).
+- RFC "machine viewers play the sound each move made" records how DOS and MSX
+  viewers will play a WAV clip per move, the OPL2 requirement measured on the
+  target game, and the decisions taken to start (#58383).
 
 ### Internal
 
@@ -491,6 +673,18 @@
   `test_exec_ssh_bootstrap` keeper-identity case now compares the decoded
   shell words instead of one quoting spelling. No product code changes
   (#58322).
+- The TUI Wiki index read asks `Query.wikiIndex` only for the fields the view
+  draws: the page rows, the page total, the lint counts, the orphans and the
+  duplicate-title candidates. It no longer selects `pagesReadable`,
+  `pagesUnreadable`, `unreadablePages`, `lint.totalFindings`,
+  `lint.logHoleSuppressed` or `lint.findings`, so a malformed lint finding row
+  no longer refuses the whole index (#58324).
+- Agent Core can read a checkpoint from a closed-turn boundary to its end (`Checkpoint_objects.load_tail`), with the same object and chain checks as the whole load for what it reads. Nothing calls it yet; the Keeper turn path moves onto it next (#58359).
+- Agent Core can plan a save onto the stored checkpoint head from a tail of the history: a checkpoint proof now names the messages before its first one, `plan_onto` places a tail's messages after them, and a tail's proof refuses a checkpoint that does not begin where the tail does. Nothing saves a tail yet (#58361).
+- Agent Core can plan a save of a checkpoint tail after its base when the stored head moved or the tail's closed turns changed (`Checkpoint_objects.plan_after_base`): it keeps the stored head's history before the base as it is and refuses a head that no longer ends a closed turn there. The tail load and this planner find the boundary with one walk. Nothing calls it yet (#58374).
+- The Keeper checkpoint store can read only the tail of a checkpoint from a closed-turn boundary (`load_agent_core_tail_for_save`) and save it back (`save_agent_core_tail_for_keeper`). The save goes onto the stored head from a proof of the tail's base, or else after the base in the stored head, so the messages before the base stay; a head that no longer ends a closed turn at the base, or no head when the base is past message 0, fails the save and leaves the file. The turn path does not call it yet (#58384).
+- Removed a checkpoint read test that expected a load through a symlinked session root; the owned-file read refuses symbolic links by contract (#58391).
+- RFC keeper-checkpoint-cost-follows-what-a-turn-touches S3 names turn-path positions by message number, lists the places that change, and splits the remaining stages; S3c1 will need the turn-records store emptied at upgrade (#58401).
 
 ## [0.83.57] - 2026-12-10
 

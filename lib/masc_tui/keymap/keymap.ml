@@ -669,6 +669,13 @@ let say_sub_next = Say.make ~ko:"다음 탭" ~en:"Next Tab"
 let say_menu = Say.make ~ko:"메뉴" ~en:"Menu"
 let say_quit = Say.make ~ko:"종료" ~en:"Quit"
 
+(* Alt+Enter and Ctrl+Enter are the same steer; one description keeps them in
+   step. *)
+let say_steer_help =
+  Say.make
+    ~ko:"내 요청이나 자율 턴이 돌고 있으면 끊고 Steer (남이 보낸 요청이면 대기열로)"
+    ~en:"Steer: cut your own running request or an autonomous turn (queues behind other senders' requests)"
+
 let bindings : binding list =
   workspace_bindings
   @ ask_choice_bindings
@@ -1141,12 +1148,12 @@ let bindings : binding list =
       bind ~scope:Composer_focused ~tier:Modern_accel ~category:Cat_composer
         ~action:Submit_steer ~key_display:"Alt+Enter"
         ~hint_label:(Say.make ~ko:"Steer" ~en:"Steer")
-        ~help_desc:(Say.make ~ko:"내 요청이 돌고 있으면 끊고 Steer (남의 턴이면 대기열로)" ~en:"Steer: cut your own running request (queues behind other turns)")
+        ~help_desc:say_steer_help
         ~footer_priority:3 (mk_chord ~alt:true Input.Enter);
       bind ~scope:Composer_focused ~tier:Modern_accel ~category:Cat_composer
         ~action:Submit_steer ~key_display:"Ctrl+Enter"
         ~hint_label:(Say.make ~ko:"Steer" ~en:"Steer")
-        ~help_desc:(Say.make ~ko:"내 요청이 돌고 있으면 끊고 Steer (남의 턴이면 대기열로)" ~en:"Steer: cut your own running request (queues behind other turns)")
+        ~help_desc:say_steer_help
         ~footer_priority:0 (mk_chord ~ctrl:true Input.Enter);
       bind ~scope:Composer_focused ~tier:Universal_ctrl ~category:Cat_composer
         ~action:Composer_newline ~key_display:"Ctrl+J"

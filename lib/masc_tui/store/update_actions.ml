@@ -368,8 +368,10 @@ and submit_composer ~now ~mode (m : Model.t) =
               || Drafts.has_active_tx_for ~keeper m.drafts
             in
             (* A busy Keeper queues the message. Of the ways to send, only a
-               steer cuts a turn, and only the operation this TUI's own request
-               is streaming. The interrupt key is a separate action. *)
+               steer cuts a turn: the operation this TUI's own request is
+               streaming, otherwise the Keeper's autonomous turn. A request
+               another client sent is not cut. The interrupt key is a separate
+               action. *)
             let effective_mode, wire_mode, steer_refusal =
               if not keeper_is_busy then
                 (Drafts.Mode_direct, Wire_fleet.Follow_up, None)
@@ -380,6 +382,12 @@ and submit_composer ~now ~mode (m : Model.t) =
                     | Update_nav.Steer_own { control_token; operation_id } ->
                         ( Drafts.Mode_steer
                         , Wire_fleet.Steer { control_token; operation_id }
+                        , None )
+                    | Update_nav.Steer_autonomous_turn
+                        { control_token; interrupt_token } ->
+                        ( Drafts.Mode_steer
+                        , Wire_fleet.Steer_autonomous_turn
+                            { control_token; interrupt_token }
                         , None )
                     | Update_nav.Steer_refused refusal ->
                         (Drafts.Mode_follow_up, Wire_fleet.Follow_up, Some refusal))
@@ -413,11 +421,17 @@ and submit_composer ~now ~mode (m : Model.t) =
                 let sent =
                   match steer_refusal with
                   | None -> sent
-                  | Some Update_nav.Steer_turn_not_own ->
+                  | Some Update_nav.Steer_turn_not_cuttable ->
                       Model.with_toast ~now ~level:Model.Toast_warning
                         (Say.make
-                           ~ko:"돌고 있는 턴이 내 요청이 아니라서 끊지 않고 대기열에 넣었습니다"
-                           ~en:"The running turn is not yours: your message is queued, nothing was cut")
+                           ~ko:"남이 보낸 요청이나 정리 작업이 돌고 있어서 끊지 않고 대기열에 넣었습니다"
+                           ~en:"Another client's request or a maintenance run holds the Keeper: your message is queued, nothing was cut")
+                        sent
+                  | Some Update_nav.Steer_no_turn_row ->
+                      Model.with_toast ~now ~level:Model.Toast_warning
+                        (Say.make
+                           ~ko:"턴 목록에 도는 턴이 아직 없어서 끊지 않고 대기열에 넣었습니다"
+                           ~en:"The turn list shows no running turn yet: your message is queued, nothing was cut")
                         sent
                   | Some Update_nav.Steer_no_control_token ->
                       Model.with_toast ~now ~level:Model.Toast_warning

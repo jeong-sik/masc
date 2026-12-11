@@ -2386,6 +2386,10 @@ type submit_mode =
       control_token : string;
       operation_id : string;
     }
+  | Steer_autonomous_turn of {
+      control_token : string;
+      interrupt_token : string;
+    }
 
 type chat_attachment = Wire_attachment.t
 
@@ -2677,6 +2681,17 @@ let encode_chat_submit_request req =
                 ("control_token", `String control_token);
                 ("interrupt_token", `Null);
                 ("operation_id", `String operation_id);
+              ] );
+        ]
+    | Steer_autonomous_turn { control_token; interrupt_token } ->
+        [
+          ( "admission_intent"
+          , `Assoc
+              [
+                ("kind", `String "interactive");
+                ("control_token", `String control_token);
+                ("interrupt_token", `String interrupt_token);
+                ("operation_id", `Null);
               ] );
         ]
   in

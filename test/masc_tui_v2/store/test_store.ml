@@ -12162,17 +12162,19 @@ let test_candle_ledger_failures_preserve_only_observed_data () =
 (* "대화는 자꾸 끊기고": a plain Enter on a busy Keeper used to steer, and the
    steer named the turn row's interrupt token, so it cut whichever turn held
    the Keeper, another Keeper's delegated reply included. Enter now queues,
-   and the steer chord cuts only a request this TUI is streaming. *)
+   and the steer chord cuts a request this TUI is streaming or an autonomous
+   turn, never a request another client sent. *)
 let test_busy_enter_queues_and_steer_cuts_only_own_request () =
   let keeper = "alpha" in
-  let turn_row ~interrupt_token : Wire_fleet.keeper_turn_row =
+  let turn_row ?(lane = Wire_fleet.Lane_chat) ~interrupt_token () :
+      Wire_fleet.keeper_turn_row =
     {
       keeper_name = keeper;
       chat_control_token = Some "ctrl-1";
       state =
         Wire_fleet.Turn_active
           {
-            lane = Wire_fleet.Lane_chat;
+            lane;
             turn_ref = None;
             started_at_unix = 100.0;
             interrupt_token;
@@ -12181,12 +12183,12 @@ let test_busy_enter_queues_and_steer_cuts_only_own_request () =
           };
     }
   in
-  let with_turn ~interrupt_token (m : Model.t) =
+  let with_turn ?lane ~interrupt_token (m : Model.t) =
     {
       m with
       fleet =
         Fleet_store.apply_turns ~observed_at:t0
-          [ turn_row ~interrupt_token ]
+          [ turn_row ?lane ~interrupt_token () ]
           m.fleet;
     }
   in
@@ -12234,7 +12236,7 @@ let test_busy_enter_queues_and_steer_cuts_only_own_request () =
   let queued (request : Wire_fleet.chat_submit_request) =
     match request.mode with
     | Wire_fleet.Follow_up -> true
-    | Wire_fleet.Steer _ -> false
+    | Wire_fleet.Steer _ | Wire_fleet.Steer_autonomous_turn _ -> false
   in
   let warned (m : Model.t) =
     match m.toast with
@@ -12293,7 +12295,7 @@ let test_busy_enter_queues_and_steer_cuts_only_own_request () =
         "ctrl-1" control_token;
       Alcotest.(check string) "steer names A, this TUI's own request"
         a.request_id operation_id
-  | Wire_fleet.Follow_up ->
+  | Wire_fleet.Steer_autonomous_turn _ | Wire_fleet.Follow_up ->
       Alcotest.fail "the steer chord must cut this TUI's own streaming request");
   Alcotest.(check bool) "own steer raises no fallback warning" false (warned m4);
   (* Another sender's turn holds the Keeper; this TUI streams nothing. *)
@@ -12307,6 +12309,36 @@ let test_busy_enter_queues_and_steer_cuts_only_own_request () =
   Alcotest.(check bool) "Enter on a foreign turn queues" true
     (queued (one_request "foreign Enter" cmds_f2));
   Alcotest.(check bool) "a queued Enter raises no warning" false (warned f2);
+  (* An autonomous turn holds the Keeper. Nobody waits for its reply, so the
+     steer names the token the Owner published with it. *)
+  let autonomous =
+    with_turn ~lane:Wire_fleet.Lane_proactive ~interrupt_token:"autonomous-turn"
+      m0
+  in
+  let h1, cmds_h1 = press ~alt:true "change course" autonomous in
+  (match (one_request "autonomous steer" cmds_h1).mode with
+  | Wire_fleet.Steer_autonomous_turn { control_token; interrupt_token } ->
+      Alcotest.(check string) "autonomous steer carries the control token"
+        "ctrl-1" control_token;
+      Alcotest.(check string) "autonomous steer names the Owner's turn token"
+        "autonomous-turn" interrupt_token
+  | Wire_fleet.Steer _ | Wire_fleet.Follow_up ->
+      Alcotest.fail "the steer chord must cut a running autonomous turn");
+  Alcotest.(check bool) "autonomous steer raises no fallback warning" false
+    (warned h1);
+  let h2, cmds_h2 = press "plain send" autonomous in
+  Alcotest.(check bool) "Enter on an autonomous turn still queues" true
+    (queued (one_request "autonomous Enter" cmds_h2));
+  Alcotest.(check bool) "that queued Enter raises no warning" false (warned h2);
+  (* A maintenance run is not a steer target either. *)
+  let maintenance =
+    with_turn ~lane:Wire_fleet.Lane_maintenance ~interrupt_token:"maintenance-turn"
+      m0
+  in
+  let i1, cmds_i1 = press ~alt:true "steer attempt" maintenance in
+  Alcotest.(check bool) "steer on a maintenance run queues instead" true
+    (queued (one_request "maintenance steer" cmds_i1));
+  Alcotest.(check bool) "the maintenance fallback warns" true (warned i1);
   (* A finished and the turn row already shows the next turn, which is not
      A. The steer must not reach that turn through its token. *)
   let done_m, _ =
@@ -36348,8 +36380,10 @@ let () =
                 (List.length m5.drafts.pending_txs);
               Alcotest.(check bool) "observer stream is not steerable as own turn" true
                 (match Update_nav.resolve_steer ~keeper m5 with
-                | Update_nav.Steer_refused Update_nav.Steer_turn_not_own -> true
-                | Update_nav.Steer_own _
+                | Update_nav.Steer_refused
+                    (Update_nav.Steer_turn_not_cuttable | Update_nav.Steer_no_turn_row) ->
+                    true
+                | Update_nav.Steer_own _ | Update_nav.Steer_autonomous_turn _
                 | Update_nav.Steer_refused Update_nav.Steer_no_control_token ->
                     false);
               (* 3. Observer RUN_FINISHED ends buffer, fetches history, and retires on persistence. *)
@@ -36704,8 +36738,10 @@ let () =
               Alcotest.(check bool)
                 "handed-off observer buffer is not steerable as own direct stream" true
                 (match Update_nav.resolve_steer ~keeper m_obs2 with
-                | Update_nav.Steer_refused Update_nav.Steer_turn_not_own -> true
-                | Update_nav.Steer_own _
+                | Update_nav.Steer_refused
+                    (Update_nav.Steer_turn_not_cuttable | Update_nav.Steer_no_turn_row) ->
+                    true
+                | Update_nav.Steer_own _ | Update_nav.Steer_autonomous_turn _
                 | Update_nav.Steer_refused Update_nav.Steer_no_control_token ->
                     false);
               Alcotest.(check bool)

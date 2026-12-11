@@ -5608,3 +5608,12 @@
  (name test_lane_webhook_binding)
  (modules test_lane_webhook_binding)
  (libraries masc_test_deps))
+
+(rule
+ (alias runtest-test_webhook)
+ (deps ../addons/tests/stdio_fixture.py ../addons/protocol.py ../addons/webhook/server.py)
+ (action (run python3 %{dep:../addons/tests/test_webhook.py})))
+
+(alias
+ (name runtest)
+ (deps (alias runtest-test_webhook)))

@@ -312,6 +312,8 @@ type addon_port_view = {
       text the package catalog lists. [None] when the package writes none. *)
   outputs : string list;
   actions : string list;
+  input_actions : string list;
+  (** The actions used by both individual input jacks and card docking. *)
   addon_in_ports : string list;
   addon_out_ports : string list;
   addon_out_jacks : out_jack_view list;
@@ -1298,6 +1300,7 @@ let addon_port_views ~rings (Visible declarations) : addon_port_view list =
            addon_description = decl.package.presentation.description;
            outputs;
            actions;
+           input_actions;
            addon_in_ports;
            addon_out_ports;
            addon_out_jacks;
@@ -2245,7 +2248,7 @@ let dock_catalog ~(config : Workspace_utils.config) ~visible ~installed :
             Patchbay_sticky_dock.run_id = addon.run_id;
             installation_id = addon.installation_id;
             outputs = addon.outputs;
-            actions = addon.actions;
+            actions = addon.input_actions;
           })
         (addon_port_views ~rings visible);
     keepers =

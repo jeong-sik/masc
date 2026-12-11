@@ -5072,7 +5072,7 @@ export = ["lookup"]
   write_raw webhook_plugin
     (package ~id:"webhook-plugin" ~contributions:{|"observe"|}
        ~world:{|[world.tools]
-export = ["deliver", "other"]
+export = ["publish", "lookup"]
 |});
   (* Who may read a declaration follows its binding: one that reads two
      Keepers' Fusion runs reads as the operator's alone
@@ -5108,7 +5108,7 @@ id="external"
 direction="outbound"
 protocol="masc_v1"
 identity={kind="installation"}
-action_id="deliver"
+action_id="publish"
 destination="https://receiver.example.test/events"
 secret_name="signing"
 |} else "" in
@@ -5209,8 +5209,8 @@ manifest_path = %S
   let plugin = addon_at "webhook-plugin" in
   let plugin_patch = patch_head ~operator_authority:true "Declared plugin ports"
     ^ cable ~id:"to-plugin" ~from:(out_of (FC.Mod_keeper "asker") FC.Out_turn_closed)
-        ~to_:(in_of plugin (FC.In_addon_act "deliver"))
-    ^ cable ~id:"plugin-ack" ~from:(out_of plugin (FC.Out_addon_action_completed "deliver"))
+        ~to_:(in_of plugin (FC.In_addon_act "publish"))
+    ^ cable ~id:"plugin-ack" ~from:(out_of plugin (FC.Out_addon_action_completed "publish"))
         ~to_:(inbox_of "c") in
   let variables = `Assoc ["id",`String "webhook-plugin-patch";"toml",`String plugin_patch] in
   let draft = exec_ok ~config ~caller:admin ~variables_json:variables
@@ -5315,8 +5315,50 @@ manifest_path = %S
     String.equal (gql_string (gql_member "installationId" row)) "webhook-plugin")
     (gql_list (gql_member "availableAddons" snap)) in
   Alcotest.(check (list string)) "only the host-bound export is an input in the editor"
-    [in_of plugin FC.In_addon_refresh; in_of plugin (FC.In_addon_act "deliver")]
+    [in_of plugin FC.In_addon_refresh; in_of plugin (FC.In_addon_act "publish")]
     (List.map gql_string (gql_list (gql_member "inPorts" plugin_row)));
+  (* The dashboard's card drop must use the same executable inputs as
+     its individual jacks. Exported tools without a host binding are not
+     offered as actions by an export-only package. *)
+  let dock_card ?port installation =
+    let answers = match port with None -> [] | Some key ->
+      [`Assoc ["fieldId",`String "in_port";"text",`String key]] in
+    exec_ok ~config ~caller:admin
+      ~variables_json:(`Assoc ["toml",`String plugin_patch;
+        "target",`Assoc ["inCard",`String (FC.module_addr_to_string (addon_at installation))];
+        "answers",`List answers])
+      {|query($toml:String!, $target:PatchbayDockTargetInput!, $answers:[PatchbayDockAnswerInput!]!) {
+        patchbayDock(patchId:"webhook-plugin-patch",toml:$toml,
+          subject:{cableFromJack:"keeper:dock-source.out.turn_closed"},target:$target,answers:$answers) {
+          __typename
+          ... on PatchbayDockNeedsAnswers {
+            questions { __typename ... on PatchbayDockSelectQuestion { fieldId options { key } } }
+          }
+          ... on PatchbayDocked { patch { cables { fromJack toJack } } }
+        }
+      }|} |> gql_member "data" |> gql_member "patchbayDock" in
+  let options result =
+    Alcotest.(check string) "the actual card drop asks for its input" "PatchbayDockNeedsAnswers"
+      (gql_string (gql_member "__typename" result));
+    gql_member "questions" result |> gql_list
+    |> List.find (fun question -> gql_string_opt (gql_member "fieldId" question)=Some "in_port")
+    |> gql_member "options" |> gql_list |> List.map (fun option -> gql_string (gql_member "key" option)) in
+  Alcotest.(check (list string)) "card drop offers only refresh and the bound publish action"
+    ["refresh";"act:publish"] (options (dock_card "webhook-plugin"));
+  Alcotest.(check (list string)) "a package with its own action tool retains its advertised actions"
+    ["refresh";"act:lane_act";"act:lookup"] (options (dock_card "reports"));
+  List.iter (fun (port,target_port) ->
+    let docked = dock_card ~port "webhook-plugin" in
+    Alcotest.(check string) ("card intake accepts " ^ port) "PatchbayDocked"
+      (gql_string (gql_member "__typename" docked));
+    let cables = gql_member "patch" docked |> gql_member "cables" |> gql_list in
+    Alcotest.(check bool) "the selected input is wired in the returned document" true
+      (List.exists (fun cable -> gql_string (gql_member "fromJack" cable)="keeper:dock-source.out.turn_closed"
+        && gql_string (gql_member "toJack" cable)=in_of plugin target_port) cables);
+    Alcotest.(check bool) "the already stored publish cable is preserved" true
+      (List.exists (fun cable -> gql_string (gql_member "fromJack" cable)=out_of (FC.Mod_keeper "asker") FC.Out_turn_closed
+        && gql_string (gql_member "toJack" cable)=in_of plugin (FC.In_addon_act "publish")) cables))
+    ["refresh",FC.In_addon_refresh;"act:publish",FC.In_addon_act "publish"];
   let offered_as installation_id rows =
     List.map
       (fun (port, want) -> (out_of (addon_at installation_id) port, want))
@@ -5342,8 +5384,8 @@ manifest_path = %S
   Alcotest.(check (list (pair string bool)))
     "only the bound port of the export-only plugin can complete"
     (offered_as "webhook-plugin"
-       [(FC.Out_addon_action_completed "deliver", true);
-        (FC.Out_addon_action_completed "other", false); (FC.Out_all, true)])
+       [(FC.Out_addon_action_completed "lookup", false);
+        (FC.Out_addon_action_completed "publish", true); (FC.Out_all, true)])
     (offered "webhook-plugin");
   Alcotest.(check (list (pair string bool)))
     "an add-on that only exports tools offers no action as completing"

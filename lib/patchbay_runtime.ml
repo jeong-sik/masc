@@ -1769,7 +1769,8 @@ let receive_terminal ~config event =
       let* next = Patchbay_engine.retain_terminal_source prior ~now:(Time_compat.now ()) event
         |> Result.map_error (refused State_malformed) in
       if next == prior then Ok () else save_state_unlocked ~config_root (Patchbay_engine.state_to_yojson next)) in
-    let* () = drain_sources ~config in
+    let* report = drain_sources_with ~config in
+    let* () = source_drain_result ~event_id:event.Patchbay_signal.event_id report in
     let* snapshot = load_state_unlocked ~config_root in
     let* () = offer_deliveries ~config ~config_root
       (Patchbay_engine.terminal_source_deliveries snapshot ~event_id:event.Patchbay_signal.event_id) in

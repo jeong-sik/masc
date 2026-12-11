@@ -580,6 +580,74 @@ let test_last_receiver_ack_hands_off_to_the_released_publisher () =
     check delivery "the real receiver was offered once" (completion ~task:"late-receiver") (told_reader ~config_root);
     check int "no second producer action" 1 (List.length !(worker.calls)))
 
+let test_terminal_ack_uses_its_own_routing_result () =
+  let routes = patch ^ {|
+[[cables]]
+id = "task-claim"
+from = "domain:tasks.out.task_claimed"
+to = "group:task-readers.in.broadcast"
+wake = "carry"
+[[cables]]
+id = "completion-group"
+from = "addon:desk/composer.out.action_completed:compose"
+to = "group:completion-readers.in.broadcast"
+wake = "carry"
+|} in
+  with_chain ~initial_patch:routes (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+    let hold, release = Eio.Promise.create () in
+    worker.barrier := Some hold;
+    let request_id = Runtime.For_testing.with_action_settled_observer
+      (fun ~base_path:_ ~instance_id:_ ~request_id:_ ~requester:_ -> ()) (fun () ->
+        let id = fire config (submitted ~task:"independent-action" ~revision:"confirmed") in
+        let instance_id = Option.get (live_instance config) in
+        worker.barrier := None;
+        Eio.Promise.resolve release ();
+        await clock (fun () -> match Runtime.retained_action ~config ~instance_id ~request_id:id |> unwrap with
+          | Some row -> row.state = Lane_addon_action.Confirmed | None -> false);
+        id) in
+    let group name = Filename.concat (Filename.concat config_root "groups") (name ^ ".toml") in
+    let restore name = Unix.rmdir (group name); write (group name) "[group]\nname=\"Readers\"\n" in
+    let declarations = Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path in
+    write (Filename.concat declarations "task-reader.toml")
+      "[keeper]\nname=\"task-reader\"\ngroup=\"task-readers\"\ninstructions=\"Read the Task\"\n";
+    Fs_compat.mkdir_p (group "task-readers");
+    Fs_compat.mkdir_p (group "completion-readers");
+    let task_id = Workspace.add_task_with_result config ~title:"Independent claim" ~priority:2 ~description:""
+      |> Result.map_error Workspace.add_task_error_to_string |> unwrap |> fun row -> row.Workspace.task_id in
+    Workspace_task.claim_task_r config ~agent_name:"claimant" ~task_id ()
+      |> Result.map_error Masc_domain.masc_error_to_string |> unwrap |> ignore;
+    let state () = Fs_compat.load_file (Patchbay_runtime.state_file_path ~config_root) |> Yojson.Safe.from_string
+      |> Patchbay_engine.state_of_yojson |> unwrap in
+    (match Patchbay_runtime.retry_pending_deliveries ~config with
+     | Error error when Patchbay_runtime.equal_emit_refusal error.refusal Routing_inputs_unavailable -> ()
+     | Error error -> fail (Patchbay_runtime.emit_error_to_string error)
+     | Ok () -> fail "the unreadable Task group must keep the claimed Task pending");
+    let held_task () = match Patchbay_engine.first_source (state ()) with
+      | Some row when row.envelope.subject_key = task_id
+          && Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_task_claimed row.envelope.fact ->
+          row.envelope.event_id
+      | Some _ | None -> fail "the original Task claim is missing" in
+    let claim = held_task () in
+    let settle () = Patchbay_addon_host.settle ~config ~request_id in
+    settle ();
+    (match AC.read_receipt ~masc_dir:(Workspace.masc_dir config) ~request_id |> unwrap with
+     | Some {phase=AC.Settled_pending_emit (AC.Action_confirmed _);_} -> ()
+     | _ -> fail "an unavailable terminal route must retain its native confirmation");
+    check delivery "the terminal published no partial carry" [] (told_reader ~config_root);
+    restore "completion-readers";
+    settle ();
+    check closed "the publisher immediately acknowledges its own completed delivery" Confirmed (ledger config request_id);
+    check string "the independent claim still awaits its own declaration" claim (held_task ());
+    check delivery "the selected Keeper received the terminal once" (completion ~task:"independent-action") (told_reader ~config_root);
+    restore "task-readers";
+    retry config;
+    let task_carry = Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"task-reader" |> unwrap in
+    let task_ids = Fs_compat.load_file task_carry |> Yojson.Safe.from_string |> member "items"
+      |> Yojson.Safe.Util.to_list |> List.map (text "event_id") in
+    check (list string) "recovery delivers the exact retained Task claim" [claim] task_ids;
+    check delivery "Task recovery does not replay the completed terminal" (completion ~task:"independent-action") (told_reader ~config_root);
+    check int "only one native worker action ran" 1 (List.length !(worker.calls)))
+
 let named_receipts store =
   let directory = Filename.concat (Lane_addon_store.root store) "observation-requests" in
   Array.to_list (Sys.readdir directory) |> List.concat_map (fun instance ->
@@ -1763,7 +1831,9 @@ let () =
         ; test_case "a completion published twice is delivered once" `Quick
             test_a_completion_published_twice_is_delivered_once
         ; test_case "with no live worker nothing is sent and no receipt is written" `Quick
-            test_with_no_live_worker_nothing_is_sent_and_no_receipt_is_written ] )
+            test_with_no_live_worker_nothing_is_sent_and_no_receipt_is_written
+        ; test_case "a native terminal ACK can complete while an independent Task is held" `Quick
+            test_terminal_ack_uses_its_own_routing_result ] )
     ; ( "webhook delivery",
         [ test_case "a signed Act POST and its settled receipt survive lost notification" `Quick
             test_webhook_confirmed_recovery

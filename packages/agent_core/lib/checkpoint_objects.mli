@@ -538,3 +538,66 @@ val plan_onto
   -> boundary
   -> Checkpoint_types.t
   -> (plan, onto_error) result
+
+(** {1 Saving a tail after its base} *)
+
+(** Why {!plan_after_base} does not plan a save. *)
+type after_base_refusal =
+  | Base_not_in_head
+      (** No closed turn [onto] names ends at the base's message count with
+          the base's chain, or that count is negative: the messages before
+          the base are not the ones the tail was read after. *)
+  | Base_objects_absent
+      (** [absent] names [onto]'s last segment, or the bundle of a turn the
+          plan keeps before the base: the plan has no messages to write them
+          again from. *)
+
+type after_base_error =
+  | After_base_refused of after_base_refusal
+  | After_base_unencodable of Error.t
+      (** A message or the fields around the messages do not pass the
+          checkpoint codec's checks, as for {!plan_save}. *)
+  | After_base_unreadable of load_error
+      (** A segment read to find the base is missing, unreadable or not
+          what the head names, or the first segment does not begin at
+          message 0. *)
+
+val after_base_error_to_string : after_base_error -> string
+
+(** [plan_after_base ~read_object ~onto ?absent ~base boundary checkpoint]
+    plans a head whose messages are [onto]'s before [base] and then
+    [checkpoint]'s: the save of a tail ({!load_tail}) when {!plan_onto}
+    refuses it. [checkpoint]'s message [i] stands at the head's position
+    [base_messages + i], and [Turn_closes_before]'s [open_from] counts
+    [checkpoint]'s messages.
+
+    [onto] is read as {!load_tail} reads it from the base, without the
+    bundles: every segment, checked against the head's counts. Its segments
+    and closed turns before the base are kept as it names them. Every message
+    of [checkpoint] is encoded. The closed turns of [onto] after the base
+    stay while [checkpoint]'s messages reproduce their chains; the messages
+    after them close or stay open by [boundary] as in {!plan_save}, and
+    the closed turns are packed into segments again from the last kept
+    segment. A segment rebuilt from the same turns is the same object and is
+    in the write list again.
+
+    The plan names the content digest a {!plan_save} of [onto]'s messages
+    before the base and [checkpoint]'s would name, and its head loads back
+    those messages. When [onto]'s turns after the base are kept as far as
+    {!plan_save} would keep them over [onto], its head bytes are that
+    {!plan_save}'s too. Its proof ([written]) has [base] for its base and
+    holds [checkpoint]'s messages, so the next save of them and more is
+    planned onto it when [checkpoint] holds a message; a proof of a tail
+    that holds none plans nothing ({!Onto_not_at_base}).
+    Refused when [onto] has no closed turn boundary at [base] with [base]'s
+    chain, and when [absent] names [onto]'s last segment or the bundle of a
+    turn kept before the base. An absent bundle of a turn after the base,
+    open message or header object is written again from [checkpoint]. *)
+val plan_after_base
+  :  read_object:(digest -> (string option, string) result)
+  -> onto:head
+  -> ?absent:digest list
+  -> base:tail_base
+  -> boundary
+  -> Checkpoint_types.t
+  -> (plan, after_base_error) result

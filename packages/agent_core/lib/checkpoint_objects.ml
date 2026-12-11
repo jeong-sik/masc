@@ -568,6 +568,49 @@ let unwritten_open_objects ~previous_open (objects : (digest * string) list) =
   collect (Digest_set.of_list previous_open) [] objects
 ;;
 
+(* The closed turns, open messages and objects to write when [entries]
+   follow [kept], whose turns hold the first [covered] of them; [chains.(i)]
+   is the chain through the entries before [i]. The entries after the kept
+   turns and before [upto] close as one bundle; the rest stay open, and an
+   open message [previous_open] names is not written again. *)
+let close_entries ~kept ~covered ~previous_open (entries : entry array) (chains : chain array) boundary =
+  let length = Array.length entries in
+  let close_before upto =
+    let closing = Array.to_list (Array.sub entries covered (upto - covered)) in
+    let open_entries = Array.to_list (Array.sub entries upto (length - upto)) in
+    let closed, bundle_written =
+      match closing with
+      | [] -> kept, []
+      | _ :: _ ->
+        let bytes = bundle_bytes closing in
+        let bundle = digest_of_bytes bytes in
+        ( kept @ [ { bundle; messages = List.length closing; chain = chains.(upto) } ]
+        , [ bundle, bytes ] )
+    in
+    ( closed
+    , List.map (fun entry -> entry.digest) open_entries
+    , bundle_written
+      @ unwritten_open_objects ~previous_open
+          (List.map (fun entry -> entry.digest, entry.bytes) open_entries) )
+  in
+  match boundary with
+  | Turn_closes -> close_before length
+  | Turn_closes_before { open_from } -> close_before (Int.max covered (Int.min open_from length))
+  | Turn_continues -> close_before covered
+;;
+
+(* What a proof of [entries] is over: this build's bytes only when this
+   build encoded every entry, and the held messages only when each entry
+   decodes to the message it holds. *)
+let encodings_of (entries : entry array) =
+  ( (if Array.for_all (fun entry -> Option.is_some entry.original) entries
+     then Encoded_by_this_build
+     else Stored_bytes)
+  , if Array.for_all (fun entry -> decoded_encoding_of_entry entry = Same_as_held) entries
+    then Same_as_held
+    else Unproven )
+;;
+
 (* After a plan, the memo holds its entries and chain values for the next
    plan's shared prefix. *)
 let remember_plan memo (entries : entry array) chains =
@@ -662,31 +705,8 @@ let plan_save memo ?previous ?(absent = []) boundary (cp : Checkpoint_types.t) =
        | Some _ -> None, 0, [], previous_open)
   in
   let kept, restored, covered = kept_turns ~absent ~from entries chains previous_turns in
-  (* The messages after the kept turns and before [upto] close as one
-     bundle; the rest stay open. *)
-  let close_before upto =
-    let closing = Array.to_list (Array.sub entries covered (upto - covered)) in
-    let open_entries = Array.to_list (Array.sub entries upto (length - upto)) in
-    let closed, bundle_written =
-      match closing with
-      | [] -> kept, []
-      | _ :: _ ->
-        let bytes = bundle_bytes closing in
-        let bundle = digest_of_bytes bytes in
-        ( kept @ [ { bundle; messages = List.length closing; chain = chains.(upto) } ]
-        , [ bundle, bytes ] )
-    in
-    ( closed
-    , List.map (fun entry -> entry.digest) open_entries
-    , bundle_written
-      @ unwritten_open_objects ~previous_open
-          (List.map (fun entry -> entry.digest, entry.bytes) open_entries) )
-  in
   let closed, open_messages, written =
-    match boundary with
-    | Turn_closes -> close_before length
-    | Turn_closes_before { open_from } -> close_before (Int.max covered (Int.min open_from length))
-    | Turn_continues -> close_before covered
+    close_entries ~kept ~covered ~previous_open entries chains boundary
   in
   let segment, turns, segments = pack kept_segment closed [] in
   remember_plan memo entries chains;
@@ -707,16 +727,7 @@ let plan_save memo ?previous ?(absent = []) boundary (cp : Checkpoint_types.t) =
       ~chain:chains.(length)
   in
   (* The shared prefix can carry bytes from a load, even after an append. *)
-  let encoding =
-    if Array.for_all (fun entry -> Option.is_some entry.original) entries
-    then Encoded_by_this_build
-    else Stored_bytes
-  in
-  let decoded_encoding =
-    if Array.for_all (fun entry -> decoded_encoding_of_entry entry = Same_as_held) entries
-    then Same_as_held
-    else Unproven
-  in
+  let encoding, decoded_encoding = encodings_of entries in
   Ok
     { objects = header_writes @ restored @ segments @ written
     ; head_bytes = Yojson.Safe.to_string (head_json head)
@@ -1393,10 +1404,14 @@ let chain_after_named_segments ~read_object (segment : segment_ref) =
          { segment = segment.segment; detail = "its turns end at another chain than the head names" })
 ;;
 
-(* The closed turns a tail reads, oldest first: those taken from segments,
-   with the head's segment they end at, then those taken from the head. *)
+(* The closed turns around a boundary: the base; the segment and the closed
+   turns before it, oldest first, the turns ending at the base's chain; and
+   the closed turns after it, oldest first, those taken from segments, with
+   the head's segment they end at, then those taken from the head. *)
 type tail_turns =
   { base : tail_base
+  ; before_segment : segment_ref option
+  ; before_turns : turn list
   ; segment_turns : (turn list * segment_ref) option
   ; head_turns : turn list
   }
@@ -1409,7 +1424,26 @@ type tail_turns =
 let tail_turns ~read_object ~from head =
   let history = head.history in
   let closed = message_count history - List.length history.open_messages in
-  let rec in_segments ~end_ segment_taken digest =
+  let around ~start ~before_segment ~older ~after =
+    let before_turns = List.rev older in
+    { base = { base_messages = start; base_chain = closed_chain before_segment before_turns }
+    ; before_segment
+    ; before_turns
+    ; segment_turns = None
+    ; head_turns = after
+    }
+  in
+  let from_first after =
+    { base = { base_messages = 0; base_chain = chain_start }
+    ; before_segment = None
+    ; before_turns = []
+    ; segment_turns = None
+    ; head_turns = after
+    }
+  in
+  (* The boundary in the segment [digest] or one before it; [after] holds
+     the turns of the segments after it, which end at [end_]. *)
+  let rec in_segments ~end_ after digest =
     let* bytes = read_checked ~read_object digest in
     let* segment = segment_of_string ~digest bytes in
     let held = segment_holds segment in
@@ -1421,39 +1455,26 @@ let tail_turns ~read_object ~from head =
       | None -> Error (first_segment_ends ~digest ~held ~end_)
     in
     match take_back ~from ~end_ [] (List.rev segment.segment_turns), segment.previous with
-    | Reached { start; taken; older }, previous ->
-      let+ base_chain =
-        match older, previous with
-        | (turn : turn) :: (_ : turn list), None -> Ok turn.chain
-        | [], None -> Ok chain_start
-        | (turn : turn) :: (_ : turn list), Some previous ->
-          let+ (_ : chain) = chain_after_segments ~read_object ~end_:begins previous in
-          turn.chain
-        | [], Some previous -> chain_after_segments ~read_object ~end_:begins previous
-      in
-      { base_messages = start; base_chain }, taken @ segment_taken
-    | Passed { start = (_ : int); taken }, None ->
-      Ok ({ base_messages = 0; base_chain = chain_start }, taken @ segment_taken)
-    | Passed { start; taken }, Some previous ->
-      in_segments ~end_:start (taken @ segment_taken) previous
+    | Reached { start; taken; older }, None ->
+      Ok (around ~start ~before_segment:None ~older ~after:(taken @ after))
+    | Reached { start; taken; older }, Some previous ->
+      let+ segment_chain = chain_after_segments ~read_object ~end_:begins previous in
+      around ~start
+        ~before_segment:(Some { segment = previous; segment_messages = begins; segment_chain })
+        ~older ~after:(taken @ after)
+    | Passed { start = (_ : int); taken }, None -> Ok (from_first (taken @ after))
+    | Passed { start; taken }, Some previous -> in_segments ~end_:start (taken @ after) previous
   in
   match take_back ~from ~end_:closed [] (List.rev history.turns), history.segment with
-  | Reached { start; taken; older }, segment ->
-    let+ base_chain =
-      match older, segment with
-      | (turn : turn) :: (_ : turn list), None -> Ok turn.chain
-      | [], None -> Ok chain_start
-      | (turn : turn) :: (_ : turn list), Some segment ->
-        let+ (_ : chain) = chain_after_named_segments ~read_object segment in
-        turn.chain
-      | [], Some segment -> chain_after_named_segments ~read_object segment
-    in
-    { base = { base_messages = start; base_chain }; segment_turns = None; head_turns = taken }
-  | Passed { start = (_ : int); taken = head_turns }, None ->
-    Ok { base = { base_messages = 0; base_chain = chain_start }; segment_turns = None; head_turns }
+  | Reached { start; taken; older }, None ->
+    Ok (around ~start ~before_segment:None ~older ~after:taken)
+  | Reached { start; taken; older }, (Some segment as before_segment) ->
+    let+ (_ : chain) = chain_after_named_segments ~read_object segment in
+    around ~start ~before_segment ~older ~after:taken
+  | Passed { start = (_ : int); taken = head_turns }, None -> Ok (from_first head_turns)
   | Passed { start; taken = head_turns }, Some (last : segment_ref) ->
-    let+ base, segment_taken = in_segments ~end_:start [] last.segment in
-    { base; segment_turns = Some (segment_taken, last); head_turns }
+    let+ found = in_segments ~end_:start [] last.segment in
+    { found with segment_turns = Some (found.head_turns, last); head_turns }
 ;;
 
 (* [turns] read in order from [chain], each bundle checked against its turn's
@@ -1492,7 +1513,9 @@ let rec step_turns ~read_object (chain, rev_messages) = function
    proves they are stored, and the chain at the base is the word of the head
    and its segments for them. *)
 let load_tail ~read_object ~from head =
-  let* { base; segment_turns; head_turns } = tail_turns ~read_object ~from head in
+  let* { base; before_segment = (_ : segment_ref option); before_turns = (_ : turn list); segment_turns; head_turns } =
+    tail_turns ~read_object ~from head
+  in
   let* system_prompt = header_object ~read_object head.header_objects.system_prompt in
   let* tools = header_object ~read_object head.header_objects.tools in
   let* chain, rev_messages =
@@ -1918,4 +1941,138 @@ let plan_onto ~read_object ~onto ?(absent = []) proof boundary (cp : Checkpoint_
             proof_of ~content ~chain ~encoding:proof.proof_encoding ~decoded_encoding
               ~base:proof.proof_base messages
         })
+;;
+
+(* ── Saving a tail after its base ───────────────────────── *)
+
+type after_base_refusal =
+  | Base_not_in_head
+  | Base_objects_absent
+
+type after_base_error =
+  | After_base_refused of after_base_refusal
+  | After_base_unencodable of Error.t
+  | After_base_unreadable of load_error
+
+let after_base_error_to_string = function
+  | After_base_refused Base_not_in_head ->
+    "the stored head has no closed turn ending at the base with the base's chain"
+  | After_base_refused Base_objects_absent ->
+    "the stored head names a segment or a turn before the base the store does not hold"
+  | After_base_unencodable error -> Error.to_string error
+  | After_base_unreadable error -> load_error_to_string error
+;;
+
+(* What a save after [base] keeps of [head]: the segment and the closed
+   turns before the base, and the closed turns after it, oldest first, read
+   as a tail from the base reads them. [None] when no closed turn of [head]
+   ends at the base's message count with the base's chain. *)
+type at_base =
+  { kept_segment : segment_ref option
+  ; kept : turn list
+  ; after : turn list
+  }
+
+let at_base ~read_object ~(base : tail_base) head =
+  let+ found = tail_turns ~read_object ~from:base.base_messages head in
+  if found.base.base_messages = base.base_messages
+     && String.equal found.base.base_chain base.base_chain
+  then
+    Some
+      { kept_segment = found.before_segment
+      ; kept = found.before_turns
+      ; after =
+          (match found.segment_turns with
+           | Some (turns, (_ : segment_ref)) -> turns
+           | None -> [])
+          @ found.head_turns
+      }
+  else None
+;;
+
+let plan_after_base ~read_object ~onto ?(absent = []) ~(base : tail_base) boundary (cp : Checkpoint_types.t) =
+  let refused refusal = Error (After_base_refused refusal) in
+  let absent = Digest_set.of_list absent in
+  let present digest = not (Digest_set.mem digest absent) in
+  let segments_present =
+    match onto.history.segment with
+    | None -> true
+    | Some segment -> present segment.segment
+  in
+  if not segments_present
+  then refused Base_objects_absent
+  else (
+    match at_base ~read_object ~base onto with
+    | Error error -> Error (After_base_unreadable error)
+    | Ok None -> refused Base_not_in_head
+    | Ok (Some { kept_segment; kept; after }) when List.for_all (fun (turn : turn) -> present turn.bundle) kept ->
+      let unencodable result = Result.map_error (fun error -> After_base_unencodable error) result in
+      let* (before_messages, after_messages), decoded_header =
+        unencodable (Checkpoint_codec.validated_fields_around_messages cp)
+      in
+      let* header_json, system_prompt_json, tools_json =
+        unencodable (split_header ~before_messages ~after_messages)
+      in
+      (* Positions count from the base: [chains.(i)] is the chain through the
+         head's messages before the base and the first [i] of [cp]'s. *)
+      let messages = Array.of_list cp.messages in
+      let length = Array.length messages in
+      let chains = Array.make (length + 1) base.base_chain in
+      let rec encode rev_entries index =
+        if index = length
+        then Ok (Array.of_list (List.rev rev_entries))
+        else
+          let* entry = unencodable (encoded_entry ~for_save:true messages.(index)) in
+          chains.(index + 1) <- chain_step chains.(index) entry.digest;
+          encode (entry :: rev_entries) (index + 1)
+      in
+      let* entries = encode [] 0 in
+      let ((system_prompt, _) as system_prompt_object) = object_of_json system_prompt_json in
+      let ((tools, _) as tools_object) = object_of_json tools_json in
+      let header_objects = { system_prompt; tools } in
+      let header_writes =
+        List.filter_map
+          (fun (((digest, _) as written), named) ->
+             if String.equal (named onto.header_objects) digest && present digest
+             then None
+             else Some written)
+          [ system_prompt_object, (fun (objects : header_objects) -> objects.system_prompt)
+          ; tools_object, (fun (objects : header_objects) -> objects.tools)
+          ]
+      in
+      (* The head's turns after the base stay while [cp]'s messages
+         reproduce their chains, as {!plan_save} keeps a previous head's. *)
+      let kept_after, restored, covered = kept_turns ~absent ~from:0 entries chains after in
+      let closed, open_messages, written =
+        close_entries ~kept:(kept @ kept_after) ~covered
+          ~previous_open:(List.filter present onto.history.open_messages)
+          entries chains boundary
+      in
+      let segment, turns, segments = pack kept_segment closed [] in
+      let head =
+        { header =
+            { session_id = decoded_header.session_id
+            ; turn_count = decoded_header.turn_count
+            ; created_at = decoded_header.created_at
+            }
+        ; header_json
+        ; header_objects
+        ; history = { segment; turns; open_messages }
+        }
+      in
+      let content =
+        content_digest_of
+          ~header_bytes:(content_header_bytes ~header_json ~header_objects)
+          ~chain:chains.(length)
+      in
+      let encoding, decoded_encoding = encodings_of entries in
+      Ok
+        { objects = header_writes @ restored @ segments @ written
+        ; head_bytes = Yojson.Safe.to_string (head_json head)
+        ; head
+        ; content
+        ; written = proof_of ~content ~chain:chains.(length) ~encoding ~decoded_encoding ~base messages
+        }
+    | Ok (Some { kept_segment = (_ : segment_ref option); kept = (_ : turn list); after = (_ : turn list) }) ->
+      refused Base_objects_absent)
 ;;

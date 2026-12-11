@@ -9719,7 +9719,8 @@ let test_model_retry_uses_eligible_runtime () =
   Masc_test_deps.init_eio_clock ~sw env;
   let module Core = Agent_core in
   let module Checkpoints = Masc.Keeper_turn_checkpoint in
-  let module Journal = Masc.Runtime_agent_execution_runtime in
+  let module Journal = Runtime_agent_execution_runtime in
+  Fs_compat.set_fs env#fs;
   (match Journal.initialize ~sw ~domain_mgr:env#domain_mgr ~domain_count:1 with
    | Ok () -> ()
    | Error error -> Alcotest.fail (Journal.initialization_error_to_string error));

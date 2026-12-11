@@ -260,7 +260,12 @@ anchor 는 위치가 아니라 이름이다(RFC-compaction-anchor-names-a-turn-a
 - Claude Code 와 새 Codex thread 는 범위를 고르기 전에 원천 이력 전체에 용량 자르기를 건다(`keeper_official_client_host.ml:1012-1018, 1060`). 그 자르는 자리가 범위를 정한다(`ml:466-479`).
   - 지금 격자는 그 목록의 atom 0 부터 센다. 꼬리에서는 atom 0 이 base 라서 자르는 자리가 달라진다.
   - 격자를 메시지 번호로 센다. 후보는 메시지 번호 k·Q 이상에서 처음 열리는 atom 이다. 격자가 이력에 고정돼 있어 보낸 앞부분이 prompt cache 를 다시 쓸 수 있다(`runtime_model_input_tail_window.ml:391-398`).
-  - base 는 가장 앞선 시작점 이하의 가장 큰 후보 이하에서 고른다. 꼬리에서 그 후보가 맞으면 자르는 자리는 그 후보 이하이고, 범위는 시작점에서 열린다. lane 은 자르는 자리를 그 후보로 적는다. 맞지 않으면 자르는 자리는 꼬리 안에 있다.
+  - lane 의 자르는 자리(`own_first_atom`)는 네 값과 견준다. seed(`ml:479`), turn start(`ml:466`), Librarian 이 닿아야 할 끝(`ml:505-506`), refused start(`ml:550`)다.
+  - g 는 이 네 값 중 가장 앞선 것 이하의 가장 큰 후보다. base 는 g 이하에 둔다.
+  - 꼬리에서 g 가 맞으면 자르는 자리는 g 이하라는 것만 안다. 네 값이 모두 g 이상이라 견준 결과는 전체와 같다. lane 은 자르는 자리를 g 로 적는다.
+  - g 가 맞지 않으면 전체의 자르는 자리도 g 뒤, 곧 꼬리 안에 있다. 자르기를 늦출수록 남는 크기는 줄기만 해서 꼬리가 같은 자리를 찾는다.
+  - g 를 저장하는 곳은 없다. turn 기록, ledger, `sends_from` 은 고른 projection 을 읽는다(`ml:1110-1130`).
+  - turn boundary 를 모르는 갈래(`ml:468-475`)는 lane 의 자르는 자리가 곧 범위다. 그래서 이 갈래는 `Full_required` 다.
   - 이것은 Claude Code 와 새 Codex thread 의 지금 자르는 자리를 바꾼다. Q 는 S3c2 에서 runtime 의 atom 창 값과 운영 체크포인트의 메시지·atom 비로 정한다.
 
 #### pinned 메시지
@@ -316,7 +321,7 @@ anchor 는 위치가 아니라 이름이다(RFC-compaction-anchor-names-a-turn-a
 | S2 꼬리가 전체의 끝과 다르다 | base 를 segment 객체에서 얻고 chain 을 맞춘다 | `load_tail` 결과가 `load` 결과의 끝과 같다. 손상된 꼬리 객체와 base·head 불일치는 error |
 | S3 에서 꼬리와 전체의 결과가 다르다 | — | 같은 체크포인트에서 꼬리와 전체의 projection·forecast·validate 결과가 같다 |
 | 꼬리에서 위치가 다른 메시지를 가리킨다 | 위치는 메시지 번호로 적고, 증인 digest 를 그 메시지와 맞춘다. 꼬리는 atom 을 여는 메시지에서 시작한다 | 같은 체크포인트·같은 위치에서 꼬리와 전체가 같은 메시지와 atom 을 푼다. base 앞 위치는 `Full_required` 다. 첫 행이 Tool 이나 historical 행인 꼬리는 한 turn 앞에서 다시 읽는다 |
-| 용량 자르기가 꼬리와 전체에서 다른 범위를 연다 | 격자를 메시지 번호로 세고, base 를 시작점 이하의 가장 큰 후보 이하에 둔다 | 같은 체크포인트에서 꼬리와 전체의 용량 자르기가 같은 범위를 연다 |
+| 용량 자르기가 꼬리와 전체에서 다른 범위를 연다 | 격자를 메시지 번호로 세고, base 를 lane 의 자르는 자리와 견주는 네 값 아래의 가장 큰 후보 이하에 둔다. turn boundary 를 모르면 `Full_required` | 같은 체크포인트에서 꼬리와 전체의 용량 자르기가 같은 범위를 연다 |
 | compaction 생산자가 꼬리에서 보관하지 않은 atom 을 덮었다고 적는다 | 생산자는 `Full` 을 쓴다 | 꼬리를 든 턴의 overflow 가 전체를 읽고 coverage 를 쓴다. 전체 경로와 같은 coverage 가 나온다 |
 | compaction anchor 이름이 꼬리에서 다른 atom 을 가리킨다 | 꼬리 첫 atom 에 turn ID 가 없거나 anchor 가 꼬리 첫 Keeper turn 을 가리키면 한 turn 앞에서 다시 읽는다 | rollover 뒤 꼬리와 꼬리 첫 Keeper turn 을 가리키는 anchor 를 꼬리와 전체가 같은 atom 으로 푼다 |
 | turn 기록 hard cut 이 raw trace 를 지운다 | 업그레이드 절차에 raw trace 를 옮기는 단계를 적는다 | 옛 창 필드를 가진 행은 decode 되지 않는다 |

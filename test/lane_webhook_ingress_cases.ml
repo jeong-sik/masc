@@ -129,12 +129,50 @@ let cut_on_schedule ~base_path ~store_path =
       Runtime.retry_pending_deliveries ~config:(Workspace.default_config base_path) |> engine;
       fail "the original selected receiver never reached schedule publication"))))
 
-let grant_sql config sql =
+let with_inbox_db config f =
   let module Db = Masc_sqlite3.Sqlite3 in
   let db = Db.db_open ~mode:`NO_CREATE (Store.database_path config) in
-  Fun.protect ~finally:(fun () -> ignore (Db.db_close db : bool)) (fun () ->
+  Fun.protect ~finally:(fun () -> ignore (Db.db_close db : bool)) (fun () -> f db)
+
+let grant_sql config sql =
+  let module Db = Masc_sqlite3.Sqlite3 in
+  with_inbox_db config (fun db ->
     let rc = Db.exec db sql in
     if not (Db.Rc.is_success rc) then fail (Db.errmsg db))
+
+let check_source_ack config event_id accepted =
+  let module Db = Masc_sqlite3.Sqlite3 in
+  let rows = with_inbox_db config (fun db ->
+    let rows = ref [] in
+    let rc = Db.exec db ~cb:(fun row _ -> rows := Array.to_list row :: !rows)
+        "SELECT event,accepted FROM observations ORDER BY sequence" in
+    if not (Db.Rc.is_success rc) then fail (Db.errmsg db);
+    List.rev !rows) in
+  check (list (list (option string))) "the original source has its exact durable ACK state"
+    [[Some event_id;Some (if accepted then "1" else "0")]] rows
+
+(* An ordinary Observe can replace a malformed state file by atomic rename.
+   A directory at that pathname refuses every writer. Move and restore the
+   original under the same durable lock used by real engine commits. *)
+let with_unreadable_engine path f =
+  let locked action =
+    match File_lock_eio.with_durable_lock_observed
+        ~lock_path:(File_lock_eio.lock_file_path path) action with
+    | Lock_not_acquired error -> fail (File_lock_eio.durable_lock_error_to_string error)
+    | Body_completed {value;release_error=None} -> value
+    | Body_completed {release_error=Some error;_} -> fail (File_lock_eio.durable_lock_error_to_string error) in
+  let backup = path ^ ".fixture-original" in
+  let had_state = locked (fun () ->
+    let exists = Sys.file_exists path in
+    if exists then Unix.rename path backup;
+    Unix.mkdir path 0o700;
+    exists) in
+  let obstructed = ref true in
+  let restore () = if !obstructed then locked (fun () ->
+    Unix.rmdir path;
+    if had_state then Unix.rename backup path;
+    obstructed := false) in
+  Fun.protect ~finally:restore (fun () -> f restore)
 
 let check_installed ~protocol ~await ~one_live ~reconcile clock config directory base_path =
   let installation,port,protocol_id = match protocol with
@@ -231,25 +269,34 @@ sources=[]
     check int "untrusted body cannot select authority" 401 (fst (post ~key:"wrong" body));
     check bool "a rejected signature creates no receipt" false (Sys.file_exists (Store.database_path config));
     let engine_file = Runtime.state_file_path ~config_root in
-    let saved_state = if Sys.file_exists engine_file then Some (read engine_file) else None in
-    write engine_file "invalid engine state";
-    let status,ack = post body in
-    check int "acknowledge original receipt even while routing is unavailable" 202 status;
-    let response_field name bytes = Yojson.Safe.Util.(Yojson.Safe.from_string bytes |> member name |> to_string) in
-    check string "first reception" "retained" (response_field "state" ack);
-    let event_id = response_field "event_id" ack in
-    check int "no target delivery before custody transfer" 0 (count target);
-    grant_sql config "CREATE TRIGGER refuse_test_grant BEFORE INSERT ON keeper_receivers BEGIN SELECT RAISE(ABORT,'test grant refused'); END";
-    (match saved_state with Some bytes -> write engine_file bytes | None -> Unix.unlink engine_file);
     let exe = Unix.realpath Sys.executable_name in
-    let child = Unix.create_process exe [|exe;"--cut-webhook-after-engine";base_path|] Unix.stdin Unix.stdout Unix.stderr in
-    (match snd (Unix.waitpid [] child) with Unix.WEXITED 43 -> () | _ -> fail "webhook ended outside the engine/ack boundary");
     let recover () = Runtime.retry_pending_deliveries ~config |> engine in
-    Runtime_account_access.For_testing.with_published (Runtime_account_access.Host_tool {base_path}) (fun () ->
-      recover ();
-      let state = Yojson.Safe.from_file engine_file |> Patchbay_engine.state_of_yojson |> disk in
-      let pending = Patchbay_engine.first_source state |> Option.get in
-      check string "missing trusted local accounts keeps the signed input for later selection" event_id pending.envelope.event_id);
+    let response_field name bytes = Yojson.Safe.Util.(Yojson.Safe.from_string bytes |> member name |> to_string) in
+    let event_id = with_unreadable_engine engine_file (fun restore_engine ->
+      let status,ack = post body in
+      check int "acknowledge original receipt even while routing is unavailable" 202 status;
+      check string "first reception" "retained" (response_field "state" ack);
+      let event_id = response_field "event_id" ack in
+      check int "no target delivery before custody transfer" 0 (count target);
+      check_source_ack config event_id false;
+      grant_sql config "CREATE TRIGGER refuse_test_grant BEFORE INSERT ON keeper_receivers BEGIN SELECT RAISE(ABORT,'test grant refused'); END";
+      (* No parent drainer can acknowledge this row before the child reaches
+         the actual engine-commit/source-ACK cut. Other rows are unaffected. *)
+      let quoted_event = String.concat "''" (String.split_on_char '\'' event_id) in
+      grant_sql config ("CREATE TRIGGER refuse_test_source_ack BEFORE UPDATE OF accepted ON observations WHEN OLD.event='"
+        ^ quoted_event ^ "' AND NEW.accepted=1 BEGIN SELECT RAISE(ABORT,'test source ACK refused'); END");
+      Runtime_account_access.For_testing.with_published (Runtime_account_access.Host_tool {base_path}) (fun () ->
+        restore_engine ();
+        let child = Unix.create_process exe [|exe;"--cut-webhook-after-engine";base_path|] Unix.stdin Unix.stdout Unix.stderr in
+        (match snd (Unix.waitpid [] child) with Unix.WEXITED 43 -> () | _ -> fail "webhook ended outside the engine/ack boundary");
+        check_source_ack config event_id false;
+        grant_sql config "DROP TRIGGER refuse_test_source_ack";
+        recover ();
+        check_source_ack config event_id true;
+        let state = Yojson.Safe.from_file engine_file |> Patchbay_engine.state_of_yojson |> disk in
+        let pending = Patchbay_engine.first_source state |> Option.get in
+        check string "missing trusted local accounts keeps the signed input for later selection" event_id pending.envelope.event_id);
+      event_id) in
     let active_receipts () =
       let schedules = (Schedule_store.read_state_result config |> ok Schedule_store.read_error_to_string).schedules in
       schedules |> List.filter_map (fun schedule ->

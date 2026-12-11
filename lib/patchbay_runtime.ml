@@ -661,7 +661,7 @@ let goal_phase_words = function
   | Patchbay_signal.Goal_paused -> "paused"
   | Patchbay_signal.Goal_blocked -> "blocked"
 
-let keeper_note ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject ~actor =
+let keeper_note ~event_id ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject ~actor =
   let by = match actor with Some actor -> " by " ^ actor | None -> "" in
   let task change =
     Work_changed { work = named_task ~refs ~subject; change = change ^ by }
@@ -694,7 +694,9 @@ let keeper_note ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject ~actor =
   | Patchbay_signal.Tool_failed { tool_name } ->
       seen (Printf.sprintf "A %s call%s failed" tool_name by)
   | Patchbay_signal.Addon_output_committed { output_id } ->
-      seen (Printf.sprintf "Add-on output %s was updated" output_id)
+      if Lane_webhook_ingress_store.is_event_id event_id then
+        seen (Printf.sprintf "Add-on output %s received a webhook (lane_evidence webhook_event_id=%s)" output_id event_id)
+      else seen (Printf.sprintf "Add-on output %s was updated" output_id)
   | Patchbay_signal.Addon_action_completed { action_id } ->
       seen
         (Printf.sprintf "Add-on action %s finished for %s" action_id
@@ -717,7 +719,7 @@ let keeper_note_sentence = function
   | Event_seen { what } -> what ^ ". Check whether there is work for you."
 
 let envelope_note (envelope : Patchbay_signal.trigger_envelope) =
-  keeper_note ~fact:envelope.fact ~refs:envelope.refs
+  keeper_note ~event_id:envelope.event_id ~fact:envelope.fact ~refs:envelope.refs
     ~subject:envelope.subject_key ~actor:envelope.actor
 
 let build_wake_payload ~keeper_name (receipt : Patchbay_engine.wake_receipt) =
@@ -1109,7 +1111,7 @@ let carry_line entry =
   with
   | Some _, Some fact, Some refs, Some subject ->
       let note =
-        keeper_note ~fact ~refs ~subject
+        keeper_note ~event_id:key.carried_event_id ~fact ~refs ~subject
           ~actor:(carry_field_string entry "actor")
       in
       Some (entry, "- " ^ keeper_note_sentence note)

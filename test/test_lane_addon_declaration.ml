@@ -1156,7 +1156,16 @@ run_id = "scope-run-b"
       (`Assoc ["sources", `List [`Assoc ["source_id", `String "fusion"; "kind", `String "fusion_run"]]])
       (member "binding" ka_own))
 
-let () = run "Lane declaration editing" ["shared TOML owner",[
+let webhook protocol () =
+  with_fixture (fun clock config directory base_path _ ->
+    Lane_webhook_ingress_cases.check_installed ~protocol ~await ~one_live ~reconcile clock config directory base_path)
+
+let () = match Array.to_list Sys.argv with
+  | [_;"--cut-webhook-after-engine";base_path] -> Lane_webhook_ingress_cases.cut_after_engine ~base_path
+  | _ -> run "Lane declaration editing" ["webhook ingress",[
+    test_case "MASC signed route survives source custody cuts" `Quick (webhook Lane_webhook_config.Masc_v1);
+    test_case "Standard Webhooks signed route on a distinct installed port survives custody cuts" `Quick (webhook Lane_webhook_config.Standard_v1)
+  ]; "shared TOML owner",[
   test_case "declaration list exposes wiring and enforces read scope" `Quick
       test_declaration_list_wiring_and_read_scope;
   test_case "unmarked manifest outside the workspace is not opened" `Quick

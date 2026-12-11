@@ -340,6 +340,14 @@ let dispatch ?ask_source_turn_ref ?(lane_access = Lane_addon_sources.Unauthentic
         | Ok data -> Tool_result.make_ok ~tool_name:name ~start_time:start ~data ()
         | Error error -> lane_error error)
   | Some Tool_schemas_misc.Misc_lane_evidence ->
+      (match args with
+       | `Assoc [("webhook_event_id", `String event_id)] ->
+           Some (match Lane_webhook_ingress_store.evidence ~decode:Lane_webhook_wire.payload
+             ~config:ctx.config ~access:lane_access ~event_id with
+             | Ok (Some (_,data)) -> Tool_result.make_ok ~tool_name:name ~start_time:start ~data ()
+             | Ok None -> lane_error (Lane_addon_runtime.Request_rejected "webhook evidence unavailable")
+             | Error _ -> lane_error (Lane_addon_runtime.Runtime_failed "webhook evidence unavailable"))
+       | _ ->
       Some (match Lane_addon_runtime.dispatch ~caller:lane_caller ~access:lane_access ?keeper_caller ?judged_keeper ~config:ctx.config ~operation:Lane_addon_runtime.Evidence args with
         | Ok data ->
             let result = Tool_result.make_ok ~tool_name:name ~start_time:start ~data () in
@@ -353,7 +361,7 @@ let dispatch ?ask_source_turn_ref ?(lane_access = Lane_addon_sources.Unauthentic
                    ~class_:Tool_result.Runtime_failure
                    ~effect_disposition:Tool_result.Effect_outcome_unknown ~data
                    ("Lane evidence result manifest unavailable: " ^ error.message))
-        | Error error -> lane_error error)
+        | Error error -> lane_error error))
   | Some Tool_schemas_misc.Misc_play_room ->
       let speaker = match lane_access with
         | Lane_addon_sources.Keeper _ -> Play_room.Keeper

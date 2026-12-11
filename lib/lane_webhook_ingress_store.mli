@@ -37,4 +37,6 @@ val owned_body : config:Workspace.config -> access:Lane_addon_sources.access -> 
 (** Owner, actual cable recipient or operator readback of the exact signed bytes. *)
 val evidence : decode:decode_payload -> config:Workspace.config -> access:Lane_addon_sources.access -> event_id:string ->
   ((row * Yojson.Safe.t) option, string) result
+val is_event_id : string -> bool
+(** The canonical wire identifier of a retained webhook source. *)
 val database_path : Workspace.config -> string

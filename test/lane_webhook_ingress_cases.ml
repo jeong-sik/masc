@@ -1,0 +1,216 @@
+open Alcotest
+open Masc
+module Store = Lane_webhook_ingress_store
+module Runtime = Patchbay_runtime
+module H = Http_server_eio
+module Config = Lane_webhook_config
+
+let ok show = function Ok value -> value | Error error -> fail (show error)
+let disk = ok Fun.id
+let engine = ok Runtime.emit_error_to_string
+let read path = In_channel.with_open_bin path In_channel.input_all
+let write path bytes =
+  Fs_compat.mkdir_p (Filename.dirname path);
+  Out_channel.with_open_bin path (fun ch -> output_string ch bytes)
+
+(* Parse the real HTTP/1 wire and dispatch through the same self-authenticated
+   route used by the production H1/H2 router; no listening socket is opened. *)
+let request ~router ~meth ~path ~headers ~body =
+  let authority = Server_request_authority.of_host_port ~host:"localhost" ~port:8935
+    |> ok (fun `Malformed -> "invalid test authority") in
+  Server_request_authority.with_current authority (fun () ->
+    let response = Buffer.create 512 in
+    let connection = Httpun.Server_connection.create (fun reqd ->
+      H.Router.dispatch router (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd)) in
+    let fields = headers |> List.map (fun (key,value) -> key ^ ": " ^ value ^ "\r\n") |> String.concat "" in
+    let wire = Printf.sprintf "%s %s HTTP/1.1\r\nHost: localhost:8935\r\nConnection: close\r\n%sContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
+      meth path fields (String.length body) body in
+    let input = Bigstringaf.of_string ~off:0 ~len:(String.length wire) wire in
+    ignore (Httpun.Server_connection.read_eof connection input ~off:0 ~len:(Bigstringaf.length input));
+    let rec drain () = match Httpun.Server_connection.next_write_operation connection with
+      | `Write iovecs ->
+          let count = List.fold_left (fun n (iov:Bigstringaf.t Httpun.IOVec.t) ->
+            Buffer.add_string response (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len); n+iov.len) 0 iovecs in
+          Httpun.Server_connection.report_write_result connection (`Ok count); drain ()
+      | `Yield when Buffer.length response=0 ->
+          let received,resolve = Eio.Promise.create () in
+          Httpun.Server_connection.yield_writer connection (fun () -> Eio.Promise.resolve resolve ());
+          Eio.Promise.await received; drain ()
+      | `Yield | `Close _ -> () in
+    drain ();
+    let raw = Buffer.contents response in
+    let status = int_of_string (List.nth (String.split_on_char ' ' raw) 1) in
+    let start = Str.search_forward (Str.regexp_string "\r\n\r\n") raw 0 + 4 in
+    status,String.sub raw start (String.length raw-start))
+
+let wire protocol ~key ~delivery_id ~body ~timestamp =
+  match protocol with
+  | Config.Masc_v1 -> ["X-MASC-Signature","sha256=" ^ Digestif.SHA256.(to_hex (hmac_string ~key body))]
+  | Standard_v1 ->
+      let time = string_of_int timestamp in
+      let signed = String.concat "." [delivery_id;time;body] in
+      let signature = Digestif.SHA256.(to_raw_string (hmac_string ~key signed)) |> Base64.encode_string in
+      ["webhook-id",delivery_id;"webhook-timestamp",time;"webhook-signature","v1," ^ signature]
+
+let body_for protocol id payload =
+  match protocol with
+  | Config.Masc_v1 -> Printf.sprintf "{ \"delivery_id\" : %S, \"payload\" : %s }" id payload
+  | Standard_v1 -> payload
+
+let cut_after_engine ~base_path =
+  Eio_main.run (fun env ->
+    Fs_compat.set_fs (Eio.Stdenv.fs env);
+    let config = Workspace.default_config base_path in
+    let accept row =
+      Runtime.receive_webhook_source ~config row |> engine;
+      (* The child is gone after the real engine commit, before the source
+         SQLite transaction can acknowledge this receipt. *)
+      Unix._exit 43 in
+    ignore (Store.drain ~config ~accept |> disk);
+    fail "the original webhook had no pending custody to cut")
+
+let check_installed ~protocol ~await ~one_live ~reconcile clock config directory base_path =
+  let installation,port,protocol_id = match protocol with
+    | Config.Masc_v1 -> "relay-fixture","received","masc_v1"
+    | Standard_v1 -> "vendor-monitor","incident","standard_v1" in
+  let binding = "incoming" and target = "hook-target" and ordinary = "native-output" in
+  ignore (Workspace.init config ~agent_name:None);
+  Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[target;ordinary;"unrelated-reader";"late-reader"] (fun fx ->
+  let state = Mcp_server.For_testing.create_state ~base_path in
+  let saved = Server_auth.For_testing.snapshot_server_state () in
+  Fun.protect ~finally:(fun () -> Server_auth.For_testing.restore_server_state saved) (fun () ->
+    Server_auth.For_testing.restore_server_state (Some state);
+    let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+    let manifest = Filename.concat base_path (installation ^ "-package.toml") in
+    write manifest (Printf.sprintf {|id=%S
+revision="1"
+title="Observed input fixture"
+contributions=["observe"]
+image="fixture/image"
+command=["fixture"]
+[resources]
+cpus=0.5
+memory_bytes=67108864
+pids=16
+max_reply_bytes=4096
+[world.outputs.%s]
+all_lanes=true
+[world.outputs.ordinary]
+all_lanes=true
+|} (installation ^ "-package") port);
+    let timing = match protocol with Config.Masc_v1 -> "" | Standard_v1 -> "timestamp_tolerance_seconds=300\n" in
+    let declaration = Printf.sprintf {|id=%S
+run_id="webhook-world"
+manifest_path=%S
+operator_authority=true
+[[webhooks]]
+id=%S
+direction="inbound"
+protocol=%S
+%sidentity={kind="installation"}
+output_id=%S
+secret_name="test-signature"
+[binding]
+sources=[]
+|} installation manifest binding protocol_id timing port in
+    write (Filename.concat directory (installation ^ ".toml")) declaration;
+    let secret = List.fold_left Filename.concat (Workspace.masc_dir config)
+      [Keeper_secret_projection.secrets_dirname;"lane-webhooks";installation;binding;"test-signature"] in
+    let replace_key key =
+      write secret (match protocol with Config.Masc_v1 -> key | Standard_v1 -> "whsec_" ^ Base64.encode_string key);
+      Unix.chmod secret 0o600 in
+    let key = "isolated-fixture-key-with-32-bytes" in replace_key key;
+    let patch = Filename.concat (Filename.concat config_root "patches") "inbound.toml" in
+    let cable id output keeper = Printf.sprintf
+      "[[cables]]\nid=%S\nfrom=%S\nto=%S\nwake=\"carry\"\nwhen=\"any\"\nexclude_actor=false\n"
+      id ("addon:webhook-world/" ^ installation ^ ".out." ^ output) ("keeper:" ^ keeper ^ ".in.inbox") in
+    let routes late = write patch ("[patch]\nname=\"inbound\"\ndescription=\"\"\nenabled=true\noperator_authority=false\n" ^
+      cable "accepted" port target ^ cable "ordinary" "ordinary" ordinary ^
+      (if late then cable "late" port "late-reader" else "")) in
+    routes false;
+    Runtime.register_active_config config; Runtime.install ();
+    ignore (reconcile config directory);
+    await clock (fun () -> Result.is_ok (Lane_webhook_binding.resolve_inbound ~config ~installation_id:installation ~binding_id:binding));
+    let current = one_live config in
+    let instance = Yojson.Safe.Util.(current |> member "instance_id" |> to_string) in
+    await clock (fun () ->
+      match Lane_addon_runtime.offer_named_observation ~config ~instance_id:instance ~request_id:"observe-normal-ports" |> disk with
+      | Terminal {phase=Observed _;_} -> true
+      | Terminal _ -> fail "ordinary worker observation did not commit"
+      | Waiting_for_worker | Running -> false);
+    let carry keeper = Runtime.carry_file_path ~config_root ~keeper_name:keeper |> disk in
+    let count keeper =
+      if not (Sys.file_exists (carry keeper)) then 0 else
+      Yojson.Safe.Util.(Yojson.Safe.from_file (carry keeper) |> member "items" |> to_list) |> List.length in
+    await clock (fun () -> count ordinary>0);
+    check int "worker startup and normal Observe do not publish host-owned input" 0 (count target);
+    let router = Server_routes_http_routes_lane_webhooks.add_routes (H.Router.create ()) in
+    let url = "/api/v1/lane-webhooks/" ^ installation ^ "/" ^ binding in
+    let payload = {|{ "actor":"spoofed-operator","target":"unrelated-reader","authority":"admin","value": 11 }|} in
+    let id = "stable-provider-id" in
+    let body = body_for protocol id payload in
+    let now = int_of_float (Time_compat.now ()) in
+    let post ?(key=key) ?(delivery=id) ?(timestamp=now) body =
+      request ~router ~meth:"POST" ~path:url ~headers:(wire protocol ~key ~delivery_id:delivery ~body ~timestamp) ~body in
+    check int "untrusted body cannot select authority" 401 (fst (post ~key:"wrong" body));
+    check bool "a rejected signature creates no receipt" false (Sys.file_exists (Store.database_path config));
+    let engine_file = Runtime.state_file_path ~config_root in
+    let saved_state = if Sys.file_exists engine_file then Some (read engine_file) else None in
+    write engine_file "invalid engine state";
+    let status,ack = post body in
+    check int "acknowledge original receipt even while routing is unavailable" 202 status;
+    let response_field name bytes = Yojson.Safe.Util.(Yojson.Safe.from_string bytes |> member name |> to_string) in
+    check string "first reception" "retained" (response_field "state" ack);
+    let event_id = response_field "event_id" ack in
+    check int "no target delivery before custody transfer" 0 (count target);
+    (match saved_state with Some bytes -> write engine_file bytes | None -> Unix.unlink engine_file);
+    let exe = Unix.realpath Sys.executable_name in
+    let child = Unix.create_process exe [|exe;"--cut-webhook-after-engine";base_path|] Unix.stdin Unix.stdout Unix.stderr in
+    (match snd (Unix.waitpid [] child) with Unix.WEXITED 43 -> () | _ -> fail "webhook ended outside the engine/ack boundary");
+    let recover () = Runtime.retry_pending_deliveries ~config |> engine in
+    recover (); recover ();
+    check int "one actual Keeper receipt after two recoveries" 1 (count target);
+    check int "untrusted target never receives input" 0 (count "unrelated-reader");
+    let original = Store.owned_body ~config ~access:(Keeper target) ~event_id |> disk |> Option.get in
+    let row,raw = original in
+    check string "the actual recipient reads exact original bytes" body raw;
+    check bool "a different Keeper cannot read the body" true
+      (Store.owned_body ~config ~access:(Keeper "unrelated-reader") ~event_id |> disk = None);
+    let read_tool keeper =
+      let desc = Keeper_tool_descriptor_resolution.descriptor_for_tool_name "lane_evidence" |> Option.get in
+      let args = Keeper_tool_descriptor.translate_input_for_descriptor desc (`Assoc ["webhook_event_id",`String event_id]) in
+      let ctx : Tool_misc.context = {config;agent_name="spoofed-session-name";help_schemas=[]} in
+      Tool_misc.dispatch ~lane_access:(Lane_addon_sources.Keeper keeper) ctx ~name:desc.internal_name ~args |> Option.get in
+    (match read_tool target, read_tool "unrelated-reader" with
+     | Tool_result.Completed result, Tool_result.Failed _ ->
+         check bool "the real Keeper tool returns the original application payload" true
+           (Yojson.Safe.Util.member "payload" result.data = Yojson.Safe.from_string payload)
+     | _ -> fail "scoped Keeper runtime evidence dispatch did not follow the actual recipient");
+    let event = Store.envelope row |> disk in
+    check (option string) "client payload does not supply a MASC actor" None event.actor;
+    (match event.refs with
+     | [reference] ->
+         let data = Store.read_ref ~decode:Lane_webhook_wire.payload ~config reference |> disk |> Option.get in
+         check string "real host dereference of the actual producer" installation (Yojson.Safe.Util.(data |> member "installation_id" |> to_string));
+         check bool "the verified payload survives the process exit" true
+           (Yojson.Safe.Util.member "payload" data = Yojson.Safe.from_string payload)
+     | _ -> fail "one native Add-on reference required");
+    let admin = Masc_test_rbac_fixture.admin_headers fx in
+    let status,history = request ~router ~meth:"GET" ~path:("/api/v1/lane-webhook-receipts/" ^ event_id ^ "/body")
+      ~headers:admin ~body:"" in
+    check int "receipt's installation operator reads through the actual HTTP route" 200 status;
+    check string "HTTP wire returns identical signed bytes" body history;
+    routes true;
+    let rotated = "rotated-fixture-key-with-at-least-32-bytes" in replace_key rotated;
+    let second,ack = post ~key:rotated ~timestamp:(now+1) body in
+    check int "a currently authenticated retry after key rotation retains original work" 202 second;
+    check string "same original ID" event_id (response_field "event_id" ack);
+    check string "retry state" "already_retained" (response_field "state" ack);
+    recover ();
+    check int "a cable installed later cannot receive the old delivery" 0 (count "late-reader");
+    check int "a different signed body with the same delivery ID conflicts" 409
+      (fst (post ~key:rotated (body_for protocol id "{}")));
+    let another = "independent-delivery" in
+    check int "independent signed work is accepted" 202 (fst (post ~key:rotated ~delivery:another (body_for protocol another payload)));
+    recover ();
+    check int "newly configured cable receives a fresh delivery" 1 (count "late-reader")))

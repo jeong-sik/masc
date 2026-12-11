@@ -27,6 +27,14 @@ let string s = `String s
 let nullable = function None -> `Null | Some s -> string s
 let hash fields = digest (Yojson.Safe.to_string (`List fields))
 
+let is_event_id value =
+  let prefix = "webhook:" in
+  if not (String.starts_with ~prefix value) then false else
+  let hex = String.sub value (String.length prefix) (String.length value - String.length prefix) in
+  match Agent_core_sha256.consistent_of_hex_opt hex with
+  | Some digest -> String.equal (Agent_core_sha256.to_hex digest) hex
+  | None -> false
+
 let protocol_name = function Lane_webhook_config.Masc_v1 -> "masc_v1" | Standard_v1 -> "standard_v1"
 let decode_protocol = function
   | "masc_v1" -> Ok Lane_webhook_config.Masc_v1

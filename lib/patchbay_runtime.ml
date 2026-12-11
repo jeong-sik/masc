@@ -1499,6 +1499,13 @@ let group_check_for_close ~(config : Workspace.config) ~profile_group (close : P
         | Ok (Some _) | Error _ -> Some {Patchbay_engine.close_id=close.event_id; keeper; group})
     | Some _ | None -> None
 
+let available_group_rosters ~base_path ~config_root =
+  try Option.map (rosters_for_profile_snapshot ~base_path ~config_root)
+        (Keeper_types_profile.read_available_keeper_profile_snapshot ~base_path)
+  with (Sys_error _ | Unix.Unix_error _ | Eio.Io _) as exn ->
+    Log.Keeper.warn "patchbay_runtime: group roster read failed: %s" (Printexc.to_string exn);
+    None
+
 let evaluate_pending_idles ~config =
   let open Result.Syntax in
   let module E = Patchbay_engine in
@@ -1507,16 +1514,9 @@ let evaluate_pending_idles ~config =
   let checks = E.pending_idle_checks snapshot in
   if checks=[] then Ok () else
   let base_path = config.Workspace.base_path in
-  let rosters, complete =
-    try
-      match Keeper_types_profile.read_available_keeper_profile_snapshot ~base_path with
-      | None -> [], false
-      | Some profiles ->
-          let rosters, unreadable = rosters_for_profile_snapshot ~base_path ~config_root profiles in
-          rosters, unreadable = []
-    with (Sys_error _ | Unix.Unix_error _ | Eio.Io _) as exn ->
-      Log.Keeper.warn "patchbay_runtime: group roster read failed: %s" (Printexc.to_string exn);
-      [], false in
+  let rosters, complete = match available_group_rosters ~base_path ~config_root with
+    | None -> [], false
+    | Some (rosters, unreadable) -> rosters, unreadable = [] in
   let observations = List.filter_map (fun (row:E.pending_source) ->
     Option.map (fun check ->
         let roster, complete =
@@ -1577,11 +1577,13 @@ let reconcile_waiting_groups ~(config : Workspace.config) ~now ?idle_group () =
   let config_root = config_root_of config in
   let* observed = load_state_unlocked ~config_root in
   if not (Patchbay_engine.has_pending_group_inputs observed) then Ok false else
-  let rosters, unreadable_members = load_roster_snapshot ~base_path:config.base_path ~config_root in
-  change_delivery ~config_root (fun state ->
-      let next = Patchbay_engine.reconcile_group_inboxes ~observed ~rosters ~unreadable_members
-          ?idle_group ~now state in
-      next, next != state)
+  match available_group_rosters ~base_path:config.base_path ~config_root with
+  | None -> Ok false
+  | Some (rosters, unreadable_members) ->
+      change_delivery ~config_root (fun state ->
+          let next = Patchbay_engine.reconcile_group_inboxes ~observed ~rosters ~unreadable_members
+              ?idle_group ~now state in
+          next, next != state)
 
 let code_source_recovery = Atomic.make (fun ~config:(_ : Workspace.config) -> ())
 let install_code_source_recovery recover = Atomic.set code_source_recovery recover

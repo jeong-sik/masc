@@ -52,8 +52,11 @@ let addon_action_input ~config ~event_id (pointer : FC.payload_ref) =
   | Some r ->
       let* () = match r.phase with
         | A.Settled_pending_emit (Action_confirmed {result_revision_digest})
-        | A.Emitted (Action_confirmed {result_revision_digest}) when result_revision_digest = pointer.revision_digest -> Ok ()
-        | A.Preparing_dispatch | Dispatched_to_worker | Settled_pending_emit _ | Emitted _ ->
+        | A.Emitted (Action_confirmed {result_revision_digest}) ->
+            if result_revision_digest = pointer.revision_digest then Ok ()
+            else Error "the confirmed Add-on action has a different revision"
+        | A.Preparing_dispatch | Dispatched_to_worker
+        | Settled_pending_emit (Action_aborted _) | Emitted (Action_aborted _) ->
             Error "the Add-on chain has no confirmed output at this revision" in
       let* expected = A.make_action_completed_ref ~run_id:r.run_id ~installation_id:r.installation_id
         ~action_id:r.action_id ~revision_digest:pointer.revision_digest in

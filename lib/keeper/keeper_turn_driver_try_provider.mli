@@ -517,6 +517,8 @@ type try_provider_ctx =
   ; cache_system_prompt : bool
   ; checkpoint_sink : Agent_core.Agent.checkpoint_sink option
   ; checkpoint_progress : Keeper_checkpoint_progress.t
+  ; saved_tool_boundary_is_current : (turn:int -> bool) option
+  ; model_retry_failover : Agent_core.Agent.Advanced.model_retry_failover option
   ; context_injector : Agent_core.Hooks.context_injector option
   ; context : Agent_core.Context.t option
   ; enable_thinking : bool option

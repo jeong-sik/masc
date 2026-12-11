@@ -234,6 +234,21 @@ let test_retires_open_attempt_without_response () =
   check_retired fixture journal ~checkpoint_turn_count:1
 ;;
 
+let test_retires_open_retry_after_closed_failure () =
+  with_fixture @@ fun fixture ->
+  let journal =
+    write_journal fixture (fun root ->
+      let turn = scope_value (Scope.open_turn root ~ordinal:0) in
+      let first = scope_value (Scope.open_provider_attempt turn ~ordinal:0 (binding ())) in
+      scope_value
+        (Scope.close_provider_attempt first
+           (Event.Failed { kind = Event.Protocol_failure; detail = "stream ended"; data = None }));
+      ignore (scope_value (Scope.open_provider_attempt turn ~ordinal:1 (binding ()))
+              : Scope.provider_attempt))
+  in
+  check_retired fixture journal ~checkpoint_turn_count:0
+;;
+
 let test_retires_open_attempt_with_recorded_response () =
   with_fixture @@ fun fixture ->
   let journal =
@@ -337,6 +352,8 @@ let () =
     [ ( "retire"
       , [ test_case "open attempt without response" `Quick
             test_retires_open_attempt_without_response
+        ; test_case "open retry after closed failure" `Quick
+            test_retires_open_retry_after_closed_failure
         ; test_case "open attempt with recorded response" `Quick
             test_retires_open_attempt_with_recorded_response
         ; test_case "second call leaves the closed run" `Quick

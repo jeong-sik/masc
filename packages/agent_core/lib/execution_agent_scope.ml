@@ -417,38 +417,46 @@ let resume_provider_attempt (turn : turn) =
       List.filter_map
         (fun (child : Event.node Journal.event_record) ->
            match Event.node_kind child.value with
-           | Event.Provider_attempt _ -> Some (Event.node_id child.value)
+           | Event.Provider_attempt { ordinal; _ } ->
+             Some (ordinal, Event.node_id child.value, Event.seq child.event)
            | Event.Agent_run _
            | Event.Agent_turn _
            | Event.Output_block _
            | Event.Tool_invocation _
            | Event.Tool_attempt -> None)
         view.children
+      |> List.sort (fun (left, _, _) (right, _, _) -> Int.compare left right)
     in
-    (match providers with
-     | [] -> Ok Resume_provider_absent
-     | [ node ] ->
-       (match Writer.find_node turn.scope.writer node with
-        | Error error -> Error (Scope_unavailable error)
-        | Ok None -> Error (Resume_topology_mismatch "provider child disappeared")
-        | Ok (Some { status = Journal.Open; _ }) ->
-          Ok (Resume_provider_open { turn; node })
-        (* Idempotent completed boundary: a provider attempt already closed
-           [Succeeded] under a still-open turn is a crash inside [close_success]
-           between the provider close and the turn close. Its invocations are
-           settled (the journal rejects closing a node with open children), so the
-           caller finishes the interrupted turn close and surfaces the settled
-           outcome instead of aborting the root as Failed. *)
-        | Ok (Some { status = Journal.Closed { value = Event.Succeeded; _ }; _ }) ->
-          Ok (Resume_provider_settled { turn; node })
-        | Ok
-            (Some
-               { status = Journal.Closed { value = Event.Failed _ | Event.Cancelled _; _ }
-               ; _
-               }) ->
-          Error (Resume_topology_mismatch "requested provider attempt is already closed"))
-     | _ :: _ :: _ ->
-       Error (Resume_topology_mismatch "multiple provider attempts remain open"))
+    let rec resolve expected = function
+      | [] -> Ok Resume_provider_absent
+      | (ordinal, node, _) :: remaining ->
+        if ordinal <> expected then
+          Error (Resume_topology_mismatch "provider attempt ordinals are not consecutive")
+        else
+          match Writer.find_node turn.scope.writer node with
+          | Error error -> Error (Scope_unavailable error)
+          | Ok None -> Error (Resume_topology_mismatch "provider child disappeared")
+          | Ok (Some attempt) ->
+            match remaining, attempt.status with
+            | [], Journal.Open -> Ok (Resume_provider_open { turn; node })
+            | [], Journal.Closed { value = Event.Succeeded; _ } ->
+              (* The provider close can commit before the turn close. *)
+              Ok (Resume_provider_settled { turn; node })
+            | [], Journal.Closed { value = Event.Failed _ | Event.Cancelled _; _ } ->
+              Error (Resume_topology_mismatch "requested provider attempt is already closed")
+            | (_, _, next_opened) :: _, Journal.Closed { value = Event.Failed _; event } ->
+              (match attempt.materialized with
+               | Journal.Provider_attempt_state { response = None; _ }
+                 when attempt.children = [] && Event.seq event < next_opened ->
+                 resolve (expected + 1) remaining
+               | Journal.Provider_attempt_state _ | Journal.Agent_run_state
+               | Journal.Agent_turn_state | Journal.Output_block_state _
+               | Journal.Tool_invocation_state _ | Journal.Tool_attempt_state ->
+                 Error (Resume_topology_mismatch "previous provider attempt is not retryable"))
+            | _ :: _, (Journal.Open | Journal.Closed { value = Event.Succeeded | Event.Cancelled _; _ }) ->
+              Error (Resume_topology_mismatch "previous provider attempt did not close as failed")
+    in
+    resolve 0 providers
 ;;
 
 let open_invocation provider ~invocation ~tool_name ~input =

@@ -529,6 +529,7 @@ val run_named :
   ?checkpoint_sidecar:Yojson.Safe.t ->
   ?cache_system_prompt:bool ->
   ?checkpoint_sink:Agent_core.Agent.checkpoint_sink ->
+  ?saved_tool_boundary_is_current:(turn:int -> bool) ->
   ?context_injector:Agent_core.Hooks.context_injector ->
   ?context:Agent_core.Context.t ->
   ?terminal_effect_state:(unit -> Keeper_tools_agent_core.terminal_effect_state) ->
@@ -696,6 +697,15 @@ type attempt_inference_policy =
   }
 
 module For_testing : sig
+  val model_retry_same_account : Runtime_instance.t -> Runtime_instance.t -> bool
+
+  val model_retry_candidate_admitted :
+    tool_requirement:Keeper_required_tools.t ->
+    Runtime_instance.t -> Llm_provider.Provider_config.t -> bool
+
+  val model_retry_same_endpoint :
+    current:Llm_provider.Provider_config.t -> Llm_provider.Provider_config.t -> bool
+
   val official_client_turn_start :
     session_id:string option ->
     read_boundary:(unit -> Keeper_carried_front.turn_start) ->

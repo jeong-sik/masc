@@ -17,7 +17,7 @@ type t =
   ; cadence : Keeper_checkpoint_cadence.state
   ; clock : Mtime_clock.counter
   ; progress : Keeper_checkpoint_progress.t
-  ; mutable last_persisted : Agent_core.Checkpoint.t option
+  ; mutable last_persisted : (Agent_core.Agent.checkpoint_stage * Agent_core.Checkpoint.t) option
   ; mutable input_owner : input_owner
   ; working_context : Yojson.Safe.t option
   ; on_stage : (Agent_core.Agent.checkpoint_stage -> unit) option
@@ -40,7 +40,26 @@ let create ~base_path ~keeper_name ~session_dir ~trace_id ~turn_id ~turn_log
   }
 
 let progress t = t.progress
-let last_persisted t = t.last_persisted
+let last_persisted t = Option.map snd t.last_persisted
+
+let saved_tool_boundary_is_current t ~turn =
+  match t.last_persisted with
+  | Some ((After_tool_results_appended | After_context_injection), checkpoint)
+    when checkpoint.turn_count = turn ->
+    let module Store = Keeper_checkpoint_store in
+    (match Store.exact_snapshot_of_value ~expected_session_id:t.trace_id checkpoint with
+     | Error _ -> false
+     | Ok expected ->
+       match Store.load_agent_core_exact_snapshot ~session_dir:t.session_dir
+               ~session_id:(Keeper_id.Trace_id.to_string t.trace_id) with
+       | Error _ -> false
+       | Ok current ->
+         Keeper_checkpoint_ref.equal
+           (Store.exact_snapshot_reference expected)
+           (Store.exact_snapshot_reference current))
+  | Some ((After_assistant_collected | After_input_wait_changed
+          | After_rejected_response_dropped | After_tool_results_appended
+          | After_context_injection), _) | None -> false
 let elapsed_s t = Mtime.Span.to_float_ns (Mtime_clock.count t.clock) /. 1e9
 
 let observe_stop_reason t hooks =
@@ -113,7 +132,7 @@ let persist t ~stage ~stage_label checkpoint =
   | Ok (Keeper_checkpoint_store.Saved { checkpoint = stored; _ }) ->
       Keeper_turn_log_turn.note_open_save t.turn_log;
       Keeper_checkpoint_cadence.record_persisted t.cadence ~stage ~checkpoint ~now_s:(elapsed_s t);
-      t.last_persisted <- Some stored;
+      t.last_persisted <- Some (stage, stored);
       Keeper_checkpoint_progress.record_saved t.progress stage;
       Ok ()
   | Ok (Keeper_checkpoint_store.Stale_noop _) ->

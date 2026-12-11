@@ -1588,6 +1588,8 @@ let run_blocks_internal_in_scope
     ?(on_resume : (unit -> unit) option)
     ?(agent_ref : Agent_core.Agent.t option ref option)
     ?cooperative_yield_probe
+    ?allow_model_retry
+    ?model_retry_failover
     ~(execution_capture : execution_capture)
     ~(run_input : run_input)
     (goal_blocks : Agent_core.Types.content_block list)
@@ -1660,7 +1662,7 @@ let run_blocks_internal_in_scope
                 | New_input { blocks; metadata = input_metadata } ->
                   Agent_core.Agent.Advanced.run_blocks ~sw ?clock
                     ?execution_store:config.execution_store ?on_yield ?on_resume
-                    ~input_metadata ~api_strategy ~on_tool_boundary agent blocks
+                    ~input_metadata ?allow_model_retry ?model_retry_failover ~api_strategy ~on_tool_boundary agent blocks
                 | Continue_from_checkpoint ->
                   Agent_core.Agent.Advanced.continue ~sw ?clock
                     ?execution_store:config.execution_store ?on_yield ?on_resume
@@ -1704,6 +1706,8 @@ let run_blocks_internal_in_scope
                     ?on_yield
                     ?on_resume
                     ~input_metadata
+                    ?allow_model_retry
+                    ?model_retry_failover
                     ~api_strategy
                     ~on_tool_boundary
                     agent
@@ -1929,7 +1933,7 @@ let run_blocks_internal_in_scope
             typed_internal_error)))
 
 let run_blocks_internal ~sw ~net ~(config : config) ?agent_core_checkpoint ?on_event
-    ?on_yield ?on_resume ?agent_ref ?cooperative_yield_probe ~execution_capture
+    ?on_yield ?on_resume ?agent_ref ?cooperative_yield_probe ?allow_model_retry ?model_retry_failover ~execution_capture
     ~run_input goal_blocks =
   Runtime_response_identity_scope.with_scope ~actor:config.execution_actor
     ~runtime_id:(runtime_id_of_config config) ~provider_id:config.provider_cfg.provider_id
@@ -1939,7 +1943,7 @@ let run_blocks_internal ~sw ~net ~(config : config) ?agent_core_checkpoint ?on_e
         | Some hooks -> Agent_core.Hooks.compose ~outer:identity_hooks ~inner:hooks in
       let config = { config with hooks = Some hooks; tools = List.map wrap_tool config.tools } in
       run_blocks_internal_in_scope ~sw ~net ~config ?agent_core_checkpoint ?on_event
-        ?on_yield ?on_resume ?agent_ref ?cooperative_yield_probe ~execution_capture
+        ?on_yield ?on_resume ?agent_ref ?cooperative_yield_probe ?allow_model_retry ?model_retry_failover ~execution_capture
         ~run_input goal_blocks)
 
 let run_blocks
@@ -1952,6 +1956,8 @@ let run_blocks
     ?on_resume
     ?agent_ref
     ?cooperative_yield_probe
+    ?allow_model_retry
+    ?model_retry_failover
     ?(input_metadata = [])
     ~execution_capture
     goal_blocks
@@ -1966,6 +1972,8 @@ let run_blocks
     ?on_resume
     ?agent_ref
     ?cooperative_yield_probe
+    ?allow_model_retry
+    ?model_retry_failover
     ~execution_capture
     ~run_input:(New_input { blocks = goal_blocks; metadata = input_metadata })
     goal_blocks

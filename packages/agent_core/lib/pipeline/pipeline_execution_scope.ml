@@ -7,6 +7,7 @@ type turn_authority =
 type t =
   { turn : turn_authority
   ; mutable provider : Execution_agent_scope.provider_attempt option
+  ; mutable attempt_ordinal : int option
   }
 
 let core_error error = Error.Internal (Execution_agent_scope.error_to_string error)
@@ -34,14 +35,14 @@ type resumed =
 
 let open_turn scope ~ordinal =
   let+ turn = match scope with
-  | None -> Ok { turn = Transient ordinal; provider = None }
+  | None -> Ok { turn = Transient ordinal; provider = None; attempt_ordinal = Some 0 }
   | Some scope ->
     (match Execution_agent_scope.resume_turn scope ~ordinal with
      | Error error -> Error (core_error error)
-     | Ok (Resume_turn_open turn) -> Ok { turn = Durable turn; provider = None }
+     | Ok (Resume_turn_open turn) -> Ok { turn = Durable turn; provider = None; attempt_ordinal = Some 0 }
      | Ok Resume_turn_absent ->
        Execution_agent_scope.open_turn scope ~ordinal
-       |> Result.map (fun turn -> { turn = Durable turn; provider = None })
+       |> Result.map (fun turn -> { turn = Durable turn; provider = None; attempt_ordinal = Some 0 })
        |> Result.map_error core_error
      | Ok (Resume_turn_settled _) ->
        (* A fresh turn ordinal must not already be a settled boundary; a collision
@@ -83,7 +84,7 @@ let resume_current scope =
         | Ok (Resume_provider_settled provider) ->
           Ok (Settled (Open_turn { turn; provider }))
         | Ok (Resume_provider_open provider) ->
-          Ok (Active { turn = Durable turn; provider = Some provider })))
+          Ok (Active { turn = Durable turn; provider = Some provider; attempt_ordinal = None })))
 ;;
 
 let finalize_settled boundary =
@@ -114,12 +115,15 @@ let record_turn_ready t ~tool_names =
 ;;
 
 let before_provider_attempt t binding =
-  match t.turn with
-  | Transient _ -> Ok ()
-  | Durable turn ->
-    Execution_agent_scope.open_provider_attempt turn ~ordinal:0 binding
+  match t.turn, t.provider, t.attempt_ordinal with
+  | Transient _, _, _ -> Ok ()
+  | Durable turn, None, Some ordinal ->
+    Execution_agent_scope.open_provider_attempt turn ~ordinal binding
     |> Result.map (fun provider -> t.provider <- Some provider)
     |> Result.map_error core_error
+  | Durable _, Some _, _ | Durable _, None, None ->
+    Error (core_error (Execution_agent_scope.Resume_topology_mismatch
+                         "cannot open a provider attempt at this frontier"))
 ;;
 
 let provider (t : t) = t.provider
@@ -132,6 +136,23 @@ let record_provider_request_provenance (t : t) provenance =
     |> Result.map_error core_error
   | Transient _, Some _ ->
     Error (core_error Execution_agent_scope.Invocation_locator_mismatch)
+;;
+
+let close_provider_attempt_for_retry (t : t) ~provenance failure =
+  match t.turn, t.provider, t.attempt_ordinal with
+  | Durable _, Some provider, Some ordinal ->
+    let* () = record_provider_request_provenance t provenance in
+    let* () =
+      Execution_agent_scope.close_provider_attempt provider (Execution_event.Failed failure)
+      |> Result.map_error core_error
+    in
+    t.provider <- None;
+    t.attempt_ordinal <- Some (ordinal + 1);
+    Execution_context.flush_bus_observations ();
+    Ok ()
+  | Transient _, _, _ | Durable _, None, _ | Durable _, Some _, None ->
+    Error (core_error (Execution_agent_scope.Resume_topology_mismatch
+                         "retry requires a live durable provider attempt"))
 ;;
 
 let record_provider_response (t : t) response =

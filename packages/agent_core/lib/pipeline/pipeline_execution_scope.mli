@@ -43,6 +43,15 @@ val record_provider_request_provenance
   -> Llm_provider.Completion_outcome.request_provenance
   -> (unit, Error.t) result
 
+(** Record provenance and durably finish the active failed attempt. The
+    next [before_provider_attempt] can open its successor only after success.
+    Requires a durable open attempt in a fresh live pipeline. *)
+val close_provider_attempt_for_retry
+  :  t
+  -> provenance:Llm_provider.Completion_outcome.request_provenance
+  -> Execution_event.failure
+  -> (unit, Error.t) result
+
 (** Persist the canonical response after tool-name admission and before
     AfterTurn or checkpoint publication, together with what admission decided
     about it. History and recovery consume this same immutable record;

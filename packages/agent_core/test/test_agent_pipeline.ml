@@ -75,7 +75,10 @@ let make_agent
       ?tool_choice
       ?pre_dispatch_serialization_observer
       ?serialization_executor
+      ?project_input
       ?(native_streaming = false)
+      ?first_event_timeout_s
+      ?stream_idle_timeout_s
       ?(model_id = "mock-model")
       base_url
   =
@@ -103,13 +106,16 @@ let make_agent
   let options =
     { Agent.default_options with
       provider_config = Some provider_config
+    ; first_event_timeout_s
+    ; stream_idle_timeout_s
     ; hooks =
         (match hooks with
          | Some h -> h
          | None -> Hooks.empty)
     }
   in
-  Agent.create ~media_store:(Agent_core.History.Memory_store.create ())
+  let media_store = Agent_core.History.Memory_store.create () in
+  Agent.create ~media_store ?model_input_projection:(Option.map (fun f -> f media_store) project_input)
     ~net
     ~config
     ~tools
@@ -329,6 +335,129 @@ let test_agent_run_stream () =
     | Error e -> fail (Error.to_string e)
   with
   | Exit -> ()
+;;
+
+let test_model_round_retry ?(partial = false) ?(failover = false) ~allowed () =
+  Eio_main.run @@ fun env ->
+  try
+    Eio.Switch.run @@ fun sw ->
+    let runtime =
+      match Agent.create_execution_runtime ~sw ~domain_mgr:env#domain_mgr ~domain_count:1 with
+      | Ok runtime -> runtime
+      | Error error -> fail (Error.to_string error)
+    in
+    let dir_name = Filename.temp_file "agent-round-retry-" "" in
+    Sys.remove dir_name;
+    Unix.mkdir dir_name 0o700;
+    let dir = Eio.Path.(env#fs / dir_name) in
+    Eio.Switch.on_release sw (fun () -> Eio.Path.rmtree dir);
+    let execution_store = Agent.execution_store ~runtime ~dir () in
+    let bodies = ref [] in
+    let paths = ref [] in
+    let headers = Cohttp.Header.of_list [ "content-type", "text/event-stream" ] in
+    let handler _conn req body =
+      let body = Eio.Buf_read.(of_flow ~max_size:max_int body |> take_all) in
+      bodies := body :: !bodies;
+      paths := Cohttp.Request.resource req :: !paths;
+      if partial && List.length !bodies = 2 then
+        let prefix = Eio.Flow.string_source
+          "data: {\"id\":\"partial\",\"model\":\"mock\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"published\"},\"finish_reason\":null}]}\n\n"
+        in
+        let module Source = struct
+          type t = unit
+          let read_methods = []
+          let single_read () buf =
+            match Eio.Flow.single_read prefix buf with
+            | count -> count
+            | exception End_of_file -> Eio.Time.sleep env#clock 1.; raise End_of_file
+        end in
+        let body = Eio.Resource.T ((), Eio.Flow.Pi.source (module Source)) in
+        Cohttp_eio.Server.respond ~status:`OK ~headers ~body ()
+      else
+      let response =
+        match List.length !bodies with
+        | (1 | 4) as index when index = 1 || failover ->
+          Printf.sprintf {|data: {"id":"tool-round","model":"mock","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_retry_%d","type":"function","function":{"name":"lookup","arguments":"{}"}}]},"finish_reason":null}]}
+
+data: {"id":"tool-round","model":"mock","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+
+|} index
+        | (2 | 3) as index when index = 2 || failover ->
+          Eio.Time.sleep env#clock 1.;
+          openai_sse "too late"
+        | _ -> openai_sse "recovered"
+      in
+      Cohttp_eio.Server.respond_string ~status:`OK ~headers ~body:response ()
+    in
+    let socket = Eio.Net.listen env#net ~sw ~backlog:8 ~reuse_addr:true
+        (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0)) in
+    let port = match Eio.Net.listening_addr socket with
+      | `Tcp (_, port) -> port
+      | `Unix _ -> fail "expected a TCP socket" in
+    let server = Cohttp_eio.Server.make ~callback:handler () in
+    Eio.Fiber.fork ~sw (fun () -> Cohttp_eio.Server.run socket server ~on_error:(fun _ -> ()));
+    let executions = ref 0 in
+    let tool = Tool.create ~name:"lookup" ~description:"Read a value" ~parameters:[]
+        (fun _ ->
+           incr executions;
+           Ok { Types.content = "saved-tool-result"; content_blocks = None; _meta = None }) in
+    let project_input media_store messages =
+      Agent_core.History.to_wire_messages media_store messages
+      |> Result.map_error (fun error -> Error.Media error)
+      |> Result.map (fun wire ->
+        let input = Agent.one_request wire in
+        { input with narrower = [fun _ -> fail "transient retry used an overflow projection"] })
+    in
+    let agent = make_agent ~net:env#net ~tools:[tool] ~native_streaming:true ~project_input
+        ~first_event_timeout_s:0.25 ~stream_idle_timeout_s:0.25 (Printf.sprintf "http://127.0.0.1:%d" port) in
+    let selected = ref None in
+    let model_retry_failover : Agent.Advanced.model_retry_failover option =
+      if failover then Some {
+        active_provider = (fun () -> !selected);
+        next_provider = (fun ~current ~messages:_ ~tool_names:_ ->
+          Some { current with request_path = "/fallback" });
+        select_provider = (fun provider -> selected := Some provider);
+      } else None
+    in
+    let approvals = ref 0 in
+    let partial_seen = ref false in
+    let on_event = function
+      | Types.ContentBlockDelta { delta = TextDelta "published"; _ } ->
+        partial_seen := true
+      | _ -> ()
+    in
+    (match Agent.Advanced.run_blocks ~sw ~clock:env#clock ~execution_store
+        ~api_strategy:(Agent.Stream { on_event; on_telemetry = None })
+        ~on_tool_boundary:(fun _ -> Agent.Advanced.Continue)
+        ~allow_model_retry:(fun ~turn:_ -> incr approvals; allowed)
+        ?model_retry_failover
+        agent [Types.Text "read the value"] with
+     | Ok (Agent.Advanced.Completed {response; _}) when allowed ->
+       check string "final response" "recovered" (extract_text response)
+     | Error (Error.Provider (Llm_provider.Error.Timeout
+         {timeout_phase = Some (Stream_idle _); _})) when partial -> ()
+     | Error (Error.Provider (Llm_provider.Error.Timeout
+         {timeout_phase = Some First_token; _})) when not allowed -> ()
+     | Ok _ -> fail "unexpected completion"
+     | Error error -> fail (Error.to_string error));
+    check bool "partial text observed by stream consumer" partial !partial_seen;
+    check int "tool execution count" (if failover then 2 else 1) !executions;
+    check int "retry approval count" (if partial then 0 else if failover then 2 else 1) !approvals;
+    (match List.rev !bodies with
+     | [_; failed; replay; fallback; _] when failover ->
+       check string "first replay" failed replay;
+       check string "fallback request" failed fallback;
+       check (list string) "fallback endpoint" ["/v1/chat/completions"; "/v1/chat/completions";
+         "/v1/chat/completions"; "/fallback"; "/fallback"] (List.rev !paths);
+       check bool "fallback selected" true (Option.is_some !selected)
+     | [_; failed; replay] when allowed ->
+       check string "tool result request replayed byte for byte" failed replay
+     | [_; _] when partial || not allowed -> ()
+     | requests -> failf "unexpected HTTP request count: %d" (List.length requests));
+    Eio.Switch.fail sw Exit
+  with Exit -> ()
 ;;
 
 let check_pre_dispatch_serialization ~label ~body observations =
@@ -1075,6 +1204,14 @@ let () =
         ] )
     ; ( "streaming"
       , [ test_case "run_stream" `Quick test_agent_run_stream
+        ; test_case "model round retry reuses tool results" `Quick
+            (test_model_round_retry ~allowed:true)
+        ; test_case "model round retry stops when checkpoint is refused" `Quick
+            (test_model_round_retry ~allowed:false)
+        ; test_case "model round retry stops after published text" `Quick
+            (test_model_round_retry ~partial:true ~allowed:true)
+        ; test_case "model round retry sends frozen input to next host candidate" `Quick
+            (test_model_round_retry ~failover:true ~allowed:true)
         ; test_case
             "run_stream pre-dispatch serialization observer"
             `Quick

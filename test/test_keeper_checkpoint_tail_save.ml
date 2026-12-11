@@ -362,9 +362,64 @@ let test_an_unencodable_tail_is_saved_as_its_recovery_copy () =
         (input_of_last saved.messages)
     | _ -> fail "the save or the whole load did not answer")
 
+let test_model_retry_checks_canonical_tool_boundary () =
+  with_session (fun session_dir ->
+    let module Checkpoints = Keeper_turn_checkpoint in
+    let base_path = Filename.dirname session_dir in
+    let trace_id = Keeper_id.Trace_id.of_string session_id |> Result.get_ok in
+    let place : Keeper_turn_log_recorder.place =
+      { keepers_dir = base_path; base_path; keeper_name = keeper; session_dir; session_id }
+    in
+    let turn_ref = Ids.Turn_ref.make ~trace_id:session_id ~absolute_turn:1 in
+    Keeper_turn_log_turn.around ~place ~turn_ref ~runtime:"test-model"
+      ~task:Keeper_turn_log.No_task ~stimuli:[] ~succeeded:(fun () -> true)
+      (fun turn_log ->
+        let owner =
+          Checkpoints.create ~base_path ~keeper_name:keeper ~session_dir ~trace_id
+            ~turn_id:1 ~turn_log ~source:Checkpoints.Native_continuation ~working_context:None ()
+        in
+        let allowed = Checkpoints.saved_tool_boundary_is_current owner in
+        let save stage messages =
+          let snapshot : Agent_core.Agent.checkpoint_snapshot =
+            { stage; checkpoint = checkpoint ~turn_count:1 messages; turn = 1; timestamp = 0.0 }
+          in
+          match Checkpoints.sink owner snapshot with
+          | Ok () -> ()
+          | Error detail -> fail detail
+        in
+        let call =
+          { (message Assistant "") with content =
+              [ ToolUse { id = "lookup-1"; name = "lookup"; input = `Assoc [] } ] }
+        in
+        let tool_result =
+          { (message Tool "") with tool_call_id = Some "lookup-1"; content =
+              [ ToolResult { tool_use_id = "lookup-1"; content = "tool result"
+                           ; outcome = Tool_succeeded; json = None; content_blocks = None } ] }
+        in
+        let round = [message User "look up a value"; call] in
+        check bool "before any save" false (allowed ~turn:1);
+        save After_assistant_collected round;
+        check bool "after the assistant save" false (allowed ~turn:1);
+        save After_tool_results_appended (round @ [tool_result]);
+        check bool "after the matching tool result save" true (allowed ~turn:1);
+        check bool "wrong model turn" false (allowed ~turn:2);
+        let path = canonical_path session_dir in
+        let original = In_channel.with_open_bin path In_channel.input_all in
+        let write contents =
+          Out_channel.with_open_bin path (fun channel -> output_string channel contents)
+        in
+        Fun.protect ~finally:(fun () -> write original) (fun () ->
+          write "{";
+          check bool "head unreadable" false (allowed ~turn:1));
+        save_other ~session_dir ~turn_count:2 (round @ turn_messages "another writer");
+        check bool "head advanced" false (allowed ~turn:1)))
+
 let () =
   run "keeper checkpoint tail save"
-    [ ( "saving a tail"
+    [ ( "model retry"
+      , [ test_case "needs the current persisted tool boundary" `Quick
+            test_model_retry_checks_canonical_tool_boundary ] )
+    ; ( "saving a tail"
       , [ test_case "a tail saved onto its head keeps the messages before it" `Quick
             test_a_tail_saved_onto_its_head_keeps_the_messages_before_it
         ; test_case "a tail saved after another writer keeps the messages before its base" `Quick

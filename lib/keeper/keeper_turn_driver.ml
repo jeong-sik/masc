@@ -485,6 +485,30 @@ let runtime_path_rest ~now (runtime : Runtime_instance.t) =
   | Some _ | None -> Path_serving
 ;;
 
+let model_retry_same_account (current : Runtime_instance.t) (candidate : Runtime_instance.t) =
+  String.equal current.provider.id candidate.provider.id
+  && Runtime_execution.provider_account_id current.execution
+     = Runtime_execution.provider_account_id candidate.execution
+  && Runtime_quota_window.scope_equal
+       (Runtime_instance.quota_scope_of_runtime current)
+       (Runtime_instance.quota_scope_of_runtime candidate)
+;;
+
+let model_retry_same_endpoint
+    ~(current : Llm_provider.Provider_config.t)
+    (candidate : Llm_provider.Provider_config.t) =
+  candidate.kind = current.kind
+  && String.equal candidate.base_url current.base_url
+  && String.equal candidate.request_path current.request_path
+;;
+
+let model_retry_candidate_admitted ~tool_requirement (candidate : Runtime_instance.t) config =
+  match Runtime_instance.validate_dispatch_credential ~provider_config:config candidate,
+        Keeper_required_tools.check_provider tool_requirement ~runtime_id:candidate.id config with
+  | Ok (), Ok () -> true
+  | Error _, _ | _, Error _ -> false
+;;
+
 (* [runtime_path_rest] of the runtime the table resolves [runtime_id] to. An
    id the table cannot resolve is no evidence of a rest. *)
 let path_rest ~now runtime_id =
@@ -2018,6 +2042,7 @@ let run_named
     ?checkpoint_sidecar
     ?(cache_system_prompt = false)
     ?checkpoint_sink
+    ?saved_tool_boundary_is_current
     ?context_injector
     ?context
     ?(terminal_effect_state = fun () -> Keeper_tools_agent_core.Terminal_effect_open)
@@ -3629,6 +3654,72 @@ let run_named
                    (fun observe -> observe ~runtime_id ~body_bytes ~serialized ~projected_messages)
                    on_request_wire_observation)
           in
+          let selected_retry_runtime = ref None in
+          let selected_retry_provider = ref None in
+          let model_retry_failover : Agent_core.Agent.Advanced.model_retry_failover option =
+            match saved_tool_boundary_is_current, provider_config_transform, output_contract with
+            | Some _, None, Provider_default ->
+              let rec portable = function
+                | Llm_provider.Types.Text _ | ToolUse _ -> true
+                | ToolResult { content_blocks; _ } ->
+                  Option.fold ~none:true ~some:(List.for_all portable) content_blocks
+                | Thinking _ | ReasoningDetails _ | RedactedThinking _ | ToolReference _
+                | Image _ | Audio _ | Document _ -> false
+              in
+              let pending = ref None in
+              let next_provider ~(current : Llm_provider.Provider_config.t) ~messages ~tool_names =
+                if Option.is_some !pending
+                   || not (List.for_all
+                       (fun (message : Llm_provider.Types.message) ->
+                         List.for_all portable message.content)
+                       messages)
+                then None
+                else
+                  List.find_map (function
+                    | Missing_runtime _ -> None
+                    | Resolved_runtime next ->
+                      if List.mem next.id !attempted_runtime_ids
+                         || not (model_retry_same_account runtime next)
+                      then None
+                      else
+                        match runtime_path_rest ~now:(Unix.gettimeofday ()) next, next.execution with
+                        | Path_serving, Runtime_execution.Agent_core next_sealed ->
+                          (match Keeper_turn_account.authorize_api
+                              (account_request walk_owner ~runtime_id:next.id) next_sealed with
+                           | Ok config when model_retry_same_endpoint ~current config
+                                            && (tool_names = []
+                                                || Option.fold ~none:false
+                                                   ~some:(fun (caps : Llm_provider.Capabilities.capabilities) ->
+                                                     caps.supports_tools)
+                                                   (Llm_provider.Provider_config.capabilities_for_config_model config))
+                                            && model_retry_candidate_admitted ~tool_requirement next config ->
+                                pending := Some next;
+                                Some { current with
+                                  model_id = config.model_id;
+                                  max_context = config.max_context;
+                                  model_capabilities_override = config.model_capabilities_override;
+                                  model_anthropic_thinking_control_override =
+                                    config.model_anthropic_thinking_control_override;
+                                  api_key = config.api_key;
+                                  auth_scheme = config.auth_scheme;
+                                  credential_source = config.credential_source;
+                                  headers = config.headers;
+                                }
+                           | Ok _ | Error _ -> None)
+                        | Path_resting _, _
+                        | Path_serving, (Runtime_execution.Codex_app_server _
+                          | Runtime_execution.Claude_code _ | Runtime_execution.Acp _) -> None)
+                    attempt_candidates
+              in
+              Some {
+                active_provider = (fun () -> !selected_retry_provider);
+                next_provider;
+                select_provider = (fun provider ->
+                  selected_retry_provider := Some provider;
+                  selected_retry_runtime := !pending);
+              }
+            | (None, _, _ | Some _, Some _, _ | Some _, None, Tool_verdict) -> None
+          in
           let try_provider_ctx : Keeper_turn_driver_try_provider.try_provider_ctx =
             { runtime_id = attempt_runtime_id
             ; input_runtime = Some runtime
@@ -3751,6 +3842,8 @@ let run_named
                   (Keeper_attempt_checkpoint.canonical_sink ~projection:replay_prefix_projection)
                   checkpoint_sink
             ; checkpoint_progress
+            ; saved_tool_boundary_is_current
+            ; model_retry_failover
             ; context_injector
             ; context
             ; enable_thinking = inference_policy.attempt_enable_thinking
@@ -3852,7 +3945,8 @@ let run_named
               ~provider:runtime.provider.id
               turn_result
           in
-          ( selected_runtime_result runtime ~lane_attempt_index:idx turn_result
+          let answered_runtime = Option.value !selected_retry_runtime ~default:runtime in
+          ( selected_runtime_result answered_runtime ~lane_attempt_index:idx turn_result
           , checkpoint_after
           , fence_if_streamed_user_text Keeper_provider_attempt_effect.No_effect_observed
           , provider_attempt_dispatch ~request_serialized:!request_serialized
@@ -3862,6 +3956,10 @@ let run_named
 
 
 module For_testing = struct
+  let model_retry_same_account = model_retry_same_account
+  let model_retry_same_endpoint = model_retry_same_endpoint
+  let model_retry_candidate_admitted = model_retry_candidate_admitted
+
   let official_client_turn_start = official_client_turn_start
 
   let run_result_answered = run_result_answered

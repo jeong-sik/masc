@@ -38,8 +38,9 @@ type plan_route =
   | Planned_in_full of full_plan_reason
   | Planned_after_base of full_plan_reason
 
-(** [no_stored_head], [no_proof], [not_proven], [objects_absent],
-    [rewrites_closed_turns], [unencodable] or [unreadable]. *)
+(** [no_stored_head], [no_proof], [not_proven], [not_at_base],
+    [objects_absent], [rewrites_closed_turns], [unencodable] or
+    [unreadable]. *)
 val full_plan_reason_label : full_plan_reason -> string
 
 (** [onto_head], or [full:] or [after_base:] followed by

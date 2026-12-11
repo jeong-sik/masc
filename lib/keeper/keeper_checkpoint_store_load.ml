@@ -13,11 +13,14 @@ type read_use =
       }
 
 (* A checkpoint read from a closed-turn boundary to its end: its messages
-   follow the stored head's first [base.base_messages]. *)
+   follow the stored head's first [base.base_messages]. Only a read makes
+   one, so the base is always where the stored head ended a closed turn. *)
 type tail =
   { checkpoint : Agent_core.Checkpoint.t
   ; base : Objects.tail_base
   }
+
+let tail_with_checkpoint (tail : tail) checkpoint = { tail with checkpoint }
 
 (* A proof names the head the load parsed. It is kept only when the file had
    the same identity before and after the read, as for the summary. A save
@@ -74,20 +77,19 @@ let load_agent_core_as ~read_use ~(session_dir : string) ~(session_id : string) 
       (match decoded with
        | Error e -> Error (classify_objects_error e)
        | Ok (head, ckpt, proven) ->
-         (* A tail read every object the head names but the bundles of its
-            turns before the base. Those are looked for in the session, as a
-            save does for a head this process only parsed, so a head with one
-            missing is not marked seen. *)
+         (* A tail read leaves the bundles before its base unread, in the
+            head's turns and in its segments alike. The head's objects are
+            seen only when this process saw them already, writing or
+            loading this same file; objects are never removed while a head
+            names them. Otherwise the next save looks for them, as for a
+            head this process only parsed. *)
          let objects =
            match read_use with
            | Read_only | Read_for_save _ -> Objects_seen
            | Read_tail_for_save _ ->
-             if List.for_all
-                  (fun (turn : Objects.turn) ->
-                     Keeper_checkpoint_object_store.present ~session_dir turn.bundle)
-                  head.Objects.history.turns
-             then Objects_seen
-             else Objects_unchecked
+             (match cached_summary ~canonical_path:path with
+              | Some summary -> summary.summary_objects
+              | None -> Objects_unchecked)
          in
          publish_summary_after_parse ~canonical_path:path ~identity_before ~objects head;
          Option.iter

@@ -41,11 +41,15 @@ val load_agent_core_for_save :
   result
 
 (** A checkpoint read from a closed-turn boundary to its end. Its messages
-    follow the stored head's first [base.base_messages]. *)
-type tail =
+    follow the stored head's first [base.base_messages]. Only
+    {!load_agent_core_tail_for_save} makes one. *)
+type tail = private
   { checkpoint : Agent_core.Checkpoint.t
   ; base : Agent_core.Checkpoint_objects.tail_base
   }
+
+(** [tail] with [checkpoint] in place of its checkpoint, at the same base. *)
+val tail_with_checkpoint : tail -> Agent_core.Checkpoint.t -> tail
 
 val load_agent_core_tail_for_save :
   keeper_name:string ->

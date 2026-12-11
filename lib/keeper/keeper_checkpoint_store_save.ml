@@ -124,6 +124,22 @@ let plan_after_base ~session_dir ~onto ~absent ~(base : Objects.tail_base) ~boun
   | Error ((Objects.After_base_refused _ | Objects.After_base_unreadable _) as error) ->
     not_planned error
 
+(* Whether a save of a checkpoint that starts at [base] plans onto
+   [proof]. A whole checkpoint does, and [Objects.plan_onto] refuses it when
+   it does not begin with the proof's messages. A tail does only onto a
+   proof of its own base. The store keeps one proof per file, and a whole
+   load or save after the tail's read replaces the tail's proof. Planned
+   onto a whole proof, the tail's first message would stand for message 0,
+   and over a head of one closed turn the plan would write the tail
+   alone. *)
+let plans_onto ~base proof =
+  match base with
+  | None -> true
+  | Some (base : Objects.tail_base) ->
+    let proven = Objects.proof_base proof in
+    proven.base_messages = base.base_messages
+    && String.equal (proven.base_chain :> string) (base.base_chain :> string)
+
 let validate_and_plan_on_pool ~session_dir ~proof ~previous ~absent ~boundary ~base ckpt =
   offload_checkpoint_save_cpu (fun () ->
     match Keeper_transcript_unit.validate ckpt.Agent_core.Checkpoint.messages with
@@ -141,7 +157,7 @@ let validate_and_plan_on_pool ~session_dir ~proof ~previous ~absent ~boundary ~b
         | Some (_ : Objects.tail_base), None -> Plan_tail_not_placed Tail_without_stored_head
       in
       (match previous, proof with
-       | Some onto, Some proof ->
+       | Some onto, Some proof when plans_onto ~base proof ->
          (match
             Objects.plan_onto
               ~read_object:(Keeper_checkpoint_object_store.read ~session_dir)
@@ -151,6 +167,7 @@ let validate_and_plan_on_pool ~session_dir ~proof ~previous ~absent ~boundary ~b
           | Error (Objects.Onto_refused refusal) -> in_full (Onto_refused refusal)
           | Error (Objects.Onto_unencodable _) -> in_full Onto_unencodable
           | Error (Objects.Onto_unreadable _) -> in_full Onto_unreadable)
+       | Some _, Some (_ : Objects.proof) -> in_full (Onto_refused Objects.Onto_not_at_base)
        | Some _, None -> in_full No_proof
        | None, (Some _ | None) -> in_full No_stored_head))
 

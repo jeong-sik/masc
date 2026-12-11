@@ -1,8 +1,8 @@
 (** A Keeper turn that reads only the tail of its checkpoint saves it back
     without losing the messages before the tail: onto the stored head from
-    the tail's proof, or after the tail's base when the head moved or no
-    proof is kept. A head that no longer ends a closed turn at the base, a
-    missing head, or a missing bundle before the base fails the save and
+    a proof of the tail's base, or after the tail's base otherwise. A head
+    that no longer ends a closed turn at the base, a missing head, a missing
+    object before the base, or an unreadable segment fails the save and
     leaves the file as it was. *)
 
 open Alcotest
@@ -100,19 +100,34 @@ let outcome_to_string = function
   | Ok (Store.Stale_noop _) -> "a stale no-op"
   | Error error -> "refused: " ^ error
 
-(* The Keeper's first [count] turns, each saved whole as it closes. Closed
-   turns end at messages 2, 4, ... [2 * count]. *)
+(* The Keeper's turns, one message list for the whole test. A proof holds
+   the messages it covers by identity, as a Keeper's memory holds them from
+   one turn to the next, so each turn's save takes its prefix of this list. A
+   list made again for each save would hold other values, and each save
+   would rewrite the last closed turn instead of closing a new one. *)
+let keeper_turns = turns 70
+
+(* The Keeper's turn [turn_count], saved whole as it closes. *)
+let save_turn ~session_dir turn_count =
+  match
+    Store.save_agent_core_for_keeper ~keeper_name:keeper ~session_dir
+      ~history_retained:(history_retained ()) ~boundary:Objects.Turn_closes
+      (checkpoint ~turn_count
+         (List.filteri (fun index (_ : Agent_core.Types.message) -> index < 2 * turn_count) keeper_turns))
+  with
+  | Ok (Store.Saved _) -> ()
+  | other -> failf "turn %d's whole save was %s" turn_count (outcome_to_string other)
+
+(* The Keeper's first [count] turns. Closed turns end at messages 2, 4, ...
+   [2 * count]; from 64 of them on, the first 64 are in a segment. *)
 let save_turns ~session_dir count =
-  List.iter
-    (fun turn_count ->
-       match
-         Store.save_agent_core_for_keeper ~keeper_name:keeper ~session_dir
-           ~history_retained:(history_retained ()) ~boundary:Objects.Turn_closes
-           (checkpoint ~turn_count (turns turn_count))
-       with
-       | Ok (Store.Saved _) -> ()
-       | other -> failf "turn %d's whole save was %s" turn_count (outcome_to_string other))
-    (List.init count (fun index -> index + 1))
+  List.iter (save_turn ~session_dir) (List.init count (fun index -> index + 1))
+
+let read_head session_dir =
+  let bytes = In_channel.with_open_bin (canonical_path session_dir) In_channel.input_all in
+  match Objects.head_of_string bytes with
+  | Ok head -> bytes, head
+  | Error error -> fail (Objects.load_error_to_string error)
 
 (* Another writer's save of [messages] in place of the Keeper's. *)
 let save_other ~session_dir ~turn_count messages =
@@ -128,15 +143,15 @@ let load_tail ~session_dir ~from =
   | Ok tail -> tail
   | Error error -> failf "the tail from %d: %s" from (Store.checkpoint_load_error_to_string error)
 
-(* The tail with one more turn, as the Keeper's next turn leaves it. *)
-let with_turn (tail : Store.tail) label =
-  { tail with
-    Store.checkpoint =
-      { tail.checkpoint with
-        messages = tail.checkpoint.messages @ turn_messages label
-      ; turn_count = tail.checkpoint.turn_count + 1
-      }
-  }
+(* The tail with [messages] more, as the Keeper's next turn leaves it. *)
+let with_messages (tail : Store.tail) messages =
+  Store.tail_with_checkpoint tail
+    { tail.checkpoint with
+      messages = tail.checkpoint.messages @ messages
+    ; turn_count = tail.checkpoint.turn_count + 1
+    }
+
+let with_turn tail label = with_messages tail (turn_messages label)
 
 let save_tail ~session_dir tail =
   Store.save_agent_core_tail_for_keeper ~keeper_name:keeper ~session_dir
@@ -219,41 +234,113 @@ let test_a_tail_whose_base_is_gone_from_the_head_is_refused () =
       (stored_bodies ~session_dir))
 
 (* With no head stored, a tail past message 0 has nothing to follow. A tail
-   from message 0 holds every message and is saved. *)
+   from message 0 holds every message and is saved. Both tails were read
+   from another session directory holding the same session. *)
 let test_a_tail_without_a_stored_head_is_saved_only_from_message_0 () =
   with_session (fun session_dir ->
-    let tail ~base_messages =
-      { Store.checkpoint = checkpoint ~turn_count:1 (turn_messages "first")
-      ; base = { Objects.base_messages; base_chain = Objects.chain_start }
-      }
-    in
+    save_turns ~session_dir 5;
+    let past_0 = with_turn (load_tail ~session_dir ~from:6) "turn 5" in
+    let from_0 = with_turn (load_tail ~session_dir ~from:0) "turn 5" in
+    check int "the second tail starts at message 0" 0 from_0.base.base_messages;
+    let empty_dir = Filename.concat (Filename.dirname session_dir) "empty" in
+    Unix.mkdir empty_dir 0o700;
     check_refused "a tail from message 6" "checkpoint tail has no stored head to follow"
-      (save_tail ~session_dir (tail ~base_messages:6));
-    check bool "no head was written" false (Sys.file_exists (canonical_path session_dir));
-    check_saved "a tail from message 0" "full:no_stored_head" (save_tail ~session_dir (tail ~base_messages:0));
-    check (list string) "the files hold it" (bodies (turn_messages "first")) (stored_bodies ~session_dir))
+      (save_tail ~session_dir:empty_dir past_0);
+    check bool "no head was written" false (Sys.file_exists (canonical_path empty_dir));
+    check_saved "a tail from message 0" "full:no_stored_head" (save_tail ~session_dir:empty_dir from_0);
+    check (list string) "the files hold it" (bodies (turns 6)) (stored_bodies ~session_dir:empty_dir))
 
-(* A tail read does not read the bundles of the turns before its base. One
-   of them is missing from the session, so the read does not mark the head's
-   objects seen, and the save that would name it again fails. *)
-let test_a_tail_over_a_missing_bundle_before_its_base_is_refused () =
+(* A whole load for a save after the tail's read keeps a proof of message 0
+   in place of the tail's. The head has one closed turn, so a plan of the
+   tail onto that proof would write the tail alone; the save goes after the
+   tail's base instead and keeps the closed turn. *)
+let test_a_tail_is_not_planned_onto_a_proof_of_another_base () =
+  with_session (fun session_dir ->
+    save_turns ~session_dir 1;
+    let tail = load_tail ~session_dir ~from:2 in
+    (match Store.load_agent_core_for_save ~keeper_name:keeper ~session_dir ~session_id with
+     | Ok (_ : Agent_core.Checkpoint.t) -> ()
+     | Error error -> failf "the whole load: %s" (Store.checkpoint_load_error_to_string error));
+    check_saved "the tail's save" "after_base:not_at_base" (save_tail ~session_dir (with_turn tail "turn 1"));
+    check (list string) "the files hold the closed turn and the tail's" (bodies (turns 2))
+      (stored_bodies ~session_dir))
+
+(* A tail read does not read the objects before its base. Over a head this
+   process has not seen, one missing there is looked for at the save, which
+   fails instead of naming it again. With 5 turns the missing bundle is a
+   head turn's; with 70 it is in the segment. *)
+let missing_bundle_before_the_base ~turn_count ~from () =
+  with_session (fun session_dir ->
+    save_turn ~session_dir 1;
+    let first_bundle =
+      match (snd (read_head session_dir)).history.turns with
+      | turn :: _ -> turn.bundle
+      | [] -> fail "the first saved turn left no closed turn in the head"
+    in
+    List.iter (save_turn ~session_dir) (List.init (turn_count - 1) (fun index -> index + 2));
+    let bytes, head = read_head session_dir in
+    check bool "the head names a segment exactly when it has 64 closed turns" (turn_count >= 64)
+      (Option.is_some head.history.segment);
+    Unix.unlink (Keeper_checkpoint_object_store.path ~session_dir first_bundle);
+    (* The same bytes in a file this process has not read. *)
+    (match Fs_compat.save_file_atomic (canonical_path session_dir) bytes with
+     | Ok () -> ()
+     | Error detail -> fail detail);
+    let tail = load_tail ~session_dir ~from in
+    check_refused "the tail's save" (after_base_refused Objects.Base_objects_absent)
+      (save_tail ~session_dir (with_turn tail "the next turn"));
+    check string "the head is the one before the save" bytes (fst (read_head session_dir)))
+
+(* The segment the stored head ends with is gone after the tail's read. The
+   save, planned after the base without a proof, cannot read the head and
+   fails. *)
+let test_a_tail_over_an_unreadable_segment_is_refused () =
+  with_session (fun session_dir ->
+    save_turns ~session_dir 70;
+    let tail = load_tail ~session_dir ~from:136 in
+    let bytes, head = read_head session_dir in
+    let last_segment =
+      match head.history.segment with
+      | Some segment -> segment.segment
+      | None -> fail "70 saved turns left no segment"
+    in
+    Store.forget_turn_proofs ~session_root:(Filename.dirname session_dir) ~keeper_name:keeper;
+    Unix.unlink (Keeper_checkpoint_object_store.path ~session_dir last_segment);
+    let outcome = outcome_to_string (save_tail ~session_dir (with_turn tail "turn 70")) in
+    check bool
+      ("the tail's save names the unreadable head, not " ^ outcome)
+      true
+      (String.starts_with ~prefix:"refused: existing checkpoint unreadable: " outcome);
+    check string "the head is the one before the save" bytes (fst (read_head session_dir)))
+
+(* A tool call whose input repeats a key cannot be encoded. The tail's save
+   drops it and stores the copy, after the tail's base, as a whole save does
+   (#31677). *)
+let test_an_unencodable_tail_is_saved_as_its_recovery_copy () =
   with_session (fun session_dir ->
     save_turns ~session_dir 5;
-    let first_bundle =
-      match Objects.head_of_string (In_channel.with_open_bin (canonical_path session_dir) In_channel.input_all) with
-      | Error error -> fail (Objects.load_error_to_string error)
-      | Ok head ->
-        (match head.history.turns with
-         | turn :: _ -> turn.bundle
-         | [] -> fail "five saved turns left no closed turn in the head")
-    in
-    Unix.unlink (Keeper_checkpoint_object_store.path ~session_dir first_bundle);
     let tail = load_tail ~session_dir ~from:6 in
-    let head_before = In_channel.with_open_bin (canonical_path session_dir) In_channel.input_all in
-    check_refused "the tail's save" (after_base_refused Objects.Base_objects_absent)
-      (save_tail ~session_dir (with_turn tail "turn 5"));
-    check string "the head is the one before the save" head_before
-      (In_channel.with_open_bin (canonical_path session_dir) In_channel.input_all))
+    let call =
+      Agent_core.Types.
+        { origin = Llm_provider.Types.Conversation
+        ; role = Assistant
+        ; content =
+            [ ToolUse
+                { id = "call-1"
+                ; name = "Execute"
+                ; input = `Assoc [ ("cmd", `String "a"); ("cmd", `String "b") ]
+                }
+            ]
+        ; name = None
+        ; tool_call_id = None
+        ; metadata = []
+        }
+    in
+    check_saved "the tail's save" "after_base:unencodable"
+      (save_tail ~session_dir (with_messages tail [ message Agent_core.Types.User "run it"; call ]));
+    check (list string) "the files hold the turns before the base, the tail's and the call"
+      (bodies (turns 5) @ [ "run it"; "<not one text block>" ])
+      (stored_bodies ~session_dir))
 
 let () =
   run "keeper checkpoint tail save"
@@ -270,7 +357,15 @@ let () =
             test_a_tail_whose_base_is_gone_from_the_head_is_refused
         ; test_case "a tail without a stored head is saved only from message 0" `Quick
             test_a_tail_without_a_stored_head_is_saved_only_from_message_0
-        ; test_case "a tail over a missing bundle before its base is refused" `Quick
-            test_a_tail_over_a_missing_bundle_before_its_base_is_refused
+        ; test_case "a tail is not planned onto a proof of another base" `Quick
+            test_a_tail_is_not_planned_onto_a_proof_of_another_base
+        ; test_case "a missing head turn bundle before the base refuses the save" `Quick
+            (missing_bundle_before_the_base ~turn_count:5 ~from:6)
+        ; test_case "a missing segment bundle before the base refuses the save" `Quick
+            (missing_bundle_before_the_base ~turn_count:70 ~from:136)
+        ; test_case "a tail over an unreadable segment is refused" `Quick
+            test_a_tail_over_an_unreadable_segment_is_refused
+        ; test_case "an unencodable tail is saved as its recovery copy" `Quick
+            test_an_unencodable_tail_is_saved_as_its_recovery_copy
         ] )
     ]

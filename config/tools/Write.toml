@@ -2,7 +2,7 @@ name = "Write"
 description = """
 Write full file content into the keeper sandbox or an allowed path. Missing \
 parent directories are created safely; call Write directly instead of using \
-Execute mkdir."""
+Execute mkdir. Write relative to your own workspace, or use an explicitly allowed path."""
 
 [[params]]
 name = "file_path"

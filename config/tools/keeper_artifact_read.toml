@@ -3,14 +3,17 @@ description = """
 Restore a [masc:blob ...] ToolResult, or a normalized _blob reference in a \
 ToolResult or a ToolUse input, by its sha256. Completed tool-call arguments are stored as application/json; \
 read and parse the original JSON to inspect, compare or reuse those arguments. \
-The reference's bytes field is the artifact's total size.
+The reference's bytes field is the artifact's total size. Copy its full 64-digit \
+sha256, not answer_sha256, a display prefix, a published artifact ID, or a tool-use ID. \
+If artifact_not_found, check the originating reference and use the source surface \
+when the blob is unavailable. For published source, use keeper_artifact_draft action=published.
 
 Page: max_bytes defaults to the 16384 maximum, the largest page that never \
 itself becomes an unreadable spilled file. If eof=false, continue from \
 next_offset until eof=true. The last page starts at offset = bytes - 16384. \
 Text pages use UTF-8; arbitrary bytes use base64.
 
-Search: to find text, pass contains instead of paging. content holds one \
+Search: pass contains with optional offset and max_matches; omit max_bytes. content holds one \
 "<byte offset><TAB><line>" per matching line, up to max_matches. Page at a \
 hit's offset to see around it. If eof=false the scan stopped early; call \
 again with offset = next_offset. skipped_lines counts lines over 1 MiB that \

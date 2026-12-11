@@ -8,7 +8,10 @@ several disjoint changes as successive Edit calls. Read the file \
 first and copy old_string verbatim from its current bytes, including \
 leading whitespace, indentation, and newlines; the match is exact and \
 byte-sensitive. On 'old_string not found', re-Read the file to get the \
-current text instead of retrying the same string."""
+current text instead of retrying the same string. If it matches multiple times, \
+include nearby unchanged context to select one match. Use replace_all only when \
+every match should change. If the target is missing, verify its cwd and path \
+with Read or Grep; use Write for intentional creation."""
 
 # Closed: the translator pins mode=patch, joins an explicit cwd into the
 # path, and forwards exactly these six keys. An undeclared 'content' key

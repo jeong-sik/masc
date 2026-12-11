@@ -5,7 +5,7 @@ optionally path/glob/type). To list a directory, read a file, or run \
 git status/log/diff, use the Execute tool (e.g. \
 argv=['ls','-la','<path>']). Patterns match within a single line; a \
 literal newline in `pattern` is rejected. To match across lines, run \
-`rg -U` through the Execute tool."""
+`rg -U` through the Execute tool. Resolve path against the explicit cwd or workspace root. On path_not_found, confirm the search root and file name with rg --files."""
 
 [[params]]
 name = "pattern"

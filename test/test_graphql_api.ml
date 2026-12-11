@@ -666,7 +666,7 @@ let test_permission_set_narrowing_denies_reads () =
            (fun (parent, field, perm) ->
              parent = "Query"
              && field = field_name
-             && perm = Masc_domain.CanReadState)
+             && perm = Graphql_api.Holds Masc_domain.CanReadState)
            Graphql_api.field_permissions))
     [ "planning"
     ; "goals"
@@ -713,7 +713,7 @@ let test_permission_set_narrowing_denies_reads () =
            (fun (parent, field, perm) ->
              parent = "Node"
              && field = type_name
-             && perm = Masc_domain.CanReadState)
+             && perm = Graphql_api.Holds Masc_domain.CanReadState)
            Graphql_api.field_permissions))
     (List.map Graphql_api.node_type_name Graphql_api.all_node_types)
 
@@ -1955,6 +1955,93 @@ let test_cache_stats_union_and_fail_closed () =
     (legacy_stats |> member "entries_truncated_to" |> to_int)
     (live_stats |> member "entriesTruncatedTo" |> to_int)
 
+(* Query.personIntegrations answers with what [Person_integrations_view] reads
+   from runtime.toml, behind the gate of the REST route: a human Admin or
+   Worker passes, a Player and a service are refused whatever they hold. *)
+let person_integrations_toml =
+  {|[runtime]
+default = "claude_code.claude-sonnet-5"
+
+[providers.claude_code]
+display-name = "Claude Code"
+protocol = "claude-code"
+command = "claude"
+
+[models."claude-sonnet-5"]
+api-name = "claude-sonnet-5"
+max-context = 1000000
+tools-support = true
+streaming = true
+
+[claude_code."claude-sonnet-5"]
+|}
+
+let test_person_integrations_query () =
+  with_workspace @@ fun ~base_path ~config ->
+  let config_path = Masc.Server_runtime_setup_actions.config_path ~base_path in
+  mkdir_p (Filename.dirname config_path);
+  write_raw config_path person_integrations_toml;
+  let expected =
+    match Masc.Person_integrations_view.load ~base_path with
+    | Ok [ one ] -> one
+    | Ok other ->
+        Alcotest.failf "fixture should declare one integration, got %d"
+          (List.length other)
+    | Error detail -> Alcotest.failf "fixture runtime.toml should load: %s" detail
+  in
+  let query =
+    {|{ personIntegrations {
+          integrationId displayName connect models
+          withheld { model reason }
+          calls { __typename }
+        } }|}
+  in
+  let open Yojson.Safe.Util in
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let answer = exec_ok ~config ~caller:worker query in
+  Alcotest.(check bool) "a human Worker is admitted" true
+    (member "errors" answer = `Null);
+  let row =
+    match answer |> member "data" |> member "personIntegrations" |> to_list with
+    | [ row ] -> row
+    | rows -> Alcotest.failf "expected one integration, got %d" (List.length rows)
+  in
+  Alcotest.(check string) "integrationId" expected.Masc.Person_integrations_view.integration_id
+    (row |> member "integrationId" |> to_string);
+  Alcotest.(check string) "displayName" "Claude Code"
+    (row |> member "displayName" |> to_string);
+  Alcotest.(check (list string)) "a Claude Code provider connects by login and by key"
+    [ "LOGIN"; "KEY" ]
+    (row |> member "connect" |> to_list |> List.map to_string);
+  Alcotest.(check (list string)) "models"
+    expected.Masc.Person_integrations_view.models
+    (row |> member "models" |> to_list |> List.map to_string);
+  Alcotest.(check int) "withheld count" (List.length expected.Masc.Person_integrations_view.withheld)
+    (row |> member "withheld" |> to_list |> List.length);
+  Alcotest.(check string) "calls names the member of the union"
+    (match expected.Masc.Person_integrations_view.calls with
+     | Masc.Person_integrations_view.Allowed -> "PersonIntegrationCallsAllowed"
+     | Masc.Person_integrations_view.Refused _ -> "PersonIntegrationCallsRefused")
+    (row |> member "calls" |> member "__typename" |> to_string);
+  let admin = exec_ok ~config query in
+  Alcotest.(check bool) "an Admin is admitted" true (member "errors" admin = `Null);
+  let player = { worker with Auth_gate.role = Masc_domain.Player } in
+  let service =
+    { worker with
+      Auth_gate.principal =
+        Authz_types.Principal.Service
+          (id_or_fail "service_id" (Authz_types.Service_id.of_string "svc-gql-1"))
+    }
+  in
+  List.iter
+    (fun (label, caller) ->
+      let denied = exec_ok ~config ~caller query in
+      Alcotest.(check bool)
+        (label ^ " is refused")
+        true
+        (List.length (denied |> member "errors" |> to_list) >= 1))
+    [ ("a Player", player); ("a service", service) ]
+
 (* Query.runtimeResolved renders the loaded runtime state typed: the same
    runtimes, default route and lanes the view reads, a transport and a
    credential state per runtime, and a standing that names a state. *)
@@ -2346,7 +2433,7 @@ let test_gate_tool_events_query () =
     (List.exists
        (fun (parent, field, perm) ->
          parent = "Query" && field = "gateToolEvents"
-         && perm = Masc_domain.CanReadState)
+         && perm = Graphql_api.Holds Masc_domain.CanReadState)
        Graphql_api.field_permissions);
   let window_minutes ?variables_json () =
     exec_ok ~config ?variables_json
@@ -2584,7 +2671,7 @@ let test_verification_summary_query () =
        (fun (parent, field, perm) ->
          parent = "Query"
          && field = "verificationSummary"
-         && perm = Masc_domain.CanReadState)
+         && perm = Graphql_api.Holds Masc_domain.CanReadState)
        Graphql_api.field_permissions);
   let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
   let summary =
@@ -5749,7 +5836,8 @@ let test_patchbay_rbac_and_get_mutation_rejection () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let has_perm parent field perm =
     List.exists
-      (fun (p, f, pr) -> p = parent && f = field && pr = perm)
+      (fun (p, f, pr) ->
+         p = parent && f = field && pr = Graphql_api.Holds perm)
       Graphql_api.field_permissions
   in
   Alcotest.(check bool)
@@ -5883,7 +5971,8 @@ let test_patchbay_cable_activity_and_set_keeper_group () =
     "field_permissions declares Mutation.setKeeperGroup with CanAdmin" true
     (List.exists
        (fun (p, f, pr) ->
-         p = "Mutation" && f = "setKeeperGroup" && pr = Masc_domain.CanAdmin)
+         p = "Mutation" && f = "setKeeperGroup"
+         && pr = Graphql_api.Holds Masc_domain.CanAdmin)
        Graphql_api.field_permissions);
   let config_root =
     Config_dir_resolver.config_root_path_for_base_path ~base_path
@@ -6615,7 +6704,7 @@ let test_patchbay_dock () =
          List.exists
            (fun (parent, field, perm) ->
              parent = "Query" && field = dock_field
-             && perm = Masc_domain.CanBroadcast)
+             && perm = Graphql_api.Holds Masc_domain.CanBroadcast)
            Graphql_api.field_permissions)
        [ "patchbayDock"; "patchbayDockTargets" ])
 
@@ -6753,7 +6842,7 @@ let test_patchbay_draft () =
     (List.exists
        (fun (parent, field, perm) ->
          parent = "Query" && field = "patchbayDraft"
-         && perm = Masc_domain.CanReadState)
+         && perm = Graphql_api.Holds Masc_domain.CanReadState)
        Graphql_api.field_permissions)
 
 let test_patchbay_reseat () =
@@ -6899,7 +6988,7 @@ let test_patchbay_reseat () =
     (List.exists
        (fun (parent, field, perm) ->
          parent = "Query" && field = "patchbayReseat"
-         && perm = Masc_domain.CanReadState)
+         && perm = Graphql_api.Holds Masc_domain.CanReadState)
        Graphql_api.field_permissions)
 
 let test_patchbay_ai_cover_generation () =
@@ -7161,7 +7250,7 @@ let test_keeper_prompt_captures_is_admin_only () =
        (fun (parent, field, perm) ->
          parent = "Query"
          && field = "keeperPromptCaptures"
-         && perm = Masc_domain.CanAdmin)
+         && perm = Graphql_api.Holds Masc_domain.CanAdmin)
        Graphql_api.field_permissions)
 
 (* Query.keeperLateApprovalAttempts is an operator read. An Admin gets the
@@ -7176,7 +7265,7 @@ let test_keeper_late_approval_attempts_query () =
        (fun (parent, field, perm) ->
          parent = "Query"
          && field = "keeperLateApprovalAttempts"
-         && perm = Masc_domain.CanAdmin)
+         && perm = Graphql_api.Holds Masc_domain.CanAdmin)
        Graphql_api.field_permissions);
   let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
   let listed =
@@ -7406,6 +7495,10 @@ let () =
     ; ( "runtimeResolved"
       , [ test_case "renders the loaded runtimes and lanes typed"
             `Quick test_runtime_resolved_query
+        ] )
+    ; ( "personIntegrations"
+      , [ test_case "answers a member and refuses a Player and a service"
+            `Quick test_person_integrations_query
         ] )
     ; ( "skills"
       , [ test_case "answers with a catalog member" `Quick test_skills_query ] )

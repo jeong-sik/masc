@@ -70,12 +70,22 @@ type cache_stats_snapshot = Cache_stats_types.cache_stats_snapshot = {
 
 (** {1 Authorization table} *)
 
-val field_permissions : (string * string * Masc_domain.permission) list
+(** Who may enter a field. *)
+type field_gate =
+  | Holds of Masc_domain.permission
+      (** The caller holds the permission ({!Auth_gate.holds}), inheriting role
+          permissions, RFC #57350 permission-set narrowing, and PAT
+          effect-scope narrowing. *)
+  | Owns_provider
+      (** The caller manages providers of their own
+          ({!Auth_gate.owns_provider}): a human [Admin] or [Worker], whose PAT
+          scope allows it. A [Player] and a service own none, and hold
+          [CanReadState] all the same. *)
+
+val field_permissions : (string * string * field_gate) list
 (** Declarative field- and node-type-level authorization table:
-    [(parent_or_interface_name, field_or_member_name, required_permission)].
-    Enforced via {!Auth_gate.holds} on the caller every request names,
-    inheriting role permissions, RFC #57350 permission-set narrowing, and PAT
-    effect-scope narrowing. *)
+    [(parent_or_interface_name, field_or_member_name, gate)]. Enforced on the
+    caller every request names. *)
 
 (** {1 Global Relay Node identifiers} *)
 

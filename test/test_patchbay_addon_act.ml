@@ -811,7 +811,7 @@ let provision_owner_connection accounts ~root ~keeper ~key =
     Server_request_authority.with_current authority (fun () ->
       let headers = Masc_test_rbac_fixture.worker_headers ~unsafe:true accounts
         |> List.map (fun (name,value) -> name ^ ": " ^ value ^ "\r\n") |> String.concat "" in
-      let raw = Printf.sprintf "POST %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n%sContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
+      let raw = Printf.sprintf "POST %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\nConnection: close\r\n%sContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
         path headers (String.length body) body in
       let client = Httpun.Server_connection.create (fun reqd ->
         Http_server_eio.Router.dispatch router (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd)) in
@@ -825,7 +825,12 @@ let provision_owner_connection accounts ~root ~keeper ~key =
               size + v.len) 0 vectors in
             Httpun.Server_connection.report_write_result client (`Ok written);
             collect ()
-        | `Yield | `Close _ -> () in
+        | `Yield ->
+            let ready, resolver = Eio.Promise.create () in
+            Httpun.Server_connection.yield_writer client (fun () -> Eio.Promise.resolve resolver ());
+            Eio.Promise.await ready;
+            collect ()
+        | `Close _ -> () in
       collect ();
       let status = match String.split_on_char ' ' (Buffer.contents bytes) with
         | _version :: status :: _ -> int_of_string status

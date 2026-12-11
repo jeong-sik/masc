@@ -212,8 +212,9 @@ let test_subscribed_tool_observes_actual_git_before_close () = with_repo @@ fun 
     call (fun () -> ());
     await_count 2;
     let second = List.nth (read_rows ()) 1 |> roots in
-    check bool "the same content is not reissued as fresh on another pulse" false
-      (List.exists (fun (root:Patchbay_signal.causal_root) -> root.revision_digest=tree) second);
+    check (list string) "another pulse preserves the same code root identity"
+      (List.filter_map (fun (root:Patchbay_signal.causal_root) -> if root.revision_digest=tree then Some root.root_event_id else None) first)
+      (List.filter_map (fun (root:Patchbay_signal.causal_root) -> if root.revision_digest=tree then Some root.root_event_id else None) second);
     call (fun () -> write_commit repository "second code output\n");
     await_count 3;
     let tree2 = match git repository ["rev-parse";"HEAD^{tree}"] with [tree] -> tree | _ -> fail "tree" in

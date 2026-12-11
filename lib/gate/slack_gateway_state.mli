@@ -64,12 +64,23 @@ type conversation_kind =
   | Group_direct_message
   | App_home_messages
 
+(** Whether a person wrote a [message] event or history row, from its
+    [subtype]: none, [file_share], [thread_broadcast] or [me_message] is
+    [Written_by_person]. Every other subtype (an edit, a deletion, a join, a
+    bot or integration post) is [Room_change] with the subtype's name. The
+    Socket Mode decoder and the history poll ask this one question. *)
+type message_authorship =
+  | Written_by_person
+  | Room_change of string
+
+val message_authorship : string option -> message_authorship
+
 (** A Slack event inside an [events_api] envelope ([payload.event]). Closed sum of
     the events this gateway surfaces to the caller; others are {!Ignored_event}.
 
-    A [message] event becomes [Message_create] only when a person wrote it: no
-    [subtype], or [file_share] / [thread_broadcast]. Edits, deletions, joins and
-    every other subtype decode to [Ignored_event "message.<subtype>"]. *)
+    A [message] event becomes [Message_create] only when
+    {!message_authorship} says a person wrote it. Every other subtype decodes
+    to [Ignored_event "message.<subtype>"]. *)
 type slack_event =
   | Message_create of
       { channel_id : string
@@ -192,9 +203,11 @@ type gateway_effect =
 
 (** {1 Configuration} *)
 
-(** Which messages start a turn. A {!Direct_message} is written to the app
-    itself, so it starts a turn under every policy except [User_only], which
-    still admits only that person. The policy decides channel messages. *)
+(** Which messages start a turn. A {!Direct_message} from a person is written
+    to the app itself, so it starts a turn under every policy except
+    [User_only], which still admits only that person. The app's own replies
+    in that DM ([bot_id] set) start nothing. The policy decides channel
+    messages. *)
 type trigger_policy =
   | Mention_only
   | Mention_or_thread   (** Mention in channels, auto-respond in Slack threads ([thread_ts] present). *)

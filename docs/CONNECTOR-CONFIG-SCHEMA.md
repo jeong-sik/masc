@@ -286,10 +286,11 @@ The Slack trigger policy is not an env var either: `[slack].trigger_policy` in
 the resolved `runtime.toml` is the only configured plane. Closed sum:
 `mention_only`, `mention_or_thread`, `user_only:<slack_user_id>`, or `all`.
 The policy decides channel messages. A direct message to the app
-(`channel_type: im`) starts a turn under every policy except
+(`channel_type: im`) from a person starts a turn under every policy except
 `user_only:<slack_user_id>`, which still admits only that person. A `message`
-event starts nothing unless a person wrote it: no `subtype`, `file_share` or
-`thread_broadcast`. Edits, deletions and joins are acknowledged and ignored.
+event starts nothing unless a person wrote it: no `subtype`, `file_share`,
+`thread_broadcast` or `me_message`. Edits, deletions, joins and bot posts are
+acknowledged and ignored.
 
 Channel→keeper bindings: `Channel_gate_slack_state.bind` / `unbind` write to
 `.masc/connectors/slack/bindings.json` (overridable via

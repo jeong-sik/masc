@@ -183,7 +183,10 @@ let passes_policy (cfg : config) = function
   | Message_create m -> (
       match cfg.trigger_policy, m.conversation with
       | User_only id, _ -> String.equal m.user_id id
-      | (All | Mention_only | Mention_or_thread), Some Direct_message -> true
+      | (All | Mention_only | Mention_or_thread), Some Direct_message ->
+        (* The app's own replies in the DM arrive here too; they are not a
+           person talking to it. *)
+        Option.is_none m.bot_id
       | All, (None | Some (Public_channel | Private_channel | Group_direct_message
                           | App_home_messages)) -> true
       | Mention_only, (None | Some (Public_channel | Private_channel
@@ -407,16 +410,17 @@ let conversation_kind_of_channel_type = function
   | _ -> None
 ;;
 
-(* A person wrote the message: no subtype, a file share, or a thread reply also
-   sent to the channel. Every other subtype (an edit, a deletion, a join, a
-   bot_message, a stream update) is a change to the room, not a new message,
-   and carries no author or text of its own. *)
 type message_authorship =
   | Written_by_person
   | Room_change of string
 
+(* A person wrote it: no subtype, a file share, a thread reply also sent to the
+   channel, or a /me line. Every other subtype is something else happening in
+   the room (an edit, a deletion, a join, a bot or integration post), even when
+   it carries text. *)
 let message_authorship = function
-  | None | Some ("file_share" | "thread_broadcast") -> Written_by_person
+  | None | Some ("file_share" | "thread_broadcast" | "me_message") ->
+    Written_by_person
   | Some subtype -> Room_change subtype
 ;;
 

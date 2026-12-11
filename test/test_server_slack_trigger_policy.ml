@@ -987,6 +987,34 @@ let test_own_bot_mention_reads_as_the_bound_keeper () =
   check (list string) "the ambient record reads it the same way"
     [ "@luna 듄 @luna @Vincent" ] ambient
 
+(* RFC a-slack-app-is-one-keepers-agent §3.2: a direct message is written to
+   the app, so it reaches the Keeper without a mention and its attention row
+   says it was addressed to the Keeper, not overheard. Driven through
+   [submit_event] so the urgency comes from the handler that picks it. *)
+let test_a_direct_message_is_direct_attention () =
+  with_bound_slack @@ fun env sw base ->
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let dispatch ~channel ~channel_user_id:_ ~channel_user_name:_
+      ~channel_workspace_id:_ ~keeper_name ~idempotency_key ~metadata:_ ~content:_ =
+    queued_receipt ~channel ~keeper_name ~idempotency_key in
+  let event : Gw.slack_event =
+    Gw.Message_create { channel_id = "C123"; thread_ts = None; user_id = "U123"
+      ; user_name = Some "operator"; text = "오늘 일정 알려줘"
+      ; ts = "1710000020.000001"; mentions_bot = false; bot_id = None
+      ; files = []; conversation = Some Gw.Direct_message } in
+  G.For_testing.submit_event ~team_id:"T123" ~deliver:(fun () -> ()) ingress
+    ~dispatch_for_delivery:(fun _ -> dispatch) ~clock:(Eio.Stdenv.clock env)
+    ~base_dir:base event
+  |> expect_ingress;
+  let urgencies =
+    Keeper_external_attention.load_events ~base_path:base ~keeper_name:"luna"
+    |> List.map (fun (Keeper_external_attention.Recorded item) ->
+         Keeper_external_attention.urgency_to_string
+           item.Keeper_external_attention.urgency)
+  in
+  check (list string) "a DM without a mention is direct attention"
+    [ "direct_message" ] urgencies
+
 let () =
   run "server_slack_trigger_policy"
     [ ( "resolved_trigger_policy (env > TOML > default)"
@@ -1039,6 +1067,8 @@ let () =
             test_binding_store_failure_does_not_enqueue
         ; test_case "own bot mention reads as the bound Keeper" `Quick
             test_own_bot_mention_reads_as_the_bound_keeper
+        ; test_case "a direct message is direct attention" `Quick
+            test_a_direct_message_is_direct_attention
         ] )
     ; ( "params_plane"
       , [ test_case "start without transport publishes configuration and keeps overrides" `Quick

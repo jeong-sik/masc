@@ -280,7 +280,9 @@ let collect ~now ~cursor ~fetch ~save ~publish =
    would double it. *)
 
 let pollable ~bot_user_id (m : Rest.history_message) : bool =
-  m.Rest.subtype = None
+  (match Slack_gateway_state.message_authorship m.Rest.subtype with
+   | Slack_gateway_state.Written_by_person -> true
+   | Slack_gateway_state.Room_change _ -> false)
   && m.Rest.bot_id = None
   && (match m.Rest.user_id with Some _ -> true | None -> false)
   &&

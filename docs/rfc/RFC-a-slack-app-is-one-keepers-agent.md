@@ -89,7 +89,7 @@ related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting
 ### 3.2 어떤 메시지가 턴을 시작하는가
 
 - `subtype` 을 해석 경계에서 닫힌 합으로 읽는다.
-  - 사람이 쓴 메시지: `subtype` 이 없거나 `file_share`·`thread_broadcast` 다.
+  - 사람이 쓴 메시지: `subtype` 이 없거나 `file_share`·`thread_broadcast`·`me_message` 다. Socket Mode 해석과 history poll 이 같은 분류 함수를 쓴다.
   - 나머지(`message_changed`, `message_deleted`, `bot_message`, 입퇴장 등)는 `Ignored_event` 로 ack 하고 끝낸다.
 - `channel_type` 을 닫힌 합으로 읽는다: `Channel | Group | Im | Mpim | App_home`. 필드가 없으면 `None` 이고 채널 행으로만 찾는다.
 - `Im` 메시지는 트리거 정책 `user_only:<id>` 일 때만 그 사람으로 거른다. 다른 정책(`mention_only`, `mention_or_thread`, `all`)에서는 언제나 턴을 시작한다. 그 앱에게 직접 보낸 말이기 때문이다.

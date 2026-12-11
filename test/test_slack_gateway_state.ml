@@ -637,7 +637,7 @@ let test_decode_event_unknown_is_ignored_event () =
 (* The wire shape of a Socket Mode message event, with the fields this gateway
    reads: [channel_type] and [subtype] decide whether it is a direct message
    and whether a person wrote it. *)
-let wire_message ?subtype ?thread_ts ~channel_type ~user ~text () =
+let wire_message ?subtype ?thread_ts ?bot_id ~channel_type ~user ~text () =
   let optional key = function None -> [] | Some v -> [ (key, `String v) ] in
   `Assoc
     [ ("type", `String "events_api")
@@ -656,7 +656,8 @@ let wire_message ?subtype ?thread_ts ~channel_type ~user ~text () =
                  ; ("ts", `String "1700000000.000700")
                  ]
                  @ optional "subtype" subtype
-                 @ optional "thread_ts" thread_ts) )
+                 @ optional "thread_ts" thread_ts
+                 @ optional "bot_id" bot_id) )
           ] )
     ]
 
@@ -703,16 +704,31 @@ let test_an_edit_is_not_a_message () =
   check (list string) "acked and nothing else" [ "send_ack" ]
     (step_wire ~policy:S.All json)
 
-let test_a_file_share_is_a_message () =
-  match
-    S.parse_envelope ~bot_user_id:None
-      (wire_message ~subtype:"file_share" ~channel_type:"im" ~user:"U9"
-         ~text:"이 파일 봐 줘" ())
-  with
-  | Ok { S.event = Some (S.Message_create { conversation; _ }); _ } ->
-    check bool "a direct message" true (conversation = Some S.Direct_message)
-  | Ok _ -> fail "a file share is a person's message"
-  | Error e -> failf "file share parse error: %s" e
+let test_a_file_share_or_me_line_is_a_message () =
+  List.iter
+    (fun subtype ->
+      check (list string) (subtype ^ " in a DM starts a turn") [ "emit_event" ]
+        (step_wire ~policy:S.Mention_or_thread
+           (wire_message ~subtype ~channel_type:"im" ~user:"U9"
+              ~text:"이 파일 봐 줘" ())))
+    [ "file_share"; "me_message" ]
+
+let test_the_apps_own_dm_reply_starts_nothing () =
+  check (list string) "the app's reply is neither a turn nor ambient" [ "send_ack" ]
+    (step_wire ~policy:S.Mention_only
+       (wire_message ~bot_id:"B1" ~channel_type:"im" ~user:"UBOT"
+          ~text:"답장이에요" ()))
+
+let test_a_group_dm_still_needs_a_mention () =
+  check (list string) "a group DM is answered like a channel" [ "emit_ambient" ]
+    (step_wire ~policy:S.Mention_only
+       (wire_message ~channel_type:"mpim" ~user:"U9" ~text:"hi" ()))
+
+let test_an_unknown_channel_type_is_not_a_dm () =
+  check (list string) "an unnamed conversation kind follows the policy"
+    [ "emit_ambient" ]
+    (step_wire ~policy:S.Mention_only
+       (wire_message ~channel_type:"new_kind" ~user:"U9" ~text:"hi" ()))
 
 (* ---------------------------------------------------------------- *)
 
@@ -773,8 +789,14 @@ let () =
             test_channel_message_still_needs_a_mention
         ; test_case "an edit is not a message" `Quick
             test_an_edit_is_not_a_message
-        ; test_case "a file share is a message" `Quick
-            test_a_file_share_is_a_message
+        ; test_case "a file share or /me line is a message" `Quick
+            test_a_file_share_or_me_line_is_a_message
+        ; test_case "the app's own DM reply starts nothing" `Quick
+            test_the_apps_own_dm_reply_starts_nothing
+        ; test_case "a group DM still needs a mention" `Quick
+            test_a_group_dm_still_needs_a_mention
+        ; test_case "an unknown channel_type is not a DM" `Quick
+            test_an_unknown_channel_type_is_not_a_dm
         ]
     ; "reconnect"
       , [ test_case "disconnect envelope reconnects" `Quick

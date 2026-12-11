@@ -77,11 +77,13 @@ let ledger config =
     |> List.filter (fun line -> String.trim line <> "")
     |> List.map Yojson.Safe.from_string
 
-let rows config ~goal_id event_type =
+let ledger_rows config ~goal_id event_type =
   ledger config
   |> List.filter (fun row ->
        U.member "goal_id" row = `String goal_id && U.member "event_type" row = `String event_type)
-  |> List.map (U.member "payload")
+
+let rows config ~goal_id event_type =
+  ledger_rows config ~goal_id event_type |> List.map (U.member "payload")
 
 let lifecycle = testable (Fmt.of_to_string (fun phase -> Yojson.Safe.to_string (Goal_phase.to_yojson phase))) ( = )
 
@@ -563,7 +565,7 @@ let test_same_observation_while_previous_intent_is_pending () = with_workspace (
   check string "the same content uses the canonical revision"
     (Goal_event_row.measurement_content_revision ~goal_id ~criterion_revision ~observed_value:"first reading"
        ~evidence:"note:observed at source") (Goal_measurement.content_revision same.measurement);
-  let measured = rows config ~goal_id "measured" in
+  let measured = ledger_rows config ~goal_id "measured" in
   check int "every observed measurement reaches history" 3 (List.length measured);
   List.iter (fun row ->
     check string "ledger identity is the immutable original measurement identity"

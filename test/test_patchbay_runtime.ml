@@ -2493,16 +2493,46 @@ exclude_actor = false
         (Ids.Turn_ref.absolute_turn repeated.origin.turn, repeated.changed_content)
     | _ -> Alcotest.fail "two canonical measured rows required")
 
-let cut_after_idle_egress ~recover_code base_path =
+type idle_profile_cut = Readable_profile | Unreadable_member | Unavailable_roster
+
+let profile_cut_arg = function
+  | Readable_profile -> "readable"
+  | Unreadable_member -> "unreadable-member"
+  | Unavailable_roster -> "unavailable-roster"
+
+let profile_cut_of_arg = function
+  | "readable" -> Readable_profile
+  | "unreadable-member" -> Unreadable_member
+  | "unavailable-roster" -> Unavailable_roster
+  | other -> Alcotest.failf "unknown idle fixture %S" other
+
+let idle_fixture_paths ~base_path =
+  let dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let expected = Filename.concat base_path ".masc/config/keepers" in
+  if not (String.equal dir expected) then Alcotest.fail "idle fixture requires workspace-owned declarations";
+  dir, Filename.concat dir "maker.toml"
+
+let cut_after_idle_egress ~recover_code ~profile_cut base_path =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let config = Workspace_utils.default_config base_path in
   with_installed_runtime ~config (fun () ->
     let keeper_name = "maker" in
     Patchbay_runtime.with_turn_causality ~keeper_name (fun () ->
+      let dir, keeper = idle_fixture_paths ~base_path in
+      let profile = Masc.Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path ~base_path keeper_name
+        |> Result.get_ok in
+      Patchbay_runtime.note_turn_profile_group ~keeper_name profile.group;
+      let before_prompt = Patchbay_runtime.prepare_turn_closure ~now:t0 ~keeper_name ~started:None in
+      Alcotest.(check (option string)) "the materialized profile is known before the first request"
+        (Some "builders") (Option.map Patchbay_first_class.slug_to_string before_prompt.profile_group);
       let turn = Ids.Turn_ref.make ~trace_id:"idle-origin" ~absolute_turn:7 in
       let started,_ = Patchbay_runtime.on_keeper_turn_started ~config ~keeper_name ~turn in
       Patchbay_runtime.record_turn_progress started ~event_id:"committed-origin" ~revision_digest:"code-change";
+      (match profile_cut with
+       | Readable_profile -> ()
+       | Unreadable_member -> Unix.unlink keeper; Unix.mkdir keeper 0o700
+       | Unavailable_roster -> Unix.rename dir (dir ^ ".saved"); write_raw dir "roster temporarily unavailable");
       let closed = Patchbay_runtime.prepare_turn_closure ~now:t0 ~keeper_name ~started:(Some started) in
       if recover_code then begin
         let descriptor : Patchbay_code_obligation.descriptor = {
@@ -2519,10 +2549,10 @@ let cut_after_idle_egress ~recover_code base_path =
             Unix._exit 47)))
 
 let test_idle_egress_survives_process_exit () =
-  List.iter (fun (recover_code,move_member) -> with_workspace (fun ~base_path ~config_root ~config ->
+  List.iter (fun (recover_code,profile_cut,move_member) -> with_workspace (fun ~base_path ~config_root ~config ->
+    let dir, keeper = idle_fixture_paths ~base_path in
     ignore (Workspace.init config ~agent_name:(Some "maker"));
     let groups = Filename.concat config_root "groups" in
-    let keeper = Filename.concat (Config_dir_resolver.keepers_dir_for_base_path ~base_path) "maker.toml" in
     let classify group = write_raw keeper ("[keeper]\nname=\"maker\"\ngroup=\"" ^ group ^ "\"\ninstructions=\"work\"\n") in
     List.iter (fun group -> write_raw (Filename.concat groups (group ^ ".toml")) ("[group]\nname=\"" ^ group ^ "\"\n"))
       ["builders";"other"];
@@ -2533,7 +2563,7 @@ let test_idle_egress_survives_process_exit () =
        carry_cable ~id:"other" ~from:"group:other.out.all_idle" ~to_:"keeper:wrong-group.in.inbox"];
     let mode = if recover_code then "--cut-recovered-idle-egress" else "--cut-idle-egress" in
     let exe = Unix.realpath Sys.executable_name in
-    let child = Unix.create_process exe [|exe;mode;base_path|] Unix.stdin Unix.stdout Unix.stderr in
+    let child = Unix.create_process exe [|exe;mode;base_path;profile_cut_arg profile_cut|] Unix.stdin Unix.stdout Unix.stderr in
     (match snd (Unix.waitpid [] child) with Unix.WEXITED 47 -> ()
      | _ -> Alcotest.fail "the publisher did not exit immediately after close commitment");
     let state () = read_raw (Patchbay_runtime.state_file_path ~config_root) |> Yojson.Safe.from_string
@@ -2542,8 +2572,19 @@ let test_idle_egress_survives_process_exit () =
       | [{idle_check=Some check;_}] -> check
       | _ -> Alcotest.fail "close did not retain exactly one group idle evaluation" in
     Alcotest.(check string) "the observation belongs to the actual close" "idle-origin#7" check.close_id;
-    if move_member then classify "other";
     let recover () = ignore (Result.get_ok (Patchbay_runtime.retry_pending_deliveries ~config)) in
+    if profile_cut <> Readable_profile then begin
+      recover ();
+      Alcotest.(check int) "an unobservable roster leaves the original check pending" 1
+        (List.length (Patchbay_engine.pending_idle_checks (state ())));
+      Alcotest.(check bool) "incomplete membership emits no group pulse" false
+        (Sys.file_exists (carry_path ~config_root "idle-audit"))
+    end;
+    (match profile_cut with
+     | Readable_profile -> ()
+     | Unreadable_member -> Unix.rmdir keeper
+     | Unavailable_roster -> Unix.unlink dir; Unix.rename (dir ^ ".saved") dir);
+    classify (if move_member then "other" else "builders");
     recover (); recover ();
     Alcotest.(check int) "one close after two recoveries" 1 (List.length (read_carry_items (carry_path ~config_root "close-audit")));
     Alcotest.(check int) "the original idle decision is terminal" 0 (List.length (Patchbay_engine.pending_idle_checks (state ())));
@@ -2556,7 +2597,10 @@ let test_idle_egress_survives_process_exit () =
         let roots = json_member "causes" row |> Patchbay_engine.causal_roots_of_yojson |> Result.get_ok in
         Alcotest.(check bool) "idle retained the real work of its source turn" true
           (List.exists (fun (r:Patchbay_signal.causal_root) -> r.root_event_id="committed-origin" && r.revision_digest="code-change") roots)
-      | _ -> Alcotest.fail "expected exactly one original group idle")) [false,false;true,false;true,true]
+      | _ -> Alcotest.fail "expected exactly one original group idle"))
+    [false,Readable_profile,false; true,Readable_profile,true;
+     false,Unreadable_member,false; true,Unreadable_member,true;
+     true,Unavailable_roster,false; false,Unavailable_roster,true]
 
 let crash_between_goal_primary_and_callback ~before_primary base_path goal_id criterion_revision =
   Eio_main.run @@ fun env ->
@@ -2703,8 +2747,10 @@ let test_task_outbox_after_engine_and_ack_failure () =
 
 let () =
   match Array.to_list Sys.argv with
-  | [_; "--cut-idle-egress"; base_path] -> cut_after_idle_egress ~recover_code:false base_path
-  | [_; "--cut-recovered-idle-egress"; base_path] -> cut_after_idle_egress ~recover_code:true base_path
+  | [_; "--cut-idle-egress"; base_path; profile] ->
+      cut_after_idle_egress ~recover_code:false ~profile_cut:(profile_cut_of_arg profile) base_path
+  | [_; "--cut-recovered-idle-egress"; base_path; profile] ->
+      cut_after_idle_egress ~recover_code:true ~profile_cut:(profile_cut_of_arg profile) base_path
   | [_; "--cut-goal-primary"; base_path; goal_id; revision] -> crash_between_goal_primary_and_callback ~before_primary:false base_path goal_id revision
   | [_; "--cut-before-goal-primary"; base_path; goal_id; revision] -> crash_between_goal_primary_and_callback ~before_primary:true base_path goal_id revision
   | [_; "--commit-patchbay-task"; base_path; task_id] -> run_task_recovery_child `Commit base_path task_id

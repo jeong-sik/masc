@@ -20,6 +20,10 @@ type full_plan_reason =
 type plan_route =
   | Planned_onto_head
   | Planned_in_full of full_plan_reason
+  | Planned_after_base of full_plan_reason
+      (** A tail's save planned after its base in the stored head
+          ({!Objects.plan_after_base}), for the reason it was not planned
+          onto the head. *)
 
 let full_plan_reason_label = function
   | No_stored_head -> "no_stored_head"
@@ -34,6 +38,7 @@ let full_plan_reason_label = function
 let plan_route_label = function
   | Planned_onto_head -> "onto_head"
   | Planned_in_full reason -> "full:" ^ full_plan_reason_label reason
+  | Planned_after_base reason -> "after_base:" ^ full_plan_reason_label reason
 
 type save_agent_core_outcome =
   | Saved of
@@ -72,6 +77,13 @@ type directory_failure =
       ; leaf : string
       }
 
+(* Why a tail's save has no place in the store: writing it would drop the
+   messages before its base. *)
+type tail_refusal =
+  | Tail_without_stored_head
+      (** The store holds no head, and the tail's base is past message 0. *)
+  | Tail_base_refused of Objects.after_base_refusal
+
 type save_agent_core_error =
   | Invalid_session_id of string
   | Session_directory_unavailable of directory_failure
@@ -89,6 +101,7 @@ type save_agent_core_error =
           directly and did not, so a broken history was admitted by the two
           hottest paths (#25561). The check belongs at the write boundary
           every writer passes through. *)
+  | Tail_not_placed of tail_refusal
 
 let checkpoint_load_error_to_string = function
   | Not_found -> "checkpoint not found"
@@ -132,6 +145,11 @@ let save_agent_core_error_to_string = function
   | Structurally_invalid error ->
     "checkpoint messages are structurally invalid: "
     ^ Keeper_transcript_unit.show_structural_error error
+  | Tail_not_placed Tail_without_stored_head ->
+    "checkpoint tail has no stored head to follow"
+  | Tail_not_placed (Tail_base_refused refusal) ->
+    "checkpoint tail cannot follow the stored head: "
+    ^ Objects.after_base_error_to_string (Objects.After_base_refused refusal)
 
 let canonical_session_location session_dir =
   (* Containment boundary for every checkpoint path (issue #25077).

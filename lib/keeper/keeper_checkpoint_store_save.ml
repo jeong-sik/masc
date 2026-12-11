@@ -13,6 +13,12 @@ type save_owner =
   | Save_for_keeper of string
   | Save_unowned
 
+(* What a save writes: a whole checkpoint, or a tail whose messages follow
+   the stored head's first [base.base_messages]. *)
+type saved_value =
+  | Save_whole of Agent_core.Checkpoint.t
+  | Save_tail of Keeper_checkpoint_store_load.tail
+
 (* The summary is kept under the identity of the head this save wrote, from
    its own descriptor ([written_file]). A stat of the path after the rename
    would name whatever file is there by then. The proof names the head
@@ -65,6 +71,8 @@ type validated_plan =
       }
   | Plan_structurally_invalid of Keeper_transcript_unit.structural_error
   | Plan_unencodable of Agent_core.Error.t
+  | Plan_tail_not_placed of tail_refusal
+  | Plan_onto_unreadable of Objects.load_error
 
 let validate_on_pool ckpt =
   offload_checkpoint_save_cpu (fun () -> Keeper_transcript_unit.validate ckpt.Agent_core.Checkpoint.messages)
@@ -89,12 +97,49 @@ let plan_in_full ~previous ~absent ~boundary ~route ckpt =
         | Error retry_error -> Plan_unencodable retry_error
         | Ok plan -> Plan_ready { payload = recovered; plan; recovered_from = Some error; route }))
 
-let validate_and_plan_on_pool ~session_dir ~proof ~previous ~absent ~boundary ckpt =
+(* A tail's save when it is not planned onto the head: after its base in the
+   stored head, so the messages before the base stay. A tail is never
+   planned from its own messages alone, which would drop them. *)
+let plan_after_base ~session_dir ~onto ~absent ~(base : Objects.tail_base) ~boundary ~route ckpt =
+  let plan payload =
+    Objects.plan_after_base
+      ~read_object:(Keeper_checkpoint_object_store.read ~session_dir)
+      ~onto ~absent ~base boundary payload
+  in
+  let not_planned = function
+    | Objects.After_base_refused refusal -> Plan_tail_not_placed (Tail_base_refused refusal)
+    | Objects.After_base_unreadable error -> Plan_onto_unreadable error
+    | Objects.After_base_unencodable error -> Plan_unencodable error
+  in
+  match plan ckpt with
+  | Ok plan -> Plan_ready { payload = ckpt; plan; recovered_from = None; route }
+  (* The recovery [plan_in_full] makes for an unencodable payload (#31677). *)
+  | Error (Objects.After_base_unencodable error) ->
+    (match Agent_core.Checkpoint.drop_unencodable_json ckpt with
+     | None -> Plan_unencodable error
+     | Some recovered ->
+       (match plan recovered with
+        | Error retry_error -> not_planned retry_error
+        | Ok plan -> Plan_ready { payload = recovered; plan; recovered_from = Some error; route }))
+  | Error ((Objects.After_base_refused _ | Objects.After_base_unreadable _) as error) ->
+    not_planned error
+
+let validate_and_plan_on_pool ~session_dir ~proof ~previous ~absent ~boundary ~base ckpt =
   offload_checkpoint_save_cpu (fun () ->
     match Keeper_transcript_unit.validate ckpt.Agent_core.Checkpoint.messages with
     | Error structural -> Plan_structurally_invalid structural
     | Ok () ->
-      let in_full reason = plan_in_full ~previous ~absent ~boundary ~route:(Planned_in_full reason) ckpt in
+      let in_full reason =
+        match base, previous with
+        | None, _ -> plan_in_full ~previous ~absent ~boundary ~route:(Planned_in_full reason) ckpt
+        | Some base, Some onto ->
+          plan_after_base ~session_dir ~onto ~absent ~base ~boundary
+            ~route:(Planned_after_base reason) ckpt
+        (* A tail from message 0 holds every message. *)
+        | Some (base : Objects.tail_base), None when base.base_messages = 0 ->
+          plan_in_full ~previous ~absent ~boundary ~route:(Planned_in_full reason) ckpt
+        | Some (_ : Objects.tail_base), None -> Plan_tail_not_placed Tail_without_stored_head
+      in
       (match previous, proof with
        | Some onto, Some proof ->
          (match
@@ -119,8 +164,13 @@ let save_agent_core_classified_typed
     ~(session_dir : string)
     ~(history_retained : int)
     ~boundary
-    (ckpt : Agent_core.Checkpoint.t)
+    (value : saved_value)
   : (save_agent_core_outcome, save_agent_core_error) result =
+  let ckpt, base =
+    match value with
+    | Save_whole ckpt -> ckpt, None
+    | Save_tail { Keeper_checkpoint_store_load.checkpoint; base } -> checkpoint, Some base
+  in
   (* Keep structural validation's error precedence on early error and stale
      paths while merging validation and planning into one CPU pool job on the
      hot save path. *)
@@ -182,10 +232,13 @@ let save_agent_core_classified_typed
               sweep never removes the objects it writes before its head. *)
            Keeper_checkpoint_save_in_flight.with_save ~canonical_path (fun () ->
              match
-               validate_and_plan_on_pool ~session_dir ~proof ~previous ~absent ~boundary ckpt
+               validate_and_plan_on_pool ~session_dir ~proof ~previous ~absent ~boundary ~base ckpt
              with
              | Plan_structurally_invalid structural -> Error (Structurally_invalid structural)
              | Plan_unencodable error -> Error (Checkpoint_unencodable error)
+             | Plan_tail_not_placed refusal -> Error (Tail_not_placed refusal)
+             | Plan_onto_unreadable error ->
+               Error (Existing_checkpoint_unreadable (classify_objects_error error))
              | Plan_ready { payload; plan; recovered_from; route } ->
                Option.iter
                  (fun (expected, got) ->
@@ -241,14 +294,16 @@ let save_agent_core_classified_typed
            | Checkpoint_unencodable _
            | Objects_write_failed _
            | Canonical_write_failed _
-           | Structurally_invalid _ )) as outcome -> outcome)
+           | Structurally_invalid _
+           | Tail_not_placed _ )) as outcome -> outcome)
 
 let save_agent_core_classified
     ~(session_dir : string) ~(history_retained : int) ~boundary (ckpt : Agent_core.Checkpoint.t)
   : (save_agent_core_outcome, string) result =
   save_agent_core_classified_typed
     ~write_canonical:write_canonical_durably
-    ~save_owner:Save_unowned ~payload_writer:Checkpoint_payload_writer.Unmeasured ~session_dir ~history_retained ~boundary ckpt
+    ~save_owner:Save_unowned ~payload_writer:Checkpoint_payload_writer.Unmeasured ~session_dir ~history_retained ~boundary
+    (Save_whole ckpt)
   |> Result.map_error save_agent_core_error_to_string
 
 let save_agent_core_for_keeper
@@ -256,5 +311,16 @@ let save_agent_core_for_keeper
   : (save_agent_core_outcome, string) result =
   save_agent_core_classified_typed
     ~write_canonical:write_canonical_durably
-    ~save_owner:(Save_for_keeper keeper_name) ~payload_writer:Checkpoint_payload_writer.Unmeasured ~session_dir ~history_retained ~boundary ckpt
+    ~save_owner:(Save_for_keeper keeper_name) ~payload_writer:Checkpoint_payload_writer.Unmeasured ~session_dir ~history_retained ~boundary
+    (Save_whole ckpt)
+  |> Result.map_error save_agent_core_error_to_string
+
+let save_agent_core_tail_for_keeper
+    ~keeper_name ~(session_dir : string) ~(history_retained : int) ~boundary
+    (tail : Keeper_checkpoint_store_load.tail)
+  : (save_agent_core_outcome, string) result =
+  save_agent_core_classified_typed
+    ~write_canonical:write_canonical_durably
+    ~save_owner:(Save_for_keeper keeper_name) ~payload_writer:Checkpoint_payload_writer.Unmeasured ~session_dir ~history_retained ~boundary
+    (Save_tail tail)
   |> Result.map_error save_agent_core_error_to_string

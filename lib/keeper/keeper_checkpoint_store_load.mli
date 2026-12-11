@@ -2,7 +2,8 @@
 
     [load_agent_core] reads the checkpoint. [load_agent_core_for_save] also
     keeps the proof of the head it read for the Keeper that saves next
-    ({!Keeper_checkpoint_store_proofs}). [turn_history_of_load] reads a load result as a
+    ({!Keeper_checkpoint_store_proofs}). [load_agent_core_tail_for_save]
+    reads only a tail of it and keeps the proof of the head for that tail. [turn_history_of_load] reads a load result as a
     [turn_history]: a missing checkpoint is [No_saved_history], a superseded
     version is [Saved_history_superseded], and every other failure stays an
     error. [canonical_message_count] answers from the cached summary or the
@@ -38,6 +39,20 @@ val load_agent_core_for_save :
   (Agent_core.Checkpoint.t,
    checkpoint_load_error)
   result
+
+(** A checkpoint read from a closed-turn boundary to its end. Its messages
+    follow the stored head's first [base.base_messages]. *)
+type tail =
+  { checkpoint : Agent_core.Checkpoint.t
+  ; base : Agent_core.Checkpoint_objects.tail_base
+  }
+
+val load_agent_core_tail_for_save :
+  keeper_name:string ->
+  session_dir:string ->
+  session_id:string ->
+  from:int ->
+  (tail, checkpoint_load_error) result
 
 val canonical_message_count :
   session_dir:string ->

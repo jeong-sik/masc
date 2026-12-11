@@ -11,7 +11,10 @@
     and writes nothing when the incoming turn count is below it
     ([Stale_noop]). Otherwise it plans the objects, writes them and then the
     head, and, when the payload cannot be encoded, retries once with the
-    offending JSON dropped.
+    offending JSON dropped. [save_agent_core_tail_for_keeper] saves a tail
+    read by [load_agent_core_tail_for_save]: onto the stored head from the
+    proof, or else after its base in the stored head, never from its own
+    messages alone.
     [Keeper_checkpoint_store] includes this module. *)
 
 open Keeper_checkpoint_store_history_files
@@ -23,6 +26,12 @@ open Keeper_checkpoint_store_session
 type save_owner =
   | Save_for_keeper of string
   | Save_unowned
+
+(* What a save writes: a whole checkpoint, or a tail whose messages follow
+   the stored head's first [base.base_messages]. *)
+type saved_value =
+  | Save_whole of Agent_core.Checkpoint.t
+  | Save_tail of Keeper_checkpoint_store_load.tail
 
 val write_canonical_durably :
   ownership_root:string ->
@@ -39,7 +48,7 @@ val save_agent_core_classified_typed :
   session_dir:string ->
   history_retained:int ->
   boundary:Agent_core.Checkpoint_objects.boundary ->
-  Agent_core.Checkpoint.t ->
+  saved_value ->
   (save_agent_core_outcome,
    save_agent_core_error)
   result
@@ -58,5 +67,14 @@ val save_agent_core_for_keeper :
   history_retained:int ->
   boundary:Agent_core.Checkpoint_objects.boundary ->
   Agent_core.Checkpoint.t ->
+  (save_agent_core_outcome, string)
+  result
+
+val save_agent_core_tail_for_keeper :
+  keeper_name:string ->
+  session_dir:string ->
+  history_retained:int ->
+  boundary:Agent_core.Checkpoint_objects.boundary ->
+  Keeper_checkpoint_store_load.tail ->
   (save_agent_core_outcome, string)
   result

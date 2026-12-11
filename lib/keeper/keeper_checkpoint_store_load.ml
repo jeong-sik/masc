@@ -7,6 +7,17 @@ open Keeper_checkpoint_store_proofs
 type read_use =
   | Read_only
   | Read_for_save of string  (** the Keeper whose turn saves this file next *)
+  | Read_tail_for_save of
+      { keeper_name : string  (** the Keeper whose turn saves this tail next *)
+      ; from : int
+      }
+
+(* A checkpoint read from a closed-turn boundary to its end: its messages
+   follow the stored head's first [base.base_messages]. *)
+type tail =
+  { checkpoint : Agent_core.Checkpoint.t
+  ; base : Objects.tail_base
+  }
 
 (* A proof names the head the load parsed. It is kept only when the file had
    the same identity before and after the read, as for the summary. A save
@@ -27,8 +38,10 @@ let keep_read_proof ~canonical_path ~identity_before ~keeper_name proof =
     keep_turn_proof ~canonical_path ~keeper_name proof
   | Some _, (Some _ | None) | None, (Some _ | None) -> ()
 
+(* The checkpoint [read_use] reads, with the base it starts at: message 0
+   for a whole read. *)
 let load_agent_core_as ~read_use ~(session_dir : string) ~(session_id : string) :
-    (Agent_core.Checkpoint.t, checkpoint_load_error) result =
+    (tail, checkpoint_load_error) result =
   (* Absence comes from [read_checkpoint_bytes]'s typed owned-file read, not
      [file_exists], whose boolean also covers stat failures. An unreadable
      existing checkpoint must not become a fresh Keeper history.
@@ -54,16 +67,39 @@ let load_agent_core_as ~read_use ~(session_dir : string) ~(session_id : string) 
         | Read_for_save keeper_name ->
           decode_head_proven_off_scheduler ~session_dir bytes
           |> Result.map (fun (head, ckpt, proof) -> head, ckpt, Some (keeper_name, proof))
+        | Read_tail_for_save { keeper_name; from } ->
+          decode_head_tail_off_scheduler ~session_dir ~from bytes
+          |> Result.map (fun (head, ckpt, proof) -> head, ckpt, Some (keeper_name, proof))
       in
       (match decoded with
        | Error e -> Error (classify_objects_error e)
        | Ok (head, ckpt, proven) ->
-         publish_summary_after_parse ~canonical_path:path ~identity_before ~objects:Objects_seen head;
+         (* A tail read every object the head names but the bundles of its
+            turns before the base. Those are looked for in the session, as a
+            save does for a head this process only parsed, so a head with one
+            missing is not marked seen. *)
+         let objects =
+           match read_use with
+           | Read_only | Read_for_save _ -> Objects_seen
+           | Read_tail_for_save _ ->
+             if List.for_all
+                  (fun (turn : Objects.turn) ->
+                     Keeper_checkpoint_object_store.present ~session_dir turn.bundle)
+                  head.Objects.history.turns
+             then Objects_seen
+             else Objects_unchecked
+         in
+         publish_summary_after_parse ~canonical_path:path ~identity_before ~objects head;
          Option.iter
            (fun (keeper_name, proof) ->
               keep_read_proof ~canonical_path:path ~identity_before ~keeper_name proof)
            proven;
-         Ok ckpt)
+         let base =
+           match proven with
+           | Some ((_ : string), proof) -> Objects.proof_base proof
+           | None -> { Objects.base_messages = 0; base_chain = Objects.chain_start }
+         in
+         Ok { checkpoint = ckpt; base })
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | Unix.Unix_error (errno, _, _) as exn ->
@@ -92,9 +128,14 @@ let turn_history_of_load = function
 
 let load_agent_core ~session_dir ~session_id =
   load_agent_core_as ~read_use:Read_only ~session_dir ~session_id
+  |> Result.map (fun (read : tail) -> read.checkpoint)
 
 let load_agent_core_for_save ~keeper_name ~session_dir ~session_id =
   load_agent_core_as ~read_use:(Read_for_save keeper_name) ~session_dir ~session_id
+  |> Result.map (fun (read : tail) -> read.checkpoint)
+
+let load_agent_core_tail_for_save ~keeper_name ~session_dir ~session_id ~from =
+  load_agent_core_as ~read_use:(Read_tail_for_save { keeper_name; from }) ~session_dir ~session_id
 
 (** Message count of the canonical checkpoint. Answered from the canonical
     summary while the file on disk is the one the summary was taken from;

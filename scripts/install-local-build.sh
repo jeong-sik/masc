@@ -109,10 +109,12 @@
 #                   machine whose package runs as a host process uses the
 #                   worker of the server that reads its screens. A host
 #                   process starts through masc-native-addon-launcher, so this
-#                   cannot be combined with --no-browser-addon. Without it
-#                   neither worker is built or installed, a worker an earlier
-#                   install left is named, and --print-build-targets keeps
-#                   listing the release inputs
+#                   cannot be combined with --no-browser-addon. A later
+#                   install that finds either worker in the prefix builds
+#                   and replaces both without the option, so the workers
+#                   follow the server. With no worker installed and without
+#                   the option neither is built, and --print-build-targets
+#                   keeps listing the release inputs
 #   --print-build-targets print the exact Dune inputs for this install and exit
 #                   without locking, building, checking or changing a workspace
 #
@@ -131,7 +133,8 @@ skip_build=false
 browser_addon=true
 browser_addon_programs=(masc_native_addon_launcher masc_browser_addon_worker)
 # Only an operator who runs a machine as a host process wants these, and a
-# release artifact never carries them, so they are built on request.
+# release artifact never carries them, so they are built on request, or when
+# an earlier install left them in the prefix.
 machine_workers=false
 machine_worker_programs=(masc_dos_addon_worker masc_msx_addon_worker)
 print_build_targets=false
@@ -179,6 +182,19 @@ done
 if [ "$machine_workers" = true ] && [ "$browser_addon" = false ]; then
   echo "install-local-build: --machine-workers needs masc-native-addon-launcher, which --no-browser-addon leaves out" >&2
   exit 2
+fi
+
+# A machine worker an earlier install put beside masc is built and replaced
+# from this build too. Left as it was, it would write screens in the format of
+# its own build, which the new server can refuse to read. --print-build-targets
+# lists the release inputs and does not look at the prefix.
+if [ "$machine_workers" = false ] && [ "$print_build_targets" = false ] && [ "$browser_addon" = true ]; then
+  for program in "${machine_worker_programs[@]}"; do
+    if [ -e "$prefix/${program//_/-}" ]; then
+      echo "install-local-build: $prefix/${program//_/-} is from an earlier install, so the machine workers are built and replaced from this build"
+      machine_workers=true
+    fi
+  done
 fi
 
 # CI artifacts use the same target list as a default local install. Keep this
@@ -854,11 +870,13 @@ if [ "$machine_workers" = true ]; then
     install -m 755 "$build_dir/$program.exe" "$prefix/${program//_/-}"
   done
 else
-  # A worker an earlier --machine-workers install left would now run beside a
-  # server of another build. Named, not removed, as the browser programs are.
+  # Only --no-browser-addon leaves an installed worker here: it drops the
+  # launcher a host process starts through, so the worker is not rebuilt. It
+  # would run beside a server of another build. Named, not removed, as the
+  # browser programs are.
   for program in "${machine_worker_programs[@]}"; do
     if [ -e "$prefix/${program//_/-}" ]; then
-      echo "install-local-build: WARN $prefix/${program//_/-} is from an earlier install, not from this build; install with --machine-workers, or remove it" >&2
+      echo "install-local-build: WARN $prefix/${program//_/-} is from an earlier install, not from this build; install without --no-browser-addon, or remove it" >&2
     fi
   done
 fi

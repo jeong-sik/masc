@@ -172,6 +172,8 @@
   masc.keeper_sandbox_image
   masc.build_commit
   mirage-crypto-pk
+  digestif
+  eqaf
   x509
   cstruct
   masc.agent_core.digest

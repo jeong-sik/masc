@@ -1,0 +1,161 @@
+open Alcotest
+open Masc
+module B = Lane_webhook_binding
+module C = Lane_webhook_config
+let ok = function Ok value -> value | Error message -> fail message
+let bound = function Ok value -> value | Error error -> fail (B.error_to_string error)
+let rec remove path = match (Unix.lstat path).Unix.st_kind with
+  | Unix.S_DIR -> Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path); Unix.rmdir path
+  | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK | Unix.S_LNK -> Unix.unlink path
+let write path text = Out_channel.with_open_bin path (fun out -> output_string out text)
+let manifest = {|id="webhook-fixture"
+revision="1"
+title="Fixture"
+image="fixture:1"
+command=["server"]
+contributions=["observe","act"]
+[world.actions]
+tool="lane_act"
+[resources]
+cpus=0.5
+memory_bytes=134217728
+pids=16
+max_reply_bytes=4194304
+[world.outputs.received]
+all_lanes=true
+|}
+let source ?(identity="{kind=\"keeper\",keeper=\"maker\"}") ?(destination="https://receiver.example/events") () =
+  Printf.sprintf {|id="installation"
+run_id="run"
+manifest_path="../packages/lane.toml"
+operator_authority=true
+[[webhooks]]
+id="receive"
+direction="inbound"
+protocol="masc_v1"
+identity=%s
+output_id="received"
+secret_name="signing"
+[[webhooks]]
+id="send"
+direction="outbound"
+protocol="masc_v1"
+identity=%s
+action_id="lane_act"
+destination=%S
+secret_name="signing"
+[binding]
+sources=[]
+|} identity identity destination
+let with_declaration fn =
+  let base_path = Filename.temp_dir "webhook-binding-" "" in
+  Fun.protect ~finally:(fun () -> remove base_path) (fun () ->
+    let packages = Filename.concat base_path "packages" in
+    let directory = Filename.concat base_path "declarations" in
+    List.iter (fun path -> Unix.mkdir path 0o700) [packages;directory];
+    write (Filename.concat packages "lane.toml") manifest;
+    let path = Filename.concat directory "fixture.toml" in
+    write path (source ());
+    let load text = Lane_addon_config.load_source ~packages
+        ~manifest_scope:(Declared_authority base_path) ~source_path:path ~source_text:text |> ok in
+    fn ~base_path ~packages ~directory ~path ~load (load (source ())))
+let input ~base_path ?(owner=Ok (Some "maker")) ?(keeper_admitted=true) ?(read_secret=(fun ~ownership_root:_ ~path:_ -> Ok (Some "fixture-secret"))) d =
+  B.For_testing.resolve_inbound ~declaration:d ~owner ~keeper_admitted ~read_secret ~base_path ~binding_id:"receive"
+let output ~base_path ?(read_secret=(fun ~ownership_root:_ ~path:_ -> Ok (Some "fixture-secret"))) d =
+  B.For_testing.resolve_outbound ~declaration:d ~owner:(Ok (Some "maker")) ~keeper_admitted:true ~read_secret ~base_path ~binding_id:"send"
+let test_authority_and_key_selection () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load:_ d ->
+  let accessed = ref [] in
+  let reader ~ownership_root ~path = accessed := (ownership_root,path)::!accessed; Ok (Some "fixture-secret") in
+  List.iter (fun result -> check bool "unauthorized resolves no key" true (Result.is_error result))
+    [input ~base_path ~owner:(Ok (Some "other")) ~read_secret:reader d;
+     input ~base_path ~owner:(Error "unreadable") ~read_secret:reader d;
+     input ~base_path ~keeper_admitted:false ~read_secret:reader d;
+     input ~base_path ~read_secret:reader {d with authority=Lane_addon_config.Unmarked}];
+  check int "no secret reads before authority" 0 (List.length !accessed);
+  let accepted = input ~base_path ~read_secret:reader d |> bound in
+  check string "actual output" "received" (B.output_id accepted);
+  let root = Keeper_secret_projection.secret_root ~base_path ~keeper_name:"maker" in
+  check (list (pair string string)) "one bound Keeper-only secret" [root,Filename.concat root "files/webhooks/installation/receive/signing"] !accessed;
+  check bool "missing credential refuses" true
+    (Result.is_error (input ~base_path ~read_secret:(fun ~ownership_root:_ ~path:_ -> Ok None) d)))
+let test_exact_signed_bytes () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load:_ d ->
+  let inbound = input ~base_path d |> bound in
+  let outbound = output ~base_path d |> bound in
+  let body = "{\"delivery_id\":\"original\", \"payload\":{\"actor\":\"not-authority\"}}" in
+  let signature = B.sign outbound ~body |> bound in
+  check bool "raw bytes verify" true (Result.is_ok (B.authenticate inbound ~body ~signature));
+  check bool "body change refuses" true (Result.is_error (B.authenticate inbound ~body:(body^" ") ~signature));
+  check bool "wrong encoding refuses" true (Result.is_error (B.authenticate inbound ~body ~signature:(String.uppercase_ascii signature)));
+  check string "payload never selects identity" "maker"
+    (match (B.inbound_connection inbound).identity with Keeper k -> k | Installation -> fail "Keeper identity required"))
+let test_connection_revision () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load d ->
+  let original = output ~base_path d |> bound |> B.outbound_connection in
+  let changed = load (source ~destination:"https://other.example/events" ()) in
+  check string "webhook edit does not replace worker input" d.revision changed.revision;
+  let current = output ~base_path changed |> bound |> B.outbound_connection in
+  check bool "changed URL cannot inherit pending receipt" true (Result.is_error (B.same_authority original current));
+  let rotated = output ~base_path ~read_secret:(fun ~ownership_root:_ ~path:_ -> Ok (Some "rotated-fixture-secret")) d |> bound |> B.outbound_connection in
+  check bool "changed key cannot inherit pending receipt" true (Result.is_error (B.same_authority original rotated));
+  let same = output ~base_path (load ((source ())^"\n# comment\n")) |> bound |> B.outbound_connection in
+  check bool "comments do not change authority" true (Result.is_ok (B.same_authority original same)))
+let test_editor_roundtrip_and_strict_config () = with_declaration (fun ~base_path ~packages ~directory ~path ~load d ->
+  let document = Lane_addon_declaration.read ~packages ~workspace:base_path ~directory ~source_path:path
+      |> Result.map_error (fun e -> e.Lane_addon_declaration.message) |> ok in
+  let edited = source ~destination:"https://other.example/events" () in
+  let request = Lane_addon_declaration.write_request (`Assoc ["file_name",`String "fixture.toml";
+      "mode",`String "save";"source_text",`String edited;"expected_source_revision",`String document.source_revision])
+      |> Result.map_error (fun e -> e.Lane_addon_declaration.message) |> ok in
+  let saved = Lane_addon_declaration.write ~packages ~workspace:base_path ~directory request
+      |> Result.map_error (fun e -> e.Lane_addon_declaration.message) |> ok in
+  check string "normal editor keeps source" edited saved.document.source_text;
+  check int "typed connections survive save" 2 (List.length (load saved.document.source_text).webhooks);
+  let raw = List.hd d.webhooks |> C.to_json in
+  let append fields = match raw with `Assoc pairs -> `Assoc (pairs@fields) | _ -> fail "object" in
+  check bool "unknown field refuses" true (Result.is_error (C.parse (`List [append ["token",`String "not-a-config-secret"]])));
+  check bool "duplicate binding refuses" true (Result.is_error (C.parse (`List [raw;raw])));
+  check bool "URL credentials refuse" true (Result.is_error (Lane_addon_config.load_source ~packages
+      ~manifest_scope:(Declared_authority base_path) ~source_path:path ~source_text:(source ~destination:"https://secret@receiver.example/events" ())));
+  let installation = load (source ~identity:"{kind=\"installation\"}" ()) in
+  let seen = ref [] in
+  let reader ~ownership_root:_ ~path = seen := path::!seen; Ok (Some "dedicated-fixture-key") in
+  ignore (input ~base_path ~owner:(Ok None) ~keeper_admitted:false ~read_secret:reader installation |> bound);
+  check (list string) "installation credential has an independent namespace"
+    [Filename.concat (Common.masc_dir_from_base_path ~base_path) "secrets/lane-webhooks/installation/receive/signing"] !seen)
+let test_credential_files () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load:_ _ ->
+  let root = Filename.concat base_path "private-keys" in Unix.mkdir root 0o700;
+  let key = Filename.concat root "key" in write key "synthetic-only"; Unix.chmod key 0o600;
+  check (option string) "owned key read" (Some "synthetic-only") (B.For_testing.read_secret ~ownership_root:root ~path:key |> ok);
+  let alias = Filename.concat root "alias" in Unix.symlink key alias;
+  check bool "symlink key refused" true (Result.is_error (B.For_testing.read_secret ~ownership_root:root ~path:alias));
+  let link = Filename.concat root "hardlink" in Unix.link key link;
+  check bool "multiply-linked key refused" true (Result.is_error (B.For_testing.read_secret ~ownership_root:root ~path:key)))
+let test_standard_keys_and_protocol () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load:_ d ->
+  let rewrite item = match C.to_json item with
+    | `Assoc fields ->
+      let fields = List.remove_assoc "protocol" fields in
+      let tolerance = match item.C.direction with Inbound _ -> ["timestamp_tolerance_seconds",`Int 300] | Outbound _ -> [] in
+      `Assoc (("protocol",`String "standard_v1")::fields @ tolerance)
+    | _ -> fail "connection object" in
+  let raw = List.map rewrite d.webhooks in
+  let d = {d with webhooks=C.parse (`List raw) |> ok} in
+  let reader ~ownership_root:_ ~path:_ = Ok (Some ("whsec_" ^ Base64.encode_string (String.make 20 '\x0b'))) in
+  let inbound = input ~base_path ~read_secret:reader d |> bound in
+  let outbound = output ~base_path ~read_secret:reader d |> bound in
+  let hex = "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7" in
+  let expected = String.init 32 (fun i -> Char.chr (int_of_string ("0x" ^ String.sub hex (i*2) 2))) in
+  check string "RFC 4231 HMAC-SHA256 case 1" expected (B.mac outbound ~message:"Hi There");
+  check bool "raw standard MAC verifies" true (B.verify_mac inbound ~message:"Hi There" ~mac:expected);
+  check bool "MASC adapter cannot sign standard connection" true (Result.is_error (B.sign outbound ~body:"Hi There"));
+  check bool "invalid standard key refuses" true (Result.is_error (input ~base_path d));
+  let inbound_raw = List.hd raw in
+  let without_tolerance = match inbound_raw with `Assoc f -> `Assoc (List.remove_assoc "timestamp_tolerance_seconds" f) | _ -> fail "object" in
+  check bool "standard receive requires explicit tolerance" true (Result.is_error (C.parse (`List [without_tolerance])));
+  let forbidden_tolerance = match List.nth raw 1 with `Assoc f -> `Assoc (("timestamp_tolerance_seconds",`Int 300)::f) | _ -> fail "object" in
+  check bool "send cannot acquire receive tolerance" true (Result.is_error (C.parse (`List [forbidden_tolerance]))))
+let () = run "lane webhook binding" ["authority",[
+  test_case "owner before exact secret" `Quick test_authority_and_key_selection;
+  test_case "signed body and identity" `Quick test_exact_signed_bytes;
+  test_case "pending authority continuity" `Quick test_connection_revision;
+  test_case "declaration editor and strict config" `Quick test_editor_roundtrip_and_strict_config;
+  test_case "private credential files" `Quick test_credential_files;
+  test_case "standard protocol and HMAC vector" `Quick test_standard_keys_and_protocol]]

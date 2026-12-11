@@ -36,6 +36,10 @@ type declaration = {
   manifest_path : string;
   package : Lane_addon_types.package;
   binding : Yojson.Safe.t;
+  webhooks : Lane_webhook_config.t list;
+  (** Host-only connections, excluded from the worker input revision. The
+      source editor preserves their original TOML; each resolved connection
+      has its own authority revision in [Lane_webhook_binding]. *)
   revision : string;
   source_revision : string;
   (** SHA-256 of the exact declaration bytes, including enabled and comments.

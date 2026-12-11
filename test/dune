@@ -5598,3 +5598,8 @@
 (include stanzas/test_runtime_standing_projection.inc)
 
 (include stanzas/test_keeper_code_progress.inc)
+
+(test
+ (name test_lane_webhook_binding)
+ (modules test_lane_webhook_binding)
+ (libraries masc_test_deps))

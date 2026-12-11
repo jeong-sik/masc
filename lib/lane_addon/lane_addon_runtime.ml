@@ -5363,6 +5363,22 @@ let installation_keeper_owner ~config ~installation_id =
              let* records = offload (fun () -> Lane_addon_store.bindings m.store) in
              owner_from_retained_bindings ~installation_id records)))
 
+let installation_keeper_owner_at_revision ~config ~installation_id ~run_id ~configuration_revision =
+  if not (Eio_guard.is_ready ()) then Error "webhook installation runtime is unavailable" else
+  Eio_context.run_on_owner_domain (fun () ->
+    let m = manager config in
+    Eio.Mutex.use_ro m.configuration_mutex (fun () ->
+      match entries m |> List.filter (fun e -> match e.configuration with
+        | Some owner -> String.equal owner.id installation_id
+        | None -> false) with
+      | [entry] ->
+        (match entry.configuration with
+         | Some owner when String.equal owner.revision configuration_revision && String.equal entry.run_id run_id
+             && Lifecycle.project entry.state <> Detached && Lifecycle.project entry.state <> Detaching ->
+             (match entry.visibility with Keeper_only keeper -> Ok (Some keeper) | Shared | Operator_only -> Ok None)
+         | Some _ | None -> Error "webhook installation revision is not active")
+      | [] | _::_ -> Error "webhook installation is absent or ambiguous"))
+
 let attach_visibility_multi_account m ~access ~keeper_caller binding =
   let* sources =
     Result.map_error (fun detail -> Request_rejected detail)

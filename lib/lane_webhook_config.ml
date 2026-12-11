@@ -1,0 +1,92 @@
+open Result.Syntax
+
+type protocol = Masc_v1 | Standard_v1
+type identity = Keeper of string | Installation
+type direction = Inbound of { output_id : string }
+  | Outbound of { action_id : string; destination : string }
+type t = { id : string; identity : identity; direction : direction; secret_name : string; protocol : protocol; timestamp_tolerance_seconds : int option }
+
+let fields allowed = function
+  | `Assoc pairs ->
+      let names = List.map fst pairs in
+      if List.length names <> List.length (List.sort_uniq String.compare names)
+      then Error "duplicate webhook field"
+      else if List.exists (fun name -> not (List.mem name allowed)) names
+      then Error "unknown webhook field" else Ok pairs
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> Error "webhook requires an object"
+let string pairs name = match List.assoc_opt name pairs with
+  | Some (`String value) when String.trim value <> "" -> Ok value
+  | Some (`String _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _) | None ->
+      Error ("webhook " ^ name ^ " requires a nonempty string")
+let component value =
+  if value="." || value=".." || value="" || not (String.for_all (function
+      | 'a'..'z' | 'A'..'Z' | '0'..'9' | '-' | '_' | '.' -> true | _ -> false) value)
+  then Error "webhook identifier is not a safe path component" else Ok value
+let identity_of_json json =
+  let* f = fields ["kind";"keeper"] json in
+  let* kind = string f "kind" in
+  match kind with
+  | "keeper" -> let* name = string f "keeper" in let+ name = component name in Keeper name
+  | "installation" when not (List.mem_assoc "keeper" f) -> Ok Installation
+  | _ -> Error "unknown or inconsistent webhook identity"
+let identity_to_json = function
+  | Keeper keeper -> `Assoc ["kind",`String "keeper";"keeper",`String keeper]
+  | Installation -> `Assoc ["kind",`String "installation"]
+let destination value =
+  try
+    let uri = Uri.of_string value in
+    match Uri.scheme uri,Uri.host uri,Uri.userinfo uri,Uri.fragment uri with
+    | Some "https",Some host,None,None when host<>"" -> Ok value
+    | _ -> Error "webhook destination must be HTTPS without userinfo or fragment"
+  with Invalid_argument _ -> Error "invalid webhook destination"
+let parse_one json =
+  let* f = fields ["id";"identity";"direction";"output_id";"action_id";"destination";"secret_name";"protocol";"timestamp_tolerance_seconds"] json in
+  let* id = string f "id" in let* id = component id in
+  let* secret_name = string f "secret_name" in let* secret_name = component secret_name in
+  let* identity = match List.assoc_opt "identity" f with
+    | None -> Error "webhook identity is required" | Some raw -> identity_of_json raw in
+  let* raw_direction = string f "direction" in
+  let* direction = match raw_direction with
+    | "inbound" when not (List.mem_assoc "action_id" f || List.mem_assoc "destination" f) ->
+        let* output_id = string f "output_id" in let+ output_id = component output_id in Inbound {output_id}
+    | "outbound" when not (List.mem_assoc "output_id" f) ->
+        let* action_id = string f "action_id" in let* action_id = component action_id in
+        let* url = string f "destination" in let+ destination = destination url in Outbound {action_id;destination}
+    | _ -> Error "unknown or inconsistent webhook direction" in
+  let* raw_protocol = string f "protocol" in
+  let* protocol = match raw_protocol with "masc_v1" -> Ok Masc_v1 | "standard_v1" -> Ok Standard_v1
+    | _ -> Error "unknown webhook protocol" in
+  let tolerance = List.assoc_opt "timestamp_tolerance_seconds" f in
+  let* timestamp_tolerance_seconds = match protocol,direction with
+    | Standard_v1,Inbound _ ->
+        (match tolerance with
+         | Some (`Int seconds) when seconds>0 -> Ok (Some seconds)
+         | None | Some (`Int _ | `Null | `Bool _ | `Intlit _ | `Float _ | `String _ | `List _ | `Assoc _) ->
+             Error "standard_v1 inbound requires a positive timestamp tolerance")
+    | Masc_v1,(Inbound _ | Outbound _) | Standard_v1,Outbound _ ->
+        (match tolerance with None -> Ok None | Some _ -> Error "this webhook connection forbids timestamp tolerance") in
+  Ok {id;identity;direction;secret_name;protocol;timestamp_tolerance_seconds}
+let parse = function
+  | `List rows ->
+      let rec loop ids actions acc = function
+        | [] -> Ok (List.rev acc)
+        | row::rest ->
+          let* item = parse_one row in
+          if List.mem item.id ids then Error "duplicate webhook connection id" else
+          let* actions = match item.direction with
+            | Inbound _ -> Ok actions
+            | Outbound {action_id;_} -> if List.mem action_id actions then Error "duplicate webhook action" else Ok (action_id::actions) in
+          loop (item.id::ids) actions (item::acc) rest in
+      loop [] [] [] rows
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ -> Error "webhooks requires an array"
+let to_json t =
+  let route = match t.direction with
+    | Inbound {output_id} -> ["direction",`String "inbound";"output_id",`String output_id]
+    | Outbound {action_id;destination} -> ["direction",`String "outbound";"action_id",`String action_id;"destination",`String destination] in
+  let protocol = match t.protocol with Masc_v1 -> "masc_v1" | Standard_v1 -> "standard_v1" in
+  let tolerance = Option.fold ~none:[] ~some:(fun seconds -> ["timestamp_tolerance_seconds",`Int seconds]) t.timestamp_tolerance_seconds in
+  `Assoc (["protocol",`String protocol;"id",`String t.id;"identity",identity_to_json t.identity;"secret_name",`String t.secret_name] @ route @ tolerance)
+let validate_ports ~outputs ~action_ids items =
+  List.fold_left (fun result item -> let* () = result in match item.direction with
+    | Inbound {output_id} -> if List.mem_assoc output_id outputs then Ok () else Error "webhook output is not declared by the package"
+    | Outbound {action_id;_} -> if List.mem action_id action_ids then Ok () else Error "webhook action is not declared by the package") (Ok ()) items

@@ -124,6 +124,13 @@ val installation_keeper_owner
     attached; returns [Error] when bindings are unreadable or name conflicting
     Keeper owners. *)
 
+val installation_keeper_owner_at_revision : config:Workspace.config ->
+  installation_id:string -> run_id:string -> configuration_revision:string ->
+  (string option, string) result
+(** Current non-detached installation only, at the exact applied declaration
+    revision and run. [None] is its shared/operator identity; absence, stale
+    revision, unreadable ownership and conflicting instances are errors. *)
+
 val register_tool_change_handler : (unit -> unit) -> unit
 (** Server notification bridge. Callbacks signal clients to refresh their
     authorized inventories and must not acquire worker lifecycle locks. *)

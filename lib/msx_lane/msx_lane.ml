@@ -117,6 +117,19 @@ let key_to_string : key -> string = function
   | Msx.Char c -> String.make 1 c
 ;;
 
+type sound_clip = { origin : int; first_sample : int; rate : int; pcm : string }
+
+(* The sound a machine makes, from when its recording began. Every frame run
+   hands the core's new samples to [pending]; an observation seals them into
+   the clip of the change count it reads, so one count names one sound.
+   [taken] counts every sample handed over, sealed or not. *)
+type recorder = {
+  sound_origin : int;
+  mutable taken : int;
+  pending : Buffer.t;
+  mutable sealed : (int * sound_clip) option;
+}
+
 type machine = {
   m : Msx.t;
   incarnation : string;
@@ -130,6 +143,10 @@ type machine = {
   ledger_path : string;
   mutable entries : entry list;  (* newest first *)
   mutable input_count : int;
+  sound : recorder;
+      (* Made with [m] by [start_sound]: a load, a restore and a disk change
+         each run on a machine whose sound just started, and none carries
+         samples over. *)
 }
 
 let state : machine option ref = ref None
@@ -460,6 +477,62 @@ let fresh_ledger ledger_dir =
   with Sys_error message -> Error (Unreadable message)
 ;;
 
+(* The YM2413 makes one sample per [Msx_audio.opll_cycles] T-states of the
+   Z80's clock, 49716 a second to the nearest hertz. The output takes that
+   rate, so one output sample spans one or two chip samples (Msx_audio). *)
+let sound_rate =
+  (Msx_audio.clock_hz + (Msx_audio.opll_cycles / 2)) / Msx_audio.opll_cycles
+
+(* The core makes no sound until asked and Msx.restore returns a machine with
+   sound off, so sound starts where a machine is made: a load, a restore and
+   a disk change, which goes on as a restored copy. The core's grid counts
+   from T-state 0 but the core publishes no T-state, so a recording names
+   where it began by the frames the machine had completed; its sample 0 is
+   the first on that grid to start at or after that moment. Taking samples
+   never changes the machine's path. *)
+let start_sound m =
+  Msx.start_audio m ~rate:sound_rate;
+  { sound_origin = Msx.frame_number m; taken = 0; pending = Buffer.create 0; sealed = None }
+;;
+
+(* The most samples one observation can carry, from the worker's reply limit.
+   [None] keeps every waiting sample. *)
+let sound_keep : int option Atomic.t = Atomic.make None
+let install_sound_keep keep = Atomic.set sound_keep keep
+
+(* The samples frames made wait for the next observation. Waiting samples
+   older than one observation can carry go now: no reply could send them,
+   and [taken] still counts them, so the next clip's [first_sample] shows the
+   gap. *)
+let record_sound m (r : recorder) =
+  match Msx.take_audio m with
+  | Some pcm ->
+    Buffer.add_bytes r.pending pcm;
+    r.taken <- r.taken + (Bytes.length pcm / 2);
+    (match Atomic.get sound_keep with
+     | Some keep when Buffer.length r.pending > 2 * keep ->
+       let newest = Buffer.sub r.pending (Buffer.length r.pending - (2 * keep)) (2 * keep) in
+       Buffer.reset r.pending;
+       Buffer.add_string r.pending newest
+     | Some _ | None -> ())
+  | None -> invalid_arg "Msx_lane: a machine's sound starts when the machine is made"
+;;
+
+(* The clip of change count [count]: what the machine played since the last
+   clip was sealed. A second observation of the same count gets the same
+   clip. *)
+let seal_sound (r : recorder) ~count =
+  match r.sealed with
+  | Some (sealed, clip) when sealed = count -> clip
+  | Some _ | None ->
+    let pcm = Buffer.contents r.pending in
+    Buffer.reset r.pending;
+    let clip = { origin = r.sound_origin; first_sample = r.taken - (String.length pcm / 2);
+                 rate = sound_rate; pcm } in
+    r.sealed <- Some (count, clip);
+    clip
+;;
+
 (* The machine installs from a BIOS (three ROMs, or none for a bare machine)
    and at most one image. A disk wins over a cartridge in the old call shape;
    the image type carries only one, so that rule is gone. *)
@@ -473,6 +546,8 @@ let install ~ledger_dir ~roms ~cart_path ~disk_path =
     | Error e, _ | _, Error e -> Error e
     | Ok cart, Ok disk ->
       let m = Msx.create ~machine:{ Msx.ram_kb = 512; vram_kb = 128; roms } in
+      (* Before the boot runs, so the first clip holds the boot's sound. *)
+      let sound = start_sound m in
       (* A disk wins over a cartridge: the image boots through the warm-up
          replay, which wants the cartridge slot empty -- a C-BIOS boot that
          finds the interface ROM re-enters the sector boot every cycle. *)
@@ -492,6 +567,7 @@ let install ~ledger_dir ~roms ~cart_path ~disk_path =
       | Error e -> Error e
       | Ok pre_frames ->
         Msx.step m ~frames:boot_frames;
+        record_sound m sound;
         match fresh_ledger ledger_dir with
         | Error e -> Error e
         | Ok ledger_path ->
@@ -509,6 +585,7 @@ let install ~ledger_dir ~roms ~cart_path ~disk_path =
           ; ledger_path
           ; entries = []
           ; input_count = 0
+          ; sound
           }
         in
         state := Some st;
@@ -571,7 +648,12 @@ let advance st n =
   (* Invalidate before mutating even if stepping raises after partial progress. *)
   st.pixels <- None;
   Msx.step st.m ~frames:n;
-  st.frame <- st.frame + n
+  st.frame <- st.frame + n;
+  (* The samples join the recorder before [with_machine] or [step_frame]
+     moves the count, so the clip sealed at the new count holds them. Frames
+     that raise leave their samples in the core, and the next run takes
+     them. *)
+  record_sound st.m st.sound
 ;;
 
 let step ~frames =
@@ -815,6 +897,24 @@ let live ~since =
        | Some seen when seen.count = mark.count
                         && String.equal seen.incarnation mark.incarnation -> Unchanged mark
        | Some _ | None -> Changed (mark, frame_of st)))
+;;
+
+(* An observation: the mark, the pixels and the sound of the same machine
+   state, under one lock hold. Reading seals the samples waiting since the
+   last observation into the mark's clip. *)
+let live_with_sound () =
+  locked (fun () ->
+    match !state with
+    | None -> None
+    | Some st ->
+      let mark = { count = !change_count; incarnation = st.incarnation } in
+      Some (mark, frame_of st, seal_sound st.sound ~count:mark.count))
+;;
+
+let sound_samples clip = String.length clip.pcm / 2
+
+let sound_wav clip =
+  Bytes.to_string (Msx.wav_header ~rate:clip.rate ~data_bytes:(String.length clip.pcm)) ^ clip.pcm
 ;;
 
 (* --- RAM 인트로스펙션 — 상태 센서 ---------------------------------------
@@ -1090,7 +1190,7 @@ let restore ~path ~ledger_dir =
         let* () = atomic_write ledger_path ledger_bytes in
         let st = {m; incarnation = fresh_incarnation (); pixels = None; frame;
                   cart; disk; disk_id; media; ledger_path; entries = List.rev entries;
-                  input_count = List.length entries} in
+                  input_count = List.length entries; sound = start_sound m} in
         state := Some st;
         mark_change ();
         Ok { observation = observe st;
@@ -1120,7 +1220,11 @@ let change_disk ~path ~backup_path =
           | Error message -> Error (Invalid_request message)
           | Ok () ->
             let* () = atomic_write backup_path (Yojson.Safe.to_string (checkpoint_json st)) in
-            let next = {st with m; pixels = None; disk = Some (Filename.basename path); disk_id = Some target_id; media = List.remove_assoc target_id media} in
+            (* The copy's sound is off (Msx.restore), so its recording starts
+               at this frame. Samples still waiting for an observation go:
+               they and the copy's samples cannot share one clip's range. *)
+            let next = {st with m; pixels = None; disk = Some (Filename.basename path); disk_id = Some target_id; media = List.remove_assoc target_id media;
+                                sound = start_sound m} in
             state := Some next;
             mark_change ();
             Ok (observe next)))

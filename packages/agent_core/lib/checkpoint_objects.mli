@@ -353,12 +353,20 @@ type tail_base =
     It reads the head's turns first and a turn segment only when the turns
     after it all start past [from], plus the segment before the boundary's
     when the boundary turn opens a segment, for the chain it starts from.
-    Every object read is checked as {!load} checks it, and the chain is
-    stepped from the base through every message returned and compared with
-    each turn's chain and with the segment chain the head names. The
-    returned value's messages are the tail's; its other fields are the
-    header's. Objects before the base are not read, so this does not prove
-    they are stored. *)
+    Every object read gets {!load}'s digest and decode checks. The chain is
+    stepped from the base through every closed message returned and compared
+    with each turn's chain and with the segment chain the head names, and
+    the first segment, when it is read, must start at message 0.
+
+    Objects before the base are not read, so this does not prove they are
+    stored. The base is the head's word for them: its count comes from the
+    head's counts and its chain from the turn before it, checked only by
+    stepping the tail's closed turns from it. With no closed turn in the
+    tail it is not checked at all.
+
+    The returned value's messages are the tail's and its other fields the
+    header's. It is not the whole checkpoint: a save planned from it with
+    {!plan_save} writes a head that holds only the tail. *)
 val load_tail
   :  read_object:(digest -> (string option, string) result)
   -> from:int

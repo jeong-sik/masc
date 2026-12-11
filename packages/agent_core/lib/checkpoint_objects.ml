@@ -1354,7 +1354,8 @@ type tail_turns =
 (* The head's turns are taken first, then each segment back from the last; a
    segment is read only when the head's turns and the segments after it all
    start past [from], or, for its last turn's chain, when the boundary is the
-   start of the segment after it. *)
+   start of the segment after it. The positions come from the head's counts;
+   the first segment, when it is read, must start at message 0. *)
 let tail_turns ~read_object ~from head =
   let history = head.history in
   let closed = message_count history - List.length history.open_messages in
@@ -1362,6 +1363,38 @@ let tail_turns ~read_object ~from head =
     match older with
     | (previous : turn) :: (_ : turn list) -> Ok previous.chain
     | [] -> or_else ()
+  in
+  let rec in_segments ~end_ segment_taken digest =
+    let* bytes = read_checked ~read_object digest in
+    let* segment = segment_of_string ~digest bytes in
+    let* () =
+      match segment.previous with
+      | Some (_ : digest) -> Ok ()
+      | None ->
+        let held =
+          List.fold_left (fun total (turn : turn) -> total + turn.messages) 0 segment.segment_turns
+        in
+        if held = end_
+        then Ok ()
+        else
+          Error
+            (Segment_invalid
+               { segment = digest
+               ; detail =
+                   Printf.sprintf "the first segment holds %d messages, the head ends it at %d" held
+                     end_
+               })
+    in
+    match take_back ~from ~end_ [] (List.rev segment.segment_turns), segment.previous with
+    | Reached { start; taken; older }, previous ->
+      let+ base_chain =
+        base_before older ~or_else:(fun () -> chain_after_segment ~read_object previous)
+      in
+      { base_messages = start; base_chain }, taken @ segment_taken
+    | Passed { start = (_ : int); taken }, None ->
+      Ok ({ base_messages = 0; base_chain = chain_start }, taken @ segment_taken)
+    | Passed { start; taken }, Some previous ->
+      in_segments ~end_:start (taken @ segment_taken) previous
   in
   match take_back ~from ~end_:closed [] (List.rev history.turns), history.segment with
   | Reached { start; taken; older }, segment ->
@@ -1373,36 +1406,11 @@ let tail_turns ~read_object ~from head =
            | None -> chain_start))
     in
     { base = { base_messages = start; base_chain }; segment_turns = None; head_turns = taken }
-  | Passed { start; taken = head_turns }, None ->
-    if start = 0
-    then Ok { base = { base_messages = 0; base_chain = chain_start }; segment_turns = None; head_turns }
-    else Error (Head_invalid (Printf.sprintf "the head's turns start at message %d, not 0" start))
+  | Passed { start = (_ : int); taken = head_turns }, None ->
+    Ok { base = { base_messages = 0; base_chain = chain_start }; segment_turns = None; head_turns }
   | Passed { start; taken = head_turns }, Some (last : segment_ref) ->
-    let rec in_segments ~end_ segment_taken = function
-      | None ->
-        if end_ = 0
-        then Ok ({ base_messages = 0; base_chain = chain_start }, segment_taken)
-        else Error (Head_invalid (Printf.sprintf "the first segment starts at message %d, not 0" end_))
-      | Some digest ->
-        let* bytes = read_checked ~read_object digest in
-        let* segment = segment_of_string ~digest bytes in
-        (match take_back ~from ~end_ [] (List.rev segment.segment_turns) with
-         | Reached { start; taken; older } ->
-           let+ base_chain =
-             base_before older ~or_else:(fun () -> chain_after_segment ~read_object segment.previous)
-           in
-           { base_messages = start; base_chain }, taken @ segment_taken
-         | Passed { start; taken } -> in_segments ~end_:start (taken @ segment_taken) segment.previous)
-    in
-    if start <> last.segment_messages
-    then
-      Error
-        (Head_invalid
-           (Printf.sprintf "the head's turns start at message %d, its segment ends at %d" start
-              last.segment_messages))
-    else
-      let+ base, segment_taken = in_segments ~end_:start [] (Some last.segment) in
-      { base; segment_turns = Some (segment_taken, last); head_turns }
+    let+ base, segment_taken = in_segments ~end_:start [] last.segment in
+    { base; segment_turns = Some (segment_taken, last); head_turns }
 ;;
 
 (* [turns] read in order from [chain], each bundle checked against its turn's
@@ -1437,7 +1445,8 @@ let rec step_turns ~read_object (chain, rev_messages) = function
    chain is stepped from the base through every closed message and compared
    with each turn's chain and with the segment chain the head names, as
    {!load_with} does from the first message. The objects before the base are
-   not read, so nothing here proves they are stored. *)
+   not read, so nothing here proves they are stored, and the base is the
+   head's word for them. *)
 let load_tail ~read_object ~from head =
   let* { base; segment_turns; head_turns } = tail_turns ~read_object ~from head in
   let* system_prompt = header_object ~read_object head.header_objects.system_prompt in

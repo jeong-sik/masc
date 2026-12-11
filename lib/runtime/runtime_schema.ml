@@ -451,11 +451,11 @@ type model_spec =
         the agent-reported occupancy reaches this fraction, a fresh session
         with an anchored compaction is armed. [None] uses the fallback default
         at the consumer. Validated at load; out-of-range fails closed. *)
-  ; tail_window_atoms : int option
-    (** [tail-window-atoms] — per-model tail-window quantization quantum in
-        atoms (positive int). The tail cut jumps in multiples of this atom
-        count so the transmitted prefix stays stable. [None] uses the fallback
-        default at the consumer. *)
+  ; tail_window_messages : int option
+    (** [tail-window-messages] — per-model tail-window quantization quantum in
+        message numbers (positive int). The tail cut lands on the first atom
+        opened at or after a multiple of this count so the transmitted prefix
+        stays stable. [None] uses the fallback default at the consumer. *)
   ; compaction_keep_ratio : float option
     (** [compaction-keep-ratio] — per-model fraction of atoms kept after a
         rollover eviction, in [0.0, 1.0]. [None] uses the fallback default at

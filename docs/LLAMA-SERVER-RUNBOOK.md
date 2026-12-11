@@ -35,7 +35,7 @@ llama-server \
 
 llama-server의 프리픽스 캐시는 요청 토큰열이 슬롯의 기존 열과 **바이트 단위로 이어질 때만** 작동한다. MASC agent-core는 이미 이 계약을 지킨다:
 
-1. **안정 프리픽스**: system prompt는 세대 내 고정 (`keeper_unified_prompt.mli`), 히스토리는 append-only, 윈도우 컷은 atoms_per_window 배수로 양자화 (`runtime_model_input_tail_window.mli`).
+1. **안정 프리픽스**: system prompt는 세대 내 고정 (`keeper_unified_prompt.mli`), 히스토리는 append-only, 윈도우 컷은 messages_per_window 배수 메시지 번호에서 처음 열리는 atom 으로 양자화 (`runtime_model_input_tail_window.mli`).
 2. **변동 정보는 꼬리로**: world_state·타임스탬프·recall 주입은 extra_system_context로 히스토리 **뒤에** 붙는다 (`agent_turn.ml:31`). 프리픽스 헤드에 매턴 변하는 내용을 넣으면 재처리 비용이 히스토리 길이에 비례해 커진다 — 실측 31배.
 3. **reasoning 보존**: `preserve_thinking` 활성 시 이전 턴 생성물(thinking 포함)의 KV가 그대로 이어져 턴당 prefill이 새 user 메시지 분량(26~34 tok)으로 수렴한다.
 

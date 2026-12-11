@@ -12,7 +12,7 @@
 module Window = Runtime_model_input_tail_window
 module Types = Agent_core.Types
 
-let k = Window.atoms_per_window
+let k = Window.messages_per_window
 
 let message ?(origin=Types.Conversation) ?(metadata = []) ~role text : Types.message =
   { origin;  role
@@ -390,24 +390,6 @@ let test_bootstrap_next_shrink_reaches_zero_history () =
     Alcotest.(check bool) "the floor is framed" true (List.exists is_preamble projected)
 ;;
 
-let test_cut_is_quantized_when_a_quantized_cut_fits () =
-  (* Cache stability (#26535): when some multiple of [k] fits, the drop count
-     is that multiple, so the transmitted prefix only moves in whole
-     windows. *)
-  let history = atoms (4 * k) in
-  let capacity_bytes = total_bytes history / 2 in
-  let projected =
-    ok_exn ~what:"quantized" (project ~capacity_bytes history)
-  in
-  let dropped = count_atoms history - count_atoms projected in
-  Alcotest.(check bool)
-    (Printf.sprintf "dropped %d is a multiple of %d" dropped k)
-    true
-    (dropped mod k = 0);
-  Alcotest.(check bool) "something was dropped" true (dropped > 0);
-  fits_budget ~capacity_bytes ~reserved_bytes:0 projected
-;;
-
 let test_cut_point_is_stable_while_the_budget_holds () =
   (* Inside one window the retained head does not move, which is what keeps
      the provider prompt-cache prefix byte-identical between jumps. The
@@ -430,9 +412,9 @@ let test_cut_point_is_stable_while_the_budget_holds () =
 ;;
 
 let test_exact_cut_when_no_quantized_cut_fits () =
-  (* Fewer than [k] atoms can ever be dropped by quantization here, so the
-     budget can only be met by an exact cut. Correctness outranks cache
-     reuse, and the result must still fit. *)
+  (* The first grid line past message 0 still keeps about half of this
+     history, which the budget cannot hold, so it can only be met by an exact
+     cut. Correctness outranks cache reuse, and the result must still fit. *)
   let history = atoms (k - 1) in
   let capacity_bytes = total_bytes history / 4 in
   let projected =
@@ -1164,6 +1146,57 @@ let test_a_message_count_on_a_tail_reads_the_whole_history_atom () =
     (Window.atom_at_or_after tail ~message:(List.length numbered_history + 1))
 ;;
 
+(* [grid_history] is 7 atoms over 13 messages of 1,000 bytes each. Atoms
+   open at messages 0, 1, 4, 5, 8, 9 and 12, and every assistant atom carries
+   two tool results, so the atoms weigh 1, 3, 1, 3, 1, 3 and 1 thousand bytes.
+   With a window of 4 messages the grid lines 0, 4, 8 and 12 offer cuts at
+   atoms 0, 2, 4 and 6. *)
+let grid_window = 4
+let grid_history = atoms 7
+
+let grid_cut ?(first_message = 0) ~available_bytes history =
+  let capacity_bytes = available_bytes + measure_message_bytes Window.preamble_message in
+  match
+    Window.project_with_drop_from ~first_message ~window_messages:grid_window
+      ~measure_message_bytes ~capacity_bytes ~reserved_bytes:0 history
+  with
+  | Ok projection -> projection
+  | Error error -> Alcotest.failf "grid cut: %s" (Window.budget_error_to_string error)
+;;
+
+let texts (projection : Window.projection) = List.map (fun m -> first_text [ m ]) projection.messages
+
+let test_the_grid_counts_message_numbers () =
+  Alcotest.(check int) "9,000 bytes keep atoms 2 to 6, which open at message 4" 2
+    (grid_cut ~available_bytes:9_000 grid_history).dropped_atoms;
+  Alcotest.(check int) "4,500 bytes skip atom 5, which opens off the grid, for atom 6" 6
+    (grid_cut ~available_bytes:4_500 grid_history).dropped_atoms;
+  (* Counted with the pinned rows, atoms would open at messages 3, 4, 7, 8, ...
+     and the grid would offer atoms 0, 1, 3 and 5: 9,000 bytes would cut at
+     atom 3. *)
+  let pinned = List.init 3 (fun _ -> extra_context) in
+  Alcotest.(check int) "pinned rows ahead of the history do not move the grid" 2
+    (grid_cut ~available_bytes:(9_000 + total_bytes pinned) (pinned @ grid_history)).dropped_atoms
+;;
+
+let test_a_tail_cuts_where_the_whole_history_does () =
+  let tail_from first_message = List.filteri (fun index _ -> index >= first_message) grid_history in
+  List.iter
+    (fun available_bytes ->
+       let whole = grid_cut ~available_bytes grid_history in
+       let tail = grid_cut ~first_message:4 ~available_bytes (tail_from 4) in
+       Alcotest.(check int)
+         (Printf.sprintf "%d bytes cut the same atom on a tail from message 4" available_bytes)
+         whole.dropped_atoms (tail.dropped_atoms + 2);
+       Alcotest.(check (list string))
+         (Printf.sprintf "%d bytes send the same messages" available_bytes)
+         (texts whole) (texts tail))
+    [ 5_000; 1_500 ];
+  Alcotest.(check int)
+    "a tail from message 5 offers no cut before the grid line at message 8" 1
+    (grid_cut ~first_message:5 ~available_bytes:8_500 (tail_from 5)).dropped_atoms
+;;
+
 let test_a_request_start_on_a_tail_is_a_whole_history_number () =
   let whole = Window.openings numbered_history in
   let tail = Window.openings_from ~first_message:tail_first_message numbered_tail in
@@ -1229,8 +1262,6 @@ let () =
             "bootstrap next shrink reaches zero history"
             `Quick
             test_bootstrap_next_shrink_reaches_zero_history
-        ; Alcotest.test_case "cut is quantized when a quantized cut fits" `Quick
-            test_cut_is_quantized_when_a_quantized_cut_fits
         ; Alcotest.test_case "cut point is stable while the budget holds" `Quick
             test_cut_point_is_stable_while_the_budget_holds
         ; Alcotest.test_case "exact cut when no quantized cut fits" `Quick
@@ -1282,6 +1313,12 @@ let () =
             test_a_message_count_on_a_tail_reads_the_whole_history_atom
         ; Alcotest.test_case "a request start on a tail is a whole-history number" `Quick
             test_a_request_start_on_a_tail_is_a_whole_history_number
+        ] )
+    ; ( "message grid"
+      , [ Alcotest.test_case "the grid counts message numbers" `Quick
+            test_the_grid_counts_message_numbers
+        ; Alcotest.test_case "a tail cuts where the whole history does" `Quick
+            test_a_tail_cuts_where_the_whole_history_does
         ] )
     ]
 ;;

@@ -3,14 +3,14 @@
     Pinned invariants:
 
     1. [context-rollover-threshold = 0.75] parses to [Some 0.75].
-    2. [tail-window-atoms = 90] parses to [Some 90].
+    2. [tail-window-messages = 90] parses to [Some 90].
     3. [compaction-keep-ratio = 0.5] parses to [Some 0.5].
     4. Absent thresholds parse to [None]; consumers keep the fallback
-       (0.80 rollover, 60 atoms, 0.25 keep ratio).
+       (0.80 rollover, 120 messages, 0.25 keep ratio).
     5. A rollover/keep value outside [0.0, 1.0] fails the parse (fail-closed).
     6. A non-number value fails the parse.
-    7. A non-positive [tail-window-atoms] fails the parse (fail-closed).
-    8. A non-integer [tail-window-atoms] fails the parse.
+    7. A non-positive [tail-window-messages] fails the parse (fail-closed).
+    8. A non-integer [tail-window-messages] fails the parse.
     9. [agent-compaction-threshold] parses inside (0, 1) and fails the parse
        at 0, at 1 and outside. *)
 
@@ -42,7 +42,7 @@ let model_thresholds cfg id =
   match List.find_opt (fun (m : Schema.model_spec) -> String.equal m.id id) cfg.Schema.models with
   | Some m ->
       ( m.Schema.context_rollover_threshold
-      , m.Schema.tail_window_atoms
+      , m.Schema.tail_window_messages
       , m.Schema.compaction_keep_ratio )
   | None -> failf "model %S absent from parsed config" id
 ;;
@@ -56,7 +56,7 @@ let test_thresholds_parse () =
     parse_string_or_fail
       (model_toml
          ~extra_lines:
-           "context-rollover-threshold = 0.75\ntail-window-atoms = 90\ncompaction-keep-ratio = 0.5\n")
+           "context-rollover-threshold = 0.75\ntail-window-messages = 90\ncompaction-keep-ratio = 0.5\n")
   in
   let rollover, atoms, keep = model_thresholds cfg "m" in
   check (option (float 0.0001)) "rollover parses" (Some 0.75) rollover;
@@ -114,12 +114,12 @@ let test_agent_compaction_threshold_ends_fail_closed () =
 ;;
 
 let test_tail_atoms_invalid_fails_closed () =
-  parse_string_expect_error "tail-window-atoms = 0 (not positive)"
-    (model_toml ~extra_lines:"tail-window-atoms = 0\n");
-  parse_string_expect_error "tail-window-atoms = 1.5 (not integer)"
-    (model_toml ~extra_lines:"tail-window-atoms = 1.5\n");
-  parse_string_expect_error "tail-window-atoms = -4 (negative)"
-    (model_toml ~extra_lines:"tail-window-atoms = -4\n")
+  parse_string_expect_error "tail-window-messages = 0 (not positive)"
+    (model_toml ~extra_lines:"tail-window-messages = 0\n");
+  parse_string_expect_error "tail-window-messages = 1.5 (not integer)"
+    (model_toml ~extra_lines:"tail-window-messages = 1.5\n");
+  parse_string_expect_error "tail-window-messages = -4 (negative)"
+    (model_toml ~extra_lines:"tail-window-messages = -4\n")
 ;;
 
 let () =

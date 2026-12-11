@@ -435,7 +435,7 @@ let probability_opt_field ~(path : string) ~(key : string) (tbl : Otoml.t)
 ;;
 
 (* Per-model context-growth thresholds (masc#54868). These used to be code
-   constants ([rollover 0.80], [tail quantum 60 atoms], [keep newest quarter]);
+   constants ([rollover 0.80], [tail quantum], [keep newest quarter]);
    the operator now declares them per model. Absent keeps the consumer
    fallback (the same values), so an older file loads unchanged. *)
 let context_rollover_threshold_opt_field ~(path : string) (tbl : Otoml.t)
@@ -606,7 +606,7 @@ let model_keys =
   ; "include-base"
   ; "reasoning-uncontrolled"
   ; "context-rollover-threshold"
-  ; "tail-window-atoms"
+  ; "tail-window-messages"
   ; "compaction-keep-ratio"
   ; "agent-compaction-threshold"
   ; Runtime_schema.explicit_context_cache_ttl_s_key
@@ -700,7 +700,7 @@ let parse_model (id : string) (tbl : Otoml.t)
         ~default:false
     in
     let context_rollover_result = context_rollover_threshold_opt_field ~path tbl in
-    let tail_window_result = positive_int_opt_field ~path ~key:"tail-window-atoms" tbl in
+    let tail_window_result = positive_int_opt_field ~path ~key:"tail-window-messages" tbl in
     let keep_ratio_result = compaction_keep_ratio_opt_field ~path tbl in
     let agent_compaction_result = agent_compaction_threshold_opt_field ~path tbl in
     let explicit_context_cache_ttl_s_result =
@@ -753,7 +753,7 @@ let parse_model (id : string) (tbl : Otoml.t)
       | (Some _ | None), Some _ | None, None -> Ok ()
     in
     let* context_rollover_threshold = context_rollover_result in
-    let* tail_window_atoms = tail_window_result in
+    let* tail_window_messages = tail_window_result in
     let* compaction_keep_ratio = keep_ratio_result in
     let* agent_compaction_threshold = agent_compaction_result in
     let* explicit_context_cache_ttl_s = explicit_context_cache_ttl_s_result in
@@ -775,7 +775,7 @@ let parse_model (id : string) (tbl : Otoml.t)
         ; reasoning_effort
         ; reasoning_uncontrolled
         ; context_rollover_threshold
-        ; tail_window_atoms
+        ; tail_window_messages
         ; compaction_keep_ratio
         ; agent_compaction_threshold
         ; explicit_context_cache_ttl_s

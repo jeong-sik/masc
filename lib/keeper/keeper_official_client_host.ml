@@ -714,12 +714,13 @@ let carried_atoms (carried : carried_start) =
    preamble up front, as the message it puts back whenever a cut lands on a
    non-[User] head. A range that already opens with one would pay for it
    twice -- there and again as its first atom -- and a range that fit would
-   fail at no drop and lose a whole quantum of atoms. So the preamble comes
+   fail at no drop and lose a whole window. So the preamble comes
    off before the window and goes back when the window dropped nothing: a
    range that fit goes exactly as it was cut, and a cut that did land puts
-   back its own. *)
+   back its own. The grid counts from the range's own first message: a tail
+   and the whole history carry the same range, so both cut it alike. *)
 let window_carried_range
-      ?window_atoms
+      ?window_messages
       ~measure_message_bytes
       ~capacity_bytes
       ~reserved_bytes
@@ -735,7 +736,7 @@ let window_carried_range
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
       Runtime_model_input_tail_window.project_with_drop
         ~allow_empty_history:true
-        ?window_atoms
+        ?window_messages
         ~measure_message_bytes
         ~capacity_bytes
         ~reserved_bytes
@@ -1050,8 +1051,9 @@ let start_range_projection ~input_source ?argument_projection
     if capacity_bytes = unbounded_capacity_bytes then Ok None
     else
       Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-        Runtime_model_input_tail_window.project_with_drop
-          ~allow_empty_history:true ?window_atoms:(Runtime.tail_window_atoms_of_runtime_id runtime_id)
+        Runtime_model_input_tail_window.project_with_drop_from
+          ~first_message:(Runtime_model_input_tail_window.openings_first_message source_openings)
+          ~allow_empty_history:true ?window_messages:(Runtime.tail_window_messages_of_runtime_id runtime_id)
           ~measure_message_bytes ~capacity_bytes
           ~reserved_bytes messages)
       |> Result.map (fun projection -> Some projection)
@@ -1079,7 +1081,7 @@ let start_range_projection ~input_source ?argument_projection
       | None ->
         Ok { carried; sent = carried.messages; atoms_kept = carried_atoms carried }
       | Some _ ->
-        window_carried_range ?window_atoms:(Runtime.tail_window_atoms_of_runtime_id runtime_id)
+        window_carried_range ?window_messages:(Runtime.tail_window_messages_of_runtime_id runtime_id)
           ~measure_message_bytes ~capacity_bytes
           ~reserved_bytes carried
     in

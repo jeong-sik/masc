@@ -229,7 +229,7 @@ atom 하나는 메시지 하나 이상이다. 그래서 보낸 atom 790개는 �
 | demotion `demote_before`(`keeper_model_input_demotion.mli:150-160`), occurrence `(message_index, block_index)`(`keeper_model_input_demotion.ml:526-636`) | atom, 받은 목록 안 번호 | 메모리 | `demote_before` 는 ledger 와 함께 S3c2a. occurrence 는 한 목록 안이라 그대로 둔다 |
 | `Keeper_request_start.t.sends_from`. Librarian `closed_messages` 와 견준다(`keeper_request_start.ml:135-139`) | 받은 목록 안 메시지 번호 | 메모리 | S3c2b. `Runtime_model_input_tail_window.sends_from` 이 목록 첫 메시지 번호를 더한다 |
 | official client 의 `first_atom`·`own_first_atom`·`refused_first_atom`·`end_atom`(`keeper_official_client_host.mli:480-537`), ACP 가 request start 에서 구하는 `first_atom`(`keeper_acp_runtime.ml`의 `ledger_request`) | atom | 메모리 | 바꾸지 않는다. 한 요청을 만드는 동안만 산다. ACP 는 S3c2b 부터 request start 를 `atom_at_or_after` 로 읽는다 |
-| 범위를 고르기 전 원천 이력 전체에 거는 용량 자르기(`keeper_official_client_host.ml:1060`). `quantized_drop` 이 받은 목록의 atom 0 부터 quantum 씩 센다(`runtime_model_input_tail_window.ml:399-410`) | 목록 안 atom | 메모리 | S3c2. 격자를 메시지 번호로 센다 |
+| 범위를 고르기 전 원천 이력 전체에 거는 용량 자르기(`keeper_official_client_host.ml:1060`). `grid_cuts` 가 후보를, `quantized_drop` 이 첫 맞는 후보를 고른다(`runtime_model_input_tail_window.ml:551, 572`) | 메시지 번호 | 메모리 | S3c2c. 격자를 고정되지 않은 메시지 번호로 센다(`project_with_drop_from ~first_message`) |
 | compaction anchor 이름 `Leading k`, `In_turn {turn; ordinal}`(`keeper_compaction_atom.mli:17-29`)과 그 생산자 `advance`(`keeper_compaction_atom.ml:440-460`) | 목록 앞부터 센 순번 | 디스크 compaction 기록 | S3c3. 이름은 그대로 둔다 |
 
 #### compaction anchor
@@ -258,21 +258,25 @@ anchor 는 위치가 아니라 이름이다(RFC-compaction-anchor-names-a-turn-a
 #### 용량 자르기
 
 - Agent Core 경로는 `project_with_drop` 을 부르지 않는다. 고른 시작에서 `project_from_atom` 으로 자른다.
-- official client 의 `window_carried_range`(`keeper_official_client_host.ml:745`)는 이미 자른 범위를 넘긴다. 격자가 범위의 첫 atom 에서 시작하므로 꼬리와 전체가 같다.
+- official client 의 `window_carried_range`(`keeper_official_client_host.ml:745`)는 이미 자른 범위를 넘긴다. 격자가 범위의 첫 메시지(working state 가 있으면 그다음)에서 시작하므로 꼬리와 전체가 같다.
 - Claude Code 와 새 Codex thread 는 범위를 고르기 전에 원천 이력 전체에 용량 자르기를 건다(`keeper_official_client_host.ml:1012-1018, 1060`). 그 자르는 자리가 범위를 정한다(`ml:466-479`).
-  - 지금 격자는 그 목록의 atom 0 부터 센다. 꼬리에서는 atom 0 이 base 라서 자르는 자리가 달라진다.
-  - 격자를 메시지 번호로 센다. 후보는 메시지 번호 k·Q 이상에서 처음 열리는 atom 이다. 격자가 이력에 고정돼 있어 보낸 앞부분이 prompt cache 를 다시 쓸 수 있다(`runtime_model_input_tail_window.ml:391-398`).
+  - S3c2c 전의 격자는 그 목록의 atom 0 부터 셌다. 꼬리에서는 atom 0 이 base 라서 자르는 자리가 달라진다.
+  - 격자를 메시지 번호로 센다. 고정 메시지는 세지 않는다. 요청마다 붙는 task reference·working state·carrier 가 격자를 밀지 않고, 저장된 이력에는 고정 메시지가 없어서 번호가 저장된 메시지 번호와 같다. 후보는 메시지 번호 k·Q 이상에서 처음 열리는 atom 이다. 격자가 이력에 고정돼 있어 보낸 앞부분이 prompt cache 를 다시 쓸 수 있다(`runtime_model_input_tail_window.ml:391-398`).
   - lane 의 자르는 자리(`own_first_atom`)는 네 값과 견준다.
     - seed(`ml:479`)
     - turn start(`ml:466`)
     - Librarian 이 읽은 끝 `end_atom`. working state 가 있든 없든 견준다(`ml:597, 619`). seed 가 없으면 `librarian_must_reach` 가 자르는 자리 자신이라(`ml:503-506`), 실제로 견주는 값은 이 끝이다.
     - refused start(`ml:550`)
   - g 는 이 네 값 중 가장 앞선 것 이하의 가장 큰 후보다. base 는 g 이하에 둔다.
+  - base 가 격자 줄 위에 있지 않으면 꼬리는 자기 atom 0 을 후보로 내지 않는다. 그래서 꼬리 전체가 맞아도 첫 격자 후보까지 자르고, `dropped_atoms` 로는 g 가 맞았는지 알 수 없다. S3d 는 g 를 적기 전에 g 뒤의 크기를 직접 견준다(S3c2c 독립 리뷰).
   - 꼬리에서 g 가 맞으면 자르는 자리는 g 이하라는 것만 안다. 네 값이 모두 g 이상이라 견준 결과는 전체와 같다. lane 은 자르는 자리를 g 로 적는다.
   - g 가 맞지 않으면 전체의 자르는 자리도 g 뒤, 곧 꼬리 안에 있다. 자르기를 늦출수록 남는 크기는 줄기만 해서 꼬리가 같은 자리를 찾는다.
   - g 를 저장하는 곳은 없다. turn 기록, ledger, `sends_from` 은 고른 projection 을 읽는다(`ml:1110-1130`).
   - turn boundary 를 모르는 갈래(`ml:468-475`)는 lane 의 자르는 자리가 곧 범위다. 그래서 이 갈래는 `Full_required` 다.
-  - 이것은 Claude Code 와 새 Codex thread 의 지금 자르는 자리를 바꾼다. Q 는 S3c2 에서 runtime 의 atom 창 값과 운영 체크포인트의 메시지·atom 비로 정한다.
+  - 이것은 Claude Code 와 새 Codex thread 의 지금 자르는 자리를 바꾼다.
+  - Q 는 메시지 120 개다. 설정 키 `tail-window-atoms` 를 `tail-window-messages` 로 바꿨다(hard cut, 사용자 결정). 운영 TOML 에는 이 키가 없었다.
+    - 운영 체크포인트(12-11, 세션 41개, 메시지 507,043개)에서 atom 하나는 평균 메시지 1.8 개였다. 최근 3,000 메시지에서 60 atom 창은 메시지 p10 80개, p50 113개, p90 120개에 걸쳤다. 120 이면 자르는 자리가 옮겨 가는 빈도가 60 atom 과 비슷하다.
+  - 고른 범위를 자르는 `window_carried_range` 도 메시지 격자를 쓴다. 격자는 범위의 첫 메시지부터 센다. 꼬리와 전체가 같은 범위를 받으니 같은 자리를 자른다. 단위가 하나라 설정 키도 하나다.
 
 #### pinned 메시지
 
@@ -295,8 +299,8 @@ anchor 는 위치가 아니라 이름이다(RFC-compaction-anchor-names-a-turn-a
 | S3b2 | Keeper 저장소가 꼬리를 읽고, 꼬리를 자기 base 뒤에 저장한다 | #58384 병합 |
 | S3c1 | turn 기록 창과 `Model_input_front` 가 메시지 번호를 든다. 저장된 seed 와 거절된 시작점은 읽을 때 atom 으로 바뀐다. turn 기록 hard cut | #58420 병합 |
 | S3c2a | `openings` 가 목록 첫 메시지의 번호를 든다. ledger 표가 위치를 메시지 번호로 저장한다 | #58436 병합 |
-| S3c2b | 메시지 개수로 저장된 값(turn log, Librarian covered, request start)이 `openings` 로 atom 이 된다 | #58452 |
-| S3c2c | 용량 자르기 격자가 메시지 번호로 센다 | |
+| S3c2b | 메시지 개수로 저장된 값(turn log, Librarian covered, request start)이 `openings` 로 atom 이 된다 | #58452 병합 |
+| S3c2c | 용량 자르기 격자가 메시지 번호로 센다 | #58459 |
 | S3c2d | demotion 계획이 꼬리를 자른 뒤에 돈다. 지금은 평생의 ToolResult 를 모두 잰 뒤에 자른다 | |
 | S3c3 | compaction 생산자는 `Full` 을 쓰고, 읽는 쪽은 위 규칙으로 꼬리에서 이름을 푼다 | |
 | S3d | 턴 경로 밖에서 체크포인트 값을 받는 곳(bridge, hydrate, exact snapshot 참조, forecast)이 꼬리를 받거나 `Full` 을 명시한다 | |

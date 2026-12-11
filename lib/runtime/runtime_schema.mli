@@ -377,7 +377,7 @@ type model_spec =
   ; reasoning_effort : Llm_provider.Reasoning_effort.t option
        [@equal fun a b -> a = b]
   ; context_rollover_threshold : float option
-  ; tail_window_atoms : int option
+  ; tail_window_messages : int option
   ; compaction_keep_ratio : float option
   ; agent_compaction_threshold : float option
   ; explicit_context_cache_ttl_s : int option

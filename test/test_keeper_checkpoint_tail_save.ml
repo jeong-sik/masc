@@ -268,8 +268,10 @@ let test_a_tail_is_not_planned_onto_a_proof_of_another_base () =
 (* A tail read does not read the objects before its base. Over a head this
    process has not seen, one missing there is looked for at the save, which
    fails instead of naming it again. With 5 turns the missing bundle is a
-   head turn's; with 70 it is in the segment. *)
-let missing_bundle_before_the_base ~turn_count ~from () =
+   head turn's; with 70 it is in the segment. [counted]: a count of the
+   messages parsed the head first, as the heartbeat does after a restart,
+   so the tail read finds a summary that has not seen the objects. *)
+let missing_bundle_before_the_base ~turn_count ~from ~counted () =
   with_session (fun session_dir ->
     save_turn ~session_dir 1;
     let first_bundle =
@@ -286,6 +288,12 @@ let missing_bundle_before_the_base ~turn_count ~from () =
     (match Fs_compat.save_file_atomic (canonical_path session_dir) bytes with
      | Ok () -> ()
      | Error detail -> fail detail);
+    if counted
+    then (
+      match Store.canonical_message_count ~session_dir ~session_id with
+      | Ok (Some count) -> check int "the count parsed the head" (2 * turn_count) count
+      | Ok None -> fail "the count found no head"
+      | Error error -> failf "the count: %s" (Store.checkpoint_load_error_to_string error));
     let tail = load_tail ~session_dir ~from in
     check_refused "the tail's save" (after_base_refused Objects.Base_objects_absent)
       (save_tail ~session_dir (with_turn tail "the next turn"));
@@ -336,11 +344,23 @@ let test_an_unencodable_tail_is_saved_as_its_recovery_copy () =
         ; metadata = []
         }
     in
-    check_saved "the tail's save" "after_base:unencodable"
-      (save_tail ~session_dir (with_messages tail [ message Agent_core.Types.User "run it"; call ]));
+    let input_of_last (messages : Agent_core.Types.message list) =
+      match List.rev messages with
+      | { content = [ Agent_core.Types.ToolUse { input; _ } ]; _ } :: _ -> Yojson.Safe.to_string input
+      | _ -> fail "the last message is not the call"
+    in
+    let outcome = save_tail ~session_dir (with_messages tail [ message Agent_core.Types.User "run it"; call ]) in
+    check_saved "the tail's save" "after_base:unencodable" outcome;
     check (list string) "the files hold the turns before the base, the tail's and the call"
       (bodies (turns 5) @ [ "run it"; "<not one text block>" ])
-      (stored_bodies ~session_dir))
+      (stored_bodies ~session_dir);
+    match outcome, Store.load_agent_core ~session_dir ~session_id with
+    | Ok (Store.Saved { checkpoint = saved; _ }), Ok stored ->
+      check bool "the saved copy dropped the repeated key" false
+        (String.equal (input_of_last [ call ]) (input_of_last saved.messages));
+      check string "the outcome names the copy the files hold" (input_of_last stored.messages)
+        (input_of_last saved.messages)
+    | _ -> fail "the save or the whole load did not answer")
 
 let () =
   run "keeper checkpoint tail save"
@@ -360,9 +380,11 @@ let () =
         ; test_case "a tail is not planned onto a proof of another base" `Quick
             test_a_tail_is_not_planned_onto_a_proof_of_another_base
         ; test_case "a missing head turn bundle before the base refuses the save" `Quick
-            (missing_bundle_before_the_base ~turn_count:5 ~from:6)
+            (missing_bundle_before_the_base ~turn_count:5 ~from:6 ~counted:false)
+        ; test_case "a missing bundle under a counted head refuses the save" `Quick
+            (missing_bundle_before_the_base ~turn_count:5 ~from:6 ~counted:true)
         ; test_case "a missing segment bundle before the base refuses the save" `Quick
-            (missing_bundle_before_the_base ~turn_count:70 ~from:136)
+            (missing_bundle_before_the_base ~turn_count:70 ~from:136 ~counted:true)
         ; test_case "a tail over an unreadable segment is refused" `Quick
             test_a_tail_over_an_unreadable_segment_is_refused
         ; test_case "an unencodable tail is saved as its recovery copy" `Quick

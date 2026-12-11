@@ -174,9 +174,9 @@ val save_agent_core_for_keeper :
 
 (** A checkpoint read from a closed-turn boundary to its end. Its messages
     follow the stored head's first [base.base_messages]. Only
-    {!load_agent_core_tail_for_save} makes one, so the base is where the
-    stored head ended a closed turn. A turn that adds messages keeps the
-    base with {!tail_with_checkpoint}. Its checkpoint alone is not the
+    {!load_agent_core_tail_for_save} gives a tail its base, so the base is
+    where the stored head ended a closed turn; {!tail_with_checkpoint}
+    keeps that base under a turn's new checkpoint. Its checkpoint alone is not the
     history: a whole save of it drops the messages before the base. *)
 type tail = private
   { checkpoint : Agent_core.Checkpoint.t
@@ -189,9 +189,10 @@ val tail_with_checkpoint : tail -> Agent_core.Checkpoint.t -> tail
 (** {!save_agent_core_for_keeper} for a tail [keeper_name]'s turn read with
     {!load_agent_core_tail_for_save}. The save is planned onto the stored
     head from the proof kept for the file when that proof is of the tail's
-    base. A whole load or save of the file after the tail's read keeps a
-    proof of message 0 in its place, and the route is then
-    [after_base:not_at_base]. Otherwise, or when the plan onto the head is
+    base and holds the tail's first messages. Otherwise the route is
+    [after_base:not_at_base]: a whole load or save of the file after the
+    tail's read keeps a proof of message 0 in its place, and another tail
+    read keeps a proof of its own messages. Otherwise, or when the plan onto the head is
     refused, the tail is saved after its base in the stored head
     ({!Agent_core.Checkpoint_objects.plan_after_base}): the head's messages
     before the base stay as they are, and the outcome's [plan_route] is

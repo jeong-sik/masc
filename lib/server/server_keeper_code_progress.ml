@@ -43,6 +43,9 @@ let decode_pull ~repository_url json =
     | other -> Error ("unknown PR state: " ^ other) in
   let* head_branch = text "headRefName" json in
   let* head = text "headRefOid" json in
+  let* () = if (String.length head=40 || String.length head=64)
+      && String.for_all (function '0'..'9' | 'a'..'f' -> true | _ -> false) head
+    then Ok () else Error "PR headRefOid is not a complete Git object name" in
   let* repository = field "headRepository" json in
   let* head_repository_url = match repository with
     | `Null -> Ok None
@@ -61,6 +64,11 @@ let read ~github (work : Code.work_ref) =
     let* data = field "data" response in
     let* repo = field "repository" data in
     let* repository_url = text "url" repo in
+    let* () = match Agent_observation.canonical_url_of_remote repository_url,
+        Agent_observation.canonical_url_of_remote work.repository_url with
+      | Some observed,Some expected when observed=expected -> Ok ()
+      | Some _,Some _ | Some _,None | None,Some _ | None,None ->
+        Error "PR provider response does not identify the admitted repository" in
     let* connection = field "pullRequests" repo in
     let* nodes = field "nodes" connection in
     let* pulls = match nodes with

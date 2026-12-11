@@ -231,11 +231,19 @@ let capture_turn ~config ~(meta : Keeper_meta_contract.keeper_meta) started =
         if List.for_all (fun (g:D.git_baseline) -> g.checkouts=[]) git then [],unknown
         else [],D.Baseline_unattestable ("PR repository catalog unavailable: " ^ detail)::unknown
       | Ok catalog ->
-        let refs = work_refs ~catalog (List.concat_map (fun (g:D.git_baseline) -> g.checkouts) git)
-          |> List.sort_uniq Stdlib.compare in
+        let checkouts = List.concat_map (fun (g:D.git_baseline) -> g.checkouts) git in
+        let refs = work_refs ~catalog checkouts |> List.sort_uniq Stdlib.compare in
+        let unknown = List.fold_left (fun unknown (row:checkout) ->
+          match row.origin with
+          | None -> unknown
+          | Some origin ->
+            if List.exists (fun (work:work_ref) -> same_repository origin work.head_repository_url
+                && work.branch=row.branch && work.head=row.head) refs then unknown
+            else D.Baseline_unattestable (row.path ^ ": owned Git work has no registered PR observation route")::unknown)
+          unknown checkouts in
         List.fold_left (fun (rows,unknown) work ->
           match fresh_pulls ~config work with
-          | No_route -> rows,unknown
+          | No_route -> rows,D.Baseline_unattestable ("no authenticated PR observation route for " ^ work.repository_id)::unknown
           | Fresh pulls -> {D.work;end_work=work;pulls}::rows,unknown
           | Failed detail -> rows,D.Baseline_unattestable ("PR baseline unavailable: " ^ detail)::unknown)
           ([],unknown) refs in
@@ -386,7 +394,8 @@ let close_turn_unlocked ~config observation (closed:Patchbay_runtime.closed_turn
   match observation with
   | None -> admit ~config closed
   | Some observation when Patchbay_runtime.turn_has_committed_progress observation.started ->
-    admit ~config closed
+    admit ~config {closed with event={closed.event with
+      causes=Patchbay_signal.merge_causal_roots (closed.event.causes @ observation.emitted)}}
   | Some observation ->
     let closed = {closed with event={closed.event with
       causes=Patchbay_signal.merge_causal_roots (closed.event.causes @ observation.emitted)}} in

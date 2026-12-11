@@ -80,6 +80,37 @@ let content_of (m : Types.message) =
 
 let markers messages = List.concat_map content_of messages
 
+(* --- What the request sends: the plan stops at its first atom ------------ *)
+
+(* A request opens at [sent_from]; a message of an earlier atom never leaves,
+   so the plan neither measures nor rewrites it. From that atom on, the plan is
+   the one a plan over every atom makes: the same markers, the same pending
+   entries for those messages. *)
+let atoms_before_sent_from_stay_as_they_are () =
+  let body i = String.make 4_000 (Char.chr (Char.code 'a' + i)) in
+  let messages = history_with_tool_bodies [ body 0; body 1; body 2 ] in
+  let _, atom_count = Window.annotate messages in
+  let sent_from = Window.first_atom_at_or_after messages ~message_index:2 in
+  let plan sent_from =
+    Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~sent_from
+      ~demote_before:atom_count messages
+  in
+  let whole = plan 0 and from_sent = plan sent_from in
+  Alcotest.(check int) "a plan over every atom demotes all three results" 3
+    (List.length whole.Demotion.pending);
+  Alcotest.(check int) "the plan from the first sent atom demotes the two it sends" 2
+    (List.length from_sent.Demotion.pending);
+  List.iteri
+    (fun index (original, planned) ->
+       if index < 2
+       then Alcotest.(check bool) (Printf.sprintf "message %d is the input itself" index) true
+           (original == planned))
+    (List.combine messages from_sent.messages);
+  let from index list = List.filteri (fun i _ -> i >= index) list in
+  Alcotest.(check (list string)) "the sent messages carry the same markers"
+    (markers (from 2 whole.messages)) (markers (from 2 from_sent.messages))
+;;
+
 (* --- Turn boundary: the keeper keeps what it is working on --------------- *)
 
 (* The assembly demotes results from earlier turns and leaves this turn's
@@ -97,7 +128,7 @@ let this_turns_results_survive_the_boundary () =
       ~message_index:(List.length earlier)
   in
   let planned =
-    Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~demote_before messages
+    Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before messages
   in
   let transmitted = markers planned.Demotion.messages in
   Alcotest.(check int)
@@ -124,7 +155,7 @@ let a_turn_that_produced_nothing_demotes_everything_before_it () =
       ~message_index:(List.length messages)
   in
   let planned =
-    Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~demote_before messages
+    Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before messages
   in
   Alcotest.(check int)
     "the seeded history is all earlier work"
@@ -161,10 +192,10 @@ let a_split_atom_at_the_boundary_never_gets_demoted_half () =
     true
     (demote_before_1 <> demote_before_2);
   let planned_1 =
-    Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~demote_before:demote_before_1 messages_request_1
+    Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before:demote_before_1 messages_request_1
   in
   let planned_2 =
-    Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~demote_before:demote_before_2 messages_request_2
+    Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before:demote_before_2 messages_request_2
   in
   Alcotest.(check int)
     "request 1 has nothing demotable at the disputed atom yet"
@@ -191,7 +222,7 @@ let a_split_atom_at_the_boundary_never_gets_demoted_half () =
    draft, where the bound was stated as a flat 200-300 bytes. *)
 let short_aged_result_uses_exact_preview () =
   let messages = history_with_tool_bodies [String.make 700 'a'] in
-  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~demote_before:1 messages in
+  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before:1 messages in
   Alcotest.(check int) "short result selects a smaller planned reference" 1
     (List.length planned.Demotion.pending);
   Alcotest.(check bool) "reference shrinks provider-bound message" true
@@ -202,7 +233,7 @@ let short_aged_result_uses_exact_preview () =
 let bound_holds_for body_label body =
   let store = Tool_blob_store.create ~base_path:(Filename.temp_dir "demote" "") in
   let messages = history_with_tool_bodies [ body ] in
-  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~demote_before:1 messages in
+  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before:1 messages in
   match planned.Demotion.pending with
   | [] ->
     (* Not demoted: the only admissible reason is that the placeholder did not
@@ -251,7 +282,7 @@ let bound_holds_for body_label body =
 let demotion_actually_happens () =
   let body = String.make 4000 'a' in
   let messages = history_with_tool_bodies [ body ] in
-  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~demote_before:1 messages in
+  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before:1 messages in
   Alcotest.(check int)
     "a 4KB ASCII tool body is demoted"
     1
@@ -300,7 +331,7 @@ let invalid_markers_are_not_demoted () =
    | Tool_output.Not_marker | Tool_output.Decoded _ ->
      Alcotest.fail "fixture must decode as Invalid_marker");
   let messages = history_with_tool_bodies [ corrupt ] in
-  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~demote_before:1 messages in
+  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before:1 messages in
   Alcotest.(check int)
     "corrupt marker yields no pending demotion"
     0
@@ -316,7 +347,7 @@ let stored_results_are_not_demoted_again () =
       (Tool_blob_store.put store ~bytes:(String.make 4000 'a') ~mime:"text/plain")
   in
   let messages = history_with_tool_bodies [ marker ] in
-  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~demote_before:1 messages in
+  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before:1 messages in
   Alcotest.(check int)
     "an existing marker is not demoted again"
     0
@@ -332,7 +363,7 @@ let each_marker_stores_its_own_body () =
   let bodies = List.init 40 (fun i -> Printf.sprintf "result %d:" i ^ String.make 4000 'a') in
   let messages = history_with_tool_bodies bodies in
   let planned =
-    Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~demote_before:(List.length bodies) messages
+    Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before:(List.length bodies) messages
   in
   Alcotest.(check int)
     "every aged body is planned"
@@ -448,7 +479,7 @@ let structured_result_demotes_each_text_body () =
     [ Types.Text (String.make 4_000 'r'); image; Types.Text (String.make 3_000 's') ]
   in
   let messages = [ assistant "call"; structured_result ~id:"c0" ~content blocks ] in
-  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~demote_before:1 messages in
+  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before:1 messages in
   Alcotest.(check int) "content and both Text blocks are planned" 3
     (List.length planned.Demotion.pending);
   let planned_content, planned_blocks = result_parts (List.nth planned.Demotion.messages 1) in
@@ -475,7 +506,7 @@ let a_text_block_shorter_than_its_marker_stays () =
     ; structured_result ~id:"k0" ~content:(long ^ short) [ Types.Text long; Types.Text short ]
     ]
   in
-  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~demote_before:1 messages in
+  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before:1 messages in
   Alcotest.(check int) "content and the long Text block are planned" 2
     (List.length planned.Demotion.pending);
   let planned_content, planned_blocks = result_parts (List.nth planned.Demotion.messages 1) in
@@ -548,7 +579,7 @@ let structured_bodies_leave_every_provider_wire () = with_demotion_store @@ fun 
     List.iter
       (fun (lane, measure_wire_bytes, encode) ->
          let name = fixture ^ ", " ^ lane in
-         let planned = Demotion.plan ~measure_wire_bytes ~measure_message_bytes ~demote_before:1 messages in
+         let planned = Demotion.plan ~measure_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before:1 messages in
          Alcotest.(check bool) (name ^ ": the lane chooses a body") true
            (planned.Demotion.pending <> []);
          let outcome = Demotion.materialize ~store ~addresses:(Demotion.create_address_memo ())
@@ -585,7 +616,7 @@ let a_short_korean_block_stays_on_lanes_that_escape_twice () = with_demotion_sto
   let messages = structured_cycle ~id:"ko" ~content:"" [ Types.Text korean ] in
   let chosen measure_wire_bytes =
     List.length
-      (Demotion.plan ~measure_wire_bytes ~measure_message_bytes ~demote_before:1 messages).Demotion.pending
+      (Demotion.plan ~measure_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before:1 messages).Demotion.pending
   in
   Alcotest.(check int) "one JSON escape takes the marker" 1 (chosen stored_wire_bytes);
   List.iter
@@ -598,7 +629,7 @@ let a_short_korean_block_stays_on_lanes_that_escape_twice () = with_demotion_sto
        Alcotest.(check bool) (lane ^ ": the structured Text reaches the wire") true
          (String_util.contains_substring source korean);
        Alcotest.(check int) (lane ^ ": bodies chosen") expected (chosen measure_wire_bytes);
-       let planned = Demotion.plan ~measure_wire_bytes ~measure_message_bytes ~demote_before:1 messages in
+       let planned = Demotion.plan ~measure_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before:1 messages in
        let outcome = Demotion.materialize ~store ~addresses:(Demotion.create_address_memo ())
            ~pending:planned.Demotion.pending planned.Demotion.messages in
        let sent = encode outcome.Demotion.messages in
@@ -631,7 +662,7 @@ let structured_markers_are_left_as_they_are () = with_demotion_store @@ fun stor
         [ stored_block; corrupt_block; Types.Text (String.make 4_000 'r') ]
     ]
   in
-  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~demote_before:1 messages in
+  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before:1 messages in
   Alcotest.(check int) "only the plain bodies are planned" 2 (List.length planned.Demotion.pending);
   match snd (result_parts (List.nth planned.Demotion.messages 1)) with
   | [ first; second; third ] ->
@@ -673,13 +704,13 @@ let one_failed_write ~written_lane ~failed_body () = with_demotion_store @@ fun 
   let messages = [ assistant "call"; structured_result ~id:"c0" ~content [ Types.Text text; image ] ] in
   let addresses = Demotion.create_address_memo () in
   let one =
-    Demotion.plan ~measure_wire_bytes:written_lane ~measure_message_bytes ~demote_before:1 messages
+    Demotion.plan ~measure_wire_bytes:written_lane ~measure_message_bytes ~sent_from:0 ~demote_before:1 messages
   in
   Alcotest.(check int) "the lane chooses one body" 1 (List.length one.Demotion.pending);
   let first = Demotion.materialize ~store ~addresses ~pending:one.Demotion.pending
       one.Demotion.messages in
   Alcotest.(check int) "that body is written" 0 first.Demotion.reverted;
-  let both = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~demote_before:1 messages in
+  let both = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before:1 messages in
   Alcotest.(check int) "both bodies are planned" 2 (List.length both.Demotion.pending);
   let blocked = Filename.temp_file "demote-structured-blocked" "" in
   Fun.protect ~finally:(fun () -> Sys.remove blocked) @@ fun () ->
@@ -723,7 +754,7 @@ let structured_bodies_are_stored_and_replayed () = with_demotion_store @@ fun st
     ; structured_result ~id:"c0" ~content [ Types.Text first; screenshot (); Types.Text second ]
     ]
   in
-  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~demote_before:1 messages in
+  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before:1 messages in
   let outcome = Demotion.materialize ~store ~addresses:(Demotion.create_address_memo ())
       ~pending:planned.Demotion.pending planned.Demotion.messages in
   Alcotest.(check int) "a healthy store reverts nothing" 0 outcome.Demotion.reverted;
@@ -732,7 +763,7 @@ let structured_bodies_are_stored_and_replayed () = with_demotion_store @@ fun st
   let captured = Demotion.capture_materialized ~pending:planned.Demotion.pending
       ~before:planned.Demotion.messages ~after:outcome.Demotion.messages in
   Alcotest.(check bool) "the outcome is captured" true (Option.is_some captured);
-  let again = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~demote_before:1 messages in
+  let again = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before:1 messages in
   Alcotest.(check bool) "the second plan sends what the first wrote" true
     (Demotion.replay_materialized captured ~pending:again.Demotion.pending again.Demotion.messages
      = outcome.Demotion.messages)
@@ -744,7 +775,7 @@ let structured_bodies_are_stored_and_replayed () = with_demotion_store @@ fun st
 let a_result_marker_previews_its_first_200_bytes () = with_demotion_store @@ fun store ->
   let body = String.make 150 'h' ^ String.make 3_000 'm' ^ String.make 150 't' in
   let messages = closed_cycle ~id:"previewed" body in
-  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~demote_before:1 messages in
+  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before:1 messages in
   let outcome = Demotion.materialize ~store ~addresses:(Demotion.create_address_memo ())
       ~pending:planned.pending planned.messages in
   let preview_of text =
@@ -773,7 +804,7 @@ let repeated_ids_keep_distinct_payloads () = with_demotion_store @@ fun store ->
    | Ok () -> ()
    | Error error ->
      Alcotest.fail (Masc.Keeper_transcript_unit.show_provider_transcript_error error));
-  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~demote_before:2 messages in
+  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before:2 messages in
   let outcome = Demotion.materialize ~store ~addresses:(Demotion.create_address_memo ())
       ~pending:planned.pending planned.messages in
   Alcotest.(check int) "both occurrences were planned" 2 (List.length planned.pending);
@@ -788,7 +819,7 @@ let repeated_ids_keep_distinct_payloads () = with_demotion_store @@ fun store ->
 let cut_repeated_id_stores_only_retained_payload () = with_demotion_store @@ fun store ->
   let bodies = repeated_id_bodies () in
   let messages = List.concat_map (closed_cycle ~id:"reused") bodies in
-  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~demote_before:2 messages in
+  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before:2 messages in
   let projection, _ = Window.project_from_atom ~measure_message_bytes ~first_atom:1 planned.messages in
   let outcome = Demotion.materialize ~store ~addresses:(Demotion.create_address_memo ())
       ~pending:planned.pending projection.messages in
@@ -802,7 +833,7 @@ let memo_revalidates_rewritten_source () = with_demotion_store @@ fun store ->
   let addresses = Demotion.create_address_memo () in
   let project body =
     let source = closed_cycle ~id:"reused" body in
-    let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~demote_before:1 source in
+    let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before:1 source in
     Demotion.materialize ~store ~addresses ~pending:planned.pending planned.messages
   in
   let bodies = repeated_id_bodies () in
@@ -814,7 +845,7 @@ let memo_revalidates_rewritten_source () = with_demotion_store @@ fun store ->
 
 let unplanned_marker_does_not_bind_by_text () = with_demotion_store @@ fun store ->
   let source = closed_cycle ~id:"reused" (String.make 4000 'a') in
-  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~demote_before:1 source in
+  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before:1 source in
   let marker = List.hd (markers planned.messages) in
   (* This is a distinct block with byte-identical marker text and the same
      tool ID, not the placeholder owned by the plan. *)
@@ -831,7 +862,7 @@ let failed_write_restores_each_original_block () =
   let base_path = Filename.temp_file "demote-blocked" "" in
   Fun.protect ~finally:(fun () -> Sys.remove base_path) @@ fun () ->
   let messages = List.concat_map (closed_cycle ~id:"reused") (repeated_id_bodies ()) in
-  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~demote_before:2 messages in
+  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before:2 messages in
   let outcome = Demotion.materialize ~store:(Tool_blob_store.create ~base_path)
       ~addresses:(Demotion.create_address_memo ()) ~pending:planned.pending planned.messages in
   Alcotest.(check int) "both failed writes are counted" 2 outcome.reverted;
@@ -885,7 +916,7 @@ let an_argument_the_store_preview_holds_stays_as_written () =
   let seed = argument_cycle ~id:"written" input in
   let completed_arguments = bind_arguments ~completed_before:1 ~seed seed in
   let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~completed_arguments
-      ~measure_message_bytes ~demote_before:0 seed in
+      ~measure_message_bytes ~sent_from:0 ~demote_before:0 seed in
   Alcotest.(check int) "nothing is planned" 0 (List.length planned.pending);
   Alcotest.(check bool) "the argument is sent as written" true (argument_inputs planned.messages = [input])
 ;;
@@ -907,7 +938,7 @@ let completed_arguments_restore_through_reader () =
   let request = List.map (fun message ->
     Masc.Keeper_context_core.message_of_json (Masc.Keeper_context_core.message_to_json message)) seed in
   let completed_arguments = bind_arguments ~completed_before:2 ~seed request in
-  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~completed_arguments ~measure_message_bytes ~demote_before:0 request in
+  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~completed_arguments ~measure_message_bytes ~sent_from:0 ~demote_before:0 request in
   Alcotest.(check int) "both repeated-ID argument occurrences are planned" 2 (List.length planned.pending);
   let outcome = Demotion.materialize ~store ~addresses:(Demotion.create_address_memo ())
       ~pending:planned.pending planned.messages in
@@ -962,7 +993,7 @@ let argument_seed_never_expands_after_recovery () =
   let later = admitted @ argument_cycle ~id:"new" (long_arguments "this turn") in
   (* Even a result resend through the complete later history cannot promote
      the interrupted seed or this turn's new arguments. *)
-  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~completed_arguments ~measure_message_bytes ~demote_before:99 later in
+  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~completed_arguments ~measure_message_bytes ~sent_from:0 ~demote_before:99 later in
   match argument_inputs planned.messages with
   | first :: rest ->
     ignore (argument_reference first);
@@ -982,10 +1013,10 @@ let arguments_require_the_complete_cycle_before_boundary () =
    | Ok () -> ()
    | Error error -> Alcotest.fail (Masc.Keeper_transcript_unit.show_provider_transcript_error error));
   let completed_arguments = bind_arguments ~completed_before:1 ~seed seed in
-  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~completed_arguments ~measure_message_bytes ~demote_before:0 seed in
+  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~completed_arguments ~measure_message_bytes ~sent_from:0 ~demote_before:0 seed in
   Alcotest.(check int) "opener before boundary is insufficient without closer" 0 (List.length planned.pending);
   let completed_arguments = bind_arguments ~completed_before:2 ~seed seed in
-  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~completed_arguments ~measure_message_bytes ~demote_before:0 seed in
+  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~completed_arguments ~measure_message_bytes ~sent_from:0 ~demote_before:0 seed in
   Alcotest.(check int) "whole completed cycle is eligible" 1 (List.length planned.pending)
 ;;
 
@@ -1015,14 +1046,14 @@ let media_projection_binds_actual_argument_positions () =
   let replay_prefix = Masc.Keeper_replay_prefix.media_degraded
       ~canonical_prefix:canonical ~dispatch_prefix:stripped in
   let completed_arguments = bind_arguments ~replay_prefix ~completed_before:1 ~seed:canonical stripped in
-  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~completed_arguments ~measure_message_bytes ~demote_before:0 stripped in
+  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~completed_arguments ~measure_message_bytes ~sent_from:0 ~demote_before:0 stripped in
   Alcotest.(check int) "removed preceding Image shifts ToolUse but retains eligibility" 1
     (List.length planned.pending);
   (* A later independently rebuilt value at the same position has no frozen
      source identity, even if it happens to be structurally equal. *)
   let rewritten = List.map (fun message -> Masc.Keeper_context_core.message_of_json
       (Masc.Keeper_context_core.message_to_json message)) stripped in
-  let later = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~completed_arguments ~measure_message_bytes ~demote_before:0 rewritten in
+  let later = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~completed_arguments ~measure_message_bytes ~sent_from:0 ~demote_before:0 rewritten in
   Alcotest.(check int) "replaced source cannot use frozen eligibility" 0 (List.length later.pending)
 ;;
 
@@ -1030,7 +1061,7 @@ let argument_cut_and_failed_store_preserve_occurrences () = with_demotion_store 
   let inputs = [long_arguments "first"; long_arguments "second"] in
   let seed = List.concat_map (argument_cycle ~id:"reused") inputs in
   let completed_arguments = bind_arguments ~completed_before:2 ~seed seed in
-  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~completed_arguments ~measure_message_bytes ~demote_before:0 seed in
+  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~completed_arguments ~measure_message_bytes ~sent_from:0 ~demote_before:0 seed in
   let projection, _ = Window.project_from_atom ~measure_message_bytes ~first_atom:1 planned.messages in
   let outcome = Demotion.materialize ~store ~addresses:(Demotion.create_address_memo ())
       ~pending:planned.pending projection.messages in
@@ -1062,7 +1093,7 @@ let arguments_obey_each_provider_wire_bound () = with_demotion_store @@ fun stor
       | Ok messages -> build ~config ~messages ()
       | Error error -> Alcotest.fail (Agent_core.Error.to_string (Agent_core.Error.Media error)) in
     let measure_message_bytes message = String.length (encode [message]) in
-    let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~completed_arguments ~measure_message_bytes ~demote_before:0 seed in
+    let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~completed_arguments ~measure_message_bytes ~sent_from:0 ~demote_before:0 seed in
     Alcotest.(check int) "actual wire selects argument demotion" 1 (List.length planned.pending);
     let outcome = Demotion.materialize ~store ~addresses:(Demotion.create_address_memo ())
         ~pending:planned.pending planned.messages in
@@ -1483,7 +1514,7 @@ let signed_prefix_can_reproduce_already_demoted_arguments () =
   let input = long_arguments "already transmitted as an argument artifact" in
   let prefix = signed_user "inspect stored earlier work" :: argument_cycle ~id:"earlier" input in
   let arguments = bind_arguments ~completed_before:2 ~seed:prefix prefix in
-  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~completed_arguments:arguments ~measure_message_bytes ~demote_before:0 prefix in
+  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~completed_arguments:arguments ~measure_message_bytes ~sent_from:0 ~demote_before:0 prefix in
   let transmitted = (Demotion.materialize ~store ~addresses:(Demotion.create_address_memo ())
       ~pending:planned.pending planned.messages).messages in
   let original_reference = List.hd (argument_inputs transmitted) in
@@ -1662,7 +1693,7 @@ let materialize_addresses_each_body_once_per_attempt () =
   let addresses = Demotion.create_address_memo () in
   let materialize () =
     let planned =
-      Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~demote_before:(List.length bodies) messages
+      Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before:(List.length bodies) messages
     in
     Demotion.materialize
       ~store
@@ -1742,7 +1773,7 @@ let raw_cut_retained_atoms_are_verbatim () =
   let old_body = String.make 4000 'a' in
   let retained_body = String.make 4000 'b' in
   let messages = history_with_tool_bodies [ old_body; retained_body ] in
-  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~demote_before:1 messages in
+  let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before:1 messages in
   Alcotest.(check int)
     "only the atom below the raw cut is demoted"
     1
@@ -1855,7 +1886,7 @@ let projection_reuses_candidate_measurements () =
     .memoize_message_measurement measured
   in
   let planned =
-    Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~demote_before:max_int messages
+    Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before:max_int messages
   in
   Alcotest.(check int)
     "fixture creates one candidate per aged tool result"
@@ -3152,7 +3183,7 @@ let plan_keeps_results_below_the_floor () =
   in
   let changed ?min_result_bytes () =
     let planned =
-      Demotion.plan ~measure_wire_bytes:stored_wire_bytes ?min_result_bytes ~measure_message_bytes ~demote_before:max_int messages
+      Demotion.plan ~measure_wire_bytes:stored_wire_bytes ?min_result_bytes ~measure_message_bytes ~sent_from:0 ~demote_before:max_int messages
     in
     List.map2 (fun before after -> before <> after) messages planned.Demotion.messages
   in
@@ -3262,6 +3293,8 @@ let () =
             `Quick
             demotion_actually_happens
         ; Alcotest.test_case "short aged result uses exact preview" `Quick short_aged_result_uses_exact_preview
+        ; Alcotest.test_case "atoms before the first sent atom stay as they are" `Quick
+            atoms_before_sent_from_stay_as_they_are
         ; Alcotest.test_case "placeholder bounds the real marker" `Quick bound_is_sound
         ; Alcotest.test_case
             "this turn's results survive the boundary"

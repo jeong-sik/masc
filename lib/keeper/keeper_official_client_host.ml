@@ -991,11 +991,13 @@ let plan_arguments argument_projection ~measure_message_bytes messages =
         let demote_before = match arguments with
           | Some _ -> source.completed_before
           | None -> 0 in
+        (* [sent_from] is 0: this start range applies its capacity cut after
+           the plan, against the planned sizes, so any atom may be sent. *)
         Keeper_model_input_demotion.plan ?completed_arguments
           ~min_result_bytes:Keeper_turn_driver_try_provider.aged_result_min_bytes
           ~measure_message_bytes
           ~measure_wire_bytes:(fun message -> Some (measure_message_bytes message))
-          ~demote_before messages)
+          ~sent_from:0 ~demote_before messages)
 ;;
 
 type selected_start_range =

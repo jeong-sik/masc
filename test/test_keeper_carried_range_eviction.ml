@@ -1150,7 +1150,7 @@ let test_p0_1b_current_turn_tool_demotion_preview_and_round_drop () =
       ~completed_arguments:bound
       ~measure_message_bytes:measure
       ~measure_wire_bytes:wire_measure
-      ~demote_before:(List.length messages)
+      ~sent_from:0 ~demote_before:(List.length messages)
       messages
   in
   check bool "planned demotion shrinks closed ToolUses and ToolResults" true
@@ -1173,7 +1173,7 @@ let test_p0_1b_current_turn_tool_demotion_preview_and_round_drop () =
       ~completed_arguments:bound_before_2
       ~measure_message_bytes:measure
       ~measure_wire_bytes:wire_measure
-      ~demote_before:2
+      ~sent_from:0 ~demote_before:2
       messages
   in
   check bool "demote_before:2 leaves round 2 ToolUse verbatim" true

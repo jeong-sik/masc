@@ -145,10 +145,31 @@ let verify_pending mode code () =
     let state = Engine.enqueue_source ~required_board:[w] Engine.empty_state ~now:1.
         ~owner:Engine.Owner_in_backlog (event "original-turn") in
     let state = Engine.enqueue_source state ~now:2. ~owner:Engine.Owner_in_backlog (event "independent-turn") in
+    let module Task = Patchbay_task_input in
+    let task_id = "unrelated-task" and event_id = "unrelated-claim" in
+    let work = Task.Claimed and actor = Some "another-keeper" in
+    let action = Task.action work in
+    let details = `Assoc ["from_status", `String "todo"; "to_status", `String "claimed"] in
+    let revision_digest = Task.Revision.task_transition_revision_digest ~task_id
+        ~action_tag:(Task.Action.to_string action) ~details in
+    let _, row = Task.record ~sequence:1 {event_id; task_id; observed_at=3.; work; actor; owner=actor;
+        goal_ids=[]; revision_digest; canonical_details=Some (Yojson.Safe.to_string details);
+        causes=[]; turn_ref=None} Task.empty in
+    let claim = Patchbay_producer.envelope (Task_moved {event_id;task_id;actor;goal_ids=[];
+        revision_digest;move=Patchbay_producer.task_move_of_action action}) in
+    let state = Engine.accept_task_input state row claim |> Result.get_ok in
+    let state = Engine.enqueue_source ~order:(Engine.Follows_task row.sequence) state ~now:4.
+        ~owner:Engine.Owner_in_backlog (event "claimant-close") in
     let restored = Engine.state_of_yojson (Engine.state_to_yojson state) |> Result.get_ok in
     let ready = Option.get (Engine.first_ready_source restored) in
     Alcotest.(check string) "an unrelated event passes" "independent-turn" ready.envelope.event_id;
     let remaining = Option.get (Engine.take_source restored ready.sequence) in
+    let claim = Option.get (Engine.first_ready_source remaining) in
+    Alcotest.(check string) "a committed Task passes the provisional Board row" event_id claim.envelope.event_id;
+    let remaining = Option.get (Engine.take_source remaining claim.sequence) in
+    let close = Option.get (Engine.first_ready_source remaining) in
+    Alcotest.(check string) "that Task advances its own closure watermark" "claimant-close" close.envelope.event_id;
+    let remaining = Option.get (Engine.take_source remaining close.sequence) in
     check "the original source is still parked after restart" true (Engine.first_ready_source remaining = None);
     check "the exact witness survives" true (Engine.board_witnesses remaining = [w]))
 

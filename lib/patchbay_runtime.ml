@@ -497,7 +497,7 @@ let preload_approvals_clear ~(config : Workspace.config) =
 
 let preload_task_owners ~(config : Workspace.config) =
   Workspace_backlog.read_backlog_r config
-  |> Result.map (fun backlog -> List.fold_left
+  |> Result.map (fun (backlog : Masc_domain.backlog) -> List.fold_left
        (fun acc (task : Masc_domain.task) ->
          match Masc_domain.task_performer_of_status task.task_status with
          | Some performer -> StringMap.add task.id performer acc

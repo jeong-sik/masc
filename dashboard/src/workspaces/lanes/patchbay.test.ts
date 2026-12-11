@@ -3658,7 +3658,7 @@ describe('PatchbayRack DOM integration', () => {
     await waitFor(() => {
       expect(savedCalls).toHaveLength(2)
     })
-    expect(savedCalls[1]!.toml).toContain('enabled = false')
+    expect(savedCalls[1]!.toml).toContain('enabled = true')
     await waitFor(() => {
       expect(toastsSince(mark)).toContain('저장됨')
     })

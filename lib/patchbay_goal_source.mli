@@ -76,6 +76,9 @@ type error =
           was replaced or rewritten. *)
   | Ledger_moved of { position : int }
       (** The file changed between two locked reads of one step. *)
+  | Malformed_row of { position : int; detail : string }
+      (** A complete row at the cursor could not be decoded. It has not
+          been consumed. *)
 
 val error_to_string : error -> string
 
@@ -95,6 +98,12 @@ val start : window_reader -> (Cursor.t, error) result
     line, or [Start_of_file] when there is none. Rows written before the
     producer first ran never ring. *)
 
+val relocate : path:string -> Cursor.t -> (Cursor.t, error) result
+(** Find the last consumed line at its new byte offset after a ledger is
+    replaced or its consumed prefix is removed. The complete lines are
+    scanned in one locked snapshot. A missing or repeated anchor cannot
+    establish where processing should resume. *)
+
 val read : window_reader -> Cursor.t option -> (step, error) result
 (** [None] is a producer that has no cursor yet: the answer is [End] at
     {!start}.
@@ -103,8 +112,8 @@ val read : window_reader -> Cursor.t option -> (step, error) result
     ([Cursor_off_row] otherwise), and the cursor may not lie past the file's
     end ([Cursor_past_end]). Bytes after the last line break are not read.
 
-    A complete line that does not read as a ledger row is logged once and
-    passed over: the cursor moves past it, and the step reads on. *)
+    An unreadable complete row returns [Malformed_row] at its starting
+    offset. *)
 
 (** {1 Routing} *)
 

@@ -5,8 +5,9 @@ module Cursor = struct
     | Start_of_file
     | After_line of { position : int; line_sha256 : string }
 
-  let after_line ~position line =
-    After_line { position; line_sha256 = Agent_core_sha256.(digest_string line |> to_hex) }
+  let digest line = Agent_core_sha256.(digest_string line |> to_hex)
+
+  let after_line ~position line = After_line { position; line_sha256 = digest line }
 
   let equal a b =
     match a, b with
@@ -61,6 +62,7 @@ type error =
   | Cursor_past_end of { position : int; length : int }
   | Cursor_off_row of { cursor : Cursor.t; found : string }
   | Ledger_moved of { position : int }
+  | Malformed_row of { position : int; detail : string }
 
 let error_to_string = function
   | Ledger_unreadable detail -> "goal ledger unreadable: " ^ detail
@@ -74,6 +76,8 @@ let error_to_string = function
         (Cursor.to_string cursor) found
   | Ledger_moved { position } ->
       Printf.sprintf "goal ledger changed while it was read at byte %d" position
+  | Malformed_row { position; detail } ->
+      Printf.sprintf "goal ledger row at byte %d cannot be read: %s" position detail
 
 type window_reader = from:int -> with_previous:bool -> (window, error) result
 
@@ -123,24 +127,45 @@ let start (window : window_reader) =
        | No_ledger | Window { previous_row = None | Some _; _ } ->
            Error (Ledger_moved { position = rows_end }))
 
-(* A line that does not read as a ledger row is logged and passed over, and
-   the cursor moves past it. The next locked read must find it again just
-   before the offset it ended at, or the file changed under the step. *)
-let rec forward (window : window_reader) ~cursor ~at = function
+type anchor_match = Absent | Unique of int | Ambiguous
+
+let relocate ~path cursor =
+  match cursor with
+  | Cursor.Start_of_file -> Ok Cursor.Start_of_file
+  | Cursor.After_line { position; line_sha256 } ->
+      let collect (offset, found) line =
+        let next = offset + String.length line + 1 in
+        let found =
+          if String.equal (Cursor.digest line) line_sha256 then
+            match found with Absent -> Unique next | Unique _ | Ambiguous -> Ambiguous
+          else found
+        in
+        (next, found)
+      in
+      (match Fs_compat.fold_private_jsonl_locked_result path ~init:(0, Absent) ~f:collect with
+       | Fs_compat.Private_file_succeeded snapshot
+       | Fs_compat.Private_file_succeeded_with_cleanup_failure { value = snapshot; _ } ->
+           (match snapshot with
+            | Fs_compat.Private_jsonl_fold.Missing -> Error (Ledger_missing { cursor })
+            | Present { value = (_, Unique position); _ } ->
+                Ok (Cursor.After_line { position; line_sha256 })
+            | Present { value = (_, Absent); _ } ->
+                Error (Cursor_off_row { cursor; found = "no copy of the last consumed row" })
+            | Present { value = (_, Ambiguous); _ } ->
+                Error (Cursor_off_row { cursor; found = "several copies of the last consumed row" }))
+       | Fs_compat.Private_file_failed error
+       | Fs_compat.Private_file_failed_with_cleanup_failure { error; _ } ->
+           (match error with
+            | Fs_compat.Private_jsonl_fold.Snapshot_changed -> Error (Ledger_moved { position })
+            | Read_error err -> Error (Ledger_unreadable (Fs_compat.Private_jsonl_rows.error_to_string err))))
+
+let forward ~cursor ~at = function
   | None -> Ok (End { cursor })
   | Some (line, row_end) ->
       let after = Cursor.after_line ~position:row_end line in
       (match Goal_event_row.ledger_row_of_line line with
        | Ok row -> Ok (Row { row; after })
-       | Error detail ->
-           Log.Keeper.warn "patchbay_goal_source: passed over the line at byte %d: %s" at detail;
-           let* found = window ~from:row_end ~with_previous:true in
-           (match found with
-            | Window { starts_row = true; previous_row = Some (previous_start, previous); next_row; _ }
-              when previous_start = at && String.equal previous line ->
-                forward window ~cursor:after ~at:row_end next_row
-            | No_ledger | Window { previous_row = None | Some _; _ } ->
-                Error (Ledger_moved { position = row_end })))
+       | Error detail -> Error (Malformed_row { position = at; detail }))
 
 let step (window : window_reader) cursor =
   let from =
@@ -157,12 +182,12 @@ let step (window : window_reader) cursor =
       Error (Cursor_past_end { position = from; length })
   | Window { starts_row = false; _ }, (Cursor.Start_of_file | Cursor.After_line _) ->
       Error (Cursor_off_row { cursor; found = "a position that is not just after a complete line" })
-  | Window { next_row; _ }, Cursor.Start_of_file -> forward window ~cursor ~at:from next_row
+  | Window { next_row; _ }, Cursor.Start_of_file -> forward ~cursor ~at:from next_row
   | Window { previous_row; next_row; _ }, Cursor.After_line _ ->
       (match previous_row with
        | Some ((_ : int), line)
          when Cursor.equal cursor (Cursor.after_line ~position:from line) ->
-           forward window ~cursor ~at:from next_row
+           forward ~cursor ~at:from next_row
        | Some _ | None -> Error (Cursor_off_row { cursor; found = "another line before it" }))
 
 let read window = function

@@ -142,7 +142,7 @@ let test_a_cursor_past_the_end_is_an_error () = with_workspace (fun config ->
     (match read_error config (Some (Cursor.After_line { position = position + 64; line_sha256 })) with
      | Source.Cursor_past_end { position = at; length = _ } -> check int "position" (position + 64) at
      | Source.Ledger_unreadable _ | Source.Ledger_missing _ | Source.Cursor_off_row _
-     | Source.Ledger_moved _ ->
+     | Source.Ledger_moved _ | Source.Malformed_row _ ->
        fail "expected Cursor_past_end")
   | Cursor.Start_of_file -> fail "the ledger has a row")
 
@@ -156,7 +156,7 @@ let test_a_cursor_that_does_not_follow_its_line_is_an_error () = with_workspace 
       match read_error config (Some cursor) with
       | Source.Cursor_off_row _ -> ()
       | Source.Ledger_unreadable _ | Source.Ledger_missing _ | Source.Cursor_past_end _
-      | Source.Ledger_moved _ ->
+      | Source.Ledger_moved _ | Source.Malformed_row _ ->
         fail "expected Cursor_off_row" in
     expect_off (Cursor.after_line ~position "another line");
     expect_off (Cursor.after_line ~position:(position - 1) "another line")
@@ -180,29 +180,25 @@ let test_a_row_without_its_line_break_is_not_read () = with_workspace (fun confi
   let row, (_ : Cursor.t) = next_row (read config (Some cursor)) in
   check bool "the completed row is read" true (is_phase_row row))
 
-(* A complete line that does not read as a ledger row is passed over: the
-   step reads on to the row after it, and the cursor moves past the line, so
-   the next step does not read it again. A Goal event this build cannot read
-   is passed over the same way. *)
-let test_a_line_that_is_not_a_row_is_passed_over () = with_workspace (fun config ->
+let test_an_unreadable_row_keeps_its_position () = with_workspace (fun config ->
   let goal_id = create config "Broken line" in
   let cursor = end_cursor (read config None) in
-  append config "not a ledger row\n";
-  append config (old_phase_line ~event_id:"old-row" ~goal_id ^ "\n");
-  let passed = end_cursor (read config (Some cursor)) in
-  check cursor_testable "the cursor moves past both lines"
-    (Cursor.after_line ~position:(length config) (last_line config)) passed;
-  move config goal_id ~by:(Row.Keeper "keeper-a") Goal_phase.Public_action.Request_complete
-    Goal_phase.Verifying;
+  List.iter (fun bad ->
+      let before = Fs_compat.load_file (path config) in
+      append config (bad ^ "\n");
+      (match read_error config (Some cursor) with
+       | Source.Malformed_row { position; detail } ->
+           check int "the unreadable row starts at the cursor" (position_of cursor) position;
+           check bool "the reason is retained" true (String.length detail > 0)
+       | Source.Ledger_unreadable _ | Source.Ledger_missing _ | Source.Cursor_past_end _
+       | Source.Cursor_off_row _ | Source.Ledger_moved _ -> fail "expected a malformed row");
+      Fs_compat.invalidate_cached_writer (path config);
+      Out_channel.with_open_bin (path config) (fun out -> output_string out before))
+    [ "not a ledger row"; old_phase_line ~event_id:"bad-phase" ~goal_id ];
+  move config goal_id ~by:(Row.Keeper "keeper-a") Goal_phase.Public_action.Request_complete Goal_phase.Verifying;
   let row, after = next_row (read config (Some cursor)) in
-  check bool "the row after the lines is read" true (is_phase_row row);
-  check int "the cursor stands after the row" (length config) (position_of after);
-  let reads = ref [] in
-  let window ~from ~with_previous =
-    reads := from :: !reads;
-    Source.ledger_window ~path:(path config) ~from ~with_previous in
-  let (_ : Row.ledger_row), (_ : Cursor.t) = next_row (read ~window config (Some passed)) in
-  check (list int) "a step from past the lines reads from there" [ position_of passed ] (List.rev !reads))
+  check bool "after repair the row is read from the same cursor" true (is_phase_row row);
+  check int "the cursor follows the repaired row" (length config) (position_of after))
 
 (* A step asks the ledger for the line its cursor holds and the lines after
    it: no line before that one is read, even one that is not a ledger row. *)
@@ -231,30 +227,25 @@ let test_a_removed_ledger_under_a_cursor_is_missing () = with_workspace (fun con
   match read_error config (Some cursor) with
   | Source.Ledger_missing { cursor = named } -> check cursor_testable "the cursor" cursor named
   | Source.Ledger_unreadable _ | Source.Cursor_past_end _ | Source.Cursor_off_row _
-  | Source.Ledger_moved _ ->
+  | Source.Ledger_moved _ | Source.Malformed_row _ ->
     fail "expected Ledger_missing")
 
-(* A line passed over is checked again by the next locked read. When that
-   read no longer finds it before the offset it ended at, the file changed
-   under the step. *)
-let test_a_ledger_that_changes_between_reads_is_moved () =
-  let second_read ~starts_row ~previous_row =
-    fun ~from ~with_previous:(_ : bool) ->
-      match from with
-      | 0 ->
-        Ok (Source.Window { length = 40; rows_end = 40; starts_row = true; previous_row = None
-                          ; next_row = Some ("not a ledger row", 17) })
-      | _ -> Ok (Source.Window { length = 40; rows_end = 40; starts_row; previous_row; next_row = None }) in
-  let expect_moved label window =
-    match Source.read window (Some Cursor.Start_of_file) with
-    | Error (Source.Ledger_moved { position }) -> check int (label ^ ": where the step was") 17 position
-    | Error (Source.Ledger_unreadable _ | Source.Ledger_missing _ | Source.Cursor_past_end _
-            | Source.Cursor_off_row _) ->
-      fail (label ^ ": expected Ledger_moved")
-    | Ok (Source.Row _ | Source.End _) -> fail (label ^ ": a changed ledger was read on") in
-  expect_moved "the offset no longer starts a line" (second_read ~starts_row:false ~previous_row:None);
-  expect_moved "another line ends at the offset"
-    (second_read ~starts_row:true ~previous_row:(Some (0, "a different line")))
+let test_concurrent_goal_writers_leave_both_rows () = with_workspace (fun config ->
+  let first = create config "First writer" in
+  let second = create config "Second writer" in
+  let before = end_cursor (read config None) in
+  let write goal_id =
+    move config goal_id ~by:(Row.Person "operator") Goal_phase.Public_action.Pause
+      (Goal_phase.Paused Goal_phase.Resume_executing)
+  in
+  Eio.Fiber.both (fun () -> write first) (fun () -> write second);
+  let row1, next = next_row (read config (Some before)) in
+  let row2, after = next_row (read config (Some next)) in
+  check (list string) "a row from each writer"
+    (List.sort String.compare [ first; second ])
+    (List.sort String.compare [ row1.goal_id; row2.goal_id ]);
+  check bool "different ledger events" true (not (String.equal row1.event_id row2.event_id));
+  check cursor_testable "the next step is at the end" after (end_cursor (read config (Some after))))
 
 (* The reader reads what the Goal store writes: the creation row, a phase row
    by a service, and criterion review rows with their phase and outcome. *)
@@ -534,14 +525,14 @@ let () =
             test_a_cursor_that_does_not_follow_its_line_is_an_error
         ; test_case "a row without its line break is not read" `Quick
             test_a_row_without_its_line_break_is_not_read
-        ; test_case "a line that is not a row is passed over" `Quick
-            test_a_line_that_is_not_a_row_is_passed_over
+        ; test_case "an unreadable row keeps its position" `Quick
+            test_an_unreadable_row_keeps_its_position
         ; test_case "a step reads no line before its cursor" `Quick
             test_a_step_reads_no_line_before_its_cursor
         ; test_case "a removed ledger under a cursor is missing" `Quick
             test_a_removed_ledger_under_a_cursor_is_missing
-        ; test_case "a ledger that changes between reads is moved" `Quick
-            test_a_ledger_that_changes_between_reads_is_moved
+        ; test_case "concurrent Goal writers leave both rows" `Quick
+            test_concurrent_goal_writers_leave_both_rows
         ; test_case "rows read back as the store writes them" `Quick
             test_rows_read_back_as_the_store_writes_them
         ] )

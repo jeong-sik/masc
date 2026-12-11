@@ -8,6 +8,7 @@ import {
   KeeperNowCard,
   keeperCardFacts,
   keeperNowIndex,
+  turnReadNames,
   turnText,
   wakeModeText,
 } from './patchbay-keeper-card'
@@ -20,8 +21,8 @@ function actor(overrides: Partial<SpotlightActor> & Pick<SpotlightActor, 'name' 
     group: null,
     statusKind: 'running',
     faultState: 'none',
-    statusLabel: '턴 진행 중',
-    tone: 'ok',
+    statusLabel: '실행 중',
+    tone: 'info',
     activity: 'turning',
     startedAtMs: null,
     whereText: '로컬',
@@ -37,29 +38,47 @@ function actor(overrides: Partial<SpotlightActor> & Pick<SpotlightActor, 'name' 
   }
 }
 
-describe('keeperNowIndex', () => {
-  it('groups rows by Keeper name and keeps the list order', () => {
-    const index = keeperNowIndex([
-      actor({ name: 'ada', laneId: 'l1', whatText: 'a-1' }),
-      actor({ name: 'bob', laneId: 'l1', whatText: 'b-1' }),
-      actor({ name: 'ada', laneId: 'l2', whatText: 'a-2' }),
+describe('turnReadNames', () => {
+  it('keeps only Keepers whose turn the turns read answered, so a Keeper the viewer may not read is not called idle', () => {
+    const turns = new Map([
+      ['ada', { status: 'ok' as const }],
+      ['bo', { status: 'unavailable' as const }],
     ])
+    expect(turnReadNames(['ada', 'bo', 'cy'], turns)).toEqual(['ada'])
+  })
+})
+
+describe('keeperNowIndex', () => {
+  it('groups rows by Keeper name, keeps the list order, and holds every listed Keeper', () => {
+    const index = keeperNowIndex(
+      [
+        actor({ name: 'ada', laneId: 'l1', whatText: 'a-1' }),
+        actor({ name: 'bob', laneId: 'l1', whatText: 'b-1' }),
+        actor({ name: 'ada', laneId: 'l2', whatText: 'a-2' }),
+      ],
+      ['ada', 'bob', 'cy'],
+    )
     expect(index.get('ada')?.map((row) => row.whatText)).toEqual(['a-1', 'a-2'])
     expect(index.get('bob')?.map((row) => row.whatText)).toEqual(['b-1'])
-    expect(index.get('cy')).toBeUndefined()
+    expect(index.get('cy')).toEqual([])
+    expect(index.get('zed')).toBeUndefined()
   })
 })
 
 describe('keeperCardFacts', () => {
-  const index = keeperNowIndex([actor({ name: 'ada', laneId: 'l1' })])
+  const index = keeperNowIndex([actor({ name: 'ada', laneId: 'l1' })], ['ada', 'cy'])
 
   it('says it cannot tell while the list is not read whole', () => {
     expect(keeperCardFacts('ada', null)).toEqual({ kind: 'unread' })
     expect(keeperCardFacts('ada', undefined)).toEqual({ kind: 'unread' })
   })
 
-  it('says the Keeper has no work when the list was read and holds no row for it', () => {
+  it('says the Keeper runs no turn when the list holds it with no row', () => {
     expect(keeperCardFacts('cy', index)).toEqual({ kind: 'quiet' })
+  })
+
+  it('says the list does not hold a Keeper it was not given', () => {
+    expect(keeperCardFacts('zed', index)).toEqual({ kind: 'untold' })
   })
 
   it('hands over the rows of a Keeper the list does hold', () => {
@@ -75,21 +94,22 @@ describe('KeeperNowCard', () => {
   })
 
   const renderCard = (props: Partial<Parameters<typeof KeeperNowCard>[0]> = {}) => {
-    const rows = keeperNowIndex([
+    const facts = keeperCardFacts('ada', keeperNowIndex([
       actor({
         name: 'ada',
         laneId: 'l1',
         whatText: 'T-12 · 로그인 오류 고치기',
         whyText: 'Patchbay: review-loop',
         whereText: 'mac-studio · reviewers',
-        statusLabel: '턴 진행 중',
+        statusLabel: '실행 중',
       }),
-    ]).get('ada')!
+    ], ['ada']))
     return render(
       h(KeeperNowCard, {
         name: 'ada',
-        facts: { kind: 'rows', rows },
+        facts,
         turn: 'IDLE',
+        inboundTo: 'group',
         inbound: { kind: 'patch', enabled: true, lines: [] },
         onClose: () => undefined,
         ...props,
@@ -104,12 +124,12 @@ describe('KeeperNowCard', () => {
     expect(text).toContain('Patchbay: review-loop')
     expect(text).not.toContain('깨운 이유')
     expect(text).toContain('mac-studio · reviewers')
-    expect(text).toContain('턴 진행 중')
+    expect(text).toContain('실행 중')
   })
 
   it('says no reason is recorded instead of leaving the line empty', () => {
-    const rows = keeperNowIndex([actor({ name: 'ada', laneId: 'l1', whyText: null })]).get('ada')!
-    const { container } = renderCard({ facts: { kind: 'rows', rows } })
+    const facts = keeperCardFacts('ada', keeperNowIndex([actor({ name: 'ada', laneId: 'l1', whyText: null })], ['ada']))
+    const { container } = renderCard({ facts })
     expect(container.textContent).toContain(KEEPER_CARD_TEXT.noContext)
   })
 
@@ -134,13 +154,20 @@ describe('KeeperNowCard', () => {
 
   it('says the group has no inbound cable in the open patch', () => {
     const { container } = renderCard()
-    expect(container.textContent).toContain(KEEPER_CARD_TEXT.noInbound)
+    expect(container.textContent).toContain(KEEPER_CARD_TEXT.inboundGroup)
+    expect(container.textContent).toContain(KEEPER_CARD_TEXT.noInboundGroup)
+  })
+
+  it('names the Keeper itself as where the cables end for a Keeper in no group', () => {
+    const { container } = renderCard({ inboundTo: 'keeper', turn: null })
+    expect(container.textContent).toContain(KEEPER_CARD_TEXT.inboundKeeper)
+    expect(container.textContent).toContain(KEEPER_CARD_TEXT.noInboundKeeper)
   })
 
   it('says there is no patch instead of claiming the patch has no cable', () => {
     const { container } = renderCard({ inbound: { kind: 'no_patch' } })
     expect(container.textContent).toContain(KEEPER_CARD_TEXT.noPatch)
-    expect(container.textContent).not.toContain(KEEPER_CARD_TEXT.noInbound)
+    expect(container.textContent).not.toContain(KEEPER_CARD_TEXT.noInboundGroup)
   })
 
   it('says a disabled patch passes no signal', () => {
@@ -154,25 +181,28 @@ describe('KeeperNowCard', () => {
     expect(container.textContent).toContain(KEEPER_CARD_TEXT.patchOff)
   })
 
-  it('shows the chip status as its own line, so a task on the list with no turn running is not a contradiction', () => {
-    const idle = renderCard({ turn: 'IDLE' })
-    // The list row says the Keeper is working a task; the chip says no turn is running. Both are shown.
-    expect(idle.container.textContent).toContain('T-12 · 로그인 오류 고치기')
-    expect(idle.container.querySelector('[data-testid="pb-keeper-card-turn-ada"]')?.textContent).toContain(
-      turnText('IDLE'),
-    )
-    idle.unmount()
-    const busy = renderCard({ turn: 'BUSY' })
-    expect(busy.container.querySelector('[data-testid="pb-keeper-card-turn-ada"]')?.textContent).toContain(
-      turnText('BUSY'),
-    )
+  it('leaves the patchbay’s read of the model turn out while the list row says what the Keeper does', () => {
+    // The patchbay is read again only when it changes, so its "no turn" can be older than the row.
+    const { container } = renderCard({ turn: 'IDLE' })
+    expect(container.textContent).toContain('T-12 · 로그인 오류 고치기')
+    expect(container.querySelector('[data-testid="pb-keeper-card-turn-ada"]')).toBeNull()
   })
 
-  it('shows the chip status when the list has no row or is not read', () => {
-    for (const facts of [{ kind: 'quiet' }, { kind: 'unread' }] as const) {
+  it('leaves the patchbay’s read out when the list holds the Keeper with no row, because then no turn runs', () => {
+    const { container } = renderCard({ facts: { kind: 'quiet' }, turn: 'BUSY' })
+    expect(container.querySelector('[data-testid="pb-keeper-card-turn-ada"]')).toBeNull()
+    expect(container.textContent).toContain(KEEPER_CARD_TEXT.quiet)
+  })
+
+  it('shows the patchbay’s read of a member’s model turn when the list is not read or does not hold the Keeper', () => {
+    for (const facts of [{ kind: 'untold' }, { kind: 'unread' }] as const) {
       const { container, unmount } = renderCard({ facts, turn: 'BUSY' })
-      expect(container.textContent).toContain(turnText('BUSY'))
+      expect(container.querySelector('[data-testid="pb-keeper-card-turn-ada"]')?.textContent).toContain(turnText('BUSY'))
       unmount()
+      // A Keeper in no group has no such read.
+      const direct = renderCard({ facts, turn: null })
+      expect(direct.container.querySelector('[data-testid="pb-keeper-card-turn-ada"]')).toBeNull()
+      direct.unmount()
     }
   })
 

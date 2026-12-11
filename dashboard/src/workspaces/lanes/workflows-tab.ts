@@ -64,7 +64,7 @@ import {
   readKeeperRosterSources,
 } from '../keepers/keepers-api'
 import { isWaitingUnavailable } from '../keepers/turn-context'
-import { KeeperTurnElapsed } from '../keepers/turn-elapsed'
+import { KeeperTurnElapsed, keeperTurnsObservation } from '../keepers/turn-elapsed'
 import { readLaneAddons } from '../runtime/addon-address'
 import { rackOf, type RackLamp, type RackModule } from '../runtime/addon-rack'
 import {
@@ -140,7 +140,7 @@ import {
   patchWiringOf,
   patchesTouchingLane,
 } from './lane-patch-reach'
-import { keeperNowIndex } from './patchbay-keeper-card'
+import { keeperNowIndex, turnReadNames } from './patchbay-keeper-card'
 import { LanesComposer } from './lanes-composer'
 import { readLanePatchLinks, type LanePatchLink } from './lanes-patch-links'
 import { isPatchbayChange } from './patchbay-live'
@@ -941,10 +941,19 @@ function WorkflowsTabPatchbayHost(props: {
     [lanesReadWhole, laneData.snapshot.lanes],
   )
   // The same rows `목록` draws for each Keeper, so a member's status card on the rack and its card in the list agree.
+  // Built only with the turns read, and holding only Keepers whose turn that read answered: the list puts a
+  // Keeper whose turn runs in a lane, so a Keeper whose turn it did not read could look idle while it runs.
   const keeperNow = useMemo(
-    () => (lanesReadWhole ? keeperNowIndex(laneData.snapshot.spotlight) : null),
-    [lanesReadWhole, laneData.snapshot.spotlight],
+    () =>
+      lanesReadWhole && laneData.turnsObs.kind === 'value' && laneData.listingObs.kind === 'value'
+        ? keeperNowIndex(
+            laneData.snapshot.spotlight,
+            turnReadNames(laneData.listingObs.data.rows.map((row) => row.name), laneData.turnsObs.data),
+          )
+        : null,
+    [lanesReadWhole, laneData.turnsObs, laneData.listingObs, laneData.snapshot.spotlight],
   )
+  const turnsObservation = useMemo(() => keeperTurnsObservation(laneData.turnsObs), [laneData.turnsObs])
 
   return html`
     <${PatchbayRack}
@@ -958,6 +967,7 @@ function WorkflowsTabPatchbayHost(props: {
       onShownPatchChange=${props.onShownPatchChange}
       lanes=${lanes}
       keeperNow=${keeperNow}
+      turnsObservation=${turnsObservation}
       onOpenLane=${props.onOpenLane}
       onSnapshotChange=${props.onSnapshotChange}
     />
@@ -1959,10 +1969,7 @@ function WorkflowsTabBoard(
   const subsRead = resourceCache.observe<SubscriptionConfig>(SUBSCRIPTIONS_CACHE_KEY).value
   const editableSubConfig = isAdmin && subsRead.kind === 'value' ? subsRead.data : null
 
-  const turnsObservation = useMemo(
-    () => (turnsObs.kind === 'value' ? { observedAt: turnsObs.updatedAt, live: !turnsObs.stale } : null),
-    [turnsObs],
-  )
+  const turnsObservation = useMemo(() => keeperTurnsObservation(turnsObs), [turnsObs])
 
   // A load that ran to its end leaves the page caught up, unless the page
   // still draws a value it could not read again or is rendering a loading fallback.
@@ -2422,7 +2429,7 @@ function WorkflowsTabBoard(
               <${KeeperTurnElapsed}
                 startedAt=${item.startedAtMs}
                 observedAt=${turnsObservation.observedAt}
-                live=${turnsObservation.live}
+                live=${!turnsObservation.stale}
               />
             `}
           </span>
@@ -2800,7 +2807,7 @@ function WorkflowsTabBoard(
                 <${KeeperTurnElapsed}
                   startedAt=${k.activeTurnStartedAtMs}
                   observedAt=${turnsObservation.observedAt}
-                  live=${turnsObservation.live}
+                  live=${!turnsObservation.stale}
                 />
               `}
             </div>

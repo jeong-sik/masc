@@ -1,0 +1,53 @@
+/* What a Keeper chip says it is doing now: the Lanes list's status and, while a turn runs, its time.
+   It sits after the name and shrinks first, so a long status never pushes the name out of the chip.
+   The time keeps one width from 0s to 59m 59s, so its card does not grow as it counts. When the tag
+   has no room for the time, the time wraps to a second line that the tag's height cuts off whole:
+   a number cut part way would read as another number. The words keep one colour: the dot before the
+   name carries the chip's colour, and a second palette beside it would say two things. */
+.pb-keeper-progress {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  column-gap: 4px;
+  min-width: 0;
+  height: 1.4em;
+  line-height: 1.4em;
+  overflow: hidden;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--pb-muted);
+  white-space: nowrap;
+}
+
+.pb-keeper-progress-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pb-keeper-progress .kp-turn-elapsed {
+  flex: none;
+  min-width: 7ch;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Both shrink, the status a hundred times faster, so the name keeps its letters until the status is gone. */
+.pb-member .pb-member-name {
+  flex: 0 1 auto;
+  min-width: 2ch;
+}
+
+.pb-member .pb-keeper-progress {
+  flex: 0 100 auto;
+}
+
+/* A stage card is 200 to 280px wide. Beside the name, the status would leave the time no room on any of
+   them, so on stage the status takes its own line under the name. */
+.pb-stage-title-btn {
+  flex-wrap: wrap;
+}
+
+.pb-stage-title-btn .pb-keeper-progress {
+  flex-basis: 100%;
+}

@@ -14,6 +14,9 @@ import {
   type InboundCables,
   type KeeperNowIndex,
 } from './patchbay-keeper-card'
+import type { KeeperTurnsObservation } from '../keepers/turn-elapsed'
+import { KeeperChip, keeperChipTitle, keeperDot, KeeperProgressTag } from './patchbay-keeper-progress'
+import type { PatchbayMemberStatus } from './patchbay-model'
 
 /** Who the Keepers on the stages are, as the rack lists them. The maps are
  *  keyed by module address, the way the rack keys its own cards, so the
@@ -22,25 +25,42 @@ import {
 export interface StageRoster {
   /** The group behind each group card. */
   readonly groups: ReadonlyMap<string, PatchbayGroup>
-  /** The group and member behind each Keeper card. A Keeper in no group is
-   *  not here: the rack knows no turn status for it. */
+  /** Who is behind each Keeper card: a group's member, or a Keeper in no
+   *  group that a cable names by its own name. */
   readonly keepers: ReadonlyMap<string, SeatedKeeper>
   readonly keeperNow: KeeperNowIndex | null | undefined
-  /** The key of the member whose card is open. */
+  /** When the list last read the Keepers' turns, for the time a running turn shows. */
+  readonly turnsObservation: KeeperTurnsObservation | null
+  /** The key of the Keeper whose card is open: a member's or a Keeper's in no group. */
   readonly openKeeperKey: string | null
   readonly onToggleKeeper: (key: string) => void
-  /** The cables of the patch on the rack that end at a group, by the group's address. */
-  readonly inboundFor: (groupAddress: string) => InboundCables
+  /** The cables of the patch on the rack that end at a module, by the module's address: a member's
+   *  group, or a Keeper in no group. */
+  readonly inboundFor: (moduleAddress: string) => InboundCables
   readonly groupAddressOf: (group: PatchbayGroup) => string
   /** The rack's key of a member's status card: what `openKeeperKey` holds. */
   readonly memberKeyOf: (group: PatchbayGroup, member: PatchbayGroupMember) => string
+  /** The rack's key of the status card of a Keeper in no group. */
+  readonly directKeyOf: (name: string) => string
   readonly onOpenLane?: (laneId: string) => void
 }
 
-/** A Keeper and the group it is a member of. */
-export interface SeatedKeeper {
-  readonly group: PatchbayGroup
-  readonly member: PatchbayGroupMember
+/** A Keeper on a Keeper card: a member of a group, or a Keeper in no group with the address of its card. */
+export type SeatedKeeper =
+  | { readonly kind: 'member'; readonly group: PatchbayGroup; readonly member: PatchbayGroupMember }
+  | { readonly kind: 'direct'; readonly name: string; readonly address: string }
+
+function seatedName(seated: SeatedKeeper): string {
+  return seated.kind === 'member' ? seated.member.name : seated.name
+}
+
+/** The patchbay's read of the model turn: a member has one, a Keeper in no group none. */
+function seatedTurn(seated: SeatedKeeper): PatchbayMemberStatus | null {
+  return seated.kind === 'member' ? seated.member.status : null
+}
+
+function seatedKey(roster: StageRoster, seated: SeatedKeeper): string {
+  return seated.kind === 'member' ? roster.memberKeyOf(seated.group, seated.member) : roster.directKeyOf(seated.name)
 }
 
 /** Whether the Keeper whose status card is open has a card of its own among
@@ -48,7 +68,7 @@ export interface SeatedKeeper {
 export function openOnOwnCard(roster: StageRoster, addresses: readonly string[]): boolean {
   return addresses.some((address) => {
     const seated = roster.keepers.get(address)
-    return seated !== undefined && roster.memberKeyOf(seated.group, seated.member) === roster.openKeeperKey
+    return seated !== undefined && seatedKey(roster, seated) === roster.openKeeperKey
   })
 }
 
@@ -62,16 +82,12 @@ export function openMemberOn(
   ownCardOpen: boolean,
 ): SeatedKeeper | null {
   if (seated !== null) {
-    return roster.memberKeyOf(seated.group, seated.member) === roster.openKeeperKey ? seated : null
+    return seatedKey(roster, seated) === roster.openKeeperKey ? seated : null
   }
   if (group === null || ownCardOpen) return null
   const member = group.members.find((m) => roster.memberKeyOf(group, m) === roster.openKeeperKey)
-  return member === undefined ? null : { group, member }
+  return member === undefined ? null : { kind: 'member', group, member }
 }
-
-const turnText = (member: PatchbayGroupMember): string => (member.status === 'BUSY' ? '작업 중' : '대기 중')
-const turnDot = (member: PatchbayGroupMember) =>
-  html`<span className="pb-dot" data-state=${member.status === 'BUSY' ? 'busy' : 'idle'} aria-hidden="true"></span>`
 
 /** A Keeper card's name, pressed to open the Keeper's status card. */
 export function StageKeeperTitle(props: {
@@ -82,18 +98,25 @@ export function StageKeeperTitle(props: {
   readonly title: string
 }) {
   const { roster, seated } = props
+  const name = seatedName(seated)
+  const facts = keeperCardFacts(name, roster.keeperNow)
+  const dot = keeperDot(facts, seatedTurn(seated))
+  const testId = `pb-stage-keeper-${props.address}`
+  const title = keeperChipTitle(name, facts, seatedTurn(seated))
   return html`
     <button
       type="button"
       className="pb-stage-title-btn"
-      data-testid=${`pb-stage-keeper-${props.address}`}
-      data-status=${seated.member.status.toLowerCase()}
+      data-testid=${testId}
+      data-status=${dot}
       aria-expanded=${props.open}
-      title=${`${seated.member.name} · ${turnText(seated.member)} · 눌러서 자세히 봐요`}
-      onClick=${() => roster.onToggleKeeper(roster.memberKeyOf(seated.group, seated.member))}
+      aria-label=${title}
+      title=${title}
+      onClick=${() => roster.onToggleKeeper(seatedKey(roster, seated))}
     >
-      ${turnDot(seated.member)}
+      <span className="pb-dot" data-state=${dot === 'unknown' ? undefined : dot} aria-hidden="true"></span>
       ${props.title}
+      <${KeeperProgressTag} facts=${facts} observation=${roster.turnsObservation} testId=${`${testId}-progress`} />
     </button>
   `
 }
@@ -112,19 +135,16 @@ export function StageCardMembers(props: {
         : group.members.map((member) => {
             const key = roster.memberKeyOf(group, member)
             return html`
-              <button
-                type="button"
+              <${KeeperChip}
                 key=${member.name}
-                className="pb-member"
-                data-status=${member.status.toLowerCase()}
-                data-testid=${`pb-stage-member-${key}`}
-                aria-expanded=${roster.openKeeperKey === key}
-                title=${`${member.name} · ${turnText(member)} · 눌러서 자세히 봐요`}
+                name=${member.name}
+                testId=${`pb-stage-member-${key}`}
+                facts=${keeperCardFacts(member.name, roster.keeperNow)}
+                turn=${member.status}
+                observation=${roster.turnsObservation}
+                expanded=${roster.openKeeperKey === key}
                 onClick=${() => roster.onToggleKeeper(key)}
-              >
-                ${turnDot(member)}
-                <span className="pb-member-name">${member.name}</span>
-              </button>
+              />
             `
           })}
     </div>
@@ -134,16 +154,17 @@ export function StageCardMembers(props: {
 /** The status card of the Keeper that is open under a card. */
 export function StageCardKeeper(props: { readonly roster: StageRoster; readonly open: SeatedKeeper }) {
   const { roster, open } = props
-  const key = roster.memberKeyOf(open.group, open.member)
+  const name = seatedName(open)
   return html`
     <div className="pb-stage-keeper">
       <${KeeperNowCard}
-        name=${open.member.name}
-        facts=${keeperCardFacts(open.member.name, roster.keeperNow)}
-        turn=${open.member.status}
-        inbound=${roster.inboundFor(roster.groupAddressOf(open.group))}
+        name=${name}
+        facts=${keeperCardFacts(name, roster.keeperNow)}
+        turn=${seatedTurn(open)}
+        inboundTo=${open.kind === 'member' ? 'group' : 'keeper'}
+        inbound=${roster.inboundFor(open.kind === 'member' ? roster.groupAddressOf(open.group) : open.address)}
         onOpenLane=${roster.onOpenLane}
-        onClose=${() => roster.onToggleKeeper(key)}
+        onClose=${() => roster.onToggleKeeper(seatedKey(roster, open))}
       />
     </div>
   `

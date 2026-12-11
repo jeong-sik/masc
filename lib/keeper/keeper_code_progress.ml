@@ -382,15 +382,20 @@ let admit ~config closed =
   match Patchbay_runtime.admit_turn_closure ~config closed with
   | Ok () -> Patchbay_runtime.Closure_admitted
   | Error error -> report error; Patchbay_runtime.Closure_awaiting_source
+let unseen_outputs observation outputs =
+  List.filter (function
+    | Git_output {identity;revision} | Pull_work_revision {identity;revision} ->
+      not (List.exists (fun (root:Patchbay_signal.causal_root) ->
+        root.root_event_id=identity && root.revision_digest=revision) observation.emitted)) outputs
 let close_turn_unlocked ~config observation (closed:Patchbay_runtime.closed_turn) =
   match observation with
   | None -> admit ~config closed
-  | Some observation when Patchbay_runtime.turn_has_committed_progress observation.started || observation.emitted<>[] ->
-    admit ~config {closed with event={closed.event with
-      causes=Patchbay_signal.merge_causal_roots (closed.event.causes @ observation.emitted)}}
+  | Some observation when Patchbay_runtime.turn_has_committed_progress observation.started ->
+    admit ~config closed
   | Some observation ->
     let descriptor = freeze_end_safe observation in
     let comparison = evaluate_safe ~config descriptor in
+    let comparison = {comparison with outputs=unseen_outputs observation comparison.outputs} in
     match resolution comparison with
     | Patchbay_runtime.Code_proven_empty -> admit ~config closed
     | Code_produced causes -> admit ~config {closed with event={closed.event with causes=Patchbay_signal.merge_causal_roots (closed.event.causes @ causes)}}
@@ -405,10 +410,7 @@ let close_turn_unlocked ~config observation (closed:Patchbay_runtime.closed_turn
 let sample_tool_unlocked observation ~observed_at (event:Patchbay_signal.trigger_envelope) =
   let descriptor = freeze_end_safe observation in
   let comparison,next = evaluate_details_safe ~config:observation.config descriptor in
-  let unseen = List.filter (function
-    | Git_output {identity;revision} | Pull_work_revision {identity;revision} ->
-      not (List.exists (fun (root:Patchbay_signal.causal_root) ->
-        root.root_event_id=identity && root.revision_digest=revision) observation.emitted)) comparison.outputs in
+  let unseen = unseen_outputs observation comparison.outputs in
   if comparison.unresolved=[] then observation.descriptor <- next;
   match resolution {comparison with outputs=unseen} with
   | Patchbay_runtime.Code_proven_empty -> Patchbay_runtime.Admit_tool_source event

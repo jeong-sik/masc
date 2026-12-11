@@ -5,7 +5,7 @@
     {!Wiki_sources}, and {!Wiki_journal}. Zero duplicate domain logic and zero
     hardcoded paths. *)
 
-type sort_order =
+type sort_order = Wiki_index_page.sort_order =
   | Sort_title
   | Sort_updated
   | Sort_rank

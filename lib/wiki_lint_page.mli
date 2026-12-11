@@ -52,6 +52,18 @@ val finding_view : Wiki_lint.finding -> finding_view
 (** The fields of a finding that the TUI reads, flat: each is present for the
     kinds that carry it and absent for the others. *)
 
+type analysis =
+  { loaded : Wiki_pages.loaded_page list
+  ; graph : Wiki_graph.t
+  ; log : Wiki_log.t
+  ; all_findings : Wiki_lint.finding list  (** {!Wiki_lint.run}'s output, whole wiki. *)
+  }
+
+val analyse : base_path:string -> (analysis, string) result
+(** Reads the log, then every page, then lints the whole wiki: the sequence
+    every wiki read that reports findings starts with. [Error] is the store's
+    own message when the log or the page directory does not read. *)
+
 type t =
   { pages_total : int
   ; pages_unreadable : int

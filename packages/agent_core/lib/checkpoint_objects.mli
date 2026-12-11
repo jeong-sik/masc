@@ -337,6 +337,34 @@ val load_proven
   -> head
   -> (Checkpoint_types.t * proof, load_error) result
 
+(** Where a tail starts: the closed messages before it and the chain through
+    them. *)
+type tail_base =
+  { base_messages : int
+  ; base_chain : chain
+  }
+
+(** [load_tail ~read_object ~from head] reads the checkpoint from the latest
+    closed-turn boundary at or before [from] to its end: that turn and every
+    closed turn after it, then the open messages. Position 0 is a boundary,
+    so [from] at or below 0 reads every closed turn; [from] at or past the
+    closed messages reads only the open ones.
+
+    It reads the head's turns first and a turn segment only when the turns
+    after it all start past [from], plus the segment before the boundary's
+    when the boundary turn opens a segment, for the chain it starts from.
+    Every object read is checked as {!load} checks it, and the chain is
+    stepped from the base through every message returned and compared with
+    each turn's chain and with the segment chain the head names. The
+    returned value's messages are the tail's; its other fields are the
+    header's. Objects before the base are not read, so this does not prove
+    they are stored. *)
+val load_tail
+  :  read_object:(digest -> (string option, string) result)
+  -> from:int
+  -> head
+  -> (Checkpoint_types.t * tail_base, load_error) result
+
 (** Validate the complete header with its actual system-prompt and tools
     objects, reading and digest-checking those two objects in that order.
     The head has already passed {!head_of_string}'s version, shape and

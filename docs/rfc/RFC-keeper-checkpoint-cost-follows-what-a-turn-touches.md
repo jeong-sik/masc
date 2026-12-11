@@ -3,7 +3,7 @@ rfc: "keeper-checkpoint-cost-follows-what-a-turn-touches"
 title: "턴 하나의 체크포인트 비용은 그 턴이 만지는 양을 따른다"
 status: Draft
 created: 2026-12-03
-updated: 2026-12-04
+updated: 2026-12-11
 author: claude
 related: ["main-domain-scheduler-latency"]
 ---
@@ -160,9 +160,9 @@ keeper:
 
 ### S2. 꼬리만 읽는다
 
-- agent_core 에 `load_tail ~read_object ~boundary head` 를 더한다.
+- agent_core 에 `load_tail ~read_object ~from head` 를 더한다. `from` 은 메시지 위치(앞에 있는 메시지 개수)다.
   - 최신 쪽부터 읽는다.
-  - 경계 turn 에서 멈추고, header, base(메시지 개수, chain), 꼬리 메시지를 돌려준다.
+  - `from` 이하에서 가장 최근의 닫힌 turn 경계에서 멈추고, header, base(메시지 개수, chain), 꼬리 메시지를 돌려준다. 닫힌 메시지 끝도 경계라서, `from` 이 그 끝 이상이면 열린 메시지만 읽는다.
   - base 는 digest 로 이어진 segment 객체에서 얻는다.
   - 읽은 객체의 SHA-256 검사와 strict decode 는 그대로 한다.
   - chain 은 base 부터 걸어서 꼬리의 turn 마다, 그리고 head 와 맞춘다.

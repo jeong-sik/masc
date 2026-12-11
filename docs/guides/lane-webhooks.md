@@ -189,6 +189,12 @@ can resume a queued request against its original authority. Changing the
 endpoint, port, identity or key invalidates a pending send bound to the old
 connection. The ordinary worker's direct `send` has no host-granted transport.
 
+To wake a Keeper after the remote service acknowledges a send, connect
+`addon:webhook-demo/webhook.out.action_completed:send` to that Keeper's
+inbox. The completion carries the original input through the return cable.
+A Keeper that closes its turn without new work can stay idle. A fresh Task
+can use the same cable and reach the same Keeper again.
+
 ## Connect another plugin
 
 Give the plugin's manifest a named output or exported action and bind those

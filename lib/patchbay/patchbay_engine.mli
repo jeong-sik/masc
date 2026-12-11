@@ -152,6 +152,9 @@ val take_source : state -> int -> state option
 
 type goal_replay = New_event | Already_routed | Identity_conflict
 
+val envelope_to_yojson : Patchbay_signal.trigger_envelope -> Yojson.Safe.t
+val envelope_of_yojson : ctx:string -> Yojson.Safe.t -> (Patchbay_signal.trigger_envelope, string) result
+
 val goal_replay : state -> Patchbay_signal.trigger_envelope -> goal_replay
 val stage_deliveries :
   ?goal_event:Patchbay_signal.trigger_envelope -> now:float ->

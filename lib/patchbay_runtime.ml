@@ -156,55 +156,8 @@ let with_durable_path_lock ~dir ~path (f : unit -> ('a, string) result) :
                 (File_lock_eio.durable_lock_error_to_string err));
           value)
 
-let sha256_hex_parts (parts : string list) : string =
-  let total =
-    List.fold_left (fun acc s -> acc + String.length s + 12) 0 parts
-  in
-  let buf = Buffer.create total in
-  List.iter
-    (fun part ->
-      Buffer.add_string buf (string_of_int (String.length part));
-      Buffer.add_char buf ':';
-      Buffer.add_string buf part;
-      Buffer.add_char buf '|')
-    parts;
-  Agent_core_sha256.(digest_string (Buffer.contents buf) |> to_hex)
-
-let is_volatile_digest_key = function
-  | "duration_ms"
-  | "timestamp"
-  | "ts"
-  | "ts_unix"
-  | "recorded_at"
-  | "updated_at"
-  | "event_id"
-  | "nonce" ->
-      true
-  | _ -> false
-
-let rec canonicalize_json_for_digest (json : Yojson.Safe.t) : Yojson.Safe.t =
-  match json with
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `String _ -> json
-  | `Float f ->
-      if not (Float.is_finite f) then `Null
-      else if f = 0.0 then `Float 0.0
-      else `Float f
-  | `List items -> `List (List.map canonicalize_json_for_digest items)
-  | `Assoc fields ->
-      let kept =
-        List.filter_map
-          (fun (k, v) ->
-            if is_volatile_digest_key k then None
-            else Some (k, canonicalize_json_for_digest v))
-          fields
-        |> List.sort (fun (a, _) (b, _) -> String.compare a b)
-      in
-      `Assoc kept
-
-let task_transition_revision_digest ~task_id ~action_tag
-    ~(details : Yojson.Safe.t) : string =
-  let canonical = Yojson.Safe.to_string (canonicalize_json_for_digest details) in
-  action_tag ^ ":" ^ sha256_hex_parts [ task_id; action_tag; canonical ]
+let sha256_hex_parts = Patchbay_revision.sha256_hex_parts
+let task_transition_revision_digest = Patchbay_revision.task_transition_revision_digest
 
 type emit_refusal =
   | Task_input_unavailable
@@ -1221,21 +1174,12 @@ let refresh_instances ~config ~run_id ~installation_id =
 
 let receive_fusion ~config (item : Patchbay_engine.pending_delivery) ~preset ~revision_digest =
   let open Result.Syntax in
-  let patch_id = item.primary.ref_patch_id and cable_id = item.primary.ref_cable_id in
-  let preset_slug = Patchbay_first_class.slug_to_string preset in
-  let subject_key = item.event.subject_key in
-  let* request_id = Patchbay_fusion_receipt.make_request_id ~patch_id ~cable_id ~preset_slug
-      ~subject_key ~input_revision_digest:revision_digest in
-  let* receipt = Patchbay_fusion_receipt.read_receipt ~masc_dir:(Workspace.masc_dir config) ~request_id in
-  match receipt with
-  | Some r when String.equal r.patch_id patch_id && String.equal r.cable_id cable_id
-                && String.equal r.preset_slug preset_slug && String.equal r.subject_key subject_key
-                && String.equal r.input_revision_digest revision_digest ->
-      (match r.phase with
-       | Patchbay_fusion_receipt.Terminal_pending_emit _ | Emitted _ -> Ok None
-       | Dispatched -> Ok (Some (Patchbay_engine.Awaiting_receipt ("Fusion outcome is unconfirmed: " ^ request_id))))
-  | Some _ -> Error ("Fusion receipt conflicts with delivery " ^ request_id)
-  | None -> Ok (Some (Patchbay_engine.Awaiting_receipt ("Fusion has no dispatch receipt: " ^ request_id)))
+  let+ status = Patchbay_fusion_host.offer ~config ~patch_id:item.primary.ref_patch_id
+    ~cable_id:item.primary.ref_cable_id ~preset_slug:(Patchbay_first_class.slug_to_string preset)
+    ~revision_digest item.event in
+  match status with
+  | Patchbay_fusion_host.Pending request_id -> Some (Patchbay_engine.Awaiting_receipt request_id)
+  | Patchbay_fusion_host.Terminal _ -> None
 
 let rec offer_delivery ~config ~config_root ~emit id =
   let open Result.Syntax in

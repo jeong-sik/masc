@@ -25,6 +25,12 @@ val compute
   -> unit
   -> compute_outcome
 
+(** Run the configured panel and judge for an operator cable, without a Keeper chat target. *)
+val compute_for_patch :
+  base_dir:string -> sw:Eio.Switch.t -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t ->
+  policy:Fusion_policy.t -> patch_id:string -> cable_id:string -> run_id:string -> prompt:string ->
+  preset:string -> compute_outcome
+
 (** Project one already-computed deliberation to the existing sink. *)
 val project
   :  ?source_context:Fusion_request_context.t
@@ -124,5 +130,9 @@ module For_testing : sig
       -> ?on_progress:(Fusion_run_registry.progress -> unit)
       -> unit
       -> compute_outcome
+    val compute_for_patch :
+      base_dir:string -> sw:Eio.Switch.t -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t ->
+      policy:Fusion_policy.t -> patch_id:string -> cable_id:string -> run_id:string -> prompt:string ->
+      preset:string -> compute_outcome
   end
 end

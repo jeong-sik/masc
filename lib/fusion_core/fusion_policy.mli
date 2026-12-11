@@ -236,6 +236,9 @@ val find_preset : t -> string -> Validated_preset.t option
     canonical async request id exists. This is the SSOT used by {!decide}. *)
 val decide_top_level : policy:t -> preset:string -> (unit, Fusion_types.deny_reason) result
 
+val admit : policy:t -> preset:string -> depth:Fusion_types.Fusion_depth.t ->
+  (unit, Fusion_types.deny_reason) result
+
 (** 이번 실행이 쓸 preset: 이름으로 찾아 {!with_roster} 로 명단을 얹는다. 없으면
     [Preset_unknown], 얹은 결과가 검사를 못 넘으면 [Roster_invalid]. 제출하는 쪽과
     실행하는 쪽이 같은 규칙을 쓰도록 둘 다 이 함수를 부른다. *)

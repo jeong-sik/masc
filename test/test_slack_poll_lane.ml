@@ -9,22 +9,6 @@ module Rest = Slack_rest_client
 module Lane = Slack_lane
 module Poll = Server_slack_poll_lane
 
-(* Substring search by hand: the stdlib surface differs across versions and
-   the gateway keeps its own loop for the same reason. *)
-let contains_sub ~needle ~haystack =
-  let len = String.length needle in
-  let hay_len = String.length haystack in
-  let rec loop i =
-    if i + len > hay_len then false
-    else if String.sub haystack i len = needle then true
-    else loop (i + 1)
-  in
-  loop 0
-;;
-
-(* ---------------------------------------------------------------- *)
-(* conversations.history request builder                            *)
-(* ---------------------------------------------------------------- *)
 
 
 let history_message ?(user = Some "U1") ?(bot_id = None) ?(subtype = None)

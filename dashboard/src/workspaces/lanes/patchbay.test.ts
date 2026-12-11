@@ -3379,9 +3379,6 @@ describe('PatchbayRack DOM integration', () => {
     await mountRack(twoPatchSnapshot())
     await connectByDrag()
     await act(async () => {
-      fireEvent.click(q('pb-add-menu-btn')!)
-    })
-    await act(async () => {
       fireEvent.click(q('patchbay-new-patch-btn')!)
     })
     await act(async () => {
@@ -3493,9 +3490,6 @@ describe('PatchbayRack DOM integration', () => {
     // A new patch made during a preview asks the same way.
     await previewPreset()
     await act(async () => {
-      fireEvent.click(q('pb-add-menu-btn')!)
-    })
-    await act(async () => {
       fireEvent.click(q('patchbay-new-patch-btn')!)
     })
     await act(async () => {
@@ -3569,9 +3563,6 @@ describe('PatchbayRack DOM integration', () => {
     shellToasts.peek().filter((t) => t.id > mark).map((t) => t.message).join(' ')
   const toastMarkNow = () => Math.max(0, ...shellToasts.peek().map((t) => t.id))
   const makeNewPatch = async () => {
-    await act(async () => {
-      fireEvent.click(q('pb-add-menu-btn')!)
-    })
     await act(async () => {
       fireEvent.click(q('patchbay-new-patch-btn')!)
     })
@@ -4035,6 +4026,24 @@ describe('PatchbayRack DOM integration', () => {
     // What a reader hid lives in this browser across tests; each test starts with every module shown.
     afterEach(() => {
       hiddenModulesByPatch.value = new Map()
+    })
+
+    // 「새 패치」 lived only in the 추가 menu, which 보기 does not draw, so a reader on a saved
+    // patch with cables had no way to start another patch.
+    it('starts a new patch from 보기', async () => {
+      await mountRack(handoffSnapshot())
+      expect(mode()).toBe('view')
+
+      await press('patchbay-new-patch-btn')
+      const input = onRack('patchbay-new-patch-input') as HTMLInputElement
+      const slug = input.value
+      expect(slug).not.toBe('')
+      await act(async () => {
+        fireEvent.submit(input.closest('form')!)
+      })
+
+      expect((onRack('patchbay-patch-select') as HTMLSelectElement).value).toBe(slug)
+      expect(mode()).toBe('edit')
     })
 
     it('opens a saved patch with cables in 보기 and draws only the modules its cables name', async () => {

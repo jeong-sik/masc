@@ -397,18 +397,12 @@ let make_rich_model ~lang ~cols ~rows =
   let wiki_index : Wire_knowledge.wiki_index =
     {
       pages_total = 2;
-      pages_readable = 2;
-      pages_unreadable = 0;
       pages = [ wiki_page_1; wiki_page_2 ];
-      unreadable_pages = [];
       lint =
         {
-          total_findings = 3;
           counts = lint_counts;
-          log_hole_suppressed = false;
           orphans = [ "orphan-notes" ];
           duplicate_title_candidates = [ dup_cand ];
-          findings = [];
         };
     }
   in
@@ -4169,13 +4163,9 @@ let test_wiki_card_scroll_matches_the_drawn_card () =
   let idx : Wire_knowledge.wiki_index =
     {
       pages_total = 2;
-      pages_readable = 2;
-      pages_unreadable = 0;
       pages = [ summary "page-a" long_text; summary "page-b" "About page-b" ];
-      unreadable_pages = [];
       lint =
         {
-          total_findings = 0;
           counts =
             {
               broken_link = 0;
@@ -4194,10 +4184,8 @@ let test_wiki_card_scroll_matches_the_drawn_card () =
               revision_log_hole = 0;
               duplicate_title_candidates = 0;
             };
-          log_hole_suppressed = false;
           orphans = [];
           duplicate_title_candidates = [];
-          findings = [];
         };
     }
   in

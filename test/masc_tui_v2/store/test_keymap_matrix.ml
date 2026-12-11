@@ -271,7 +271,6 @@ let mk_wiki_detail ~slug ~title : Wire_knowledge.wiki_page_detail =
 
 let empty_wiki_lint : Wire_knowledge.wiki_index_lint =
   {
-    total_findings = 0;
     counts =
       {
         broken_link = 0;
@@ -290,10 +289,8 @@ let empty_wiki_lint : Wire_knowledge.wiki_index_lint =
         revision_log_hole = 0;
         duplicate_title_candidates = 0;
       };
-    log_hole_suppressed = false;
     orphans = [];
     duplicate_title_candidates = [];
-    findings = [];
   }
 
 let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
@@ -673,10 +670,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
     |> Knowledge_store.apply_wiki_index ~observed_at:t0
          {
            pages_total = 2;
-           pages_readable = 2;
-           pages_unreadable = 0;
            pages = wiki_pages;
-           unreadable_pages = [];
            lint = empty_wiki_lint;
          }
     |> Knowledge_store.apply_artifacts ~observed_at:t0 artifacts
@@ -9509,10 +9503,7 @@ let test_p1_shortcut_and_classifier_regressions () =
         |> Knowledge_store.apply_wiki_index ~observed_at:t0
              {
                pages_total = 1;
-               pages_readable = 1;
-               pages_unreadable = 0;
                pages = [ mk_wiki_summary ~slug:"handbook" ~title:"Handbook" ];
-               unreadable_pages = [];
                lint = empty_wiki_lint;
              };
     }
@@ -9811,10 +9802,7 @@ let test_batch_f2_live_contextual_hotkeys_preserved () =
         |> Knowledge_store.apply_wiki_index ~observed_at:t0
              {
                pages_total = 1;
-               pages_readable = 1;
-               pages_unreadable = 0;
                pages = [ mk_wiki_summary ~slug:"handbook" ~title:"Handbook" ];
-               unreadable_pages = [];
                lint = empty_wiki_lint;
              };
     }
@@ -10095,15 +10083,12 @@ let test_knowledge_multi_doc_tabs_keymap_and_isolation () =
   let wiki_idx : Wire_knowledge.wiki_index =
     {
       pages_total = 3;
-      pages_readable = 3;
-      pages_unreadable = 0;
       pages =
         [
           mk_wiki_summary ~slug:"alpha-doc" ~title:"Alpha Doc";
           mk_wiki_summary ~slug:"beta-doc" ~title:"Beta Doc";
           mk_wiki_summary ~slug:"gamma-doc" ~title:"Gamma Doc";
         ];
-      unreadable_pages = [];
       lint = empty_wiki_lint;
     }
   in

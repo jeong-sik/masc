@@ -5,7 +5,7 @@
    regenerate [wiki_index_graphql_query.ml] and
    [wiki_index_graphql_query.mli].
 
-   The lint kind, count, finding and duplicate types repeat the ones in
+   The lint kind, count and duplicate types repeat the ones in
    [wiki_lint_graphql.atd]: the generator reads one file per read, so a type
    the two reads share is declared in both. *)
 
@@ -38,20 +38,6 @@ type count = {
   count : int;
 }
 
-type finding = {
-  kind : wiki_lint_kind;
-  subject : string;
-  page : string nullable;
-  file : string nullable;
-  line : int nullable;
-  target : string nullable;
-  form : string nullable;
-  reason : string nullable;
-  log_revision <json name="logRevision"> : int nullable;
-  page_revision <json name="pageRevision"> : int nullable;
-  missing_revision <json name="missingRevision"> : int nullable;
-}
-
 type duplicate = {
   page_a <json name="pageA"> : string;
   title_a <json name="titleA"> : string;
@@ -78,26 +64,15 @@ type page = {
   sha256 : string;
 }
 
-type unreadable_page = {
-  file : string;
-  reason : string;
-}
-
 type index_lint = {
-  total_findings <json name="totalFindings"> : int;
   counts : count list;
-  log_hole_suppressed <json name="logHoleSuppressed"> : bool;
   orphans : string list;
   duplicate_title_candidates <json name="duplicateTitleCandidates"> : duplicate list;
-  findings : finding list;
 }
 
 type wiki_index = {
   pages_total <json name="pagesTotal"> : int;
-  pages_readable <json name="pagesReadable"> : int;
-  pages_unreadable <json name="pagesUnreadable"> : int;
   pages : page list;
-  unreadable_pages <json name="unreadablePages"> : unreadable_page list;
   lint : index_lint;
 }
 

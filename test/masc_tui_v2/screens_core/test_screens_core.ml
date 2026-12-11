@@ -527,8 +527,6 @@ let populated_model ~cols ~rows ~lang =
   let wiki_index : Wire_knowledge.wiki_index =
     {
       pages_total = 25;
-      pages_readable = 25;
-      pages_unreadable = 0;
       pages =
         [
           {
@@ -549,10 +547,8 @@ let populated_model ~cols ~rows ~lang =
             sha256 = "deadbeef";
           };
         ];
-      unreadable_pages = [];
       lint =
         {
-          total_findings = 2;
           counts =
             {
               broken_link = 0;
@@ -571,10 +567,8 @@ let populated_model ~cols ~rows ~lang =
               revision_log_hole = 0;
               duplicate_title_candidates = 1;
             };
-          log_hole_suppressed = false;
           orphans = [ "draft-page" ];
           duplicate_title_candidates = [];
-          findings = [];
         };
     }
   in

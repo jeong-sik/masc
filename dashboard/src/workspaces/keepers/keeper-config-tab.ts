@@ -7,6 +7,7 @@
  *   A field shows where its value came from only when the person acts on it,
  *   and says so when a change to it waits for a server restart.
  * - Secrets (`POST /api/v1/keepers/:k/secrets`) & OAuth Identity Providers (`/api/v1/keepers/oauth/attached-tools`)
+ * - The Keeper's active schedules (`KeeperSchedulesCard`), which live in the schedule ledger, not the TOML
  */
 
 import { html } from '../../lib/html'
@@ -44,6 +45,7 @@ import { reloadScopeNotice } from '../settings/types'
 import { pushShellToast } from '../../shell/shell-state'
 import { canAdminOperatorKeeper, isOperatorKeeper, isPersonKeeper, keeperOwnershipKey } from './keeper-access'
 import { KeeperRuntimePicker } from './keeper-runtime-picker'
+import { KeeperSchedulesCard } from './keeper-schedules-card'
 import {
   fetchKeeperOAuthAttachedToolsApi,
   mutateKeeperSecretApi,
@@ -520,6 +522,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
 
   return html`
     <div className="kp-scroll-pane" data-keeper-tab="config">
+      <${KeeperSchedulesCard} key=${keeperName} keeperName=${keeperName} />
       <section className="kp-card" aria-label="Schema-Driven Keeper TOML 설정 편집기">
         <div className="kp-card-head">
           <h3

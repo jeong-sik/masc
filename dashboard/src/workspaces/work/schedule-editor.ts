@@ -3,6 +3,9 @@ import { useRef, useState, type SubmitEvent as ReactSubmitEvent, type SyntheticE
 import { DialogOverlay } from '../../components/common/dialog'
 import type { ScheduleRepeat, ScheduleRow } from './schedule-observation'
 import { isRecord } from './types'
+// The dialog's own styles, so a screen outside Work can open it.
+import './work.css'
+import './schedule.css'
 
 export type ScheduleDialog =
   | { readonly kind: 'create' | 'prune' }

@@ -54,7 +54,7 @@ import {
   subscribeObserverResync,
 } from '../../core/observer'
 import { currentRoute } from '../../routes/router'
-import { routedTaskFilter } from '../../routes/work-tasks-view'
+import { routedScheduleScope, routedTaskFilter } from '../../routes/work-tasks-view'
 import { useLateRead } from '../../core/late-read'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { apiGet, apiMutate } from '../../core/transport'
@@ -69,10 +69,13 @@ import { TargetLockedAction } from '../../components/primitives/target-locked-ac
 import { VirtualList } from '../../components/primitives/virtual-list'
 import { ShellIcon } from '../../shell/icons'
 import { pushShellToast } from '../../shell/shell-state'
-import { scheduleCancelFailure } from './schedule-cancel-failure'
 import { ScheduleActionDialog, type ScheduleDialog } from './schedule-editor'
 import {
-  decodeScheduleDetail, decodeSchedulesResponse, isTerminalSchedule, runStatus, scheduleDate, scheduleDetailPath,
+  keeperQueueTopic, loadSchedulePage, schedulePageKey, scheduleReadTopics, scheduleTopics, SCHEDULE_READ_TTL_MS,
+} from './schedule-read'
+import { scheduleWriteNotice, writeSchedule } from './schedule-write'
+import {
+  decodeScheduleDetail, isTerminalSchedule, runStatus, scheduleDate, scheduleDetailPath,
   scheduleKey, schedulePagePath, scheduleStatus,
   type ScheduleDetail, type ScheduleProjection, type ScheduleRow,
 } from './schedule-observation'
@@ -80,7 +83,6 @@ import {
   ScheduleBadge, ScheduleClock, ScheduleOverview, SchedulePayload, ScheduleRunHistory, ScheduleScopeSummary,
 } from './schedule-view'
 import {
-  asNonEmptyString,
   callMcpToolViaCore,
   checkTaskGoalLinkable,
   computeTaskFilterCounts,
@@ -115,14 +117,6 @@ interface TaskReadOwner {
   readonly epoch: number
   readonly taskId: string
 }
-
-const scheduleTopics = [
-  'schedules', 'schedule_store_changed', 'scheduled_automation_changed', 'scheduled_automation',
-]
-const keeperQueueTopic = 'keeper_event_queue_changed'
-// Retained attempts can belong to a Keeper other than the current target.
-// Invalidate the registered reads even when the schedule view is absent.
-const scheduleReadTopics = [...scheduleTopics, keeperQueueTopic]
 
 function sourceAlert(label: string, observation: Observed<unknown>) {
   switch (observation.kind) {
@@ -239,22 +233,23 @@ export function TasksTab(props: TasksTabProps) {
   const schedulePayloadRef = useRef<HTMLDivElement>(null)
   const routeViewParam = currentRoute.value.query.view
   const [chip, setChip] = useState<TaskFilterChip>(() => routedTaskFilter(routeViewParam) ?? 'active')
-  const [scheduleScope, setScheduleScope] = useState({
-    epoch, activeOnly: true, keeper: '', cursors: [null] as readonly (string | null)[],
-  })
-  const scope = scheduleScope.epoch === epoch
-    ? scheduleScope
-    : { epoch, activeOnly: true, keeper: '', cursors: [null] }
+  // The scope is this tab's own choice under one session and one routed
+  // scope: a new session, or a route that names another scope, starts it over.
+  const routedScope = routedScheduleScope(currentRoute.value.query)
+  const scopeOwner = `${epoch}:${routedScope.activeOnly ? 'active' : 'history'}:${routedScope.keeper}`
+  const startingScope = { owner: scopeOwner, ...routedScope, cursors: [null] as readonly (string | null)[] }
+  const [scheduleScope, setScheduleScope] = useState(startingScope)
+  const scope = scheduleScope.owner === scopeOwner ? scheduleScope : startingScope
   const { activeOnly: schedulesActiveOnly, keeper: scheduleKeeper, cursors: scheduleCursors } = scope
   const scheduleCursor = scheduleCursors.at(-1) ?? null
   const scheduleUrl = schedulePagePath(schedulesActiveOnly, scheduleKeeper, scheduleCursor)
-  const scheduleCacheKey = 'work:schedules:' + scheduleUrl
+  const scheduleCacheKey = schedulePageKey(scheduleUrl)
   const planningObs = resourceCache.observe<PlanningTasks>(planningKey).value
   const executionObs = resourceCache.observe<ExecutionTasks>(executionKey).value
   const scheduleObs = resourceCache.observe<ScheduleProjection>(scheduleCacheKey).value
   const keeperTargets = new Set<string>()
   for (const activeOnly of [true, false]) {
-    const rootKey = 'work:schedules:' + schedulePagePath(activeOnly, '')
+    const rootKey = schedulePageKey(schedulePagePath(activeOnly, ''))
     const root = resourceCache.observe<ScheduleProjection>(rootKey).value
     if (root.kind === 'value' && root.data.state === 'available') {
       for (const keeper of root.data.keeperTargets) keeperTargets.add(keeper)
@@ -364,14 +359,10 @@ export function TasksTab(props: TasksTabProps) {
   const runsAbortRef = useRef<AbortController | null>(null)
   const selectedTaskKeyRef = useRef<string | null>(null)
 
-  const loadSchedules = useCallback((reason: FetchReason) => {
-    if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(undefined)
-    return resourceCache.fetch(
-      scheduleCacheKey,
-      (signal) => apiGet(scheduleUrl, { signal, decode: decodeSchedulesResponse }),
-      { ttlMs: 10_000, topics: scheduleReadTopics, reason },
-    )
-  }, [scheduleCacheKey, scheduleUrl])
+  const loadSchedules = useCallback(
+    (reason: FetchReason) => loadSchedulePage(scheduleUrl, reason),
+    [scheduleUrl],
+  )
   const loadSchedulesRef = useRef(loadSchedules)
   loadSchedulesRef.current = loadSchedules
   useWorkTaskSources(!props.readsOwnedByWorkspace)
@@ -418,7 +409,7 @@ export function TasksTab(props: TasksTabProps) {
       signal => apiGet(scheduleDetailPath(detailId), {
         signal, decode: raw => decodeScheduleDetail(raw, detailId, detailInstance),
       }),
-      { ttlMs: 10_000, topics: scheduleReadTopics, reason },
+      { ttlMs: SCHEDULE_READ_TTL_MS, topics: scheduleReadTopics, reason },
     )
   }, [detailCacheKey, detailId, detailInstance])
   const scheduleDetailLoader = useRef(loadScheduleDetail)
@@ -901,28 +892,11 @@ export function TasksTab(props: TasksTabProps) {
         if (kind === 'delete' && count !== 1) throw new Error('삭제된 예약이 없습니다. 현재 이력을 다시 확인하세요.')
         message = count > 0 ? `완료된 예약 ${count}건을 정리했습니다.` : '정리할 완료된 예약이 없습니다.'
       } else {
-        const tool = kind === 'create' ? 'masc_schedule_create'
-          : kind === 'cancel' ? 'masc_schedule_cancel'
-          : row?.definition?.kind === 'lane' ? 'masc_schedule_lane_act_update' : 'masc_schedule_update'
-        const body = row ? {
-          ...args, schedule_id: row.scheduleId, expected_schedule_instance_id: instance,
-        } : args
-        const result = await apiMutate<unknown>('POST', '/api/v1/tools/' + tool, body)
-        if (!result.ok) {
-          const message = kind === 'cancel' && row
-            ? scheduleCancelFailure(result.error, row.scheduleId)
-            : result.error.message
-          throw new Error(message)
-        }
-        if (!isRecord(result.value) || result.value.ok !== true) {
-          throw new Error('원장이 반환한 저장 결과를 확인할 수 없습니다.')
-        }
-        if (ownsAction() && kind !== 'cancel' && isRecord(result.value.data)) {
-          const updated = asNonEmptyString(result.value.data.schedule_instance_id)
-          if (updated !== null) setSelectedScheduleId(updated)
-        }
-        message = kind === 'create' ? '새 예약을 등록했습니다.'
-          : kind === 'edit' ? '예약을 수정했습니다.' : '예약을 취소했습니다. 전체 이력에서 확인할 수 있습니다.'
+        const written = await writeSchedule(kind, row, args)
+        if (!written.ok) throw new Error(written.error)
+        const updated = written.value.scheduleInstanceId
+        if (ownsAction() && kind !== 'cancel' && updated !== null) setSelectedScheduleId(updated)
+        message = scheduleWriteNotice(kind)
       }
       if (!ownsAction()) return
       setScheduleDialog(null)

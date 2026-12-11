@@ -22,3 +22,30 @@ export function tasksRouteForFilter(filter: RoutedTaskFilter): string {
 export function routedTaskFilter(view: string | undefined): RoutedTaskFilter | null {
   return ROUTED_TASK_FILTERS.find((filter) => filter === view) ?? null
 }
+
+/** Which schedules the schedule view lists: one Keeper's or every Keeper's
+ *  (`keeper` empty), the active ones or the whole history. */
+export interface ScheduleViewScope {
+  readonly keeper: string
+  readonly activeOnly: boolean
+}
+
+const SCHEDULE_KEEPER_PARAM = 'keeper'
+const SCHEDULE_HISTORY_PARAM = 'history'
+const SCHEDULE_HISTORY_ON = '1'
+
+/** The route that opens the schedule view on every schedule that wakes
+ *  `keeper`, the finished and cancelled ones included. */
+export function scheduleHistoryRoute(keeper: string): string {
+  const scope = new URLSearchParams({ [SCHEDULE_KEEPER_PARAM]: keeper, [SCHEDULE_HISTORY_PARAM]: SCHEDULE_HISTORY_ON })
+  return `${tasksRouteForFilter('schedules')}&${scope.toString()}`
+}
+
+/** The scope a route's query names. A route that names none opens the active
+ *  schedules of every Keeper, which is where the schedule view starts. */
+export function routedScheduleScope(query: Readonly<Record<string, string>>): ScheduleViewScope {
+  return {
+    keeper: query[SCHEDULE_KEEPER_PARAM] ?? '',
+    activeOnly: query[SCHEDULE_HISTORY_PARAM] !== SCHEDULE_HISTORY_ON,
+  }
+}

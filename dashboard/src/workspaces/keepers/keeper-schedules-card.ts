@@ -1,0 +1,265 @@
+/**
+ * Config tab card: the active schedules that wake this Keeper.
+ *
+ * A schedule is a row of the schedule ledger, not a key of the Keeper's TOML,
+ * so the Config tab had no place that showed it. This card reads the same
+ * ledger page the schedule screen reads with its Keeper filter set, and opens
+ * the same dialog to add, edit or cancel one. It offers a change on the rows
+ * the schedule screen offers it on. Finished and cancelled schedules are in
+ * the schedule screen's history, which the card links to with this Keeper
+ * chosen.
+ */
+
+import { html } from '../../lib/html'
+import { useEffect, useRef, useState } from 'react'
+import { RefreshButton } from '../../components/primitives/refresh-button'
+import { WORK_READ_COALESCE_MS } from '../../config/constants'
+import {
+  authSession, canAccessMemberWorkspace, canWriteWorkspaceContent, isEpochCurrent, sessionEpoch,
+} from '../../core/auth'
+import {
+  extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync,
+} from '../../core/observer'
+import { RETAINED_VALUE_NOTE, resourceCache, type Observed } from '../../core/resource-cache'
+import { navigate } from '../../routes/router'
+import { scheduleHistoryRoute } from '../../routes/work-tasks-view'
+import { pushShellToast } from '../../shell/shell-state'
+import { ScheduleActionDialog } from '../work/schedule-editor'
+import {
+  scheduleKey, schedulePagePath, scheduleStatus, type ScheduleProjection, type ScheduleRow,
+} from '../work/schedule-observation'
+import { loadSchedulePage, schedulePageKey, scheduleReadTopics } from '../work/schedule-read'
+import { ScheduleBadge, ScheduleTime, scheduleDueLabel } from '../work/schedule-view'
+import { scheduleWriteNotice, writeSchedule, type ScheduleWriteKind } from '../work/schedule-write'
+import './keeper-schedules-card.css'
+
+/** The dialogs this card opens: the ones that change one schedule. */
+type OpenDialog =
+  | { readonly kind: 'create' }
+  | { readonly kind: 'edit' | 'cancel'; readonly row: ScheduleRow }
+
+/** A dialog and its write, held for the session that opened it. */
+interface Editing {
+  readonly epoch: number
+  readonly dialog: OpenDialog
+  readonly busy: boolean
+  readonly error: string | null
+}
+
+/** The ledger page of the active schedules whose target is this Keeper. */
+function keeperSchedulesUrl(keeperName: string): string {
+  return schedulePagePath(true, keeperName)
+}
+
+/**
+ * Keeps the page read while the card is shown. The cache marks the page stale
+ * when the server announces a change; reading it again is this reader's part,
+ * as it is for the other Keeper readers. It reads when the card opens, and
+ * again, once per `WORK_READ_COALESCE_MS` however many reasons arrive in it,
+ * when:
+ * - the server announces a schedule or a Keeper queue change;
+ * - the event stream reconnects, or says it skipped events.
+ * These reach a page whose last read failed too, which the cache has nothing
+ * to mark stale on. A write from this card reads the page itself.
+ *
+ * A read that fails after one that succeeded keeps the rows, with the failure
+ * beside them.
+ */
+function useKeeperSchedules(keeperName: string): Observed<ScheduleProjection> {
+  const epoch = sessionEpoch.value
+  const url = keeperSchedulesUrl(keeperName)
+  const read = resourceCache.observeKeepingLastValue<ScheduleProjection>(schedulePageKey(url)).value
+  useEffect(() => {
+    void loadSchedulePage(url, 'mount')
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const readSoon = () => {
+      if (timer !== null) return
+      timer = setTimeout(() => {
+        timer = null
+        if (isEpochCurrent(epoch)) void loadSchedulePage(url, 'sse')
+      }, WORK_READ_COALESCE_MS)
+    }
+    const unsubscribeFrames = subscribeObserverFrames((frame) => {
+      if (extractObserverTopics(frame).some((topic) => scheduleReadTopics.includes(topic))) readSoon()
+    })
+    const unsubscribeReconnect = subscribeObserverReconnect(readSoon)
+    const unsubscribeResync = subscribeObserverResync(readSoon)
+    return () => {
+      unsubscribeFrames()
+      unsubscribeReconnect()
+      unsubscribeResync()
+      if (timer !== null) clearTimeout(timer)
+    }
+  }, [url, epoch])
+  return read
+}
+
+function ScheduleLine({ row, canWrite, current, onOpen }: {
+  readonly row: ScheduleRow
+  readonly canWrite: boolean
+  readonly current: boolean
+  readonly onOpen: (dialog: OpenDialog) => void
+}) {
+  const title = row.summary ?? row.scheduleId
+  // The rows the schedule screen lets a writer change: one still waiting for its time.
+  const waiting = row.status === 'scheduled' || row.status === 'due'
+  // A write names the instance it expects, read from a page that is up to date.
+  const blocked = !current || row.scheduleInstanceId === null
+  // The dialog fills its fields from the definition and an edit sends only those
+  // fields, so editing a row whose definition did not read would drop the rest of it.
+  const editable = row.definition !== null
+  return html`
+    <li className="kp-schedule" data-schedule-id=${row.scheduleId}>
+      <div className="kp-schedule-main">
+        <span className="kp-schedule-title" title=${title}>${title}</span>
+        <span className="kp-schedule-meta">
+          <span className="kp-schedule-repeat">${row.recurrence ?? '반복 규칙 미확인'}</span>
+          <span>${scheduleDueLabel(row)} <${ScheduleTime} at=${row.nextDueAt ?? row.dueAt} /></span>
+          ${row.requestedBy && html`<span title="이 예약을 등록한 주체">등록 ${row.requestedBy}</span>`}
+        </span>
+      </div>
+      <${ScheduleBadge} label=${scheduleStatus(row.status)} />
+      ${canWrite && waiting && html`
+        <span className="kp-schedule-actions">
+          ${editable && html`
+            <button type="button" className="btn-ghost" disabled=${blocked}
+              onClick=${() => onOpen({ kind: 'edit', row })}>수정</button>
+          `}
+          <button type="button" className="btn-ghost" disabled=${blocked}
+            onClick=${() => onOpen({ kind: 'cancel', row })}>취소</button>
+        </span>
+      `}
+    </li>
+  `
+}
+
+function ScheduleList({ page, canWrite, onOpen }: {
+  readonly page: Observed<ScheduleProjection>
+  readonly canWrite: boolean
+  readonly onOpen: (dialog: OpenDialog) => void
+}) {
+  switch (page.kind) {
+    case 'loading':
+      return html`<div className="kp-empty" role="status">예약을 읽는 중…</div>`
+    case 'absent':
+    case 'unreported':
+      return html`<div className="kp-empty" role="status">${page.reason ?? '예약을 읽는 중…'}</div>`
+    case 'failed':
+      return html`<div className="ap-error" role="alert">예약 조회 실패: ${page.error.message}</div>`
+    case 'value': {
+      const projection = page.data
+      if (projection.state === 'unavailable') {
+        return html`<div className="ap-error" role="alert">예약 조회 불가 · ${projection.reason}</div>`
+      }
+      const kept = page.refreshError && html`
+        <div className="kp-notice" role="status" data-testid="keeper-schedules-kept">
+          ${RETAINED_VALUE_NOTE}: ${page.refreshError.message}
+        </div>
+      `
+      if (projection.rows.length === 0) {
+        return html`
+          ${kept}
+          <div className="kp-empty" role="status">이 Keeper를 깨우는 활성 예약이 없습니다.</div>
+        `
+      }
+      const hidden = projection.totalCount - projection.rows.length
+      return html`
+        ${kept}
+        <ul className="kp-schedules" aria-label="활성 예약">
+          ${projection.rows.map((row) => html`
+            <${ScheduleLine} key=${scheduleKey(row)} row=${row} canWrite=${canWrite} current=${!page.stale}
+              onOpen=${onOpen} />
+          `)}
+        </ul>
+        ${hidden > 0 && html`
+          <div className="kp-roster-sub" role="note">
+            활성 예약 ${projection.totalCount}건 중 ${projection.rows.length}건을 표시합니다. 나머지는 전체 이력에서 볼 수 있습니다.
+          </div>
+        `}
+      `
+    }
+  }
+}
+
+/** What to tell the person after a write went through. A schedule this card
+ *  sent to another Keeper is not in its list, so the notice says where it is. */
+function writeNotice(kind: ScheduleWriteKind, args: Record<string, unknown>, keeperName: string): string {
+  const target = args.keeper_name
+  return kind !== 'cancel' && typeof target === 'string' && target !== keeperName
+    ? `${scheduleWriteNotice(kind)} 대상 Keeper(${target})가 달라 이 카드에는 보이지 않습니다.`
+    : scheduleWriteNotice(kind)
+}
+
+export function KeeperSchedulesCard({ keeperName }: { readonly keeperName: string }) {
+  const session = authSession.value
+  const epoch = sessionEpoch.value
+  const canRead = canAccessMemberWorkspace(session)
+  const canWrite = canWriteWorkspaceContent(session)
+  const page = useKeeperSchedules(keeperName)
+  const [held, setHeld] = useState<Editing | null>(null)
+  // A dialog opened under one session is not shown under the next, so a write
+  // that outlives its session leaves no dialog waiting on it.
+  const editing = held !== null && held.epoch === epoch ? held : null
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+
+  const url = keeperSchedulesUrl(keeperName)
+  const open = (dialog: OpenDialog) => setHeld({ epoch, dialog, busy: false, error: null })
+
+  const submit = async (args: Record<string, unknown>) => {
+    if (editing === null || editing.busy || !canWriteWorkspaceContent(authSession.peek())) return
+    const started = editing
+    const { kind } = started.dialog
+    const settle = (next: Editing | null) => setHeld((prev) => (prev?.dialog === started.dialog ? next : prev))
+    settle({ ...started, busy: true, error: null })
+    const written = await writeSchedule(kind, 'row' in started.dialog ? started.dialog.row : null, args)
+    const sameSession = isEpochCurrent(started.epoch)
+    if (sameSession) {
+      // The ledger may have changed even when the reply did not read as a
+      // success, so every schedule page is out of date, and this one is read
+      // now: a read that began before the write does not answer it.
+      resourceCache.invalidateTopic('schedules')
+      void loadSchedulePage(url, 'manual')
+    }
+    if (!mounted.current) return
+    if (!written.ok) {
+      settle({ ...started, busy: false, error: written.error })
+      return
+    }
+    settle(null)
+    if (sameSession) pushShellToast(writeNotice(kind, args, keeperName), 'success')
+  }
+
+  const count = page.kind === 'value' && page.data.state === 'available' ? page.data.totalCount : null
+
+  return html`
+    <section className="kp-card" aria-label="이 Keeper의 예약" data-testid="keeper-schedules-card">
+      <div className="kp-card-head">
+        <h3>예약</h3>
+        <div className="kp-pill-row">
+          ${count !== null && html`<span className="kp-pill">활성 ${count}건</span>`}
+          ${canRead && html`<${RefreshButton} label="예약 새로고침" onRefresh=${() => loadSchedulePage(url, 'manual')} />`}
+          <button type="button" className="btn-ghost" onClick=${() => navigate(scheduleHistoryRoute(keeperName))}>
+            전체 이력
+          </button>
+          ${canWrite && html`
+            <button type="button" className="btn-primary" onClick=${() => open({ kind: 'create' })}>새 예약</button>
+          `}
+        </div>
+      </div>
+      ${canRead
+        ? html`<${ScheduleList} page=${page} canWrite=${canWrite} onOpen=${open} />`
+        : html`<div className="kp-empty" role="status">예약 조회는 워크스페이스 멤버 로그인 후 사용할 수 있습니다.</div>`}
+      ${editing !== null && html`
+        <${ScheduleActionDialog}
+          key=${editing.dialog.kind + ':' + ('row' in editing.dialog ? scheduleKey(editing.dialog.row) : '')}
+          dialog=${editing.dialog} keepers=${[keeperName]} defaultKeeper=${keeperName}
+          busy=${editing.busy} error=${editing.error}
+          onSubmit=${submit} onClose=${() => setHeld(null)} />
+      `}
+    </section>
+  `
+}

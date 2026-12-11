@@ -1,0 +1,405 @@
+// @vitest-environment jsdom
+
+// The Keeper Config tab lists the active schedules that wake the Keeper, and adds, edits and cancels
+// one through the schedule tools.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import lookup from '../../api/fixtures/scheduled-automation-lookup-found.json'
+import { WORK_READ_COALESCE_MS } from '../../config/constants'
+import { html } from '../../lib/html'
+import { err, ok } from '../../lib/result'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { extractObserverTopics, observerFrame, resetObserverStateForTests, type ObserverFrame } from '../../core/observer'
+import { resourceCache } from '../../core/resource-cache'
+import { apiGet, apiMutate } from '../../core/transport'
+import { currentRoute, resetRouterForTests } from '../../routes/router'
+import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
+import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
+import { KeeperSchedulesCard } from './keeper-schedules-card'
+
+vi.mock(import('../../core/transport'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  apiGet: vi.fn(),
+  apiMutate: vi.fn(),
+}))
+
+// The event stream's subscribers, held here so a test can be the server.
+const stream = vi.hoisted(() => ({
+  frames: new Set<(frame: ObserverFrame) => void>(),
+  reconnects: new Set<() => void>(),
+}))
+vi.mock(import('../../core/observer'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  subscribeObserverFrames: (listener: (frame: ObserverFrame) => void) => {
+    stream.frames.add(listener)
+    return () => { stream.frames.delete(listener) }
+  },
+  subscribeObserverReconnect: (listener: () => void) => {
+    stream.reconnects.add(listener)
+    return () => { stream.reconnects.delete(listener) }
+  },
+}))
+
+/** What the stream does with one announcement: the cache marks its topics stale and the subscribers hear it. */
+function announce(data: Record<string, unknown>): void {
+  const frame = observerFrame('message', JSON.stringify(data))
+  act(() => {
+    resourceCache.invalidateTopics(extractObserverTopics(frame))
+    for (const listener of stream.frames) listener(frame)
+  })
+}
+const scheduleChanged = { type: 'workspace_dataset_changed', dataset: 'schedule_store_changed', ts_unix: 1 }
+const otherQueueChanged = { type: 'keeper_event_queue_changed', keeper: 'acme-porter', ts_unix: 1 }
+
+/** The stream came back after a gap: every cached value is stale and the subscribers hear it. */
+function reconnect(): void {
+  act(() => {
+    resourceCache.invalidateAll()
+    for (const listener of stream.reconnects) listener()
+  })
+}
+
+const offline = (retryable: boolean) =>
+  err({ kind: 'http', status: 503, code: 'unavailable', message: 'ledger offline', retryable })
+
+/** Longer than the window in which the card folds reasons to read again into one read. */
+const pastOneReadWindow = () => new Promise((resolve) => setTimeout(resolve, 700))
+/** How long to wait for a read that starts at the end of that window. */
+const afterReadWindow = { timeout: 4000 }
+
+const KEEPER = 'acme-clerk'
+const PAGE = '/api/v1/dashboard/scheduled-automation?active_only=true&payload_target=keeper%3Aacme-clerk'
+
+/** A ledger row that wakes [KEEPER], as the server lists it. [over] replaces fields of the row. */
+function wake(id: string, title: string, over: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    ...lookup.request,
+    schedule_id: id,
+    schedule_instance_id: id + '-instance',
+    payload_kind: 'masc.keeper_wake',
+    payload: { kind: 'masc.keeper_wake', body: { keeper_name: KEEPER, message: 'Read the inbox.', title } },
+    payload_target: 'keeper:' + KEEPER,
+    payload_keeper_name: KEEPER,
+    payload_summary: title,
+    ...over,
+  }
+}
+
+/** Answers every page read with [body], decoded as the dashboard decodes it. */
+function answerPage(body: Record<string, unknown>): void {
+  vi.mocked(apiGet).mockImplementation(((_path: string, opts: { decode: (raw: unknown) => unknown }) =>
+    Promise.resolve(ok(opts.decode(body)))) as never)
+}
+
+function listing(rows: readonly Record<string, unknown>[]): Record<string, unknown> {
+  return { status: 'ok', requests: rows, request_count: rows.length }
+}
+
+const pagesAsked = () => vi.mocked(apiGet).mock.calls.map((call) => call[0])
+
+function renderCard() {
+  return render(html`<${KeeperSchedulesCard} keeperName=${KEEPER} />`)
+}
+
+const titles = (root: ParentNode) =>
+  [...root.querySelectorAll('.kp-schedule-title')].map((node) => node.textContent)
+
+function button(root: ParentNode, label: string): HTMLButtonElement {
+  const found = [...root.querySelectorAll('button')].find((node) => node.textContent?.trim() === label)
+  if (!found) throw new Error(`no button labelled ${label}`)
+  return found
+}
+
+/** The labels of the change buttons on the row of schedule [id]. */
+const changes = (root: ParentNode, id: string) =>
+  [...root.querySelectorAll(`[data-schedule-id="${id}"] .kp-schedule-actions button`)]
+    .map((node) => node.textContent?.trim())
+
+function field(name: string): HTMLInputElement | HTMLTextAreaElement {
+  const found = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(`.wk-schedule-form [name="${name}"]`)
+  if (!found) throw new Error(`no dialog field named ${name}`)
+  return found
+}
+
+function submitDialog(): void {
+  const form = document.querySelector('.wk-schedule-form')
+  if (!form) throw new Error('the schedule dialog is not open')
+  fireEvent.submit(form)
+}
+
+describe('Keeper schedules card', () => {
+  beforeEach(() => {
+    resetAuthStateForTests()
+    resetObserverStateForTests()
+    resetShellStateForTests()
+    resetRouterForTests('/keepers')
+    stream.frames.clear()
+    stream.reconnects.clear()
+    resourceCache.clearAll()
+    vi.mocked(apiGet).mockReset()
+    vi.mocked(apiMutate).mockReset()
+    authSession.value = makeSignedInSession({ role: 'admin' })
+  })
+
+  afterEach(() => {
+    cleanup()
+    resourceCache.clearAll()
+  })
+
+  it('lists the active schedules whose target is this Keeper', async () => {
+    answerPage(listing([wake('morning-brief', 'Morning brief'), wake('inbox-sweep', 'Inbox sweep')]))
+    const view = renderCard()
+
+    await waitFor(() => expect(titles(view.container)).toEqual(['Morning brief', 'Inbox sweep']))
+    expect(pagesAsked()).toEqual([PAGE])
+    const first = view.container.querySelector('[data-schedule-id="morning-brief"]')
+    expect(first?.querySelector('.kp-schedule-repeat')?.textContent).toBe('every 60s')
+    expect(first?.querySelector('.wk-badge')?.textContent).toBe('예정')
+    expect(first?.querySelector('time')?.getAttribute('datetime')).toBe('1970-01-01T00:04:20.000Z')
+    expect(view.container.querySelector('.kp-pill')?.textContent).toBe('활성 2건')
+  })
+
+  it('says so when the Keeper has none, and when the ledger does not read', async () => {
+    answerPage(listing([]))
+    const view = renderCard()
+    await waitFor(() => expect(view.container.textContent).toContain('이 Keeper를 깨우는 활성 예약이 없습니다.'))
+
+    answerPage({ status: 'ok', schedule_store_known: false, requests: [] })
+    fireEvent.click(button(view.container, '예약 새로고침'))
+    await waitFor(() => expect(view.container.querySelector('[role="alert"]')?.textContent)
+      .toBe('예약 조회 불가 · 예약 원장을 읽지 못했습니다.'))
+  })
+
+  it('adds a schedule for this Keeper and reads the list again', async () => {
+    answerPage(listing([]))
+    const view = renderCard()
+    await waitFor(() => expect(pagesAsked()).toHaveLength(1))
+
+    fireEvent.click(button(view.container, '새 예약'))
+    expect((field('keeper') as HTMLInputElement).value).toBe(KEEPER)
+    fireEvent.change(field('message'), { target: { value: 'Summarise the inbox.' } })
+    // Whole minutes: the test browser writes a time with seconds back with milliseconds, which no
+    // real browser does and the dialog does not accept.
+    fireEvent.change(field('first_due'), { target: { value: '2030-01-02T03:04' } })
+
+    answerPage(listing([wake('inbox-summary', 'Inbox summary')]))
+    vi.mocked(apiMutate).mockResolvedValue(ok({ ok: true, data: { schedule_instance_id: 'new-instance' } }) as never)
+    submitDialog()
+
+    await waitFor(() => expect(titles(view.container)).toEqual(['Inbox summary']))
+    expect(apiMutate).toHaveBeenCalledTimes(1)
+    const [method, path, body] = vi.mocked(apiMutate).mock.calls[0]!
+    expect([method, path]).toEqual(['POST', '/api/v1/tools/masc_schedule_create'])
+    expect(body).toEqual({
+      keeper_name: KEEPER,
+      message: 'Summarise the inbox.',
+      recurrence_kind: 'one_shot',
+      due_at_iso: new Date('2030-01-02T03:04').toISOString(),
+    })
+    expect(document.querySelector('.wk-schedule-form')).toBeNull()
+  })
+
+  it('cancels a schedule by its id and the instance it expects, and keeps the dialog on a refusal', async () => {
+    answerPage(listing([wake('morning-brief', 'Morning brief')]))
+    const view = renderCard()
+    await waitFor(() => expect(titles(view.container)).toEqual(['Morning brief']))
+
+    fireEvent.click(button(view.container, '취소'))
+    fireEvent.change(field('reason'), { target: { value: 'No longer needed.' } })
+    // Someone else edited the schedule first: the ledger refuses, and the list reads the new instance.
+    answerPage(listing([wake('morning-brief', 'Morning brief', { schedule_instance_id: 'edited-instance' })]))
+    vi.mocked(apiMutate).mockResolvedValue(
+      err({ kind: 'http', status: 409, code: 'conflict', message: '다른 변경이 먼저 적용되었습니다.', retryable: false }) as never,
+    )
+    submitDialog()
+    await waitFor(() => expect(document.querySelector('.wk-schedule-form [role="alert"]')?.textContent)
+      .toBe('다른 변경이 먼저 적용되었습니다.'))
+    expect(vi.mocked(apiMutate).mock.calls.at(-1)).toEqual(['POST', '/api/v1/tools/masc_schedule_cancel', {
+      reason: 'No longer needed.',
+      schedule_id: 'morning-brief',
+      expected_schedule_instance_id: 'morning-brief-instance',
+    }])
+    await waitFor(() => expect(pagesAsked()).toEqual([PAGE, PAGE]))
+
+    fireEvent.click(button(document.body, '닫기'))
+    await waitFor(() => expect(button(view.container, '취소').disabled).toBe(false))
+    fireEvent.click(button(view.container, '취소'))
+    fireEvent.change(field('reason'), { target: { value: 'No longer needed.' } })
+    answerPage(listing([]))
+    vi.mocked(apiMutate).mockResolvedValue(ok({ ok: true, data: {} }) as never)
+    submitDialog()
+    await waitFor(() => expect(document.querySelector('.wk-schedule-form')).toBeNull())
+    expect(vi.mocked(apiMutate).mock.calls.at(-1)).toEqual(['POST', '/api/v1/tools/masc_schedule_cancel', {
+      reason: 'No longer needed.',
+      schedule_id: 'morning-brief',
+      expected_schedule_instance_id: 'edited-instance',
+    }])
+    await waitFor(() => expect(titles(view.container)).toEqual([]))
+  })
+
+  it('edits a schedule through the update tool, naming its id and the instance it expects', async () => {
+    answerPage(listing([wake('morning-brief', 'Morning brief')]))
+    const view = renderCard()
+    await waitFor(() => expect(titles(view.container)).toEqual(['Morning brief']))
+
+    fireEvent.click(button(view.container, '수정'))
+    expect((field('message') as HTMLTextAreaElement).value).toBe('Read the inbox.')
+    fireEvent.change(field('message'), { target: { value: 'Read the inbox and the calendar.' } })
+    vi.mocked(apiMutate).mockResolvedValue(ok({ ok: true, data: { schedule_instance_id: 'edited-instance' } }) as never)
+    submitDialog()
+
+    await waitFor(() => expect(document.querySelector('.wk-schedule-form')).toBeNull())
+    expect(vi.mocked(apiMutate).mock.calls).toEqual([['POST', '/api/v1/tools/masc_schedule_update', {
+      keeper_name: KEEPER,
+      message: 'Read the inbox and the calendar.',
+      title: 'Morning brief',
+      schedule_id: 'morning-brief',
+      expected_schedule_instance_id: 'morning-brief-instance',
+    }]])
+    expect(shellToasts.value.map((toast) => toast.message)).toEqual(['예약을 수정했습니다.'])
+  })
+
+  it('offers a change only where the schedule screen does', async () => {
+    answerPage(listing([
+      wake('waiting', 'Waiting'),
+      wake('reached', 'Reached', { status: 'due' }),
+      // The dialog cannot show this one whole, and an edit would send it back without what it cannot show.
+      wake('unread', 'Unread', {
+        payload: { kind: 'masc.keeper_wake', body: { keeper_name: KEEPER, message: 'Read the inbox.', delivery: 'brand_new_delivery' } },
+      }),
+      wake('delivering', 'Delivering', { status: 'running' }),
+      wake('unknown', 'Unknown', { status: 'brand_new_status' }),
+      wake('no-instance', 'No instance', { schedule_instance_id: null }),
+    ]))
+    const view = renderCard()
+    await waitFor(() => expect(titles(view.container)).toHaveLength(6))
+
+    expect(changes(view.container, 'waiting')).toEqual(['수정', '취소'])
+    expect(changes(view.container, 'reached')).toEqual(['수정', '취소'])
+    expect(changes(view.container, 'unread')).toEqual(['취소'])
+    expect(changes(view.container, 'delivering')).toEqual([])
+    expect(changes(view.container, 'unknown')).toEqual([])
+    const unnamed = [...view.container.querySelectorAll<HTMLButtonElement>('[data-schedule-id="no-instance"] button')]
+    expect(unnamed.map((node) => [node.textContent?.trim(), node.disabled])).toEqual([['수정', true], ['취소', true]])
+  })
+
+  it('leaves no dialog waiting on a write that outlives its session', async () => {
+    answerPage(listing([wake('morning-brief', 'Morning brief')]))
+    const view = renderCard()
+    await waitFor(() => expect(titles(view.container)).toEqual(['Morning brief']))
+
+    fireEvent.click(button(view.container, '취소'))
+    fireEvent.change(field('reason'), { target: { value: 'No longer needed.' } })
+    let answer!: (reply: unknown) => void
+    vi.mocked(apiMutate).mockReturnValue(new Promise((resolve) => { answer = resolve }) as never)
+    submitDialog()
+    await waitFor(() => expect(button(document.body, '저장 중…').disabled).toBe(true))
+
+    act(() => { bumpSessionEpoch() })
+    await waitFor(() => expect(document.querySelector('.wk-schedule-form')).toBeNull())
+    await act(async () => { answer(ok({ ok: true, data: {} })) })
+    expect(document.querySelector('.wk-schedule-form')).toBeNull()
+    expect(shellToasts.value).toEqual([])
+
+    // The next session opens a dialog of its own, not one held busy by the write before it.
+    await waitFor(() => expect(titles(view.container)).toEqual(['Morning brief']))
+    fireEvent.click(button(view.container, '새 예약'))
+    expect(button(document.body, '예약 등록').disabled).toBe(false)
+  })
+
+  it('opens the whole history of this Keeper', async () => {
+    answerPage(listing([]))
+    const view = renderCard()
+    await waitFor(() => expect(pagesAsked()).toHaveLength(1))
+
+    fireEvent.click(button(view.container, '전체 이력'))
+    expect(currentRoute.value.path).toBe('/work/tasks')
+    expect(currentRoute.value.query).toEqual({ view: 'schedules', keeper: KEEPER, history: '1' })
+  })
+
+  it('says how many active schedules it does not list', async () => {
+    answerPage({ ...listing([wake('morning-brief', 'Morning brief')]), request_count: 3 })
+    const view = renderCard()
+    await waitFor(() => expect(view.container.querySelector('[role="note"]')?.textContent?.trim())
+      .toBe('활성 예약 3건 중 1건을 표시합니다. 나머지는 전체 이력에서 볼 수 있습니다.'))
+  })
+
+  it('reads again when the server announces a schedule change', async () => {
+    answerPage(listing([wake('morning-brief', 'Morning brief')]))
+    const view = renderCard()
+    await waitFor(() => expect(titles(view.container)).toEqual(['Morning brief']))
+
+    answerPage(listing([wake('morning-brief', 'Morning brief'), wake('inbox-sweep', 'Inbox sweep')]))
+    announce(scheduleChanged)
+    await waitFor(() => expect(titles(view.container)).toEqual(['Morning brief', 'Inbox sweep']), afterReadWindow)
+    expect(pagesAsked()).toEqual([PAGE, PAGE])
+  })
+
+  it('reads at most once per window through a burst of queue changes of other Keepers', async () => {
+    answerPage(listing([wake('morning-brief', 'Morning brief')]))
+    const view = renderCard()
+    await waitFor(() => expect(titles(view.container)).toEqual(['Morning brief']))
+
+    // Ten announcements spread over time: without the window each one is a read of its own.
+    const began = Date.now()
+    for (let sent = 0; sent < 10; sent += 1) {
+      announce(otherQueueChanged)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    const windows = Math.floor((Date.now() - began) / WORK_READ_COALESCE_MS) + 1
+    await pastOneReadWindow()
+    const readAgain = pagesAsked().length - 1
+    expect(readAgain).toBeGreaterThanOrEqual(1)
+    expect(readAgain).toBeLessThanOrEqual(windows)
+    expect(windows).toBeLessThan(10)
+  })
+
+  it('reads again after a read that failed, on an announcement and on a reconnect', async () => {
+    vi.mocked(apiGet).mockResolvedValue(offline(false) as never)
+    const view = renderCard()
+    await waitFor(() => expect(view.container.querySelector('[role="alert"]')?.textContent).toBe('예약 조회 실패: ledger offline'))
+
+    answerPage(listing([wake('morning-brief', 'Morning brief')]))
+    announce(scheduleChanged)
+    await waitFor(() => expect(titles(view.container)).toEqual(['Morning brief']), afterReadWindow)
+
+    vi.mocked(apiGet).mockResolvedValue(offline(false) as never)
+    fireEvent.click(button(view.container, '예약 새로고침'))
+    await waitFor(() => expect(view.container.querySelector('[role="alert"]')?.textContent).toBe('예약 조회 실패: ledger offline'))
+
+    answerPage(listing([wake('inbox-sweep', 'Inbox sweep')]))
+    reconnect()
+    await waitFor(() => expect(titles(view.container)).toEqual(['Inbox sweep']), afterReadWindow)
+  })
+
+  it('keeps the rows through a failed re-read, says so, and offers no change until a read succeeds', async () => {
+    answerPage(listing([wake('morning-brief', 'Morning brief')]))
+    const view = renderCard()
+    await waitFor(() => expect(titles(view.container)).toEqual(['Morning brief']))
+    const kept = () => view.container.querySelector('[data-testid="keeper-schedules-kept"]')?.textContent?.trim()
+
+    vi.mocked(apiGet).mockResolvedValue(offline(true) as never)
+    announce(scheduleChanged)
+    await waitFor(() => expect(kept()).toBe('마지막 조회 · 갱신 실패: ledger offline'), afterReadWindow)
+    expect(titles(view.container)).toEqual(['Morning brief'])
+    expect([button(view.container, '수정').disabled, button(view.container, '취소').disabled]).toEqual([true, true])
+    // The failure stands until something new happens: it is not a reason to ask again.
+    const asked = pagesAsked().length
+    await pastOneReadWindow()
+    expect(pagesAsked()).toHaveLength(asked)
+
+    answerPage(listing([wake('morning-brief', 'Morning brief')]))
+    fireEvent.click(button(view.container, '예약 새로고침'))
+    await waitFor(() => expect(kept()).toBeUndefined())
+    expect([button(view.container, '수정').disabled, button(view.container, '취소').disabled]).toEqual([false, false])
+  })
+
+  it('sends nothing and offers no change to a session that is not a member', () => {
+    authSession.value = makePlayerSession()
+    const view = renderCard()
+    expect(apiGet).not.toHaveBeenCalled()
+    expect(view.container.textContent).toContain('예약 조회는 워크스페이스 멤버 로그인 후 사용할 수 있습니다.')
+    expect([...view.container.querySelectorAll('button')].map((node) => node.textContent?.trim())).toEqual(['전체 이력'])
+  })
+})

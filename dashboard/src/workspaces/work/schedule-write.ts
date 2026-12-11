@@ -1,0 +1,54 @@
+// Creating, editing and cancelling a schedule through the schedule tools.
+//
+// The schedule screen and the Keeper Config card both open
+// `ScheduleActionDialog`; what its answer is sent to, and how the ledger's
+// reply is read, is the same for both.
+
+import { apiMutate } from '../../core/transport'
+import { err, ok, type Result } from '../../lib/result'
+import { scheduleCancelFailure } from './schedule-cancel-failure'
+import type { ScheduleRow } from './schedule-observation'
+import { asNonEmptyString, isRecord } from './types'
+
+export type ScheduleWriteKind = 'create' | 'edit' | 'cancel'
+
+export interface ScheduleWritten {
+  /** The instance the ledger answered with. A cancel answers none. */
+  readonly scheduleInstanceId: string | null
+}
+
+/**
+ * Sends one write. `row` is the schedule being edited or cancelled and null
+ * for a new one; `args` is what the dialog collected. The error is a sentence
+ * for the person.
+ */
+export async function writeSchedule(
+  kind: ScheduleWriteKind, row: ScheduleRow | null, args: Record<string, unknown>,
+): Promise<Result<ScheduleWritten, string>> {
+  const tool = kind === 'create' ? 'masc_schedule_create'
+    : kind === 'cancel' ? 'masc_schedule_cancel'
+    : row?.definition?.kind === 'lane' ? 'masc_schedule_lane_act_update' : 'masc_schedule_update'
+  const body = row ? {
+    ...args, schedule_id: row.scheduleId, expected_schedule_instance_id: row.scheduleInstanceId,
+  } : args
+  const result = await apiMutate<unknown>('POST', '/api/v1/tools/' + tool, body)
+  if (!result.ok) {
+    return err(kind === 'cancel' && row
+      ? scheduleCancelFailure(result.error, row.scheduleId)
+      : result.error.message)
+  }
+  if (!isRecord(result.value) || result.value.ok !== true) {
+    return err('원장이 반환한 저장 결과를 확인할 수 없습니다.')
+  }
+  return ok({
+    scheduleInstanceId: isRecord(result.value.data)
+      ? asNonEmptyString(result.value.data.schedule_instance_id)
+      : null,
+  })
+}
+
+/** What to tell the person after a write went through. */
+export function scheduleWriteNotice(kind: ScheduleWriteKind): string {
+  return kind === 'create' ? '새 예약을 등록했습니다.'
+    : kind === 'edit' ? '예약을 수정했습니다.' : '예약을 취소했습니다. 전체 이력에서 확인할 수 있습니다.'
+}

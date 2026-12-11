@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { resolveRoute } from './router'
-import { routedTaskFilter, tasksRouteForFilter } from './work-tasks-view'
+import { routedScheduleScope, routedTaskFilter, scheduleHistoryRoute, tasksRouteForFilter } from './work-tasks-view'
 
 describe('routes/work-tasks-view', () => {
   it('builds the route that opens Work > Tasks on a filter', () => {
@@ -22,5 +22,19 @@ describe('routes/work-tasks-view', () => {
     expect(routedTaskFilter('active')).toBeNull()
     expect(routedTaskFilter('Rejected')).toBeNull()
     expect(routedTaskFilter(resolveRoute('/work/tasks').query.view)).toBeNull()
+  })
+
+  it("builds the route that opens one Keeper's whole schedule history, and reads its scope back", () => {
+    expect(scheduleHistoryRoute('acme-clerk')).toBe('/work/tasks?view=schedules&keeper=acme-clerk&history=1')
+    // A name with the characters a query gives meaning to comes back as it went in.
+    const resolved = resolveRoute(scheduleHistoryRoute('acme clerk/ö&x=1'))
+    expect(resolved.path).toBe('/work/tasks')
+    expect(routedTaskFilter(resolved.query.view)).toBe('schedules')
+    expect(routedScheduleScope(resolved.query)).toEqual({ keeper: 'acme clerk/ö&x=1', activeOnly: false })
+  })
+
+  it('reads a route that names no scope as the active schedules of every Keeper', () => {
+    expect(routedScheduleScope(resolveRoute(tasksRouteForFilter('schedules')).query)).toEqual({ keeper: '', activeOnly: true })
+    expect(routedScheduleScope({ history: 'yes' })).toEqual({ keeper: '', activeOnly: true })
   })
 })

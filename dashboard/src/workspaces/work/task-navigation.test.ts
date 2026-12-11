@@ -7,8 +7,10 @@ import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../cor
 import { observerConnected, resetObserverStateForTests, startObserverStream } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { resetRouterForTests } from '../../routes/router'
+import { scheduleHistoryRoute } from '../../routes/work-tasks-view'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { WorkWorkspace } from './index'
+import { schedulePagePath } from './schedule-observation'
 import { executionKey, loadTaskSources, planningKey } from './task-sources'
 
 const tab = vi.hoisted(() => {
@@ -143,4 +145,32 @@ it('keeps a read still running when the tab opens and leaves a later failure vis
   })
   await waitFor(() => expect(view.container.textContent).toContain('Failure after mount'))
   expect(reads).toBe(1)
+})
+
+// The Keeper Config card links here for the schedules it does not list: the
+// finished and cancelled ones of that Keeper.
+it("lists a Keeper's whole schedule history when the route names it", async () => {
+  tab.open()
+  resetRouterForTests(scheduleHistoryRoute('acme-clerk'))
+  authSession.value = makeSignedInSession({ role: 'worker', workspaceId: 'first' })
+  const pages: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    if (url === '/api/v1/auth/events') return new Response(new ReadableStream(), { headers: observerHeaders })
+    if (url.startsWith('/api/v1/dashboard/scheduled-automation?')) {
+      pages.push(url)
+      return Response.json({ status: 'ok', requests: [], request_count: 0 })
+    }
+    return Response.json({ tasks: [], goals: [], items: [], schedules: [] })
+  }))
+  void startObserverStream()
+  await waitFor(() => expect(observerConnected.peek()).toBe(true))
+  const view = render(h(WorkWorkspace, { subroute: 'tasks', onNavigate: vi.fn(), onInspect: vi.fn() }))
+
+  await waitFor(() => expect(pages).toContain(schedulePagePath(false, 'acme-clerk')))
+  expect(new Set(pages)).toEqual(new Set(['/api/v1/dashboard/scheduled-automation?active_only=false&payload_target=keeper%3Aacme-clerk']))
+  await waitFor(() => expect(view.container.querySelector<HTMLSelectElement>('.wk-schedule-keeper')?.value).toBe('acme-clerk'))
+  const pressed = [...view.container.querySelectorAll('.wk-chip[aria-pressed="true"]')].map((node) => node.textContent?.trim())
+  expect(pressed).toContain('전체 이력')
+  expect(pressed).not.toContain('활성만')
 })

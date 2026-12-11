@@ -108,12 +108,16 @@ val config_patch_json :
   ?now:float ->
   config:Workspace.config ->
   actor:string ->
+  caller:Server_auth_context.caller_context option ->
   body_str:string ->
   unit ->
   (Yojson.Safe.t, Httpun.Status.t * Yojson.Safe.t) result
 (** Handler for [POST /api/v1/config/patch]. Supports [dry_run: true] unified
     diff preview and [dry_run: false] atomic commit via
-    {!Fs_compat.save_file_atomic} with backup [snapshot_id]. *)
+    {!Fs_compat.save_file_atomic} with backup [snapshot_id]. A committed
+    [keeper_create] first registers the name as an operator Keeper with
+    [caller] as its author ({!Server_operator_keeper_owner.ensure_registered})
+    and writes nothing when that is refused. *)
 
 val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t
 (** Register [/api/v1/candle/ledger], [/api/v1/config/schema], and

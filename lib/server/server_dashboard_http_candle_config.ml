@@ -2909,7 +2909,7 @@ let snapshots_dir_for_base_path ~base_path =
   Filename.concat res.config_root.path "snapshots"
 ;;
 
-let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~body_str () =
+let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_str () =
   let base_path = config.Workspace.base_path in
   match Yojson.Safe.from_string body_str with
   | exception Yojson.Json_error msg ->
@@ -2976,6 +2976,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~body_str () =
     (match parsed with
      | Error (field, msg) -> error_result ~field Env.Validation_failed msg
      | Ok (target, create_name_opt, expected_sha256, dry_run, ops) ->
+       let create_name = Option.value ~default:"new-keeper" create_name_opt in
        let target_path, target_label, expected_keeper_name =
          match target with
          | Target_runtime ->
@@ -2985,7 +2986,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~body_str () =
            , Printf.sprintf "keepers/%s.toml" name
            , Some name )
          | Target_keeper_create ->
-           let name = Option.value ~default:"new-keeper" create_name_opt in
+           let name = create_name in
            ( Config_dir_resolver.keeper_toml_path_for_base_path ~base_path name
            , Printf.sprintf "keepers/%s.toml" name
            , Some name )
@@ -3010,7 +3011,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~body_str () =
            let preimage_res =
              match target, exists with
              | Target_keeper_create, false ->
-               let name = Option.value ~default:"new-keeper" create_name_opt in
+               let name = create_name in
                let template =
                  Printf.sprintf "[keeper]\nname = \"%s\"\n" (Toml_line_editor.escape_string name)
                in
@@ -3454,6 +3455,36 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~body_str () =
                    Env.Store_unavailable
                    ("runtime config lock failed: " ^ detail)))
          | Target_keeper _ | Target_keeper_create | Target_group _ ->
+           (* A Keeper made here is an operator Keeper, and the engine runs
+              one only when the authorization log names its owner. The owner
+              is recorded before the definition is written and before any lock
+              is held, the order the lifecycle [up] keeps. *)
+           let owner_registered =
+             match target with
+             | Target_keeper_create ->
+               (match Server_operator_keeper_owner.ensure_registered caller create_name with
+                | Ok () -> Ok ()
+                | Error Server_operator_keeper_owner.Server_starting ->
+                  error_result Env.Store_unavailable "the server is still starting"
+                | Error Server_operator_keeper_owner.Person_keeper ->
+                  error_result
+                    ~field:"keeper_name"
+                    Env.Conflict_cas
+                    (Printf.sprintf "a person's Keeper is named %s" create_name)
+                | Error Server_operator_keeper_owner.Not_admin_session ->
+                  error_result
+                    Env.Unauthorized
+                    "Operator Keeper registration requires an active Admin session"
+                | Error (Server_operator_keeper_owner.Invalid_name detail) ->
+                  error_result ~field:"keeper_name" Env.Invalid_param detail
+                | Error (Server_operator_keeper_owner.Not_recorded detail) ->
+                  error_result Env.Store_unavailable detail)
+             (* No other target writes a new Keeper. *)
+             | Target_runtime | Target_keeper _ | Target_group _ -> Ok ()
+           in
+           (match owner_registered with
+            | Error _ as refused -> refused
+            | Ok () ->
            let lock_dir = Config_dir_resolver.locks_dir ~base_path in
            (match Fs_compat.mkdir_p lock_dir with
             | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
@@ -3469,7 +3500,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~body_str () =
                  error_result
                    Env.Store_unavailable
                    ("config patch lock failed: "
-                    ^ File_lock_eio.durable_lock_error_to_string err)))))
+                    ^ File_lock_eio.durable_lock_error_to_string err))))))
   | _ -> error_result Env.Invalid_param "request body must be a JSON object"
 ;;
 
@@ -3520,9 +3551,11 @@ let add_routes router =
        (fun state actor req reqd ->
           Http.Request.read_body_async reqd (fun body_str ->
             let config = Mcp_server.workspace_config state in
+            (* Read on the request fiber: the pool domain below has no binding. *)
+            let caller = Server_auth_context.current () in
             let result =
               Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                config_patch_json ~config ~actor ~body_str ())
+                config_patch_json ~config ~actor ~caller ~body_str ())
             in
             respond_result ~req reqd result))
 ;;

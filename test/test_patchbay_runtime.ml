@@ -2585,6 +2585,13 @@ let test_idle_egress_survives_process_exit () =
      | Unreadable_member -> Unix.rmdir keeper
      | Unavailable_roster -> Unix.unlink dir; Unix.rename (dir ^ ".saved") dir);
     classify (if move_member then "other" else "builders");
+    Runtime_account_access.For_testing.with_published (Host_tool {base_path}) (fun () ->
+      recover ();
+      Alcotest.(check bool) "a host CLI preserves the exact engine decision"
+        true (List.exists (fun (source:Patchbay_engine.pending_source) -> source.idle_check = Some check)
+          (Patchbay_engine.pending_idle_checks (state ())));
+      Alcotest.(check bool) "a CLI cannot publish the group's idle event" false
+        (Sys.file_exists (carry_path ~config_root "idle-audit")));
     recover (); recover ();
     Alcotest.(check int) "one close after two recoveries" 1 (List.length (read_carry_items (carry_path ~config_root "close-audit")));
     Alcotest.(check int) "the original idle decision is terminal" 0 (List.length (Patchbay_engine.pending_idle_checks (state ())));

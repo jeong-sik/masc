@@ -1568,7 +1568,12 @@ let evaluate_pending_idles ~config =
   let config_root = config_root_of config in
   let* snapshot = load_state_unlocked ~config_root in
   let checks = E.pending_idle_checks snapshot in
-  if checks=[] then Ok () else
+  (* An unpublished process or host CLI cannot establish that the Keeper
+     lost its registration. Only the engine can settle the saved obligation. *)
+  let can_observe_owners = match Runtime_account_access.keeper_access_environment () with
+    | No_keeper_access -> false
+    | Test_operator_access | Multi_account_zone _ -> true in
+  if checks = [] || not can_observe_owners then Ok () else
   let base_path = config.Workspace.base_path in
   let rosters, complete = match available_group_rosters ~base_path ~config_root with
     | None -> [], false

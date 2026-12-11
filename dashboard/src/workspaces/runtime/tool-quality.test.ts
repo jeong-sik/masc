@@ -116,10 +116,33 @@ describe('ToolQualityBody', () => {
     const el = mount(html`<${ToolQualityBody} obs=${value(decodeToolQualityPayload(wire))} win="24h" />`)
     expect(el.querySelector('[data-testid="tool-quality-total"]')?.textContent).toContain('120')
     expect(el.querySelector('[data-testid="tool-quality-rate"]')?.textContent).toContain('85.0%')
-    expect(el.querySelector('[data-testid="tool-quality-pending"]')?.textContent).toContain('3')
+    // Deferred and unsettled stay apart: a cancelled call is unsettled for good.
+    expect(el.querySelector('[data-testid="tool-quality-deferred"]')?.textContent).toContain('2')
+    expect(el.querySelector('[data-testid="tool-quality-unsettled"]')?.textContent).toContain('1')
     expect(el.querySelector('[data-testid="tool-quality-malformed"]')).toBeNull()
     expect(el.textContent).toContain('web_fetch')
     expect(el.querySelector('[data-testid="tool-quality-failures"]')?.textContent).toContain('web_fetch_timeout')
+  })
+
+  it('shows no rate when there were no calls', () => {
+    const p = decodeToolQualityPayload({ total: 0, success: 0, failure: 0, success_rate: 0 })
+    const el = mount(html`<${ToolQualityBody} obs=${value(p)} win="24h" />`)
+    const rate = el.querySelector('[data-testid="tool-quality-rate"]')?.textContent ?? ''
+    expect(rate).toContain('호출 없음')
+    expect(rate).not.toContain('%')
+  })
+
+  it('offers a retry after a failed read', () => {
+    let retried = 0
+    const el = mount(html`<${ToolQualityBody}
+      obs=${{ kind: 'failed', retryable: true, error: { kind: 'http', status: 503, message: 'x' } }}
+      win="24h"
+      onRetry=${() => { retried += 1; return Promise.resolve(null) }}
+    />`)
+    const button = Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.includes('다시 읽기'))
+    expect(button).toBeDefined()
+    button?.click()
+    expect(retried).toBe(1)
   })
 
   it('says the 30-day view is capped at 7 days', () => {

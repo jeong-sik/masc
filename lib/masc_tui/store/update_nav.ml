@@ -6709,7 +6709,7 @@ let verification_dive_tab_lines ~width (m : Model.t)
       | Rbac.Allowed ->
           if m.work.verification_evidence_auth_denied then (
             push_wrap ~tone:Line_warn
-              "[CanAdmin required] GET /api/v1/verification/evidence returned 401/403";
+              "[CanAdmin required] verification evidence read returned 401/403";
             push_wrap
               "Configure an admin token or switch tabs with [v] for Summary / Specs / TLC.")
           else (
@@ -6724,10 +6724,10 @@ let verification_dive_tab_lines ~width (m : Model.t)
                 push_wrap
                   "(verification evidence not yet loaded — press [r] to refresh)"
             | Observed.Loading _ ->
-                push_wrap "(loading /api/v1/verification/evidence...)"
+                push_wrap "(loading verification evidence...)"
             | Observed.Value { data = vid, _; _ }
               when not (String.equal vid v.request_id) ->
-                push_wrap "(loading /api/v1/verification/evidence...)"
+                push_wrap "(loading verification evidence...)"
             | Observed.Value { data = _, bundle; _ } ->
                 push_wrap
                   (Printf.sprintf

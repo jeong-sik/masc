@@ -625,6 +625,8 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("setupInventory", "{ setupInventory { defaultRuntimeId } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
     ; ("runtimeConfigRaw", "{ runtimeConfigRaw { path } }")
+    ; ( "verificationEvidence"
+      , "{ verificationEvidence(taskId: \"t\", verificationId: \"v\") { taskId } }" )
     ; ("toolQuality", "{ toolQuality(windowHours: 24.0) { total } }")
     ; ("keeperEfficiency", "{ keeperEfficiency { month } }")
     ];
@@ -2040,6 +2042,8 @@ let test_runtime_defaults_query () =
     ; ("repositoryPulls", "{ repositoryPulls { repositoriesError } }")
     ; ("publishedArtifactChecks", "{ publishedArtifactChecks { __typename } }")
     ; ("runtimeConfigRaw", "{ runtimeConfigRaw { path } }")
+    ; ( "verificationEvidence"
+      , "{ verificationEvidence(taskId: \"t\", verificationId: \"v\") { taskId } }" )
     ; ("toolQuality", "{ toolQuality(windowHours: 24.0) { total } }")
     ; ("keeperEfficiency", "{ keeperEfficiency { month } }")
     ]

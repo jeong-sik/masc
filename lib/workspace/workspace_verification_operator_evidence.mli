@@ -64,3 +64,28 @@ val file_to_yojson :
     checked against the recorded size and digest. Binary bodies use the
     store's size/hash checked reader, including PDF/audio/video bodies that
     have no inline image preview. *)
+
+(** One request's evidence as an operator sees it: what was asked for, who
+    submitted it, under which authority the operator reads it, and the
+    snapshot itself. *)
+type inspection =
+  { task_id : string
+  ; verification_id : string
+  ; producer : string option
+        (** The worker that submitted the request. [None] when the evidence is
+            unavailable, since no request was read. *)
+  ; authority_kind : string
+  ; authority_actor : string
+  ; access : Workspace_verification_store.submitted_evidence_access
+  }
+
+val inspect :
+  base_path:string ->
+  operator_id:string ->
+  task_id:string ->
+  verification_id:string ->
+  (inspection, string) result
+(** [Error] when [task_id] or [verification_id] is blank, padded with
+    whitespace, or [verification_id] carries a path. An evidence snapshot that
+    cannot be read is [Ok] with [Evidence_unavailable]: the operator's question
+    was well formed and the answer is that there is none. *)

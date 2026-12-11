@@ -269,7 +269,7 @@ let render_verification_dive ~req_id ~(model : Model.t) ~cache ~(rect : Rect.t)
                 in
                 Card.draw_hairline ~pad_x:0 ~bg
                   ~label:
-                    (Ops_common.say model ~ko:"검증 증거 번들 (/verification/evidence)"
+                    (Ops_common.say model ~ko:"검증 증거 번들"
                        ~en:"Verification Evidence Bundle"
                     ^ ev_pos)
                   grid ~rect:chk_r ~y:chk_r.y ~theme;

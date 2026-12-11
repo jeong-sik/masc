@@ -61,6 +61,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "verificationRuns", Masc_domain.CanReadState)
   ; ("Query", "verificationSpecs", Masc_domain.CanReadState)
   ; ("Query", "verificationTlcResults", Masc_domain.CanReadState)
+  ; ("Query", "verificationEvidence", Masc_domain.CanAdmin)
   ; ("Query", "verificationSummary", Masc_domain.CanReadState)
   ; ("Query", "verificationRequests", Masc_domain.CanReadState)
   ; ("Query", "goalVerificationRuns", Masc_domain.CanReadState)
@@ -4856,6 +4857,348 @@ let verification_summary_as_snapshot =
 let verification_summary_as_unavailable =
   Schema.add_type verification_summary_result_typ
     verification_summary_unavailable_typ
+
+(* ------------------------------------------------------------------------- *)
+(* Verification evidence                                                     *)
+(* ------------------------------------------------------------------------- *)
+
+(* Why a submitted artifact could not be shown, closed over the store's
+   reasons. The enum carries no payload (see the note on [Schema.enum] above),
+   so the numbers and the text that go with a reason are fields of the item. *)
+type verification_evidence_unreadable_code =
+  | Evu_missing
+  | Evu_not_regular_file
+  | Evu_outside_worker_playground
+  | Evu_invalid_utf8
+  | Evu_symbolic_link
+  | Evu_changed_during_read
+  | Evu_read_error
+  | Evu_too_large
+  | Evu_storage_failed
+[@@deriving enumerate]
+
+let verification_evidence_unreadable_code_name = function
+  | Evu_missing -> "MISSING"
+  | Evu_not_regular_file -> "NOT_REGULAR_FILE"
+  | Evu_outside_worker_playground -> "OUTSIDE_WORKER_PLAYGROUND"
+  | Evu_invalid_utf8 -> "INVALID_UTF8"
+  | Evu_symbolic_link -> "SYMBOLIC_LINK"
+  | Evu_changed_during_read -> "CHANGED_DURING_READ"
+  | Evu_read_error -> "READ_ERROR"
+  | Evu_too_large -> "TOO_LARGE"
+  | Evu_storage_failed -> "STORAGE_FAILED"
+
+type verification_evidence_unreadable =
+  { veu_reference : string
+  ; veu_code : verification_evidence_unreadable_code
+  ; veu_detail : string option  (** [READ_ERROR] and [STORAGE_FAILED]. *)
+  ; veu_cap : int option  (** [TOO_LARGE]: the ceiling a text is read under. *)
+  ; veu_at_least : int option  (** [TOO_LARGE]: the size the reader could name. *)
+  }
+
+let verification_evidence_unreadable_of ~reference
+    (reason : Workspace_verification_store.evidence_read_failure) =
+  let plain code =
+    { veu_reference = reference
+    ; veu_code = code
+    ; veu_detail = None
+    ; veu_cap = None
+    ; veu_at_least = None
+    }
+  in
+  match reason with
+  | Workspace_verification_store.Evidence_missing -> plain Evu_missing
+  | Evidence_not_regular_file -> plain Evu_not_regular_file
+  | Evidence_outside_worker_playground -> plain Evu_outside_worker_playground
+  | Evidence_invalid_utf8 -> plain Evu_invalid_utf8
+  | Evidence_symbolic_link -> plain Evu_symbolic_link
+  | Evidence_changed_during_read -> plain Evu_changed_during_read
+  | Evidence_read_error detail ->
+      { (plain Evu_read_error) with veu_detail = Some detail }
+  | Too_large { cap; at_least } ->
+      { (plain Evu_too_large) with
+        veu_cap = Some cap
+      ; veu_at_least = Some at_least
+      }
+  | Storage_failed detail ->
+      { (plain Evu_storage_failed) with veu_detail = Some detail }
+
+let verification_evidence_unreadable_code_typ =
+  Schema.enum "VerificationEvidenceUnreadableCode"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (verification_evidence_unreadable_code_name v)
+             ~value:v)
+         all_of_verification_evidence_unreadable_code)
+
+let verification_evidence_note_typ =
+  Schema.obj "VerificationEvidenceNote"
+    ~fields:
+      [ Schema.field "content"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (content : string) -> content)
+      ]
+
+let verification_evidence_artifact_typ =
+  Schema.obj "VerificationEvidenceArtifact"
+    ~doc:"A text file, whole, up to the inline cap."
+    ~fields:
+      [ Schema.field "reference"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (reference, _content, _bytes) -> reference)
+      ; Schema.field "content"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_reference, content, _bytes) -> content)
+      ; Schema.field "bytes"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_reference, _content, bytes) -> bytes)
+      ]
+
+let verification_evidence_stored_body_typ =
+  Schema.obj "VerificationEvidenceStoredBody"
+    ~doc:
+      "A text over the inline cap, stored whole in the blob store. The item \
+       carries its size and content address, not the text."
+    ~fields:
+      [ Schema.field "reference"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (reference, _bytes, _sha256) -> reference)
+      ; Schema.field "bytes"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_reference, bytes, _sha256) -> bytes)
+      ; Schema.field "sha256"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_reference, _bytes, sha256) -> sha256)
+      ]
+
+let verification_evidence_binary_typ =
+  Schema.obj "VerificationEvidenceBinary"
+    ~fields:
+      [ Schema.field "reference"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (reference, _bytes, _sha256, _format, _body) ->
+            reference)
+      ; Schema.field "bytes"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_reference, bytes, _sha256, _format, _body) -> bytes)
+      ; Schema.field "sha256"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_reference, _bytes, sha256, _format, _body) -> sha256)
+      ; Schema.field "format"
+          ~doc:"The file kind as submitted. A word the store does not name is kept."
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_reference, _bytes, _sha256, format, _body) -> format)
+      ; Schema.field "body"
+          ~doc:"The path of the filed body, when one was filed."
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (_reference, _bytes, _sha256, _format, body) -> body)
+      ]
+
+let verification_evidence_collaboration_typ =
+  Schema.obj "VerificationEvidenceCollaboration"
+    ~fields:
+      [ Schema.field "reference"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (reference, _content, _sha256) -> reference)
+      ; Schema.field "content"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_reference, content, _sha256) -> content)
+      ; Schema.field "sha256"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_reference, _content, sha256) -> sha256)
+      ]
+
+let verification_evidence_unreadable_typ =
+  Schema.obj "VerificationEvidenceUnreadable"
+    ~doc:"An artifact the submission named and the store could not read."
+    ~fields:
+      [ Schema.field "reference"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (u : verification_evidence_unreadable) ->
+            u.veu_reference)
+      ; Schema.field "code"
+          ~typ:(Schema.non_null verification_evidence_unreadable_code_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (u : verification_evidence_unreadable) -> u.veu_code)
+      ; Schema.field "detail"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (u : verification_evidence_unreadable) ->
+            u.veu_detail)
+      ; Schema.field "cap"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (u : verification_evidence_unreadable) -> u.veu_cap)
+      ; Schema.field "atLeast"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (u : verification_evidence_unreadable) ->
+            u.veu_at_least)
+      ]
+
+(* An item whose reference did not parse has no reference to name; the object
+   has one field because a GraphQL object cannot have none. *)
+let verification_evidence_invalid_reference_typ =
+  Schema.obj "VerificationEvidenceInvalidReference"
+    ~fields:
+      [ Schema.field "invalidReference"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ () -> true)
+      ]
+
+let verification_evidence_item_typ :
+    (ctx, [ `VerificationEvidenceItem ]) Schema.abstract_typ =
+  Schema.union "VerificationEvidenceItem"
+
+let verification_evidence_as_note =
+  Schema.add_type verification_evidence_item_typ verification_evidence_note_typ
+
+let verification_evidence_as_artifact =
+  Schema.add_type verification_evidence_item_typ
+    verification_evidence_artifact_typ
+
+let verification_evidence_as_stored_body =
+  Schema.add_type verification_evidence_item_typ
+    verification_evidence_stored_body_typ
+
+let verification_evidence_as_binary =
+  Schema.add_type verification_evidence_item_typ verification_evidence_binary_typ
+
+let verification_evidence_as_collaboration =
+  Schema.add_type verification_evidence_item_typ
+    verification_evidence_collaboration_typ
+
+let verification_evidence_as_unreadable =
+  Schema.add_type verification_evidence_item_typ
+    verification_evidence_unreadable_typ
+
+let verification_evidence_as_invalid_reference =
+  Schema.add_type verification_evidence_item_typ
+    verification_evidence_invalid_reference_typ
+
+(* Every constructor of the store's item is named, so a new kind of evidence
+   has to be given a GraphQL shape here. *)
+let wrap_verification_evidence_item
+    (item : Workspace_verification_store.submitted_evidence_item) =
+  match item with
+  | Workspace_verification_store.Evidence_note content ->
+      verification_evidence_as_note content
+  | Evidence_artifact { reference; content; bytes } ->
+      verification_evidence_as_artifact (reference, content, bytes)
+  | Evidence_artifact_body { reference; blob } ->
+      verification_evidence_as_stored_body
+        (reference, blob.Tool_output.bytes, blob.Tool_output.sha256)
+  | Evidence_artifact_binary { reference; bytes; sha256; format; body } ->
+      verification_evidence_as_binary
+        ( reference
+        , bytes
+        , sha256
+        , Workspace_verification_store.binary_format_to_string format
+        , body )
+  | Evidence_collaboration { reference; content; sha256 } ->
+      verification_evidence_as_collaboration (reference, content, sha256)
+  | Evidence_artifact_unreadable { reference; reason } ->
+      verification_evidence_as_unreadable
+        (verification_evidence_unreadable_of ~reference reason)
+  | Evidence_invalid_reference -> verification_evidence_as_invalid_reference ()
+
+let verification_evidence_available_typ =
+  Schema.obj "VerificationEvidenceAvailable"
+    ~fields:
+      [ Schema.field "items"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null verification_evidence_item_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ items -> List.map wrap_verification_evidence_item items)
+      ]
+
+let verification_evidence_unavailable_typ =
+  Schema.obj "VerificationEvidenceUnavailable"
+    ~doc:
+      "The retained submission could not be read for this operator: it is not \
+       there, belongs to another task, or its snapshot is invalid."
+    ~fields:
+      [ Schema.field "reason"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (reason : string) -> reason)
+      ]
+
+let verification_evidence_access_typ :
+    (ctx, [ `VerificationEvidenceAccess ]) Schema.abstract_typ =
+  Schema.union "VerificationEvidenceAccess"
+
+let verification_evidence_as_available =
+  Schema.add_type verification_evidence_access_typ
+    verification_evidence_available_typ
+
+let verification_evidence_as_unavailable =
+  Schema.add_type verification_evidence_access_typ
+    verification_evidence_unavailable_typ
+
+let verification_evidence_typ =
+  Schema.obj "VerificationEvidence"
+    ~doc:
+      "One verification request's submitted evidence, read as the operator \
+       the caller is."
+    ~fields:
+      [ Schema.field "taskId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (i : Workspace_verification_operator_evidence.inspection) ->
+            i.task_id)
+      ; Schema.field "verificationId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (i : Workspace_verification_operator_evidence.inspection) ->
+            i.verification_id)
+      ; Schema.field "producer"
+          ~doc:"The worker that submitted the request. Null when no request was read."
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (i : Workspace_verification_operator_evidence.inspection) ->
+            i.producer)
+      ; Schema.io_field "authorityKind"
+          ~typ:(Schema.non_null completion_authority_kind_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (i : Workspace_verification_operator_evidence.inspection) ->
+            authority_kind_of_stored_string i.authority_kind)
+      ; Schema.field "authorityActor"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (i : Workspace_verification_operator_evidence.inspection) ->
+            i.authority_actor)
+      ; Schema.field "access"
+          ~typ:(Schema.non_null verification_evidence_access_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (i : Workspace_verification_operator_evidence.inspection) ->
+            match i.access with
+            | Workspace_verification_store.Evidence_available { items; _ } ->
+                verification_evidence_as_available items
+            | Evidence_unavailable { request_id; reason } ->
+                verification_evidence_as_unavailable
+                  (Workspace_verification_store.evidence_access_failure_to_string
+                     ~request_id reason))
+      ]
 
 let tasks_snapshot_typ =
   Schema.obj "TasksSnapshot"
@@ -12963,6 +13306,31 @@ let schema : ctx Schema.schema =
                        vtr_results_dir = snapshot.results_dir;
                        vtr_entries = snapshot.entries;
                      })))
+    ; Schema.io_field "verificationEvidence"
+        ~doc:
+          "One verification request's submitted evidence, read as the operator \
+           the caller is. Both ids must name exactly one request."
+        ~typ:(Schema.non_null verification_evidence_typ)
+        ~args:
+          Arg.
+            [ Arg.arg "taskId" ~typ:(Arg.non_null Arg.string)
+            ; Arg.arg "verificationId" ~typ:(Arg.non_null Arg.string)
+            ]
+        ~resolve:(fun info () task_id verification_id ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"verificationEvidence"
+          with
+          | Error msg -> Error msg
+          | Ok live ->
+              (* Reads the request record and its filed bodies. *)
+              Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                (fun () ->
+                  Workspace_verification_operator_evidence.inspect
+                    ~base_path:live.workspace_config.base_path
+                    ~operator_id:
+                      (Auth_gate.actor_of_principal
+                         live.caller.Auth_gate.principal)
+                    ~task_id ~verification_id))
     ; Schema.io_field "verificationSummary"
         ~typ:(Schema.non_null verification_summary_result_typ)
         ~args:Arg.[]

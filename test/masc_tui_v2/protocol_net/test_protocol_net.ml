@@ -7854,34 +7854,38 @@ let test_wave3_live_wire_codecs () =
     expect_ok "decode_verification_evidence"
       (Wire_work.decode_verification_evidence
          (parse_json
-            {|{
-              "result": {
-                "task_id": "task-1",
-                "verification_id": "verif-1",
+            {|{ "data": { "verificationEvidence": {
+                "taskId": "task-1",
+                "verificationId": "verif-1",
                 "producer": "alpha",
-                "authority_kind": "operator",
-                "authority_actor": "admin",
-                "evidence": {
-                  "access": "available",
+                "authorityKind": "HUMAN_OPERATOR",
+                "authorityActor": "admin",
+                "access": {
+                  "__typename": "VerificationEvidenceAvailable",
                   "items": [
-                    { "kind": "note", "content": "All tests green" },
-                    { "kind": "artifact", "reference": "report.md", "content": "# OK", "bytes": 4 },
-                    { "kind": "artifact_body", "reference": "long.log",
-                      "blob": { "_blob": { "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-                                     "bytes": 300000, "mime": "text/plain", "preview": "head" } } },
-                    { "kind": "artifact_unreadable", "reference": "missing.bin", "reason": { "code": "not_found", "detail": "deleted" } },
-                    { "kind": "artifact_unreadable", "reference": "huge.log",
-                      "reason": { "code": "too_large", "cap": 67108864, "at_least": 67108865 } }
+                    { "__typename": "VerificationEvidenceNote", "content": "All tests green" },
+                    { "__typename": "VerificationEvidenceArtifact", "reference": "report.md", "content": "# OK", "bytes": 4 },
+                    { "__typename": "VerificationEvidenceStoredBody", "reference": "long.log", "bytes": 300000,
+                      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" },
+                    { "__typename": "VerificationEvidenceBinary", "reference": "shot.png", "bytes": 9, "sha256": "ab",
+                      "format": "png", "body": "/tmp/shot.png" },
+                    { "__typename": "VerificationEvidenceCollaboration", "reference": "board:p1", "content": "thread", "sha256": "cd" },
+                    { "__typename": "VerificationEvidenceUnreadable", "reference": "missing.bin", "code": "READ_ERROR",
+                      "detail": "deleted", "cap": null, "atLeast": null },
+                    { "__typename": "VerificationEvidenceUnreadable", "reference": "huge.log", "code": "TOO_LARGE",
+                      "detail": null, "cap": 67108864, "atLeast": 67108865 },
+                    { "__typename": "VerificationEvidenceInvalidReference", "invalidReference": true }
                   ]
                 }
-              }
-            }|}))
+            } } }|}))
   in
   Alcotest.(check bool) "verif evidence available" true vev.available;
-  Alcotest.(check int) "5 evidence items" 5 (List.length vev.items);
-  (* A text too large for the record travels as the blob store's own
-     reference under [blob]. The decoder keeps its reference, size and
-     digest, and the inline artifact no longer carries a truncation flag. *)
+  Alcotest.(check (option string)) "verif evidence producer" (Some "alpha") vev.producer;
+  Alcotest.(check int) "8 evidence items" 8 (List.length vev.items);
+  (* A text too large for the record is [VerificationEvidenceStoredBody]: the
+     decoder keeps its reference, size and digest. An unreadable artifact keeps
+     the word the server names the reason by, and an item with no parseable
+     reference has none. *)
   (match vev.items with
    | [ Wire_work.Verif_ev_note _
      ; Wire_work.Verif_ev_artifact
@@ -7890,11 +7894,34 @@ let test_wave3_live_wire_codecs () =
          { reference = "long.log"; bytes = 300000
          ; sha256 =
              "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }
-     ; Wire_work.Verif_ev_unreadable { reference = Some "missing.bin"; code = "not_found"; detail = Some "deleted" }
+     ; Wire_work.Verif_ev_binary
+         { reference = "shot.png"; bytes = 9; sha256 = "ab"; format = "png"
+         ; body = Some "/tmp/shot.png" }
+     ; Wire_work.Verif_ev_collab
+         { reference = "board:p1"; content = "thread"; sha256 = "cd" }
+     ; Wire_work.Verif_ev_unreadable { reference = Some "missing.bin"; code = "read_error"; detail = Some "deleted" }
      ; Wire_work.Verif_ev_unreadable
          { reference = Some "huge.log"; code = "too_large"
-         ; detail = Some "at least 67108865 bytes, ceiling 67108864 bytes" } ] -> ()
+         ; detail = Some "at least 67108865 bytes, ceiling 67108864 bytes" }
+     ; Wire_work.Verif_ev_unreadable
+         { reference = None; code = "invalid_reference"; detail = None } ] -> ()
    | items -> Alcotest.failf "unexpected verification evidence items: %d" (List.length items));
+  let vev_unavailable =
+    expect_ok "decode_verification_evidence unavailable"
+      (Wire_work.decode_verification_evidence
+         (parse_json
+            {|{ "data": { "verificationEvidence": {
+                "taskId": "task-1", "verificationId": "verif-1", "producer": null,
+                "authorityKind": "HUMAN_OPERATOR", "authorityActor": "admin",
+                "access": { "__typename": "VerificationEvidenceUnavailable",
+                            "reason": "request verif-1 was not found" }
+            } } }|}))
+  in
+  Alcotest.(check bool) "verif evidence unavailable" false vev_unavailable.available;
+  Alcotest.(check (option string)) "verif evidence unavailable reason"
+    (Some "request verif-1 was not found") vev_unavailable.unavailable_reason;
+  Alcotest.(check int) "unavailable evidence has no items" 0
+    (List.length vev_unavailable.items);
   let vsum =
     expect_ok "decode_verification_summary"
       (Wire_work.decode_verification_summary
@@ -8279,25 +8306,24 @@ let test_wave3_live_wire_codecs () =
   ignore
     (expect_err "decode_verification_evidence missing evidence rejected"
        (Wire_work.decode_verification_evidence
-          (parse_json {|{ "result": { "task_id": "t1", "verification_id": "v1" } }|}))
+          (parse_json {|{ "data": { "verificationEvidence": null } }|}))
       : string);
   ignore
-    (expect_err "decode_verification_evidence stored body without a reference rejected"
+    (expect_err "decode_verification_evidence stored body without a digest rejected"
        (Wire_work.decode_verification_evidence
           (parse_json
-             {|{ "result": { "task_id": "t1", "verification_id": "v1", "evidence": { "access": "available", "items": [{ "kind": "artifact_body", "reference": "long.log" }] } } }|}))
+             {|{ "data": { "verificationEvidence": { "taskId": "t1", "verificationId": "v1", "producer": null, "authorityKind": "HUMAN_OPERATOR", "authorityActor": "admin", "access": { "__typename": "VerificationEvidenceAvailable", "items": [{ "__typename": "VerificationEvidenceStoredBody", "reference": "long.log", "bytes": 3 }] } } } }|}))
       : string);
   ignore
-    (expect_err "decode_verification_evidence stored body with a malformed reference rejected"
+    (expect_err "decode_verification_evidence unknown item type rejected"
        (Wire_work.decode_verification_evidence
           (parse_json
-             {|{ "result": { "task_id": "t1", "verification_id": "v1", "evidence": { "access": "available", "items": [{ "kind": "artifact_body", "reference": "long.log", "blob": { "_blob": { "sha256": "abc" } } }] } } }|}))
+             {|{ "data": { "verificationEvidence": { "taskId": "t1", "verificationId": "v1", "producer": null, "authorityKind": "HUMAN_OPERATOR", "authorityActor": "admin", "access": { "__typename": "VerificationEvidenceAvailable", "items": [{ "__typename": "VerificationEvidenceMystery" }] } } } }|}))
       : string);
   ignore
-    (expect_err "decode_verification_evidence unknown item kind rejected"
+    (expect_err "decode_verification_evidence GraphQL error surfaces"
        (Wire_work.decode_verification_evidence
-          (parse_json
-             {|{ "result": { "task_id": "t1", "verification_id": "v1", "evidence": { "access": "available", "items": [{ "kind": "mystery" }] } } }|}))
+          (parse_json {|{ "errors": [{ "message": "forbidden" }], "data": null }|}))
       : string);
   (* Hand JSON kept: a non-object body is deliberately malformed; no atdgen value encodes it. *)
   ignore

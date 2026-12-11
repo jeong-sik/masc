@@ -192,3 +192,41 @@ let file_to_yojson ~base_path ~index = function
       "verification_id", `String request.id; "item_index", `Int index;
       "name", `String name; "body_base64", `String body_base64;
       "bytes", `Int bytes; "sha256", `String sha256 ])
+
+type inspection =
+  { task_id : string
+  ; verification_id : string
+  ; producer : string option
+  ; authority_kind : string
+  ; authority_actor : string
+  ; access : Store.submitted_evidence_access
+  }
+
+(* The ids name one directory entry and one task record, so a blank, padded
+   or path-bearing id is refused before the store is asked: [verification_id]
+   becomes a file name. *)
+let inspect ~base_path ~operator_id ~task_id ~verification_id =
+  if task_id = "" || task_id <> String.trim task_id || verification_id = ""
+     || verification_id <> String.trim verification_id
+     || Filename.basename verification_id <> verification_id
+  then Error "exact task_id and verification_id are required"
+  else (
+    let authority = Masc_domain.Human_operator { operator_id } in
+    let access =
+      Store.inspect_submitted_evidence_for_operator
+        ~base_path ~request_id:verification_id ~task_id ~operator_id
+    in
+    let producer =
+      match access with
+      | Store.Evidence_available { request; _ } -> Some request.Store.worker
+      | Store.Evidence_unavailable _ -> None
+    in
+    Ok
+      { task_id
+      ; verification_id
+      ; producer
+      ; authority_kind = Masc_domain.completion_authority_kind authority
+      ; authority_actor = Masc_domain.completion_authority_actor authority
+      ; access
+      })
+;;

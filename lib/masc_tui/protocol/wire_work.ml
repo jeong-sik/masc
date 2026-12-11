@@ -2521,8 +2521,7 @@ let decode_candle_ledger json =
 let harness_health_path = Harness_health_graphql_query.get_path
 
 let verification_evidence_path ~task_id ~verification_id =
-  Printf.sprintf "/api/v1/verification/evidence?task_id=%s&verification_id=%s"
-    (percent_encode task_id) (percent_encode verification_id)
+  Verification_evidence_graphql_query.get_path ~task_id ~verification_id
 
 let verification_summary_path = Verification_summary_graphql_query.get_path
 let verification_specs_path = Verification_specs_graphql_query.get_path
@@ -2585,9 +2584,6 @@ let is_valid_notes_hash s =
         else false
     in
     loop 0
-
-let int_or_0 json key =
-  match optional_int_field json key with Ok (Some n) -> n | Ok None | Error _ -> 0
 
 let harness_rail_status_to_string = function
   | Harness_health_graphql_t.HEALTHY -> "healthy"
@@ -2818,147 +2814,107 @@ type verification_tlc_results = {
   entries : tlc_result_entry list;
 }
 
-let decode_verification_evidence_item json =
-  let* kind = required_nonblank_string json "kind" in
-  match kind with
-  | "note" ->
-      let* content = required_string_field json "content" in
-      Ok (Verif_ev_note content)
-  | "artifact" ->
-      let* reference = required_nonblank_string json "reference" in
-      let content =
-        match optional_string_field json "content" with
-        | Ok (Some s) -> s
-        | Ok None | Error _ -> ""
-      in
-      let bytes = int_or_0 json "bytes" in
-      Ok (Verif_ev_artifact { reference; content; bytes })
-  | "artifact_body" ->
-      let* reference = required_nonblank_string json "reference" in
-      (* The item keeps the blob store's own reference under [blob]. The
-         server writes it whole or refuses the record, so one that is missing
-         or malformed is refused here rather than drawn as a body of no
-         bytes. *)
-      (match optional_object_field json "blob" with
-       | Ok (Some ( `Assoc [ ("_blob", `Assoc fields) ] )) ->
-           (match List.assoc_opt "bytes" fields, List.assoc_opt "sha256" fields with
-            | Some (`Int bytes), Some (`String sha256) ->
-              Ok (Verif_ev_stored_body { reference; bytes; sha256 })
-            | _ -> Error "stored body reference lacks its size or digest")
-       | Ok (Some _) -> Error "stored body item does not hold a blob reference"
-       | Ok None -> Error "stored body item has no reference"
-       | Error detail -> Error detail)
-  | "artifact_binary" ->
-      let* reference = required_nonblank_string json "reference" in
-      let bytes = int_or_0 json "bytes" in
-      let sha256 =
-        match optional_string_field json "sha256" with
-        | Ok (Some s) -> s
-        | Ok None | Error _ -> ""
-      in
-      let format =
-        match optional_string_field json "format" with
-        | Ok (Some s) -> s
-        | Ok None | Error _ -> "unknown"
-      in
-      let* body = optional_nonblank_string json "body" in
-      Ok (Verif_ev_binary { reference; bytes; sha256; format; body })
-  | "collaboration" ->
-      let* reference = required_nonblank_string json "reference" in
-      let content =
-        match optional_string_field json "content" with
-        | Ok (Some s) -> s
-        | Ok None | Error _ -> ""
-      in
-      let sha256 =
-        match optional_string_field json "sha256" with
-        | Ok (Some s) -> s
-        | Ok None | Error _ -> ""
-      in
-      Ok (Verif_ev_collab { reference; content; sha256 })
-  | "artifact_unreadable" ->
-      let* reference = optional_nonblank_string json "reference" in
-      let code, detail =
-        match optional_object_field json "reason" with
-        | Ok (Some r) ->
-            let c =
-              match optional_nonblank_string r "code" with
-              | Ok (Some s) -> s
-              | Ok None | Error _ -> "unreadable"
-            in
-            let d =
-              (* A text over the read ceiling names its size and the ceiling
-                 as numbers; the view shows them as one sentence. *)
-              match c with
-              | "too_large" when int_or_0 r "cap" > 0 ->
-                Some
-                  (Printf.sprintf "at least %d bytes, ceiling %d bytes"
-                     (int_or_0 r "at_least") (int_or_0 r "cap"))
-              | _ ->
-                (match optional_nonblank_string r "detail" with
-                 | Ok v -> v
-                 | Error _ -> None)
-            in
-            (c, d)
-        | Ok None | Error _ -> ("unreadable", None)
-      in
-      Ok (Verif_ev_unreadable { reference; code; detail })
-  | other ->
-      Error (Printf.sprintf "unknown verification evidence item kind %S" other)
+(* A blank text is no text: the server fills a field it has nothing to say
+   about with the empty string. *)
+let evidence_optional_text = function
+  | None -> None
+  | Some raw ->
+      let trimmed = String.trim raw in
+      if String.equal trimmed "" then None else Some trimmed
+
+let evidence_nonblank_text ~what raw =
+  match evidence_optional_text (Some raw) with
+  | Some text -> Ok text
+  | None -> Error (Printf.sprintf "verification evidence %s must not be blank" what)
+
+(* The code a reader sees beside an unreadable artifact: the word the server
+   has always named the reason by, so the line reads as it did. *)
+let unreadable_code_word : Verification_evidence_graphql_t.unreadable_code -> string
+  = function
+  | Code_missing -> "missing"
+  | Code_not_regular_file -> "not_regular_file"
+  | Code_outside_worker_playground -> "outside_worker_playground"
+  | Code_invalid_utf8 -> "invalid_utf8"
+  | Code_symbolic_link -> "symbolic_link"
+  | Code_changed_during_read -> "changed_during_read"
+  | Code_read_error -> "read_error"
+  | Code_too_large -> "too_large"
+  | Code_storage_failed -> "storage_failed"
+
+(* A text over the read ceiling names its size and the ceiling as numbers; the
+   view shows them as one sentence. *)
+let unreadable_detail (u : Verification_evidence_graphql_t.evidence_unreadable) =
+  match u.code, u.cap, u.at_least with
+  | Code_too_large, Some cap, Some at_least ->
+      Some (Printf.sprintf "at least %d bytes, ceiling %d bytes" at_least cap)
+  | ( Code_missing | Code_not_regular_file | Code_outside_worker_playground
+    | Code_invalid_utf8 | Code_symbolic_link | Code_changed_during_read
+    | Code_read_error | Code_too_large | Code_storage_failed ), _, _ ->
+      evidence_optional_text u.detail
+
+let verification_evidence_item_of_graphql
+    : Verification_evidence_graphql_t.evidence_item -> verification_evidence_item
+  = function
+  | VerificationEvidenceNote { content } -> Verif_ev_note content
+  | VerificationEvidenceArtifact { reference; content; bytes } ->
+      Verif_ev_artifact { reference; content; bytes }
+  | VerificationEvidenceStoredBody { reference; bytes; sha256 } ->
+      Verif_ev_stored_body { reference; bytes; sha256 }
+  | VerificationEvidenceBinary { reference; bytes; sha256; format; body } ->
+      Verif_ev_binary
+        { reference; bytes; sha256; format; body = evidence_optional_text body }
+  | VerificationEvidenceCollaboration { reference; content; sha256 } ->
+      Verif_ev_collab { reference; content; sha256 }
+  | VerificationEvidenceUnreadable u ->
+      Verif_ev_unreadable
+        { reference = evidence_optional_text (Some u.reference)
+        ; code = unreadable_code_word u.code
+        ; detail = unreadable_detail u
+        }
+  | VerificationEvidenceInvalidReference { invalid_reference = _ } ->
+      Verif_ev_unreadable
+        { reference = None; code = "invalid_reference"; detail = None }
 
 let decode_verification_evidence json =
-  let* _, body = unwrap_v2_or_raw json in
-  let res =
-    match optional_object_field body "result" with
-    | Ok (Some r) -> r
-    | Ok None | Error _ -> body
-  in
-  let* task_id = required_nonblank_string res "task_id" in
-  let* verification_id = required_nonblank_string res "verification_id" in
-  let* producer = optional_nonblank_string res "producer" in
-  let authority_kind =
-    match optional_string_field res "authority_kind" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  let authority_actor =
-    match optional_string_field res "authority_actor" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  let* ev_obj = required_object_field res "evidence" in
-  let* access = required_nonblank_string ev_obj "access" in
-  match access with
-  | "available" ->
-      let* raw_items = optional_list_field ev_obj "items" in
-      let* items =
-        decode_list "items" decode_verification_evidence_item raw_items
-      in
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Verification_evidence_graphql_t.query_root) =
+    try
       Ok
-        {
-          task_id;
-          verification_id;
-          producer;
-          authority_kind;
-          authority_actor;
-          available = true;
-          unavailable_reason = None;
-          items;
-        }
-  | "unavailable" ->
-      let* unavailable_reason = optional_nonblank_string ev_obj "reason" in
-      Ok
-        {
-          task_id;
-          verification_id;
-          producer;
-          authority_kind;
-          authority_actor;
-          available = false;
-          unavailable_reason;
-          items = [];
-        }
-  | other -> Error (Printf.sprintf "unknown verification evidence access %S" other)
+        (Verification_evidence_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string normalized))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("verification evidence GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("verification evidence GraphQL JSON error: " ^ msg)
+  in
+  let evidence = root.verification_evidence in
+  let* task_id = evidence_nonblank_text ~what:"taskId" evidence.task_id in
+  let* verification_id =
+    evidence_nonblank_text ~what:"verificationId" evidence.verification_id
+  in
+  let available, unavailable_reason, items =
+    match evidence.access with
+    | VerificationEvidenceAvailable { items } ->
+        (true, None, List.map verification_evidence_item_of_graphql items)
+    | VerificationEvidenceUnavailable { reason } ->
+        (false, evidence_optional_text (Some reason), [])
+  in
+  Ok
+    { task_id
+    ; verification_id
+    ; producer = evidence_optional_text evidence.producer
+    ; authority_kind =
+        (match evidence.authority_kind with
+         | Verification_evidence_graphql_t.Authority_system_llm_agent ->
+           "system_llm_agent"
+         | Verification_evidence_graphql_t.Authority_human_operator ->
+           "human_operator")
+    ; authority_actor = evidence.authority_actor
+    ; available
+    ; unavailable_reason
+    ; items
+    }
 
 let require_summary_count path n =
   if n < 0 then

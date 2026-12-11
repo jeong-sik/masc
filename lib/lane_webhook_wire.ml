@@ -48,12 +48,6 @@ let payload ~protocol ~body =
 
 let payload_result result = Result.map_error (fun why -> Invalid_payload why) result
 
-let check_idempotency_header headers event =
-  match header_values "idempotency-key" headers with
-  | [] -> Ok event
-  | [value] when String.equal value event.delivery_id -> Ok event
-  | _ -> Error (Invalid_payload "Idempotency-Key disagrees with the signed delivery identifier")
-
 let verify_masc inbound headers body =
   let* signature = one_header "x-masc-signature" headers in
   match Binding.authenticate inbound ~body ~signature with
@@ -92,11 +86,10 @@ let verify_standard inbound ~now ~tolerance headers body =
 
 let authenticate ~inbound ~now ~headers ~body =
   let connection = Binding.inbound_connection inbound in
-  let* accepted = match connection.protocol, connection.timestamp_tolerance_seconds with
+  match connection.protocol, connection.timestamp_tolerance_seconds with
     | Config.Masc_v1, None -> verify_masc inbound headers body
     | Config.Standard_v1, Some tolerance -> verify_standard inbound ~now ~tolerance headers body
-    | Config.Masc_v1, Some _ | Config.Standard_v1, None -> Error Invalid_authentication in
-  check_idempotency_header headers accepted
+    | Config.Masc_v1, Some _ | Config.Standard_v1, None -> Error Invalid_authentication
 
 let json_body value =
   let bytes = Yojson.Safe.to_string value in

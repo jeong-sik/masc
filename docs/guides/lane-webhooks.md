@@ -168,7 +168,9 @@ the installation or personal owner and the concrete wired recipients.
 
 ## Standard Webhooks
 
-Select `protocol = "standard_v1"` for peers using symmetric Standard Webhooks.
+Select `protocol = "standard_v1"` for peers sending UTF-8 JSON with symmetric
+Standard Webhooks signatures. The signed `webhook-id` identifies the event even
+when an intermediary adds its own HTTP idempotency header.
 For ingress, set a positive `timestamp_tolerance_seconds` to match the sender's
 clock agreement. Use `whsec_` followed by canonical Base64 of a 24–64 byte
 key. The adapter accepts one trailing newline in a key file. It verifies

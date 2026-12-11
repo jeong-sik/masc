@@ -186,6 +186,9 @@ let test_standard_webhook_wire () = with_declaration (fun ~base_path ~packages:_
                  "webhook-signature", "v2a,unavailable " ^ signature] in
   let event = W.authenticate ~inbound ~now ~headers ~body |> wire_ok in
   check string "original signed occurrence" "evt_patch_42" event.delivery_id;
+  let with_transport_id = ("Idempotency-Key", "proxy-request-77") :: headers in
+  let accepted = W.authenticate ~inbound ~now ~headers:with_transport_id ~body |> wire_ok in
+  check string "the signed ID survives an independent transport header" event.delivery_id accepted.delivery_id;
   check bool "original JSON reaches the consumer" true (Yojson.Safe.from_string body = event.payload);
   let rejected label ~now ~headers ~body =
     check bool label true (Result.is_error (W.authenticate ~inbound ~now ~headers ~body)) in
@@ -211,8 +214,8 @@ let test_masc_webhook_wire () = with_declaration (fun ~base_path ~packages:_ ~di
     (Result.is_error (W.encode ~outbound ~now:10. ~delivery_id:"job-2" ~payload:(`String "\xff")));
   check bool "signed business data" true (received.payload=payload);
   let conflict = ("idempotency-key","other") :: List.remove_assoc "Idempotency-Key" sent.headers in
-  check bool "a proxy cannot replace the signed identity" true
-    (Result.is_error (W.authenticate ~inbound ~now:10. ~headers:conflict ~body:sent.body));
+  let received = W.authenticate ~inbound ~now:10. ~headers:conflict ~body:sent.body |> wire_ok in
+  check string "a proxy cannot replace the signed occurrence" "job-1" received.delivery_id;
   let duplicate = {|{"delivery_id":"a","delivery_id":"b","payload":{}}|} in
   let signature = B.sign outbound ~body:duplicate |> bound in
   check bool "even a signed ambiguous envelope is not admitted" true

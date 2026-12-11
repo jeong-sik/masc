@@ -15,7 +15,7 @@
 
 val find_turn_proof : canonical_path:string -> Agent_core.Checkpoint_objects.proof option
 
-(** Every kept proof, the ones holding the most messages first. A value's
+(** Every kept proof, the ones whose head holds the most messages first. A value's
     content digest depends on its messages, not on a file, so a value that
     begins with all of any proof's messages can be digested from it
     ({!Agent_core.Checkpoint_objects.content_digest_onto}). *)

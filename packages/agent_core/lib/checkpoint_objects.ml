@@ -1542,6 +1542,7 @@ let close_open_turn ~read_object head =
 
 type onto_refusal =
   | Onto_not_proven
+  | Onto_not_at_base
   | Onto_objects_absent
   | Onto_rewrites_closed_turns of
       { diverges_at : int
@@ -1555,6 +1556,8 @@ type onto_error =
 
 let onto_error_to_string = function
   | Onto_refused Onto_not_proven -> "the stored head is not the head the proof names"
+  | Onto_refused Onto_not_at_base ->
+    "the checkpoint does not begin with the first message of the tail the proof holds"
   | Onto_refused Onto_objects_absent -> "the stored head names an object the store does not hold"
   | Onto_refused (Onto_rewrites_closed_turns { diverges_at; rewritable_from }) ->
     Printf.sprintf
@@ -1596,7 +1599,8 @@ let digest_onto_error_to_string = function
 (* The messages after every message [proof] holds, by identity, or [None]
    when [messages] does not begin with all of them. The walk stops at the
    first message that is not the proof's, so trying a proof that does not
-   cover the checkpoint costs about one comparison. *)
+   cover the checkpoint costs about one comparison. A tail's proof that
+   holds no message cannot show that [messages] begin at its base. *)
 let after_proven proof messages =
   let held = Weak.length proof.proof_messages in
   let rec walk index messages =
@@ -1610,7 +1614,7 @@ let after_proven proof messages =
          | Some proven when proven == message -> walk (index + 1) rest
          | Some _ | None -> None)
   in
-  walk 0 messages
+  if held = 0 && proof.proof_base.base_messages > 0 then None else walk 0 messages
 ;;
 
 (* The content digest of a head with [cp]'s header whose history is [chain]
@@ -1653,11 +1657,17 @@ let content_digest_onto proof (cp : Checkpoint_types.t) =
 
 (* Equal content digests mean equal chains, so the proven messages' stored
    digests are the digests this build gives them: a chain step hashes the
-   chain before it with the message's digest. *)
+   chain before it with the message's digest. A checkpoint that does not
+   begin with the proof's messages is digested as a whole history. *)
 let confirm_proof proof (cp : Checkpoint_types.t) =
-  let* full = digest_over ~chain:proof.proof_base.base_chain cp.messages cp in
+  let begins = after_proven proof cp.messages in
+  let* full =
+    match begins with
+    | Some (_ : Types.message list) -> digest_over ~chain:proof.proof_base.base_chain cp.messages cp
+    | None -> digest_over ~chain:chain_start cp.messages cp
+  in
   let confirmed =
-    match after_proven proof cp.messages, proof.proof_encoding with
+    match begins, proof.proof_encoding with
     | None, (Encoded_by_this_build | Stored_bytes) -> None
     | Some (_ : Types.message list), Encoded_by_this_build -> Some proof
     | Some newer, Stored_bytes ->
@@ -1674,7 +1684,8 @@ let with_encoding_of ~confirmed proof =
   match confirmed.proof_encoding, proof.proof_encoding with
   | Encoded_by_this_build, Stored_bytes
     when confirmed.decoded_encoding = Same_as_held
-         && String.equal confirmed.proof_content proof.proof_content ->
+         && String.equal confirmed.proof_content proof.proof_content
+         && confirmed.proof_base.base_messages <= proof.proof_base.base_messages ->
     { proof with proof_encoding = Encoded_by_this_build; decoded_encoding = Same_as_held }
   | (Encoded_by_this_build | Stored_bytes), (Encoded_by_this_build | Stored_bytes) -> proof
 ;;
@@ -1751,7 +1762,12 @@ let plan_onto ~read_object ~onto ?(absent = []) proof boundary (cp : Checkpoint_
     (* [proven] counts the checkpoint's messages, which start at the proof's
        base; the head's positions count from its first message. *)
     let proven = proven_prefix proof messages in
-    match find_onto_start history ~count ~proven:(proof.proof_base.base_messages + proven) with
+    let base = proof.proof_base.base_messages in
+    match
+      if base > 0 && proven = 0
+      then Error Onto_not_at_base
+      else find_onto_start history ~count ~proven:(base + proven)
+    with
     | Error refusal -> refused refusal
     | Ok start ->
       let unencodable result = Result.map_error (fun error -> Onto_unencodable error) result in

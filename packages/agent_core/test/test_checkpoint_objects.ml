@@ -1287,7 +1287,7 @@ let replace_at index replacement messages =
 
 let rewrites_closed_turns ~diverges_at = function
   | O.Onto_rewrites_closed_turns refused -> refused.diverges_at = diverges_at
-  | O.Onto_not_proven | O.Onto_objects_absent -> false
+  | O.Onto_not_proven | O.Onto_not_at_base | O.Onto_objects_absent -> false
 ;;
 
 (* Over heads with no closed turn, some, a segment's worth less one, a
@@ -1429,7 +1429,7 @@ let test_onto_refuses_what_its_proof_does_not_name () =
   check_onto_refused ~label:"a head another save wrote since" ~store ~onto:other.head proof
     O.Turn_continues more (function
     | O.Onto_not_proven -> true
-    | O.Onto_objects_absent | O.Onto_rewrites_closed_turns _ -> false);
+    | O.Onto_not_at_base | O.Onto_objects_absent | O.Onto_rewrites_closed_turns _ -> false);
   (match
      O.plan_onto ~read_object:(read store) ~onto ~absent:[ List.hd onto.history.open_messages ]
        proof O.Turn_continues more
@@ -2181,20 +2181,131 @@ let test_a_tail_proof_digests_the_whole_history () =
        Alcotest.(check string) (label ^ ": a digest onto it is the whole history and more's")
          (digest_ok label { whole with messages = whole.messages @ fresh })
          (digest_onto_ok label confirmed { tail with messages = tail.messages @ fresh }))
-    [ 0; 3; (2 * O.turns_per_segment) + 1; 2 * tail_closed_turns; (2 * tail_closed_turns) + 9 ]
+    [ 0; 3; (2 * O.turns_per_segment) + 1; 2 * tail_closed_turns; (2 * tail_closed_turns) + 9 ];
+  (* A confirmed tail says nothing of the messages before its base: it does
+     not confirm a load of the whole history. A confirmed whole history does
+     confirm a tail of it. *)
+  let tail, tail_proof = tail_proven_ok ~read_object:(read store) ~from:10 head in
+  let (_ : string), tail_confirmed = confirm_ok "the tail" tail_proof tail in
+  let loaded, whole_proof = load_proven_ok store head in
+  Alcotest.(check bool) "a confirmed tail leaves a whole load's proof over stored bytes" true
+    (O.proof_encoding (O.with_encoding_of ~confirmed:tail_confirmed whole_proof) = O.Stored_bytes);
+  let (_ : string), whole_confirmed = confirm_ok "the whole history" whole_proof loaded in
+  Alcotest.(check bool) "a confirmed whole history confirms a tail's proof" true
+    (O.proof_encoding (O.with_encoding_of ~confirmed:whole_confirmed tail_proof)
+     = O.Encoded_by_this_build)
 ;;
 
-(* A tail's messages begin at its base, so a change to its first closed turn
-   when a later one closes is a change below the head's last closed turn,
-   refused where it stands in the head. *)
+(* [plan_onto] from a tail's [proof] of [head] plans what a save of the
+   messages before the base, [before], and [cp]'s plans over [head]; the
+   head it writes loads them back. *)
+let check_tail_save ~label ~store ~head ~before proof boundary (cp : Checkpoint.t) =
+  let base = (O.proof_base proof).base_messages in
+  let label what = Printf.sprintf "%s, turn %s: %s" label (boundary_name boundary) what in
+  match O.plan_onto ~read_object:(read store) ~onto:head proof boundary cp with
+  | Error error -> Alcotest.fail (label (O.onto_error_to_string error))
+  | Ok (planned : O.plan) ->
+    let whole = { cp with messages = before @ cp.messages } in
+    let saved =
+      plan_ok ~previous:head (O.create_memo ()) (shift_boundary ~by:base boundary) whole
+    in
+    Alcotest.(check string) (label "the content digest") (saved.content :> string)
+      (planned.content :> string);
+    Alcotest.(check string) (label "the head bytes") saved.head_bytes planned.head_bytes;
+    Alcotest.(check (list (pair string string))) (label "the objects") (digests saved.objects)
+      (digests planned.objects);
+    write store planned;
+    same_messages (label "the head loads back") whole.messages (load_ok store planned);
+    planned
+;;
+
+(* Saves onto a tail that keep only part of what it proves -- an open
+   message cut, the last closed turn changed -- that close the tail's open
+   messages before the new ones, and that follow one another from each
+   plan's proof, plan what whole saves plan; the last plan's proof confirms
+   its content. *)
+let test_saves_onto_a_tail_keep_part_close_some_and_follow_one_another () =
+  let store, _plans, _messages, plan = tail_fixture () in
+  let head = head_of plan in
+  let whole = load_ok store plan in
+  let closed = 2 * tail_closed_turns in
+  let from = closed - 4 in
+  let before = first_n from whole.messages in
+  let tail, proof = tail_proven_ok ~read_object:(read store) ~from head in
+  let length = List.length tail.messages in
+  let cut = { tail with messages = first_n (length - 1) tail.messages @ [ user "instead" ] } in
+  let (_ : O.plan) =
+    check_tail_save ~label:"an open message cut" ~store ~head ~before proof O.Turn_continues cut
+  in
+  let store, _plans, _messages, plan = tail_fixture () in
+  let head = head_of plan in
+  let tail, proof = tail_proven_ok ~read_object:(read store) ~from head in
+  let changed = { tail with messages = replace_at 3 (assistant "another answer") tail.messages } in
+  let (_ : O.plan) =
+    check_tail_save ~label:"the last closed turn changed" ~store ~head ~before proof O.Turn_closes
+      changed
+  in
+  let store, _plans, _messages, plan = tail_fixture () in
+  let head = head_of plan in
+  let tail, proof = tail_proven_ok ~read_object:(read store) ~from head in
+  let first = { tail with messages = tail.messages @ [ user "first ask"; assistant "first answer" ] } in
+  let planned =
+    check_tail_save ~label:"the open messages closed before the new" ~store ~head ~before proof
+      (O.Turn_closes_before { open_from = length }) first
+  in
+  let second = { first with messages = first.messages @ [ user "second ask" ] } in
+  let planned =
+    check_tail_save ~label:"the next save, from the plan's proof" ~store ~head:planned.head ~before
+      planned.written O.Turn_continues second
+  in
+  let full, (_ : O.proof) = confirm_ok "the last plan's proof" planned.written second in
+  Alcotest.(check string) "it confirms the last plan's content" (planned.content :> string) full
+;;
+
+(* A tail's proof plans only a checkpoint that begins with its first
+   message: not the whole history, not a tail from another base, and
+   nothing from a tail that holds no message. *)
+let test_a_tail_proof_refuses_what_does_not_begin_at_its_base () =
+  let store, _plans, _messages, plan = tail_fixture () in
+  let head = head_of plan in
+  let whole = load_ok store plan in
+  let closed = 2 * tail_closed_turns in
+  let not_at_base = function
+    | O.Onto_not_at_base -> true
+    | O.Onto_not_proven | O.Onto_objects_absent | O.Onto_rewrites_closed_turns _ -> false
+  in
+  let fresh = [ user "new ask" ] in
+  let (_ : Checkpoint.t), proof = tail_proven_ok ~read_object:(read store) ~from:(closed - 2) head in
+  check_onto_refused ~label:"the whole history from a tail's proof" ~store ~onto:head proof
+    O.Turn_closes { whole with messages = whole.messages @ fresh } not_at_base;
+  let later, (_ : O.proof) = tail_proven_ok ~read_object:(read store) ~from:closed head in
+  check_onto_refused ~label:"a tail from another base" ~store ~onto:head proof O.Turn_continues
+    { later with messages = later.messages @ fresh } not_at_base;
+  let store, (_ : O.plan array), closed_plan = sized_fixture [ 2; 2; 2 ] ~open_messages:[] in
+  let empty, proof = tail_proven_ok ~read_object:(read store) ~from:6 closed_plan in
+  Alcotest.(check int) "a tail past every message holds none" 0 (List.length empty.messages);
+  check_onto_refused ~label:"anything from a tail that holds no message" ~store ~onto:closed_plan
+    proof O.Turn_continues { empty with messages = fresh } not_at_base;
+  Alcotest.(check bool) "and it digests nothing" true
+    (match O.content_digest_onto proof { empty with messages = fresh } with
+     | Error O.Digest_prefix_not_proven -> true
+     | Ok (_ : O.digest) | Error (O.Digest_proof_not_confirmed | O.Digest_unencodable _) -> false)
+;;
+
+(* A tail's messages begin at its base, so a change inside its first closed
+   turn when a later one closes is a change below the head's last closed
+   turn, refused where it stands in the head. *)
 let test_a_save_onto_a_tail_refuses_a_change_below_the_last_closed_turn () =
   let store, _plans, _messages, plan = tail_fixture () in
   let head = head_of plan in
   let from = (2 * tail_closed_turns) - 6 in
   let tail, proof = tail_proven_ok ~read_object:(read store) ~from head in
-  let changed = { tail with messages = replace_at 0 (user "another ask") tail.messages } in
+  let changed = { tail with messages = replace_at 1 (assistant "another answer") tail.messages } in
   check_onto_refused ~label:"a change in the tail's first turn" ~store ~onto:head proof O.Turn_continues
-    changed (rewrites_closed_turns ~diverges_at:from)
+    changed (function
+    | O.Onto_rewrites_closed_turns refused ->
+      refused.diverges_at = from + 1 && refused.rewritable_from = (2 * tail_closed_turns) - 2
+    | O.Onto_not_proven | O.Onto_not_at_base | O.Onto_objects_absent -> false)
 ;;
 
 let () =
@@ -2251,6 +2362,10 @@ let () =
             test_a_tail_proof_digests_the_whole_history
         ; Alcotest.test_case "it refuses a change below the last closed turn" `Quick
             test_a_save_onto_a_tail_refuses_a_change_below_the_last_closed_turn
+        ; Alcotest.test_case "saves keep part, close some and follow one another" `Quick
+            test_saves_onto_a_tail_keep_part_close_some_and_follow_one_another
+        ; Alcotest.test_case "it refuses what does not begin at its base" `Quick
+            test_a_tail_proof_refuses_what_does_not_begin_at_its_base
         ] )
     ; ( "closing the open turn"
       , [ Alcotest.test_case "it writes what a closing save writes" `Quick

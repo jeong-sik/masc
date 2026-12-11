@@ -243,7 +243,8 @@ val digest_onto_error_to_string : digest_onto_error -> string
     {!Encoded_by_this_build}. The proof's chain covers those messages, so
     only the messages after them are encoded; nothing is read.
     A refusal stops at the first message that is not the proof's, so a caller
-    can try several proofs. *)
+    can try several proofs. A tail's proof that holds no message covers no
+    checkpoint. *)
 val content_digest_onto
   :  proof
   -> Checkpoint_types.t
@@ -257,16 +258,17 @@ val content_digest_onto
     when [checkpoint] begins with every message it holds and its chain gives
     the same digest: then this build encodes the proven messages to the
     bytes the proof's chain is over. [None] when it does not cover
-    [checkpoint] or the stored bytes are another encoding. Fails as
-    {!content_digest} does. *)
+    [checkpoint] or the stored bytes are another encoding; a [checkpoint]
+    that does not begin with the proof's messages is digested as a whole
+    history. Fails as {!content_digest} does. *)
 val confirm_proof
   :  proof
   -> Checkpoint_types.t
   -> (digest * proof option, Error.t) result
 
 (** [proof] as {!Encoded_by_this_build} when both proofs name the same
-    content and [confirmed] establishes that the decoded messages encode
-    back to the stored bytes. Encoding the producer's messages alone does
+    content, [confirmed]'s base is at or before [proof]'s, and [confirmed]
+    establishes that the decoded messages encode back to the stored bytes. Encoding the producer's messages alone does
     not establish that: a JSON integer literal can normalize on decode.
     Otherwise returns [proof] as it is. *)
 val with_encoding_of : confirmed:proof -> proof -> proof
@@ -454,12 +456,18 @@ val close_open_turn
 (** {1 Saving onto the stored head} *)
 
 (** Why {!plan_onto} does not plan a save, so the caller plans it with
-    {!plan_save} instead. *)
+    {!plan_save} instead. That holds for a checkpoint of a whole history: a
+    {!plan_save} of a tail writes a head without the messages before its
+    base, so a tail's caller plans the whole history instead. *)
 type onto_refusal =
   | Onto_not_proven
       (** [onto] has another content digest or message count than the proof
           names: another writer saved since, or the proof is of another
           head. *)
+  | Onto_not_at_base
+      (** The proof is of a tail and the checkpoint does not begin with the
+          first message it holds, or it holds none, so nothing shows that the
+          checkpoint's messages begin at the proof's base. *)
   | Onto_objects_absent
       (** The caller found objects [onto] names missing from the store. *)
   | Onto_rewrites_closed_turns of
@@ -468,7 +476,8 @@ type onto_refusal =
       }
       (** The checkpoint's messages leave the proven ones at [diverges_at],
           before [rewritable_from], where the last closed turn [onto] names
-          itself begins. *)
+          itself begins. Both are head positions, counted from the head's
+          first message. *)
 
 type onto_error =
   | Onto_refused of onto_refusal
@@ -514,7 +523,8 @@ val onto_error_to_string : onto_error -> string
     before the base and [checkpoint]'s would name, and its head loads back
     those messages. When [checkpoint] holds
     the proven messages and more, its head bytes are a {!plan_save}'s too.
-    Refused when [proof] does not name [onto], when [absent] is not empty,
+    Refused when [proof] does not name [onto], when [proof] is of a tail
+    that [checkpoint] does not begin with, when [absent] is not empty,
     and when the messages leave the proven ones before the last closed turn
     [onto] names itself. *)
 val plan_onto

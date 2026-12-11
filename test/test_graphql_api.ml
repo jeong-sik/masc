@@ -3759,7 +3759,7 @@ let test_patchbay_query_and_state_error () =
             "digest": "task:6:task-1@2:r1"
           }
         ],
-        "turn_feedback_digests": [],
+        "stall_announcements": [],
         "cable_activity": [],
         "group_rr_cursor": [],
         "group_inboxes": [
@@ -5749,7 +5749,7 @@ let test_patchbay_cable_activity_and_set_keeper_group () =
         "next_seq": 2,
         "join_arrivals": [],
         "sample_hold_digests": [],
-        "turn_feedback_digests": [],
+        "stall_announcements": [],
         "cable_activity": [
           {
             "patch_id": "live-flow",

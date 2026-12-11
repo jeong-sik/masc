@@ -1036,7 +1036,7 @@ let test_on_keeper_idle_drains_group_inbox () =
         "next_seq": 2,
         "join_arrivals": [],
         "sample_hold_digests": [],
-        "turn_feedback_digests": [],
+        "stall_announcements": [],
         "cable_activity": [],
         "group_rr_cursor": [],
         "group_inboxes": [
@@ -1865,7 +1865,7 @@ let test_boot_nonce_event_ids_and_group_all_idle () =
         "next_seq": 2,
         "join_arrivals": [],
         "sample_hold_digests": [],
-        "turn_feedback_digests": [],
+        "stall_announcements": [],
         "cable_activity": [],
         "group_rr_cursor": [],
         "group_inboxes": [

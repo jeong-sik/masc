@@ -196,9 +196,7 @@ let install_publication_fixture ~sw ~net ~clock ~base_path ~repository =
       else Error "fixture PR reader rejected the request") } in
   Code.install_pull_reader (fun ~config:_ -> Code.Read_pulls (Server_keeper_code_progress.read ~github));
   Eio.Switch.on_release sw Server_keeper_code_progress.install;
-  (fun () ->
-    let time = Ptime.of_float_s (Time_compat.now ()) |> Option.get in
-    published_at := Some (Ptime.to_rfc3339 time))
+  (fun () -> published_at := Some (Masc_domain.iso8601_of_unix_seconds (Time_compat.now ())))
 
 let test_subscribed_tool output () = with_repo @@ fun ~sw env base_path ->
   let config = Workspace.default_config base_path in

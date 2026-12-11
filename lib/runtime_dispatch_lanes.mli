@@ -1,0 +1,35 @@
+(** The lanes a Keeper's turn can dispatch through, and which runtime each
+    Keeper's assignment names. *)
+
+(** Where a lane comes from. [Declared] is a [runtime.lanes.<id>] table: the
+    routing endpoint edits it, and a keeper assigned to it walks every
+    candidate. [From_assignment] is the one-candidate lane
+    [Runtime.resolve_assignment] makes on the spot for an assignment that
+    names a runtime rather than a lane: no table declares it, so it has no
+    failover to walk. *)
+type origin =
+  | Declared
+  | From_assignment
+
+type assignment_source =
+  | Explicit
+  | Default
+
+val assignment_source_to_wire : assignment_source -> string
+(** [explicit] or [default]. *)
+
+val assignment_target :
+  Runtime.dashboard_runtime_resolved_snapshot -> string -> assignment_source * string option
+(** [assignment_target snapshot keeper] is the route a keeper's turn is given:
+    its own [runtime.assignments] entry, else the route [runtime.default]
+    names. Mirrors [Keeper_meta_contract.runtime_id_of_meta]. *)
+
+val all_keeper_names :
+  snapshot:Runtime.dashboard_runtime_resolved_snapshot -> config:Workspace.config -> string list
+(** The union of the explicit assignment keys and the Keeper registry. *)
+
+val dispatchable_lanes :
+  keeper_names:string list ->
+  Runtime.dashboard_runtime_resolved_snapshot ->
+  (Runtime_lane.t * origin) list
+(** The declared lanes, then the lanes an assignment resolves to on its own. *)

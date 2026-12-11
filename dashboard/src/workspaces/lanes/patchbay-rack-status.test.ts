@@ -12,6 +12,7 @@ import {
   drawnCableState,
   drawnCableStates,
   jackRingsFor,
+  patchListLine,
   patchStatusSentence,
   readPatchStatus,
   type CableDrawContext,
@@ -219,5 +220,23 @@ describe('a cable from a jack nothing rings', () => {
     const parts = readPatchStatus({ ...statusOf(cables), states })
     expect(patchStatusSentence(parts)).toBe('켜짐 · 마지막 통과 10초 전 · 통과 중 1 · 울리지 않음 1')
     expect(chipFlowState(['s1', 'r1'], states)).toBe('silent')
+  })
+})
+
+describe('a patch in the patch list', () => {
+  it('says on or off, the last pass and the counts, without why a cable is blocked', () => {
+    const parts = {
+      enabled: true,
+      power: '켜짐',
+      lastPass: '마지막 통과 3분 전',
+      flowing: '통과 중 1',
+      blocked: '차단 2 (작업 제출 → reviewers: 승인 대기 없을 때)',
+      silent: '울리지 않음 1',
+      flowingCount: 1,
+      blockedCount: 2,
+    }
+    expect(patchListLine(parts)).toBe('켜짐 · 마지막 통과 3분 전 · 통과 중 1 · 차단 2 · 울리지 않음 1')
+    expect(patchListLine({ ...parts, enabled: false, power: '꺼짐', flowing: null, blocked: null, blockedCount: 0, silent: null }))
+      .toBe('꺼짐 · 마지막 통과 3분 전')
   })
 })

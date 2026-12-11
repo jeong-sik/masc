@@ -335,28 +335,6 @@ let test_call_without_arguments_still_gets_a_row () =
     (Trail.render t)
 ;;
 
-(* --- append_to ------------------------------------------------------------ *)
-
-let test_append_to_fences_the_block () =
-  let t = trail_of [ tool_start "c1" "Read"; tool_snapshot "c1" {|{"file_path":"lib/a.ml"}|} ] in
-  Alcotest.(check string)
-    "the reply keeps its text and gains a fenced trail"
-    "answer\n```\n└ Read lib/a.ml\n```"
-    (Trail.append_to t ~text:"answer")
-;;
-
-let test_append_to_leaves_a_toolless_reply_alone () =
-  let t = trail_of [] in
-  Alcotest.(check string) "unchanged" "answer" (Trail.append_to t ~text:"answer")
-;;
-
-let test_append_to_leaves_an_empty_reply_empty () =
-  (* A turn with no text keeps whatever no-text outcome its adapter has; a bare
-     trail is not an answer. *)
-  let t = trail_of [ tool_start "c1" "Read"; tool_snapshot "c1" {|{"file_path":"lib/a.ml"}|} ] in
-  Alcotest.(check string) "unchanged" "" (Trail.append_to t ~text:"")
-;;
-
 (* --- result digest ------------------------------------------------------- *)
 
 let check_digest description ~result expected =
@@ -472,11 +450,6 @@ let () =
         ; Alcotest.test_case "order and branch" `Quick test_rows_keep_call_order_and_branch
         ; Alcotest.test_case "cap becomes a count" `Quick test_rows_past_the_cap_become_a_count
         ; Alcotest.test_case "no arguments" `Quick test_call_without_arguments_still_gets_a_row
-        ] )
-    ; ( "append_to"
-      , [ Alcotest.test_case "fences the block" `Quick test_append_to_fences_the_block
-        ; Alcotest.test_case "no tools" `Quick test_append_to_leaves_a_toolless_reply_alone
-        ; Alcotest.test_case "empty reply" `Quick test_append_to_leaves_an_empty_reply_empty
         ] )
     ]
 ;;

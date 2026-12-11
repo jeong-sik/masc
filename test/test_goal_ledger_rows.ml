@@ -591,6 +591,34 @@ let test_measurement_commit_survives_each_delivery_boundary () = with_workspace 
   check int "both identities acknowledged" 0 (List.length (pending_events config));
   check (list (pair string string)) "two restarts leave the same two rows" committed (identities ()))
 
+let test_criterion_and_deletion_during_measurement_recovery () = with_workspace (fun config ->
+  let planner = Person_client "planner" in
+  let goal_id = create config planner "Change criterion during recovery" in
+  interrupt_measurement config ~goal_id ~value:"before edit" After_measurement_commit;
+  let original = read_latest config goal_id in
+  ignore (call config planner "masc_goal_upsert"
+    [ "id", `String goal_id; "measure", Goal_measure.to_yojson (Goal_measure_fixture.done_when "2") ]);
+  (match Goal_store.flush_pending_events config with Ok () -> () | Error why -> fail why);
+  let current = goal config goal_id in
+  (match Goal_measurement.load config with
+   | Error why -> fail why
+   | Ok rows ->
+       check bool "last observation remains stored for its own revision" true
+         (List.exists (fun (item : Goal_measurement.t) -> item.id = original.id) rows);
+       check bool "new criterion does not inherit the old observation" true
+         (Goal_measurement.latest_for_goal (Ok rows) current = Ok None));
+  let deleted_id = create config planner "Delete before measurement delivery" in
+  interrupt_measurement config ~goal_id:deleted_id ~value:"before delete" After_measurement_commit;
+  (match Goal_store.delete_goal config ~goal_id:deleted_id with
+   | Ok _ -> () | Error error -> fail (Goal_store.delete_goal_error_to_string error));
+  (match Goal_store.flush_pending_events config with Ok () -> () | Error why -> fail why);
+  check int "committed history survives Goal deletion" 1
+    (List.length (rows config ~goal_id:deleted_id "measured"));
+  match Goal_measurement.load config with
+  | Error why -> fail why
+  | Ok rows -> check bool "recovery does not restore a deleted Goal's latest row" false
+      (List.exists (fun (item : Goal_measurement.t) -> String.equal item.goal_id deleted_id) rows))
+
 (* A phase row records a move. A commit that keeps the phase cannot add one,
    and the refusal writes nothing. *)
 let test_a_phase_row_needs_a_phase_move () = with_workspace (fun config ->
@@ -629,6 +657,8 @@ let () =
             test_a_refused_measured_row_waits_for_the_next_maintenance_pass
         ; test_case "measurement commit survives snapshot, ledger and acknowledgement boundaries" `Quick
             test_measurement_commit_survives_each_delivery_boundary
+        ; test_case "criterion edits and deletion while a measurement is pending" `Quick
+            test_criterion_and_deletion_during_measurement_recovery
         ; test_case "a phase row needs a phase move" `Quick test_a_phase_row_needs_a_phase_move
         ; test_case "a credential acts for its owner" `Quick test_a_credential_acts_for_its_owner
         ; test_case "an unknown caller writes no Goal" `Quick test_an_unknown_caller_writes_no_goal

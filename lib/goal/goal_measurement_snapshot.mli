@@ -22,8 +22,8 @@ val remove_goal : Workspace_utils.config -> goal_id:string -> (unit, string) res
 
 val has_pending : Goal_document.state -> bool
 val with_pending : Goal_document.state -> t list -> (t list, string) result
-(** Overlay pending observations in Goal commit order. A deleted Goal or a
-    replaced criterion cannot be resurrected by a waiting event. *)
+(** Overlay pending observations in Goal commit order. The latest observation stays with its Goal across criterion edits. Creation
+    of a new Goal with a reused ID separates the two histories. *)
 
 val materialize : Workspace_utils.config -> Goal_document.state -> (unit, string) result
 (** Under the caller's Goal lock, apply pending measurements to the latest

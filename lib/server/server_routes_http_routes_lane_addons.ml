@@ -711,8 +711,11 @@ let get_live_sound = (fun state request reqd ->
          | Ok (Live_full _ | Live_no_screen _ | Live_unchanged _) ->
              refuse `Conflict Server_refusal.Code.Machine_mark_superseded
                "the machine has moved past this mark; its next event follows"
+         (* A newer observation was published during the read. The asked
+            mark is no longer the latest observation, as with another mark. *)
+         | Ok Live_superseded ->
+             refuse `Conflict Server_refusal.Code.Machine_mark_superseded superseded_message
          | Ok Live_no_worker -> unavailable no_worker_message
-         | Ok Live_superseded -> unavailable superseded_message
          | Error detail -> unavailable detail))
 
 let post ~operation state caller request reqd =

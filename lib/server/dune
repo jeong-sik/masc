@@ -61,6 +61,10 @@
   masc.browser_lane
   masc.slack_lane
   masc.machine_live_publication
+  ;; GET /api/v1/lane-addons/live/sound.wav reads machine_live.sound with
+  ;; Machine_observation_packet.Sound_reference. dune does not re-export it
+  ;; through masc.
+  masc.machine_observation_packet
   ;; The LSP client the IDE proxy drives. Extracted out of this library so a
   ;; Keeper tool in [masc] can reach a language server too.
   masc.lsp_client

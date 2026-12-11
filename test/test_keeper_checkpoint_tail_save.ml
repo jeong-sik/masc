@@ -387,11 +387,20 @@ let test_model_retry_checks_canonical_tool_boundary () =
           | Ok () -> ()
           | Error detail -> fail detail
         in
-        let round = turn_messages "tool round" in
+        let call =
+          { (message Assistant "") with content =
+              [ ToolUse { id = "lookup-1"; name = "lookup"; input = `Assoc [] } ] }
+        in
+        let tool_result =
+          { (message Tool "") with tool_call_id = Some "lookup-1"; content =
+              [ ToolResult { tool_use_id = "lookup-1"; content = "tool result"
+                           ; outcome = Tool_succeeded; json = None; content_blocks = None } ] }
+        in
+        let round = [message User "look up a value"; call] in
         check bool "before any save" false (allowed ~turn:1);
         save After_assistant_collected round;
         check bool "after the assistant save" false (allowed ~turn:1);
-        save After_tool_results_appended (round @ [ message Tool "tool result" ]);
+        save After_tool_results_appended (round @ [tool_result]);
         check bool "after the matching tool result save" true (allowed ~turn:1);
         check bool "wrong model turn" false (allowed ~turn:2);
         let path = canonical_path session_dir in

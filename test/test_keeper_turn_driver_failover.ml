@@ -9713,10 +9713,158 @@ let test_a_pipeline_refusal_is_not_a_dispatched_attempt () =
     (dispatch ~request_serialized:true (Error unreadable_media))
 ;;
 
+let test_model_retry_uses_eligible_runtime () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  Masc_test_deps.init_eio_clock ~sw env;
+  let module Core = Agent_core in
+  let module Checkpoints = Masc.Keeper_turn_checkpoint in
+  let module Journal = Masc.Runtime_agent_execution_runtime in
+  (match Journal.initialize ~sw ~domain_mgr:env#domain_mgr ~domain_count:1 with
+   | Ok () -> ()
+   | Error error -> Alcotest.fail (Journal.initialization_error_to_string error));
+  let root = Filename.temp_file "keeper-model-retry-" "" in
+  Sys.remove root;
+  Unix.mkdir root 0o700;
+  Eio.Switch.on_release sw (fun () -> Eio.Path.rmtree Eio.Path.(env#fs / root));
+  let requests = ref [] in
+  let sse = Cohttp.Header.of_list [ "content-type", "text/event-stream" ] in
+  let tool_round index =
+    Printf.sprintf {|data: {"id":"tool-round","model":"test","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_%d","type":"function","function":{"name":"lookup","arguments":"{}"}}]},"finish_reason":null}]}
+
+data: {"id":"tool-round","model":"test","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+
+|} index
+  in
+  let handler _connection _request body =
+    let body = Eio.Buf_read.(of_flow ~max_size:1_000_000 body |> take_all) in
+    requests := body :: !requests;
+    let response =
+      match List.length !requests with
+      | (1 | 4) as index -> tool_round index
+      | 2 | 3 ->
+        Eio.Time.sleep env#clock 1.;
+        ""
+      | _ ->
+        {|data: {"id":"completed","model":"test-next","choices":[{"index":0,"delta":{"role":"assistant","content":"recovered"},"finish_reason":null}]}
+
+data: {"id":"completed","model":"test-next","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]
+
+|}
+    in
+    Cohttp_eio.Server.respond_string ~status:`OK ~headers:sse ~body:response ()
+  in
+  let listener = Eio.Net.listen env#net ~sw ~backlog:8 ~reuse_addr:true
+      (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0)) in
+  let port = match Eio.Net.listening_addr listener with
+    | `Tcp (_, port) -> port
+    | `Unix _ -> Alcotest.fail "expected TCP listener"
+  in
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+    Cohttp_eio.Server.run listener (Cohttp_eio.Server.make ~callback:handler ())
+      ~on_error:(fun _ -> ());
+    `Stop_daemon);
+  let toml = Printf.sprintf {|
+[runtime]
+default = "primary.test_model"
+
+[runtime.lanes.retry_lane]
+candidates = ["primary.test_model", "primary.without_tools", "primary.next_model"]
+
+[providers.primary]
+display-name = "Loopback Provider"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:%d"
+
+[models.test_model]
+api-name = "test-model"
+max-context = 200000
+tools-support = true
+streaming = true
+
+[models.without_tools]
+api-name = "test-without-tools"
+max-context = 200000
+tools-support = false
+streaming = true
+
+[models.next_model]
+api-name = "test-next"
+max-context = 200000
+tools-support = true
+streaming = true
+
+[primary.test_model]
+is-default = true
+max-concurrent = 1
+
+[primary.without_tools]
+max-concurrent = 1
+
+[primary.next_model]
+max-concurrent = 1
+|} port in
+  let reset_timeouts = Masc.Keeper_runtime_resolved.reset_for_tests in
+  Fun.protect ~finally:reset_timeouts (fun () ->
+  with_env "MASC_KEEPER_FIRST_EVENT_TIMEOUT_SEC" "0.25" (fun () ->
+  with_runtime_config toml (fun () ->
+    reset_timeouts ();
+    let session_id = "keeper-model-retry" in
+    let trace_id = Keeper_id.Trace_id.of_string session_id |> Result.get_ok in
+    let turn_ref = Ids.Turn_ref.make ~trace_id:session_id ~absolute_turn:1 in
+    let place : Masc.Keeper_turn_log_recorder.place =
+      { keepers_dir = root; base_path = root; keeper_name = session_id
+      ; session_dir = Filename.concat root "session"; session_id }
+    in
+    let tool_calls = ref 0 in
+    let tool = Core.Tool.create ~name:"lookup" ~description:"Read a value" ~parameters:[]
+        (fun _ ->
+          incr tool_calls;
+          Ok { Core.Types.content = "saved-tool-value"; content_blocks = None; _meta = None })
+    in
+    let result = Masc.Keeper_turn_log_turn.around ~place ~turn_ref ~runtime:"primary.test_model"
+        ~task:Masc.Keeper_turn_log.No_task ~stimuli:[] ~succeeded:Result.is_ok
+        (fun turn_log ->
+          let checkpoints =
+            Checkpoints.create ~base_path:root ~keeper_name:session_id ~session_dir:place.session_dir
+              ~trace_id ~turn_id:1 ~turn_log ~source:Checkpoints.Native_continuation
+              ~working_context:None ()
+          in
+          Driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = session_id })
+            ~raw_trace:None ~walk_owner:Driver.One_shot_walk
+            ~keeper_name:session_id ~keeper_turn_ref:turn_ref ~runtime_id:"retry_lane"
+            ~base_path:root ~media_store:(Core.History.Memory_store.create ())
+            ~goal:"Read a value" ~system_prompt:"Use lookup to read values."
+            ~agent_core_tools:[tool] ~on_event:(fun _ -> ())
+            ~checkpoint_sink:(Checkpoints.sink checkpoints)
+            ~checkpoint_progress:(Checkpoints.progress checkpoints)
+            ~saved_tool_boundary_is_current:(Checkpoints.saved_tool_boundary_is_current checkpoints)
+            ~sw ~net:env#net ())
+    in
+    (match result with
+     | Error error -> Alcotest.fail (Core.Error.to_string error)
+     | Ok selected ->
+       Alcotest.(check string) "response attributed to the eligible runtime"
+         "primary.next_model" selected.selected_runtime_id);
+    Alcotest.(check int) "only the two distinct tool calls ran" 2 !tool_calls;
+    let models = List.rev_map (fun body ->
+      Yojson.Safe.from_string body |> Yojson.Safe.Util.member "model" |> Yojson.Safe.Util.to_string)
+        !requests in
+    Alcotest.(check (list string)) "retry, eligible candidate, and next round"
+      ["test-model"; "test-model"; "test-model"; "test-next"; "test-next"] models)))
+;;
+
 let () =
   Alcotest.run
     "keeper_turn_driver_failover"
     [
+      ( "model_retry"
+      , [ Alcotest.test_case "eligible runtime serves the replay and next round" `Quick
+            test_model_retry_uses_eligible_runtime ] );
       ( "runtime_lane_resolution"
       , [
           Alcotest.test_case

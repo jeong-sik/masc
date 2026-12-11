@@ -433,23 +433,43 @@ type proof_encoding =
   | Encoded_by_this_build
   | Stored_bytes
 
+(* Where a tail starts: the closed messages before it and the chain through
+   them. A whole history starts at message 0 and [chain_start]. *)
+type tail_base =
+  { base_messages : int
+  ; base_chain : chain
+  }
+
+let whole = { base_messages = 0; base_chain = chain_start }
+
+(* The proof's messages are the head's from [proof_base] on: the caller
+   holds a tail of the history, or the whole of it from [whole]. *)
 type proof =
   { proof_content : digest
   ; proof_chain : chain  (** over every message the proven head holds *)
   ; proof_encoding : proof_encoding
   ; decoded_encoding : decoded_encoding
+  ; proof_base : tail_base
   ; proof_messages : Types.message Weak.t
   }
 
-let proof_of ~content ~chain ~encoding ~decoded_encoding (messages : Types.message array) =
+let proof_of ~content ~chain ~encoding ~decoded_encoding ~base (messages : Types.message array) =
   let held = Weak.create (Array.length messages) in
   Array.iteri (fun index message -> Weak.set held index (Some message)) messages;
-  { proof_content = content; proof_chain = chain; proof_encoding = encoding; decoded_encoding; proof_messages = held }
+  { proof_content = content
+  ; proof_chain = chain
+  ; proof_encoding = encoding
+  ; decoded_encoding
+  ; proof_base = base
+  ; proof_messages = held
+  }
 ;;
 
 let proof_encoding proof = proof.proof_encoding
 
-let proof_message_count proof = Weak.length proof.proof_messages
+let proof_base proof = proof.proof_base
+
+let proof_message_count proof = proof.proof_base.base_messages + Weak.length proof.proof_messages
 
 type plan =
   { objects : (digest * string) list
@@ -702,7 +722,7 @@ let plan_save memo ?previous ?(absent = []) boundary (cp : Checkpoint_types.t) =
     ; head_bytes = Yojson.Safe.to_string (head_json head)
     ; head
     ; content
-    ; written = proof_of ~content ~chain:chains.(length) ~encoding ~decoded_encoding messages
+    ; written = proof_of ~content ~chain:chains.(length) ~encoding ~decoded_encoding ~base:whole messages
     }
 ;;
 
@@ -1296,15 +1316,10 @@ let load_proven ~read_object head =
   let+ checkpoint = load_read_only ~read_object head in
   checkpoint,
   proof_of ~content:(head_content_digest head) ~chain:(history_chain head.history)
-    ~encoding:Stored_bytes ~decoded_encoding:Same_as_held (Array.of_list checkpoint.messages)
+    ~encoding:Stored_bytes ~decoded_encoding:Same_as_held ~base:whole (Array.of_list checkpoint.messages)
 ;;
 
 (* ── Reading the tail ─────────────────────────────────────── *)
-
-type tail_base =
-  { base_messages : int
-  ; base_chain : chain
-  }
 
 (* Turns taken from a newest-first list, whose newest ends at [end_], while
    the boundary reached is still past [from]. [Reached] stops at the first
@@ -1331,16 +1346,51 @@ let rec take_back ~from ~end_ taken older =
     | (turn : turn) :: older -> take_back ~from ~end_:(end_ - turn.messages) (turn :: taken) older)
 ;;
 
-(* The chain where the last turn of the segment [digest] ends: the chain a
-   turn starting right after that segment starts from. *)
-let chain_after_segment ~read_object = function
-  | None -> Ok chain_start
-  | Some digest ->
+let segment_holds (segment : segment) =
+  List.fold_left (fun total (turn : turn) -> total + turn.messages) 0 segment.segment_turns
+;;
+
+let first_segment_ends ~digest ~held ~end_ =
+  Segment_invalid
+    { segment = digest
+    ; detail = Printf.sprintf "the first segment holds %d messages, the head ends it at %d" held end_
+    }
+;;
+
+(* The chain where the segment [digest] ends: the chain a turn starting right
+   after it starts from. That segment and every one before it are read, and
+   their turns must hold [end_] messages, so the first begins at message 0. *)
+let chain_after_segments ~read_object ~end_ digest =
+  let rec back ~end_ digest =
     let* bytes = read_checked ~read_object digest in
     let* segment = segment_of_string ~digest bytes in
-    (match List.rev segment.segment_turns with
-     | (last : turn) :: (_ : turn list) -> Ok last.chain
-     | [] -> Error (Segment_invalid { segment = digest; detail = "it holds no turns" }))
+    let held = segment_holds segment in
+    let* () =
+      match segment.previous with
+      | Some previous ->
+        let+ (_ : chain) = back ~end_:(end_ - held) previous in
+        ()
+      | None when held = end_ -> Ok ()
+      | None -> Error (first_segment_ends ~digest ~held ~end_)
+    in
+    match List.rev segment.segment_turns with
+    | (last : turn) :: (_ : turn list) -> Ok last.chain
+    | [] -> Error (Segment_invalid { segment = digest; detail = "it holds no turns" })
+  in
+  back ~end_ digest
+;;
+
+(* The chain where the segments a head names end, read back to the first:
+   they must hold the messages the head counts in them and end at the chain
+   it names. *)
+let chain_after_named_segments ~read_object (segment : segment_ref) =
+  let* chain = chain_after_segments ~read_object ~end_:segment.segment_messages segment.segment in
+  if String.equal chain segment.segment_chain
+  then Ok chain
+  else
+    Error
+      (Segment_invalid
+         { segment = segment.segment; detail = "its turns end at another chain than the head names" })
 ;;
 
 (* The closed turns a tail reads, oldest first: those taken from segments,
@@ -1351,44 +1401,35 @@ type tail_turns =
   ; head_turns : turn list
   }
 
-(* The head's turns are taken first, then each segment back from the last; a
-   segment is read only when the head's turns and the segments after it all
-   start past [from], or, for its last turn's chain, when the boundary is the
-   start of the segment after it. The positions come from the head's counts;
-   the first segment, when it is read, must start at message 0. *)
+(* The head's turns are taken first, then each segment back from the last
+   until the boundary. Every segment the head names is read, and their turns
+   must hold the messages the head counts in them, so the base is the number
+   of messages the head and its segments name before the boundary; the
+   bundles before the boundary are not read. *)
 let tail_turns ~read_object ~from head =
   let history = head.history in
   let closed = message_count history - List.length history.open_messages in
-  let base_before (older : turn list) ~or_else =
-    match older with
-    | (previous : turn) :: (_ : turn list) -> Ok previous.chain
-    | [] -> or_else ()
-  in
   let rec in_segments ~end_ segment_taken digest =
     let* bytes = read_checked ~read_object digest in
     let* segment = segment_of_string ~digest bytes in
+    let held = segment_holds segment in
+    let begins = end_ - held in
     let* () =
       match segment.previous with
       | Some (_ : digest) -> Ok ()
-      | None ->
-        let held =
-          List.fold_left (fun total (turn : turn) -> total + turn.messages) 0 segment.segment_turns
-        in
-        if held = end_
-        then Ok ()
-        else
-          Error
-            (Segment_invalid
-               { segment = digest
-               ; detail =
-                   Printf.sprintf "the first segment holds %d messages, the head ends it at %d" held
-                     end_
-               })
+      | None when begins = 0 -> Ok ()
+      | None -> Error (first_segment_ends ~digest ~held ~end_)
     in
     match take_back ~from ~end_ [] (List.rev segment.segment_turns), segment.previous with
     | Reached { start; taken; older }, previous ->
       let+ base_chain =
-        base_before older ~or_else:(fun () -> chain_after_segment ~read_object previous)
+        match older, previous with
+        | (turn : turn) :: (_ : turn list), None -> Ok turn.chain
+        | [], None -> Ok chain_start
+        | (turn : turn) :: (_ : turn list), Some previous ->
+          let+ (_ : chain) = chain_after_segments ~read_object ~end_:begins previous in
+          turn.chain
+        | [], Some previous -> chain_after_segments ~read_object ~end_:begins previous
       in
       { base_messages = start; base_chain }, taken @ segment_taken
     | Passed { start = (_ : int); taken }, None ->
@@ -1399,11 +1440,13 @@ let tail_turns ~read_object ~from head =
   match take_back ~from ~end_:closed [] (List.rev history.turns), history.segment with
   | Reached { start; taken; older }, segment ->
     let+ base_chain =
-      base_before older ~or_else:(fun () ->
-        Ok
-          (match segment with
-           | Some (segment : segment_ref) -> segment.segment_chain
-           | None -> chain_start))
+      match older, segment with
+      | (turn : turn) :: (_ : turn list), None -> Ok turn.chain
+      | [], None -> Ok chain_start
+      | (turn : turn) :: (_ : turn list), Some segment ->
+        let+ (_ : chain) = chain_after_named_segments ~read_object segment in
+        turn.chain
+      | [], Some segment -> chain_after_named_segments ~read_object segment
     in
     { base = { base_messages = start; base_chain }; segment_turns = None; head_turns = taken }
   | Passed { start = (_ : int); taken = head_turns }, None ->
@@ -1444,9 +1487,10 @@ let rec step_turns ~read_object (chain, rev_messages) = function
    checked against its digest, each bundle against its turn's count, and the
    chain is stepped from the base through every closed message and compared
    with each turn's chain and with the segment chain the head names, as
-   {!load_with} does from the first message. The objects before the base are
-   not read, so nothing here proves they are stored, and the base is the
-   head's word for them. *)
+   {!load_with} does from the first message. Every segment is read for its
+   turns' counts; the bundles before the base are not read, so nothing here
+   proves they are stored, and the chain at the base is the word of the head
+   and its segments for them. *)
 let load_tail ~read_object ~from head =
   let* { base; segment_turns; head_turns } = tail_turns ~read_object ~from head in
   let* system_prompt = header_object ~read_object head.header_objects.system_prompt in
@@ -1472,7 +1516,10 @@ let load_tail ~read_object ~from head =
       head.history.open_messages
   in
   let+ header = decode_header ~system_prompt ~tools head in
-  { header with messages = List.rev_append rev_messages open_messages }, base
+  let messages = List.rev_append rev_messages open_messages in
+  ( { header with messages }
+  , proof_of ~content:(head_content_digest head) ~chain:(history_chain head.history)
+      ~encoding:Stored_bytes ~decoded_encoding:Same_as_held ~base (Array.of_list messages) )
 ;;
 
 (* ── Closing the open turn ──────────────────────────────── *)
@@ -1524,6 +1571,7 @@ let close_open_turn ~read_object head =
 
 type onto_refusal =
   | Onto_not_proven
+  | Onto_not_at_base
   | Onto_objects_absent
   | Onto_rewrites_closed_turns of
       { diverges_at : int
@@ -1537,6 +1585,8 @@ type onto_error =
 
 let onto_error_to_string = function
   | Onto_refused Onto_not_proven -> "the stored head is not the head the proof names"
+  | Onto_refused Onto_not_at_base ->
+    "the checkpoint does not begin with the first message of the tail the proof holds"
   | Onto_refused Onto_objects_absent -> "the stored head names an object the store does not hold"
   | Onto_refused (Onto_rewrites_closed_turns { diverges_at; rewritable_from }) ->
     Printf.sprintf
@@ -1550,7 +1600,7 @@ let onto_error_to_string = function
 (* How many of [messages] are, position by position, the messages [proof]
    holds. *)
 let proven_prefix proof (messages : Types.message array) =
-  let limit = min (proof_message_count proof) (Array.length messages) in
+  let limit = min (Weak.length proof.proof_messages) (Array.length messages) in
   let rec count index =
     if index < limit
        && (match Weak.get proof.proof_messages index with
@@ -1578,9 +1628,10 @@ let digest_onto_error_to_string = function
 (* The messages after every message [proof] holds, by identity, or [None]
    when [messages] does not begin with all of them. The walk stops at the
    first message that is not the proof's, so trying a proof that does not
-   cover the checkpoint costs about one comparison. *)
+   cover the checkpoint costs about one comparison. A tail's proof that
+   holds no message cannot show that [messages] begin at its base. *)
 let after_proven proof messages =
-  let held = proof_message_count proof in
+  let held = Weak.length proof.proof_messages in
   let rec walk index messages =
     if index = held
     then Some messages
@@ -1592,14 +1643,12 @@ let after_proven proof messages =
          | Some proven when proven == message -> walk (index + 1) rest
          | Some _ | None -> None)
   in
-  walk 0 messages
+  if held = 0 && proof.proof_base.base_messages > 0 then None else walk 0 messages
 ;;
 
-(* The proof's chain covers its messages, so a checkpoint that begins with
-   all of them continues that chain over the messages after them. Only those
-   are encoded. A shorter proven prefix would need the chain at a position
-   inside the proof, which the proof does not hold. *)
-let digest_after_proven proof newer (cp : Checkpoint_types.t) =
+(* The content digest of a head with [cp]'s header whose history is [chain]
+   stepped over [messages]: only those messages are encoded. *)
+let digest_over ~chain messages (cp : Checkpoint_types.t) =
   let* (before_messages, after_messages), _decoded_header =
     Checkpoint_codec.validated_fields_around_messages cp
   in
@@ -1612,7 +1661,7 @@ let digest_after_proven proof newer (cp : Checkpoint_types.t) =
       let* entry = encoded_entry message in
       chain_over (chain_step chain entry.digest) rest
   in
-  let* chain = chain_over proof.proof_chain newer in
+  let* chain = chain_over chain messages in
   let header_objects =
     { system_prompt = fst (object_of_json system_prompt_json)
     ; tools = fst (object_of_json tools_json)
@@ -1620,6 +1669,12 @@ let digest_after_proven proof newer (cp : Checkpoint_types.t) =
   in
   Ok (content_digest_of ~header_bytes:(content_header_bytes ~header_json ~header_objects) ~chain)
 ;;
+
+(* The proof's chain covers its messages, so a checkpoint that begins with
+   all of them continues that chain over the messages after them. Only those
+   are encoded. A shorter proven prefix would need the chain at a position
+   inside the proof, which the proof does not hold. *)
+let digest_after_proven proof newer cp = digest_over ~chain:proof.proof_chain newer cp
 
 let content_digest_onto proof (cp : Checkpoint_types.t) =
   match after_proven proof cp.messages, proof.proof_encoding with
@@ -1631,11 +1686,17 @@ let content_digest_onto proof (cp : Checkpoint_types.t) =
 
 (* Equal content digests mean equal chains, so the proven messages' stored
    digests are the digests this build gives them: a chain step hashes the
-   chain before it with the message's digest. *)
+   chain before it with the message's digest. A checkpoint that does not
+   begin with the proof's messages is digested as a whole history. *)
 let confirm_proof proof (cp : Checkpoint_types.t) =
-  let* full = content_digest (create_memo ()) cp in
+  let begins = after_proven proof cp.messages in
+  let* full =
+    match begins with
+    | Some (_ : Types.message list) -> digest_over ~chain:proof.proof_base.base_chain cp.messages cp
+    | None -> digest_over ~chain:chain_start cp.messages cp
+  in
   let confirmed =
-    match after_proven proof cp.messages, proof.proof_encoding with
+    match begins, proof.proof_encoding with
     | None, (Encoded_by_this_build | Stored_bytes) -> None
     | Some (_ : Types.message list), Encoded_by_this_build -> Some proof
     | Some newer, Stored_bytes ->
@@ -1652,7 +1713,8 @@ let with_encoding_of ~confirmed proof =
   match confirmed.proof_encoding, proof.proof_encoding with
   | Encoded_by_this_build, Stored_bytes
     when confirmed.decoded_encoding = Same_as_held
-         && String.equal confirmed.proof_content proof.proof_content ->
+         && String.equal confirmed.proof_content proof.proof_content
+         && confirmed.proof_base.base_messages <= proof.proof_base.base_messages ->
     { proof with proof_encoding = Encoded_by_this_build; decoded_encoding = Same_as_held }
   | (Encoded_by_this_build | Stored_bytes), (Encoded_by_this_build | Stored_bytes) -> proof
 ;;
@@ -1726,8 +1788,15 @@ let plan_onto ~read_object ~onto ?(absent = []) proof boundary (cp : Checkpoint_
   else (
     let messages = Array.of_list cp.messages in
     let length = Array.length messages in
+    (* [proven] counts the checkpoint's messages, which start at the proof's
+       base; the head's positions count from its first message. *)
     let proven = proven_prefix proof messages in
-    match find_onto_start history ~count ~proven with
+    let base = proof.proof_base.base_messages in
+    match
+      if base > 0 && proven = 0
+      then Error Onto_not_at_base
+      else find_onto_start history ~count ~proven:(base + proven)
+    with
     | Error refusal -> refused refusal
     | Ok start ->
       let unencodable result = Result.map_error (fun error -> Onto_unencodable error) result in
@@ -1845,6 +1914,8 @@ let plan_onto ~read_object ~onto ?(absent = []) proof boundary (cp : Checkpoint_
         ; head_bytes = Yojson.Safe.to_string (head_json head)
         ; head
         ; content
-        ; written = proof_of ~content ~chain ~encoding:proof.proof_encoding ~decoded_encoding messages
+        ; written =
+            proof_of ~content ~chain ~encoding:proof.proof_encoding ~decoded_encoding
+              ~base:proof.proof_base messages
         })
 ;;

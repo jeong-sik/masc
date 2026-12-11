@@ -25,6 +25,7 @@ let full_plan_reason_label = function
   | No_stored_head -> "no_stored_head"
   | No_proof -> "no_proof"
   | Onto_refused Objects.Onto_not_proven -> "not_proven"
+  | Onto_refused Objects.Onto_not_at_base -> "not_at_base"
   | Onto_refused Objects.Onto_objects_absent -> "objects_absent"
   | Onto_refused (Objects.Onto_rewrites_closed_turns _) -> "rewrites_closed_turns"
   | Onto_unencodable -> "unencodable"

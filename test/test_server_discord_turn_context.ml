@@ -203,10 +203,13 @@ let test_location_names_thread_and_server () =
 (* RFC a-slack-app-is-one-keepers-agent §3.8: a Slack turn shows the message
    ts, the id keeper_surface_react takes, without asking Slack for anything. *)
 let test_a_slack_turn_names_its_message_ts () =
+  (* The continuation and the surface name the same thread: the payload
+     refuses a Slack operation whose two thread_ts differ. *)
+  let thread_ts = "1712345678.000001" in
   let source =
     Result.bind
       (Keeper_continuation_channel.slack_direct_message ~direct_messages_team_id:"T123"
-         ~team_id:(Some "T123") ~channel_id:"D777" ~thread_ts:None ~user_id:"U1")
+         ~team_id:(Some "T123") ~channel_id:"D777" ~thread_ts:(Some thread_ts) ~user_id:"U1")
       (fun continuation_channel ->
          Masc.Keeper_chat_operation_payload.source_to_json ~submitted_by:"slack-user"
            ~thread_id:("keeper:" ^ "haneul") ~continuation_channel
@@ -215,7 +218,7 @@ let test_a_slack_turn_names_its_message_ts () =
                 { team_id = Some "T123"
                 ; channel_id = "D777"
                 ; channel_name = None
-                ; thread_ts = Some "1712345678.000001"
+                ; thread_ts = Some thread_ts
                 })
            ~channel:"slack" ~channel_user_id:"U1" ~channel_user_name:"민수"
            ~channel_workspace_id:"T123" ~conversation_id:None

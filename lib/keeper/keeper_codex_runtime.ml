@@ -416,6 +416,7 @@ type forgotten_thread_delete =
 let delete_forgotten_threads_after_turn ~keeper_name ~clock ~cwd ~account config = function
   | [] -> ()
   | thread_ids ->
+    let named = String.concat ", " thread_ids in
     (* A delete that raises only leaves its threads on disk; it must not fail
        the server's root switch. Its app-server gets no TERM grace: nothing
        waits on it, and server shutdown cancels the root switch with a reason
@@ -430,8 +431,8 @@ let delete_forgotten_threads_after_turn ~keeper_name ~clock ~cwd ~account config
       | () -> ()
       | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
       | exception exn ->
-        Log.Keeper.warn ~keeper_name "Codex thread delete for %d thread(s) raised: %s"
-          (List.length thread_ids) (Printexc.to_string exn)
+        Log.Keeper.warn ~keeper_name "Codex thread delete for %s raised: %s" named
+          (Printexc.to_string exn)
     in
     let fork_on_root_switch () =
       match Eio_context.get_owner_root_switch_opt () with
@@ -444,12 +445,11 @@ let delete_forgotten_threads_after_turn ~keeper_name ~clock ~cwd ~account config
      | Forked_on_root_switch -> ()
      | No_owner_root_switch ->
        Log.Keeper.warn ~keeper_name
-         "Codex thread delete for %d thread(s) not started: no server root switch"
-         (List.length thread_ids)
+         "Codex thread delete for %s not started: no server root switch" named
      | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
      | exception exn ->
-       Log.Keeper.warn ~keeper_name "Codex thread delete for %d thread(s) not started: %s"
-         (List.length thread_ids) (Printexc.to_string exn))
+       Log.Keeper.warn ~keeper_name "Codex thread delete for %s not started: %s" named
+         (Printexc.to_string exn))
 ;;
 
 (* The newest request: the context it occupied, in the inclusive convention

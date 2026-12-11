@@ -391,7 +391,7 @@ let reach_of_handler : runtime_handler -> Keeper_tool_reach.t option = function
   (* The target is in the input: a surface is the local chat store, or
      Discord, Slack or a webhook. *)
   | Tool_surface_read | Tool_surface_post -> None
-  (* A reaction and a new thread go to Discord. *)
+  (* A reaction goes to Discord or Slack, a new thread to Discord. *)
   | Tool_surface_react | Tool_surface_start_thread -> Some Keeper_tool_reach.Network
   (* Tools of one handler that reach different places: voice speak goes to a
      configured TTS service or the host, voice agent reads config; keeper job

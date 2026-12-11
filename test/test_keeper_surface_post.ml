@@ -1214,6 +1214,10 @@ let test_slack_reaction_reaches_bound_channels_and_the_turns_dm () =
   let base_path = Filename.temp_dir "surface-react-slack-" "" in
   Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some base_path)
   @@ fun () ->
+  Masc_test_deps.with_process_env "MASC_SLACK_BINDING_STORE_PATH" None
+  @@ fun () ->
+  Masc_test_deps.with_process_env "MASC_SLACK_BINDING_AUDIT_PATH" None
+  @@ fun () ->
   Masc_test_deps.with_process_env "SLACK_BOT_TOKEN" (Some "")
   @@ fun () ->
   Eio_main.run @@ fun env ->
@@ -1336,7 +1340,7 @@ let test_slack_reaction_reaches_bound_channels_and_the_turns_dm () =
          | Ok reaction -> reaction
          | Error detail -> fail detail
        in
-       refused "an approved DM reaction reaches the connector" ~reason:"SLACK_BOT_TOKEN is unset"
+       refused "an approved DM reaction reaches the connector" ~reason:"no Slack bot token"
          (Masc.Keeper_tool_in_process_runtime.replay_connector_reaction_with_outcome ~config ~meta
             ~continuation_channel:dm_turn approved);
        expect "unbind the direct-messages row"

@@ -179,7 +179,8 @@ A 가 DM 으로 한 말은 Keeper 의 기억과 대화 기록에 남고, B 와 �
 
 `keeper_surface_react` 가 `surface` 로 커넥터를 고른다(`discord`, `slack`). Slack 은 `reactions.add` 를 부른다.
 
-- 본문은 JSON `{channel, timestamp, name}` 이다. `timestamp` 는 메시지의 `ts` 이고, `keeper_surface_read` 가 메시지 ID 로 주는 값이다.
+- 본문은 JSON `{channel, timestamp, name}` 이다. `timestamp` 는 메시지의 `ts` 다.
+- Keeper 는 그 `ts` 를 두 곳에서 본다. Slack 턴의 채널 맥락은 Discord 처럼 `channel_id`·`thread_ts`·`message_id` 를 보여 준다. `keeper_surface_read` 에서는 `external_message_id` 다. 그 결과의 `ts` 필드는 masc 가 행을 저장한 시각이라 쓰면 안 된다.
 - `name` 은 `thumbsup` 같은 이름이다. 피부색은 `thumbsup::skin-tone-2` 처럼 붙인다. 메시지 글에 보이는 `:thumbsup:` 은 콜론을 떼고 보낸다. 이름이 있는지는 Slack 이 판정한다(`invalid_name`).
 - 바인딩은 글쓰기와 같다. 연결된 채널, 그리고 이 턴이 온 DM 에만 단다(§3.1). 승인을 기다린 뒤에는 바인딩을 다시 읽는다.
 - `already_reacted` 는 성공으로 본다. 반응이 이미 달려 있다는 뜻이기 때문이다.

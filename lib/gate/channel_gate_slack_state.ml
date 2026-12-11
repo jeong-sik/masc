@@ -458,7 +458,9 @@ type reaction_error =
 
 let pp_reaction_error fmt = function
   | Reaction_missing_token ->
-    Format.fprintf fmt "SLACK_BOT_TOKEN is unset or empty"
+    Format.fprintf fmt
+      "no Slack bot token: SLACK_BOT_TOKEN is unset or empty, or the Slack \
+       connector is disabled"
   | Reaction_failed error -> Slack_rest_client.pp_add_reaction_error fmt error
 
 let add_reaction ?clock ~channel_id ~timestamp ~name () =

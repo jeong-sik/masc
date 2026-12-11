@@ -489,6 +489,10 @@ let reaction_name_of_string value =
   let is_space = function ' ' | '\t' | '\n' | '\r' -> true | _ -> false in
   if String.equal name "" then
     Error "emoji must name a Slack emoji, such as thumbsup"
+  else if name.[0] = ':' || name.[String.length name - 1] = ':' then
+    Error
+      (Printf.sprintf
+         "emoji %S is not one Slack emoji name, such as thumbsup" value)
   else if String.exists is_space name then
     Error
       (Printf.sprintf
@@ -502,14 +506,16 @@ type reaction_outcome =
   | Reaction_already_present
 
 type add_reaction_error =
-  | Rate_limited of { retry_after_sec : float }
+  | Rate_limited of { retry_after_sec : float option }
   | Server_error of { error : string }
   | Rejected of { error : string }
   | Transport of error
 
 let pp_add_reaction_error fmt = function
-  | Rate_limited { retry_after_sec } ->
+  | Rate_limited { retry_after_sec = Some retry_after_sec } ->
     Format.fprintf fmt "slack api: ratelimited, retry after %.0fs" retry_after_sec
+  | Rate_limited { retry_after_sec = None } ->
+    Format.fprintf fmt "slack api: ratelimited, no Retry-After given"
   | Server_error { error } ->
     Format.fprintf fmt "slack api: %s (Slack may have applied part of the call)" error
   | Rejected { error } -> Format.fprintf fmt "slack api: %s" error
@@ -542,17 +548,12 @@ let retry_after_sec headers =
     headers
 
 let parse_add_reaction_response (response : Masc_http_client.response) =
-  let http_status () =
-    Transport (Http_status { code = response.status; body = response.body })
+  let rate_limited () =
+    Rate_limited { retry_after_sec = retry_after_sec response.headers }
   in
-  let rate_limited ~otherwise =
-    match retry_after_sec response.headers with
-    | Some retry_after_sec -> Rate_limited { retry_after_sec }
-    | None -> otherwise
-  in
-  if response.status = http_too_many_requests then
-    Error (rate_limited ~otherwise:(http_status ()))
-  else if response.status < 200 || response.status >= 300 then Error (http_status ())
+  if response.status = http_too_many_requests then Error (rate_limited ())
+  else if response.status < 200 || response.status >= 300 then
+    Error (Transport (Http_status { code = response.status; body = response.body }))
   else
     match parse_json_safe response.body with
     | Error msg ->
@@ -565,8 +566,7 @@ let parse_add_reaction_response (response : Masc_http_client.response) =
        with
        | Some true, _ -> Ok Reaction_added
        | (Some false | None), Some "already_reacted" -> Ok Reaction_already_present
-       | (Some false | None), Some ("ratelimited" as error) ->
-         Error (rate_limited ~otherwise:(Rejected { error }))
+       | (Some false | None), Some "ratelimited" -> Error (rate_limited ())
        | (Some false | None), Some (("fatal_error" | "internal_error") as error) ->
          Error (Server_error { error })
        | (Some false | None), Some error -> Error (Rejected { error })
@@ -585,7 +585,7 @@ let add_reaction ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     | Ok response -> parse_add_reaction_response response
   in
   match send () with
-  | Error (Rate_limited { retry_after_sec } as limited) ->
+  | Error (Rate_limited { retry_after_sec = Some retry_after_sec } as limited) ->
     (match clock with
      | Some clock when retry_after_sec <= default_http_timeout_sec ->
        (* Slack named the wait and applied nothing. A resend that lands on a
@@ -594,4 +594,7 @@ let add_reaction ?clock ?(timeout_sec = default_http_timeout_sec) ~token
        Eio.Time.sleep clock retry_after_sec;
        send ()
      | Some _ | None -> Error limited)
-  | (Ok _ | Error (Server_error _ | Rejected _ | Transport _)) as result -> result
+  | ( Ok _
+    | Error
+        (Rate_limited { retry_after_sec = None } | Server_error _ | Rejected _ | Transport _) )
+    as result -> result

@@ -142,5 +142,6 @@ val add_reaction :
   name:Slack_rest_client.reaction_name ->
   unit ->
   (Slack_rest_client.reaction_outcome, reaction_error) result
-(** {!Slack_rest_client.add_reaction} with the bot token read from
-    [SLACK_BOT_TOKEN] at call time. *)
+(** {!Slack_rest_client.add_reaction} with the bot token read at call time.
+    [Reaction_missing_token] also covers a disabled Slack connector, which
+    has no token to give. *)

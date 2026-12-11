@@ -90,7 +90,10 @@ val load :
   keeper_name:string ->
   Keeper_chat_operation_payload.decoded_source ->
   t option
-(** [None] for a source that is not a Discord message. *)
+(** [None] for a source that is neither a Discord nor a Slack message. A
+    Slack source reads nothing back: its location names the channel, the
+    thread and the message ts, the ids [keeper_surface_post] and
+    [keeper_surface_react] take. *)
 
 (** What a turn quotes from the passive rows of its conversation
     ({!Keeper_passive_context}). *)

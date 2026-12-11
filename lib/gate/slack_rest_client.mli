@@ -239,8 +239,8 @@ type reaction_name
 
 val reaction_name_of_string : string -> (reaction_name, string) result
 (** Takes the documented name, or the [:name:] form a Slack message shows, and
-    keeps the name between the colons. Refuses an empty name and one with
-    whitespace. Whether a name exists is Slack's call: it answers
+    keeps the name between the colons. Refuses an empty name, one that still
+    starts or ends with a colon, and one with whitespace. Whether a name exists is Slack's call: it answers
     [invalid_name]. *)
 
 val reaction_name_to_string : reaction_name -> string
@@ -252,9 +252,9 @@ type reaction_outcome =
           on the message. *)
 
 type add_reaction_error =
-  | Rate_limited of { retry_after_sec : float }
-      (** HTTP 429, or [ratelimited], with the [Retry-After] header Slack
-          sends with it. Nothing was applied. *)
+  | Rate_limited of { retry_after_sec : float option }
+      (** HTTP 429 or [ratelimited]; [retry_after_sec] is the [Retry-After]
+          header Slack sends with it. Nothing was applied. *)
   | Server_error of { error : string }
       (** [fatal_error] or [internal_error]: Slack says the call may have been
           partly applied. *)

@@ -24,9 +24,11 @@ name = "message_id"
 type = "string"
 required = true
 description = """
-The message to react to: message_id from the turn's channel context or from \
-keeper_surface_read. On Slack this is the message's ts, such as \
-1712345678.123456."""
+The message to react to. Discord: message_id from the turn's channel \
+context, or from keeper_surface_read. Slack: the message's ts, such as \
+1712345678.123456 — message_id in the turn's channel context, or \
+external_message_id from keeper_surface_read (its ts field is when MASC \
+stored the row, not the Slack message)."""
 
 [[params]]
 name = "emoji"

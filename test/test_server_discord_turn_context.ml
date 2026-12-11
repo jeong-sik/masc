@@ -200,6 +200,49 @@ let test_location_names_thread_and_server () =
        ~message_id:None)
 ;;
 
+(* RFC a-slack-app-is-one-keepers-agent §3.8: a Slack turn shows the message
+   ts, the id keeper_surface_react takes, without asking Slack for anything. *)
+let test_a_slack_turn_names_its_message_ts () =
+  let source =
+    Result.bind
+      (Keeper_continuation_channel.slack_direct_message ~direct_messages_team_id:"T123"
+         ~team_id:(Some "T123") ~channel_id:"D777" ~thread_ts:None ~user_id:"U1")
+      (fun continuation_channel ->
+         Masc.Keeper_chat_operation_payload.source_to_json ~submitted_by:"slack-user"
+           ~thread_id:("keeper:" ^ "haneul") ~continuation_channel
+           ~surface:
+             (Masc.Surface_ref.Slack
+                { team_id = Some "T123"
+                ; channel_id = "D777"
+                ; channel_name = None
+                ; thread_ts = Some "1712345678.000001"
+                })
+           ~channel:"slack" ~channel_user_id:"U1" ~channel_user_name:"민수"
+           ~channel_workspace_id:"T123" ~conversation_id:None
+           ~external_message_id:(Some "1712345678.000100") ~workspace_id:(Some "T123")
+           ~extra_mentions:[] ~sender_keeper:None
+           ~user_row_origin:Masc.Keeper_chat_store.Needs_append)
+    |> Fun.flip Result.bind Masc.Keeper_chat_operation_payload.source_of_json
+  in
+  match source with
+  | Error detail -> fail detail
+  | Ok source ->
+    Eio_main.run @@ fun env ->
+    (match
+       Context.load ~base_path:(Filename.get_temp_dir_name ()) ~clock:(Eio.Stdenv.clock env)
+         ~keeper_name:"haneul" source
+     with
+     | None -> fail "a Slack turn has no location"
+     | Some context ->
+       check (list (pair string string)) "Slack location"
+         [ "channel_id", "D777"
+         ; "thread_ts", "1712345678.000001"
+         ; "message_id", "1712345678.000100"
+         ]
+         context.location;
+       check bool "nothing is read back from Slack" true (Option.is_none context.message))
+;;
+
 module Store = Masc.Keeper_chat_store
 
 let keeper_name = "haneul"
@@ -1024,6 +1067,9 @@ let () =
             test_a_conversation_without_passive_rows_is_left_alone
         ] )
     ; ( "location"
-      , [ test_case "thread and direct message" `Quick test_location_names_thread_and_server ] )
+      , [ test_case "thread and direct message" `Quick test_location_names_thread_and_server
+        ; test_case "a Slack turn names its message ts" `Quick
+            test_a_slack_turn_names_its_message_ts
+        ] )
     ]
 ;;

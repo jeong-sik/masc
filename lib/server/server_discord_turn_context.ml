@@ -437,8 +437,22 @@ let load
                    ~message_id ))
             source.external_message_id
       }
+  | Surface_ref.Slack { team_id = _; channel_id; channel_name; thread_ts } ->
+    (* A Slack message needs no read back: its ts is the message id that
+       keeper_surface_react takes and thread_ts the thread a post can join. *)
+    let optional key = function
+      | None -> []
+      | Some value -> [ key, value ]
+    in
+    Some
+      { location =
+          [ "channel_id", channel_id ]
+          @ optional "channel_name" channel_name
+          @ optional "thread_ts" thread_ts
+          @ optional "message_id" source.external_message_id
+      ; message = None
+      }
   | Surface_ref.Dashboard _
-  | Surface_ref.Slack _
   | Surface_ref.Webhook _
   | Surface_ref.Agent
   | Surface_ref.Broadcast

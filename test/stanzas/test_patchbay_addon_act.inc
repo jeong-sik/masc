@@ -5,5 +5,5 @@
  (name test_patchbay_addon_act)
  (modules test_patchbay_addon_act)
  (libraries goal_measure_fixture masc.goal_measure masc_test_deps masc.patchbay
-  masc.patchbay_stage masc.patchbay_addon masc.patchbay_fusion masc.fusion_core masc.server mcp_protocol digestif eio eio_main gluten httpun
+  masc.patchbay_stage masc.patchbay_task_input masc.patchbay_addon masc.patchbay_fusion masc.fusion_core masc.server mcp_protocol digestif eio eio_main gluten httpun
   bigstringaf tls ptime yojson unix))

@@ -673,7 +673,7 @@ let webhook_url = "https://receiver.example.test/events"
 let webhook_label = "compose-deliver"
 let fixture_key = "isolated outbound fixture signing key"
 
-let webhook_declaration ?(sources = "[]") ?keeper ?(destination = webhook_url) ~enabled () =
+let webhook_declaration ?keeper ?(destination = webhook_url) ~enabled () =
   let identity = match keeper with None -> {|{ kind="installation" }|}
     | Some keeper -> Printf.sprintf {|{ kind="keeper", keeper="%s" }|} keeper in
   Printf.sprintf {|id="composer"
@@ -682,7 +682,7 @@ run_id="desk"
 operator_authority=true
 manifest_path="../../package.toml"
 [binding]
-sources=%s
+sources=[]
 [[webhooks]]
 id="%s"
 protocol="masc_v1"
@@ -691,13 +691,10 @@ action_id="compose"
 destination="%s"
 secret_name="signing"
 identity=%s
-|} enabled sources webhook_label destination identity
+|} enabled webhook_label destination identity
 
-let install_secret ?keeper root key =
-  let directory = match keeper with
-    | None -> Filename.concat root ".masc/secrets/lane-webhooks"
-    | Some keeper_name ->
-        Filename.concat (Keeper_secret_projection.secret_root ~base_path:root ~keeper_name) "files/webhooks" in
+let install_secret root key =
+  let directory = Filename.concat root ".masc/secrets/lane-webhooks" in
   let path = List.fold_left Filename.concat directory ["composer"; webhook_label; "signing"] in
   write path key;
   Unix.chmod path 0o600
@@ -798,16 +795,79 @@ let test_webhook_confirmed_recovery () =
       | Ok _ | Error (Runtime.Request_rejected _ | Runtime.Runtime_failed _) ->
           fail "generic Act accepted or misclassified a forged native delivery ID"))
 
-let with_person_connection ~keeper ~personal_key ~source root f =
-    Masc_test_rbac_fixture.with_fixture ~base_path:root (fun accounts ->
-      Masc_test_rbac_fixture.create_person_keeper accounts ~owner:accounts.worker_user_id
-        ~keeper_id:"webhook-owner" ~engine_name:keeper;
-      install_secret ~keeper root personal_key;
-      install_secret root "different installation fixture key";
-      Fusion_run_registry.register_running (Fusion_run_registry.global ()) ~run_id:source ~keeper
-        ~preset:"default" ~roster:Fusion_types.preset_roster ~topology:Fusion_types.Simple ~started_at:1.;
-      Fun.protect ~finally:(fun () ->
-        Fusion_run_registry.mark_completed (Fusion_run_registry.global ()) ~run_id:source ~outcome:Succeeded) f)
+let provision_owner_connection accounts ~root ~keeper ~key =
+  let path = "/api/v1/keepers/" ^ keeper ^ "/webhook-credentials" in
+  let declaration = Filename.concat root ".masc/config/lane-addons/composer.toml" in
+  let source_revision = Fs_compat.load_file declaration |> AC.sha256_hex in
+  let body = Yojson.Safe.to_string (obj ["installation_id",str "composer";"binding_id",str webhook_label;
+    "expected_source_revision",str source_revision;"key",str key]) in
+  let previous = Server_auth.For_testing.snapshot_server_state () in
+  Fun.protect ~finally:(fun () -> Server_auth.For_testing.restore_server_state previous) (fun () ->
+    Server_auth.For_testing.restore_server_state (Some (Mcp_server.For_testing.create_state ~base_path:root));
+    let sw = Option.get (Eio_context.get_switch_opt ()) and clock = Option.get (Eio_context.get_clock_opt ()) in
+    let router = Server_routes_http_routes_keepers.add_routes ~sw ~clock (Http_server_eio.Router.create ()) in
+    let authority = match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
+      | Ok authority -> authority | Error `Malformed -> fail "invalid local request authority" in
+    Server_request_authority.with_current authority (fun () ->
+      let headers = Masc_test_rbac_fixture.worker_headers ~unsafe:true accounts
+        |> List.map (fun (name,value) -> name ^ ": " ^ value ^ "\r\n") |> String.concat "" in
+      let raw = Printf.sprintf "POST %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n%sContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
+        path headers (String.length body) body in
+      let client = Httpun.Server_connection.create (fun reqd ->
+        Http_server_eio.Router.dispatch router (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd)) in
+      let input = Bigstringaf.of_string ~off:0 ~len:(String.length raw) raw in
+      ignore (Httpun.Server_connection.read_eof client input ~off:0 ~len:(Bigstringaf.length input));
+      let bytes = Buffer.create 128 in
+      let rec collect () = match Httpun.Server_connection.next_write_operation client with
+        | `Write vectors ->
+            let written = List.fold_left (fun size (v : Bigstringaf.t Httpun.IOVec.t) ->
+              Buffer.add_string bytes (Bigstringaf.substring v.buffer ~off:v.off ~len:v.len);
+              size + v.len) 0 vectors in
+            Httpun.Server_connection.report_write_result client (`Ok written);
+            collect ()
+        | `Yield | `Close _ -> () in
+      collect ();
+      let status = match String.split_on_char ' ' (Buffer.contents bytes) with
+        | _version :: status :: _ -> int_of_string status
+        | _ -> fail "owner provisioning route did not return HTTP" in
+      check int "the owner's authenticated POST provisioned the exact connection" 200 status))
+
+let with_person_connection ~keeper ~personal_key root f =
+  Masc_test_rbac_fixture.with_fixture ~base_path:root (fun accounts ->
+    Masc_test_rbac_fixture.create_person_keeper accounts ~owner:accounts.worker_user_id
+      ~keeper_id:"webhook-owner" ~engine_name:keeper;
+    install_secret root "different installation fixture key";
+    provision_owner_connection accounts ~root ~keeper ~key:personal_key;
+    f ())
+
+let submit_committed_task config =
+  let actor = "task-author" in
+  let task_id = Workspace.add_task_with_result ~created_by:actor config
+    ~title:"A real Task reaches the personal webhook" ~priority:2 ~description:"local fixture"
+    |> Result.map_error Workspace.add_task_error_to_string |> unwrap
+    |> fun added -> added.Workspace.task_id in
+  let moved result = result |> Result.map_error Masc_domain.masc_error_to_string |> unwrap |> ignore in
+  moved (Workspace_task.claim_task_r config ~agent_name:actor ~task_id ~auto_start:true ());
+  (* Observe the original writer's post-primary callback. Its normal receiver
+     and the independent outbox/engine acknowledgement still run. *)
+  let previous = Atomic.get Workspace_hooks.prepare_patchbay_task_source_fn in
+  let captured = ref None in
+  let observe workspace observation =
+    Option.map (fun (input,after_commit) ->
+      input, (fun (row : Patchbay_task_input.committed) -> captured := Some row; after_commit row))
+      (previous workspace observation) in
+  Fun.protect ~finally:(fun () -> Atomic.set Workspace_hooks.prepare_patchbay_task_source_fn previous) (fun () ->
+    Atomic.set Workspace_hooks.prepare_patchbay_task_source_fn observe;
+    moved (Workspace_task.transition_task_r config ~agent_name:actor ~task_id
+      ~action:Masc_domain.Submit_for_verification
+      ~prepare_verification_request:(Verification_protocol.create_submit_request ~config)
+      ~notes:"note: isolated webhook acceptance" ()));
+  let row = match !captured with Some row -> row | None -> fail "Task authority retained no submitted row" in
+  let input = row.Patchbay_task_input.input in
+  check string "the committed Task owns the source row" task_id input.task_id;
+  check bool "the primary Task transition was submitted" true (input.work = Patchbay_task_input.Submitted);
+  Patchbay_producer.envelope (Task_moved {event_id=input.event_id;task_id=input.task_id;
+    move=Submitted;goal_ids=input.goal_ids;revision_digest=input.revision_digest;actor=input.actor})
 
 let deliver_committed_goal ~config ~config_root =
   let actor = Goal_event_row.Person "goal-reviewer" in
@@ -859,10 +919,8 @@ let test_tls_receiver_commits_before_lane_acceptance () =
   let destination = ref webhook_url in
   let observed = ref [] in
   let keeper = "tls-outbound-person" and personal_key = "isolated TLS person credential" in
-  let source = "tls-webhook-connection-owner" in
-  let sources = Printf.sprintf {|[{kind="fusion_run",source_id="owner",run_id="%s"}]|} source in
-  let declaration ~enabled = webhook_declaration ~enabled ~keeper ~sources ~destination:!destination () in
-  let with_workspace = with_person_connection ~keeper ~personal_key ~source in
+  let declaration ~enabled = webhook_declaration ~enabled ~keeper ~destination:!destination () in
+  let with_workspace = with_person_connection ~keeper ~personal_key in
   let receiver_path root delivery_id =
     Filename.concat root ("tls-receiver-" ^ AC.sha256_hex delivery_id ^ ".json") in
   let with_runtime ~root ~env ~sw run =
@@ -942,8 +1000,14 @@ let test_tls_receiver_commits_before_lane_acceptance () =
         (payload |> member "connection" |> text "principal_fingerprint");
       check int "Lane retained the real peer's HTTP response" 202
         (Option.get receipt.result |> member "http_status" |> Yojson.Safe.Util.to_int) in
-    let task = submitted ~task:"task-through-tls" ~revision:"network-revision" in
-    let task_delivery_id = fire config task in
+    let task = submit_committed_task config in
+    await clock (fun () -> !observed <> []);
+    let task_delivery_id = match !observed with
+      | [true,bytes] -> text "delivery_id" (Yojson.Safe.from_string bytes)
+      | _ -> fail "the Task did not reach the receiver as one authentic POST" in
+    let chain = match AC.read_receipt ~masc_dir:(Workspace.masc_dir config) ~request_id:task_delivery_id |> unwrap with
+      | Some receipt -> receipt | None -> fail "the externally observed Task ID lacked its native cable receipt" in
+    check string "the committed Task's cable owns that receipt" "submitted-acts" chain.cable_id;
     check_received task_delivery_id task;
     let goal_delivery_id,goal = deliver_committed_goal ~config ~config_root in
     check_received goal_delivery_id goal;
@@ -1051,10 +1115,8 @@ let test_reconcile_adds_and_removes_a_live_webhook_port () =
 
 let test_person_keeper_uses_only_its_bound_connection () =
   let keeper = "outbound-person" and personal_key = "isolated person-only fixture key" in
-  let source = "fixture-webhook-owner-run" in
-  let sources = Printf.sprintf {|[{kind="fusion_run",source_id="owner",run_id="%s"}]|} source in
-  let declaration ~enabled = webhook_declaration ~keeper ~sources ~enabled () in
-  let with_workspace = with_person_connection ~keeper ~personal_key ~source in
+  let declaration ~enabled = webhook_declaration ~keeper ~enabled () in
+  let with_workspace = with_person_connection ~keeper ~personal_key in
   with_webhook ~declaration ~with_workspace (fun ~clock ~config ~config_root:_ ~worker:_ ~declare:_ ->
     with_receiver accepted (fun posts ->
       let envelope = submitted ~task:"task-owned-connection" ~revision:"rev-person" in

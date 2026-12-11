@@ -1,5 +1,6 @@
 /**
- * The rack reads the patchbay again when the server says it changed.
+ * The rack, and the 흐름 rows of the list, read the patchbay again when the
+ * server says it changed.
  *
  * The server announces `workspace_dataset_changed` with dataset `patchbay`
  * after the engine commits a pass that fired, after a patchbay mutation saves
@@ -9,7 +10,7 @@
  * reader takes them from `Query.patchbay`.
  */
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import {
   markViewSynced,
@@ -35,54 +36,83 @@ export function isPatchbayChange(frame: ObserverFrame): boolean {
 }
 
 /**
+ * What a caller with its own reasons to read asks of the reader. Each ask
+ * carries the caller's number for it; a read hands `apply` the highest number
+ * asked before it started, so the caller knows which of its asks it answers.
+ * Both do nothing while the hook is not mounted.
+ */
+export interface PatchbayRereads {
+  /** Asks for a read that starts after this call. While one runs, the next starts when it ends. */
+  readonly ask: (askNumber: number) => void
+  /** Drops the read in flight, if any, and starts one now: a person must not wait on a read that never answers. */
+  readonly restart: (askNumber: number) => void
+}
+
+/**
  * Reads the snapshot again on each patchbay change, and after the observer
  * stream reconnects or reports a gap, since a change may have been missed.
- * One read runs at a time. Changes heard while it runs start one more read
- * when it ends, so a burst costs two reads and the last one sees the last
- * change. A read the session outlived, or one the unmount aborted, is dropped.
- * A read that lands tells the observer this view caught up, as the other
- * views that recover on a reconnect do. A transport answers with a Result and
- * never throws; if one does, the marks are still released, so the next change
- * reads again.
+ * One read runs at a time. Changes and asks heard while it runs start one
+ * more read when it ends, so a burst costs two reads and the last one sees
+ * the last change. A restart does not wait: it drops the read in flight and
+ * starts another. A read the session outlived, one the unmount aborted, or
+ * one a restart replaced, is dropped.
+ * With `marksSynced`, a read that lands tells the observer this view caught
+ * up, as the other views that recover on a reconnect do; a view that draws
+ * more than the patchbay says so itself once all of it is read. A transport
+ * answers with a Result and never throws; if one does, the marks are still
+ * released, so the next change reads again.
  */
 export function usePatchbayLiveReread(
   transport: PatchbayTransport,
-  apply: (result: Result<PatchbaySnapshot, ApiError>) => void,
-): void {
+  apply: (result: Result<PatchbaySnapshot, ApiError>, answered: number) => void,
+  marksSynced = true,
+): PatchbayRereads {
   const applyRef = useRef(apply)
   applyRef.current = apply
+  const rereadsRef = useRef<PatchbayRereads | null>(null)
   useEffect(() => {
     let disposed = false
     let inFlight: AbortController | null = null
     let readAgain = false
-    const readOnce = async (controller: AbortController): Promise<void> => {
-      const epoch = currentSessionEpoch()
-      const result = await transport.loadSnapshot(controller.signal)
-      if (disposed || controller.signal.aborted || !isEpochCurrent(epoch)) return
-      applyRef.current(result)
-      if (result.ok) markViewSynced()
-    }
+    // The highest ask number heard. A read answers every ask heard before it starts.
+    let asked = 0
     const read = async (): Promise<void> => {
+      const controller = new AbortController()
+      inFlight = controller
+      readAgain = false
+      const answers = asked
+      const epoch = currentSessionEpoch()
+      try {
+        const result = await transport.loadSnapshot(controller.signal)
+        if (inFlight !== controller || disposed || controller.signal.aborted || !isEpochCurrent(epoch)) return
+        applyRef.current(result, answers)
+        if (result.ok && marksSynced) markViewSynced()
+      } finally {
+        // A read a restart replaced leaves the marks to the read that replaced it.
+        if (inFlight === controller) {
+          inFlight = null
+          if (readAgain && !disposed) void read()
+        }
+      }
+    }
+    const ask = (askNumber: number) => {
       if (disposed) return
+      asked = Math.max(asked, askNumber)
       if (inFlight !== null) {
         readAgain = true
         return
       }
-      try {
-        do {
-          readAgain = false
-          const controller = new AbortController()
-          inFlight = controller
-          await readOnce(controller)
-        } while (readAgain && !disposed)
-      } finally {
-        inFlight = null
-        readAgain = false
-      }
-    }
-    const readSoon = () => {
       void read()
     }
+    const restart = (askNumber: number) => {
+      if (disposed) return
+      asked = Math.max(asked, askNumber)
+      inFlight?.abort()
+      void read()
+    }
+    const rereads: PatchbayRereads = { ask, restart }
+    rereadsRef.current = rereads
+    const readSoon = () => ask(asked)
     const unsubscribeFrames = subscribeObserverFrames((frame) => {
       if (isPatchbayChange(frame)) readSoon()
     })
@@ -90,10 +120,18 @@ export function usePatchbayLiveReread(
     const unsubscribeResync = subscribeObserverResync(readSoon)
     return () => {
       disposed = true
+      if (rereadsRef.current === rereads) rereadsRef.current = null
       inFlight?.abort()
       unsubscribeFrames()
       unsubscribeReconnect()
       unsubscribeResync()
     }
-  }, [transport])
+  }, [transport, marksSynced])
+  return useMemo(
+    () => ({
+      ask: (askNumber: number) => rereadsRef.current?.ask(askNumber),
+      restart: (askNumber: number) => rereadsRef.current?.restart(askNumber),
+    }),
+    [],
+  )
 }

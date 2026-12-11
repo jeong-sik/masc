@@ -1861,10 +1861,6 @@
   font-weight: 600;
 }
 
-.pb-keeper-card-open {
-  grid-column: 1 / -1;
-}
-
 .pb-keeper-card-inbound {
   display: flex;
   flex-direction: column;

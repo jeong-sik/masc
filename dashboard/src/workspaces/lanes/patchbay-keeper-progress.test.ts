@@ -4,8 +4,6 @@ import { keeperChipTitle, keeperDot } from './patchbay-keeper-progress'
 
 const row = (overrides: Partial<KeeperNow>): KeeperNow => ({
   name: 'ada',
-  laneId: 'l1',
-  laneTitle: '흐름',
   statusKind: 'working',
   statusLabel: '작업 진행',
   tone: 'ok',
@@ -17,14 +15,14 @@ const row = (overrides: Partial<KeeperNow>): KeeperNow => ({
 })
 
 describe('keeperDot', () => {
-  it('follows the list’s rows: a running turn first, then a row that needs a look', () => {
-    expect(keeperDot({ kind: 'rows', rows: [row({ statusKind: 'running', tone: 'info' })] }, 'IDLE')).toBe('busy')
-    expect(keeperDot({ kind: 'rows', rows: [row({ statusKind: 'failing', tone: 'bad' })] }, 'BUSY')).toBe('warn')
-    expect(keeperDot({ kind: 'rows', rows: [row({ statusKind: 'awaiting_verification', tone: 'warn' })] }, null)).toBe('warn')
-    expect(keeperDot({ kind: 'rows', rows: [row({})] }, 'BUSY')).toBe('idle')
+  it('follows the list’s card: a running turn first, then a card that needs a look', () => {
+    expect(keeperDot({ kind: 'row', row: row({ statusKind: 'running', tone: 'info' }) }, 'IDLE')).toBe('busy')
+    expect(keeperDot({ kind: 'row', row: row({ statusKind: 'failing', tone: 'bad' }) }, 'BUSY')).toBe('warn')
+    expect(keeperDot({ kind: 'row', row: row({ statusKind: 'awaiting_verification', tone: 'warn' }) }, null)).toBe('warn')
+    expect(keeperDot({ kind: 'row', row: row({}) }, 'BUSY')).toBe('idle')
   })
 
-  it('says a Keeper the list holds with no row runs no turn, whatever the patchbay last read', () => {
+  it('says a Keeper the list holds with no card runs no turn, whatever the patchbay last read', () => {
     expect(keeperDot({ kind: 'quiet' }, 'BUSY')).toBe('idle')
     expect(keeperDot({ kind: 'quiet' }, null)).toBe('idle')
   })
@@ -40,7 +38,7 @@ describe('keeperDot', () => {
 
 describe('keeperChipTitle', () => {
   it('names what the dot follows', () => {
-    expect(keeperChipTitle('ada', { kind: 'rows', rows: [row({})] }, 'BUSY')).toBe('ada · 작업 진행 · T-1 고치는 중 · 눌러서 자세히 봐요')
+    expect(keeperChipTitle('ada', { kind: 'row', row: row({}) }, 'BUSY')).toBe('ada · 작업 진행 · T-1 고치는 중 · 눌러서 자세히 봐요')
     expect(keeperChipTitle('ada', { kind: 'quiet' }, 'BUSY')).toBe('ada · 진행 중인 턴이 없어요 · 눌러서 자세히 봐요')
     expect(keeperChipTitle('ada', { kind: 'untold' }, 'BUSY')).toBe('ada · 턴이 진행 중이에요 · 눌러서 자세히 봐요')
     expect(keeperChipTitle('ada', { kind: 'unread' }, null)).toBe('ada · 지금 하는 일을 알 수 없어요 · 눌러서 자세히 봐요')

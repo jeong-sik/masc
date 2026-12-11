@@ -6,8 +6,7 @@ import { html } from '../../lib/html'
 import { render, act, fireEvent, waitFor } from '@testing-library/react'
 import { commitLocalUpdate } from 'relay-runtime'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fetchRelayQuery, getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
-import workflowsTabQueryNode, { type WorkflowsTabQuery } from '../../__generated__/WorkflowsTabQuery.graphql'
+import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import {
   acquireViewStream,
   activeViewStreamKey,
@@ -5887,85 +5886,6 @@ describe('workspaces/runtime', () => {
     expect(container.textContent).toContain('next-session-client')
     expect(container.textContent).not.toContain('ended-session-client')
     expect(gqlCallCount).toBe(2)
-  })
-
-  it('ToolsTab MCP clients read again, with no error shown, when another query left the shared store holding only part of an answer', async () => {
-    const clientRow = (id: string, name: string) => ({
-      id,
-      name,
-      agentType: 'mcp',
-      keeperName: null,
-      keeperId: null,
-      status: 'ACTIVE',
-      source: 'AGENT_RECORD',
-      currentTask: null,
-      sessionBoundAt: null,
-      lastSeen: null,
-      capabilities: [],
-    })
-    let toolsReads = 0
-    let releaseSecond!: () => void
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
-      if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
-      if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
-        toolsReads += 1
-        const clients = toolsReads === 1
-          ? [clientRow('ID-A', 'client-a')]
-          : [clientRow('ID-A', 'client-a'), clientRow('ID-C', 'client-c-new')]
-        const body = { data: { mcpClients: { generatedAt: '2026-12-07T11:00:00Z', readFailures: [], clients } } }
-        if (toolsReads === 2) {
-          return new Promise<Response>((resolve) => {
-            releaseSecond = () => resolve(jsonResponse(body))
-          })
-        }
-        return jsonResponse(body)
-      }
-      if (url.startsWith('/graphql') && url.includes('WorkflowsTabQuery')) {
-        // The Lanes read: the same list, each client by id, name and status only.
-        return jsonResponse({
-          data: {
-            planning: { __typename: 'PlanningSnapshot', goals: [] },
-            mcpClients: {
-              readFailures: [],
-              clients: [
-                { id: 'ID-A', name: 'client-a', status: 'BUSY' },
-                { id: 'ID-C', name: 'client-c-new', status: 'ACTIVE' },
-              ],
-            },
-          },
-        })
-      }
-      return jsonResponse({})
-    }) as typeof fetch
-
-    const first = render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
-    openMcpClients(first.container)
-    await waitFor(() => expect(first.container.textContent).toContain('client-a'))
-    first.unmount()
-
-    // Lanes reads while the sub-section is closed and adds a client the sub-section never read.
-    await act(async () => {
-      await fetchRelayQuery<WorkflowsTabQuery>(workflowsTabQueryNode, {}, { environment: getRelayEnvironment() })
-    })
-
-    // Opened within the TTL: the store lists the new client without the fields
-    // the sub-section selects, so it is read again, and until then it waits.
-    const second = render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
-    try {
-      openMcpClients(second.container)
-      await waitFor(() => expect(toolsReads).toBe(2))
-      expect(second.container.querySelector('[data-testid="mcp-clients-error"]')).toBeNull()
-      expect(second.container.querySelector('[data-testid="mcp-clients-loading"]')).not.toBeNull()
-
-      releaseSecond()
-      await waitFor(() => expect(second.container.textContent).toContain('client-c-new'))
-      expect(second.container.querySelector('[data-testid="mcp-clients-error"]')).toBeNull()
-      expect(toolsReads).toBe(2)
-    } finally {
-      second.unmount()
-    }
   })
 
   it('ToolsTab MCP clients read carries the GET timeout the transport applies to every read', async () => {

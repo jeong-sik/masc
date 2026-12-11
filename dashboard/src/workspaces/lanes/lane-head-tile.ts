@@ -90,8 +90,6 @@ export function resolveLaneCoverSrc(cover: string | null | undefined): string | 
 
 export type LaneHeadSize =
   | 'flagship'
-  | 'standard'
-  | 'slim'
   | 'pb-flagship'
   | 'pb-slim'
   | 'thumb'

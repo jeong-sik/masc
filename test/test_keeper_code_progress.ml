@@ -11,7 +11,13 @@ let git ?(name="maker") root args =
     args |> ok
 let with_repo f =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  let previous_eio = Eio_context.snapshot_state () in
+  Eio.Switch.on_release sw (fun () -> Eio_context.restore_state previous_eio);
   Masc_test_deps.init_eio_clock ~sw env;
+  (* The production PR reader runs curl. Its Eio process manager must yield
+     while the loopback provider, on this same loop, handles the request. *)
+  Process_eio.init ~cwd_default:env#cwd ~proc_mgr:env#process_mgr ~clock:env#clock;
+  Eio.Switch.on_release sw Process_eio.reset_for_testing;
   Fs_compat.set_fs env#fs;
   let root = Filename.temp_dir "code-progress-" "" in
   Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree root);
@@ -114,26 +120,29 @@ let test_real_pr_only_provider () = with_repo @@ fun ~sw env root ->
       let* result = Server_repository_pulls.default_http_post ~url:server.base_url ~token:"fixture-only" ~body in
       if result.status <> 200 then Error "fixture provider rejected request"
       else Ok (Yojson.Safe.from_string result.body))} in
-  let before = Server_keeper_code_progress.read ~github (work head) in
+  let read work =
+    let rows = Server_keeper_code_progress.read ~github work |> ok in
+    Ok rows in
+  let before = read (work head) in
   let git_result = observe root (fun () -> published := true) in
-  let after = Server_keeper_code_progress.read ~github (work head) in
+  let after = read (work head) in
   count "PR publication changes no Git content" 0 git_result;
   count "actual provider PR-only response is new external work" 1 (Code.compare_pulls ~work:(work head) ~before ~after);
   check int "two fresh HTTP reads, no stale poll" 2 !requests;
   count "unchanged fresh PR content does not repeat" 0 (Code.compare_pulls ~work:(work head) ~before:after
-    ~after:(Server_keeper_code_progress.read ~github (work head)));
+    ~after:(read (work head)));
   check int "unchanged comparison still made a fresh request" 3 !requests;
   phase := "MERGED";
-  let merged = Server_keeper_code_progress.read ~github (work head) in
+  let merged = read (work head) in
   count "merging a draft is new external work without code changes" 1
     (Code.compare_pulls ~work:(work head) ~before:after ~after:merged);
   phase := "CLOSED";
-  let closed = Server_keeper_code_progress.read ~github (work head) in
+  let closed = read (work head) in
   count "a PR opened and closed between observations is observable" 1
     (Code.compare_pulls ~work:(work head) ~before ~after:closed);
   phase := "OPEN";
   count "reopening a closed PR is a semantic transition" 1
-    (Code.compare_pulls ~work:(work head) ~before:closed ~after:(Server_keeper_code_progress.read ~github (work head)));
+    (Code.compare_pulls ~work:(work head) ~before:closed ~after:(read (work head)));
   let rows = ok after in
   let unrelated = List.map (fun (pull : Code.pull) -> {pull with head_repository_url=Some "https://github.com/other/repo"}) rows in
   let unresolved = Code.compare_pulls ~work:(work head) ~before ~after:(Ok unrelated) in
@@ -142,7 +151,7 @@ let test_real_pr_only_provider () = with_repo @@ fun ~sw env root ->
   let publish_head () =
     advertised_head := git_value "HEAD";
     advertised_tree := git_value "HEAD^{tree}";
-    Server_keeper_code_progress.read ~github (work !advertised_head) in
+    read (work !advertised_head) in
   ignore (git root ["commit";"--amend";"-m";"message only, same tree"]);
   let amended = publish_head () in
   check bool "the provider identifies a different exact commit" true (!advertised_head <> head);
@@ -199,6 +208,10 @@ let install_publication_fixture ~sw ~net ~clock ~base_path ~repository =
   (fun () -> published_at := Some (Masc_domain.iso8601_of_unix_seconds (Time_compat.now ())))
 
 let test_subscribed_tool output () = with_repo @@ fun ~sw env base_path ->
+  Masc_test_rbac_fixture.with_fixture ~base_path
+    ~operator_keepers:["maker";"reviewer";"downstream";"idle-observer"] @@ fun accounts ->
+  Masc_test_deps.with_process_env "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" (Some "true") @@ fun () ->
+  Masc_test_deps.with_process_env "MASC_CONFIG_DIR" (Some accounts.config_dir) @@ fun () ->
   let config = Workspace.default_config base_path in
   ignore (Workspace.init config ~agent_name:None);
   let meta = Masc_test_deps.meta_of_json_fixture
@@ -225,10 +238,16 @@ let test_subscribed_tool output () = with_repo @@ fun ~sw env base_path ->
   Fs_compat.save_file (Filename.concat groups "builders.toml")
     "[group]\nname=\"Builders\"\ndescription=\"\"\ninstructions=\"\"\ngoals=[]\n";
   Fs_compat.save_file (Filename.concat keepers "maker.toml")
-    "[keeper]\nname=\"maker\"\ngroup=\"builders\"\ninstructions=\"fixture\"\n";
+    "[keeper]\nname=\"maker\"\ngroup=\"builders\"\ninstructions=\"fixture\"\nsandbox_profile=\"docker\"\nsandbox_image=\"base\"\n";
   if Option.is_some publish then
     Fs_compat.save_file (Filename.concat keepers "reviewer.toml")
-      "[keeper]\nname=\"reviewer\"\ninstructions=\"Review the recorded PR\"\n";
+      "[keeper]\nname=\"reviewer\"\ninstructions=\"Review the recorded PR\"\nsandbox_profile=\"docker\"\nsandbox_image=\"base\"\n";
+  (* A normal Keeper turn starts from the effective declared profile, and
+     the tool sampler re-reads that same authority before attributing work. *)
+  let meta = match Keeper_meta_store.read_effective_meta_presence config "maker" |> ok with
+    | Keeper_meta_store.Meta_present meta -> meta
+    | Meta_absent -> fail "source Keeper is absent before tool execution"
+    | Meta_not_current detail -> fail detail in
   let patches = Filename.concat config_root "patches" in
   Fs_compat.mkdir_p patches;
   Fs_compat.save_file (Filename.concat patches "code-tool.toml")

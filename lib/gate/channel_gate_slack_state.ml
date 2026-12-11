@@ -176,6 +176,9 @@ type status = {
   binding_store_path : string;
   audit_path : string;
   binding_read : (binding list, string) result;
+  direct_messages_read :
+    (Channel_gate_connector.direct_messages_row list, string) result;
+  workspace_id : string option;
   recent_audit : Yojson.Safe.t list;
   bot_token_present : bool;
   app_token_present : bool;
@@ -200,11 +203,21 @@ let read_status ~audit_limit =
   (* An unreadable direct-messages file refuses only direct messages that no
      channel row names; channel traffic still flows, so it is named in [error]
      without taking [available] down. *)
-  let direct_messages_error =
+  let direct_messages_read =
     match Channel_gate_slack_dm_binding.read direct_messages_store with
-    | Ok _ -> None
+    | Ok rows ->
+      Ok
+        (List.map
+           (fun (row : Channel_gate_slack_dm_binding.row) ->
+             { Channel_gate_connector.dm_team_id = row.team_id
+             ; dm_keeper_name = row.keeper_name
+             })
+           rows)
     | Error error ->
-      Some ("direct messages: " ^ Store.binding_store_error_to_string error)
+      Error ("direct messages: " ^ Store.binding_store_error_to_string error)
+  in
+  let direct_messages_error =
+    match direct_messages_read with Ok _ -> None | Error error -> Some error
   in
   let credential_error =
     credential_error_of_presence ~app_present ~bot_present
@@ -242,6 +255,8 @@ let read_status ~audit_limit =
     binding_store_path = binding_store_path ();
     audit_path = binding_audit_path ();
     binding_read;
+    direct_messages_read;
+    workspace_id = current_workspace_id ();
     recent_audit;
     bot_token_present = bot_present;
     app_token_present = app_present;
@@ -255,7 +270,8 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
   ; stale = false
   ; error = status.error
   ; binding_read = status.binding_read
-  ; targets = None
+  ; target_rows =
+      Channel_gate_connector.Channel_and_direct_messages_rows status.direct_messages_read
   ; binding_store_path = status.binding_store_path
   ; audit_path = status.audit_path
   ; recent_audit = status.recent_audit
@@ -277,6 +293,10 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
       [ "capabilities", Channel_gate_connector_capability.all_json
       ; "status_source", `String "in_process_gateway"
       ; "bot_user_id", `String (match status.last_ready with Some r -> r.ready_bot_user_id | None -> "")
+        (* The workspace a direct-messages row would name, so a bind form can
+           offer it; [null] until [auth.test] or an event has named one. *)
+      ; ( "workspace_id"
+        , match status.workspace_id with Some id -> `String id | None -> `Null )
       ; "pid", `Int (if status.available then Unix.getpid () else 0)
       ]
   ; descriptor_details = []
@@ -372,11 +392,13 @@ let bind_direct_messages ~team_id ~keeper_name ~actor_name =
   Channel_gate_slack_dm_binding.bind direct_messages_store ~team_id ~keeper_name
     ~actor_name
   |> Result.map_error Store.mutation_error_to_string
+  |> Result.map (fun () -> status_json ())
 
 let unbind_direct_messages ?expected_keeper_name ~team_id ~actor_name () =
   Channel_gate_slack_dm_binding.unbind direct_messages_store ?expected_keeper_name
     ~team_id ~actor_name ()
   |> Result.map_error Store.mutation_error_to_string
+  |> Result.map (fun () -> status_json ())
 
 (* Presence surface. Recomputed per call — no cached state. *)
 let bound_channels ~keeper_name =

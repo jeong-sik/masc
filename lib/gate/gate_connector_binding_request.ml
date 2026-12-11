@@ -6,6 +6,7 @@ type bind_target =
       { target : Binding.target
       ; stance : Binding.stance
       }
+  | Slack_direct_messages of { team_id : string }
 
 type bind =
   { target : bind_target
@@ -15,6 +16,7 @@ type bind =
 type unbind_target =
   | Shared_channel_id of string
   | Discord_target of Binding.target
+  | Slack_direct_messages_team of string
 
 type unbind =
   { subject : unbind_target
@@ -38,39 +40,59 @@ let string_field fields name =
   | Some _ -> Error (name ^ " must be a string")
 ;;
 
-let is_discord connector_id =
-  String.equal connector_id Channel_gate_discord_state.connector_id
+(* What a connector's body may name besides [channel_id] and [keeper_name]. *)
+type body_shape =
+  | Channel_only
+  | Discord_body
+  | Slack_body
+
+let body_shape connector_id =
+  if String.equal connector_id Channel_gate_discord_state.connector_id
+  then Discord_body
+  else if String.equal connector_id Channel_gate_slack_state.connector_id
+  then Slack_body
+  else Channel_only
 ;;
 
-(* The fields only Discord reads. Another connector that is given one by name
-   refuses it, whatever the value. *)
-let refuse_outside_discord ~connector_id ~names fields =
-  match List.find_opt (fun name -> List.mem_assoc name fields) names with
-  | Some name when not (is_discord connector_id) ->
-    Error (name ^ " is only supported by the discord connector")
-  | Some _ | None -> Ok ()
-;;
-
-let target_of_kind ~kind ~id =
-  match kind with
-  | "channel" -> Ok (Binding.Channel id)
-  | "server" -> Ok (Binding.Server id)
-  | _ -> Error "target_kind must be channel or server"
+(* A field the connector does not read is refused by name, whatever its
+   value. [trigger] and [unmentioned] are Discord's stance. *)
+let refuse_unread_fields ~connector_id ~shape fields =
+  let unread =
+    match shape with
+    | Discord_body -> []
+    | Slack_body -> [ "trigger"; "unmentioned" ]
+    | Channel_only -> [ "target_kind"; "target_id"; "trigger"; "unmentioned" ]
+  in
+  match List.find_opt (fun name -> List.mem_assoc name fields) unread with
+  | Some name -> Error (name ^ " is not read by the " ^ connector_id ^ " connector")
+  | None -> Ok ()
 ;;
 
 (* [channel_id], or [target_kind] with [target_id]; never both and never half. *)
-let discord_target fields =
+let target_of_fields ~channel ~of_kind fields =
   let* channel_id = string_field fields "channel_id" in
   let* kind = string_field fields "target_kind" in
   let* id = string_field fields "target_id" in
   match kind, id, channel_id with
   | None, None, None -> Error "channel_id is required"
-  | None, None, Some channel_id -> Ok (Binding.Channel channel_id)
+  | None, None, Some channel_id -> Ok (channel channel_id)
   | None, Some _, _ -> Error "target_kind is required with target_id"
   | Some _, _, Some _ -> Error "channel_id cannot be combined with target_kind"
   | Some _, None, None -> Error "target_id is required"
-  | Some kind, Some id, None -> target_of_kind ~kind ~id
+  | Some kind, Some id, None -> of_kind ~kind ~id
 ;;
+
+let discord_target =
+  target_of_fields
+    ~channel:(fun id -> Binding.Channel id)
+    ~of_kind:(fun ~kind ~id ->
+      match kind with
+      | "channel" -> Ok (Binding.Channel id)
+      | "server" -> Ok (Binding.Server id)
+      | _ -> Error "target_kind must be channel or server")
+;;
+
+let slack_kind_error = "target_kind must be channel or direct_messages"
 
 let stance_of_fields fields =
   let* trigger = string_field fields "trigger" in
@@ -103,45 +125,65 @@ let keeper_name_of fields =
 
 let parse_bind ~connector_id json =
   let* fields = object_fields json in
-  let* () =
-    refuse_outside_discord
-      ~connector_id
-      ~names:[ "target_kind"; "target_id"; "trigger"; "unmentioned" ]
-      fields
-  in
-  if is_discord connector_id
-  then
+  let shape = body_shape connector_id in
+  let* () = refuse_unread_fields ~connector_id ~shape fields in
+  match shape with
+  | Discord_body ->
     let* target = discord_target fields in
     let* stance = stance_of_fields fields in
     let* keeper_name = keeper_name_of fields in
     Ok { target = Discord_row { target; stance }; keeper_name }
-  else
+  | Slack_body ->
+    let* target =
+      target_of_fields
+        ~channel:(fun id -> Shared_channel id)
+        ~of_kind:(fun ~kind ~id ->
+          match kind with
+          | "channel" -> Ok (Shared_channel id)
+          | "direct_messages" -> Ok (Slack_direct_messages { team_id = id })
+          | _ -> Error slack_kind_error)
+        fields
+    in
+    let* keeper_name = keeper_name_of fields in
+    Ok { target; keeper_name }
+  | Channel_only ->
     let* channel_id = string_field fields "channel_id" in
-    match channel_id with
-    | None -> Error "channel_id is required"
-    | Some channel_id ->
-      let* keeper_name = keeper_name_of fields in
-      Ok { target = Shared_channel channel_id; keeper_name }
+    (match channel_id with
+     | None -> Error "channel_id is required"
+     | Some channel_id ->
+       let* keeper_name = keeper_name_of fields in
+       Ok { target = Shared_channel channel_id; keeper_name })
 ;;
 
 let parse_unbind ~connector_id json =
   let* fields = object_fields json in
-  let* () =
-    refuse_outside_discord ~connector_id ~names:[ "target_kind"; "target_id" ] fields
-  in
+  let shape = body_shape connector_id in
   let* () =
     match List.find_opt (fun name -> List.mem_assoc name fields) [ "trigger"; "unmentioned" ] with
     | Some name -> Error (name ^ " is not part of an unbind")
     | None -> Ok ()
   in
+  let* () = refuse_unread_fields ~connector_id ~shape fields in
   let* expected_keeper_name = string_field fields "keeper_name" in
-  if is_discord connector_id
-  then
+  match shape with
+  | Discord_body ->
     let* target = discord_target fields in
     Ok { subject = Discord_target target; expected_keeper_name }
-  else
+  | Slack_body ->
+    let* subject =
+      target_of_fields
+        ~channel:(fun id -> Shared_channel_id id)
+        ~of_kind:(fun ~kind ~id ->
+          match kind with
+          | "channel" -> Ok (Shared_channel_id id)
+          | "direct_messages" -> Ok (Slack_direct_messages_team id)
+          | _ -> Error slack_kind_error)
+        fields
+    in
+    Ok { subject; expected_keeper_name }
+  | Channel_only ->
     let* channel_id = string_field fields "channel_id" in
-    match channel_id with
-    | None -> Error "channel_id is required"
-    | Some channel_id -> Ok { subject = Shared_channel_id channel_id; expected_keeper_name }
+    (match channel_id with
+     | None -> Error "channel_id is required"
+     | Some channel_id -> Ok { subject = Shared_channel_id channel_id; expected_keeper_name })
 ;;

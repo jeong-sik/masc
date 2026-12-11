@@ -773,16 +773,31 @@ let submit_event ?deliver ?team_id ?user_directory ?bot_user_id ingress
   | Gw.Agent_session_stopped { channel_id; thread_ts; event_ts; team_id = event_team_id } ->
     stop_agent_session ~base_dir ~channel_id ~thread_ts ~pressed_at:event_ts
       ~event_team_id
-  | Gw.Feedback_given { feedback; channel_id; message_ts } ->
+  | Gw.Feedback_given { feedback; channel_id; message_ts; team_id = event_team_id } ->
     (* Counted, not stored: only operator metrics read a rating (RFC
-       a-slack-app-is-one-keepers-agent §3.5). *)
-    Slack_observability.record_feedback feedback;
-    Log.Server.info "Slack feedback keeper=%s turn=%s rating=%s channel=%s message=%s"
-      feedback.keeper_name
-      (Ids.Turn_ref.to_string feedback.turn)
-      (Slack_feedback.rating_label feedback.rating)
-      channel_id message_ts;
-    Ok (Gw.Intentionally_ignored Gw.Observational_event)
+       a-slack-app-is-one-keepers-agent §3.5). A bot can post buttons with
+       any value, so a rating counts only for the Keeper the channel belongs
+       to, found the way a session stop finds it. *)
+    (match State.resolve_session_keeper_result ~channel_id ~team_id:event_team_id with
+     | Error reason ->
+       let detail = Channel_gate_binding_store.binding_store_error_to_string reason in
+       Log.Server.error "Slack feedback binding unavailable channel=%s: %s" channel_id detail;
+       ingress_refusal detail
+     | Ok None -> Ok (Gw.Intentionally_ignored Gw.Unbound_channel)
+     | Ok (Some resolution)
+       when not (String.equal resolution.State.keeper_name feedback.keeper_name) ->
+       Log.Server.warn
+         "Slack feedback not counted: it names keeper=%s but channel=%s belongs to %s"
+         feedback.keeper_name channel_id resolution.State.keeper_name;
+       Ok (Gw.Intentionally_ignored Gw.Observational_event)
+     | Ok (Some _) ->
+       Slack_observability.record_feedback feedback;
+       Log.Server.info "Slack feedback keeper=%s turn=%s rating=%s channel=%s message=%s"
+         feedback.keeper_name
+         (Ids.Turn_ref.to_string feedback.turn)
+         (Slack_feedback.rating_label feedback.rating)
+         channel_id message_ts;
+       Ok (Gw.Intentionally_ignored Gw.Observational_event))
   | Gw.Reaction_added _ | Gw.Ignored_event _ ->
     ignore (accept_event ~resolved_binding:None ~dispatch_for_delivery ~base_dir ~team_id ev);
     Ok (Gw.Intentionally_ignored Gw.Observational_event)

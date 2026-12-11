@@ -83,6 +83,7 @@ type slack_event =
       { feedback : Slack_feedback.t
       ; channel_id : string
       ; message_ts : string
+      ; team_id : string option
       }
   | Ignored_event of string
 
@@ -545,9 +546,9 @@ let decode_events_api_payload ~bot_user_id payload =
   | other -> Ok (Ignored_event other)
 ;;
 
-(* An [interactive] payload. Only a feedback button click is surfaced: the
-   first [feedback_buttons] action of a [block_actions] payload, under the
-   message [container] names. *)
+(* An [interactive] payload. Only a click on masc's feedback buttons is
+   surfaced: the first [feedback_buttons] action with masc's [action_id] in a
+   [block_actions] payload, under the message [container] names. *)
 let decode_interactive_payload payload =
   match string_field "type" payload with
   | "block_actions" ->
@@ -556,7 +557,15 @@ let decode_interactive_payload payload =
       | Some (`List actions) -> actions
       | Some _ | None -> []
     in
-    let is_feedback action = String.equal (string_field "type" action) "feedback_buttons" in
+    let is_feedback action =
+      String.equal (string_field "type" action) "feedback_buttons"
+      && String.equal (string_field "action_id" action) Slack_feedback.action_id
+    in
+    let team_id =
+      match object_field "team" payload with
+      | Ok team -> string_field_opt "id" team
+      | Error _ -> None
+    in
     (match List.find_opt is_feedback actions, object_field "container" payload with
      | None, (Ok _ | Error _) -> Ignored_event "block_actions"
      | Some _, Error e -> Ignored_event ("feedback_buttons " ^ e)
@@ -568,7 +577,7 @@ let decode_interactive_payload payload =
         | Ok feedback ->
           if String.equal channel_id "" || String.equal message_ts "" then
             Ignored_event "feedback_buttons container missing channel_id/message_ts"
-          else Feedback_given { feedback; channel_id; message_ts }))
+          else Feedback_given { feedback; channel_id; message_ts; team_id }))
   | "" -> Ignored_event "interactive payload missing {type}"
   | other -> Ignored_event ("interactive." ^ other)
 ;;

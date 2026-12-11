@@ -67,6 +67,13 @@ let disk_boot_frames = 720
 (* C-BIOS file names, in the order Msx.create wants them: main, logo, sub. *)
 let bios_files = [ "cbios_main_msx2.rom"; "cbios_logo_msx2.rom"; "cbios_sub.rom" ]
 
+(* C-BIOS's MSX-MUSIC ROM. The core mounts it fourth, at slot 3-1 page 1,
+   where software looks for "APRLOPLL" at 0x4018. A BIOS directory may lack
+   it: installs before this file was read hold the three above. *)
+let music_rom_file = "cbios_music.rom"
+
+let bios_file_names = bios_files @ [ music_rom_file ]
+
 let key_of_string s : (key, string) result =
   match String.lowercase_ascii s with
   | "up" -> Ok Msx.Up
@@ -374,15 +381,50 @@ let rec mkdir_p dir =
   end
 ;;
 
-type bios_triple = { main : string; logo : string; sub : string }
+type music_rom = string
+
+type msx_music =
+  | Music_rom of music_rom
+  | No_music_rom
+
+type bios_roms = { main : string; logo : string; sub : string; music : msx_music }
 
 type bios =
-  | Present of bios_triple
+  | Present of bios_roms
   | Absent
 
 type image =
   | Cartridge_file of string
   | Disk_file of string
+
+(* The core takes MSX-MUSIC's ROM as a power of two up to one 16 KB page and
+   raises otherwise (Msx.create_with); a smaller one repeats over the page. *)
+let music_rom_max_bytes = 16384
+
+(* No [cbios_music.rom] is a machine without the ROM, as before the lane read
+   it. A file that is there and that the core would not take is refused,
+   never a machine without it; the core asks nothing of the ROM but its
+   size. A link that points nowhere is there too: it fails the read. *)
+let read_music ~dir =
+  let path = Filename.concat dir music_rom_file in
+  let present =
+    match Unix.lstat path with
+    | (_ : Unix.stats) -> true
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> false
+    | exception Unix.Unix_error _ -> true
+  in
+  if not present then Ok No_music_rom
+  else
+    let* bytes = read_file_result path in
+    let size = String.length bytes in
+    if size > 0 && size <= music_rom_max_bytes && size land (size - 1) = 0
+    then Ok (Music_rom bytes)
+    else
+      Error
+        (Unreadable
+           (Printf.sprintf "%s is %d bytes; an MSX-MUSIC ROM is a power of two up to %d bytes"
+              path size music_rom_max_bytes))
+;;
 
 (* A directory must hold the whole C-BIOS triple -- a missing logo or sub ROM
    used to board as an empty string and the machine booted with a hole in it,
@@ -396,7 +438,8 @@ let read_bios ~dir =
     let* main = read "cbios_main_msx2.rom" in
     let* logo = read "cbios_logo_msx2.rom" in
     let* sub = read "cbios_sub.rom" in
-    Ok { main; logo; sub }
+    let* music = read_music ~dir in
+    Ok { main; logo; sub; music }
 ;;
 
 let load_cart = function
@@ -533,9 +576,9 @@ let seal_sound (r : recorder) ~count =
     clip
 ;;
 
-(* The machine installs from a BIOS (three ROMs, or none for a bare machine)
-   and at most one image. A disk wins over a cartridge in the old call shape;
-   the image type carries only one, so that rule is gone. *)
+(* The machine installs from a BIOS (three or four ROMs, or none for a bare
+   machine) and at most one image. A disk wins over a cartridge in the old
+   call shape; the image type carries only one, so that rule is gone. *)
 let install ~ledger_dir ~roms ~cart_path ~disk_path =
   locked (fun () ->
     (* Read under the lock the load commits under: two loads that serialise
@@ -605,8 +648,14 @@ let load ~ledger_dir ~bios ~image =
   let* () = require_activity () in
   match bios with
   | Absent -> Error (Dependency_unavailable (bios_missing_message image))
-  | Present { main; logo; sub } ->
-    let roms = [ main; logo; sub ] in
+  | Present { main; logo; sub; music } ->
+    (* Msx.create builds MSX-MUSIC in: ports 0x7C/0x7D reach its YM2413 with
+       or without the ROM, and a fourth ROM sits at slot 3-1 page 1. *)
+    let roms =
+      match music with
+      | Music_rom rom -> [ main; logo; sub; rom ]
+      | No_music_rom -> [ main; logo; sub ]
+    in
     (match image with
      | Cartridge_file path -> install ~ledger_dir ~roms ~cart_path:(Some path) ~disk_path:None
      | Disk_file path -> install ~ledger_dir ~roms ~cart_path:None ~disk_path:(Some path))
@@ -988,6 +1037,24 @@ let hex_pairs bytes lo hi =
     (List.init (hi - lo) (fun i -> Printf.sprintf "%02x" (Char.code (Bytes.get bytes (lo + i)))))
 ;;
 
+(* The 64K the Z80 sees. [Msx.mem_read] reads as the Z80 does, side
+   effects included: a read of 0x98E0-0x98FF writes a Konami SCC
+   cartridge's deformation register (ocaml-msx #174), and the disk
+   interface's registers answer reads too. A peek must leave the machine as
+   it was, so it reads a copy restored from the machine's own save state.
+   A core read without the Z80's side effects would let it read the
+   machine itself. *)
+let memory_of st =
+  match Msx.restore ~state:(Msx.serialize st.m) with
+  | Error message -> Error (Unreadable ("cannot copy the machine to read its memory: " ^ message))
+  | Ok copy ->
+    let snap = Bytes.create address_space in
+    for a = 0 to address_space - 1 do
+      Bytes.set snap a (Char.chr (Msx.mem_read copy a))
+    done;
+    Ok snap
+;;
+
 let peek ~address ~length =
   let address = Address.to_int address in
   if length < 1 || length > peek_max_bytes || address + length > address_space then
@@ -997,10 +1064,7 @@ let peek ~address ~length =
             peek_max_bytes length address))
   else
     with_machine (fun st ->
-      let snap = Bytes.create address_space in
-      for a = 0 to address_space - 1 do
-        Bytes.set snap a (Char.chr (Msx.mem_read st.m a))
-      done;
+      let* snap = memory_of st in
       last_peek := Some snap;
       Ok (hex_pairs snap address (address + length)))
 ;;
@@ -1012,18 +1076,17 @@ let ram_diff () =
   | None -> Error (Invalid_request "no snapshot yet: call masc_msx_peek first")
   | Some snap ->
     with_machine (fun st ->
+      let* now = memory_of st in
       let rec go a changes total =
         if a >= address_space || List.length changes >= ram_diff_max_runs then
           { changes = List.rev changes
           ; truncated = a < address_space
           ; changed_bytes = total }
-        else if Char.code (Bytes.get snap a) = Msx.mem_read st.m a then go (a + 1) changes total
+        else if Char.equal (Bytes.get snap a) (Bytes.get now a) then go (a + 1) changes total
         else begin
           (* 하나의 변화 구간: 연속해서 달라진 바이트를 묶는다. *)
           let rec run b =
-            if b >= address_space
-               || Char.code (Bytes.get snap b) = Msx.mem_read st.m b
-            then b
+            if b >= address_space || Char.equal (Bytes.get snap b) (Bytes.get now b) then b
             else run (b + 1)
           in
           let hi = run a in
@@ -1031,10 +1094,7 @@ let ram_diff () =
             { address = a
             ; length = hi - a
             ; from_hex = hex_pairs snap a hi
-            ; to_hex =
-                String.concat ""
-                  (List.init (hi - a) (fun i ->
-                       Printf.sprintf "%02x" (Msx.mem_read st.m (a + i))))
+            ; to_hex = hex_pairs now a hi
             }
           in
           go hi (change :: changes) (total + (hi - a))
@@ -1243,7 +1303,7 @@ let change_disk ~path ~backup_path =
    _build/default/lib/identity/msx_core_identity.ml. The digest covers only
    lib/ top-level (dune plus *.ml/*.mli, by base name), so an additive-only
    core change in a subdirectory keeps the value. *)
-let pinned_core_source_digest = "12b57c3d8eb8dba33f64b936fa9ddf63"
+let pinned_core_source_digest = "8e860f777bd8b574bda51610dd24f7b3"
 
 (* The Git commit [scripts/opam-pin-external-deps.sh] pins as OCAML_MSX_SHA.
    This is the build-time identity of the core a pinned build links, recorded
@@ -1251,7 +1311,7 @@ let pinned_core_source_digest = "12b57c3d8eb8dba33f64b936fa9ddf63"
    still names the exact commit. Bump together with the script and with
    [pinned_core_source_digest]; a SHA bumped alone turns the provenance test
    red naming the new digest. *)
-let pinned_core_commit = "2f79bf492d6bf372d6d07313ed422a8c07d99e56"
+let pinned_core_commit = "024fa834cfc454f7e79b0baa0c72dab08e8f03dc"
 
 (* The exact commit of the linked core, when this build can establish it:
    the pinned commit when the running core's digest matches the pin, else

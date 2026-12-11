@@ -9,7 +9,8 @@ For game-specific prompts and verified local examples, see
 
 Use a separate workspace populated with **copies** of your local media:
 
-- MSX: `.masc/msx/bios/` and `.masc/msx/carts/`.
+- MSX: `.masc/msx/bios/` and `.masc/msx/carts/`. Optionally add `cbios_music.rom`
+  from C-BIOS 0.29a (`roms/cbios_music.rom`, BSD-licensed) to `bios/` to mount MSX-MUSIC.
 - DOS: `.masc/dos/programs/<game>/` containing the executable and game data.
 
 Do not point this at a shared live workspace. Checkpoints and guest writes go

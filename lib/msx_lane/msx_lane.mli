@@ -165,13 +165,28 @@ type loaded = {
   transition : transition;
 }
 
-type bios_triple = { main : string; logo : string; sub : string }
-(** The three C-BIOS ROM images, as bytes: main, logo and sub, in the order
-    the core wants them. *)
+type music_rom
+(** C-BIOS's MSX-MUSIC ROM image, a power of two up to 16 KB as the core
+    takes it. Only {!read_bios} makes one. *)
+
+(** Whether a BIOS directory holds [cbios_music.rom]. *)
+type msx_music =
+  | Music_rom of music_rom
+      (** the machine shows it at slot 3-1 page 1 (0x4000-0x7FFF). Software
+          that looks for MSX-MUSIC reads "APRLOPLL" at 0x4018, which C-BIOS's
+          ROM carries; only the size is checked. *)
+  | No_music_rom
+      (** the directory has no [cbios_music.rom]: slot 3-1 reads 0xFF, as on
+          installs that hold only the three ROMs below. Ports 0x7C/0x7D reach
+          the YM2413 either way. *)
+
+type bios_roms = { main : string; logo : string; sub : string; music : msx_music }
+(** The C-BIOS ROM images, as bytes: main, logo and sub, in the order the
+    core wants them, then MSX-MUSIC's when there is one. *)
 
 (** Whether the C-BIOS is there to boot from. *)
 type bios =
-  | Present of bios_triple
+  | Present of bios_roms
   | Absent  (** none was found in any source *)
 
 type image =
@@ -180,11 +195,20 @@ type image =
       (** a raw .dsk floppy image, into drive A: and booted through the
           warm-up replay *)
 
-val read_bios : dir:string -> (bios_triple, error) result
+val bios_file_names : string list
+(** Every file {!read_bios} reads from a BIOS directory: the three it
+    requires, then [cbios_music.rom]. *)
+
+val read_bios : dir:string -> (bios_roms, error) result
 (** Reads [cbios_main_msx2.rom], [cbios_logo_msx2.rom] and [cbios_sub.rom] from
     [dir]. All three are required: a directory that resolves and misses one is
     [Unreadable] naming the first that is absent -- the caller named [dir], not
-    the files inside it -- never a machine with an empty ROM in it. *)
+    the files inside it -- never a machine with an empty ROM in it.
+
+    [cbios_music.rom] is read when [dir] holds it ([Music_rom]); without it
+    the result is [No_music_rom]. The file comes from C-BIOS 0.29a
+    ([roms/cbios_music.rom], BSD-licensed). One that is there and is not a
+    power of two up to 16 KB is [Unreadable], never a machine without it. *)
 
 val load : ledger_dir:string -> bios:bios -> image:image -> (loaded, error) result
 (** Creates the workspace machine from [image], replacing any previous one. The
@@ -352,7 +376,8 @@ type sound_clip = {
   rate : int;  (** Samples a second: the YM2413's rate, 49716. *)
   pcm : string;  (** Signed 16-bit little-endian mono samples. *)
 }
-(** The PSG and the YM2413's sound between two observations ({!Msx.take_audio}). *)
+(** The machine's sound between two observations ({!Msx.take_audio}): the
+    PSG, the key click, MSX-MUSIC's YM2413 and a cartridge's SCC. *)
 
 val live_with_sound : unit -> (change_mark * frame * sound_clip) option
 (** The current mark, its frame and its sound under one hold of the machine
@@ -423,11 +448,15 @@ val peek : address:Address.t -> length:int -> (string, error) result
 (** Reads [length] (1..{!peek_max_bytes}) bytes starting at [address] as hex
     pairs, and takes a full 64K snapshot of the machine for the next
     {!ram_diff}. The range must end inside the address space. Read-only:
-    writing is the cheat the lane refuses. *)
+    writing is the cheat the lane refuses. It reads a copy of the machine, so
+    a read that changes a chip as the Z80's would (a Konami SCC's
+    deformation register, the disk interface) leaves the machine as it
+    was. *)
 
 val ram_diff : unit -> (ram_diff, error) result
 (** Changes since the last {!peek}: consecutive differing bytes as runs with
-    before/after hex. [Error Invalid_request] before any peek. The snapshot
+    before/after hex, read from a copy of the machine as {!peek} reads.
+    [Error Invalid_request] before any peek. The snapshot
     survives machine swaps — a reload after a peek reads as wholesale change,
     which it is. *)
 

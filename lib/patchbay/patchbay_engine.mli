@@ -147,6 +147,11 @@ val remember_task_output : state -> keeper_name:string -> task_id:string -> revi
 val board_witnesses : state -> Board_work_ref.t list
 val resolve_board_witness : state -> Board_work_ref.t -> confirmed:bool -> state
 val enqueue_source : ?required_board:Board_work_ref.t list -> ?order:source_order -> ?code_turn_ref:string -> state -> now:float -> owner:source_owner -> Patchbay_signal.trigger_envelope -> state
+(** [code_turn_ref] associates the observed roots of a code-producing invocation
+    with its durable receiver reservations. A pending or acknowledged delivery
+    counts only for its actual recipient and active cables. The invocation's
+    close and pending source obligations determine the receipt lifetime. *)
+
 val accept_task_input : state -> Patchbay_task_input.committed -> Patchbay_signal.trigger_envelope -> (state, string) result
 val first_source : state -> pending_source option
 val first_ready_source : state -> pending_source option

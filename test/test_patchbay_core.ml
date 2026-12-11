@@ -2012,6 +2012,9 @@ to = "keeper:auditor.in.inbox"
   let ack st rows = List.fold_left (fun st (row:E.pending_delivery) -> E.settle_delivery st ~id:row.id None) st rows in
   let st, first, receivers = route E.empty_state (tool "first") in
   Alcotest.(check (list string)) "a new code revision reaches the shared cable" ["shared"] receivers;
+  let new_revision = {committed with revision_digest="next-tree"} in
+  let _, _, received = route (reopen st) {(tool "next") with causes=new_revision :: admitted} in
+  Alcotest.(check (list string)) "a genuinely different output crosses the shared cable" ["shared"] received;
   let st, _, duplicates = route (reopen st) (tool "same-code-before-ack") in
   Alcotest.(check (list string)) "a pending wake already owns its actual recipient" [] duplicates;
   let st = ack st first |> reopen in
@@ -2020,11 +2023,8 @@ to = "keeper:auditor.in.inbox"
     ["auditor"] receivers;
   let clean = ack st final |> reopen |> E.state_to_yojson in
   let turns = match clean with `Assoc fields -> List.assoc "code_turns" fields | _ -> assert false in
-  Alcotest.(check bool) "the completed invocation releases its receipt map" true (turns = `List []);
-  let new_revision = {committed with revision_digest="next-tree"} in
-  let st, _, received = route st {(tool "next") with causes=new_revision :: admitted} in
-  Alcotest.(check (list string)) "a genuinely different output crosses the shared cable" ["shared"] received;
-  ignore st
+  Alcotest.(check bool) "the completed invocation releases its receipt map" true (turns = `List [])
+
 
 let test_causal_dispatch_one () =
   let patch = must_parse_patch ~id:"workers" {|

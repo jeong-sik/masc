@@ -1891,16 +1891,9 @@ let test_an_uncertain_zone_leaves_the_group_inbox () =
   write_raw (Filename.concat keepers_dir "rev-a.toml")
     "[keeper]\nname = \"rev-a\"\ngroup = \"reviewers\"\ninstructions = \"review\"\n";
   let state_path = Patchbay_runtime.state_file_path ~config_root in
-  write_raw state_path
-    {|{
-        "version": 2,
-        "next_seq": 2,
-        "join_arrivals": [],
-        "sample_hold_digests": [],
-        "turn_feedback_digests": [],
-        "cable_activity": [],
-        "group_rr_cursor": [],
-        "group_inboxes": [
+  let module E = Patchbay_engine in
+  let gid = Result.get_ok (Patchbay_first_class.validate_slug "reviewers") in
+  let inboxes = Yojson.Safe.from_string {|[
           {
             "group_id": "reviewers",
             "items": [
@@ -1922,26 +1915,31 @@ let test_an_uncertain_zone_leaves_the_group_inbox () =
               }
             ]
           }
-        ]
-      }|};
+        ]|} in
+  let fields = E.state_to_yojson E.empty_state |> Yojson.Safe.Util.to_assoc in
+  let state = E.state_of_yojson (`Assoc (("group_inboxes", inboxes) :: ("next_seq", `Int 2)
+      :: (fields |> List.remove_assoc "group_inboxes" |> List.remove_assoc "next_seq"))) |> Result.get_ok in
+  let close = Patchbay_producer.envelope (Keeper_turn_closed {event_id="zone-close";keeper_name="rev-a"}) in
+  let check : E.group_idle_check = {group=gid;keeper="rev-a";close_id=close.event_id} in
+  let state = E.enqueue_idle_check state check ~now:1. ~order:E.Independent_source
+      ~required_board:[] ~required_measurements:[] ~code_turn_ref:None close in
+  write_raw state_path (Yojson.Safe.to_string (E.state_to_yojson state));
   let zone, zone_base = stopped_zone ~root:base_path in
   Runtime_account_access.For_testing.with_published
     (Runtime_account_access.Multi_account
        { zone; base_path = zone_base; now = (fun () -> 1_700_000_600.0) })
     (fun () ->
       Patchbay_runtime.on_keeper_idle ~config ~now:1_700_000_600.0
-        ~keeper_name:"rev-a" ());
+        ~keeper_name:"rev-a" ();
+      Result.get_ok (Patchbay_runtime.retry_pending_deliveries ~config));
   Alcotest.(check int) "no wake is queued" 0 (List.length (read_schedules config));
-  let gid =
-    match Patchbay_first_class.validate_slug "reviewers" with
-    | Ok g -> g
-    | Error e -> Alcotest.fail e
-  in
   let after_state =
     match Patchbay_engine.state_of_yojson (Yojson.Safe.from_string (read_raw state_path)) with
     | Ok st -> st
     | Error e -> Alcotest.fail e
   in
+  Alcotest.(check int) "the original idle check awaits an authoritative owner"
+    1 (List.length (E.pending_idle_checks after_state));
   Alcotest.(check int)
     "the item stays in the group inbox" 1
     (List.length (Patchbay_engine.group_inbox after_state ~group_id:gid))

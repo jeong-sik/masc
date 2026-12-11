@@ -1490,11 +1490,19 @@ let evaluate_pending_idles ~config =
   let rosters,unreadable = load_roster_snapshot ~base_path:config.Workspace.base_path ~config_root in
   let observations = List.filter_map (fun (row:E.pending_source) ->
     Option.map (fun check ->
-        let roster,complete = match Keeper_group_config.load_one ~config_root ~id:check.E.group with
-          | Ok None -> None,true
-          | Error _ -> None,false
-          | Ok (Some _) ->
-            List.find_opt (fun (r:E.group_roster) -> Patchbay_first_class.equal_slug r.group_id check.group) rosters,unreadable=[] in
+        let roster, complete =
+          match Runtime_account_access.engine_keeper_admission check.E.keeper with
+          | Runtime_account_access.Authz_uncertain -> None, false
+          | Owner_disabled _ | Unregistered_keeper -> None, true
+          | Registered_operator_keeper | Active_person_keeper _ ->
+              (match Keeper_group_config.load_one ~config_root ~id:check.group with
+               | Ok None -> None, true
+               | Error _ -> None, false
+               | Ok (Some _) ->
+                   List.find_opt (fun (r : E.group_roster) ->
+                       Patchbay_first_class.equal_slug r.group_id check.group) rosters,
+                   unreadable = [])
+        in
         row,roster,complete) row.idle_check) checks in
   let* due = change_delivery ~config_root (fun state ->
     List.fold_left (fun (st,deliveries) ((row:E.pending_source),roster,complete) ->

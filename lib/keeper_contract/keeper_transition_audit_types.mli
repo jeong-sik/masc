@@ -24,6 +24,9 @@ type completed_turn_outcome =
   | Turn_deferred
   | Turn_rested
   | Turn_failed
+  | Turn_cancelled
+      (** Stopped on purpose before it ended: server shutdown or an operator
+          interrupt. Not a failure of the turn. *)
 
 type turn_wake =
   | Proactive_tick

@@ -1373,6 +1373,7 @@ let run_keeper_cycle
             error)
      | exception e ->
        let backtrace = Printexc.get_raw_backtrace () in
-       finish_observation (Some Keeper_transition_audit.Turn_failed);
+       finish_observation
+         (Some (Keeper_transition_audit.completed_turn_outcome_of_raised e));
        Printexc.raise_with_backtrace e backtrace)
 ;;

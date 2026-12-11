@@ -972,9 +972,9 @@ let on_keeper_turn_started ~(config : Workspace.config) ~keeper_name ~turn =
         Some
           (String.concat "\n" (carry_block_heading :: List.map snd lines)) )
 
-(* Only a turn that did its work consumes what it carried. A rested, deferred
-   or failed turn, and a turn with no outcome, hand the receipts to the next
-   turn (stages RFC §7.7). *)
+(* Only a turn that did its work consumes what it carried. A rested, deferred,
+   failed or cancelled turn, and a turn with no outcome, hand the receipts to
+   the next turn (stages RFC §7.7). *)
 let carry_consumed_by
     (outcome : Keeper_transition_audit.completed_turn_outcome option) =
   match outcome with
@@ -982,7 +982,8 @@ let carry_consumed_by
   | Some
       ( Keeper_transition_audit.Turn_deferred
       | Keeper_transition_audit.Turn_rested
-      | Keeper_transition_audit.Turn_failed )
+      | Keeper_transition_audit.Turn_failed
+      | Keeper_transition_audit.Turn_cancelled )
   | None -> false
 
 (* Marks the receipts [carried] names consumed at [now]. Receipts recorded

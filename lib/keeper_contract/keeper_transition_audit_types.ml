@@ -51,6 +51,7 @@ type completed_turn_outcome =
   | Turn_deferred
   | Turn_rested
   | Turn_failed
+  | Turn_cancelled
 
 type turn_wake =
   | Proactive_tick
@@ -100,6 +101,7 @@ let completed_turn_outcome_to_json = function
   | Turn_deferred -> `String "deferred"
   | Turn_rested -> `String "rested"
   | Turn_failed -> `String "failed"
+  | Turn_cancelled -> `String "cancelled"
 ;;
 
 let completed_turn_outcome_of_json = function
@@ -107,6 +109,7 @@ let completed_turn_outcome_of_json = function
   | `String "deferred" -> Some Turn_deferred
   | `String "rested" -> Some Turn_rested
   | `String "failed" -> Some Turn_failed
+  | `String "cancelled" -> Some Turn_cancelled
   | _ -> None
 ;;
 

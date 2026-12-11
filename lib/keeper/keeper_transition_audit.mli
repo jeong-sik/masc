@@ -13,6 +13,13 @@ include module type of struct
   include Keeper_transition_audit_types
 end
 
+(** The outcome of a turn whose body raised. [Turn_cancelled] when the raise
+    is a deliberate stop the owner or operator made (shutdown's
+    [Keeper_owner_signals.Stop_active_child] or an operator interrupt, also
+    inside Eio wrappers); [Turn_failed] for anything else, including a
+    cancellation whose cause is unknown. *)
+val completed_turn_outcome_of_raised : exn -> completed_turn_outcome
+
 (** {1 In-memory Ring Buffer} *)
 
 (** Record a transition in the per-keeper ring buffer (last 50). *)

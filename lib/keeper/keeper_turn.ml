@@ -1425,7 +1425,7 @@ let run_keeper_invocation_turn_admitted
     result
   | exception exn ->
     let backtrace = Printexc.get_raw_backtrace () in
-    finish Keeper_transition_audit.Turn_failed;
+    finish (Keeper_transition_audit.completed_turn_outcome_of_raised exn);
     Printexc.raise_with_backtrace exn backtrace
 ;;
 

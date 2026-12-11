@@ -405,11 +405,11 @@ let group_out_options : intake_option list =
     opt FC.Out_task_submitted "작업 제출 (task_submitted)";
     opt FC.Out_task_created "작업 생성 (task_created)";
     opt FC.Out_verdict_approved "검증 승인 (verdict_approved)";
-    opt FC.Out_verdict_rejected "검증 거절 (verdict_rejected)";
-    opt FC.Out_artifact_published "산출물 발행 (artifact_published)";
+    opt FC.Out_verdict_rejected "검증 반려 (verdict_rejected)";
+    opt FC.Out_artifact_published "산출물 완료 (artifact_published)";
     opt FC.Out_turn_closed "턴 종료 (turn_closed)";
     opt FC.Out_group_all_idle "전원 대기 (all_idle)";
-    opt FC.Out_stalled "정체 탈출 (stalled)";
+    opt FC.Out_stalled "정체 (stalled)";
   ]
 
 let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
@@ -425,9 +425,9 @@ let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
           opt FC.Out_task_submitted "작업 제출 (task_submitted)";
           opt FC.Out_task_created "작업 생성 (task_created)";
           opt FC.Out_verdict_approved "검증 승인 (verdict_approved)";
-          opt FC.Out_verdict_rejected "검증 거절 (verdict_rejected)";
-          opt FC.Out_artifact_published "산출물 발행 (artifact_published)";
-          opt FC.Out_stalled "정체 탈출 (stalled)";
+          opt FC.Out_verdict_rejected "검증 반려 (verdict_rejected)";
+          opt FC.Out_artifact_published "산출물 완료 (artifact_published)";
+          opt FC.Out_stalled "정체 (stalled)";
         ]
   | FC.Mod_group _ -> group_out_options
   | FC.Mod_goal _ ->
@@ -446,15 +446,15 @@ let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
       [
         opt FC.Out_task_submitted "작업 제출 (task_submitted)";
         opt FC.Out_task_created "작업 생성 (task_created)";
-        opt FC.Out_task_claimed "담당 수락 (task_claimed)";
+        opt FC.Out_task_claimed "작업 맡음 (task_claimed)";
         opt FC.Out_task_started "작업 시작 (task_started)";
         opt FC.Out_task_done "작업 완료 (task_done)";
         opt FC.Out_task_cancelled "작업 취소 (task_cancelled)";
       ]
   | FC.Mod_verifier ->
       [
-        opt FC.Out_verdict_approved "승인 (verdict_approved)";
-        opt FC.Out_verdict_rejected "거절 (verdict_rejected)";
+        opt FC.Out_verdict_approved "검증 승인 (verdict_approved)";
+        opt FC.Out_verdict_rejected "검증 반려 (verdict_rejected)";
       ]
   | FC.Mod_fusion _ ->
       if for_splice then
@@ -504,7 +504,7 @@ let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
         opt FC.Out_tool_called "호출 시작 (called)";
       ]
   | FC.Mod_artifacts ->
-      [ opt FC.Out_artifact_published "산출물 발행 (artifact_published)" ]
+      [ opt FC.Out_artifact_published "산출물 완료 (artifact_published)" ]
   | FC.Mod_candle ->
       [ opt FC.Out_candle_payout_recorded "보상 지급 (payout_recorded)" ]
   | FC.Mod_utility uid -> (
@@ -559,7 +559,7 @@ let candidate_in_options (ctx : patch_context) (addr : FC.module_addr) =
         {
           options =
             [
-              { key = "dispatch_one"; label = "빈 담당 1명 (dispatch_one)" };
+              { key = "dispatch_one"; label = "쉬는 Keeper 1명 (dispatch_one)" };
               { key = "route_owner"; label = "원 작성자 (route_owner)" };
               { key = "broadcast"; label = "그룹 전체 (broadcast)" };
               { key = "quorum"; label = "k명 합동 (quorum:k)" };
@@ -1272,7 +1272,7 @@ let template_identity_questions (ctx : patch_context) (tpl : module_template) =
       [
         {
           field_id = "keeper_name";
-          prompt_ko = "연결할 키퍼 이름";
+          prompt_ko = "연결할 Keeper 이름";
           required = true;
           kind =
             Q_ident { placeholder = "keeper-name"; suggestions = ctx.known_keepers };
@@ -1472,7 +1472,7 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
                 [
                   {
                     field_id = "in_port";
-                    prompt_ko = "스플라이스 입력(In) 포트 선택";
+                    prompt_ko = "스플라이스 받음 잭 선택";
                     required = true;
                     kind = Q_select_one { options; default_key };
                   };
@@ -1522,7 +1522,7 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
           [
             {
               field_id = "out_port";
-              prompt_ko = "기존 하류로 이어질 출력(Out) 포트 선택";
+              prompt_ko = "기존 하류로 이어질 내보냄 잭 선택";
               required = true;
               kind = Q_select_one { options = out_opts; default_key };
             };
@@ -1560,14 +1560,14 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
             [
               {
                 field_id = "in_port";
-                prompt_ko = "그룹 분배 입력(In) 포트 선택";
+                prompt_ko = "그룹 분배 받음 잭 선택";
                 required = true;
                 kind =
                   Q_select_one
                     {
                       options =
                         [
-                          { key = "dispatch_one"; label = "빈 담당 1명 (dispatch_one)" };
+                          { key = "dispatch_one"; label = "쉬는 Keeper 1명 (dispatch_one)" };
                           { key = "route_owner"; label = "원 작성자 (route_owner)" };
                           { key = "broadcast"; label = "그룹 전체 (broadcast)" };
                           { key = "quorum"; label = "k명 합동 (quorum:k)" };
@@ -1583,7 +1583,7 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
               };
               {
                 field_id = "out_port";
-                prompt_ko = "기존 하류로 이어질 출력(Out) 포트 선택";
+                prompt_ko = "기존 하류로 이어질 내보냄 잭 선택";
                 required = true;
                 kind =
                   Q_select_one
@@ -1616,7 +1616,7 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
             [
               {
                 field_id = "in_port";
-                prompt_ko = "스플라이스 입력(In) 포트 (refresh 또는 act:<action_id>)";
+                prompt_ko = "스플라이스 받음 잭 (refresh 또는 act:<action_id>)";
                 required = false;
                 kind =
                   Q_ident
@@ -1625,7 +1625,7 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
               {
                 field_id = "out_port";
                 prompt_ko =
-                  "기존 하류로 이어질 출력(Out) 포트 (all, <output_id>, action_completed:<id>)";
+                  "기존 하류로 이어질 내보냄 잭 (all, <output_id>, action_completed:<id>)";
                 required = true;
                 kind = Q_ident { placeholder = "all"; suggestions = [ "all" ] };
               };
@@ -1700,7 +1700,7 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
                 [
                   {
                     field_id = "in_port";
-                    prompt_ko = "수신 입력(In) 포트 선택";
+                    prompt_ko = "받음 잭 선택";
                     required = true;
                     kind = Q_select_one { options; default_key };
                   };
@@ -1757,7 +1757,7 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
           [
             {
               field_id = "out_port";
-              prompt_ko = "발신 출력(Out) 포트 선택";
+              prompt_ko = "내보냄 잭 선택";
               required = true;
               kind = Q_select_one { options = opts; default_key };
             };
@@ -1798,7 +1798,7 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
           [
             {
               field_id = "out_port";
-              prompt_ko = "발신 출력(Out) 포트 선택";
+              prompt_ko = "내보냄 잭 선택";
               required = true;
               kind = Q_select_one { options = opts; default_key };
             };
@@ -1814,7 +1814,7 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
                 [
                   {
                     field_id = "in_port";
-                    prompt_ko = "수신 입력(In) 포트 선택";
+                    prompt_ko = "받음 잭 선택";
                     required = true;
                     kind = Q_select_one { options; default_key };
                   };

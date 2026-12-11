@@ -827,10 +827,10 @@ let test_an_answer_without_tools_is_one_stream () =
     (stream_calls_of_run [ said 0 "Hello."; reply_details "Hello."; run_finished ])
 
 (* Slack takes 12,000 markdown characters in one stream; masc counts them
-   in bytes. *)
+   in codepoints. *)
 let test_an_answer_past_the_markdown_limit_goes_on_in_the_thread () =
   let head = String.make 12_000 'a' in
-  check (list string) "the first 12,000 bytes stream, the rest follows"
+  check (list string) "the first 12,000 characters stream, the rest follows"
     [ "start: text " ^ head; "stop s1 active: "; "send blocks: tail" ]
     (stream_calls_of_run [ reply_details (head ^ "tail"); run_finished ])
 

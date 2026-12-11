@@ -256,7 +256,7 @@ let test_durable_obligation_and_atomic_discharge () = with_repo @@ fun ~sw _env 
     keeper_name="maker";turn_ref="turn-fixed";began_at=10.;ended_at=11.;
     baseline_unknown=[];git=[];pulls=[]} in
   let source : Patchbay_code_obligation.t = {descriptor;status=Waiting_on_source [Source_unreadable "reader offline"]} in
-  let closed : Patchbay_runtime.closed_turn = {observed_at=11.;event;required_task=Some 1} in
+  let closed : Patchbay_runtime.closed_turn = {observed_at=11.;event;required_task=Some 1;required_board=[]} in
   Patchbay_runtime.park_code_source ~config closed source |> runtime_ok;
   let response = Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~query:"{ patchbay { codeSourceHolds { eventId turnRef keeperName state reasons } } }" () in

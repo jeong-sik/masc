@@ -292,6 +292,7 @@ val state_of_yojson : Yojson.Safe.t -> (state, string) result
 type pending_code_source = {
   source_event_id : string;
   required_task : int option;
+  required_board : Board_work_ref.t list;
   observed_at : float;
   envelope : Patchbay_signal.trigger_envelope;
   source : Patchbay_code_obligation.t;

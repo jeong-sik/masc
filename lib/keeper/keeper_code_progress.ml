@@ -393,15 +393,15 @@ let resolution comparison =
       then Patchbay_runtime.Code_waiting reasons
       else Patchbay_runtime.Code_unattestable reasons
 let report error = Log.Keeper.warn "code source state unavailable: %s" (Patchbay_runtime.emit_error_to_string error)
-let admit ~config closed =
-  match Patchbay_runtime.admit_turn_closure ~config closed with
+let admit ~config ?code_turn_ref closed =
+  match Patchbay_runtime.admit_turn_closure ~config ?code_turn_ref closed with
   | Ok () -> Patchbay_runtime.Closure_admitted
   | Error error -> report error; Patchbay_runtime.Closure_awaiting_source
 let close_turn_unlocked ~config observation (closed:Patchbay_runtime.closed_turn) =
   match observation with
   | None -> admit ~config closed
   | Some observation when Patchbay_runtime.turn_has_committed_progress observation.started ->
-    admit ~config {closed with event={closed.event with
+    admit ~config ~code_turn_ref:observation.descriptor.turn_ref {closed with event={closed.event with
       causes=Patchbay_signal.merge_causal_roots (closed.event.causes @ observation.emitted)}}
   | Some observation ->
     let closed = {closed with event={closed.event with
@@ -409,8 +409,8 @@ let close_turn_unlocked ~config observation (closed:Patchbay_runtime.closed_turn
     let descriptor = freeze_end_safe observation in
     let comparison = evaluate_safe ~config descriptor in
     match resolution comparison with
-    | Patchbay_runtime.Code_proven_empty -> admit ~config closed
-    | Code_produced causes -> admit ~config {closed with event={closed.event with causes=Patchbay_signal.merge_causal_roots (closed.event.causes @ causes)}}
+    | Patchbay_runtime.Code_proven_empty -> admit ~config ~code_turn_ref:observation.descriptor.turn_ref closed
+    | Code_produced causes -> admit ~config ~code_turn_ref:observation.descriptor.turn_ref {closed with event={closed.event with causes=Patchbay_signal.merge_causal_roots (closed.event.causes @ causes)}}
     | (Code_waiting reasons | Code_unattestable reasons) as decision ->
       let status = match decision with
         | Code_waiting _ -> D.Waiting_on_source reasons
@@ -425,16 +425,16 @@ let sample_tool_unlocked observation ~observed_at (event:Patchbay_signal.trigger
   if comparison.unresolved=[] then observation.descriptor <- next;
   let event = {event with causes=Patchbay_signal.merge_causal_roots (event.causes @ observation.emitted)} in
   match resolution comparison with
-  | Patchbay_runtime.Code_proven_empty -> Patchbay_runtime.Admit_tool_source event
+  | Patchbay_runtime.Code_proven_empty -> Patchbay_runtime.Admit_code_tool_source {turn_ref=observation.descriptor.turn_ref;event}
   | Code_produced fresh ->
     observation.emitted <- Patchbay_signal.merge_causal_roots (observation.emitted @ fresh);
-    Admit_tool_source {event with causes=Patchbay_signal.merge_causal_roots (event.causes @ fresh)}
+    Admit_code_tool_source {turn_ref=observation.descriptor.turn_ref;event={event with causes=Patchbay_signal.merge_causal_roots (event.causes @ fresh)}}
   | (Code_waiting reasons | Code_unattestable reasons) as decision ->
     let status = match decision with
       | Code_waiting _ -> D.Waiting_on_source reasons
       | Code_unattestable _ -> D.Unattestable reasons
       | Code_proven_empty | Code_produced _ -> D.Unattestable reasons in
-    (match Patchbay_runtime.park_code_source ~config:observation.config {observed_at;event;required_task=Patchbay_runtime.required_task_revision observation.started} {D.descriptor;status} with
+    (match Patchbay_runtime.park_code_source ~config:observation.config {observed_at;event;required_task=Patchbay_runtime.required_task_revision observation.started;required_board=Patchbay_runtime.required_board_work observation.started} {D.descriptor;status} with
      | Ok () -> () | Error error -> report error);
     Tool_source_awaiting_evidence
 

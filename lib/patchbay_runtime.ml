@@ -2079,7 +2079,7 @@ type code_source_resolution =
 let park_code_source ~config closed source =
   change_delivery ~config_root:(config_root_of config) (fun state ->
     let row : Patchbay_engine.pending_code_source = {
-      source_event_id=closed.event.event_id; required_task=closed.required_task; observed_at=closed.observed_at;
+      source_event_id=closed.event.event_id; required_task=closed.required_task; required_board=closed.required_board; observed_at=closed.observed_at;
       envelope=closed.event; source } in
     Patchbay_engine.park_code_source state row, ())
 
@@ -2110,7 +2110,7 @@ let resolve_code_source ~config ~(expected : Patchbay_engine.pending_code_source
         let order = match current.required_task with
           | None -> Patchbay_engine.Independent_source
           | Some revision -> Patchbay_engine.Follows_task revision in
-        Patchbay_engine.enqueue_source ~order ~code_turn_ref:current.source.descriptor.turn_ref
+        Patchbay_engine.enqueue_source ~required_board:current.required_board ~order ~code_turn_ref:current.source.descriptor.turn_ref
           state ~now:current.observed_at ~owner:Owner_in_backlog event,
         Some (current.source.descriptor.keeper_name,event)) in
   match admitted with

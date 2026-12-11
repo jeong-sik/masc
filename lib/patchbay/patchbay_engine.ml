@@ -225,6 +225,7 @@ module Code_map = Map.Make (String)
 type pending_code_source = {
   source_event_id : string;
   required_task : int option;
+  required_board : Board_work_ref.t list;
   observed_at : float;
   envelope : Patchbay_signal.trigger_envelope;
   source : Patchbay_code_obligation.t;
@@ -2542,13 +2543,16 @@ let read_code_turns rows =
 let code_source_to_yojson row =
   `Assoc ["source_event_id",`String row.source_event_id;"observed_at",`Float row.observed_at;
     "required_task",(match row.required_task with None -> `Null | Some revision -> `Int revision);
+    "required_board",`List (List.map Board_work_ref.to_yojson row.required_board);
     "envelope",envelope_to_yojson row.envelope;
     "source",Patchbay_code_obligation.to_yojson row.source]
 
 let code_source_of_yojson raw =
   let ctx = "code_source" in
   let* fields = expect_json_assoc ~ctx raw in
-  let* () = check_allowed_fields ~ctx ~allowed:["source_event_id";"observed_at";"required_task";"envelope";"source"] fields in
+  let* () = check_allowed_fields ~ctx ~allowed:["source_event_id";"observed_at";"required_task";"required_board";"envelope";"source"] fields in
+  let* board_rows = require_list ~ctx fields "required_board" in
+  let* required_board = map_result_indexed (fun _ -> Board_work_ref.of_yojson) board_rows in
   let* required_task_json = require_field ~ctx fields "required_task" in
   let* required_task = match required_task_json with
     | `Null -> Ok None
@@ -2563,7 +2567,7 @@ let code_source_of_yojson raw =
   let* source = Patchbay_code_obligation.of_yojson raw_source in
   if source_event_id = "" || not (String.equal source_event_id envelope.event_id) then
     Error "code_source: event id does not identify its immutable source"
-  else Ok {source_event_id;required_task;observed_at;envelope;source}
+  else Ok {source_event_id;required_task;required_board;observed_at;envelope;source}
 
 let state_to_yojson (st : state) : Yojson.Safe.t =
   let joins =

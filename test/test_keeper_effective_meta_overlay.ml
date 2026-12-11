@@ -255,7 +255,7 @@ let test_keeper_exists_config_answers_typed () =
   let config = Workspace.default_config base in
   ignore (seed_runtime_meta config name : Masc.Keeper_meta_contract.keeper_meta);
   let exists raw =
-    match Status_detail.keeper_exists_config ~config raw with
+    match Store.keeper_exists_config ~config raw with
     | Ok value -> value
     | Error err -> Alcotest.failf "keeper_exists_config failed: %s" err
   in

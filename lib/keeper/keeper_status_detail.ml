@@ -41,10 +41,6 @@ type status_options =
 
 let normalize_status_name = String.trim
 
-let status_name_lookup_candidates raw_name =
-  let trimmed = normalize_status_name raw_name in
-  if String.equal trimmed "" then [] else [ trimmed ]
-
 let status_argument_fields = function
   | `Assoc fields ->
       let rec collect seen = function
@@ -241,29 +237,11 @@ let apply_tail_order order items =
   | Newest_first -> List.rev items
 
 (* ctx-free body for keeper_dispatch_ref path. *)
-(* Existence, answered by the same candidate spellings and the same
-   effective-meta read the status resolver uses — but as a typed bool, so
-   callers stop deriving it by substring-matching "keeper not found" in a
-   rendered status error. *)
-let keeper_exists_config ~(config : Workspace.config) raw_name =
-  let candidates =
-    status_name_lookup_candidates raw_name |> List.filter validate_name
-  in
-  let rec loop = function
-    | [] -> Ok false
-    | candidate :: rest ->
-        (match read_effective_meta_resolved config candidate with
-         | Error e -> Error e
-         | Ok (Some _) -> Ok true
-         | Ok None -> loop rest)
-  in
-  loop candidates
-
 let resolve_status_target_config ~(config : Workspace.config) ~(agent_name : string) fields =
   let open Result.Syntax in
   let* requested_name = effective_status_name_config ~agent_name fields in
   let candidates =
-    status_name_lookup_candidates requested_name |> List.filter validate_name
+    Keeper_meta_store.keeper_name_candidates requested_name |> List.filter validate_name
   in
   if candidates = []
   then Error (invalid_name_error requested_name)

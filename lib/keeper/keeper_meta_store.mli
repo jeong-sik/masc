@@ -218,6 +218,18 @@ val read_effective_meta_resolved :
 val read_effective_meta :
   Workspace.config -> string -> (Keeper_meta_contract.keeper_meta option, string) result
 
+(** The spellings a Keeper name is looked up under: the trimmed name, or
+    nothing when it is empty. The status resolver and
+    {!keeper_exists_config} read through this one list. *)
+val keeper_name_candidates : string -> string list
+
+(** Whether a keeper with this (possibly alias-spelled) name exists, using
+    the same candidate spellings and effective-meta read as the status
+    resolver. [Ok false] covers unknown and invalid names; [Error] is a
+    store read failure. *)
+val keeper_exists_config :
+  config:Workspace.config -> string -> (bool, string) result
+
 (** [read_effective_meta] with the presence kept: [Meta_present] carries the
     TOML-overlaid snapshot, and an overlay failure is [Error]. An empty name
     is [Error]. Readers that decide on absence use this, since [Ok None]

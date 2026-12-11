@@ -51,7 +51,7 @@ let bind ~config ~actor_name (module C : Channel_gate_connector.S) json =
   match Request.parse_bind ~connector_id:C.connector_id json with
   | Error message -> Error (Bind_invalid message)
   | Ok request ->
-    (match Keeper_status_detail.keeper_exists_config ~config request.keeper_name with
+    (match Keeper_meta_store.keeper_exists_config ~config request.keeper_name with
      | Error detail -> Error (Bind_keeper_unreadable detail)
      | Ok false -> Error (Bind_unknown_keeper request.keeper_name)
      | Ok true ->

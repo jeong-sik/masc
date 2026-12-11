@@ -420,7 +420,7 @@ let gate_keeper_ctx ?config ~sw ~clock state =
    into 502. Invalid names now read as [Ok false] (404)
    instead of surfacing a resolver error. *)
 let keeper_exists ~config keeper_name =
-  Keeper_status_detail.keeper_exists_config ~config keeper_name
+  Keeper_meta_store.keeper_exists_config ~config keeper_name
 
 let keeper_tool_response ~project ~tool_name (result : Keeper_tool_surface.tool_result option) =
   match result with

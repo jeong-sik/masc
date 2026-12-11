@@ -75,7 +75,7 @@ let default_is_keeper ~config name =
   if Keeper_registry.is_registered ~base_path:config.Workspace.base_path raw then
     true
   else
-    match Keeper_status_detail.keeper_exists_config ~config raw with
+    match Keeper_meta_store.keeper_exists_config ~config raw with
     | Ok exists -> exists
     | Error _ -> Store.is_known_keeper ~base_path:config.Workspace.base_path name
 

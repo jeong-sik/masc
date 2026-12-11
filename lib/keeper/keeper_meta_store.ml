@@ -788,6 +788,29 @@ let read_effective_meta config name
   | Error _ as err -> err
 ;;
 
+let keeper_name_candidates raw_name =
+  match String.trim raw_name with
+  | "" -> []
+  | trimmed -> [ trimmed ]
+;;
+
+(* Existence, answered by the same candidate spellings and the same
+   effective-meta read the status resolver uses — but as a typed bool, so
+   callers stop deriving it by substring-matching "keeper not found" in a
+   rendered status error. It lives here, under the status resolver, so a
+   module the tool runtime reaches can ask it without reaching back up. *)
+let keeper_exists_config ~(config : Workspace.config) raw_name =
+  let rec loop = function
+    | [] -> Ok false
+    | candidate :: rest ->
+      (match read_effective_meta_resolved config candidate with
+       | Error e -> Error e
+       | Ok (Some _) -> Ok true
+       | Ok None -> loop rest)
+  in
+  keeper_name_candidates raw_name |> List.filter Keeper_config.validate_name |> loop
+;;
+
 (* The one place a requested name is refused as blank, so the identity minted
    here is the only one a reader of this presence needs. *)
 let read_effective_meta_presence_named config name

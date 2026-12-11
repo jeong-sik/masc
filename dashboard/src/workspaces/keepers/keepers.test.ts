@@ -27,7 +27,7 @@ import {
   decodeKeeperRoster,
   enqueueKeeperChat,
   fetchKeeperChatHistoryPageApi,
-  fetchKeeperControlToken,
+  fetchKeeperChatControl,
   fetchKeeperSandboxApi,
   fetchKeeperProviderInputApi,
   fetchKeeperTurnRecordsApi,
@@ -187,7 +187,7 @@ describe('Keepers Workspace — Pure Contracts & Parsers', () => {
       keeper: 'code-reviewer-sister',
       message: 'Pivot to tests',
       operationId: 'op-steer-9',
-      mode: { kind: 'steer', controlToken: 'tok-xyz', interruptTargetOperationId: 'exec-running-4' },
+      mode: { kind: 'steer', controlToken: 'tok-xyz', target: { kind: 'operation', operationId: 'exec-running-4' } },
     })
     expect('channel' in steered).toBe(false)
     // The steer targets the RUNNING turn's execution id, never its own request id.
@@ -202,13 +202,27 @@ describe('Keepers Workspace — Pure Contracts & Parsers', () => {
       keeper: 'code-reviewer-sister',
       message: 'Start now',
       operationId: 'op-steer-10',
-      mode: { kind: 'steer', controlToken: 'tok-xyz', interruptTargetOperationId: null },
+      mode: { kind: 'steer', controlToken: 'tok-xyz', target: null },
     })
     // Nothing running: target is null (server treats it as "no exact interrupt target").
     expect(steeredIdle.admission_intent).toEqual({
       kind: 'interactive',
       control_token: 'tok-xyz',
       interrupt_token: null,
+      operation_id: null,
+    })
+
+    const steeredAutonomous = buildChatStreamRequestBody({
+      keeper: 'code-reviewer-sister',
+      message: 'The PR already merged',
+      operationId: 'op-steer-11',
+      mode: { kind: 'steer', controlToken: 'tok-xyz', target: { kind: 'autonomous_turn', interruptToken: 'turn-tok-7' } },
+    })
+    // An autonomous turn is named by the Owner's turn token, never by an operation.
+    expect(steeredAutonomous.admission_intent).toEqual({
+      kind: 'interactive',
+      control_token: 'tok-xyz',
+      interrupt_token: 'turn-tok-7',
       operation_id: null,
     })
 
@@ -1230,13 +1244,92 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }
   })
 
+  // A cached control token keeps a Steer working when the turn read fails, as
+  // it did before the Steer read the turn row. A read that shows the workspace
+  // was replaced still stops the old draft.
+  it.each(['replaced', 'failed'] as const)('Steer with a cached control token when the turn read is %s', async scenario => {
+    let workspace = 'old'
+    let submitting = false
+    let release!: () => void
+    const full = new Promise<void>(resolve => { release = resolve })
+    const requests: string[] = []
+    const writes: Record<string, unknown>[] = []
+    const alpha = makeRosterKeeper({ name: 'alpha', chat_control_token: 'old-token' })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname === '/api/v1/gate/keepers') {
+        requests.push('listing')
+        if (workspace === 'new') await full
+        return Response.json({ observer_instance_id: workspace, keepers: [alpha] })
+      }
+      if (url.pathname === '/api/v1/keepers/turns') {
+        requests.push('turns')
+        if (submitting && scenario === 'failed') return Response.json({}, { status: 503 })
+        const rows = [{ keeper_name: 'alpha', status: 'ok', turn: null, chat_control_token: workspace === 'new' ? 'new-token' : 'old-token' }]
+        return Response.json({ observer_instance_id: workspace, keepers: rows })
+      }
+      if (init?.method === 'POST') {
+        writes.push(JSON.parse(String(init.body)))
+        return new Response(`data: ${JSON.stringify(runFinished())}\n\n`, { headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      if (url.pathname.endsWith('/chat/operations')) return Response.json(queuedOperations())
+      return Response.json({ messages: [], rows: [], has_more: false, next_cursor: null })
+    }))
+    await loadKeeperRoster('manual')
+    const view = render(html`<${KeeperChatTab} keeper=${alpha} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    const input = view.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+    requests.length = 0
+    submitting = true
+    if (scenario === 'replaced') workspace = 'new'
+    fireEvent.input(input, { target: { value: 'intent from old workspace' } })
+    fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
+    try {
+      if (scenario === 'replaced') {
+        await waitFor(() => expect(requests).toEqual(['turns', 'listing']))
+        release()
+        await view.findByText('Keeper 워크스페이스를 확인하지 못했습니다. 대상을 확인한 뒤 다시 보내세요.')
+        expect(writes).toEqual([])
+        expect(input.value).toBe('intent from old workspace')
+      } else {
+        await waitFor(() => expect(writes).toHaveLength(1))
+        expect(writes[0]!.admission_intent).toEqual({
+          kind: 'interactive',
+          control_token: 'old-token',
+          interrupt_token: null,
+          operation_id: null,
+        })
+      }
+    } finally {
+      release()
+      view.unmount()
+    }
+  })
+
   it.each([null, 'scoped'])('binds Steer to its initial listing with turns instance %s', async instance => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({
       ...(instance ? { observer_instance_id: instance } : {}),
       keepers: [{ keeper_name: 'alpha', status: 'ok', turn: null, chat_control_token: 'token' }],
     })))
-    const token = await fetchKeeperControlToken('alpha')
-    expect(token).toEqual(instance ? { ok: false, error: 'workspace_unconfirmed' } : { ok: true, value: 'token' })
+    const token = await fetchKeeperChatControl('alpha')
+    expect(token).toEqual(instance
+      ? { ok: false, error: 'workspace_unconfirmed' }
+      : { ok: true, value: { controlToken: 'token', autonomousTurnToken: null } })
+  })
+
+  it.each([
+    ['autonomous', 'turn-tok-1'],
+    ['chat_operation', null],
+    ['maintenance', null],
+    ['unknown_lane', null],
+  ] as const)('keeps the Steer turn token only for an autonomous turn (lane %s)', async (lane, expected) => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      keepers: [{
+        keeper_name: 'alpha', status: 'ok', chat_control_token: 'token',
+        turn: { lane, interrupt_token: 'turn-tok-1', owner_key: 'k', started_at_unix: 1 },
+      }],
+    })))
+    const control = await fetchKeeperChatControl('alpha')
+    expect(control).toEqual({ ok: true, value: { controlToken: 'token', autonomousTurnToken: expected } })
   })
 
   it('settles the newest workspace observed while the replacement listing is still pending', async () => {
@@ -3417,6 +3510,128 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await act(async () => resolveTurns(Response.json({ keepers: [{ keeper_name: keeper.name, status: 'ok', turn: null }] })))
     await waitFor(() => expect(sent).toEqual(['first request']))
     expect(input.value).toBe('next unsent request')
+  })
+
+  describe('Steer on a running autonomous turn', () => {
+    const AUTO_TOKEN = '0190a3e2-7b1c-4d2e-9f00-123456789abc'
+    const turnsBody = (keeperName: string, lane: string) => ({
+      keepers: [{
+        keeper_name: keeperName, status: 'ok', chat_control_token: 'ctrl-auto',
+        turn: { lane, interrupt_token: AUTO_TOKEN, owner_key: 'k', started_at_unix: 1 },
+      }],
+    })
+
+    it.each([
+      ['autonomous', AUTO_TOKEN],
+      ['chat_operation', null],
+    ] as const)('names the turn token only when the turn row is %s', async (lane, expected) => {
+      const keeper = makeRosterKeeper({ chat_control_token: null })
+      const bodies: Record<string, unknown>[] = []
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), 'http://localhost').pathname
+        if (path === '/api/v1/keepers/turns') return Response.json(turnsBody(keeper.name, lane))
+        if (path === '/api/v1/keepers/chat/stream') {
+          bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+          return Response.json({ error: 'fixture' }, { status: 409 })
+        }
+        return Response.json({ messages: [], operations: [] })
+      }))
+      const view = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+      try {
+        const input = view.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+        fireEvent.input(input, { target: { value: 'The PR already merged' } })
+        fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
+        await waitFor(() => expect(bodies).toHaveLength(1))
+        expect(bodies[0]!.admission_intent).toEqual({
+          kind: 'interactive',
+          control_token: 'ctrl-auto',
+          interrupt_token: expected,
+          operation_id: null,
+        })
+      } finally {
+        view.unmount()
+      }
+    })
+
+    // The incident the RFC starts from: Enter queued a message behind a long
+    // autonomous turn, and a later Steer named only that queued message, which
+    // is not running, so nothing was cut.
+    it('cuts the autonomous turn while this tab\'s own earlier message waits queued', async () => {
+      const keeper = makeRosterKeeper({ chat_control_token: 'ctrl-auto' })
+      const bodies: Record<string, unknown>[] = []
+      let firstStream: ReadableStreamDefaultController<Uint8Array> | null = null
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), 'http://localhost').pathname
+        if (path === '/api/v1/keepers/turns') return Response.json(turnsBody(keeper.name, 'autonomous'))
+        if (path === '/api/v1/keepers/chat/stream') {
+          const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+          bodies.push(body)
+          if (bodies.length === 1) {
+            const frame = `data: ${JSON.stringify(runStarted({ operationId: String(body.request_id), state: 'Queued', queuedCount: 1 }))}\n\n`
+            return new Response(new ReadableStream<Uint8Array>({
+              start: (controller) => {
+                firstStream = controller
+                controller.enqueue(new TextEncoder().encode(frame))
+              },
+            }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+          }
+          return Response.json({ error: 'fixture' }, { status: 409 })
+        }
+        return Response.json({ messages: [], operations: [] })
+      }))
+      const view = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+      try {
+        const input = view.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+        fireEvent.input(input, { target: { value: 'first via Enter' } })
+        fireEvent.keyDown(input, { key: 'Enter' })
+        await waitFor(() => expect(view.container.textContent).toContain('전송 대기'))
+        fireEvent.input(input, { target: { value: 'The PR already merged' } })
+        fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
+        await waitFor(() => expect(bodies).toHaveLength(2))
+        expect(bodies[1]!.admission_intent).toEqual({
+          kind: 'interactive',
+          control_token: 'ctrl-auto',
+          interrupt_token: AUTO_TOKEN,
+          operation_id: null,
+        })
+      } finally {
+        try { (firstStream as ReadableStreamDefaultController<Uint8Array> | null)?.close() } catch { /* already aborted */ }
+        view.unmount()
+      }
+    })
+
+    it('does not send the draft a second time when Enter is pressed during the Steer read', async () => {
+      const keeper = makeRosterKeeper({ chat_control_token: 'ctrl-auto' })
+      const bodies: Record<string, unknown>[] = []
+      let releaseTurns!: () => void
+      const turnsGate = new Promise<void>((resolve) => { releaseTurns = resolve })
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), 'http://localhost').pathname
+        if (path === '/api/v1/keepers/turns') {
+          await turnsGate
+          return Response.json(turnsBody(keeper.name, 'autonomous'))
+        }
+        if (path === '/api/v1/keepers/chat/stream') {
+          bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+          return Response.json({ error: 'fixture' }, { status: 409 })
+        }
+        return Response.json({ messages: [], operations: [] })
+      }))
+      const view = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+      try {
+        const input = view.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+        fireEvent.input(input, { target: { value: 'cut it' } })
+        fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
+        fireEvent.keyDown(input, { key: 'Enter' })
+        await act(async () => releaseTurns())
+        await waitFor(() => expect(bodies).toHaveLength(1))
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+        expect(bodies).toHaveLength(1)
+        expect((bodies[0]!.admission_intent as Record<string, unknown>).interrupt_token).toBe(AUTO_TOKEN)
+      } finally {
+        view.unmount()
+      }
+    })
   })
 
   it('does not send a pending Steer after leaving the Keeper chat', async () => {

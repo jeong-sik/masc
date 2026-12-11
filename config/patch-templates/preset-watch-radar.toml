@@ -1,0 +1,33 @@
+# Role seats: assign real Keepers/groups before enabling this template.
+[patch]
+name = "보드 순찰 · 유휴 갱신 + 정체 에스컬레이션"
+description = "Successful Board-post tool call -> patrol; patrol idle -> feed refresh; patrol stall -> duty leads. This observes tool-post completion, not every Board event."
+enabled = false
+operator_authority = false
+archetype = "pipeline"
+cover = "radar-telemetry"
+
+[[cables]]
+id = "board-to-patrol"
+from = "tool:masc_board_post.out.succeeded"
+to = "group:radar-patrol.in.dispatch_one"
+wake = "at_tick"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "idle-refresh-feed"
+from = "group:radar-patrol.out.all_idle"
+to = "addon:ops/radar-feed.in.refresh"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "patrol-stall-duty"
+from = "group:radar-patrol.out.stalled"
+to = "group:duty-leads.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+

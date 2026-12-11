@@ -1,0 +1,83 @@
+# Role seats: assign real Keepers/groups before enabling this template.
+[patch]
+name = "출판 원고·교열·조판·인쇄"
+description = "Manuscript Task submission -> copy edit and parallel layout notification; submission + verdict on that same manuscript Task -> chief. Layout completion is independent, not a second-subject Join requirement."
+enabled = false
+operator_authority = false
+archetype = "pipeline"
+cover = "publishing-house"
+
+[[utilities]]
+id = "press-join"
+kind = "join"
+slots = ["proof", "draft"]
+
+[[utilities]]
+id = "print-gate"
+kind = "gate"
+gate = "approval_clear"
+
+[[cables]]
+id = "draft-to-proof"
+from = "group:writers-desk.out.task_submitted"
+to = "group:copy-edit.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = true
+
+[[cables]]
+id = "draft-to-layout"
+from = "group:writers-desk.out.task_submitted"
+to = "group:art-layout.in.broadcast"
+wake = "at_tick"
+when = "any"
+exclude_actor = true
+
+[[cables]]
+id = "proof-reject-author"
+from = "group:writers-desk.out.verdict_rejected"
+to = "group:writers-desk.in.route_owner"
+wake = "now"
+when = "any"
+exclude_actor = true
+
+[[cables]]
+id = "proof-ok-join"
+from = "group:writers-desk.out.verdict_approved"
+to = "utility:press-join.in.slot:proof"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "draft-ready-join"
+from = "group:writers-desk.out.task_submitted"
+to = "utility:press-join.in.slot:draft"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "press-to-gate"
+from = "utility:press-join.out.fire"
+to = "utility:print-gate.in.trigger"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "gate-to-chief"
+from = "utility:print-gate.out.fire"
+to = "group:chief-press.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "writer-stall-chief"
+from = "group:writers-desk.out.stalled"
+to = "group:chief-press.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+

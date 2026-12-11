@@ -234,7 +234,16 @@ type post_close_state = {
   summary: string option;
 }
 
+type work_origin = {
+  producer : string;
+  source_turn : Ids.Turn_ref.t;
+  content_revision : string;
+  prior_roots : Patchbay_task_input.causal_root list;
+}
+type work_publication = Provisional_work of work_origin | Confirmed_work of work_origin
+
 type post = {
+  patchbay_work : work_publication option;
   id: Post_id.t;
   author: Agent_id.t;
   title: string;
@@ -264,6 +273,7 @@ type comment_intake =
   | Comment_cap_reached of { cap : int }
 
 type comment = {
+  patchbay_work : work_publication option;
   id: Comment_id.t;
   post_id: Post_id.t;
   parent_id: Comment_id.t option;

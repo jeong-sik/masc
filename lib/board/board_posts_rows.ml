@@ -289,10 +289,10 @@ let render_snapshot ?replacement ~base (table : (string, Board_types.post) Hasht
                 | Some prev, Some { offset; length } when prev == post ->
                   Reuse_slice { key; post; offset; length }
                 | _ ->
-                  let line = Yojson.Safe.to_string (Board_content_json.post_to_yojson post) ^ "\n" in
+                  let line = Yojson.Safe.to_string (Board_content_json.persisted_post_to_yojson post) ^ "\n" in
                   Fresh_line { key; post; line })
              | None ->
-               let line = Yojson.Safe.to_string (Board_content_json.post_to_yojson post) ^ "\n" in
+               let line = Yojson.Safe.to_string (Board_content_json.persisted_post_to_yojson post) ^ "\n" in
                Fresh_line { key; post; line }
            in
            let row_len =

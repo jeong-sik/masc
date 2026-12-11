@@ -1,0 +1,123 @@
+module Board = Masc_board_handlers.Board
+module Work = Masc_board_handlers.Board_work
+module Dispatch = Masc_board_handlers.Board_dispatch
+module Recipient = Masc_board_handlers.Recipient_lookup
+module Engine = Patchbay_engine
+
+let check = Alcotest.(check bool)
+let turn = Ids.Turn_ref.make ~trace_id:"patchbay-board-worker" ~absolute_turn:7
+let prior_root : Patchbay_task_input.causal_root =
+  {root_event_id="admitted-occurrence"; revision_digest="incoming-v1";
+   visits=[{patch_id="patch"; cable_id="wake"; recipient="worker"}]}
+
+let stamp ~author ~content =
+  let json = `List (List.map (fun s -> `String s) content) in
+  let revision = Agent_core_sha256.(digest_string (Yojson.Safe.to_string json) |> to_hex) in
+  Some {Board_types.producer=author; source_turn=turn; content_revision=revision; prior_roots=[prior_root]}
+
+let require = function Ok x -> x | Error e -> failwith (Board.show_board_error e)
+let store base =
+  let store = Board.create_store ~base_path:base () in
+  require (Board.initialize_store store); store
+
+let post s content = match Board.create_post s ~lookup:Recipient.none_declared ~author:"worker"
+  ~content ~post_kind:Board.Human_post ~ttl_hours:0 () with
+  | Ok p -> p | Error e -> failwith (Board.Post_publication_failure.to_string e)
+let comment s (p : Board.post) body =
+  Board.add_comment s ~reader:Masc_board_handlers.Board_access.Operator ~lookup:Recipient.none_declared
+    ~post_id:(Board.Post_id.to_string p.id) ~author:"worker" ~content:body ~ttl_hours:0 ()
+
+let witness row = Option.get (Work.reference row)
+let save_ref base w = Yojson.Safe.to_file (Filename.concat base "witness.json") (Board_work_ref.to_yojson w)
+let get_ref base = Yojson.Safe.from_file (Filename.concat base "witness.json") |> Board_work_ref.of_yojson |> Result.get_ok
+
+let run_eio f = Eio_main.run (fun env -> Fs_compat.set_fs (Eio.Stdenv.fs env); f ())
+let child mode base =
+  Mirage_crypto_rng_unix.use_default ();
+  run_eio (fun () ->
+    let s = store base in
+    let parent = post s "canonical parent" in
+    Dispatch.set_work_capture stamp;
+    Dispatch.set_work_resolution_observer (fun w state -> match state with
+      | Work.Awaiting_confirmation ->
+        save_ref base w;
+        if mode = "provisional" then Unix._exit 23;
+        if mode = "refused" then
+          (* Change the same post model the normal post-append validation reads.
+             The guarded first append has already committed its exact bytes. *)
+          Board.with_lock s (fun () ->
+            let closed = {Board.closed_by=parent.author; closed_at=parent.created_at;
+                          successor_id=None; summary=Some "closed while append was in flight"} in
+            Hashtbl.replace s.posts (Board.Post_id.to_string parent.id) {parent with closed=Some closed})
+      | Work.Rejected when mode = "refused" -> Unix._exit 24
+      | Work.Rejected | Work.Confirmed -> ());
+    Dispatch.set_content_creation_observer (fun row ->
+      let w = witness row in save_ref base w;
+      match row, mode with
+      | Work.New_post _, "post" | Work.New_comment _, "comment" -> Unix._exit 25
+      | _ -> failwith "unexpected confirmed creation");
+    if mode = "post" then ignore (post s "committed post")
+    else ignore (require (comment s parent "from a single admitted turn"));
+    failwith "the production creation never reached the requested cut")
+
+let mkbase () = Filename.temp_dir "masc-board-work-" ""
+let launch mode expected base =
+  let path = Sys.executable_name in
+  let child = Unix.create_process path [|path;"--board-commit-cut";mode;base|]
+      Unix.stdin Unix.stdout Unix.stderr in
+  match snd (Unix.waitpid [] child) with
+  | Unix.WEXITED code -> Alcotest.(check int) "child stopped at the exact writer cut" expected code
+  | _ -> Alcotest.fail "child did not exit normally"
+
+let value base w = match Dispatch.read_work ~base_path:base [w] with
+  | [actual, Ok v] when w = actual -> v
+  | [_, Error e] -> Alcotest.fail e
+  | _ -> Alcotest.fail "expected one exact source lookup"
+
+let verify_pending mode code () =
+  let base = mkbase () in launch mode code base;
+  run_eio (fun () ->
+    let w = get_ref base in
+    check "an old unconfirmed row is visible as pending" true (value base w = Work.Awaiting_confirmation);
+    let event id = Patchbay_producer.envelope (Keeper_turn_closed {event_id=id; keeper_name="worker"}) in
+    let state = Engine.enqueue_source ~required_board:[w] Engine.empty_state ~now:1.
+        ~owner:Engine.Owner_in_backlog (event "original-turn") in
+    let state = Engine.enqueue_source state ~now:2. ~owner:Engine.Owner_in_backlog (event "independent-turn") in
+    let restored = Engine.state_of_yojson (Engine.state_to_yojson state) |> Result.get_ok in
+    let ready = Option.get (Engine.first_ready_source restored) in
+    Alcotest.(check string) "an unrelated event passes" "independent-turn" ready.envelope.event_id;
+    let remaining = Option.get (Engine.take_source restored ready.sequence) in
+    check "the original source is still parked after restart" true (Engine.first_ready_source remaining = None);
+    check "the exact witness survives" true (Engine.board_witnesses remaining = [w]))
+
+let verify_confirmed mode () =
+  let base = mkbase () in launch mode 25 base;
+  run_eio (fun () ->
+    let w = get_ref base in
+    check "fresh reader recovers the original committed publication" true (value base w = Work.Confirmed);
+    let changed = {w with turn=Ids.Turn_ref.make ~trace_id:"patchbay-board-worker" ~absolute_turn:8} in
+    check "a later turn of the same Keeper cannot claim it" true
+      (match Dispatch.read_work ~base_path:base [changed] with [_,Error _] -> true | _ -> false);
+    let s = store base in
+    let row, public = match w.target with
+      | Board_work_ref.Post p -> let p = Hashtbl.find s.posts (Board.Post_id.to_string p) in Work.New_post p, Board.post_to_yojson p
+      | Comment c -> let c = Hashtbl.find s.comments (Board.Comment_id.to_string c) in Work.New_comment c, Board.comment_to_yojson c in
+    check "Board public response excludes causal receipts" true (Yojson.Safe.Util.member "patchbay_work" public = `Null);
+    let recovered = Option.get (Work.committed row) in
+    check "actual cause and visits survived the crash" true (recovered.origin.prior_roots = [prior_root]);
+    let event = Patchbay_producer.envelope (Keeper_turn_closed {event_id="original-turn";keeper_name="worker"}) in
+    let state = Engine.enqueue_source ~required_board:[w] Engine.empty_state ~now:1.
+        ~owner:Engine.Owner_in_backlog {event with causes=[prior_root]} in
+    let state = Engine.resolve_board_witness state w ~confirmed:true in
+    let actual = (Option.get (Engine.first_ready_source state)).envelope in
+    check "one exact revision joins the original admitted root" true
+      (List.mem prior_root actual.causes && List.exists (fun (r : Patchbay_signal.causal_root) ->
+          r.root_event_id=Board_work_ref.event_id w && r.revision_digest=w.revision) actual.causes))
+
+let () = match Array.to_list Sys.argv with
+  | [_;"--board-commit-cut";mode;base] -> child mode base
+  | _ -> Alcotest.run "Patchbay Board work" ["commit and restart",
+      [ Alcotest.test_case "post committed before callback exits" `Quick (verify_confirmed "post");
+        Alcotest.test_case "comment final confirmation before callback exits" `Quick (verify_confirmed "comment");
+        Alcotest.test_case "provisional comment never counts as work" `Quick (verify_pending "provisional" 23);
+        Alcotest.test_case "rejected comment before cleanup is never promoted" `Quick (verify_pending "refused" 24) ]]

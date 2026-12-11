@@ -47,6 +47,7 @@
   board_posts_inspection
   board_core
   board_core_classify
+  board_work
   board_core_json
   board_core_payload
   board_core_persist
@@ -77,6 +78,7 @@
  (flags
   (:standard -w +37))
  (libraries
+  masc.patchbay_task_input
   yojson
   uutf
   uucp

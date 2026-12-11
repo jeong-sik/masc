@@ -298,6 +298,84 @@ anchor 는 위치가 아니라 이름이다(RFC-compaction-anchor-names-a-turn-a
 - v1 anchor 를 쓰는 곳은 없다. `masc.compaction_anchor.v1` 을 찾으면 읽는 쪽(`runtime_model_input_tail_window.ml:47-66`)만 나온다. S3e 에서 v1 읽기를 지운다. 앞 판은 이것을 꼬리와 전체가 달라서라고 적었는데, `for_compaction_replay` 자체는 메시지마다 바꾼다. 달라지는 까닭은 v1 anchor 가 pinned 라는 데 있다.
 - head 에 pinned 색인을 두지 않는다. 그 색인은 purge 와 clear 가 같이 맞춰야 하는 두 번째 정본이 된다.
 
+#### 턴 경로 밖의 소비자 (S3d)
+
+2026-12-12 에 main 을 읽어 턴의 체크포인트 값을 받는 곳과 체크포인트를 따로 읽는 곳을 모두 찾았다. 3절이 적은 넷(bridge, hydrate, exact snapshot 참조, forecast)보다 많다.
+
+- 턴의 로드는 `Keeper_context_core.load_context_from_checkpoint_classified` 한 곳이다(`keeper_context_core.ml:213-217`, `keeper_run_context.ml:196-206`). 값은 `ctx_work`·`existing_history_messages`·`resume_agent_core_checkpoint` 로 bridge, hydrate, forecast, 입력 checkpoint producer, approval, driver 로 간다.
+- Claude Code, Codex, ACP 는 체크포인트를 따로 읽지 않는다. driver 의 `initial_messages` 를 받는다.
+- 운영 실측은 아직 없다. #58475 가 턴 로드마다 `checkpoint_load` 시간 줄을 남긴다. 구현은 그 값을 본 뒤 시작한다(사용자 결정).
+
+턴 경로의 history 는 닫힌 합이다.
+
+```
+Keeper_turn_history.t =
+  | Full of { checkpoint; origin : Loaded_for_save | Rewritten | Fresh }
+  | Tail of { tail : Keeper_checkpoint_store.tail; proof; head }
+```
+
+- `first_message` 는 Full 이면 0, Tail 이면 `base_messages` 다. `message_count` 는 `first_message + 꼬리 길이` 다.
+- 저장은 한 함수다. Full 은 지금 저장, Tail 은 `save_agent_core_tail_for_keeper` 로 간다.
+- `exact_reference` 는 Tail 이면 턴 자기 증명으로 만든다. 전역 증명 표에 기대지 않는다. 기대면 증명이 없을 때 꼬리만의 digest 가 조용히 나온다(`keeper_checkpoint_store_exact_snapshot.ml:54-69`).
+- `full_view` 는 필요한 곳에서만 전체를 읽는다.
+  - 읽기 전용 로드(`load_agent_core`)라 증명을 남기지 않는다. 그래서 턴의 for-save 증명을 바꾸지 않는다.
+  - 읽은 head 의 `base_messages` 지점 chain 이 꼬리의 `base_chain` 과 다르면 `Base_moved` 다. history clear 가 끼어든 경우다.
+  - 결과는 디스크의 앞 `base_messages` 개와 메모리의 지금 꼬리를 잇는다. 읽고 버린다. 저장은 꼬리에 남는다.
+- 꼬리로 풀 수 없는 소비자는 typed `Full_required` 를 낸다. 턴 시작의 처리는 `prepare_run_context` 한 곳이다. 거기서 `full_view` 로 한 번 올리고 이유를 센다. 턴 중간의 compaction 생산자는 스스로 `full_view` 를 부른다.
+
+| 소비자 | 언제 | 꼬리 설계 | 꼬리에 없으면 |
+|---|---|---|---|
+| bridge `keeper_turn_bridge.ml:559-600` | 매 턴 | 꼬리 행만으로 dedup 한다. pending turn 의 닫힌 개수(`closed_messages`)를 같이 들고, base 가 그 최소 이하면 정확하다 | `Full_required` |
+| hydrate `keeper_canonical_turn_store.ml:1539-1570`, ACP `keeper_acp_runtime.ml:144-180` | 매 턴 | `has_conversation` 은 `base > 0` 이거나 꼬리에 System 아닌 메시지가 있으면 참이다. 행은 꼬리에서만 맞춘다. 행은 메시지 순서로 commit 되므로 꼬리에서 맞은 가장 새 행이 같은 자리를 준다 | 꼬리에서 맞는 행이 없고 `base > 0` 이면 `Full_required` |
+| 턴 안 forecast `keeper_next_request_forecast.ml:451-498` | 매 턴 | `read_range` 가 history 를 받고 `openings` 를 `first_message` 에서 연다 | base 앞에서 끝나는 개수는 `Full_required` |
+| 단독 forecast `keeper_next_request_forecast.ml:621-680` | 운영자 조회 | S3d 는 개수를 head 에서 센다. S3f 는 증명을 남기지 않는 꼬리 읽기를 새로 둔다 | 위와 같다 |
+| 요청의 `openings` (driver, try_provider, official host, ACP) | 요청마다 | history 의 `first_message` 를 넘긴다. ACP `prefer_handoff` 목록은 체크포인트 번호가 아니라 0 이다 | — |
+| `validate_provider_transcript` `keeper_agent_run.ml:169-247` | 매 턴 | 꼬리를 검사한다. base 는 도구 묶음을 모두 닫는다 | 꼬리 머리의 짝 없는 결과는 `Full_required` |
+| 턴 저장·finalize `keeper_turn_checkpoint.ml:79-128` | 단계마다 | 위 저장 함수 | — |
+| `saved_tool_boundary_is_current` `keeper_turn_checkpoint.ml:45-61` | 도구 결과 저장 뒤 모델 재시도 | 저장이 돌려준 content digest 를 들고 잠금 아래 디스크 head digest 와 견준다. 메시지를 읽지 않는다 | — |
+| 입력 checkpoint producer `keeper_input_checkpoint_producer.ml:37-101` | 입력 참조가 있는 trace 의 매 턴 | retained head 만 읽고 chain 으로 앞부분을 견준다. retain 은 `plan_after_base` | base 가 head 에 없으면 `Base_moved` |
+| manifest·wire capture 개수 `keeper_agent_run.ml:1274-1307` | 매 턴 | `base_messages + 꼬리 길이` | — |
+| Session `message_count`, post-turn, memory 상태 | 매 턴 | `first_message + 길이` | — |
+| 모델 교체 이미지 판단, media, identity tool 이어 들기 | 매 턴 | 꼬리만 훑는다. 꼬리는 보내는 범위를 포함한다 | — |
+| compaction 생산자: Agent Core `try_provider.ml:1092, 1129`, Codex, Claude Code, ACP `History_*` | 크기 거절·overflow·cold-seed 실패 넘김 | `full_view` 와 메시지 번호 eviction 을 받는다. 먼저 꼬리에서 마지막 coverage 가 eviction 까지 닿았는지 보고, 닿았으면 전체를 읽지 않는다 | 읽기 실패·`Base_moved` 면 commit 을 건너뛰고 남긴다 |
+| ACP `canonical_source_sha256` `keeper_acp_runtime.ml:2678-2716` | ACP 매 턴 | v2 해시: head 의 메시지 chain 과 저장 전 메시지로 만든다. base 와 상관없다 | — |
+| approval admission, direct continuation, `keeper_input_history_cut.ml` | Gate 해결·재개·native 입력 | 지금처럼 Full 로 읽는다. 그 턴의 history 는 `Full{Rewritten}` 이다 | — |
+| `persist_pre_tool_rejects` `keeper_official_client_host.ml:2423-2492` | 거절이 있는 실패 턴 | 닫힌 끝부터의 꼬리 for-save 로드와 꼬리 저장으로 붙인다 | — |
+| memory `search_history` `keeper_tool_memory_runtime.ml:476-553` | 도구 호출 | 꼬리와 기존 `history.jsonl` 을 훑는다 | — |
+
+찾은 것 중 셋은 지금도 걸린다.
+
+- 입력 checkpoint producer 는 입력 참조가 있는 trace 의 매 턴에 retained head 를 전부 decode 하고 `is_prefix` 로 견준다(`keeper_input_checkpoint_producer.ml:37-66`). 참조 행은 지워지지 않는다. 운영에서 참조를 든 Keeper 는 20명이고 모두 지금 세션을 가리킨다. 이력은 모두 작다(최대 메시지 2,268개). 그래서 지금 비용은 작다.
+- retained 저장(`retain_exact_snapshot`)은 값 전체를 계획한다(`keeper_checkpoint_store_retained.ml:254-262`). 꼬리를 넘기면 `Candidate_content_mismatch` 다. 입력 대기 publish, Gate suspend, direct defer 가 이 길을 쓴다.
+- cold-seed 실패 넘김(`keeper_turn_driver_try_provider.ml:3020-3040`)은 Librarian 이 없는 Keeper 에서 시도마다 compaction 생산자를 부를 수 있다. 그래서 생산자는 꼬리에서 먼저 coverage 를 본다.
+
+사용자 결정(2026-12-12).
+
+- ACP 해시는 v2 로 바꾼다. 바꾼 뒤 첫 턴에 ACP Keeper 마다 vendor 세션이 한 번 새로 열린다.
+- base 앞과 겹치는 tool_use id 는 받아들이고 잰다. 전체 저장이 이 이유로 거절되면 센다. 실제로 생기면 그때 고친다.
+- 이력 전체를 훑던 셋(모델 교체 이미지 판단, identity tool 이어 들기, manifest 이력 digest)은 꼬리 기준으로 바꾼다. base 앞의 오래된 이미지는 더 이상 모델 교체를 일으키지 않는다.
+- 입력 대기와 continuation 의 앞부분 검사는 저장된 바이트의 chain 으로 견준다. 업그레이드로 인코딩이 바뀌면 그 사이에 걸린 입력 대기가 한 번 `Source_changed` 로 끝날 수 있다.
+
+S3f 로더 규칙 둘을 더한다. 둘 다 위 표의 `Full_required` 가 매 턴 나지 않게 한다.
+
+- base 는 마지막 닫힌 turn 의 시작 이하다. 그래서 head 에 닫힌 turn 이 있으면 꼬리가 비지 않는다. 비면 hydrate 가 매 턴 전체를 읽는다.
+- base 는 pending bridged turn 의 닫힌 개수 중 최소 이하다.
+
+`Full{Rewritten}` 턴(approval 해결, direct 재개)은 계속 전체를 읽고 전체를 저장한다. 그 빈도는 아직 재지 않았다. `checkpoint_load` 줄은 이 턴을 남기지 않는다(continuation 은 exact snapshot 으로 읽는다). S3d5 전에 빈도를 잰다.
+
+S3d 는 여덟 PR 로 나눈다. 턴이 전체를 읽는 동안 모두 동작이 같다. `first_message` 는 0 이고, `Full` 에서는 `Full_required` 가 나지 않는다.
+
+| 단계 | 하는 일 |
+|---|---|
+| S3d1 | `Keeper_turn_history` 와 저장 함수. 개수 소비자(manifest, Session, post-turn, 단독 forecast)가 history 에서 센다 |
+| S3d2 | `first_message` 를 forecast `read_range` 와 요청 `openings` 로 넘긴다 |
+| S3d3 | 저장 결과가 content digest 를 든다. `saved_tool_boundary_is_current` 는 head 만 견준다. `exact_reference` 와 꼬리 retain |
+| S3d4 | agent_core `chain_at`·`head_chain`. 입력 producer 와 direct continuation 의 앞부분 검사를 chain 으로. 지금 걸리는 매 턴 전체 decode 가 여기서 사라진다 |
+| S3d5 | `full_view` 와 `Full_required` 처리. bridge, hydrate, validate 를 꼬리로 |
+| S3d6 | compaction 생산자가 `full_view` 와 메시지 번호 eviction 을 받는다 |
+| S3d7 | `persist_pre_tool_rejects` 꼬리 저장. 이미지 판단, identity tool, memory 검색이 history 를 받는다 |
+| S3d8 | ACP 해시 v2 |
+
 #### 단계
 
 | 단계 | 하는 일 | 상태 |
@@ -309,11 +387,11 @@ anchor 는 위치가 아니라 이름이다(RFC-compaction-anchor-names-a-turn-a
 | S3c2a | `openings` 가 목록 첫 메시지의 번호를 든다. ledger 표가 위치를 메시지 번호로 저장한다 | #58436 병합 |
 | S3c2b | 메시지 개수로 저장된 값(turn log, Librarian covered, request start)이 `openings` 로 atom 이 된다 | #58452 병합 |
 | S3c2c | 용량 자르기 격자가 메시지 번호로 센다 | #58459 병합 |
-| S3c2d | demotion 계획이 꼬리를 자른 뒤에 돈다. 지금은 평생의 ToolResult 를 모두 잰 뒤에 자른다. 먼저 계획 시간을 운영에서 잰다 | #58463(측정) |
+| S3c2d | demotion 계획이 꼬리를 자른 뒤에 돈다. 지금은 평생의 ToolResult 를 모두 잰 뒤에 자른다. 먼저 계획 시간을 운영에서 잰다 | #58463(측정) 병합 |
 | S3c3 | 운영 anchor 를 꼬리와 전체로 풀어 견준다. 코드 없음: 생산자의 `Full` 은 S3d, 꼬리 읽기는 S3f | 측정 통과(위) |
-| S3d | 턴 경로 밖에서 체크포인트 값을 받는 곳(bridge, hydrate, exact snapshot 참조, forecast)과 compaction 생산자가 꼬리를 받거나 `Full` 을 명시한다 | |
+| S3d | 턴 경로 밖의 소비자가 꼬리를 받거나 `Full` 을 명시한다. 여덟 PR(S3d1~S3d8, 위). 먼저 턴 로드 시간을 운영에서 잰다 | #58475(측정) |
 | S3e | pinned 메시지 저장을 거절하고 v1 anchor 읽기를 지운다 | |
-| S3f | 턴 경로가 꼬리를 읽는다. base 를 고르는 로더가 anchor 이름이 꼬리에서 맞지 않으면 물러난다(위 규칙). 로드에도 `checkpoint_save` 와 같은 시간 줄을 남기고 전후를 잰다. 전환 전에 아래 tool_use id 경우의 처리를 정한다 | |
+| S3f | 턴 경로가 꼬리를 읽는다. base 를 고르는 로더가 anchor 이름이 꼬리에서 맞지 않으면 물러난다(위 규칙). base 는 마지막 닫힌 turn 의 시작과 pending bridged turn 의 닫힌 개수 이하다. 로드 시간 줄(#58475)로 전후를 잰다 | |
 
 - S3c1 의 turn 기록 창은 이렇게 바뀐다.
   - `Model_input_front` 의 증인이 메시지 번호를 같이 든다. `At_atom` 과 `After_history` 는 `{message; digest}` 다.
@@ -361,7 +439,7 @@ anchor 는 위치가 아니라 이름이다(RFC-compaction-anchor-names-a-turn-a
   - raw trace 도 지워진다. 보존 참조는 turn 기록에서 읽는다(`keeper_raw_trace_retention.ml:71-96`). 첫 새 turn 기록 뒤 `prune` 이 그 Keeper 의 raw trace 를 모두 지운다(`keeper_agent_run.ml:113-121`).
   - 남기려면 서버를 멈춘 뒤 `turn-records` 와 raw trace 폴더를 함께 저장소 밖으로 옮긴다. 하나만 옮기면 turn 과 raw trace 를 잇는 참조가 끊긴다.
   - 모든 lane 이 seed 를 잃는다. 재시작 뒤 첫 요청은 Librarian 지점이나 `Turn_start` 에서 시작한다.
-- 꼬리 저장은 새 tool_use id 가 base 앞 id 와 겹치는지 보지 못한다(#58384 리뷰). 겹치면 꼬리 저장은 되고, 뒤의 전체 저장이 거절된다. S3f 는 전환 전에 이 경우를 어떻게 다룰지 정한다.
+- 꼬리 저장은 새 tool_use id 가 base 앞 id 와 겹치는지 보지 못한다(#58384 리뷰). 겹치면 꼬리 저장은 되고, 뒤의 전체 저장이 거절된다. 받아들이고 센다(S3d 사용자 결정).
 - S3c1~S3e 의 판정은 같은 체크포인트에서 꼬리와 전체가 같은 위치, 이름, 자르기를 푸는 시험이다. 성능 판정은 S3f 에서 한다.
 - S3f 판정: 메시지 4만 개 넘는 체크포인트에서 턴의 체크포인트 로드가 1초 아래다. 지금은 5.9~8.5초다.
 

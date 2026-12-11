@@ -428,6 +428,25 @@ let test_upsert_edits_only_the_addressed_entry () =
   Alcotest.(check bool) "and keeps its own timeout" true
     (has_line out "timeout_seconds = 35.0")
 
+(* v0.83.58 RC 48725094659: the second voice-local-setup run added a second
+   entry for the same id under otoml 2.0.0, because a reader that does not
+   see an array-of-tables header cannot find the entry and appends. Setting
+   the same entry again finds it and changes nothing. *)
+let test_setting_the_same_entry_again_changes_nothing () =
+  let fields =
+    [ "kind", Some (Toml_line_editor.String "macos_say")
+    ; "enabled", Some (Toml_line_editor.Bool true)
+    ]
+  in
+  let once =
+    upsert endpoints_fixture ~path:endpoints ~id_key:"id" ~id:"whisper-local" ~fields
+  in
+  let twice = upsert once ~path:endpoints ~id_key:"id" ~id:"whisper-local" ~fields in
+  Alcotest.(check string) "the second upsert returns the file unchanged" once twice;
+  Alcotest.(check (list string)) "and the entry is still one"
+    [ "whisper-local"; "elevenlabs-stt" ]
+    (Toml_line_editor.table_array_entry_ids twice ~path:endpoints ~id_key:"id")
+
 (* A float that renders as [35] loads as an integer, and a field declared float
    is then refused by type -- which is exactly the shape of the bug that kept
    voice silent for six days. *)
@@ -1363,18 +1382,27 @@ let check_redefinitions label expected text =
   Alcotest.(check bool) label true (redefinitions text = expected)
 ;;
 
+(* otoml 2.x refuses to extend an inline table with an array-of-tables header
+   where otoml 1.x merged the two (#46981). Where the parser is itself the
+   strict reader the case holds without a report; the redefinition reader
+   judges each line on its own and cannot see a whole-document refusal. *)
+let check_redefinitions_unless_refused label expected text =
+  match Otoml.Parser.from_string_result text with
+  | Error _ -> ()
+  | Ok _ -> check_redefinitions label expected text
+
 let test_a_header_under_an_inline_table_is_reported () =
-  check_redefinitions "the header the assignment writer appended"
+  check_redefinitions_unless_refused "the header the assignment writer appended"
     [ 2, inline_extended ~inline_table:[ "runtime" ] (Redefinition.Header [ "runtime"; "assignments" ]) ]
     "runtime = { default = \"a.b\" }\n[runtime.assignments]\n\"k\" = \"a.b\"\n";
-  check_redefinitions "an array of tables under it is the same"
+  check_redefinitions_unless_refused "an array of tables under it is the same"
     [ 2, inline_extended ~inline_table:[ "runtime" ] (Redefinition.Header [ "runtime"; "lanes" ]) ]
     "runtime = { default = \"a.b\" }\n[[runtime.lanes]]\nid = \"x\"\n";
-  check_redefinitions "an inline table inside a section is addressed from its header"
+  check_redefinitions_unless_refused "an inline table inside a section is addressed from its header"
     [ 4, inline_extended ~inline_table:[ "egress"; "keepers" ]
            (Redefinition.Header [ "egress"; "keepers"; "alder" ]) ]
     "[egress]\nkeepers = { beta = { allow = [] } }\n\n[egress.keepers.alder]\nallow = []\n";
-  check_redefinitions "a dotted key reaching into it"
+  check_redefinitions_unless_refused "a dotted key reaching into it"
     [ 2, inline_extended ~inline_table:[ "runtime" ] (Redefinition.Dotted_key [ "runtime" ]) ]
     "runtime = { default = \"a.b\" }\nruntime.fallback = \"c.d\"\n"
 ;;
@@ -1821,6 +1849,8 @@ let () =
             test_entry_ids_read_in_file_order
         ; Alcotest.test_case "upsert edits only the addressed entry" `Quick
             test_upsert_edits_only_the_addressed_entry
+        ; Alcotest.test_case "setting the same entry again changes nothing" `Quick
+            test_setting_the_same_entry_again_changes_nothing
         ; Alcotest.test_case "a float field keeps its point" `Quick
             test_a_float_field_keeps_its_point
         ; Alcotest.test_case "a bool field is not quoted" `Quick

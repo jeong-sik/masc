@@ -128,6 +128,10 @@ let header_of_line line =
        | Otoml.TomlTable [] -> Some (Table (List.rev (key :: acc)))
        | Otoml.TomlTableArray [] -> Some (Table_array (List.rev (key :: acc)))
        | Otoml.TomlTable (_ :: _) -> walk (key :: acc) child
+       | Otoml.TomlTableArray [ TomlTable [] ] ->
+         (* otoml 2.x reads [[a.b]] as an array holding one empty table;
+            otoml 1.x reads the empty array itself. *)
+         Some (Table_array (List.rev (key :: acc)))
        | Otoml.TomlTableArray (_ :: _)
        | Otoml.TomlInlineTable _
        | Otoml.TomlArray _

@@ -1742,8 +1742,13 @@ let reconcile_group_inboxes ~observed ~rosters ~unreadable_members ?idle_group ~
             | updated, None -> updated
             | updated, Some stalled -> enqueue_source updated ~now ~owner:Owner_in_backlog stalled)
           { next with group_inboxes } exhausted in
-        (* The ordinary idle observer owns its group's simultaneous idle edge. *)
-        if waiting <> [] || idle_group = Some gid || unreadable_members <> []
+        (* A close already owns the simultaneous idle decision for its group,
+           including when that close was recovered before its inputs settled. *)
+        let close_owns_idle = Delivery_map.exists (fun _ (row : pending_source) ->
+            match row.idle_check with
+            | Some check -> Patchbay_first_class.equal_slug check.group gid
+            | None -> false) next.sources in
+        if waiting <> [] || idle_group = Some gid || close_owns_idle || unreadable_members <> []
            || not (List.for_all (fun (_, status) -> status = Member_idle) roster.members)
         then next
         else

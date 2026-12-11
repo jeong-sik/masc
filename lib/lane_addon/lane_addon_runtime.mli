@@ -142,6 +142,10 @@ val installation_keeper_owner
     attached; returns [Error] when bindings are unreadable or name conflicting
     Keeper owners. *)
 
+val installation_keeper_owner_for_provision : config:Workspace.config -> installation_id:string -> (string option, string) result
+(** Reconciles current ownership with retained ownership before a personal
+    connection grant. A pending declaration cannot conceal another retained owner. *)
+
 val installation_keeper_owner_at_revision : config:Workspace.config ->
   installation_id:string -> run_id:string -> configuration_revision:string ->
   (string option, string) result

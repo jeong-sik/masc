@@ -36,6 +36,11 @@ val resolve_outbound : config:Workspace.config -> installation_id:string -> bind
 val find_outbound : config:Workspace.config -> run_id:string -> installation_id:string -> action_id:string -> (outbound option, error) result
 (** [None] means a valid enabled installation has no webhook for this action.
     Unreadable, ambiguous, disabled or foreign installations are errors. *)
+val provision : config:Workspace.config -> caller:Keeper_access.caller -> keeper:string ->
+  installation_id:string -> binding_id:string -> expected_source_revision:string -> key:string ->
+  (unit, Lane_webhook_grant.error) result
+(** The private owner explicitly provisions one operator-marked connection.
+    Refuses a different retained installation owner; does not attach a worker. *)
 val same_authority : connection -> connection -> (unit, error) result
 (** Includes installation/run, package and worker binding revision, connection
     direction/port/destination/principal/key reference and authenticated owner. *)

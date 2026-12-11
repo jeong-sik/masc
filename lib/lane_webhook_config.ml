@@ -66,10 +66,15 @@ let parse_one json =
     | Masc_v1,(Inbound _ | Outbound _) | Standard_v1,Outbound _ ->
         (match tolerance with None -> Ok None | Some _ -> Error "this webhook connection forbids timestamp tolerance") in
   Ok {id;identity;direction;secret_name;protocol;timestamp_tolerance_seconds}
+let keeper_owner items =
+  match List.sort_uniq Stdlib.compare (List.map (fun item -> item.identity) items) with
+  | [] | [Installation] -> Ok None
+  | [Keeper name] -> Ok (Some name)
+  | _::_::_ -> Error "one webhook installation must use one identity"
 let parse = function
   | `List rows ->
       let rec loop ids actions acc = function
-        | [] -> Ok (List.rev acc)
+        | [] -> let items = List.rev acc in let+ _ = keeper_owner items in items
         | row::rest ->
           let* item = parse_one row in
           if List.mem item.id ids then Error "duplicate webhook connection id" else

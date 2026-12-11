@@ -74,8 +74,8 @@ let test_authority_and_key_selection () = with_declaration (fun ~base_path ~pack
   check int "no secret reads before authority" 0 (List.length !accessed);
   let accepted = input ~base_path ~read_secret:reader d |> bound in
   check string "actual output" "received" (B.output_id accepted);
-  let root = Keeper_secret_projection.secret_root ~base_path ~keeper_name:"maker" in
-  check (list (pair string string)) "one bound Keeper-only secret" [root,Filename.concat root "files/webhooks/installation/receive/signing"] !accessed;
+  let root = Filename.concat (Common.masc_dir_from_base_path ~base_path) "secrets" in
+  check (list (pair string string)) "fixture resolves exactly one connection key" [root,Filename.concat root "lane-webhooks/installation/receive/signing"] !accessed;
   check bool "missing credential refuses" true
     (Result.is_error (input ~base_path ~read_secret:(fun ~ownership_root:_ ~path:_ -> Ok None) d)))
 let test_exact_signed_bytes () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load:_ d ->
@@ -218,12 +218,55 @@ let test_masc_webhook_wire () = with_declaration (fun ~base_path ~packages:_ ~di
   check bool "even a signed ambiguous envelope is not admitted" true
     (Result.is_error (W.authenticate ~inbound ~now:10. ~headers:["X-MASC-Signature",signature] ~body:duplicate)))
 
+let test_personal_provision_and_name_reuse () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load d ->
+  let module G = Lane_webhook_grant in
+  let config = Workspace_utils.default_config base_path in
+  let connection = List.hd d.webhooks in
+  let caller () = Keeper_access.Person_keeper_turn (Authz_types.Engine_name.of_string "maker" |> Result.get_ok) in
+  let provision caller binding key = G.provision ~config ~caller ~keeper:"maker" ~declaration:d
+      ~binding_id:binding ~expected_source_revision:d.source_revision ~key in
+  let previous_subject = ref None in
+  Masc_test_rbac_fixture.with_fixture_eio ~base_path (fun accounts ->
+    Masc_test_rbac_fixture.create_person_keeper accounts ~owner:accounts.worker_user_id
+      ~keeper_id:"original-webhook-owner" ~engine_name:"maker";
+    let subject = G.keeper_subject "maker" |> ok in previous_subject:=Some subject;
+    check bool "empty source personal declaration has no implicit key grant" true
+      (Result.is_error (G.read ~base_path ~subject ~declaration:d ~connection));
+    check bool "an operator cannot provision another person's private connection" true
+      (Result.is_error (provision Keeper_access.Operator_keeper_turn "receive" "synthetic-rejected"));
+    List.iter (fun binding -> check bool "owner provisions exact connection" true
+      (Result.is_ok (provision (caller ()) binding "synthetic-owner-key"))) ["receive";"send"];
+    check string "owner-approved private record is readable" "synthetic-owner-key"
+      (G.read ~base_path ~subject ~declaration:d ~connection |> ok);
+    check bool "all empty-source personal bindings now have admission evidence" true
+      (Result.is_ok (G.authorize_declaration ~base_path d));
+    let changed = load (source ~destination:"https://changed.example/events" ()) in
+    check bool "changing destination needs owner approval again" true
+      (Result.is_error (G.authorize_declaration ~base_path changed));
+    check bool "old editor revision cannot provision new declaration" true
+      (Result.is_error (G.provision ~config ~caller:(caller ()) ~keeper:"maker" ~declaration:changed
+        ~binding_id:"send" ~expected_source_revision:d.source_revision ~key:"synthetic-key")));
+  Masc_test_rbac_fixture.with_fixture_eio ~base_path (fun accounts ->
+    Masc_test_rbac_fixture.create_person_keeper accounts ~owner:accounts.worker_user_id
+      ~keeper_id:"replacement-webhook-owner" ~engine_name:"maker";
+    let subject = G.keeper_subject "maker" |> ok in
+    check bool "same name has another canonical principal" true (Some subject <> !previous_subject);
+    check bool "replacement cannot inherit the previous key" true
+      (Result.is_error (G.read ~base_path ~subject ~declaration:d ~connection));
+    let previous = Option.get !previous_subject in
+    check bool "an old subject address does not bypass current authority" true
+      (Result.is_error (G.read ~base_path ~subject:previous ~declaration:d ~connection));
+    check bool "replacement can explicitly provision its own key" true
+      (Result.is_ok (provision (caller ()) "receive" "synthetic-replacement-key"));
+    check string "new principal reads only its newly approved bytes" "synthetic-replacement-key"
+      (G.read ~base_path ~subject ~declaration:d ~connection |> ok)))
 let () = run "lane webhook binding" ["authority",[
   test_case "owner before exact secret" `Quick test_authority_and_key_selection;
   test_case "signed body and identity" `Quick test_exact_signed_bytes;
   test_case "pending authority continuity" `Quick test_connection_revision;
   test_case "declaration editor and strict config" `Quick test_editor_roundtrip_and_strict_config;
   test_case "private credential files" `Quick test_credential_files;
+  test_case "only the original Keeper owner can provision a connection" `Quick test_personal_provision_and_name_reuse;
   test_case "standard protocol and HMAC vector" `Quick test_standard_keys_and_protocol];
   "wire", [
     test_case "Standard Webhooks v1 accepts an independent sender" `Quick test_standard_webhook_wire;

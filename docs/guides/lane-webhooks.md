@@ -71,30 +71,38 @@ install -m 600 /secure/path/outgoing-key "$WEBHOOK_KEYS/outgoing/signing"
 For `masc_v1`, every file byte, including any final newline, is part of the
 HMAC key. Keep keys on the host and share each one only with its peer.
 
-A Keeper-owned installation instead declares:
+### Give a Keeper its own connection
+
+Use the same Keeper identity on every binding of that installation. The
+bundled package supports personal connections with `sources = []`.
 
 ```toml
 identity = { kind = "keeper", keeper = "builder" }
 ```
 
-This works only when the actual installed Lane has `Keeper_only builder`
-ownership and `builder` is an admitted Keeper in the existing authorization
-system. Naming a Keeper in TOML does not assign that ownership. Establish it
-through the Lane's legitimate source/ownership configuration first. An
-installation identity is refused for a Keeper-owned Lane, and one Keeper cannot
-use another Keeper's binding.
+The operator first saves the declaration and obtains its source revision from
+the Lane declaration editor. The owner of `builder` then provisions each
+binding using an authenticated session with private mutation access to that
+Keeper. Browser sessions include their normal CSRF header.
 
-The key then lives in that Keeper's existing secret root, under:
+```http
+POST /api/v1/keepers/builder/webhook-credentials
+Content-Type: application/json
 
-```text
-files/webhooks/<installation-id>/<binding-id>/<secret-name>
+{"installation_id":"webhook","binding_id":"incoming","expected_source_revision":"<source-revision>","key":"<agreed-signing-key>"}
 ```
 
-For example, use the existing Keeper file-secret facility with `scope="keeper"`
-and `container_path="/webhooks/webhook/incoming/signing"`. The resolved Keeper
-secret root honors the existing secret-root configuration. Shared-secret, process
-environment and GitHub/OAuth credentials are not fallback key sources. A normal
-host-process worker receives neither these key bytes nor a secret-bearing URL.
+Repeat for `outgoing` with its own key. For a personal `masc_v1` connection,
+agree on the exact UTF-8 text of the key. For `standard_v1`, use the
+`whsec_` serialization described below. HTTP 200 with `state="provisioned"`
+acknowledges the private write. Confirm that Lane Add-ons has applied
+the installation before sending an event.
+
+Each approval binds the connection and key to the authenticated owner and
+immutable Keeper ID. A replacement Keeper with the same name supplies a new
+grant. If the operator changes the endpoint, port, protocol or worker
+configuration, the owner supplies the new declaration revision and approves
+the changed connection.
 
 ## Two cables
 

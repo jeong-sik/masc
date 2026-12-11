@@ -3834,12 +3834,20 @@ let binding_visibility m ~access ?resolve_visibility binding =
           | _ -> Error "upstream installation identity is ambiguous") in
   binding_visibility_with ~access ~resolve_visibility binding
 
+let webhook_visibility (d:Lane_addon_config.declaration) inherited =
+  let* owner = Lane_webhook_config.keeper_owner d.webhooks in
+  match owner,inherited with
+  | None,visibility -> Ok visibility
+  | Some keeper,Shared -> Ok (Keeper_only keeper)
+  | Some keeper,Keeper_only existing when String.equal keeper existing -> Ok inherited
+  | Some _,(Keeper_only _ | Operator_only) -> Error "webhook declaration conflicts with the installation's existing private owner"
+
 let rec declaration_desired_visibility declarations visiting (d : Lane_addon_config.declaration) =
   if List.mem d.id visiting
   (* The members are named for the same reason the missing installation
      is below: the declaration that reports the cycle may stand outside it. *)
   then Error ("Lane output connection cycle: " ^ String.concat " -> " (List.rev (d.id :: visiting)))
-  else binding_visibility_with ~access:Lane_addon_sources.Operator_configuration
+  else let* inherited = binding_visibility_with ~access:Lane_addon_sources.Operator_configuration
     ~resolve_visibility:(fun id ->
       match List.filter (fun (candidate : Lane_addon_config.declaration) -> String.equal candidate.id id)
         declarations with
@@ -3847,7 +3855,8 @@ let rec declaration_desired_visibility declarations visiting (d : Lane_addon_con
       (* The id is named: the declaration that reports this may read the
          missing one through another that is off and reports nothing. *)
       | [] -> Error (Printf.sprintf "upstream installation %s is unavailable" id)
-      | _ -> Error "upstream installation identity is ambiguous") d.binding
+      | _ -> Error "upstream installation identity is ambiguous") d.binding in
+  webhook_visibility d inherited
 
 let declaration_visibilities declarations =
   List.filter_map (fun (d : Lane_addon_config.declaration) ->
@@ -4094,6 +4103,7 @@ let declared_authority ~binding (authority : Lane_addon_config.authority) visibi
 
 (* The checks [authority] passes before the declaration's worker attaches. *)
 let admit_with ~workspace ~configuration (d : Lane_addon_config.declaration) authority =
+  let* () = Lane_webhook_grant.authorize_declaration ~base_path:workspace d in
   let* () = authorize_execution ~access:authority.executes_as d.package in
   let* () = Lane_addon_sources.authorize ~workspace ~access:authority.reads_as d.binding in
   Lane_addon_records.grants
@@ -5440,6 +5450,15 @@ let installation_keeper_owner ~config ~installation_id =
              let* records = offload (fun () -> Lane_addon_store.bindings m.store) in
              owner_from_retained_bindings ~installation_id records)))
 
+let installation_keeper_owner_for_provision ~config ~installation_id =
+  let* current = installation_keeper_owner ~config ~installation_id in
+  let* records = offload (fun () -> Lane_addon_store.bindings (Lane_addon_store.of_config config)) in
+  let* retained = owner_from_retained_bindings ~installation_id records in
+  match current,retained with
+  | Some a,Some b when not (String.equal a b) -> Error "webhook installation retains another private owner"
+  | Some owner,(Some _ | None) | None,Some owner -> Ok (Some owner)
+  | None,None -> Ok None
+
 let installation_keeper_owner_at_revision ~config ~installation_id ~run_id ~configuration_revision =
   if not (Eio_guard.is_ready ()) then Error "webhook installation runtime is unavailable" else
   Eio_context.run_on_owner_domain (fun () ->
@@ -6155,6 +6174,8 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
              | _ -> Error (Records_unsettled "declaration has ambiguous retained ownership") in
            let document_owner =
              let* visibility = retained_visibility in
+             let* visibility = webhook_visibility d visibility
+                 |> Result.map_error (fun message -> Connection_unresolved message) in
              let* () = retain_configured_document_owner m d visibility
                |> Result.map_error (fun message -> Owner_write_failed message) in
              Ok visibility in

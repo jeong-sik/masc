@@ -1,0 +1,114 @@
+open Result.Syntax
+module C = Lane_webhook_config
+
+type error = Permission_denied | Declaration_changed | Connection_denied | Storage_unavailable
+let error_to_string = function
+  | Permission_denied -> "only this Keeper's private owner may provision its webhook connection"
+  | Declaration_changed -> "webhook declaration changed; read its current source revision"
+  | Connection_denied -> "webhook connection does not belong to this Keeper"
+  | Storage_unavailable -> "webhook credential approval could not be retained"
+let digest json = Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string (Yojson.Safe.sort json))))
+let operator_json keeper = `Assoc ["kind",`String "operator_keeper";"keeper",`String keeper]
+let person_json keeper owner keeper_id =
+  `Assoc ["kind",`String "person_keeper";"keeper",`String keeper;
+          "owner",`String (Authz_types.User_id.to_string owner);
+          "keeper_id",`String (Authz_types.Keeper_id.to_string keeper_id)]
+let principal_json keeper = match Runtime_account_access.engine_keeper_admission keeper with
+  | Registered_operator_keeper -> Ok (operator_json keeper)
+  | Active_person_keeper {owner;keeper_id;runtime_assigned=_} -> Ok (person_json keeper owner keeper_id)
+  | Owner_disabled _ | Unregistered_keeper | Authz_uncertain -> Error "webhook Keeper principal unavailable"
+let keeper_subject keeper = Result.map digest (principal_json keeper)
+let authorized_subject ~caller ~keeper =
+  match Runtime_account_access.keeper_access_environment () with
+  | No_keeper_access -> Error Permission_denied
+  | Test_operator_access ->
+      if Keeper_access.check_in_process ~caller ~scope:Private_mutate ~keeper
+      then Ok (digest (operator_json keeper)) else Error Permission_denied
+  | Multi_account_zone zone ->
+      (match Authz_zone.read zone with
+       | Error _ -> Error Permission_denied
+       | Ok trusted ->
+           let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+           if not (Keeper_access.check ~state ~caller ~scope:Private_mutate ~keeper)
+           then Error Permission_denied else
+           match Authz_keeper_state.engine_owner state.keepers keeper with
+           | None -> Error Permission_denied
+           | Some Operator -> Ok (digest (operator_json keeper))
+           | Some (Person (owner,keeper_id)) -> Ok (digest (person_json keeper owner keeper_id)))
+(* Standard Webhooks 1.0 symmetric keys: 192–512 bits. *)
+let decode_key protocol key = match protocol with
+  | C.Masc_v1 -> if key="" then Error "empty webhook key" else Ok key
+  | Standard_v1 ->
+      (match String.split_on_char '_' (Keeper_secret_projection.strip_one_final_newline key) with
+       | ["whsec";encoded] ->
+           (match Base64.decode encoded with
+            | Ok bytes when String.length bytes >= 24 && String.length bytes <= 64
+                && String.equal encoded (Base64.encode_string bytes) -> Ok bytes
+            | Ok _ | Error _ -> Error "invalid Standard Webhooks symmetric key")
+       | _ -> Error "invalid Standard Webhooks key serialization")
+let approval_revision (d:Lane_addon_config.declaration) connection =
+  digest (`Assoc ["installation_id",`String d.id;"run_id",`String d.run_id;
+      "configuration_revision",`String d.revision;"connection",C.to_json connection])
+let root ~base_path = Filename.concat (Common.masc_dir_from_base_path ~base_path) "secrets/webhook-keepers"
+let path ~base_path ~subject (d:Lane_addon_config.declaration) (connection:C.t) =
+  let installation = Agent_core_sha256.(to_hex (digest_string d.id)) in
+  Filename.concat (root ~base_path) (Filename.concat subject (Filename.concat installation (connection.id ^ ".json")))
+let exact_key ~subject ~declaration ~connection body =
+  try match Yojson.Safe.from_string body with
+    | `Assoc fields when List.sort String.compare (List.map fst fields) = ["approval_revision";"key";"principal";"version"] ->
+        (match List.assoc "version" fields,List.assoc "principal" fields,List.assoc "approval_revision" fields,List.assoc "key" fields with
+         | `Int 1,`String owner,`String revision,`String key
+           when String.equal owner subject && String.equal revision (approval_revision declaration connection) ->
+             let+ _ = decode_key connection.C.protocol key in key
+         | _ -> Error "webhook approval does not match its current owner and connection")
+    | _ -> Error "invalid webhook approval record"
+  with Yojson.Json_error _ -> Error "invalid webhook approval record"
+let read ~base_path ~subject ~declaration ~connection =
+  let* keeper = match connection.C.identity with Keeper name -> Ok name | Installation -> Error "not a personal webhook" in
+  let* current = keeper_subject keeper in
+  let* () = if String.equal subject current then Ok () else Error "webhook principal changed" in
+  let file = path ~base_path ~subject declaration connection in
+  let* observed = Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid:(Unix.geteuid ()) ~single_link:true
+      ~ownership_root:(Common.masc_dir_from_base_path ~base_path) file
+      |> Result.map_error (fun _ -> "webhook approval unavailable") in
+  match observed with
+  | None -> Error "webhook owner has not provisioned this connection"
+  | Some row -> exact_key ~subject ~declaration ~connection row.content
+let authorize_declaration ~base_path (d:Lane_addon_config.declaration) =
+  List.fold_left (fun prior (connection:C.t) -> let* () = prior in match connection.identity with
+    | Installation -> Ok () | Keeper name ->
+        let* subject = keeper_subject name in
+        Result.map (fun _ -> ()) (read ~base_path ~subject ~declaration:d ~connection)) (Ok ()) d.webhooks
+let ensure_directory path =
+  let inspect () =
+    let stat = Unix.lstat path in
+    if stat.Unix.st_kind=Unix.S_DIR && stat.st_uid=Unix.geteuid () && stat.st_perm land 0o022=0
+    then Ok () else Error Storage_unavailable in
+  try inspect () with
+  | Unix.Unix_error (Unix.ENOENT,_,_) ->
+      (try Unix.mkdir path 0o700; inspect () with Unix.Unix_error _ | Sys_error _ -> Error Storage_unavailable)
+  | Unix.Unix_error _ | Sys_error _ -> Error Storage_unavailable
+let provision ~config ~caller ~keeper ~declaration:(d:Lane_addon_config.declaration) ~binding_id ~expected_source_revision ~key =
+  let* subject = authorized_subject ~caller ~keeper in
+  let* () = if String.equal expected_source_revision d.source_revision then Ok () else Error Declaration_changed in
+  let* () = match d.authority with Operator_marked when d.enabled -> Ok () | Operator_marked | Unmarked -> Error Connection_denied in
+  let* connection = match List.find_opt (fun (c:C.t) -> String.equal c.id binding_id) d.webhooks with
+    | Some ({identity=Keeper owner;_} as c) when String.equal keeper owner -> Ok c
+    | Some _ | None -> Error Connection_denied in
+  let* _ = decode_key connection.protocol key |> Result.map_error (fun _ -> Connection_denied) in
+  let base_path = config.Workspace.base_path in
+  let file = path ~base_path ~subject d connection in
+  let masc = Common.masc_dir_from_base_path ~base_path in
+  let directory = Filename.dirname file in
+  let directories = [masc;Filename.concat masc "secrets";root ~base_path;Filename.dirname directory;directory] in
+  let* () = List.fold_left (fun prior dir -> let* () = prior in ensure_directory dir) (Ok ()) directories in
+  let* _ = Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid:(Unix.geteuid ()) ~single_link:true ~ownership_root:masc file
+      |> Result.map_error (fun _ -> Storage_unavailable) in
+  let body = Yojson.Safe.to_string (`Assoc ["version",`Int 1;"principal",`String subject;
+      "approval_revision",`String (approval_revision d connection);"key",`String key]) in
+  let* () = Fs_compat.save_file_atomic_strict file body |> Result.map_error (fun _ -> Storage_unavailable) in
+  let* row = Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid:(Unix.geteuid ()) ~single_link:true ~ownership_root:masc file
+      |> Result.map_error (fun _ -> Storage_unavailable) in
+  match row with
+  | Some row when String.equal row.content body -> Ok ()
+  | Some _ | None -> Error Storage_unavailable

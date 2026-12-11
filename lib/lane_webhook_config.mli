@@ -17,3 +17,6 @@ val outbound_action_ids : t list -> string list
 
 val inbound_output_ids : t list -> string list
 (** Outputs whose events are exclusively committed by authenticated host ingress. *)
+
+val keeper_owner : t list -> (string option, string) result
+(** One installation cannot combine different personal owners or personal and installation identities. *)

@@ -201,6 +201,12 @@ let ledger config request_id =
 let closed = testable (fun ppf value -> Format.pp_print_string ppf (match value with
   | Open -> "open" | Confirmed -> "confirmed" | Aborted -> "aborted" | Missing -> "missing")) ( = )
 
+let confirmed_pending_emit config request_id =
+  match AC.read_receipt ~masc_dir:(Workspace.masc_dir config) ~request_id |> unwrap with
+  | Some {phase=AC.Settled_pending_emit (AC.Action_confirmed _);_} -> true
+  | None | Some {phase=AC.Emitted _ | AC.Preparing_dispatch | AC.Dispatched_to_worker
+                       | AC.Settled_pending_emit (AC.Action_aborted _);_} -> false
+
 (* What the reader's inbox carries, as stored. *)
 let carried ~config_root =
   let path = Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"reader" |> unwrap in
@@ -482,10 +488,7 @@ let test_confirmed_terminal_crosses_a_receiver_ack_crash () =
     let source = submitted ~task:"terminal-cut" ~revision:"before" in
     let held,release = Eio.Promise.create () in
     worker.barrier := Some held;
-    let awaiting request_id = match AC.read_receipt ~masc_dir:(Workspace.masc_dir config) ~request_id |> unwrap with
-      | Some {phase=AC.Settled_pending_emit (AC.Action_confirmed _);_} -> true
-      | None | Some {phase=AC.Emitted _ | AC.Preparing_dispatch | AC.Dispatched_to_worker
-                           | AC.Settled_pending_emit (AC.Action_aborted _);_} -> false in
+    let awaiting = confirmed_pending_emit config in
     let request_id = Runtime.For_testing.with_action_settled_observer
       (fun ~base_path:_ ~instance_id:_ ~request_id:_ ~requester:_ -> ()) (fun () ->
         let id = fire config source in
@@ -630,9 +633,8 @@ wake = "carry"
     let claim = held_task () in
     let settle () = Patchbay_addon_host.settle ~config ~request_id in
     settle ();
-    (match AC.read_receipt ~masc_dir:(Workspace.masc_dir config) ~request_id |> unwrap with
-     | Some {phase=AC.Settled_pending_emit (AC.Action_confirmed _);_} -> ()
-     | _ -> fail "an unavailable terminal route must retain its native confirmation");
+    check bool "an unavailable terminal route retains its native confirmation" true
+      (confirmed_pending_emit config request_id);
     check delivery "the terminal published no partial carry" [] (told_reader ~config_root);
     restore "completion-readers";
     settle ();

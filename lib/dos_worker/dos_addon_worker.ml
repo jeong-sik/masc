@@ -88,7 +88,10 @@ let definition tool (schema : Masc_domain.tool_schema) =
       {listed with S.annotations = Some {S.title = None; read_only_hint = Some read_only;
         destructive_hint = None; idempotent_hint = None; open_world_hint = None}}
 
-let create ~base_path () =
+let create ~base_path ~max_reply_bytes () =
+  (* No reply carries more samples than this, so the machine keeps no more
+     waiting for one, whoever observes it and however rarely. *)
+  Dos_lane.install_sound_keep (Some (Dos_worker_sound.most_samples ~max_reply_bytes));
   let history = Machine_input_history.create ~encode:Dos_lane.entry_json () in
   let events = ref [] in
   let module Machine = Dos_machine_tools.Make (struct
@@ -328,34 +331,49 @@ let create ~base_path () =
       Machine_input_history.read history ~arguments:(Option.value ~default:`Null arguments)
       |> Result.map (fun data -> {S.content=[];is_error=Some false;structured_content=Some data;_meta=None}))) server in
   (* Every observation keeps its screen as evidence. The screen leaves as a
-     PNG file of its own (#49804). *)
+     PNG file of its own (#49804), and the sound the machine made since the
+     last observation as a WAV file of its own. *)
   let live_snapshot () =
     let open Result.Syntax in
-    let+ fields, screen = match Machine.off_domain (fun () -> Dos_lane.live ~since:None) with
-      | Dos_lane.Nothing_loaded -> Ok (["state", `String "no_machine"], None)
-      | Dos_lane.Unchanged mark -> Ok (["state", `String "unchanged";
-          "change_count", `Int mark.count; "incarnation", `String mark.incarnation], None)
-      | Dos_lane.Changed (mark, frame) ->
+    let+ fields, screen, sound = match Machine.off_domain Dos_lane.live_with_sound with
+      | None -> Ok (["state", `String "no_machine"], None, None)
+      | Some (mark, frame, clip) ->
           let+ screen = Machine.off_domain (fun () ->
             Result.bind (Rgb_png.encode ~width:frame.width ~height:frame.height ~rgb:frame.rgb)
               Machine_observation_packet.Screen.of_png)
             |> Result.map_error (fun message -> "DOS screen PNG encoding failed: " ^ message) in
           (["state", `String "changed";
-            "change_count", `Int mark.count; "incarnation", `String mark.incarnation], Some screen) in
+            "change_count", `Int mark.count; "incarnation", `String mark.incarnation], Some screen,
+           Some (mark, clip)) in
     `Assoc (["source_kind", `String "dos_capture";
-      "activity", Machine_action_feed.to_json_list (Dos_lane.recent_activity ())] @ fields), screen in
+      "activity", Machine_action_feed.to_json_list (Dos_lane.recent_activity ())] @ fields), screen, sound in
+  (* The clip the last reply carried for its mark. Dos_lane seals one clip a
+     mark; this keeps the part of it that fitted, so a second observation of
+     the mark answers with the same WAV unless the rest of the reply grew. *)
+  let last_sound = ref None in
+  let observed_sound ~screen packet = function
+    | None -> Result.map json_response
+        (Machine_observation_packet.encode ~screen ~sound:Machine_observation_packet.Sound.off packet)
+    | Some ((mark : Dos_lane.change_mark), clip) ->
+        let clip = match !last_sound with
+          | Some ((seen : Dos_lane.change_mark), kept)
+            when seen.count = mark.count && String.equal seen.incarnation mark.incarnation -> kept
+          | Some _ | None -> clip in
+        let reply sound = Result.map json_response (Machine_observation_packet.encode ~screen ~sound packet) in
+        Result.map (fun (kept, answer) -> last_sound := Some (mark, kept); answer)
+          (Machine.off_domain (fun () -> Dos_worker_sound.fit ~max_reply_bytes ~reply clip)) in
   guarded "lane_observe" ~description:"Read this worker's DOS screen without advancing the machine."
     ~input_schema:(`Assoc ["type", `String "object"; "properties", `Assoc [
       "binding", `Assoc ["type", `String "object"]; "sources", `Assoc ["type", `String "array"]]])
     (fun _context _name _arguments -> Eio.Mutex.use_ro mutex (fun () ->
       let observed = match Machine.off_domain Dos_lane.capture_with_identity with
       | Error Dos_lane.No_machine -> Machine_input_history.clear history;
-          Result.map (fun (live, screen) -> `Assoc ["rows", `List [`Assoc [
+          Result.map (fun (live, screen, sound) -> `Assoc ["rows", `List [`Assoc [
           "id", `String "screen"; "lane_id", `String "dos/screen"; "kind", `String "value";
           "title", `String "DOS machine"; "observed_at", `Float (Time_compat.now ());
           "subject_id", `String "dos"; "clock", `Null; "actor", `Null;
           "fields", `Assoc ["machine_loaded", `Bool false; "machine_live", live]; "evidence", `List []; "related_ids", `List []]];
-          "coverage", `List []], screen) (live_snapshot ())
+          "coverage", `List []], screen, sound) (live_snapshot ())
       | Error
           (( Dos_lane.Activity_disabled
            | Dos_lane.Activity_unobserved
@@ -371,7 +389,7 @@ let create ~base_path () =
           let o = capture.Dos_lane.observation in
           let inputs = Machine_input_history.publish history ~incarnation:capture.incarnation
             ~entry_count:capture.input_count ~newest_first:capture.input_ledger in
-          Result.map (fun (live, screen) -> `Assoc [
+          Result.map (fun (live, screen, sound) -> `Assoc [
             "rows", `List [`Assoc ["id", `String "screen"; "lane_id", `String "dos/screen";
               "kind", `String "value"; "title", `String "DOS screen";
               "observed_at", `Float (Time_compat.now ()); "subject_id", `String capture.incarnation;
@@ -380,7 +398,5 @@ let create ~base_path () =
               "evidence", `List []; "related_ids", `List []]];
             "coverage", `List [`Assoc ["source_id", `String "machine";
               "incarnation", `String capture.incarnation; "cursor", `String (string_of_int capture.input_count);
-              "complete", `Bool true; "detail", `Null]]], screen) (live_snapshot ()) in
-      Result.bind observed (fun (packet, screen) ->
-        Result.map json_response
-          (Machine_observation_packet.encode ~screen ~sound:Machine_observation_packet.Sound.off packet)))) server
+              "complete", `Bool true; "detail", `Null]]], screen, sound) (live_snapshot ()) in
+      Result.bind observed (fun (packet, screen, sound) -> observed_sound ~screen packet sound))) server

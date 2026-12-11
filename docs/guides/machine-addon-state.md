@@ -51,6 +51,13 @@ below the Lane store, `native-state/<hash>/state`, and the worker's
 `--base-path` points there. The files inside follow the table below with
 `/state` read as that directory.
 
+The DOS worker is also told the host's reply limit. Both DOS manifests pass
+`--max-reply-bytes {max_reply_bytes}`, and the host replaces that argument
+with the package's `resources.max_reply_bytes`, in either execution. An
+observation carries the sound the machine made since the last one as a WAV
+file. When the reply would pass the limit, the worker keeps the newest
+samples and the screen still arrives.
+
 ```toml
 # <resolved-config-root>/lane-addons/dos-machine-host.toml
 operator_authority = true
@@ -69,7 +76,10 @@ sources = []
   from the server's reader: `scripts/install-local-build.sh --machine-workers`
   installs both workers beside the server from one build. A later install
   that finds either worker beside the server builds and replaces both without
-  the option, so the workers follow the server.
+  the option, so the workers follow the server. The DOS worker and its
+  manifest also move together: a worker built before `--max-reply-bytes`
+  refuses that argument, and a newer worker does not start without it. Pull
+  the manifest, install the build, then restart the server.
 - **Operator only:** only the operator saves `operator_authority = true`. A
   host process has no container isolation, no closed network and no CPU, memory
   or PID limits.

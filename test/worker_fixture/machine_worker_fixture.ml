@@ -14,7 +14,7 @@ let with_worker ?other_backend ~machine ~create ~clock ~sw ~base_path f =
   let transport = Transport.create ~stdin:response_source ~stdout:request_sink ~max_size:max_reply_bytes () in
   let client = Client.create ~transport ~clock () in
   Eio.Fiber.first
-    (fun () -> Mcp_protocol_eio.Server.run (create ~base_path ())
+    (fun () -> Mcp_protocol_eio.Server.run (create ~base_path ~max_reply_bytes ())
       ~stdin:request_source ~stdout:response_sink ~clock ())
     (fun () ->
       ignore (unwrap (Client.initialize client ~client_name:"machine-fixture" ~client_version:"1"));
@@ -149,6 +149,7 @@ let with_dos ~clock ~sw ~base_path f =
   with_worker ~machine:"dos" ~create:Dos_addon_worker.create ~clock ~sw ~base_path f
 
 let with_msx ?other_backend ~clock ~sw ~base_path f =
-  with_worker ?other_backend ~machine:"msx" ~create:Msx_addon_worker.create ~clock ~sw ~base_path
+  with_worker ?other_backend ~machine:"msx"
+    ~create:(fun ~base_path ~max_reply_bytes:_ () -> Msx_addon_worker.create ~base_path ()) ~clock ~sw ~base_path
     (fun ~invoke ~detach ->
       f ~invoke:(fun ~principal ~name ~arguments -> invoke ~principal ~controller:None ~name ~arguments) ~detach)

@@ -9,10 +9,24 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import tomllib
+
+# The DOS worker sizes each observation's sound to the host's reply limit.
+# Local play starts it with the number the host reads from the package.
+DOS_HOST_MANIFEST = Path(__file__).resolve().parents[2]/'addons'/'dos-machine'/'lane.host.toml'
 
 
 class InputError(ValueError):
     pass
+
+
+def worker_command(worker, base, machine):
+    command = [str(worker), '--base-path', str(base)]
+    if machine == 'dos':
+        with DOS_HOST_MANIFEST.open('rb') as manifest:
+            limit = tomllib.load(manifest)['resources']['max_reply_bytes']
+        command += ['--max-reply-bytes', str(limit)]
+    return command
 
 
 class Session:
@@ -25,7 +39,7 @@ class Session:
         self.record({'event': 'start', 'worker': str(worker), 'base_path': str(base),
                      'worker_sha256': hashlib.sha256(worker.read_bytes()).hexdigest()})
         try:
-            self.process = subprocess.Popen([str(worker), '--base-path', str(base)],
+            self.process = subprocess.Popen(worker_command(worker, base, machine),
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.stderr,
                 text=True, encoding='utf-8', bufsize=1)
             self.rpc('initialize', {'protocolVersion': '2025-11-25', 'capabilities': {},

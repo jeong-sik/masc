@@ -295,6 +295,7 @@ val write_error_to_string : write_error -> string
 
 val transact_goal_with_input_state :
   ?effects:(goal -> 'a -> Goal_event_row.t list) ->
+  ?on_primary_commit:(goal -> 'a -> unit) ->
   Workspace_utils.config -> goal_id:string ->
   (state -> goal -> (goal * 'a, string) result) -> (goal * 'a, write_error) result
 (** The callback can read the exact input state and pending events of this
@@ -302,10 +303,12 @@ val transact_goal_with_input_state :
 
 val transact_goal :
   ?effects:(goal -> 'a -> Goal_event_row.t list) ->
+  ?on_primary_commit:(goal -> 'a -> unit) ->
   Workspace_utils.config -> goal_id:string ->
   (goal -> (goal * 'a, string) result) -> (goal * 'a, write_error) result
 (** Holds the Goal file lock across an authoritative primary read, callback and
-    conditional write. Refuses a duplicated decoded Goal ID before the callback
+    conditional write. [on_primary_commit] observes its committed value before
+    projection, mirror or ledger delivery and must not perform I/O. Refuses a duplicated decoded Goal ID before the callback
     or effects run. A callback may acquire the verification ledger lock;
     it must not acquire this Goal lock again. A callback [Error] is returned
     as {!Rejected}.

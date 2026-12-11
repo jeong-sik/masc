@@ -1104,6 +1104,7 @@ let test_codex_session_budget_and_acp_quota_refusal () =
             { detail = "session budget exceeded"
             ; codex_error_info =
                 Some Runtime_codex_app_server.Codex_error_info.Session_budget_exceeded
+            ; tool_effect_attempted = false; response_emitted = false
             }))
   in
   let codex_usage_limit =
@@ -1113,6 +1114,7 @@ let test_codex_session_budget_and_acp_quota_refusal () =
             { detail = "usage limit exceeded"
             ; codex_error_info =
                 Some Runtime_codex_app_server.Codex_error_info.Usage_limit_exceeded
+            ; tool_effect_attempted = false; response_emitted = false
             }))
   in
   let acp runtime ?(code = -32000) ?data message =

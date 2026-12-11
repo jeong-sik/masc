@@ -1901,7 +1901,7 @@ let test_prompt_transmission_boundary ?(worker_pool = false) () =
       (match run_fixture ~on_prompt_sent:report path with
        | Error
            (Runtime_codex_app_server.Turn_failed
-              { detail = "fixture provider rejection"; codex_error_info = None }) -> ()
+              { detail = "fixture provider rejection"; codex_error_info = None; _ }) -> ()
        | Error error -> fail (Runtime_codex_app_server.error_to_string error)
        | Ok _ -> fail "provider rejection became success");
       check int "provider rejection keeps transmitted evidence" 2 !sent);
@@ -2942,7 +2942,7 @@ let test_failed_turn_keeps_typed_error_fields () =
     [ init_result; account_chatgpt; thread_result; turn_result; failed ]
     (fun path ->
       match run_fixture path with
-      | Error (Runtime_codex_app_server.Turn_failed { detail; codex_error_info = None }) ->
+      | Error (Runtime_codex_app_server.Turn_failed { detail; codex_error_info = None; _ }) ->
         check
           bool
           "provider sentence survives"
@@ -3039,7 +3039,7 @@ let test_error_notification_reads_usage_limit () =
           (Runtime_codex_app_server.Turn_failed
              { codex_error_info =
                  Some Runtime_codex_app_server.Codex_error_info.Usage_limit_exceeded
-             ; detail = _
+             ; _
              }) -> ()
       | Error error -> fail (Runtime_codex_app_server.error_to_string error)
       | Ok _ -> fail "usage limit notification did not fail the turn")
@@ -3074,7 +3074,7 @@ let test_usage_frames_report_the_thread_count_before_a_usage_limit_ends_the_turn
            (Runtime_codex_app_server.Turn_failed
               { codex_error_info =
                   Some Runtime_codex_app_server.Codex_error_info.Usage_limit_exceeded
-              ; detail = _
+              ; _
               }) -> ()
        | Error error -> fail (Runtime_codex_app_server.error_to_string error)
        | Ok _ -> fail "usage limit notification did not fail the turn");
@@ -3106,7 +3106,7 @@ let test_failed_turn_reads_object_and_unknown_error_info () =
               Some
                 (Runtime_codex_app_server.Codex_error_info.Response_stream_disconnected
                    { http_status_code = Some 502 })
-          ; detail = _
+          ; _
           }) -> ()
    | Error error -> fail (Runtime_codex_app_server.error_to_string error)
    | Ok _ -> fail "stream disconnect reported as completed");
@@ -3117,7 +3117,7 @@ let test_failed_turn_reads_object_and_unknown_error_info () =
              Some
                (Runtime_codex_app_server.Codex_error_info.Unrecognized
                   (`String "newVendorCode"))
-         ; detail = _
+         ; _
          }) -> ()
   | Error error -> fail (Runtime_codex_app_server.error_to_string error)
   | Ok _ -> fail "unknown error info reported as completed"
@@ -3172,7 +3172,7 @@ let test_failed_turn_keeps_unnamed_error_scalars () =
     [ init_result; account_chatgpt; thread_result; turn_result; failed ]
     (fun path ->
       match run_fixture path with
-      | Error (Runtime_codex_app_server.Turn_failed { detail; codex_error_info = None }) ->
+      | Error (Runtime_codex_app_server.Turn_failed { detail; codex_error_info = None; _ }) ->
         check
           bool
           "provider sentence survives"
@@ -3285,7 +3285,7 @@ let test_failed_turn_is_not_completion () =
       match run_fixture path with
       | Error
         (Runtime_codex_app_server.Turn_failed
-           { detail = "fixture failure"; codex_error_info = None }) -> ()
+           { detail = "fixture failure"; codex_error_info = None; _ }) -> ()
       | Error error -> fail (Runtime_codex_app_server.error_to_string error)
       | Ok _ -> fail "failed turn incorrectly reported as completed")
 ;;
@@ -3314,7 +3314,7 @@ let test_retry_notifications_are_observational () =
        match run_fixture path with
        | Error
          (Runtime_codex_app_server.Turn_failed
-            { detail = "provider gave up"; codex_error_info = None }) -> ()
+            { detail = "provider gave up"; codex_error_info = None; _ }) -> ()
        | Error error -> fail (Runtime_codex_app_server.error_to_string error)
        | Ok _ -> fail "terminal error notification did not fail the turn")
 ;;

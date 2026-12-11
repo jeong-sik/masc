@@ -869,7 +869,7 @@ let codex_error_to_core_error = function
   (* Effectful failed turns are fenced out of same-turn retry by
      [Keeper_provider_attempt_effect] at the driver level, so this mapping
      stays purely descriptive of what the provider reported. *)
-  | Runtime_codex_app_server.Turn_failed { detail; codex_error_info } as error ->
+  | Runtime_codex_app_server.Turn_failed { detail; codex_error_info; _ } as error ->
     Agent_core.Error.Provider (turn_failure_to_provider_error error ~detail codex_error_info)
   | Runtime_codex_app_server.Timeout { seconds; turn_accepted = (Some false | None); _ } ->
     (* Codex producers always set [Some]; [None] is unreachable here and maps

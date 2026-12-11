@@ -125,7 +125,8 @@ let test_every_variant_lands_in_its_class () =
     (Codex.Turn_input_write_failed "pipe closed") "provider:unavailable";
   check "turn_failed"
     (Codex.Turn_failed
-       { detail = "stream disconnected before completion"; codex_error_info = None })
+       { detail = "stream disconnected before completion"; codex_error_info = None
+       ; tool_effect_attempted = false; response_emitted = false })
     "provider:reported:turn_failed";
   check "idle timeout before turn/start rotates"
     (Codex.Timeout (Runtime_timeout_payload.of_codex ~seconds:300.0 ~turn_accepted:false))
@@ -150,7 +151,8 @@ let test_every_variant_lands_in_its_class () =
    listed so a new one shows up here as well as in the mapping. *)
 let test_codex_error_info_lands_in_its_class () =
   let failed info =
-    Codex.Turn_failed { detail = "fixture"; codex_error_info = Some info }
+    Codex.Turn_failed { detail = "fixture"; codex_error_info = Some info
+                     ; tool_effect_attempted = false; response_emitted = false }
   in
   List.iter
     (fun (label, info, expected) -> check label (failed info) expected)
@@ -200,6 +202,7 @@ let test_usage_limit_routes_to_hard_quota () =
       (Codex.Turn_failed
          { detail = "You've hit your usage limit."
          ; codex_error_info = Some Codex.Codex_error_info.Usage_limit_exceeded
+         ; tool_effect_attempted = false; response_emitted = false
          })
   in
   match
@@ -272,7 +275,8 @@ let test_context_overflow_maps_to_input_rejected_recovery () =
   Alcotest.(check bool)
     "turn failures stay generic provider rejections"
     (recovery
-       (Codex.Turn_failed { detail = "stream disconnected"; codex_error_info = None })
+       (Codex.Turn_failed { detail = "stream disconnected"; codex_error_info = None
+                          ; tool_effect_attempted = false; response_emitted = false })
      = Masc.Keeper_official_client_session_store.Provider_rejected)
     true
   ; Alcotest.(check bool)

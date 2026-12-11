@@ -383,6 +383,8 @@ type error =
   | Turn_failed of
       { detail : string
       ; codex_error_info : Codex_error_info.t option
+      ; tool_effect_attempted : bool
+      ; response_emitted : bool
       }
   | Stopped_by_host of host_stop
   | Turn_interrupted
@@ -491,7 +493,7 @@ let error_to_string = function
       "Codex app-server context window exceeded (tool_effect_attempted=%b): %s"
       tool_effect_attempted
       message
-  | Turn_failed { detail; codex_error_info = _ } ->
+  | Turn_failed { detail; _ } ->
     "Codex app-server turn failed: " ^ detail
   | Stopped_by_host (Terminal_tool_boundary { tool_name; _ }) ->
     Printf.sprintf "Codex app-server stopped at terminal tool boundary: tool=%s" tool_name
@@ -514,7 +516,7 @@ let error_to_string = function
    failure stops compilation here until someone decides whether it spends
    the account. *)
 let refused_for_spent_usage = function
-  | Turn_failed { codex_error_info = Some info; detail = _ } ->
+  | Turn_failed { codex_error_info = Some info; _ } ->
     (match info with
      | Codex_error_info.Usage_limit_exceeded | Codex_error_info.Session_budget_exceeded -> true
      | Codex_error_info.Rate_limit_exceeded
@@ -533,7 +535,7 @@ let refused_for_spent_usage = function
      | Codex_error_info.Response_too_many_failed_attempts _
      | Codex_error_info.Active_turn_not_steerable _
      | Codex_error_info.Unrecognized _ -> false)
-  | Turn_failed { codex_error_info = None; detail = _ }
+  | Turn_failed { codex_error_info = None; _ }
   | Invalid_config _
   | Spawn_refused _
   | Reasoning_effort_admission_failed _
@@ -1586,11 +1588,11 @@ let turn_error_of_fields ~tool_effect_attempted ~response_emitted ~message error
   | None | Some `Null ->
     if wrapped_context_window_error message
     then Context_window_exceeded { message; tool_effect_attempted; response_emitted }
-    else Turn_failed { detail; codex_error_info = None }
+    else Turn_failed { detail; codex_error_info = None; tool_effect_attempted; response_emitted }
   | Some json ->
     (match codex_error_info_of_json ~message json with
      | Context_window -> Context_window_exceeded { message; tool_effect_attempted; response_emitted }
-     | Turn_failure info -> Turn_failed { detail; codex_error_info = Some info })
+     | Turn_failure info -> Turn_failed { detail; codex_error_info = Some info; tool_effect_attempted; response_emitted })
 ;;
 
 let turn_error ~tool_effect_attempted ~response_emitted fields =
@@ -1605,7 +1607,8 @@ let turn_error ~tool_effect_attempted ~response_emitted fields =
     turn_error_of_fields ~tool_effect_attempted ~response_emitted ~message error_fields
   | Some _ | None ->
     Turn_failed
-      { detail = "turn failed without an error object"; codex_error_info = None }
+      { detail = "turn failed without an error object"; codex_error_info = None
+      ; tool_effect_attempted; response_emitted }
 ;;
 
 type streamed_texts =

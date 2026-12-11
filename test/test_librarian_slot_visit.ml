@@ -180,7 +180,7 @@ let codex = below client "Codex_failure" ~file:codex_file ~type_:"error" (fun e 
 
 let codex_info =
   below codex "Turn_failed" ~case:"codex_error_info = Some info" ~file:codex_file
-    ~type_:"Codex_error_info.t" (fun info -> Codex.Turn_failed { detail = ""; codex_error_info = Some info })
+    ~type_:"Codex_error_info.t" (fun info -> Codex.Turn_failed { detail = ""; codex_error_info = Some info; tool_effect_attempted = false; response_emitted = false })
 
 let claude = below client "Claude_failure" ~file:claude_file ~type_:"error" (fun e -> Client.Claude_failure e)
 
@@ -350,7 +350,7 @@ let samples =
   ; at codex "Context_window_exceeded" ~case:"tool_effect_attempted = true"
       (Codex.Context_window_exceeded { message = ""; tool_effect_attempted = true; response_emitted = false })
   ; at codex "Turn_failed" ~case:"codex_error_info = None"
-      (Codex.Turn_failed { detail = ""; codex_error_info = None })
+      (Codex.Turn_failed { detail = ""; codex_error_info = None; tool_effect_attempted = false; response_emitted = false })
   ; at codex "Stopped_by_host" (Codex.Stopped_by_host host_stop)
   ; at codex "Turn_interrupted" Codex.Turn_interrupted
   ; at codex "Runtime_shutting_down" Codex.Runtime_shutting_down

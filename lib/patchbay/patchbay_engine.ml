@@ -2307,10 +2307,12 @@ let state_of_yojson j =
     | `Null -> Ok None
     | _ ->
         let* event = envelope_of_yojson ~ctx:"last_goal_event" raw in
-        (match event.source, event.fact with
-         | Patchbay_first_class.Mod_goal (Specific_goal goal), (Patchbay_signal.Goal_phase_changed _ | Goal_criterion_reviewed)
-           when String.equal event.subject_key goal -> Ok (Some event)
-         | _ -> Error "last_goal_event: not a Goal producer envelope")
+        let goal_fact =
+          Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_goal_phase_changed event.fact
+          || Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_goal_criterion_reviewed event.fact
+        in
+        if goal_fact && Patchbay_first_class.equal_module_addr event.source (Mod_goal (Specific_goal event.subject_key))
+        then Ok (Some event) else Error "last_goal_event: not a Goal producer envelope"
   in
   let* rows = require_list ~ctx fields "pending_deliveries" in
   let* items = map_result_indexed delivery_of_json rows in

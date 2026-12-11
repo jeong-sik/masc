@@ -677,7 +677,10 @@ let enqueue_keeper_wake ~(config : Workspace.config) ~now ~due_at ~keeper_name
         Keeper_schedule_creation_admission.run config ~keeper_name create_fn
       with
       | Ok (_ : Schedule_domain.schedule_request) -> Ok ()
-      | Error (Schedule_service.Store_error Schedule_store.Schedule_already_exists) ->
+      | Error creation_error ->
+          (* The receiver may already have committed this request before the
+             engine lost its acknowledgement. Admission can subsequently change. *)
+          let refused () = Error (Schedule_service.service_error_to_string creation_error) in
           (match Schedule_store.read_state_observed config with
            | Ok (state, Schedule_store.Primary_ledger) ->
                let open Result.Syntax in
@@ -688,11 +691,10 @@ let enqueue_keeper_wake ~(config : Workspace.config) ~now ~due_at ~keeper_name
                          (Schedule_domain.payload_digest expected) ->
                     Ok ()
                 | Some _ -> Error ("another schedule occupies " ^ schedule_id)
-                | None -> Error ("the schedule disappeared: " ^ schedule_id))
+                | None -> refused ())
            | Ok (_, (Schedule_store.Uninitialized | Schedule_store.Recovery_mirror _)) ->
-               Error ("the primary schedule receipt is unavailable: " ^ schedule_id)
-           | Error detail -> Error (Schedule_store.read_error_to_string detail))
-      | Error err -> Error (Schedule_service.service_error_to_string err))
+               refused ()
+           | Error detail -> Error (Schedule_store.read_error_to_string detail)))
 
 let carry_entry_matches ~cable_id ~event_id entry =
   match json_assoc_opt entry with
@@ -1154,12 +1156,17 @@ let rec offer_delivery ~config ~config_root ~emit id =
   let module E = Patchbay_engine in
   let* selected = change_delivery ~config_root (fun st ->
       match E.find_delivery st id with
-      | Some ({ target = E.Addon_observation _; status = E.Ready | E.Receiver_refused _; _ } as item) ->
-          (* The current Observe entrypoint acknowledges only an in-memory
-             wake. Commit the unresolved attempt before calling it. *)
-          let pending = E.Awaiting_receipt "Add-on Observe has no durable request receipt" in
-          E.settle_delivery st ~id (Some pending), Some (item, true)
-      | Some item -> st, Some (item, false)
+      | Some item ->
+          (match item.target with
+           | E.Addon_observation _ ->
+               (match item.status with
+                | E.Awaiting_receipt _ -> st, Some (item, false)
+                | E.Ready | E.Receiver_refused _ ->
+                    (* Observe currently acknowledges an in-memory wake. *)
+                    let pending = E.Awaiting_receipt "Add-on Observe has no durable request receipt" in
+                    E.settle_delivery st ~id (Some pending), Some (item, true))
+           | E.Keeper _ | E.Addon_refresh _ | E.Addon_act _ | E.Fusion _ ->
+               st, Some (item, false))
       | None -> st, None)
   in
   let finish = set_delivery ~config_root id in
@@ -1190,9 +1197,10 @@ let rec offer_delivery ~config ~config_root ~emit id =
             (match Lane_addon_runtime.dispatch ~caller:"patchbay_runtime" ~access:Lane_addon_sources.Operator_configuration
                      ~config ~operation:Lane_addon_runtime.Observe (`Assoc [ "instance_id", `String instance_id ]) with
              | Ok _ -> Ok ()
-             | Error (Lane_addon_runtime.Request_rejected _ as err) ->
+             | Error ((Lane_addon_runtime.Request_rejected _ | Policy_rejected _) as err) ->
                  accept (Error (Lane_addon_runtime.error_to_string err))
-             | Error err -> finish (Some (E.Awaiting_receipt (Lane_addon_runtime.error_to_string err))))
+             | Error (Runtime_failed _ as err) ->
+                 finish (Some (E.Awaiting_receipt (Lane_addon_runtime.error_to_string err))))
       | E.Addon_act { authority = E.Operator_declared; run_id; installation_id; action_id; request_id; revision_digest } ->
           accept (Patchbay_addon_host.accept_act ~config ~emit
              { Patchbay_addon_driver.patch_id; cable_id; run_id; installation_id; action_id; request_id;

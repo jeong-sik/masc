@@ -553,7 +553,7 @@ let test_a_ledger_stored_on_the_whole_history_reads_on_a_tail () =
   let whole = Window.openings (exchanges ~from:0 4) in
   let observed =
     Ledger.Table.observe ~keeper_name ~runtime_id ~session_id ~openings:whole
-      ~request:(on_list whole ~first_atom:4 ~demote_before:2 ()) ~usage:(Some (usage 1_000))
+      ~request:(on_list whole ~first_atom:4 ~demote_before:1 ()) ~usage:(Some (usage 1_000))
   in
   check bool "the whole history reads back what was observed" true
     (Ledger.Table.lookup ~keeper_name ~runtime_id ~session_id ~openings:whole
@@ -564,7 +564,7 @@ let test_a_ledger_stored_on_the_whole_history_reads_on_a_tail () =
    | Some on_tail ->
      check int "the front counts from the tail's first atom" 2 on_tail.last.first_atom;
      check int "the end is the tail's atom count" 6 on_tail.last.atom_count;
-     check int "a demotion boundary at the tail's first message is its first position" 0
+     check int "a demotion boundary before the tail is its first position" 0
        on_tail.last.demote_before;
      check bool "the tail opens the front and the newest atom with the recorded messages" true
        (Ledger.holds ~digest_at:(Window.opening_digest tail) on_tail));
@@ -576,6 +576,57 @@ let test_a_ledger_stored_on_the_whole_history_reads_on_a_tail () =
   check string "the next request on a longer tail appends" "appended_measured"
     (Ledger.event_to_string next.event);
   check (option int) "and is measured by the difference" (Some 200) next.delta_tokens;
+  Ledger.Table.For_testing.reset ()
+;;
+
+(* A request's list ends with the turn's pinned carriers, and the next list
+   does not hold them: the next round adds the response and its tool results
+   where they stood, the next turn adds its own atoms there. The stored end
+   counts the atoms up to the newest opener, so every later list reads the
+   same atom count from it. A pinned row heads the history, so a message
+   number is never the atom index it names. *)
+let test_the_end_of_a_request_does_not_count_its_carriers () =
+  Ledger.Table.For_testing.reset ();
+  let keeper_name = "carriers" and runtime_id = "r" and session_id = "trace-carriers" in
+  let pinned origin role text = { (said role text) with origin } in
+  let carriers =
+    [ pinned Llm_provider.Types.Outside_context Types.User "wake"
+    ; pinned Llm_provider.Types.System_context Types.System "turn"
+    ]
+  in
+  let history =
+    pinned Llm_provider.Types.System_context Types.System "rules" :: exchanges ~from:0 2
+  in
+  let observe messages ~demote_before tokens =
+    let openings = Window.openings messages in
+    Ledger.Table.observe ~keeper_name ~runtime_id ~session_id ~openings
+      ~request:(on_list openings ~first_atom:1 ~demote_before ()) ~usage:(Some (usage tokens))
+  in
+  let (_ : Ledger.observation) = observe (history @ carriers) ~demote_before:0 1_000 in
+  let round = history @ [ said Types.Assistant "calls"; tool_result "c" ] in
+  let next_round = observe round ~demote_before:0 1_100 in
+  check string "the next round appends" "appended_measured"
+    (Ledger.event_to_string next_round.event);
+  check (option int) "by the difference" (Some 100) next_round.delta_tokens;
+  let turn = round @ [ said Types.Assistant "done"; said Types.User "next" ] in
+  let (_ : Ledger.observation) = observe (turn @ carriers) ~demote_before:0 1_300 in
+  let next_turn = Window.openings (turn @ [ said Types.Assistant "reply"; said Types.User "again" ] @ carriers) in
+  check bool "the next turn holds the ledger" true
+    (match Ledger.Table.lookup_in_history ~keeper_name ~runtime_id ~session_id ~openings:next_turn with
+     | Ledger.Table.Holds _ -> true
+     | Ledger.Table.Dropped_stale | Ledger.Table.Absent -> false);
+  (* A refused request's atom count can stand past the list a later request
+     of the attempt composed from: the boundary is kept as the list's end. *)
+  let openings = Window.openings (history @ carriers) in
+  let atom_count = Window.openings_atom_count openings in
+  ignore
+    (Ledger.Table.observe ~keeper_name ~runtime_id ~session_id:"trace-refused" ~openings
+       ~request:(on_list openings ~first_atom:1 ~demote_before:(atom_count + 3) ())
+       ~usage:(Some (usage 1_000)));
+  check (option int) "a demotion boundary past the list is kept as its end" (Some atom_count)
+    (Option.map
+       (fun (t : Ledger.t) -> t.last.demote_before)
+       (Ledger.Table.lookup ~keeper_name ~runtime_id ~session_id:"trace-refused" ~openings));
   Ledger.Table.For_testing.reset ()
 ;;
 
@@ -1096,6 +1147,8 @@ let () =
             test_a_ledger_stored_on_the_whole_history_reads_on_a_tail
         ; test_case "a tail past the front drops the ledger" `Quick
             test_a_tail_past_the_front_drops_the_ledger
+        ; test_case "the end of a request does not count its carriers" `Quick
+            test_the_end_of_a_request_does_not_count_its_carriers
         ] )
     ]
 ;;

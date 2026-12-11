@@ -168,8 +168,10 @@ val atom_opened_by : openings -> message:int -> int option
 
 val message_of_position : openings -> int -> int option
 (** The message number that names position [atom]: the number of the message
-    that opens that atom, or the number just past the list for the end
-    position, the atom count. [None] for any other index. A position named
+    that opens that atom, or for the end position, the atom count, the number
+    just past the newest atom's opener (the list's first number when it opens
+    no atom). The end is not the list's end: trailing pinned rows, such as a
+    turn's carriers, are not counted. [None] for any other index. A position named
     this way outlives the list: {!position_of_message} turns it back into an
     atom index of any later list that holds the same messages, whatever its
     first message. *)

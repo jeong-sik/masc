@@ -595,13 +595,20 @@ let all_some values =
 
 (* Rewrites every position of [t] with [identity], [lower_bound] or
    [boundary]. Each field is named, so a position added to [request], [block]
-   or [t] has to say which reading it takes. *)
+   or [t] has to say which reading it takes. [boundary] answers [Some None]
+   for a turn boundary that names none on the target, and [None] when the
+   ledger cannot be rewritten. *)
 let map_positions ~identity ~lower_bound ~boundary (t : t) =
   let ( let* ) = Option.bind in
   let request (r : request) =
     let* first_atom = identity r.first_atom in
     let* atom_count = identity r.atom_count in
     let* demote_before = lower_bound r.demote_before in
+    let* turn_boundary =
+      match r.turn_boundary with
+      | None -> Some None
+      | Some position -> boundary position
+    in
     let* working_state =
       match r.working_state with
       | None -> Some None
@@ -616,7 +623,7 @@ let map_positions ~identity ~lower_bound ~boundary (t : t) =
       ; ends = r.ends
       ; tail_bytes = r.tail_bytes
       ; turn_context = r.turn_context
-      ; turn_boundary = Option.bind r.turn_boundary boundary
+      ; turn_boundary
       ; finished_turn = r.finished_turn
       ; demote_before
       ; working_state
@@ -664,7 +671,7 @@ let to_stored ~openings (t : t) : stored option =
   map_positions
     ~identity:number
     ~lower_bound:(fun atom -> number (Int.min atom atom_count))
-    ~boundary:number
+    ~boundary:(fun atom -> Option.map Option.some (number atom))
     t
 ;;
 
@@ -688,8 +695,8 @@ let in_list ~openings (stored : stored) : t option =
       | Window.Past_list -> None)
     ~boundary:(fun message ->
       match position message with
-      | Window.Position atom -> Some atom
-      | Window.Before_list | Window.Past_list -> None)
+      | Window.Position atom -> Some (Some atom)
+      | Window.Before_list | Window.Past_list -> Some None)
     stored
 ;;
 
@@ -780,11 +787,11 @@ module Table = struct
           then false
           else (
             global.clock <- global.clock + 1;
-            let ledgers = evict_if_full ~incoming_key:key global.ledgers in
             (match stored with
              | Some ledger ->
+               let ledgers = evict_if_full ~incoming_key:key global.ledgers in
                global.ledgers <- M.add key { ledger; last_accessed = global.clock } ledgers
-             | None -> global.ledgers <- M.remove key ledgers);
+             | None -> global.ledgers <- M.remove key global.ledgers);
             true))
       in
       if committed

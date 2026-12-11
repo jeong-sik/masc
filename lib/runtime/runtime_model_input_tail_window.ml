@@ -299,17 +299,27 @@ let atom_opened_by openings ~message =
   search 0 (Array.length openings.openers)
 ;;
 
-(* A position names an atom by its index, or the end of the list by the atom
-   count. The end's message number is the list's end: a message appended
-   later that joins the last atom opens no atom, so the old end still counts
-   the same atoms. *)
+(* A position names an atom by its index, or the end of the atoms by the
+   atom count. The end's message number is the one just past the newest
+   atom's opener, not the list's end: a request's list ends with the turn's
+   pinned carriers, which the next list does not hold, and counting them
+   would put the end past the atoms the next list opens there. Whatever
+   follows the newest opener (joiners, carriers, or the next turn's atoms)
+   opens no atom before that number, so it counts the same atoms on any list
+   that keeps the messages up to the newest opener. *)
 let message_of_position openings atom =
+  let opener_number index =
+    let position, (_ : Agent_core.Types.message) = openings.openers.(index) in
+    openings.first_message + position
+  in
   if atom >= 0 && atom < Array.length openings.openers
-  then (
-    let position, (_ : Agent_core.Types.message) = openings.openers.(atom) in
-    Some (openings.first_message + position))
+  then Some (opener_number atom)
   else if atom = openings.atom_count
-  then Some (openings.first_message + openings.message_count)
+  then
+    Some
+      (if openings.atom_count = 0
+       then openings.first_message
+       else opener_number (openings.atom_count - 1) + 1)
   else None
 ;;
 

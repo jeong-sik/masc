@@ -311,7 +311,7 @@ let compare_pull_window (descriptor:D.descriptor) (baseline:D.pull_baseline) aft
         | Pull_work_revision {identity;_} ->
           List.exists (fun (pull:pull) -> pull.canonical_id=identity
             && (List.exists (fun (old:pull) -> old.canonical_id=identity) baseline.pulls
-                || pull.created_at >= floor descriptor.began_at)) in_window) result.outputs in
+                || pull.created_at >= descriptor.began_at)) in_window) result.outputs in
       if rejected=[] then {result with outputs}
       else combine {result with outputs}
           (unattestable "PR on the new branch predates the admitted source baseline")

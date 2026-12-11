@@ -1,5 +1,5 @@
 /**
- * Runtime → Add-ons: one declaration file as the server reads and writes it
+ * Lanes → Add-ons: one declaration file as the server reads and writes it
  * (`GET` and `POST /api/v1/lane-addons/declaration`, `Lane_addon_declaration`).
  *
  * The server parses every declaration text (`enabled`, `run_id`, `binding`) and

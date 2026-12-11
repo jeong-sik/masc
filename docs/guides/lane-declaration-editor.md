@@ -46,7 +46,7 @@ TOML 초안은 위의 편집 세션 규칙대로 별도로 유지한다.
 
 ### 랙에서 입력과 기록 권한 편집하기
 
-Runtime → Add-ons 랙에서 모듈을 고르면 선언 카드에 **입력**(`[[binding.sources]]`)과
+Lanes → Add-ons 랙에서 모듈을 고르면 선언 카드에 **입력**(`[[binding.sources]]`)과
 **기록 권한**(`[[binding.records]]`) 칸이 있다. 파일에 적힌 항목과 worker가 지금 돌고 있는
 항목을 나란히 보여 준다. 파일에만 있는 항목은 「worker 에 아직 없음」, worker에만 있는
 항목은 「파일에서 빠짐 · worker 에 아직 남음」으로 적는다. 같은 `source_id`라도 값이 다르면

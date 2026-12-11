@@ -1,5 +1,5 @@
 /**
- * Runtime → Add-ons: Layer 3 per-module `예약` card (`lane:<installationId>`).
+ * Lanes → Add-ons: Layer 3 per-module `예약` card (`lane:<installationId>`).
  *
  * Wraps the card in a collapsed `<details>` and fetches `GET /api/v1/dashboard/scheduled-automation`
  * strictly when opened (plus manual refresh and post-mutation reload), keeping 0 mount fetches.

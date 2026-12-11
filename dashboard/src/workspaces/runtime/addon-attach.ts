@@ -1,5 +1,5 @@
 /**
- * Runtime → Add-ons → package preview → Attach.
+ * Lanes → Add-ons → package preview → Attach.
  *
  * The server reads an Attach binding in this order: it must be an object, it
  * must carry a `sources` array (`Lane_addon_sources.validate`), and then it

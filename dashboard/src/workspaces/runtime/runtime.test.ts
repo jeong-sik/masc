@@ -3163,7 +3163,7 @@ describe('workspaces/runtime', () => {
     expect(container.querySelector('[data-testid="addon-declaration"]')).toBeNull()
   })
 
-  it('opens the Add-on installation named by #/runtime/addons/<installation_id> instead of the first instance', async () => {
+  it('opens the Add-on installation named by #/lanes/addons/<installation_id> instead of the first instance', async () => {
     const declaration = (id: string, instanceId: string | null, title: string, category: string) =>
       ({ id, source_path: `/cfg/lane-addons/${id}.toml`, enabled: true, instance_id: instanceId, title, ui_category: category, application: instanceId === null ? { kind: 'inactive' } : { kind: 'applied', instance_id: instanceId } })
     const instance = (instanceId: string, title: string, presence: 'live' | 'retained' = 'live') =>
@@ -3294,7 +3294,7 @@ describe('workspaces/runtime', () => {
     await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-address-missing"]')).not.toBeNull())
   })
 
-  it('shows an address-missing notice when #/runtime/addons/<id> names no declaration', async () => {
+  it('shows an address-missing notice when #/lanes/addons/<id> names no declaration', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.startsWith('/api/v1/lane-addons')) {

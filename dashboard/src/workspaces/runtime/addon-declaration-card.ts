@@ -1,5 +1,5 @@
 /**
- * Runtime → Add-ons: the declaration file of the picked module. An admin
+ * Lanes → Add-ons: the declaration file of the picked module. An admin
  * reads it, edits it, saves it, and switches the module on or off; the
  * server guards both routes with CanAdmin and validates every text it is sent.
  *

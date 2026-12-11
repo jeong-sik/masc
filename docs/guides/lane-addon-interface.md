@@ -37,13 +37,13 @@ even when its previous worker has a category.
 ### Dashboard menu and instance address
 
 The Dashboard reads the category to build navigation groups. Under
-Runtime → Add-ons the top bar lists every declaration that has a live
-`instance_id`, grouped by `ui_category` in the order above, with unclassified
-packages in a trailing `기타` group. Each entry is a link to that installation's
-address:
+Lanes → Add-ons the top bar lists every declaration, grouped by `ui_category`
+in the order above, with unclassified packages in a trailing `기타` group. An
+entry is marked `●` when its declaration has a live `instance_id` and `○` when
+it has none. Each entry is a link to that installation's address:
 
 ```
-#/runtime/addons/<installation_id>
+#/lanes/addons/<installation_id>
 ```
 
 `<installation_id>` is the declaration `id` (the `lane.toml` `[installation]`
@@ -61,7 +61,7 @@ Add-ons tab. The Runtime → Model Lanes subtab (model failover and Exact Output
 is distinct from these Add-on entries.
 
 The installation that holds the active Music Studio Lane also opens the studio
-at `#/runtime/addons/<installation_id>/studio`. The Music API answers operators
+at `#/lanes/addons/<installation_id>/studio`. The Music API answers operators
 only, so this address needs the admin role. The Add-ons tab's
 `Music Studio 열기` button and the attachment `Music에서 열기` buttons build it
 from the installation that holds the lane.
@@ -113,7 +113,7 @@ than their structure, `title` and `description`. A package without row actions
 keeps its declaration revision.
 
 The Dashboard renders declared readings under the selected attached instance
-(Runtime → Add-ons), scoped to the exact owning instance, with up to five rows
+(Lanes → Add-ons), scoped to the exact owning instance, with up to five rows
 per lane and the total when there are more. The package description appears
 above them. An instance that advertises an action schema gets an input form
 built from its `action` member, with a raw JSON editor for shapes the form does

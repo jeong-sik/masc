@@ -1,5 +1,5 @@
 /**
- * Runtime L1 Tab 5: the Lane Add-on rack
+ * Lanes → Add-ons: the Lane Add-on rack
  *
  * - 2-pane MasterDetail:
  *   Left = the rack: one module per declaration and per live worker, grouped by run
@@ -289,7 +289,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   useEffect(() => {
     setPastOverride(null)
   }, [props.entityId])
-  // `#/runtime/addons/<installation_id>` names a declaration, not a worker
+  // `#/lanes/addons/<installation_id>` names a declaration, not a worker
   // instance (#56660). Resolve it through `configuration.declarations[]`. After
   // a detach the declaration keeps `instance_id: null` while the worker's
   // record stays in `instances[]` as retained under the same `addon_id`, so the
@@ -1737,7 +1737,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     <div className="ov ov--split" data-testid="runtime-addons-tab">
       <header className="ov-head" style=${{ flexShrink: 0 }}>
         <div>
-          <span className="ov-eyebrow">5 RUNTIME · LANE ADD-ONS</span>
+          <span className="ov-eyebrow">1 LANES · ADD-ONS</span>
           <h1>Lane Add-on 랙</h1>
         </div>
       </header>

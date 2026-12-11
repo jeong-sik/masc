@@ -1,5 +1,5 @@
 /**
- * Runtime → Add-ons: the rack and the facts of one module, drawn from the
+ * Lanes → Add-ons: the rack and the facts of one module, drawn from the
  * model in `addon-rack.ts`. A lamp is always written out next to its colour.
  */
 

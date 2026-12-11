@@ -1,5 +1,5 @@
 /**
- * Runtime → Add-ons: the Lane Add-on declaration folder as the last
+ * Lanes → Add-ons: the Lane Add-on declaration folder as the last
  * configuration pass read it (`configuration` in `GET /api/v1/lane-addons`).
  *
  * A file the pass refused before it became a declaration (a manifest the

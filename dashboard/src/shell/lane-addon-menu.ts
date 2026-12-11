@@ -7,9 +7,9 @@
  * it: the rail menu was the fixed `WORKSPACE_NAV` list and the only reader of
  * the field was a test fixture.
  *
- * This module turns those declarations into menu groups so the Runtime →
+ * This module turns those declarations into menu groups so the Lanes →
  * Add-ons subtab can list each attached Add-on under its category and link
- * straight to `#/runtime/addons/<installation_id>`. It is display metadata
+ * straight to `#/lanes/addons/<installation_id>`. It is display metadata
  * only — selection, authority and state stay on the Add-ons tab.
  */
 
@@ -47,7 +47,7 @@ export const LANE_ADDON_UNCATEGORIZED = 'uncategorized' as const
 export const LANE_ADDON_UNCATEGORIZED_LABEL = '기타'
 
 export interface LaneAddonMenuEntry {
-  /** Declaration id; the installation address is `#/runtime/addons/<installation_id>`. */
+  /** Declaration id; the installation address is `#/lanes/addons/<installation_id>`. */
   readonly installationId: string
   readonly instanceId: string | null
   readonly title: string

@@ -1,5 +1,5 @@
 /**
- * Runtime → Add-ons: Layer 4 package catalog grouping and module-scoped detail card helpers.
+ * Lanes → Add-ons: Layer 4 package catalog grouping and module-scoped detail card helpers.
  */
 
 import type { RackModule } from './addon-rack'

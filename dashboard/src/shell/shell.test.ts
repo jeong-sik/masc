@@ -1165,7 +1165,7 @@ describe('Proposal A+ Shell components', () => {
     expect(container.querySelector('[data-mobile-nav-id="work"] .ap-mobile-badge')).toBeNull()
   })
 
-  it('lists attached Lane Add-ons under Runtime → Add-ons by ui_category and links each to its instance address', async () => {
+  it('lists attached Lane Add-ons under Lanes → Add-ons by ui_category and links each to its instance address', async () => {
     sessionEpoch.value += 1
     resourceCache.clearAll()
     authSession.value = makeSignedInSession({ role: 'admin' })

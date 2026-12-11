@@ -4776,7 +4776,7 @@ let open_music_lane t ~selected program =
   let epoch = Atomic.get t.stream_epoch in
   let report detail = music_launch_error t ~epoch (Msg.Transport (Health.Other_io detail)) in
   if not (is_local_host t.cli.host) then
-    report "For a remote Music Studio Lane, open Runtime → Add-ons → Music Studio in its Dashboard"
+    report "For a remote Music Studio Lane, open Lanes → Add-ons → Music Studio in its Dashboard"
   else if not (Atomic.get t.editor_active) then begin
     let generation = Atomic.fetch_and_add t.wiki_editor_gen 1 + 1 in
     ignore (Atomic.exchange t.pending_editor None : pending_editor option);

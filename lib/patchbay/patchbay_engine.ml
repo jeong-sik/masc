@@ -54,6 +54,7 @@ type dispatched_effect =
       cable_id : string;
     }
   | Trigger_addon_refresh of {
+      patch_id : string;
       run_id : string;
       installation_id : string;
       envelope : Patchbay_signal.trigger_envelope;
@@ -80,6 +81,31 @@ type dispatched_effect =
       envelope : Patchbay_signal.trigger_envelope;
       cable_id : string;
     }
+
+type delivery_target =
+  | Keeper of { name : string; wake : Patchbay_first_class.wake_mode; also_via : cable_ref list; due_at : float option }
+  | Addon_refresh of { run_id : string; installation_id : string }
+  | Addon_observation of { run_id : string; installation_id : string; instance_id : string }
+  | Addon_act of {
+      authority : act_authority; run_id : string; installation_id : string;
+      action_id : string; request_id : string; revision_digest : string;
+    }
+  | Fusion of { authority : act_authority; preset : Patchbay_first_class.slug; revision_digest : string }
+
+type delivery_status = Ready | Receiver_refused of string | Awaiting_receipt of string
+
+type pending_delivery = {
+  id : int;
+  planned_at : float;
+  primary : cable_ref;
+  event : Patchbay_signal.trigger_envelope;
+  target : delivery_target;
+  status : delivery_status;
+}
+
+type goal_replay = New_event | Already_routed | Identity_conflict
+
+module Delivery_map = Map.Make (Int)
 
 module Scoped_key = struct
   type t = string * string * string
@@ -157,6 +183,8 @@ module Join_map = Map.Make (struct
 end)
 
 type state = {
+  last_goal_event : Patchbay_signal.trigger_envelope option;
+  deliveries : pending_delivery Delivery_map.t;
   join_arrivals : (string * Patchbay_signal.trigger_envelope) list Join_map.t;
   sample_hold_digests : string Scoped_map.t;
   turn_feedback_digests : string Scoped_map.t;
@@ -168,6 +196,8 @@ type state = {
 
 let empty_state =
   {
+    last_goal_event = None;
+    deliveries = Delivery_map.empty;
     join_arrivals = Join_map.empty;
     sample_hold_digests = Scoped_map.empty;
     turn_feedback_digests = Scoped_map.empty;
@@ -233,6 +263,64 @@ let cable_last_activity st ~patch_id ~cable_id =
   | Some entry -> Some (entry.subject_key, entry.digest, entry.fired_at)
 
 let alloc_seq st = (st.next_seq, { st with next_seq = st.next_seq + 1 })
+
+let goal_replay st (event : Patchbay_signal.trigger_envelope) =
+  match st.last_goal_event with
+  | Some prior when String.equal prior.event_id event.event_id ->
+      if prior = event then Already_routed else Identity_conflict
+  | Some _ | None -> New_event
+
+let stage_deliveries ?goal_event ~now ~due_for st effects =
+  let make ~primary ~event target = Some (primary, event, target) in
+  let cable patch_id cable_id = { ref_patch_id = patch_id; ref_cable_id = cable_id } in
+  let command = function
+    | Wake_keeper wake ->
+        make ~primary:(cable_of_wake wake) ~event:wake.envelope
+          (Keeper { name = wake.keeper_name; wake = wake.wake; also_via = wake.also_via; due_at = due_for wake })
+    | Trigger_addon_refresh r ->
+        make ~primary:(cable r.patch_id r.cable_id) ~event:r.envelope
+          (Addon_refresh { run_id = r.run_id; installation_id = r.installation_id })
+    | Trigger_addon_act r ->
+        make ~primary:(cable r.patch_id r.cable_id) ~event:r.envelope
+          (Addon_act { authority = r.authority; run_id = r.run_id; installation_id = r.installation_id;
+                       action_id = r.action_id; request_id = r.request_id; revision_digest = r.revision_digest })
+    | Trigger_fusion_deliberate r ->
+        make ~primary:(cable r.patch_id r.cable_id) ~event:r.envelope
+          (Fusion { authority = r.authority; preset = r.preset; revision_digest = r.revision_digest })
+    | Enqueued_group_inbox _ | Emit_derived_trigger _ | Quorum_understaffed _ -> None
+  in
+  let stage (state, staged) action =
+    match command action with
+    | None -> (state, staged)
+    | Some (primary, event, target) ->
+        let id, state = alloc_seq state in
+        let item = { id; planned_at = now; primary; event; target; status = Ready } in
+        ({ state with deliveries = Delivery_map.add id item state.deliveries }, item :: staged)
+  in
+  let st = match goal_event with None -> st | Some _ -> { st with last_goal_event = goal_event } in
+  let state, staged = List.fold_left stage (st, []) effects in
+  (state, List.rev staged)
+
+let pending_deliveries st = Delivery_map.bindings st.deliveries |> List.map snd
+let find_delivery st id = Delivery_map.find_opt id st.deliveries
+let settle_delivery st ~id status =
+  let update = function
+    | None -> None
+    | Some item -> Option.map (fun status -> { item with status }) status
+  in
+  { st with deliveries = Delivery_map.update id update st.deliveries }
+
+let bind_refresh_instances st ~id instances =
+  match find_delivery st id, instances with
+  | Some ({ target = Addon_refresh { run_id; installation_id }; _ } as prior), (_ :: _ as names) ->
+      List.fold_left (fun (st, rows) instance_id ->
+          let id, st = alloc_seq st in
+          let row = { prior with id; target = Addon_observation { run_id; installation_id; instance_id }; status = Ready } in
+          ({ st with deliveries = Delivery_map.add id row st.deliveries }, row :: rows))
+        (settle_delivery st ~id None, []) (List.sort_uniq String.compare names)
+      |> fun (st, rows) -> (st, List.rev rows)
+  | Some { target = Keeper _ | Addon_act _ | Fusion _ | Addon_observation _; _ }, _
+  | Some { target = Addon_refresh _; _ }, [] | None, _ -> st, []
 
 let is_patch_stalled_fact = function
   | Patchbay_signal.Patch_stalled -> true
@@ -1135,6 +1223,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                   [
                     Trigger_addon_refresh
                       {
+                        patch_id = patch.id;
                         run_id;
                         installation_id;
                         envelope = env;
@@ -1996,7 +2085,118 @@ let encode_digest_map map =
 
 (* 2: a module address is its jack string and a fact names a closed Task
    transition or Goal phase. *)
-let state_version = 2
+let status_json = function
+  | Ready -> `Assoc [ "kind", `String "ready" ]
+  | Receiver_refused detail -> `Assoc [ "kind", `String "receiver_refused"; "detail", `String detail ]
+  | Awaiting_receipt detail -> `Assoc [ "kind", `String "awaiting_receipt"; "detail", `String detail ]
+
+let delivery_json (item : pending_delivery) =
+  let target =
+    match item.target with
+    | Keeper { name; wake; also_via; due_at } ->
+        [ "kind", `String "keeper"; "name", `String name;
+          "wake", `String (Patchbay_first_class.wake_mode_to_string wake);
+          "also_via", `List (List.map cable_ref_to_yojson also_via);
+          "due_at", Option.fold ~none:`Null ~some:(fun t -> `Float t) due_at ]
+    | Addon_refresh { run_id; installation_id } ->
+        [ "kind", `String "addon_refresh"; "run_id", `String run_id; "installation_id", `String installation_id ]
+    | Addon_observation { run_id; installation_id; instance_id } ->
+        [ "kind", `String "addon_observation"; "run_id", `String run_id;
+          "installation_id", `String installation_id; "instance_id", `String instance_id ]
+    | Addon_act { authority = Operator_declared; run_id; installation_id; action_id; request_id; revision_digest } ->
+        [ "kind", `String "addon_act"; "authority", `String "operator_declared"; "run_id", `String run_id; "installation_id", `String installation_id;
+          "action_id", `String action_id; "request_id", `String request_id; "revision_digest", `String revision_digest ]
+    | Fusion { authority = Operator_declared; preset; revision_digest } ->
+        [ "kind", `String "fusion"; "authority", `String "operator_declared"; "preset", `String (Patchbay_first_class.slug_to_string preset);
+          "revision_digest", `String revision_digest ]
+  in
+  `Assoc [ "id", `Int item.id; "planned_at", `Float item.planned_at; "primary", cable_ref_to_yojson item.primary;
+           "event", envelope_to_yojson item.event; "target", `Assoc target; "status", status_json item.status ]
+
+let delivery_of_json index json =
+  let ctx = Printf.sprintf "pending_deliveries[%d]" index in
+  let* f = expect_json_assoc ~ctx json in
+  let* () = check_allowed_fields ~ctx ~allowed:[ "id"; "planned_at"; "primary"; "event"; "target"; "status" ] f in
+  let* id = require_int ~ctx f "id" in
+  let* planned_at = require_float_opt ~ctx f "planned_at" in
+  let* planned_at = match planned_at with Some t when Float.is_finite t -> Ok t | None | Some _ -> Error (ctx ^ ": invalid planned_at") in
+  let* raw = require_field ~ctx f "primary" in
+  let* primary = cable_ref_of_yojson ~ctx:(ctx ^ ".primary") raw in
+  let* raw = require_field ~ctx f "event" in
+  let* event = envelope_of_yojson ~ctx:(ctx ^ ".event") raw in
+  let* raw = require_field ~ctx f "target" in
+  let* target =
+    let ctx = ctx ^ ".target" in
+    let* t = expect_json_assoc ~ctx raw in
+    let exact fields = check_allowed_fields ~ctx ~allowed:("kind" :: fields) t in
+    let text = require_non_blank_string ~ctx t in
+    let authority () =
+      let* value = text "authority" in
+      if String.equal value "operator_declared" then Ok Operator_declared
+      else Error (ctx ^ ": invalid operator authority")
+    in
+    let* kind = text "kind" in
+    match kind with
+    | "keeper" ->
+        let* () = exact [ "name"; "wake"; "due_at"; "also_via" ] in
+        let* name = text "name" in
+        let* wake = text "wake" in
+        let* wake = Option.to_result ~none:(ctx ^ ": unknown wake mode") (Patchbay_first_class.wake_mode_of_string wake) in
+        let* raw = require_list ~ctx t "also_via" in
+        let* also_via = map_result_indexed (fun n -> cable_ref_of_yojson ~ctx:(Printf.sprintf "%s.also_via[%d]" ctx n)) raw in
+        let cables = primary :: also_via in
+        let* () = if List.compare_lengths cables (List.sort_uniq compare_cable cables) = 0 then Ok ()
+          else Error (ctx ^ ": repeated cable") in
+        let* due_at = require_float_opt ~ctx t "due_at" in
+        (match wake, due_at with
+         | Patchbay_first_class.Wake_carry, None -> Ok (Keeper { name; wake; also_via; due_at })
+         | (Wake_now | Wake_at_tick), Some t when Float.is_finite t -> Ok (Keeper { name; wake; also_via; due_at })
+         | (Wake_now | Wake_at_tick | Wake_carry), _ -> Error (ctx ^ ": due_at does not match the wake mode"))
+    | "addon_refresh" ->
+        let* () = exact [ "run_id"; "installation_id" ] in
+        let* run_id = text "run_id" in
+        let+ installation_id = text "installation_id" in
+        Addon_refresh { run_id; installation_id }
+    | "addon_observation" ->
+        let* () = exact [ "run_id"; "installation_id"; "instance_id" ] in
+        let* run_id = text "run_id" in
+        let* installation_id = text "installation_id" in
+        let+ instance_id = text "instance_id" in Addon_observation { run_id; installation_id; instance_id }
+    | "addon_act" ->
+        let* () = exact [ "authority"; "run_id"; "installation_id"; "action_id"; "request_id"; "revision_digest" ] in
+        let* authority = authority () in
+        let* run_id = text "run_id" in
+        let* installation_id = text "installation_id" in
+        let* action_id = text "action_id" in
+        let* request_id = text "request_id" in
+        let+ revision_digest = text "revision_digest" in
+        Addon_act { authority; run_id; installation_id; action_id; request_id; revision_digest }
+    | "fusion" ->
+        let* () = exact [ "authority"; "preset"; "revision_digest" ] in
+        let* authority = authority () in
+        let* preset = text "preset" in
+        let* preset = Patchbay_first_class.validate_slug preset in
+        let+ revision_digest = text "revision_digest" in Fusion { authority; preset; revision_digest }
+    | _ -> Error (ctx ^ ": unknown delivery target " ^ kind)
+  in
+  let* raw = require_field ~ctx f "status" in
+  let+ status =
+    let ctx = ctx ^ ".status" in
+    let* fields = expect_json_assoc ~ctx raw in
+    let* kind = require_string ~ctx fields "kind" in
+    let detail make =
+      let* () = check_allowed_fields ~ctx ~allowed:[ "kind"; "detail" ] fields in
+      let+ detail = require_non_blank_string ~ctx fields "detail" in make detail
+    in
+    match kind with
+    | "ready" -> let+ () = check_allowed_fields ~ctx ~allowed:[ "kind" ] fields in Ready
+    | "receiver_refused" -> detail (fun s -> Receiver_refused s)
+    | "awaiting_receipt" -> detail (fun s -> Awaiting_receipt s)
+    | _ -> Error (ctx ^ ": unknown delivery status " ^ kind)
+  in
+  { id; planned_at; primary; event; target; status }
+
+let state_version = 3
 
 let state_to_yojson (st : state) : Yojson.Safe.t =
   let joins =
@@ -2061,6 +2261,8 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
     [
       ("version", `Int state_version);
       ("next_seq", `Int st.next_seq);
+      ("last_goal_event", Option.fold ~none:`Null ~some:envelope_to_yojson st.last_goal_event);
+      ("pending_deliveries", `List (List.map delivery_json (pending_deliveries st)));
       ("join_arrivals", `List joins);
       ("sample_hold_digests", `List digests);
       ("turn_feedback_digests", `List feedback_digests);
@@ -2078,6 +2280,8 @@ let state_of_yojson j =
         [
           "version";
           "next_seq";
+          "last_goal_event";
+          "pending_deliveries";
           "join_arrivals";
           "sample_hold_digests";
           "turn_feedback_digests";
@@ -2097,6 +2301,26 @@ let state_of_yojson j =
            ver state_version)
   in
   let* next_seq = require_int ~ctx fields "next_seq" in
+  let* raw = require_field ~ctx fields "last_goal_event" in
+  let* last_goal_event =
+    match raw with
+    | `Null -> Ok None
+    | _ ->
+        let* event = envelope_of_yojson ~ctx:"last_goal_event" raw in
+        (match event.source, event.fact with
+         | Patchbay_first_class.Mod_goal (Specific_goal goal), (Patchbay_signal.Goal_phase_changed _ | Goal_criterion_reviewed)
+           when String.equal event.subject_key goal -> Ok (Some event)
+         | _ -> Error "last_goal_event: not a Goal producer envelope")
+  in
+  let* rows = require_list ~ctx fields "pending_deliveries" in
+  let* items = map_result_indexed delivery_of_json rows in
+  let* deliveries =
+    List.fold_left (fun acc item ->
+        let* map = acc in
+        if item.id < 1 || item.id >= next_seq || Delivery_map.mem item.id map then
+          Error "pending_deliveries: repeated or unallocated identity"
+        else Ok (Delivery_map.add item.id item map)) (Ok Delivery_map.empty) items
+  in
   let* () =
     if next_seq >= 1 then
       Ok ()
@@ -2148,6 +2372,8 @@ let state_of_yojson j =
       inboxes
   in
   {
+    last_goal_event;
+    deliveries;
     join_arrivals;
     sample_hold_digests;
     turn_feedback_digests;

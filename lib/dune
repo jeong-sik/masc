@@ -355,6 +355,7 @@
   masc.fusion_core
   masc.patchbay
   masc.patchbay_addon
+  masc.patchbay_fusion
   masc.patchbay_stage)
  (preprocess
   (pps

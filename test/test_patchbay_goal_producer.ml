@@ -465,6 +465,86 @@ let test_reading_a_row_again_does_not_wake_twice () = with_workspace (fun _ conf
   check int "one wake in all" 1 (schedule_count config);
   check cursor_testable "the cursor is at the end again" (ledger_end config) (cursor_in config))
 
+let test_the_receiver_recovers_even_after_the_goal_cursor_moved () = with_workspace (fun _ config ->
+  let goal_id = create config in
+  ignore (catch_up config);
+  write_patch config ~goal_id ~port:FC.Out_goal_executing;
+  let state_path = Patchbay_runtime.state_file_path ~config_root:(config_root config) in
+  let pending () =
+    let json = Yojson.Safe.from_string (Fs_compat.load_file state_path) in
+    match Patchbay_engine.state_of_yojson json with
+    | Ok state -> Patchbay_engine.pending_deliveries state
+    | Error detail -> fail detail
+  in
+  let schedules = Filename.concat (Workspace.masc_dir config) "schedules.json" in
+  let original = if Sys.file_exists schedules then Some (schedules ^ ".original") else None in
+  Option.iter (Unix.rename schedules) original;
+  Unix.mkdir schedules 0o700;
+  round_trip config goal_id ~by:(Row.Person "operator");
+  let resumed = last_row config in
+  ignore (catch_up config);
+  check cursor_testable "the ledger cursor reached the committed row" (ledger_end config) (cursor_in config);
+  (match pending () with
+   | [ { Patchbay_engine.status = Receiver_refused _; target = Keeper { name; _ }; event; _ } ] ->
+       check string "the saved recipient" "alpha" name;
+       check string "the saved event" resumed.event_id event.event_id
+   | _ -> fail "expected one refused Keeper delivery");
+  let before_ack = Fs_compat.load_file state_path in
+  Unix.rmdir schedules;
+  Option.iter (fun previous -> Unix.rename previous schedules) original;
+  check (list string) "recovery needs no new ledger row" [] (event_ids (catch_up config));
+  check int "the receiver has its wake" 1 (schedule_count config);
+  check int "the accepted delivery was acknowledged" 0 (List.length (pending ()));
+  write_text state_path before_ack;
+  ignore (catch_up config);
+  check int "recovery after receiver commit and before ack keeps the same schedule" 1 (schedule_count config);
+  check int "the already accepted wake was acknowledged" 0 (List.length (pending ())))
+
+let test_a_fusion_without_a_receipt_retains_the_exact_request () = with_workspace (fun _ config ->
+  let module E = Patchbay_engine in
+  let module F = Patchbay_fusion_receipt in
+  let goal = create config in
+  ignore (catch_up config);
+  let root = config_root config in
+  let toml = Printf.sprintf
+      "[patch]\nname = \"Review\"\nenabled = true\noperator_authority = true\n\n[[cables]]\nid = \"c-review\"\nfrom = \"%s.out.executing\"\nto = \"fusion:joj.in.deliberate\"\n" (goal_addr goal) in
+  write_text (Filename.concat (Filename.concat root "patches") "review.toml") toml;
+  round_trip config goal ~by:(Row.Person "operator");
+  ignore (catch_up config);
+  let pending () =
+    let json = Yojson.Safe.from_string (Fs_compat.load_file (Patchbay_runtime.state_file_path ~config_root:root)) in
+    match E.state_of_yojson json with Ok state -> E.pending_deliveries state | Error why -> fail why
+  in
+  let unwrap = function Ok value -> value | Error detail -> fail detail in
+  match pending () with
+  | [ { id; primary; target = Fusion { preset; revision_digest; _ }; event; status = Awaiting_receipt _; _ } ] ->
+      let masc_dir = Workspace.masc_dir config in
+      let patch_id = primary.ref_patch_id and cable_id = primary.ref_cable_id in
+      let preset_slug = FC.slug_to_string preset in
+      let request_id = unwrap (F.make_request_id ~patch_id ~cable_id ~preset_slug ~subject_key:event.subject_key
+        ~input_revision_digest:revision_digest) in
+      let admitted = unwrap (F.acquire_dispatch ~masc_dir ~patch_id ~cable_id ~preset_slug
+        ~subject_key:event.subject_key ~input_revision_digest:revision_digest) in
+      (match admitted with F.Admit_new_dispatch _ -> () | _ -> fail "the engine issued a Fusion call on its own");
+      ignore (catch_up config);
+      check (list int) "a started call still has the same delivery" [ id ] (List.map (fun (row : E.pending_delivery) -> row.id) (pending ()));
+      ignore (unwrap (F.record_degraded ~masc_dir ~request_id ~reason:Fusion_evidence_store.Interrupted_unknown_outcome));
+      ignore (catch_up config);
+      check int "the durable terminal receipt settles the original request" 0 (List.length (pending ()))
+  | _ -> fail "expected a retained Fusion request")
+
+let test_the_state_requires_delivery_identity () =
+  let module E = Patchbay_engine in
+  match E.state_to_yojson E.empty_state with
+  | `Assoc fields ->
+      let refuses label json = match E.state_of_yojson json with
+        | Error _ -> () | Ok _ -> fail (label ^ ": unexpectedly accepted")
+      in
+      refuses "the old engine state" (`Assoc (("version", `Int 2) :: List.remove_assoc "version" fields));
+      refuses "a version 3 layout without delivery records" (`Assoc (List.remove_assoc "pending_deliveries" fields));
+      refuses "a version 3 layout without the producer identity" (`Assoc (List.remove_assoc "last_goal_event" fields))
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> fail "state must be an object"
+
 (* A ledger that cannot be read stops the pass, and the file says so until a
    pass reads to the end again. The same failure again writes nothing. *)
 let test_a_ledger_that_cannot_be_read_is_shown () = with_workspace (fun _ config ->
@@ -597,6 +677,11 @@ let () =
         ; test_case "a dropped goal leaves the file" `Quick test_a_dropped_goal_leaves_the_file
         ; test_case "reading a row again does not wake twice" `Quick
             test_reading_a_row_again_does_not_wake_twice
+        ; test_case "a receiver recovers after the Goal cursor advanced and after receipt before ack" `Quick
+            test_the_receiver_recovers_even_after_the_goal_cursor_moved
+        ; test_case "state refuses a foreign or old delivery schema" `Quick test_the_state_requires_delivery_identity
+        ; test_case "Fusion without a receipt keeps the request through an uncertain run" `Quick
+            test_a_fusion_without_a_receipt_retains_the_exact_request
         ; test_case "a ledger that cannot be read is shown" `Quick
             test_a_ledger_that_cannot_be_read_is_shown
         ; test_case "a pass without new rows takes no lock" `Quick

@@ -792,7 +792,7 @@ let clicked_value rating =
       block |> member "elements" |> index 0 |> member button |> member "value"
       |> to_string)
 
-let wire_interactive ~action_type ~value =
+let wire_interactive ?(action_id = Slack_feedback.action_id) ~action_type ~value () =
   `Assoc
     [ ("type", `String "interactive")
     ; ("envelope_id", `String "ECLICK")
@@ -800,6 +800,7 @@ let wire_interactive ~action_type ~value =
       , `Assoc
           [ ("type", `String "block_actions")
           ; ("user", `Assoc [ ("id", `String "U9") ])
+          ; ("team", `Assoc [ ("id", `String "T1") ])
           ; ( "container"
             , `Assoc
                 [ ("type", `String "message")
@@ -811,7 +812,7 @@ let wire_interactive ~action_type ~value =
             , `List
                 [ `Assoc
                     [ ("type", `String action_type)
-                    ; ("action_id", `String Slack_feedback.action_id)
+                    ; ("action_id", `String action_id)
                     ; ("value", `String value)
                     ] ] )
           ] )
@@ -821,12 +822,12 @@ let test_a_feedback_click_reaches_the_host () =
   List.iter
     (fun rating ->
       let wire =
-        wire_interactive ~action_type:"feedback_buttons" ~value:(clicked_value rating)
+        wire_interactive ~action_type:"feedback_buttons" ~value:(clicked_value rating) ()
       in
       (match S.parse_envelope ~bot_user_id:None wire with
        | Ok
            { S.event =
-               Some (S.Feedback_given { feedback; channel_id; message_ts })
+               Some (S.Feedback_given { feedback; channel_id; message_ts; team_id })
            ; _ } ->
          check string "the Keeper that answered" "sol" feedback.keeper_name;
          check string "the turn it answered" "trace-7#3"
@@ -835,7 +836,8 @@ let test_a_feedback_click_reaches_the_host () =
            (Slack_feedback.rating_label rating)
            (Slack_feedback.rating_label feedback.rating);
          check string "the answer's channel" "D1" channel_id;
-         check string "the answer" "1700000020.000100" message_ts
+         check string "the answer" "1700000020.000100" message_ts;
+         check (option string) "the payload's workspace" (Some "T1") team_id
        | Ok _ -> fail "a feedback click decodes as feedback"
        | Error e -> failf "feedback parse error: %s" e);
       check (list string) "a click reaches the host under any policy"
@@ -843,11 +845,16 @@ let test_a_feedback_click_reaches_the_host () =
     [ Slack_feedback.Good; Slack_feedback.Bad ];
   check (list string) "another block action is acknowledged only" [ "send_ack"; "log" ]
     (step_wire ~policy:S.All
-       (wire_interactive ~action_type:"button" ~value:"anything"));
+       (wire_interactive ~action_type:"button" ~value:"anything" ()));
+  check (list string) "another app's feedback buttons are acknowledged only"
+    [ "send_ack"; "log" ]
+    (step_wire ~policy:S.All
+       (wire_interactive ~action_id:"probe_feedback" ~action_type:"feedback_buttons"
+          ~value:(clicked_value Slack_feedback.Good) ()));
   check (list string) "a value masc did not write is acknowledged only"
     [ "send_ack"; "log" ]
     (step_wire ~policy:S.All
-       (wire_interactive ~action_type:"feedback_buttons" ~value:"probe:good"))
+       (wire_interactive ~action_type:"feedback_buttons" ~value:"probe:good" ()))
 
 let test_a_group_dm_still_needs_a_mention () =
   check (list string) "a group DM is answered like a channel" [ "emit_ambient" ]

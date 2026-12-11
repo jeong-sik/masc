@@ -1301,18 +1301,19 @@ let test_the_stop_button_stops_only_its_threads_work () =
 
 (* RFC a-slack-app-is-one-keepers-agent §3.5: a feedback click is counted
    under the Keeper that answered and its rating. It starts no turn and
-   delivers nothing. *)
+   delivers nothing. A click naming a Keeper the channel does not belong to
+   is not counted. *)
 let test_a_feedback_click_is_counted () =
   with_slack_owners @@ fun env sw base ->
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let turn = Ids.Turn_ref.make ~trace_id:"trace-7" ~absolute_turn:3 in
-  let count rating =
+  let count ?(keeper_name = "sol") rating =
     Otel_metric_store_core.metric_value_or_zero
       Otel_transport_metric_names.metric_slack_feedback
-      ~labels:[ ("keeper", "sol"); ("rating", Slack_feedback.rating_label rating) ]
+      ~labels:[ ("keeper", keeper_name); ("rating", Slack_feedback.rating_label rating) ]
       ()
   in
-  let click rating =
+  let click ?(keeper_name = "sol") rating =
     G.For_testing.submit_event ~deliver:(fun () -> fail "a rating delivers nothing")
       ingress
       ~dispatch_for_delivery:(fun _ -> fun ~channel:_ ~channel_user_id:_
@@ -1320,9 +1321,10 @@ let test_a_feedback_click_is_counted () =
         ~idempotency_key:_ ~metadata:_ ~content:_ -> fail "a rating starts no turn")
       ~clock:(Eio.Stdenv.clock env) ~base_dir:base
       (Gw.Feedback_given
-         { feedback = { keeper_name = "sol"; turn; rating }
+         { feedback = { keeper_name; turn; rating }
          ; channel_id = "D777"
          ; message_ts = "1765400020.000100"
+         ; team_id = Some "T123"
          })
   in
   let good = count Slack_feedback.Good and bad = count Slack_feedback.Bad in
@@ -1330,7 +1332,13 @@ let test_a_feedback_click_is_counted () =
    | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
    | Ok _ | Error _ -> fail "a click is acknowledged as observed");
   check (float 0.) "a good click counts once" (good +. 1.) (count Slack_feedback.Good);
-  check (float 0.) "a good click is not a bad one" bad (count Slack_feedback.Bad)
+  check (float 0.) "a good click is not a bad one" bad (count Slack_feedback.Bad);
+  let luna = count ~keeper_name:"luna" Slack_feedback.Good in
+  (match click ~keeper_name:"luna" Slack_feedback.Good with
+   | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
+   | Ok _ | Error _ -> fail "a click for another Keeper is acknowledged");
+  check (float 0.) "sol's DM does not rate luna" luna
+    (count ~keeper_name:"luna" Slack_feedback.Good)
 
 let () =
   run "server_slack_trigger_policy"

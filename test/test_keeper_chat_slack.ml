@@ -831,7 +831,7 @@ let test_an_answer_without_tools_is_one_stream () =
 let test_an_answer_past_the_markdown_limit_goes_on_in_the_thread () =
   let head = String.make 12_000 'a' in
   check (list string) "the first 12,000 characters stream, the rest follows"
-    [ "start: text " ^ head; "stop s1 active:  +1 blocks"; "send blocks: tail" ]
+    [ "start: text " ^ head; "stop s1 active: "; "send blocks: tail" ]
     (stream_calls_of_run [ reply_details (head ^ "tail"); run_finished ])
 
 let code_lines count = String.concat "" (List.init count (fun _ -> String.make 99 'x' ^ "\n"))
@@ -1039,7 +1039,7 @@ let test_a_new_run_deletes_the_stale_stream_and_drops_failed_attempt_blocks () =
     ; "stop s1 active: "
     ; "delete: s1"
     ; "start: text clean failover"
-    ; "stop s2 active:  +1 blocks"
+    ; "stop s2 active: "
     ]
     (stream_calls_of_run
        [ tool_started 0 "Read"

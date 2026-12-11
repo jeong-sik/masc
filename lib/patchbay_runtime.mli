@@ -63,6 +63,7 @@ val carry_file_path :
 type emit_refusal =
   | Routing_inputs_unavailable (** A relevant routing declaration could not be read. *)
   | Task_input_unavailable
+  | Webhook_input_unavailable
   | State_lock_failed  (** Its directory or its lock could not be had. *)
   | State_unreadable  (** It could not be read. *)
   | State_malformed  (** It is not JSON, or not engine state. *)
@@ -97,6 +98,13 @@ val emit_trigger :
 
 val receive_committed_task : config:Workspace.config -> Patchbay_task_input.committed -> (unit, emit_error) result
 (** Transfer the original Task source to the engine once, before domain acknowledgement. *)
+
+val receive_webhook_source : config:Workspace.config -> Lane_webhook_ingress_store.row -> (unit, emit_error) result
+(** The original authenticated row becomes a queued Add-on output atomically with its receipt checkpoint. *)
+
+val offer_webhook_sources : config:Workspace.config -> (unit, emit_error) result
+(** Transfer pending webhook custody then wake the existing source drainer.
+    The service recovery pass also transfers pending custody after restart. *)
 
 val retry_pending_deliveries : config:Workspace.config -> (unit, emit_error) result
 (** Offer durable routing obligations to their receiver outside the engine

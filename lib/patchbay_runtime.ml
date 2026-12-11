@@ -168,6 +168,7 @@ let task_transition_revision_digest = Patchbay_revision.task_transition_revision
 type emit_refusal =
   | Routing_inputs_unavailable
   | Task_input_unavailable
+  | Webhook_input_unavailable
   | State_lock_failed
   | State_unreadable
   | State_malformed
@@ -179,6 +180,7 @@ type emit_error = { refusal : emit_refusal; detail : string }
 let emit_refusal_to_string = function
   | Routing_inputs_unavailable -> "routing_inputs_unavailable"
   | Task_input_unavailable -> "task_input_unavailable"
+  | Webhook_input_unavailable -> "webhook_input_unavailable"
   | State_lock_failed -> "state_lock_failed"
   | State_unreadable -> "state_unreadable"
   | State_malformed -> "state_malformed"
@@ -1331,11 +1333,14 @@ let rec offer_delivery ~ended ~config ~config_root ~emit id =
       match item.target with
       | E.Keeper { name; wake; also_via; active_via; due_at } ->
           let receipt = { E.primary = item.primary; also_via; active_via; event = item.event } in
+          let received stored =
+            accept (Result.bind stored (fun () ->
+              Lane_webhook_ingress_store.grant_keeper ~config ~keeper:name item.event.refs)) in
           (match wake, due_at with
            | Patchbay_first_class.Wake_carry, None ->
-               accept (persist_carry_receipt ~config_root ~now:item.planned_at ~keeper_name:name receipt)
+               received (persist_carry_receipt ~config_root ~now:item.planned_at ~keeper_name:name receipt)
            | (Wake_now | Wake_at_tick), Some due_at ->
-               accept (enqueue_keeper_wake ~config ~now:item.planned_at ~due_at ~keeper_name:name receipt)
+               received (enqueue_keeper_wake ~config ~now:item.planned_at ~due_at ~keeper_name:name receipt)
            | (Wake_carry | Wake_now | Wake_at_tick), _ -> Error (refused State_malformed "Keeper delivery timing disagrees with its wake"))
       | E.Addon_refresh { run_id; installation_id } ->
           (match refresh_instances ~config ~run_id ~installation_id with
@@ -1513,6 +1518,21 @@ let receive_committed_task ~config row =
     | Error detail -> st, Error (refused Task_input_unavailable detail))
   |> Result.join
 
+let receive_webhook_source ~config (row:Lane_webhook_ingress_store.row) =
+  let open Result.Syntax in
+  let* event = Lane_webhook_ingress_store.envelope row |> Result.map_error (refused Webhook_input_unavailable) in
+  change_delivery ~config_root:(config_root_of config) (fun state ->
+    match Patchbay_engine.accept_webhook_source state ~previous:row.previous ~receipt:row.receipt
+            ~observed_at:row.observed_at event with
+    | Ok next -> next,Ok ()
+    | Error detail -> state,Error (refused Webhook_input_unavailable detail))
+  |> Result.join
+
+let sync_webhook_sources ~config =
+  Lane_webhook_ingress_store.drain ~config ~accept:(fun row ->
+    receive_webhook_source ~config row |> Result.map_error emit_error_to_string)
+  |> Result.map_error (refused Webhook_input_unavailable)
+
 let sync_task_sources ~config =
   Workspace_patchbay_task_outbox.drain config ~accept:(fun row ->
       receive_committed_task ~config row |> Result.map_error emit_error_to_string)
@@ -1668,6 +1688,7 @@ let retry_pending_deliveries ~config =
   (Atomic.get code_source_recovery) ~config;
   let open Result.Syntax in
   let task_transfer = sync_task_sources ~config in
+  let webhook_transfer = sync_webhook_sources ~config in
   let* _ = reconcile_waiting_groups ~config ~now:(Time_compat.now ()) () in
   let source_drain = drain_sources ~config in
   let config_root = config_root_of config in
@@ -1675,6 +1696,7 @@ let retry_pending_deliveries ~config =
   let* () = offer_deliveries ~config ~config_root ~emit:(emit_for_addon_host ~config)
       (Patchbay_engine.pending_deliveries snapshot) in
   let* () = task_transfer in
+  let* () = webhook_transfer in
   source_drain
 
 let emit_goal_row ~config ~now ?goal_input envelope =
@@ -1773,6 +1795,11 @@ let schedule_source_drain ~(config : Workspace.config) =
       | Some sw, Some post -> start sw post
       | Some _, None -> ()
       | None, _ -> drain_sources_report ~config
+
+let offer_webhook_sources ~config =
+  let result = sync_webhook_sources ~config in
+  schedule_source_drain ~config;
+  result
 
 let persist_source ~config ?now ?idle_check ?required_task ?(required_measurements=[]) ?(required_board=[]) ?code_turn_ref ?(owner=Owner_in_backlog) envelope =
   let config_root = config_root_of config in

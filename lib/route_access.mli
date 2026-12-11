@@ -13,6 +13,8 @@ type self_authenticated_reason =
       (** [/mcp] and its profiles, and the observer streams [/ag-ui/events] and
           [/events/presence]: the transport answers 401 with a
           [WWW-Authenticate] challenge. *)
+  | Signed_addon_webhook
+      (** A configured Add-on inbound binding checks its own signed delivery. *)
   | External_oauth_callback
       (** Third-party external OAuth client callbacks
           ([/api/v1/keepers/oauth/callback], [/addons/oauth/callback]):

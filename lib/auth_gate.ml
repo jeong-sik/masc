@@ -168,6 +168,7 @@ let need_of : Route_access.t -> (need, reason) result = function
       ( Route_access.Browser_session
       | Route_access.Person_mcp
       | Route_access.Multi_account_dashboard
+      | Route_access.Signed_addon_webhook
       | Route_access.External_oauth_callback ) -> Ok Judged_by_its_route
   | Route_access.Self_authenticated
       (Route_access.Mcp_transport | Route_access.Websocket_upgrade | Route_access.Subpath_dispatch)

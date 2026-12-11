@@ -177,6 +177,11 @@ val enqueue_source : ?required_measurements:Patchbay_causes.Measurement.t list -
     counts only for its actual recipient and active cables. The invocation's
     close and pending source obligations determine the receipt lifetime. *)
 
+val accept_webhook_source : state -> previous:string option -> receipt:string -> observed_at:float ->
+  Patchbay_signal.trigger_envelope -> (state, string) result
+(** Transfer an immutable receipt into the real source FIFO in the same state
+    change as its predecessor checkpoint. An absent checkpoint means this
+    workspace has never accepted an authenticated webhook source. *)
 val accept_task_input : state -> Patchbay_task_input.committed -> Patchbay_signal.trigger_envelope -> (state, string) result
 val first_source : state -> pending_source option
 val first_ready_source : ?except:int list -> state -> pending_source option

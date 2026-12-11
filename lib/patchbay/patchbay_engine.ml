@@ -277,6 +277,7 @@ type state = {
   routed_task_sequence : int;
   inputs : Patchbay_frozen_input.t list Input_map.t;
   last_goal_event : Patchbay_signal.trigger_envelope option;
+  last_webhook_receipt : string option;
   deliveries : pending_delivery Delivery_map.t;
   join_arrivals : (string * Patchbay_signal.trigger_envelope) list Join_map.t;
   sample_hold_digests : held_input Scoped_map.t;
@@ -297,6 +298,7 @@ let empty_state =
     routed_task_sequence = 0;
     inputs = Input_map.empty;
     last_goal_event = None;
+    last_webhook_receipt = None;
     deliveries = Delivery_map.empty;
     join_arrivals = Join_map.empty;
     sample_hold_digests = Scoped_map.empty;
@@ -433,6 +435,19 @@ let insert_source ?idle_check ?(required_measurements=[]) ?(required_board=[]) ?
 
 let enqueue_source ?required_measurements ?required_board ?order ?code_turn_ref st ~now ~owner env =
   insert_source ?required_measurements ?required_board ?order ?code_turn_ref st ~now ~owner env
+
+let valid_receipt_digest digest =
+  match Agent_core_sha256.consistent_of_hex_opt digest with
+  | Some value -> String.equal (Agent_core_sha256.to_hex value) digest
+  | None -> false
+
+let accept_webhook_source state ~previous ~receipt ~observed_at event =
+  if not (valid_receipt_digest receipt) then Error "invalid webhook receipt digest"
+  else if state.last_webhook_receipt = Some receipt then Ok state
+  else if state.last_webhook_receipt <> previous then Error "webhook receipt does not follow the admitted predecessor"
+  else
+    let next = enqueue_source state ~now:observed_at ~owner:Owner_in_backlog event in
+    Ok {next with last_webhook_receipt=Some receipt}
 
 let idle_event_id check =
   let identity = `List [`String "group_all_idle"; `String check.close_id; `String check.keeper;
@@ -2925,7 +2940,10 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
                ("items", `List (List.map inbox_item_to_yojson items));
              ])
   in
-  `Assoc
+  let webhook = match st.last_webhook_receipt with
+    | None -> []
+    | Some digest -> ["last_webhook_receipt", `String digest] in
+  `Assoc (webhook @
     [
       ("version", `Int state_version);
       ("next_seq", `Int st.next_seq);
@@ -2947,7 +2965,7 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
       ("cable_activity", `List activity);
       ("group_rr_cursor", `List cursors);
       ("group_inboxes", `List inboxes);
-    ]
+    ])
 
 let state_of_yojson j =
   let ctx = "patchbay_state" in
@@ -2975,6 +2993,7 @@ let state_of_yojson j =
           "code_turns";
           "goal_inputs";
           "last_goal_event";
+          "last_webhook_receipt";
           "pending_deliveries";
           "join_arrivals";
           "sample_hold_digests";
@@ -2985,6 +3004,13 @@ let state_of_yojson j =
         ]
       fields
   in
+  let* last_webhook_receipt =
+    match List.assoc_opt "last_webhook_receipt" fields with
+    | None -> Ok None
+    | Some value ->
+        let* digest = expect_json_string ~ctx:"last_webhook_receipt" value in
+        if valid_receipt_digest digest then Ok (Some digest)
+        else Error "last_webhook_receipt: invalid receipt digest" in
   let* raw_turns = require_list ~ctx fields "code_turns" in
   let* code_turns = read_code_turns raw_turns in
   let* raw_closures = require_list ~ctx fields "code_sources" in
@@ -3119,6 +3145,7 @@ let state_of_yojson j =
     task_outputs;
     inputs;
     last_goal_event;
+    last_webhook_receipt;
     deliveries;
     join_arrivals;
     sample_hold_digests;

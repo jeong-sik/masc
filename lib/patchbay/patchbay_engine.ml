@@ -128,6 +128,7 @@ type pending_source = {
   sequence : int;
   order : source_order;
   required_board : Board_work_ref.t list;
+  required_measurements : Patchbay_causes.Measurement.t list;
   code_turn_ref : string option;
   observed_at : float;
   owner : source_owner;
@@ -226,6 +227,7 @@ type pending_code_source = {
   source_event_id : string;
   required_task : int option;
   required_board : Board_work_ref.t list;
+  required_measurements : Patchbay_causes.Measurement.t list;
   observed_at : float;
   envelope : Patchbay_signal.trigger_envelope;
   source : Patchbay_code_obligation.t;
@@ -392,9 +394,9 @@ let retire_closed_code_turns st =
     || Join_map.exists (fun _ slots -> List.exists (fun (_, env) -> refers env) slots) st.join_arrivals in
   {st with code_turns=Code_map.filter outstanding st.code_turns}
 
-let enqueue_source ?(required_board=[]) ?(order=Independent_source) ?code_turn_ref st ~now ~owner envelope =
+let enqueue_source ?(required_measurements=[]) ?(required_board=[]) ?(order=Independent_source) ?code_turn_ref st ~now ~owner envelope =
   let sequence, st = alloc_seq (register_code_source st ~code_turn_ref envelope) in
-  let source = { sequence; order; required_board; code_turn_ref; observed_at = now; owner; envelope } in
+  let source = { sequence; order; required_measurements; required_board; code_turn_ref; observed_at = now; owner; envelope } in
   { st with sources = Delivery_map.add sequence source st.sources }
 
 let accept_task_input st (row : Patchbay_task_input.committed) envelope =
@@ -428,9 +430,24 @@ let resolve_board_witness st (witness : Board_work_ref.t) ~confirmed =
     end) st.sources in
   if !found then {st with sources} else st
 
+let measurement_witnesses st =
+  Delivery_map.fold (fun _ (source : pending_source) all ->
+      List.rev_append source.required_measurements all) st.sources [] |> List.sort_uniq Stdlib.compare
+
+let confirm_measurement st (w : Patchbay_causes.Measurement.t) =
+  let changed = ref false in
+  let sources = Delivery_map.map (fun (source : pending_source) ->
+    if not (List.mem w source.required_measurements) then source else begin
+      changed := true;
+      let root = { Patchbay_signal.root_event_id=w.measurement_id; revision_digest=w.revision; visits=[] } in
+      let envelope = {source.envelope with causes=Patchbay_signal.merge_causal_roots (root :: source.envelope.causes)} in
+      {source with envelope; required_measurements = List.filter ((<>) w) source.required_measurements}
+    end) st.sources in
+  if !changed then {st with sources} else st
+
 let first_ready_source st =
   st.sources |> Delivery_map.to_seq |> Seq.find_map (fun (_, (source:pending_source)) ->
-    if source.required_board <> [] then None else match source.order with
+    if source.required_board <> [] || source.required_measurements <> [] then None else match source.order with
     | Independent_source | Commits_task _ -> Some source
     | Follows_task required when required <= st.routed_task_sequence -> Some source
     | Follows_task _ -> None)
@@ -2509,6 +2526,7 @@ let source_to_yojson (source:pending_source) =
     | Follows_task revision -> `Assoc ["kind", `String "follows_task"; "revision", `Int revision] in
   `Assoc [ "sequence", `Int source.sequence; "order", order;
            "required_board", `List (List.map Board_work_ref.to_yojson source.required_board);
+           "required_measurements", `List (List.map Patchbay_causes.Measurement.to_yojson source.required_measurements);
            "code_turn_ref", Option.fold ~none:`Null ~some:(fun key -> `String key) source.code_turn_ref;
            "observed_at", `Float source.observed_at;
            "owner", owner; "envelope", envelope_to_yojson source.envelope ]
@@ -2516,9 +2534,11 @@ let source_to_yojson (source:pending_source) =
 let source_of_yojson i raw =
   let ctx = Printf.sprintf "pending_sources[%d]" i in
   let* fields = expect_json_assoc ~ctx raw in
-  let* () = check_allowed_fields ~ctx ~allowed:[ "sequence"; "order"; "required_board"; "code_turn_ref"; "observed_at"; "owner"; "envelope" ] fields in
+  let* () = check_allowed_fields ~ctx ~allowed:[ "sequence"; "order"; "required_board"; "required_measurements"; "code_turn_ref"; "observed_at"; "owner"; "envelope" ] fields in
   let* code_turn_ref = require_non_blank_string_opt ~ctx fields "code_turn_ref" in
   let* sequence = require_int ~ctx fields "sequence" in
+  let* raw_measurements = require_list ~ctx fields "required_measurements" in
+  let* required_measurements = map_result_indexed (fun _ -> Patchbay_causes.Measurement.of_yojson) raw_measurements in
   let* witnesses = require_list ~ctx fields "required_board" in
   let* required_board = map_result_indexed (fun _ -> Board_work_ref.of_yojson) witnesses in
   let* raw_order = require_field ~ctx fields "order" in
@@ -2550,7 +2570,7 @@ let source_of_yojson i raw =
     | value -> Error (ctx ^ ": unknown kind " ^ value) in
   let* raw = require_field ~ctx fields "envelope" in
   let+ envelope = envelope_of_yojson ~ctx:(ctx ^ ".envelope") raw in
-  { sequence; order; required_board; code_turn_ref; observed_at; owner; envelope }
+  { sequence; order; required_measurements; required_board; code_turn_ref; observed_at; owner; envelope }
 
 let code_turn_to_yojson (key, turn) =
   `Assoc ["turn_ref", `String key; "close_routed", `Bool turn.close_routed;
@@ -2574,13 +2594,16 @@ let code_source_to_yojson row =
   `Assoc ["source_event_id",`String row.source_event_id;"observed_at",`Float row.observed_at;
     "required_task",(match row.required_task with None -> `Null | Some revision -> `Int revision);
     "required_board",`List (List.map Board_work_ref.to_yojson row.required_board);
+    "required_measurements",`List (List.map Patchbay_causes.Measurement.to_yojson row.required_measurements);
     "envelope",envelope_to_yojson row.envelope;
     "source",Patchbay_code_obligation.to_yojson row.source]
 
 let code_source_of_yojson raw =
   let ctx = "code_source" in
   let* fields = expect_json_assoc ~ctx raw in
-  let* () = check_allowed_fields ~ctx ~allowed:["source_event_id";"observed_at";"required_task";"required_board";"envelope";"source"] fields in
+  let* () = check_allowed_fields ~ctx ~allowed:["source_event_id";"observed_at";"required_task";"required_board";"required_measurements";"envelope";"source"] fields in
+  let* raw_measurements = require_list ~ctx fields "required_measurements" in
+  let* required_measurements = map_result_indexed (fun _ -> Patchbay_causes.Measurement.of_yojson) raw_measurements in
   let* board_rows = require_list ~ctx fields "required_board" in
   let* required_board = map_result_indexed (fun _ -> Board_work_ref.of_yojson) board_rows in
   let* required_task_json = require_field ~ctx fields "required_task" in
@@ -2597,7 +2620,7 @@ let code_source_of_yojson raw =
   let* source = Patchbay_code_obligation.of_yojson raw_source in
   if source_event_id = "" || not (String.equal source_event_id envelope.event_id) then
     Error "code_source: event id does not identify its immutable source"
-  else Ok {source_event_id;required_task;required_board;observed_at;envelope;source}
+  else Ok {source_event_id;required_task;required_measurements;required_board;observed_at;envelope;source}
 
 let state_to_yojson (st : state) : Yojson.Safe.t =
   let joins =

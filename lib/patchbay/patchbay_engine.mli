@@ -138,15 +138,18 @@ type pending_source = private {
   sequence : int;
   order : source_order;
   required_board : Board_work_ref.t list;
+  required_measurements : Patchbay_causes.Measurement.t list;
   code_turn_ref : string option;
   observed_at : float;
   owner : source_owner;
   envelope : Patchbay_signal.trigger_envelope;
 }
 val remember_task_output : state -> keeper_name:string -> task_id:string -> revision_digest:string -> state * bool
+val measurement_witnesses : state -> Patchbay_causes.Measurement.t list
+val confirm_measurement : state -> Patchbay_causes.Measurement.t -> state
 val board_witnesses : state -> Board_work_ref.t list
 val resolve_board_witness : state -> Board_work_ref.t -> confirmed:bool -> state
-val enqueue_source : ?required_board:Board_work_ref.t list -> ?order:source_order -> ?code_turn_ref:string -> state -> now:float -> owner:source_owner -> Patchbay_signal.trigger_envelope -> state
+val enqueue_source : ?required_measurements:Patchbay_causes.Measurement.t list -> ?required_board:Board_work_ref.t list -> ?order:source_order -> ?code_turn_ref:string -> state -> now:float -> owner:source_owner -> Patchbay_signal.trigger_envelope -> state
 (** [code_turn_ref] associates the observed roots of a code-producing invocation
     with its durable receiver reservations. A pending or acknowledged delivery
     counts only for its actual recipient and active cables. The invocation's
@@ -311,6 +314,7 @@ type pending_code_source = {
   source_event_id : string;
   required_task : int option;
   required_board : Board_work_ref.t list;
+  required_measurements : Patchbay_causes.Measurement.t list;
   observed_at : float;
   envelope : Patchbay_signal.trigger_envelope;
   source : Patchbay_code_obligation.t;

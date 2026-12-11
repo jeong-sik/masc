@@ -189,6 +189,9 @@ val set_tool_source_observer : started_turn -> tool_source_observer -> unit
 (** Called by the originating active turn on a subscribed tool outcome before
     routing. An awaiting outcome has its own durable evidence obligation. *)
 
+val observe_measurement_work : Goal_measurement.work_notice -> unit
+(** The primary Goal writer feeds its exact prepared and committed witnesses here. *)
+val required_measurement_work : started_turn -> Patchbay_causes.Measurement.t list
 val required_board_work : started_turn -> Board_work_ref.t list
 val required_task_revision : started_turn -> int option
 val started_by_active_cable : started_turn -> bool
@@ -220,7 +223,7 @@ val on_keeper_turn_started :
     reading it raised, which is logged. [Eio.Cancel.Cancelled] propagates.
     Carry never reserves a wake. *)
 
-type closed_turn = { observed_at : float; event : Patchbay_signal.trigger_envelope; required_task : int option; required_board : Board_work_ref.t list }
+type closed_turn = { observed_at : float; event : Patchbay_signal.trigger_envelope; required_task : int option; required_board : Board_work_ref.t list; required_measurements : Patchbay_causes.Measurement.t list }
 type close_route = Closure_admitted of closed_turn | Closure_awaiting_source
 
 val prepare_turn_closure :

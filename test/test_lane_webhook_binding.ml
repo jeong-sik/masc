@@ -129,15 +129,19 @@ let test_credential_files () = with_declaration (fun ~base_path ~packages:_ ~dir
   check bool "symlink key refused" true (Result.is_error (B.For_testing.read_secret ~ownership_root:root ~path:alias));
   let link = Filename.concat root "hardlink" in Unix.link key link;
   check bool "multiply-linked key refused" true (Result.is_error (B.For_testing.read_secret ~ownership_root:root ~path:key)))
-let test_standard_keys_and_protocol () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load:_ d ->
+let standard_connections ~tolerance (d:Lane_addon_config.declaration) =
   let rewrite item = match C.to_json item with
     | `Assoc fields ->
       let fields = List.remove_assoc "protocol" fields in
-      let tolerance = match item.C.direction with Inbound _ -> ["timestamp_tolerance_seconds",`Int 300] | Outbound _ -> [] in
-      `Assoc (("protocol",`String "standard_v1")::fields @ tolerance)
+      let extra = match item.C.direction with
+        | Inbound _ -> ["timestamp_tolerance_seconds",`Int tolerance] | Outbound _ -> [] in
+      `Assoc (("protocol",`String "standard_v1")::fields @ extra)
     | _ -> fail "connection object" in
   let raw = List.map rewrite d.webhooks in
-  let d = {d with webhooks=C.parse (`List raw) |> ok} in
+  raw, {d with webhooks=C.parse (`List raw) |> ok}
+
+let test_standard_keys_and_protocol () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load:_ d ->
+  let raw,d = standard_connections ~tolerance:300 d in
   let reader ~ownership_root:_ ~path:_ = Ok (Some ("whsec_" ^ Base64.encode_string (String.make 20 '\x0b'))) in
   let inbound = input ~base_path ~read_secret:reader d |> bound in
   let outbound = output ~base_path ~read_secret:reader d |> bound in
@@ -152,10 +156,64 @@ let test_standard_keys_and_protocol () = with_declaration (fun ~base_path ~packa
   check bool "standard receive requires explicit tolerance" true (Result.is_error (C.parse (`List [without_tolerance])));
   let forbidden_tolerance = match List.nth raw 1 with `Assoc f -> `Assoc (("timestamp_tolerance_seconds",`Int 300)::f) | _ -> fail "object" in
   check bool "send cannot acquire receive tolerance" true (Result.is_error (C.parse (`List [forbidden_tolerance]))))
+let wire_ok = function
+  | Ok result -> result
+  | Error Lane_webhook_wire.Invalid_authentication -> fail "signature was refused"
+  | Error (Lane_webhook_wire.Invalid_payload why) -> fail why
+
+let test_standard_webhook_wire () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load:_ d ->
+  let module W = Lane_webhook_wire in
+  let _, d = standard_connections ~tolerance:20 d in
+  (* Test data generated independently with Python's hmac.digest and b64encode.
+     The bytes between the JSON members and the Korean text are signed as sent. *)
+  let read_secret ~ownership_root:_ ~path:_ =
+    Ok (Some "whsec_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=") in
+  let inbound = input ~base_path ~read_secret d |> bound in
+  let outbound = output ~base_path ~read_secret d |> bound in
+  let body = {|{"review": "ready", "note": "한글"}|} in
+  let signature = "v1,8aQ4JTr2fJ13jJIQywV/BBAlqdANCTK4cXfuoaYorhc=" in
+  let now = 1_700_000_000. in
+  let headers = ["WEBHOOK-ID","evt_patch_42"; "webhook-timestamp","1700000000";
+                 "webhook-signature", "v2a,unavailable " ^ signature] in
+  let event = W.authenticate ~inbound ~now ~headers ~body |> wire_ok in
+  check string "original signed occurrence" "evt_patch_42" event.delivery_id;
+  check bool "original JSON reaches the consumer" true (Yojson.Safe.from_string body = event.payload);
+  let rejected label ~now ~headers ~body =
+    check bool label true (Result.is_error (W.authenticate ~inbound ~now ~headers ~body)) in
+  rejected "a reserialized body is a different signed message" ~now ~headers ~body:(body ^ " ");
+  rejected "future attempt outside the installation's window" ~now:(now -. 21.) ~headers ~body;
+  rejected "past attempt outside the installation's window" ~now:(now +. 21.) ~headers ~body;
+  rejected "ambiguous repeated identity header" ~now ~headers:(("webhook-id","other") :: headers) ~body;
+  let tampered = ("webhook-id","different") :: List.remove_assoc "WEBHOOK-ID" headers in
+  rejected "changing just the delivery id invalidates the signature" ~now ~headers:tampered ~body;
+  let sent = W.encode ~outbound ~now ~delivery_id:"evt_43" ~payload:event.payload |> ok in
+  let received = W.authenticate ~inbound ~now ~headers:sent.headers ~body:sent.body |> wire_ok in
+  check string "an external receiver reads the published identity" "evt_43" received.delivery_id;
+  check bool "standard body is the event itself" true (Yojson.Safe.from_string sent.body=event.payload))
+
+let test_masc_webhook_wire () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load:_ d ->
+  let module W = Lane_webhook_wire in
+  let inbound = input ~base_path d |> bound and outbound = output ~base_path d |> bound in
+  let payload = `Assoc ["task", `String "T1"] in
+  let sent = W.encode ~outbound ~now:10. ~delivery_id:"job-1" ~payload |> ok in
+  let received = W.authenticate ~inbound ~now:10. ~headers:sent.headers ~body:sent.body |> wire_ok in
+  check string "signed delivery id" "job-1" received.delivery_id;
+  check bool "signed business data" true (received.payload=payload);
+  let conflict = ("idempotency-key","other") :: List.remove_assoc "Idempotency-Key" sent.headers in
+  check bool "a proxy cannot replace the signed identity" true
+    (Result.is_error (W.authenticate ~inbound ~now:10. ~headers:conflict ~body:sent.body));
+  let duplicate = {|{"delivery_id":"a","delivery_id":"b","payload":{}}|} in
+  let signature = B.sign outbound ~body:duplicate |> bound in
+  check bool "even a signed ambiguous envelope is not admitted" true
+    (Result.is_error (W.authenticate ~inbound ~now:10. ~headers:["X-MASC-Signature",signature] ~body:duplicate)))
+
 let () = run "lane webhook binding" ["authority",[
   test_case "owner before exact secret" `Quick test_authority_and_key_selection;
   test_case "signed body and identity" `Quick test_exact_signed_bytes;
   test_case "pending authority continuity" `Quick test_connection_revision;
   test_case "declaration editor and strict config" `Quick test_editor_roundtrip_and_strict_config;
   test_case "private credential files" `Quick test_credential_files;
-  test_case "standard protocol and HMAC vector" `Quick test_standard_keys_and_protocol]]
+  test_case "standard protocol and HMAC vector" `Quick test_standard_keys_and_protocol];
+  "wire", [
+    test_case "Standard Webhooks v1 accepts an independent sender" `Quick test_standard_webhook_wire;
+    test_case "MASC signs both occurrence and payload" `Quick test_masc_webhook_wire]]

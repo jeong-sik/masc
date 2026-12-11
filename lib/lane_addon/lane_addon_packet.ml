@@ -8,6 +8,14 @@ let text = function `String value when String.trim value <> "" -> Ok value
 let traverse f values =
   List.fold_left (fun acc value -> let* acc = acc in let* value = f value in Ok (value :: acc))
     (Ok []) values |> Result.map List.rev
+(* An artifact's media type picks, once, how the host retains its bytes: a PNG
+   file, a WAV file, or the JSON blob every other artifact has always been
+   (#49804). *)
+type retained_as = Png_file | Wav_file | Json_blob
+let retained_as = function
+  | "image/png" -> Png_file
+  | "audio/wav" -> Wav_file
+  | _ -> Json_blob
 let decode ?store json =
   let* fields, packet_artifacts = match json with
     | `Assoc fields when List.sort String.compare (List.map fst fields) = ["coverage"; "rows"] ->
@@ -23,11 +31,10 @@ let decode ?store json =
           | `String value -> Ok value | _ -> Error "artifact data_base64 must be a string" in
         let* bytes = Base64.decode encoded |> Result.map_error (fun (`Msg message) -> message) in
         if Base64.encode_string bytes <> encoded then Error "artifact bytes require canonical padded base64"
-        (* An image/png artifact is retained as a PNG file; every other
-           artifact keeps the JSON blob it always had (#49804). *)
-        else if String.equal mime "image/png" then
-          Ok (id, bytes, Lane_addon_store.png_blob_reference bytes, Lane_addon_store.write_png_blob)
-        else Ok (id, bytes, Lane_addon_store.blob_reference bytes, Lane_addon_store.write_blob)) values
+        else match retained_as mime with
+          | Png_file -> Ok (id, bytes, Lane_addon_store.png_blob_reference bytes, Lane_addon_store.write_png_blob)
+          | Wav_file -> Ok (id, bytes, Lane_addon_store.wav_blob_reference bytes, Lane_addon_store.write_wav_blob)
+          | Json_blob -> Ok (id, bytes, Lane_addon_store.blob_reference bytes, Lane_addon_store.write_blob)) values
     | _ -> Error "artifacts must be an array" in
   let ids = List.map (fun (id, _, _, _) -> id) artifacts in
   let* () = if List.length ids = List.length (List.sort_uniq String.compare ids) then Ok ()

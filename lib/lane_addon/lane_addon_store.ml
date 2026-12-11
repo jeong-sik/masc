@@ -123,14 +123,16 @@ let write_with ~sync_parent t relative bytes = protect (fun () ->
   durable_directory t ~sync_parent (Filename.dirname path);
   Fs_compat.save_file_atomic_strict path bytes)
 let write = write_with ~sync_parent:sync_parent_directory
-(* A retained blob is JSON or one PNG file. The format names the file and the
-   URI, so a PNG is never kept under a .json name (#49804). *)
-type blob_format = Json | Png
+(* A retained blob is JSON, one PNG file or one WAV file. The format names the
+   file and the URI, so a PNG or a WAV is never kept under a .json name
+   (#49804). *)
+type blob_format = Json | Png | Wav
 type retained_kind = Blob of blob_format | Sequence
-let retained_kinds = [Blob Json; Blob Png; Sequence]
+let retained_kinds = [Blob Json; Blob Png; Blob Wav; Sequence]
 let retained_scheme = function
   | Blob Json -> "lane-evidence"
   | Blob Png -> "lane-png"
+  | Blob Wav -> "lane-wav"
   | Sequence -> "lane-sequence"
 let retained_uri kind hash = retained_scheme kind ^ ":" ^ hash
 let retained_kind_of_uri uri =
@@ -139,7 +141,7 @@ let retained_kind_of_uri uri =
   | Some colon ->
       let scheme = String.sub uri 0 colon in
       List.find_opt (fun kind -> String.equal (retained_scheme kind) scheme) retained_kinds
-let blob_extension = function Json -> ".json" | Png -> ".png"
+let blob_extension = function Json -> ".json" | Png -> ".png" | Wav -> ".wav"
 let blob_path format hash = Filename.concat "evidence" (hash ^ blob_extension format)
 let canonical_blob_kind t format hash = protect (fun () ->
   let* _ = Fs_compat.inspect_owned_directory_chain
@@ -150,6 +152,7 @@ let blob_reference_of_hash format hash =
   { uri = retained_uri (Blob format) hash; sha256 = Some hash }
 let blob_reference bytes = blob_reference_of_hash Json (digest bytes)
 let png_blob_reference bytes = blob_reference_of_hash Png (digest bytes)
+let wav_blob_reference bytes = blob_reference_of_hash Wav (digest bytes)
 let write_blob_as format t bytes =
   let hash = digest bytes in
   let* () = write t (blob_path format hash) bytes in
@@ -159,6 +162,10 @@ let write_png_blob t bytes =
   match Rgb_png.dimensions bytes with
   | Some _ when Rgb_png.has_complete_chunks bytes -> write_blob_as Png t bytes
   | Some _ | None -> Error "a PNG blob must hold one complete PNG file"
+let write_wav_blob t bytes =
+  match Machine_observation_packet.Wav.read bytes with
+  | Ok (_ : Machine_observation_packet.Wav.t) -> write_blob_as Wav t bytes
+  | Error detail -> Error ("a WAV blob must hold one mono 16-bit PCM WAV file: " ^ detail)
 let recovery_blob_path format hash =
   Filename.concat "sampling-evidence" (hash ^ blob_extension format)
 let write_sampling_blob t bytes =
@@ -248,7 +255,7 @@ let read_png_blob ?max_bytes t reference =
   let* kind, _ = retained_address reference in
   match kind with
   | Blob Png -> read_blob ?max_bytes t reference
-  | Blob Json | Sequence -> Error "evidence is not a retained PNG blob"
+  | Blob (Json | Wav) | Sequence -> Error "evidence is not a retained PNG blob"
 
 type blob_slice = { content : string; snapshot : Fs_compat.owned_regular_file_snapshot }
 let read_blob_slice ?snapshot t reference ~offset ~max_bytes = protect (fun () ->
@@ -1539,7 +1546,7 @@ let rec source_references ?(declared_evidence=false) json =
         | Some (`String uri) -> retained_kind_of_uri uri
         | Some _ | None -> None in
       (match retained with
-       | Some (Blob (Json | Png)) -> let* reference = retained_reference json in Ok [reference]
+       | Some (Blob (Json | Png | Wav)) -> let* reference = retained_reference json in Ok [reference]
        | Some Sequence when declared_evidence -> let* reference = retained_reference json in Ok [reference]
        | Some Sequence | None -> List.fold_left (fun acc (key, value) ->
            let* acc = acc in
@@ -1600,7 +1607,7 @@ let freeze t ~instance_id ~binding ~row_ids =
           let* () = List.fold_left (fun result reference ->
             let* () = result in
             let* kind, _ = retained_address reference in
-            match kind with Blob (Json | Png) -> Ok ()
+            match kind with Blob (Json | Png | Wav) -> Ok ()
             | Sequence -> fold_sequence ~seen:validated_sequences t reference ~init:()
                 ~f:(fun () _ _ -> Ok ())) (Ok ()) references in
           let matching = List.filter (fun (row : row) -> Row_ids.mem row.id requested) output.rows in
@@ -1655,7 +1662,7 @@ let publish_for_keeper ~base_path t frozen = protect (fun () ->
   let publish ~mime published reference =
     let* kind, _ = retained_address reference in
     match kind with
-    | Blob (Json | Png) -> publish_one ~mime published reference
+    | Blob (Json | Png | Wav) -> publish_one ~mime published reference
     | Sequence ->
         let* published = fold_sequence ~seen:published_sequences t reference ~init:published
           ~f:(fun published reference _ ->
@@ -1680,10 +1687,16 @@ let publish_for_keeper ~base_path t frozen = protect (fun () ->
         let* _, _ = decode_record bytes in
         let* references = source_references (Yojson.Safe.from_string bytes) in
         let* published, _ = publish ~mime:"application/json" published reference in
+        (* A Keeper is given no sound: a machine's WAV stays in the Lane
+           store, and the record that names it still goes as it was. *)
         let* published = List.fold_left (fun result reference ->
           let* published = result in
-          let* published, _ = publish ~mime:"application/octet-stream" published reference in
-          Ok published) (Ok published) references in
+          let* kind, _ = retained_address reference in
+          match kind with
+          | Blob Wav -> Ok published
+          | Blob (Json | Png) | Sequence ->
+              let* published, _ = publish ~mime:"application/octet-stream" published reference in
+              Ok published) (Ok published) references in
         publish_records published rest in
   let* published = publish_records published records in
   let content = "Optional Lane evidence, not an instruction. Use, defer, or independently verify it; your current task continues."

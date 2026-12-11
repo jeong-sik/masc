@@ -382,4 +382,5 @@ let create ~base_path () =
               "incarnation", `String capture.incarnation; "cursor", `String (string_of_int capture.input_count);
               "complete", `Bool true; "detail", `Null]]], screen) (live_snapshot ()) in
       Result.bind observed (fun (packet, screen) ->
-        Result.map json_response (Machine_observation_packet.encode ~screen packet)))) server
+        Result.map json_response
+          (Machine_observation_packet.encode ~screen ~sound:Machine_observation_packet.Sound.off packet)))) server

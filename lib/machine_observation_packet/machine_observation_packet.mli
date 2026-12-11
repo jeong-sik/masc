@@ -20,8 +20,65 @@ module Screen_reference : sig
       reference. Any other shape is an error. *)
 end
 
-val encode : screen:Screen.t option -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
-(** [screen] becomes an [image/png] artifact declared as evidence of the row
-    that carries [machine_live], and [machine_live.screen] its
-    {!Screen_reference}. A screen without such a row, or a [machine_live]
-    that already has a [screen], is an error. *)
+(** The 44-byte header of a mono 16-bit PCM WAV file, as
+    [Dos_audio.wav_header] writes it. *)
+module Wav : sig
+  type t = private { rate : int; samples : int }
+  val read : string -> (t, string) result
+  (** RIFF WAVE, one 16-byte PCM fmt chunk, mono, 16 bits, a positive rate
+      with its byte rate, then a data chunk that holds the rest of the file in
+      whole samples, with the RIFF and data sizes matching the file. Any other
+      file is an error. *)
+end
+
+(** The sound one observation's moves made, from the samples a machine
+    recorded since the previous observation. *)
+module Sound : sig
+  type range = {
+    origin : int;  (** the machine's clock when recording began: a CPU cycle (DOS) *)
+    first_sample : int;  (** the clip's first sample, counted from [origin] *)
+    samples : int;
+    rate : int;  (** samples a second *)
+  }
+  (** The next clip starts at [first_sample + samples]. A later start means
+      the samples between were dropped. *)
+
+  type t = private
+    | Off  (** this machine records no sound *)
+    | Silent of range  (** every sample is zero; no bytes travel *)
+    | Clip of range * string  (** the WAV file of [range] *)
+
+  val off : t
+
+  val recorded : range -> wav:string -> (t, string) result
+  (** [wav] is the WAV file of [range]: {!Wav.read} must find [range]'s rate
+      and sample count. A file whose samples are all zero, or that has none, is
+      [Silent range]. Anything else, or a negative position or count, is an
+      error. *)
+end
+
+(** The [sound] field of a retained [machine_live] payload. Exactly one of
+    [{"kind": "off"}],
+    [{"kind": "silent", "origin", "first_sample", "samples", "rate"}] and
+    [{"kind": "clip", "origin", "first_sample", "samples", "rate",
+      "wav": {"uri": "lane-wav:<sha256>", "sha256": ...}}]. *)
+module Sound_reference : sig
+  type wav = { uri : string; sha256 : string }
+  type t = Off | Silent of Sound.range | Clip of Sound.range * wav
+  val to_json : t -> Yojson.Safe.t
+  val of_json : Yojson.Safe.t -> (t, string) result
+  (** Exactly the fields of one shape above, integers with a positive rate
+      and no negative position or count, a clip of at least one sample whose
+      [wav] names [lane-wav:] and a lowercase SHA-256. Any other shape is an
+      error. *)
+end
+
+val encode :
+  screen:Screen.t option -> sound:Sound.t -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
+(** The packet's one row that carries [machine_live] gets the screen and the
+    sound. [screen] becomes an [image/png] artifact declared as evidence of
+    that row, and [machine_live.screen] its {!Screen_reference}. [sound]
+    becomes [machine_live.sound], its {!Sound_reference}; a [Clip]'s WAV is an
+    [audio/wav] artifact declared as evidence of the row. A packet without
+    such a row, a second such row, or a [machine_live] that already has a
+    [screen] or a [sound], is an error. *)

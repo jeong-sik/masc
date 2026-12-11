@@ -214,8 +214,10 @@ let create ~base_path () =
       "sources", `Assoc ["type", `String "array"]]])
     (fun _context _name _arguments ->
       contain_message ~what:"Screen observation" (fun () ->
+        (* The MSX core makes no sound yet (ocaml-msx ROADMAP P3: PSG, OPLL),
+           so every observation names its sound Off. *)
         match Result.bind (observation history ()) (fun (packet, screen) ->
-          Machine_observation_packet.encode ~screen packet) with
+          Machine_observation_packet.encode ~screen ~sound:Machine_observation_packet.Sound.off packet) with
         | Error message -> Error message
         | Ok data ->
             Ok {S.content=[S.TextContent {type_="text";text=Yojson.Safe.to_string data;annotations=None}];

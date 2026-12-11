@@ -441,10 +441,11 @@ let take_source st sequence =
       let routed_task_sequence = match first.order with
         | Commits_task revision -> revision
         | Independent_source | Follows_task _ -> st.routed_task_sequence in
-      let code_turns = match first.code_turn_ref, first.envelope.fact with
-        | Some key, Patchbay_signal.Turn_closed ->
+      let code_turns =
+        match first.code_turn_ref with
+        | Some key when Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_turn_closed first.envelope.fact ->
             Code_map.update key (Option.map (fun turn -> {turn with close_routed=true})) st.code_turns
-        | _ -> st.code_turns in
+        | None | Some _ -> st.code_turns in
       Some {st with code_turns; routed_task_sequence; sources = Delivery_map.remove sequence st.sources}
   | None | Some _ -> None
 
@@ -1631,7 +1632,7 @@ let drain_group_on_member_idle ~group_id ~keeper_name ?now_unix st =
   in
   let rec pop acc = function
     | [] -> None
-    | item :: rest ->
+    | (item : group_inbox_item) :: rest ->
         let item = {item with envelope = envelope_with_reserved_visits st item.envelope} in
         if is_eligible item then
           Some (item, List.rev_append acc rest)

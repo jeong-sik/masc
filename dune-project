@@ -93,7 +93,18 @@
    (and
     (>= 3.0)
     (< 4.0)))
-  (otoml (>= 1.0))
+  ; Upper bound, for the same reason as yojson's. otoml 2.0.0 reached the
+  ; Linux release build on 2026-12-11: the builder image's opam (2.1) does not
+  ; apply masc.opam.locked to `opam install ./masc.opam --locked`, so the
+  ; solver took the newest version a floor-only constraint allows, and a
+  ; second `masc voice-local-setup --voice` appended a duplicate endpoint
+  ; instead of editing the one already there (v0.83.58 candidate 55d4c7c224,
+  ; RC 48725094659). This bound stays until that second call is shown to edit
+  ; in place on 2.x.
+  (otoml
+   (and
+    (>= 1.0)
+    (< 2.0.0)))
   (yaml (= 3.2.0))
   (graphql (>= 0.14.0))
   (graphql_parser (>= 0.14.0))

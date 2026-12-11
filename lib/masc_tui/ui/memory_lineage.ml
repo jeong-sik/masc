@@ -1006,7 +1006,6 @@ type world_claim_node = {
   stage : world_claim_stage;
   supporting_keepers : string list;
   support_count : int;
-  has_source_bound : bool;
 }
 
 type world_graph_edge = {
@@ -1933,8 +1932,7 @@ let world_graph_json ~ko ?palette (wg : world_graph) =
             | ks -> String.concat ", " ks
           in
           let meta =
-            Printf.sprintf "%s · %s (%d)%s" c.scope keepers_str c.support_count
-              (if c.has_source_bound then " · source" else "")
+            Printf.sprintf "%s · %s (%d)" c.scope keepers_str c.support_count
           in
           let lines = wrap_full_lines ~max_cells:46 c.claim @ [ meta ] in
           nodes_json :=

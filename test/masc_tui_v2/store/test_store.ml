@@ -6638,7 +6638,6 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
       claims_count = 0;
       facts_count = 0;
       conflicts_count = 4;
-      excluded_count = 0;
       claims = [];
       edges = [];
       active_conflicts = conflicts4;
@@ -6647,11 +6646,8 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
           status = Wire_knowledge.Briefing_current;
           text = None;
           source_ids_count = 0;
-          error = None;
-          building_pass = None;
         };
       librarian_writers = Wire_knowledge.Writers_none_in_process;
-      ordinary_absence_detail = None;
     }
   in
   let diff1 : Wire_knowledge.memory_diff =
@@ -9183,7 +9179,6 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
       claims_count = 3;
       facts_count = 10;
       conflicts_count = 0;
-      excluded_count = 0;
       claims = [];
       edges = [];
       active_conflicts = [];
@@ -9192,8 +9187,6 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
           status = Wire_knowledge.Briefing_current;
           text = Some "world ok";
           source_ids_count = 1;
-          error = None;
-          building_pass = None;
         };
       librarian_writers =
         Wire_knowledge.Writers_running
@@ -9216,7 +9209,6 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
                 };
               ];
           };
-      ordinary_absence_detail = None;
     }
   in
   let m0 =
@@ -9497,8 +9489,8 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   Alcotest.(check (list (triple string int int))) "support gain and loss rank the same claim from recorded evidence"
     ["Supported claim",2,2; "withdrawn",1,1] (world_claims supported);
   let current id supporters : Wire_knowledge.world_claim = {claim_id = id; claim = "current " ^ id; stage = "canonical";
-    supporting_keepers = supporters; support_count = List.length supporters; has_source_bound = false;
-    category = None; scope = None} in
+    supporting_keepers = supporters; support_count = List.length supporters;
+    category = "uncategorized"; scope = "unreported"} in
   let participants = Knowledge_store.apply_world_memory ~observed_at:t0
     {wm with claims = [current "A" ["now"]; current "Z" ["five"; "four"; "three"; "two"; "one"]]} world
     |> Knowledge_store.cycle_world_order |> Knowledge_store.cycle_world_order in

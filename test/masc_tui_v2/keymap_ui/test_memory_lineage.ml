@@ -566,7 +566,6 @@ let test_multi_node_category_merge_world_and_charts () =
             stage = Lineage.World_canonical;
             supporting_keepers = [ "atlas" ];
             support_count = 1;
-            has_source_bound = true;
           };
           {
             claim_id = "wf-2";
@@ -576,7 +575,6 @@ let test_multi_node_category_merge_world_and_charts () =
             stage = Lineage.World_working;
             supporting_keepers = [ "ocaml-dev" ];
             support_count = 1;
-            has_source_bound = false;
           };
         ]
       ~edges:

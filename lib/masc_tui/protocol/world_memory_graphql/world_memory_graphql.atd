@@ -1,0 +1,117 @@
+(* TUI read model for GraphQL [Query.worldMemory].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [world_memory_graphql_query.ml] and
+   [world_memory_graphql_query.mli].
+
+   Only what a screen draws is selected: the shared claims, their edges and
+   contradictions, the digest, and each Librarian writer. [writers] is null
+   when the server process runs no writer table. *)
+
+type world_state = [
+  | World_missing <json name="MISSING">
+  | World_available <json name="AVAILABLE">
+] <ocaml repr="classic">
+
+type stage = [
+  | Stage_working <json name="WORKING">
+  | Stage_consolidated <json name="CONSOLIDATED">
+  | Stage_canonical <json name="CANONICAL">
+  | Stage_superseded <json name="SUPERSEDED">
+  | Stage_molted <json name="MOLTED">
+] <ocaml repr="classic">
+
+type edge_kind = [
+  | Edge_supersedes <json name="SUPERSEDES">
+  | Edge_refines <json name="REFINES">
+  | Edge_contradicts <json name="CONTRADICTS">
+] <ocaml repr="classic">
+
+type writer_state = [
+  | Writer_booting <json name="BOOTING">
+  | Writer_retired <json name="RETIRED">
+  | Writer_idle <json name="IDLE">
+  | Writer_asking <json name="ASKING">
+  | Writer_resting <json name="RESTING">
+  | Writer_refused_at_bottom <json name="REFUSED_AT_BOTTOM">
+  | Writer_stopped <json name="STOPPED">
+] <ocaml repr="classic">
+
+type act = [
+  | Act_resume <json name="RESUME">
+  | Act_adopt <json name="ADOPT">
+  | Act_restart_reading <json name="RESTART_READING">
+  | Act_skip_item <json name="SKIP_ITEM">
+  | Act_skip_line <json name="SKIP_LINE">
+] <ocaml repr="classic">
+
+type snapshot_kind = [
+  | Snapshot_present <json name="PRESENT">
+  | Snapshot_absent <json name="ABSENT">
+  | Snapshot_not_a_snapshot_file <json name="NOT_A_SNAPSHOT_FILE">
+  | Snapshot_not_read <json name="NOT_READ">
+] <ocaml repr="classic">
+
+type snapshot_file = {
+  kind : snapshot_kind;
+  sha : string nullable;
+  bytes : int nullable;
+}
+
+type writer = {
+  keeper : string;
+  state : writer_state;
+  stop_reason <json name="stopReason"> : string nullable;
+  available_acts <json name="availableActs"> : act list;
+  snapshot_file <json name="snapshotFile"> : snapshot_file nullable;
+}
+
+type writers = {
+  error_count <json name="errorCount"> : int;
+  warn_count <json name="warnCount"> : int;
+  keepers : writer list;
+}
+
+type claim = {
+  claim_id <json name="claimId"> : string;
+  claim : string;
+  stage : stage;
+  supporting_keepers <json name="supportingKeepers"> : string list;
+  support_count <json name="supportCount"> : int;
+  category : string;
+  scope : string;
+}
+
+type edge = {
+  from_fact_id <json name="fromFactId"> : string;
+  to_fact_id <json name="toFactId"> : string;
+  kind : edge_kind;
+  reason : string;
+}
+
+type conflict = {
+  from_fact_id <json name="fromFactId"> : string;
+  to_fact_id <json name="toFactId"> : string;
+  reason : string;
+  members : claim list;
+}
+
+type digest = {
+  sha256 : string;
+  text : string;
+  fact_count <json name="factCount"> : int;
+}
+
+type world_memory = {
+  state : world_state;
+  digest : digest nullable;
+  claims : claim list;
+  edges : edge list;
+  conflicts : conflict list;
+  writers : writers nullable;
+}
+
+type query_root = {
+  world_memory <json name="worldMemory"> : world_memory;
+}

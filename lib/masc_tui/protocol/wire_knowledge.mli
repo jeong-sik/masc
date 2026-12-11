@@ -1,5 +1,5 @@
 (** Knowledge domain wire codecs: Board posts/comments, Wiki
-    ([/api/v1/wiki*]), Artifacts, World Memory ([/api/v1/memory/world]),
+    ([/api/v1/wiki*]), Artifacts, World Memory ([Query.worldMemory]),
     Temporal Memory Diff ([/api/v1/memory/diff]), and Keeper Memory Recovery
     Acts ([/api/v1/keepers/:name/memory/act]). *)
 
@@ -566,8 +566,6 @@ type world_ledger_state =
 type briefing_status =
   | Briefing_missing
   | Briefing_current
-  | Briefing_stale
-  | Briefing_unavailable
 
 type writer_state =
   | Writer_open
@@ -593,7 +591,6 @@ type world_edge_kind =
   | World_edge_contradicts
 
 val equal_world_edge_kind : world_edge_kind -> world_edge_kind -> bool
-val world_edge_kind_of_string : string -> world_edge_kind option
 
 type world_memory_edge = {
   from_fact_id : string;
@@ -608,22 +605,15 @@ type world_claim = {
   stage : string;
   supporting_keepers : string list;
   support_count : int;
-  has_source_bound : bool;
-  category : string option;
-  scope : string option;
+  category : string;
+  scope : string;
 }
 
 type competing_claim = {
-  store_kind : string;
   keeper_id : string;
-  path : string option;
   claim_sha256 : string;
-  resolved : bool;
-  claim : string option;
-  category : string option;
-  origin : string option;
-  first_seen_unix : float option;
-  last_seen_unix : float option;
+  claim : string;
+  origin : string;
 }
 
 type memory_conflict = {
@@ -656,8 +646,6 @@ type world_briefing = {
   status : briefing_status;
   text : string option;
   source_ids_count : int;
-  error : string option;
-  building_pass : (int * int) option;
 }
 
 type world_memory = {
@@ -666,13 +654,11 @@ type world_memory = {
   claims_count : int;
   facts_count : int;
   conflicts_count : int;
-  excluded_count : int;
   claims : world_claim list;
   edges : world_memory_edge list;
   active_conflicts : memory_conflict list;
   briefing : world_briefing;
   librarian_writers : librarian_writers_section;
-  ordinary_absence_detail : string option;
 }
 
 type memory_scope =

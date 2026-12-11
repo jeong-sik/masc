@@ -219,21 +219,14 @@ let world_graph_of_world_memory (wm : Wire_knowledge.world_memory) =
             | Some s -> s
             | None -> Memory_lineage.World_stage_unknown c.stage
           in
-          let category =
-            match c.category with Some cat -> cat | None -> "uncategorized"
-          in
-          let scope =
-            match c.scope with Some s -> s | None -> "unreported"
-          in
           {
             Memory_lineage.claim_id = c.claim_id;
             claim = c.claim;
-            category;
-            scope;
+            category = c.category;
+            scope = c.scope;
             stage;
             supporting_keepers = c.supporting_keepers;
             support_count = c.support_count;
-            has_source_bound = c.has_source_bound;
           })
         wm.claims
     in

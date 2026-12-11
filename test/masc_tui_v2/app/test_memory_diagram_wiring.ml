@@ -1950,7 +1950,6 @@ let test_multi_diagram_cycle_and_world_graph () =
       claims_count = 2;
       facts_count = 2;
       conflicts_count = 1;
-      excluded_count = 0;
       claims =
         [
           {
@@ -1959,9 +1958,8 @@ let test_multi_diagram_cycle_and_world_graph () =
             stage = "canonical";
             supporting_keepers = [ "alpha" ];
             support_count = 1;
-            has_source_bound = false;
-            category = Some "constraint";
-            scope = Some "workspace";
+            category = "constraint";
+            scope = "workspace";
           };
           {
             claim_id = "wc-2";
@@ -1969,9 +1967,8 @@ let test_multi_diagram_cycle_and_world_graph () =
             stage = "working";
             supporting_keepers = [ "beta" ];
             support_count = 1;
-            has_source_bound = false;
-            category = Some "constraint";
-            scope = Some "tui";
+            category = "constraint";
+            scope = "tui";
           };
         ];
       edges =
@@ -1989,11 +1986,8 @@ let test_multi_diagram_cycle_and_world_graph () =
           status = Wire_knowledge.Briefing_current;
           text = Some "world summary";
           source_ids_count = 2;
-          error = None;
-          building_pass = None;
         };
       librarian_writers = Wire_knowledge.Writers_none_in_process;
-      ordinary_absence_detail = None;
     }
   in
   let m_world =
@@ -2475,7 +2469,6 @@ let test_pure_multi_node_adapters () =
       claims_count = 2;
       facts_count = 2;
       conflicts_count = 0;
-      excluded_count = 0;
       claims =
         [
           {
@@ -2484,9 +2477,8 @@ let test_pure_multi_node_adapters () =
             stage = "crystallized";
             supporting_keepers = [ "alpha" ];
             support_count = 1;
-            has_source_bound = false;
-            category = None;
-            scope = None;
+            category = "uncategorized";
+            scope = "unreported";
           };
           {
             claim_id = "c-custom";
@@ -2494,9 +2486,8 @@ let test_pure_multi_node_adapters () =
             stage = "experimental_v9";
             supporting_keepers = [ "beta" ];
             support_count = 1;
-            has_source_bound = false;
-            category = Some "lesson";
-            scope = Some "workspace";
+            category = "lesson";
+            scope = "workspace";
           };
         ];
       edges = [];
@@ -2506,11 +2497,8 @@ let test_pure_multi_node_adapters () =
           status = Wire_knowledge.Briefing_missing;
           text = None;
           source_ids_count = 0;
-          error = None;
-          building_pass = None;
         };
       librarian_writers = Wire_knowledge.Writers_none_in_process;
-      ordinary_absence_detail = None;
     }
   in
   let wg = Option.get (Memory_diagram.world_graph_of_world_memory wm) in

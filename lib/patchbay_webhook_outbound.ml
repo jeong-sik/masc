@@ -84,7 +84,8 @@ let send ~config ~transport ~url ~(admitted : Binding.connection) ~delivery_id
   let refusal reason = Failed_before_post reason in
   match transport.resolve (Uri.of_string url) with
   | Error (Outbound_address.Resolver_failed _) -> refusal "destination DNS resolution failed"
-  | Error rejection -> refusal (Outbound_address.host_refusal_to_string rejection)
+  | Error ((Missing_host | Local_host_name | No_address | Refused_address _ | Non_ip_address) as rejection) ->
+      refusal (Outbound_address.host_refusal_to_string rejection)
   | Ok [] -> refusal "destination has no admitted addresses"
   | Ok resolved_addresses ->
       (* DNS and queue admission both yield. Use the current credential only
@@ -134,4 +135,5 @@ module For_testing = struct
       (Http.response, Http.failure) result;
   }
   let with_transport transport f = Eio.Fiber.with_binding transport_key transport f
+  let with_resolver resolve f = with_transport {transport with resolve} f
 end

@@ -225,7 +225,8 @@ let delivery = list (pair string (list (pair string string)))
 (* A declared installation [composer] on run [desk] with a live worker, the
    patch above, and the runtime installed as the server installs it. *)
 let with_chain ?(manifest = manifest) ?(declaration = declaration)
-    ?(with_workspace = fun _root f -> f ()) f =
+    ?(with_workspace = fun _root f -> f ())
+    ?(with_runtime = fun ~root:_ ~env:_ ~sw:_ f -> f ()) f =
   let root = Filename.temp_dir "patchbay-addon-act-" "" |> Unix.realpath in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
     let config_root = Filename.concat root ".masc/config" in
@@ -242,6 +243,7 @@ let with_chain ?(manifest = manifest) ?(declaration = declaration)
         Eio.Time.with_timeout_exn clock 20. (fun () -> Eio.Switch.run (fun sw ->
           Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env) ~clock
             ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
+              with_runtime ~root ~env ~sw @@ fun () ->
               Runtime.For_testing.reset ();
               let config = Workspace.default_config root in
               ignore (Workspace.init config ~agent_name:(Some "test"));
@@ -671,7 +673,7 @@ let webhook_url = "https://receiver.example.test/events"
 let webhook_label = "compose-deliver"
 let fixture_key = "isolated outbound fixture signing key"
 
-let webhook_declaration ?(sources = "[]") ?keeper ~enabled () =
+let webhook_declaration ?(sources = "[]") ?keeper ?(destination = webhook_url) ~enabled () =
   let identity = match keeper with None -> {|{ kind="installation" }|}
     | Some keeper -> Printf.sprintf {|{ kind="keeper", keeper="%s" }|} keeper in
   Printf.sprintf {|id="composer"
@@ -689,7 +691,7 @@ action_id="compose"
 destination="%s"
 secret_name="signing"
 identity=%s
-|} enabled sources webhook_label webhook_url identity
+|} enabled sources webhook_label destination identity
 
 let install_secret ?keeper root key =
   let directory = match keeper with
@@ -700,9 +702,9 @@ let install_secret ?keeper root key =
   write path key;
   Unix.chmod path 0o600
 
-let with_webhook ?(manifest = package_manifest ~action_tool:"compose") ?(declaration = fun ~enabled -> webhook_declaration ~enabled ())
+let with_webhook ?with_runtime ?(manifest = package_manifest ~action_tool:"compose") ?(declaration = fun ~enabled -> webhook_declaration ~enabled ())
     ?(with_workspace = fun root f -> install_secret root fixture_key; f ()) f =
-  with_chain ~manifest ~declaration ~with_workspace f
+  with_chain ~manifest ~declaration ~with_workspace ?with_runtime f
 
 type posted = { destination : string; headers : (string * string) list; bytes : string;
                 pins : Eio.Net.Ipaddr.v4v6 list; response_limit : int }
@@ -795,6 +797,90 @@ let test_webhook_confirmed_recovery () =
       | Error (Runtime.Policy_rejected _) -> ()
       | Ok _ | Error (Runtime.Request_rejected _ | Runtime.Runtime_failed _) ->
           fail "generic Act accepted or misclassified a forged native delivery ID"))
+
+let test_tls_receiver_commits_before_lane_acceptance () =
+  let destination = ref webhook_url in
+  let observed = ref [] in
+  let declaration ~enabled = webhook_declaration ~enabled ~destination:!destination () in
+  let with_runtime ~root ~env ~sw run =
+    let module Material = Server_tls_material in
+    let now = Ptime.of_float_s (Unix.gettimeofday ()) |> Option.get in
+    let material = Material.load_or_generate ~now ~base_path:root ~bind_host:"127.0.0.1"
+      ~cert_file:None ~key_file:None |> Result.map_error Material.error_to_string |> unwrap in
+    let tls = match Tls.Config.server ~certificates:(`Single (material.chain, material.key))
+      ~version:(`TLS_1_3,`TLS_1_3) ~alpn_protocols:[Material.alpn_http1] () with
+      | Ok tls -> tls | Error (`Msg detail) -> fail detail in
+    let cert_path, _ = Material.self_signed_paths ~base_path:root in
+    let listener = Eio.Net.listen ~sw ~reuse_addr:true ~backlog:8 (Eio.Stdenv.net env)
+      (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0)) in
+    let port = match Eio.Net.listening_addr listener with
+      | `Tcp (_, port) -> port | `Unix _ -> fail "fixture requires a TCP listener" in
+    let authority = Printf.sprintf "localhost:%d" port in
+    destination := "https://" ^ authority ^ "/events";
+    write (Filename.concat root ".masc/config/lane-addons/composer.toml") (declaration ~enabled:true);
+    let receiver_path = Filename.concat root "tls-receiver-delivery.json" in
+    let handler _peer (gluten : Httpun.Reqd.t Gluten.Reqd.t) =
+      let reqd = gluten.reqd in
+      let request = Httpun.Reqd.request reqd in
+      let reader = Httpun.Reqd.request_body reqd in
+      let buffer = Buffer.create 256 in
+      let finish () =
+        let bytes = Buffer.contents buffer and headers = Httpun.Headers.to_list request.headers in
+        let signature = "sha256=" ^ Digestif.SHA256.(to_hex (hmac_string ~key:fixture_key bytes)) in
+        let signed_id = try Some (text "delivery_id" (Yojson.Safe.from_string bytes))
+          with Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ -> None in
+        let verified = request.meth = `POST && String.equal request.target "/events"
+          && header "Host" headers = Some authority
+          && header "X-MASC-Signature" headers = Some signature
+          && Option.is_some signed_id && signed_id = header "Idempotency-Key" headers in
+        observed := (verified, bytes) :: !observed;
+        let status =
+          if not verified then `Unauthorized
+          else match Fs_compat.save_file_atomic_strict_staged receiver_path bytes with
+            | Ok () -> `Accepted
+            | Error _ -> `Internal_server_error in
+        let headers = Httpun.Headers.of_list ["content-length","0"] in
+        Httpun.Reqd.respond_with_string reqd (Httpun.Response.create ~headers status) "" in
+      let rec read () = Httpun.Body.Reader.schedule_read reader ~on_eof:finish
+        ~on_read:(fun chunk ~off ~len ->
+          Buffer.add_string buffer (Bigstringaf.substring chunk ~off ~len); read ()) in
+      read () in
+    let resolve uri =
+      if String.equal (Uri.to_string uri) !destination then Ok [Eio.Net.Ipaddr.V4.loopback]
+      else Error Outbound_address.Local_host_name in
+    Eio.Fiber.first
+      (fun () -> Eio.Switch.run (fun server_sw ->
+         Server_bootstrap_http.serve_tls ~sw:server_sw ~clock:(Eio.Stdenv.clock env)
+           ~socket:listener ~addr_label:authority ~tls ~request_handler:handler
+           ~h2_request_handler:(fun ~stream_end:_ _peer _request -> fail "fixture negotiated HTTP/2")
+           ~h2_error_handler:(fun _peer ?request:_ _error _respond -> fail "unexpected HTTP/2 error")))
+      (fun () -> Masc_test_deps.with_process_env "SSL_CERT_FILE" (Some cert_path) (fun () ->
+         Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
+           Patchbay_webhook_outbound.For_testing.with_resolver resolve run))) in
+  with_webhook ~with_runtime ~declaration (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+    let instance_id = Option.get (live_instance config) in
+    let envelope = submitted ~task:"task-through-tls" ~revision:"network-revision" in
+    let request_id = fire config envelope in
+    await clock (fun () -> match ledger config request_id with
+      | Confirmed | Aborted -> true | Open | Missing -> false);
+    let receipt = Option.get (retained config ~instance_id ~request_id) in
+    check closed (Option.value ~default:"TLS receiver acknowledgement" receipt.detail) Confirmed (ledger config request_id);
+    let receiver_path = Filename.concat config.Workspace.base_path "tls-receiver-delivery.json" in
+    let bytes = In_channel.with_open_bin receiver_path In_channel.input_all in
+    check bool "receiver verified and committed exactly the original bytes" true (!observed = [true,bytes]);
+    let body = Yojson.Safe.from_string bytes in
+    let payload = member "payload" body in
+    check string "same engine ID on disk at the receiver" request_id (text "delivery_id" body);
+    check string "same source occurrence on disk at the receiver" envelope.event_id (text "source_event_id" payload);
+    check bool "same complete public refs and revisions" true
+      (Yojson.Safe.equal (Yojson.Safe.sort (member "refs" payload))
+        (Yojson.Safe.sort (`List (List.map Patchbay_addon_chain.payload_ref_to_yojson envelope.refs))));
+    check int "Lane retained the real peer's HTTP response" 202
+      (Option.get receipt.result |> member "http_status" |> Yojson.Safe.Util.to_int);
+    Patchbay_runtime.recover_addon_acts ~config;
+    check int "recovery did not hit the receiver twice" 1 (List.length !observed);
+    check int "the package did not send anything" 0 (List.length !(worker.calls));
+    check delivery "confirmed POST reached the downstream cable" completion (told_reader ~config_root))
 
 let test_plugin_export_without_action_tool () =
   let manifest = {|id="export-only"
@@ -910,6 +996,8 @@ let () =
     ; ( "webhook delivery",
         [ test_case "a signed Act POST and its settled receipt survive lost notification" `Quick
             test_webhook_confirmed_recovery
+        ; test_case "a loopback TLS receiver commits the signed POST and returns 202" `Quick
+            test_tls_receiver_commits_before_lane_acceptance
         ; test_case "an export-only plugin has one declared host port" `Quick
             test_plugin_export_without_action_tool
         ; test_case "the original HTTP exchange is not replayed after a lost response" `Quick

@@ -15,6 +15,12 @@ module For_testing : sig
       headers:(string * string) list -> body:string -> max_reply_bytes:int ->
       (Masc_http_client.response, Masc_http_client.failure) result;
   }
+  val with_resolver :
+    (Uri.t -> (Eio.Net.Ipaddr.v4v6 list, Outbound_address.host_refusal) result) ->
+    (unit -> 'a) -> 'a
+  (** Keep the production TLS/HTTP request and substitute only address resolution
+      for an isolated receiver. *)
+
   val with_transport : transport -> (unit -> 'a) -> 'a
   (** Substitutes only DNS and the HTTP exchange in the calling fiber and its
       children. Production binding resolution, signing, receipt state and routing

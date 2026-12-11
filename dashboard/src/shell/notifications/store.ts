@@ -1,0 +1,67 @@
+/**
+ * In-memory store for shell notifications.
+ *
+ * Like the shell's incident list, it lives for the page session and is cleared
+ * with the shell state: nothing here outlives a reload or crosses a workspace
+ * or account change. Rows are de-duplicated by id, capped, and newest first.
+ */
+
+import { computed, signal, type ReadonlySignal } from '@preact/signals-react'
+import type { ShellNotification, ShellNotificationSeed } from './model'
+
+export const MAX_SHELL_NOTIFICATIONS = 100
+
+const items = signal<readonly ShellNotification[]>([])
+
+export const shellNotifications: ReadonlySignal<readonly ShellNotification[]> = items
+
+export const unreadNotificationCount = computed<number>(
+  () => items.value.filter((item) => !item.read).length,
+)
+
+let isPanelOpen: () => boolean = () => false
+
+/** An event that arrives while the panel is on screen has been seen. */
+export function setNotificationPanelOpenPredicate(predicate: () => boolean): void {
+  isPanelOpen = predicate
+}
+
+/**
+ * Adds events that are new to the store and returns exactly those. Re-observing
+ * an event (same id) adds nothing.
+ */
+export function addShellNotifications(seeds: readonly ShellNotificationSeed[]): readonly ShellNotification[] {
+  if (seeds.length === 0) return []
+  const known = new Set<string>()
+  for (const item of items.peek()) known.add(item.id)
+  const panelOpen = isPanelOpen()
+  const fresh: ShellNotification[] = []
+  for (const seed of seeds) {
+    if (known.has(seed.id)) continue
+    known.add(seed.id)
+    fresh.push({ ...seed, read: panelOpen })
+  }
+  if (fresh.length === 0) return []
+  const merged = [...items.peek(), ...fresh]
+  // Event time, not arrival: a late read of an older event lists where it happened.
+  merged.sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : 1))
+  items.value = merged.slice(0, MAX_SHELL_NOTIFICATIONS)
+  return fresh
+}
+
+export function markShellNotificationRead(id: string): void {
+  const cur = items.peek()
+  if (!cur.some((item) => item.id === id && !item.read)) return
+  items.value = cur.map((item) => (item.id === id ? { ...item, read: true } : item))
+}
+
+export function markAllShellNotificationsRead(): void {
+  const cur = items.peek()
+  if (!cur.some((item) => !item.read)) return
+  items.value = cur.map((item) => (item.read ? item : { ...item, read: true }))
+}
+
+export function clearShellNotifications(): void {
+  if (items.peek().length === 0) return
+  items.value = []
+}

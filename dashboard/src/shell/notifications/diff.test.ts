@@ -1,0 +1,304 @@
+import { describe, expect, it } from 'vitest'
+import { decodeSchedulesResponse, type ScheduleRow } from '../../workspaces/work/schedule-observation'
+import type { BoardFeedPost, TaskFeedItem } from './diff'
+import { NotificationDiffer, askSeed } from './diff'
+
+const OBSERVED = Date.parse('2026-12-11T07:05:00Z')
+
+function post(over: Partial<BoardFeedPost> = {}): BoardFeedPost {
+  return {
+    id: 'p-1',
+    title: '첫 글',
+    author: 'sangsu',
+    commentCount: 0,
+    createdAt: '2026-12-11T06:00:00.000Z',
+    postKind: 'direct',
+    ...over,
+  }
+}
+
+function task(over: Partial<TaskFeedItem> = {}): TaskFeedItem {
+  return {
+    id: 'task-1',
+    title: '알림 기능 구현',
+    status: 'InProgress',
+    assignee: 'sangsu',
+    updatedAt: '2026-12-11T07:00:00.000Z',
+    unansweredRejection: null,
+    ...over,
+  }
+}
+
+function scheduleRow(over: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    schedule_id: 'sched-1',
+    status: 'scheduled',
+    payload_keeper_name: 'sangsu',
+    payload_summary: '매시 순찰',
+    ...over,
+  }
+}
+
+function wake(over: Record<string, unknown> = {}): Record<string, unknown> {
+  return { attempt_id: 'att-1', status: 'succeeded', finished_at_iso: '2026-12-11T07:00:00.000Z', ...over }
+}
+
+function schedules(rows: readonly Record<string, unknown>[]): readonly ScheduleRow[] {
+  const page = decodeSchedulesResponse({
+    status: 'ok', schedule_store_known: true, schedule_store_read_error: null, requests: rows,
+  })
+  if (page.state !== 'available') throw new Error(page.reason)
+  return page.rows
+}
+
+describe('NotificationDiffer · Board', () => {
+  it('primes on the first read and reports nothing that was already there', () => {
+    const differ = new NotificationDiffer()
+    expect(differ.ingestBoard([post()], OBSERVED)).toEqual([])
+    expect(differ.ingestBoard([post()], OBSERVED)).toEqual([])
+  })
+
+  it('reports a post younger than every post the baseline held, linking to the post', () => {
+    const differ = new NotificationDiffer()
+    differ.ingestBoard([post()], OBSERVED)
+    const fresh = post({ id: 'p-2', title: '둘째 글', author: 'code-reviewer', createdAt: '2026-12-11T07:01:00.000Z' })
+    const seeds = differ.ingestBoard([fresh, post()], OBSERVED)
+    expect(seeds).toHaveLength(1)
+    expect(seeds[0]).toMatchObject({
+      id: 'board:post:p-2',
+      kind: 'board',
+      title: '새 글 · code-reviewer',
+      body: '둘째 글',
+      href: '/knowledge/board/p-2',
+      at: Date.parse('2026-12-11T07:01:00.000Z'),
+    })
+    // The same snapshot again is not another event.
+    expect(differ.ingestBoard([fresh, post()], OBSERVED)).toEqual([])
+  })
+
+  it('reports replies by comment count, once per count', () => {
+    const differ = new NotificationDiffer()
+    differ.ingestBoard([post()], OBSERVED)
+    const replied = post({ commentCount: 2 })
+    const seeds = differ.ingestBoard([replied], OBSERVED)
+    expect(seeds).toHaveLength(1)
+    expect(seeds[0]).toMatchObject({
+      id: 'board:comment:p-1:2',
+      kind: 'board',
+      title: '새 답글 · sangsu의 글',
+      href: '/knowledge/board/p-1',
+    })
+    expect(seeds[0]?.body).toContain('답글이 2건 달렸습니다')
+    expect(differ.ingestBoard([replied], OBSERVED)).toEqual([])
+  })
+
+  it('does not call an older post that re-enters the window a new post', () => {
+    const differ = new NotificationDiffer()
+    differ.ingestBoard([post({ id: 'p-9', createdAt: '2026-12-11T06:59:00.000Z' })], OBSERVED)
+    const old = post({ id: 'p-old', createdAt: '2026-12-10T01:00:00.000Z', commentCount: 4 })
+    expect(differ.ingestBoard([post({ id: 'p-9', createdAt: '2026-12-11T06:59:00.000Z' }), old], OBSERVED)).toEqual([])
+  })
+
+  it('keeps automation posts out of the feed of events', () => {
+    const differ = new NotificationDiffer()
+    differ.ingestBoard([post()], OBSERVED)
+    const heartbeat = post({ id: 'p-auto', postKind: 'automation', createdAt: '2026-12-11T07:03:00.000Z' })
+    expect(differ.ingestBoard([heartbeat, post()], OBSERVED)).toEqual([])
+  })
+
+  it('primes again after reset', () => {
+    const differ = new NotificationDiffer()
+    differ.ingestBoard([post()], OBSERVED)
+    differ.reset()
+    expect(differ.ingestBoard([post({ commentCount: 5 })], OBSERVED)).toEqual([])
+  })
+})
+
+describe('NotificationDiffer · Tasks', () => {
+  it('reads a verdict from the status change, both ways', () => {
+    const differ = new NotificationDiffer()
+    differ.ingestTasks([
+      task({ id: 'task-a', status: 'AwaitingVerification' }),
+      task({ id: 'task-b', status: 'AwaitingVerification', assignee: 'code-reviewer' }),
+    ], OBSERVED)
+    const seeds = differ.ingestTasks([
+      task({ id: 'task-a', status: 'Done', updatedAt: '2026-12-11T07:02:00.000Z' }),
+      task({ id: 'task-b', status: 'InProgress', assignee: 'code-reviewer', updatedAt: '2026-12-11T07:03:00.000Z' }),
+    ], OBSERVED)
+    expect(seeds.map((seed) => seed.id)).toEqual([
+      'task:verdict:task-a:2026-12-11T07:02:00.000Z',
+      'task:verdict:task-b:2026-12-11T07:03:00.000Z',
+    ])
+    expect(seeds[0]).toMatchObject({ kind: 'task', title: 'Task 승인 · sangsu', href: '/work/tasks/task-a' })
+    expect(seeds[0]?.body).toBe('[task-a] 알림 기능 구현')
+    expect(seeds[1]).toMatchObject({ kind: 'task', title: 'Task 거절 · code-reviewer' })
+    expect(differ.ingestTasks([
+      task({ id: 'task-a', status: 'Done', updatedAt: '2026-12-11T07:02:00.000Z' }),
+      task({ id: 'task-b', status: 'InProgress', assignee: 'code-reviewer', updatedAt: '2026-12-11T07:03:00.000Z' }),
+    ], OBSERVED)).toEqual([])
+  })
+
+  it('sees a verdict that came and went between two reads', () => {
+    const differ = new NotificationDiffer()
+    differ.ingestTasks([
+      task({ id: 'task-fast', status: 'InProgress' }),
+      task({ id: 'task-back', status: 'Claimed' }),
+    ], OBSERVED)
+    const seeds = differ.ingestTasks([
+      task({ id: 'task-fast', status: 'Done' }),
+      // Back in the producer's queue with the rejection nobody has answered.
+      task({ id: 'task-back', status: 'Claimed', unansweredRejection: {} as TaskFeedItem['unansweredRejection'] }),
+    ], OBSERVED)
+    expect(seeds.map((seed) => seed.title)).toEqual(['Task 승인 · sangsu', 'Task 거절 · sangsu'])
+  })
+
+  it('reports no verdict where the feeds show none', () => {
+    const differ = new NotificationDiffer()
+    differ.ingestTasks([
+      task({ id: 'task-todo', status: 'Todo', assignee: null }),
+      task({ id: 'task-wait', status: 'AwaitingVerification' }),
+      task({ id: 'task-claim', status: 'Todo' }),
+    ], OBSERVED)
+    const seeds = differ.ingestTasks([
+      // Created and finished between two reads: no work was ever seen on it.
+      task({ id: 'task-todo', status: 'Done', assignee: null }),
+      // A cancelled submission is not a verdict.
+      task({ id: 'task-wait', status: 'Cancelled' }),
+      task({ id: 'task-claim', status: 'Claimed' }),
+    ], OBSERVED)
+    expect(seeds).toEqual([])
+  })
+
+  it('ignores a task that was not in the baseline', () => {
+    const differ = new NotificationDiffer()
+    differ.ingestTasks([], OBSERVED)
+    expect(differ.ingestTasks([task({ status: 'Done' })], OBSERVED)).toEqual([])
+  })
+})
+
+describe('NotificationDiffer · asks', () => {
+  const open = (askId: string) => ({ askId, keeper: 'sangsu', promptSummary: '이거 맞나요?' })
+
+  it('returns the asks that left the open set, and only those', () => {
+    const differ = new NotificationDiffer()
+    expect(differ.ingestOpenAsks([open('ask-1'), open('ask-2')])).toEqual([])
+    expect(differ.ingestOpenAsks([open('ask-1'), open('ask-3')])).toEqual([open('ask-2')])
+    expect(differ.ingestOpenAsks([open('ask-1'), open('ask-3')])).toEqual([])
+  })
+})
+
+describe('askSeed', () => {
+  const row = { askId: 'ask-9', keeper: 'sangsu', promptSummary: '릴리스 해도 됩니까' }
+
+  it('names an answer and opens the ask in the Inbox', () => {
+    const seed = askSeed(row, { state: 'answered', at: Date.parse('2026-12-11T07:00:00Z') }, OBSERVED)
+    expect(seed).toMatchObject({
+      id: 'ask:answered:ask-9',
+      kind: 'ask',
+      title: 'Ask 답변 도착 · sangsu',
+      href: '/work/inbox',
+      at: Date.parse('2026-12-11T07:00:00Z'),
+    })
+    expect(seed.body).toContain('답변이 기록됐습니다')
+  })
+
+  it('names a withdrawal', () => {
+    const seed = askSeed(row, { state: 'withdrawn', at: null, reason: '전제가 사라졌다' }, OBSERVED)
+    expect(seed).toMatchObject({ id: 'ask:withdrawn:ask-9', title: 'Ask 철회 · sangsu', at: OBSERVED })
+    expect(seed.body).toContain('전제가 사라졌다')
+  })
+
+  it('says only that the ask left when the resolution could not be read', () => {
+    const seed = askSeed(row, null, OBSERVED)
+    expect(seed).toMatchObject({ id: 'ask:settled:ask-9', title: 'Ask 처리됨 · sangsu', href: '/work/inbox' })
+    expect(seed.body).toContain('대기 목록에서 빠졌습니다')
+  })
+})
+
+describe('NotificationDiffer · schedules', () => {
+  it('reports a delivered run once per attempt', () => {
+    const differ = new NotificationDiffer()
+    differ.ingestSchedules(schedules([scheduleRow()]), OBSERVED)
+    const ran = scheduleRow({ last_wake: wake() })
+    const seeds = differ.ingestSchedules(schedules([ran]), OBSERVED)
+    expect(seeds).toHaveLength(1)
+    expect(seeds[0]).toMatchObject({
+      id: 'schedule:run:sched-1:att-1:delivered',
+      kind: 'schedule',
+      title: '스케줄 실행 · sangsu',
+      href: '/work/tasks',
+      at: Date.parse('2026-12-11T07:00:00.000Z'),
+    })
+    expect(seeds[0]?.body).toContain('매시 순찰 — 전달 성공 · 턴 확인 전')
+    expect(differ.ingestSchedules(schedules([ran]), OBSERVED)).toEqual([])
+    // The next attempt is its own event.
+    const next = differ.ingestSchedules(schedules([scheduleRow({ last_wake: wake({ attempt_id: 'att-2' }) })]), OBSERVED)
+    expect(next.map((seed) => seed.id)).toEqual(['schedule:run:sched-1:att-2:delivered'])
+  })
+
+  it('does not report an attempt still in flight, then reports it when it settles', () => {
+    const differ = new NotificationDiffer()
+    differ.ingestSchedules(schedules([scheduleRow({ last_wake: wake() })]), OBSERVED)
+    const flying = scheduleRow({ status: 'running', last_wake: wake({ attempt_id: 'att-2', status: 'running', finished_at_iso: null }) })
+    expect(differ.ingestSchedules(schedules([flying]), OBSERVED)).toEqual([])
+    const landed = scheduleRow({ last_wake: wake({ attempt_id: 'att-2' }) })
+    expect(differ.ingestSchedules(schedules([landed]), OBSERVED).map((seed) => seed.id))
+      .toEqual(['schedule:run:sched-1:att-2:delivered'])
+  })
+
+  it('reports a failed dispatch, and a keeper turn that failed after delivery', () => {
+    const differ = new NotificationDiffer()
+    differ.ingestSchedules(schedules([scheduleRow({ last_wake: wake() })]), OBSERVED)
+    const failedDispatch = scheduleRow({
+      last_wake: wake({ attempt_id: 'att-2', status: 'failed', error: 'runner refused' }),
+    })
+    const first = differ.ingestSchedules(schedules([failedDispatch]), OBSERVED)
+    expect(first.map((seed) => seed.id)).toEqual(['schedule:run:sched-1:att-2:failed'])
+    expect(first[0]?.title).toBe('스케줄 실행 실패 · sangsu')
+
+    // A delivered attempt whose turn is observed failing afterwards is reported
+    // once for the delivery and once for the failure.
+    differ.reset()
+    differ.ingestSchedules(schedules([scheduleRow()]), OBSERVED)
+    const delivered = scheduleRow({ last_wake: wake({ attempt_id: 'att-3' }) })
+    expect(differ.ingestSchedules(schedules([delivered]), OBSERVED)).toHaveLength(1)
+    const turnFailed = scheduleRow({
+      ...delivered,
+      keeper_reaction_evidence: {
+        projection_status: 'matched_turn_finished',
+        turn_finished_recorded_at_iso: '2026-12-11T07:04:00.000Z',
+        turn_finished_disposition: 'failed',
+        reason: 'lane error',
+      },
+    })
+    const second = differ.ingestSchedules(schedules([turnFailed]), OBSERVED)
+    expect(second.map((seed) => seed.id)).toEqual(['schedule:run:sched-1:att-3:failed'])
+    expect(second[0]?.body).toContain('Keeper 턴 실패')
+    expect(differ.ingestSchedules(schedules([turnFailed]), OBSERVED)).toEqual([])
+  })
+
+  it('reports a schedule that left the active page, but not one replaced in place', () => {
+    const differ = new NotificationDiffer()
+    const first = scheduleRow({ schedule_instance_id: 'inst-1' })
+    const other = scheduleRow({ schedule_id: 'sched-2', payload_keeper_name: null, payload_summary: null })
+    differ.ingestSchedules(schedules([first, other]), OBSERVED)
+
+    // Replaced: the same schedule id is present under a new instance.
+    const replaced = scheduleRow({ schedule_instance_id: 'inst-2' })
+    expect(differ.ingestSchedules(schedules([replaced, other]), OBSERVED)).toEqual([])
+
+    // Ended: absent, with no successor under its id.
+    const seeds = differ.ingestSchedules(schedules([other]), OBSERVED)
+    expect(seeds.map((seed) => seed.id)).toEqual(['schedule:end:sched-1:inst-2'])
+    expect(seeds[0]).toMatchObject({ kind: 'schedule', title: '스케줄 종료 · sangsu', href: '/work/tasks' })
+    expect(seeds[0]?.body).toContain('활성 예약에서 빠졌습니다')
+  })
+
+  it('says Lane for a row with no keeper', () => {
+    const differ = new NotificationDiffer()
+    const lane = scheduleRow({ payload_keeper_name: null, payload_summary: 'lane 점검' })
+    differ.ingestSchedules(schedules([lane]), OBSERVED)
+    const seeds = differ.ingestSchedules(schedules([{ ...lane, last_wake: wake() }]), OBSERVED)
+    expect(seeds[0]?.title).toBe('스케줄 실행 · Lane')
+  })
+})

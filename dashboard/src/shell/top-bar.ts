@@ -7,7 +7,7 @@
  *         (visible on telemetry routes `/pulse`, `/runtime/*`, `/knowledge/memory`, `/work/candle`).
  * Right:  TUI Top Rail parity pills: `[⌘K]`, honest Provenance pill (`● LIVE SSE | ◐ SYNCED | ○ SNAPSHOT | STREAM_GAP`
  *         with a connection and build-source popover, in place of a permanent amber top banner), `[Inbox (N)]`,
- *         `[⌘T Queue&Ctx]`, `[I Incidents]`.
+ *         `[⌘T Queue&Ctx]`, `[I Incidents]`, `[알림 (N)]` (Board·Task verdict·Ask answer·schedule events).
  */
 
 import { html } from '../lib/html'
@@ -70,9 +70,12 @@ import {
   probeBuildConnectionInfo,
   pushShellToast,
   toggleIncidentsOverlay,
+  toggleNotificationsOverlay,
   toggleQueueContextOverlay,
   unreadIncidentCount,
 } from './shell-state'
+import { formatNotificationBadge } from './notifications/model'
+import { unreadNotificationCount } from './notifications/store'
 
 function isOpaquePrincipalId(value: string): boolean {
   return value === 'local_operator' || /^[0-9a-f]{16,64}$/i.test(value)
@@ -483,6 +486,7 @@ export function TopBar(): ReactElement {
   const formattedBadge = formatInboxBadge(pending, pendingUnchecked)
   const pendingBadge = formattedBadge ?? '0'
   const unreadInc = unreadIncidentCount.value
+  const unreadNotif = unreadNotificationCount.value
   const overlay = activeOverlay.value
   const win = timeWindow.value
   const diskPressure = diskPressureSummary.value
@@ -687,6 +691,20 @@ export function TopBar(): ReactElement {
           >
             <${ShellIcon} name="bell" size=${13} />
             ${unreadInc > 0 && html`<span className="ap-pill-count tnum">${unreadInc}</span>`}
+          </button>
+
+          <button
+            type="button"
+            className=${`ap-pill${overlay?.kind === 'notifications' ? ' is-active' : ''}${unreadNotif > 0 ? ' ap-pill--warn' : ''}`}
+            aria-pressed=${overlay?.kind === 'notifications' ? 'true' : 'false'}
+            aria-label=${`알림 빠른 보기 (읽지 않음 ${unreadNotif}건)`}
+            title=${`알림 빠른 보기 (읽지 않음 ${unreadNotif}건)`}
+            data-testid="notifications-pill"
+            onClick=${toggleNotificationsOverlay}
+          >
+            <${ShellIcon} name="megaphone" size=${13} />
+            <span className="ap-pill-label">알림</span>
+            ${unreadNotif > 0 && html`<span className="ap-pill-count tnum" data-testid="notifications-badge">${formatNotificationBadge(unreadNotif)}</span>`}
           </button>
         `}
       </div>

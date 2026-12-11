@@ -13,7 +13,7 @@ type journal_error =
   | Journal_pragma_failed of string
   | Journal_kept of { requested : journal; reply : string }
 
-let reader_busy_timeout_ms = 5000
+let busy_timeout_ms = 5000
 
 let journal_mode_sql = function
   | Wal -> "PRAGMA journal_mode=WAL"
@@ -84,11 +84,17 @@ let open_mode = function
   | Owned Wal | External -> `READONLY
 ;;
 
-let setup db file =
-  match Sqlite3.busy_timeout db reader_busy_timeout_ms with
+let configure_lock_wait db =
+  match Sqlite3.busy_timeout db busy_timeout_ms with
   | exception (Sqlite3.Error detail | Sqlite3.SqliteError detail) ->
     Error ("busy_timeout: " ^ detail)
-  | () ->
+  | () -> Ok ()
+;;
+
+let setup db file =
+  match configure_lock_wait db with
+  | Error _ as error -> error
+  | Ok () ->
     (match file with
      | Owned Delete -> exec db "PRAGMA query_only=1"
      | Owned Wal | External -> Ok ())

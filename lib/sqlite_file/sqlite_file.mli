@@ -30,6 +30,11 @@ type journal_error =
 
 val journal_error_to_string : journal_error -> string
 
+val configure_lock_wait : Sqlite3.db -> (unit, string) result
+(** Install the store's standard SQLite lock wait on an open connection.
+    {!open_reader} does this automatically. Writers can use the same policy
+    when independent transactions contend at BEGIN or COMMIT. *)
+
 val set_journal : Sqlite3.db -> journal -> (unit, journal_error) result
 (** On a writer connection, runs [PRAGMA journal_mode] for [journal] and reads
     SQLite's reply. [Ok ()] only when the reply names [journal]. Call it outside

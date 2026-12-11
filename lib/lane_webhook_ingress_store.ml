@@ -126,6 +126,8 @@ let with_db ~config ~mode ~missing run =
             ~close:Sqlite3.db_close ~journal:Sqlite_file.Delete ~create:write ~path (fun db ->
             let exec = Sql.exec ~error:sql_error db in
             let* () = if write then
+              let* () = Sqlite_file.configure_lock_wait db
+                |> Result.map_error (fun detail -> Storage_error detail) in
               let* () = exec ~operation:"require the original webhook for each grant" "PRAGMA foreign_keys=ON" in
               let* () = Sqlite_file.set_journal db Delete |> Result.map_error (fun e ->
                 Storage_error (Sqlite_file.journal_error_to_string e)) in

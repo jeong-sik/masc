@@ -447,7 +447,16 @@ sources=[]
     check int "a different signed body with the same delivery ID conflicts" 409
       (fst (post ~key:rotated (body_for protocol id "{}")));
     let another = "independent-delivery" in
-    check int "independent signed work is accepted" 202 (fst (post ~key:rotated ~delivery:another (body_for protocol another payload)));
+    let status,ack = post ~key:rotated ~delivery:another (body_for protocol another payload) in
+    check int "independent signed work is accepted" 202 status;
+    let fresh_id = response_field "event_id" ack in
+    check bool "independent work has its own source receipt" true (fresh_id <> event_id);
+    let contains_fresh keeper =
+      let path = carry keeper in
+      Sys.file_exists path &&
+      List.exists (fun item -> Yojson.Safe.Util.(item |> member "event_id" |> to_string) = fresh_id)
+        Yojson.Safe.Util.(Yojson.Safe.from_file path |> member "items" |> to_list) in
     recover ();
+    await clock (fun () -> contains_fresh future_keeper && contains_fresh "late-reader");
     check int "a newly registered Keeper can receive independent signed work" 1 (count future_keeper);
     check int "newly configured cable receives a fresh delivery" 1 (count "late-reader"))))

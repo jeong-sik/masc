@@ -299,7 +299,8 @@ let exact_lanes_json : ((string * string list) list, string) result -> Yojson.Sa
    The table lives in this process and is not persisted, so a scope that has
    not reported since [provider_usage_windows_since] is shown as exactly that,
    never as an empty or healthy window. Every configured quota scope gets a
-   row, plus any scope that reported and is no longer configured. *)
+   row, plus any scope that reported and is no longer configured
+   ([Runtime_accounts_view] groups them; this module writes the JSON). *)
 module Usage = Runtime_provider_usage_window
 
 let usage_window_kind_json : Usage.window_kind -> Yojson.Safe.t = function

@@ -128,15 +128,19 @@ let standing_of ~now ~(runtimes : Runtime_instance.t list) (group : group)
   Runtime_standing.account ~now reading standings
 ;;
 
+(* The standing is read before the usage, as the JSON read has always done:
+   both read process state, and a record literal fixes no order. *)
 let account_of ~now ~runtimes index (group : group) : account =
+  let standing = standing_of ~now ~runtimes group in
+  let usage = Usage.state ~scope:group.scope in
   { label = Printf.sprintf "account:%d" (index + 1)
   ; scope_id = Runtime_quota_window.scope_id group.scope
   ; credential_source = group.source
   ; runtime_ids = group.members
   ; credential_state = Runtime_credential_state.best group.states
   ; providers = group.named
-  ; usage = Usage.state ~scope:group.scope
-  ; standing = standing_of ~now ~runtimes group
+  ; usage
+  ; standing
   }
 ;;
 

@@ -188,7 +188,7 @@ let has_get_health cmds =
               | Cmd.Get_board_feed _
               | Cmd.Get_board_hearths
               | Cmd.Get_board_thread _
-              | Cmd.Get_wiki_index _
+              | Cmd.Get_wiki_index
               | Cmd.Get_wiki_page _
               | Cmd.Get_wiki_log _
               | Cmd.Get_wiki_search _
@@ -29243,7 +29243,7 @@ let test_uncached_knowledge_jumps () =
     "fresh wiki index missing jumped slug triggers Get_wiki_index" true
     (List.exists
        (function
-         | Cmd.Http_get { req = Cmd.Get_wiki_index _; _ } -> true
+         | Cmd.Http_get { req = Cmd.Get_wiki_index; _ } -> true
          | _ -> false)
        (Cmd.flatten wiki_stale_cmds))
 
@@ -29606,7 +29606,7 @@ let test_wiki_body_link_follow_and_back () =
   Alcotest.(check bool) "and refreshes the old index" true
     (List.exists
        (function
-         | Cmd.Http_get { req = Cmd.Get_wiki_index _; _ } -> true
+         | Cmd.Http_get { req = Cmd.Get_wiki_index; _ } -> true
          | _ -> false)
        (Cmd.flatten requests));
   Alcotest.(check (option string)) "the detail target is B" (Some "page-b")

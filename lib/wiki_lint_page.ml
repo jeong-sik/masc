@@ -236,6 +236,31 @@ let finding_view finding =
     { view with page = Some page; missing_revision = Some missing }
 ;;
 
+type analysis =
+  { loaded : loaded_page list
+  ; graph : Wiki_graph.t
+  ; log : Wiki_log.t
+  ; all_findings : Wiki_lint.finding list
+  }
+
+let analyse ~base_path =
+  match Wiki_log_page.read_raw ~base_path with
+  | Error msg -> Error msg
+  | Ok (_raw, log) ->
+    (match load ~base_path with
+     | Error msg -> Error msg
+     | Ok loaded ->
+       let graph = graph_of_loaded loaded in
+       let all_findings =
+         Wiki_lint.run
+           ~media_exists:(Workspace_media.exists ~base_path)
+           ~artifact_exists:(artifact_exists_in ~base_path)
+           graph
+           ~log
+       in
+       Ok { loaded; graph; log; all_findings })
+;;
+
 type t =
   { pages_total : int
   ; pages_unreadable : int
@@ -264,53 +289,42 @@ let read ?page ~base_path () =
   match page_valid with
   | Error _ as e -> e
   | Ok page_filter ->
-    (match Wiki_log_page.read_raw ~base_path with
+    (match analyse ~base_path with
      | Error msg -> Error (Unavailable msg)
-     | Ok (_raw, log) ->
-       (match load ~base_path with
-        | Error msg -> Error (Unavailable msg)
-        | Ok pages ->
-          let graph = graph_of_loaded pages in
-          let all_findings =
-            Wiki_lint.run
-              ~media_exists:(Workspace_media.exists ~base_path)
-              ~artifact_exists:(artifact_exists_in ~base_path)
-              graph
-              ~log
-          in
-          let findings =
-            match page_filter with
-            | None -> all_findings
-            | Some slug ->
-              List.filter (fun f -> String.equal (Wiki_lint.subject f) slug) all_findings
-          in
-          let readable =
-            List.filter_map
-              (function
-                | Loaded_readable p -> Some p
-                | Loaded_unreadable _ -> None)
-              pages
-          in
-          let duplicates =
-            readable
-            |> List.map (fun (p : readable_page) -> p.slug, (p.fm.title :> string))
-            |> detect_duplicate_titles
-            |> List.filter (fun d ->
-                 match page_filter with
-                 | None -> true
-                 | Some slug ->
-                   String.equal d.page_a slug || String.equal d.page_b slug)
-          in
-          Ok
-            { pages_total = List.length pages
-            ; pages_unreadable = List.length pages - List.length readable
-            ; log_hole_suppressed = Wiki_lint.log_hole_suppressed log
-            ; log_unknown_action = log.unknown_action
-            ; log_unreadable_line = log.unreadable_line
-            ; counts = Wiki_lint.counts findings
-            ; duplicate_title_candidates = duplicates
-            ; findings
-            }))
+     | Ok { loaded = pages; log; all_findings; graph = _ } ->
+       let findings =
+         match page_filter with
+         | None -> all_findings
+         | Some slug ->
+           List.filter (fun f -> String.equal (Wiki_lint.subject f) slug) all_findings
+       in
+       let readable =
+         List.filter_map
+           (function
+             | Loaded_readable p -> Some p
+             | Loaded_unreadable _ -> None)
+           pages
+       in
+       let duplicates =
+         readable
+         |> List.map (fun (p : readable_page) -> p.slug, (p.fm.title :> string))
+         |> detect_duplicate_titles
+         |> List.filter (fun d ->
+              match page_filter with
+              | None -> true
+              | Some slug ->
+                String.equal d.page_a slug || String.equal d.page_b slug)
+       in
+       Ok
+         { pages_total = List.length pages
+         ; pages_unreadable = List.length pages - List.length readable
+         ; log_hole_suppressed = Wiki_lint.log_hole_suppressed log
+         ; log_unknown_action = log.unknown_action
+         ; log_unreadable_line = log.unreadable_line
+         ; counts = Wiki_lint.counts findings
+         ; duplicate_title_candidates = duplicates
+         ; findings
+         })
 ;;
 
 let to_json t =

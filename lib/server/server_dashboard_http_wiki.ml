@@ -1,18 +1,12 @@
 module Http = Http_server_eio
 module Env = Server_dashboard_http_v2_envelope
 
-type sort_order =
+type sort_order = Wiki_index_page.sort_order =
   | Sort_title
   | Sort_updated
   | Sort_rank
 
-let sort_order_of_string raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "title" -> Some Sort_title
-  | "updated" -> Some Sort_updated
-  | "rank" -> Some Sort_rank
-  | _ -> None
-;;
+let sort_order_of_string = Wiki_index_page.sort_order_of_string
 
 (* The page types, [read_file_safe] and the loader live in [Wiki_pages], which
    the GraphQL wiki fields read too. *)
@@ -134,203 +128,9 @@ let search_without_words =
 ;;
 
 let list_json ?now ?tag ?source ?(sort = Sort_title) ~base_path () =
-  (* Read log before pages, mirroring Tool_wiki.handle_lint consistency order. *)
-  match Wiki_log_page.read_raw ~base_path with
-  | Error msg -> error_result Env.Store_unavailable msg
-  | Ok (_raw_log, log) ->
-    (match load_pages ~base_path with
-     | Error msg -> error_result Env.Store_unavailable msg
-     | Ok pages ->
-       let graph = Wiki_lint_page.graph_of_loaded pages in
-       let findings =
-         Wiki_lint.run
-           ~media_exists:(Workspace_media.exists ~base_path)
-           ~artifact_exists:(Wiki_lint_page.artifact_exists_in ~base_path)
-           graph
-           ~log
-       in
-       let readable =
-         List.filter_map
-           (function
-             | Loaded_readable p -> Some p
-             | Loaded_unreadable _ -> None)
-           pages
-       in
-       let unreadable =
-         List.filter_map
-           (function
-             | Loaded_unreadable u -> Some u
-             | Loaded_readable _ -> None)
-           pages
-       in
-       let duplicates =
-         readable
-         |> List.map (fun p -> p.slug, (p.fm.title :> string))
-         |> Wiki_lint_page.detect_duplicate_titles
-       in
-       let tag_counts = Hashtbl.create 32 in
-       let source_counts = Hashtbl.create 8 in
-       List.iter
-         (fun p ->
-            let src_key = Wiki_page.source_to_string p.fm.source in
-            let prev_src =
-              match Hashtbl.find_opt source_counts src_key with
-              | Some n -> n
-              | None -> 0
-            in
-            Hashtbl.replace source_counts src_key (prev_src + 1);
-            List.iter
-              (fun (t : Wiki_page.Tag.t) ->
-                 let key = (t :> string) in
-                 let prev =
-                   match Hashtbl.find_opt tag_counts key with
-                   | Some n -> n
-                   | None -> 0
-                 in
-                 Hashtbl.replace tag_counts key (prev + 1))
-              p.fm.tags)
-         readable;
-       let filtered =
-         readable
-         |> List.filter (fun p ->
-              let tag_ok =
-                match tag with
-                | None -> true
-                | Some wanted ->
-                  let wanted_lc = String.lowercase_ascii wanted in
-                  List.exists
-                    (fun (t : Wiki_page.Tag.t) ->
-                       String.equal (String.lowercase_ascii (t :> string)) wanted_lc)
-                    p.fm.tags
-              in
-              let source_ok =
-                match source with
-                | None -> true
-                | Some wanted -> p.fm.source = wanted
-              in
-              tag_ok && source_ok)
-       in
-       let sorted =
-         match sort with
-         | Sort_title ->
-           List.sort
-             (fun a b ->
-                String.compare
-                  (String.lowercase_ascii (a.fm.title :> string))
-                  (String.lowercase_ascii (b.fm.title :> string)))
-             filtered
-         | Sort_updated ->
-           List.sort
-             (fun a b ->
-                let c = String.compare b.updated a.updated in
-                if c <> 0 then c else String.compare a.slug b.slug)
-             filtered
-         | Sort_rank ->
-           List.sort
-             (fun a b ->
-                let c =
-                  Int.compare
-                    (Wiki_graph.incoming graph b.slug)
-                    (Wiki_graph.incoming graph a.slug)
-                in
-                if c <> 0 then c else String.compare a.slug b.slug)
-             filtered
-       in
-       let page_rows =
-         List.map
-           (fun p ->
-              `Assoc
-                [ "slug", `String p.slug
-                ; "file", `String p.file
-                ; "title", `String (p.fm.title :> string)
-                ; "summary", `String (p.fm.summary :> string)
-                ; "source", `String (Wiki_page.source_to_string p.fm.source)
-                ; "author", `String (p.fm.author :> string)
-                ; "created", `String (p.fm.created :> string)
-                ; "updated", `String p.updated
-                ; "revision", `Int p.fm.revision
-                ; ( "tags"
-                  , `List
-                      (List.map
-                         (fun (t : Wiki_page.Tag.t) -> `String (t :> string))
-                         p.fm.tags) )
-                ; "backlink_count", `Int (Wiki_graph.incoming graph p.slug)
-                ; "outgoing_link_count", `Int (List.length p.links)
-                ; "sources_count", `Int p.sources.references
-                ; "hearsay_count", `Int p.sources.hearsay
-                ; "sha256", `String p.sha256
-                ])
-           sorted
-       in
-       let tags_json =
-         Hashtbl.fold (fun k v acc -> (k, v) :: acc) tag_counts []
-         |> List.sort (fun (ka, va) (kb, vb) ->
-              let c = Int.compare vb va in
-              if c <> 0 then c else String.compare ka kb)
-         |> List.map (fun (k, v) -> `Assoc [ "tag", `String k; "count", `Int v ])
-       in
-       let sources_json =
-         Wiki_page.valid_source_strings
-         |> List.map (fun k ->
-              let count =
-                match Hashtbl.find_opt source_counts k with
-                | Some n -> n
-                | None -> 0
-              in
-              k, `Int count)
-       in
-       let lint_counts = Wiki_lint.counts findings in
-       let orphans =
-         List.filter_map
-           (function
-             | Wiki_lint.Orphan { page } | Wiki_lint.Orphan_unconfirmed { page } ->
-               Some (`String page)
-             | Wiki_lint.Broken_link _
-             | Wiki_lint.Unsupported_link _
-             | Wiki_lint.Broken_media_embed _
-             | Wiki_lint.Broken_wiki_embed _
-             | Wiki_lint.Broken_artifact_embed _
-             | Wiki_lint.Invalid_embed _
-             | Wiki_lint.Unsupported_embed _
-             | Wiki_lint.Missing_sources _
-             | Wiki_lint.Hearsay_only _
-             | Wiki_lint.Unreadable_page _
-             | Wiki_lint.Revision_log_gap _
-             | Wiki_lint.Revision_log_hole _ -> None)
-           findings
-       in
-       let data =
-         `Assoc
-           [ "pages_total", `Int (List.length pages)
-           ; "pages_readable", `Int (List.length readable)
-           ; "pages_unreadable", `Int (List.length unreadable)
-           ; "pages", `List page_rows
-           ; ( "unreadable_pages"
-             , `List
-                 (List.map
-                    (fun u ->
-                       `Assoc [ "file", `String u.file; "reason", `String u.reason ])
-                    unreadable) )
-           ; "tags", `List tags_json
-           ; "sources", `Assoc sources_json
-           ; ( "lint"
-             , `Assoc
-                 [ "total_findings", `Int (List.length findings)
-                 ; ( "counts"
-                   , `Assoc
-                       (( "duplicate_title_candidates", `Int (List.length duplicates) )
-                        :: List.map
-                            (fun (k, v) -> Wiki_lint.kind_to_string k, `Int v)
-                            lint_counts) )
-                 ; "log_hole_suppressed", `Bool (Wiki_lint.log_hole_suppressed log)
-                 ; "orphans", `List orphans
-                 ; ( "duplicate_title_candidates"
-                   , `List (List.map Wiki_lint_page.duplicate_candidate_to_json duplicates) )
-                 ; "findings", `List (List.map Wiki_lint_page.finding_to_json findings)
-                 ] )
-           ]
-       in
-       Ok (Env.ok ?now data))
+  match Wiki_index_page.read ?tag ?source ~sort ~base_path () with
+  | Error (Wiki_index_page.Unavailable msg) -> error_result Env.Store_unavailable msg
+  | Ok index -> Ok (Env.ok ?now (Wiki_index_page.to_json index))
 ;;
 
 let log_json ?now ?limit ?before_idx ?page ~base_path () =

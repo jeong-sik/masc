@@ -586,6 +586,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("goalVerificationRuns", "{ goalVerificationRuns { generatedAt } }")
     ; ("runtimeObservables", "{ runtimeObservables { lastWriteUnixtime } }")
     ; ("tuiPreferences", "{ tuiPreferences { theme } }")
+    ; ("wikiIndex", "{ wikiIndex { pagesTotal } }")
     ; ("wikiLog", "{ wikiLog { totalLines } }")
     ; ("wikiLint", "{ wikiLint { pagesTotal } }")
     ; ("wikiSearch", "{ wikiSearch(query: \"ops\") { query } }")
@@ -683,6 +684,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; "harnessHealth"
     ; "tasks"
     ; "repositoryPulls"
+    ; "wikiIndex"
     ; "wikiLog"
     ; "wikiLint"
     ; "wikiSearch"
@@ -1995,6 +1997,7 @@ let test_runtime_defaults_query () =
     [ ("workspaceMemoryContext", "{ workspaceMemoryContext { generatedAt } }")
     ; ("workspaceMemoryLedger", "{ workspaceMemoryLedger { status } }")
     ; ("tuiPreferences", "{ tuiPreferences { theme } }")
+    ; ("wikiIndex", "{ wikiIndex { pagesTotal } }")
     ; ("wikiLog", "{ wikiLog { totalLines } }")
     ; ("wikiLint", "{ wikiLint { pagesTotal } }")
     ; ("wikiSearch", "{ wikiSearch(query: \"ops\") { query } }")

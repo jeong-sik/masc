@@ -1167,7 +1167,7 @@ let fetches_for_workspace ~force (m : Model.t) =
           ([]
           |> add_if
                (needs_fetch ~force m.knowledge.wiki_index)
-               (Cmd.Get_wiki_index { tag = None; source = None; sort = None })
+               Cmd.Get_wiki_index
           |> add_if (needs_fetch ~force m.knowledge.wiki_lint) Cmd.Get_wiki_lint
           |> add_if
                (needs_fetch ~force m.knowledge.wiki_log)

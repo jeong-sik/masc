@@ -1015,6 +1015,43 @@ let test_a_direct_message_is_direct_attention () =
   check (list string) "a DM without a mention is direct attention"
     [ "direct_message" ] urgencies
 
+(* Review on #58372 (P2): a DM whose ACK was lost comes back through the
+   ambient lane, and [recover_triggered] rebuilds the event. The rebuilt event
+   keeps the DM's [channel_type], so the DM is dispatched under its original
+   operation, never becomes ambient work, and its attention stays direct. *)
+let test_a_recovered_direct_message_stays_a_direct_message () =
+  with_bound_slack @@ fun env sw base ->
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let keys = ref [] in
+  let dispatch ~channel ~channel_user_id:_ ~channel_user_name:_
+      ~channel_workspace_id:_ ~keeper_name ~idempotency_key ~metadata:_ ~content:_ =
+    keys := idempotency_key :: !keys;
+    queued_receipt ~channel ~keeper_name ~idempotency_key in
+  let ts = "1710000021.000001" in
+  let delivery : Gw.delivery =
+    { envelope_id = Some ("envelope-" ^ ts)
+    ; event = Gw.Message_create { channel_id = "C123"; thread_ts = None; user_id = "U123"
+        ; user_name = Some "operator"; text = "오늘 일정 알려줘"; ts; mentions_bot = false
+        ; bot_id = None; files = []; conversation = Some Gw.Direct_message } } in
+  let triggered = G.For_testing.submit_event ~team_id:"T123" ~deliver:(fun () -> ()) ingress
+    ~dispatch_for_delivery:(fun _ -> dispatch) ~clock:(Eio.Stdenv.clock env) ~base_dir:base in
+  (match Slack_socket_client.For_testing.deliver ~admit:triggered ~send_ack:(fun _ -> raise Exit) delivery with
+   | exception Exit -> ()
+   | Ok _ | Error _ -> fail "lost ACK not exercised");
+  let ambient = G.For_testing.submit_ambient_event ~team_id:"T123" ingress
+    ~dispatch_for_delivery:(fun _ -> dispatch) ~clock:(Eio.Stdenv.clock env) ~base_dir:base in
+  expect_ingress (Slack_socket_client.For_testing.deliver ~admit:ambient ~send_ack:(fun _ -> ()) delivery);
+  check int "the recovered DM is not ambient work" 0 (List.length (pending_queue base));
+  check bool "every dispatch names the original operation" true
+    (match !keys with [] -> false | key :: rest -> List.for_all (String.equal key) rest);
+  let urgencies =
+    Keeper_external_attention.load_events ~base_path:base ~keeper_name:"luna"
+    |> List.map (fun (Keeper_external_attention.Recorded item) ->
+         Keeper_external_attention.urgency_to_string
+           item.Keeper_external_attention.urgency)
+  in
+  check (list string) "the recovered DM is still direct attention" [ "direct_message" ] urgencies
+
 let () =
   run "server_slack_trigger_policy"
     [ ( "resolved_trigger_policy (env > TOML > default)"
@@ -1069,6 +1106,8 @@ let () =
             test_own_bot_mention_reads_as_the_bound_keeper
         ; test_case "a direct message is direct attention" `Quick
             test_a_direct_message_is_direct_attention
+        ; test_case "a DM recovered from the ambient lane stays a DM" `Quick
+            test_a_recovered_direct_message_stays_a_direct_message
         ] )
     ; ( "params_plane"
       , [ test_case "start without transport publishes configuration and keeps overrides" `Quick

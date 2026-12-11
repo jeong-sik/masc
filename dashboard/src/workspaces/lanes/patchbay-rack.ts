@@ -246,7 +246,7 @@ export interface PatchbayRackProps {
   readonly requestedPatchId?: string | null
   /** The saved patch the rack shows changed; null while it shows a draft not saved yet, a preset or a walkthrough. */
   readonly onShownPatchChange?: (patchId: string | null) => void
-  /** What the list says each Keeper is doing, by name; null while the list has not read its lanes whole. */
+  /** What the list says each Keeper is doing, by name; null until the list has read every source it draws, the turns among them. */
   readonly keeperNow?: KeeperNowIndex | null
   /** When the list last read the Keepers' turns, for the time a running turn shows on its chip. */
   readonly turnsObservation?: KeeperTurnsObservation | null

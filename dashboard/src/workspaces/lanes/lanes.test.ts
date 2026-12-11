@@ -189,7 +189,13 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 /** A running turn, as the turns read hands it over. */
-function runningTurn(over: { readonly taskId?: string | null; readonly tail?: string; readonly activity?: string } = {}) {
+function runningTurn(over: {
+  readonly taskId?: string | null
+  readonly tail?: string
+  readonly activity?: string
+  /** Why an earlier attempt of this turn failed, or the attempt in view when `activity` is 'failed'. */
+  readonly lastFailure?: string
+} = {}) {
   return {
     lane: 'main',
     started_at_unix: 100,
@@ -202,7 +208,7 @@ function runningTurn(over: { readonly taskId?: string | null; readonly tail?: st
       work_context: over.taskId === undefined || over.taskId === null ? null : { task_id: over.taskId, start_reasons: [] },
       text_tail: over.tail ?? '',
       last_tool: null,
-      last_failure: null,
+      last_failure: over.lastFailure ?? null,
       runtime_id: null,
       revision: 1,
     },
@@ -376,7 +382,7 @@ describe('buildLanesList: the Keepers that get a card, and the counts above them
     expect(snap.summary.refusedAddonCount).toBe(0)
   })
 
-  it('marks a Keeper the server calls blocked as failing, and a turn that goes on while the server says it retries as retrying', () => {
+  it('takes a Keeper\'s fault from the server\'s verdict and the attempt in view, not from its health or past failures', () => {
     const snap = buildLanesList({
       keepers: [
         makeKeeper('runs-health-fails', {
@@ -385,7 +391,12 @@ describe('buildLanesList: the Keepers that get a card, and the counts above them
           runtime_blocker_summary: 'auth expired',
           active_turn: runningTurn(),
         }),
-        makeKeeper('runs-attempt-fails', { active_turn: runningTurn({ activity: 'failed' }) }),
+        makeKeeper('runs-attempt-fails', { active_turn: runningTurn({ activity: 'failed', lastFailure: 'http 500' }) }),
+        makeKeeper('runs-blocked', {
+          attention: { state: 'blocked', summary: 'Keeper configuration error' },
+          active_turn: runningTurn(),
+        }),
+        makeKeeper('runs-after-failed-attempt', { active_turn: runningTurn({ lastFailure: 'http 503 on candidate 1' }) }),
         makeKeeper('idle-blocked', {
           attention: { state: 'blocked', summary: 'auth expired' },
           runtime_blocker_summary: 'auth expired',
@@ -404,6 +415,15 @@ describe('buildLanesList: the Keepers that get a card, and the counts above them
     expect(card('runs-health-fails').statusLabel).toBe('실행 중 · 재시도')
     expect(card('runs-health-fails').activity).toBe('turning')
     expect(card('runs-attempt-fails').faultState).toBe('active_fault')
+    expect(card('runs-attempt-fails').faultText).toBe('http 500')
+    // A blocked Keeper is at fault even while a turn runs, and says what the server says.
+    expect(card('runs-blocked').faultState).toBe('active_fault')
+    expect(card('runs-blocked').statusLabel).toBe('실행 중 · 오류')
+    expect(card('runs-blocked').faultText).toBe('Keeper configuration error')
+    // An earlier attempt failed and the one in view streams: the server sees no fault, so neither does the list.
+    expect(card('runs-after-failed-attempt').faultState).toBe('none')
+    expect(card('runs-after-failed-attempt').faultText).toBeNull()
+    expect(card('runs-after-failed-attempt').statusLabel).toBe('실행 중')
     expect(card('idle-blocked').statusKind).toBe('failing')
     expect(card('idle-blocked').faultText).toBe('auth expired')
     expect(snap.activityByKeeper.get('idle-blocked')).toBe('idle')
@@ -616,7 +636,14 @@ function relayPatch(
     readonly enabled?: boolean
     readonly archetype?: 'GOAL' | 'PIPELINE' | 'WATCH' | 'SOLO' | null
     readonly stages?: readonly (readonly Placed[])[]
-    readonly cables?: ReadonlyArray<{ readonly from: string; readonly to: string; readonly lastFiredAt?: number; readonly lastSubjectKey?: string }>
+    readonly cables?: ReadonlyArray<{
+      readonly from: string
+      readonly to: string
+      readonly lastFiredAt?: number
+      readonly lastSubjectKey?: string
+      /** False when the server says nothing rings the sending jack. */
+      readonly produced?: boolean
+    }>
   } = {},
 ) {
   const name = over.name ?? `패치 ${id}`
@@ -637,7 +664,7 @@ function relayPatch(
       id: `c-${i}`,
       fromJack: cable.from,
       toJack: cable.to,
-      fromJackProduced: true,
+      fromJackProduced: cable.produced ?? true,
       wake: 'NOW',
       whenFilter: 'any',
       excludeActor: false,
@@ -1045,6 +1072,25 @@ describe('WorkflowsTab DOM integration', () => {
     })
     expect(currentRoute.value.path).toBe(ROUTE.lanes)
     expect(currentRoute.value.query).toEqual({ view: 'patchbay', patch: 'handoff' })
+  })
+
+  it('says on the row how many cables cannot ring, in the words the rack uses', async () => {
+    stubServer({
+      keepers: () => [rosterRow('k-solo')],
+      patchbay: () => patchbayResponse([
+        relayPatch('mute', {
+          stages: [[['domain:tasks', 'TASKS']], [['keeper:k-solo', 'KEEPER']]],
+          cables: [{ from: TASKS_TO_KEEPER[0], to: TASKS_TO_KEEPER[1], produced: false }],
+        }),
+      ]),
+    })
+    await mount()
+    await waitFor(() => expect(q('lanes-flow-mute')).not.toBeNull())
+    const row = q('lanes-flow-mute')!
+    // The rack's patch list says 울리지 않음 1 for this patch. The row says it too, and so does the button's
+    // title, since the button's pane covers the pill.
+    expect([...row.querySelectorAll('.ln-pill')].map((pill) => pill.textContent?.trim())).toContain('울리지 않음 1')
+    expect(row.querySelector('button.ln-flow-open')?.getAttribute('title')).toContain('울리지 않음 1')
   })
 
   it('reads the patch list again with the Keeper cards, so a group lamp agrees with the card beside it', async () => {

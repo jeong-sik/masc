@@ -11,6 +11,7 @@ import { buildFlowList, type FlowRow, type FlowStation } from './lanes-flows'
 import type { LaneActivity } from './lanes-model'
 import { addonAct, LampFace, ModuleLamps } from './module-lamps'
 import type { PatchbaySnapshot } from './patchbay-model'
+import { PATCH_STATUS_SEPARATOR } from './patchbay-rack-status'
 import './lanes-flows.css'
 
 /** What the list holds of the patch list. */
@@ -71,11 +72,15 @@ const OPEN_PATCH_HINT = '패치베이에서 이 패치 열기'
 /**
  * The patch's name is the row's one button. Its pane stretches over the whole row, so a click anywhere opens
  * the patch, while the stages stay a list outside the button: a screen reader reads them, not one long name.
- * The pane also covers the pills, so the button's title carries why signals were blocked.
+ * The pane also covers the pills, so the button's title carries why signals were blocked and how many cables
+ * cannot ring.
  */
 function FlowRowView(props: { readonly row: FlowRow; readonly onOpen: (patchId: string) => void }) {
   const { row } = props
   const { status } = row
+  const title = [status.blocked, status.silent, OPEN_PATCH_HINT]
+    .filter((part): part is string => part !== null)
+    .join(PATCH_STATUS_SEPARATOR)
   return html`
     <li className="ln-flow" data-testid=${`lanes-flow-${row.id}`} data-enabled=${row.enabled ? 'true' : 'false'}>
       <div className="ln-flow-main">
@@ -83,7 +88,7 @@ function FlowRowView(props: { readonly row: FlowRow; readonly onOpen: (patchId: 
           <button
             type="button"
             className="ln-flow-open"
-            title=${status.blockedCount > 0 ? `${status.blocked} · ${OPEN_PATCH_HINT}` : OPEN_PATCH_HINT}
+            title=${title}
             onClick=${() => props.onOpen(row.id)}
           >
             <span className="ln-flow-name">${row.name}</span>
@@ -96,6 +101,7 @@ function FlowRowView(props: { readonly row: FlowRow; readonly onOpen: (patchId: 
           ${status.blockedCount > 0 && html`
             <span className="ln-pill tnum" data-tone="bad">차단 ${status.blockedCount}</span>
           `}
+          ${status.silent !== null && html`<span className="ln-pill tnum" data-tone="warn">${status.silent}</span>`}
         </span>
         ${row.stages.length > 0 && html`
           <ol className="ln-flow-stages" role="list" aria-label=${`${row.name} 단계`}>

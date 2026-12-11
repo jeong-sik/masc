@@ -2744,6 +2744,28 @@ let read_selected_fusion base_path expected run_id =
      | Some (Queue.Turn_source_acked (Already_acked _ | Ack_committed_followup_failed _) | Turn_selection_withdrawn)
      | None -> Alcotest.fail "the independent input was not acknowledged");
     Alcotest.(check (list string)) "only the original occurrence remains pending" (ids selected) (ids (pending ())));
+  let original_bytes = read_raw path in
+  let doc = Yojson.Safe.from_string original_bytes in
+  let set_field key value json =
+    `Assoc ((key, value) :: List.remove_assoc key (Yojson.Safe.Util.to_assoc json)) in
+  let row = match json_list (json_member "items" doc) with
+    | [row] -> row
+    | _ -> Alcotest.fail "the active occurrence should own exactly one result grant" in
+  let primary = match json_list (json_member "cables" row) with
+    | [primary] -> primary
+    | _ -> Alcotest.fail "the active result should name its single cable" in
+  let held label rows =
+    write_raw path (Yojson.Safe.to_string (set_field "items" (`List rows) doc));
+    Alcotest.(check (list string)) (label ^ " cannot start a turn") [] (ids (intake ()));
+    Alcotest.(check bool) (label ^ " cannot settle the selection") true (Option.is_none (complete original));
+    Alcotest.(check (list string)) (label ^ " retains the original occurrence") (ids selected) (ids (pending ())) in
+  Fun.protect ~finally:(fun () -> write_raw path original_bytes) (fun () ->
+    held "same local cable in a different patch"
+      [set_field "cables" (`List [set_field "patch_id" (`String "another-patch") primary]) row];
+    held "different carrier event" [set_field "event_id" (`String "another-event") row];
+    held "different public references" [set_field "refs" (`List []) row];
+    held "unreadable carrier fact" [set_field "fact" (`String "unknown") row];
+    held "two copies claiming the same selection" [row; row]);
   let recovered = intake () in
   Alcotest.(check (list string)) "repair admits the same occurrence" (ids selected) (ids recovered);
   let turn,received = context "active-reader" recovered in

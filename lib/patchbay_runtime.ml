@@ -1193,6 +1193,22 @@ let fusion_selection ~config ~keeper_name selection =
   match selected_fusion_schedule ~keeper_name selection with
   | None -> Ordinary_selection
   | Some (receipt, selected) ->
+      let event = receipt.event in
+      let key = carry_key_of_receipt receipt in
+      let expected =
+        [ "cables", Patchbay_engine.wake_cables_to_yojson receipt;
+          "event_id", `String event.event_id;
+          "source", `String (Patchbay_first_class.module_addr_to_string event.source);
+          "subject_key", `String event.subject_key;
+          "fact", `String (Patchbay_signal.trigger_fact_to_string event.fact);
+          "refs", `List (List.map payload_ref_to_yojson event.refs) ] in
+      let matches_receipt row =
+        carry_entry_matches key row &&
+        match json_assoc_opt row with
+        | None -> false
+        | Some fields ->
+            let actual = List.filter (fun (name, _) -> List.mem_assoc name expected) fields in
+            Yojson.Safe.equal (`Assoc expected) (`Assoc actual) in
       let read () =
         let open Result.Syntax in
         let* path = carry_file_path ~config_root:(config_root_of config) ~keeper_name in
@@ -1201,13 +1217,13 @@ let fusion_selection ~config ~keeper_name selection =
           let ( let* ) = Option.bind in
           let* grant = Json_util.assoc_member_opt "fusion_result" entry in
           if Json_util.assoc_member_opt "selection" grant = Some selected then Some (entry,grant) else None in
-        Ok (match List.find_map matching items with
-        | None -> Result_unavailable
-        | Some (entry,grant) ->
-            match F.view ~config ~keeper:keeper_name ~selected:[selected] ~refs:receipt.event.refs grant with
+        Ok (match List.filter_map matching items with
+        | [entry, grant] when matches_receipt entry ->
+            (match F.view ~config ~keeper:keeper_name ~selected:[selected] ~refs:event.refs grant with
             | Recipient_changed -> Recipient_changed
             | Unavailable -> Result_unavailable
-            | Visible _ -> if carry_field_present entry "consumed_at" then Result_consumed else Result_ready) in
+            | Visible _ -> if carry_field_present entry "consumed_at" then Result_consumed else Result_ready)
+        | [] | [_] | _ :: _ :: _ -> Result_unavailable) in
       Cancel_safe.protect ~on_exn:(fun _ -> Result_unavailable) (fun () ->
         Result.value ~default:Result_unavailable (read ()))
 

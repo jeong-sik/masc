@@ -57,6 +57,11 @@ type t =
       ; recorded_at : string
       }
 
+let measurement_content_revision ~goal_id ~criterion_revision ~observed_value ~evidence =
+  let content = `List (List.map (fun s -> `String s)
+      [goal_id; criterion_revision; observed_value; evidence]) in
+  Agent_core_sha256.(digest_string (Yojson.Safe.to_string content) |> to_hex)
+
 let actor = function
   | Public_action { by; _ } | Criterion_edit { by } -> Caller by
   | Proof_recorded { verification_run_id; _ } -> Verification_run verification_run_id

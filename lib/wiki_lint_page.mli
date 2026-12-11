@@ -60,9 +60,9 @@ type analysis =
   }
 
 val analyse : base_path:string -> (analysis, string) result
-(** Reads the log, then every page, then lints the whole wiki: the sequence
-    every wiki read that reports findings starts with. [Error] is the store's
-    own message when the log or the page directory does not read. *)
+(** Reads the log, then every page, then lints the whole wiki: what {!read}
+    and {!Wiki_index_page.read} start with. [Error] is the store's own message
+    when the log or the page directory does not read. *)
 
 type t =
   { pages_total : int

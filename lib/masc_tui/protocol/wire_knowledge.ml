@@ -1540,13 +1540,13 @@ let set_wiki_lint_count (counts : wiki_lint_counts)
 (* The server lists every kind once, zero included; a kind the list leaves out
    counts 0. A repeated kind is two answers for one number, so it is refused
    rather than summed. *)
-let decode_wiki_lint_count_list ~duplicates
+let decode_wiki_lint_count_list ~what ~duplicates
     (rows : Wiki_lint_graphql_t.count list) =
   let step acc (row : Wiki_lint_graphql_t.count) =
     let* counts, seen = acc in
-    if row.count < 0 then Error "wikiLint.counts[].count must not be negative"
+    if row.count < 0 then Error (what ^ ".counts[].count must not be negative")
     else if List.mem row.kind seen then
-      Error "wikiLint.counts must list each kind once"
+      Error (what ^ ".counts must list each kind once")
     else Ok (set_wiki_lint_count counts row.kind row.count, row.kind :: seen)
   in
   let* counts, _ =
@@ -1556,7 +1556,7 @@ let decode_wiki_lint_count_list ~duplicates
   in
   Ok counts
 
-let decode_wiki_lint_finding_row (row : Wiki_lint_graphql_t.finding) =
+let decode_wiki_lint_finding_row ~what (row : Wiki_lint_graphql_t.finding) =
   let blank_is_absent = function
     | None -> None
     | Some text ->
@@ -1565,7 +1565,7 @@ let decode_wiki_lint_finding_row (row : Wiki_lint_graphql_t.finding) =
   in
   let* subject =
     match String.trim row.subject with
-    | "" -> Error "wikiLint.findings[].subject must not be blank"
+    | "" -> Error (what ^ ".findings[].subject must not be blank")
     | trimmed -> Ok trimmed
   in
   Ok
@@ -1583,13 +1583,13 @@ let decode_wiki_lint_finding_row (row : Wiki_lint_graphql_t.finding) =
       missing_revision = row.missing_revision;
     }
 
-let decode_wiki_lint_duplicate_row (row : Wiki_lint_graphql_t.duplicate) =
+let decode_wiki_lint_duplicate_row ~what (row : Wiki_lint_graphql_t.duplicate) =
   let nonblank field value =
     match String.trim value with
     | "" ->
         Error
           (Printf.sprintf
-             "wikiLint.duplicateTitleCandidates[].%s must not be blank" field)
+             "%s.duplicateTitleCandidates[].%s must not be blank" what field)
     | trimmed -> Ok trimmed
   in
   let* page_a = nonblank "pageA" row.page_a in
@@ -1622,16 +1622,19 @@ let decode_wiki_lint json =
     nonnegative "logUnreadableLine" lint.log_unreadable_line
   in
   let* duplicate_title_candidates =
-    decode_list "duplicateTitleCandidates" decode_wiki_lint_duplicate_row
+    decode_list "duplicateTitleCandidates"
+      (decode_wiki_lint_duplicate_row ~what:"wikiLint")
       lint.duplicate_title_candidates
   in
   let* counts =
-    decode_wiki_lint_count_list
+    decode_wiki_lint_count_list ~what:"wikiLint"
       ~duplicates:(List.length duplicate_title_candidates)
       lint.counts
   in
   let* findings =
-    decode_list "findings" decode_wiki_lint_finding_row lint.findings
+    decode_list "findings"
+      (decode_wiki_lint_finding_row ~what:"wikiLint")
+      lint.findings
   in
   Ok
     {
@@ -1677,7 +1680,7 @@ let lint_kind_of_index_kind = function
    one ATD file per read), so its rows go through the lint decoders above. *)
 let decode_wiki_index_count_list ~duplicates
     (rows : Wiki_index_graphql_t.count list) =
-  decode_wiki_lint_count_list ~duplicates
+  decode_wiki_lint_count_list ~what:"wikiIndex.lint" ~duplicates
     (List.map
        (fun (r : Wiki_index_graphql_t.count) ->
          {
@@ -1687,7 +1690,7 @@ let decode_wiki_index_count_list ~duplicates
        rows)
 
 let decode_wiki_index_finding_row (r : Wiki_index_graphql_t.finding) =
-  decode_wiki_lint_finding_row
+  decode_wiki_lint_finding_row ~what:"wikiIndex.lint"
     {
       Wiki_lint_graphql_t.kind = lint_kind_of_index_kind r.kind;
       subject = r.subject;
@@ -1703,7 +1706,7 @@ let decode_wiki_index_finding_row (r : Wiki_index_graphql_t.finding) =
     }
 
 let decode_wiki_index_duplicate_row (r : Wiki_index_graphql_t.duplicate) =
-  decode_wiki_lint_duplicate_row
+  decode_wiki_lint_duplicate_row ~what:"wikiIndex.lint"
     {
       Wiki_lint_graphql_t.page_a = r.page_a;
       title_a = r.title_a;

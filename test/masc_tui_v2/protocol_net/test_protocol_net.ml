@@ -1026,7 +1026,8 @@ let test_wire_knowledge () =
   Alcotest.(check bool) "absent visibility is None" true (Option.is_none p.visibility);
   (* The index as the GraphQL field answers: a row for every lint kind, an
      Unreadable_page finding that names a file and no page *)
-  let wiki_index_json ?(pages_total = 2) ?(finding_kind = "UNREADABLE_PAGE") () =
+  let wiki_index_json ?(pages_total = 2) ?(finding_kind = "UNREADABLE_PAGE")
+      ?(subject = "corrupt.md") () =
     let counts =
       String.concat ","
         (List.map
@@ -1058,12 +1059,12 @@ let test_wire_knowledge () =
              "logHoleSuppressed": false,
              "orphans": ["lonely"],
              "duplicateTitleCandidates": [],
-             "findings": [{ "kind": %S, "subject": "corrupt.md", "page": null, "file": "corrupt.md",
+             "findings": [{ "kind": %S, "subject": %S, "page": null, "file": "corrupt.md",
                "line": null, "target": null, "form": null, "reason": "bad yaml",
                "logRevision": null, "pageRevision": null, "missingRevision": null }]
            }
          } } }|}
-         pages_total counts finding_kind)
+         pages_total counts finding_kind subject)
   in
   let wi = expect_ok "wiki index" (Wire_knowledge.decode_wiki_index (wiki_index_json ())) in
   Alcotest.(check string) "wiki slug" "ops-runbook" (List.hd wi.pages).slug;
@@ -1086,6 +1087,10 @@ let test_wire_knowledge () =
     (Result.is_error
        (Wire_knowledge.decode_wiki_index
           (wiki_index_json ~finding_kind:"KIND_FROM_A_NEWER_SERVER" ())));
+  Alcotest.(check string) "a refused lint row names the index read"
+    "wikiIndex.lint.findings[].subject must not be blank"
+    (expect_err "blank subject"
+       (Wire_knowledge.decode_wiki_index (wiki_index_json ~subject:" " ())));
   Alcotest.(check bool) "index read is a GET of /graphql" true
     (String.starts_with ~prefix:"/graphql?query=" Wire_knowledge.wiki_index_path);
   (* Wiki page detail: an external link carries a null [exists] *)

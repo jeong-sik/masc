@@ -178,11 +178,13 @@ let consume ~base_path ~keeper_name ~operation_id admission =
    re-issues a refused call in a tight loop (the chat lane retry storm of the
    2026-09-10 drain investigation).
    A connection that did not open marks no path (#38403), so the walk head
-   still serves after it. The retry then waits the stall retry interval, the
-   wait the heartbeat lane takes after the same failure
+   still serves after it. When that head is the runtime that could not
+   connect, the retry waits the stall retry interval, the wait the heartbeat
+   lane takes after the same failure with no suffix to hand over
    ([After_stall_interval]). No path standing releases it early: the path
    never received the request, so its standing says nothing about this
-   host's network. *)
+   host's network. A suffix whose head is another candidate is claimable at
+   once, as the heartbeat lane continues on it. *)
 type retry_start =
   | Claimable_now
   | After_path_rest of float
@@ -204,12 +206,14 @@ let retry_start ?keeper_name ~now (lane : Keeper_turn_driver.deferred_runtime_la
   with
   | Some (Keeper_turn_driver.Wait_until { release_at; waiting_on = _; basis = _ }) ->
     After_path_rest release_at
-  | None | Some (Keeper_turn_driver.Dispatch_now { runtime_id = _ }) ->
+  | Some (Keeper_turn_driver.Dispatch_now { runtime_id }) ->
     if Keeper_runtime_failure_route.route_connection_not_opened route
+       && String.equal runtime_id lane.failed_runtime_id
     then
       After_stall_interval
         (now +. Env_config_keeper.KeeperKeepalive.stall_retry_interval_sec ())
     else Claimable_now
+  | None -> Claimable_now
 
 let not_before_of_start = function
   | Claimable_now -> None

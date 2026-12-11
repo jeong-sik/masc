@@ -24,8 +24,9 @@ module For_testing : sig
       §3.4), and what holds it until then. [After_path_rest]: the walk head
       rests until then, and the Owner re-reads that rest while the retry
       cools. [After_stall_interval]: the connection did not open, which marks
-      no path, so the retry waits the stall retry interval and no path
-      standing releases it early. *)
+      no path, and the walk would call the runtime that could not connect
+      again, so the retry waits the stall retry interval and no path standing
+      releases it early. *)
   type retry_start =
     | Claimable_now
     | After_path_rest of float

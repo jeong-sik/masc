@@ -286,9 +286,15 @@ GLM 은 06:20:44Z 에 돌아왔다.
 
 ### 3.4 chat lane
 
-`Keeper_direct_runtime_continuation.retry_not_before` 는 3.1 의 같은 결정을 읽는다.
-suffix 의 walk 머리가 쉬지 않으면 곧바로 claim 할 수 있고, 머리가 쉬면 그 시각까지
-미룬다. 지금은 실패한 경로의 쉼을 기다린다.
+`Keeper_direct_runtime_continuation.retry_start` 는 3.1 의 같은 결정을 읽는다.
+suffix 의 walk 머리가 쉬지 않으면 곧바로 claim 할 수 있고(`Claimable_now`), 머리가 쉬면 그
+시각까지 미룬다(`After_path_rest`). 지금은 실패한 경로의 쉼을 기다린다.
+
+연결을 열지 못한 실패(`Connection_not_opened`)는 경로에 쉼을 남기지 않는다(#38403). 그래서
+walk 머리가 연결하지 못한 바로 그 runtime 이면, heartbeat 가 같은 실패 뒤에 쉬는
+`turn.stall_retry_interval_sec` 만큼 기다린 뒤에 claim 한다(`After_stall_interval`). 이 기다림은
+경로의 쉼이 아니다. 그래서 Owner 가 경로를 다시 읽어도 일찍 풀리지 않는다. 머리가 다른 후보면
+heartbeat 처럼 곧바로 claim 한다.
 
 ### 3.5 구현 범위
 
@@ -300,7 +306,7 @@ suffix 의 walk 머리가 쉬지 않으면 곧바로 claim 할 수 있고, 머�
 - `lib/keeper/keeper_heartbeat_loop.{ml,mli}`: `after_failure` 와 결정 함수, sleep 분기.
   `provider_backoff` 와 `failure_route_rate_limited_backoff_hint` 는 지운다. lib 안에서
   아무도 부르지 않고 테스트만 부르던 `next_keepalive_sleep_duration_sec` 도 지운다.
-- `lib/keeper/keeper_direct_runtime_continuation.ml`: `retry_not_before` 가 3.4 를 따른다.
+- `lib/keeper/keeper_direct_runtime_continuation.ml`: `retry_start` 가 3.4 를 따른다.
 - 테스트: 8절.
 
 ## 4. #34653 보장은 그대로인가
@@ -414,7 +420,7 @@ terminal 로 끝내게 한다. RFC-0433 의 "새 fail-closed 경로를 만들지
 - **K2.** 건너뛴 후보는 「불러서 자기 계정 사정으로 거절된 후보」와 같게 다룬다. 호출만 없다(exact lane R5). walk 는 다음 후보로 간다. 실패 시도 표시(`note_failed_attempt`)는 남기지 않는다. 한도 거절도 지금 그 표시를 남기지 않는다.
 - **K3.** walk 의 모든 후보를 건너뛰면 호출 없이 끝난다.
   - 결과는 typed 오류 하나다. 가장 이른 풀리는 시각과 그 시각의 후보를 싣는다. walk 는 이 오류를 lane 오류(`lane_terminal`)로 내고, 오류의 후보는 그 후보다.
-  - 이 턴은 실패가 아니라 쉼(`Turn_rested`)으로 끝난다. `provider_rest_of_failure` 는 오류에 실린 시각과 후보로 쉼을 만든다. 이 함수는 오류를 직접 받지 않고 실패 경로(`~route`)만 받는다. 그래서 `Keeper_runtime_failure_route` 에 더하는 K3 갈래가 풀리는 시각(`release_at`)과 그 후보(`waiting_on`)를 싣는다. 채팅의 `retry_not_before` 도 같은 경로(`route_of_error`)에서 읽는다. assignment 의 새 walk 를 다시 읽지 않는다. 턴의 walk 가 assignment 의 walk 보다 좁을 수 있기 때문이다(미디어로 거른 walk, 이어가는 suffix). 머리를 다시 읽으면 넓은 walk 의 머리가 쉬지 않는다는 이유로 쉼이 사라지고, 같은 좁은 walk 가 다시 돈다.
+  - 이 턴은 실패가 아니라 쉼(`Turn_rested`)으로 끝난다. `provider_rest_of_failure` 는 오류에 실린 시각과 후보로 쉼을 만든다. 이 함수는 오류를 직접 받지 않고 실패 경로(`~route`)만 받는다. 그래서 `Keeper_runtime_failure_route` 에 더하는 K3 갈래가 풀리는 시각(`release_at`)과 그 후보(`waiting_on`)를 싣는다. 채팅의 `retry_start` 도 같은 경로(`route_of_error`)에서 읽는다. assignment 의 새 walk 를 다시 읽지 않는다. 턴의 walk 가 assignment 의 walk 보다 좁을 수 있기 때문이다(미디어로 거른 walk, 이어가는 suffix). 머리를 다시 읽으면 넓은 walk 의 머리가 쉬지 않는다는 이유로 쉼이 사라지고, 같은 좁은 walk 가 다시 돈다.
   - heartbeat 의 대기는 그 시각이 지나거나 dispatch snapshot 이 바뀔 때(배정, lane, binding 편집) 끝난다. walk 머리가 쉬지 않는다는 이유로는 끝나지 않는다. 대기 근거(`wait_basis`)에 이 경우의 갈래를 하나 더한다. 호출이 없었으므로 `Failure_response` 가 아니다.
   - 불러서 Retry-After 와 함께 429 를 받은 턴은 지금처럼 실패로 끝나고, heartbeat 가 3.1 표로 기다린다. 호출이 없는 K3 만 쉼이다. 두 경우 모두 다음 호출은 그 시각 뒤다.
   - 쉰 턴은 지금처럼 자극을 소비하지 않는다.
@@ -428,7 +434,7 @@ terminal 로 끝내게 한다. RFC-0433 의 "새 fail-closed 경로를 만들지
     - 기다리는 후보의 시각까지 쉬는 것은 호출이 없는 K3 뿐이다.
   - 지금 이 갈래는 `rest` 를 끝까지 걷는다. K1 이 남은 후보를 모두 건너뛰면 walk 가 `[]` 에 닿아 「exhausted all candidates」 문자열 오류로 끝난다. K5 는 그 끝을 막는다.
   - `is_last`(`rest = []`)의 뜻은 바꾸지 않는다. 지금 갈래 순서는 다시 시도, `is_last`, suffix 넘기기다. `is_last` 를 넓히면 suffix 넘기기보다 먼저 걸린다.
-  - 다시 시도가 허락되지 않은 실패는 K5 에 걸리지 않는다. checkpoint 단계에 닿으면 `same_run_retry_allowed` 가 false 다. 이 실패는 지금처럼 suffix 갈래로 가서, 아직 부르지 않은 후보에게 입력을 넘긴다(`on_deferred`). 넘겨받은 후보가 기다리고 있어도 넘긴다. 얼마나 기다릴지는 3.1 표와 `deferred_lane_rest` 가 정한다. 채팅 작업은 `retry_not_before` 로 suffix 머리의 시각까지 미뤄지고, 저장한 진행을 잃지 않는다.
+  - 다시 시도가 허락되지 않은 실패는 K5 에 걸리지 않는다. checkpoint 단계에 닿으면 `same_run_retry_allowed` 가 false 다. 이 실패는 지금처럼 suffix 갈래로 가서, 아직 부르지 않은 후보에게 입력을 넘긴다(`on_deferred`). 넘겨받은 후보가 기다리고 있어도 넘긴다. 얼마나 기다릴지는 3.1 표와 `deferred_lane_rest` 가 정한다. 채팅 작업은 `retry_start` 로 suffix 머리의 시각까지 미뤄지고, 저장한 진행을 잃지 않는다.
 
 새 저장 상태는 없다. 표는 프로세스 메모리에 있고 재시작하면 잊는다(exact lane 3.5). 지우는 규칙도 그대로다. 시각이 지나면 읽을 때 지운다. 성공은 말한 리셋을 지우지 않는다(`Runtime_quota_window.note_succeeded`). K1 은 `attempt_runtime_candidates` 를 지나는 walk 모두에 걸린다. heartbeat 턴, 채팅 턴, `One_shot_walk` 가 같다.
 
@@ -441,8 +447,8 @@ scope 는 계정이 아니다. credential 참조, client home, 또는 provider �
 | tick N 에 Keeper A 가 거절됨, tick N+1..N+M 에 B·C 가 같은 scope 의 후보를 가진 채 턴 시작 | 순서가 그 후보를 뒤로 민다. 앞 후보가 모두 실패하거나 그 후보뿐이면 B·C 가 한 번씩 거절된 뒤 기다린다 | 그 후보를 부르지 않는다. 앞 후보가 모두 실패했으면 그 실패로 끝난다(K5). 그 후보뿐이면 호출 없이 그 시각까지 쉰다(K3) |
 | 쉬는 동안 wake 가 옴 | 첫 거절 전에는 턴이 떠서 부른다 | K3 로 쉰 턴 뒤의 대기는 wake 가 끊지 못한다(4절 P) |
 | 풀리는 시각이 지남 | 부른다 | 부른다 |
-| 위임: B 가 새 채팅 작업을 받았고 B 의 후보가 모두 기다림 | 부르고 거절된다. 작업은 실패로 끝난다. 도구 결과를 저장한 뒤의 같은 경로 이어가기만 `retry_not_before` 로 미룬다 | 부르지 않는다. 작업은 K3 오류로 끝난다. 이어가는 작업은 지금처럼 suffix 머리가 쉬면 그 시각까지 미룬다(3.4) |
-| checkpoint 단계에 닿은 뒤 실패, 아직 부르지 않은 뒤 후보가 모두 기다림 | suffix 로 넘긴다. heartbeat 는 3.1 표로 suffix 머리의 시각까지 기다리고, 채팅 작업은 `retry_not_before` 로 미뤄진다 | 같다. K5 는 이 갈래에 걸리지 않는다 |
+| 위임: B 가 새 채팅 작업을 받았고 B 의 후보가 모두 기다림 | 부르고 거절된다. 작업은 실패로 끝난다. 도구 결과를 저장한 뒤의 같은 경로 이어가기만 `retry_start` 로 미룬다 | 부르지 않는다. 작업은 K3 오류로 끝난다. 이어가는 작업은 지금처럼 suffix 머리가 쉬면 그 시각까지 미룬다(3.4) |
+| checkpoint 단계에 닿은 뒤 실패, 아직 부르지 않은 뒤 후보가 모두 기다림 | suffix 로 넘긴다. heartbeat 는 3.1 표로 suffix 머리의 시각까지 기다리고, 채팅 작업은 `retry_start` 로 미뤄진다 | 같다. K5 는 이 갈래에 걸리지 않는다 |
 | 앞 후보가 시각 없는 429 로 실패, 뒤 후보는 말한 시각 안 | 뒤 후보를 불러 거절당하고 턴이 쉼으로 끝난다. 쉼은 walk 머리의 대기까지다 | 뒤 후보를 부르지 않는다. 턴은 429 실패로 끝나고 실패로 센다. 대기는 같다(K5) |
 | context window 초과로 다음 후보로 넘어갔는데 다음 후보가 기다림 | 그 후보를 부르고 거절된다 | 건너뛴다. 남은 후보가 없으면 초과 오류로 끝난다(K5) |
 | 공식 CLI(home h) → API(credential k) → 공식 CLI(home h), 첫 CLI 가 시각과 함께 거절되고 API 가 다시 시도할 수 있는 오류로 실패 | 세 번째 후보를 불러 또 거절된다 | 세 번째 호출만 없어진다. walk 는 API 의 실패로 끝난다(K5) |
@@ -489,7 +495,7 @@ RFC-0433 과는 exact lane RFC 2절과 같은 이유로 부딪히지 않는다. 
   - checkpoint 단계에 닿은 실패 뒤 아직 부르지 않은 후보가 모두 기다리면, 지금처럼 `on_deferred` 가 그 후보들로 불린다. K5 가 걸리지 않는다.
   - 시각 없는 고갈과 Retry-After 없는 429 는 지금처럼 부른다(K4).
 - `provider_rest_of_failure`: K3 오류는 오류에 실린 시각의 쉼이다. assignment 의 walk 머리가 쉬지 않아도 쉼이다. 그 대기는 wake 로도, 머리가 쉬지 않는다는 이유로도 끊기지 않고, dispatch snapshot 이 바뀌면 끊긴다(#34653 회귀 시험 유지).
-- 채팅: 새 작업은 K3 오류로 끝난다. 이어가는 작업의 `retry_not_before` 는 그 시각이다.
+- 채팅: 새 작업은 K3 오류로 끝난다. 이어가는 작업의 `retry_start` 는 그 시각이다.
 - `One_shot_walk`: K3 오류를 받은 호출처가 그것을 후보의 실패로 읽는지 시험으로 정한다. 건너뛴 후보에는 `on_attempt_error` 가 불리지 않는다.
 - 배포 뒤 실측: 이 절의 스크립트를 다시 돌린다. 「시도 시작 기준」의 다른 Keeper 몫이 0 인지 본다. 「보낸 때 기준」에 남는 것이 받아들이는 틈뿐인지 본다.
 

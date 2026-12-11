@@ -3,8 +3,10 @@
 //
 // Every connector sends the common row. A connector with a gateway socket
 // (Discord, Slack) adds `gateway_state` and its companions; Discord also adds
-// `directory_state` and what it read about its servers. Once a block's marker
-// key is present, the whole block must parse.
+// `directory_state` and what it read about its servers. Slack adds its
+// direct-messages rows (`configured_direct_messages`) or that file's read error
+// (`direct_messages_error`), with the workspace it last saw. Once a block's
+// marker key is present, the whole block must parse.
 
 import {
   array,
@@ -44,6 +46,12 @@ const ConnectorTargetSchema = object({
   unmentioned: picklist(['wake', 'passive', 'ignore']),
 })
 
+// Slack's row for every direct message of one workspace, keyed by team id.
+const DirectMessagesRowSchema = object({
+  team_id: NonBlankString,
+  keeper_name: NonBlankString,
+})
+
 const ConnectorRowSchema = object({
   connector_id: NonBlankString,
   display_name: NonBlankString,
@@ -57,6 +65,10 @@ const ConnectorRowSchema = object({
 const ReadBindingsSchema = object({ configured_bindings: array(ConnectorBindingSchema) })
 const TargetsSchema = object({ configured_targets: array(ConnectorTargetSchema) })
 const UnreadableBindingsSchema = object({ binding_store_error: NonBlankString })
+// null until the app has seen a workspace.
+const WorkspaceSchema = object({ workspace_id: nullable(NonBlankString) })
+const DirectMessagesSchema = object({ configured_direct_messages: array(DirectMessagesRowSchema) })
+const UnreadableDirectMessagesSchema = object({ direct_messages_error: NonBlankString })
 
 const GatewaySchema = object({
   gateway_state: picklist([
@@ -92,6 +104,7 @@ const ConnectorsEnvelopeSchema = object({
 
 export type GateConnectorBinding = InferOutput<typeof ConnectorBindingSchema>
 export type GateConnectorTarget = InferOutput<typeof ConnectorTargetSchema>
+export type GateConnectorDirectMessagesRow = InferOutput<typeof DirectMessagesRowSchema>
 export type GatewayState = InferOutput<typeof GatewaySchema>['gateway_state']
 export type ServerDirectory = InferOutput<typeof ServerDirectorySchema>
 export type DirectoryState = ServerDirectory['directory_state']
@@ -99,6 +112,14 @@ export type DirectoryState = ServerDirectory['directory_state']
 export type GateConnectorBindings =
   | { readonly kind: 'read'; readonly rows: readonly GateConnectorBinding[] }
   | { readonly kind: 'unreadable'; readonly error: string }
+
+export type GateConnectorDirectMessages = {
+  // The workspace a new row would name; null until the app has seen one.
+  readonly workspaceId: string | null
+  readonly rows:
+    | { readonly kind: 'read'; readonly rows: readonly GateConnectorDirectMessagesRow[] }
+    | { readonly kind: 'unreadable'; readonly error: string }
+}
 
 export type GateConnectorGateway = InferOutput<typeof GatewaySchema> & {
   readonly directory: ServerDirectory | null
@@ -108,6 +129,8 @@ export type GateConnectorRow = InferOutput<typeof ConnectorRowSchema> & {
   readonly bindings: GateConnectorBindings
   // Only Discord sends `configured_targets`; null for the connectors that bind channels only.
   readonly targets: readonly GateConnectorTarget[] | null
+  // Only Slack keeps direct-messages rows; null for every other connector.
+  readonly directMessages: GateConnectorDirectMessages | null
   readonly gateway: GateConnectorGateway | null
 }
 
@@ -118,6 +141,25 @@ export interface GateConnectorsResponse {
 export class GateConnectorsSchemaDriftError extends SchemaDriftError {
   constructor(issues: readonly BaseIssue<unknown>[]) {
     super('gate_connectors', issues)
+  }
+}
+
+function parseDirectMessages(raw: Record<string, unknown>): GateConnectorDirectMessages | null {
+  const read = 'configured_direct_messages' in raw
+  const unreadable = 'direct_messages_error' in raw
+  if (!read && !unreadable) return null
+  const { workspace_id } = parseOrThrow(GateConnectorsSchemaDriftError, WorkspaceSchema, raw)
+  return {
+    workspaceId: workspace_id,
+    rows: read
+      ? {
+          kind: 'read',
+          rows: parseOrThrow(GateConnectorsSchemaDriftError, DirectMessagesSchema, raw).configured_direct_messages,
+        }
+      : {
+          kind: 'unreadable',
+          error: parseOrThrow(GateConnectorsSchemaDriftError, UnreadableDirectMessagesSchema, raw).direct_messages_error,
+        },
   }
 }
 
@@ -144,7 +186,8 @@ function parseConnectorRow(raw: Record<string, unknown>): GateConnectorRow {
   const targets = 'configured_targets' in raw
     ? parseOrThrow(GateConnectorsSchemaDriftError, TargetsSchema, raw).configured_targets
     : null
-  return { ...row, bindings, targets, gateway }
+  const directMessages = parseDirectMessages(raw)
+  return { ...row, bindings, targets, directMessages, gateway }
 }
 
 export function parseGateConnectorsResponse(data: unknown): GateConnectorsResponse {

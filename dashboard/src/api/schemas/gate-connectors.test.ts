@@ -54,6 +54,30 @@ describe('parseGateConnectorsResponse', () => {
     expect(connectors[2]?.bindings).toEqual({ kind: 'read', rows: [{ channel_id: '1001', keeper_name: 'alpha' }] })
   })
 
+  // RFC a-slack-app-is-one-keepers-agent §3.1: Slack lists its direct-messages
+  // rows beside its channel rows, or names that file's read error.
+  it('reads Slack direct-messages rows and the workspace, and none for other connectors', () => {
+    const { connectors } = parseGateConnectorsResponse({
+      connectors: [
+        { ...slackRow, workspace_id: 'T1', configured_direct_messages: [{ team_id: 'T1', keeper_name: 'sol' }] },
+        { ...slackRow, workspace_id: null, direct_messages_error: 'direct messages: bad json' },
+        telegramRow,
+      ],
+    })
+    expect(connectors[0]?.directMessages).toEqual({
+      workspaceId: 'T1',
+      rows: { kind: 'read', rows: [{ team_id: 'T1', keeper_name: 'sol' }] },
+    })
+    expect(connectors[1]?.directMessages).toEqual({
+      workspaceId: null,
+      rows: { kind: 'unreadable', error: 'direct messages: bad json' },
+    })
+    expect(connectors[2]?.directMessages).toBeNull()
+    expect(() =>
+      parseGateConnectorsResponse({ connectors: [{ ...slackRow, workspace_id: 'T1', configured_direct_messages: [{ team_id: '' }] }] }),
+    ).toThrow(GateConnectorsSchemaDriftError)
+  })
+
   it('reads the targets of a connector that binds servers too', () => {
     const targets = [
       { target_kind: 'channel', target_id: '1001', keeper_name: 'alpha', trigger: null, unmentioned: 'wake' },

@@ -595,9 +595,9 @@ let test_slack_direct_messages_bind_over_the_route () =
 
 (* RFC a-slack-app-is-one-keepers-agent §5 layer 2c-2: the operator binds
    and unbinds the same rows over MCP. Both tools sit at CanAdmin and judge
-   [keeper_name], as the route does; the change is the route's, so the row
-   routes a direct message, another Keeper's unbind is refused, and the
-   owner's unbind takes it away. *)
+   [keeper_name]; the change is the route's, so the row routes a direct
+   message. Unbind names the owner: without it, or naming another Keeper, the
+   row stays, and the owner's unbind takes it away. *)
 let test_slack_direct_messages_bind_over_the_operator_tools () =
   List.iter
     (fun name ->
@@ -663,12 +663,17 @@ let test_slack_direct_messages_bind_over_the_operator_tools () =
         refused "a missing connector" ~class_:Tool_result.Policy_rejection
           ~reason:"connector is required"
           (call "masc_gate_connector_bind" (List.remove_assoc "connector" (dm_row "sol")));
-        refused "an unknown connector" ~class_:Tool_result.Policy_rejection
-          ~reason:"unknown connector: nope"
-          (call "masc_gate_connector_bind" (("connector", `String "nope") :: List.tl (dm_row "sol")));
+        let unknown = call "masc_gate_connector_bind" (("connector", `String "nope") :: List.tl (dm_row "sol")) in
+        check bool "an unknown connector fails" true (Tool_result.is_failed unknown);
+        check bool "an unknown connector names what this process registered" true
+          (String.starts_with ~prefix:"unknown connector: nope (registered: "
+             (Tool_result.message unknown));
         refused "an unknown Keeper" ~class_:Tool_result.Policy_rejection
           ~reason:"unknown keeper: ghost"
           (call "masc_gate_connector_bind" (dm_row "ghost"));
+        refused "an unbind naming no owner" ~class_:Tool_result.Policy_rejection
+          ~reason:"keeper_name is required: the row is removed only while that Keeper owns it"
+          (call "masc_gate_connector_unbind" (List.remove_assoc "keeper_name" (dm_row "sol")));
         refused "another Keeper's unbind" ~class_:Tool_result.Workflow_rejection
           ~reason:"binding changed: the row belongs to another Keeper"
           (call "masc_gate_connector_unbind" (dm_row "luna"));

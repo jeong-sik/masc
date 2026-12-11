@@ -355,10 +355,15 @@ Connection state comes from `GET /api/v1/gate/connectors`. Keeper bindings use
 `POST /api/v1/gate/connector/bind?name=<id>` and
 `POST /api/v1/gate/connector/unbind?name=<id>`. An operator's MCP client makes
 the same change with `masc_gate_connector_bind` and
-`masc_gate_connector_unbind`: `connector` names the connector and the other
-arguments are the route's body. Both need `CanAdmin`, and a Keeper never sees
-them. A Discord row bound by the tool shows channel names after the gateway's
-next reconnect, since only the route asks the gateway to read them again.
+`masc_gate_connector_unbind` on the server's MCP endpoint: `connector` names
+the connector and the other arguments are the route's body. Unbind also needs
+`keeper_name`, the row's owner. Both tools need `CanAdmin`, judge the Keeper
+`keeper_name` names, and stay out of a Keeper's tool list. Like `masc_gc`,
+they are not in the default `tools/list`; call them by name or list with
+`include_hidden`. Only the route asks the Discord gateway to read the
+server's channels again after a bind, so a channel created since the
+gateway's last connect is unknown to a server row bound by the tool until the
+next reconnect: no name, and no outbound post through that row.
 Configuration panels provide
 credential/permission instructions. Gateways start with the server; connection
 configuration and actual remote connectivity are separate observations.

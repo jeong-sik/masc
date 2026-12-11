@@ -2,9 +2,9 @@ name = "masc_gate_connector_unbind"
 description = """
 Remove a connector row: its messages no longer reach a Keeper. The same \
 change the dashboard's connector unbind makes, and operator only. Name the \
-connector and either channel_id or target_kind with target_id. With \
-keeper_name the row is removed only while that Keeper owns it. Answers with \
-the connector's status after the change."""
+connector, the Keeper that owns the row, and either channel_id or \
+target_kind with target_id. The row is removed only while that Keeper owns \
+it. Answers with the connector's status after the change."""
 defer_loading = true
 
 [[params]]
@@ -16,9 +16,9 @@ description = "The connector's id, such as slack, discord or telegram."
 [[params]]
 name = "keeper_name"
 type = "string"
+required = true
 description = """
-Remove the row only while this Keeper owns it; a row another Keeper owns is \
-left as it is."""
+The Keeper that owns the row. A row another Keeper owns is left as it is."""
 
 [[params]]
 name = "channel_id"

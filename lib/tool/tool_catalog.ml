@@ -416,9 +416,11 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
     ("masc_sandbox_volume_gc", No_keeper, admin_tool);
     (* A binding decides which Keeper receives a channel's or a workspace's
        messages: it sends that Keeper turns, so [keeper_name] is judged as
-       [Private_mutate]. The dashboard route is CanAdmin with an Admin
-       session and judges no Keeper; through MCP a PAT must also allow Keeper
-       mutation, and a Person Keeper is bound only by its owner. *)
+       [Private_mutate] (a PAT must allow Keeper mutation, and only its owner
+       binds a Person Keeper). Unbind requires [keeper_name], so the Keeper
+       that loses the row is the one judged. A bind over another Keeper's row
+       judges only the new Keeper; the dashboard route, CanAdmin with an
+       Admin session, judges neither. *)
     ( "masc_gate_connector_bind",
       Names_keeper { argument = "keeper_name"; scope = Private_mutate },
       admin_tool );

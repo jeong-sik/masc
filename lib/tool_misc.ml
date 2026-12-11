@@ -27,11 +27,10 @@ type context = {
    Failure-class mapping (caller-input violations only in this cluster):
    - [Workflow_rejection] : undeclared dashboard argument; missing
                             tool_name; unknown tool.
-   - No [Runtime_failure] / [Dependency_unavailable] sites here — the
-     [Workspace.gc] / [Dashboard.generate]
-     backends assume-success or raise. When a backend later returns
-     a typed Error variant, the construction site here gets the
-     appropriate class at that time. *)
+   - [Workspace.gc] / [Dashboard.generate] assume success or raise.
+   - The volume reclamation and the connector binding handlers map their
+     backends' typed errors to [Runtime_failure], [Dependency_unavailable],
+     [Policy_rejection] or [Workflow_rejection] at each construction site. *)
 
 let text_ok ~tool_name ~start_time body : Tool_result.result =
   Tool_result.ok ~tool_name ~start_time body
@@ -159,8 +158,18 @@ let handle_sandbox_volume_gc ~tool_name ~start_time (ctx : context) args : Tool_
    POST /api/v1/gate/connector/bind and unbind, made by the same
    [Gate_connector_binding_change]. [connector] names the connector; the
    other arguments are the route's body. The catalog holds both tools at
-   CanAdmin and judges [keeper_name] before this runs. *)
+   CanAdmin and judges the Keeper [keeper_name] names before this runs.
+
+   Connectors are registered where the server assembles its HTTP routes, so a
+   process that runs no gateway (masc-stdio) has none; the refusal lists what
+   this process has. *)
 let gate_connector_field = "connector"
+let gate_keeper_field = "keeper_name"
+
+let registered_connector_ids () =
+  Channel_gate_connector.all ()
+  |> List.map (fun (module C : Channel_gate_connector.S) -> C.connector_id)
+  |> List.sort String.compare
 
 let refused_before_effect ~tool_name ~start_time ~class_ message =
   Tool_result.make_err
@@ -174,13 +183,22 @@ let with_gate_connector ~tool_name ~start_time args run =
   let refuse = refused_before_effect ~tool_name ~start_time ~class_:Tool_result.Policy_rejection in
   match args with
   | `Assoc fields ->
-    (match Option.map String.trim (get_string_opt args gate_connector_field) with
-     | None | Some "" -> refuse "connector is required"
-     | Some name ->
+    (match List.assoc_opt gate_connector_field fields with
+     | None | Some `Null -> refuse "connector is required"
+     | Some (`String name) when String.trim name = "" -> refuse "connector is required"
+     | Some (`String name) ->
+       let name = String.trim name in
        (match Channel_gate_connector.find name with
-        | None -> refuse ("unknown connector: " ^ name)
+        | None ->
+          let registered =
+            match registered_connector_ids () with
+            | [] -> "none in this process"
+            | ids -> String.concat ", " ids
+          in
+          refuse (Printf.sprintf "unknown connector: %s (registered: %s)" name registered)
         | Some connector ->
-          run connector (`Assoc (List.remove_assoc gate_connector_field fields))))
+          run connector (`Assoc (List.remove_assoc gate_connector_field fields)))
+     | Some _ -> refuse "connector must be a string")
   | _ -> refuse "arguments must be an object"
 
 let handle_gate_connector_bind ~tool_name ~start_time (ctx : context) args =
@@ -200,9 +218,18 @@ let handle_gate_connector_bind ~tool_name ~start_time (ctx : context) args =
     | Error (Gate_connector_binding_change.Bind_failed detail) ->
       Tool_result.runtime_err ~tool_name ~start_time detail)
 
+(* The route also removes a row whoever owns it when the body names no
+   Keeper. The tool always names the owner, so the Keeper whose row goes is
+   the one the catalog judged. *)
 let handle_gate_connector_unbind ~tool_name ~start_time (ctx : context) args =
   with_gate_connector ~tool_name ~start_time args (fun connector body ->
     let refuse = refused_before_effect ~tool_name ~start_time in
+    match Option.map String.trim (get_string_opt body gate_keeper_field) with
+    | None | Some "" ->
+      refuse
+        ~class_:Tool_result.Policy_rejection
+        "keeper_name is required: the row is removed only while that Keeper owns it"
+    | Some _ ->
     match Gate_connector_binding_change.unbind ~actor_name:ctx.agent_name connector body with
     | Ok data -> Tool_result.make_ok ~tool_name ~start_time ~data ()
     | Error (Gate_connector_binding_change.Unbind_invalid message) ->

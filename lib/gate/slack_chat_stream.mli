@@ -60,13 +60,21 @@ type error =
 
 val pp_error : Format.formatter -> error -> unit
 
-(** With [clock], a rate limit whose [Retry-After] fits in
-    {!Slack_rest_client.default_http_timeout_sec} is waited out and the call
-    sent once more; Slack applied nothing the first time. *)
+(** What a call does when Slack answers with a rate limit, which applied
+    nothing. *)
+type rate_limit_wait =
+  | Wait_once
+      (** With a clock, a [Retry-After] that fits in
+          {!Slack_rest_client.default_http_timeout_sec} is waited out and the
+          call sent once more. *)
+  | Return_at_once
+      (** The rate limit is the answer: a caller that must finish soon does
+          not wait. *)
 
 val start :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
+  wait:rate_limit_wait ->
   token:string ->
   channel_id:string ->
   thread_ts:string ->
@@ -81,6 +89,7 @@ val start :
 val append :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
+  wait:rate_limit_wait ->
   token:string ->
   channel_id:string ->
   ts:string ->
@@ -92,6 +101,7 @@ val append :
 val stop :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
+  wait:rate_limit_wait ->
   token:string ->
   channel_id:string ->
   ts:string ->

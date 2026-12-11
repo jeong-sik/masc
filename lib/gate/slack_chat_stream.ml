@@ -107,8 +107,12 @@ let parse_response (response : Masc_http_client.response) =
          Error
            (Transport (Slack_rest_client.Other "ok=false without an error code")))
 
-let call ?clock ?(timeout_sec = Slack_rest_client.default_http_timeout_sec) ~token
-    ~meth fields =
+type rate_limit_wait =
+  | Wait_once
+  | Return_at_once
+
+let call ?clock ?(timeout_sec = Slack_rest_client.default_http_timeout_sec) ~wait
+    ~token ~meth fields =
   let url = "https://slack.com/api/" ^ meth in
   let headers =
     ("Content-Type", "application/json") :: Slack_rest_client.auth_headers ~token
@@ -123,26 +127,28 @@ let call ?clock ?(timeout_sec = Slack_rest_client.default_http_timeout_sec) ~tok
   in
   match send () with
   | Error (Rate_limited { retry_after_sec = Some retry_after_sec } as limited) ->
-    (match clock with
-     | Some clock when retry_after_sec <= Slack_rest_client.default_http_timeout_sec ->
+    (match wait, clock with
+     | Wait_once, Some clock
+       when retry_after_sec <= Slack_rest_client.default_http_timeout_sec ->
        (* Slack named the wait and applied nothing, so the same call goes once
           more. *)
        Eio.Time.sleep clock retry_after_sec;
        send ()
-     | Some _ | None -> Error limited)
+     | Wait_once, (Some _ | None) | Return_at_once, (Some _ | None) -> Error limited)
   | ( Ok _
     | Error
         ( Rate_limited { retry_after_sec = None }
         | Not_in_streaming_state | Stopped_by_user | Streaming_mode_mismatch
         | Server_error _ | Rejected _ | Transport _ ) ) as result -> result
 
-let start ?clock ?timeout_sec ~token ~channel_id ~thread_ts ~recipient ~chunks () =
+let start ?clock ?timeout_sec ~wait ~token ~channel_id ~thread_ts ~recipient ~chunks
+    () =
   let fields =
     [ "channel", `String channel_id; "thread_ts", `String thread_ts ]
     @ recipient_fields recipient
     @ chunks_field chunks
   in
-  match call ?clock ?timeout_sec ~token ~meth:"chat.startStream" fields with
+  match call ?clock ?timeout_sec ~wait ~token ~meth:"chat.startStream" fields with
   | Error _ as error -> error
   | Ok json ->
     (match Gate_rest_json.string_field "ts" json with
@@ -153,12 +159,13 @@ let start ?clock ?timeout_sec ~token ~channel_id ~thread_ts ~recipient ~chunks (
             (Slack_rest_client.Other
                "chat.startStream answered ok=true without the message ts")))
 
-let append ?clock ?timeout_sec ~token ~channel_id ~ts ~chunks () =
+let append ?clock ?timeout_sec ~wait ~token ~channel_id ~ts ~chunks () =
   let fields = [ "channel", `String channel_id; "ts", `String ts ] @ chunks_field chunks in
   Result.map ignore
-    (call ?clock ?timeout_sec ~token ~meth:"chat.appendStream" fields)
+    (call ?clock ?timeout_sec ~wait ~token ~meth:"chat.appendStream" fields)
 
-let stop ?clock ?timeout_sec ~token ~channel_id ~ts ~chunks ~blocks ~session_status () =
+let stop ?clock ?timeout_sec ~wait ~token ~channel_id ~ts ~chunks ~blocks
+    ~session_status () =
   let blocks_field =
     match blocks with
     | [] -> []
@@ -173,4 +180,4 @@ let stop ?clock ?timeout_sec ~token ~channel_id ~ts ~chunks ~blocks ~session_sta
     @ blocks_field
   in
   Result.map ignore
-    (call ?clock ?timeout_sec ~token ~meth:"chat.stopStream" fields)
+    (call ?clock ?timeout_sec ~wait ~token ~meth:"chat.stopStream" fields)

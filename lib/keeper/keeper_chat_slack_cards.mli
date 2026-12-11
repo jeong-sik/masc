@@ -32,9 +32,15 @@ val on_event :
       [Some false] and [None] are [complete], [None] meaning the call ended
       and was not reported as failed.
     - [Native_tool_end] closes a card: a reported error, a decline, an error
-      result or a non-zero exit is [error]; any other end is [complete].
+      result or a non-zero exit is [error]. Any other end was not reported as
+      a failure and is [complete], as [Tool_result_ready] with [None] is.
     - [Agent_core_runtime_attempt_started] closes every open card as
-      [error]: the attempt that opened them is gone. *)
+      [error]: the attempt that opened them is gone.
+    - [Agent_core_stream_protocol_error] with a quarantined occurrence closes
+      that call's card as [error]: no result follows it. *)
+
+val cards : t -> Slack_chat_stream.task list
+(** Every card as it now is, oldest first. *)
 
 val open_cards : t -> Slack_chat_stream.task list
 (** The cards still [in_progress], oldest first. A new stream writes them

@@ -30,6 +30,8 @@ let is_open (card : Slack_chat_stream.task) =
   | Slack_chat_stream.Task_in_progress -> true
   | Slack_chat_stream.Task_complete | Slack_chat_stream.Task_error -> false
 
+let cards = in_order
+
 let open_cards t = List.filter is_open (in_order t)
 
 let open_card t key ~title =
@@ -114,6 +116,10 @@ let on_event t ~trail (event : Keeper_chat_events.keeper_chat_event) =
   | Native_tool_end ({ occurrence; _ }, completion) ->
     update t (key occurrence) (close ~status:(native_status completion))
   | Agent_core_runtime_attempt_started _ -> fail_open t
+  | Agent_core_stream_protocol_error { quarantined_occurrence = Some occurrence; _ } ->
+    (* The stream bridge quarantined the call's row: no result follows. *)
+    update t (key occurrence) (close ~status:Slack_chat_stream.Task_error)
+  | Agent_core_stream_protocol_error { quarantined_occurrence = None; _ } -> []
   | Native_tool_progress _ | Tool_call_args _ | Tool_call_args_snapshot _
   | Tool_approval_requested _ | Tool_approval_settled _
   | Tool_transcript_committed _ | Tool_context_block _
@@ -126,7 +132,7 @@ let on_event t ~trail (event : Keeper_chat_events.keeper_chat_event) =
   | Agent_core_content_block_start _ | Agent_core_content_block_stop _
   | Model_content_activity _ | Agent_core_thinking_delta _
   | Agent_core_thinking_snapshot _ | Agent_core_thinking_signature_delta _
-  | Agent_core_media_delta _ | Agent_core_stream_protocol_error _
+  | Agent_core_media_delta _
   | Link_block _ | Attachment_emitted _ | Image_block _ | Status_block _
   | Audio_block _ ->
     (* The rest of the run is the reply the adapter delivers, not a call. *)

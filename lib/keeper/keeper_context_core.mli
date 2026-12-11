@@ -141,7 +141,9 @@ val context_of_agent_core_checkpoint :
 
 (** What a checkpoint load found. Load diagnostics describe only this AGENT_CORE checkpoint. They do not
     assert that an official-client session was reset or that a later save
-    will occur. Each non-absent failure is logged once. *)
+    will occur. Each non-absent failure is logged once as an error. A turn's
+    load ({!load_context_from_checkpoint_classified}) also logs one
+    [checkpoint_load] line with its time and outcome, an absent one too. *)
 type checkpoint_load =
   | Checkpoint_loaded of working_context
   | Checkpoint_absent  (** No checkpoint is saved for the trace. *)

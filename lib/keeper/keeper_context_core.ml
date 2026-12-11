@@ -233,15 +233,15 @@ let load_context_from_checkpoint_classified ~keeper_name ~trace_id ~base_dir =
       Keeper_checkpoint_store.load_agent_core_for_save ~keeper_name ~session_dir ~session_id
     in
     let duration_ms = Mtime.Span.to_float_ns (Mtime.span started (Mtime_clock.now ())) /. 1_000_000. in
-    (match result with
-     | Ok (checkpoint : Agent_core.Checkpoint.t) ->
-       Log.Keeper.info ~keeper_name
-         "checkpoint_load trace_id=%s duration_ms=%.3f messages=%d turn_count=%d outcome=loaded"
-         session_id duration_ms (List.length checkpoint.messages) checkpoint.turn_count
-     | Error error ->
-       Log.Keeper.info ~keeper_name
-         "checkpoint_load trace_id=%s duration_ms=%.3f outcome=%s"
-         session_id duration_ms (checkpoint_load_error_label error));
+    let fields =
+      match result with
+      | Ok (checkpoint : Agent_core.Checkpoint.t) ->
+        Printf.sprintf "messages=%d turn_count=%d outcome=loaded"
+          (List.length checkpoint.messages) checkpoint.turn_count
+      | Error error -> "outcome=" ^ checkpoint_load_error_label error
+    in
+    Log.Keeper.info ~keeper_name "checkpoint_load trace_id=%s duration_ms=%.3f %s"
+      session_id duration_ms fields;
     result
   in
   classified_load ~load ~trace_id ~base_dir

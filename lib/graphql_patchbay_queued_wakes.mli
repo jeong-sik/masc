@@ -9,9 +9,15 @@
     for a schedule and the Keeper's queue says whether its wake is pending.
 
     A wake stays pending until the turn that took it ends, so a wake a running
-    turn is reading is listed too. A wake of a patch file the server refuses,
-    or of a cable the saved patch no longer holds, is not listed: no saved
-    cable answers for it.
+    turn is reading is listed too. A patch that is switched off still answers
+    for the wakes its cables sent before. A wake of a patch file the server
+    refuses, or of a cable the saved patch no longer holds, is not listed: no
+    saved cable answers for it.
+
+    Two pending wakes are not listed. Only the queue of the Keeper a schedule
+    names is read, so a wake an operator moved to another Keeper's queue is
+    missed. And the ledger forgets a finished schedule after its retention
+    window, so a wake that outlives its schedule's ledger row is missed.
 
     @stability Evolving *)
 

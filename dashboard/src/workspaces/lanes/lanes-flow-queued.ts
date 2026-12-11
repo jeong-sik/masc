@@ -17,7 +17,7 @@ import { queuedWakesText, summarizeQueuedWakes, type QueuedWakeSummary } from '.
 
 /** Wakes the patch's cables sent that the receiving Keeper has not taken yet, read as one. */
 export interface FlowQueued extends QueuedWakeSummary {
-  /** `큐 대기 2건 · 3시간 전부터`. */
+  /** `큐에 남은 깨움 2건 · 3시간 전부터`. */
   readonly word: string
 }
 

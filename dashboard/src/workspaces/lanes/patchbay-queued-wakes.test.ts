@@ -24,6 +24,7 @@ import type {
 import {
   decodeQueuedWakes,
   QUEUED_WAKES_TEXT,
+  queuedBeyondLogText,
   queuedWakesFailedText,
   unreadQueuesText,
   withQueuedWakes,
@@ -278,8 +279,8 @@ describe('a flow row says which of its wakes a Keeper has not taken yet', () => 
         'handoff',
         [
           ['keeper:k-0', null],
-          ['keeper:k-1', { count: 2, since: NOW_SEC - 3 * HOUR, word: '큐 대기 2건 · 3시간 전부터' }],
-          ['group:crew', { count: 1, since: NOW_SEC - 2 * MINUTE, word: '큐 대기 1건 · 2분 전부터' }],
+          ['keeper:k-1', { count: 2, since: NOW_SEC - 3 * HOUR, word: '큐에 남은 깨움 2건 · 3시간 전부터' }],
+          ['group:crew', { count: 1, since: NOW_SEC - 2 * MINUTE, word: '큐에 남은 깨움 1건 · 2분 전부터' }],
         ],
         null,
       ],
@@ -303,12 +304,12 @@ describe('a flow row says which of its wakes a Keeper has not taken yet', () => 
     const noLayout = patchOf({ cables: handoffPatch().cables })
     const unknownCable = queuedWake({ cableId: 'gone', scheduleId: 's-9', queuedAt: NOW_SEC - 5 * MINUTE })
     expect(queuedOf(listOf([noLayout], queuedRead([queuedWake()])))).toEqual([
-      ['handoff', [], { count: 1, since: NOW_SEC - 3 * HOUR, word: '큐 대기 1건 · 3시간 전부터' }],
+      ['handoff', [], { count: 1, since: NOW_SEC - 3 * HOUR, word: '큐에 남은 깨움 1건 · 3시간 전부터' }],
     ])
     expect(listOf([handoffPatch()], queuedRead([unknownCable])).on[0]?.queuedElsewhere).toEqual({
       count: 1,
       since: NOW_SEC - 5 * MINUTE,
-      word: '큐 대기 1건 · 5분 전부터',
+      word: '큐에 남은 깨움 1건 · 5분 전부터',
     })
   })
 
@@ -345,7 +346,7 @@ describe('a flow row says which of its wakes a Keeper has not taken yet', () => 
     const marked = sectionOf(queuedRead([queuedWake({ queuedAt: Date.now() / 1000 - 3 * HOUR })], ['k-2']))
     const stations = [...marked.getByTestId('lanes-flow-handoff').querySelectorAll('.ln-flow-station')]
     expect(stations.map((station) => station.querySelector('.ln-flow-queued')?.textContent ?? null))
-      .toEqual([null, '큐 대기 1건 · 3시간 전부터', null])
+      .toEqual([null, '큐에 남은 깨움 1건 · 3시간 전부터', null])
     expect(marked.getByTestId('lanes-flows-queued-unread').textContent).toContain(unreadQueuesText(['k-2']))
     expect(marked.queryByTestId('lanes-flows-queued-failed')).toBeNull()
     marked.unmount()
@@ -386,11 +387,12 @@ describe('the wake log marks the wakes still in a Keeper queue', () => {
       row.querySelector('.pb-cable-wake-status')?.textContent?.trim(),
       row.querySelector('.pb-cable-wake-status')?.getAttribute('data-tone'),
     ])
-    return { view, rows, note: view.queryByTestId('pb-cable-wakes-queued-note')?.textContent ?? null }
+    const notes = view.queryAllByTestId('pb-cable-wakes-queued-note').map((note) => note.textContent?.trim())
+    return { view, rows, notes }
   }
 
   it('says a wake of this cable is still queued where the ledger says it was delivered', async () => {
-    const { rows, note } = await openLog(async () => ok(queuedRead([
+    const { rows, notes } = await openLog(async () => ok(queuedRead([
       queuedWake({ scheduleId: 's-old' }),
       // Another cable's wake, and another patch's wake with this cable's id: neither is this log's.
       queuedWake({ scheduleId: 's-new', cableId: 'bc' }),
@@ -399,36 +401,48 @@ describe('the wake log marks the wakes still in a Keeper queue', () => {
     const delivered = rows[0]
     expect(rows).toEqual([
       delivered,
-      ['true', QUEUED_WAKES_TEXT.waiting, 'warn'],
+      // Not the tone of a fault: a running turn may be reading the wake.
+      ['true', QUEUED_WAKES_TEXT.inQueue, 'info'],
       delivered,
     ])
     expect(delivered?.[0]).toBe('false')
-    expect(delivered?.[1]).not.toBe(QUEUED_WAKES_TEXT.waiting)
-    expect(note).toBeNull()
+    expect(delivered?.[1]).not.toBe(QUEUED_WAKES_TEXT.inQueue)
+    // What the mark means is said in the log, not only in a tooltip.
+    expect(notes).toEqual([QUEUED_WAKES_TEXT.untilTurnEnds])
+  })
+
+  it('counts the queued wakes of this cable that are older than the rows it shows', async () => {
+    const { rows, notes } = await openLog(async () => ok(queuedRead([
+      queuedWake({ scheduleId: 's-old' }),
+      queuedWake({ scheduleId: 's-before-the-log' }),
+      queuedWake({ scheduleId: 's-long-before-the-log' }),
+    ])))
+    expect(rows.map((row) => row[0])).toEqual(['false', 'true', 'false'])
+    expect(notes).toEqual([queuedBeyondLogText(2), QUEUED_WAKES_TEXT.untilTurnEnds])
   })
 
   it('names a Keeper of the log whose queue could not be read, and no Keeper the log does not show', async () => {
     const named = await openLog(async () => ok(queuedRead([], ['k-9', 'elsewhere'])))
-    expect(named.note).toBe(unreadQueuesText(['k-9']))
+    expect(named.notes).toEqual([unreadQueuesText(['k-9'])])
     expect(named.rows.map((row) => row[0])).toEqual(['false', 'false', 'false'])
     named.view.unmount()
 
     const unnamed = await openLog(async () => ok(queuedRead([], ['elsewhere'])))
-    expect(unnamed.note).toBeNull()
+    expect(unnamed.notes).toEqual([])
   })
 
   it('keeps the ledger rows and says why when the queued wakes could not be read', async () => {
     const failed = await openLog(async () => err(NETWORK_ERROR))
-    expect(failed.note).toBe(queuedWakesFailedText('offline'))
+    expect(failed.notes).toEqual([queuedWakesFailedText('offline')])
     expect(failed.rows.map((row) => row[0])).toEqual(['false', 'false', 'false'])
     failed.view.unmount()
 
     const unreadable = await openLog(async () => ok({ kind: 'unreadable', detail: 'schedules.json: bad json' }))
-    expect(unreadable.note).toBe(queuedWakesFailedText('schedules.json: bad json'))
+    expect(unreadable.notes).toEqual([queuedWakesFailedText('schedules.json: bad json')])
     unreadable.view.unmount()
 
     const cannotAsk = await openLog()
-    expect(cannotAsk.note).toBeNull()
+    expect(cannotAsk.notes).toEqual([])
     expect(cannotAsk.rows.map((row) => row[0])).toEqual(['false', 'false', 'false'])
   })
 })

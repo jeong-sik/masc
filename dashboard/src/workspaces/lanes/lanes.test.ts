@@ -1276,7 +1276,7 @@ describe('WorkflowsTab DOM integration', () => {
     expect(stations.map((station) => [
       station.querySelector('.ln-flow-station-name')?.textContent,
       station.querySelector('.ln-flow-queued')?.textContent ?? null,
-    ])).toEqual([['작업', null], ['k-solo', '큐 대기 1건 · 3시간 전부터']])
+    ])).toEqual([['작업', null], ['k-solo', '큐에 남은 깨움 1건 · 3시간 전부터']])
     expect(q('lanes-flows-queued-failed')).toBeNull()
   })
 

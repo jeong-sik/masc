@@ -26,6 +26,7 @@ import {
 } from './patchbay-model'
 import {
   QUEUED_WAKES_TEXT,
+  queuedBeyondLogText,
   queuedWakesFailedText,
   unreadQueuesText,
   type ReadQueuedWakes,
@@ -191,22 +192,33 @@ function queuedScheduleIds(queued: QueuedInLog, patchId: string, cableId: string
 }
 
 /**
- * Why a row of the log may be missing its mark: the queued wakes could not be read at all, or the queue of a
- * Keeper the log names could not. Null when every row's mark is known.
+ * What the log says about the queue besides the marks on its rows, one line each:
+ * why a mark may be missing (the queued wakes could not be read, or the queue of a Keeper the log names could
+ * not), how many queued wakes of the cable are older than the rows shown, and what a mark means.
  */
-function queuedNote(queued: QueuedInLog, shown: readonly CableWake[]): string | null {
+function queuedNotes(
+  queued: QueuedInLog,
+  shown: readonly CableWake[],
+  queuedIds: ReadonlySet<string>,
+): readonly string[] {
   switch (queued.kind) {
     case 'queued': {
       const named = new Set(shown.map((wake) => wake.keeperName))
       const unread = queued.unreadQueues.map((queue) => queue.keeperName).filter((name) => named.has(name))
-      return unread.length === 0 ? null : unreadQueuesText(unread)
+      const marked = shown.filter((wake) => queuedIds.has(wake.scheduleId)).length
+      const beyond = queuedIds.size - marked
+      return [
+        ...(unread.length === 0 ? [] : [unreadQueuesText(unread)]),
+        ...(beyond === 0 ? [] : [queuedBeyondLogText(beyond)]),
+        ...(queuedIds.size === 0 ? [] : [QUEUED_WAKES_TEXT.untilTurnEnds]),
+      ]
     }
     case 'unreadable':
-      return queuedWakesFailedText(queued.detail)
+      return [queuedWakesFailedText(queued.detail)]
     case 'failed':
-      return queuedWakesFailedText(queued.message)
+      return [queuedWakesFailedText(queued.message)]
     case 'none':
-      return null
+      return []
   }
 }
 
@@ -284,18 +296,21 @@ export function CableWakeLog(props: CableWakeLogProps) {
           </p>`
         }
         const queuedIds = queuedScheduleIds(state.queued, props.patchId, props.cableId)
-        const note = queuedNote(state.queued, outcome.newest)
+        const notes = queuedNotes(state.queued, outcome.newest, queuedIds)
         return html`
           ${outcome.total > outcome.newest.length && html`
             <p className="pb-cable-wakes-note">${cableWakesCountText(outcome.newest.length, outcome.total)}</p>
           `}
-          ${note !== null && html`
-            <p className="pb-cable-wakes-note" role="status" data-testid="pb-cable-wakes-queued-note">${note}</p>
-          `}
+          ${notes.map((note) => html`
+            <p key=${note} className="pb-cable-wakes-note" role="status" data-testid="pb-cable-wakes-queued-note">
+              ${note}
+            </p>
+          `)}
           <ol className="pb-cable-wakes-list">
             ${outcome.newest.map((wake) => {
               const [statusLabel, statusTone] = scheduleStatus(wake.status)
-              // The ledger's word says the wake reached the queue. While it is still there, the row says so.
+              // The ledger's word says the wake reached the queue. While it is still there the row says so,
+              // in the tone of work under way: a running turn may be reading it.
               const queued = queuedIds.has(wake.scheduleId)
               return html`
                 <li
@@ -306,8 +321,8 @@ export function CableWakeLog(props: CableWakeLogProps) {
                   data-queued=${queued ? 'true' : 'false'}
                 >
                   <span className="pb-cable-wake-keeper">${wake.keeperName ?? CABLE_WAKES_TEXT.unnamedKeeper}</span>
-                  <span className="pb-cable-wake-status" data-tone=${queued ? 'warn' : statusTone}>
-                    ${queued ? QUEUED_WAKES_TEXT.waiting : statusLabel}
+                  <span className="pb-cable-wake-status" data-tone=${queued ? 'info' : statusTone}>
+                    ${queued ? QUEUED_WAKES_TEXT.inQueue : statusLabel}
                   </span>
                   <span className="pb-cable-wake-at">${formatRelativeTimeKo(wake.requestedAt, props.nowSec)}</span>
                 </li>

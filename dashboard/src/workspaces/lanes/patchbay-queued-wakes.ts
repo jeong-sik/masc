@@ -109,16 +109,27 @@ export function summarizeQueuedWakes(wakes: readonly PatchbayQueuedWake[]): Queu
   return { count: wakes.length, since: Math.min(...wakes.map((wake) => wake.queuedAt)) }
 }
 
+/**
+ * The queue lets go of a wake only when the turn that took it ends. So "in the queue" covers a wake no turn
+ * has taken and a wake a running turn is reading, and the words here are true of both.
+ */
+const UNTIL_TURN_ENDS = '깨움은 그것을 받은 턴이 끝나야 큐에서 빠져요.'
+
 export const QUEUED_WAKES_TEXT = {
-  /** The schedule list's word for the same state (`schedule-observation.ts`). */
-  waiting: 'Keeper 큐 대기',
-  hint: '케이블이 보낸 깨움이 Keeper 큐에 남아 있어요. 깨움은 그것을 받은 턴이 끝나야 큐에서 빠져요.',
+  inQueue: 'Keeper 큐에 남음',
+  untilTurnEnds: UNTIL_TURN_ENDS,
+  hint: `케이블이 보낸 깨움이 Keeper 큐에 남아 있어요. ${UNTIL_TURN_ENDS}`,
 } as const
 
-/** `큐 대기 2건 · 3시간 전부터`, said beside the module that receives the wakes. */
+/** `큐에 남은 깨움 2건 · 3시간 전부터`, said beside the module that receives the wakes. */
 export function queuedWakesText(summary: QueuedWakeSummary, nowSec: number): string {
   const since = formatRelativeTimeKo(summary.since, nowSec)
-  return `큐 대기 ${summary.count}건${since === null ? '' : ` · ${since}부터`}`
+  return `큐에 남은 깨움 ${summary.count}건${since === null ? '' : ` · ${since}부터`}`
+}
+
+/** The log shows only its newest rows; older wakes of the cable can still be in a queue. */
+export function queuedBeyondLogText(count: number): string {
+  return `기록에 보이지 않는 깨움 ${count}건도 Keeper 큐에 남아 있어요.`
 }
 
 /** Queued wakes whose receiving module is not drawn on a stage of the row. */
@@ -132,5 +143,5 @@ export function queuedWakesFailedText(reason: string): string {
 
 /** Says whose queue could not be read, so a missing mark is not read as "taken". */
 export function unreadQueuesText(keeperNames: readonly string[]): string {
-  return `큐를 읽지 못한 Keeper 가 있어서 대기 중인 깨움이 빠졌을 수 있어요: ${keeperNames.join(', ')}`
+  return `큐를 읽지 못한 Keeper 가 있어서 큐에 남은 깨움이 빠졌을 수 있어요: ${keeperNames.join(', ')}`
 }

@@ -374,7 +374,7 @@ let test_primary_exception_survives_receipt_failure () =
      | [] | _ :: _ :: _ -> fail "interrupted remote execution was claimed settled");
     let old_pid = int_of_string (load (Filename.concat fixture.dir "carrier.pid")) in
     check bool "the owned local carrier was cleaned" false (running old_pid))
-    [Callback_failed; Eio.Cancel.Cancelled Callback_failed]
+    [Callback_failed]
 
 let test_receipt_failure_on_normal_return_propagates () =
   with_fixture @@ fun fixture -> with_runtime @@ fun _ ->

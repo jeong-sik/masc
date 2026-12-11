@@ -1,21 +1,15 @@
 # Connect a webhook to Patchbay
 
-A webhook connection belongs to one installed Lane Add-on. Incoming requests
-ring that installation's named output; a cable into its bound action sends an
-HTTP request to the configured destination. The payload cannot choose a Keeper,
-credential, output port, or destination.
+The Webhook Lane gives a patch two jacks. A signed incoming event rings
+`out.received`. A cable into `in.act:send` sends the source event and its
+typed references to an HTTPS receiver. The installation selects the two keys,
+ports and receiver address.
 
-The [Webhook package](../../addons/webhook/README.md) provides `received` and
-`send`. Other packages can bind their own declared output and action ports with
-the same configuration. This requires a server containing the webhook host
-routes and signing adapters, Python 3, and the existing `masc-native-addon-launcher`
-installed beside MASC or on PATH. No model credential is needed by the package.
+## Install the Webhook Lane
 
-## Install the package
-
-From the source checkout, copy the package and its shared protocol into the
-workspace's packages directory. These commands prepare files; they do not build
-or restart MASC. Set the workspace path explicitly:
+Install the packaged worker on a host running MASC with the webhook routes,
+Python 3 and `masc-native-addon-launcher`. From the source checkout, copy the
+worker and its shared protocol into the workspace package catalog.
 
 ```sh
 WEBHOOK_BASE=/absolute/path/to/workspace
@@ -24,11 +18,11 @@ install -d -m 700 "$WEBHOOK_PACKAGE"
 install -m 600 addons/webhook/lane.toml addons/webhook/server.py addons/protocol.py "$WEBHOOK_PACKAGE/"
 ```
 
-The normal Lane package catalog discovers this folder's `lane.toml`. Select it
-through the Lane declaration editor or save the following declaration as
-`<resolved-config-root>/lane-addons/webhook.toml`. With the default configuration
-root, the manifest path below resolves to the installed folder; with an external
-configuration root, use the installed manifest's absolute path.
+As the workspace operator, save this declaration under
+`<resolved-config-root>/lane-addons/webhook.toml`, or use the Lane declaration
+editor. Replace the destination with your receiver. The example manifest path
+uses the default configuration root. Use the installed manifest's absolute
+path when the configuration root lives elsewhere.
 
 ```toml
 id = "webhook"
@@ -57,34 +51,15 @@ secret_name = "signing"
 sources = []
 ```
 
-Replace the destination with your receiver. It must use HTTPS and contain no
-userinfo or fragment. The operator must save this declaration; ordinary Keeper
-edits cannot grant operator authority. Normal configuration reconciliation
-attaches the worker. Confirm its installation ID, run and applied revision in
-Lane Add-ons before sending a request: saved TOML alone does not prove an
-attached installation. A disabled, detached, ambiguous or stale installation
-cannot resolve its webhook credential.
-
-`[[webhooks]]` is host configuration. It is preserved by the normal declaration
-editor and excluded from worker input. Changing its endpoint, identity, port,
-protocol, key reference or key bytes changes the connection's authority revision.
-A pending operation must match its original revision; it cannot silently move to
-the new destination or identity. Keep distinct keys for distinct connections.
+In Lane Add-ons, check that the installation `webhook` is attached to run
+`webhook-demo` at the applied revision. A running installation and its declared
+bindings identify the jacks in Patchbay.
 
 ## Credentials and identities
 
-For the installation identity above, create private key files at:
-
-```text
-<base>/.masc/secrets/lane-webhooks/webhook/incoming/signing
-<base>/.masc/secrets/lane-webhooks/webhook/outgoing/signing
-```
-
-The incoming file holds the secret agreed with the sender. The outgoing file
-holds the secret agreed with the receiver. For `masc_v1`, the file's exact bytes
-are the HMAC key, including any newline; generate and transfer them consistently.
-For a new installation, prepare the two private directories and copy the exact
-agreed key files without printing their contents:
+For installation identity, copy the exact keys agreed with the sender and
+receiver into their separate private directories. The host reads each key
+from its owner-only, single-link file.
 
 ```sh
 WEBHOOK_KEYS="$WEBHOOK_BASE/.masc/secrets/lane-webhooks/webhook"
@@ -93,12 +68,8 @@ install -m 600 /secure/path/incoming-key "$WEBHOOK_KEYS/incoming/signing"
 install -m 600 /secure/path/outgoing-key "$WEBHOOK_KEYS/outgoing/signing"
 ```
 
-Use an independent randomly generated key for each connection. Do not overwrite
-an existing key as a retry procedure: its change invalidates pending authority.
-Keys are never
-stored in TOML, placed in a payload, or handed to the worker. The host requires
-owned private directories and a regular, single-link key file; symlinks and
-unreadable files are refused. Keep key files mode `0600` and directories `0700`.
+For `masc_v1`, every file byte, including any final newline, is part of the
+HMAC key. Keep keys on the host and share each one only with its peer.
 
 A Keeper-owned installation instead declares:
 
@@ -127,9 +98,8 @@ host-process worker receives neither these key bytes nor a secret-bearing URL.
 
 ## Two cables
 
-Save a Patchbay declaration under `<resolved-config-root>/patches/`, replacing
-`receiver` with an existing Keeper. The first cable wakes it on authenticated
-input. The second sends a real task-submission event to the outgoing connection:
+Save this patch under `<resolved-config-root>/patches/`. Set `receiver` to
+the Keeper that should wake for a verified receipt.
 
 ```toml
 [patch]
@@ -153,109 +123,66 @@ when = "any"
 exclude_actor = false
 ```
 
-These are event paths, not a polling schedule. An incoming event carries a typed
-Addon output reference whose identity is `webhook-demo/webhook:received` and whose
-revision binds the signed delivery, original bytes and validated authority. The
-host retains the referenced payload; cables do not copy it into every public
-wire. Payload fields such as `actor` or `keeper` remain external data.
+The same action can receive a Goal event. For example, wire
+`goal:release.out.criterion_reviewed` to
+`addon:webhook-demo/webhook.in.act:send` to send a review of Goal `release`.
+The outgoing request includes the original event ID, revision, typed references
+and the originating patch and cable.
 
-## Send and inspect an incoming event
+## Receive and read an event
 
-POST to:
-
-```text
-/api/v1/lane-webhooks/webhook/incoming
-```
-
-For `protocol="masc_v1"`, send UTF-8 JSON containing `delivery_id` and `payload`:
+Send a POST with `Content-Type: application/json` to
+`/api/v1/lane-webhooks/webhook/incoming`. For `masc_v1`, give the sender's
+stable occurrence ID and its payload in the JSON body.
 
 ```json
 {"delivery_id":"sender-event-42","payload":{"status":"ready"}}
 ```
 
-Set `Content-Type: application/json` and `X-MASC-Signature: sha256=<lowercase hex>`.
-The signature is HMAC-SHA256 over the **exact request body bytes**, using the
-connection's key. Sign the delivery ID inside the body together with the payload;
-an unsigned header is not its event identity. Do not parse and reserialize a body
-after signing it. This is the MASC wire format, not a claim of compatibility with
-all providers' webhook formats.
+Set `X-MASC-Signature` to `sha256=` followed by the lowercase hex HMAC-SHA256
+of the exact transmitted bytes. A new event returns HTTP 202 with
+`{"event_id":"webhook:<sha256>","state":"retained"}`. A retry with the same
+signed ID, original body, identity and output returns `already_retained`.
+Reusing the ID for different content returns 409. A successful retry keeps the
+original receipt and cable choice across key rotation. HTTP 202 confirms durable
+receipt. The Keeper schedule or carry records the next handoff.
 
-A successful durable acceptance returns HTTP 202 with
-`{"event_id":"webhook:<sha256>","state":"retained"}`. Retrying the same delivery
-returns `already_retained`; a conflicting reuse of its delivery identity returns
-409. Acceptance proves durable host custody, not that the Keeper has completed a
-turn. The host recovers retained ingress into the engine after restart.
-
-Read the actual receipt using the normal authenticated HTTP session:
-
-```text
-GET /api/v1/lane-webhook-receipts/<event_id>
-```
-
-The operator, the original scoped Keeper, or an actually wired recipient can
-read it. It includes the original delivery ID, protocol, installation/output,
-validated identity, authority revision, body digest and payload. Fusion resolves
-the same retained Addon output reference.
+The receiving Keeper can pass `webhook_event_id` from its cable receipt to
+`lane_evidence`. Authenticated HTTP readers can use
+`GET /api/v1/lane-webhook-receipts/<event_id>` for the origin, body digest and
+decoded payload. Append `/body` for the original signed bytes. Access follows
+the installation or personal owner and the concrete wired recipients.
 
 ## Standard Webhooks
 
-Use `protocol="standard_v1"` for the symmetric v1 format from
-[Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md).
-For an inbound connection, also set an explicit positive
-`timestamp_tolerance_seconds`, according to the sender's clock/replay agreement.
-For example:
+Select `protocol = "standard_v1"` for peers using symmetric Standard Webhooks.
+For ingress, set a positive `timestamp_tolerance_seconds` to match the sender's
+clock agreement. Use `whsec_` followed by canonical Base64 of a 24–64 byte
+key. The adapter accepts one trailing newline in a key file. It verifies
+`webhook-id`, `webhook-timestamp` and the exact body against
+`webhook-signature`. Configure the timestamp tolerance only on Standard
+inbound connections. [Standard Webhooks specification](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md)
 
-```toml
-protocol = "standard_v1"
-timestamp_tolerance_seconds = 300
-```
+## Outgoing delivery and recovery
 
-The key file contains `whsec_` followed by canonical standard Base64 encoding of
-24–64 random key bytes, as required by the symmetric v1 contract;
-one final newline is accepted. Standard v1 authenticates the `webhook-id`,
-`webhook-timestamp` and exact body with the `webhook-signature` header. The host
-adapter validates this framing and the configured tolerance. Outbound connections
-and MASC connections reject `timestamp_tolerance_seconds`. Changing protocol
-also changes authority; it does not reinterpret previously retained deliveries.
+The receiver gets the Lane request ID as both its signed delivery ID and
+`Idempotency-Key`. An HTTP 2xx response records `Confirmed`. A known refusal
+before sending records `Failed_before_effect`. A non-2xx response or an
+interrupted HTTP exchange after dispatch records `Outcome_unknown`. Reconcile
+that request ID with the receiver before issuing a fresh operation. The host
+can resume a queued request against its original authority. Changing the
+endpoint, port, identity or key invalidates a pending send bound to the old
+connection. The ordinary worker's direct `send` has no host-granted transport.
 
-## Outbound results and recovery
+## Connect another plugin
 
-The bound `send` action retains the existing Lane request identity. The host
-uses it as the receiver's delivery ID and HTTP `Idempotency-Key`, and sends the
-original source event identity, revision and typed references using the selected
-protocol. The receiver should preserve that identity across repeated delivery.
+Give the plugin's manifest a named output or exported action and bind those
+names in its own installation declaration. For example, an output
+`incident` and an action `publish` on installation `monitor` in run `ops`
+become `addon:ops/monitor.out.incident` and `addon:ops/monitor.in.act:publish`.
+Set `output_id = "incident"` and `action_id = "publish"` on the corresponding
+bindings. The authenticated host owns the bound input. Ordinary worker
+observations continue to publish the plugin's other outputs.
 
-HTTP 2xx records `Confirmed` as HTTP acceptance; it does not prove downstream
-business completion. A known refusal before an external effect records
-`Failed_before_effect`. An uncertain HTTP result or a non-2xx response records
-`Outcome_unknown`; it is not automatically POSTed again. Retained work that has
-not begun an HTTP call can recover only against the original binding authority.
-A crash after dispatch cannot be treated as proof that nothing happened.
-Inspect the Lane action receipt before deciding what the receiving system needs.
-Generic Lane Act calls to a bound webhook action are refused before HTTP: the
-transport requires its typed native source receipt. Direct worker `send` calls
-also do not bypass this host path and report failure before effect.
-
-## Use another package
-
-The connection format is not tied to package ID `webhook`. A compatible custom
-manifest may declare `[world.outputs.events]` and `[world.actions] tool="publish"`
-(or a declared exported tool). In its normal installation declaration, set
-`manifest_path` to that manifest, `output_id="events"`, and
-`action_id="publish"`. Keep the same explicit protocol, identity and dedicated
-key configuration. Use its actual run/installation in cable addresses. Unknown
-ports and multiple outbound connections for one action are rejected.
-
-The package still owns its ordinary worker behavior; host bindings own the
-explicitly bound webhook transport. Custom manifests cannot request arbitrary
-host secrets or use incoming payload names as authority.
-
-## Verification targets
-
-The focused suites are `test_lane_webhook_binding` (configuration, authority and
-keys), `addons/tests/test_webhook.py` (actual stdio package contract),
-`test_patchbay_runtime`'s `webhook` group (signed ingress, durable custody and
-Keeper carry), and `test_patchbay_addon_act`'s `webhook delivery` group (HTTP
-submission and receipt recovery). The wire adapter has its own focused tests.
-These are verification targets; this guide does not claim they have run on a
-particular head or that a production installation has been exercised.
+The package and a complete declaration are available in the repository.
+[Webhook package](../../addons/webhook/README.md) · [Lane declaration](../../docs/examples/lane-addons/webhook.toml)

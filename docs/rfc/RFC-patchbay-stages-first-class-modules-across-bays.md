@@ -773,30 +773,13 @@ cursor:
 - `Query.patchbay.templates` 가 템플릿을 내린다. 대시보드는 템플릿 목록을 따로 들지 않는다.
 - 이 개정이 더하는 GraphQL 표면(§7.2 `produced`, §7.9 `templates`, §7.11 `Goal.measurements`)은 task-4486 의 id 권고를 따른다. `Node` 가 아닌 새 타입에 `id: String` 을 두지 않는다. 실체면 `Node` 를 구현하고, 아니면 `templateId` 처럼 이름 붙인 id 를 쓴다([RFC-a-client-asks-by-name-and-the-shape-is-written-once.md](RFC-a-client-asks-by-name-and-the-shape-is-written-once.md) §3.7).
 
-### 7.10 Goal 판정 알림을 패치베이로 옮긴다
+### 7.10 Goal 판정과 Keeper 깨움
 
-지금은 검증 판정으로 Goal 단계가 바뀌면 `[goal_verdict]` 줄을 모든 Keeper 대화 기록에 붙인다. `goals.json` 의 `pending_notifications`, 전달 잠금, 60초 재시도가 이 일을 한다. Keeper 를 깨우지는 않는다.
+1. Keeper가 매 턴 읽는 Goal 블록은 검증 저장소의 판정을 현재 `criterion_revision`과 대조한다. `summary_verdict`에는 입증 여부와 검증자의 실제 반박 이유가 들어간다. 일반 전환 메모는 `summary_review_note`로 따로 읽는다. Pause에 붙인 메모와 Resume를 거쳐도 같은 기준의 반박 이유가 보인다. 기준이 바뀌면 새 기준의 판정을 기다린다. 검증 저장소를 읽을 수 없으면 Goal을 계속 표시하고 판정 확인 실패를 알린다.
+2. `Executing`·`Verifying`은 진행 중인 Goal로 보인다. 증명이 통과한 `Awaiting_confirmation`은 사람의 확인을 기다리는 관측 행으로 보인다. 그 행에는 판정 근거를 싣고 측정이나 완료를 요구하는 지시는 싣지 않는다. Pause 또는 Block 상태의 Goal은 재개할 때 해당 단계에 따라 다시 보인다. 이 계약은 `Keeper_unified_prompt.active_goal_summaries`와 실제 provider 요청을 읽는 `test_keeper_goal_verdict_lifecycle`에서 확인한다.
+3. 자동으로 깨어나는 Keeper는 저장한 케이블이 정한다. 예를 들어 `goal:<id>.out.executing`을 담당자의 inbox에 연결하면 반박 뒤 다시 실행 단계로 돌아왔을 때 그 담당자가 입력을 받는다. `goal:<id>.out.awaiting_confirmation`에도 별도 수신자를 연결할 수 있다. Goal 생명주기의 기준 검토·검증·사람 확인은 각 도메인이 계속 수행한다.
 
-바꾼 뒤:
-
-1. 거절 이유는 Keeper 가 턴마다 읽는 Goal 블록에 이미 있다. 새 읽기나 칸은 더하지 않는다.
-   - 검증이 거절하면 이유가 `last_review_note` 에 들어간다(`lib/workspace_goals.ml` `goal_after_proof`).
-   - 기준이 바뀌면 지워진다(`lib/goal/goal_store.ml:890-892`).
-   - Keeper 프롬프트는 이 값을 「Latest review」 줄로 보인다(`lib/keeper/keeper_unified_prompt.ml:449-455`).
-2. 모든 Keeper 에게 보내던 알림을 지운다. `pending_notifications`, 전달 잠금, 재시도도 같이 지운다. 60초 정비 단계는 감사 기록 옮기기(`pending_events` → `goal_events.jsonl`)를 다시 하는 일만 한다.
-   - 서버 등록(`lib/server/server_bootstrap_loops.ml` `goal_notification_backend`)과 blob 정리 범위의 잠금 항목(`lib/server/server_tool_blob_scope.ml:159`)도 지운다.
-   - 감사 기록 옮기기는 이 잠금을 쓰지 않고 `goals.json` 잠금을 쓴다. 그래서 남은 `.masc/goal-notification-delivery.lock` 은 changelog 의 Fresh state required 에 적고, validate-stores 가 알린다.
-   - 옛 `goals.json` 에 남은 `pending_notifications` 키는 decoder 가 읽지 않는다. 최상위 키는 이름으로 골라 읽기 때문이다(`lib/goal/goal_document.ml:365-424`). 다음 쓰기에서 빠진다.
-3. 누구를 깨울지는 패치가 정한다. 예: `goal:<id>.out.executing -> keeper:<K>.in.inbox`.
-
-바뀌는 것:
-
-- 전달 방식이 받는 사람마다 확인(ack)하고 다시 보내던 것에서, 케이블마다 많아야 한 번으로 바뀐다.
-- 증명 통과는 Keeper 에게 닿지 않는다. 통과한 Goal 은 `Awaiting_confirmation` 인데, Goal 블록은 `Executing`·`Verifying` 만 보인다(`Goal_phase.admits_self_directed_progress`). workspace 알림 행(`Workspace_broadcast.broadcast_once`)도 사라진다.
-- 알림이 사라지면 Keeper 는 케이블이 알려 줄 때만 통과를 안다. 예: `goal:<id>.out.awaiting_confirmation -> keeper:<K>.in.inbox`.
-- 운영자는 지금처럼 Goals 탭에서 단계와 「최근 전환 메모」를 본다.
-
-Goal 생명주기는 옮기지 않는다. 기준 검토, 검증자 시작·재시도·취소, Candle 지급, 화면 갱신이다. 케이블 하나가 빠졌다고 Goal 이 멈추면 안 되기 때문이다.
+전역 대화 줄 `[goal_verdict]`와 `pending_notifications` 전달기는 제거됐다. 옛 Goal 문서의 알림 키는 다음 정상 저장에서 빠진다. 남아 있는 `goal-notification-delivery.lock` 파일을 복구나 blob 정리가 사용하는 경로도 없다. 감사 원장의 `pending_events`는 `Goal_store.flush_pending_events`와 유지보수의 `Goal_effects`가 Goal 저장소 잠금 아래에서 전달한다. 이 경로는 측정과 단계 이력을 재시작 후에도 복구한다.
 
 ### 7.11 Goal 측정 사건
 

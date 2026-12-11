@@ -17,6 +17,7 @@ grade_case_stages() {
 }
 case_dir="${proof_dir}/case"
 mkdir -p "${case_dir}" "${CONFIG_DIR}"
+: > "${CONFIG_DIR}/runtime.toml"
 printf '%s' '{"id":"l1-calc-add","timeout_sec":60,"verify":"verify.sh","prompt":"controlled failed admission"}' > "${case_dir}/case.json"
 cat > "${case_dir}/verify.sh" <<'VERIFY'
 #!/usr/bin/env bash

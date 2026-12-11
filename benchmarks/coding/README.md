@@ -226,7 +226,7 @@ seconds to solve the issue from the time MASC acknowledges submission with
 an operation ID. Total episode duration also includes Keeper setup and checkout.
 
 ```bash
-revision=c104f840cc67f8b6eec6f759ebc8b2693d585d4a
+revision=78f471bf655a3137b2e8a75af1501690ec009ec3
 instance=astropy__astropy-12907
 python3 scripts/harness/lib/coding_eval_swebench.py prepare \
   --revision "$revision" --row 0 --timeout-sec 1800 --cases "${study:?}/cases"

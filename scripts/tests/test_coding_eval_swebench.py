@@ -198,6 +198,7 @@ source "$1/scripts/harness_coding_eval.sh" --benchmark swebench-verified --model
 trap - EXIT
 TARGET_DIR="$2/runtime"
 CONFIG_DIR="$TARGET_DIR/config"
+mkdir -p "$CONFIG_DIR" && : > "$CONFIG_DIR/runtime.toml"
 EXPERIMENT_DIGEST="$3"
 fixture_root="$2"
 fixture_clock_ns=1000000000

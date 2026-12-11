@@ -826,12 +826,35 @@ let test_an_answer_without_tools_is_one_stream () =
     [ "start: text Hello."; "stop s1 active: " ]
     (stream_calls_of_run [ said 0 "Hello."; reply_details "Hello."; run_finished ])
 
-(* Slack takes 12,000 markdown characters in one stream. *)
+(* Slack takes 12,000 markdown characters in one stream; masc counts them
+   in bytes. *)
 let test_an_answer_past_the_markdown_limit_goes_on_in_the_thread () =
   let head = String.make 12_000 'a' in
-  check (list string) "the first 12,000 characters stream, the rest follows"
+  check (list string) "the first 12,000 bytes stream, the rest follows"
     [ "start: text " ^ head; "stop s1 active: "; "send blocks: tail" ]
     (stream_calls_of_run [ reply_details (head ^ "tail"); run_finished ])
+
+let code_lines count = String.concat "" (List.init count (fun _ -> String.make 99 'x' ^ "\n"))
+
+(* A code block longer than a piece is cut at a line end; the first piece
+   closes the fence and the next opens it again with its info string. *)
+let test_a_code_block_past_the_limit_is_closed_and_opened_again () =
+  let answer = "Intro.\n\n```ocaml\n" ^ code_lines 150 ^ "```\n\nAfter." in
+  check (list string) "each message holds whole fences"
+    [ "start: text Intro.\n\n```ocaml\n" ^ code_lines 118 ^ String.make 99 'x' ^ "\n```"
+    ; "stop s1 active: "
+    ; "send blocks: ```ocaml\n" ^ code_lines 31 ^ "```\n\nAfter."
+    ]
+    (stream_calls_of_run [ reply_details answer; run_finished ])
+
+(* A code block that would cross the cut but fits in one piece starts the
+   next message whole. *)
+let test_a_code_block_that_fits_a_piece_starts_the_next_message () =
+  let before = String.make 11_990 'a' ^ "\n\n" in
+  let code = "```sh\necho hi\n```" in
+  check (list string) "the code block is not cut"
+    [ "start: text " ^ before; "stop s1 active: "; "send blocks: " ^ code ]
+    (stream_calls_of_run [ reply_details (before ^ code); run_finished ])
 
 let test_a_settled_external_effect_deletes_the_stream () =
   check (list string) "the message and its cards go"
@@ -1330,6 +1353,10 @@ let () =
             test_an_answer_without_tools_is_one_stream
         ; test_case "an answer past the markdown limit goes on in the thread" `Quick
             test_an_answer_past_the_markdown_limit_goes_on_in_the_thread
+        ; test_case "a code block past the limit is closed and opened again" `Quick
+            test_a_code_block_past_the_limit_is_closed_and_opened_again
+        ; test_case "a code block that fits a piece starts the next message" `Quick
+            test_a_code_block_that_fits_a_piece_starts_the_next_message
         ; test_case "a settled external effect deletes the stream" `Quick
             test_a_settled_external_effect_deletes_the_stream
         ; test_case "a settled external effect keeps its blocks out" `Quick

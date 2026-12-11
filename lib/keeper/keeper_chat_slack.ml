@@ -559,34 +559,168 @@ let escaped_width text pos =
   then String.length escaped_angle
   else 1
 
+(* A fenced code block's opening line, as the reply wrote it, where that
+   line ends, and the fence that closes the block. *)
+type reply_fence =
+  { opening_line : string
+  ; opening_end : int
+  ; closing_fence : string
+  }
+
+(* A top-level block of the reply, from byte [first] up to [stop]. *)
+type reply_block =
+  { first : int
+  ; stop : int
+  ; fence : reply_fence option
+  }
+
+let reply_blocks text =
+  let length = String.length text in
+  let fence_of code first =
+    match Cmarkit.Block.Code_block.layout code with
+    | `Indented -> None
+    | `Fenced { Cmarkit.Block.Code_block.opening_fence = (fence, _); _ } ->
+      (* The span keeps the spaces before the info string. *)
+      let closing_fence = String.trim fence in
+      let line_end =
+        match String.index_from_opt text first '\n' with
+        | Some newline -> newline
+        | None -> length
+      in
+      Some
+        { opening_line = String.sub text first (line_end - first)
+        ; opening_end = line_end
+        ; closing_fence
+        }
+  in
+  let of_block block =
+    let loc = Cmarkit.Meta.textloc (Cmarkit.Block.meta block) in
+    if Cmarkit.Textloc.is_none loc || Cmarkit.Textloc.is_empty loc then None
+    else
+      let first = Cmarkit.Textloc.first_byte loc in
+      let stop = Int.min length (Cmarkit.Textloc.last_byte loc + 1) in
+      match block with
+      | Cmarkit.Block.Blank_line _ -> None
+      | Cmarkit.Block.Code_block (code, _) | Cmarkit.Block.Ext_math_block (code, _) ->
+        Some { first; stop; fence = fence_of code first }
+      | _ -> Some { first; stop; fence = None }
+  in
+  (* [~layout] keeps the opening fence's characters. *)
+  match
+    Cmarkit.Doc.block (Cmarkit.Doc.of_string ~strict:false ~layout:true ~locs:true text)
+  with
+  | Cmarkit.Block.Blocks (blocks, _) -> List.filter_map of_block blocks
+  | block -> Option.to_list (of_block block)
+
 (* The reply cut at Slack's markdown limit. The first piece goes on the
    stream; each other piece is a message of its own in the same thread. The
    reply is redacted before the cut, so a secret is never cut in two and
-   missed. Each piece is at most the limit once its mentions are escaped, so
-   the escaping each piece gets later cuts nothing off; the pieces themselves
-   stay unescaped for the fallback text, which escapes them its own way. *)
+   missed.
+
+   A cut falls between top-level blocks where it can: a block that would
+   cross the cut and fits in one piece starts the next piece instead. A block
+   longer than a piece is cut at the end of a line, else at a codepoint. A
+   cut inside a fenced code block closes the fence at the end of the piece
+   and opens it again, with the same info string, at the start of the next,
+   so each piece renders on its own. Nested blocks are not looked into: a
+   list longer than a piece can be cut inside a code block it holds.
+
+   The limit is counted in codepoints after mentions are escaped, as
+   [markdown_block_json] truncates. The escaping each piece gets later cuts
+   nothing off; the pieces themselves stay unescaped for the fallback text,
+   which escapes them its own way. *)
 let reply_pieces text =
   let text = redact text in
   let length = String.length text in
-  let rec piece_end pos width =
-    if pos >= length then pos
-    else
-      let width = width + escaped_width text pos in
-      if width > slack_markdown_limit then pos
-      else
-        let step =
-          min (max 1 (Uchar.utf_decode_length (String.get_utf_8_uchar text pos)))
-            (length - pos)
-        in
-        piece_end (pos + step) width
+  let blocks = reply_blocks text in
+  let step_in value pos =
+    min
+      (max 1 (Uchar.utf_decode_length (String.get_utf_8_uchar value pos)))
+      (String.length value - pos)
   in
-  let rec cut start pieces =
+  let width_of value =
+    let rec count pos width =
+      if pos >= String.length value then width
+      else count (pos + step_in value pos) (width + escaped_width value pos)
+    in
+    count 0 0
+  in
+  (* Room each piece keeps for the fence a cut may close. *)
+  let closing_room =
+    List.fold_left
+      (fun room block ->
+         match block.fence with
+         | None -> room
+         | Some fence -> Int.max room (1 + width_of fence.closing_fence))
+      0 blocks
+  in
+  let codepoint_step pos = step_in text pos in
+  (* The furthest end from [start] whose text takes at most [room]. *)
+  let piece_end start ~room =
+    let rec walk pos width =
+      if pos >= length then pos
+      else
+        let width = width + escaped_width text pos in
+        if width > room then pos else walk (pos + codepoint_step pos) width
+    in
+    walk start 0
+  in
+  let block_around pos = List.find_opt (fun block -> block.first < pos && pos < block.stop) blocks in
+  let fence_around pos =
+    List.find_map
+      (fun block ->
+         match block.fence with
+         | Some fence when block.first < pos && pos < block.stop -> Some fence
+         | Some _ | None -> None)
+      blocks
+  in
+  (* Where the piece from [start] stops and the next one starts. *)
+  let cut_point ~start ~max_end =
+    let at_line_end ~floor =
+      match String.rindex_from_opt text (max_end - 1) '\n' with
+      | Some newline when newline > floor -> (newline, newline + 1)
+      | Some _ | None -> (max_end, max_end)
+    in
+    match block_around max_end with
+    | None -> (max_end, max_end)
+    | Some block ->
+      let fits_a_piece () =
+        width_of (String.sub text block.first (block.stop - block.first)) + closing_room
+        <= slack_markdown_limit
+      in
+      if block.first > start && fits_a_piece () then (block.first, block.first)
+      else
+        (* A cut right after a fence's opening line leaves an empty block. *)
+        let floor =
+          match block.fence with
+          | Some fence -> fence.opening_end
+          | None -> block.first
+        in
+        at_line_end ~floor:(Int.max start floor)
+  in
+  let rec cut ~start ~reopen pieces =
     if start >= length then List.rev pieces
     else
-      let stop = piece_end start 0 in
-      cut stop (String.sub text start (stop - start) :: pieces)
+      let prefix =
+        match reopen with
+        | None -> ""
+        | Some fence -> fence.opening_line ^ "\n"
+      in
+      let room = slack_markdown_limit - width_of prefix in
+      if piece_end start ~room >= length then
+        List.rev ((prefix ^ String.sub text start (length - start)) :: pieces)
+      else
+        let max_end =
+          Int.max (piece_end start ~room:(room - closing_room)) (start + codepoint_step start)
+        in
+        let stop, next = cut_point ~start ~max_end in
+        let body = prefix ^ String.sub text start (stop - start) in
+        match fence_around next with
+        | Some fence ->
+          cut ~start:next ~reopen:(Some fence) ((body ^ "\n" ^ fence.closing_fence) :: pieces)
+        | None -> cut ~start:next ~reopen:None (body :: pieces)
   in
-  cut 0 []
+  cut ~start:0 ~reopen:None []
 
 let task_chunks tasks =
   List.map (fun task -> Slack_chat_stream.Task_update task) tasks

@@ -20,22 +20,23 @@ let roots_of_yojson = function
   | _ -> Error "causal roots must be an array"
 
 module Measurement = struct
+  type resolution = Recorded | Aborted
   type t = {
     measurement_id : string; goal_id : string; keeper : string;
-    turn : Ids.Turn_ref.t; revision : string; prior_roots : causal_root list;
+    turn : Ids.Turn_ref.t; revision : string; prior_roots : causal_root list; store_revision : int;
   }
   let to_yojson w =
     `Assoc ["measurement_id", `String w.measurement_id; "goal_id", `String w.goal_id;
             "keeper", `String w.keeper; "turn", Ids.Turn_ref.to_yojson w.turn; "revision", `String w.revision;
-            "prior_roots", roots_to_yojson w.prior_roots]
+            "prior_roots", roots_to_yojson w.prior_roots; "store_revision", `Int w.store_revision]
   let of_yojson = function
     | `Assoc members ->
       (match List.sort (fun (a,_) (b,_) -> String.compare a b) members with
        | ["goal_id",`String goal_id; "keeper",`String keeper; "measurement_id",`String measurement_id;
-          "prior_roots",raw_roots; "revision",`String revision; "turn",raw_turn]
-         when List.for_all text [goal_id;keeper;measurement_id;revision] ->
+          "prior_roots",raw_roots; "revision",`String revision; "store_revision",`Int store_revision; "turn",raw_turn]
+         when store_revision > 0 && List.for_all text [goal_id;keeper;measurement_id;revision] ->
          Result.bind (roots_of_yojson raw_roots) (fun prior_roots ->
-           Result.map (fun turn -> {measurement_id;goal_id;keeper;turn;revision;prior_roots}) (Ids.Turn_ref.of_yojson raw_turn))
+           Result.map (fun turn -> {measurement_id;goal_id;keeper;turn;revision;prior_roots;store_revision}) (Ids.Turn_ref.of_yojson raw_turn))
        | _ -> Error "invalid pending Goal measurement witness")
     | _ -> Error "expected a Goal measurement witness object"
 end

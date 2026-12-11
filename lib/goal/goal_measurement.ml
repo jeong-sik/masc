@@ -23,7 +23,7 @@ type error =
   | Conflict of string
   | Store_error of string
 
-type work_notice = Preparing of Patchbay_causes.Measurement.t | Committed of Patchbay_causes.Measurement.t
+type work_notice = Preparing of Patchbay_causes.Measurement.t | Committed of Patchbay_causes.Measurement.t | Uncommitted of Patchbay_causes.Measurement.t
 let work_observer : (work_notice -> unit) Atomic.t = Atomic.make ignore
 let set_work_observer f = Atomic.set work_observer f
 
@@ -129,6 +129,98 @@ let content_revision (item : t) =
   Goal_event_row.measurement_content_revision ~goal_id:item.goal_id ~criterion_revision:item.criterion_revision
     ~observed_value:item.observed_value ~evidence:item.evidence
 
+let resolve_work config (witnesses : Patchbay_causes.Measurement.t list) =
+  let module M = Patchbay_causes.Measurement in
+  if witnesses = [] then [],None else
+  let by_revision = Hashtbl.create (List.length witnesses) in
+  let by_id = Hashtbl.create (List.length witnesses) in
+  List.iter (fun (w : M.t) ->
+    Hashtbl.replace by_id w.measurement_id w;
+    let same = Hashtbl.find_opt by_revision w.store_revision |> Option.value ~default:[] in
+    Hashtbl.replace by_revision w.store_revision (w :: same)) witnesses;
+  let add_result answers w result =
+    match List.assoc_opt w answers with
+    | None -> Ok ((w,result) :: answers)
+    | Some existing when existing = result -> Ok answers
+    | Some _ -> Error ("contradictory Goal measurement history " ^ w.M.measurement_id) in
+  let observe answers (row : Goal_store.pending_event) =
+    let* () = match Hashtbl.find_opt by_id row.event_id with
+      | Some (w : M.t) when row.store_revision <> w.store_revision -> Error ("Goal measurement revision conflicts: " ^ row.event_id)
+      | Some _ | None -> Ok () in
+    match Hashtbl.find_opt by_revision row.store_revision with
+    | None -> Ok answers
+    | Some candidates ->
+      List.fold_left (fun result (w : M.t) ->
+        let* result = result in
+        if String.equal row.event_id w.measurement_id then
+          let* work = Goal_event_row.measurement_work_of_payload row.payload in
+          (match row.kind,work with
+           | Measured,Some work when String.equal row.goal_id w.goal_id && String.equal work.origin.keeper w.keeper
+                    && Ids.Turn_ref.equal work.origin.turn w.turn && String.equal work.revision w.revision
+                    && work.origin.prior_roots=w.prior_roots && work.changed_content
+                    && Json_util.assoc_member_opt "measurement_id" row.payload=Some (`String row.event_id) ->
+              add_result result w M.Recorded
+           | _ -> Error ("conflicting Goal work receipt " ^ row.event_id))
+        else
+          (* A measurement is a one-row Goal transaction. A different real
+             measured row owning the very same primary revision excludes it. *)
+          match row.kind with
+          | Measured when Json_util.assoc_member_opt "measurement_id" row.payload=Some (`String row.event_id) ->
+              let* _ = Goal_event_row.measurement_work_of_payload row.payload in
+              add_result result w M.Aborted
+          | Measured | Created | Updated | Phase | Edited | Proof_reopened | Criterion_reviewed -> Ok result)
+        (Ok answers) candidates in
+  let primary () = match Goal_store.load_source config with
+    | Available state -> Ok (state.version,state.pending_events)
+    | Uninitialized -> Error "original Goal primary is missing"
+    | Unavailable why -> Error (Goal_store.unavailable_to_string why) in
+  match Workspace_utils.with_file_lock_r config (Goal_store.goals_path config) primary with
+  | Error issue -> [],Some (Masc_domain.masc_error_to_string issue)
+  | Ok (Error reason) -> [],Some reason
+  | Ok (Ok (current_revision,pending)) ->
+    let primary = List.fold_left (fun result row -> let* result = result in observe result row) (Ok []) pending in
+    match primary with
+    | Error reason -> [],Some reason
+    | Ok answers when List.length answers = List.length witnesses -> answers,None
+    | Ok primary_answers ->
+      let fold result line =
+        let* answers = result in
+        if String.trim line = "" then Ok answers else
+        let* json = try Ok (Yojson.Safe.from_string line) with Yojson.Json_error msg -> Error msg in
+        let* row = Goal_document.pending_event_of_yojson json
+          |> Result.map_error (fun (r : Goal_document.schema_rejection) -> r.detail) in
+        observe answers row in
+      let path = Goal_store.goal_events_path config in
+      let outcome = Fs_compat.fold_private_jsonl_locked_result path ~init:(Ok primary_answers) ~f:fold in
+      let completed answers ~can_abort detail =
+        let answers =
+          (* Preparing was issued while the writer owned the same Goal lock.
+             An authoritative pre-write revision still current after acquiring
+             it proves this candidate never committed. A later version without
+             its original or exclusive rival evidence cannot prove a refusal. *)
+          List.fold_left (fun acc (w : M.t) ->
+            if can_abort w && not (List.mem_assoc w acc) && current_revision=w.store_revision - 1
+            then (w,M.Aborted) :: acc else acc) answers witnesses in
+        answers,detail in
+      let reply = function
+        | Fs_compat.Private_jsonl_fold.Missing ->
+            let awaiting_predecessor (w : M.t) = List.exists (fun (row : Goal_store.pending_event) ->
+                row.store_revision=current_revision && String.equal row.goal_id w.goal_id) pending in
+            completed primary_answers ~can_abort:awaiting_predecessor (Some "Goal ledger is missing")
+        | Present {value=Ok answers;rows_end;end_offset} ->
+            completed answers ~can_abort:(fun _ -> rows_end=end_offset)
+              (if rows_end=end_offset then None else Some "Goal ledger ends in an uncommitted partial line")
+        | Present {value=Error reason;_} -> primary_answers,Some reason in
+      match outcome with
+      | Private_file_succeeded value -> reply value
+      | Private_file_succeeded_with_cleanup_failure {value;cleanup_failure} ->
+          let answers,_ = reply value in answers,Some (Fs_compat.private_jsonl_operation_failure_to_string cleanup_failure)
+      | Private_file_failed (Read_error error)
+      | Private_file_failed_with_cleanup_failure {error=Read_error error;_} ->
+          primary_answers,Some (Fs_compat.Private_jsonl_rows.error_to_string error)
+      | Private_file_failed Snapshot_changed | Private_file_failed_with_cleanup_failure {error=Snapshot_changed;_} ->
+          primary_answers,Some "Goal ledger changed during recovery"
+
 let record ?observe_commit config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor =
   let blank value = String.trim value = "" in
   let actor_name = Goal_event_row.caller_id actor in
@@ -150,14 +242,14 @@ let record ?observe_commit config ~goal_id ~criterion_revision ~observed_value ~
     let writing_turn = capture_writing_turn actor in
     let prepared = ref None in
     let effects _goal = function
-      | Ok ((item : t), changed_content) ->
+      | Ok ((item : t), changed_content, store_revision) ->
           let work = Option.map (fun origin ->
             { Goal_event_row.origin; revision = content_revision item; changed_content }) writing_turn in
           Option.iter (fun (w : Goal_event_row.measurement_work) ->
             if w.changed_content then begin
               let witness : Patchbay_causes.Measurement.t = {
                 measurement_id=item.id;goal_id=item.goal_id; keeper=w.origin.keeper;
-                turn=w.origin.turn; revision=w.revision; prior_roots=w.origin.prior_roots } in
+                turn=w.origin.turn; revision=w.revision; prior_roots=w.origin.prior_roots; store_revision } in
               prepared := Some witness;
               (Atomic.get work_observer) (Preparing witness)
             end) work;
@@ -173,7 +265,7 @@ let record ?observe_commit config ~goal_id ~criterion_revision ~observed_value ~
       | Error (_ : error) -> []
     in
     let on_primary_commit goal_at_recording = function
-      | Ok (measurement, changed_content) ->
+      | Ok (measurement, changed_content, _) ->
           Option.iter (fun w -> (Atomic.get work_observer) (Committed w)) !prepared;
           Option.iter (fun notify -> notify { measurement; changed_content; goal_at_recording }) observe_commit
       | Error (_ : error) -> () in
@@ -191,9 +283,9 @@ let record ?observe_commit config ~goal_id ~criterion_revision ~observed_value ~
               let changed_content = match latest previous goal with
                 | None -> true
                 | Some row -> not (String.equal (content_revision row) (content_revision item)) in
-              Ok (goal, Ok (item, changed_content)))
+              Ok (goal, Ok (item, changed_content, state.version + 1)))
     with
-    | Ok (goal_at_recording, Ok (measurement, changed_content)) ->
+    | Ok (goal_at_recording, Ok (measurement, changed_content, _)) ->
         (* The recording call moves the row to the ledger; the maintenance
            pass retries a move that failed. *)
         (match Goal_store.flush_pending_events config with
@@ -207,6 +299,12 @@ let record ?observe_commit config ~goal_id ~criterion_revision ~observed_value ~
         Error (Invalid_request "goal_measurement: Goal not found")
     | Error ((Goal_store.Store_unavailable _ | Goal_store.Goal_identity_ambiguous _
              | Goal_store.Rejected _ | Goal_store.Persist_failed _) as error) ->
+        Option.iter (fun w ->
+            let decisions,_ = resolve_work config [w] in
+            List.iter (fun (w, decision) ->
+              (Atomic.get work_observer) (match decision with
+                | Patchbay_causes.Measurement.Recorded -> Committed w
+                | Aborted -> Uncommitted w)) decisions) !prepared;
         Error (Store_error (Goal_store.write_error_to_string error))
 
 let record_json ?observe_commit config ~actor json =
@@ -225,53 +323,3 @@ let record_json ?observe_commit config ~actor json =
   | Error detail -> Error (Invalid_request detail)
   | Ok (goal_id, criterion_revision, observed_value, evidence) ->
       record ?observe_commit config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor
-
-
-let resolve_work config (witnesses : Patchbay_causes.Measurement.t list) =
-  if witnesses = [] then [],None else
-  let remaining = Hashtbl.create (List.length witnesses) in
-  List.iter (fun (w : Patchbay_causes.Measurement.t) -> Hashtbl.replace remaining w.measurement_id w) witnesses;
-  let confirmed = ref [] in
-  let consider event_id goal_id payload =
-    match Hashtbl.find_opt remaining event_id with
-    | None -> Ok ()
-    | Some (w : Patchbay_causes.Measurement.t) ->
-      let* work = Goal_event_row.measurement_work_of_payload payload in
-      (match work with
-       | Some work when String.equal goal_id w.goal_id && String.equal work.origin.keeper w.keeper
-                        && Ids.Turn_ref.equal work.origin.turn w.turn && String.equal work.revision w.revision
-                        && work.origin.prior_roots=w.prior_roots && work.changed_content
-                        && Json_util.assoc_member_opt "measurement_id" payload=Some (`String event_id) ->
-         Hashtbl.remove remaining event_id; confirmed := w :: !confirmed; Ok ()
-       | Some _ | None -> Error ("conflicting Goal work receipt " ^ event_id)) in
-  let observe (row : Goal_store.pending_event) = match row.kind with
-    | Measured -> consider row.event_id row.goal_id row.payload
-    | Created | Updated | Phase | Edited | Proof_reopened | Criterion_reviewed -> Ok () in
-  (* A row leaves pending only after its immutable ledger append. Serializing
-     the primary snapshot with the writer orders concurrent tool admission;
-     the potentially longer ledger scan happens after that lock is released. *)
-  let read_pending () = match Goal_store.load_source config with
-    | Available state -> Ok state.Goal_store.pending_events
-    | Uninitialized -> Ok []
-    | Unavailable why -> Error (Goal_store.unavailable_to_string why) in
-  let check_all () =
-    let* pending = match Workspace_utils.with_file_lock_r config (Goal_store.goals_path config) read_pending with
-      | Ok result -> result | Error error -> Error (Masc_domain.masc_error_to_string error) in
-    let* () = List.fold_left (fun result row -> let* () = result in observe row) (Ok ()) pending in
-    if Hashtbl.length remaining=0 then Ok () else
-    let path = Goal_store.goal_events_path config in
-    try In_channel.with_open_bin path (fun input ->
-      let rec read () =
-        if Hashtbl.length remaining=0 then Ok () else match input_line input with
-        | line when String.trim line = "" -> read ()
-        | line ->
-          let* json = try Ok (Yojson.Safe.from_string line) with Yojson.Json_error msg -> Error msg in
-          let* event = Goal_document.pending_event_of_yojson json
-              |> Result.map_error (fun (r:Goal_document.schema_rejection) -> r.detail) in
-          let* () = observe event in
-          read ()
-        | exception End_of_file -> Ok () in
-      read ())
-    with Sys_error detail -> Error detail in
-  let result = check_all () in
-  !confirmed, (match result with Ok () -> None | Error detail -> Some detail)

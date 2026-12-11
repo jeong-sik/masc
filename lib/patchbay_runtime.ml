@@ -906,15 +906,18 @@ let capture_measurement_turn ~keeper =
       (Atomic.get scope.current))
 
 let observe_measurement_work notice =
-  let w, committed = match notice with
-    | Goal_measurement.Preparing w -> w, false
-    | Committed w -> w, true in
+  let w = match notice with
+    | Goal_measurement.Preparing w | Committed w | Uncommitted w -> w in
   Option.iter (fun started ->
     if Ids.Turn_ref.equal w.turn started.turn then begin
-      if committed then record_turn_progress started ~event_id:w.measurement_id ~revision_digest:w.revision;
+      (match notice with
+       | Committed _ -> record_turn_progress started ~event_id:w.measurement_id ~revision_digest:w.revision
+       | Preparing _ | Uncommitted _ -> ());
       let rec update () =
         let before = Atomic.get started.measurement_barrier in
-        let after = if committed then List.filter ((<>) w) before else List.sort_uniq Stdlib.compare (w :: before) in
+        let after = match notice with
+          | Preparing _ -> List.sort_uniq Stdlib.compare (w :: before)
+          | Committed _ | Uncommitted _ -> List.filter ((<>) w) before in
         if before <> after && not (Atomic.compare_and_set started.measurement_barrier before after) then update () in
       update ()
     end) (Option.bind (scope_for w.keeper) (fun scope -> Atomic.get scope.current))
@@ -1511,7 +1514,7 @@ let drain_sources ~config =
   let* () = match confirmed with
     | [] -> Ok ()
     | _ :: _ ->
-        change_delivery ~config_root (fun state -> List.fold_left Patchbay_engine.confirm_measurement state confirmed, ()) in
+        change_delivery ~config_root (fun state -> List.fold_left Patchbay_engine.settle_measurement state confirmed, ()) in
   let* () = resolve_board_sources ~config in
   drain_ready_sources ~config
 

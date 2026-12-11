@@ -197,6 +197,15 @@ let read_status ~audit_limit =
   let binding_error =
     match binding_read with Ok _ -> None | Error error -> Some error
   in
+  (* An unreadable direct-messages file refuses only direct messages that no
+     channel row names; channel traffic still flows, so it is named in [error]
+     without taking [available] down. *)
+  let direct_messages_error =
+    match Channel_gate_slack_dm_binding.read direct_messages_store with
+    | Ok _ -> None
+    | Error error ->
+      Some ("direct messages: " ^ Store.binding_store_error_to_string error)
+  in
   let credential_error =
     credential_error_of_presence ~app_present ~bot_present
   in
@@ -214,6 +223,7 @@ let read_status ~audit_limit =
     | Some message -> message
     | None ->
       [ binding_error
+      ; direct_messages_error
       ; (match gateway_state with
          | Failed msg -> Some msg
          | Disconnected | Awaiting_hello | Connected | Reconnect_pending _ ->

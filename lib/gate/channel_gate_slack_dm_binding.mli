@@ -7,7 +7,9 @@
     A workspace has at most one row: one Slack app is one Keeper's agent. *)
 
 type row =
-  { team_id : string  (** The workspace [auth.test] reports for the bot token. *)
+  { team_id : string
+        (** The workspace a direct message's Events API wrapper names
+            ([payload.team_id]). *)
   ; keeper_name : string
   }
 

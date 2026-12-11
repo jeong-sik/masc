@@ -496,7 +496,7 @@ let accept_event ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id
   match ev with
   | Gw.Message_create
       { channel_id; thread_ts; user_id; user_name; text; ts; mentions_bot
-      ; bot_id; files; conversation } -> (
+      ; bot_id; files; conversation; team_id = _ } -> (
     (* Files posted with no message arrive with [text] empty; the files are
        then the whole message. Both lanes compose the same body. *)
     let text = Gw.text_with_files ~text ~files in

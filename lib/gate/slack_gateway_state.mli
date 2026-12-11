@@ -97,7 +97,8 @@ type slack_event =
               value above. *)
       ; team_id : string option
           (** The workspace the Events API wrapper names ([payload.team_id]).
-              [None] when the event was decoded without its wrapper. *)
+              [None] when the wrapper names none, or the event was decoded
+              without one. *)
       }
   | App_mention of
       { channel_id : string

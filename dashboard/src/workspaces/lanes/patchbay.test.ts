@@ -3965,6 +3965,39 @@ describe('PatchbayRack DOM integration', () => {
     expect(asked.map((a) => a.cableId).slice(-2)).toEqual(['carry-to-b1', 'carry-to-b1'])
   })
 
+  it('asks, when a cable’s log is read, which of its wakes a Keeper has not taken yet', async () => {
+    const nowSec = Date.now() / 1000
+    const base = makeFixtureSnapshot()
+    const patchId = base.patches[0]!.id
+    const wakeOf = (scheduleId: string) =>
+      ({ scheduleId, keeperName: 'reviewer-1', requestedAt: nowSec - 125, dueAt: nowSec - 125, status: 'succeeded' } as const)
+    const queuedWakes = vi.fn(async () => ok({
+      kind: 'queued' as const,
+      wakes: [{ patchId, cableId: 'gate-to-review', scheduleId: 's-waiting', keeperName: 'reviewer-1', queuedAt: nowSec - 120 }],
+      unreadQueues: [],
+    }))
+    const transport: PatchbayTransport = {
+      ...makeMockTransport([]),
+      cableWakes: async () => ok({ kind: 'wakes', total: 2, newest: [wakeOf('s-waiting'), wakeOf('s-taken')] }),
+      queuedWakes,
+    }
+    await mountRack(base, { transport })
+    // Reading the rack asks nothing about queues: the rack re-reads only when a patch changes.
+    expect(queuedWakes).not.toHaveBeenCalled()
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="patchbay-cable-gate-to-review"] .pb-cable-hit')!)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-cable-wakes-btn"]')!)
+    })
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-testid="pb-cable-wake"]')).toHaveLength(2)
+    })
+    expect(queuedWakes).toHaveBeenCalledTimes(1)
+    expect([...container.querySelectorAll('[data-testid="pb-cable-wake"]')].map((row) => row.getAttribute('data-queued')))
+      .toEqual(['true', 'false'])
+  })
+
   describe('보기 and 편집', () => {
     // 「WKBL 넘겨주기」: one domain port wired to three Keepers, on a rack whose Add-on, groups,
     // tools and other Keeper this patch does not use. A second patch has no cable yet.

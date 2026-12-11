@@ -4239,6 +4239,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
               cableId=${savedSelectedCable.id}
               wake=${savedSelectedCable.wake}
               read=${transport.cableWakes}
+              readQueued=${transport.queuedWakes}
               nowSec=${nowSec}
             />
           `}

@@ -238,6 +238,12 @@
   font-size: var(--fs-11);
 }
 
+/* Wakes a cable sent that are still in the receiving Keeper's queue. */
+.ln-flow-queued {
+  color: var(--warn-fg);
+  font-size: var(--fs-10);
+}
+
 .ln-flows-off > summary {
   width: fit-content;
   padding: 2px 0;

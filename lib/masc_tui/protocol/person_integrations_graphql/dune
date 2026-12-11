@@ -1,0 +1,11 @@
+(rule
+ (targets person_integrations_graphql_t.ml person_integrations_graphql_t.mli)
+ (deps person_integrations_graphql.atd)
+ (action
+  (run atdgen -t %{deps})))
+
+(rule
+ (targets person_integrations_graphql_j.ml person_integrations_graphql_j.mli)
+ (deps person_integrations_graphql.atd)
+ (action
+  (run atdgen -j -j-std %{deps})))

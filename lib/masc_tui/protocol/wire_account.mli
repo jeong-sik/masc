@@ -81,7 +81,7 @@ type provider_accounts_snapshot = {
 val decode_provider_accounts_snapshot :
   Yojson.Safe.t -> (provider_accounts_snapshot, string) result
 
-(** {1 Person Integrations ([GET /api/v1/auth/integrations])} *)
+(** {1 Person Integrations ([Query.personIntegrations])} *)
 
 type connect_method =
   | Connect_login
@@ -90,9 +90,25 @@ type connect_method =
 val equal_connect_method : connect_method -> connect_method -> bool
 val connect_method_to_string : connect_method -> string
 
+(** Why a model of an integration is withheld. [withheld_reason_to_string] is
+    the lower-case word the Accounts overlay prints. *)
+type withheld_reason =
+  | Withheld_model_undeclared
+  | Withheld_runtime_declaration_invalid
+  | Withheld_missing_credential
+  | Withheld_invalid_credential
+  | Withheld_unsupported_runtime
+  | Withheld_tools_not_declared
+  | Withheld_invalid_configuration
+  | Withheld_client_not_authenticated
+  | Withheld_client_not_started
+  | Withheld_account_not_authorized
+
+val withheld_reason_to_string : withheld_reason -> string
+
 type withheld_model = {
   model : string;
-  reason : string;
+  reason : withheld_reason;
 }
 
 type integration_refusal =

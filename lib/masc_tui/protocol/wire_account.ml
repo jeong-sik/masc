@@ -4,7 +4,7 @@ open Wire_common
 let ( let* ) = Result.bind
 
 let auth_provider_accounts_path = "/api/v1/auth/provider-accounts"
-let auth_integrations_path = "/api/v1/auth/integrations"
+let auth_integrations_path = Person_integrations_graphql_query.get_path
 let setup_accounts_verify_path = "/api/v1/setup/accounts/verify"
 let setup_accounts_key_path = "/api/v1/setup/accounts/key"
 
@@ -221,7 +221,7 @@ let decode_provider_accounts_snapshot json =
   let* runtimes = decode_list "runtimes" decode_provider_runtime runtime_items in
   Ok { provider_accounts; runtimes }
 
-(* ---- Person Integrations ---- *)
+(* ---- Person Integrations ([Query.personIntegrations]) ---- *)
 
 type connect_method =
   | Connect_login
@@ -236,15 +236,33 @@ let connect_method_to_string = function
   | Connect_login -> "login"
   | Connect_key -> "key"
 
-let decode_connect_method = function
-  | `String "login" -> Ok Connect_login
-  | `String "key" -> Ok Connect_key
-  | `String other -> Error (Printf.sprintf "unknown connect method %S" other)
-  | bad -> field_type_error "connect" "a string (\"login\" or \"key\")" bad
+type withheld_reason =
+  | Withheld_model_undeclared
+  | Withheld_runtime_declaration_invalid
+  | Withheld_missing_credential
+  | Withheld_invalid_credential
+  | Withheld_unsupported_runtime
+  | Withheld_tools_not_declared
+  | Withheld_invalid_configuration
+  | Withheld_client_not_authenticated
+  | Withheld_client_not_started
+  | Withheld_account_not_authorized
+
+let withheld_reason_to_string = function
+  | Withheld_model_undeclared -> "model_undeclared"
+  | Withheld_runtime_declaration_invalid -> "runtime_declaration_invalid"
+  | Withheld_missing_credential -> "missing_credential"
+  | Withheld_invalid_credential -> "invalid_credential"
+  | Withheld_unsupported_runtime -> "unsupported_runtime"
+  | Withheld_tools_not_declared -> "tools_not_declared"
+  | Withheld_invalid_configuration -> "invalid_configuration"
+  | Withheld_client_not_authenticated -> "client_not_authenticated"
+  | Withheld_client_not_started -> "client_not_started"
+  | Withheld_account_not_authorized -> "account_not_authorized"
 
 type withheld_model = {
   model : string;
-  reason : string;
+  reason : withheld_reason;
 }
 
 type integration_refusal =
@@ -258,15 +276,6 @@ let integration_refusal_to_string = function
   | Refusal_native_tools_reach_other_homes -> "native_tools_reach_other_homes"
   | Refusal_native_tools_reach_person_homes -> "native_tools_reach_person_homes"
   | Refusal_person_homes_unread -> "person_homes_unread"
-
-let integration_refusal_of_string = function
-  | "native_unpublished" -> Ok Refusal_native_unpublished
-  | "native_tools_reach_other_homes" ->
-      Ok Refusal_native_tools_reach_other_homes
-  | "native_tools_reach_person_homes" ->
-      Ok Refusal_native_tools_reach_person_homes
-  | "person_homes_unread" -> Ok Refusal_person_homes_unread
-  | other -> Error (Printf.sprintf "unknown integration refusal %S" other)
 
 type integration_calls =
   | Calls_allowed
@@ -285,56 +294,87 @@ type person_integrations_snapshot = {
   integrations : person_integration list;
 }
 
-let decode_withheld_model json =
-  let* obj = require_object ~context:"withheld" json in
-  let* model = required_nonblank_string obj "model" in
-  let* reason = required_nonblank_string obj "reason" in
-  Ok { model; reason }
+let connect_method_of_graphql :
+    Person_integrations_graphql_t.connect_method -> connect_method = function
+  | Person_integrations_graphql_t.Login -> Connect_login
+  | Person_integrations_graphql_t.Key -> Connect_key
 
-let decode_nonblank_string_item ~field = function
-  | `String s ->
-      let trimmed = String.trim s in
-      if String.equal trimmed "" then
-        Error (Printf.sprintf "%s element must not be blank" field)
-      else Ok trimmed
-  | bad -> field_type_error field "a string" bad
+let withheld_reason_of_graphql :
+    Person_integrations_graphql_t.withheld_reason -> withheld_reason = function
+  | Person_integrations_graphql_t.Model_undeclared -> Withheld_model_undeclared
+  | Person_integrations_graphql_t.Runtime_declaration_invalid ->
+      Withheld_runtime_declaration_invalid
+  | Person_integrations_graphql_t.Missing_credential ->
+      Withheld_missing_credential
+  | Person_integrations_graphql_t.Invalid_credential ->
+      Withheld_invalid_credential
+  | Person_integrations_graphql_t.Unsupported_runtime ->
+      Withheld_unsupported_runtime
+  | Person_integrations_graphql_t.Tools_not_declared ->
+      Withheld_tools_not_declared
+  | Person_integrations_graphql_t.Invalid_configuration ->
+      Withheld_invalid_configuration
+  | Person_integrations_graphql_t.Client_not_authenticated ->
+      Withheld_client_not_authenticated
+  | Person_integrations_graphql_t.Client_not_started ->
+      Withheld_client_not_started
+  | Person_integrations_graphql_t.Account_not_authorized ->
+      Withheld_account_not_authorized
 
-let decode_person_integration json =
-  let* obj = require_object ~context:"integration" json in
-  let* integration_id = required_nonblank_string obj "integration_id" in
-  let* display_name = required_nonblank_string obj "display_name" in
-  let* connect_items = required_list_field obj "connect" in
-  let* connect = decode_list "connect" decode_connect_method connect_items in
-  let* model_items = required_list_field obj "models" in
-  let* models =
-    decode_list "models" (decode_nonblank_string_item ~field:"models") model_items
+let integration_refusal_of_graphql :
+    Person_integrations_graphql_t.refusal -> integration_refusal = function
+  | Person_integrations_graphql_t.Native_unpublished ->
+      Refusal_native_unpublished
+  | Person_integrations_graphql_t.Native_tools_reach_other_homes ->
+      Refusal_native_tools_reach_other_homes
+  | Person_integrations_graphql_t.Native_tools_reach_person_homes ->
+      Refusal_native_tools_reach_person_homes
+  | Person_integrations_graphql_t.Person_homes_unread ->
+      Refusal_person_homes_unread
+
+(* [allowed] of the allowed member is a placeholder: GraphQL needs a field to
+   select on an object type, and the member's name already says "allowed". *)
+let integration_calls_of_graphql :
+    Person_integrations_graphql_t.calls -> integration_calls = function
+  | Person_integrations_graphql_t.PersonIntegrationCallsAllowed
+      (_ : Person_integrations_graphql_t.calls_allowed) ->
+      Calls_allowed
+  | Person_integrations_graphql_t.PersonIntegrationCallsRefused r ->
+      Calls_refused (integration_refusal_of_graphql r.refusal)
+
+let person_integration_of_graphql
+    (i : Person_integrations_graphql_t.integration) : person_integration =
+  {
+    integration_id = i.integration_id;
+    display_name = i.display_name;
+    connect = List.map connect_method_of_graphql i.connect;
+    models = i.models;
+    withheld =
+      List.map
+        (fun (w : Person_integrations_graphql_t.withheld_model) ->
+          { model = w.model; reason = withheld_reason_of_graphql w.reason })
+        i.withheld;
+    calls = integration_calls_of_graphql i.calls;
+  }
+
+let person_integrations_graphql json =
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Person_integrations_graphql_t.query_root) =
+    try
+      Ok
+        (Person_integrations_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("person integrations GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("person integrations GraphQL JSON error: " ^ msg)
   in
-  let* withheld_items = required_list_field obj "withheld" in
-  let* withheld = decode_list "withheld" decode_withheld_model withheld_items in
-  let* calls_raw = required_nonblank_string obj "calls" in
-  let* calls =
-    match calls_raw with
-    | "allowed" -> (
-        match assoc_member_opt "refusal" obj with
-        | None | Some `Null -> Ok Calls_allowed
-        | Some _ ->
-            Error
-              "integration with calls=\"allowed\" must not carry \"refusal\"")
-    | "refused" ->
-        let* refusal_raw = required_nonblank_string obj "refusal" in
-        let* refusal = integration_refusal_of_string refusal_raw in
-        Ok (Calls_refused refusal)
-    | other -> Error (Printf.sprintf "unknown integration calls %S" other)
-  in
-  Ok { integration_id; display_name; connect; models; withheld; calls }
+  Ok root.person_integrations
 
 let decode_person_integrations_snapshot json =
-  let* obj = require_object ~context:auth_integrations_path json in
-  let* items = required_list_field obj "integrations" in
-  let* integrations =
-    decode_list "integrations" decode_person_integration items
-  in
-  Ok { integrations }
+  let* items = person_integrations_graphql json in
+  Ok { integrations = List.map person_integration_of_graphql items }
 
 (* ---- Verification ([POST /api/v1/setup/accounts/verify]) ---- *)
 

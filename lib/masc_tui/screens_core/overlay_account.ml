@@ -70,7 +70,8 @@ let format_withheld_line (it : Wire_account.person_integration) =
       let items =
         xs
         |> List.map (fun (w : Wire_account.withheld_model) ->
-               Printf.sprintf "%s(%s)" w.model w.reason)
+               Printf.sprintf "%s(%s)" w.model
+                 (Wire_account.withheld_reason_to_string w.reason))
         |> String.concat ", "
       in
       Some ("    withheld:" ^ items)

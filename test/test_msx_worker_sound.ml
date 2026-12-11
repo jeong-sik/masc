@@ -162,8 +162,7 @@ let test_a_clip_is_a_wav_file_and_a_big_move_keeps_its_newest_sound () =
        || (again_range.first_sample = big.first_sample && String.equal again_wav.sha256 big_wav.sha256)))
 
 (* Check 7: a move with the click low and the PSG at its power-on
-   registers is silent and writes no WAV file. The boot's clip is not
-   silent: it holds the click's first T-states. *)
+   registers is silent and writes no WAV file. *)
 let test_a_silent_move_writes_no_wav () =
   with_worker quiet (fun ~call ~observe ~store ->
     ignore (kept store (observe ()));
@@ -174,7 +173,8 @@ let test_a_silent_move_writes_no_wav () =
       (match sound with
        | P.Sound_reference.Silent range -> range.P.Sound.samples > 0
        | P.Sound_reference.Off | P.Sound_reference.Clip _ -> false);
-    check int "and wrote no WAV file" before (wav_files store))
+    check int "and wrote no WAV file" before (wav_files store);
+    check int "none at all" 0 before)
 
 let () = run "MSX worker sound" ["observe", [
   test_case "a clip is a WAV file and a big move keeps its newest sound" `Quick

@@ -1207,9 +1207,8 @@ let test_sound_route () =
                     check int "an MSX mark the machine moved past is a conflict" 409
                       (status_of_response (sound_of "msx_capture" toned)));
                   with_msx_program msx_quiet (fun () ->
-                    (* This refresh observes the boot, whose clip holds the
-                       click's first T-states; the step's clip is the next
-                       one. *)
+                    (* This refresh observes the boot, which began with the
+                       click high; the step's clip is the next one. *)
                     refresh ();
                     ok "step" (Lane.step ~frames:10);
                     refresh ();

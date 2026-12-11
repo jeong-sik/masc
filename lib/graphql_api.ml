@@ -53,84 +53,92 @@ let harness_health_cache_max_entries = 64
 (* Declarative field / Node-type permission table (RFC #57418 §3.2 & §6.3)   *)
 (* ------------------------------------------------------------------------- *)
 
-let field_permissions : (string * string * Masc_domain.permission) list =
-  [ ("Query", "node", Masc_domain.CanReadState)
-  ; ("Query", "planning", Masc_domain.CanReadState)
-  ; ("Query", "goals", Masc_domain.CanReadState)
-  ; ("Query", "keeperGroups", Masc_domain.CanReadState)
-  ; ("Query", "verificationRuns", Masc_domain.CanReadState)
-  ; ("Query", "verificationSpecs", Masc_domain.CanReadState)
-  ; ("Query", "verificationTlcResults", Masc_domain.CanReadState)
-  ; ("Query", "verificationEvidence", Masc_domain.CanAdmin)
-  ; ("Query", "verificationSummary", Masc_domain.CanReadState)
-  ; ("Query", "verificationRequests", Masc_domain.CanReadState)
-  ; ("Query", "goalVerificationRuns", Masc_domain.CanReadState)
-  ; ("Query", "runtimeObservables", Masc_domain.CanReadState)
-  ; ("Query", "mcpClients", Masc_domain.CanReadState)
-  ; ("Query", "repositories", Masc_domain.CanReadState)
-  ; ("Query", "workspaceMemoryLedger", Masc_domain.CanReadState)
-  ; ("Query", "cacheStats", Masc_domain.CanReadState)
-  ; ("Query", "runtimeDefaults", Masc_domain.CanReadState)
-  ; ("Query", "runtimeResolved", Masc_domain.CanReadState)
-  ; ("Query", "presets", Masc_domain.CanReadState)
-  ; ("Query", "skills", Masc_domain.CanReadState)
-  ; ("Query", "runtimeMetrics", Masc_domain.CanAdmin)
-  ; ("Query", "gateConnectors", Masc_domain.CanReadState)
-  ; ("Query", "gateConnectorNames", Masc_domain.CanReadState)
-  ; ("Query", "keeperBoardAttention", Masc_domain.CanReadState)
-  ; ("Query", "keeperWaitingInventory", Masc_domain.CanReadState)
-  ; ("Query", "keeperToolStats", Masc_domain.CanReadState)
-  ; ("Query", "keeperTurnRecords", Masc_domain.CanReadState)
-  ; ("Query", "keeperCheckpoints", Masc_domain.CanAdmin)
-  ; ("Query", "keeperPromptCaptures", Masc_domain.CanAdmin)
-  ; ("Query", "runtimeConfigRaw", Masc_domain.CanAdmin)
-  ; ("Query", "runtimeParams", Masc_domain.CanReadState)
-  ; ("Query", "laneRuns", Masc_domain.CanAdmin)
-  ; ("Query", "keeperMetrics", Masc_domain.CanReadState)
-  ; ("Query", "taskLoop", Masc_domain.CanReadState)
-  ; ("Query", "publishedArtifactChecks", Masc_domain.CanAdmin)
-  ; ("Query", "workspaceMemoryContext", Masc_domain.CanReadState)
-  ; ("Query", "harnessHealth", Masc_domain.CanReadState)
-  ; ("Query", "gateToolEvents", Masc_domain.CanReadState)
-  ; ("Query", "setupInventory", Masc_domain.CanAdmin)
-  ; ("Query", "toolQuality", Masc_domain.CanReadState)
-  ; ("Query", "keeperEfficiency", Masc_domain.CanReadState)
-  ; ("Query", "tasks", Masc_domain.CanReadState)
-  ; ("Query", "repositoryPulls", Masc_domain.CanReadState)
-  ; ("Query", "tuiPreferences", Masc_domain.CanReadState)
-  ; ("Query", "patchbay", Masc_domain.CanReadState)
-  ; ("Query", "patchbayDock", Masc_domain.CanBroadcast)
-  ; ("Query", "patchbayDockTargets", Masc_domain.CanBroadcast)
-  ; ("Query", "patchbayDraft", Masc_domain.CanReadState)
-  ; ("Query", "patchbayReseat", Masc_domain.CanReadState)
-  ; ("Query", "patchbayCableWakes", Masc_domain.CanReadState)
-  ; ("Query", "keeperIdentityConnections", Masc_domain.CanReadState)
-  ; ("Query", "patchbayQueuedWakes", Masc_domain.CanReadState)
-  ; ("Query", "keeperToolApprovals", Masc_domain.CanReadState)
-  ; ("Query", "keeperLateApprovalAttempts", Masc_domain.CanAdmin)
-  ; ("Query", "prompts", Masc_domain.CanReadState)
-  ; ("Query", "keeperToolApprovalModes", Masc_domain.CanReadState)
-  ; ("Query", "boardHearths", Masc_domain.CanReadState)
-  ; ("Query", "asyncRequests", Masc_domain.CanAdmin)
-  ; ("Query", "wikiIndex", Masc_domain.CanReadState)
-  ; ("Query", "wikiLog", Masc_domain.CanReadState)
-  ; ("Query", "wikiLint", Masc_domain.CanReadState)
-  ; ("Query", "wikiPage", Masc_domain.CanReadState)
-  ; ("Query", "wikiSearch", Masc_domain.CanReadState)
-  ; ("Query", "worldMemory", Masc_domain.CanReadState)
-  ; ("Node", "Goal", Masc_domain.CanReadState)
-  ; ("Node", "McpClient", Masc_domain.CanReadState)
-  ; ("Node", "Task", Masc_domain.CanReadState)
-  ; ("Node", "VerificationRun", Masc_domain.CanReadState)
-  ; ("Node", "KeeperGroup", Masc_domain.CanReadState)
-  ; ("Node", "GoalVerificationReviewRun", Masc_domain.CanReadState)
-  ; ("Node", "KeeperToolApproval", Masc_domain.CanReadState)
-  ; ("Mutation", "savePatch", Masc_domain.CanBroadcast)
-  ; ("Mutation", "deletePatch", Masc_domain.CanBroadcast)
-  ; ("Mutation", "saveKeeperGroup", Masc_domain.CanAdmin)
-  ; ("Mutation", "deleteKeeperGroup", Masc_domain.CanAdmin)
-  ; ("Mutation", "setKeeperGroup", Masc_domain.CanAdmin)
-  ; ("Mutation", "generateLaneCover", Masc_domain.CanAdmin)
+(* Who may enter a field. [Holds] asks the role the caller has; [Owns_provider]
+   asks whether the caller manages providers of their own, which no role
+   permission says: a [Player] and a service hold [CanReadState] and own none. *)
+type field_gate =
+  | Holds of Masc_domain.permission
+  | Owns_provider
+
+let field_permissions : (string * string * field_gate) list =
+  [ ("Query", "node", Holds Masc_domain.CanReadState)
+  ; ("Query", "planning", Holds Masc_domain.CanReadState)
+  ; ("Query", "goals", Holds Masc_domain.CanReadState)
+  ; ("Query", "keeperGroups", Holds Masc_domain.CanReadState)
+  ; ("Query", "verificationRuns", Holds Masc_domain.CanReadState)
+  ; ("Query", "verificationSpecs", Holds Masc_domain.CanReadState)
+  ; ("Query", "verificationTlcResults", Holds Masc_domain.CanReadState)
+  ; ("Query", "verificationEvidence", Holds Masc_domain.CanAdmin)
+  ; ("Query", "verificationSummary", Holds Masc_domain.CanReadState)
+  ; ("Query", "verificationRequests", Holds Masc_domain.CanReadState)
+  ; ("Query", "goalVerificationRuns", Holds Masc_domain.CanReadState)
+  ; ("Query", "runtimeObservables", Holds Masc_domain.CanReadState)
+  ; ("Query", "mcpClients", Holds Masc_domain.CanReadState)
+  ; ("Query", "repositories", Holds Masc_domain.CanReadState)
+  ; ("Query", "workspaceMemoryLedger", Holds Masc_domain.CanReadState)
+  ; ("Query", "cacheStats", Holds Masc_domain.CanReadState)
+  ; ("Query", "runtimeDefaults", Holds Masc_domain.CanReadState)
+  ; ("Query", "runtimeResolved", Holds Masc_domain.CanReadState)
+  ; ("Query", "presets", Holds Masc_domain.CanReadState)
+  ; ("Query", "skills", Holds Masc_domain.CanReadState)
+  ; ("Query", "runtimeMetrics", Holds Masc_domain.CanAdmin)
+  ; ("Query", "gateConnectors", Holds Masc_domain.CanReadState)
+  ; ("Query", "gateConnectorNames", Holds Masc_domain.CanReadState)
+  ; ("Query", "keeperBoardAttention", Holds Masc_domain.CanReadState)
+  ; ("Query", "keeperWaitingInventory", Holds Masc_domain.CanReadState)
+  ; ("Query", "keeperToolStats", Holds Masc_domain.CanReadState)
+  ; ("Query", "keeperTurnRecords", Holds Masc_domain.CanReadState)
+  ; ("Query", "keeperCheckpoints", Holds Masc_domain.CanAdmin)
+  ; ("Query", "keeperPromptCaptures", Holds Masc_domain.CanAdmin)
+  ; ("Query", "runtimeConfigRaw", Holds Masc_domain.CanAdmin)
+  ; ("Query", "runtimeParams", Holds Masc_domain.CanReadState)
+  ; ("Query", "laneRuns", Holds Masc_domain.CanAdmin)
+  ; ("Query", "keeperMetrics", Holds Masc_domain.CanReadState)
+  ; ("Query", "taskLoop", Holds Masc_domain.CanReadState)
+  ; ("Query", "publishedArtifactChecks", Holds Masc_domain.CanAdmin)
+  ; ("Query", "workspaceMemoryContext", Holds Masc_domain.CanReadState)
+  ; ("Query", "harnessHealth", Holds Masc_domain.CanReadState)
+  ; ("Query", "gateToolEvents", Holds Masc_domain.CanReadState)
+  ; ("Query", "setupInventory", Holds Masc_domain.CanAdmin)
+  ; ("Query", "toolQuality", Holds Masc_domain.CanReadState)
+  ; ("Query", "keeperEfficiency", Holds Masc_domain.CanReadState)
+  ; ("Query", "tasks", Holds Masc_domain.CanReadState)
+  ; ("Query", "repositoryPulls", Holds Masc_domain.CanReadState)
+  ; ("Query", "tuiPreferences", Holds Masc_domain.CanReadState)
+  ; ("Query", "patchbay", Holds Masc_domain.CanReadState)
+  ; ("Query", "patchbayDock", Holds Masc_domain.CanBroadcast)
+  ; ("Query", "patchbayDockTargets", Holds Masc_domain.CanBroadcast)
+  ; ("Query", "patchbayDraft", Holds Masc_domain.CanReadState)
+  ; ("Query", "patchbayReseat", Holds Masc_domain.CanReadState)
+  ; ("Query", "patchbayCableWakes", Holds Masc_domain.CanReadState)
+  ; ("Query", "keeperIdentityConnections", Holds Masc_domain.CanReadState)
+  ; ("Query", "patchbayQueuedWakes", Holds Masc_domain.CanReadState)
+  ; ("Query", "keeperToolApprovals", Holds Masc_domain.CanReadState)
+  ; ("Query", "keeperLateApprovalAttempts", Holds Masc_domain.CanAdmin)
+  ; ("Query", "prompts", Holds Masc_domain.CanReadState)
+  ; ("Query", "keeperToolApprovalModes", Holds Masc_domain.CanReadState)
+  ; ("Query", "boardHearths", Holds Masc_domain.CanReadState)
+  ; ("Query", "asyncRequests", Holds Masc_domain.CanAdmin)
+  ; ("Query", "wikiIndex", Holds Masc_domain.CanReadState)
+  ; ("Query", "wikiLog", Holds Masc_domain.CanReadState)
+  ; ("Query", "wikiLint", Holds Masc_domain.CanReadState)
+  ; ("Query", "wikiPage", Holds Masc_domain.CanReadState)
+  ; ("Query", "wikiSearch", Holds Masc_domain.CanReadState)
+  ; ("Query", "worldMemory", Holds Masc_domain.CanReadState)
+  ; ("Node", "Goal", Holds Masc_domain.CanReadState)
+  ; ("Node", "McpClient", Holds Masc_domain.CanReadState)
+  ; ("Node", "Task", Holds Masc_domain.CanReadState)
+  ; ("Node", "VerificationRun", Holds Masc_domain.CanReadState)
+  ; ("Node", "KeeperGroup", Holds Masc_domain.CanReadState)
+  ; ("Node", "GoalVerificationReviewRun", Holds Masc_domain.CanReadState)
+  ; ("Node", "KeeperToolApproval", Holds Masc_domain.CanReadState)
+  ; ("Query", "personIntegrations", Owns_provider)
+  ; ("Mutation", "savePatch", Holds Masc_domain.CanBroadcast)
+  ; ("Mutation", "deletePatch", Holds Masc_domain.CanBroadcast)
+  ; ("Mutation", "saveKeeperGroup", Holds Masc_domain.CanAdmin)
+  ; ("Mutation", "deleteKeeperGroup", Holds Masc_domain.CanAdmin)
+  ; ("Mutation", "setKeeperGroup", Holds Masc_domain.CanAdmin)
+  ; ("Mutation", "generateLaneCover", Holds Masc_domain.CanAdmin)
   ]
 
 (* ------------------------------------------------------------------------- *)
@@ -1543,11 +1551,16 @@ let timing_for_confirmed ~(goal : Goal_store.goal)
        | Goal_phase.Paused _
        | Goal_phase.Blocked _ -> None)
 
-let authorize (ctx : ctx) (perm : Masc_domain.permission) =
+let authorize (ctx : ctx) (gate : field_gate) =
   match ctx with
   | Introspection_only -> Error "introspection-only context"
   | Live live ->
-      (match Auth_gate.holds live.caller perm with
+      let admitted =
+        match gate with
+        | Holds perm -> Auth_gate.holds live.caller perm
+        | Owns_provider -> Auth_gate.owns_provider live.caller
+      in
+      (match admitted with
        | Ok _ -> Ok live
        | Error reason -> Error (Auth_gate.reason_to_string reason))
 
@@ -1559,7 +1572,7 @@ let authorize_entry (ctx : ctx) ~parent ~field =
   with
   | None ->
       Error (Printf.sprintf "Missing permission declaration for %s.%s" parent field)
-  | Some (_, _, perm) -> authorize ctx perm
+  | Some (_, _, gate) -> authorize ctx gate
 
 let require_live = function
   | Introspection_only -> failwith "unreachable in introspection context"
@@ -9803,6 +9816,144 @@ let runtime_resolved_typ =
       ]
 
 (* ------------------------------------------------------------------------- *)
+(* Person integrations (Query.personIntegrations)                            *)
+(*                                                                           *)
+(* What the Keeper editor and the Integrations tab read from                 *)
+(* [/api/v1/auth/integrations]: each integration a person may connect, the   *)
+(* models withheld from it and whether the runtime calls it. The caller must *)
+(* manage providers of their own, as the REST route requires.                *)
+(* ------------------------------------------------------------------------- *)
+
+let person_connect_name = function
+  | Person_integrations_view.Login -> "LOGIN"
+  | Person_integrations_view.Key -> "KEY"
+
+let person_connect_typ =
+  Schema.enum "PersonConnectMethod"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (person_connect_name v) ~value:v)
+         Person_integrations_view.all_connect)
+
+let person_refusal_name = function
+  | Person_integrations_view.Native_unpublished -> "NATIVE_UNPUBLISHED"
+  | Person_integrations_view.Native_tools_reach_other_homes ->
+      "NATIVE_TOOLS_REACH_OTHER_HOMES"
+  | Person_integrations_view.Native_tools_reach_person_homes ->
+      "NATIVE_TOOLS_REACH_PERSON_HOMES"
+  | Person_integrations_view.Person_homes_unread -> "PERSON_HOMES_UNREAD"
+
+let person_refusal_typ =
+  Schema.enum "PersonIntegrationRefusal"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (person_refusal_name v) ~value:v)
+         Person_integrations_view.all_refusal)
+
+let person_withheld_reason_name = function
+  | Person_integrations_view.Model_undeclared -> "MODEL_UNDECLARED"
+  | Person_integrations_view.Runtime_declaration_invalid ->
+      "RUNTIME_DECLARATION_INVALID"
+  | Person_integrations_view.Missing_credential -> "MISSING_CREDENTIAL"
+  | Person_integrations_view.Invalid_credential -> "INVALID_CREDENTIAL"
+  | Person_integrations_view.Unsupported_runtime -> "UNSUPPORTED_RUNTIME"
+  | Person_integrations_view.Tools_not_declared -> "TOOLS_NOT_DECLARED"
+  | Person_integrations_view.Invalid_configuration -> "INVALID_CONFIGURATION"
+  | Person_integrations_view.Client_not_authenticated ->
+      "CLIENT_NOT_AUTHENTICATED"
+  | Person_integrations_view.Client_not_started -> "CLIENT_NOT_STARTED"
+  | Person_integrations_view.Account_not_authorized ->
+      "ACCOUNT_NOT_AUTHORIZED"
+
+let person_withheld_reason_typ =
+  Schema.enum "PersonWithheldReason"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (person_withheld_reason_name v) ~value:v)
+         Person_integrations_view.all_reason)
+
+let person_withheld_model_typ =
+  Schema.obj "PersonWithheldModel"
+    ~fields:
+      [ Schema.field "model"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (w : Person_integrations_view.withheld_model) ->
+            w.Person_integrations_view.model)
+      ; Schema.field "reason"
+          ~typ:(Schema.non_null person_withheld_reason_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (w : Person_integrations_view.withheld_model) ->
+            w.Person_integrations_view.reason)
+      ]
+
+let person_calls_typ : (ctx, [ `PersonIntegrationCalls ]) Schema.abstract_typ =
+  Schema.union "PersonIntegrationCalls"
+
+let person_calls_as_allowed =
+  Schema.add_type person_calls_typ
+    (Schema.obj "PersonIntegrationCallsAllowed"
+       ~fields:
+         [ Schema.field "allowed"
+             ~typ:(Schema.non_null Schema.bool)
+             ~args:Arg.[]
+             ~resolve:(fun _ () -> true)
+         ])
+
+let person_calls_as_refused =
+  Schema.add_type person_calls_typ
+    (Schema.obj "PersonIntegrationCallsRefused"
+       ~fields:
+         [ Schema.field "refusal"
+             ~typ:(Schema.non_null person_refusal_typ)
+             ~args:Arg.[]
+             ~resolve:(fun _ (refusal : Person_integrations_view.refusal) ->
+               refusal)
+         ])
+
+let person_integration_typ =
+  Schema.obj "PersonIntegration"
+    ~fields:
+      [ Schema.field "integrationId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (i : Person_integrations_view.integration) ->
+            i.Person_integrations_view.integration_id)
+      ; Schema.field "displayName"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (i : Person_integrations_view.integration) ->
+            i.Person_integrations_view.display_name)
+      ; Schema.field "connect"
+          ~typ:
+            (Schema.non_null (Schema.list (Schema.non_null person_connect_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (i : Person_integrations_view.integration) ->
+            i.Person_integrations_view.connect)
+      ; Schema.field "models"
+          ~typ:
+            (Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (i : Person_integrations_view.integration) ->
+            i.Person_integrations_view.models)
+      ; Schema.field "withheld"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null person_withheld_model_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (i : Person_integrations_view.integration) ->
+            i.Person_integrations_view.withheld)
+      ; Schema.field "calls"
+          ~typ:(Schema.non_null person_calls_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (i : Person_integrations_view.integration) ->
+            match i.Person_integrations_view.calls with
+            | Person_integrations_view.Allowed -> person_calls_as_allowed ()
+            | Person_integrations_view.Refused refusal ->
+                person_calls_as_refused refusal)
+      ]
+
+(* ------------------------------------------------------------------------- *)
 (* Runtime params                                                            *)
 (* ------------------------------------------------------------------------- *)
 
@@ -14178,6 +14329,20 @@ let schema : ctx Schema.schema =
                       ~now:(Time_compat.now ())
                       ~config:live.workspace_config
                 })
+    ; Schema.io_field "personIntegrations"
+        ~typ:
+          (Schema.non_null (Schema.list (Schema.non_null person_integration_typ)))
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"personIntegrations"
+          with
+          | Error msg -> Error msg
+          | Ok live ->
+              (* Reads runtime.toml, as the REST route does; an unreadable file
+                 is the error, as it is that route's 503. *)
+              Person_integrations_view.load
+                ~base_path:live.workspace_config.base_path)
     ; Schema.io_field "presets"
         ~typ:(Schema.non_null presets_listing_typ)
         ~args:Arg.[]

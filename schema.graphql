@@ -1984,6 +1984,55 @@ enum PatchbayWakeMode {
   CARRY
 }
 
+enum PersonConnectMethod {
+  LOGIN
+  KEY
+}
+
+type PersonIntegration {
+  integrationId: String!
+  displayName: String!
+  connect: [PersonConnectMethod!]!
+  models: [String!]!
+  withheld: [PersonWithheldModel!]!
+  calls: PersonIntegrationCalls!
+}
+
+union PersonIntegrationCalls = PersonIntegrationCallsAllowed | PersonIntegrationCallsRefused
+
+type PersonIntegrationCallsAllowed {
+  allowed: Boolean!
+}
+
+type PersonIntegrationCallsRefused {
+  refusal: PersonIntegrationRefusal!
+}
+
+enum PersonIntegrationRefusal {
+  NATIVE_UNPUBLISHED
+  NATIVE_TOOLS_REACH_OTHER_HOMES
+  NATIVE_TOOLS_REACH_PERSON_HOMES
+  PERSON_HOMES_UNREAD
+}
+
+type PersonWithheldModel {
+  model: String!
+  reason: PersonWithheldReason!
+}
+
+enum PersonWithheldReason {
+  MODEL_UNDECLARED
+  RUNTIME_DECLARATION_INVALID
+  MISSING_CREDENTIAL
+  INVALID_CREDENTIAL
+  UNSUPPORTED_RUNTIME
+  TOOLS_NOT_DECLARED
+  INVALID_CONFIGURATION
+  CLIENT_NOT_AUTHENTICATED
+  CLIENT_NOT_STARTED
+  ACCOUNT_NOT_AUTHORIZED
+}
+
 union PlanningResult = GoalStoreUnavailable | PlanningSnapshot
 
 type PlanningSnapshot {
@@ -2246,6 +2295,7 @@ type Query {
   cacheStats: DashboardCacheStats!
   runtimeDefaults: RuntimeDefaultsSnapshot!
   runtimeResolved: RuntimeResolved!
+  personIntegrations: [PersonIntegration!]!
   presets: PresetsListing!
   skills: SkillCatalog!
   runtimeMetrics: RuntimeMetricsObservation!

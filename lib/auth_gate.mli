@@ -127,6 +127,14 @@ val is_keeper_policy_message : string -> bool
     keeper-events-reach-their-readers D6). *)
 val holds : authenticated -> Masc_domain.permission -> (allowed, reason) result
 
+(** [who] manages the provider accounts they link: a [Human] principal whose
+    role is [Admin] or [Worker], and for a PAT the scope also allows
+    [Manage_own_provider]. A [Player] and every [Service] own none. It does not
+    authenticate, like {!holds}. {!decide} asks it of a request for a route of
+    [Route_access.Manage_own_provider]; a check that has an admitted caller and
+    no request asks it directly. *)
+val owns_provider : authenticated -> (allowed, reason) result
+
 (** [who] is a person who acts in the workspace: a [Human] principal whose role
     is [Admin] or [Worker]. A [Player] and every [Service] are not. A route that
     reads what only a member may read asks it of the admitted caller. *)

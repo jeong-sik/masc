@@ -1473,17 +1473,16 @@ let rec route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false
    its own, taken after the pass that dispatched the act has released the
    state lock. *)
 and emit_for_addon_host ~config envelope =
-  Result.fold
-    ~ok:(fun (_ : Patchbay_engine.dispatched_effect list) -> Ok ())
-    ~error:(fun error -> Error (emit_error_to_string error))
-    (match route_trigger ~config ~subject_owner:Owner_in_backlog envelope with
-     | Error error when equal_emit_refusal error.refusal Routing_inputs_unavailable ->
-         (* The native producer may release its receipt once this source, not
-            merely a retry log message, has entered durable engine custody. *)
-         let now = Time_compat.now () in
-         change_delivery ~config_root:(config_root_of config) (fun state ->
-           Patchbay_engine.enqueue_source state ~now ~owner:Owner_in_backlog envelope, [])
-     | result -> result)
+  match route_trigger ~config ~subject_owner:Owner_in_backlog envelope with
+  | Ok _ -> Ok ()
+  | Error error when equal_emit_refusal error.refusal Routing_inputs_unavailable ->
+      (* The engine takes custody of the source before the native producer
+         releases its receipt. *)
+      let now = Time_compat.now () in
+      change_delivery ~config_root:(config_root_of config) (fun state ->
+        Patchbay_engine.enqueue_source state ~now ~owner:Owner_in_backlog envelope, ())
+      |> Result.map_error emit_error_to_string
+  | Error error -> Error (emit_error_to_string error)
 
 let task_envelope (row : Patchbay_task_input.committed) =
   let i = row.input in

@@ -15,7 +15,8 @@ import { useEffect, useRef, useState } from 'react'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { WORK_READ_COALESCE_MS } from '../../config/constants'
 import {
-  authSession, canAccessMemberWorkspace, canWriteWorkspaceContent, isEpochCurrent, sessionEpoch,
+  authSession, canAccessMemberWorkspace, canWriteWorkspaceContent, isEpochCurrent, isSharedWorkspaceReadOnly,
+  sessionEpoch,
 } from '../../core/auth'
 import {
   extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync,
@@ -30,7 +31,9 @@ import {
 } from '../work/schedule-observation'
 import { loadSchedulePage, schedulePageKey, scheduleReadTopics } from '../work/schedule-read'
 import { ScheduleBadge, ScheduleTime, scheduleDueLabel } from '../work/schedule-view'
-import { scheduleWriteNotice, writeSchedule, type ScheduleWriteKind } from '../work/schedule-write'
+import {
+  scheduleReadOnlyNotice, scheduleRowChanges, scheduleWriteNotice, writeSchedule, type ScheduleWriteKind,
+} from '../work/schedule-write'
 import './keeper-schedules-card.css'
 
 /** The dialogs this card opens: the ones that change one schedule. */
@@ -58,9 +61,14 @@ function keeperSchedulesUrl(keeperName: string): string {
  * again, once per `WORK_READ_COALESCE_MS` however many reasons arrive in it,
  * when:
  * - the server announces a schedule or a Keeper queue change;
- * - the event stream reconnects, or says it skipped events.
+ * - the event stream reconnects, or says it skipped events and must be read
+ *   again.
  * These reach a page whose last read failed too, which the cache has nothing
  * to mark stale on. A write from this card reads the page itself.
+ *
+ * Skipped events are announcements the cache never heard, so a gap marks every
+ * schedule page stale first, as the schedule screen does: a page read less
+ * than its fresh time ago would otherwise be served again unread.
  *
  * A read that fails after one that succeeded keeps the rows, with the failure
  * beside them.
@@ -83,7 +91,11 @@ function useKeeperSchedules(keeperName: string): Observed<ScheduleProjection> {
       if (extractObserverTopics(frame).some((topic) => scheduleReadTopics.includes(topic))) readSoon()
     })
     const unsubscribeReconnect = subscribeObserverReconnect(readSoon)
-    const unsubscribeResync = subscribeObserverResync(readSoon)
+    const unsubscribeResync = subscribeObserverResync((reason) => {
+      if (!isEpochCurrent(epoch)) return
+      resourceCache.invalidateTopic('schedules')
+      if (reason === 'observer_resync_required') readSoon()
+    })
     return () => {
       unsubscribeFrames()
       unsubscribeReconnect()
@@ -101,13 +113,9 @@ function ScheduleLine({ row, canWrite, current, onOpen }: {
   readonly onOpen: (dialog: OpenDialog) => void
 }) {
   const title = row.summary ?? row.scheduleId
-  // The rows the schedule screen lets a writer change: one still waiting for its time.
-  const waiting = row.status === 'scheduled' || row.status === 'due'
+  const changes = scheduleRowChanges(row)
   // A write names the instance it expects, read from a page that is up to date.
   const blocked = !current || row.scheduleInstanceId === null
-  // The dialog fills its fields from the definition and an edit sends only those
-  // fields, so editing a row whose definition did not read would drop the rest of it.
-  const editable = row.definition !== null
   return html`
     <li className="kp-schedule" data-schedule-id=${row.scheduleId}>
       <div className="kp-schedule-main">
@@ -119,14 +127,15 @@ function ScheduleLine({ row, canWrite, current, onOpen }: {
         </span>
       </div>
       <${ScheduleBadge} label=${scheduleStatus(row.status)} />
-      ${canWrite && waiting && html`
+      ${canWrite && changes.cancel && html`
         <span className="kp-schedule-actions">
-          ${editable && html`
-            <button type="button" className="btn-ghost" disabled=${blocked}
+          ${changes.edit && html`
+            <button type="button" className="btn-ghost" disabled=${blocked} aria-label=${`${title} 수정`}
               onClick=${() => onOpen({ kind: 'edit', row })}>수정</button>
           `}
-          <button type="button" className="btn-ghost" disabled=${blocked}
-            onClick=${() => onOpen({ kind: 'cancel', row })}>취소</button>
+          <button type="button" className="btn-ghost wk-schedule-destructive" disabled=${blocked}
+            aria-label=${`${title} 예약 취소`}
+            onClick=${() => onOpen({ kind: 'cancel', row })}>예약 취소</button>
         </span>
       `}
     </li>
@@ -242,9 +251,11 @@ export function KeeperSchedulesCard({ keeperName }: { readonly keeperName: strin
         <div className="kp-pill-row">
           ${count !== null && html`<span className="kp-pill">활성 ${count}건</span>`}
           ${canRead && html`<${RefreshButton} label="예약 새로고침" onRefresh=${() => loadSchedulePage(url, 'manual')} />`}
-          <button type="button" className="btn-ghost" onClick=${() => navigate(scheduleHistoryRoute(keeperName))}>
-            전체 이력
-          </button>
+          ${canRead && html`
+            <button type="button" className="btn-ghost" onClick=${() => navigate(scheduleHistoryRoute(keeperName))}>
+              전체 이력
+            </button>
+          `}
           ${canWrite && html`
             <button type="button" className="btn-primary" onClick=${() => open({ kind: 'create' })}>새 예약</button>
           `}
@@ -253,6 +264,11 @@ export function KeeperSchedulesCard({ keeperName }: { readonly keeperName: strin
       ${canRead
         ? html`<${ScheduleList} page=${page} canWrite=${canWrite} onOpen=${open} />`
         : html`<div className="kp-empty" role="status">예약 조회는 워크스페이스 멤버 로그인 후 사용할 수 있습니다.</div>`}
+      ${canRead && !canWrite && html`
+        <div className="kp-roster-sub" role="note" data-testid="keeper-schedules-read-only">
+          ${scheduleReadOnlyNotice(isSharedWorkspaceReadOnly(session))}
+        </div>
+      `}
       ${editing !== null && html`
         <${ScheduleActionDialog}
           key=${editing.dialog.kind + ':' + ('row' in editing.dialog ? scheduleKey(editing.dialog.row) : '')}

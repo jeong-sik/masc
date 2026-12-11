@@ -10,7 +10,9 @@ import { WORK_READ_COALESCE_MS } from '../../config/constants'
 import { html } from '../../lib/html'
 import { err, ok } from '../../lib/result'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
-import { extractObserverTopics, observerFrame, resetObserverStateForTests, type ObserverFrame } from '../../core/observer'
+import {
+  extractObserverTopics, markStreamGap, observerFrame, resetObserverStateForTests, type ObserverFrame,
+} from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { apiGet, apiMutate } from '../../core/transport'
 import { currentRoute, resetRouterForTests } from '../../routes/router'
@@ -205,7 +207,7 @@ describe('Keeper schedules card', () => {
     const view = renderCard()
     await waitFor(() => expect(titles(view.container)).toEqual(['Morning brief']))
 
-    fireEvent.click(button(view.container, '취소'))
+    fireEvent.click(button(view.container, '예약 취소'))
     fireEvent.change(field('reason'), { target: { value: 'No longer needed.' } })
     // Someone else edited the schedule first: the ledger refuses, and the list reads the new instance.
     answerPage(listing([wake('morning-brief', 'Morning brief', { schedule_instance_id: 'edited-instance' })]))
@@ -223,8 +225,8 @@ describe('Keeper schedules card', () => {
     await waitFor(() => expect(pagesAsked()).toEqual([PAGE, PAGE]))
 
     fireEvent.click(button(document.body, '닫기'))
-    await waitFor(() => expect(button(view.container, '취소').disabled).toBe(false))
-    fireEvent.click(button(view.container, '취소'))
+    await waitFor(() => expect(button(view.container, '예약 취소').disabled).toBe(false))
+    fireEvent.click(button(view.container, '예약 취소'))
     fireEvent.change(field('reason'), { target: { value: 'No longer needed.' } })
     answerPage(listing([]))
     vi.mocked(apiMutate).mockResolvedValue(ok({ ok: true, data: {} }) as never)
@@ -275,13 +277,16 @@ describe('Keeper schedules card', () => {
     const view = renderCard()
     await waitFor(() => expect(titles(view.container)).toHaveLength(6))
 
-    expect(changes(view.container, 'waiting')).toEqual(['수정', '취소'])
-    expect(changes(view.container, 'reached')).toEqual(['수정', '취소'])
-    expect(changes(view.container, 'unread')).toEqual(['취소'])
+    expect(changes(view.container, 'waiting')).toEqual(['수정', '예약 취소'])
+    expect(changes(view.container, 'reached')).toEqual(['수정', '예약 취소'])
+    expect(changes(view.container, 'unread')).toEqual(['예약 취소'])
     expect(changes(view.container, 'delivering')).toEqual([])
     expect(changes(view.container, 'unknown')).toEqual([])
     const unnamed = [...view.container.querySelectorAll<HTMLButtonElement>('[data-schedule-id="no-instance"] button')]
-    expect(unnamed.map((node) => [node.textContent?.trim(), node.disabled])).toEqual([['수정', true], ['취소', true]])
+    expect(unnamed.map((node) => [node.textContent?.trim(), node.disabled])).toEqual([['수정', true], ['예약 취소', true]])
+    // Every row has the same two buttons, so each one names its schedule.
+    expect([...view.container.querySelectorAll('[data-schedule-id="waiting"] button')].map((node) => node.getAttribute('aria-label')))
+      .toEqual(['Waiting 수정', 'Waiting 예약 취소'])
   })
 
   it('leaves no dialog waiting on a write that outlives its session', async () => {
@@ -289,7 +294,7 @@ describe('Keeper schedules card', () => {
     const view = renderCard()
     await waitFor(() => expect(titles(view.container)).toEqual(['Morning brief']))
 
-    fireEvent.click(button(view.container, '취소'))
+    fireEvent.click(button(view.container, '예약 취소'))
     fireEvent.change(field('reason'), { target: { value: 'No longer needed.' } })
     let answer!: (reply: unknown) => void
     vi.mocked(apiMutate).mockReturnValue(new Promise((resolve) => { answer = resolve }) as never)
@@ -334,6 +339,17 @@ describe('Keeper schedules card', () => {
     announce(scheduleChanged)
     await waitFor(() => expect(titles(view.container)).toEqual(['Morning brief', 'Inbox sweep']), afterReadWindow)
     expect(pagesAsked()).toEqual([PAGE, PAGE])
+  })
+
+  it('reads again when the stream says it skipped events, however fresh the last read is', async () => {
+    answerPage(listing([wake('s-1', 'Morning brief')]))
+    const view = renderCard()
+    await waitFor(() => expect(titles(view.container)).toEqual(['Morning brief']))
+
+    // The announcement of this change is among the events the stream skipped.
+    answerPage(listing([wake('s-1', 'Morning brief'), wake('s-2', 'Inbox sweep')]))
+    act(() => { markStreamGap('observer_resync_required') })
+    await waitFor(() => expect(titles(view.container)).toEqual(['Morning brief', 'Inbox sweep']), afterReadWindow)
   })
 
   it('reads at most once per window through a burst of queue changes of other Keepers', async () => {
@@ -383,7 +399,7 @@ describe('Keeper schedules card', () => {
     announce(scheduleChanged)
     await waitFor(() => expect(kept()).toBe('마지막 조회 · 갱신 실패: ledger offline'), afterReadWindow)
     expect(titles(view.container)).toEqual(['Morning brief'])
-    expect([button(view.container, '수정').disabled, button(view.container, '취소').disabled]).toEqual([true, true])
+    expect([button(view.container, '수정').disabled, button(view.container, '예약 취소').disabled]).toEqual([true, true])
     // The failure stands until something new happens: it is not a reason to ask again.
     const asked = pagesAsked().length
     await pastOneReadWindow()
@@ -392,7 +408,7 @@ describe('Keeper schedules card', () => {
     answerPage(listing([wake('morning-brief', 'Morning brief')]))
     fireEvent.click(button(view.container, '예약 새로고침'))
     await waitFor(() => expect(kept()).toBeUndefined())
-    expect([button(view.container, '수정').disabled, button(view.container, '취소').disabled]).toEqual([false, false])
+    expect([button(view.container, '수정').disabled, button(view.container, '예약 취소').disabled]).toEqual([false, false])
   })
 
   it('sends nothing and offers no change to a session that is not a member', () => {
@@ -400,6 +416,18 @@ describe('Keeper schedules card', () => {
     const view = renderCard()
     expect(apiGet).not.toHaveBeenCalled()
     expect(view.container.textContent).toContain('예약 조회는 워크스페이스 멤버 로그인 후 사용할 수 있습니다.')
-    expect([...view.container.querySelectorAll('button')].map((node) => node.textContent?.trim())).toEqual(['전체 이력'])
+    expect(view.container.querySelectorAll('button')).toHaveLength(0)
+  })
+
+  it('tells a session that reads but cannot write why it offers no change', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker', contentAccess: 'shared_read_only' })
+    answerPage(listing([wake('s-1', 'Morning brief')]))
+    const view = renderCard()
+    await waitFor(() => expect(titles(view.container)).toEqual(['Morning brief']))
+
+    expect(view.container.querySelector('[data-testid="keeper-schedules-read-only"]')?.textContent?.trim())
+      .toBe('이 서버에서는 예약을 추가·수정·취소할 수 없습니다.')
+    expect(changes(view.container, 's-1')).toEqual([])
+    expect([...view.container.querySelectorAll('button')].map((node) => node.textContent?.trim())).not.toContain('새 예약')
   })
 })

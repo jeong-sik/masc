@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
-import { act, cleanup, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { h } from '../../lib/html'
 import { afterEach, expect, it, vi } from 'vitest'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { observerConnected, resetObserverStateForTests, startObserverStream } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
-import { resetRouterForTests } from '../../routes/router'
+import { navigate, resetRouterForTests } from '../../routes/router'
 import { scheduleHistoryRoute } from '../../routes/work-tasks-view'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { WorkWorkspace } from './index'
@@ -147,11 +147,10 @@ it('keeps a read still running when the tab opens and leaves a later failure vis
   expect(reads).toBe(1)
 })
 
-// The Keeper Config card links here for the schedules it does not list: the
-// finished and cancelled ones of that Keeper.
-it("lists a Keeper's whole schedule history when the route names it", async () => {
+/** Opens Work > Tasks on [route] with an empty schedule ledger; `pages` collects the schedule pages asked for. */
+async function openScheduleScreen(route: string) {
   tab.open()
-  resetRouterForTests(scheduleHistoryRoute('acme-clerk'))
+  resetRouterForTests(route)
   authSession.value = makeSignedInSession({ role: 'worker', workspaceId: 'first' })
   const pages: string[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
@@ -166,11 +165,37 @@ it("lists a Keeper's whole schedule history when the route names it", async () =
   void startObserverStream()
   await waitFor(() => expect(observerConnected.peek()).toBe(true))
   const view = render(h(WorkWorkspace, { subroute: 'tasks', onNavigate: vi.fn(), onInspect: vi.fn() }))
+  const pressed = () => [...view.container.querySelectorAll('.wk-chip[aria-pressed="true"]')].map((node) => node.textContent?.trim())
+  const keeper = () => view.container.querySelector<HTMLSelectElement>('.wk-schedule-keeper')?.value
+  return { view, pages, pressed, keeper }
+}
+
+// The Keeper Config card links here for the schedules it does not list: the
+// finished and cancelled ones of that Keeper.
+it("lists a Keeper's whole schedule history when the route names it", async () => {
+  const { pages, pressed, keeper } = await openScheduleScreen(scheduleHistoryRoute('acme-clerk'))
 
   await waitFor(() => expect(pages).toContain(schedulePagePath(false, 'acme-clerk')))
   expect(new Set(pages)).toEqual(new Set(['/api/v1/dashboard/scheduled-automation?active_only=false&payload_target=keeper%3Aacme-clerk']))
-  await waitFor(() => expect(view.container.querySelector<HTMLSelectElement>('.wk-schedule-keeper')?.value).toBe('acme-clerk'))
-  const pressed = [...view.container.querySelectorAll('.wk-chip[aria-pressed="true"]')].map((node) => node.textContent?.trim())
-  expect(pressed).toContain('전체 이력')
-  expect(pressed).not.toContain('활성만')
+  await waitFor(() => expect(keeper()).toBe('acme-clerk'))
+  expect(pressed()).toContain('전체 이력')
+  expect(pressed()).not.toContain('활성만')
+})
+
+it('starts from the scope its route names again when the route comes back to it', async () => {
+  const { view, pressed, keeper } = await openScheduleScreen(scheduleHistoryRoute('acme-clerk'))
+  await waitFor(() => expect(pressed()).toContain('전체 이력'))
+
+  // The tab's own choice under this route.
+  const activeOnly = [...view.container.querySelectorAll<HTMLButtonElement>('.wk-chip')].find((node) => node.textContent?.trim() === '활성만')
+  if (!activeOnly) throw new Error('no chip labelled 활성만')
+  fireEvent.click(activeOnly)
+  await waitFor(() => expect(pressed()).toContain('활성만'))
+
+  act(() => { navigate('/work/tasks?view=schedules') })
+  await waitFor(() => expect(keeper()).toBe(''))
+  act(() => { navigate(scheduleHistoryRoute('acme-clerk')) })
+  await waitFor(() => expect(keeper()).toBe('acme-clerk'))
+  expect(pressed()).toContain('전체 이력')
+  expect(pressed()).not.toContain('활성만')
 })

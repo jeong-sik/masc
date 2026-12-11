@@ -47,6 +47,25 @@ export async function writeSchedule(
   })
 }
 
+/**
+ * The changes a writer may ask for on a row. Only a schedule still waiting for
+ * its time can be changed. An edit also needs the definition read whole: an
+ * edit sends only the fields the dialog shows and the server rebuilds the
+ * schedule from them, so editing a row whose definition did not read would
+ * drop the rest of it.
+ */
+export function scheduleRowChanges(row: ScheduleRow): { readonly edit: boolean; readonly cancel: boolean } {
+  const waiting = row.status === 'scheduled' || row.status === 'due'
+  return { edit: waiting && row.definition !== null, cancel: waiting }
+}
+
+/** Why a session that reads schedules is offered no change. */
+export function scheduleReadOnlyNotice(sharedReadOnly: boolean): string {
+  return sharedReadOnly
+    ? '이 서버에서는 예약을 추가·수정·취소할 수 없습니다.'
+    : '워크스페이스 구성원(Admin/Worker)만 예약 자동화를 추가·수정·취소할 수 있습니다.'
+}
+
 /** What to tell the person after a write went through. */
 export function scheduleWriteNotice(kind: ScheduleWriteKind): string {
   return kind === 'create' ? '새 예약을 등록했습니다.'

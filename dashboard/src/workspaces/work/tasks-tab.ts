@@ -73,7 +73,7 @@ import { ScheduleActionDialog, type ScheduleDialog } from './schedule-editor'
 import {
   keeperQueueTopic, loadSchedulePage, schedulePageKey, scheduleReadTopics, scheduleTopics, SCHEDULE_READ_TTL_MS,
 } from './schedule-read'
-import { scheduleWriteNotice, writeSchedule } from './schedule-write'
+import { scheduleReadOnlyNotice, scheduleRowChanges, scheduleWriteNotice, writeSchedule } from './schedule-write'
 import {
   decodeScheduleDetail, isTerminalSchedule, runStatus, scheduleDate, scheduleDetailPath,
   scheduleKey, schedulePagePath, scheduleStatus,
@@ -239,6 +239,9 @@ export function TasksTab(props: TasksTabProps) {
   const scopeOwner = `${epoch}:${routedScope.activeOnly ? 'active' : 'history'}:${routedScope.keeper}`
   const startingScope = { owner: scopeOwner, ...routedScope, cursors: [null] as readonly (string | null)[] }
   const [scheduleScope, setScheduleScope] = useState(startingScope)
+  // What the tab chose under an earlier owner is dropped here, so it does not
+  // come back when the route returns to that owner.
+  if (scheduleScope.owner !== scopeOwner) setScheduleScope(startingScope)
   const scope = scheduleScope.owner === scopeOwner ? scheduleScope : startingScope
   const { activeOnly: schedulesActiveOnly, keeper: scheduleKeeper, cursors: scheduleCursors } = scope
   const scheduleCursor = scheduleCursors.at(-1) ?? null
@@ -1266,8 +1269,8 @@ export function TasksTab(props: TasksTabProps) {
   const scheduleViewRow = scheduleDetailCurrent ? scheduleDetail?.request ?? selectedSchedule : selectedSchedule
   const scheduleActions = scheduleViewRow && (canWriteSchedules || canPruneSchedules) && html`
     <div className="wk-actions wk-schedule-actions">
-      ${canWriteSchedules && (scheduleViewRow.status === 'scheduled' || scheduleViewRow.status === 'due') && html`
-        ${scheduleViewRow.definition !== null && html`
+      ${canWriteSchedules && scheduleRowChanges(scheduleViewRow).cancel && html`
+        ${scheduleRowChanges(scheduleViewRow).edit && html`
           <button type="button" className="btn-ghost"
             disabled=${busyAction !== null || !schedulesCurrent || scheduleViewRow.scheduleInstanceId === null}
             onClick=${() => openScheduleDialog({ kind: 'edit', row: scheduleViewRow })}>수정</button>
@@ -1309,9 +1312,7 @@ export function TasksTab(props: TasksTabProps) {
               </div>
               <${SchedulePayload} row=${scheduleViewRow} panelRef=${schedulePayloadRef} />
             </div>
-            ${!canWriteSchedules && html`<div className="wk-notice wk-notice--info" data-testid="schedule-mode-notice" role="status">${sharedReadOnly
-              ? '이 서버에서는 예약을 추가·수정·취소할 수 없습니다.'
-              : '워크스페이스 구성원(Admin/Worker)만 예약 자동화를 추가·수정·취소할 수 있습니다.'}</div>`}
+            ${!canWriteSchedules && html`<div className="wk-notice wk-notice--info" data-testid="schedule-mode-notice" role="status">${scheduleReadOnlyNotice(sharedReadOnly)}</div>`}
           </div>
         `
       : null

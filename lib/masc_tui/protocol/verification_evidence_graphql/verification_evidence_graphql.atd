@@ -15,6 +15,11 @@
    [Code_read_error] and [Code_storage_failed]. An item whose reference did not
    parse is [VerificationEvidenceInvalidReference], which has no reference. *)
 
+type authority_kind = [
+  | Authority_system_llm_agent <json name="SYSTEM_LLM_AGENT">
+  | Authority_human_operator <json name="HUMAN_OPERATOR">
+] <ocaml repr="classic">
+
 type unreadable_code = [
   | Code_missing <json name="MISSING">
   | Code_not_regular_file <json name="NOT_REGULAR_FILE">
@@ -88,7 +93,7 @@ type evidence = {
   task_id <json name="taskId"> : string;
   verification_id <json name="verificationId"> : string;
   producer : string nullable;
-  authority_kind <json name="authorityKind"> : string;
+  authority_kind <json name="authorityKind"> : authority_kind;
   authority_actor <json name="authorityActor"> : string;
   access : evidence_access;
 }

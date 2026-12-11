@@ -5176,11 +5176,11 @@ let verification_evidence_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (i : Workspace_verification_operator_evidence.inspection) ->
             i.producer)
-      ; Schema.field "authorityKind"
-          ~typ:(Schema.non_null Schema.string)
+      ; Schema.io_field "authorityKind"
+          ~typ:(Schema.non_null completion_authority_kind_typ)
           ~args:Arg.[]
           ~resolve:(fun _ (i : Workspace_verification_operator_evidence.inspection) ->
-            i.authority_kind)
+            authority_kind_of_stored_string i.authority_kind)
       ; Schema.field "authorityActor"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]

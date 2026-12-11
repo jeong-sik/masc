@@ -2904,7 +2904,12 @@ let decode_verification_evidence json =
     { task_id
     ; verification_id
     ; producer = evidence_optional_text evidence.producer
-    ; authority_kind = evidence.authority_kind
+    ; authority_kind =
+        (match evidence.authority_kind with
+         | Verification_evidence_graphql_t.Authority_system_llm_agent ->
+           "system_llm_agent"
+         | Verification_evidence_graphql_t.Authority_human_operator ->
+           "human_operator")
     ; authority_actor = evidence.authority_actor
     ; available
     ; unavailable_reason

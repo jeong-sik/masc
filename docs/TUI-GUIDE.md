@@ -300,8 +300,7 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
      harness overrule modal (auto-fills a linked 64-hex `notes_hash` and places
      the cursor on `reason`, or warns if no valid verdict is linked). Inside
      **Verification Dive**, press `v` to switch between **Evidence**
-     (`GET /api/v1/verification/evidence`, with explicit `CanAdmin` notice on
-     401/403), **Summary** (GraphQL `Query.verificationSummary`), **Specs**
+     (GraphQL `Query.verificationEvidence`, which needs `CanAdmin`), **Summary** (GraphQL `Query.verificationSummary`), **Specs**
      (GraphQL `Query.verificationSpecs`), and **TLC Results**
      (GraphQL `Query.verificationTlcResults`).
 2. **Tasks**: workspace task backlog (`Space` cycles the status chip

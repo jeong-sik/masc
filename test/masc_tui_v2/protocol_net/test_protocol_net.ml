@@ -7819,7 +7819,7 @@ let test_wave3_live_wire_codecs () =
                 "taskId": "task-1",
                 "verificationId": "verif-1",
                 "producer": "alpha",
-                "authorityKind": "operator",
+                "authorityKind": "HUMAN_OPERATOR",
                 "authorityActor": "admin",
                 "access": {
                   "__typename": "VerificationEvidenceAvailable",
@@ -7873,7 +7873,7 @@ let test_wave3_live_wire_codecs () =
          (parse_json
             {|{ "data": { "verificationEvidence": {
                 "taskId": "task-1", "verificationId": "verif-1", "producer": null,
-                "authorityKind": "operator", "authorityActor": "admin",
+                "authorityKind": "HUMAN_OPERATOR", "authorityActor": "admin",
                 "access": { "__typename": "VerificationEvidenceUnavailable",
                             "reason": "request verif-1 was not found" }
             } } }|}))
@@ -8273,13 +8273,13 @@ let test_wave3_live_wire_codecs () =
     (expect_err "decode_verification_evidence stored body without a digest rejected"
        (Wire_work.decode_verification_evidence
           (parse_json
-             {|{ "data": { "verificationEvidence": { "taskId": "t1", "verificationId": "v1", "producer": null, "authorityKind": "operator", "authorityActor": "admin", "access": { "__typename": "VerificationEvidenceAvailable", "items": [{ "__typename": "VerificationEvidenceStoredBody", "reference": "long.log", "bytes": 3 }] } } } }|}))
+             {|{ "data": { "verificationEvidence": { "taskId": "t1", "verificationId": "v1", "producer": null, "authorityKind": "HUMAN_OPERATOR", "authorityActor": "admin", "access": { "__typename": "VerificationEvidenceAvailable", "items": [{ "__typename": "VerificationEvidenceStoredBody", "reference": "long.log", "bytes": 3 }] } } } }|}))
       : string);
   ignore
     (expect_err "decode_verification_evidence unknown item type rejected"
        (Wire_work.decode_verification_evidence
           (parse_json
-             {|{ "data": { "verificationEvidence": { "taskId": "t1", "verificationId": "v1", "producer": null, "authorityKind": "operator", "authorityActor": "admin", "access": { "__typename": "VerificationEvidenceAvailable", "items": [{ "__typename": "VerificationEvidenceMystery" }] } } } }|}))
+             {|{ "data": { "verificationEvidence": { "taskId": "t1", "verificationId": "v1", "producer": null, "authorityKind": "HUMAN_OPERATOR", "authorityActor": "admin", "access": { "__typename": "VerificationEvidenceAvailable", "items": [{ "__typename": "VerificationEvidenceMystery" }] } } } }|}))
       : string);
   ignore
     (expect_err "decode_verification_evidence GraphQL error surfaces"

@@ -2791,7 +2791,7 @@ type VerificationEvidence {
   taskId: String!
   verificationId: String!
   producer: String
-  authorityKind: String!
+  authorityKind: CompletionAuthorityKind!
   authorityActor: String!
   access: VerificationEvidenceAccess!
 }

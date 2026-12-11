@@ -106,8 +106,13 @@ the changed connection.
 
 ## Two cables
 
-Save this patch under `<resolved-config-root>/patches/`. Set `receiver` to
-the Keeper that should wake for a verified receipt.
+In the Patchbay rack, select the Webhook Add-on’s `received` output, then
+the recipient Keeper’s inbox. For outbound delivery, select the Task
+submission output, then the installation’s `send` action and save the patch.
+Connecting an action requires operator authority.
+
+The same connections can be saved under `<resolved-config-root>/patches/`
+as TOML. Replace `receiver` with the Keeper that should wake.
 
 ```toml
 [patch]

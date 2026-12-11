@@ -173,20 +173,42 @@ released_on = 2026-12-11
         key.chmod(0o600)
         voices = self.root / "panel.toml"
         voices.write_text('[voices]\nguest = "guest-voice"\n')
-        self.launch(("--elevenlabs-key-file", str(key), "--elevenlabs-voice-id", "host-voice",
-                     "--panel-voices", str(voices)))
+        options = ("--elevenlabs-key-file", str(key), "--elevenlabs-voice-id", "host-voice",
+                   "--panel-voices", str(voices))
+        self.launch(options)
         self.assertEqual(self.call("radio_panel"), {"keepers": ["guest"]})
         plan = self.plan(request="panel")
-        plan["tracks"][1]["intro"] = [{"text": "welcome back"}, {"text": "after the first song", "speaker": "unknown"}]
+        plan["tracks"][1]["intro"] = "welcome back"
+        draft = {"title": plan["title"], "tracks": plan["tracks"], "guests": ["guest"], "closing": plan["closing"]}
+        saved = self.call("radio_panel_plan", {"request_id": "panel", "plan": draft})
+        self.assertEqual(saved["phase"], "preparing_panel")
+        invite = {"speaker": "guest", "operation_id": "first-guest-call"}
+        self.call("radio_panel_plan", {"request_id": "panel", "invite": invite})
+        self.call("radio_panel_plan", {"request_id": "cancelled", "plan": draft})
+        self.call("radio_panel_plan", {"request_id": "cancelled", "invite": {**invite, "operation_id": "late-guest"}})
+        self.assertEqual(self.call("radio_control", {"request_id": "cancelled", "command": "stop"})["phase"], "stopped")
+        self.close()
+        self.launch(options)
+        resumed = self.call("radio_panel_plan", {"operation_id": "first-guest-call"})
+        self.assertEqual((resumed["request_id"], resumed["invites"], resumed["phase"]),
+                         ("panel", [invite], "preparing_panel"))
+        self.assertEqual(self.call("radio_panel_plan", {"operation_id": "late-guest"})["phase"], "stopped")
+        self.assertEqual(self.call("radio_start", {**plan, "request_id": "cancelled"})["phase"], "stopped")
+        reply = {**invite, "text": "after the first song", "message_id": "guest-message"}
+        plan["tracks"][1]["panel"] = [{**reply, "speaker": "unknown"}]
         self.call("radio_start", plan, error="panel_voice_missing")
-        self.assertEqual(self.call("radio_status", {"request_id": "panel"})["phase"], "not_found")
-        plan["tracks"][1]["intro"][1]["speaker"] = "guest"
+        plan["tracks"][1]["panel"] = [{**reply, "operation_id": "late-guest"}]
+        self.call("radio_start", plan, error="panel_invite_missing")
+        self.assertEqual(self.call("radio_status", {"request_id": "panel"})["phase"], "preparing_panel")
+        self.assertEqual(self.events(), [])
+        plan["tracks"][1]["panel"] = [reply]
         self.call("radio_start", plan)
         completed = self.wait_for(lambda status: status["phase"] == "completed")
         self.assertEqual(completed["played"], 6)
         self.assertEqual(self.events()[3:9], ["end one", "begin welcome back", "end welcome back",
                                             "begin guest-voice: after the first song",
                                             "end guest-voice: after the first song", "begin two"])
+        self.assertEqual(self.call("radio_start", plan), completed)
 
     def test_sequenced_show_and_idempotency(self):
         self.assertEqual([item["track_id"] for item in self.call("radio_catalog", {"genre": "ROCK"})["tracks"]],

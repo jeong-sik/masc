@@ -30,16 +30,26 @@ def closed(properties, required=()):
 TEXT = {"type": "string", "minLength": 1}
 INDEX = {"type": "integer", "minimum": 0}
 REQUEST = {"request_id": TEXT}
-ANNOUNCEMENT = {"oneOf": [TEXT, {"type": "array", "minItems": 1, "items":
-                                 closed({"text": TEXT, "speaker": TEXT}, ("text",))}]}
+TRACK_SELECTION = {"intro": TEXT, "track_id": TEXT, "url": TEXT}
+INVITE = {"speaker": TEXT, "operation_id": TEXT}
+PANEL = {"type": "array", "minItems": 1,
+         "items": closed({"text": TEXT, **INVITE, "message_id": TEXT}, ("text", "speaker", "operation_id", "message_id"))}
 TOOLS = {
     "radio_catalog": ("List operator-listed tracks and their sources, newest release dates first. Filter by song/artist or exact genre and page with next_offset.",
                       closed({"query": TEXT, "genre": TEXT, "offset": INDEX}), True),
     "radio_panel": ("List the Keeper names with configured guest voices for the Radio DJ show.", closed({}), True),
-    "radio_start": ("Accept a personal show. Supply intro and either track_id or a listener-supplied track URL for YouTube, Apple Music, or paired Spotify Soloist. An intro or closing can be plain DJ text or an ordered list of announcements with text and an optional speaker from radio_panel. Use a separate show for Spotify and browser players. Share listener_url when returned so the listener can play in the visible browser. Use the wake occurrence ID for scheduled shows. Check radio_status for playback.",
+    "radio_panel_plan": ("Prepare or restore a durable episode while inviting panel Keepers. Supply request_id and plan to save the episode, then request_id and invite to record each delegation. Read by request_id or delegation operation_id, or omit arguments for the latest pending panel.",
+                         closed({**REQUEST, "operation_id": TEXT, "invite": closed(INVITE, tuple(INVITE)),
+                                 "plan": closed({"title": TEXT, "closing": TEXT,
+                                                 "tracks": {"type": "array", "minItems": 1,
+                                                            "items": closed(TRACK_SELECTION, ("intro",))},
+                                                 "guests": {"type": "array", "minItems": 1, "items": TEXT}},
+                                                ("title", "tracks", "guests"))}), False),
+    "radio_start": ("Accept a personal show. Supply intro and either track_id or an exact track URL. Each track can include a panel of replies between its DJ intro and the song. Use closing_panel for guests before the DJ closing. Each guest uses a recorded radio_panel_plan invite and the original Keeper reply's message ID and text. Use a separate show for Spotify and browser players. Share listener_url when returned so the listener can play in the visible browser. Use the wake occurrence ID for scheduled shows. Check radio_status for playback.",
                     closed({**REQUEST, "title": TEXT, "tracks": {
-                        "type": "array", "minItems": 1, "items": closed({"intro": ANNOUNCEMENT, "track_id": TEXT, "url": TEXT}, ("intro",))},
-                        "closing": ANNOUNCEMENT}, ("request_id", "title", "tracks")), False),
+                        "type": "array", "minItems": 1,
+                        "items": closed({**TRACK_SELECTION, "panel": PANEL}, ("intro",))},
+                        "closing": TEXT, "closing_panel": PANEL}, ("request_id", "title", "tracks")), False),
     "radio_status": ("Read the latest show or its exact request ID. not_found means the ID has no receipt. accepted means queued locally. completed means all segments played or were explicitly skipped. See played, skipped, track_id and segment_index.",
                      closed(REQUEST), True),
     "radio_control": ("Stop the named show, or skip its currently playing song. Skip requires the exact segment_index from radio_status. Check status for settlement.",
@@ -103,6 +113,8 @@ class Worker:
             case "radio_panel":
                 fields(args, ())
                 return {"keepers": sorted(self.radio.panel)}
+            case "radio_panel_plan":
+                return self.radio.panel_plan(args)
             case "radio_start":
                 return self.radio.start(args)
             case "radio_status":

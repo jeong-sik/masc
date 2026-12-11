@@ -6,6 +6,7 @@ import asyncio
 from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
+import json
 import os
 from pathlib import Path
 import shutil
@@ -127,6 +128,7 @@ class Catalog:
 
 
 class Phase(StrEnum):
+    PREPARING_PANEL = "preparing_panel"
     ACCEPTED = "accepted"
     AWAITING_LISTENER = "awaiting_listener"
     PLAYING = "playing"
@@ -147,6 +149,12 @@ def playable_url(value):
     if source.provider is Provider.SPOTIFY and source.spotify_track_uri is None:
         raise InvalidInput("Supply an individual Spotify track link or use radio_link")
     return source
+
+
+def track_selection(entry):
+    if ("track_id" in entry) == ("url" in entry):
+        raise InvalidInput("Each segment needs exactly one of track_id or url")
+    return text(entry["track_id"], "track_id", 128) if "track_id" in entry else playable_url(entry["url"])
 
 
 @dataclass(frozen=True)
@@ -176,16 +184,15 @@ def panel_voices(config: bytes | None, voice: str | ElevenLabsVoice | None):
             for name, voice_id in object_value(panel, "voices").items()}
 
 
-def announcement(value, name):
-    if isinstance(value, str):
-        return [Speech(text(value, name))]
+def guest_announcements(value):
     if not isinstance(value, list) or not value:
-        raise InvalidInput(f"{name} must be text or an ordered list of announcements")
+        raise InvalidInput("A panel must contain an ordered list of guest announcements")
     speeches = []
     for entry in value:
-        fields(entry, ("text",), ("speaker",))
-        speaker = text(entry["speaker"], "speaker") if "speaker" in entry else None
-        speeches.append(Speech(text(entry["text"], "text"), speaker))
+        fields(entry, ("text", "speaker", "operation_id", "message_id"))
+        text(entry["operation_id"], "operation_id", 128)
+        text(entry["message_id"], "message_id", 128)
+        speeches.append(Speech(text(entry["text"], "text"), text(entry["speaker"], "speaker")))
     return speeches
 
 
@@ -259,6 +266,17 @@ class Receipts:
                 segment_index INTEGER, segment_kind TEXT, track_id TEXT, error TEXT
             )
         """)
+        self.db.execute("""
+            CREATE TABLE IF NOT EXISTS panel_drafts (
+                request_id TEXT PRIMARY KEY, plan TEXT NOT NULL, cancelled INTEGER NOT NULL DEFAULT 0
+            )
+        """)
+        self.db.execute("""
+            CREATE TABLE IF NOT EXISTS panel_invites (
+                operation_id TEXT PRIMARY KEY, request_id TEXT NOT NULL, speaker TEXT NOT NULL,
+                UNIQUE(request_id, speaker)
+            )
+        """)
         self.db.execute("UPDATE shows SET phase = ?, error = ?, updated_at = ? WHERE phase IN (?, ?, ?)",
                         (Phase.INTERRUPTED, "worker_restarted", time.time(),
                          Phase.ACCEPTED, Phase.PLAYING, Phase.AWAITING_LISTENER))
@@ -267,6 +285,42 @@ class Receipts:
         if request_id is None:
             return self.db.execute("SELECT * FROM shows ORDER BY rowid DESC LIMIT 1").fetchone()
         return self.db.execute("SELECT * FROM shows WHERE request_id = ?", (request_id,)).fetchone()
+
+    def panel_draft(self, request_id=None, *, operation_id=None):
+        if operation_id is not None:
+            row = self.db.execute("""SELECT d.* FROM panel_invites i JOIN panel_drafts d USING (request_id)
+                                     WHERE i.operation_id = ?""", (operation_id,)).fetchone()
+        elif request_id is not None:
+            row = self.db.execute("SELECT * FROM panel_drafts WHERE request_id = ?", (request_id,)).fetchone()
+        else:
+            row = self.db.execute("""SELECT * FROM panel_drafts d WHERE d.cancelled = 0
+                                     AND NOT EXISTS (SELECT 1 FROM shows s WHERE s.request_id = d.request_id)
+                                     ORDER BY d.rowid DESC LIMIT 1""").fetchone()
+        if row is None:
+            return None
+        request_id = row["request_id"]
+        invites = self.db.execute("SELECT speaker, operation_id FROM panel_invites WHERE request_id = ? ORDER BY rowid",
+                                  (request_id,))
+        return {"request_id": request_id, "plan": json.loads(row["plan"]),
+                "phase": Phase.STOPPED if row["cancelled"] else Phase.PREPARING_PANEL,
+                "invites": [dict(invite) for invite in invites]}
+
+    def prepare_panel(self, request_id, plan):
+        previous = self.panel_draft(request_id)
+        if previous is None:
+            self.db.execute("INSERT INTO panel_drafts (request_id, plan) VALUES (?, ?)", (request_id, json.dumps(plan)))
+        elif previous["plan"] != plan:
+            raise Refusal("request_conflict", "This request ID already names another panel plan")
+
+    def bind_panel_invite(self, request_id, speaker, operation_id):
+        self.db.execute("INSERT OR IGNORE INTO panel_invites VALUES (?, ?, ?)", (operation_id, request_id, speaker))
+        bound = self.db.execute("SELECT request_id, speaker FROM panel_invites WHERE operation_id = ?",
+                               (operation_id,)).fetchone()
+        if bound is None or tuple(bound) != (request_id, speaker):
+            raise Refusal("panel_invite_conflict", "The guest or operation is already assigned to a panel invite")
+
+    def cancel_panel(self, request_id):
+        self.db.execute("UPDATE panel_drafts SET cancelled = 1 WHERE request_id = ?", (request_id,))
 
     def accept(self, request_id, digest, title, count):
         self.db.execute("""INSERT INTO shows (request_id, plan_digest, title, segments_total, phase, updated_at)
@@ -319,6 +373,9 @@ class Radio:
         row = self.receipts.get(request_id)
         if row is None:
             if request_id is not None:
+                draft = self.receipts.panel_draft(request_id)
+                if draft is not None:
+                    return {"phase": draft["phase"], "request_id": request_id}
                 return {"phase": "not_found", "request_id": request_id}
             return {"phase": "idle"}
         result = dict(row)
@@ -329,25 +386,81 @@ class Radio:
             result["listener_url"] = active.listener_url
         return result
 
+    def panel_plan(self, args):
+        if self.receipts_unavailable:
+            raise Refusal("receipt_unavailable", "Recover the playback receipt before preparing a panel")
+        fields(args, (), ("request_id", "operation_id", "plan", "invite"))
+        if "operation_id" in args:
+            fields(args, ("operation_id",))
+            draft = self.receipts.panel_draft(operation_id=text(args["operation_id"], "operation_id", 128))
+        elif "request_id" in args:
+            request_id = text(args["request_id"], "request_id", 128)
+            if "plan" in args:
+                fields(args, ("request_id", "plan"))
+                plan = fields(args["plan"], ("title", "tracks", "guests"), ("closing",))
+                text(plan["title"], "title", 180)
+                if "closing" in plan:
+                    text(plan["closing"], "closing")
+                if not isinstance(plan["tracks"], list) or not plan["tracks"]:
+                    raise InvalidInput("Choose at least one track for the panel plan")
+                for entry in plan["tracks"]:
+                    fields(entry, ("intro",), ("track_id", "url"))
+                    text(entry["intro"], "intro")
+                    track_selection(entry)
+                if not isinstance(plan["guests"], list) or not plan["guests"]:
+                    raise InvalidInput("Choose at least one guest from radio_panel")
+                guests = [text(guest, "guest") for guest in plan["guests"]]
+                if len(guests) != len(set(guests)) or not self.panel.issuperset(guests):
+                    raise InvalidInput("Choose distinct guests from radio_panel")
+                if self.receipts.get(request_id) is not None:
+                    raise Refusal("request_conflict", "This request already has a playback receipt")
+                self.receipts.prepare_panel(request_id, plan)
+            if "invite" in args:
+                fields(args, ("request_id", "invite"))
+                invite = fields(args["invite"], ("speaker", "operation_id"))
+                speaker = text(invite["speaker"], "speaker")
+                operation = text(invite["operation_id"], "operation_id", 128)
+                draft = self.receipts.panel_draft(request_id)
+                if draft is None or speaker not in draft["plan"]["guests"]:
+                    raise Refusal("panel_guest_missing", "Prepare this guest in the panel plan first")
+                if self.status(request_id)["phase"] != Phase.PREPARING_PANEL:
+                    raise Refusal("panel_not_preparing", "The panel plan has already settled")
+                self.receipts.bind_panel_invite(request_id, speaker, operation)
+            draft = self.receipts.panel_draft(request_id)
+        else:
+            fields(args, ())
+            draft = self.receipts.panel_draft()
+        if draft is None:
+            return {"phase": "not_found"}
+        return {**draft, "phase": self.status(draft["request_id"])["phase"]}
+
     def start(self, args):
-        fields(args, ("request_id", "title", "tracks"), ("closing",))
+        fields(args, ("request_id", "title", "tracks"), ("closing", "closing_panel"))
         request = text(args["request_id"], "request_id", 128)
         title = text(args["title"], "title", 180)
         entries = args["tracks"]
         if not isinstance(entries, list) or not entries:
             raise InvalidInput("tracks must have at least one introduction and track ID")
         plan = []
+        track_keys = []
+        guests = []
         for entry in entries:
-            fields(entry, ("intro",), ("track_id", "url"))
-            if ("track_id" in entry) == ("url" in entry):
-                raise InvalidInput("Each segment needs exactly one of track_id or url")
-            source = text(entry["track_id"], "track_id", 128) if "track_id" in entry else playable_url(entry["url"])
-            intro = entry["intro"]
-            plan.append((intro, announcement(intro, "intro"), source))
-        closing = args.get("closing")
-        closing_speeches = announcement(closing, "closing") if "closing" in args else []
-        digest = stable_id(title, [(intro, src if isinstance(src, str) else {"url": src.url})
-                                  for intro, _, src in plan], closing)
+            fields(entry, ("intro",), ("track_id", "url", "panel"))
+            source = track_selection(entry)
+            intro = text(entry["intro"], "intro")
+            panels = guest_announcements(entry["panel"]) if "panel" in entry else []
+            plan.append(([Speech(intro), *panels], source))
+            track_key = [intro, source if isinstance(source, str) else {"url": source.url}]
+            if panels:
+                track_key.append(entry["panel"])
+                guests.extend(entry["panel"])
+            track_keys.append(track_key)
+        closing = text(args["closing"], "closing") if "closing" in args else None
+        closing_panel = guest_announcements(args["closing_panel"]) if "closing_panel" in args else []
+        if closing_panel:
+            guests.extend(args["closing_panel"])
+        closing_key = [closing, args["closing_panel"]] if closing_panel else closing
+        digest = stable_id(title, track_keys, closing_key)
         if self.receipts_unavailable:
             raise Refusal("receipt_unavailable", "The playback receipt must be recovered before starting again")
         previous = self.receipts.get(request)
@@ -355,13 +468,22 @@ class Radio:
             if previous["plan_digest"] != digest:
                 raise Refusal("request_conflict", "This request ID already names a different show")
             return self.status(request)
+        draft = self.receipts.panel_draft(request)
+        if draft is not None and draft["phase"] == Phase.STOPPED:
+            return self.status(request)
+        if any(guest["speaker"] not in self.panel for guest in guests):
+            raise Refusal("panel_voice_missing", "Read radio_panel before selecting a guest speaker")
+        if guests:
+            invites = {(invite["speaker"], invite["operation_id"]) for invite in draft["invites"]} if draft else set()
+            if any((guest["speaker"], guest["operation_id"]) not in invites for guest in guests):
+                raise Refusal("panel_invite_missing", "Use a recorded panel invite for each guest reply")
         if self.active is not None:
             raise Refusal("player_busy", "A show is already using this player. Read radio_status")
         available = self.catalog.read()
         segments: list[Segment] = []
         needs_listener = False
         needs_soloist = False
-        for _, speeches, source in plan:
+        for speeches, source in plan:
             if isinstance(source, ProviderTrack):
                 name = {Provider.APPLE_MUSIC: "Apple Music", Provider.YOUTUBE: "YouTube",
                         Provider.SPOTIFY: "Spotify"}[source.provider]
@@ -385,10 +507,9 @@ class Radio:
             segments.append(track)
         if needs_soloist and needs_listener:
             raise Refusal("mixed_streaming_providers", "Use a separate show for Spotify and browser players")
-        segments.extend(closing_speeches)
-        if any(isinstance(segment, Speech) and segment.speaker is not None and segment.speaker not in self.panel
-               for segment in segments):
-            raise Refusal("panel_voice_missing", "Read radio_panel before selecting a guest speaker")
+        segments.extend(closing_panel)
+        if closing is not None:
+            segments.append(Speech(closing))
         playback = Playback(request)
         if needs_listener:
             try:
@@ -417,6 +538,9 @@ class Radio:
         status = self.status(request)
         active = self.active
         if active is None or active.request_id != request:
+            if control is Control.STOP and status["phase"] == Phase.PREPARING_PANEL:
+                self.receipts.cancel_panel(request)
+                return self.status(request)
             return status
         if control is Control.SKIP:
             if active.control is Control.STOP or status["segment_kind"] != "music" or status["segment_index"] != args["segment_index"]:

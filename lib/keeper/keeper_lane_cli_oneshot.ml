@@ -85,9 +85,9 @@ let codex_error_is_binding_rest (error : Runtime_codex_app_server.error) : bool 
   Runtime_codex_app_server.refused_for_spent_usage error
   ||
   match error with
-  | Runtime_codex_app_server.Turn_failed { codex_error_info = Some info; detail = _ } ->
+  | Runtime_codex_app_server.Turn_failed { codex_error_info = Some info; _ } ->
     codex_info_is_binding_rest info
-  | Runtime_codex_app_server.Turn_failed { codex_error_info = None; detail = _ }
+  | Runtime_codex_app_server.Turn_failed { codex_error_info = None; _ }
   | Runtime_codex_app_server.Invalid_config _
   | Runtime_codex_app_server.Spawn_refused _
   | Runtime_codex_app_server.Reasoning_effort_admission_failed _

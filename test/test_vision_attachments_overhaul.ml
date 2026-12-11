@@ -509,6 +509,70 @@ supports-image-output = true
       ; ignored_options = []
       }
   in
+  let codex_refusal ~error_info ~partial =
+    let path = Filename.temp_file ~temp_dir:base_dir "codex-image-" ".sh" in
+    let image_seen =
+      if partial then
+        {|printf '%s\n' '{"method":"item/completed","params":{"threadId":"thread-1","turnId":"turn-1","item":{"type":"agentMessage","id":"message-1","text":"Generation started","phase":"commentary"}}}'
+|}
+      else ""
+    in
+    Fs_compat.save_file path (Printf.sprintf {|#!/bin/sh
+set -e
+case "$1" in --masc-warmup) exit 0 ;; esac
+IFS= read -r request
+printf '%%s\n' '{"id":1,"result":{"userAgent":"fixture/0.147.0","codexHome":"/tmp/codex","platformFamily":"unix","platformOs":"linux"}}'
+IFS= read -r request
+IFS= read -r request
+printf '%%s\n' '{"id":2,"result":{"account":{"type":"chatgpt","email":"fixture@example.test","planType":"pro"},"requiresOpenaiAuth":true}}'
+IFS= read -r request
+printf '%%s\n' '{"id":3,"result":{"thread":{"id":"thread-1"},"model":"codex-fixture"}}'
+IFS= read -r request
+printf '%%s\n' '{"id":4,"result":{"turn":{"id":"turn-1"}}}'
+%sprintf '%%s\n' '{"method":"error","params":{"threadId":"thread-1","turnId":"turn-1","willRetry":false,"error":{"message":"fixture refusal","codexErrorInfo":"%s"}}}'
+while IFS= read -r request; do :; done
+|} image_seen error_info);
+    Unix.chmod path 0o700;
+    let _, configured = parse_and_materialize_all
+        (toml ^ Printf.sprintf {|
+[providers.codex]
+protocol = "codex-app-server"
+command = %S
+
+[models.official_image]
+api-name = "codex-fixture"
+max-context = 128000
+
+[codex.official_image]
+|} path)
+    in
+    Runtime_agent.Runtime_in_turn
+      { runtime = find_runtime configured "codex.official_image"
+      ; contract = Llm_provider.Capabilities.In_turn_codex_item }
+  in
+  let check_official_fallback ~error_info ~partial ~expected_calls =
+    let calls = ref 0 in
+    let generate_endpoint ~sw ~net ~clock ~config ~dialect req =
+      incr calls;
+      generate_endpoint ~sw ~net ~clock ~config ~dialect req
+    in
+    let target = codex_refusal ~error_info ~partial in
+    let outcome =
+      Keeper_generate_image.handle_with_outcome ~base_path:base_dir
+        ~candidates:[target; endpoint_target] ~generate_endpoint ~sw
+        ~clock:env#clock ~net:env#net ~meta
+        ~args:(`Assoc ["prompt", `String "draw a lighthouse"]) ()
+    in
+    check int ("fallback calls after " ^ error_info) expected_calls !calls;
+    let body = Yojson.Safe.from_string outcome.raw_output in
+    check bool "the fallback persisted an image" (expected_calls = 1)
+      (match json_member "attachment_id" body with `String _ -> true | _ -> false)
+  in
+  Eio_context.set_env env;
+  Eio_context.with_test_env ~sw ~net:env#net ~clock:env#clock (fun () ->
+    check_official_fallback ~error_info:"usageLimitExceeded" ~partial:false ~expected_calls:1;
+    check_official_fallback ~error_info:"usageLimitExceeded" ~partial:true ~expected_calls:0;
+    check_official_fallback ~error_info:"responseStreamDisconnected" ~partial:false ~expected_calls:0);
   let postcard_claim = "I wrapped the brass lantern in cobalt-blue paper." in
   let read_claim () = Ok postcard_claim in
   let reserve_dispatch () = Ok () in

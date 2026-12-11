@@ -408,6 +408,8 @@ type error =
       { detail : string
       ; codex_error_info : Codex_error_info.t option
         (** [None] when the failed turn carried no [codexErrorInfo]. *)
+      ; tool_effect_attempted : bool
+      ; response_emitted : bool (** Includes completed media output. *)
       }
   | Stopped_by_host of host_stop
   | Turn_interrupted

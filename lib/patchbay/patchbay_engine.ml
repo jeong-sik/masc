@@ -162,12 +162,12 @@ let join_subject (env : Patchbay_signal.trigger_envelope) =
   | Task_submitted | Task_created | Task_transitioned _ | Verification_verdict _ ->
       reference Patchbay_first_class.Task_ref
   | Goal_phase_changed _ | Goal_criterion_reviewed -> reference Patchbay_first_class.Goal_ref
-  | Turn_opened | Turn_closed | Group_all_idle | Tool_called _ | Tool_succeeded _ | Tool_failed _ ->
+  | Turn_closed | Group_all_idle | Tool_called _ | Tool_succeeded _ | Tool_failed _ ->
       (match matching_pointer () with
        | Some subject -> subject
        | None -> Event_occurrence { event_id = env.event_id; subject_key = env.subject_key })
-  | Artifact_published | Addon_output_committed _ | Addon_action_completed _
-  | Patch_stalled | Barrier_released | Quorum_settled ->
+  | Addon_output_committed _ | Addon_action_completed _
+  | Patch_stalled | Barrier_released ->
       (match matching_pointer () with
        | Some subject -> subject
        | None -> Named_subject env.subject_key)

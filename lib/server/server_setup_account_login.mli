@@ -23,7 +23,7 @@ type owner =
           workspace's masc directory, and a confirmed login links the account,
           whose id is the login id, to [user_id] in the authorization log. A
           person always makes a new account: [account_ref] is refused. A
-          person logs in only where {!person_target} allows. *)
+          person logs in only where {!Person_login_target.person_target} allows. *)
 
 (** The CORS headers of the event stream that {!start} answers. A person's
     stream has none: the page of the account server reads it from the same
@@ -40,41 +40,6 @@ val stream_cors_headers : owner -> Httpun.Request.t -> (string * string) list
     answer to {!Runtime_setup_login_client.prepare}, which makes the home of
     the login, so a refused sign-in has no directory made for it. *)
 val sign_in_browser : owner -> (Runtime_setup_login_client.browser, string) result
-
-(** Why a person may not log in to an integration. *)
-type person_refusal =
-  | Invalid_integration
-      (** The id is not a valid {!Authz_types.Integration_id.t}. *)
-  | Not_declared
-      (** No provider of runtime.toml has the id. The account a person makes
-          is used only through the provider its login names
-          ({!Runtime_account_runtime.of_template}). *)
-  | No_login of Server_runtime_setup_actions.error
-      (** The provider has no official-client login or its executable path
-          could not be resolved for this login. *)
-  | Host_keyring_without_owner of Runtime_setup_login_client.client
-      (** Host OS-keyring / CLI-store ACP clients (Mistral Vibe, Kimi Code,
-          Antigravity ACP): their credentials are shared on the host rather than
-          isolated per multi-account person. *)
-
-(** The sentence {!start} answers a person with. *)
-val person_refusal_message : person_refusal -> string
-
-(** The login a person may start for [integration_id]: a provider runtime.toml
-    declares, whose login target resolves, of a client that keeps its
-    credential in the home of the account. {!start} asks this of a person
-    before any login starts. The list of what a person may connect uses
-    {!person_client} without resolving the executable. *)
-val person_target :
-  Runtime_schema.config ->
-  integration_id:string ->
-  (Server_runtime_setup_actions.login_target, person_refusal) result
-
-(** The client offered to a person, before executable lookup. *)
-val person_client :
-  Runtime_schema.config ->
-  integration_id:string ->
-  (Runtime_setup_login_client.client, person_refusal) result
 
 val start : owner:owner -> base_path:string -> body:string ->
   Httpun.Request.t -> Http_reqd.t -> unit

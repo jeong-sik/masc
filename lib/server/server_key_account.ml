@@ -164,11 +164,6 @@ let takes_no_key =
     "This integration takes no API key."
 ;;
 
-let takes_key : Client.client -> bool = function
-  | Client.Claude -> true
-  | Client.Codex | Client.Mistral_vibe | Client.Kimi_code | Client.Antigravity_acp -> false
-;;
-
 let http_takes_key = Runtime_account_runtime.http_provider_takes_key
 
 (* Whether a person registers a key for the integration: a provider that
@@ -188,15 +183,15 @@ let key_target config ~integration_id =
          "This workspace declares no provider of this id.")
   | Some provider when http_takes_key provider -> Ok Runtime_key_account_files.No_home
   | Some (_ : Runtime_schema.provider) ->
-    (match Login.person_client config ~integration_id:id with
+    (match Person_login_target.person_client config ~integration_id:id with
      | Error
-         ( Login.Invalid_integration
-         | Login.Not_declared
-         | Login.No_login (_ : Server_runtime_setup_actions.error)
-         | Login.Host_keyring_without_owner (_ : Client.client) ) ->
+         ( Person_login_target.Invalid_integration
+         | Person_login_target.Not_declared
+         | Person_login_target.No_login (_ : Server_runtime_setup_actions.error)
+         | Person_login_target.Host_keyring_without_owner (_ : Client.client) ) ->
        Error takes_no_key
      | Ok client ->
-       if takes_key client then Ok Runtime_key_account_files.Claude_home else Error takes_no_key)
+       if Client.takes_key client then Ok Runtime_key_account_files.Claude_home else Error takes_no_key)
 ;;
 
 let not_recorded =

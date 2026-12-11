@@ -50,12 +50,12 @@ type integration =
           a-persons-api-key-is-their-own-provider-account 3.9). *)
   ; takes_key : bool
       (** Whether a person registers an API key of their own for it
-          ({!Server_key_account.takes_key} or {!Server_key_account.http_takes_key}). *)
+          ({!Runtime_setup_login_client.takes_key} or {!Runtime_account_runtime.http_provider_takes_key}). *)
   }
 
 (** The providers of runtime.toml a person may connect, in declared order:
-    official clients allowed by {!Server_setup_account_login.person_client}
-    and HTTP API-key providers allowed by {!Server_key_account.http_takes_key}. *)
+    official clients allowed by {!Person_login_target.person_client}
+    and HTTP API-key providers allowed by {!Runtime_account_runtime.http_provider_takes_key}. *)
 val of_config : Runtime_schema.config -> integration list
 
 (** What a start of the routes of people says once about the providers a

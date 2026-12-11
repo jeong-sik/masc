@@ -154,17 +154,17 @@ streaming = true
   let cfg = match Runtime_toml.parse_string cfg_toml with
     | Ok c -> c | Error _ -> fail "valid ACP config must parse" in
   let check_acp integration expected_client expected_name forbid_antigravity =
-    match Server_setup_account_login.person_target cfg ~integration_id:integration with
-    | Error (Server_setup_account_login.Host_keyring_without_owner client as refusal) ->
+    match Person_login_target.person_target cfg ~integration_id:integration with
+    | Error (Person_login_target.Host_keyring_without_owner client as refusal) ->
       check bool (integration ^ " client matches") true (client = expected_client);
-      let msg = Server_setup_account_login.person_refusal_message refusal in
+      let msg = Person_login_target.person_refusal_message refusal in
       check bool (integration ^ " message names " ^ expected_name) true
         (String_util.contains_substring msg expected_name);
       if forbid_antigravity then
         check bool (integration ^ " message must not blame Antigravity") false
           (String_util.contains_substring msg "Antigravity")
     | Error other ->
-      fail (integration ^ " unexpected refusal: " ^ Server_setup_account_login.person_refusal_message other)
+      fail (integration ^ " unexpected refusal: " ^ Person_login_target.person_refusal_message other)
     | Ok _ -> fail (integration ^ " host-keyring ACP must be refused for multi-account person")
   in
   check_acp "vibe_acp" Runtime_setup_login_client.Mistral_vibe "Mistral Vibe" true;

@@ -1,4 +1,9 @@
 type client = Codex | Claude | Mistral_vibe | Kimi_code | Antigravity_acp
+
+let takes_key : client -> bool = function
+  | Claude -> true
+  | Codex | Mistral_vibe | Kimi_code | Antigravity_acp -> false
+
 type native = Runtime_account_home_layout.client = Codex_home | Claude_home
 type browser = Host_browser | Idle_command of string
 type login =

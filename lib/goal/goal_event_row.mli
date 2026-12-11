@@ -11,6 +11,17 @@
     measurement. The entry point
     decides it from the credential the call came with: its role, its
     principal, and whether a Keeper meta file names its owner. *)
+type writing_turn = {
+  keeper : string;
+  turn : Ids.Turn_ref.t;
+  prior_roots : Patchbay_causes.causal_root list;
+}
+type measurement_work = {
+  origin : writing_turn;
+  revision : string;
+  changed_content : bool;
+}
+
 type caller =
   | Person of string
       (** A credential of a human principal that no Keeper owns: the
@@ -85,9 +96,14 @@ type t =
       ; evidence : string
       ; by : caller
       ; recorded_at : string
+      ; work : measurement_work option
       }
       (** One observation as the measurement store recorded it. The store
           keeps only the latest per Goal; the ledger keeps every one. *)
+
+val measurement_work_of_payload : Yojson.Safe.t -> (measurement_work option, string) result
+(** Decode and verify the evidence bound by the primary Goal commit. An older
+    measurement has no recorded originating turn. *)
 
 val measurement_content_revision :
   goal_id:string -> criterion_revision:string -> observed_value:string -> evidence:string -> string
@@ -175,6 +191,7 @@ type ledger_row = {
   event_id : string;
   goal_id : string;
   recorded : recorded;
+  measurement_work : measurement_work option;
 }
 
 val is_text_value : string -> bool

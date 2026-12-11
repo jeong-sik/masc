@@ -1413,6 +1413,7 @@ let rec offer_delivery ~ended ~config ~config_root ~emit id =
              { Patchbay_addon_driver.patch_id; cable_id; run_id; installation_id; action_id; request_id;
                subject_key = item.event.subject_key;
                subject_ref = Patchbay_engine.subject_pointer item.event;
+               input_causes = Patchbay_engine.roots_of_event item.event;
                input_revision_digest = revision_digest;
                source_event_id = item.event.event_id; refs = item.event.refs })
       | E.Fusion { authority = E.Operator_declared; preset; revision_digest } ->

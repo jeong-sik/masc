@@ -107,6 +107,8 @@ type t =
           (** The act's input event's [Patchbay_engine.subject_pointer], when
               it had one. The envelope carries it after [output_ref], so a
               Join keys the completion under the same typed work. *)
+      parents : Patchbay_signal.causal_root list;
+          (** The inputs retained by the native Act receipt before dispatch. *)
     }
       (** From [addon:<run_id>/<installation_id>] on
           [out.action_completed:<action_id>]. *)

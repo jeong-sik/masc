@@ -150,6 +150,9 @@ type chain_receipt = private
       (** The input event's pointer to [subject_key], kept so the completion
           signal carries it. Its id is [subject_key]. *)
   ; input_revision_digest : string
+  ; input_causes : Patchbay_causes.causal_root list option
+      (** The original input roots at dispatch. Receipts written before this
+          field existed have no recorded parents. *)
   ; phase : chain_phase
   }
 
@@ -193,6 +196,7 @@ val acquire_dispatch :
   subject_key:string ->
   subject_ref:Patchbay_first_class.payload_ref option ->
   input_revision_digest:string ->
+  input_causes:Patchbay_causes.causal_root list ->
   (dispatch_admission, string) result
 
 (** {1 Exact [Lane_addon_runtime] requests} *)

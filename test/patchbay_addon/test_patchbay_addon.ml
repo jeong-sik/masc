@@ -182,6 +182,7 @@ let acquire_receipt
     ~subject_key
     ~subject_ref:None
     ~input_revision_digest:"rev-1"
+    ~input_causes:[{ root_event_id="pb-task-1"; revision_digest="rev-1"; visits=[] }]
 
 let admit label admission =
   match expect_ok label admission with
@@ -872,6 +873,7 @@ let driver_request ~request_id : AD.request =
   ; subject_key = "task-7"
   ; subject_ref = Some { FC.kind = FC.Task_ref; id = "task-7"; revision_digest = "rev-1" }
   ; input_revision_digest = "rev-1"
+  ; input_causes = [{ root_event_id="pb-task-1"; revision_digest="rev-1"; visits=[] }]
   ; source_event_id = "pb-task-1"
   ; refs = [ { FC.kind = FC.Task_ref; id = "task-7"; revision_digest = "rev-1" } ]
   }

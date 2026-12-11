@@ -8,5 +8,6 @@
   unix
   yojson
   fs_compat
+  masc.patchbay_causes
   masc.patchbay_stage
   masc.patchbay_addon))

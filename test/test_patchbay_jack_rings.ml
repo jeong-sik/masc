@@ -537,6 +537,7 @@ let far_completed =
   P.Addon_action_completed
     {
       event_id = "ev-far-go";
+      parents = [];
       run_id = run_of "far";
       installation_id = "far";
       action_id = "go";

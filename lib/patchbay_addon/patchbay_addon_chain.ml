@@ -548,6 +548,7 @@ type chain_receipt =
   ; subject_key : string
   ; subject_ref : FC.payload_ref option
   ; input_revision_digest : string
+  ; input_causes : Patchbay_causes.causal_root list option
   ; phase : chain_phase
   }
 
@@ -564,6 +565,7 @@ let make_receipt
     ~subject_key
     ~subject_ref
     ~input_revision_digest
+    ~input_causes
     ~phase
   =
   let* _hex = hex_digest_of_request_id request_id in
@@ -590,6 +592,11 @@ let make_receipt
   let* () =
     require_non_blank ~field:"input_revision_digest" input_revision_digest
   in
+  let* input_causes = match input_causes with
+    | None -> Ok None
+    | Some (_ :: _ as roots) when List.for_all Patchbay_causes.valid_root roots ->
+        Ok (Some (Patchbay_causes.merge_causal_roots roots))
+    | Some _ -> Error "input_causes must contain valid original input occurrences" in
   Ok
     ({ request_id
      ; patch_id
@@ -601,6 +608,7 @@ let make_receipt
      ; subject_key
      ; subject_ref
      ; input_revision_digest
+     ; input_causes
      ; phase
      }
      : chain_receipt)
@@ -616,11 +624,12 @@ let equal_chain_receipt (a : chain_receipt) (b : chain_receipt) =
   && String.equal a.subject_key b.subject_key
   && Option.equal FC.equal_payload_ref a.subject_ref b.subject_ref
   && String.equal a.input_revision_digest b.input_revision_digest
+  && a.input_causes = b.input_causes
   && equal_chain_phase a.phase b.phase
 
 let chain_receipt_to_yojson (r : chain_receipt) =
   `Assoc
-    [ ("schema_version", `Int schema_version)
+    ([ ("schema_version", `Int schema_version)
     ; ("request_id", `String r.request_id)
     ; ("patch_id", `String r.patch_id)
     ; ("cable_id", `String r.cable_id)
@@ -635,7 +644,7 @@ let chain_receipt_to_yojson (r : chain_receipt) =
         | Some pointer -> payload_ref_to_yojson pointer )
     ; ("input_revision_digest", `String r.input_revision_digest)
     ; ("phase", chain_phase_to_yojson r.phase)
-    ]
+    ] @ Option.fold ~none:[] ~some:(fun roots -> ["input_causes", Patchbay_causes.roots_to_yojson roots]) r.input_causes)
 
 let chain_receipt_of_yojson json =
   let context = "addon_chain_receipt" in
@@ -654,6 +663,7 @@ let chain_receipt_of_yojson json =
         ; "subject_key"
         ; "subject_ref"
         ; "input_revision_digest"
+        ; "input_causes"
         ; "phase"
         ]
       json
@@ -689,6 +699,9 @@ let chain_receipt_of_yojson json =
   let* input_revision_digest =
     req_string ~context fields "input_revision_digest"
   in
+  let* input_causes = match List.assoc_opt "input_causes" fields with
+    | None -> Ok None
+    | Some json -> Result.map Option.some (Patchbay_causes.roots_of_yojson json) in
   let* phase_json = req_field ~context fields "phase" in
   let* phase = chain_phase_of_yojson phase_json in
   Result.map_error
@@ -704,6 +717,7 @@ let chain_receipt_of_yojson json =
        ~subject_key
        ~subject_ref
        ~input_revision_digest
+       ~input_causes
        ~phase)
 
 let build_act_request ~(receipt : chain_receipt) ~source_event_id ~refs =
@@ -811,6 +825,7 @@ let acquire_dispatch
     ~subject_key
     ~subject_ref
     ~input_revision_digest
+    ~input_causes
   =
   let* () = require_non_blank ~field:"masc_dir" masc_dir in
   let* (proposed : chain_receipt) =
@@ -825,6 +840,7 @@ let acquire_dispatch
       ~subject_key
       ~subject_ref
       ~input_revision_digest
+      ~input_causes:(Some input_causes)
       ~phase:Preparing_dispatch
   in
   let* existing_opt = read_receipt ~masc_dir ~request_id in
@@ -840,8 +856,8 @@ let acquire_dispatch
            "addon chain receipt identity mismatch for %s"
            request_id)
     else
-      (* The stored receipt keeps the instance it was first fixed to, whatever
-         instance this call names. *)
+      (* The original request owns its instance and causes. A later occurrence
+         with the same dispatch identity cannot attach itself to that work. *)
       (match existing.phase with
        | Preparing_dispatch | Dispatched_to_worker ->
          Ok (Already_in_flight existing)

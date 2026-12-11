@@ -83,6 +83,7 @@ let producers : P.t list =
       P.Addon_action_completed
         {
           event_id = "ev-act";
+          parents = [];
           run_id = "r";
           installation_id = "i";
           action_id = "compose";

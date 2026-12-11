@@ -65,6 +65,7 @@ let completed_envelope (receipt : AC.chain_receipt)
     (Patchbay_producer.envelope
        (Patchbay_producer.Addon_action_completed
           { event_id
+          ; parents = Option.value ~default:[] receipt.input_causes
           ; run_id = receipt.run_id
           ; installation_id = receipt.installation_id
           ; action_id = receipt.action_id

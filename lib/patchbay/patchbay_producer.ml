@@ -65,6 +65,7 @@ type t =
       subject_key : string;
       output_ref : FC.payload_ref;
       subject_ref : FC.payload_ref option;
+      parents : S.causal_root list;
     }
   | Group_all_idle of {
       event_id : string;
@@ -195,12 +196,12 @@ let envelope : t -> S.trigger_envelope = function
         actor = None;
       }
   | Addon_action_completed
-      { event_id; run_id; installation_id; action_id; subject_key; output_ref; subject_ref }
+      { event_id; run_id; installation_id; action_id; subject_key; output_ref; subject_ref; parents }
     ->
       let source, fact =
         addon_action_voice ~run_id ~installation_id ~action_id
       in
-      { causes = [];
+      { causes = S.derived_output_causes ~parents ~event_id ~revision_digest:output_ref.revision_digest;
         event_id;
         source;
         subject_key;
@@ -360,6 +361,7 @@ let witness_producers_for ({ owner; port } : FC.out_jack) =
         Addon_action_completed
           {
             event_id = "w-act";
+            parents = [];
             run_id;
             installation_id;
             action_id = addon_id;

@@ -2,10 +2,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ObserverFrame } from './observer'
 import {
+  KEEPER_IDENTITY_TOPIC,
   startKeeperOAuthPopupFlow,
   type ActiveKeeperOAuthFlow,
   type KeeperOAuthFlowHandle,
 } from './keeper-oauth-flow'
+import { resourceCache } from './resource-cache'
+import { ok } from '../lib/result'
 
 const frameListeners = new Set<(frame: ObserverFrame) => void>()
 const reconnectListeners = new Set<() => void>()
@@ -104,7 +107,36 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+/** A read that says what a Keeper is attached to, as the roster's service marks are. */
+const ATTACHMENT_READ = 'test:keeper-attachments'
+
+function attachmentReadIsStale(): boolean {
+  const read = resourceCache.peek<number>(ATTACHMENT_READ)
+  return read?.kind === 'value' && read.stale
+}
+
 describe('Keeper OAuth popup flow', () => {
+  it('marks the reads of what a Keeper is attached to stale when the attach completes, not when it fails', async () => {
+    resourceCache.clearAll()
+    await resourceCache.fetch(ATTACHMENT_READ, async () => ok(1), { topics: [KEEPER_IDENTITY_TOPIC] })
+
+    await start()
+    transport.status.push(answer({ kind: 'failed' }))
+    emit(changed('sangsu'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(settled).toBe(false)
+    expect(attachmentReadIsStale()).toBe(false)
+
+    states = []
+    settled = null
+    await start()
+    transport.status.push(answer({ kind: 'completed', tool_discovery: { kind: 'discovered', count: 2 } }))
+    emit(changed('sangsu'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(settled).toBe(true)
+    expect(attachmentReadIsStale()).toBe(true)
+  })
+
   it('reads the attempt when the server announces a change for its Keeper, not on a timer', async () => {
     await start()
     await vi.advanceTimersByTimeAsync(60_000)

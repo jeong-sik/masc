@@ -3681,22 +3681,6 @@ export function fetchKeeperOAuthAttachedToolsApi(
   )
 }
 
-export function setKeeperIdentitySwitchApi(keeper: string, provider: string, enabled: boolean) {
-  return apiMutate<unknown>(
-    'POST',
-    `/api/v1/keepers/${encodeURIComponent(keeper)}/identity-switch`,
-    { provider, enabled },
-  )
-}
-
-export function refreshKeeperIdentityToolsApi(keeper: string, provider: string) {
-  return apiMutate<unknown>(
-    'POST',
-    `/api/v1/keepers/${encodeURIComponent(keeper)}/identity-refresh`,
-    { provider },
-  )
-}
-
 export function mutateKeeperSecretApi(
   keeper: string,
   payload:

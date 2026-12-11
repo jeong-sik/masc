@@ -12,6 +12,11 @@
  *    one-time device code (`XXXX-XXXX`).
  * 3. Custom OAuth App registration (`POST /api/v1/keepers/oauth/client`) and
  *    explicit disconnect (`POST /api/v1/keepers/oauth/disconnect`).
+ * 4. The on/off switch and the tool list refresh of one attached service.
+ *
+ * Every call here that changes what a Keeper is attached to marks `KEEPER_IDENTITY_TOPIC` stale when
+ * it succeeds, so a read drawn elsewhere (the roster's service marks) follows it without the calling
+ * tab having to stay open.
  */
 
 import {
@@ -23,11 +28,24 @@ import {
   sessionEpoch,
 } from './auth'
 import { subscribeObserverFrames, subscribeObserverReconnect, type ObserverFrame } from './observer'
+import { resourceCache } from './resource-cache'
 import { apiGet, apiMutate, type ApiError } from './transport'
 import { extractDeviceCode, extractOAuthUrl, stripAnsi } from './setup-login-stream'
 import type { Result } from '../lib/result'
 import { isSseResponse, readSse } from '../lib/sse-reader'
 import { isRecord } from '../lib/type-guards'
+
+/** Cache topic of the reads that say which services a Keeper is attached to. */
+export const KEEPER_IDENTITY_TOPIC = 'keeper_identity'
+
+function keeperIdentityChanged(): void {
+  resourceCache.invalidateTopic(KEEPER_IDENTITY_TOPIC)
+}
+
+function markingIdentityChange<T>(res: Result<T, ApiError>): Result<T, ApiError> {
+  if (res.ok) keeperIdentityChanged()
+  return res
+}
 
 export type OAuthAttemptKind =
   | 'awaiting_consent'
@@ -202,6 +220,7 @@ export function startKeeperOAuthPopupFlow(params: {
     state = { ...state, ...patch }
     params.onUpdate(state)
     cleanup()
+    if (succeeded) keeperIdentityChanged()
     params.onSettled(succeeded)
   }
 
@@ -589,6 +608,7 @@ export function startKeeperGithubDeviceFlow(params: {
         ? attachRes.value.message.trim()
         : 'GitHub CLI 인증 및 MCP 도구 연결 완료 — 도구 목록을 자동 갱신합니다.'
       emit({ phase: 'completed', message: attachMsg })
+      keeperIdentityChanged()
       params.onSettled(true)
     } catch (e: unknown) {
       if (disposed || controller.signal.aborted) return
@@ -631,5 +651,27 @@ export function disconnectKeeperOAuth(
   return apiMutate<Record<string, unknown>>('POST', '/api/v1/keepers/oauth/disconnect', {
     keeper,
     provider,
-  })
+  }).then(markingIdentityChange)
+}
+
+/** Turns one attached service on or off for a Keeper. */
+export function setKeeperIdentitySwitch(
+  keeper: string,
+  provider: string,
+  enabled: boolean,
+): Promise<Result<unknown, ApiError>> {
+  return apiMutate<unknown>(
+    'POST',
+    `/api/v1/keepers/${encodeURIComponent(keeper)}/identity-switch`,
+    { provider, enabled },
+  ).then(markingIdentityChange)
+}
+
+/** Has the server list one attached service's tools again. */
+export function refreshKeeperIdentityTools(keeper: string, provider: string): Promise<Result<unknown, ApiError>> {
+  return apiMutate<unknown>(
+    'POST',
+    `/api/v1/keepers/${encodeURIComponent(keeper)}/identity-refresh`,
+    { provider },
+  ).then(markingIdentityChange)
 }

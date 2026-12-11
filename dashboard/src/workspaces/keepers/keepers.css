@@ -335,9 +335,10 @@
     min-height: 60px;
   }
 
+  /* The third row holds the context pill, the marks of attached services, then the side label. */
   .kp-roster-text {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: auto auto minmax(0, 1fr);
     align-items: center;
   }
 
@@ -365,8 +366,16 @@
     justify-self: start;
   }
 
-  .kp-roster-side {
+  .kp-roster-line > .kp-identity {
     grid-area: 3 / 2;
+    justify-self: start;
+    margin-inline: var(--sp-1);
+  }
+
+  /* Named through its line so the cap below outranks the wide row's fixed cap further down: the label
+     then shrinks to the room the marks leave and is cut there, and never runs over them. */
+  .kp-roster-line > .kp-roster-side {
+    grid-area: 3 / 3;
     justify-self: end;
     max-width: 100%;
   }

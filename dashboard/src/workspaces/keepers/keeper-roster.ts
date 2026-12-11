@@ -37,6 +37,8 @@ import { withObservedTurn, type FleetTurnPreviews } from './fleet-turn-previews'
 import { TURN_RUNNING_PHRASE, turnDoing, turnDoingBrief } from './turn-doing'
 import { otherCallsLabel } from './turn-open-work'
 import { readSetupInventory, runtimeWithAccount } from '../runtime/setup-inventory-read'
+import { KeeperIdentityChips } from './keeper-identity-chips'
+import { identityConnectionsOf, readKeeperIdentityConnections } from './keeper-identity-connections'
 import type {
   KeeperDeclaration,
   KeeperPreparationRequirement,
@@ -64,6 +66,9 @@ export interface KeeperRosterProps {
 
 const WAITING_UNREAD_LABEL = '대기 목록 읽기 실패'
 const WAITING_UNREAD_MARKER = '대기 ?'
+
+/** How many slots a row gives the marks of a Keeper's attached services. */
+const ROSTER_IDENTITY_SLOTS = 4
 
 // A Keeper declared in config that has never started (#55725).
 const NOT_STARTED_LABEL = '시작 안 함'
@@ -135,6 +140,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
 
   const items: readonly KeeperRosterItem[] = props.roster.kind === 'value' ? props.roster.data : []
   const setupInventory = readSetupInventory()
+  const identityConnections = readKeeperIdentityConnections()
 
   const visible = useMemo(
     () => filterAndSortRoster(items, mode, query),
@@ -214,6 +220,11 @@ export function KeeperRoster(props: KeeperRosterProps) {
 
       ${props.roster.kind === 'value' && props.roster.refreshError && html`
         <div className="kp-notice" role="status">마지막 목록 · 갱신 실패: ${props.roster.refreshError.message}</div>
+      `}
+      ${identityConnections.kind === 'failed' && html`
+        <div className="kp-notice" role="status" data-testid="keeper-identity-unread">
+          연결된 서비스 표시 읽기 실패: ${identityConnections.error.message}
+        </div>
       `}
       ${props.roster.kind === 'loading'
         ? html`<div className="kp-empty">로스터 불러오는 중…</div>`
@@ -317,6 +328,10 @@ export function KeeperRoster(props: KeeperRosterProps) {
                       <span className="kp-roster-text">
                         <span className="kp-roster-line">
                           <span className="kp-roster-name" title=${k.name}>${k.name}</span>
+                          <${KeeperIdentityChips}
+                            connections=${identityConnectionsOf(identityConnections, k.name)}
+                            slots=${ROSTER_IDENTITY_SLOTS}
+                          />
                           ${declaration === null && html`
                             <span className="kp-pill" data-ctx="true" data-tone=${contextPillTone(ctxObs)} title=${ctxDetail.tooltip}>
                               Ctx ${ctxLabel}

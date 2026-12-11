@@ -354,6 +354,22 @@ let test_lease_lasts_through_carrier_cleanup () =
       | Ok _ -> () | Error _ -> fail "the endpoint lease was not reusable after cleanup");
   check bool "the second real invocation completed" true !second_dispatched
 
+(* A plain exception leaves the stdio session's switches as the same value.
+   A cancellation leaves them wrapped in one more [Cancelled] for each switch
+   that still had a fiber to cancel: Eio 1.3 keeps that fiber's [Cancelled]
+   over the body's, and the fiber's carries the body's exception as its
+   reason. So a cancellation survives when unwrapping reaches the primary. *)
+let rec carried_by_cancellation ~primary observed =
+  observed == primary
+  || (match observed with
+      | Eio.Cancel.Cancelled reason -> carried_by_cancellation ~primary reason
+      | _ -> false)
+
+let primary_survives ~primary observed =
+  match primary with
+  | Eio.Cancel.Cancelled _ -> carried_by_cancellation ~primary observed
+  | _ -> observed == primary
+
 let test_primary_exception_survives_receipt_failure () =
   List.iter (fun primary -> with_fixture @@ fun fixture -> with_runtime @@ fun _ ->
     let seen = ref [] in
@@ -362,8 +378,8 @@ let test_primary_exception_survives_receipt_failure () =
        (fun ~input ~output -> let channel = mcp input output in
          Mcp.Channel.close channel; raise primary) with
      | Ok _ | Error _ -> fail "callback exception became a result"
-     | exception observed -> check bool "primary exception identity survives secondary receipt failure"
-         true (observed == primary));
+     | exception observed -> check bool "primary exception survives secondary receipt failure"
+         true (primary_survives ~primary observed));
     check int "one receipt notification on failure" 1 (List.length !seen);
     (match !seen with
      | [Remote.Execution_unavailable (Remote.Transport_unavailable _)] -> ()
@@ -374,7 +390,7 @@ let test_primary_exception_survives_receipt_failure () =
      | [] | _ :: _ :: _ -> fail "interrupted remote execution was claimed settled");
     let old_pid = int_of_string (load (Filename.concat fixture.dir "carrier.pid")) in
     check bool "the owned local carrier was cleaned" false (running old_pid))
-    [Callback_failed]
+    [Callback_failed; Eio.Cancel.Cancelled Callback_failed]
 
 let test_receipt_failure_on_normal_return_propagates () =
   with_fixture @@ fun fixture -> with_runtime @@ fun _ ->

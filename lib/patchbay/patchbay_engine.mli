@@ -127,6 +127,10 @@ type goal_replay = New_event | Already_routed | Identity_conflict
 val envelope_to_yojson : Patchbay_signal.trigger_envelope -> Yojson.Safe.t
 val envelope_of_yojson : ctx:string -> Yojson.Safe.t -> (Patchbay_signal.trigger_envelope, string) result
 
+val retain_goal_input : state -> event:Patchbay_signal.trigger_envelope -> Patchbay_goal_input.t -> (state,string) result
+val goal_inputs_for_event : state -> event_id:string -> Patchbay_goal_input.t list
+(** Private custody for the last Goal checkpoint and live engine references.
+    Never serialize these rows through envelope or wake codecs. *)
 val goal_replay : state -> Patchbay_signal.trigger_envelope -> goal_replay
 val stage_deliveries :
   ?goal_event:Patchbay_signal.trigger_envelope -> now:float ->

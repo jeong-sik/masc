@@ -86,7 +86,7 @@ let end_cursor = function
   | Source.Row _ -> fail "expected the end of the ledger"
 
 let next_row = function
-  | Source.Row { row; after } -> row, after
+  | Source.Row { row; after; _ } -> row, after
   | Source.End _ -> fail "expected a row"
 
 let is_phase_row (row : Row.ledger_row) =
@@ -275,7 +275,7 @@ let test_rows_read_back_as_the_store_writes_them () = with_workspace (fun config
     [ "review-1", Row.Deferred; "review-2", Row.Superseded ];
   let rec rows cursor acc =
     match read config (Some cursor) with
-    | Source.Row { row; after } -> rows after (row :: acc)
+    | Source.Row { row; after; _ } -> rows after (row :: acc)
     | Source.End _ -> List.rev acc in
   let describe (row : Row.ledger_row) =
     match row.recorded with

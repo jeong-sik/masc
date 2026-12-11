@@ -2805,6 +2805,7 @@ wake = "now"
     `Assoc
       [
         ("version", `Int Patchbay_engine.state_version);
+        ("goal_inputs", `List []);
         ("last_goal_event", `Null);
         ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
@@ -2840,6 +2841,7 @@ wake = "now"
     `Assoc
       [
         ("version", `Int Patchbay_engine.state_version);
+        ("goal_inputs", `List []);
         ("last_goal_event", `Null);
         ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
@@ -3486,6 +3488,7 @@ wake = "now"
     `Assoc
       [
         ("version", `Int Patchbay_engine.state_version);
+        ("goal_inputs", `List []);
         ("last_goal_event", `Null);
         ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
@@ -3504,6 +3507,7 @@ wake = "now"
     `Assoc
       [
         ("version", `Int Patchbay_engine.state_version);
+        ("goal_inputs", `List []);
         ("last_goal_event", `Null);
         ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
@@ -3673,6 +3677,7 @@ wake = "now"
     `Assoc
       [
         ("version", `Int Patchbay_engine.state_version);
+        ("goal_inputs", `List []);
         ("last_goal_event", `Null);
         ("pending_deliveries", `List []);
         ("next_seq", `Int 2);

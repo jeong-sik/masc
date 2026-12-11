@@ -182,7 +182,10 @@ module Join_map = Map.Make (struct
   let compare = Stdlib.compare
 end)
 
+module Input_map = Map.Make (String)
+
 type state = {
+  goal_inputs : Patchbay_goal_input.t list Input_map.t;
   last_goal_event : Patchbay_signal.trigger_envelope option;
   deliveries : pending_delivery Delivery_map.t;
   join_arrivals : (string * Patchbay_signal.trigger_envelope) list Join_map.t;
@@ -196,6 +199,7 @@ type state = {
 
 let empty_state =
   {
+    goal_inputs = Input_map.empty;
     last_goal_event = None;
     deliveries = Delivery_map.empty;
     join_arrivals = Join_map.empty;
@@ -264,6 +268,40 @@ let cable_last_activity st ~patch_id ~cable_id =
 
 let alloc_seq st = (st.next_seq, { st with next_seq = st.next_seq + 1 })
 
+let goal_inputs_for_event st ~event_id =
+  Option.value ~default:[] (Input_map.find_opt event_id st.goal_inputs)
+
+let retain_goal_input st ~(event:Patchbay_signal.trigger_envelope) input =
+  let ( let* ) = Result.bind in
+  if input.Patchbay_goal_input.event_id <> event.event_id
+     || not (List.exists (Patchbay_goal_input.matches_ref input) event.refs)
+  then Error "frozen Goal input does not belong to the routed occurrence"
+  else
+    let all = Input_map.fold (fun _ rows acc -> rows @ acc) st.goal_inputs [input] in
+    let* _ = Patchbay_goal_input.merge all in
+    match Input_map.find_opt event.event_id st.goal_inputs with
+    | Some [prior] when Patchbay_goal_input.equal prior input -> Ok st
+    | Some _ -> Error "Goal source occurrence already names another retained input"
+    | None -> Ok {st with goal_inputs=Input_map.add event.event_id [input] st.goal_inputs}
+
+let inherit_goal_inputs st ~from (event:Patchbay_signal.trigger_envelope) =
+  if Input_map.mem event.event_id st.goal_inputs then st else
+    let rows = from |> List.concat_map (fun (source:Patchbay_signal.trigger_envelope) ->
+        goal_inputs_for_event st ~event_id:source.event_id)
+      |> List.filter (fun input -> List.exists (Patchbay_goal_input.matches_ref input) event.refs)
+      |> List.sort_uniq Stdlib.compare in
+    match rows with [] -> st | _::_ ->
+      {st with goal_inputs=Input_map.add event.event_id rows st.goal_inputs}
+
+let prune_goal_inputs st =
+  let live = Option.fold ~none:[] ~some:(fun (event:Patchbay_signal.trigger_envelope) -> [event.event_id]) st.last_goal_event in
+  let live = Join_map.fold (fun _ slots acc ->
+      List.fold_left (fun acc (_, (event:Patchbay_signal.trigger_envelope)) -> event.event_id::acc) acc slots) st.join_arrivals live in
+  let live = Group_map.fold (fun _ rows acc ->
+      List.fold_left (fun acc (row:group_inbox_item) -> row.envelope.event_id::acc) acc rows) st.group_inboxes live in
+  let live = Delivery_map.fold (fun _ (row:pending_delivery) acc -> row.event.event_id::acc) st.deliveries live in
+  {st with goal_inputs=Input_map.filter (fun event_id _ -> List.mem event_id live) st.goal_inputs}
+
 let goal_replay st (event : Patchbay_signal.trigger_envelope) =
   match st.last_goal_event with
   | Some prior when String.equal prior.event_id event.event_id ->
@@ -299,7 +337,7 @@ let stage_deliveries ?goal_event ~now ~due_for st effects =
   in
   let st = match goal_event with None -> st | Some _ -> { st with last_goal_event = goal_event } in
   let state, staged = List.fold_left stage (st, []) effects in
-  (state, List.rev staged)
+  (prune_goal_inputs state, List.rev staged)
 
 let pending_deliveries st = Delivery_map.bindings st.deliveries |> List.map snd
 let find_delivery st id = Delivery_map.find_opt id st.deliveries
@@ -308,7 +346,7 @@ let settle_delivery st ~id status =
     | None -> None
     | Some item -> Option.map (fun status -> { item with status }) status
   in
-  { st with deliveries = Delivery_map.update id update st.deliveries }
+  prune_goal_inputs { st with deliveries = Delivery_map.update id update st.deliveries }
 
 let bind_refresh_instances st ~id instances =
   match find_delivery st id, instances with
@@ -317,7 +355,7 @@ let bind_refresh_instances st ~id instances =
           let id, st = alloc_seq st in
           let row = { prior with id; target = Addon_observation { run_id; installation_id; instance_id }; status = Ready } in
           ({ st with deliveries = Delivery_map.add id row st.deliveries }, row :: rows))
-        (settle_delivery st ~id None, []) (List.sort_uniq String.compare names)
+        ({st with deliveries=Delivery_map.remove id st.deliveries}, []) (List.sort_uniq String.compare names)
       |> fun (st, rows) -> (st, List.rev rows)
   | Some { target = Keeper _ | Addon_act _ | Fusion _ | Addon_observation _; _ }, _
   | Some { target = Addon_refresh _; _ }, [] | None, _ -> st, []
@@ -808,6 +846,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
         actor = env.actor;
       }
     in
+    let st1 = inherit_goal_inputs st1 ~from:[env] stalled_env in
     Hashtbl.replace derived_subjects stalled_env.event_id (subject_of_event env);
     let derived_fx = [ Emit_derived_trigger stalled_env ] in
     if allow_stall_route then
@@ -1188,6 +1227,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                           actor = env.actor;
                         }
                       in
+                      let st1 = inherit_goal_inputs st1 ~from:(List.map snd updated) derived in
                       Hashtbl.replace derived_subjects derived.event_id subject;
                       let st2, routed_fx =
                         route_from_utility_port ~allow_stall_route
@@ -2261,6 +2301,8 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
     [
       ("version", `Int state_version);
       ("next_seq", `Int st.next_seq);
+      ("goal_inputs", `List (Input_map.bindings st.goal_inputs |> List.map (fun (event_id, rows) ->
+        `Assoc ["event_id",`String event_id;"rows",`List (List.map Patchbay_goal_input.to_yojson rows)])));
       ("last_goal_event", Option.fold ~none:`Null ~some:envelope_to_yojson st.last_goal_event);
       ("pending_deliveries", `List (List.map delivery_json (pending_deliveries st)));
       ("join_arrivals", `List joins);
@@ -2280,6 +2322,7 @@ let state_of_yojson j =
         [
           "version";
           "next_seq";
+          "goal_inputs";
           "last_goal_event";
           "pending_deliveries";
           "join_arrivals";
@@ -2300,6 +2343,17 @@ let state_of_yojson j =
         (Printf.sprintf "unsupported patchbay state version %d (this build reads %d)"
            ver state_version)
   in
+  let* input_rows = require_list ~ctx fields "goal_inputs" in
+  let* goal_inputs = List.fold_left (fun result raw ->
+    let* inputs = result in
+    let* fields = expect_json_assoc ~ctx:"goal_inputs" raw in
+    let* () = check_allowed_fields ~ctx:"goal_inputs" ~allowed:["event_id";"rows"] fields in
+    let* event_id = require_non_blank_string ~ctx:"goal_inputs" fields "event_id" in
+    let* raw = require_list ~ctx:"goal_inputs" fields "rows" in
+    let* rows = map_result_indexed (fun _ -> Patchbay_goal_input.of_yojson) raw in
+    if Input_map.mem event_id inputs || rows=[] then Error "goal_inputs repeats an event or contains no row"
+    else Ok (Input_map.add event_id rows inputs)) (Ok Input_map.empty) input_rows in
+  let* _ = Patchbay_goal_input.merge (Input_map.bindings goal_inputs |> List.concat_map snd) in
   let* next_seq = require_int ~ctx fields "next_seq" in
   let* raw = require_field ~ctx fields "last_goal_event" in
   let* last_goal_event =
@@ -2374,6 +2428,7 @@ let state_of_yojson j =
       inboxes
   in
   {
+    goal_inputs;
     last_goal_event;
     deliveries;
     join_arrivals;

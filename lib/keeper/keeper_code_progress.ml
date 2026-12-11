@@ -266,11 +266,11 @@ let freeze_end observation =
           let* origin = if List.mem "origin" names then
               Result.map Option.some (read_one read old.path ["remote";"get-url";"origin"] "closing Git origin")
             else Ok None in
-          let* () = if origin=old.origin then Ok ()
-            else Error "the owned Git work's remote identity changed during this source observation" in
-          Ok {D.path=old.path;head;branch} in
+          Ok ({D.path=old.path;head;branch;origin},origin=old.origin) in
         match value with
-        | Ok reference -> reference::refs,unknown
+        | Ok (reference,true) -> reference::refs,unknown
+        | Ok (reference,false) -> reference::refs,
+            D.Baseline_unattestable "the owned Git work's remote identity changed during this source observation"::unknown
         | Error detail -> refs,D.Baseline_unattestable ("closing Git ref unavailable: " ^ detail)::unknown)
         ([],unknown) baseline.checkouts in
       let unknown = match protected_read source.paths with
@@ -281,16 +281,17 @@ let freeze_end observation =
       {baseline with ending}::frozen,unknown)
     ([],observation.descriptor.baseline_unknown @ List.map (fun detail -> D.Baseline_unattestable detail) errors)
     observation.descriptor.git in
-  let pulls = List.map (fun (baseline:D.pull_baseline) ->
+  let pulls = List.filter_map (fun (baseline:D.pull_baseline) ->
     let replacement = List.find_map (fun (git:D.git_baseline) ->
       List.find_map (fun (old:checkout) ->
         if String.equal old.branch baseline.work.branch && String.equal old.head baseline.work.head
            && Option.fold ~none:false ~some:(same_repository baseline.work.head_repository_url) old.origin
         then Option.map (fun (ending:D.end_ref) ->
-          {baseline.work with branch=ending.branch;head=ending.head})
+          if ending.origin=old.origin then Some {baseline.work with branch=ending.branch;head=ending.head}
+          else None)
           (List.find_opt (fun (ending:D.end_ref) -> ending.path=old.path) git.ending)
         else None) git.checkouts) git in
-    match replacement with None -> baseline | Some end_work -> {baseline with end_work})
+    match replacement with None -> Some baseline | Some None -> None | Some (Some end_work) -> Some {baseline with end_work})
     observation.descriptor.pulls in
   {observation.descriptor with git;pulls;ended_at=Time_compat.now ();baseline_unknown=unknown}
 let freeze_end_safe observation =
@@ -305,7 +306,7 @@ let inspect_frozen read (old:checkout) (ending:D.end_ref) =
   if common_dir <> old.common_dir then Error "Git repository identity changed"
   else
     let* tree = read_one read old.path ["rev-parse";ending.head ^ "^{tree}"] "immutable closing tree" in
-    Ok {old with head=ending.head;branch=ending.branch;tree}
+    Ok {old with head=ending.head;branch=ending.branch;origin=ending.origin;tree}
 let compare_pull_window (descriptor:D.descriptor) (baseline:D.pull_baseline) after =
   match after with
   | Error detail -> unresolved ("PR closing read unavailable: " ^ detail)

@@ -16,7 +16,7 @@ type pull = {
   head_branch : string; head : string; title : string; body : string; draft : bool;
   created_at : float; updated_at : float; state : pull_state;
 } [@@deriving yojson]
-type end_ref = { path : string; head : string; branch : string } [@@deriving yojson]
+type end_ref = { path : string; head : string; branch : string; origin : string option } [@@deriving yojson]
 type git_baseline = { scope : scope; checkouts : checkout list; ending : end_ref list } [@@deriving yojson]
 type pull_baseline = { work : work_ref; end_work : work_ref; pulls : pull list } [@@deriving yojson]
 type unresolved =

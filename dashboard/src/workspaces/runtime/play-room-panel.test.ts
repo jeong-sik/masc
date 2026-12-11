@@ -181,3 +181,28 @@ it('keeps the read conversation and says why a later read failed until one succe
   expect(view.queryByRole('alert')).toBeNull()
   expect(calls).toHaveLength(3)
 })
+
+it('retries a send on the machine it was first sent from after the viewer switched machines', async () => {
+  let fail = true
+  const calls = stubRoom(call => {
+    if (call.method === 'GET') return json(page([]))
+    if (fail) { fail = false; return json({ error: { code: 'room_unavailable', message: 'busy' } }, 503) }
+    return json(page([message(5, 'operator', '같이 해요')]))
+  })
+  const view = renderPanel()
+  await view.findByText('아직 대화가 없습니다.')
+  const input = view.getByLabelText('DOS 대화 입력') as HTMLTextAreaElement
+  fireEvent.change(input, { target: { value: '같이 해요' } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  await view.findByText(/보내지 못했습니다/)
+
+  view.rerender(html`<${PlayRoomPanel} machine="msx" label="MSX" epoch=${currentSessionEpoch()} />`)
+  const moved = view.getByLabelText('MSX 대화 입력') as HTMLTextAreaElement
+  expect(moved.value).toBe('같이 해요')
+  fireEvent.keyDown(moved, { key: 'Enter' })
+  await view.findByText('operator (나)')
+
+  const posts = calls.filter(call => call.method === 'POST').map(call => call.body as Record<string, unknown>)
+  expect(posts.map(post => post.machine)).toEqual(['dos', 'dos'])
+  expect(posts[1]!.message_id).toBe(posts[0]!.message_id)
+})

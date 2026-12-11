@@ -78,6 +78,8 @@ export function PlayInvitesPanel({ epoch }: { epoch: number }) {
     const invite = result.ok ? decodeIssuedInvite(result.value) : null
     if (invite === null) {
       setStatus('초대를 만들지 못했습니다: ' + (result.ok ? '응답의 형식을 읽을 수 없습니다.' : result.error.message))
+      // An answer that was lost or unreadable may still have made the invite; the list shows it.
+      void load()
       return
     }
     setIssued(invite)
@@ -94,7 +96,11 @@ export function PlayInvitesPanel({ epoch }: { epoch: number }) {
     setConfirming(null)
     if (!isEpochCurrent(epoch)) return
     const revoked = result.ok ? decodeRevokedInvite(result.value) : null
-    if (revoked === null) {
+    if (!result.ok && result.error.status === 404) {
+      // Nothing open and no controller held under that name: nothing is left to let go.
+      setUnreleased(held => held === target ? null : held)
+      setStatus(target + ' 이름으로 열린 초대도 쥔 조종권도 없습니다.')
+    } else if (revoked === null) {
       setStatus(target + ' 초대를 취소하지 못했습니다: '
         + (result.ok ? '응답의 형식을 읽을 수 없습니다.' : result.error.message))
     } else if (revoked.releaseError !== null) {
@@ -121,7 +127,7 @@ export function PlayInvitesPanel({ epoch }: { epoch: number }) {
 
   return html`
     <details aria-label="같이 하기 초대" onToggle=${(event: { currentTarget: HTMLDetailsElement }) => {
-      if (event.currentTarget.open && list.kind === 'unread') void load()
+      if (event.currentTarget.open) void load()
     }}>
       <summary style=${{ cursor: 'pointer', fontSize: 'var(--fs-12)' }}>같이 하기 초대</summary>
       <div style=${{ display: 'grid', gap: 'var(--sp-2)', marginTop: 'var(--sp-2)' }}>

@@ -287,6 +287,7 @@ export type ParsedOutPort =
   | { readonly kind: 'all' }
   | { readonly kind: 'task_submitted' }
   | { readonly kind: 'task_created' }
+  | { readonly kind: 'task_claimed' | 'task_started' | 'task_done' | 'task_cancelled' }
   | { readonly kind: 'verdict_approved' }
   | { readonly kind: 'verdict_rejected' }
   | { readonly kind: 'artifact_published' }
@@ -362,7 +363,7 @@ export const DOMAIN_SOURCES: readonly {
   readonly label: string
   readonly ports: readonly string[]
 }[] = [
-  { source: 'tasks', label: '작업', ports: ['task_submitted', 'task_created', 'all'] },
+  { source: 'tasks', label: '작업', ports: ['task_submitted', 'task_created', 'task_claimed', 'task_started', 'task_done', 'task_cancelled', 'all'] },
   { source: 'goals', label: '목표', ports: ['all'] },
   { source: 'verifier', label: '검증', ports: ['verdict_approved', 'verdict_rejected'] },
   { source: 'artifacts', label: '산출물', ports: ['artifact_published'] },
@@ -526,9 +527,17 @@ export function parseOutJack(raw: string): ParsedOutJack | null {
     if (portRaw === 'all') return { raw, owner, port: { kind: 'all' } }
     switch (owner.source) {
       case 'tasks':
-        if (portRaw === 'task_submitted') return { raw, owner, port: { kind: 'task_submitted' } }
-        if (portRaw === 'task_created') return { raw, owner, port: { kind: 'task_created' } }
-        return null
+        switch (portRaw) {
+          case 'task_submitted':
+          case 'task_created':
+          case 'task_claimed':
+          case 'task_started':
+          case 'task_done':
+          case 'task_cancelled':
+            return { raw, owner, port: { kind: portRaw } }
+          default:
+            return null
+        }
       case 'verifier':
         if (portRaw === 'verdict_approved') return { raw, owner, port: { kind: 'verdict_approved' } }
         if (portRaw === 'verdict_rejected') return { raw, owner, port: { kind: 'verdict_rejected' } }
@@ -605,6 +614,10 @@ export function producedRefKinds(port: ParsedOutPort): readonly PatchbayPayloadR
   switch (port.kind) {
     case 'task_submitted':
     case 'task_created':
+    case 'task_claimed':
+    case 'task_started':
+    case 'task_done':
+    case 'task_cancelled':
       return ['task', 'goal']
     case 'verdict_approved':
     case 'verdict_rejected':
@@ -1488,6 +1501,14 @@ export function shortPortLabel(port: string): string {
       return '작업 제출'
     case 'task_created':
       return '작업 생성'
+    case 'task_claimed':
+      return '작업 배정'
+    case 'task_started':
+      return '작업 시작'
+    case 'task_done':
+      return '작업 완료'
+    case 'task_cancelled':
+      return '작업 취소'
     case 'verdict_approved':
       return '검증 승인'
     case 'verdict_rejected':

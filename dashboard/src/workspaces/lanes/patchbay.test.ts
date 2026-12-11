@@ -5333,6 +5333,13 @@ describe('patchbay hook scope and point options', () => {
 })
 
 describe('patchbay-presets cartridge invariants', () => {
+  it('connects the four committed Task transitions at their producer', () => {
+    for (const port of ['task_claimed', 'task_started', 'task_done', 'task_cancelled']) {
+      expect(canConnectJacks(`domain:tasks.out.${port}`, 'keeper:reader.in.inbox', [], [])).toEqual({ ok: true })
+      expect(canConnectJacks(`keeper:writer.out.${port}`, 'keeper:reader.in.inbox', [], []).ok).toBe(false)
+    }
+  })
+
   it('resolves only server-provided templates and preserves role metadata', () => {
     expect(resolvePatchbayPresets([])).toEqual([])
     const template = shippedPresetTemplates[0]!

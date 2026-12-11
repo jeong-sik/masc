@@ -928,6 +928,14 @@ type HarnessVerdictRow {
   notesHash: String!
 }
 
+type KeeperAddonSubscription {
+  keeperName: String!
+  installationId: String!
+  runId: String!
+  outputId: String!
+  wake: Boolean!
+}
+
 type KeeperBoardAttention {
   keepers: [KeeperBoardAttentionKeeper!]!
   errors: [KeeperBoardAttentionReadError!]!
@@ -2415,6 +2423,7 @@ type Query {
   patchbayReseat(occupant: String!, patchId: String!, seat: String!, toml: String!): PatchbayDraftResult!
   patchbayCableWakes(cableId: String!, limit: Int!, patchId: String!): PatchbayCableWakesResult!
   keeperIdentityConnections(keepers: [String!]!): [KeeperIdentityConnections!]!
+  keeperAddonSubscriptions: [KeeperAddonSubscription!]!
   patchbayQueuedWakes: PatchbayQueuedWakesResult!
 }
 

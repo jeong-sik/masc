@@ -76,11 +76,13 @@ sources = []
 - **New installation ID:** a configured installation that already holds
   container state refuses a runtime change under the same ID. Use a new
   declaration ID, as above, and detach the container one. Docker volume
-  contents are not moved. The first attach claims an empty `state` directory
-  and writes its `owner`; a directory that holds files and has no owner is
-  refused. To keep the media and saves, attach the new installation once,
-  disable it, copy `.masc/msx` or `.masc/dos` from the volume into its
-  `state` directory, then enable it again.
+  contents are not moved. The first attach claims an empty entry
+  `native-state/<hash>` and writes `owner` beside its `state` directory; an
+  entry that holds files and has no `owner` is refused. To keep the media and
+  saves, attach the new installation once and disable it. The entry whose
+  `owner` names the new declaration ID is the one; the worker's `--base-path`
+  names its `state` too. Copy `.masc/msx` or `.masc/dos` from the volume into
+  that `state` directory, then enable it again.
 - **Cleanup:** Detach and disable stop the worker, not its directory. Nothing
   in the host deletes `native-state`.
 

@@ -94,8 +94,9 @@
 #   --build-dir     directory holding main_eio.exe, masc_tui.exe,
 #                   masc_native_addon_launcher.exe, masc_browser_addon_worker.exe,
 #                   deployment_preflight_helper.exe,
-#                   and masc_exec_ssh_bootstrap.exe; with --machine-workers
-#                   also masc_dos_addon_worker.exe and masc_msx_addon_worker.exe
+#                   and masc_exec_ssh_bootstrap.exe; with --machine-workers,
+#                   or a machine worker already in the prefix, also
+#                   masc_dos_addon_worker.exe and masc_msx_addon_worker.exe
 #                   (default <repo>/_build/default/bin)
 #   --base-path     workspace whose runtime.toml the new build must accept, and
 #                   whose browser Add-on is declared
@@ -187,17 +188,21 @@ fi
 # A machine worker an earlier install put beside masc is built and replaced
 # from this build too. Left as it was, it would write screens in the format of
 # its own build, which the new server can refuse to read. --print-build-targets
-# lists the release inputs and does not look at the prefix.
-if [ "$machine_workers" = false ] && [ "$print_build_targets" = false ] && [ "$browser_addon" = true ]; then
+# lists the release inputs and does not look at the prefix, and with --from
+# the copy of this script the selected commit carries decides.
+machine_worker_left=""
+if [ "$machine_workers" = false ] && [ "$print_build_targets" = false ] && [ "$browser_addon" = true ] && [ -z "$from_ref" ]; then
   for program in "${machine_worker_programs[@]}"; do
-    if [ -e "$prefix/${program//_/-}" ]; then
-      echo "install-local-build: $prefix/${program//_/-} is from an earlier install, so the machine workers are built and replaced from this build"
+    if [ -e "$prefix/${program//_/-}" ] && [ -z "$machine_worker_left" ]; then
+      machine_worker_left="$prefix/${program//_/-}"
+      echo "install-local-build: $machine_worker_left is from an earlier install, so the machine workers are built and replaced from this build"
       machine_workers=true
     fi
   done
 fi
 
-# CI artifacts use the same target list as a default local install. Keep this
+# CI artifacts use the same target list as a default local install with no
+# machine worker in the prefix. Keep this
 # read-only query before the transaction lock and every workspace operation.
 build_targets=(./bin/main_eio.exe ./bin/masc_tui.exe
   ./bin/deployment_preflight_helper.exe ./bin/masc_exec_ssh_bootstrap.exe)
@@ -328,7 +333,13 @@ fi
 if [ "$machine_workers" = true ]; then
   for program in "${machine_worker_programs[@]}"; do
     if [ ! -f "$build_dir/$program.exe" ] || [ ! -x "$build_dir/$program.exe" ]; then
-      echo "install-local-build: --machine-workers needs executable $build_dir/$program.exe; nothing installed (drop --skip-build to build it)" >&2
+      if [ -n "$machine_worker_left" ]; then
+        # The server would be replaced and the worker left at its earlier
+        # build, the pair whose screens did not reach the Dashboard.
+        echo "install-local-build: $machine_worker_left is from an earlier install and $build_dir has no executable $program.exe to replace it; nothing installed (build without --skip-build and --build-dir, or remove the installed machine workers)" >&2
+      else
+        echo "install-local-build: --machine-workers needs executable $build_dir/$program.exe; nothing installed (build without --skip-build and --build-dir)" >&2
+      fi
       exit 1
     fi
   done
@@ -870,13 +881,17 @@ if [ "$machine_workers" = true ]; then
     install -m 755 "$build_dir/$program.exe" "$prefix/${program//_/-}"
   done
 else
-  # Only --no-browser-addon leaves an installed worker here: it drops the
-  # launcher a host process starts through, so the worker is not rebuilt. It
-  # would run beside a server of another build. Named, not removed, as the
-  # browser programs are.
+  # A worker is here when --no-browser-addon kept the workers out of this
+  # build (a host process starts through the launcher it leaves out), or when
+  # another install put it here while this one ran. It would run beside a
+  # server of another build. Named, not removed, as the browser programs are.
   for program in "${machine_worker_programs[@]}"; do
     if [ -e "$prefix/${program//_/-}" ]; then
-      echo "install-local-build: WARN $prefix/${program//_/-} is from an earlier install, not from this build; install without --no-browser-addon, or remove it" >&2
+      if [ "$browser_addon" = false ]; then
+        echo "install-local-build: WARN $prefix/${program//_/-} is from an earlier install, not from this build; install without --no-browser-addon, or remove it" >&2
+      else
+        echo "install-local-build: WARN $prefix/${program//_/-} appeared while this install ran and is not from this build; install again to replace it, or remove it" >&2
+      fi
     fi
   done
 fi

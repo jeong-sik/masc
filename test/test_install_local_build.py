@@ -291,13 +291,45 @@ class LocalBuildInstall(unittest.TestCase):
     # server of another build refused its DOS screens. The next install
     # replaces both workers from its build without being asked.
     def test_a_worker_an_earlier_install_left_is_replaced_from_this_build(self):
+        for left_program in MACHINE_WORKERS:
+            with self.subTest(left=left_program), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                build = root / "build"
+                build.mkdir()
+                binaries(build)
+                for program in MACHINE_WORKERS:
+                    executable(build / f"{program}.exe", program)
+                fake_masc(build / "main_eio.exe")
+                preflight_helper(build)
+                prefix = root / "prefix"
+                prefix.mkdir()
+                executable(prefix / left_program.replace("_", "-"), "from an earlier install")
+                # The release inputs do not depend on what the prefix holds.
+                targets = subprocess.run(
+                    ["bash", str(SCRIPT), "--print-build-targets", "--prefix", str(prefix)],
+                    env=unnamed_env(root), capture_output=True, text=True)
+                self.assertEqual(targets.returncode, 0, targets.stderr)
+                for program in MACHINE_WORKERS:
+                    self.assertNotIn(f"./bin/{program}.exe", targets.stdout.split())
+                result = subprocess.run(
+                    ["bash", str(SCRIPT), "--skip-build", "--build-dir", str(build),
+                     "--prefix", str(prefix), "--base-path", str(workspace(root))],
+                    env=unnamed_env(root), capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                for program in MACHINE_WORKERS:
+                    installed = prefix / program.replace("_", "-")
+                    self.assertEqual(installed.read_bytes(), (build / f"{program}.exe").read_bytes())
+                self.assertIn("installed masc-dos-addon-worker, masc-msx-addon-worker into", result.stdout)
+                self.assertNotIn("WARN", result.stderr)
+
+    # A build without workers would replace the server and leave the worker at
+    # its earlier build, so it installs nothing and says what to do.
+    def test_a_left_worker_with_no_worker_in_the_build_installs_nothing(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             build = root / "build"
             build.mkdir()
             binaries(build)
-            for program in MACHINE_WORKERS:
-                executable(build / f"{program}.exe", program)
             fake_masc(build / "main_eio.exe")
             preflight_helper(build)
             prefix = root / "prefix"
@@ -308,12 +340,12 @@ class LocalBuildInstall(unittest.TestCase):
                 ["bash", str(SCRIPT), "--skip-build", "--build-dir", str(build),
                  "--prefix", str(prefix), "--base-path", str(workspace(root))],
                 env=unnamed_env(root), capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            for program in MACHINE_WORKERS:
-                installed = prefix / program.replace("_", "-")
-                self.assertEqual(installed.read_bytes(), (build / f"{program}.exe").read_bytes())
-            self.assertIn("installed masc-dos-addon-worker, masc-msx-addon-worker into", result.stdout)
-            self.assertNotIn("WARN", result.stderr)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(f"{left} is from an earlier install", result.stderr)
+            self.assertIn("remove the installed machine workers", result.stderr)
+            self.assertNotIn("--machine-workers needs", result.stderr)
+            self.assertEqual(sorted(path.name for path in prefix.iterdir()), ["masc-dos-addon-worker"])
+            self.assertIn("from an earlier install", left.read_text())
 
     # Without the launcher a host process cannot start, so a left worker is
     # named and kept rather than rebuilt.

@@ -11,7 +11,7 @@ mode = "persistent"
 
 [world.tools]
 invocation = "host_context"
-export = ["radio_catalog", "radio_start", "radio_status", "radio_control"]
+export = ["radio_catalog", "radio_start", "radio_status", "radio_control", "radio_link"]
 
 [world.skills]
 directory = "skills"

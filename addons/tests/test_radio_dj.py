@@ -9,6 +9,9 @@ import sys
 import tempfile
 import time
 import unittest
+from urllib.error import HTTPError
+from urllib.parse import urldefrag
+from urllib.request import Request, urlopen
 
 
 PACKAGE = Path(__file__).resolve().parents[1] / "radio-dj"
@@ -238,6 +241,88 @@ released_on = 2026-12-11
         interrupted = self.call("radio_start", plan)
         self.assertEqual((interrupted["phase"], interrupted["played"]), ("interrupted", 1))
         self.assertEqual(self.events(), ["begin hello", "end hello", "begin one"])
+
+    def test_visible_player_events_advance_the_same_show(self):
+        outcome = self.call("radio_start", {
+            "request_id": "stream", "title": "Streaming show",
+            "tracks": [{"intro": "hello", "url": "https://youtu.be/M7lc1UVf-VE"}],
+            "closing": "goodnight",
+        })
+        origin, token = urldefrag(outcome["listener_url"])
+        origin = origin.rstrip("/")
+        headers = {"X-Radio-Session": token, "X-Radio-Client": "test-player",
+                   "Origin": origin, "Content-Type": "application/json"}
+
+        def browser(path, body=None, **changes):
+            request = Request(origin + path, headers={**headers, **changes},
+                              data=None if body is None else json.dumps(body).encode())
+            with urlopen(request, timeout=3) as response:
+                return json.load(response)
+
+        waiting = self.wait_for(lambda status: status["phase"] == "awaiting_listener")
+        self.assertEqual(waiting["played"], 1)
+        self.assertNotIn("begin goodnight", self.events())
+        with self.assertRaises(HTTPError) as denied:
+            browser("/join", {}, Origin="https://example.com")
+        self.assertEqual(denied.exception.code, 403)
+        denied.exception.close()
+        with self.assertRaises(HTTPError) as denied:
+            browser("/join", {}, **{"X-Radio-Session": "invalid"})
+        self.assertEqual(denied.exception.code, 403)
+        denied.exception.close()
+        self.assertTrue(browser("/join", {})["connected"])
+        with self.assertRaises(HTTPError) as competing:
+            browser("/join", {}, **{"X-Radio-Client": "second-tab"})
+        self.assertEqual(competing.exception.code, 409)
+        competing.exception.close()
+        segment = browser("/state")["segment"]
+        self.assertEqual((segment["provider"], segment["id"]), ("youtube", "M7lc1UVf-VE"))
+        with self.assertRaises(HTTPError) as premature:
+            browser("/event", {"index": segment["index"], "event": "ended"})
+        self.assertEqual(premature.exception.code, 409)
+        premature.exception.close()
+        browser("/event", {"index": segment["index"], "event": "playing"})
+        self.assertEqual(self.call("radio_status")["phase"], "playing")
+        browser("/event", {"index": segment["index"], "event": "paused"})
+        self.assertEqual(self.call("radio_status")["phase"], "awaiting_listener")
+        browser("/event", {"index": segment["index"], "event": "playing"})
+        browser("/event", {"index": segment["index"], "event": "ended"})
+        result = self.wait_for(lambda status: status["phase"] == "completed")
+        self.assertEqual((result["played"], result["skipped"]), (3, 0))
+        self.assertEqual(self.events(), ["begin hello", "end hello", "begin goodnight", "end goodnight"])
+        self.assertNotIn("listener_url", result)
+
+        late = self.call("radio_start", {
+            "request_id": "skip-race", "title": "Skip race",
+            "tracks": [{"intro": "second show", "url": "https://youtu.be/M7lc1UVf-VE"}],
+        })
+        _, token = urldefrag(late["listener_url"])
+        headers["X-Radio-Session"] = token
+        browser("/join", {})
+        segment_index = self.wait_for(lambda status: status["phase"] == "awaiting_listener")["segment_index"]
+        self.call("radio_control", {"request_id": "skip-race", "command": "skip", "segment_index": segment_index})
+        self.assertFalse(browser("/event", {"index": segment_index, "event": "playing"})["recorded"])
+        browser("/event", {"index": segment_index, "event": "stopped"})
+        settled = self.wait_for(lambda status: status["phase"] == "completed")
+        self.assertEqual((settled["played"], settled["skipped"]), (1, 1))
+
+    def test_provider_links_and_pending_playback_can_be_stopped(self):
+        spotify = "https://open.spotify.com/track/4iV5W9uYEdYUVa79Axb7Rh"
+        apple = "https://music.apple.com/us/album/hello/1544491232?i=1544491266"
+        self.assertEqual(self.call("radio_link", {"url": spotify}), {
+            "provider": "spotify", "url": spotify, "mode": "open_in_provider",
+        })
+        self.call("radio_link", {"url": "https://www.youtube.com.example/watch?v=M7lc1UVf-VE"}, error="invalid_request")
+        plan = {"request_id": "stream", "title": "Stream", "tracks": [{"intro": "hello", "url": spotify}]}
+        self.call("radio_start", plan, error="spotify_open_in_app")
+        plan["tracks"][0]["url"] = apple
+        self.call("radio_start", plan, error="apple_music_not_configured")
+        plan["tracks"][0]["url"] = "https://www.youtube.com/watch?v=M7lc1UVf-VE"
+        self.call("radio_start", plan)
+        self.wait_for(lambda status: status["phase"] == "awaiting_listener")
+        self.call("radio_control", {"request_id": "stream", "command": "stop"})
+        outcome = self.wait_for(lambda status: status["phase"] == "stopped")
+        self.assertEqual(outcome["played"], 1)
 
 
 if __name__ == "__main__":

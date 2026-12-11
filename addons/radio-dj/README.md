@@ -1,12 +1,12 @@
 # Keeper Radio DJ
 
-Keeper가 주제를 고르고 직접 쓴 멘트와 곡을 번갈아 재생합니다. 플레이어는 MASC 서버가 실행되는 Mac의 기본 오디오 출력으로 소리를 내고, 앞 순서가 끝나면 다음 순서를 시작합니다. 방송 길이는 선택한 곡과 멘트로 정해집니다.
+Keeper가 주제를 고르고 직접 쓴 멘트와 곡을 번갈아 재생합니다. 멘트와 보유 음원은 MASC 서버가 실행되는 Mac에서 재생합니다. YouTube와 Apple Music은 같은 Mac에서 연 브라우저의 공식 플레이어로 듣습니다.
 
 ## 설치
 
 macOS, Python 3.11 이상, `masc-native-addon-launcher`가 있는 MASC 호스트에서 실행합니다. 먼저 MASC에서 `radio-dj` Keeper를 만들고 본인이 사용하는 모델을 연결합니다. [Keeper 진행 지침](keeper-instructions.md)을 붙여 넣고, 예약 방송을 위해 활성화 방식을 `on_demand`로 둡니다. Keeper의 샌드박스 설정은 워크스페이스의 기존 모델과 실행 환경에 맞춥니다.
 
-재생할 파일을 한 디렉터리에 모으고 같은 디렉터리에 `tracks.toml`을 작성합니다. 파일로 보유한 음원만 카탈로그에 넣습니다. 각 곡의 ID는 고유해야 하며, `released_on`을 적어 두면 Keeper가 최근 발매곡부터 살펴볼 수 있습니다.
+재생할 파일과 `tracks.toml`을 한 디렉터리에 둡니다. 직접 보유한 파일은 `file`, YouTube 영상이나 Apple Music 개별 곡은 `url`로 등록합니다. 각 곡의 ID는 고유해야 하며, `released_on`을 적어 두면 Keeper가 최근 발매곡부터 살펴볼 수 있습니다. 링크를 채팅에 직접 보내 방송에 넣을 수도 있습니다. 링크만으로 사용할 때는 `tracks = []`로 시작하세요.
 
 ```toml
 [[tracks]]
@@ -23,6 +23,13 @@ title = "잔광"
 artist = "My Library"
 genre = "jazz"
 file = "albums/afterglow.m4a"
+
+[[tracks]]
+id = "video"
+title = "선택한 영상"
+artist = "YouTube"
+genre = "video"
+url = "https://www.youtube.com/watch?v=M7lc1UVf-VE"
 ```
 
 ```sh
@@ -31,7 +38,13 @@ scripts/install-radio-dj-lane.py --base-path ~/work --catalog ~/Music/radio/trac
 
 `--voice`에 `say -v '?'`가 표시하는 이름을 주면 방송에서도 그 목소리를 씁니다. 생략하면 Mac의 기본 음성입니다. 파일은 카탈로그 디렉터리 안의 WAV, AIFF, CAF, FLAC, M4A, MP3을 지원합니다. 카탈로그를 수정하면 다음 방송을 준비할 때 새 목록을 읽습니다. 설치 스크립트에서 `--write`를 생략하면 준비한 패키지의 선언을 출력합니다. 기존 선언을 업데이트할 때는 **Lanes → Add-ons**의 운영자 편집기에 이 선언을 적용합니다.
 
-**Lanes → Add-ons → Keeper Radio DJ**에서 설치 상태를 확인합니다. 플레이어는 MASC가 인증한 `--keeper`의 호출과 비공개 운영자 호출을 받습니다. 다른 Keeper에는 카탈로그와 방영 기록을 공개하지 않습니다. 음악 계정 대신 운영자가 등록한 파일을 사용합니다.
+**Lanes → Add-ons → Keeper Radio DJ**에서 설치 상태를 확인합니다. 방송 시작·제어는 MASC가 인증한 `--keeper`와 비공개 운영자에게 열립니다. 사용자는 방송마다 발급된 주소를 MASC 서버가 실행되는 Mac의 브라우저에서 열어 청취합니다. 주소는 해당 방송 세션에만 유효합니다.
+
+### 음악 서비스
+
+- **YouTube**. 영상 링크를 보내고 Keeper가 돌려준 청취 페이지를 엽니다. 연결 버튼을 누른 뒤 화면에 나타난 공식 플레이어 안에서 재생을 시작합니다. 영상이 끝나면 다음 멘트가 시작됩니다. 재생 중 페이지를 숨기거나 영상이 화면 밖으로 나가면 그 순서를 종료합니다. [YouTube IFrame Player API](https://developers.google.com/youtube/iframe_api_reference)
+- **Apple Music**. [MusicKit 개발자 토큰](https://developer.apple.com/documentation/applemusicapi/generating-developer-tokens)이 든 로컬 파일을 설치 시 `--apple-music-token-file`로 지정합니다. 토큰의 허용 origin을 설정했다면 `--listener-port`로 고정한 `http://127.0.0.1:<포트>`를 사용합니다. Apple Music 송 링크를 보내고 청취 페이지에서 계정을 승인한 뒤 재생을 누릅니다. 재생은 구독 계정의 MusicKit이 처리합니다. 개발자 토큰은 청취 페이지에만 전달되며 Keeper 도구 응답에는 들어가지 않습니다. [Apple MusicKit](https://developer.apple.com/musickit/)
+- **Spotify**. Spotify 링크를 보내면 `radio_link`가 공식 플레이어에서 열 수 있는 링크를 돌려줍니다. Spotify 공개 개발자 정책은 AI 어시스턴트의 직접 제어를 제한하므로 재생은 Spotify 앱에서 사용자가 시작합니다. [Spotify 개발자 정책](https://developer.spotify.com/personal/documentation/policy)
 
 ## 방송과 대화
 
@@ -56,11 +69,11 @@ Keeper 채팅에서 **마이크**를 누르고 브라우저의 마이크 권한�
 }
 ```
 
-일정은 Keeper를 깨우고, Keeper가 그날의 방송표를 제출합니다. 예약 시각에 호스트와 Keeper가 실행 중이어야 합니다. Keeper가 다른 턴을 처리하고 있으면 그 턴이 끝나고 예약 메시지를 읽습니다. 방송 중인 플레이어에 새 방송을 요청하면 `player_busy`가 돌아옵니다.
+일정은 Keeper를 깨우고, Keeper가 그날의 방송표를 제출합니다. 예약 시각에 호스트와 Keeper가 실행 중이어야 합니다. Keeper가 다른 턴을 처리하고 있으면 그 턴이 끝나고 예약 메시지를 읽습니다. YouTube와 Apple Music 순서는 브라우저에서 사용자가 재생을 시작할 때까지 기다립니다. 방송 중인 플레이어에 새 방송을 요청하면 `player_busy`가 돌아옵니다.
 
 ### 재생 상태
 
-`radio_status`에서 최근 방송이나 특정 `request_id`를 읽습니다. `accepted`는 방송표를 받았다는 뜻입니다. `playing`에는 현재 순서와 진행 수가 나옵니다. `completed`는 재생하거나 명시적으로 건너뛴 순서까지 처리했다는 뜻입니다. 실패와 중단은 `failed`, `stopped`, `interrupted`로 남습니다. 재시작에서 중단된 방송은 그 기록을 보존합니다. 새로 방송하려면 새 요청 ID로 명시적으로 시작합니다.
+`radio_status`에서 최근 방송이나 특정 `request_id`를 읽습니다. `accepted`는 방송표를 받았다는 뜻입니다. `awaiting_listener`는 브라우저에서 재생을 시작하기를 기다립니다. `playing`에는 현재 순서와 진행 수가 나옵니다. `completed`는 재생하거나 명시적으로 건너뛴 순서까지 처리했다는 뜻입니다. 실패와 중단은 `failed`, `stopped`, `interrupted`로 남습니다. 재시작에서 중단된 방송은 그 기록을 보존합니다. 새로 방송하려면 새 요청 ID로 명시적으로 시작합니다.
 
 운영자는 애드온의 관측 화면에서 진행 수를 보거나, 비공개 운영자 MCP 포트로 방송을 조회하고 직접 제어할 수 있습니다. 기존 TUI 명령의 `<instance_id>`는 활성 설치의 인스턴스 ID입니다.
 

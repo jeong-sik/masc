@@ -16,6 +16,8 @@
   color: var(--pb-ink-soft);
   font-size: 11.5px;
   line-height: 1.5;
+  /* A long English id has no space to break at; it breaks anywhere rather than run past the card. */
+  overflow-wrap: anywhere;
   pointer-events: none;
 }
 
@@ -54,3 +56,5 @@
 .pb-module-summary-state[data-state="warm"] { color: var(--pb-blue); }
 .pb-module-summary-state[data-state="blocked"] { color: var(--pb-closed); }
 .pb-module-summary-state[data-state="stalled"] { color: var(--pb-ochre); }
+
+.pb-module-summary-rest { color: var(--pb-muted); }

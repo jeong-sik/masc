@@ -2,7 +2,8 @@
  * The small card a rack module opens on hover or keyboard focus: what it sends out, where its
  * cables go in this patch, and what comes in.
  *
- * The card lists every jack the module card builds, the ones folded behind 「+N 포트」 too.
+ * The card lists the jacks the module card builds, the ones folded behind 「+N 포트」 too, the jacks
+ * with cables first. Past `SUMMARY_LINES_SHOWN` lines under a heading it counts the rest.
  * Whether a jack can ring comes from the out jacks the server offers for that module; the state
  * word of a cable comes from the drawn state the overlay and the flow chips read, through
  * `chipFlowState`.
@@ -109,10 +110,15 @@ export function summarizeModule(module: ModuleSummaryInput, ctx: ModulePatchCont
     kicker: module.kicker,
     title: module.title,
     description: module.description,
-    emits,
+    emits: wiredFirst(emits, (jack) => jack.state !== null),
     destinations,
-    takes,
+    takes: wiredFirst(takes, (port) => port.arrivals.length > 0),
   }
+}
+
+/** A busy card shows only its first lines, so the jacks with cables come before the idle ones. */
+function wiredFirst<T>(items: readonly T[], wired: (item: T) => boolean): readonly T[] {
+  return [...items.filter(wired), ...items.filter((item) => !wired(item))]
 }
 
 export function producedWord(produced: boolean): string {
@@ -122,6 +128,8 @@ export function producedWord(produced: boolean): string {
 /** The 가는 곳 list is about cables leaving the module; one that only receives is still in the patch. */
 export const NOTHING_LEAVES = '여기서 나가는 케이블 없음'
 const NONE = '없음'
+/** A busy module lists this many lines under each heading; the card cannot scroll, so the rest are counted. */
+export const SUMMARY_LINES_SHOWN = 8
 
 /** The id the open card carries, so the module it describes can name it in aria-describedby. */
 const MODULE_SUMMARY_ID = 'pb-module-summary'
@@ -229,6 +237,15 @@ function stateWord(state: CableFlowState | null) {
     : html`<span className="pb-module-summary-state" data-state=${state}>${PATCH_STATUS_SEPARATOR}${cableFlowStateLabel(state)}</span>`
 }
 
+type TakeLine =
+  | { readonly kind: 'jack'; readonly port: TakenJack }
+  | { readonly kind: 'cable'; readonly line: CableLine }
+
+function restLine(total: number) {
+  const rest = total - SUMMARY_LINES_SHOWN
+  return rest > 0 && html`<li className="pb-module-summary-rest" data-testid="pb-module-summary-rest">외 ${rest}개</li>`
+}
+
 function cableLine(line: CableLine) {
   return html`
     <li key=${line.cableId}>
@@ -245,6 +262,10 @@ function ModuleSummaryCard(props: {
 }) {
   const { summary, anchor, onDismiss } = props
   const cardRef = useRef<HTMLDivElement | null>(null)
+  // A 받음 jack with no cable is still a line, so the cap counts what is on the card.
+  const takeLines = summary.takes.flatMap((port): readonly TakeLine[] => (port.arrivals.length === 0
+    ? [{ kind: 'jack', port }]
+    : port.arrivals.map((line) => ({ kind: 'cable', line }))))
 
   // The card's size follows its lines, so it is placed again after every render.
   useLayoutEffect(() => {
@@ -290,7 +311,7 @@ function ModuleSummaryCard(props: {
       <ul data-testid="pb-module-summary-emits">
         ${summary.emits.length === 0
           ? html`<li>${NONE}</li>`
-          : summary.emits.map((jack) => html`
+          : summary.emits.slice(0, SUMMARY_LINES_SHOWN).map((jack) => html`
               <li key=${jack.jack}>
                 <span>${jack.label}</span>
                 ${jack.produced !== null && html`
@@ -299,18 +320,23 @@ function ModuleSummaryCard(props: {
                 ${stateWord(jack.state)}
               </li>
             `)}
+        ${restLine(summary.emits.length)}
       </ul>
       <h4>이 패치에서 가는 곳</h4>
       <ul data-testid="pb-module-summary-destinations">
-        ${summary.destinations.length === 0 ? html`<li>${NOTHING_LEAVES}</li>` : summary.destinations.map(cableLine)}
+        ${summary.destinations.length === 0
+          ? html`<li>${NOTHING_LEAVES}</li>`
+          : summary.destinations.slice(0, SUMMARY_LINES_SHOWN).map(cableLine)}
+        ${restLine(summary.destinations.length)}
       </ul>
       <h4>받는 것</h4>
       <ul data-testid="pb-module-summary-takes">
-        ${summary.takes.length === 0
+        ${takeLines.length === 0
           ? html`<li>${NONE}</li>`
-          : summary.takes.flatMap((port) => (port.arrivals.length === 0
-              ? [html`<li key=${port.jack}>${port.label}</li>`]
-              : port.arrivals.map(cableLine)))}
+          : takeLines.slice(0, SUMMARY_LINES_SHOWN).map((entry) => (entry.kind === 'jack'
+              ? html`<li key=${entry.port.jack}>${entry.port.label}</li>`
+              : cableLine(entry.line)))}
+        ${restLine(takeLines.length)}
       </ul>
     </div>
   `

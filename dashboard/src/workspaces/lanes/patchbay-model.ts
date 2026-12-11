@@ -1581,6 +1581,9 @@ export interface FlowSummaryChip {
   readonly id: string
   readonly index: number
   readonly label: string
+  /** The two ends of `label`, so a long name on one side does not push the other out of the chip. */
+  readonly from: string
+  readonly to: string
   readonly detail: string
   readonly primaryCableId: string
   readonly cableIds: readonly string[]
@@ -1634,7 +1637,8 @@ export function buildFlowSummaryChips(
     if (out.owner.kind === 'tool') return `${humanModuleTitle(out.owner)} ${port}`
     if (out.owner.kind === 'addon') return `${out.owner.installationId} ${port}`
     if (suffix === 'all') return `${humanModuleTitle(out.owner, groupNameById)} 결과`
-    return port
+    // Many Keepers or groups can send the same event to one place; the sender tells their chips apart.
+    return `${humanModuleTitle(out.owner, groupNameById)} ${port}`
   }
 
   const compactTo = (jack: string): string => {
@@ -1670,10 +1674,14 @@ export function buildFlowSummaryChips(
         const nextCable = outs[0]!
         consumed.add(cable.id)
         consumed.add(nextCable.id)
+        const from = compactFrom(cable.fromJack)
+        const to = compactTo(nextCable.toJack)
         chips.push({
           id: `${cable.id}+${nextCable.id}`,
           index: chips.length + 1,
-          label: `${compactFrom(cable.fromJack)} → ${compactTo(nextCable.toJack)}`,
+          label: `${from} → ${to}`,
+          from,
+          to,
           detail: `${describeCableFlow(cable, groupNameById, utilById)} → ${shortJackLabel(nextCable.toJack, groupNameById, utilById)}`,
           primaryCableId: cable.id,
           cableIds: [cable.id, nextCable.id],
@@ -1684,10 +1692,14 @@ export function buildFlowSummaryChips(
     }
 
     consumed.add(cable.id)
+    const from = compactFrom(cable.fromJack)
+    const to = compactTo(cable.toJack)
     chips.push({
       id: cable.id,
       index: chips.length + 1,
-      label: `${compactFrom(cable.fromJack)} → ${compactTo(cable.toJack)}`,
+      label: `${from} → ${to}`,
+      from,
+      to,
       detail: describeCableFlow(cable, groupNameById, utilById),
       primaryCableId: cable.id,
       cableIds: [cable.id],

@@ -115,13 +115,11 @@ let changed_git ~keeper_name ~read (before : checkout) (after : checkout) =
           | [] ->
             let* entries = read ~path:after.path ["ls-tree";tree] in
             Ok (found || entries <> [])
-          | [parent] ->
+          | parent :: _ ->
+            (* An authored merge that changes the first-parent tree is real
+               integration work, even when its input commits have other authors. *)
             let* parent_tree = read_one read after.path ["rev-parse";parent ^ "^{tree}"] "parent tree" in
-            Ok (found || not (String.equal parent_tree tree))
-          | _ :: _ :: _ ->
-            (* A merge's committer brought other authors' work together; the
-               non-merge authored commits in the full range remain visible. *)
-            Ok found) (Ok false) commits) in
+            Ok (found || not (String.equal parent_tree tree))) (Ok false) commits) in
       (match changed_by_keeper with
        | Error detail -> unresolved (after.path ^ ": " ^ detail)
        | Ok true -> {empty with outputs = [Git_output {
@@ -216,6 +214,7 @@ type observation = {
   config : Workspace.config; started : Patchbay_runtime.started_turn;
   meta : Keeper_meta_contract.keeper_meta; mutable descriptor : D.descriptor;
   mutable emitted : Patchbay_signal.causal_root list;
+  mutex : Eio.Mutex.t;
 }
 let capture_turn ~config ~(meta : Keeper_meta_contract.keeper_meta) started =
   if not (Patchbay_runtime.started_by_active_cable started) then None
@@ -240,7 +239,7 @@ let capture_turn ~config ~(meta : Keeper_meta_contract.keeper_meta) started =
           | Fresh pulls -> {D.work;end_work=work;pulls}::rows,unknown
           | Failed detail -> rows,D.Baseline_unattestable ("PR baseline unavailable: " ^ detail)::unknown)
           ([],unknown) refs in
-    Some {config;started;meta;emitted=[];descriptor={
+    Some {config;started;meta;emitted=[];mutex=Eio.Mutex.create ();descriptor={
       D.keeper_name=meta.name;turn_ref=(Patchbay_runtime.prepare_turn_closure ~now:began_at ~keeper_name:meta.name ~started:(Some started)).event.event_id;began_at;ended_at=began_at;baseline_unknown=unknown;git;pulls}}
 let source_for sources scope =
   List.find_opt (fun source -> source.scope=scope) sources
@@ -383,7 +382,7 @@ let admit ~config closed =
   match Patchbay_runtime.admit_turn_closure ~config closed with
   | Ok () -> Patchbay_runtime.Closure_admitted
   | Error error -> report error; Patchbay_runtime.Closure_awaiting_source
-let close_turn ~config observation (closed:Patchbay_runtime.closed_turn) =
+let close_turn_unlocked ~config observation (closed:Patchbay_runtime.closed_turn) =
   match observation with
   | None -> admit ~config closed
   | Some observation when Patchbay_runtime.turn_has_committed_progress observation.started || observation.emitted<>[] ->
@@ -403,7 +402,7 @@ let close_turn ~config observation (closed:Patchbay_runtime.closed_turn) =
       (match Patchbay_runtime.park_code_source ~config closed {D.descriptor;status} with
        | Ok () -> () | Error error -> report error);
       Patchbay_runtime.Closure_awaiting_source
-let sample_tool observation ~observed_at (event:Patchbay_signal.trigger_envelope) =
+let sample_tool_unlocked observation ~observed_at (event:Patchbay_signal.trigger_envelope) =
   let descriptor = freeze_end_safe observation in
   let comparison,next = evaluate_details_safe ~config:observation.config descriptor in
   let unseen = List.filter (function
@@ -424,6 +423,13 @@ let sample_tool observation ~observed_at (event:Patchbay_signal.trigger_envelope
     (match Patchbay_runtime.park_code_source ~config:observation.config {observed_at;event} {D.descriptor;status} with
      | Ok () -> () | Error error -> report error);
     Tool_source_awaiting_evidence
+
+let close_turn ~config observation closed =
+  match observation with
+  | None -> close_turn_unlocked ~config None closed
+  | Some value -> Eio.Mutex.use_ro value.mutex (fun () -> close_turn_unlocked ~config observation closed)
+let sample_tool observation ~observed_at event =
+  Eio.Mutex.use_ro observation.mutex (fun () -> sample_tool_unlocked observation ~observed_at event)
 
 let begin_turn ~config ~meta started =
   let observed = capture_turn ~config ~meta started in

@@ -3537,7 +3537,7 @@ let make_fields (type ctx)
   let code_source_state_typ = Schema.enum "PatchbayCodeSourceState"
       ~values:[Schema.enum_value "WAITING_ON_SOURCE" ~value:Code_source_waiting;
                Schema.enum_value "UNATTESTABLE" ~value:Code_source_unattestable] in
-  let code_source_typ = Schema.obj "PatchbayCodeSourceHold" ~fields:(fun _ -> [
+  let code_source_typ = Schema.obj "PatchbayCodeSourceHold" ~fields:[
       Schema.field "eventId" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
         ~resolve:(fun _ (row:code_source_view) -> row.code_event_id);
       Schema.field "turnRef" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
@@ -3547,7 +3547,7 @@ let make_fields (type ctx)
       Schema.field "state" ~typ:(Schema.non_null code_source_state_typ) ~args:Arg.[]
         ~resolve:(fun _ (row:code_source_view) -> row.code_state);
       Schema.field "reasons" ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string))) ~args:Arg.[]
-        ~resolve:(fun _ (row:code_source_view) -> row.code_reasons)]) in
+        ~resolve:(fun _ (row:code_source_view) -> row.code_reasons)] in
   let snapshot_typ =
     Schema.obj "PatchbaySnapshot"
       ~fields:

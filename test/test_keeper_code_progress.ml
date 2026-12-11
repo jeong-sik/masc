@@ -48,7 +48,12 @@ let test_author_range () = with_repo @@ fun ~sw:_ _env root ->
   let both = observe root (fun () ->
     write_commit root "maker's content\n";
     write_commit ~name:"someone-else" root "maker's content\nforeign addition\n") in
-  count "a later foreign commit does not hide the Keeper's commit" 1 both
+  count "a later foreign commit does not hide the Keeper's commit" 1 both;
+  ignore (git root ["checkout";"-b";"foreign-input"]);
+  write_commit ~name:"someone-else" root "content to integrate\n";
+  ignore (git root ["checkout";"work"]);
+  count "authored merge with new content is integration output" 1
+    (observe root (fun () -> ignore (git root ["merge";"--no-ff";"foreign-input";"-m";"integrate work"])))
 
 let test_known_branch_switch_and_new_branch () = with_repo @@ fun ~sw:_ _env root ->
   ignore (git root ["checkout";"-b";"already-existing"]);

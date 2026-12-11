@@ -1558,7 +1558,7 @@ let emit_ordered ~config ~label ~defer ?now ?required_task ?owner envelope =
   | Ok false -> ()
   | Error error -> report_source_error ~label (Error error)
 
-let observe_idle ~(config : Workspace.config) ?now ~causes ~announce_idle ~keeper_name () : unit =
+let observe_idle ~(config : Workspace.config) ?now ?required_task ~causes ~announce_idle ~keeper_name () : unit =
   let now = match now with Some t -> t | None -> Time_compat.now () in
   let base_path = config.base_path in
   let config_root = config_root_of config in
@@ -1608,7 +1608,7 @@ let observe_idle ~(config : Workspace.config) ?now ~causes ~announce_idle ~keepe
                          group_id = group.id;
                        })
                 in
-                emit_ordered ~label:"group_all_idle" ~config ~now ~defer:false { envelope with causes }
+                emit_ordered ~label:"group_all_idle" ~config ~now ?required_task ~defer:false { envelope with causes }
           | Ok (Some deliveries, _) ->
               (match offer_deliveries ~config ~config_root ~emit:(emit_for_addon_host ~config) deliveries with
                | Ok () -> broadcast_patchbay_updated ~effect_count:1
@@ -1988,7 +1988,7 @@ let on_keeper_turn_finished_with ~(config : Workspace.config) ~keeper_name ~star
          let announce_idle = match route with Closure_admitted -> true | Closure_awaiting_source -> false in
          (try Eio.Fiber.fork ~sw (fun () ->
             Eio.Fiber.yield ();
-            observe_idle ~config:active ~keeper_name ~causes:closed.event.causes ~announce_idle ())
+            observe_idle ~config:active ~keeper_name ?required_task:closed.required_task ~causes:closed.event.causes ~announce_idle ())
           with Eio.Cancel.Cancelled _ -> ())
      | None, _ | Some _, None -> ());
   (* Settle on the turn's own fiber, with the config its first request read

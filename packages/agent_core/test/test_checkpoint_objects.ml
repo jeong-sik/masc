@@ -1986,6 +1986,26 @@ let with_turn_chain head_bytes ~index chain =
     if String.equal name "history" then name, edit_history value else name, value)
 ;;
 
+(* The head of [head_bytes] counting [count] messages in its segments. *)
+let with_segment_messages head_bytes count =
+  head_of_bytes
+    (with_head_edited head_bytes (fun (name, value) ->
+       match name, value with
+       | "history", `Assoc history ->
+         ( name
+         , `Assoc
+             (List.map
+                (fun (field, value) ->
+                   match field, value with
+                   | "segment", `Assoc segment ->
+                     field, `Assoc (List.map (set_field "messages" (`Int count)) segment)
+                   | _, (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _) ->
+                     field, value)
+                history) )
+       | _, (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _) ->
+         name, value))
+;;
+
 (* A bundle before the base may be absent. Every segment must be stored and
    hold the messages the head counts in the segments, wherever the boundary
    is; what the tail reads must be stored and continue the chain it starts
@@ -2034,30 +2054,12 @@ let test_a_tail_refuses_only_damage_it_reads () =
     (tail_error ~read_object:(read store) ~from:(head_start - 2) segment_changed = `Segment_invalid);
   Alcotest.(check bool) "a segment chain the segments do not end at, from where they end" true
     (tail_error ~read_object:(read store) ~from:head_start segment_changed = `Segment_invalid);
-  let with_segment_messages count =
-    head_of_bytes
-      (with_head_edited plan.head_bytes (fun (name, value) ->
-         match name, value with
-         | "history", `Assoc history ->
-           ( name
-           , `Assoc
-               (List.map
-                  (fun (field, value) ->
-                     match field, value with
-                     | "segment", `Assoc segment ->
-                       field, `Assoc (List.map (set_field "messages" (`Int count)) segment)
-                     | _, (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _) ->
-                       field, value)
-                  history) )
-         | _, (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _) ->
-           name, value))
-  in
   List.iter
     (fun (count, from) ->
        Alcotest.(check bool)
          (Printf.sprintf "segments the head counts as %d messages, read from %d" count from)
          true
-         (tail_error ~read_object:(read store) ~from (with_segment_messages count)
+         (tail_error ~read_object:(read store) ~from (with_segment_messages plan.head_bytes count)
           = `Segment_invalid))
     [ head_start - 6, -1
     ; head_start - 6, 0
@@ -2317,6 +2319,249 @@ let test_a_save_onto_a_tail_refuses_a_change_below_the_last_closed_turn () =
     | O.Onto_not_proven | O.Onto_not_at_base | O.Onto_objects_absent -> false)
 ;;
 
+(* ── Saving a tail after its base ── *)
+
+let after_base_ok ~label ~store ~onto ?absent ~base boundary cp =
+  match O.plan_after_base ~read_object:(read store) ~onto ?absent ~base boundary cp with
+  | Ok plan -> plan
+  | Error error -> Alcotest.fail (label ^ ": " ^ O.after_base_error_to_string error)
+;;
+
+let after_base_error ~label ~store ~onto ?absent ~base boundary cp =
+  match O.plan_after_base ~read_object:(read store) ~onto ?absent ~base boundary cp with
+  | Ok (_ : O.plan) -> Alcotest.fail (label ^ ": planned")
+  | Error (O.After_base_refused refusal) -> `Refused refusal
+  | Error (O.After_base_unreadable error) -> `Unreadable (load_error_kind error)
+  | Error (O.After_base_unencodable error) -> Alcotest.fail (label ^ ": " ^ Error.to_string error)
+;;
+
+(* [plan_after_base] of [cp] over [onto] from [base] plans what a save of
+   [before], the messages before the base, and [cp]'s plans over [onto]: the
+   same content, and the same head bytes when that save keeps [onto]'s
+   segments. The head it writes loads them back, whole and as a tail from the
+   base. *)
+let check_after_base ?(same_bytes = true) ?absent ~label ~store ~onto ~before ~base boundary
+    (cp : Checkpoint.t) =
+  let label what = Printf.sprintf "%s, turn %s: %s" label (boundary_name boundary) what in
+  let planned = after_base_ok ~label:(label "planned") ~store ~onto ?absent ~base boundary cp in
+  let whole = { cp with messages = before @ cp.messages } in
+  let saved =
+    plan_ok ~previous:onto ?absent (O.create_memo ())
+      (shift_boundary ~by:base.O.base_messages boundary)
+      whole
+  in
+  Alcotest.(check string) (label "the content digest") (saved.content :> string)
+    (planned.content :> string);
+  if same_bytes
+  then Alcotest.(check string) (label "the head bytes") saved.head_bytes planned.head_bytes;
+  write store planned;
+  same_messages (label "the head loads back") whole.messages (load_ok store planned);
+  let tail, (tail_base : O.tail_base) =
+    tail_ok ~read_object:(read store) ~from:base.base_messages (head_of planned)
+  in
+  Alcotest.(check int) (label "a tail from the base starts there") base.base_messages
+    tail_base.base_messages;
+  same_messages (label "and is the checkpoint's messages") cp.messages tail;
+  planned
+;;
+
+(* From a tail's base alone, a save of the tail and more plans what a save of
+   the whole history and the same more plans over the head, wherever the
+   base falls: before the first message, in the first segment or the last,
+   at a segment's end, in the head's turns, at the open turn, past it. Its
+   proof keeps the base, and the next save is planned onto that proof. *)
+let test_a_tail_saved_after_its_base_plans_what_a_whole_save_plans () =
+  let cycle = [| 1; 3; 2; 4 |] in
+  let sizes = List.init ((2 * O.turns_per_segment) + 7) (fun index -> cycle.(index mod 4)) in
+  let opened = [ user "open ask"; assistant "open answer" ] in
+  let fresh = [ user "new ask"; assistant "new answer" ] in
+  let boundaries = List.rev (List.fold_left (fun ends size -> (List.hd ends + size) :: ends) [ 0 ] sizes) in
+  let closed = List.nth boundaries (List.length sizes) in
+  let segment = List.nth boundaries O.turns_per_segment in
+  let segments = List.nth boundaries (2 * O.turns_per_segment) in
+  List.iter
+    (fun from ->
+       List.iter
+         (fun boundary ->
+            let store, _plans, head = sized_fixture sizes ~open_messages:opened in
+            let tail, base = tail_ok ~read_object:(read store) ~from head in
+            let label = Printf.sprintf "from %d (base %d)" from base.base_messages in
+            let whole =
+              match O.load_read_only ~read_object:(read store) head with
+              | Ok cp -> cp
+              | Error error -> Alcotest.fail (O.load_error_to_string error)
+            in
+            let before = first_n base.base_messages whole.messages in
+            let tail_and_fresh = { tail with messages = tail.messages @ fresh } in
+            let planned =
+              check_after_base ~label ~store ~onto:head ~before ~base boundary tail_and_fresh
+            in
+            Alcotest.(check int) (label ^ ": the plan's proof keeps the base") base.base_messages
+              (O.proof_base planned.written).base_messages;
+            Alcotest.(check int) (label ^ ": and counts every message the head holds")
+              (List.length whole.messages + List.length fresh)
+              (O.proof_message_count planned.written);
+            let more = { tail_and_fresh with messages = tail_and_fresh.messages @ [ user "more" ] } in
+            let (_ : O.plan) =
+              check_tail_save ~label:(label ^ ", the next save onto its proof") ~store
+                ~head:planned.head ~before planned.written O.Turn_continues more
+            in
+            ())
+         [ O.Turn_continues; O.Turn_closes; O.Turn_closes_before { open_from = 1 } ])
+    [ 0; 5; segment; segment + 3; segments; closed - 5; closed; closed + 1 ]
+;;
+
+(* A save after the base keeps the head's messages before it and nothing
+   after it: over a head another save moved since the tail was read, and
+   with the tail's own first closed turn changed, it writes what a whole save
+   of those messages writes, where {!O.plan_onto} refuses. *)
+let test_a_tail_saved_after_its_base_keeps_only_what_comes_before_it () =
+  let store, _plans, _messages, plan = tail_fixture () in
+  let head = head_of plan in
+  let whole = load_ok store plan in
+  let from = (2 * tail_closed_turns) - 6 in
+  let tail, base = tail_ok ~read_object:(read store) ~from head in
+  let before = first_n base.base_messages whole.messages in
+  let moved =
+    plan_ok ~previous:head (O.create_memo ()) O.Turn_closes
+      { whole with messages = whole.messages @ [ assistant "another writer" ] }
+  in
+  write store moved;
+  let (_ : O.plan) =
+    check_after_base ~label:"over a head another save moved" ~store ~onto:moved.head ~before ~base
+      O.Turn_closes { tail with messages = tail.messages @ [ user "new ask" ] }
+  in
+  let changed = { tail with messages = replace_at 1 (assistant "another answer") tail.messages } in
+  let (_ : O.plan) =
+    check_after_base ~label:"the tail's first closed turn changed" ~store ~onto:head ~before ~base
+      O.Turn_continues changed
+  in
+  (* A base inside the last segment, with turns of that segment before it,
+     and a tail that differs from its first message: the head keeps the
+     segment before and those turns, and names the segment's chain. *)
+  let store, _plans, _messages, plan = tail_fixture () in
+  let head = head_of plan in
+  let inside = (2 * O.turns_per_segment) + 10 in
+  let tail, base = tail_ok ~read_object:(read store) ~from:inside head in
+  let before = first_n base.base_messages whole.messages in
+  List.iter
+    (fun boundary ->
+       let (_ : O.plan) =
+         check_after_base ~same_bytes:false ~label:"a tail inside the last segment, changed at once"
+           ~store ~onto:head ~before ~base boundary
+           { tail with messages = replace_at 0 (user "another ask") tail.messages }
+       in
+       ())
+    [ O.Turn_continues; O.Turn_closes ];
+  (* Another save closed the open turn and sixty more since the tail was
+     read, so the head's turns at the base went into a new segment. *)
+  let store, _plans, _messages, plan = tail_fixture () in
+  let head = head_of plan in
+  let tail, base = tail_ok ~read_object:(read store) ~from:((2 * tail_closed_turns) - 6) head in
+  let before = first_n base.base_messages whole.messages in
+  let memo = O.create_memo () in
+  let moved, (_ : Types.message list) =
+    List.fold_left
+      (fun ((previous : O.plan), messages) turn ->
+         let messages =
+           messages
+           @ [ user (Printf.sprintf "other %d" turn); assistant (Printf.sprintf "reply %d" turn) ]
+         in
+         let next =
+           plan_ok ~previous:previous.head memo O.Turn_closes { whole with messages }
+         in
+         write store next;
+         next, messages)
+      (plan, whole.messages) (List.init 60 Fun.id)
+  in
+  Alcotest.(check bool) "the other saves made a segment" true
+    (match moved.head.history.segment, head.history.segment with
+     | Some now, Some before -> now.segment_messages > before.segment_messages
+     | (Some _ | None), (Some _ | None) -> false);
+  let (_ : O.plan) =
+    check_after_base ~same_bytes:false ~label:"over a head that packed a new segment since" ~store
+      ~onto:moved.head ~before ~base O.Turn_closes
+      { tail with messages = tail.messages @ [ user "new ask" ] }
+  in
+  ()
+;;
+
+(* What a save after the base keeps must be stored, but what it writes from
+   the checkpoint may be absent: an open message the checkpoint repeats and
+   the bundle of a turn after the base are written again. *)
+let test_a_save_after_a_base_writes_again_what_is_absent_after_it () =
+  let store, _plans, _messages, plan = tail_fixture () in
+  let head = head_of plan in
+  let whole = load_ok store plan in
+  let tail, base = tail_ok ~read_object:(read store) ~from:((2 * tail_closed_turns) - 6) head in
+  let before = first_n base.base_messages whole.messages in
+  let last_bundle = (List.nth head.history.turns (List.length head.history.turns - 1)).bundle in
+  let first_open = List.hd head.history.open_messages in
+  let absent = [ last_bundle; first_open ] in
+  List.iter (fun (digest : O.digest) -> Hashtbl.remove store (digest :> string)) absent;
+  let planned =
+    check_after_base ~absent ~label:"absent after the base" ~store ~onto:head ~before ~base
+      O.Turn_continues { tail with messages = tail.messages @ [ user "new ask" ] }
+  in
+  List.iter
+    (fun digest ->
+       Alcotest.(check bool) "an absent object after the base is in the write list" true
+         (List.mem_assoc digest planned.objects))
+    absent
+;;
+
+(* The head must still end a closed turn at the base, with the base's chain,
+   and the store must hold what the save keeps of it; a damaged first
+   segment is an error, and an absent header object is written again. *)
+let test_a_save_after_a_base_refuses_a_head_that_does_not_end_a_turn_there () =
+  let store, _plans, _messages, plan = tail_fixture () in
+  let head = head_of plan in
+  let closed = 2 * tail_closed_turns in
+  let tail, base = tail_ok ~read_object:(read store) ~from:(closed - 6) head in
+  let cp = { tail with messages = tail.messages @ [ user "new ask" ] } in
+  let fails ~label ?(onto = head) ?absent ~base expected =
+    Alcotest.(check bool) label true
+      (after_base_error ~label ~store ~onto ?absent ~base O.Turn_continues cp = expected)
+  in
+  fails ~label:"a base the messages before it do not chain to"
+    ~base:{ base with base_chain = O.chain_start } (`Refused O.Base_not_in_head);
+  fails ~label:"a base inside a closed turn" ~base:{ base with base_messages = base.base_messages + 1 }
+    (`Refused O.Base_not_in_head);
+  let (_ : Checkpoint.t), inside =
+    tail_ok ~read_object:(read store) ~from:((2 * O.turns_per_segment) + 10) head
+  in
+  fails ~label:"a base inside a segment's closed turn, with the boundary's chain"
+    ~base:{ inside with base_messages = inside.base_messages + 1 } (`Refused O.Base_not_in_head);
+  fails ~label:"a segment's boundary with another boundary's chain"
+    ~base:{ inside with base_chain = base.base_chain } (`Refused O.Base_not_in_head);
+  fails ~label:"a negative base" ~base:{ base with base_messages = -1 } (`Refused O.Base_not_in_head);
+  fails ~label:"a base past the closed messages" ~base:{ base with base_messages = closed + 1 }
+    (`Refused O.Base_not_in_head);
+  let last_segment =
+    match head.history.segment with
+    | Some segment -> segment.segment
+    | None -> Alcotest.fail "the fixture has segments"
+  in
+  fails ~label:"an absent last segment" ~absent:[ last_segment ] ~base (`Refused O.Base_objects_absent);
+  fails ~label:"an absent bundle of a turn kept before the base"
+    ~absent:[ (List.hd head.history.turns).bundle ] ~base (`Refused O.Base_objects_absent);
+  let planned =
+    after_base_ok ~label:"an absent header object" ~store ~onto:head
+      ~absent:[ head.header_objects.system_prompt ] ~base O.Turn_continues cp
+  in
+  Alcotest.(check bool) "an absent header object is written again" true
+    (List.mem_assoc head.header_objects.system_prompt planned.objects);
+  let shifted = with_segment_messages plan.head_bytes ((2 * 2 * O.turns_per_segment) + 6) in
+  List.iter
+    (fun base_messages ->
+       fails ~label:(Printf.sprintf "a first segment the head starts at 6, base %d" base_messages)
+         ~onto:shifted ~base:{ base with base_messages } (`Unreadable `Segment_invalid))
+    [ 6; 4 ];
+  Hashtbl.remove store (last_segment :> string);
+  fails ~label:"a missing segment the base is in" ~base:{ base with base_messages = 8 }
+    (`Unreadable `Object_missing)
+;;
+
 let () =
   Alcotest.run "checkpoint_objects"
     [ ( "save and load"
@@ -2375,6 +2620,16 @@ let () =
             test_saves_onto_a_tail_keep_part_close_some_and_follow_one_another
         ; Alcotest.test_case "it refuses what does not begin at its base" `Quick
             test_a_tail_proof_refuses_what_does_not_begin_at_its_base
+        ] )
+    ; ( "saving a tail after its base"
+      , [ Alcotest.test_case "it plans what a whole save plans" `Quick
+            test_a_tail_saved_after_its_base_plans_what_a_whole_save_plans
+        ; Alcotest.test_case "it keeps only what comes before the base" `Quick
+            test_a_tail_saved_after_its_base_keeps_only_what_comes_before_it
+        ; Alcotest.test_case "it refuses a head that does not end a turn there" `Quick
+            test_a_save_after_a_base_refuses_a_head_that_does_not_end_a_turn_there
+        ; Alcotest.test_case "it writes again what is absent after the base" `Quick
+            test_a_save_after_a_base_writes_again_what_is_absent_after_it
         ] )
     ; ( "closing the open turn"
       , [ Alcotest.test_case "it writes what a closing save writes" `Quick

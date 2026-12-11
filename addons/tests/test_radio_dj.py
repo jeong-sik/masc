@@ -340,6 +340,9 @@ assert sys.argv[1:] == [
     "--device-name", "Keeper Radio DJ", "--data-dir", str(root / "data"),
     "--cache-dir", str(root / "cache"), "--single-track", uri,
 ]
+if uri.endswith("0001"):
+    print("Soloist playback failed", file=sys.stderr)
+    raise SystemExit(1)
 with (root.parent / "audio-events").open("a") as log:
     print("begin", uri, file=log)
 time.sleep(0.12 if uri.endswith("PZu") else 30)
@@ -372,6 +375,14 @@ with (root.parent / "audio-events").open("a") as log:
             "begin hello", "end hello", f"begin {first_uri}", f"end {first_uri}",
             "begin next", "end next", f"begin {second_uri}", "begin goodnight", "end goodnight",
         ])
+
+        self.call("radio_start", {**plan, "request_id": "soloist-failed", "tracks": [{
+            "intro": "unable to play", "url": "https://open.spotify.com/track/0000000000000000000001",
+        }]})
+        failed = self.wait_for(lambda status: status["phase"] == "failed")
+        self.assertEqual((failed["played"], failed["error"]), (1, "spotify_exit_1"))
+        self.assertEqual(self.events()[-2:], ["begin unable to play", "end unable to play"])
+        self.assertIn("Soloist playback failed", (self.root / "soloist.log").read_text())
 
 
 if __name__ == "__main__":

@@ -60,6 +60,8 @@ mkdir -p "$soloist_dir/data"
 
 같은 네트워크의 Spotify 앱에서 **기기에 연결하기 → Keeper Radio DJ**를 선택합니다. 페어링이 끝나면 Radio DJ 설치 명령에 `--spotify-soloist-dir "$soloist_dir"`을 추가하고 운영자 편집기에 출력된 선언을 적용합니다. 키와 계정 정보는 Soloist에 저장됩니다. Spotify 곡 링크를 채팅에 붙이고 라디오로 재생해 달라고 요청하세요.
 
+`radio_status`의 `spotify_exit_10`은 Soloist 빌드가 만료됐다는 뜻입니다. `spotify_exit_1`의 원인은 운영자가 애드온 상태 디렉터리의 최근 `soloist.log`에서 확인할 수 있습니다. Soloist 단일 곡 프로세스가 정상 종료하면 다음 순서로 넘어갑니다. [Soloist 종료 코드](https://developer.spotify.com/personal/documentation/soloist/reference/command-line#exit-codes)
+
 ## 방송과 대화
 
 - “오늘 하루 어땠는지 먼저 물어봐 줘. 대답을 들으면 그 분위기에 맞는 곡 두 개를 틀어 줘.”

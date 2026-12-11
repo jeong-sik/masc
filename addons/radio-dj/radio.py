@@ -196,13 +196,15 @@ class Soloist:
         self.command = (str(binary), "--device-name", "Keeper Radio DJ", "--data-dir", str(data),
                         "--cache-dir", str(directory / "cache"))
 
-    def start(self, track_uri: str):
-        return subprocess.Popen((*self.command, "--single-track", track_uri), stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    def start(self, track_uri: str, log_path: Path):
+        with log_path.open("wb") as log:
+            return subprocess.Popen((*self.command, "--single-track", track_uri), stdin=subprocess.DEVNULL,
+                                    stdout=log, stderr=subprocess.STDOUT)
 
 
 class Receipts:
     def __init__(self, directory):
+        self.directory = directory
         self.db = sqlite3.connect(directory / "radio.sqlite3", isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA synchronous = FULL")
@@ -406,11 +408,12 @@ class Radio:
                 try:
                     if spotify_uri is not None:
                         assert self.soloist is not None
-                        playback.child = self.soloist.start(spotify_uri)
+                        playback.child = self.soloist.start(spotify_uri, self.receipts.directory / "soloist.log")
                     else:
                         playback.child = self.player.start(segment, self.catalog)
                 except (OSError, InvalidInput):
-                    self.receipts.finish(request, Phase.FAILED, "audio_start_failed")
+                    error = "spotify_start_failed" if spotify_uri is not None else "audio_start_failed"
+                    self.receipts.finish(request, Phase.FAILED, error)
                     return
                 exit_code = await asyncio.to_thread(playback.child.wait)
                 playback.child = None
@@ -421,7 +424,8 @@ class Radio:
                     if control is Control.SKIP:
                         self.receipts.advance(request, skipped=True)
                 else:
-                    self.receipts.finish(request, Phase.FAILED, f"audio_exit_{exit_code}")
+                    player = "spotify" if spotify_uri is not None else "audio"
+                    self.receipts.finish(request, Phase.FAILED, f"{player}_exit_{exit_code}")
                     return
                 if control in (Control.STOP, Control.INTERRUPT):
                     break

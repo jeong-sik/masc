@@ -1,0 +1,11 @@
+(rule
+ (targets wiki_lint_graphql_t.ml wiki_lint_graphql_t.mli)
+ (deps wiki_lint_graphql.atd)
+ (action
+  (run atdgen -t %{deps})))
+
+(rule
+ (targets wiki_lint_graphql_j.ml wiki_lint_graphql_j.mli)
+ (deps wiki_lint_graphql.atd)
+ (action
+  (run atdgen -j -j-std %{deps})))

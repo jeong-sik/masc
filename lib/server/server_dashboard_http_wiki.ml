@@ -14,171 +14,11 @@ let sort_order_of_string raw =
   | _ -> None
 ;;
 
-type duplicate_title_candidate =
-  { page_a : string
-  ; title_a : string
-  ; page_b : string
-  ; title_b : string
-  ; reason : string
-  }
-
-let normalize_title title =
-  title
-  |> String.lowercase_ascii
-  |> String.to_seq
-  |> Seq.map (fun ch ->
-       match ch with
-       | 'a' .. 'z' | '0' .. '9' -> ch
-       | c when Char.code c >= 128 -> c
-       | _ -> ' ')
-  |> String.of_seq
-  |> String.split_on_char ' '
-  |> List.filter (fun s -> not (String.equal s ""))
-  |> String.concat " "
-;;
-
-module String_set = Set.Make (String)
-
-let token_set text =
-  Wiki_rank.terms text |> List.fold_left (fun acc t -> String_set.add t acc) String_set.empty
-;;
-
-let jaccard a b =
-  let inter = String_set.cardinal (String_set.inter a b) in
-  let union = String_set.cardinal (String_set.union a b) in
-  if union = 0 then 0.0 else float_of_int inter /. float_of_int union
-;;
-
-let detect_duplicate_titles pairs =
-  let sorted =
-    List.sort (fun (pa, _) (pb, _) -> String.compare pa pb) pairs
-    |> List.map (fun (slug, title) -> slug, title, normalize_title title, token_set title)
-  in
-  let rec walk acc = function
-    | [] -> List.rev acc
-    | (pa, ta, na, sa) :: rest ->
-      let acc =
-        List.fold_left
-          (fun acc (pb, tb, nb, sb) ->
-             if (not (String.equal na "")) && String.equal na nb
-             then
-               { page_a = pa
-               ; title_a = ta
-               ; page_b = pb
-               ; title_b = tb
-               ; reason = "exact_normalized_title"
-               }
-               :: acc
-             else if
-               String_set.cardinal sa >= 2
-               && String_set.cardinal sb >= 2
-               && Float.compare (jaccard sa sb) 0.7 >= 0
-             then
-               { page_a = pa
-               ; title_a = ta
-               ; page_b = pb
-               ; title_b = tb
-               ; reason = "near_duplicate_title"
-               }
-               :: acc
-             else acc)
-          acc
-          rest
-      in
-      walk acc rest
-  in
-  walk [] sorted
-;;
-
-let duplicate_candidate_to_json c =
-  `Assoc
-    [ "page_a", `String c.page_a
-    ; "title_a", `String c.title_a
-    ; "page_b", `String c.page_b
-    ; "title_b", `String c.title_b
-    ; "reason", `String c.reason
-    ]
-;;
-
 (* The page types, [read_file_safe] and the loader live in [Wiki_pages], which
    the GraphQL wiki fields read too. *)
 open Wiki_pages
 
 let load_pages = load
-
-let graph_of_loaded pages =
-  pages
-  |> List.map (function
-       | Loaded_readable p ->
-         Wiki_graph.Readable
-           { page = p.slug
-           ; links = p.links
-           ; embeds = p.embeds
-           ; sources = p.sources
-           ; revision = p.fm.revision
-           }
-       | Loaded_unreadable u -> Wiki_graph.Unreadable { file = u.file; reason = u.reason })
-  |> Wiki_graph.of_nodes
-;;
-
-let artifact_exists_in ~base_path id =
-  Published_artifact_store.exists ~base_path ~id
-  |> Result.map_error Published_artifact_store.error_message
-;;
-
-let finding_to_json finding =
-  let base =
-    [ "kind", `String (Wiki_lint.kind_to_string (Wiki_lint.kind_of_finding finding))
-    ; "subject", `String (Wiki_lint.subject finding)
-    ]
-  in
-  let extra =
-    match finding with
-    | Wiki_lint.Broken_link { page; line; target }
-    | Wiki_lint.Broken_media_embed { page; line; target }
-    | Wiki_lint.Broken_wiki_embed { page; line; target }
-    | Wiki_lint.Broken_artifact_embed { page; line; target } ->
-      [ "page", `String page; "line", `Int line; "target", `String target ]
-    | Wiki_lint.Unsupported_link { page; line; form; target } ->
-      [ "page", `String page
-      ; "line", `Int line
-      ; "form", `String form
-      ; "target", `String target
-      ]
-    | Wiki_lint.Invalid_embed { page; line; embed_kind; target } ->
-      let kind_name = Wiki_link.embed_kind_to_string embed_kind in
-      [ "page", `String page
-      ; "line", `Int line
-      ; "form", `String kind_name
-      ; "embed_kind", `String kind_name
-      ; "target", `String target
-      ]
-    | Wiki_lint.Unsupported_embed { page; line; scheme; target } ->
-      let form_field =
-        if String.equal (String.trim scheme) "" then [] else [ "form", `String scheme ]
-      in
-      [ "page", `String page
-      ; "line", `Int line
-      ; "scheme", `String scheme
-      ; "target", `String target
-      ]
-      @ form_field
-    | Wiki_lint.Orphan { page } -> [ "page", `String page ]
-    | Wiki_lint.Orphan_unconfirmed { page } -> [ "page", `String page ]
-    | Wiki_lint.Missing_sources { page } -> [ "page", `String page ]
-    | Wiki_lint.Hearsay_only { page } -> [ "page", `String page ]
-    | Wiki_lint.Unreadable_page { file; reason } ->
-      [ "file", `String file; "reason", `String reason ]
-    | Wiki_lint.Revision_log_gap { page; log_revision; page_revision } ->
-      [ "page", `String page
-      ; "log_revision", `Int log_revision
-      ; "page_revision", `Int page_revision
-      ]
-    | Wiki_lint.Revision_log_hole { page; missing } ->
-      [ "page", `String page; "missing_revision", `Int missing ]
-  in
-  `Assoc (base @ extra)
-;;
 
 let frontmatter_to_json ~updated (fm : Wiki_page.frontmatter) =
   `Assoc
@@ -301,11 +141,11 @@ let list_json ?now ?tag ?source ?(sort = Sort_title) ~base_path () =
     (match load_pages ~base_path with
      | Error msg -> error_result Env.Store_unavailable msg
      | Ok pages ->
-       let graph = graph_of_loaded pages in
+       let graph = Wiki_lint_page.graph_of_loaded pages in
        let findings =
          Wiki_lint.run
            ~media_exists:(Workspace_media.exists ~base_path)
-           ~artifact_exists:(artifact_exists_in ~base_path)
+           ~artifact_exists:(Wiki_lint_page.artifact_exists_in ~base_path)
            graph
            ~log
        in
@@ -326,7 +166,7 @@ let list_json ?now ?tag ?source ?(sort = Sort_title) ~base_path () =
        let duplicates =
          readable
          |> List.map (fun p -> p.slug, (p.fm.title :> string))
-         |> detect_duplicate_titles
+         |> Wiki_lint_page.detect_duplicate_titles
        in
        let tag_counts = Hashtbl.create 32 in
        let source_counts = Hashtbl.create 8 in
@@ -485,8 +325,8 @@ let list_json ?now ?tag ?source ?(sort = Sort_title) ~base_path () =
                  ; "log_hole_suppressed", `Bool (Wiki_lint.log_hole_suppressed log)
                  ; "orphans", `List orphans
                  ; ( "duplicate_title_candidates"
-                   , `List (List.map duplicate_candidate_to_json duplicates) )
-                 ; "findings", `List (List.map finding_to_json findings)
+                   , `List (List.map Wiki_lint_page.duplicate_candidate_to_json duplicates) )
+                 ; "findings", `List (List.map Wiki_lint_page.finding_to_json findings)
                  ] )
            ]
        in
@@ -508,77 +348,11 @@ let search_json ?now ?limit ~base_path ~query () =
 ;;
 
 let lint_json ?now ?page ~base_path () =
-  let page_valid =
-    match page with
-    | None -> Ok None
-    | Some raw ->
-      Wiki_page_name.validate_page_name raw
-      |> Result.map Option.some
-      |> Result.map_error (Wiki_page_name.page_name_error_to_string raw)
-  in
-  match page_valid with
-  | Error msg -> error_result ~field:"page" Env.Invalid_param msg
-  | Ok page_filter ->
-    (match Wiki_log_page.read_raw ~base_path with
-     | Error msg -> error_result Env.Store_unavailable msg
-     | Ok (_raw, log) ->
-       (match load_pages ~base_path with
-        | Error msg -> error_result Env.Store_unavailable msg
-        | Ok pages ->
-          let graph = graph_of_loaded pages in
-          let all_findings =
-            Wiki_lint.run
-              ~media_exists:(Workspace_media.exists ~base_path)
-              ~artifact_exists:(artifact_exists_in ~base_path)
-              graph
-              ~log
-          in
-          let findings =
-            match page_filter with
-            | None -> all_findings
-            | Some slug ->
-              List.filter (fun f -> String.equal (Wiki_lint.subject f) slug) all_findings
-          in
-          let readable =
-            List.filter_map
-              (function
-                | Loaded_readable p -> Some p
-                | Loaded_unreadable _ -> None)
-              pages
-          in
-          let duplicates =
-            readable
-            |> List.map (fun p -> p.slug, (p.fm.title :> string))
-            |> detect_duplicate_titles
-            |> List.filter (fun d ->
-                 match page_filter with
-                 | None -> true
-                 | Some slug ->
-                   String.equal d.page_a slug || String.equal d.page_b slug)
-          in
-          let unreadable_count =
-            List.length pages - List.length readable
-          in
-          let counts =
-            ("duplicate_title_candidates", `Int (List.length duplicates))
-            :: List.map
-                 (fun (k, v) -> Wiki_lint.kind_to_string k, `Int v)
-                 (Wiki_lint.counts findings)
-          in
-          let data =
-            `Assoc
-              [ "pages_total", `Int (List.length pages)
-              ; "pages_unreadable", `Int unreadable_count
-              ; "log_hole_suppressed", `Bool (Wiki_lint.log_hole_suppressed log)
-              ; "log_unknown_action", `Int log.unknown_action
-              ; "log_unreadable_line", `Int log.unreadable_line
-              ; "counts", `Assoc counts
-              ; ( "duplicate_title_candidates"
-                , `List (List.map duplicate_candidate_to_json duplicates) )
-              ; "findings", `List (List.map finding_to_json findings)
-              ]
-          in
-          Ok (Env.ok ?now data)))
+  match Wiki_lint_page.read ?page ~base_path () with
+  | Error (Wiki_lint_page.Invalid_page msg) ->
+    error_result ~field:"page" Env.Invalid_param msg
+  | Error (Wiki_lint_page.Unavailable msg) -> error_result Env.Store_unavailable msg
+  | Ok lint -> Ok (Env.ok ?now (Wiki_lint_page.to_json lint))
 ;;
 
 let get_page_json ?now ~base_path ~slug () =
@@ -613,9 +387,9 @@ let get_page_json ?now ~base_path ~slug () =
                Env.Store_unavailable
                (Printf.sprintf "wiki page %s is unreadable: %s" u.file u.reason)
            | Some (Loaded_readable p) ->
-             let graph = graph_of_loaded pages in
+             let graph = Wiki_lint_page.graph_of_loaded pages in
              let media_exists = Workspace_media.exists ~base_path in
-             let artifact_exists = artifact_exists_in ~base_path in
+             let artifact_exists = Wiki_lint_page.artifact_exists_in ~base_path in
              let findings =
                Wiki_lint.run ~media_exists ~artifact_exists graph ~log
                |> List.filter (fun f ->
@@ -645,7 +419,7 @@ let get_page_json ?now ~base_path ~slug () =
                        [ "references", `Int p.sources.references
                        ; "hearsay", `Int p.sources.hearsay
                        ] )
-                 ; "lint_findings", `List (List.map finding_to_json findings)
+                 ; "lint_findings", `List (List.map Wiki_lint_page.finding_to_json findings)
                  ]
              in
              Ok (Env.ok ?now data))))

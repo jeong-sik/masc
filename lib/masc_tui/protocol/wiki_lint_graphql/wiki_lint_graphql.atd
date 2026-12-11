@@ -1,0 +1,65 @@
+(* TUI read model for GraphQL [Query.wikiLint].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [wiki_lint_graphql_query.ml] and
+   [wiki_lint_graphql_query.mli]. *)
+
+type wiki_lint_kind = [
+  | Kind_broken_link <json name="BROKEN_LINK">
+  | Kind_unsupported_link <json name="UNSUPPORTED_LINK">
+  | Kind_broken_media_embed <json name="BROKEN_MEDIA_EMBED">
+  | Kind_broken_wiki_embed <json name="BROKEN_WIKI_EMBED">
+  | Kind_broken_artifact_embed <json name="BROKEN_ARTIFACT_EMBED">
+  | Kind_invalid_embed <json name="INVALID_EMBED">
+  | Kind_unsupported_embed <json name="UNSUPPORTED_EMBED">
+  | Kind_orphan <json name="ORPHAN">
+  | Kind_orphan_unconfirmed <json name="ORPHAN_UNCONFIRMED">
+  | Kind_missing_sources <json name="MISSING_SOURCES">
+  | Kind_hearsay_only <json name="HEARSAY_ONLY">
+  | Kind_unreadable_page <json name="UNREADABLE_PAGE">
+  | Kind_revision_log_gap <json name="REVISION_LOG_GAP">
+  | Kind_revision_log_hole <json name="REVISION_LOG_HOLE">
+] <ocaml repr="classic">
+
+type count = {
+  kind : wiki_lint_kind;
+  count : int;
+}
+
+type finding = {
+  kind : wiki_lint_kind;
+  subject : string;
+  page : string nullable;
+  file : string nullable;
+  line : int nullable;
+  target : string nullable;
+  form : string nullable;
+  reason : string nullable;
+  log_revision <json name="logRevision"> : int nullable;
+  page_revision <json name="pageRevision"> : int nullable;
+  missing_revision <json name="missingRevision"> : int nullable;
+}
+
+type duplicate = {
+  page_a <json name="pageA"> : string;
+  title_a <json name="titleA"> : string;
+  page_b <json name="pageB"> : string;
+  title_b <json name="titleB"> : string;
+  reason : string;
+}
+
+type wiki_lint = {
+  pages_total <json name="pagesTotal"> : int;
+  pages_unreadable <json name="pagesUnreadable"> : int;
+  log_hole_suppressed <json name="logHoleSuppressed"> : bool;
+  log_unknown_action <json name="logUnknownAction"> : int;
+  log_unreadable_line <json name="logUnreadableLine"> : int;
+  counts : count list;
+  duplicate_title_candidates <json name="duplicateTitleCandidates"> : duplicate list;
+  findings : finding list;
+}
+
+type query_root = {
+  wiki_lint <json name="wikiLint"> : wiki_lint;
+}

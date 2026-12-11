@@ -106,6 +106,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "boardHearths", Masc_domain.CanReadState)
   ; ("Query", "asyncRequests", Masc_domain.CanAdmin)
   ; ("Query", "wikiLog", Masc_domain.CanReadState)
+  ; ("Query", "wikiLint", Masc_domain.CanReadState)
   ; ("Query", "wikiSearch", Masc_domain.CanReadState)
   ; ("Node", "Goal", Masc_domain.CanReadState)
   ; ("Node", "McpClient", Masc_domain.CanReadState)
@@ -11628,6 +11629,169 @@ let wiki_search_typ =
           ~resolve:(fun _ (r : Wiki_search.t) -> r.hits)
       ]
 
+(* The wiki lint: what [GET /api/v1/wiki/lint] answers, read from the same
+   [Wiki_lint_page.read]. [counts] has one row per kind, zero included;
+   the duplicate-title count is the length of [duplicateTitleCandidates]. *)
+let wiki_lint_kind_name = function
+  | Wiki_lint.Broken_link_kind -> "BROKEN_LINK"
+  | Wiki_lint.Unsupported_link_kind -> "UNSUPPORTED_LINK"
+  | Wiki_lint.Broken_media_embed_kind -> "BROKEN_MEDIA_EMBED"
+  | Wiki_lint.Broken_wiki_embed_kind -> "BROKEN_WIKI_EMBED"
+  | Wiki_lint.Broken_artifact_embed_kind -> "BROKEN_ARTIFACT_EMBED"
+  | Wiki_lint.Invalid_embed_kind -> "INVALID_EMBED"
+  | Wiki_lint.Unsupported_embed_kind -> "UNSUPPORTED_EMBED"
+  | Wiki_lint.Orphan_kind -> "ORPHAN"
+  | Wiki_lint.Orphan_unconfirmed_kind -> "ORPHAN_UNCONFIRMED"
+  | Wiki_lint.Missing_sources_kind -> "MISSING_SOURCES"
+  | Wiki_lint.Hearsay_only_kind -> "HEARSAY_ONLY"
+  | Wiki_lint.Unreadable_page_kind -> "UNREADABLE_PAGE"
+  | Wiki_lint.Revision_log_gap_kind -> "REVISION_LOG_GAP"
+  | Wiki_lint.Revision_log_hole_kind -> "REVISION_LOG_HOLE"
+
+let wiki_lint_kind_typ =
+  Schema.enum "WikiLintKind"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (wiki_lint_kind_name v) ~value:v)
+         Wiki_lint.all_kinds)
+
+let wiki_lint_count_typ =
+  Schema.obj "WikiLintCount"
+    ~fields:
+      [ Schema.field "kind"
+          ~typ:(Schema.non_null wiki_lint_kind_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((kind : Wiki_lint.kind), (_ : int)) -> kind)
+      ; Schema.field "count"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((_ : Wiki_lint.kind), count) -> count)
+      ]
+
+let wiki_lint_finding_typ =
+  Schema.obj "WikiLintFinding"
+    ~fields:
+      [ Schema.field "kind"
+          ~typ:(Schema.non_null wiki_lint_kind_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : Wiki_lint_page.finding_view) -> f.kind)
+      ; Schema.field "subject"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : Wiki_lint_page.finding_view) -> f.subject)
+      ; Schema.field "page"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : Wiki_lint_page.finding_view) -> f.page)
+      ; Schema.field "file"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : Wiki_lint_page.finding_view) -> f.file)
+      ; Schema.field "line"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : Wiki_lint_page.finding_view) -> f.line)
+      ; Schema.field "target"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : Wiki_lint_page.finding_view) -> f.target)
+      ; Schema.field "form"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : Wiki_lint_page.finding_view) -> f.form)
+      ; Schema.field "reason"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : Wiki_lint_page.finding_view) -> f.reason)
+      ; Schema.field "logRevision"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : Wiki_lint_page.finding_view) -> f.log_revision)
+      ; Schema.field "pageRevision"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : Wiki_lint_page.finding_view) -> f.page_revision)
+      ; Schema.field "missingRevision"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : Wiki_lint_page.finding_view) ->
+            f.missing_revision)
+      ]
+
+let wiki_duplicate_title_candidate_typ =
+  Schema.obj "WikiDuplicateTitleCandidate"
+    ~fields:
+      [ Schema.field "pageA"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : Wiki_lint_page.duplicate_title_candidate) ->
+            c.page_a)
+      ; Schema.field "titleA"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : Wiki_lint_page.duplicate_title_candidate) ->
+            c.title_a)
+      ; Schema.field "pageB"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : Wiki_lint_page.duplicate_title_candidate) ->
+            c.page_b)
+      ; Schema.field "titleB"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : Wiki_lint_page.duplicate_title_candidate) ->
+            c.title_b)
+      ; Schema.field "reason"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : Wiki_lint_page.duplicate_title_candidate) ->
+            c.reason)
+      ]
+
+let wiki_lint_typ =
+  Schema.obj "WikiLint"
+    ~fields:
+      [ Schema.field "pagesTotal"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Wiki_lint_page.t) -> l.pages_total)
+      ; Schema.field "pagesUnreadable"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Wiki_lint_page.t) -> l.pages_unreadable)
+      ; Schema.field "logHoleSuppressed"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Wiki_lint_page.t) -> l.log_hole_suppressed)
+      ; Schema.field "logUnknownAction"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Wiki_lint_page.t) -> l.log_unknown_action)
+      ; Schema.field "logUnreadableLine"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Wiki_lint_page.t) -> l.log_unreadable_line)
+      ; Schema.field "counts"
+          ~typ:
+            (Schema.non_null (Schema.list (Schema.non_null wiki_lint_count_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Wiki_lint_page.t) -> l.counts)
+      ; Schema.field "duplicateTitleCandidates"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null wiki_duplicate_title_candidate_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Wiki_lint_page.t) ->
+            l.duplicate_title_candidates)
+      ; Schema.field "findings"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null wiki_lint_finding_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Wiki_lint_page.t) ->
+            List.map Wiki_lint_page.finding_view l.findings)
+      ]
+
 let schema : ctx Schema.schema =
   Schema.schema ~query_name:"Query" ~mutation_name:"Mutation"
     ~mutations:patchbay_mutation_fields
@@ -12604,6 +12768,23 @@ let schema : ctx Schema.schema =
               (* Reads log.md from disk. *)
               Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                   Wiki_log_page.read ?limit ~base_path ()))
+    ; Schema.io_field "wikiLint"
+        ~typ:(Schema.non_null wiki_lint_typ)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match authorize_entry info.ctx ~parent:"Query" ~field:"wikiLint" with
+          | Error msg -> Error msg
+          | Ok live ->
+              let base_path = live.workspace_config.base_path in
+              (* Reads every page file and the log. *)
+              (match
+                 Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                   (fun () -> Wiki_lint_page.read ~base_path ())
+               with
+               | Ok lint -> Ok lint
+               | Error (Wiki_lint_page.Invalid_page msg) -> Error msg
+               | Error (Wiki_lint_page.Unavailable msg) ->
+                   Error ("wiki lint unavailable: " ^ msg)))
     ; Schema.io_field "wikiSearch"
         ~typ:(Schema.non_null wiki_search_typ)
         ~args:

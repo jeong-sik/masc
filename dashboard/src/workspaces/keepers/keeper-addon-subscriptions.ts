@@ -2,12 +2,12 @@
  * Which Add-ons each Keeper has a saved subscription to (`Query.keeperAddonSubscriptions`).
  *
  * A mark states what is saved: the Keeper, the Add-on, the outputs the subscription names, and whether
- * it asks for a wake. It does not say whether the Keeper's turn finds the Add-on's observations. The
- * server decides that with the Keeper's own authority, over the worker records, the outputs of the
- * worker's package and the Keeper's cursors, and no read made here states the answer: the saved
- * subscriptions are intent, and the Add-on list is filtered and judged for the session that asked for
- * it. So a mark takes from that list only what its declaration states: the title, the category, and
- * whether the Add-on is switched off.
+ * the wake of each is switched on. It does not say whether the Keeper's turn finds the Add-on's
+ * observations. The server decides that with the Keeper's own authority, over the worker records, the
+ * outputs of the worker's package and the Keeper's cursors, and no read made here states the answer:
+ * the saved subscriptions are intent, and the Add-on list is filtered and judged for the session that
+ * asked for it. So a mark takes from that list only what its declaration states: the title, the
+ * category, and whether the Add-on is switched off.
  *
  * The server announces nothing when subscriptions are saved, and no timer reads them again. The read is
  * taken when the workspace opens (one younger than its TTL answers without asking) and after the Add-ons
@@ -64,7 +64,7 @@ const SUBSCRIPTIONS_TTL_MS = 60_000
 export interface KeeperAddonOutput {
   readonly runId: string
   readonly outputId: string
-  /** The saved wake flag: the subscription asks for a wake when this output holds what the Keeper has not read. */
+  /** The saved wake flag, switched on or off in the Add-ons tab. */
   readonly wake: boolean
 }
 

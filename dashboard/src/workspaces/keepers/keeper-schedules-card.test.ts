@@ -341,7 +341,7 @@ describe('Keeper schedules card', () => {
     expect(pagesAsked()).toEqual([PAGE, PAGE])
   })
 
-  it('reads again when the stream says it skipped events, however fresh the last read is', async () => {
+  it('reads again when the stream skips events or drops, however fresh the last read is', async () => {
     answerPage(listing([wake('s-1', 'Morning brief')]))
     const view = renderCard()
     await waitFor(() => expect(titles(view.container)).toEqual(['Morning brief']))
@@ -350,6 +350,12 @@ describe('Keeper schedules card', () => {
     answerPage(listing([wake('s-1', 'Morning brief'), wake('s-2', 'Inbox sweep')]))
     act(() => { markStreamGap('observer_resync_required') })
     await waitFor(() => expect(titles(view.container)).toEqual(['Morning brief', 'Inbox sweep']), afterReadWindow)
+
+    // A dropped stream hears no announcement either; the rows are read, not left locked until it is back.
+    answerPage(listing([wake('s-2', 'Inbox sweep')]))
+    act(() => { markStreamGap('observer_eof') })
+    await waitFor(() => expect(titles(view.container)).toEqual(['Inbox sweep']), afterReadWindow)
+    expect(button(view.container, '예약 취소').disabled).toBe(false)
   })
 
   it('reads at most once per window through a burst of queue changes of other Keepers', async () => {

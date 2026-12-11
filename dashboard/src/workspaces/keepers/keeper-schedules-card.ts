@@ -61,14 +61,15 @@ function keeperSchedulesUrl(keeperName: string): string {
  * again, once per `WORK_READ_COALESCE_MS` however many reasons arrive in it,
  * when:
  * - the server announces a schedule or a Keeper queue change;
- * - the event stream reconnects, or says it skipped events and must be read
- *   again.
+ * - the event stream reconnects, drops, or says it skipped events.
  * These reach a page whose last read failed too, which the cache has nothing
  * to mark stale on. A write from this card reads the page itself.
  *
- * Skipped events are announcements the cache never heard, so a gap marks every
- * schedule page stale first, as the schedule screen does: a page read less
- * than its fresh time ago would otherwise be served again unread.
+ * A dropped stream or skipped events are announcements the cache never heard,
+ * so a gap marks every schedule page stale first, as the schedule screen does:
+ * a page read less than its fresh time ago would otherwise be served again
+ * unread. The card then reads for every kind of gap, so that while the stream
+ * is down the rows are either fresh or shown with the reason the read failed.
  *
  * A read that fails after one that succeeded keeps the rows, with the failure
  * beside them.
@@ -91,10 +92,10 @@ function useKeeperSchedules(keeperName: string): Observed<ScheduleProjection> {
       if (extractObserverTopics(frame).some((topic) => scheduleReadTopics.includes(topic))) readSoon()
     })
     const unsubscribeReconnect = subscribeObserverReconnect(readSoon)
-    const unsubscribeResync = subscribeObserverResync((reason) => {
+    const unsubscribeResync = subscribeObserverResync(() => {
       if (!isEpochCurrent(epoch)) return
       resourceCache.invalidateTopic('schedules')
-      if (reason === 'observer_resync_required') readSoon()
+      readSoon()
     })
     return () => {
       unsubscribeFrames()

@@ -26,6 +26,8 @@ type Room =
       readonly olderAvailable: boolean
       /** Counts the times the held messages were replaced instead of extended. */
       readonly generation: number
+      /** Why the latest read failed, while the messages above are the last ones read. */
+      readonly readFailure: string | null
     }
 
 // The newest page joins what is held unless messages it skipped could lie
@@ -33,7 +35,7 @@ type Room =
 function withLatest(room: Room, page: RoomPage): Room {
   const fresh = (generation: number): Room => ({
     kind: 'read', viewer: page.viewer, messages: page.messages, members: page.members,
-    olderAvailable: page.hasMore, generation,
+    olderAvailable: page.hasMore, generation, readFailure: null,
   })
   if (room.kind !== 'read') return fresh(0)
   if (room.messages.length === 0) return fresh(room.generation + 1)
@@ -42,7 +44,13 @@ function withLatest(room: Room, page: RoomPage): Room {
   const gap = page.hasMore && oldestNew !== undefined && newestHeld < oldestNew - 1
   return gap
     ? fresh(room.generation + 1)
-    : { ...room, viewer: page.viewer, messages: mergeMessages(room.messages, page.messages), members: page.members }
+    : { ...room, viewer: page.viewer, messages: mergeMessages(room.messages, page.messages), members: page.members, readFailure: null }
+}
+
+// A read that fails after one succeeded keeps the conversation it read and says
+// why the newer lines are missing; before any read succeeds there is nothing to keep.
+function withFailedRead(room: Room, reason: string): Room {
+  return room.kind === 'read' ? { ...room, readFailure: reason } : { kind: 'unreadable', reason }
 }
 
 function memberLine(members: readonly RoomMember[], viewer: string | null): string {
@@ -70,6 +78,8 @@ export function PlayRoomPanel({ machine, label, epoch }: { machine: PlayMachine;
   const pending = useRef<{ readonly id: string; readonly text: string } | null>(null)
   const list = useRef<HTMLOListElement>(null)
   const pinned = useRef(true)
+  // The effect below owns the one-at-a-time read; the retry button asks it for one.
+  const readAgain = useRef<() => void>(() => {})
 
   useEffect(() => {
     let disposed = false
@@ -89,12 +99,12 @@ export function PlayRoomPanel({ machine, label, epoch }: { machine: PlayMachine;
       if (disposed || !isEpochCurrent(epoch)) return
       if (!result.ok) {
         if (result.error.kind !== 'aborted') {
-          setRoom(held => held.kind === 'read' ? held : { kind: 'unreadable', reason: result.error.message })
+          setRoom(held => withFailedRead(held, result.error.message))
         }
       } else {
         const page = decodeRoomPage(result.value)
         setRoom(held => page !== null ? withLatest(held, page)
-          : held.kind === 'read' ? held : { kind: 'unreadable', reason: '대화 응답의 형식을 읽을 수 없습니다.' })
+          : withFailedRead(held, '대화 응답의 형식을 읽을 수 없습니다.'))
       }
       if (again) {
         again = false
@@ -102,6 +112,7 @@ export function PlayRoomPanel({ machine, label, epoch }: { machine: PlayMachine;
       }
     }
     const readSoon = () => { void read() }
+    readAgain.current = readSoon
     readSoon()
     const unsubscribeFrames = subscribeObserverFrames((frame) => { if (isPlayRoomChange(frame.data)) readSoon() })
     const unsubscribeReconnect = subscribeObserverReconnect(readSoon)
@@ -187,6 +198,15 @@ export function PlayRoomPanel({ machine, label, epoch }: { machine: PlayMachine;
       ${room.kind === 'loading' && html`<div style=${{ fontSize: 'var(--fs-12)' }}>대화를 읽고 있습니다.</div>`}
       ${room.kind === 'unreadable' && html`
         <div role="alert" style=${{ fontSize: 'var(--fs-12)' }}>공용 대화를 읽지 못했습니다: ${room.reason}</div>
+        <button type="button" className="btn-ghost" style=${{ justifySelf: 'start' }}
+          onClick=${() => { readAgain.current() }}>다시 읽기</button>
+      `}
+      ${room.kind === 'read' && room.readFailure !== null && html`
+        <div role="alert" style=${{ fontSize: 'var(--fs-12)' }}>
+          새 대화를 읽지 못해 아래는 마지막으로 읽은 대화입니다: ${room.readFailure}
+        </div>
+        <button type="button" className="btn-ghost" style=${{ justifySelf: 'start' }}
+          onClick=${() => { readAgain.current() }}>다시 읽기</button>
       `}
       ${room.kind === 'read' && html`
         ${room.olderAvailable && html`

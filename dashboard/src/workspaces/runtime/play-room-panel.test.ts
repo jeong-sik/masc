@@ -160,3 +160,24 @@ it('says the room is unreadable when its answer has the wrong shape', async () =
   const view = renderPanel()
   expect((await view.findByRole('alert')).textContent).toContain('대화 응답의 형식을 읽을 수 없습니다.')
 })
+
+it('keeps the read conversation and says why a later read failed until one succeeds', async () => {
+  const answers = [
+    json(page([message(1, 'kim', '안녕하세요')])),
+    json({ error: { code: 'room_unavailable', message: 'busy' } }, 503),
+    json(page([message(1, 'kim', '안녕하세요'), message(2, 'kim', '다시 왔어요')])),
+  ]
+  const calls = stubRoom(() => answers.shift()!)
+  const view = renderPanel()
+  const log = await view.findByRole('list', { name: 'DOS 대화 기록' })
+  expect(view.queryByRole('alert')).toBeNull()
+
+  await act(async () => { announce('play_room') })
+  expect((await view.findByRole('alert')).textContent).toContain('새 대화를 읽지 못해')
+  expect(within(log).getByText('안녕하세요')).toBeTruthy()
+
+  fireEvent.click(view.getByRole('button', { name: '다시 읽기' }))
+  expect(await view.findByText('다시 왔어요')).toBeTruthy()
+  expect(view.queryByRole('alert')).toBeNull()
+  expect(calls).toHaveLength(3)
+})

@@ -81,6 +81,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "cacheStats", Holds Masc_domain.CanReadState)
   ; ("Query", "runtimeDefaults", Holds Masc_domain.CanReadState)
   ; ("Query", "runtimeResolved", Holds Masc_domain.CanReadState)
+  ; ("Query", "runtimeAccounts", Holds Masc_domain.CanAdmin)
   ; ("Query", "presets", Holds Masc_domain.CanReadState)
   ; ("Query", "skills", Holds Masc_domain.CanReadState)
   ; ("Query", "runtimeMetrics", Holds Masc_domain.CanAdmin)
@@ -10000,6 +10001,459 @@ let personal_keeper_typ =
       ]
 
 (* ------------------------------------------------------------------------- *)
+(* Query.runtimeAccounts                                                     *)
+(* ------------------------------------------------------------------------- *)
+
+(* The operator's accounts as [Runtime_accounts_view] holds them: where each
+   credential lives, the runtimes on it, what its provider reported about
+   its usage windows, and its standing. Every sum with a payload is a union
+   of objects. A variant without a payload cannot be an object, so it takes
+   a field that says what it is: the time an account has been silent since,
+   or an enum of the payload-free alternatives. *)
+
+let usage_source_name = function
+  | Runtime_provider_usage_window.Claude_code_rate_limit_event ->
+      "CLAUDE_CODE_RATE_LIMIT_EVENT"
+  | Runtime_provider_usage_window.Codex_account_rate_limits_updated ->
+      "CODEX_ACCOUNT_RATE_LIMITS_UPDATED"
+  | Runtime_provider_usage_window.Codex_account_rate_limits_read ->
+      "CODEX_ACCOUNT_RATE_LIMITS_READ"
+  | Runtime_provider_usage_window.Openrouter_key_read -> "OPENROUTER_KEY_READ"
+  | Runtime_provider_usage_window.Openrouter_credits_read ->
+      "OPENROUTER_CREDITS_READ"
+  | Runtime_provider_usage_window.Zai_quota_limit_read -> "ZAI_QUOTA_LIMIT_READ"
+  | Runtime_provider_usage_window.Kimi_coding_usages_read ->
+      "KIMI_CODING_USAGES_READ"
+  | Runtime_provider_usage_window.Ollama_balance_read -> "OLLAMA_BALANCE_READ"
+  | Runtime_provider_usage_window.Deepseek_balance_read ->
+      "DEEPSEEK_BALANCE_READ"
+  | Runtime_provider_usage_window.Antigravity_usage_read ->
+      "ANTIGRAVITY_USAGE_READ"
+  | Runtime_provider_usage_window.Muse_usage_read -> "MUSE_USAGE_READ"
+
+let usage_source_typ =
+  Schema.enum "UsageSource"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (usage_source_name v) ~value:v)
+         Runtime_provider_usage_window.all_of_source)
+
+let usage_window_role_name = function
+  | Runtime_provider_usage_window.Gates_model_calls -> "GATES_MODEL_CALLS"
+  | Runtime_provider_usage_window.Counts_other_use -> "COUNTS_OTHER_USE"
+  | Runtime_provider_usage_window.Unclassified_limit -> "UNCLASSIFIED_LIMIT"
+
+let usage_window_role_typ =
+  Schema.enum "UsageWindowRole"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (usage_window_role_name v) ~value:v)
+         Runtime_provider_usage_window.all_of_window_role)
+
+(* A union member's field that shares a response key with another member's
+   must have the same type, or a query that selects both is refused:
+   [fraction] and [percent] differ in name for that reason.
+
+   The two windows a provider names by their length. A window that states
+   some other length, or only a label, is the other two members of the union. *)
+type usage_window_name =
+  | Uwn_five_hour
+  | Uwn_seven_day
+[@@deriving enumerate]
+
+let usage_window_name_name = function
+  | Uwn_five_hour -> "FIVE_HOUR"
+  | Uwn_seven_day -> "SEVEN_DAY"
+
+let usage_window_name_typ =
+  Schema.enum "UsageWindowName"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (usage_window_name_name v) ~value:v)
+         all_of_usage_window_name)
+
+let usage_window_kind_typ : (ctx, [ `UsageWindowKind ]) Schema.abstract_typ =
+  Schema.union "UsageWindowKind"
+
+let usage_window_kind_as_label =
+  Schema.add_type usage_window_kind_typ
+    (Schema.obj "UsageWindowKindLabel"
+       ~fields:
+         [ Schema.field "label"
+             ~typ:(Schema.non_null Schema.string)
+             ~args:Arg.[]
+             ~resolve:(fun _ (label : string) -> label)
+         ])
+
+let usage_window_kind_as_minutes =
+  Schema.add_type usage_window_kind_typ
+    (Schema.obj "UsageWindowKindMinutes"
+       ~fields:
+         [ Schema.field "minutes"
+             ~typ:(Schema.non_null Schema.int)
+             ~args:Arg.[]
+             ~resolve:(fun _ (minutes : int) -> minutes)
+         ])
+
+let usage_window_kind_as_named =
+  Schema.add_type usage_window_kind_typ
+    (Schema.obj "UsageWindowKindNamed"
+       ~fields:
+         [ Schema.field "name"
+             ~typ:(Schema.non_null usage_window_name_typ)
+             ~args:Arg.[]
+             ~resolve:(fun _ (name : usage_window_name) -> name)
+         ])
+
+(* A balance the provider states without an amount, or takes back. Neither
+   has a payload, so the two share one member that names which it is. *)
+type usage_credit_mark =
+  | Ucm_unlimited
+  | Ucm_retracted
+[@@deriving enumerate]
+
+let usage_credit_mark_name = function
+  | Ucm_unlimited -> "UNLIMITED"
+  | Ucm_retracted -> "RETRACTED"
+
+let usage_credit_mark_typ =
+  Schema.enum "UsageCreditMark"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (usage_credit_mark_name v) ~value:v)
+         all_of_usage_credit_mark)
+
+let usage_utilization_typ : (ctx, [ `UsageUtilization ]) Schema.abstract_typ =
+  Schema.union "UsageUtilization"
+
+let usage_utilization_as_credit_balance =
+  Schema.add_type usage_utilization_typ
+    (Schema.obj "UsageUtilizationCreditBalance"
+       ~fields:
+         [ Schema.field "currency"
+             ~typ:(Schema.non_null Schema.string)
+             ~args:Arg.[]
+             ~resolve:(fun _ ((currency, _, _) : string * float option * float) ->
+               currency)
+         ; Schema.field "total" ~typ:Schema.float ~args:Arg.[]
+             ~resolve:(fun _ ((_, total, _) : string * float option * float) ->
+               total)
+         ; Schema.field "remaining"
+             ~typ:(Schema.non_null Schema.float)
+             ~args:Arg.[]
+             ~resolve:(fun _ ((_, _, remaining) : string * float option * float) ->
+               remaining)
+         ])
+
+let usage_utilization_as_credit_mark =
+  Schema.add_type usage_utilization_typ
+    (Schema.obj "UsageUtilizationCreditMark"
+       ~fields:
+         [ Schema.field "mark"
+             ~typ:(Schema.non_null usage_credit_mark_typ)
+             ~args:Arg.[]
+             ~resolve:(fun _ (mark : usage_credit_mark) -> mark)
+         ])
+
+let usage_utilization_as_credit_overage =
+  Schema.add_type usage_utilization_typ
+    (Schema.obj "UsageUtilizationCreditOverage"
+       ~fields:
+         [ Schema.field "inUse"
+             ~typ:(Schema.non_null Schema.bool)
+             ~args:Arg.[]
+             ~resolve:(fun _ (in_use : bool) -> in_use)
+         ])
+
+let usage_utilization_as_fraction =
+  Schema.add_type usage_utilization_typ
+    (Schema.obj "UsageUtilizationFraction"
+       ~fields:
+         [ Schema.field "fraction"
+             ~typ:(Schema.non_null Schema.float)
+             ~args:Arg.[]
+             ~resolve:(fun _ (fraction : float) -> fraction)
+         ])
+
+let usage_utilization_as_percent =
+  Schema.add_type usage_utilization_typ
+    (Schema.obj "UsageUtilizationPercent"
+       ~fields:
+         [ Schema.field "percent"
+             ~typ:(Schema.non_null Schema.int)
+             ~args:Arg.[]
+             ~resolve:(fun _ (percent : int) -> percent)
+         ])
+
+let usage_utilization_as_usd =
+  Schema.add_type usage_utilization_typ
+    (Schema.obj "UsageUtilizationUsd"
+       ~fields:
+         [ Schema.field "used"
+             ~typ:(Schema.non_null Schema.float)
+             ~args:Arg.[]
+             ~resolve:(fun _ ((used, _) : float * float option) -> used)
+         ; Schema.field "limit" ~typ:Schema.float ~args:Arg.[]
+             ~resolve:(fun _ ((_, limit) : float * float option) -> limit)
+         ])
+
+let usage_window_kind_of (kind : Runtime_provider_usage_window.window_kind) =
+  match kind with
+  | Runtime_provider_usage_window.Five_hour ->
+      usage_window_kind_as_named Uwn_five_hour
+  | Runtime_provider_usage_window.Seven_day ->
+      usage_window_kind_as_named Uwn_seven_day
+  | Runtime_provider_usage_window.Duration_minutes minutes ->
+      usage_window_kind_as_minutes
+        (Runtime_provider_usage_window.Positive_minutes.to_int minutes)
+  | Runtime_provider_usage_window.Provider_label label ->
+      usage_window_kind_as_label label
+
+let usage_utilization_of (u : Runtime_provider_usage_window.utilization) =
+  match u with
+  | Runtime_provider_usage_window.Fraction value ->
+      usage_utilization_as_fraction value
+  | Runtime_provider_usage_window.Percent value ->
+      usage_utilization_as_percent value
+  | Runtime_provider_usage_window.Usd { used; limit } ->
+      usage_utilization_as_usd (used, limit)
+  | Runtime_provider_usage_window.Credit_balance { currency; total; remaining } ->
+      usage_utilization_as_credit_balance (currency, total, remaining)
+  | Runtime_provider_usage_window.Credit_unlimited ->
+      usage_utilization_as_credit_mark Ucm_unlimited
+  | Runtime_provider_usage_window.Credit_overage { in_use } ->
+      usage_utilization_as_credit_overage in_use
+  | Runtime_provider_usage_window.Credit_retracted ->
+      usage_utilization_as_credit_mark Ucm_retracted
+
+let usage_window_typ =
+  Schema.obj "UsageWindow"
+    ~fields:
+      [ Schema.field "limitId" ~typ:Schema.string ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_provider_usage_window.recorded) ->
+            r.Runtime_provider_usage_window.window
+              .Runtime_provider_usage_window.limit_id)
+      ; Schema.field "window"
+          ~typ:(Schema.non_null usage_window_kind_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_provider_usage_window.recorded) ->
+            usage_window_kind_of
+              r.Runtime_provider_usage_window.window
+                .Runtime_provider_usage_window.kind)
+      ; Schema.field "utilization"
+          ~typ:(Schema.non_null usage_utilization_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_provider_usage_window.recorded) ->
+            usage_utilization_of
+              r.Runtime_provider_usage_window.window
+                .Runtime_provider_usage_window.utilization)
+      ; Schema.field "resetsAt" ~typ:Schema.float ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_provider_usage_window.recorded) ->
+            Option.map float_of_int
+              r.Runtime_provider_usage_window.window
+                .Runtime_provider_usage_window.resets_at)
+      ; Schema.field "observedAt"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_provider_usage_window.recorded) ->
+            r.Runtime_provider_usage_window.observed_at)
+      ; Schema.field "source"
+          ~typ:(Schema.non_null usage_source_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_provider_usage_window.recorded) ->
+            r.Runtime_provider_usage_window.source)
+      ; Schema.field "role"
+          ~typ:(Schema.non_null usage_window_role_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_provider_usage_window.recorded) ->
+            r.Runtime_provider_usage_window.window
+              .Runtime_provider_usage_window.role)
+      ]
+
+(* Where an account's credential lives: a reference, never the secret. *)
+let runtime_account_credential_source_typ :
+    (ctx, [ `RuntimeAccountCredentialSource ]) Schema.abstract_typ =
+  Schema.union "RuntimeAccountCredentialSource"
+
+let runtime_account_credential_as_env =
+  Schema.add_type runtime_account_credential_source_typ
+    (Schema.obj "RuntimeAccountCredentialEnv"
+       ~fields:
+         [ Schema.field "name"
+             ~typ:(Schema.non_null Schema.string)
+             ~args:Arg.[]
+             ~resolve:(fun _ (name : string) -> name)
+         ])
+
+let runtime_account_credential_as_file =
+  Schema.add_type runtime_account_credential_source_typ
+    (Schema.obj "RuntimeAccountCredentialFile"
+       ~fields:
+         [ Schema.field "path"
+             ~typ:(Schema.non_null Schema.string)
+             ~args:Arg.[]
+             ~resolve:(fun _ (path : string) -> path)
+         ])
+
+let runtime_account_credential_as_official_client_home =
+  Schema.add_type runtime_account_credential_source_typ
+    (Schema.obj "RuntimeAccountCredentialOfficialClientHome"
+       ~fields:
+         [ Schema.field "client"
+             ~typ:(Schema.non_null Schema.string)
+             ~args:Arg.[]
+             ~resolve:(fun _ ((client, _) : string * string) -> client)
+         ; Schema.field "home"
+             ~typ:(Schema.non_null Schema.string)
+             ~args:Arg.[]
+             ~resolve:(fun _ ((_, home) : string * string) -> home)
+         ])
+
+let runtime_account_credential_as_provider_row =
+  Schema.add_type runtime_account_credential_source_typ
+    (Schema.obj "RuntimeAccountCredentialProviderRow"
+       ~fields:
+         [ Schema.field "provider"
+             ~typ:(Schema.non_null Schema.string)
+             ~args:Arg.[]
+             ~resolve:(fun _ (provider : string) -> provider)
+         ])
+
+let runtime_account_credential_source_of
+    (source : Runtime_quota_window.source) =
+  match source with
+  | Runtime_quota_window.Source_env name ->
+      runtime_account_credential_as_env name
+  | Runtime_quota_window.Source_file path ->
+      runtime_account_credential_as_file path
+  | Runtime_quota_window.Source_official_client_home { client; home } ->
+      runtime_account_credential_as_official_client_home (client, home)
+  | Runtime_quota_window.Source_provider_row provider ->
+      runtime_account_credential_as_provider_row provider
+
+(* What the account's provider has reported since this process started. *)
+let runtime_account_usage_typ :
+    (ctx, [ `RuntimeAccountUsage ]) Schema.abstract_typ =
+  Schema.union "RuntimeAccountUsage"
+
+let runtime_account_usage_as_not_reported =
+  Schema.add_type runtime_account_usage_typ
+    (Schema.obj "RuntimeAccountUsageNotReported"
+       ~fields:
+         [ Schema.field "since"
+             ~typ:(Schema.non_null Schema.float)
+             ~args:Arg.[]
+             ~resolve:(fun _ (since : float) -> since)
+         ])
+
+let runtime_account_usage_as_reported =
+  Schema.add_type runtime_account_usage_typ
+    (Schema.obj "RuntimeAccountUsageReported"
+       ~fields:
+         [ Schema.field "windows"
+             ~typ:(Schema.non_null (Schema.list (Schema.non_null usage_window_typ)))
+             ~args:Arg.[]
+             ~resolve:(fun _ (windows : Runtime_provider_usage_window.recorded list) ->
+               windows)
+         ])
+
+let runtime_account_usage_as_reported_no_windows =
+  Schema.add_type runtime_account_usage_typ
+    (Schema.obj "RuntimeAccountUsageReportedNoWindows"
+       ~fields:
+         [ Schema.field "source"
+             ~typ:(Schema.non_null usage_source_typ)
+             ~args:Arg.[]
+             ~resolve:(fun _ ((source, _) : Runtime_provider_usage_window.source * float) ->
+               source)
+         ; Schema.field "observedAt"
+             ~typ:(Schema.non_null Schema.float)
+             ~args:Arg.[]
+             ~resolve:(fun _ ((_, observed_at) : Runtime_provider_usage_window.source * float) ->
+               observed_at)
+         ])
+
+(* An account row carries the time this process began to listen, which is the
+   one fact an account that has not reported has. *)
+type runtime_account_row =
+  { ra_since : float
+  ; ra_account : Runtime_accounts_view.account
+  }
+
+let runtime_account_usage_of ~since (usage : Runtime_provider_usage_window.scope_state) =
+  match usage with
+  | Runtime_provider_usage_window.Not_reported_since_start ->
+      runtime_account_usage_as_not_reported since
+  | Runtime_provider_usage_window.Reported_no_windows { source; observed_at } ->
+      runtime_account_usage_as_reported_no_windows (source, observed_at)
+  | Runtime_provider_usage_window.Reported (first, rest) ->
+      runtime_account_usage_as_reported (first :: rest)
+
+(* [providerId], not [id]: Relay keys a store record by any [id] it reads,
+   and a provider row name is not a global [Node] id. *)
+let runtime_account_provider_typ =
+  Schema.obj "RuntimeAccountProvider"
+    ~fields:
+      [ Schema.field "providerId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Runtime_accounts_view.provider_ref) ->
+            p.Runtime_accounts_view.id)
+      ; Schema.field "displayName"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Runtime_accounts_view.provider_ref) ->
+            p.Runtime_accounts_view.display_name)
+      ]
+
+let runtime_account_typ =
+  Schema.obj "RuntimeAccount"
+    ~fields:
+      [ Schema.field "label"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : runtime_account_row) ->
+            row.ra_account.Runtime_accounts_view.label)
+      ; Schema.field "scopeId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : runtime_account_row) ->
+            row.ra_account.Runtime_accounts_view.scope_id)
+      ; Schema.field "credentialSource"
+          ~typ:(Schema.non_null runtime_account_credential_source_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : runtime_account_row) ->
+            runtime_account_credential_source_of
+              row.ra_account.Runtime_accounts_view.credential_source)
+      ; Schema.field "runtimeIds"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : runtime_account_row) ->
+            row.ra_account.Runtime_accounts_view.runtime_ids)
+      ; Schema.field "credentialState"
+          ~typ:(Schema.non_null runtime_credential_state_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : runtime_account_row) ->
+            row.ra_account.Runtime_accounts_view.credential_state)
+      ; Schema.field "providers"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null runtime_account_provider_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : runtime_account_row) ->
+            row.ra_account.Runtime_accounts_view.providers)
+      ; Schema.field "usage"
+          ~typ:(Schema.non_null runtime_account_usage_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : runtime_account_row) ->
+            runtime_account_usage_of ~since:row.ra_since
+              row.ra_account.Runtime_accounts_view.usage)
+      ; Schema.field "standing" ~typ:runtime_standing_typ ~args:Arg.[]
+          ~resolve:(fun _ (row : runtime_account_row) ->
+            row.ra_account.Runtime_accounts_view.standing)
+      ]
+
+(* ------------------------------------------------------------------------- *)
 (* Query.providerAccounts                                                    *)
 (* ------------------------------------------------------------------------- *)
 
@@ -14613,6 +15067,26 @@ let schema : ctx Schema.schema =
                     | Ok view -> Ok view
                     | Error error ->
                         Error (Provider_accounts_view.error_message error))))
+    ; Schema.io_field "runtimeAccounts"
+        ~typ:(Schema.non_null (Schema.list (Schema.non_null runtime_account_typ)))
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"runtimeAccounts"
+          with
+          | Error msg -> Error msg
+          | Ok _live ->
+              (* Reads the runtime snapshot, the quota cells and the usage
+                 table held in memory, as the REST route does: no file is
+                 read, so this does not go to the I/O pool. *)
+              let view = Runtime_accounts_view.load ~now:(Time_compat.now ()) in
+              Ok
+                (List.map
+                   (fun account ->
+                     { ra_since = view.Runtime_accounts_view.since
+                     ; ra_account = account
+                     })
+                   view.Runtime_accounts_view.accounts))
     ; Schema.io_field "presets"
         ~typ:(Schema.non_null presets_listing_typ)
         ~args:Arg.[]

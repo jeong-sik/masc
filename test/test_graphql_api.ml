@@ -627,6 +627,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("setupInventory", "{ setupInventory { defaultRuntimeId } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
     ; ("runtimeConfigRaw", "{ runtimeConfigRaw { path } }")
+    ; ("runtimeAccounts", "{ runtimeAccounts { label } }")
     ; ( "verificationEvidence"
       , "{ verificationEvidence(taskId: \"t\", verificationId: \"v\") { taskId } }" )
     ; ("toolQuality", "{ toolQuality(windowHours: 24.0) { total } }")
@@ -2319,6 +2320,221 @@ let test_runtime_resolved_query () =
            (fun l -> l |> member "runtimeIds" |> to_list |> List.map to_string = [ "rr_codex.sol" ])
            lanes))
 
+(* Query.runtimeAccounts renders the operator's accounts typed: the accounts
+   and their order are the view's, an account that reported carries its
+   windows with the kind, utilization, source and role as variants, and one
+   that has not says since when it has been silent. The usage table is
+   process-wide and has no reset; the provider ids here are this test's own. *)
+let runtime_accounts_toml =
+  "[providers.ra_claude]\n\
+   protocol = \"claude-code\"\n\
+   command = \"/usr/bin/true\"\n\
+   \n\
+   [providers.ra_codex]\n\
+   protocol = \"codex-app-server\"\n\
+   command = \"/usr/bin/true\"\n\
+   \n\
+   [models.sonnet]\n\
+   api-name = \"sonnet\"\n\
+   max-context = 200000\n\
+   \n\
+   [models.sol]\n\
+   api-name = \"gpt-5.6-sol\"\n\
+   max-context = 400000\n\
+   \n\
+   [ra_claude.sonnet]\n\
+   \n\
+   [ra_codex.sol]\n\
+   \n\
+   [runtime]\n\
+   default = \"ra_claude.sonnet\"\n"
+
+let test_runtime_accounts_query () =
+  with_workspace @@ fun ~base_path ~config ->
+  let saved = Runtime.For_testing.snapshot () in
+  Fun.protect
+    ~finally:(fun () -> Runtime.For_testing.restore saved)
+    (fun () ->
+      let module U = Runtime_provider_usage_window in
+      let config_path = Filename.concat base_path "runtime.toml" in
+      write_raw config_path runtime_accounts_toml;
+      (match Runtime.init_default ~config_path with
+       | Ok () -> ()
+       | Error detail -> Alcotest.failf "fixture runtime.toml should load: %s" detail);
+      let claude_scope =
+        match Runtime.quota_scope_of_runtime_id "ra_claude.sonnet" with
+        | Some scope -> scope
+        | None -> Alcotest.fail "ra_claude.sonnet has no quota scope"
+      in
+      let ninety_minutes =
+        match U.Positive_minutes.of_int 90 with
+        | Some minutes -> minutes
+        | None -> Alcotest.fail "90 is a positive number of minutes"
+      in
+      U.record ~scope:claude_scope ~observed_at:1790180000.0
+        { U.source = U.Claude_code_rate_limit_event
+        ; windows =
+            [ { U.limit_id = None
+              ; kind = U.Five_hour
+              ; role = U.Gates_model_calls
+              ; utilization = U.Fraction 0.67
+              ; resets_at = Some 1790187000
+              }
+            ; { U.limit_id = Some "extra"
+              ; kind = U.Duration_minutes ninety_minutes
+              ; role = U.Counts_other_use
+              ; utilization = U.Credit_unlimited
+              ; resets_at = None
+              }
+            ]
+        };
+      let query =
+        {|{
+            runtimeAccounts {
+              label
+              scopeId
+              runtimeIds
+              credentialState
+              providers { providerId displayName }
+              credentialSource {
+                __typename
+                ... on RuntimeAccountCredentialEnv { name }
+                ... on RuntimeAccountCredentialFile { path }
+                ... on RuntimeAccountCredentialOfficialClientHome { client home }
+                ... on RuntimeAccountCredentialProviderRow { provider }
+              }
+              usage {
+                __typename
+                ... on RuntimeAccountUsageNotReported { since }
+                ... on RuntimeAccountUsageReportedNoWindows { source observedAt }
+                ... on RuntimeAccountUsageReported {
+                  windows {
+                    limitId
+                    resetsAt
+                    observedAt
+                    source
+                    role
+                    window {
+                      __typename
+                      ... on UsageWindowKindNamed { name }
+                      ... on UsageWindowKindMinutes { minutes }
+                      ... on UsageWindowKindLabel { label }
+                    }
+                    utilization {
+                      __typename
+                      ... on UsageUtilizationFraction { fraction }
+                      ... on UsageUtilizationPercent { percent }
+                      ... on UsageUtilizationUsd { used limit }
+                      ... on UsageUtilizationCreditBalance { currency total remaining }
+                      ... on UsageUtilizationCreditOverage { inUse }
+                      ... on UsageUtilizationCreditMark { mark }
+                    }
+                  }
+                }
+              }
+              standing { state }
+            }
+          }|}
+      in
+      let open Yojson.Safe.Util in
+      let json = exec_ok ~config ~allow_mutations:false query in
+      Alcotest.(check bool) "no errors" true (member "errors" json = `Null);
+      let accounts = json |> member "data" |> member "runtimeAccounts" |> to_list in
+      let view = Masc.Runtime_accounts_view.load ~now:0. in
+      Alcotest.(check (list string)) "accounts are the view's, in its order"
+        (List.map
+           (fun (a : Masc.Runtime_accounts_view.account) -> a.label)
+           view.accounts)
+        (List.map (fun a -> a |> member "label" |> to_string) accounts);
+      let row_of runtime_id =
+        match
+          List.find_opt
+            (fun a ->
+              a |> member "runtimeIds" |> to_list |> List.map to_string
+              = [ runtime_id ])
+            accounts
+        with
+        | Some row -> row
+        | None -> Alcotest.failf "no account lists only %s" runtime_id
+      in
+      let claude = row_of "ra_claude.sonnet" in
+      let codex = row_of "ra_codex.sol" in
+      List.iter
+        (fun (a : Masc.Runtime_accounts_view.account) ->
+          let row =
+            List.find (fun r -> member "label" r |> to_string = a.label) accounts
+          in
+          Alcotest.(check string) (a.label ^ " scopeId") a.scope_id
+            (row |> member "scopeId" |> to_string);
+          Alcotest.(check string) (a.label ^ " credentialState")
+            (String.uppercase_ascii (Runtime_credential_state.to_wire a.credential_state))
+            (row |> member "credentialState" |> to_string);
+          Alcotest.(check bool) (a.label ^ " standing names a state") true
+            (List.mem
+               (row |> member "standing" |> member "state" |> to_string)
+               [ "BLOCKED_ACCOUNT"; "DEFERRED"; "BLOCKED"; "VERIFIED"; "UNVERIFIED" ]))
+        view.accounts;
+      Alcotest.(check (list string)) "the Claude account names its provider"
+        [ "ra_claude" ]
+        (claude |> member "providers" |> to_list
+         |> List.map (fun p -> p |> member "providerId" |> to_string));
+      Alcotest.(check string) "an account that has not reported says since when"
+        "RuntimeAccountUsageNotReported"
+        (codex |> member "usage" |> member "__typename" |> to_string);
+      Alcotest.(check (float 1e-6)) "since is the start of this process's table"
+        U.recording_since
+        (codex |> member "usage" |> member "since" |> to_float);
+      let usage = claude |> member "usage" in
+      Alcotest.(check string) "an account that reported lists its windows"
+        "RuntimeAccountUsageReported"
+        (usage |> member "__typename" |> to_string);
+      let windows = usage |> member "windows" |> to_list in
+      Alcotest.(check int) "both reported windows are listed" 2 (List.length windows);
+      let window_of kind =
+        match
+          List.find_opt
+            (fun w -> w |> member "window" |> member "__typename" |> to_string = kind)
+            windows
+        with
+        | Some w -> w
+        | None -> Alcotest.failf "no window of kind %s" kind
+      in
+      let five_hour = window_of "UsageWindowKindNamed" in
+      Alcotest.(check string) "a named window says which"
+        "FIVE_HOUR"
+        (five_hour |> member "window" |> member "name" |> to_string);
+      Alcotest.(check string) "a fraction is a fraction"
+        "UsageUtilizationFraction"
+        (five_hour |> member "utilization" |> member "__typename" |> to_string);
+      Alcotest.(check (float 1e-9)) "the fraction is as reported" 0.67
+        (five_hour |> member "utilization" |> member "fraction" |> to_float);
+      Alcotest.(check (float 1e-6)) "resetsAt is as reported" 1790187000.0
+        (five_hour |> member "resetsAt" |> to_float);
+      Alcotest.(check string) "source" "CLAUDE_CODE_RATE_LIMIT_EVENT"
+        (five_hour |> member "source" |> to_string);
+      Alcotest.(check string) "role" "GATES_MODEL_CALLS"
+        (five_hour |> member "role" |> to_string);
+      Alcotest.(check bool) "no limit id on the first window" true
+        (member "limitId" five_hour = `Null);
+      let ninety = window_of "UsageWindowKindMinutes" in
+      Alcotest.(check int) "a window of stated length says its minutes" 90
+        (ninety |> member "window" |> member "minutes" |> to_int);
+      Alcotest.(check string) "an unlimited credit is a mark, not a number"
+        "UsageUtilizationCreditMark"
+        (ninety |> member "utilization" |> member "__typename" |> to_string);
+      Alcotest.(check string) "the mark says unlimited" "UNLIMITED"
+        (ninety |> member "utilization" |> member "mark" |> to_string);
+      Alcotest.(check (option string)) "the limit id is as reported" (Some "extra")
+        (ninety |> member "limitId" |> to_string_option);
+      Alcotest.(check bool) "a window with no reset says none" true
+        (member "resetsAt" ninety = `Null);
+      Alcotest.(check bool) "the field is gated by CanAdmin" true
+        (List.exists
+           (fun (p, f, g) ->
+             p = "Query" && f = "runtimeAccounts"
+             && g = Graphql_api.Holds Masc_domain.CanAdmin)
+           Graphql_api.field_permissions))
+
 (* 17a. Query.skills answers with one of the two catalog members. Which one
        depends on whether this process has published a snapshot for the
        workspace, so the test selects both and checks the answer is a member. *)
@@ -2440,6 +2656,7 @@ let test_runtime_defaults_query () =
     ; ("repositoryPulls", "{ repositoryPulls { repositoriesError } }")
     ; ("publishedArtifactChecks", "{ publishedArtifactChecks { __typename } }")
     ; ("runtimeConfigRaw", "{ runtimeConfigRaw { path } }")
+    ; ("runtimeAccounts", "{ runtimeAccounts { label } }")
     ; ( "verificationEvidence"
       , "{ verificationEvidence(taskId: \"t\", verificationId: \"v\") { taskId } }" )
     ; ("toolQuality", "{ toolQuality(windowHours: 24.0) { total } }")
@@ -7823,6 +8040,10 @@ let () =
     ; ( "runtimeResolved"
       , [ test_case "renders the loaded runtimes and lanes typed"
             `Quick test_runtime_resolved_query
+        ] )
+    ; ( "runtimeAccounts"
+      , [ test_case "lists the accounts typed, with their windows or since when they have been silent"
+            `Quick test_runtime_accounts_query
         ] )
     ; ( "personIntegrations"
       , [ test_case "answers a member and refuses a Player and a service"

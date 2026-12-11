@@ -2385,6 +2385,7 @@ type Query {
   personIntegrations: [PersonIntegration!]!
   personalKeepers: [PersonalKeeper!]!
   providerAccounts: ProviderAccounts!
+  runtimeAccounts: [RuntimeAccount!]!
   presets: PresetsListing!
   skills: SkillCatalog!
   runtimeMetrics: RuntimeMetricsObservation!
@@ -2460,6 +2461,56 @@ enum RepositoryStatus {
   PAUSED
   CLONING
   ERROR
+}
+
+type RuntimeAccount {
+  label: String!
+  scopeId: String!
+  credentialSource: RuntimeAccountCredentialSource!
+  runtimeIds: [String!]!
+  credentialState: RuntimeCredentialState!
+  providers: [RuntimeAccountProvider!]!
+  usage: RuntimeAccountUsage!
+  standing: RuntimeStanding
+}
+
+type RuntimeAccountCredentialEnv {
+  name: String!
+}
+
+type RuntimeAccountCredentialFile {
+  path: String!
+}
+
+type RuntimeAccountCredentialOfficialClientHome {
+  client: String!
+  home: String!
+}
+
+type RuntimeAccountCredentialProviderRow {
+  provider: String!
+}
+
+union RuntimeAccountCredentialSource = RuntimeAccountCredentialEnv | RuntimeAccountCredentialFile | RuntimeAccountCredentialOfficialClientHome | RuntimeAccountCredentialProviderRow
+
+type RuntimeAccountProvider {
+  providerId: String!
+  displayName: String!
+}
+
+union RuntimeAccountUsage = RuntimeAccountUsageNotReported | RuntimeAccountUsageReported | RuntimeAccountUsageReportedNoWindows
+
+type RuntimeAccountUsageNotReported {
+  since: Float!
+}
+
+type RuntimeAccountUsageReported {
+  windows: [UsageWindow!]!
+}
+
+type RuntimeAccountUsageReportedNoWindows {
+  source: UsageSource!
+  observedAt: Float!
 }
 
 type RuntimeAdmission {
@@ -3135,6 +3186,89 @@ enum TurnUsageScope {
   TURN_TOTAL
   CONVERSATION_CUMULATIVE
   UNAVAILABLE
+}
+
+enum UsageCreditMark {
+  UNLIMITED
+  RETRACTED
+}
+
+enum UsageSource {
+  CLAUDE_CODE_RATE_LIMIT_EVENT
+  CODEX_ACCOUNT_RATE_LIMITS_UPDATED
+  CODEX_ACCOUNT_RATE_LIMITS_READ
+  OPENROUTER_KEY_READ
+  OPENROUTER_CREDITS_READ
+  ZAI_QUOTA_LIMIT_READ
+  KIMI_CODING_USAGES_READ
+  OLLAMA_BALANCE_READ
+  DEEPSEEK_BALANCE_READ
+  ANTIGRAVITY_USAGE_READ
+  MUSE_USAGE_READ
+}
+
+union UsageUtilization = UsageUtilizationCreditBalance | UsageUtilizationCreditMark | UsageUtilizationCreditOverage | UsageUtilizationFraction | UsageUtilizationPercent | UsageUtilizationUsd
+
+type UsageUtilizationCreditBalance {
+  currency: String!
+  total: Float
+  remaining: Float!
+}
+
+type UsageUtilizationCreditMark {
+  mark: UsageCreditMark!
+}
+
+type UsageUtilizationCreditOverage {
+  inUse: Boolean!
+}
+
+type UsageUtilizationFraction {
+  fraction: Float!
+}
+
+type UsageUtilizationPercent {
+  percent: Int!
+}
+
+type UsageUtilizationUsd {
+  used: Float!
+  limit: Float
+}
+
+type UsageWindow {
+  limitId: String
+  window: UsageWindowKind!
+  utilization: UsageUtilization!
+  resetsAt: Float
+  observedAt: Float!
+  source: UsageSource!
+  role: UsageWindowRole!
+}
+
+union UsageWindowKind = UsageWindowKindLabel | UsageWindowKindMinutes | UsageWindowKindNamed
+
+type UsageWindowKindLabel {
+  label: String!
+}
+
+type UsageWindowKindMinutes {
+  minutes: Int!
+}
+
+type UsageWindowKindNamed {
+  name: UsageWindowName!
+}
+
+enum UsageWindowName {
+  FIVE_HOUR
+  SEVEN_DAY
+}
+
+enum UsageWindowRole {
+  GATES_MODEL_CALLS
+  COUNTS_OTHER_USE
+  UNCLASSIFIED_LIMIT
 }
 
 type VerificationEvidence {

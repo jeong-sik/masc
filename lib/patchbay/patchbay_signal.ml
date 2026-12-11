@@ -161,6 +161,20 @@ type trigger_envelope = {
   causes : causal_root list;
 }
 
+let is_addon_action_terminal (event : trigger_envelope) =
+  match event.fact with
+  | Addon_action_completed _ ->
+      (match event.source with
+       | FC.Mod_addon _ -> true
+       | Mod_keeper _ | Mod_group _ | Mod_goal _ | Mod_tasks | Mod_verifier
+       | Mod_board _ | Mod_fusion _ | Mod_tool _ | Mod_utility _ -> false)
+  | Tool_called _ | Tool_succeeded _ | Tool_failed _ | Turn_closed
+  | Task_submitted | Task_created | Task_transitioned _ | Goal_phase_changed _
+  | Goal_criterion_reviewed | Verification_verdict _ | Addon_output_committed _
+  | Group_all_idle | Patch_stalled | Barrier_released -> false
+
+let is_native_terminal = is_addon_action_terminal
+
 type gate_condition =
   | Gate_const of bool
   | Gate_goal_phase_is of { goal_id : string; phase : goal_phase }
@@ -622,16 +636,5 @@ let validate_graph ~patch_id ~utilities ~cables =
   | [] -> Ok ()
   | errors -> Error errors
 
-let merge_causal_roots roots =
-  let module Roots = Map.Make (struct
-    type t = string * string
-    let compare = Stdlib.compare
-  end) in
-  List.fold_left (fun merged (root:causal_root) ->
-    let key = root.root_event_id,root.revision_digest in
-    let visits = match Roots.find_opt key merged with
-      | None -> root.visits
-      | Some previous -> previous.visits @ root.visits in
-    Roots.add key {root with visits=List.sort_uniq Stdlib.compare visits} merged)
-    Roots.empty roots
-  |> Roots.bindings |> List.map snd
+let merge_causal_roots = Patchbay_causes.merge_causal_roots
+let derived_output_causes = Patchbay_causes.derived_output_causes

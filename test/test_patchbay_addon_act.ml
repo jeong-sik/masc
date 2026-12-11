@@ -46,14 +46,14 @@ let action_schema =
         ; "patch_id", string_schema
         ; "cable_id", string_schema ] ]
 
-let manifest = {|id="composer-package"
+let package_manifest ~action_tool = Printf.sprintf {|id="composer-package"
 revision="1"
 title="Patch cable act fixture"
 contributions=["observe","act"]
 image="fixture/image"
 command=["fixture"]
 [world.actions]
-tool="lane_act"
+tool="%s"
 [world.outputs.rows]
 all_lanes = true
 [resources]
@@ -61,7 +61,8 @@ cpus=0.5
 memory_bytes=67108864
 pids=16
 max_reply_bytes=65536
-|}
+|} action_tool
+let manifest = package_manifest ~action_tool:"lane_act"
 let declaration ~enabled =
   Printf.sprintf "id=\"composer\"\nenabled=%b\nrun_id=\"desk\"\nmanifest_path=\"../../package.toml\"\n[binding]\nsources=[]\n"
     enabled
@@ -112,7 +113,7 @@ type worker = { calls : Yojson.Safe.t list ref; barrier : unit Eio.Promise.t opt
 let output : Lane_addon_types.output = { rows = []; coverage = [] }
 
 let backend worker : Runtime.For_testing.backend = {
-  start = (fun ~sw:_ ~state_owner:_ ~instance_id ~installation_id:_ ~package:_ ~binding:_ ~on_authority ~is_live_instance:_ ~on_created ->
+  start = (fun ~sw:_ ~state_owner:_ ~instance_id ~installation_id:_ ~package ~binding:_ ~on_authority ~is_live_instance:_ ~on_created ->
     let connection : Runtime.For_testing.connection = {browser=None;
         await_exit = (fun () -> Eio.Fiber.await_cancel ());
         resolved_image = (match Lane_addon_engine.image_of_inspect Lane_addon_types.Docker ("sha256:" ^ String.make 64 'a') with
@@ -121,13 +122,16 @@ let backend worker : Runtime.For_testing.backend = {
         incr worker.observations;
         Option.iter Eio.Promise.await !(worker.observation_barrier);
         Ok output);
-      exported_tools = (fun () -> []);
+      exported_tools = (fun () ->
+        List.map (fun name -> Mcp_protocol.Mcp_types.tool_of_yojson
+          (obj ["name",str name;"description",str "fixture export";"inputSchema",object_schema []]) |> unwrap)
+          package.exported_tools);
       call_exported_tool = (fun ~on_result:_ ~on_dispatch:_ ~authorize:_ ~principal:_ ~name:_ ~arguments:_ ->
         Error (Lane_addon_call_context.Transport_error "no exported tools"));
       operator_schema=(fun () -> None);
       observation_effect=(fun _ -> Lane_addon_call_context.May_change);
       call_operator=(fun ~admit:_ ~arguments:_ -> Error Lane_addon_worker_protocol.Operator_unavailable);
-      action_schema = (fun () -> Some action_schema);
+      action_schema = (fun () -> Option.map (fun _ -> action_schema) package.action_tool);
       act = (fun ~arguments ->
         worker.calls := arguments :: !(worker.calls);
         Option.iter Eio.Promise.await !(worker.barrier);
@@ -197,6 +201,12 @@ let ledger config request_id =
 let closed = testable (fun ppf value -> Format.pp_print_string ppf (match value with
   | Open -> "open" | Confirmed -> "confirmed" | Aborted -> "aborted" | Missing -> "missing")) ( = )
 
+let confirmed_pending_emit config request_id =
+  match AC.read_receipt ~masc_dir:(Workspace.masc_dir config) ~request_id |> unwrap with
+  | Some {phase=AC.Settled_pending_emit (AC.Action_confirmed _);_} -> true
+  | None | Some {phase=AC.Emitted _ | AC.Preparing_dispatch | AC.Dispatched_to_worker
+                       | AC.Settled_pending_emit (AC.Action_aborted _);_} -> false
+
 (* What the reader's inbox carries, as stored. *)
 let carried ~config_root =
   let path = Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"reader" |> unwrap in
@@ -213,30 +223,36 @@ let told_reader ~config_root =
 
 (* The completion carries the act's output and, after it, the Task the act
    answered, so a Join keys it under that Task. *)
-let completion ~task =
-  [ "composed-tells-reader", [ "addon_output", "desk/composer:act:compose"; "task", task ] ]
+let completion_for subject =
+  [ "composed-tells-reader", [ "addon_output", "desk/composer:act:compose"; subject ] ]
+let completion ~task = completion_for ("task", task)
 let rows_committed = "rows-tell-reader", [ "addon_output", "desk/composer:rows" ]
 let delivery = list (pair string (list (pair string string)))
 
 (* A declared installation [composer] on run [desk] with a live worker, the
    patch above, and the runtime installed as the server installs it. *)
-let with_chain f =
+let with_chain_env ?(manifest = manifest) ?(declaration = declaration) ?(initial_patch = patch)
+    ?(with_workspace = fun _root f -> f ())
+    ?(with_runtime = fun ~root:_ ~env:_ ~sw:_ f -> f ()) f =
   let root = Filename.temp_dir "patchbay-addon-act-" "" |> Unix.realpath in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
+    Masc_test_deps.with_private_home ~root @@ fun () ->
     let config_root = Filename.concat root ".masc/config" in
     let directory = Filename.concat config_root "lane-addons" in
     write (Filename.concat root ".masc/package.toml") manifest;
     write (Filename.concat directory "composer.toml") (declaration ~enabled:true);
-    write (Filename.concat config_root "patches/act-chain.toml") patch;
+    write (Filename.concat config_root "patches/act-chain.toml") initial_patch;
     with_env "MASC_BASE_PATH" root (fun () ->
     with_env "MASC_CONFIG_DIR" config_root (fun () ->
     with_env "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" "true" (fun () ->
       Eio_main.run (fun env ->
+        Masc_test_deps.with_server_eio_ready @@ fun () ->
         Fs_compat.set_fs (Eio.Stdenv.fs env);
         let clock = Eio.Stdenv.clock env in
         Eio.Time.with_timeout_exn clock 20. (fun () -> Eio.Switch.run (fun sw ->
           Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env) ~clock
             ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
+              with_runtime ~root ~env ~sw @@ fun () ->
               Runtime.For_testing.reset ();
               let config = Workspace.default_config root in
               ignore (Workspace.init config ~agent_name:(Some "test"));
@@ -247,12 +263,36 @@ let with_chain f =
               let declare ~enabled =
                 write (Filename.concat directory "composer.toml") (declaration ~enabled);
                 reconcile () in
+              with_workspace root @@ fun () ->
               Runtime.For_testing.with_backend (backend worker) (fun () ->
                 reconcile ();
                 await clock (fun () -> Option.is_some (live_instance config));
-                f ~clock ~config ~config_root ~worker ~declare;
+                let instance = Runtime.inventory ~config |> fun inventory ->
+                  List.find (fun (row:Runtime.inventory_instance) ->
+                    Some row.instance_id = live_instance config) inventory.instances in
+                let applied = Option.get instance.configuration in
+                (* Reconcile is not sufficient when the server's Eio runtime
+                   has not been enabled: current-revision ownership deliberately
+                   refuses that state before a host credential is selected. *)
+                ignore (Runtime.installation_keeper_owner_at_revision ~config
+                  ~installation_id:applied.id ~run_id:instance.run_id
+                  ~configuration_revision:applied.revision |> unwrap);
+                f ~env ~sw ~clock ~config ~config_root ~worker ~declare;
                 Sys.remove (Filename.concat directory "composer.toml");
                 reconcile ())))))))))
+
+let with_chain ?manifest ?declaration ?initial_patch ?with_workspace ?with_runtime f =
+  with_chain_env ?manifest ?declaration ?initial_patch ?with_workspace ?with_runtime
+    (fun ~env:_ ~sw:_ -> f)
+
+let start_recovery ~sw process_mgr ?stdout mode base_path =
+  let exe = Unix.realpath Sys.executable_name in
+  Eio.Process.spawn ~sw process_mgr ?stdout [exe; mode; base_path]
+
+let await_recovery process expected =
+  match Eio.Process.await process with
+  | `Exited actual -> check int "fresh recovery exited at its expected boundary" expected actual
+  | `Signaled signal -> failf "fresh recovery interrupted by signal %d" signal
 
 let test_a_cable_into_in_act_runs_the_action_and_publishes_its_completion () =
   with_chain (fun ~clock ~config ~config_root ~worker ~declare:_ ->
@@ -386,6 +426,229 @@ let pending config_root =
 
 let retry config = Patchbay_runtime.retry_pending_deliveries ~config
   |> Result.map_error Patchbay_runtime.emit_error_to_string |> unwrap
+
+(* A fresh process can only observe the native ledger and the engine file.
+   [cut] exits after every original receiver accepted, before the source ACK.
+   A competing process runs while this publisher still owns that exact request. *)
+let terminal_child ~cut base_path =
+  Eio_main.run (fun env ->
+    Masc_test_deps.with_server_eio_ready @@ fun () ->
+    Masc_test_deps.init_eio_clock env;
+    Fs_compat.set_fs (Eio.Stdenv.fs env);
+    let clock = Eio.Stdenv.clock env in
+    Eio.Switch.run (fun sw ->
+      Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env) ~clock
+        ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
+          let config = Workspace.default_config base_path in
+          Patchbay_runtime.register_active_config config;
+          Patchbay_runtime.install ();
+          let recover () =
+            Patchbay_runtime.recover_addon_acts ~config;
+            retry config in
+          if cut then Patchbay_addon_host.For_testing.with_before_terminal_ack (fun () ->
+            write (Filename.concat base_path "terminal-receivers-accepted") "accepted";
+            Eio.Time.with_timeout_exn clock 12. (fun () ->
+              await clock (fun () -> Sys.file_exists (Filename.concat base_path "terminal-end-process")));
+            Unix._exit 73) recover
+          else recover ())))
+
+(* Preserve the engine under its real writer lock. A concurrent named output
+   can replace malformed file contents by atomic rename; a directory at the
+   state pathname refuses both admission and those competing writers. *)
+let with_unavailable_terminal_engine path f =
+  let locked action =
+    match File_lock_eio.with_durable_lock_observed
+        ~lock_path:(File_lock_eio.lock_file_path path) action with
+    | Lock_not_acquired error -> fail (File_lock_eio.durable_lock_error_to_string error)
+    | Body_completed {value;release_error=None} -> value
+    | Body_completed {release_error=Some error;_} -> fail (File_lock_eio.durable_lock_error_to_string error) in
+  let backup = path ^ ".fixture-original" in
+  locked (fun () -> Unix.rename path backup; Unix.mkdir path 0o700);
+  Fun.protect
+    ~finally:(fun () -> locked (fun () -> Unix.rmdir path; Unix.rename backup path)) f
+
+let test_confirmed_terminal_crosses_a_receiver_ack_crash () =
+  with_chain_env (fun ~env ~sw ~clock ~config ~config_root ~worker ~declare:_ ->
+    let base = config.Workspace.base_path in
+    let config_path = Filename.concat config_root "patches/act-chain.toml" in
+    let state_path = Patchbay_runtime.state_file_path ~config_root in
+    let state () = Fs_compat.load_file state_path |> Yojson.Safe.from_string
+      |> Patchbay_engine.state_of_yojson |> unwrap in
+    let schedules () =
+      let s = Schedule_store.read_state_result config |> Result.map_error Schedule_store.read_error_to_string |> unwrap in
+      List.filter (fun (row:Schedule_domain.schedule_request) ->
+        String.starts_with ~prefix:"patchbay:act-chain/" row.requested_by.id) s.schedules in
+    let cable id keeper wake = Printf.sprintf
+      "\n[[cables]]\nid = \"%s\"\nfrom = \"addon:desk/composer.out.action_completed:compose\"\nto = \"keeper:%s.in.inbox\"\nwake = \"%s\"\nexclude_actor = false\n" id keeper wake in
+    let active = String.split_on_char '\n' patch |> List.map (function
+      | "wake = \"carry\"" -> "wake = \"now\"" | line -> line) |> String.concat "\n" in
+    write config_path (active ^ cable "original-carry" "slow-reader" "carry");
+    let held_path = Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"slow-reader" |> unwrap in
+    write held_path "unavailable original carry receiver";
+    let source = submitted ~task:"terminal-cut" ~revision:"before" in
+    let held,release = Eio.Promise.create () in
+    worker.barrier := Some held;
+    let awaiting = confirmed_pending_emit config in
+    let request_id = Runtime.For_testing.with_action_settled_observer
+      (fun ~base_path:_ ~instance_id:_ ~request_id:_ ~requester:_ -> ()) (fun () ->
+        let id = fire config source in
+        let instance_id = Option.get (live_instance config) in
+        await clock (fun () -> List.length !(worker.calls) = 1);
+        (* The actual request is already owned by the native worker, but it
+           cannot complete before the engine obstruction is in place. *)
+        with_unavailable_terminal_engine state_path (fun () ->
+          worker.barrier := None;
+          Eio.Promise.resolve release ();
+          await clock (fun () -> match Runtime.retained_action ~config ~instance_id ~request_id:id |> unwrap with
+            | Some row -> row.state = Lane_addon_action.Confirmed | None -> false);
+          Patchbay_runtime.recover_addon_acts ~config;
+          check bool "the confirmed native source survives failed engine admission" true (awaiting id);
+          check bool "no concurrent writer can replace the engine obstruction" true (Sys.is_directory state_path);
+          check int "no receiver is selected before durable engine admission" 0 (List.length (schedules ())));
+        id) in
+    let event_id = AC.completed_event_id ~request_id |> unwrap in
+    let awaiting () = awaiting request_id in
+    retry config;
+    let original = match schedules () with [row] -> row | [] | _::_::_ -> fail "expected one original active schedule" in
+    let remaining = Patchbay_engine.terminal_source_deliveries (state ()) ~event_id in
+    (match remaining with
+     | [row] ->
+         (match row.target with
+          | Keeper {name; wake;_} ->
+              check string "the committed plan retains its original recipient" "slow-reader" name;
+              check bool "the refused delivery is still carry" true (wake = Wake_carry)
+          | Addon_refresh _ | Addon_observation _ | Addon_act _ | Fusion _ -> fail "expected the original Keeper")
+     | rows -> failf "the committed plan must own only the refused original carry, got %d receivers" (List.length rows));
+    check bool "one of two original receivers is outstanding" true (awaiting ());
+    write config_path (active ^ cable "installed-later" "new-reader" "now");
+    Sys.remove held_path;
+    await clock (fun () -> Time_compat.now () > original.due_at +. 1.1);
+    let start mode = start_recovery ~sw (Eio.Stdenv.process_mgr env) mode base in
+    let first = start "--cut-addon-terminal" in
+    Fun.protect ~finally:(fun () -> write (Filename.concat base "terminal-end-process") "release"; await_recovery first 73)
+      (fun () ->
+        await clock (fun () -> Sys.file_exists (Filename.concat base "terminal-receivers-accepted"));
+        await_recovery (start "--recover-addon-terminal") 0;
+        check bool "competing recovery cannot close the emitter owning this publication" true (awaiting ());
+        let ready = Patchbay_engine.ready_terminal_sources (state ()) in
+        (match ready with
+         | [event] ->
+             check string "the retained source is the original completion" event_id event.event_id;
+             check bool "the original Task is still a cause of that completion" true
+               (List.exists (fun (root:Patchbay_signal.causal_root) -> root.root_event_id = source.event_id) event.causes)
+         | _ -> fail "both native receiver ACKs must leave one original source waiting for its own ACK"));
+    await_recovery (start "--recover-addon-terminal") 0;
+    await_recovery (start "--recover-addon-terminal") 0;
+    check closed "the restarted publisher durably acknowledged the original completion" Confirmed (ledger config request_id);
+    check int "the producer ACK releases its engine custody" 0 (List.length (Patchbay_engine.ready_terminal_sources (state ())));
+    check (list (pair string (float 0.))) "no new due time and no newly wired recipient on replay"
+      [original.schedule_id,original.due_at] (schedules () |> List.map (fun (r:Schedule_domain.schedule_request) -> r.schedule_id,r.due_at));
+    let held = Fs_compat.load_file held_path |> Yojson.Safe.from_string |> member "items" |> Yojson.Safe.Util.to_list in
+    check (list string) "the removed cable still delivered its original work exactly once" [event_id] (List.map (text "event_id") held);
+    check int "recovering never ran the original action again" 1 (List.length !(worker.calls));
+    let next = fire config (submitted ~task:"next-independent" ~revision:"after") in
+    await clock (fun () -> ledger config next = Confirmed);
+    check int "the existing and newly installed cables both receive the independent action" 3 (List.length (schedules ()));
+    check int "one actual worker action per original source" 2 (List.length !(worker.calls)))
+
+let test_last_receiver_ack_hands_off_to_the_released_publisher () =
+  with_chain_env (fun ~env ~sw ~clock ~config ~config_root ~worker ~declare:_ ->
+    let path = Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"reader" |> unwrap in
+    write path "receiver initially unavailable";
+    let request_id = Runtime.For_testing.with_action_settled_observer
+      (fun ~base_path:_ ~instance_id:_ ~request_id:_ ~requester:_ -> ()) (fun () ->
+        let id = fire config (submitted ~task:"late-receiver" ~revision:"confirmed") in
+        let instance_id = Option.get (live_instance config) in
+        await clock (fun () -> match Runtime.retained_action ~config ~instance_id ~request_id:id |> unwrap with
+          | Some row -> row.state = Lane_addon_action.Confirmed | None -> false);
+        id) in
+    let event_id = AC.completed_event_id ~request_id |> unwrap in
+    let ready () =
+      Fs_compat.load_file (Patchbay_runtime.state_file_path ~config_root) |> Yojson.Safe.from_string
+      |> Patchbay_engine.state_of_yojson |> unwrap |> fun state ->
+         Option.is_some (Patchbay_engine.ready_terminal_source state ~event_id) in
+    let offered = ref 0 in
+    Patchbay_addon_host.For_testing.with_pending_terminal (fun () ->
+      incr offered;
+      check bool "the original publisher observed a still-pending receiver" false (ready ());
+      Sys.remove path;
+      await_recovery (start_recovery ~sw (Eio.Stdenv.process_mgr env)
+                        "--recover-addon-terminal" config.base_path) 0;
+      check bool "the second process committed the last receiver under the first process's claim" true (ready ());
+      check closed "the second process left the producer claim with its owner" Open (ledger config request_id))
+      (fun () -> Patchbay_runtime.recover_addon_acts ~config);
+    check int "only the original publisher observed the pending receiver" 1 !offered;
+    check closed "dropping its claim settles the exact now-ready event without a global retry" Confirmed (ledger config request_id);
+    check bool "its producer ACK released the ready event" false (ready ());
+    check delivery "the real receiver was offered once" (completion ~task:"late-receiver") (told_reader ~config_root);
+    check int "no second producer action" 1 (List.length !(worker.calls)))
+
+let test_terminal_ack_uses_its_own_routing_result () =
+  let routes = patch ^ {|
+[[cables]]
+id = "task-claim"
+from = "domain:tasks.out.task_claimed"
+to = "group:task-readers.in.broadcast"
+wake = "carry"
+[[cables]]
+id = "completion-group"
+from = "addon:desk/composer.out.action_completed:compose"
+to = "group:completion-readers.in.broadcast"
+wake = "carry"
+|} in
+  with_chain ~initial_patch:routes (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+    let hold, release = Eio.Promise.create () in
+    worker.barrier := Some hold;
+    let request_id = Runtime.For_testing.with_action_settled_observer
+      (fun ~base_path:_ ~instance_id:_ ~request_id:_ ~requester:_ -> ()) (fun () ->
+        let id = fire config (submitted ~task:"independent-action" ~revision:"confirmed") in
+        let instance_id = Option.get (live_instance config) in
+        worker.barrier := None;
+        Eio.Promise.resolve release ();
+        await clock (fun () -> match Runtime.retained_action ~config ~instance_id ~request_id:id |> unwrap with
+          | Some row -> row.state = Lane_addon_action.Confirmed | None -> false);
+        id) in
+    let group name = Filename.concat (Filename.concat config_root "groups") (name ^ ".toml") in
+    let restore name = Unix.rmdir (group name); write (group name) "[group]\nname=\"Readers\"\n" in
+    let declarations = Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path in
+    write (Filename.concat declarations "task-reader.toml")
+      "[keeper]\nname=\"task-reader\"\ngroup=\"task-readers\"\ninstructions=\"Read the Task\"\n";
+    Fs_compat.mkdir_p (group "task-readers");
+    Fs_compat.mkdir_p (group "completion-readers");
+    let task_id = Workspace.add_task_with_result config ~title:"Independent claim" ~priority:2 ~description:""
+      |> Result.map_error Workspace.add_task_error_to_string |> unwrap |> fun row -> row.Workspace.task_id in
+    Workspace_task.claim_task_r config ~agent_name:"claimant" ~task_id ()
+      |> Result.map_error Masc_domain.masc_error_to_string |> unwrap |> ignore;
+    let state () = Fs_compat.load_file (Patchbay_runtime.state_file_path ~config_root) |> Yojson.Safe.from_string
+      |> Patchbay_engine.state_of_yojson |> unwrap in
+    (match Patchbay_runtime.retry_pending_deliveries ~config with
+     | Error error when Patchbay_runtime.equal_emit_refusal error.refusal Routing_inputs_unavailable -> ()
+     | Error error -> fail (Patchbay_runtime.emit_error_to_string error)
+     | Ok () -> fail "the unreadable Task group must keep the claimed Task pending");
+    let held_task () = match Patchbay_engine.first_source (state ()) with
+      | Some row when row.envelope.subject_key = task_id
+          && Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_task_claimed row.envelope.fact ->
+          row.envelope.event_id
+      | Some _ | None -> fail "the original Task claim is missing" in
+    let claim = held_task () in
+    let settle () = Patchbay_addon_host.settle ~config ~request_id in
+    settle ();
+    check bool "an unavailable terminal route retains its native confirmation" true
+      (confirmed_pending_emit config request_id);
+    check delivery "the terminal published no partial carry" [] (told_reader ~config_root);
+    restore "completion-readers";
+    settle ();
+    check closed "the publisher immediately acknowledges its own completed delivery" Confirmed (ledger config request_id);
+    check string "the independent claim still awaits its own declaration" claim (held_task ());
+    check delivery "the selected Keeper received the terminal once" (completion ~task:"independent-action") (told_reader ~config_root);
+    restore "task-readers";
+    retry config;
+    let task_carry = Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"task-reader" |> unwrap in
+    let task_ids = Fs_compat.load_file task_carry |> Yojson.Safe.from_string |> member "items"
+      |> Yojson.Safe.Util.to_list |> List.map (text "event_id") in
+    check (list string) "recovery delivers the exact retained Task claim" [claim] task_ids;
+    check delivery "Task recovery does not replay the completed terminal" (completion ~task:"independent-action") (told_reader ~config_root);
+    check int "only one native worker action ran" 1 (List.length !(worker.calls)))
 
 let named_receipts store =
   let directory = Filename.concat (Lane_addon_store.root store) "observation-requests" in
@@ -661,8 +924,901 @@ let test_one_rotated_goal_row_reaches_both_receivers () =
       Printf.printf "A10 joint event=%s delivery_addon=%d delivery_fusion=%d cursor_bytes=%d pending_before=2 committed=0 restored=2 after_replay=0 observation_seq=%d observe_calls=%d panel_calls=%d judge_calls=%d carry=1\n%!"
         event_id addon.id fusion.id (String.length relocated) seq (!(worker.observations)-baseline) !panel_calls !judge_calls))
 
+let webhook_url = "https://receiver.example.test/events"
+let webhook_label = "compose-deliver"
+let fixture_key = "isolated outbound fixture signing key"
+
+let webhook_declaration ?keeper ?(destination = webhook_url) ~enabled () =
+  let identity = match keeper with None -> {|{ kind="installation" }|}
+    | Some keeper -> Printf.sprintf {|{ kind="keeper", keeper="%s" }|} keeper in
+  Printf.sprintf {|id="composer"
+enabled=%b
+run_id="desk"
+operator_authority=true
+manifest_path="../../package.toml"
+[binding]
+sources=[]
+[[webhooks]]
+id="%s"
+protocol="masc_v1"
+direction="outbound"
+action_id="compose"
+destination="%s"
+secret_name="signing"
+identity=%s
+|} enabled webhook_label destination identity
+
+let install_secret root key =
+  let directory = Filename.concat root ".masc/secrets/lane-webhooks" in
+  let path = List.fold_left Filename.concat directory ["composer"; webhook_label; "signing"] in
+  write path key;
+  Unix.chmod path 0o600
+
+let with_webhook ?with_runtime ?(manifest = package_manifest ~action_tool:"compose") ?(declaration = fun ~enabled -> webhook_declaration ~enabled ())
+    ?(with_workspace = fun root f -> install_secret root fixture_key; f ()) f =
+  with_chain ~manifest ~declaration ~with_workspace ?with_runtime f
+
+type posted = { destination : string; headers : (string * string) list; bytes : string;
+                pins : Eio.Net.Ipaddr.v4v6 list; response_limit : int }
+
+let with_receiver ?(on_resolve = fun _uri -> ()) answer f =
+  let requests = ref [] in
+  let pins = [Eio.Net.Ipaddr.V4.loopback] in
+  let transport : Patchbay_webhook_outbound.For_testing.transport = {
+    resolve = (fun uri -> on_resolve uri; Ok pins);
+    post = (fun ~resolved_addresses ~url ~headers ~body ~max_reply_bytes ->
+      requests := {destination = url; headers; bytes = body; pins = resolved_addresses;
+                   response_limit = max_reply_bytes} :: !requests;
+      answer ());
+  } in
+  Patchbay_webhook_outbound.For_testing.with_transport transport (fun () -> f requests)
+
+let accepted () : (Masc_http_client.response, Masc_http_client.failure) result =
+  Ok {status = 202; headers = []; body = {|{"state":"retained"}|}}
+
+let retained config ~instance_id ~request_id =
+  Runtime.retained_action ~config ~instance_id ~request_id |> unwrap
+
+let header name headers =
+  List.find_map (fun (key, value) ->
+    if String.equal (String.lowercase_ascii key) (String.lowercase_ascii name)
+    then Some value else None) headers
+
+let check_posted ~key ~request_id (envelope : Patchbay_signal.trigger_envelope) posts =
+  let request = match !posts with [request] -> request | requests ->
+    failf "expected one outbound HTTP exchange, observed %d" (List.length requests) in
+  check string "the configured HTTPS destination" webhook_url request.destination;
+  check bool "the transport receives precisely the one admitted address" true
+    (request.pins = [Eio.Net.Ipaddr.V4.loopback]);
+  check int "the package owns the response bound" 65536 request.response_limit;
+  check (option string) "the HTTP idempotency key is the engine delivery" (Some request_id)
+    (header "Idempotency-Key" request.headers);
+  let signature = "sha256=" ^ Digestif.SHA256.(to_hex (hmac_string ~key request.bytes)) in
+  check (option string) "the connection signed the exact posted bytes" (Some signature)
+    (header "X-MASC-Signature" request.headers);
+  let body = Yojson.Safe.from_string request.bytes in
+  check string "delivery ID is signed in the body" request_id (text "delivery_id" body);
+  let payload = member "payload" body in
+  check string "source is the original committed occurrence" envelope.event_id (text "source_event_id" payload);
+  check (list string) "the actual patch, cable, action and subject are signed"
+    ["act-chain"; "submitted-acts"; "compose"; envelope.subject_key]
+    (List.map (fun field -> text field payload) ["patch_id"; "cable_id"; "action_id"; "subject_key"]);
+  check bool "every public ref includes its original revision"
+    true (Yojson.Safe.equal (Yojson.Safe.sort (member "refs" payload))
+      (Yojson.Safe.sort (`List (List.map Patchbay_addon_chain.payload_ref_to_yojson envelope.refs))));
+  payload
+
+let test_webhook_confirmed_recovery () =
+  with_webhook (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+    with_receiver accepted (fun posts ->
+      let instance_id = Option.get (live_instance config) in
+      let envelope = submitted ~task:"task-webhook-confirmation" ~revision:"revision-abc" in
+      let request_id =
+        Runtime.For_testing.with_action_settled_observer
+          (fun ~base_path:_ ~instance_id:_ ~request_id:_ ~requester:_ -> ())
+          (fun () ->
+            let request_id = fire config envelope in
+            await clock (fun () -> match retained config ~instance_id ~request_id with
+              | Some receipt -> receipt.state = Lane_addon_action.Confirmed | None -> false);
+            request_id) in
+      let payload = check_posted ~key:fixture_key ~request_id envelope posts in
+      let connection = member "connection" payload in
+      check (list string) "the receiving installation's declared connection" ["desk";"composer";webhook_label]
+        (List.map (fun field -> text field connection) ["run_id";"installation_id";"binding_id"]);
+      check string "the connection signs as its installation" "installation"
+        (connection |> member "identity" |> text "kind");
+      let receipt = Option.get (retained config ~instance_id ~request_id) in
+      check bool "durable input has the signed event" true
+        (Yojson.Safe.equal (Yojson.Safe.sort (member "payload" receipt.action)) (Yojson.Safe.sort payload));
+      check int "worker custody retains the grant fingerprint" 64
+        (String.length (text "authority_revision" receipt.action));
+      check int "remote HTTP acceptance is recorded" 202
+        (Option.get receipt.result |> member "http_status" |> Yojson.Safe.Util.to_int);
+      check bool "the worker was not named as the HTTP executor" true (Option.is_none receipt.executor);
+      check closed "the completion callback was interrupted" Open (ledger config request_id);
+      Patchbay_runtime.recover_addon_acts ~config;
+      Patchbay_runtime.recover_addon_acts ~config;
+      check closed "recovery settles the original cable" Confirmed (ledger config request_id);
+      check delivery "exactly one downstream completion" (completion ~task:"task-webhook-confirmation") (told_reader ~config_root);
+      check int "recovery issued no second POST" 1 (List.length !posts);
+      check int "package action does not also execute on this port" 0 (List.length !(worker.calls));
+      let forged = obj ["instance_id",str instance_id;"expected_incarnation",str instance_id;
+        "request_id",str request_id;"action",receipt.action] in
+      match Runtime.dispatch ~config ~caller:Patchbay_addon_host.requester
+        ~access:Lane_addon_sources.Operator_configuration ~operation:Runtime.Act forged with
+      | Error (Runtime.Policy_rejected _) -> ()
+      | Ok _ | Error (Runtime.Request_rejected _ | Runtime.Runtime_failed _) ->
+          fail "generic Act accepted or misclassified a forged native delivery ID"))
+
+let provision_owner_connection accounts ~root ~keeper ~key =
+  let path = "/api/v1/keepers/" ^ keeper ^ "/webhook-credentials" in
+  let declaration = Filename.concat root ".masc/config/lane-addons/composer.toml" in
+  let source_revision = Fs_compat.load_file declaration |> AC.sha256_hex in
+  let body = Yojson.Safe.to_string (obj ["installation_id",str "composer";"binding_id",str webhook_label;
+    "expected_source_revision",str source_revision;"key",str key]) in
+  let previous = Server_auth.For_testing.snapshot_server_state () in
+  Fun.protect ~finally:(fun () -> Server_auth.For_testing.restore_server_state previous) (fun () ->
+    Server_auth.For_testing.restore_server_state (Some (Mcp_server.For_testing.create_state ~base_path:root));
+    let sw = Option.get (Eio_context.get_switch_opt ()) and clock = Option.get (Eio_context.get_clock_opt ()) in
+    let router = Server_routes_http_routes_keepers.add_routes ~sw ~clock (Http_server_eio.Router.create ()) in
+    let authority = match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
+      | Ok authority -> authority | Error `Malformed -> fail "invalid local request authority" in
+    Server_request_authority.with_current authority (fun () ->
+      let headers = Masc_test_rbac_fixture.worker_headers ~unsafe:true accounts
+        |> List.map (fun (name,value) -> name ^ ": " ^ value ^ "\r\n") |> String.concat "" in
+      let raw = Printf.sprintf "POST %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\nConnection: close\r\n%sContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
+        path headers (String.length body) body in
+      let client = Httpun.Server_connection.create (fun reqd ->
+        Http_server_eio.Router.dispatch router (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd)) in
+      let input = Bigstringaf.of_string ~off:0 ~len:(String.length raw) raw in
+      ignore (Httpun.Server_connection.read_eof client input ~off:0 ~len:(Bigstringaf.length input));
+      let bytes = Buffer.create 128 in
+      let rec collect () = match Httpun.Server_connection.next_write_operation client with
+        | `Write vectors ->
+            let written = List.fold_left (fun size (v : Bigstringaf.t Httpun.IOVec.t) ->
+              Buffer.add_string bytes (Bigstringaf.substring v.buffer ~off:v.off ~len:v.len);
+              size + v.len) 0 vectors in
+            Httpun.Server_connection.report_write_result client (`Ok written);
+            collect ()
+        | `Yield ->
+            let ready, resolver = Eio.Promise.create () in
+            Httpun.Server_connection.yield_writer client (fun () -> Eio.Promise.resolve resolver ());
+            Eio.Promise.await ready;
+            collect ()
+        | `Close _ -> () in
+      collect ();
+      let status = match String.split_on_char ' ' (Buffer.contents bytes) with
+        | _version :: status :: _ -> int_of_string status
+        | _ -> fail "owner provisioning route did not return HTTP" in
+      check int "the owner's authenticated POST provisioned the exact connection" 200 status))
+
+let with_person_connection ?(operator_keepers=[]) ~keeper ~personal_key root f =
+  Masc_test_rbac_fixture.with_fixture ~base_path:root ~operator_keepers (fun accounts ->
+    Masc_test_rbac_fixture.create_person_keeper accounts ~owner:accounts.worker_user_id
+      ~keeper_id:"webhook-owner" ~engine_name:keeper;
+    install_secret root "different installation fixture key";
+    provision_owner_connection accounts ~root ~keeper ~key:personal_key;
+    f ())
+
+let submit_committed_task ?(title="A real Task reaches the personal webhook") config =
+  let actor = "task-author" in
+  let task_id = Workspace.add_task_with_result ~created_by:actor config
+    ~title ~priority:2 ~description:"local fixture"
+    |> Result.map_error Workspace.add_task_error_to_string |> unwrap
+    |> fun added -> added.Workspace.task_id in
+  let moved result = result |> Result.map_error Masc_domain.masc_error_to_string |> unwrap |> ignore in
+  moved (Workspace_task.claim_task_r config ~agent_name:actor ~task_id ~auto_start:true ());
+  (* Observe the original writer's post-primary callback. Its normal receiver
+     and the independent outbox/engine acknowledgement still run. *)
+  let previous = Atomic.get Workspace_hooks.prepare_patchbay_task_source_fn in
+  let captured = ref None in
+  let observe workspace observation =
+    Option.map (fun (input,after_commit) ->
+      input, (fun (row : Patchbay_task_input.committed) -> captured := Some row; after_commit row))
+      (previous workspace observation) in
+  Fun.protect ~finally:(fun () -> Atomic.set Workspace_hooks.prepare_patchbay_task_source_fn previous) (fun () ->
+    Atomic.set Workspace_hooks.prepare_patchbay_task_source_fn observe;
+    moved (Workspace_task.transition_task_r config ~agent_name:actor ~task_id
+      ~action:Masc_domain.Submit_for_verification
+      ~prepare_verification_request:(Verification_protocol.create_submit_request ~config)
+      ~notes:"note: isolated webhook acceptance" ()));
+  let row = match !captured with Some row -> row | None -> fail "Task authority retained no submitted row" in
+  let input = row.Patchbay_task_input.input in
+  check string "the committed Task owns the source row" task_id input.task_id;
+  check bool "the primary Task transition was submitted" true (input.work = Patchbay_task_input.Submitted);
+  Patchbay_producer.envelope (Task_moved {event_id=input.event_id;task_id=input.task_id;
+    move=Submitted;goal_ids=input.goal_ids;revision_digest=input.revision_digest;actor=input.actor})
+
+let deliver_committed_goal ~config ~config_root =
+  let actor = Goal_event_row.Person "goal-reviewer" in
+  let committed x = Result.map_error Goal_store.write_error_to_string x |> unwrap in
+  let goal, _, _ = Goal_store.upsert_goal_with_events config ~actor ~title:"Announce outside"
+    ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"measure" () |> committed in
+  Goal_store.flush_pending_events config |> unwrap;
+  let catch_up () = Patchbay_goal_producer.catch_up ~config ()
+    |> Result.map_error Patchbay_goal_producer.error_to_string |> unwrap in
+  ignore (catch_up ());
+  let source = Patchbay_first_class.(module_addr_to_string (Mod_goal (Specific_goal goal.id))) in
+  write (Filename.concat config_root "patches/goal-webhook.toml")
+    (Printf.sprintf {|[patch]
+name="External Goal record"
+enabled=true
+operator_authority=true
+[[cables]]
+id="goal-paused"
+from="%s.out.paused"
+to="addon:desk/composer.in.act:compose"
+|} source);
+  ignore (Goal_store.transact_goal config ~goal_id:goal.id
+    ~effects:(fun _ () -> [Goal_event_row.Phase_changed (Public_action {action=Pause;by=actor})])
+    (fun current -> Ok ({current with phase=Goal_phase.Paused Resume_executing}, ())) |> committed);
+  Goal_store.flush_pending_events config |> unwrap;
+  let row = match Fs_compat.load_file (Goal_store.goal_events_path config)
+                    |> String.split_on_char '\n' |> List.rev with
+    | "" :: line :: _ -> Goal_event_row.ledger_row_of_line line |> unwrap
+    | _ -> fail "missing committed Goal row" in
+  let actions = List.filter_map (function
+    | Patchbay_engine.Trigger_addon_act {cable_id;request_id;envelope;_} when String.equal cable_id "goal-paused" ->
+        Some (request_id,envelope)
+    | Trigger_addon_act _ | Wake_keeper _ | Enqueued_group_inbox _ | Emit_derived_trigger _
+    | Quorum_understaffed _ | Trigger_addon_refresh _ | Trigger_fusion_deliberate _ -> None) (catch_up ()) in
+  match actions with
+  | [request_id,envelope] ->
+      check string "Goal producer used the ledger's committed event ID" row.event_id envelope.event_id;
+      (match envelope.refs with
+       | [pointer] ->
+           check bool "the cable carries a Goal_ref" true
+             (Patchbay_first_class.equal_payload_ref_kind pointer.kind Goal_ref);
+           check string "the original Goal is referenced" goal.id pointer.id;
+           check bool "Goal reference carries a revision" true (String.trim pointer.revision_digest <> "")
+       | [] | _ :: _ :: _ -> fail "the Goal cable lacked its original typed reference");
+      request_id,envelope
+  | _ -> fail "Goal catch-up did not dispatch its exact webhook action"
+
+let held_engine_message = "named-output recovery observed the parent's engine lock"
+
+let witness_engine_owner state_path =
+  let lock_path = File_lock_eio.lock_file_path state_path in
+  match File_lock_eio.try_with_durable_lock_observed ~lock_path (fun () -> ()) with
+  | Lock_held_elsewhere -> print_endline held_engine_message
+  | Lock_attempted (Lock_not_acquired error | Body_completed {release_error = Some error; _}) ->
+      fail (File_lock_eio.durable_lock_error_to_string error)
+  | Lock_attempted (Body_completed {release_error = None; _}) ->
+      fail "the recovery child expected the engine lock to have a live owner"
+
+let recover_named_outputs_in_child ~expect_held_engine base_path =
+  Eio_main.run (fun env ->
+    Masc_test_deps.with_server_eio_ready @@ fun () ->
+    Masc_test_deps.init_eio_clock env;
+    Fs_compat.set_fs (Eio.Stdenv.fs env);
+    Eio.Switch.run (fun sw ->
+      Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env)
+        ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
+        let config = Workspace.default_config base_path in
+        Patchbay_runtime.register_active_config config;
+        Patchbay_runtime.install ();
+        if expect_held_engine then
+          witness_engine_owner (Patchbay_runtime.state_file_path ~config_root:(Sys.getenv "MASC_CONFIG_DIR"));
+        Patchbay_runtime.recover_addon_acts ~config)))
+
+(* The action can already be Emitted while its publisher still needs to
+   finish a write under the engine lock. Keep that lock on the parent Eio
+   domain until the exec'd child has observed it. The parent can then release
+   the lock while its main fiber waits for the child's recovery to finish. *)
+let recover_with_live_engine_owner process_mgr ~base_path ~state_path =
+  Eio.Switch.run (fun sw ->
+    let messages, child_stdout = Eio.Process.pipe ~sw process_mgr in
+    let held, signal_held = Eio.Promise.create () in
+    let release, signal_release = Eio.Promise.create () in
+    let release_lock () = ignore (Eio.Promise.try_resolve signal_release ()) in
+    Eio.Fiber.fork ~sw (fun () ->
+      File_lock_eio.with_durable_lock ~lock_path:(File_lock_eio.lock_file_path state_path) (fun () ->
+        Eio.Promise.resolve signal_held ();
+        Eio.Promise.await release)
+      |> Result.map_error File_lock_eio.durable_lock_error_to_string |> unwrap);
+    Fun.protect ~finally:release_lock (fun () ->
+      Eio.Promise.await held;
+      let child = start_recovery ~sw process_mgr ~stdout:child_stdout "--recover-named-output-with-owner" base_path in
+      Eio.Flow.close child_stdout;
+      Eio.Fiber.both (fun () -> await_recovery child 0) (fun () ->
+        let reader = Eio.Buf_read.of_flow messages ~max_size:Sys.max_string_length in
+        let witnessed = Eio.Buf_read.lines reader |> Seq.exists (String.equal held_engine_message) in
+        check bool "the fresh process observed the live engine owner" true witnessed;
+        release_lock ();
+        Eio.Buf_read.skip_while (fun _ -> true) reader)))
+
+let current_refresh_json store ~instance_id ~request_id =
+  match Lane_addon_store.observe_observation_request store ~instance_id ~request_id |> unwrap with
+  | Record_current json -> json
+  | Record_missing | Record_republished _ -> fail "expected the worker's current named refresh receipt"
+
+let exercise_refresh_republication store ~config ~config_root ~instance_id ~request_id ~calling =
+  let module R = Lane_addon_observation_request in
+  let terminal = current_refresh_json store ~instance_id ~request_id in
+  let expected,seq = match R.read store ~instance_id ~request_id |> unwrap with
+    | Some ({phase=Observed seq; input_causes=Some (_::_); _} as row) -> row,seq
+    | Some _ | None -> fail "the real worker did not settle the original causal refresh" in
+  let save json = Lane_addon_store.save_observation_request store ~instance_id ~request_id json |> unwrap in
+  let read_across before publish =
+    save before;
+    let published = ref false in
+    let sync_file fd =
+      Unix.fsync fd;
+      if not !published then (published := true; publish ()) in
+    let result = R.For_testing.read ~sync_file ~sync_parent:Unix.fsync store ~instance_id ~request_id in
+    check bool "publication occurred with the first generation still open" true !published;
+    result in
+  let change field value = function
+    | `Assoc fields -> `Assoc ((field,value) :: List.remove_assoc field fields)
+    | _ -> fail "expected the native receipt object" in
+  Fun.protect ~finally:(fun () -> save terminal) (fun () ->
+    let finish () =
+      match R.offer store ~instance_id ~request_id ~retired:false |> unwrap with
+      | Terminal row when row = expected -> ()
+      | Terminal _ | Running | Waiting_for_worker -> fail "the committed sequence did not settle this request" in
+    check bool "the reader follows the native Calling to Observed rename with exactly the original roots" true
+      (read_across calling finish = Ok (Some expected));
+    let queued = change "phase" (`List [`String "Queued"]) calling in
+    check bool "a reader may miss the intermediate Calling generation" true
+      (read_across queued (fun () -> save calling; finish ()) = Ok (Some expected));
+    let reject label before publish expected_error =
+      match read_across before publish with
+      | Error detail -> check string label expected_error detail
+      | Ok _ -> fail label in
+    let changed = "republished named observation changed its original input or did not advance" in
+    let unrelated : Patchbay_signal.causal_root = {root_event_id="unrelated-task"; revision_digest="elsewhere"; visits=[]} in
+    reject "a replacement cannot take another Task's roots" calling
+      (fun () -> save (change "input_causes" (Patchbay_engine.causal_roots_to_yojson [unrelated]) terminal)) changed;
+    reject "a replacement cannot change the worker's assigned sequence" calling
+      (fun () -> save (change "phase" (`List [`String "Observed"; `Int (seq+1)]) terminal)) changed;
+    reject "another instance's logical receipt is refused" calling
+      (fun () -> save (change "instance_id" (`String "unrelated-instance") terminal))
+      "named observation receipt disagrees with its identity";
+    let path = Filename.concat (Lane_addon_store.root store) (Lane_addon_store.observation_request_path ~instance_id ~request_id) in
+    let checkpoint () =
+      let state = Fs_compat.load_file (Patchbay_runtime.state_file_path ~config_root)
+        |> Yojson.Safe.from_string |> Patchbay_engine.state_of_yojson |> unwrap in
+      Patchbay_engine.addon_observation_checkpoint state ~instance_id in
+    let before_damage = checkpoint () in
+    reject "different bytes on the opened inode are refused" calling
+      (fun () -> write path (String.make (String.length (Yojson.Safe.to_string calling)) '?'))
+      "retained file changed during sync";
+    (match Patchbay_runtime.retry_pending_deliveries ~config with
+     | Error error -> check bool "the engine refuses the damaged pending source" true
+          (Patchbay_runtime.equal_emit_refusal error.refusal Addon_output_unavailable)
+     | Ok () -> fail "the corrupt receipt cannot authorize the output");
+    check bool "the damaged receipt did not advance the source checkpoint" true (before_damage = checkpoint ());
+    let other_path = path ^ ".other" in
+    write other_path (Yojson.Safe.to_string terminal);
+    Fun.protect ~finally:(fun () -> Sys.remove other_path) (fun () ->
+      reject "a symlink to a matching terminal receipt is refused" calling
+        (fun () -> Sys.remove path; Unix.symlink other_path path)
+        "retained path is not a regular file";
+      Sys.remove path))
+
+let test_requested_named_output_feedback mode () =
+  let module B = Lane_addon_output_source in
+  let module Q = Keeper_registry_event_queue in
+  let keeper = "output-reader" and other = "output-auditor" in
+  let with_workspace root f = Masc_test_rbac_fixture.with_fixture ~base_path:root
+    ~operator_keepers:[keeper;other] (fun _ -> f ()) in
+  with_chain_env ~initial_patch:output_patch ~with_workspace (fun ~env ~sw ~clock ~config ~config_root ~worker ~declare:_ ->
+    let instance = Option.get (live_instance config) in
+    await clock (fun () -> List.mem rows_committed (told_reader ~config_root));
+    let store = Lane_addon_store.of_config config in
+    let target = match mode with `Act -> "addon:desk/composer.in.act:compose" | `Refresh -> "addon:desk/composer.in.refresh" in
+    let cable id from target wake = Printf.sprintf
+      "[[cables]]\nid=%S\nfrom=%S\nto=%S\nwake=%S\nexclude_actor=false\n" id from target wake in
+    write (Filename.concat config_root "patches/act-chain.toml")
+      ("[patch]\nname=\"Worker output return\"\nenabled=true\noperator_authority=true\n" ^
+       cable "seed" "domain:tasks.out.task_submitted" target "now" ^
+       cable "request" ("keeper:"^keeper^".out.turn_closed") target "now" ^
+       cable "return" "addon:desk/composer.out.rows" ("keeper:"^keeper^".in.inbox") "now" ^
+       cable "audit" "addon:desk/composer.out.rows" ("keeper:"^other^".in.inbox") "now" ^
+       cable "held" ("keeper:"^keeper^".out.stalled") "keeper:reader.in.inbox" "carry");
+    let schedules who = (Schedule_store.read_state_result config |> Result.map_error Schedule_store.read_error_to_string |> unwrap).schedules
+      |> List.filter (fun row -> Schedule_payload_projection.wake_keeper_name row = Some who) in
+    let wake row = Schedule_payload_projection.patchbay_wake_receipt row |> unwrap |> Option.get in
+    let seed = submit_committed_task ~title:"Seed named output" config in
+    await clock (fun () -> List.length (schedules keeper)=1 && List.length (schedules other)=1);
+    let first = List.hd (schedules keeper) in
+    let roots = (wake first).event.causes in
+    check bool "the named output carries the actual Task source" true
+      (List.exists (fun (r:Patchbay_signal.causal_root) -> r.root_event_id=seed.event_id) roots);
+    let digest = Schedule_domain.payload_digest first.payload in
+    let occurrence_id = Schedule_occurrence_id.make ~schedule_instance_id:first.schedule_instance_id
+      ~schedule_id:first.schedule_id ~due_at:first.due_at ~payload_digest:digest |> Schedule_occurrence_id.to_string in
+    let recipient,stimulus = Keeper_schedule_input.for_occurrence ~request:first ~occurrence_id
+      ~due_at:first.due_at ~arrived_at:first.due_at |> unwrap in
+    check string "real scheduled recipient" keeper recipient;
+    let base_path = config.Workspace.base_path in
+    let meta = Masc_test_deps.meta_of_json_fixture (`Assoc ["name",`String keeper]) |> unwrap in
+    ignore (Keeper_registry.For_testing.register ~base_path keeper meta);
+    Fun.protect ~finally:(fun () -> Keeper_registry.For_testing.unregister ~base_path keeper) (fun () ->
+      (match Q.enqueue_stimulus_durable_result ~base_path keeper stimulus with
+       | Stimulus_enqueued -> () | _ -> fail "the named output schedule did not reach Keeper intake");
+      let selections = Q.intake_selections_result ~base_path keeper |> unwrap in
+      let turn = Ids.Turn_ref.make ~trace_id:"named-output-return" ~absolute_turn:1 in
+      let started,_ = Patchbay_runtime.on_keeper_turn_started_with_sources ~config ~keeper_name:keeper ~turn selections in
+      let closed = Patchbay_runtime.prepare_turn_closure ~now:(Time_compat.now ()) ~keeper_name:keeper ~started:(Some started) in
+      let visit : Patchbay_signal.cable_visit = {patch_id="act-chain";cable_id="return";recipient=keeper} in
+      check bool "the empty close keeps the actual return cable" true
+        (closed.event.causes<>[] && List.for_all (fun (r:Patchbay_signal.causal_root) -> List.mem visit r.visits) closed.event.causes);
+      let latest_request () =
+        let binding = Lane_addon_store.read_binding store ~instance_id:instance |> unwrap in
+        let _,rows = B.of_binding (List.hd binding.readable) |> unwrap in
+        List.hd (List.rev rows) in
+      let calling = ref None in
+      let signal, committed = Eio.Promise.create () in
+      Runtime.For_testing.with_output_request_observer (fun ~base_path:_ ~instance_id:id ->
+        check string "fixture cut at the real instance binding" instance id;
+        (match (latest_request ()).origin with
+         | B.Refresh request_id -> calling := Some (current_refresh_json store ~instance_id:id ~request_id)
+         | B.Action _ -> ());
+        Eio.Promise.resolve committed ()) (fun () ->
+        Patchbay_runtime.on_keeper_turn_finished ~config ~keeper_name:keeper ~started:(Some started)
+          ~outcome:(Some Keeper_transition_audit.Turn_substantive);
+        Eio.Promise.await signal);
+      let pending = latest_request () in
+      (match mode,pending.origin with
+       | `Act, B.Action id -> await clock (fun () -> ledger config id=Confirmed)
+       | `Refresh, B.Refresh request_id ->
+           await clock (fun () -> match Runtime.offer_named_observation ~config ~instance_id:instance ~request_id |> unwrap with
+             | Lane_addon_observation_request.Terminal {phase=Observed seq; _} -> seq=pending.sequence
+             | Terminal _ | Waiting_for_worker | Running -> false);
+           exercise_refresh_republication store ~config ~config_root ~instance_id:instance ~request_id
+             ~calling:(Option.get !calling)
+       | _ -> fail "the original named request kind was lost");
+      let count_calls () = match mode with `Act -> List.length !(worker.calls) | `Refresh -> !(worker.observations) in
+      let calls = count_calls () in
+      let process_mgr = Eio.Stdenv.process_mgr env in
+      let restart () = await_recovery (start_recovery ~sw process_mgr "--recover-named-outputs" base_path) 0 in
+      let patches = Patchbay_toml.patches_dir ~config_root in
+      let original = patches ^ ".original" in
+      Sys.rename patches original;
+      write patches "temporarily unreadable patch directory";
+      Fun.protect ~finally:(fun () -> Sys.remove patches; Sys.rename original patches) (fun () ->
+        recover_with_live_engine_owner process_mgr ~base_path ~state_path:(Patchbay_runtime.state_file_path ~config_root);
+        let state = Fs_compat.load_file (Patchbay_runtime.state_file_path ~config_root)
+          |> Yojson.Safe.from_string |> Patchbay_engine.state_of_yojson |> unwrap in
+        check bool "the exact accepted output waits while routing is unreadable" true
+          (match Patchbay_engine.first_ready_source state with
+           | Some source -> source.order=Patchbay_engine.Requested_addon_output
+           | None -> false);
+        check int "no partial receiver set was dispatched" 1 (List.length (schedules other)));
+      restart (); restart ();
+      check int "the returned named output did not start another empty Keeper turn" 1 (List.length (schedules keeper));
+      check int "the other recipient receives each source exactly once across restart" 2 (List.length (schedules other));
+      check int "the native worker was not asked again by recovery" calls (count_calls ());
+      check int "a stalled pulse identifies the held return" 1
+        (List.length (List.filter (fun row -> text "cable_id" row="held") (carried ~config_root)));
+      let received = List.find (fun row -> (wake row).event.event_id<>(wake first).event.event_id) (schedules other) in
+      let event = (wake received).event in
+      check bool "the recovered output retains only its original input visits for the returning Keeper" true
+        (List.exists (fun (r:Patchbay_signal.causal_root) -> r.root_event_id=seed.event_id) event.causes
+         && List.for_all (fun (r:Patchbay_signal.causal_root) -> List.mem visit r.visits) event.causes);
+      let independent = submit_committed_task ~title:"Independent named output" config in
+      await clock (fun () -> List.length (schedules keeper)=2 && List.length (schedules other)=3);
+      check bool "fresh Task on the same physical return cable is delivered" true
+        (List.exists (fun row -> List.exists (fun (r:Patchbay_signal.causal_root) -> r.root_event_id=independent.event_id)
+           (wake row).event.causes) (schedules keeper));
+      ignore (Runtime.dispatch ~config ~caller:"test" ~access:Lane_addon_sources.Operator_configuration
+        ~operation:Runtime.Observe (`Assoc ["instance_id", `String instance])
+        |> Result.map_error Runtime.error_to_string |> unwrap);
+      await clock (fun () -> List.length (schedules keeper)=3);
+      check bool "an independent Observe retains its ordinary source" true
+        (List.exists (fun row -> (wake row).event.causes=[]) (schedules keeper))))
+
+let test_named_and_terminal_outputs_converge_in_one_keeper_cohort () =
+  let module S = Patchbay_signal in
+  let module Q = Keeper_registry_event_queue in
+  let keeper = "paired-reader" and auditor = "paired-auditor" in
+  let with_workspace root f =
+    Masc_test_rbac_fixture.with_fixture ~base_path:root ~operator_keepers:[keeper;auditor] (fun _ -> f ()) in
+  with_chain ~initial_patch:output_patch ~with_workspace (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+    (* Let the worker's independent initial observation finish on the initial patch. *)
+    await clock (fun () -> List.mem rows_committed (told_reader ~config_root));
+    let act = "addon:desk/composer.in.act:compose" in
+    let rows = "addon:desk/composer.out.rows" and completed = "addon:desk/composer.out.action_completed:compose" in
+    let inbox name = "keeper:" ^ name ^ ".in.inbox" in
+    let cable id from to_ = Printf.sprintf
+      "[[cables]]\nid=%S\nfrom=%S\nto=%S\nwake=\"now\"\nexclude_actor=false\n" id from to_ in
+    write (Filename.concat config_root "patches/act-chain.toml")
+      ("[patch]\nname=\"Paired returns\"\nenabled=true\noperator_authority=true\n"
+       ^ cable "start" "domain:tasks.out.task_submitted" act
+       ^ cable "close" ("keeper:" ^ keeper ^ ".out.turn_closed") act
+       ^ cable "rows-return" rows (inbox keeper) ^ cable "completion-return" completed (inbox keeper)
+       ^ cable "audit-rows" rows (inbox auditor) ^ cable "audit-completion" completed (inbox auditor));
+    let schedules who =
+      let all = Schedule_store.read_state_result config |> Result.map_error Schedule_store.read_error_to_string |> unwrap in
+      List.filter (fun r -> Schedule_payload_projection.wake_keeper_name r = Some who) all.schedules in
+    let wake r = Schedule_payload_projection.patchbay_wake_receipt r |> unwrap |> Option.get in
+    let finish_actions count =
+      await clock (fun () ->
+        List.length !(worker.calls) = count && List.length (schedules auditor) = 2 * count
+        && List.for_all (fun call -> ledger config (text "request_id" call) = Confirmed) !(worker.calls));
+      retry config in
+    let new_since old =
+      let id (r:Schedule_domain.schedule_request) = r.schedule_id in
+      schedules keeper |> List.filter (fun r -> not (List.exists (fun prior -> id prior=id r) old)) in
+    let cable_ids = ["completion-return";"rows-return"] in
+    let base_path = config.Workspace.base_path in
+    let meta = Masc_test_deps.meta_of_json_fixture (obj ["name", str keeper]) |> unwrap in
+    ignore (Keeper_registry.For_testing.register ~base_path keeper meta);
+    Fun.protect ~finally:(fun () -> Keeper_registry.For_testing.unregister ~base_path keeper) (fun () ->
+      Eio.Switch.run (fun sw ->
+        let ctx : _ Keeper_types_profile.context = {
+          config; agent_name=keeper; sw; clock; proc_mgr=None; net=None;
+          publication_recovery_provider=Masc_test_deps.non_runtime_publication_recovery_provider } in
+        let close_cohort absolute_turn requests =
+          check (list string) "the cohort contains the two original output cables" cable_ids
+            (requests |> List.map (fun r -> (wake r).primary.ref_cable_id) |> List.sort String.compare);
+          List.iter (fun (r:Schedule_domain.schedule_request) ->
+            let occurrence_id = Schedule_occurrence_id.make ~schedule_instance_id:r.schedule_instance_id
+              ~schedule_id:r.schedule_id ~due_at:r.due_at ~payload_digest:(Schedule_domain.payload_digest r.payload)
+              |> Schedule_occurrence_id.to_string in
+            let destination,stimulus = Keeper_schedule_input.for_occurrence ~request:r ~occurrence_id
+              ~due_at:r.due_at ~arrived_at:r.due_at |> unwrap in
+            check string "original concrete Keeper" keeper destination;
+            match Q.enqueue_stimulus_durable_result ~base_path keeper stimulus with
+            | Stimulus_enqueued -> ()
+            | Stimulus_storage_error detail -> fail detail
+            | Stimulus_already_present | Stimulus_shutdown_reserved _ -> fail "a new occurrence was not admitted") requests;
+          let intake = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake ~ctx
+              ~meta_after_triage:meta ~pending_board_events:[] in
+          Option.iter (fun error -> fail (Keeper_heartbeat_stimulus_intake.event_queue_intake_error_to_string error))
+            intake.event_queue_intake_error;
+          let selected = Keeper_heartbeat_source_batch.selections intake.source_batch in
+          check int "one actual Keeper heartbeat selected both schedule occurrences" 2 (List.length selected);
+          Patchbay_runtime.with_selected_turn_causality ~keeper_name:keeper selected (fun () ->
+            let turn = Ids.Turn_ref.make ~trace_id:"paired-addon-returns" ~absolute_turn in
+            let started,_ = Patchbay_runtime.on_keeper_turn_started_with_sources ~config ~keeper_name:keeper ~turn selected in
+            let closure = Patchbay_runtime.prepare_turn_closure ~now:(Time_compat.now ()) ~keeper_name:keeper ~started:(Some started) in
+            Patchbay_runtime.on_keeper_turn_finished ~config ~keeper_name:keeper ~started:(Some started)
+              ~outcome:(Some Keeper_transition_audit.Turn_substantive);
+            List.iter (fun selection -> Q.ack_pending_result ~base_path keeper ~selection |> unwrap) selected;
+            S.merge_causal_roots closure.event.causes) in
+        let seed = submit_committed_task ~title:"Start both native output cables" config in
+        finish_actions 1;
+        let first = schedules keeper in
+        let parents = close_cohort 1 first in
+        List.iter (fun request ->
+          let receipt = wake request in
+          let root = List.find (fun (r:S.causal_root) -> r.root_event_id=receipt.event.event_id) parents in
+          let own : S.cable_visit = {patch_id="act-chain";cable_id=receipt.primary.ref_cable_id;recipient=keeper} in
+          check bool "each input has only its own first visit" true (root.visits=[own])) first;
+        check bool "both original effects still name the committed Task" true
+          (List.exists (fun (r:S.causal_root) -> r.root_event_id=seed.event_id) parents);
+        finish_actions 2;
+        let second = new_since first in
+        let after_crossing = close_cohort 2 second in
+        finish_actions 3;
+        check int "each previously unvisited parent crossed its other cable, then both feedback paths stopped"
+          4 (List.length (schedules keeper));
+        check bool "both return edges have now been visited by every input" true
+          (List.for_all (fun (root:S.causal_root) -> List.for_all (fun cable_id ->
+             List.mem {S.patch_id="act-chain";cable_id;recipient=keeper} root.visits) cable_ids) after_crossing);
+        let before_fresh = schedules keeper in
+        let fresh = submit_committed_task ~title:"Independent work after the two returns settled" config in
+        finish_actions 4;
+        let resumed = new_since before_fresh in
+        check (list string) "the new Task independently wakes the same Keeper over both original cables" cable_ids
+          (resumed |> List.map (fun r -> (wake r).primary.ref_cable_id) |> List.sort String.compare);
+        check bool "both real effects retain the new Task identity" true
+          (List.for_all (fun r -> List.exists (fun (root:S.causal_root) -> root.root_event_id=fresh.event_id)
+             (wake r).event.causes) resumed))))
+
+let check_tls_feedback_return ~config ~config_root ~clock ~keeper ~observed ~check_received =
+  let module S = Patchbay_signal in
+  let module Queue = Keeper_registry_event_queue in
+  let cable id source target wake = Printf.sprintf
+      "[[cables]]\nid=%S\nfrom=%S\nto=%S\nwake=%S\nexclude_actor=false\n" id source target wake in
+  let output = "addon:desk/composer.out.action_completed:compose" in
+  let send = "addon:desk/composer.in.act:compose" in
+  let target = "keeper:" ^ keeper in
+  let patch = "[patch]\nname=\"Return the webhook result\"\nenabled=true\noperator_authority=true\n" ^
+    String.concat "\n" [ cable "task-sends" "domain:tasks.out.task_submitted" send "now";
+      cable "close-sends" (target ^ ".out.turn_closed") send "now";
+      cable "return" output (target ^ ".in.inbox") "now";
+      cable "audit" output "keeper:close-auditor.in.inbox" "now";
+      cable "held" (target ^ ".out.stalled") "keeper:reader.in.inbox" "carry" ] in
+  write (Filename.concat config_root "patches/act-chain.toml") patch;
+  let received event_id = List.filter_map (fun (signed, bytes) ->
+    let body = Yojson.Safe.from_string bytes in
+    if signed && text "source_event_id" (member "payload" body) = event_id
+    then Some (text "delivery_id" body) else None) !observed in
+  let posted event_id =
+    await clock (fun () -> received event_id <> []);
+    match received event_id with [id] -> id | [] | _::_::_ -> fail "expected one TLS request from this source" in
+  let schedules cable_id =
+    let st = Schedule_store.read_state_result config |> Result.map_error Schedule_store.read_error_to_string |> unwrap in
+    let requester = "patchbay:act-chain/" ^ cable_id in
+    List.filter (fun (r:Schedule_domain.schedule_request) -> String.equal requester r.requested_by.id) st.schedules in
+  let observer cable_id = carried ~config_root |> List.filter (fun row -> text "cable_id" row = cable_id) in
+  let before = List.length !observed in
+  let task = submit_committed_task ~title:"Start the webhook feedback fixture" config in
+  let seed_id = posted task.event_id in
+  check_received seed_id task;
+  let schedule = match schedules "return" with [r] -> r | [] | _::_::_ -> fail "the confirmed Task did not schedule the first return" in
+  let payload_digest = Schedule_domain.payload_digest schedule.payload in
+  let occurrence_id = Schedule_occurrence_id.make ~schedule_instance_id:schedule.schedule_instance_id
+      ~schedule_id:schedule.schedule_id ~due_at:schedule.due_at ~payload_digest |> Schedule_occurrence_id.to_string in
+  let recipient, stimulus = Keeper_schedule_input.for_occurrence ~request:schedule ~occurrence_id
+      ~due_at:schedule.due_at ~arrived_at:schedule.due_at |> unwrap in
+  check string "the return is addressed to the Keeper whose turn will close" keeper recipient;
+  let base_path = config.Workspace.base_path in
+  let meta = Masc_test_deps.meta_of_json_fixture (`Assoc ["name", `String keeper]) |> unwrap in
+  ignore (Keeper_registry.For_testing.register ~base_path keeper meta);
+  Fun.protect ~finally:(fun () -> Keeper_registry.For_testing.unregister ~base_path keeper) (fun () ->
+    (match Queue.enqueue_stimulus_durable_result ~base_path keeper stimulus with
+     | Stimulus_enqueued -> ()
+     | Stimulus_already_present -> fail "the original schedule was already accepted"
+     | Stimulus_shutdown_reserved _ -> fail "the selected Keeper was stopping"
+     | Stimulus_storage_error detail -> fail detail);
+    let selected = Queue.intake_selections_result ~base_path keeper |> unwrap in
+    check (list string) "the original scheduled occurrence is the only admitted input" [occurrence_id]
+      (List.map (fun (s:Keeper_event_queue_state.pending_selection) -> s.source.post_id) selected);
+    let turn = Ids.Turn_ref.make ~trace_id:"trace-webhook-return" ~absolute_turn:1 in
+    let started,_ = Patchbay_runtime.on_keeper_turn_started_with_sources ~config ~keeper_name:keeper ~turn selected in
+    let closure = Patchbay_runtime.prepare_turn_closure ~now:(Time_compat.now ()) ~keeper_name:keeper ~started:(Some started) in
+    let visit : S.cable_visit = {patch_id="act-chain"; cable_id="return"; recipient=keeper} in
+    let visited root = List.mem visit root.S.visits in
+    check bool "the exact Task and confirmed result entered this otherwise empty turn" true
+      (List.exists (fun (r:S.causal_root) -> r.root_event_id = task.event_id) closure.event.causes
+       && List.for_all visited closure.event.causes);
+    let instance_id = Option.get (live_instance config) in
+    let close_id = Runtime.For_testing.with_action_settled_observer
+        (fun ~base_path:_ ~instance_id:_ ~request_id:_ ~requester:_ -> ()) (fun () ->
+      Patchbay_runtime.on_keeper_turn_finished ~config ~keeper_name:keeper ~started:(Some started)
+        ~outcome:(Some Keeper_transition_audit.Turn_substantive);
+      let id = posted closure.event.event_id in
+      await clock (fun () -> match retained config ~instance_id ~request_id:id with
+        | Some row -> row.state = Lane_addon_action.Confirmed | None -> false);
+      id) in
+    let native = AC.read_receipt ~masc_dir:(Workspace.masc_dir config) ~request_id:close_id |> unwrap |> Option.get in
+    check bool "the confirmed POST retains exactly the admitted parents before its callback" true
+      (native.input_causes = Some (S.merge_causal_roots closure.event.causes));
+    check closed "the native callback was interrupted after the peer accepted" Open (ledger config close_id);
+    Patchbay_runtime.recover_addon_acts ~config;
+    check_received close_id closure.event;
+    check int "the already visited completion cable cannot schedule this Keeper again" 1 (List.length (schedules "return"));
+    check int "the empty return emitted stalled from the selected Keeper" 1 (List.length (observer "held"));
+    check int "the other active recipient still gets both actual completions" 2 (List.length (schedules "audit"));
+    let fresh = submit_committed_task ~title:"Independent work after the empty webhook return" config in
+    let fresh_id = posted fresh.event_id in
+    check_received fresh_id fresh;
+    check bool "new Task input and request identities" true (fresh.event_id <> task.event_id && fresh_id <> seed_id);
+    check int "a fresh Task reaches the very same Keeper and its original cable" 2 (List.length (schedules "return"));
+    Patchbay_runtime.recover_addon_acts ~config;
+    check int "three source occurrences produced three settled HTTPS requests" (before + 3) (List.length !observed))
+
+let test_tls_receiver_commits_before_lane_acceptance () =
+  let destination = ref webhook_url in
+  let observed = ref [] in
+  let keeper = "tls-outbound-person" and personal_key = "isolated TLS person credential" in
+  let declaration ~enabled = webhook_declaration ~enabled ~keeper ~destination:!destination () in
+  let with_workspace = with_person_connection ~operator_keepers:["close-auditor"] ~keeper ~personal_key in
+  let receiver_path root delivery_id =
+    Filename.concat root ("tls-receiver-" ^ AC.sha256_hex delivery_id ^ ".json") in
+  let with_runtime ~root ~env ~sw run =
+    let module Material = Server_tls_material in
+    let now = Ptime.of_float_s (Unix.gettimeofday ()) |> Option.get in
+    let material = Material.load_or_generate ~now ~base_path:root ~bind_host:"127.0.0.1"
+      ~cert_file:None ~key_file:None |> Result.map_error Material.error_to_string |> unwrap in
+    let tls = match Tls.Config.server ~certificates:(`Single (material.chain, material.key))
+      ~version:(`TLS_1_3,`TLS_1_3) ~alpn_protocols:[Material.alpn_http1] () with
+      | Ok tls -> tls | Error (`Msg detail) -> fail detail in
+    let cert_path, _ = Material.self_signed_paths ~base_path:root in
+    let listener = Eio.Net.listen ~sw ~reuse_addr:true ~backlog:8 (Eio.Stdenv.net env)
+      (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0)) in
+    let port = match Eio.Net.listening_addr listener with
+      | `Tcp (_, port) -> port | `Unix _ -> fail "fixture requires a TCP listener" in
+    let authority = Printf.sprintf "localhost:%d" port in
+    destination := "https://" ^ authority ^ "/events";
+    write (Filename.concat root ".masc/config/lane-addons/composer.toml") (declaration ~enabled:true);
+    let handler _peer (gluten : Httpun.Reqd.t Gluten.Reqd.t) =
+      let reqd = gluten.reqd in
+      let request = Httpun.Reqd.request reqd in
+      let reader = Httpun.Reqd.request_body reqd in
+      let buffer = Buffer.create 256 in
+      let finish () =
+        let bytes = Buffer.contents buffer and headers = Httpun.Headers.to_list request.headers in
+        let signature = "sha256=" ^ Digestif.SHA256.(to_hex (hmac_string ~key:personal_key bytes)) in
+        let signed_id = try Some (text "delivery_id" (Yojson.Safe.from_string bytes))
+          with Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ -> None in
+        let verified = request.meth = `POST && String.equal request.target "/events"
+          && header "Host" headers = Some authority
+          && header "X-MASC-Signature" headers = Some signature
+          && Option.is_some signed_id && signed_id = header "Idempotency-Key" headers in
+        observed := (verified, bytes) :: !observed;
+        let status =
+          match signed_id with
+          | Some id when verified ->
+              (match Fs_compat.save_file_atomic_strict_staged (receiver_path root id) bytes with
+               | Ok () -> `Accepted | Error _ -> `Internal_server_error)
+          | Some _ | None -> `Unauthorized in
+        let headers = Httpun.Headers.of_list ["content-length","0"] in
+        Httpun.Reqd.respond_with_string reqd (Httpun.Response.create ~headers status) "" in
+      let rec read () = Httpun.Body.Reader.schedule_read reader ~on_eof:finish
+        ~on_read:(fun chunk ~off ~len ->
+          Buffer.add_string buffer (Bigstringaf.substring chunk ~off ~len); read ()) in
+      read () in
+    let resolve uri =
+      if String.equal (Uri.to_string uri) !destination then Ok [Eio.Net.Ipaddr.V4.loopback]
+      else Error Outbound_address.Local_host_name in
+    Eio.Fiber.first
+      (fun () -> Eio.Switch.run (fun server_sw ->
+         Server_bootstrap_http.serve_tls ~sw:server_sw ~clock:(Eio.Stdenv.clock env)
+           ~socket:listener ~addr_label:authority ~tls ~request_handler:handler
+           ~h2_request_handler:(fun ~stream_end:_ _peer _request -> fail "fixture negotiated HTTP/2")
+           ~h2_error_handler:(fun _peer ?request:_ _error _respond -> fail "unexpected HTTP/2 error")))
+      (fun () -> Masc_test_deps.with_process_env "SSL_CERT_FILE" (Some cert_path) (fun () ->
+         Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
+           Patchbay_webhook_outbound.For_testing.with_resolver resolve run))) in
+  with_webhook ~with_runtime ~declaration ~with_workspace (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+    let instance_id = Option.get (live_instance config) in
+    let subject = Lane_webhook_binding.keeper_subject keeper
+      |> Result.map_error Lane_webhook_binding.error_to_string |> unwrap in
+    let check_received request_id (envelope : Patchbay_signal.trigger_envelope) =
+      await clock (fun () -> match ledger config request_id with
+        | Confirmed | Aborted -> true | Open | Missing -> false);
+      let receipt = Option.get (retained config ~instance_id ~request_id) in
+      check closed (Option.value ~default:"TLS receiver acknowledgement" receipt.detail) Confirmed (ledger config request_id);
+      let bytes = In_channel.with_open_bin (receiver_path config.Workspace.base_path request_id) In_channel.input_all in
+      check bool "receiver verified and committed the signed bytes" true (List.mem (true,bytes) !observed);
+      let body = Yojson.Safe.from_string bytes in
+      let payload = member "payload" body in
+      check string "same engine ID on disk at the receiver" request_id (text "delivery_id" body);
+      check string "same source occurrence on disk at the receiver" envelope.event_id (text "source_event_id" payload);
+      check bool "same complete public refs and revisions" true
+        (Yojson.Safe.equal (Yojson.Safe.sort (member "refs" payload))
+          (Yojson.Safe.sort (`List (List.map Patchbay_addon_chain.payload_ref_to_yojson envelope.refs))));
+      check string "the receiving side saw the authenticated owner of this personal connection" subject
+        (payload |> member "connection" |> text "principal_fingerprint");
+      check int "Lane retained the real peer's HTTP response" 202
+        (Option.get receipt.result |> member "http_status" |> Yojson.Safe.Util.to_int) in
+    let task = submit_committed_task config in
+    await clock (fun () -> !observed <> []);
+    let task_delivery_id = match !observed with
+      | [true,bytes] -> text "delivery_id" (Yojson.Safe.from_string bytes)
+      | _ -> fail "the Task did not reach the receiver as one authentic POST" in
+    let chain = match AC.read_receipt ~masc_dir:(Workspace.masc_dir config) ~request_id:task_delivery_id |> unwrap with
+      | Some receipt -> receipt | None -> fail "the externally observed Task ID lacked its native cable receipt" in
+    check string "the committed Task's cable owns that receipt" "submitted-acts" chain.cable_id;
+    check_received task_delivery_id task;
+    let goal_delivery_id,goal = deliver_committed_goal ~config ~config_root in
+    check_received goal_delivery_id goal;
+    check bool "distinct cable requests have distinct retained identities" true
+      (not (String.equal task_delivery_id goal_delivery_id));
+    Patchbay_runtime.recover_addon_acts ~config;
+    check int "one actual POST per committed Task or Goal" 2 (List.length !observed);
+    check int "the package did not send anything" 0 (List.length !(worker.calls));
+    check delivery "each confirmed POST reached the downstream cable"
+      (completion ~task:task.subject_key @ completion_for ("goal", goal.subject_key))
+      (told_reader ~config_root);
+    check_tls_feedback_return ~config ~config_root ~clock ~keeper ~observed ~check_received)
+
+let test_plugin_export_without_action_tool () =
+  let manifest = {|id="export-only"
+revision="1"
+title="Export-only plugin"
+image="fixture/image"
+command=["fixture"]
+contributions=["observe"]
+[world.tools]
+export=["compose","other"]
+[resources]
+cpus=0.5
+memory_bytes=67108864
+pids=16
+max_reply_bytes=65536
+|} in
+  with_webhook ~manifest (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+    with_receiver accepted (fun posts ->
+      let envelope = submitted ~task:"task-from-plugin-export" ~revision:"rev" in
+      let request_id = fire config envelope in
+      await clock (fun () -> ledger config request_id = Confirmed);
+      ignore (check_posted ~key:fixture_key ~request_id envelope posts);
+      check delivery "the selected completion rang through the cable" (completion ~task:envelope.subject_key) (told_reader ~config_root);
+      check int "there is no package action tool to execute" 0 (List.length !(worker.calls));
+      let instance_id = Option.get (live_instance config) in
+      let other = obj ["instance_id",str instance_id;"expected_incarnation",str instance_id;
+        "request_id",str "ordinary-nonpatch-delivery";"action",obj ["action_id",str "other"]] in
+      match Runtime.dispatch ~config ~caller:"fixture" ~access:Lane_addon_sources.Operator_configuration
+              ~operation:Runtime.Act other with
+      | Error (Runtime.Request_rejected _) ->
+          check int "unbound export obtained no HTTP authority" 1 (List.length !posts)
+      | Ok _ | Error (Runtime.Policy_rejected _ | Runtime.Runtime_failed _) ->
+          fail "an unbound plugin export was treated as a host action"))
+
+let test_webhook_unknown_is_not_replayed () =
+  with_webhook (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+    let lost () = Error (Masc_http_client.Request_failed (Masc_http_client.Pool.Exchange_failed "reply lost")) in
+    with_receiver lost (fun posts ->
+      let instance_id = Option.get (live_instance config) in
+      let envelope = submitted ~task:"task-webhook-lost-response" ~revision:"rev-lost" in
+      let request_id = fire config envelope in
+      await clock (fun () -> ledger config request_id = Aborted);
+      let receipt = Option.get (retained config ~instance_id ~request_id) in
+      check bool "the peer may already have committed the POST" true
+        (receipt.state = Lane_addon_action.Outcome_unknown);
+      ignore (check_posted ~key:fixture_key ~request_id envelope posts);
+      Patchbay_runtime.recover_addon_acts ~config;
+      check int "the ambiguous external request was sent once" 1 (List.length !posts);
+      check int "the ordinary worker did not run" 0 (List.length !(worker.calls));
+      check delivery "an ambiguous response publishes no acceptance" [] (told_reader ~config_root)))
+
+let test_webhook_revoked_after_dns () =
+  with_webhook (fun ~clock ~config ~config_root:_ ~worker ~declare:_ ->
+    let on_resolve _uri = install_secret config.Workspace.base_path "replacement test credential" in
+    with_receiver ~on_resolve accepted (fun posts ->
+      let instance_id = Option.get (live_instance config) in
+      let envelope = submitted ~task:"task-webhook-revoked" ~revision:"rev" in
+      let request_id = fire config envelope in
+      await clock (fun () -> ledger config request_id = Aborted);
+      let receipt = Option.get (retained config ~instance_id ~request_id) in
+      check bool "the rotated grant was refused before HTTP" true
+        (receipt.state = Lane_addon_action.Failed_before_effect);
+      check (option string) "the retained refusal identifies the changed authority"
+        (Some (Lane_webhook_binding.error_to_string Authority_changed)) receipt.detail;
+      Patchbay_runtime.recover_addon_acts ~config;
+      check int "neither credential was sent" 0 (List.length !posts);
+      check int "no ordinary fallback" 0 (List.length !(worker.calls))))
+
+let test_reconcile_adds_and_removes_a_live_webhook_port () =
+  let ordinary ~enabled = "operator_authority=true\n" ^ declaration ~enabled in
+  with_webhook ~declaration:ordinary (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+    let directory = Filename.concat config_root "lane-addons" in
+    let replace bytes =
+      let current = Option.get (live_instance config) in
+      write (Filename.concat directory "composer.toml") bytes;
+      await clock (fun () ->
+        ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
+        match live_instance config with Some next -> not (String.equal next current) | None -> false) in
+    with_receiver accepted (fun posts ->
+      let send task =
+        let request_id = fire config (submitted ~task ~revision:"rev") in
+        await clock (fun () -> match ledger config request_id with
+          | Confirmed | Aborted -> true | Missing | Open -> false);
+        check closed "each chosen executor answered" Confirmed (ledger config request_id) in
+      send "ordinary-before-connection";
+      check int "the initial declared worker ran" 1 (List.length !(worker.calls));
+      replace (webhook_declaration ~enabled:true ());
+      send "admitted-webhook";
+      check int "same package, newly applied host port" 1 (List.length !posts);
+      check int "the worker did not also run" 1 (List.length !(worker.calls));
+      replace (ordinary ~enabled:true);
+      send "ordinary-after-removal";
+      check int "the removed host port was not reused" 1 (List.length !posts);
+      check int "the original worker action is available again" 2 (List.length !(worker.calls))))
+
+let test_person_keeper_uses_only_its_bound_connection () =
+  let keeper = "outbound-person" and personal_key = "isolated person-only fixture key" in
+  let declaration ~enabled = webhook_declaration ~keeper ~enabled () in
+  let with_workspace = with_person_connection ~keeper ~personal_key in
+  with_webhook ~declaration ~with_workspace (fun ~clock ~config ~config_root:_ ~worker:_ ~declare:_ ->
+    with_receiver accepted (fun posts ->
+      let envelope = submitted ~task:"task-owned-connection" ~revision:"rev-person" in
+      let request_id = fire config envelope in
+      await clock (fun () -> ledger config request_id = Confirmed);
+      let payload = check_posted ~key:personal_key ~request_id envelope posts in
+      let identity = payload |> member "connection" |> member "identity" in
+      check string "the connection identifies the registered personal Keeper" keeper (text "keeper" identity);
+      check string "the installed grant is a Keeper grant" "keeper" (text "kind" identity);
+      let principal = Lane_webhook_binding.keeper_subject keeper
+        |> Result.map_error Lane_webhook_binding.error_to_string |> unwrap in
+      check string "the authenticated account owns that Keeper" principal
+        (payload |> member "connection" |> text "principal_fingerprint");
+      check bool "the submitted task's actor was a different principal" true
+        (envelope.actor <> Some keeper)))
+
 let () =
-  run "Patchbay_addon_act"
+  match Array.to_list Sys.argv with
+  | [_; "--recover-named-outputs"; base] -> recover_named_outputs_in_child ~expect_held_engine:false base
+  | [_; "--recover-named-output-with-owner"; base] -> recover_named_outputs_in_child ~expect_held_engine:true base
+  | [_; "--cut-addon-terminal"; base] -> terminal_child ~cut:true base
+  | [_; "--recover-addon-terminal"; base] -> terminal_child ~cut:false base
+  | _ -> run "Patchbay_addon_act"
     [ ( "in.act",
         [ test_case "a cable into in.act runs the action and publishes its completion" `Quick
             test_a_cable_into_in_act_runs_the_action_and_publishes_its_completion
@@ -670,10 +1826,31 @@ let () =
             test_a_worker_that_ends_first_closes_the_receipt_and_publishes_nothing
         ; test_case "recovery settles a receipt a stopped server left open" `Quick
             test_recovery_settles_a_receipt_a_stopped_server_left_open
+        ; test_case "confirmed output retains only its original receivers through a publisher crash" `Quick
+            test_confirmed_terminal_crosses_a_receiver_ack_crash
+        ; test_case "the last receiver ACK crosses the still-held publication claim" `Quick
+            test_last_receiver_ack_hands_off_to_the_released_publisher
         ; test_case "a completion published twice is delivered once" `Quick
             test_a_completion_published_twice_is_delivered_once
         ; test_case "with no live worker nothing is sent and no receipt is written" `Quick
-            test_with_no_live_worker_nothing_is_sent_and_no_receipt_is_written ] )
+            test_with_no_live_worker_nothing_is_sent_and_no_receipt_is_written
+        ; test_case "a native terminal ACK can complete while an independent Task is held" `Quick
+            test_terminal_ack_uses_its_own_routing_result ] )
+    ; ( "webhook delivery",
+        [ test_case "a signed Act POST and its settled receipt survive lost notification" `Quick
+            test_webhook_confirmed_recovery
+        ; test_case "a loopback TLS receiver commits the signed POST and returns 202" `Quick
+            test_tls_receiver_commits_before_lane_acceptance
+        ; test_case "an export-only plugin has one declared host port" `Quick
+            test_plugin_export_without_action_tool
+        ; test_case "the original HTTP exchange is not replayed after a lost response" `Quick
+            test_webhook_unknown_is_not_replayed
+        ; test_case "the original grant is rechecked after address resolution" `Quick
+            test_webhook_revoked_after_dns
+        ; test_case "reconciliation applies and removes the port without changing the package" `Quick
+            test_reconcile_adds_and_removes_a_live_webhook_port
+        ; test_case "a personal Keeper signs through the actual installation owner" `Quick
+            test_person_keeper_uses_only_its_bound_connection ] )
     ; ( "goal refresh", [ test_case "a named native observation survives both handoffs" `Quick
             test_goal_refresh_survives_both_handoffs
         ; test_case "a started observation with unknown outcome is not reissued" `Quick
@@ -684,4 +1861,10 @@ let () =
             test_one_rotated_goal_row_reaches_both_receivers ] )
     ; ( "out.<output_id>",
         [ test_case "a committed observation reaches the cable from its output" `Quick
-            test_a_committed_observation_reaches_the_cable_from_its_output ] ) ]
+            test_a_committed_observation_reaches_the_cable_from_its_output
+        ; test_case "a package Act named output preserves an empty returning Keeper through restart" `Quick
+            (test_requested_named_output_feedback `Act)
+        ; test_case "an explicit refresh named output preserves an empty returning Keeper through restart" `Quick
+            (test_requested_named_output_feedback `Refresh)
+        ; test_case "named output and completion converge after the same Keeper admits both" `Quick
+            test_named_and_terminal_outputs_converge_in_one_keeper_cohort ] ) ]

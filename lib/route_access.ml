@@ -1,5 +1,6 @@
 type self_authenticated_reason =
   | Mcp_transport
+  | Signed_addon_webhook
   | External_oauth_callback
   | Websocket_upgrade
   | Browser_session

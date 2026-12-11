@@ -43,6 +43,7 @@ type request =
       (** The pointer in [refs] that names [subject_key], as
           [Patchbay_engine.subject_pointer] chose it from the input event. *)
   ; input_revision_digest : string
+  ; input_causes : Patchbay_causes.causal_root list
   ; source_event_id : string
   ; refs : Patchbay_first_class.payload_ref list
   }

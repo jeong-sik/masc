@@ -179,6 +179,32 @@ let with_process_env key value f =
   Fun.protect ~finally:(fun () -> install inherited) f
 ;;
 
+(** A serving HTTP/Lane fixture enters the same Eio availability boundary
+    as main_eio. Keep the flag scoped: another test may model pre-bootstrap. *)
+let with_server_eio_ready f =
+  let was_ready = Eio_guard.is_ready () in
+  Eio_guard.enable ();
+  Fun.protect ~finally:(fun () -> if not was_ready then Eio_guard.disable ()) f
+
+let with_server_state_ready f =
+  let previous = Masc.Server_startup_state.snapshot () in
+  Fun.protect ~finally:(fun () -> Masc.Server_startup_state.For_testing.restore previous) (fun () ->
+    match Masc.Server_startup_state.mark_state_ready () with
+    | Ok () -> f ()
+    | Error error -> failwith (Masc.Server_startup_state.state_ready_error_to_string error))
+
+(** All user configuration and cache discovery remains below the isolated
+    workspace; child crash fixtures inherit these exact private paths. *)
+let with_private_home ~root f =
+  let home = Filename.concat root "fixture-home" in
+  let paths = ["HOME",home;"XDG_CONFIG_HOME",Filename.concat home "config";
+    "XDG_CACHE_HOME",Filename.concat home "cache";"XDG_DATA_HOME",Filename.concat home "data";
+    "XDG_STATE_HOME",Filename.concat home "state";"XDG_RUNTIME_DIR",Filename.concat home "runtime"] in
+  List.iter (fun (_,path) -> if not (Sys.file_exists path) then Unix.mkdir path 0o700) paths;
+  let rec install = function [] -> f () | (key,path)::rest ->
+    with_process_env key (Some path) (fun () -> install rest) in
+  install paths
+
 (* Runs [f] with the user's MASC config directory in a new temporary folder,
    named by [XDG_CONFIG_HOME], and removes the folder after. [f] receives the
    config directory. A Codex Keeper with no sandbox host tree, and an ACP

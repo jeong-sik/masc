@@ -112,8 +112,13 @@ type dispatched_effect =
 
 type state
 
+type evidence_recipient = Public_input | Unregistered_recipient | Recipient of string
+
 type delivery_target =
-  | Keeper of { name : string; wake : Patchbay_first_class.wake_mode; also_via : cable_ref list; active_via : cable_ref list; due_at : float option }
+  | Keeper of {
+      name : string; wake : Patchbay_first_class.wake_mode; also_via : cable_ref list;
+      active_via : cable_ref list; due_at : float option; evidence_recipient : evidence_recipient;
+    }
   | Addon_refresh of { run_id : string; installation_id : string }
   | Addon_observation of { run_id : string; installation_id : string; instance_id : string }
   | Addon_act of {
@@ -146,7 +151,7 @@ type group_idle_check = {
   group : Patchbay_first_class.slug;
 }
 type source_owner = Owner_in_backlog | Owner_at_event of string option
-type source_order = Independent_source | Commits_task of int | Follows_task of int
+type source_order = Independent_source | Requested_addon_output | Commits_task of int | Follows_task of int
 type pending_source = private {
   sequence : int;
   order : source_order;
@@ -177,14 +182,23 @@ val enqueue_source : ?required_measurements:Patchbay_causes.Measurement.t list -
     counts only for its actual recipient and active cables. The invocation's
     close and pending source obligations determine the receipt lifetime. *)
 
+val addon_observation_checkpoint : state -> instance_id:string -> (int * string) option
+val accept_addon_observation : state -> instance_id:string -> previous:int option -> sequence:int ->
+  digest:string -> observed_at:float -> Patchbay_signal.trigger_envelope list -> (state,string) result
+(** Transfer one binding commit and all of its named outputs in the same state write. *)
+
+val accept_webhook_source : state -> previous:string option -> receipt:string -> observed_at:float ->
+  Patchbay_signal.trigger_envelope -> (state, string) result
+(** Transfer an immutable receipt into the real source FIFO in the same state
+    change as its predecessor checkpoint. An absent checkpoint means this
+    workspace has never accepted an authenticated webhook source. *)
 val accept_task_input : state -> Patchbay_task_input.committed -> Patchbay_signal.trigger_envelope -> (state, string) result
 val first_source : state -> pending_source option
-val first_ready_source : ?except:int list -> state -> pending_source option
-val take_source : ?except:int list -> state -> int -> state option
-(** [except] is the set of inputs whose declarations were unavailable in this
-    drain pass. They remain durable; later Task commits cannot pass them.
-    Remove precisely the current eligible source; route and stage its deliveries
-    in the same durable state change. *)
+val first_ready_source : ?deferred:int list -> state -> pending_source option
+val take_source : ?deferred:int list -> state -> int -> state option
+(** Sources held for routing inputs or signed occurrence authority remain durable.
+    Later Task commits cannot pass the earliest unsettled Task commit. Selection
+    and removal use the same deferred set for this drain pass. *)
 
 type goal_replay = New_event | Already_routed | Identity_conflict
 
@@ -199,11 +213,28 @@ val goal_inputs_for_event : state -> event_id:string -> Patchbay_goal_input.t li
     Never serialize these rows through envelope or wake codecs. *)
 val goal_replay : state -> Patchbay_signal.trigger_envelope -> goal_replay
 val stage_deliveries :
-  ?goal_event:Patchbay_signal.trigger_envelope -> now:float ->
+  ?goal_event:Patchbay_signal.trigger_envelope -> ?recipient_for:(keeper_wake -> evidence_recipient) -> now:float ->
   due_for:(keeper_wake -> float option) ->
   state -> dispatched_effect list -> state * pending_delivery list
 (** Allocate an identity and freeze the recipient and timing of each external
     delivery. Engine-local effects already belong to the same state write. *)
+
+(** Live producer custody: retain/enqueue atomically, record staged receiver IDs
+    with routing, and release only after their durable ACK and producer ACK. *)
+val retain_terminal_source : state -> now:float -> Patchbay_signal.trigger_envelope -> (state,string) result
+val note_terminal_source_routed : state -> event:Patchbay_signal.trigger_envelope -> deliveries:pending_delivery list -> state
+val terminal_source_deliveries : state -> event_id:string -> pending_delivery list
+val terminal_source_ready : state -> event_id:string -> bool
+
+val ready_terminal_source : state -> event_id:string -> Patchbay_signal.trigger_envelope option
+(** The exact routed event once its last receiver has acknowledged. *)
+
+val ready_terminal_sources : ?delivery_id:int -> state -> Patchbay_signal.trigger_envelope list
+(** Only routed sources whose complete receiver set has durably acknowledged.
+    [delivery_id] limits the result to sources owning that actual receiver. *)
+
+val forget_terminal_source : state -> event_id:string -> state
+
 val pending_deliveries : state -> pending_delivery list
 val find_delivery : state -> int -> pending_delivery option
 val settle_delivery : state -> id:int -> delivery_status option -> state

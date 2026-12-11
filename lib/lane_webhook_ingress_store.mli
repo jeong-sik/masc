@@ -1,0 +1,50 @@
+(** Immutable, authenticated inbound observations. The database contains the
+    exact signed bytes and the native FIFO handoff. Opening an empty workspace
+    for recovery or evidence lookup does not create a store. *)
+type origin = {
+  run_id : string; installation_id : string; binding_id : string;
+  output_id : string; identity : Lane_webhook_config.identity; protocol : Lane_webhook_config.protocol;
+  principal_fingerprint : string; authority_revision : string; configuration_revision : string;
+}
+type row = private {
+  origin : origin; delivery_id : string; event_id : string; body_digest : string;
+  revision : string; previous : string option; receipt : string; observed_at : float;
+}
+type acceptance = Retained | Already_retained
+type error = Conflicting_delivery | Storage_error of string
+val error_to_string : error -> string
+val admit : config:Workspace.config -> origin:origin -> observed_at:float -> delivery_id:string -> body:string ->
+  ((row * acceptance), error) result
+(** The verifier supplies the signed delivery ID for this specific protocol and raw body. A repeated
+    scoped delivery names the first row. Different bytes or authority conflict. *)
+val envelope : row -> (Patchbay_signal.trigger_envelope, string) result
+val drain : config:Workspace.config -> accept:(row -> (unit, string) result) -> (unit, string) result
+(** Offer the oldest pending row outside its writer transaction. Its chain
+    digest and predecessor allow the engine to recognize a crash before ack. *)
+type decode_payload = protocol:Lane_webhook_config.protocol -> body:string -> (Yojson.Safe.t, string) result
+val source_event_ids : Patchbay_signal.trigger_envelope -> string list
+(** The native webhook occurrence and any original webhook occurrences
+    carried through a Join. Ordinary Add-on events have none. *)
+val read_ref : decode:decode_payload -> config:Workspace.config -> Patchbay_first_class.payload_ref ->
+  (Yojson.Safe.t option, string) result
+(** Recheck the stored body, event identity, receipt and exact pointer before
+    returning the original observation. [None] means this source never issued it. *)
+val grant_keeper : config:Workspace.config -> keeper:string -> expected_principal:string option -> Patchbay_signal.trigger_envelope -> (unit, string) result
+(** Register only real immutable webhook outputs offered to this concrete
+    Keeper by the engine. Its currently active identity must match the fingerprint
+    recorded in the routing decision. Other source kinds have no webhook grant. *)
+val authorized_body : config:Workspace.config -> operator:bool -> can_read_keeper:(string -> bool) ->
+  event_id:string -> ((row * string) option,string) result
+val evidence_json : decode:decode_payload -> row -> string -> (Yojson.Safe.t,string) result
+val owned_body : config:Workspace.config -> access:Lane_addon_sources.access -> event_id:string ->
+  ((row * string) option,string) result
+(** Owner, actual cable recipient or operator readback of the exact signed bytes. *)
+val evidence : decode:decode_payload -> config:Workspace.config -> access:Lane_addon_sources.access -> event_id:string ->
+  ((row * Yojson.Safe.t) option, string) result
+val read_event_ref : decode:decode_payload -> config:Workspace.config -> event:Patchbay_signal.trigger_envelope ->
+  Patchbay_first_class.payload_ref -> (Yojson.Safe.t option,string) result
+(** Resolves only a verified pointer that an original contributing webhook
+    actually supplied to this delivery. *)
+val is_event_id : string -> bool
+(** The canonical wire identifier of a retained webhook source. *)
+val database_path : Workspace.config -> string

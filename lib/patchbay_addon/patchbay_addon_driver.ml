@@ -26,6 +26,7 @@ type request =
   ; subject_key : string
   ; subject_ref : FC.payload_ref option
   ; input_revision_digest : string
+  ; input_causes : Patchbay_causes.causal_root list
   ; source_event_id : string
   ; refs : FC.payload_ref list
   }
@@ -171,6 +172,7 @@ let dispatch ~masc_dir ~lane (req : request) =
         ~subject_key:req.subject_key
         ~subject_ref:req.subject_ref
         ~input_revision_digest:req.input_revision_digest
+        ~input_causes:req.input_causes
     in
     let* progress =
       match admission with

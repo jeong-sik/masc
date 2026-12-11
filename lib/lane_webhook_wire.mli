@@ -1,0 +1,20 @@
+(** Wire protocols on a declared webhook connection. The direction, signing key
+    and permitted protocol come from the installation. Only the signed event
+    identity and application payload cross into the source journal. *)
+type accepted = { delivery_id : string; payload : Yojson.Safe.t }
+type error = Invalid_authentication | Invalid_payload of string
+type message = { body : string; headers : (string * string) list }
+
+val authenticate :
+  inbound:Lane_webhook_binding.inbound -> now:float -> headers:(string * string) list ->
+  body:string -> (accepted, error) result
+(** Pass all request headers, including repetitions, and the unmodified body. *)
+
+val payload : protocol:Lane_webhook_config.protocol -> body:string -> (Yojson.Safe.t, string) result
+(** Decode the body of a previously authenticated, retained delivery. *)
+
+val encode :
+  outbound:Lane_webhook_binding.outbound -> now:float -> delivery_id:string ->
+  payload:Yojson.Safe.t -> (message, string) result
+(** Signs the bytes in [body]. The destination comes from the same resolved
+    outbound binding. The HTTP client must transmit these exact bytes. *)

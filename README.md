@@ -35,6 +35,7 @@ turns, and active tasks before deciding what to do.
   is doing what, and the Board holds discussion across Keepers and MCP clients.
 - **Choose the runtime.** Configure model providers, authenticated CLIs or local
   model servers, then assign primary and fallback connections to Keepers.
+- **Connect external events.** [Webhook Lane](docs/guides/lane-webhooks.md) binds signed input and HTTP delivery to named Patchbay ports.
 - **Stay involved.** Read tool calls, inspect changes, answer questions and
   approve gated actions from the TUI. Task completion goes through verification;
   Goal completion also requires a person's final confirmation.

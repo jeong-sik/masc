@@ -1602,9 +1602,92 @@ max_reply_bytes=4096
      "space=[{agent_space_id=1},{agent_space_id=2}]"];
   check bool "source validation wrote no declaration" false (Sys.file_exists path))
 
+let webhook_connections_name_real_jacks () = with_directory (fun root packages directory ->
+  let module Jack = Patchbay_first_class in
+  let manifest = Filename.concat packages "lane.toml" in
+  write manifest {|id="other-plugin"
+revision="1"
+title="Other plugin"
+image="example:1"
+command=["worker"]
+contributions=["observe","act"]
+[resources]
+cpus=0.5
+memory_bytes=134217728
+pids=16
+max_reply_bytes=4194304
+[world.outputs]
+"pull.request"={all_lanes=true}
+all={all_lanes=true}
+pull_request={all_lanes=true}
+[world.actions]
+tool="all"
+[world.tools]
+export=["pull.request","send-update"]
+|};
+  let path = Filename.concat directory "frames.toml" in
+  let source ?run_id connections = declaration ?run_id ~extra:("operator_authority=true\n" ^ connections) "[binding]\nsources=[]\n" in
+  let load ?run_id connections = Config.load_source ~packages ~manifest_scope:(Config.Declared_authority root)
+      ~source_path:path ~source_text:(source ?run_id connections) in
+  let ordinary = load "" |> unwrap in
+  check (list string) "unbound manifest keeps its original output names" ["all";"pull.request";"pull_request"]
+    (List.map fst ordinary.package.outputs |> List.sort String.compare);
+  let webhook id direction port = Printf.sprintf
+    "\n[[webhooks]]\nid=%S\ndirection=%S\nprotocol=\"masc_v1\"\nidentity={kind=\"installation\"}\nsecret_name=\"signing\"\n%s\n"
+    id direction port in
+  let input name = webhook "receive" "inbound" (Printf.sprintf "output_id=%S" name) in
+  let action name = webhook "send" "outbound" (Printf.sprintf "action_id=%S\ndestination=\"https://receiver.example/events\"" name) in
+  let rejected ?run_id connection expected =
+    (match load ?run_id connection with Ok _ -> fail "unaddressable webhook declaration loaded"
+     | Error why -> check string "source validation identifies the binding and actual jack error" expected why);
+    write path (source ?run_id connection);
+    let snapshot = load_declarations ~directory in
+    check int "an invalid binding cannot become an enabled installation" 0 (List.length snapshot.declarations);
+    check (list string) "reconciliation reports the same refusal" [expected]
+      (List.map (fun (issue:Config.issue) -> issue.message) snapshot.issues) in
+  rejected (input "pull.request") "webhook \"receive\": invalid addon output_id 'pull.request': must not contain '.'";
+  let wildcard = Jack.parse_out_jack "addon:game/frames.out.all" |> unwrap in
+  check bool "the editor parses all as the wildcard" true (Jack.equal_out_port wildcard.port Out_all);
+  rejected (input "all") "webhook \"receive\": incompatible port on addon:game/frames: addon output_id 'all' is reserved; use Out_all";
+  rejected (action "pull.request") "webhook \"send\": invalid addon action_id 'pull.request': must not contain '.'";
+  check string "ordinary installation retains its original run id" "svc:v2" (load ~run_id:"svc:v2" "" |> unwrap).run_id;
+  rejected ~run_id:"svc:v2" (input "pull_request") "webhook \"receive\": run_id \"svc:v2\" must not contain '/' or ':'";
+  rejected ~run_id:"svc:v2" (action "send-update") "webhook \"send\": run_id \"svc:v2\" must not contain '/' or ':'";
+  let named = load (input "pull_request" ^ action "send-update") |> unwrap in
+  check (list string) "supported named output" ["pull_request"] (Lane_webhook_config.inbound_output_ids named.webhooks);
+  check (list string) "supported exported action" ["send-update"] (Lane_webhook_config.outbound_action_ids named.webhooks);
+  let specific = Jack.parse_out_jack "addon:game/frames.out.pull_request" |> unwrap in
+  check bool "the supported output names its own jack" true
+    (Jack.equal_out_port specific.port (Out_addon_output "pull_request"));
+  let all_action = load (action "all") |> unwrap in
+  let specific_action = Jack.parse_in_jack "addon:game/frames.in.act:all" |> unwrap in
+  check bool "all is a supported action name" true
+    (Lane_webhook_config.outbound_action_ids all_action.webhooks=["all"] && Jack.equal_in_port specific_action.port (In_addon_act "all")))
+
+let shipped_webhook_package_and_catalog () = with_directory (fun root packages _directory ->
+  let declaration = load_in_repository ~path:(repo_file "docs/examples/lane-addons/webhook.toml") |> unwrap in
+  check string "webhook package identity" "webhook" declaration.package.id;
+  check (option string) "the actual send port" (Some "send") declaration.package.action_tool;
+  check (list string) "the actual received port" ["received"] (List.map fst declaration.package.outputs);
+  check (list string) "bound action belongs to the manifest" ["send"] (Lane_webhook_config.outbound_action_ids declaration.webhooks);
+  let folder = Filename.concat packages "webhook-0.1.0" in Unix.mkdir folder 0o700;
+  let path = Filename.concat folder "lane.toml" in
+  write path (In_channel.with_open_bin (repo_file "addons/webhook/lane.toml") In_channel.input_all);
+  let catalog = Lane_addon_catalog.discover ~base_path:root ~root:packages ~load_package:(fun ~path ->
+    Lane_addon_manifest.load ~path |> Result.map (fun (package:Lane_addon_types.package) ->
+      {Lane_addon_catalog.id=package.id;title=package.title;revision=package.revision;
+       description=None;ui_category=package.ui_category}) |> Result.map_error Lane_addon_manifest.error_to_string) |> unwrap in
+  match catalog.entries with
+  | [Lane_addon_catalog.Package {metadata;image;_}] ->
+      check string "installed folder is discoverable" "webhook" metadata.id;
+      check bool "host process needs no image receipt" true (image=None)
+  | _ -> fail "installed webhook manifest must be the one catalog package")
+
 let () = run "Lane Add-on declarative composition"
   ["configuration",
-    [test_case "Ego installation Space is typed before publication and revisioned" `Quick ego_installation_space_is_validated_and_revisioned;
+    [test_case "webhook declaration requires the plugin's actual named Patchbay jack" `Quick webhook_connections_name_real_jacks;
+     test_case "webhook package installs through normal declaration and catalog" `Quick shipped_webhook_package_and_catalog;
+     test_case "Ego installation Space is typed before publication and revisioned" `Quick ego_installation_space_is_validated_and_revisioned;
      test_case "UI category is strict metadata outside worker identity" `Quick ui_category_is_strict_display_metadata;
      test_case "exact in-flight count is read and stays outside worker identity" `Quick exact_in_flight_count_is_outside_worker_identity;
      test_case "browser service is explicit and names only supported capabilities" `Quick browser_service_is_explicit;

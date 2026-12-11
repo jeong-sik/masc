@@ -2252,7 +2252,7 @@ slots=["submitted","tested"]
         subject_key = "task-7";
         output_ref = { Patchbay_first_class.kind = Patchbay_first_class.Addon_output_ref;
                        id = "run1/tester:act:test"; revision_digest = "out-1" };
-        subject_ref }) in
+        subject_ref; parents = Patchbay_engine.roots_of_event submitted }) in
   let state, effects = step Patchbay_engine.empty_state submitted in
   Alcotest.(check (list string)) "the submission alone waits" [] (woke_keepers effects);
   let _, unkeyed = step state (completed None) in

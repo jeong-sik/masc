@@ -66,15 +66,16 @@ let addon ?run_id installation_id =
    nothing. [missing] is not among them. *)
 let installed : R.installed_addon list =
   List.map
-    (fun (installation_id, outputs, acts) ->
-      { R.run_id = run_of installation_id; installation_id; outputs; acts })
+    (fun (installation_id, outputs, actions) ->
+      { R.run_id = run_of installation_id; installation_id; outputs; actions })
     [
-      ("reports", [ "rows" ], true);
-      ("quiet", [ "rows" ], false);
-      ("empty", [], false);
-      ("actor", [], true);
-      ("idle-actor", [], true);
-      ("far", [], true);
+      ("reports", [ "rows" ], R.Package_actions);
+      ("quiet", [ "rows" ], R.Webhook_actions []);
+      ("empty", [], R.Webhook_actions []);
+      ("actor", [], R.Package_actions);
+      ("idle-actor", [], R.Package_actions);
+      ("far", [], R.Package_actions);
+      ("export-only", [], R.Webhook_actions ["send"]);
     ]
 
 let inbox keeper : FC.in_jack = { target = FC.Mod_keeper keeper; port = FC.In_keeper_inbox }
@@ -464,6 +465,9 @@ let test_outside_a_patch () =
     [
       ("any action of an add-on that acts", jack (addon "reports") (FC.Out_addon_action_completed "other"), true);
       ("an action of an add-on that takes none", jack (addon "quiet") (FC.Out_addon_action_completed "publish_card"), false);
+      ("a host-bound plugin export can complete", jack (addon "export-only") (FC.Out_addon_action_completed "send"), true);
+      ("a different export cannot complete through the host", jack (addon "export-only") (FC.Out_addon_action_completed "other"), false);
+      ("out.all includes the declared host port", jack (addon "export-only") FC.Out_all, true);
       ("out.all of an add-on that only acts", jack (addon "idle-actor") FC.Out_all, true);
       ("an output the add-on announces", jack (addon "reports") (FC.Out_addon_output "rows"), true);
       ("a Keeper's out.stalled", jack (FC.Mod_keeper "c") FC.Out_stalled, true);
@@ -533,6 +537,7 @@ let far_completed =
   P.Addon_action_completed
     {
       event_id = "ev-far-go";
+      parents = [];
       run_id = run_of "far";
       installation_id = "far";
       action_id = "go";

@@ -24,16 +24,18 @@
 
     A jack the cable grammar refuses does not ring. *)
 
+type action_ports = Package_actions | Webhook_actions of string list
+
 type installed_addon = {
   run_id : string;
   installation_id : string;
   outputs : string list;
       (** The outputs whose commits the add-on announces: its package's
           outputs. An exact output is not announced. *)
-  acts : bool;
-      (** Whether it takes actions: its package names an action tool. Any
-          action id can then complete, since the id is the one an [in.act]
-          cable sends. *)
+  actions : action_ports;
+      (** An ordinary package action tool accepts the action ID in its cable.
+          An installation without that tool accepts only its declared host
+          webhook ports; other exported plugin tools have separate callers. *)
 }
 (** An add-on the server runs, as the caller reads its declarations: present
     and enabled. A declaration the runtime refuses to attach still counts. *)

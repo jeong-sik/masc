@@ -182,8 +182,9 @@ function stationOf(
       return { address, title, lamp: { kind: 'addon', lamp: addonLamp(input.rack, addr.runId, addr.installationId) } }
     case 'utility':
       return { address, title, lamp: utilityLamp(utilById.get(addr.id), gateContext) }
-    // A domain source or a tool has no lamp of its own on the list.
+    // These source modules have no lamp of their own on the list.
     case 'domain':
+    case 'goal':
     case 'tool':
       return { address, title, lamp: { kind: 'none' } }
   }

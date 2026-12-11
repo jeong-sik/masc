@@ -168,6 +168,7 @@ let acquire_receipt
     ?(cable_id = "c-verify")
     ?(instance_id = "inst-a")
     ?(subject_key = "task-7")
+    ?(input_causes = [{ Patchbay_causes.root_event_id="pb-task-1"; revision_digest="rev-1"; visits=[] }])
     ()
   =
   AC.acquire_dispatch
@@ -182,6 +183,7 @@ let acquire_receipt
     ~subject_key
     ~subject_ref:None
     ~input_revision_digest:"rev-1"
+    ~input_causes
 
 let admit label admission =
   match expect_ok label admission with
@@ -735,6 +737,45 @@ let test_interrupted_dispatch_keeps_its_instance () =
 
 (* One receipt that cannot be read must not stop the others from being
    recovered. *)
+let test_completion_keeps_its_selected_input () =
+  let module C = Patchbay_causes in
+  with_temp_masc_dir (fun masc_dir ->
+    let request_id = request_id_of_char '8' in
+    let visit cable recipient : C.cable_visit = {patch_id="p-chain";cable_id=cable;recipient} in
+    let common = visit "return" "worker" and first_only = visit "other" "reader" in
+    let root id visits : C.causal_root = {root_event_id=id;revision_digest="revision";visits} in
+    let parents = [root "a" [first_only]; root "a" [common]; root "b" [common]] in
+    let issued = admit "first occurrence" (acquire_receipt ~masc_dir ~request_id ~input_causes:parents ()) in
+    let retry () = match expect_ok "later occurrence of the same work"
+        (acquire_receipt ~masc_dir ~request_id ~input_causes:[root "later" []] ()) with
+      | AC.Already_in_flight r -> r
+      | Admit_prepare _ | Pending_terminal_settlement _ | Skip_already_emitted _ -> Alcotest.fail "unexpected readback phase" in
+    let recorded = (retry ()).input_causes in
+    Alcotest.(check bool) "the first parents survived disk read and repeated admission" true
+      (recorded = Some (C.merge_causal_roots parents));
+    let derived = C.derived_output_causes ~parents:(Option.get recorded) ~event_id:"confirmed" ~revision_digest:"out" in
+    let visits id = (List.find (fun (r:C.causal_root) -> r.root_event_id=id) derived).visits in
+    let combined = List.sort_uniq Stdlib.compare [common;first_only] in
+    Alcotest.(check bool) "the new occurrence inherits both visits and every parent keeps its own" true
+      (visits "confirmed" = combined && visits "a" = combined && visits "b" = [common]);
+    Alcotest.(check bool) "reoffering a known occurrence preserves its recorded visits" true
+      (C.derived_output_causes ~parents:derived ~event_id:"b" ~revision_digest:"revision" = derived);
+    let fields = assoc_fields "original native record" (AC.chain_receipt_to_yojson issued) in
+    let prior = `Assoc (List.remove_assoc "input_causes" fields) in
+    let path = expect_ok "original receipt path" (AC.receipt_path ~masc_dir ~request_id) in
+    write_raw_file path (Yojson.Safe.to_string prior);
+    Alcotest.(check bool) "a receipt without recorded parents is not re-attributed by retry" true ((retry ()).input_causes=None);
+    ignore (expect_ok "confirm old receipt" (AC.settle_from_worker_state ~masc_dir ~request_id ~instance_id:"inst-a"
+      ~worker_state:(AC.Worker_confirmed {result_json=`String "ok";result_revision_digest="old-output"})));
+    (match expect_ok "recover old result" (AC.recover_all ~masc_dir) with
+     | [AC.Reemit_action_completed {receipt;_}] ->
+         Alcotest.(check bool) "recovery preserves the absence of parent history" true (receipt.input_causes=None)
+     | [(Reconcile_preparing _ | Poll_worker_status _ | Finalize_aborted _ | Unreadable_receipt _)]
+     | [] | _::_::_ -> Alcotest.fail "previous native receipt did not resume its real confirmed output");
+    List.iter (fun invalid -> ignore (expect_error "malformed recorded parents"
+      (AC.chain_receipt_of_yojson (`Assoc (("input_causes",invalid)::List.remove_assoc "input_causes" fields)))))
+      [`Null;`List []])
+
 let test_unreadable_receipts_do_not_stop_recovery () =
   with_temp_masc_dir (fun masc_dir ->
     let req_good = request_id_of_char '1' in
@@ -872,6 +913,7 @@ let driver_request ~request_id : AD.request =
   ; subject_key = "task-7"
   ; subject_ref = Some { FC.kind = FC.Task_ref; id = "task-7"; revision_digest = "rev-1" }
   ; input_revision_digest = "rev-1"
+  ; input_causes = [{ root_event_id="pb-task-1"; revision_digest="rev-1"; visits=[] }]
   ; source_event_id = "pb-task-1"
   ; refs = [ { FC.kind = FC.Task_ref; id = "task-7"; revision_digest = "rev-1" } ]
   }
@@ -1121,6 +1163,9 @@ let () =
             "a dispatch interrupted before its record keeps the instance it was sent to"
             `Quick
             test_interrupted_dispatch_keeps_its_instance
+        ; Alcotest.test_case
+            "a recovered completion keeps the original visits and earlier receipts keep their own history"
+            `Quick test_completion_keeps_its_selected_input
         ; Alcotest.test_case
             "an unreadable receipt is reported and the others are still recovered"
             `Quick

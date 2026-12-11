@@ -1480,7 +1480,8 @@ let test_corrupt_state_refused_without_overwrite () =
         refusal =
           ( Patchbay_runtime.State_lock_failed | Patchbay_runtime.State_unreadable
           | Patchbay_runtime.State_unsaved | Patchbay_runtime.Task_input_unavailable
-          | Patchbay_runtime.Routing_inputs_unavailable ) as refusal;
+          | Patchbay_runtime.Routing_inputs_unavailable | Patchbay_runtime.Webhook_input_unavailable
+          | Patchbay_runtime.Terminal_routes_unavailable | Patchbay_runtime.Addon_output_unavailable ) as refusal;
         _;
       } ->
       Alcotest.failf "expected state_malformed, got %s"

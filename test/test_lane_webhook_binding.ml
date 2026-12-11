@@ -1,0 +1,418 @@
+open Alcotest
+open Masc
+module B = Lane_webhook_binding
+module C = Lane_webhook_config
+let ok = function Ok value -> value | Error message -> fail message
+let bound = function Ok value -> value | Error error -> fail (B.error_to_string error)
+let rec remove path = match (Unix.lstat path).Unix.st_kind with
+  | Unix.S_DIR -> Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path); Unix.rmdir path
+  | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK | Unix.S_LNK -> Unix.unlink path
+let write path text = Out_channel.with_open_bin path (fun out -> output_string out text)
+let manifest = {|id="webhook-fixture"
+revision="1"
+title="Fixture"
+image="fixture:1"
+command=["server"]
+contributions=["observe","act"]
+[world.actions]
+tool="lane_act"
+[resources]
+cpus=0.5
+memory_bytes=134217728
+pids=16
+max_reply_bytes=4194304
+[world.outputs.received]
+all_lanes=true
+|}
+let source ?(identity="{kind=\"keeper\",keeper=\"maker\"}") ?(destination="https://receiver.example/events") () =
+  Printf.sprintf {|id="installation"
+run_id="run"
+manifest_path="../packages/lane.toml"
+operator_authority=true
+[[webhooks]]
+id="receive"
+direction="inbound"
+protocol="masc_v1"
+identity=%s
+output_id="received"
+secret_name="signing"
+[[webhooks]]
+id="send"
+direction="outbound"
+protocol="masc_v1"
+identity=%s
+action_id="lane_act"
+destination=%S
+secret_name="signing"
+[binding]
+sources=[]
+|} identity identity destination
+let with_declaration fn =
+  let base_path = Filename.temp_dir "webhook-binding-" "" in
+  Fun.protect ~finally:(fun () -> remove base_path) (fun () ->
+    Masc_test_deps.with_private_home ~root:base_path @@ fun () ->
+    let packages = Filename.concat base_path "packages" in
+    let directory = Filename.concat base_path "declarations" in
+    List.iter (fun path -> Unix.mkdir path 0o700) [packages;directory];
+    write (Filename.concat packages "lane.toml") manifest;
+    let path = Filename.concat directory "fixture.toml" in
+    write path (source ());
+    let load text = Lane_addon_config.load_source ~packages
+        ~manifest_scope:(Declared_authority base_path) ~source_path:path ~source_text:text |> ok in
+    fn ~base_path ~packages ~directory ~path ~load (load (source ())))
+let input ~base_path ?(owner=Ok (Some "maker")) ?(keeper_admitted=true) ?(read_secret=(fun ~ownership_root:_ ~path:_ -> Ok (Some "fixture-secret"))) d =
+  B.For_testing.resolve_inbound ~declaration:d ~owner ~keeper_admitted ~read_secret ~base_path ~binding_id:"receive"
+let output ~base_path ?(read_secret=(fun ~ownership_root:_ ~path:_ -> Ok (Some "fixture-secret"))) d =
+  B.For_testing.resolve_outbound ~declaration:d ~owner:(Ok (Some "maker")) ~keeper_admitted:true ~read_secret ~base_path ~binding_id:"send"
+let test_authority_and_key_selection () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load:_ d ->
+  let accessed = ref [] in
+  let reader ~ownership_root ~path = accessed := (ownership_root,path)::!accessed; Ok (Some "fixture-secret") in
+  List.iter (fun result -> check bool "unauthorized resolves no key" true (Result.is_error result))
+    [input ~base_path ~owner:(Ok (Some "other")) ~read_secret:reader d;
+     input ~base_path ~owner:(Error "unreadable") ~read_secret:reader d;
+     input ~base_path ~keeper_admitted:false ~read_secret:reader d;
+     input ~base_path ~read_secret:reader {d with authority=Lane_addon_config.Unmarked}];
+  check int "no secret reads before authority" 0 (List.length !accessed);
+  let accepted = input ~base_path ~read_secret:reader d |> bound in
+  check string "actual output" "received" (B.output_id accepted);
+  let root = Filename.concat (Common.masc_dir_from_base_path ~base_path) "secrets" in
+  check (list (pair string string)) "fixture resolves exactly one connection key" [root,Filename.concat root "lane-webhooks/installation/receive/signing"] !accessed;
+  check bool "missing credential refuses" true
+    (Result.is_error (input ~base_path ~read_secret:(fun ~ownership_root:_ ~path:_ -> Ok None) d)))
+let test_exact_signed_bytes () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load:_ d ->
+  let inbound = input ~base_path d |> bound in
+  let outbound = output ~base_path d |> bound in
+  let body = "{\"delivery_id\":\"original\", \"payload\":{\"actor\":\"not-authority\"}}" in
+  let signature = B.sign outbound ~body |> bound in
+  check bool "raw bytes verify" true (Result.is_ok (B.authenticate inbound ~body ~signature));
+  check bool "body change refuses" true (Result.is_error (B.authenticate inbound ~body:(body^" ") ~signature));
+  check bool "wrong encoding refuses" true (Result.is_error (B.authenticate inbound ~body ~signature:(String.uppercase_ascii signature)));
+  check string "payload never selects identity" "maker"
+    (match (B.inbound_connection inbound).identity with Keeper k -> k | Installation -> fail "Keeper identity required"))
+let test_connection_revision () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load d ->
+  let original = output ~base_path d |> bound |> B.outbound_connection in
+  let changed = load (source ~destination:"https://other.example/events" ()) in
+  check string "webhook edit does not replace worker input" d.revision changed.revision;
+  let current = output ~base_path changed |> bound |> B.outbound_connection in
+  check bool "changed URL cannot inherit pending receipt" true (Result.is_error (B.same_authority original current));
+  let rotated = output ~base_path ~read_secret:(fun ~ownership_root:_ ~path:_ -> Ok (Some "rotated-fixture-secret")) d |> bound |> B.outbound_connection in
+  check bool "changed key cannot inherit pending receipt" true (Result.is_error (B.same_authority original rotated));
+  let same = output ~base_path (load ((source ())^"\n# comment\n")) |> bound |> B.outbound_connection in
+  check bool "comments do not change authority" true (Result.is_ok (B.same_authority original same)))
+let test_editor_roundtrip_and_strict_config () = with_declaration (fun ~base_path ~packages ~directory ~path ~load d ->
+  let document = Lane_addon_declaration.read ~packages ~workspace:base_path ~directory ~source_path:path
+      |> Result.map_error (fun e -> e.Lane_addon_declaration.message) |> ok in
+  let edited = source ~destination:"https://other.example/events" () in
+  let request = Lane_addon_declaration.write_request (`Assoc ["file_name",`String "fixture.toml";
+      "mode",`String "save";"source_text",`String edited;"expected_source_revision",`String document.source_revision])
+      |> Result.map_error (fun e -> e.Lane_addon_declaration.message) |> ok in
+  let saved = Lane_addon_declaration.write ~packages ~workspace:base_path ~directory request
+      |> Result.map_error (fun e -> e.Lane_addon_declaration.message) |> ok in
+  check string "normal editor keeps source" edited saved.document.source_text;
+  check int "typed connections survive save" 2 (List.length (load saved.document.source_text).webhooks);
+  let raw = List.hd d.webhooks |> C.to_json in
+  let append fields = match raw with `Assoc pairs -> `Assoc (pairs@fields) | _ -> fail "object" in
+  check bool "unknown field refuses" true (Result.is_error (C.parse (`List [append ["token",`String "not-a-config-secret"]])));
+  check bool "duplicate binding refuses" true (Result.is_error (C.parse (`List [raw;raw])));
+  check bool "URL credentials refuse" true (Result.is_error (Lane_addon_config.load_source ~packages
+      ~manifest_scope:(Declared_authority base_path) ~source_path:path ~source_text:(source ~destination:"https://secret@receiver.example/events" ())));
+  let installation = load (source ~identity:"{kind=\"installation\"}" ()) in
+  let seen = ref [] in
+  let reader ~ownership_root:_ ~path = seen := path::!seen; Ok (Some "dedicated-fixture-key") in
+  ignore (input ~base_path ~owner:(Ok None) ~keeper_admitted:false ~read_secret:reader installation |> bound);
+  check (list string) "installation credential has an independent namespace"
+    [Filename.concat (Common.masc_dir_from_base_path ~base_path) "secrets/lane-webhooks/installation/receive/signing"] !seen)
+let test_credential_files () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load:_ _ ->
+  let root = Filename.concat base_path "private-keys" in Unix.mkdir root 0o700;
+  let key = Filename.concat root "key" in write key "synthetic-only"; Unix.chmod key 0o600;
+  check (option string) "owned key read" (Some "synthetic-only") (B.For_testing.read_secret ~ownership_root:root ~path:key |> ok);
+  let alias = Filename.concat root "alias" in Unix.symlink key alias;
+  check bool "symlink key refused" true (Result.is_error (B.For_testing.read_secret ~ownership_root:root ~path:alias));
+  let link = Filename.concat root "hardlink" in Unix.link key link;
+  check bool "multiply-linked key refused" true (Result.is_error (B.For_testing.read_secret ~ownership_root:root ~path:key)))
+let standard_connections ~tolerance (d:Lane_addon_config.declaration) =
+  let rewrite item = match C.to_json item with
+    | `Assoc fields ->
+      let fields = List.remove_assoc "protocol" fields in
+      let extra = match item.C.direction with
+        | Inbound _ -> ["timestamp_tolerance_seconds",`Int tolerance] | Outbound _ -> [] in
+      `Assoc (("protocol",`String "standard_v1")::fields @ extra)
+    | _ -> fail "connection object" in
+  let raw = List.map rewrite d.webhooks in
+  raw, {d with webhooks=C.parse (`List raw) |> ok}
+
+let test_standard_keys_and_protocol () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load:_ d ->
+  let primitive_key = String.make 20 '\x0b' in
+  let primitive_reader ~ownership_root:_ ~path:_ = Ok (Some primitive_key) in
+  let primitive_outbound = output ~base_path ~read_secret:primitive_reader d |> bound in
+  let primitive_inbound = input ~base_path ~read_secret:primitive_reader d |> bound in
+  let hex = "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7" in
+  let expected = String.init 32 (fun i -> Char.chr (int_of_string ("0x" ^ String.sub hex (i*2) 2))) in
+  check string "RFC 4231 raw HMAC case uses MASC key bytes" expected (B.mac primitive_outbound ~message:"Hi There");
+  check bool "raw MAC verifies" true (B.verify_mac primitive_inbound ~message:"Hi There" ~mac:expected);
+  let raw, d = standard_connections ~tolerance:300 d in
+  let reader_of_size size ~ownership_root:_ ~path:_ = Ok (Some ("whsec_" ^ Base64.encode_string (String.make size 'k'))) in
+  let inbound = input ~base_path ~read_secret:(reader_of_size 32) d |> bound in
+  let outbound = output ~base_path ~read_secret:(reader_of_size 32) d |> bound in
+  check bool "standard MAC verifies" true (B.verify_mac inbound ~message:"Hi There" ~mac:(B.mac outbound ~message:"Hi There"));
+  List.iter (fun size -> check bool "protocol key-size limit refuses" true
+    (Result.is_error (input ~base_path ~read_secret:(reader_of_size size) d))) [23;65];
+  List.iter (fun size -> check bool "protocol key-size endpoints accepted" true
+    (Result.is_ok (input ~base_path ~read_secret:(reader_of_size size) d))) [24;64];
+  check bool "MASC adapter cannot sign standard connection" true (Result.is_error (B.sign outbound ~body:"Hi There"));
+  check bool "invalid standard key refuses" true (Result.is_error (input ~base_path d));
+  let inbound_raw = List.hd raw in
+  let without_tolerance = match inbound_raw with `Assoc f -> `Assoc (List.remove_assoc "timestamp_tolerance_seconds" f) | _ -> fail "object" in
+  check bool "standard receive requires explicit tolerance" true (Result.is_error (C.parse (`List [without_tolerance])));
+  let forbidden_tolerance = match List.nth raw 1 with `Assoc f -> `Assoc (("timestamp_tolerance_seconds",`Int 300)::f) | _ -> fail "object" in
+  check bool "send cannot acquire receive tolerance" true (Result.is_error (C.parse (`List [forbidden_tolerance]))))
+let wire_ok = function
+  | Ok result -> result
+  | Error Lane_webhook_wire.Invalid_authentication -> fail "signature was refused"
+  | Error (Lane_webhook_wire.Invalid_payload why) -> fail why
+
+let test_standard_webhook_wire () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load:_ d ->
+  let module W = Lane_webhook_wire in
+  let _, d = standard_connections ~tolerance:20 d in
+  (* Test data generated independently with Python's hmac.digest and b64encode.
+     The bytes between the JSON members and the Korean text are signed as sent. *)
+  let read_secret ~ownership_root:_ ~path:_ =
+    Ok (Some "whsec_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=") in
+  let inbound = input ~base_path ~read_secret d |> bound in
+  let outbound = output ~base_path ~read_secret d |> bound in
+  let body = {|{"review": "ready", "note": "한글"}|} in
+  let signature = "v1,8aQ4JTr2fJ13jJIQywV/BBAlqdANCTK4cXfuoaYorhc=" in
+  let now = 1_700_000_000. in
+  let headers = ["WEBHOOK-ID","evt_patch_42"; "webhook-timestamp","1700000000";
+                 "webhook-signature", "v2a,unavailable " ^ signature] in
+  let event = W.authenticate ~inbound ~now ~headers ~body |> wire_ok in
+  check string "original signed occurrence" "evt_patch_42" event.delivery_id;
+  let with_transport_id = ("Idempotency-Key", "proxy-request-77") :: headers in
+  let accepted = W.authenticate ~inbound ~now ~headers:with_transport_id ~body |> wire_ok in
+  check string "the signed ID survives an independent transport header" event.delivery_id accepted.delivery_id;
+  check bool "original JSON reaches the consumer" true (Yojson.Safe.from_string body = event.payload);
+  let rejected label ~now ~headers ~body =
+    check bool label true (Result.is_error (W.authenticate ~inbound ~now ~headers ~body)) in
+  rejected "a reserialized body is a different signed message" ~now ~headers ~body:(body ^ " ");
+  rejected "future attempt outside the installation's window" ~now:(now -. 21.) ~headers ~body;
+  rejected "past attempt outside the installation's window" ~now:(now +. 21.) ~headers ~body;
+  rejected "ambiguous repeated identity header" ~now ~headers:(("webhook-id","other") :: headers) ~body;
+  let tampered = ("webhook-id","different") :: List.remove_assoc "WEBHOOK-ID" headers in
+  rejected "changing just the delivery id invalidates the signature" ~now ~headers:tampered ~body;
+  let sent = W.encode ~outbound ~now ~delivery_id:"evt_43" ~payload:event.payload |> ok in
+  let received = W.authenticate ~inbound ~now ~headers:sent.headers ~body:sent.body |> wire_ok in
+  check string "the receiving adapter recovers the signed output identity" "evt_43" received.delivery_id;
+  check bool "standard body is the event itself" true (Yojson.Safe.from_string sent.body=event.payload))
+
+let test_masc_webhook_wire () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load:_ d ->
+  let module W = Lane_webhook_wire in
+  let inbound = input ~base_path d |> bound and outbound = output ~base_path d |> bound in
+  let payload = `Assoc ["task", `String "T1"] in
+  let sent = W.encode ~outbound ~now:10. ~delivery_id:"job-1" ~payload |> ok in
+  let received = W.authenticate ~inbound ~now:10. ~headers:sent.headers ~body:sent.body |> wire_ok in
+  check string "signed delivery id" "job-1" received.delivery_id;
+  check bool "invalid UTF-8 is rejected before signing" true
+    (Result.is_error (W.encode ~outbound ~now:10. ~delivery_id:"job-2" ~payload:(`String "\xff")));
+  check bool "signed business data" true (received.payload=payload);
+  let conflict = ("idempotency-key","other") :: List.remove_assoc "Idempotency-Key" sent.headers in
+  let received = W.authenticate ~inbound ~now:10. ~headers:conflict ~body:sent.body |> wire_ok in
+  check string "a proxy cannot replace the signed occurrence" "job-1" received.delivery_id;
+  let duplicate = {|{"delivery_id":"a","delivery_id":"b","payload":{}}|} in
+  let signature = B.sign outbound ~body:duplicate |> bound in
+  check bool "even a signed ambiguous envelope is not admitted" true
+    (Result.is_error (W.authenticate ~inbound ~now:10. ~headers:["X-MASC-Signature",signature] ~body:duplicate)))
+
+(* A recovery snapshot contains only the connection's private grant files.
+   Never replace or delete the original account log to make a name reusable. *)
+let private_grant_snapshot base_path =
+  let root = Filename.concat (Common.masc_dir_from_base_path ~base_path) "secrets/webhook-keepers" in
+  let rec collect relative =
+    let path = if relative="" then root else Filename.concat root relative in
+    match (Unix.lstat path).Unix.st_kind with
+    | Unix.S_DIR -> Sys.readdir path |> Array.to_list |> List.sort String.compare
+        |> List.concat_map (fun name -> collect (if relative="" then name else Filename.concat relative name))
+    | Unix.S_REG -> [relative,In_channel.with_open_bin path In_channel.input_all]
+    | _ -> fail "private grant snapshot contains a non-regular entry" in
+  collect ""
+
+let restore_private_grants base_path rows =
+  let root = Filename.concat (Common.masc_dir_from_base_path ~base_path) "secrets/webhook-keepers" in
+  List.iter (fun (relative,bytes) ->
+    let path = Filename.concat root relative in
+    Fs_compat.mkdir_p (Filename.dirname path);
+    write path bytes;
+    Unix.chmod path 0o600) rows
+
+let test_personal_provision_and_name_reuse () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load d ->
+  let module G = Lane_webhook_grant in
+  let config = Workspace_utils.default_config base_path in
+  let connection = List.hd d.webhooks in
+  let caller () = Keeper_access.Person_keeper_turn (Authz_types.Engine_name.of_string "maker" |> Result.get_ok) in
+  let provision caller binding key = G.provision ~config ~caller ~keeper:"maker" ~declaration:d
+      ~binding_id:binding ~expected_source_revision:d.source_revision ~key in
+  let previous_subject = ref None in
+  Masc_test_rbac_fixture.with_fixture_eio ~base_path (fun accounts ->
+    Masc_test_rbac_fixture.create_person_keeper accounts ~owner:accounts.worker_user_id
+      ~keeper_id:"original-webhook-owner" ~engine_name:"maker";
+    let subject = G.keeper_subject "maker" |> ok in previous_subject:=Some subject;
+    check bool "empty source personal declaration has no implicit key grant" true
+      (Result.is_error (G.read ~base_path ~subject ~declaration:d ~connection));
+    check bool "an operator cannot provision another person's private connection" true
+      (Result.is_error (provision Keeper_access.Operator_keeper_turn "receive" "synthetic-rejected"));
+    List.iter (fun binding -> check bool "owner provisions exact connection" true
+      (Result.is_ok (provision (caller ()) binding "synthetic-owner-key"))) ["receive";"send"];
+    check string "owner-approved private record is readable" "synthetic-owner-key"
+      (G.read ~base_path ~subject ~declaration:d ~connection |> ok);
+    check bool "all empty-source personal bindings now have admission evidence" true
+      (Result.is_ok (G.authorize_declaration ~base_path d));
+    let changed = load (source ~destination:"https://changed.example/events" ()) in
+    check bool "changing destination needs owner approval again" true
+      (Result.is_error (G.authorize_declaration ~base_path changed));
+    check bool "old editor revision cannot provision new declaration" true
+      (Result.is_error (G.provision ~config ~caller:(caller ()) ~keeper:"maker" ~declaration:changed
+        ~binding_id:"send" ~expected_source_revision:d.source_revision ~key:"synthetic-key")));
+  let original_grants = private_grant_snapshot base_path in
+  let log_path = Authz_log.path_of_base_path ~base_path in
+  let original_log = In_channel.with_open_bin log_path In_channel.input_all in
+  with_declaration (fun ~base_path:replacement_base ~packages:_ ~directory:_ ~path:_ ~load:_ replacement_d ->
+    restore_private_grants replacement_base original_grants;
+    let replacement_config = Workspace_utils.default_config replacement_base in
+    let replacement_connection = List.hd replacement_d.webhooks in
+    Masc_test_rbac_fixture.with_fixture_eio ~base_path:replacement_base (fun accounts ->
+      Masc_test_rbac_fixture.create_person_keeper accounts ~owner:accounts.worker_user_id
+        ~keeper_id:"replacement-webhook-owner" ~engine_name:"maker";
+      let subject = G.keeper_subject "maker" |> ok in
+      check bool "same name has another canonical principal" true (Some subject <> !previous_subject);
+      check bool "replacement cannot inherit the restored previous key" true
+        (Result.is_error (G.read ~base_path:replacement_base ~subject
+          ~declaration:replacement_d ~connection:replacement_connection));
+      let previous = Option.get !previous_subject in
+      check bool "an old subject address does not bypass current authority" true
+        (Result.is_error (G.read ~base_path:replacement_base ~subject:previous
+          ~declaration:replacement_d ~connection:replacement_connection));
+      check bool "replacement can explicitly provision its own local connection" true
+        (Result.is_ok (G.provision ~config:replacement_config ~caller:(caller ()) ~keeper:"maker"
+          ~declaration:replacement_d ~binding_id:"receive" ~expected_source_revision:replacement_d.source_revision
+          ~key:"synthetic-replacement-key"));
+      check string "new principal reads only its newly approved bytes" "synthetic-replacement-key"
+        (G.read ~base_path:replacement_base ~subject ~declaration:replacement_d ~connection:replacement_connection |> ok);
+      let current = private_grant_snapshot replacement_base in
+      check bool "new approval did not overwrite the restored old principal's files" true
+        (List.for_all (fun row -> List.mem row current) original_grants)));
+  check bool "the original private grants remain unchanged" true (private_grant_snapshot base_path=original_grants);
+  check bool "the original authorization log remains unchanged" true
+    (In_channel.with_open_bin log_path In_channel.input_all=original_log))
+let with_env name value f =
+  let previous = Sys.getenv_opt name in
+  Unix.putenv name value;
+  Fun.protect ~finally:(fun () -> Unix.putenv name (Option.value ~default:"" previous)) f
+
+(* Real HTTP method dispatch and browser authentication, without a socket or a
+   worker. Connection: close lets the collector await the complete response,
+   including handlers that yield while reading the request body. *)
+let credential_request router ~meth ~headers ~body =
+  let authority = match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
+    | Ok authority -> authority | Error `Malformed -> fail "invalid fixture authority" in
+  Server_request_authority.with_current authority (fun () ->
+    let headers = List.map (fun (name,value) -> name ^ ": " ^ value ^ "\r\n") headers |> String.concat "" in
+    let raw = Printf.sprintf "%s /api/v1/keepers/maker/webhook-credentials HTTP/1.1\r\nHost: 127.0.0.1:8935\r\nConnection: close\r\n%sContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
+      meth headers (String.length body) body in
+    let connection = Httpun.Server_connection.create (fun reqd ->
+      Http_server_eio.Router.dispatch router (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd)) in
+    let input = Bigstringaf.of_string ~off:0 ~len:(String.length raw) raw in
+    ignore (Httpun.Server_connection.read_eof connection input ~off:0 ~len:(Bigstringaf.length input));
+    let bytes = Buffer.create 256 in
+    let rec collect () = match Httpun.Server_connection.next_write_operation connection with
+      | `Write vectors ->
+          let written = List.fold_left (fun size (v : Bigstringaf.t Httpun.IOVec.t) ->
+            Buffer.add_string bytes (Bigstringaf.substring v.buffer ~off:v.off ~len:v.len);
+            size + v.len) 0 vectors in
+          Httpun.Server_connection.report_write_result connection (`Ok written);
+          collect ()
+      | `Yield ->
+          let ready, resolver = Eio.Promise.create () in
+          Httpun.Server_connection.yield_writer connection (fun () -> Eio.Promise.resolve resolver ());
+          Eio.Promise.await ready;
+          collect ()
+      | `Close _ -> () in
+    collect ();
+    let response = Buffer.contents bytes in
+    let status = match String.split_on_char ' ' response with
+      | _version :: status :: _ -> int_of_string status
+      | _ -> fail "credential route returned no HTTP response" in
+    status,response)
+
+let test_personal_http_method_and_csrf () =
+  with_declaration (fun ~base_path ~packages ~directory:_ ~path:_ ~load:_ _ ->
+    Eio_main.run (fun env ->
+      Masc_test_deps.with_server_eio_ready @@ fun () ->
+      Masc_test_deps.init_eio_clock env;
+      let clock = Eio.Stdenv.clock env in
+      Eio.Time.with_timeout_exn clock 15. (fun () -> Eio.Switch.run (fun sw ->
+        Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env) ~clock
+          ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
+          Masc_test_rbac_fixture.with_fixture ~base_path (fun accounts ->
+            Masc_test_rbac_fixture.create_person_keeper accounts ~owner:accounts.worker_user_id
+              ~keeper_id:"http-webhook-owner" ~engine_name:"maker";
+            let config_root = Filename.concat base_path ".masc/config" in
+            let directory = Lane_addon_config.directory ~config_root in
+            Fs_compat.mkdir_p directory;
+            let source_text = source () |> String.split_on_char '\n'
+              |> List.map (fun line -> if String.starts_with ~prefix:"manifest_path=" line then
+                Printf.sprintf "manifest_path=%S" (Filename.concat packages "lane.toml") else line)
+              |> String.concat "\n" in
+            let path = Filename.concat directory "fixture.toml" in
+            write path source_text;
+            let declaration = Lane_addon_config.load_source ~packages
+              ~manifest_scope:(Declared_authority base_path) ~source_path:path ~source_text |> ok in
+            with_env "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" "true" (fun () ->
+              with_env "MASC_CONFIG_DIR" config_root (fun () ->
+                let previous = Server_auth.For_testing.snapshot_server_state () in
+                Fun.protect ~finally:(fun () -> Server_auth.For_testing.restore_server_state previous) (fun () ->
+                  Server_auth.For_testing.restore_server_state
+                    (Some (Mcp_server.For_testing.create_state ~base_path));
+                  Masc_test_deps.with_server_state_ready @@ fun () ->
+                  let router = Server_routes_http_routes_keepers.add_routes ~sw ~clock (Http_server_eio.Router.create ()) in
+                  let key = "synthetic-http-owner-key-do-not-echo" in
+                  let body = Yojson.Safe.to_string (`Assoc ["installation_id",`String "installation";
+                    "binding_id",`String "receive";"expected_source_revision",`String declaration.source_revision;
+                    "key",`String key]) in
+                  let subject = Lane_webhook_grant.keeper_subject "maker" |> ok in
+                  let read () = Lane_webhook_grant.read ~base_path ~subject ~declaration
+                    ~connection:(List.hd declaration.webhooks) in
+                  let request meth headers =
+                    let status,response = credential_request router ~meth ~headers ~body in
+                    let rec contains offset = offset + String.length key <= String.length response &&
+                      (String.sub response offset (String.length key) = key || contains (offset+1)) in
+                    check bool "HTTP response never echoes the submitted key" false (contains 0);
+                    status in
+                  let no_grant label =
+                    check bool label true (Result.is_error (read ()));
+                    check bool "refusal creates no private credential directory" false
+                      (Sys.file_exists (Filename.concat (Common.masc_dir_from_base_path ~base_path) "secrets/webhook-keepers")) in
+                  check int "GET with a credential body has no mutation route" 404
+                    (request "GET" (Masc_test_rbac_fixture.worker_headers accounts));
+                  no_grant "GET did not provision";
+                  let without_csrf = Masc_test_rbac_fixture.worker_headers ~unsafe:true accounts
+                    |> List.filter (fun (name,_) -> not (String.equal (String.lowercase_ascii name) "x-masc-csrf-token")) in
+                  check int "owner POST without CSRF is refused" 403 (request "POST" without_csrf);
+                  no_grant "CSRF refusal did not provision";
+                  check int "admin cannot provision a person's private connection" 403
+                    (request "POST" (Masc_test_rbac_fixture.admin_headers ~unsafe:true accounts));
+                  no_grant "foreign principal did not provision";
+                  check int "owner POST with CSRF provisions" 200
+                    (request "POST" (Masc_test_rbac_fixture.worker_headers ~unsafe:true accounts));
+                  check string "only the authorized POST persisted the key" key (read () |> ok))))))))))
+
+let () = run "lane webhook binding" ["authority",[
+  test_case "owner before exact secret" `Quick test_authority_and_key_selection;
+  test_case "signed body and identity" `Quick test_exact_signed_bytes;
+  test_case "pending authority continuity" `Quick test_connection_revision;
+  test_case "declaration editor and strict config" `Quick test_editor_roundtrip_and_strict_config;
+  test_case "private credential files" `Quick test_credential_files;
+  test_case "only the original Keeper owner can provision a connection" `Quick test_personal_provision_and_name_reuse;
+  test_case "personal HTTP method and CSRF" `Quick test_personal_http_method_and_csrf;
+  test_case "standard protocol and HMAC vector" `Quick test_standard_keys_and_protocol];
+  "wire", [
+    test_case "Standard Webhooks v1 accepts an independent sender" `Quick test_standard_webhook_wire;
+    test_case "MASC signs both occurrence and payload" `Quick test_masc_webhook_wire]]

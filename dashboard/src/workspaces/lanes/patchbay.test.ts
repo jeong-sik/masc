@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { h } from '../../lib/html'
 import { err, ok } from '../../lib/result'
 import { bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
@@ -312,6 +312,18 @@ async function startEditing(root: ParentNode): Promise<void> {
 }
 
 describe('server jack grammar in the rack', () => {
+  it('accepts each Goal phase on the Goal and workspace stream and refuses other facts and inputs', () => {
+    for (const owner of ['goal:release', 'domain:goals']) {
+      for (const port of ['phase_changed', 'criterion_reviewed', ...GOAL_PHASE_OPTIONS.map((phase) => phase.value)]) {
+        const output = `${owner}.out.${port}`
+        expect(canConnectJacks(output, 'keeper:reader.in.inbox', [], [], 'has_ref:goal')).toEqual({ ok: true })
+        expect(canConnectJacks(output, 'keeper:reader.in.inbox', [], [], 'has_ref:task').ok).toBe(false)
+      }
+      expect(canConnectJacks(`${owner}.out.task_done`, 'keeper:reader.in.inbox').ok).toBe(false)
+      expect(canConnectJacks('domain:tasks.out.task_done', `${owner}.in.inbox`).ok).toBe(false)
+    }
+  })
+
   it('accepts Task transition ports on their domain and refuses removed sources', () => {
     for (const port of ['task_claimed', 'task_started', 'task_done', 'task_cancelled']) {
       expect(canConnectJacks(`domain:tasks.out.${port}`, 'keeper:reader.in.inbox', [], [])).toEqual({ ok: true })
@@ -939,6 +951,40 @@ describe('PatchbayRack DOM integration', () => {
     }
   }
 
+  it('saves a named Goal review to the installed webhook action from the shelf', async () => {
+    const saved: Array<{ id: string; toml: string }> = []
+    const from = 'goal:release.out.criterion_reviewed'
+    const to = 'addon:webhook-demo/webhook.in.act:send'
+    const snapshot: PatchbaySnapshot = {
+      ...makeFixtureSnapshot(),
+      outJacks: ['domain:goals.out.phase_changed', from, 'goal:archived.out.completed']
+        .map((jack) => ({ jack, produced: true })),
+      availableAddons: [{
+        runId: 'webhook-demo', installationId: 'webhook', outputs: ['received'], actions: ['send'],
+        inPorts: ['refresh', 'act:send'], outPorts: ['received', 'action_completed:send'], outJacks: [],
+      }],
+    }
+    const transport = { ...makeMockTransport(saved), loadSnapshot: vi.fn(async () => ok(snapshot)) }
+    await act(async () => {
+      render(h(PatchbayRack, { isAdmin: true, canWrite: true, initialSnapshot: snapshot, transport }), { container })
+    })
+    await startEditing(container)
+    const rack = within(container)
+    const scope = rack.getByRole('combobox', { name: /^목표 신호원/ })
+    await act(async () => { fireEvent.change(scope, { target: { value: 'goal:release' } }) })
+    expect(rack.queryByTestId('pb-jack-goal:release.out.completed')).toBeNull()
+    await act(async () => { fireEvent.click(rack.getByTestId(`pb-jack-${from}`)) })
+    await act(async () => { fireEvent.click(rack.getByTestId(`pb-jack-${to}`)) })
+
+    await act(async () => { fireEvent.change(scope, { target: { value: 'goal:archived' } }) })
+    expect(rack.getByTestId('pb-jack-goal:archived.out.completed')).toBeTruthy()
+    expect(rack.getByTestId(`pb-jack-${from}`)).toBeTruthy()
+    await act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(saved[0]!.toml).toContain(`from = "${from}"\nto = "${to}"`)
+    expect(saved[0]!.toml).toContain('operator_authority = true')
+  })
+
   it('renders 2-bar header, unified bidirectional plugin card, A2 IN/OUT sockets, honest 4-state flow, dropdown DSL, click-to-patch, and PULSE', async () => {
     const savedCalls: Array<{ id: string; toml: string }> = []
     const transport = makeMockTransport(savedCalls)
@@ -946,6 +992,7 @@ describe('PatchbayRack DOM integration', () => {
     const base = makeFixtureSnapshot()
     const snap: PatchbaySnapshot = {
       ...base,
+      availableAddons: base.availableAddons.map((addon) => ({ ...addon, actions: [...addon.actions, 'private_export'] })),
       patches: [{
         ...base.patches[0]!,
         cables: base.patches[0]!.cables.map((c) =>
@@ -1059,6 +1106,7 @@ describe('PatchbayRack DOM integration', () => {
     const inActJack = container.querySelector('[data-testid="pb-jack-addon:run1/wkbl.in.act:publish_card"]') as HTMLButtonElement
     expect(inActJack).not.toBeNull()
     expect(inActJack.dataset.compat).toBe('yes')
+    expect(container.querySelector('[data-testid="pb-jack-addon:run1/wkbl.in.act:private_export"]')).toBeNull()
     expect(container.querySelector('[data-testid="patchbay-armed-strip"]')).not.toBeNull()
 
     // Verify duplicate jack gets dimmed as incompatible.

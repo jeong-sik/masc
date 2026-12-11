@@ -1,0 +1,25 @@
+(** Host-owned webhook connections in a Lane installation declaration. No key
+    bytes belong in this configuration or the worker's binding. *)
+type protocol = Masc_v1 | Standard_v1
+type identity = Keeper of string | Installation
+type direction = Inbound of { output_id : string }
+  | Outbound of { action_id : string; destination : string }
+type t = private { id : string; identity : identity; direction : direction; secret_name : string; protocol : protocol; timestamp_tolerance_seconds : int option }
+val parse : Yojson.Safe.t -> (t list, string) result
+(** Strict array of connection objects. Unknown fields, duplicate IDs, unsafe
+    path components and destinations with credentials or fragments fail. *)
+val to_json : t -> Yojson.Safe.t
+val identity_to_json : identity -> Yojson.Safe.t
+val validate_ports : run_id:string -> installation_id:string -> outputs:Lane_addon_types.output_ports ->
+  action_ids:string list -> t list -> (unit, string) result
+(** A bound port must belong to the package and identify the installation's
+    named Patchbay output or action. *)
+
+val outbound_action_ids : t list -> string list
+(** Declared outbound action ports, unique and sorted. *)
+
+val inbound_output_ids : t list -> string list
+(** Outputs whose events are exclusively committed by authenticated host ingress. *)
+
+val keeper_owner : t list -> (string option, string) result
+(** One installation cannot combine different personal owners or personal and installation identities. *)

@@ -231,7 +231,12 @@ let resolve ~config ~(event:Patchbay_signal.trigger_envelope) ~inputs (pointer :
        | Some _ -> Error (Unresolvable "the Fusion evidence has another revision"))
   | FC.Verification_ref -> Result.map item (verification_input ~config pointer)
   | FC.Task_ref -> Result.map item (task_input ~config ~event ~inputs pointer)
-  | FC.Addon_output_ref -> Result.map item (addon_action_input ~config ~event_id pointer)
+  | FC.Addon_output_ref ->
+      let* webhook = unreadable (Lane_webhook_ingress_store.read_event_ref
+        ~decode:Lane_webhook_wire.payload ~config ~event pointer) in
+      (match webhook with
+       | Some record -> Ok (item record)
+       | None -> Result.map item (addon_action_input ~config ~event_id pointer))
   | FC.Board_post_ref ->
       Error (Unresolvable (Printf.sprintf "the %s source exposes no retained content verified at revision %s"
         kind pointer.revision_digest))

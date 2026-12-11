@@ -83,6 +83,7 @@ import {
   GROUP_HAS_IDLE_LABEL,
   humanHookPointLabel,
   humanHookScopeLabel,
+  isGoalSource,
   moduleAddrKey,
   nextFreePatchId,
   nextUniqueSlug,
@@ -501,8 +502,12 @@ function mergeWiredAddons(
     const inp = parseInJack(cable.toJack)
     if (inp?.target.kind === 'addon') {
       const entry = ensure(inp.target.runId, inp.target.installationId)
-      if (inp.port.kind === 'addon_act') entry.actions.add(inp.port.actionId)
-      else if (inp.port.kind === 'addon_refresh') entry.inPorts.add('refresh')
+      if (inp.port.kind === 'addon_act') {
+        entry.actions.add(inp.port.actionId)
+        entry.inPorts.add(`act:${inp.port.actionId}`)
+      } else if (inp.port.kind === 'addon_refresh') {
+        entry.inPorts.add('refresh')
+      }
     }
   }
 
@@ -775,6 +780,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const [selectedInsertId, setSelectedInsertId] = useState<string | null>(null)
 
   const [focusedGoalId, setFocusedGoalId] = useState<string | null>(null)
+  const [selectedGoalSource, setSelectedGoalSource] = useState('domain:goals')
   const [category, setCategory] = useState<PatchbayCategoryFilter>('all')
   const [toolFilter, setToolFilter] = useState('')
   const [expandedStrips, setExpandedStrips] = useState<ReadonlySet<string>>(() => new Set())
@@ -1451,6 +1457,23 @@ export function PatchbayRack(props: PatchbayRackProps) {
     () => jackRingsFor(snapshot?.outJacks ?? [], savedShownCables),
     [snapshot?.outJacks, savedShownCables],
   )
+  const goalSources = useMemo(() => {
+    const sources = new Map<string, { address: string; id: string | null; jacks: Set<string>; offered: boolean }>()
+    const add = (jack: string, offered: boolean) => {
+      const out = parseOutJack(jack)
+      if (out === null || !isGoalSource(out.owner)) return
+      const address = moduleAddrKey(out.owner)
+      const source = sources.get(address) ?? {
+        address, id: out.owner.kind === 'goal' ? out.owner.id : null, jacks: new Set<string>(), offered,
+      }
+      source.jacks.add(jack)
+      sources.set(address, source)
+    }
+    for (const { jack } of snapshot?.outJacks ?? []) add(jack, true)
+    // A saved cable keeps its socket even when the Goal is absent from the current catalog.
+    for (const cable of cables) add(cable.fromJack, false)
+    return [...sources.values()]
+  }, [snapshot?.outJacks, cables])
   const silentJacks = useMemo(
     () => new Set([...producedByJack].filter(([, rings]) => !rings).map(([jack]) => jack)),
     [producedByJack],
@@ -2636,6 +2659,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   // The modules each shelf draws: every one in 편집, the cables' ends in 보기.
   const addonKey = (a: PatchbayAddonPort) => moduleAddrKey({ kind: 'addon', runId: a.runId, installationId: a.installationId })
   const shelfSources = onShelf(rackMode, shelfScope, DOMAIN_SOURCES, (d) => moduleAddrKey({ kind: 'domain', source: d.source }))
+  const shelfGoalSources = onShelf(rackMode, shelfScope, goalSources, (goal) => goal.address)
   const shelfTopAddons = onShelf(rackMode, shelfScope, topAddons, addonKey)
   const shelfBotAddons = onShelf(rackMode, shelfScope, botAddons, addonKey)
   const shelfTools = onShelf(rackMode, shelfScope, filteredTools, (t) => moduleAddrKey({ kind: 'tool', name: t.toolName }))
@@ -2643,7 +2667,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const shelfGroups = onShelf(rackMode, shelfScope, groups, (g) => moduleAddrKey({ kind: 'group', id: g.id }))
   const shelfKeepers = onShelf(rackMode, shelfScope, directKeepers, (k) => moduleAddrKey({ kind: 'keeper', name: k.name }))
   const unusedCard = (keys: readonly string[]) => (unusedOnShelf(rackMode, shelfScope, keys) ? 'true' : 'false')
-  const domainOnShelf = showDomain && shelfSources.length > 0
+  const domainOnShelf = showDomain && (shelfSources.length > 0 || shelfGoalSources.length > 0)
   // In 편집 the tools card stays when no tool matches the search, to say so.
   const toolsOnShelf = showTools && (!viewing || shelfTools.length > 0)
   const renderKeepers =
@@ -3004,7 +3028,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const renderDomainStrip = () => {
     const stripKey = 'domain'
     const isExpanded = expandedStrips.has(stripKey)
-    const domainKeys = shelfSources.map((d) => `domain:${d.source}`)
+    const goalOptions = shelfGoalSources.filter((source) => source.offered)
+    const selected = goalOptions.find((source) => source.address === selectedGoalSource) ?? goalOptions[0]
+    const domainKeys = [...shelfSources.map((d) => `domain:${d.source}`), ...shelfGoalSources.map((s) => s.address)]
     const allPorts: BayPort[] = []
     for (const dom of shelfSources) {
       const key = `domain:${dom.source}`
@@ -3017,6 +3043,13 @@ export function PatchbayRack(props: PatchbayRackProps) {
           wired: wiredJacks.has(jack),
           dir: 'out',
         })
+      }
+    }
+    for (const source of shelfGoalSources) {
+      for (const jack of source.jacks) {
+        const wired = wiredJacks.has(jack)
+        if (!wired && (viewing || source !== selected) && jack !== armedOutJack) continue
+        allPorts.push({ jack, label: shortJackLabel(jack), tone: 'orange', wired, dir: 'out' })
       }
     }
     const { visible, hiddenCount } = filterBayPorts(
@@ -3050,6 +3083,24 @@ export function PatchbayRack(props: PatchbayRackProps) {
             `}
           </div>
           <h3 className="pb-strip-title">${DOMAIN_CARD_TITLE}</h3>
+          ${!viewing && goalOptions.length > 1 && html`
+            <label>목표 신호원
+              <select
+                className="pb-select"
+                value=${selected?.address}
+                onChange=${(ev: SyntheticEvent<HTMLSelectElement>) => {
+                  setSelectedGoalSource(ev.currentTarget.value)
+                  setExpandedStrips((prev) => new Set(prev).add(stripKey))
+                }}
+              >
+                ${goalOptions.map(({ address, id }) => {
+                  const title = id === null ? undefined : goalTitleById.get(id)
+                  const name = title && title !== id ? `${title} (${id})` : id ?? '모든 목표'
+                  return html`<option key=${address} value=${address}>${name}</option>`
+                })}
+              </select>
+            </label>
+          `}
           <p className="pb-strip-sub">
             ${wiredCount > 0 ? `연결 ${wiredCount}개` : '작업 · 검증 · 산출물'}
           </p>
@@ -3065,9 +3116,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
     const key = `addon:${addon.runId}/${addon.installationId}`
     const isExpanded = expandedStrips.has(key)
 
+    const inputActions = addon.actions.filter((name) => addon.inPorts.includes(`act:${name}`))
     const allIn: BayPort[] = [
       { jack: `${key}.in.refresh`, label: '새로고침', tone: 'blue', wired: wiredJacks.has(`${key}.in.refresh`), dir: 'in' },
-      ...addon.actions.map((act) => ({
+      ...inputActions.map((act) => ({
         jack: `${key}.in.act:${act}`,
         label: `실행: ${act}`,
         tone: 'blue' as const,
@@ -3129,7 +3181,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
         </div>
         <h3 className="pb-strip-title">${addon.installationId}</h3>
         <p className="pb-strip-sub">${addon.runId}</p>
-        ${addon.actions.length > 0 && !props.isAdmin && html`
+        ${inputActions.length > 0 && !props.isAdmin && html`
           <span className="pb-subtle-note">액션 연결은 운영자 전용</span>
         `}
       </div>

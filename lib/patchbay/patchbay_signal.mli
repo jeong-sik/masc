@@ -95,6 +95,11 @@ type trigger_envelope = {
       upstream cause was observed. Business payload references stay separate. *)
 }
 
+val is_addon_action_terminal : trigger_envelope -> bool
+
+val is_native_terminal : trigger_envelope -> bool
+(** A native producer can retain this output until its downstream receivers acknowledge. *)
+
 type gate_condition =
   | Gate_const of bool
   | Gate_goal_phase_is of { goal_id : string; phase : goal_phase }
@@ -240,3 +245,6 @@ val validate_graph :
 val merge_causal_roots : causal_root list -> causal_root list
 (** One value per event id and revision, with the union of its visited edges.
     An unvisited copy never erases a path an existing copy already traversed. *)
+
+val derived_output_causes : parents:causal_root list -> event_id:string -> revision_digest:string -> causal_root list
+(** Preserve each input root and give the new output their combined cable visits. *)

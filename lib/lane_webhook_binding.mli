@@ -1,0 +1,71 @@
+(** Host-only authority and key resolution for explicitly declared connections.
+    Callers must resolve again before a later effect and compare [authority_revision]
+    with their durable receipt. Resolution never attaches or starts a worker. *)
+type identity = Lane_webhook_config.identity = Keeper of string | Installation
+type connection = private {
+  run_id : string;
+  installation_id : string;
+  binding_id : string;
+  identity : identity;
+  principal_fingerprint : string;
+  protocol : Lane_webhook_config.protocol;
+  timestamp_tolerance_seconds : int option;
+  authority_revision : string;
+  configuration_revision : string;
+}
+type inbound
+val inbound_connection : inbound -> connection
+val output_id : inbound -> string
+type outbound
+val outbound_connection : outbound -> connection
+val action_id : outbound -> string
+val destination : outbound -> string
+val identity_to_json : identity -> Yojson.Safe.t
+val signature_header : string
+
+type error = Configuration_unavailable | Binding_unavailable | Direction_mismatch
+  | Operator_authority_required | Owner_mismatch | Identity_unavailable
+  | Credential_unavailable | Invalid_signature | Authority_changed | Protocol_mismatch
+val error_to_string : error -> string
+val keeper_recipient_at_selection : string -> [ `Principal of string | `Unregistered | `Uncertain ]
+(** The currently registered immutable subject for freezing a private delivery.
+    A disabled owner's subject can remain bound while publication waits for
+    the separate active [keeper_subject] check. *)
+val keeper_subject : string -> (string, error) result
+(** Canonical authenticated Keeper principal fingerprint. Person ownership uses
+    immutable User_id/Keeper_id as well as the engine name. Inactive or unknown
+    Keepers cannot receive or use a retained-body read grant. *)
+val resolve_inbound : config:Workspace.config -> installation_id:string -> binding_id:string -> (inbound, error) result
+val resolve_outbound : config:Workspace.config -> installation_id:string -> binding_id:string -> (outbound, error) result
+val find_outbound : config:Workspace.config -> run_id:string -> installation_id:string -> action_id:string -> (outbound option, error) result
+(** [None] means a valid enabled installation has no webhook for this action.
+    Unreadable, ambiguous, disabled or foreign installations are errors. *)
+val provision : config:Workspace.config -> caller:Keeper_access.caller -> keeper:string ->
+  installation_id:string -> binding_id:string -> expected_source_revision:string -> key:string ->
+  (unit, Lane_webhook_grant.error) result
+(** The private owner explicitly provisions one operator-marked connection.
+    Refuses a different retained installation owner; does not attach a worker. *)
+val same_authority : connection -> connection -> (unit, error) result
+(** Includes installation/run, package and worker binding revision, connection
+    direction/port/destination/principal/key reference and authenticated owner. *)
+val verify_mac : inbound -> message:string -> mac:string -> bool
+(** Constant-time comparison with the raw HMAC-SHA256 digest (32 bytes). *)
+val mac : outbound -> message:string -> string
+(** Raw HMAC-SHA256 digest. Protocol adapters own authenticated framing. *)
+val authenticate : inbound -> body:string -> signature:string -> (unit, error) result
+(** [sha256=<64 lowercase hex>] over the exact raw request body. The consumer's
+    signed envelope must include its delivery ID; an unsigned ID is not identity. *)
+val sign : outbound -> body:string -> (string, error) result
+(** The same signature format. No key bytes are returned or serialized. *)
+
+module For_testing : sig
+  val read_secret : ownership_root:string -> path:string -> (string option, string) result
+  val resolve_inbound : declaration:Lane_addon_config.declaration ->
+    owner:(string option, string) result -> keeper_admitted:bool ->
+    read_secret:(ownership_root:string -> path:string -> (string option, string) result) ->
+    base_path:string -> binding_id:string -> (inbound, error) result
+  val resolve_outbound : declaration:Lane_addon_config.declaration ->
+    owner:(string option, string) result -> keeper_admitted:bool ->
+    read_secret:(ownership_root:string -> path:string -> (string option, string) result) ->
+    base_path:string -> binding_id:string -> (outbound, error) result
+end

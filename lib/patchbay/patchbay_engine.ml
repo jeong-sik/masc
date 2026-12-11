@@ -101,8 +101,13 @@ type dispatched_effect =
       cable_id : string;
     }
 
+type evidence_recipient = Public_input | Unregistered_recipient | Recipient of string
+
 type delivery_target =
-  | Keeper of { name : string; wake : Patchbay_first_class.wake_mode; also_via : cable_ref list; active_via : cable_ref list; due_at : float option }
+  | Keeper of {
+      name : string; wake : Patchbay_first_class.wake_mode; also_via : cable_ref list;
+      active_via : cable_ref list; due_at : float option; evidence_recipient : evidence_recipient;
+    }
   | Addon_refresh of { run_id : string; installation_id : string }
   | Addon_observation of { run_id : string; installation_id : string; instance_id : string }
   | Addon_act of {
@@ -132,7 +137,7 @@ type group_idle_check = {
   group : Patchbay_first_class.slug;
 }
 type source_owner = Owner_in_backlog | Owner_at_event of string option
-type source_order = Independent_source | Commits_task of int | Follows_task of int
+type source_order = Independent_source | Requested_addon_output | Commits_task of int | Follows_task of int
 type pending_source = {
   sequence : int;
   order : source_order;
@@ -268,7 +273,10 @@ type code_turn = {
 
 module Input_map = Map.Make (String)
 
+type terminal_source = { event : Patchbay_signal.trigger_envelope; routed_deliveries : int list option }
+
 type state = {
+  terminal_sources : terminal_source Code_map.t;
   code_turns : code_turn Code_map.t;
   code_sources : pending_code_source Code_map.t;
   sources : pending_source Delivery_map.t;
@@ -277,6 +285,8 @@ type state = {
   routed_task_sequence : int;
   inputs : Patchbay_frozen_input.t list Input_map.t;
   last_goal_event : Patchbay_signal.trigger_envelope option;
+  last_webhook_receipt : string option;
+  addon_observations : (int * string) Code_map.t;
   deliveries : pending_delivery Delivery_map.t;
   join_arrivals : (string * Patchbay_signal.trigger_envelope) list Join_map.t;
   sample_hold_digests : held_input Scoped_map.t;
@@ -289,6 +299,7 @@ type state = {
 
 let empty_state =
   {
+    terminal_sources = Code_map.empty;
     code_turns = Code_map.empty;
     code_sources = Code_map.empty;
     sources = Delivery_map.empty;
@@ -297,6 +308,8 @@ let empty_state =
     routed_task_sequence = 0;
     inputs = Input_map.empty;
     last_goal_event = None;
+    last_webhook_receipt = None;
+    addon_observations = Code_map.empty;
     deliveries = Delivery_map.empty;
     join_arrivals = Join_map.empty;
     sample_hold_digests = Scoped_map.empty;
@@ -434,6 +447,100 @@ let insert_source ?idle_check ?(required_measurements=[]) ?(required_board=[]) ?
 let enqueue_source ?required_measurements ?required_board ?order ?code_turn_ref st ~now ~owner env =
   insert_source ?required_measurements ?required_board ?order ?code_turn_ref st ~now ~owner env
 
+(* Live custody, removed only after the producer durably acknowledges emission.
+   Routing and the actual receiver obligations are committed in the same state. *)
+let retain_terminal_source st ~now (event : Patchbay_signal.trigger_envelope) =
+  let ( let* ) = Result.bind in
+  if not (Patchbay_signal.is_native_terminal event) then
+    Error "native terminal custody requires a confirmed native output"
+  else
+      (match Code_map.find_opt event.event_id st.terminal_sources with
+       | Some row when row.event = event -> Ok st
+       | Some _ -> Error "native terminal identity has different evidence"
+       | None ->
+           let queued = Delivery_map.bindings st.sources |> List.filter_map
+             (fun (_, (row:pending_source)) ->
+               if String.equal row.envelope.event_id event.event_id then Some row.envelope else None) in
+           let* next = match queued with
+             | [] -> Ok (enqueue_source st ~now ~owner:Owner_in_backlog event)
+             | [original] when original = event -> Ok st
+             | _ -> Error "native terminal identity conflicts with a queued source" in
+           Ok {next with terminal_sources=Code_map.add event.event_id {event;routed_deliveries=None} next.terminal_sources})
+
+let note_terminal_source_routed st ~(event : Patchbay_signal.trigger_envelope) ~(deliveries : pending_delivery list) =
+  match Code_map.find_opt event.event_id st.terminal_sources with
+  | Some row when row.event = event && row.routed_deliveries = None ->
+      let ids = List.map (fun (delivery:pending_delivery) -> delivery.id) deliveries in
+      {st with terminal_sources=Code_map.add event.event_id {row with routed_deliveries=Some ids} st.terminal_sources}
+  | Some _ | None -> st
+
+let terminal_source_deliveries st ~event_id =
+  match Code_map.find_opt event_id st.terminal_sources with
+  | None | Some {routed_deliveries=None;_} -> []
+  | Some {routed_deliveries=Some ids;_} -> List.filter_map (fun id -> Delivery_map.find_opt id st.deliveries) ids
+
+let terminal_source_ready st ~event_id =
+  match Code_map.find_opt event_id st.terminal_sources with
+  | Some {routed_deliveries=Some ids;_} -> List.for_all (fun id -> not (Delivery_map.mem id st.deliveries)) ids
+  | None | Some {routed_deliveries=None;_} -> false
+
+let ready_terminal_source st ~event_id =
+  match Code_map.find_opt event_id st.terminal_sources with
+  | Some row when terminal_source_ready st ~event_id -> Some row.event
+  | Some _ | None -> None
+
+let ready_terminal_sources ?delivery_id st =
+  Code_map.bindings st.terminal_sources |> List.filter_map (fun (event_id,row) ->
+    let belongs = match delivery_id,row.routed_deliveries with
+      | None,Some _ -> true
+      | Some id,Some ids -> List.mem id ids
+      | (None | Some _),None -> false in
+    if belongs && terminal_source_ready st ~event_id then Some row.event else None)
+
+let forget_terminal_source st ~event_id =
+  if terminal_source_ready st ~event_id then {st with terminal_sources=Code_map.remove event_id st.terminal_sources}
+  else st
+
+let valid_receipt_digest digest =
+  match Agent_core_sha256.consistent_of_hex_opt digest with
+  | Some value -> String.equal (Agent_core_sha256.to_hex value) digest
+  | None -> false
+
+let requested_output_envelope (event:Patchbay_signal.trigger_envelope) =
+  let open Patchbay_signal in
+  match event.fact with
+  | Addon_output_committed {output_id} ->
+      Result.is_ok (Patchbay_first_class.validate_out_jack {owner=event.source;port=Out_addon_output output_id})
+  | Tool_called _ | Tool_succeeded _ | Tool_failed _ | Turn_closed | Task_created | Task_submitted
+  | Task_transitioned _ | Goal_phase_changed _ | Goal_criterion_reviewed | Verification_verdict _
+  | Addon_action_completed _ | Group_all_idle | Patch_stalled | Barrier_released -> false
+
+let addon_observation_checkpoint st ~instance_id = Code_map.find_opt instance_id st.addon_observations
+
+let accept_addon_observation st ~instance_id ~previous ~sequence ~digest ~observed_at events =
+  let checkpoint = addon_observation_checkpoint st ~instance_id in
+  if String.trim instance_id="" || sequence <= 0 || not (valid_receipt_digest digest)
+     || not (Float.is_finite observed_at) || not (List.for_all requested_output_envelope events) then
+    Error "invalid requested Lane output checkpoint"
+  else match checkpoint with
+  | Some (n, _) when n > sequence -> Ok st
+  | Some (n, known) when n=sequence ->
+      if known=digest then Ok st else Error "a different requested Lane output occupies this sequence"
+  | None | Some _ ->
+      if Option.map fst checkpoint <> previous then Error "requested Lane output does not follow its accepted predecessor"
+      else
+        let next = List.fold_left (fun state event ->
+            enqueue_source ~order:Requested_addon_output state ~now:observed_at ~owner:Owner_in_backlog event) st events in
+        Ok {next with addon_observations=Code_map.add instance_id (sequence,digest) next.addon_observations}
+
+let accept_webhook_source state ~previous ~receipt ~observed_at event =
+  if not (valid_receipt_digest receipt) then Error "invalid webhook receipt digest"
+  else if state.last_webhook_receipt = Some receipt then Ok state
+  else if state.last_webhook_receipt <> previous then Error "webhook receipt does not follow the admitted predecessor"
+  else
+    let next = enqueue_source state ~now:observed_at ~owner:Owner_in_backlog event in
+    Ok {next with last_webhook_receipt=Some receipt}
+
 let idle_event_id check =
   let identity = `List [`String "group_all_idle"; `String check.close_id; `String check.keeper;
                          `String (Patchbay_first_class.slug_to_string check.group)] in
@@ -497,25 +604,26 @@ let settle_measurement st ((w : Patchbay_causes.Measurement.t),resolution) =
     end) st.sources in
   if !changed then {st with sources} else st
 
-let first_ready_source ?(except=[]) st =
+let first_ready_source ?(deferred=[]) st =
   (* A Task commit cannot overtake an earlier Task source even if that source
      is waiting on configuration or a witness. Independent inputs may pass it. *)
   let first_task = Delivery_map.to_seq st.sources |> Seq.find_map (fun (_, (source:pending_source)) ->
-    match source.order with Commits_task _ -> Some source.sequence | Independent_source | Follows_task _ -> None) in
+    match source.order with Commits_task _ -> Some source.sequence
+    | Independent_source | Requested_addon_output | Follows_task _ -> None) in
   st.sources |> Delivery_map.to_seq |> Seq.find_map (fun (_, (source:pending_source)) ->
-    if List.mem source.sequence except || Option.is_some source.idle_check
+    if List.mem source.sequence deferred || Option.is_some source.idle_check
        || source.required_board <> [] || source.required_measurements <> [] then None else match source.order with
-    | Independent_source -> Some source
+    | Independent_source | Requested_addon_output -> Some source
     | Commits_task _ when first_task = Some source.sequence -> Some source
     | Follows_task required when required <= st.routed_task_sequence -> Some source
     | Commits_task _ | Follows_task _ -> None)
 
-let take_source ?(except=[]) st sequence =
-  match first_ready_source ~except st with
+let take_source ?(deferred=[]) st sequence =
+  match first_ready_source ~deferred st with
   | Some first when first.sequence = sequence ->
       let routed_task_sequence = match first.order with
         | Commits_task revision -> revision
-        | Independent_source | Follows_task _ -> st.routed_task_sequence in
+        | Independent_source | Requested_addon_output | Follows_task _ -> st.routed_task_sequence in
       let code_turns =
         match first.code_turn_ref with
         | Some key when Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_turn_closed first.envelope.fact ->
@@ -596,13 +704,13 @@ let goal_replay st (event : Patchbay_signal.trigger_envelope) =
       if prior = event then Already_routed else Identity_conflict
   | Some _ | None -> New_event
 
-let stage_deliveries ?goal_event ~now ~due_for st effects =
+let stage_deliveries ?goal_event ?(recipient_for = fun _ -> Public_input) ~now ~due_for st effects =
   let make ~primary ~event target = Some (primary, event, target) in
   let cable patch_id cable_id = { ref_patch_id = patch_id; ref_cable_id = cable_id } in
   let command = function
     | Wake_keeper wake ->
         make ~primary:(cable_of_wake wake) ~event:wake.envelope
-          (Keeper { name = wake.keeper_name; wake = wake.wake; also_via = wake.also_via; active_via = wake.active_via; due_at = due_for wake })
+          (Keeper { name = wake.keeper_name; wake = wake.wake; also_via = wake.also_via; active_via = wake.active_via; due_at = due_for wake; evidence_recipient = recipient_for wake })
     | Trigger_addon_refresh r ->
         make ~primary:(cable r.patch_id r.cable_id) ~event:r.envelope
           (Addon_refresh { run_id = r.run_id; installation_id = r.installation_id })
@@ -648,7 +756,15 @@ let bind_refresh_instances st ~id instances =
           let row = { prior with id; target = Addon_observation { run_id; installation_id; instance_id }; status = Ready } in
           ({ st with deliveries = Delivery_map.add id row st.deliveries }, row :: rows))
         ({st with deliveries=Delivery_map.remove id st.deliveries}, []) (List.sort_uniq String.compare names)
-      |> fun (st, rows) -> (st, List.rev rows)
+      |> fun (st, rows) ->
+         let rows = List.rev rows in
+         let terminal_sources = Code_map.map (fun source ->
+           match source.routed_deliveries with
+           | Some ids when List.mem id ids ->
+               {source with routed_deliveries=Some (List.concat_map (fun existing ->
+                 if existing = id then List.map (fun (row:pending_delivery) -> row.id) rows else [existing]) ids)}
+           | None | Some _ -> source) st.terminal_sources in
+         ({st with terminal_sources}, rows)
   | Some { target = Keeper _ | Addon_act _ | Fusion _ | Addon_observation _; _ }, _
   | Some { target = Addon_refresh _; _ }, [] | None, _ -> st, []
 
@@ -2629,8 +2745,12 @@ let status_json = function
 let delivery_json (item : pending_delivery) =
   let target =
     match item.target with
-    | Keeper { name; wake; also_via; active_via; due_at } ->
-        [ "kind", `String "keeper"; "name", `String name;
+    | Keeper { name; wake; also_via; active_via; due_at; evidence_recipient } ->
+        let recipient = match evidence_recipient with
+          | Public_input -> []
+          | Unregistered_recipient -> ["evidence_recipient", `Assoc ["kind", `String "unregistered"]]
+          | Recipient fingerprint -> ["evidence_recipient", `Assoc ["kind", `String "keeper"; "fingerprint", `String fingerprint]] in
+        recipient @ [ "kind", `String "keeper"; "name", `String name;
           "wake", `String (Patchbay_first_class.wake_mode_to_string wake);
           "also_via", `List (List.map cable_ref_to_yojson also_via);
           "due_at", Option.fold ~none:`Null ~some:(fun t -> `Float t) due_at ] @ active_via_fields active_via
@@ -2674,7 +2794,21 @@ let delivery_of_json index json =
     let* kind = text "kind" in
     match kind with
     | "keeper" ->
-        let* () = exact [ "name"; "wake"; "due_at"; "also_via"; "active_via" ] in
+        let* () = exact [ "name"; "wake"; "due_at"; "also_via"; "active_via"; "evidence_recipient" ] in
+        let* evidence_recipient = match List.assoc_opt "evidence_recipient" t with
+          | None -> Ok Public_input
+          | Some raw ->
+              let ctx = ctx ^ ".evidence_recipient" in
+              let* fields = expect_json_assoc ~ctx raw in
+              let* kind = require_string ~ctx fields "kind" in
+              (match kind with
+               | "unregistered" ->
+                   let+ () = check_allowed_fields ~ctx ~allowed:["kind"] fields in Unregistered_recipient
+               | "keeper" ->
+                   let* () = check_allowed_fields ~ctx ~allowed:["kind";"fingerprint"] fields in
+                   let* digest = require_non_blank_string ~ctx fields "fingerprint" in
+                   if valid_receipt_digest digest then Ok (Recipient digest) else Error (ctx ^ ": invalid fingerprint")
+               | _ -> Error (ctx ^ ": unknown recipient kind")) in
         let* name = text "name" in
         let* wake = text "wake" in
         let* wake = Option.to_result ~none:(ctx ^ ": unknown wake mode") (Patchbay_first_class.wake_mode_of_string wake) in
@@ -2686,8 +2820,8 @@ let delivery_of_json index json =
           else Error (ctx ^ ": repeated cable") in
         let* due_at = require_float_opt ~ctx t "due_at" in
         (match wake, due_at with
-         | Patchbay_first_class.Wake_carry, None -> Ok (Keeper { name; wake; also_via; active_via; due_at })
-         | (Wake_now | Wake_at_tick), Some t when Float.is_finite t -> Ok (Keeper { name; wake; also_via; active_via; due_at })
+         | Patchbay_first_class.Wake_carry, None -> Ok (Keeper { name; wake; also_via; active_via; due_at; evidence_recipient })
+         | (Wake_now | Wake_at_tick), Some t when Float.is_finite t -> Ok (Keeper { name; wake; also_via; active_via; due_at; evidence_recipient })
          | (Wake_now | Wake_at_tick | Wake_carry), _ -> Error (ctx ^ ": due_at does not match the wake mode"))
     | "addon_refresh" ->
         let* () = exact [ "run_id"; "installation_id" ] in
@@ -2742,6 +2876,7 @@ let source_to_yojson (source:pending_source) =
     | Owner_at_event name -> `Assoc [ "kind", `String "at_event";
         "name", Option.fold ~none:`Null ~some:(fun name -> `String name) name ] in
   let order = match source.order with
+    | Requested_addon_output -> `Assoc ["kind", `String "requested_addon_output"]
     | Independent_source -> `Assoc ["kind", `String "independent"]
     | Commits_task revision -> `Assoc ["kind", `String "commits_task"; "revision", `Int revision]
     | Follows_task revision -> `Assoc ["kind", `String "follows_task"; "revision", `Int revision] in
@@ -2770,6 +2905,7 @@ let source_of_yojson i raw =
     let* fields = expect_json_assoc ~ctx raw_order in
     let* kind = require_string ~ctx fields "kind" in
     match kind with
+    | "requested_addon_output" -> let+ () = check_allowed_fields ~ctx ~allowed:["kind"] fields in Requested_addon_output
     | "independent" -> let+ () = check_allowed_fields ~ctx ~allowed:["kind"] fields in Independent_source
     | "commits_task" | "follows_task" ->
         let* () = check_allowed_fields ~ctx ~allowed:["kind";"revision"] fields in
@@ -2793,6 +2929,8 @@ let source_of_yojson i raw =
     | value -> Error (ctx ^ ": unknown kind " ^ value) in
   let* raw = require_field ~ctx fields "envelope" in
   let* envelope = envelope_of_yojson ~ctx:(ctx ^ ".envelope") raw in
+  let* () = if order<>Requested_addon_output || requested_output_envelope envelope then Ok ()
+    else Error (ctx ^ ": requested Add-on output has another source or fact") in
   let* raw_check = require_field ~ctx fields "idle_check" in
   let+ idle_check = match raw_check with
     | `Null -> Ok None
@@ -2809,6 +2947,32 @@ let source_of_yojson i raw =
          String.equal envelope.event_id (idle_event_id check) then Ok (Some check)
       else Error (ctx ^ ": idle check does not match its original group and event") in
   { sequence; order; required_measurements; required_board; code_turn_ref; idle_check; observed_at; owner; envelope }
+
+let terminal_source_to_yojson (_, row) =
+  `Assoc ["event",envelope_to_yojson row.event;
+    "deliveries",Option.fold ~none:`Null ~some:(fun ids -> `List (List.map (fun id -> `Int id) ids)) row.routed_deliveries]
+
+let read_terminal_sources ~ctx ~accept rows =
+  List.fold_left (fun result raw ->
+    let* entries = result in
+    let* fields = expect_json_assoc ~ctx raw in
+    let* () = check_allowed_fields ~ctx ~allowed:["event";"deliveries"] fields in
+    let* raw = require_field ~ctx fields "event" in
+    let* event = envelope_of_yojson ~ctx:(ctx ^ ".event") raw in
+    let* () = if accept event then Ok ()
+      else Error (ctx ^ ": unexpected source") in
+    let* raw = require_field ~ctx fields "deliveries" in
+    let* routed_deliveries = match raw with
+      | `Null -> Ok None
+      | `List rows ->
+          let* ids = List.fold_left (fun result raw ->
+            let* ids = result in
+            match raw with `Int id when id > 0 && not (List.mem id ids) -> Ok (id::ids)
+            | _ -> Error (ctx ^ ": invalid or repeated delivery")) (Ok []) rows in
+          Ok (Some (List.rev ids))
+      | _ -> Error (ctx ^ ": invalid deliveries") in
+    if Code_map.mem event.event_id entries then Error (ctx ^ ": repeated event")
+    else Ok (Code_map.add event.event_id {event;routed_deliveries} entries)) (Ok Code_map.empty) rows
 
 let code_turn_to_yojson (key, turn) =
   `Assoc ["turn_ref", `String key; "close_routed", `Bool turn.close_routed;
@@ -2925,7 +3089,16 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
                ("items", `List (List.map inbox_item_to_yojson items));
              ])
   in
-  `Assoc
+  let webhook = match st.last_webhook_receipt with
+    | None -> []
+    | Some digest -> ["last_webhook_receipt", `String digest] in
+  let action_terminals = match Code_map.bindings st.terminal_sources with
+    | [] -> []
+    | rows -> ["addon_terminal_sources", `List (List.map terminal_source_to_yojson rows)] in
+  let observations = if Code_map.is_empty st.addon_observations then [] else
+    ["addon_observations", `List (Code_map.bindings st.addon_observations |> List.map (fun (id,(seq,digest)) ->
+       `Assoc ["instance",`String id;"sequence",`Int seq;"digest",`String digest]))] in
+  `Assoc (observations @ webhook @ action_terminals @
     [
       ("version", `Int state_version);
       ("next_seq", `Int st.next_seq);
@@ -2947,7 +3120,7 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
       ("cable_activity", `List activity);
       ("group_rr_cursor", `List cursors);
       ("group_inboxes", `List inboxes);
-    ]
+    ])
 
 let state_of_yojson j =
   let ctx = "patchbay_state" in
@@ -2973,8 +3146,11 @@ let state_of_yojson j =
           "pending_sources";
           "code_sources";
           "code_turns";
+          "addon_terminal_sources";
           "goal_inputs";
           "last_goal_event";
+          "last_webhook_receipt";
+          "addon_observations";
           "pending_deliveries";
           "join_arrivals";
           "sample_hold_digests";
@@ -2985,6 +3161,32 @@ let state_of_yojson j =
         ]
       fields
   in
+  let* addon_observations = match List.assoc_opt "addon_observations" fields with
+    | None -> Ok Code_map.empty
+    | Some (`List (_::_ as rows)) ->
+        List.fold_left (fun result row ->
+          let* known = result in
+          let* f = expect_json_assoc ~ctx:"addon_observations" row in
+          let* () = check_allowed_fields ~ctx ~allowed:["instance";"sequence";"digest"] f in
+          let* instance = require_non_blank_string ~ctx f "instance" in
+          let* sequence = require_int ~ctx f "sequence" in
+          let* digest = require_non_blank_string ~ctx f "digest" in
+          if sequence <= 0 || not (valid_receipt_digest digest) || Code_map.mem instance known
+          then Error "invalid or repeated Lane output checkpoint"
+          else Ok (Code_map.add instance (sequence,digest) known)) (Ok Code_map.empty) rows
+    | Some _ -> Error "addon_observations requires nonempty checkpoints" in
+  let* last_webhook_receipt =
+    match List.assoc_opt "last_webhook_receipt" fields with
+    | None -> Ok None
+    | Some value ->
+        let* digest = expect_json_string ~ctx:"last_webhook_receipt" value in
+        if valid_receipt_digest digest then Ok (Some digest)
+        else Error "last_webhook_receipt: invalid receipt digest" in
+  let* terminal_sources = match List.assoc_opt "addon_terminal_sources" fields with
+    | None -> Ok Code_map.empty
+    | Some (`List rows) ->
+        read_terminal_sources ~ctx:"addon_terminal_sources" ~accept:Patchbay_signal.is_addon_action_terminal rows
+    | Some _ -> Error "addon_terminal_sources: expected a list" in
   let* raw_turns = require_list ~ctx fields "code_turns" in
   let* code_turns = read_code_turns raw_turns in
   let* raw_closures = require_list ~ctx fields "code_sources" in
@@ -3105,12 +3307,21 @@ let state_of_yojson j =
       ~keep_value:(fun _ -> true)
       cursors
   in
-  let+ group_inboxes =
+  let* group_inboxes =
     build_unique_group_map ~section:"group_inboxes"
       ~keep_value:(fun items -> items <> [])
       inboxes
   in
-  {
+  let* () = Code_map.fold (fun _ row result ->
+    let* () = result in
+    let queued = Delivery_map.bindings sources |> List.filter (fun (_, (source:pending_source)) ->
+      source.envelope.event_id = row.event.event_id) in
+    match row.routed_deliveries,queued with
+    | None,[_,source] when source.envelope = row.event -> Ok ()
+    | Some ids,[] when List.for_all (fun id -> id < next_seq) ids -> Ok ()
+    | _ -> Error "terminal_sources: custody does not match its queued source or allocated deliveries") terminal_sources (Ok ()) in
+  Ok {
+    terminal_sources;
     code_turns;
     code_sources;
     sources;
@@ -3119,6 +3330,7 @@ let state_of_yojson j =
     task_outputs;
     inputs;
     last_goal_event;
+    last_webhook_receipt; addon_observations;
     deliveries;
     join_arrivals;
     sample_hold_digests;

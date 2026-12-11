@@ -1,6 +1,6 @@
 name = "masc_lane_evidence"
 description = """
-Freeze selected Lane observations and original evidence.
+Freeze selected Lane observations, or read a signed webhook using its event ID.
 
 Evidence remains contextual material, never mandatory instructions or an approval gate. Preservation, delivery, consumption and actual action are distinct outcomes."""
 defer_loading = true
@@ -8,15 +8,13 @@ defer_loading = true
 [[params]]
 name = "instance_id"
 type = "string"
-required = true
-description = "Exact source Add-on instance."
+description = "Supply the exact source Add-on instance together with row_ids to preserve a selection."
 
 [[params]]
 name = "row_ids"
 type = "array"
 items = { type = "string" }
-required = true
-description = "Exact selected observation IDs owned by this instance."
+description = "Supply these selected observation IDs together with their exact instance_id."
 
 [[params]]
 name = "keeper_name"
@@ -32,3 +30,8 @@ description = "Explicitly share the preserved evidence reference in the workspac
 name = "request_id"
 type = "string"
 description = "Required for broadcast=true. Generate one unique ID per deliberate send and reuse that ID only to reconcile/retry the same unanswered send. A new deliberate send, even of the same rows, uses a new ID."
+
+[[params]]
+name = "webhook_event_id"
+type = "string"
+description = "Read an original signed webhook delivered to this Keeper. Supply this field alone using the event ID in the cable receipt."

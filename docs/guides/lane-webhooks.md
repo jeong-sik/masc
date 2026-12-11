@@ -1,0 +1,209 @@
+# Connect a webhook to Patchbay
+
+The Webhook Lane gives a patch two jacks. A signed incoming event rings
+`out.received`. A cable into `in.act:send` sends the source event and its
+typed references to an HTTPS receiver. The installation selects the two keys,
+ports and receiver address.
+
+## Install the Webhook Lane
+
+Install the packaged worker on a host running MASC with the webhook routes,
+Python 3 and `masc-native-addon-launcher`. From the source checkout, copy the
+worker and its shared protocol into the workspace package catalog.
+
+```sh
+WEBHOOK_BASE=/absolute/path/to/workspace
+WEBHOOK_PACKAGE="$WEBHOOK_BASE/.masc/packages/webhook-0.1.0"
+install -d -m 700 "$WEBHOOK_PACKAGE"
+install -m 600 addons/webhook/lane.toml addons/webhook/server.py addons/protocol.py "$WEBHOOK_PACKAGE/"
+```
+
+As the workspace operator, save this declaration under
+`<resolved-config-root>/lane-addons/webhook.toml`, or use the Lane declaration
+editor. Replace the destination with your receiver. The example manifest path
+uses the default configuration root. Use the installed manifest's absolute
+path when the configuration root lives elsewhere.
+
+```toml
+id = "webhook"
+run_id = "webhook-demo"
+manifest_path = "../../packages/webhook-0.1.0/lane.toml"
+operator_authority = true
+
+[[webhooks]]
+id = "incoming"
+direction = "inbound"
+protocol = "masc_v1"
+identity = { kind = "installation" }
+output_id = "received"
+secret_name = "signing"
+
+[[webhooks]]
+id = "outgoing"
+direction = "outbound"
+protocol = "masc_v1"
+identity = { kind = "installation" }
+action_id = "send"
+destination = "https://receiver.example/events"
+secret_name = "signing"
+
+[binding]
+sources = []
+```
+
+In Lane Add-ons, check that the installation `webhook` is attached to run
+`webhook-demo` at the applied revision. A running installation and its declared
+bindings identify the jacks in Patchbay.
+
+## Credentials and identities
+
+For installation identity, copy the exact keys agreed with the sender and
+receiver into their separate private directories. The host reads each key
+from its owner-only, single-link file.
+
+```sh
+WEBHOOK_KEYS="$WEBHOOK_BASE/.masc/secrets/lane-webhooks/webhook"
+install -d -m 700 "$WEBHOOK_KEYS/incoming" "$WEBHOOK_KEYS/outgoing"
+install -m 600 /secure/path/incoming-key "$WEBHOOK_KEYS/incoming/signing"
+install -m 600 /secure/path/outgoing-key "$WEBHOOK_KEYS/outgoing/signing"
+```
+
+For `masc_v1`, every file byte, including any final newline, is part of the
+HMAC key. Keep keys on the host and share each one only with its peer.
+
+### Give a Keeper its own connection
+
+Use the same Keeper identity on every binding of that installation. The
+bundled package supports personal connections with `sources = []`.
+
+```toml
+identity = { kind = "keeper", keeper = "builder" }
+```
+
+The operator first saves the declaration and obtains its source revision from
+the Lane declaration editor. The owner of `builder` then provisions each
+binding using an authenticated session with private mutation access to that
+Keeper. Browser sessions include their normal CSRF header.
+
+```http
+POST /api/v1/keepers/builder/webhook-credentials
+Content-Type: application/json
+
+{"installation_id":"webhook","binding_id":"incoming","expected_source_revision":"<source-revision>","key":"<agreed-signing-key>"}
+```
+
+Repeat for `outgoing` with its own key. For a personal `masc_v1` connection,
+agree on the exact UTF-8 text of the key. For `standard_v1`, use the
+`whsec_` serialization described below. HTTP 200 with `state="provisioned"`
+acknowledges the private write. Confirm that Lane Add-ons has applied
+the installation before sending an event.
+
+Each approval binds the connection and key to the authenticated owner and
+immutable Keeper ID. A replacement Keeper with the same name supplies a new
+grant. If the operator changes the endpoint, port, protocol or worker
+configuration, the owner supplies the new declaration revision and approves
+the changed connection.
+
+## Two cables
+
+In the Patchbay rack, select the Webhook Add-on’s `received` output, then
+the recipient Keeper’s inbox. For outbound delivery, select the Task
+submission output, then the installation’s `send` action and save the patch.
+Connecting an action requires operator authority.
+
+The same connections can be saved under `<resolved-config-root>/patches/`
+as TOML. Replace `receiver` with the Keeper that should wake.
+
+```toml
+[patch]
+name = "Webhook input and task delivery"
+enabled = true
+operator_authority = true
+
+[[cables]]
+id = "incoming-to-keeper"
+from = "addon:webhook-demo/webhook.out.received"
+to = "keeper:receiver.in.inbox"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "submitted-to-webhook"
+from = "domain:tasks.out.task_submitted"
+to = "addon:webhook-demo/webhook.in.act:send"
+when = "any"
+exclude_actor = false
+```
+
+The same action can receive a Goal event. For example, wire
+`goal:release.out.criterion_reviewed` to
+`addon:webhook-demo/webhook.in.act:send` to send a review of Goal `release`.
+The outgoing request includes the original event ID, revision, typed references
+and the originating patch and cable.
+
+## Receive and read an event
+
+Send a POST with `Content-Type: application/json` to
+`/api/v1/lane-webhooks/webhook/incoming`. For `masc_v1`, give the sender's
+stable occurrence ID and its payload in the JSON body.
+
+```json
+{"delivery_id":"sender-event-42","payload":{"status":"ready"}}
+```
+
+Set `X-MASC-Signature` to `sha256=` followed by the lowercase hex HMAC-SHA256
+of the exact transmitted bytes. A new event returns HTTP 202 with
+`{"event_id":"webhook:<sha256>","state":"retained"}`. A retry with the same
+signed ID, original body, identity and output returns `already_retained`.
+Reusing the ID for different content returns 409. A successful retry keeps the
+original receipt and cable choice across key rotation. HTTP 202 confirms durable
+receipt. The Keeper schedule or carry records the next handoff.
+
+The receiving Keeper can pass `webhook_event_id` from its cable receipt to
+`masc_lane_evidence`. Authenticated HTTP readers can use
+`GET /api/v1/lane-webhook-receipts/<event_id>` for the origin, body digest and
+decoded payload. Append `/body` for the original signed bytes. Access follows
+the installation or personal owner and the concrete wired recipients.
+
+## Standard Webhooks
+
+Select `protocol = "standard_v1"` for peers sending UTF-8 JSON with symmetric
+Standard Webhooks signatures. The signed `webhook-id` identifies the event even
+when an intermediary adds its own HTTP idempotency header.
+For ingress, set a positive `timestamp_tolerance_seconds` to match the sender's
+clock agreement. Use `whsec_` followed by canonical Base64 of a 24–64 byte
+key. The adapter accepts one trailing newline in a key file. It verifies
+`webhook-id`, `webhook-timestamp` and the exact body against
+`webhook-signature`. Configure the timestamp tolerance only on Standard
+inbound connections. [Standard Webhooks specification](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md)
+
+## Outgoing delivery and recovery
+
+The receiver gets the Lane request ID as both its signed delivery ID and
+`Idempotency-Key`. An HTTP 2xx response records `Confirmed`. A known refusal
+before sending records `Failed_before_effect`. A non-2xx response or an
+interrupted HTTP exchange after dispatch records `Outcome_unknown`. Reconcile
+that request ID with the receiver before issuing a fresh operation. The host
+can resume a queued request against its original authority. Changing the
+endpoint, port, identity or key invalidates a pending send bound to the old
+connection. The ordinary worker's direct `send` has no host-granted transport.
+
+To wake a Keeper after the remote service acknowledges a send, connect
+`addon:webhook-demo/webhook.out.action_completed:send` to that Keeper's
+inbox. The completion carries the original input through the return cable.
+A Keeper that closes its turn without new work can stay idle. A fresh Task
+can use the same cable and reach the same Keeper again.
+
+## Connect another plugin
+
+Give the plugin's manifest a named output or exported action and bind those
+names in its own installation declaration. For example, an output
+`incident` and an action `publish` on installation `monitor` in run `ops`
+become `addon:ops/monitor.out.incident` and `addon:ops/monitor.in.act:publish`.
+Set `output_id = "incident"` and `action_id = "publish"` on the corresponding
+bindings. The authenticated host owns the bound input. Ordinary worker
+observations continue to publish the plugin's other outputs.
+
+The package and a complete declaration are available in the repository.
+[Webhook package](../../addons/webhook/README.md) · [Lane declaration](../../docs/examples/lane-addons/webhook.toml)

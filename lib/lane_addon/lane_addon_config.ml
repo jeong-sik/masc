@@ -13,6 +13,7 @@ type declaration = {
   manifest_path : string;
   package : Lane_addon_types.package;
   binding : Yojson.Safe.t;
+  webhooks : Lane_webhook_config.t list;
   revision : string;
   source_revision : string;
   source_path : string;
@@ -170,7 +171,7 @@ let authority_of_fields fields = match List.assoc_opt "operator_authority" field
 
 let decode ~packages ~manifest_scope ~source_path ~source_revision ~id fields =
   let allowed = ["id"; "enabled"; "run_id"; "package"; "manifest_path"; "binding"; "tool_hooks"; "exact_outputs";
-    "max_exact_in_flight"; "operator_authority"] in
+    "max_exact_in_flight"; "operator_authority"; "webhooks"] in
   let* () = match List.find_opt (fun (key, _) -> not (List.mem key allowed)) fields with
     | None -> Ok () | Some (key, _) -> Error ("unknown declaration field: " ^ key) in
   let* enabled = match List.assoc_opt "enabled" fields with
@@ -252,6 +253,11 @@ let decode ~packages ~manifest_scope ~source_path ~source_revision ~id fields =
     | None -> Ok ()
     | Some schema -> Lane_addon_action.validate_value ~schema ~name:"lane binding" binding |> Result.map (fun _ -> ()) in
   let* () = Browser_ego_installation.validate package.worker_service binding in
+  let* webhooks = match List.assoc_opt "webhooks" fields with
+    | None -> Ok []
+    | Some raw -> let* json = json_of_toml ~path:"webhooks" raw in Lane_webhook_config.parse json in
+  let* () = Lane_webhook_config.validate_ports ~run_id ~installation_id:id ~outputs:package.outputs
+      ~action_ids:(Option.to_list package.action_tool @ package.exported_tools) webhooks in
   let manifest_path = Unix.realpath manifest_path in
   (* This revision names worker inputs. Desired activity is separate, so an
      accepting deployment does not replace unchanged workers and on/off does
@@ -266,7 +272,7 @@ let decode ~packages ~manifest_scope ~source_path ~source_revision ~id fields =
   in
   let revision = Agent_core_sha256.(to_hex (digest_string canonical)) in
   Ok { id; enabled; run_id; package_source; manifest_path; package; binding; revision; source_revision; source_path;
-       max_exact_in_flight; authority }
+       max_exact_in_flight; authority; webhooks }
 
 let parse_declaration ~packages ~manifest_scope ~source_path bytes =
   let failure ?id kind message = Error { source_path; id; kind; message } in

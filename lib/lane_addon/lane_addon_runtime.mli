@@ -94,6 +94,24 @@ val dispatch : ?caller:string -> ?access:Lane_addon_sources.access ->
   config:Workspace.config -> operation:operation -> Yojson.Safe.t ->
   (Yojson.Safe.t, error) result
 (** [caller] is provenance. An omitted [access] is [Unauthenticated]. *)
+type patchbay_host_action = {
+  identity : Lane_webhook_config.identity;
+  configuration_revision : string;
+  retained_input : Yojson.Safe.t;
+  perform : max_reply_bytes:int -> Lane_addon_action.package_result * string;
+}
+val patchbay_action_requester : string
+val dispatch_patchbay_act :
+  config:Workspace.config -> run_id:string -> installation_id:string ->
+  action_id:string -> prepare_host:(unit -> (patchbay_host_action, error) result) ->
+  Yojson.Safe.t ->
+  (Yojson.Safe.t, error) result
+(** Only the engine's typed Act ingress can queue a host action. Its selected
+    installation must own the named live incarnation. A live declaration
+    selects its exact host ports. [prepare_host] reauthorizes that selection.
+    Its typed input and authority are written to the same Lane receipt before
+    [perform] can run. Other actions use the package's original schema. A stopped incarnation is recovered by {!retained_action}. *)
+
 val notify_activity : config:Workspace.config -> activity:Lane_addon_sources.activity -> unit
 val notify_fusion_run : run_id:string -> unit
 (** Capture hints for exact-run bindings against the process-wide Fusion registry.
@@ -123,6 +141,17 @@ val installation_keeper_owner
     Returns [Ok None] when the installation is shared, operator-only, or not yet
     attached; returns [Error] when bindings are unreadable or name conflicting
     Keeper owners. *)
+
+val installation_keeper_owner_for_provision : config:Workspace.config -> installation_id:string -> (string option, string) result
+(** Reconciles current ownership with retained ownership before a personal
+    connection grant. A pending declaration cannot conceal another retained owner. *)
+
+val installation_keeper_owner_at_revision : config:Workspace.config ->
+  installation_id:string -> run_id:string -> configuration_revision:string ->
+  (string option, string) result
+(** Current non-detached installation only, at the exact applied declaration
+    revision and run. [None] is its shared/operator identity; absence, stale
+    revision, unreadable ownership and conflicting instances are errors. *)
 
 val register_tool_change_handler : (unit -> unit) -> unit
 (** Server notification bridge. Callbacks signal clients to refresh their
@@ -681,6 +710,12 @@ val scheduled_act :
     the same request id under any instance the declaration owned is returned
     instead, after the read writes its terminal when no live worker owns it. *)
 
+val install_output_request_observer :
+  committed:(base_path:string -> instance_id:string -> unit) ->
+  accepted:(base_path:string -> instance_id:string -> sequence:int -> bool) -> unit
+val acknowledge_output_requests : config:Workspace.config -> instance_id:string -> through:int -> unit
+val offer_observation_with_causes : config:Workspace.config -> instance_id:string -> request_id:string ->
+  input_causes:Patchbay_causes.causal_root list option -> (Lane_addon_observation_request.entry,string) result
 val offer_named_observation : config:Workspace.config -> instance_id:string -> request_id:string ->
   (Lane_addon_observation_request.entry, string) result
 (** Operator-cabled observation. Repeated offers address the same native receipt.
@@ -778,6 +813,7 @@ module For_testing : sig
   val machine_live_changed : previous:Yojson.Safe.t option -> current:Yojson.Safe.t -> bool
   val with_inventory_change_observer :
     (base_path:string -> inventory_change -> unit) -> (unit -> 'a) -> 'a
+  val with_output_request_observer : (base_path:string -> instance_id:string -> unit) -> (unit -> 'a) -> 'a
   val with_action_settled_observer :
     (base_path:string -> instance_id:string -> request_id:string -> requester:string -> unit) ->
     (unit -> 'a) -> 'a

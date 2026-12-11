@@ -1,0 +1,26 @@
+# Repository example. When installed under .masc/config/lane-addons/, use
+# ../../packages/webhook-0.1.0/lane.toml or an absolute installed manifest path.
+id = "webhook"
+run_id = "webhook-demo"
+manifest_path = "../../../addons/webhook/lane.toml"
+operator_authority = true
+
+[[webhooks]]
+id = "incoming"
+direction = "inbound"
+protocol = "masc_v1"
+identity = { kind = "installation" }
+output_id = "received"
+secret_name = "signing"
+
+[[webhooks]]
+id = "outgoing"
+direction = "outbound"
+protocol = "masc_v1"
+identity = { kind = "installation" }
+action_id = "send"
+destination = "https://receiver.example/events"
+secret_name = "signing"
+
+[binding]
+sources = []

@@ -99,7 +99,7 @@ let addons_the_patch_expects (doc : Toml.patch_doc) :
                else None)
              cables
          in
-         { Patchbay_jack_rings.run_id; installation_id; outputs; acts = true })
+         { Patchbay_jack_rings.run_id; installation_id; outputs; actions = Package_actions })
 
 let test_every_cable_starts_from_a_jack_something_rings dir () =
   let docs = List.map (fun name -> (name, parse_patch dir name)) (patch_names dir) in

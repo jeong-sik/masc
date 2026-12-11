@@ -312,6 +312,8 @@ type addon_port_view = {
       text the package catalog lists. [None] when the package writes none. *)
   outputs : string list;
   actions : string list;
+  input_actions : string list;
+  (** The actions used by both individual input jacks and card docking. *)
   addon_in_ports : string list;
   addon_out_ports : string list;
   addon_out_jacks : out_jack_view list;
@@ -333,6 +335,9 @@ type goal_throughput_view = {
 let engine_refusal_name : Patchbay_runtime.emit_refusal -> string = function
   | Patchbay_runtime.Routing_inputs_unavailable -> "ROUTING_INPUTS_UNAVAILABLE"
   | Patchbay_runtime.Task_input_unavailable -> "TASK_INPUT_UNAVAILABLE"
+  | Patchbay_runtime.Terminal_routes_unavailable -> "TERMINAL_ROUTES_UNAVAILABLE"
+  | Patchbay_runtime.Addon_output_unavailable -> "ADDON_OUTPUT_UNAVAILABLE"
+  | Patchbay_runtime.Webhook_input_unavailable -> "WEBHOOK_INPUT_UNAVAILABLE"
   | Patchbay_runtime.State_lock_failed -> "STATE_LOCK_FAILED"
   | Patchbay_runtime.State_unreadable -> "STATE_UNREADABLE"
   | Patchbay_runtime.State_malformed -> "STATE_MALFORMED"
@@ -1225,8 +1230,8 @@ let visible_declarations ~(access : Lane_addon_sources.access) declarations =
    declaration. A disabled one has no worker and refuses its actions, so its
    jacks do not ring. Narrowing to the reader keeps a draft from asking
    whether an add-on it cannot see is installed. [outputs] are its
-   [announced_outputs]; [acts] is whether the package names an action tool,
-   without which every act is refused. *)
+   [announced_outputs]. A package action tool accepts actions directly. A
+   plugin without that tool can hand its declared webhook ports to the host. *)
 let installed_addons (Visible declarations) :
     Patchbay_jack_rings.installed_addon list =
   declarations
@@ -1237,7 +1242,9 @@ let installed_addons (Visible declarations) :
                Patchbay_jack_rings.run_id = decl.run_id;
                installation_id = decl.id;
                outputs = announced_outputs decl;
-               acts = Option.is_some decl.package.action_tool;
+               actions = (match decl.package.action_tool with
+                 | Some _ -> Patchbay_jack_rings.Package_actions
+                 | None -> Webhook_actions (Lane_webhook_config.outbound_action_ids decl.webhooks));
              }
          else None)
 
@@ -1259,12 +1266,15 @@ let addon_port_views ~rings (Visible declarations) : addon_port_view list =
            Patchbay_first_class.Mod_addon
              { run_id = decl.run_id; installation_id = decl.id }
          in
+         let input_actions = match decl.package.action_tool with
+           | Some _ -> actions
+           | None -> jack_names (Lane_webhook_config.outbound_action_ids decl.webhooks) in
          let addon_in_ports =
            List.filter_map (offered_in_jack owner)
              (Patchbay_first_class.In_addon_refresh
              :: List.map
                   (fun action_id -> Patchbay_first_class.In_addon_act action_id)
-                  actions)
+                  input_actions)
          in
          let addon_out_jacks =
            List.filter_map
@@ -1292,6 +1302,7 @@ let addon_port_views ~rings (Visible declarations) : addon_port_view list =
            addon_description = decl.package.presentation.description;
            outputs;
            actions;
+           input_actions;
            addon_in_ports;
            addon_out_ports;
            addon_out_jacks;
@@ -2239,7 +2250,7 @@ let dock_catalog ~(config : Workspace_utils.config) ~visible ~installed :
             Patchbay_sticky_dock.run_id = addon.run_id;
             installation_id = addon.installation_id;
             outputs = addon.outputs;
-            actions = addon.actions;
+            actions = addon.input_actions;
           })
         (addon_port_views ~rings visible);
     keepers =

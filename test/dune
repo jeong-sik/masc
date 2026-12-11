@@ -4812,9 +4812,13 @@
 (test
  (name test_lane_addon_native_runtime)
  (modules test_lane_addon_native_runtime)
- (libraries masc_test_host_access masc masc.native_addon_lease masc_process masc.fs_compat masc.masc_eio_context alcotest eio eio.unix eio_main yojson unix uuidm)
- (deps ../bin/masc_native_addon_launcher.exe)
- (action (run %{test} %{dep:../bin/masc_native_addon_launcher.exe})))
+ (libraries masc_test_deps masc.server masc.native_addon_lease masc.patchbay_stage
+   digestif httpun bigstringaf str)
+ (deps ../bin/masc_native_addon_launcher.exe ../addons/webhook/lane.toml
+       ../addons/webhook/server.py ../addons/protocol.py)
+ (action (run %{test} %{dep:../bin/masc_native_addon_launcher.exe}
+              %{dep:../addons/webhook/lane.toml} %{dep:../addons/webhook/server.py}
+              %{dep:../addons/protocol.py})))
 
 (test
  (name test_lane_addon_exact_native)
@@ -4940,7 +4944,8 @@
  (modules test_lane_addon_config)
  ; The shipped DOS chain manifests and their checked-in declarations are read
  ; as files; the relative manifest_path in each example resolves inside _build.
- (deps ../addons/dos-world/lane.toml ../addons/dos-world/install.toml
+ (deps ../addons/webhook/lane.toml ../docs/examples/lane-addons/webhook.toml
+       ../addons/dos-world/lane.toml ../addons/dos-world/install.toml
        ../addons/value-difference/lane.toml ../addons/output-statistics/lane.toml
        ; The host manifest is compared with lane.toml.
        ../addons/output-statistics/lane.host.toml
@@ -4961,12 +4966,12 @@
        ; The operator lesson case loads its declaration.
        ../docs/examples/lane-addons/operator-lesson.toml ../addons/operator-lesson/lane.toml
        (glob_files ../addons/operator-lesson/schemas/*.json))
- (libraries alcotest masc masc.browser_lane masc.fs_compat masc.masc_log masc.otel_spans mcp_protocol yojson unix))
+ (libraries alcotest masc masc.browser_lane masc.fs_compat masc.masc_log masc.otel_spans masc.patchbay_stage mcp_protocol yojson unix))
 
 (test
  (name test_lane_addon_declaration)
- (modules test_lane_addon_declaration)
- (libraries masc_test_deps masc.fusion_core eio eio_main yojson unix))
+ (modules test_lane_addon_declaration lane_webhook_ingress_cases)
+ (libraries masc_test_deps masc.fusion_core masc.server masc.patchbay masc.patchbay_stage masc_schedule masc.sqlite_file digestif base64 bigstringaf httpun str eio eio_main yojson unix))
 
 (test
  (name test_lane_addon_composition)
@@ -5618,3 +5623,17 @@
 (include stanzas/test_runtime_standing_projection.inc)
 
 (include stanzas/test_keeper_code_progress.inc)
+
+(test
+ (name test_lane_webhook_binding)
+ (modules test_lane_webhook_binding)
+ (libraries masc_test_deps))
+
+(rule
+ (alias runtest-test_webhook)
+ (deps ../addons/tests/stdio_fixture.py ../addons/protocol.py ../addons/webhook/server.py)
+ (action (run python3 %{dep:../addons/tests/test_webhook.py})))
+
+(alias
+ (name runtest)
+ (deps (alias runtest-test_webhook)))

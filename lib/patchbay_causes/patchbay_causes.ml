@@ -19,6 +19,29 @@ let roots_of_yojson = function
       loop [] rows
   | _ -> Error "causal roots must be an array"
 
+let merge_causal_roots roots =
+  let module Roots = Map.Make (struct
+    type t = string * string
+    let compare = Stdlib.compare
+  end) in
+  List.fold_left (fun merged (root:causal_root) ->
+    let key = root.root_event_id,root.revision_digest in
+    let visits = match Roots.find_opt key merged with
+      | None -> root.visits
+      | Some previous -> previous.visits @ root.visits in
+    Roots.add key {root with visits=List.sort_uniq Stdlib.compare visits} merged)
+    Roots.empty roots
+  |> Roots.bindings |> List.map snd
+
+let derived_output_causes ~parents ~event_id ~revision_digest =
+  let parents = merge_causal_roots parents in
+  if List.exists (fun parent ->
+      String.equal parent.root_event_id event_id && String.equal parent.revision_digest revision_digest) parents
+  then parents
+  else
+    let visits = List.concat_map (fun parent -> parent.visits) parents in
+    merge_causal_roots ({root_event_id=event_id; revision_digest; visits} :: parents)
+
 module Measurement = struct
   type resolution = Recorded | Aborted
   type t = {

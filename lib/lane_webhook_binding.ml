@@ -3,7 +3,7 @@ module C = Lane_webhook_config
 
 type identity = C.identity = Keeper of string | Installation
 type connection = {
-  run_id : string; installation_id : string; binding_id : string; identity : identity;
+  run_id : string; installation_id : string; binding_id : string; identity : identity; principal_fingerprint : string;
   protocol : C.protocol; timestamp_tolerance_seconds : int option;
   authority_revision : string; configuration_revision : string;
 }
@@ -80,7 +80,7 @@ let materialize ~declaration:(d:Lane_addon_config.declaration) ~owner ~principal
   let authority_revision = digest (`Assoc ["run",`String d.run_id;"installation",`String d.id;
       "configuration_revision",`String d.revision;"connection",C.to_json item;"principal",principal;"owner",owner;
       "credential_revision",`String Agent_core_sha256.(to_hex (digest_string key))]) in
-  let connection = {run_id=d.run_id;installation_id=d.id;binding_id=item.id;identity=item.identity;
+  let connection = {run_id=d.run_id;installation_id=d.id;binding_id=item.id;identity=item.identity;principal_fingerprint=digest principal;
       protocol=item.protocol;timestamp_tolerance_seconds=item.timestamp_tolerance_seconds;
       authority_revision;configuration_revision=d.revision} in
   Ok (connection,key)
@@ -98,15 +98,17 @@ let make_outbound ~declaration ~owner ~principal ~read_secret ~base_path ~bindin
   | Outbound {action_id;destination} ->
     let+ connection,key = materialize ~declaration ~owner ~principal ~read_secret ~base_path item in
     {connection;action=action_id;url=destination;key}
+let operator_principal keeper = `Assoc ["kind",`String "operator_keeper";"keeper",`String keeper]
 let principal = function
   | Installation -> Ok (`Assoc ["kind",`String "installation"])
   | Keeper keeper -> match Runtime_account_access.engine_keeper_admission keeper with
-    | Registered_operator_keeper -> Ok (`Assoc ["kind",`String "operator_keeper";"keeper",`String keeper])
+    | Registered_operator_keeper -> Ok (operator_principal keeper)
     | Active_person_keeper {owner;keeper_id;runtime_assigned=_} ->
         Ok (`Assoc ["kind",`String "person_keeper";"keeper",`String keeper;
             "owner",`String (Authz_types.User_id.to_string owner);
             "keeper_id",`String (Authz_types.Keeper_id.to_string keeper_id)])
     | Owner_disabled _ | Unregistered_keeper | Authz_uncertain -> Error Identity_unavailable
+let keeper_subject keeper = Result.map digest (principal (Keeper keeper))
 let load ~config ~installation_id =
   let base_path = config.Workspace.base_path in
   let resolved = Config_dir_resolver.resolve_for_base_path ~base_path in
@@ -151,7 +153,7 @@ module For_testing = struct
   let read_secret = read_secret
   let principal ~keeper_admitted identity = match identity with
     | Installation -> Ok (identity_to_json identity)
-    | Keeper _ -> if keeper_admitted then Ok (identity_to_json identity) else Error Identity_unavailable
+    | Keeper keeper -> if keeper_admitted then Ok (operator_principal keeper) else Error Identity_unavailable
   let resolve_inbound ~declaration ~owner ~keeper_admitted ~read_secret ~base_path ~binding_id =
     make_inbound ~declaration ~owner ~principal:(principal ~keeper_admitted) ~read_secret ~base_path ~binding_id
   let resolve_outbound ~declaration ~owner ~keeper_admitted ~read_secret ~base_path ~binding_id =

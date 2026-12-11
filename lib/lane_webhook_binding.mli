@@ -7,6 +7,7 @@ type connection = private {
   installation_id : string;
   binding_id : string;
   identity : identity;
+  principal_fingerprint : string;
   protocol : Lane_webhook_config.protocol;
   timestamp_tolerance_seconds : int option;
   authority_revision : string;
@@ -26,6 +27,10 @@ type error = Configuration_unavailable | Binding_unavailable | Direction_mismatc
   | Operator_authority_required | Owner_mismatch | Identity_unavailable
   | Credential_unavailable | Invalid_signature | Authority_changed | Protocol_mismatch
 val error_to_string : error -> string
+val keeper_subject : string -> (string, error) result
+(** Canonical authenticated Keeper principal fingerprint. Person ownership uses
+    immutable User_id/Keeper_id as well as the engine name. Inactive or unknown
+    Keepers cannot receive or use a retained-body read grant. *)
 val resolve_inbound : config:Workspace.config -> installation_id:string -> binding_id:string -> (inbound, error) result
 val resolve_outbound : config:Workspace.config -> installation_id:string -> binding_id:string -> (outbound, error) result
 val find_outbound : config:Workspace.config -> run_id:string -> installation_id:string -> action_id:string -> (outbound option, error) result

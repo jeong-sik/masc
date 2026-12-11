@@ -90,3 +90,8 @@ let validate_ports ~outputs ~action_ids items =
   List.fold_left (fun result item -> let* () = result in match item.direction with
     | Inbound {output_id} -> if List.mem_assoc output_id outputs then Ok () else Error "webhook output is not declared by the package"
     | Outbound {action_id;_} -> if List.mem action_id action_ids then Ok () else Error "webhook action is not declared by the package") (Ok ()) items
+
+let outbound_action_ids items =
+  List.filter_map (fun item -> match item.direction with
+    | Inbound _ -> None | Outbound {action_id;_} -> Some action_id) items
+  |> List.sort_uniq String.compare

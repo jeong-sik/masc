@@ -1,0 +1,25 @@
+# Role seats: assign real Keepers/groups before enabling this template.
+[patch]
+name = "단독 · 개인 작업대 (2선)"
+description = "Domain task + verifier rejection -> single-keeper autonomous desk"
+enabled = false
+operator_authority = false
+archetype = "solo"
+cover = "solo-workbench"
+
+[[cables]]
+id = "domain-task-solo"
+from = "domain:tasks.out.task_submitted"
+to = "group:solo-desk.in.dispatch_one"
+wake = "now"
+when = "has_ref:task"
+exclude_actor = false
+
+[[cables]]
+id = "domain-reject-solo"
+from = "domain:verifier.out.verdict_rejected"
+to = "group:solo-desk.in.route_owner"
+wake = "now"
+when = "any"
+exclude_actor = false
+

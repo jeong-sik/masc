@@ -1,0 +1,38 @@
+# Role seats: assign real Keepers/groups before enabling this template.
+[patch]
+name = "도구 감지 · 실패 즉시 구조 + 성공 기록 동봉"
+description = "Tool Tap-Out: failed -> idle GATE -> incident-group (now), succeeded -> ops-chronicle (carry)"
+enabled = false
+operator_authority = false
+archetype = "watch"
+cover = "incident-rescue"
+
+[[utilities]]
+id = "rescue-gate"
+kind = "gate"
+gate = "group_has_idle:incident-group"
+
+[[cables]]
+id = "act-fail-gate"
+from = "tool:masc_lane_act.out.failed"
+to = "utility:rescue-gate.in.trigger"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "gate-to-incident"
+from = "utility:rescue-gate.out.fire"
+to = "group:incident-group.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "transition-ok-carry"
+from = "tool:masc_transition.out.succeeded"
+to = "group:ops-chronicle.in.broadcast"
+wake = "carry"
+when = "tool:masc_transition"
+exclude_actor = false
+

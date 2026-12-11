@@ -71,16 +71,20 @@ type full_plan_reason =
   | Onto_unreadable
 
 (** How a save was planned: onto the stored head from a kept proof, so only
-    the messages after the proven ones were encoded, or from every message. *)
+    the messages after the proven ones were encoded, or from every message,
+    or for a tail, after its base in the stored head. *)
 type plan_route =
   | Planned_onto_head
   | Planned_in_full of full_plan_reason
+  | Planned_after_base of full_plan_reason
 
-(** [no_stored_head], [no_proof], [not_proven], [objects_absent],
-    [rewrites_closed_turns], [unencodable] or [unreadable]. *)
+(** [no_stored_head], [no_proof], [not_proven], [not_at_base],
+    [objects_absent], [rewrites_closed_turns], [unencodable] or
+    [unreadable]. *)
 val full_plan_reason_label : full_plan_reason -> string
 
-(** [onto_head], or [full:] followed by {!full_plan_reason_label}. *)
+(** [onto_head], or [full:] or [after_base:] followed by
+    {!full_plan_reason_label}. *)
 val plan_route_label : plan_route -> string
 
 (** Classified checkpoint save result.
@@ -99,7 +103,9 @@ type save_agent_core_outcome =
         (** What the canonical file now holds: the checkpoint passed in, or
             the recovery copy with the unencodable json dropped when its
             payload could not be encoded. A caller that reasons about the
-            stored history reads this, not the value it passed. *)
+            stored history reads this, not the value it passed. For
+            {!save_agent_core_tail_for_keeper} it is the tail only: the file
+            also holds the messages before the tail's base. *)
       }
   | Stale_noop of { incoming_turn_count : int; known_turn_count : int }
 
@@ -164,6 +170,42 @@ val save_agent_core_for_keeper :
   history_retained:int ->
   boundary:Agent_core.Checkpoint_objects.boundary ->
   Agent_core.Checkpoint.t ->
+  (save_agent_core_outcome, string) result
+
+(** A checkpoint read from a closed-turn boundary to its end. Its messages
+    follow the stored head's first [base.base_messages]. Only
+    {!load_agent_core_tail_for_save} gives a tail its base, so the base is
+    where the stored head ended a closed turn; {!tail_with_checkpoint}
+    keeps that base under a turn's new checkpoint. Its checkpoint alone is not the
+    history: a whole save of it drops the messages before the base. *)
+type tail = private
+  { checkpoint : Agent_core.Checkpoint.t
+  ; base : Agent_core.Checkpoint_objects.tail_base
+  }
+
+(** [tail] with [checkpoint] in place of its checkpoint, at the same base. *)
+val tail_with_checkpoint : tail -> Agent_core.Checkpoint.t -> tail
+
+(** {!save_agent_core_for_keeper} for a tail [keeper_name]'s turn read with
+    {!load_agent_core_tail_for_save}. The save is planned onto the stored
+    head from the proof kept for the file when that proof is of the tail's
+    base and holds the tail's first messages. Otherwise the route is
+    [after_base:not_at_base]: a whole load or save of the file after the
+    tail's read keeps a proof of message 0 in its place, and another tail
+    read keeps a proof of its own messages. Otherwise, or when the plan onto the head is
+    refused, the tail is saved after its base in the stored head
+    ({!Agent_core.Checkpoint_objects.plan_after_base}): the head's messages
+    before the base stay as they are, and the outcome's [plan_route] is
+    [Planned_after_base]. A head that no longer ends a closed turn at the
+    base, or a store with no head when the base is past message 0, fails
+    the save; a tail is never saved from its own messages alone. The
+    outcome's [checkpoint] is the tail. *)
+val save_agent_core_tail_for_keeper :
+  keeper_name:string ->
+  session_dir:string ->
+  history_retained:int ->
+  boundary:Agent_core.Checkpoint_objects.boundary ->
+  tail ->
   (save_agent_core_outcome, string) result
 
 (** Run [f] under the stable checkpoint lock for [session_dir]. The lock inode
@@ -275,6 +317,21 @@ val load_agent_core_for_save :
   session_dir:string ->
   session_id:string ->
   (Agent_core.Checkpoint.t, checkpoint_load_error) result
+
+(** {!load_agent_core_for_save} that reads only the tail from the latest
+    closed-turn boundary at or before message [from]
+    ({!Agent_core.Checkpoint_objects.load_tail}). It reads every segment and
+    header object the head names and the bundles from the boundary on, and
+    decodes only the tail's messages. The bundles before the boundary are
+    not read, so the head's objects count as seen only when this process
+    saw this same file already; otherwise the next save looks for them. The proof it keeps covers the tail, so
+    {!save_agent_core_tail_for_keeper} encodes only the messages after it. *)
+val load_agent_core_tail_for_save :
+  keeper_name:string ->
+  session_dir:string ->
+  session_id:string ->
+  from:int ->
+  (tail, checkpoint_load_error) result
 
 module Read_observation : sig
   (** Process-local evidence for reusing a derived read result. The witness

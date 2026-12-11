@@ -32,6 +32,19 @@ val decode_head_proven_off_scheduler :
   , Agent_core.Checkpoint_objects.load_error )
   result
 
+(** The tail of a head from the latest closed-turn boundary at or before
+    [from] ({!Agent_core.Checkpoint_objects.load_tail}), with the proof of
+    that head for the tail, off the calling fiber. *)
+val decode_head_tail_off_scheduler :
+  session_dir:string ->
+  from:int ->
+  string ->
+  ( Agent_core.Checkpoint_objects.head
+    * Agent_core.Checkpoint.t
+    * Agent_core.Checkpoint_objects.proof
+  , Agent_core.Checkpoint_objects.load_error )
+  result
+
 (** Complete snapshot decode with the same checks. *)
 val decode_head_read_only_off_scheduler :
   session_dir:string ->

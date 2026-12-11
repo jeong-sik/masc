@@ -64,7 +64,8 @@ module For_testing = struct
     in
     save_agent_core_classified_typed
       ~write_canonical:write_canonical_durably
-      ~save_owner:(Save_for_keeper keeper_name) ~payload_writer:(Checkpoint_payload_writer.Measured on_payload) ~session_dir ~history_retained ~boundary ckpt
+      ~save_owner:(Save_for_keeper keeper_name) ~payload_writer:(Checkpoint_payload_writer.Measured on_payload) ~session_dir ~history_retained ~boundary
+      (Save_whole ckpt)
     |> Result.map (fun outcome -> outcome, !bytes)
     |> Result.map_error save_agent_core_error_to_string
 
@@ -190,7 +191,8 @@ module For_testing = struct
       ~write_canonical:(fun ~ownership_root path bytes ->
         Keeper_fs.For_testing.save_bytes_durable_atomic_stats
           ~before_stage ~ownership_root path bytes)
-      ~save_owner:(Save_for_keeper keeper_name) ~payload_writer:Checkpoint_payload_writer.Unmeasured ~session_dir ~history_retained ~boundary ckpt
+      ~save_owner:(Save_for_keeper keeper_name) ~payload_writer:Checkpoint_payload_writer.Unmeasured ~session_dir ~history_retained ~boundary
+      (Save_whole ckpt)
     |> Result.map_error save_agent_core_error_to_string
   ;;
 

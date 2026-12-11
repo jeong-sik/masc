@@ -36,12 +36,15 @@ type full_plan_reason =
 type plan_route =
   | Planned_onto_head
   | Planned_in_full of full_plan_reason
+  | Planned_after_base of full_plan_reason
 
-(** [no_stored_head], [no_proof], [not_proven], [objects_absent],
-    [rewrites_closed_turns], [unencodable] or [unreadable]. *)
+(** [no_stored_head], [no_proof], [not_proven], [not_at_base],
+    [objects_absent], [rewrites_closed_turns], [unencodable] or
+    [unreadable]. *)
 val full_plan_reason_label : full_plan_reason -> string
 
-(** [onto_head], or [full:] followed by {!full_plan_reason_label}. *)
+(** [onto_head], or [full:] or [after_base:] followed by
+    {!full_plan_reason_label}. *)
 val plan_route_label : plan_route -> string
 
 type save_agent_core_outcome =
@@ -76,6 +79,16 @@ type directory_failure =
       ; leaf : string
       }
 
+(** Why a tail's save has no place in the store.
+    [Tail_without_stored_head]: the store holds no head this binary reads,
+    and the tail starts past message 0.
+    [Tail_base_refused]: the stored head no longer ends a closed turn at
+    the tail's base with its chain, or it cannot keep what comes before the
+    base ({!Agent_core.Checkpoint_objects.plan_after_base}). *)
+type tail_refusal =
+  | Tail_without_stored_head
+  | Tail_base_refused of Agent_core.Checkpoint_objects.after_base_refusal
+
 type save_agent_core_error =
   | Invalid_session_id of string
   | Session_directory_unavailable of directory_failure
@@ -93,6 +106,9 @@ type save_agent_core_error =
           directly and did not, so a broken history was admitted by the two
           hottest paths (#25561). The check belongs at the write boundary
           every writer passes through. *)
+  | Tail_not_placed of tail_refusal
+      (** A tail's save found no place after its base in the store, so
+          writing it would drop the messages before the base. *)
 
 val checkpoint_load_error_to_string :
   checkpoint_load_error -> string

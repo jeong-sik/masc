@@ -2770,10 +2770,12 @@ let fixture_history () =
 type save_route =
   | Onto_head
   | In_full of string  (** why: {!Keeper_checkpoint_store.full_plan_reason_label} *)
+  | After_base of string  (** why, as for [In_full] *)
 
 let save_route_to_string = function
   | Onto_head -> "onto the stored head"
   | In_full reason -> "in full (" ^ reason ^ ")"
+  | After_base reason -> "after the tail's base (" ^ reason ^ ")"
 ;;
 
 let save_route = Alcotest.testable (Fmt.of_to_string save_route_to_string) ( = )
@@ -2782,6 +2784,8 @@ let save_route_of_plan : Keeper_checkpoint_store.plan_route -> save_route = func
   | Keeper_checkpoint_store.Planned_onto_head -> Onto_head
   | Keeper_checkpoint_store.Planned_in_full reason ->
     In_full (Keeper_checkpoint_store.full_plan_reason_label reason)
+  | Keeper_checkpoint_store.Planned_after_base reason ->
+    After_base (Keeper_checkpoint_store.full_plan_reason_label reason)
 ;;
 
 (* A save of [next] for [keeper_name]: the route it was planned by, and the

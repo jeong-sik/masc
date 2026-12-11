@@ -58,3 +58,47 @@ val runtime_blocker_surface_of_failure_reason :
 val runtime_blocker_surface_of_heartbeat_failure :
   Keeper_registry.heartbeat_failure -> runtime_blocker_surface
 
+
+(** What every Keeper surface says about a Keeper's fault, decided once here
+    so no surface decides it again from the fields beside it.
+
+    [Attention_retrying]: the fault ends one attempt and the Keeper's next
+    wake tries again on its own. Its cause belongs to the provider path the
+    attempt ran on, which is shown where that path is shown, so a Keeper
+    surface says only that the Keeper is retrying.
+
+    [Attention_blocked]: the fault stays until a person acts, so a Keeper
+    surface says it with its sentence. *)
+type attention =
+  | Attention_clear
+  | Attention_retrying
+  | Attention_blocked of string Lazy.t
+
+(** Who ends a blocker of this class: nobody, for a turn a person stopped
+    on purpose; the Keeper's next attempt; or a person. *)
+type fault_owner =
+  | Owner_nobody
+  | Owner_next_attempt
+  | Owner_person
+
+val owner_of_class : runtime_blocker_class -> fault_owner
+
+(** [disposition] is the newest receipt's disposition kind and reason, when
+    the receipt names them. A kind only a person resolves, or a reason that
+    says the runtime is spent, turns a fault the next attempt would clear
+    into [Attention_blocked]. [wakes_on_its_own] is false for a paused
+    Keeper and one whose keepalive is off; such a Keeper's retryable fault
+    reads [Attention_clear], since its row already says why it is still. *)
+val attention_of_blocker :
+  disposition:
+    (Keeper_execution_receipt.operator_disposition_kind
+    * Keeper_execution_receipt.operator_disposition_reason)
+    option ->
+  wakes_on_its_own:bool ->
+  runtime_blocker_surface option ->
+  attention
+
+(** [{"state":"clear"}], [{"state":"retrying"}] or
+    [{"state":"blocked","summary":…}]: the [attention] field of a Keeper
+    row. Forces the summary only for [Attention_blocked]. *)
+val attention_to_yojson : attention -> Yojson.Safe.t

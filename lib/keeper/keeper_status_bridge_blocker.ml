@@ -342,3 +342,95 @@ let runtime_blocker_surface_of_heartbeat_failure
   ; signature = None
   }
 ;;
+
+(* ── What a Keeper surface says about a fault ──────────────── *)
+
+type attention =
+  | Attention_clear
+  | Attention_retrying
+  | Attention_blocked of string Lazy.t
+
+type fault_owner =
+  | Owner_nobody
+  | Owner_next_attempt
+  | Owner_person
+
+(* Who ends a blocker. A person who interrupted a turn stopped it on purpose,
+   so nothing is wrong. A stalled stream, a refused credit or a run of failed
+   turns ends one attempt, and the Keeper's next wake tries again. The other
+   classes stay until a person acts: a spent runtime, a broken configuration,
+   a client that needs recovery, a fiber or exception the runtime could not
+   settle, a heartbeat the supervisor must restart. *)
+let owner_of_class = function
+  | Blocked_by_operator_interrupt -> Owner_nobody
+  | Blocked_by_turn_failures
+  | Blocked_by_provider_runtime_error -> Owner_next_attempt
+  | Blocked_by_heartbeat_failures
+  | Blocked_by_runtime_exhaustion
+  | Blocked_by_official_client_recovery
+  | Blocked_by_turn_configuration_error
+  | Blocked_by_unresolved_fiber
+  | Blocked_by_exception -> Owner_person
+;;
+
+(* A spent runtime reaches the registry as a typed exhaustion only on the
+   typed-error path. A turn that stopped with every attempt spent records an
+   untyped provider error, while its receipt names the exhaustion on both
+   paths. *)
+let reason_spends_the_runtime = function
+  | Keeper_execution_receipt.Reason_runtime_exhausted -> true
+  | Keeper_execution_receipt.Reason_healthy
+  | Keeper_execution_receipt.Reason_config_invalid
+  | Keeper_execution_receipt.Reason_authorization_refused
+  | Keeper_execution_receipt.Reason_degraded_retry
+  | Keeper_execution_receipt.Reason_runtime_fallback
+  | Keeper_execution_receipt.Reason_transient_runtime_retry
+  | Keeper_execution_receipt.Reason_provider_runtime_error
+  | Keeper_execution_receipt.Reason_internal_error
+  | Keeper_execution_receipt.Reason_input_required
+  | Keeper_execution_receipt.Reason_cancelled
+  | Keeper_execution_receipt.Reason_phase_skipped
+  | Keeper_execution_receipt.Reason_transcript_corruption
+  | Keeper_execution_receipt.Reason_official_client_recovery_required
+  | Keeper_execution_receipt.Reason_official_client_session_refused
+  | Keeper_execution_receipt.Reason_provider_attempt_effect_fenced
+  | Keeper_execution_receipt.Reason_tool_correction_lost
+  | Keeper_execution_receipt.Reason_accept_rejected
+  | Keeper_execution_receipt.Reason_terminal_effect_failed
+  | Keeper_execution_receipt.Reason_unmapped_runtime_state -> false
+;;
+
+(* The newest receipt keeps a fault red that its class alone would leave to
+   the next attempt: a disposition only a person resolves, or a spent
+   runtime. *)
+let receipt_waits_on_person = function
+  | None -> false
+  | Some (kind, reason) ->
+    Keeper_execution_receipt.needs_operator_broadcast kind
+    || reason_spends_the_runtime reason
+;;
+
+(* A fault the next attempt clears says [retrying] only while the Keeper
+   wakes on its own. A paused Keeper, or one whose keepalive is off, already
+   says so on its row; the fault waits for the wake a person gives it. *)
+let attention_of_blocker ~disposition ~wakes_on_its_own blocker =
+  match blocker with
+  | None -> Attention_clear
+  | Some { blocker_class; summary; signature = _ } ->
+    (match owner_of_class blocker_class with
+     | Owner_nobody -> Attention_clear
+     | Owner_person -> Attention_blocked summary
+     | Owner_next_attempt ->
+       if receipt_waits_on_person disposition
+       then Attention_blocked summary
+       else if wakes_on_its_own
+       then Attention_retrying
+       else Attention_clear)
+;;
+
+let attention_to_yojson = function
+  | Attention_clear -> `Assoc [ "state", `String "clear" ]
+  | Attention_retrying -> `Assoc [ "state", `String "retrying" ]
+  | Attention_blocked summary ->
+    `Assoc [ "state", `String "blocked"; "summary", `String (Lazy.force summary) ]
+;;

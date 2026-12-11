@@ -48,6 +48,10 @@ let read_secret ~ownership_root ~path =
   Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid:(Unix.geteuid ()) ~single_link:true ~ownership_root path
   |> Result.map (Option.map (fun (row:Fs_compat.owned_regular_file_contents) -> row.content))
   |> Result.map_error Fs_compat.owned_regular_file_read_error_to_string
+(* Standard Webhooks 1.0 symmetric signing keys are 192–512 bits.
+   https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md *)
+let standard_min_key_bytes = 24
+let standard_max_key_bytes = 64
 let selected (d:Lane_addon_config.declaration) binding_id =
   if not d.enabled || not (safe_component d.id) then Error Binding_unavailable else
   match List.find_opt (fun (item:C.t) -> String.equal item.id binding_id) d.webhooks with
@@ -73,7 +77,9 @@ let materialize ~declaration:(d:Lane_addon_config.declaration) ~owner ~principal
         (match String.split_on_char '_' text with
          | ["whsec";encoded] ->
              (match Base64.decode encoded with
-              | Ok decoded when decoded<>"" && String.equal (Base64.encode_string decoded) encoded -> Ok decoded
+              | Ok decoded when String.length decoded >= standard_min_key_bytes
+                  && String.length decoded <= standard_max_key_bytes
+                  && String.equal (Base64.encode_string decoded) encoded -> Ok decoded
               | Ok _ | Error _ -> Error Credential_unavailable)
          | _ -> Error Credential_unavailable) in
   let owner = Option.fold ~none:`Null ~some:(fun value -> `String value) owner in

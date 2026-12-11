@@ -210,7 +210,8 @@ protocol = "standard_v1"
 timestamp_tolerance_seconds = 300
 ```
 
-The key file contains `whsec_` followed by canonical standard Base64 key bytes;
+The key file contains `whsec_` followed by canonical standard Base64 encoding of
+24–64 random key bytes, as required by the symmetric v1 contract;
 one final newline is accepted. Standard v1 authenticates the `webhook-id`,
 `webhook-timestamp` and exact body with the `webhook-signature` header. The host
 adapter validates this framing and the configured tolerance. Outbound connections

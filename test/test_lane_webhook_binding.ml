@@ -141,14 +141,23 @@ let standard_connections ~tolerance (d:Lane_addon_config.declaration) =
   raw, {d with webhooks=C.parse (`List raw) |> ok}
 
 let test_standard_keys_and_protocol () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load:_ d ->
-  let raw,d = standard_connections ~tolerance:300 d in
-  let reader ~ownership_root:_ ~path:_ = Ok (Some ("whsec_" ^ Base64.encode_string (String.make 20 '\x0b'))) in
-  let inbound = input ~base_path ~read_secret:reader d |> bound in
-  let outbound = output ~base_path ~read_secret:reader d |> bound in
+  let primitive_key = String.make 20 '\x0b' in
+  let primitive_reader ~ownership_root:_ ~path:_ = Ok (Some primitive_key) in
+  let primitive_outbound = output ~base_path ~read_secret:primitive_reader d |> bound in
+  let primitive_inbound = input ~base_path ~read_secret:primitive_reader d |> bound in
   let hex = "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7" in
   let expected = String.init 32 (fun i -> Char.chr (int_of_string ("0x" ^ String.sub hex (i*2) 2))) in
-  check string "RFC 4231 HMAC-SHA256 case 1" expected (B.mac outbound ~message:"Hi There");
-  check bool "raw standard MAC verifies" true (B.verify_mac inbound ~message:"Hi There" ~mac:expected);
+  check string "RFC 4231 raw HMAC case uses MASC key bytes" expected (B.mac primitive_outbound ~message:"Hi There");
+  check bool "raw MAC verifies" true (B.verify_mac primitive_inbound ~message:"Hi There" ~mac:expected);
+  let raw, d = standard_connections ~tolerance:300 d in
+  let reader_of_size size ~ownership_root:_ ~path:_ = Ok (Some ("whsec_" ^ Base64.encode_string (String.make size 'k'))) in
+  let inbound = input ~base_path ~read_secret:(reader_of_size 32) d |> bound in
+  let outbound = output ~base_path ~read_secret:(reader_of_size 32) d |> bound in
+  check bool "standard MAC verifies" true (B.verify_mac inbound ~message:"Hi There" ~mac:(B.mac outbound ~message:"Hi There"));
+  List.iter (fun size -> check bool "protocol key-size limit refuses" true
+    (Result.is_error (input ~base_path ~read_secret:(reader_of_size size) d))) [23;65];
+  List.iter (fun size -> check bool "protocol key-size endpoints accepted" true
+    (Result.is_ok (input ~base_path ~read_secret:(reader_of_size size) d))) [24;64];
   check bool "MASC adapter cannot sign standard connection" true (Result.is_error (B.sign outbound ~body:"Hi There"));
   check bool "invalid standard key refuses" true (Result.is_error (input ~base_path d));
   let inbound_raw = List.hd raw in
@@ -188,7 +197,7 @@ let test_standard_webhook_wire () = with_declaration (fun ~base_path ~packages:_
   rejected "changing just the delivery id invalidates the signature" ~now ~headers:tampered ~body;
   let sent = W.encode ~outbound ~now ~delivery_id:"evt_43" ~payload:event.payload |> ok in
   let received = W.authenticate ~inbound ~now ~headers:sent.headers ~body:sent.body |> wire_ok in
-  check string "an external receiver reads the published identity" "evt_43" received.delivery_id;
+  check string "the receiving adapter recovers the signed output identity" "evt_43" received.delivery_id;
   check bool "standard body is the event itself" true (Yojson.Safe.from_string sent.body=event.payload))
 
 let test_masc_webhook_wire () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load:_ d ->

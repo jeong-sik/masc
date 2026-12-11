@@ -390,6 +390,12 @@ type observation_write_error =
   | Publication_failed of { failure : Fs_compat.atomic_replace_failure;
       verification_error : string option }
 val observation_write_error_to_string : observation_write_error -> string
+val observation_request_path : instance_id:string -> request_id:string -> string
+val save_observation_request : t -> instance_id:string -> request_id:string -> Yojson.Safe.t -> (unit, string) result
+val load_observation_request : t -> instance_id:string -> request_id:string -> (Yojson.Safe.t option, string) result
+val append_requested_observation : request_id:string -> t -> instance_id:string -> seq:int ->
+  sources:Yojson.Safe.t -> Lane_addon_types.output -> (unit, observation_write_error) result
+val committed_observation_request : t -> instance_id:string -> request_id:string -> seq:int -> (bool, string) result
 val append_observation : t -> instance_id:string -> seq:int ->
   sources:Yojson.Safe.t -> Lane_addon_types.output -> (unit, observation_write_error) result
 (** The staged writer's [After_rename] knowledge is preserved even if exact

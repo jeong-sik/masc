@@ -106,7 +106,8 @@ exclude_actor = false
 
 (* The worker: the arguments of every action it ran, newest first, and a
    barrier its action waits on. *)
-type worker = { calls : Yojson.Safe.t list ref; barrier : unit Eio.Promise.t option ref }
+type worker = { calls : Yojson.Safe.t list ref; barrier : unit Eio.Promise.t option ref;
+                observations : int ref; observation_barrier : unit Eio.Promise.t option ref }
 
 let output : Lane_addon_types.output = { rows = []; coverage = [] }
 
@@ -116,7 +117,10 @@ let backend worker : Runtime.For_testing.backend = {
         await_exit = (fun () -> Eio.Fiber.await_cancel ());
         resolved_image = (match Lane_addon_engine.image_of_inspect Lane_addon_types.Docker ("sha256:" ^ String.make 64 'a') with
           | Ok image -> Some image | Error detail -> Alcotest.fail detail);
-      observe = (fun ~binding:_ ~sources:_ -> Ok output);
+      observe = (fun ~binding:_ ~sources:_ ->
+        incr worker.observations;
+        Option.iter Eio.Promise.await !(worker.observation_barrier);
+        Ok output);
       exported_tools = (fun () -> []);
       call_exported_tool = (fun ~on_result:_ ~on_dispatch:_ ~authorize:_ ~principal:_ ~name:_ ~arguments:_ ->
         Error (Lane_addon_call_context.Transport_error "no exported tools"));
@@ -235,7 +239,7 @@ let with_chain f =
               ignore (Workspace.init config ~agent_name:(Some "test"));
               Patchbay_runtime.register_active_config config;
               Patchbay_runtime.install ();
-              let worker = { calls = ref []; barrier = ref None } in
+              let worker = { calls = ref []; barrier = ref None; observations = ref 0; observation_barrier = ref None } in
               let reconcile () = ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap) in
               let declare ~enabled =
                 write (Filename.concat directory "composer.toml") (declaration ~enabled);
@@ -360,6 +364,103 @@ let test_with_no_live_worker_nothing_is_sent_and_no_receipt_is_written () =
     check int "no action" 0 (List.length !(worker.calls));
     check delivery "no completion" [] (told_reader ~config_root))
 
+let goal_refresh config config_root =
+  write (Filename.concat config_root "patches/refresh.toml")
+    "[patch]\nname=\"Refresh\"\nenabled=true\noperator_authority=false\n\n[[cables]]\nid=\"ask-observation\"\nfrom=\"goal:obs-goal.out.criterion_reviewed\"\nto=\"addon:desk/composer.in.refresh\"\n";
+  let env = Patchbay_producer.envelope (Goal_recorded { event_id="goal-observe-1";
+    goal_id="obs-goal"; move=Criterion_reviewed; revision_digest="revision-1"; actor=None }) in
+  Patchbay_runtime.emit_goal_row ~config ~now:45. env
+  |> Result.map_error Patchbay_runtime.emit_error_to_string |> unwrap |> ignore
+
+let pending config_root =
+  let path = Patchbay_runtime.state_file_path ~config_root in
+  Fs_compat.load_file path |> Yojson.Safe.from_string |> Patchbay_engine.state_of_yojson |> unwrap
+  |> Patchbay_engine.pending_deliveries
+
+let retry config = Patchbay_runtime.retry_pending_deliveries ~config
+  |> Result.map_error Patchbay_runtime.emit_error_to_string |> unwrap
+
+let named_receipts store =
+  let directory = Filename.concat (Lane_addon_store.root store) "observation-requests" in
+  Array.to_list (Sys.readdir directory) |> List.concat_map (fun instance ->
+    let dir = Filename.concat directory instance in
+    Array.to_list (Sys.readdir dir) |> List.filter_map (fun file ->
+      if Filename.check_suffix file ".json" then
+        Some (Fs_compat.load_file (Filename.concat dir file) |> Yojson.Safe.from_string)
+      else None))
+
+let first_observation config instance =
+  let store = Lane_addon_store.of_config config in
+  match (Lane_addon_store.read_binding store ~instance_id:instance |> unwrap).readable with
+  | [json] -> let _, seq, _ = Lane_addon_store.binding_sequence json |> unwrap in seq > 0
+  | [] | _ :: _ :: _ -> false
+
+let test_goal_refresh_survives_both_handoffs () =
+  with_chain (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+    let module E = Patchbay_engine in
+    let module R = Lane_addon_observation_request in
+    let instance = Option.get (live_instance config) in
+    await clock (fun () -> first_observation config instance);
+    let baseline = !(worker.observations) in
+    let store = Lane_addon_store.of_config config in
+    let blocker = Filename.concat (Lane_addon_store.root store) "observation-requests" in
+    write blocker "native receipt directory unavailable";
+    goal_refresh config config_root;
+    let state_path = Patchbay_runtime.state_file_path ~config_root in
+    let committed = Fs_compat.load_file state_path in
+    (match pending config_root with
+     | [{E.target=Addon_observation {instance_id; _}; status=Receiver_refused _; _}] ->
+         check string "engine kept the chosen frozen instance" instance instance_id
+     | _ -> fail "native receiver refused before admission");
+    check int "no worker call before handoff" baseline !(worker.observations);
+    Sys.remove blocker;
+    let hold, release = Eio.Promise.create () in
+    worker.observation_barrier := Some hold;
+    retry config;
+    await clock (fun () -> !(worker.observations) > baseline);
+    let calling = match named_receipts store with
+      | [json] -> json | _ -> fail "expected one native receipt" in
+    let request = text "request_id" calling in
+    retry config;
+    check int "an in-flight retry did not invoke again" (baseline + 1) !(worker.observations);
+    Eio.Promise.resolve release ();
+    await clock (fun () -> match Runtime.offer_named_observation ~config ~instance_id:instance ~request_id:request |> unwrap with
+      | R.Terminal {phase=Observed _;_} -> true
+      | Terminal _ | Waiting_for_worker | Running -> false);
+    retry config;
+    check int "receiver acknowledgement cleared the engine delivery" 0 (List.length (pending config_root));
+    write state_path committed;
+    (* The worker had committed its binding; neither its receipt update nor
+       the engine's acknowledgement survived in this crash image. *)
+    Lane_addon_store.save_observation_request store ~instance_id:instance ~request_id:request calling |> unwrap;
+    retry config;
+    (match Runtime.offer_named_observation ~config ~instance_id:instance ~request_id:request |> unwrap with
+     | R.Terminal {phase=Observed _;_} -> ()
+     | R.Terminal _ | Waiting_for_worker | Running -> fail "the committed observation was lost on recovery");
+    check int "lost engine ack consumed the same native receipt" 0 (List.length (pending config_root));
+    check int "one worker call across both windows" (baseline+1) !(worker.observations))
+
+let test_a_started_observation_with_unknown_outcome_is_not_reissued () =
+  with_chain (fun ~clock ~config ~config_root ~worker ~declare ->
+    let module R = Lane_addon_observation_request in
+    let instance = Option.get (live_instance config) in
+    await clock (fun () -> first_observation config instance);
+    let baseline = !(worker.observations) in
+    let blocker, _ = Eio.Promise.create () in
+    worker.observation_barrier := Some blocker;
+    goal_refresh config config_root;
+    await clock (fun () -> !(worker.observations) > baseline);
+    let store = Lane_addon_store.of_config config in
+    let request = match named_receipts store with [json] -> text "request_id" json | _ -> fail "expected one native receipt" in
+    declare ~enabled:false;
+    await clock (fun () -> Option.is_none (live_instance config));
+    let status = Runtime.offer_named_observation ~config ~instance_id:instance ~request_id:request |> unwrap in
+    (match status with R.Terminal {phase=Outcome_unknown _;_} -> ()
+     | R.Terminal _ | Waiting_for_worker | Running -> fail "expected an indeterminate durable outcome");
+    retry config;
+    check int "a lost worker call is not repeated" (baseline+1) !(worker.observations);
+    check int "the engine can recover the receiver's terminal uncertainty" 0 (List.length (pending config_root)))
+
 let () =
   run "Patchbay_addon_act"
     [ ( "in.act",
@@ -373,6 +474,10 @@ let () =
             test_a_completion_published_twice_is_delivered_once
         ; test_case "with no live worker nothing is sent and no receipt is written" `Quick
             test_with_no_live_worker_nothing_is_sent_and_no_receipt_is_written ] )
+    ; ( "goal refresh", [ test_case "a named native observation survives both handoffs" `Quick
+            test_goal_refresh_survives_both_handoffs
+        ; test_case "a started observation with unknown outcome is not reissued" `Quick
+            test_a_started_observation_with_unknown_outcome_is_not_reissued ] )
     ; ( "out.<output_id>",
         [ test_case "a committed observation reaches the cable from its output" `Quick
             test_a_committed_observation_reaches_the_cable_from_its_output ] ) ]

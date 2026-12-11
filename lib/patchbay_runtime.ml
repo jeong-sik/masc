@@ -1240,26 +1240,12 @@ let receive_fusion ~config (item : Patchbay_engine.pending_delivery) ~preset ~re
 let rec offer_delivery ~config ~config_root ~emit id =
   let open Result.Syntax in
   let module E = Patchbay_engine in
-  let* selected = change_delivery ~config_root (fun st ->
-      match E.find_delivery st id with
-      | Some item ->
-          (match item.target with
-           | E.Addon_observation _ ->
-               (match item.status with
-                | E.Awaiting_receipt _ -> st, Some (item, false)
-                | E.Ready | E.Receiver_refused _ ->
-                    (* Observe currently acknowledges an in-memory wake. *)
-                    let pending = E.Awaiting_receipt "Add-on Observe has no durable request receipt" in
-                    E.settle_delivery st ~id (Some pending), Some (item, true))
-           | E.Keeper _ | E.Addon_refresh _ | E.Addon_act _ | E.Fusion _ ->
-               st, Some (item, false))
-      | None -> st, None)
-  in
+  let* selected = change_delivery ~config_root (fun st -> st, E.find_delivery st id) in
   let finish = set_delivery ~config_root id in
   let accept = function Ok () -> finish None | Error why -> finish (Some (E.Receiver_refused why)) in
   match selected with
   | None -> Ok ()
-  | Some (item, observe) ->
+  | Some item ->
       let patch_id = item.primary.ref_patch_id and cable_id = item.primary.ref_cable_id in
       match item.target with
       | E.Keeper { name; wake; also_via; active_via; due_at } ->
@@ -1277,16 +1263,16 @@ let rec offer_delivery ~config ~config_root ~emit id =
            | Ok ids ->
                let* rows = change_delivery ~config_root (fun st -> E.bind_refresh_instances st ~id ids) in
                offer_deliveries ~config ~config_root ~emit rows)
-      | E.Addon_observation { instance_id; run_id = _; installation_id = _ } ->
-          if not observe then Ok ()
-          else
-            (match Lane_addon_runtime.dispatch ~caller:"patchbay_runtime" ~access:Lane_addon_sources.Operator_configuration
-                     ~config ~operation:Lane_addon_runtime.Observe (`Assoc [ "instance_id", `String instance_id ]) with
-             | Ok _ -> Ok ()
-             | Error ((Lane_addon_runtime.Request_rejected _ | Policy_rejected _) as err) ->
-                 accept (Error (Lane_addon_runtime.error_to_string err))
-             | Error (Runtime_failed _ as err) ->
-                 finish (Some (E.Awaiting_receipt (Lane_addon_runtime.error_to_string err))))
+      | E.Addon_observation { instance_id; run_id; installation_id } ->
+          let request_id = "patchbay-observe-" ^ sha256_hex_parts
+            [patch_id; cable_id; item.event.event_id; run_id; installation_id; instance_id] in
+          (match Lane_addon_runtime.offer_named_observation ~config ~instance_id ~request_id with
+           | Error detail -> accept (Error detail)
+           | Ok Lane_addon_observation_request.Waiting_for_worker ->
+               finish (Some (E.Awaiting_receipt ("queued named observation " ^ request_id)))
+           | Ok Running ->
+               finish (Some (E.Awaiting_receipt ("native observation worker holds " ^ request_id)))
+           | Ok (Terminal _) -> finish None)
       | E.Addon_act { authority = E.Operator_declared; run_id; installation_id; action_id; request_id; revision_digest } ->
           accept (Patchbay_addon_host.accept_act ~config ~emit
              { Patchbay_addon_driver.patch_id; cable_id; run_id; installation_id; action_id; request_id;

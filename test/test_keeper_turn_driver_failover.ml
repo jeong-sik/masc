@@ -9773,7 +9773,7 @@ data: [DONE]
 default = "primary.test_model"
 
 [runtime.lanes.retry_lane]
-candidates = ["primary.test_model", "primary.without_tools", "primary.next_model"]
+candidates = ["primary.test_model", "other.other_model", "primary.without_tools", "primary.next_model"]
 
 [providers.primary]
 display-name = "Loopback Provider"
@@ -9792,6 +9792,18 @@ max-context = 200000
 tools-support = false
 streaming = true
 
+[providers.other]
+display-name = "Other Loopback Provider"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:%d"
+request-path = "/other/chat/completions"
+
+[models.other_model]
+api-name = "test-other"
+max-context = 200000
+tools-support = true
+streaming = true
+
 [models.next_model]
 api-name = "test-next"
 max-context = 200000
@@ -9807,7 +9819,10 @@ max-concurrent = 1
 
 [primary.next_model]
 max-concurrent = 1
-|} port in
+
+[other.other_model]
+max-concurrent = 1
+|} port port in
   let catalog = {|
 [[models]]
 model_id = "test-model"
@@ -9828,6 +9843,15 @@ supports_native_streaming = true
 supports_tools = false
 
 [[models]]
+model_id = "test-other"
+provider_name = "other"
+base = "openai_chat"
+max_context_tokens = 200000
+max_output_tokens = 4096
+supports_native_streaming = true
+supports_tools = true
+
+[[models]]
 model_id = "test-next"
 provider_name = "primary"
 base = "openai_chat"
@@ -9842,6 +9866,8 @@ supports_tools = true
   with_env "MASC_KEEPER_FIRST_EVENT_TIMEOUT_SEC" "0.25" (fun () ->
   with_runtime_config toml (fun () ->
     reset_timeouts ();
+    Alcotest.(check bool) "other provider is installed in the runtime registry" true
+      (Option.is_some (Runtime.get_runtime_by_id "other.other_model"));
     let session_id = "keeper-model-retry" in
     let trace_id = Keeper_id.Trace_id.of_string session_id |> Result.get_ok in
     let turn_ref = Ids.Turn_ref.make ~trace_id:session_id ~absolute_turn:1 in

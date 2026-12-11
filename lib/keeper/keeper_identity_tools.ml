@@ -78,15 +78,17 @@ let client_binding_path ~base_path ~keeper_name ~provider_id =
    failed open per (Keeper, provider) pair. *)
 let attached_provider_ids ~base_path ~keeper_name =
   let dir = keeper_dir ~base_path ~keeper_name ~under:catalogs_dirname in
-  match Sys.readdir dir with
-  | entries ->
-    Ok
-      (Array.to_list entries
-       |> List.filter_map (fun entry ->
-            if Filename.check_suffix entry provider_file_suffix
-            then Some (Filename.chop_suffix entry provider_file_suffix)
-            else None)
-       |> List.sort String.compare)
+  let list () =
+    Sys.readdir dir
+    |> Array.to_list
+    |> List.filter_map (fun entry ->
+         if Filename.check_suffix entry provider_file_suffix
+         then Some (Filename.chop_suffix entry provider_file_suffix)
+         else None)
+    |> List.sort String.compare
+  in
+  match list () with
+  | ids -> Ok ids
   | exception Sys_error _ ->
     (* [Sys_error] does not say why. Only a directory that is not there means
        "never attached": one that cannot be reached, or is not a directory,
@@ -97,7 +99,13 @@ let attached_provider_ids ~base_path ~keeper_name =
      | exception Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
      | { Unix.st_kind; _ } ->
        (match st_kind with
-        | Unix.S_DIR -> Error "the directory cannot be read"
+        | Unix.S_DIR ->
+          (* The directory is there now. A Keeper's first attach makes it, and
+             that can land between the failed listing and the [stat]: list
+             once more before calling it unreadable. *)
+          (match list () with
+           | ids -> Ok ids
+           | exception Sys_error _ -> Error "the directory cannot be read")
         | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK ->
           Error "not a directory"))
 ;;

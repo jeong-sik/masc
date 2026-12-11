@@ -8,10 +8,12 @@
  * The read is taken when the workspace opens, when the listed Keepers change, and after a change:
  * - this session attaches, detaches, switches or refreshes a service (`KEEPER_IDENTITY_TOPIC`), wherever
  *   the call is made;
- * - the server announces that an OAuth attempt of a Keeper started, ended or expired
- *   (`KEEPER_OAUTH_ATTEMPTS_DATASET`), so an attachment finished in another tab or browser is followed.
- * The server announces nothing for a switch, a refresh or a disconnect, so one made in another browser
- * shows at the next read.
+ * - the server announces that an OAuth login attempt of a Keeper started, ended or expired
+ *   (`KEEPER_OAUTH_ATTEMPTS_DATASET`), so a login finished in another tab or browser is followed while
+ *   this read holds a value. A read that failed holds nothing to mark: it waits for one of the reads
+ *   above or for the roster's manual read.
+ * The server announces nothing for a switch, a refresh, a disconnect, or an attachment made without a
+ * login attempt (GitHub through the CLI), so one of those made in another browser shows at the next read.
  *
  * A refresh that fails for a reason that may pass keeps the marks of the last read; the roster says the
  * refresh failed and offers to read again.

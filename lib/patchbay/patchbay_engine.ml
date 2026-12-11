@@ -411,14 +411,14 @@ let accept_task_input st (row : Patchbay_task_input.committed) envelope =
 let first_source st = Option.map snd (Delivery_map.min_binding_opt st.sources)
 
 let board_witnesses st =
-  Delivery_map.fold (fun _ source acc -> List.rev_append source.required_board acc) st.sources []
+  Delivery_map.fold (fun _ (source:pending_source) acc -> List.rev_append source.required_board acc) st.sources []
   |> List.sort_uniq Stdlib.compare
 
 let resolve_board_witness st (witness : Board_work_ref.t) ~confirmed =
   let root = { Patchbay_signal.root_event_id = Board_work_ref.event_id witness;
                revision_digest = witness.revision; visits = [] } in
   let found = ref false in
-  let sources = Delivery_map.map (fun source ->
+  let sources = Delivery_map.map (fun (source:pending_source) ->
     if not (List.mem witness source.required_board) then source else begin
       found := true;
       let envelope = if confirmed then
@@ -429,7 +429,7 @@ let resolve_board_witness st (witness : Board_work_ref.t) ~confirmed =
   if !found then {st with sources} else st
 
 let first_ready_source st =
-  st.sources |> Delivery_map.to_seq |> Seq.find_map (fun (_, source) ->
+  st.sources |> Delivery_map.to_seq |> Seq.find_map (fun (_, (source:pending_source)) ->
     if source.required_board <> [] then None else match source.order with
     | Independent_source | Commits_task _ -> Some source
     | Follows_task required when required <= st.routed_task_sequence -> Some source
@@ -2497,7 +2497,7 @@ let delivery_of_json index json =
 
 let state_version = 3
 
-let source_to_yojson source =
+let source_to_yojson (source:pending_source) =
   let owner = match source.owner with
     | Owner_in_backlog -> `Assoc [ "kind", `String "backlog" ]
     | Owner_at_event name -> `Assoc [ "kind", `String "at_event";
@@ -2549,7 +2549,7 @@ let source_of_yojson i raw =
     | value -> Error (ctx ^ ": unknown kind " ^ value) in
   let* raw = require_field ~ctx fields "envelope" in
   let+ envelope = envelope_of_yojson ~ctx:(ctx ^ ".envelope") raw in
-  { sequence; order; code_turn_ref; observed_at; owner; envelope }
+  { sequence; order; required_board; code_turn_ref; observed_at; owner; envelope }
 
 let code_turn_to_yojson (key, turn) =
   `Assoc ["turn_ref", `String key; "close_routed", `Bool turn.close_routed;

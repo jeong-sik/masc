@@ -2983,6 +2983,7 @@ wake = "now"
     `Assoc
       [
         ("version", `Int Patchbay_engine.state_version);
+        ("goal_inputs", `List []);
         ("last_goal_event", `Null);
         ("task_outputs", `List []);
         ("routed_task_sequence", `Int 0);
@@ -3024,6 +3025,7 @@ wake = "now"
     `Assoc
       [
         ("version", `Int Patchbay_engine.state_version);
+        ("goal_inputs", `List []);
         ("last_goal_event", `Null);
         ("task_outputs", `List []);
         ("routed_task_sequence", `Int 0);
@@ -3676,6 +3678,7 @@ wake = "now"
     `Assoc
       [
         ("version", `Int Patchbay_engine.state_version);
+        ("goal_inputs", `List []);
         ("last_goal_event", `Null);
         ("task_outputs", `List []);
         ("routed_task_sequence", `Int 0);
@@ -3700,6 +3703,7 @@ wake = "now"
     `Assoc
       [
         ("version", `Int Patchbay_engine.state_version);
+        ("goal_inputs", `List []);
         ("last_goal_event", `Null);
         ("task_outputs", `List []);
         ("routed_task_sequence", `Int 0);
@@ -3875,6 +3879,7 @@ wake = "now"
     `Assoc
       [
         ("version", `Int Patchbay_engine.state_version);
+        ("goal_inputs", `List []);
         ("last_goal_event", `Null);
         ("task_outputs", `List []);
         ("routed_task_sequence", `Int 0);

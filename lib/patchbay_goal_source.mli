@@ -90,7 +90,7 @@ val ledger_window : path:string -> window_reader
     before [from] and the one row after it. *)
 
 type step =
-  | Row of { row : Goal_event_row.ledger_row; after : Cursor.t (** Just after [row]. *) }
+  | Row of { row : Goal_event_row.ledger_row; raw_line : string; after : Cursor.t (** Just after [row]. *) }
   | End of { cursor : Cursor.t (** Where the next read starts. *) }
 
 val start : window_reader -> (Cursor.t, error) result

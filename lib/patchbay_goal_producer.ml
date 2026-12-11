@@ -429,9 +429,11 @@ let note ~path ~now reason =
 (* The engine routes the row's event and saves its state, and then the file
    is saved. When the engine refuses, the file keeps the cursor before the
    row ([before]) and says why. *)
-let ring ~config ~now ~path ~on_disk ~before next (signal : Source.signal) =
+let ring ~config ~now ~path ~on_disk ~before ~raw_line next (signal : Source.signal) =
   if_unmoved ~path ~on_disk (fun current ->
-      match Patchbay_runtime.emit_goal_row ~config ~now (envelope_of signal) with
+      let event = envelope_of signal in
+      let* goal_input = unusable (Patchbay_goal_input.make ~event ~row:raw_line) in
+      match Patchbay_runtime.emit_goal_row ~config ~now ~goal_input event with
       | Ok effects ->
           let* () = unusable (save path next) in
           Ok (Ok effects)
@@ -507,7 +509,7 @@ let catch_up ~(config : Workspace.config) ?now () =
           match saved with
           | Unmoved () -> Ok (List.rev dispatched)
           | Moved -> pass dispatched)
-    | Ok (Source.Row { row; after }) -> (
+    | Ok (Source.Row { row; raw_line; after }) -> (
         let routed = Source.route ~memory:(memory_of at row.goal_id) row in
         let next =
           { cursor = after; goals = remember at.goals row.goal_id routed.memory; held = None }
@@ -515,7 +517,7 @@ let catch_up ~(config : Workspace.config) ?now () =
         match routed.signal with
         | None -> walk ~on_disk ~at:next dispatched
         | Some signal -> (
-            let* rung = ring ~config ~now ~path ~on_disk ~before:at next signal in
+            let* rung = ring ~config ~now ~path ~on_disk ~before:at ~raw_line next signal in
             match rung with
             | Unmoved (Ok effects) ->
                 walk ~on_disk:(Some next) ~at:next (List.rev_append effects dispatched)

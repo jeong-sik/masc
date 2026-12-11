@@ -1,47 +1,26 @@
 open Result.Syntax
 module R = Patchbay_fusion_receipt
 module Evidence = Fusion_evidence_store
-module Source = Patchbay_goal_source
 module FC = Patchbay_first_class
 
-type matching_row = No_row | One_row of Yojson.Safe.t | Conflicting_rows
-
-let add_row previous json = match previous with
-  | No_row -> One_row json
-  | One_row prior when prior = json -> previous
-  | One_row _ | Conflicting_rows -> Conflicting_rows
-
-(* Recover the immutable Goal ledger row that produced this Goal ref. A
-   present-day goals.json projection can describe a different criterion. *)
-let goal_input ~config ~event_id (pointer : FC.payload_ref) =
-  let visit current line =
-    let* memory, direct, matching = current in
-    let* row = Goal_event_row.ledger_row_of_line line in
-    if row.goal_id <> pointer.id then Ok (memory, direct, matching) else
-      let routed = Source.route ~memory row in
-      let next = match routed.memory with Remember state -> state | Forget -> Source.no_memory in
-      match routed.signal with
-      | Some signal when signal.revision_digest = pointer.revision_digest ->
-          let json = Yojson.Safe.from_string line in
-          Ok (next, (if row.event_id = event_id then add_row direct json else direct), add_row matching json)
-      | Some _ | None -> Ok (next, direct, matching)
-  in
-  match Fs_compat.fold_private_jsonl_locked_result (Goal_store.goal_events_path config)
-          ~init:(Ok (Source.no_memory, No_row, No_row)) ~f:visit with
-  | Private_file_succeeded window | Private_file_succeeded_with_cleanup_failure {value=window;_} ->
-      (match window with
-       | Fs_compat.Private_jsonl_fold.Missing -> Error "the Goal ledger is absent"
-       | Present {value; _} ->
-           let* _, direct, matching = value in
-           (match direct, matching with
-            | One_row json, _ | No_row, One_row json -> Ok json
-            | Conflicting_rows, _ -> Error "the ledger contains conflicting rows for this Goal event"
-            | No_row, Conflicting_rows -> Error "several Goal occurrences share this revision without a unique source event"
-            | No_row, No_row -> Error "the Goal ledger has no matching revision"))
-  | Private_file_failed error | Private_file_failed_with_cleanup_failure {error; _} ->
-      (match error with
-       | Fs_compat.Private_jsonl_fold.Snapshot_changed -> Error "the Goal ledger changed during the read"
-       | Read_error why -> Error (Fs_compat.Private_jsonl_rows.error_to_string why))
+(* The producer froze these rows before acknowledging its ledger cursor.
+   Direct delivery selects that occurrence; a Join supplies its retained
+   contributing occurrences for the exact semantic reference. *)
+let goal_input ~event_id ~direct ~goal_inputs (pointer:FC.payload_ref) =
+  let matching = List.filter (fun input -> Patchbay_goal_input.matches_ref input pointer) goal_inputs in
+  let chosen = if direct then
+      List.filter (fun (input:Patchbay_goal_input.t) -> input.event_id=event_id) matching
+    else matching in
+  let* chosen = Patchbay_goal_input.merge chosen in
+  let* records = List.fold_left (fun result (input:Patchbay_goal_input.t) ->
+    let* records = result in
+    let* row = Goal_event_row.ledger_row_of_line input.row in
+    if row.event_id<>input.event_id || row.goal_id<>pointer.id then Error "frozen Goal row identity changed"
+    else Ok (Yojson.Safe.from_string input.row::records)) (Ok []) chosen in
+  match List.rev records with
+  | [] -> Error "the receiver has no producer-validated occurrence for this Goal revision"
+  | [record] -> Ok record
+  | records -> Ok (`Assoc ["occurrences",`List records])
 
 let addon_action_input ~config ~event_id (pointer : FC.payload_ref) =
   let module A = Patchbay_addon_chain in
@@ -145,8 +124,9 @@ let task_input ~config (pointer : FC.payload_ref) =
                               "details",Patchbay_revision.canonicalize_json_for_digest details]) else None
         | _ -> None)
 
-let resolve ~config ~event_id (pointer : FC.payload_ref) =
-  if FC.equal_payload_ref_kind pointer.kind FC.Goal_ref then goal_input ~config ~event_id pointer
+let resolve ~config ~(event:Patchbay_signal.trigger_envelope) ~goal_inputs (pointer : FC.payload_ref) =
+  let event_id = event.event_id in
+  if FC.equal_payload_ref_kind pointer.kind FC.Goal_ref then goal_input ~event_id ~direct:(FC.equal_module_addr event.source (FC.Mod_goal (Specific_goal pointer.id))) ~goal_inputs pointer
   else if FC.equal_payload_ref_kind pointer.kind FC.Fusion_run_ref then
     let+ evidence = Evidence.read_terminal ~masc_dir:(Workspace.masc_dir config)
         ~run_id:pointer.id ~expected_digest:pointer.revision_digest () in
@@ -160,7 +140,7 @@ let resolve ~config ~event_id (pointer : FC.payload_ref) =
 
 type prepared = Invocation of R.patchbay_fusion_invocation | Refused of Evidence.degrade_reason
 
-let prepare ~config ~(receipt : R.receipt) (event : Patchbay_signal.trigger_envelope) =
+let prepare ~config ~goal_inputs ~(receipt : R.receipt) (event : Patchbay_signal.trigger_envelope) =
   let rec assemble inputs = function
     | [] ->
         let prompt = Yojson.Safe.to_string (`Assoc
@@ -170,7 +150,7 @@ let prepare ~config ~(receipt : R.receipt) (event : Patchbay_signal.trigger_enve
         Invocation prepared
     | (pointer : FC.payload_ref) :: rest ->
         let kind = FC.payload_ref_kind_to_string pointer.kind in
-        let resolved = try resolve ~config ~event_id:event.event_id pointer with
+        let resolved = try resolve ~config ~event ~goal_inputs pointer with
           | Sys_error detail -> Error detail
           | Unix.Unix_error (err, fn, arg) -> Error (fn ^ " " ^ arg ^ ": " ^ Unix.error_message err)
           | Eio.Io _ as exn -> Error (Printexc.to_string exn) in
@@ -199,8 +179,8 @@ let run ~config ~sw ~net ~masc_dir ~compute ~request_id =
         (* The execution lock is free. The previous worker did not survive,
            and the receipt/evidence pair determines its true terminal state. *)
         let+ _ = R.recover_under_claim ~masc_dir ~request_id in ()
-    | Some ({phase=R.Queued event; _} as row) ->
-        let* input = prepare ~config ~receipt:row event in
+    | Some ({phase=R.Queued {event;goal_inputs}; _} as row) ->
+        let* input = prepare ~config ~goal_inputs ~receipt:row event in
         let* policy = Fusion_config_loader.load ~base_path:config.Workspace.base_path in
         let* admission = R.acquire_dispatch ~masc_dir ~patch_id:row.patch_id ~cable_id:row.cable_id
           ~preset_slug:row.preset_slug ~subject_key:row.subject_key ~input_revision_digest:row.input_revision_digest in
@@ -246,13 +226,13 @@ let wake ~config ~request_id =
 
 type delivery = Pending of string | Terminal of string
 
-let offer ~config ~patch_id ~cable_id ~preset_slug ~revision_digest event =
+let offer ~config ~patch_id ~cable_id ~preset_slug ~revision_digest ?(goal_inputs=[]) event =
   let masc_dir = Workspace.masc_dir config in
   let subject_key = event.Patchbay_signal.subject_key in
   let* request_id = R.make_request_id ~patch_id ~cable_id ~preset_slug ~subject_key
       ~input_revision_digest:revision_digest in
   let* state = R.enqueue ~masc_dir ~patch_id ~cable_id ~preset_slug ~subject_key
-      ~input_revision_digest:revision_digest ~event in
+      ~input_revision_digest:revision_digest ~goal_inputs ~event in
   match state with
   | Some {phase=R.Terminal_pending_emit _ | Emitted _; _} -> Ok (Terminal request_id)
   | Some {phase=R.Queued _ | Dispatched; _} -> wake ~config ~request_id; Ok (Pending request_id)

@@ -1088,6 +1088,7 @@ let test_on_keeper_idle_drains_group_inbox () =
   write_raw state_path
     {|{
         "version": 3,
+        "goal_inputs": [],
         "last_goal_event": null,
         "task_outputs": [],
         "routed_task_sequence": 0,
@@ -1921,6 +1922,7 @@ let test_boot_nonce_event_ids_and_group_all_idle () =
   write_raw state_path
     {|{
         "version": 3,
+        "goal_inputs": [],
         "last_goal_event": null,
         "task_outputs": [],
         "routed_task_sequence": 0,

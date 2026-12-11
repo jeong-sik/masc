@@ -99,7 +99,7 @@ val retry_pending_deliveries : config:Workspace.config -> (unit, emit_error) res
     lock. A recorded but unconfirmed action is reconciled by identity. *)
 
 val emit_goal_row :
-  config:Workspace.config -> now:float -> Patchbay_signal.trigger_envelope ->
+  config:Workspace.config -> now:float -> ?goal_input:Patchbay_goal_input.t -> Patchbay_signal.trigger_envelope ->
   (Patchbay_engine.dispatched_effect list, emit_error) result
 (** The sequential Goal ledger producer's entrypoint. The last routed row and
     its pending deliveries commit together before its separate cursor is acknowledged. *)

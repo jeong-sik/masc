@@ -3724,6 +3724,7 @@ let test_patchbay_query_and_state_error () =
   let valid_state_json =
     {|{
         "version": 3,
+        "goal_inputs": [],
         "last_goal_event": null,
         "task_outputs": [],
         "routed_task_sequence": 0,
@@ -5746,6 +5747,7 @@ let test_patchbay_cable_activity_and_set_keeper_group () =
   write_raw (Filename.concat config_root "patchbay-state.json")
     {|{
         "version": 3,
+        "goal_inputs": [],
         "last_goal_event": null,
         "task_outputs": [],
         "routed_task_sequence": 0,

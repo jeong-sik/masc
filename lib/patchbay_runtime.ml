@@ -1214,11 +1214,11 @@ let refresh_instances ~config ~run_id ~installation_id =
   in
   Patchbay_addon_chain.resolve_live_instances ~run_id ~installation_id snap
 
-let receive_fusion ~config (item : Patchbay_engine.pending_delivery) ~preset ~revision_digest =
+let receive_fusion ~config ~goal_inputs (item : Patchbay_engine.pending_delivery) ~preset ~revision_digest =
   let open Result.Syntax in
   let+ status = Patchbay_fusion_host.offer ~config ~patch_id:item.primary.ref_patch_id
     ~cable_id:item.primary.ref_cable_id ~preset_slug:(Patchbay_first_class.slug_to_string preset)
-    ~revision_digest item.event in
+    ~revision_digest ~goal_inputs item.event in
   match status with
   | Patchbay_fusion_host.Pending request_id -> Some (Patchbay_engine.Awaiting_receipt request_id)
   | Patchbay_fusion_host.Terminal _ -> None
@@ -1226,12 +1226,14 @@ let receive_fusion ~config (item : Patchbay_engine.pending_delivery) ~preset ~re
 let rec offer_delivery ~config ~config_root ~emit id =
   let open Result.Syntax in
   let module E = Patchbay_engine in
-  let* selected = change_delivery ~config_root (fun st -> st, E.find_delivery st id) in
+  let* selected = change_delivery ~config_root (fun st ->
+      st, Option.map (fun (item:E.pending_delivery) ->
+        item,E.goal_inputs_for_event st ~event_id:item.event.event_id) (E.find_delivery st id)) in
   let finish = set_delivery ~config_root id in
   let accept = function Ok () -> finish None | Error why -> finish (Some (E.Receiver_refused why)) in
   match selected with
   | None -> Ok ()
-  | Some item ->
+  | Some (item,goal_inputs) ->
       let patch_id = item.primary.ref_patch_id and cable_id = item.primary.ref_cable_id in
       match item.target with
       | E.Keeper { name; wake; also_via; active_via; due_at } ->
@@ -1265,7 +1267,7 @@ let rec offer_delivery ~config ~config_root ~emit id =
                subject_key = item.event.subject_key; input_revision_digest = revision_digest;
                source_event_id = item.event.event_id; refs = item.event.refs })
       | E.Fusion { authority = E.Operator_declared; preset; revision_digest } ->
-          (match receive_fusion ~config item ~preset ~revision_digest with
+          (match receive_fusion ~config ~goal_inputs item ~preset ~revision_digest with
            | Ok status -> finish status | Error reason -> accept (Error reason))
 
 and offer_deliveries ~config ~config_root ~emit rows =
@@ -1285,7 +1287,7 @@ type subject_owner = Patchbay_engine.source_owner =
       (** The performer the event itself names: a Task move's, as the move
           committed it. [None] when it names none. *)
 
-let rec route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false) ?queued_source ~subject_owner
+let rec route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false) ?goal_input ?queued_source ~subject_owner
     (envelope : Patchbay_signal.trigger_envelope) :
     (Patchbay_engine.dispatched_effect list, emit_error) result =
   let config_root = config_root_of config in
@@ -1333,13 +1335,21 @@ let rec route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false
         let open Result.Syntax in
         with_state_lock ~config_root (fun () ->
             let* prior = load_state_unlocked ~config_root in
+            let loaded = prior in
+            let* prior = match goal_input with
+              | None -> Ok prior
+              | Some input -> E.retain_goal_input prior ~event:envelope input
+                  |> Result.map_error (refused State_malformed) in
             let pending = match queued_source with
               | None -> Some prior
               | Some sequence -> E.take_source prior sequence in
             match pending, (if from_goal_ledger then E.goal_replay prior envelope else E.New_event) with
             | _, E.Identity_conflict ->
                 Error (refused State_malformed ("a different Goal event holds ID " ^ envelope.event_id))
-            | None, E.New_event | _, E.Already_routed -> Ok ([], [], false)
+            | _, E.Already_routed ->
+                if prior == loaded then Ok ([], [], false)
+                else let+ () = save_state_unlocked ~config_root (E.state_to_yojson prior) in [],[],true
+            | None, E.New_event -> Ok ([], [], false)
             | Some input, E.New_event ->
                 let routed, effects = E.step_trigger ~patches:enabled_patches ~eval_gate ~rosters
                     ~owner_of_subject ~now_unix:now input envelope in
@@ -1349,7 +1359,7 @@ let rec route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false
                   else routed, []
                 in
                 let json = E.state_to_yojson next in
-                if json = E.state_to_yojson prior then Ok (effects, deliveries, false)
+                if json = E.state_to_yojson loaded then Ok (effects, deliveries, false)
                 else let+ () = save_state_unlocked ~config_root json in effects, deliveries, true)
       in
       let open Result.Syntax in
@@ -1468,8 +1478,8 @@ let retry_pending_deliveries ~config =
       (Patchbay_engine.pending_deliveries snapshot) in
   task_transfer
 
-let emit_goal_row ~config ~now envelope =
-  route_trigger ~config ~now ~from_goal_ledger:true ~subject_owner:Owner_in_backlog envelope
+let emit_goal_row ~config ~now ?goal_input envelope =
+  route_trigger ~config ~now ~from_goal_ledger:true ?goal_input ~subject_owner:Owner_in_backlog envelope
 
 let emit_trigger ~config ?now envelope =
   route_trigger ~config ?now ~subject_owner:Owner_in_backlog envelope

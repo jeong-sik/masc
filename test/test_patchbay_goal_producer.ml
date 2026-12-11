@@ -627,7 +627,7 @@ let fusion_receiver_custody route cut = with_workspace (fun env config ->
   check bool "ordinary envelope carries references without the Goal row" false
     (contains_original (E.envelope_to_yojson obligation.event));
   check bool "Keeper wake receipt carries no private row" false
-    (contains_original (E.wake_receipt_to_yojson {primary=obligation.primary;also_via=[];event=obligation.event}));
+    (contains_original (E.wake_receipt_to_yojson {primary=obligation.primary; also_via=[]; active_via=[obligation.primary]; event=obligation.event}));
   let carry_path = Patchbay_runtime.carry_file_path ~config_root:root ~keeper_name:"wire-reader" |> unwrap in
   check bool "actual Keeper carry has no private Goal row" false
     (contains_original (Fs_compat.load_file carry_path |> Yojson.Safe.from_string));

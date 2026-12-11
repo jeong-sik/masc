@@ -95,6 +95,7 @@ let rejected_child base =
         let state = Engine.enqueue_source ~required_board Engine.empty_state ~now:1.
             ~owner:Engine.Owner_in_backlog {event with causes=[prior_root]} in
         Fs_compat.save_file_atomic path (Yojson.Safe.to_string (Engine.state_to_yojson state))
+        |> Result.fold ~ok:Fun.id ~error:failwith
       end in
     Dispatch.set_work_capture stamp;
     Dispatch.set_work_resolution_observer (fun w -> function

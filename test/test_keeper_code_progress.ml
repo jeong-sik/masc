@@ -389,7 +389,7 @@ let test_durable_obligation_and_atomic_discharge () = with_repo @@ fun ~sw _env 
   check int "restart decoder retains source obligation" 1 (List.length (Patchbay_engine.pending_code_sources (read_state ())));
   let independent = Patchbay_producer.envelope (Keeper_turn_closed {event_id="independent";keeper_name="other"}) in
   let state = Patchbay_engine.enqueue_source (read_state ()) ~now:12. ~owner:Owner_in_backlog independent in
-  Fs_compat.save_file_atomic file (Yojson.Safe.to_string (Patchbay_engine.state_to_yojson state));
+  Fs_compat.save_file_atomic file (Yojson.Safe.to_string (Patchbay_engine.state_to_yojson state)) |> ok;
   check bool "unknown does not occupy the source FIFO" true
     (Option.fold ~none:false ~some:(fun (source:Patchbay_engine.pending_source) -> source.envelope.event_id="independent")
       (Patchbay_engine.first_source (read_state ())));

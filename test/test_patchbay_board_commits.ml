@@ -41,15 +41,7 @@ let child mode base =
     Dispatch.set_work_resolution_observer (fun w state -> match state with
       | Work.Awaiting_confirmation ->
         save_ref base w;
-        if mode = "provisional" then Unix._exit 23;
-        if mode = "refused" then
-          (* Change the same post model the normal post-append validation reads.
-             The guarded first append has already committed its exact bytes. *)
-          Board.with_lock s (fun () ->
-            let closed = {Board.closed_by=parent.author; closed_at=parent.created_at;
-                          successor_id=None; summary=Some "closed while append was in flight"} in
-            Hashtbl.replace s.posts (Board.Post_id.to_string parent.id) {parent with closed=Some closed})
-      | Work.Rejected when mode = "refused" -> Unix._exit 24
+        if mode = "provisional" then Unix._exit 23
       | Work.Rejected | Work.Confirmed -> ());
     Dispatch.set_content_creation_observer (fun row ->
       let w = witness row in save_ref base w;
@@ -68,6 +60,70 @@ let launch mode expected base =
   match snd (Unix.waitpid [] child) with
   | Unix.WEXITED code -> Alcotest.(check int) "child stopped at the exact writer cut" expected code
   | _ -> Alcotest.fail "child did not exit normally"
+
+let rejected_input_path base = Filename.concat base "captured-source.json"
+
+let rejected_child base =
+  Mirage_crypto_rng_unix.use_default ();
+  run_eio (fun () ->
+    let initial = store base in
+    let parent = post initial "parent open when the submission began" in
+    ignore (require (comment initial parent "seed the existing comments file"));
+    let target = Unix.stat (Board.comments_path initial) in
+    let after_append = ref (fun () -> ()) in
+    let io : Fs_compat.private_jsonl_transaction_io_for_testing = {
+      before_sync_parent = (fun _ -> ());
+      close_fd = (fun fd ->
+        let st = Unix.fstat fd in
+        Unix.close fd;
+        if st.st_dev = target.st_dev && st.st_ino = target.st_ino then (!after_append) ()) } in
+    let s = Board.create_store_with_comments_io_for_testing ~base_path:base ~io () in
+    require (Board.initialize_store s);
+    let changed = Atomic.make false in
+    after_append := (fun () ->
+      if Atomic.compare_and_set changed false true then begin
+        (* The writer is paused in its actual append. The validation which
+           follows it must see the closed model and clean up its own bytes. *)
+        let closed = {Board.closed_by=parent.author; closed_at=parent.created_at;
+          successor_id=None; summary=Some "closed during the append"} in
+        Hashtbl.replace s.posts (Board.Post_id.to_string parent.id) {parent with closed=Some closed}
+      end);
+    let capture_close required_board =
+      let path = rejected_input_path base in
+      if not (Sys.file_exists path) then begin
+        let event = Patchbay_producer.envelope (Keeper_turn_closed {event_id="overlapping-close";keeper_name="worker"}) in
+        let state = Engine.enqueue_source ~required_board Engine.empty_state ~now:1.
+            ~owner:Engine.Owner_in_backlog {event with causes=[prior_root]} in
+        Fs_compat.save_file_atomic path (Yojson.Safe.to_string (Engine.state_to_yojson state))
+      end in
+    Dispatch.set_work_capture stamp;
+    Dispatch.set_work_resolution_observer (fun w -> function
+      | Work.Awaiting_confirmation -> capture_close [w]
+      | Work.Rejected -> save_ref base w; capture_close []
+      | Work.Confirmed -> failwith "a rejected Board write was counted as progress");
+    (match comment s parent "must really be rejected by the Board" with
+     | Error (Board.Validation_error detail) ->
+         Alcotest.(check string) "the post-append admission refused the closed parent"
+           ("Post " ^ Board.Post_id.to_string parent.id ^ " is closed") detail
+     | Error e -> failwith (Board.show_board_error e)
+     | Ok _ -> failwith "comment unexpectedly accepted");
+    check "the fault ran after the real append" true (Atomic.get changed);
+    Unix._exit 24)
+
+let verify_rejected_cleanup () =
+  let base = mkbase () in
+  launch "refused" 24 base;
+  run_eio (fun () ->
+    let w = get_ref base in
+    (match w.target with
+     | Board_work_ref.Post _ -> Alcotest.fail "expected a comment witness"
+     | Comment id -> check "restart confirms that cleanup removed the rejected comment" true
+         (Result.is_error (Board.get_comment (store base) ~comment_id:(Board.Comment_id.to_string id))));
+    let state = Yojson.Safe.from_file (rejected_input_path base) |> Engine.state_of_yojson |> Result.get_ok in
+    check "a definitive rejection leaves no pending Board reference" true (Engine.board_witnesses state = []);
+    let ready = Option.get (Engine.first_ready_source state) in
+    Alcotest.(check string) "the original source is ready after restart" "overlapping-close" ready.envelope.event_id;
+    check "the rejected comment contributed no progress" true (ready.envelope.causes = [prior_root]))
 
 let value base w = match Dispatch.read_work ~base_path:base [w] with
   | [actual, Ok v] when w = actual -> v
@@ -115,9 +171,10 @@ let verify_confirmed mode () =
           r.root_event_id=Board_work_ref.event_id w && r.revision_digest=w.revision) actual.causes))
 
 let () = match Array.to_list Sys.argv with
+  | [_;"--board-commit-cut";"refused";base] -> rejected_child base
   | [_;"--board-commit-cut";mode;base] -> child mode base
   | _ -> Alcotest.run "Patchbay Board work" ["commit and restart",
       [ Alcotest.test_case "post committed before callback exits" `Quick (verify_confirmed "post");
         Alcotest.test_case "comment final confirmation before callback exits" `Quick (verify_confirmed "comment");
         Alcotest.test_case "provisional comment never counts as work" `Quick (verify_pending "provisional" 23);
-        Alcotest.test_case "rejected comment before cleanup is never promoted" `Quick (verify_pending "refused" 24) ]]
+        Alcotest.test_case "rejected comment cleanup releases the original source on restart" `Quick verify_rejected_cleanup ]]

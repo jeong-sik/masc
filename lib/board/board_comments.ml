@@ -242,7 +242,6 @@ let add_comment_with_audience
               require_reply_parent_unlocked store pid parent_cid)
           in
           let* receipt = append_comment store ~reader comment in
-          Board_work.report_resolution (New_comment comment) Awaiting_confirmation;
           let committed = with_lock store (fun () ->
               (* Commit from a fresh read: the post can change or vanish
                  while the append is in flight; bumping the stale staged
@@ -307,6 +306,9 @@ let add_comment_with_audience
               | None -> let* () = publish_comment_append store receipt in Ok creation
               | Some (Confirmed_work _) -> Error (Io_error "Unexpected staged Board comment")
               | Some (Provisional_work origin) ->
+                (* Every rejecting model check is complete. Source facts can
+                   now depend on the exact confirmation write for this row. *)
+                Board_work.report_resolution (New_comment comment) Awaiting_confirmation;
                 let confirmed = { comment with patchbay_work = Some (Confirmed_work origin) } in
                 let* () = confirm_comment_work store receipt confirmed in
                 Ok { creation with comment = confirmed })

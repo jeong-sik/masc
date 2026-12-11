@@ -2432,7 +2432,7 @@ let test_interactive_enter_preserves_queue_order_until_explicit_run_next () =
     ~operation_id:newer ~source:(source "alice") ~input:(input "newer")
     ~intent:{control_token=Owner.chat_control_token owner; target=None}) in
   check bool "Enter is admitted without an interrupt" true
-    (receipt.outcome = Owner.Applied && not receipt.signalled);
+    (receipt.outcome = Owner.Applied && receipt.interrupt = None);
   let queue () =
     owner_ok (Owner.list_queued_operations owner ~after_sequence:None ~limit:10)
     |> List.map (fun (operation : Chat_operation.t) -> operation.operation_id)
@@ -2486,7 +2486,8 @@ let test_batch_member_interrupt_before_wire_binding ~interactive () =
   if interactive then (
     let _, receipt = owner_ok (Owner.submit_interactive_operation owner ~operation_id:next ~source ~input:(input "next")
       ~intent:{control_token = Owner.chat_control_token owner; target = Some (Direct_operation follower)}) in
-    check bool "interactive follower signal resolves durable owner" true receipt.signalled)
+    check bool "interactive follower signal resolves durable owner" true
+      (receipt.interrupt = Some Owner.Operation_interrupt_signalled))
   else (
     let receipt, _ = owner_ok (Owner.pause_and_interrupt owner (Direct_operation follower)) in
     (match receipt with Owner.Interrupt_result Operation_interrupt_signalled -> () | _ -> fail "follower Esc did not stop shared owner"));
@@ -2868,7 +2869,7 @@ let test_interactive_admission_respects_stop_authority () =
   check bool "accepted stop invalidates captured Enter" false (String.equal original_token stop_token);
   let admitted, stale = submit "interactive-before-stop" original_token in
   check bool "stale Enter is durably queued" false admitted.existing;
-  check bool "stale Enter has no control effect" true (stale.outcome = Owner.Stale_control && not stale.resumed && not stale.signalled);
+  check bool "stale Enter has no control effect" true (stale.outcome = Owner.Stale_control && not stale.resumed && stale.interrupt = None);
   check bool "stop does not pause admission" false (Option.get (Owner.projection owner).meta).paused;
   let _, applied = submit "interactive-after-stop" stop_token in
   check bool "new Enter applies with current authority" true (applied.outcome = Owner.Applied && not applied.resumed);
@@ -2903,7 +2904,7 @@ let test_stop_before_interactive_admission_retains_message () =
     ~source:operation_source ~input:(operation_input "preserved input")
     ~intent:{control_token = captured; target = None}) in
   check bool "late POST is retained, not discarded" false accepted.existing;
-  check bool "late POST cannot undo Esc" true (receipt.outcome = Owner.Stale_control && not receipt.resumed && not receipt.signalled);
+  check bool "late POST cannot undo Esc" true (receipt.outcome = Owner.Stale_control && not receipt.resumed && receipt.interrupt = None);
   check bool "late POST stays queued" true (accepted.operation.state = Chat_operation.Queued);
   let refused, token = owner_ok (Owner.pause_and_interrupt ~expected_control_token:captured owner
     (Direct_operation (operation_id "other-pending"))) in
@@ -3261,7 +3262,8 @@ let run_observed_control_with_request_owned_stalled_http ~interactive =
         target=Some (Observed_turn { interrupt_token = observed_token owner })}) in
     check bool "Enter persists a new operation" false acceptance.existing;
     check bool "Enter signals the exact running owner" true
-      (receipt.outcome=Owner.Applied && receipt.signalled && not receipt.resumed);
+      (receipt.outcome=Owner.Applied
+       && receipt.interrupt = Some Owner.Operation_interrupt_signalled && not receipt.resumed);
     check bool "Enter leaves consumption open" false (Option.get (Owner.projection owner).meta).paused)
   else
     (match fst (owner_ok (Owner.pause_and_interrupt owner (Observed_turn { interrupt_token = observed_token owner }))) with
@@ -7773,7 +7775,8 @@ let test_interrupting_message_gives_chat_the_next_turn () =
            ~intent:{ control_token = Owner.chat_control_token owner; target = Some target })
     in
     check bool "the message is applied and interrupts the running turn" true
-      (receipt.outcome = Owner.Applied && receipt.signalled))
+      (receipt.outcome = Owner.Applied
+       && receipt.interrupt = Some Owner.Operation_interrupt_signalled))
 ;;
 
 (* A message that interrupts nothing only joins the queue, so the lines keep
@@ -7808,8 +7811,19 @@ let message_that_interrupts_nothing_keeps_alternation name target_of =
          ~input:(operation_input "kmsg-queued")
          ~intent:{ control_token = Owner.chat_control_token owner; target = target_of queued })
   in
+  (* A named target that is not the running turn comes back as skipped,
+     so the client can say why nothing was cut; no target, no report. *)
+  let named = Option.is_some (target_of queued) in
   check bool "the message is applied without interrupting" true
-    (receipt.outcome = Owner.Applied && not receipt.signalled);
+    (receipt.outcome = Owner.Applied
+     && (match receipt.interrupt with
+         | None -> not named
+         | Some (Owner.Operation_not_current _) -> named
+         | Some
+             ( Owner.Operation_interrupt_signalled | Owner.Operation_settling
+             | Owner.Operation_maintenance_running
+             | Owner.Operation_slot_held_by_autonomous_turn
+             | Owner.Operation_interrupt_failed _ ) -> false));
   Eio.Stream.add release ();
   expect_autonomous_ran
     "the parked autonomous turn"

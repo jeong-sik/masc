@@ -30,7 +30,7 @@
             },
             "outcome": "applied",
             "resumed": false,
-            "signalled": true
+            "signalled": false
           },
           "operationId": "op-1",
           "queuedCount": 0,

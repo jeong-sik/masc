@@ -130,12 +130,21 @@ data class InterruptError(
 )
 
 @Serializable
+enum class InterruptSkipped {
+    @SerialName("not_current") NotCurrent,
+    @SerialName("settling") Settling,
+    @SerialName("maintenance_running") MaintenanceRunning,
+    @SerialName("held_by_autonomous_turn") HeldByAutonomousTurn,
+}
+
+@Serializable
 data class InteractiveReceipt(
     @SerialName("outcome") val outcome: InteractiveOutcome,
     @SerialName("chatControlToken") val chatControlToken: String,
     @SerialName("signalled") val signalled: Boolean,
     @SerialName("resumed") val resumed: Boolean,
     @SerialName("interruptError") val interruptError: InterruptError? = null,
+    @SerialName("interruptSkipped") val interruptSkipped: InterruptSkipped? = null,
 )
 
 @Serializable

@@ -3872,7 +3872,7 @@ let handle_keeper_chat_stream ~sw ~clock ~submitted_by state request reqd payloa
         let state = operation_run_state operation.state in
         let interactive =
           Option.map (fun (receipt : Keeper_owner.interactive_receipt) ->
-            let interrupt_error = Option.map (fun detail ->
+            let public_interrupt_error detail =
               let public = Server_keeper_chat_public_error.make
                   ~incident_id:operation_id Interrupt_failed in
               Log.Keeper.warn ~keeper_name:payload.name
@@ -3882,7 +3882,21 @@ let handle_keeper_chat_stream ~sw ~clock ~submitted_by state request reqd payloa
               ({ message = public.message
                ; code = public.code
                ; incident_id = public.incident_id
-               } : Keeper_chat_wire.Keeper_chat_wire_t.interrupt_error)) receipt.interrupt_error
+               } : Keeper_chat_wire.Keeper_chat_wire_t.interrupt_error)
+            in
+            let skipped (reason : Keeper_chat_wire.Keeper_chat_wire_t.interrupt_skipped) =
+              false, None, Some reason
+            in
+            let signalled, interrupt_error, interrupt_skipped =
+              match receipt.interrupt with
+              | None -> false, None, None
+              | Some Operation_interrupt_signalled -> true, None, None
+              | Some (Operation_interrupt_failed detail) ->
+                false, Some (public_interrupt_error detail), None
+              | Some (Operation_not_current _) -> skipped Not_current
+              | Some Operation_settling -> skipped Settling
+              | Some Operation_maintenance_running -> skipped Maintenance_running
+              | Some Operation_slot_held_by_autonomous_turn -> skipped Held_by_autonomous_turn
             in
             { Keeper_chat_wire.Keeper_chat_wire_t.outcome =
                 (match receipt.outcome with
@@ -3891,9 +3905,10 @@ let handle_keeper_chat_stream ~sw ~clock ~submitted_by state request reqd payloa
                  | Paused -> Paused
                  | Replayed -> Replayed)
             ; chat_control_token = receipt.chat_control_token
-            ; signalled = receipt.signalled
+            ; signalled
             ; resumed = receipt.resumed
             ; interrupt_error
+            ; interrupt_skipped
             }) interactive
         in
         Ag_ui.chat_event_to_sse

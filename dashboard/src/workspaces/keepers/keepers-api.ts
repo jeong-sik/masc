@@ -121,6 +121,7 @@ import {
 import { KeeperChatStreamEventSchema, keeperChatEventFields } from '../../schemas/sse'
 import type {
   KeeperInteractiveReceipt,
+  KeeperInterruptSkipped,
   KeeperProviderRetry,
   KeeperRunAcceptance,
   KeeperRunOutcome,
@@ -2218,12 +2219,27 @@ function interruptProblemOf(interactive: KeeperInteractiveReceipt): string | nul
   // (Keeper_owner.Submit_interactive_operation).
   switch (interactive.outcome) {
     case 'stale_control':
-      return '실행 중인 턴이 이미 바뀌어서 끼어들지 않았어요. 메시지는 접수돼 차례를 기다려요.'
+      return '실행 중인 턴이 이미 바뀌어서 끊지 않았어요. 메시지는 접수돼 차례를 기다려요.'
     case 'paused':
-      return '지금은 턴을 새로 받지 않는 상태라 끼어들지 않았어요. 메시지는 접수됐어요.'
+      return '지금은 턴을 새로 받지 않는 상태라 끊지 않았어요. 메시지는 접수됐어요.'
     case 'applied':
+      return interactive.interruptSkipped === undefined ? null : interruptSkippedText(interactive.interruptSkipped)
     case 'replayed':
       return null
+  }
+}
+
+/** Why a Steer cut nothing, from the server's typed reason. */
+function interruptSkippedText(reason: KeeperInterruptSkipped): string {
+  switch (reason) {
+    case 'not_current':
+      return 'Steer 가 가리킨 턴이 지금 도는 턴이 아니라서 끊지 않았어요. 메시지는 접수돼 차례대로 실행돼요.'
+    case 'settling':
+      return '끊으려던 턴이 이미 마무리 중이라 끊지 않았어요. 메시지는 접수돼 차례대로 실행돼요.'
+    case 'maintenance_running':
+      return '지금은 정리 작업이 돌고 있어 끊지 않았어요. 메시지는 접수돼 차례대로 실행돼요.'
+    case 'held_by_autonomous_turn':
+      return '지금은 자율 턴이 돌고 있어 끊지 않았어요. 메시지는 접수돼 차례대로 실행돼요.'
   }
 }
 

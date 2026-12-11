@@ -627,6 +627,17 @@ describe('KeeperChatStreamEventSchema', () => {
     expect(parseFrame(runStarted({ ...accepted, interactive: { ...interactive, resumed: true } }))).toBe(false)
   })
 
+  it('reads why a Steer cut nothing only on an applied submit that signalled nothing', () => {
+    const accepted = { operationId: 'member-1', state: 'Queued', queuedCount: 1 }
+    const skipped = {
+      outcome: 'applied', chatControlToken: 'ctl', signalled: false, resumed: false, interruptSkipped: 'not_current',
+    }
+    expect(parseFrame(runStarted({ ...accepted, interactive: skipped }))).toBe(true)
+    expect(parseFrame(runStarted({ ...accepted, interactive: { ...skipped, signalled: true } }))).toBe(false)
+    expect(parseFrame(runStarted({ ...accepted, interactive: { ...skipped, outcome: 'stale_control' } }))).toBe(false)
+    expect(parseFrame(runStarted({ ...accepted, interactive: { ...skipped, interruptSkipped: 'guessed' } }))).toBe(false)
+  })
+
   it('accepts a public interrupt failure with its actual operation correlation', () => {
     const interactive = {
       outcome: 'applied', chatControlToken: 'actual-control-token', signalled: false, resumed: false,

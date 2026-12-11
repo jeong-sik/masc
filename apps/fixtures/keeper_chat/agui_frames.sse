@@ -2,7 +2,7 @@ id: 1:0
 data: {"metadata":{"masc":{"operationId":"op-1","queuedCount":2,"state":"Queued"}},"protocolVersion":"1.0","runId":"keeper-operation-run-op-1","threadId":"keeper:imp","timestamp":1795821563250,"type":"RUN_STARTED"}
 
 id: 2:0
-data: {"metadata":{"masc":{"interactive":{"chatControlToken":"ctl-1","interruptError":{"code":"interrupt_failed","incidentId":"op-1","message":"The interrupt failed."},"outcome":"applied","resumed":false,"signalled":true},"operationId":"op-1","queuedCount":0,"state":"Running"}},"protocolVersion":"1.0","runId":"keeper-operation-run-op-1","threadId":"keeper:imp","timestamp":1795821563250,"type":"RUN_STARTED"}
+data: {"metadata":{"masc":{"interactive":{"chatControlToken":"ctl-1","interruptError":{"code":"interrupt_failed","incidentId":"op-1","message":"The interrupt failed."},"outcome":"applied","resumed":false,"signalled":false},"operationId":"op-1","queuedCount":0,"state":"Running"}},"protocolVersion":"1.0","runId":"keeper-operation-run-op-1","threadId":"keeper:imp","timestamp":1795821563250,"type":"RUN_STARTED"}
 
 id: 3:0
 data: {"protocolVersion":"1.0","runId":"session-1","threadId":"default","timestamp":1795821563250,"type":"RUN_STARTED"}

@@ -220,7 +220,30 @@ let test_subscribed_tool_observes_actual_git_before_close () = with_repo @@ fun 
     let tree2 = match git repository ["rev-parse";"HEAD^{tree}"] with [tree] -> tree | _ -> fail "tree" in
     let third = List.nth (read_rows ()) 2 |> roots in
     check bool "a second commit in one turn is sampled" true
-      (List.exists (fun (root:Patchbay_signal.causal_root) -> root.revision_digest=tree2) third))
+      (List.exists (fun (root:Patchbay_signal.causal_root) -> root.revision_digest=tree2) third);
+    let old_head = match git repository ["rev-parse";"HEAD"] with [head] -> head | _ -> fail "head" in
+    let object_path = Filename.concat repository
+        (".git/objects/" ^ String.sub old_head 0 2 ^ "/" ^ String.sub old_head 2 (String.length old_head-2)) in
+    let saved_object = Filename.concat base_path "temporarily-unreadable-commit" in
+    call (fun () ->
+      write_commit repository "output recovered after lineage read failure\n";
+      Unix.rename object_path saved_object);
+    let pending () = Patchbay_runtime.pending_code_sources ~config |> runtime_ok in
+    check int "the actual tool fact waits for unreadable commit lineage" 1 (List.length (pending ()));
+    check int "unknown output has not reached the downstream carry" 3 (List.length (read_rows ()));
+    check bool "the immutable source can be retried" true
+      (match (List.hd (pending ())).source.status with
+       | Patchbay_code_obligation.Waiting_on_source _ -> true
+       | Unattestable _ -> false);
+    Unix.rename saved_object object_path;
+    Code.install_recovery ();
+    Patchbay_runtime.retry_pending_deliveries ~config |> runtime_ok;
+    await_count 4;
+    let recovered_tree = match git repository ["rev-parse";"HEAD^{tree}"] with [tree] -> tree | _ -> fail "tree" in
+    check bool "recovery observes the actual frozen Git output" true
+      (List.exists (fun (root:Patchbay_signal.causal_root) -> root.revision_digest=recovered_tree)
+        (List.nth (read_rows ()) 3 |> roots));
+    check int "successful read discharges that exact source obligation" 0 (List.length (pending ())))
 
 let test_durable_obligation_and_atomic_discharge () = with_repo @@ fun ~sw _env base_path ->
   let previous_eio = Eio_context.snapshot_state () in

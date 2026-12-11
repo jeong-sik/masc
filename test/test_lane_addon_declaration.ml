@@ -1161,6 +1161,7 @@ let webhook protocol () =
     Lane_webhook_ingress_cases.check_installed ~protocol ~await ~one_live ~reconcile clock config directory base_path)
 
 let () = match Array.to_list Sys.argv with
+  | [_;"--cut-webhook-on-schedule";base_path;store_path] -> Lane_webhook_ingress_cases.cut_on_schedule ~base_path ~store_path
   | [_;"--cut-webhook-after-engine";base_path] -> Lane_webhook_ingress_cases.cut_after_engine ~base_path
   | _ -> run "Lane declaration editing" ["webhook ingress",[
     test_case "MASC signed route survives source custody cuts" `Quick (webhook Lane_webhook_config.Masc_v1);

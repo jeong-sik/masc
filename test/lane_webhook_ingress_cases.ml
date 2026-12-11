@@ -105,6 +105,27 @@ let cut_after_engine ~base_path =
     ignore (Store.drain ~config ~accept |> disk);
     fail "the original webhook had no pending custody to cut")
 
+let cut_on_schedule ~base_path ~store_path =
+  Eio_main.run (fun env ->
+    Fs_compat.set_fs (Eio.Stdenv.fs env);
+    let now_ms () = Masc_test_rbac_fixture.default_now_ms in
+    let zone = Authz_zone.open_at_start ~changes:None ~now_ms
+      ~log_path:(Authz_log.path_of_base_path ~base_path) ~store_path |> ok Authz_zone.open_error_to_string in
+    let runtime = Runtime_account_access.Multi_account {zone;base_path;now=(fun () -> float_of_int (now_ms ()) /. 1000.)} in
+    Runtime_account_access.For_testing.with_published runtime (fun () ->
+      (* The store calls this after its attempted mutation and before returning
+         to the Patchbay receiver. The parent checks the actual persisted schedule. *)
+      Schedule_store.install_change_observer (fun ~base_path:_ -> Unix._exit 44);
+      Runtime.retry_pending_deliveries ~config:(Workspace.default_config base_path) |> engine;
+      fail "the original selected receiver never reached schedule publication"))
+
+let grant_sql config sql =
+  let module Db = Masc_sqlite3.Sqlite3 in
+  let db = Db.db_open ~mode:`NO_CREATE (Store.database_path config) in
+  Fun.protect ~finally:(fun () -> ignore (Db.db_close db : bool)) (fun () ->
+    let rc = Db.exec db sql in
+    if not (Db.Rc.is_success rc) then fail (Db.errmsg db))
+
 let check_installed ~protocol ~await ~one_live ~reconcile clock config directory base_path =
   let installation,port,protocol_id = match protocol with
     | Config.Masc_v1 -> "relay-fixture","received","masc_v1"
@@ -204,18 +225,37 @@ sources=[]
     check string "first reception" "retained" (response_field "state" ack);
     let event_id = response_field "event_id" ack in
     check int "no target delivery before custody transfer" 0 (count target);
+    grant_sql config "CREATE TRIGGER refuse_test_grant BEFORE INSERT ON keeper_receivers BEGIN SELECT RAISE(ABORT,'test grant refused'); END";
     (match saved_state with Some bytes -> write engine_file bytes | None -> Unix.unlink engine_file);
     let exe = Unix.realpath Sys.executable_name in
     let child = Unix.create_process exe [|exe;"--cut-webhook-after-engine";base_path|] Unix.stdin Unix.stdout Unix.stderr in
     (match snd (Unix.waitpid [] child) with Unix.WEXITED 43 -> () | _ -> fail "webhook ended outside the engine/ack boundary");
     let recover () = Runtime.retry_pending_deliveries ~config |> engine in
-    recover (); recover ();
     let active_receipts () =
       let schedules = (Schedule_store.read_state_result config |> ok Schedule_store.read_error_to_string).schedules in
       schedules |> List.filter_map (fun schedule ->
         if Schedule_payload_projection.wake_keeper_name schedule <> Some "active-target" then None else
         Schedule_payload_projection.patchbay_wake_receipt schedule |> disk)
       |> List.filter (fun (receipt:Patchbay_engine.wake_receipt) -> receipt.event.event_id=event_id) in
+    (* Refuse exactly the recipient grant, leaving the verified source, engine,
+       and both receiver stores healthy. No unrelated reader is authorized. *)
+    recover ();
+    check int "a failed grant publishes no carry" 0 (count target);
+    check int "a failed grant publishes no active wake" 0 (List.length (active_receipts ()));
+    check bool "the recipient cannot read before the failed grant is repaired" true
+      (Store.owned_body ~config ~access:(Keeper target) ~event_id |> disk = None);
+    routes true;
+    grant_sql config "DROP TRIGGER refuse_test_grant";
+    (match protocol with
+     | Config.Masc_v1 -> ()
+     | Standard_v1 ->
+         let args = [|exe;"--cut-webhook-on-schedule";base_path;fx.store_path|] in
+         let child = Unix.create_process exe args Unix.stdin Unix.stdout Unix.stderr in
+         (match snd (Unix.waitpid [] child) with Unix.WEXITED 44 -> () | _ -> fail "original wake did not reach the schedule store");
+         check int "schedule was committed at the child cut" 1 (List.length (active_receipts ()));
+         let current = Store.owned_body ~config ~access:(Keeper "active-target") ~event_id |> disk |> Option.get in
+         check string "signed body is already readable at the instant the active wake becomes visible" body (snd current));
+    recover (); recover ();
     (match protocol,active_receipts () with
      | Config.Masc_v1,[] -> ()
      | Standard_v1,[receipt] ->
@@ -254,7 +294,6 @@ sources=[]
       ~headers:admin ~body:"" in
     check int "receipt's installation operator reads through the actual HTTP route" 200 status;
     check string "HTTP wire returns identical signed bytes" body history;
-    routes true;
     let rotated = "rotated-fixture-key-with-at-least-32-bytes" in replace_key rotated;
     let second,ack = post ~key:rotated ~timestamp:(now+1) body in
     check int "a currently authenticated retry after key rotation retains original work" 202 second;

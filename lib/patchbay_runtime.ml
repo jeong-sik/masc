@@ -1335,14 +1335,13 @@ let rec offer_delivery ~ended ~config ~config_root ~emit id =
       match item.target with
       | E.Keeper { name; wake; also_via; active_via; due_at } ->
           let receipt = { E.primary = item.primary; also_via; active_via; event = item.event } in
-          let received stored =
-            accept (Result.bind stored (fun () ->
-              Lane_webhook_ingress_store.grant_keeper ~config ~keeper:name item.event.refs)) in
+          let deliver publish =
+            accept (Result.bind (Lane_webhook_ingress_store.grant_keeper ~config ~keeper:name item.event.refs) publish) in
           (match wake, due_at with
            | Patchbay_first_class.Wake_carry, None ->
-               received (persist_carry_receipt ~config_root ~now:item.planned_at ~keeper_name:name receipt)
+               deliver (fun () -> persist_carry_receipt ~config_root ~now:item.planned_at ~keeper_name:name receipt)
            | (Wake_now | Wake_at_tick), Some due_at ->
-               received (enqueue_keeper_wake ~config ~now:item.planned_at ~due_at ~keeper_name:name receipt)
+               deliver (fun () -> enqueue_keeper_wake ~config ~now:item.planned_at ~due_at ~keeper_name:name receipt)
            | (Wake_carry | Wake_now | Wake_at_tick), _ -> Error (refused State_malformed "Keeper delivery timing disagrees with its wake"))
       | E.Addon_refresh { run_id; installation_id } ->
           (match refresh_instances ~config ~run_id ~installation_id with

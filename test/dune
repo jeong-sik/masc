@@ -2686,6 +2686,7 @@
 (include stanzas/test_dos_machine_sound.inc)
 (include stanzas/test_dos_worker_sound.inc)
 (include stanzas/test_msx_machine_sound.inc)
+(include stanzas/test_msx_worker_sound.inc)
 
 (include stanzas/test_machine_checkpoint.inc)
 

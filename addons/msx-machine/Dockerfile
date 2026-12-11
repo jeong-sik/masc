@@ -5,4 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 COPY masc-msx-addon-worker /usr/local/bin/masc-msx-addon-worker
 WORKDIR /addon
-CMD ["/usr/local/bin/masc-msx-addon-worker", "--base-path", "/state"]
+# MASC starts the worker with lane.toml's command, which passes the
+# package's max_reply_bytes. This default is for running the image by hand
+# and repeats that value.
+CMD ["/usr/local/bin/masc-msx-addon-worker", "--base-path", "/state", "--max-reply-bytes", "4194304"]

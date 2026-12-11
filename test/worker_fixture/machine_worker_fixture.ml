@@ -150,6 +150,6 @@ let with_dos ~clock ~sw ~base_path f =
 
 let with_msx ?other_backend ~clock ~sw ~base_path f =
   with_worker ?other_backend ~machine:"msx"
-    ~create:(fun ~base_path ~max_reply_bytes:_ () -> Msx_addon_worker.create ~base_path ()) ~clock ~sw ~base_path
+    ~create:Msx_addon_worker.create ~clock ~sw ~base_path
     (fun ~invoke ~detach ->
       f ~invoke:(fun ~principal ~name ~arguments -> invoke ~principal ~controller:None ~name ~arguments) ~detach)

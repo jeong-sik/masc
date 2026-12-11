@@ -64,6 +64,7 @@ import { KeeperGroupBar, type KeeperGroupFilter } from './keeper-group-bar'
 import { PersonalKeepersWorkspace } from './personal-keepers-workspace'
 import { SplitHandle, useSplitSize } from '../../components/primitives/split-handle'
 import { loadSetupInventory } from '../runtime/setup-inventory-read'
+import { useKeeperAddonSubscriptions } from './keeper-addon-subscriptions'
 import { useKeeperChannelBindings } from './keeper-channel-bindings'
 import { useKeeperIdentityConnections } from './keeper-identity-connections'
 import type { KeeperOwnership, KeeperRosterItem } from './types'
@@ -277,6 +278,8 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   useKeeperIdentityConnections(isOperatorScope)
   // And the channels each Keeper is bound through from another.
   useKeeperChannelBindings(isOperatorScope)
+  // And the Add-ons each Keeper subscribes to from a third.
+  useKeeperAddonSubscriptions(isOperatorScope)
 
   useEffect(() => {
     if (!isOperatorScope) return

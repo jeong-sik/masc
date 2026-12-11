@@ -98,7 +98,7 @@ import type {
   LaneAddonsPayload,
   WorkspaceViewProps,
 } from './types'
-import { LANE_ADDONS_CACHE_KEY } from './types'
+import { KEEPER_ADDON_SUBSCRIPTIONS_KEY, LANE_ADDONS_CACHE_KEY } from './types'
 import { installationAddressOf, readLaneAddons } from './addon-address'
 import { musicStudioPath } from '../../routes/paths'
 
@@ -513,7 +513,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
     try {
       const res = await apiMutate<SubscriptionConfig>('POST', SUBSCRIPTIONS_PATH, saveRequest(config, next), { decode: decodeSubscriptionConfig })
       // The answer belongs to the session that asked; another session reads its own configuration.
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (!isEpochCurrent(startEpoch)) return
+      // The Keepers workspace marks each Keeper's subscriptions from a read of its own, and the server
+      // announces no save: that read is asked again the next time it is drawn. The save stands whether or
+      // not this tab is still open when the answer comes.
+      if (res.ok) resourceCache.invalidateKey(KEEPER_ADDON_SUBSCRIPTIONS_KEY)
+      if (!mountedRef.current) return
       if (res.ok) {
         setBanner(null)
         pushShellToast(done, 'success')

@@ -203,7 +203,8 @@ export function decodeRecord(raw: unknown): Result<RackRecord, string> {
   return typeof sourceId === 'string' ? ok({ kind, sourceId }) : err(`a ${kind} record has no source_id`)
 }
 
-function decodeVisibility(raw: unknown): RackVisibility | null {
+/** Who may read a worker's rows, as a worker record or a declaration summary states it; null when it does not decode. */
+export function decodeVisibility(raw: unknown): RackVisibility | null {
   if (!isJsonRecord(raw)) return null
   const kind = oneOf(VISIBILITIES, raw.kind)
   if (kind === null) return null

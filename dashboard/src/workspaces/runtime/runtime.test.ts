@@ -47,6 +47,7 @@ import {
   formatIsoTime,
   formatResetCountdown,
   formatUsd,
+  KEEPER_ADDON_SUBSCRIPTIONS_KEY,
   localUtcOffsetMin,
   maxUtilizationPct,
   openViewSseStream,
@@ -2220,11 +2221,17 @@ describe('workspaces/runtime', () => {
       await act(() => facts().querySelector<HTMLButtonElement>(selector)!.click())
     }
 
+    // The Keepers workspace marks each Keeper's subscriptions from a read of its own, taken before this save.
+    await resourceCache.fetch(KEEPER_ADDON_SUBSCRIPTIONS_KEY, async () => ({ ok: true as const, value: new Map() }))
+    expect(resourceCache.peek(KEEPER_ADDON_SUBSCRIPTIONS_KEY)).toMatchObject({ kind: 'value', stale: false })
+
     await subscribe('summary', '  deshi ')
     await vi.waitFor(() => expect(saves).toEqual([
       { operation: 'save', expected_source_revision: String(1).padStart(64, '0'), subscriptions: [wire('sensei', 'changes'), wire('deshi', 'summary')] },
     ]))
     await vi.waitFor(() => expect(subscribers()).toEqual(['sensei', 'deshi']))
+    // The server announces no save, so the save marks that read stale: the marks are read again when drawn.
+    expect(resourceCache.peek(KEEPER_ADDON_SUBSCRIPTIONS_KEY)).toMatchObject({ kind: 'value', stale: true })
 
     // The same subscription again is not sent: the server would refuse a duplicate.
     await subscribe('summary', 'deshi')

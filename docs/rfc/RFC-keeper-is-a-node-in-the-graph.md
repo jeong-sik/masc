@@ -159,7 +159,7 @@ type KeeperRoster {
 
 옮기는 PR 이 사람이 보는 것을 바꾸지 않게 해요. 권한을 바꾸는 일은 따로 정해요(6장 1번).
 
-- **`Keeper` 의 필드**는 지금 목록 REST 가 요구하는 `channel_gate` 도구 권한(`CanBroadcast`)을 `Graphql_api.field_permissions` 에 적어요. 이 표는 `(타입, 필드, 권한)` 세 쌍이라서 Keeper 별 판정을 적을 칸이 없어요. 관리자 투영 두 필드는 관리자 세션만 읽어요.
+- **`Keeper` 의 필드**는 지금 목록 REST 가 요구하는 `channel_gate` 도구 권한(`CanBroadcast`)을 `Graphql_api.field_permissions` 에 적어요. 이 표는 `(타입, 필드, 게이트)` 세 쌍이고 게이트는 역할 권한(`Holds`)이나 제공자 소유(`Owns_provider`)라서 Keeper 별 판정을 적을 칸이 없어요. 관리자 투영 두 필드는 관리자 세션만 읽어요.
 - **진행 중 묶음**(`active_turn`, `waiting_summary`)은 `reads_keeper` 판정을 따로 받아요. `keeperToolApprovals` 가 쓰는 `?reads_keeper` 인자와 같아요. 판정이 거절하면 `null` 이 아니라 읽기 실패 union 멤버로 답해요. `null` 은 "진행 중인 턴이 없다"는 뜻이라서 가려진 것과 섞이면 안 돼요. 판정이 없으면 오류예요.
 - 턴 REST 는 호출자 문맥이 없을 때 거르지 않는데, GraphQL 은 `reads_keeper` 가 없으면 오류라서 이 분기를 옮기지 않아요.
 

@@ -3978,21 +3978,10 @@ let test_first_class_modules_parse_route_and_persist () =
 let test_wake_decision_table_matches_extraction () =
   let module FC = Patchbay_first_class in
   let module W = Patchbay_wake_laws in
-  (* The engine keeps no announced/pending marks yet (state v3 is task-4537),
-     so every call site passes announced=false and pending=false. This table
-     enumerates the whole cross product anyway and names the cells no call site
-     can build, so a future port change cannot quietly drop a stall. *)
-  let wake_of = function
-    | W.Wake_now -> FC.Wake_now
-    | W.Wake_at_tick -> FC.Wake_at_tick
-    | W.Wake_carry -> FC.Wake_carry
-  in
-  let kind_of_target target = Patchbay_engine.wake_target_kind target in
-  let hold_of = function
-    | W.No_hold -> `No_hold
-    | W.Held_same _ -> `Held_same
-    | W.Held_other -> `Held_other
-  in
+  (* Check the extracted input contract and the exported engine classifiers.
+     The engine supplies pending=false; the model's pending=true cases below
+     do not assert that a real queue coalesces or consumes an input. Actual
+     input-to-hold construction and receipt transitions need engine tests. *)
   let label_hold = function
     | W.No_hold -> "no_hold"
     | W.Held_same false -> "held_same(announced=false)"
@@ -4008,124 +3997,60 @@ let test_wake_decision_table_matches_extraction () =
     | W.Wake_at_tick -> "at_tick"
     | W.Wake_carry -> "carry"
   in
-  (* Which (wake, kind, hold) cells the engine's 8 sample-hold call sites can
-     actually construct today. keeper/group inboxes are turn bearing; addon
-     refresh, addon act and fusion deliberate are turnless. Every port can be
-     reached with any of the three wake modes, and the digest comparison yields
-     the three holds. The "already announced" hold is not reachable yet: the
-     engine keeps no announced mark, so it always passes announced=false. *)
-  let constructible _wake kind hold =
-    match (kind, hold) with
-    | ( W.Turn_bearing,
-        (W.No_hold | W.Held_same false | W.Held_other) )
-    | ( W.Turnless,
-        (W.No_hold | W.Held_same false | W.Held_other) ) ->
-        true
-    | _, W.Held_same true -> false
-  in
-  let verdict_of_decision = function
-    | W.Deliver | W.Coalesce -> "deliver"
+  let label_decision = function
+    | W.Deliver -> "deliver"
+    | W.Coalesce -> "coalesce"
     | W.Block_announce -> "stalled"
     | W.Block_quiet -> "quiet"
   in
-  (* What the engine did before the extraction was wired: any repeat of the
-     same digest stalled, and carry did not get its own quiet verdict. *)
-  let verdict_before = function
-    | W.No_hold | W.Held_other -> "deliver"
-    | W.Held_same _ -> "stalled"
+  let decision = Alcotest.testable
+      (fun fmt value -> Format.pp_print_string fmt (label_decision value)) ( = ) in
+  (* Row order follows all_holds: unseen, repeated/unannounced,
+     repeated/announced, changed. Coalesce remains distinct from Deliver. *)
+  let ordinary = [W.Deliver; W.Block_announce; W.Block_quiet; W.Deliver] in
+  let carry = [W.Deliver; W.Block_quiet; W.Block_quiet; W.Deliver] in
+  let pending = List.map (fun _ -> W.Coalesce) W.all_holds in
+  let rows =
+    [ W.Wake_now, W.Turn_bearing, false, ordinary;
+      W.Wake_now, W.Turn_bearing, true, pending;
+      W.Wake_at_tick, W.Turn_bearing, false, ordinary;
+      W.Wake_at_tick, W.Turn_bearing, true, pending;
+      W.Wake_carry, W.Turn_bearing, false, carry;
+      W.Wake_carry, W.Turn_bearing, true, carry;
+      W.Wake_now, W.Turnless, false, ordinary;
+      W.Wake_now, W.Turnless, true, ordinary;
+      W.Wake_at_tick, W.Turnless, false, ordinary;
+      W.Wake_at_tick, W.Turnless, true, ordinary;
+      W.Wake_carry, W.Turnless, false, ordinary;
+      W.Wake_carry, W.Turnless, true, ordinary ]
   in
-  let rows = ref [] in
-  let diffs = ref [] in
-  List.iter
-    (fun wake ->
-      List.iter
-        (fun kind ->
-          List.iter
-            (fun hold ->
-              let decision = W.decide wake kind false hold in
-              let now = verdict_of_decision decision in
-              let before = verdict_before hold in
-              let cell =
-                Printf.sprintf "%s/%s/%s" (label_wake wake)
-                  (label_kind kind) (label_hold hold)
-              in
-              let note =
-                if not (constructible wake kind hold) then
-                  " (no call site builds this)" else ""
-              in
-              rows := Printf.sprintf "%s -> %s%s" cell now note :: !rows;
-              if constructible wake kind hold && not (String.equal now before)
-              then
-                diffs :=
-                  Printf.sprintf "%s: was %s, now %s" cell before now :: !diffs)
-            W.all_holds)
-        W.all_target_kinds)
-    W.all_wake_modes;
-  (* Guard the two mappings the engine relies on. *)
-  List.iter
-    (fun wake ->
-      Alcotest.(check bool)
-        (Printf.sprintf "wake %s maps to the same constructor" (label_wake wake))
-        true
-        (match (wake_of wake, wake) with
-        | FC.Wake_now, W.Wake_now -> true
-        | FC.Wake_at_tick, W.Wake_at_tick -> true
-        | FC.Wake_carry, W.Wake_carry -> true
-        | _ -> false))
-    W.all_wake_modes;
-  Alcotest.(check int)
-    "every wake x kind x hold cell is listed" 24 (List.length !rows);
-  Alcotest.(check (list string))
-    "the only behavior change is carry on a turn-bearing target, which now \
-     blocks quietly instead of announcing a stall"
-    [ "carry/turn_bearing/held_same(announced=false): was stalled, now quiet" ]
-    (List.rev !diffs);
-  (* Spot-check the three verdicts the call sites branch on. *)
-  Alcotest.(check string)
-    "turn bearing norepeat delivers" "deliver"
-    (verdict_of_decision (W.decide W.Wake_now W.Turn_bearing false W.No_hold));
-  Alcotest.(check string)
-    "turn bearing now repeat announces" "stalled"
-    (verdict_of_decision
-       (W.decide W.Wake_now W.Turn_bearing false (W.Held_same false)));
-  Alcotest.(check string)
-    "turn bearing carry repeat is quiet"
-    "quiet"
-    (verdict_of_decision
-       (W.decide W.Wake_carry W.Turn_bearing false (W.Held_same false)));
-  Alcotest.(check string)
-    "turnless repeat announces" "stalled"
-    (verdict_of_decision
-       (W.decide W.Wake_now W.Turnless false (W.Held_same false)));
-  (* The classifier the engine passes must agree with the RFC's four targets. *)
-  Alcotest.(check bool)
-    "keeper is turn bearing" true
-    (match kind_of_target (FC.Mod_keeper "k") with
-    | W.Turn_bearing -> true
-    | W.Turnless -> false);
-  Alcotest.(check bool)
-    "group is turn bearing" true
-    (match kind_of_target (FC.Mod_group (must_id "g")) with
-    | W.Turn_bearing -> true
-    | W.Turnless -> false);
-  Alcotest.(check bool)
-    "addon is turnless" true
-    (match
-       kind_of_target
-         (FC.Mod_addon { run_id = "r"; installation_id = "i" })
-     with
-    | W.Turnless -> true
-    | W.Turn_bearing -> false);
-  Alcotest.(check bool)
-    "fusion is turnless" true
-    (match kind_of_target (FC.Mod_fusion (must_id "f")) with
-    | W.Turnless -> true
-    | W.Turn_bearing -> false);
-  ignore hold_of
+  List.iter (fun (wake, kind, pending, expected) ->
+      List.iter2 (fun hold expected ->
+          Alcotest.check decision
+            (Printf.sprintf "%s/%s/pending=%b/%s" (label_wake wake)
+               (label_kind kind) pending (label_hold hold))
+            expected (W.decide wake kind pending hold)) W.all_holds expected) rows;
+  Alcotest.(check int) "every wake x kind x pending x hold cell is checked"
+    (List.length W.all_wake_modes * List.length W.all_target_kinds
+     * List.length [false; true] * List.length W.all_holds)
+    (List.fold_left (fun count (_, _, _, outcomes) -> count + List.length outcomes) 0 rows);
+  List.iter (fun (wake, expected) ->
+      let cable = make_cable ~id:"classifier" ~from_owner:(FC.Mod_keeper "a")
+          ~from_port:FC.Out_turn_closed ~to_target:(FC.Mod_keeper "b")
+          ~to_port:FC.In_keeper_inbox ~wake () in
+      Alcotest.(check string) "the engine classifies the actual cable wake"
+        (label_wake expected) (label_wake (Patchbay_engine.wake_mode_of_cable cable)))
+    [FC.Wake_now, W.Wake_now; FC.Wake_at_tick, W.Wake_at_tick; FC.Wake_carry, W.Wake_carry];
+  List.iter (fun (label, target, expected) ->
+      Alcotest.(check string) label (label_kind expected)
+        (label_kind (Patchbay_engine.wake_target_kind target)))
+    [ "keeper is turn bearing", FC.Mod_keeper "k", W.Turn_bearing;
+      "group is turn bearing", FC.Mod_group (must_id "g"), W.Turn_bearing;
+      "addon is turnless", FC.Mod_addon {run_id="r"; installation_id="i"}, W.Turnless;
+      "fusion is turnless", FC.Mod_fusion (must_id "f"), W.Turnless ]
 
-(* The one behaviour change, seen from the engine rather than the table: a
-   repeated revision on a turn-bearing target's [wake = "carry"] cable used to
-   emit [Patch_stalled]; now it emits nothing at all and records no dispatch. *)
+(* Engine coverage for a repeated carry revision: no new dispatch and no
+   Patch_stalled announcement. This complements the extracted decision table. *)
 let test_engine_carry_repeat_is_quiet () =
   let patch =
     must_parse_patch ~id:"carry-quiet"

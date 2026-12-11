@@ -33,6 +33,51 @@
     a CLI or the TUI. *)
 val section_json : config:Workspace.config -> Yojson.Safe.t
 
+(** What a reader that draws a Keeper's writer needs from a row: the state, the
+    acts the operator may take, and, for a stopped store, the snapshot file as
+    it is on disk. The alarms, the request and the reading position stay in
+    {!section_json}. *)
+type act =
+  | Act_resume
+  | Act_adopt
+  | Act_restart_reading
+  | Act_skip_item
+  | Act_skip_line
+
+type state =
+  | State_booting
+  | State_retired
+  | State_idle
+  | State_asking
+  | State_resting
+  | State_refused_at_bottom
+  | State_stopped of string  (** Why it stopped, in the words the Memory tools use. *)
+
+type snapshot_file =
+  | Snapshot_present of
+      { sha : string
+      ; bytes : int
+      }
+  | Snapshot_fault of Librarian_snapshot_fault.t
+
+type row =
+  { state : state
+  ; available_acts : act list
+  ; snapshot_file : snapshot_file option  (** Present only for a stopped store. *)
+  }
+
+type section =
+  | Section_none_in_process
+  | Section_running of
+      { error_count : int
+      ; warn_count : int
+      ; keepers : (string * row) list
+      }
+
+(** {!section_json} as values: the same rows, in the same order, counted at
+    the same levels. *)
+val section : config:Workspace.config -> section
+
 (** [keeper_rows ~config] reads the writer table once and answers, for a
     Keeper name, the [writer] member of that Keeper's [keeper-memory-health]
     row (§12.3). One of three, told apart by ["kind"]:

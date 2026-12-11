@@ -8,14 +8,6 @@ module Request_start = Keeper_request_start
 
 let digest_json (digest : Digest.digest) = `String (digest :> string)
 
-let state_token : Machine.state -> string = function
-  | Idle _ -> "idle"
-  | Asking _ -> "asking"
-  | Resting _ -> "resting"
-  | Refused_at_bottom _ -> "refused_at_bottom"
-  | Stopped _ -> "stopped"
-;;
-
 let alarm_token : Level.alarm -> string = function
   | E1 -> "E1"
   | E2 -> "E2"
@@ -32,6 +24,51 @@ let level_token : Level.level -> string = function
   | Warn -> "warn"
   | Error -> "error"
 ;;
+
+type act =
+  | Act_resume
+  | Act_adopt
+  | Act_restart_reading
+  | Act_skip_item
+  | Act_skip_line
+
+let act_token = function
+  | Act_resume -> "resume"
+  | Act_adopt -> "adopt"
+  | Act_restart_reading -> "restart_reading"
+  | Act_skip_item -> "skip_item"
+  | Act_skip_line -> "skip_line"
+;;
+
+type state =
+  | State_booting
+  | State_retired
+  | State_idle
+  | State_asking
+  | State_resting
+  | State_refused_at_bottom
+  | State_stopped of string
+
+type snapshot_file =
+  | Snapshot_present of
+      { sha : string
+      ; bytes : int
+      }
+  | Snapshot_fault of Librarian_snapshot_fault.t
+
+type row =
+  { state : state
+  ; available_acts : act list
+  ; snapshot_file : snapshot_file option
+  }
+
+type section =
+  | Section_none_in_process
+  | Section_running of
+      { error_count : int
+      ; warn_count : int
+      ; keepers : (string * row) list
+      }
 
 let failed_token : Librarian_read_result.failed -> string = function
   | Raised -> "raised"
@@ -170,33 +207,42 @@ let asking_json : Machine.state -> Yojson.Safe.t = function
 
 (* A stopped store names why in the words the Memory tools use, and the
    snapshot file as it is on disk: what an adoption has to name (§12.2). *)
-let stopped_fields ~config ~keeper (stop : Store.stop) =
+let snapshot_fault_token : Librarian_snapshot_fault.t -> string = function
+  | Absent -> "absent"
+  | Not_a_snapshot_file -> "not_a_snapshot_file"
+  | Not_read -> "not_read"
+;;
+
+let snapshot_file_json = function
+  | Snapshot_present { sha; bytes } ->
+    `Assoc [ "sha", `String sha; "bytes", `Int bytes ]
+  | Snapshot_fault fault -> `Assoc [ "fault", `String (snapshot_fault_token fault) ]
+;;
+
+(* The stop in the words the Memory tools use, and the snapshot file as it is
+   on disk. *)
+let stopped_view ~config ~keeper (stop : Store.stop) =
   let path =
     Keeper_memory_os_current_layout.path_for_keepers_dir
       ~keepers_dir:(Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.Workspace.base_path)
       ~keeper_id:keeper
   in
-  [ ( "stop"
-    , `String
-        (Keeper_tool_memory_validation.memory_unwritable_to_string
-           (Keeper_tool_memory_validation.Store_stopped stop)) )
-  ; ( "snapshot_file"
-    , match Store.read_snapshot_bytes path with
-      | Ok bytes ->
-        `Assoc
-          [ "sha", digest_json (Digest.digest_of_bytes bytes)
-          ; "bytes", `Int (String.length bytes)
-          ]
-      | Error fault ->
-        `Assoc
-          [ ( "fault"
-            , `String
-                (match (fault : Librarian_snapshot_fault.t) with
-                 | Absent -> "absent"
-                 | Not_a_snapshot_file -> "not_a_snapshot_file"
-                 | Not_read -> "not_read") )
-          ] )
-  ]
+  let reason =
+    Keeper_tool_memory_validation.memory_unwritable_to_string
+      (Keeper_tool_memory_validation.Store_stopped stop)
+  in
+  let snapshot_file =
+    match Store.read_snapshot_bytes path with
+    | Ok bytes ->
+      Snapshot_present
+        { sha = (Digest.digest_of_bytes bytes :> string); bytes = String.length bytes }
+    | Error fault -> Snapshot_fault fault
+  in
+  reason, snapshot_file
+;;
+
+let stopped_fields (reason, snapshot_file) =
+  [ "stop", `String reason; "snapshot_file", snapshot_file_json snapshot_file ]
 ;;
 
 let positions_json kind ~sends_from ~read_end =
@@ -224,19 +270,30 @@ let request_json : Request_start.standing -> Yojson.Safe.t = function
       ]
 ;;
 
-let shown ~state ~alarms ~request fields =
+let state_token_of : state -> string = function
+  | State_booting -> "booting"
+  | State_retired -> "retired"
+  | State_idle -> "idle"
+  | State_asking -> "asking"
+  | State_resting -> "resting"
+  | State_refused_at_bottom -> "refused_at_bottom"
+  | State_stopped (_ : string) -> "stopped"
+;;
+
+let shown ~(row : row) ~alarms ~request fields =
   let level = Level.level alarms in
   ( level
   , `Assoc
-      ([ "state", `String state
+      ([ "state", `String (state_token_of row.state)
        ; "level", `String (level_token level)
        ; "alarms", `List (List.map (fun alarm -> `String (alarm_token alarm)) alarms)
        ; "request", request_json request
        ]
-       @ fields) )
+       @ fields)
+  , row )
 ;;
 
-let available_acts_of_machine ~alarms (machine : Machine.t) : string list =
+let available_acts_of_machine ~alarms (machine : Machine.t) : act list =
   let open_store =
     match machine.state with
     | Idle _ | Asking _ | Resting _ | Refused_at_bottom _ -> true
@@ -298,11 +355,11 @@ let available_acts_of_machine ~alarms (machine : Machine.t) : string list =
   in
   List.filter_map
     (fun (ok, name) -> if ok then Some name else None)
-    [ can_resume, "resume"
-    ; can_adopt, "adopt"
-    ; can_restart_reading, "restart_reading"
-    ; can_skip_item, "skip_item"
-    ; can_skip_line, "skip_line"
+    [ can_resume, Act_resume
+    ; can_adopt, Act_adopt
+    ; can_restart_reading, Act_restart_reading
+    ; can_skip_item, Act_skip_item
+    ; can_skip_line, Act_skip_line
     ]
 ;;
 
@@ -332,10 +389,22 @@ let molt_fields (machine : Machine.t) =
 (* The row passes the view it shows to the standing, so the standing is
    about the read end the row names and reading the row makes no writer. A
    writer without an open store has no view. *)
-let row_with_level ~config ~keeper : Librarian_writer.held -> Level.level * Yojson.Safe.t = function
+let open_fields store =
+  tail_fields (Store.tail store)
+  @ [ ( "memory"
+      , `Assoc
+          [ "snapshot", digest_json (Log_line.snapshot_after (Store.tail store))
+          ; "facts", `Int (List.length (Store.memory store).facts)
+          ] )
+    ]
+;;
+
+let row_with_level ~config ~keeper
+  : Librarian_writer.held -> Level.level * Yojson.Safe.t * row
+  = function
   | Held_booting ->
     shown
-      ~state:"booting"
+      ~row:{ state = State_booting; available_acts = []; snapshot_file = None }
       ~alarms:(Level.alarms Booting)
       ~request:(Request_start.standing ~config ~keeper_name:keeper None)
       [ "unread", `Null
@@ -345,7 +414,7 @@ let row_with_level ~config ~keeper : Librarian_writer.held -> Level.level * Yojs
       ]
   | Held_retired ->
     shown
-      ~state:"retired"
+      ~row:{ state = State_retired; available_acts = []; snapshot_file = None }
       ~alarms:(Level.alarms Retired)
       ~request:(Request_start.standing ~config ~keeper_name:keeper None)
       [ "available_acts", `List []
@@ -355,21 +424,18 @@ let row_with_level ~config ~keeper : Librarian_writer.held -> Level.level * Yojs
   | Held machine ->
     (* An open store shows where reading stands and Memory; a stopped one
        shows why it stopped. *)
-    let store, place =
+    let store, place, state, snapshot_file =
       match machine.state with
-      | Stopped stop -> None, stopped_fields ~config ~keeper stop
-      | Idle { store; seen_length = (_ : int option) }
-      | Asking { store; asking = (_ : Machine.asking) }
-      | Resting store
+      | Stopped stop ->
+        let ((reason, snapshot_file) as view) = stopped_view ~config ~keeper stop in
+        None, stopped_fields view, State_stopped reason, Some snapshot_file
+      | Idle { store; seen_length = (_ : int option) } ->
+        Some store, open_fields store, State_idle, None
+      | Asking { store; asking = (_ : Machine.asking) } ->
+        Some store, open_fields store, State_asking, None
+      | Resting store -> Some store, open_fields store, State_resting, None
       | Refused_at_bottom store ->
-        ( Some store
-        , tail_fields (Store.tail store)
-          @ [ ( "memory"
-              , `Assoc
-                  [ "snapshot", digest_json (Log_line.snapshot_after (Store.tail store))
-                  ; "facts", `Int (List.length (Store.memory store).facts)
-                  ] )
-            ] )
+        Some store, open_fields store, State_refused_at_bottom, None
     in
     let unread = Option.fold ~none:false ~some:(unread ~config ~keeper) store in
     let request =
@@ -387,7 +453,7 @@ let row_with_level ~config ~keeper : Librarian_writer.held -> Level.level * Yojs
     let alarms = Level.alarms (Running { machine; unread; request_behind }) in
     let available_acts = available_acts_of_machine ~alarms machine in
     shown
-      ~state:(state_token machine.state)
+      ~row:{ state; available_acts; snapshot_file }
       ~alarms
       ~request
       ([ "unread", (match store with Some _ -> `Bool unread | None -> `Null)
@@ -396,7 +462,8 @@ let row_with_level ~config ~keeper : Librarian_writer.held -> Level.level * Yojs
        ; "last_read", Option.fold ~none:`Null ~some:(read_json machine) machine.last_read
        ; "last_room", Option.fold ~none:`Null ~some:(room_json machine) machine.last_room
        ; "read_alone", `Bool machine.read_alone
-       ; "available_acts", `List (List.map (fun act -> `String act) available_acts)
+       ; ( "available_acts"
+         , `List (List.map (fun act -> `String (act_token act)) available_acts) )
        ]
        @ molt_fields machine
        @ place)
@@ -418,38 +485,57 @@ let held_by_keeper ~config writers =
   made @ not_made
 ;;
 
+(* The rows of the table sorted by Keeper name, each with its level, its
+   JSON and its typed row, or [None] when this process runs no table. *)
+let read_rows ~config =
+  Option.map
+    (fun writers ->
+       List.map
+         (fun (keeper, held) -> keeper, row_with_level ~config ~keeper held)
+         (List.sort
+            (fun ((a : string), (_ : Librarian_writer.held)) (b, (_ : Librarian_writer.held)) ->
+               String.compare a b)
+            (held_by_keeper ~config writers)))
+    (Keeper_memory_writers.find ~base_path:config.Workspace.base_path)
+;;
+
+let count_at wanted rows =
+  List.length
+    (List.filter
+       (fun ((_ : string), ((level : Level.level), (_ : Yojson.Safe.t), (_ : row))) ->
+          match level, wanted with
+          | Error, `Error | Warn, `Warn -> true
+          | (Ok | Warn | Error), (`Error | `Warn) -> false)
+       rows)
+;;
+
 let section_json ~config =
-  match Keeper_memory_writers.find ~base_path:config.Workspace.base_path with
+  match read_rows ~config with
   | None -> `Assoc [ "writers", `String "none_in_process" ]
-  | Some writers ->
-    let rows =
-      List.map
-        (fun (keeper, held) -> keeper, row_with_level ~config ~keeper held)
-        (List.sort
-           (fun ((a : string), (_ : Librarian_writer.held)) (b, (_ : Librarian_writer.held)) ->
-              String.compare a b)
-           (held_by_keeper ~config writers))
-    in
-    let at wanted =
-      List.length
-        (List.filter
-           (fun ((_ : string), ((level : Level.level), (_ : Yojson.Safe.t))) ->
-              match level, wanted with
-              | Error, `Error | Warn, `Warn -> true
-              | (Ok | Warn | Error), (`Error | `Warn) -> false)
-           rows)
-    in
+  | Some rows ->
     `Assoc
       [ "writers", `String "running"
-      ; "error", `Int (at `Error)
-      ; "warn", `Int (at `Warn)
+      ; "error", `Int (count_at `Error rows)
+      ; "warn", `Int (count_at `Warn rows)
       ; ( "keepers"
         , `List
             (List.map
-               (fun (keeper, ((_ : Level.level), row)) ->
+               (fun (keeper, ((_ : Level.level), row, (_ : row))) ->
                   `Assoc [ "keeper", `String keeper; "row", row ])
                rows) )
       ]
+;;
+
+let section ~config =
+  match read_rows ~config with
+  | None -> Section_none_in_process
+  | Some rows ->
+    Section_running
+      { error_count = count_at `Error rows
+      ; warn_count = count_at `Warn rows
+      ; keepers =
+          List.map (fun (keeper, ((_ : Level.level), (_ : Yojson.Safe.t), row)) -> keeper, row) rows
+      }
 ;;
 
 let keeper_rows ~config =
@@ -460,7 +546,7 @@ let keeper_rows ~config =
     fun keeper ->
       (match List.assoc_opt keeper held with
        | Some held ->
-         let (_ : Level.level), row = row_with_level ~config ~keeper held in
+         let (_ : Level.level), row, (_ : row) = row_with_level ~config ~keeper held in
          `Assoc [ "kind", `String "writer"; "row", row ]
        | None -> `Assoc [ "kind", `String "no_writer" ])
 ;;

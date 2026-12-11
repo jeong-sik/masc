@@ -421,9 +421,14 @@ let world_json_without_db ~now ~writer_health =
 let world_json ?(now = Time_compat.now ()) ~config () =
   let base_path = config.Workspace.base_path in
   let writer_health = Keeper_memory_writer_health.section_json ~config in
-  if World_memory_store.exists ~base_path
-  then world_json_from_mvcc_db ~now ~base_path ~writer_health
-  else world_json_without_db ~now ~writer_health
+  match World_memory_store.presence ~base_path with
+  | Present -> world_json_from_mvcc_db ~now ~base_path ~writer_health
+  | Absent -> world_json_without_db ~now ~writer_health
+  | Unreadable detail ->
+    error_result
+      Env.Store_unavailable
+      ("world memory db unavailable: "
+       ^ World_memory_store.error_to_string (Db_unavailable detail))
 ;;
 
 type heat_stats =
@@ -1027,9 +1032,14 @@ let world_diff_json_from_mvcc_db ~now ~base_path ~keepers_dir ~range =
 let world_diff_json ~now ~config ~range =
   let base_path = config.Workspace.base_path in
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-  if World_memory_store.exists ~base_path
-  then world_diff_json_from_mvcc_db ~now ~base_path ~keepers_dir ~range
-  else
+  match World_memory_store.presence ~base_path with
+  | Present -> world_diff_json_from_mvcc_db ~now ~base_path ~keepers_dir ~range
+  | Unreadable detail ->
+    error_result
+      Env.Store_unavailable
+      ("world memory db unavailable: "
+       ^ World_memory_store.error_to_string (Db_unavailable detail))
+  | Absent ->
   match Wlog.recover_file ~path:(Wlog.log_path ~base_path) with
   | Error err ->
     error_result

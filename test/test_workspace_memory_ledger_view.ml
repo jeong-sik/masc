@@ -445,6 +445,47 @@ let test_world_history_ends_and_writer_are_retained () = with_base (fun base_pat
      && read_source ~can_read_source:granted fact ~event_seq:different.updated_seq = None
      && read_source ~can_read_source:granted fact ~event_seq:latest.updated_seq = None))
 
+(* An unreadable path must not read as an empty world. *)
+let test_world_database_presence_tells_unreadable_from_absent () =
+  with_base (fun base_path ->
+    let presence () =
+      match Masc.World_memory_store.presence ~base_path with
+      | Absent -> "absent"
+      | Present -> "present"
+      | Unreadable _ -> "unreadable"
+    in
+    Alcotest.(check string) "no folder" "absent" (presence ());
+    let db = Masc.World_memory_store.db_path ~base_path in
+    Sys.mkdir (Filename.dirname db) 0o755;
+    close_out (open_out db);
+    Alcotest.(check string) "a database nothing was written to" "absent" (presence ());
+    Sys.remove db;
+    let claim = "Presence claim" in
+    let scope = "workspace" in
+    let fact_id =
+      Masc.World_memory_types.fact_id_of_claim
+        ~scope:(match Masc.World_memory_types.scope_of_string scope with
+                | Ok s -> s
+                | Error e -> Alcotest.fail e)
+        ~claim in
+    (match
+       Masc.World_memory_store.upsert_fact ~base_path ~now:100. ~actor:"writer"
+         ~fact_id ~claim ~scope ~category:Masc.Keeper_memory_os_types.Fact ~facets:[]
+         ~provenance:(Proposed_by { keeper_id = "writer"; source_fact_ids = [] })
+         ~lifecycle:Working
+     with
+     | Error error -> Alcotest.fail (Masc.World_memory_store.error_to_string error)
+     | Ok _ -> ());
+    Alcotest.(check string) "a written database" "present" (presence ());
+    List.iter
+      (fun suffix -> if Sys.file_exists (db ^ suffix) then Sys.remove (db ^ suffix))
+      [ ""; "-wal"; "-shm"; "-journal" ];
+    Sys.mkdir db 0o755;
+    Alcotest.(check string) "a folder where the database should be" "unreadable"
+      (presence ());
+    Alcotest.(check bool) "an unreadable database is not 'exists'" false
+      (Masc.World_memory_store.exists ~base_path))
+
 let () = Alcotest.run "workspace memory ledger view"
   [ "summary consistency",
     [ Alcotest.test_case "atomic replacement never mixes versions" `Quick
@@ -472,4 +513,6 @@ let () = Alcotest.run "workspace memory ledger view"
       Alcotest.test_case "World fact and history roll back together" `Quick
         test_world_update_and_history_share_one_transaction;
       Alcotest.test_case "bounded World history retains endpoints and typed writers" `Quick
-        test_world_history_ends_and_writer_are_retained ] ]
+        test_world_history_ends_and_writer_are_retained;
+      Alcotest.test_case "an unreadable World database is told from an absent one" `Quick
+        test_world_database_presence_tells_unreadable_from_absent ] ]

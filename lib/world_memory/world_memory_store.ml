@@ -58,17 +58,38 @@ let regular_nonempty_file path =
   | exception Unix.Unix_error _ -> false
 ;;
 
-let db_file_present path =
+type presence =
+  | Absent
+  | Present
+  | Unreadable of string
+
+(* A missing path, or a database that was created and never written, is
+   [Absent]. A path that cannot be looked at, or is not a plain file, is
+   [Unreadable]: it must not read as an empty world. *)
+let presence ~base_path =
+  let path = db_path ~base_path in
   match Unix.lstat path with
   | st ->
-    st.Unix.st_kind = Unix.S_REG
-    && (st.Unix.st_size > 0
-        || regular_nonempty_file (path ^ "-wal")
-        || regular_nonempty_file (path ^ "-journal"))
-  | exception Unix.Unix_error _ -> false
+    (match st.Unix.st_kind with
+     | Unix.S_REG ->
+       if st.Unix.st_size > 0
+          || regular_nonempty_file (path ^ "-wal")
+          || regular_nonempty_file (path ^ "-journal")
+       then Present
+       else Absent
+     | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO
+     | Unix.S_SOCK ->
+       Unreadable (path ^ " is not a regular file"))
+  | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> Absent
+  | exception Unix.Unix_error (err, _, _) ->
+    Unreadable (Printf.sprintf "%s: %s" path (Unix.error_message err))
 ;;
 
-let exists ~base_path = db_file_present (db_path ~base_path)
+let exists ~base_path =
+  match presence ~base_path with
+  | Present -> true
+  | Absent | Unreadable (_ : string) -> false
+;;
 
 let sqlite_err db op =
   Db_unavailable
@@ -439,7 +460,7 @@ let open_db ~create_if_missing ~base_path f =
   let path = db_path ~base_path in
   if not create_if_missing
   then (
-    if not (db_file_present path)
+    if not (exists ~base_path)
     then Ok None
     else (
       match Sqlite_file.open_reader (Sqlite_file.Owned sqlite_journal) path with

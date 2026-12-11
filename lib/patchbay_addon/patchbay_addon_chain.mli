@@ -24,6 +24,9 @@ val sha256_hex : string -> string
 (** The pointer is {!Patchbay_first_class.payload_ref}: the same value the
     engine carries on a cable. *)
 
+val validate_ref_owner : run_id:string -> installation_id:string -> (unit, string) result
+(** Both segments must be unambiguous in the canonical add-on reference. *)
+
 val validate_payload_ref :
   Patchbay_first_class.payload_ref -> (unit, string) result
 

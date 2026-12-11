@@ -22,6 +22,10 @@ let require_addon_segment ~field s =
       (Printf.sprintf "%s %S must not contain '/' or ':'" field s)
   else Ok ()
 
+let validate_ref_owner ~run_id ~installation_id =
+  let* () = require_addon_segment ~field:"run_id" run_id in
+  require_addon_segment ~field:"installation_id" installation_id
+
 let sha256_hex data =
   data |> Agent_core_sha256.digest_string |> Agent_core_sha256.to_hex
 
@@ -180,8 +184,7 @@ let payload_ref_of_yojson json =
   Ok ({ kind; id; revision_digest } : FC.payload_ref)
 
 let make_action_completed_ref ~run_id ~installation_id ~action_id ~revision_digest =
-  let* () = require_addon_segment ~field:"run_id" run_id in
-  let* () = require_addon_segment ~field:"installation_id" installation_id in
+  let* () = validate_ref_owner ~run_id ~installation_id in
   let* () = require_non_blank ~field:"action_id" action_id in
   let* () = require_non_blank ~field:"revision_digest" revision_digest in
   Ok
@@ -192,8 +195,7 @@ let make_action_completed_ref ~run_id ~installation_id ~action_id ~revision_dige
      : FC.payload_ref)
 
 let make_observation_output_ref ~run_id ~installation_id ~output_id ~revision_digest =
-  let* () = require_addon_segment ~field:"run_id" run_id in
-  let* () = require_addon_segment ~field:"installation_id" installation_id in
+  let* () = validate_ref_owner ~run_id ~installation_id in
   let* () = require_non_blank ~field:"output_id" output_id in
   let* () =
     if String.starts_with ~prefix:"act:" output_id
@@ -239,8 +241,7 @@ let receipt_path ~masc_dir ~request_id =
 (* --- 3. Exact Lane_addon_runtime wire builders & decoders --- *)
 
 let resolve_live_instances ~run_id ~installation_id inspect_json =
-  let* () = require_addon_segment ~field:"run_id" run_id in
-  let* () = require_addon_segment ~field:"installation_id" installation_id in
+  let* () = validate_ref_owner ~run_id ~installation_id in
   let context = "lane_addon_inspect" in
   let* top = as_assoc ~context inspect_json in
   let* instances = req_list ~context top "instances" in
@@ -568,8 +569,7 @@ let make_receipt
   let* _hex = hex_digest_of_request_id request_id in
   let* () = require_non_blank ~field:"patch_id" patch_id in
   let* () = require_non_blank ~field:"cable_id" cable_id in
-  let* () = require_addon_segment ~field:"run_id" run_id in
-  let* () = require_addon_segment ~field:"installation_id" installation_id in
+  let* () = validate_ref_owner ~run_id ~installation_id in
   let* () = require_non_blank ~field:"instance_id" instance_id in
   let* () = require_non_blank ~field:"action_id" action_id in
   let* () = require_non_blank ~field:"subject_key" subject_key in

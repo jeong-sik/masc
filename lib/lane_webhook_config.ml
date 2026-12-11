@@ -94,9 +94,13 @@ let to_json t =
 let validate_ports ~run_id ~installation_id ~outputs ~action_ids items =
   let module Jack = Patchbay_first_class in
   let owner = Jack.Mod_addon {run_id;installation_id} in
+  let error item reason = Printf.sprintf "webhook %S: %s" item.id reason in
+  let* () = match items with
+    | [] -> Ok ()
+    | item :: _ -> Patchbay_addon_chain.validate_ref_owner ~run_id ~installation_id
+                   |> Result.map_error (error item) in
   let check_jack item result = Result.map_error (fun reasons ->
-    Printf.sprintf "webhook %S: %s" item.id
-      (String.concat ", " (List.map Jack.jack_error_to_string reasons))) result in
+    error item (String.concat ", " (List.map Jack.jack_error_to_string reasons))) result in
   let check result item =
     let* () = result in
     match item.direction with

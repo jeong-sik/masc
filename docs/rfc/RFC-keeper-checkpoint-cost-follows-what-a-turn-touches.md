@@ -176,7 +176,9 @@ keeper:
 
 ### S3. 턴 경로를 꼬리 위에서 돌린다
 
-턴 경로의 history 는 `Full` 과 `Tail` 의 닫힌 합이다. history clear, purge, approval 중복 검사는 `Full` 을 명시한다.
+턴 경로의 history 는 `Full` 과 `Tail` 의 닫힌 합이다. history clear, purge, approval 중복 검사, 체크포인트 이력 위의 compaction 생산자는 `Full` 을 명시한다.
+
+이 절에서 「Keeper turn」은 turn ID 가 가리키는 Keeper 의 턴이다. 「닫힌 turn」은 체크포인트 head 의 turn, 곧 bundle 하나다.
 
 #### S3 에서 잰 것
 
@@ -189,6 +191,9 @@ keeper:
 | 요청이 보낸 atom | 이력이 5,000 atom 이상인 turn 기록 1,456개에서 p50 61, p90 384, 최대 790 | 12-10~11 turn 기록의 창 필드 `transmitted_atoms` |
 | 끊겼다가 다시 나오는 turn ID | 체크포인트 6개의 turn ID 9,296개 중 0개 | 전체 로드 뒤 메시지 메타데이터의 turn ID 가 다른 turn 뒤에 다시 나오는지 셈 |
 | turn ID 가 없는 앞부분 | 큰 체크포인트에서 turn ID 가 처음 나오는 메시지 번호는 7,030~21,114 다 | 같은 셈 |
+| 저장된 pinned 메시지 | 읽을 수 있는 체크포인트 90개, 메시지 1,559,127개에서 0개. 형식이 옛 판이라 읽지 못한 체크포인트 3개는 빠졌다 | 전체 로드 뒤 아래 pinned 규칙에 드는 메시지를 셈 |
+
+atom 하나는 메시지 하나 이상이다. 그래서 보낸 atom 790개는 메시지 790개 이상이다. 꼬리의 크기는 보낸 창이 아니라 시작점이 정한다.
 
 #### 위치의 단위는 메시지 번호다
 
@@ -197,34 +202,57 @@ keeper:
 - 위치는 메시지 번호로 적는다. 메시지 번호는 전체 이력에서 그 메시지 앞에 있는 메시지 개수다. Librarian covered point 와 turn log 의 `closed_messages` 는 이미 이 단위다.
 - atom 의 위치는 그 atom 을 여는 메시지의 번호다. `After_history` 증인은 마지막으로 뺀 atom 을 여는 메시지를 가리킨다. 꼬리 경계는 증인이 가리키는 메시지 이하에서 고른다.
 - 꼬리 안에서 메시지 번호 n 은 `n - base_messages` 번째 메시지다. n 이 base 보다 작으면 꼬리에 없으므로 typed `Full_required` 로 전체를 읽는다.
-- 꼬리의 atom 경계는 전체의 것과 같다.
+- base 는 시작점, 이번 Keeper turn 이 시작한 자리, refused start 중 가장 앞선 것 이하에서 고른다. 그래야 턴 중간에 앞이 이번 turn 의 시작으로 물러나도(rule 8, `keeper_carried_front.mli:49-54`) 꼬리 안에 있다.
+- 꼬리의 atom 경계가 전체의 것과 같으려면 꼬리가 atom 을 여는 메시지에서 시작해야 한다.
   - `annotate_by` 는 메시지마다 앞 atom 에 붙을지, 새 atom 을 열지, pinned 인지만 정한다.
-  - 꼬리는 atom 을 여는 메시지에서 시작한다(S2).
-  - 그래서 꼬리를 annotate 한 결과는 전체를 annotate 한 결과의 끝과 같다. 번호만 base 앞 atom 개수만큼 작다.
+  - 다만 아직 atom 이 없을 때 붙을 행은 새 atom 0 이 된다(`runtime_model_input_tail_window.ml:199-200`).
+  - 그래서 꼬리 로드는 replay 뒤 첫 non-pinned 메시지가 User 나 Assistant 이고, origin 이 `Historical_system_context` 가 아닌지 검사한다. 어기면 닫힌 turn 하나 앞에서 다시 읽는다.
+  - 이 조건이 서면 꼬리를 annotate 한 결과는 전체를 annotate 한 결과의 끝과 같다. 번호만 base 앞 atom 개수만큼 작다.
 - 전체 atom 개수(`total_atoms`, ledger 의 `atom_count`)는 꼬리에서 알 수 없다. head 의 메시지 개수로 바꾼다.
-- 앞 판은 v1 anchor 읽기(`runtime_model_input_tail_window.ml:58-59`)를 hard cut 한다고 적었다. 그 함수는 메시지마다 바꾼다(`List.map`). `List.exists` 는 v1 anchor 가 없을 때 목록을 그대로 돌려주는 빠른 길이다. 그래서 꼬리에서도 결과가 같고, S3 에서 바꾸지 않는다.
 
 #### 바꾸는 곳
 
 | 위치 | 지금 | 저장 | 단계 |
 |---|---|---|---|
-| turn 기록 창 `transmitted_atoms`·`total_atoms`(`turn_record.mli:95-104`). seed 가 `total - transmitted` 로 시작 atom 을 만든다(`keeper_carried_front.ml:76-84`) | atom 개수 | 디스크 `turn-records` | S3c1 |
-| seed·refused start 의 `first_atom`(`keeper_carried_front.mli:70-80, 187-192`) | atom | 메모리 | S3c1 |
+| turn 기록 창 `transmitted_atoms`·`total_atoms`(`turn_record.mli:95-104`)와 `Model_input_front.validate`. seed 가 `total - transmitted` 로 시작 atom 을 만든다(`keeper_carried_front.ml:76-84`) | atom 개수 | 디스크 `turn-records` | S3c1 |
+| seed·refused start 의 `first_atom`(`keeper_carried_front.mli:70-80, 187-192`)과 seed 가 읽는 ledger 값(`of_ledger`, `keeper_carried_front.mli:133`) | atom | 메모리 | S3c1 |
 | TUI 의 창 표시(`keeper_context_view.ml:378-418`)와 forecast `first_atom`(`keeper_next_request_forecast.mli:67`, `wire_keeper_context.ml:479`) | atom | wire | S3c1 |
 | `Turn_boundary`·`Covered` 의 `end_atom`. turn log 와 Librarian 의 메시지 개수를 메시지 0 부터 훑어 atom 으로 바꾼다(`keeper_turn_driver_try_provider.ml:97-147`, `keeper_covered_point.ml:81-101`) | atom | 메모리. 저장 값은 이미 메시지 개수 | S3c2 |
-| ledger 의 요청·블록·잰 값(`keeper_model_input_ledger.mli:67, 115-134, 146-147, 184-186`) | atom | 메모리. 턴을 넘어 산다 | S3c2 |
+| 나머지 ledger 값(`keeper_model_input_ledger.mli:67, 115-134, 146-147, 184-186`) | atom | 메모리. 턴을 넘어 산다 | S3c2 |
 | demotion `demote_before`(`keeper_model_input_demotion.mli:150-160`), occurrence `(message_index, block_index)`(`keeper_model_input_demotion.ml:526-636`) | atom, 받은 목록 안 번호 | 메모리 | S3c2 |
+| `Keeper_request_start.sends_from`. Librarian `closed_messages` 와 견준다(`keeper_request_start.ml:135-139`) | 받은 목록 안 메시지 번호 | 메모리 | S3c2 |
 | official client 의 `first_atom`·`own_first_atom`·`refused_first_atom`·`end_atom`(`keeper_official_client_host.mli:480-537`), ACP `first_atom_of_sends_from`(`keeper_acp_runtime.ml:2327-2337`) | atom | 메모리 | S3c2 |
-| compaction anchor 이름 `Leading k`, `In_turn {turn; ordinal}`(`keeper_compaction_atom.mli:17-29`) | 목록 앞부터 센 순번 | 디스크 compaction 기록 | S3c3. 이름은 그대로 둔다 |
+| 용량 자르기 격자 `quantized_drop`. 받은 목록의 atom 0 부터 quantum 씩 센다(`runtime_model_input_tail_window.ml:399-410`) | 목록 안 atom | 메모리 | S3c2. 격자의 0 을 범위의 시작 메시지에 둔다 |
+| compaction anchor 이름 `Leading k`, `In_turn {turn; ordinal}`(`keeper_compaction_atom.mli:17-29`)과 그 생산자 `advance`(`keeper_compaction_atom.ml:440-460`) | 목록 앞부터 센 순번 | 디스크 compaction 기록 | S3c3. 이름은 그대로 둔다 |
 
-#### compaction anchor 를 꼬리에서 푸는 규칙
+#### compaction anchor
 
-- anchor 는 위치가 아니라 이름이다(RFC-compaction-anchor-names-a-turn-atom D1). 이름은 바꾸지 않는다. 꼬리에서 같은 atom 을 가리킬 때만 꼬리를 쓴다.
-- `Leading k` 는 첫 turn ID 앞의 atom 이다. 꼬리 첫 atom 이 turn ID 를 가지면 모든 `Leading` atom 은 base 앞에 있다. 첫 atom 에 turn ID 가 없으면 `Full_required` 다.
-- `In_turn` 의 순번은 목록 전체에서 turn 마다 센다. 그 turn 이 base 앞에서 시작했으면 꼬리의 순번이 작아진다.
-  - anchor 가 꼬리 첫 turn 을 가리키면 닫힌 turn 하나 앞에서 다시 읽는다. 그래도 첫 turn 이면 `Full_required` 다.
-  - 꼬리 안에서 시작한 turn 은 순번이 전체와 같다. 이것은 turn ID 가 끊겼다가 다시 나오지 않는다는 데 기댄다. 운영에서 0건이었다(위 표).
-- S3c3 는 운영 compaction 기록의 `Message_history` anchor 를 모두 꼬리와 전체로 풀어 견준다. 다른 atom 을 가리키는 것이 하나라도 있으면 S3f 로 가지 않는다.
+anchor 는 위치가 아니라 이름이다(RFC-compaction-anchor-names-a-turn-atom D1). 이름은 바꾸지 않는다.
+
+- **생산자는 `Full` 을 쓴다.** 체크포인트 이력 위에서 coverage 를 새로 쓰는 생산자(`commit_compaction_for_evicted`, `keeper_turn_driver_try_provider.ml:1045`)가 그렇다.
+  - 꼬리에서 돌면 앞 epoch 의 `through` 가 base 앞이라 `Not_in_list` 가 되고, 새 `through` 는 꼬리 atom 을 가리킨다.
+  - 그 coverage 를 전체 목록에서 읽으면 새 `through` 앞 atom 이 모두 덮인 것이 된다. 하지만 앞 `through` 와 base 사이 atom 은 어느 epoch 도 보관하지 않았다.
+  - compaction 은 provider 한도에서만 돈다. 그래서 `Full` 읽기는 overflow 때만 생긴다.
+- **읽는 쪽은 꼬리에서 이름을 푼다.**
+  - 꼬리에 없는 이름은 base 앞에 있다. 그 anchor 는 꼬리 atom 을 덮지 않는다. 전체에서도 덮은 끝이 base 앞이라 꼬리 부분의 결과가 같다.
+  - `Leading k` 는 첫 turn ID 앞의 atom 이다. 꼬리 첫 atom 이 turn ID 를 가지면 모든 `Leading` atom 은 base 앞에 있다.
+  - `In_turn` 의 순번은 목록 전체에서 Keeper turn 마다 센다. 그 Keeper turn 이 base 앞에서 시작했으면 꼬리의 순번이 작아진다.
+  - 그래서 꼬리 첫 atom 에 turn ID 가 없거나, anchor 가 꼬리 첫 Keeper turn 을 가리키면 닫힌 turn 하나 앞에서 다시 읽는다. 두 번 물러나도 그러면 `Full_required` 다.
+  - rollover 로 닫힌 turn 은 마지막 Assistant 앞에서 닫힌다(`keeper_turn_checkpoint.ml:83-91`). Assistant 응답에는 turn ID 가 없다. 그래서 rollover 바로 뒤 꼬리는 한 번 물러난다.
+  - 꼬리 안에서 시작한 Keeper turn 은 순번이 전체와 같다. 이것은 turn ID 가 끊겼다가 다시 나오지 않는다는 데 기댄다. 운영에서 0건이었다(위 표).
+- **S3c3 는 운영 anchor 를 모두 꼬리와 전체로 풀어 견준다.** `front` 가 메시지 이력 위에 놓는 `Canonical_turns` 경계도 포함한다(`keeper_compaction_atom.ml:323-369`). 다른 atom 을 가리키는 것이 하나라도 있으면 S3f 로 가지 않는다. rollover 때문에 물러난 횟수도 같이 센다.
+
+#### pinned 메시지
+
+- `annotate` 는 다음 메시지를 pinned 로 둔다(`runtime_model_input_tail_window.ml:154-172, 188-213`).
+  - origin 이 `System_context` 나 `Outside_context` 인 메시지
+  - working state, compaction anchor(v1·v2)
+  - System 역할의 non-historical 메시지
+- pinned 메시지는 어느 자르기에서도 남는다. 그래서 base 앞에 저장된 pinned 메시지가 있으면 꼬리와 전체의 요청이 다르다.
+- 운영 체크포인트에 저장된 pinned 메시지는 0개였다(위 표). working state 와 v2 anchor 는 요청마다 만들고 저장하지 않는다.
+- S3e 에서 Keeper 저장 경로가 pinned 로 놓일 메시지를 typed error 로 거절한다. 그러면 base 앞에 pinned 메시지가 생기지 않는다.
+- v1 anchor 를 쓰는 곳은 없다. `masc.compaction_anchor.v1` 을 찾으면 읽는 쪽(`runtime_model_input_tail_window.ml:47-66`)만 나온다. S3e 에서 v1 읽기를 지운다. 앞 판은 이것을 꼬리와 전체가 달라서라고 적었는데, `for_compaction_replay` 자체는 메시지마다 바꾼다. 달라지는 까닭은 v1 anchor 가 pinned 라는 데 있다.
+- head 에 pinned 색인을 두지 않는다. 그 색인은 purge 와 clear 가 같이 맞춰야 하는 두 번째 정본이 된다.
 
 #### 단계
 
@@ -233,26 +261,20 @@ keeper:
 | S3a | 증명이 자기 base 를 든다 | #58361 병합 |
 | S3b1 | agent_core `plan_after_base`: 꼬리를 그 base 뒤에 저장하는 계획 | #58374 병합 |
 | S3b2 | Keeper 저장소가 꼬리를 읽고, 꼬리를 자기 base 뒤에 저장한다 | #58384 |
-| S3c1 | turn 기록 창과 seed 가 메시지 번호를 쓴다. turn 기록 hard cut | |
-| S3c2 | 메모리 위치(origin, ledger, demotion, official client, ACP)가 메시지 번호를 쓴다. demotion 계획은 꼬리를 자른 뒤에 돈다. 지금은 평생의 ToolResult 를 모두 잰 뒤에 자른다 | |
-| S3c3 | compaction anchor 를 위 규칙으로 꼬리에서 푼다 | |
+| S3c1 | turn 기록 창, seed, seed 가 읽는 ledger 값, `Model_input_front.validate` 가 메시지 번호를 쓴다. turn 기록 hard cut | |
+| S3c2 | 나머지 메모리 위치와 용량 자르기 격자가 메시지 번호를 쓴다. demotion 계획은 꼬리를 자른 뒤에 돈다. 지금은 평생의 ToolResult 를 모두 잰 뒤에 자른다 | |
+| S3c3 | compaction 생산자는 `Full` 을 쓰고, 읽는 쪽은 위 규칙으로 꼬리에서 이름을 푼다 | |
 | S3d | 턴 경로 밖에서 체크포인트 값을 받는 곳(bridge, hydrate, exact snapshot 참조, forecast)이 꼬리를 받거나 `Full` 을 명시한다 | |
-| S3e | 아무 위치에 있는 pinned 메시지를 아래처럼 다룬다 | |
+| S3e | pinned 메시지 저장을 거절하고 v1 anchor 읽기를 지운다 | |
 | S3f | 턴 경로가 꼬리를 읽는다. 로드에도 `checkpoint_save` 와 같은 시간 줄을 남기고 전후를 잰다 | |
 
 - S3c1 의 hard cut 은 #51625 와 같은 절차다. 업그레이드 때 각 Keeper 의 `turn-records` 저장소를 비운다.
-  - 비우지 않으면 옛 행은 decode 되지 않고, 시작 범위를 읽을 때마다 끝까지 읽힌다.
-  - 업그레이드 전 turn 의 기록(요청 크기, 창, 값)은 대시보드와 TUI 에서 사라진다.
-  - 재시작 뒤 첫 새 client session 은 seed 없이 Librarian 지점이나 `Turn_start` 에서 시작한다.
-- S3c1~S3e 는 성능을 바꾸지 않는다. 판정은 같은 체크포인트에서 꼬리와 전체가 같은 위치를 푸는 시험이다.
+  - 비우지 않으면 옛 행은 decode 되지 않는다. `Turn_record.of_json` 은 모르는 키와 빠진 키를 거절한다.
+  - 업그레이드 전 turn 의 요청 관찰(요청 크기, 창, 값)이 대시보드, TUI, GraphQL 에서 사라진다. autonomous turn 이력과 context observation 의 지난 값도 사라진다.
+  - raw trace 도 지워진다. 보존 참조는 turn 기록에서 읽는다(`keeper_raw_trace_retention.ml:71-96`). 첫 새 turn 기록 뒤 `prune` 이 그 Keeper 의 raw trace 를 모두 지운다(`keeper_agent_run.ml:113-121`). 남기려면 비우기 전에 저장소 밖으로 옮긴다.
+  - 모든 lane 이 seed 를 잃는다. 재시작 뒤 첫 요청은 Librarian 지점이나 `Turn_start` 에서 시작한다.
+- S3c1~S3e 의 판정은 같은 체크포인트에서 꼬리와 전체가 같은 위치, 이름, 자르기를 푸는 시험이다. 성능 판정은 S3f 에서 한다.
 - S3f 판정: 메시지 4만 개 넘는 체크포인트에서 턴의 체크포인트 로드가 1초 아래다. 지금은 5.9~8.5초다.
-
-#### pinned 메시지
-
-- 저장된 carrier 는 보통 atom 인 `Historical_system_context` 다.
-- working state 와 v2 anchor 는 요청마다 만들고 저장하지 않는다.
-- 남는 것은 System 역할의 non-historical 메시지다. 운영 체크포인트를 한 번 훑어 확인한 뒤, `Turn_closes` 가 그런 메시지를 typed error 로 거절한다.
-- head 에 pinned 색인을 두지 않는다. 그 색인은 purge 와 clear 가 같이 맞춰야 하는 두 번째 정본이 된다.
 
 ## 5. 하지 않는 것
 
@@ -272,6 +294,8 @@ keeper:
 | lineage 삭제 뒤 sweep 이 쓰는 중인 세션을 지운다 | 쓰기 고정을 자기 모듈로 옮긴다 | sweep 이 진행 중 저장 세션을 건너뛴다 |
 | S2 꼬리가 전체의 끝과 다르다 | base 를 segment 객체에서 얻고 chain 을 맞춘다 | `load_tail` 결과가 `load` 결과의 끝과 같다. 손상된 꼬리 객체와 base·head 불일치는 error |
 | S3 에서 꼬리와 전체의 결과가 다르다 | — | 같은 체크포인트에서 꼬리와 전체의 projection·forecast·validate 결과가 같다 |
-| 꼬리에서 위치가 다른 메시지를 가리킨다 | 위치는 메시지 번호로 적고, 증인 digest 를 그 메시지와 맞춘다 | 같은 체크포인트·같은 위치에서 꼬리와 전체가 같은 메시지와 atom 을 푼다. base 앞 위치는 `Full_required` 다 |
-| compaction anchor 이름이 꼬리에서 다른 atom 을 가리킨다 | 꼬리 첫 turn 을 가리키면 한 turn 앞에서 다시 읽는다 | 꼬리 첫 turn 을 가리키는 anchor 를 꼬리와 전체가 같은 atom 으로 푼다 |
-| turn 기록 hard cut 뒤 옛 행이 남는다 | 업그레이드 때 `turn-records` 를 비운다 | 옛 창 필드를 가진 행은 decode 되지 않는다 |
+| 꼬리에서 위치가 다른 메시지를 가리킨다 | 위치는 메시지 번호로 적고, 증인 digest 를 그 메시지와 맞춘다. 꼬리는 atom 을 여는 메시지에서 시작한다 | 같은 체크포인트·같은 위치에서 꼬리와 전체가 같은 메시지와 atom 을 푼다. base 앞 위치는 `Full_required` 다. 첫 행이 Tool 이나 historical 행인 꼬리는 한 turn 앞에서 다시 읽는다 |
+| 용량 자르기가 꼬리와 전체에서 다른 자리를 자른다 | 격자의 0 을 범위의 시작 메시지에 둔다 | 같은 범위에서 꼬리와 전체의 `quantized_drop` 결과가 같은 메시지에서 자른다 |
+| compaction 생산자가 꼬리에서 보관하지 않은 atom 을 덮었다고 적는다 | 생산자는 `Full` 을 쓴다 | 꼬리를 든 턴의 overflow 가 전체를 읽고 coverage 를 쓴다. 전체 경로와 같은 coverage 가 나온다 |
+| compaction anchor 이름이 꼬리에서 다른 atom 을 가리킨다 | 꼬리 첫 atom 에 turn ID 가 없거나 anchor 가 꼬리 첫 Keeper turn 을 가리키면 한 turn 앞에서 다시 읽는다 | rollover 뒤 꼬리와 꼬리 첫 Keeper turn 을 가리키는 anchor 를 꼬리와 전체가 같은 atom 으로 푼다 |
+| turn 기록 hard cut 이 raw trace 를 지운다 | 업그레이드 절차에 raw trace 를 옮기는 단계를 적는다 | 옛 창 필드를 가진 행은 decode 되지 않는다 |

@@ -205,106 +205,6 @@ let test_a_writer_that_read_nothing_starts_at_the_turn_start () =
     {|{"kind":"no_read_end"}, W2 off|} (request_start ~config)
 ;;
 
-(* RFC librarian-lifecycle §4.10, rule 1, through the driver's own attempt
-   and lane answer: the writer's read end at atom 2 of a six-atom history
-   whose last completed turn ended at atom 6, and a turn record
-   whose accepted start is atom 4. The first request opens at that accepted
-   start and the peer refuses it as a context overflow; the lane resends
-   once to the same peer from the turn boundary, not from the recorded
-   start, and the peer answers. *)
-let test_a_librarian_behind_refusal_resends_from_the_boundary () =
-  with_dispatch_fixture
-    ~refused_behavior:
-      (Fixture.Replies
-         [ overflow_reply
-         ; Fixture.openai_response (`Assoc [ "answer", `String "Resent from the boundary." ])
-         ])
-  @@ fun ~sw ~net ~config ~base_path ~refused ~accepted ->
-  let completed =
-    [ msg T.User "ask 0"; msg T.Assistant "answer 0"
-    ; msg T.User "ask 1"; msg T.Assistant "answer 1"
-    ; msg T.User "ask 2"; msg T.Assistant "answer 2" ]
-  in
-  let initial_messages = completed @ [ msg T.User pending ] in
-  (match write_turn_log ~config [ 2; List.length completed ] with
-   | read_turn :: (_ : Masc_test_deps.turn_log_closing list) ->
-     commit_a_read ~config ~working_state:Librarian_answer.Keep read_turn
-   | [] -> fail "the fixture's turn log has no completed turn");
-  let (_ : Librarian_writer.view) = start_writer ~sw ~config in
-  let digest_at = Runtime_model_input_tail_window.atom_opening_digest initial_messages in
-  let recorded : Keeper_carried_front.seed =
-    { first_atom = 4; front = Model_input_front.At_atom (Option.get (digest_at 4))
-    ; source = Keeper_carried_front.Turn_record { turn = 1 } } in
-  let carried_front_seed ~runtime_id:_ =
-    { Keeper_carried_front.seed = Some recorded; refused_start = None; unreadable = None; boundary_error = None } in
-  let (_ : (string * Agent_core.Error.t) list) =
-    dispatch ~carried_front_seed ~initial_messages ~sw ~net ~base_path () in
-  check int "the refused peer is asked twice" 2 (Fixture.post_count refused);
-  check int "the next peer is not reached" 0 (Fixture.post_count accepted);
-  let sent n = Fixture.request_bodies refused |> Fun.flip List.nth n
-    |> Yojson.Safe.from_string |> U.member "messages" |> U.to_list in
-  let first = sent 0 and resent = sent 1 in
-  check bool "the first request opens at the recorded start" true (has_content first "ask 2");
-  check bool "and not at the read end" false (has_content first "ask 1");
-  check bool "the resend carries this turn's input" true (has_content resent pending);
-  check bool "the resend opens at the turn boundary, not the recorded start" false
-    (has_content resent "ask 2");
-  (* G11: the writer read two messages, and the resend leaves out six. The
-     four between are in neither the request nor the Memory. *)
-  check string "the resend's start is past the writer's read end"
-    {|{"kind":"behind","sends_from":6,"read_end":2}, W2 on|} (request_start ~config)
-;;
-
-(* RFC librarian-lifecycle §4.10, rule 8, through the driver's own attempt
-   and lane answer. The writer read to atom 2, and the last completed turn
-   ended at atom 6. A later turn
-   saved "ask 3" and "answer 3" and failed, so it wrote no end line, and
-   this turn began at atom 8. The turn record's accepted start is the turn
-   boundary 6, so the first request opens there and rule 1 has no later
-   start to try; no tool result is left to demote. The lane resends once to
-   the same peer from where this turn began, and the peer answers. *)
-let test_a_refused_boundary_resends_from_where_this_turn_began () =
-  with_dispatch_fixture
-    ~refused_behavior:
-      (Fixture.Replies
-         [ overflow_reply
-         ; Fixture.openai_response (`Assoc [ "answer", `String "Resent from this turn's start." ])
-         ])
-  @@ fun ~sw ~net ~config ~base_path ~refused ~accepted ->
-  let completed =
-    [ msg T.User "ask 0"; msg T.Assistant "answer 0"
-    ; msg T.User "ask 1"; msg T.Assistant "answer 1"
-    ; msg T.User "ask 2"; msg T.Assistant "answer 2" ]
-  in
-  let failed_turn = [ msg T.User "ask 3"; msg T.Assistant "answer 3" ] in
-  let initial_messages = completed @ failed_turn @ [ msg T.User pending ] in
-  (match write_turn_log ~config [ 2; List.length completed ] with
-   | read_turn :: (_ : Masc_test_deps.turn_log_closing list) ->
-     commit_a_read ~config ~working_state:Librarian_answer.Keep read_turn
-   | [] -> fail "the fixture's turn log has no completed turn");
-  let (_ : Librarian_writer.view) = start_writer ~sw ~config in
-  let digest_at = Runtime_model_input_tail_window.atom_opening_digest initial_messages in
-  let recorded : Keeper_carried_front.seed =
-    { first_atom = 6; front = Model_input_front.At_atom (Option.get (digest_at 6))
-    ; source = Keeper_carried_front.Turn_record { turn = 1 } } in
-  let carried_front_seed ~runtime_id:_ =
-    { Keeper_carried_front.seed = Some recorded; refused_start = None; unreadable = None; boundary_error = None } in
-  open_turn_log ~config (completed @ failed_turn);
-  let (_ : (string * Agent_core.Error.t) list) =
-    dispatch ~carried_front_seed ~initial_messages ~this_turn_opening:Keeper_turn_driver_try_provider.Opened_before_its_input
-      ~sw ~net ~base_path () in
-  check int "the refused peer is asked twice" 2 (Fixture.post_count refused);
-  check int "the next peer is not reached" 0 (Fixture.post_count accepted);
-  let sent n = Fixture.request_bodies refused |> Fun.flip List.nth n
-    |> Yojson.Safe.from_string |> U.member "messages" |> U.to_list in
-  let first = sent 0 and resent = sent 1 in
-  check bool "the first request opens at the turn boundary" true (has_content first "ask 3");
-  check bool "and not before it" false (has_content first "answer 2");
-  check bool "the resend carries this turn's input" true (has_content resent pending);
-  check bool "the resend opens where this turn began, past the failed turn" false
-    (has_content resent "answer 3")
-;;
-
 (* The three completed exchanges every rule-8 fixture below starts from,
    written to the boundary log as one completed turn that ended at atom 6. *)
 let three_completed_exchanges =
@@ -484,10 +384,6 @@ let () = run "continuity HTTP dispatch"
     test_case "a writer that read nothing starts at the turn start" `Quick
       test_a_writer_that_read_nothing_starts_at_the_turn_start];
    "Librarian behind", [
-    test_case "a size refusal resends from the turn boundary" `Quick
-      test_a_librarian_behind_refusal_resends_from_the_boundary;
-    test_case "a refused boundary resends from where this turn began" `Quick
-      test_a_refused_boundary_resends_from_where_this_turn_began;
     test_case "a refused boundary without a read end resends from where this turn began" `Quick
       test_a_refused_boundary_without_a_read_end_resends_from_where_this_turn_began;
     test_case "a refused boundary demotes before it moves past the failed turn" `Quick

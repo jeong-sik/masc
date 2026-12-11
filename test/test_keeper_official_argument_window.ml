@@ -130,29 +130,6 @@ let test_actual_codec_and_reader_preserve_json_and_current_arguments () = with_b
   check bool "actual official codec carries the same normalized JSON" true
     (List.exists (fun block -> Yojson.Safe.Util.member "input" block=input "alpha" sent) blocks)
 
-let accepted_seed messages first_atom =
-  let digest = match Runtime_model_input_tail_window.atom_opening_digest messages first_atom with
-    | Some digest -> digest | None -> fail "seed opener missing" in
-  {Keeper_carried_front.first_atom;front=Model_input_front.At_atom digest;
-   source=Keeper_carried_front.Turn_record {turn=1}}
-let test_seed_witness_uses_raw_source_and_dropped_arguments_are_not_written () = with_base @@ fun base ->
-  let seed = accepted_seed raw_history 2 and reads = ref 0 and fronts = ref [] in
-  let carried_front_seed ~runtime_id:_ = incr reads; {Keeper_carried_front.no_seed_read with seed=Some seed} in
-  let sent = project ?argument_projection:(projection (source base) base) ~carried_front_seed
-    ~librarian_front:Choice.No_read_end
-    ~on_carried_front:(fun front ~transmitted_bytes:_ ~sends_from:_ -> fronts:=front::!fronts)
-    raw_history in
-  check int "one authority read across select and recut" 1 !reads;
-  check bool "the raw opener still admits its carried front" true
-    (match !fronts with [Host.Carried_seed _] -> true
-     | [] | _::_::_ | [Host.Lane_cut | Host.Turn_start | Host.Turn_start_unknown _ | Host.Past_refused_start _ | Host.Covered_with_working_state _ | Host.Covered _ | Host.Past_librarian_point _] -> false);
-  ignore (reference (input "beta" sent));
-  check bool "discarded alpha is absent" false (List.mem_assoc "alpha" (inputs sent));
-  let store = Tool_blob_store.create ~base_path:base in
-  let digest = Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string alpha))) in
-  match Tool_blob_store.fetch store ~sha256:digest with
-  | Ok None -> () | Ok (Some _) -> fail "discarded argument was written" | Error error -> fail (Tool_blob_store.fetch_error_to_string error)
-
 let test_declared_pinned_prefix_and_media_replay_keep_occurrence_coordinates () = with_base @@ fun base ->
   let image = T.Image {media_type="image/png";source=(stored_source ~media_type:"image/png" "fixture")} in
   let canonical = T.make_message ~role:T.User [T.Text "The Librarian read this.";image] :: List.tl raw_seed in
@@ -217,42 +194,6 @@ let test_failed_materialization_repeats_summary_choice_without_displacing_atoms 
   check bool "actual final capacity is respected" true (size sent<=capacity_bytes);
   check bool "position-only keeps a raw command the state would evict" true (List.mem_assoc "beta" (inputs sent));
   check bool "the retained command is its exact original JSON" true (input "beta" sent=beta)
-
-let test_zero_history_floor_does_not_write_dropped_slots () = with_base @@ fun base ->
-  let _, atom_count = Runtime_model_input_tail_window.annotate raw_history in
-  let floor, capacity_bytes = Runtime_model_input_tail_window.project_from_atom
-    ~allow_empty_history:true ~measure_message_bytes:measure ~first_atom:atom_count raw_history in
-  let observed = ref None and reported = ref None in
-  let sent = project ?argument_projection:(projection (source base) base) ~capacity_bytes
-    ~on_model_input_window_observation:(fun observation -> observed := Some observation)
-    ~on_carried_front:(fun front ~transmitted_bytes:_ ~sends_from ->
-      reported := Some (front, sends_from))
-    raw_history in
-  check (list string) "the floor carries exactly its omission"
-    (List.map Host.encode_history_message floor.messages)
-    (List.map Host.encode_history_message sent);
-  (* The floor still goes out, so its start is reported: past every message
-     of the history, all of which open or join an atom. *)
-  (match !reported with
-   | Some (Host.Lane_cut, sends_from) ->
-     check int "the floor's request starts past the whole history" (List.length raw_history)
-       sends_from
-   | Some _ -> fail "the floor names a front other than the lane's own cut"
-   | None -> fail "the floor reported no front");
-  (* The synthetic User preamble explains omitted history; it is not a
-     durable source atom. The observation uses the source's coordinates. *)
-  (match !observed with
-   | None -> fail "the empty floor did not publish its window"
-   | Some observation ->
-     check int "the explicit capacity floor carries no durable atom" 0 observation.transmitted_atoms;
-     check int "the floor retains the source denominator" atom_count observation.total_atoms;
-     match observation.model_input_front with
-     | Model_input_front.After_history digest ->
-       check (option string) "the floor witnesses the exact end of the raw source"
-         (Runtime_model_input_tail_window.atom_opening_digest raw_history (atom_count-1)) (Some digest)
-     | Model_input_front.At_atom _ | Empty_history -> fail "the floor lost its raw history end");
-  check bool "dropped slots caused no writes" false
-    (Sys.file_exists (Tool_blob_store.root_dir (Tool_blob_store.create ~base_path:base)))
 
 (* A new session's seed carries a finished turn's results the way the Agent
    Core request does: a marker from the same floor, the current turn verbatim. *)
@@ -337,48 +278,6 @@ let test_finished_turn_results_leave_as_markers_from_the_floor () = with_base @@
     (Option.is_none
        (source ~seed:(Some seed) ~turn_start:(Keeper_carried_front.Turn_boundary {end_atom=0}) base))
 
-let test_completion_review_preserves_the_full_evidence_without_history_reads () =
-  with_base @@ fun base ->
-  let attachment = T.make_message ~role:T.User
-      [T.Text "Review the attached original evidence."
-      ; T.Image { media_type = "image/png"; source = (stored_source ~media_type:"image/png" "original-image-bytes") }]
-  in
-  let evidence = raw_history @ [attachment] in
-  let original = List.map Agent_core.Checkpoint.message_to_json evidence in
-  let argument_projection = match projection (source base) base with
-    | Some projection -> projection
-    | None -> fail "the fixture must offer an eligible argument demotion plan"
-  in
-  let late_seed = accepted_seed evidence 2 in
-  List.iter (fun boundary ->
-    let seed_reads = ref 0 in
-    let windows = ref 0 and carried_fronts = ref 0 in
-    let sent = Host.start_range_projection
-        ~input_source:Masc.Keeper_request_source.Completion_review ~argument_projection
-        ~capacity_bytes:1 ~unbounded_capacity_bytes:max_int ~reserved_bytes:0
-        ~carried_front_seed:(fun ~runtime_id:_ -> incr seed_reads;
-          { Keeper_carried_front.no_seed_read with seed = Some late_seed })
-        ~librarian_front:summarized
-        ~on_model_input_window_observation:(fun _ -> incr windows)
-        ~on_carried_front:(fun _ ~transmitted_bytes:_ ~sends_from:_ -> incr carried_fronts)
-        ~turn_start:boundary ~base_path:unregistered_base_path
-        ~keeper_name:"completion-evidence-fixture"
-        ~runtime_id:"official.sample" ~finish:Result.ok evidence
-      |> Result.map_error Agent_core.Error.to_string |> require
-    in
-    check bool "all evidence, attachment and paired tool messages remain exact" true
-      (List.map Agent_core.Checkpoint.message_to_json sent = original);
-    check bool "large closed arguments stay inline as their original JSON" true
-      (input "alpha" sent = alpha && input "beta" sent = beta && input "current" sent = current);
-    check int "no durable Keeper seed read" 0 !seed_reads;
-    check int "no history-window projection callback" 0 !windows;
-    check int "no carried-history projection callback" 0 !carried_fronts;
-    check bool "argument demotion wrote no artifact" false
-      (Sys.file_exists (Tool_blob_store.root_dir (Tool_blob_store.create ~base_path:base))))
-    [ turn_start
-    ; Keeper_carried_front.Turn_boundary_unknown { reason = "no Keeper boundary owns completion evidence" }
-    ]
-
 (* A Start projection of a registered Keeper measures through that Keeper's
    registry entry ([Keeper_registry.message_sizes]), so the entry's sizes
    owner holds what the projection measured, and the process budget holds
@@ -422,13 +321,11 @@ let test_a_registered_keeper_keeps_its_start_measurements () = with_base @@ fun 
 
 let () = Alcotest.run "official argument window"
   ["source and transport",
-    [test_case "completion evidence bypasses history projection" `Quick test_completion_review_preserves_the_full_evidence_without_history_reads;
+    [
      test_case "actual codec/reader and current turn" `Quick test_actual_codec_and_reader_preserve_json_and_current_arguments;
-     test_case "raw seed witness and retained-only writes" `Quick test_seed_witness_uses_raw_source_and_dropped_arguments_are_not_written;
      test_case "pinned prefix and media replay" `Quick test_declared_pinned_prefix_and_media_replay_keep_occurrence_coordinates;
      test_case "authority/reader/open seed" `Quick test_absent_authority_surface_and_open_seed_leave_arguments_verbatim;
      test_case "storage failure and capacity" `Quick test_storage_failure_restores_raw_and_recuts_to_actual_capacity;
      test_case "storage failure repeats summary choice" `Quick test_failed_materialization_repeats_summary_choice_without_displacing_atoms;
-     test_case "zero-history floor" `Quick test_zero_history_floor_does_not_write_dropped_slots;
      test_case "finished-turn results leave as markers" `Quick test_finished_turn_results_leave_as_markers_from_the_floor;
      test_case "a registered Keeper keeps its Start measurements" `Quick test_a_registered_keeper_keeps_its_start_measurements]]

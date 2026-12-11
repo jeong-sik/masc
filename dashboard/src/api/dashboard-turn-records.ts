@@ -102,14 +102,17 @@ export type TurnInputProvenance = (typeof TURN_INPUT_PROVENANCES)[number]
 
 type TurnModelInputMeasurement = 'wire_shape' | 'durable_shape'
 
+// Where the carried range started, named by the message number of the
+// message that opens it: the count of history messages before that message.
 export type TurnModelInputFront =
-  | { kind: 'at_atom'; digest: string }
-  | { kind: 'after_history'; digest: string }
+  | { kind: 'at_atom'; message: number; digest: string }
+  | { kind: 'from_first_atom'; message: number; digest: string }
+  | { kind: 'after_history'; message: number; digest: string }
   | { kind: 'empty_history' }
+  | { kind: 'floor' }
 
 export type TurnModelInputWindow = {
   transmitted_atoms: number
-  total_atoms: number
   model_input_measurement: TurnModelInputMeasurement
   model_input_front: TurnModelInputFront
 }
@@ -178,7 +181,6 @@ export type TurnRecordEntry = {
   // model-input projection ran for the turn; that is not a zero-length
   // history, so the inspector renders absence rather than 0.
   transmitted_atoms?: number
-  total_atoms?: number
   // 'wire_shape' uses the Agent Core checkpoint history; 'durable_shape'
   // uses the prepared message list supplied to an official client runtime.
   model_input_measurement?: TurnModelInputMeasurement
@@ -513,41 +515,39 @@ function decodeTurnModelInputMeasurement(raw: unknown): TurnModelInputMeasuremen
 
 function decodeTurnModelInputFront(raw: unknown): TurnModelInputFront | null {
   if (!isRecord(raw)) return null
-  if (raw.kind === 'empty_history' && hasNoUnknownKeys(raw, ['kind'])) {
-    return { kind: 'empty_history' }
+  if ((raw.kind === 'empty_history' || raw.kind === 'floor') && hasNoUnknownKeys(raw, ['kind'])) {
+    return { kind: raw.kind }
   }
-  if ((raw.kind === 'at_atom' || raw.kind === 'after_history')
-    && hasNoUnknownKeys(raw, ['kind', 'digest'])
-    && typeof raw.digest === 'string' && /^[0-9a-f]{64}$/.test(raw.digest)) {
-    return { kind: raw.kind, digest: raw.digest }
+  if (raw.kind !== 'at_atom' && raw.kind !== 'from_first_atom' && raw.kind !== 'after_history') {
+    return null
   }
-  return null
+  const message = decodeNonNegativeSafeInteger(raw.message)
+  if (
+    message === null
+    || !hasNoUnknownKeys(raw, ['kind', 'message', 'digest'])
+    || typeof raw.digest !== 'string'
+    || !/^[0-9a-f]{64}$/.test(raw.digest)
+  ) return null
+  return { kind: raw.kind, message, digest: raw.digest }
 }
 
 function decodeTurnModelInputWindow(raw: Record<string, unknown>): TurnModelInputWindow | null {
   const transmitted_atoms = decodeNonNegativeSafeInteger(raw.transmitted_atoms)
-  const total_atoms = decodeNonNegativeSafeInteger(raw.total_atoms)
   const model_input_measurement = decodeTurnModelInputMeasurement(raw.model_input_measurement)
   const model_input_front = decodeTurnModelInputFront(raw.model_input_front)
-  if (
-    transmitted_atoms === null
-    || total_atoms === null
-    || transmitted_atoms > total_atoms
-    || model_input_measurement === null
-    || model_input_front === null
-    || (model_input_front.kind === 'at_atom' && transmitted_atoms === 0)
-    || (model_input_front.kind === 'after_history' && (transmitted_atoms !== 0 || total_atoms === 0))
-    // Empty_history can also record a floor response that carried no atoms
-    // from a nonempty history. The carried-front reader decides whether its
-    // unwitnessed position can seed another request.
-    || (model_input_front.kind === 'empty_history' && transmitted_atoms !== 0)
-  ) return null
-  return { transmitted_atoms, total_atoms, model_input_measurement, model_input_front }
+  if (transmitted_atoms === null || model_input_measurement === null || model_input_front === null) {
+    return null
+  }
+  // A range that carried atoms opens on one; one that carried none names the
+  // end it stopped after, an empty history, or the floor.
+  const carried = model_input_front.kind === 'at_atom' || model_input_front.kind === 'from_first_atom'
+  if (carried !== transmitted_atoms > 0) return null
+  return { transmitted_atoms, model_input_measurement, model_input_front }
 }
 
 function decodeTurnResponseObservedModelInput(raw: unknown): TurnResponseObservedModelInput | null {
   if (!isRecord(raw) || !hasNoUnknownKeys(raw, [
-    'runtime_profile', 'transmitted_atoms', 'total_atoms', 'model_input_measurement', 'model_input_front',
+    'runtime_profile', 'transmitted_atoms', 'model_input_measurement', 'model_input_front',
   ])) return null
   const runtime_profile = decodeExactNonEmptyString(raw.runtime_profile)
   const window = decodeTurnModelInputWindow(raw)
@@ -577,7 +577,6 @@ function decodeTurnRecordEntry(raw: unknown): TurnRecordEntry | null {
     'request_runtime_profile',
     'request_body_bytes',
     'transmitted_atoms',
-    'total_atoms',
     'model_input_measurement',
     'response_observed_model_input',
     // The seed range a runtime's typed refusal answered (RFC-librarian-lifecycle
@@ -648,10 +647,10 @@ function decodeTurnRecordEntry(raw: unknown): TurnRecordEntry | null {
   const finish_reason = decodeOptionalField(raw, 'finish_reason', decodeExactNonEmptyString)
   const context_window = decodeOptionalField(raw, 'context_window', decodeNonNegativeSafeInteger)
   const provider_context_window = decodeOptionalField(raw, 'provider_context_window', decodePositiveSafeInteger)
-  // The producer writes all four null when no projection was observed.
+  // The producer writes all three null when no projection was observed.
   // Missing fields or a partially populated window are malformed evidence.
   const model_input_window = [
-    'transmitted_atoms', 'total_atoms', 'model_input_measurement', 'model_input_front',
+    'transmitted_atoms', 'model_input_measurement', 'model_input_front',
   ].every(key => raw[key] === null) ? undefined : decodeTurnModelInputWindow(raw)
   const response_observed_model_input = raw.response_observed_model_input === null
     ? null
@@ -760,7 +759,6 @@ function decodeTurnRecordEntry(raw: unknown): TurnRecordEntry | null {
     provider_context_window,
     // Absent observation remains distinct from a measured zero-atom range.
     transmitted_atoms: model_input_window?.transmitted_atoms,
-    total_atoms: model_input_window?.total_atoms,
     model_input_measurement: model_input_window?.model_input_measurement,
     model_input_front: model_input_window?.model_input_front,
     price_input_per_million,

@@ -869,6 +869,12 @@ export function isWindowResetElapsed(
   return w.resets_at !== null && w.resets_at <= nowSec && w.observed_at < w.resets_at
 }
 
+/** What a window says once its reset has passed with no report since: the
+ *  value it holds was read before the reset and says nothing of the new
+ *  window (RFC quotas D5-3). Any unit: a spend or a balance read before the
+ *  reset is as old as a percent. */
+export const RESET_WITHOUT_OBSERVATION = '리셋 뒤 관측 없음'
+
 export type QuotaCostClassification =
   | { readonly kind: 'subscription_zero'; readonly badge: '$0 Sub' }
   | { readonly kind: 'overage'; readonly inUse: boolean; readonly badge: string }

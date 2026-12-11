@@ -19,6 +19,7 @@ import {
   formatCreditBalance,
   formatUsd,
   isWindowResetElapsed,
+  RESET_WITHOUT_OBSERVATION,
   type ProviderCredentialSource,
   type ProviderUsageScope,
   type ProviderUsageWindow,
@@ -308,6 +309,8 @@ export type AccountWindowChip =
   | {
       readonly kind: 'gating_pct'
       readonly label: string
+      /** When the provider last reported this window (unix seconds). */
+      readonly observedAt: number
       readonly isProviderLabel: boolean
       readonly remainingPct: number
       readonly spent: boolean
@@ -319,12 +322,14 @@ export type AccountWindowChip =
       readonly kind: 'reset_elapsed'
       readonly label: string
       readonly text: string
+      readonly observedAt: number
     }
   | {
       readonly kind: 'credit_or_note'
       readonly label: string
       readonly text: string
       readonly isCredit: boolean
+      readonly observedAt: number
     }
 
 export type AccountEffectiveStatus = 'usable' | 'credit' | 'reset_ready' | 'note_only' | 'unusable'
@@ -406,18 +411,22 @@ function noteChip(
   label: string,
   nowUnix: number,
 ): AccountWindowChip {
+  const observedAt = window.observed_at
+  // A value read before the window reset says nothing of the new window,
+  // whatever its unit.
+  if (isWindowResetElapsed(window, nowUnix)) {
+    return { kind: 'reset_elapsed', label, text: RESET_WITHOUT_OBSERVATION, observedAt }
+  }
   const u = window.utilization
   switch (u.unit) {
     case 'fraction':
     case 'percent':
-      if (isWindowResetElapsed(window, nowUnix)) {
-        return { kind: 'reset_elapsed', label, text: '리셋 경과 · 대기' }
-      }
       return {
         kind: 'credit_or_note',
         label,
         text: `${pctLabel(utilizationToPct(u) ?? 0)} 사용${roleNoteSuffix(window.role)}`,
         isCredit: false,
+        observedAt,
       }
     case 'usd':
       return {
@@ -425,6 +434,7 @@ function noteChip(
         label,
         text: u.limit !== null ? `${formatUsd(u.value)} / ${formatUsd(u.limit)} 사용` : `${formatUsd(u.value)} 사용`,
         isCredit: true,
+        observedAt,
       }
     case 'credit_balance':
       return {
@@ -432,18 +442,20 @@ function noteChip(
         label,
         text: `잔액 ${formatCreditBalance(u.remaining, u.total, u.currency)}`,
         isCredit: true,
+        observedAt,
       }
     case 'credit_unlimited':
-      return { kind: 'credit_or_note', label, text: '무제한 크레딧', isCredit: true }
+      return { kind: 'credit_or_note', label, text: '무제한 크레딧', isCredit: true, observedAt }
     case 'credit_overage':
       return {
         kind: 'credit_or_note',
         label,
         text: u.in_use ? '추가 크레딧 사용 중' : '추가 크레딧 활성',
         isCredit: true,
+        observedAt,
       }
     case 'credit_retracted':
-      return { kind: 'credit_or_note', label, text: '잔액 보고 철회', isCredit: false }
+      return { kind: 'credit_or_note', label, text: '잔액 보고 철회', isCredit: false, observedAt }
   }
 }
 
@@ -477,6 +489,7 @@ function buildAccountRow(
           remainingPct,
           spent: remainingPct <= 0,
           resetsAt: window.resets_at,
+          observedAt: window.observed_at,
           durationSec: windowDurationSec(window.window),
           isBottleneck: false,
         }

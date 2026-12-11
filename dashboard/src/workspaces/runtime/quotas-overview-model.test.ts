@@ -16,6 +16,7 @@ import type {
   SetupAccountEmail,
 } from './types'
 import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
+import { RESET_WITHOUT_OBSERVATION } from './types'
 
 const NOW = 1_794_500_000
 const HOUR = 3600
@@ -261,6 +262,30 @@ describe('provider pool grouping and human naming', () => {
     ]
     const view = buildProviderPoolView(enrich(scopes), new Map(), NOW)
     expect(view.pools[0]!.statusLabel).toBe('한도 소진')
+  })
+
+  it('says no value for a window whose reset passed with no report since, whatever its unit, and dates every window (RFC quotas D5-3)', () => {
+    const SPEND = { kind: 'provider_label', label: 'monthly spend' } as const
+    const scopes = [
+      scope('api', {
+        standing: standingOf('verified'),
+        windows: [
+          // Read before their reset: 90% and $40 of the old windows.
+          window({ window: { kind: 'five_hour' }, utilization: { unit: 'percent', value: 90 }, resets_at: NOW - HOUR, observed_at: NOW - 2 * HOUR }),
+          window({ window: SPEND, utilization: { unit: 'usd', value: 40, limit: 100 }, resets_at: NOW - DAY, observed_at: NOW - 2 * DAY }),
+          // Read after its reset passed: the reading is of the new window.
+          window({ window: { kind: 'seven_day' }, utilization: { unit: 'percent', value: 20 }, resets_at: NOW - 60, observed_at: NOW - 30 }),
+        ],
+      }),
+    ]
+    const chips = buildProviderPoolView(enrich(scopes), new Map(), NOW).pools[0]!.accounts[0]!.windows
+    const byLabel = new Map(chips.map((chip) => [chip.label, chip]))
+    expect(byLabel.get(windowLengthLabel({ kind: 'five_hour' })))
+      .toMatchObject({ kind: 'reset_elapsed', text: RESET_WITHOUT_OBSERVATION, observedAt: NOW - 2 * HOUR })
+    expect(byLabel.get(windowLengthLabel(SPEND)))
+      .toMatchObject({ kind: 'reset_elapsed', text: RESET_WITHOUT_OBSERVATION, observedAt: NOW - 2 * DAY })
+    expect(byLabel.get(windowLengthLabel({ kind: 'seven_day' })))
+      .toMatchObject({ kind: 'gating_pct', remainingPct: 80, observedAt: NOW - 30 })
   })
 
   it('shows exact credit balance instead of a 0% bar for exhausted credit_balance accounts', () => {

@@ -21,6 +21,7 @@ import type { Observed } from '../../core'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import type { WorkspaceInspectPayload } from '../types'
 import { formatLocalReleaseTime, formatReleaseSummary } from './quota-rest-groups'
+import { formatPastClock, formatPastInstant } from './quotas-freshness'
 import type { EnrichedQuotaScope, RuntimeMetrics24hSnapshot } from './quota-scope-view'
 import {
   computeSevenDayCapacity,
@@ -366,29 +367,29 @@ function WindowChipView(props: {
       const dimmed = !accountUsable && !chip.spent
       const tone = dimmed ? 'qo-meter-idle' : meterToneClass(chip.remainingPct, !chip.spent)
       const resetHint = chip.resetsAt !== null ? ` · ${resetText(chip.resetsAt, nowUnix)}` : ''
-      const fullTitle = `${chip.label}: ${pctText} 남음${chip.resetsAt !== null ? ` (${formatLocalReleaseTime(chip.resetsAt, nowUnix) ?? resetText(chip.resetsAt, nowUnix)})` : ''}${dimmed ? ' · 다른 창 소진으로 대기 중' : ''}`
+      const fullTitle = `${chip.label}: ${pctText} 남음${chip.resetsAt !== null ? ` (${formatLocalReleaseTime(chip.resetsAt, nowUnix) ?? resetText(chip.resetsAt, nowUnix)})` : ''}${dimmed ? ' · 다른 창 소진으로 대기 중' : ''} · 관측 ${formatPastInstant(chip.observedAt, nowUnix)}`
       return html`
         <span className=${`qo-wchip ${dimmed ? 'qo-wchip-dim' : ''} ${chip.spent ? 'qo-wchip-spent' : ''}`} title=${fullTitle}>
           <span className="qo-limit-window" title=${chip.label}>${chip.label}</span>
           <span className="qo-mini-meter" aria-hidden="true">
             <span className=${`qo-meter-fill ${tone}`} style=${{ width: `${pct}%` }}></span>
           </span>
-          <span className="mono tnum">${pctText}${resetHint}</span>
+          <span className="mono tnum">${pctText}${resetHint} · 관측 ${formatPastClock(chip.observedAt, nowUnix)}</span>
         </span>
       `
     }
     case 'reset_elapsed':
       return html`
-        <span className="qo-wchip qo-wchip-dim" title=${`${chip.label} · ${chip.text}`}>
+        <span className="qo-wchip qo-wchip-dim" title=${`${chip.label} · ${chip.text} · 마지막 관측 ${formatPastInstant(chip.observedAt, nowUnix)}`}>
           <span className="qo-limit-window" title=${chip.label}>${chip.label}</span>
           <span>${chip.text}</span>
         </span>
       `
     case 'credit_or_note':
       return html`
-        <span className=${`qo-wchip ${chip.isCredit ? 'qo-wchip-credit' : 'qo-wchip-dim'}`} title=${`${chip.label} · ${chip.text}`}>
+        <span className=${`qo-wchip ${chip.isCredit ? 'qo-wchip-credit' : 'qo-wchip-dim'}`} title=${`${chip.label} · ${chip.text} · 관측 ${formatPastInstant(chip.observedAt, nowUnix)}`}>
           <span className="qo-limit-window" title=${chip.label}>${chip.label}</span>
-          <span className=${chip.isCredit ? 'mono tnum' : ''}>${chip.text}</span>
+          <span className=${chip.isCredit ? 'mono tnum' : ''}>${chip.text} · 관측 ${formatPastClock(chip.observedAt, nowUnix)}</span>
         </span>
       `
   }

@@ -8,7 +8,25 @@ type phase =
   | Outcome_unknown of { seq : int; detail : string }
 [@@deriving yojson]
 
-type receipt = { instance_id : string; request_id : string; phase : phase } [@@deriving yojson]
+type receipt = { instance_id : string; request_id : string; phase : phase;
+                 input_causes : Patchbay_causes.causal_root list option }
+
+let receipt_to_yojson row =
+  `Assoc (["instance_id", `String row.instance_id; "request_id", `String row.request_id; "phase", phase_to_yojson row.phase]
+    @ Option.fold ~none:[] ~some:(fun roots -> ["input_causes", Patchbay_causes.roots_to_yojson roots]) row.input_causes)
+
+let receipt_of_yojson = function
+  | `Assoc fields ->
+      let* input_causes = match List.assoc_opt "input_causes" fields with
+        | None -> Ok None
+        | Some raw ->
+            let* roots = Patchbay_causes.roots_of_yojson raw in
+            if roots=[] then Error "named observation has empty recorded parents" else Ok (Some roots) in
+      (match List.sort (fun (a,_) (b,_) -> String.compare a b) (List.remove_assoc "input_causes" fields) with
+       | ["instance_id", `String instance_id; "phase", raw; "request_id", `String request_id] ->
+           let+ phase = phase_of_yojson raw in {instance_id;request_id;phase;input_causes}
+       | _ -> Error "invalid named observation receipt fields")
+  | _ -> Error "named observation receipt must be an object"
 type entry = Waiting_for_worker | Running | Terminal of receipt
 
 let lock_path store ~instance_id ~request_id =
@@ -52,7 +70,7 @@ let with_claim path f =
   File_lock_eio.try_with_liveness_lock ~lock_path:path f
   |> Result.map_error File_lock_eio.durable_lock_error_to_string
 
-let offer store ~instance_id ~request_id ~retired =
+let offer_with_causes store ~instance_id ~request_id ~input_causes ~retired =
   let path = lock_path store ~instance_id ~request_id in
   let* claim = with_claim path (fun () ->
     let* prior = read store ~instance_id ~request_id in
@@ -63,10 +81,18 @@ let offer store ~instance_id ~request_id ~retired =
     | Some ({phase = Queued; _} as row) ->
         if retired then save_terminal store row Instance_ended else Ok Waiting_for_worker
     | None ->
-        let row = {instance_id; request_id; phase = Queued} in
+        let* input_causes = match input_causes with
+          | None -> Ok None
+          | Some (_::_ as roots) when List.for_all Patchbay_causes.valid_root roots ->
+              Ok (Some (Patchbay_causes.merge_causal_roots roots))
+          | Some _ -> Error "invalid original named observation input" in
+        let row = {instance_id; request_id; input_causes; phase = Queued} in
         if retired then save_terminal store row Instance_ended
         else let+ () = save store row in Waiting_for_worker) in
   match claim with File_lock_eio.Held_elsewhere -> Ok Running | Claimed value -> value
+
+let offer store ~instance_id ~request_id ~retired =
+  offer_with_causes store ~instance_id ~request_id ~retired ~input_causes:None
 
 (* The worker calls [begin_call] immediately before transport. Preparation
    may fail/cancel first, leaving Queued for the next offer. A named native
@@ -83,7 +109,7 @@ let perform store ~instance_id ~request_id work =
         let begin_call ~seq =
           let+ () = save store {row with phase = Calling seq} in started := Some seq
         in
-        let result = work ~begin_call in
+        let result = work ~causal:(Option.is_some row.input_causes) ~begin_call in
         match !started, result with
         | None, Error _ -> result
         | None, Ok () -> Error "named observation ended before the worker call"

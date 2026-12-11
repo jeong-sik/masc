@@ -55,6 +55,7 @@ type t =
       run_id : string;
       installation_id : string;
       output_id : string;
+      parents : Patchbay_signal.causal_root list option;
       output_ref : FC.payload_ref;
     }
   | Addon_action_completed of {
@@ -183,11 +184,12 @@ let envelope : t -> S.trigger_envelope = function
         actor = Some keeper_name;
       }
   | Addon_output_committed
-      { event_id; run_id; installation_id; output_id; output_ref } ->
+      { event_id; run_id; installation_id; output_id; output_ref; parents } ->
       let source, fact =
         addon_output_voice ~run_id ~installation_id ~output_id
       in
-      { causes = [];
+      { causes = Option.fold ~none:[] ~some:(fun parents ->
+          S.derived_output_causes ~parents ~event_id ~revision_digest:output_ref.revision_digest) parents;
         event_id;
         source;
         subject_key = output_ref.id;
@@ -349,6 +351,7 @@ let witness_producers_for ({ owner; port } : FC.out_jack) =
         Keeper_turn_closed { event_id = "w-turn"; keeper_name };
         Addon_output_committed
           {
+            parents = None;
             event_id = "w-out";
             run_id;
             installation_id;

@@ -74,7 +74,7 @@ let producers : P.t list =
       P.Keeper_turn_closed { event_id = "ev-turn"; keeper_name = "k" };
       P.Addon_output_committed
         {
-          event_id = "ev-out";
+          event_id = "ev-out"; parents=None;
           run_id = "r";
           installation_id = "i";
           output_id = "rows";

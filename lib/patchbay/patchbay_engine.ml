@@ -137,7 +137,7 @@ type group_idle_check = {
   group : Patchbay_first_class.slug;
 }
 type source_owner = Owner_in_backlog | Owner_at_event of string option
-type source_order = Independent_source | Commits_task of int | Follows_task of int
+type source_order = Independent_source | Requested_addon_output | Commits_task of int | Follows_task of int
 type pending_source = {
   sequence : int;
   order : source_order;
@@ -286,6 +286,7 @@ type state = {
   inputs : Patchbay_frozen_input.t list Input_map.t;
   last_goal_event : Patchbay_signal.trigger_envelope option;
   last_webhook_receipt : string option;
+  addon_observations : (int * string) Code_map.t;
   deliveries : pending_delivery Delivery_map.t;
   join_arrivals : (string * Patchbay_signal.trigger_envelope) list Join_map.t;
   sample_hold_digests : held_input Scoped_map.t;
@@ -308,6 +309,7 @@ let empty_state =
     inputs = Input_map.empty;
     last_goal_event = None;
     last_webhook_receipt = None;
+    addon_observations = Code_map.empty;
     deliveries = Delivery_map.empty;
     join_arrivals = Join_map.empty;
     sample_hold_digests = Scoped_map.empty;
@@ -504,6 +506,33 @@ let valid_receipt_digest digest =
   | Some value -> String.equal (Agent_core_sha256.to_hex value) digest
   | None -> false
 
+let requested_output_envelope (event:Patchbay_signal.trigger_envelope) =
+  let open Patchbay_signal in
+  match event.fact with
+  | Addon_output_committed {output_id} ->
+      Result.is_ok (Patchbay_first_class.validate_out_jack {owner=event.source;port=Out_addon_output output_id})
+  | Tool_called _ | Tool_succeeded _ | Tool_failed _ | Turn_closed | Task_created | Task_submitted
+  | Task_transitioned _ | Goal_phase_changed _ | Goal_criterion_reviewed | Verification_verdict _
+  | Addon_action_completed _ | Group_all_idle | Patch_stalled | Barrier_released -> false
+
+let addon_observation_checkpoint st ~instance_id = Code_map.find_opt instance_id st.addon_observations
+
+let accept_addon_observation st ~instance_id ~previous ~sequence ~digest ~observed_at events =
+  let checkpoint = addon_observation_checkpoint st ~instance_id in
+  if String.trim instance_id="" || sequence <= 0 || not (valid_receipt_digest digest)
+     || not (Float.is_finite observed_at) || not (List.for_all requested_output_envelope events) then
+    Error "invalid requested Lane output checkpoint"
+  else match checkpoint with
+  | Some (n, _) when n > sequence -> Ok st
+  | Some (n, known) when n=sequence ->
+      if known=digest then Ok st else Error "a different requested Lane output occupies this sequence"
+  | None | Some _ ->
+      if Option.map fst checkpoint <> previous then Error "requested Lane output does not follow its accepted predecessor"
+      else
+        let next = List.fold_left (fun state event ->
+            enqueue_source ~order:Requested_addon_output state ~now:observed_at ~owner:Owner_in_backlog event) st events in
+        Ok {next with addon_observations=Code_map.add instance_id (sequence,digest) next.addon_observations}
+
 let accept_webhook_source state ~previous ~receipt ~observed_at event =
   if not (valid_receipt_digest receipt) then Error "invalid webhook receipt digest"
   else if state.last_webhook_receipt = Some receipt then Ok state
@@ -579,11 +608,12 @@ let first_ready_source ?(deferred=[]) st =
   (* A Task commit cannot overtake an earlier Task source even if that source
      is waiting on configuration or a witness. Independent inputs may pass it. *)
   let first_task = Delivery_map.to_seq st.sources |> Seq.find_map (fun (_, (source:pending_source)) ->
-    match source.order with Commits_task _ -> Some source.sequence | Independent_source | Follows_task _ -> None) in
+    match source.order with Commits_task _ -> Some source.sequence
+    | Independent_source | Requested_addon_output | Follows_task _ -> None) in
   st.sources |> Delivery_map.to_seq |> Seq.find_map (fun (_, (source:pending_source)) ->
     if List.mem source.sequence deferred || Option.is_some source.idle_check
        || source.required_board <> [] || source.required_measurements <> [] then None else match source.order with
-    | Independent_source -> Some source
+    | Independent_source | Requested_addon_output -> Some source
     | Commits_task _ when first_task = Some source.sequence -> Some source
     | Follows_task required when required <= st.routed_task_sequence -> Some source
     | Commits_task _ | Follows_task _ -> None)
@@ -593,7 +623,7 @@ let take_source ?(deferred=[]) st sequence =
   | Some first when first.sequence = sequence ->
       let routed_task_sequence = match first.order with
         | Commits_task revision -> revision
-        | Independent_source | Follows_task _ -> st.routed_task_sequence in
+        | Independent_source | Requested_addon_output | Follows_task _ -> st.routed_task_sequence in
       let code_turns =
         match first.code_turn_ref with
         | Some key when Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_turn_closed first.envelope.fact ->
@@ -2846,6 +2876,7 @@ let source_to_yojson (source:pending_source) =
     | Owner_at_event name -> `Assoc [ "kind", `String "at_event";
         "name", Option.fold ~none:`Null ~some:(fun name -> `String name) name ] in
   let order = match source.order with
+    | Requested_addon_output -> `Assoc ["kind", `String "requested_addon_output"]
     | Independent_source -> `Assoc ["kind", `String "independent"]
     | Commits_task revision -> `Assoc ["kind", `String "commits_task"; "revision", `Int revision]
     | Follows_task revision -> `Assoc ["kind", `String "follows_task"; "revision", `Int revision] in
@@ -2874,6 +2905,7 @@ let source_of_yojson i raw =
     let* fields = expect_json_assoc ~ctx raw_order in
     let* kind = require_string ~ctx fields "kind" in
     match kind with
+    | "requested_addon_output" -> let+ () = check_allowed_fields ~ctx ~allowed:["kind"] fields in Requested_addon_output
     | "independent" -> let+ () = check_allowed_fields ~ctx ~allowed:["kind"] fields in Independent_source
     | "commits_task" | "follows_task" ->
         let* () = check_allowed_fields ~ctx ~allowed:["kind";"revision"] fields in
@@ -2897,6 +2929,8 @@ let source_of_yojson i raw =
     | value -> Error (ctx ^ ": unknown kind " ^ value) in
   let* raw = require_field ~ctx fields "envelope" in
   let* envelope = envelope_of_yojson ~ctx:(ctx ^ ".envelope") raw in
+  let* () = if order<>Requested_addon_output || requested_output_envelope envelope then Ok ()
+    else Error (ctx ^ ": requested Add-on output has another source or fact") in
   let* raw_check = require_field ~ctx fields "idle_check" in
   let+ idle_check = match raw_check with
     | `Null -> Ok None
@@ -3061,7 +3095,10 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
   let action_terminals = match Code_map.bindings st.terminal_sources with
     | [] -> []
     | rows -> ["addon_terminal_sources", `List (List.map terminal_source_to_yojson rows)] in
-  `Assoc (webhook @ action_terminals @
+  let observations = if Code_map.is_empty st.addon_observations then [] else
+    ["addon_observations", `List (Code_map.bindings st.addon_observations |> List.map (fun (id,(seq,digest)) ->
+       `Assoc ["instance",`String id;"sequence",`Int seq;"digest",`String digest]))] in
+  `Assoc (observations @ webhook @ action_terminals @
     [
       ("version", `Int state_version);
       ("next_seq", `Int st.next_seq);
@@ -3113,6 +3150,7 @@ let state_of_yojson j =
           "goal_inputs";
           "last_goal_event";
           "last_webhook_receipt";
+          "addon_observations";
           "pending_deliveries";
           "join_arrivals";
           "sample_hold_digests";
@@ -3123,6 +3161,20 @@ let state_of_yojson j =
         ]
       fields
   in
+  let* addon_observations = match List.assoc_opt "addon_observations" fields with
+    | None -> Ok Code_map.empty
+    | Some (`List (_::_ as rows)) ->
+        List.fold_left (fun result row ->
+          let* known = result in
+          let* f = expect_json_assoc ~ctx:"addon_observations" row in
+          let* () = check_allowed_fields ~ctx ~allowed:["instance";"sequence";"digest"] f in
+          let* instance = require_non_blank_string ~ctx f "instance" in
+          let* sequence = require_int ~ctx f "sequence" in
+          let* digest = require_non_blank_string ~ctx f "digest" in
+          if sequence <= 0 || not (valid_receipt_digest digest) || Code_map.mem instance known
+          then Error "invalid or repeated Lane output checkpoint"
+          else Ok (Code_map.add instance (sequence,digest) known)) (Ok Code_map.empty) rows
+    | Some _ -> Error "addon_observations requires nonempty checkpoints" in
   let* last_webhook_receipt =
     match List.assoc_opt "last_webhook_receipt" fields with
     | None -> Ok None
@@ -3278,7 +3330,7 @@ let state_of_yojson j =
     task_outputs;
     inputs;
     last_goal_event;
-    last_webhook_receipt;
+    last_webhook_receipt; addon_observations;
     deliveries;
     join_arrivals;
     sample_hold_digests;

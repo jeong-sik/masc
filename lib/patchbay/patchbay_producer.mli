@@ -90,6 +90,7 @@ type t =
       run_id : string;
       installation_id : string;
       output_id : string;
+      parents : Patchbay_signal.causal_root list option;
       output_ref : Patchbay_first_class.payload_ref;
           (** The [addon_output] pointer at the commit. Its id is the
               subject. *)

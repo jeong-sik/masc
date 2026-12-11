@@ -65,6 +65,7 @@ type emit_refusal =
   | Task_input_unavailable
   | Webhook_input_unavailable
   | Terminal_routes_unavailable
+  | Addon_output_unavailable
   | State_lock_failed  (** Its directory or its lock could not be had. *)
   | State_unreadable  (** It could not be read. *)
   | State_malformed  (** It is not JSON, or not engine state. *)

@@ -52,6 +52,10 @@ val settle : config:Workspace.config -> request_id:string -> unit
     signal once and closes the receipt. A request with no receipt is left
     alone. *)
 
+val requested_outputs : config:Workspace.config -> instance_id:string -> Lane_addon_output_source.t ->
+  (Patchbay_signal.trigger_envelope list,string) result
+(** Resolve the exact committed worker observation and its original Patchbay causal receipt. *)
+
 val publish_outputs :
   emit:emit ->
   run_id:string ->
@@ -61,7 +65,7 @@ val publish_outputs :
   output_ids:string list ->
   unit
 (** Publishes [addon:<run_id>/<installation_id>.out.<output_id>] for each of
-    [output_ids] of one committed observation. Each carries one [addon_output]
+    [output_ids] of one independently committed observation. Each carries one [addon_output]
     pointer whose revision names the commit: the digest of [instance_id] and
     [seq], so every output of one commit shares it and the next commit is a
     new revision. An output whose name no jack can hold is skipped. The signal

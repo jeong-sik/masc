@@ -252,7 +252,7 @@ let digest_of_parts parts =
 (* One commit of one instance is one revision, and one commit of one output is
    one event. An output whose name no jack can hold gives [None]: no cable
    listens to it by name. *)
-let output_envelope ~run_id ~installation_id ~instance_id ~seq ~output_id =
+let output_envelope ~parents ~run_id ~installation_id ~instance_id ~seq ~output_id =
   let owner = Patchbay_first_class.Mod_addon { run_id; installation_id } in
   let jack =
     { Patchbay_first_class.owner
@@ -272,7 +272,7 @@ let output_envelope ~run_id ~installation_id ~instance_id ~seq ~output_id =
           Some
             (Patchbay_producer.envelope
                (Patchbay_producer.Addon_output_committed
-                  { event_id =
+                  { parents; event_id =
                       "pb-addon-out-"
                       ^ digest_of_parts [ instance_id; sequence; output_id ]
                   ; run_id
@@ -280,6 +280,40 @@ let output_envelope ~run_id ~installation_id ~instance_id ~seq ~output_id =
                   ; output_id
                   ; output_ref
                   })))
+
+let requested_outputs ~config ~instance_id (row : Lane_addon_output_source.t) =
+  let store = Lane_addon_store.of_config config in
+  let* sources,named = Lane_addon_store.committed_output_sources store ~instance_id ~seq:row.sequence in
+  let* parents = match row.origin with
+    | Lane_addon_output_source.Action request_id ->
+        let* running = match sources,named with
+          | `Assoc fields,None when List.assoc_opt "kind" fields=Some (`String "lane_action") ->
+              (match List.assoc_opt "request" fields with Some raw -> Lane_addon_action.of_json raw
+               | None -> Error "committed action observation has no host request")
+          | _ -> Error "the committed observation was not produced by this action" in
+        if running.requester<>requester || running.instance_id<>instance_id || running.incarnation<>instance_id
+           || running.request_id<>request_id || running.state<>Lane_addon_action.Running then
+          Error "the original Lane action does not own this committed observation"
+        else
+          let* receipt = AC.read_receipt ~masc_dir:(Workspace.masc_dir config) ~request_id in
+          (match receipt with
+           | Some r when r.instance_id=instance_id && r.run_id=row.run_id && r.installation_id=row.installation_id ->
+               (match running.action with
+                | `Assoc fields when List.for_all (fun (name,value) -> List.assoc_opt name fields=Some (`String value))
+                       ["patch_id",r.patch_id;"cable_id",r.cable_id;"action_id",r.action_id;"subject_key",r.subject_key] ->
+                    Ok r.input_causes
+                | _ -> Error "the Lane action differs from the original Patchbay request")
+           | Some _ | None -> Error "the committed observation lacks its original Patchbay action receipt")
+    | Refresh request_id ->
+        if named<>Some request_id then Error "the committed observation was not produced by this refresh" else
+        let* receipt = Lane_addon_observation_request.read store ~instance_id ~request_id in
+        (match receipt with
+         | Some {phase=(Calling seq | Observed seq | Outcome_unknown {seq;_});input_causes=Some roots;_}
+           when seq=row.sequence -> Ok (Some roots)
+         | Some _ | None -> Error "the committed observation lacks its original Patchbay refresh input") in
+  Ok (List.filter_map (fun output_id ->
+    output_envelope ~parents ~run_id:row.run_id ~installation_id:row.installation_id
+      ~instance_id ~seq:row.sequence ~output_id) row.output_ids)
 
 let publish_outputs ~(emit : emit) ~run_id ~installation_id ~instance_id ~seq
     ~output_ids =
@@ -291,7 +325,7 @@ let publish_outputs ~(emit : emit) ~run_id ~installation_id ~instance_id ~seq
       List.iter
         (fun output_id ->
           match
-            output_envelope ~run_id ~installation_id ~instance_id ~seq
+            output_envelope ~parents:None ~run_id ~installation_id ~instance_id ~seq
               ~output_id
           with
           | None -> ()

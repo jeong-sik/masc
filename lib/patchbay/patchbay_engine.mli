@@ -151,7 +151,7 @@ type group_idle_check = {
   group : Patchbay_first_class.slug;
 }
 type source_owner = Owner_in_backlog | Owner_at_event of string option
-type source_order = Independent_source | Commits_task of int | Follows_task of int
+type source_order = Independent_source | Requested_addon_output | Commits_task of int | Follows_task of int
 type pending_source = private {
   sequence : int;
   order : source_order;
@@ -181,6 +181,11 @@ val enqueue_source : ?required_measurements:Patchbay_causes.Measurement.t list -
     with its durable receiver reservations. A pending or acknowledged delivery
     counts only for its actual recipient and active cables. The invocation's
     close and pending source obligations determine the receipt lifetime. *)
+
+val addon_observation_checkpoint : state -> instance_id:string -> (int * string) option
+val accept_addon_observation : state -> instance_id:string -> previous:int option -> sequence:int ->
+  digest:string -> observed_at:float -> Patchbay_signal.trigger_envelope list -> (state,string) result
+(** Transfer one binding commit and all of its named outputs in the same state write. *)
 
 val accept_webhook_source : state -> previous:string option -> receipt:string -> observed_at:float ->
   Patchbay_signal.trigger_envelope -> (state, string) result

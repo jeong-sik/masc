@@ -60,7 +60,7 @@ let envelope row =
     |> Result.map_error (fun errors -> String.concat ", " (List.map F.jack_error_to_string errors)) in
   let+ output_ref = pointer row in
   Patchbay_producer.envelope (Addon_output_committed
-    {event_id=row.event_id;run_id=row.origin.run_id;installation_id=row.origin.installation_id;
+    {event_id=row.event_id;parents=None;run_id=row.origin.run_id;installation_id=row.origin.installation_id;
      output_id=row.origin.output_id;output_ref})
 
 let sql_error ~operation ~detail = Storage_error (operation ^ ": " ^ detail)

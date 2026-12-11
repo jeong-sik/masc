@@ -225,7 +225,7 @@ let delivery = list (pair string (list (pair string string)))
 
 (* A declared installation [composer] on run [desk] with a live worker, the
    patch above, and the runtime installed as the server installs it. *)
-let with_chain ?(manifest = manifest) ?(declaration = declaration)
+let with_chain ?(manifest = manifest) ?(declaration = declaration) ?(initial_patch = patch)
     ?(with_workspace = fun _root f -> f ())
     ?(with_runtime = fun ~root:_ ~env:_ ~sw:_ f -> f ()) f =
   let root = Filename.temp_dir "patchbay-addon-act-" "" |> Unix.realpath in
@@ -235,7 +235,7 @@ let with_chain ?(manifest = manifest) ?(declaration = declaration)
     let directory = Filename.concat config_root "lane-addons" in
     write (Filename.concat root ".masc/package.toml") manifest;
     write (Filename.concat directory "composer.toml") (declaration ~enabled:true);
-    write (Filename.concat config_root "patches/act-chain.toml") patch;
+    write (Filename.concat config_root "patches/act-chain.toml") initial_patch;
     with_env "MASC_BASE_PATH" root (fun () ->
     with_env "MASC_CONFIG_DIR" config_root (fun () ->
     with_env "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" "true" (fun () ->
@@ -1076,6 +1076,126 @@ to="addon:desk/composer.in.act:compose"
       request_id,envelope
   | _ -> fail "Goal catch-up did not dispatch its exact webhook action"
 
+let recover_named_outputs_in_child base_path =
+  Eio_main.run (fun env ->
+    Masc_test_deps.with_server_eio_ready @@ fun () ->
+    Fs_compat.set_fs (Eio.Stdenv.fs env);
+    Eio.Switch.run (fun sw ->
+      Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env)
+        ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
+        let config = Workspace.default_config base_path in
+        Patchbay_runtime.register_active_config config;
+        Patchbay_runtime.install ();
+        Patchbay_runtime.recover_addon_acts ~config)))
+
+let () =
+  if Array.length Sys.argv=3 && Sys.argv.(1)="--recover-named-outputs" then
+    (recover_named_outputs_in_child Sys.argv.(2); exit 0)
+
+let test_requested_named_output_feedback mode () =
+  let module B = Lane_addon_output_source in
+  let module Q = Keeper_registry_event_queue in
+  let keeper = "output-reader" and other = "output-auditor" in
+  let with_workspace root f = Masc_test_rbac_fixture.with_fixture ~base_path:root
+    ~operator_keepers:[keeper;other] (fun _ -> f ()) in
+  with_chain ~initial_patch:output_patch ~with_workspace (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+    let instance = Option.get (live_instance config) in
+    await clock (fun () -> List.mem rows_committed (told_reader ~config_root));
+    let store = Lane_addon_store.of_config config in
+    let target = match mode with `Act -> "addon:desk/composer.in.act:compose" | `Refresh -> "addon:desk/composer.in.refresh" in
+    let cable id from target wake = Printf.sprintf
+      "[[cables]]\nid=%S\nfrom=%S\nto=%S\nwake=%S\nexclude_actor=false\n" id from target wake in
+    write (Filename.concat config_root "patches/act-chain.toml")
+      ("[patch]\nname=\"Worker output return\"\nenabled=true\noperator_authority=true\n" ^
+       cable "seed" "domain:tasks.out.task_submitted" target "now" ^
+       cable "request" ("keeper:"^keeper^".out.turn_closed") target "now" ^
+       cable "return" "addon:desk/composer.out.rows" ("keeper:"^keeper^".in.inbox") "now" ^
+       cable "audit" "addon:desk/composer.out.rows" ("keeper:"^other^".in.inbox") "now" ^
+       cable "held" ("keeper:"^keeper^".out.stalled") "keeper:reader.in.inbox" "carry");
+    let schedules who = (Schedule_store.read_state_result config |> Result.map_error Schedule_store.read_error_to_string |> unwrap).schedules
+      |> List.filter (fun row -> Schedule_payload_projection.wake_keeper_name row = Some who) in
+    let wake row = Schedule_payload_projection.patchbay_wake_receipt row |> unwrap |> Option.get in
+    let seed = submit_committed_task ~title:"Seed named output" config in
+    await clock (fun () -> List.length (schedules keeper)=1 && List.length (schedules other)=1);
+    let first = List.hd (schedules keeper) in
+    let roots = (wake first).event.causes in
+    check bool "the named output carries the actual Task source" true
+      (List.exists (fun (r:Patchbay_signal.causal_root) -> r.root_event_id=seed.event_id) roots);
+    let digest = Schedule_domain.payload_digest first.payload in
+    let occurrence_id = Schedule_occurrence_id.make ~schedule_instance_id:first.schedule_instance_id
+      ~schedule_id:first.schedule_id ~due_at:first.due_at ~payload_digest:digest |> Schedule_occurrence_id.to_string in
+    let recipient,stimulus = Keeper_schedule_input.for_occurrence ~request:first ~occurrence_id
+      ~due_at:first.due_at ~arrived_at:first.due_at |> unwrap in
+    check string "real scheduled recipient" keeper recipient;
+    let base_path = config.Workspace.base_path in
+    let meta = Masc_test_deps.meta_of_json_fixture (`Assoc ["name",`String keeper]) |> unwrap in
+    ignore (Keeper_registry.For_testing.register ~base_path keeper meta);
+    Fun.protect ~finally:(fun () -> Keeper_registry.For_testing.unregister ~base_path keeper) (fun () ->
+      (match Q.enqueue_stimulus_durable_result ~base_path keeper stimulus with
+       | Stimulus_enqueued -> () | _ -> fail "the named output schedule did not reach Keeper intake");
+      let selections = Q.intake_selections_result ~base_path keeper |> unwrap in
+      let turn = Ids.Turn_ref.make ~trace_id:"named-output-return" ~absolute_turn:1 in
+      let started,_ = Patchbay_runtime.on_keeper_turn_started_with_sources ~config ~keeper_name:keeper ~turn selections in
+      let closed = Patchbay_runtime.prepare_turn_closure ~now:(Time_compat.now ()) ~keeper_name:keeper ~started:(Some started) in
+      let visit : Patchbay_signal.cable_visit = {patch_id="act-chain";cable_id="return";recipient=keeper} in
+      check bool "the empty close keeps the actual return cable" true
+        (closed.event.causes<>[] && List.for_all (fun (r:Patchbay_signal.causal_root) -> List.mem visit r.visits) closed.event.causes);
+      let signal, committed = Eio.Promise.create () in
+      Runtime.For_testing.with_output_request_observer (fun ~base_path:_ ~instance_id:id ->
+        check string "fixture cut at the real instance binding" instance id; Eio.Promise.resolve committed ()) (fun () ->
+        Patchbay_runtime.on_keeper_turn_finished ~config ~keeper_name:keeper ~started:(Some started)
+          ~outcome:(Some Keeper_transition_audit.Turn_substantive);
+        Eio.Promise.await signal);
+      let binding = Lane_addon_store.read_binding store ~instance_id:instance |> unwrap in
+      let _,rows = B.of_binding (List.hd binding.readable) |> unwrap in
+      let pending = List.hd (List.rev rows) in
+      (match mode,pending.origin with
+       | `Act, B.Action id -> await clock (fun () -> ledger config id=Confirmed)
+       | `Refresh, B.Refresh id -> await clock (fun () -> match Lane_addon_observation_request.read store ~instance_id:instance ~request_id:id |> unwrap with
+           | Some {phase=Observed seq;_} -> seq=pending.sequence | _ -> false)
+       | _ -> fail "the original named request kind was lost");
+      let count_calls () = match mode with `Act -> List.length !(worker.calls) | `Refresh -> !(worker.observations) in
+      let calls = count_calls () in
+      let restart () =
+        let args = [|Sys.executable_name;"--recover-named-outputs";base_path|] in
+        let pid = Unix.create_process Sys.executable_name args Unix.stdin Unix.stdout Unix.stderr in
+        match snd (Unix.waitpid [] pid) with Unix.WEXITED 0 -> () | _ -> fail "fresh process could not recover the committed named output" in
+      let patches = Patchbay_toml.patches_dir ~config_root in
+      let original = patches ^ ".original" in
+      Sys.rename patches original;
+      write patches "temporarily unreadable patch directory";
+      Fun.protect ~finally:(fun () -> Sys.remove patches; Sys.rename original patches) (fun () ->
+        restart ();
+        let state = Fs_compat.load_file (Patchbay_runtime.state_file_path ~config_root)
+          |> Yojson.Safe.from_string |> Patchbay_engine.state_of_yojson |> unwrap in
+        check bool "the exact accepted output waits while routing is unreadable" true
+          (match Patchbay_engine.first_ready_source state with
+           | Some source -> source.order=Patchbay_engine.Requested_addon_output
+           | None -> false);
+        check int "no partial receiver set was dispatched" 1 (List.length (schedules other)));
+      restart (); restart ();
+      check int "the returned named output did not start another empty Keeper turn" 1 (List.length (schedules keeper));
+      check int "the other recipient receives each source exactly once across restart" 2 (List.length (schedules other));
+      check int "the native worker was not asked again by recovery" calls (count_calls ());
+      check int "a stalled pulse identifies the held return" 1
+        (List.length (List.filter (fun row -> text "cable_id" row="held") (carried ~config_root)));
+      let received = List.find (fun row -> (wake row).event.event_id<>(wake first).event.event_id) (schedules other) in
+      let event = (wake received).event in
+      check bool "the recovered output retains only its original input visits for the returning Keeper" true
+        (List.exists (fun (r:Patchbay_signal.causal_root) -> r.root_event_id=seed.event_id) event.causes
+         && List.for_all (fun (r:Patchbay_signal.causal_root) -> List.mem visit r.visits) event.causes);
+      let independent = submit_committed_task ~title:"Independent named output" config in
+      await clock (fun () -> List.length (schedules keeper)=2 && List.length (schedules other)=3);
+      check bool "fresh Task on the same physical return cable is delivered" true
+        (List.exists (fun row -> List.exists (fun (r:Patchbay_signal.causal_root) -> r.root_event_id=independent.event_id)
+           (wake row).event.causes) (schedules keeper));
+      ignore (Runtime.dispatch ~config ~caller:"test" ~access:Lane_addon_sources.Operator_configuration
+        ~operation:Runtime.Observe (`Assoc ["instance_id", `String instance])
+        |> Result.map_error Runtime.error_to_string |> unwrap);
+      await clock (fun () -> List.length (schedules keeper)=3);
+      check bool "an independent Observe retains its ordinary source" true
+        (List.exists (fun row -> (wake row).event.causes=[]) (schedules keeper))))
+
 let check_tls_feedback_return ~config ~config_root ~clock ~keeper ~observed ~check_received =
   let module S = Patchbay_signal in
   let module Queue = Keeper_registry_event_queue in
@@ -1425,4 +1545,8 @@ let () =
             test_one_rotated_goal_row_reaches_both_receivers ] )
     ; ( "out.<output_id>",
         [ test_case "a committed observation reaches the cable from its output" `Quick
-            test_a_committed_observation_reaches_the_cable_from_its_output ] ) ]
+            test_a_committed_observation_reaches_the_cable_from_its_output
+        ; test_case "a package Act named output preserves an empty returning Keeper through restart" `Quick
+            (test_requested_named_output_feedback `Act)
+        ; test_case "an explicit refresh named output preserves an empty returning Keeper through restart" `Quick
+            (test_requested_named_output_feedback `Refresh) ] ) ]

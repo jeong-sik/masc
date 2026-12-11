@@ -414,6 +414,9 @@ val observations : t -> instance_id:string -> through:int ->
   ((Yojson.Safe.t * Lane_addon_types.output) list, string) result
 (** The records from sequence 1 through [through], the binding's committed
     sequence, read by name. A missing or malformed record fails. *)
+val committed_output_sources : t -> instance_id:string -> seq:int -> (Yojson.Safe.t * string option,string) result
+(** The host-written sources and optional named request of the immutable row,
+    read only through its binding's committed sequence. *)
 val read_observation : instance_id:string -> seq:int -> max_bytes:int -> t ->
   (Lane_addon_types.output, string) result
 (** One immutable completed record. Missing, oversized and malformed records

@@ -1487,6 +1487,26 @@ let committed_observation_request t ~instance_id ~request_id ~seq =
   | _, first :: _ -> Error first.detail
   | _ :: _ :: _, [] -> Error "observation request binding is ambiguous"
 
+let committed_output_sources t ~instance_id ~seq =
+  let* binding = read_binding t ~instance_id in
+  let* () = match binding.readable, binding.unreadable with
+    | [binding], [] ->
+        let* id, through, _ = binding_sequence binding in
+        if id=instance_id && seq > 0 && seq <= through then Ok ()
+        else Error "the Lane binding has not committed this output sequence"
+    | _, issue::_ -> Error issue.detail
+    | [], [] | _::_::_, [] -> Error "the Lane binding is missing or ambiguous" in
+  let path = Filename.concat (observation_dir instance_id) (Printf.sprintf "%020d.json" seq) in
+  let* record = load_record_with ~what:"committed Lane output" ~sync_file:Unix.fsync ~sync_parent:Unix.fsync t path in
+  match record with
+  | Some (`Assoc fields) ->
+      let* () = Lane_addon_json.unique fields in
+      (match List.assoc_opt "sources" fields, List.assoc_opt "request_id" fields, List.assoc_opt "output" fields with
+       | Some sources, None, Some (`Assoc _) -> Ok (sources,None)
+       | Some sources, Some (`String id), Some (`Assoc _) -> Ok (sources,Some id)
+       | _ -> Error "invalid source of the committed Lane output")
+  | _ -> Error "the committed Lane output is absent or unreadable"
+
 let read_observation_with ~sync_file ~sync_parent ~instance_id ~seq ~max_bytes t =
   if seq <= 0 then Error "observation sequence must be positive" else
   let* max_record_bytes = retained_read_limit max_bytes in

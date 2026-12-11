@@ -710,6 +710,12 @@ val scheduled_act :
     the same request id under any instance the declaration owned is returned
     instead, after the read writes its terminal when no live worker owns it. *)
 
+val install_output_request_observer :
+  committed:(base_path:string -> instance_id:string -> unit) ->
+  accepted:(base_path:string -> instance_id:string -> sequence:int -> bool) -> unit
+val acknowledge_output_requests : config:Workspace.config -> instance_id:string -> through:int -> unit
+val offer_observation_with_causes : config:Workspace.config -> instance_id:string -> request_id:string ->
+  input_causes:Patchbay_causes.causal_root list option -> (Lane_addon_observation_request.entry,string) result
 val offer_named_observation : config:Workspace.config -> instance_id:string -> request_id:string ->
   (Lane_addon_observation_request.entry, string) result
 (** Operator-cabled observation. Repeated offers address the same native receipt.
@@ -807,6 +813,7 @@ module For_testing : sig
   val machine_live_changed : previous:Yojson.Safe.t option -> current:Yojson.Safe.t -> bool
   val with_inventory_change_observer :
     (base_path:string -> inventory_change -> unit) -> (unit -> 'a) -> 'a
+  val with_output_request_observer : (base_path:string -> instance_id:string -> unit) -> (unit -> 'a) -> 'a
   val with_action_settled_observer :
     (base_path:string -> instance_id:string -> request_id:string -> requester:string -> unit) ->
     (unit -> 'a) -> 'a

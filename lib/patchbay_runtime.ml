@@ -170,6 +170,7 @@ type emit_refusal =
   | Task_input_unavailable
   | Webhook_input_unavailable
   | Terminal_routes_unavailable
+  | Addon_output_unavailable
   | State_lock_failed
   | State_unreadable
   | State_malformed
@@ -182,6 +183,7 @@ let emit_refusal_to_string = function
   | Routing_inputs_unavailable -> "routing_inputs_unavailable"
   | Task_input_unavailable -> "task_input_unavailable"
   | Terminal_routes_unavailable -> "terminal_routes_unavailable"
+  | Addon_output_unavailable -> "addon_output_unavailable"
   | Webhook_input_unavailable -> "webhook_input_unavailable"
   | State_lock_failed -> "state_lock_failed"
   | State_unreadable -> "state_unreadable"
@@ -1421,7 +1423,8 @@ let rec offer_delivery ~ended ~config ~config_root id =
       | E.Addon_observation { instance_id; run_id; installation_id } ->
           let request_id = "patchbay-observe-" ^ sha256_hex_parts
             [patch_id; cable_id; item.event.event_id; run_id; installation_id; instance_id] in
-          (match Lane_addon_runtime.offer_named_observation ~config ~instance_id ~request_id with
+          (match Lane_addon_runtime.offer_observation_with_causes ~config ~instance_id ~request_id
+                   ~input_causes:(Some (E.roots_of_event item.event)) with
            | Error detail -> accept (Error detail)
            | Ok O.Waiting_for_worker ->
                finish (Some (E.Awaiting_receipt ("queued named observation " ^ request_id)))
@@ -1475,8 +1478,13 @@ let route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false) ?g
   let open Result.Syntax in
   let* enabled_patches = readable_patches ~config_root
     |> Result.map_error (fun error ->
-        if Patchbay_signal.is_native_terminal envelope
-        then refused Terminal_routes_unavailable error.detail else error) in
+        match queued_source with
+        | Some (row : Patchbay_engine.pending_source)
+          when row.order = Patchbay_engine.Requested_addon_output ->
+            refused Addon_output_unavailable error.detail
+        | Some _ | None ->
+            if Patchbay_signal.is_native_terminal envelope
+            then refused Terminal_routes_unavailable error.detail else error) in
   (* A queued source or Goal checkpoint commits its routing decision even
      when no cable is installed. A later patch cannot receive a replay. *)
   match enabled_patches, queued_source with
@@ -1518,7 +1526,7 @@ let route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false) ?g
                   |> Result.map_error (refused State_malformed) in
             let pending = match queued_source with
               | None -> Some prior
-              | Some sequence -> E.take_source ~deferred prior sequence in
+              | Some source -> E.take_source ~deferred prior source.sequence in
             match pending, (if from_goal_ledger then E.goal_replay prior envelope else E.New_event) with
             | _, E.Identity_conflict ->
                 Error (refused State_malformed ("a different Goal event holds ID " ^ envelope.event_id))
@@ -1714,7 +1722,7 @@ let drain_ready_sources ~config =
     match Patchbay_engine.first_ready_source ~deferred snapshot with
     | None -> Ok { held = List.rev held }
     | Some source ->
-        match route_trigger ~config ~now:source.observed_at ~queued_source:source.sequence
+        match route_trigger ~config ~now:source.observed_at ~queued_source:source
             ~deferred ~subject_owner:source.owner source.envelope with
         | Ok _ -> drain deferred held
         | Error error when equal_emit_refusal error.refusal Routing_inputs_unavailable ->
@@ -1722,12 +1730,13 @@ let drain_ready_sources ~config =
         | Error error when equal_emit_refusal error.refusal Webhook_input_unavailable
                && source.order = Patchbay_engine.Independent_source
                && Lane_webhook_ingress_store.is_event_id source.envelope.event_id ->
-            (* A signed occurrence waiting for its selected recipient stays in
-               custody. The engine preserves Task ordering across this pass. *)
             drain (source.sequence :: deferred) held
         | Error error when equal_emit_refusal error.refusal Terminal_routes_unavailable
                && source.order = Patchbay_engine.Independent_source
                && Patchbay_signal.is_native_terminal source.envelope ->
+            drain (source.sequence :: deferred) held
+        | Error error when equal_emit_refusal error.refusal Addon_output_unavailable
+               && source.order = Patchbay_engine.Requested_addon_output ->
             drain (source.sequence :: deferred) held
         | Error error -> Error error in
   drain [] []
@@ -1789,12 +1798,45 @@ let reconcile_waiting_groups ~(config : Workspace.config) ~now ?idle_group () =
 let code_source_recovery = Atomic.make (fun ~config:(_ : Workspace.config) -> ())
 let install_code_source_recovery recover = Atomic.set code_source_recovery recover
 
+let sync_requested_outputs ~config ?instance_id () =
+  let open Result.Syntax in
+  let store = Lane_addon_store.of_config config and config_root = config_root_of config in
+  let refused_output = refused Addon_output_unavailable in
+  let transfer instance (row:Lane_addon_output_source.t) =
+    let* prior = load_state_unlocked ~config_root in
+    let digest = sha256_hex_parts [instance; Yojson.Safe.to_string (Lane_addon_output_source.to_yojson row)] in
+    let* () = match Patchbay_engine.addon_observation_checkpoint prior ~instance_id:instance with
+      | Some (seq, _) when seq > row.sequence -> Ok ()
+      | Some (seq, original) when seq=row.sequence ->
+          if original=digest then Ok () else Error (refused_output "the committed Lane output request changed")
+      | None | Some _ ->
+          let* events = Patchbay_addon_host.requested_outputs ~config ~instance_id:instance row
+            |> Result.map_error refused_output in
+          change_delivery ~config_root (fun live ->
+            match Patchbay_engine.accept_addon_observation live ~instance_id:instance ~previous:row.previous
+              ~sequence:row.sequence ~digest ~observed_at:row.observed_at events with
+            | Ok next -> next,Ok ()
+            | Error detail -> live,Error (refused_output detail)) |> Result.join in
+    Lane_addon_runtime.acknowledge_output_requests ~config ~instance_id:instance ~through:row.sequence;
+    Ok () in
+  let* bindings = (match instance_id with
+    | Some id -> Lane_addon_store.read_binding store ~instance_id:id
+    | None -> Lane_addon_store.read_bindings store) |> Result.map_error refused_output in
+  let process binding =
+    let* instance,rows = Lane_addon_output_source.of_binding binding |> Result.map_error refused_output in
+    List.fold_left (fun prior row -> let* () = prior in transfer instance row) (Ok ()) rows in
+  let first_error = match bindings.unreadable with [] -> Ok () | fault::_ -> Error (refused_output fault.detail) in
+  List.fold_left (fun collected binding ->
+    let result = process binding in match collected with Error _ -> collected | Ok () -> result)
+    first_error bindings.readable
+
 let retry_pending_deliveries ~config =
   (Atomic.get code_source_recovery) ~config;
   Patchbay_addon_host.retry_publications ~config;
   let open Result.Syntax in
   let task_transfer = sync_task_sources ~config in
   let webhook_transfer = sync_webhook_sources ~config in
+  let requested_outputs = sync_requested_outputs ~config () in
   let* _ = reconcile_waiting_groups ~config ~now:(Time_compat.now ()) () in
   let source_drain = drain_sources ~config in
   let config_root = config_root_of config in
@@ -1805,6 +1847,7 @@ let retry_pending_deliveries ~config =
   acknowledge_terminal_sources ~config (Patchbay_engine.ready_terminal_sources completed);
   let* () = task_transfer in
   let* () = webhook_transfer in
+  let* () = requested_outputs in
   source_drain
 
 let emit_goal_row ~config ~now ?goal_input envelope =
@@ -2308,8 +2351,26 @@ let on_addon_observation_committed ~base_path ~run_id ~installation_id
             ~emit:(emit_for_addon_host ~config) ~run_id ~installation_id
             ~instance_id ~seq ~output_ids)
 
+let resume_requested_outputs ~config ?instance_id () =
+  let progress = sync_requested_outputs ~config ?instance_id () in
+  drain_sources_report ~config;
+  report_source_error ~label:"committed Lane output remains pending" progress
+
+let on_output_request_committed ~base_path ~instance_id =
+  fork_for_addon ~base_path (fun config -> resume_requested_outputs ~config ~instance_id ())
+
+let output_request_accepted ~base_path ~instance_id ~sequence =
+  match active_config_for ~base_path with
+  | None -> false
+  | Some config ->
+      match load_state_unlocked ~config_root:(config_root_of config) with
+      | Error _ -> false
+      | Ok st -> Option.fold ~none:false ~some:(fun (through,_) -> through >= sequence)
+          (Patchbay_engine.addon_observation_checkpoint st ~instance_id)
+
 let recover_addon_acts ~(config : Workspace.config) =
-  Patchbay_addon_host.recover ~config
+  Patchbay_addon_host.recover ~config;
+  resume_requested_outputs ~config ()
 
 let chain_task_transition prev config observation =
   let publish = prepare_task_transition config observation in
@@ -2350,6 +2411,7 @@ let install () =
     Board_dispatch.set_content_creation_observer observe_board_creation;
     Tool_dispatch.register_dispatch_observer observe_tool_dispatch;
     Lane_addon_runtime.install_action_settled_observer on_addon_action_settled;
+    Lane_addon_runtime.install_output_request_observer ~committed:on_output_request_committed ~accepted:output_request_accepted;
     Lane_addon_runtime.install_observation_committed_observer
       on_addon_observation_committed
   end

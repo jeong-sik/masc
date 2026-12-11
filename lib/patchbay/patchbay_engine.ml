@@ -211,6 +211,7 @@ end)
 
 type state = {
   sources : pending_source Delivery_map.t;
+  task_outputs : string Cable_map.t;
   last_goal_event : Patchbay_signal.trigger_envelope option;
   deliveries : pending_delivery Delivery_map.t;
   join_arrivals : (string * Patchbay_signal.trigger_envelope) list Join_map.t;
@@ -225,6 +226,7 @@ type state = {
 let empty_state =
   {
     sources = Delivery_map.empty;
+    task_outputs = Cable_map.empty;
     last_goal_event = None;
     deliveries = Delivery_map.empty;
     join_arrivals = Join_map.empty;
@@ -292,6 +294,12 @@ let cable_last_activity st ~patch_id ~cable_id =
   | Some entry -> Some (entry.subject_key, entry.digest, entry.fired_at)
 
 let alloc_seq st = (st.next_seq, { st with next_seq = st.next_seq + 1 })
+
+let remember_task_output st ~keeper_name ~task_id ~revision_digest =
+  let key = keeper_name, task_id in
+  match Cable_map.find_opt key st.task_outputs with
+  | Some previous when String.equal previous revision_digest -> st, false
+  | None | Some _ -> { st with task_outputs = Cable_map.add key revision_digest st.task_outputs }, true
 
 let enqueue_source st ~now ~owner envelope =
   let sequence, st = alloc_seq st in
@@ -2386,6 +2394,8 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
     [
       ("version", `Int state_version);
       ("next_seq", `Int st.next_seq);
+      ("task_outputs", `List (Cable_map.bindings st.task_outputs |> List.map (fun ((keeper, task), digest) ->
+         `Assoc ["keeper", `String keeper; "task_id", `String task; "revision_digest", `String digest])));
       ("pending_sources", `List (List.map (fun (_, source) -> source_to_yojson source) (Delivery_map.bindings st.sources)));
       ("last_goal_event", Option.fold ~none:`Null ~some:envelope_to_yojson st.last_goal_event);
       ("pending_deliveries", `List (List.map delivery_json (pending_deliveries st)));
@@ -2406,6 +2416,7 @@ let state_of_yojson j =
         [
           "version";
           "next_seq";
+          "task_outputs";
           "pending_sources";
           "last_goal_event";
           "pending_deliveries";
@@ -2441,6 +2452,16 @@ let state_of_yojson j =
         if goal_fact && Patchbay_first_class.equal_module_addr event.source (Mod_goal (Specific_goal event.subject_key))
         then Ok (Some event) else Error "last_goal_event: not a Goal producer envelope"
   in
+  let* rows = require_list ~ctx fields "task_outputs" in
+  let* rows = map_result_indexed (fun i row ->
+      let ctx = Printf.sprintf "task_outputs[%d]" i in
+      let* fields = expect_json_assoc ~ctx row in
+      let* () = check_allowed_fields ~ctx ~allowed:["keeper"; "task_id"; "revision_digest"] fields in
+      let* keeper = require_non_blank_string ~ctx fields "keeper" in
+      let* task = require_non_blank_string ~ctx fields "task_id" in
+      let+ digest = require_non_blank_string ~ctx fields "revision_digest" in
+      (keeper, task), digest) rows in
+  let* task_outputs = build_unique_cable_map ~section:"task_outputs" rows in
   let* source_rows = require_list ~ctx fields "pending_sources" in
   let* source_rows = map_result_indexed source_of_yojson source_rows in
   let* sources = List.fold_left (fun acc source ->
@@ -2509,6 +2530,7 @@ let state_of_yojson j =
   in
   {
     sources;
+    task_outputs;
     last_goal_event;
     deliveries;
     join_arrivals;

@@ -2047,6 +2047,58 @@ let test_preprompt_failure_preserves_selected_root () =
           root.root_event_id, List.map (fun (v : Patchbay_signal.cable_visit) -> v.cable_id) root.visits) roots)
   | _ -> Alcotest.fail "missing pre-prompt close"
 
+let test_board_and_measure_content_are_attributable () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let keeper_name = "worker" in
+  let module B = Masc.Board_dispatch in
+  let module Board = Masc_board_handlers.Board in
+  let goal, _, _ = Result.get_ok (Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "planner")
+      ~title:"Observe work" ~measure:Goal_measure_fixture.measure ~procedure:"count" ()) in
+  let measure () =
+    let result = Masc.Workspace_goals.handle_goal_measure ~actor:(Goal_event_row.Keeper keeper_name)
+        ~tool_name:"masc_goal_measure" ~start_time:(Tool_timing.start ())
+        { Masc.Workspace_types.config; agent_name = keeper_name }
+        (`Assoc [ "goal_id", `String goal.id; "criterion_revision", `String goal.criterion_revision;
+                  "observed_value", `String "1"; "evidence", `String "note:seen" ]) in
+    Alcotest.(check bool) "measurement committed" true (Tool_result.is_success result);
+    match Goal_measurement.latest_for_goal (Goal_measurement.load config) goal with
+    | Ok (Some item) -> item | _ -> Alcotest.fail "missing measured row" in
+  B.reset_for_test ();
+  Fun.protect ~finally:B.reset_for_test (fun () ->
+    ignore (Result.get_ok (B.init_jsonl ~base_path ~recipient_lookup:Masc_board_handlers.Recipient_lookup.none_declared ()));
+    write_carry_patch ~config_root ~name:"committed"
+      [carry_cable ~id:"watch" ~from:"keeper:worker.out.turn_closed" ~to_:"keeper:audit.in.inbox"];
+    let first_ids = ref [] and measurement_ids = ref [] in
+    let run n work =
+      with_installed_runtime ~config (fun () ->
+        Patchbay_runtime.with_turn_causality ~keeper_name (fun () ->
+          let turn = Ids.Turn_ref.make ~trace_id:"captured" ~absolute_turn:n in
+          let started, _ = Patchbay_runtime.on_keeper_turn_started ~config ~keeper_name ~turn in
+          work (); finish ~config keeper_name (Some Audit.Turn_substantive) started)) in
+    run 1 (fun () ->
+      let post = Result.get_ok (B.create_post ~author:keeper_name ~content:"committed evidence"
+          ~post_kind:Board.Automation_post ~visibility:Board.Public ()) in
+      let post_id = Board.Post_id.to_string post.id in
+      let reply author = Result.get_ok (B.add_comment ~reader:(Masc_board_handlers.Board_access.named author)
+          ~post_id ~author ~content:"another observation" ()) in
+      let own = reply keeper_name in ignore (reply "different-author");
+      let m = measure () in
+      first_ids := [post_id; Board.Comment_id.to_string own.id; m.id];
+      measurement_ids := [m.id]);
+    run 2 (fun () -> let m = measure () in measurement_ids := !measurement_ids @ [m.id]);
+    let roots row = Result.get_ok (Patchbay_engine.causal_roots_of_yojson (json_member "causes" row))
+      |> List.map (fun (r : Patchbay_signal.causal_root) -> r.root_event_id) |> List.sort String.compare in
+    (match read_carry_items (carry_path ~config_root "audit") with
+     | [first; second] ->
+       Alcotest.(check (list string)) "only this Keeper's accepted post, comment, measurement" (List.sort String.compare !first_ids) (roots first);
+       Alcotest.(check (list string)) "same value and evidence earn no new result" ["captured#2"] (roots second)
+     | _ -> Alcotest.fail "missing committed turn receipts");
+    let measured = read_raw (Goal_store.goal_events_path config) |> String.split_on_char '\n'
+      |> List.filter_map (fun l -> if String.trim l = "" then None else
+        let row = Yojson.Safe.from_string l in
+        if json_member "event_type" row = `String "measured" then Some (json_member "event_id" row |> json_string) else None) in
+    Alcotest.(check (list string)) "each distinct measured row retained its recorded ID" !measurement_ids measured)
+
 let () =
   match Array.to_list Sys.argv with
   | [_; "--crash-patchbay-turn"; base_path; task_id] -> crash_causal_turn base_path task_id
@@ -2056,7 +2108,8 @@ let () =
             test_turn_tick_boundary_and_carry_path
         ] )
     ; ( "causality", [Alcotest.test_case "admitted revisions survive source reordering and process exit" `Quick test_causal_revisions_survive_process_exit;
-          Alcotest.test_case "failure before the prompt retains the selected source" `Quick test_preprompt_failure_preserves_selected_root] )
+          Alcotest.test_case "failure before the prompt retains the selected source" `Quick test_preprompt_failure_preserves_selected_root;
+          Alcotest.test_case "Board and Goal output is attributed by committed content" `Quick test_board_and_measure_content_are_attributable] )
     ; ( "routing"
       , [ Alcotest.test_case "emit_trigger wake modes, schedule, carry, activity"
             `Quick test_emit_trigger_wake_modes_and_persistence

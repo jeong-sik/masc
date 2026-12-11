@@ -59,6 +59,8 @@ type keeper_wake = {
 
 val receipt_of_wake : keeper_wake -> wake_receipt
 
+val envelope_to_yojson : Patchbay_signal.trigger_envelope -> Yojson.Safe.t
+val envelope_of_yojson : ctx:string -> Yojson.Safe.t -> (Patchbay_signal.trigger_envelope, string) result
 val roots_of_event : Patchbay_signal.trigger_envelope -> Patchbay_signal.causal_root list
 val causal_roots_to_yojson : Patchbay_signal.causal_root list -> Yojson.Safe.t
 val causal_roots_of_yojson : Yojson.Safe.t -> (Patchbay_signal.causal_root list, string) result
@@ -138,6 +140,7 @@ type pending_source = private {
   owner : source_owner;
   envelope : Patchbay_signal.trigger_envelope;
 }
+val remember_task_output : state -> keeper_name:string -> task_id:string -> revision_digest:string -> state * bool
 val enqueue_source : state -> now:float -> owner:source_owner -> Patchbay_signal.trigger_envelope -> state
 val first_source : state -> pending_source option
 val take_source : state -> int -> state option

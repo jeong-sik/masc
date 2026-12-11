@@ -174,6 +174,7 @@ val with_selected_turn_causality :
 (** Preserve actual dispatch intake even if the turn fails before its first prompt. *)
 
 val started_by_active_cable : started_turn -> bool
+val turn_has_committed_progress : started_turn -> bool
 val record_turn_progress : started_turn -> event_id:string -> revision_digest:string -> unit
 
 val record_committed_progress :
@@ -200,6 +201,21 @@ val on_keeper_turn_started :
     pending: the Keeper has no carry file, or the file cannot be read, or
     reading it raised, which is logged. [Eio.Cancel.Cancelled] propagates.
     Carry never reserves a wake. *)
+
+type closed_turn = { observed_at : float; event : Patchbay_signal.trigger_envelope }
+type close_route = Closure_admitted | Closure_awaiting_source
+
+val prepare_turn_closure :
+  now:float -> keeper_name:string -> started:started_turn option -> closed_turn
+val admit_turn_closure : config:Workspace.config -> closed_turn -> (unit, emit_error) result
+val on_keeper_turn_finished_with :
+  config:Workspace.config ->
+  keeper_name:string ->
+  started:started_turn option ->
+  outcome:Keeper_transition_audit.completed_turn_outcome option ->
+  publish:(closed_turn -> close_route) -> unit
+(** A parked closure defers its all-idle pulse. The group may still dispatch
+    independent pending work to its idle member. *)
 
 val on_keeper_turn_finished :
   config:Workspace.config ->

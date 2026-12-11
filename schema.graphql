@@ -2159,6 +2159,59 @@ enum PromptSource {
   MISSING
 }
 
+type ProviderAccount {
+  providerAccountId: String!
+  integrationId: String!
+  kind: ProviderAccountKind!
+  blocked: ProviderAccountBlocked
+}
+
+enum ProviderAccountBlocked {
+  REMOVAL_START_GIVEN_UP
+  REMOVAL_KEY_NOT_REMOVED
+  REMOVAL_HOME_NOT_REMOVED
+  REPLACEMENT_START_GIVEN_UP
+}
+
+enum ProviderAccountKind {
+  LOGIN
+  KEY_READABLE
+  KEY_MISSING
+  KEY_UNREADABLE
+  KEY_NOT_LOOKED_AT
+}
+
+type ProviderAccounts {
+  accounts: [ProviderAccount!]!
+  runtimes: [ProviderRuntime!]!
+}
+
+type ProviderRuntime {
+  runtimeId: String!
+  providerAccountId: String!
+  model: ProviderRuntimeModel!
+}
+
+union ProviderRuntimeModel = ProviderRuntimeModelKnown | ProviderRuntimeModelUnread
+
+type ProviderRuntimeModelKnown {
+  model: String!
+}
+
+type ProviderRuntimeModelUnread {
+  reason: ProviderRuntimeUnread!
+}
+
+enum ProviderRuntimeUnread {
+  CONFIGURATION_UNAVAILABLE
+  TEMPLATE_NOT_DECLARED
+  MODEL_NOT_BOUND
+  RUNTIME_NOT_BOUND
+  NOT_MATERIALIZED
+  KEY_MISSING
+  KEY_UNREADABLE
+}
+
 enum PullCheckState {
   PASSING
   FAILING
@@ -2309,6 +2362,7 @@ type Query {
   runtimeResolved: RuntimeResolved!
   personIntegrations: [PersonIntegration!]!
   personalKeepers: [PersonalKeeper!]!
+  providerAccounts: ProviderAccounts!
   presets: PresetsListing!
   skills: SkillCatalog!
   runtimeMetrics: RuntimeMetricsObservation!

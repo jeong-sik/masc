@@ -17,6 +17,8 @@
   masc.auth
   masc.fs_compat
   masc.masc_log
+  masc.masc_types
+  masc.masc_workspace
   masc.runtime
   masc.server
   masc.string_util

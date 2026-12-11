@@ -296,16 +296,20 @@ let load_group_table ~config_root =
   in
   (tbl, valid_ids)
 
-(* Whether the engine runs [keeper_name]: it admits a Keeper by its owner and
-   does not start one it finds no owner for, or whose owner is disabled. *)
+(* Whether [keeper_name] stays a group member: the engine admits a Keeper by
+   its owner and does not start one the log names no owner for, or whose
+   owner is disabled. While the zone is uncertain the log decides nothing:
+   the member stays, its wake is queued as before, and the engine refuses
+   the turn it would start, where the refusal is seen. Leaving it out would
+   drop a broadcast without a trace. *)
 let engine_admits keeper_name =
   match Runtime_account_access.engine_keeper_admission keeper_name with
   | Runtime_account_access.Registered_operator_keeper
-  | Runtime_account_access.Active_person_keeper _ ->
+  | Runtime_account_access.Active_person_keeper _
+  | Runtime_account_access.Authz_uncertain ->
       true
   | Runtime_account_access.Owner_disabled _
-  | Runtime_account_access.Unregistered_keeper
-  | Runtime_account_access.Authz_uncertain ->
+  | Runtime_account_access.Unregistered_keeper ->
       false
 
 (* A group holds the Keepers the engine runs. A definition it does not admit,

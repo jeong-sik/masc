@@ -59,7 +59,8 @@ const IN_SEPARATOR = '.in.'
 
 type SocketsByJack = Map<string, string[]>
 
-function slotKey(bayIndex: number, slotIndex: number): string {
+/** The seat of a module in a layout: its bay and its slot there. A routed cable names its two ends this way. */
+export function slotKey(bayIndex: number, slotIndex: number): string {
   return `${bayIndex}:${slotIndex}`
 }
 

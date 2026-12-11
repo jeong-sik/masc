@@ -102,8 +102,8 @@ export interface FlowRow {
   /** Modules the patch names that their source does not hold, in words. */
   readonly missing: readonly string[]
   /**
-   * Queued wakes of the patch that no module drawn on a stage receives: the patch has no layout, or the
-   * cable's receiving module is not on a stage. Null when there is none.
+   * Queued wakes of the patch that no module the row draws receives: the patch has no layout, or the layout
+   * does not hold the cable's receiving module. Null when there is none.
    */
   readonly queuedElsewhere: FlowQueued | null
 }

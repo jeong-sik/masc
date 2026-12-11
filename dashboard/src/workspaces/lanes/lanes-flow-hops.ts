@@ -26,6 +26,7 @@ import {
   type PatchbayStageBay,
 } from './patchbay-model'
 import { combinedFlowState } from './patchbay-rack-status'
+import { slotKey } from './patchbay-stage-model'
 
 /** A cable with the state the rack draws it in. */
 export interface DrawnFlowCable {
@@ -117,8 +118,6 @@ interface SeatedCable {
   readonly to: Seat
 }
 
-const seatKey = (bayIndex: number, slotIndex: number): string => `${bayIndex}:${slotIndex}`
-
 /** Where a cable runs, counted in the stages of its track as they are drawn. */
 type CablePlace =
   | { readonly kind: 'arrival'; readonly position: number }
@@ -169,8 +168,8 @@ function trackOf(
   input: FlowHopsInput,
 ): FlowHopTrack {
   const bays = [...new Set(members.map((seat) => seat.bay))].sort((a, b) => a.index - b.index)
-  /** How many of the track's bays are drawn before a seat's bay: the stage the seat is on. */
-  const stageOf = (seat: Seat): number => bays.filter((bay) => bay.index < seat.bay.index).length
+  /** The stage a seat is on: where its bay stands among the track's bays as they are drawn. */
+  const stageOf = (seat: Seat): number => bays.indexOf(seat.bay)
 
   const arriving = new Map<number, DrawnFlowCable[]>()
   const beside = new Map<FlowSideKind, DrawnFlowCable[]>()
@@ -213,7 +212,7 @@ export function readFlowHops(input: FlowHopsInput): FlowHops {
     .sort((a, b) => a.index - b.index)
     .flatMap((bay) =>
       [...bay.modules].sort((a, b) => a.slotIndex - b.slotIndex).map((placed) => ({ bay, placed })))
-  const seatAt = new Map(seats.map((seat) => [seatKey(seat.bay.index, seat.placed.slotIndex), seat]))
+  const seatAt = new Map(seats.map((seat) => [slotKey(seat.bay.index, seat.placed.slotIndex), seat]))
   const routeOf = new Map(input.layout.cables.map((routed) => [routed.cableId, routed]))
 
   const seated: SeatedCable[] = []
@@ -223,8 +222,8 @@ export function readFlowHops(input: FlowHopsInput): FlowHops {
   const join = (a: Seat, b: Seat) => joined.set(a, [...(joined.get(a) ?? []), b])
   for (const drawn of input.cables) {
     const routed = routeOf.get(drawn.cable.id)
-    const from = routed === undefined ? undefined : seatAt.get(seatKey(routed.fromBay, routed.fromSlot))
-    const to = routed === undefined ? undefined : seatAt.get(seatKey(routed.toBay, routed.toSlot))
+    const from = routed === undefined ? undefined : seatAt.get(slotKey(routed.fromBay, routed.fromSlot))
+    const to = routed === undefined ? undefined : seatAt.get(slotKey(routed.toBay, routed.toSlot))
     if (from === undefined || to === undefined) {
       unplaced.push(drawn)
       continue

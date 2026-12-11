@@ -138,9 +138,12 @@ function cableGroupText(word: string, group: FlowCableGroup): string {
   return `${word} ${group.cableCount}${group.signal === null ? '' : ` · ${group.signal.word}`}`
 }
 
-/** A list's name, with which track of the row it belongs to when the row draws more than one. */
+/**
+ * A list's name, with which line of the row it belongs to when the row draws more than one. In words: a screen
+ * reader may read "1/3" as a fraction.
+ */
 function trackLabel(label: string, index: number, trackCount: number): string {
-  return trackCount === 1 ? label : `${label} ${index + 1}/${trackCount}`
+  return trackCount === 1 ? label : `${label}, ${trackCount}줄 중 ${index + 1}번째`
 }
 
 const OPEN_PATCH_HINT = '패치베이에서 이 패치 열기'

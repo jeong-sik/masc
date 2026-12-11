@@ -114,9 +114,13 @@
 .ln-flow-track {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--sp-1);
   min-width: 0;
 }
+
+/* Two lines stand further apart than a line and the side cables under it, so a side cable reads as part of
+   the line above. A row of one line keeps the spacing it had. */
+.ln-flow-track + .ln-flow-track { margin-top: var(--sp-1); }
 
 /* Stages read left to right; the modules of one stage sit side by side. A row that runs out of room wraps
    whole stations, and the arrow starts the line a stage wrapped onto. The arrow in front of a stage is drawn

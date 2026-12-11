@@ -484,7 +484,7 @@ describe('a flow row carries how far signals have come', () => {
     ])
     // Several lines: a screen reader hears which line a list belongs to.
     expect([...view.getByTestId('lanes-flow-side-by-side').querySelectorAll('ol[role="list"]')].map((list) => list.getAttribute('aria-label')))
-      .toEqual(['나란한 패치 단계 1/3', '나란한 패치 단계 2/3', '나란한 패치 단계 3/3'])
+      .toEqual(['나란한 패치 단계, 3줄 중 1번째', '나란한 패치 단계, 3줄 중 2번째', '나란한 패치 단계, 3줄 중 3번째'])
 
     // The Keeper whose only cable runs back into itself is a line; the Keeper no cable touches stands apart.
     expect(linesOf('unjoined')).toEqual([{ modules: ['k-0'], arrows: [null], sides: ['같은 단계 케이블 1 · 첫 신호 대기'] }])

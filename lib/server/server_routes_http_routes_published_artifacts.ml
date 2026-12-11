@@ -315,11 +315,35 @@ let shared_view_headers =
   ; "cache-control", "no-store"
   ]
 
+let shared_markdown_renderer =
+  let module R = Cmarkit_renderer in
+  let inline context = function
+    | Cmarkit.Inline.Raw_html (lines, _) ->
+      let text = List.map (fun (_, (line, _)) -> line) lines |> String.concat "\n" in
+      Cmarkit_html.html_escaped_string context text;
+      true
+    | _ -> false
+  in
+  let block context = function
+    | Cmarkit.Block.Html_block (lines, _) ->
+      R.Context.string context "<pre>";
+      List.iter (fun (line, _) ->
+        Cmarkit_html.html_escaped_string context line;
+        R.Context.byte context '\n') lines;
+      R.Context.string context "</pre>\n";
+      true
+    | _ -> false
+  in
+  R.compose (Cmarkit_html.renderer ~safe:true ()) (R.make ~inline ~block ())
+
 let render_document (format : Published_artifact.format) content =
   match format with
   | Html -> content
   | Markdown ->
-    let body = Cmarkit.Doc.of_string ~strict:false content |> Cmarkit_html.of_doc ~safe:true in
+    let body =
+      Cmarkit.Doc.of_string ~strict:false content
+      |> Cmarkit_renderer.doc_to_string shared_markdown_renderer
+    in
     "<!doctype html><meta charset=\"utf-8\">\n"
     ^ "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
     ^ "<title>Shared artifact</title><main>" ^ body ^ "</main>"

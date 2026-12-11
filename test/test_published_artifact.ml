@@ -691,7 +691,12 @@ let test_workspace_http_permissions () = with_base (fun base_path ->
       Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" ~unsafe:true fx
     in
     let invalid = [ "authorization", "Bearer invalid" ] in
-    let artifact, _ = publish ~base_path (request "# Workspace shared document") in
+    let markdown_source =
+      "# Workspace shared document\n\nOption<String>\n\n"
+      ^ "<details>\nA & B\n</details>\n\n"
+      ^ "[unsafe link](javascript:void%280%29)\n"
+    in
+    let artifact, _ = publish ~base_path (request markdown_source) in
     let state = Masc.Mcp_server.For_testing.create_state ~base_path in
     let router = Http.Router.create ()
       |> Server_routes_http_routes_published_artifacts.add_routes in
@@ -793,6 +798,12 @@ let test_workspace_http_permissions () = with_base (fun base_path ->
         check "shared Markdown view is anonymous" 200 view_status;
         Alcotest.(check bool) "Markdown becomes a heading" true
           (has ">Workspace shared document</h1>" markdown);
+        Alcotest.(check bool) "inline HTML remains visible as text" true
+          (has "Option&lt;String&gt;" markdown);
+        Alcotest.(check bool) "block HTML remains visible as text" true
+          (has "&lt;details&gt;\nA &amp; B\n&lt;/details&gt;" markdown);
+        Alcotest.(check bool) "unsafe link target is still suppressed" false
+          (has "javascript:" markdown);
         let html = "<!doctype html><h1>Shared HTML</h1>" in
         ignore (publish ~base_path (publication_request ~id:artifact.id ~expected_revision:1 ~format:"html" html));
         let view_status, rendered = request [] view in

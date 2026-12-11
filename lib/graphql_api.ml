@@ -62,6 +62,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "verificationSpecs", Masc_domain.CanReadState)
   ; ("Query", "verificationTlcResults", Masc_domain.CanReadState)
   ; ("Query", "verificationSummary", Masc_domain.CanReadState)
+  ; ("Query", "verificationRequests", Masc_domain.CanReadState)
   ; ("Query", "goalVerificationRuns", Masc_domain.CanReadState)
   ; ("Query", "runtimeObservables", Masc_domain.CanReadState)
   ; ("Query", "mcpClients", Masc_domain.CanReadState)
@@ -12187,6 +12188,163 @@ let wiki_page_typ =
             List.map Wiki_lint_page.finding_view p.findings)
       ]
 
+(* ------------------------------------------------------------------------- *)
+(* Verification requests                                                      *)
+(* ------------------------------------------------------------------------- *)
+
+(* The two questions the request store answers: what waits on an operator, and
+   what was ever submitted. The names are the ones the route's [view] takes,
+   upper-cased. *)
+let verification_requests_view_name = function
+  | Dashboard_verification.Ask_awaiting -> "AWAITING"
+  | Dashboard_verification.Ask_all -> "ALL"
+
+let verification_requests_view_arg_typ =
+  Arg.enum "VerificationRequestsView"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (verification_requests_view_name v) ~value:v)
+         Dashboard_verification.all_of_requested_view)
+
+let verification_review_state_name = function
+  | Dashboard_verification.Review_unobserved -> "UNOBSERVED"
+  | Dashboard_verification.Review_running -> "RUNNING"
+  | Dashboard_verification.Review_approved -> "APPROVED"
+  | Dashboard_verification.Review_rejected -> "REJECTED"
+  | Dashboard_verification.Review_unavailable -> "UNAVAILABLE"
+  | Dashboard_verification.Review_not_reviewed -> "NOT_REVIEWED"
+  | Dashboard_verification.Review_commit_failed -> "COMMIT_FAILED"
+  | Dashboard_verification.Review_execution_pending -> "EXECUTION_PENDING"
+  | Dashboard_verification.Review_execution_repair_required ->
+      "EXECUTION_REPAIR_REQUIRED"
+  | Dashboard_verification.Review_failed -> "FAILED"
+  | Dashboard_verification.Review_cancelled -> "CANCELLED"
+  | Dashboard_verification.Review_superseded -> "SUPERSEDED"
+
+let verification_review_state_typ =
+  Schema.enum "VerificationReviewState"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (verification_review_state_name v) ~value:v)
+         Dashboard_verification.all_of_review_state)
+
+let verification_review_typ =
+  Schema.obj "VerificationReview"
+    ~fields:
+      [ Schema.field "state"
+          ~typ:(Schema.non_null verification_review_state_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Dashboard_verification.review) -> r.state)
+      ; Schema.field "detail"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Dashboard_verification.review) -> r.detail)
+      ; Schema.field "actor"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Dashboard_verification.review) -> r.actor)
+      ]
+
+let verification_request_typ =
+  Schema.obj "VerificationRequest"
+    ~fields:
+      [ Schema.field "requestId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : Dashboard_verification.observed) ->
+            o.request.request_id)
+      ; Schema.field "taskId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : Dashboard_verification.observed) ->
+            o.request.task_id)
+      ; Schema.field "taskTitle"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : Dashboard_verification.observed) ->
+            o.request.task_title)
+      ; Schema.field "createdAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : Dashboard_verification.observed) ->
+            (* The scan kept only requests whose time this can show. *)
+            Masc_domain.iso8601_of_unix_seconds o.request.created_at)
+      ; Schema.field "submittedBy"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : Dashboard_verification.observed) ->
+            o.request.submitted_by)
+      ; Schema.field "completionContract"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : Dashboard_verification.observed) ->
+            o.request.completion_contract)
+      ; Schema.field "requiredArtifacts"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : Dashboard_verification.observed) ->
+            o.request.required_artifacts)
+      ; Schema.field "submittedEvidence"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : Dashboard_verification.observed) ->
+            o.request.submitted_evidence)
+      ; Schema.field "submittedEvidenceError"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : Dashboard_verification.observed) ->
+            o.request.submitted_evidence_error)
+      ; Schema.field "evidenceProjectionError"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : Dashboard_verification.observed) ->
+            o.request.evidence_projection_error)
+      ; Schema.field "review"
+          ~typ:(Schema.non_null verification_review_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : Dashboard_verification.observed) -> o.review)
+      ]
+
+let verification_requests_typ =
+  Schema.obj "VerificationRequestsResult"
+    ~fields:
+      [ Schema.field "truncated"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Dashboard_verification.page) -> p.truncated)
+      ; Schema.field "requests"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null verification_request_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Dashboard_verification.page) -> p.requests)
+      ; Schema.field "backlogError"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Dashboard_verification.page) ->
+            Option.bind p.awaiting (fun a -> a.backlog_error))
+      ; Schema.field "backlogRecovery"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Dashboard_verification.page) ->
+            Option.bind p.awaiting (fun a -> a.backlog_recovery))
+      ; Schema.field "awaitingUnresolvedTotal"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Dashboard_verification.page) ->
+            Option.map
+              (fun (a : Dashboard_verification.awaiting_report) ->
+                List.length a.unresolved)
+              p.awaiting)
+      ; Schema.field "unreadableTotal"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Dashboard_verification.page) ->
+            List.length p.unreadable)
+      ]
+
 let schema : ctx Schema.schema =
   Schema.schema ~query_name:"Query" ~mutation_name:"Mutation"
     ~mutations:patchbay_mutation_fields
@@ -12415,6 +12573,39 @@ let schema : ctx Schema.schema =
                              vs_summary = summary;
                              vs_fd_observation = Keeper_fd_pressure.observation ();
                            })))
+    ; Schema.io_field "verificationRequests"
+        ~typ:(Schema.non_null verification_requests_typ)
+        ~args:
+          Arg.
+            [ Arg.arg "view" ~typ:(Arg.non_null verification_requests_view_arg_typ)
+            ; Arg.arg "limit" ~typ:Arg.int
+            ; Arg.arg "offset" ~typ:Arg.int
+            ]
+        ~resolve:(fun info () view limit offset ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"verificationRequests"
+          with
+          | Error msg -> Error msg
+          | Ok live -> (
+              (* A negative offset is refused, not rounded to the first page:
+                 a reader paging forward would otherwise re-read page one and
+                 conclude it had reached the end. *)
+              match offset with
+              | Some n when n < 0 ->
+                  Error
+                    (Printf.sprintf "offset %d must be a non-negative integer" n)
+              | Some _ | None ->
+                  let config = live.workspace_config in
+                  (* Reads the request files and, for the awaiting view, the
+                     backlog. *)
+                  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                    (fun () ->
+                      Result.map_error
+                        (fun detail -> "verification requests unavailable: " ^ detail)
+                        (Dashboard_verification.read_page
+                           ~base_path:config.base_path ?limit ?offset
+                           ~view:(Dashboard_verification.queue_view ~config view)
+                           ()))))
     ; Schema.io_field "goalVerificationRuns"
         ~typ:(Schema.non_null goal_verification_runs_snapshot_typ)
         ~args:Arg.[]

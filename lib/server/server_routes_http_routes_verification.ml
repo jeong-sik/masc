@@ -450,48 +450,7 @@ let add_routes router =
               (error_json detail)
           | Ok offset, Ok requested ->
             let config = Mcp_server.workspace_config state in
-            let view =
-              match requested with
-              | Dashboard_verification.Ask_all ->
-                Dashboard_verification.All_requests
-              | Dashboard_verification.Ask_awaiting ->
-                (* The queue is a join against the backlog, so a backlog this
-                   build cannot read yields an empty queue carrying the reason.
-                   Falling back to the unfiltered store would answer "what is
-                   waiting on me" with every request ever submitted. *)
-                Dashboard_verification.Awaiting_operator
-                  (match
-                     Workspace_backlog
-                     .read_backlog_observation_with_source_r config
-                   with
-                   | Ok { Workspace_backlog.observed_backlog
-                        ; recovered_from = None
-                        } ->
-                     Dashboard_verification.Backlog_read
-                       { live =
-                           Dashboard_verification.awaiting_tasks
-                             observed_backlog
-                       }
-                   | Ok { Workspace_backlog.observed_backlog
-                        ; recovered_from = Some recovery
-                        } ->
-                     (* The reader that drops this provenance answers [Ok] for
-                        a queue computed from a snapshot, which is a queue
-                        that looks current and is not: anything submitted
-                        after the snapshot is missing from it. *)
-                     Dashboard_verification.Backlog_recovered
-                       { live =
-                           Dashboard_verification.awaiting_tasks
-                             observed_backlog
-                       ; detail =
-                           Printf.sprintf
-                             "read from %s after the primary backlog failed: %s"
-                             recovery.Workspace_backlog.recovery_path
-                             recovery.Workspace_backlog.primary_error
-                       }
-                   | Error detail ->
-                     Dashboard_verification.Backlog_unreadable detail)
-            in
+            let view = Dashboard_verification.queue_view ~config requested in
             let json =
               Dashboard_verification.requests_json ~base_path:config.base_path
                 ?task_id ?limit ?offset ~view ()

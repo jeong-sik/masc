@@ -582,6 +582,8 @@ let test_permission_set_narrowing_denies_reads () =
         (List.length errs >= 1))
     [ ("verificationRuns", "{ verificationRuns { __typename } }")
     ; ("verificationSpecs", "{ verificationSpecs { generatedAt } }")
+    ; ( "verificationRequests"
+      , "{ verificationRequests(view: ALL) { truncated } }" )
     ; ("verificationTlcResults", "{ verificationTlcResults { generatedAt } }")
     ; ("goalVerificationRuns", "{ goalVerificationRuns { generatedAt } }")
     ; ("runtimeObservables", "{ runtimeObservables { lastWriteUnixtime } }")
@@ -666,6 +668,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; "keeperGroups"
     ; "verificationRuns"
     ; "verificationSpecs"
+    ; "verificationRequests"
     ; "verificationTlcResults"
     ; "goalVerificationRuns"
     ; "runtimeObservables"
@@ -1708,6 +1711,8 @@ let test_runtime_observables_query_and_coverage () =
             true (List.length errs >= 1))
         [ ("verificationRuns", "{ verificationRuns { __typename } }")
         ; ("verificationSpecs", "{ verificationSpecs { generatedAt } }")
+        ; ( "verificationRequests"
+          , "{ verificationRequests(view: ALL) { truncated } }" )
         ; ("verificationTlcResults", "{ verificationTlcResults { generatedAt } }")
         ; ("goalVerificationRuns", "{ goalVerificationRuns { generatedAt } }")
         ; ("runtimeObservables", "{ runtimeObservables { lastWriteUnixtime } }")

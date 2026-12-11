@@ -2074,7 +2074,7 @@ type code_source_resolution =
 let park_code_source ~config closed source =
   change_delivery ~config_root:(config_root_of config) (fun state ->
     let row : Patchbay_engine.pending_code_source = {
-      source_event_id=closed.event.event_id; observed_at=closed.observed_at;
+      source_event_id=closed.event.event_id; required_task=closed.required_task; observed_at=closed.observed_at;
       envelope=closed.event; source } in
     Patchbay_engine.park_code_source state row, ())
 
@@ -2102,7 +2102,10 @@ let resolve_code_source ~config ~(expected : Patchbay_engine.pending_code_source
           | Code_produced roots -> {current.envelope with causes=Patchbay_signal.merge_causal_roots (current.envelope.causes @ roots)}
           | Code_waiting _ | Code_unattestable _ -> current.envelope in
         let state = Patchbay_engine.remove_code_source state ~source_event_id:current.source_event_id in
-        Patchbay_engine.enqueue_source state ~now:current.observed_at ~owner:Owner_in_backlog event,
+        let order = match current.required_task with
+          | None -> Patchbay_engine.Independent_source
+          | Some revision -> Patchbay_engine.Follows_task revision in
+        Patchbay_engine.enqueue_source ~order state ~now:current.observed_at ~owner:Owner_in_backlog event,
         Some (current.source.descriptor.keeper_name,event)) in
   match admitted with
   | None -> Ok ()

@@ -223,6 +223,7 @@ module Code_map = Map.Make (String)
 
 type pending_code_source = {
   source_event_id : string;
+  required_task : int option;
   observed_at : float;
   envelope : Patchbay_signal.trigger_envelope;
   source : Patchbay_code_obligation.t;
@@ -2450,13 +2451,19 @@ let source_of_yojson i raw =
 
 let code_source_to_yojson row =
   `Assoc ["source_event_id",`String row.source_event_id;"observed_at",`Float row.observed_at;
+    "required_task",(match row.required_task with None -> `Null | Some revision -> `Int revision);
     "envelope",envelope_to_yojson row.envelope;
     "source",Patchbay_code_obligation.to_yojson row.source]
 
 let code_source_of_yojson raw =
   let ctx = "code_source" in
   let* fields = expect_json_assoc ~ctx raw in
-  let* () = check_allowed_fields ~ctx ~allowed:["source_event_id";"observed_at";"envelope";"source"] fields in
+  let* () = check_allowed_fields ~ctx ~allowed:["source_event_id";"observed_at";"required_task";"envelope";"source"] fields in
+  let* required_task_json = require_field ~ctx fields "required_task" in
+  let* required_task = match required_task_json with
+    | `Null -> Ok None
+    | `Int revision when revision > 0 -> Ok (Some revision)
+    | _ -> Error "code_source: invalid required Task revision" in
   let* source_event_id = require_string ~ctx fields "source_event_id" in
   let* observed_at = require_float_opt ~ctx fields "observed_at" in
   let* observed_at = match observed_at with Some value when Float.is_finite value -> Ok value | Some _ | None -> Error "code source time is absent or invalid" in
@@ -2466,7 +2473,7 @@ let code_source_of_yojson raw =
   let* source = Patchbay_code_obligation.of_yojson raw_source in
   if source_event_id = "" || not (String.equal source_event_id envelope.event_id) then
     Error "code_source: event id does not identify its immutable source"
-  else Ok {source_event_id;observed_at;envelope;source}
+  else Ok {source_event_id;required_task;observed_at;envelope;source}
 
 let state_to_yojson (st : state) : Yojson.Safe.t =
   let joins =

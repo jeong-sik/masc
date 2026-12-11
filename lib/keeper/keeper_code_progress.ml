@@ -422,7 +422,7 @@ let sample_tool_unlocked observation ~observed_at (event:Patchbay_signal.trigger
       | Code_waiting _ -> D.Waiting_on_source reasons
       | Code_unattestable _ -> D.Unattestable reasons
       | Code_proven_empty | Code_produced _ -> D.Unattestable reasons in
-    (match Patchbay_runtime.park_code_source ~config:observation.config {observed_at;event} {D.descriptor;status} with
+    (match Patchbay_runtime.park_code_source ~config:observation.config {observed_at;event;required_task=Patchbay_runtime.required_task_revision observation.started} {D.descriptor;status} with
      | Ok () -> () | Error error -> report error);
     Tool_source_awaiting_evidence
 

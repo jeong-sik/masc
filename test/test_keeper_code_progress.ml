@@ -232,7 +232,7 @@ let test_durable_obligation_and_atomic_discharge () = with_repo @@ fun ~sw _env 
     keeper_name="maker";turn_ref="turn-fixed";began_at=10.;ended_at=11.;
     baseline_unknown=[];git=[];pulls=[]} in
   let source : Patchbay_code_obligation.t = {descriptor;status=Waiting_on_source [Source_unreadable "reader offline"]} in
-  let closed : Patchbay_runtime.closed_turn = {observed_at=11.;event} in
+  let closed : Patchbay_runtime.closed_turn = {observed_at=11.;event;required_task=Some 1} in
   Patchbay_runtime.park_code_source ~config closed source |> runtime_ok;
   let response = Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~query:"{ patchbay { codeSourceHolds { eventId turnRef keeperName state reasons } } }" () in
@@ -263,6 +263,10 @@ let test_durable_obligation_and_atomic_discharge () = with_repo @@ fun ~sw _env 
   let state = Option.get (Patchbay_engine.take_source state first.sequence) in
   let released = Option.get (Patchbay_engine.first_source state) in
   check string "exact original event is queued after independent input" "tool-fixed" released.envelope.event_id;
+  check bool "source preserves its originating Task fence" true
+    (released.order=Patchbay_engine.Follows_task 1);
+  check bool "code recovery cannot overtake the committing Task input" true
+    (Patchbay_engine.first_ready_source state=None);
   check (float 0.) "original observed time is preserved" 11. released.observed_at;
   check bool "new evidence travels with the recovered fact" true (List.mem proof released.envelope.causes);
   Patchbay_runtime.resolve_code_source ~config ~expected:current (Code_produced [proof]) |> runtime_ok;

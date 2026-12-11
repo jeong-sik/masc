@@ -380,12 +380,14 @@ let fenced ?max_rows t =
   Option.map (fun rows -> Printf.sprintf "```\n%s\n```" rows) (render ?max_rows t)
 ;;
 
-let append_to ?max_rows t ~text =
-  if String.length text = 0
-  then text
-  else (
-    match fenced ?max_rows t with
-    | None -> text
-    | Some block -> Printf.sprintf "%s\n%s" text block)
+let label t occurrence =
+  Option.map
+    (fun call ->
+       let view = call.view in
+       match tool_subject ~name:view.name ~args:(args_text view) with
+       | None -> view.name
+       | Some subject ->
+         Printf.sprintf "%s · %s" view.name (Observability_redact.redact_text subject))
+    (Occurrence_table.find_opt t.by_occurrence (occurrence_key occurrence))
 ;;
 

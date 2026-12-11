@@ -1,17 +1,15 @@
 (** Keeper_chat_tool_trail — the tool calls of one keeper turn, rendered as one
     block of text a connector can carry on the reply it already sends.
 
-    Connector adapters see every tool event and project none of them:
     {!Keeper_chat_discord} keeps tool activity on Discord's native typing
-    surface and {!Keeper_chat_slack} only marks the agent session
-    [processing], both because a message per call would bury the channel it
-    posts to. What arrives
-    is therefore a reply with no trace of the work behind it — a turn that read
-    six files and edited two reads exactly like one answered from memory.
+    surface, because a message per call would bury the channel it posts to.
+    What arrives is therefore a reply with no trace of the work behind it — a
+    turn that read six files and edited two reads exactly like one answered
+    from memory.
 
     This collects a turn's calls and renders them once, so the work is visible
-    without a message per call and the adapters' no-standalone-message contract
-    holds.
+    without a message per call. {!Keeper_chat_slack} shows the same calls as
+    task cards on its streamed reply instead, titled by {!label}.
 
     The renderer names each call by one argument ({!tool_subject}). *)
 
@@ -47,14 +45,11 @@ val fenced : ?max_rows:int -> t -> string option
     A connector that splits a long reply keeps this block whole, so no
     message starts inside the fence. *)
 
-val append_to : ?max_rows:int -> t -> text:string -> string
-(** [text] with the trail appended as a fenced block — the fence is the same
-    syntax on every connector this serves, and it holds the rows' alignment.
-
-    Returns [text] unchanged when the turn called no tools, and when [text] is
-    empty: the reply is what the reader asked for, so a turn that produced none
-    keeps whatever no-text outcome its adapter already has rather than being
-    answered with a bare trail. *)
+val label : t -> Keeper_chat_events.tool_stream_occurrence -> string option
+(** The call that opened at [occurrence] as one line: its name, then [" · "]
+    and its {!tool_subject} redacted through
+    {!Observability_redact.redact_text} once the arguments name one. [None]
+    when no call opened there. Slack titles a task card with it. *)
 
 val tool_result_digest : result:string -> string option
 (** One short line for what a call answered, from the result text as served.

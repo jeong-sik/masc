@@ -336,6 +336,18 @@ on its way out. Only work whose Slack message was
 posted before the stop's `event_ts` stops, so a stop Slack delivers late does
 not reach a message posted after it. The Keeper itself is not paused.
 
+A Slack reply is one stream message (`chat.startStream`, `chat.appendStream`,
+`chat.stopStream`; scope `chat:write`, no new event). Each tool call is a task
+card that starts `in_progress` and ends `complete` or `error`; the reply goes
+in when the run ends, and the text a provider wrote before a tool call never
+does. A reply past 12,000 markdown characters goes on in messages of its own
+in the thread. Past 50 cards, or once Slack ends the stream 10 minutes after
+it started, a new stream message carries the open cards on. A turn without an
+answer deletes its stream. A channel stream names its recipient (the user and
+workspace of the message the turn answers); a reply with no thread or no
+recipient is a plain `chat.postMessage` (`lib/gate/slack_chat_stream.ml`,
+`lib/keeper/keeper_chat_slack_cards.ml`).
+
 ### Telegram (native long polling)
 
 Modules: `lib/server/server_telegram_in_process_gateway.ml`,

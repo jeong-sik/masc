@@ -21,9 +21,12 @@ val message_text_limit : int
 (** Slack's native [markdown_text] limit (12000 characters). Callers that may
     overflow must split themselves; this client does not. *)
 
-val streaming_update_min_interval_sec : float
-(** Minimum interval between [chat.update] calls while projecting a streaming
-    reply. Slack's agent guidance currently requires at least three seconds. *)
+val auth_headers : token:string -> (string * string) list
+(** [Authorization] with the bot token, and this client's [User-Agent]. *)
+
+val retry_after_sec : (string * string) list -> float option
+(** The [Retry-After] header Slack sends with a rate limit, in seconds.
+    [None] when it is absent or not a whole number of seconds. *)
 
 val default_http_timeout_sec : float
 (** Default deadline (seconds) for the outbound calls below. Effective only

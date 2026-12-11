@@ -119,7 +119,7 @@ related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting
 1. 정지 이벤트의 `channel` 로 Keeper 를 찾는다. 채널 행이 없으면 DM 행이다. DM 인지 채널 ID 모양으로 가르지 않는다.
 2. 그 Keeper 의 실행 중 작업과 대기 작업의 `source` 를 continuation 코덱으로 읽는다. `Slack { channel_id; thread_ts }` 가 정지 이벤트와 같고, 그 작업을 만든 메시지의 `ts`(`external_message_id`)가 정지 이벤트의 `event_ts` 보다 늦지 않은 작업을 고른다. 다시 연결하는 동안 보낸 이벤트는 1~6분 늦게 왔다(§6). 늦게 온 정지가 그 뒤에 같은 스레드에 쓴 새 메시지의 턴을 멈추지 않게 한다. 두 값 모두 Slack 의 시계다.
 3. 실행 중이면 `Keeper_owner.interrupt_turn (Direct_operation id)`, 대기 중이면 `cancel_queued_operation` 이다. Keeper 는 멈추지 않는다. 저장소가 답하지 못하면 ACK 를 보내지 않아 Slack 이 정지를 다시 보낸다.
-4. `streaming_message_ts[]` 에 든 스트림을 `chat.stopStream` 으로 닫는다. 세션은 그 호출의 `session_status` 기본값으로 `active` 가 된다. 스트림이 없는 층 3 에서는 턴을 전하던 쪽이 끝날 때 `setStatus active` 를 부른다. 정지로 끊겨 끝나도 부른다. 이 호출은 끊김에 취소되지 않고, 요청 제한 시간(10초) 안에서 끝난다.
+4. 끊긴 턴을 전하던 쪽이 자기 스트림을 `chat.stopStream` 으로 닫는다. 열린 카드는 `error` 로 닫는다. 세션은 그 호출의 `session_status` 기본값으로 `active` 가 된다. 스트림이 없던 턴이면 `setStatus active` 를 부른다. 이 호출들은 끊김에 취소되지 않는다. 요청 제한(429)을 기다리지 않아서, 호출마다 요청 제한 시간(10초) 안에서 끝난다. 정지 처리기는 이벤트의 `streaming_message_ts[]` 를 따로 닫지 않는다. 그 스트림을 연 턴이 닫는다.
 5. 그 스트림은 사용자가 멈춘 것으로 적어 두고, 더 덧붙이지도 다시 열지도 않는다(§3.4). Slack 은 정지 뒤의 덧붙이기를 막지 않는다(실측). 그래서 막는 쪽은 masc 다.
 
 ### 3.4 답은 공식 스트리밍으로 보낸다
@@ -136,20 +136,30 @@ related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting
 | 런타임 시도가 다시 시작됨 | 앞 시도의 열린 카드를 `error` 로 닫는다 |
 | 도구 호출로 이어진 글 | 보내지 않는다 |
 | `Reply_details.reply` | `stopStream` 의 `chunks` 에 `{type: "markdown_text", text}` 로 넣는다. 카드를 `chunks` 로 연 스트림이라 `markdown_text` 인자는 `streaming_mode_mismatch` 로 거절된다(실측). 세션은 `active` 가 된다 |
-| 답 없이 끝남, 도구가 답을 이미 보냄 | 스트림을 열었으면 `chat.delete` 로 지운다. 세션을 `active` 로 둔다 |
+| 답 없이 끝남, 도구가 답을 이미 보냄 | 스트림을 열었으면 `chat.stopStream` 으로 멈춘 뒤 `chat.delete` 로 지운다. 스트리밍 중인 메시지는 지워지지 않는다(§6). 세션을 `active` 로 둔다 |
 
 - 스트림은 덧붙이기만 된다. 한번 보낸 글은 뺄 수 없다. 그래서 provider 응답의 글은 그 응답이 도구 호출 없이 끝났을 때만 보낸다.
 - RFC a-connector-reply-is-the-turns-answer 는 「글이 차오르는 화면은 유지한다」고 정했다. Slack 에서는 작업 카드가 이 자리를 맡는다. Discord 는 그대로다.
 - 카드에는 도구 결과(`output`)를 넣지 않는다. `Tool_result_ready` 에는 결과 글이 없고, 결과 요약(`tool_result_digest`)은 비밀값을 가리지 않는다.
-- 카드 `id` 는 `occurrence` 의 `stream_scope`·`block_index` 로 만든다. 다시 시도한 응답에서 같은 값이 나오는지는 층 4 에서 확인한다.
+- 카드 `id` 는 `occurrence` 의 `stream_scope`·`block_index` 로 만든다. 한 run 안에서 `stream_scope` 는 늘어나기만 한다(`Keeper_stream_tool_accum`, worker 하나에 하나). 그래서 다시 시도한 응답도 앞 호출의 `id` 를 다시 쓰지 않는다.
 - 채널 스트림의 `recipient_team_id` 는 Events API 감싸개의 `team_id` 에서 읽는다. `auth.test` 에 기대지 않는다.
-- 답이 12,000자를 넘으면 앞 12,000자를 `stopStream` 의 `markdown_text` 조각에, 나머지를 같은 스레드에 `chat.postMessage` 로 보낸다.
+- 답이 12,000자를 넘으면 앞 조각을 `stopStream` 의 `markdown_text` 조각에, 나머지 조각을 같은 스레드에 `chat.postMessage` 로 보낸다. 글자 수는 코드포인트로 센다. Slack 문서는 「characters」라고만 쓴다.
+  - 조각은 맨 위 블록(문단, 목록, 코드 블록) 사이에서 자른다. 자르는 자리에 걸친 블록이 한 조각에 들어가면 다음 조각으로 통째로 넘긴다.
+  - 한 조각보다 긴 블록은 줄 끝에서, 줄이 없으면 글자 사이에서 자른다. 코드 블록 안에서 자르면 앞 조각 끝에서 펜스를 닫고, 다음 조각 첫 줄에서 같은 info string 으로 다시 연다. 조각마다 따로 보여도 코드가 코드로 보이게 하려는 것이다.
+  - 목록 안의 코드 블록처럼 맨 위가 아닌 블록은 들여다보지 않는다. 그런 목록이 한 조각보다 길면 코드 블록 안이 잘릴 수 있다.
 - 스트림 하나마다 `message_changed` 가 온다. 사용자 메시지의 `agent_session` 이 바뀔 때와 봇 메시지가 `streaming_state: completed` 로 끝날 때다. 스트림을 열면 봇 메시지가 subtype 없는 `message`(`streaming_state: in_progress`)로도 온다. 둘 다 층 1a 규칙대로 ack 만 하고 턴을 만들지 않는다(실측).
 - Slack 오류 코드는 클라이언트 경계에서 닫힌 합으로 읽는다. 문서의 `stopped_by_user` 는 실측에서 나오지 않았지만 합에는 둔다. 10분이 지나 `message_not_in_streaming_state` 가 오면:
   - 사용자가 멈춘 스트림(§3.3)이면 다시 열지 않는다.
   - `appendStream` 이 거절되면 새 스트림을 열고 열린 카드를 다시 쓴다.
   - `stopStream` 이 거절되면 답을 같은 스레드에 `chat.postMessage` 로 보낸다.
-- 한 메시지에 카드가 50개를 넘으면 새 스트림을 연다. 50 은 Slack 의 한도라서 상수로 둔다.
+- 마지막 `stopStream` 이 `stopped_by_user` 로 거절되면(사람이 누른 정지가 masc 에 닿기 전에 턴이 끝난 경우) 답은 다른 거절처럼 같은 스레드에 새 메시지로 간다. 턴은 이미 끝났고, 정지가 늦게 닿았다고 답을 버리지 않는다.
+- 「거절」은 Slack 이 아무것도 적용하지 않았다고 답한 경우다(`ok: false` 의 오류 코드, 요청 제한). 서버 오류(`internal_error` 등)와 전송 실패는 일부가 적용됐을 수 있어서 다시 보내지 않고 실패로 남긴다. 같은 답이 두 번 보이지 않게 하려는 것이다.
+- 마지막 `stopStream` 이 거절되면 카드만 실은 `stopStream` 으로 스트림을 한 번 더 닫는다. 그대로 두면 Slack 이 끝낼 때까지 스트리밍 중으로 보인다.
+- 덧붙이기가 실패한 카드는 그 메시지의 마지막 호출에 다시 싣는다. 사용자가 멈춘 스트림에는 싣지 않는다(§3.3).
+- 답 없이 끝난 턴은 자기가 만든 스트림 메시지를 모두 지운다. 50개나 10분으로 넘긴 앞 메시지도 지운다. 지금 쓰는 스트림은 먼저 `chat.stopStream` 으로 멈춘다. 앞 메시지는 넘길 때 이미 멈췄다.
+- 턴이 끝날 때 `in_progress` 로 남은 카드는 Slack 이 `error`(⚠)로 바꾼다. 승인을 기다리며 끝난 턴(`Awaiting_gate_approval`)의 그 호출 카드가 이렇게 보인다. masc 는 따로 닫지 않는다.
+- 한 메시지에 카드가 50개를 넘으면 그 메시지를 `session_status = processing` 으로 멈추고 새 스트림을 연다. 새 스트림은 열린 카드를 이어 받는다. 50 은 Slack 의 한도라서 상수로 둔다.
+- 도구 없이 답만 하는 턴은 답으로 스트림을 열고 바로 멈춘다. 끝날 때까지 세션의 「처리 중」 표시만 보인다.
 
 ### 3.5 피드백 버튼
 
@@ -226,6 +236,8 @@ PR 하나는 출력 20k 토큰 안이다. native stack 으로 쌓는다.
 | 화면 정보 필드 | 재지 못했다. Messages 탭과 채널 옆 패널 모두에서 `app_context_changed` 가 오지 않았다 |
 | `action_token` | 검색 scope 가 없는 앱에는 없었다 |
 | 10분이 지난 스트림 | 재지 않았다. 문서대로 `message_not_in_streaming_state` 로 본다 |
+| 스트리밍 중인 메시지를 `chat.delete` 로 지우면 | `cant_delete_message` 다. `chat.stopStream` 바로 뒤에 지우면 지워진다(2회 모두, 멈춤과 지움 사이 대기 없음) |
+| `in_progress` 카드를 남긴 채 `chat.stopStream` 하면 | 그 카드가 `error` 가 된다. 화면에 ⚠ 로 보이고, 메시지 블록의 `task_card.status` 도 `error` 다 |
 | Socket Mode 를 다시 연결하는 동안 보낸 이벤트 | 1~6분 늦게 왔다. DM 두 통이 다시 붙은 뒤에 왔다 |
 
 ## 7. 운영자가 할 일

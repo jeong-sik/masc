@@ -3250,7 +3250,8 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
                 | None ->
                   settle_delivery (Error "DISCORD_BOT_TOKEN is not configured");
                   Keeper_chat_events.reader_gone events)
-             | Keeper_continuation_channel.Slack { channel_id; thread_ts; _ } ->
+             | Keeper_continuation_channel.Slack
+                 { channel_id; thread_ts; team_id; user_id; direct_messages_team_id } ->
                (match Env_config_slack.bot_token_opt () with
                 | Some token ->
                   fork_adapter (fun () ->
@@ -3259,6 +3260,9 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
                       ~token
                       ~channel:channel_id
                       ?thread_ts
+                      ?recipient:
+                        (Keeper_chat_slack.stream_recipient ~direct_messages_team_id
+                           ~team_id ~user_id)
                       ~events
                       ~on_send_result:(fun result ->
                         settle_delivery

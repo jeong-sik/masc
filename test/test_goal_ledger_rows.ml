@@ -541,6 +541,32 @@ let read_latest config goal_id =
   | Ok None -> fail "the committed measurement was absent"
   | Error message -> fail message
 
+let test_same_observation_while_previous_intent_is_pending () = with_workspace (fun config ->
+  let goal_id = create config (Person_client "planner") "Compare committed evidence" in
+  let criterion_revision = (goal config goal_id).criterion_revision in
+  interrupt_measurement config ~goal_id ~value:"first reading" After_measurement_commit;
+  let pending = pending_events config in
+  check int "the earlier measurement is still pending" 1 (List.length pending);
+  let record observed_value =
+    match Goal_measurement.record config ~goal_id ~criterion_revision ~observed_value
+      ~evidence:"note:observed at source" ~actor:(Goal_event_row.Keeper "observer") with
+    | Ok receipt -> receipt | Error why -> fail (Goal_measurement.error_to_string why) in
+  let same = record "first reading" and next_value = "different reading" in
+  let changed = record next_value in
+  check bool "repeat of the still-pending content creates no fresh progress" false same.changed_content;
+  check bool "changed content earns a new revision" true changed.changed_content;
+  check string "the same content uses the canonical revision"
+    (Goal_measurement.content_revision_of_observation ~goal_id ~criterion_revision ~observed_value:"first reading"
+       ~evidence:"note:observed at source") (Goal_measurement.content_revision same.measurement);
+  let measured = rows config ~goal_id "measured" in
+  check int "every observed measurement reaches history" 3 (List.length measured);
+  List.iter (fun row ->
+    check string "ledger identity is the immutable original measurement identity"
+      (U.member "payload" row |> text "measurement_id") (text "event_id" row)) measured;
+  check (list string) "actual observed values remain ordered"
+    ["first reading"; "first reading"; next_value]
+    (List.map (fun row -> U.member "payload" row |> text "observed_value") measured))
+
 let recover_in_fresh_process config ~goal_id ~latest =
   let program = Sys.executable_name in
   let argv = [| program; "--recover-measurement"; config.Workspace_utils.base_path;
@@ -651,6 +677,7 @@ let () =
             test_a_failed_goal_write_leaves_the_review_settled_without_a_row
         ; test_case "a retained criterion row reloads and delivers once" `Quick
             test_a_retained_criterion_row_reloads_and_delivers_once
+        ; test_case "repeat of a pending measurement keeps history and semantic revision" `Quick test_same_observation_while_previous_intent_is_pending
         ; test_case "each measurement adds one measured row in order" `Quick
             test_each_measurement_adds_one_measured_row_in_order
         ; test_case "a refused measured row waits for the next maintenance pass" `Quick

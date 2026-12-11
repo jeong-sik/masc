@@ -2114,11 +2114,13 @@ let resolve_code_source ~config ~(expected : Patchbay_engine.pending_code_source
           | Some revision -> Patchbay_engine.Follows_task revision in
         Patchbay_engine.enqueue_source ~required_board:current.required_board ~order ~code_turn_ref:current.source.descriptor.turn_ref
           state ~now:current.observed_at ~owner:Owner_in_backlog event,
-        Some (current.source.descriptor.keeper_name,event)) in
+        Some (current,event)) in
   match admitted with
   | None -> Ok ()
-  | Some (keeper_name,event) ->
+  | Some (current,event) ->
     schedule_source_drain ~config;
     if Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_turn_closed event.fact then
-      observe_idle ~config ~keeper_name ~causes:event.causes ~announce_idle:true ();
+      observe_idle ~config ~keeper_name:current.source.descriptor.keeper_name
+        ?required_task:current.required_task ~required_board:current.required_board
+        ~causes:event.causes ~announce_idle:true ();
     Ok ()

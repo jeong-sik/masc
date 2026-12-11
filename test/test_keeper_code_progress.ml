@@ -314,8 +314,49 @@ let test_durable_obligation_and_atomic_discharge () = with_repo @@ fun ~sw _env 
   Patchbay_runtime.resolve_code_source ~config ~expected:current (Code_produced [proof]) |> runtime_ok;
   check int "stale retry cannot republish discharged evidence" 0 (List.length (rows ()))
 
+let test_recovered_idle_waits_for_the_same_commits_as_close () =
+  with_repo @@ fun ~sw _env base_path ->
+  let previous = Eio_context.snapshot_state () in
+  Eio.Switch.on_release sw (fun () -> Eio_context.restore_state previous);
+  Eio_context.set_switch sw;
+  let config = Workspace.default_config base_path in
+  ignore (Workspace.init config ~agent_name:None);
+  let root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+  let keepers = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let groups = Filename.concat root "groups" in
+  let patches = Filename.concat root "patches" in
+  List.iter Fs_compat.mkdir_p [keepers; groups; patches];
+  Fs_compat.save_file (Filename.concat groups "builders.toml") "[group]\nname=\"Builders\"\n";
+  Fs_compat.save_file (Filename.concat keepers "maker.toml")
+    "[keeper]\nname=\"maker\"\ngroup=\"builders\"\ninstructions=\"Build\"\n";
+  Fs_compat.save_file (Filename.concat patches "idle.toml")
+    "[patch]\nname=\"Idle\"\n[[cables]]\nid=\"idle\"\nfrom=\"group:builders.out.all_idle\"\nto=\"keeper:watch.in.inbox\"\nwake=\"carry\"\n";
+  let turn = Ids.Turn_ref.make ~trace_id:"recovered-commit" ~absolute_turn:1 in
+  let turn_ref = Ids.Turn_ref.to_string turn in
+  let post = Result.get_ok (Board_types.Post_id.of_string ("p-" ^ String.make 32 'a')) in
+  let witness : Board_work_ref.t = {target=Post post; producer="maker"; turn; revision="content"} in
+  let event = Patchbay_producer.envelope (Keeper_turn_closed {event_id=turn_ref; keeper_name="maker"}) in
+  let closed : Patchbay_runtime.closed_turn = {observed_at=11.; event; required_task=Some 7; required_board=[witness]} in
+  let descriptor : Patchbay_code_obligation.descriptor = {keeper_name="maker"; turn_ref;
+    began_at=10.; ended_at=11.; baseline_unknown=[]; git=[]; pulls=[]} in
+  Patchbay_runtime.park_code_source ~config closed {descriptor; status=Waiting_on_source [Source_unreadable "offline"]} |> runtime_ok;
+  let row = Patchbay_runtime.pending_code_sources ~config |> runtime_ok |> List.hd in
+  Patchbay_runtime.resolve_code_source ~config ~expected:row Code_proven_empty |> runtime_ok;
+  let raw = Yojson.Safe.from_file (Patchbay_runtime.state_file_path ~config_root:root) in
+  let restored = Patchbay_engine.state_of_yojson raw |> ok in
+  let open Yojson.Safe.Util in
+  let rows = Patchbay_engine.state_to_yojson restored |> member "pending_sources" |> to_list in
+  check (list string) "both events remain pending after restarting the state reader"
+    ["group_all_idle"; "turn_closed"]
+    (List.map (fun src -> src |> member "envelope" |> member "fact" |> member "kind" |> to_string) rows |> List.sort String.compare);
+  List.iter (fun src ->
+    check int "both events wait for the captured Task revision" 7 (src |> member "order" |> member "revision" |> to_int);
+    check bool "both events retain the identical Board work reference" true
+      (src |> member "required_board" |> to_list = [Board_work_ref.to_yojson witness])) rows
+
 let () = Alcotest.run "Keeper code progress" ["outputs",[
   test_case "subscribed tool sees code before close" `Quick test_subscribed_tool_observes_actual_git_before_close;
+  test_case "recovered idle waits for the close Task and Board commits" `Quick test_recovered_idle_waits_for_the_same_commits_as_close;
   test_case "durable unknown and atomic recovery" `Quick test_durable_obligation_and_atomic_discharge;
   test_case "real commit-only output" `Quick test_real_commit;
   test_case "empty/amend/dirty is not committed output" `Quick test_no_content;

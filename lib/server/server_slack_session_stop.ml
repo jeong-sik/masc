@@ -5,8 +5,7 @@ type outcome =
   ; cancelled : int
   }
 
-(* The Owner's own page bound for one queue read; the queue is read to its end
-   page by page. *)
+(* One queue read's page; the queue is read to its end page by page. *)
 let queued_page_size = 100
 
 (* A Slack timestamp is "<seconds>.<microseconds>" with six fraction digits,
@@ -111,6 +110,30 @@ let rec queued_answering ~base_path ~keeper_name ~answers ~after_sequence found 
   | _ :: _ | [] -> Ok (List.rev found)
 ;;
 
+(* The Owner claims queued work between this read and the cancel. A cancel
+   the Owner refuses is judged by the operation's state, read again: one that
+   left the queue moved on, and [stop] interrupts it next if it now runs. *)
+let cancel_queued ~base_path ~keeper_name operation_id =
+  match
+    Keeper_owner_registry.cancel_queued_operation ~base_path ~keeper_name operation_id
+  with
+  | Ok _ -> Ok true
+  | Error refusal ->
+    let* operation =
+      Keeper_owner_registry.exact_operation ~base_path ~keeper_name operation_id
+      |> command_error
+    in
+    (match operation with
+     | Some { Keeper_chat_operation.state = Keeper_chat_operation.Queued; _ } ->
+       Error (Keeper_owner_registry.command_error_to_string refusal)
+     | Some
+         { state =
+             ( Keeper_chat_operation.Running _ | Keeper_chat_operation.Succeeded _
+             | Keeper_chat_operation.Failed _ | Keeper_chat_operation.Cancelled _ )
+         ; _ }
+     | None -> Ok false)
+;;
+
 let stop ~base_path ~keeper_name ~channel_id ~thread_ts ~pressed_at =
   let* pressed_at =
     match parse_slack_ts pressed_at with
@@ -118,7 +141,8 @@ let stop ~base_path ~keeper_name ~channel_id ~thread_ts ~pressed_at =
     | None -> Error (Printf.sprintf "stop event_ts %S is not a Slack timestamp" pressed_at)
   in
   let answers = answers_session ~channel_id ~thread_ts ~pressed_at in
-  let* interrupted = interrupt_running ~base_path ~keeper_name ~answers in
+  (* Queued work goes first: interrupting first frees the slot, and the Owner
+     would claim the next queued turn of this thread before its cancel. *)
   let* queued =
     queued_answering ~base_path ~keeper_name ~answers ~after_sequence:None []
   in
@@ -126,13 +150,10 @@ let stop ~base_path ~keeper_name ~channel_id ~thread_ts ~pressed_at =
     List.fold_left
       (fun cancelled operation_id ->
          let* cancelled = cancelled in
-         let* _ =
-           Keeper_owner_registry.cancel_queued_operation ~base_path ~keeper_name
-             operation_id
-           |> command_error
-         in
-         Ok (cancelled + 1))
+         let* was_cancelled = cancel_queued ~base_path ~keeper_name operation_id in
+         Ok (if was_cancelled then cancelled + 1 else cancelled))
       (Ok 0) queued
   in
+  let* interrupted = interrupt_running ~base_path ~keeper_name ~answers in
   Ok { interrupted; cancelled }
 ;;

@@ -3,8 +3,9 @@
 
     Connector adapters see every tool event and project none of them:
     {!Keeper_chat_discord} keeps tool activity on Discord's native typing
-    surface and {!Keeper_chat_slack} shows a transient "사용 중" line, both
-    because a message per call would bury the channel it posts to. What arrives
+    surface and {!Keeper_chat_slack} only marks the agent session
+    [processing], both because a message per call would bury the channel it
+    posts to. What arrives
     is therefore a reply with no trace of the work behind it — a turn that read
     six files and edited two reads exactly like one answered from memory.
 

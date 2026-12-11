@@ -925,11 +925,23 @@ let adapter_loop_with_transport
     | Tool_context_block _ ->
         continue ()
   in
-  loop ~draft:Keeper_chat_reply_draft.empty ~acc_blocks:[] ~run_id_opt:None
-    ~message_id:None
-    ~last_edit_time:0.0 ~last_edited_text:"" ~held_narration:false
-    ~post_attempts_left:2
-    ~ownership:(Keeper_chat_response_ownership.create ())
+  (* An interrupted turn -- the session's stop button, a dashboard stop, a
+     Steer -- fails the switch this fiber runs on, so it leaves mid-wait
+     without a terminal event. Slack does not move a session out of
+     [processing] by itself, so the way out sets [active], shielded from the
+     cancellation that is ending the fiber. *)
+  match
+    loop ~draft:Keeper_chat_reply_draft.empty ~acc_blocks:[] ~run_id_opt:None
+      ~message_id:None
+      ~last_edit_time:0.0 ~last_edited_text:"" ~held_narration:false
+      ~post_attempts_left:2
+      ~ownership:(Keeper_chat_response_ownership.create ())
+  with
+  | () -> ()
+  | exception exn ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    Eio.Cancel.protect end_activity;
+    Printexc.raise_with_backtrace exn backtrace
 
 let adapter_loop ~clock ~token ~channel ?thread_ts ~events ?base_url
     ?on_send_result () =

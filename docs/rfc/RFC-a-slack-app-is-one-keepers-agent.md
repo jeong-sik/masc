@@ -119,7 +119,7 @@ related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting
 1. 정지 이벤트의 `channel` 로 Keeper 를 찾는다. 채널 행이 없으면 DM 행이다. DM 인지 채널 ID 모양으로 가르지 않는다.
 2. 그 Keeper 의 실행 중 작업과 대기 작업의 `source` 를 continuation 코덱으로 읽는다. `Slack { channel_id; thread_ts }` 가 정지 이벤트와 같고, 그 작업을 만든 메시지의 `ts`(`external_message_id`)가 정지 이벤트의 `event_ts` 보다 늦지 않은 작업을 고른다. 다시 연결하는 동안 보낸 이벤트는 1~6분 늦게 왔다(§6). 늦게 온 정지가 그 뒤에 같은 스레드에 쓴 새 메시지의 턴을 멈추지 않게 한다. 두 값 모두 Slack 의 시계다.
 3. 실행 중이면 `Keeper_owner.interrupt_turn (Direct_operation id)`, 대기 중이면 `cancel_queued_operation` 이다. Keeper 는 멈추지 않는다. 저장소가 답하지 못하면 ACK 를 보내지 않아 Slack 이 정지를 다시 보낸다.
-4. `streaming_message_ts[]` 에 든 스트림을 `chat.stopStream` 으로 닫는다. 세션은 그 호출의 `session_status` 기본값으로 `active` 가 된다. 스트림이 없는 층 3 에서는 멈춘 턴이 끝날 때 `setStatus active` 를 부른다.
+4. `streaming_message_ts[]` 에 든 스트림을 `chat.stopStream` 으로 닫는다. 세션은 그 호출의 `session_status` 기본값으로 `active` 가 된다. 스트림이 없는 층 3 에서는 턴을 전하던 쪽이 끝날 때 `setStatus active` 를 부른다. 정지로 끊겨 끝나도 부른다. 이 호출은 끊김에 취소되지 않고, 요청 제한 시간(10초) 안에서 끝난다.
 5. 그 스트림은 사용자가 멈춘 것으로 적어 두고, 더 덧붙이지도 다시 열지도 않는다(§3.4). Slack 은 정지 뒤의 덧붙이기를 막지 않는다(실측). 그래서 막는 쪽은 masc 다.
 
 ### 3.4 답은 공식 스트리밍으로 보낸다

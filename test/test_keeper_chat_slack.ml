@@ -824,19 +824,9 @@ let test_message_body_preserves_reply_thread () =
   check string "reply thread retained" "1710000000.123456"
     (body |> member "thread_ts" |> to_string)
 
-let test_thread_status_body_uses_assistant_contract () =
-  let body =
-    S.build_thread_status_body ~channel:"C-status"
-      ~thread_ts:"1710000000.654321" ~status:"답변을 준비하고 있어요…"
-    |> Yojson.Safe.from_string
-  in
-  let open Yojson.Safe.Util in
-  check string "channel_id" "C-status"
-    (body |> member "channel_id" |> to_string);
-  check string "thread_ts" "1710000000.654321"
-    (body |> member "thread_ts" |> to_string);
-  check string "status" "답변을 준비하고 있어요…"
-    (body |> member "status" |> to_string)
+let session_status_name = function
+  | Masc.Keeper_chat_slack.Session_processing -> "processing"
+  | Masc.Keeper_chat_slack.Session_active -> "active"
 
 let test_native_activity_failure_does_not_affect_delivery () =
   let statuses = ref [] in
@@ -873,9 +863,9 @@ let test_native_activity_failure_does_not_affect_delivery () =
         sends := content :: !sends;
         Ok ())
   in
-  check (list string) "typed activity lifecycle"
-    [ "답변을 준비하고 있어요…"; "🔧 keeper_surface_post 사용 중…"; "" ]
-    (List.rev !statuses);
+  check (list string) "the session is processing while the turn runs"
+    [ "processing"; "active" ]
+    (List.rev_map session_status_name !statuses);
   (* The trail names the call the turn made. Tool_context_block's summaries are
      a different thing and stay off the channel -- that is the property this
      case exists to hold, so it is now checked for itself rather than implied
@@ -888,6 +878,39 @@ let test_native_activity_failure_does_not_affect_delivery () =
        (fun sent -> contains sent "private args" || contains sent "private result")
        !sends);
   check bool "delivery still succeeds" true (outcomes = [ Ok () ])
+
+(* RFC a-slack-app-is-one-keepers-agent §3.3: the stop button interrupts the
+   turn by failing the switch its adapter runs on (Keeper_owner's child
+   switch), so the adapter leaves without a terminal event. Slack keeps a
+   session [processing] until the app says otherwise, so the way out sets it
+   [active]. *)
+let test_an_interrupted_turn_leaves_the_session_active () =
+  let statuses = ref [] in
+  Eio_main.run @@ fun _env ->
+  let stream = Masc.Keeper_chat_events.create () in
+  let processing, saw_processing = Eio.Promise.create () in
+  (match
+     Eio.Switch.run @@ fun turn_sw ->
+     Eio.Fiber.fork ~sw:turn_sw (fun () ->
+       S.adapter_loop ~events:stream
+         ~send_plain:(fun ~content:_ -> Ok ())
+         ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
+         ~set_activity_status:(fun ~status ->
+           statuses := status :: !statuses;
+           ignore (Eio.Promise.try_resolve saw_processing ());
+           Ok ())
+         ());
+     Masc.Keeper_chat_events.publish stream
+       (Masc.Keeper_chat_events.Run_started
+          { run_id = "run-stop"; thread_id = "thread-stop" });
+     Eio.Promise.await processing;
+     Eio.Switch.fail turn_sw Exit
+   with
+   | () -> fail "the interrupted turn's switch did not fail"
+   | exception Exit -> ());
+  check (list string) "processing, then active on the way out"
+    [ "processing"; "active" ]
+    (List.rev_map session_status_name !statuses)
 
 let disposition_testable =
   testable
@@ -1465,6 +1488,8 @@ let () =
             test_unknown_outcome_post_retries_once_then_degrades
         ; test_case "native activity failure is isolated" `Quick
             test_native_activity_failure_does_not_affect_delivery
+        ; test_case "an interrupted turn leaves the session active" `Quick
+            test_an_interrupted_turn_leaves_the_session_active
         ; test_case "a settled adapter delivers nothing published after it" `Quick
             test_a_settled_adapter_delivers_nothing_the_turn_publishes_after_it
         ; test_case "a publisher is not wedged behind the settled adapter" `Quick
@@ -1505,7 +1530,5 @@ let () =
     ; ( "thread-routing"
       , [ test_case "deferred reply keeps thread_ts" `Quick
             test_message_body_preserves_reply_thread
-        ; test_case "assistant status body uses thread contract" `Quick
-            test_thread_status_body_uses_assistant_contract
         ] )
     ]

@@ -330,7 +330,9 @@ in its manifest. Slack shows a stop button while the session is
 (`lib/server/server_slack_session_stop.ml`). The gateway finds the
 Keeper the way it finds a message's (the channel row, else the workspace's
 direct-messages row), interrupts that Keeper's running work for the thread and
-cancels its queued work for the thread. Only work whose Slack message was
+cancels its queued work for the thread, queued work first so the Owner does
+not claim it in between. An interrupted turn still sets the session `active`
+on its way out. Only work whose Slack message was
 posted before the stop's `event_ts` stops, so a stop Slack delivers late does
 not reach a message posted after it. The Keeper itself is not paused.
 

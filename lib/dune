@@ -354,6 +354,7 @@
   masc.embedded_exact_addons
   masc.fusion_core
   masc.patchbay
+  masc.patchbay_causes
   masc.patchbay_task_input
   masc.patchbay_addon
   masc.patchbay_fusion

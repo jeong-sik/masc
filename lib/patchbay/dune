@@ -26,6 +26,7 @@
   masc.agent_core.digest
   masc.patchbay_heard_at_laws
   masc.patchbay_join_laws
+  masc.patchbay_causes
   masc.patchbay_task_input
   masc.masc_board
   masc.patchbay_stage

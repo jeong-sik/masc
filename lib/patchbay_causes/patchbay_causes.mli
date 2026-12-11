@@ -5,3 +5,16 @@ type causal_root = { root_event_id : string; revision_digest : string; visits : 
 val valid_root : causal_root -> bool
 val roots_to_yojson : causal_root list -> Yojson.Safe.t
 val roots_of_yojson : Yojson.Safe.t -> (causal_root list, string) result
+
+module Measurement : sig
+  type t = {
+    measurement_id : string;
+    goal_id : string;
+    keeper : string;
+    turn : Ids.Turn_ref.t;
+    revision : string;
+    prior_roots : causal_root list;
+  }
+  val to_yojson : t -> Yojson.Safe.t
+  val of_yojson : Yojson.Safe.t -> (t, string) result
+end

@@ -1027,7 +1027,7 @@ let attention_urgencies base ~keeper_name =
 
 let bind_direct_messages ~team_id ~keeper_name =
   State.bind_direct_messages ~team_id ~keeper_name ~actor_name:"test"
-  |> expect_value
+  |> expect_value |> ignore
 
 let test_a_direct_message_reaches_the_workspace_keeper () =
   with_bound_slack @@ fun env sw base ->

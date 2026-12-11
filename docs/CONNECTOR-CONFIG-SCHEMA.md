@@ -305,9 +305,15 @@ other field. `team_id` is the workspace the Events API wrapper names
 (`payload.team_id`). A message finds its Keeper by its channel's own row
 first; only a direct message no channel row names falls to the workspace row.
 The channel bindings file keeps its format. Binding changes to either file are
-written to the same `binding_audit.jsonl`. `Channel_gate_slack_state.bind_direct_messages`
-and `unbind_direct_messages` write the file; the bind route and the dashboard
-do not offer it yet.
+written to the same `binding_audit.jsonl`. The bind route writes the row with
+`{"target_kind":"direct_messages","target_id":"T…","keeper_name":"…"}`, and
+`unbind` takes the same `target_kind` and `target_id`, with `keeper_name` to
+refuse a row another Keeper now owns. `{"target_kind":"channel","target_id":"C…"}`
+is the same as `{"channel_id":"C…"}`. Slack refuses `trigger` and
+`unmentioned`. The connector status lists the rows as
+`configured_direct_messages`, or names the file's read error in
+`direct_messages_error`; `workspace_id` is the workspace the app last saw. In
+GraphQL the row is a target of kind `DIRECT_MESSAGES` whose id is the team id.
 
 Slack-specific setup:
 

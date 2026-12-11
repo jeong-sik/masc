@@ -1827,9 +1827,9 @@ let decide_idle_check state ~(expected : pending_source) ~roster ~complete =
        | None -> if complete then retire_closed_code_turns (remove state),None else state,None
        | Some Member_busy -> retire_closed_code_turns (remove state),None
        | Some Member_idle ->
-         let next,effect = drain_group_on_member_idle ~group_id:check.group ~keeper_name:check.keeper
+         let next,drained = drain_group_on_member_idle ~group_id:check.group ~keeper_name:check.keeper
              ~now_unix:current.observed_at state in
-         (match effect with
+         (match drained with
           | Some wake -> remove next,Some wake
           | None when not complete -> state,None
           | None when group_inbox next ~group_id:check.group <> []

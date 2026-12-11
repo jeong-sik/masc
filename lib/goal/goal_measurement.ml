@@ -160,7 +160,9 @@ let resolve_work config (witnesses : Patchbay_causes.Measurement.t list) =
                     && work.origin.prior_roots=w.prior_roots && work.changed_content
                     && Json_util.assoc_member_opt "measurement_id" row.payload=Some (`String row.event_id) ->
               add_result result w M.Recorded
-           | _ -> Error ("conflicting Goal work receipt " ^ row.event_id))
+           | ( Measured | Created | Updated | Phase | Edited | Proof_reopened | Criterion_reviewed ),
+             (Some _ | None) ->
+              Error ("conflicting Goal work receipt " ^ row.event_id))
         else
           (* A measurement is a one-row Goal transaction. A different real
              measured row owning the very same primary revision excludes it. *)

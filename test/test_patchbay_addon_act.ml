@@ -527,9 +527,9 @@ let test_one_rotated_goal_row_reaches_both_receivers () =
       check string "the selected effect retains the ledger occurrence" event_id d.event.event_id;
       match d.status with Receiver_refused _ -> () | Ready | Awaiting_receipt _ -> fail "wrong receiver status")
       obligations;
-    let effect cable_id =
+    let delivery_on cable_id =
       List.find (fun (d : E.pending_delivery) -> d.primary.ref_cable_id = cable_id) obligations in
-    let addon = effect "observe" and fusion = effect "deliberate" in
+    let addon = delivery_on "observe" and fusion = delivery_on "deliberate" in
     check bool "the two delivery obligations have separate engine identities" true (addon.id <> fusion.id);
     (match addon.target with
      | Addon_observation {instance_id;_} -> check string "frozen worker instance" instance instance_id

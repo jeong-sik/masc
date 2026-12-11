@@ -58,8 +58,6 @@ type keeper_wake = {
 
 val receipt_of_wake : keeper_wake -> wake_receipt
 
-val envelope_to_yojson : Patchbay_signal.trigger_envelope -> Yojson.Safe.t
-val envelope_of_yojson : ctx:string -> Yojson.Safe.t -> (Patchbay_signal.trigger_envelope, string) result
 val roots_of_event : Patchbay_signal.trigger_envelope -> Patchbay_signal.causal_root list
 val causal_roots_to_yojson : Patchbay_signal.causal_root list -> Yojson.Safe.t
 val causal_roots_of_yojson : Yojson.Safe.t -> (Patchbay_signal.causal_root list, string) result

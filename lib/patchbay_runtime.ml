@@ -1535,8 +1535,8 @@ let evaluate_pending_idles ~config =
         row,roster,complete) row.idle_check) checks in
   let* due = change_delivery ~config_root (fun state ->
     List.fold_left (fun (st,deliveries) ((row:E.pending_source),roster,complete) ->
-      let next,effect = E.decide_idle_check st ~expected:row ~roster ~complete in
-      match effect with
+      let next,wake = E.decide_idle_check st ~expected:row ~roster ~complete in
+      match wake with
       | None -> next,deliveries
       | Some wake ->
         let staged,added = E.stage_deliveries ~now:row.observed_at ~due_for:(due_for ~now:row.observed_at) next [wake] in

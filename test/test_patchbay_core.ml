@@ -2061,8 +2061,8 @@ to = "keeper:auditor.in.inbox"
   let st = ack st final |> reopen in
   let expected = List.hd (E.pending_idle_checks st) in
   let roster = Some {E.group_id=group;members=["maker",E.Member_idle]} in
-  let st, effect = E.decide_idle_check st ~expected ~roster ~complete:true in
-  Alcotest.(check bool) "empty group had no inbox item to deliver" true (effect=None);
+  let st, wake = E.decide_idle_check st ~expected ~roster ~complete:true in
+  Alcotest.(check bool) "empty group had no inbox item to deliver" true (wake=None);
   let st, again = E.decide_idle_check (reopen st) ~expected ~roster ~complete:true in
   Alcotest.(check bool) "replaying a stale idle decision cannot stage a second effect" true (again=None);
   let st, idle, receivers = route_next st in

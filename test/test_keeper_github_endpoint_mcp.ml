@@ -145,11 +145,21 @@ let test_the_host_sends_its_request_in_the_config_and_never_a_login () =
     (match argv with
      | "sh" :: "-c" :: _script :: "masc-github-mcp" :: host :: "curl" :: curl_args ->
        check string "gh is asked for this host's login" hostname host;
-       check bool "curl is sent to the service" true (List.mem url curl_args)
+       check bool "curl is sent to the service" true (List.mem url curl_args);
+       (* The script text is where the login line is written; curl's own
+          arguments carry no header at all, so none of them can hold it. *)
+       List.iter
+         (fun arg ->
+           check
+             bool
+             ("curl's argv carries no header: " ^ arg)
+             false
+             (String.equal arg "-H"
+              || String.equal arg "--header"
+              || contains ~needle:"Authorization" arg
+              || contains ~needle:"Bearer" arg))
+         curl_args
      | _ -> fail "the endpoint was not asked to run the script with curl after it");
-    List.iter
-      (fun arg -> check bool ("argv carries no login: " ^ arg) false (contains ~needle:"Bearer" arg))
-      argv;
     check
       bool
       "the config carries the host's headers"

@@ -459,7 +459,63 @@ let test_a_started_observation_with_unknown_outcome_is_not_reissued () =
      | R.Terminal _ | Waiting_for_worker | Running -> fail "expected an indeterminate durable outcome");
     retry config;
     check int "a lost worker call is not repeated" (baseline+1) !(worker.observations);
-    check int "the engine can recover the receiver's terminal uncertainty" 0 (List.length (pending config_root)))
+    let kept () = match pending config_root with
+      | [{Patchbay_engine.target=Addon_observation {instance_id; _}; status=Outcome_unknown _; _}] ->
+          String.equal instance_id instance
+      | _ -> false in
+    check bool "the delivery stays with the receiver's uncertainty" true (kept ());
+    retry config;
+    check bool "a later pass leaves it as it is" true (kept ());
+    check int "and does not call the worker again" (baseline+1) !(worker.observations))
+
+(* Review 6293958257: an observation the instance never ran, because the
+   instance ended first (a restart retires it and attaches a new one), goes
+   to the installation's next live instance. While none is live, the
+   delivery waits with the reason. *)
+let test_an_observation_an_ended_instance_never_ran_goes_to_the_next_instance () =
+  with_chain (fun ~clock ~config ~config_root ~worker ~declare ->
+    let module E = Patchbay_engine in
+    let instance = Option.get (live_instance config) in
+    await clock (fun () -> first_observation config instance);
+    let baseline = !(worker.observations) in
+    let store = Lane_addon_store.of_config config in
+    let blocker = Filename.concat (Lane_addon_store.root store) "observation-requests" in
+    write blocker "native receipt directory unavailable";
+    goal_refresh config config_root;
+    (match pending config_root with
+     | [{E.target=Addon_observation {instance_id; _}; status=Receiver_refused _; _}] ->
+         check string "the request is bound to the first instance" instance instance_id
+     | _ -> fail "expected the request to wait for the first instance");
+    Sys.remove blocker;
+    declare ~enabled:false;
+    await clock (fun () -> Option.is_none (live_instance config));
+    (* The entry leaves before its binding reads Detached. A pass in between
+       leaves the request Queued; the next one finds the instance ended. *)
+    await clock (fun () ->
+      retry config;
+      match pending config_root with
+      | [{E.target=Addon_refresh _; status=Receiver_refused _; _}] -> true
+      | _ -> false);
+    check int "the ended instance was not called" baseline !(worker.observations);
+    let phase_of json = match member "phase" json with
+      | `List (`String phase :: _) -> phase
+      | _ -> fail "a receipt names its phase" in
+    check (list (pair string string)) "the ended instance's receipt says it never ran"
+      [ instance, "Instance_ended" ]
+      (List.map (fun json -> text "instance_id" json, phase_of json) (named_receipts store));
+    declare ~enabled:true;
+    await clock (fun () -> match live_instance config with
+      | Some next -> not (String.equal next instance) | None -> false);
+    let next = Option.get (live_instance config) in
+    await clock (fun () -> first_observation config next);
+    let attached = !(worker.observations) in
+    await clock (fun () -> retry config; !(worker.observations) > attached);
+    await clock (fun () -> List.exists (fun json ->
+      String.equal (text "instance_id" json) next && String.equal (phase_of json) "Observed")
+      (named_receipts store));
+    retry config;
+    check int "the next instance's acknowledgement settles the delivery" 0 (List.length (pending config_root));
+    check int "the next instance ran the request once" (attached + 1) !(worker.observations))
 
 let test_one_rotated_goal_row_reaches_both_receivers () =
   let module E = Patchbay_engine in
@@ -525,7 +581,9 @@ let test_one_rotated_goal_row_reaches_both_receivers () =
     check int "both unavailable owners retain an obligation after the cursor advances" 2 (List.length obligations);
     List.iter (fun (d : E.pending_delivery) ->
       check string "the selected effect retains the ledger occurrence" event_id d.event.event_id;
-      match d.status with Receiver_refused _ -> () | Ready | Awaiting_receipt _ -> fail "wrong receiver status")
+      match d.status with
+      | Receiver_refused _ -> ()
+      | Ready | Awaiting_receipt _ | Outcome_unknown _ -> fail "wrong receiver status")
       obligations;
     let delivery_on cable_id =
       List.find (fun (d : E.pending_delivery) -> d.primary.ref_cable_id = cable_id) obligations in
@@ -612,7 +670,9 @@ let () =
     ; ( "goal refresh", [ test_case "a named native observation survives both handoffs" `Quick
             test_goal_refresh_survives_both_handoffs
         ; test_case "a started observation with unknown outcome is not reissued" `Quick
-            test_a_started_observation_with_unknown_outcome_is_not_reissued ] )
+            test_a_started_observation_with_unknown_outcome_is_not_reissued
+        ; test_case "an observation an ended instance never ran goes to the next instance" `Quick
+            test_an_observation_an_ended_instance_never_ran_goes_to_the_next_instance ] )
     ; ( "joint Goal receivers", [ test_case "a rotated Goal survives both receiver acknowledgements" `Quick
             test_one_rotated_goal_row_reaches_both_receivers ] )
     ; ( "out.<output_id>",

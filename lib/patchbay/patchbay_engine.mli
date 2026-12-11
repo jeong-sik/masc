@@ -119,7 +119,14 @@ type delivery_target =
     }
   | Fusion of { authority : act_authority; preset : Patchbay_first_class.slug; revision_digest : string }
 
-type delivery_status = Ready | Receiver_refused of string | Awaiting_receipt of string
+type delivery_status =
+  | Ready
+  | Receiver_refused of string
+  | Awaiting_receipt of string
+  | Outcome_unknown of string
+      (** The receiver started the delivery and cannot tell whether it
+          finished. Its answer will not change, so the row stays as the
+          record of that and is not offered again. *)
 
 type pending_delivery = private {
   id : int;
@@ -194,6 +201,11 @@ val pending_deliveries : state -> pending_delivery list
 val find_delivery : state -> int -> pending_delivery option
 val settle_delivery : state -> id:int -> delivery_status option -> state
 (** [None] acknowledges custody by the receiver. *)
+
+val reopen_refresh : state -> id:int -> state
+(** Turn an observation request back into the refresh discovery it came
+    from, for an instance that ended before the request ran. Any other row
+    is left as it is. *)
 
 val bind_refresh_instances : state -> id:int -> string list -> state * pending_delivery list
 (** Replace one refresh discovery with a separate durable request for every

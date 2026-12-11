@@ -1253,12 +1253,42 @@ let change_delivery ~config_root f =
       if next == state then Ok value else
       let+ () = save_state_unlocked ~config_root (Patchbay_engine.state_to_yojson next) in value)
 
+let delivery_target_label (target : Patchbay_engine.delivery_target) =
+  match target with
+  | Patchbay_engine.Keeper { name; _ } -> "keeper " ^ name
+  | Patchbay_engine.Addon_refresh { run_id; installation_id } ->
+      Printf.sprintf "add-on %s/%s refresh" run_id installation_id
+  | Patchbay_engine.Addon_observation { run_id; installation_id; instance_id } ->
+      Printf.sprintf "add-on %s/%s observation on instance %s" run_id installation_id instance_id
+  | Patchbay_engine.Addon_act { run_id; installation_id; action_id; _ } ->
+      Printf.sprintf "add-on %s/%s act %s" run_id installation_id action_id
+  | Patchbay_engine.Fusion { preset; _ } -> "fusion " ^ Patchbay_first_class.slug_to_string preset
+
+(* A row that turns refused or unknown is logged when it turns. A retry pass
+   that finds the same answer writes nothing and logs nothing. *)
 let set_delivery ~config_root id status =
-  change_delivery ~config_root (fun st ->
-      match Patchbay_engine.find_delivery st id with
-      | None -> st, ()
-      | Some row when Some row.status = status -> st, ()
-      | Some _ -> Patchbay_engine.settle_delivery st ~id status, ())
+  let open Result.Syntax in
+  let+ turned =
+    change_delivery ~config_root (fun st ->
+        match Patchbay_engine.find_delivery st id with
+        | None -> st, None
+        | Some row when Some row.status = status -> st, None
+        | Some row -> Patchbay_engine.settle_delivery st ~id status, Some row)
+  in
+  let warn kind (row : Patchbay_engine.pending_delivery) why =
+    Log.Keeper.warn "patchbay_runtime: delivery %s patch=%s cable=%s target=%s event=%s: %s" kind
+      row.primary.ref_patch_id row.primary.ref_cable_id (delivery_target_label row.target)
+      row.event.event_id why
+  in
+  match turned, status with
+  | Some row, Some (Patchbay_engine.Receiver_refused why) -> warn "refused" row why
+  | Some row, Some (Patchbay_engine.Outcome_unknown why) -> warn "outcome unknown" row why
+  | Some _, (None | Some (Patchbay_engine.Ready | Patchbay_engine.Awaiting_receipt _))
+  | None,
+    ( None
+    | Some
+        ( Patchbay_engine.Ready | Patchbay_engine.Receiver_refused _
+        | Patchbay_engine.Awaiting_receipt _ | Patchbay_engine.Outcome_unknown _ ) ) -> ()
 
 let refresh_instances ~config ~run_id ~installation_id =
   let open Result.Syntax in
@@ -1279,9 +1309,13 @@ let receive_fusion ~config ~goal_inputs (item : Patchbay_engine.pending_delivery
   | Patchbay_fusion_host.Pending request_id -> Some (Patchbay_engine.Awaiting_receipt request_id)
   | Patchbay_fusion_host.Terminal _ -> None
 
-let rec offer_delivery ~config ~config_root ~emit id =
+(* [ended] names the instances this offer already found ended before their
+   request ran; a refresh asked again does not choose them. Each one found
+   ended joins the list, so the asking stops once no other instance is live. *)
+let rec offer_delivery ~ended ~config ~config_root ~emit id =
   let open Result.Syntax in
   let module E = Patchbay_engine in
+  let module O = Lane_addon_observation_request in
   let* selected = change_delivery ~config_root (fun st ->
       st, Option.map (fun (item:E.pending_delivery) ->
         item,E.goal_inputs_for_event st ~event_id:item.event.event_id) (E.find_delivery st id)) in
@@ -1289,7 +1323,10 @@ let rec offer_delivery ~config ~config_root ~emit id =
   let accept = function Ok () -> finish None | Error why -> finish (Some (E.Receiver_refused why)) in
   match selected with
   | None -> Ok ()
-  | Some (item,goal_inputs) ->
+  (* A receiver that cannot tell whether it finished will not answer
+     otherwise. The row is the record of that and is not offered again. *)
+  | Some ({ E.status = E.Outcome_unknown _; _ }, _) -> Ok ()
+  | Some (({ E.status = E.Ready | E.Receiver_refused _ | E.Awaiting_receipt _; _ } as item), goal_inputs) ->
       let patch_id = item.primary.ref_patch_id and cable_id = item.primary.ref_cable_id in
       match item.target with
       | E.Keeper { name; wake; also_via; active_via; due_at } ->
@@ -1303,20 +1340,36 @@ let rec offer_delivery ~config ~config_root ~emit id =
       | E.Addon_refresh { run_id; installation_id } ->
           (match refresh_instances ~config ~run_id ~installation_id with
            | Error reason -> accept (Error reason)
-           | Ok [] -> accept (Error "Add-on refresh has no live instance")
-           | Ok ids ->
-               let* rows = change_delivery ~config_root (fun st -> E.bind_refresh_instances st ~id ids) in
-               offer_deliveries ~config ~config_root ~emit rows)
+           | Ok live ->
+               (match List.filter (fun instance -> not (List.mem instance ended)) live, ended with
+                | [], [] -> accept (Error "Add-on refresh has no live instance")
+                | [], (_ :: _) ->
+                    accept (Error (Printf.sprintf
+                      "Add-on refresh has no live instance other than %s, which ended before its observation ran"
+                      (String.concat ", " ended)))
+                | (_ :: _ as ids), _ ->
+                    let* rows = change_delivery ~config_root (fun st -> E.bind_refresh_instances st ~id ids) in
+                    offer_deliveries ~ended ~config ~config_root ~emit rows))
       | E.Addon_observation { instance_id; run_id; installation_id } ->
           let request_id = "patchbay-observe-" ^ sha256_hex_parts
             [patch_id; cable_id; item.event.event_id; run_id; installation_id; instance_id] in
           (match Lane_addon_runtime.offer_named_observation ~config ~instance_id ~request_id with
            | Error detail -> accept (Error detail)
-           | Ok Lane_addon_observation_request.Waiting_for_worker ->
+           | Ok O.Waiting_for_worker ->
                finish (Some (E.Awaiting_receipt ("queued named observation " ^ request_id)))
-           | Ok Running ->
+           | Ok O.Running ->
                finish (Some (E.Awaiting_receipt ("native observation worker holds " ^ request_id)))
-           | Ok (Terminal _) -> finish None)
+           | Ok (O.Terminal { O.phase = O.Observed _; _ }) -> finish None
+           | Ok (O.Terminal { O.phase = O.Outcome_unknown { seq; detail }; _ }) ->
+               finish (Some (E.Outcome_unknown
+                 (Printf.sprintf "named observation %s call %d: %s" request_id seq detail)))
+           | Ok (O.Terminal { O.phase = O.Instance_ended; _ }) ->
+               (* The instance ended before the request ran, so no call was
+                  made. The installation's live instances are asked again. *)
+               let* () = change_delivery ~config_root (fun st -> E.reopen_refresh st ~id, ()) in
+               offer_delivery ~ended:(instance_id :: ended) ~config ~config_root ~emit id
+           | Ok (O.Terminal { O.phase = O.Queued | O.Calling _; _ }) ->
+               finish (Some (E.Awaiting_receipt ("named observation " ^ request_id ^ " has not finished"))))
       | E.Addon_act { authority = E.Operator_declared; run_id; installation_id; action_id; request_id; revision_digest } ->
           accept (Patchbay_addon_host.accept_act ~config ~emit
              { Patchbay_addon_driver.patch_id; cable_id; run_id; installation_id; action_id; request_id;
@@ -1326,9 +1379,9 @@ let rec offer_delivery ~config ~config_root ~emit id =
           (match receive_fusion ~config ~goal_inputs item ~preset ~revision_digest with
            | Ok status -> finish status | Error reason -> accept (Error reason))
 
-and offer_deliveries ~config ~config_root ~emit rows =
+and offer_deliveries ?(ended = []) ~config ~config_root ~emit rows =
   List.fold_left (fun result (item : Patchbay_engine.pending_delivery) ->
-      Result.bind result (fun () -> offer_delivery ~config ~config_root ~emit item.id)) (Ok ()) rows
+      Result.bind result (fun () -> offer_delivery ~ended ~config ~config_root ~emit item.id)) (Ok ()) rows
 
 (* ------------------------------------------------------------------------- *)
 (* Public routing entrypoints                                                *)

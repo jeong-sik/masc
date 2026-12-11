@@ -111,7 +111,11 @@ type delivery_target =
     }
   | Fusion of { authority : act_authority; preset : Patchbay_first_class.slug; revision_digest : string }
 
-type delivery_status = Ready | Receiver_refused of string | Awaiting_receipt of string
+type delivery_status =
+  | Ready
+  | Receiver_refused of string
+  | Awaiting_receipt of string
+  | Outcome_unknown of string
 
 type pending_delivery = {
   id : int;
@@ -606,6 +610,13 @@ let bind_refresh_instances st ~id instances =
       |> fun (st, rows) -> (st, List.rev rows)
   | Some { target = Keeper _ | Addon_act _ | Fusion _ | Addon_observation _; _ }, _
   | Some { target = Addon_refresh _; _ }, [] | None, _ -> st, []
+
+let reopen_refresh st ~id =
+  match find_delivery st id with
+  | Some ({ target = Addon_observation { run_id; installation_id; instance_id = _ }; _ } as row) ->
+      let row = { row with target = Addon_refresh { run_id; installation_id }; status = Ready } in
+      { st with deliveries = Delivery_map.add id row st.deliveries }
+  | Some { target = Keeper _ | Addon_refresh _ | Addon_act _ | Fusion _; _ } | None -> st
 
 let is_patch_stalled_fact = function
   | Patchbay_signal.Patch_stalled -> true
@@ -2522,6 +2533,7 @@ let status_json = function
   | Ready -> `Assoc [ "kind", `String "ready" ]
   | Receiver_refused detail -> `Assoc [ "kind", `String "receiver_refused"; "detail", `String detail ]
   | Awaiting_receipt detail -> `Assoc [ "kind", `String "awaiting_receipt"; "detail", `String detail ]
+  | Outcome_unknown detail -> `Assoc [ "kind", `String "outcome_unknown"; "detail", `String detail ]
 
 let delivery_json (item : pending_delivery) =
   let target =
@@ -2626,6 +2638,7 @@ let delivery_of_json index json =
     | "ready" -> let+ () = check_allowed_fields ~ctx ~allowed:[ "kind" ] fields in Ready
     | "receiver_refused" -> detail (fun s -> Receiver_refused s)
     | "awaiting_receipt" -> detail (fun s -> Awaiting_receipt s)
+    | "outcome_unknown" -> detail (fun s -> Outcome_unknown s)
     | _ -> Error (ctx ^ ": unknown delivery status " ^ kind)
   in
   { id; planned_at; primary; event; target; status }

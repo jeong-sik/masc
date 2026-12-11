@@ -1,5 +1,5 @@
 type queued =
-  { config : Workspace_utils_backend_setup.config
+  { publish : unit -> unit
   ; observation : Workspace_hooks.task_observation
   ; settle : unit Eio.Promise.u
       (** Resolved once the move is observed, or logged as not observed. *)
@@ -138,7 +138,7 @@ let empty_queue context (key, queue) =
     match next key queue with
     | None -> Emptied
     | Some item ->
-      (match (Atomic.get Workspace_hooks.observe_task_fn) item.config item.observation with
+      (match item.publish () with
        | () ->
          settle item;
          loop ()
@@ -222,7 +222,8 @@ let with_backlog_lock config commit =
   let record ~lock_name observation =
     let key = lock_name, task_id observation in
     let settled, settle = Eio.Promise.create () in
-    enqueue key { config; observation; settle };
+    let publish = Workspace_hooks.prepare_task_observation config observation in
+    enqueue key { publish; observation; settle };
     recorded := (key, settled) :: !recorded
   in
   (* Hands off the queues this commit starts emptying. [~wait] waits until

@@ -107,6 +107,14 @@ type task_observation =
 val observe_task_fn :
   (Workspace_utils_backend_setup.config -> task_observation -> unit) Atomic.t
 
+val prepare_task_publication_fn :
+  (Workspace_utils_backend_setup.config -> task_observation -> (unit -> unit)) Atomic.t
+(** Capture a committed observation in its originating invocation and commit order.
+    The returned function is run after the backlog lock is released. *)
+
+val prepare_task_observation :
+  Workspace_utils_backend_setup.config -> task_observation -> unit -> unit
+
 (** Called once for each Task a creation commits, after every lock the
     creation held is released: the backlog lock, and the Goal store's lock
     for a creation under a Goal. [created_by] is the creator the Task records

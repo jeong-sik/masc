@@ -844,23 +844,26 @@ type started_turn = {
   turn : Ids.Turn_ref.t;
   carried : carry_key list;
   admitted : Patchbay_signal.causal_root list;
+  active_cable : bool;
   committed : Patchbay_signal.causal_root list Atomic.t;
 }
 
-type turn_scope = { name : string; current : started_turn option Atomic.t }
+type turn_scope = { name : string; before_prompt : Patchbay_signal.causal_root list; current : started_turn option Atomic.t }
 let turn_scope_key : turn_scope Eio.Fiber.key = Eio.Fiber.create_key ()
 
-let with_turn_causality ~keeper_name f =
-  let scope = { name = keeper_name; current = Atomic.make None } in
+let with_invocation_roots ~keeper_name before_prompt f =
+  let scope = { name = keeper_name; before_prompt; current = Atomic.make None } in
   Eio.Fiber.with_binding turn_scope_key scope (fun () ->
     Fun.protect ~finally:(fun () -> Atomic.set scope.current None) f)
+
+let with_turn_causality ~keeper_name f = with_invocation_roots ~keeper_name [] f
 
 let scope_for keeper_name =
   match (try Eio.Fiber.get turn_scope_key with Effect.Unhandled _ -> None) with
   | Some scope when String.equal scope.name keeper_name -> Some scope
   | Some _ | None -> None
 
-let started_by_active_cable started = started.admitted <> []
+let started_by_active_cable started = started.active_cable
 
 let record_turn_progress started ~event_id ~revision_digest =
   let root = { Patchbay_signal.root_event_id = event_id; revision_digest; visits = [] } in
@@ -875,6 +878,21 @@ let record_committed_progress ~keeper_name ~event_id ~revision_digest =
   Option.iter (fun started -> record_turn_progress started ~event_id ~revision_digest)
     (Option.bind (scope_for keeper_name) (fun scope -> Atomic.get scope.current))
 
+let observe_board_creation row =
+  let author, event_id, content = match row with
+    | Board_dispatch.New_post p ->
+        Board.Agent_id.to_string p.author, Board.Post_id.to_string p.id,
+        (p.title :: p.body :: p.attachment_ids)
+    | Board_dispatch.New_comment c ->
+        Board.Agent_id.to_string c.author, Board.Comment_id.to_string c.id,
+        (Board.Post_id.to_string c.post_id :: c.content :: c.attachment_ids) in
+  match Option.bind (scope_for author) (fun scope -> Atomic.get scope.current) with
+  | None -> ()
+  | Some turn ->
+      let revision = `List (List.map (fun item -> `String item) content) in
+      record_turn_progress turn ~event_id
+        ~revision_digest:Agent_core_sha256.(digest_string (Yojson.Safe.to_string revision) |> to_hex)
+
 let turn_roots started =
   match Atomic.get started.committed with
   | [] -> started.admitted
@@ -885,13 +903,20 @@ let actor_roots actor =
   | Some scope -> Option.fold ~none:[] ~some:turn_roots (Atomic.get scope.current)
   | None -> []
 
-let admitted_schedule_roots ~keeper_name (selection : Keeper_event_queue_state.pending_selection) =
+let admitted_source ~keeper_name (selection : Keeper_event_queue_state.pending_selection) =
   let source = selection.source in
   match Keeper_event_queue.scheduled_wake source with
   | Some { patchbay = Some receipt; occurrence_id; _ }
       when String.equal source.post_id occurrence_id ->
-      Patchbay_engine.admitted_causes ~keeper_name ~active:true receipt
-  | Some _ | None -> []
+      true, Patchbay_engine.admitted_causes ~keeper_name ~active:true receipt
+  | Some _ | None ->
+      false, [ { Patchbay_signal.root_event_id = Keeper_reaction_ledger.stimulus_id_of_event_queue source;
+                 revision_digest = Keeper_event_queue_state.source_snapshot_ref source; visits = [] } ]
+
+let with_selected_turn_causality ~keeper_name selections f =
+  let roots = selections |> List.concat_map (fun selection -> snd (admitted_source ~keeper_name selection))
+      |> List.sort_uniq Stdlib.compare in
+  with_invocation_roots ~keeper_name roots f
 
 let carry_entry_key entry =
   match
@@ -966,9 +991,10 @@ let on_keeper_turn_started_with_sources ~(config : Workspace.config) ~keeper_nam
         [])
       (fun () -> pending_carry ~config ~keeper_name)
   in
-  let admitted = selections |> List.concat_map (admitted_schedule_roots ~keeper_name)
-      |> List.sort_uniq Stdlib.compare in
-  let started = { turn; carried = List.map fst lines; admitted; committed = Atomic.make [] } in
+  let inputs = List.map (admitted_source ~keeper_name) selections in
+  let admitted = inputs |> List.concat_map snd |> List.sort_uniq Stdlib.compare in
+  let active_cable = List.exists fst inputs in
+  let started = { turn; carried = List.map fst lines; admitted; active_cable; committed = Atomic.make [] } in
   Option.iter (fun scope -> Atomic.set scope.current (Some started)) (scope_for keeper_name);
   let block = match lines with
     | [] -> None
@@ -1233,8 +1259,8 @@ let rec offer_delivery ~config ~config_root ~emit id =
   | Some (item, observe) ->
       let patch_id = item.primary.ref_patch_id and cable_id = item.primary.ref_cable_id in
       match item.target with
-      | E.Keeper { name; wake; also_via; due_at } ->
-          let receipt = { E.primary = item.primary; also_via; event = item.event } in
+      | E.Keeper { name; wake; also_via; active_via; due_at } ->
+          let receipt = { E.primary = item.primary; also_via; active_via; event = item.event } in
           (match wake, due_at with
            | Patchbay_first_class.Wake_carry, None ->
                accept (persist_carry_receipt ~config_root ~now:item.planned_at ~keeper_name:name receipt)
@@ -1585,7 +1611,7 @@ let linked_goal_ids config ~task_id =
         task_id reason;
       []
 
-let observe_task_transition config
+let prepare_task_transition config
     (observation : Workspace_hooks.task_observation) =
   match observation with
   | Workspace_hooks.Task_moved { task_id; agent_name; action; to_status; _ }
@@ -1602,25 +1628,26 @@ let observe_task_transition config
         if String.equal (String.trim agent_name) "" then None
         else Some agent_name
       in
-      (match action, actor with
-       | (Masc_domain.Submit_for_verification | Done_action), Some keeper_name ->
-           record_committed_progress ~keeper_name ~event_id ~revision_digest
-       | (Claim | Start | Cancel | Release), _ | (Submit_for_verification | Done_action), None -> ());
-      Patchbay_producer.Task_moved
-        {
-          event_id;
-          task_id;
-          move = task_move_of_action action;
-          goal_ids = linked_goal_ids config ~task_id;
-          revision_digest;
-          actor;
-        }
-      |> Patchbay_producer.envelope
-      (* The owner is the one this move committed. A later move of the Task
-         may have changed the backlog before this one is observed. *)
-      |> emit_ordered ~label:"task_transition" ~config ~defer:false
-           ~owner:
-             (Owner_at_event (Masc_domain.task_performer_of_status to_status))
+      let committed = match action with
+        | Masc_domain.Submit_for_verification | Done_action ->
+            Option.iter (fun keeper_name ->
+                record_committed_progress ~keeper_name ~event_id ~revision_digest) actor;
+            [ { Patchbay_signal.root_event_id = event_id; revision_digest; visits = [] } ]
+        | Claim | Start | Cancel | Release -> actor_roots actor in
+      let envelope =
+        Patchbay_producer.envelope (Task_moved
+          { event_id; task_id; move = task_move_of_action action;
+            goal_ids = linked_goal_ids config ~task_id; revision_digest; actor }) in
+      let owner = Owner_at_event (Masc_domain.task_performer_of_status to_status) in
+      (* Commit order is established under the backlog lock. This write takes
+         only the engine file lock; reading rosters, routing and all receiver
+         calls belong to the returned post-lock publication. *)
+      let result = persist_source ~config ~owner { envelope with causes = committed } in
+      fun () ->
+        match result with
+        | Ok true -> drain_sources_report ~config
+        | Ok false -> ()
+        | Error error -> report_source_error ~label:"task_transition" (Error error)
 
 (* The revision tag of a Task's creation. No task action is named this
    ([Masc_domain.task_action_to_string]), so a creation's revision never
@@ -1788,8 +1815,14 @@ let recover_addon_acts ~(config : Workspace.config) =
   Patchbay_addon_host.recover ~config ~emit:(emit_for_addon_host ~config)
 
 let chain_task_transition prev config observation =
+  let publish = prepare_task_transition config observation in
   prev config observation;
-  observe_task_transition config observation
+  publish ()
+
+let chain_task_publication prev config observation =
+  let published = prev config observation in
+  let patchbay = prepare_task_transition config observation in
+  fun () -> published (); patchbay ()
 
 let chain_task_created prev config ~created_by ~task_id ~goal_id =
   prev config ~created_by ~task_id ~goal_id;
@@ -1803,10 +1836,11 @@ let chain_verification_verdict prev config ~task_id ~producer ~authority
 
 let install () =
   if Atomic.compare_and_set installed false true then begin
-    chain_atomic_hook Workspace_hooks.observe_task_fn chain_task_transition;
+    chain_atomic_hook Workspace_hooks.prepare_task_publication_fn chain_task_publication;
     chain_atomic_hook Workspace_hooks.observe_task_created_fn chain_task_created;
     chain_atomic_hook Workspace_hooks.verification_notify_verdict_fn
       chain_verification_verdict;
+    Board_dispatch.set_content_creation_observer observe_board_creation;
     Tool_dispatch.register_dispatch_observer observe_tool_dispatch;
     Lane_addon_runtime.install_action_settled_observer on_addon_action_settled;
     Lane_addon_runtime.install_observation_committed_observer
@@ -1820,7 +1854,9 @@ let on_keeper_turn_finished ~(config : Workspace.config) ~keeper_name ~started
      | Some active, Some sw ->
          let event_id = match started with Some s -> Ids.Turn_ref.to_string s.turn
            | None -> next_event_id ~prefix:"turn" in
-         let causes = Option.fold ~none:[] ~some:turn_roots started in
+         let causes = match started with
+           | Some turn -> turn_roots turn
+           | None -> Option.fold ~none:[] ~some:(fun scope -> scope.before_prompt) (scope_for keeper_name) in
          let envelope = Patchbay_producer.envelope (Keeper_turn_closed { event_id; keeper_name }) in
          Eio.Cancel.protect (fun () ->
            emit_ordered ~config:active ~label:"turn_closed" ~defer:true { envelope with causes });

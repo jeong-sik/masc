@@ -14,6 +14,7 @@ type observation = (t option, string) result
 
 type receipt = {
   measurement : t;
+  changed_content : bool;
   goal_at_recording : Goal_store.goal;
 }
 
@@ -217,6 +218,11 @@ let remove_goal config ~goal_id =
     if List.length remaining = List.length previous then Ok ()
     else write config remaining)
 
+let content_revision (item : t) =
+  let content = `List (List.map (fun s -> `String s)
+      [item.goal_id; item.criterion_revision; item.observed_value; item.evidence]) in
+  Agent_core_sha256.(digest_string (Yojson.Safe.to_string content) |> to_hex)
+
 let record config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor =
   let blank value = String.trim value = "" in
   let actor_name = match actor with
@@ -239,7 +245,7 @@ let record config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor 
        order. A crash between the two keeps the value without its row
        (stages RFC section 7.11). *)
     let effects _goal = function
-      | Ok (item : t) ->
+      | Ok ((item : t), _changed_content) ->
           [ Goal_event_row.Measured
               { measurement_id = item.id
               ; criterion_revision = item.criterion_revision
@@ -274,12 +280,15 @@ let record config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor 
                   let remaining =
                     List.filter (fun row -> not (String.equal row.goal_id goal_id)) previous
                   in
+                  let changed_content = match List.find_opt (fun row -> String.equal row.goal_id goal_id) previous with
+                    | None -> true
+                    | Some prior -> not (String.equal (content_revision prior) (content_revision item)) in
                   let* () = write config (item :: remaining) in
-                  Ok item
+                  Ok (item, changed_content)
                 in
                 Ok (goal, Result.map_error (fun detail -> Store_error detail) recorded)))
     with
-    | Ok (goal_at_recording, Ok measurement) ->
+    | Ok (goal_at_recording, Ok (measurement, changed_content)) ->
         (* The recording call moves the row to the ledger; the maintenance
            pass retries a move that failed. *)
         (match Goal_store.flush_pending_events config with
@@ -287,7 +296,7 @@ let record config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor 
          | Error detail ->
              Log.Misc.warn "goal_measurement: measured row retained for retry goal_id=%s detail=%s"
                goal_id detail);
-        Ok { measurement; goal_at_recording }
+        Ok { measurement; changed_content; goal_at_recording }
     | Ok (_, Error error) -> Error error
     | Error (Goal_store.Goal_not_found _) ->
         Error (Invalid_request "goal_measurement: Goal not found")

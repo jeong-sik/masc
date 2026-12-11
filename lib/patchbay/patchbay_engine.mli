@@ -36,6 +36,7 @@ type cable_ref = { ref_patch_id : string; ref_cable_id : string }
 type wake_receipt = {
   primary : cable_ref;
   also_via : cable_ref list;
+  active_via : cable_ref list;
   event : Patchbay_signal.trigger_envelope;
 }
 (** One event at one Keeper. [primary] delivered its strongest wake mode.
@@ -53,6 +54,7 @@ type keeper_wake = {
   patch_id : string;
   cable_id : string;
   also_via : cable_ref list;
+  active_via : cable_ref list;
 }
 
 val receipt_of_wake : keeper_wake -> wake_receipt
@@ -109,7 +111,7 @@ type dispatched_effect =
 type state
 
 type delivery_target =
-  | Keeper of { name : string; wake : Patchbay_first_class.wake_mode; also_via : cable_ref list; due_at : float option }
+  | Keeper of { name : string; wake : Patchbay_first_class.wake_mode; also_via : cable_ref list; active_via : cable_ref list; due_at : float option }
   | Addon_refresh of { run_id : string; installation_id : string }
   | Addon_observation of { run_id : string; installation_id : string; instance_id : string }
   | Addon_act of {

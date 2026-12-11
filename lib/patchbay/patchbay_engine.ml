@@ -25,6 +25,7 @@ type cable_ref = { ref_patch_id : string; ref_cable_id : string }
 type wake_receipt = {
   primary : cable_ref;
   also_via : cable_ref list;
+  active_via : cable_ref list;
   event : Patchbay_signal.trigger_envelope;
 }
 
@@ -35,13 +36,14 @@ type keeper_wake = {
   patch_id : string;
   cable_id : string;
   also_via : cable_ref list;
+  active_via : cable_ref list;
 }
 
 let cable_of_wake (wake : keeper_wake) =
   { ref_patch_id = wake.patch_id; ref_cable_id = wake.cable_id }
 
 let receipt_of_wake (wake : keeper_wake) =
-  { primary = cable_of_wake wake; also_via = wake.also_via; event = wake.envelope }
+  { primary = cable_of_wake wake; also_via = wake.also_via; active_via = wake.active_via; event = wake.envelope }
 
 let roots_of_event (event : Patchbay_signal.trigger_envelope) =
   match event.causes with
@@ -56,7 +58,7 @@ let admitted_causes ~keeper_name ~active (receipt : wake_receipt) =
     let visits = List.map (fun cable ->
         { Patchbay_signal.patch_id = cable.ref_patch_id;
           cable_id = cable.ref_cable_id; recipient = keeper_name })
-        (receipt.primary :: receipt.also_via) in
+        (receipt.primary :: receipt.active_via) in
     List.map (fun (root : Patchbay_signal.causal_root) ->
         { root with visits = List.sort_uniq Stdlib.compare (root.visits @ visits) }) roots
 
@@ -100,7 +102,7 @@ type dispatched_effect =
     }
 
 type delivery_target =
-  | Keeper of { name : string; wake : Patchbay_first_class.wake_mode; also_via : cable_ref list; due_at : float option }
+  | Keeper of { name : string; wake : Patchbay_first_class.wake_mode; also_via : cable_ref list; active_via : cable_ref list; due_at : float option }
   | Addon_refresh of { run_id : string; installation_id : string }
   | Addon_observation of { run_id : string; installation_id : string; instance_id : string }
   | Addon_act of {
@@ -316,7 +318,7 @@ let stage_deliveries ?goal_event ~now ~due_for st effects =
   let command = function
     | Wake_keeper wake ->
         make ~primary:(cable_of_wake wake) ~event:wake.envelope
-          (Keeper { name = wake.keeper_name; wake = wake.wake; also_via = wake.also_via; due_at = due_for wake })
+          (Keeper { name = wake.keeper_name; wake = wake.wake; also_via = wake.also_via; active_via = wake.active_via; due_at = due_for wake })
     | Trigger_addon_refresh r ->
         make ~primary:(cable r.patch_id r.cable_id) ~event:r.envelope
           (Addon_refresh { run_id = r.run_id; installation_id = r.installation_id })
@@ -472,6 +474,11 @@ let merge_wake_effects (effects : dispatched_effect list) =
                 in
                 { primary with
                   envelope;
+                  active_via =
+                    (match other.wake with
+                     | Patchbay_first_class.Wake_carry -> other.active_via
+                     | Wake_now | Wake_at_tick -> cable_of_wake other :: other.active_via)
+                    @ primary.active_via;
                   also_via =
                     cable_of_wake other
                     :: List.rev_append other.also_via primary.also_via }
@@ -492,7 +499,8 @@ let merge_wake_effects (effects : dispatched_effect list) =
                 List.sort_uniq compare_cable merged.also_via
                 |> List.filter (fun cable -> compare_cable primary cable <> 0)
               in
-              Wake_keeper { merged with also_via })
+              let active_via = List.filter (fun cable -> List.mem cable merged.active_via) also_via in
+              Wake_keeper { merged with also_via; active_via })
             (Hashtbl.find_opt wakes key)
       | ( Enqueued_group_inbox _
         | Emit_derived_trigger _
@@ -571,7 +579,7 @@ let dispatch_one_in_group st ~patch_id ~gid ~eligible
             envelope = env;
             patch_id;
             cable_id = cable.id;
-            also_via = [];
+            also_via = []; active_via = [];
           } )
   | [] ->
       let seq, st1 = alloc_seq st in
@@ -914,7 +922,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                           envelope = env;
                           patch_id = patch.id;
                           cable_id = cable.id;
-                          also_via = [];
+                          also_via = []; active_via = [];
                         };
                     ] ))
         | Patchbay_first_class.In_group_dispatch_one
@@ -974,7 +982,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                             envelope = env;
                             patch_id = patch.id;
                             cable_id = cable.id;
-                            also_via = [];
+                            also_via = []; active_via = [];
                           };
                       ] )
                 | Some _ | None ->
@@ -1010,7 +1018,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                               envelope = env;
                               patch_id = patch.id;
                               cable_id = cable.id;
-                              also_via = [];
+                              also_via = []; active_via = [];
                             })
                         eligible
                     in
@@ -1081,7 +1089,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                             envelope = env;
                             patch_id = patch.id;
                             cable_id = cable.id;
-                            also_via = [];
+                            also_via = []; active_via = [];
                           })
                       chosen
                   in
@@ -1427,7 +1435,7 @@ let drain_group_on_member_idle ~group_id ~keeper_name ?now_unix st =
             envelope = item.envelope;
             patch_id = item.patch_id;
             cable_id = item.cable_id;
-            also_via = [];
+            also_via = []; active_via = [];
           }
       in
       (st2, Some fx)
@@ -1893,14 +1901,28 @@ let cable_ref_of_yojson ~ctx json =
 let wake_cables_to_yojson (receipt : wake_receipt) =
   `List (List.map cable_ref_to_yojson (receipt.primary :: receipt.also_via))
 
+let active_via_fields = function
+  | [] -> []
+  | cables -> [ "active_via", `List (List.map cable_ref_to_yojson cables) ]
+
+let read_active_via ~ctx fields also_via =
+  match List.assoc_opt "active_via" fields with
+  | None -> Ok []
+  | Some raw ->
+      let* items = expect_json_list ~ctx:(ctx ^ ".active_via") raw in
+      let* cables = map_result_indexed (fun i -> cable_ref_of_yojson ~ctx:(Printf.sprintf "%s.active_via[%d]" ctx i)) items in
+      if List.for_all (fun c -> List.mem c also_via) cables &&
+         List.compare_lengths cables (List.sort_uniq compare_cable cables) = 0 then Ok cables
+      else Error (ctx ^ ": active_via must name unique secondary cables")
+
 let wake_receipt_to_yojson (receipt : wake_receipt) =
-  `Assoc [ "cables", wake_cables_to_yojson receipt;
-           "event", envelope_to_yojson receipt.event ]
+  `Assoc ([ "cables", wake_cables_to_yojson receipt;
+            "event", envelope_to_yojson receipt.event ] @ active_via_fields receipt.active_via)
 
 let wake_receipt_of_yojson json =
   let ctx = "patchbay wake receipt" in
   let* fields = expect_json_assoc ~ctx json in
-  let* () = check_allowed_fields ~ctx ~allowed:[ "cables"; "event" ] fields in
+  let* () = check_allowed_fields ~ctx ~allowed:[ "cables"; "active_via"; "event" ] fields in
   let* rows = require_list ~ctx fields "cables" in
   let* cables =
     map_result_indexed
@@ -1914,7 +1936,7 @@ let wake_receipt_of_yojson json =
   | primary :: also_via ->
       if List.compare_lengths cables (List.sort_uniq compare_cable cables) <> 0 then
         Error (ctx ^ " repeats a cable")
-      else Ok { primary; also_via; event }
+      else let+ active_via = read_active_via ~ctx fields also_via in { primary; also_via; active_via; event }
 
 let inbox_item_to_yojson (item : group_inbox_item) : Yojson.Safe.t =
   `Assoc
@@ -2164,11 +2186,11 @@ let status_json = function
 let delivery_json (item : pending_delivery) =
   let target =
     match item.target with
-    | Keeper { name; wake; also_via; due_at } ->
+    | Keeper { name; wake; also_via; active_via; due_at } ->
         [ "kind", `String "keeper"; "name", `String name;
           "wake", `String (Patchbay_first_class.wake_mode_to_string wake);
           "also_via", `List (List.map cable_ref_to_yojson also_via);
-          "due_at", Option.fold ~none:`Null ~some:(fun t -> `Float t) due_at ]
+          "due_at", Option.fold ~none:`Null ~some:(fun t -> `Float t) due_at ] @ active_via_fields active_via
     | Addon_refresh { run_id; installation_id } ->
         [ "kind", `String "addon_refresh"; "run_id", `String run_id; "installation_id", `String installation_id ]
     | Addon_observation { run_id; installation_id; instance_id } ->
@@ -2209,19 +2231,20 @@ let delivery_of_json index json =
     let* kind = text "kind" in
     match kind with
     | "keeper" ->
-        let* () = exact [ "name"; "wake"; "due_at"; "also_via" ] in
+        let* () = exact [ "name"; "wake"; "due_at"; "also_via"; "active_via" ] in
         let* name = text "name" in
         let* wake = text "wake" in
         let* wake = Option.to_result ~none:(ctx ^ ": unknown wake mode") (Patchbay_first_class.wake_mode_of_string wake) in
         let* raw = require_list ~ctx t "also_via" in
         let* also_via = map_result_indexed (fun n -> cable_ref_of_yojson ~ctx:(Printf.sprintf "%s.also_via[%d]" ctx n)) raw in
+        let* active_via = read_active_via ~ctx t also_via in
         let cables = primary :: also_via in
         let* () = if List.compare_lengths cables (List.sort_uniq compare_cable cables) = 0 then Ok ()
           else Error (ctx ^ ": repeated cable") in
         let* due_at = require_float_opt ~ctx t "due_at" in
         (match wake, due_at with
-         | Patchbay_first_class.Wake_carry, None -> Ok (Keeper { name; wake; also_via; due_at })
-         | (Wake_now | Wake_at_tick), Some t when Float.is_finite t -> Ok (Keeper { name; wake; also_via; due_at })
+         | Patchbay_first_class.Wake_carry, None -> Ok (Keeper { name; wake; also_via; active_via; due_at })
+         | (Wake_now | Wake_at_tick), Some t when Float.is_finite t -> Ok (Keeper { name; wake; also_via; active_via; due_at })
          | (Wake_now | Wake_at_tick | Wake_carry), _ -> Error (ctx ^ ": due_at does not match the wake mode"))
     | "addon_refresh" ->
         let* () = exact [ "run_id"; "installation_id" ] in

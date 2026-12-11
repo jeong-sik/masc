@@ -115,8 +115,8 @@ val chain_task_transition :
   Workspace.config ->
   Workspace_hooks.task_observation ->
   unit
-(** [chain_task_transition prev] is the Task observer {!install} puts in
-    place of [prev]: it runs [prev], then routes the move. A cable into a
+(** [chain_task_transition prev] observes a committed move, runs [prev], then
+    offers its durable routing obligations. A cable into a
     group's [route_owner] jack goes to the performer the move's [to_status]
     names, not to the one the backlog names when the move is observed. *)
 
@@ -136,8 +136,7 @@ val chain_task_created :
 
 val install : unit -> unit
 (** Idempotently chain workspace lifecycle hooks
-    ({!Workspace_hooks.observe_task_fn} with
-    {!chain_task_transition}, {!Workspace_hooks.observe_task_created_fn} with
+    ({!Workspace_hooks.prepare_task_publication_fn}, {!Workspace_hooks.observe_task_created_fn} with
     {!chain_task_created},
     {!Workspace_hooks.verification_notify_verdict_fn}) preserving any previously
     installed hooks first, register the {!Tool_dispatch} dispatch observer, and
@@ -169,6 +168,10 @@ type started_turn
 
 val with_turn_causality : keeper_name:string -> (unit -> 'a) -> 'a
 (** Bind the concrete invocation across prompt construction and tool dispatch. *)
+
+val with_selected_turn_causality :
+  keeper_name:string -> Keeper_event_queue_state.pending_selection list -> (unit -> 'a) -> 'a
+(** Preserve actual dispatch intake even if the turn fails before its first prompt. *)
 
 val started_by_active_cable : started_turn -> bool
 val record_turn_progress : started_turn -> event_id:string -> revision_digest:string -> unit
@@ -208,12 +211,11 @@ val on_keeper_turn_finished :
     with its config, what {!on_keeper_turn_started} returned for it ([None]
     when it ended before building its first request) and its outcome.
 
-    When {!install} has run and an Eio root switch is live, first forks a
-    fiber that yields, emits [Turn_closed] and calls {!on_keeper_idle} with
-    the registered config of [config]'s workspace. The [Turn_closed] event's
-    id is the turn's ref when [started] is [Some], and a minted one
-    otherwise. That part is skipped when
-    uninstalled, shutting down, or the workspace is not the registered one.
+    With an installed workspace and a live root switch, the caller first
+    persists [Turn_closed] with the causal revision observed at close. Source
+    routing, delivery and group-idle inspection run on the root switch. The
+    turn ref identifies a started turn. A turn ending before prompt
+    construction receives an independent event identity.
 
     Then, on the calling fiber, marks the receipts [started] names consumed
     when [outcome] is [Some Turn_substantive]. Any other outcome, or none,

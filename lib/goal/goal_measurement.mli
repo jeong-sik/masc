@@ -26,6 +26,7 @@ type observation = (t option, string) result
 
 type receipt = private {
   measurement : t;
+  changed_content : bool;
   goal_at_recording : Goal_store.goal;
 }
 (** The observation and immutable Goal returned by the same locked
@@ -74,6 +75,9 @@ val projection :
   (t list, string) result -> Goal_store.goal -> Yojson.Safe.t
 (** Observe a Goal and serialize that observation with
     {!observation_to_yojson}; the wire states and fields are unchanged. *)
+
+val content_revision : t -> string
+(** Digest of the Goal, criterion revision, observed value and evidence. *)
 
 val record :
   Workspace_utils.config ->

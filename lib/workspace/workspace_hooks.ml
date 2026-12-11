@@ -140,6 +140,16 @@ let observe_task_fn
   : (Workspace_utils_backend_setup.config -> task_observation -> unit) Atomic.t
   = Atomic.make (fun _config _observation -> ())
 
+let prepare_task_publication_fn
+  : (Workspace_utils_backend_setup.config -> task_observation -> (unit -> unit)) Atomic.t =
+  Atomic.make (fun _ _ () -> ())
+
+let prepare_task_observation config observation =
+  let publish = (Atomic.get prepare_task_publication_fn) config observation in
+  fun () ->
+    publish ();
+    (Atomic.get observe_task_fn) config observation
+
 (** Called once for each Task a creation commits, after every lock the
     creation held is released. [created_by] is the creator the Task records
     and [goal_id] the Goal it was linked to. *)

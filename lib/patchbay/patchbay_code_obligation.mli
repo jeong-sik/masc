@@ -1,6 +1,6 @@
-(** Durable source evidence for a turn whose code output could not yet be
+(** Durable source evidence for a source fact whose code output could not yet be
     decided. No credentials, executable callbacks or provider poll cache live
-    here. The engine persists this alongside the immutable pending closure. *)
+    here. The engine persists this alongside the immutable pending source fact. *)
 type scope = Host | Native_clients | Endpoint of string [@@deriving yojson]
 type checkout = {
   path : string; common_dir : string; branch : string; head : string; tree : string;

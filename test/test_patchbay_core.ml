@@ -2875,6 +2875,7 @@ wake = "now"
         ("routed_task_sequence", `Int 0);
         ("last_task_input", `Null);
         ("pending_sources", `List []);
+        ("code_sources", `List []);
         ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
         ("join_arrivals", `List []);
@@ -2914,6 +2915,7 @@ wake = "now"
         ("routed_task_sequence", `Int 0);
         ("last_task_input", `Null);
         ("pending_sources", `List []);
+        ("code_sources", `List []);
         ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
         ("join_arrivals", `List []);
@@ -3564,6 +3566,7 @@ wake = "now"
         ("routed_task_sequence", `Int 0);
         ("last_task_input", `Null);
         ("pending_sources", `List []);
+        ("code_sources", `List []);
         ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
         ("join_arrivals", `List []);
@@ -3586,6 +3589,7 @@ wake = "now"
         ("routed_task_sequence", `Int 0);
         ("last_task_input", `Null);
         ("pending_sources", `List []);
+        ("code_sources", `List []);
         ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
         ("join_arrivals", `List []);
@@ -3759,6 +3763,7 @@ wake = "now"
         ("routed_task_sequence", `Int 0);
         ("last_task_input", `Null);
         ("pending_sources", `List []);
+        ("code_sources", `List []);
         ("pending_deliveries", `List []);
         ("next_seq", `Int 2);
         ("join_arrivals", `List []);

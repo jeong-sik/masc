@@ -344,7 +344,7 @@ let projection_source_changed config =
   Goal_projection_generation.advance ();
   notify_projection_change config
 
-let write_state_with_effect ~projection_effect config state =
+let write_state_with_effect ?(after_primary_commit=Fun.id) ~projection_effect config state =
   ensure_dirs config;
   let path = goals_path config in
   clear_goals_cache_for path;
@@ -353,6 +353,7 @@ let write_state_with_effect ~projection_effect config state =
      to that same authority through the shared encoder and atomic writer. *)
   let* () = Workspace_utils.write_json_local path json in
   Goal_projection_generation.advance ();
+  after_primary_commit ();
   (match projection_effect with
    | Projection_changed -> notify_projection_change config
    | Projection_unchanged -> ());
@@ -553,7 +554,7 @@ let pending_rows ~previous (updated : goal) ~revision ~now rows =
   in
   encode [] rows
 
-let transact_goal_with_input_state ?effects config ~goal_id f =
+let transact_goal_with_input_state ?effects ?on_primary_commit config ~goal_id f =
   Workspace_utils.with_file_lock config (goals_path config) (fun () ->
       let loaded : (goal * state, write_error) result =
         match load_source config with
@@ -590,12 +591,13 @@ let transact_goal_with_input_state ?effects config ~goal_id f =
             let projection_effect =
               if changed || List.exists (fun (event : pending_event) -> event.kind = Measured) events
               then Projection_changed else Projection_unchanged in
-            (match write_state_with_effect ~projection_effect config next with
+            let after_primary_commit () = Option.iter (fun notify -> notify updated result) on_primary_commit in
+            (match write_state_with_effect ~after_primary_commit ~projection_effect config next with
              | Ok () -> Ok (updated, result)
              | Error detail -> Error (Persist_failed detail)))
 
-let transact_goal ?effects config ~goal_id f =
-  transact_goal_with_input_state ?effects config ~goal_id (fun _ goal -> f goal)
+let transact_goal ?effects ?on_primary_commit config ~goal_id f =
+  transact_goal_with_input_state ?effects ?on_primary_commit config ~goal_id (fun _ goal -> f goal)
 
 let delete_goal config ~goal_id : (delete_goal_outcome, delete_goal_error) result =
   Workspace_utils.with_file_lock config (goals_path config)

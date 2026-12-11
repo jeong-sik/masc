@@ -118,7 +118,7 @@ let content_revision (item : t) =
   Goal_event_row.measurement_content_revision ~goal_id:item.goal_id ~criterion_revision:item.criterion_revision
     ~observed_value:item.observed_value ~evidence:item.evidence
 
-let record config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor =
+let record ?observe_commit config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor =
   let blank value = String.trim value = "" in
   let actor_name = Goal_event_row.caller_id actor in
   if blank goal_id || blank criterion_revision || blank observed_value
@@ -148,8 +148,12 @@ let record config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor 
               } ]
       | Error (_ : error) -> []
     in
+    let on_primary_commit goal_at_recording = function
+      | Ok (measurement, changed_content) ->
+          Option.iter (fun notify -> notify { measurement; changed_content; goal_at_recording }) observe_commit
+      | Error (_ : error) -> () in
     match
-      Goal_store.transact_goal_with_input_state ~effects config ~goal_id (fun state goal ->
+      Goal_store.transact_goal_with_input_state ~effects ~on_primary_commit config ~goal_id (fun state goal ->
         if not (String.equal goal.criterion_revision criterion_revision) then
           Ok (goal, Error (Conflict "goal_measurement: success criterion changed"))
         else
@@ -180,7 +184,7 @@ let record config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor 
              | Goal_store.Rejected _ | Goal_store.Persist_failed _) as error) ->
         Error (Store_error (Goal_store.write_error_to_string error))
 
-let record_json config ~actor json =
+let record_json ?observe_commit config ~actor json =
   let decode =
     let* json =
     fields "goal_measurement.request"
@@ -195,4 +199,4 @@ let record_json config ~actor json =
   match decode with
   | Error detail -> Error (Invalid_request detail)
   | Ok (goal_id, criterion_revision, observed_value, evidence) ->
-      record config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor
+      record ?observe_commit config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor

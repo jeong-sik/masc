@@ -513,7 +513,7 @@ let test_a_refused_measured_row_waits_for_the_next_maintenance_pass () = with_wo
    unwinds the writer's locks; fresh processes read and retry the state it left. *)
 type cut = After_measurement_commit | After_ledger_append
 
-let interrupt_measurement config ~goal_id ~value cut =
+let interrupt_measurement ?observe_commit config ~goal_id ~value cut =
   let original = Atomic.get Workspace_hooks.on_goal_projection_mutation_fn in
   let appended = ref false in
   let unsubscribe = Goal_event_observation.subscribe (fun ~base_path ->
@@ -528,7 +528,7 @@ let interrupt_measurement config ~goal_id ~value cut =
          && (match cut with After_measurement_commit -> true | After_ledger_append -> !appended)
       then (interrupted := true; raise (Eio.Cancel.Cancelled Exit)));
     let current = goal config goal_id in
-    (match Goal_measurement.record config ~goal_id ~criterion_revision:current.criterion_revision
+    (match Goal_measurement.record ?observe_commit config ~goal_id ~criterion_revision:current.criterion_revision
        ~observed_value:value ~evidence:"note:observed at source" ~actor:(Keeper "observer") with
      | exception Eio.Cancel.Cancelled Exit -> ()
      | Ok _ -> fail "the writer returned past the requested boundary"
@@ -544,9 +544,14 @@ let read_latest config goal_id =
 let test_same_observation_while_previous_intent_is_pending () = with_workspace (fun config ->
   let goal_id = create config (Person_client "planner") "Compare committed evidence" in
   let criterion_revision = (goal config goal_id).criterion_revision in
-  interrupt_measurement config ~goal_id ~value:"first reading" After_measurement_commit;
+  let captured = ref None in
+  interrupt_measurement ~observe_commit:(fun r -> captured := Some r) config ~goal_id ~value:"first reading" After_measurement_commit;
   let pending = pending_events config in
   check int "the earlier measurement is still pending" 1 (List.length pending);
+  let captured = Option.get !captured in
+  check string "the originating turn received the committed row before cancellation"
+    (List.hd pending).Goal_store.event_id captured.measurement.id;
+  check bool "the interrupted first observation had new content" true captured.changed_content;
   let record observed_value =
     match Goal_measurement.record config ~goal_id ~criterion_revision ~observed_value
       ~evidence:"note:observed at source" ~actor:(Goal_event_row.Keeper "observer") with

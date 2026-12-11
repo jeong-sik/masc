@@ -10,10 +10,10 @@ const QUESTIONS: readonly DockQuestion[] = [
   {
     kind: 'select',
     fieldId: 'in_port',
-    prompt: '받는 포트',
+    prompt: '받음 잭 선택',
     required: true,
     options: [
-      { key: 'dispatch_one', label: '빈 담당 1명' },
+      { key: 'dispatch_one', label: '쉬는 Keeper 1명' },
       { key: 'broadcast', label: '그룹 전체' },
     ],
     defaultKey: 'dispatch_one',
@@ -82,9 +82,9 @@ describe('PatchbayDockQuestions', () => {
     const select: DockQuestion = {
       kind: 'select',
       fieldId: 'pick',
-      prompt: '받는 포트',
+      prompt: '받음 잭 선택',
       required: true,
-      options: [{ key: 'dispatch_one', label: '빈 담당 1명' }],
+      options: [{ key: 'dispatch_one', label: '쉬는 Keeper 1명' }],
       defaultKey: 'dispatch_one',
     }
     await show({ questions: [select], onSubmit })

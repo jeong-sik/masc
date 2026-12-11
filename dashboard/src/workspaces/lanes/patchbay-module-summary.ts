@@ -2,7 +2,7 @@
  * The small card a rack module opens on hover or keyboard focus: what it sends out, where its
  * cables go in this patch, and what comes in.
  *
- * The card lists the jacks the module card builds, the ones folded behind 「+N 포트」 too, the jacks
+ * The card lists the jacks the module card builds, the ones folded behind 「+N 잭」 too, the jacks
  * with cables first. Past `SUMMARY_LINES_SHOWN` lines under a heading it counts the rest.
  * Whether a jack can ring comes from the out jacks the server offers for that module; the state
  * word of a cable comes from the drawn state the overlay and the flow chips read, through

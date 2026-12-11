@@ -175,7 +175,7 @@ describe('lane cable band: what a lane card says about the patchbay', () => {
     const incoming = view.getByTestId('lane-cable-lane:keeper:maker-cycle/to-makers')
     expect(incoming.getAttribute('data-effect')).toBe('wakes')
     expect(incoming.querySelector('.ln-cable-dir')?.textContent).toBe('깨움')
-    expect(incoming.textContent).toContain('작업 생성 → makers (빈 담당 1명)')
+    expect(incoming.textContent).toContain('작업 생성 → makers (쉬는 Keeper 1명)')
     expect(incoming.textContent).toContain('울림 · task-001')
 
     const outgoing = view.getByTestId('lane-cable-lane:keeper:maker-cycle/to-reviewers')
@@ -187,7 +187,7 @@ describe('lane cable band: what a lane card says about the patchbay', () => {
     // server cannot ring says so instead of "never fired".
     const fromGoal = view.getByTestId('lane-cable-lane:keeper:maker-cycle/goal-to-makers')
     expect(fromGoal.getAttribute('data-direction')).toBe('in')
-    expect(fromGoal.textContent).toContain('goal:g-1.out.executing → makers (빈 담당 1명)')
+    expect(fromGoal.textContent).toContain('goal:g-1.out.executing → makers (쉬는 Keeper 1명)')
     expect(fromGoal.querySelector('.ln-cable-last')?.textContent?.trim()).toBe('이 잭은 지금 울릴 수 없어요')
     expect(fromGoal.getAttribute('data-silent')).toBe('true')
 
@@ -267,10 +267,10 @@ describe('lane cable band: a cable that starts at a Goal', () => {
       onJumpToLane,
     })))
     const row = container.querySelector('[data-testid="lane-cable-lane:keeper:maker-goal-wake/from-goal"]')
-    expect(row?.querySelector('.ln-cable-flow-text')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('목표 출시 준비 · 확인 대기 → makers (빈 담당 1명)')
+    expect(row?.querySelector('.ln-cable-flow-text')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('목표 출시 준비 · 확인 대기 → makers (쉬는 Keeper 1명)')
     // The title can be cut in the row, and two Goals can share one: the hover says it whole with the id.
     expect(row?.querySelector('.ln-cable-goal')?.getAttribute('title')).toBe('출시 준비 · g-1')
-    expect(row?.querySelector('.ln-cable-flow')?.getAttribute('aria-label')).toContain('목표 「출시 준비」 · 확인 대기 → makers (빈 담당 1명)')
+    expect(row?.querySelector('.ln-cable-flow')?.getAttribute('aria-label')).toContain('목표 「출시 준비」 · 확인 대기 → makers (쉬는 Keeper 1명)')
     fireEvent.click(row?.querySelector('.ln-peer-jump') as HTMLButtonElement)
     expect(onJumpToLane).toHaveBeenCalledWith('lane:goal:g-1')
   })

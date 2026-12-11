@@ -1071,7 +1071,7 @@ export const defaultPatchbayTransport: PatchbayTransport = {
       case 'KeeperGroupNotFound':
         return ok({ kind: 'group_not_found', reason: `그룹을 찾을 수 없습니다: ${payload.id}` })
       case 'KeeperProfileNotFound':
-        return ok({ kind: 'keeper_not_found', reason: `키퍼를 찾을 수 없습니다: ${payload.keeperName}` })
+        return ok({ kind: 'keeper_not_found', reason: `Keeper를 찾을 수 없습니다: ${payload.keeperName}` })
       case 'KeeperGroupValidationFailure':
         return ok({ kind: 'validation_failure', reason: payload.reason })
       default:

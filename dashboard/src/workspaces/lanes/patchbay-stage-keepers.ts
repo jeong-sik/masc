@@ -108,7 +108,7 @@ export function StageCardMembers(props: {
   return html`
     <div className="pb-stage-members" aria-label=${`${props.title} 구성원`}>
       ${group.members.length === 0
-        ? html`<span className="pb-empty-note">배정된 담당자 없음</span>`
+        ? html`<span className="pb-empty-note">배정된 Keeper 없음</span>`
         : group.members.map((member) => {
             const key = roster.memberKeyOf(group, member)
             return html`

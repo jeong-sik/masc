@@ -4,10 +4,10 @@
  * - Strictly `<= 2` compact header bars (Bar 1 controls + metrics + 4-state legend;
  *   Bar 2 single-row flow chips swapping in-place to Cable / Hook / Armed inspector).
  * - Zero raw code DSL inputs (structured Korean dropdown builders for Gate, Filter, Hook).
- * - Honest 4-state temporal signal flow (`지금 흐름`, `통과 이력`, `첫 신호 대기`, `차단 / 정체`).
+ * - Honest 4-state temporal signal flow (`지금 통과 중`, `통과 이력`, `첫 신호 대기`, `차단 / 정체`).
  * - Distinct A2 receptor (`↓ 받음`) vs emitter (`↑ 내보냄`) sockets + unified bidirectional
  *   Plugin cards (zero duplicate cards, zero cable-over-text overlap inside central corridor).
- * - Inline `[[inserts]]` hook pills on owning Group/Tool cards + 1-line Korean Hook Builder.
+ * - Inline `[[inserts]]` hook pills on owning Group/Tool cards.
  * - 1-step Preset Keeper Role Assignment Sheet (`saveKeeperGroup -> setKeeperGroup -> savePatch`).
  */
 
@@ -77,6 +77,8 @@ import {
   HOOK_POINT_OPTIONS,
   humanFilterLabel,
   humanGateLabel,
+  APPROVAL_CLEAR_LABEL,
+  GROUP_HAS_IDLE_LABEL,
   humanHookPointLabel,
   humanHookScopeLabel,
   moduleAddrKey,
@@ -199,16 +201,16 @@ const FILTER_KIND_OPTIONS: readonly { readonly kind: Exclude<ParsedFilterKind, '
 
 const GATE_KIND_OPTIONS: readonly { readonly kind: Exclude<ParsedGateKind, 'custom'>; readonly label: string }[] = [
   { kind: 'always_open', label: '항상 통과' },
-  { kind: 'group_has_idle', label: '그룹에 빈 담당자 있을 때' },
-  { kind: 'approval_clear', label: '승인 대기 없을 때' },
+  { kind: 'group_has_idle', label: GROUP_HAS_IDLE_LABEL },
+  { kind: 'approval_clear', label: APPROVAL_CLEAR_LABEL },
   { kind: 'goal_phase', label: '목표 단계 일치' },
   { kind: 'always_closed', label: '항상 차단' },
 ]
 
 const CABLE_GATE_KIND_OPTIONS: readonly { readonly kind: Exclude<ParsedGateKind, 'custom'>; readonly label: string }[] = [
   { kind: 'always_open', label: '조건 없음' },
-  { kind: 'group_has_idle', label: '그룹 빈 담당자' },
-  { kind: 'approval_clear', label: '승인 대기 없음' },
+  { kind: 'group_has_idle', label: GROUP_HAS_IDLE_LABEL },
+  { kind: 'approval_clear', label: APPROVAL_CLEAR_LABEL },
   { kind: 'goal_phase', label: '목표 단계 일치' },
   { kind: 'always_closed', label: '항상 차단' },
 ]
@@ -280,14 +282,6 @@ interface BayPort {
   readonly dir: 'in' | 'out'
 }
 
-export interface HookDraft {
-  readonly scope: string
-  readonly pointKind: Exclude<HookPointKind, 'custom'>
-  readonly pointTool: string
-  readonly addon: string
-  readonly gate: string | null
-}
-
 function epochSecNow(): number {
   return Math.floor(Date.now() / 1000)
 }
@@ -328,7 +322,7 @@ export const HOOKS_BLOCK_SAVE_OPERATOR_MESSAGE =
   '중간 훅은 아직 실행되지 않아 이 패치를 저장할 수 없습니다. 운영자가 훅을 지운 뒤에 저장할 수 있습니다.'
 
 /**
- * The scopes the hook builder offers. The server parses an insert scope as `all`, `group:<id>` or
+ * The scopes a saved hook's scope select offers. The server parses an insert scope as `all`, `group:<id>` or
  * `keeper:<name>` and refuses anything else, so a hook is aimed at one tool through its point
  * (`before_tool:<tool>`), never through its scope.
  */
@@ -339,42 +333,6 @@ export function hookScopeOptionsFor(
     { value: 'all', label: '전체 워크스페이스' },
     ...groups.map((g) => ({ value: `group:${g.id}`, label: `그룹 · ${g.name || g.id}` })),
   ]
-}
-
-/** The builder opens aimed at the first team, before every tool, with the approval gate chosen. */
-export function initialHookDraft(groups: readonly Pick<PatchbayGroup, 'id'>[]): HookDraft {
-  return {
-    scope: groups[0] ? `group:${groups[0].id}` : 'all',
-    pointKind: 'before_tool',
-    pointTool: '*',
-    addon: '',
-    gate: 'approval_clear',
-  }
-}
-
-/**
- * The insert a builder draft makes. A hook with neither a plugin nor a gate does nothing, so the
- * draft is refused here instead of becoming TOML the server refuses.
- */
-export function insertFromHookDraft(
-  draft: HookDraft,
-  takenIds: readonly string[],
-): { readonly ok: true; readonly insert: PatchbayInsert } | { readonly ok: false; readonly message: string } {
-  const addon = draft.addon.trim() ? draft.addon.trim() : null
-  const gate = draft.gate && draft.gate.trim() ? draft.gate.trim() : null
-  if (addon === null && gate === null) {
-    return { ok: false, message: '중간 훅은 Add-on 도구 또는 통과 조건 중 하나 이상을 지정해야 합니다' }
-  }
-  return {
-    ok: true,
-    insert: {
-      id: nextUniqueSlug('hook', takenIds),
-      scope: draft.scope || 'all',
-      point: encodeHookPoint({ kind: draft.pointKind, toolName: draft.pointTool, raw: '' }),
-      addon,
-      gate,
-    },
-  }
 }
 
 function circledIndex(index: number): string {
@@ -389,35 +347,9 @@ function formatSlugTitle(slug: string): string {
     .join(' ')
 }
 
-function formatUtilityTitle(util: PatchbayUtility, allUtilities: readonly PatchbayUtility[]): string {
-  switch (util.id) {
-    case 'release-join':
-      return '릴리스 합류 대기'
-    case 'ship-join':
-      return '배포 합류 대기'
-    case 'press-join':
-      return '출고 합류 대기'
-    case 'stem-join':
-      return '스템 합류 대기'
-    case 'review-gate':
-      return '리뷰 통과 조건'
-    case 'deploy-vca':
-      return '배포 통과 조건'
-    case 'print-gate':
-      return '인쇄 통과 조건'
-    case 'verdict-switch':
-    case 'verdict-mux':
-      return '판정 분기'
-    case 'master-sw':
-      return '마스터 판정 분기'
-    default: {
-      const sameKind = allUtilities.filter((u) => u.kind === util.kind)
-      const base = utilityKindLabel(util.kind)
-      if (sameKind.length <= 1) return base
-      const pos = sameKind.findIndex((u) => u.id === util.id) + 1
-      return `${base} ${pos}`
-    }
-  }
+/** The button that opens or folds the jacks a card keeps behind it. */
+function foldLabel(expanded: boolean, hidden: number): string {
+  return expanded ? '접기' : `+${hidden} 잭`
 }
 
 function formatToolShortName(toolName: string): string {
@@ -632,7 +564,7 @@ const KEEPER_WITHOUT_PROFILE_NOTE = '설정 파일이 없어 그룹에 넣을 �
 function formatPartialAppliedSuffix(createdCount: number, assignedCount: number): string {
   const parts: string[] = []
   if (createdCount > 0) parts.push(`그룹 생성 ${createdCount}개`)
-  if (assignedCount > 0) parts.push(`키퍼 배정 ${assignedCount}명`)
+  if (assignedCount > 0) parts.push(`Keeper 배정 ${assignedCount}명`)
   return parts.length > 0 ? ` — 이미 반영됨: ${parts.join(', ')}` : ''
 }
 
@@ -807,14 +739,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const [newGroupName, setNewGroupName] = useState('')
   const [newGroupGoals, setNewGroupGoals] = useState('')
 
-  const [creatingHook, setCreatingHook] = useState(false)
-  const [hookDraft, setHookDraft] = useState<HookDraft>({
-    scope: 'all',
-    pointKind: 'before_tool',
-    pointTool: '*',
-    addon: '',
-    gate: 'approval_clear',
-  })
   const [selectedInsertId, setSelectedInsertId] = useState<string | null>(null)
 
   const [focusedGoalId, setFocusedGoalId] = useState<string | null>(null)
@@ -887,7 +811,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setPointer(null)
     setCreatingPatch(false)
     setCreatingGroup(false)
-    setCreatingHook(false)
     setPendingMove(null)
     setRenaming(null)
   }, [])
@@ -1116,8 +1039,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
         setOpenKeeperKey(null)
       } else if (selectedInsertId !== null) {
         setSelectedInsertId(null)
-      } else if (creatingHook) {
-        setCreatingHook(false)
       } else if (selectedCableId !== null || pinnedFlowId !== null) {
         setSelectedCableId(null)
         setPinnedFlowId(null)
@@ -1144,7 +1065,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
     armedOutJack,
     confirmDelete,
     selectedInsertId,
-    creatingHook,
     selectedCableId,
     pinnedFlowId,
     renaming,
@@ -1875,10 +1795,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
         for (let i = 0; i < toAssign.length; i += 1) {
           const [keeperName, groupId] = toAssign[i]!
           if (transport.setKeeperGroup === undefined) {
-            failPresetApply('키퍼 배정 API가 준비되지 않았습니다')
+            failPresetApply('Keeper 배정 API가 준비되지 않았습니다')
             return
           }
-          setPresetProgress(`키퍼 배정 중 (${i + 1}/${toAssign.length})…`)
+          setPresetProgress(`Keeper 배정 중 (${i + 1}/${toAssign.length})…`)
           const aRes = await transport.setKeeperGroup(keeperName, groupId)
           if (!mountedRef.current) return
           if (!aRes.ok) {
@@ -2310,7 +2230,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
         pushShellToast(`그룹 삭제됨: ${groupId}`, 'success')
         return
       case 'group_has_members':
-        setOpError(`소속 키퍼가 남아 있습니다: ${res.value.members.join(', ')}`)
+        setOpError(`소속 Keeper가 남아 있습니다: ${res.value.members.join(', ')}`)
         return
       case 'not_found':
         setOpError(`찾을 수 없음: ${res.value.id}`)
@@ -2400,35 +2320,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
     }))
   }
 
-  const openHookBuilder = () => {
-    setOpenPopover(null)
-    if (!props.isAdmin || draft === null) {
-      setOpError('중간 훅 추가는 운영자 전용 기능입니다')
-      return
-    }
-    clearBar2Modes()
-    setHookDraft(initialHookDraft(groups))
-    setCreatingHook(true)
-  }
-
-  const handleAddHook = (event: SyntheticEvent) => {
-    event.preventDefault()
-    if (!props.isAdmin || draft === null) return
-    const made = insertFromHookDraft(hookDraft, draft.inserts.map((i) => i.id))
-    if (!made.ok) {
-      setOpError(made.message)
-      return
-    }
-    const created = made.insert
-    mutateDraft((prev) => ({
-      ...prev,
-      operatorAuthority: true,
-      inserts: [...prev.inserts, created],
-    }))
-    setCreatingHook(false)
-    setSelectedInsertId(created.id)
-  }
-
   const updateSelectedInsert = (fields: Partial<PatchbayInsert>) => {
     if (!props.isAdmin || shapeLocked || selectedInsertId === null) return
     mutateDraft((prev) => ({
@@ -2462,7 +2353,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
       setConfirmDelete(false)
       setCreatingPatch(false)
       setCreatingGroup(false)
-      setCreatingHook(false)
       setSelectedInsertId(null)
     }
     setChosenMode({ key: shownPatchKey, mode: next })
@@ -2485,7 +2375,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setPinnedFlowId(null)
     setCreatingPatch(false)
     setCreatingGroup(false)
-    setCreatingHook(false)
     setArmedOutJack(jack)
     setHoveredInJack(null)
     return true
@@ -2814,7 +2703,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 setArmedOutJack(null)
                 setSelectedCableId(null)
                 setPinnedFlowId(null)
-                setCreatingHook(false)
                 setSelectedInsertId((prev) => (prev === ins.id ? null : ins.id))
               }}
             >
@@ -2854,8 +2742,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
     if (port.dir === 'out') {
       const isArmed = armedOutJack === port.jack
       const tip = canBeginCable
-        ? `내보냄 · ${name} · 받음 포트로 끌거나 눌러 연결, Shift+클릭 또는 더블클릭으로 신호 흘려보기`
-        : `내보냄 · ${name} · Shift+클릭 또는 더블클릭으로 신호 흘려보기`
+        ? `내보냄 · ${name} · 받음 잭으로 끌거나 눌러 연결, Shift+클릭 또는 더블클릭으로 통과 미리보기`
+        : `내보냄 · ${name} · Shift+클릭 또는 더블클릭으로 통과 미리보기`
       const isWalkthroughTarget = walkthroughTargetTestId === `pb-jack-${port.jack}`
       const buttonEl = html`
         <button
@@ -2973,14 +2861,14 @@ export function PatchbayRack(props: PatchbayRackProps) {
     return html`
       <div className=${`pb-bay pb-bay--${shelf}`} data-split=${showSplit ? 'true' : 'false'}>
         ${hasIn && html`
-          <div className="pb-bay-group pb-bay-group--in" aria-label="받음 포트">
+          <div className="pb-bay-group pb-bay-group--in" aria-label="받음 잭">
             ${shelf === 'top' && inCaption}
             <div className="pb-bay-row">${inPorts.map((p) => renderPortSocket(p, shelf, module))}</div>
             ${shelf === 'bot' && inCaption}
           </div>
         `}
         ${hasOut && html`
-          <div className="pb-bay-group pb-bay-group--out" aria-label="내보냄 포트">
+          <div className="pb-bay-group pb-bay-group--out" aria-label="내보냄 잭">
             ${shelf === 'top' && outCaption}
             <div className="pb-bay-row">${outPorts.map((p) => renderPortSocket(p, shelf, module))}</div>
             ${shelf === 'bot' && outCaption}
@@ -3039,7 +2927,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 data-testid="pb-expand-domain"
                 onClick=${() => toggleStripExpanded(stripKey)}
               >
-                ${isExpanded ? '접기' : `+${hiddenCount} 포트`}
+                ${foldLabel(isExpanded, hiddenCount)}
               </button>
             `}
           </div>
@@ -3117,7 +3005,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
               data-testid=${`pb-expand-addon-${addon.runId}-${addon.installationId}`}
               onClick=${() => toggleStripExpanded(key)}
             >
-              ${isExpanded ? '접기' : `+${hiddenCount} 포트`}
+              ${foldLabel(isExpanded, hiddenCount)}
             </button>
           `}
         </div>
@@ -3193,15 +3081,15 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 data-walkthrough-target=${walkthroughTargetTestId === 'pb-expand-tools' ? 'true' : undefined}
                 onClick=${() => toggleStripExpanded(stripKey)}
               >
-                ${expandedStrips.has(stripKey) ? '접기' : `+${hiddenCount} 포트`}
+                ${foldLabel(expandedStrips.has(stripKey), hiddenCount)}
               </button>
             `}
           </div>
           <h3 className="pb-strip-title">${TOOLS_CARD_TITLE}</h3>
-          <p className="pb-strip-sub" title="출력 전용 탭아웃: 키퍼에게 특정 도구 사용을 강제하지 않고 실행 결과 신호만 선택 감지합니다">
+          <p className="pb-strip-sub" title="출력 전용 탭아웃: Keeper에게 특정 도구 사용을 강제하지 않고 실행 결과 신호만 선택 감지합니다">
             ${wiredToolCount > 0
-              ? `이벤트 감지 ${wiredToolCount} / ${allTools.length}개 · 도구 선택은 키퍼 자율`
-              : `선택적 이벤트 감지 (${allTools.length}개) · 도구 선택은 키퍼 자율`}
+              ? `이벤트 감지 ${wiredToolCount} / ${allTools.length}개 · 도구 선택은 Keeper 자율`
+              : `선택적 이벤트 감지 (${allTools.length}개) · 도구 선택은 Keeper 자율`}
           </p>
           ${!viewing && (expandedStrips.has(stripKey) || isFiltering) && html`
             <input
@@ -3269,8 +3157,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
     const inFiltered = filterBayPorts(allIn, isExpanded, armedOutJack, isCompatibleTarget, true, walkthroughTargetJack)
     const outFiltered = filterBayPorts(allOut, isExpanded, armedOutJack, isCompatibleTarget, true, walkthroughTargetJack)
     const hiddenCount = inFiltered.hiddenCount + outFiltered.hiddenCount
-    const title = formatUtilityTitle(util, utilities)
-    const tip = moduleFlowTooltip(key, `${title} (${util.id})`)
+    // The id is the name the patch gives the module; the kicker above it says what kind it is.
+    const title = util.id
+    const tip = moduleFlowTooltip(key, `${utilityKindLabel(util.kind)} ${title}`)
 
     return html`
       <article
@@ -3294,7 +3183,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                   data-testid=${`pb-expand-util-${util.id}`}
                   onClick=${() => toggleStripExpanded(key)}
                 >
-                  ${isExpanded ? '접기' : `+${hiddenCount} 포트`}
+                  ${foldLabel(isExpanded, hiddenCount)}
                 </button>
               `}
               ${!shapeLocked && util.kind === 'JOIN' && html`
@@ -3445,9 +3334,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
     const openMember = group.members.find((m) => `${group.id}:${m.name}` === openKeeperKey) ?? null
 
     const allIn: BayPort[] = [
-      { jack: `${key}.in.dispatch_one`, label: '빈 담당 1명', tone: 'orange', wired: wiredJacks.has(`${key}.in.dispatch_one`), dir: 'in' },
-      { jack: `${key}.in.route_owner`, label: '원 작성자', tone: 'orange', wired: wiredJacks.has(`${key}.in.route_owner`), dir: 'in' },
-      { jack: `${key}.in.broadcast`, label: '그룹 전체', tone: 'orange', wired: wiredJacks.has(`${key}.in.broadcast`), dir: 'in' },
+      { jack: `${key}.in.dispatch_one`, label: shortPortLabel('dispatch_one'), tone: 'orange', wired: wiredJacks.has(`${key}.in.dispatch_one`), dir: 'in' },
+      { jack: `${key}.in.route_owner`, label: shortPortLabel('route_owner'), tone: 'orange', wired: wiredJacks.has(`${key}.in.route_owner`), dir: 'in' },
+      { jack: `${key}.in.broadcast`, label: shortPortLabel('broadcast'), tone: 'orange', wired: wiredJacks.has(`${key}.in.broadcast`), dir: 'in' },
       ...quorumKs.map((k) => ({
         jack: `${key}.in.quorum:${k}`,
         label: `${k}명 합동`,
@@ -3551,7 +3440,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                   data-testid=${`pb-expand-group-${group.id}`}
                   onClick=${() => toggleStripExpanded(key)}
                 >
-                  ${isExpanded ? '접기' : `+${hiddenCount} 포트`}
+                  ${foldLabel(isExpanded, hiddenCount)}
                 </button>
               `}
               ${memberMoves !== null && html`
@@ -3603,7 +3492,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
           <div className="pb-member-list" aria-label=${`${titleText} 구성원`}>
             ${group.members.length === 0
-              ? html`<span className="pb-empty-note">배정된 담당자 없음</span>`
+              ? html`<span className="pb-empty-note">배정된 Keeper 없음</span>`
               : group.members.map((member) => {
                   const memberKey = `${group.id}:${member.name}`
                   return html`
@@ -3718,7 +3607,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
         ${renderJackBay('bot', KEEPERS_CARD_TITLE, allIn, outFiltered.visible)}
         <div className="pb-strip-body" data-pb-zone="bot-voice">
           <div className="pb-strip-kicker-row">
-            <span className="pb-kicker">개인 키퍼</span>
+            <span className="pb-kicker">개인 Keeper</span>
             ${(hiddenCount > 0 || isExpanded) && html`
               <button
                 type="button"
@@ -3726,7 +3615,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 data-testid="pb-expand-keepers"
                 onClick=${() => toggleStripExpanded(stripKey)}
               >
-                ${isExpanded ? '접기' : `+${hiddenCount} 포트`}
+                ${foldLabel(isExpanded, hiddenCount)}
               </button>
             `}
           </div>
@@ -3934,77 +3823,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
       `
     }
 
-    if (creatingHook && props.isAdmin) {
-      const needsTool = HOOK_POINT_OPTIONS.find((o) => o.kind === hookDraft.pointKind)?.needsTool ?? false
-      return html`
-        <form className="pb-bar2 pb-bar2--active" data-testid="patchbay-hook-builder" onSubmit=${handleAddHook}>
-          <span className="pb-bar-label">중간 훅 추가</span>
-          <span className="pb-lock-tag pb-lock-tag--inline" title="중간 훅이 있으면 운영자 전용 패치로 저장됩니다">운영자 전용</span>
-          <select
-            className="pb-dsl-select"
-            data-testid="pb-hook-scope"
-            aria-label="대상 모듈"
-            value=${hookDraft.scope}
-            onChange=${(e: SyntheticEvent<HTMLSelectElement>) => {
-              const scope = e.currentTarget.value
-              setHookDraft((p) => ({ ...p, scope }))
-            }}
-          >
-            ${hookScopeOptions.map((o) => html`<option key=${o.value} value=${o.value}>${o.label}</option>`)}
-          </select>
-          <select
-            className="pb-dsl-select"
-            data-testid="pb-hook-point"
-            aria-label="실행 시점"
-            value=${hookDraft.pointKind}
-            onChange=${(e: SyntheticEvent<HTMLSelectElement>) => {
-              const v = e.currentTarget.value
-              if (isEditableHookPointKind(v)) setHookDraft((p) => ({ ...p, pointKind: v }))
-            }}
-          >
-            ${HOOK_POINT_OPTIONS.map((o) => html`<option key=${o.kind} value=${o.kind}>${o.label}</option>`)}
-          </select>
-          ${needsTool && html`
-            <select
-              className="pb-dsl-select"
-              data-testid="pb-hook-tool"
-              aria-label="대상 도구"
-              value=${hookDraft.pointTool}
-              onChange=${(e: SyntheticEvent<HTMLSelectElement>) => {
-                const pointTool = e.currentTarget.value
-                setHookDraft((p) => ({ ...p, pointTool }))
-              }}
-            >
-              <option value="*">모든 도구</option>
-              ${allTools.map((t) => html`<option key=${t.toolName} value=${t.toolName}>${formatToolShortName(t.toolName)}</option>`)}
-            </select>
-          `}
-          <select
-            className="pb-dsl-select"
-            data-testid="pb-hook-addon"
-            aria-label="Add-on 도구"
-            value=${hookDraft.addon}
-            onChange=${(e: SyntheticEvent<HTMLSelectElement>) => {
-              const addon = e.currentTarget.value
-              setHookDraft((p) => ({ ...p, addon }))
-            }}
-          >
-            <option value="">Add-on 없음</option>
-            ${addonHandlerOptions.map((o) => html`<option key=${o.value} value=${o.value}>${o.label}</option>`)}
-          </select>
-          ${renderGateBuilder(
-            hookDraft.gate,
-            (next) => setHookDraft((p) => ({ ...p, gate: next })),
-            { idPrefix: 'pb-hook-gate', optional: true, disabled: false, compact: true },
-          )}
-          <div className="pb-bar2-right">
-            <button type="submit" className="pb-btn pb-btn--primary" data-testid="pb-hook-submit">추가</button>
-            <button type="button" className="pb-btn" onClick=${() => setCreatingHook(false)}>취소</button>
-          </div>
-        </form>
-      `
-    }
-
     if (selectedInsert !== null) {
       const parsedPt = parseHookPoint(selectedInsert.point)
       const ptNeedsTool = parsedPt.kind === 'before_tool' || parsedPt.kind === 'after_tool'
@@ -4114,7 +3932,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             <span aria-hidden="true"> → </span>
             ${hoveredInJack !== null
               ? shortJackLabel(hoveredInJack, groupNameById, utilById)
-              : '받음(↓) 포트에 놓거나 클릭하세요'}
+              : '받음(↓) 잭에 놓거나 클릭하세요'}
           </span>
           <div className="pb-bar2-right">
             <button
@@ -4123,7 +3941,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
               data-testid="pb-armed-pulse"
               onClick=${() => handlePulseJack(armedOutJack)}
             >
-              신호 흘려보기
+              통과 미리보기
             </button>
             <button
               type="button"
@@ -4243,7 +4061,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             data-walkthrough-target=${walkthroughTargetTestId === 'pb-cable-excl' ? 'true' : undefined}
             disabled=${shapeLocked}
             aria-pressed=${selectedCable.excludeActor}
-            title="작업을 일으킨 담당자 본인은 대상에서 제외합니다"
+            title="작업을 일으킨 Keeper 본인은 대상에서 제외합니다"
             onClick=${() => updateSelectedCable({ excludeActor: !selectedCable.excludeActor })}
           >
             작성자 본인 제외
@@ -4256,7 +4074,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
               data-walkthrough-target=${walkthroughTargetTestId === 'pb-cable-pulse' ? 'true' : undefined}
               onClick=${() => handlePulseCable(selectedCable.id)}
             >
-              신호 흘려보기
+              통과 미리보기
             </button>
             ${!shapeLocked && html`
               <button
@@ -4292,7 +4110,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
         <span className="pb-bar-label">이 패치가 하는 일</span>
         <div className="pb-flow-chips">
           ${flowChips.length === 0
-            ? html`<span className="pb-empty-note">아직 연결된 흐름이 없습니다</span>`
+            ? html`<span className="pb-empty-note">아직 연결된 케이블이 없습니다</span>`
             : visibleFlowChips.map((chip) => {
                 const isPinned = pinnedFlowId === chip.id
                 const isHovered = hoveredFlowId === chip.id
@@ -4779,7 +4597,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
               </button>
               ${openPopover === 'walkthrough' && html`
                 <div className="pb-popover pb-popover--walkthrough" data-testid="pb-walkthrough-deck" role="menu" aria-label="패치베이 따라해보기 코스">
-                  <div className="pb-preset-cat-head">미저장 샌드박스 실습 · 기존 패치에 영향 없음</div>
+                  <div className="pb-preset-cat-head">저장하지 않는 연습 · 기존 패치에 영향 없음</div>
                   ${PATCHBAY_WALKTHROUGH_TRACKS.map((track) => html`
                     <button
                       key=${track.id}
@@ -4897,19 +4715,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
                       <span className="pb-pop-title">판정 분기</span>
                       <span className="pb-pop-desc">승인·반려에 따라 경로 분리</span>
                     </button>
-                    <div className="pb-pop-sep" role="separator"></div>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="pb-pop-item"
-                      data-testid="pb-add-hook"
-                      disabled
-                      onClick=${openHookBuilder}
-                    >
-                      <span className="pb-pop-title">중간 훅 (아직 실행 안 됨)</span>
-                      <span className="pb-pop-desc">훅을 실행하는 단계(RFC Stage 3) 전까지 서버가 저장하지 않음</span>
-                    </button>
                     ${props.isAdmin && !inWalkthrough && html`
+                      <div className="pb-pop-sep" role="separator"></div>
                       <button
                         type="button"
                         role="menuitem"
@@ -4922,7 +4729,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                         }}
                       >
                         <span className="pb-pop-title">새 그룹</span>
-                        <span className="pb-pop-desc">담당 키퍼 그룹 생성</span>
+                        <span className="pb-pop-desc">Keeper 그룹 만들기</span>
                       </button>
                     `}
                   </div>
@@ -5037,7 +4844,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                   className="pb-seg-item"
                   data-testid="pb-view-shelf"
                   aria-pressed=${rackView === 'shelf'}
-                  title="모듈 선반에서 포트를 이어요"
+                  title="모듈 선반에서 잭을 이어요"
                   onClick=${() => setRackView('shelf')}
                 >
                   선반
@@ -5146,7 +4953,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             data-testid="pb-preset-sheet"
             role="dialog"
             aria-modal="true"
-            aria-label="프리셋 적용 및 키퍼 배정"
+            aria-label="프리셋 적용 및 Keeper 배정"
             onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}
           >
             <header className="pb-sheet-head">
@@ -5168,8 +4975,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
                   </div>
                   <p className="pb-sheet-sub">
                     ${props.isAdmin
-                      ? '각 그룹에 배정할 워크스페이스 키퍼를 선택하거나, 빈 그룹으로 먼저 적용할 수 있습니다.'
-                      : '그룹 생성과 키퍼 배정은 운영자 전용입니다. 패치 연결만 저장합니다.'}
+                      ? '각 그룹에 배정할 워크스페이스 Keeper를 선택하거나, 빈 그룹으로 먼저 적용할 수 있습니다.'
+                      : '그룹 생성과 Keeper 배정은 운영자 전용입니다. 패치 연결만 저장합니다.'}
                   </p>
                 </div>
               </div>
@@ -5253,7 +5060,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                       </div>
                       <div className="pb-sheet-keepers">
                         ${workspaceKeeperNames.length === 0
-                          ? html`<span className="pb-empty-note">등록된 키퍼 없음 · 빈 그룹으로 생성</span>`
+                          ? html`<span className="pb-empty-note">등록된 Keeper 없음 · 빈 그룹으로 생성</span>`
                           : workspaceKeeperNames.map((kName) => {
                               const assignedHere = presetRoleMap[kName] === spec.id
                               const assignedOther = presetRoleMap[kName] !== undefined && !assignedHere
@@ -5414,7 +5221,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                   `
                 : html`
                     <p className="pb-wt-instr" data-testid="pb-wt-instruction">
-                      <strong>완료!</strong> ${activeWalkthrough.shortLabel} 흐름을 직접 연결하고 신호 전파까지 확인했습니다.
+                      <strong>완료!</strong> ${activeWalkthrough.shortLabel} 케이블을 직접 잇고 신호가 어디로 통과하는지 확인했습니다.
                     </p>
                     <p
                       className="pb-wt-why"
@@ -5462,7 +5269,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
           onSelectCable=${(id: string) => {
             setOpenPopover(null)
             setSelectedInsertId(null)
-            setCreatingHook(false)
             setPinnedFlowId(null)
             setSelectedCableId((prev) => (prev === id ? null : id))
           }}
@@ -5493,12 +5299,12 @@ export function PatchbayRack(props: PatchbayRackProps) {
           if (confirmDelete) setConfirmDelete(false)
         }}
       >
-        <div className="pb-shelf pb-shelf--top" data-pb-shelf-scroll="top" aria-label="원천 및 조건 모듈">
+        <div className="pb-shelf pb-shelf--top" data-pb-shelf-scroll="top" aria-label="신호원 · Add-on · 논리 제어">
           <${ShelfMoreCue} edge="start" />
           ${(domainOnShelf || (showPlugins && shelfTopAddons.length > 0) || toolsOnShelf) && html`
             <div className="pb-zone pb-zone--top pb-zone--sources" data-testid="pb-zone-sources">
               <div className="pb-zone-head">
-                <span>신호원 · Add-on 구획</span>
+                <span>신호원 · Add-on</span>
               </div>
               <div className="pb-zone-cards">
                 ${domainOnShelf && renderDomainStrip()}
@@ -5511,7 +5317,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
           ${(!viewing || shelfUtilities.length > 0) && html`
           <div className="pb-zone pb-zone--top pb-zone--logic" data-testid="pb-zone-logic">
             <div className="pb-zone-head">
-              <span>논리 제어 구획</span>
+              <span>논리 제어</span>
             </div>
             <div className="pb-zone-cards">
               ${shelfUtilities.length === 0
@@ -5532,7 +5338,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
           ${faultsCount > 0 && html`
             <div className="pb-zone pb-zone--top pb-zone--fault" data-testid="pb-zone-faults">
               <div className="pb-zone-head">
-                <span>설정 점검 구획</span>
+                <span>설정 점검</span>
               </div>
               <div className="pb-zone-cards">
                 <article className="pb-strip-card pb-strip-card--top pb-strip-card--fault" data-testid="pb-mod-faults">
@@ -5567,12 +5373,12 @@ export function PatchbayRack(props: PatchbayRackProps) {
         <div className="pb-corridor" data-pb-corridor="true" aria-hidden="true">
           ${goalScope.visibleCables.length === 0 && html`
             <span className="pb-corridor-hint" data-testid="pb-corridor-hint">
-              ${editBlockedReason ?? '내보냄(↑) 포트에서 받음(↓) 포트로 끌어다 놓거나, 차례로 눌러 연결하세요'}
+              ${editBlockedReason ?? '내보냄(↑) 잭에서 받음(↓) 잭으로 끌어다 놓거나, 차례로 눌러 연결하세요'}
             </span>
           `}
         </div>
 
-        <div className="pb-shelf pb-shelf--bot" data-pb-shelf-scroll="bot" aria-label="담당 그룹 및 실행 모듈">
+        <div className="pb-shelf pb-shelf--bot" data-pb-shelf-scroll="bot" aria-label="그룹 · Keeper">
           <${ShelfMoreCue} edge="start" />
           ${((showGroups && shelfGroups.length > 0) || (showPlugins && shelfBotAddons.length > 0) || renderKeepers) && html`
             <div className="pb-zone pb-zone--bot pb-zone--voices" data-testid="pb-zone-voices">
@@ -5582,7 +5388,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 ${renderKeepers && renderKeepersStrip()}
               </div>
               <div className="pb-zone-head pb-zone-head--bot">
-                <span>실행 그룹 · 담당자 구획</span>
+                <span>그룹 · Keeper</span>
               </div>
             </div>
           `}
@@ -5608,7 +5414,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
             setOpenPopover(null)
             setArmedOutJack(null)
             setSelectedInsertId(null)
-            setCreatingHook(false)
             setPinnedFlowId(null)
             setSelectedCableId((prev) => (prev === id ? null : id))
           }}

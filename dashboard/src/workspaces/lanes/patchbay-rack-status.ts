@@ -60,7 +60,7 @@ export interface DrawnCable {
   readonly flowState: CableFlowState
 }
 
-/** The state a cable is drawn in. A simulated pulse draws it 지금 흐름, so it counts as one here too. */
+/** The state a cable is drawn in. A simulated pulse draws it 지금 통과 중, so it counts as one here too. */
 export function drawnCableState(cable: PatchbayCable, ctx: CableDrawContext, isPulsing: boolean): DrawnCable {
   const kind = classifyCableSignal(cable, ctx.utilities)
   const gateState = cableGateState(cable, ctx.utilities, ctx.gateContext)
@@ -97,8 +97,10 @@ export interface PatchStatusParts {
   readonly enabled: boolean
   readonly power: string
   readonly lastPass: string
-  readonly flowing: string
-  readonly blocked: string
+  /** Null when nothing passes now: a count of zero says nothing the reader needs. */
+  readonly flowing: string | null
+  /** Null when no cable is held. */
+  readonly blocked: string | null
   readonly flowingCount: number
   readonly blockedCount: number
 }
@@ -116,7 +118,9 @@ export const PATCH_STATUS_SEPARATOR = ' · '
 
 /** The sentence after 켜짐 or 꺼짐: the rack prints the power word on its own so it can colour it. */
 export function patchStatusTail(parts: PatchStatusParts): string {
-  return [parts.lastPass, parts.flowing, parts.blocked].join(PATCH_STATUS_SEPARATOR)
+  return [parts.lastPass, parts.flowing, parts.blocked]
+    .filter((part): part is string => part !== null)
+    .join(PATCH_STATUS_SEPARATOR)
 }
 
 export function patchStatusSentence(parts: PatchStatusParts): string {
@@ -178,14 +182,14 @@ export function readPatchStatus(input: PatchStatusInput): PatchStatusParts {
   const first = blocked[0]
   const utilById = new Map(input.utilities.map((u) => [u.id, u]))
   const blockedText = first === undefined
-    ? '차단 0'
+    ? null
     : `차단 ${blocked.length} (${describeCableFlow(first, input.groupNameById, utilById)}: ${blockedReason(first, input)})`
 
   return {
     enabled: input.enabled,
     power: input.enabled ? '켜짐' : '꺼짐',
     lastPass,
-    flowing: `지금 흐름 ${flowing}`,
+    flowing: flowing === 0 ? null : `통과 중 ${flowing}`,
     blocked: blockedText,
     flowingCount: flowing,
     blockedCount: blocked.length,

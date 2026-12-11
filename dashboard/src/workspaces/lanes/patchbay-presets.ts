@@ -32,7 +32,7 @@ export interface PatchbayPresetCategoryMeta {
 }
 
 export const PATCHBAY_PRESET_CATEGORIES: readonly PatchbayPresetCategoryMeta[] = [
-  { id: 'starter', label: '입문 · 1~2선 기본 흐름' },
+  { id: 'starter', label: '입문 · 1~2선 기본 패치' },
   { id: 'tools_addons', label: '도구 감지 · Add-on 패치' },
   { id: 'operations', label: '운영 · 합류 보고 · 보드 순찰' },
   // A category named after a kind uses that kind's one name.
@@ -148,7 +148,7 @@ const SOLO_WORKBENCH_PRESET: PatchbayPreset = {
   category: 'starter',
   shortLabel: '단독 · 개인 작업대',
   name: '단독 · 개인 작업대 (2선)',
-  summary: '1인 전담 키퍼가 새 작업과 검증 반려 신호만 받아 자율 도구로 처리합니다.',
+  summary: '1인 전담 Keeper가 새 작업과 검증 반려 신호만 받아 자율 도구로 처리합니다.',
   archetype: 'solo',
   cover: 'solo-workbench',
   groups: [
@@ -196,7 +196,7 @@ const TOOL_TAPOUT_RESCUE_PRESET: PatchbayPreset = {
   category: 'tools_addons',
   shortLabel: '도구 감지 · 실패 구조',
   name: '도구 감지 · 실패 즉시 구조 + 성공 기록 동봉',
-  summary: '키퍼의 도구 선택은 강제하지 않고, 도구 실행 실패 시 즉시 구조 그룹을 깨우며 성공 기록은 키퍼를 깨우지 않고 받는 키퍼의 다음 턴에 동봉합니다.',
+  summary: 'Keeper의 도구 선택은 강제하지 않고, 도구 실행 실패 시 즉시 구조 그룹을 깨우며 성공 기록은 Keeper를 깨우지 않고 받는 Keeper의 다음 턴에 동봉합니다.',
   archetype: 'watch',
   cover: 'incident-rescue',
   groups: [

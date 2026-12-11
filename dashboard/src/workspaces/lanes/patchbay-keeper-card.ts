@@ -125,8 +125,8 @@ export const KEEPER_CARD_TEXT = {
   noContext: '목록에 적힌 상황이 없어요',
   noPatch: '열린 패치가 없어서 신호선을 보여 줄 수 없어요',
   noInbound: '이 패치에는 이 그룹으로 들어오는 신호선이 없어요',
-  patchOff: '이 패치는 꺼져 있어서 신호가 지나가지 않아요',
-  neverPassed: '아직 신호가 지나가지 않았어요',
+  patchOff: '이 패치는 꺼져 있어서 신호가 통과하지 않아요',
+  neverPassed: '아직 통과한 신호가 없어요',
 } as const
 
 export function KeeperNowCard(props: KeeperNowCardProps) {

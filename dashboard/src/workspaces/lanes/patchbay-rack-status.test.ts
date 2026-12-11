@@ -136,20 +136,20 @@ describe('chipFlowState', () => {
 
   it('names each state with the overlay label', () => {
     expect((['live', 'warm', 'standby', 'blocked', 'stalled'] as const).map(cableFlowStateLabel))
-      .toEqual(['지금 흐름', '통과 이력', '첫 신호 대기', '차단됨', '정체 알림'])
+      .toEqual(['지금 통과 중', '통과 이력', '첫 신호 대기', '차단됨', '정체'])
   })
 })
 
 describe('readPatchStatus', () => {
   it('says the handoff is on, passed 30 seconds ago, carries one signal now and has nothing blocked', () => {
     const parts = readPatchStatus(statusOf(HANDOFF))
-    expect(patchStatusSentence(parts)).toBe('켜짐 · 마지막 통과 30초 전 · 지금 흐름 1 · 차단 0')
+    expect(patchStatusSentence(parts)).toBe('켜짐 · 마지막 통과 30초 전 · 통과 중 1')
     expect(parts.flowingCount).toBe(1)
   })
 
-  it('says a patch with no pass has passed nothing yet', () => {
+  it('says a patch with no pass has passed nothing yet, and leaves out counts of zero', () => {
     const parts = readPatchStatus(statusOf([cable('c', 'domain:tasks.out.task_submitted', 'keeper:a.in.inbox')], { enabled: false }))
-    expect(patchStatusSentence(parts)).toBe('꺼짐 · 마지막 통과 아직 없음 · 지금 흐름 0 · 차단 0')
+    expect(patchStatusSentence(parts)).toBe('꺼짐 · 마지막 통과 아직 없음')
     expect(parts.enabled).toBe(false)
   })
 
@@ -160,10 +160,10 @@ describe('readPatchStatus', () => {
   it('counts a closed gate as 차단 with its cable and condition, and not a stall alert', () => {
     const parts = readPatchStatus(statusOf([STALL, GATED], { utilities: CLOSED_GATE }))
     expect(parts.blockedCount).toBe(1)
-    expect(parts.blocked).toMatch(/^차단 1 \(.+ → .+: 통과 조건 닫힘: 리뷰어에 빈 담당자 있을 때\)$/)
+    expect(parts.blocked).toMatch(/^차단 1 \(.+ → .+: 통과 조건 닫힘: 리뷰어에 쉬는 Keeper 있을 때\)$/)
   })
 
-  it('counts a cable under a simulated pulse as 지금 흐름, as it is drawn', () => {
-    expect(readPatchStatus(statusOf(HANDOFF, { pulsing: new Set(['c3']) })).flowing).toBe('지금 흐름 2')
+  it('counts a cable under a simulated pulse as 통과 중, as it is drawn', () => {
+    expect(readPatchStatus(statusOf(HANDOFF, { pulsing: new Set(['c3']) })).flowing).toBe('통과 중 2')
   })
 })

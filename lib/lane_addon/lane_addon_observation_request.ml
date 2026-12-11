@@ -37,19 +37,51 @@ let save store receipt =
   Lane_addon_store.save_observation_request store ~instance_id:receipt.instance_id
     ~request_id:receipt.request_id (receipt_to_yojson receipt)
 
-let read store ~instance_id ~request_id =
-  let* json = Lane_addon_store.load_observation_request store ~instance_id ~request_id in
-  match json with
-  | None -> Ok None
-  | Some json ->
-      let* receipt = receipt_of_yojson json in
-      let valid = match receipt.phase with
-        | Queued | Instance_ended -> true
-        | Calling seq | Observed seq -> seq > 0
-        | Outcome_unknown { seq; detail } -> seq > 0 && String.trim detail <> ""
-      in
-      if valid && receipt.instance_id = instance_id && receipt.request_id = request_id
-      then Ok (Some receipt) else Error "named observation receipt disagrees with its identity"
+let decode ~instance_id ~request_id json =
+  let* receipt = receipt_of_yojson json in
+  let valid = match receipt.phase with
+    | Queued | Instance_ended -> true
+    | Calling seq | Observed seq -> seq > 0
+    | Outcome_unknown { seq; detail } -> seq > 0 && String.trim detail <> ""
+  in
+  if valid && receipt.instance_id = instance_id && receipt.request_id = request_id
+  then Ok receipt else Error "named observation receipt disagrees with its identity"
+
+(* The worker can complete more than one transition between two opens.
+   A started request keeps its assigned sequence, and no terminal is republished. *)
+let advances before after =
+  match before with
+  | Queued ->
+      (match after with Queued -> false | Calling _ | Observed _ | Outcome_unknown _ | Instance_ended -> true)
+  | Calling seq ->
+      (match after with
+       | Observed next | Outcome_unknown {seq=next; _} -> seq = next
+       | Queued | Calling _ | Instance_ended -> false)
+  | Observed _ | Outcome_unknown _ | Instance_ended -> false
+
+let read_with observe store ~instance_id ~request_id =
+  let rec read previous =
+    let validate json =
+      let* row = decode ~instance_id ~request_id json in
+      match previous with
+      | None -> Ok row
+      | Some prior when prior.input_causes = row.input_causes && advances prior.phase row.phase -> Ok row
+      | Some _ -> Error "republished named observation changed its original input or did not advance" in
+    let* observed = observe store ~instance_id ~request_id in
+    match observed with
+    | Lane_addon_store.Record_missing ->
+        (match previous with None -> Ok None | Some _ -> Error "republished named observation disappeared")
+    | Record_current json -> let+ row = validate json in Some row
+    | Record_republished json -> let* prior = validate json in read (Some prior)
+  in
+  read None
+
+let read = read_with Lane_addon_store.observe_observation_request
+
+module For_testing = struct
+  let read ~sync_file ~sync_parent =
+    read_with (Lane_addon_store.For_testing.observe_observation_request ~sync_file ~sync_parent)
+end
 
 let save_terminal store row phase =
   let row = {row with phase} in

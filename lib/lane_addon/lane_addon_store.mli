@@ -400,7 +400,12 @@ type observation_write_error =
 val observation_write_error_to_string : observation_write_error -> string
 val observation_request_path : instance_id:string -> request_id:string -> string
 val save_observation_request : t -> instance_id:string -> request_id:string -> Yojson.Safe.t -> (unit, string) result
-val load_observation_request : t -> instance_id:string -> request_id:string -> (Yojson.Safe.t option, string) result
+type 'a record_observation = Record_missing | Record_current of 'a | Record_republished of 'a
+val observe_observation_request : t -> instance_id:string -> request_id:string ->
+  (Yojson.Safe.t record_observation, string) result
+(** [Record_republished] contains the unchanged bytes of the replaced file,
+    decoded solely for validating the relationship to the next publication.
+    Only a [Record_current] can supply the final receipt. *)
 val append_requested_observation : request_id:string -> t -> instance_id:string -> seq:int ->
   sources:Yojson.Safe.t -> Lane_addon_types.output -> (unit, observation_write_error) result
 val committed_observation_request : t -> instance_id:string -> request_id:string -> seq:int -> (bool, string) result
@@ -477,6 +482,8 @@ module For_testing : sig
     t -> instance_id:string -> request_id:string -> (Yojson.Safe.t option, string) result
   val load_exact_request : sync_file:(Unix.file_descr -> unit) -> sync_parent:(Unix.file_descr -> unit) ->
     t -> declaration_id:string -> request_id:string -> (Yojson.Safe.t option, string) result
+  val observe_observation_request : sync_file:(Unix.file_descr -> unit) -> sync_parent:(Unix.file_descr -> unit) ->
+    t -> instance_id:string -> request_id:string -> (Yojson.Safe.t record_observation, string) result
   val append_observation :
     replace_file:(string -> string -> (unit, Fs_compat.atomic_replace_failure) result) ->
     t -> instance_id:string -> seq:int -> sources:Yojson.Safe.t ->

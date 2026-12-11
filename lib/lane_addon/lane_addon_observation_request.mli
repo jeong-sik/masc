@@ -12,3 +12,8 @@ val read : Lane_addon_store.t -> instance_id:string -> request_id:string -> (rec
 val perform : Lane_addon_store.t -> instance_id:string -> request_id:string ->
   (causal:bool -> begin_call:(seq:int -> (unit, string) result) -> (unit, string) result) ->
   (unit, string) result
+
+module For_testing : sig
+  val read : sync_file:(Unix.file_descr -> unit) -> sync_parent:(Unix.file_descr -> unit) ->
+    Lane_addon_store.t -> instance_id:string -> request_id:string -> (receipt option, string) result
+end

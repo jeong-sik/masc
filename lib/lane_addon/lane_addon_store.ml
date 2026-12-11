@@ -659,7 +659,7 @@ let remove_instance_folder = remove_instance_folder_with ~sync_parent:sync_paren
 type record_verification = Visible | Durable
 (* [Republished]: the path names another file by the end of the read, so
    the bytes read belong to a file the path no longer names. *)
-type confirmed_read = Confirmed of string | Republished
+type confirmed_read = Confirmed of string | Republished of string
 let same_file a b = a.Unix.st_dev=b.Unix.st_dev && a.Unix.st_ino=b.Unix.st_ino
 let record_bytes fd size =
   let buffer=Bytes.create size in
@@ -688,7 +688,7 @@ let with_record_fd path fn =
     let backtrace=Printexc.get_raw_backtrace () in
     (try Unix.close fd with Unix.Unix_error _ -> ());
     Printexc.raise_with_backtrace exn backtrace
-let verify_record_bytes path fd stat bytes =
+let verify_record_bytes ?(follow = true) path fd stat bytes =
   let _offset=Unix.lseek fd 0 Unix.SEEK_SET in
   let size=stat.Unix.st_size in
   let* verified=
@@ -723,27 +723,29 @@ let verify_record_bytes path fd stat bytes =
         compare (offset+count) unchanged in
       compare 0 true in
   if verified<>bytes then Error "retained file changed during sync"
-  else if same_file stat (Unix.stat path) then Ok (Confirmed bytes)
-  else Ok Republished
-let settle_verified_record ~sync_file ~sync_parent path fd stat bytes parent_fd =
+  else
+    let current = if follow then Unix.stat path else Unix.lstat path in
+    if not follow && current.Unix.st_kind <> Unix.S_REG then Error "retained path is not a regular file"
+    else if same_file stat current then Ok (Confirmed bytes) else Ok (Republished bytes)
+let settle_verified_record ?follow ~sync_file ~sync_parent path fd stat bytes parent_fd =
   let parent=Filename.dirname path in
   let parent_stat=Unix.fstat parent_fd in
   if parent_stat.Unix.st_kind<>Unix.S_DIR then Error "retained file parent is not a directory"
   else (
     sync_file fd;sync_parent parent_fd;
-    let* read=verify_record_bytes path fd stat bytes in
+    let* read=verify_record_bytes ?follow path fd stat bytes in
     if same_file parent_stat (Unix.stat parent) then Ok read
     else Error "retained file parent changed during sync")
-let read_verified_record ~sync_file ~sync_parent ~verification path fd stat =
+let read_verified_record ?follow ~sync_file ~sync_parent ~verification path fd stat =
   let* bytes=record_bytes fd stat.Unix.st_size in
   match verification with
-  | Visible -> verify_record_bytes path fd stat bytes
+  | Visible -> verify_record_bytes ?follow path fd stat bytes
   | Durable ->
     let parent=Filename.dirname path in
-    with_record_fd parent (settle_verified_record ~sync_file ~sync_parent path fd stat bytes)
+    with_record_fd parent (settle_verified_record ?follow ~sync_file ~sync_parent path fd stat bytes)
 let changed_during_verification = function
   | Confirmed bytes -> Ok bytes
-  | Republished -> Error "retained file changed during verification"
+  | Republished _ -> Error "retained file changed during verification"
 let bounded_file_with ~sync_file ~sync_parent ~verification ~max_bytes path = protect (fun () ->
   with_record_fd path (fun fd ->
     let stat = Unix.fstat fd in
@@ -752,32 +754,34 @@ let bounded_file_with ~sync_file ~sync_parent ~verification ~max_bytes path = pr
     else Result.bind (read_verified_record ~sync_file ~sync_parent ~verification path fd stat)
         changed_during_verification))
 let bounded_file = bounded_file_with ~sync_file:Unix.fsync ~sync_parent:Unix.fsync ~verification:Durable
-type record_observation =
+type 'a record_observation =
   | Record_missing
-  | Record_current of Yojson.Safe.t
-  | Record_republished
+  | Record_current of 'a
+  | Record_republished of 'a
 (* A keyed record is replaced whole by a rename (save_record_with). The size
    comes from the opened file, so a rename between a path stat and the open
    cannot pass for growth; growth of the opened file fails [record_bytes]. *)
-let observe_record_with ~what ~sync_file ~sync_parent t relative = protect (fun () ->
+let observe_record_with ?(follow = true) ~what ~sync_file ~sync_parent t relative = protect (fun () ->
   let path = Filename.concat t.root relative in
-  match Fs_compat.exact_path_kind path with
+  match Fs_compat.exact_path_kind ~follow path with
   | Fs_compat.Exact_missing -> Ok Record_missing
+  | Fs_compat.Exact_kind kind when not follow && kind <> Unix.S_REG -> Error "retained path is not a regular file"
   | Fs_compat.Exact_kind _ | Fs_compat.Exact_unknown ->
       with_record_fd path (fun fd ->
         let stat = Unix.fstat fd in
         if stat.Unix.st_kind <> Unix.S_REG then Error (what ^ " is not a regular file")
         else
-          let* read = read_verified_record ~sync_file ~sync_parent ~verification:Durable path fd stat in
+          let* read = read_verified_record ~follow ~sync_file ~sync_parent ~verification:Durable path fd stat in
           match read with
-          | Confirmed bytes -> Ok (Record_current (Yojson.Safe.from_string bytes))
-          | Republished -> Ok Record_republished))
+          | Confirmed bytes -> Ok (Record_current bytes)
+          | Republished bytes -> Ok (Record_republished bytes)))
+let parse_record bytes = protect (fun () -> Ok (Yojson.Safe.from_string bytes))
 let load_record_with ~what ~sync_file ~sync_parent t relative =
   let* observed = observe_record_with ~what ~sync_file ~sync_parent t relative in
   match observed with
   | Record_missing -> Ok None
-  | Record_current json -> Ok (Some json)
-  | Record_republished -> Error "retained file changed during verification"
+  | Record_current bytes -> Result.map Option.some (parse_record bytes)
+  | Record_republished _ -> Error "retained file changed during verification"
 let load_action_with ~sync_file ~sync_parent t ~instance_id ~request_id =
   load_record_with ~what:"action receipt" ~sync_file ~sync_parent t (action_path ~instance_id ~request_id)
 let load_action = load_action_with ~sync_file:Unix.fsync ~sync_parent:Unix.fsync
@@ -790,8 +794,8 @@ let rec load_exact_request_with ~sync_file ~sync_parent t ~declaration_id ~reque
       (exact_request_path ~declaration_id ~request_id) in
   match observed with
   | Record_missing -> Ok None
-  | Record_current json -> Ok (Some json)
-  | Record_republished -> load_exact_request_with ~sync_file ~sync_parent t ~declaration_id ~request_id
+  | Record_current bytes -> Result.map Option.some (parse_record bytes)
+  | Record_republished _ -> load_exact_request_with ~sync_file ~sync_parent t ~declaration_id ~request_id
 let load_exact_request = load_exact_request_with ~sync_file:Unix.fsync ~sync_parent:Unix.fsync
 
 let owned_result value = Result.map_error Fs_compat.owned_regular_file_read_error_to_string value
@@ -1296,9 +1300,15 @@ let save_observation_request t ~instance_id ~request_id json =
   save_record_with ~sync_parent:sync_parent_directory t
     (observation_request_path ~instance_id ~request_id) json
 
-let load_observation_request t ~instance_id ~request_id =
-  load_record_with ~what:"observation request" ~sync_file:Unix.fsync ~sync_parent:Unix.fsync t
-    (observation_request_path ~instance_id ~request_id)
+let observe_observation_request_with ~sync_file ~sync_parent t ~instance_id ~request_id =
+  let* observed = observe_record_with ~follow:false ~what:"observation request" ~sync_file ~sync_parent t
+    (observation_request_path ~instance_id ~request_id) in
+  match observed with
+  | Record_missing -> Ok Record_missing
+  | Record_current bytes -> let+ json = parse_record bytes in Record_current json
+  | Record_republished bytes -> let+ json = parse_record bytes in Record_republished json
+
+let observe_observation_request = observe_observation_request_with ~sync_file:Unix.fsync ~sync_parent:Unix.fsync
 
 let append_observation_named ~request_id ~replace_file t ~instance_id ~seq ~sources output =
   let identity = Option.fold ~none:[] ~some:(fun id -> ["request_id", `String id]) request_id in
@@ -1792,6 +1802,7 @@ module For_testing = struct
   let save_action = save_action_with
   let load_action = load_action_with
   let load_exact_request = load_exact_request_with
+  let observe_observation_request = observe_observation_request_with
   let append_observation = append_observation_with
   let save_binding_staged = save_binding_staged_with
   let read_observation = read_observation_with

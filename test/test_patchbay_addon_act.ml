@@ -1157,6 +1157,75 @@ let recover_with_live_engine_owner process_mgr ~base_path ~state_path =
         release_lock ();
         Eio.Buf_read.skip_while (fun _ -> true) reader)))
 
+let current_refresh_json store ~instance_id ~request_id =
+  match Lane_addon_store.observe_observation_request store ~instance_id ~request_id |> unwrap with
+  | Record_current json -> json
+  | Record_missing | Record_republished _ -> fail "expected the worker's current named refresh receipt"
+
+let exercise_refresh_republication store ~config ~config_root ~instance_id ~request_id ~calling =
+  let module R = Lane_addon_observation_request in
+  let terminal = current_refresh_json store ~instance_id ~request_id in
+  let expected,seq = match R.read store ~instance_id ~request_id |> unwrap with
+    | Some ({phase=Observed seq; input_causes=Some (_::_); _} as row) -> row,seq
+    | Some _ | None -> fail "the real worker did not settle the original causal refresh" in
+  let save json = Lane_addon_store.save_observation_request store ~instance_id ~request_id json |> unwrap in
+  let read_across before publish =
+    save before;
+    let published = ref false in
+    let sync_file fd =
+      Unix.fsync fd;
+      if not !published then (published := true; publish ()) in
+    let result = R.For_testing.read ~sync_file ~sync_parent:Unix.fsync store ~instance_id ~request_id in
+    check bool "publication occurred with the first generation still open" true !published;
+    result in
+  let change field value = function
+    | `Assoc fields -> `Assoc ((field,value) :: List.remove_assoc field fields)
+    | _ -> fail "expected the native receipt object" in
+  Fun.protect ~finally:(fun () -> save terminal) (fun () ->
+    let finish () =
+      match R.offer store ~instance_id ~request_id ~retired:false |> unwrap with
+      | Terminal row when row = expected -> ()
+      | Terminal _ | Running | Waiting_for_worker -> fail "the committed sequence did not settle this request" in
+    check bool "the reader follows the native Calling to Observed rename with exactly the original roots" true
+      (read_across calling finish = Ok (Some expected));
+    let queued = change "phase" (`List [`String "Queued"]) calling in
+    check bool "a reader may miss the intermediate Calling generation" true
+      (read_across queued (fun () -> save calling; finish ()) = Ok (Some expected));
+    let reject label before publish expected_error =
+      match read_across before publish with
+      | Error detail -> check string label expected_error detail
+      | Ok _ -> fail label in
+    let changed = "republished named observation changed its original input or did not advance" in
+    let unrelated : Patchbay_causes.causal_root = {root_event_id="unrelated-task"; revision_digest="elsewhere"; visits=[]} in
+    reject "a replacement cannot take another Task's roots" calling
+      (fun () -> save (change "input_causes" (Patchbay_causes.roots_to_yojson [unrelated]) terminal)) changed;
+    reject "a replacement cannot change the worker's assigned sequence" calling
+      (fun () -> save (change "phase" (`List [`String "Observed"; `Int (seq+1)]) terminal)) changed;
+    reject "another instance's logical receipt is refused" calling
+      (fun () -> save (change "instance_id" (`String "unrelated-instance") terminal))
+      "named observation receipt disagrees with its identity";
+    let path = Filename.concat (Lane_addon_store.root store) (Lane_addon_store.observation_request_path ~instance_id ~request_id) in
+    let checkpoint () =
+      let state = Fs_compat.load_file (Patchbay_runtime.state_file_path ~config_root)
+        |> Yojson.Safe.from_string |> Patchbay_engine.state_of_yojson |> unwrap in
+      Patchbay_engine.addon_observation_checkpoint state ~instance_id in
+    let before_damage = checkpoint () in
+    reject "different bytes on the opened inode are refused" calling
+      (fun () -> write path (String.make (String.length (Yojson.Safe.to_string calling)) '?'))
+      "retained file changed during sync";
+    (match Patchbay_runtime.retry_pending_deliveries ~config with
+     | Error error -> check bool "the engine refuses the damaged pending source" true
+          (Patchbay_runtime.equal_emit_refusal error.refusal Addon_output_unavailable)
+     | Ok () -> fail "the corrupt receipt cannot authorize the output");
+    check bool "the damaged receipt did not advance the source checkpoint" true (before_damage = checkpoint ());
+    let other_path = path ^ ".other" in
+    write other_path (Yojson.Safe.to_string terminal);
+    Fun.protect ~finally:(fun () -> Sys.remove other_path) (fun () ->
+      reject "a symlink to a matching terminal receipt is refused" calling
+        (fun () -> Sys.remove path; Unix.symlink other_path path)
+        "retained path is not a regular file";
+      Sys.remove path))
+
 let test_requested_named_output_feedback mode () =
   let module B = Lane_addon_output_source in
   let module Q = Keeper_registry_event_queue in
@@ -1205,19 +1274,30 @@ let test_requested_named_output_feedback mode () =
       let visit : Patchbay_signal.cable_visit = {patch_id="act-chain";cable_id="return";recipient=keeper} in
       check bool "the empty close keeps the actual return cable" true
         (closed.event.causes<>[] && List.for_all (fun (r:Patchbay_signal.causal_root) -> List.mem visit r.visits) closed.event.causes);
+      let latest_request () =
+        let binding = Lane_addon_store.read_binding store ~instance_id:instance |> unwrap in
+        let _,rows = B.of_binding (List.hd binding.readable) |> unwrap in
+        List.hd (List.rev rows) in
+      let calling = ref None in
       let signal, committed = Eio.Promise.create () in
       Runtime.For_testing.with_output_request_observer (fun ~base_path:_ ~instance_id:id ->
-        check string "fixture cut at the real instance binding" instance id; Eio.Promise.resolve committed ()) (fun () ->
+        check string "fixture cut at the real instance binding" instance id;
+        (match (latest_request ()).origin with
+         | B.Refresh request_id -> calling := Some (current_refresh_json store ~instance_id:id ~request_id)
+         | B.Action _ -> ());
+        Eio.Promise.resolve committed ()) (fun () ->
         Patchbay_runtime.on_keeper_turn_finished ~config ~keeper_name:keeper ~started:(Some started)
           ~outcome:(Some Keeper_transition_audit.Turn_substantive);
         Eio.Promise.await signal);
-      let binding = Lane_addon_store.read_binding store ~instance_id:instance |> unwrap in
-      let _,rows = B.of_binding (List.hd binding.readable) |> unwrap in
-      let pending = List.hd (List.rev rows) in
+      let pending = latest_request () in
       (match mode,pending.origin with
        | `Act, B.Action id -> await clock (fun () -> ledger config id=Confirmed)
-       | `Refresh, B.Refresh id -> await clock (fun () -> match Lane_addon_observation_request.read store ~instance_id:instance ~request_id:id |> unwrap with
-           | Some {phase=Observed seq;_} -> seq=pending.sequence | _ -> false)
+       | `Refresh, B.Refresh request_id ->
+           await clock (fun () -> match Runtime.offer_named_observation ~config ~instance_id:instance ~request_id |> unwrap with
+             | Lane_addon_observation_request.Terminal {phase=Observed seq; _} -> seq=pending.sequence
+             | Terminal _ | Waiting_for_worker | Running -> false);
+           exercise_refresh_republication store ~config ~config_root ~instance_id:instance ~request_id
+             ~calling:(Option.get !calling)
        | _ -> fail "the original named request kind was lost");
       let count_calls () = match mode with `Act -> List.length !(worker.calls) | `Refresh -> !(worker.observations) in
       let calls = count_calls () in

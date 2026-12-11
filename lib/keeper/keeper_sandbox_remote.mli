@@ -522,13 +522,18 @@ val runner :
     With [deadline], each call waits for the endpoint's first version probe
     and for one of its shared session slots only while [deadline] still
     leaves more than {!dispatch_overhead_sec}, since a slot taken later could
-    not start the request; the probe itself keeps its own timeout, since
-    every Keeper on the endpoint reads its answer. The payload time is then
-    the smaller of [timeout_sec] and the time left after
-    {!dispatch_overhead_sec}. A call that cannot start in time ends
-    [Transport_failed] with [Request_withheld_at_deadline] and records no
-    lane failure. A call that was itself running the probe can return up to
-    the probe child's two-second exit grace after its wait ends. *)
+    not start the request. The payload time is then the smaller of
+    [timeout_sec] and the time left after {!dispatch_overhead_sec}. A call
+    that cannot start in time ends [Transport_failed] with
+    [Request_withheld_at_deadline] and records no lane failure.
+
+    The probe keeps its own timeout rather than the caller's deadline: every
+    Keeper on the endpoint reads its answer, and a probe that timed out would
+    record a lane failure for all of them. If the call running the probe
+    reaches the end of its wait, that probe is cancelled instead. A cancelled
+    probe records neither an answer nor a failure, and the next call waiting
+    for the probe runs its own. The cancelled call can return up to the probe
+    child's two-second exit grace after its wait ends. *)
 
 val bootstrap_keeper_control_root :
   timeout_sec:float -> t -> Masc_exec.Sandbox_target.run_outcome

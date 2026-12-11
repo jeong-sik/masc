@@ -34,6 +34,7 @@ function makeKeeper(overrides: Partial<KeeperRosterItem>): KeeperRosterItem {
     context_tokens: 40_000,
     context_max: 200_000,
     context_unavailable_reason: null,
+    attention: { state: 'clear' },
     runtime_blocker_summary: null,
     last_failure: null,
     directory_issue: null,
@@ -78,7 +79,12 @@ describe('KeeperGroupBar', () => {
       makeKeeper({ name: 'g', group: 'General' }),
       makeKeeper({ name: 'u', group: 'ungrouped', health: 'unhealthy' }),
       makeKeeper({ name: 'l', group: '미지정' }),
-      makeKeeper({ name: 'none', group: null, last_failure: { cause: 'boom', at_unix: 1 } }),
+      makeKeeper({
+        name: 'none',
+        group: null,
+        attention: { state: 'blocked', summary: 'boom' },
+        last_failure: { cause: 'boom', at_unix: 1 },
+      }),
     ]
 
     const summaries = buildKeeperGroupSummaries(keepers, [

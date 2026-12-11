@@ -3143,12 +3143,13 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const attemptFailed = effectivePreview?.activity === 'failed'
   const lastFailure = effectivePreview?.last_failure ?? null
   // The failure of the attempt in view is the line itself, in the tone of a
-  // turn that stopped short. One that a later attempt has left behind is said
-  // as such, below what that attempt has open, and is not colored: it is not
-  // what happens now.
-  const failureLine = lastFailure === null
-    ? null
-    : attemptFailed ? `${liveTurnActivity.label} · ${lastFailure}` : `앞선 시도 실패 · ${lastFailure}`
+  // turn that stopped short. One a later attempt has left behind is not what
+  // happens now: its cause is the provider's, shown with the provider, and
+  // the card names the runtime the attempt in view calls instead.
+  const failureLine = attemptFailed && lastFailure !== null
+    ? `${liveTurnActivity.label} · ${lastFailure}`
+    : null
+  const liveTurnRuntime = effectivePreview?.runtime_id ?? null
   const cardDoing = effectivePreview && openWork !== null && !(attemptFailed && failureLine !== null)
     ? turnDoingBesideRows(effectivePreview)
     : null
@@ -4116,6 +4117,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
                 <div className="kp-msg-head">
                   <div className="kp-pill-row">
                     <span className="kp-pill" data-tone="brass" title=${effectivePreview?.status_text || undefined}>${liveTurnLaneLabel}</span>
+                    ${liveTurnRuntime && html`<span className="kp-pill" data-testid="chat-turn-runtime">${liveTurnRuntime}</span>`}
                   </div>
                 </div>
                 <div className="kp-hierarchy-rail">

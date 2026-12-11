@@ -74,6 +74,7 @@ function keeper(name: string, runtimeId: string): KeeperRosterItem {
     context_tokens: 80_000,
     context_max: 200_000,
     context_unavailable_reason: null,
+    attention: { state: 'clear' },
     runtime_blocker_summary: null,
     last_failure: null,
     directory_issue: null,

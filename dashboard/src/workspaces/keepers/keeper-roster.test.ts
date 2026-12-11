@@ -16,6 +16,7 @@ const keeper = (name: string, more: Partial<KeeperRosterItem> = {}): KeeperRoste
   name, ownership: { kind: 'operator' }, status: 'running', phase: 'running', health: 'healthy', paused: false, keepalive_running: true,
   activation_mode: 'autonomous', runtime_id: 'rt-1', sandbox_profile: 'microvm', group: 'co',
   context_ratio: 0.4, context_tokens: 1, context_max: 2, context_unavailable_reason: null,
+  attention: { state: 'clear' },
   runtime_blocker_summary: null, last_failure: null, directory_issue: null, turns_24h: 3,
   candle_balance_milli: '0', portrait_equipment: null, chat_control_token: null, active_turn: null,
   ...more,
@@ -211,7 +212,11 @@ describe('a roster row', () => {
   it('says a warning or a rest before a turn', () => {
     const inTurn = { active_turn: turn([tool('Execute', 'executing')]) }
     const seen = rows([
-      keeper('a-blocked', { ...inTurn, runtime_blocker_summary: 'provider refused the key' }),
+      keeper('a-blocked', {
+        ...inTurn,
+        attention: { state: 'blocked', summary: 'provider refused the key' },
+        runtime_blocker_summary: 'provider refused the key',
+      }),
       keeper('b-resting', {
         ...inTurn, runtime_path_rest: { status: 'resting', runtime_id: 'rt-rest', release_at: null, release_basis: null },
       }),

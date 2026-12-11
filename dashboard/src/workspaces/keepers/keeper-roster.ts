@@ -32,6 +32,7 @@ import {
   needsRosterAttention,
   observeRosterContextPct,
 } from './keepers-api'
+import { KEEPER_RETRYING_LABEL } from '../../api/keeper-diagnostics'
 import { withObservedTurn, type FleetTurnPreviews } from './fleet-turn-previews'
 import { TURN_RUNNING_PHRASE, turnDoing, turnDoingBrief } from './turn-doing'
 import { otherCallsLabel } from './turn-open-work'
@@ -243,25 +244,29 @@ export function KeeperRoster(props: KeeperRosterProps) {
                     : WAITING_UNREAD_LABEL
                   const waiting = waitingWords(k)
                   const waitingCount = waitingUnread ? null : waiting
-                  const runtime = runtimeWithAccount(setupInventory, k.runtime_id)
-                  const settled = waiting === null ? runtime : `${waiting} · ${runtime}`
                   const inactive = k.paused ? '일시정지' : !k.keepalive_running ? '자동 실행 꺼짐' : null
                   // A warning or a rest is said before a turn. A row in a turn says
-                  // what the turn is doing and how much waits; its runtime is in the
-                  // hover and in the header.
+                  // what the turn is doing, how much waits, and the runtime its
+                  // attempt calls now rather than the lane it was given.
                   const turn = !failing && !resting ? k.active_turn : null
                   const turnPreview = turn?.preview ?? null
                   const doing = turn ? turnDoingBrief(turnPreview) : null
+                  const runtime = runtimeWithAccount(setupInventory, turnPreview?.runtime_id ?? k.runtime_id)
+                  const settled = waiting === null ? runtime : `${waiting} · ${runtime}`
+                  // A fault the next attempt clears is one word here; its cause is
+                  // the provider's, shown with the provider.
+                  const blockedSummary = k.attention.state === 'blocked' ? k.attention.summary : null
+                  const retrying = k.attention.state === 'retrying'
                   // A Keeper that has never started says what it still needs.
                   const subLine = declaration
                     ? preparationWords(declaration)
-                    : failing
-                      ? `⚠ ${k.runtime_blocker_summary ?? k.last_failure?.cause ?? k.directory_issue ?? k.health}`
+                    : blockedSummary !== null
+                      ? `⚠ ${blockedSummary}`
                       : resting
                         ? `⏸ 휴식 · ${runtimeWithAccount(setupInventory, k.runtime_path_rest?.runtime_id ?? k.runtime_id)}`
                         : turn
                           ? `${turnPreview ? turnDoing(turnPreview).phrase : TURN_RUNNING_PHRASE} · ${settled}`
-                          : inactive === null ? settled : `${inactive} · ${settled}`
+                          : [inactive, retrying ? KEEPER_RETRYING_LABEL : null, settled].filter((part) => part !== null).join(' · ')
                   // How long the turn has run comes first on the state line (#55073).
                   // It stands before the state, kept whole, and the state is laid
                   // out in the room that is left: inside the turn's line it would be

@@ -8,6 +8,7 @@ import type { AttachmentRef } from '../../api/attachments'
 import type { KeeperEquipment, KeeperPortraitReading, PortraitSlot } from '../../lib/keeper-portrait'
 import type { KeeperChatDeliveryProvenance } from '../../keeper-delivery-provenance'
 import type { TelemetryFreshnessMetadata } from '../../api/dashboard-shared'
+import type { KeeperAttention } from '../../api/keeper-diagnostics'
 
 export type RosterMode = 'companies' | 'attention' | 'wall24h'
 
@@ -241,6 +242,8 @@ export interface KeeperRosterItem {
   readonly context_provenance?: 'measured' | 'estimated' | 'unavailable' | null
   readonly estimated_context_ratio?: number | null
   readonly context_unavailable_reason: string | null
+  /** The one fault verdict every Keeper surface shows. */
+  readonly attention: KeeperAttention
   readonly runtime_blocker_summary: string | null
   readonly runtime_blocker_signature?: string | null
   readonly runtime_blocker_class?: string | null

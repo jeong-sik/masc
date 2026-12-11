@@ -125,6 +125,7 @@ function makeKeeper(name: string, over: Partial<KeeperRosterItem> = {}): KeeperR
     context_tokens: null,
     context_max: null,
     context_unavailable_reason: null,
+    attention: { state: 'clear' },
     runtime_blocker_summary: null,
     last_failure: null,
     directory_issue: null,
@@ -456,7 +457,7 @@ function stubSingleKeeperLaneServer(server: {
     if (url.startsWith('/api/v1/gate/keepers')) {
       return jsonResponse({
         keepers: [{ name: 'k-solo' }, ...(server.idleKeepers ?? [])].map((keeper) => ({
-          status: 'active', phase: 'idle', health: 'ok', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'r1',
+          status: 'active', phase: 'idle', health: 'ok', attention: { state: 'clear' }, paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'r1',
           ...keeper,
         })),
       })
@@ -663,7 +664,11 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
         makeKeeper('wkbl-front', { group: 'wkbl' }),
         makeKeeper('wkbl-idle', { group: 'wkbl' }),
         makeKeeper('solo-a'),
-        makeKeeper('broken-keeper', { health: 'failing', runtime_blocker_summary: 'provider auth expired' }),
+        makeKeeper('broken-keeper', {
+          health: 'failing',
+          attention: { state: 'blocked', summary: 'provider auth expired' },
+          runtime_blocker_summary: 'provider auth expired',
+        }),
         makeKeeper('offline-queued', {
           keepalive_running: false,
           health: 'offline',
@@ -747,6 +752,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
         makeKeeper('group-a', {
           group: 'alpha',
           health: 'failing',
+          attention: { state: 'retrying' },
           runtime_blocker_summary: 'rate limit reached',
           active_turn: {
             lane: 'main',
@@ -834,7 +840,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     const spotA = snap.spotlight.find((s) => s.name === 'group-a')!
     expect(spotA.statusLabel).toBe('실행 중 · 오류')
     expect(spotA.tone).toBe('bad')
-    expect(spotA.faultText).toContain('rate limit reached')
+    expect(spotA.faultText).toContain('http 429')
     // A turn runs (ACT) and the fault blocks it. The list folds the failure; the fault state still reads `err`.
     expect(spotA.activity).toBe('turning')
     expect(keeperFaultLight(spotA.faultState)).toBe('err')
@@ -1255,7 +1261,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
             heads: [{ source: 'schedule', what: 'start needed', next_action: 'operator_start_keeper', due_at: null }],
           },
         }),
-        makeKeeper('k-j-failing', { health: 'failing', runtime_blocker_summary: 'err' }),
+        makeKeeper('k-j-failing', { health: 'failing', attention: { state: 'blocked', summary: 'err' }, runtime_blocker_summary: 'err' }),
         makeKeeper('k-k-running', {
           active_turn: {
             lane: 'main',
@@ -1495,238 +1501,63 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     expect(goalsUnknownSnap.disconnectedSessions.map((s) => s.name)).toEqual(['claude-no-goal'])
   })
 
-  it('distinguishes recovering_turn from active_fault against real Detail_row payloads and structural blockers', () => {
+  it('maps the server attention verdict and the attempt in view onto the lane fault state', () => {
+    const turnWith = (activity: string, lastFailure: string | null) => ({
+      lane: 'main',
+      started_at_unix: 200,
+      preview: {
+        status_text: '진행 중',
+        activity,
+        open_activities: [],
+        preparation: null,
+        work_context: null,
+        text_tail: '',
+        last_tool: null,
+        runtime_id: null,
+        last_failure: lastFailure,
+        updated_at_unix: 205,
+        revision: 1,
+      },
+    })
     const snap = buildWorkflowLanes({
       rack: null,
       subscriptions: null,
       schedules: [],
       keepers: [
-        // Real Detail_row payload: non-null runtime_blocker_summary for retryable provider/turn prior failure.
+        // A provider timeout the next attempt clears: the server says retrying.
         makeKeeper('k-recover', {
           health: 'failing',
           failing_since: 100,
+          attention: { state: 'retrying' },
           runtime_blocker_summary: 'Provider timeout during stream_idle: retrying',
           operator_disposition: 'retry_later',
           last_failure: { cause: 'provider', at_unix: 100 },
-          active_turn: {
-            lane: 'main',
-            started_at_unix: 200,
-            preview: {
-              status_text: '추론 중',
-              activity: 'streaming',
-              open_activities: [],
-              preparation: null,
-              work_context: null,
-              text_tail: 'retrying cleanly',
-              last_tool: null,
-              last_failure: null, runtime_id: null,
-              updated_at_unix: 205,
-              revision: 3,
-            },
-          },
+          active_turn: turnWith('streaming', null),
         }),
-        // Same-turn attempt retry with healthy roster health but non-null preview.last_failure.
+        // An earlier attempt of this turn failed, the server sees no fault, and the attempt in view streams.
         makeKeeper('k-same-turn-retry', {
           health: 'healthy',
-          runtime_blocker_summary: null,
-          active_turn: {
-            lane: 'main',
-            started_at_unix: 200,
-            preview: {
-              status_text: '스트리밍',
-              activity: 'streaming',
-              open_activities: [],
-              preparation: null,
-              work_context: null,
-              text_tail: '',
-              last_tool: null,
-              last_failure: 'http 503 on candidate 1', runtime_id: null,
-              updated_at_unix: 205,
-              revision: 2,
-            },
-          },
+          active_turn: turnWith('streaming', 'http 503 on candidate 1'),
         }),
-        // Hard structural blockers remain active_fault even while a turn runs.
         makeKeeper('k-config-blocked', {
           health: 'failing',
+          attention: { state: 'blocked', summary: 'Keeper configuration error' },
           runtime_blocker_summary: 'Keeper configuration error',
           last_failure: { cause: 'configuration', at_unix: 100 },
-          active_turn: {
-            lane: 'main',
-            started_at_unix: 200,
-            preview: {
-              status_text: '대기 중',
-              activity: 'waiting',
-              open_activities: [],
-              preparation: null,
-              work_context: null,
-              text_tail: '',
-              last_tool: null,
-              last_failure: null, runtime_id: null,
-              updated_at_unix: 205,
-              revision: 1,
-            },
-          },
+          active_turn: turnWith('waiting', null),
         }),
         makeKeeper('k-op-action', {
           health: 'failing',
+          attention: { state: 'blocked', summary: 'auth refused' },
           runtime_blocker_summary: 'auth refused',
           operator_disposition: 'operator_action_required',
           last_failure: { cause: 'provider', at_unix: 100 },
-          active_turn: {
-            lane: 'main',
-            started_at_unix: 200,
-            preview: {
-              status_text: '대기 중',
-              activity: 'waiting',
-              open_activities: [],
-              preparation: null,
-              work_context: null,
-              text_tail: '',
-              last_tool: null,
-              last_failure: null, runtime_id: null,
-              updated_at_unix: 205,
-              revision: 1,
-            },
-          },
+          active_turn: turnWith('waiting', null),
         }),
-        makeKeeper('k-no-preview', {
-          health: 'failing',
-          last_failure: { cause: 'turn', at_unix: 100 },
-          active_turn: {
-            lane: 'main',
-            started_at_unix: 200,
-            preview: null,
-          },
-        }),
-        makeKeeper('k-failed-with-prep', {
+        // The attempt in view failed; the server has not named a fault yet.
+        makeKeeper('k-failed-in-view', {
           health: 'ok',
-          active_turn: {
-            lane: 'main',
-            started_at_unix: 200,
-            preview: {
-              status_text: '실패',
-              activity: 'failed',
-              open_activities: [],
-              preparation: { phase: 'context', state: 'active', started_at_unix: 200 },
-              work_context: null,
-              text_tail: '',
-              last_tool: null,
-              last_failure: 'stream timeout', runtime_id: null,
-              updated_at_unix: 205,
-              revision: 1,
-            },
-          },
-        }),
-        makeKeeper('k-dir-issue', {
-          health: 'failing',
-          directory_issue: 'bad keeper toml',
-          active_turn: {
-            lane: 'main',
-            started_at_unix: 200,
-            preview: {
-              status_text: '대기 중',
-              activity: 'waiting',
-              open_activities: [],
-              preparation: null,
-              work_context: null,
-              text_tail: '',
-              last_tool: null,
-              last_failure: null, runtime_id: null,
-              updated_at_unix: 205,
-              revision: 1,
-            },
-          },
-        }),
-        makeKeeper('k-idle-fail', {
-          health: 'failing',
-          last_failure: { cause: 'turn', at_unix: 90 },
-          active_turn: null,
-        }),
-        makeKeeper('k-op-unknown', {
-          health: 'failing',
-          operator_disposition: 'unknown',
-          last_failure: { cause: 'provider', at_unix: 100 },
-          active_turn: {
-            lane: 'main',
-            started_at_unix: 200,
-            preview: {
-              status_text: '대기 중',
-              activity: 'waiting',
-              open_activities: [],
-              preparation: null,
-              work_context: null,
-              text_tail: '',
-              last_tool: null,
-              last_failure: null, runtime_id: null,
-              updated_at_unix: 205,
-              revision: 1,
-            },
-          },
-        }),
-        makeKeeper('k-unknown-cause', {
-          health: 'failing',
-          operator_disposition: 'retry_later',
-          last_failure: { cause: 'future_unmapped', at_unix: 100 },
-          active_turn: {
-            lane: 'main',
-            started_at_unix: 200,
-            preview: {
-              status_text: '대기 중',
-              activity: 'waiting',
-              open_activities: [],
-              preparation: null,
-              work_context: null,
-              text_tail: '',
-              last_tool: null,
-              last_failure: null, runtime_id: null,
-              updated_at_unix: 205,
-              revision: 1,
-            },
-          },
-        }),
-        makeKeeper('k-runtime-exhausted', {
-          health: 'failing',
-          operator_disposition: 'fail_open_next_runtime',
-          operator_disposition_reason: 'runtime_exhausted',
-          last_failure: { cause: 'provider', at_unix: 100 },
-          active_turn: {
-            lane: 'main',
-            started_at_unix: 200,
-            preview: {
-              status_text: '대기 중',
-              activity: 'waiting',
-              open_activities: [],
-              preparation: null,
-              work_context: null,
-              text_tail: '',
-              last_tool: null,
-              last_failure: null, runtime_id: null,
-              updated_at_unix: 205,
-              revision: 1,
-            },
-          },
-        }),
-        makeKeeper('k-unknown-blocker-class', {
-          health: 'failing',
-          runtime_blocker_class: 'future_blocker_class',
-          last_failure: { cause: 'turn', at_unix: 100 },
-          active_turn: {
-            lane: 'main',
-            started_at_unix: 200,
-            preview: {
-              status_text: '대기 중',
-              activity: 'waiting',
-              open_activities: [],
-              preparation: null,
-              work_context: null,
-              text_tail: '',
-              last_tool: null,
-              last_failure: null, runtime_id: null,
-              updated_at_unix: 205,
-              revision: 1,
-            },
-          },
+          active_turn: turnWith('failed', 'stream timeout'),
         }),
       ],
       goals: [],
@@ -1735,35 +1566,22 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
 
     const recoverLane = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'k-recover'))!
     const recoverNode = recoverLane.keepers[0]!
-    expect(recoverNode.faultState).toBe('recovering_turn')
+    expect(recoverNode.faultState).toBe('retrying')
     expect(recoverNode.failing).toBe(false)
-    expect(recoverNode.blockerText).toContain('Provider timeout')
     expect(recoverLane.blockers).toEqual([])
     expect(matchesLaneLens(recoverLane, 'blocked')).toBe(false)
     const recoverSpot = snap.spotlight.find((s) => s.name === 'k-recover')!
     expect(recoverSpot.statusLabel).toBe('실행 중 · 재시도')
     expect(recoverSpot.tone).toBe('info')
-    expect(recoverSpot.faultText).toContain('직전 실패: Provider timeout')
-    // The list folds the failure: the reason line never carries it.
+    // A retry has no sentence: the server's verdict is `retrying`, so nothing is folded for it.
+    expect(recoverSpot.faultText).toBeNull()
     expect(recoverSpot.whyText ?? '').not.toContain('직전 실패')
 
     const sameTurnLane = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'k-same-turn-retry'))!
-    expect(sameTurnLane.keepers[0]!.faultState).toBe('recovering_turn')
+    expect(sameTurnLane.keepers[0]!.faultState).toBe('none')
     expect(sameTurnLane.blockers).toEqual([])
-    expect(snap.spotlight.find((s) => s.name === 'k-same-turn-retry')?.faultText).toContain('http 503')
 
-    for (const badName of [
-      'k-config-blocked',
-      'k-op-action',
-      'k-no-preview',
-      'k-failed-with-prep',
-      'k-dir-issue',
-      'k-idle-fail',
-      'k-op-unknown',
-      'k-unknown-cause',
-      'k-runtime-exhausted',
-      'k-unknown-blocker-class',
-    ]) {
+    for (const badName of ['k-config-blocked', 'k-op-action', 'k-failed-in-view']) {
       const badLane = snap.lanes.find((l) => l.keepers.some((k) => k.name === badName))!
       expect(badLane.keepers[0]!.faultState).toBe('active_fault')
       expect(badLane.keepers[0]!.failing).toBe(true)
@@ -2411,7 +2229,7 @@ describe('Keeper lamps: the ACT lamp and the fault state are read apart', () => 
   it('maps the roster fault state one-to-one onto how the folded failure reads', () => {
     expect(keeperFaultLight('none')).toBe('none')
     expect(keeperFaultLight('active_fault')).toBe('err')
-    expect(keeperFaultLight('recovering_turn')).toBe('retry')
+    expect(keeperFaultLight('retrying')).toBe('retry')
   })
 
   it('keeps a running Keeper turning while ERR follows its fault state', () => {
@@ -2420,10 +2238,15 @@ describe('Keeper lamps: the ACT lamp and the fault state are read apart', () => 
       subscriptions: null,
       schedules: [],
       keepers: [
-        makeKeeper('runs-health-fails', { health: 'failing', runtime_blocker_summary: 'auth expired', active_turn: turn('streaming') }),
+        makeKeeper('runs-health-fails', {
+          health: 'failing',
+          attention: { state: 'retrying' },
+          runtime_blocker_summary: 'auth expired',
+          active_turn: turn('streaming'),
+        }),
         makeKeeper('runs-attempt-fails', { active_turn: turn('failed') }),
         makeKeeper('runs-clean', { active_turn: turn('streaming') }),
-        makeKeeper('idle-blocked', { runtime_blocker_summary: 'auth expired' }),
+        makeKeeper('idle-blocked', { attention: { state: 'blocked', summary: 'auth expired' }, runtime_blocker_summary: 'auth expired' }),
         makeKeeper('paused-keeper', { paused: true }),
       ],
       goals: [],
@@ -2435,7 +2258,7 @@ describe('Keeper lamps: the ACT lamp and the fault state are read apart', () => 
 
     // Past failures with a turn that goes on are a retry (amber); a failed attempt inside the turn is a fault (red).
     expect(keeperActivity(node('runs-health-fails'), 'live')).toBe('turning')
-    expect(node('runs-health-fails').faultState).toBe('recovering_turn')
+    expect(node('runs-health-fails').faultState).toBe('retrying')
     expect(keeperActivity(node('runs-attempt-fails'), 'live')).toBe('turning')
     expect(node('runs-attempt-fails').faultState).toBe('active_fault')
     expect(keeperActivity(node('runs-clean'), 'live')).toBe('turning')
@@ -2736,6 +2559,7 @@ describe('WorkflowsTab DOM integration', () => {
             status: 'active',
             phase: 'ready',
             health: 'ok',
+            attention: { state: 'clear' },
             paused: false,
             keepalive_running: true,
             activation_mode: 'always',
@@ -2937,6 +2761,7 @@ describe('WorkflowsTab DOM integration', () => {
             status: 'active',
             phase: 'ready',
             health: 'ok',
+            attention: { state: 'clear' },
             paused: false,
             keepalive_running: true,
             activation_mode: 'always',
@@ -3056,6 +2881,7 @@ describe('WorkflowsTab DOM integration', () => {
             status: 'active',
             phase: 'ready',
             health: 'ok',
+            attention: { state: 'clear' },
             paused: false,
             keepalive_running: true,
             activation_mode: 'always',
@@ -3282,6 +3108,7 @@ describe('WorkflowsTab DOM integration', () => {
               status: 'active',
               phase: 'ready',
               health: 'ok',
+              attention: { state: 'clear' },
               paused: false,
               keepalive_running: true,
               activation_mode: 'always',
@@ -3293,6 +3120,7 @@ describe('WorkflowsTab DOM integration', () => {
               status: 'offline',
               phase: 'offline',
               health: 'offline',
+              attention: { state: 'clear' },
               paused: false,
               keepalive_running: false,
               activation_mode: 'always',
@@ -3303,6 +3131,7 @@ describe('WorkflowsTab DOM integration', () => {
               status: 'active',
               phase: 'ready',
               health: 'ok',
+              attention: { state: 'clear' },
               paused: false,
               keepalive_running: true,
               activation_mode: 'always',
@@ -3469,6 +3298,7 @@ describe('WorkflowsTab DOM integration', () => {
               status: 'active',
               phase: 'ready',
               health: 'ok',
+              attention: { state: 'clear' },
               paused: false,
               keepalive_running: true,
               activation_mode: 'always',
@@ -3524,7 +3354,7 @@ describe('WorkflowsTab DOM integration', () => {
       }
       if (url.startsWith('/api/v1/gate/keepers')) {
         return jsonResponse({
-          keepers: [{ name: 'busy-q', status: 'active', phase: 'ready', health: 'ok', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'openai.gpt-5.4' }],
+          keepers: [{ name: 'busy-q', status: 'active', phase: 'ready', health: 'ok', attention: { state: 'clear' }, paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'openai.gpt-5.4' }],
         })
       }
       if (url.includes('/turns')) {
@@ -3611,15 +3441,16 @@ describe('WorkflowsTab DOM integration', () => {
               status: 'active',
               phase: 'ready',
               health: name === 'k-fail' ? 'failing' : 'ok',
+              attention: name === 'k-fail' ? { state: 'blocked', summary: 'auth error' } : { state: 'clear' },
               runtime_blocker_summary: name === 'k-fail' ? 'auth error' : null,
               paused: false,
               keepalive_running: true,
               activation_mode: 'always',
               runtime_id: 'openai.gpt-5.4',
             })),
-            { name: 'coord', status: 'active', phase: 'ready', health: 'ok', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'openai.gpt-5.4' },
-            { name: 'rev-a', status: 'active', phase: 'ready', health: 'ok', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'openai.gpt-5.4' },
-            { name: 'rev-b', status: 'active', phase: 'ready', health: 'ok', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'openai.gpt-5.4' },
+            { name: 'coord', status: 'active', phase: 'ready', health: 'ok', attention: { state: 'clear' }, paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'openai.gpt-5.4' },
+            { name: 'rev-a', status: 'active', phase: 'ready', health: 'ok', attention: { state: 'clear' }, paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'openai.gpt-5.4' },
+            { name: 'rev-b', status: 'active', phase: 'ready', health: 'ok', attention: { state: 'clear' }, paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'openai.gpt-5.4' },
           ],
         })
       }
@@ -3753,6 +3584,7 @@ describe('WorkflowsTab DOM integration', () => {
             status: 'active',
             phase: 'ready',
             health: name === 'h-fail-1' ? 'failing' : 'ok',
+            attention: name === 'h-fail-1' ? { state: 'retrying' } : { state: 'clear' },
             runtime_blocker_summary: name === 'h-fail-1' ? 'provider error' : null,
             runtime_path_rest: name === 'h-rest'
               ? { status: 'resting', runtime_id: 'openai.gpt-5.4' }
@@ -3884,6 +3716,7 @@ describe('WorkflowsTab DOM integration', () => {
             status: 'active',
             phase: 'ready',
             health: 'ok',
+            attention: { state: 'clear' },
             paused: false,
             keepalive_running: true,
             activation_mode: 'always',
@@ -3958,11 +3791,11 @@ describe('WorkflowsTab DOM integration', () => {
       if (url.startsWith('/api/v1/gate/keepers')) {
         return jsonResponse({
           keepers: [
-            { name: 'ext-coord', status: 'active', phase: 'ready', health: 'ok', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'openai.gpt-5.4' },
-            { name: 'qa-1', status: 'active', phase: 'ready', health: 'ok', group: 'qa', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'openai.gpt-5.4' },
-            { name: 'qa-2', status: 'active', phase: 'ready', health: 'ok', group: 'qa', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'openai.gpt-5.4' },
-            { name: 'other-bot', status: 'active', phase: 'ready', health: 'ok', group: 'single', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'openai.gpt-5.4' },
-            { name: 'qaops-bot', status: 'active', phase: 'ready', health: 'ok', group: 'qa-ops', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'openai.gpt-5.4' },
+            { name: 'ext-coord', status: 'active', phase: 'ready', health: 'ok', attention: { state: 'clear' }, paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'openai.gpt-5.4' },
+            { name: 'qa-1', status: 'active', phase: 'ready', health: 'ok', group: 'qa', attention: { state: 'clear' }, paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'openai.gpt-5.4' },
+            { name: 'qa-2', status: 'active', phase: 'ready', health: 'ok', group: 'qa', attention: { state: 'clear' }, paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'openai.gpt-5.4' },
+            { name: 'other-bot', status: 'active', phase: 'ready', health: 'ok', group: 'single', attention: { state: 'clear' }, paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'openai.gpt-5.4' },
+            { name: 'qaops-bot', status: 'active', phase: 'ready', health: 'ok', group: 'qa-ops', attention: { state: 'clear' }, paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'openai.gpt-5.4' },
           ],
         })
       }
@@ -4139,6 +3972,7 @@ describe('WorkflowsTab DOM integration', () => {
             status: 'active',
             phase: 'ready',
             health: 'ok',
+            attention: { state: 'clear' },
             paused: false,
             keepalive_running: true,
             activation_mode: 'always',
@@ -4232,7 +4066,7 @@ describe('WorkflowsTab DOM integration', () => {
     expect(spotToggle.className).not.toContain('tnum')
   })
 
-  it('renders addon services strip, recovering_turn without false-red blocker, active tool links, and focus-retaining disconnected sessions dock from GraphQL Query.mcpClients', async () => {
+  it('renders addon services strip, a retrying Keeper without false-red blocker, active tool links, and focus-retaining disconnected sessions dock from GraphQL Query.mcpClients', async () => {
     const onNavigate = vi.fn()
     const deadTasks = [
       ...Array.from({ length: 6 }, (_, i) => ({
@@ -4354,6 +4188,7 @@ describe('WorkflowsTab DOM integration', () => {
               keepalive_running: true,
               activation_mode: 'always',
               runtime_id: 'glm-coding.glm-5-4',
+              attention: { state: 'retrying' },
               runtime_blocker_summary: 'Provider timeout during stream_idle',
               operator_disposition: 'retry_later',
               last_failure: { cause: 'provider', at_unix: 90 },
@@ -4415,10 +4250,6 @@ describe('WorkflowsTab DOM integration', () => {
     // closed behind the 세부 button, where Observability's own words are one click away.
     expect(spotMsx.querySelector('.ln-lamps[data-act="pulse"][data-fault="none"]')).not.toBeNull()
     expect(spotMsx.querySelector('.ln-lamps[data-fault="err"]')).toBeNull()
-    expect((spotMsx.querySelector('[data-testid="lanes-spotlight-fold-msx-bot"]') as HTMLDetailsElement).open).toBe(false)
-    expect(spotMsx.querySelector('[data-testid="lanes-spotlight-fault-msx-bot"]')?.getAttribute('data-fault')).toBe('retry')
-    expect(spotMsx.textContent).toContain('직전 실패: Provider timeout during stream_idle')
-    expect(container.querySelector('[data-testid="lane-keeper-prior-fault-msx-bot"]')?.textContent).toContain('직전 실패: Provider timeout during stream_idle')
     expect(container.textContent).not.toContain('차단 · 오류 동반')
 
     // Active tool link chip navigates to the Add-on declaration page.
@@ -4687,7 +4518,7 @@ describe('WorkflowsTab DOM integration', () => {
       if (url.startsWith('/api/v1/gate/keepers')) {
         return jsonResponse({
           keepers: [
-            { name: 'k-fast', status: 'active', phase: 'idle', health: 'ok', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'r1' },
+            { name: 'k-fast', status: 'active', phase: 'idle', health: 'ok', attention: { state: 'clear' }, paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'r1' },
           ],
         })
       }
@@ -5123,7 +4954,7 @@ describe('WorkflowsTab DOM integration', () => {
       if (url.startsWith('/api/v1/gate/keepers')) {
         return jsonResponse({
           keepers: [
-            { name: 'k-draft', status: 'active', phase: 'idle', health: 'ok', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'r1' },
+            { name: 'k-draft', status: 'active', phase: 'idle', health: 'ok', attention: { state: 'clear' }, paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'r1' },
           ],
         })
       }
@@ -5228,7 +5059,7 @@ describe('WorkflowsTab DOM integration', () => {
       if (url.startsWith('/api/v1/gate/keepers')) {
         return jsonResponse({
           keepers: [
-            { name: 'k-drop', status: 'active', phase: 'idle', health: 'ok', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'r1' },
+            { name: 'k-drop', status: 'active', phase: 'idle', health: 'ok', attention: { state: 'clear' }, paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'r1' },
           ],
         })
       }
@@ -5370,7 +5201,7 @@ describe('WorkflowsTab DOM integration', () => {
       if (url.startsWith('/api/v1/gate/keepers')) {
         return jsonResponse({
           keepers: [
-            { name: 'k-fast', status: 'active', phase: 'busy', health: 'ok', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'r1' },
+            { name: 'k-fast', status: 'active', phase: 'busy', health: 'ok', attention: { state: 'clear' }, paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'r1' },
           ],
         })
       }
@@ -5537,7 +5368,7 @@ describe('WorkflowsTab DOM integration', () => {
       if (url.startsWith('/api/v1/gate/keepers')) {
         return jsonResponse({
           keepers: ['k-moving', 'k-quiet'].map((name) => ({
-            name, status: 'active', phase: 'idle', health: 'ok', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'r1',
+            name, status: 'active', phase: 'idle', health: 'ok', attention: { state: 'clear' }, paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'r1',
           })),
         })
       }
@@ -6506,7 +6337,7 @@ describe('WorkflowsTab DOM integration', () => {
       }
       if (url.startsWith('/api/v1/gate/keepers')) {
         return jsonResponse({
-          keepers: [{ name: 'k-solo', status: 'active', phase: 'idle', health: 'ok', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'r1' }],
+          keepers: [{ name: 'k-solo', status: 'active', phase: 'idle', health: 'ok', attention: { state: 'clear' }, paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'r1' }],
         })
       }
       if (url.includes('/turns')) return jsonResponse({ keepers: [] })
@@ -6646,7 +6477,7 @@ describe('WorkflowsTab DOM integration', () => {
       if (url.startsWith('/api/v1/gate/keepers')) {
         return jsonResponse({
           keepers: [
-            { name: 'k-rack', status: 'active', phase: 'idle', health: 'ok', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'r1' },
+            { name: 'k-rack', status: 'active', phase: 'idle', health: 'ok', attention: { state: 'clear' }, paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'r1' },
           ],
         })
       }

@@ -56,17 +56,10 @@ export const collapsedGroupNames = persistentSignal<readonly string[]>({
   },
 })
 
+// A group counts the Keepers a person has to look at. A Keeper whose next
+// attempt clears its fault is not one of them.
 function isKeeperFaulted(k: KeeperRosterItem): boolean {
-  const h = k.health.toLowerCase()
-  return (
-    h === 'unhealthy'
-    || h === 'fault'
-    || h === 'error'
-    || h === 'degraded'
-    || k.last_failure !== null
-    || k.runtime_blocker_summary !== null
-    || k.directory_issue !== null
-  )
+  return k.attention.state === 'blocked'
 }
 
 function isKeeperActive(k: KeeperRosterItem): boolean {

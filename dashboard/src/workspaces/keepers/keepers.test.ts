@@ -124,6 +124,7 @@ function makeRosterKeeper(overrides: Partial<KeeperRosterItem> = {}): KeeperRost
     context_tokens: 108_000,
     context_max: 200_000,
     context_unavailable_reason: null,
+    attention: { state: 'clear' },
     runtime_blocker_summary: null,
     last_failure: null,
     directory_issue: null,
@@ -148,7 +149,10 @@ describe('Keepers Workspace — Pure Contracts & Parsers', () => {
     const items = [
       makeRosterKeeper({ name: 'zeta-worker', group: 'zeta', turns_24h: 10, health: 'healthy' }),
       makeRosterKeeper({ name: 'alpha-reviewer', group: 'alpha', turns_24h: 95, health: 'healthy' }),
-      makeRosterKeeper({ name: 'beta-fault', group: 'beta', turns_24h: 3, health: 'failing', runtime_blocker_summary: '429' }),
+      makeRosterKeeper({
+        name: 'beta-fault', group: 'beta', turns_24h: 3, health: 'failing',
+        attention: { state: 'blocked', summary: '429' }, runtime_blocker_summary: '429',
+      }),
     ]
 
     expect(filterAndSortRoster(items, 'companies', '').map((k) => k.name)).toEqual([
@@ -2612,15 +2616,9 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await waitFor(() => expect(card()).toBeNull())
     expect(view.container.querySelector('.kp-turn-progress-active')?.textContent).toContain('시도 실패')
 
-    // The next attempt runs: its rows, then the failure it left behind, which is not what happens now.
-    send({ status_text: 'rt-2 · tool running: Execute · last failure: 429 from provider', activity: 'tool', open_activities: [call('Execute')], last_failure: '429 from provider' })
-    await waitFor(() => expect(lines()).toEqual(['rows', '앞선 시도 실패 · 429 from provider']))
-    expect(tone('chat-turn-failure')).toBeNull()
-
-    // A server from before the list omits open_activities but still surfaces last_failure on the card.
+    // A server from before the list omits open_activities; the composer bar still says what runs.
     send({ status_text: 'rt-2 · tool running: Execute · last failure: 429 from provider', activity: 'tool', last_failure: '429 from provider' })
-    await waitFor(() => expect(lines()).toEqual(['앞선 시도 실패 · 429 from provider']))
-    expect(view.container.querySelector('.kp-turn-progress-active')?.textContent).toContain('도구 실행 중')
+    await waitFor(() => expect(view.container.querySelector('.kp-turn-progress-active')?.textContent).toContain('도구 실행 중'))
 
     observer.close()
     await stream
@@ -3184,7 +3182,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       if (url.includes('/api/v1/gate/keepers')) {
         return json({
           keepers: [
-            { name: 'code-reviewer-sister', ownership: { kind: 'operator' }, status: 'running', phase: 'running', health: 'healthy', paused: false, keepalive_running: true, runtime_id: 'claude-code', context_ratio: 0.4 },
+            { name: 'code-reviewer-sister', ownership: { kind: 'operator' }, status: 'running', phase: 'running', health: 'healthy', attention: { state: 'clear' }, paused: false, keepalive_running: true, runtime_id: 'claude-code', context_ratio: 0.4 },
           ],
         })
       }
@@ -4198,8 +4196,11 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     view.rerender(header(activeTurn, { paused: true }))
     expect(view.getByText('Paused', { exact: true })).toBeTruthy()
 
-    view.rerender(header(activeTurn, { runtime_blocker_summary: 'Provider configuration is missing' }))
-    expect(view.getByText('⚠ 점검 필요', { exact: true })).toBeTruthy()
+    view.rerender(header(activeTurn, {
+      attention: { state: 'blocked', summary: 'Provider configuration is missing' },
+      runtime_blocker_summary: 'Provider configuration is missing',
+    }))
+    expect(view.getByText('⚠ 막힘', { exact: true })).toBeTruthy()
     fireEvent.click(view.getByRole('button', { name: 'Keeper 런타임 상태 세부정보' }))
     expect(view.getByRole('region', { name: 'Keeper 런타임 진단' }).textContent)
       .toContain('Provider configuration is missing')
@@ -4388,6 +4389,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
             context_provenance: 'estimated',
             estimated_context_ratio: 0.61,
             context_metrics_unavailable_reason: 'usage_scope_unavailable',
+            attention: { state: 'retrying' },
             runtime_blocker_summary: 'Connection reset on glm-5.3-flash',
             runtime_blocker_signature: 'net:eof',
             runtime_path_rest: {
@@ -4428,6 +4430,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
             status: 'paused',
             phase: 'paused',
             health: 'healthy',
+            attention: { state: 'clear' },
             paused: true,
             keepalive_running: false,
             activation_mode: 'autonomous',
@@ -4872,7 +4875,10 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const header = (keeper: KeeperRosterItem) => html`
       <${KeeperHeader} keeper=${keeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />
     `
-    const blocked = makeRosterKeeper({ health: 'failing', phase: 'running', runtime_blocker_summary: 'provider 429' })
+    const blocked = makeRosterKeeper({
+      health: 'failing', phase: 'running',
+      attention: { state: 'blocked', summary: 'provider 429' }, runtime_blocker_summary: 'provider 429',
+    })
     const view = render(header(blocked))
     const trigger = () => view.getByRole('button', { name: 'Keeper 런타임 상태 세부정보' })
     expect(trigger().getAttribute('aria-expanded')).toBe('false')

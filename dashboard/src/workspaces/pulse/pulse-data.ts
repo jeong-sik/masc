@@ -27,7 +27,7 @@ import { GoalSourceUnavailableError, GoalStoreEnvelopeError } from '../../api/da
 import { mapRelayPhaseKind, relayGoalStoreUnavailableError } from '../work/planning-relay'
 import type { PulseGoalRow_goal$key } from '../../__generated__/PulseGoalRow_goal.graphql'
 import type { PulseGoalsQuery } from '../../__generated__/PulseGoalsQuery.graphql'
-import { decodeKeeperLaneFailures, decodeKeeperPathRest } from '../../api/keeper-diagnostics'
+import { decodeKeeperAttention, decodeKeeperLaneFailures, decodeKeeperPathRest } from '../../api/keeper-diagnostics'
 import { decodeValidatedTurnSlots } from '../keepers/turn-context'
 import { decodeRuntimeMetrics24h, type RuntimeMetrics24hSnapshot } from '../runtime/quota-scope-view'
 import {
@@ -166,6 +166,7 @@ export function decodePulseKeepers(raw: unknown): PulseKeeperRow[] {
       estimated_context_ratio: asNum(item.estimated_context_ratio),
       context_unavailable_reason: asStr(item.context_metrics_unavailable_reason),
       next_action: asStr(item.next_action),
+      attention: issue !== null ? { state: 'blocked', summary: issue } : decodeKeeperAttention(item.attention),
       runtime_blocker_summary: asStr(item.runtime_blocker_summary),
       runtime_blocker_signature: asStr(item.runtime_blocker_signature),
       runtime_blocker_class: asStr(item.runtime_blocker_class),

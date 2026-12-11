@@ -35,6 +35,7 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
         status: 'running',
         phase: 'idle',
         health: 'healthy',
+        attention: { state: 'clear' },
         paused: false,
         keepalive_running: true,
         runtime_id: 'working-provider',
@@ -70,6 +71,7 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
           paused: false,
           keepalive_running: true,
           runtime_id: 'vibe_acp',
+          attention: { state: 'blocked', summary: 'Provider runtime error from vibe_acp (rate_limited): quota exhausted' },
           runtime_blocker_summary: 'Provider runtime error from vibe_acp (rate_limited): quota exhausted',
           runtime_blocker_signature: 'rate_limited: quota exhausted',
           runtime_blocker_class: 'provider_runtime_error',
@@ -101,6 +103,7 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
           paused: false,
           keepalive_running: true,
           runtime_id: 'claude-code',
+          attention: { state: 'retrying' },
           runtime_blocker_summary: 'Current turn was cancelled by explicit operator request.',
           runtime_blocker_signature: null,
           runtime_blocker_class: 'operator_interrupt',
@@ -140,11 +143,10 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
     expect(cancelled.runtime_blocker_class).toBe('operator_interrupt')
     expect(cancelled.runtime_blocker_summary).toBe('Current turn was cancelled by explicit operator request.')
 
-    // buildAttentionQueue must surface both via typed presence (no prose heuristic)
+    // buildAttentionQueue surfaces the blocked Keeper from the server's verdict (no prose heuristic)
     const queue = buildAttentionQueue({ approvals: [], asks: [], keepers: rows })
     const names = queue.map((q) => q.keeper)
     expect(names).toContain('e-masc-the-leader')
-    expect(names).toContain('code-reviewer-father')
     const failingItem = queue.find((q) => q.keeper === 'e-masc-the-leader')!
     expect(failingItem.kind).toBe('keeper_failure')
     expect((failingItem.raw as PulseKeeperRow).runtime_blocker_summary).toBe('Provider runtime error from vibe_acp (rate_limited): quota exhausted')
@@ -164,6 +166,7 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
           keepalive_running: true,
           activation_mode: 'autonomous',
           runtime_id: 'gemini.gemini-api',
+          attention: { state: 'blocked', summary: 'Provider runtime error from gemini.gemini-api (auth): invalid key' },
           runtime_blocker_summary: 'Provider runtime error from gemini.gemini-api (auth): invalid key',
           runtime_blocker_signature: null,
           runtime_blocker_class: 'provider_runtime_error',
@@ -199,8 +202,8 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
         onDeleted=${vi.fn()}
       />`,
     )
-    // Header keeps failing health pill visible while detailed typed diagnostics live in the Status popover
-    expect(hdr.container.textContent).toContain('⚠ failing')
+    // Header keeps the blocked pill visible while detailed typed diagnostics live in the Status popover
+    expect(hdr.container.textContent).toContain('⚠ 막힘')
     fireEvent.click(hdr.getByRole('button', { name: 'Keeper 런타임 상태 세부정보' }))
     const diagnostics = hdr.getByRole('region', { name: 'Keeper 런타임 진단' }).textContent
     // byte-verified: summary, class, provider, attempt/dispatch must be visible (typed fields, not TUI chrome)
@@ -229,6 +232,7 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
                 status: 'running',
                 phase: 'running',
                 health: 'failing',
+                attention: { state: 'blocked', summary: 'Provider runtime error from vibe_acp (rate_limited): quota exhausted' },
                 paused: false,
                 keepalive_running: true,
                 runtime_id: 'vibe_acp',

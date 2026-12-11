@@ -36,7 +36,7 @@ export function keeperFaultLight(state: LaneKeeperFaultState): FaultLight {
       return 'none'
     case 'active_fault':
       return 'err'
-    case 'recovering_turn':
+    case 'retrying':
       return 'retry'
   }
 }

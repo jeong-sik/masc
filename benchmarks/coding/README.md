@@ -85,7 +85,10 @@ manifest is included when supplied. The same `--out` can resume only those
 unchanged inputs. Changed inputs, old unbound evidence or a foreign receipt
 are refused; use a new output directory for a new experiment. Increasing the
 repeat count with identical inputs adds new runs to the same experiment.
-Runtime aliases hash the complete original provider/model pair. Run IDs hash
+A `provider:model` that names a binding in the copied `config/runtime.toml`,
+such as `glm-coding:glm-5-4`, runs with that binding and its model row
+unchanged. Any other request is declared under an alias that hashes the
+complete original provider/model pair. Run IDs hash
 provider, model, case, repeat index, experiment digest and memory mode; names
 that differ only in punctuation remain independent. A resumed receipt must
 match every original identity field with the correct JSON type.
@@ -223,7 +226,7 @@ seconds to solve the issue from the time MASC acknowledges submission with
 an operation ID. Total episode duration also includes Keeper setup and checkout.
 
 ```bash
-revision=c104f840cc67f8b6eec6f759ebc8b2693d585d4a
+revision=78f471bf655a3137b2e8a75af1501690ec009ec3
 instance=astropy__astropy-12907
 python3 scripts/harness/lib/coding_eval_swebench.py prepare \
   --revision "$revision" --row 0 --timeout-sec 1800 --cases "${study:?}/cases"

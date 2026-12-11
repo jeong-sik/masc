@@ -187,11 +187,12 @@ context_recovery_cases_selected() {
   return 1
 }
 
-# The complete original identity owns the binding. Replacing punctuation would
-# merge distinct provider/model names into one runtime or run directory.
+# A binding the copied config already declares is used as configured. Any
+# other request is bound by its complete original identity: replacing
+# punctuation would merge distinct provider/model names into one runtime.
 model_alias_of() {
   python3 "${ROOT_DIR}/scripts/harness/lib/coding_eval_inputs.py" model-alias \
-    --provider "$1" --model "$2"
+    --runtime-config "${CONFIG_DIR}/runtime.toml" --provider "$1" --model "$2"
 }
 
 run_id_of() {
@@ -205,26 +206,15 @@ run_id_of() {
 # declaration goes into this invocation's isolated config copy only; the repo
 # config is not touched.
 declare_requested_runtimes() {
-  local runtime_toml="${CONFIG_DIR}/runtime.toml"
   local entry provider model alias
   local -a entries
   IFS=',' read -r -a entries <<< "${MODELS}"
   for entry in "${entries[@]}"; do
     provider="${entry%%:*}"
     model="${entry#*:}"
-    alias="$(model_alias_of "${provider}" "${model}")"
-    if grep -qF "[${provider}.${alias}]" "${runtime_toml}" \
-      || grep -qF "[${provider}.\"${alias}\"]" "${runtime_toml}"; then
-      continue
-    fi
-    if ! grep -qF "[models.${alias}]" "${runtime_toml}" \
-      && ! grep -qF "[models.\"${alias}\"]" "${runtime_toml}"; then
-      printf '\n[models."%s"]\napi-name = "%s"\nmax-context = 32768\ntools-support = true\nstreaming = true\n' \
-        "${alias}" "${model}" >> "${runtime_toml}"
-    fi
-    printf '\n[%s."%s"]\nmax-concurrent = 1\n' \
-      "${provider}" "${alias}" >> "${runtime_toml}"
-    echo "[coding-eval] declared runtime ${provider}.${alias} (api-name ${model}) in the isolated config copy" >&2
+    alias="$(python3 "${ROOT_DIR}/scripts/harness/lib/coding_eval_inputs.py" declare-runtime \
+      --runtime-config "${CONFIG_DIR}/runtime.toml" --provider "${provider}" --model "${model}")"
+    echo "[coding-eval] runtime ${provider}.${alias} serves ${provider}:${model} in the isolated config copy" >&2
   done
 }
 
@@ -249,6 +239,17 @@ declare_context_recovery_memory() {
   fi
 }
 
+# The copied config ships `https_port = 8938`, the port an installed server
+# already holds. The server reads that port from runtime.toml only, so the
+# isolated server turns its TLS listener off in this copy.
+turn_off_https_listener() {
+  if ! MASC_CONFIG_DIR="${CONFIG_DIR}" "${SERVER_EXE}" config set --base-path "${TARGET_DIR}" \
+    transport.https_port=0 >/dev/null; then
+    echo "coding eval failed: could not set [transport] https_port in ${CONFIG_DIR}/runtime.toml" >&2
+    exit 1
+  fi
+}
+
 prepare_live_environment() {
   require_cmd docker
   local run_suffix
@@ -260,6 +261,7 @@ prepare_live_environment() {
   mkdir -p "${TARGET_DIR}" "${CONFIG_DIR}"
   freeze_executables
   cp -R "${ROOT_DIR}/config/." "${CONFIG_DIR}"
+  turn_off_https_listener
   # The eval Keeper names `base`, which the copied catalog lists with no build.
   # Promote the fixture image CI builds into Docker. The host file holds
   # builds only: the binary ships the names, `ocaml` included.
@@ -735,7 +737,9 @@ TOML
     coding_keeper_instructions
     printf '"""\n'
   } > "${profile_dir}/${keeper_name}.toml"
-  local runtime_id="${provider}.$(model_alias_of "${provider}" "${model}")"
+  local runtime_alias runtime_id
+  runtime_alias="$(model_alias_of "${provider}" "${model}")" || return 1
+  runtime_id="${provider}.${runtime_alias}"
   local start_ns end_ns started_at recorded_at duration_ms clock_reading
   clock_reading="$(coding_eval_clock)" || return 1
   read -r start_ns started_at <<< "${clock_reading}"

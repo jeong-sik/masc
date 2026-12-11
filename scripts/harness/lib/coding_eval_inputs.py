@@ -158,6 +158,46 @@ def model_identity(args):
     return {"provider": args.provider, "model": args.model}
 
 
+def model_alias(args):
+    # A model the copied config already binds runs as configured: its catalog
+    # window, thinking settings and the max-concurrent its sibling bindings
+    # share. Any other request gets an alias that hashes the original pair.
+    with regular_input(args.runtime_config) as stream:
+        config = tomllib.loads(stream.read().decode())
+    providers = config.get("providers")
+    bindings = config.get(args.provider)
+    if (isinstance(providers, dict) and args.provider in providers
+            and isinstance(bindings, dict) and isinstance(bindings.get(args.model), dict)):
+        return args.model
+    return "model-" + digest_bytes(encode(model_identity(args)))
+
+
+def declare_runtime(args):
+    # Bindings on one provider share its endpoint and key, and the server
+    # refuses a config whose bindings there disagree on max-concurrent. A new
+    # alias takes the allowance its siblings declare, or 1 when none does.
+    alias = model_alias(args)
+    with regular_input(args.runtime_config) as stream:
+        config = tomllib.loads(stream.read().decode())
+    bindings = config.get(args.provider)
+    bindings = bindings if isinstance(bindings, dict) else {}
+    if isinstance(bindings.get(alias), dict):
+        return alias
+    allowances = {binding["max-concurrent"] for binding in bindings.values()
+                  if isinstance(binding, dict) and "max-concurrent" in binding}
+    if len(allowances) > 1:
+        raise ValueError(f"[{args.provider}.*] bindings disagree on max-concurrent: {sorted(allowances)}")
+    text = ""
+    models = config.get("models")
+    if not (isinstance(models, dict) and alias in models):
+        text += (f'\n[models."{alias}"]\napi-name = {json.dumps(args.model)}\n'
+                 "max-context = 32768\ntools-support = true\nstreaming = true\n")
+    text += f'\n[{args.provider}."{alias}"]\nmax-concurrent = {allowances.pop() if allowances else 1}\n'
+    with open(args.runtime_config, "a", encoding="utf-8") as stream:
+        stream.write(text)
+    return alias
+
+
 def run_identity(args):
     return {**model_identity(args), "case_id": args.case_id, "run_index": args.run_index,
             "experiment_digest": args.experiment_digest, "memory_mode": args.memory_mode}
@@ -333,11 +373,13 @@ def main():
     collect_parser.add_argument("--experiment", required=True, type=Path)
     collect_parser.add_argument("--runs", required=True, type=Path)
     collect_parser.add_argument("--out", required=True, type=Path)
-    for command in ("model-alias", "run-id", "check-receipt"):
+    for command in ("model-alias", "declare-runtime", "run-id", "check-receipt"):
         identity_parser = commands.add_parser(command)
         identity_parser.add_argument("--provider", required=True)
         identity_parser.add_argument("--model", required=True)
-        if command != "model-alias":
+        if command in ("model-alias", "declare-runtime"):
+            identity_parser.add_argument("--runtime-config", required=True, type=Path)
+        else:
             identity_parser.add_argument("--case-id", required=True)
             identity_parser.add_argument("--run-index", required=True, type=int)
             identity_parser.add_argument("--experiment-digest", required=True)
@@ -364,7 +406,9 @@ def main():
         elif args.command == "collect":
             collect(args)
         elif args.command == "model-alias":
-            print("model-" + digest_bytes(encode(model_identity(args))))
+            print(model_alias(args))
+        elif args.command == "declare-runtime":
+            print(declare_runtime(args))
         elif args.command == "run-id":
             print("run-" + digest_bytes(encode(run_identity(args))))
         else:

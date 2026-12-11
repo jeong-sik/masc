@@ -20,7 +20,10 @@ import coding_eval_inputs as inputs
 import coding_eval_usage as usage
 
 
-DATASET = "princeton-nlp/SWE-bench_Verified"
+# The pinned grader (coding_eval_swebench_grade.GRADER_COMMIT) builds each test
+# spec from the `image` column. This dataset carries it; the older
+# princeton-nlp copy does not, and its rows fail the grader with KeyError.
+DATASET = "SWE-bench/SWE-bench_Verified"
 SCHEMA = "masc.swebench_verified.case.v1"
 COHORT_EVIDENCE_SCHEMA = "masc.swebench_verified.cohort_evidence.v1"
 WORKER_FIELDS = ("instance_id", "repo", "base_commit", "problem_statement")

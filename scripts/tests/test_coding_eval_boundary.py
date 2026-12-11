@@ -570,6 +570,8 @@ MCP_TOKEN=fixture-token run_probes "$2"
     def driver(self, root, script):
         setup = '''source "$1/scripts/harness_coding_eval.sh" --models ollama:org/model,ollama:org-model --out "$2/out" --memory-mode off
 CONFIG_DIR="$2/config"
+mkdir -p "$CONFIG_DIR"
+[[ -f "$CONFIG_DIR/runtime.toml" ]] || : > "$CONFIG_DIR/runtime.toml"
 EXPERIMENT_DIGEST=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 assert_experiment_inputs() { :; }
 run_fixture_episode() {
@@ -590,6 +592,7 @@ source "$1/scripts/harness_coding_eval.sh" --benchmark swebench-verified --model
 LIVE_RUN_DIR="$fixture/live"
 TARGET_DIR="$LIVE_RUN_DIR/target"
 CONFIG_DIR="$TARGET_DIR/config"
+mkdir -p "$CONFIG_DIR" && : > "$CONFIG_DIR/runtime.toml"
 MCP_SESSION_HEADER_FILE="$fixture/session.headers"
 printf 'fixture-session\n' > "$MCP_SESSION_HEADER_FILE"
 PORT=1
@@ -837,17 +840,15 @@ SERVER_EXE="$2/server"; CLI_EXE=/bin/sh
 docker() { printf '%s\\n' sha256:fixture; }
 export MASC_CALLS="$2/calls"
 prepare_live_environment
+printf '%s config set --base-path %s transport.https_port=0\\n' "$CONFIG_DIR" "$TARGET_DIR" > "$2/expected-https"
 printf '%s config set --base-path %s memory_os.recall=true memory_os.librarian=false\\n' \\
   "$CONFIG_DIR" "$TARGET_DIR" > "$2/expected"
 '''
                 result = subprocess.run(["bash", "-c", script, "fixture", str(ROOT), str(root), case_ids],
                                         cwd=root, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                calls = root / "calls"
-                if expected:
-                    self.assertEqual(calls.read_text(), (root / "expected").read_text())
-                else:
-                    self.assertFalse(calls.exists(), "config set ran with no context-recovery case")
+                memory = (root / "expected").read_text() if expected else ""
+                self.assertEqual((root / "calls").read_text(), (root / "expected-https").read_text() + memory)
 
     def test_admitted_keeper_assignment_preserves_every_other_config_byte(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -976,6 +977,27 @@ jq -cn --arg first_alias "$(model_alias_of ollama org/model)" --arg second_alias
 ''')
         self.assertEqual(observed.returncode, 0, observed.stderr)
         return json.loads(observed.stdout)
+
+    def test_requested_runtimes_reuse_a_configured_binding_and_share_its_allowance(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "config").mkdir()
+            seed = ('[providers.pool]\nendpoint = "https://pool.invalid"\n\n'
+                    '[models.known]\napi-name = "known.1"\n\n[pool.known]\nmax-concurrent = 4\n')
+            (root / "config/runtime.toml").write_text(seed)
+            observed = self.driver(root, '''MODELS=pool:known,pool:known.1
+declare_requested_runtimes
+model_alias_of pool known
+''')
+            self.assertEqual(observed.returncode, 0, observed.stderr)
+            self.assertEqual(observed.stdout.strip(), "known")
+            text = (root / "config/runtime.toml").read_text()
+            self.assertTrue(text.startswith(seed), "the configured binding is left as written")
+            config = tomllib.loads(text)
+            added = [key for key in config["pool"] if key != "known"]
+            self.assertEqual(len(added), 1)
+            self.assertEqual(config["pool"][added[0]], {"max-concurrent": 4})
+            self.assertEqual(config["models"][added[0]]["api-name"], "known.1")
 
     def test_original_cohorts_have_separate_runtime_and_run_identities(self):
         with tempfile.TemporaryDirectory() as temporary:

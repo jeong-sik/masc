@@ -81,13 +81,18 @@ type collected = {
 }
 
 (* The runner logs and drops an exception this callback raises, so going over
-   the cap is recorded here rather than raised. *)
+   the cap is recorded here rather than raised. The head up to the cap is
+   kept: its first line says whether curl started, and a runner may hand over
+   the whole output as one chunk. *)
 let collect collected chunk =
   if not collected.overflowed
-  then
-    if Buffer.length collected.bytes + String.length chunk > max_collected_bytes
-    then collected.overflowed <- true
-    else Buffer.add_string collected.bytes chunk
+  then (
+    let room = max_collected_bytes - Buffer.length collected.bytes in
+    if String.length chunk <= room
+    then Buffer.add_string collected.bytes chunk
+    else (
+      Buffer.add_substring collected.bytes chunk 0 room;
+      collected.overflowed <- true))
 ;;
 
 type progress =

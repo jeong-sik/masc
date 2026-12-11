@@ -520,13 +520,15 @@ val runner :
     stderr preview, so a large Observe receipt is not parsed from clipped text.
 
     With [deadline], each call waits for the endpoint's first version probe
-    and for one of its shared session slots only until [deadline]; the probe
-    itself keeps its own timeout, since every Keeper on the endpoint reads its
-    answer. The payload time is then the smaller of [timeout_sec] and the
-    time left after {!dispatch_overhead_sec}. A call that cannot start in
-    time ends [Transport_failed] with [Request_withheld_at_deadline] and
-    records no lane failure. A call that was itself running the probe can
-    return up to the probe child's two-second exit grace after [deadline]. *)
+    and for one of its shared session slots only while [deadline] still
+    leaves more than {!dispatch_overhead_sec}, since a slot taken later could
+    not start the request; the probe itself keeps its own timeout, since
+    every Keeper on the endpoint reads its answer. The payload time is then
+    the smaller of [timeout_sec] and the time left after
+    {!dispatch_overhead_sec}. A call that cannot start in time ends
+    [Transport_failed] with [Request_withheld_at_deadline] and records no
+    lane failure. A call that was itself running the probe can return up to
+    the probe child's two-second exit grace after its wait ends. *)
 
 val bootstrap_keeper_control_root :
   timeout_sec:float -> t -> Masc_exec.Sandbox_target.run_outcome

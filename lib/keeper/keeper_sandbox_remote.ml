@@ -1560,28 +1560,29 @@ type 'major dispatch_start =
   | Start of 'major * float
   | Withheld of string
 
-(* With a request deadline, the waits before a dispatch end at it, and the
-   payload gets only what the deadline leaves after the host's [overhead].
-   Without one, a call waits as long as the probe and the slots take, and the
+(* With a request deadline, the payload gets only what the deadline leaves
+   after the host's [overhead], so the waits before a dispatch end once that
+   share is gone: a slot taken later could not start the request. Without a
+   deadline, a call waits as long as the probe and the slots take, and the
    payload gets [timeout_sec]. *)
 let start_within deadline ~overhead ~timeout_sec take =
   match deadline with
   | None -> Start (take (), timeout_sec)
   | Some deadline ->
+    let payload_time () = Monotonic_deadline.remaining_seconds deadline -. overhead in
     let no_time_left () =
       Withheld
         (Printf.sprintf
            "the request deadline left no time after this endpoint's %.0fs connect and drain allowance"
            overhead)
     in
-    if Monotonic_deadline.remaining_seconds deadline -. overhead <= 0.
+    let wait_limit = payload_time () in
+    if wait_limit <= 0.
     then no_time_left ()
     else
       let waited =
         match Eio_context.get_clock_opt () with
-        | Some clock ->
-          Eio.Time.with_timeout clock (Monotonic_deadline.remaining_seconds deadline)
-            (fun () -> Ok (take ()))
+        | Some clock -> Eio.Time.with_timeout clock wait_limit (fun () -> Ok (take ()))
         | None ->
           (* Without a clock the waits cannot be cut short; the deadline still
              decides below whether the request starts. *)
@@ -1589,9 +1590,14 @@ let start_within deadline ~overhead ~timeout_sec take =
       in
       (match waited with
        | Error `Timeout ->
-         Withheld "the request deadline passed while waiting for the endpoint's version probe or a session slot"
+         Withheld
+           (Printf.sprintf
+              "the endpoint's version probe or a free session slot did not come while the \
+               request deadline still left time beyond this endpoint's %.0fs connect and \
+               drain allowance"
+              overhead)
        | Ok major ->
-         let left = Monotonic_deadline.remaining_seconds deadline -. overhead in
+         let left = payload_time () in
          if left <= 0. then no_time_left () else Start (major, Float.min timeout_sec left))
 ;;
 

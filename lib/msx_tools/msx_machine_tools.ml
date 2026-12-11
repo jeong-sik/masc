@@ -99,9 +99,9 @@ let of_lane ?(extra = []) ?sprites ?metadata ~tool_name ~start_time
 ;;
 
 (* The lane's files live under <.masc>/msx: the ledger, and the two
-   inventories an operator fills by hand — bios/ with the C-BIOS triple and
-   carts/ with game images. Names in [cart] resolve in carts/, so a Keeper
-   never needs a host path. *)
+   inventories an operator fills by hand — bios/ with the C-BIOS triple (and
+   MSX-MUSIC's ROM when the operator has it) and carts/ with game images.
+   Names in [cart] resolve in carts/, so a Keeper never needs a host path. *)
 let msx_dir ~base_path = Filename.concat (Common.masc_dir_from_base_path ~base_path) Common.msx_dirname
 let carts_dir ~base_path = Filename.concat (msx_dir ~base_path) "carts"
 let bios_dir ~base_path = Filename.concat (msx_dir ~base_path) "bios"
@@ -209,16 +209,16 @@ let authorized_argument_roms_dir ~base_path dir =
               "roms_dir %s is outside workspace %s and configured MSX_ROMS"
               dir base_path))
     else
-      let bios_names =
-        [ "cbios_main_msx2.rom"; "cbios_logo_msx2.rom"; "cbios_sub.rom" ]
-      in
+      (* Every file the lane reads from the directory, the optional
+         MSX-MUSIC ROM included: a link out of it is refused whichever one
+         it is. *)
       let symlink_escape =
         List.find_opt
           (fun name ->
              match Unix.lstat (Filename.concat real_dir name) with
              | st -> st.Unix.st_kind = Unix.S_LNK
              | exception Unix.Unix_error _ -> false)
-          bios_names
+          Msx_lane.bios_file_names
       in
       (match symlink_escape with
        | Some name ->
@@ -234,9 +234,9 @@ let authorized_argument_roms_dir ~base_path dir =
 let bios_of_source ~base_path = function
   | Argument dir | Inventory dir ->
     Result.bind (authorized_argument_roms_dir ~base_path dir) (fun safe_dir ->
-      Result.map (fun triple -> Msx_lane.Present triple) (Msx_lane.read_bios ~dir:safe_dir))
+      Result.map (fun roms -> Msx_lane.Present roms) (Msx_lane.read_bios ~dir:safe_dir))
   | Env dir ->
-    Result.map (fun triple -> Msx_lane.Present triple) (Msx_lane.read_bios ~dir)
+    Result.map (fun roms -> Msx_lane.Present roms) (Msx_lane.read_bios ~dir)
   | None_available -> Ok Msx_lane.Absent
 ;;
 

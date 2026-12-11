@@ -23,6 +23,15 @@ a load names the first one missing and refuses. With no source at all the load
 is refused too, naming the three ROMs: a cartridge or disk never starts on a
 machine that has no BIOS to run it.
 
+The same directory may also hold `cbios_music.rom`, MSX-MUSIC's ROM from
+C-BIOS 0.29a (`roms/cbios_music.rom`, BSD-licensed). A load puts it in slot
+3-1, where games that look for MSX-MUSIC find its "APRLOPLL" signature. The ROM
+has no FM-BIOS: a game that writes the YM2413 through ports 0x7C/0x7D sounds,
+and one that calls the FM-BIOS does not. Without the file the machine boots as
+it did before: the ports still reach the YM2413, but software that checks for
+the signature finds no FM. A `cbios_music.rom` that is not a power of two up
+to 16 KB is refused by name; the load never falls back to a machine without it.
+
 ## What the machine accepts
 
 The core maps plain cartridges and supports ASCII8, ASCII16, Konami,

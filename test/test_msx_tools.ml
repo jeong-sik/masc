@@ -55,7 +55,8 @@ let blank_bios =
   Msx_lane.Present
     { Msx_lane.main = String.make 32768 '\000'
     ; logo = String.make 16384 '\000'
-    ; sub = String.make 16384 '\000' }
+    ; sub = String.make 16384 '\000'
+    ; music = Msx_lane.No_music_rom }
 ;;
 
 (* The same BIOS as files, for a tool call that names roms_dir. *)
@@ -1889,6 +1890,18 @@ let test_msx_path_containment () =
       [ ("roms_dir", `String sym_bios_dir); ("cart", `String "hero") ]
   in
   check bool "symlinked BIOS ROM inside workspace roms_dir is rejected" true (rejected r_sym_bios);
+  (* The optional MSX-MUSIC ROM is read from the same directory: three
+     regular ROMs and a linked cbios_music.rom are refused too. *)
+  let music_parent = Filename.concat base_path "music-link" in
+  Fs_compat.mkdir_p music_parent;
+  let sym_music_dir = blank_bios_dir music_parent in
+  Unix.symlink outside_secret (Filename.concat sym_music_dir "cbios_music.rom");
+  let r_sym_music =
+    dispatch ~base_path "masc_msx_load"
+      [ ("roms_dir", `String sym_music_dir); ("cart", `String "hero") ]
+  in
+  check bool "symlinked MSX-MUSIC ROM inside workspace roms_dir is rejected" true
+    (rejected r_sym_music);
   let r_ok =
     dispatch ~base_path "masc_msx_load"
       [ ("roms_dir", `String ws_roms); ("cart", `String "hero") ]

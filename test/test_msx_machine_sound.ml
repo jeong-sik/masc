@@ -2,7 +2,9 @@
     writes itself sounds PSG channel A and loops, and the clips the lane
     seals are checked against the core run by itself, with and without
     sound, across a restore, and under the waiting-sample bound (RFC §8,
-    checks 3 to 6). *)
+    checks 3 to 6). Then MSX-MUSIC's ROM: with [cbios_music.rom] in the
+    BIOS directory the machine shows it at slot 3-1, without it slot 3-1
+    is empty, and the YM2413 answers its ports either way. *)
 open Alcotest
 
 let require = function Ok value -> value | Error error -> fail (Msx_lane.error_to_string error)
@@ -24,11 +26,12 @@ let rom size code =
 let roms = [ rom 32768 tone_bios; rom 16384 []; rom 16384 [] ]
 let cartridge = rom 16384 []
 
-let with_loaded run =
+let with_loaded ?(roms = roms) ?music run =
   let directory = Filename.temp_dir "masc-msx-sound-" "" in
   let write name bytes =
     Out_channel.with_open_bin (Filename.concat directory name) (fun channel -> output_string channel bytes) in
   List.iter2 write [ "cbios_main_msx2.rom"; "cbios_logo_msx2.rom"; "cbios_sub.rom" ] roms;
+  Option.iter (write "cbios_music.rom") music;
   write "blank.rom" cartridge;
   Msx_lane.install_activity_observer (Some (fun () -> Machine_configuration.Enabled));
   let rec remove path =
@@ -135,9 +138,62 @@ let test_waiting_samples_stop_at_what_one_observation_carries () =
   check string "they are the newest the move made"
     (String.sub whole.pcm (String.length whole.pcm - (2 * keep)) (2 * keep)) kept.pcm
 
+(* MSX-MUSIC's ROM. This boot ROM looks where software that searches for
+   MSX-MUSIC does: it writes the PPI's mode word (port C drives its pins, so
+   the key click goes low), puts pages 1 and 3 in slot 3, and gives slot 3's
+   sub-slot register 3-1 for page 1 and 3-2, the RAM, for page 3. Then it
+   keys a YM2413 note through ports 0x7C/0x7D (instrument 1 at full volume,
+   F-number 0x1AC, block 4) and loops. *)
+let music_bios =
+  let opll r v = [ 0x3e; r; 0xd3; 0x7c; 0x3e; v; 0xd3; 0x7d ] in
+  [ 0xf3; 0x3e; 0x82; 0xd3; 0xab; 0x3e; 0xcc; 0xd3; 0xa8; 0x3e; 0x84; 0x32; 0xff; 0xff ]
+  @ opll 0x30 0x10 @ opll 0x10 0xac @ opll 0x20 0x19 @ [ 0x18; 0xfe ]
+
+let music_roms = [ rom 32768 music_bios; rom 16384 []; rom 16384 [] ]
+
+(* No C-BIOS byte: 16 KB of zeros with the signature at 0x18, so page 1
+   shows it at 0x4018. *)
+let music_rom =
+  let bytes = Bytes.make 16384 '\000' in
+  Bytes.blit_string "APRLOPLL" 0 bytes 0x18 8;
+  Bytes.to_string bytes
+
+let hex text = String.concat "" (List.map (fun c -> Printf.sprintf "%02x" (Char.code c)) (List.of_seq (String.to_seq text)))
+
+let signature () =
+  let address = match Msx_lane.Address.parse "4018" with Ok address -> address | Error message -> fail message in
+  require (Msx_lane.peek ~address ~length:8)
+
+(* After the boot, the click is low and the PSG at its power-on registers:
+   only the YM2413 can make the move's clip sound. *)
+let note_sounds () =
+  ignore (observe ());
+  move 30;
+  String.exists (fun c -> c <> '\000') (observe ()).pcm
+
+let test_the_music_rom_sits_at_slot_3_1 () =
+  let signature, sounds = with_loaded ~roms:music_roms ~music:music_rom (fun _ ->
+    let signature = signature () in
+    signature, note_sounds ()) in
+  check string "page 1 of slot 3-1 holds the signature" (hex "APRLOPLL") signature;
+  check bool "a note keyed through 0x7C/0x7D sounds" true sounds
+
+(* Installs with only the three ROMs keep the machine they had: slot 3-1
+   reads 0xFF and the YM2413 still answers its ports. *)
+let test_without_the_music_rom_slot_3_1_is_empty () =
+  let signature, sounds = with_loaded ~roms:music_roms (fun _ ->
+    let signature = signature () in
+    signature, note_sounds ()) in
+  check string "page 1 of slot 3-1 reads 0xFF" (hex (String.make 8 '\255')) signature;
+  check bool "a note keyed through 0x7C/0x7D sounds" true sounds
+
 let () = run "MSX machine sound" ["clips", [
   test_case "three moves follow on as the core plays them" `Quick
     test_three_moves_follow_on_as_the_core_plays_them;
   test_case "a restore starts the sound again" `Quick test_a_restore_starts_the_sound_again;
   test_case "waiting samples stop at what one observation carries" `Quick
-    test_waiting_samples_stop_at_what_one_observation_carries]]
+    test_waiting_samples_stop_at_what_one_observation_carries];
+  "MSX-MUSIC ROM", [
+  test_case "the music ROM sits at slot 3-1" `Quick test_the_music_rom_sits_at_slot_3_1;
+  test_case "without the music ROM slot 3-1 is empty" `Quick
+    test_without_the_music_rom_slot_3_1_is_empty]]

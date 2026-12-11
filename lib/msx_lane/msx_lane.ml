@@ -67,6 +67,13 @@ let disk_boot_frames = 720
 (* C-BIOS file names, in the order Msx.create wants them: main, logo, sub. *)
 let bios_files = [ "cbios_main_msx2.rom"; "cbios_logo_msx2.rom"; "cbios_sub.rom" ]
 
+(* C-BIOS's MSX-MUSIC ROM. The core mounts it fourth, at slot 3-1 page 1,
+   where software looks for "APRLOPLL" at 0x4018. A BIOS directory may lack
+   it: installs before this file was read hold the three above. *)
+let music_rom_file = "cbios_music.rom"
+
+let bios_file_names = bios_files @ [ music_rom_file ]
+
 let key_of_string s : (key, string) result =
   match String.lowercase_ascii s with
   | "up" -> Ok Msx.Up
@@ -374,15 +381,43 @@ let rec mkdir_p dir =
   end
 ;;
 
-type bios_triple = { main : string; logo : string; sub : string }
+type music_rom = string
+
+type msx_music =
+  | Music_rom of music_rom
+  | No_music_rom
+
+type bios_roms = { main : string; logo : string; sub : string; music : msx_music }
 
 type bios =
-  | Present of bios_triple
+  | Present of bios_roms
   | Absent
 
 type image =
   | Cartridge_file of string
   | Disk_file of string
+
+(* The core takes MSX-MUSIC's ROM as a power of two up to one 16 KB page and
+   raises otherwise (Msx.create_with); a smaller one repeats over the page. *)
+let music_rom_max_bytes = 16384
+
+(* No [cbios_music.rom] is a machine without the ROM, as before the lane read
+   it. A file that is there and is no MSX-MUSIC ROM is refused, never a
+   machine without it. *)
+let read_music ~dir =
+  let path = Filename.concat dir music_rom_file in
+  if not (Sys.file_exists path) then Ok No_music_rom
+  else
+    let* bytes = read_file_result path in
+    let size = String.length bytes in
+    if size > 0 && size <= music_rom_max_bytes && size land (size - 1) = 0
+    then Ok (Music_rom bytes)
+    else
+      Error
+        (Unreadable
+           (Printf.sprintf "%s is %d bytes; an MSX-MUSIC ROM is a power of two up to %d bytes"
+              path size music_rom_max_bytes))
+;;
 
 (* A directory must hold the whole C-BIOS triple -- a missing logo or sub ROM
    used to board as an empty string and the machine booted with a hole in it,
@@ -396,7 +431,8 @@ let read_bios ~dir =
     let* main = read "cbios_main_msx2.rom" in
     let* logo = read "cbios_logo_msx2.rom" in
     let* sub = read "cbios_sub.rom" in
-    Ok { main; logo; sub }
+    let* music = read_music ~dir in
+    Ok { main; logo; sub; music }
 ;;
 
 let load_cart = function
@@ -533,9 +569,9 @@ let seal_sound (r : recorder) ~count =
     clip
 ;;
 
-(* The machine installs from a BIOS (three ROMs, or none for a bare machine)
-   and at most one image. A disk wins over a cartridge in the old call shape;
-   the image type carries only one, so that rule is gone. *)
+(* The machine installs from a BIOS (three or four ROMs, or none for a bare
+   machine) and at most one image. A disk wins over a cartridge in the old
+   call shape; the image type carries only one, so that rule is gone. *)
 let install ~ledger_dir ~roms ~cart_path ~disk_path =
   locked (fun () ->
     (* Read under the lock the load commits under: two loads that serialise
@@ -605,8 +641,14 @@ let load ~ledger_dir ~bios ~image =
   let* () = require_activity () in
   match bios with
   | Absent -> Error (Dependency_unavailable (bios_missing_message image))
-  | Present { main; logo; sub } ->
-    let roms = [ main; logo; sub ] in
+  | Present { main; logo; sub; music } ->
+    (* Msx.create builds MSX-MUSIC in: ports 0x7C/0x7D reach its YM2413 with
+       or without the ROM, and a fourth ROM sits at slot 3-1 page 1. *)
+    let roms =
+      match music with
+      | Music_rom rom -> [ main; logo; sub; rom ]
+      | No_music_rom -> [ main; logo; sub ]
+    in
     (match image with
      | Cartridge_file path -> install ~ledger_dir ~roms ~cart_path:(Some path) ~disk_path:None
      | Disk_file path -> install ~ledger_dir ~roms ~cart_path:None ~disk_path:(Some path))

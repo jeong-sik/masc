@@ -4973,13 +4973,9 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
     let idx : Wire_knowledge.wiki_index =
       {
         pages_total = 1;
-        pages_readable = 1;
-        pages_unreadable = 0;
         pages = [ summary ];
-        unreadable_pages = [];
         lint =
           {
-            total_findings = 0;
             counts =
               {
                 broken_link = 0;
@@ -4998,10 +4994,8 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
                 revision_log_hole = 0;
                 duplicate_title_candidates = 0;
               };
-            log_hole_suppressed = false;
             orphans = [];
             duplicate_title_candidates = [];
-            findings = [];
           };
       }
     in
@@ -5167,13 +5161,9 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
   let wiki_idx : Wire_knowledge.wiki_index =
     {
       pages_total = 1;
-      pages_readable = 1;
-      pages_unreadable = 0;
       pages = [ wiki_summary ];
-      unreadable_pages = [];
       lint =
         {
-          total_findings = 0;
           counts =
             {
               broken_link = 0;
@@ -5192,10 +5182,8 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
               revision_log_hole = 0;
               duplicate_title_candidates = 0;
             };
-          log_hole_suppressed = false;
           orphans = [];
           duplicate_title_candidates = [];
-          findings = [];
         };
     }
   in
@@ -6176,7 +6164,6 @@ let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
   in
   let empty_lint : Wire_knowledge.wiki_index_lint =
     {
-      total_findings = 0;
       counts =
         {
           broken_link = 0;
@@ -6195,10 +6182,8 @@ let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
           revision_log_hole = 0;
           duplicate_title_candidates = 0;
         };
-      log_hole_suppressed = false;
       orphans = [];
       duplicate_title_candidates = [];
-      findings = [];
     }
   in
   let wiki_pages =
@@ -6212,10 +6197,7 @@ let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
   let idx : Wire_knowledge.wiki_index =
     {
       pages_total = 4;
-      pages_readable = 4;
-      pages_unreadable = 0;
       pages = wiki_pages;
-      unreadable_pages = [];
       lint = empty_lint;
     }
   in
@@ -7865,7 +7847,6 @@ let test_p2_grouped_top_header_row0_restoration () =
   (* 3. Knowledge_store Wiki clusters *)
   let empty_lint : Wire_knowledge.wiki_index_lint =
     {
-      total_findings = 0;
       counts =
         {
           broken_link = 0;
@@ -7884,10 +7865,8 @@ let test_p2_grouped_top_header_row0_restoration () =
           revision_log_hole = 0;
           duplicate_title_candidates = 0;
         };
-      log_hole_suppressed = false;
       orphans = [];
       duplicate_title_candidates = [];
-      findings = [];
     }
   in
   let wiki12 =
@@ -7916,10 +7895,7 @@ let test_p2_grouped_top_header_row0_restoration () =
     |> Knowledge_store.apply_wiki_index ~observed_at:t0
          {
            pages_total = 12;
-           pages_readable = 12;
-           pages_unreadable = 0;
            pages = wiki12;
-           unreadable_pages = [];
            lint = empty_lint;
          }
   in
@@ -10742,13 +10718,9 @@ let test_wiki_artifact_embed_reads_the_artifact_list () =
   let index : Wire_knowledge.wiki_index =
     {
       pages_total = 1;
-      pages_readable = 1;
-      pages_unreadable = 0;
       pages = [ summary ];
-      unreadable_pages = [];
       lint =
         {
-          total_findings = 0;
           counts =
             {
               broken_link = 0;
@@ -10767,10 +10739,8 @@ let test_wiki_artifact_embed_reads_the_artifact_list () =
               revision_log_hole = 0;
               duplicate_title_candidates = 0;
             };
-          log_hole_suppressed = false;
           orphans = [];
           duplicate_title_candidates = [];
-          findings = [];
         };
     }
   in
@@ -10966,7 +10936,6 @@ let test_wiki_index_reply_requests_selected_page () =
   in
   let lint : Wire_knowledge.wiki_index_lint =
     {
-      total_findings = 0;
       counts =
         {
           broken_link = 0;
@@ -10985,19 +10954,14 @@ let test_wiki_index_reply_requests_selected_page () =
           revision_log_hole = 0;
           duplicate_title_candidates = 0;
         };
-      log_hole_suppressed = false;
       orphans = [];
       duplicate_title_candidates = [];
-      findings = [];
     }
   in
   let index : Wire_knowledge.wiki_index =
     {
       pages_total = 1;
-      pages_readable = 1;
-      pages_unreadable = 0;
       pages = [ summary ];
-      unreadable_pages = [];
       lint;
     }
   in
@@ -17450,7 +17414,6 @@ let test_ux_batch4_knowledge_runtime_infra () =
   in
   let empty_lint : Wire_knowledge.wiki_index_lint =
     {
-      total_findings = 0;
       counts =
         {
           broken_link = 0;
@@ -17469,10 +17432,8 @@ let test_ux_batch4_knowledge_runtime_infra () =
           revision_log_hole = 0;
           duplicate_title_candidates = 0;
         };
-      log_hole_suppressed = false;
       orphans = [];
       duplicate_title_candidates = [];
-      findings = [];
     }
   in
   let m_wiki_multi =
@@ -17483,8 +17444,6 @@ let test_ux_batch4_knowledge_runtime_infra () =
         |> Knowledge_store.apply_wiki_index ~observed_at:t0
              {
                pages_total = 1;
-               pages_readable = 1;
-               pages_unreadable = 0;
                pages =
                  [
                    {
@@ -17505,7 +17464,6 @@ let test_ux_batch4_knowledge_runtime_infra () =
                      sha256 = "sha-arch";
                    };
                  ];
-               unreadable_pages = [];
                lint = empty_lint;
              }
         |> Knowledge_store.set_wiki_page ~slug:"arch"
@@ -29160,7 +29118,6 @@ let test_uncached_knowledge_jumps () =
   in
   let lint : Wire_knowledge.wiki_index_lint =
     {
-      total_findings = 0;
       counts =
         {
           broken_link = 0;
@@ -29179,19 +29136,14 @@ let test_uncached_knowledge_jumps () =
           revision_log_hole = 0;
           duplicate_title_candidates = 0;
         };
-      log_hole_suppressed = false;
       orphans = [];
       duplicate_title_candidates = [];
-      findings = [];
     }
   in
   let index : Wire_knowledge.wiki_index =
     {
       pages_total = 3;
-      pages_readable = 3;
-      pages_unreadable = 0;
       pages = [ summary "alpha"; summary "beta"; summary "gamma" ];
-      unreadable_pages = [];
       lint;
     }
   in
@@ -29475,13 +29427,9 @@ let test_wiki_body_link_follow_and_back () =
   let idx : Wire_knowledge.wiki_index =
     {
       pages_total = 2;
-      pages_readable = 2;
-      pages_unreadable = 0;
       pages = [ summary page_a; summary page_b ];
-      unreadable_pages = [];
       lint =
         {
-          total_findings = 0;
           counts =
             {
               broken_link = 0;
@@ -29500,10 +29448,8 @@ let test_wiki_body_link_follow_and_back () =
               revision_log_hole = 0;
               duplicate_title_candidates = 0;
             };
-          log_hole_suppressed = false;
           orphans = [];
           duplicate_title_candidates = [];
-          findings = [];
         };
     }
   in
@@ -29583,7 +29529,7 @@ let test_wiki_body_link_follow_and_back () =
   Alcotest.(check (option string)) "Enter opens the embedded page" (Some "page-a")
     (shown m8);
   let stale_index =
-    { idx with pages_total = 1; pages_readable = 1; pages = [ summary page_a ] }
+    { idx with pages_total = 1; pages = [ summary page_a ] }
   in
   let stale =
     {
@@ -38408,16 +38354,14 @@ let () =
                   sources_count = 1; hearsay_count = 0; sha256 = "sha-" ^ slug }
               in
               let empty_lint : Wire_knowledge.wiki_index_lint =
-                { total_findings = 0;
-                  counts =
+                { counts =
                     { broken_link = 0; unsupported_link = 0; broken_media_embed = 0;
                       broken_wiki_embed = 0; broken_artifact_embed = 0;
                       invalid_embed = 0; unsupported_embed = 0; orphan = 0;
                       orphan_unconfirmed = 0; missing_sources = 0; hearsay_only = 0;
                       unreadable_page = 0; revision_log_gap = 0;
                       revision_log_hole = 0; duplicate_title_candidates = 0 };
-                  log_hole_suppressed = false; orphans = [];
-                  duplicate_title_candidates = []; findings = [] }
+                  orphans = []; duplicate_title_candidates = [] }
               in
               let wiki_pages =
                 List.init 7 (fun i ->
@@ -38425,8 +38369,8 @@ let () =
                     mk_wiki (Printf.sprintf "w%d" n) (Printf.sprintf "Wiki Page %d" n))
               in
               let wiki_idx : Wire_knowledge.wiki_index =
-                { pages_total = 7; pages_readable = 7; pages_unreadable = 0;
-                  pages = wiki_pages; unreadable_pages = []; lint = empty_lint }
+                { pages_total = 7;
+                  pages = wiki_pages; lint = empty_lint }
               in
               let mk_art id title revision : Wire_knowledge.artifact_entry =
                 { id; revision; title; summary = "Art " ^ id; author = "alpha";
@@ -38630,7 +38574,7 @@ let () =
               let k_wiki_scrolled = { k_rt_w with detail_scroll_offset = 5 } in
               let wiki_idx_prepended =
                 { wiki_idx with
-                  pages_total = 8; pages_readable = 8;
+                  pages_total = 8;
                   pages = mk_wiki "w0" "Prepended Wiki" :: wiki_pages }
               in
               let k_wiki_prepended =
@@ -38643,7 +38587,7 @@ let () =
               (* 12. Vanished-document tabs: prune on refresh + preserve filter_query on missing target *)
               let wiki_without_w2 =
                 { wiki_idx with
-                  pages_total = 6; pages_readable = 6;
+                  pages_total = 6;
                   pages = List.filter (fun (p : Wire_knowledge.wiki_page_summary) -> not (String.equal p.slug "w2")) wiki_pages }
               in
               let k_pruned = apply_wiki_index ~observed_at:t1 wiki_without_w2 k_rt_w in

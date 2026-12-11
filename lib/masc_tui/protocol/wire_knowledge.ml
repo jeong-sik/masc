@@ -947,11 +947,6 @@ type wiki_duplicate_candidate = {
   reason : string;
 }
 
-type wiki_unreadable_page = {
-  file : string;
-  reason : string;
-}
-
 type wiki_page_summary = {
   slug : string;
   file : string;
@@ -1027,20 +1022,14 @@ let[@warning "+9"] wiki_lint_tally
   }
 
 type wiki_index_lint = {
-  total_findings : int;
   counts : wiki_lint_counts;
-  log_hole_suppressed : bool;
   orphans : string list;
   duplicate_title_candidates : wiki_duplicate_candidate list;
-  findings : wiki_lint_finding list;
 }
 
 type wiki_index = {
   pages_total : int;
-  pages_readable : int;
-  pages_unreadable : int;
   pages : wiki_page_summary list;
-  unreadable_pages : wiki_unreadable_page list;
   lint : wiki_index_lint;
 }
 
@@ -1491,22 +1480,6 @@ let decode_wiki_index_count_list ~duplicates
          })
        rows)
 
-let decode_wiki_index_finding_row (r : Wiki_index_graphql_t.finding) =
-  decode_wiki_lint_finding_row ~rows:"wikiIndex.lint.findings"
-    {
-      Wiki_lint_graphql_t.kind = lint_kind_of_index_kind r.kind;
-      subject = r.subject;
-      page = r.page;
-      file = r.file;
-      line = r.line;
-      target = r.target;
-      form = r.form;
-      reason = r.reason;
-      log_revision = r.log_revision;
-      page_revision = r.page_revision;
-      missing_revision = r.missing_revision;
-    }
-
 let decode_wiki_index_duplicate_row (r : Wiki_index_graphql_t.duplicate) =
   decode_wiki_lint_duplicate_row ~what:"wikiIndex.lint"
     {
@@ -1569,12 +1542,6 @@ let decode_wiki_index_page (row : Wiki_index_graphql_t.page) =
       sha256;
     }
 
-let decode_wiki_index_unreadable_row (row : Wiki_index_graphql_t.unreadable_page)
-    =
-  match String.trim row.file with
-  | "" -> Error "wikiIndex.unreadablePages[].file must not be blank"
-  | file -> Ok { file; reason = row.reason }
-
 let decode_wiki_index json =
   let* data = Planning_graphql_normalize.extract_normalized_data json in
   let* (root : Wiki_index_graphql_t.query_root) =
@@ -1592,15 +1559,8 @@ let decode_wiki_index json =
     else Ok n
   in
   let* pages_total = nonnegative "pagesTotal" index.pages_total in
-  let* pages_readable = nonnegative "pagesReadable" index.pages_readable in
-  let* pages_unreadable = nonnegative "pagesUnreadable" index.pages_unreadable in
   let* pages = decode_list "pages" decode_wiki_index_page index.pages in
-  let* unreadable_pages =
-    decode_list "unreadablePages" decode_wiki_index_unreadable_row
-      index.unreadable_pages
-  in
   let lint = index.lint in
-  let* total_findings = nonnegative "lint.totalFindings" lint.total_findings in
   let* duplicate_title_candidates =
     decode_list "duplicateTitleCandidates" decode_wiki_index_duplicate_row
       lint.duplicate_title_candidates
@@ -1610,25 +1570,11 @@ let decode_wiki_index json =
       ~duplicates:(List.length duplicate_title_candidates)
       lint.counts
   in
-  let* findings =
-    decode_list "findings" decode_wiki_index_finding_row lint.findings
-  in
   Ok
     {
       pages_total;
-      pages_readable;
-      pages_unreadable;
       pages;
-      unreadable_pages;
-      lint =
-        {
-          total_findings;
-          counts;
-          log_hole_suppressed = lint.log_hole_suppressed;
-          orphans = lint.orphans;
-          duplicate_title_candidates;
-          findings;
-        };
+      lint = { counts; orphans = lint.orphans; duplicate_title_candidates };
     }
 
 (* The page read declares its own copy of the source and lint types (the

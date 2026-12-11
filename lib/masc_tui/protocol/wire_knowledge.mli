@@ -292,11 +292,6 @@ type wiki_duplicate_candidate = {
   reason : string;
 }
 
-type wiki_unreadable_page = {
-  file : string;
-  reason : string;
-}
-
 type wiki_page_summary = {
   slug : string;
   file : string;
@@ -346,20 +341,14 @@ type wiki_lint_tally = {
 val wiki_lint_tally : wiki_lint_counts -> wiki_lint_tally
 
 type wiki_index_lint = {
-  total_findings : int;
   counts : wiki_lint_counts;
-  log_hole_suppressed : bool;
   orphans : string list;
   duplicate_title_candidates : wiki_duplicate_candidate list;
-  findings : wiki_lint_finding list;
 }
 
 type wiki_index = {
   pages_total : int;
-  pages_readable : int;
-  pages_unreadable : int;
   pages : wiki_page_summary list;
-  unreadable_pages : wiki_unreadable_page list;
   lint : wiki_index_lint;
 }
 

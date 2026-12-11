@@ -38,6 +38,13 @@ import { withObservedTurn, type FleetTurnPreviews } from './fleet-turn-previews'
 import { TURN_RUNNING_PHRASE, turnDoing, turnDoingBrief } from './turn-doing'
 import { otherCallsLabel } from './turn-open-work'
 import { readSetupInventory, runtimeWithAccount } from '../runtime/setup-inventory-read'
+import {
+  channelBindingsFailure,
+  channelsOf,
+  loadKeeperChannelBindings,
+  readKeeperChannelBindings,
+} from './keeper-channel-bindings'
+import { KeeperChannelChips } from './keeper-channel-chips'
 import { KeeperIdentityChips } from './keeper-identity-chips'
 import {
   identityConnectionsFailure,
@@ -73,8 +80,13 @@ export interface KeeperRosterProps {
 const WAITING_UNREAD_LABEL = '대기 목록 읽기 실패'
 const WAITING_UNREAD_MARKER = '대기 ?'
 
-/** How many slots a row gives the marks of a Keeper's attached services. */
-const ROSTER_IDENTITY_SLOTS = 4
+/**
+ * How many marks a row shares between the channels a Keeper is bound through and the services it is
+ * attached to. Every channel is drawn, one mark per connector, and the services take what is left, one
+ * slot at least. So a row draws one mark more than this only when a Keeper is bound through as many
+ * connectors as there are slots and is attached to a service as well.
+ */
+const ROSTER_MARK_SLOTS = 4
 
 // A Keeper declared in config that has never started (#55725).
 const NOT_STARTED_LABEL = '시작 안 함'
@@ -148,6 +160,17 @@ export function KeeperRoster(props: KeeperRosterProps) {
   const setupInventory = readSetupInventory()
   const identityConnections = readKeeperIdentityConnections()
   const identityFailure = identityConnectionsFailure(identityConnections)
+  const channelBindings = readKeeperChannelBindings()
+  const channelFailure = channelBindingsFailure(channelBindings)
+  const unreadConnectors = channelBindings.kind === 'value' ? channelBindings.data.unread : []
+  // A refresh that failed keeps the last answer, and that answer can name connectors it could not read:
+  // both are said, so the failure does not hide which connector's marks were already missing.
+  const channelNotices = [
+    ...(channelFailure === null
+      ? []
+      : [`${channelBindings.kind === 'value' ? `묶인 채널 표시 · ${RETAINED_VALUE_NOTE}` : '묶인 채널 표시 읽기 실패'}: ${channelFailure.message}`]),
+    ...unreadConnectors.map((connector) => `${connector.displayName} 묶인 채널 읽기 실패: ${connector.reason}`),
+  ]
 
   const visible = useMemo(
     () => filterAndSortRoster(items, mode, query),
@@ -238,6 +261,12 @@ export function KeeperRoster(props: KeeperRosterProps) {
           <${RefreshButton} label="다시 읽기" onRefresh=${() => loadKeeperIdentityConnections('manual')} />
         </div>
       `}
+      ${channelNotices.length > 0 && html`
+        <div className="kp-notice kp-identity-unread" role="status" data-testid="keeper-channels-unread">
+          <span>${channelNotices.join(' · ')}</span>
+          <${RefreshButton} label="다시 읽기" onRefresh=${() => loadKeeperChannelBindings('manual')} />
+        </div>
+      `}
       ${props.roster.kind === 'loading'
         ? html`<div className="kp-empty">로스터 불러오는 중…</div>`
         : props.roster.kind === 'failed'
@@ -305,6 +334,8 @@ export function KeeperRoster(props: KeeperRosterProps) {
                     k.operator_disposition && k.operator_disposition !== 'pass'
                       ? k.operator_disposition
                       : null
+                  const channels = channelsOf(channelBindings, k.name)
+                  const services = identityConnectionsOf(identityConnections, k.name)
                   const rightSub = declaration
                     ? NOT_STARTED_LABEL
                     : mode === 'wall24h'
@@ -340,10 +371,15 @@ export function KeeperRoster(props: KeeperRosterProps) {
                       <span className="kp-roster-text">
                         <span className="kp-roster-line">
                           <span className="kp-roster-name" title=${k.name}>${k.name}</span>
-                          <${KeeperIdentityChips}
-                            connections=${identityConnectionsOf(identityConnections, k.name)}
-                            slots=${ROSTER_IDENTITY_SLOTS}
-                          />
+                          ${(channels.length > 0 || services.length > 0) && html`
+                            <span className="kp-roster-marks">
+                              <${KeeperChannelChips} channels=${channels} />
+                              <${KeeperIdentityChips}
+                                connections=${services}
+                                slots=${Math.max(1, ROSTER_MARK_SLOTS - channels.length)}
+                              />
+                            </span>
+                          `}
                           ${declaration === null && html`
                             <span className="kp-pill" data-ctx="true" data-tone=${contextPillTone(ctxObs)} title=${ctxDetail.tooltip}>
                               Ctx ${ctxLabel}

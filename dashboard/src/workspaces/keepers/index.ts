@@ -64,6 +64,7 @@ import { KeeperGroupBar, type KeeperGroupFilter } from './keeper-group-bar'
 import { PersonalKeepersWorkspace } from './personal-keepers-workspace'
 import { SplitHandle, useSplitSize } from '../../components/primitives/split-handle'
 import { loadSetupInventory } from '../runtime/setup-inventory-read'
+import { useKeeperChannelBindings } from './keeper-channel-bindings'
 import { useKeeperIdentityConnections } from './keeper-identity-connections'
 import type { KeeperOwnership, KeeperRosterItem } from './types'
 import './keepers.css'
@@ -274,6 +275,8 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
 
   // The roster and the header mark each Keeper's attached services from one read.
   useKeeperIdentityConnections(isOperatorScope)
+  // And the channels each Keeper is bound through from another.
+  useKeeperChannelBindings(isOperatorScope)
 
   useEffect(() => {
     if (!isOperatorScope) return

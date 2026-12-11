@@ -1536,7 +1536,7 @@ let test_wiki_lint_embed_kinds_and_tally () =
   Alcotest.(check int) "a kind the list omits counts 0" 0 lint.counts.unsupported_embed;
   Alcotest.(check int) "duplicate count is the candidate list's length" 1
     lint.counts.duplicate_title_candidates;
-  let tally = Wire_knowledge.wiki_lint_tally lint.counts ~findings:lint.findings in
+  let tally = Wire_knowledge.wiki_lint_tally lint.counts in
   Alcotest.(check (list int)) "duplicates, orphans, broken (link and embeds), other"
     [ 1; 1; 5; 1 ]
     [ tally.duplicates; tally.orphans; tally.broken; tally.other ];

@@ -1088,7 +1088,7 @@ let test_wire_knowledge () =
        (Wire_knowledge.decode_wiki_index
           (wiki_index_json ~finding_kind:"KIND_FROM_A_NEWER_SERVER" ())));
   Alcotest.(check string) "a refused lint row names the index read"
-    "wikiIndex.lint.findings[].subject must not be blank"
+    "findings[0]: wikiIndex.lint.findings[].subject must not be blank"
     (expect_err "blank subject"
        (Wire_knowledge.decode_wiki_index (wiki_index_json ~subject:" " ())));
   Alcotest.(check bool) "index read is a GET of /graphql" true

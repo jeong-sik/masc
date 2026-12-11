@@ -218,7 +218,7 @@ val on_keeper_turn_started :
     Carry never reserves a wake. *)
 
 type closed_turn = { observed_at : float; event : Patchbay_signal.trigger_envelope; required_task : int option; required_board : Board_work_ref.t list }
-type close_route = Closure_admitted | Closure_awaiting_source
+type close_route = Closure_admitted of closed_turn | Closure_awaiting_source
 
 val prepare_turn_closure :
   now:float -> keeper_name:string -> started:started_turn option -> closed_turn

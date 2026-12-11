@@ -2012,7 +2012,7 @@ let install () =
   end
 
 type closed_turn = { observed_at : float; event : Patchbay_signal.trigger_envelope; required_task : int option; required_board : Board_work_ref.t list }
-type close_route = Closure_admitted | Closure_awaiting_source
+type close_route = Closure_admitted of closed_turn | Closure_awaiting_source
 
 let prepare_turn_closure ~now ~keeper_name ~started =
   let event_id = match started with
@@ -2036,7 +2036,9 @@ let on_keeper_turn_finished_with ~(config : Workspace.config) ~keeper_name ~star
      | Some active, Some sw ->
          let closed = prepare_turn_closure ~now:(Time_compat.now ()) ~keeper_name ~started in
          let route = Eio.Cancel.protect (fun () -> publish closed) in
-         let announce_idle = match route with Closure_admitted -> true | Closure_awaiting_source -> false in
+         let closed,announce_idle = match route with
+           | Closure_admitted admitted -> admitted,true
+           | Closure_awaiting_source -> closed,false in
          (try Eio.Fiber.fork ~sw (fun () ->
             Eio.Fiber.yield ();
             observe_idle ~config:active ~keeper_name ?required_task:closed.required_task ~required_board:closed.required_board ~causes:closed.event.causes ~announce_idle ())
@@ -2064,7 +2066,7 @@ let on_keeper_turn_finished_with ~(config : Workspace.config) ~keeper_name ~star
 let on_keeper_turn_finished ~config ~keeper_name ~started ~outcome =
   on_keeper_turn_finished_with ~config ~keeper_name ~started ~outcome ~publish:(fun closed ->
     match admit_turn_closure ~config closed with
-    | Ok () -> Closure_admitted
+    | Ok () -> Closure_admitted closed
     | Error error ->
         report_source_error ~label:"turn_closed" (Error error);
         Closure_awaiting_source)

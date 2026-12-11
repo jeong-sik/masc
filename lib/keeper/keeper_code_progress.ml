@@ -395,7 +395,7 @@ let resolution comparison =
 let report error = Log.Keeper.warn "code source state unavailable: %s" (Patchbay_runtime.emit_error_to_string error)
 let admit ~config ?code_turn_ref closed =
   match Patchbay_runtime.admit_turn_closure ~config ?code_turn_ref closed with
-  | Ok () -> Patchbay_runtime.Closure_admitted
+  | Ok () -> Patchbay_runtime.Closure_admitted closed
   | Error error -> report error; Patchbay_runtime.Closure_awaiting_source
 let close_turn_unlocked ~config observation (closed:Patchbay_runtime.closed_turn) =
   match observation with

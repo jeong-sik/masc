@@ -154,12 +154,21 @@ let test_subscribed_tool_observes_actual_git_before_close () = with_repo @@ fun 
   ignore (git repository ["add";"code.txt"]);
   ignore (git ~name:"fixture" repository ["commit";"-m";"baseline"]);
   let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+  let groups = Filename.concat config_root "groups" in
+  let keepers = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  Fs_compat.mkdir_p groups;
+  Fs_compat.mkdir_p keepers;
+  Fs_compat.save_file (Filename.concat groups "builders.toml")
+    "[group]\nname=\"Builders\"\ndescription=\"\"\ninstructions=\"\"\ngoals=[]\n";
+  Fs_compat.save_file (Filename.concat keepers "maker.toml")
+    "[keeper]\nname=\"maker\"\ngroup=\"builders\"\ninstructions=\"fixture\"\n";
   let patches = Filename.concat config_root "patches" in
   Fs_compat.mkdir_p patches;
   Fs_compat.save_file (Filename.concat patches "code-tool.toml")
     "[patch]\nname=\"code tool\"\nenabled=true\noperator_authority=false\n\n\
      [[cables]]\nid=\"entry\"\nfrom=\"domain:tasks.out.task_submitted\"\nto=\"keeper:maker.in.inbox\"\nwake=\"now\"\nwhen=\"any\"\n\
-     [[cables]]\nid=\"code\"\nfrom=\"tool:fixture_execute.out.succeeded\"\nto=\"keeper:downstream.in.inbox\"\nwake=\"carry\"\nwhen=\"any\"\n";
+     [[cables]]\nid=\"code\"\nfrom=\"tool:fixture_execute.out.succeeded\"\nto=\"keeper:downstream.in.inbox\"\nwake=\"carry\"\nwhen=\"any\"\n\n\
+     [[cables]]\nid=\"idle-code\"\nfrom=\"group:builders.out.all_idle\"\nto=\"keeper:idle-observer.in.inbox\"\nwake=\"carry\"\nwhen=\"any\"\n";
   Patchbay_runtime.register_active_config config;
   Patchbay_runtime.install ();
   let previous_eio = Eio_context.snapshot_state () in
@@ -187,7 +196,7 @@ let test_subscribed_tool_observes_actual_git_before_close () = with_repo @@ fun 
         ~turn:(Ids.Turn_ref.make ~trace_id:"code-tool-fixture" ~absolute_turn:1)
         (Keeper_heartbeat_source_batch.selections batch) in
     check bool "actual selected source is active" true (Patchbay_runtime.started_by_active_cable started);
-    ignore (Code.begin_turn ~config ~meta started);
+    let observed = Code.begin_turn ~config ~meta started in
     let carry = Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"downstream" |> ok in
     let read_rows () = if not (Sys.file_exists carry) then [] else
       Yojson.Safe.Util.(Yojson.Safe.from_file carry |> member "items" |> to_list) in
@@ -243,7 +252,16 @@ let test_subscribed_tool_observes_actual_git_before_close () = with_repo @@ fun 
     check bool "recovery observes the actual frozen Git output" true
       (List.exists (fun (root:Patchbay_signal.causal_root) -> root.revision_digest=recovered_tree)
         (List.nth (read_rows ()) 3 |> roots));
-    check int "successful read discharges that exact source obligation" 0 (List.length (pending ())))
+    check int "successful read discharges that exact source obligation" 0 (List.length (pending ()));
+    Patchbay_runtime.on_keeper_turn_finished_with ~config ~keeper_name:"maker" ~started:(Some started)
+      ~outcome:None ~publish:(Code.close_turn ~config observed);
+    let idle_carry = Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"idle-observer" |> ok in
+    Eio.Time.with_timeout_exn env#clock 10. (fun () ->
+      while not (Sys.file_exists idle_carry) do Eio.Fiber.yield () done);
+    let idle_rows = Yojson.Safe.Util.(Yojson.Safe.from_file idle_carry |> member "items" |> to_list) in
+    check bool "group all-idle receives the actual admitted code-bearing close" true
+      (List.exists (fun (root:Patchbay_signal.causal_root) -> root.revision_digest=recovered_tree)
+        (List.hd idle_rows |> roots)))
 
 let test_durable_obligation_and_atomic_discharge () = with_repo @@ fun ~sw _env base_path ->
   let previous_eio = Eio_context.snapshot_state () in

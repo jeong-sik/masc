@@ -39,19 +39,19 @@ related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting
 | 대화 자리 | DM 하나가 에이전트 대화다. 메시지에 따로 표시가 없다. `channel_type == "im"` 과 `thread_ts` 로 가른다 | 같은 문서, [message.im](https://docs.slack.dev/reference/events/message.im) |
 | DM 열림 | `app_home_opened` 의 `tab == "messages"` | [app_home_opened](https://docs.slack.dev/reference/events/app_home_opened) |
 | 보고 있는 화면 | `app_context_changed` 의 `context.entities[]`. 구독하면 `message.im` 에도 같은 정보가 실린다 | [app_context_changed](https://docs.slack.dev/reference/events/app_context_changed) |
-| 정지 버튼 | `agent_session_stopped` 에 `channel`, `thread_ts`, `streaming_message_ts[]` 가 온다. 상태는 앱이 직접 바꿔야 한다 | [agent-sessions](https://docs.slack.dev/ai/agent-sessions) |
-| 세션 상태 | `agents.sessions.setStatus` 의 `status` 는 `active`·`processing`·`suspended`·`closed` 다. 답을 보내도 저절로 풀리지 않는다. `processing` 은 1시간 뒤 `active` 가 된다 | [agents.sessions.setStatus](https://docs.slack.dev/reference/methods/agents.sessions.setStatus) |
-| 스트리밍 | `chat.startStream`·`appendStream`·`stopStream`. 채널로 보낼 때는 `recipient_user_id`·`recipient_team_id` 가 필요하다. 스트림 하나는 최대 10분이고 글은 모두 합쳐 12,000자다 | [chat.startStream](https://docs.slack.dev/reference/methods/chat.startStream) |
+| 정지 버튼 | `agent_session_stopped` 에 `channel`, `thread_ts`, `streaming_message_ts[]` 가 온다. 상태는 앱이 직접 바꿔야 한다. 정지 뒤에도 Slack 은 그 스트림의 `appendStream`·`stopStream` 을 받는다(실측 2회). 멈춘 메시지에는 `ai_context.result_status: "stopped_by_user"` 가 붙는다 | [agent-sessions](https://docs.slack.dev/ai/agent-sessions) |
+| 세션 상태 | `agents.sessions.setStatus` 의 `status` 는 `active`·`processing`·`suspended`·`closed` 다. 답을 보내도 저절로 풀리지 않는다. `processing` 은 1시간 뒤 `active` 가 된다. `chat.stopStream` 이 `session_status`(기본 `active`)로 함께 바꾼다(실측) | [agents.sessions.setStatus](https://docs.slack.dev/reference/methods/agents.sessions.setStatus) |
+| 스트리밍 | `chat.startStream`·`appendStream`·`stopStream`. 채널로 보낼 때는 `recipient_user_id`·`recipient_team_id` 가 필요하다. 스트림 하나는 최대 10분이고 글은 모두 합쳐 12,000자다. 한 스트림에서 `markdown_text` 와 `chunks` 를 섞으면 `streaming_mode_mismatch` 다. DM 과 채널 모두 `thread_ts` 를 빼면 `invalid_thread_ts` 다(실측) | [chat.startStream](https://docs.slack.dev/reference/methods/chat.startStream) |
 | 작업 카드 | `chunks` 에 `{type:"task_update", id, title, status}` 를 넣는다. `status` 는 `pending`·`in_progress`·`complete`·`error` 다. 한 메시지에 작업 50개까지다 | 같은 문서 |
-| 피드백 | `context_actions` 블록의 `feedback_buttons`. 누르면 Socket Mode `interactive` envelope 의 `block_actions` 로 온다 | [feedback-buttons](https://docs.slack.dev/reference/block-kit/block-elements/feedback-buttons-element) |
+| 피드백 | `context_actions` 블록의 `feedback_buttons`. 누르면 Socket Mode `interactive` envelope 의 `block_actions` 로 온다. 누르면 `actions[0].type` 이 `"feedback_buttons"` 이고 고른 버튼의 `value` 가 `actions[0].value` 다. 답 메시지는 `container.message_ts` 다(실측) | [feedback-buttons](https://docs.slack.dev/reference/block-kit/block-elements/feedback-buttons-element) |
 | 사용자 범위 검색 | `assistant.search.context` 는 봇 토큰과 그 메시지의 `action_token` 으로, 묻는 사람이 볼 수 있는 것만 찾는다 | [assistant.search.context](https://docs.slack.dev/reference/methods/assistant.search.context) |
 
-문서로 정해지지 않는 곳이 넷 있다. 구현 전에 실제 payload 로 정한다(§6).
+문서로 정해지지 않던 네 곳은 12-11 에 시험 앱으로 쟀다(§6).
 
-- 화면 정보 필드 이름: 안내 문서는 `app_context`, 이벤트 문서는 `context` 다.
-- `action_token` 이 이벤트의 어느 경로에 실리는지, 얼마 동안 쓸 수 있는지 문서에 없다.
-- 피드백 버튼을 누를 때 `actions[].type` 값이 문서에 없다.
-- 채널 스레드에서도 `agents.sessions` 세션이 생기는지 문서에 없다.
+- 화면 정보: 재지 못했다. 안내 문서는 `app_context`, 이벤트 문서는 `context` 라고 부른다. 시험 앱에는 `app_context_changed` 가 한 번도 오지 않았고, `message.im` 에도 둘 다 없었다.
+- `action_token`: 검색 scope 가 없는 앱의 `message.im`·`app_mention` 에는 실리지 않았다.
+- 피드백 버튼을 누르면 `actions[].type` 은 `feedback_buttons` 다.
+- 채널 스레드에도 세션이 생긴다. 멘션 메시지의 `ts` 를 `thread_ts` 로 준 `setStatus` 와 채널 스트림이 통과했고, 그 스트림에도 정지 버튼이 있었다.
 
 ## 2. 지금 모양
 
@@ -110,7 +110,7 @@ related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting
 |---|---|
 | `app_home_opened` (`tab = messages`) | 관측 기록만 남긴다. 추천 질문은 manifest 의 고정 값으로 둔다 |
 | `app_context_changed` | 관측 기록만 남긴다. 화면 정보는 다음 `message.im` 에 실려 오므로 따로 저장하지 않는다 |
-| `message.im` 의 화면 정보 | Keeper 입력의 `[External channel context]` 블록(`lib/gate_keeper_backend.ml:94`)에 「사용자가 보고 있는 채널·메시지」로 넣는다 |
+| `message.im` 의 화면 정보 | Keeper 입력의 `[External channel context]` 블록(`lib/gate_keeper_backend.ml:94`)에 「사용자가 보고 있는 채널·메시지」로 넣는다. 필드는 payload 를 받은 뒤 정한다(§6) |
 | `agent_session_stopped` | 아래 「정지」 |
 | `agent_session_title_changed` | 관측 기록만 남긴다 |
 
@@ -119,7 +119,8 @@ related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting
 1. 정지 이벤트의 `channel` 로 Keeper 를 찾는다. 채널 행이 없으면 DM 행이다. DM 인지 채널 ID 모양으로 가르지 않는다.
 2. 그 Keeper 의 실행 중 작업과 대기 작업의 `source` 를 continuation 코덱으로 읽는다. `Slack { channel_id; thread_ts }` 가 정지 이벤트와 같은 작업을 고른다.
 3. 실행 중이면 `Keeper_owner.interrupt_turn (Direct_operation id)`, 대기 중이면 `cancel_queued_operation` 이다.
-4. 세션을 `active` 로 둔다. `streaming_message_ts[]` 에 든 스트림은 사용자가 멈춘 것으로 적어 두고, 다시 열지 않는다(§3.4).
+4. `streaming_message_ts[]` 에 든 스트림을 `chat.stopStream` 으로 닫는다. 세션은 그 호출의 `session_status` 기본값으로 `active` 가 된다.
+5. 그 스트림은 사용자가 멈춘 것으로 적어 두고, 더 덧붙이지도 다시 열지도 않는다(§3.4). Slack 은 정지 뒤의 덧붙이기를 막지 않는다(실측). 그래서 막는 쪽은 masc 다.
 
 ### 3.4 답은 공식 스트리밍으로 보낸다
 
@@ -127,14 +128,14 @@ related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting
 
 | Keeper 이벤트 | Slack 호출 |
 |---|---|
-| 턴 시작 | `agents.sessions.setStatus processing`. 메시지는 아직 만들지 않는다 |
+| 턴 시작 | `agents.sessions.setStatus processing`. `thread_ts` 는 사용자 메시지가 스레드 안이면 그 `thread_ts`, 아니면 그 메시지의 `ts` 다. 메시지는 아직 만들지 않는다 |
 | 첫 도구 카드나 답이 생길 때 | `chat.startStream` |
 | `Tool_call_start`, `Native_tool_start` | `task_update{id, title = 도구 이름, status = in_progress}` |
 | 인자가 들어온 뒤 | 같은 `id` 의 `title` 을 「도구 이름 · 대상」으로 고친다. 대상은 `Keeper_chat_tool_trail.tool_subject` 를 지나 비밀값을 가린 것이다 |
 | `Tool_result_ready` | `is_error = Some true` 면 `error`, `Some false` 나 `None` 이면 `complete` 다. `None` 은 호출이 끝났고 실패로 보고되지 않았다는 뜻이다 |
 | 런타임 시도가 다시 시작됨 | 앞 시도의 열린 카드를 `error` 로 닫는다 |
 | 도구 호출로 이어진 글 | 보내지 않는다 |
-| `Reply_details.reply` | `stopStream` 의 `markdown_text`. 세션은 `active` 가 된다 |
+| `Reply_details.reply` | `stopStream` 의 `chunks` 에 `{type: "markdown_text", text}` 로 넣는다. 카드를 `chunks` 로 연 스트림이라 `markdown_text` 인자는 `streaming_mode_mismatch` 로 거절된다(실측). 세션은 `active` 가 된다 |
 | 답 없이 끝남, 도구가 답을 이미 보냄 | 스트림을 열었으면 `chat.delete` 로 지운다. 세션을 `active` 로 둔다 |
 
 - 스트림은 덧붙이기만 된다. 한번 보낸 글은 뺄 수 없다. 그래서 provider 응답의 글은 그 응답이 도구 호출 없이 끝났을 때만 보낸다.
@@ -142,8 +143,9 @@ related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting
 - 카드에는 도구 결과(`output`)를 넣지 않는다. `Tool_result_ready` 에는 결과 글이 없고, 결과 요약(`tool_result_digest`)은 비밀값을 가리지 않는다.
 - 카드 `id` 는 `occurrence` 의 `stream_scope`·`block_index` 로 만든다. 다시 시도한 응답에서 같은 값이 나오는지는 층 4 에서 확인한다.
 - 채널 스트림의 `recipient_team_id` 는 Events API 감싸개의 `team_id` 에서 읽는다. `auth.test` 에 기대지 않는다.
-- 답이 12,000자를 넘으면 앞 12,000자를 `stopStream` 에, 나머지를 같은 스레드에 `chat.postMessage` 로 보낸다.
-- Slack 오류 코드는 클라이언트 경계에서 닫힌 합으로 읽는다. 10분이 지나 `message_not_in_streaming_state` 가 오면:
+- 답이 12,000자를 넘으면 앞 12,000자를 `stopStream` 의 `markdown_text` 조각에, 나머지를 같은 스레드에 `chat.postMessage` 로 보낸다.
+- 스트림 하나마다 `message_changed` 가 온다. 사용자 메시지의 `agent_session` 이 바뀔 때와 봇 메시지가 `streaming_state: completed` 로 끝날 때다. 스트림을 열면 봇 메시지가 subtype 없는 `message`(`streaming_state: in_progress`)로도 온다. 둘 다 층 1a 규칙대로 ack 만 하고 턴을 만들지 않는다(실측).
+- Slack 오류 코드는 클라이언트 경계에서 닫힌 합으로 읽는다. 문서의 `stopped_by_user` 는 실측에서 나오지 않았지만 합에는 둔다. 10분이 지나 `message_not_in_streaming_state` 가 오면:
   - 사용자가 멈춘 스트림(§3.3)이면 다시 열지 않는다.
   - `appendStream` 이 거절되면 새 스트림을 열고 열린 카드를 다시 쓴다.
   - `stopStream` 이 거절되면 답을 같은 스레드에 `chat.postMessage` 로 보낸다.
@@ -152,7 +154,7 @@ related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting
 ### 3.5 피드백 버튼
 
 - `stopStream` 의 `blocks` 에 `context_actions{feedback_buttons}` 를 붙인다. `value` 에는 작업 ID 와 좋아요·아쉬워요를 넣는다.
-- `interactive` envelope 의 `block_actions` 를 해석한다. 피드백은 Slack 관측 지표와 로그 한 줄(Keeper, 작업 ID, 좋아요·아쉬워요)로 남긴다. 저장소에는 쓰지 않는다. 읽는 쪽이 운영자 지표뿐이기 때문이다.
+- `interactive` envelope 의 `block_actions` 를 해석한다. 피드백은 `actions[0].type = "feedback_buttons"` 이고, `value` 는 `actions[0].value`, 답 메시지는 `container.message_ts` 다(실측). 피드백은 Slack 관측 지표와 로그 한 줄(Keeper, 작업 ID, 좋아요·아쉬워요)로 남긴다. 저장소에는 쓰지 않는다. 읽는 쪽이 운영자 지표뿐이기 때문이다.
 - 다른 버튼 클릭은 지금처럼 ack 만 한다.
 
 ### 3.6 한 Keeper 가 여러 사람의 DM 을 받을 때
@@ -170,7 +172,7 @@ A 가 DM 으로 한 말은 Keeper 의 기억과 대화 기록에 남고, B 와 �
 
 `assistant.search.context` 는 Slack 이 에이전트에게 권하는 읽기 도구다. 이 RFC 에서는 만들지 않는다.
 
-- `action_token` 의 경로와 쓸 수 있는 시간을 문서에서 찾지 못했다.
+- `action_token` 의 경로와 쓸 수 있는 시간을 문서에서 찾지 못했다. 검색 scope 가 없는 시험 앱의 `message.im`·`app_mention` 에는 실리지 않았다(§6).
 - 대기했다가 나중에 도는 턴, 여러 메시지를 한 번에 받는 턴(RFC a-keeper-takes-every-waiting-message-in-one-turn)에서 어느 메시지의 토큰을 쓸지 정해야 한다.
 
 실제 payload 를 받은 뒤 별도 RFC 로 쓴다.
@@ -204,16 +206,26 @@ PR 하나는 출력 20k 토큰 안이다. native stack 으로 쌓는다.
 | 1 | `subtype`·`channel_type` 해석과 DM 턴 시작(1a), DM 연결 행 파일과 Keeper 찾기(1b), 문서 | DM 한 통이 DM 행의 Keeper 턴이 된다. 수정·삭제 이벤트는 ack 되고 턴이 없다 |
 | 2 | 연결 route·GraphQL·TUI 의 DM 행(2a-1), 대시보드 「DM 전체」(2a-2), surface post(2b-1), surface read·Connected Surfaces(2b-2) | 대시보드에서 연결하고, Keeper 가 그 DM 에 `keeper_surface_post` 로 글을 올린다 |
 | 2c | Slack 반응 도구(2c-1, §3.8), 커넥터 연결 bind·unbind 도구(2c-2, REST route 와 같은 `CanAdmin` 권한, 운영자 결정) | Keeper 가 DM 메시지에 반응을 단다. 운영자 권한을 가진 에이전트가 도구로 DM 행을 연결한다 |
-| 3 | 에이전트 이벤트, 화면 정보, 정지 | 정지 버튼을 누르면 그 턴이 멈추고 세션이 `active` 가 된다 |
+| 3 | 에이전트 이벤트, 정지. 화면 정보는 payload 를 받은 뒤 | 정지 버튼을 누르면 그 턴이 멈추고 세션이 `active` 가 된다 |
 | 4 | 스트리밍과 작업 카드, `assistant.threads.setStatus` 와 Slack tool trail 삭제 | 도구 3개를 부르는 턴에서 카드 3개가 완료로 바뀌고, 혼잣말이 보이지 않는다 |
 | 5 | 피드백 버튼 | 누른 피드백이 지표에 잡힌다 |
 
-## 6. 측정할 것
+## 6. 측정한 것
 
-층 3·4·5 를 시작하기 전에 실제 앱으로 payload 를 받는다.
-§1 의 정해지지 않은 네 곳과, 스트리밍한 메시지에 Slack 이 `message_changed` 를 보내는지 본다.
-스레드 밖 DM 에서 `agents.sessions.setStatus` 에 `thread_ts` 를 넣어야 하는지도 본다. 문서는 일반 채널과 DM 의 스레드 세션에는 필요하고, 세션 채널에서는 빼라고 한다.
-받은 payload 는 PR 본문에 둔다. 토큰과 사용자 ID 는 가린다.
+12-11 에 시험 워크스페이스에 새 `agent_view` 앱을 만들어 쟀다. Socket Mode 로 받은 envelope 와 Web API 응답을 모두 기록했다. 토큰·사용자 ID·팀·채널·앱 ID 를 가린 payload 는 이 절을 더한 PR 본문에 있다.
+
+| 질문 | 결과 |
+|---|---|
+| DM 에서 `setStatus` 에 `thread_ts` 가 필요한가 | 필요하다. 빼면 `thread_ts_required`, `startStream` 은 `invalid_thread_ts` 다. 채널도 같다 |
+| 채널 스레드에도 세션이 생기는가 | 생긴다. `setStatus` 와 채널 스트림이 통과했고, 정지 버튼과 피드백 버튼도 동작했다 |
+| 스트리밍한 메시지에 `message_changed` 가 오는가 | 온다. 스트림 하나에 네 번이다. 사용자 메시지의 `agent_session` 변경이 세 번, 봇 메시지 완료가 한 번이다 |
+| `chunks` 와 `markdown_text` 를 섞을 수 있는가 | 없다. `streaming_mode_mismatch` 다 |
+| 정지 뒤에 덧붙일 수 있는가 | 있다(2회 모두). 메시지에 `ai_context.result_status: "stopped_by_user"` 가 붙는다 |
+| 끝난 스트림에 덧붙이면 | `message_not_in_streaming_state` 다 |
+| 피드백 클릭의 `actions[].type` | `feedback_buttons` 다 |
+| 화면 정보 필드 | 재지 못했다. Messages 탭과 채널 옆 패널 모두에서 `app_context_changed` 가 오지 않았다 |
+| `action_token` | 검색 scope 가 없는 앱에는 없었다 |
+| 10분이 지난 스트림 | 재지 않았다. 문서대로 `message_not_in_streaming_state` 로 본다 |
 
 ## 7. 운영자가 할 일
 
@@ -226,4 +238,4 @@ PR 하나는 출력 20k 토큰 안이다. native stack 으로 쌓는다.
 
 ## 8. 열린 질문
 
-- 채널 스레드에서도 `agents.sessions` 세션이 생기는가. 층 4 에서 채널 스레드로 한 번 재 본다.
+- 화면 정보(`app_context_changed`, `context`)는 어떤 화면에서 오는가. 시험 앱에서는 한 번도 오지 않았다.

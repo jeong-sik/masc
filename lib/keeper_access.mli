@@ -38,8 +38,8 @@ type caller =
     - [Operator_keeper_turn]: every scope on an Operator Keeper; on a Person
       Keeper, [Private_read] only when in the shared pool with an acting owner,
       [Sandbox_or_stop] always, and never [Private_mutate] or [Operator_admin].
-    - An unregistered Keeper is false for every caller (creation and
-      [allow_unregistered_keeper] go through {!judge_named_keeper}). *)
+    - An unregistered Keeper is false for every caller ([masc_schedule_create]
+      with [allow_unregistered_keeper] goes through {!judge_named_keeper}). *)
 val check
   :  state:Authz_state.t
   -> caller:caller

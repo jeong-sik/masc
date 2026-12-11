@@ -110,6 +110,10 @@
   color: var(--warn-fg);
 }
 
+.pulse-quotas-mark {
+  margin-left: var(--sp-1);
+}
+
 .pulse-kpi {
   display: flex;
   flex-direction: column;

@@ -598,12 +598,13 @@ describe('PulseWorkspace DOM Integration', () => {
         return json({ keepers: [{ keeper_name: 'code-reviewer-sister', total_cost_usd: null, cost_reported_samples: 0, cost_unreported_samples: 8, total_tokens: 400_000, sample_count: 8 }] })
       }
       if (url.includes('/api/v1/runtime/resolved')) {
-        // The runtimes the accounts below list.
-        return json(resolvedFor(accountsOf([
+        // The runtimes the accounts below list, all on one Keeper lane.
+        const doc = resolvedFor(accountsOf([
           { scope: 'provider:openrouter', runtime_ids: ['openrouter.claude'], credential_state: 'configured', providers: [{ id: 'openrouter', display_name: 'OpenRouter' }], state: 'not_reported_since_start', windows: [] },
           { scope: 'provider:openai', runtime_ids: ['openai.gpt-5'], credential_state: 'configured', providers: [{ id: 'openai', display_name: 'OpenAI' }], state: 'not_reported_since_start', windows: [] },
           { scope: 'provider:xai', runtime_ids: ['xai.grok'], credential_state: 'missing', providers: [{ id: 'xai', display_name: 'xAI' }], state: 'not_reported_since_start', windows: [] },
-        ])))
+        ]))
+        return json({ ...doc, lanes: [{ id: 'main', declared: true, runtime_ids: doc.runtimes.map((rt) => rt.id) }] })
       }
       if (url.includes('/api/v1/runtime/accounts')) {
         const now = Math.floor(Date.now() / 1000)
@@ -756,15 +757,16 @@ describe('PulseWorkspace DOM Integration', () => {
     // DOM node budget check (<1,200)
     expect(container.querySelectorAll('*').length).toBeLessThan(1200)
 
-    // The Quotas line counts as Quotas · 지금 does: no lane holds these
-    // accounts, so none is usable or blocked; the cost is the metrics' sum.
+    // The Quotas line counts as Quotas · 지금 does: one lane holds the three
+    // accounts, two not yet seen to work and xAI without its key; the cost is
+    // the metrics' sum.
     await waitFor(() => {
       const line = container.querySelector('[data-testid="pulse-quotas-line"]')!
       expect(line.querySelector('[data-part="usable_accounts"]')?.textContent).toContain('쓸 수 있는 계정 0')
-      expect(line.querySelector('[data-part="blocked_accounts"]')?.textContent).toContain('막힘 0')
+      expect(line.querySelector('[data-part="blocked_accounts"]')?.textContent).toContain('막힘 1')
+      expect(line.querySelector('[data-part="blocked_accounts"]')?.getAttribute('data-tone')).toBe('warn')
       expect(line.querySelector('[data-part="cost_24h"]')?.textContent).toContain('$1.45')
     })
-    expect(container.querySelector('[data-testid="pulse-runtime-usage"]')).toBeNull()
     fireEvent.click(getAllByRole('button', { name: 'Quotas →' })[0]!)
     expect(onNavigate).toHaveBeenCalledWith(ROUTE.runtimeQuotas)
 

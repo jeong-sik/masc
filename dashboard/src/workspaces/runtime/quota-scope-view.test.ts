@@ -1,9 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  summarizeCreditBalanceEntries,
   analyzeWindowBurn,
   computeScopeImpact,
-  countQuotaFilters,
   credentialSourceLabel,
   decodeRuntimeMetrics24h,
   enrichQuotaScopes,
@@ -297,15 +295,6 @@ describe('quota-scope-view', () => {
       nowUnix: NOW,
     })
 
-    expect(countQuotaFilters(enriched)).toEqual({
-      usable: 3,
-      credits: 0,
-      healthy_sub: 2,
-      api_ready: 1,
-      unusable: 1,
-      all: 4,
-    })
-
     // Impact mapping
     const impact = computeScopeImpact(enriched[1]!.scopeRuntimes, lanes, assignments)
     expect(impact).toEqual({
@@ -451,22 +440,6 @@ describe('quota-scope-view', () => {
     expect(byId.get('xai')!.usability).toEqual({ kind: 'held_back', standing: standingOf('blocked_account', 'key_missing') })
     expect(byId.get('openrouter_empty')!.usability)
       .toEqual({ kind: 'held_back', standing: standingOf('blocked_account', 'window', NOW + 900, 'masc') })
-
-    expect(countQuotaFilters(enriched)).toEqual({
-      usable: 5,
-      credits: 4,
-      healthy_sub: 0,
-      api_ready: 1,
-      unusable: 2,
-      all: 7,
-    })
-
-    // Multi-currency totals never sum across currencies
-    expect(summarizeCreditBalanceEntries(enriched).map((entry) => entry.formatted)).toEqual([
-      '$74.75',
-      'CNY 50.00',
-      '2,500.75 credits',
-    ])
   })
 
   it('handles counts_other_use, unclassified_limit, key caps, cumulative spend, Kimi booster, Ollama reset, and honest credential kinds', () => {
@@ -772,7 +745,6 @@ describe('quota-scope-view', () => {
     // A rest whose end has passed is gone from the server's standing.
     expect(byId.get('expired_rest')!.isUsable).toBe(true)
     expect(byId.get('ds_rmb')!.classification.badge).toBe('CNY 50.00')
-    expect(summarizeCreditBalanceEntries([byId.get('ds_rmb')!]).map((entry) => entry.formatted)).toEqual(['CNY 50.00'])
   })
 
   it('joins each account to the runtimes the accounts read lists, not to every runtime of its provider', () => {

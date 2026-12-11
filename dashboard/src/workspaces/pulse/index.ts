@@ -257,8 +257,6 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
     keepers: useLateRead(bundle.keepers),
     board: useLateRead(bundle.board),
     goals: useLateRead(bundle.goals),
-    runtimeResolved: useLateRead(bundle.runtimeResolved),
-    runtimeAccounts: useLateRead(bundle.runtimeAccounts),
   }
   const [observedAtSec, setObservedAtSec] = useState<number>(() => Math.floor(Date.now() / 1000))
   const [openSparklines, setOpenSparklines] = useState<ReadonlySet<string | null | undefined>>(() => new Set())
@@ -553,12 +551,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
         })}
       </section>
 
-      <${PulseQuotasLine} operator=${quotasOperator} onNavigate=${props.onNavigate}>
-        ${quotasOperator !== null && html`
-          <${PulseReadWarning} observation=${bundle.runtimeResolved} late=${late.runtimeResolved} />
-          <${PulseReadWarning} observation=${bundle.runtimeAccounts} late=${late.runtimeAccounts} />
-        `}
-      <//>
+      <${PulseQuotasLine} operator=${quotasOperator} onNavigate=${props.onNavigate} />
 
       <div className="pulse-grid">
         <div className="pulse-col">

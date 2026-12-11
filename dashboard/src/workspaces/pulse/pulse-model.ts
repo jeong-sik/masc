@@ -73,19 +73,6 @@ function trimTrailingZero(text: string): string {
   return text.endsWith('.0') ? text.slice(0, -2) : text
 }
 
-export function formatCompactUsd(usd: number): string {
-  if (!Number.isFinite(usd)) return '$0.00'
-  const abs = Math.abs(usd)
-  const sign = usd < 0 ? '-' : ''
-  if (abs >= 1_000) {
-    return `${sign}$${trimTrailingZero((abs / 1_000).toFixed(1))}k`
-  }
-  if (abs >= 100) {
-    return `${sign}$${abs.toFixed(1)}`
-  }
-  return `${sign}$${abs.toFixed(2)}`
-}
-
 /**
  * Formats integer or arbitrary-precision decimal-string milli-Candle values
  * (per #36 wire schema where `supply.*_milli` & `decayed_milli` are decimal strings).

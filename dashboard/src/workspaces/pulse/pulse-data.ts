@@ -539,15 +539,19 @@ export interface PulseLoadBundle {
 }
 
 export function readPulseBundle(): PulseLoadBundle {
-  const canReadRuntimeMetrics = canAccessAdmin(authSession.value)
+  const canReadOperatorReads = canAccessAdmin(authSession.value)
   return {
     shell: resourceCache.observe<PulseShellSnapshot>(PULSE_CACHE_KEYS.shell).value,
     keepers: resourceCache.observe<readonly PulseKeeperRow[]>(PULSE_CACHE_KEYS.keepers).value,
     costs: resourceCache.observe<readonly PulseKeeperCostRow[]>(PULSE_CACHE_KEYS.costs).value,
-    runtimeResolved: resourceCache.observe<RuntimeResolvedPayload>(PULSE_CACHE_KEYS.runtimeResolved).value,
+    // Only the Quotas line reads the runtime document, and only for Admin.
+    runtimeResolved: canReadOperatorReads
+      ? resourceCache.observe<RuntimeResolvedPayload>(PULSE_CACHE_KEYS.runtimeResolved).value
+      : observedAbsent<RuntimeResolvedPayload>('admin_locked'),
     runtimeAccounts: readRuntimeAccounts(),
-    runtimeMetrics24h: canReadRuntimeMetrics
-      ? resourceCache.observe<RuntimeMetrics24hSnapshot>(PULSE_CACHE_KEYS.runtimeMetrics24h).value
+    // As the usage tab reads it: a passing failure keeps the last day's cost.
+    runtimeMetrics24h: canReadOperatorReads
+      ? resourceCache.observeKeepingLastValue<RuntimeMetrics24hSnapshot>(PULSE_CACHE_KEYS.runtimeMetrics24h).value
       : observedAbsent<RuntimeMetrics24hSnapshot>('admin_locked'),
     approvals: resourceCache.observe<readonly PulseApprovalItem[]>(PULSE_CACHE_KEYS.approvals).value,
     asks: resourceCache.observe<readonly PulseAskItem[]>(PULSE_CACHE_KEYS.asks).value,
@@ -597,7 +601,7 @@ export const PULSE_OBSERVER_TOPICS: ReadonlySet<string> = new Set<string>([
 export async function loadPulseBundle(reason: FetchReason = 'mount'): Promise<void> {
   const cur = authSession.peek()
   if (!canAccessMemberWorkspace(cur)) return
-  const canReadRuntimeMetrics = canAccessAdmin(cur)
+  const canReadOperatorReads = canAccessAdmin(cur)
 
   const tasks = batch(() => [
     resourceCache.fetch<PulseShellSnapshot>(
@@ -615,13 +619,15 @@ export async function loadPulseBundle(reason: FetchReason = 'mount'): Promise<vo
       (signal) => wrapResult(apiGet(`/api/v1/dashboard/keeper-costs?window=${KEEPER_COSTS_MAX_WINDOW_MINUTES}`, { signal, decode: decodeCosts })),
       { ttlMs: 30_000, topics: PULSE_RESOURCE_TOPICS.costs, reason, retainOnRetryableError: true },
     ),
-    resourceCache.fetch<RuntimeResolvedPayload>(
-      PULSE_CACHE_KEYS.runtimeResolved,
-      (signal) => wrapResult(loadRuntimeResolved(signal)),
-      { ttlMs: 15_000, topics: PULSE_RESOURCE_TOPICS.runtimeResolved, reason, retainOnRetryableError: true },
-    ),
+    canReadOperatorReads
+      ? resourceCache.fetch<RuntimeResolvedPayload>(
+          PULSE_CACHE_KEYS.runtimeResolved,
+          (signal) => wrapResult(loadRuntimeResolved(signal)),
+          { ttlMs: 15_000, topics: PULSE_RESOURCE_TOPICS.runtimeResolved, reason, retainOnRetryableError: true },
+        )
+      : Promise.resolve(observedAbsent<RuntimeResolvedPayload>('admin_locked')),
     loadRuntimeAccounts(reason),
-    canReadRuntimeMetrics
+    canReadOperatorReads
       ? resourceCache.fetch<RuntimeMetrics24hSnapshot>(
           PULSE_CACHE_KEYS.runtimeMetrics24h,
           (signal) => wrapResult(apiGet('/api/v1/runtime/metrics', { signal, decode: decodeRuntimeMetrics24h })),

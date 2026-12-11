@@ -5,8 +5,9 @@
  * session that may not read the operator's accounts and costs sees the turns
  * alone.
  */
-import { useMemo, type ReactNode } from 'react'
-import { formatObserved, type Observed } from '../../core/resource-cache'
+import { useMemo } from 'react'
+import { useLateRead } from '../../core/late-read'
+import { formatObserved, observedAbsent, type Observed } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { ROUTE } from '../../routes/paths'
 import { NO_FLEET_TURN_PREVIEWS } from '../keepers/fleet-turn-previews'
@@ -28,15 +29,21 @@ import { useRunningTurns } from '../runtime/use-running-turns'
 
 export type PulseQuotasPartKey = 'open_turns' | 'usable_accounts' | 'blocked_accounts' | 'cost_24h'
 
+/** A read behind a part that stayed stale too long, or whose refresh failed
+ *  while the last value is still shown. */
+export type PulseQuotasMark = '지연됨' | '갱신 실패'
+
 export interface PulseQuotasPart {
   readonly key: PulseQuotasPartKey
   readonly label: string
   /** The count, or the state of a read that holds none. */
   readonly text: string
-  /** `warn` when no account is usable or some account is blocked. */
+  /** `warn` when an account is blocked or the count covers only part of
+   *  what it counts. */
   readonly tone: 'plain' | 'warn'
-  /** Why a read failed, in the server's words; `null` otherwise. */
-  readonly failure: string | null
+  readonly mark: PulseQuotasMark | null
+  /** What the count leaves out, or why a read failed in the server's words. */
+  readonly note: string | null
 }
 
 /** The operator's reads; `null` for a session that may not read them. */
@@ -46,8 +53,10 @@ export interface PulseOperatorReads {
   readonly metrics: Observed<RuntimeMetrics24hSnapshot>
 }
 
-function failureOf(read: Observed<unknown>): string | null {
-  return read.kind === 'failed' ? read.error.message : null
+/** Which operator reads have stayed stale past the late threshold. */
+export interface PulseLateReads {
+  readonly accounts: boolean
+  readonly metrics: boolean
 }
 
 interface AccountCounts {
@@ -58,6 +67,19 @@ interface AccountCounts {
 // The count of open turns needs no runtime and no account.
 const NO_RUNTIMES: ReadonlyMap<string, RuntimeResolution> = new Map()
 const NO_ACCOUNTS: ReadonlyMap<string, RunningAccount> = new Map()
+
+function failureOf(read: Observed<unknown>): string | null {
+  return read.kind === 'failed' ? read.error.message : null
+}
+
+function refreshFailureOf(read: Observed<unknown>): string | null {
+  return read.kind === 'value' && read.refreshError !== undefined ? read.refreshError.message : null
+}
+
+function markOf(refreshFailed: boolean, late: boolean): PulseQuotasMark | null {
+  if (refreshFailed) return '갱신 실패'
+  return late ? '지연됨' : null
+}
 
 /** Quotas · 지금's 확인됨 and 막힘 groups, over the lanes of the runtime
  *  document; the first read that holds no value says why there is none. */
@@ -72,69 +94,110 @@ function accountCounts(
     accountStandingRead(scope, laneIds),
   )
   return {
-    ...accounts,
+    kind: 'value',
     data: { usable: groups.verified.length, blocked: groups.blocked.length },
     stale: accounts.stale || resolved.stale,
+    updatedAt: Math.min(accounts.updatedAt, resolved.updatedAt),
   }
+}
+
+function openTurnsPart(turns: Observed<ReadonlyMap<string, KeeperTurnRead>>): PulseQuotasPart {
+  const base = { key: 'open_turns', label: '턴 열림', mark: null } as const
+  if (turns.kind !== 'value') {
+    return { ...base, text: formatObserved(turns, () => ''), tone: 'plain', note: failureOf(turns) }
+  }
+  // The rows Quotas · 지금 lists, and the Keepers whose turn it could not read.
+  const view = runningTurnsView(turns.data, NO_FLEET_TURN_PREVIEWS, NO_RUNTIMES, NO_ACCOUNTS)
+  const count = String(view.rows.length)
+  if (view.unread.length === 0) return { ...base, text: count, tone: 'plain', note: null }
+  return {
+    ...base,
+    text: `${count} · 미확인 ${view.unread.length}`,
+    tone: 'warn',
+    note: `턴을 읽지 못한 Keeper ${view.unread.length} · ${view.unread.join(', ')}`,
+  }
+}
+
+function costText(metrics: RuntimeMetrics24hSnapshot): string {
+  if (metrics.state !== 'ready') return '읽지 못함'
+  // No runtime was called that day: nothing was spent, and nothing went unreported.
+  if (metrics.runtimes.length === 0) return '호출 없음'
+  const cost = tokenTotals(metrics.runtimes).costUsd
+  return cost === null ? '미보고' : formatUsd(cost)
 }
 
 export function pulseQuotasLine(
   turns: Observed<ReadonlyMap<string, KeeperTurnRead>>,
   operator: PulseOperatorReads | null,
+  late: PulseLateReads,
 ): readonly PulseQuotasPart[] {
-  const openTurns: PulseQuotasPart = {
-    key: 'open_turns',
-    label: '턴 열림',
-    text: formatObserved(turns, (read) =>
-      String(runningTurnsView(read, NO_FLEET_TURN_PREVIEWS, NO_RUNTIMES, NO_ACCOUNTS).rows.length),
-    ),
-    tone: 'plain',
-    failure: failureOf(turns),
-  }
+  const openTurns = openTurnsPart(turns)
   if (operator === null) return [openTurns]
 
-  const counts = accountCounts(operator.accounts, operator.resolved)
+  const { accounts, resolved, metrics } = operator
+  const counts = accountCounts(accounts, resolved)
   const known = counts.kind === 'value' ? counts.data : null
+  // An Exact lane registry the server could not read leaves the accounts only
+  // its lanes use out of the count, as Quotas · 지금 says (D12).
+  const exactUnread =
+    resolved.kind === 'value' && resolved.data.exact_lanes.state === 'unavailable'
+      ? `Exact lane 을 읽지 못해 Keeper lane 만 견줬어요 · ${resolved.data.exact_lanes.reason}`
+      : null
+  const accountsRefreshFailure = refreshFailureOf(accounts) ?? refreshFailureOf(resolved)
+  const accountsMark = markOf(accountsRefreshFailure !== null, late.accounts)
+  const accountsNote = failureOf(counts) ?? accountsRefreshFailure ?? exactUnread
+  const partial = known !== null && exactUnread !== null
+
+  const metricsRefreshFailure = refreshFailureOf(metrics)
   return [
     openTurns,
     {
       key: 'usable_accounts',
       label: '쓸 수 있는 계정',
       text: formatObserved(counts, (c) => String(c.usable)),
-      tone: known !== null && known.usable === 0 ? 'warn' : 'plain',
-      failure: failureOf(counts),
+      tone: partial ? 'warn' : 'plain',
+      mark: accountsMark,
+      note: accountsNote,
     },
     {
       key: 'blocked_accounts',
       label: '막힘',
       text: formatObserved(counts, (c) => String(c.blocked)),
-      tone: known !== null && known.blocked > 0 ? 'warn' : 'plain',
-      failure: failureOf(counts),
+      tone: partial || (known !== null && known.blocked > 0) ? 'warn' : 'plain',
+      mark: accountsMark,
+      note: accountsNote,
     },
     {
       key: 'cost_24h',
       label: '24h 비용',
-      text: formatObserved(operator.metrics, (metrics) => {
-        if (metrics.state !== 'ready') return '읽지 못함'
-        const cost = tokenTotals(metrics.runtimes).costUsd
-        return cost === null ? '미보고' : formatUsd(cost)
-      }),
+      text: formatObserved(metrics, costText),
       tone: 'plain',
-      failure: failureOf(operator.metrics),
+      mark: markOf(metricsRefreshFailure !== null, late.metrics),
+      note:
+        failureOf(metrics)
+        ?? metricsRefreshFailure
+        ?? (metrics.kind === 'value' && metrics.data.state !== 'ready' ? metrics.data.reason : null),
     },
   ]
 }
 
-/** The line under the Pulse strip. It reads the open turns itself, so a turn
- *  preview that moves draws the line again and not the whole page. */
+const NOT_READ: Observed<never> = observedAbsent()
+
+/** The line under the Pulse strip. It reads the open turns itself, so the
+ *  turn frames it listens to draw this line again and not the whole page. */
 export function PulseQuotasLine(props: {
   readonly operator: PulseOperatorReads | null
   readonly onNavigate: (path: string) => void
-  /** Marks for a read that is late or failed to refresh. */
-  readonly children?: ReactNode
 }) {
   const running = useRunningTurns()
-  const parts = useMemo(() => pulseQuotasLine(running.turns, props.operator), [running.turns, props.operator])
+  const { operator } = props
+  const accountsLate = useLateRead(operator?.accounts ?? NOT_READ)
+  const resolvedLate = useLateRead(operator?.resolved ?? NOT_READ)
+  const metricsLate = useLateRead(operator?.metrics ?? NOT_READ)
+  const parts = useMemo(
+    () => pulseQuotasLine(running.turns, operator, { accounts: accountsLate || resolvedLate, metrics: metricsLate }),
+    [running.turns, operator, accountsLate, resolvedLate, metricsLate],
+  )
   return html`
     <section className="pulse-quotas-line" data-testid="pulse-quotas-line" aria-label="Quotas 요약">
       <span className="pulse-quotas-parts tnum">
@@ -144,12 +207,14 @@ export function PulseQuotasLine(props: {
             className="pulse-quotas-part"
             data-part=${part.key}
             data-tone=${part.tone}
-            title=${part.failure ?? undefined}
+            title=${part.note ?? undefined}
           >
             ${part.label} <strong>${part.text}</strong>
+            ${part.mark !== null && html`
+              <span className="pulse-pill pulse-quotas-mark" data-tone="warn">${part.mark}</span>
+            `}
           </span>
         `)}
-        ${props.children}
       </span>
       <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.runtimeQuotas)}>
         Quotas →

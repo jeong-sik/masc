@@ -61,6 +61,7 @@ val carry_file_path :
 (** Why {!emit_trigger} did not route an event. Each leaves
     [<config_root>/patchbay-state.json] as it was. *)
 type emit_refusal =
+  | Routing_inputs_unavailable (** A relevant routing declaration could not be read. *)
   | Task_input_unavailable
   | State_lock_failed  (** Its directory or its lock could not be had. *)
   | State_unreadable  (** It could not be read. *)
@@ -86,7 +87,10 @@ val emit_trigger :
     event when state changed or effects were dispatched.
 
     Returns [Ok []] immediately without locking or reading
-    [<config_root>/patchbay-state.json] when no active enabled patches exist.
+    [<config_root>/patchbay-state.json] when a complete patch scan has no active
+    enabled patches. A failed declaration or authority read is demanded only
+    when the actual source/recipient/gate/owner lookup needs it; that routing
+    pass returns [Routing_inputs_unavailable] without consuming its input.
     Otherwise returns [Error] if [<config_root>/patchbay-state.json] is
     corrupt / unreadable or cannot be persisted atomically, without overwriting
     the file. *)

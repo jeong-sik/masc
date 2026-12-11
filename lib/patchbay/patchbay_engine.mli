@@ -46,6 +46,9 @@ val wake_receipt_of_yojson : Yojson.Safe.t -> (wake_receipt, string) result
 val wake_cables_to_yojson : wake_receipt -> Yojson.Safe.t
 (** The primary cable followed by every other cable in this receipt. *)
 
+val wake_cables_of_yojson : ctx:string -> Yojson.Safe.t -> (cable_ref * cable_ref list, string) result
+(** The cable list must be nonempty and each patch/cable pair must be distinct. *)
+
 type keeper_wake = {
   keeper_name : string;
   wake : Patchbay_first_class.wake_mode;
@@ -176,9 +179,11 @@ val enqueue_source : ?required_measurements:Patchbay_causes.Measurement.t list -
 
 val accept_task_input : state -> Patchbay_task_input.committed -> Patchbay_signal.trigger_envelope -> (state, string) result
 val first_source : state -> pending_source option
-val first_ready_source : state -> pending_source option
-val take_source : state -> int -> state option
-(** Remove precisely the current first source; route and stage its deliveries
+val first_ready_source : ?except:int list -> state -> pending_source option
+val take_source : ?except:int list -> state -> int -> state option
+(** [except] is the set of inputs whose declarations were unavailable in this
+    drain pass. They remain durable; later Task commits cannot pass them.
+    Remove precisely the current eligible source; route and stage its deliveries
     in the same durable state change. *)
 
 type goal_replay = New_event | Already_routed | Identity_conflict
@@ -290,12 +295,15 @@ val heard_at :
     ([RFC-patchbay-stages-first-class-modules-across-bays] §2.2). *)
 
 val has_matching_source :
+  ?require_membership:(group_id:Patchbay_first_class.slug -> Patchbay_signal.trigger_envelope -> unit) ->
   patches:Patchbay_toml.patch_doc list ->
   eval_gate:(Patchbay_signal.gate_condition -> bool) ->
   rosters:group_roster list ->
   Patchbay_signal.trigger_envelope -> bool
 
 val step_trigger :
+  ?require_membership:(group_id:Patchbay_first_class.slug -> Patchbay_signal.trigger_envelope -> unit) ->
+  ?require_roster:(Patchbay_first_class.slug -> unit) ->
   patches:Patchbay_toml.patch_doc list ->
   eval_gate:(Patchbay_signal.gate_condition -> bool) ->
   rosters:group_roster list ->
@@ -304,7 +312,10 @@ val step_trigger :
   state ->
   Patchbay_signal.trigger_envelope ->
   state * dispatched_effect list
-(** Deterministically route an incoming [trigger_envelope] across all enabled
+(** Optional completeness checks run only when the actual route reads a group
+    alias or recipient set. They must use preloaded data and perform no I/O; a
+    refusal must abort the caller's state commit, leaving the source in custody.
+    Deterministically route an incoming [trigger_envelope] across all enabled
     patches that have a unique [patch.id] among enabled patches and do not
     participate in a turnless cross-patch SCC (defense in depth via
     {!Patchbay_first_class.validate_turnless_cycles}). Any enabled entries sharing a

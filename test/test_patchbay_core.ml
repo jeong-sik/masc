@@ -2263,6 +2263,84 @@ slots=["submitted","tested"]
     ["reviewer"] (woke_keepers effects)
 ;;
 
+let test_join_slot_receives_each_occurrence_once () =
+  let cable id source target =
+    Printf.sprintf "[[cables]]\nid=%S\nfrom=%S\nto=%S\n" id source target in
+  let from_keeper = "keeper:maker.out.verdict_rejected" in
+  let from_group = "group:makers.out.verdict_rejected" in
+  let patch = must_parse_patch ~id:"review-rounds"
+    ({|[patch]
+name = "Review rounds"
+[[utilities]]
+id = "review"
+kind = "join"
+slots = ["submitted", "rejected"]
+[[utilities]]
+id = "addresses"
+kind = "join"
+slots = ["member", "group"]
+[[utilities]]
+id = "releases"
+kind = "join"
+slots = ["result"]
+|} ^ String.concat "\n" [
+      cable "submitted" "domain:tasks.out.task_submitted" "utility:review.in.slot:submitted";
+      cable "keeper-review" from_keeper "utility:review.in.slot:rejected";
+      cable "group-review" from_group "utility:review.in.slot:rejected";
+      cable "member" from_keeper "utility:addresses.in.slot:member";
+      cable "group" from_group "utility:addresses.in.slot:group";
+      cable "solo" "keeper:alternate.out.verdict_rejected" "utility:addresses.in.slot:member";
+      cable "notify" "utility:review.out.fire" "keeper:reviewer.in.inbox";
+      cable "review-result" "utility:review.out.fire" "utility:releases.in.slot:result";
+      cable "address-result" "utility:addresses.out.fire" "utility:releases.in.slot:result";
+      cable "audit" "utility:releases.out.fire" "keeper:auditor.in.inbox";
+    ]) in
+  let rosters : Patchbay_engine.group_roster list =
+    [{ group_id = must_id "makers"; members = ["maker", Member_idle; "colleague", Member_idle] }] in
+  let step label expected state event =
+    let next, effects = Patchbay_engine.step_trigger ~patches:[patch] ~rosters
+        ~eval_gate:(fun _ -> true) ~owner_of_subject:(fun ~subject_key:_ -> None)
+        state (Patchbay_producer.envelope event) in
+    let wakes = List.filter_map (function
+        | Patchbay_engine.Wake_keeper wake ->
+            let ids = List.map (fun (root : Patchbay_signal.causal_root) -> root.root_event_id)
+                wake.envelope.causes |> List.sort String.compare in
+            Some (wake.keeper_name, ids)
+        | _ -> None) effects |> List.sort Stdlib.compare in
+    Alcotest.(check (list (pair string (list string)))) label expected wakes;
+    next in
+  let submit event_id producer = Patchbay_producer.Task_moved
+      {event_id; task_id="task-7"; move=Submitted; goal_ids=[]; revision_digest=event_id;
+       actor=Some producer} in
+  let reject event_id producer = Patchbay_producer.Verdict_given
+      {event_id; task_id="task-7"; verification_id=event_id; verdict=Verdict_rejected;
+       goal_ids=[]; producer=Some producer; actor=Some "verifier"} in
+  let reopen state = Patchbay_engine.state_of_yojson (Patchbay_engine.state_to_yojson state)
+      |> Result.get_ok in
+  let state = step "the first submission waits for a verdict" []
+      Patchbay_engine.empty_state (submit "s1" "maker") in
+  let state = step "one rejection fills two distinct slots and both separate releases reach the auditor"
+      ["auditor", ["r1"]; "auditor", ["r1"; "s1"]; "reviewer", ["r1"; "s1"]]
+      state (reject "r1" "maker") in
+  let state = step "resubmission cannot reuse the first rejection after restart" []
+      (reopen state) (submit "s2" "colleague") in
+  let state = step "the group cable alone can release the new submission with its own verdict"
+      ["auditor", ["r2"; "s2"]; "reviewer", ["r2"; "s2"]] state (reject "r2" "colleague") in
+  (* r2 also filled addresses.group. The next occurrence reaches member
+     first, releases that round, then reaches group through its second cable. *)
+  let overlapping = reject "r3" "maker" in
+  let state = step "the member cable releases the waiting group verdict"
+      ["auditor", ["r2"; "r3"]] state overlapping in
+  let group_activity = Patchbay_engine.cable_last_activity state ~patch_id:patch.id ~cable_id:"group" in
+  Alcotest.(check (option string)) "the later group cable still records its activity"
+    (Some (Patchbay_signal.envelope_revision_digest (Patchbay_producer.envelope overlapping)))
+    (Option.map (fun (_, digest, _) -> digest) group_activity);
+  let state = step "one fresh member verdict waits after restart" []
+      (reopen state) (reject "r4" "alternate") in
+  ignore (step "a fresh group verdict completes the round with only its own member verdict"
+      ["auditor", ["r4"; "r5"]] state (reject "r5" "colleague"))
+;;
+
 let test_engine_join_gate_switch_and_json_round_trip () =
   let reviewers = must_id "reviewers" in
   let patch =
@@ -5355,6 +5433,8 @@ let () =
             `Quick test_join_business_identity;
           Alcotest.test_case "an add-on act's completion joins the Task it answered"
             `Quick test_an_act_completion_joins_its_task;
+          Alcotest.test_case "each Join slot takes an occurrence once across alternate cables"
+            `Quick test_join_slot_receives_each_occurrence_once;
         ] );
       ( "fact_codecs",
         [

@@ -497,15 +497,21 @@ let settle_measurement st ((w : Patchbay_causes.Measurement.t),resolution) =
     end) st.sources in
   if !changed then {st with sources} else st
 
-let first_ready_source st =
+let first_ready_source ?(except=[]) st =
+  (* A Task commit cannot overtake an earlier Task source even if that source
+     is waiting on configuration or a witness. Independent inputs may pass it. *)
+  let first_task = Delivery_map.to_seq st.sources |> Seq.find_map (fun (_, (source:pending_source)) ->
+    match source.order with Commits_task _ -> Some source.sequence | Independent_source | Follows_task _ -> None) in
   st.sources |> Delivery_map.to_seq |> Seq.find_map (fun (_, (source:pending_source)) ->
-    if Option.is_some source.idle_check || source.required_board <> [] || source.required_measurements <> [] then None else match source.order with
-    | Independent_source | Commits_task _ -> Some source
+    if List.mem source.sequence except || Option.is_some source.idle_check
+       || source.required_board <> [] || source.required_measurements <> [] then None else match source.order with
+    | Independent_source -> Some source
+    | Commits_task _ when first_task = Some source.sequence -> Some source
     | Follows_task required when required <= st.routed_task_sequence -> Some source
-    | Follows_task _ -> None)
+    | Commits_task _ | Follows_task _ -> None)
 
-let take_source st sequence =
-  match first_ready_source st with
+let take_source ?(except=[]) st sequence =
+  match first_ready_source ~except st with
   | Some first when first.sequence = sequence ->
       let routed_task_sequence = match first.order with
         | Commits_task revision -> revision
@@ -1125,27 +1131,49 @@ let enabled_routes patches =
             not (List.exists (String.equal p.id) cyclic_ids))
           unique_enabled
 
-let source_matches ~eval_gate ~heard_addrs ~stalled_only (env : Patchbay_signal.trigger_envelope)
+let source_matches ~require_membership ~eval_gate ~heard_addrs ~stalled_only (env : Patchbay_signal.trigger_envelope)
     (c : Patchbay_signal.cable) =
   let port_ok =
     if stalled_only then Patchbay_first_class.equal_out_port c.from_jack.port Patchbay_first_class.Out_stalled
     else Patchbay_signal.out_port_matches_fact c.from_jack.port env.fact in
-  List.exists (Patchbay_first_class.equal_module_addr c.from_jack.owner) heard_addrs
-  && port_ok && Patchbay_signal.filter_matches_envelope c.filter env
-  && gate_allows ~eval_gate c.gate
+  port_ok && Patchbay_signal.filter_matches_envelope c.filter env
+  && (match c.from_jack.owner with
+      | Patchbay_first_class.Mod_group group_id when not (Patchbay_first_class.equal_module_addr env.source c.from_jack.owner) ->
+          require_membership ~group_id env;
+          List.exists (Patchbay_first_class.equal_module_addr c.from_jack.owner) heard_addrs
+          && gate_allows ~eval_gate c.gate
+      | Mod_group _ | Mod_keeper _ | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_fusion _
+      | Mod_board _ | Mod_addon _ | Mod_tool _ | Mod_utility _ ->
+          List.exists (Patchbay_first_class.equal_module_addr c.from_jack.owner) heard_addrs
+          && gate_allows ~eval_gate c.gate)
 
-let has_matching_source ~patches ~eval_gate ~rosters env =
+let has_matching_source ?(require_membership=(fun ~group_id:_ _ -> ())) ~patches ~eval_gate ~rosters env =
   let heard_addrs = heard_at ~rosters env in
   List.exists (fun (patch : Patchbay_toml.patch_doc) ->
-    List.exists (source_matches ~eval_gate ~heard_addrs ~stalled_only:false env) patch.cables)
+    List.exists (source_matches ~require_membership ~eval_gate ~heard_addrs ~stalled_only:false env) patch.cables)
     (enabled_routes patches)
 
-let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
+type join_occurrence_state = Arrived_slots of string list | Released_round
+
+let step_trigger ?(require_membership=(fun ~group_id:_ _ -> ())) ?(require_roster=ignore) ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
     initial_state (initial_env : Patchbay_signal.trigger_envelope) =
   let initial_env = envelope_with_reserved_visits initial_state initial_env in
   (* A pulse can ring several slots in one routing pass. It does not leave
      an arrival that an unrelated later turn or tool invocation can satisfy. *)
   let occurrence_joins = ref Join_map.empty in
+  (* Routes from the same occurrence may fill different slots of one round.
+     After release, later aliases still ring their cables but cannot start
+     the next round with an occurrence the Join has already consumed. *)
+  let join_occurrences = Hashtbl.create (List.length patches) in
+  let first_join_arrival key event_id slot =
+    let occurrence = key, event_id in
+    match Option.value (Hashtbl.find_opt join_occurrences occurrence) ~default:(Arrived_slots []) with
+    | Released_round -> false
+    | Arrived_slots seen when List.mem slot seen -> false
+    | Arrived_slots seen ->
+        Hashtbl.replace join_occurrences occurrence (Arrived_slots (slot :: seen));
+        true
+  in
   let derived_subjects = Hashtbl.create (List.length patches) in
   let subject_of_event (env : Patchbay_signal.trigger_envelope) =
     match Hashtbl.find_opt derived_subjects env.event_id with
@@ -1181,7 +1209,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
       (fun (acc_st, acc_fx) (patch : Patchbay_toml.patch_doc) ->
         let matching =
           List.filter
-            (source_matches ~eval_gate ~heard_addrs ~stalled_only env)
+            (source_matches ~require_membership ~eval_gate ~heard_addrs ~stalled_only env)
             patch.cables
         in
         List.fold_left
@@ -1282,6 +1310,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
         | Patchbay_first_class.In_utility_trigger ->
             (st, []))
     | Patchbay_first_class.Mod_group gid -> (
+        require_roster gid;
         let members = find_roster rosters gid in
         let roster = eligible_members ~exclude_actor:cable.exclude_actor ~actor:env.actor members in
         let can_receive name =
@@ -1549,7 +1578,14 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                   else
                     let subject = subject_of_event env in
                     let key = (patch.id, Patchbay_first_class.slug_to_string uid, subject) in
-                    let prev = Option.value (arrivals_for st key) ~default:[] in
+                    let st_act =
+                      record_cable_activity st ~patch_id:patch.id
+                        ~cable_id:cable.id ~subject_key:env.subject_key
+                        ~digest:(Patchbay_signal.envelope_revision_digest env)
+                        ~fired_at
+                    in
+                    if not (first_join_arrival key env.event_id slot) then (st_act, []) else
+                    let prev = Option.value (arrivals_for st_act key) ~default:[] in
                     let updated = upsert_slot ~slot ~env prev in
                     let complete =
                       match
@@ -1565,12 +1601,6 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                       | Patchbay_join_laws.JD_Release -> true
                       | Patchbay_join_laws.JD_Accumulate -> false
                     in
-                    let st_act =
-                      record_cable_activity st ~patch_id:patch.id
-                        ~cable_id:cable.id ~subject_key:env.subject_key
-                        ~digest:(Patchbay_signal.envelope_revision_digest env)
-                        ~fired_at
-                    in
                     if not complete then
                       ( store_arrivals st_act key updated,
                         [] )
@@ -1584,6 +1614,9 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                         |> dedup_refs
                       in
                       let cleared =
+                        List.iter (fun (_, (arrival : Patchbay_signal.trigger_envelope)) ->
+                            Hashtbl.replace join_occurrences (key, arrival.event_id) Released_round)
+                          updated;
                         store_arrivals st_act key []
                       in
                       let seq, st1 = alloc_seq cleared in
@@ -1758,6 +1791,9 @@ let has_pending_group_inputs st = not (Group_map.is_empty st.group_inboxes)
 
 module Inbox_ids = Set.Make (String)
 
+let reserved_inbox_item st (item : group_inbox_item) =
+  {item with envelope = envelope_with_reserved_visits st item.envelope}
+
 let reconcile_group_inboxes ~observed ~rosters ~unreadable_members ?idle_group ~now st =
   let settle_group next (roster : group_roster) =
     let gid = roster.group_id in
@@ -1772,9 +1808,13 @@ let reconcile_group_inboxes ~observed ~rosters ~unreadable_members ?idle_group ~
       && members <> [] && List.for_all visited members
       && List.for_all (fun name -> not (possible name) || visited name) unreadable_members
     in
-    let exhausted, waiting = List.partition (fun (item : group_inbox_item) ->
-        Inbox_ids.mem item.item_id previous && can_settle item)
-        (group_inbox next ~group_id:gid) in
+    let classify (item : group_inbox_item) =
+      if not (Inbox_ids.mem item.item_id previous) then Either.Right item
+      else
+        let current = reserved_inbox_item next item in
+        if can_settle current then Either.Left current else Either.Right item
+    in
+    let exhausted, waiting = List.partition_map classify (group_inbox next ~group_id:gid) in
     match exhausted with
     | [] -> next
     | _ :: _ ->
@@ -1807,9 +1847,6 @@ let reconcile_group_inboxes ~observed ~rosters ~unreadable_members ?idle_group ~
           enqueue_source next ~now ~owner:(Owner_at_event None) {event with causes}
   in
   List.fold_left settle_group st rosters
-
-let reserved_inbox_item st (item : group_inbox_item) =
-  {item with envelope = envelope_with_reserved_visits st item.envelope}
 
 let can_take_inbox_item keeper_name (item : group_inbox_item) =
   item.exclude_actor <> Some keeper_name
@@ -2281,6 +2318,17 @@ let cable_ref_of_yojson ~ctx json =
 let wake_cables_to_yojson (receipt : wake_receipt) =
   `List (List.map cable_ref_to_yojson (receipt.primary :: receipt.also_via))
 
+let wake_cables_of_yojson ~ctx json =
+  let* rows = expect_json_list ~ctx:(ctx ^ ".cables") json in
+  let* cables = map_result_indexed
+      (fun i -> cable_ref_of_yojson ~ctx:(Printf.sprintf "%s.cables[%d]" ctx i)) rows in
+  match cables with
+  | [] -> Error (ctx ^ " requires a cable")
+  | primary :: also_via ->
+      if List.compare_lengths cables (List.sort_uniq compare_cable cables) <> 0
+      then Error (ctx ^ " repeats a cable")
+      else Ok (primary, also_via)
+
 let active_via_fields = function
   | [] -> []
   | cables -> [ "active_via", `List (List.map cable_ref_to_yojson cables) ]
@@ -2303,20 +2351,12 @@ let wake_receipt_of_yojson json =
   let ctx = "patchbay wake receipt" in
   let* fields = expect_json_assoc ~ctx json in
   let* () = check_allowed_fields ~ctx ~allowed:[ "cables"; "active_via"; "event" ] fields in
-  let* rows = require_list ~ctx fields "cables" in
-  let* cables =
-    map_result_indexed
-      (fun i -> cable_ref_of_yojson ~ctx:(Printf.sprintf "%s.cables[%d]" ctx i))
-      rows
-  in
+  let* rows = require_field ~ctx fields "cables" in
+  let* primary, also_via = wake_cables_of_yojson ~ctx rows in
   let* raw = require_field ~ctx fields "event" in
   let* event = envelope_of_yojson ~ctx:(ctx ^ ".event") raw in
-  match cables with
-  | [] -> Error (ctx ^ " requires a cable")
-  | primary :: also_via ->
-      if List.compare_lengths cables (List.sort_uniq compare_cable cables) <> 0 then
-        Error (ctx ^ " repeats a cable")
-      else let+ active_via = read_active_via ~ctx fields also_via in { primary; also_via; active_via; event }
+  let+ active_via = read_active_via ~ctx fields also_via in
+  { primary; also_via; active_via; event }
 
 let inbox_item_to_yojson (item : group_inbox_item) : Yojson.Safe.t =
   `Assoc

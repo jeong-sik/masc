@@ -1563,7 +1563,224 @@ let test_auto_start_after_engine_failure () = with_workspace (fun _env config ->
        | Dispatched | Terminal_pending_emit _ | Emitted _ -> fail "the native worker had no serving switch")
   | [] | _ :: _ :: _ -> fail "a single actual start must yield one native Fusion request")
 
+(* Routing consumes a durable source only after its relevant configuration is
+   known. These fixtures obstruct real files; they do not substitute a routing
+   result or weaken an unavailable input into an empty roster. *)
+let routing_engine config =
+  let path = Patchbay_runtime.state_file_path ~config_root:(config_root config) in
+  if Sys.file_exists path then
+    Fs_compat.load_file path |> Yojson.Safe.from_string |> Patchbay_engine.state_of_yojson |> Result.get_ok
+  else Patchbay_engine.empty_state
+
+let obstruct_routing_path ~directory path f =
+  let saved = path ^ ".saved" in
+  Unix.rename path saved;
+  (if directory then Unix.mkdir path 0o700 else write_text path "not a directory");
+  Fun.protect ~finally:(fun () ->
+    (if directory then Unix.rmdir path else Unix.unlink path);
+    Unix.rename saved path) f
+
+let test_goal_waits_for_routing_files whole_directory () = with_workspace (fun _ config ->
+  let goal_id = create config in
+  ignore (catch_up config);
+  write_patch config ~goal_id ~port:FC.Out_goal_executing;
+  let initial = cursor_in config in
+  round_trip config goal_id ~by:(Row.Person "operator");
+  let resumed = last_row config in
+  let patches = Patchbay_toml.patches_dir ~config_root:(config_root config) in
+  let path = if whole_directory then patches else Filename.concat patches "goal.toml" in
+  obstruct_routing_path ~directory:(not whole_directory) path (fun () ->
+    (match Producer.catch_up ~config () with
+     | Error (Producer.Engine_refused {error;_}) ->
+         check refusal_testable "configuration read failure" Patchbay_runtime.Routing_inputs_unavailable error.refusal
+     | Error error -> fail (Producer.error_to_string error)
+     | Ok _ -> fail "the producer consumed an unreadable routing graph");
+    check cursor_testable "the ledger cursor stays before the occurrence" initial (cursor_in config);
+    check bool "no false engine Goal checkpoint" true (field "last_goal_event" (Patchbay_engine.state_to_yojson (routing_engine config)) = `Null);
+    check int "no partial receiver" 0 (schedule_count config));
+  check (list string) "the original occurrence recovers" [resumed.event_id] (event_ids (catch_up config));
+  check int "one real receiver" 1 (schedule_count config);
+  ignore (catch_up config);
+  check int "another recovery does not redeliver" 1 (schedule_count config))
+
+let test_invalid_patch_does_not_hold_readable_goal () = with_workspace (fun _ config ->
+  let goal_id = create config in
+  ignore (catch_up config);
+  write_patch config ~goal_id ~port:FC.Out_goal_executing;
+  write_text (Filename.concat (config_root config) "patches/rejected.toml") "[patch\n";
+  round_trip config goal_id ~by:(Row.Person "operator");
+  check int "a deterministic invalid file does not hold a healthy cable" 1 (List.length (wakes (catch_up config))))
+
+let routing_fixture config f =
+    (match Runtime_account_access.keeper_access_environment () with
+     | Test_operator_access -> ()
+     | No_keeper_access | Multi_account_zone _ -> fail "the test executable's operator authority is unavailable");
+    let root = config_root config in
+    let keepers = Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path in
+    write_text (Filename.concat root "groups/workers.toml") "[group]\nname=\"Workers\"\n";
+    List.iter (fun name -> write_text (Filename.concat keepers (name ^ ".toml"))
+      (Printf.sprintf "[keeper]\nname=%S\ngroup=\"workers\"\ninstructions=\"work\"\n" name)) ["worker-a";"worker-b"];
+    let previous = Atomic.get Workspace_hooks.observe_task_created_fn in
+    Atomic.set Workspace_hooks.observe_task_created_fn (Patchbay_runtime.chain_task_created (fun _ ~created_by:_ ~task_id:_ ~goal_id:_ -> ()));
+    Fun.protect ~finally:(fun () -> Atomic.set Workspace_hooks.observe_task_created_fn previous) (fun () -> f keepers)
+
+let routing_carry_count config keeper =
+  let path = Patchbay_runtime.carry_file_path ~config_root:(config_root config) ~keeper_name:keeper |> Result.get_ok in
+  match read_text path with None -> 0 | Some raw ->
+    Yojson.Safe.from_string raw |> field "items" |> Yojson.Safe.Util.to_list |> List.length
+
+let routing_created config ~by =
+  match Workspace.add_task_with_result config ~created_by:by ~title:"routing recovery" ~priority:2 ~description:"" with
+  | Ok row -> row.task_id | Error e -> fail (Workspace.add_task_error_to_string e)
+
+let routing_cable id source target = Printf.sprintf
+  "[[cables]]\nid=%S\nfrom=%S\nto=%S\nwake=\"carry\"\nexclude_actor=false\n" id source target
+
+let test_group_membership_read_holds_only_related_sources whole_directory () = with_workspace (fun _ config ->
+  routing_fixture config (fun keepers ->
+    let root = config_root config in
+    write_text (Filename.concat root "patches/work.toml")
+      ("[patch]\nname=\"Work\"\nenabled=true\n"
+       ^ routing_cable "broadcast" "keeper:coordinator.out.task_created" "group:workers.in.broadcast"
+       ^ routing_cable "independent" "keeper:other.out.task_created" "keeper:observer.in.inbox");
+    let path = if whole_directory then keepers else Filename.concat keepers "worker-b.toml" in
+    obstruct_routing_path ~directory:(not whole_directory) path (fun () ->
+      ignore (routing_created config ~by:"coordinator");
+      check bool "the actual creation hook retains its occurrence" true (Option.is_some (Patchbay_engine.first_source (routing_engine config)));
+      check int "no partial broadcast" 0 (routing_carry_count config "worker-a");
+      ignore (routing_created config ~by:"other");
+      check int "a direct cable does not depend on this roster" 1 (routing_carry_count config "observer");
+      (match Patchbay_runtime.retry_pending_deliveries ~config with
+       | Error {refusal=Routing_inputs_unavailable;_} -> ()
+       | Error error -> fail (Patchbay_runtime.emit_error_to_string error)
+       | Ok () -> fail "recovery discarded an unknown member"));
+    run_task_child "--retry-routing-inputs" config.base_path;
+    List.iter (fun keeper -> check int "each original member receives once" 1 (routing_carry_count config keeper)) ["worker-a";"worker-b"];
+    check bool "the source left durable custody after routing" true (Option.is_none (Patchbay_engine.first_source (routing_engine config)));
+    ignore (Result.get_ok (Patchbay_runtime.retry_pending_deliveries ~config));
+    check int "recovery did not repeat the broadcast" 1 (routing_carry_count config "worker-b")))
+
+let test_unavailable_task_route_preserves_order_and_independent_input () = with_workspace (fun _ config ->
+  routing_fixture config (fun keepers ->
+    let module I = Patchbay_task_input in
+    let patch = Filename.concat (config_root config) "patches/work.toml" in
+    write_text patch ("[patch]\nname=\"Ordered work\"\nenabled=true\n"
+      ^ routing_cable "first" "domain:tasks.out.task_started" "group:workers.in.broadcast"
+      ^ routing_cable "later" "domain:tasks.out.task_cancelled" "keeper:later.in.inbox"
+      ^ routing_cable "independent" "keeper:other.out.task_created" "keeper:observer.in.inbox");
+    let input event_id work : I.intent =
+      let action = I.action work in
+      let details = `Assoc ["from_status",`String "claimed"; "to_status",`String (I.Action.to_string action)] in
+      {event_id;observed_at=42.;task_id="task-ordered";work;actor=Some "coordinator";owner=Some "coordinator";goal_ids=[];
+       revision_digest=I.Revision.task_transition_revision_digest ~task_id:"task-ordered" ~action_tag:(I.Action.to_string action) ~details;
+       canonical_details=Some (Yojson.Safe.to_string details);causes=[];turn_ref=None} in
+    let outbox, first = I.record ~sequence:1 (input "first-start" Started) I.empty in
+    let _, later = I.record ~sequence:2 (input "later-cancel" Cancelled) outbox in
+    ignore (Result.get_ok (Patchbay_runtime.receive_committed_task ~config first));
+    ignore (Result.get_ok (Patchbay_runtime.receive_committed_task ~config later));
+    (* The independent producer is also queued, not delivered before the pass. *)
+    obstruct_routing_path ~directory:true patch (fun () -> ignore (routing_created config ~by:"other"));
+    obstruct_routing_path ~directory:true (Filename.concat keepers "worker-b.toml") (fun () ->
+      (match Patchbay_runtime.retry_pending_deliveries ~config with
+       | Error {refusal=Routing_inputs_unavailable;_} -> ()
+       | Error error -> fail (Patchbay_runtime.emit_error_to_string error)
+       | Ok () -> fail "the first Task was silently skipped");
+      let state = routing_engine config in
+      check int "the blocked Task did not advance the watermark" 0 (field "routed_task_sequence" (Patchbay_engine.state_to_yojson state) |> Yojson.Safe.Util.to_int);
+      check int "the later Task did not overtake it" 0 (routing_carry_count config "later");
+      check int "the independent queued source passed the held Task" 1 (routing_carry_count config "observer"));
+    ignore (Result.get_ok (Patchbay_runtime.retry_pending_deliveries ~config));
+    check int "both Task commits routed in order" later.sequence (field "routed_task_sequence" (Patchbay_engine.state_to_yojson (routing_engine config)) |> Yojson.Safe.Util.to_int);
+    check int "the later Task now reaches its receiver" 1 (routing_carry_count config "later");
+    check int "no duplicate independent source" 1 (routing_carry_count config "observer")))
+
+let test_unselected_switch_does_not_require_its_group () = with_workspace (fun _ config ->
+  routing_fixture config (fun keepers ->
+    write_text (Filename.concat (config_root config) "patches/switch.toml")
+      ("[patch]\nname=\"Selected path\"\nenabled=true\n"
+       ^ "[[utilities]]\nid=\"choice\"\nkind=\"switch\"\nbranches=[\"selected=any\",\"unused=verdict:rejected\"]\n"
+       ^ routing_cable "entry" "keeper:coordinator.out.task_created" "utility:choice.in.trigger"
+       ^ routing_cable "selected" "utility:choice.out.branch:selected" "keeper:observer.in.inbox"
+       ^ routing_cable "unused" "utility:choice.out.branch:unused" "group:workers.in.broadcast");
+    obstruct_routing_path ~directory:true (Filename.concat keepers "worker-b.toml") (fun () ->
+      ignore (routing_created config ~by:"coordinator");
+      check int "the actual selected branch reaches its recipient" 1 (routing_carry_count config "observer");
+      check bool "the unused branch did not park the source" true (Option.is_none (Patchbay_engine.first_source (routing_engine config))))))
+
+let test_group_source_alias_waits_for_the_producer_declaration () = with_workspace (fun _ config ->
+  routing_fixture config (fun keepers ->
+    write_text (Filename.concat (config_root config) "patches/source.toml")
+      ("[patch]\nname=\"Group voice\"\nenabled=true\n"
+       ^ routing_cable "voice" "group:workers.out.task_created" "keeper:observer.in.inbox");
+    obstruct_routing_path ~directory:true (Filename.concat keepers "worker-a.toml") (fun () ->
+      ignore (routing_created config ~by:"worker-a");
+      check bool "unknown membership cannot suppress the source alias" true (Option.is_some (Patchbay_engine.first_source (routing_engine config)));
+      check int "no invented alias delivery" 0 (routing_carry_count config "observer"));
+    ignore (Result.get_ok (Patchbay_runtime.retry_pending_deliveries ~config));
+    check int "the original group voice recovers" 1 (routing_carry_count config "observer")))
+
+let test_actual_goal_gate_waits_without_holding_unrelated_routes () = with_workspace (fun _ config ->
+  let goal_id = create config in
+  routing_fixture config (fun _ ->
+    write_text (Filename.concat (config_root config) "patches/gate.toml")
+      ("[patch]\nname=\"Goal-dependent routing\"\nenabled=true\n"
+       ^ routing_cable "gated" "keeper:coordinator.out.task_created" "keeper:observer.in.inbox"
+       ^ Printf.sprintf "gate=%S\n" ("goal_phase:" ^ goal_id ^ "=executing")
+       ^ routing_cable "independent" "keeper:other.out.task_created" "keeper:other-observer.in.inbox");
+    obstruct_routing_path ~directory:true (Goal_store.goals_path config) (fun () ->
+      ignore (routing_created config ~by:"coordinator");
+      check bool "the gate's failed read retains the occurrence" true (Option.is_some (Patchbay_engine.first_source (routing_engine config)));
+      ignore (routing_created config ~by:"other");
+      check int "an unqueried Goal gate cannot block another source" 1 (routing_carry_count config "other-observer"));
+    ignore (Result.get_ok (Patchbay_runtime.retry_pending_deliveries ~config));
+    check int "the original gated source reaches its receiver" 1 (routing_carry_count config "observer")))
+
+let test_actual_approval_gate_keeps_an_unknown_answer () = with_workspace (fun _ config ->
+  routing_fixture config (fun _ ->
+    write_text (Filename.concat (config_root config) "patches/approval.toml")
+      ("[patch]\nname=\"Approval routing\"\nenabled=true\n"
+       ^ routing_cable "gated" "keeper:coordinator.out.task_created" "keeper:observer.in.inbox"
+       ^ "gate=\"approval_clear\"\n");
+    Keeper_approval_queue.For_testing.with_unavailable_workspace ~base_path:config.base_path (fun () ->
+      ignore (routing_created config ~by:"coordinator");
+      check bool "unknown approval state is not false" true (Option.is_some (Patchbay_engine.first_source (routing_engine config))));
+    ignore (Result.get_ok (Patchbay_runtime.retry_pending_deliveries ~config));
+    check int "the original gate query recovers" 1 (routing_carry_count config "observer")))
+
+let test_owner_lookup_cannot_fall_back_after_backlog_read_failure () = with_workspace (fun _ config ->
+  let goal_id = create config in
+  ignore (catch_up config);
+  routing_fixture config (fun _ ->
+    write_text (Filename.concat (config_root config) "patches/owner.toml")
+      ("[patch]\nname=\"Owner routing\"\nenabled=true\n"
+       ^ routing_cable "owner" (goal_addr goal_id ^ ".out.executing") "group:workers.in.route_owner");
+    round_trip config goal_id ~by:(Row.Person "operator");
+    obstruct_routing_path ~directory:true (Workspace_backlog.backlog_path config) (fun () ->
+      (match Producer.catch_up ~config () with
+       | Error (Producer.Engine_refused {error;_}) ->
+           check refusal_testable "owner lookup is unavailable" Patchbay_runtime.Routing_inputs_unavailable error.refusal
+       | Error error -> fail (Producer.error_to_string error)
+       | Ok _ -> fail "an unreadable owner was treated as unassigned");
+      check bool "the row remains before the cursor" false (Cursor.equal (ledger_end config) (cursor_in config));
+      check int "no fallback recipient was selected" 0 (routing_carry_count config "worker-a" + routing_carry_count config "worker-b"));
+    ignore (catch_up config);
+    check int "readable absence now permits one real fallback" 1 (routing_carry_count config "worker-a" + routing_carry_count config "worker-b")))
+
+let retry_routing_inputs_in_fresh_process base_path =
+  Eio_main.run (fun env ->
+    Fs_compat.set_fs (Eio.Stdenv.fs env);
+    Time_compat.set_clock (Eio.Stdenv.clock env);
+    Eio_context.set_clock (Eio.Stdenv.clock env);
+    Eio_guard.enable ();
+    (match Runtime_account_access.keeper_access_environment () with
+     | Test_operator_access -> ()
+     | No_keeper_access | Multi_account_zone _ -> fail "the recovery executable's operator authority is unavailable");
+    let config = Workspace.default_config base_path in
+    match Patchbay_runtime.retry_pending_deliveries ~config with
+    | Ok () -> () | Error error -> fail (Patchbay_runtime.emit_error_to_string error))
+
 let () = match Array.to_list Sys.argv with
+  | [_;"--retry-routing-inputs";base_path] -> retry_routing_inputs_in_fresh_process base_path
   | [_;"--cut-audit-append";base_path;source_path] -> cut_audit_append base_path source_path
   | [_;"--read-audit-rollback";base_path;day;request_id] -> read_during_audit_rollback base_path day request_id
   | [_;"--commit-auto-start";base_path] -> commit_auto_start base_path
@@ -1634,6 +1851,18 @@ let () = match Array.to_list Sys.argv with
             (task_transition_fusion Fresh_task)
         ; test_case "earlier queued pointers resolve from the Task observer's real audit source" `Quick
             (task_transition_fusion Existing_queue) ] )
+    ; ( "routing recovery",
+        [ test_case "Goal cursor waits for the patch directory" `Quick (test_goal_waits_for_routing_files true)
+        ; test_case "Goal cursor waits for one unreadable patch" `Quick (test_goal_waits_for_routing_files false)
+        ; test_case "invalid TOML does not hold a healthy Goal cable" `Quick test_invalid_patch_does_not_hold_readable_goal
+        ; test_case "a missing membership directory retains the actual creation" `Quick (test_group_membership_read_holds_only_related_sources true)
+        ; test_case "an unreadable member prevents a partial broadcast" `Quick (test_group_membership_read_holds_only_related_sources false)
+        ; test_case "held Task routing preserves its watermark and independent inputs" `Quick test_unavailable_task_route_preserves_order_and_independent_input
+        ; test_case "an unselected Switch branch cannot hold a healthy recipient" `Quick test_unselected_switch_does_not_require_its_group
+        ; test_case "group source aliases wait for their actual producer" `Quick test_group_source_alias_waits_for_the_producer_declaration
+        ; test_case "an actual Goal gate preserves unavailable input" `Quick test_actual_goal_gate_waits_without_holding_unrelated_routes
+        ; test_case "an actual approval query preserves unavailable input" `Quick test_actual_approval_gate_keeps_an_unknown_answer
+        ; test_case "unreadable ownership cannot select a fallback recipient" `Quick test_owner_lookup_cannot_fall_back_after_backlog_read_failure ] )
     ; ( "start",
         [ test_case "a goal write wakes the started producer" `Quick
             test_a_goal_write_wakes_the_started_producer

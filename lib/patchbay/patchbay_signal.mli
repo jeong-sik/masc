@@ -67,6 +67,7 @@ type trigger_fact =
   | Addon_output_committed of { output_id : string }
   | Addon_action_completed of { action_id : string }
   | Fusion_finished of { result : fusion_result; subject : Patchbay_first_class.payload_ref option }
+  | Schedule_tick of { keeper_name : string; message : string }
   | Group_all_idle
   | Patch_stalled
   | Barrier_released
@@ -78,7 +79,8 @@ val trigger_fact_to_string : trigger_fact -> string
 val trigger_fact_of_string : string -> trigger_fact option
 (** Reads back a label {!trigger_fact_to_string} wrote. The label leaves out
     a verdict's producer and a Fusion result's typed subject, so these read
-    back with [None]. Durable envelopes use the full typed codec. Any other
+    back with [None]. Schedule ticks read back with empty target and message.
+    Durable envelopes use the full typed codec. Any other
     string is [None]. *)
 
 type cable_visit = Patchbay_task_input.cable_visit = { patch_id : string; cable_id : string; recipient : string }

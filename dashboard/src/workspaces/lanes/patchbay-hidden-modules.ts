@@ -108,6 +108,8 @@ function kindLabel(addr: ParsedModuleAddr): string {
       return '논리 제어'
     case 'tool':
       return '도구'
+    case 'schedule':
+      return '예약'
   }
 }
 
@@ -126,6 +128,7 @@ function nameOf(addr: ParsedModuleAddr, groupNameById: ReadonlyMap<string, strin
       return domainSourceLabel(addr.source)
     case 'fusion':
     case 'utility':
+    case 'schedule':
       return addr.id
     case 'tool':
       return addr.name
@@ -148,6 +151,7 @@ export function moduleListItems(
   const order: Record<ParsedModuleAddr['kind'], number> = {
     domain: 0,
     goal: 0,
+    schedule: 0,
     tool: 1,
     addon: 2,
     utility: 3,

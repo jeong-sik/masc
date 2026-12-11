@@ -79,12 +79,13 @@ normal."""
 [[params]]
 name = "delivery"
 type = "string"
-enum = ["queue", "receipt"]
+enum = ["queue", "receipt", "patchbay"]
 description = """
 How the due wake reaches the Keeper. queue, the default, puts a new message in \
 its queue. receipt writes a tool-result receipt instead of a queue message. \
 Wait for it with keeper_receipt_wait schedule_id. An update keeps the wait. \
-Takes no urgency and needs recurrence_kind one_shot."""
+Takes no urgency and needs recurrence_kind one_shot. patchbay sends one \
+tick to the schedule's out.tick jack. Connect its wake cable in Patchbay."""
 
 [[params]]
 name = "until_github_run"

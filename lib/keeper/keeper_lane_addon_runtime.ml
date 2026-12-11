@@ -115,6 +115,10 @@ let data_of_worker_result_with_store ?persist_media (result : Mcp_protocol.Mcp_t
 let data_of_worker_result (result : Mcp_protocol.Mcp_types.tool_result) =
   data_of_worker_result_with_store result
 
+let success_observer = Atomic.make (fun ~config:_ ~keeper_name:_ ~tool_name:_ _ -> ())
+
+let install_success_observer observe = Atomic.set success_observer observe
+
 let call ~config ~keeper_name ~(export : Lane_addon_tool_export.t) ~arguments =
   let start_time = Tool_timing.start () in
   let tool_name = export.tool.name in
@@ -146,6 +150,9 @@ let call ~config ~keeper_name ~(export : Lane_addon_tool_export.t) ~arguments =
             let class_, effect_disposition = Lane_addon_tool_result.failure result in
             Tool_result.make_err ~tool_name ~start_time ~class_ ~effect_disposition
               ?metadata:result._meta ~data (Agent_core.Mcp.text_of_tool_result result)
-        | None | Some false -> Tool_result.make_ok ~tool_name ~start_time ~data
-            ?metadata:result._meta ~content_blocks:(List.map content_block result.content) () in
+        | None | Some false ->
+            Option.iter (Atomic.get success_observer ~config ~keeper_name ~tool_name)
+              result.structured_content;
+            Tool_result.make_ok ~tool_name ~start_time ~data
+              ?metadata:result._meta ~content_blocks:(List.map content_block result.content) () in
   Keeper_tool_execution.of_tool_result result

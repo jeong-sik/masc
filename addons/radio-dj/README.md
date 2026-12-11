@@ -117,9 +117,42 @@ guest-keeper = "your-elevenlabs-voice-id"
 
 예약 메시지에 패널 이름을 넣으면 Keeper가 그 회차의 주제로 답변을 요청합니다. 예약 시각에 준비가 시작되고, 패널 답변이 도착한 뒤 방송을 재생합니다.
 
+### Patchbay에서 편성과 재생 연결
+
+설치 명령에 `--patchbay`를 추가하고 생성된 선언을 적용합니다. **Lanes → Patchbay**에서 운영자 권한으로 Radio DJ의 편성 성공 출력을 재생 액션에 연결합니다. 수동 방송에도 같은 케이블을 씁니다.
+
+```toml
+[patch]
+name = "Radio DJ"
+enabled = true
+operator_authority = true
+
+[[cables]]
+id = "play-prepared-show"
+from = "tool:radio_start.out.succeeded"
+to = "addon:radio-dj/radio-dj.in.act:radio_start"
+wake = "now"
+when = "any"
+```
+
+예약을 Patchbay로 보내려면 **Work → Tasks → Schedules**에서 Keeper를 `radio-dj`로 지정하고 전달 방식으로 **Patchbay 예약 신호**를 선택합니다. `masc_schedule_create`를 쓰면 `"delivery": "patchbay"`를 넣습니다. 같은 패치에 **예약** 모듈을 추가하고 일정 ID를 고릅니다. 일정에 지정한 Keeper의 받은함으로 케이블을 연결하면 해당 Keeper가 주제와 회차 ID를 받아 편성을 시작합니다.
+
+```toml
+[[cables]]
+id = "prepare-scheduled-show"
+from = "schedule:<schedule-id>.out.tick"
+to = "keeper:radio-dj.in.inbox"
+wake = "now"
+when = "any"
+```
+
+`radio_start`는 선곡과 멘트, 패널 답변을 저장하고 정확한 방송표 ID를 신호로 보냅니다. 재생 케이블은 그 방송표를 열고 멘트가 끝날 때마다 곡을 재생합니다. 패치가 저장되지 않았거나 케이블이 꺼져 있으면 방송표는 `prepared` 상태로 남습니다. 재생을 연결한 뒤 DJ에게 같은 요청 ID의 방송표를 다시 제출하도록 요청할 수 있습니다.
+
+`out.action_completed:radio_start`는 재생을 인수했다는 신호입니다. 특정 회차가 끝났는지는 그 회차의 `request_id`로 `radio_status`를 조회하고, 현재 재생 상태는 `out.playback`에서 봅니다. `--runtime-tts`로 설치하면 DJ와 패널 각각의 런타임 목소리를 사용합니다.
+
 ### 재생 상태
 
-`radio_status`에서 최근 방송이나 특정 `request_id`를 읽습니다. `accepted`는 방송표를 받았다는 뜻입니다. `awaiting_listener`는 브라우저에서 재생을 시작하기를 기다립니다. `playing`에는 현재 순서와 진행 수가 나옵니다. `completed`는 재생하거나 명시적으로 건너뛴 순서까지 처리했다는 뜻입니다. 실패와 중단은 `failed`, `stopped`, `interrupted`로 남습니다. 재시작에서 중단된 방송은 그 기록을 보존합니다. 새로 방송하려면 새 요청 ID로 명시적으로 시작합니다.
+`radio_status`에서 최근 방송이나 특정 `request_id`를 읽습니다. `prepared`는 Patchbay 재생 액션을 기다리는 방송표입니다. `accepted`는 플레이어가 재생 요청을 받았다는 뜻입니다. `awaiting_listener`는 브라우저에서 재생을 시작하기를 기다립니다. `playing`에는 현재 순서와 진행 수가 나옵니다. `completed`는 재생하거나 명시적으로 건너뛴 순서까지 처리했다는 뜻입니다. 실패와 중단은 `failed`, `stopped`, `interrupted`로 남습니다. 재시작에서 중단된 방송은 그 기록을 보존합니다. 새로 방송하려면 새 요청 ID로 명시적으로 시작합니다.
 
 운영자는 애드온의 관측 화면에서 진행 수를 보거나, 비공개 운영자 MCP 포트로 방송을 조회하고 직접 제어할 수 있습니다. 기존 TUI 명령의 `<instance_id>`는 활성 설치의 인스턴스 ID입니다.
 

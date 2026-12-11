@@ -768,7 +768,7 @@ describe('PatchbayStageView', () => {
     expect(q('pb-stage-templates')).toBeNull()
     await click('pb-stage-add')
     expect([...q('pb-stage-templates')!.querySelectorAll('.pb-stage-drawer-label')].map((el) => el.textContent)).toEqual([
-      'Keeper', '그룹', '도구', 'Add-on', '합류', '조건', '분기',
+      'Keeper', '그룹', '도구', 'Add-on', '예약', '합류', '조건', '분기',
     ])
 
     await click('pb-stage-template-GROUP')
@@ -801,6 +801,41 @@ describe('PatchbayStageView', () => {
     expect(q('pb-stage-add')).not.toBeNull()
     expect(q('pb-stage-templates')).toBeNull()
     expect(container.querySelector('[data-testid^="pb-stage-gap-"]')).toBeNull()
+  })
+
+  it('asks for a schedule ID and displays the source after the server binds it', async () => {
+    const { targetCalls, dockCalls, dock, dockTargets } = deferredDocking()
+    const docking = { dock, dockTargets, onDocked: vi.fn() }
+    const patch = patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT)
+    const view = await mount({ patch, ...docking })
+    await click('pb-stage-add')
+    await click('pb-stage-template-SCHEDULE')
+    expect(targetCalls[0]!.subject).toEqual({ kind: 'template', template: 'SCHEDULE' })
+    await targetCalls[0]!.answer(allTake(7))
+    await click('pb-stage-gap-0')
+    expect(dockCalls[0]!.subject).toEqual({ kind: 'template', template: 'SCHEDULE' })
+    await dockCalls[0]!.answer(ok({
+      kind: 'needs_answers',
+      questions: [{ kind: 'text', fieldId: 'schedule_id', prompt: '예약 ID', required: true, placeholder: '', suggestions: ['radio-clock'], slug: false }],
+      rejected: null,
+    }))
+    await act(async () => {
+      fireEvent.input(q('pb-dockq-input-schedule_id')!, { target: { value: 'radio-clock' } })
+      fireEvent.submit(q('pb-dock-questions')!)
+    })
+    expect(dockCalls[1]!.answers).toEqual([{ kind: 'text', fieldId: 'schedule_id', text: 'radio-clock' }])
+
+    const after = patchOf('diamond', DIAMOND_CABLES, {
+      ...DIAMOND_LAYOUT,
+      bays: [
+        ...DIAMOND_LAYOUT.bays,
+        { index: 3, bayId: 'stage-4', title: '4단', pinned: true, modules: [{ address: 'schedule:radio-clock', kind: 'SCHEDULE', slotIndex: 0 }] },
+      ],
+    })
+    await dockCalls[1]!.answer(ok({ kind: 'docked', patch: after, focusModule: 'schedule:radio-clock' }))
+    await view.rerender({ patch: after, ...docking })
+    expect(q('pb-stage-card-schedule:radio-clock')?.textContent).toContain('예약')
+    expect(q('pb-stage-card-schedule:radio-clock')?.textContent).toContain('radio-clock')
   })
 
   it('puts a new module on a new stage after the server has its name, and marks the card that arrived', async () => {

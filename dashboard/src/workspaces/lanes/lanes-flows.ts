@@ -187,6 +187,7 @@ function stationOf(
     case 'domain':
     case 'goal':
     case 'tool':
+    case 'schedule':
       return { address, title, lamp: { kind: 'none' } }
   }
 }

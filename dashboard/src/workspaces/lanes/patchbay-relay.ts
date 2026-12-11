@@ -634,6 +634,7 @@ function mapModuleKind(raw: string): PatchbayModuleKind {
     case 'VERIFIER':
     case 'FUSION':
     case 'BOARD':
+    case 'SCHEDULE':
     case 'ADDON':
     case 'TOOL':
     case 'UTILITY':

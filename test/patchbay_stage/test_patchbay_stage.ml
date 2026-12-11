@@ -76,10 +76,7 @@ let test_first_class_roundtrip () =
       "fusion:joj-panel";
       "board:rfc";
       "domain:board";
-
-
-
-
+      "schedule:nightly-audit";
       "addon:run1/ego";
       "tool:masc_transition";
 
@@ -106,11 +103,8 @@ let test_first_class_roundtrip () =
       "fusion:joj-panel.out.settled";
       "board:rfc.out.post_published";
       "domain:board.out.comment_published";
-
-
-
-
-
+      "schedule:hourly.out.tick";
+      "schedule:hourly.out.all";
       "addon:run1/ego.out.snapshot";
       "addon:run1/ego.out.action_completed:publish";
       "tool:masc_transition.out.succeeded";
@@ -169,7 +163,7 @@ let test_strict_rejection_and_authority () =
       "group:BadUpper";
       "group:bad--hyphen";
       "domain:unknown";
-      "schedule:nightly-audit"; "connector:slack"; "domain:artifacts"; "domain:candle";
+      "connector:slack"; "domain:artifacts"; "domain:candle";
       "connector:telegram";
       "addon:missing-slash";
       "addon:r/a/extra";
@@ -670,8 +664,7 @@ let test_task_created_is_offered_where_task_submitted_is () =
       FC.Mod_fusion (slug_exn "f");
       FC.Mod_board FC.All_boards;
       FC.Mod_board (FC.Sub_board (slug_exn "b"));
-
-
+      FC.Mod_schedule "hourly";
       FC.Mod_addon { run_id = "r"; installation_id = "i" };
       FC.Mod_tool "t";
 
@@ -694,12 +687,15 @@ let test_task_created_is_offered_where_task_submitted_is () =
     |> List.map FC.module_addr_to_string)
 
 (* ------------------------------------------------------------------------- *)
-(* 8. 11-kind payload_ref_kind & validate_cable_payload_refs                 *)
+(* 8. Payload reference kinds and validate_cable_payload_refs               *)
 (* ------------------------------------------------------------------------- *)
 
 let test_payload_ref_kinds_and_cable_validation () =
   Alcotest.(check (list string)) "declared payload ref kinds"
-    [ "task"; "goal"; "verification"; "addon_output"; "board_post"; "fusion_run" ]
+    [
+      "task"; "goal"; "verification"; "addon_output"; "board_post";
+      "fusion_run"; "schedule_occurrence";
+    ]
     (List.map FC.payload_ref_kind_to_string FC.all_payload_ref_kinds);
   List.iter
     (fun k ->
@@ -750,13 +746,19 @@ let test_payload_ref_kinds_and_cable_validation () =
   List.iter (fun name ->
     Alcotest.(check bool) ("unproduced ref refused: " ^ name) true
       (Option.is_none (FC.payload_ref_kind_of_string name)))
-    [ "artifact"; "turn_receipt"; "schedule_occurrence"; "connector_message"; "candle_event" ];
+    [ "artifact"; "turn_receipt"; "connector_message"; "candle_event" ];
+  Alcotest.(check (list string))
+    "schedule tick produces its occurrence"
+    [ "schedule_occurrence" ]
+    (List.map FC.payload_ref_kind_to_string
+       (FC.produced_ref_kinds FC.Out_schedule_tick));
   List.iter (fun raw ->
     match FC.parse_out_jack raw with
     | Error _ -> ()
     | Ok _ -> Alcotest.failf "unexpected out jack %s" raw)
     [ "keeper:alpha.out.artifact_published"; "group:triage.out.artifact_published";
-      "schedule:hourly.out.tick"; "connector:slack.out.message_received";
+      "schedule:hourly.out.completed"; "schedule:hourly.out.failed";
+      "connector:slack.out.message_received";
       "domain:candle.out.payout_recorded"; "domain:artifacts.out.all" ];
   (* Pure pulse -> fusion in.deliberate rejected *)
   (match

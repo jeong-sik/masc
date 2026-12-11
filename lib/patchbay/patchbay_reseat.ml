@@ -64,7 +64,7 @@ let name_of = function
   | FC.Mod_addon { run_id; installation_id } ->
       Addon_installation (run_id, installation_id)
   | FC.Mod_goal FC.All_goals
-  | FC.Mod_tasks | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _
+  | FC.Mod_tasks | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
   | FC.Mod_utility _ ->
       Unnamed
 

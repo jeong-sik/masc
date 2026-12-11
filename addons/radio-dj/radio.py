@@ -130,6 +130,7 @@ class Catalog:
 
 class Phase(StrEnum):
     PREPARING_PANEL = "preparing_panel"
+    PREPARED = "prepared"
     ACCEPTED = "accepted"
     AWAITING_LISTENER = "awaiting_listener"
     PLAYING = "playing"
@@ -291,6 +292,13 @@ class Receipts:
                 UNIQUE(request_id, speaker)
             )
         """)
+        self.db.execute("""
+            CREATE TABLE IF NOT EXISTS programs (
+                request_id TEXT PRIMARY KEY, program_id TEXT NOT NULL UNIQUE, plan_digest TEXT NOT NULL,
+                arguments TEXT NOT NULL, title TEXT NOT NULL, segments_total INTEGER NOT NULL,
+                updated_at REAL NOT NULL, cancelled INTEGER NOT NULL DEFAULT 0
+            )
+        """)
         self.db.execute("UPDATE shows SET phase = ?, error = ?, updated_at = ? WHERE phase IN (?, ?, ?)",
                         (Phase.INTERRUPTED, "worker_restarted", time.time(),
                          Phase.ACCEPTED, Phase.PLAYING, Phase.AWAITING_LISTENER))
@@ -299,6 +307,26 @@ class Receipts:
         if request_id is None:
             return self.db.execute("SELECT * FROM shows ORDER BY rowid DESC LIMIT 1").fetchone()
         return self.db.execute("SELECT * FROM shows WHERE request_id = ?", (request_id,)).fetchone()
+
+    def program(self, request_id=None, *, program_id=None):
+        if program_id is not None:
+            return self.db.execute("SELECT * FROM programs WHERE program_id = ?", (program_id,)).fetchone()
+        if request_id is not None:
+            return self.db.execute("SELECT * FROM programs WHERE request_id = ?", (request_id,)).fetchone()
+        return self.db.execute("""
+            SELECT * FROM programs p WHERE NOT EXISTS (SELECT 1 FROM shows s WHERE s.request_id = p.request_id)
+            ORDER BY p.updated_at DESC LIMIT 1
+        """).fetchone()
+
+    def prepare(self, request_id, program_id, digest, args, title, count):
+        self.db.execute("""
+            INSERT INTO programs (request_id, program_id, plan_digest, arguments, title, segments_total, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        """, (request_id, program_id, digest, json.dumps(args), title, count, time.time()))
+
+    def cancel_program(self, request_id):
+        self.db.execute("UPDATE programs SET cancelled = 1, updated_at = ? WHERE request_id = ?",
+                        (time.time(), request_id))
 
     def panel_draft(self, request_id=None, *, operation_id=None):
         if operation_id is not None:
@@ -309,6 +337,7 @@ class Receipts:
         else:
             row = self.db.execute("""SELECT * FROM panel_drafts d WHERE d.cancelled = 0
                                      AND NOT EXISTS (SELECT 1 FROM shows s WHERE s.request_id = d.request_id)
+                                     AND NOT EXISTS (SELECT 1 FROM programs p WHERE p.request_id = d.request_id)
                                      ORDER BY d.rowid DESC LIMIT 1""").fetchone()
         if row is None:
             return None
@@ -385,6 +414,13 @@ class Radio:
         if self.receipts_unavailable:
             raise Refusal("receipt_unavailable", "The playback receipt must be recovered before starting again")
         row = self.receipts.get(request_id)
+        if row is None or (request_id is None and self.active is None):
+            prepared = self.receipts.program(request_id)
+            if prepared is not None and (row is None or prepared["updated_at"] > row["updated_at"]):
+                return {"phase": Phase.STOPPED if prepared["cancelled"] else Phase.PREPARED,
+                        "request_id": prepared["request_id"], "program_id": prepared["program_id"],
+                        "updated_at": prepared["updated_at"], "title": prepared["title"],
+                        "played": 0, "skipped": 0, "segments_total": prepared["segments_total"]}
         if row is None:
             if request_id is not None:
                 draft = self.receipts.panel_draft(request_id)
@@ -448,7 +484,22 @@ class Radio:
             return {"phase": "not_found"}
         return {**draft, "phase": self.status(draft["request_id"])["phase"]}
 
-    def start(self, args):
+    def play_program(self, program_id):
+        program = self.receipts.program(program_id=program_id)
+        if program is None:
+            raise Refusal("program_not_found", "The Patchbay signal must name an exact prepared program")
+        if program["cancelled"]:
+            raise Refusal("program_cancelled", "The prepared program was stopped")
+        return self.start(json.loads(program["arguments"]), program_id=program_id)
+
+    def start(self, args, *, prepare=False, program_id=None):
+        if self.receipts_unavailable:
+            raise Refusal("receipt_unavailable", "The playback receipt must be recovered before starting again")
+        if prepare and args.keys() == {"request_id"}:
+            status = self.status(text(args["request_id"], "request_id", 128))
+            if status["phase"] == Phase.PREPARED:
+                return {**status, "patchbay_subject": status["program_id"], "patchbay_retry": True}
+            return status
         fields(args, ("request_id", "title", "tracks"), ("closing", "closing_panel", "unavailable_guests"))
         request = text(args["request_id"], "request_id", 128)
         title = text(args["title"], "title", 180)
@@ -480,13 +531,20 @@ class Radio:
         unavailable = {text(name, "unavailable guest") for name in unavailable}
         digest = (stable_id(title, track_keys, closing_key, sorted(unavailable)) if unavailable
                   else stable_id(title, track_keys, closing_key))
-        if self.receipts_unavailable:
-            raise Refusal("receipt_unavailable", "The playback receipt must be recovered before starting again")
         previous = self.receipts.get(request)
         if previous is not None:
             if previous["plan_digest"] != digest:
                 raise Refusal("request_conflict", "This request ID already names a different show")
             return self.status(request)
+        prepared = self.receipts.program(request)
+        if prepared is not None:
+            if prepared["plan_digest"] != digest:
+                raise Refusal("request_conflict", "This request ID already names a different prepared program")
+            if program_id is None:
+                status = self.status(request)
+                if prepare and status["phase"] == Phase.PREPARED:
+                    return {**status, "patchbay_subject": prepared["program_id"]}
+                return status
         draft = self.receipts.panel_draft(request)
         if draft is not None and draft["phase"] == Phase.STOPPED:
             return self.status(request)
@@ -512,6 +570,7 @@ class Radio:
             raise Refusal("player_busy", "A show is already using this player. Read radio_status")
         available = self.catalog.read()
         segments: list[Segment] = []
+        sources = []
         needs_listener = False
         needs_soloist = False
         for speeches, source in plan:
@@ -524,6 +583,7 @@ class Radio:
                     raise Refusal("track_not_found", f"Read radio_catalog for track {source!r}")
                 track = available[source]
             if isinstance(track.source, ProviderTrack):
+                resolved = track.source.url
                 if track.source.provider is Provider.SPOTIFY:
                     if self.soloist is None:
                         raise Refusal("spotify_open_in_app", "Pair Spotify Soloist or use radio_link")
@@ -533,7 +593,8 @@ class Radio:
                 if track.source.provider is Provider.APPLE_MUSIC and self.listener.token_file is None:
                     raise Refusal("apple_music_not_configured", "Configure a MusicKit developer token or use radio_link")
             else:
-                self.catalog.audio_path(track)
+                resolved = str(self.catalog.audio_path(track))
+            sources.append([track.id, track.title, track.artist, resolved])
             segments.extend(speeches)
             segments.append(track)
         if needs_soloist and needs_listener:
@@ -541,6 +602,13 @@ class Radio:
         segments.extend(closing_panel)
         if closing is not None:
             segments.append(Speech(closing))
+        if prepare or program_id is not None:
+            selected = stable_id(request, digest, sources)
+            if prepare:
+                self.receipts.prepare(request, selected, digest, args, title, len(segments))
+                return {**self.status(request), "patchbay_subject": selected}
+            if program_id != selected:
+                raise Refusal("program_changed", "The catalog sources changed after preparing the program")
         playback = Playback(request)
         if needs_listener:
             try:
@@ -571,6 +639,9 @@ class Radio:
         if active is None or active.request_id != request:
             if control is Control.STOP and status["phase"] == Phase.PREPARING_PANEL:
                 self.receipts.cancel_panel(request)
+                return self.status(request)
+            if control is Control.STOP and status["phase"] == Phase.PREPARED:
+                self.receipts.cancel_program(request)
                 return self.status(request)
             return status
         if control is Control.SKIP:

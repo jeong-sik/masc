@@ -655,6 +655,7 @@ let validate_receipt_recurrence ~payload ~recurrence =
   let* delivery = Schedule_payload_projection.delivery_of_payload payload in
   match delivery, recurrence with
   | Schedule_supported_kinds.Keeper_wake_to_queue, _
+  | Schedule_supported_kinds.Keeper_wake_to_patchbay, _
   | Schedule_supported_kinds.Keeper_wake_to_receipt, Schedule_domain.One_shot -> Ok ()
   | ( Schedule_supported_kinds.Keeper_wake_to_receipt
     , (Schedule_domain.Interval _ | Schedule_domain.Daily _ | Schedule_domain.Cron _) ) ->
@@ -676,7 +677,7 @@ let receipt_key_for_stored_row (request : Schedule_domain.schedule_request) =
       (Schedule_domain.payload_to_yojson request.payload)
   with
   | Ok (Schedule_payload_projection.Receipt_route key) -> Ok key
-  | Ok Schedule_payload_projection.Queue_route ->
+  | Ok (Schedule_payload_projection.Queue_route | Schedule_payload_projection.Patchbay_route) ->
     Ok (Schedule_supported_kinds.fresh_receipt_key ())
   | Error detail ->
     Error
@@ -1341,7 +1342,8 @@ let handle_write
          | Some _, _, _ -> Ok observed
          | None, Some _, _ | None, None, Schedule_supported_kinds.Keeper_wake_to_receipt ->
            Ok (Some stored.schedule_instance_id)
-         | None, None, Schedule_supported_kinds.Keeper_wake_to_queue -> Ok None)
+         | None, None, (Schedule_supported_kinds.Keeper_wake_to_queue
+                      | Schedule_supported_kinds.Keeper_wake_to_patchbay) -> Ok None)
     in
     let* requested_at =
       let* given = strict_number args "requested_at_unix" in

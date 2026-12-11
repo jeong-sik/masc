@@ -31,6 +31,7 @@ let empty_ctx ?(is_admin = true) ?(operator_authority = false)
     known_goals = [ "goal-42" ];
     known_fusions = [ slug_exn "joj" ];
     known_sub_boards = [ slug_exn "rfc" ];
+    known_schedules = [ "daily-radio" ];
     known_tools = [ "masc_transition" ];
   }
 
@@ -359,7 +360,7 @@ let test_hysteresis_and_refusals () =
         "expected Refuse_incompatible_payload_refs on all_idle -> fusion card");
   (match
      SD.evaluate_target_compatibility ~ctx
-       ~subject:(SD.Drag_cable_from_jack (out_exn "group:clock.out.all_idle"))
+       ~subject:(SD.Drag_cable_from_jack (out_exn "schedule:daily-radio.out.tick"))
        (SD.Snap_in_jack (in_exn "group:builders.in.route_owner"))
    with
   | Error (SD.Refuse_incompatible_payload_refs _) -> ()
@@ -1176,6 +1177,50 @@ let test_splice_feedback_defaults_and_templates () =
   | Ok _ | Error _ ->
       Alcotest.fail "expected intake for Tpl_group splice onto tick-c"
 
+let test_schedule_binding_uses_visible_catalog () =
+  let ctx = empty_ctx ~is_admin:false () in
+  let target = SD.Snap_bay_gap { insert_index = 0 } in
+  let hidden = FC.Mod_schedule "private-radio" in
+  let visible = FC.Mod_schedule "daily-radio" in
+  let try_move ctx addr =
+    SD.evaluate_target_compatibility ~ctx
+      ~subject:(SD.Drag_module_bound addr) target
+  in
+  (match try_move ctx hidden with
+  | Error (SD.Refuse_invalid_subject_target_pair _) -> ()
+  | Error _ | Ok () -> Alcotest.fail "unlisted raw schedule binding must fail");
+  let pinned = { BL.id = slug_exn "old-show"; title = "Old show"; modules = [ hidden ] } in
+  (match try_move { ctx with bays = [ pinned ] } hidden with
+  | Ok () -> ()
+  | Error reason ->
+      Alcotest.failf "pinned schedule must remain movable: %s"
+        (SD.refusal_reason_to_string reason));
+  let point : SD.point2d = { x = 0.0; y = 0.0 } in
+  let drag = SD.start_drag (SD.Drag_module_template SD.Tpl_schedule) in
+  let latched =
+    SD.move_drag ~ctx ~thresholds:default_thresholds ~pointer:point
+      ~candidates:[ { SD.target; anchor = point } ] drag
+  in
+  let awaiting =
+    match SD.drop_drag ~ctx latched with
+    | Ok (awaiting, SD.Drop_awaiting_intake { questions; _ }) ->
+        Alcotest.(check (list string)) "schedule question" [ "schedule_id" ]
+          (question_ids questions);
+        awaiting
+    | Ok _ | Error _ -> Alcotest.fail "schedule drop must ask which schedule"
+  in
+  let submit id =
+    SD.submit_intake ~ctx ~answers:[ ("schedule_id", SD.Ans_string id) ] awaiting
+  in
+  (match submit "private-radio" with
+  | Error (_, SD.Invalid_answer { field_id = "schedule_id"; _ }) -> ()
+  | Error _ | Ok _ -> Alcotest.fail "unlisted schedule template binding must fail");
+  match submit "daily-radio" with
+  | Ok (_, { SD.focus_module = Some addr; _ }) ->
+      Alcotest.(check bool) "visible schedule bound" true
+        (FC.equal_module_addr visible addr)
+  | Error _ | Ok _ -> Alcotest.fail "visible schedule must bind"
+
 let () =
   Alcotest.run "patchbay_sticky_dock"
     [
@@ -1193,6 +1238,8 @@ let () =
         ] );
       ( "sticky_intake",
         [
+          Alcotest.test_case "schedule binding uses the visible catalog" `Quick
+            test_schedule_binding_uses_visible_catalog;
           Alcotest.test_case "template drop freezes latch & keeps draft" `Quick
             test_template_sticky_intake_and_preservation;
           Alcotest.test_case "multi-port card drop (Group quorum & Join slot)"

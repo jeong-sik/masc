@@ -15,3 +15,8 @@ val data_of_worker_result : Mcp_protocol.Mcp_types.tool_result -> Yojson.Safe.t
 val call :
   config:Workspace.config -> keeper_name:string ->
   export:Lane_addon_tool_export.t -> arguments:Yojson.Safe.t -> Keeper_tool_execution.t
+
+val install_success_observer :
+  (config:Workspace.config -> keeper_name:string -> tool_name:string -> Yojson.Safe.t -> unit) ->
+  unit
+(** Runs after a host-admitted Keeper tool returns successful structured content. *)

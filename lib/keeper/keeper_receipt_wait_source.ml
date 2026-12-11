@@ -10,6 +10,7 @@ type schedule_row =
       ; state : receipt_state
       }
   | Row_delivers_to_queue
+  | Row_delivers_to_patchbay
   | No_row
 
 let state_of_status = function
@@ -29,6 +30,7 @@ let row_of_request ~keeper_name (request : Schedule_domain.schedule_request) =
     in
     (match route with
      | Schedule_payload_projection.Queue_route -> Ok Row_delivers_to_queue
+     | Schedule_payload_projection.Patchbay_route -> Ok Row_delivers_to_patchbay
      | Schedule_payload_projection.Receipt_route receipt_key ->
        Ok (Row_receipt { receipt_key; state = state_of_status request.status }))
   | Some _ | None -> Ok No_row
@@ -59,7 +61,7 @@ let find_receipt_state ~base_path ~keeper_name receipt_key =
            (Schedule_supported_kinds.receipt_key_to_string receipt_key)
       then Some (Ok progress)
       else None
-    | Ok (Row_delivers_to_queue | No_row) -> None
+    | Ok (Row_delivers_to_queue | Row_delivers_to_patchbay | No_row) -> None
     | Error detail ->
       (* A row this server cannot read may be the one that holds the key. *)
       Some (Error detail)

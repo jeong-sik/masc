@@ -65,7 +65,8 @@ val make_fields :
     ('ctx -> (Workspace_utils.config, string) result) ->
   authorize_dock:
     ('ctx ->
-    ( Workspace_utils.config * Lane_addon_sources.access * Patchbay_toml.caller,
+    ( Workspace_utils.config * Lane_addon_sources.access * Patchbay_toml.caller
+      * Keeper_access.caller,
       string )
     result) ->
   authorize_dock_targets:

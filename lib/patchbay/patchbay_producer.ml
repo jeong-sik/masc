@@ -50,6 +50,12 @@ type t =
       event_id : string;
       keeper_name : string;
     }
+  | Schedule_due of {
+      schedule_id : string;
+      occurrence_id : string;
+      keeper_name : string;
+      message : string;
+    }
   | Addon_output_committed of {
       event_id : string;
       run_id : string;
@@ -188,6 +194,18 @@ let envelope : t -> S.trigger_envelope = function
         refs = [];
         actor = Some keeper_name;
       }
+  | Schedule_due { schedule_id; occurrence_id; keeper_name; message } ->
+      {
+        event_id = "schedule-tick-" ^ occurrence_id;
+        source = FC.Mod_schedule schedule_id;
+        subject_key = occurrence_id;
+        fact = S.Schedule_tick { keeper_name; message };
+        refs =
+          [ pointer FC.Schedule_occurrence_ref ~id:occurrence_id
+              ~revision_digest:occurrence_id ];
+        actor = None;
+        causes = [];
+      }
   | Addon_output_committed
       { event_id; run_id; installation_id; output_id; output_ref; parents } ->
       let source, fact =
@@ -270,7 +288,7 @@ let addon_port_id : FC.out_port -> string option = function
   | FC.Out_goal_blocked | FC.Out_goal_paused | FC.Out_goal_dropped
   | FC.Out_goal_criterion_reviewed | FC.Out_fusion_settled
   | FC.Out_fusion_degraded | FC.Out_board_post_published
-  | FC.Out_board_comment_published | FC.Out_board_upvoted
+  | FC.Out_board_comment_published | FC.Out_board_upvoted | FC.Out_schedule_tick
   | FC.Out_tool_called | FC.Out_tool_succeeded | FC.Out_tool_failed | FC.Out_utility_fire
   | FC.Out_switch_branch _ ->
       None
@@ -282,19 +300,19 @@ let witness_producers_for ({ owner; port } : FC.out_jack) =
   let fusion_preset = match owner with
     | FC.Mod_fusion slug -> Some slug
     | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
-    | FC.Mod_board _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ -> None in
+    | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ -> None in
   let keeper_name =
     match owner with
     | FC.Mod_keeper k -> k
     | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
-    | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ ->
+    | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ ->
         "witness-keeper"
   in
   let tool_name =
     match owner with
     | FC.Mod_tool t -> t
     | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
-    | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_addon _
+    | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _
     | FC.Mod_utility _ ->
         "witness-tool"
   in
@@ -305,7 +323,7 @@ let witness_producers_for ({ owner; port } : FC.out_jack) =
           installation_id,
           Option.value (addon_port_id port) ~default:installation_id )
     | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
-    | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_tool _
+    | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_tool _
     | FC.Mod_utility _ ->
         ("witness-run", "witness-addon", "witness-addon")
   in
@@ -313,14 +331,14 @@ let witness_producers_for ({ owner; port } : FC.out_jack) =
     match owner with
     | FC.Mod_goal (FC.Specific_goal g) -> g
     | FC.Mod_goal FC.All_goals | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_tasks
-    | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ ->
+    | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ ->
         "witness-goal"
   in
   let groups_of_keeper k =
     match owner with
     | FC.Mod_group gid when String.equal k keeper_name -> [ gid ]
     | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
-    | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ ->
+    | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ ->
         []
   in
   let witnesses =
@@ -409,6 +427,11 @@ let witness_producers_for ({ owner; port } : FC.out_jack) =
     @ (match owner with
       | FC.Mod_group group_id ->
           [ Group_all_idle { event_id = "w-group-idle"; group_id } ]
+      | FC.Mod_schedule schedule_id ->
+          [
+            Schedule_due
+              { schedule_id; occurrence_id = "w-occurrence"; keeper_name; message = "" };
+          ]
       | FC.Mod_keeper _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
       | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ ->
           [])

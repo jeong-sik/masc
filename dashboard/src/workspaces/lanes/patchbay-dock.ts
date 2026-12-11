@@ -31,6 +31,7 @@ export type DockTemplate =
   | 'GOAL'
   | 'FUSION'
   | 'ADDON'
+  | 'SCHEDULE'
   | 'TOOL'
   | 'UTILITY_JOIN'
   | 'UTILITY_GATE'

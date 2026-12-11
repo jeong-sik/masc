@@ -234,22 +234,22 @@ let delivery_of_payload payload =
   | _ -> Ok Schedule_supported_kinds.default_keeper_wake_delivery
 ;;
 
-(* How a due wake reaches its Keeper, with the name of the schedule when that
-   is a receipt. The key is in the body next to the delivery it belongs to: a
-   queue delivery holds none and a receipt delivery must. *)
+(* Where a due wake goes. A receipt route carries the key from its body. *)
 type keeper_wake_route =
   | Queue_route
   | Receipt_route of Schedule_supported_kinds.receipt_key
+  | Patchbay_route
 
 let route_of_body body =
   let* delivery = delivery_of_body body in
   let* raw_key = optional_string_field "receipt_key" body in
   match delivery, raw_key with
   | Schedule_supported_kinds.Keeper_wake_to_queue, None -> Ok Queue_route
-  | Schedule_supported_kinds.Keeper_wake_to_queue, Some _ ->
+  | Schedule_supported_kinds.Keeper_wake_to_patchbay, None -> Ok Patchbay_route
+  | (Schedule_supported_kinds.Keeper_wake_to_queue | Schedule_supported_kinds.Keeper_wake_to_patchbay), Some _ ->
     Error
       (keeper_wake_kind
-       ^ " payload body.receipt_key belongs to a receipt delivery, and this one is a queue")
+       ^ " payload body.receipt_key belongs to a receipt delivery")
   | Schedule_supported_kinds.Keeper_wake_to_receipt, None ->
     Error (keeper_wake_kind ^ " payload body.receipt_key is required by a receipt delivery")
   | Schedule_supported_kinds.Keeper_wake_to_receipt, Some raw ->
@@ -286,7 +286,8 @@ let set_keeper_wake_receipt_key ~payload ~key =
               ( "receipt_key"
               , `String (Schedule_supported_kinds.receipt_key_to_string key) )
               :: body
-            | Schedule_supported_kinds.Keeper_wake_to_queue -> body
+            | Schedule_supported_kinds.Keeper_wake_to_queue
+            | Schedule_supported_kinds.Keeper_wake_to_patchbay -> body
           in
           Ok (`Assoc (("body", `Assoc body) :: remove_all_assoc "body" fields))
         | Some _ | None ->
@@ -376,20 +377,24 @@ let validate_keeper_wake_body body =
     let* () =
       let* raw_key = optional_string_field "receipt_key" body in
       match delivery, raw_key with
-      | Schedule_supported_kinds.Keeper_wake_to_queue, Some _ ->
+      | (Schedule_supported_kinds.Keeper_wake_to_queue | Schedule_supported_kinds.Keeper_wake_to_patchbay), Some _ ->
         Error
           (keeper_wake_kind
-           ^ " payload body.receipt_key belongs to a receipt delivery, and this one is a queue")
+           ^ " payload body.receipt_key belongs to a receipt delivery")
       | Schedule_supported_kinds.Keeper_wake_to_receipt, Some raw ->
         Schedule_supported_kinds.receipt_key_of_string raw
         |> Result.map (fun _ -> ())
         |> Result.map_error (fun detail -> keeper_wake_kind ^ " " ^ detail)
       | Schedule_supported_kinds.Keeper_wake_to_receipt, None
+      | Schedule_supported_kinds.Keeper_wake_to_patchbay, None
       | Schedule_supported_kinds.Keeper_wake_to_queue, None -> Ok ()
     in
     (* A receipt has no place in the Keeper's queue, so an urgency has nothing
        to order. *)
     (match delivery, urgency with
+     | Schedule_supported_kinds.Keeper_wake_to_patchbay, Some _ ->
+       Error (keeper_wake_kind ^ " payload body.urgency is set by Patchbay delivery")
+     | Schedule_supported_kinds.Keeper_wake_to_patchbay, None -> Ok ()
      | Schedule_supported_kinds.Keeper_wake_to_receipt, Some _ ->
        Error
          (keeper_wake_kind

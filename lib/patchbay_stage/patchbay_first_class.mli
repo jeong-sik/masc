@@ -30,6 +30,7 @@ type module_addr =
   | Mod_verifier
   | Mod_fusion of slug
   | Mod_board of board_scope
+  | Mod_schedule of string
   | Mod_addon of { run_id : string; installation_id : string }
   | Mod_tool of string
   | Mod_utility of slug
@@ -80,6 +81,7 @@ type out_port =
   | Out_board_post_published
   | Out_board_comment_published
   | Out_board_upvoted
+  | Out_schedule_tick
   | Out_addon_output of string
   | Out_addon_action_completed of string
   | Out_tool_called
@@ -99,6 +101,7 @@ type payload_ref_kind =
   | Addon_output_ref
   | Board_post_ref
   | Fusion_run_ref
+  | Schedule_occurrence_ref
 
 val all_payload_ref_kinds : payload_ref_kind list
 val payload_ref_kind_to_string : payload_ref_kind -> string

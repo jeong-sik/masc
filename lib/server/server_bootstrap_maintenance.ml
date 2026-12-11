@@ -97,7 +97,8 @@ let wake_enqueue_counts_of_dispatches dispatches =
           | Error _
           | Ok
               ( Consumers.Lane_act_handed_over _
-              | Consumers.Keeper_receipt_delivered _ ) -> counts
+              | Consumers.Keeper_receipt_delivered _
+              | Consumers.Patchbay_tick_emitted _ ) -> counts
           | Ok
               (Consumers.Keeper_wake_enqueued
                   { occurrence_status =

@@ -929,6 +929,29 @@ let dispatch_keeper_receipt config (request : Schedule_domain.schedule_request)
   Ok (Schedule_runner.Work_accepted { detail; acceptance_commit })
 ;;
 
+let dispatch_patchbay_tick config ~now (signal : Schedule_runner.wake_signal)
+      (request : Schedule_domain.schedule_request) ~commit_acceptance payload
+  =
+  let* keeper_name = body_keeper_name payload |> terminal_dispatch_result in
+  let* message =
+    Schedule_payload_projection.body_required_string payload "message"
+    |> terminal_dispatch_result
+  in
+  let schedule_id = request.schedule_id in
+  let occurrence_id = Schedule_occurrence_id.to_string signal.occurrence_id in
+  let* () =
+    Patchbay_runtime.emit_schedule_tick ~config ~now ~schedule_id ~occurrence_id ~keeper_name ~message
+    |> Result.map_error (fun detail -> Schedule_runner.Retryable_dispatch_failure detail)
+  in
+  let detail =
+    dispatch_receipt_to_yojson
+      (Patchbay_tick_emitted
+         { schedule_id; schedule_instance_id = request.schedule_instance_id; occurrence_id })
+  in
+  let* acceptance_commit = commit_acceptance detail in
+  Ok (Schedule_runner.Work_accepted { detail; acceptance_commit })
+;;
+
 let dispatch config ~now signal request ~commit_acceptance =
   match Schedule_payload_projection.dispatch_view_detailed request with
   | Error rejection ->
@@ -942,6 +965,8 @@ let dispatch config ~now signal request ~commit_acceptance =
        (match route with
         | Schedule_payload_projection.Queue_route ->
           dispatch_keeper_wake config ~now signal request ~commit_acceptance payload
+        | Schedule_payload_projection.Patchbay_route ->
+          dispatch_patchbay_tick config ~now signal request ~commit_acceptance payload
         | Schedule_payload_projection.Receipt_route receipt_key ->
           dispatch_keeper_receipt
             config

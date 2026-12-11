@@ -47,13 +47,13 @@ TOOLS = {
                                                             "items": closed(TRACK_SELECTION, ("intro",))},
                                                  "guests": GUEST_NAMES},
                                                 ("title", "tracks", "guests"))}), False),
-    "radio_start": ("Accept a personal show. Supply intro and either track_id or an exact track URL. Each track can include a panel of replies between its DJ intro and the song. Use closing_panel for guests before the DJ closing. Each guest uses a recorded radio_panel_plan invite and the original Keeper reply's message ID and text. List guests with terminal unavailable replies in unavailable_guests. Use a separate show for Spotify and browser players. Share listener_url when returned so the listener can play in the visible browser. Use the wake occurrence ID for scheduled shows. Check radio_status for playback.",
+    "radio_start": ("Submit a personal show with a title and tracks. In Patchbay mode it prepares the show for a cable to start. To signal a saved program again, supply only its request_id in Patchbay mode. Each track needs an intro and a track_id or exact URL. A track can include a panel of replies between its intro and the song. Use closing_panel for guests before the DJ closing. Each guest uses a recorded radio_panel_plan invite and the original Keeper reply's message ID and text. List guests with terminal unavailable replies in unavailable_guests. Use a separate show for Spotify and browser players. Share listener_url when returned so the listener can play in the visible browser. Use the wake occurrence ID for scheduled shows. Check radio_status for playback.",
                     closed({**REQUEST, "title": TEXT, "tracks": {
                         "type": "array", "minItems": 1,
                         "items": closed({**TRACK_SELECTION, "panel": PANEL}, ("intro",))},
                         "closing": TEXT, "closing_panel": PANEL, "unavailable_guests": GUEST_NAMES},
-                           ("request_id", "title", "tracks")), False),
-    "radio_status": ("Read the latest show or its exact request ID. not_found means the ID has no receipt. accepted means queued locally. completed means all segments played or were explicitly skipped. See played, skipped, track_id and segment_index.",
+                           ("request_id",)), False),
+    "radio_status": ("Read the latest show or its exact request ID. prepared means it awaits the Patchbay playback action. accepted means queued locally. completed means all segments played or were explicitly skipped. See played, skipped, track_id and segment_index.",
                      closed(REQUEST), True),
     "radio_control": ("Stop the named show, or skip its currently playing song. Skip requires the exact segment_index from radio_status. Check status for settlement.",
                       closed({**REQUEST, "command": {"type": "string", "enum": ["stop", "skip"]},
@@ -66,6 +66,16 @@ CONTROL = closed({"tool": TEXT, "arguments": OPAQUE_OBJECT, "caller": OPAQUE_OBJ
                  ("tool", "arguments", "caller"))
 OPERATOR = closed({"tool": {"type": "string", "enum": list(TOOLS)}, "arguments": OPAQUE_OBJECT},
                   ("tool", "arguments"))
+PATCH_ACTION_FIELDS = ("action_id", "subject_key", "refs", "source_event_id", "patch_id", "cable_id")
+ACTION = closed({
+    "context": closed({"instance_id": TEXT, "incarnation": TEXT}, ("instance_id", "incarnation")),
+    "request_id": TEXT,
+    "action": closed({
+        **{key: TEXT for key in PATCH_ACTION_FIELDS if key != "refs"},
+        "refs": {"type": "array", "maxItems": 0, "items": closed({})},
+    }, PATCH_ACTION_FIELDS),
+}, ("context", "request_id", "action"))
+EMPTY_OUTPUT = {"rows": [], "coverage": []}
 
 
 def tool_description(name, description, schema, readonly=False, **additional):
@@ -80,6 +90,7 @@ ADVERTISED = [
     tool_description("lane_operator", "Operate the local player from the authenticated MASC operator port.", OPERATOR),
     *(tool_description(name, *details) for name, details in TOOLS.items()),
 ]
+ACT_TOOL = tool_description("lane_act", "Start the exact Radio DJ program referenced by a Patchbay cable.", ACTION)
 
 
 def tool_result(result, *, error=False, effect="proven_pre_effect", error_class="workflow_rejection", summary=None):
@@ -91,15 +102,18 @@ def tool_result(result, *, error=False, effect="proven_pre_effect", error_class=
 
 
 class Worker:
-    def __init__(self, radio, keeper):
+    def __init__(self, radio, keeper, *, patchbay=False):
         self.radio = radio
         self.keeper = keeper
+        self.patchbay = patchbay
 
     def observe(self, arguments):
         fields(arguments, ("binding", "sources"))
-        status = self.radio.status()
+        return self.observation(self.radio.status())
+
+    def observation(self, status):
         if status["phase"] == "idle":
-            return {"rows": [], "coverage": []}
+            return EMPTY_OUTPUT
         reading = {key: status[key] for key in ("phase", "played", "skipped", "segments_total")}
         return {"rows": [{"id": stable_id(status["request_id"], status["updated_at"], reading),
                           "lane_id": "radio/playback", "kind": "value", "title": "Radio playback",
@@ -107,7 +121,24 @@ class Worker:
                           "actor": None, "clock": None, "fields": reading, "evidence": [], "related_ids": []}],
                 "coverage": []}
 
-    def dispatch(self, name, args):
+    def act(self, args):
+        fields(args, ("context", "request_id", "action"))
+        context = fields(args["context"], ("instance_id", "incarnation"))
+        text(context["instance_id"], "instance_id")
+        text(context["incarnation"], "incarnation")
+        text(args["request_id"], "request_id")
+        action = fields(args["action"], PATCH_ACTION_FIELDS)
+        subject = text(action["subject_key"], "subject_key", 64)
+        source = text(action["source_event_id"], "source_event_id")
+        if (action["action_id"] != "radio_start" or action["refs"] != []
+                or not source.startswith(f"addon-tool-radio_start-{subject}-")):
+            raise Refusal("wrong_signal", "Wire radio_start success to the playback action")
+        text(action["patch_id"], "patch_id")
+        text(action["cable_id"], "cable_id")
+        status = self.radio.play_program(subject)
+        return {"status": "confirmed", "result": status, "output": self.observation(status)}
+
+    def dispatch(self, name, args, *, prepare_show=False):
         if not isinstance(name, str) or name not in TOOLS:
             raise InvalidInput("Unknown radio export")
         match name:
@@ -119,7 +150,7 @@ class Worker:
             case "radio_panel_plan":
                 return self.radio.panel_plan(args)
             case "radio_start":
-                return self.radio.start(args)
+                return self.radio.start(args, prepare=prepare_show)
             case "radio_status":
                 fields(args, (), ("request_id",))
                 return self.radio.status(text(args["request_id"], "request_id", 128) if "request_id" in args else None)
@@ -132,12 +163,16 @@ class Worker:
 
     def call(self, name, args):
         operator = name == "lane_operator"
+        action = self.patchbay and name == "lane_act"
 
         def refuse(code, message, *, unknown=False):
             result = {"code": code, "message": message}
-            if operator:
+            if operator or action:
                 # The private port treats MCP isError as a lost outcome and retires the worker.
-                return tool_result({"status": "outcome_unknown" if unknown else "failed_before_effect", "result": result})
+                reply = {"status": "outcome_unknown" if unknown else "failed_before_effect", "result": result}
+                if action:
+                    reply["output"] = EMPTY_OUTPUT
+                return tool_result(reply)
             return tool_result(result, error=True,
                                effect="effect_outcome_unknown" if unknown else "proven_pre_effect",
                                error_class="runtime_failure" if unknown else "workflow_rejection")
@@ -146,6 +181,8 @@ class Worker:
             validate_json(args)
             if name == "lane_observe":
                 return tool_result(self.observe(args), summary="Radio playback observation")
+            if action:
+                return tool_result(self.act(args))
             if name == "lane_call":
                 fields(args, ("tool", "arguments", "caller"))
                 if args["caller"] != {"kind": "keeper", "name": self.keeper}:
@@ -154,7 +191,8 @@ class Worker:
                 fields(args, ("tool", "arguments"))
             else:
                 raise Refusal("forbidden", "Radio tools require a call mediated by MASC")
-            result = self.dispatch(args["tool"], object_value(args["arguments"], "arguments"))
+            result = self.dispatch(args["tool"], object_value(args["arguments"], "arguments"),
+                                   prepare_show=self.patchbay and name == "lane_call")
             return tool_result({"status": "confirmed", "result": result} if operator else result)
         except Refusal as error:
             return refuse(error.code, str(error))
@@ -183,7 +221,7 @@ def response(worker, raw, version):
             case "ping":
                 result = {}
             case "tools/list":
-                result = {"tools": ADVERTISED}
+                result = {"tools": [*ADVERTISED, ACT_TOOL] if worker.patchbay else ADVERTISED}
             case "tools/call":
                 result = worker.call(params.get("name"), params.get("arguments", {}))
             case _:
@@ -229,6 +267,7 @@ def main(player_factory=MacPlayer):
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--catalog", type=Path, required=True)
     parser.add_argument("--keeper", required=True)
+    parser.add_argument("--patchbay", action="store_true")
     parser.add_argument("--voice")
     parser.add_argument("--elevenlabs-key-file", type=Path)
     parser.add_argument("--elevenlabs-voice-id")
@@ -253,7 +292,8 @@ def main(player_factory=MacPlayer):
     player = player_factory(voice, panel)
     listener = Listener(options.listener_port, options.apple_music_token_file)
     soloist = Soloist(options.spotify_soloist_dir) if options.spotify_soloist_dir is not None else None
-    worker = Worker(Radio(catalog, player, Receipts(options.state_dir), listener, soloist, panel), options.keeper)
+    worker = Worker(Radio(catalog, player, Receipts(options.state_dir), listener, soloist, panel), options.keeper,
+                    patchbay=options.patchbay)
     asyncio.run(serve(worker, options.max_reply_bytes))
 
 

@@ -237,7 +237,7 @@ let resolve ~config ~(event:Patchbay_signal.trigger_envelope) ~inputs (pointer :
       (match webhook with
        | Some record -> Ok (item record)
        | None -> Result.map item (addon_action_input ~config ~event_id pointer))
-  | FC.Board_post_ref ->
+  | FC.Board_post_ref | FC.Schedule_occurrence_ref ->
       Error (Unresolvable (Printf.sprintf "the %s source exposes no retained content verified at revision %s"
         kind pointer.revision_digest))
 

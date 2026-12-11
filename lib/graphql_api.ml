@@ -12422,7 +12422,8 @@ let patchbay_query_fields, patchbay_mutation_fields =
         (fun live ->
           ( live.workspace_config,
             patchbay_read_access_of_live live,
-            patchbay_caller_of_live live ))
+            patchbay_caller_of_live live,
+            Keeper_access.Caller live.caller ))
         (authorize_entry ctx ~parent:"Query" ~field:"patchbayDock"))
     ~authorize_dock_targets:(fun ctx ->
       Result.map

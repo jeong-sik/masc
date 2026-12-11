@@ -77,6 +77,11 @@ type dispatch_receipt =
       ; schedule_instance_id : string
       ; schedule_id : string
       }
+  | Patchbay_tick_emitted of
+      { schedule_id : string
+      ; schedule_instance_id : string
+      ; occurrence_id : string
+      }
       (** A [masc.keeper_wake] occurrence whose delivery is [receipt] and whose
           tool-result receipt is in the Keeper's outbox. *)
 

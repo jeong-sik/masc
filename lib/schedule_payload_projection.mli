@@ -76,6 +76,7 @@ val delivery_of_payload
 type keeper_wake_route =
   | Queue_route
   | Receipt_route of Schedule_supported_kinds.receipt_key
+  | Patchbay_route
 
 val route_of_payload : Yojson.Safe.t -> (keeper_wake_route, string) result
 (** The route of a [masc.keeper_wake] payload; [Queue_route] for any other

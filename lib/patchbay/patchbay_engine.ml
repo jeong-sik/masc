@@ -215,7 +215,7 @@ let subject_pointer (env : Patchbay_signal.trigger_envelope) =
   | Goal_phase_changed _ | Goal_criterion_reviewed -> named ~kind:(Some Patchbay_first_class.Goal_ref)
   | Turn_closed | Group_all_idle | Tool_called _ | Tool_succeeded _ | Tool_failed _
   | Addon_output_committed _ | Addon_action_completed _
-  | Patch_stalled | Barrier_released ->
+  | Patch_stalled | Barrier_released | Schedule_tick _ ->
       named ~kind:None
 
 let join_subject (env : Patchbay_signal.trigger_envelope) =
@@ -234,7 +234,7 @@ let join_subject (env : Patchbay_signal.trigger_envelope) =
        | Some subject -> subject
        | None -> Event_occurrence { event_id = env.event_id; subject_key = env.subject_key })
   | Fusion_finished _ | Addon_output_committed _ | Addon_action_completed _
-  | Patch_stalled | Barrier_released ->
+  | Patch_stalled | Barrier_released | Schedule_tick _ ->
       (match pointed () with
        | Some subject -> subject
        | None -> Named_subject env.subject_key)
@@ -287,6 +287,7 @@ type state = {
   routed_task_sequence : int;
   inputs : Patchbay_frozen_input.t list Input_map.t;
   last_goal_event : Patchbay_signal.trigger_envelope option;
+  last_schedule_occurrences : string Code_map.t;
   last_webhook_receipt : string option;
   addon_observations : (int * string) Code_map.t;
   deliveries : pending_delivery Delivery_map.t;
@@ -310,6 +311,7 @@ let empty_state =
     routed_task_sequence = 0;
     inputs = Input_map.empty;
     last_goal_event = None;
+    last_schedule_occurrences = Code_map.empty;
     last_webhook_receipt = None;
     addon_observations = Code_map.empty;
     deliveries = Delivery_map.empty;
@@ -515,7 +517,8 @@ let requested_output_envelope (event:Patchbay_signal.trigger_envelope) =
       Result.is_ok (Patchbay_first_class.validate_out_jack {owner=event.source;port=Out_addon_output output_id})
   | Tool_called _ | Tool_succeeded _ | Tool_failed _ | Turn_closed | Task_created | Task_submitted
   | Task_transitioned _ | Goal_phase_changed _ | Goal_criterion_reviewed | Verification_verdict _
-  | Addon_action_completed _ | Fusion_finished _ | Group_all_idle | Patch_stalled | Barrier_released -> false
+  | Addon_action_completed _ | Fusion_finished _ | Group_all_idle | Patch_stalled
+  | Barrier_released | Schedule_tick _ -> false
 
 let addon_observation_checkpoint st ~instance_id = Code_map.find_opt instance_id st.addon_observations
 
@@ -706,6 +709,13 @@ let goal_replay st (event : Patchbay_signal.trigger_envelope) =
       if prior = event then Already_routed else Identity_conflict
   | Some _ | None -> New_event
 
+let schedule_already_routed st ~schedule_id ~occurrence_id =
+  Code_map.find_opt schedule_id st.last_schedule_occurrences = Some occurrence_id
+
+let note_schedule_routed st ~schedule_id ~occurrence_id =
+  { st with last_schedule_occurrences =
+      Code_map.add schedule_id occurrence_id st.last_schedule_occurrences }
+
 let stage_deliveries ?goal_event ?(recipient_for = fun _ -> Public_input) ~now ~due_for st effects =
   let make ~primary ~event target = Some (primary, event, target) in
   let cable patch_id cable_id = { ref_patch_id = patch_id; ref_cable_id = cable_id } in
@@ -793,7 +803,8 @@ let is_patch_stalled_fact = function
   | Patchbay_signal.Addon_action_completed _
   | Patchbay_signal.Fusion_finished _
   | Patchbay_signal.Group_all_idle
-  | Patchbay_signal.Barrier_released ->
+  | Patchbay_signal.Barrier_released
+  | Patchbay_signal.Schedule_tick _ ->
       false
 
 let dedup_roster_members members =
@@ -1052,7 +1063,8 @@ let goal_phase_of_input (env : Patchbay_signal.trigger_envelope) =
   | Goal_criterion_reviewed | Turn_closed | Task_created | Task_submitted
   | Task_transitioned _ | Tool_called _ | Tool_succeeded _ | Tool_failed _
   | Verification_verdict _ | Addon_output_committed _
-  | Fusion_finished _ | Addon_action_completed _ | Group_all_idle | Patch_stalled | Barrier_released -> None
+  | Fusion_finished _ | Addon_action_completed _ | Group_all_idle | Patch_stalled
+  | Barrier_released | Schedule_tick _ -> None
 
 let stall_key ~patch_id ~cable_id ~target env =
   let channel =
@@ -1090,6 +1102,7 @@ let wake_target_kind = function
   | Patchbay_first_class.Mod_goal _
   | Patchbay_first_class.Mod_tasks
   | Patchbay_first_class.Mod_verifier
+  | Patchbay_first_class.Mod_schedule _
   | Patchbay_first_class.Mod_board _
   | Patchbay_first_class.Mod_tool _
   | Patchbay_first_class.Mod_utility _ ->
@@ -1105,35 +1118,38 @@ let wake_mode_of_cable (cable : Patchbay_signal.cable) =
 
 let check_sample_hold ?(returned = false) st ~patch_id ~(cable : Patchbay_signal.cable)
     ~(env : Patchbay_signal.trigger_envelope) =
-  if is_patch_stalled_fact env.fact then
-    if returned then `Quiet else `Deliver None
-  else
-    let kind = wake_target_kind cable.to_jack.target in
-    let causal_wake = env.causes <> [] && kind = Patchbay_wake_laws.Turn_bearing
-                      && cable.wake <> Patchbay_first_class.Wake_carry in
-    let digest = if causal_wake then hold_value env
-      else Patchbay_signal.envelope_revision_digest env in
-    let repeated = if causal_wake then returned
-      else
-        match Scoped_map.find_opt (patch_id, cable.id, env.subject_key) st.sample_hold_digests with
-        | None -> false
-        | Some held ->
-            (match goal_phase_of_input env with
-             | None -> String.equal held.latest_revision digest
-             | Some phase -> List.assoc_opt phase held.goal_phases = Some digest)
-    in
-    let announced = Scoped_map.find_opt (announcement_key ~patch_id cable env)
-        st.stall_announcements = Some digest in
-    let hold = if repeated then Patchbay_wake_laws.Held_same announced
-               else Patchbay_wake_laws.No_hold in
-    let decision =
-      Patchbay_wake_laws.decide (wake_mode_of_cable cable) (wake_target_kind cable.to_jack.target) false hold
-    in
-    match decision with
-    | Patchbay_wake_laws.Deliver -> `Deliver (Some digest)
-    | Patchbay_wake_laws.Coalesce -> `Deliver (Some digest)
-    | Patchbay_wake_laws.Block_announce -> `Stalled
-    | Patchbay_wake_laws.Block_quiet -> `Quiet
+  match env.fact with
+  | Schedule_tick _ ->
+      (* The scheduler checkpoint dedupes this occurrence before routing.
+         Avoid keeping a sample-hold row for every tick. *)
+      `Deliver None
+  | Patch_stalled -> if returned then `Quiet else `Deliver None
+  | _ ->
+      let kind = wake_target_kind cable.to_jack.target in
+      let causal_wake = env.causes <> [] && kind = Patchbay_wake_laws.Turn_bearing
+                        && cable.wake <> Patchbay_first_class.Wake_carry in
+      let digest = if causal_wake then hold_value env
+        else Patchbay_signal.envelope_revision_digest env in
+      let repeated = if causal_wake then returned
+        else
+          match Scoped_map.find_opt (patch_id, cable.id, env.subject_key) st.sample_hold_digests with
+          | None -> false
+          | Some held ->
+              (match goal_phase_of_input env with
+               | None -> String.equal held.latest_revision digest
+               | Some phase -> List.assoc_opt phase held.goal_phases = Some digest)
+      in
+      let announced = Scoped_map.find_opt (announcement_key ~patch_id cable env)
+          st.stall_announcements = Some digest in
+      let hold = if repeated then Patchbay_wake_laws.Held_same announced
+                 else Patchbay_wake_laws.No_hold in
+      let decision =
+        Patchbay_wake_laws.decide (wake_mode_of_cable cable) (wake_target_kind cable.to_jack.target) false hold
+      in
+      match decision with
+      | Patchbay_wake_laws.Deliver | Patchbay_wake_laws.Coalesce -> `Deliver (Some digest)
+      | Patchbay_wake_laws.Block_announce -> `Stalled
+      | Patchbay_wake_laws.Block_quiet -> `Quiet
 
 let record_sample_hold st ~patch_id ~cable_id (env : Patchbay_signal.trigger_envelope) = function
   | None -> st
@@ -1255,14 +1271,21 @@ let source_matches ~require_membership ~eval_gate ~heard_addrs ~stalled_only (en
   let port_ok =
     if stalled_only then Patchbay_first_class.equal_out_port c.from_jack.port Patchbay_first_class.Out_stalled
     else Patchbay_signal.out_port_matches_fact c.from_jack.port env.fact in
-  port_ok && Patchbay_signal.filter_matches_envelope c.filter env
+  let recipient_ok =
+    match env.fact, c.to_jack.target, c.to_jack.port with
+    | Schedule_tick { keeper_name; _ }, Mod_keeper recipient, In_keeper_inbox ->
+        String.equal keeper_name recipient
+    | Schedule_tick _, _, _ -> false
+    | _ -> true
+  in
+  port_ok && recipient_ok && Patchbay_signal.filter_matches_envelope c.filter env
   && (match c.from_jack.owner with
       | Patchbay_first_class.Mod_group group_id when not (Patchbay_first_class.equal_module_addr env.source c.from_jack.owner) ->
           require_membership ~group_id env;
           List.exists (Patchbay_first_class.equal_module_addr c.from_jack.owner) heard_addrs
           && gate_allows ~eval_gate c.gate
       | Mod_group _ | Mod_keeper _ | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_fusion _
-      | Mod_board _ | Mod_addon _ | Mod_tool _ | Mod_utility _ ->
+      | Mod_board _ | Mod_schedule _ | Mod_addon _ | Mod_tool _ | Mod_utility _ ->
           List.exists (Patchbay_first_class.equal_module_addr c.from_jack.owner) heard_addrs
           && gate_allows ~eval_gate c.gate)
 
@@ -1894,6 +1917,7 @@ let step_trigger ?(require_membership=(fun ~group_id:_ _ -> ())) ?(require_roste
     | Patchbay_first_class.Mod_goal _
     | Patchbay_first_class.Mod_tasks
     | Patchbay_first_class.Mod_verifier
+    | Patchbay_first_class.Mod_schedule _
     | Patchbay_first_class.Mod_board _
     | Patchbay_first_class.Mod_tool _ ->
         (st, [])
@@ -2288,6 +2312,9 @@ let trigger_fact_to_yojson (f : Patchbay_signal.trigger_fact) : Yojson.Safe.t =
       `Assoc ["kind",`String "fusion_finished";
         "result",`String (match result with Fusion_settled -> "settled" | Fusion_degraded -> "degraded");
         "subject",Option.fold ~none:`Null ~some:payload_ref_to_yojson subject]
+  | Patchbay_signal.Schedule_tick { keeper_name; message } ->
+      `Assoc [ "kind", `String "schedule_tick"; "keeper_name", `String keeper_name;
+               "message", `String message ]
   | Patchbay_signal.Group_all_idle ->
       `Assoc [ ("kind", `String "group_all_idle") ]
   | Patchbay_signal.Patch_stalled ->
@@ -2392,6 +2419,11 @@ let trigger_fact_of_yojson ~ctx j =
       Patchbay_signal.Fusion_finished {result;subject}
   | "goal_criterion_reviewed" ->
       only_kind fields Patchbay_signal.Goal_criterion_reviewed
+  | "schedule_tick" ->
+      let* () = check_allowed_fields ~ctx ~allowed:[ "kind"; "keeper_name"; "message" ] fields in
+      let* keeper_name = require_non_blank_string ~ctx fields "keeper_name" in
+      let+ message = require_string ~ctx fields "message" in
+      Patchbay_signal.Schedule_tick { keeper_name; message }
   | "group_all_idle" -> only_kind fields Patchbay_signal.Group_all_idle
   | "patch_stalled" -> only_kind fields Patchbay_signal.Patch_stalled
   | "barrier_released" -> only_kind fields Patchbay_signal.Barrier_released
@@ -3123,7 +3155,12 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
   let observations = if Code_map.is_empty st.addon_observations then [] else
     ["addon_observations", `List (Code_map.bindings st.addon_observations |> List.map (fun (id,(seq,digest)) ->
        `Assoc ["instance",`String id;"sequence",`Int seq;"digest",`String digest]))] in
-  `Assoc (observations @ webhook @ terminals "addon_terminal_sources" Patchbay_signal.is_addon_action_terminal
+  let schedules = if Code_map.is_empty st.last_schedule_occurrences then [] else
+    [ "last_schedule_occurrences",
+      `Assoc (Code_map.bindings st.last_schedule_occurrences
+              |> List.map (fun (schedule_id, occurrence_id) -> schedule_id, `String occurrence_id)) ]
+  in
+  `Assoc (observations @ webhook @ schedules @ terminals "addon_terminal_sources" Patchbay_signal.is_addon_action_terminal
     @ terminals "fusion_sources" Patchbay_signal.is_fusion_terminal @
     [
       ("version", `Int state_version);
@@ -3176,6 +3213,7 @@ let state_of_yojson j =
           "fusion_sources";
           "goal_inputs";
           "last_goal_event";
+          "last_schedule_occurrences";
           "last_webhook_receipt";
           "addon_observations";
           "pending_deliveries";
@@ -3202,6 +3240,21 @@ let state_of_yojson j =
           then Error "invalid or repeated Lane output checkpoint"
           else Ok (Code_map.add instance (sequence,digest) known)) (Ok Code_map.empty) rows
     | Some _ -> Error "addon_observations requires nonempty checkpoints" in
+  let* last_schedule_occurrences =
+    let ctx = "last_schedule_occurrences" in
+    match List.assoc_opt ctx fields with
+    | None -> Ok Code_map.empty
+    | Some raw ->
+        let* rows = expect_json_assoc ~ctx raw in
+        List.fold_left (fun result (schedule_id, raw) ->
+          let* checkpoints = result in
+          let* occurrence_id = expect_json_string ~ctx raw in
+          if String.trim schedule_id = "" || String.trim occurrence_id = ""
+             || Code_map.mem schedule_id checkpoints
+          then Error (ctx ^ ": invalid or repeated Schedule checkpoint")
+          else Ok (Code_map.add schedule_id occurrence_id checkpoints))
+          (Ok Code_map.empty) rows
+  in
   let* last_webhook_receipt =
     match List.assoc_opt "last_webhook_receipt" fields with
     | None -> Ok None
@@ -3369,6 +3422,7 @@ let state_of_yojson j =
     task_outputs;
     inputs;
     last_goal_event;
+    last_schedule_occurrences;
     last_webhook_receipt; addon_observations;
     deliveries;
     join_arrivals;

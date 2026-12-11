@@ -41,6 +41,7 @@ export type PatchbayPayloadRefKind =
   | 'fusion_run'
   | 'addon_output'
   | 'board_post'
+  | 'schedule_occurrence'
 
 export type PatchbaySignalKind =
   | 'trigger'
@@ -165,6 +166,7 @@ export type PatchbayModuleKind =
   | 'VERIFIER'
   | 'FUSION'
   | 'BOARD'
+  | 'SCHEDULE'
   | 'ADDON'
   | 'TOOL'
   | 'UTILITY'
@@ -325,6 +327,7 @@ export type ParsedModuleAddr =
   | { readonly kind: 'utility'; readonly id: string }
   | { readonly kind: 'tool'; readonly name: string }
   | { readonly kind: 'fusion'; readonly id: string }
+  | { readonly kind: 'schedule'; readonly id: string }
 
 export type ParsedOutPort =
   | { readonly kind: 'all' }
@@ -343,6 +346,7 @@ export type ParsedOutPort =
   | { readonly kind: 'tool_called' }
   | { readonly kind: 'tool_succeeded' }
   | { readonly kind: 'tool_failed' }
+  | { readonly kind: 'schedule_tick' }
   | { readonly kind: 'addon_output'; readonly outputId: string }
   | { readonly kind: 'addon_action_completed'; readonly actionId: string }
 
@@ -400,6 +404,7 @@ export const ALL_PAYLOAD_REF_KINDS: readonly PatchbayPayloadRefKind[] = [
   'fusion_run',
   'addon_output',
   'board_post',
+  'schedule_occurrence',
 ]
 
 export const DOMAIN_SOURCES: readonly {
@@ -427,6 +432,7 @@ export const FILTER_PRESETS: readonly string[] = [
   'has_ref:verification',
   'has_ref:addon_output',
   'has_ref:board_post',
+  'has_ref:schedule_occurrence',
 ]
 
 export function validatePatchSlug(raw: string): boolean {
@@ -457,6 +463,7 @@ export function parsePayloadRefKind(raw: string): PatchbayPayloadRefKind | null 
     case 'fusion_run':
     case 'addon_output':
     case 'board_post':
+    case 'schedule_occurrence':
       return raw
     default:
       return null
@@ -494,6 +501,8 @@ export function parseModuleAddr(raw: string): ParsedModuleAddr | null {
       return { kind: 'utility', id: rest }
     case 'tool':
       return { kind: 'tool', name: rest }
+    case 'schedule':
+      return /[. \t\r\n]/.test(rest) ? null : { kind: 'schedule', id: rest }
     default:
       return null
   }
@@ -517,6 +526,8 @@ export function moduleAddrKey(addr: ParsedModuleAddr): string {
       return `utility:${addr.id}`
     case 'tool':
       return `tool:${addr.name}`
+    case 'schedule':
+      return `schedule:${addr.id}`
   }
 }
 
@@ -567,6 +578,17 @@ export function parseOutJack(raw: string): ParsedOutJack | null {
         return { raw, owner, port: { kind: 'tool_succeeded' } }
       case 'failed':
         return { raw, owner, port: { kind: 'tool_failed' } }
+      default:
+        return null
+    }
+  }
+
+  if (owner.kind === 'schedule') {
+    switch (portRaw) {
+      case 'all':
+        return { raw, owner, port: { kind: 'all' } }
+      case 'tick':
+        return { raw, owner, port: { kind: 'schedule_tick' } }
       default:
         return null
     }
@@ -646,7 +668,7 @@ export function parseInJack(raw: string): ParsedInJack | null {
   const target = parseModuleAddr(targetRaw)
   if (target === null) return null
 
-  if (target.kind === 'tool' || target.kind === 'domain' || target.kind === 'goal') {
+  if (target.kind === 'tool' || target.kind === 'domain' || target.kind === 'goal' || target.kind === 'schedule') {
     return null
   }
 
@@ -696,6 +718,8 @@ export function producedRefKinds(port: ParsedOutPort): readonly PatchbayPayloadR
       return ['fusion_run']
     case 'addon_output':
       return ['addon_output']
+    case 'schedule_tick':
+      return ['schedule_occurrence']
     case 'group_all_idle':
       return []
     case 'turn_closed':
@@ -772,6 +796,7 @@ function turnlessNodeOf(addr: ParsedModuleAddr, scope: string): TurnlessNode | n
     case 'group':
     case 'goal':
     case 'tool':
+    case 'schedule':
     case 'domain':
       return null
   }
@@ -901,7 +926,7 @@ export function canConnectJacks(
   if (rawTarget === null) {
     return { ok: false, reason: 'invalid_to_jack' }
   }
-  if (rawTarget.kind === 'tool' || rawTarget.kind === 'domain' || rawTarget.kind === 'goal') {
+  if (rawTarget.kind === 'tool' || rawTarget.kind === 'domain' || rawTarget.kind === 'goal' || rawTarget.kind === 'schedule') {
     return { ok: false, reason: 'output_only_target' }
   }
 
@@ -989,6 +1014,7 @@ export function canConnectJacks(
     case 'tool':
     case 'domain':
     case 'goal':
+    case 'schedule':
       return { ok: false, reason: 'output_only_target' }
   }
 
@@ -1562,6 +1588,8 @@ export function humanFilterLabel(filter: string): string {
       return 'Add-on 출력 포함'
     case 'has_ref:board_post':
       return '보드 글 포함'
+    case 'has_ref:schedule_occurrence':
+      return '예약 회차 참조 포함'
     default:
       return filter
   }
@@ -1621,6 +1649,8 @@ export function shortPortLabel(port: string): string {
       return '검증 반려'
     case 'turn_closed':
       return '턴 종료'
+    case 'tick':
+      return '예약 시각 도래'
     case 'all_idle':
       return '전원 대기'
     case 'stalled':
@@ -1675,6 +1705,8 @@ export function humanModuleTitle(
       return addr.name
     case 'tool':
       return addr.name.replace(/^(masc_|music_)/, '').replace(/_/g, ' ')
+    case 'schedule':
+      return addr.id
     case 'addon':
       return addr.installationId
     case 'utility': {

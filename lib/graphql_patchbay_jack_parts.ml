@@ -10,6 +10,7 @@ type module_kind =
   | Module_verifier
   | Module_fusion
   | Module_board
+  | Module_schedule
   | Module_addon
   | Module_tool
   | Module_utility
@@ -23,6 +24,7 @@ let module_kind_name = function
   | Module_verifier -> "VERIFIER"
   | Module_fusion -> "FUSION"
   | Module_board -> "BOARD"
+  | Module_schedule -> "SCHEDULE"
   | Module_addon -> "ADDON"
   | Module_tool -> "TOOL"
   | Module_utility -> "UTILITY"
@@ -35,6 +37,7 @@ let module_kind_of_addr : FC.module_addr -> module_kind = function
   | FC.Mod_verifier -> Module_verifier
   | FC.Mod_fusion _ -> Module_fusion
   | FC.Mod_board _ -> Module_board
+  | FC.Mod_schedule _ -> Module_schedule
   | FC.Mod_addon _ -> Module_addon
   | FC.Mod_tool _ -> Module_tool
   | FC.Mod_utility _ -> Module_utility
@@ -47,6 +50,7 @@ let module_name : FC.module_addr -> string option = function
   | FC.Mod_goal FC.All_goals -> None
   | FC.Mod_board (FC.Sub_board slug) -> Some (FC.slug_to_string slug)
   | FC.Mod_board FC.All_boards -> None
+  | FC.Mod_schedule id -> Some id
   | FC.Mod_tool name -> Some name
   | FC.Mod_addon _ | FC.Mod_tasks | FC.Mod_verifier ->
       None
@@ -54,8 +58,8 @@ let module_name : FC.module_addr -> string option = function
 let addon_ids : FC.module_addr -> (string * string) option = function
   | FC.Mod_addon { run_id; installation_id } -> Some (run_id, installation_id)
   | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
-  | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_tool _
-  | FC.Mod_utility _ ->
+  | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
+  | FC.Mod_tool _ | FC.Mod_utility _ ->
       None
 
 type out_port_kind =
@@ -85,6 +89,7 @@ type out_port_kind =
   | Out_board_post_published
   | Out_board_comment_published
   | Out_board_upvoted
+  | Out_schedule_tick
   | Out_addon_output
   | Out_addon_action_completed
   | Out_tool_called
@@ -121,6 +126,7 @@ let out_port_kind_name = function
   | Out_board_post_published -> "BOARD_POST_PUBLISHED"
   | Out_board_comment_published -> "BOARD_COMMENT_PUBLISHED"
   | Out_board_upvoted -> "BOARD_UPVOTED"
+  | Out_schedule_tick -> "SCHEDULE_TICK"
   | Out_addon_output -> "ADDON_OUTPUT"
   | Out_addon_action_completed -> "ADDON_ACTION_COMPLETED"
   | Out_tool_called -> "TOOL_CALLED"
@@ -156,6 +162,7 @@ let out_port_kind : FC.out_port -> out_port_kind = function
   | FC.Out_board_post_published -> Out_board_post_published
   | FC.Out_board_comment_published -> Out_board_comment_published
   | FC.Out_board_upvoted -> Out_board_upvoted
+  | FC.Out_schedule_tick -> Out_schedule_tick
   | FC.Out_addon_output _ -> Out_addon_output
   | FC.Out_addon_action_completed _ -> Out_addon_action_completed
   | FC.Out_tool_called -> Out_tool_called
@@ -178,7 +185,8 @@ let out_port_argument : FC.out_port -> string option = function
   | FC.Out_goal_blocked | FC.Out_goal_paused | FC.Out_goal_dropped
   | FC.Out_goal_criterion_reviewed | FC.Out_fusion_settled
   | FC.Out_fusion_degraded | FC.Out_board_post_published
-  | FC.Out_board_comment_published | FC.Out_board_upvoted | FC.Out_tool_called
+  | FC.Out_board_comment_published | FC.Out_board_upvoted | FC.Out_schedule_tick
+  | FC.Out_tool_called
   | FC.Out_tool_succeeded | FC.Out_tool_failed | FC.Out_utility_fire ->
       None
 

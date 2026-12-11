@@ -85,6 +85,14 @@ type t =
     }
       (** From [keeper:<keeper_name>], with no pointer. The Keeper is the
           actor. *)
+  | Schedule_due of {
+      schedule_id : string;
+      occurrence_id : string;
+      keeper_name : string;
+      message : string;
+    }
+      (** From [schedule:<schedule_id>.out.tick], with the exact schedule
+          occurrence as subject and payload reference. *)
   | Addon_output_committed of {
       event_id : string;
       run_id : string;

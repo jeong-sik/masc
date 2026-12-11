@@ -943,7 +943,7 @@ let _every_fact_has_a_row : S.trigger_fact -> unit = function
   | S.Goal_phase_changed _ | S.Goal_criterion_reviewed
   | S.Verification_verdict _
   | S.Addon_output_committed _ | S.Addon_action_completed _ | S.Fusion_finished _ | S.Group_all_idle
-  | S.Patch_stalled | S.Barrier_released ->
+  | S.Patch_stalled | S.Barrier_released | S.Schedule_tick _ ->
       ()
 
 (* Every fact as a Keeper reads it, from a receipt the runtime wrote: the
@@ -1026,8 +1026,29 @@ let test_every_fact_reads_as_work () =
          receipt ~event_id:(Printf.sprintf "ev-%d" i)
            ~fact:(S.trigger_fact_to_string fact) ~subject ~refs ~actor)
        cases);
+  let connect id =
+    write_carry_patch ~config_root ~name:"scheduled-read"
+      [ carry_cable ~id ~from:"schedule:radio-clock.out.all"
+          ~to_:"keeper:gamma.in.inbox" ]
+  in
+  let message = "Start the jazz edition." in
+  let emit occurrence_id =
+    match Patchbay_runtime.emit_schedule_tick ~config ~now:1_700_000_101.0
+       ~schedule_id:"radio-clock" ~occurrence_id ~keeper_name:"gamma" ~message with
+    | Ok () -> ()
+    | Error detail -> Alcotest.fail detail
+  in
+  emit "before-cabling";
+  connect "c-schedule";
+  emit "before-cabling";
+  emit "occ-1";
+  connect "c-rewired";
+  emit "occ-1";
+  emit "occ-2";
   check_lines "each receipt reads as its sentence, in recorded order"
-    (List.map (fun (_, _, _, _, sentence) -> "- " ^ sentence) cases)
+    (List.map (fun (_, _, _, _, sentence) -> "- " ^ sentence) cases
+     @ [ "- Patchbay schedule occurrence occ-1 is due. " ^ message
+       ; "- Patchbay schedule occurrence occ-2 is due. " ^ message ])
     (pending_lines ~config "gamma")
 
 (* Only a row actually rendered into this turn may be consumed, including

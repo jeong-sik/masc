@@ -217,7 +217,7 @@ function readDefinition(kind: unknown, body: Record<string, unknown> | null): Sc
   const delivery = asNonEmptyString(body.delivery)
   const urgency = asNonEmptyString(body.urgency)
   if (!keeper || typeof body.message !== 'string' || watch === undefined
-      || (delivery !== null && delivery !== 'queue' && delivery !== 'receipt')
+      || (delivery !== null && delivery !== 'queue' && delivery !== 'receipt' && delivery !== 'patchbay')
       || (urgency !== null && !['low', 'normal', 'immediate'].includes(urgency))) return null
   return { kind: 'keeper', keeper, message: body.message, title: asNonEmptyString(body.title), watch, delivery, urgency }
 }
@@ -546,6 +546,7 @@ export function runStatus(run: ScheduleRun | null, queueStatus?: QueueStatus | U
   if (queue.kind === 'problem') return queue.label
   if (run.receipt === 'masc.lane_act.handed_over') return ['Lane 인계', 'info']
   if (run.receipt === 'masc.keeper_receipt.delivered') return ['예약 영수증 전달', 'info']
+  if (run.receipt === 'masc.patchbay.tick_emitted') return ['Patchbay 예약 신호 전달', 'info']
   if (run.status === 'succeeded') return ['전달 성공 · 턴 확인 전', 'info']
   return ['회차 상태 미확인', 'idle']
 }

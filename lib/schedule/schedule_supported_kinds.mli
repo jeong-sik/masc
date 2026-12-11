@@ -37,12 +37,14 @@ type keeper_wake_delivery =
           A turn that ended on [keeper_receipt_wait] for the schedule continues
           with it. No wake message is put in the event queue; the outbox
           delivers the receipt. *)
+  | Keeper_wake_to_patchbay
+      (** A tick on the schedule's Patchbay output for its named Keeper's inbox. *)
 
 val default_keeper_wake_delivery : keeper_wake_delivery
 (** [Keeper_wake_to_queue], for a body without the optional [delivery] field. *)
 
 val keeper_wake_delivery_of_string : string -> (keeper_wake_delivery, string) result
-(** Wire enum of the [delivery] field: [queue] or [receipt]. *)
+(** Wire enum of the [delivery] field: [queue], [receipt], or [patchbay]. *)
 
 type receipt_key = private string
 (** The name of one receipt-delivering schedule, held in the row's body as

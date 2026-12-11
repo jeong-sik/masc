@@ -2692,6 +2692,21 @@ export function PatchbayRack(props: PatchbayRackProps) {
     return [...profiles]
   }, [draft?.mounted, snapshot?.outJacks, cables])
   const shelfFusions = onShelf(rackMode, shelfScope, fusionPorts, ([id]) => moduleAddrKey({ kind: 'fusion', id }))
+  const scheduleIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const address of draft?.mounted ?? []) {
+      const owner = parseModuleAddr(address)
+      if (owner?.kind === 'schedule') ids.add(owner.id)
+    }
+    for (const cable of cables) {
+      const owner = parseOutJack(cable.fromJack)?.owner
+      if (owner?.kind === 'schedule') ids.add(owner.id)
+    }
+    return [...ids]
+  }, [draft?.mounted, cables])
+  const shelfSchedules = category === 'all'
+    ? onShelf(rackMode, shelfScope, scheduleIds, (id) => moduleAddrKey({ kind: 'schedule', id }))
+    : []
   const shelfTopAddons = onShelf(rackMode, shelfScope, topAddons, addonKey)
   const shelfBotAddons = onShelf(rackMode, shelfScope, botAddons, addonKey)
   const shelfTools = onShelf(rackMode, shelfScope, filteredTools, (t) => moduleAddrKey({ kind: 'tool', name: t.toolName }))
@@ -3155,6 +3170,20 @@ export function PatchbayRack(props: PatchbayRackProps) {
         data-unused=${unusedCard([address])} data-dimmed=${stripDimmed([address]) ? 'true' : 'false'}>
         <div className="pb-strip-body"><span className="pb-kicker">Fusion</span><h3 className="pb-strip-title">${id}</h3></div>
         ${renderJackBay('top', `Fusion ${id}`, [input], out)}
+      </article>`
+  }
+
+  const renderScheduleStrip = (id: string) => {
+    const address = moduleAddrKey({ kind: 'schedule', id })
+    const outputs: BayPort[] = ['tick', 'all'].map((port) => {
+      const jack = `${address}.out.${port}`
+      return { jack, label: shortPortLabel(port), tone: 'blue', wired: wiredJacks.has(jack), dir: 'out' }
+    })
+    return html`
+      <article key=${address} className="pb-strip-card pb-strip-card--top" data-testid=${`pb-mod-${address}`}
+        data-unused=${unusedCard([address])} data-dimmed=${stripDimmed([address]) ? 'true' : 'false'}>
+        <div className="pb-strip-body"><span className="pb-kicker">예약</span><h3 className="pb-strip-title">${id}</h3></div>
+        ${renderJackBay('top', `예약 ${id}`, [], outputs)}
       </article>`
   }
 
@@ -5639,13 +5668,14 @@ export function PatchbayRack(props: PatchbayRackProps) {
       >
         <div className="pb-shelf pb-shelf--top" data-pb-shelf-scroll="top" aria-label="신호원 · Add-on · 논리 제어">
           <${ShelfMoreCue} edge="start" />
-          ${(domainOnShelf || (showPlugins && (shelfFusions.length > 0 || shelfTopAddons.length > 0)) || toolsOnShelf) && html`
+          ${(domainOnShelf || shelfSchedules.length > 0 || (showPlugins && (shelfFusions.length > 0 || shelfTopAddons.length > 0)) || toolsOnShelf) && html`
             <div className="pb-zone pb-zone--top pb-zone--sources" data-testid="pb-zone-sources">
               <div className="pb-zone-head">
                 <span>신호원 · Add-on</span>
               </div>
               <div className="pb-zone-cards">
                 ${domainOnShelf && renderDomainStrip()}
+                ${shelfSchedules.map(renderScheduleStrip)}
                 ${showPlugins && shelfFusions.map(renderFusionStrip)}
                 ${showPlugins && shelfTopAddons.map((a) => renderUnifiedAddonStrip(a, 'top'))}
                 ${toolsOnShelf && renderToolsStrip()}

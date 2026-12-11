@@ -99,10 +99,14 @@ function definitionArguments(data: FormData, row: ScheduleRow | null) {
   const message = formText(data, 'message')
   if (!keeper || !message.trim()) throw new Error('대상 Keeper와 실행 프롬프트를 입력하세요.')
   const title = formText(data, 'title').trim()
+  const selectedDelivery = formText(data, 'delivery')
+  const delivery = selectedDelivery === 'patchbay' ? 'patchbay'
+    : selectedDelivery === 'queue' && definition?.delivery ? 'queue'
+    : definition?.delivery
   return {
     keeper_name: keeper, message, ...(title ? { title } : {}),
-    ...(definition?.delivery ? { delivery: definition.delivery } : {}),
-    ...(definition?.urgency && definition.delivery !== 'receipt' ? { urgency: definition.urgency } : {}),
+    ...(delivery ? { delivery } : {}),
+    ...(definition?.urgency && delivery !== 'receipt' && delivery !== 'patchbay' ? { urgency: definition.urgency } : {}),
     ...(definition?.watch ? { [definition.watch.field]: definition.watch.url } : {}),
   }
 }
@@ -180,6 +184,15 @@ export function ScheduleActionDialog({ dialog, keepers, defaultKeeper, busy, err
                 <input id="schedule-title" name="title" className="wk-input" defaultValue=${definition?.title ?? ''} />
               </div>
             </div>
+            ${definition?.delivery !== 'receipt' && html`
+              <div className="wk-field">
+                <label htmlFor="schedule-delivery">전달 방식</label>
+                <select id="schedule-delivery" name="delivery" className="wk-select" defaultValue=${definition?.delivery ?? 'queue'}>
+                  <option value="queue">Keeper 받은함</option>
+                  <option value="patchbay">Patchbay 예약 신호</option>
+                </select>
+              </div>
+            `}
             <div className="wk-field">
               <label htmlFor="schedule-prompt">Keeper에게 전달할 프롬프트</label>
               <textarea id="schedule-prompt" name="message" className="wk-textarea" required rows="4"

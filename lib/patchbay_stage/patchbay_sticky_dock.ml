@@ -62,6 +62,7 @@ type patch_context = {
   known_goals : string list;
   known_fusions : FC.slug list;
   known_sub_boards : FC.slug list;
+  known_schedules : string list;
   known_tools : string list;
 }
 
@@ -71,6 +72,7 @@ type module_template =
   | Tpl_goal
   | Tpl_fusion
   | Tpl_board
+  | Tpl_schedule
   | Tpl_addon
   | Tpl_tool
   | Tpl_utility_join
@@ -83,6 +85,7 @@ let module_template_to_string = function
   | Tpl_goal -> "goal"
   | Tpl_fusion -> "fusion"
   | Tpl_board -> "board"
+  | Tpl_schedule -> "schedule"
   | Tpl_addon -> "addon"
   | Tpl_tool -> "tool"
   | Tpl_utility_join -> "utility_join"
@@ -90,7 +93,7 @@ let module_template_to_string = function
   | Tpl_utility_switch -> "utility_switch"
 
 let template_is_output_only = function
-  | Tpl_goal | Tpl_board | Tpl_tool -> true
+  | Tpl_goal | Tpl_board | Tpl_schedule | Tpl_tool -> true
   | Tpl_keeper
   | Tpl_group
   | Tpl_fusion
@@ -463,6 +466,11 @@ let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
         opt FC.Out_board_comment_published "댓글 발행 (comment_published)";
         opt FC.Out_board_upvoted "추천 (upvoted)";
       ]
+  | FC.Mod_schedule _ ->
+      [
+        opt FC.Out_schedule_tick "스케줄 틱 (tick)";
+        opt FC.Out_all "전체 출력 (all)";
+      ]
   | FC.Mod_addon { run_id; installation_id } -> (
       match find_addon_entry ctx ~run_id ~installation_id with
       | None -> [ opt FC.Out_all "전체 출력 (all)" ]
@@ -609,6 +617,7 @@ let candidate_in_options (ctx : patch_context) (addr : FC.module_addr) =
   | FC.Mod_tasks
   | FC.Mod_verifier
   | FC.Mod_board _
+  | FC.Mod_schedule _
   | FC.Mod_tool _ ->
       In_output_only
 
@@ -673,6 +682,7 @@ let concrete_card_in_jacks (ctx : patch_context) (dst_addr : FC.module_addr) :
   | FC.Mod_tasks
   | FC.Mod_verifier
   | FC.Mod_board _
+  | FC.Mod_schedule _
   | FC.Mod_tool _ ->
       Card_in_finite []
 
@@ -810,12 +820,31 @@ let splice_feedback_default_wake ~(orig : BL.cable_edge) ~in_fb ~out_fb =
 (* Compatibility & Schmitt-trigger hysteresis snap resolution                *)
 (* ------------------------------------------------------------------------- *)
 
+let schedule_subject_is_visible (ctx : patch_context) = function
+  | Drag_module_bound (FC.Mod_schedule id as source)
+  | Drag_cable_from_card (FC.Mod_schedule id as source)
+  | Drag_cable_from_jack { FC.owner = (FC.Mod_schedule id as source); _ } ->
+      List.mem id ctx.known_schedules
+      || List.exists (FC.equal_module_addr source) ctx.mounted
+      || List.exists
+           (fun (bay : BL.bay_pin) ->
+             List.exists (FC.equal_module_addr source) bay.modules)
+           ctx.bays
+      || List.exists
+           (fun (c : BL.cable_edge) -> FC.equal_module_addr source c.BL.from_jack.FC.owner)
+           ctx.cables
+  | Drag_module_bound _ | Drag_module_template _ | Drag_cable_from_card _
+  | Drag_cable_from_jack _ ->
+      true
+
 let evaluate_target_compatibility ~(ctx : patch_context)
     ~(subject : drag_subject) (target : snap_target) =
   if ctx.operator_authority && not ctx.is_admin then
     Error
       (Refuse_operator_authority_required
          "modifying an operator_authority = true patch requires admin (CanAdmin)")
+  else if not (schedule_subject_is_visible ctx subject) then
+    Error (Refuse_invalid_subject_target_pair "schedule is unavailable")
   else
   let util_pairs = utility_pairs_of ctx.utilities in
   match subject with
@@ -987,6 +1016,7 @@ let evaluate_target_compatibility ~(ctx : patch_context)
                 | Tpl_group
                 | Tpl_goal
                 | Tpl_board
+                | Tpl_schedule
                 | Tpl_addon
                 | Tpl_tool
                 | Tpl_utility_join
@@ -1300,6 +1330,17 @@ let template_identity_questions (ctx : patch_context) (tpl : module_template) =
               };
         };
       ]
+  | Tpl_schedule ->
+      [
+        {
+          field_id = "schedule_id";
+          prompt_ko = "연결할 스케줄 ID";
+          required = true;
+          kind =
+            Q_ident
+              { placeholder = "daily-radio"; suggestions = ctx.known_schedules };
+        };
+      ]
   | Tpl_addon ->
       [
         {
@@ -1570,6 +1611,7 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
         | Tpl_keeper
         | Tpl_goal
         | Tpl_board
+        | Tpl_schedule
         | Tpl_tool
         | Tpl_utility_join
         | Tpl_utility_gate ->
@@ -1993,6 +2035,7 @@ let resolve_in_port_choice (target : FC.module_addr) ~port_key ~answers =
       | FC.Mod_verifier
       | FC.Mod_fusion _
       | FC.Mod_board _
+      | FC.Mod_schedule _
 
       | FC.Mod_addon _
       | FC.Mod_tool _
@@ -2021,6 +2064,7 @@ let resolve_out_port_choice (owner : FC.module_addr) ~port_key =
     | FC.Mod_verifier
     | FC.Mod_fusion _
     | FC.Mod_board _
+    | FC.Mod_schedule _
     | FC.Mod_addon _
     | FC.Mod_tool _
     | FC.Mod_utility _ ->
@@ -2122,6 +2166,19 @@ let resolve_template_module (ctx : patch_context) (tpl : module_template)
             | Ok a -> Ok (a, None)
             | Error detail ->
                 Error (Invalid_answer { field_id = "board_scope"; detail }))
+  | Tpl_schedule ->
+      Result.bind (get_string_answer ~required:true "schedule_id" answers)
+        (fun raw ->
+          let unavailable =
+            Invalid_answer
+              { field_id = "schedule_id"; detail = "schedule is unavailable" }
+          in
+          if List.mem raw ctx.known_schedules then
+            match FC.parse_module_addr ("schedule:" ^ raw) with
+            | Ok a -> Ok (a, None)
+            | Error _ -> Error unavailable
+          else
+            Error unavailable)
   | Tpl_addon ->
       Result.bind (get_string_answer ~required:true "run_id" answers)
         (fun run_id ->
@@ -2649,6 +2706,7 @@ let commit_drop ~(ctx : patch_context) ~(asked_fields : string list)
             | Tpl_goal
             | Tpl_fusion
             | Tpl_board
+            | Tpl_schedule
             | Tpl_tool
             | Tpl_utility_join
             | Tpl_utility_gate ->
@@ -2662,6 +2720,7 @@ let commit_drop ~(ctx : patch_context) ~(asked_fields : string list)
             | Tpl_goal
             | Tpl_fusion
             | Tpl_board
+            | Tpl_schedule
             | Tpl_tool
             | Tpl_utility_gate
             | Tpl_utility_switch ->

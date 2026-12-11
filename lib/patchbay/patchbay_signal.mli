@@ -240,3 +240,6 @@ val validate_graph :
 val merge_causal_roots : causal_root list -> causal_root list
 (** One value per event id and revision, with the union of its visited edges.
     An unvisited copy never erases a path an existing copy already traversed. *)
+
+val derived_output_causes : parents:causal_root list -> event_id:string -> revision_digest:string -> causal_root list
+(** Preserve the input roots and mark their common cable visits on the derived output. *)

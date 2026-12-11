@@ -5,6 +5,10 @@ type causal_root = { root_event_id : string; revision_digest : string; visits : 
 val valid_root : causal_root -> bool
 val roots_to_yojson : causal_root list -> Yojson.Safe.t
 val roots_of_yojson : Yojson.Safe.t -> (causal_root list, string) result
+val merge_causal_roots : causal_root list -> causal_root list
+val derived_output_causes : parents:causal_root list -> event_id:string -> revision_digest:string -> causal_root list
+(** Keep each distinct input occurrence and add the output occurrence, inheriting
+    the recipient visits shared by every input. *)
 
 module Measurement : sig
   type resolution = Recorded | Aborted

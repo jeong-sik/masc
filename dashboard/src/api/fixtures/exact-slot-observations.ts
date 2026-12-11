@@ -16,16 +16,13 @@ export function slotState(overrides: Record<string, unknown> = {}) {
   return { slot_id: 'A', lane_key: 'board_attention_exact', transport: 'http', declared: true,
     current_binding: httpBinding('https://new.invalid/v1/responses'), ordering_scope: 'dated_only',
     last_observation: retained, last_attempt: retained, last_success: null, last_failure: retained,
-    undated_outcomes: [], ...overrides }
+    ...overrides }
 }
 export function slotMatrix() {
   const accepted = { run_id: 'original-run', observation: slotObservation({ slot_id: 'B',
     binding: ['Http', httpBinding('https://second.invalid/v1/responses')], call_id: 'call-B',
     visit_ordinal: 1, started_at: 12, finished_at: 13, outcome: ['Accepted'] }) }
-  const unclocked = { run_id: 'undated-run', observation: slotObservation({ binding: ['Http_unobserved'],
-    started_at: null, finished_at: null, call_id: null, phase: ['Prepared'], generation_dispatched: false,
-    outcome: ['Admission_rejected', ['Runtime_unavailable']] }) }
-  return [slotState({ undated_outcomes: [unclocked] }),
+  return [slotState(),
     slotState({ slot_id: 'B', current_binding: httpBinding('https://second.invalid/v1/responses'),
       last_observation: accepted, last_attempt: accepted, last_success: accepted, last_failure: null }),
     slotState({ slot_id: 'C', current_binding: null, last_observation: null, last_attempt: null, last_failure: null }),

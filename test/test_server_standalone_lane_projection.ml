@@ -1289,8 +1289,6 @@ body_timeout_s=30.0
   check bool "a successful successor cannot make A successful" true (field "last_success" a=`Null);
   check string "known dates are never a claim about unknown failure order" "dated_only"
     (field "ordering_scope" a |> Yojson.Safe.Util.to_string);
-  check int "overlapping undated admission remains visible without borrowing run start" 1
-    (field "undated_outcomes" a |> Yojson.Safe.Util.to_list |> List.length);
   check bool "no retained observation is explicit" true (field "last_observation" (List.nth rows 2)=`Null);
   check bool "official client never borrows same-name HTTP history" true
     (field "last_observation" (List.nth rows 3)=`Null);
@@ -1327,11 +1325,7 @@ body_timeout_s=30.0
       (field "observation" selected |> Yojson.Safe.to_string))
     ["last_observation";"last_attempt";"last_success"];
   check string "a tied failure remains separate from the later accepted visit" "z"
-    (field "last_failure" historical |> field "run_id" |> Yojson.Safe.Util.to_string);
-  check (list string) "undated observations keep their original run order"
-    ["a";"z"]
-    (field "undated_outcomes" (List.nth rows 3) |> Yojson.Safe.Util.to_list
-     |> List.map (fun row -> field "run_id" row |> Yojson.Safe.Util.to_string))
+    (field "last_failure" historical |> field "run_id" |> Yojson.Safe.Util.to_string)
 ;;
 
 (* The registry keeps [max_completed_retained] completed runs per lane, so a

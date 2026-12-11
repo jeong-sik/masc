@@ -43,7 +43,6 @@ function signalsLabel(filter: string, goalTitleOf: (goalId: string) => string | 
     case 'verdict_rejected':
     case 'has_ref_task':
     case 'has_ref_goal':
-    case 'has_ref_artifact':
     case 'has_ref_verification':
     case 'has_ref_addon_output':
     case 'custom':

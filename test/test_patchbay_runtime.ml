@@ -719,12 +719,12 @@ module FC = Patchbay_first_class
    row in [cases] below: the row checks that its label reads back and how
    the Keeper reads it. *)
 let _every_fact_has_a_row : S.trigger_fact -> unit = function
-  | S.Turn_opened | S.Tool_called _ | S.Tool_succeeded _ | S.Tool_failed _
+  | S.Tool_called _ | S.Tool_succeeded _ | S.Tool_failed _
   | S.Turn_closed | S.Task_submitted | S.Task_created | S.Task_transitioned _
   | S.Goal_phase_changed _ | S.Goal_criterion_reviewed
-  | S.Verification_verdict _ | S.Artifact_published
+  | S.Verification_verdict _
   | S.Addon_output_committed _ | S.Addon_action_completed _ | S.Group_all_idle
-  | S.Patch_stalled | S.Barrier_released | S.Quorum_settled ->
+  | S.Patch_stalled | S.Barrier_released ->
       ()
 
 (* Every fact as a Keeper reads it, from a receipt the runtime wrote: the
@@ -776,7 +776,6 @@ let test_every_fact_reads_as_work () =
         ]
     @ [ (S.Goal_criterion_reviewed, "goal-1", [ (FC.Goal_ref, "goal-1") ], None,
          "Goal goal-1 had its criterion reviewed.")
-      ; (S.Turn_opened, "gamma", [], Some "gamma", "gamma started a turn." ^ look)
       ; (S.Turn_closed, "gamma", [], Some "gamma", "gamma finished a turn." ^ look)
       ; (S.Tool_called { tool_name = "masc_transition" }, "masc_transition", [],
          Some "ana", "A masc_transition call by ana started." ^ look)
@@ -784,8 +783,6 @@ let test_every_fact_reads_as_work () =
          [], Some "ana", "A masc_transition call by ana succeeded." ^ look)
       ; (S.Tool_failed { tool_name = "masc_transition" }, "masc_transition", [],
          None, "A masc_transition call failed." ^ look)
-      ; (S.Artifact_published, "art-1", [ (FC.Artifact_ref, "art-1") ],
-         Some "ana", "An artifact was published for art-1 by ana." ^ look)
       ; (S.Addon_output_committed { output_id = "summary" },
          "run-1/inst-1:summary", [ (FC.Addon_output_ref, "run-1/inst-1:summary") ],
          None, "Add-on output summary was updated." ^ look)
@@ -798,7 +795,6 @@ let test_every_fact_reads_as_work () =
          "No progress on Task task-1 by ana." ^ look)
       ; (S.Barrier_released, "task-1", task @ [ (FC.Task_ref, "task-2") ],
          Some "ana", "Everything Task task-1 was waiting for has arrived." ^ look)
-      ; (S.Quorum_settled, "q-1", [], None, "A quorum on q-1 was reached." ^ look)
       ]
   in
   write_receipts ~config_root "gamma"

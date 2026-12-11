@@ -324,6 +324,19 @@ async function startEditing(root: ParentNode): Promise<void> {
   expect(toggle?.dataset.mode).toBe('edit')
 }
 
+describe('server jack grammar in the rack', () => {
+  it('accepts Task transition ports on their domain and refuses removed sources', () => {
+    for (const port of ['task_claimed', 'task_started', 'task_done', 'task_cancelled']) {
+      expect(canConnectJacks(`domain:tasks.out.${port}`, 'keeper:reader.in.inbox', [], [])).toEqual({ ok: true })
+      expect(canConnectJacks(`keeper:writer.out.${port}`, 'keeper:reader.in.inbox', [], []).ok).toBe(false)
+    }
+    for (const source of ['schedule:hourly.out.tick', 'connector:slack.out.message_received',
+      'domain:artifacts.out.all', 'domain:candle.out.payout_recorded', 'group:desk.out.artifact_published']) {
+      expect(canConnectJacks(source, 'keeper:reader.in.inbox', [], []).ok).toBe(false)
+    }
+  })
+})
+
 describe('patchbay-model', () => {
   const utils = makeUtilities()
 
@@ -520,7 +533,7 @@ describe('patchbay-model', () => {
       canConnectJacks('domain:tasks.out.task_submitted', 'keeper:k1.in.inbox', utils, [], 'has_ref:goal'),
     ).toEqual({ ok: true })
     expect(
-      canConnectJacks('domain:tasks.out.task_submitted', 'keeper:k1.in.inbox', utils, [], 'has_ref:artifact'),
+      canConnectJacks('domain:tasks.out.task_submitted', 'keeper:k1.in.inbox', utils, [], 'has_ref:verification'),
     ).toEqual({ ok: false, reason: 'incompatible_payload_ref' })
     expect(
       canConnectJacks('group:builders.out.all_idle', 'keeper:k1.in.inbox', utils, [], 'has_ref:task'),
@@ -668,7 +681,7 @@ describe('patchbay-model', () => {
     // Filter codecs
     expect(encodeFilterExpr(parseFilterExpr('any'))).toBe('any')
     expect(encodeFilterExpr(parseFilterExpr('verdict:approved'))).toBe('verdict:approved')
-    expect(encodeFilterExpr(parseFilterExpr('has_ref:artifact'))).toBe('has_ref:artifact')
+    expect(encodeFilterExpr(parseFilterExpr('has_ref:goal'))).toBe('has_ref:goal')
     expect(parseFilterExpr('tool:masc_transition')).toMatchObject({ kind: 'tool', value: 'masc_transition' })
     expect(encodeFilterExpr(parseFilterExpr('goal:g-alpha'))).toBe('goal:g-alpha')
     expect(parseFilterExpr('custom_expr').kind).toBe('custom')
@@ -5723,7 +5736,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
               ],
               outJacks: [
                 { jack: 'domain:tasks.out.task_submitted', produced: true },
-                { jack: 'group:reviewers.out.artifact_published', produced: false },
+                { jack: 'group:reviewers.out.turn_closed', produced: false },
               ],
               goalThroughput: {
                 linkedGoalIds: ['g-1'],
@@ -5778,7 +5791,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     ])
     expect(res.value.outJacks).toEqual([
       { jack: 'domain:tasks.out.task_submitted', produced: true },
-      { jack: 'group:reviewers.out.artifact_published', produced: false },
+      { jack: 'group:reviewers.out.turn_closed', produced: false },
     ])
     expect(res.value.unresolvedKeepers[0]?.groupRef).toBe('ghost')
     expect(res.value.patches[0]?.utilities[0]?.branches).toEqual(['ok=verdict:approved'])

@@ -29,17 +29,14 @@ export type PatchbayDomainSource =
   | 'tasks'
   | 'goals'
   | 'verifier'
-  | 'artifacts'
   | 'board'
 
 export type PatchbayPayloadRefKind =
   | 'task'
   | 'goal'
   | 'verification'
-  | 'artifact'
   | 'addon_output'
   | 'board_post'
-  | 'turn_receipt'
 
 export type PatchbaySignalKind =
   | 'trigger'
@@ -155,12 +152,8 @@ export type PatchbayModuleKind =
   | 'VERIFIER'
   | 'FUSION'
   | 'BOARD'
-  | 'SCHEDULE'
-  | 'CONNECTOR'
   | 'ADDON'
   | 'TOOL'
-  | 'ARTIFACTS'
-  | 'CANDLE'
   | 'UTILITY'
 
 /** How the server routes a cable between two cards: on to a later stage,
@@ -290,7 +283,6 @@ export type ParsedOutPort =
   | { readonly kind: 'task_claimed' | 'task_started' | 'task_done' | 'task_cancelled' }
   | { readonly kind: 'verdict_approved' }
   | { readonly kind: 'verdict_rejected' }
-  | { readonly kind: 'artifact_published' }
   | { readonly kind: 'turn_closed' }
   | { readonly kind: 'group_all_idle' }
   | { readonly kind: 'stalled' }
@@ -352,10 +344,8 @@ export const ALL_PAYLOAD_REF_KINDS: readonly PatchbayPayloadRefKind[] = [
   'task',
   'goal',
   'verification',
-  'artifact',
   'addon_output',
   'board_post',
-  'turn_receipt',
 ]
 
 export const DOMAIN_SOURCES: readonly {
@@ -366,7 +356,6 @@ export const DOMAIN_SOURCES: readonly {
   { source: 'tasks', label: '작업', ports: ['task_submitted', 'task_created', 'task_claimed', 'task_started', 'task_done', 'task_cancelled', 'all'] },
   { source: 'goals', label: '목표', ports: ['all'] },
   { source: 'verifier', label: '검증', ports: ['verdict_approved', 'verdict_rejected'] },
-  { source: 'artifacts', label: '산출물', ports: ['artifact_published'] },
   { source: 'board', label: '보드', ports: ['all'] },
 ]
 
@@ -383,10 +372,8 @@ export const FILTER_PRESETS: readonly string[] = [
   'has_ref:task',
   'has_ref:goal',
   'has_ref:verification',
-  'has_ref:artifact',
   'has_ref:addon_output',
   'has_ref:board_post',
-  'has_ref:turn_receipt',
 ]
 
 export function validatePatchSlug(raw: string): boolean {
@@ -402,7 +389,6 @@ function parseDomainSource(raw: string): PatchbayDomainSource | null {
     case 'tasks':
     case 'goals':
     case 'verifier':
-    case 'artifacts':
     case 'board':
       return raw
     default:
@@ -415,10 +401,8 @@ export function parsePayloadRefKind(raw: string): PatchbayPayloadRefKind | null 
     case 'task':
     case 'goal':
     case 'verification':
-    case 'artifact':
     case 'addon_output':
     case 'board_post':
-    case 'turn_receipt':
       return raw
     default:
       return null
@@ -542,8 +526,6 @@ export function parseOutJack(raw: string): ParsedOutJack | null {
         if (portRaw === 'verdict_approved') return { raw, owner, port: { kind: 'verdict_approved' } }
         if (portRaw === 'verdict_rejected') return { raw, owner, port: { kind: 'verdict_rejected' } }
         return null
-      case 'artifacts':
-        return portRaw === 'artifact_published' ? { raw, owner, port: { kind: 'artifact_published' } } : null
       case 'goals':
       case 'board':
         return null
@@ -561,8 +543,6 @@ export function parseOutJack(raw: string): ParsedOutJack | null {
       return { raw, owner, port: { kind: 'verdict_approved' } }
     case 'verdict_rejected':
       return { raw, owner, port: { kind: 'verdict_rejected' } }
-    case 'artifact_published':
-      return { raw, owner, port: { kind: 'artifact_published' } }
     case 'turn_closed':
       return { raw, owner, port: { kind: 'turn_closed' } }
     case 'all_idle':
@@ -621,9 +601,7 @@ export function producedRefKinds(port: ParsedOutPort): readonly PatchbayPayloadR
       return ['task', 'goal']
     case 'verdict_approved':
     case 'verdict_rejected':
-      return ['verification', 'task', 'goal', 'artifact']
-    case 'artifact_published':
-      return ['artifact', 'task', 'goal']
+      return ['verification', 'task', 'goal']
     case 'addon_output':
       return ['addon_output']
     case 'group_all_idle':
@@ -1429,8 +1407,6 @@ export function domainSourceLabel(source: PatchbayDomainSource): string {
       return '목표'
     case 'verifier':
       return '검증'
-    case 'artifacts':
-      return '산출물'
     case 'board':
       return '보드'
   }
@@ -1451,14 +1427,10 @@ export function humanFilterLabel(filter: string): string {
       return '목표 참조 포함'
     case 'has_ref:verification':
       return '검증 참조 포함'
-    case 'has_ref:artifact':
-      return '산출물 포함'
     case 'has_ref:addon_output':
       return 'Add-on 출력 포함'
     case 'has_ref:board_post':
       return '보드 글 포함'
-    case 'has_ref:turn_receipt':
-      return '턴 기록 포함'
     default:
       return filter
   }
@@ -1513,8 +1485,6 @@ export function shortPortLabel(port: string): string {
       return '검증 승인'
     case 'verdict_rejected':
       return '검증 반려'
-    case 'artifact_published':
-      return '산출물 완료'
     case 'turn_closed':
       return '턴 종료'
     case 'all_idle':
@@ -2024,7 +1994,6 @@ export type ParsedFilterKind =
   | 'verdict_rejected'
   | 'has_ref_task'
   | 'has_ref_goal'
-  | 'has_ref_artifact'
   | 'has_ref_verification'
   | 'has_ref_addon_output'
   | 'tool'
@@ -2051,8 +2020,6 @@ export function parseFilterExpr(raw: string): ParsedFilterExpr {
       return { kind: 'has_ref_task', value: '', raw: trimmed }
     case 'has_ref:goal':
       return { kind: 'has_ref_goal', value: '', raw: trimmed }
-    case 'has_ref:artifact':
-      return { kind: 'has_ref_artifact', value: '', raw: trimmed }
     case 'has_ref:verification':
       return { kind: 'has_ref_verification', value: '', raw: trimmed }
     case 'has_ref:addon_output':
@@ -2080,8 +2047,6 @@ export function encodeFilterExpr(expr: ParsedFilterExpr): string {
       return 'has_ref:task'
     case 'has_ref_goal':
       return 'has_ref:goal'
-    case 'has_ref_artifact':
-      return 'has_ref:artifact'
     case 'has_ref_verification':
       return 'has_ref:verification'
     case 'has_ref_addon_output':

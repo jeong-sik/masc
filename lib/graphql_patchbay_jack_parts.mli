@@ -21,12 +21,8 @@ type module_kind =
   | Module_verifier
   | Module_fusion
   | Module_board
-  | Module_schedule
-  | Module_connector
   | Module_addon
   | Module_tool
-  | Module_artifacts
-  | Module_candle
   | Module_utility
 [@@deriving enumerate]
 
@@ -35,9 +31,8 @@ val module_kind_of_addr : Patchbay_first_class.module_addr -> module_kind
 
 val module_name : Patchbay_first_class.module_addr -> string option
 (** The part of the address that names one module: a Keeper's name, a
-    group, fusion or utility slug, a Goal id, a board's sub-board, a schedule
-    id, a connector kind or a tool name. [None] for a module the address names alone ([domain:tasks],
-    [domain:verifier], [domain:artifacts], [domain:candle]), for every Goal
+    group, fusion or utility slug, a Goal id, a board's sub-board or a tool name. [None] for a module the address names alone ([domain:tasks],
+    [domain:verifier]), for every Goal
     ([domain:goals]), for every board ([domain:board]) and for an add-on, whose
     two ids are {!addon_ids}. The field is [name], not [id]: Relay keys
     records by an [id] field, and this value is not unique across modules. *)
@@ -56,7 +51,6 @@ type out_port_kind =
   | Out_task_cancelled
   | Out_verdict_approved
   | Out_verdict_rejected
-  | Out_artifact_published
   | Out_group_all_idle
   | Out_stalled
   | Out_goal_phase_changed
@@ -73,17 +67,11 @@ type out_port_kind =
   | Out_board_post_published
   | Out_board_comment_published
   | Out_board_upvoted
-  | Out_schedule_tick
-  | Out_schedule_completed
-  | Out_schedule_failed
-  | Out_connector_message_received
-  | Out_connector_mention_received
   | Out_addon_output
   | Out_addon_action_completed
   | Out_tool_called
   | Out_tool_succeeded
   | Out_tool_failed
-  | Out_candle_payout_recorded
   | Out_utility_fire
   | Out_switch_branch
 [@@deriving enumerate]

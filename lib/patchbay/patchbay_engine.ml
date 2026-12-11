@@ -177,7 +177,6 @@ let alloc_seq st = (st.next_seq, { st with next_seq = st.next_seq + 1 })
 
 let is_patch_stalled_fact = function
   | Patchbay_signal.Patch_stalled -> true
-  | Patchbay_signal.Turn_opened
   | Patchbay_signal.Tool_called _
   | Patchbay_signal.Tool_succeeded _
   | Patchbay_signal.Tool_failed _
@@ -188,12 +187,10 @@ let is_patch_stalled_fact = function
   | Patchbay_signal.Goal_phase_changed _
   | Patchbay_signal.Goal_criterion_reviewed
   | Patchbay_signal.Verification_verdict _
-  | Patchbay_signal.Artifact_published
   | Patchbay_signal.Addon_output_committed _
   | Patchbay_signal.Addon_action_completed _
   | Patchbay_signal.Group_all_idle
-  | Patchbay_signal.Barrier_released
-  | Patchbay_signal.Quorum_settled ->
+  | Patchbay_signal.Barrier_released ->
       false
 
 let dedup_roster_members members =
@@ -422,11 +419,7 @@ let wake_target_kind = function
   | Patchbay_first_class.Mod_tasks
   | Patchbay_first_class.Mod_verifier
   | Patchbay_first_class.Mod_board _
-  | Patchbay_first_class.Mod_schedule _
-  | Patchbay_first_class.Mod_connector _
   | Patchbay_first_class.Mod_tool _
-  | Patchbay_first_class.Mod_artifacts
-  | Patchbay_first_class.Mod_candle
   | Patchbay_first_class.Mod_utility _ ->
       (* No sample-hold call site targets these today. answer as turn bearing
          so a future port change stays quiet instead of dropping a stall. *)
@@ -1154,11 +1147,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
     | Patchbay_first_class.Mod_tasks
     | Patchbay_first_class.Mod_verifier
     | Patchbay_first_class.Mod_board _
-    | Patchbay_first_class.Mod_schedule _
-    | Patchbay_first_class.Mod_connector _
-    | Patchbay_first_class.Mod_tool _
-    | Patchbay_first_class.Mod_artifacts
-    | Patchbay_first_class.Mod_candle ->
+    | Patchbay_first_class.Mod_tool _ ->
         (st, [])
   in
   let final_st, raw_fx =
@@ -1438,7 +1427,6 @@ let module_addr_of_yojson ~ctx j =
 
 let trigger_fact_to_yojson (f : Patchbay_signal.trigger_fact) : Yojson.Safe.t =
   match f with
-  | Patchbay_signal.Turn_opened -> `Assoc [ ("kind", `String "turn_opened") ]
   | Patchbay_signal.Tool_called { tool_name } ->
       `Assoc
         [ ("kind", `String "tool_called"); ("tool_name", `String tool_name) ]
@@ -1479,8 +1467,6 @@ let trigger_fact_to_yojson (f : Patchbay_signal.trigger_fact) : Yojson.Safe.t =
         (match producer with
         | None -> base
         | Some p -> base @ [ ("producer", `String p) ])
-  | Patchbay_signal.Artifact_published ->
-      `Assoc [ ("kind", `String "artifact_published") ]
   | Patchbay_signal.Addon_output_committed { output_id } ->
       `Assoc
         [
@@ -1499,8 +1485,6 @@ let trigger_fact_to_yojson (f : Patchbay_signal.trigger_fact) : Yojson.Safe.t =
       `Assoc [ ("kind", `String "patch_stalled") ]
   | Patchbay_signal.Barrier_released ->
       `Assoc [ ("kind", `String "barrier_released") ]
-  | Patchbay_signal.Quorum_settled ->
-      `Assoc [ ("kind", `String "quorum_settled") ]
 
 let trigger_fact_of_yojson ~ctx j =
   let only_kind fields value =
@@ -1510,7 +1494,6 @@ let trigger_fact_of_yojson ~ctx j =
   let* fields = expect_json_assoc ~ctx j in
   let* kind = require_string ~ctx fields "kind" in
   match kind with
-  | "turn_opened" -> only_kind fields Patchbay_signal.Turn_opened
   | "tool_called" ->
       let* () =
         check_allowed_fields ~ctx ~allowed:[ "kind"; "tool_name" ] fields
@@ -1575,7 +1558,6 @@ let trigger_fact_of_yojson ~ctx j =
           Ok (Patchbay_signal.Verification_verdict { verdict; producer })
       | None ->
           Error (Printf.sprintf "%s.verdict: unknown verdict '%s'" ctx raw))
-  | "artifact_published" -> only_kind fields Patchbay_signal.Artifact_published
   | "addon_output_committed" ->
       let* () =
         check_allowed_fields ~ctx ~allowed:[ "kind"; "output_id" ] fields
@@ -1593,7 +1575,6 @@ let trigger_fact_of_yojson ~ctx j =
   | "group_all_idle" -> only_kind fields Patchbay_signal.Group_all_idle
   | "patch_stalled" -> only_kind fields Patchbay_signal.Patch_stalled
   | "barrier_released" -> only_kind fields Patchbay_signal.Barrier_released
-  | "quorum_settled" -> only_kind fields Patchbay_signal.Quorum_settled
   | other ->
       Error (Printf.sprintf "%s.kind: unknown trigger_fact '%s'" ctx other)
 

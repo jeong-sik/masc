@@ -405,8 +405,8 @@ let test_signal_rejects_bad_slots_branches_quorum_and_refs () =
   let cables =
     [
       make_cable ~id:"bad-slot"
-        ~from_owner:Patchbay_first_class.Mod_artifacts
-        ~from_port:Patchbay_first_class.Out_artifact_published
+        ~from_owner:Patchbay_first_class.Mod_tasks
+        ~from_port:Patchbay_first_class.Out_task_submitted
         ~to_target:(Patchbay_first_class.Mod_utility (must_id "join-ab"))
         ~to_port:(Patchbay_first_class.In_utility_slot "missing") ();
       make_cable ~id:"bad-branch"
@@ -822,7 +822,7 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
               } ->
               true
           | _ -> false)));
-  (* Goal-scoped filter allowed on Out_task_submitted and Out_artifact_published *)
+  (* Goal-scoped filters on Task submission and verdict *)
   let goal_cables =
     [
       make_cable ~id:"task-goal"
@@ -831,9 +831,9 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
         ~to_target:(Patchbay_first_class.Mod_keeper "alice")
         ~to_port:Patchbay_first_class.In_keeper_inbox
         ~filter:(Patchbay_signal.Filter_goal_id "g-1") ();
-      make_cable ~id:"art-goal"
-        ~from_owner:Patchbay_first_class.Mod_artifacts
-        ~from_port:Patchbay_first_class.Out_artifact_published
+      make_cable ~id:"verdict-goal"
+        ~from_owner:Patchbay_first_class.Mod_verifier
+        ~from_port:Patchbay_first_class.Out_verdict_approved
         ~to_target:(Patchbay_first_class.Mod_keeper "alice")
         ~to_port:Patchbay_first_class.In_keeper_inbox
         ~filter:(Patchbay_signal.Filter_goal_id "g-1") ();
@@ -1127,7 +1127,7 @@ let test_patchbay_toml_round_trip () =
       cover = None;
       mounted =
         [
-          must_addr "schedule:hourly";
+          must_addr "tool:hourly";
           must_addr "goal:g-42";
           must_addr "utility:release-join";
         ];
@@ -1233,7 +1233,7 @@ let test_patchbay_toml_round_trip () =
   Alcotest.(check string) "canonical toml stable" rendered rerendered;
   Alcotest.(check (list string))
     "mounted kept in order"
-    [ "schedule:hourly"; "goal:g-42"; "utility:release-join" ]
+    [ "tool:hourly"; "goal:g-42"; "utility:release-join" ]
     (List.map Patchbay_first_class.module_addr_to_string reparsed.mounted);
   Alcotest.(check (list (triple string string (list string))))
     "bays kept in order"
@@ -1250,6 +1250,33 @@ let test_patchbay_toml_round_trip () =
   Alcotest.(check int) "utilities count" 3 (List.length reparsed.utilities);
   Alcotest.(check int) "cables count" 6 (List.length reparsed.cables);
   Alcotest.(check int) "inserts count" 1 (List.length reparsed.inserts)
+
+let test_scan_refuses_persisted_unproduced_jacks () =
+  with_temp_dir (fun config_root ->
+    Fs_compat.mkdir_p (Patchbay_toml.patches_dir ~config_root);
+    let write id source =
+      let toml = Printf.sprintf
+          "[patch]\nname = %S\n[[cables]]\nid = \"input\"\nfrom = %S\nto = \"keeper:reader.in.inbox\"\n" id source in
+      Out_channel.with_open_bin (Patchbay_toml.patch_file_path ~config_root ~id)
+        (fun file -> output_string file toml) in
+    let retired = [
+      "schedule", "schedule:hours.out.tick";
+      "connector", "connector:slack.out.message_received";
+      "artifacts", "domain:artifacts.out.artifact_published";
+      "candle", "domain:candle.out.payout_recorded";
+      "keeper-artifact", "keeper:reporter.out.artifact_published";
+      "group-artifact", "group:desk.out.artifact_published" ] in
+    write "submitted" "domain:tasks.out.task_submitted";
+    List.iter (fun (id, source) -> write id source) retired;
+    let scan = Patchbay_toml.scan_dir ~config_root in
+    Alcotest.(check (list string)) "the valid patch still loads" ["submitted"]
+      (List.map (fun (patch : Patchbay_toml.patch_doc) -> patch.id) scan.active_patches);
+    Alcotest.(check (list string)) "each refused endpoint identifies its saved patch"
+      (List.sort String.compare (List.map fst retired))
+      (List.sort String.compare (List.map (fun (row : Patchbay_toml.refused_patch) ->
+         Alcotest.(check bool) "an invalid endpoint is a schema refusal" true
+           (row.reason = Patchbay_toml.Refused_invalid_schema);
+         row.id_or_file) scan.refused_patches)))
 
 let test_patchbay_toml_strict_rejections () =
   let expect_schema label toml =
@@ -1496,9 +1523,6 @@ let test_patchbay_two_tier_authority () =
 let task_ref id rev : Patchbay_first_class.payload_ref =
   { kind = Patchbay_first_class.Task_ref; id; revision_digest = rev }
 
-let artifact_ref id rev : Patchbay_first_class.payload_ref =
-  { kind = Patchbay_first_class.Artifact_ref; id; revision_digest = rev }
-
 let verification_ref id rev : Patchbay_first_class.payload_ref =
   { kind = Patchbay_first_class.Verification_ref; id; revision_digest = rev }
 
@@ -1665,7 +1689,7 @@ exclude_actor = true
 
 [[cables]]
 id = "bcast"
-from = "domain:artifacts.out.artifact_published"
+from = "domain:tasks.out.task_created"
 to = "group:builders.in.broadcast"
 wake = "at_tick"
 exclude_actor = true
@@ -1732,10 +1756,10 @@ exclude_actor = true
   let bcast_env : Patchbay_signal.trigger_envelope =
     {
       event_id = "bc1";
-      source = Patchbay_first_class.Mod_artifacts;
+      source = Patchbay_first_class.Mod_tasks;
       subject_key = "g-1";
-      fact = Patchbay_signal.Artifact_published;
-      refs = [ artifact_ref "a1" "ar1" ];
+      fact = Patchbay_signal.Task_created;
+      refs = [ task_ref "a1" "ar1" ];
       actor = Some "b1";
     }
   in
@@ -1975,19 +1999,19 @@ branches = ["ok=verdict:approved", "fix=verdict:rejected"]
 
 [[cables]]
 id = "build-slot"
-from = "keeper:ci-bot.out.artifact_published"
+from = "keeper:ci-bot.out.task_submitted"
 to = "utility:release-join.in.slot:build"
 wake = "now"
 
 [[cables]]
 id = "qa-slot"
-from = "keeper:qa-bot.out.artifact_published"
+from = "keeper:qa-bot.out.task_submitted"
 to = "utility:release-join.in.slot:qa"
 wake = "now"
 
 [[cables]]
 id = "docs-slot"
-from = "keeper:doc-bot.out.artifact_published"
+from = "keeper:doc-bot.out.task_submitted"
 to = "utility:release-join.in.slot:docs"
 wake = "now"
 
@@ -2032,8 +2056,8 @@ wake = "now"
       Patchbay_signal.event_id = ev;
       source = Patchbay_first_class.Mod_keeper bot;
       subject_key = "rel-1";
-      fact = Patchbay_signal.Artifact_published;
-      refs = [ artifact_ref aid ("sha-" ^ aid) ];
+      fact = Patchbay_signal.Task_submitted;
+      refs = [ task_ref aid ("sha-" ^ aid) ];
       actor = Some bot;
     }
   in
@@ -2106,7 +2130,7 @@ wake = "now"
       fx3
   in
   Alcotest.(check (option (list string)))
-    "bundled 3 artifact refs in slot order"
+    "bundled 3 Task refs in slot order"
     (Some [ "build-pkg"; "qa-report"; "release-notes" ])
     bundled_ref_ids
 
@@ -2141,7 +2165,7 @@ exclude_actor = false
 
 [[cables]]
 id = "publish-card-act"
-from = "domain:artifacts.out.artifact_published"
+from = "domain:tasks.out.task_submitted"
 to = "addon:run1/pub.in.act:publish_card"
 wake = "now"
 exclude_actor = false
@@ -2195,7 +2219,7 @@ exclude_actor = true
   expect_schema "blank addon act"
     "[patch]\nname = \"x\"\noperator_authority = true\n[[cables]]\nid = \"c\"\nfrom = \"tool:masc_transition.out.succeeded\"\nto = \"addon:run1/pub.in.act:\"\n";
   expect_schema "in.act requires operator_authority = true"
-    "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"domain:artifacts.out.artifact_published\"\nto = \"addon:run1/pub.in.act:publish_card\"\n";
+    "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"domain:tasks.out.task_submitted\"\nto = \"addon:run1/pub.in.act:publish_card\"\n";
   (* A '.' separates a module from its port, so no identifier inside a jack
      may hold one, and a utility is named by a slug. *)
   expect_schema "keeper name with '.'"
@@ -2281,7 +2305,7 @@ exclude_actor = false
 
 [[cables]]
 id = "builder-act-pub"
-from = "group:builders.out.artifact_published"
+from = "group:builders.out.task_submitted"
 to = "addon:run1/pub.in.act:publish_card"
 wake = "now"
 exclude_actor = false
@@ -2384,14 +2408,14 @@ exclude_actor = false
   in
   Alcotest.(check bool) "new digest fires Trigger_addon_refresh" true
     (has_refresh fx3);
-  (* 4. group:builders.out.artifact_published -> Trigger_addon_act + S&H out.stalled escalation *)
+  (* 4. group:builders.out.task_submitted -> Trigger_addon_act + S&H out.stalled escalation *)
   let art_env : Patchbay_signal.trigger_envelope =
     {
       event_id = "ae-1";
       source = Patchbay_first_class.Mod_group builders;
       subject_key = "card-7";
-      fact = Patchbay_signal.Artifact_published;
-      refs = [ artifact_ref "card-7" "sha-1" ];
+      fact = Patchbay_signal.Task_submitted;
+      refs = [ task_ref "card-7" "sha-1" ];
       actor = Some "bob";
     }
   in
@@ -2456,7 +2480,7 @@ exclude_actor = false
         Alcotest.(check string) "act cable_id" "builder-act-pub" cable_id;
         Alcotest.(check string) "act subject_key" "card-7" subject_key;
         Alcotest.(check string) "act revision_digest"
-          "artifact:6:card-7@5:sha-1" revision_digest;
+          "task:6:card-7@5:sha-1" revision_digest;
         Alcotest.(check bool) "act request_id has patchbay: prefix" true
           (String.starts_with ~prefix:"patchbay:" request_id);
         Alcotest.(check int) "act request_id sha256 hex length" (9 + 64)
@@ -2481,7 +2505,7 @@ exclude_actor = false
   let _, fx4_next_rev =
     Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_idle
       ~owner_of_subject Patchbay_engine.empty_state
-      { art_env with event_id = "ae-rev2"; refs = [ artifact_ref "card-7" "sha-2" ] }
+      { art_env with event_id = "ae-rev2"; refs = [ task_ref "card-7" "sha-2" ] }
   in
   (match extract_acts fx4_next_rev with
   | [ (_, _, _, _, _, _, _, rev2_req_id, _) ] ->
@@ -2536,7 +2560,7 @@ wake = "now"
           Patchbay_first_class.Mod_addon { run_id = "run1"; installation_id = "wkbl" };
         subject_key = "card-7";
         fact = Patchbay_signal.Patch_stalled;
-        refs = [ artifact_ref "card-7" "sha-1" ];
+        refs = [ task_ref "card-7" "sha-1" ];
         actor = None;
       }
   in
@@ -2551,7 +2575,7 @@ wake = "now"
         source = Patchbay_first_class.Mod_group builders;
         subject_key = "card-7";
         fact = Patchbay_signal.Patch_stalled;
-        refs = [ artifact_ref "card-7" "sha-1" ];
+        refs = [ task_ref "card-7" "sha-1" ];
         actor = None;
       }
   in
@@ -2573,7 +2597,7 @@ wake = "now"
         Patchbay_first_class.Mod_addon { run_id = "run1"; installation_id = "pub" };
       subject_key = "card-7";
       fact = Patchbay_signal.Addon_action_completed { action_id = "other" };
-      refs = [ artifact_ref "card-7" "sha-1" ];
+      refs = [ task_ref "card-7" "sha-1" ];
       actor = None;
     }
   in
@@ -2618,7 +2642,7 @@ wake = "now"
         act_done_env with
         event_id = "ac-2";
         subject_key = "card-8";
-        refs = [ artifact_ref "card-8" "sha-2" ];
+        refs = [ task_ref "card-8" "sha-2" ];
       }
   in
   (* Inbox now holds Tool_succeeded (from st1), Tool_failed (st7), Addon_action_completed (st8) *)
@@ -2686,7 +2710,7 @@ wake = "now"
 
 [[cables]]
 id = "c-join-a"
-from = "keeper:alice.out.artifact_published"
+from = "keeper:alice.out.task_submitted"
 to = "utility:j.in.slot:a"
 wake = "now"
 |}
@@ -2702,8 +2726,8 @@ wake = "now"
       event_id = "e1";
       source = Patchbay_first_class.Mod_keeper "alice";
       subject_key = "s1";
-      fact = Patchbay_signal.Artifact_published;
-      refs = [ artifact_ref "a1" "r1" ];
+      fact = Patchbay_signal.Task_submitted;
+      refs = [ task_ref "a1" "r1" ];
       actor = Some "alice";
     }
   in
@@ -4238,7 +4262,7 @@ let test_heard_at_address_sets_and_wake_deduplication () =
          Patchbay_signal.event_id = "e-board";
          source = FC.Mod_board (FC.Sub_board rfc_board);
          subject_key = "post-1";
-         fact = Patchbay_signal.Turn_opened;
+         fact = Patchbay_signal.Turn_closed;
          refs = [];
          actor = Some "alice";
        });
@@ -4746,7 +4770,7 @@ let test_parse_gate_keeps_shape_and_refuses_malformed () =
 let fact_samples : Patchbay_signal.trigger_fact list =
   let open Patchbay_signal in
   [
-    Turn_opened;
+
     Tool_called { tool_name = "t" };
     Tool_succeeded { tool_name = "t" };
     Tool_failed { tool_name = "t" };
@@ -4776,38 +4800,35 @@ let fact_samples : Patchbay_signal.trigger_fact list =
       Verification_verdict { verdict = Verdict_approved; producer = Some "w1" };
     ]
   @ [
-      Artifact_published;
+
       Addon_output_committed { output_id = "rows" };
       Addon_action_completed { action_id = "compose" };
       Group_all_idle;
       Patch_stalled;
       Barrier_released;
-      Quorum_settled;
+
     ]
 
 (* A new fact constructor stops this match from compiling. Give it the next
    rank, a sample in [fact_samples], and count it in [fact_constructor_count]. *)
 let fact_constructor_rank : Patchbay_signal.trigger_fact -> int = function
-  | Patchbay_signal.Turn_opened -> 0
-  | Patchbay_signal.Tool_called _ -> 1
-  | Patchbay_signal.Tool_succeeded _ -> 2
-  | Patchbay_signal.Tool_failed _ -> 3
-  | Patchbay_signal.Turn_closed -> 4
-  | Patchbay_signal.Task_submitted -> 5
-  | Patchbay_signal.Task_created -> 6
-  | Patchbay_signal.Task_transitioned _ -> 7
-  | Patchbay_signal.Goal_phase_changed _ -> 8
-  | Patchbay_signal.Goal_criterion_reviewed -> 9
-  | Patchbay_signal.Verification_verdict _ -> 10
-  | Patchbay_signal.Artifact_published -> 11
-  | Patchbay_signal.Addon_output_committed _ -> 12
-  | Patchbay_signal.Addon_action_completed _ -> 13
-  | Patchbay_signal.Group_all_idle -> 14
-  | Patchbay_signal.Patch_stalled -> 15
-  | Patchbay_signal.Barrier_released -> 16
-  | Patchbay_signal.Quorum_settled -> 17
+  | Patchbay_signal.Tool_called _ -> 0
+  | Patchbay_signal.Tool_succeeded _ -> 1
+  | Patchbay_signal.Tool_failed _ -> 2
+  | Patchbay_signal.Turn_closed -> 3
+  | Patchbay_signal.Task_submitted -> 4
+  | Patchbay_signal.Task_created -> 5
+  | Patchbay_signal.Task_transitioned _ -> 6
+  | Patchbay_signal.Goal_phase_changed _ -> 7
+  | Patchbay_signal.Goal_criterion_reviewed -> 8
+  | Patchbay_signal.Verification_verdict _ -> 9
+  | Patchbay_signal.Addon_output_committed _ -> 10
+  | Patchbay_signal.Addon_action_completed _ -> 11
+  | Patchbay_signal.Group_all_idle -> 12
+  | Patchbay_signal.Patch_stalled -> 13
+  | Patchbay_signal.Barrier_released -> 14
 
-let fact_constructor_count = 18
+let fact_constructor_count = 15
 
 let test_every_fact_constructor_has_a_sample () =
   Alcotest.(check (list int))
@@ -4938,6 +4959,8 @@ let () =
             test_patchbay_toml_round_trip;
           Alcotest.test_case "strict schema rejections" `Quick
             test_patchbay_toml_strict_rejections;
+          Alcotest.test_case "saved patches using absent producers are refused" `Quick
+            test_scan_refuses_persisted_unproduced_jacks;
           Alcotest.test_case "2-tier authority enforcement" `Quick
             test_patchbay_two_tier_authority;
           Alcotest.test_case "tool and bidirectional addon TOML" `Quick

@@ -283,6 +283,15 @@
   and `first_sample` shows the gap; the screen always arrives. The host
   passes its reply limit to a worker through the `{max_reply_bytes}` command
   placeholder (#58396).
+- The dashboard top bar gains a notifications pill and panel. New Board posts and replies, Task approval and rejection verdicts, Ask answers, and finished or failed schedule runs are counted on an unread badge and listed with a link to where each happened; a button in the panel turns on browser notifications while the dashboard is open (#58388).
+- The Keeper roster and the Keeper header show the outside services a Keeper is
+  attached to as small brand marks: 65 of the 89 declared services have a mark and
+  the rest show the first letter of their name. A switched-off service is dimmed
+  and an unreadable one carries its reason. The Config tab and the Tools tab list
+  services with the same marks. The marks of all listed Keepers come from one read
+  of the new GraphQL field `Query.keeperIdentityConnections(keepers:)`, taken again
+  after an attachment change in this browser and when the server announces an
+  OAuth attempt (#58405).
 
 ### Changed
 
@@ -528,6 +537,12 @@
   list and revoke play invites there; a revoke whose controller release
   failed says so and offers to release again (#58382).
 - `masc.opam` and `dune-project` bound `otoml` below 2.0.0, so a build that resolves without `masc.opam.locked` stays on 1.x. The Linux release build met otoml 2.0.0 on the day that was published, and a second `masc voice-local-setup --voice` then appended a duplicate endpoint instead of editing the one already there (#58385).
+- The ocaml-dos pin moves `7cdb64b7` → `1b6391bf`. The OPL2 (ports 388h/389h)
+  now synthesizes its voices into the DOS machine's sound, so a game that
+  plays FM music is no longer silent; taking sound never changes machine
+  state, and snapshot format 45 is unchanged. The pin also brings COMMAND.COM
+  stdout redirection (ocaml-dos #236) and protected-mode interrupt delivery
+  through the IDT (ocaml-dos #244) (#58399).
 
 ### Removed
 

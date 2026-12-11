@@ -691,18 +691,20 @@ let test_stored_token_without_meta_reads_the_host () =
   let hosts = Filename.concat config_dir "hosts.yml" in
   save hosts "github.com:\n  oauth_token: gho_host\n";
   Unix.chmod hosts 0o600;
-  match Keeper_github_login_lane.stored_token ~config ~keeper_name ~hostname with
-  | Ok token -> check string "the host login is read" "gho_host" token
+  match Keeper_github_login_lane.credential ~config ~keeper_name ~hostname with
+  | Ok (Keeper_github_login_lane.Host_token token) ->
+    check string "the host login is read" "gho_host" token
+  | Ok (Keeper_github_login_lane.Endpoint_login _) ->
+    fail "a Keeper with no meta was sent to an endpoint"
   | Error error ->
     failf
       "a Keeper with no meta was refused: %s"
-      (Keeper_github_login_lane.stored_token_error_to_string error)
+      (Keeper_github_login_lane.credential_error_to_string error)
 ;;
 
-(* The GitHub MCP identity sends the token from this host. A Remote_ssh
-   Keeper's token is on its endpoint, so the read is refused by name instead
-   of telling the operator to log in via masc keeper-github, which they did. *)
-let test_remote_stored_token_is_refused_by_name () =
+(* A Remote_ssh Keeper's gh login lives on its endpoint, so its credential is
+   that endpoint and not a token read on this host. *)
+let test_a_remote_keeper_credential_is_its_endpoint_login () =
   with_eio
   @@ fun () ->
   let base_path = temp_dir () in
@@ -716,17 +718,14 @@ let test_remote_stored_token_is_refused_by_name () =
    with
    | Ok () -> ()
    | Error detail -> failf "keeper meta persistence failed: %s" detail);
-  match Keeper_github_login_lane.stored_token ~config ~keeper_name ~hostname with
-  | Ok _ -> fail "a Remote_ssh Keeper's token was answered from this host"
-  | Error (Keeper_github_login_lane.Remote_ssh_identity_on_endpoint { keeper_name = named })
-    ->
-    check string "the refusal names the keeper" keeper_name named
-  | Error
-      ((Keeper_github_login_lane.Keeper_meta_unreadable _
-       | Keeper_github_login_lane.Host_identity_unavailable _) as other) ->
+  match Keeper_github_login_lane.credential ~config ~keeper_name ~hostname with
+  | Ok (Keeper_github_login_lane.Endpoint_login _) -> ()
+  | Ok (Keeper_github_login_lane.Host_token _) ->
+    fail "a Remote_ssh Keeper's token was read on this host"
+  | Error error ->
     failf
-      "expected the Remote_ssh refusal, got: %s"
-      (Keeper_github_login_lane.stored_token_error_to_string other)
+      "a Remote_ssh Keeper with a declared endpoint was refused: %s"
+      (Keeper_github_login_lane.credential_error_to_string error)
 ;;
 
 let () =
@@ -754,9 +753,9 @@ let () =
               `Quick
               test_stored_token_without_meta_reads_the_host
           ; test_case
-              "remote stored token is refused by name"
+              "a remote keeper's credential is its endpoint login"
               `Quick
-              test_remote_stored_token_is_refused_by_name
+              test_a_remote_keeper_credential_is_its_endpoint_login
           ; test_case
               "an unanswered login probe does not skip identity"
               `Quick

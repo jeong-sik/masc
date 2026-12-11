@@ -118,9 +118,16 @@ let never_token_post ~url:_ ~headers:_ ~body:_ =
 let never_discover ~mcp_url:_ =
   Alcotest.fail "renewal reached the network when it should not have"
 
+let never_endpoint_post _ =
+  Alcotest.fail "a host-token call reached a Remote_ssh endpoint"
+
 let transports_of_post send =
   let post : Mcp_client.post = { deadline_s = 60.; send = (fun ~deadline:_ -> send) } in
-  { Identity_tools.mcp_post = post; token_post = never_token_post; discover = never_discover }
+  { Identity_tools.mcp_post = post
+  ; token_post = never_token_post
+  ; discover = never_discover
+  ; endpoint_post = never_endpoint_post
+  }
 
 let execute_offered ?(post = never_post) ~base_path
     (offered : Identity_tools.offered_tool) arguments =
@@ -1516,7 +1523,8 @@ let check_a_401_is_cleared_by_one_reactive_refresh ~proactive () =
       }
   in
   match
-    Identity_tools.run_call ~transports:{ Identity_tools.mcp_post; token_post; discover }
+    Identity_tools.run_call
+      ~transports:{ Identity_tools.mcp_post; token_post; discover; endpoint_post = never_endpoint_post }
       ~config:(Masc.Workspace.default_config base_path) ~keeper_name
       ~provider ~remote_name:"getJiraIssue" ~arguments:(`Assoc []) ()
   with
@@ -1555,7 +1563,14 @@ let test_catalog_discovery_cannot_reattach_after_disconnect () =
   let mcp_post : Mcp_client.post =
     { deadline_s = 60.; send = (fun ~deadline:_ -> mcp_post) }
   in
-  (match Identity_tools.refresh ~attachment:initial ~mcp_post
+  let transports =
+    { Identity_tools.mcp_post
+    ; token_post = never_token_post
+    ; discover = never_discover
+    ; endpoint_post = never_endpoint_post
+    }
+  in
+  (match Identity_tools.refresh ~attachment:initial ~transports
            ~config:(Masc.Workspace.default_config base_path) ~keeper_name ~provider ~now:1. () with
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "late discovery reported a published catalog");
@@ -1630,10 +1645,11 @@ let test_post_send_401_does_not_refresh_and_repeat () =
   in
   let token_post ~url:_ ~headers:_ ~body:_ = Alcotest.fail "post-send 401 triggered token refresh" in
   let discover ~mcp_url:_ = Alcotest.fail "post-send 401 triggered OAuth discovery" in
-  (match Identity_tools.run_call ~transports:{ Identity_tools.mcp_post; token_post; discover }
+  (match Identity_tools.run_call
+           ~transports:{ Identity_tools.mcp_post; token_post; discover; endpoint_post = never_endpoint_post }
            ~config:(Masc.Workspace.default_config base_path) ~keeper_name ~provider
            ~remote_name:"getJiraIssue" ~arguments:(`Assoc []) () with
-   | Error (Identity_tools.Mcp { phase = Identity_tools.Tool_call; error = Mcp_client.Unauthorized _ } as error) ->
+   | Error (Identity_tools.Mcp { phase = Identity_tools.Tool_call; error = Mcp_client.Unauthorized _; _ } as error) ->
      check Alcotest.bool "effect remains unknown" true
        (Identity_tools.effect_disposition_of_call_error error = Tool_result.Effect_outcome_unknown)
    | Error error -> Alcotest.failf "wrong error: %s" (Identity_tools.call_error_to_string error)
@@ -1662,7 +1678,8 @@ let test_preflight_failure_proves_tool_was_not_sent () =
   let error =
     Identity_tools.Mcp
       { phase = Identity_tools.Tool_call
-      ; error = Mcp_client.Before_tool_call Mcp_client.Tool_schema_changed }
+      ; error = Mcp_client.Before_tool_call Mcp_client.Tool_schema_changed
+      ; credential = Identity_tools.This_host }
   in
   check Alcotest.bool "preflight proves no tool request" true
     (Identity_tools.effect_disposition_of_call_error error = Tool_result.Proven_pre_effect);
@@ -1677,7 +1694,9 @@ let test_preflight_failure_proves_tool_was_not_sent () =
 
 let test_post_send_errors_do_not_prove_no_effect () =
   List.iter (fun error ->
-    let call_error = Identity_tools.Mcp { phase = Identity_tools.Tool_call; error } in
+    let call_error =
+      Identity_tools.Mcp { phase = Identity_tools.Tool_call; error; credential = Identity_tools.This_host }
+    in
     check Alcotest.bool "post-send response leaves effect unknown" true
       (Identity_tools.effect_disposition_of_call_error call_error = Tool_result.Effect_outcome_unknown);
     match small_answer_view (Error call_error) with
@@ -1685,6 +1704,32 @@ let test_post_send_errors_do_not_prove_no_effect () =
     | Ok _ -> Alcotest.fail "remote error became success")
     [ Mcp_client.Unauthorized { resource_metadata = None }
     ; Mcp_client.Rpc { code = -32601; message = "method not found"; data = None; http_status = None } ]
+
+(* A Remote_ssh Keeper's post says when its request did not leave the
+   endpoint. Both kinds prove no effect; only [Unsent] is worth trying again
+   before someone fixes the endpoint. The catalog read inside [call_tool]
+   reaches the model as [Before_tool_call] and keeps that split. *)
+let test_a_request_the_post_did_not_send_proves_no_effect () =
+  let endpoint_fault = "endpoint login-box: the endpoint's GitHub login is missing or expired" in
+  let endpoint_deadline = "endpoint login-box: the MCP deadline left no time to start the request" in
+  List.iter (fun (phase, error, retry) ->
+    let call_error =
+      Identity_tools.Mcp { phase; error; credential = Identity_tools.Keeper_endpoint }
+    in
+    let named = Mcp_client.error_to_string error in
+    check Alcotest.bool (named ^ ": the post proves no request") true
+      (Identity_tools.effect_disposition_of_call_error call_error = Tool_result.Proven_pre_effect);
+    match small_answer_view (Error call_error) with
+    | Error result ->
+      check Alcotest.bool (named ^ ": a retry is offered only when it can work") retry
+        result.Agent_core.Types.recoverable;
+      check Alcotest.string (named ^ ": the model reads why") named result.Agent_core.Types.message
+    | Ok _ -> Alcotest.failf "%s: a request that never left became success" named)
+    [ Identity_tools.Session_open, Mcp_client.Unsendable endpoint_fault, false
+    ; Identity_tools.Tool_call, Mcp_client.Unsendable endpoint_fault, false
+    ; Identity_tools.Tool_call, Mcp_client.Unsent endpoint_deadline, true
+    ; Identity_tools.Tool_call, Mcp_client.Before_tool_call (Mcp_client.Unsendable endpoint_fault), false
+    ; Identity_tools.Tool_call, Mcp_client.Before_tool_call (Mcp_client.Unsent endpoint_deadline), true ]
 
 let () =
   Alcotest.run "keeper_identity_tools"
@@ -1778,6 +1823,8 @@ let () =
             test_preflight_failure_proves_tool_was_not_sent;
           Alcotest.test_case "post-send errors leave the effect unknown" `Quick
             test_post_send_errors_do_not_prove_no_effect;
+          Alcotest.test_case "a request the post did not send proves no effect" `Quick
+            test_a_request_the_post_did_not_send_proves_no_effect;
           Alcotest.test_case "an expected not-found leaves the catalog alone"
             `Quick test_an_expected_not_found_does_not_reach_for_the_catalog;
           Alcotest.test_case "a schema refusal rewrites the catalog the next turn reads"

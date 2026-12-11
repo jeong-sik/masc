@@ -165,6 +165,9 @@ let never_token_post ~url:_ ~headers:_ ~body:_ =
 let never_discover ~mcp_url:_ =
   Alcotest.fail "renewal reached the network when it should not have"
 
+let never_endpoint_post _ =
+  Alcotest.fail "a host-token call reached a Remote_ssh endpoint"
+
 let contains ~needle haystack =
   let n = String.length needle and h = String.length haystack in
   let rec scan i =
@@ -174,7 +177,11 @@ let contains ~needle haystack =
 
 let transports_of_post send =
   let post : Mcp_client.post = { deadline_s = 60.; send = (fun ~deadline:_ -> send) } in
-  { Identity_tools.mcp_post = post; token_post = never_token_post; discover = never_discover }
+  { Identity_tools.mcp_post = post
+  ; token_post = never_token_post
+  ; discover = never_discover
+  ; endpoint_post = never_endpoint_post
+  }
 
 let invocation () =
   Agent_core.Tool_contract.Invocation.create ~tool_use_id:"identity-call-fixture" ~turn:1

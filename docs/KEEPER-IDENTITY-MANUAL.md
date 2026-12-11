@@ -30,6 +30,8 @@ Figma's endpoint answers 403 to anyone who asks.
 
 GitHub is neither. It attaches with the token that Keeper's GitHub CLI already
 holds, so log the Keeper in first with `masc keeper-github login --keeper <name>`.
+A `remote_ssh` Keeper's login stays on its endpoint, and masc sends that
+Keeper's GitHub requests from there, so the endpoint needs `gh` and `curl`.
 
 ## The ones that just work
 

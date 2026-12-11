@@ -143,6 +143,7 @@ case $token in
 esac
 printf '%s\n' masc-endpoint-curl
 { cat; printf 'header = "Authorization: Bearer %s"\n' "$token"; } | "$@"
+printf '\n%s\n' masc-endpoint-end
 ```
 
 argv 는 `sh -c <스크립트> masc-github-mcp <hostname> <curl argv…>` 다.
@@ -172,7 +173,7 @@ stdout 첫 줄 `masc-endpoint-curl` 은 curl 이 곧 시작된다는 표지다.
 send 결과는 이 순서로 정한다.
 
 1. stdout 이 `masc-endpoint-curl` 줄로 시작한다. curl 이 시작됐다.
-   - `Ran` 0: 표지 뒤를 HTTP 응답으로 읽는다. 응답에 `Content-Length` 가 있는데 본문이 그보다 짧으면 `Uncertain` 이다.
+   - `Ran` 0: 표지 뒤를 HTTP 응답으로 읽는다. 끝 줄 `masc-endpoint-end` 로 끝나지 않으면 응답이 잘렸다. `Uncertain` 이다.
    - `Ran` 127: curl 이 없다. `Unsendable`.
    - 그 밖의 종료, 신호, `Transport_failed`: curl 이 도는 중 실패했다. `Uncertain`.
 2. stdout 이 `masc-endpoint-token-shape` 줄로 시작한다. 스크립트는 curl 앞에서 끝났다. runner 결과와 상관없이 `Unsendable`.
@@ -194,7 +195,7 @@ send 결과는 이 순서로 정한다.
 - curl 의 실패: `Tool_local_runtime_http.transport_failure_cause` 의 말이다. 예: `curl exit 6 (could not resolve host)`.
 - 모양이 다른 토큰: 원격 기기의 gh 가 토큰이 아닌 것을 찍었다. 다시 로그인한다.
 - 표지 앞의 출력: 원격 기기가 표지 앞에 다른 출력을 냈다. 원격 사용자의 셸 설정 파일이 stdout 에 쓰는지 본다.
-- 잘린 응답: 응답이 `Content-Length` 보다 짧게 끝났다. 원격 기기와 이 서버 사이가 느리면 shim 이 응답 끝을 버릴 수 있다.
+- 잘린 응답: 끝 줄이 오지 않았다. 원격 기기와 이 서버 사이가 느리면 shim 이 응답 끝을 버릴 수 있다.
 - deadline 거절: 세션 자리나 버전 확인을 기다리다 시간이 다 됐다. 요청은 보내지 않았다.
 - 표지 없는 1~127 은 receipt 의 child 경계(`exec_shim.ml:1416`)로 말을 가른다. 경계는 말만 가르고, send 결과는 바꾸지 않는다.
   - `Sandbox_applied` 에 127: 원격 기기에 gh 가 없다.
@@ -211,32 +212,37 @@ send 결과는 이 순서로 정한다.
 - runner 의 capture 는 `Text_capture` 로 둔다. 이 모드는 머리와 꼬리만 남기므로 runner 쪽 메모리가 묶인다(`keeper_sandbox_remote.mli:487-490`). post 는 그 잘린 stdout 을 쓰지 않는다.
 - post 가 모으는 양의 상한은 curl 도우미와 같은 `default_json_max_response_bytes`(16 MiB, `tool_local_runtime_http.ml:166`)다.
   - curl 에도 `--max-filesize` 로 같은 값을 준다. curl 8.4.0 전에는 크기를 모르는 응답에 이 값이 듣지 않는다(man curl 8.7.1). post 의 상한은 curl 판과 상관없이 지켜진다.
-  - 상한을 넘으면 더 모으지 않고, curl 이 끝난 뒤 `Uncertain` 으로 끝난다. 요청은 이미 나갔다.
+  - 상한을 넘으면 상한까지의 앞부분만 남기고 더 모으지 않는다. curl 이 끝난 뒤 `Uncertain` 으로 끝난다. 요청은 이미 나갔다.
+  - 앞부분을 남기는 것은 첫 줄 표지 때문이다. 한 조각이 상한을 넘을 때 표지까지 버리면, curl 이 시작된 요청을 표지 없는 실패(`Unsendable`)로 읽는다.
   - runner 는 상한을 모른다. 그래서 큰 응답이 lane 실패로 적히지 않는다.
   - 모으는 callback 은 예외를 던지지 않는다. runner 는 callback 의 예외를 로그만 남기고 삼킨다(`eio_process_capture.ml:234-240`). 그래서 상한을 넘으면 예외 대신, 더 모으지 않고 넘었다는 것만 적는다.
-- 표지 뒤의 바이트는 `Tool_local_runtime_http.split_http_response_with_headers`(`.mli:201`)로 나눈다. 세션 id 헤더도 그대로 읽힌다.
+- 스크립트는 curl 이 0 으로 끝나면 마지막 줄에 `masc-endpoint-end` 를 찍는다. 이 줄은 curl 의 출력이 모두 나간 뒤에 나간다. 그래서 이 줄을 받았으면 응답을 다 받았다.
+  - shim 은 payload 가 끝난 뒤 다 못 보낸 stdout 을 버리고, trailer 에 그 사실을 적지 않는다. 그래서 runner 결과만으로는 잘림을 모른다.
+  - `Content-Length` 로는 이것을 다 잡지 못한다. SSE 응답처럼 길이 헤더가 없는 응답이 있고, 머리부터 잘리면 길이를 읽을 수도 없다.
+- 표지와 끝 줄 사이의 바이트는 `Tool_local_runtime_http.split_http_response_with_headers`(`.mli:201`)로 나눈다. 세션 id 헤더도 그대로 읽힌다.
 
 deadline 은 이렇게 지킨다.
 
 - `send` 는 받은 `deadline` 을 runner 에 넘긴다. runner 는 세션 자리와 처음 버전 확인을 그 안에서만 기다린다(3.6).
-- 남은 시간이 runner 의 더한 몫(3.6)보다 짧으면 runner 를 부르지 않고 `Unsent` 로 끝난다.
+- 남은 시간이 runner 의 더한 몫(3.6)과 curl 의 여유를 남기지 않으면 runner 를 부르지 않고 `Unsent` 로 끝난다.
 - curl `--max-time` 은 send 가 시작할 때 남은 시간에서 더한 몫과 작은 여유를 뺀 값이다. 여유는 이름 있는 상수로 둔다. 시간이 다 되면 curl 이 먼저 exit 28 로 끝난다.
 - 자리를 기다린 만큼 runner 의 시간이 curl 보다 짧아질 수 있다. 그때는 shim 이 curl 을 멈춘다. 표지 뒤라서 결과는 같은 `Uncertain` 이다.
-- 요청마다 더한 몫을 남은 시간에서 뗀다. deadline 은 30초보다 짧을 수 없다(`env_config_keeper.ml:802`). 그래도 기기의 연결 timeout 이 26초 이상이면 첫 요청부터 `Unsent` 로 끝난다. 이때 말은 기기의 연결 timeout 이 요청 시간을 남기지 않는다고 밝힌다.
+- 요청마다 더한 몫을 남은 시간에서 뗀다. deadline 은 30초보다 짧을 수 없다(`env_config_keeper.ml:802`).
+- 그래도 기기의 연결 timeout 이 25초 이상이면 deadline 전체가 더한 몫과 여유를 남기지 않는다. 설정 문제라 다시 해도 같다. 그래서 runner 를 부르지 않고 `Unsendable` 로 끝난다. 말은 기기의 연결 timeout 을 줄이라고 한다.
 
 ### 3.4 `Keeper_identity_tools` 가 자격 자리로 transport 를 고른다
 
-- `access_token_for` 를 `connection_for` 로 바꾼다. 순서는 자격 읽기, 갱신, 연결이다. 지금처럼 갱신보다 먼저 연결하지 않는다(`keeper_identity_tools.ml:975-997`).
+- `access_token_for` 를 둘로 나눈다. `presented_for` 는 자격을 읽고, `connect_presented` 는 그 자격으로 연결한다. 도구 호출의 순서는 자격 읽기, 갱신, 연결이다(`keeper_identity_tools.ml:975-997`).
   - `Github_cli` 제공자면 3.1 의 `credential` 을 읽는다.
   - `Host_token t` 면 `transports.mcp_post` 로 `connect ~access_token:t` 한다.
-  - `Endpoint_login e` 면 `transports.endpoint_post e ~hostname` 으로 `connect_authorized_by_transport` 한다.
-- `connection_for` 는 연결과 그 post 를 같이 돌려준다. 연결 뒤의 요청은 모두 그 post 로 보낸다.
+  - `Endpoint_login e` 면 `transports.endpoint_post e` 로 `connect_authorized_by_transport` 한다. hostname 은 `e` 가 든다.
+- `connect_presented` 는 연결과 그 post 를 같이 돌려준다. 연결 뒤의 요청은 모두 그 post 로 보낸다.
   - 지금 받은 `mcp_post` 를 그대로 쓰는 곳은 셋이다. `refresh` 의 `list_tools`(`keeper_identity_tools.ml:315`), `call_tool`(`:1004`), `rediscover_catalog`(`:1013`, 정의 `:411`)다.
-- `run_call_once` 의 `credential` 레코드는 `access_token : string` 을 든다(`:796`). 이것을 `Bearer of string | Endpoint of endpoint` 로 바꾼다.
+- 읽은 자격은 새 타입 `presented`(`Bearer of string | Endpoint of endpoint`)로 든다. `run_call_once` 의 `credential` 레코드(`access_token : string`, `:796`)는 갱신 결과로만 남는다.
   - 갱신(`renew_if_needed`, `:947`)은 `Bearer` 만 거친다. 원격 기기의 로그인은 호스트가 갱신하지 않는다. `Github_cli` 는 지금도 갱신하지 않는다(`:958`).
 - `transports` 에 `endpoint_post` 를 더한다. 운영 값은 3.3 의 모듈로 만들고, 시험은 가짜를 넣는다.
   - `transports` 를 만드는 곳은 운영 `http_transports` 하나와 시험 아홉 곳이다.
-- `refresh` 는 `~mcp_post` 대신 `~transports` 를 받는다. 부르는 곳은 `server_keeper_oauth.ml:304`, `:347`(`refresh_tools`), `:537` 과 시험 하나(`test/test_keeper_identity_tools.ml:1558`)다.
+- `refresh` 는 `~mcp_post` 대신 `~transports` 를 받는다. 지금처럼 갱신하지 않고, 읽은 자격으로 바로 연결한다. 부르는 곳은 `server_keeper_oauth.ml:304`, `:347`(`refresh_tools`), `:537` 과 시험 하나(`test/test_keeper_identity_tools.ml:1558`)다.
 - send 실패의 새 종류를 이렇게 읽는다. 단계(`Session_open`, `Tool_call`)와 상관없이 같다.
   - `Unsendable`: 다시 해도 같다(`recoverable:false`, `Deterministic`). 요청은 나가지 않았다(`Effect_never_began`).
   - `Unsent`: 다시 해 볼 수 있다(`recoverable:true`, `Transient`). 요청은 나가지 않았다(`Effect_never_began`).
@@ -270,7 +276,8 @@ deadline 은 이렇게 지킨다.
 그래서 runner 를 이렇게 바꾼다.
 
 - `runner` 가 `?deadline:Monotonic_deadline.t` 를 받는다. `timeout_sec`, `on_receipt` 처럼 runner 를 만들 때 정한다(`:1555-1556`). 주지 않는 호출은 지금과 같다.
-- 받으면 이 호출의 기다림만 묶는다. `wire_major` 와 `Semaphore.acquire` 를 deadline 까지의 timeout 하나로 감싼다.
+- 받으면 이 호출의 기다림만 묶는다. `wire_major` 와 `Semaphore.acquire` 를 timeout 하나로 감싼다.
+  - timeout 은 deadline 이 아니라 「남은 시간 − 더한 몫」에서 끝난다. 그 뒤에 자리를 얻어도 요청을 시작할 시간이 없기 때문이다.
   - 이 호출이 취소돼도 확인 결과는 적히지 않는다. 취소된 확인은 결과를 내지 않는다(`:145-148`).
   - 이 호출이 확인을 맡아 돌리던 중이면, 취소된 확인은 자식 프로세스를 거두느라 2초까지 더 걸린다(`eio_process_capture.ml:56`, `:213-231`). 그만큼 deadline 을 넘겨 돌아올 수 있다. 요청은 그래도 시작하지 않는다.
 - frame 은 자리를 잡은 뒤에 만든다. 지금은 자리를 잡기 전에 만든다(`:1626-1638`). frame 이 payload 시간(`timeout_sec`)을 싣기 때문이다.
@@ -312,7 +319,7 @@ deadline 은 이렇게 지킨다.
      - argv 에 토큰이 없다. stdin 설정에 호스트가 만든 헤더와 본문이 있고, `Authorization` 은 없다.
      - 3.3 의 갈래마다 send 결과와 말이 맞다. 표지 없이 `Transport_unavailable` 로 끝나면 `Uncertain` 이다. 표지 앞에 출력이 있으면 `Uncertain`, `Request_not_sent` 는 `Unsendable`, `Request_withheld_at_deadline` 은 `Unsent` 다.
      - 표지 뒤 응답을 나눠 세션 id 를 읽는다.
-     - 응답이 상한을 넘으면 `Uncertain` 으로 끝난다. `Content-Length` 보다 짧은 응답도 `Uncertain` 이다.
+     - 응답이 상한을 넘으면 `Uncertain` 으로 끝난다. 끝 줄이 없는 응답도 `Uncertain` 이다.
      - 남은 시간이 더한 몫보다 짧으면 runner 를 부르지 않는다.
    - 도구 시험
      - `Unsendable` 은 다시 할 수 없는 실패, `Unsent` 는 다시 할 수 있는 실패가 된다. 둘 다 「요청이 나가지 않았다」를 남긴다.

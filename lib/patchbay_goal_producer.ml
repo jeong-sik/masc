@@ -406,7 +406,7 @@ let note ~path ~now reason =
    row ([before]) and says why. *)
 let ring ~config ~now ~path ~on_disk ~before next (signal : Source.signal) =
   if_unmoved ~path ~on_disk (fun current ->
-      match Patchbay_runtime.emit_trigger ~config ~now (envelope_of signal) with
+      match Patchbay_runtime.emit_goal_row ~config ~now (envelope_of signal) with
       | Ok effects ->
           let* () = unusable (save path next) in
           Ok (Ok effects)
@@ -442,6 +442,12 @@ let remember goals goal_id = function
   | Source.Remember memory -> StringMap.add goal_id memory goals
 
 let catch_up ~(config : Workspace.config) ?now () =
+  (* The engine already owns these effects. Recovery is independent of new
+     ledger rows or enabled patches. A malformed state still goes through
+     the row-specific refusal path when this pass reaches a row that rings. *)
+  (match Patchbay_runtime.retry_pending_deliveries ~config with
+   | Ok () -> ()
+   | Error error -> warn "pending delivery recovery: %s" (Patchbay_runtime.emit_error_to_string error));
   let now = match now with Some now -> now | None -> Time_compat.now () in
   let path = file_path config in
   let window = Source.ledger_window ~path:(Goal_store.goal_events_path config) in

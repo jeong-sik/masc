@@ -4,7 +4,7 @@
     It reads [goal_events.jsonl] from where it stopped
     ({!Patchbay_goal_source.read}), and hands each row that rings to the
     engine as a {!Patchbay_producer.Goal_recorded} event through
-    {!Patchbay_runtime.emit_trigger}. Then [goal:<id>.out.*] and
+    {!Patchbay_runtime.emit_goal_row}. Then [goal:<id>.out.*] and
     [domain:goals.out.*] jacks ring.
 
     What it has read lives in its own file,
@@ -79,9 +79,10 @@ val catch_up :
     reaches the end of the ledger clears what the file held, writing once if
     it held something.
 
-    A server that stops between the engine's save and the file's save reads
-    the row again too. The engine's Sample & Hold then sees the Goal revision
-    it already holds on each cable and does not wake the Keeper again. *)
+    A server that stops between the engine's save and the producer's save
+    reads that same event again. The engine retained the exact envelope and
+    the delivery obligations it created. Each pass also offers outstanding
+    requests to their receivers, even when the ledger has no new row. *)
 
 (** Why the producer does not read on, as its file says. *)
 type stopped =

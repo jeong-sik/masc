@@ -1028,7 +1028,9 @@ let test_on_keeper_idle_drains_group_inbox () =
   let state_path = Patchbay_runtime.state_file_path ~config_root in
   write_raw state_path
     {|{
-        "version": 2,
+        "version": 3,
+        "last_goal_event": null,
+        "pending_deliveries": [],
         "next_seq": 2,
         "join_arrivals": [],
         "sample_hold_digests": [],
@@ -1853,7 +1855,9 @@ let test_boot_nonce_event_ids_and_group_all_idle () =
   let state_path = Patchbay_runtime.state_file_path ~config_root in
   write_raw state_path
     {|{
-        "version": 2,
+        "version": 3,
+        "last_goal_event": null,
+        "pending_deliveries": [],
         "next_seq": 2,
         "join_arrivals": [],
         "sample_hold_digests": [],

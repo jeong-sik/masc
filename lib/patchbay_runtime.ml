@@ -651,10 +651,7 @@ let enqueue_keeper_wake ~(config : Workspace.config) ~now ~due_at ~keeper_name
     (receipt : Patchbay_engine.wake_receipt) =
   let { Patchbay_engine.ref_patch_id = patch_id; ref_cable_id = cable_id } = receipt.primary in
   match build_wake_payload ~keeper_name receipt with
-  | Error detail ->
-      Log.Keeper.warn
-        "patchbay_runtime: invalid wake payload keeper=%s patch=%s cable=%s: %s"
-        keeper_name patch_id cable_id detail
+  | Error detail -> Error detail
   | Ok payload -> (
       let actor : Schedule_domain.actor =
         {
@@ -679,41 +676,19 @@ let enqueue_keeper_wake ~(config : Workspace.config) ~now ~due_at ~keeper_name
       match
         Keeper_schedule_creation_admission.run config ~keeper_name create_fn
       with
-      | Ok (_ : Schedule_domain.schedule_request) -> ()
-      | Error ((Schedule_service.Store_error store_err) as err) -> (
-          match store_err with
-          | Schedule_store.Schedule_already_exists -> ()
-          | Schedule_store.Schedule_not_found
-          | Schedule_store.Not_schedule_owner _
-          | Schedule_store.Invalid_initial_status _
-          | Schedule_store.Transition_refused _
-          | Schedule_store.Changed_due_already_past _
-          | Schedule_store.Interval_below_runner_tick _
-          | Schedule_store.Expiry_before_reachable_due _
-          | Schedule_store.Running_wake_absent _
-          | Schedule_store.Running_wake_settled _
-          | Schedule_store.Schedule_not_due_candidate
-          | Schedule_store.Running_attempt_superseded _
-          | Schedule_store.Running_attempt_unavailable _
-          | Schedule_store.Stale_instance _
-          | Schedule_store.Queued_wake_withdrawal_failed _
-          | Schedule_store.Persistence_failed _
-          | Schedule_store.Primary_ledger_unavailable _
-          | Schedule_store.Corrupt_ledger _ ->
-              Log.Keeper.warn
-                "patchbay_runtime: wake schedule failed keeper=%s patch=%s \
-                 cable=%s schedule_id=%s: %s"
-                keeper_name patch_id cable_id schedule_id
-                (Schedule_service.service_error_to_string err))
-      | Error
-          (( Schedule_service.Invalid_request _
-           | Schedule_service.Creation_rejected _
-           | Schedule_service.Due_already_past _ ) as err) ->
-          Log.Keeper.warn
-            "patchbay_runtime: wake schedule failed keeper=%s patch=%s \
-             cable=%s schedule_id=%s: %s"
-            keeper_name patch_id cable_id schedule_id
-            (Schedule_service.service_error_to_string err))
+      | Ok (_ : Schedule_domain.schedule_request) -> Ok ()
+      | Error (Schedule_service.Store_error Schedule_store.Schedule_already_exists) ->
+          (match Schedule_store.read_state_observed config with
+           | Ok (state, Schedule_store.Primary_ledger) ->
+               (match Schedule_store.find_schedule state ~schedule_id with
+                | Some row when row.requested_by = actor && row.payload = payload && Float.equal row.due_at due_at ->
+                    Ok ()
+                | Some _ -> Error ("another schedule occupies " ^ schedule_id)
+                | None -> Error ("the schedule disappeared: " ^ schedule_id))
+           | Ok (_, (Schedule_store.Uninitialized | Schedule_store.Recovery_mirror _)) ->
+               Error ("the primary schedule receipt is unavailable: " ^ schedule_id)
+           | Error detail -> Error (Schedule_store.read_error_to_string detail))
+      | Error err -> Error (Schedule_service.service_error_to_string err))
 
 let carry_entry_matches ~cable_id ~event_id entry =
   match json_assoc_opt entry with
@@ -770,12 +745,6 @@ let persist_carry_receipt ~config_root ~now ~keeper_name
           match read_carry_items ~path with
           | Error _ as err -> err
           | Ok existing ->
-              if
-                List.exists
-                  (carry_entry_matches ~cable_id ~event_id:envelope.event_id)
-                  existing
-              then Ok ()
-              else
                 let entry : Yojson.Safe.t =
                   `Assoc
                     [ ("cable_id", `String cable_id)
@@ -800,7 +769,14 @@ let persist_carry_receipt ~config_root ~now ~keeper_name
                       , if Float.is_finite now then `Float now else `Null )
                     ]
                 in
-                save_carry_items ~path ~keeper_name (existing @ [ entry ]))
+                match List.find_opt (carry_entry_matches ~cable_id ~event_id:envelope.event_id) existing with
+                | None -> save_carry_items ~path ~keeper_name (existing @ [ entry ])
+                | Some prior ->
+                    (match json_assoc_opt prior, json_assoc_opt entry with
+                     | Some stored, Some expected when List.for_all (fun (field, value) ->
+                           String.equal field "recorded_at" || List.assoc_opt field stored = Some value) expected -> Ok ()
+                     | Some _, Some _ | None, _ | _, None ->
+                         Error ("the stored carry receipt has different contents: " ^ envelope.event_id)))
 
 let carry_field_string entry name =
   match json_assoc_opt entry with
@@ -1047,22 +1023,16 @@ let execute_effect ~(config : Workspace.config) ~config_root ~now
   | Patchbay_engine.Wake_keeper wake -> (
       let keeper_name = wake.keeper_name in
       let receipt = Patchbay_engine.receipt_of_wake wake in
-      match wake.wake with
-      | Patchbay_first_class.Wake_now ->
-          enqueue_keeper_wake ~config ~now ~due_at:now ~keeper_name receipt
-      | Patchbay_first_class.Wake_at_tick ->
-          enqueue_keeper_wake ~config ~now
-            ~due_at:(Keeper_keepalive_signal.next_turn_tick ~now ~keeper_name)
-            ~keeper_name receipt
-      | Patchbay_first_class.Wake_carry -> (
-          match
-            persist_carry_receipt ~config_root ~now ~keeper_name receipt
-          with
-          | Ok () -> ()
-          | Error detail ->
-              Log.Keeper.warn
-                "patchbay_runtime: carry receipt failed keeper=%s cable=%s: %s"
-                keeper_name wake.cable_id detail))
+      let result =
+        match wake.wake with
+        | Patchbay_first_class.Wake_now -> enqueue_keeper_wake ~config ~now ~due_at:now ~keeper_name receipt
+        | Patchbay_first_class.Wake_at_tick ->
+            enqueue_keeper_wake ~config ~now ~due_at:(Keeper_keepalive_signal.next_turn_tick ~now ~keeper_name) ~keeper_name receipt
+        | Patchbay_first_class.Wake_carry -> persist_carry_receipt ~config_root ~now ~keeper_name receipt
+      in
+      match result with
+      | Ok () -> ()
+      | Error detail -> Log.Keeper.warn "patchbay_runtime: Keeper delivery failed keeper=%s cable=%s: %s" keeper_name wake.cable_id detail)
   | Patchbay_engine.Enqueued_group_inbox item ->
       Log.Keeper.debug
         "patchbay_runtime: enqueued group inbox group=%s item=%s cable=%s"
@@ -1082,7 +1052,7 @@ let execute_effect ~(config : Workspace.config) ~config_root ~now
         (Patchbay_first_class.slug_to_string group_id)
         cable_id required eligible
   | Patchbay_engine.Trigger_addon_refresh
-      { run_id; installation_id; envelope = _; cable_id } ->
+      { patch_id = _; run_id; installation_id; envelope = _; cable_id } ->
       trigger_addon_refresh ~config ~run_id ~installation_id ~cable_id
   | Patchbay_engine.Trigger_addon_act
       { patch_id
@@ -1124,6 +1094,114 @@ let execute_effect ~(config : Workspace.config) ~config_root ~now
         (Patchbay_first_class.slug_to_string preset)
         subject_key revision_digest
 
+let due_for ~now (wake : Patchbay_engine.keeper_wake) =
+  match wake.wake with
+  | Patchbay_first_class.Wake_now -> Some now
+  | Wake_at_tick -> Some (Keeper_keepalive_signal.next_turn_tick ~now ~keeper_name:wake.keeper_name)
+  | Wake_carry -> None
+
+(* Each transition rereads the current state under its lock. Other cables can
+   route while an external receiver is taking custody of this delivery. *)
+let change_delivery ~config_root f =
+  let open Result.Syntax in
+  with_state_lock ~config_root (fun () ->
+      let* state = load_state_unlocked ~config_root in
+      let next, value = f state in
+      if next == state then Ok value else
+      let+ () = save_state_unlocked ~config_root (Patchbay_engine.state_to_yojson next) in value)
+
+let set_delivery ~config_root id status =
+  change_delivery ~config_root (fun st ->
+      match Patchbay_engine.find_delivery st id with
+      | None -> st, ()
+      | Some row when Some row.status = status -> st, ()
+      | Some _ -> Patchbay_engine.settle_delivery st ~id status, ())
+
+let refresh_instances ~config ~run_id ~installation_id =
+  let open Result.Syntax in
+  let* snap =
+    Lane_addon_runtime.dispatch ~caller:"patchbay_runtime"
+      ~access:Lane_addon_sources.Operator_configuration ~config
+      ~operation:Lane_addon_runtime.Inspect (`Assoc [])
+    |> Result.map_error Lane_addon_runtime.error_to_string
+  in
+  Patchbay_addon_chain.resolve_live_instances ~run_id ~installation_id snap
+
+let receive_fusion ~config (item : Patchbay_engine.pending_delivery) ~preset ~revision_digest =
+  let open Result.Syntax in
+  let patch_id = item.primary.ref_patch_id and cable_id = item.primary.ref_cable_id in
+  let preset_slug = Patchbay_first_class.slug_to_string preset in
+  let subject_key = item.event.subject_key in
+  let* request_id = Patchbay_fusion_receipt.make_request_id ~patch_id ~cable_id ~preset_slug
+      ~subject_key ~input_revision_digest:revision_digest in
+  let* receipt = Patchbay_fusion_receipt.read_receipt ~masc_dir:(Workspace.masc_dir config) ~request_id in
+  match receipt with
+  | Some r when String.equal r.patch_id patch_id && String.equal r.cable_id cable_id
+                && String.equal r.preset_slug preset_slug && String.equal r.subject_key subject_key
+                && String.equal r.input_revision_digest revision_digest ->
+      (match r.phase with
+       | Patchbay_fusion_receipt.Terminal_pending_emit _ | Emitted _ -> Ok None
+       | Dispatched -> Ok (Some (Patchbay_engine.Awaiting_receipt ("Fusion outcome is unconfirmed: " ^ request_id))))
+  | Some _ -> Error ("Fusion receipt conflicts with delivery " ^ request_id)
+  | None -> Ok (Some (Patchbay_engine.Awaiting_receipt ("Fusion has no dispatch receipt: " ^ request_id)))
+
+let rec offer_delivery ~config ~config_root ~emit id =
+  let open Result.Syntax in
+  let module E = Patchbay_engine in
+  let* selected = change_delivery ~config_root (fun st ->
+      match E.find_delivery st id with
+      | Some ({ target = E.Addon_observation _; status = E.Ready | E.Receiver_refused _; _ } as item) ->
+          (* The current Observe entrypoint acknowledges only an in-memory
+             wake. Commit the unresolved attempt before calling it. *)
+          let pending = E.Awaiting_receipt "Add-on Observe has no durable request receipt" in
+          E.settle_delivery st ~id (Some pending), Some (item, true)
+      | Some item -> st, Some (item, false)
+      | None -> st, None)
+  in
+  let finish = set_delivery ~config_root id in
+  let accept = function Ok () -> finish None | Error why -> finish (Some (E.Receiver_refused why)) in
+  match selected with
+  | None -> Ok ()
+  | Some (item, observe) ->
+      let patch_id = item.primary.ref_patch_id and cable_id = item.primary.ref_cable_id in
+      match item.target with
+      | E.Keeper { name; wake; also_via; due_at } ->
+          let receipt = { E.primary = item.primary; also_via; event = item.event } in
+          (match wake, due_at with
+           | Patchbay_first_class.Wake_carry, None ->
+               accept (persist_carry_receipt ~config_root ~now:item.planned_at ~keeper_name:name receipt)
+           | (Wake_now | Wake_at_tick), Some due_at ->
+               accept (enqueue_keeper_wake ~config ~now:item.planned_at ~due_at ~keeper_name:name receipt)
+           | (Wake_carry | Wake_now | Wake_at_tick), _ -> Error (refused State_malformed "Keeper delivery timing disagrees with its wake"))
+      | E.Addon_refresh { run_id; installation_id } ->
+          (match refresh_instances ~config ~run_id ~installation_id with
+           | Error reason -> accept (Error reason)
+           | Ok [] -> accept (Error "Add-on refresh has no live instance")
+           | Ok ids ->
+               let* rows = change_delivery ~config_root (fun st -> E.bind_refresh_instances st ~id ids) in
+               offer_deliveries ~config ~config_root ~emit rows)
+      | E.Addon_observation { instance_id; run_id = _; installation_id = _ } ->
+          if not observe then Ok ()
+          else
+            (match Lane_addon_runtime.dispatch ~caller:"patchbay_runtime" ~access:Lane_addon_sources.Operator_configuration
+                     ~config ~operation:Lane_addon_runtime.Observe (`Assoc [ "instance_id", `String instance_id ]) with
+             | Ok _ -> Ok ()
+             | Error (Lane_addon_runtime.Request_rejected _ as err) ->
+                 accept (Error (Lane_addon_runtime.error_to_string err))
+             | Error err -> finish (Some (E.Awaiting_receipt (Lane_addon_runtime.error_to_string err))))
+      | E.Addon_act { authority = E.Operator_declared; run_id; installation_id; action_id; request_id; revision_digest } ->
+          accept (Patchbay_addon_host.accept_act ~config ~emit
+             { Patchbay_addon_driver.patch_id; cable_id; run_id; installation_id; action_id; request_id;
+               subject_key = item.event.subject_key; input_revision_digest = revision_digest;
+               source_event_id = item.event.event_id; refs = item.event.refs })
+      | E.Fusion { authority = E.Operator_declared; preset; revision_digest } ->
+          (match receive_fusion ~config item ~preset ~revision_digest with
+           | Ok status -> finish status | Error reason -> accept (Error reason))
+
+and offer_deliveries ~config ~config_root ~emit rows =
+  List.fold_left (fun result (item : Patchbay_engine.pending_delivery) ->
+      Result.bind result (fun () -> offer_delivery ~config ~config_root ~emit item.id)) (Ok ()) rows
+
 (* ------------------------------------------------------------------------- *)
 (* Public routing entrypoints                                                *)
 (* ------------------------------------------------------------------------- *)
@@ -1137,7 +1215,7 @@ type subject_owner =
       (** The performer the event itself names: a Task move's, as the move
           committed it. [None] when it names none. *)
 
-let rec route_trigger ~(config : Workspace.config) ?now ~subject_owner
+let rec route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false) ~subject_owner
     (envelope : Patchbay_signal.trigger_envelope) :
     (Patchbay_engine.dispatched_effect list, emit_error) result =
   let config_root = config_root_of config in
@@ -1174,41 +1252,37 @@ let rec route_trigger ~(config : Workspace.config) ?now ~subject_owner
                  else StringMap.empty)
       in
       let eval_gate = make_eval_gate ~rosters ~goals ~approvals_clear in
+      let module E = Patchbay_engine in
+      let durable = from_goal_ledger in
       let step_res =
+        let open Result.Syntax in
         with_state_lock ~config_root (fun () ->
-            match load_state_unlocked ~config_root with
-            | Error _ as err -> err
-            | Ok prev_state ->
-                let prev_wire =
-                  Yojson.Safe.to_string
-                    (Patchbay_engine.state_to_yojson prev_state)
+            let* prior = load_state_unlocked ~config_root in
+            match (if durable then E.goal_replay prior envelope else E.New_event) with
+            | E.Identity_conflict ->
+                Error (refused State_malformed ("a different Goal event holds ID " ^ envelope.event_id))
+            | E.Already_routed -> Ok ([], [], false)
+            | E.New_event ->
+                let routed, effects = E.step_trigger ~patches:enabled_patches ~eval_gate ~rosters
+                    ~owner_of_subject ~now_unix:now prior envelope in
+                let next, deliveries =
+                  if durable then
+                    E.stage_deliveries ~goal_event:envelope ~now ~due_for:(due_for ~now) routed effects
+                  else routed, []
                 in
-                let next_state, effects =
-                  Patchbay_engine.step_trigger ~patches:enabled_patches
-                    ~eval_gate ~rosters ~owner_of_subject ~now_unix:now
-                    prev_state envelope
-                in
-                let next_json = Patchbay_engine.state_to_yojson next_state in
-                let changed =
-                  not
-                    (String.equal prev_wire (Yojson.Safe.to_string next_json))
-                in
-                if changed then
-                  Result.map
-                    (fun () -> (effects, true))
-                    (save_state_unlocked ~config_root next_json)
-                else Ok (effects, false))
+                let json = E.state_to_yojson next in
+                if json = E.state_to_yojson prior then Ok (effects, deliveries, false)
+                else let+ () = save_state_unlocked ~config_root json in effects, deliveries, true)
       in
-      match step_res with
-      | Error _ as err -> err
-      | Ok (effects, changed) ->
-          List.iter
-            (execute_effect ~config ~config_root ~now
-               ~emit:(emit_for_addon_host ~config))
-            effects;
-          if changed || effects <> [] then
-            broadcast_patchbay_updated ~effect_count:(List.length effects);
-          Ok effects)
+      let open Result.Syntax in
+      let* effects, deliveries, changed = step_res in
+      let emit = emit_for_addon_host ~config in
+      let* () =
+        if durable then offer_deliveries ~config ~config_root ~emit deliveries
+        else (List.iter (execute_effect ~config ~config_root ~now ~emit) effects; Ok ())
+      in
+      if changed || effects <> [] then broadcast_patchbay_updated ~effect_count:(List.length effects);
+      Ok effects)
 
 (* What an add-on act publishes when it completes. It starts a routing pass of
    its own, taken after the pass that dispatched the act has released the
@@ -1218,6 +1292,15 @@ and emit_for_addon_host ~config envelope =
     ~ok:(fun (_ : Patchbay_engine.dispatched_effect list) -> Ok ())
     ~error:(fun error -> Error (emit_error_to_string error))
     (route_trigger ~config ~subject_owner:Owner_in_backlog envelope)
+
+let retry_pending_deliveries ~config =
+  let open Result.Syntax in
+  let config_root = config_root_of config in
+  let* snapshot = load_state_unlocked ~config_root in
+  offer_deliveries ~config ~config_root ~emit:(emit_for_addon_host ~config) (Patchbay_engine.pending_deliveries snapshot)
+
+let emit_goal_row ~config ~now envelope =
+  route_trigger ~config ~now ~from_goal_ledger:true ~subject_owner:Owner_in_backlog envelope
 
 let emit_trigger ~config ?now envelope =
   route_trigger ~config ?now ~subject_owner:Owner_in_backlog envelope
@@ -1284,12 +1367,10 @@ let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
                     match effect_opt with
                     | None -> Ok (None, inbox_empty)
                     | Some eff ->
-                        let next_json =
-                          Patchbay_engine.state_to_yojson next_state
-                        in
-                        Result.map
-                          (fun () -> (Some eff, inbox_empty))
-                          (save_state_unlocked ~config_root next_json)))
+                        let staged, deliveries = Patchbay_engine.stage_deliveries ~now ~due_for:(due_for ~now)
+                            next_state [ eff ] in
+                        Result.map (fun () -> Some deliveries, inbox_empty)
+                          (save_state_unlocked ~config_root (Patchbay_engine.state_to_yojson staged))))
           in
           match drain_res with
           | Ok (None, inbox_empty) ->
@@ -1307,10 +1388,10 @@ let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
                        })
                 in
                 emit_best_effort ~label:"group_all_idle" ~config ~now envelope
-          | Ok (Some eff, _) ->
-              execute_effect ~config ~config_root ~now
-                ~emit:(emit_for_addon_host ~config) eff;
-              broadcast_patchbay_updated ~effect_count:1
+          | Ok (Some deliveries, _) ->
+              (match offer_deliveries ~config ~config_root ~emit:(emit_for_addon_host ~config) deliveries with
+               | Ok () -> broadcast_patchbay_updated ~effect_count:1
+               | Error error -> Log.Keeper.warn "patchbay_runtime: group delivery remains pending: %s" (emit_error_to_string error))
           | Error error ->
               Log.Keeper.warn
                 "patchbay_runtime: on_keeper_idle failed keeper=%s: %s"

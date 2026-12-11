@@ -2805,6 +2805,8 @@ wake = "now"
     `Assoc
       [
         ("version", `Int Patchbay_engine.state_version);
+        ("last_goal_event", `Null);
+        ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
         ("join_arrivals", `List []);
         ( "sample_hold_digests",
@@ -2838,6 +2840,8 @@ wake = "now"
     `Assoc
       [
         ("version", `Int Patchbay_engine.state_version);
+        ("last_goal_event", `Null);
+        ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
         ("join_arrivals", `List []);
         ("sample_hold_digests", `List []);
@@ -3482,6 +3486,8 @@ wake = "now"
     `Assoc
       [
         ("version", `Int Patchbay_engine.state_version);
+        ("last_goal_event", `Null);
+        ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
         ("join_arrivals", `List []);
         ("sample_hold_digests", `List []);
@@ -3498,6 +3504,8 @@ wake = "now"
     `Assoc
       [
         ("version", `Int Patchbay_engine.state_version);
+        ("last_goal_event", `Null);
+        ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
         ("join_arrivals", `List []);
         ("sample_hold_digests", `List []);
@@ -3665,6 +3673,8 @@ wake = "now"
     `Assoc
       [
         ("version", `Int Patchbay_engine.state_version);
+        ("last_goal_event", `Null);
+        ("pending_deliveries", `List []);
         ("next_seq", `Int 2);
         ("join_arrivals", `List []);
         ("sample_hold_digests", `List []);

@@ -68,6 +68,7 @@ type dispatched_effect =
       cable_id : string;
     }
   | Trigger_addon_refresh of {
+      patch_id : string;
       run_id : string;
       installation_id : string;
       envelope : Patchbay_signal.trigger_envelope;
@@ -99,6 +100,45 @@ type dispatched_effect =
     }
 
 type state
+
+type delivery_target =
+  | Keeper of { name : string; wake : Patchbay_first_class.wake_mode; also_via : cable_ref list; due_at : float option }
+  | Addon_refresh of { run_id : string; installation_id : string }
+  | Addon_observation of { run_id : string; installation_id : string; instance_id : string }
+  | Addon_act of {
+      authority : act_authority; run_id : string; installation_id : string;
+      action_id : string; request_id : string; revision_digest : string;
+    }
+  | Fusion of { authority : act_authority; preset : Patchbay_first_class.slug; revision_digest : string }
+
+type delivery_status = Ready | Receiver_refused of string | Awaiting_receipt of string
+
+type pending_delivery = private {
+  id : int;
+  planned_at : float;
+  primary : cable_ref;
+  event : Patchbay_signal.trigger_envelope;
+  target : delivery_target;
+  status : delivery_status;
+}
+
+type goal_replay = New_event | Already_routed | Identity_conflict
+
+val goal_replay : state -> Patchbay_signal.trigger_envelope -> goal_replay
+val stage_deliveries :
+  ?goal_event:Patchbay_signal.trigger_envelope -> now:float ->
+  due_for:(keeper_wake -> float option) ->
+  state -> dispatched_effect list -> state * pending_delivery list
+(** Allocate an identity and freeze the recipient and timing of each external
+    delivery. Engine-local effects already belong to the same state write. *)
+val pending_deliveries : state -> pending_delivery list
+val find_delivery : state -> int -> pending_delivery option
+val settle_delivery : state -> id:int -> delivery_status option -> state
+(** [None] acknowledges custody by the receiver. *)
+
+val bind_refresh_instances : state -> id:int -> string list -> state * pending_delivery list
+(** Replace one refresh discovery with a separate durable request for every
+    selected live instance. Repeating the bind does not change its result. *)
 
 val empty_state : state
 

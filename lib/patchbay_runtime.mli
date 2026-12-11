@@ -90,6 +90,16 @@ val emit_trigger :
     corrupt / unreadable or cannot be persisted atomically, without overwriting
     the file. *)
 
+val retry_pending_deliveries : config:Workspace.config -> (unit, emit_error) result
+(** Offer durable routing obligations to their receiver outside the engine
+    lock. A recorded but unconfirmed action is reconciled by identity. *)
+
+val emit_goal_row :
+  config:Workspace.config -> now:float -> Patchbay_signal.trigger_envelope ->
+  (Patchbay_engine.dispatched_effect list, emit_error) result
+(** The sequential Goal ledger producer's entrypoint. The last routed row and
+    its pending deliveries commit together before its separate cursor is acknowledged. *)
+
 val on_keeper_idle :
   config:Workspace.config -> ?now:float -> keeper_name:string -> unit -> unit
 (** Drain at most one eligible pending work-stealing inbox item for

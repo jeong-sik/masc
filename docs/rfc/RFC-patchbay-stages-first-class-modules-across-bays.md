@@ -465,8 +465,8 @@ cursor:
 - cursor 와 Goal 마다 기억하는 것(고리 밖 주체가 낸 마지막 단계 행, 마지막 검토의 기준 리비전과 결과)은 Goal 생산자가 자기 파일에 둔다. 엔진 상태에는 넣지 않는다. 엔진은 Goal 을 몰라도 된다.
   - `completed`·`dropped` 로 간 Goal 은 파일에서 지운다. 다시 열리면 사람이 연 행이 새 바깥 행이 되고, Keeper 가 연 Goal 은 기억 없이 시작한다. 그래서 파일은 끝난 Goal 로 자라지 않는다.
   - 생산자는 엔진이 사건을 처리하고 상태를 저장한 뒤에 cursor 를 쓴다.
-  - 두 쓰기 사이에 서버가 죽으면 그 행을 다시 읽는다. 그 행을 들은 케이블마다 엔진은 그 행의 revision 을 이미 잡고 있어서(Held_same) Keeper 를 다시 깨우지 않는다.
-  - 반대쪽 창은 남는다. 엔진이 상태를 저장한 뒤 깨움을 실행하기 전에 서버가 죽으면 그 깨움은 사라진다. 다시 읽어도 Held_same 이라 다시 가지 않는다. 엔진 v3 도 이 창을 둔다(§7.13).
+  - 엔진은 마지막으로 받은 원장 봉투와 각 수신자에게 넘길 효과를 라우팅 상태와 함께 저장한다. 두 쓰기 사이에 서버가 죽으면 생산자가 같은 행을 다시 읽고, 엔진은 그 사건에 이미 정한 수신자와 내용을 사용한다.
+  - 수신자가 요청을 영속적으로 접수하면 해당 효과를 지운다. 거절이나 결과를 확인할 수 없는 요청은 엔진에 남는다. 서버가 다시 뜨거나 생산자가 다음 정비를 할 때 새 원장 행이 없어도 재처리한다.
 - 읽을 때 그 위치 바로 앞 줄의 `sha256` 을 맞춰 본다. 다르거나 cursor 가 파일 끝을 넘으면, 누가 원장을 손으로 바꾸거나 자른 것이다.
   - 이때 생산자는 로그를 한 번 남기고 cursor 를 그때 파일 끝으로 옮긴 뒤 계속한다. Goal 잭은 멈추지 않는다.
   - 처음부터 다시 읽지 않는다. 옛 사건이 한꺼번에 깨움으로 쏟아진다.
@@ -773,21 +773,13 @@ cursor:
 
 ### 7.8 엔진 상태 v3
 
-- `patchbay-state.json` 은 v3 이다.
-- 더하는 칸:
-  - Keeper 진척과, `(Keeper, 종류, ref id)` 마다 마지막 내용 digest(§7.5).
-  - Sample & Hold 항목마다 「막혔다고 이미 알렸다」 표시([RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) §6.2).
-  - Sample & Hold 항목마다 아직 턴으로 돌지 않은 깨우기 표시(같은 §6.2). 열쇠는 저장 값과 같은 `(patch_id, cable_id, subject_key)` 다. 지우는 때는 §7.14 에 있다.
-  - 라우팅이 만들고 아직 보내지 않은 효과. 엔진 상태와 같은 쓰기로 저장하고, 보낸 뒤 지운다. 그래서 저장한 뒤 죽어도 깨우기를 잃지 않는다.
-- Goal 원장 cursor 와 Goal 마다 기억하는 것(고리 밖 주체가 낸 마지막 단계 행, 마지막 검토 결과)은 엔진 상태에 두지 않는다. Goal 생산자의 파일에 둔다(§7.3).
-- 지우는 칸: `turn_feedback_digests`.
-- v2 파일은 읽지 않고 오류로 거절한다(hard cut). changelog 에 Fresh state required 로 적는다.
-- v2 와 같이 버리는 것: 대기 중인 `group_inboxes` 와 반쯤 찬 `join_arrivals` 도 사라진다. carry 영수증 파일(`<config_root>/patchbay-carry/`)은 §7.7 뒤로 읽지 않는다.
-- validate-stores 가 `patchbay-state.json` 을 검사하기 시작한다. 지금은 보지 않는다(`bin/deployment_preflight_helper.ml` `validate_stores`).
-- v2 파일을 둔 채 새 빌드를 띄우면 이렇게 보인다.
-  - 서버는 뜬다. 사건마다 `patchbay_runtime: <label> emit_trigger failed` 경고가 남고, 케이블은 울리지 않는다(`lib/patchbay_runtime.ml:878-883`).
-  - 랙에는 `Query.patchbay.stateError` 로 보인다.
-  - `<config_root>/patchbay-state.json` 을 지우면 빈 v3 상태에서 시작한다.
+전달할 때 `patchbay-state.json`에 라우팅 상태와 전달 의무를 함께 저장한다.
+
+- `last_goal_event`는 순서대로 읽는 Goal 생산자가 마지막으로 보낸 봉투다. 바이트 cursor와 Goal별 기억은 생산자 파일에 둔다(§7.3).
+- `pending_deliveries`는 수신자에게 아직 인계하지 못한 요청이다. 각각 기존 `next_seq`에서 부여한 순번, 최초 시각, 케이블과 봉투, 대상, 접수 상태를 갖는다. Keeper는 당시 선택된 이름·모드·예약 시각과 다른 경유 케이블을 갖는다. Add-on refresh는 확인된 각 instance에 요청 하나를 남긴다.
+- Keeper 예약/다음 턴 영수증과 Add-on action 영수증은 원래 요청의 신원으로 다시 확인한다. 요청 한 건의 영속 접수 사실을 알 수 없으면 그 대상과 이유를 남긴다. Fusion 호스트의 확정 영수증이 생기면 같은 사건을 재처리한다.
+- Join, 그룹 대기열·커서, 케이블 활동과 digest는 같은 상태 쓰기에 들어간다. 읽기는 필드 구성 전체를 검증한다. v2 및 필수 전달 필드가 없는 별도 v3 레이아웃을 거절한다.
+- 기존 설치에서 구 상태는 그대로 두고 읽기 오류를 노출한다. 새 상태가 필요한 설치는 운영자가 기존의 대기 중인 작업을 보존할 범위를 정한 뒤 전환한다.
 
 ### 7.9 서버가 내는 패치 템플릿
 
@@ -856,7 +848,6 @@ Goal 생명주기는 옮기지 않는다. 기준 검토, 검증자 시작·재�
 - 포트별 `produced_ref_kinds` 가 실제보다 넓다. 도구 사건과 `turn_closed` 는 ref 를 싣지 않는데 모든 kind 를 낸다고 적혀 있다.
 - Pause·Resume·Block·Unblock 에 적은 메모는 `last_review_note` 를 덮는다(`lib/workspace_goals.ml:1214-1217`). 거절 → 메모 있는 Pause → Resume 이면 Goal 블록은 메모를 보이고 거절 이유는 사라진다. 판정은 검증 원장에 남는다.
 - Goal 블록의 그 줄에는 판정 결과 낱말, 시각, 기준 리비전이 없다(`config/prompts/keeper.md:157-158`). Drop 이유와 Pause·Reopen 메모도 같은 줄을 쓴다.
-- Goal 생산자가 넘긴 행으로 엔진이 상태를 저장한 뒤, 깨움을 실행하기 전에 서버가 죽으면 그 깨움은 사라진다. 그 행을 다시 읽어도 엔진이 같은 revision 을 잡고 있어 다시 깨우지 않는다(§7.3). 엔진 v3(E1)도 이 창을 둔다(2026-12-09 결정). 막으려면 보내지 않은 효과를 상태와 같은 쓰기로 저장해야 한다.
 
 ### 7.14 증명
 

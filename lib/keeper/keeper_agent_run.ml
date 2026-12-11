@@ -401,6 +401,7 @@ let finalize_turn_surface ~response_text ~stop_reason terminal_effect_state =
            whose settled conversation must still be retained for resumption. *)
         Keeper_turn_outcome.Continuation_checkpoint
       | Keeper_turn_outcome.Visible_reply | Keeper_turn_outcome.No_visible_reply
+      | Keeper_turn_outcome.Input_restart
       | Keeper_turn_outcome.Terminal_effect_settled
       | Keeper_turn_outcome.Awaiting_gate_approval ->
         Keeper_turn_outcome.Terminal_effect_settled
@@ -2662,7 +2663,8 @@ let run_turn
           Some { Keeper_reply_capture.turn_ref; availability }
         | Ok { turn_outcome =
                  (Terminal_effect_settled | Continuation_checkpoint
-                 | Awaiting_gate_approval | No_visible_reply); _ }
+                 | Input_restart | Awaiting_gate_approval
+                 | No_visible_reply); _ }
         | Error _ -> None
        in
        { receipt_result with reply_capture })

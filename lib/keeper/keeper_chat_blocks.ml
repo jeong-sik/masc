@@ -132,6 +132,11 @@ let connector_projection ~turn_outcome ~reply =
     Connector_status { kind = Continuation_checkpoint }
   | Keeper_turn_outcome.Awaiting_gate_approval, _ ->
     Connector_status { kind = Awaiting_gate_approval }
+  | Keeper_turn_outcome.Input_restart, _ ->
+    (* The operation runs again from its input and nothing was kept, so
+       there is nothing true to say yet. The next attempt's answer, or the
+       operation's failure, is what the channel gets. *)
+    Connector_no_visible_reply
   | Keeper_turn_outcome.Terminal_effect_settled, _ ->
     Connector_no_visible_reply
   | Keeper_turn_outcome.Visible_reply, Some reply ->

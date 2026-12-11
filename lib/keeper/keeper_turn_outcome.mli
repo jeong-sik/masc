@@ -3,15 +3,20 @@
     The keeper reply payload declares at the write boundary whether its
     [reply] text is model output ([Visible_reply]), absent from the
     visible surface ([No_visible_reply]), a continuation boundary
-    ([Continuation_checkpoint]), or a completed terminal external
-    delivery ([Terminal_effect_settled]). Consumers (lane persistence,
-    stream terminal, direct-reply surface, dashboard) match on the
-    decoded variant; control state is never synthesized into assistant
-    prose.
+    ([Continuation_checkpoint]), a stalled operation that saved nothing and
+    goes back to the queue to run again from its input ([Input_restart]),
+    or a completed terminal external delivery ([Terminal_effect_settled]).
+    Consumers (lane persistence, stream terminal, direct-reply surface,
+    dashboard) match on the decoded variant; control state is never
+    synthesized into assistant prose.
 
-    [Awaiting_gate_approval] is the fifth variant and no turn produces
-    it. A Gate deferral used to end the turn and that ending was this
-    outcome; the deferral now parks the call and lets the turn keep
+    [Input_restart] says nothing to the person who asked. No progress was
+    kept, so a status that the work was saved would be untrue, and one such
+    status per attempt piles up under the same message. The answer, or the
+    operation's failure once its restarts run out, is what reaches them.
+
+    No turn produces [Awaiting_gate_approval]. A Gate deferral used to end
+    the turn and that ending was this outcome; the deferral now parks the call and lets the turn keep
     running, so a parked call is said on an approval lifecycle row
     ({!Keeper_approval_lifecycle.Approval_requested}) instead. The variant stays
     because chat lanes written before that change carry its label on
@@ -23,6 +28,7 @@
 type t =
   | Visible_reply
   | Continuation_checkpoint
+  | Input_restart
   | Terminal_effect_settled
   | Awaiting_gate_approval
   | No_visible_reply
@@ -31,7 +37,7 @@ val equal : t -> t -> bool
 
 val to_label : t -> string
 (** Closed wire labels: ["visible_reply"] / ["continuation_checkpoint"] /
-    ["external_effect_completed"] / ["external_effect_pending"] /
+    ["input_restart"] / ["external_effect_completed"] / ["external_effect_pending"] /
     ["no_visible_reply"].
 
     Two constructors were renamed to what their outcome is while their

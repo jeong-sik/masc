@@ -31,6 +31,7 @@ let outcome : TO.t testable =
 let all =
   [ TO.Visible_reply
   ; TO.Continuation_checkpoint
+  ; TO.Input_restart
   ; TO.Terminal_effect_settled
   ; TO.Awaiting_gate_approval
   ; TO.No_visible_reply

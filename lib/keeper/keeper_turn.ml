@@ -1122,7 +1122,7 @@ let run_keeper_invocation_turn_admitted_inner
                    ~data:(`Assoc [
                      "reply", `String "";
                      Keeper_turn_outcome.wire_key,
-                       `String (Keeper_turn_outcome.to_label Keeper_turn_outcome.Continuation_checkpoint);
+                       `String (Keeper_turn_outcome.to_label Keeper_turn_outcome.Input_restart);
                      Keeper_turn_outcome.turn_ref_wire_key, Ids.Turn_ref.to_yojson turn_ref;
                      "tool_call_evidence", `List []]) ())
             | Error err ->

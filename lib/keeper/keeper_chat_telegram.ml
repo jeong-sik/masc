@@ -19,6 +19,6 @@ let deliver ~events ~load_blocks ~send =
          | Awaiting_gate_approval ->
            let* messages = Keeper_telegram_render.render ~reply:"" ~blocks:(Some [Keeper_chat_blocks.Status {kind=Awaiting_gate_approval}]) in
            send messages
-         | Terminal_effect_settled | No_visible_reply -> Ok ())
+         | Input_restart | Terminal_effect_settled | No_visible_reply -> Ok ())
     | Keeper_chat_run_signal.Progress -> loop terminal
   in loop None

@@ -5,6 +5,7 @@
 type t =
   | Visible_reply
   | Continuation_checkpoint
+  | Input_restart
   | Terminal_effect_settled
   | Awaiting_gate_approval
   | No_visible_reply
@@ -16,10 +17,12 @@ let equal a b =
   | No_visible_reply, No_visible_reply
   | Terminal_effect_settled, Terminal_effect_settled
   | Awaiting_gate_approval, Awaiting_gate_approval
-  | Continuation_checkpoint, Continuation_checkpoint ->
+  | Continuation_checkpoint, Continuation_checkpoint
+  | Input_restart, Input_restart ->
       true
   | ( Visible_reply
     | Continuation_checkpoint
+    | Input_restart
     | Terminal_effect_settled
     | Awaiting_gate_approval
     | No_visible_reply ), _ ->
@@ -28,6 +31,7 @@ let equal a b =
 let to_label = function
   | Visible_reply -> "visible_reply"
   | Continuation_checkpoint -> "continuation_checkpoint"
+  | Input_restart -> "input_restart"
   | Terminal_effect_settled -> "external_effect_completed"
   | Awaiting_gate_approval -> "external_effect_pending"
   | No_visible_reply -> "no_visible_reply"

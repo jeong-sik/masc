@@ -729,6 +729,7 @@ let adapter_loop_with_transport
            | Keeper_turn_outcome.Visible_reply
            | Keeper_turn_outcome.No_visible_reply
            | Keeper_turn_outcome.Continuation_checkpoint
+           | Keeper_turn_outcome.Input_restart
            | Keeper_turn_outcome.Awaiting_gate_approval -> false);
         continue ~draft:(Keeper_chat_reply_draft.settle draft details) ()
     | Run_finished { run_id = _ } ->

@@ -29,6 +29,7 @@ val board_delete_path : string
 val wiki_index_path : string
 
 val wiki_page_path : page:string -> string
+val wiki_put_path : page:string -> string
 val wiki_log_path : limit:int -> string
 val wiki_search_path : query:string -> limit:int -> string
 val wiki_lint_path : string
@@ -448,7 +449,6 @@ type wiki_put_request = {
 }
 
 val wiki_source_to_string : wiki_source -> string
-val wiki_source_of_string : string -> wiki_source option
 
 val decode_wiki_index : Yojson.Safe.t -> (wiki_index, string) result
 val decode_wiki_page_detail : Yojson.Safe.t -> (wiki_page_detail, string) result

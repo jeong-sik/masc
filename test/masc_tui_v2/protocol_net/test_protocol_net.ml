@@ -1093,33 +1093,47 @@ let test_wire_knowledge () =
        (Wire_knowledge.decode_wiki_index (wiki_index_json ~subject:" " ())));
   Alcotest.(check bool) "index read is a GET of /graphql" true
     (String.starts_with ~prefix:"/graphql?query=" Wire_knowledge.wiki_index_path);
-  (* Wiki page detail: an external link carries a null [exists] *)
-  let wiki_page_json =
+  (* Wiki page detail as the GraphQL field answers it: an external link and an
+     unchecked embed carry a null [exists] *)
+  let wiki_page_json ?(link_kind = "EXTERNAL") ?(link_exists = "null")
+      ?(link_shape = "null") () =
     parse_json
-      {|{
-        "schema_version": 1, "instance_id": "srv-1", "generated_at_unix": 1795252092.4,
-        "data": {
-          "page": "ops-runbook", "slug": "ops-runbook", "file": "ops-runbook.md",
-          "frontmatter": {
-            "title": "Ops Runbook", "summary": "Steps", "source": "direct_experience",
-            "author": "k1", "created": "2026-11-01", "updated": "2026-11-21", "revision": 3, "tags": ["ops"]
-          },
-          "sha256": "abc123",
-          "body_markdown": "# Ops",
-          "outgoing_links": [
-            { "text": "Docs", "kind": "external", "target": "https://example.com", "raw": "[Docs](https://example.com)", "line": 4, "exists": null }
-          ],
-          "embeds": [
-            { "kind": "artifact", "target": "artifact-0123456789abcdef0123456789abcdef", "label": null, "syntax": "obsidian", "raw": "![[artifact:artifact-0123456789abcdef0123456789abcdef]]", "line": 6, "exists": null },
-            { "kind": "unsupported", "target": "x", "label": null, "syntax": "obsidian", "raw": "![[nope:x]]", "line": 7, "exists": null, "scheme": "nope" },
-            { "kind": "media", "target": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "label": null, "syntax": "obsidian", "raw": "![[media:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]]", "line": 8, "exists": null }
-          ],
-          "backlinks": ["home"],
-          "lint_findings": []
-        }
-      }|}
+      (Printf.sprintf
+         {|{ "data": { "wikiPage": {
+           "slug": "ops-runbook", "file": "ops-runbook.md", "title": "Ops Runbook",
+           "summary": "Steps", "source": "DIRECT_EXPERIENCE", "author": "k1",
+           "created": "2026-11-01", "updated": "2026-11-21", "revision": 3,
+           "tags": ["ops"], "sha256": "abc123", "bodyMarkdown": "# Ops",
+           "outgoingLinks": [
+             { "text": "Docs", "kind": %S, "target": "https://example.com",
+               "raw": "[Docs](https://example.com)", "line": 4,
+               "exists": %s, "shape": %s }
+           ],
+           "embeds": [
+             { "kind": "ARTIFACT", "target": "artifact-0123456789abcdef0123456789abcdef", "label": null, "syntax": "OBSIDIAN", "raw": "![[artifact:artifact-0123456789abcdef0123456789abcdef]]", "exists": null, "path": null },
+             { "kind": "UNSUPPORTED", "target": "x", "label": null, "syntax": "OBSIDIAN", "raw": "![[nope:x]]", "exists": null, "path": null },
+             { "kind": "MEDIA", "target": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "label": null, "syntax": "OBSIDIAN", "raw": "![[media:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]]", "exists": null, "path": null }
+           ],
+           "backlinks": ["home"],
+           "lintFindings": [
+             { "kind": "BROKEN_LINK", "subject": "ops-runbook", "page": "ops-runbook",
+               "file": null, "line": 4, "target": "gone.md", "form": null, "reason": null,
+               "logRevision": null, "pageRevision": null, "missingRevision": null }
+           ]
+         } } }|}
+         link_kind link_exists link_shape)
   in
-  let wp = expect_ok "wiki page" (Wire_knowledge.decode_wiki_page_detail wiki_page_json) in
+  let wp =
+    expect_ok "wiki page"
+      (Wire_knowledge.decode_wiki_page_detail (wiki_page_json ()))
+  in
+  Alcotest.(check string) "the page name is the slug" "ops-runbook" wp.page;
+  Alcotest.(check (list string)) "backlinks" [ "home" ] wp.backlinks;
+  (match wp.lint_findings with
+  | [ f ] ->
+      Alcotest.(check bool) "a finding's kind reads as its constructor" true
+        (f.kind = Wire_knowledge.Broken_link)
+  | findings -> Alcotest.failf "expected 1 finding, got %d" (List.length findings));
   (match List.map (fun (e : Wire_knowledge.wiki_embed) -> e.target) wp.embeds with
   | [ artifact; unsupported; media ] ->
       (match artifact with
@@ -1148,6 +1162,30 @@ let test_wire_knowledge () =
   | Wire_knowledge.Link_page _ | Wire_knowledge.Link_own_file _
   | Wire_knowledge.Link_invalid_name _ | Wire_knowledge.Link_unsupported _ ->
       Alcotest.fail "an external link decodes as Link_external");
+  Alcotest.(check bool) "a page link with no [exists] is refused" true
+    (Result.is_error
+       (Wire_knowledge.decode_wiki_page_detail (wiki_page_json ~link_kind:"PAGE" ())));
+  Alcotest.(check bool) "an unsupported link of an unknown shape is refused" true
+    (Result.is_error
+       (Wire_knowledge.decode_wiki_page_detail
+          (wiki_page_json ~link_kind:"UNSUPPORTED" ~link_shape:{|"banana"|} ())));
+  (match
+     Wire_knowledge.decode_wiki_page_detail
+       (wiki_page_json ~link_kind:"UNSUPPORTED" ~link_shape:{|"anchor"|} ())
+   with
+  | Ok page ->
+      (match (List.hd page.outgoing_links).target with
+      | Wire_knowledge.Link_unsupported Wire_knowledge.Unsupported_anchor -> ()
+      | Wire_knowledge.Link_unsupported _ | Wire_knowledge.Link_page _
+      | Wire_knowledge.Link_own_file _ | Wire_knowledge.Link_external _
+      | Wire_knowledge.Link_invalid_name _ ->
+          Alcotest.fail "the anchor shape reads as Unsupported_anchor")
+  | Error e -> Alcotest.fail ("an unsupported anchor link was refused: " ^ e));
+  Alcotest.(check bool) "page read is a GET of /graphql" true
+    (String.starts_with ~prefix:"/graphql?query="
+       (Wire_knowledge.wiki_page_path ~page:"ops-runbook"));
+  Alcotest.(check string) "the write stays on the REST route"
+    "/api/v1/wiki/ops-runbook" (Wire_knowledge.wiki_put_path ~page:"ops-runbook");
   (* Wiki log, search, put *)
   let wl =
     expect_ok "wiki log"

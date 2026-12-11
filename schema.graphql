@@ -2227,6 +2227,7 @@ type Query {
   wikiIndex: WikiIndex!
   wikiLog(limit: Int): WikiLog!
   wikiLint: WikiLint!
+  wikiPage(slug: String!): WikiPage!
   wikiSearch(limit: Int, query: String!): WikiSearch!
   patchbay: PatchbaySnapshot!
   patchbayDock(answers: [PatchbayDockAnswerInput!]!, patchId: String!, subject: PatchbayDockSubjectInput!, target: PatchbayDockTargetInput!, toml: String!): PatchbayDockResult!
@@ -2975,6 +2976,29 @@ type WikiDuplicateTitleCandidate {
   reason: String!
 }
 
+type WikiEmbed {
+  kind: WikiEmbedKind!
+  target: String!
+  label: String
+  syntax: WikiEmbedSyntax!
+  raw: String!
+  exists: Boolean
+  path: String
+}
+
+enum WikiEmbedKind {
+  MEDIA
+  WIKI
+  ARTIFACT
+  INVALID
+  UNSUPPORTED
+}
+
+enum WikiEmbedSyntax {
+  OBSIDIAN
+  MARKDOWN_MEDIA
+}
+
 type WikiIndex {
   pagesTotal: Int!
   pagesReadable: Int!
@@ -2991,6 +3015,14 @@ type WikiIndexLint {
   orphans: [String!]!
   duplicateTitleCandidates: [WikiDuplicateTitleCandidate!]!
   findings: [WikiLintFinding!]!
+}
+
+enum WikiLinkKind {
+  PAGE
+  OWN_FILE
+  EXTERNAL
+  INVALID_NAME
+  UNSUPPORTED
 }
 
 type WikiLint {
@@ -3056,6 +3088,35 @@ type WikiLogEntry {
   page: String!
   author: String
   note: String
+}
+
+type WikiOutgoingLink {
+  text: String!
+  kind: WikiLinkKind!
+  target: String!
+  raw: String!
+  line: Int!
+  exists: Boolean
+  shape: String
+}
+
+type WikiPage {
+  slug: String!
+  file: String!
+  title: String!
+  summary: String!
+  source: WikiSource!
+  author: String!
+  created: String!
+  updated: String!
+  revision: Int!
+  tags: [String!]!
+  sha256: String!
+  bodyMarkdown: String!
+  outgoingLinks: [WikiOutgoingLink!]!
+  embeds: [WikiEmbed!]!
+  backlinks: [String!]!
+  lintFindings: [WikiLintFinding!]!
 }
 
 type WikiPageSummary {

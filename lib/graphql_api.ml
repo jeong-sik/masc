@@ -109,6 +109,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "wikiIndex", Masc_domain.CanReadState)
   ; ("Query", "wikiLog", Masc_domain.CanReadState)
   ; ("Query", "wikiLint", Masc_domain.CanReadState)
+  ; ("Query", "wikiPage", Masc_domain.CanReadState)
   ; ("Query", "wikiSearch", Masc_domain.CanReadState)
   ; ("Node", "Goal", Masc_domain.CanReadState)
   ; ("Node", "McpClient", Masc_domain.CanReadState)
@@ -11955,6 +11956,237 @@ let wiki_index_typ =
           ~resolve:(fun _ (i : Wiki_index_page.t) -> i.lint)
       ]
 
+(* ------------------------------------------------------------------------- *)
+(* One wiki page: what [GET /api/v1/wiki/:slug] answers, read from the same  *)
+(* Wiki_detail_page. The link and embed kinds are enums; the value a kind    *)
+(* carries sits in a nullable field beside it.                               *)
+(* ------------------------------------------------------------------------- *)
+
+type wiki_link_kind =
+  | Wiki_link_page
+  | Wiki_link_own_file
+  | Wiki_link_external
+  | Wiki_link_invalid_name
+  | Wiki_link_unsupported
+[@@deriving enumerate]
+
+let wiki_link_kind = function
+  | Wiki_detail_page.Link_page -> Wiki_link_page
+  | Wiki_detail_page.Link_own_file -> Wiki_link_own_file
+  | Wiki_detail_page.Link_external -> Wiki_link_external
+  | Wiki_detail_page.Link_invalid_name -> Wiki_link_invalid_name
+  | Wiki_detail_page.Link_unsupported _ -> Wiki_link_unsupported
+
+let wiki_link_kind_name = function
+  | Wiki_link_page -> "PAGE"
+  | Wiki_link_own_file -> "OWN_FILE"
+  | Wiki_link_external -> "EXTERNAL"
+  | Wiki_link_invalid_name -> "INVALID_NAME"
+  | Wiki_link_unsupported -> "UNSUPPORTED"
+
+let wiki_link_kind_typ =
+  Schema.enum "WikiLinkKind"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (wiki_link_kind_name v) ~value:v)
+         all_of_wiki_link_kind)
+
+type wiki_embed_kind =
+  | Wiki_embed_media
+  | Wiki_embed_wiki
+  | Wiki_embed_artifact
+  | Wiki_embed_invalid
+  | Wiki_embed_unsupported
+[@@deriving enumerate]
+
+let wiki_embed_kind = function
+  | Wiki_detail_page.Embed_media _ -> Wiki_embed_media
+  | Wiki_detail_page.Embed_wiki -> Wiki_embed_wiki
+  | Wiki_detail_page.Embed_artifact -> Wiki_embed_artifact
+  | Wiki_detail_page.Embed_invalid _ -> Wiki_embed_invalid
+  | Wiki_detail_page.Embed_unsupported _ -> Wiki_embed_unsupported
+
+let wiki_embed_kind_name = function
+  | Wiki_embed_media -> "MEDIA"
+  | Wiki_embed_wiki -> "WIKI"
+  | Wiki_embed_artifact -> "ARTIFACT"
+  | Wiki_embed_invalid -> "INVALID"
+  | Wiki_embed_unsupported -> "UNSUPPORTED"
+
+let wiki_embed_kind_typ =
+  Schema.enum "WikiEmbedKind"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (wiki_embed_kind_name v) ~value:v)
+         all_of_wiki_embed_kind)
+
+type wiki_embed_syntax = Wiki_link.embed_syntax =
+  | Obsidian_embed
+  | Markdown_media
+[@@deriving enumerate]
+
+let wiki_embed_syntax_name = function
+  | Obsidian_embed -> "OBSIDIAN"
+  | Markdown_media -> "MARKDOWN_MEDIA"
+
+let wiki_embed_syntax_typ =
+  Schema.enum "WikiEmbedSyntax"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (wiki_embed_syntax_name v) ~value:v)
+         all_of_wiki_embed_syntax)
+
+let wiki_outgoing_link_typ =
+  Schema.obj "WikiOutgoingLink"
+    ~fields:
+      [ Schema.field "text"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Wiki_detail_page.link_view) -> l.text)
+      ; Schema.field "kind"
+          ~typ:(Schema.non_null wiki_link_kind_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Wiki_detail_page.link_view) -> wiki_link_kind l.kind)
+      ; Schema.field "target"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Wiki_detail_page.link_view) -> l.target)
+      ; Schema.field "raw"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Wiki_detail_page.link_view) -> l.raw)
+      ; Schema.field "line"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Wiki_detail_page.link_view) -> l.line)
+      ; Schema.field "exists"
+          ~typ:Schema.bool
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Wiki_detail_page.link_view) -> l.exists)
+      ; Schema.field "shape"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Wiki_detail_page.link_view) ->
+            match l.kind with
+            | Wiki_detail_page.Link_unsupported shape -> Some shape
+            | Wiki_detail_page.Link_page
+            | Wiki_detail_page.Link_own_file
+            | Wiki_detail_page.Link_external
+            | Wiki_detail_page.Link_invalid_name -> None)
+      ]
+
+let wiki_embed_typ =
+  Schema.obj "WikiEmbed"
+    ~fields:
+      [ Schema.field "kind"
+          ~typ:(Schema.non_null wiki_embed_kind_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Wiki_detail_page.embed_view) -> wiki_embed_kind e.kind)
+      ; Schema.field "target"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Wiki_detail_page.embed_view) -> e.target)
+      ; Schema.field "label"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Wiki_detail_page.embed_view) -> e.label)
+      ; Schema.field "syntax"
+          ~typ:(Schema.non_null wiki_embed_syntax_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Wiki_detail_page.embed_view) -> e.syntax)
+      ; Schema.field "raw"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Wiki_detail_page.embed_view) -> e.raw)
+      ; Schema.field "exists"
+          ~typ:Schema.bool
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Wiki_detail_page.embed_view) -> e.exists)
+      ; Schema.field "path"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Wiki_detail_page.embed_view) ->
+            match e.kind with
+            | Wiki_detail_page.Embed_media { path } -> path
+            | Wiki_detail_page.Embed_wiki
+            | Wiki_detail_page.Embed_artifact
+            | Wiki_detail_page.Embed_invalid _
+            | Wiki_detail_page.Embed_unsupported _ -> None)
+      ]
+
+let wiki_page_typ =
+  Schema.obj "WikiPage"
+    ~fields:
+      [ Schema.field "slug"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Wiki_detail_page.t) -> p.slug)
+      ; Schema.field "file"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Wiki_detail_page.t) -> p.file)
+      ; Schema.field "title"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Wiki_detail_page.t) -> (p.fm.title :> string))
+      ; Schema.field "summary"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Wiki_detail_page.t) -> (p.fm.summary :> string))
+      ; Schema.field "source"
+          ~typ:(Schema.non_null wiki_source_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Wiki_detail_page.t) -> p.fm.source)
+      ; Schema.field "author"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Wiki_detail_page.t) -> (p.fm.author :> string))
+      ; Schema.field "created"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Wiki_detail_page.t) -> (p.fm.created :> string))
+      ; Schema.field "updated"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Wiki_detail_page.t) -> p.updated)
+      ; Schema.field "revision"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Wiki_detail_page.t) -> p.fm.revision)
+      ; Schema.field "tags"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Wiki_detail_page.t) ->
+            List.map (fun (t : Wiki_page.Tag.t) -> (t :> string)) p.fm.tags)
+      ; Schema.field "sha256"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Wiki_detail_page.t) -> p.sha256)
+      ; Schema.field "bodyMarkdown"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Wiki_detail_page.t) -> p.body)
+      ; Schema.field "outgoingLinks"
+          ~typ:
+            (Schema.non_null (Schema.list (Schema.non_null wiki_outgoing_link_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Wiki_detail_page.t) -> p.outgoing_links)
+      ; Schema.field "embeds"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null wiki_embed_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Wiki_detail_page.t) -> p.embeds)
+      ; Schema.field "backlinks"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Wiki_detail_page.t) -> p.backlinks)
+      ; Schema.field "lintFindings"
+          ~typ:
+            (Schema.non_null (Schema.list (Schema.non_null wiki_lint_finding_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Wiki_detail_page.t) ->
+            List.map Wiki_lint_page.finding_view p.findings)
+      ]
+
 let schema : ctx Schema.schema =
   Schema.schema ~query_name:"Query" ~mutation_name:"Mutation"
     ~mutations:patchbay_mutation_fields
@@ -12964,6 +13196,27 @@ let schema : ctx Schema.schema =
                | Error (Wiki_lint_page.Invalid_page msg) -> Error msg
                | Error (Wiki_lint_page.Unavailable msg) ->
                    Error ("wiki lint unavailable: " ^ msg)))
+    ; Schema.io_field "wikiPage"
+        ~typ:(Schema.non_null wiki_page_typ)
+        ~args:Arg.[ Arg.arg "slug" ~typ:(Arg.non_null Arg.string) ]
+        ~resolve:(fun info () slug ->
+          match authorize_entry info.ctx ~parent:"Query" ~field:"wikiPage" with
+          | Error msg -> Error msg
+          | Ok live ->
+              let base_path = live.workspace_config.base_path in
+              (* Reads every page file, for the backlinks and the lint. *)
+              (match
+                 Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                   (fun () -> Wiki_detail_page.read ~base_path ~slug)
+               with
+               | Ok page -> Ok page
+               | Error (Wiki_detail_page.Unavailable detail) ->
+                   Error ("wiki page unavailable: " ^ detail)
+               | Error
+                   (( Wiki_detail_page.Invalid_slug _
+                    | Wiki_detail_page.Not_found _
+                    | Wiki_detail_page.Unreadable _ ) as refused) ->
+                   Error (Wiki_detail_page.error_message refused)))
     ; Schema.io_field "wikiSearch"
         ~typ:(Schema.non_null wiki_search_typ)
         ~args:

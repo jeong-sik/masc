@@ -1522,7 +1522,7 @@ let post_request_body = function
         ?expected_url ~action ?selector ?text ?x ?y ()
 
 let put_request_path = function
-  | Put_wiki_page { page; _ } -> Wire_knowledge.wiki_page_path ~page
+  | Put_wiki_page { page; _ } -> Wire_knowledge.wiki_put_path ~page
   | Put_ma_setup_account_key { provider_account_id; _ } ->
       Wire_account.setup_accounts_key_entry_path ~provider_account_id
 

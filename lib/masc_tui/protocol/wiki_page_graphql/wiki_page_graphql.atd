@@ -1,0 +1,120 @@
+(* TUI read model for GraphQL [Query.wikiPage].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [wiki_page_graphql_query.ml] and
+   [wiki_page_graphql_query.mli].
+
+   [query_variables] are the arguments of the one field of [query_root]: the
+   generator declares each as a required variable and builds
+   [get_path ~slug].
+
+   The source, lint kind and finding types repeat the ones in
+   [wiki_lint_graphql.atd]: the generator reads one file per read, so a type
+   the reads share is declared in each. *)
+
+type wiki_source = [
+  | Source_direct_experience <json name="DIRECT_EXPERIENCE">
+  | Source_research <json name="RESEARCH">
+  | Source_experiment <json name="EXPERIMENT">
+  | Source_observation <json name="OBSERVATION">
+] <ocaml repr="classic">
+
+type wiki_lint_kind = [
+  | Kind_broken_link <json name="BROKEN_LINK">
+  | Kind_unsupported_link <json name="UNSUPPORTED_LINK">
+  | Kind_broken_media_embed <json name="BROKEN_MEDIA_EMBED">
+  | Kind_broken_wiki_embed <json name="BROKEN_WIKI_EMBED">
+  | Kind_broken_artifact_embed <json name="BROKEN_ARTIFACT_EMBED">
+  | Kind_invalid_embed <json name="INVALID_EMBED">
+  | Kind_unsupported_embed <json name="UNSUPPORTED_EMBED">
+  | Kind_orphan <json name="ORPHAN">
+  | Kind_orphan_unconfirmed <json name="ORPHAN_UNCONFIRMED">
+  | Kind_missing_sources <json name="MISSING_SOURCES">
+  | Kind_hearsay_only <json name="HEARSAY_ONLY">
+  | Kind_unreadable_page <json name="UNREADABLE_PAGE">
+  | Kind_revision_log_gap <json name="REVISION_LOG_GAP">
+  | Kind_revision_log_hole <json name="REVISION_LOG_HOLE">
+] <ocaml repr="classic">
+
+type wiki_link_kind = [
+  | Link_page <json name="PAGE">
+  | Link_own_file <json name="OWN_FILE">
+  | Link_external <json name="EXTERNAL">
+  | Link_invalid_name <json name="INVALID_NAME">
+  | Link_unsupported <json name="UNSUPPORTED">
+] <ocaml repr="classic">
+
+type wiki_embed_kind = [
+  | Embed_media <json name="MEDIA">
+  | Embed_wiki <json name="WIKI">
+  | Embed_artifact <json name="ARTIFACT">
+  | Embed_invalid <json name="INVALID">
+  | Embed_unsupported <json name="UNSUPPORTED">
+] <ocaml repr="classic">
+
+type wiki_embed_syntax = [
+  | Syntax_obsidian <json name="OBSIDIAN">
+  | Syntax_markdown_media <json name="MARKDOWN_MEDIA">
+] <ocaml repr="classic">
+
+type finding = {
+  kind : wiki_lint_kind;
+  subject : string;
+  page : string nullable;
+  file : string nullable;
+  line : int nullable;
+  target : string nullable;
+  form : string nullable;
+  reason : string nullable;
+  log_revision <json name="logRevision"> : int nullable;
+  page_revision <json name="pageRevision"> : int nullable;
+  missing_revision <json name="missingRevision"> : int nullable;
+}
+
+type outgoing_link = {
+  text : string;
+  kind : wiki_link_kind;
+  target : string;
+  raw : string;
+  line : int;
+  exists : bool nullable;
+  shape : string nullable;
+}
+
+type embed = {
+  kind : wiki_embed_kind;
+  target : string;
+  label : string nullable;
+  syntax : wiki_embed_syntax;
+  raw : string;
+  exists : bool nullable;
+  path : string nullable;
+}
+
+type page = {
+  slug : string;
+  file : string;
+  title : string;
+  summary : string;
+  source : wiki_source;
+  author : string;
+  created : string;
+  updated : string;
+  revision : int;
+  tags : string list;
+  sha256 : string;
+  body_markdown <json name="bodyMarkdown"> : string;
+  outgoing_links <json name="outgoingLinks"> : outgoing_link list;
+  embeds : embed list;
+  backlinks : string list;
+  lint_findings <json name="lintFindings"> : finding list;
+}
+
+type query_variables = {
+  slug : string;
+}
+
+type query_root = {
+  wiki_page <json name="wikiPage"> : page;
+}

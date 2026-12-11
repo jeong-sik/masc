@@ -1517,7 +1517,8 @@ let test_interrupted_wire_publishes_unknown_receipt () =
   | [] | _ :: _ :: _
   | [Execution_observed _]
   | [Execution_unavailable
-       (Request_not_sent | Peer_receipt_missing | Invalid_receipt _ | Shim_refused_without_receipt)] ->
+       (Request_not_sent | Request_withheld_at_deadline | Peer_receipt_missing | Invalid_receipt _
+       | Shim_refused_without_receipt)] ->
     fail "an interrupted wire did not publish its uncertain effect"
 ;;
 

@@ -548,11 +548,13 @@ let flush_stderr_payload = Stderr.flush_payload
 
 (* ── Runner ──────────────────────────────────────────────────────────── *)
 
-let local_wall_budget t timeout_sec =
+let dispatch_overhead_sec t =
   (* Two seconds for the shim's TERM→KILL grace and one second for its final
      pipe drain, plus one second for the channel to deliver the trailer. *)
-  float_of_int t.connect_timeout_sec +. timeout_sec +. 4.0
+  float_of_int t.connect_timeout_sec +. 4.0
 ;;
+
+let local_wall_budget t timeout_sec = dispatch_overhead_sec t +. timeout_sec
 
 let remote_cwd t cwd =
   (* Both strings name paths on the endpoint, so cleanup is lexical only:
@@ -1011,6 +1013,7 @@ type acceptance_evidence =
 
 type receipt_unavailable =
   | Request_not_sent
+  | Request_withheld_at_deadline
   | Transport_unavailable of acceptance_evidence
   | Peer_receipt_missing
   | Invalid_receipt of string
@@ -1024,6 +1027,7 @@ let execution_observation_to_yojson = function
   | Execution_unavailable reason ->
     let reason, detail = match reason with
       | Request_not_sent -> "request_not_sent", []
+      | Request_withheld_at_deadline -> "request_withheld_at_deadline", []
       | Transport_unavailable evidence ->
         let evidence = match evidence with
           | Acceptance_not_asked -> "not_asked"
@@ -1552,8 +1556,47 @@ type wire =
       ; raw_stderr : string
       }
 
+type 'major dispatch_start =
+  | Start of 'major * float
+  | Withheld of string
+
+(* With a request deadline, the waits before a dispatch end at it, and the
+   payload gets only what the deadline leaves after the host's [overhead].
+   Without one, a call waits as long as the probe and the slots take, and the
+   payload gets [timeout_sec]. *)
+let start_within deadline ~overhead ~timeout_sec take =
+  match deadline with
+  | None -> Start (take (), timeout_sec)
+  | Some deadline ->
+    let no_time_left () =
+      Withheld
+        (Printf.sprintf
+           "the request deadline left no time after this endpoint's %.0fs connect and drain allowance"
+           overhead)
+    in
+    if Monotonic_deadline.remaining_seconds deadline -. overhead <= 0.
+    then no_time_left ()
+    else
+      let waited =
+        match Eio_context.get_clock_opt () with
+        | Some clock ->
+          Eio.Time.with_timeout clock (Monotonic_deadline.remaining_seconds deadline)
+            (fun () -> Ok (take ()))
+        | None ->
+          (* Without a clock the waits cannot be cut short; the deadline still
+             decides below whether the request starts. *)
+          Ok (take ())
+      in
+      (match waited with
+       | Error `Timeout ->
+         Withheld "the request deadline passed while waiting for the endpoint's version probe or a session slot"
+       | Ok major ->
+         let left = Monotonic_deadline.remaining_seconds deadline -. overhead in
+         if left <= 0. then no_time_left () else Start (major, Float.min timeout_sec left))
+;;
+
 let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Effect)
-      ?on_receipt ~request_root ~timeout_sec t =
+      ?on_receipt ?deadline ~request_root ~timeout_sec t =
   (* A real remote exit/signal is [Ran]; a transport that failed before or
      instead of producing one is [Transport_failed]. Every arm below that
      used to return [Unix.WEXITED 1, _, <error>] was a transport failure the
@@ -1615,9 +1658,26 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
       (match remote_cwd t cwd with
        | Error error -> transport_failed ~failure:Transport_failed error
        | Ok cwd ->
+      Eio.Switch.run (fun sw ->
       (* [wire_major] probes a first-time endpoint, so the capability is read
-         after it, not beside it. *)
-      let v = wire_major t in
+         after it, not beside it. [sw] releases the slot from the moment it is
+         taken, so a deadline that wins the race against the taking cannot
+         keep it. *)
+      let take_slot () =
+        let v = wire_major t in
+        Eio.Semaphore.acquire t.shared.semaphore;
+        Eio.Switch.on_release sw (fun () -> Eio.Semaphore.release t.shared.semaphore);
+        v
+      in
+      match start_within deadline ~overhead:(dispatch_overhead_sec t) ~timeout_sec take_slot with
+      | Withheld detail ->
+        (* Nothing was written and the endpoint did nothing wrong, so no lane
+           failure is recorded. *)
+        observation := Execution_unavailable Request_withheld_at_deadline;
+        transport_failed ~failure:Transport_failed (transport_error t detail)
+      | Start (v, timeout_sec) ->
+      (* The frame carries the payload time, so it is built once the slot is
+         held and that time is known. *)
       let acceptance_frame =
         (* A v2 frame cannot carry the request, so a probe that changed
            between the two reads never yields a frame that cannot be encoded. *)
@@ -1640,10 +1700,6 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
        | Ok frame ->
          if Atomic.compare_and_set t.shared.first_dispatch_logged false true
          then log_first_dispatch t;
-         Eio.Switch.run (fun sw ->
-           Eio.Semaphore.acquire t.shared.semaphore;
-           Eio.Switch.on_release sw (fun () ->
-             Eio.Semaphore.release t.shared.semaphore);
            (* Every transport hands back the bytes the endpoint wrote: a
               Keeper reads its own namespace in its output, as it does in its
               cwd. *)
@@ -1833,8 +1889,8 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
               | false, Wire_exit_chunk code -> by_trailer (Unix.WEXITED code))))))
 ;;
 
-let runner ?stdout_mode ?mode ?on_receipt ~timeout_sec t =
-  runner_for_root ?stdout_mode ?mode ?on_receipt
+let runner ?stdout_mode ?mode ?on_receipt ?deadline ~timeout_sec t =
+  runner_for_root ?stdout_mode ?mode ?on_receipt ?deadline
     ~request_root:(workspace_root t) ~timeout_sec t
 ;;
 

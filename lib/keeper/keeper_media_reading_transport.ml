@@ -10,7 +10,8 @@ let schema = "keeper-media-reading-transport.v1"
 let bytes (value : t) = value.bytes
 let observation (value : t) = value.value
 let request_not_sent (value : t) = match value.value with
-  | Remote.Execution_unavailable Remote.Request_not_sent -> true
+  | Remote.Execution_unavailable (Remote.Request_not_sent | Remote.Request_withheld_at_deadline) ->
+    true
   | Remote.Execution_observed _
   | Remote.Execution_unavailable (Remote.Transport_unavailable _ | Remote.Peer_receipt_missing
       | Remote.Invalid_receipt _ | Remote.Shim_refused_without_receipt) -> false
@@ -34,6 +35,7 @@ let encode value =
     | Remote.Execution_unavailable reason ->
       let reason,detail = match reason with
         | Remote.Request_not_sent -> "request_not_sent",[]
+        | Remote.Request_withheld_at_deadline -> "request_withheld_at_deadline",[]
         | Remote.Transport_unavailable acceptance ->
           let acceptance = match acceptance with
             | Remote.Acceptance_not_asked -> "not_asked"
@@ -71,6 +73,7 @@ let decode json =
       Remote.Execution_unavailable reason in
     (match reason with
      | "request_not_sent" -> plain Remote.Request_not_sent
+     | "request_withheld_at_deadline" -> plain Remote.Request_withheld_at_deadline
      | "peer_receipt_missing" -> plain Remote.Peer_receipt_missing
      | "shim_refused_without_receipt" -> plain Remote.Shim_refused_without_receipt
      | "invalid_receipt" ->

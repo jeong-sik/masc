@@ -38,7 +38,6 @@ describe('passive exact-slot observations', () => {
     expect(a?.lastFailure?.observation.startedAt).toBe(10)
     expect(b?.lastSuccess?.observation.outcome.kind).toBe('accepted')
     expect(b?.lastSuccess?.observation.startedAt).toBe(12)
-    expect(a?.undatedOutcomes[0]?.observation.finishedAt).toBeNull()
     expect(unknown?.lastObservation).toBeNull()
     expect(cli?.slotId).toBe(a?.slotId)
     expect(cli?.transport).toBe('official_client')

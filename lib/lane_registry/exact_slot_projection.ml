@@ -105,8 +105,10 @@ let slots_json ~owner ~current_http ~declared_http ~declared_cli ~runs =
     let last_att = ref None in
     let last_ok = ref None in
     let last_fail = ref None in
-    let undated = ref [] in
-    (* Iterate in forward order by reversing once; compute all 5 projections in one pass. *)
+    (* Iterate in forward order by reversing once; compute all 4 projections in one pass.
+       An outcome with no finish time has nothing to order by: a slot the walk
+       refused or never ran, or a dispatch that never returned (Unresolved).
+       Its run keeps it, and no column here lists it. *)
     List.iter
       (fun ((_, _, (observation : Observation.t)) as candidate) ->
          let obs_time =
@@ -126,9 +128,8 @@ let slots_json ~owner ~current_http ~declared_http ~declared_cli ~runs =
           | Some time, (Semantic_rejected | Admission_rejected _ | Execution_failed _ | Cli_failed _) ->
             last_fail := keep_latest !last_fail candidate time
           | Some _, Unresolved -> ()
-          | None, (Accepted | Semantic_rejected | Admission_rejected _ | Execution_failed _ | Cli_failed _) ->
-            undated := observed_json (Some candidate) :: !undated
-          | None, Unresolved -> ()))
+          | None, (Accepted | Semantic_rejected | Admission_rejected _ | Execution_failed _ | Cli_failed _
+                  | Unresolved) -> ()))
       (List.rev slot.reversed_observations);
     `Assoc ["slot_id",`String slot_id;"lane_key",`String lane_key;"transport",`String (transport_string kind);
       "declared",`Bool slot.declared;"current_binding",current_binding;
@@ -136,5 +137,4 @@ let slots_json ~owner ~current_http ~declared_http ~declared_cli ~runs =
       "last_observation",observed_json (Option.map fst !last_obs);
       "last_attempt",observed_json (Option.map fst !last_att);
       "last_success",observed_json (Option.map fst !last_ok);
-      "last_failure",observed_json (Option.map fst !last_fail);
-      "undated_outcomes",`List (List.rev !undated)]) (List.rev !reversed_slots))
+      "last_failure",observed_json (Option.map fst !last_fail)]) (List.rev !reversed_slots))

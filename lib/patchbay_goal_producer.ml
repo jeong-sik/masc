@@ -418,18 +418,14 @@ let ring ~config ~now ~path ~on_disk ~before next (signal : Source.signal) =
           in
           Ok (Error (Engine_refused { event_id = signal.event_id; error })))
 
-(* A cursor the ledger no longer bears out is logged once, here, and the
-   producer reads on from the ledger's end: reading from the start would let
-   old events ring all at once. *)
-let read_step window (at : file) =
+let read_step ~ledger_path window (at : file) =
   match Source.read window (Some at.cursor) with
   | Ok step -> Ok step
-  | Error
-      (( Source.Cursor_past_end _ | Source.Cursor_off_row _
-       | Source.Ledger_missing _ ) as error) ->
-      warn "%s; reading on from the end of the ledger" (Source.error_to_string error);
-      Result.map (fun cursor -> Source.End { cursor }) (Source.start window)
-  | Error ((Source.Ledger_unreadable _ | Source.Ledger_moved _) as error) -> Error error
+  | Error (Source.Cursor_past_end _ | Source.Cursor_off_row _) ->
+      let* relocated = Source.relocate ~path:ledger_path at.cursor in
+      Source.read window (Some relocated)
+  | Error ((Source.Ledger_missing _ | Source.Ledger_unreadable _ | Source.Ledger_moved _
+           | Source.Malformed_row _) as error) -> Error error
 
 let memory_of (file : file) goal_id =
   Option.value (StringMap.find_opt goal_id file.goals) ~default:Source.no_memory
@@ -444,7 +440,8 @@ let remember goals goal_id = function
 let catch_up ~(config : Workspace.config) ?now () =
   let now = match now with Some now -> now | None -> Time_compat.now () in
   let path = file_path config in
-  let window = Source.ledger_window ~path:(Goal_store.goal_events_path config) in
+  let ledger_path = Goal_store.goal_events_path config in
+  let window = Source.ledger_window ~path:ledger_path in
   let ledger result = Result.map_error (fun error -> Ledger_unusable error) result in
   (* A ledger that cannot be read stops the pass; the file says so. *)
   let ledger_failed error =
@@ -458,18 +455,17 @@ let catch_up ~(config : Workspace.config) ?now () =
      saved with the next row that rings, or at the end. *)
   let rec pass dispatched =
     let* on_disk = unusable (load path) in
-    let* at =
-      match on_disk with
-      | Some file -> Ok file
-      | None ->
-          ledger
-            (Result.map
-               (fun cursor -> { cursor; goals = StringMap.empty; held = None })
-               (Source.start window))
-    in
-    walk ~on_disk ~at dispatched
+    match on_disk with
+    | Some at -> walk ~on_disk ~at dispatched
+    | None ->
+        let* cursor = ledger (Source.start window) in
+        let initial = { cursor; goals = StringMap.empty; held = None } in
+        let* saved = if_unmoved ~path ~on_disk (fun _ -> unusable (save path initial)) in
+        (match saved with
+         | Unmoved () -> walk ~on_disk:(Some initial) ~at:initial dispatched
+         | Moved -> pass dispatched)
   and walk ~on_disk ~at dispatched =
-    match read_step window at with
+    match read_step ~ledger_path window at with
     | Error error -> ledger_failed error
     | Ok (Source.End { cursor }) -> (
         (* A pass that reaches the end leaves no stop behind. *)

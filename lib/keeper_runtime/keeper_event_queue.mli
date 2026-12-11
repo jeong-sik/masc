@@ -325,6 +325,9 @@ and scheduled_wake = {
   title : string option;
   message : string;
   result_delivery : Keeper_continuation_channel.t option;
+  patchbay : Patchbay_engine.wake_receipt option;
+      (** The complete committed routing receipt for a Patchbay schedule.
+          Ordinary scheduled wakes have no upstream Patchbay event. *)
 }
 (** Payload for [Schedule_due]: the schedule consumer has already validated the
     request and enqueued this wake for the named keeper. The schedule instance

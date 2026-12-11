@@ -1235,7 +1235,7 @@ let test_chat_submit_admission_roundtrip () =
 let test_board_comment_votes_roundtrip () =
   let post_id = "p-0123456789abcdef0123456789abcdef" in
   let comment : Masc.Board.comment =
-    {
+    { patchbay_work = None;
       id =
         Masc.Board.Comment_id.of_string "c-0123456789abcdef0123456789abcdef"
         |> Result.get_ok;

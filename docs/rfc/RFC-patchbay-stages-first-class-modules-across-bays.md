@@ -108,6 +108,7 @@ type module_addr =
 | 그 밖의 사실 | 출처 하나 |
 
 - `G(K)` 는 그 사건을 라우팅할 때 읽은 그룹 명단에서 정한다. 그룹에 속하지 않은 Keeper 는 그룹 주소가 없다.
+- 다중 계정 설치의 권한 원장이 운영자 Keeper와 개인 Keeper 모두 0명임을 확인하면, 선언 디렉터리가 아직 없어도 유효한 그룹의 명단은 비어 있다. `dispatch_one`은 첫 구성원이 올 때까지 원래 사건을 그룹 대기함에 둔다. 등록된 Keeper가 있고 선언 디렉터리를 읽을 수 없으면 그 명단이 필요한 사건을 보관하고 복구 후에 전달한다.
 - `task_created` 의 `K` 는 Task 를 만든 이(`created_by`)다. 만든 이가 없는 Task 는 `domain:tasks` 에서만 들린다. 사건은 만들 때 잡은 잠금이 모두 풀린 뒤에 나간다. backlog 잠금과, Goal 아래에서 만들면 Goal 저장소 잠금까지다. 패치베이가 실패해도 Task 는 만들어진다. Goal 아래에서 만든 Task 의 사건은 그 Goal 을 가리키는 `goal` 포인터를 함께 싣는다. 그 뒤의 Task 사건과 판정도 Task 가 연결된 Goal 을 가리킨다(§2.3).
 - 판정의 `P` 는 판정 hook 이 받는 `producer` 다. 판정을 내린 주체(검증 실행, 운영자)는 지금처럼 `actor` 로 남는다.
 - 거절된 작업의 producer Keeper 는 케이블 없이도 깨어난다. 내장 durable 전달이 거절을 그 Keeper 큐에 먼저 넣는다(`lib/completion_authority_wakeup.mli:1-8`). 이 길은 그대로 둔다. `keeper:P.out.verdict_*` 는 그 밖의 반응에 쓴다. 예: 그룹이나 다른 Keeper 를 깨운다.
@@ -173,11 +174,13 @@ type payload_ref_kind =
 4. **결정적 `request_id` (`run_id`)**:
    `request_id = "patchbay-fusion:" ^ sha256_hex(len_prefixed [patch_id; cable_id; preset_slug; subject_key; revision_digest])`
    로 발급하며 이를 `fusion_request.run_id` 로 그대로 사용한다. 서버 재시작·복구 뒤에도 같은 리비전 발화에 새 `run_id` 를 만들지 않는다.
-5. **3단계 크래시 안전 영수증 (`persist_before_model_call` + `unknown outcome` 비재시도 + 미방출 신호 재방출 — 신규 추가)**: `<base-path>/.masc/patchbay/fusion-receipts/` 에 다음 3단계 상태 영수증을 원자적으로 영속 저장한다(`docs/constitution.xml:207-210`):
+5. **Fusion 인수와 실행 영수증**. `<base-path>/.masc/patchbay/fusion-receipts/`에 요청 ID별 상태를 원자적으로 저장한다.
+   - **`Queued`**. 엔진이 정한 원래 사건과 타입이 있는 근거 참조를 저장한다. 부팅할 때 Fusion 수신자가 이 상태에서 실행을 이어 갈 수 있다.
    - **`Dispatched`** (패널/심판 모델 호출 직전 저장): `(request_id, preset_slug, subject_key, revision_digest)`.
    - **`Terminal_pending_emit of { port : [ `Settled | `Degraded ]; run_id : string; revision_digest : string }`** (`Fusion_evidence_store` 에 종단 증거/degrade 봉투를 원자 기록한 직후, 하류 케이블 방출 직전 저장).
    - **`Emitted`** (하류 `out.settled` / `out.degraded` 트리거 방출 커밋 후 저장).
    - **재시작·크래시 복구 규칙**:
+     - `Queued`는 원래 요청 ID로 워커에 넘긴다. 근거의 저장 리비전을 대조할 수 없으면 `Ref_resolution_failed` 종단을 기록한다. 워커의 프로세스 잠금이 살아 있는 동안 다른 수신자는 심의를 다시 시작하거나 중단으로 판정하지 않는다.
      - `Emitted`: 완료됨 — 무시(모델 재호출·신호 재방출 모두 없음).
      - `Dispatched` (`unknown outcome`): **다중 모델 심의를 절대 재실행하지 않고**, `Fusion_evidence_store` 에 `Interrupted_unknown_outcome` degrade 봉투를 기록한 뒤 `Terminal_pending_emit { port = `Degraded; ... }` 로 전이하고 아래 재방출 규칙을 따른다.
      - `Terminal_pending_emit` (종단 영수증 저장 후 케이블 방출 전 크래시): 모델 호출 없이 저장된 `Fusion_run_ref { id = run_id; revision_digest }` 를 해당 포트(`out.settled` \| `out.degraded`)로 **재방출**한 뒤 `Emitted` 로 전이해 신호 유실을 막는다.
@@ -462,7 +465,7 @@ modules = ["keeper:na"]
 cursor:
 
 - cursor 는 마지막으로 다 읽은 줄 바로 뒤의 byte 위치와 그 줄의 `sha256` 이다. 원장에 다 쓴 줄이 없으면 파일 처음이다.
-- cursor 와 Goal 마다 기억하는 것(고리 밖 주체가 낸 마지막 단계 행, 마지막 검토의 기준 리비전과 결과)은 Goal 생산자가 자기 파일에 둔다. 엔진 상태에는 넣지 않는다. 엔진은 Goal 을 몰라도 된다.
+- Goal 생산자는 cursor와 Goal마다 기억하는 값(고리 밖 주체가 낸 마지막 단계 행, 마지막 검토의 기준 리비전과 결과)을 자기 파일에 저장한다.
   - `completed`·`dropped` 로 간 Goal 은 파일에서 지운다. 다시 열리면 사람이 연 행이 새 바깥 행이 되고, Keeper 가 연 Goal 은 기억 없이 시작한다. 그래서 파일은 끝난 Goal 로 자라지 않는다.
   - 생산자는 엔진이 사건을 처리하고 상태를 저장한 뒤에 cursor 를 쓴다.
   - 두 쓰기 사이에 서버가 죽으면 그 행을 다시 읽는다. 그 행을 들은 케이블마다 엔진은 그 행의 revision 을 이미 잡고 있어서(Held_same) Keeper 를 다시 깨우지 않는다.
@@ -517,32 +520,17 @@ cursor:
 
 ### 7.5 진척
 
-[RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) §6.2 가 깨울 때 보는 「진척」이다. 이 목록은 빈 고리를 멈추는 브레이크다. Keeper 가 일을 잘했는지 재는 값이 아니다.
+깨움 판정은 그 턴이 받은 입력과 그 뒤에 실제로 커밋한 결과를 따른다. Keeper 이름만으로 예전 진척을 다른 턴에 붙이지 않는다. 케이블 RFC §6.2가 이 근거로 다음 깨움을 판정한다.
 
-- Keeper `K` 의 진척 digest 는 `K` 가 새 내용을 남길 때만 바뀐다: `progress[K] := sha256(progress[K], 종류, ref id, 내용 digest)`.
-- 같은 내용은 두 번 세지 않는다. `(K, 종류, ref id)` 마다 마지막 내용 digest 를 엔진 상태에 둔다. 새 내용이 그 값과 같으면 진척이 아니다.
-- 진척으로 세는 것은 넷이다.
-  1. `K` 가 제출·완료한 Task(`task_submitted`, `task_done`). 내용은 `Task_ref.revision_digest` 다(§2.3).
-     - 제출의 값은 결과·증거·메모를 묶는다. 셋 가운데 하나만 바꿔 다시 내도 센다.
-     - 다시 낼 때마다 새로 생기는 verification id 는 묶지 않는다.
-     - 값은 출발 상태도 묶는다. 같은 내용이면 바로 앞 제출과 출발 상태까지 같을 때만 세지 않는다.
-       - 반려를 받으면 Task 는 `InProgress` 로 돌아간다. 앞 제출도 `InProgress` 에서 나왔으면, 반려 뒤 똑같이 다시 낸 제출은 세지 않는다.
-       - 앞 제출이 `Claimed` 에서 나왔거나 판정을 기다리던 제출을 바꿔 낸 것이면, 같은 내용이라도 한 번 더 센다.
-       - 판정을 기다리는 제출을 같은 내용으로 바꿔 내기를 반려마다 되풀이하면, 제출마다 센다.
-       - digest 에서 출발 상태를 빼면 뒤의 두 경우가 닫힌다. 그때는 같은 내용이면 출발 상태와 상관없이 세지 않는다.
-     - 완료의 값은 판정 메모와 판정한 주체를 묶는다.
-  2. `K` 가 기록한 Goal 측정. 내용은 측정값과 증거다.
-  3. `K` 가 쓴 Board 글. 내용은 글 행의 `sha256` 이다.
-  4. `K` 의 `request_complete`. 그 Goal 에 대한 `K` 의 바로 앞 요청과 증거가 다를 때만 센다.
-- Board 댓글, 도구 호출, 턴 시작·끝, 그 밖의 Goal 단계 전이는 진척이 아니다.
-- 그룹 `G` 의 진척은 구성원 진척을 Keeper 이름순으로 묶은 digest 다.
-- 이 목록 밖에만 결과를 남기는 Keeper 도 있다. 예: GitHub 에만 커밋과 PR 을 남기는 Keeper. 이 Keeper 는 `turn_closed` 고리에서 한 바퀴 뒤 막힌다. 고리를 계속 돌리려면 Task 메모나 측정을 남긴다.
+- 스케줄러는 Patchbay가 발행한 예약의 대상과 발행자를 확인하고, 사건 봉투와 케이블 목록을 해당 occurrence의 큐 항목에 함께 저장한다. Keeper는 디스크에서 복원해 재검증한 입력 중 이번 턴에 선택된 항목을 쓴다. 능동 케이블을 지난 경로에는 patch·cable·실제 수신 Keeper가 남는다. 같은 사건의 다른 능동 케이블도 보존한다. 함께 전달된 carry 케이블은 수신 기록에만 남는다.
+- 여러 독립 사건을 한 턴에서 받아도 각 사건의 id와 revision이 남는다. 다른 이유로 선택된 실제 입력도 자체의 큐 식별자와 원본 snapshot을 유지한다. 첫 요청을 만들기 전에 종료된 턴은 이미 선택된 입력 출처를 유지한다. 직접 대화나 주기 턴에서 읽힌 carry는 후속 케이블 깨움에 새 근거를 주지 않는다.
+- Keeper가 Task를 제출하거나 완료하면 백로그가 커밋한 전이·결과·증거의 revision을 기록한다. 같은 Keeper가 같은 Task에 마지막과 같은 내용을 다시 내면 별도 사건은 전달하되 새 진척은 생기지 않는다. Task를 저장하는 백로그 교체에 원래 사건 id, 입력 경로, 시각, 소유자, 내용 revision과 대기 중인 전달 행을 함께 쓴다. 엔진을 읽을 수 없어도 이 행은 남는다. 실제 전이를 다시 일으키지 않고 원래 사건을 옮긴 다음에만 백로그에서 확인한다.
+- Goal 측정은 현재 criterion, 관측값, 증거를 같은 Goal의 직전 기록과 비교한다. 내용이 바뀌고 측정한 주체가 그 턴의 Keeper일 때만 진척이 된다. 측정 시각이나 새 측정 id만 바뀐 기록도 원장에는 남는다. 새 measured 행의 event id는 측정 id다. 측정을 기록할 때 실제 Keeper 턴이 열려 있으면 Goal의 primary 저장에 그 Turn_ref, 이미 선택된 원래 입력 경로, 내용 revision과 변경 여부가 함께 들어간다. 원장은 이 값을 그대로 보존한다. 과거 행과 사람·서비스 호출은 별도 턴에 귀속하지 않는다. primary 커밋과 관찰 콜백 사이에 프로세스가 멈추면, 이미 같은 측정 id를 기다리던 도구·턴·파생 group idle만 그 행이 가진 진척을 받는다. goals.json의 대기 행과 원장은 엔진 잠금 밖에서 확인한다.
+- Board 글은 실제 저장 승인을 기준으로 id·원래 작성자·턴·내용 revision을 사용한다. 댓글 첫 append 뒤에는 부모와 정책을 다시 검사하므로 그 행은 provisional이다. 최종 승인된 같은 댓글 id만 진척이 된다. 재시작 후 결정이 끝나지 않은 행은 그 행을 기다리는 사건에만 보류 근거가 된다. 읽기, 투표, 반응, 도구 호출 자체, 턴 경계, Goal 단계 전이 및 `request_complete`는 진척을 만들지 않는다.
+- 케이블로 시작된 턴의 Git commit·PR 결과는 A7의 실행 경로가 본 저장소와 턴 시작·종료 시점의 실제 변경을 근거로 삼는다. 로컬/원격 상태를 확인할 수 없는 결과는 관측 불가로 남긴다. Keeper에게 결과를 인정받기 위한 별도 Task 메모나 측정을 요구하지 않는다.
+  - PR 관측은 등록된 저장소의 선언된 reader에서만 시작한다. 저장소·작업 브랜치·head 커밋으로 해당 PR을 식별하고, 제목·본문·draft·생명주기·커밋의 Git tree로 내용 변화를 확인한다. 같은 tree의 커밋 메시지만 바꾼 경우에는 새 진척을 기록하지 않는다. 외부 PR 변경은 그 작업에 새 입력이 생겼다는 근거이며 개인의 편집자 신원을 증명하지 않는다.
 
-진척을 넣는 때:
-
-- 진척은 그것을 커밋한 호출 안에서 엔진에 바로 넣는다. Task 전이, Board 글, `transact_goal` 안의 측정, Goal 전이 안의 `request_complete` 가 그렇다. 그래서 그 턴의 `turn_closed` 를 라우팅할 때 진척은 이미 들어와 있다.
-- 진척 넣기는 엔진 상태의 진척 칸만 쓴다. 봉투를 라우팅하지 않고 Goal 저장소를 읽지 않는다. 잠금 순서는 Goal 잠금 → 엔진 잠금이다. 엔진은 Goal 잠금을 잡지 않는다.
-- 진척 넣기가 실패해도 삼키지 않는다. 커밋은 그대로 두고, 실패를 엔진 상태 오류로 남긴다. 랙은 그것을 `Query.patchbay.stateError` 로 보인다. 지금 이 칸은 상태 파일을 읽지 못한 오류만 담는다.
+도구가 완료되는 순간과 턴이 끝난 순간에 각각 그때까지 관측한 출처·커밋 revision을 봉투에 고정한다. 엔진은 그 봉투와 관측 시각을 v3 파일의 FIFO에 저장한다. 재시작하면 가장 앞에 남은 사건을 읽어, 사건 제거와 수신자별 전달 의무를 한 번의 쓰기로 커밋한다. Task의 진척을 본 도구·턴 사건은 그 백로그 revision이 실제로 라우팅된 뒤 전한다. 보류 중인 Task와 관계없는 입력은 먼저 전할 수 있다. 뒤늦게 실행되는 worker가 다른 턴의 최신 상태로 값을 바꿀 수 없다. Goal 원장 읽기, 그룹 구성 조회와 수신자 호출은 엔진 잠금 밖에서 실행한다. 유효한 그룹의 Keeper가 닫힌 턴을 발행하면 원래 close와 같은 쓰기에 해당 그룹의 idle 확인을 남긴다. 종료 시점에 Keeper 선언을 읽을 수 없으면 그 턴에 이미 읽은 프로필의 그룹만 확인 대상으로 남긴다. 재시작은 실제 구성원·대기함·idle 여부를 다시 확인해 원래 입력 경로와 의무를 그대로 전달한다. 명단을 읽을 수 없으면 기다리고, 구성원이 다른 그룹으로 이동했으면 원래 확인을 끝낸다. 코드 근거를 기다리는 동안에는 이미 대기 중이던 그룹 작업을 유휴 구성원에게 한 번 전달할 수 있다.
 
 ### 7.6 사건 id
 
@@ -562,6 +550,8 @@ cursor:
 ### 7.7 깨움 길 하나 — carry 는 깨우는 때다
 
 사용자 결정(2026-12-09): 「carry 하고 wake 하고 뭐가 다른건지 이해가 잘 안됨 … wake 하나로 추상화되어야할듯」.
+
+이 절은 Keeper 사건 큐로 깨움 경로를 통합하는 제안이다. §7.8의 엔진 v3 전환 시점에는 `carry`가 `<config_root>/patchbay-carry/<Keeper>.json`에 저장된다. v2 엔진 상태를 보관할 때 이 파일은 제자리에 둔다. Keeper는 다음 턴에 대기 중인 영수증을 읽는다.
 
 - 모든 케이블은 같은 길로 Keeper 에게 간다. 그 길은 Keeper 의 사건 큐(`Keeper_event_queue`)다.
 - 케이블이 고르는 것은 깨우는 때 하나다. 바로(`now`), 다음 틱(`at_tick`), 깨우지 않고 다음 턴에 실림(`carry`)이다.
@@ -776,21 +766,17 @@ cursor:
 
 ### 7.8 엔진 상태 v3
 
-- `patchbay-state.json` 은 v3 이다.
-- 더하는 칸:
-  - Keeper 진척과, `(Keeper, 종류, ref id)` 마다 마지막 내용 digest(§7.5).
-  - Sample & Hold 항목마다 「막혔다고 이미 알렸다」 표시([RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) §6.2).
-  - Sample & Hold 항목마다 아직 턴으로 돌지 않은 깨우기 표시(같은 §6.2). 열쇠는 저장 값과 같은 `(patch_id, cable_id, subject_key)` 다. 지우는 때는 §7.14 에 있다.
-  - 라우팅이 만들고 아직 보내지 않은 효과. 엔진 상태와 같은 쓰기로 저장하고, 보낸 뒤 지운다. 그래서 저장한 뒤 죽어도 깨우기를 잃지 않는다.
-- Goal 원장 cursor 와 Goal 마다 기억하는 것(고리 밖 주체가 낸 마지막 단계 행, 마지막 검토 결과)은 엔진 상태에 두지 않는다. Goal 생산자의 파일에 둔다(§7.3).
-- 지우는 칸: `turn_feedback_digests`.
-- v2 파일은 읽지 않고 오류로 거절한다(hard cut). changelog 에 Fresh state required 로 적는다.
-- v2 와 같이 버리는 것: 대기 중인 `group_inboxes` 와 반쯤 찬 `join_arrivals` 도 사라진다. carry 영수증 파일(`<config_root>/patchbay-carry/`)은 §7.7 뒤로 읽지 않는다.
-- validate-stores 가 `patchbay-state.json` 을 검사하기 시작한다. 지금은 보지 않는다(`bin/deployment_preflight_helper.ml` `validate_stores`).
-- v2 파일을 둔 채 새 빌드를 띄우면 이렇게 보인다.
-  - 서버는 뜬다. 사건마다 `patchbay_runtime: <label> emit_trigger failed` 경고가 남고, 케이블은 울리지 않는다(`lib/patchbay_runtime.ml:878-883`).
-  - 랙에는 `Query.patchbay.stateError` 로 보인다.
-  - `<config_root>/patchbay-state.json` 을 지우면 빈 v3 상태에서 시작한다.
+전달할 때 `patchbay-state.json`에 라우팅 상태와 전달 의무를 함께 저장한다.
+
+- `last_goal_event`는 순서대로 읽는 Goal 생산자가 마지막으로 보낸 봉투다. 바이트 cursor와 Goal별 기억은 생산자 파일에 둔다(§7.3).
+- `pending_deliveries`는 수신자에게 아직 인계하지 못한 요청이다. 각각 기존 `next_seq`에서 부여한 순번, 최초 시각, 케이블과 봉투, 대상, 접수 상태를 갖는다. Keeper는 당시 선택된 이름·모드·예약 시각과 다른 경유 케이블을 갖는다. Add-on refresh는 확인된 각 instance에 요청 하나를 남긴다.
+- Keeper 예약/다음 턴 영수증과 Add-on action 영수증은 원래 요청의 신원으로 다시 확인한다. 요청 한 건의 영속 접수 사실을 알 수 없으면 그 대상과 이유를 남긴다. Fusion 수신자는 먼저 사건을 저장한다. 패널·심판이 끝나면 엔진이 같은 요청 ID의 종단 근거를 확인한다. 하류 `settled`·`degraded` 포트에 보낼 영수증은 `Terminal_pending_emit`에 남는다.
+- Goal 생산자가 읽고 검증한 행은 계산한 revision과 함께 엔진의 비공개 입력 보관에 들어간다. cursor를 옮기기 전에 라우팅·전달 의무와 같은 쓰기로 저장한다. 케이블·Keeper wake·GraphQL에는 기존 refs만 싣는다. 엔진은 마지막 Goal checkpoint, Join 도착, 그룹 대기 항목, 아직 라우팅하지 않은 source, Git·PR 증거를 기다리는 code source, 수신 확인 전의 전달이 그 행을 참조하는 동안 보관한다. 같은 의미 revision의 서로 다른 occurrence는 허용하고, 같은 event ID의 다른 바이트는 거절한다. Fusion 수신자는 운영자 경로에서 이 입력을 자기 Queued 영수증으로 인수한다. direct는 그 occurrence를, Join은 해당 ref에 기여한 occurrence를 읽으며 회전한 현재 원장을 다시 재구성하지 않는다.
+- Add-on refresh는 설치의 인스턴스마다 요청 ID를 정한다. Lane은 워커를 깨우기 전에 요청을 저장하고, 실제 관찰 행에 그 ID를 적는다. 재시작하면 해당 인스턴스의 바인딩이 가리키는 순번과 관찰 행의 ID를 함께 확인한다. 호출 도중 워커가 종료됐고 일치하는 관찰이 없으면 Lane 영수증에 결과 불명을 남긴다.
+- Join, 그룹 대기열·커서, 케이블 활동과 digest는 같은 상태 쓰기에 들어간다. 읽기는 필드 구성 전체를 검증한다. v2 및 필수 전달 필드가 없는 별도 v3 레이아웃을 거절한다.
+- `carry` 영수증은 해당 Keeper 안에서 최초 패치 ID, 케이블 ID, 사건 ID로 구분한다. 같은 이름의 케이블을 가진 다른 패치가 나중에 같은 사건을 전달해도 각 턴은 실제로 읽은 영수증만 소비한다. 패치 ID를 기록하기 전의 대기 영수증도 읽은 턴이 소비한다.
+- 라우팅에 필요한 선언을 일시적으로 읽을 수 없으면 대기 입력과 Goal 원장 위치를 보존한다. 읽을 수 있는 TOML에 문법 오류가 있으면 그 파일을 거절하고 정상 패치를 계속 사용한다.
+- 기존 설치에서 구 상태는 그대로 두고 읽기 오류를 노출한다. 새 상태가 필요한 설치는 운영자가 기존의 대기 중인 작업을 보존할 범위를 정한 뒤 전환한다.
 
 ### 7.9 서버가 내는 패치 템플릿
 
@@ -800,30 +786,13 @@ cursor:
 - `Query.patchbay.templates` 가 템플릿을 내린다. 대시보드는 템플릿 목록을 따로 들지 않는다.
 - 이 개정이 더하는 GraphQL 표면(§7.2 `produced`, §7.9 `templates`, §7.11 `Goal.measurements`)은 task-4486 의 id 권고를 따른다. `Node` 가 아닌 새 타입에 `id: String` 을 두지 않는다. 실체면 `Node` 를 구현하고, 아니면 `templateId` 처럼 이름 붙인 id 를 쓴다([RFC-a-client-asks-by-name-and-the-shape-is-written-once.md](RFC-a-client-asks-by-name-and-the-shape-is-written-once.md) §3.7).
 
-### 7.10 Goal 판정 알림을 패치베이로 옮긴다
+### 7.10 Goal 판정과 Keeper 깨움
 
-지금은 검증 판정으로 Goal 단계가 바뀌면 `[goal_verdict]` 줄을 모든 Keeper 대화 기록에 붙인다. `goals.json` 의 `pending_notifications`, 전달 잠금, 60초 재시도가 이 일을 한다. Keeper 를 깨우지는 않는다.
+1. Keeper가 매 턴 읽는 Goal 블록은 검증 저장소의 판정을 현재 `criterion_revision`과 대조한다. `summary_verdict`에는 입증 여부와 검증자의 실제 반박 이유가 들어간다. 일반 전환 메모는 `summary_review_note`로 따로 읽는다. Pause에 붙인 메모와 Resume를 거쳐도 같은 기준의 반박 이유가 보인다. 기준이 바뀌면 새 기준의 판정을 기다린다. 검증 저장소를 읽을 수 없으면 Goal을 계속 표시하고 판정 확인 실패를 알린다.
+2. `Executing`·`Verifying`은 진행 중인 Goal로 보인다. 증명이 통과한 `Awaiting_confirmation`은 사람의 확인을 기다리는 관측 행으로 보인다. 그 행에는 판정 근거를 싣고 측정이나 완료를 요구하는 지시는 싣지 않는다. Pause 또는 Block 상태의 Goal은 재개할 때 해당 단계에 따라 다시 보인다. 이 계약은 `Keeper_unified_prompt.active_goal_summaries`와 실제 provider 요청을 읽는 `test_keeper_goal_verdict_lifecycle`에서 확인한다.
+3. 자동으로 깨어나는 Keeper는 저장한 케이블이 정한다. 예를 들어 `goal:<id>.out.executing`을 담당자의 inbox에 연결하면 반박 뒤 다시 실행 단계로 돌아왔을 때 그 담당자가 입력을 받는다. `goal:<id>.out.awaiting_confirmation`에도 별도 수신자를 연결할 수 있다. Goal 생명주기의 기준 검토·검증·사람 확인은 각 도메인이 계속 수행한다.
 
-바꾼 뒤:
-
-1. 거절 이유는 Keeper 가 턴마다 읽는 Goal 블록에 이미 있다. 새 읽기나 칸은 더하지 않는다.
-   - 검증이 거절하면 이유가 `last_review_note` 에 들어간다(`lib/workspace_goals.ml` `goal_after_proof`).
-   - 기준이 바뀌면 지워진다(`lib/goal/goal_store.ml:890-892`).
-   - Keeper 프롬프트는 이 값을 「Latest review」 줄로 보인다(`lib/keeper/keeper_unified_prompt.ml:449-455`).
-2. 모든 Keeper 에게 보내던 알림을 지운다. `pending_notifications`, 전달 잠금, 재시도도 같이 지운다. 60초 정비 단계는 감사 기록 옮기기(`pending_events` → `goal_events.jsonl`)를 다시 하는 일만 한다.
-   - 서버 등록(`lib/server/server_bootstrap_loops.ml` `goal_notification_backend`)과 blob 정리 범위의 잠금 항목(`lib/server/server_tool_blob_scope.ml:159`)도 지운다.
-   - 감사 기록 옮기기는 이 잠금을 쓰지 않고 `goals.json` 잠금을 쓴다. 그래서 남은 `.masc/goal-notification-delivery.lock` 은 changelog 의 Fresh state required 에 적고, validate-stores 가 알린다.
-   - 옛 `goals.json` 에 남은 `pending_notifications` 키는 decoder 가 읽지 않는다. 최상위 키는 이름으로 골라 읽기 때문이다(`lib/goal/goal_document.ml:365-424`). 다음 쓰기에서 빠진다.
-3. 누구를 깨울지는 패치가 정한다. 예: `goal:<id>.out.executing -> keeper:<K>.in.inbox`.
-
-바뀌는 것:
-
-- 전달 방식이 받는 사람마다 확인(ack)하고 다시 보내던 것에서, 케이블마다 많아야 한 번으로 바뀐다.
-- 증명 통과는 Keeper 에게 닿지 않는다. 통과한 Goal 은 `Awaiting_confirmation` 인데, Goal 블록은 `Executing`·`Verifying` 만 보인다(`Goal_phase.admits_self_directed_progress`). workspace 알림 행(`Workspace_broadcast.broadcast_once`)도 사라진다.
-- 알림이 사라지면 Keeper 는 케이블이 알려 줄 때만 통과를 안다. 예: `goal:<id>.out.awaiting_confirmation -> keeper:<K>.in.inbox`.
-- 운영자는 지금처럼 Goals 탭에서 단계와 「최근 전환 메모」를 본다.
-
-Goal 생명주기는 옮기지 않는다. 기준 검토, 검증자 시작·재시도·취소, Candle 지급, 화면 갱신이다. 케이블 하나가 빠졌다고 Goal 이 멈추면 안 되기 때문이다.
+전역 대화 줄 `[goal_verdict]`와 `pending_notifications` 전달기는 제거됐다. 옛 Goal 문서의 알림 키는 다음 정상 저장에서 빠진다. 남아 있는 `goal-notification-delivery.lock` 파일을 복구나 blob 정리가 사용하는 경로도 없다. 감사 원장의 `pending_events`는 `Goal_store.flush_pending_events`와 유지보수의 `Goal_effects`가 Goal 저장소 잠금 아래에서 전달한다. 이 경로는 측정과 단계 이력을 재시작 후에도 복구한다.
 
 ### 7.11 Goal 측정 사건
 
@@ -846,7 +815,7 @@ Goal 생명주기는 옮기지 않는다. 기준 검토, 검증자 시작·재�
 | P | 생산자 목록(§7.2) → 주소 집합(§2.2) → 사건 id·그룹 `all_idle`(§7.6) → 깨움 판정 증명과 추출본(§7.14) → 엔진 상태 v3·진척·§6.2(§7.5, §7.8) → Goal 원장 생산자(§7.3) → Board·도구 `called` 생산자 → 깨움 길 하나(§7.7) → 대시보드 프리셋·따라해보기 정리와 잭 삭제(§7.4) |
 | B·C | 템플릿을 서버로(§7.9), 대시보드 프리셋의 가짜 통과 이력 삭제 |
 
-- P 의 진척 층은 진척을 커밋한 호출에서 바로 넣는다(§7.5). 원장을 따라잡아 진척을 얻지 않는다.
+- P 의 진척 층은 진척을 커밋한 호출에서 바로 넣는다(§7.5). 복구할 때는 이미 같은 측정 ID와 턴을 기다리는 입력에 대해 primary나 원장의 확정 행을 확인한다.
 - P 의 §6.2 층은 §7.14 의 추출본으로 판정한다. 증명 층이 그 아래에 놓인다.
 - P 의 §6.2 층 시험은 ref 없는 봉투가 닫는 고리 둘을 돈다.
   - 도구 `succeeded` 가 그 도구를 부른 Keeper 를 다시 깨우는 고리.
@@ -857,19 +826,16 @@ Goal 생명주기는 옮기지 않는다. 기준 검토, 검증자 시작·재�
 ### 7.13 남는 것
 
 - 포트별 `produced_ref_kinds` 가 실제보다 넓다. 도구 사건과 `turn_closed` 는 ref 를 싣지 않는데 모든 kind 를 낸다고 적혀 있다.
-- Pause·Resume·Block·Unblock 에 적은 메모는 `last_review_note` 를 덮는다(`lib/workspace_goals.ml:1214-1217`). 거절 → 메모 있는 Pause → Resume 이면 Goal 블록은 메모를 보이고 거절 이유는 사라진다. 판정은 검증 원장에 남는다.
-- Goal 블록의 그 줄에는 판정 결과 낱말, 시각, 기준 리비전이 없다(`config/prompts/keeper.md:157-158`). Drop 이유와 Pause·Reopen 메모도 같은 줄을 쓴다.
-- Goal 생산자가 넘긴 행으로 엔진이 상태를 저장한 뒤, 깨움을 실행하기 전에 서버가 죽으면 그 깨움은 사라진다. 그 행을 다시 읽어도 엔진이 같은 revision 을 잡고 있어 다시 깨우지 않는다(§7.3). 엔진 v3(E1)도 이 창을 둔다(2026-12-09 결정). 막으려면 보내지 않은 효과를 상태와 같은 쓰기로 저장해야 한다.
 
 ### 7.14 증명
 
 [RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md)(아래 「케이블 RFC」) §6.2 의 깨움 판정은 Rocq suite `patchbay_wake` 가 증명한다.
 
 - 증명 원본은 `proofs/patchbay_wake/PatchbayWakeLaws.v` 다. `bash proofs/verify.sh` 가 `proofs/README.md` 의 다섯 관문으로 검사한다.
-- 추출본은 `lib/patchbay/patchbay_wake_laws.{ml,mli}` 다. 엔진은 `decide` 를 부른다(`check_sample_hold`). `hold_update_of`·`pending_after` 저장과 `progress_of` 배선은 「이미 알렸다」·「아직 돌지 않은 깨우기」 표시가 필요한 상태 v3 층이라 아직 부르지 않는다. 판정을 엔진 코드에 다시 쓰지 않는다.
+- 추출본은 `lib/patchbay/patchbay_wake_laws.{ml,mli}`다. 엔진의 `check_sample_hold`는 실제 원인 리비전과 수신자별 방문에서 `hold`를 계산하고 `decide`에 전달한다. 이 호출의 `pending` 인자는 `false`다. 서로 다른 입력의 보존과 같은 사건의 여러 케이블을 통한 깨움 병합은 엔진·수신 큐에서 처리한다. 아래 Rocq 판정표는 주어진 입력으로 내리는 결정을 증명한다. 실제 영수증의 선택·저장·복구는 §6.2의 실행 시나리오에서 확인한다.
 - 모델과 엔진의 대응은 [PATCHBAY-WAKE-MODEL-CORRESPONDENCE.md](../guides/PATCHBAY-WAKE-MODEL-CORRESPONDENCE.md) 에 적는다.
 
-판정은 네 가지를 본다.
+추출 판정표의 입력은 네 가지다.
 
 - `wake`: 케이블의 `now`·`at_tick`·`carry` 다.
 - 대상 종류: 턴 있는 대상(`Mod_keeper`·`Mod_group`)과 턴 없는 대상(`Mod_addon`·`Mod_fusion`)이다.
@@ -898,7 +864,7 @@ Goal 생명주기는 옮기지 않는다. 기준 검토, 검증자 시작·재�
 4. 턴 없는 대상은 합치지 않는다. `wake` 와 `pending` 은 판정을 바꾸지 않는다.
 5. 전하면 알림 표시가 지워진다. 알림 표시는 막고 알릴 때만 켜진다. `pending` 은 턴 있는 대상에 `now`·`at_tick` 으로 전할 때만 켜진다.
 6. 마지막 내용과 같은 내용만 진척으로 세지 않는다.
-7. 한 저장 칸에 도착과 턴 시작이 아무 순서로 들어오는 모델에서 아래가 성립한다. 턴 시작은 「엔진이 지킬 것」에 적은 `pending` 을 지우는 때를 모두 뜻한다.
+7. 한 저장 칸에 도착과 턴 시작이 아무 순서로 들어오는 모델에서 아래가 성립한다. 이 추상 모델의 턴 시작은 그 저장 칸의 `pending`을 지운다.
    - 빈 고리에서 멈춘다. 모든 도착의 비교 값이 같으면 전하는 것은 많아야 한 번이다. 그 값이 처음부터 저장돼 있으면 한 번도 전하지 않는다.
    - 같은 조건에서 막힘 알림도 많아야 한 번이다.
    - 알림이 빠지지 않는다. 턴 있는 대상의 carry 가 아니면, 전한 뒤 같은 값이 와서 처음 막힐 때 알린다.
@@ -914,29 +880,15 @@ Goal 생명주기는 옮기지 않는다. 기준 검토, 검증자 시작·재�
 모델 밖에 남는 것:
 
 - 비교 값 계산. sha256 충돌, 진척 digest 계산, `envelope_revision_digest` 는 모델이 다루지 않는다.
-  - 모델은 비교 값을 자연수로 둔다. 엔진이 `hold` 를 같은지로만 만든다고 하자(「엔진이 지킬 것」 첫 항목). 그러면 한 trace 의 sha256 값마다 서로 다른 번호를 붙여 모델에 넣을 수 있다. 어떤 번호를 붙여도 판정이 같다는 것은 7의 마지막 항목이 증명한다.
+  - 모델은 비교 값을 자연수로 둔다. 단일 저장 칸 모델에서 `hold`를 값의 동일성으로 만든다고 하자. 그러면 한 trace 의 sha256 값마다 서로 다른 번호를 붙여 모델에 넣을 수 있다. 어떤 번호를 붙여도 판정이 같다는 것은 7의 마지막 항목이 증명한다.
 - Goal 원장과 `patchbay-state.json` 읽기·쓰기, 재시작, 잠금.
 - 깨우기 전송과 턴 실행. 정리는 끝이 있는 trace 에서 판정을 셀 뿐이다. 깨운 턴이 언젠가 시작된다는 것은 증명하지 않는다.
-  - 깨우기가 턴 없이 사라지고 `pending` 도 남으면, 그 뒤 도착은 모두 합쳐진다. 막힘 알림도 나오지 않는다. 그래서 깨우기를 만들지 못했거나 버려졌을 때, 부팅할 때도 `pending` 을 지운다(「엔진이 지킬 것」).
+  - 깨우기가 턴 없이 사라지고 `pending` 도 남으면, 그 뒤 도착은 모두 합쳐진다. 막힘 알림도 나오지 않는다. 제품에서 재시작 뒤의 전달 여부는 저장된 수신 영수증과 큐의 확인 상태에서 복구한다.
 - `Patch_stalled` 봉투 라우팅(케이블 RFC §6.2-4), 알림을 낼 모듈 고르기, Join·Gate·Switch, 그룹 구성원 고르기.
-- `Patch_stalled` 봉투가 판정을 거치는지. 지금 엔진은 그 봉투를 Sample & Hold 없이 전한다(`check_sample_hold`).
+- `Patch_stalled` 봉투가 판정을 거치는지. 엔진은 이미 방문한 수신자에게 되돌아온 보류 신호를 조용히 마감하고, 처음 받는 명시적 구독자에게 전달한다(`check_sample_hold`).
 
-엔진이 지킬 것:
+현재 엔진과의 대응은 다음과 같다.
 
-- 저장 값과 이번 비교 값이 같은지만 보고 `hold` 를 만든다. 저장 값이 없으면 `No_hold`, 같으면 `Held_same <알렸는가>`, 다르면 `Held_other` 다.
-- 판정 뒤 `hold_update_of` 대로 저장 칸을 바꾸고 `pending_after` 를 저장한다. 모델의 한 걸음처럼 둘을 한 쓰기로 저장한다.
-- `pending` 은 저장 칸과 같은 열쇠 `(patch_id, cable_id, subject_key)` 로 둔다.
-  - 모델은 저장 값·알림 표시·`pending` 을 한 칸에 둔다. 그래서 정리는 이 열쇠일 때 엔진으로 옮겨진다.
-  - 케이블마다 두면 다른 subject 의 도착이 합쳐져 묻힌다. 예: `In_group_route_owner` 는 Task 마다 그 주인을 깨운다(`lib/patchbay/patchbay_engine.ml:667-691`). task-1 로 X 를 깨운 뒤 온 task-2 가 합쳐지면, task-2 의 주인 Y 는 깨지 않는다.
-  - 대가: 대상이 고정된 케이블에 subject 가 여럿이면, 첫 턴 전에 같은 Keeper 를 여러 번 깨울 수 있다.
-- `pending` 은 아래 때 지운다. 모델에서는 모두 `Turn_started` 다.
-  - 깨운 Keeper 가운데 누구든 턴이 시작될 때. 그 턴이 이 깨우기로 시작됐는지는 묻지 않는다. `broadcast`·quorum 도 같다.
-  - 깨우기를 만들지 못했을 때, 깨우기가 버려졌을 때, 부팅할 때.
-- 일찍 지워져도 깨우기를 잃지 않는다. 시작한 턴도 앞 깨우기도 지금 상태를 읽는다.
-  - 손해는 많아야 깨우기 하나가 더 가는 것이다. 지운 뒤 처음 전하면 `pending` 이 다시 켜지고, 그다음 도착은 합쳐진다.
-  - 늦게 지우면 이미 턴을 시작한 Keeper 가 합친 도착을 읽지 못한다.
-- 아무 턴에서나 지우므로 막힘 알림이 이를 수 있다. 진척 없는 다른 턴(예: 채팅 턴)이 먼저 돌 때다. 그러면 원래 깨우기(예: `at_tick`)가 돌기 전이라도, 같은 값이 다시 오면 `out.stalled` 가 한 번 울린다.
-  - 이 알림은 「지난 전달 뒤로 양쪽 다 새것이 없다」는 뜻으로는 맞다. 다만 「한 바퀴 빈 고리 뒤」보다 이를 수 있다. 원래 깨우기는 예정대로 한 번 간다.
-  - 깨우기를 실은 턴을 정확히 찾으려면 큐 행에 케이블 id 를 실어야 한다. 그 행이 취소되거나 큐에서 빠지면 케이블이 영원히 멈춘다. 이른 알림이 그보다 덜 해롭다.
-  - 모델에서는 `Turn_started` 뒤의 `Block_announce` 라서 정리가 그대로 성립한다.
-- 진척을 넣을 때는 `(Keeper, 종류, ref id)` 의 마지막 내용 digest 와 견준다. 그 결과를 `progress_of` 에 넣어 셀지 정한다.
+- `check_sample_hold`는 케이블과 실제 수신자를 통해 모든 원인 리비전이 되돌아왔는지 확인한다. 독립 업무는 subject와 Goal phase의 보관 값으로 비교한다. 이미 알린 값은 엔진 상태에서 읽는다.
+- 엔진이 추출본에서 호출하는 함수는 `decide`다. `hold_update_of`, `pending_after`, `progress_of`는 단일 저장 칸 모델에서 갱신 규칙을 설명한다.
+- 같은 입력을 고른 여러 케이블의 출처는 실제 수신 영수증 한 건에 남는다. 서로 다른 업무, 읽지 못한 입력과 실패한 턴의 전달 의무는 각각 보존한다. 실물 큐, 그룹 구성 변경과 재시작에서 이 동작을 확인한다. [수신 영수증 실행 사례](../../test/test_schedule_consumer_dispatch.ml)

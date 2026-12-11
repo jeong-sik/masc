@@ -187,7 +187,11 @@ let port_of_terminal_body = function
   | Fusion_evidence_store.Settled_evidence _ -> Emit_settled
   | Fusion_evidence_store.Degraded_terminal _ -> Emit_degraded
 
+let equal_input a b =
+  Patchbay_engine.envelope_to_yojson a = Patchbay_engine.envelope_to_yojson b
+
 type receipt_phase =
+  | Queued of { event:Patchbay_signal.trigger_envelope; inputs:Patchbay_frozen_input.t list }
   | Dispatched
   | Terminal_pending_emit of
       { port : emit_port
@@ -200,6 +204,9 @@ type receipt_phase =
 
 let equal_receipt_phase a b =
   match a, b with
+  | Queued a, Queued b -> equal_input a.event b.event && List.equal Patchbay_frozen_input.equal a.inputs b.inputs
+  | Queued _, (Dispatched | Emitted _ | Terminal_pending_emit _)
+  | (Dispatched | Emitted _ | Terminal_pending_emit _), Queued _ -> false
   | Dispatched, Dispatched -> true
   | ( Terminal_pending_emit { port = p1; evidence_revision_digest = d1 }
     , Terminal_pending_emit { port = p2; evidence_revision_digest = d2 } ) ->
@@ -212,6 +219,9 @@ let equal_receipt_phase a b =
   | Emitted _, (Dispatched | Terminal_pending_emit _) -> false
 
 let receipt_phase_to_yojson = function
+  | Queued {event;inputs} ->
+      `Assoc ["state", `String "queued"; "event", Patchbay_engine.envelope_to_yojson event;
+              "goal_inputs",`List (List.map Patchbay_frozen_input.to_yojson inputs)]
   | Dispatched -> `Assoc [ ("state", `String "dispatched") ]
   | Terminal_pending_emit { port; evidence_revision_digest } ->
     `Assoc
@@ -231,6 +241,16 @@ let receipt_phase_of_yojson json =
   let* fields = as_assoc ~context json in
   let* state = req_string ~context fields "state" in
   match state with
+  | "queued" ->
+      let* () = check_allowed_keys ~context ~allowed_keys:["state"; "event"; "goal_inputs"] fields in
+      let* json = req_field ~context fields "event" in
+      let* event = Patchbay_engine.envelope_of_yojson ~ctx:"queued Fusion input" json in
+      let* rows = req_list ~context fields "goal_inputs" in
+      let* inputs = List.fold_left (fun result raw ->
+        let* inputs = result in let* input = Patchbay_frozen_input.of_yojson raw in Ok (input::inputs)) (Ok []) rows in
+      let* inputs = Patchbay_frozen_input.merge inputs in
+      if List.for_all (fun input -> List.exists (Patchbay_frozen_input.matches_ref input) event.refs) inputs
+      then Ok (Queued {event;inputs}) else Error "queued Fusion input does not match its references"
   | "dispatched" ->
     let* () = check_allowed_keys ~context ~allowed_keys:[ "state" ] fields in
     Ok Dispatched
@@ -352,6 +372,10 @@ let receipt_of_yojson json =
   in
   let* phase_json = req_field ~context fields "phase" in
   let* phase = receipt_phase_of_yojson phase_json in
+  let* () = match phase with
+    | Queued {event;_} when event.subject_key = subject_key -> Ok ()
+    | Queued _ -> Error "queued Fusion envelope disagrees with its receipt"
+    | Dispatched | Terminal_pending_emit _ | Emitted _ -> Ok () in
   Ok
     ({ request_id
      ; patch_id
@@ -383,7 +407,10 @@ let write_receipt_atomic ~masc_dir (receipt : receipt) =
 
 let read_receipt ~masc_dir ~request_id =
   let* path = receipt_path ~masc_dir ~request_id in
-  match Fs_compat.load_file_opt path with
+  let* raw = try Ok (Fs_compat.load_file_opt path) with
+    | Sys_error detail -> Error detail
+    | Unix.Unix_error (err, fn, arg) -> Error (fn ^ " " ^ arg ^ ": " ^ Unix.error_message err) in
+  match raw with
   | None -> Ok None
   | Some raw ->
     let* json =
@@ -456,6 +483,46 @@ type dispatch_admission =
       }
   | Interrupted_during_prior_run of receipt
 
+let with_run_claim ~masc_dir ~request_id f =
+  let* path = receipt_path ~masc_dir ~request_id in
+  let* () = try Fs_compat.mkdir_p (Filename.dirname path); Ok () with
+    | Sys_error detail -> Error detail
+    | Unix.Unix_error (err, fn, arg) -> Error (fn ^ " " ^ arg ^ ": " ^ Unix.error_message err) in
+  match File_lock_eio.try_with_liveness_lock ~lock_path:(path ^ ".execution") f with
+  | Error err -> Error (File_lock_eio.durable_lock_error_to_string err)
+  | Ok Held_elsewhere -> Ok None
+  | Ok (Claimed result) -> Result.map Option.some result
+
+let enqueue ~masc_dir ~patch_id ~cable_id ~preset_slug ~subject_key ~input_revision_digest
+    ~inputs ~(event : Patchbay_signal.trigger_envelope) =
+  let* () =
+    if event.subject_key = subject_key then Ok () else Error "queued Fusion input has a different subject" in
+  let* inputs = Patchbay_frozen_input.merge inputs in
+  let* () = if List.for_all (fun input -> List.exists (Patchbay_frozen_input.matches_ref input) event.refs) inputs
+    then Ok () else Error "Fusion input does not match the offered references" in
+  let* request_id = make_request_id ~patch_id ~cable_id ~preset_slug ~subject_key ~input_revision_digest in
+  with_run_claim ~masc_dir ~request_id (fun () ->
+    let* current = read_receipt ~masc_dir ~request_id in
+    match current with
+    | Some r when r.patch_id = patch_id && r.cable_id = cable_id && r.preset_slug = preset_slug
+                  && r.subject_key = subject_key && r.input_revision_digest = input_revision_digest ->
+        (match r.phase with
+         | Queued previous when String.equal previous.event.event_id event.event_id ->
+             if not (equal_input previous.event event) then Error "a queued Fusion occurrence changed"
+             else
+               let* combined = Patchbay_frozen_input.merge (previous.inputs @ inputs) in
+               if List.equal Patchbay_frozen_input.equal combined previous.inputs then Ok r
+               else
+                 let updated = {r with phase=Queued {event;inputs=combined}} in
+                 let* () = write_receipt_atomic ~masc_dir updated in Ok updated
+         | Queued _ | Dispatched -> Ok r
+         | Terminal_pending_emit {port; evidence_revision_digest} | Emitted {port; evidence_revision_digest} ->
+             let* _ = verify_receipt_evidence ~masc_dir ~receipt:r ~port ~expected_digest:evidence_revision_digest in Ok r)
+    | Some _ -> Error ("Fusion request identity is occupied: " ^ request_id)
+    | None ->
+        let r = {request_id; patch_id; cable_id; preset_slug; subject_key; input_revision_digest; phase=Queued {event;inputs}} in
+        let* () = write_receipt_atomic ~masc_dir r in Ok r)
+
 let acquire_dispatch
     ~masc_dir
     ~patch_id
@@ -504,6 +571,10 @@ let acquire_dispatch
            request_id)
     else
       (match existing.phase with
+       | Queued _ ->
+           let receipt = {existing with phase = Dispatched} in
+           let* () = write_receipt_atomic ~masc_dir receipt in
+           Ok (Admit_new_dispatch receipt)
        | Emitted _ -> Ok (Skip_already_emitted existing)
        | Terminal_pending_emit { port; evidence_revision_digest } ->
          Ok
@@ -530,6 +601,7 @@ let record_terminal ~masc_dir ~request_id ~port ~body =
       }
     in
     (match existing.phase with
+     | Queued _ -> Error ("Fusion request has not begun: " ^ request_id)
      | Emitted _ ->
        Error
          (Printf.sprintf
@@ -580,7 +652,7 @@ let mark_emitted ~masc_dir ~request_id =
     Error (Printf.sprintf "fusion receipt %s not found" request_id)
   | Some existing ->
     (match existing.phase with
-     | Dispatched ->
+     | Queued _ | Dispatched ->
        Error
          (Printf.sprintf
             "cannot mark dispatched fusion receipt %s emitted before terminal \
@@ -651,7 +723,7 @@ let is_receipt_json_file name =
   && Filename.check_suffix name ".json"
   && not (Filename.check_suffix name ".tmp.json")
 
-let recover_one ~masc_dir ~request_id =
+let recover_under_claim ~masc_dir ~request_id =
   let* receipt_opt = read_receipt ~masc_dir ~request_id in
   match receipt_opt with
   | None ->
@@ -661,7 +733,7 @@ let recover_one ~masc_dir ~request_id =
          request_id)
   | Some receipt ->
     (match receipt.phase with
-     | Emitted _ -> Ok None
+     | Queued _ | Emitted _ -> Ok None
      | Terminal_pending_emit { port; evidence_revision_digest } ->
        let* _stored =
          verify_receipt_evidence
@@ -716,7 +788,7 @@ let recover_one ~masc_dir ~request_id =
                   ~port:Emit_degraded
                   ~evidence_revision_digest:stored.revision_digest))))
 
-let recover_all ~masc_dir =
+let request_ids ~masc_dir =
   let* () = require_non_blank ~field:"masc_dir" masc_dir in
   let dir = receipts_dir ~masc_dir in
   match Fs_compat.path_kind ~follow:false dir with
@@ -734,20 +806,17 @@ let recover_all ~masc_dir =
     let json_files =
       entries |> List.filter is_receipt_json_file |> List.sort String.compare
     in
-    let rec loop acc = function
-      | [] -> Ok (List.rev acc)
-      | name :: rest ->
-        let stem = Filename.chop_suffix name ".json" in
-        let request_id = request_id_prefix ^ stem in
-        let* recovered = recover_one ~masc_dir ~request_id in
-        let acc =
-          match recovered with
-          | None -> acc
-          | Some pending -> pending :: acc
-        in
-        loop acc rest
-    in
-    loop [] json_files
+    Ok (List.map (fun name -> request_id_prefix ^ Filename.chop_suffix name ".json") json_files)
+
+let recover_all ~masc_dir =
+  let* ids = request_ids ~masc_dir in
+  let rec loop acc = function
+    | [] -> Ok (List.rev acc)
+    | request_id :: rest ->
+        let* observed = with_run_claim ~masc_dir ~request_id (fun () -> recover_under_claim ~masc_dir ~request_id) in
+        let next = match observed with Some (Some row) -> row :: acc | Some None | None -> acc in
+        loop next rest
+  in loop [] ids
 
 type sample_hold_target =
   | Sh_keeper

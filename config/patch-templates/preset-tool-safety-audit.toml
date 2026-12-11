@@ -1,0 +1,37 @@
+# Role seats: assign real Keepers/groups before enabling this template.
+[patch]
+name = "도구 감사 · 주기 수집 + 승인 통과"
+description = "Successful Board-post tool call -> audit; approval of auditor-produced Task -> approval_clear -> release. Audit follows posting; it does not intercept publication."
+enabled = false
+operator_authority = false
+archetype = "watch"
+cover = "security-vault"
+
+[[utilities]]
+id = "audit-gate"
+kind = "gate"
+gate = "approval_clear"
+
+[[cables]]
+id = "board-post-audit"
+from = "tool:masc_board_post.out.succeeded"
+to = "group:security-auditors.in.dispatch_one"
+wake = "at_tick"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "audit-ok-gate"
+from = "group:security-auditors.out.verdict_approved"
+to = "utility:audit-gate.in.trigger"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "gate-to-release"
+from = "utility:audit-gate.out.fire"
+to = "group:release-desk.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false

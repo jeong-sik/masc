@@ -323,7 +323,8 @@ let test_sweep_drains_a_post_larger_than_two_comment_batches () =
   let insert_filler_comment () =
     let author = unwrap (Agent_id.of_string "commenter") in
     let comment =
-      { id = Comment_id.generate ()
+      { patchbay_work = None
+      ; id = Comment_id.generate ()
       ; post_id = post.id
       ; parent_id = None
       ; author

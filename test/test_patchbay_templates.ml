@@ -80,11 +80,10 @@ let test_every_template_saves_as_a_patch () =
                  (List.map Patchbay_toml.to_toml_string scan.active_patches))))
     shipped.templates
 
-(* Every cable starts from a jack a producer rings. The engine rings a
-   utility's output and a stall notice itself, and whether they ring depends
-   on the subjects, filters and progress it matches at run time. A template
-   that starts a cable from one needs an engine walk of its own, like
-   make-and-review's below, and an exception here that names that walk. *)
+(* External events come from the producer constructors; utility outputs and
+   stall notices come from the engine. The patch parser checks each declared
+   utility port, and the workflow cases below exercise real producer inputs
+   through the shipped Join/Gate/Switch wiring. *)
 let test_every_cable_starts_from_a_ringing_jack () =
   List.iter
     (fun (template : Patchbay_toml.patch_doc) ->
@@ -95,7 +94,11 @@ let test_every_cable_starts_from_a_ringing_jack () =
                template.id cable.id
                (FC.out_jack_to_string cable.from_jack))
             true
-            (P.produces cable.from_jack))
+            (P.produces cable.from_jack
+             || FC.equal_out_port cable.from_jack.port FC.Out_stalled
+             || List.exists (fun (id, _) ->
+                  FC.equal_module_addr cable.from_jack.owner (FC.Mod_utility id))
+                  template.utilities))
         template.cables)
     shipped.templates
 
@@ -429,6 +432,126 @@ let test_query_offers_the_shipped_templates () =
         "refusedTemplates" 0
         (List.length (patchbay |> field "refusedTemplates" |> items)))
 
+(* Imported preset workflows use the producer's real subject/attribution.
+   No event is relabelled to make a Join finish. *)
+let preset id =
+  match List.find_opt (fun (doc : Patchbay_toml.patch_doc) -> String.equal doc.id id) shipped.templates with
+  | Some doc -> {doc with enabled = true}
+  | None -> Alcotest.failf "missing shipped preset %s" id
+
+let roster group names : Patchbay_engine.group_roster =
+  {group_id = slug group; members = List.map (fun name -> name, Patchbay_engine.Member_idle) names}
+
+let route_preset ?(gate = true) id rosters state producer =
+  Patchbay_engine.step_trigger ~patches:[preset id] ~eval_gate:(fun _ -> gate)
+    ~rosters ~owner_of_subject:(fun ~subject_key:_ -> Some "maker")
+    state (P.envelope producer)
+
+let wake_names effects = List.filter_map (function
+  | Patchbay_engine.Wake_keeper {keeper_name; _} -> Some keeper_name
+  | Enqueued_group_inbox _ | Emit_derived_trigger _ | Quorum_understaffed _
+  | Trigger_addon_refresh _ | Trigger_addon_act _ | Trigger_fusion_deliberate _ -> None) effects
+let check_wakes label names effects = Alcotest.(check (list string)) label names (wake_names effects)
+let task ?(goals = []) ~actor task_id move =
+  let move_name = match move with
+    | P.Created -> "created"
+    | P.Submitted -> "submitted"
+    | P.Transitioned transition -> S.task_transition_to_string transition in
+  let revision = task_id ^ "-" ^ move_name in
+  P.Task_moved { event_id = "event-" ^ revision; task_id; move; goal_ids = goals;
+    revision_digest = "revision-" ^ revision; actor = Some actor }
+let judged ~task_id ~producer outcome =
+  P.Verdict_given {event_id = "verdict-" ^ task_id; task_id;
+    verification_id = "verification-" ^ task_id; verdict = outcome;
+    goal_ids = []; producer = Some producer; actor = Some "verifier-run"}
+let tool tool_name =
+  P.Tool_settled {event_id = "tool-" ^ tool_name; tool_name; outcome = P.Succeeded; actor = Some "maker"}
+
+let test_starter_returns_the_producers_verdict () =
+  let groups = [roster "builders" ["maker"]; roster "reviewers" ["reviewer"]] in
+  let state, fx = route_preset "preset-starter-handoff" groups Patchbay_engine.empty_state
+      (task ~actor:"maker" "task-1" P.Submitted) in
+  check_wakes "submission reaches review" ["reviewer"] fx;
+  let _, fx = route_preset "preset-starter-handoff" groups state
+      (judged ~task_id:"task-1" ~producer:"maker" S.Verdict_rejected) in
+  check_wakes "the submitted work's rejection returns to its maker" ["maker"] fx
+
+let test_campaign_joins_only_the_same_task () =
+  let groups = [roster "campaign-squad" ["maker"]; roster "campaign-leads" ["lead"]] in
+  let step = route_preset "preset-goal-campaign" groups in
+  let state, fx = step Patchbay_engine.empty_state
+      (task ~goals:["goal-1"] ~actor:"operator" "task-1" P.Created) in
+  check_wakes "a Goal-linked task starts the squad" ["maker"] fx;
+  let state, fx = step state (task ~actor:"maker" "task-1" P.Submitted) in
+  check_wakes "submission alone does not report completion" [] fx;
+  let state, fx = step state (judged ~task_id:"task-other" ~producer:"maker" S.Verdict_approved) in
+  check_wakes "a different task cannot release the Join" [] fx;
+  let _, fx = step state (judged ~task_id:"task-1" ~producer:"maker" S.Verdict_approved) in
+  check_wakes "same task submission and approval reach the lead" ["lead"] fx
+
+let test_publication_joins_manuscript_submission_and_approval () =
+  let groups = [roster "writers-desk" ["maker"]; roster "copy-edit" ["editor"];
+    roster "art-layout" ["layout"]; roster "chief-press" ["chief"]] in
+  let step = route_preset "preset-publishing-house" groups in
+  let state, fx = step Patchbay_engine.empty_state (task ~actor:"maker" "manuscript" P.Submitted) in
+  check_wakes "submission notifies editing and layout" ["editor"; "layout"] fx;
+  let state, fx = step state (judged ~task_id:"layout-task" ~producer:"layout" S.Verdict_approved) in
+  check_wakes "layout's separate task is not manuscript approval" [] fx;
+  let _, fx = step state (judged ~task_id:"manuscript" ~producer:"maker" S.Verdict_approved) in
+  check_wakes "the same manuscript reaches the chief" ["chief"] fx
+
+let test_it_release_joins_task_completion_not_a_tool_name () =
+  let groups = [roster "app-builders" ["maker"]; roster "code-review" ["reviewer"];
+    roster "sre-release" ["release"]] in
+  let step = route_preset "preset-it-studio" groups in
+  let state, fx = step Patchbay_engine.empty_state (task ~actor:"maker" "task-1" P.Submitted) in
+  check_wakes "submitted work reaches review" ["reviewer"] fx;
+  let state, fx = step state (judged ~task_id:"task-1" ~producer:"maker" S.Verdict_approved) in
+  check_wakes "approval waits for completion" [] fx;
+  let state, fx = step state (tool "masc_transition") in
+  check_wakes "a tool-name subject does not stand in for task completion" [] fx;
+  let state, fx = step state (task ~actor:"maker" "other-task" (P.Transitioned S.Task_done)) in
+  check_wakes "other task completion cannot release" [] fx;
+  let _, fx = step state (task ~actor:"maker" "task-1" (P.Transitioned S.Task_done)) in
+  check_wakes "the same task reaches release" ["release"] fx
+
+let test_board_post_success_notifies_audit_and_radar () =
+  let groups = [roster "security-auditors" ["auditor"]; roster "release-desk" ["release"];
+    roster "radar-patrol" ["patrol"]] in
+  let post = tool "masc_board_post" in
+  let state, fx = route_preset "preset-tool-safety-audit" groups Patchbay_engine.empty_state post in
+  check_wakes "successful post reaches the auditor at tick" ["auditor"] fx;
+  let _, fx = route_preset "preset-tool-safety-audit" groups state
+      (judged ~task_id:"audit-task" ~producer:"auditor" S.Verdict_approved) in
+  check_wakes "approval of the auditor's own Task reaches release" ["release"] fx;
+  let _, fx = route_preset "preset-watch-radar" groups Patchbay_engine.empty_state post in
+  check_wakes "successful tool post reaches patrol" ["patrol"] fx;
+  let failed = P.Tool_settled {event_id = "failed-post"; tool_name = "masc_board_post";
+    outcome = P.Failed; actor = Some "maker"} in
+  List.iter (fun id ->
+    let _, fx = route_preset id groups Patchbay_engine.empty_state failed in
+    check_wakes "failed post is not a completed publication" [] fx)
+    ["preset-tool-safety-audit"; "preset-watch-radar"]
+
+let test_music_independent_tools_and_mix_task_verdict () =
+  let groups = [roster "mix-bus" ["maker"]; roster "master-qc" ["qc-a"; "qc-b"]] in
+  let step = route_preset "preset-music-studio" groups in
+  let state, fx = step Patchbay_engine.empty_state (tool "music_add_phrase") in
+  check_wakes "phrase success independently notifies mix" ["maker"] fx;
+  let state, fx = step state (tool "music_edit_audio") in
+  check_wakes "edit success independently notifies mix" ["maker"] fx;
+  let state, fx = step state (task ~actor:"maker" "mix-task" P.Submitted) in
+  check_wakes "submitted mix reaches both mastering reviewers" ["qc-a"; "qc-b"] fx;
+  let _, fx = step state (judged ~task_id:"mix-task" ~producer:"maker" S.Verdict_rejected) in
+  check_wakes "mix rejection returns to its producer" ["maker"] fx;
+  let _, fx = step state (judged ~task_id:"mix-task" ~producer:"maker" S.Verdict_approved) in
+  Alcotest.(check bool) "approved mix refreshes the bounce add-on" true
+    (List.exists (function
+      | Patchbay_engine.Trigger_addon_refresh {run_id; installation_id; _} ->
+        String.equal run_id "studio" && String.equal installation_id "master-deck"
+      | Wake_keeper _ | Enqueued_group_inbox _ | Emit_derived_trigger _ | Quorum_understaffed _
+      | Trigger_addon_act _ | Trigger_fusion_deliberate _ -> false) fx)
+
 let () =
   Alcotest.run "Patchbay_templates"
     [
@@ -444,6 +567,14 @@ let () =
             test_every_template_ships_turned_off;
           Alcotest.test_case "templates are read in place" `Quick
             test_templates_are_read_in_place;
+        ] );
+      ( "preset event paths", [
+          Alcotest.test_case "starter returns producer verdict" `Quick test_starter_returns_the_producers_verdict;
+          Alcotest.test_case "campaign joins the same task" `Quick test_campaign_joins_only_the_same_task;
+          Alcotest.test_case "publication joins manuscript submission and approval" `Quick test_publication_joins_manuscript_submission_and_approval;
+          Alcotest.test_case "IT release joins task completion" `Quick test_it_release_joins_task_completion_not_a_tool_name;
+          Alcotest.test_case "successful Board-post tool paths" `Quick test_board_post_success_notifies_audit_and_radar;
+          Alcotest.test_case "music tools and mix task verdict" `Quick test_music_independent_tools_and_mix_task_verdict;
         ] );
       ( "scan",
         [

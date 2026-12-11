@@ -3,9 +3,8 @@
  *
  * The server reads them from the schedule ledger by the patch and the cable (`Query.patchbayCableWakes`).
  * The ledger is the record, so the list shows what the server keeps and nothing is stored for it.
- * A carry cable makes no wake, and a pass merged into another cable's wake of the same Keeper is kept
- * under that other cable, so neither shows here. The ledger also drops a finished wake after its retention
- * window, so the list says what is left, not everything the cable ever did.
+ * One schedule can appear in the logs of all the cables that contributed to it. Standalone carry
+ * deliveries ride the Keeper's next turn. The ledger retains finished schedules for its configured window.
  * The list is read when the reader opens it and on 다시 읽기. It does not refresh by itself.
  */
 
@@ -152,7 +151,7 @@ export const CABLE_WAKES_TEXT = {
   reading: '깨운 기록을 읽는 중…',
   reread: '다시 읽기',
   none: '이 케이블이 Keeper 를 깨운 기록이 남아 있지 않아요.',
-  carry: '다음 턴에 동봉하는 케이블은 Keeper 를 깨우지 않아서 기록이 남지 않아요.',
+  carry: '이 케이블로 단독 동봉한 항목은 Keeper의 다음 턴에 전달돼요.',
   unnamedKeeper: '이름 없는 Keeper',
 } as const
 

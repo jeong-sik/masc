@@ -319,7 +319,7 @@ let test_every_kind_of_queue_entry () =
       , {|{"kind":"fusion","run":"run-1"}|} )
     ; ( queued
           (Schedule_due
-             { occurrence_id = "occurrence-1"
+             { patchbay = None; occurrence_id = "occurrence-1"
              ; schedule_instance_id = "instance-1"
              ; schedule_id = "schedule-1"
              ; due_at = 9.0

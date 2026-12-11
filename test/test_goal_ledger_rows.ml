@@ -77,11 +77,13 @@ let ledger config =
     |> List.filter (fun line -> String.trim line <> "")
     |> List.map Yojson.Safe.from_string
 
-let rows config ~goal_id event_type =
+let ledger_rows config ~goal_id event_type =
   ledger config
   |> List.filter (fun row ->
        U.member "goal_id" row = `String goal_id && U.member "event_type" row = `String event_type)
-  |> List.map (U.member "payload")
+
+let rows config ~goal_id event_type =
+  ledger_rows config ~goal_id event_type |> List.map (U.member "payload")
 
 let lifecycle = testable (Fmt.of_to_string (fun phase -> Yojson.Safe.to_string (Goal_phase.to_yojson phase))) ( = )
 
@@ -513,7 +515,7 @@ let test_a_refused_measured_row_waits_for_the_next_maintenance_pass () = with_wo
    unwinds the writer's locks; fresh processes read and retry the state it left. *)
 type cut = After_measurement_commit | After_ledger_append
 
-let interrupt_measurement config ~goal_id ~value cut =
+let interrupt_measurement ?observe_commit config ~goal_id ~value cut =
   let original = Atomic.get Workspace_hooks.on_goal_projection_mutation_fn in
   let appended = ref false in
   let unsubscribe = Goal_event_observation.subscribe (fun ~base_path ->
@@ -528,7 +530,7 @@ let interrupt_measurement config ~goal_id ~value cut =
          && (match cut with After_measurement_commit -> true | After_ledger_append -> !appended)
       then (interrupted := true; raise (Eio.Cancel.Cancelled Exit)));
     let current = goal config goal_id in
-    (match Goal_measurement.record config ~goal_id ~criterion_revision:current.criterion_revision
+    (match Goal_measurement.record ?observe_commit config ~goal_id ~criterion_revision:current.criterion_revision
        ~observed_value:value ~evidence:"note:observed at source" ~actor:(Keeper "observer") with
      | exception Eio.Cancel.Cancelled Exit -> ()
      | Ok _ -> fail "the writer returned past the requested boundary"
@@ -540,6 +542,76 @@ let read_latest config goal_id =
   | Ok (Some row) -> row
   | Ok None -> fail "the committed measurement was absent"
   | Error message -> fail message
+
+let test_measurement_retains_the_original_turn () = with_workspace (fun config ->
+  let goal_id = create config (Person_client "planner") "Source an exact Keeper measurement" in
+  let criterion_revision = (goal config goal_id).criterion_revision in
+  let record ~actor observed_value =
+    match Goal_measurement.record config ~goal_id ~criterion_revision ~observed_value
+        ~evidence:"note:observed at source" ~actor with
+    | Ok receipt -> receipt
+    | Error error -> fail (Goal_measurement.error_to_string error) in
+  ignore (record ~actor:(Keeper "observer") "unattributed");
+  let ref_for n = Ids.Turn_ref.make ~trace_id:"observer-measurement" ~absolute_turn:n in
+  let current = ref (ref_for 3) in
+  let root : Patchbay_causes.causal_root = { root_event_id="first-input";revision_digest="input-v2";
+    visits=[{patch_id="review"; cable_id="request";recipient="observer"}] } in
+  Goal_measurement.set_turn_capture (fun ~keeper ->
+    if String.equal keeper "observer" then Some {Goal_event_row.keeper;turn= !current;prior_roots=[root]}
+    else None);
+  Fun.protect ~finally:(fun () -> Goal_measurement.set_turn_capture (fun ~keeper:_ -> None)) (fun () ->
+    interrupt_measurement config ~goal_id ~value:"new reading" After_measurement_commit;
+    let pending = List.hd (pending_events config) in
+    let work = Goal_event_row.measurement_work_of_payload pending.Goal_store.payload |> Result.get_ok |> Option.get in
+    check bool "original turn and admitted cable persisted before ledger append" true
+      (Ids.Turn_ref.equal work.origin.turn (ref_for 3) && work.origin.prior_roots = [root] && work.changed_content);
+    current := ref_for 9;
+    ignore (record ~actor:(Keeper "observer") "new reading");
+    ignore (record ~actor:(Person "observer") "by its authenticated human");
+    let rows = ledger_rows config ~goal_id "measured" |> List.map
+        (fun row -> Goal_event_row.ledger_row_of_line (Yojson.Safe.to_string row) |> Result.get_ok) in
+    let summary (row : Goal_event_row.ledger_row) =
+      Option.map (fun (w : Goal_event_row.measurement_work) ->
+        Ids.Turn_ref.absolute_turn w.origin.turn, w.changed_content) row.measurement_work in
+    check (list (option (pair int bool))) "older and human rows have no originating Keeper turn"
+      [ None; Some (3,true); Some (9,false); None ] (List.map summary rows);
+    let first = List.nth rows 1 in
+    check string "recovered row preserves its original committed ID" pending.Goal_store.event_id first.event_id;
+    let proof = Option.get first.measurement_work in
+    check string "recovered revision is independently verifiable"
+      (Goal_event_row.measurement_content_revision ~goal_id ~criterion_revision
+         ~observed_value:"new reading" ~evidence:"note:observed at source") proof.revision))
+
+let test_same_observation_while_previous_intent_is_pending () = with_workspace (fun config ->
+  let goal_id = create config (Person_client "planner") "Compare committed evidence" in
+  let criterion_revision = (goal config goal_id).criterion_revision in
+  let captured = ref None in
+  interrupt_measurement ~observe_commit:(fun r -> captured := Some r) config ~goal_id ~value:"first reading" After_measurement_commit;
+  let pending = pending_events config in
+  check int "the earlier measurement is still pending" 1 (List.length pending);
+  let captured = Option.get !captured in
+  check string "the originating turn received the committed row before cancellation"
+    (List.hd pending).Goal_store.event_id captured.measurement.id;
+  check bool "the interrupted first observation had new content" true captured.changed_content;
+  let record observed_value =
+    match Goal_measurement.record config ~goal_id ~criterion_revision ~observed_value
+      ~evidence:"note:observed at source" ~actor:(Goal_event_row.Keeper "observer") with
+    | Ok receipt -> receipt | Error why -> fail (Goal_measurement.error_to_string why) in
+  let same = record "first reading" and next_value = "different reading" in
+  let changed = record next_value in
+  check bool "repeat of the still-pending content creates no fresh progress" false same.changed_content;
+  check bool "changed content earns a new revision" true changed.changed_content;
+  check string "the same content uses the canonical revision"
+    (Goal_event_row.measurement_content_revision ~goal_id ~criterion_revision ~observed_value:"first reading"
+       ~evidence:"note:observed at source") (Goal_measurement.content_revision same.measurement);
+  let measured = ledger_rows config ~goal_id "measured" in
+  check int "every observed measurement reaches history" 3 (List.length measured);
+  List.iter (fun row ->
+    check string "ledger identity is the immutable original measurement identity"
+      (U.member "payload" row |> text "measurement_id") (text "event_id" row)) measured;
+  check (list string) "actual observed values remain ordered"
+    ["first reading"; "first reading"; next_value]
+    (List.map (fun row -> U.member "payload" row |> text "observed_value") measured))
 
 let recover_in_fresh_process config ~goal_id ~latest =
   let program = Sys.executable_name in
@@ -651,6 +723,8 @@ let () =
             test_a_failed_goal_write_leaves_the_review_settled_without_a_row
         ; test_case "a retained criterion row reloads and delivers once" `Quick
             test_a_retained_criterion_row_reloads_and_delivers_once
+        ; test_case "repeat of a pending measurement keeps history and semantic revision" `Quick test_same_observation_while_previous_intent_is_pending
+        ; test_case "an attributed measurement persists its original turn through a writer interruption" `Quick test_measurement_retains_the_original_turn
         ; test_case "each measurement adds one measured row in order" `Quick
             test_each_measurement_adds_one_measured_row_in_order
         ; test_case "a refused measured row waits for the next maintenance pass" `Quick

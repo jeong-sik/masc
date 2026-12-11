@@ -42,6 +42,7 @@
   workspace_task_create
   workspace_task_lifecycle
   workspace_task_lifecycle_laws
+  workspace_patchbay_task_outbox
   workspace_task_approval_outbox
   workspace_task_rejection_outbox
   workspace_task_schedule
@@ -56,6 +57,7 @@
   workspace_goal_index
   nickname)
  (libraries
+  masc.patchbay_task_input
   masc.lockfree_atomic
   masc_types
   masc_core

@@ -1,0 +1,87 @@
+# Role seats: assign real Keepers/groups before enabling this template.
+[patch]
+name = "IT 제품 개발·리뷰·배포"
+description = "Submitted Task -> review, producer verdict -> fix or approval; approval + completion of the same Task -> release. Task completion replaces the uncorrelated tool-success CI signal."
+enabled = false
+operator_authority = false
+archetype = "pipeline"
+cover = "it-studio"
+
+[[utilities]]
+id = "verdict-mux"
+kind = "switch"
+branches = ["ok=verdict:approved", "fix=verdict:rejected"]
+
+[[utilities]]
+id = "ship-join"
+kind = "join"
+slots = ["review", "done"]
+
+[[utilities]]
+id = "deploy-vca"
+kind = "gate"
+gate = "group_has_idle:sre-release"
+
+[[cables]]
+id = "task-to-review"
+from = "group:app-builders.out.task_submitted"
+to = "group:code-review.in.dispatch_one"
+wake = "now"
+when = "has_ref:task"
+exclude_actor = true
+
+[[cables]]
+id = "review-to-mux"
+from = "group:app-builders.out.all"
+to = "utility:verdict-mux.in.trigger"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "mux-fix-owner"
+from = "utility:verdict-mux.out.branch:fix"
+to = "group:app-builders.in.route_owner"
+wake = "now"
+when = "any"
+exclude_actor = true
+
+[[cables]]
+id = "mux-ok-join"
+from = "utility:verdict-mux.out.branch:ok"
+to = "utility:ship-join.in.slot:review"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "task-done-join"
+from = "domain:tasks.out.task_done"
+to = "utility:ship-join.in.slot:done"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "join-to-vca"
+from = "utility:ship-join.out.fire"
+to = "utility:deploy-vca.in.trigger"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "vca-to-sre"
+from = "utility:deploy-vca.out.fire"
+to = "group:sre-release.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "stall-to-sre"
+from = "group:app-builders.out.stalled"
+to = "group:sre-release.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false

@@ -1,0 +1,69 @@
+# Independent tool events have different subjects; they each notify mix.
+[patch]
+name = "음악 스템·믹싱·마스터링"
+description = "Phrase and audio-edit tool successes independently notify mix; mix Task submission -> mastering quorum; verdict on that mix Task -> remix owner or bounce refresh. Different tool subjects are not joined. Submission replaces artifact publication."
+enabled = false
+operator_authority = false
+archetype = "pipeline"
+cover = "music-studio"
+
+[[utilities]]
+id = "master-sw"
+kind = "switch"
+branches = ["bounce=verdict:approved", "remix=verdict:rejected"]
+
+[[cables]]
+id = "phrase-tool-mix"
+from = "tool:music_add_phrase.out.succeeded"
+to = "group:mix-bus.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "edit-tool-mix"
+from = "tool:music_edit_audio.out.succeeded"
+to = "group:mix-bus.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "mix-to-master-quorum"
+from = "group:mix-bus.out.task_submitted"
+to = "group:master-qc.in.quorum:2"
+wake = "now"
+when = "any"
+exclude_actor = true
+
+[[cables]]
+id = "master-to-sw"
+from = "group:mix-bus.out.all"
+to = "utility:master-sw.in.trigger"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "sw-remix-owner"
+from = "utility:master-sw.out.branch:remix"
+to = "group:mix-bus.in.route_owner"
+wake = "now"
+when = "any"
+exclude_actor = true
+
+[[cables]]
+id = "sw-bounce-plugin"
+from = "utility:master-sw.out.branch:bounce"
+to = "addon:studio/master-deck.in.refresh"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "mix-stall-master"
+from = "group:mix-bus.out.stalled"
+to = "group:master-qc.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false

@@ -150,10 +150,10 @@ let render_comments_snapshot ~base (table : (string, comment) Hashtbl.t) =
                 | Some prev, Some { Board_posts_rows.offset; length } when prev == comment ->
                   Reuse_comment_slice { key; comment; offset; length }
                 | _ ->
-                  let line = Yojson.Safe.to_string (Board_content_json.comment_to_yojson comment) ^ "\n" in
+                  let line = Yojson.Safe.to_string (Board_content_json.persisted_comment_to_yojson comment) ^ "\n" in
                   Fresh_comment_line { key; comment; line })
              | None ->
-               let line = Yojson.Safe.to_string (Board_content_json.comment_to_yojson comment) ^ "\n" in
+               let line = Yojson.Safe.to_string (Board_content_json.persisted_comment_to_yojson comment) ^ "\n" in
                Fresh_comment_line { key; comment; line }
            in
            let row_len =
@@ -671,7 +671,7 @@ let append store ~(admission : Board_comment_admission.t) (comment : comment) = 
       match workspace with
       | Error rejection -> workspace_failure store rejection
       | Ok () ->
-      let encoded = try Ok (Yojson.Safe.to_string (Board_content_json.comment_to_yojson comment) ^ "\n")
+      let encoded = try Ok (Yojson.Safe.to_string (Board_content_json.persisted_comment_to_yojson comment) ^ "\n")
         with exception_ -> Error (exception_, Printexc.get_raw_backtrace ()) in
       match encoded with
       | Error (exception_, backtrace) ->
@@ -705,6 +705,39 @@ let append store ~(admission : Board_comment_admission.t) (comment : comment) = 
              ~after:value.observation.snapshot.content ~line:suffix comment
          | Not_written _ | Unknown _ -> ());
         outcome
+
+(* The original receipt (and its complete provisional line) is the compare-
+   and-append precondition. A duplicate physical ID is already interpreted
+   as its last row by the comments source and all Board projections. *)
+let confirm store ~original (comment : comment) = match store.comments_source with
+  | Comments_readable receipt when receipt == original ->
+    let before = receipt.observation in
+    (match revalidate store before with
+     | Error rejection -> workspace_failure store rejection
+     | Ok () ->
+       let encoded = try Ok (Yojson.Safe.to_string (Board_content_json.persisted_comment_to_yojson comment) ^ "\n")
+         with exception_ -> Error (exception_, Printexc.get_raw_backtrace ()) in
+       (match encoded with
+        | Error (exception_, backtrace) ->
+          not_written (Comments_raised { exception_; backtrace })
+            [Comments_raised_diagnostic { stage = Encode_comments; exception_; backtrace }]
+        | Ok suffix ->
+          let io = store.comments_source_io in
+          let outcome = write store ~before ~kind:Comments_append
+              ~content:(Content.append before.snapshot.content suffix) (fun () ->
+                let bytes = match io with
+                  | None -> Fs_compat.append_private_jsonl_durable_locked_at_snapshot_result
+                      before.source_path ~expected:before.snapshot suffix
+                  | Some io -> Fs_compat.append_private_jsonl_durable_locked_at_snapshot_with_io_for_testing
+                      ~io before.source_path ~expected:before.snapshot suffix in
+                Direct_io (Fs_compat.private_jsonl_snapshot_success_receipt bytes)) in
+          (match outcome with
+           | Written {value; _} -> register_comments_append ~before:before.snapshot.content
+                ~after:value.observation.snapshot.content ~line:suffix comment
+           | Not_written _ | Unknown _ -> ());
+          outcome))
+  | Comments_readable _ | Comments_publishing _ | Comments_unobserved | Comments_recovered _
+  | Comments_refused _ | Comments_unsettled _ -> not_written Comments_snapshot_stale []
 
 let publish_append store receipt = match store.comments_source with
   | Comments_publishing current when current == receipt ->

@@ -31,6 +31,13 @@
     every move it has not observed is logged as not observed and dropped; a
     calling fiber that was emptying then raises its cancellation. [Error] with
     no lock taken when the backlog's root cannot be resolved. *)
+val stage_source :
+  Workspace_utils_backend_setup.config -> Masc_domain.backlog -> Workspace_hooks.task_observation ->
+  Masc_domain.backlog * (unit -> unit) option
+val stage_sources :
+  Workspace_utils_backend_setup.config -> Masc_domain.backlog -> Workspace_hooks.task_observation list ->
+  Masc_domain.backlog * (unit -> unit) option
+
 val with_backlog_lock
   :  Workspace_utils_backend_setup.config
   -> (record:(Workspace_hooks.task_observation -> unit) -> 'a Masc_domain.masc_result)

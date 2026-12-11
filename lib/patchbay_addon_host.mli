@@ -25,6 +25,12 @@ val dispatch_act :
     answers with a finished action, the completed signal is published before
     this returns. *)
 
+val accept_act :
+  config:Workspace.config -> emit:emit -> Patchbay_addon_driver.request -> (unit, string) result
+(** Dispatches or reconciles the same request. Success means the add-on
+    receipt ledger has taken custody. A refusal before acceptance remains
+    an obligation of the caller. *)
+
 val settle : config:Workspace.config -> emit:emit -> request_id:string -> unit
 (** Reads the worker's answer for a request sent earlier and moves its receipt
     as far as that answer allows. A confirmed action publishes its completed

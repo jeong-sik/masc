@@ -100,10 +100,11 @@ import {
 } from './patchbay-rack'
 import {
   PATCHBAY_PRESET_CATEGORIES,
-  PATCHBAY_PRESETS,
+  PATCHBAY_PRESET_CATALOG,
+  resolvePatchbayPresets,
   buildPresetPreviewGroups,
-  findPatchbayPreset,
 } from './patchbay-presets'
+import { PATCHBAY_PRESETS, findPatchbayPreset, shippedPresetTemplates } from './patchbay-server-presets.test-fixture'
 import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
 import { SUMMARY_LINES_SHOWN } from './patchbay-module-summary'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
@@ -271,7 +272,7 @@ function makeFixtureSnapshot(overrides?: { readonly operatorAuthority?: boolean 
     unresolvedKeepers: [],
     patches: [{ ...patch, toml: renderPatchToml(patch) }],
     refusedPatches: [],
-    templates: [],
+    templates: shippedPresetTemplates,
     refusedTemplates: [],
     availableTools: [
       { toolName: 'masc_transition', category: 'task', outPorts: ['called', 'succeeded', 'failed', 'all'] },
@@ -309,6 +310,19 @@ async function startEditing(root: ParentNode): Promise<void> {
   })
   expect(toggle?.dataset.mode).toBe('edit')
 }
+
+describe('server jack grammar in the rack', () => {
+  it('accepts Task transition ports on their domain and refuses removed sources', () => {
+    for (const port of ['task_claimed', 'task_started', 'task_done', 'task_cancelled']) {
+      expect(canConnectJacks(`domain:tasks.out.${port}`, 'keeper:reader.in.inbox', [], [])).toEqual({ ok: true })
+      expect(canConnectJacks(`keeper:writer.out.${port}`, 'keeper:reader.in.inbox', [], []).ok).toBe(false)
+    }
+    for (const source of ['schedule:hourly.out.tick', 'connector:slack.out.message_received',
+      'domain:artifacts.out.all', 'domain:candle.out.payout_recorded', 'group:desk.out.artifact_published']) {
+      expect(canConnectJacks(source, 'keeper:reader.in.inbox', [], []).ok).toBe(false)
+    }
+  })
+})
 
 describe('patchbay-model', () => {
   const utils = makeUtilities()
@@ -506,7 +520,7 @@ describe('patchbay-model', () => {
       canConnectJacks('domain:tasks.out.task_submitted', 'keeper:k1.in.inbox', utils, [], 'has_ref:goal'),
     ).toEqual({ ok: true })
     expect(
-      canConnectJacks('domain:tasks.out.task_submitted', 'keeper:k1.in.inbox', utils, [], 'has_ref:artifact'),
+      canConnectJacks('domain:tasks.out.task_submitted', 'keeper:k1.in.inbox', utils, [], 'has_ref:verification'),
     ).toEqual({ ok: false, reason: 'incompatible_payload_ref' })
     expect(
       canConnectJacks('group:builders.out.all_idle', 'keeper:k1.in.inbox', utils, [], 'has_ref:task'),
@@ -654,7 +668,7 @@ describe('patchbay-model', () => {
     // Filter codecs
     expect(encodeFilterExpr(parseFilterExpr('any'))).toBe('any')
     expect(encodeFilterExpr(parseFilterExpr('verdict:approved'))).toBe('verdict:approved')
-    expect(encodeFilterExpr(parseFilterExpr('has_ref:artifact'))).toBe('has_ref:artifact')
+    expect(encodeFilterExpr(parseFilterExpr('has_ref:goal'))).toBe('has_ref:goal')
     expect(parseFilterExpr('tool:masc_transition')).toMatchObject({ kind: 'tool', value: 'masc_transition' })
     expect(encodeFilterExpr(parseFilterExpr('goal:g-alpha'))).toBe('goal:g-alpha')
     expect(parseFilterExpr('custom_expr').kind).toBe('custom')
@@ -1471,7 +1485,7 @@ describe('PatchbayRack DOM integration', () => {
     expect(savedCalls).toHaveLength(0)
   })
 
-  it('previews domain workflow presets with Korean titles, duty subtitles, no invented members, 8 cables, PULSE, and exits cleanly via 닫기 / Escape', async () => {
+  it('previews domain workflow presets with Korean titles, duty subtitles, no invented members, server cables, PULSE, and exits cleanly via 닫기 / Escape', async () => {
     const savedCalls: Array<{ id: string; toml: string }> = []
     const transport = makeMockTransport(savedCalls)
     const snap = makeFixtureSnapshot()
@@ -1516,7 +1530,7 @@ describe('PatchbayRack DOM integration', () => {
 
     // Shift+click PULSE fires cascading signal waves on staged preset cables.
     await act(async () => {
-      fireEvent.click(container.querySelector('[data-testid="pb-jack-group:writers-desk.out.artifact_published"]') as HTMLButtonElement, { shiftKey: true })
+      fireEvent.click(container.querySelector('[data-testid="pb-jack-group:writers-desk.out.task_submitted"]') as HTMLButtonElement, { shiftKey: true })
     })
     expect(container.querySelector('[data-testid="patchbay-cable-draft-to-proof"]')?.getAttribute('data-pulsing')).toBe('true')
     expect(container.querySelector('[data-testid="patchbay-cable-draft-to-layout"]')?.getAttribute('data-pulsing')).toBe('true')
@@ -1536,7 +1550,7 @@ describe('PatchbayRack DOM integration', () => {
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-preset-preset-music-studio"]') as HTMLButtonElement)
     })
-    expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(8)
+    expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(7)
     expect(container.querySelector('[data-testid="pb-mod-group-stem-synths"]')?.textContent).toContain('작곡·신스')
 
     await act(async () => {
@@ -2905,12 +2919,50 @@ describe('PatchbayRack DOM integration', () => {
   it('has no template section when the server ships none, and names a template file it could not read', async () => {
     await mountRack({
       ...blankRackSnapshot(),
+      templates: [],
       refusedTemplates: [{ idOrFile: 'broken.toml', reason: 'invalid_toml', detail: 'line 3' }],
     })
     await openPresetMenu()
     expect(container.querySelector('[data-testid="pb-template-list"]')).toBeNull()
     expect(container.querySelector('[data-testid="pb-fault-template-broken.toml"]')?.textContent).toContain('템플릿 broken.toml')
     expect(container.querySelector('[data-testid="pb-mod-faults"]')?.textContent).toContain('1건')
+  })
+
+  it('never substitutes local preset wiring for an empty or refused server catalog', async () => {
+    await mountRack({ ...blankRackSnapshot(), templates: [], refusedTemplates: [
+      { idOrFile: 'preset-starter-handoff', reason: 'invalid_graph', detail: 'source jack refused' },
+    ] })
+    await openPresetMenu()
+    expect(container.querySelector('[data-testid="pb-presets-empty"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="pb-preset-preset-starter-handoff"]')).toBeNull()
+    expect(container.querySelector('[data-testid="pb-preset-deck"]')?.textContent).toContain('source jack refused')
+  })
+
+  it('previews and applies the server document with the existing preset role workflow', async () => {
+    const original = shippedPresetTemplates.find((template) => template.templateId === 'preset-starter-handoff')!
+    const template: PatchbayTemplate = { ...original, patch: { ...original.patch, cables: [{
+      ...original.patch.cables[0]!, id: 'server-new-wiring', fromJack: 'domain:tasks.out.task_created',
+    }] } }
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    const transport = makeMockTransport(savedCalls)
+    await mountRack({ ...blankRackSnapshot(), templates: [template] }, { transport })
+    await openPresetMenu()
+    expect(templateItem(template.templateId)).toBeNull() // one catalog card, not a second plain-template card
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-preset-starter-handoff"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-apply"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="pb-preset-sheet"]')).not.toBeNull()
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-skip"]') as HTMLButtonElement)
+    })
+    expect(savedCalls).toHaveLength(1)
+    expect(savedCalls[0]!.toml).toContain('id = "server-new-wiring"')
+    expect(savedCalls[0]!.toml).toContain('from = "domain:tasks.out.task_created"')
+    expect(savedCalls[0]!.toml).toContain('enabled = false')
+    expect(savedCalls[0]!.toml).not.toContain('reject-to-builder')
   })
 
   /* ── An unsaved patch outlives the rack ─────────────────────────── */
@@ -3387,7 +3439,7 @@ describe('PatchbayRack DOM integration', () => {
   })
 
   it('asks before a template replaces unsaved edits, and says what it opened once it has', async () => {
-    await mountRack({ ...twoPatchSnapshot(), templates: [makeAndReview()] })
+    await mountRack({ ...twoPatchSnapshot(), templates: [makeAndReview(), ...shippedPresetTemplates] })
     await connectByDrag()
     await openPresetMenu()
     const toastMark = Math.max(0, ...shellToasts.peek().map((t) => t.id))
@@ -3457,7 +3509,7 @@ describe('PatchbayRack DOM integration', () => {
   }
 
   it('asks about the edited patch a preset preview set aside before a template or a new patch replaces it', async () => {
-    await mountRack({ ...twoPatchSnapshot(), templates: [makeAndReview()] })
+    await mountRack({ ...twoPatchSnapshot(), templates: [makeAndReview(), ...shippedPresetTemplates] })
     await connectByDrag()
     await previewPreset()
     await openPresetMenu()
@@ -4281,7 +4333,7 @@ describe('PatchbayRack DOM integration', () => {
         templateId: 'handoff-template',
         patch: { ...handoff, id: 'handoff-template', name: 'WKBL 넘겨주기 틀' },
       }
-      await mountRack({ ...snap, templates: [template] })
+      await mountRack({ ...snap, templates: [template, ...shippedPresetTemplates] })
       // Every step starts in 보기, so each 편집 below comes from the patch shown, not from the last mode.
       expect(mode()).toBe('view')
       await choosePatch('blank-rack')
@@ -5308,6 +5360,15 @@ describe('patchbay hook scope and point options', () => {
 })
 
 describe('patchbay-presets cartridge invariants', () => {
+  it('resolves only server-provided templates and preserves role metadata', () => {
+    expect(resolvePatchbayPresets([])).toEqual([])
+    const template = shippedPresetTemplates[0]!
+    const [resolved] = resolvePatchbayPresets([template])
+    expect(resolved?.patch).toBe(template.patch)
+    expect(resolved?.groups).toBe(PATCHBAY_PRESET_CATALOG.find((item) => item.id === template.templateId)?.groups)
+    expect(resolvePatchbayPresets([{ ...template, templateId: 'unknown-server-template' }])).toEqual([])
+  })
+
   it('validates all 10 categorized presets: valid non-cyclic cables, canonical TOML, operator_authority = false, and cycle-safe signal flow', () => {
     expect(PATCHBAY_PRESETS.map((p) => [p.code, p.id, p.category, p.shortLabel])).toEqual([
       ['01', 'preset-starter-handoff', 'starter', '입문 · 그룹 바통 터치'],
@@ -5315,7 +5376,7 @@ describe('patchbay-presets cartridge invariants', () => {
       ['03', 'preset-tool-tapout-rescue', 'tools_addons', '도구 감지 · 실패 구조'],
       ['04', 'preset-tool-safety-audit', 'tools_addons', '도구 감사 · 승인 게이트'],
       ['05', 'preset-addon-bidirectional', 'tools_addons', 'Add-on · 양방향 관측'],
-      ['06', 'preset-goal-campaign', 'operations', '합류 보고 · 산출물+검증'],
+      ['06', 'preset-goal-campaign', 'operations', '합류 보고 · 제출+검증'],
       ['07', 'preset-watch-radar', 'operations', '보드 순찰 · 유휴 갱신'],
       ['08', 'preset-it-studio', 'pipeline', 'IT 개발·배포'],
       ['09', 'preset-publishing-house', 'pipeline', '출판·교열'],
@@ -5334,15 +5395,13 @@ describe('patchbay-presets cartridge invariants', () => {
       expect(preset.patch.operatorAuthority).toBe(false)
       expect(preset.patch.inserts).toHaveLength(0)
       expect(preset.patch.cables.length).toBeGreaterThanOrEqual(2)
-      if (preset.category === 'pipeline') {
-        expect(preset.patch.cables).toHaveLength(8)
-      }
 
       const prior: PatchbayCable[] = []
       for (const cable of preset.patch.cables) {
         expect(validatePatchSlug(cable.id)).toBe(true)
         expect(
           canConnectJacks(cable.fromJack, cable.toJack, preset.patch.utilities, prior, cable.whenFilter),
+          `${preset.id}/${cable.id}: ${cable.fromJack} -> ${cable.toJack}`,
         ).toEqual({ ok: true })
         // The engine refreshes an add-on at once and never reads the cable's wake for in.refresh.
         if (cable.toJack.endsWith('.in.refresh')) expect(cable.wake).toBe('NOW')
@@ -5684,7 +5743,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
               ],
               outJacks: [
                 { jack: 'domain:tasks.out.task_submitted', produced: true },
-                { jack: 'group:reviewers.out.artifact_published', produced: false },
+                { jack: 'group:reviewers.out.turn_closed', produced: false },
               ],
               goalThroughput: {
                 linkedGoalIds: ['g-1'],
@@ -5739,7 +5798,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     ])
     expect(res.value.outJacks).toEqual([
       { jack: 'domain:tasks.out.task_submitted', produced: true },
-      { jack: 'group:reviewers.out.artifact_published', produced: false },
+      { jack: 'group:reviewers.out.turn_closed', produced: false },
     ])
     expect(res.value.unresolvedKeepers[0]?.groupRef).toBe('ghost')
     expect(res.value.patches[0]?.utilities[0]?.branches).toEqual(['ok=verdict:approved'])
@@ -6667,7 +6726,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     const opts = [...container.querySelectorAll('[data-testid="patchbay-patch-select"] option')].map((o) => o.textContent)
     expect(opts.some((t) => t?.includes('운영자 커스텀 IT 패치'))).toBe(true)
 
-    // Re-open preset-it-studio: conflict mode resets to safe 'new'; explicitly opt into overwrite -> saves enabled to preset-it-studio
+    // Re-open preset-it-studio: conflict mode resets to safe 'new'; explicitly opt into overwrite -> preserves the server disabled state
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
     })
@@ -6688,11 +6747,11 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       expect(savedCalls).toHaveLength(2)
     })
     expect(savedCalls[1]!.id).toBe('preset-it-studio')
-    expect(savedCalls[1]!.toml).toContain('enabled = true')
+    expect(savedCalls[1]!.toml).toContain('enabled = false')
     expect(savedCalls[1]!.toml).not.toContain('(사본)')
   })
 
-  it('keeps strictly 1 enabled patch when applying the same preset twice with default new-copy mode (v7 P2)', async () => {
+  it('preserves the server template disabled state when applying the same preset twice', async () => {
     const base = makeFixtureSnapshot()
     const snap: PatchbaySnapshot = { ...base, patches: [] }
     const snapshots: PatchbaySnapshot[] = []
@@ -6734,7 +6793,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       )
     })
 
-    // First apply -> preset-it-studio enabled: true
+    // Both the original template and a duplicate start disabled.
     for (let i = 0; i < 2; i += 1) {
       await act(async () => {
         fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
@@ -6758,10 +6817,10 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     if (!latest) return
     const first = latest.patches.find((p) => p.id === 'preset-it-studio')
     const copy = latest.patches.find((p) => p.id === 'preset-it-studio-1')
-    expect(first?.enabled).toBe(true)
+    expect(first?.enabled).toBe(false)
     expect(copy?.enabled).toBe(false)
     expect(copy?.name).toContain('(사본)')
-    expect(latest.patches.filter((p) => p.enabled)).toHaveLength(1)
+    expect(latest.patches.filter((p) => p.enabled)).toHaveLength(0)
   })
 
   it('classifies all 12 curated cover themes from Korean and English keywords and exposes 12 static WebP options', () => {

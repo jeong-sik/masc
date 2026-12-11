@@ -63,7 +63,7 @@ val iso8601_of_unix_seconds : float -> string
 (** Actions an *agent* may drive. A completion verdict is not among them; a
     trusted operator or judge caller constructs its authority provenance
     outside this surface. *)
-type task_action =
+type task_action = Shared_types.Task_action.t =
   | Claim
   | Start
   | Done_action
@@ -453,6 +453,7 @@ type task_creation_receipt = {
     never an ordering input. *)
 type backlog =
   { tasks : task list
+  ; patchbay_task_inputs : Patchbay_task_input.t
   ; pending_completion_rejections : pending_completion_rejection list
   ; delivered_completion_rejections : pending_completion_rejection list
     (** Current relation after delivery ACK. An absent wire field means no
@@ -471,7 +472,12 @@ type backlog =
   }
 [@@deriving show]
 
+val empty_patchbay_task_inputs : Patchbay_task_input.t
+
 val backlog_to_yojson : backlog -> Yojson.Safe.t
+val public_backlog_to_yojson : backlog -> Yojson.Safe.t
+(** The ordinary backlog and routing metadata with private frozen Task content omitted. *)
+
 val backlog_of_yojson : Yojson.Safe.t -> (backlog, string) result
 
 type sse_session =

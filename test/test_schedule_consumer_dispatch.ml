@@ -1480,7 +1480,7 @@ let test_one_call_cancels_every_pending_occurrence_of_a_schedule () =
   let schedule_id = "sched-piled" in
   let occurrence n : Keeper_event_queue.stimulus =
     let wake : Keeper_event_queue.scheduled_wake =
-      { occurrence_id = Printf.sprintf "piled-occurrence-%d" n
+      { patchbay = None; occurrence_id = Printf.sprintf "piled-occurrence-%d" n
       ; schedule_instance_id = "piled-instance"
       ; schedule_id
       ; due_at = 200.0 +. float_of_int n
@@ -2007,7 +2007,7 @@ let test_schedule_cancel_mid_turn_withdraws_the_running_turns_wake () =
     ~keeper_name
     selection.source;
   let untaken : Keeper_event_queue.scheduled_wake =
-    { occurrence_id = "untaken-occurrence"
+    { patchbay = None; occurrence_id = "untaken-occurrence"
     ; schedule_instance_id = request.schedule_instance_id
     ; schedule_id = request.schedule_id
     ; due_at = 261.0
@@ -2125,7 +2125,7 @@ let test_dispatch_drops_a_wake_withdrawn_after_intake () =
   ignore (persist_keeper_meta config keeper_name : Keeper_meta_contract.keeper_meta);
   let wake ~schedule_id ~occurrence_id : Keeper_event_queue.stimulus =
     let wake : Keeper_event_queue.scheduled_wake =
-      { occurrence_id
+      { patchbay = None; occurrence_id
       ; schedule_instance_id = schedule_id ^ "-instance"
       ; schedule_id
       ; due_at = 201.0
@@ -3815,7 +3815,7 @@ let test_keeper_wake_queue_evidence_rejects_stale_occurrence () =
     | Error message -> fail ("stale payload parse failed: " ^ message)
   in
   let stale_wake : Keeper_event_queue.scheduled_wake =
-    { occurrence_id = "stale-schedule-occurrence"
+    { patchbay = None; occurrence_id = "stale-schedule-occurrence"
     ; schedule_instance_id = request.schedule_instance_id
     ; schedule_id = request.schedule_id
     ; due_at = request.due_at +. 60.0
@@ -5238,9 +5238,128 @@ let test_dashboard_schedule_page_can_hold_only_active_schedules () =
     (count ~active_only:true "keeper:beta")
 ;;
 
+(* Each transition uses the schedule consumer and the pending selection that
+   was actually written to disk. Finishing under its own switch joins the
+   producer's delivery fibers before the next tick; no sleep races the queue. *)
+let with_feedback_workspace ?group patch run =
+  with_workspace @@ fun config ->
+  let base_path = config.Workspace_utils.base_path in
+  let root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+  let write path contents = mkdir_p (Filename.dirname path); write_file path contents in
+  Option.iter (fun g ->
+    write (Filename.concat (Filename.concat root "groups") (g ^ ".toml"))
+      {|[group]
+name = "Workers"
+instructions = ""
+description = ""
+goals = []
+|}) group;
+  List.iter (fun keeper ->
+    let config_file = Config_dir_resolver.keeper_toml_path_for_base_path ~base_path keeper in
+    let membership = if String.equal keeper "observer" then "" else
+        Option.fold ~none:"" ~some:(Printf.sprintf "group = %S\n") group in
+    write config_file ("[keeper]\ninstructions = \"feedback fixture\"\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\n" ^ membership);
+    ignore (register_keeper ~proactive_enabled:false config keeper)) ["a"; "b"; "observer"];
+  write (Filename.concat (Filename.concat root "patches") "feedback.toml") patch;
+  Patchbay_runtime.register_active_config config;
+  Patchbay_runtime.install ();
+  let with_turn_switch f =
+    let previous = Eio_context.snapshot_state () in
+    Fun.protect ~finally:(fun () -> Eio_context.restore_state previous) (fun () ->
+      Eio.Switch.run (fun sw -> Eio_context.set_switch sw; f ())) in
+  let tick () = List.length (tick_ok config ~now:(Unix.gettimeofday ())).dispatches in
+  let finish keeper absolute_turn during =
+    let selection = pending_selection_exn ~base_path ~keeper_name:keeper in
+    with_turn_switch (fun () ->
+      Dispatch_caller.with_keeper keeper (fun () ->
+        Patchbay_runtime.with_turn_causality ~keeper_name:keeper (fun () ->
+          let turn = Ids.Turn_ref.make ~trace_id:("trace-" ^ keeper) ~absolute_turn in
+          let started, _ = Patchbay_runtime.on_keeper_turn_started_with_sources
+              ~config ~keeper_name:keeper ~turn [selection] in
+          check bool "the dispatched source admitted an active cable" true
+            (Patchbay_runtime.started_by_active_cable started);
+          (match Keeper_registry_event_queue.ack_pending_result ~base_path keeper ~selection with
+           | Ok () -> () | Error detail -> fail detail);
+          during ();
+          Patchbay_runtime.on_keeper_turn_finished ~config ~keeper_name:keeper
+            ~started:(Some started) ~outcome:(Some Keeper_transition_audit.Turn_substantive)))) in
+  let emit producer =
+    match Patchbay_runtime.emit_trigger ~config (Patchbay_producer.envelope producer) with
+    | Ok _ -> () | Error error -> fail (Patchbay_runtime.emit_error_to_string error) in
+  let queued keeper =
+    match Keeper_event_queue_persistence.pending_selections_result ~base_path ~keeper_name:keeper with
+    | Ok rows -> List.length rows | Error detail -> fail detail in
+  run ~emit ~tick ~finish ~queued
+
+let test_patchbay_pair_through_schedule_queue () =
+  with_feedback_workspace {|
+[patch]
+name = "Feedback"
+[[cables]]
+id = "a-b"
+from = "keeper:a.out.turn_closed"
+to = "keeper:b.in.inbox"
+[[cables]]
+id = "b-a"
+from = "keeper:b.out.turn_closed"
+to = "keeper:a.in.inbox"
+[[cables]]
+id = "b-stalled"
+from = "keeper:b.out.stalled"
+to = "keeper:observer.in.inbox"
+[[cables]]
+id = "work-a"
+from = "domain:tasks.out.task_submitted"
+to = "keeper:a.in.inbox"
+|} @@ fun ~emit ~tick ~finish ~queued ->
+  emit (Keeper_turn_closed {event_id = "initial-close"; keeper_name = "a"});
+  check int "initial B schedule" 1 (tick ());
+  finish "b" 1 ignore;
+  check int "first A schedule" 1 (tick ());
+  finish "a" 1 ignore;
+  check int "only the stalled observer is enqueued" 1 (tick ());
+  check int "no second empty B wake" 0 (queued "b");
+  check int "B's own escape reached the observer" 1 (queued "observer");
+  emit (Task_moved {event_id="committed-task"; task_id="t1"; move=Submitted;
+                    goal_ids=[]; revision_digest="new-work"; actor=Some "builder"});
+  check int "independent task reaches A" 1 (tick ());
+  finish "a" 2 ignore;
+  check int "new one-way result reaches B" 1 (tick ());
+  check int "B has the new pending input" 1 (queued "b")
+
+let test_patchbay_tool_group_through_schedule_queue () =
+  with_feedback_workspace ~group:"workers" {|
+[patch]
+name = "Read group"
+[[cables]]
+id = "read"
+from = "tool:inspect.out.succeeded"
+to = "group:workers.in.dispatch_one"
+exclude_actor = false
+[[cables]]
+id = "escape"
+from = "group:workers.out.stalled"
+to = "keeper:observer.in.inbox"
+|} @@ fun ~emit ~tick ~finish ~queued ->
+  let settled () =
+    let result = Tool_result.make_ok ~tool_name:"inspect" ~start_time:(Tool_timing.start ()) () in
+    Tool_dispatch.run_dispatch_observers Dispatch_outcome.Handled (Some result) in
+  emit (Tool_settled {event_id = "operator-read"; tool_name = "inspect"; outcome = Succeeded; actor=None});
+  check int "first group member selected" 1 (tick ());
+  finish "a" 1 settled;
+  check int "second group member selected" 1 (tick ());
+  finish "b" 1 settled;
+  check int "one group stall escalation" 1 (tick ());
+  check int "A stopped" 0 (queued "a");
+  check int "B stopped" 0 (queued "b");
+  check int "group escape delivered" 1 (queued "observer")
+
 let () =
   run "Schedule_consumer_dispatch"
-    [ ( "keeper_wake"
+    [ ( "patchbay_feedback",
+        [ test_case "A1 actual scheduler, queue, close, and new work" `Quick test_patchbay_pair_through_schedule_queue
+        ; test_case "A2 actual tool completion and group scheduling" `Quick test_patchbay_tool_group_through_schedule_queue ] )
+    ; ( "keeper_wake"
       , [ test_case "board post schedule is rejected without mutation" `Quick
             test_board_post_schedule_is_rejected_without_mutation
         ; test_case "absent owner fails one occurrence and preserves recurrence"

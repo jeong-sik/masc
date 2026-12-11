@@ -839,11 +839,11 @@ let append_jsonl (path : string) (json : Yojson.Safe.t) : unit =
     Fs_compat_internal.Systhread_host.run
       ~label:(labelled "fs-compat-append-jsonl" path) write
 
-let append_jsonl_rows (path : string) (rows : string) : unit =
+let append_jsonl_rows_using append (path : string) (rows : string) : unit =
   test_exec_home_guard ~op:"append_jsonl_rows" path;
   let write () =
     mkdir_p_unix (Stdlib.Filename.dirname path);
-    append_lines_unix path rows
+    append path rows
   in
   (* The same boundary as [append_jsonl]: the joined result is the caller's
      commit acknowledgement, with no cancellation check after the write. *)
@@ -852,6 +852,19 @@ let append_jsonl_rows (path : string) (rows : string) : unit =
   | Eio_fiber ->
     Fs_compat_internal.Systhread_host.run
       ~label:(labelled "fs-compat-append-jsonl" path) write
+
+let append_jsonl_rows = append_jsonl_rows_using append_lines_unix
+
+let locked_append_write_for_testing = Atomic.make None
+let with_locked_jsonl_write_for_testing ~prepare f =
+  let previous = Atomic.exchange locked_append_write_for_testing (Some prepare) in
+  Fun.protect ~finally:(fun () -> Atomic.set locked_append_write_for_testing previous) f
+
+let append_jsonl_rows_locked path rows =
+  let write = match Atomic.get locked_append_write_for_testing with
+    | Some prepare -> prepare ~path
+    | None -> Unix.single_write_substring in
+  append_jsonl_rows_using (append_lines_locked_unix ~write) path rows
 
 let append_jsonl_batch (path : string) (jsons : Yojson.Safe.t list) : unit =
   if jsons = [] then ()

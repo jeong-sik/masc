@@ -130,6 +130,10 @@ val append_at : t -> ts:float -> Yojson.Safe.t -> unit
 (** As {!append}, using the UTC day of a timestamp already recorded by the
     owner. Readers can open that same day without scanning other days. *)
 
+val append_with_file_lock : t -> Yojson.Safe.t -> unit
+(** Append under the same whole-file lock used to capture a settled extent
+    for {!find_committed_entry_result}. *)
+
 exception Append_guard_skipped
 (** The append guard returned without allowing a commit-aware append. *)
 
@@ -538,6 +542,11 @@ val fold_file_snapshot_entries_result :
     shrinkage or an incomplete last row is an error. As with the range snapshot,
     discard the accumulator after an error. *)
 
+val find_committed_entry_result : t -> (recent_entry -> 'a option) -> ('a option, read_error) result
+(** Find matching immutable content among complete rows of the retained days,
+    newest day first. Each extent is captured under the writer's append locks.
+    A missing match with an incomplete tail is a read error. *)
+
 val fold_file_appended_entries_result :
   string -> cursor:append_cursor option -> init:'a ->
   f:('a -> recent_entry -> 'a) -> ('a appended_read, read_error) result
@@ -754,6 +763,10 @@ module Reader : sig
 end
 
 module For_testing : sig
+  val with_settled_read_contention : path:string -> contended:(unit -> unit) ->
+    acquired:(unit -> unit) -> (unit -> 'a) -> 'a
+  (** Report a conflicting writer lock and the acquired read lock before fstat. *)
+
   val count_entries_after_read : t -> after_read:(unit -> unit) -> int
   (** Count through the normal cache path with a callback after each successful
       file scan and before its cache publication. *)

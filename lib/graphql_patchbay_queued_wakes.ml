@@ -72,12 +72,6 @@ let may_be_waiting : Schedule_domain.schedule_status -> bool = function
   | Schedule_domain.Failed
   | Schedule_domain.Expired -> true
 
-(* The patchbay writes its wake schedules as [System]. A person's or an
-   automated actor's schedule is never a cable's wake, whatever id it names. *)
-let asked_by_patchbay : Schedule_domain.actor_kind -> bool = function
-  | Schedule_domain.System -> true
-  | Schedule_domain.Human_operator | Schedule_domain.Automated_actor -> false
-
 let queued_of_state ~cables ~read_queue (state : Schedule_store.state) =
   let cable_by_requester =
     List.fold_left
@@ -88,24 +82,17 @@ let queued_of_state ~cables ~read_queue (state : Schedule_store.state) =
       String_map.empty cables
   in
   let candidates =
-    List.filter_map
-      (fun (request : Schedule_domain.schedule_request) ->
-        if
-          asked_by_patchbay request.requested_by.kind
-          && may_be_waiting request.status
-        then
-          match String_map.find_opt request.requested_by.id cable_by_requester with
-          | None -> None
-          | Some (patch_id, cable_id) ->
-              Option.map
-                (fun keeper_name -> (request, patch_id, cable_id, keeper_name))
-                (Schedule_payload_projection.wake_keeper_name request)
-        else None)
-      state.schedules
+    List.filter_map (fun (request : Schedule_domain.schedule_request) ->
+      if not (may_be_waiting request.status) then None else
+      let contributors = Graphql_patchbay_cable_wakes.cable_requester_ids request
+        |> List.filter_map (fun id -> String_map.find_opt id cable_by_requester) in
+      match contributors with
+      | [] -> None
+      | _ :: _ -> Option.map (fun keeper -> request, keeper, contributors)
+          (Schedule_payload_projection.wake_keeper_name request)) state.schedules
   in
   let keepers =
-    List.sort_uniq String.compare
-      (List.map (fun (_, _, _, keeper_name) -> keeper_name) candidates)
+    List.sort_uniq String.compare (List.map (fun (_, keeper, _) -> keeper) candidates)
   in
   let arrivals_by_keeper, unread_rev =
     List.fold_left
@@ -118,22 +105,14 @@ let queued_of_state ~cables ~read_queue (state : Schedule_store.state) =
       (String_map.empty, []) keepers
   in
   let queued =
-    List.filter_map
-      (fun ((request : Schedule_domain.schedule_request), patch_id, cable_id, keeper_name) ->
-        match String_map.find_opt keeper_name arrivals_by_keeper with
-        | None -> None
-        | Some arrivals ->
-            Option.map
-              (fun queued_at ->
-                { patch_id
-                ; cable_id
-                ; schedule_id = request.schedule_id
-                ; keeper_name
-                ; queued_at
-                })
-              (Instance_map.find_opt
-                 (request.schedule_id, request.schedule_instance_id)
-                 arrivals))
+    List.concat_map (fun ((request : Schedule_domain.schedule_request), keeper_name, contributors) ->
+      let arrival = Option.bind (String_map.find_opt keeper_name arrivals_by_keeper)
+          (Instance_map.find_opt (request.schedule_id, request.schedule_instance_id)) in
+      match arrival with
+      | None -> []
+      | Some queued_at ->
+          List.map (fun (patch_id, cable_id) ->
+            {patch_id; cable_id; schedule_id=request.schedule_id; keeper_name; queued_at}) contributors)
       candidates
   in
   { queued = List.sort longest_waiting_first queued

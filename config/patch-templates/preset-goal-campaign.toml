@@ -1,0 +1,58 @@
+# Role seats: assign real Keepers/groups before enabling this template.
+[patch]
+name = "합류 보고 · 작업 제출+검증 합류 뒤 리더 알림"
+description = "Goal-linked Task creation -> squad; submission + verifier approval of the same Task -> approval_clear -> leads. Submission replaces artifact publication."
+enabled = false
+operator_authority = false
+archetype = "pipeline"
+cover = "schedule-chronos"
+
+[[utilities]]
+id = "milestone-join"
+kind = "join"
+slots = ["impl", "verify"]
+
+[[utilities]]
+id = "phase-gate"
+kind = "gate"
+gate = "approval_clear"
+
+[[cables]]
+id = "goal-task-squad"
+from = "domain:tasks.out.task_created"
+to = "group:campaign-squad.in.dispatch_one"
+wake = "now"
+when = "has_ref:goal"
+exclude_actor = false
+
+[[cables]]
+id = "squad-impl-join"
+from = "group:campaign-squad.out.task_submitted"
+to = "utility:milestone-join.in.slot:impl"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "verifier-ok-join"
+from = "domain:verifier.out.verdict_approved"
+to = "utility:milestone-join.in.slot:verify"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "join-to-phase-gate"
+from = "utility:milestone-join.out.fire"
+to = "utility:phase-gate.in.trigger"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "phase-gate-leads"
+from = "utility:phase-gate.out.fire"
+to = "group:campaign-leads.in.broadcast"
+wake = "now"
+when = "any"
+exclude_actor = false

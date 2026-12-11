@@ -115,7 +115,7 @@ flowchart LR
 |---|---|
 | 케이블 시작을 아무도 먹이지 않는 그룹으로 바꿈 | 시작에서 끝에 닿는지 |
 | 마지막 케이블의 도착을 없는 그룹으로 바꿈 | 시작에서 끝에 닿는지 |
-| 케이블 시작을 `schedule:daily.out.tick` 으로 바꿈 | 잭을 울리는 사건이 있는지 |
+| 케이블 시작을 `schedule:daily.out.tick` 으로 바꿈 | 등록된 잭인지 |
 | `wake` 에 없는 낱말을 씀 | 서버 파서 |
 | 끝으로 가는 승인 케이블을 `stalled` 에서 시작하게 바꿈 | 시작에서 끝에 닿는지 |
 | 끝으로 가는 승인 케이블을 `carry` 로 바꿈 | 시작에서 끝에 닿는지 |
@@ -186,7 +186,7 @@ flowchart LR
 
 - 메신저로 받은 민원은 그룹의 Keeper 가 먼저 일을 제출해야 패치가 움직인다.
 - 매달 자동으로 시작하는 결산은 만들 수 없다. 누가 `finance-office` 에서 제출해야 한다.
-- `docs/rfc/RFC-patchbay-stages-first-class-modules-across-bays.md` 의 2026-12-08 개정은 생산자 없는 `Schedule`·`Connector`·`Artifact`·`Candle` 을 계약에서 지웠다. 위 표는 같은 사실을 시험으로 다시 잰 것이고, `board`·`goals`·`fusion` 의 잭도 울리지 않는다고 나왔다.
+- `docs/rfc/RFC-patchbay-stages-first-class-modules-across-bays.md` 의 2026-12-08 개정은 생산자 없는 `Schedule`·`Connector`·`Artifact`·`Candle` 을 계약에서 지웠다. 위 표는 `6d155234c3c` 당시에 실행한 결과다. 현재 문법은 이 네 모듈을 쓰는 파일을 거절하며, Goal 단계 사건은 원장 생산자가 전달한다.
 
 ### 5.2 표현하지 못하는 흐름
 

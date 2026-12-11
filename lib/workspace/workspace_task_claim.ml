@@ -92,8 +92,10 @@ let emit_auto_start_side_effects config ~agent_name ~task_id ~from_status ~to_st
 
 let claim_broadcast_content ~task_id = Printf.sprintf "Claimed %s" task_id
 
-let emit_claim_side_effects
+let commit_claim
       config
+      ~backlog
+      ~after_commit
       ~record
       ~action
       ~agent_name
@@ -106,22 +108,14 @@ let emit_claim_side_effects
       ~log_label
       ~log_payload
   =
-  record
-    (plain_move
-       ~action:Masc_domain.Claim
-       ~agent_name
-       ~task_id
-       ~from_status
-       ~to_status:claimed_status);
-  if auto_start
-  then
-    record
-      (plain_move
-         ~action:Masc_domain.Start
-         ~agent_name
-         ~task_id
-         ~from_status:claimed_status
-         ~to_status:final_status);
+  let claim = plain_move ~action:Masc_domain.Claim ~agent_name ~task_id ~from_status ~to_status:claimed_status in
+  let observations =
+    if auto_start then [claim; plain_move ~action:Masc_domain.Start ~agent_name ~task_id
+                                    ~from_status:claimed_status ~to_status:final_status]
+    else [claim] in
+  let backlog, after_primary_commit = Workspace_task_observation.stage_sources config backlog observations in
+  write_backlog ?after_primary_commit ~after_commit config backlog;
+  List.iter record observations;
   let run label f = run_post_commit ~task_id ~agent_name ~action label f in
   (* Update agent status — takes [with_file_lock] on the agent file via
      [Workspace_task_classify.update_local_agent_state] to keep the record
@@ -316,15 +310,18 @@ let claim_task_with_details_r
            let msg = Printf.sprintf "Task %s is already claimed by you" task_id in
            Ok (existing_task, msg)
          | `Already_mine_started (started_task, from_status, to_status) ->
-           let new_backlog = { backlog with tasks = new_tasks } in
+           let observation = plain_move ~action:Masc_domain.Start ~agent_name ~task_id ~from_status ~to_status in
+           let new_backlog, after_primary_commit =
+             Workspace_task_observation.stage_source config {backlog with tasks = new_tasks} observation in
            write_backlog
+             ?after_primary_commit
              ~after_commit:(fun () ->
                Task_cache_invariant.clear_stale_agent_task config
                  ~cause:Task_cache_invariant.After_commit
                  ~agent_name ~task_id ~status:started_task.task_status
                  ~module_name:"claim_task_r.already_mine_auto_start")
              config new_backlog;
-           record (plain_move ~action:Masc_domain.Start ~agent_name ~task_id ~from_status ~to_status);
+           record observation;
            run_claim_post_commit "agent_state" (fun () ->
              Workspace_task_classify.update_local_agent_state config ~agent_name (fun agent ->
                { agent with status = Busy; current_task = Some task_id }));
@@ -337,16 +334,13 @@ let claim_task_with_details_r
            Ok (started_task, msg)
          | `Claimed_ok (claimed_task, claimed_status) ->
            (* [write_backlog] stamps version/last_updated at the commit point. *)
-           let new_backlog = { backlog with tasks = new_tasks } in
-           write_backlog
+           commit_claim
+             config ~backlog:{backlog with tasks = new_tasks}
              ~after_commit:(fun () ->
                Task_cache_invariant.clear_stale_agent_task config
                  ~cause:Task_cache_invariant.After_commit
                  ~agent_name ~task_id ~status:claimed_task.task_status
                  ~module_name:"claim_task_r.claimed_ok")
-             config new_backlog;
-           emit_claim_side_effects
-             config
              ~record
              ~action:"claim"
              ~agent_name

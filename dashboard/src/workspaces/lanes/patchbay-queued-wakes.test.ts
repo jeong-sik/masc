@@ -333,9 +333,9 @@ describe('a flow row says which of its wakes a Keeper has not taken yet', () => 
   })
 
   it('draws the count beside the receiving module, and the reason when nothing could be read', () => {
-    const sectionOf = (queued: PatchbayQueuedWakesRead) =>
+    const sectionOf = (queued: PatchbayQueuedWakesRead, patch = handoffPatch()) =>
       render(h(FlowSection, {
-        read: { kind: 'value', snapshot: snapshotOf([handoffPatch()], queued), refreshError: null },
+        read: { kind: 'value', snapshot: snapshotOf([patch], queued), refreshError: null },
         activityByKeeper: new Map(),
         rack: null,
         goals: [],
@@ -346,7 +346,15 @@ describe('a flow row says which of its wakes a Keeper has not taken yet', () => 
         onOpenPatchbay: () => undefined,
       }))
 
-    const marked = sectionOf(queuedRead([queuedWake({ queuedAt: Date.now() / 1000 - 3 * HOUR })], ['k-2']))
+    const alsoVia = cableOf('also-via', { fromJack: 'group:crew.out.task_submitted', wake: 'CARRY' })
+    const patch = handoffPatch({
+      cables: [...handoffPatch().cables, alsoVia],
+      layout: layoutOf(['keeper:k-0', 'keeper:k-1', 'group:crew'], [
+        routed('ab', 0, 1), routed('bc', 1, 2), routed('also-via', 2, 1),
+      ]),
+    })
+    const shared = queuedWake({ queuedAt: Date.now() / 1000 - 3 * HOUR })
+    const marked = sectionOf(queuedRead([shared, { ...shared, cableId: 'also-via' }], ['k-2']), patch)
     const stations = [...marked.getByTestId('lanes-flow-handoff').querySelectorAll('.ln-flow-station')]
     expect(stations.map((station) => station.querySelector('.ln-flow-queued')?.textContent ?? null))
       .toEqual([null, '큐에 남은 깨움 1건 · 3시간 전부터', null])
@@ -374,11 +382,15 @@ describe('the wake log marks the wakes still in a Keeper queue', () => {
     total: 3,
   }
 
-  async function openLog(readQueued?: () => Promise<Result<PatchbayQueuedWakesOutcome, ApiError>>) {
+  async function openLog(
+    readQueued?: () => Promise<Result<PatchbayQueuedWakesOutcome, ApiError>>,
+    cableId = 'ab',
+    wake: PatchbayCable['wake'] = 'NOW',
+  ) {
     const view = render(h(CableWakeLog, {
       patchId: 'handoff',
-      cableId: 'ab',
-      wake: 'NOW',
+      cableId,
+      wake,
       read: async () => ok(WAKES),
       ...(readQueued === undefined ? {} : { readQueued }),
       nowSec: NOW_SEC,
@@ -412,6 +424,16 @@ describe('the wake log marks the wakes still in a Keeper queue', () => {
     expect(delivered?.[1]).not.toBe(QUEUED_WAKES_TEXT.inQueue)
     // What the mark means is said in the log, not only in a tooltip.
     expect(notes).toEqual([QUEUED_WAKES_TEXT.untilTurnEnds])
+  })
+
+  it('marks the same queued schedule in both contributing cable logs', async () => {
+    const shared = queuedWake({ scheduleId: 's-old' })
+    const read = async () => ok(queuedRead([shared, { ...shared, cableId: 'also-via' }]))
+    for (const [cable, mode] of [['ab', 'NOW'], ['also-via', 'CARRY']] as const) {
+      const { view, rows } = await openLog(read, cable, mode)
+      expect(rows.map((row) => row[0])).toEqual(['false', 'true', 'false'])
+      view.unmount()
+    }
   })
 
   it('counts the queued wakes of this cable that are older than the rows it shows', async () => {

@@ -17,6 +17,9 @@ type task_move =
   | Submitted
   | Transitioned of Patchbay_signal.task_transition
 
+val task_move_of_action : Patchbay_task_input.Action.t -> task_move
+val task_voice : task_move -> Patchbay_first_class.module_addr * Patchbay_signal.trigger_fact
+
 (** How a tool call settled. A deferred call has not settled and publishes
     nothing. *)
 type tool_outcome =
@@ -100,6 +103,10 @@ type t =
       subject_key : string;  (** The subject of the act it completes. *)
       output_ref : Patchbay_first_class.payload_ref;
           (** The [addon_output] pointer at the action's result. *)
+      subject_ref : Patchbay_first_class.payload_ref option;
+          (** The act's input event's [Patchbay_engine.subject_pointer], when
+              it had one. The envelope carries it after [output_ref], so a
+              Join keys the completion under the same typed work. *)
     }
       (** From [addon:<run_id>/<installation_id>] on
           [out.action_completed:<action_id>]. *)

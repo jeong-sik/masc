@@ -73,6 +73,8 @@ exception Append_io_error of append_io_error
     it wrote or reports which remain (see [Fs_compat_internal.Fd_append_whole]).
     @raise Append_io_error when the path cannot be examined, opened, read or written. *)
 val append_lines_unix : string -> string -> unit
+val append_lines_locked_unix :
+  write:(Unix.file_descr -> string -> int -> int -> int) -> string -> string -> unit
 
 val append_lines_unix_with_io_for_testing
   :  io:Fs_compat_internal.Fd_append_whole.io

@@ -61,7 +61,7 @@ let geometry_label = function
       Printf.sprintf "fb(%d->%d,span=%d)" from_bay to_bay span
 
 (* ------------------------------------------------------------------------- *)
-(* 1. All 14 First-Class Module kinds round-trip, strict rejection, auth     *)
+(* 1. First-Class Module kinds round-trip, strict rejection, auth     *)
 (* ------------------------------------------------------------------------- *)
 
 let test_first_class_roundtrip () =
@@ -76,14 +76,14 @@ let test_first_class_roundtrip () =
       "fusion:joj-panel";
       "board:rfc";
       "domain:board";
-      "schedule:nightly-audit";
-      "connector:slack";
-      "connector:discord";
-      "connector:broadcast";
+
+
+
+
       "addon:run1/ego";
       "tool:masc_transition";
-      "domain:artifacts";
-      "domain:candle";
+
+
       "utility:join-4";
     ]
   in
@@ -106,17 +106,17 @@ let test_first_class_roundtrip () =
       "fusion:joj-panel.out.settled";
       "board:rfc.out.post_published";
       "domain:board.out.comment_published";
-      "schedule:nightly-audit.out.tick";
-      "schedule:nightly-audit.out.completed";
-      "schedule:nightly-audit.out.failed";
-      "connector:slack.out.mention_received";
-      "connector:discord.out.message_received";
+
+
+
+
+
       "addon:run1/ego.out.snapshot";
       "addon:run1/ego.out.action_completed:publish";
       "tool:masc_transition.out.succeeded";
       "tool:masc_transition.out.failed";
-      "domain:artifacts.out.artifact_published";
-      "domain:candle.out.payout_recorded";
+
+
       "utility:join-4.out.fire";
       "utility:router.out.branch:fast";
     ]
@@ -169,6 +169,7 @@ let test_strict_rejection_and_authority () =
       "group:BadUpper";
       "group:bad--hyphen";
       "domain:unknown";
+      "schedule:nightly-audit"; "connector:slack"; "domain:artifacts"; "domain:candle";
       "connector:telegram";
       "addon:missing-slash";
       "addon:r/a/extra";
@@ -382,12 +383,12 @@ let test_serial_five_stage_chain () =
         (Printf.sprintf "fwd(%d->%d,span=1)" i (i + 1))
         (geometry_label (find_cable_geometry layout cid)))
     [ "c1"; "c2"; "c3"; "c4" ];
-  (* Mixed 1st-class chain: schedule -> addon -> group -> fusion -> keeper *)
+  (* Mixed 1st-class chain: tool -> addon -> group -> fusion -> keeper *)
   let mixed_cables =
     [
-      cable "m1" "schedule:hourly.out.tick" "addon:r/collector.in.refresh";
+      cable "m1" "tool:hourly.out.succeeded" "addon:r/collector.in.refresh";
       cable "m2" "addon:r/collector.out.items" "group:builders.in.dispatch_one";
-      cable "m3" "group:builders.out.artifact_published"
+      cable "m3" "group:builders.out.task_submitted"
         "fusion:judge.in.deliberate";
       cable "m4" "fusion:judge.out.settled" "keeper:archivist.in.inbox";
     ]
@@ -396,7 +397,7 @@ let test_serial_five_stage_chain () =
   Alcotest.(check (list (list string)))
     "5 horizontal mixed first-class bays"
     [
-      [ "schedule:hourly" ];
+      [ "tool:hourly" ];
       [ "addon:r/collector" ];
       [ "group:builders" ];
       [ "fusion:judge" ];
@@ -419,10 +420,10 @@ let test_diamond_with_vertical_spine () =
       cable "sp-ab" "keeper:a.out.turn_closed" "keeper:b.in.inbox";
       cable "sp-bc" "keeper:b.out.turn_closed" "keeper:c.in.inbox";
       cable "sp-cd" "keeper:c.out.turn_closed" "keeper:d.in.inbox";
-      cable "fi-a" "keeper:a.out.artifact_published" "keeper:na.in.inbox";
-      cable "fi-b" "keeper:b.out.artifact_published" "keeper:na.in.inbox";
-      cable "fi-c" "keeper:c.out.artifact_published" "keeper:na.in.inbox";
-      cable "fi-d" "keeper:d.out.artifact_published" "keeper:na.in.inbox";
+      cable "fi-a" "keeper:a.out.task_submitted" "keeper:na.in.inbox";
+      cable "fi-b" "keeper:b.out.task_submitted" "keeper:na.in.inbox";
+      cable "fi-c" "keeper:c.out.task_submitted" "keeper:na.in.inbox";
+      cable "fi-d" "keeper:d.out.task_submitted" "keeper:na.in.inbox";
     ]
   in
   let layout = layout_ok ~ctx:"diamond-spine" (BL.compute ~cables ()) in
@@ -463,10 +464,10 @@ let test_diamond_with_vertical_spine () =
       cable "j-sp-ab" "keeper:a.out.turn_closed" "keeper:b.in.inbox";
       cable "j-sp-bc" "keeper:b.out.turn_closed" "keeper:c.in.inbox";
       cable "j-sp-cd" "keeper:c.out.turn_closed" "keeper:d.in.inbox";
-      cable "j-fi-a" "keeper:a.out.artifact_published" "utility:join-4.in.slot:a";
-      cable "j-fi-b" "keeper:b.out.artifact_published" "utility:join-4.in.slot:b";
-      cable "j-fi-c" "keeper:c.out.artifact_published" "utility:join-4.in.slot:c";
-      cable "j-fi-d" "keeper:d.out.artifact_published" "utility:join-4.in.slot:d";
+      cable "j-fi-a" "keeper:a.out.task_submitted" "utility:join-4.in.slot:a";
+      cable "j-fi-b" "keeper:b.out.task_submitted" "utility:join-4.in.slot:b";
+      cable "j-fi-c" "keeper:c.out.task_submitted" "utility:join-4.in.slot:c";
+      cable "j-fi-d" "keeper:d.out.task_submitted" "utility:join-4.in.slot:d";
       cable "j-fire" "utility:join-4.out.fire" "keeper:na.in.inbox";
     ]
   in
@@ -498,10 +499,10 @@ let test_diamond_bidirectional_peer_spine () =
       cable "up-dc" "keeper:d.out.turn_closed" "keeper:c.in.inbox";
       cable "up-cb" "keeper:c.out.turn_closed" "keeper:b.in.inbox";
       cable "up-ba" "keeper:b.out.turn_closed" "keeper:a.in.inbox";
-      cable "fi-a" "keeper:a.out.artifact_published" "keeper:na.in.inbox";
-      cable "fi-b" "keeper:b.out.artifact_published" "keeper:na.in.inbox";
-      cable "fi-c" "keeper:c.out.artifact_published" "keeper:na.in.inbox";
-      cable "fi-d" "keeper:d.out.artifact_published" "keeper:na.in.inbox";
+      cable "fi-a" "keeper:a.out.task_submitted" "keeper:na.in.inbox";
+      cable "fi-b" "keeper:b.out.task_submitted" "keeper:na.in.inbox";
+      cable "fi-c" "keeper:c.out.task_submitted" "keeper:na.in.inbox";
+      cable "fi-d" "keeper:d.out.task_submitted" "keeper:na.in.inbox";
     ]
   in
   let layout = layout_ok ~ctx:"diamond-bidir" (BL.compute ~cables ()) in
@@ -622,8 +623,8 @@ modules = ["keeper:a"]
       cable "f1" "group:ga.out.task_submitted" "keeper:a.in.inbox";
       cable "f2" "group:ga.out.task_submitted" "keeper:b.in.inbox";
       cable "sp" "keeper:a.out.turn_closed" "keeper:b.in.inbox";
-      cable "j1" "keeper:a.out.artifact_published" "keeper:na.in.inbox";
-      cable "j2" "keeper:b.out.artifact_published" "keeper:na.in.inbox";
+      cable "j1" "keeper:a.out.task_submitted" "keeper:na.in.inbox";
+      cable "j2" "keeper:b.out.task_submitted" "keeper:na.in.inbox";
       cable "d0" "keeper:na.out.turn_closed" "keeper:archivist.in.inbox";
     ]
   in
@@ -669,12 +670,12 @@ let test_task_created_is_offered_where_task_submitted_is () =
       FC.Mod_fusion (slug_exn "f");
       FC.Mod_board FC.All_boards;
       FC.Mod_board (FC.Sub_board (slug_exn "b"));
-      FC.Mod_schedule "s";
-      FC.Mod_connector FC.Connector_slack;
+
+
       FC.Mod_addon { run_id = "r"; installation_id = "i" };
       FC.Mod_tool "t";
-      FC.Mod_artifacts;
-      FC.Mod_candle;
+
+
       FC.Mod_utility (slug_exn "u");
     ]
   in
@@ -697,9 +698,9 @@ let test_task_created_is_offered_where_task_submitted_is () =
 (* ------------------------------------------------------------------------- *)
 
 let test_payload_ref_kinds_and_cable_validation () =
-  Alcotest.(check int)
-    "11 closed payload_ref_kind variants" 11
-    (List.length FC.all_payload_ref_kinds);
+  Alcotest.(check (list string)) "declared payload ref kinds"
+    [ "task"; "goal"; "verification"; "addon_output"; "board_post"; "fusion_run" ]
+    (List.map FC.payload_ref_kind_to_string FC.all_payload_ref_kinds);
   List.iter
     (fun k ->
       let tag = FC.payload_ref_kind_to_string k in
@@ -723,13 +724,13 @@ let test_payload_ref_kinds_and_cable_validation () =
     (List.map FC.payload_ref_kind_to_string
        (FC.produced_ref_kinds FC.Out_group_all_idle));
   Alcotest.(check int)
-    "stalled forwards all 11 ref kinds (#57826 parity)" 11
+    "stalled forwards the available ref kinds" (List.length FC.all_payload_ref_kinds)
     (List.length (FC.produced_ref_kinds FC.Out_stalled));
   Alcotest.(check int)
-    "turn_closed forwards all 11 ref kinds (#57826 parity)" 11
+    "turn_closed forwards the available ref kinds" (List.length FC.all_payload_ref_kinds)
     (List.length (FC.produced_ref_kinds FC.Out_turn_closed));
   Alcotest.(check int)
-    "addon action_completed forwards all 11 ref kinds (#57826 parity)" 11
+    "addon action_completed forwards the available ref kinds" (List.length FC.all_payload_ref_kinds)
     (List.length (FC.produced_ref_kinds (FC.Out_addon_action_completed "pub")));
   Alcotest.(check (list string))
     "task_submitted produces task + goal (#57826 parity)"
@@ -742,20 +743,21 @@ let test_payload_ref_kinds_and_cable_validation () =
     (List.map FC.payload_ref_kind_to_string
        (FC.produced_ref_kinds FC.Out_task_created));
   Alcotest.(check (list string))
-    "verdict_approved produces verification + task + goal + artifact (#57826 parity)"
-    [ "verification"; "task"; "goal"; "artifact" ]
+    "verdict_approved produces verification + task + goal"
+    [ "verification"; "task"; "goal" ]
     (List.map FC.payload_ref_kind_to_string
        (FC.produced_ref_kinds FC.Out_verdict_approved));
-  Alcotest.(check (list string))
-    "artifact_published produces artifact + task + goal (#57826 parity)"
-    [ "artifact"; "task"; "goal" ]
-    (List.map FC.payload_ref_kind_to_string
-       (FC.produced_ref_kinds FC.Out_artifact_published));
-  Alcotest.(check (list string))
-    "candle payout produces candle_event + goal"
-    [ "candle_event"; "goal" ]
-    (List.map FC.payload_ref_kind_to_string
-       (FC.produced_ref_kinds FC.Out_candle_payout_recorded));
+  List.iter (fun name ->
+    Alcotest.(check bool) ("unproduced ref refused: " ^ name) true
+      (Option.is_none (FC.payload_ref_kind_of_string name)))
+    [ "artifact"; "turn_receipt"; "schedule_occurrence"; "connector_message"; "candle_event" ];
+  List.iter (fun raw ->
+    match FC.parse_out_jack raw with
+    | Error _ -> ()
+    | Ok _ -> Alcotest.failf "unexpected out jack %s" raw)
+    [ "keeper:alpha.out.artifact_published"; "group:triage.out.artifact_published";
+      "schedule:hourly.out.tick"; "connector:slack.out.message_received";
+      "domain:candle.out.payout_recorded"; "domain:artifacts.out.all" ];
   (* Pure pulse -> fusion in.deliberate rejected *)
   (match
      FC.validate_cable_payload_refs
@@ -767,14 +769,14 @@ let test_payload_ref_kinds_and_cable_validation () =
   | Error err ->
       Alcotest.failf "expected Disjoint_payload_refs, got %s"
         (FC.jack_error_to_string err));
-  (* schedule tick & board post -> group route_owner rejected (no Task_ref) *)
+  (* group idle & board post -> group route_owner rejected (no Task_ref) *)
   (match
      FC.validate_cable_payload_refs
-       (out_exn "schedule:hourly.out.tick")
+       (out_exn "group:clock.out.all_idle")
        (in_exn "group:builders.in.route_owner")
    with
   | Error (FC.Disjoint_payload_refs _) -> ()
-  | Ok () -> Alcotest.fail "schedule tick -> route_owner must be rejected"
+  | Ok () -> Alcotest.fail "group idle -> route_owner must be rejected"
   | Error err ->
       Alcotest.failf "expected Disjoint_payload_refs, got %s"
         (FC.jack_error_to_string err));
@@ -798,15 +800,15 @@ let test_payload_ref_kinds_and_cable_validation () =
   | Error err ->
       Alcotest.failf "stalled -> route_owner should pass: %s"
         (FC.jack_error_to_string err));
-  (* connector mention -> fusion in.deliberate accepted *)
+  (* board publication -> fusion in.deliberate accepted *)
   (match
      FC.validate_cable_payload_refs
-       (out_exn "connector:slack.out.mention_received")
+       (out_exn "board:rfc.out.post_published")
        (in_exn "fusion:joj.in.deliberate")
    with
   | Ok () -> ()
   | Error err ->
-      Alcotest.failf "mention_received -> fusion.in.deliberate should pass: %s"
+      Alcotest.failf "post_published -> fusion.in.deliberate should pass: %s"
         (FC.jack_error_to_string err));
   (* task_submitted -> group route_owner accepted *)
   (match
@@ -1013,14 +1015,14 @@ let test_layout_boundaries_and_mounted_toml () =
   | [] | _ :: _ :: _ -> Alcotest.fail "expected single computed bay");
   (* [patch].mounted TOML round-trip & strict rejections *)
   let mounted_addrs =
-    [ addr_exn "schedule:hourly"; addr_exn "goal:g-42"; addr_exn "fusion:joj" ]
+    [ addr_exn "tool:hourly"; addr_exn "goal:g-42"; addr_exn "fusion:joj" ]
   in
   let reparsed_m =
     layout_ok ~ctx:"mounted addresses"
       (mounted_in
          {|
 [patch]
-mounted = ["schedule:hourly", "goal:g-42", "fusion:joj"]
+mounted = ["tool:hourly", "goal:g-42", "fusion:joj"]
 |})
   in
   Alcotest.(check (list string))
@@ -1036,7 +1038,7 @@ name = "demo"
 description = "mounted card test"
 enabled = true
 operator_authority = false
-mounted = ["schedule:hourly", "board:rfc"]
+mounted = ["tool:hourly", "board:rfc"]
 
 [[bays]]
 id = "intake"
@@ -1045,7 +1047,7 @@ modules = ["keeper:a"]
   in
   Alcotest.(check (list string))
     "mounted parsed alongside standard keys"
-    [ "schedule:hourly"; "board:rfc" ]
+    [ "tool:hourly"; "board:rfc" ]
     (List.map FC.module_addr_to_string full_m);
   let empty_m =
     layout_ok ~ctx:"empty mounted" (mounted_in "[patch]\nmounted = []\n")
@@ -1093,13 +1095,13 @@ let () =
     [
       ( "first_class",
         [
-          Alcotest.test_case "14-kind module & jack roundtrip" `Quick
+          Alcotest.test_case "module and jack roundtrip" `Quick
             test_first_class_roundtrip;
           Alcotest.test_case "strict rejection & operator authority" `Quick
             test_strict_rejection_and_authority;
           Alcotest.test_case "Tarjan SCC turnless-cycle guard" `Quick
             test_turnless_cycles;
-          Alcotest.test_case "11-kind payload_ref_kind & cable validation" `Quick
+          Alcotest.test_case "payload ref kinds and cable validation" `Quick
             test_payload_ref_kinds_and_cable_validation;
           Alcotest.test_case "task_created is offered where task_submitted is"
             `Quick test_task_created_is_offered_where_task_submitted_is;

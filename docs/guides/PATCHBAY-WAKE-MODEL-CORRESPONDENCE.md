@@ -5,12 +5,22 @@ of one patch cable in Rocq (Coq 8.20.1). The decision comes from
 [RFC-a-patch-cable-connects-named-jacks-across-modules.md](../rfc/RFC-a-patch-cable-connects-named-jacks-across-modules.md)
 §6.2; [RFC-patchbay-stages-first-class-modules-across-bays.md](../rfc/RFC-patchbay-stages-first-class-modules-across-bays.md)
 §7.14 records the proof and the engine's duties. The decision table is extracted to
-`lib/patchbay/patchbay_wake_laws.{ml,mli}`. The engine's `check_sample_hold`
-calls `decide` from `lib/patchbay/patchbay_engine.ml` instead of keeping its own
-copy of the table. `hold_update_of`, `pending_after` and `progress_of` are not
-wired yet: they need the "already announced" and "wake not yet taken" marks
-that arrive with the state v3 layer, and until then the engine passes
-`announced=false` and `pending=false` and writes nothing back.
+`lib/patchbay/patchbay_wake_laws.{ml,mli}`. The engine calls the extracted
+`decide` with the cable's wake mode, target kind, `pending=false` and a
+`hold` derived from the actual input. For an active Keeper wake with causes,
+`all_roots_returned` checks each original event and revision against visits
+to this recipient through this cable. For a subject revision, the engine
+consults the value retained for that subject or Goal phase. The announcement
+flag comes from the persisted record of the last announced value.
+[Engine decision](../../lib/patchbay/patchbay_engine.ml)
+
+The trace model below describes one slot. The engine persists each selected
+input and its delivery obligation. When multiple cables select the same
+Keeper for one occurrence, its receipt retains every cable. Independent Task
+occurrences remain independently readable. An unrelated turn cannot consume
+these inputs. The correspondence for this handoff is exercised through
+the real queue and scheduler.
+[Scheduler and queue cases](../../test/test_schedule_consumer_dispatch.ml)
 
 ## Extracted decision
 
@@ -37,69 +47,22 @@ Keeper's carry receipt file, and the next turn's first request carries it
 without a wake instead, for the next turn that reads the queue (stages RFC
 §7.7.2).
 
-## State interpretation
+## Abstract single-slot traces
 
-| Model value | Engine meaning |
-| --- | --- |
-| `cable_state` | The Sample & Hold slot of one `(patch_id, cable_id, subject_key)` in engine state v3 (stages RFC §7.8). |
-| `stored` | The stored comparison value; `None` before the first delivery. |
-| `announced` | The v3 "stall already announced for this stored value" mark. |
-| `pending` | The v3 mark that a wake was delivered from this slot and no turn of a woken Keeper has started since. Its key is the slot's `(patch_id, cable_id, subject_key)` (stages RFC §7.8). |
-| `Arrive v` | An envelope whose comparison value is `v` reaches the cable: sha256 of the origin digest and the target progress digest for a turn-bearing target, `envelope_revision_digest` for a turnless one. |
-| `Turn_started` | Any of these: a turn of a woken Keeper starts, whatever started it; the wake could not be created; the wake was dropped; the server boots. Each clears `pending`. It may appear anywhere in a trace. |
-| `hold_of` | The comparison the engine performs before calling `decide`. |
-| `step` | One arrival or turn start. The slot and `pending` change together, as one engine state write. |
+`cable_state` contains one stored value, its announcement flag and a pending
+flag. `Arrive v` compares a value with the stored value and applies the
+decision. `Turn_started` clears the abstract pending flag. The resulting
+theorems cover the transfer function, including `Coalesce` when that flag
+is set. The trace model numbers distinct values with natural numbers.
+Renaming them injectively leaves the same decisions.
 
-Comparison values are natural numbers in the model. If the engine builds `hold`
-by equality alone (the first duty below), the finitely many sha256 digests of a
-trace can be numbered injectively and replayed in the model.
-`decisions_depend_only_on_value_equality` shows that the numbering chosen does not
-change a decision. The bridge from digests to numbers rests on that duty, not on a
-theorem. Hash collisions are outside the model.
-
-## Engine correspondence duties
-
-These duties are not checked by the proof. A change to any of them needs a new
-correspondence review, even when `bash proofs/verify.sh` still passes.
-
-Which of them the engine keeps today: `check_sample_hold` builds `hold` exactly
-as `hold_of` (duty 1) and passes the extracted `decide`. Duties 2, 3, 4 and 5
-are **not** kept yet, because the engine still passes `announced=false` and
-`pending=false` and writes no slot mark back; they arrive with the state v3
-layer. So the decision table is the extraction's, while the state the table
-reads and the marks it returns are not yet live.
-
-| Duty | Why the proof needs it |
-| --- | --- |
-| Build `hold` exactly as `hold_of`: `No_hold` with no stored value, `Held_same announced` when equal, `Held_other` otherwise. | Every theorem reads the comparison through `hold_of`. |
-| Apply `hold_update_of` and store `pending_after` in the same state write as the decision. | `step` changes the slot and `pending` together. A crash between two writes can repeat a wake or lose the pending mark. |
-| Key `pending` like the hold: one mark per `(patch_id, cable_id, subject_key)`. | The model keeps `stored`, `announced` and `pending` in one slot, so the theorems transfer only under that key. A mark shared by the subjects of a cable buries another subject's arrival: `In_group_route_owner` wakes the owner of each task (`lib/patchbay/patchbay_engine.ml:667-691`), and a task-2 arrival coalesced behind task-1's wake never wakes task-2's owner. The cost: a fixed-target cable carrying several subjects can wake the same Keeper several times before its first turn. |
-| Clear `pending` when a turn of any woken Keeper starts, whatever started it (`broadcast` and quorum included); when the wake could not be created; when it was dropped; and at boot. | The model reads each as `Turn_started`, so every theorem still holds. Clearing early loses no wake: the turn that started and the earlier wake both read the current state. Each early clear lets at most one extra wake out, because the next delivery sets `pending` again and arrivals never clear it (`step_state_laws`, `decide_coalesce_iff`). Clearing late lets a Keeper that already started miss a coalesced arrival. A mark that is never cleared leaves every later arrival coalesced, with no stall announcement. |
-| Compare new progress content with the last content digest kept for `(Keeper, kind, ref id)` and count it with `progress_of`. | Same content must not change the progress digest, or an empty loop gets a new comparison value. |
-
-No theorem assumes that a delivered wake starts a turn; the theorems count
-decisions over finite traces.
-
-Because any turn of a woken Keeper clears `pending`, a stall can be announced
-early. With `Wake_at_tick`, `[Arrive 7; Turn_started; Arrive 7]` from an empty
-slot decides `Deliver`, `Block_announce`: a chat turn without progress started
-before the tick, and `out.stalled` rings once before the at_tick wake has run.
-That wake still runs once as scheduled. The announcement is right in that neither
-side has anything new since the last delivery, but it can come before one full
-empty round. Matching the exact turn would need the cable id on the wake (its
-schedule today, its queue row once stages RFC §7.7.2 lands), and a wake
-cancelled or dropped from the queue would then stop the cable for good;
-an early announcement does less harm. The same early clear can let one extra wake
-out: `[Arrive 7; Turn_started; Arrive 8; Arrive 9]` decides `Deliver`, `Deliver`,
-`Coalesce`.
-
-`Coalesce` keeps the stored value (patch cable RFC §6.2-2), so a coalesced
-value is never stored. If that value arrives again after a woken Keeper's turn
-started, the cable delivers it once more; its next arrival after the following
-turn start blocks.
-For example, `Wake_now` on `[Arrive 1; Arrive 2; Turn_started; Arrive 2;
-Turn_started; Arrive 2]` from an empty slot decides `Deliver`, `Coalesce`,
-`Deliver`, `Block_announce`.
+In the running engine, pending inputs live in group, Keeper and receiver
+queues. A group can retain a busy member's input while another member has
+already received it. For an active wake the engine calls the table after
+selecting the recipient. For carry the selected Keeper reads the item on its
+next turn. A failed turn keeps the unacknowledged input. These transitions
+are exercised against concrete receipts and recovered state.
+[Cable scenarios, §6.2](../rfc/RFC-a-patch-cable-connects-named-jacks-across-modules.md)
 
 ## The rule before state v3
 

@@ -448,7 +448,7 @@ let prepare_append store post = match expected store with
     match revalidate_observation store observation with
     | Error rejection -> Error (workspace_not_written store rejection)
     | Ok () ->
-      let encoded = try Ok (Yojson.Safe.to_string (Board_content_json.post_to_yojson post) ^ "\n")
+      let encoded = try Ok (Yojson.Safe.to_string (Board_content_json.persisted_post_to_yojson post) ^ "\n")
         with exception_ -> Error (exception_, Printexc.get_raw_backtrace ()) in
       match encoded with
       | Error (exception_, backtrace) ->

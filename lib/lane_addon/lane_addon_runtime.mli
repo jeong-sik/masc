@@ -681,6 +681,11 @@ val scheduled_act :
     the same request id under any instance the declaration owned is returned
     instead, after the read writes its terminal when no live worker owns it. *)
 
+val offer_named_observation : config:Workspace.config -> instance_id:string -> request_id:string ->
+  (Lane_addon_observation_request.entry, string) result
+(** Operator-cabled observation. Repeated offers address the same native receipt.
+    Its sequence identifies the committed observation of this specific request. *)
+
 val retained_action :
   config:Workspace.config -> instance_id:string -> request_id:string ->
   (Lane_addon_action.receipt option, string) result

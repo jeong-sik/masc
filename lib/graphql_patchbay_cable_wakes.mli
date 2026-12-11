@@ -6,9 +6,9 @@
     schedules back, newest first. The ledger stays the only record: nothing is
     stored here.
 
-    A cable whose wake the engine merged into another cable's wake for the
-    same Keeper and event has no schedule of its own, and a [carry] cable
-    writes a receipt instead of a schedule. Neither shows a wake here. The
+    Cables that asked for the same wake share one schedule. Its routing
+    receipt names each contributing cable. A standalone [carry] writes
+    its receipt in the Keeper's carry file and has no schedule. The
     ledger drops a finished schedule after [schedule.terminal_retention_days],
     so a wake older than that is gone from here too.
 
@@ -33,6 +33,11 @@ type outcome =
   | Wakes of wakes
   | Ledger_unreadable of string
       (** The ledger's bytes yield no state. The detail says why. *)
+
+val cable_requester_ids : Schedule_domain.schedule_request -> string list
+(** Requester IDs to match against saved cables. A receipt must belong to the
+    system schedule's actual primary requester. Each contributing cable shares
+    the schedule. A system request without a receipt names only its requester. *)
 
 val wakes_of_state :
   Schedule_store.state -> patch_id:string -> cable_id:string -> limit:int -> wakes

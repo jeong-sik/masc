@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<1f4ee5eac44661203a513c0c3d362e48>>
+ * @generated SignedSource<<ccfe18c73bb7abe1a607445fc4047990>>
  * @lightSyntaxTransform
  */
 
@@ -10,7 +10,7 @@
 import { ReaderInlineDataFragment } from 'relay-runtime';
 export type PatchbayCableGeometry = "FEEDBACK" | "FORWARD" | "INTRA_BAY" | "%future added value";
 export type PatchbayLaneArchetype = "GOAL" | "PIPELINE" | "SOLO" | "WATCH" | "%future added value";
-export type PatchbayModuleKind = "ADDON" | "ARTIFACTS" | "BOARD" | "CANDLE" | "CONNECTOR" | "FUSION" | "GOAL" | "GROUP" | "KEEPER" | "SCHEDULE" | "TASKS" | "TOOL" | "UTILITY" | "VERIFIER" | "%future added value";
+export type PatchbayModuleKind = "ADDON" | "BOARD" | "FUSION" | "GOAL" | "GROUP" | "KEEPER" | "TASKS" | "TOOL" | "UTILITY" | "VERIFIER" | "%future added value";
 export type PatchbayUtilityKind = "GATE" | "JOIN" | "SWITCH" | "%future added value";
 export type PatchbayWakeMode = "AT_TICK" | "CARRY" | "NOW" | "%future added value";
 import { FragmentRefs } from "relay-runtime";

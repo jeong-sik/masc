@@ -2,7 +2,8 @@ module FC = Patchbay_first_class
 
 let ( let* ) = Result.bind
 
-let schema_version = 1
+(* 2: a receipt keeps the pointer to the act's subject ([subject_ref]). *)
+let schema_version = 2
 let request_id_prefix = "patchbay:"
 let request_id_hex_len = 64
 
@@ -212,6 +213,20 @@ let make_observation_output_ref ~run_id ~installation_id ~output_id ~revision_di
      : FC.payload_ref)
 
 (* --- 2. Colon-free receipt paths --- *)
+
+let completed_event_prefix = "pb-addon-act-"
+
+let completed_event_id ~request_id =
+  Result.map (fun hex -> completed_event_prefix ^ hex) (hex_digest_of_request_id request_id)
+
+let request_of_completed_event ~event_id =
+  if not (String.starts_with ~prefix:completed_event_prefix event_id)
+  then Error "the event does not identify an action completion"
+  else
+    let start = String.length completed_event_prefix in
+    let hex = String.sub event_id start (String.length event_id - start) in
+    let request_id = request_id_prefix ^ hex in
+    Result.map (fun _ -> request_id) (hex_digest_of_request_id request_id)
 
 let receipts_dir ~masc_dir =
   Filename.concat (Filename.concat masc_dir "patchbay") "addon-receipts"
@@ -530,6 +545,7 @@ type chain_receipt =
   ; instance_id : string
   ; action_id : string
   ; subject_key : string
+  ; subject_ref : FC.payload_ref option
   ; input_revision_digest : string
   ; phase : chain_phase
   }
@@ -545,6 +561,7 @@ let make_receipt
     ~instance_id
     ~action_id
     ~subject_key
+    ~subject_ref
     ~input_revision_digest
     ~phase
   =
@@ -557,6 +574,20 @@ let make_receipt
   let* () = require_non_blank ~field:"action_id" action_id in
   let* () = require_non_blank ~field:"subject_key" subject_key in
   let* () =
+    match subject_ref with
+    | None -> Ok ()
+    | Some (pointer : FC.payload_ref) ->
+      let* () = validate_payload_ref pointer in
+      if String.equal pointer.id subject_key
+      then Ok ()
+      else
+        Error
+          (Printf.sprintf
+             "subject_ref names %s, not the subject %s"
+             pointer.id
+             subject_key)
+  in
+  let* () =
     require_non_blank ~field:"input_revision_digest" input_revision_digest
   in
   Ok
@@ -568,6 +599,7 @@ let make_receipt
      ; instance_id
      ; action_id
      ; subject_key
+     ; subject_ref
      ; input_revision_digest
      ; phase
      }
@@ -582,6 +614,7 @@ let equal_chain_receipt (a : chain_receipt) (b : chain_receipt) =
   && String.equal a.instance_id b.instance_id
   && String.equal a.action_id b.action_id
   && String.equal a.subject_key b.subject_key
+  && Option.equal FC.equal_payload_ref a.subject_ref b.subject_ref
   && String.equal a.input_revision_digest b.input_revision_digest
   && equal_chain_phase a.phase b.phase
 
@@ -596,6 +629,10 @@ let chain_receipt_to_yojson (r : chain_receipt) =
     ; ("instance_id", `String r.instance_id)
     ; ("action_id", `String r.action_id)
     ; ("subject_key", `String r.subject_key)
+    ; ( "subject_ref"
+      , match r.subject_ref with
+        | None -> `Null
+        | Some pointer -> payload_ref_to_yojson pointer )
     ; ("input_revision_digest", `String r.input_revision_digest)
     ; ("phase", chain_phase_to_yojson r.phase)
     ]
@@ -615,6 +652,7 @@ let chain_receipt_of_yojson json =
         ; "instance_id"
         ; "action_id"
         ; "subject_key"
+        ; "subject_ref"
         ; "input_revision_digest"
         ; "phase"
         ]
@@ -640,6 +678,14 @@ let chain_receipt_of_yojson json =
   let* instance_id = req_string ~context fields "instance_id" in
   let* action_id = req_string ~context fields "action_id" in
   let* subject_key = req_string ~context fields "subject_key" in
+  let* subject_ref =
+    let* json = req_field ~context fields "subject_ref" in
+    match json with
+    | `Null -> Ok None
+    | `Assoc _ as pointer -> Result.map Option.some (payload_ref_of_yojson pointer)
+    | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+      Error (Printf.sprintf "%s.subject_ref must be null or a payload ref" context)
+  in
   let* input_revision_digest =
     req_string ~context fields "input_revision_digest"
   in
@@ -656,6 +702,7 @@ let chain_receipt_of_yojson json =
        ~instance_id
        ~action_id
        ~subject_key
+       ~subject_ref
        ~input_revision_digest
        ~phase)
 
@@ -749,6 +796,7 @@ let same_dispatch (a : chain_receipt) (b : chain_receipt) =
   && String.equal a.installation_id b.installation_id
   && String.equal a.action_id b.action_id
   && String.equal a.subject_key b.subject_key
+  && Option.equal FC.equal_payload_ref a.subject_ref b.subject_ref
   && String.equal a.input_revision_digest b.input_revision_digest
 
 let acquire_dispatch
@@ -761,6 +809,7 @@ let acquire_dispatch
     ~instance_id
     ~action_id
     ~subject_key
+    ~subject_ref
     ~input_revision_digest
   =
   let* () = require_non_blank ~field:"masc_dir" masc_dir in
@@ -774,6 +823,7 @@ let acquire_dispatch
       ~instance_id
       ~action_id
       ~subject_key
+      ~subject_ref
       ~input_revision_digest
       ~phase:Preparing_dispatch
   in

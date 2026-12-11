@@ -405,8 +405,8 @@ let test_signal_rejects_bad_slots_branches_quorum_and_refs () =
   let cables =
     [
       make_cable ~id:"bad-slot"
-        ~from_owner:Patchbay_first_class.Mod_artifacts
-        ~from_port:Patchbay_first_class.Out_artifact_published
+        ~from_owner:Patchbay_first_class.Mod_tasks
+        ~from_port:Patchbay_first_class.Out_task_submitted
         ~to_target:(Patchbay_first_class.Mod_utility (must_id "join-ab"))
         ~to_port:(Patchbay_first_class.In_utility_slot "missing") ();
       make_cable ~id:"bad-branch"
@@ -553,7 +553,7 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
       Patchbay_first_class.In_addon_act "publish_card";
     ];
   let mk_env source fact : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "ev";
       source;
       subject_key = "s1";
@@ -822,7 +822,7 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
               } ->
               true
           | _ -> false)));
-  (* Goal-scoped filter allowed on Out_task_submitted and Out_artifact_published *)
+  (* Goal-scoped filters on Task submission and verdict *)
   let goal_cables =
     [
       make_cable ~id:"task-goal"
@@ -831,9 +831,9 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
         ~to_target:(Patchbay_first_class.Mod_keeper "alice")
         ~to_port:Patchbay_first_class.In_keeper_inbox
         ~filter:(Patchbay_signal.Filter_goal_id "g-1") ();
-      make_cable ~id:"art-goal"
-        ~from_owner:Patchbay_first_class.Mod_artifacts
-        ~from_port:Patchbay_first_class.Out_artifact_published
+      make_cable ~id:"verdict-goal"
+        ~from_owner:Patchbay_first_class.Mod_verifier
+        ~from_port:Patchbay_first_class.Out_verdict_approved
         ~to_target:(Patchbay_first_class.Mod_keeper "alice")
         ~to_port:Patchbay_first_class.In_keeper_inbox
         ~filter:(Patchbay_signal.Filter_goal_id "g-1") ();
@@ -1127,7 +1127,7 @@ let test_patchbay_toml_round_trip () =
       cover = None;
       mounted =
         [
-          must_addr "schedule:hourly";
+          must_addr "tool:hourly";
           must_addr "goal:g-42";
           must_addr "utility:release-join";
         ];
@@ -1233,7 +1233,7 @@ let test_patchbay_toml_round_trip () =
   Alcotest.(check string) "canonical toml stable" rendered rerendered;
   Alcotest.(check (list string))
     "mounted kept in order"
-    [ "schedule:hourly"; "goal:g-42"; "utility:release-join" ]
+    [ "tool:hourly"; "goal:g-42"; "utility:release-join" ]
     (List.map Patchbay_first_class.module_addr_to_string reparsed.mounted);
   Alcotest.(check (list (triple string string (list string))))
     "bays kept in order"
@@ -1250,6 +1250,33 @@ let test_patchbay_toml_round_trip () =
   Alcotest.(check int) "utilities count" 3 (List.length reparsed.utilities);
   Alcotest.(check int) "cables count" 6 (List.length reparsed.cables);
   Alcotest.(check int) "inserts count" 1 (List.length reparsed.inserts)
+
+let test_scan_refuses_persisted_unproduced_jacks () =
+  with_temp_dir (fun config_root ->
+    Fs_compat.mkdir_p (Patchbay_toml.patches_dir ~config_root);
+    let write id source =
+      let toml = Printf.sprintf
+          "[patch]\nname = %S\n[[cables]]\nid = \"input\"\nfrom = %S\nto = \"keeper:reader.in.inbox\"\n" id source in
+      Out_channel.with_open_bin (Patchbay_toml.patch_file_path ~config_root ~id)
+        (fun file -> output_string file toml) in
+    let retired = [
+      "schedule", "schedule:hours.out.tick";
+      "connector", "connector:slack.out.message_received";
+      "artifacts", "domain:artifacts.out.artifact_published";
+      "candle", "domain:candle.out.payout_recorded";
+      "keeper-artifact", "keeper:reporter.out.artifact_published";
+      "group-artifact", "group:desk.out.artifact_published" ] in
+    write "submitted" "domain:tasks.out.task_submitted";
+    List.iter (fun (id, source) -> write id source) retired;
+    let scan = Patchbay_toml.scan_dir ~config_root in
+    Alcotest.(check (list string)) "the valid patch still loads" ["submitted"]
+      (List.map (fun (patch : Patchbay_toml.patch_doc) -> patch.id) scan.active_patches);
+    Alcotest.(check (list string)) "each refused endpoint identifies its saved patch"
+      (List.sort String.compare (List.map fst retired))
+      (List.sort String.compare (List.map (fun (row : Patchbay_toml.refused_patch) ->
+         Alcotest.(check bool) "an invalid endpoint is a schema refusal" true
+           (row.reason = Patchbay_toml.Refused_invalid_schema);
+         row.id_or_file) scan.refused_patches)))
 
 let test_patchbay_toml_strict_rejections () =
   let expect_schema label toml =
@@ -1496,9 +1523,6 @@ let test_patchbay_two_tier_authority () =
 let task_ref id rev : Patchbay_first_class.payload_ref =
   { kind = Patchbay_first_class.Task_ref; id; revision_digest = rev }
 
-let artifact_ref id rev : Patchbay_first_class.payload_ref =
-  { kind = Patchbay_first_class.Artifact_ref; id; revision_digest = rev }
-
 let verification_ref id rev : Patchbay_first_class.payload_ref =
   { kind = Patchbay_first_class.Verification_ref; id; revision_digest = rev }
 
@@ -1545,7 +1569,7 @@ exclude_actor = true
     ]
   in
   let env1 : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "e1";
       source = Patchbay_first_class.Mod_group builders;
       subject_key = "task-1";
@@ -1665,7 +1689,7 @@ exclude_actor = true
 
 [[cables]]
 id = "bcast"
-from = "domain:artifacts.out.artifact_published"
+from = "domain:tasks.out.task_created"
 to = "group:builders.in.broadcast"
 wake = "at_tick"
 exclude_actor = true
@@ -1703,7 +1727,7 @@ exclude_actor = true
   in
   (* Sticky route_owner picks b2 even though b2 is busy *)
   let rej_env : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "r1";
       source = Patchbay_first_class.Mod_group reviewers;
       subject_key = "task-9";
@@ -1730,12 +1754,12 @@ exclude_actor = true
   Alcotest.(check (list string)) "fallback idle b1" [ "b1" ] (woke_keepers fx_fb);
   (* Broadcast excludes actor b1 *)
   let bcast_env : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "bc1";
-      source = Patchbay_first_class.Mod_artifacts;
+      source = Patchbay_first_class.Mod_tasks;
       subject_key = "g-1";
-      fact = Patchbay_signal.Artifact_published;
-      refs = [ artifact_ref "a1" "ar1" ];
+      fact = Patchbay_signal.Task_created;
+      refs = [ task_ref "a1" "ar1" ];
       actor = Some "b1";
     }
   in
@@ -1747,7 +1771,7 @@ exclude_actor = true
   Alcotest.(check (list string)) "broadcast excludes b1" [ "b2" ] (woke_keepers fx_bc);
   (* Quorum:2 picks 2 idle planners p1, p3 *)
   let q_env : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "q1";
       source = Patchbay_first_class.Mod_tasks;
       subject_key = "qt-1";
@@ -1812,7 +1836,7 @@ exclude_actor = true
       Alcotest.fail
         "expected duplicate roster entry to deduplicate and report Quorum_understaffed before S&H"
 
-let test_engine_sample_and_hold_dual_point () =
+let test_engine_sample_and_hold () =
   let builders = must_id "builders" in
   let reviewers = must_id "reviewers" in
   let architects = must_id "architects" in
@@ -1832,7 +1856,7 @@ exclude_actor = true
 
 [[cables]]
 id = "stalled-to-architects"
-from = "group:builders.out.stalled"
+from = "group:reviewers.out.stalled"
 to = "group:architects.in.dispatch_one"
 wake = "now"
 when = "any"
@@ -1855,7 +1879,7 @@ exclude_actor = false
     ]
   in
   let submit_d1 : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "s1";
       source = Patchbay_first_class.Mod_group builders;
       subject_key = "t1";
@@ -1896,59 +1920,426 @@ exclude_actor = false
   in
   Alcotest.(check (list string)) "new rev d2 wakes rev-1" [ "rev-1" ]
     (woke_keepers fx3);
-  (* 4. Turn-boundary evaluate_turn_feedback uses separate turn_feedback_digests:
-        advancing on outbound cable_id 'submit-to-review' must NOT pre-stall step_trigger! *)
-  let d3_env =
-    { submit_d1 with event_id = "s4"; refs = [ task_ref "t1" "d3" ] }
+  let encoded = Patchbay_engine.state_to_yojson st2 in
+  let restored = match Patchbay_engine.state_of_yojson encoded with
+    | Ok state -> state | Error detail -> Alcotest.fail detail in
+  let _, repeated = Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
+    restored { submit_d1 with event_id = "after-restart" } in
+  Alcotest.(check int) "a held value emits one escape across restart" 0 (List.length repeated);
+  ignore st3
+
+(* Follow the exact wake receipt the engine issued and reopen it through its
+   durable codec before constructing the consuming turn. *)
+let admitted_wake keeper effects =
+  let wakes = List.filter_map (function
+    | Patchbay_engine.Wake_keeper wake -> Some wake
+    | _ -> None) effects in
+  match wakes with
+  | [wake] ->
+      Alcotest.(check string) "concrete active recipient" keeper wake.keeper_name;
+      let wire = Patchbay_engine.wake_receipt_to_yojson (Patchbay_engine.receipt_of_wake wake) in
+      let receipt = match Patchbay_engine.wake_receipt_of_yojson wire with
+        | Ok r -> r | Error detail -> Alcotest.fail detail in
+      Patchbay_engine.admitted_causes ~keeper_name:keeper ~active:true receipt
+  | _ -> Alcotest.failf "expected one wake for %s, saw %d" keeper (List.length wakes)
+
+let feedback_stalls effects =
+  List.filter_map (function
+    | Patchbay_engine.Emit_derived_trigger { fact = Patchbay_signal.Patch_stalled; source; _ } ->
+        Some (Patchbay_first_class.module_addr_to_string source)
+    | _ -> None) effects
+
+let close_event keeper id causes =
+  let env = Patchbay_producer.envelope (Keeper_turn_closed { event_id = id; keeper_name = keeper }) in
+  { env with causes }
+
+let test_causal_direct_loop () =
+  let patch = must_parse_patch ~id:"pair" {|
+[patch]
+name = "pair"
+[[cables]]
+id = "a-b"
+from = "keeper:a.out.turn_closed"
+to = "keeper:b.in.inbox"
+[[cables]]
+id = "b-a"
+from = "keeper:b.out.turn_closed"
+to = "keeper:a.in.inbox"
+|} in
+  let step = Patchbay_engine.step_trigger ~patches:[patch] ~rosters:[]
+      ~eval_gate:(fun _ -> true) ~owner_of_subject:(fun ~subject_key:_ -> None) in
+  let state, first = step Patchbay_engine.empty_state (close_event "a" "start" []) in
+  let state, second = step state (close_event "b" "b-turn" (admitted_wake "b" first)) in
+  let causes = admitted_wake "a" second in
+  let state, held = step state (close_event "a" "a-turn" causes) in
+  Alcotest.(check (list string)) "no further wake" [] (woke_keepers held);
+  Alcotest.(check (list string)) "B's own stalled output" ["keeper:b"] (feedback_stalls held);
+  let state = match Patchbay_engine.state_of_yojson (Patchbay_engine.state_to_yojson state) with
+    | Ok state -> state | Error reason -> Alcotest.fail reason in
+  let state, repeated = step state (close_event "a" "another-close-id" causes) in
+  Alcotest.(check int) "held cause stays quiet across restart" 0 (List.length repeated);
+  let submission = Patchbay_producer.envelope
+    (Task_moved {event_id = "submission"; task_id = "t1"; goal_ids = [];
+                 move = Submitted; revision_digest = "changed-content"; actor = Some "a"}) in
+  let productive = Patchbay_engine.roots_of_event submission in
+  let _, forwarded = step state (close_event "a" "a-with-output" (productive @ causes)) in
+  ignore (admitted_wake "b" forwarded);
+  Alcotest.(check (list string)) "a new committed revision crosses the same cable"
+    [] (feedback_stalls forwarded)
+
+let test_code_publications_reserve_each_real_recipient () =
+  let module E = Patchbay_engine in
+  let patch = must_parse_patch ~id:"code-output" {|
+[patch]
+name = "Code output fan-out"
+[[utilities]]
+id = "through"
+kind = "gate"
+gate = "approval_clear"
+[[cables]]
+id = "tool"
+from = "tool:inspect.out.succeeded"
+to = "utility:through.in.trigger"
+[[cables]]
+id = "close"
+from = "keeper:maker.out.turn_closed"
+to = "utility:through.in.trigger"
+[[cables]]
+id = "same"
+from = "utility:through.out.fire"
+to = "keeper:shared.in.inbox"
+[[cables]]
+id = "idle"
+from = "group:makers.out.all_idle"
+to = "utility:through.in.trigger"
+[[cables]]
+id = "idle-only"
+from = "group:makers.out.all_idle"
+to = "keeper:idle-auditor.in.inbox"
+[[cables]]
+id = "close-only"
+from = "keeper:maker.out.turn_closed"
+to = "keeper:auditor.in.inbox"
+|} in
+  let scope = "maker-turn" in
+  let committed : Patchbay_signal.causal_root =
+    {root_event_id="actual-code"; revision_digest="tree-change"; visits=[]} in
+  let admitted = E.roots_of_event
+      (Patchbay_producer.envelope (Task_moved {event_id="task-input"; task_id="work";
+         goal_ids=[]; move=Submitted; revision_digest="new"; actor=Some "producer"})) in
+  let causes = committed :: admitted in
+  let tool id =
+    let env = Patchbay_producer.envelope
+      (Tool_settled {event_id=id; tool_name="inspect"; outcome=Succeeded; actor=Some "maker"}) in
+    {env with causes} in
+  let route_next st =
+    let source = Option.get (E.first_ready_source st) in
+    let st = Option.get (E.take_source st source.sequence) in
+    let st, effects = E.step_trigger ~patches:[patch] ~eval_gate:(fun _ -> true)
+        ~rosters:[] ~owner_of_subject:(fun ~subject_key:_ -> None) st source.envelope in
+    let st, deliveries = E.stage_deliveries ~now:1. ~due_for:(fun _ -> Some 1.) st effects in
+    st, deliveries, List.sort String.compare (woke_keepers effects) in
+  let route st env = route_next (E.enqueue_source ~code_turn_ref:scope st ~now:1. ~owner:(E.Owner_at_event None) env) in
+  let reopen st = Result.get_ok (E.state_of_yojson (E.state_to_yojson st)) in
+  let ack st rows = List.fold_left (fun st (row:E.pending_delivery) -> E.settle_delivery st ~id:row.id None) st rows in
+  let st, first, receivers = route E.empty_state (tool "first") in
+  Alcotest.(check (list string)) "a new code revision reaches the shared cable" ["shared"] receivers;
+  let new_revision = {committed with revision_digest="next-tree"} in
+  let _, _, received = route (reopen st) {(tool "next") with causes=new_revision :: admitted} in
+  Alcotest.(check (list string)) "a genuinely different output crosses the shared cable" ["shared"] received;
+  let st, _, duplicates = route (reopen st) (tool "same-code-before-ack") in
+  Alcotest.(check (list string)) "a pending wake already owns its actual recipient" [] duplicates;
+  let st = ack st first |> reopen in
+  let close = close_event "maker" scope causes in
+  let group = Patchbay_first_class.validate_slug "makers" |> Result.get_ok in
+  let check : E.group_idle_check = {close_id=scope; keeper="maker"; group} in
+  let st = E.enqueue_idle_check st check ~now:1. ~order:E.Independent_source
+      ~required_board:[] ~required_measurements:[] ~code_turn_ref:(Some scope) close in
+  let st, final, receivers = route st close in
+  Alcotest.(check (list string)) "after ack and restart a distinct close cable still reaches its recipient"
+    ["auditor"] receivers;
+  let st = ack st final |> reopen in
+  let expected = List.hd (E.pending_idle_checks st) in
+  let roster = Some {E.group_id=group;members=["maker",E.Member_idle]} in
+  let st, wake = E.decide_idle_check st ~expected ~roster ~complete:true in
+  Alcotest.(check bool) "empty group had no inbox item to deliver" true (wake=None);
+  let st, again = E.decide_idle_check (reopen st) ~expected ~roster ~complete:true in
+  Alcotest.(check bool) "replaying a stale idle decision cannot stage a second effect" true (again=None);
+  let st, idle, receivers = route_next st in
+  Alcotest.(check (list string)) "idle remembers the earlier shared reservation and can reach its own subscriber"
+    ["idle-auditor"] receivers;
+  let clean = ack st idle |> reopen |> E.state_to_yojson in
+  let turns = match clean with `Assoc fields -> List.assoc "code_turns" fields | _ -> assert false in
+  Alcotest.(check bool) "the completed invocation releases its receipt map" true (turns = `List [])
+
+
+let test_causal_dispatch_one () =
+  let patch = must_parse_patch ~id:"workers" {|
+[patch]
+name = "shared tool"
+[[cables]]
+id = "read-workers"
+from = "tool:inspect.out.succeeded"
+to = "group:workers.in.dispatch_one"
+exclude_actor = false
+|} in
+  let gid = must_id "workers" in
+  let roster alice bob = [{Patchbay_engine.group_id = gid; members = ["a", alice; "b", bob]}] in
+  let step roster = Patchbay_engine.step_trigger ~patches:[patch] ~rosters:roster
+      ~eval_gate:(fun _ -> true) ~owner_of_subject:(fun ~subject_key:_ -> None) in
+  let call actor id causes =
+    let event = Patchbay_producer.envelope
+      (Tool_settled {event_id = id; tool_name = "inspect"; outcome = Succeeded; actor = Some actor}) in
+    {event with causes} in
+  let open Patchbay_engine in
+  let both = roster Member_idle Member_idle in
+  let historical owner revision =
+    roots_of_event (Patchbay_producer.envelope (Task_moved {event_id = owner; task_id = owner;
+      goal_ids = []; move = Submitted; revision_digest = revision; actor = Some owner})) in
+  let state, _ = step both empty_state (call "a" "older-a" (historical "a" "first")) in
+  let state, _ = step both state (call "b" "older-b" (historical "b" "different")) in
+  let state, first = step both state (call "a" "external" []) in
+  let from_a = admitted_wake "a" first in
+  let quorum = {patch with cables = List.map (fun (cable : Patchbay_signal.cable) ->
+    {cable with to_jack = {cable.to_jack with port = Patchbay_first_class.In_group_quorum 2}}) patch.cables} in
+  let _, quorum_effects = Patchbay_engine.step_trigger ~patches:[quorum] ~rosters:both
+      ~eval_gate:(fun _ -> true) ~owner_of_subject:(fun ~subject_key:_ -> None) state
+      (call "a" "same-root-quorum" from_a) in
+  Alcotest.(check (list string)) "a two-person quorum never delivers a partial new round"
+    [] (woke_keepers quorum_effects);
+  Alcotest.(check (list string)) "the causal hold on quorum is visible at the group"
+    ["group:workers"] (feedback_stalls quorum_effects);
+  let pending, effects = step (roster Member_idle Member_busy) state (call "a" "wait" from_a) in
+  Alcotest.(check (list string)) "an already visited idle Keeper cannot steal the work" [] (woke_keepers effects);
+  let pending, stolen = drain_group_on_member_idle ~group_id:gid ~keeper_name:"a" pending in
+  Alcotest.(check bool) "queued event waits for the eligible member" true (Option.is_none stolen);
+  let survivors = [{group_id = gid; members = ["a", Member_idle]}] in
+  let reconcile ~rosters ~unreadable_members observed current =
+    reconcile_group_inboxes ~observed ~rosters ~unreadable_members ~now:2. current in
+  let queued st = List.length (group_inbox st ~group_id:gid) in
+  Alcotest.(check int) "an empty group can still acquire a recipient" 1
+    (queued (reconcile ~rosters:[{group_id=gid; members=[]}] ~unreadable_members:[] pending pending));
+  Alcotest.(check int) "an unreadable eligible declaration is preserved" 1
+    (queued (reconcile ~rosters:survivors ~unreadable_members:["b"] pending pending));
+  let later, _ = step (roster Member_busy Member_busy) pending (call "b" "unrelated" []) in
+  let later = reconcile ~rosters:survivors ~unreadable_members:[] pending later in
+  Alcotest.(check int) "another pending input remains available" 1 (queued later);
+  let _, ready_for_a = drain_group_on_member_idle ~group_id:gid ~keeper_name:"a" later in
+  ignore (admitted_wake "a" (Option.to_list ready_for_a));
+  let retired = reconcile ~rosters:survivors ~unreadable_members:[] pending pending in
+  Alcotest.(check int) "the departed last eligible member leaves no undrainable entry" 0 (queued retired);
+  let persisted = Result.get_ok (state_of_yojson (state_to_yojson retired)) in
+  let persisted = reconcile ~rosters:survivors ~unreadable_members:[] persisted persisted in
+  let stall = Option.get (first_source persisted) in
+  Alcotest.(check bool) "durable stall belongs to the actual group" true
+    (stall.envelope.fact = Patchbay_signal.Patch_stalled && stall.envelope.source = Patchbay_first_class.Mod_group gid);
+  let after = Option.get (take_source persisted stall.sequence) in
+  let idle = Option.get (first_source after) in
+  Alcotest.(check bool) "retiring the last pending input releases all_idle with its roots" true
+    (idle.envelope.fact = Patchbay_signal.Group_all_idle && idle.envelope.causes <> []);
+  Alcotest.(check bool) "reconciliation emits each edge once" true
+    (Option.is_none (first_source (Option.get (take_source after idle.sequence))));
+  let _, ready = drain_group_on_member_idle ~group_id:gid ~keeper_name:"b" pending in
+  ignore (admitted_wake "b" (Option.to_list ready));
+  let state, second = step both state (call "a" "first-tool" from_a) in
+  let from_b = admitted_wake "b" second in
+  let state, held = step both state (call "b" "next-tool" from_b) in
+  Alcotest.(check (list string)) "two historical values cannot fuel the loop" [] (woke_keepers held);
+  Alcotest.(check (list string)) "the group announces once" ["group:workers"] (feedback_stalls held);
+  let state, still_held = step both state (call "a" "fresh-tool-id" from_b) in
+  Alcotest.(check int) "changing actor or tool event id adds no work" 0 (List.length still_held);
+  let _, fresh = step both state (call "b" "real-change" (historical "b" "new-content")) in
+  Alcotest.(check int) "new content reaches a member" 1 (List.length (woke_keepers fresh))
+
+(* Real producers choose the task id as their subject. Interleave a second
+   Task and a Goal whose id is literally the first Task's id. Only slots for
+   the same typed work can release the barrier, also after reopening state. *)
+let test_join_business_identity () =
+  let cable id src dst =
+    Printf.sprintf "[[cables]]\nid=%S\nfrom=%S\nto=%S\nwake=\"now\"\n" id src dst
   in
-  let d3_digest = Patchbay_signal.envelope_revision_digest d3_env in
-  let st4, fb1 =
-    Patchbay_engine.evaluate_turn_feedback ~actor:"bob"
-      ~group_id_opt:(Some builders) ~patch_id:"feedback-loop"
-      ~cable_id:"submit-to-review" ~subject_key:"t1" ~consumed_digest:"d2"
-      ~produced_digest_opt:(Some d3_digest) st3
+  let patch = must_parse_patch ~id:"work-join"
+    ({|[patch]
+name="Work Join"
+[[utilities]]
+id="review"
+kind="join"
+slots=["submitted","approved"]
+|} ^ String.concat "\n" [
+     cable "submitted" "domain:tasks.out.task_submitted" "utility:review.in.slot:submitted";
+     cable "approved" "domain:verifier.out.verdict_approved" "utility:review.in.slot:approved";
+     cable "goal" "goal:shared.out.executing" "utility:review.in.slot:approved";
+     cable "closed" "keeper:same.out.turn_closed" "utility:review.in.slot:submitted";
+     cable "tool" "tool:same.out.succeeded" "utility:review.in.slot:approved";
+     cable "release" "utility:review.out.fire" "keeper:reviewer.in.inbox";
+   ]) in
+  let step state event =
+    Patchbay_engine.step_trigger ~patches:[patch] ~rosters:[] ~eval_gate:(fun _ -> true)
+      ~owner_of_subject:(fun ~subject_key:_ -> None) state (Patchbay_producer.envelope event)
   in
-  (match fb1 with
-  | Patchbay_engine.Feedback_advance { next_digest } ->
-      Alcotest.(check string) "advanced digest" d3_digest next_digest
-  | _ -> Alcotest.fail "expected Feedback_advance d3");
-  Alcotest.(check (option string))
-    "recorded in turn_feedback_digests" (Some d3_digest)
-    (Patchbay_engine.last_turn_feedback_digest st4 ~patch_id:"feedback-loop"
-       ~cable_id:"submit-to-review" ~subject_key:"t1");
-  let st4 =
-    let j = Patchbay_engine.state_to_yojson st4 in
-    match Patchbay_engine.state_of_yojson j with
-    | Ok restored ->
-        Alcotest.(check string)
-          "turn_feedback_digests JSON stable" (Yojson.Safe.to_string j)
-          (Yojson.Safe.to_string (Patchbay_engine.state_to_yojson restored));
-        restored
-    | Error msg -> Alcotest.failf "turn_feedback state_of_yojson failed: %s" msg
+  let submit task_id = Patchbay_producer.Task_moved
+      { event_id = task_id ^ "-s"; task_id; move = Submitted; goal_ids = ["shared"];
+        revision_digest = task_id ^ "-r"; actor = Some "maker" } in
+  let verdict task_id = Patchbay_producer.Verdict_given
+      { event_id = task_id ^ "-v"; task_id; verification_id = task_id ^ "-proof";
+        verdict = Verdict_approved; goal_ids = ["shared"]; producer = Some "maker";
+        actor = Some "verifier" } in
+  let quiet state event =
+    let state, effects = step state event in
+    Alcotest.(check (list string)) "unrelated or incomplete work waits" [] (woke_keepers effects);
+    state in
+  let released state task_id =
+    let state, effects = step state (verdict task_id) in
+    let refs = List.filter_map (function
+        | Patchbay_engine.Wake_keeper wake ->
+            Alcotest.(check string) "the released Task" task_id wake.envelope.subject_key;
+            Some (List.filter_map (fun (r : Patchbay_first_class.payload_ref) ->
+                if r.kind = Task_ref then Some r.revision_digest else None) wake.envelope.refs)
+        | _ -> None) effects in
+    Alcotest.(check (list (list string))) "one wake contains only this Task's two revisions"
+      [[task_id ^ "-r"; task_id ^ "-proof"]] refs;
+    state in
+  let state = quiet Patchbay_engine.empty_state (submit "shared") in
+  let state = quiet state (Patchbay_producer.Goal_recorded
+      { event_id = "goal-event"; goal_id = "shared"; move = Phase_moved Goal_executing;
+        revision_digest = "criterion"; actor = None }) in
+  let state = quiet state (submit "second") in
+  let reopen state = match Patchbay_engine.state_of_yojson (Patchbay_engine.state_to_yojson state) with
+    | Ok state -> state | Error detail -> Alcotest.fail detail in
+  let state = released (reopen state) "second" in
+  let state = released (reopen state) "shared" in
+  let state = quiet state (Patchbay_producer.Keeper_turn_closed { event_id="turn"; keeper_name="same" }) in
+  let state = quiet (reopen state) (Patchbay_producer.Tool_settled
+      { event_id="tool"; tool_name="same"; outcome=Succeeded; actor=Some "same" }) in
+  Alcotest.(check (list string)) "only the Goal is still waiting"
+    ["goal:shared"] (List.map (fun (_, _, subject, _) -> subject) (Patchbay_engine.active_joins state))
+;;
+
+(* An add-on act fired by a Task's submission completes under that Task: the
+   completion carries the Task pointer the act's input named, so a Join that
+   waits for the submission and the completion releases once. Without that
+   pointer the completion fills a slot under its bare subject name, and the
+   Join waits forever. *)
+let test_an_act_completion_joins_its_task () =
+  let cable id src dst =
+    Printf.sprintf "[[cables]]\nid=%S\nfrom=%S\nto=%S\nwake=\"now\"\n" id src dst
   in
-  let st4b, fx4b =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
-      st4 d3_env
+  let patch = must_parse_patch ~id:"act-join"
+    ({|[patch]
+name="Act Join"
+[[utilities]]
+id="tested"
+kind="join"
+slots=["submitted","tested"]
+|} ^ String.concat "\n" [
+     cable "submitted" "domain:tasks.out.task_submitted" "utility:tested.in.slot:submitted";
+     cable "tested" "addon:run1/tester.out.action_completed:test" "utility:tested.in.slot:tested";
+     cable "release" "utility:tested.out.fire" "keeper:reviewer.in.inbox";
+   ]) in
+  let step state event =
+    Patchbay_engine.step_trigger ~patches:[patch] ~rosters:[] ~eval_gate:(fun _ -> true)
+      ~owner_of_subject:(fun ~subject_key:_ -> None) state event
   in
-  Alcotest.(check (list string))
-    "outbound step_trigger not pre-stalled by turn_feedback_digests" [ "rev-1" ]
-    (woke_keepers fx4b);
-  let st5, fb2 =
-    Patchbay_engine.evaluate_turn_feedback ~actor:"bob"
-      ~group_id_opt:(Some builders) ~patch_id:"feedback-loop"
-      ~cable_id:"submit-to-review" ~subject_key:"t1" ~consumed_digest:d3_digest
-      ~produced_digest_opt:(Some d3_digest) st4b
-  in
-  match fb2 with
-  | Patchbay_engine.Feedback_stalled stalled_env ->
-      let _, fx_esc =
-        Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters
-          ~owner_of_subject st5 stalled_env
-      in
-      Alcotest.(check (list string))
-        "turn stall escalates to arch-1" [ "arch-1" ] (woke_keepers fx_esc)
-  | Patchbay_engine.Feedback_advance _ ->
-      Alcotest.fail "expected Feedback_stalled on unchanged d3"
+  let submitted = Patchbay_producer.envelope (Patchbay_producer.Task_moved
+      { event_id = "task-7-s"; task_id = "task-7"; move = Submitted; goal_ids = [];
+        revision_digest = "task-7-r"; actor = Some "maker" }) in
+  let subject_ref = Patchbay_engine.subject_pointer submitted in
+  Alcotest.(check (option string)) "the submission points at its Task" (Some "task:task-7")
+    (Option.map (fun (pointer : Patchbay_first_class.payload_ref) ->
+         Patchbay_first_class.payload_ref_kind_to_string pointer.kind ^ ":" ^ pointer.id) subject_ref);
+  let completed subject_ref = Patchbay_producer.envelope (Patchbay_producer.Addon_action_completed
+      { event_id = "act-done"; run_id = "run1"; installation_id = "tester"; action_id = "test";
+        subject_key = "task-7";
+        output_ref = { Patchbay_first_class.kind = Patchbay_first_class.Addon_output_ref;
+                       id = "run1/tester:act:test"; revision_digest = "out-1" };
+        subject_ref }) in
+  let state, effects = step Patchbay_engine.empty_state submitted in
+  Alcotest.(check (list string)) "the submission alone waits" [] (woke_keepers effects);
+  let _, unkeyed = step state (completed None) in
+  Alcotest.(check (list string)) "a completion without the Task pointer fills another subject"
+    [] (woke_keepers unkeyed);
+  let _, effects = step state (completed subject_ref) in
+  Alcotest.(check (list string)) "the completion under the same Task releases the Join once"
+    ["reviewer"] (woke_keepers effects)
+;;
+
+let test_join_slot_receives_each_occurrence_once () =
+  let cable id source target =
+    Printf.sprintf "[[cables]]\nid=%S\nfrom=%S\nto=%S\n" id source target in
+  let from_keeper = "keeper:maker.out.verdict_rejected" in
+  let from_group = "group:makers.out.verdict_rejected" in
+  let patch = must_parse_patch ~id:"review-rounds"
+    ({|[patch]
+name = "Review rounds"
+[[utilities]]
+id = "review"
+kind = "join"
+slots = ["submitted", "rejected"]
+[[utilities]]
+id = "addresses"
+kind = "join"
+slots = ["member", "group"]
+[[utilities]]
+id = "releases"
+kind = "join"
+slots = ["result"]
+|} ^ String.concat "\n" [
+      cable "submitted" "domain:tasks.out.task_submitted" "utility:review.in.slot:submitted";
+      cable "keeper-review" from_keeper "utility:review.in.slot:rejected";
+      cable "group-review" from_group "utility:review.in.slot:rejected";
+      cable "member" from_keeper "utility:addresses.in.slot:member";
+      cable "group" from_group "utility:addresses.in.slot:group";
+      cable "solo" "keeper:alternate.out.verdict_rejected" "utility:addresses.in.slot:member";
+      cable "notify" "utility:review.out.fire" "keeper:reviewer.in.inbox";
+      cable "review-result" "utility:review.out.fire" "utility:releases.in.slot:result";
+      cable "address-result" "utility:addresses.out.fire" "utility:releases.in.slot:result";
+      cable "audit" "utility:releases.out.fire" "keeper:auditor.in.inbox";
+    ]) in
+  let rosters : Patchbay_engine.group_roster list =
+    [{ group_id = must_id "makers"; members = ["maker", Member_idle; "colleague", Member_idle] }] in
+  let step label expected state event =
+    let next, effects = Patchbay_engine.step_trigger ~patches:[patch] ~rosters
+        ~eval_gate:(fun _ -> true) ~owner_of_subject:(fun ~subject_key:_ -> None)
+        state (Patchbay_producer.envelope event) in
+    let wakes = List.filter_map (function
+        | Patchbay_engine.Wake_keeper wake ->
+            let ids = List.map (fun (root : Patchbay_signal.causal_root) -> root.root_event_id)
+                wake.envelope.causes |> List.sort String.compare in
+            Some (wake.keeper_name, ids)
+        | _ -> None) effects |> List.sort Stdlib.compare in
+    Alcotest.(check (list (pair string (list string)))) label expected wakes;
+    next in
+  let submit event_id producer = Patchbay_producer.Task_moved
+      {event_id; task_id="task-7"; move=Submitted; goal_ids=[]; revision_digest=event_id;
+       actor=Some producer} in
+  let reject event_id producer = Patchbay_producer.Verdict_given
+      {event_id; task_id="task-7"; verification_id=event_id; verdict=Verdict_rejected;
+       goal_ids=[]; producer=Some producer; actor=Some "verifier"} in
+  let reopen state = Patchbay_engine.state_of_yojson (Patchbay_engine.state_to_yojson state)
+      |> Result.get_ok in
+  let state = step "the first submission waits for a verdict" []
+      Patchbay_engine.empty_state (submit "s1" "maker") in
+  let state = step "one rejection fills two distinct slots and both separate releases reach the auditor"
+      ["auditor", ["r1"]; "auditor", ["r1"; "s1"]; "reviewer", ["r1"; "s1"]]
+      state (reject "r1" "maker") in
+  let state = step "resubmission cannot reuse the first rejection after restart" []
+      (reopen state) (submit "s2" "colleague") in
+  let state = step "the group cable alone can release the new submission with its own verdict"
+      ["auditor", ["r2"; "s2"]; "reviewer", ["r2"; "s2"]] state (reject "r2" "colleague") in
+  (* r2 also filled addresses.group. The next occurrence reaches member
+     first, releases that round, then reaches group through its second cable. *)
+  let overlapping = reject "r3" "maker" in
+  let state = step "the member cable releases the waiting group verdict"
+      ["auditor", ["r2"; "r3"]] state overlapping in
+  let group_activity = Patchbay_engine.cable_last_activity state ~patch_id:patch.id ~cable_id:"group" in
+  Alcotest.(check (option string)) "the later group cable still records its activity"
+    (Some (Patchbay_signal.envelope_revision_digest (Patchbay_producer.envelope overlapping)))
+    (Option.map (fun (_, digest, _) -> digest) group_activity);
+  let state = step "one fresh member verdict waits after restart" []
+      (reopen state) (reject "r4" "alternate") in
+  ignore (step "a fresh group verdict completes the round with only its own member verdict"
+      ["auditor", ["r4"; "r5"]] state (reject "r5" "colleague"))
+;;
 
 let test_engine_join_gate_switch_and_json_round_trip () =
   let reviewers = must_id "reviewers" in
@@ -1975,19 +2366,19 @@ branches = ["ok=verdict:approved", "fix=verdict:rejected"]
 
 [[cables]]
 id = "build-slot"
-from = "keeper:ci-bot.out.artifact_published"
+from = "keeper:ci-bot.out.task_submitted"
 to = "utility:release-join.in.slot:build"
 wake = "now"
 
 [[cables]]
 id = "qa-slot"
-from = "keeper:qa-bot.out.artifact_published"
+from = "keeper:qa-bot.out.task_submitted"
 to = "utility:release-join.in.slot:qa"
 wake = "now"
 
 [[cables]]
 id = "docs-slot"
-from = "keeper:doc-bot.out.artifact_published"
+from = "keeper:doc-bot.out.task_submitted"
 to = "utility:release-join.in.slot:docs"
 wake = "now"
 
@@ -2023,17 +2414,17 @@ wake = "now"
   let check_prog label st expected =
     let got =
       Patchbay_engine.join_progress ~patches st ~patch_id:"utilities-e2e"
-        ~utility_id:(must_id "release-join") ~subject_key:"rel-1"
+        ~utility_id:(must_id "release-join") ~subject:(Patchbay_engine.Referenced_subject (Patchbay_first_class.Task_ref, "rel-1"))
     in
     Alcotest.(check (pair int int)) label expected got
   in
   let mk_art bot ev aid =
-    {
+    { causes = [];
       Patchbay_signal.event_id = ev;
       source = Patchbay_first_class.Mod_keeper bot;
       subject_key = "rel-1";
-      fact = Patchbay_signal.Artifact_published;
-      refs = [ artifact_ref aid ("sha-" ^ aid) ];
+      fact = Patchbay_signal.Task_submitted;
+      refs = [ task_ref aid ("sha-" ^ aid) ];
       actor = Some bot;
     }
   in
@@ -2054,7 +2445,7 @@ wake = "now"
   let st2b, fx_sw =
     Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
       st2
-      {
+      { causes = [];
         event_id = "v-rej";
         source = Patchbay_first_class.Mod_group reviewers;
         subject_key = "rel-1";
@@ -2106,7 +2497,7 @@ wake = "now"
       fx3
   in
   Alcotest.(check (option (list string)))
-    "bundled 3 artifact refs in slot order"
+    "bundled 3 Task refs in slot order"
     (Some [ "build-pkg"; "qa-report"; "release-notes" ])
     bundled_ref_ids
 
@@ -2141,7 +2532,7 @@ exclude_actor = false
 
 [[cables]]
 id = "publish-card-act"
-from = "domain:artifacts.out.artifact_published"
+from = "domain:tasks.out.task_submitted"
 to = "addon:run1/pub.in.act:publish_card"
 wake = "now"
 exclude_actor = false
@@ -2195,7 +2586,7 @@ exclude_actor = true
   expect_schema "blank addon act"
     "[patch]\nname = \"x\"\noperator_authority = true\n[[cables]]\nid = \"c\"\nfrom = \"tool:masc_transition.out.succeeded\"\nto = \"addon:run1/pub.in.act:\"\n";
   expect_schema "in.act requires operator_authority = true"
-    "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"domain:artifacts.out.artifact_published\"\nto = \"addon:run1/pub.in.act:publish_card\"\n";
+    "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"domain:tasks.out.task_submitted\"\nto = \"addon:run1/pub.in.act:publish_card\"\n";
   (* A '.' separates a module from its port, so no identifier inside a jack
      may hold one, and a utility is named by a slug. *)
   expect_schema "keeper name with '.'"
@@ -2281,7 +2672,7 @@ exclude_actor = false
 
 [[cables]]
 id = "builder-act-pub"
-from = "group:builders.out.artifact_published"
+from = "group:builders.out.task_submitted"
 to = "addon:run1/pub.in.act:publish_card"
 wake = "now"
 exclude_actor = false
@@ -2330,7 +2721,7 @@ exclude_actor = false
   in
   (* 1. tool:masc_transition.out.succeeded -> Trigger_addon_refresh *)
   let tool_ok_env : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "te-1";
       source = Patchbay_first_class.Mod_tool "masc_transition";
       subject_key = "task-42";
@@ -2384,14 +2775,14 @@ exclude_actor = false
   in
   Alcotest.(check bool) "new digest fires Trigger_addon_refresh" true
     (has_refresh fx3);
-  (* 4. group:builders.out.artifact_published -> Trigger_addon_act + S&H out.stalled escalation *)
+  (* 4. group:builders.out.task_submitted -> Trigger_addon_act + S&H out.stalled escalation *)
   let art_env : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "ae-1";
       source = Patchbay_first_class.Mod_group builders;
       subject_key = "card-7";
-      fact = Patchbay_signal.Artifact_published;
-      refs = [ artifact_ref "card-7" "sha-1" ];
+      fact = Patchbay_signal.Task_submitted;
+      refs = [ task_ref "card-7" "sha-1" ];
       actor = Some "bob";
     }
   in
@@ -2456,7 +2847,7 @@ exclude_actor = false
         Alcotest.(check string) "act cable_id" "builder-act-pub" cable_id;
         Alcotest.(check string) "act subject_key" "card-7" subject_key;
         Alcotest.(check string) "act revision_digest"
-          "artifact:6:card-7@5:sha-1" revision_digest;
+          "task:6:card-7@5:sha-1" revision_digest;
         Alcotest.(check bool) "act request_id has patchbay: prefix" true
           (String.starts_with ~prefix:"patchbay:" request_id);
         Alcotest.(check int) "act request_id sha256 hex length" (9 + 64)
@@ -2481,7 +2872,7 @@ exclude_actor = false
   let _, fx4_next_rev =
     Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_idle
       ~owner_of_subject Patchbay_engine.empty_state
-      { art_env with event_id = "ae-rev2"; refs = [ artifact_ref "card-7" "sha-2" ] }
+      { art_env with event_id = "ae-rev2"; refs = [ task_ref "card-7" "sha-2" ] }
   in
   (match extract_acts fx4_next_rev with
   | [ (_, _, _, _, _, _, _, rev2_req_id, _) ] ->
@@ -2530,13 +2921,13 @@ wake = "now"
   let _, fx_stall_addon =
     Patchbay_engine.step_trigger ~patches:[ stall_guard_patch ] ~eval_gate
       ~rosters:rosters_idle ~owner_of_subject Patchbay_engine.empty_state
-      {
+      { causes = [];
         event_id = "st-addon";
         source =
           Patchbay_first_class.Mod_addon { run_id = "run1"; installation_id = "wkbl" };
         subject_key = "card-7";
         fact = Patchbay_signal.Patch_stalled;
-        refs = [ artifact_ref "card-7" "sha-1" ];
+        refs = [ task_ref "card-7" "sha-1" ];
         actor = None;
       }
   in
@@ -2546,12 +2937,12 @@ wake = "now"
   let _, fx_stall_group =
     Patchbay_engine.step_trigger ~patches:[ stall_guard_patch ] ~eval_gate
       ~rosters:rosters_idle ~owner_of_subject Patchbay_engine.empty_state
-      {
+      { causes = [];
         event_id = "st-group";
         source = Patchbay_first_class.Mod_group builders;
         subject_key = "card-7";
         fact = Patchbay_signal.Patch_stalled;
-        refs = [ artifact_ref "card-7" "sha-1" ];
+        refs = [ task_ref "card-7" "sha-1" ];
         actor = None;
       }
   in
@@ -2567,13 +2958,13 @@ wake = "now"
     (woke_keepers fx_stall_group);
   (* 5. addon:run1/pub.out.action_completed:publish_card -> group:reviewers.in.dispatch_one *)
   let act_other_env : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "ac-0";
       source =
         Patchbay_first_class.Mod_addon { run_id = "run1"; installation_id = "pub" };
       subject_key = "card-7";
       fact = Patchbay_signal.Addon_action_completed { action_id = "other" };
-      refs = [ artifact_ref "card-7" "sha-1" ];
+      refs = [ task_ref "card-7" "sha-1" ];
       actor = None;
     }
   in
@@ -2598,7 +2989,7 @@ wake = "now"
     "action_completed wakes rev-1" [ "rev-1" ] (woke_keepers fx6);
   (* 6. Queue Tool_failed and Addon_action_completed envelopes into inbox for full JSON round-trip *)
   let tool_fail_env : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "tf-1";
       source = Patchbay_first_class.Mod_tool "masc_transition";
       subject_key = "task-99";
@@ -2618,7 +3009,7 @@ wake = "now"
         act_done_env with
         event_id = "ac-2";
         subject_key = "card-8";
-        refs = [ artifact_ref "card-8" "sha-2" ];
+        refs = [ task_ref "card-8" "sha-2" ];
       }
   in
   (* Inbox now holds Tool_succeeded (from st1), Tool_failed (st7), Addon_action_completed (st8) *)
@@ -2686,7 +3077,7 @@ wake = "now"
 
 [[cables]]
 id = "c-join-a"
-from = "keeper:alice.out.artifact_published"
+from = "keeper:alice.out.task_submitted"
 to = "utility:j.in.slot:a"
 wake = "now"
 |}
@@ -2698,12 +3089,12 @@ wake = "now"
   let eval_gate _ = true in
   let owner_of_subject ~subject_key:_ = None in
   let env : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "e1";
       source = Patchbay_first_class.Mod_keeper "alice";
       subject_key = "s1";
-      fact = Patchbay_signal.Artifact_published;
-      refs = [ artifact_ref "a1" "r1" ];
+      fact = Patchbay_signal.Task_submitted;
+      refs = [ task_ref "a1" "r1" ];
       actor = Some "alice";
     }
   in
@@ -2719,15 +3110,15 @@ wake = "now"
   Alcotest.(check (pair int int))
     "patch-one join 1/2" (1, 2)
     (Patchbay_engine.join_progress ~patches st1 ~patch_id:"patch-one"
-       ~utility_id:(must_id "j") ~subject_key:"s1");
+       ~utility_id:(must_id "j") ~subject:(Patchbay_engine.Referenced_subject (Patchbay_first_class.Task_ref, "s1")));
   Alcotest.(check (pair int int))
     "patch-two join 1/2" (1, 2)
     (Patchbay_engine.join_progress ~patches st1 ~patch_id:"patch-two"
-       ~utility_id:(must_id "j") ~subject_key:"s1");
+       ~utility_id:(must_id "j") ~subject:(Patchbay_engine.Referenced_subject (Patchbay_first_class.Task_ref, "s1")));
   Alcotest.(check (pair int int))
     "disabled patch join returns 0/0" (0, 0)
     (Patchbay_engine.join_progress ~patches st1 ~patch_id:"patch-off"
-       ~utility_id:(must_id "j") ~subject_key:"s1");
+       ~utility_id:(must_id "j") ~subject:(Patchbay_engine.Referenced_subject (Patchbay_first_class.Task_ref, "s1")));
   (* Derived Patch_stalled does NOT re-wake Out_all cable 'c-all' *)
   let _, fx_dup =
     Patchbay_engine.step_trigger ~patches:[ p1 ] ~eval_gate ~rosters:[]
@@ -2741,6 +3132,15 @@ wake = "now"
     `Assoc
       [
         ("version", `Int Patchbay_engine.state_version);
+        ("goal_inputs", `List []);
+        ("last_goal_event", `Null);
+        ("task_outputs", `List []);
+        ("routed_task_sequence", `Int 0);
+        ("last_task_input", `Null);
+        ("pending_sources", `List []);
+        ("code_sources", `List []);
+        ("code_turns", `List []);
+        ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
         ("join_arrivals", `List []);
         ( "sample_hold_digests",
@@ -2761,7 +3161,7 @@ wake = "now"
                   ("digest", `String "d2");
                 ];
             ] );
-        ("turn_feedback_digests", `List []);
+        ("stall_announcements", `List []);
         ("cable_activity", `List []);
         ("group_rr_cursor", `List []);
         ("group_inboxes", `List []);
@@ -2774,10 +3174,19 @@ wake = "now"
     `Assoc
       [
         ("version", `Int Patchbay_engine.state_version);
+        ("goal_inputs", `List []);
+        ("last_goal_event", `Null);
+        ("task_outputs", `List []);
+        ("routed_task_sequence", `Int 0);
+        ("last_task_input", `Null);
+        ("pending_sources", `List []);
+        ("code_sources", `List []);
+        ("code_turns", `List []);
+        ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
         ("join_arrivals", `List []);
         ("sample_hold_digests", `List []);
-        ( "turn_feedback_digests",
+        ( "stall_announcements",
           `List
             [
               `Assoc
@@ -2795,7 +3204,7 @@ wake = "now"
   in
   (match Patchbay_engine.state_of_yojson blank_digest_json with
   | Error _ -> ()
-  | Ok _ -> Alcotest.fail "expected blank cable_id in turn_feedback_digests rejected");
+  | Ok _ -> Alcotest.fail "expected blank cable_id in stall_announcements rejected");
   (* save_atomic validates canonical TOML round-trip before touching
      filesystem. Only the round-trip parse checks a cover, so an external
      cover URL reaches it; a blank insert id no longer does, because a patch
@@ -3101,7 +3510,7 @@ let test_cross_patch_union_save_scan_and_engine () =
   let _, fx_cyc =
     Patchbay_engine.step_trigger ~patches:[ p1; p2; p3 ] ~eval_gate ~rosters:[]
       ~owner_of_subject Patchbay_engine.empty_state
-      {
+      { causes = [];
         event_id = "ev-cyc";
         source = a;
         subject_key = "s1";
@@ -3115,7 +3524,7 @@ let test_cross_patch_union_save_scan_and_engine () =
   let _, fx_ok =
     Patchbay_engine.step_trigger ~patches:[ p1; p2; p3 ] ~eval_gate ~rosters:[]
       ~owner_of_subject Patchbay_engine.empty_state
-      {
+      { causes = [];
         event_id = "ev-ok";
         source = Patchbay_first_class.Mod_tasks;
         subject_key = "t1";
@@ -3144,7 +3553,7 @@ let test_cross_patch_union_save_scan_and_engine () =
   let _, fx_unflagged =
     Patchbay_engine.step_trigger ~patches:[ unflagged_act ] ~eval_gate
       ~rosters:[] ~owner_of_subject Patchbay_engine.empty_state
-      {
+      { causes = [];
         event_id = "ev-unflagged";
         source = Patchbay_first_class.Mod_tasks;
         subject_key = "t2";
@@ -3185,7 +3594,7 @@ let test_cross_patch_union_save_scan_and_engine () =
     }
   in
   let dup_env : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "ev-dup";
       source = Patchbay_first_class.Mod_tasks;
       subject_key = "t3";
@@ -3267,7 +3676,7 @@ wake = "now"
   in
   let owner_of_subject ~subject_key:_ = None in
   let env1 : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "act-e1";
       source = Patchbay_first_class.Mod_tasks;
       subject_key = "task-1";
@@ -3367,7 +3776,7 @@ wake = "now"
        ~cable_id:"c-group");
   (* Enqueue task-2 with timestamp 1700000300.0, then drain WITHOUT ~now_unix -> preserves 1700000300.0 *)
   let env_t2 : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "act-e4";
       source = Patchbay_first_class.Mod_tasks;
       subject_key = "task-2";
@@ -3418,10 +3827,19 @@ wake = "now"
     `Assoc
       [
         ("version", `Int Patchbay_engine.state_version);
+        ("goal_inputs", `List []);
+        ("last_goal_event", `Null);
+        ("task_outputs", `List []);
+        ("routed_task_sequence", `Int 0);
+        ("last_task_input", `Null);
+        ("pending_sources", `List []);
+        ("code_sources", `List []);
+        ("code_turns", `List []);
+        ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
         ("join_arrivals", `List []);
         ("sample_hold_digests", `List []);
-        ("turn_feedback_digests", `List []);
+        ("stall_announcements", `List []);
         ("group_rr_cursor", `List []);
         ("group_inboxes", `List []);
       ]
@@ -3434,10 +3852,19 @@ wake = "now"
     `Assoc
       [
         ("version", `Int Patchbay_engine.state_version);
+        ("goal_inputs", `List []);
+        ("last_goal_event", `Null);
+        ("task_outputs", `List []);
+        ("routed_task_sequence", `Int 0);
+        ("last_task_input", `Null);
+        ("pending_sources", `List []);
+        ("code_sources", `List []);
+        ("code_turns", `List []);
+        ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
         ("join_arrivals", `List []);
         ("sample_hold_digests", `List []);
-        ("turn_feedback_digests", `List []);
+        ("stall_announcements", `List []);
         ("cable_activity", `List rows);
         ("group_rr_cursor", `List []);
         ("group_inboxes", `List []);
@@ -3521,7 +3948,7 @@ wake = "now"
     [ { group_id = reviewers; members = [ ("rev-1", Patchbay_engine.Member_busy) ] } ]
   in
   let env_r1 : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "ev-r1";
       source = Patchbay_first_class.Mod_tasks;
       subject_key = "task-1";
@@ -3601,10 +4028,19 @@ wake = "now"
     `Assoc
       [
         ("version", `Int Patchbay_engine.state_version);
+        ("goal_inputs", `List []);
+        ("last_goal_event", `Null);
+        ("task_outputs", `List []);
+        ("routed_task_sequence", `Int 0);
+        ("last_task_input", `Null);
+        ("pending_sources", `List []);
+        ("code_sources", `List []);
+        ("code_turns", `List []);
+        ("pending_deliveries", `List []);
         ("next_seq", `Int 2);
         ("join_arrivals", `List []);
         ("sample_hold_digests", `List []);
-        ("turn_feedback_digests", `List []);
+        ("stall_announcements", `List []);
         ("cable_activity", `List []);
         ("group_rr_cursor", `List []);
         ( "group_inboxes",
@@ -3862,7 +4298,7 @@ let test_first_class_modules_parse_route_and_persist () =
       fx
   in
   let task_env transition : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "te-1";
       source = Patchbay_first_class.Mod_tasks;
       subject_key = "task-9";
@@ -3914,7 +4350,7 @@ let test_first_class_modules_parse_route_and_persist () =
        fx2);
   (* goal:g-1.out.verifying hears that Goal entering Verifying, not Paused. *)
   let goal_env phase : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "ge-1";
       source = Patchbay_first_class.Mod_goal (Patchbay_first_class.Specific_goal "g-1");
       subject_key = "g-1";
@@ -4074,7 +4510,7 @@ exclude_actor = false
 |}
   in
   let env : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "carry-1";
       source = Patchbay_first_class.Mod_group (must_id "builders");
       subject_key = "t-carry";
@@ -4146,7 +4582,7 @@ let test_heard_at_address_sets_and_wake_deduplication () =
     "goal:<id> heard at goal:<id> and domain:goals"
     [ "goal:g-42"; "domain:goals" ]
     (heard_strings
-       {
+       { causes = [];
          Patchbay_signal.event_id = "e-goal";
          source = FC.Mod_goal (FC.Specific_goal "g-42");
          subject_key = "g-42";
@@ -4159,11 +4595,11 @@ let test_heard_at_address_sets_and_wake_deduplication () =
     "board:<slug> heard at board:<slug> and domain:board"
     [ "board:rfc"; "domain:board" ]
     (heard_strings
-       {
+       { causes = [];
          Patchbay_signal.event_id = "e-board";
          source = FC.Mod_board (FC.Sub_board rfc_board);
          subject_key = "post-1";
-         fact = Patchbay_signal.Turn_opened;
+         fact = Patchbay_signal.Turn_closed;
          refs = [];
          actor = Some "alice";
        });
@@ -4247,7 +4683,7 @@ let test_heard_at_address_sets_and_wake_deduplication () =
     [ "keeper:alice"; "group:builders" ]
     (heard_strings turn_env);
   let stalled_alice : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "e-stall";
       source = FC.Mod_keeper "alice";
       subject_key = "t-1";
@@ -4260,8 +4696,7 @@ let test_heard_at_address_sets_and_wake_deduplication () =
     "keeper stalled heard at keeper and group"
     [ "keeper:alice"; "group:builders" ]
     (heard_strings stalled_alice);
-  (* 6. Single-routing wake merge upgrades Wake_carry + Wake_now -> single Wake_now
-        and cable-owner stall_source escalates keeper:alice.out.stalled -> group:builders.out.stalled *)
+  (* The stronger wake keeps both cables; a held event rings at the recipient. *)
   let patch =
     must_parse_patch ~id:"heard-merge"
       {|
@@ -4288,7 +4723,7 @@ wake = "at_tick"
 
 [[cables]]
 id = "c-stall-esc"
-from = "group:builders.out.stalled"
+from = "keeper:watcher.out.stalled"
 to = "keeper:arch.in.inbox"
 wake = "now"
 |}
@@ -4312,14 +4747,14 @@ wake = "now"
     [ ("now", "c-group-now") ]
     watcher_wakes;
   (* Duplicate submit_alice stalls c-keeper-carry (owner keeper:alice), whose
-     Patch_stalled is heard at group:builders.out.stalled -> wakes arch once! *)
+     The blocked watcher's stalled cable wakes the architect. *)
   let st2, fx2 =
     Patchbay_engine.step_trigger ~patches:[ patch ] ~eval_gate:(fun _ -> true)
       ~rosters ~owner_of_subject:(fun ~subject_key:_ -> None) st1
       { submit_alice with event_id = "e-sub-a-dup" }
   in
   Alcotest.(check (list string))
-    "stalled keeper cable escalates via group:builders.out.stalled to arch"
+    "the blocked target rings keeper:watcher.out.stalled"
     [ "arch" ] (woke_keepers fx2);
   (* The verdict is heard at group:builders (producer=alice), so both the
      group out.all cable (-> watcher) and out.verdict_approved (-> lead) ring. *)
@@ -4671,7 +5106,7 @@ let test_parse_gate_keeps_shape_and_refuses_malformed () =
 let fact_samples : Patchbay_signal.trigger_fact list =
   let open Patchbay_signal in
   [
-    Turn_opened;
+
     Tool_called { tool_name = "t" };
     Tool_succeeded { tool_name = "t" };
     Tool_failed { tool_name = "t" };
@@ -4701,38 +5136,35 @@ let fact_samples : Patchbay_signal.trigger_fact list =
       Verification_verdict { verdict = Verdict_approved; producer = Some "w1" };
     ]
   @ [
-      Artifact_published;
+
       Addon_output_committed { output_id = "rows" };
       Addon_action_completed { action_id = "compose" };
       Group_all_idle;
       Patch_stalled;
       Barrier_released;
-      Quorum_settled;
+
     ]
 
 (* A new fact constructor stops this match from compiling. Give it the next
    rank, a sample in [fact_samples], and count it in [fact_constructor_count]. *)
 let fact_constructor_rank : Patchbay_signal.trigger_fact -> int = function
-  | Patchbay_signal.Turn_opened -> 0
-  | Patchbay_signal.Tool_called _ -> 1
-  | Patchbay_signal.Tool_succeeded _ -> 2
-  | Patchbay_signal.Tool_failed _ -> 3
-  | Patchbay_signal.Turn_closed -> 4
-  | Patchbay_signal.Task_submitted -> 5
-  | Patchbay_signal.Task_created -> 6
-  | Patchbay_signal.Task_transitioned _ -> 7
-  | Patchbay_signal.Goal_phase_changed _ -> 8
-  | Patchbay_signal.Goal_criterion_reviewed -> 9
-  | Patchbay_signal.Verification_verdict _ -> 10
-  | Patchbay_signal.Artifact_published -> 11
-  | Patchbay_signal.Addon_output_committed _ -> 12
-  | Patchbay_signal.Addon_action_completed _ -> 13
-  | Patchbay_signal.Group_all_idle -> 14
-  | Patchbay_signal.Patch_stalled -> 15
-  | Patchbay_signal.Barrier_released -> 16
-  | Patchbay_signal.Quorum_settled -> 17
+  | Patchbay_signal.Tool_called _ -> 0
+  | Patchbay_signal.Tool_succeeded _ -> 1
+  | Patchbay_signal.Tool_failed _ -> 2
+  | Patchbay_signal.Turn_closed -> 3
+  | Patchbay_signal.Task_submitted -> 4
+  | Patchbay_signal.Task_created -> 5
+  | Patchbay_signal.Task_transitioned _ -> 6
+  | Patchbay_signal.Goal_phase_changed _ -> 7
+  | Patchbay_signal.Goal_criterion_reviewed -> 8
+  | Patchbay_signal.Verification_verdict _ -> 9
+  | Patchbay_signal.Addon_output_committed _ -> 10
+  | Patchbay_signal.Addon_action_completed _ -> 11
+  | Patchbay_signal.Group_all_idle -> 12
+  | Patchbay_signal.Patch_stalled -> 13
+  | Patchbay_signal.Barrier_released -> 14
 
-let fact_constructor_count = 18
+let fact_constructor_count = 15
 
 let test_every_fact_constructor_has_a_sample () =
   Alcotest.(check (list int))
@@ -4786,7 +5218,7 @@ let test_every_queued_fact_survives_the_state_file () =
     List.fold_left
       (fun (state, index) fact ->
         let env : Patchbay_signal.trigger_envelope =
-          {
+          { causes = [];
             event_id = Printf.sprintf "e%d" index;
             source = Patchbay_first_class.Mod_tasks;
             subject_key = Printf.sprintf "s%d" index;
@@ -4863,6 +5295,8 @@ let () =
             test_patchbay_toml_round_trip;
           Alcotest.test_case "strict schema rejections" `Quick
             test_patchbay_toml_strict_rejections;
+          Alcotest.test_case "saved patches using absent producers are refused" `Quick
+            test_scan_refuses_persisted_unproduced_jacks;
           Alcotest.test_case "2-tier authority enforcement" `Quick
             test_patchbay_two_tier_authority;
           Alcotest.test_case "tool and bidirectional addon TOML" `Quick
@@ -4878,8 +5312,14 @@ let () =
             `Quick test_engine_dispatch_one_exclude_actor_and_work_stealing;
           Alcotest.test_case "route_owner, broadcast, quorum" `Quick
             test_engine_route_owner_broadcast_and_quorum;
-          Alcotest.test_case "dual-point sample & hold feedback guard" `Quick
-            test_engine_sample_and_hold_dual_point;
+          Alcotest.test_case "wake-time sample & hold feedback guard" `Quick
+            test_engine_sample_and_hold;
+          Alcotest.test_case "A1 direct wake terminates and productive revision passes" `Quick
+            test_causal_direct_loop;
+          Alcotest.test_case "code output survives between tool and close across receiver acknowledgement" `Quick
+            test_code_publications_reserve_each_real_recipient;
+          Alcotest.test_case "A2 common tool cannot alternate historical work" `Quick
+            test_causal_dispatch_one;
           Alcotest.test_case "join barrier, gate, switch, JSON round-trip"
             `Quick test_engine_join_gate_switch_and_json_round_trip;
           Alcotest.test_case "tool, addon actuation, S&H, JSON round-trip"
@@ -4914,6 +5354,12 @@ let () =
           Alcotest.test_case
             "a repeated revision on a carry cable is quiet, not stalled"
             `Quick test_engine_carry_repeat_is_quiet;
+          Alcotest.test_case "a Join correlates committed business identities across producers"
+            `Quick test_join_business_identity;
+          Alcotest.test_case "an add-on act's completion joins the Task it answered"
+            `Quick test_an_act_completion_joins_its_task;
+          Alcotest.test_case "each Join slot takes an occurrence once across alternate cables"
+            `Quick test_join_slot_receives_each_occurrence_once;
         ] );
       ( "fact_codecs",
         [

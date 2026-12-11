@@ -213,8 +213,6 @@ let rows_of_port : FC.out_port -> (string * FC.out_jack * expect) list =
       [ observer "verifier verdict_approved" FC.Mod_verifier FC.Out_verdict_approved ]
   | FC.Out_verdict_rejected ->
       [ observer "verifier verdict_rejected" FC.Mod_verifier FC.Out_verdict_rejected ]
-  | FC.Out_artifact_published ->
-      [ observer "artifacts artifact_published" FC.Mod_artifacts FC.Out_artifact_published ]
   | FC.Out_group_all_idle ->
       [ observer "group all_idle" (FC.Mod_group (slug "g")) FC.Out_group_all_idle ]
   | FC.Out_stalled ->
@@ -259,22 +257,6 @@ let rows_of_port : FC.out_port -> (string * FC.out_jack * expect) list =
       ]
   | FC.Out_board_upvoted ->
       [ observer "board upvoted" (FC.Mod_board FC.All_boards) FC.Out_board_upvoted ]
-  | FC.Out_schedule_tick ->
-      [ observer "schedule tick" (FC.Mod_schedule "s") FC.Out_schedule_tick ]
-  | FC.Out_schedule_completed ->
-      [ observer "schedule completed" (FC.Mod_schedule "s") FC.Out_schedule_completed ]
-  | FC.Out_schedule_failed ->
-      [ observer "schedule failed" (FC.Mod_schedule "s") FC.Out_schedule_failed ]
-  | FC.Out_connector_message_received ->
-      [
-        observer "connector message_received" (FC.Mod_connector FC.Connector_slack)
-          FC.Out_connector_message_received;
-      ]
-  | FC.Out_connector_mention_received ->
-      [
-        observer "connector mention_received" (FC.Mod_connector FC.Connector_slack)
-          FC.Out_connector_mention_received;
-      ]
   | FC.Out_addon_output _ ->
       [
         ("an output the add-on announces", jack (addon "reports") (FC.Out_addon_output "rows"), Rings);
@@ -302,8 +284,6 @@ let rows_of_port : FC.out_port -> (string * FC.out_jack * expect) list =
   | FC.Out_tool_succeeded ->
       [ observer "tool succeeded" (FC.Mod_tool "t") FC.Out_tool_succeeded ]
   | FC.Out_tool_failed -> [ observer "tool failed" (FC.Mod_tool "t") FC.Out_tool_failed ]
-  | FC.Out_candle_payout_recorded ->
-      [ observer "candle payout_recorded" FC.Mod_candle FC.Out_candle_payout_recorded ]
   | FC.Out_utility_fire ->
       [
         ("a Gate a ringing cable triggers", fire "still-counting", Rings);
@@ -341,7 +321,6 @@ type kind =
   | K_task_cancelled
   | K_verdict_approved
   | K_verdict_rejected
-  | K_artifact_published
   | K_group_all_idle
   | K_stalled
   | K_goal_phase_changed
@@ -358,17 +337,11 @@ type kind =
   | K_board_post_published
   | K_board_comment_published
   | K_board_upvoted
-  | K_schedule_tick
-  | K_schedule_completed
-  | K_schedule_failed
-  | K_connector_message_received
-  | K_connector_mention_received
   | K_addon_output
   | K_addon_action_completed
   | K_tool_called
   | K_tool_succeeded
   | K_tool_failed
-  | K_candle_payout_recorded
   | K_utility_fire
   | K_switch_branch
 [@@deriving enumerate]
@@ -384,7 +357,6 @@ let kind_of_port : FC.out_port -> kind = function
   | FC.Out_task_cancelled -> K_task_cancelled
   | FC.Out_verdict_approved -> K_verdict_approved
   | FC.Out_verdict_rejected -> K_verdict_rejected
-  | FC.Out_artifact_published -> K_artifact_published
   | FC.Out_group_all_idle -> K_group_all_idle
   | FC.Out_stalled -> K_stalled
   | FC.Out_goal_phase_changed -> K_goal_phase_changed
@@ -401,17 +373,11 @@ let kind_of_port : FC.out_port -> kind = function
   | FC.Out_board_post_published -> K_board_post_published
   | FC.Out_board_comment_published -> K_board_comment_published
   | FC.Out_board_upvoted -> K_board_upvoted
-  | FC.Out_schedule_tick -> K_schedule_tick
-  | FC.Out_schedule_completed -> K_schedule_completed
-  | FC.Out_schedule_failed -> K_schedule_failed
-  | FC.Out_connector_message_received -> K_connector_message_received
-  | FC.Out_connector_mention_received -> K_connector_mention_received
   | FC.Out_addon_output _ -> K_addon_output
   | FC.Out_addon_action_completed _ -> K_addon_action_completed
   | FC.Out_tool_called -> K_tool_called
   | FC.Out_tool_succeeded -> K_tool_succeeded
   | FC.Out_tool_failed -> K_tool_failed
-  | FC.Out_candle_payout_recorded -> K_candle_payout_recorded
   | FC.Out_utility_fire -> K_utility_fire
   | FC.Out_switch_branch _ -> K_switch_branch
 
@@ -426,7 +392,6 @@ let sample_of_kind : kind -> FC.out_port = function
   | K_task_cancelled -> FC.Out_task_cancelled
   | K_verdict_approved -> FC.Out_verdict_approved
   | K_verdict_rejected -> FC.Out_verdict_rejected
-  | K_artifact_published -> FC.Out_artifact_published
   | K_group_all_idle -> FC.Out_group_all_idle
   | K_stalled -> FC.Out_stalled
   | K_goal_phase_changed -> FC.Out_goal_phase_changed
@@ -443,17 +408,11 @@ let sample_of_kind : kind -> FC.out_port = function
   | K_board_post_published -> FC.Out_board_post_published
   | K_board_comment_published -> FC.Out_board_comment_published
   | K_board_upvoted -> FC.Out_board_upvoted
-  | K_schedule_tick -> FC.Out_schedule_tick
-  | K_schedule_completed -> FC.Out_schedule_completed
-  | K_schedule_failed -> FC.Out_schedule_failed
-  | K_connector_message_received -> FC.Out_connector_message_received
-  | K_connector_mention_received -> FC.Out_connector_mention_received
   | K_addon_output -> FC.Out_addon_output "rows"
   | K_addon_action_completed -> FC.Out_addon_action_completed "publish_card"
   | K_tool_called -> FC.Out_tool_called
   | K_tool_succeeded -> FC.Out_tool_succeeded
   | K_tool_failed -> FC.Out_tool_failed
-  | K_candle_payout_recorded -> FC.Out_candle_payout_recorded
   | K_utility_fire -> FC.Out_utility_fire
   | K_switch_branch -> FC.Out_switch_branch "hot"
 
@@ -580,6 +539,7 @@ let far_completed =
       subject_key = "task-1";
       output_ref =
         { FC.kind = FC.Addon_output_ref; id = "far-go-result"; revision_digest = "rev-1" };
+      subject_ref = None;
     }
 
 let approval =

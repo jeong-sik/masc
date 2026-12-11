@@ -1,0 +1,24 @@
+# Role seats: assign real Keepers/groups before enabling this template.
+[patch]
+name = "입문 · 그룹 바통 터치 (2선)"
+description = "BUILD -> REVIEW work-stealing handoff + rejection owner return"
+enabled = false
+operator_authority = false
+archetype = "pipeline"
+cover = "design-atelier"
+
+[[cables]]
+id = "submit-to-review"
+from = "group:builders.out.task_submitted"
+to = "group:reviewers.in.dispatch_one"
+wake = "now"
+when = "has_ref:task"
+exclude_actor = true
+
+[[cables]]
+id = "reject-to-builder"
+from = "group:builders.out.verdict_rejected"
+to = "group:builders.in.route_owner"
+wake = "now"
+when = "any"
+exclude_actor = true

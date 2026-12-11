@@ -502,6 +502,22 @@ let principal_active_and_unheld state user_id =
   | Authz_records.Revocation_state.Pending -> false
 ;;
 
+let trusted_engine_keeper_admission (trusted : Authz_zone.trusted) engine_name =
+  let authz_state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+  match Authz_keeper_state.engine_owner authz_state.Authz_state.keepers engine_name with
+  | None -> Unregistered_keeper
+  | Some Authz_keeper_state.Operator -> Registered_operator_keeper
+  | Some (Authz_keeper_state.Person (owner, keeper_id)) ->
+      if principal_active_and_unheld authz_state owner then
+        let runtime_assigned =
+          match Authz_keeper_state.find authz_state.Authz_state.keepers ~owner keeper_id with
+          | Some keeper -> keeper.Authz_keeper_state.runtime
+          | None -> None
+        in
+        Active_person_keeper { owner; keeper_id; runtime_assigned }
+      else Owner_disabled { owner; keeper_id }
+;;
+
 let engine_keeper_admission engine_name =
   match Atomic.get state with
   | Unpublished | Published (Host_tool _) -> Unregistered_keeper
@@ -509,21 +525,7 @@ let engine_keeper_admission engine_name =
   | Published (Multi_account { zone; base_path = _; now = _ }) ->
     (match Authz_zone.read zone with
      | Error (_ : Authz_zone.uncertain) -> Authz_uncertain
-     | Ok trusted ->
-       let authz_state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
-       (match Authz_keeper_state.engine_owner authz_state.Authz_state.keepers engine_name with
-        | None -> Unregistered_keeper
-        | Some Authz_keeper_state.Operator -> Registered_operator_keeper
-        | Some (Authz_keeper_state.Person (owner, keeper_id)) ->
-          if principal_active_and_unheld authz_state owner
-          then (
-            let runtime_assigned =
-              match Authz_keeper_state.find authz_state.Authz_state.keepers ~owner keeper_id with
-              | Some keeper -> keeper.Authz_keeper_state.runtime
-              | None -> None
-            in
-            Active_person_keeper { owner; keeper_id; runtime_assigned })
-          else Owner_disabled { owner; keeper_id }))
+     | Ok trusted -> trusted_engine_keeper_admission trusted engine_name)
 ;;
 
 let active_authz_keeper_names () =

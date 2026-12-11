@@ -267,6 +267,40 @@ let get_audit_store (config : config) : Dated_jsonl.t =
       audit_store_cache := StringMap.add base store !audit_store_cache;
       store)
 
+let task_transition_action : Masc_domain.task_action -> action = function
+  | Claim -> ClaimTask | Start -> StartTask | Done_action -> DoneTask | Cancel -> CancelTask
+  | Release -> ReleaseTask
+  | Submit_for_verification as action -> Custom ("task_" ^ Masc_domain.task_action_to_string action)
+
+let find_task_transition_details config ~task_id ~transition ~accept =
+  let fault = ref None in
+  let expected_action = task_transition_action transition in
+  let tag = Masc_domain.task_action_to_string transition in
+  let select = function
+    | Dated_jsonl.Malformed_json {path; _} ->
+        fault := Some ("malformed Task audit source in " ^ path); None
+    | Parsed json ->
+        match entry_of_json_r json with
+        | Error detail -> fault := Some detail; None
+        | Ok entry ->
+            match entry.details with
+            | `Assoc fields when entry.action=expected_action && entry.outcome=Success
+                 && List.length fields <> List.length (List.sort_uniq String.compare (List.map fst fields)) ->
+                fault := Some "ambiguous fields in the Task audit record"; None
+            | `Assoc fields when entry.action = expected_action && entry.outcome = Success
+                  && List.assoc_opt "event_family" fields = Some (`String "task_transition")
+                  && List.assoc_opt "task_id" fields = Some (`String task_id)
+                  && List.assoc_opt "transition" fields = Some (`String tag)
+                  && List.assoc_opt "agent_id" fields = Some (`String entry.agent_id) ->
+                let details = `Assoc (List.filter (fun (key,_) ->
+                  not (List.mem key ["event_family";"transition";"task_id";"agent_id"])) fields) in
+                if accept details then Some details else None
+            | `Assoc _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Null | `Bool _ | `List _ -> None in
+  match Dated_jsonl.find_committed_entry_result (get_audit_store config) select with
+  | Error error -> Error (Dated_jsonl.read_error_to_string error)
+  | Ok (Some details) -> Ok (Some details)
+  | Ok None -> (match !fault with Some detail -> Error detail | None -> Ok None)
+
 (** How many individual corrupt-entry failures {!collect_entries} reports
     before it switches to a suppressed count in the summary. *)
 let max_logged_errors = 5
@@ -541,15 +575,16 @@ let load_cached_day_file path =
         let loaded =
           Domain_pool_ref.submit_io_or_inline ~name:"audit_log:read_day_file" (fun () ->
             let now_io = Time_compat.now () in
-            match Unix.openfile path [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 with
-            | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Day_missing
-            | exception Unix.Unix_error _ -> Day_fallback
-            | fd ->
-              Fun.protect
-                ~finally:(fun () ->
-                  try Unix.close fd with Unix.Unix_error _ -> ())
-                (fun () ->
-                  match Unix.fstat fd with
+            (* A POSIX lock is released by closing any descriptor on the same
+               file in this process. The Audit writer and reader use the same
+               canonical path mutex for descriptor acquisition and close. *)
+            let open_input path = match Unix.openfile path [Unix.O_RDONLY;Unix.O_CLOEXEC] 0 with
+              | fd -> Ok (Unix.in_channel_of_descr fd)
+              | exception Unix.Unix_error (Unix.ENOENT,_,_) -> Error Day_missing
+              | exception Unix.Unix_error _ -> Error Day_fallback in
+            match Fs_compat.Input.with_open_result ~path ~open_input (fun channel ->
+                  let fd = Unix.descr_of_in_channel channel in
+                  Ok (match Unix.fstat fd with
                   | exception Unix.Unix_error _ -> Day_fallback
                   | opened ->
                     if opened.Unix.st_kind <> Unix.S_REG
@@ -653,7 +688,8 @@ let load_cached_day_file path =
                                  ~prefix_sample ~boundary_sample
                                  ~complete_rows_rev ~complete_valid_count
                                  ~complete_has_corrupt ~trailing_row)
-                      | Some _ | None -> full_read ()))
+                      | Some _ | None -> full_read ())) with
+            | Ok result | Error result -> result)
         in
         (match loaded with
          | Day_missing ->
@@ -1081,7 +1117,7 @@ let read_entries_matching ?(n = 10_000) ?since ?until ~keep (config : config)
 (** Append a single entry to the audit log (thread-safe via Dated_jsonl). *)
 let append_entry (config : config) (entry : audit_entry) =
   let store = get_audit_store config in
-  Dated_jsonl.append store (entry_to_json entry)
+  Dated_jsonl.append_with_file_lock store (entry_to_json entry)
 
 (** {1 Logging API} *)
 

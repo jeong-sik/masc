@@ -95,7 +95,7 @@ let iso8601_of_unix_seconds = Time_codec.rfc3339_of_unix
 
 (** Actions an *agent* may drive on a task. A completion verdict is deliberately
     absent: it is not an agent action. See [completion_authority]. *)
-type task_action =
+type task_action = Shared_types.Task_action.t =
   | Claim
   | Start
   | Done_action
@@ -124,13 +124,7 @@ let task_action_of_string s =
          verdict)
   | other -> Error (Printf.sprintf "Unknown task action: %s" other)
 
-let task_action_to_string = function
-  | Claim -> "claim"
-  | Start -> "start"
-  | Done_action -> "done"
-  | Cancel -> "cancel"
-  | Release -> "release"
-  | Submit_for_verification -> "submit_for_verification"
+let task_action_to_string = Shared_types.Task_action.to_string
 
 (** The actions [task_action_of_string] parses. *)
 let all_task_actions =
@@ -895,6 +889,7 @@ let task_creation_receipts_of_yojson = function
 
 type backlog = {
   tasks: task list;
+  patchbay_task_inputs : Patchbay_task_input.t;
   pending_completion_rejections: pending_completion_rejection list;
   delivered_completion_rejections: pending_completion_rejection list;
   pending_completion_approvals: pending_completion_approval list;
@@ -1063,8 +1058,10 @@ let task_deletion_receipts_of_yojson = function
     read [] values
   | _ -> Error "task_deletion_receipts must be a list"
 
-let backlog_to_yojson b =
-  `Assoc [
+let empty_patchbay_task_inputs = Patchbay_task_input.empty
+
+let encode_backlog ~task_inputs b =
+  `Assoc ([
     ("tasks", `List (List.map task_to_yojson b.tasks));
     ("pending_completion_rejections",
       `List (List.map pending_completion_rejection_to_yojson b.pending_completion_rejections));
@@ -1076,10 +1073,21 @@ let backlog_to_yojson b =
     ("task_creation_receipts", `List (List.map task_creation_receipt_to_yojson b.task_creation_receipts));
     ("last_updated", `String b.last_updated);
     ("version", `Int b.version);
-  ]
+  ] @ Option.fold ~none:[] ~some:(fun json -> ["patchbay_task_inputs", json])
+        (task_inputs b.patchbay_task_inputs))
+
+let backlog_to_yojson = encode_backlog ~task_inputs:(fun inputs ->
+    if inputs=Patchbay_task_input.empty then None else Some (Patchbay_task_input.to_yojson inputs))
+let public_backlog_to_yojson = encode_backlog ~task_inputs:Patchbay_task_input.public_to_yojson
 
 let backlog_of_yojson = function
   | `Assoc fields ->
+    let ( let* ) = Result.bind in
+    let entries, fields = List.partition (fun (name, _) -> String.equal name "patchbay_task_inputs") fields in
+    let* patchbay_task_inputs = match entries with
+      | [] -> Ok Patchbay_task_input.empty
+      | [_, raw] -> Patchbay_task_input.of_yojson raw
+      | _ -> Error "duplicate backlog.patchbay_task_inputs field" in
     let pending_fields, fields =
       List.partition (fun (name, _) -> String.equal name "pending_completion_rejections") fields
     in
@@ -1159,7 +1167,7 @@ let backlog_of_yojson = function
               pending_completion_rejections
           then Error "completion rejection task has both pending and delivered state"
           else Ok
-            { tasks; pending_completion_rejections; delivered_completion_rejections;
+            { tasks; patchbay_task_inputs; pending_completion_rejections; delivered_completion_rejections;
               pending_completion_approvals; task_deletion_receipts; task_creation_receipts;
               last_updated; version }
         | Error error, _, _, _, _, _, _ | _, Error error, _, _, _, _, _

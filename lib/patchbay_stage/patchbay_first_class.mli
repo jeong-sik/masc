@@ -1,4 +1,4 @@
-(** Patchbay_first_class — closed-sum 14-kind MASC first-class module universe,
+(** Patchbay_first_class — first-class MASC module addresses,
     strict jack grammar, operator-authority predicate, and deterministic Tarjan
     SCC turnless-cycle validation across single or multiple enabled patches.
 
@@ -22,14 +22,6 @@ type board_scope =
   | All_boards
   | Sub_board of slug
 
-type connector_kind =
-  | Connector_discord
-  | Connector_slack
-  | Connector_broadcast
-
-val connector_kind_to_string : connector_kind -> string
-val connector_kind_of_string : string -> connector_kind option
-
 type module_addr =
   | Mod_keeper of string
   | Mod_group of slug
@@ -38,12 +30,8 @@ type module_addr =
   | Mod_verifier
   | Mod_fusion of slug
   | Mod_board of board_scope
-  | Mod_schedule of string
-  | Mod_connector of connector_kind
   | Mod_addon of { run_id : string; installation_id : string }
   | Mod_tool of string
-  | Mod_artifacts
-  | Mod_candle
   | Mod_utility of slug
 
 val module_addr_to_string : module_addr -> string
@@ -75,7 +63,6 @@ type out_port =
   | Out_task_cancelled
   | Out_verdict_approved
   | Out_verdict_rejected
-  | Out_artifact_published
   | Out_group_all_idle
   | Out_stalled
   | Out_goal_phase_changed
@@ -92,17 +79,11 @@ type out_port =
   | Out_board_post_published
   | Out_board_comment_published
   | Out_board_upvoted
-  | Out_schedule_tick
-  | Out_schedule_completed
-  | Out_schedule_failed
-  | Out_connector_message_received
-  | Out_connector_mention_received
   | Out_addon_output of string
   | Out_addon_action_completed of string
   | Out_tool_called
   | Out_tool_succeeded
   | Out_tool_failed
-  | Out_candle_payout_recorded
   | Out_utility_fire
   | Out_switch_branch of string
 
@@ -114,14 +95,9 @@ type payload_ref_kind =
   | Task_ref
   | Goal_ref
   | Verification_ref
-  | Artifact_ref
   | Addon_output_ref
   | Board_post_ref
-  | Turn_receipt_ref
   | Fusion_run_ref
-  | Schedule_occurrence_ref
-  | Connector_message_ref
-  | Candle_event_ref
 
 val all_payload_ref_kinds : payload_ref_kind list
 val payload_ref_kind_to_string : payload_ref_kind -> string

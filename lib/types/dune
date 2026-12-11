@@ -38,6 +38,7 @@
   unix
   time_compat
   masc.time_codec
+  masc.patchbay_task_input
   masc.shared_types
   masc_core
   masc_string_util

@@ -267,16 +267,21 @@ let delete_request base_path req_id =
       Error
         (Printf.sprintf "delete_request %s: %s" req_id (Printexc.to_string exn))
 
-let load_request base_path req_id =
+let load_request_opt base_path req_id =
   let path = request_path base_path req_id in
   if Sys.file_exists path then
     try
       let json = Safe_ops.read_json_eio path in
-      request_of_yojson json
+      Result.map Option.some (request_of_yojson json)
     with Eio.Cancel.Cancelled _ as e -> raise e | exn ->
       Error (Printf.sprintf "Failed to load verification %s: %s" req_id (Printexc.to_string exn))
-  else
-    Error (Printf.sprintf "Verification %s not found" req_id)
+  else Ok None
+
+let load_request base_path req_id =
+  match load_request_opt base_path req_id with
+  | Ok (Some request) -> Ok request
+  | Ok None -> Error (Printf.sprintf "Verification %s not found" req_id)
+  | Error detail -> Error detail
 
 let check_shown (req : verification_request) =
   match Masc_domain.iso8601_of_unix_seconds req.created_at with

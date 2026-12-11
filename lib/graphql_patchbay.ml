@@ -331,6 +331,8 @@ type goal_throughput_view = {
 (* graphql compares enum values with (==); [emit_refusal] has only constant
    constructors. *)
 let engine_refusal_name : Patchbay_runtime.emit_refusal -> string = function
+  | Patchbay_runtime.Routing_inputs_unavailable -> "ROUTING_INPUTS_UNAVAILABLE"
+  | Patchbay_runtime.Task_input_unavailable -> "TASK_INPUT_UNAVAILABLE"
   | Patchbay_runtime.State_lock_failed -> "STATE_LOCK_FAILED"
   | Patchbay_runtime.State_unreadable -> "STATE_UNREADABLE"
   | Patchbay_runtime.State_malformed -> "STATE_MALFORMED"
@@ -341,6 +343,12 @@ type patchbay_state_load =
   | Patchbay_state_absent
   | Patchbay_state_unreadable of string
   | Patchbay_state_malformed of string
+
+type code_source_state = Code_source_waiting | Code_source_unattestable
+type code_source_view = {
+  code_event_id : string; code_turn_ref : string; code_keeper_name : string;
+  code_state : code_source_state; code_reasons : string list;
+}
 
 type snapshot_view = {
   groups : group_view list;
@@ -357,6 +365,7 @@ type snapshot_view = {
   goal_throughput : goal_throughput_view;
   state_load : patchbay_state_load;
   goal_producer : Patchbay_goal_producer.stopped option;
+  code_sources : code_source_view list;
   configured_keeper_names : string list;
   ai_cover_available : bool;
 }
@@ -593,55 +602,14 @@ let index_engine_state (state : Patchbay_engine.state) : state_index =
   match json_assoc_opt (Patchbay_engine.state_to_yojson state) with
   | None -> empty
   | Some top ->
-      let join_items =
-        match Option.bind (json_field "join_arrivals" top) json_list_opt with
-        | Some items -> items
-        | None -> []
-      in
       let joins_by_utility =
-        List.fold_left
-          (fun acc item ->
-            match json_assoc_opt item with
-            | None -> acc
-            | Some fields -> (
-                match
-                  ( Option.bind (json_field "patch_id" fields) json_string_opt
-                  , Option.bind (json_field "utility_id" fields) json_string_opt
-                  , Option.bind (json_field "subject_key" fields)
-                      json_string_opt )
-                with
-                | Some patch_id, Some utility_id, Some subject_key ->
-                    let arrivals =
-                      match
-                        Option.bind (json_field "arrivals" fields) json_list_opt
-                      with
-                      | Some xs -> xs
-                      | None -> []
-                    in
-                    let slots =
-                      arrivals
-                      |> List.filter_map (fun entry ->
-                             Option.bind (json_assoc_opt entry) (fun ef ->
-                                 Option.bind (json_field "slot" ef)
-                                   json_string_opt))
-                      |> List.sort_uniq String.compare
-                    in
-                    PairMap.update (patch_id, utility_id)
-                      (function
-                        | None -> Some [ (subject_key, slots) ]
-                        | Some prev -> Some ((subject_key, slots) :: prev))
-                      acc
-                | ( Some _, Some _, None
-                  | Some _, None, Some _
-                  | Some _, None, None
-                  | None, Some _, Some _
-                  | None, Some _, None
-                  | None, None, Some _
-                  | None, None, None ) ->
-                    acc))
-          PairMap.empty join_items
-        |> PairMap.map
-             (List.sort (fun (a, _) (b, _) -> String.compare a b))
+        Patchbay_engine.active_joins state
+        |> List.fold_left (fun acc (patch_id, utility_id, subject, slots) ->
+            PairMap.update (patch_id, utility_id)
+              (function None -> Some [subject, slots]
+               | Some rows -> Some ((subject, slots) :: rows)) acc)
+          PairMap.empty
+        |> PairMap.map (List.sort (fun (a, _) (b, _) -> String.compare a b))
       in
       let digest_items =
         match
@@ -776,7 +744,7 @@ let static_out_ports =
     Patchbay_first_class.Out_task_cancelled;
     Patchbay_first_class.Out_verdict_approved;
     Patchbay_first_class.Out_verdict_rejected;
-    Patchbay_first_class.Out_artifact_published;
+
     Patchbay_first_class.Out_group_all_idle;
     Patchbay_first_class.Out_stalled;
     Patchbay_first_class.Out_goal_phase_changed;
@@ -793,15 +761,15 @@ let static_out_ports =
     Patchbay_first_class.Out_board_post_published;
     Patchbay_first_class.Out_board_comment_published;
     Patchbay_first_class.Out_board_upvoted;
-    Patchbay_first_class.Out_schedule_tick;
-    Patchbay_first_class.Out_schedule_completed;
-    Patchbay_first_class.Out_schedule_failed;
-    Patchbay_first_class.Out_connector_message_received;
-    Patchbay_first_class.Out_connector_mention_received;
+
+
+
+
+
     Patchbay_first_class.Out_tool_called;
     Patchbay_first_class.Out_tool_succeeded;
     Patchbay_first_class.Out_tool_failed;
-    Patchbay_first_class.Out_candle_payout_recorded;
+
     Patchbay_first_class.Out_utility_fire;
     Patchbay_first_class.Out_all;
   ]
@@ -988,15 +956,13 @@ let project_patch ~installed ~all_patches ~state ~(state_index : state_index)
               | Some rows ->
                   List.map
                     (fun (subject_key, arrived_slots) ->
-                      let arrived, total =
-                        Patchbay_engine.join_progress ~patches:all_patches state
-                          ~patch_id:doc.id ~utility_id:utility_slug
-                          ~subject_key
+                      let arrived_slots =
+                        List.filter (fun slot -> List.exists (String.equal slot) slots) arrived_slots
                       in
                       {
                         join_subject_key = subject_key;
-                        arrived;
-                        total;
+                        arrived = List.length arrived_slots;
+                        total = List.length slots;
                         arrived_slots;
                       })
                     rows
@@ -1365,12 +1331,8 @@ let add_group_addr ~valid_group_ids acc = function
   | Patchbay_first_class.Mod_verifier
   | Patchbay_first_class.Mod_fusion _
   | Patchbay_first_class.Mod_board _
-  | Patchbay_first_class.Mod_schedule _
-  | Patchbay_first_class.Mod_connector _
   | Patchbay_first_class.Mod_addon _
   | Patchbay_first_class.Mod_tool _
-  | Patchbay_first_class.Mod_artifacts
-  | Patchbay_first_class.Mod_candle
   | Patchbay_first_class.Mod_utility _ ->
       acc
 
@@ -1884,11 +1846,8 @@ let load_snapshot ~(config : Workspace_utils.config)
       Patchbay_first_class.Mod_goal Patchbay_first_class.All_goals;
       Patchbay_first_class.Mod_verifier;
       Patchbay_first_class.Mod_board Patchbay_first_class.All_boards;
-      Patchbay_first_class.Mod_artifacts;
-      Patchbay_first_class.Mod_candle;
-      Patchbay_first_class.Mod_connector Patchbay_first_class.Connector_discord;
-      Patchbay_first_class.Mod_connector Patchbay_first_class.Connector_slack;
-      Patchbay_first_class.Mod_connector Patchbay_first_class.Connector_broadcast;
+
+
     ]
     @ List.filter_map
         (fun name ->
@@ -1945,6 +1904,18 @@ let load_snapshot ~(config : Workspace_utils.config)
        | Patchbay_state_malformed detail ->
            Patchbay_state_malformed
              (sanitize_host_paths ~base_path ~config_root ~access detail));
+    code_sources =
+      (let sanitize = sanitize_host_paths ~base_path ~config_root ~access in
+       Patchbay_engine.pending_code_sources state
+       |> List.map (fun (row:Patchbay_engine.pending_code_source) ->
+         let code_state,reasons = match row.source.status with
+           | Patchbay_code_obligation.Waiting_on_source reasons -> Code_source_waiting,reasons
+           | Unattestable reasons -> Code_source_unattestable,reasons in
+         {code_event_id=row.source_event_id;code_turn_ref=row.source.descriptor.turn_ref;
+          code_keeper_name=row.source.descriptor.keeper_name;code_state;
+          code_reasons=List.map (function
+            | Patchbay_code_obligation.Source_unreadable detail -> sanitize detail
+            | Baseline_unattestable detail -> sanitize detail) reasons}));
     goal_producer =
       (let sanitize = sanitize_host_paths ~base_path ~config_root ~access in
        Option.map
@@ -2251,8 +2222,8 @@ let save_patch ~(config : Workspace_utils.config)
               in
               Save_patch_ok view))
 
-(* Goals, fusion presets, sub-boards and schedules only feed a question's
-   suggestions. Fusion presets, sub-boards and schedules are not listed yet:
+(* Goals, fusion presets and sub-boards only feed a question's
+   suggestions. Fusion presets and sub-boards are not listed yet:
    their questions take a typed id. *)
 let dock_catalog ~(config : Workspace_utils.config) ~visible ~installed :
     Patchbay_dock.catalog =
@@ -2287,7 +2258,6 @@ let dock_catalog ~(config : Workspace_utils.config) ~visible ~installed :
        | Error _ -> []);
     fusions = [];
     sub_boards = [];
-    schedules = [];
     tools =
       List.map
         (fun (tool : tool_port_view) -> tool.tool_name)
@@ -2698,6 +2668,7 @@ let set_keeper_group ~(config : Workspace_utils.config) ~keeper_name ~group_id :
               with
               | Ok () ->
                   Keeper_types_profile.invalidate_keeper_profile_snapshots ();
+                  Patchbay_runtime.on_group_membership_changed ~config;
                   Set_group_ok
                     {
                       assigned_keeper_name = valid_keeper_name;
@@ -2706,7 +2677,8 @@ let set_keeper_group ~(config : Workspace_utils.config) ~keeper_name ~group_id :
               | Error failure ->
                   (match failure.stage with
                   | Fs_compat.After_rename ->
-                      Keeper_types_profile.invalidate_keeper_profile_snapshots ()
+                      Keeper_types_profile.invalidate_keeper_profile_snapshots ();
+                      Patchbay_runtime.on_group_membership_changed ~config
                   | Fs_compat.Before_rename -> ());
                   Set_group_validation_failure
                     (Fs_compat.atomic_replace_failure_to_string failure))))
@@ -3557,6 +3529,20 @@ let make_fields (type ctx)
     | Patchbay_goal_producer.Unreadable detail ->
         goal_producer_as_unreadable detail
   in
+  let code_source_state_typ = Schema.enum "PatchbayCodeSourceState"
+      ~values:[Schema.enum_value "WAITING_ON_SOURCE" ~value:Code_source_waiting;
+               Schema.enum_value "UNATTESTABLE" ~value:Code_source_unattestable] in
+  let code_source_typ = Schema.obj "PatchbayCodeSourceHold" ~fields:[
+      Schema.field "eventId" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+        ~resolve:(fun _ (row:code_source_view) -> row.code_event_id);
+      Schema.field "turnRef" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+        ~resolve:(fun _ (row:code_source_view) -> row.code_turn_ref);
+      Schema.field "keeperName" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+        ~resolve:(fun _ (row:code_source_view) -> row.code_keeper_name);
+      Schema.field "state" ~typ:(Schema.non_null code_source_state_typ) ~args:Arg.[]
+        ~resolve:(fun _ (row:code_source_view) -> row.code_state);
+      Schema.field "reasons" ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string))) ~args:Arg.[]
+        ~resolve:(fun _ (row:code_source_view) -> row.code_reasons)] in
   let snapshot_typ =
     Schema.obj "PatchbaySnapshot"
       ~fields:
@@ -3626,6 +3612,10 @@ let make_fields (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (s : snapshot_view) ->
               Option.map goal_producer_hold s.goal_producer)
+        ; Schema.field "codeSourceHolds"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null code_source_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (s:snapshot_view) -> s.code_sources)
         ; Schema.field "configuredKeeperNames"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]

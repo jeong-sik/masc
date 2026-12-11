@@ -124,7 +124,7 @@ import {
   buildPresetPreviewGroups,
   findPatchbayPreset,
   PATCHBAY_PRESET_CATEGORIES,
-  PATCHBAY_PRESETS,
+  resolvePatchbayPresets,
   type PatchbayPreset,
 } from './patchbay-presets'
 import {
@@ -194,7 +194,6 @@ const GROUP_DEFAULT_OUT_PORTS: readonly string[] = [
   'task_created',
   'verdict_approved',
   'verdict_rejected',
-  'artifact_published',
   'all_idle',
   'stalled',
 ]
@@ -207,7 +206,6 @@ const FILTER_KIND_OPTIONS: readonly { readonly kind: Exclude<ParsedFilterKind, '
   { kind: 'verdict_rejected', label: '반려 판정만' },
   { kind: 'has_ref_task', label: '작업 첨부됨' },
   { kind: 'has_ref_goal', label: '목표 첨부됨' },
-  { kind: 'has_ref_artifact', label: '산출물 첨부됨' },
   { kind: 'has_ref_verification', label: '검증 첨부됨' },
   { kind: 'has_ref_addon_output', label: 'Add-on 출력' },
   { kind: 'tool', label: '특정 도구' },
@@ -670,7 +668,6 @@ function isParsedFilterKind(raw: string): raw is ParsedFilterKind {
     || raw === 'verdict_rejected'
     || raw === 'has_ref_task'
     || raw === 'has_ref_goal'
-    || raw === 'has_ref_artifact'
     || raw === 'has_ref_verification'
     || raw === 'has_ref_addon_output'
     || raw === 'tool'
@@ -1114,10 +1111,20 @@ export function PatchbayRack(props: PatchbayRackProps) {
     fullscreen,
   ])
 
+  const serverTemplates = snapshot?.templates ?? []
+  const presets = useMemo(() => resolvePatchbayPresets(snapshot?.templates ?? []), [snapshot?.templates])
+  const presetIds = new Set(presets.map((preset) => preset.id))
+  const otherTemplates = serverTemplates.filter((template) => !presetIds.has(template.templateId))
   const activePreset = useMemo<PatchbayPreset | null>(
-    () => (activePresetId !== null ? findPatchbayPreset(activePresetId) : null),
-    [activePresetId],
+    () => (activePresetId !== null ? findPatchbayPreset(presets, activePresetId) : null),
+    [activePresetId, presets],
   )
+  useEffect(() => {
+    if (activePresetId !== null && snapshot !== null && activePreset === null) {
+      exitPresetPreview()
+      setOpError('이 서버가 선택한 프리셋을 더 이상 제공하지 않습니다. 원래 패치로 돌아왔습니다.')
+    }
+  }, [activePresetId, snapshot, activePreset, exitPresetPreview, setOpError])
   const activeWalkthrough = useMemo<WalkthroughTrack | null>(
     () => (activeWalkthroughId !== null ? findWalkthroughTrack(activeWalkthroughId) : null),
     [activeWalkthroughId],
@@ -3776,7 +3783,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
   /* ── Metrics & Layout Signature ──────────────────────────────────── */
 
-  const serverTemplates = snapshot?.templates ?? []
   const faultsCount =
     (snapshot?.stateError ? 1 : 0)
     + (snapshot?.refusedGroups.length ?? 0)
@@ -4681,10 +4687,13 @@ export function PatchbayRack(props: PatchbayRackProps) {
               </button>
               ${openPopover === 'preset' && html`
                 <div className="pb-popover pb-popover--presets" data-testid="pb-preset-deck" role="menu" aria-label="프리셋">
-                  ${serverTemplates.length > 0 && html`
+                  ${snapshot === null && html`<p role="status">${loadError ?? '서버 템플릿을 불러오는 중입니다.'}</p>`}
+                  ${snapshot !== null && serverTemplates.length === 0 && html`<p data-testid="pb-presets-empty">이 서버가 제공하는 템플릿이 없습니다.</p>`}
+                  ${snapshot?.refusedTemplates.map((file) => html`<p key=${file.idOrFile} role="alert">${file.idOrFile}: ${file.detail}</p>`)}
+                  ${otherTemplates.length > 0 && html`
                     <div className="pb-preset-cat" data-testid="pb-template-list">
                       <div className="pb-preset-cat-head">서버 템플릿 · 꺼진 초안으로 열려요</div>
-                      ${serverTemplates.map((template) => html`
+                      ${otherTemplates.map((template) => html`
                         <button
                           key=${template.templateId}
                           type="button"
@@ -4707,7 +4716,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                     </div>
                   `}
                   ${PATCHBAY_PRESET_CATEGORIES.map((cat) => {
-                    const items = PATCHBAY_PRESETS.filter((preset) => preset.category === cat.id)
+                    const items = presets.filter((preset) => preset.category === cat.id)
                     if (items.length === 0) return null
                     return html`
                       <div key=${cat.id} className="pb-preset-cat" data-testid=${`pb-preset-cat-${cat.id}`}>

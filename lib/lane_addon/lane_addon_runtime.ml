@@ -222,6 +222,7 @@ type entry = {
   mutable configuration : configuration_owner option;
   input_installations : string list;
   action_queue : Lane_addon_action.receipt Queue.t;
+  named_observations : string Queue.t;
   mutable current_action : Lane_addon_action.receipt option;
   mutable host_due : bool;
   mutable host_status : host_status;
@@ -1220,7 +1221,7 @@ let finalize_actions m e =
 type observation_writer = store:Lane_addon_store.t -> instance_id:string -> seq:int ->
   sources:Yojson.Safe.t -> output -> (unit, Lane_addon_store.observation_write_error) result
 let observation_writer_key : observation_writer Eio.Fiber.key = Eio.Fiber.create_key ()
-let commit_output m e ~sources output =
+let commit_output ?observation_request m e ~sources output =
   (* A held observation is committed before another is written, so at most
      one is held and the next sequence follows the committed one. *)
   let* () = match e.held with None -> Ok () | Some _ -> persist m e in
@@ -1239,7 +1240,10 @@ let commit_output m e ~sources output =
   let write = match Eio.Fiber.get observation_writer_key with
     | Some write -> write
     | None -> (fun ~store ~instance_id ~seq ~sources output ->
-        Lane_addon_store.append_observation store ~instance_id ~seq ~sources output) in
+        match observation_request with
+        | None -> Lane_addon_store.append_observation store ~instance_id ~seq ~sources output
+        | Some request_id -> Lane_addon_store.append_requested_observation ~request_id store
+            ~instance_id ~seq ~sources output) in
   let published = offload (fun () -> write ~store:m.store
     ~instance_id:e.instance_id ~seq ~sources output) in
   (* A renamed file reserves its sequence: it is held, never rewritten, and
@@ -1782,6 +1786,37 @@ let run ~sw ~read_browser_document backend m e =
              | Some _, None | None, (Some _ | None) -> ());
             (* A worker that finished initializing is the first host event. *)
             if Option.is_some c.host then wake_host e;
+            let observe ?observation_request request ~begin_call =
+              let previous_state = e.state in
+              e.observation_failed <- false;
+              if request=Observe_now then observing m e;
+              let* sources = backend.acquire ~access:e.source_access ~store:m.store ~package:e.package ~binding:e.binding
+                ~resolve_machine_output:(resolve_machine_output m ~consumer_id:e.instance_id)
+                ~resolve_lane_output:(resolve_lane_output m ~access:e.source_access ~visibility:e.visibility ~run_id:e.run_id)
+                ~read_browser_document:(read_browser_document ~access:e.source_access
+                  ~visibility:e.visibility) in
+              if e.stopping then Ok () else
+              let* fingerprint = match e.package.refresh_policy with
+                | Source_changes -> Lane_addon_sources.refresh_fingerprint e.refresh_interest sources
+                | Every_hint -> Ok None in
+              if request=Refresh_sources && previous_state=Lifecycle.Attached
+                && Option.is_some fingerprint && fingerprint=e.last_committed_sources
+              then (
+                e.unchanged_source_refreshes <- e.unchanged_source_refreshes + 1;
+                Ok ())
+              else (
+                observing m e;
+                (* Complete an already renamed previous observation before freezing
+                   the sequence of a named call. The run loop is its sole caller. *)
+                let* () = match observation_request, e.held with
+                  | Some _, Some _ -> persist m e
+                  | Some _, None | None, _ -> Ok () in
+                let* () = begin_call ~seq:(e.seq + 1) in
+                let* output = c.observe ~binding:e.binding ~sources in
+                let* () = commit_output ?observation_request m e ~sources output in
+                e.last_committed_sources <- fingerprint;
+                Ok ())
+            in
             let rec loop () =
               if e.stopping then (
                 match e.state with Lifecycle.Detached _ -> () | Lifecycle.Attached | Lifecycle.Observing | Lifecycle.Detaching _ | Lifecycle.Failed _ -> let pending = e.wake in
@@ -1805,9 +1840,23 @@ let run ~sw ~read_browser_document backend m e =
                       | (Run_actions | Idle), false -> Some Run_actions
                       | (Run_actions | Idle), true -> None in
                     Option.iter (fun request -> wake ~request e) follow_up;
+                    if not (Queue.is_empty e.named_observations) then wake ~request:Run_actions e;
                     (* A terminal action receipt is a host event, and a cycle
                        owed before the action is still owed. *)
                     if host_due || Option.is_some c.host then wake_host e)
+                  else if not (Queue.is_empty e.named_observations) then (
+                    let request_id = Queue.take e.named_observations in
+                    (match Lane_addon_observation_request.perform m.store ~instance_id:e.instance_id
+                       ~request_id (fun ~begin_call -> observe ~observation_request:request_id Observe_now ~begin_call) with
+                     | Ok () -> ()
+                     | Error detail ->
+                         failed m e (Lifecycle.Worker_failed detail);
+                         e.observation_failed <- true;
+                         Log.Misc.warn "named Add-on observation %s: %s" request_id detail);
+                    Eio.Condition.broadcast e.changed;
+                    if not (Queue.is_empty e.named_observations) then wake ~request:Run_actions e;
+                    (match request with Observe_now | Refresh_sources -> wake ~request e | Run_actions | Idle -> ());
+                    if host_due then wake_host e)
                   else if host_due then (
                     Option.iter (run_host_cycle m e) c.host;
                     (* The cycle ends with one ordinary observation, so the
@@ -1818,30 +1867,7 @@ let run ~sw ~read_browser_document backend m e =
                        (finalize on stop); nothing is owed. *)
                     ()
                   else (
-                    let previous_state = e.state in
-                    e.observation_failed <- false;
-                    if request=Observe_now then observing m e;
-                    let result =
-                      let* sources = backend.acquire ~access:e.source_access ~store:m.store ~package:e.package ~binding:e.binding
-                        ~resolve_machine_output:(resolve_machine_output m ~consumer_id:e.instance_id)
-                        ~resolve_lane_output:(resolve_lane_output m ~access:e.source_access ~visibility:e.visibility ~run_id:e.run_id)
-                        ~read_browser_document:(read_browser_document ~access:e.source_access
-                          ~visibility:e.visibility) in
-                      if e.stopping then Ok () else
-                      let* fingerprint = match e.package.refresh_policy with
-                        | Source_changes -> Lane_addon_sources.refresh_fingerprint e.refresh_interest sources
-                        | Every_hint -> Ok None in
-                      if request=Refresh_sources && previous_state=Lifecycle.Attached
-                        && Option.is_some fingerprint && fingerprint=e.last_committed_sources
-                      then (
-                        e.unchanged_source_refreshes <- e.unchanged_source_refreshes + 1;
-                        Ok ())
-                      else (
-                        observing m e;
-                        let* output = c.observe ~binding:e.binding ~sources in
-                        let* () = commit_output m e ~sources output in
-                        e.last_committed_sources <- fingerprint;
-                        Ok ()) in
+                    let result = observe request ~begin_call:(fun ~seq:_ -> Ok ()) in
                     (match result with Ok () -> () | Error message ->
                       failed m e (Lifecycle.Worker_failed message);
                       e.observation_failed <- true);
@@ -4156,7 +4182,7 @@ let attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~source_acc
     refresh_interest; source_access; visibility; caller_opened; last_committed_sources=None; unchanged_source_refreshes=0;
     running = true; started = false; active_tool_calls = 0; persistence_mutex = Eio.Mutex.create (); coalesced_wakes = 0;
     observation_failed = false;
-    action_queue = Queue.create (); current_action = None;
+    action_queue = Queue.create (); named_observations = Queue.create (); current_action = None;
     host_due = false; host_status = { cycles = 0; waiting = []; exact_waiting = []; observed_at = None; issue = None };
     host_cycle_resolved_asks = None;
     cancel_worker = None; cancel_exact = Hashtbl.create 4; max_exact_in_flight; configuration;
@@ -4930,6 +4956,34 @@ let action_status m args =
     let* receipt = runtime_result (retained_action_unlocked m ~instance_id ~request_id) in
     match receipt with None -> Error (Request_rejected "unknown action request")
     | Some receipt -> Ok (Lane_addon_action.to_json receipt))
+let offer_named_observation ~config ~instance_id ~request_id =
+  Eio_context.run_on_owner_domain (fun () ->
+    let m = manager config in
+    let live = Hashtbl.find_opt m.entries instance_id in
+    (* Startup may not yet have reattached the installation. Only a native
+       stopped entry or a retained terminal binding establishes retirement. *)
+    let* retired = match live with
+      | Some e -> Ok (e.stopping || not e.running)
+      | None ->
+          let* binding = offload (fun () -> Lane_addon_store.read_binding m.store ~instance_id) in
+          (match binding.readable, binding.unreadable with
+           | [], [] -> Ok false
+           | [`Assoc fields], [] ->
+               let+ state = lifecycle_of_fields fields in
+               (match state with Lifecycle.Detached _ -> true
+                | Attached | Observing | Detaching _ | Failed _ -> false)
+           | _, issue :: _ -> Error issue.detail
+           | _ :: _, [] -> Error "named observation has an unreadable native binding")
+    in
+    let* result = Lane_addon_observation_request.offer m.store ~instance_id ~request_id ~retired in
+    (match result, live with
+     | Waiting_for_worker, Some e when not retired ->
+         if not (Queue.fold (fun present id -> present || id = request_id) false e.named_observations) then (
+           Queue.add request_id e.named_observations;
+           wake ~request:Run_actions e)
+     | (Waiting_for_worker | Running | Terminal _), _ -> ());
+    Ok result)
+
 let retained_action ~config ~instance_id ~request_id =
   Eio_context.run_on_owner_domain (fun () ->
     let m = manager config in

@@ -915,3 +915,35 @@ let acquire_liveness_lock ~sw ~lock_path =
         let backtrace = Printexc.get_raw_backtrace () in
         release ();
         Printexc.raise_with_backtrace exn backtrace)
+
+type 'a liveness_claim = Held_elsewhere | Claimed of 'a
+
+let try_with_liveness_lock ~lock_path f =
+  let opened =
+    try
+      (try Unix.close (Unix.openfile lock_path
+         [Unix.O_CLOEXEC; Unix.O_CREAT; Unix.O_EXCL; Unix.O_WRONLY] 0o600)
+       with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+      Ok ()
+    with Unix.Unix_error (error, fn, arg) ->
+      Error (durable_lock_error ~lock_path ~phase:Open_lock_file (unix_failure (error,fn,arg)))
+  in
+  match opened with
+  | Error _ as error -> error
+  | Ok () -> (match Eio_guard.execution_context () with
+    | Eio_guard.Non_eio ->
+        let attempt = try Ok (try_open_liveness_raw lock_path) with
+          | Unix.Unix_error (error, fn, arg) ->
+              Error (durable_lock_error ~lock_path ~phase:Open_lock_file (unix_failure (error,fn,arg))) in
+        (match attempt with
+         | Error _ as error -> error
+         | Ok None -> Ok Held_elsewhere
+         | Ok (Some fd) ->
+             Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> Ok (Claimed (f ()))))
+    | Eio_guard.Eio_fiber -> Eio.Switch.run (fun sw ->
+      match acquire_liveness_lock ~sw ~lock_path with
+      | Error error when error.phase = Acquire_process_lock
+            && (error.cause.error = Unix.EAGAIN || error.cause.error = Unix.EWOULDBLOCK) ->
+          Ok Held_elsewhere
+      | Error _ as error -> error
+      | Ok () -> Ok (Claimed (f ()))))

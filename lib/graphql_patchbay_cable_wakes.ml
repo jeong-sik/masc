@@ -23,12 +23,26 @@ let newest_first (a : wake) (b : wake) =
   | 0 -> String.compare a.schedule_id b.schedule_id
   | order -> order
 
+let cable_requester_ids (request : Schedule_domain.schedule_request) =
+  let id (cable : Patchbay_engine.cable_ref) =
+    Patchbay_runtime.wake_requester_id ~patch_id:cable.ref_patch_id ~cable_id:cable.ref_cable_id
+  in
+  match request.source, request.requested_by.kind with
+  | Schedule_domain.System_request, System ->
+      (match Schedule_payload_projection.patchbay_wake_receipt request with
+       | Ok None -> [request.requested_by.id]
+       | Ok (Some receipt) when String.equal request.requested_by.id (id receipt.primary) ->
+           List.map id (receipt.primary :: receipt.also_via)
+       | Ok (Some _) | Error _ -> [])
+  | (Operator_request | Automated_request), _
+  | System_request, (Human_operator | Automated_actor) -> []
+
 let wakes_of_state (state : Schedule_store.state) ~patch_id ~cable_id ~limit =
   let requester = Patchbay_runtime.wake_requester_id ~patch_id ~cable_id in
   let mine =
     List.filter_map
       (fun (request : Schedule_domain.schedule_request) ->
-        if String.equal request.requested_by.id requester then
+        if List.mem requester (cable_requester_ids request) then
           Some
             { schedule_id = request.schedule_id
             ; keeper_name = Schedule_payload_projection.wake_keeper_name request

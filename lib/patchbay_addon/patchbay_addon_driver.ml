@@ -24,6 +24,7 @@ type request =
   ; installation_id : string
   ; action_id : string
   ; subject_key : string
+  ; subject_ref : FC.payload_ref option
   ; input_revision_digest : string
   ; source_event_id : string
   ; refs : FC.payload_ref list
@@ -168,6 +169,7 @@ let dispatch ~masc_dir ~lane (req : request) =
         ~instance_id
         ~action_id:req.action_id
         ~subject_key:req.subject_key
+        ~subject_ref:req.subject_ref
         ~input_revision_digest:req.input_revision_digest
     in
     let* progress =

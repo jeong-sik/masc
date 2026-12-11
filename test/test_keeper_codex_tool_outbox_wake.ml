@@ -512,6 +512,7 @@ let scheduled_wake_without_delivery () : Keeper_event_queue.stimulus =
         ; title = Some "scheduled work"
         ; message = "a wake that replies nowhere"
         ; result_delivery = None
+        ; patchbay = None
         }
   }
 

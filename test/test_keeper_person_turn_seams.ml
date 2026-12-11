@@ -716,7 +716,7 @@ let test_a2_2_person_turn_seams () =
               (Some
                  (Keeper_registry.Woken
                     [ Eq.Schedule_due
-                        { occurrence_id = "occ-1"
+                        { patchbay = None; occurrence_id = "occ-1"
                         ; schedule_instance_id = "inst-1"
                         ; schedule_id = "sched-1"
                         ; due_at = 1.0

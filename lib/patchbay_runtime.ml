@@ -49,6 +49,12 @@ let config_root_of (config : Workspace.config) =
     .config_root
     .path
 
+let patches_known_absent ~config_root =
+  match Unix.stat (Patchbay_toml.patches_dir ~config_root) with
+  | _ -> false
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> true
+  | exception Unix.Unix_error _ -> false
+
 let state_file_path ~config_root =
   Filename.concat config_root "patchbay-state.json"
 
@@ -156,57 +162,12 @@ let with_durable_path_lock ~dir ~path (f : unit -> ('a, string) result) :
                 (File_lock_eio.durable_lock_error_to_string err));
           value)
 
-let sha256_hex_parts (parts : string list) : string =
-  let total =
-    List.fold_left (fun acc s -> acc + String.length s + 12) 0 parts
-  in
-  let buf = Buffer.create total in
-  List.iter
-    (fun part ->
-      Buffer.add_string buf (string_of_int (String.length part));
-      Buffer.add_char buf ':';
-      Buffer.add_string buf part;
-      Buffer.add_char buf '|')
-    parts;
-  Agent_core_sha256.(digest_string (Buffer.contents buf) |> to_hex)
-
-let is_volatile_digest_key = function
-  | "duration_ms"
-  | "timestamp"
-  | "ts"
-  | "ts_unix"
-  | "recorded_at"
-  | "updated_at"
-  | "event_id"
-  | "nonce" ->
-      true
-  | _ -> false
-
-let rec canonicalize_json_for_digest (json : Yojson.Safe.t) : Yojson.Safe.t =
-  match json with
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `String _ -> json
-  | `Float f ->
-      if not (Float.is_finite f) then `Null
-      else if f = 0.0 then `Float 0.0
-      else `Float f
-  | `List items -> `List (List.map canonicalize_json_for_digest items)
-  | `Assoc fields ->
-      let kept =
-        List.filter_map
-          (fun (k, v) ->
-            if is_volatile_digest_key k then None
-            else Some (k, canonicalize_json_for_digest v))
-          fields
-        |> List.sort (fun (a, _) (b, _) -> String.compare a b)
-      in
-      `Assoc kept
-
-let task_transition_revision_digest ~task_id ~action_tag
-    ~(details : Yojson.Safe.t) : string =
-  let canonical = Yojson.Safe.to_string (canonicalize_json_for_digest details) in
-  action_tag ^ ":" ^ sha256_hex_parts [ task_id; action_tag; canonical ]
+let sha256_hex_parts = Patchbay_revision.sha256_hex_parts
+let task_transition_revision_digest = Patchbay_revision.task_transition_revision_digest
 
 type emit_refusal =
+  | Routing_inputs_unavailable
+  | Task_input_unavailable
   | State_lock_failed
   | State_unreadable
   | State_malformed
@@ -216,6 +177,8 @@ type emit_refusal =
 type emit_error = { refusal : emit_refusal; detail : string }
 
 let emit_refusal_to_string = function
+  | Routing_inputs_unavailable -> "routing_inputs_unavailable"
+  | Task_input_unavailable -> "task_input_unavailable"
   | State_lock_failed -> "state_lock_failed"
   | State_unreadable -> "state_unreadable"
   | State_malformed -> "state_malformed"
@@ -316,8 +279,7 @@ let engine_admits keeper_name =
    engine starts now. While the zone is uncertain the engine refuses the turn
    an item would wake, and the Keeper may turn out unowned once the zone can
    be trusted again, so the item stays in the inbox for a member that runs. *)
-let engine_runs keeper_name =
-  match Runtime_account_access.engine_keeper_admission keeper_name with
+let admission_runs = function
   | Runtime_account_access.Registered_operator_keeper
   | Runtime_account_access.Active_person_keeper _ ->
       true
@@ -326,24 +288,26 @@ let engine_runs keeper_name =
   | Runtime_account_access.Unregistered_keeper ->
       false
 
+let engine_runs keeper_name =
+  admission_runs (Runtime_account_access.engine_keeper_admission keeper_name)
+
 (* A group holds the Keepers the engine runs. A definition it does not admit,
    such as one nobody owns, is no member: work a group cable hands out waits
    in the group inbox for a member that runs, a broadcast does not reach it,
    and a quorum does not count it. *)
-let load_rosters ~base_path ~config_root : Patchbay_engine.group_roster list =
-  let group_table, valid_ids = load_group_table ~config_root in
-  let snap = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
+let rosters_for_profile_snapshot ?groups ~admitted ~base_path ~config_root snap =
+  let group_table, valid_ids = match groups with Some groups -> groups | None -> load_group_table ~config_root in
   let names =
     Keeper_types_profile.snapshot_configured_keeper_names snap
-    |> List.filter engine_admits
+    |> List.filter admitted
   in
-  let by_group =
+  let by_group, unreadable_members =
     List.fold_left
-      (fun acc keeper_name ->
+      (fun (acc, unreadable) keeper_name ->
         match
           Keeper_types_profile.snapshot_keeper_declaration snap keeper_name
         with
-        | Error _ -> acc
+        | Error _ -> acc, keeper_name :: unreadable
         | Ok (decl : Keeper_types_profile.keeper_declaration) -> (
             match
               Keeper_group_config.resolve_membership ~groups:group_table
@@ -356,13 +320,13 @@ let load_rosters ~base_path ~config_root : Patchbay_engine.group_roster list =
                   (function
                     | None -> Some [ (keeper_name, st) ]
                     | Some prev -> Some ((keeper_name, st) :: prev))
-                  acc
+                  acc, unreadable
             | Keeper_group_config.No_group
             | Keeper_group_config.Missing_group _
             | Keeper_group_config.Invalid_group_reference _
             | Keeper_group_config.Unreadable_group _ ->
-                acc))
-      StringMap.empty names
+                acc, unreadable))
+      (StringMap.empty, []) names
   in
   List.map
     (fun gid ->
@@ -372,7 +336,114 @@ let load_rosters ~base_path ~config_root : Patchbay_engine.group_roster list =
         |> List.sort (fun (a, _) (b, _) -> String.compare a b)
       in
       { Patchbay_engine.group_id = gid; members })
-    valid_ids
+    valid_ids, unreadable_members
+
+let load_roster_snapshot ~base_path ~config_root =
+  rosters_for_profile_snapshot ~admitted:engine_admits ~base_path ~config_root
+    (Keeper_types_profile.read_keeper_profile_snapshot ~base_path)
+
+let load_rosters ~base_path ~config_root = fst (load_roster_snapshot ~base_path ~config_root)
+
+(* A declaration that could not be read is not an empty routing graph. Invalid
+   TOML, in contrast, has a definite rejected meaning and does not hold other
+   patches. A missing patch may contain any source, so its I/O failure cannot
+   be scoped more narrowly until it can be read. *)
+let readable_patches ~config_root =
+  try
+  let scan = Patchbay_toml.scan_dir ~config_root in
+  let unavailable = List.filter (fun (row : Patchbay_toml.refused_patch) ->
+    match row.reason with
+    | Refused_dir_error | Refused_io_error -> true
+    | Refused_invalid_filename | Refused_invalid_toml | Refused_invalid_schema
+    | Refused_invalid_graph | Refused_duplicate_id -> false) scan.refused_patches in
+  match unavailable with
+  | [] -> Ok (List.filter (fun (p : Patchbay_toml.patch_doc) -> p.enabled) scan.active_patches)
+  | rows -> Error (refused Routing_inputs_unavailable
+      (String.concat "; " (List.map (fun (r : Patchbay_toml.refused_patch) -> r.detail) rows)))
+  with (Sys_error _ | Unix.Unix_error _ | Eio.Io _) as exn ->
+    Error (refused Routing_inputs_unavailable (Printexc.to_string exn))
+
+exception Routing_input_unavailable of string
+
+let require_routing_input = function
+  | Ok value -> value
+  | Error detail -> raise (Routing_input_unavailable detail)
+
+(* Preload once outside the engine lock. The engine's actual source, recipient
+   and gate lookups demand completeness, so an unselected Switch branch cannot
+   hold another route. No callback below performs I/O. *)
+let preload_routing_rosters ~(config : Workspace.config) ~patches =
+  match patches with
+  | [] -> [], (fun ~group_id:_ _ -> ()), ignore
+  | _ :: _ ->
+  let config_root = config_root_of config in
+  let admitted, registered_empty = match Runtime_account_access.keeper_access_environment () with
+    | No_keeper_access -> (fun _ -> false), false
+    | Test_operator_access -> (fun _ -> true), false
+    | Multi_account_zone zone ->
+        (match Authz_zone.read zone with
+         | Error _ -> (fun _ -> true), false
+         | Ok trusted ->
+             let state = (trusted :> Authz_zone.snapshot).state in
+             let registered_empty = match state.mode with
+               | Authz_mode_state.Multi_account _ -> Authz_keeper_state.is_empty state.keepers
+               | Not_bootstrapped | Off _ -> false in
+             (fun keeper -> match Runtime_account_access.trusted_engine_keeper_admission trusted keeper with
+                | Registered_operator_keeper | Active_person_keeper _ | Authz_uncertain -> true
+                | Owner_disabled _ | Unregistered_keeper -> false), registered_empty) in
+  let group_scan = try Keeper_group_config.scan_dir ~config_root with
+    | (Sys_error _ | Unix.Unix_error _ | Eio.Io _) as exn ->
+        {Keeper_group_config.groups=[];invalid_files=[];dir_error=Some (Printexc.to_string exn)} in
+  let groups = Hashtbl.create (List.length group_scan.groups) in
+  List.iter (fun (gid,row) -> Hashtbl.add groups gid row) group_scan.groups;
+  let valid_ids = List.filter_map (fun (gid,row) -> match row with
+    | Ok _ -> Some gid | Error _ -> None) group_scan.groups in
+  let snapshot = try
+      match Keeper_types_profile.read_available_keeper_profile_snapshot ~base_path:config.base_path with
+      | Some snapshot -> Ok snapshot
+      | None -> Error "Keeper membership directory is unavailable"
+    with (Sys_error _ | Unix.Unix_error _ | Eio.Io _) as exn -> Error (Printexc.to_string exn) in
+  let group_exists gid =
+    Option.iter (fun detail -> raise (Routing_input_unavailable detail)) group_scan.dir_error;
+    match Hashtbl.find_opt groups gid with
+    | Some (Ok _) -> true
+    | Some (Error (Io_error detail)) -> raise (Routing_input_unavailable detail)
+    | Some (Error (Invalid_toml _ | Invalid_schema _)) | None -> false in
+  let declaration snapshot keeper =
+    match Keeper_types_profile.snapshot_keeper_declaration snapshot keeper with
+    | Ok declaration -> Some declaration
+    | Error error ->
+        match error.kind with
+        | Read_error -> raise (Routing_input_unavailable error.detail)
+        | Parse_error | Profile_error | Invalid_name | Declaration_not_found _ | Unknown_deny_tool _ -> None in
+  let require_membership ~group_id envelope =
+    ignore (Patchbay_signal.heard_at envelope ~groups_of_keeper:(fun keeper ->
+      if admitted keeper then begin
+        let snapshot = require_routing_input snapshot in
+        match declaration snapshot keeper with
+        | None -> ()
+        | Some declaration ->
+            (match Option.bind declaration.declared_group (fun raw -> Result.to_option (Patchbay_first_class.validate_slug raw)) with
+             | Some gid when Patchbay_first_class.equal_slug gid group_id -> ignore (group_exists gid)
+             | Some _ | None -> ())
+      end;
+      [])) in
+  let require_roster gid =
+    (* Auth bootstrap may legitimately publish runtime.toml before any Keeper
+       declaration directory exists. The same trusted registration snapshot
+       proves an empty admitted roster only before any Keeper is registered.
+       A missing established fleet or an uncertain log remains unknown. *)
+    if group_exists gid && not registered_empty then begin
+      let snapshot = require_routing_input snapshot in
+      Keeper_types_profile.snapshot_configured_keeper_names snapshot
+      |> List.filter admitted
+      |> List.iter (fun keeper -> ignore (declaration snapshot keeper))
+    end in
+  let rosters = match snapshot with
+    | Error _ -> []
+    | Ok snapshot -> fst (rosters_for_profile_snapshot ~groups:(groups,valid_ids)
+        ~admitted ~base_path:config.base_path ~config_root snapshot) in
+  rosters,require_membership,require_roster
 
 type preload_needs = {
   needs_goals : bool;
@@ -423,30 +494,23 @@ let preload_needs_of_patches (patches : Patchbay_toml.patch_doc list) =
     { needs_goals = false; needs_approvals = false; needs_tasks = false }
     patches
 
-let preload_goals ~(config : Workspace.config) : Goal_store.goal StringMap.t =
-  match Goal_store.list_goals_result config () with
-  | Error _ -> StringMap.empty
-  | Ok goals ->
-      List.fold_left
-        (fun acc (g : Goal_store.goal) -> StringMap.add g.id g acc)
-        StringMap.empty goals
+let preload_goals ~(config : Workspace.config) =
+  Goal_store.list_goals_result config ()
+  |> Result.map (List.fold_left (fun acc (g:Goal_store.goal) -> StringMap.add g.id g acc) StringMap.empty)
+  |> Result.map_error Goal_store.unavailable_to_string
 
-let preload_approvals_clear ~(config : Workspace.config) : bool =
-  match
-    Keeper_approval_queue.list_pending_dashboard_json_for_workspace
-      ~base_path:config.base_path
-  with
-  | Ok [] -> true
-  | Ok (_ :: _) | Error _ -> false
+let preload_approvals_clear ~(config : Workspace.config) =
+  match Keeper_approval_queue.list_pending_dashboard_json_for_workspace ~base_path:config.base_path with
+  | Ok pending -> Ok (pending = [])
+  | Error _ -> Error "approval queue is unavailable"
 
-let preload_task_owners ~(config : Workspace.config) : string StringMap.t =
-  Workspace.get_tasks_safe config
-  |> List.fold_left
+let preload_task_owners ~(config : Workspace.config) =
+  Workspace_backlog.read_backlog_r config
+  |> Result.map (fun (backlog : Masc_domain.backlog) -> List.fold_left
        (fun acc (task : Masc_domain.task) ->
          match Masc_domain.task_performer_of_status task.task_status with
          | Some performer -> StringMap.add task.id performer acc
-         | None -> acc)
-       StringMap.empty
+         | None -> acc) StringMap.empty backlog.tasks)
 
 let signal_goal_phase : Goal_phase.Kind.t -> Patchbay_signal.goal_phase =
   function
@@ -459,10 +523,11 @@ let signal_goal_phase : Goal_phase.Kind.t -> Patchbay_signal.goal_phase =
   | Goal_phase.Kind.Paused -> Patchbay_signal.Goal_paused
   | Goal_phase.Kind.Blocked -> Patchbay_signal.Goal_blocked
 
-let make_eval_gate ~(rosters : Patchbay_engine.group_roster list)
-    ~(goals : Goal_store.goal StringMap.t) ~(approvals_clear : bool) :
+let make_eval_gate ~require_roster ~(rosters : Patchbay_engine.group_roster list)
+    ~goals ~approvals_clear :
     Patchbay_signal.gate_condition -> bool =
   let group_has_idle gid =
+    require_roster gid;
     match
       List.find_opt
         (fun (r : Patchbay_engine.group_roster) ->
@@ -481,21 +546,21 @@ let make_eval_gate ~(rosters : Patchbay_engine.group_roster list)
   let rec eval = function
     | Patchbay_signal.Gate_const b -> b
     | Patchbay_signal.Gate_goal_phase_is { goal_id; phase } -> (
-        match StringMap.find_opt goal_id goals with
+        match StringMap.find_opt goal_id (require_routing_input goals) with
         | None -> false
         | Some (goal : Goal_store.goal) ->
             Patchbay_signal.equal_goal_phase phase
               (signal_goal_phase (Goal_phase.kind goal.phase)))
     | Patchbay_signal.Gate_group_has_idle gid -> group_has_idle gid
-    | Patchbay_signal.Gate_approval_clear -> approvals_clear
+    | Patchbay_signal.Gate_approval_clear -> require_routing_input approvals_clear
     | Patchbay_signal.Gate_all conds -> List.for_all eval conds
     | Patchbay_signal.Gate_not inner -> not (eval inner)
   in
   eval
 
-let make_owner_of_subject ~(task_owners : string StringMap.t) :
+let make_owner_of_subject ~task_owners :
     subject_key:string -> string option =
-  fun ~subject_key -> StringMap.find_opt subject_key task_owners
+  fun ~subject_key -> StringMap.find_opt subject_key (require_routing_input task_owners)
 
 (* ------------------------------------------------------------------------- *)
 (* Effect executors (run strictly outside the durable state lock)            *)
@@ -507,7 +572,7 @@ let make_owner_of_subject ~(task_owners : string StringMap.t) :
 let broadcast_patchbay_updated ~effect_count:_ =
   Workspace_dataset_event.announce Workspace_dataset_event.Patchbay
 
-let build_wake_payload_parts ~keeper_name ~title ~message =
+let build_wake_payload_parts ~keeper_name ~receipt ~title ~message =
   let base_payload =
     `Assoc
       [ ("kind", `String Schedule_supported_kinds.keeper_wake)
@@ -516,6 +581,7 @@ let build_wake_payload_parts ~keeper_name ~title ~message =
             [ ("keeper_name", `String keeper_name)
             ; ("title", `String title)
             ; ("message", `String message)
+            ; ("patchbay", Patchbay_engine.wake_receipt_to_yojson receipt)
             ] )
       ]
   in
@@ -618,7 +684,6 @@ let keeper_note ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject ~actor =
           work = named_goal ~refs ~subject;
           change = "had its criterion reviewed" ^ by;
         }
-  | Patchbay_signal.Turn_opened -> seen (subject ^ " started a turn")
   | Patchbay_signal.Turn_closed -> seen (subject ^ " finished a turn")
   | Patchbay_signal.Tool_called { tool_name } ->
       seen (Printf.sprintf "A %s call%s started" tool_name by)
@@ -626,10 +691,6 @@ let keeper_note ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject ~actor =
       seen (Printf.sprintf "A %s call%s succeeded" tool_name by)
   | Patchbay_signal.Tool_failed { tool_name } ->
       seen (Printf.sprintf "A %s call%s failed" tool_name by)
-  | Patchbay_signal.Artifact_published ->
-      seen
-        (Printf.sprintf "An artifact was published for %s%s"
-           (named_work ~refs ~subject) by)
   | Patchbay_signal.Addon_output_committed { output_id } ->
       seen (Printf.sprintf "Add-on output %s was updated" output_id)
   | Patchbay_signal.Addon_action_completed { action_id } ->
@@ -644,9 +705,6 @@ let keeper_note ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject ~actor =
       seen
         (Printf.sprintf "Everything %s was waiting for has arrived"
            (named_work ~refs ~subject))
-  | Patchbay_signal.Quorum_settled ->
-      seen
-        (Printf.sprintf "A quorum on %s was reached" (named_work ~refs ~subject))
 
 let keeper_note_title = function
   | Work_changed { work; change = _ } -> work
@@ -660,10 +718,9 @@ let envelope_note (envelope : Patchbay_signal.trigger_envelope) =
   keeper_note ~fact:envelope.fact ~refs:envelope.refs
     ~subject:envelope.subject_key ~actor:envelope.actor
 
-let build_wake_payload ~keeper_name
-    ~(envelope : Patchbay_signal.trigger_envelope) =
-  let note = envelope_note envelope in
-  build_wake_payload_parts ~keeper_name ~title:(keeper_note_title note)
+let build_wake_payload ~keeper_name (receipt : Patchbay_engine.wake_receipt) =
+  let note = envelope_note receipt.event in
+  build_wake_payload_parts ~keeper_name ~receipt ~title:(keeper_note_title note)
     ~message:(keeper_note_sentence note)
 
 (* One schedule per (Keeper, patch, cable, event, due second): the same wake
@@ -685,12 +742,10 @@ let wake_requester_id ~patch_id ~cable_id =
   "patchbay:" ^ patch_id ^ "/" ^ cable_id
 
 let enqueue_keeper_wake ~(config : Workspace.config) ~now ~due_at ~keeper_name
-    ~patch_id ~cable_id ~(envelope : Patchbay_signal.trigger_envelope) =
-  match build_wake_payload ~keeper_name ~envelope with
-  | Error detail ->
-      Log.Keeper.warn
-        "patchbay_runtime: invalid wake payload keeper=%s patch=%s cable=%s: %s"
-        keeper_name patch_id cable_id detail
+    (receipt : Patchbay_engine.wake_receipt) =
+  let { Patchbay_engine.ref_patch_id = patch_id; ref_cable_id = cable_id } = receipt.primary in
+  match build_wake_payload ~keeper_name receipt with
+  | Error detail -> Error detail
   | Ok payload -> (
       let actor : Schedule_domain.actor =
         {
@@ -701,7 +756,7 @@ let enqueue_keeper_wake ~(config : Workspace.config) ~now ~due_at ~keeper_name
       in
       let schedule_id =
         schedule_id_for_wake ~keeper_name ~patch_id ~cable_id
-          ~event_id:envelope.event_id ~due_at
+          ~event_id:receipt.event.event_id ~due_at
       in
       let runner_tick_sec =
         Env_config_runtime_services.ScheduleRunner.interval_sec
@@ -715,52 +770,57 @@ let enqueue_keeper_wake ~(config : Workspace.config) ~now ~due_at ~keeper_name
       match
         Keeper_schedule_creation_admission.run config ~keeper_name create_fn
       with
-      | Ok (_ : Schedule_domain.schedule_request) -> ()
-      | Error ((Schedule_service.Store_error store_err) as err) -> (
-          match store_err with
-          | Schedule_store.Schedule_already_exists -> ()
-          | Schedule_store.Schedule_not_found
-          | Schedule_store.Not_schedule_owner _
-          | Schedule_store.Invalid_initial_status _
-          | Schedule_store.Transition_refused _
-          | Schedule_store.Changed_due_already_past _
-          | Schedule_store.Interval_below_runner_tick _
-          | Schedule_store.Expiry_before_reachable_due _
-          | Schedule_store.Running_wake_absent _
-          | Schedule_store.Running_wake_settled _
-          | Schedule_store.Schedule_not_due_candidate
-          | Schedule_store.Running_attempt_superseded _
-          | Schedule_store.Running_attempt_unavailable _
-          | Schedule_store.Stale_instance _
-          | Schedule_store.Queued_wake_withdrawal_failed _
-          | Schedule_store.Persistence_failed _
-          | Schedule_store.Primary_ledger_unavailable _
-          | Schedule_store.Corrupt_ledger _ ->
-              Log.Keeper.warn
-                "patchbay_runtime: wake schedule failed keeper=%s patch=%s \
-                 cable=%s schedule_id=%s: %s"
-                keeper_name patch_id cable_id schedule_id
-                (Schedule_service.service_error_to_string err))
-      | Error
-          (( Schedule_service.Invalid_request _
-           | Schedule_service.Creation_rejected _
-           | Schedule_service.Due_already_past _ ) as err) ->
-          Log.Keeper.warn
-            "patchbay_runtime: wake schedule failed keeper=%s patch=%s \
-             cable=%s schedule_id=%s: %s"
-            keeper_name patch_id cable_id schedule_id
-            (Schedule_service.service_error_to_string err))
+      | Ok (_ : Schedule_domain.schedule_request) -> Ok ()
+      | Error creation_error ->
+          (* The receiver may already have committed this request before the
+             engine lost its acknowledgement. Admission can subsequently change. *)
+          let refused () = Error (Schedule_service.service_error_to_string creation_error) in
+          (match Schedule_store.read_state_observed config with
+           | Ok (state, Schedule_store.Primary_ledger) ->
+               let open Result.Syntax in
+               let* expected = Schedule_domain.payload_of_yojson payload in
+               (match Schedule_store.find_schedule state ~schedule_id with
+                | Some row when row.requested_by = actor && Float.equal row.due_at due_at
+                    && String.equal (Schedule_domain.payload_digest row.payload)
+                         (Schedule_domain.payload_digest expected) ->
+                    Ok ()
+                | Some _ -> Error ("another schedule occupies " ^ schedule_id)
+                | None -> refused ())
+           | Ok (_, (Schedule_store.Uninitialized | Schedule_store.Recovery_mirror _)) ->
+               refused ()
+           | Error detail -> Error (Schedule_store.read_error_to_string detail)))
 
-let carry_entry_matches ~cable_id ~event_id entry =
-  match json_assoc_opt entry with
+type carried_cable =
+  | Patch_cable of Patchbay_engine.cable_ref
+  | Unscoped_cable of string
+
+type carry_key = { carried_cable : carried_cable; carried_event_id : string }
+
+let carry_key_of_receipt (receipt : Patchbay_engine.wake_receipt) =
+  { carried_cable = Patch_cable receipt.primary; carried_event_id = receipt.event.event_id }
+
+(* Cable IDs are local to a patch. Entries recorded before cables carried
+   their patch IDs can still be consumed by the turn that actually read them. *)
+let carry_entry_key entry =
+  let ( let* ) = Option.bind in
+  let* fields = json_assoc_opt entry in
+  let text name = Option.bind (List.assoc_opt name fields) json_string_opt in
+  let* cable_id = text "cable_id" in
+  let* carried_event_id = text "event_id" in
+  let key carried_cable = Some { carried_cable; carried_event_id } in
+  match List.assoc_opt "cables" fields with
+  | None -> key (Unscoped_cable cable_id)
+  | Some cables ->
+      (match Patchbay_engine.wake_cables_of_yojson ~ctx:"carry" cables with
+       | Ok (primary, _) when String.equal primary.ref_cable_id cable_id -> key (Patch_cable primary)
+       | Ok _ | Error _ -> None)
+
+let carry_entry_matches key entry =
+  match carry_entry_key entry with
+  | Some stored ->
+      String.equal key.carried_event_id stored.carried_event_id
+      && key.carried_cable = stored.carried_cable
   | None -> false
-  | Some fields -> (
-      match
-        ( Option.bind (List.assoc_opt "cable_id" fields) json_string_opt
-        , Option.bind (List.assoc_opt "event_id" fields) json_string_opt )
-      with
-      | Some c, Some e -> String.equal c cable_id && String.equal e event_id
-      | Some _, None | None, Some _ | None, None -> false)
 
 (* A Keeper nothing was carried to yet has no file, which is an empty list.
    Anything else must be the object [save_carry_items] writes. *)
@@ -795,8 +855,11 @@ let save_carry_items ~path ~keeper_name items =
   Fs_compat.save_file_atomic_strict path
     (Yojson.Safe.pretty_to_string doc ^ "\n")
 
-let persist_carry_receipt ~config_root ~now ~keeper_name ~cable_id
-    ~(envelope : Patchbay_signal.trigger_envelope) : (unit, string) result =
+let persist_carry_receipt ~config_root ~now ~keeper_name
+    (receipt : Patchbay_engine.wake_receipt) : (unit, string) result =
+  let cable_id = receipt.primary.ref_cable_id in
+  let envelope = receipt.event in
+  let key = carry_key_of_receipt receipt in
   match carry_file_path ~config_root ~keeper_name with
   | Error _ as err -> err
   | Ok path ->
@@ -804,15 +867,11 @@ let persist_carry_receipt ~config_root ~now ~keeper_name ~cable_id
           match read_carry_items ~path with
           | Error _ as err -> err
           | Ok existing ->
-              if
-                List.exists
-                  (carry_entry_matches ~cable_id ~event_id:envelope.event_id)
-                  existing
-              then Ok ()
-              else
                 let entry : Yojson.Safe.t =
                   `Assoc
                     [ ("cable_id", `String cable_id)
+                    ; ("cables", Patchbay_engine.wake_cables_to_yojson receipt)
+                    ; ("causes", Patchbay_engine.causal_roots_to_yojson (Patchbay_engine.admitted_causes ~keeper_name ~active:false receipt))
                     ; ("event_id", `String envelope.event_id)
                     ; ( "source"
                       , `String
@@ -833,7 +892,14 @@ let persist_carry_receipt ~config_root ~now ~keeper_name ~cable_id
                       , if Float.is_finite now then `Float now else `Null )
                     ]
                 in
-                save_carry_items ~path ~keeper_name (existing @ [ entry ]))
+                match List.find_opt (carry_entry_matches key) existing with
+                | None -> save_carry_items ~path ~keeper_name (existing @ [ entry ])
+                | Some prior ->
+                    (match json_assoc_opt prior, json_assoc_opt entry with
+                     | Some stored, Some expected when List.for_all (fun (field, value) ->
+                           String.equal field "recorded_at" || List.assoc_opt field stored = Some value) expected -> Ok ()
+                     | Some _, Some _ | None, _ | _, None ->
+                         Error ("the stored carry receipt has different contents: " ^ envelope.event_id)))
 
 let carry_field_string entry name =
   match json_assoc_opt entry with
@@ -882,24 +948,149 @@ let carry_refs entry =
           let read = List.filter_map carry_ref refs in
           if List.compare_lengths read refs = 0 then Some read else None)
 
-type carry_key = { carried_cable_id : string; carried_event_id : string }
-
-let equal_carry_key a b =
-  String.equal a.carried_cable_id b.carried_cable_id
-  && String.equal a.carried_event_id b.carried_event_id
-
 (* What the patchbay saw of one Keeper turn's start: the turn's ref and the
    receipts its first request names, none when nothing was pending. *)
-type started_turn = { turn : Ids.Turn_ref.t; carried : carry_key list }
+type tool_source_route =
+  | Admit_tool_source of Patchbay_signal.trigger_envelope
+  | Admit_code_tool_source of { turn_ref : string; event : Patchbay_signal.trigger_envelope }
+  | Tool_source_awaiting_evidence
+type tool_source_observer = observed_at:float -> Patchbay_signal.trigger_envelope -> tool_source_route
 
-let carry_entry_key entry =
-  match
-    ( carry_field_string entry "cable_id"
-    , carry_field_string entry "event_id" )
-  with
-  | Some cable_id, Some event_id ->
-      Some { carried_cable_id = cable_id; carried_event_id = event_id }
-  | Some _, None | None, Some _ | None, None -> None
+type started_turn = {
+  turn : Ids.Turn_ref.t;
+  admitted_group : Patchbay_first_class.slug option;
+  carried : Yojson.Safe.t list;
+  admitted : Patchbay_signal.causal_root list;
+  active_cable : bool;
+  tool_source_observer : tool_source_observer option Atomic.t;
+  task_barrier : int option Atomic.t;
+  board_barrier : Board_work_ref.t list Atomic.t;
+  measurement_barrier : Patchbay_causes.Measurement.t list Atomic.t;
+  committed : Patchbay_signal.causal_root list Atomic.t;
+}
+
+type turn_scope = {
+  name : string;
+  before_prompt : Patchbay_signal.causal_root list;
+  profile_group_on_entry : Patchbay_first_class.slug option Atomic.t;
+  current : started_turn option Atomic.t;
+}
+let turn_scope_key : turn_scope Eio.Fiber.key = Eio.Fiber.create_key ()
+
+let with_invocation_roots ~keeper_name before_prompt f =
+  let scope = { name = keeper_name; before_prompt; profile_group_on_entry = Atomic.make None; current = Atomic.make None } in
+  Eio.Fiber.with_binding turn_scope_key scope (fun () ->
+    Fun.protect ~finally:(fun () -> Atomic.set scope.current None) f)
+
+let with_turn_causality ~keeper_name f = with_invocation_roots ~keeper_name [] f
+
+let scope_for keeper_name =
+  match (try Eio.Fiber.get turn_scope_key with Effect.Unhandled _ -> None) with
+  | Some scope when String.equal scope.name keeper_name -> Some scope
+  | Some _ | None -> None
+
+let profile_group_slug group =
+  Option.bind group (fun raw -> Result.to_option (Patchbay_first_class.validate_slug raw))
+
+let note_turn_profile_group ~keeper_name group =
+  Option.iter (fun scope -> Atomic.set scope.profile_group_on_entry (profile_group_slug group)) (scope_for keeper_name)
+
+let invocation_group keeper_name =
+  Option.bind (scope_for keeper_name) (fun scope -> Atomic.get scope.profile_group_on_entry)
+
+let set_tool_source_observer started f = Atomic.set started.tool_source_observer (Some f)
+
+let required_measurement_work started = Atomic.get started.measurement_barrier
+let required_board_work started = Atomic.get started.board_barrier
+let required_task_revision started = Atomic.get started.task_barrier
+let started_by_active_cable started = started.active_cable
+let turn_has_committed_progress started = Atomic.get started.committed <> []
+
+let record_turn_progress started ~event_id ~revision_digest =
+  let root = { Patchbay_signal.root_event_id = event_id; revision_digest; visits = [] } in
+  let rec add () =
+    let prev = Atomic.get started.committed in
+    if not (List.mem root prev)
+       && not (Atomic.compare_and_set started.committed prev (root :: prev))
+    then add () in
+  add ()
+
+let record_committed_progress ~keeper_name ~event_id ~revision_digest =
+  Option.iter (fun started -> record_turn_progress started ~event_id ~revision_digest)
+    (Option.bind (scope_for keeper_name) (fun scope -> Atomic.get scope.current))
+
+let turn_roots started =
+  List.sort_uniq Stdlib.compare (started.admitted @ Atomic.get started.committed)
+
+let capture_measurement_turn ~keeper =
+  Option.bind (scope_for keeper) (fun scope ->
+    Option.map (fun started ->
+      { Goal_event_row.keeper; turn = started.turn; prior_roots = turn_roots started })
+      (Atomic.get scope.current))
+
+let observe_measurement_work notice =
+  let w = match notice with
+    | Goal_measurement.Preparing w | Committed w | Uncommitted w -> w in
+  Option.iter (fun started ->
+    if Ids.Turn_ref.equal w.turn started.turn then begin
+      (match notice with
+       | Committed _ -> record_turn_progress started ~event_id:w.measurement_id ~revision_digest:w.revision
+       | Preparing _ | Uncommitted _ -> ());
+      let rec update () =
+        let before = Atomic.get started.measurement_barrier in
+        let after = match notice with
+          | Preparing _ -> List.sort_uniq Stdlib.compare (w :: before)
+          | Committed _ | Uncommitted _ -> List.filter ((<>) w) before in
+        if before <> after && not (Atomic.compare_and_set started.measurement_barrier before after) then update () in
+      update ()
+    end) (Option.bind (scope_for w.keeper) (fun scope -> Atomic.get scope.current))
+
+let capture_board_work ~author ~content =
+  Option.bind (scope_for author) (fun scope ->
+    Option.map (fun started ->
+      let json = `List (List.map (fun item -> `String item) content) in
+      let content_revision = Agent_core_sha256.(digest_string (Yojson.Safe.to_string json) |> to_hex) in
+      { Board_types.producer = author; source_turn = started.turn; content_revision
+      ; prior_roots = turn_roots started }) (Atomic.get scope.current))
+
+let note_board_resolution (witness : Board_work_ref.t) resolution =
+  Option.iter (fun started ->
+    if Ids.Turn_ref.equal witness.turn started.turn then begin
+      let rec change () =
+        let before = Atomic.get started.board_barrier in
+        let after = match resolution with
+          | Masc_board_handlers.Board_work.Awaiting_confirmation -> List.sort_uniq Stdlib.compare (witness :: before)
+          | Confirmed | Rejected -> List.filter ((<>) witness) before in
+        if after <> before && not (Atomic.compare_and_set started.board_barrier before after) then change () in
+      (match resolution with
+       | Confirmed -> record_turn_progress started ~event_id:(Board_work_ref.event_id witness) ~revision_digest:witness.revision
+       | Awaiting_confirmation | Rejected -> ());
+      change ()
+    end) (Option.bind (scope_for witness.producer) (fun scope -> Atomic.get scope.current))
+
+let observe_board_creation row =
+  Option.iter (fun witness -> note_board_resolution witness Masc_board_handlers.Board_work.Confirmed)
+    (Masc_board_handlers.Board_work.reference row)
+
+let actor_roots actor =
+  match Option.bind actor scope_for with
+  | Some scope -> Option.fold ~none:[] ~some:turn_roots (Atomic.get scope.current)
+  | None -> []
+
+let admitted_source ~keeper_name (selection : Keeper_event_queue_state.pending_selection) =
+  let source = selection.source in
+  match Keeper_event_queue.scheduled_wake source with
+  | Some { patchbay = Some receipt; occurrence_id; _ }
+      when String.equal source.post_id occurrence_id ->
+      true, Patchbay_engine.admitted_causes ~keeper_name ~active:true receipt
+  | Some _ | None ->
+      false, [ { Patchbay_signal.root_event_id = Keeper_reaction_ledger.stimulus_id_of_event_queue source;
+                 revision_digest = Keeper_event_queue_state.source_snapshot_ref source; visits = [] } ]
+
+let with_selected_turn_causality ~keeper_name selections f =
+  let roots = selections |> List.concat_map (fun selection -> snd (admitted_source ~keeper_name selection))
+      |> List.sort_uniq Stdlib.compare in
+  with_invocation_roots ~keeper_name roots f
 
 (* One pending receipt as the Keeper reads it: the sentence its event's wake
    would send. Two receipts can read the same, so the carry section is sent
@@ -914,12 +1105,12 @@ let carry_line entry =
       carry_refs entry,
       carry_field_string entry "subject_key" )
   with
-  | Some key, Some fact, Some refs, Some subject ->
+  | Some _, Some fact, Some refs, Some subject ->
       let note =
         keeper_note ~fact ~refs ~subject
           ~actor:(carry_field_string entry "actor")
       in
-      Some (key, "- " ^ keeper_note_sentence note)
+      Some (entry, "- " ^ keeper_note_sentence note)
   | (Some _ | None), (Some _ | None), (Some _ | None), (Some _ | None) -> None
 
 (* The Keeper's pending receipts with their lines, in recorded order.
@@ -956,7 +1147,7 @@ let pending_carry ~(config : Workspace.config) ~keeper_name =
 
 let carry_block_heading = "--- Since your last turn ---"
 
-let on_keeper_turn_started ~(config : Workspace.config) ~keeper_name ~turn =
+let on_keeper_turn_started_with_sources ~(config : Workspace.config) ~keeper_name ~turn selections =
   let lines =
     Cancel_safe.protect
       ~on_exn:(fun exn ->
@@ -965,12 +1156,18 @@ let on_keeper_turn_started ~(config : Workspace.config) ~keeper_name ~turn =
         [])
       (fun () -> pending_carry ~config ~keeper_name)
   in
-  match lines with
-  | [] -> ({ turn; carried = [] }, None)
-  | _ :: _ ->
-      ( { turn; carried = List.map fst lines },
-        Some
-          (String.concat "\n" (carry_block_heading :: List.map snd lines)) )
+  let inputs = List.map (admitted_source ~keeper_name) selections in
+  let admitted = inputs |> List.concat_map snd |> List.sort_uniq Stdlib.compare in
+  let active_cable = List.exists fst inputs in
+  let started = { turn; admitted_group = invocation_group keeper_name; carried = List.map fst lines; admitted; active_cable; task_barrier = Atomic.make None; measurement_barrier = Atomic.make []; board_barrier = Atomic.make []; tool_source_observer = Atomic.make None; committed = Atomic.make [] } in
+  Option.iter (fun scope -> Atomic.set scope.current (Some started)) (scope_for keeper_name);
+  let block = match lines with
+    | [] -> None
+    | _ :: _ -> Some (String.concat "\n" (carry_block_heading :: List.map snd lines)) in
+  started, block
+
+let on_keeper_turn_started ~config ~keeper_name ~turn =
+  on_keeper_turn_started_with_sources ~config ~keeper_name ~turn []
 
 (* Only a turn that did its work consumes what it carried. A rested, deferred,
    failed or cancelled turn, and a turn with no outcome, hand the receipts to
@@ -986,8 +1183,8 @@ let carry_consumed_by
       | Keeper_transition_audit.Turn_cancelled )
   | None -> false
 
-(* Marks the receipts [carried] names consumed at [now]. Receipts recorded
-   after the turn's request was built are not in [carried] and stay pending. *)
+(* Consume the exact rows shown in this turn. A later delivery or an unreadable
+   row with the same identity was not part of its request. *)
 let settle_carry ~(config : Workspace.config) ~keeper_name ~outcome ~carried
     ~now =
   match (carried, carry_consumed_by outcome) with
@@ -1006,10 +1203,7 @@ let settle_carry ~(config : Workspace.config) ~keeper_name ~outcome ~carried
               | Ok items ->
                   let consumes entry =
                     (not (carry_field_present entry "consumed_at"))
-                    &&
-                    match carry_entry_key entry with
-                    | Some key -> List.exists (equal_carry_key key) carried
-                    | None -> false
+                    && List.mem entry carried
                   in
                   if List.exists consumes items then
                     save_carry_items ~path ~keeper_name
@@ -1021,83 +1215,7 @@ let settle_carry ~(config : Workspace.config) ~keeper_name ~outcome ~carried
                          items)
                   else Ok ()))
 
-let trigger_addon_refresh ~(config : Workspace.config) ~run_id ~installation_id
-    ~cable_id =
-  try
-    match
-      Lane_addon_runtime.dispatch ~caller:"patchbay_runtime"
-        ~access:Lane_addon_sources.Operator_configuration ~config
-        ~operation:Lane_addon_runtime.Inspect (`Assoc [])
-    with
-    | Error err ->
-        Log.Keeper.info
-          "patchbay_runtime: addon refresh inspect skipped cable=%s %s/%s: %s"
-          cable_id run_id installation_id
-          (Lane_addon_runtime.error_to_string err)
-    | Ok snap_json -> (
-        match
-          Patchbay_addon_chain.resolve_live_instances ~run_id ~installation_id
-            snap_json
-        with
-        | Error detail ->
-            Log.Keeper.warn
-              "patchbay_runtime: addon refresh inspect unreadable cable=%s \
-               %s/%s: %s"
-              cable_id run_id installation_id detail
-        | Ok [] ->
-            Log.Keeper.info
-              "patchbay_runtime: addon refresh target not live cable=%s %s/%s"
-              cable_id run_id installation_id;
-            Lane_addon_runtime.notify_activity ~config
-              ~activity:Lane_addon_sources.Tool_completed
-        | Ok ids ->
-            List.iter
-              (fun instance_id ->
-                match
-                  Lane_addon_runtime.dispatch ~caller:"patchbay_runtime"
-                    ~access:Lane_addon_sources.Operator_configuration ~config
-                    ~operation:Lane_addon_runtime.Observe
-                    (`Assoc [ ("instance_id", `String instance_id) ])
-                with
-                | Ok _ -> ()
-                | Error err ->
-                    Log.Keeper.warn
-                      "patchbay_runtime: addon refresh observe failed cable=%s \
-                       instance=%s: %s"
-                      cable_id instance_id
-                      (Lane_addon_runtime.error_to_string err))
-              ids)
-  with
-  | Eio.Cancel.Cancelled _ as exn -> raise exn
-  | exn ->
-      Log.Keeper.warn
-        "patchbay_runtime: addon refresh raised cable=%s %s/%s: %s" cable_id
-        run_id installation_id (Printexc.to_string exn)
-
-let execute_effect ~(config : Workspace.config) ~config_root ~now
-    ~(emit : Patchbay_addon_host.emit)
-    (effect_ : Patchbay_engine.dispatched_effect) =
-  match effect_ with
-  | Patchbay_engine.Wake_keeper
-      { keeper_name; wake; envelope; patch_id; cable_id } -> (
-      match wake with
-      | Patchbay_first_class.Wake_now ->
-          enqueue_keeper_wake ~config ~now ~due_at:now ~keeper_name ~patch_id
-            ~cable_id ~envelope
-      | Patchbay_first_class.Wake_at_tick ->
-          enqueue_keeper_wake ~config ~now
-            ~due_at:(Keeper_keepalive_signal.next_turn_tick ~now ~keeper_name)
-            ~keeper_name ~patch_id ~cable_id ~envelope
-      | Patchbay_first_class.Wake_carry -> (
-          match
-            persist_carry_receipt ~config_root ~now ~keeper_name ~cable_id
-              ~envelope
-          with
-          | Ok () -> ()
-          | Error detail ->
-              Log.Keeper.warn
-                "patchbay_runtime: carry receipt failed keeper=%s cable=%s: %s"
-                keeper_name cable_id detail))
+let log_routing_effect = function
   | Patchbay_engine.Enqueued_group_inbox item ->
       Log.Keeper.debug
         "patchbay_runtime: enqueued group inbox group=%s item=%s cable=%s"
@@ -1116,48 +1234,156 @@ let execute_effect ~(config : Workspace.config) ~config_root ~now
          eligible=%d"
         (Patchbay_first_class.slug_to_string group_id)
         cable_id required eligible
-  | Patchbay_engine.Trigger_addon_refresh
-      { run_id; installation_id; envelope = _; cable_id } ->
-      trigger_addon_refresh ~config ~run_id ~installation_id ~cable_id
-  | Patchbay_engine.Trigger_addon_act
-      { patch_id
-      ; authority = Patchbay_engine.Operator_declared
-      ; run_id
-      ; installation_id
-      ; action_id
-      ; subject_key
-      ; revision_digest
-      ; request_id
-      ; envelope
-      ; cable_id
-      } ->
-      Patchbay_addon_host.dispatch_act ~config ~emit
-        { Patchbay_addon_driver.request_id
-        ; patch_id
-        ; cable_id
-        ; run_id
-        ; installation_id
-        ; action_id
-        ; subject_key
-        ; input_revision_digest = revision_digest
-        ; source_event_id = envelope.event_id
-        ; refs = envelope.refs
-        }
-  | Patchbay_engine.Trigger_fusion_deliberate
-      { patch_id
-      ; authority = Patchbay_engine.Operator_declared
-      ; preset
-      ; subject_key
-      ; revision_digest
-      ; envelope = _
-      ; cable_id
-      } ->
-      Log.Keeper.info
-        "patchbay_runtime: operator-declared fusion deliberate recorded \
-         patch=%s cable=%s preset=%s subject=%s digest=%s"
-        patch_id cable_id
-        (Patchbay_first_class.slug_to_string preset)
-        subject_key revision_digest
+  | Patchbay_engine.Wake_keeper _ | Trigger_addon_refresh _ | Trigger_addon_act _
+  | Trigger_fusion_deliberate _ -> ()
+
+let due_for ~now (wake : Patchbay_engine.keeper_wake) =
+  match wake.wake with
+  | Patchbay_first_class.Wake_now -> Some now
+  | Wake_at_tick -> Some (Keeper_keepalive_signal.next_turn_tick ~now ~keeper_name:wake.keeper_name)
+  | Wake_carry -> None
+
+(* Each transition rereads the current state under its lock. Other cables can
+   route while an external receiver is taking custody of this delivery. *)
+let change_delivery ~config_root f =
+  let open Result.Syntax in
+  with_state_lock ~config_root (fun () ->
+      let* state = load_state_unlocked ~config_root in
+      let next, value = f state in
+      if next == state then Ok value else
+      let+ () = save_state_unlocked ~config_root (Patchbay_engine.state_to_yojson next) in value)
+
+let delivery_target_label (target : Patchbay_engine.delivery_target) =
+  match target with
+  | Patchbay_engine.Keeper { name; _ } -> "keeper " ^ name
+  | Patchbay_engine.Addon_refresh { run_id; installation_id } ->
+      Printf.sprintf "add-on %s/%s refresh" run_id installation_id
+  | Patchbay_engine.Addon_observation { run_id; installation_id; instance_id } ->
+      Printf.sprintf "add-on %s/%s observation on instance %s" run_id installation_id instance_id
+  | Patchbay_engine.Addon_act { run_id; installation_id; action_id; _ } ->
+      Printf.sprintf "add-on %s/%s act %s" run_id installation_id action_id
+  | Patchbay_engine.Fusion { preset; _ } -> "fusion " ^ Patchbay_first_class.slug_to_string preset
+
+(* A row that turns refused or unknown is logged when it turns. A retry pass
+   that finds the same answer writes nothing and logs nothing. *)
+let set_delivery ~config_root id status =
+  let open Result.Syntax in
+  let+ turned =
+    change_delivery ~config_root (fun st ->
+        match Patchbay_engine.find_delivery st id with
+        | None -> st, None
+        | Some row when Some row.status = status -> st, None
+        | Some row -> Patchbay_engine.settle_delivery st ~id status, Some row)
+  in
+  let warn kind (row : Patchbay_engine.pending_delivery) why =
+    Log.Keeper.warn "patchbay_runtime: delivery %s patch=%s cable=%s target=%s event=%s: %s" kind
+      row.primary.ref_patch_id row.primary.ref_cable_id (delivery_target_label row.target)
+      row.event.event_id why
+  in
+  match turned, status with
+  | Some row, Some (Patchbay_engine.Receiver_refused why) -> warn "refused" row why
+  | Some row, Some (Patchbay_engine.Outcome_unknown why) -> warn "outcome unknown" row why
+  | Some _, (None | Some (Patchbay_engine.Ready | Patchbay_engine.Awaiting_receipt _))
+  | None,
+    ( None
+    | Some
+        ( Patchbay_engine.Ready | Patchbay_engine.Receiver_refused _
+        | Patchbay_engine.Awaiting_receipt _ | Patchbay_engine.Outcome_unknown _ ) ) -> ()
+
+let refresh_instances ~config ~run_id ~installation_id =
+  let open Result.Syntax in
+  let* snap =
+    Lane_addon_runtime.dispatch ~caller:"patchbay_runtime"
+      ~access:Lane_addon_sources.Operator_configuration ~config
+      ~operation:Lane_addon_runtime.Inspect (`Assoc [])
+    |> Result.map_error Lane_addon_runtime.error_to_string
+  in
+  Patchbay_addon_chain.resolve_live_instances ~run_id ~installation_id snap
+
+let receive_fusion ~config ~inputs (item : Patchbay_engine.pending_delivery) ~preset ~revision_digest =
+  let open Result.Syntax in
+  let+ status = Patchbay_fusion_host.offer ~config ~patch_id:item.primary.ref_patch_id
+    ~cable_id:item.primary.ref_cable_id ~preset_slug:(Patchbay_first_class.slug_to_string preset)
+    ~revision_digest ~inputs item.event in
+  match status with
+  | Patchbay_fusion_host.Pending request_id -> Some (Patchbay_engine.Awaiting_receipt request_id)
+  | Patchbay_fusion_host.Terminal _ -> None
+
+(* [ended] names the instances this offer already found ended before their
+   request ran; a refresh asked again does not choose them. Each one found
+   ended joins the list, so the asking stops once no other instance is live. *)
+let rec offer_delivery ~ended ~config ~config_root ~emit id =
+  let open Result.Syntax in
+  let module E = Patchbay_engine in
+  let module O = Lane_addon_observation_request in
+  let* selected = change_delivery ~config_root (fun st ->
+      st, Option.map (fun (item:E.pending_delivery) ->
+        item,E.frozen_inputs_for_event st ~event_id:item.event.event_id) (E.find_delivery st id)) in
+  let finish = set_delivery ~config_root id in
+  let accept = function Ok () -> finish None | Error why -> finish (Some (E.Receiver_refused why)) in
+  match selected with
+  | None -> Ok ()
+  (* A receiver that cannot tell whether it finished will not answer
+     otherwise. The row is the record of that and is not offered again. *)
+  | Some ({ E.status = E.Outcome_unknown _; _ }, _) -> Ok ()
+  | Some (({ E.status = E.Ready | E.Receiver_refused _ | E.Awaiting_receipt _; _ } as item), inputs) ->
+      let patch_id = item.primary.ref_patch_id and cable_id = item.primary.ref_cable_id in
+      match item.target with
+      | E.Keeper { name; wake; also_via; active_via; due_at } ->
+          let receipt = { E.primary = item.primary; also_via; active_via; event = item.event } in
+          (match wake, due_at with
+           | Patchbay_first_class.Wake_carry, None ->
+               accept (persist_carry_receipt ~config_root ~now:item.planned_at ~keeper_name:name receipt)
+           | (Wake_now | Wake_at_tick), Some due_at ->
+               accept (enqueue_keeper_wake ~config ~now:item.planned_at ~due_at ~keeper_name:name receipt)
+           | (Wake_carry | Wake_now | Wake_at_tick), _ -> Error (refused State_malformed "Keeper delivery timing disagrees with its wake"))
+      | E.Addon_refresh { run_id; installation_id } ->
+          (match refresh_instances ~config ~run_id ~installation_id with
+           | Error reason -> accept (Error reason)
+           | Ok live ->
+               (match List.filter (fun instance -> not (List.mem instance ended)) live, ended with
+                | [], [] -> accept (Error "Add-on refresh has no live instance")
+                | [], (_ :: _) ->
+                    accept (Error (Printf.sprintf
+                      "Add-on refresh has no live instance other than %s, which ended before its observation ran"
+                      (String.concat ", " ended)))
+                | (_ :: _ as ids), _ ->
+                    let* rows = change_delivery ~config_root (fun st -> E.bind_refresh_instances st ~id ids) in
+                    offer_deliveries ~ended ~config ~config_root ~emit rows))
+      | E.Addon_observation { instance_id; run_id; installation_id } ->
+          let request_id = "patchbay-observe-" ^ sha256_hex_parts
+            [patch_id; cable_id; item.event.event_id; run_id; installation_id; instance_id] in
+          (match Lane_addon_runtime.offer_named_observation ~config ~instance_id ~request_id with
+           | Error detail -> accept (Error detail)
+           | Ok O.Waiting_for_worker ->
+               finish (Some (E.Awaiting_receipt ("queued named observation " ^ request_id)))
+           | Ok O.Running ->
+               finish (Some (E.Awaiting_receipt ("native observation worker holds " ^ request_id)))
+           | Ok (O.Terminal { O.phase = O.Observed _; _ }) -> finish None
+           | Ok (O.Terminal { O.phase = O.Outcome_unknown { seq; detail }; _ }) ->
+               finish (Some (E.Outcome_unknown
+                 (Printf.sprintf "named observation %s call %d: %s" request_id seq detail)))
+           | Ok (O.Terminal { O.phase = O.Instance_ended; _ }) ->
+               (* The instance ended before the request ran, so no call was
+                  made. The installation's live instances are asked again. *)
+               let* () = change_delivery ~config_root (fun st -> E.reopen_refresh st ~id, ()) in
+               offer_delivery ~ended:(instance_id :: ended) ~config ~config_root ~emit id
+           | Ok (O.Terminal { O.phase = O.Queued | O.Calling _; _ }) ->
+               finish (Some (E.Awaiting_receipt ("named observation " ^ request_id ^ " has not finished"))))
+      | E.Addon_act { authority = E.Operator_declared; run_id; installation_id; action_id; request_id; revision_digest } ->
+          accept (Patchbay_addon_host.accept_act ~config ~emit
+             { Patchbay_addon_driver.patch_id; cable_id; run_id; installation_id; action_id; request_id;
+               subject_key = item.event.subject_key;
+               subject_ref = Patchbay_engine.subject_pointer item.event;
+               input_revision_digest = revision_digest;
+               source_event_id = item.event.event_id; refs = item.event.refs })
+      | E.Fusion { authority = E.Operator_declared; preset; revision_digest } ->
+          (match receive_fusion ~config ~inputs item ~preset ~revision_digest with
+           | Ok status -> finish status | Error reason -> accept (Error reason))
+
+and offer_deliveries ?(ended = []) ~config ~config_root ~emit rows =
+  List.fold_left (fun result (item : Patchbay_engine.pending_delivery) ->
+      Result.bind result (fun () -> offer_delivery ~ended ~config ~config_root ~emit item.id)) (Ok ()) rows
 
 (* ------------------------------------------------------------------------- *)
 (* Public routing entrypoints                                                *)
@@ -1165,36 +1391,35 @@ let execute_effect ~(config : Workspace.config) ~config_root ~now
 
 (* Who owns the routed envelope's subject, for a cable into a group's
    [route_owner] jack. *)
-type subject_owner =
+type subject_owner = Patchbay_engine.source_owner =
   | Owner_in_backlog
       (** The performer the backlog names when routing runs. *)
   | Owner_at_event of string option
       (** The performer the event itself names: a Task move's, as the move
           committed it. [None] when it names none. *)
 
-let rec route_trigger ~(config : Workspace.config) ?now ~subject_owner
+let rec route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false) ?goal_input ?queued_source ?(except_sources=[]) ~subject_owner
     (envelope : Patchbay_signal.trigger_envelope) :
     (Patchbay_engine.dispatched_effect list, emit_error) result =
+  try
   let config_root = config_root_of config in
-  let scan = Patchbay_toml.scan_dir ~config_root in
-  let enabled_patches =
-    List.filter
-      (fun (p : Patchbay_toml.patch_doc) -> p.enabled)
-      scan.active_patches
-  in
-  match enabled_patches with
-  | [] -> Ok []
-  | _ :: _ -> (
+  let open Result.Syntax in
+  let* enabled_patches = readable_patches ~config_root in
+  (* A queued source or Goal checkpoint commits its routing decision even
+     when no cable is installed. A later patch cannot receive a replay. *)
+  match enabled_patches, queued_source with
+  | [], None when not from_goal_ledger -> Ok []
+  | [], _ | _ :: _, _ -> (
       let now = match now with Some t -> t | None -> Time_compat.now () in
       (* Preload all external workspace reads strictly outside the durable
          patchbay-state lock to avoid nested I/O or lock-order inversion. *)
-      let rosters = load_rosters ~base_path:config.base_path ~config_root in
+      let rosters,require_membership,require_roster = preload_routing_rosters ~config ~patches:enabled_patches in
       let needs = preload_needs_of_patches enabled_patches in
       let goals =
-        if needs.needs_goals then preload_goals ~config else StringMap.empty
+        if needs.needs_goals then preload_goals ~config else Ok StringMap.empty
       in
       let approvals_clear =
-        if needs.needs_approvals then preload_approvals_clear ~config else false
+        if needs.needs_approvals then preload_approvals_clear ~config else Ok false
       in
       let owner_of_subject =
         match subject_owner with
@@ -1206,53 +1431,254 @@ let rec route_trigger ~(config : Workspace.config) ?now ~subject_owner
             make_owner_of_subject
               ~task_owners:
                 (if needs.needs_tasks then preload_task_owners ~config
-                 else StringMap.empty)
+                 else Ok StringMap.empty)
       in
-      let eval_gate = make_eval_gate ~rosters ~goals ~approvals_clear in
+      let eval_gate = make_eval_gate ~require_roster ~rosters ~goals ~approvals_clear in
+      let module E = Patchbay_engine in
       let step_res =
+        let open Result.Syntax in
         with_state_lock ~config_root (fun () ->
-            match load_state_unlocked ~config_root with
-            | Error _ as err -> err
-            | Ok prev_state ->
-                let prev_wire =
-                  Yojson.Safe.to_string
-                    (Patchbay_engine.state_to_yojson prev_state)
-                in
-                let next_state, effects =
-                  Patchbay_engine.step_trigger ~patches:enabled_patches
-                    ~eval_gate ~rosters ~owner_of_subject ~now_unix:now
-                    prev_state envelope
-                in
-                let next_json = Patchbay_engine.state_to_yojson next_state in
-                let changed =
-                  not
-                    (String.equal prev_wire (Yojson.Safe.to_string next_json))
-                in
-                if changed then
-                  Result.map
-                    (fun () -> (effects, true))
-                    (save_state_unlocked ~config_root next_json)
-                else Ok (effects, false))
+            let* prior = load_state_unlocked ~config_root in
+            let loaded = prior in
+            let* prior = match goal_input with
+              | None -> Ok prior
+              | Some input -> E.retain_goal_input prior ~event:envelope input
+                  |> Result.map_error (refused State_malformed) in
+            let pending = match queued_source with
+              | None -> Some prior
+              | Some sequence -> E.take_source ~except:except_sources prior sequence in
+            match pending, (if from_goal_ledger then E.goal_replay prior envelope else E.New_event) with
+            | _, E.Identity_conflict ->
+                Error (refused State_malformed ("a different Goal event holds ID " ^ envelope.event_id))
+            | _, E.Already_routed ->
+                if prior == loaded then Ok ([], [], false)
+                else let+ () = save_state_unlocked ~config_root (E.state_to_yojson prior) in [],[],true
+            | None, E.New_event -> Ok ([], [], false)
+            | Some input, E.New_event ->
+                let* routed, effects =
+                  try Ok (E.step_trigger ~require_membership ~require_roster ~patches:enabled_patches ~eval_gate ~rosters
+                      ~owner_of_subject ~now_unix:now input envelope)
+                  with Routing_input_unavailable detail -> Error (refused Routing_inputs_unavailable detail) in
+                (* A Join can close on any producer. Commit the actual recipients
+                   in the same state change that consumes its slots. *)
+                let next, deliveries = E.stage_deliveries
+                    ?goal_event:(if from_goal_ledger then Some envelope else None)
+                    ~now ~due_for:(due_for ~now) routed effects in
+                let json = E.state_to_yojson next in
+                if json = E.state_to_yojson loaded then Ok (effects, deliveries, false)
+                else let+ () = save_state_unlocked ~config_root json in effects, deliveries, true)
       in
-      match step_res with
-      | Error _ as err -> err
-      | Ok (effects, changed) ->
-          List.iter
-            (execute_effect ~config ~config_root ~now
-               ~emit:(emit_for_addon_host ~config))
-            effects;
-          if changed || effects <> [] then
-            broadcast_patchbay_updated ~effect_count:(List.length effects);
-          Ok effects)
+      let open Result.Syntax in
+      let* effects, deliveries, changed = step_res in
+      let emit = emit_for_addon_host ~config in
+      let* () = offer_deliveries ~config ~config_root ~emit deliveries in
+      List.iter log_routing_effect effects;
+      if enabled_patches <> [] && (changed || effects <> []) then
+        broadcast_patchbay_updated ~effect_count:(List.length effects);
+      Ok effects)
+  with Routing_input_unavailable detail -> Error (refused Routing_inputs_unavailable detail)
 
 (* What an add-on act publishes when it completes. It starts a routing pass of
    its own, taken after the pass that dispatched the act has released the
    state lock. *)
 and emit_for_addon_host ~config envelope =
-  Result.fold
-    ~ok:(fun (_ : Patchbay_engine.dispatched_effect list) -> Ok ())
-    ~error:(fun error -> Error (emit_error_to_string error))
-    (route_trigger ~config ~subject_owner:Owner_in_backlog envelope)
+  match route_trigger ~config ~subject_owner:Owner_in_backlog envelope with
+  | Ok _ -> Ok ()
+  | Error error when equal_emit_refusal error.refusal Routing_inputs_unavailable ->
+      (* The engine takes custody of the source before the native producer
+         releases its receipt. *)
+      let now = Time_compat.now () in
+      change_delivery ~config_root:(config_root_of config) (fun state ->
+        Patchbay_engine.enqueue_source state ~now ~owner:Owner_in_backlog envelope, ())
+      |> Result.map_error emit_error_to_string
+  | Error error -> Error (emit_error_to_string error)
+
+let task_envelope (row : Patchbay_task_input.committed) =
+  let i = row.input in
+  let move = Patchbay_producer.task_move_of_action (Patchbay_task_input.action i.work) in
+  let event = Patchbay_producer.envelope (Task_moved
+      { event_id=i.event_id; task_id=i.task_id; move; goal_ids=i.goal_ids;
+        revision_digest=i.revision_digest; actor=i.actor }) in
+  let causes = if row.changed then
+    List.sort_uniq Stdlib.compare ({ Patchbay_signal.root_event_id=i.event_id;
+       revision_digest=i.revision_digest; visits=[] } :: i.causes) else i.causes in
+  { event with causes }
+
+let receive_committed_task ~config row =
+  let config_root = config_root_of config in
+  let event = task_envelope row in
+  change_delivery ~config_root (fun st ->
+    match Patchbay_engine.accept_task_input st row event with
+    | Ok next -> next, Ok ()
+    | Error detail -> st, Error (refused Task_input_unavailable detail))
+  |> Result.join
+
+let sync_task_sources ~config =
+  Workspace_patchbay_task_outbox.drain config ~accept:(fun row ->
+      receive_committed_task ~config row |> Result.map_error emit_error_to_string)
+  |> Result.map_error (refused Task_input_unavailable)
+
+let resolve_board_sources ~config =
+  let open Result.Syntax in
+  let config_root = config_root_of config in
+  let* snapshot = load_state_unlocked ~config_root in
+  let witnesses = Patchbay_engine.board_witnesses snapshot in
+  let resolutions = Board_dispatch.read_work ~base_path:config.Workspace.base_path witnesses in
+  let settled = List.filter_map (fun (w, result) ->
+      match result with
+      | Ok Masc_board_handlers.Board_work.Confirmed -> Some (w, true)
+      | Ok Rejected -> Some (w, false)
+      | Ok Awaiting_confirmation -> None
+      | Error detail ->
+        Log.Keeper.warn "patchbay_runtime: pending Board source %s: %s" (Board_work_ref.event_id w) detail;
+        None) resolutions in
+  if settled = [] then Ok () else
+    change_delivery ~config_root (fun state -> List.fold_left (fun st (w, confirmed) ->
+        Patchbay_engine.resolve_board_witness st w ~confirmed) state settled, ())
+
+let group_check_for_close ~(config : Workspace.config) ~profile_group (close : Patchbay_signal.trigger_envelope) =
+  if not (Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_turn_closed close.fact) then None
+  else match close.actor with
+    | Some keeper when String.equal keeper close.subject_key && close.source=Patchbay_first_class.Mod_keeper keeper ->
+      let group =
+        match Keeper_types_profile.load_keeper_declaration_for_base_path ~base_path:config.base_path keeper with
+        | Ok declaration -> profile_group_slug declaration.declared_group
+        | Error _ -> profile_group in
+      (* A read failure can retain only the group this invocation actually loaded.
+         Recovery determines its eligible recipients from the group's live roster. *)
+      Option.bind group (fun group ->
+        match Keeper_group_config.load_one ~config_root:(config_root_of config) ~id:group with
+        | Ok None -> None
+        | Ok (Some _) | Error _ -> Some {Patchbay_engine.close_id=close.event_id; keeper; group})
+    | Some _ | None -> None
+
+let available_group_rosters ~base_path ~config_root =
+  try
+    let admitted = match Runtime_account_access.keeper_access_environment () with
+      | No_keeper_access -> None
+      | Test_operator_access -> Some (fun _ -> true)
+      | Multi_account_zone zone ->
+          Result.to_option (Authz_zone.read zone)
+          |> Option.map (fun trusted name ->
+              admission_runs (Runtime_account_access.trusted_engine_keeper_admission trusted name)) in
+    Option.bind admitted (fun admitted ->
+        Option.map (rosters_for_profile_snapshot ~admitted ~base_path ~config_root)
+          (Keeper_types_profile.read_available_keeper_profile_snapshot ~base_path))
+  with (Sys_error _ | Unix.Unix_error _ | Eio.Io _) as exn ->
+    Log.Keeper.warn "patchbay_runtime: group roster read failed: %s" (Printexc.to_string exn);
+    None
+
+let evaluate_pending_idles ~config =
+  let open Result.Syntax in
+  let module E = Patchbay_engine in
+  let config_root = config_root_of config in
+  let* snapshot = load_state_unlocked ~config_root in
+  let checks = E.pending_idle_checks snapshot in
+  if checks = [] then Ok () else
+  let base_path = config.Workspace.base_path in
+  match available_group_rosters ~base_path ~config_root with
+  | None -> Ok ()
+  | Some (rosters, unreadable) ->
+  let observations = List.filter_map (fun (row:E.pending_source) ->
+    Option.map (fun check ->
+        let roster, complete =
+          match Keeper_group_config.load_one ~config_root ~id:check.E.group with
+          | Ok None -> None, true
+          | Error _ -> None, false
+          | Ok (Some _) ->
+              let roster = List.find_opt (fun (r : E.group_roster) ->
+                  Patchbay_first_class.equal_slug r.group_id check.group) rosters in
+              roster, unreadable = [] && Option.is_some roster
+        in
+        row,roster,complete) row.idle_check) checks in
+  let* due = change_delivery ~config_root (fun state ->
+    List.fold_left (fun (st,deliveries) ((row:E.pending_source),roster,complete) ->
+      let next,wake = E.decide_idle_check st ~expected:row ~roster ~complete in
+      match wake with
+      | None -> next,deliveries
+      | Some wake ->
+        let staged,added = E.stage_deliveries ~now:row.observed_at ~due_for:(due_for ~now:row.observed_at) next [wake] in
+        staged,List.rev_append added deliveries) (state,[]) observations) in
+  (match offer_deliveries ~config ~config_root ~emit:(emit_for_addon_host ~config) (List.rev due) with
+   | Ok () -> ()
+   | Error error -> Log.Keeper.warn "patchbay_runtime: idle member delivery remains pending: %s" (emit_error_to_string error));
+  Ok ()
+
+type source_drain_report = { held : (string * emit_error) list }
+
+(* A completed scan may retain individual sources. Only a failure to complete
+   the pass is [Error]; native consumers can select their own source's hold. *)
+let source_drain_result ?event_id report =
+  let held = match event_id with
+    | None -> Option.map snd (List.nth_opt report.held 0)
+    | Some event_id -> List.assoc_opt event_id report.held in
+  match held with None -> Ok () | Some error -> Error error
+
+let drain_ready_sources ~config =
+  let open Result.Syntax in
+  let rec drain except held =
+    let* snapshot = load_state_unlocked ~config_root:(config_root_of config) in
+    match Patchbay_engine.first_ready_source ~except snapshot with
+    | None -> Ok { held = List.rev held }
+    | Some source ->
+        match route_trigger ~config ~now:source.observed_at ~queued_source:source.sequence
+            ~except_sources:except ~subject_owner:source.owner source.envelope with
+        | Ok _ -> drain except held
+        | Error error when equal_emit_refusal error.refusal Routing_inputs_unavailable ->
+            drain (source.sequence :: except) ((source.envelope.event_id, error) :: held)
+        | Error error -> Error error in
+  drain [] []
+
+let drain_sources_with ~config =
+  let open Result.Syntax in
+  let config_root = config_root_of config in
+  let* snapshot = load_state_unlocked ~config_root in
+  let witnesses = Patchbay_engine.measurement_witnesses snapshot in
+  let confirmed, unavailable = Goal_measurement.resolve_work config witnesses in
+  Option.iter (fun detail ->
+    Log.Keeper.warn "patchbay_runtime: Goal measurement evidence remains pending: %s" detail) unavailable;
+  let* () = match confirmed with
+    | [] -> Ok ()
+    | _ :: _ ->
+        change_delivery ~config_root (fun state -> List.fold_left Patchbay_engine.settle_measurement state confirmed, ()) in
+  let* () = resolve_board_sources ~config in
+  let* () = evaluate_pending_idles ~config in
+  drain_ready_sources ~config
+
+let drain_sources ~config =
+  Result.bind (drain_sources_with ~config) (source_drain_result ?event_id:None)
+
+let reconcile_waiting_groups ~(config : Workspace.config) ~now ?idle_group () =
+  let open Result.Syntax in
+  let config_root = config_root_of config in
+  let* observed = load_state_unlocked ~config_root in
+  if not (Patchbay_engine.has_pending_group_inputs observed) then Ok false else
+  match available_group_rosters ~base_path:config.base_path ~config_root with
+  | None -> Ok false
+  | Some (rosters, unreadable_members) ->
+      change_delivery ~config_root (fun state ->
+          let next = Patchbay_engine.reconcile_group_inboxes ~observed ~rosters ~unreadable_members
+              ?idle_group ~now state in
+          next, next != state)
+
+let code_source_recovery = Atomic.make (fun ~config:(_ : Workspace.config) -> ())
+let install_code_source_recovery recover = Atomic.set code_source_recovery recover
+
+let retry_pending_deliveries ~config =
+  (Atomic.get code_source_recovery) ~config;
+  let open Result.Syntax in
+  let task_transfer = sync_task_sources ~config in
+  let* _ = reconcile_waiting_groups ~config ~now:(Time_compat.now ()) () in
+  let source_drain = drain_sources ~config in
+  let config_root = config_root_of config in
+  let* snapshot = load_state_unlocked ~config_root in
+  let* () = offer_deliveries ~config ~config_root ~emit:(emit_for_addon_host ~config)
+      (Patchbay_engine.pending_deliveries snapshot) in
+  let* () = task_transfer in
+  source_drain
+
+let emit_goal_row ~config ~now ?goal_input envelope =
+  route_trigger ~config ~now ~from_goal_ledger:true ?goal_input ~subject_owner:Owner_in_backlog envelope
 
 let emit_trigger ~config ?now envelope =
   route_trigger ~config ?now ~subject_owner:Owner_in_backlog envelope
@@ -1262,6 +1688,14 @@ let emit_best_effort ~label ~config ?now ?(subject_owner = Owner_in_backlog)
   try
     match route_trigger ~config ?now ~subject_owner envelope with
     | Ok _ -> ()
+    | Error error when equal_emit_refusal error.refusal Routing_inputs_unavailable ->
+        let now = Option.value ~default:(Time_compat.now ()) now in
+        (match change_delivery ~config_root:(config_root_of config) (fun state ->
+           Patchbay_engine.enqueue_source state ~now
+             ~owner:subject_owner envelope, ()) with
+         | Ok () -> ()
+         | Error error -> Log.Keeper.warn "patchbay_runtime: %s source retention failed: %s" label
+             (emit_error_to_string error))
     | Error error ->
         Log.Keeper.warn "patchbay_runtime: %s emit_trigger failed: %s" label
           (emit_error_to_string error)
@@ -1289,7 +1723,88 @@ let group_all_members_idle ~base_path ~config_root ~group_id =
              | Patchbay_engine.Member_busy -> false)
            r.members
 
-let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
+(* Workers are only wakeups. Restart reads the ordered source obligations from
+   engine state. Several workers can select the same head; only its sequence
+   can commit its routing decision and remove it. *)
+let report_source_error ~label = function
+  | Ok () -> ()
+  | Error error -> Log.Keeper.warn "patchbay_runtime: %s: %s" label (emit_error_to_string error)
+
+let drain_sources_report ~config =
+  drain_sources ~config |> report_source_error ~label:"drain pending sources"
+
+let source_workers = Hashtbl.create 0
+let source_workers_mutex = Stdlib.Mutex.create ()
+
+let schedule_source_drain ~(config : Workspace.config) =
+  let start sw spawn =
+    let key = config.base_path in
+    let generation = ref false in
+    let registered = Stdlib.Mutex.protect source_workers_mutex (fun () ->
+      match Hashtbl.find_opt source_workers key with
+      | Some (active, again) when active == sw -> again := true; false
+      | None | Some _ -> Hashtbl.replace source_workers key (sw, generation); true) in
+    let release () = Stdlib.Mutex.protect source_workers_mutex (fun () ->
+      match Hashtbl.find_opt source_workers key with
+      | Some (_, ours) when ours == generation -> Hashtbl.remove source_workers key
+      | Some _ | None -> ()) in
+    let rec work () =
+      let result = drain_sources_with ~config in
+      (match result with
+       | Error error -> report_source_error ~label:"drain pending sources" (Error error)
+       | Ok report -> List.iter (fun (event_id, error) ->
+           report_source_error ~label:("held source " ^ event_id) (Error error)) report.held);
+      let again = Stdlib.Mutex.protect source_workers_mutex (fun () ->
+        match Hashtbl.find_opt source_workers key with
+        | Some (_, ours) when ours == generation ->
+            if !ours && Result.is_ok result then (ours := false; true)
+            else (Hashtbl.remove source_workers key; false)
+        | None | Some _ -> false) in
+      if again then work () in
+    if registered then
+      match spawn (fun () -> Fun.protect ~finally:release (fun () -> Eio.Fiber.yield (); work ())) with
+      | () -> ()
+      | exception Eio.Cancel.Cancelled _ -> release ()
+      | exception exn -> release (); Log.Keeper.warn "patchbay source worker: %s" (Printexc.to_string exn) in
+  match Eio_context.get_owner_root_switch_opt () with
+  | Some sw -> start sw (fun f -> Eio.Fiber.fork ~sw f)
+  | None ->
+      match Eio_context.get_root_switch_opt (), Eio_context.owner_post () with
+      | Some sw, Some post -> start sw post
+      | Some _, None -> ()
+      | None, _ -> drain_sources_report ~config
+
+let persist_source ~config ?now ?idle_check ?required_task ?(required_measurements=[]) ?(required_board=[]) ?code_turn_ref ?(owner=Owner_in_backlog) envelope =
+  let config_root = config_root_of config in
+  let now = Option.value ~default:(Time_compat.now ()) now in
+  if patches_known_absent ~config_root then Ok false else
+  let order = match required_task with
+    | None -> Patchbay_engine.Independent_source
+    | Some sequence ->
+        (* A temporarily unavailable Task store parks this dependent source
+           in the engine. An unrelated source can still be admitted. *)
+        (match sync_task_sources ~config with Ok () -> () | Error e -> report_source_error ~label:"Task source" (Error e));
+        Patchbay_engine.Follows_task sequence in
+  change_delivery ~config_root (fun st ->
+      let st = Patchbay_engine.enqueue_source ~required_measurements ~required_board ~order ?code_turn_ref st ~now ~owner envelope in
+      let st = Option.fold ~none:st ~some:(fun check -> Patchbay_engine.enqueue_idle_check st check ~now ~order
+          ~required_board ~required_measurements ~code_turn_ref envelope) idle_check in
+      st, true)
+
+let emit_ordered ~config ~label ~defer ?now ?required_task ?required_measurements ?required_board ?code_turn_ref ?owner envelope =
+  match persist_source ~config ?now ?required_task ?required_measurements ?required_board ?code_turn_ref ?owner envelope with
+  | Ok true -> if defer then schedule_source_drain ~config else drain_sources_report ~config
+  | Ok false -> ()
+  | Error error -> report_source_error ~label (Error error)
+
+let on_group_membership_changed ~config =
+  match reconcile_waiting_groups ~config ~now:(Time_compat.now ()) () with
+  (* A newly eligible member can take a saved close's item even when no
+     exhausted item was retired by reconciliation. *)
+  | Ok _ -> drain_sources_report ~config
+  | Error error -> report_source_error ~label:"group membership" (Error error)
+
+let observe_idle ~(config : Workspace.config) ?now ?required_task ?required_measurements ?required_board ~causes ~announce_idle ~keeper_name () : unit =
   let now = match now with Some t -> t | None -> Time_compat.now () in
   let base_path = config.base_path in
   let config_root = config_root_of config in
@@ -1310,6 +1825,10 @@ let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
           ~raw_group:decl.declared_group
       with
       | Keeper_group_config.Member group -> (
+          (match reconcile_waiting_groups ~config ~now ~idle_group:group.id () with
+          | Ok true -> drain_sources_report ~config
+          | Ok false -> ()
+          | Error error -> report_source_error ~label:"group idle reconciliation" (Error error));
           let drain_res =
             with_state_lock ~config_root (fun () ->
                 match load_state_unlocked ~config_root with
@@ -1326,17 +1845,15 @@ let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
                     match effect_opt with
                     | None -> Ok (None, inbox_empty)
                     | Some eff ->
-                        let next_json =
-                          Patchbay_engine.state_to_yojson next_state
-                        in
-                        Result.map
-                          (fun () -> (Some eff, inbox_empty))
-                          (save_state_unlocked ~config_root next_json)))
+                        let staged, deliveries = Patchbay_engine.stage_deliveries ~now ~due_for:(due_for ~now)
+                            next_state [ eff ] in
+                        Result.map (fun () -> Some deliveries, inbox_empty)
+                          (save_state_unlocked ~config_root (Patchbay_engine.state_to_yojson staged))))
           in
           match drain_res with
           | Ok (None, inbox_empty) ->
               if
-                inbox_empty
+                announce_idle && inbox_empty
                 && group_all_members_idle ~base_path ~config_root
                      ~group_id:group.id
               then
@@ -1348,11 +1865,11 @@ let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
                          group_id = group.id;
                        })
                 in
-                emit_best_effort ~label:"group_all_idle" ~config ~now envelope
-          | Ok (Some eff, _) ->
-              execute_effect ~config ~config_root ~now
-                ~emit:(emit_for_addon_host ~config) eff;
-              broadcast_patchbay_updated ~effect_count:1
+                emit_ordered ~label:"group_all_idle" ~config ~now ?required_task ?required_measurements ?required_board ~defer:false { envelope with causes }
+          | Ok (Some deliveries, _) ->
+              (match offer_deliveries ~config ~config_root ~emit:(emit_for_addon_host ~config) deliveries with
+               | Ok () -> broadcast_patchbay_updated ~effect_count:1
+               | Error error -> Log.Keeper.warn "patchbay_runtime: group delivery remains pending: %s" (emit_error_to_string error))
           | Error error ->
               Log.Keeper.warn
                 "patchbay_runtime: on_keeper_idle failed keeper=%s: %s"
@@ -1363,22 +1880,12 @@ let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
       | Keeper_group_config.Unreadable_group _ ->
           ())
 
+let on_keeper_idle ~config ?now ?(causes = []) ~keeper_name () =
+  observe_idle ~config ?now ~causes ~announce_idle:true ~keeper_name ()
+
 (* ------------------------------------------------------------------------- *)
 (* Lifecycle hook wiring                                                     *)
 (* ------------------------------------------------------------------------- *)
-
-let task_move_of_action = function
-  | Masc_domain.Submit_for_verification -> Patchbay_producer.Submitted
-  | Masc_domain.Claim ->
-      Patchbay_producer.Transitioned Patchbay_signal.Task_claimed
-  | Masc_domain.Start ->
-      Patchbay_producer.Transitioned Patchbay_signal.Task_started
-  | Masc_domain.Done_action ->
-      Patchbay_producer.Transitioned Patchbay_signal.Task_done
-  | Masc_domain.Cancel ->
-      Patchbay_producer.Transitioned Patchbay_signal.Task_cancelled
-  | Masc_domain.Release ->
-      Patchbay_producer.Transitioned Patchbay_signal.Task_released
 
 (* The Goals [task_id] is linked to, sorted and without repeats. The Task
    record names none; the Goal-Task link registry holds them. The read takes
@@ -1397,7 +1904,29 @@ let linked_goal_ids config ~task_id =
         task_id reason;
       []
 
-let observe_task_transition config
+let prepare_patchbay_task_source config (Workspace_hooks.Task_moved m as observation) =
+  if not (Sys.file_exists (Patchbay_toml.patches_dir ~config_root:(config_root_of config))) then None
+  else
+      let work = Patchbay_task_input.move m.action in
+      let actor = if String.equal (String.trim m.agent_name) "" then None else Some m.agent_name in
+      let started = Option.bind (Option.bind actor scope_for) (fun scope -> Atomic.get scope.current) in
+      let event_id = next_event_id ~prefix:"task" in
+      let details = Workspace_task_observation.details_json observation in
+      let canonical_details = Some (Yojson.Safe.to_string (Patchbay_revision.canonicalize_json_for_digest details)) in
+      let revision_digest = task_transition_revision_digest ~task_id:m.task_id
+          ~action_tag:(Masc_domain.task_action_to_string m.action)
+          ~details in
+      let input : Patchbay_task_input.intent =
+        { event_id; observed_at=Time_compat.now (); task_id=m.task_id; work; actor;
+          owner=Masc_domain.task_performer_of_status m.to_status; goal_ids=linked_goal_ids config ~task_id:m.task_id;
+          revision_digest; canonical_details; causes=Option.fold ~none:[] ~some:turn_roots started;
+          turn_ref=Option.map (fun s -> Ids.Turn_ref.to_string s.turn) started } in
+      Some (input, (fun (row : Patchbay_task_input.committed) ->
+        Option.iter (fun s ->
+          Atomic.set s.task_barrier (Some row.sequence);
+          if row.changed then record_turn_progress s ~event_id ~revision_digest) started))
+
+let prepare_task_transition config
     (observation : Workspace_hooks.task_observation) =
   match observation with
   | Workspace_hooks.Task_moved { task_id; agent_name; action; to_status; _ }
@@ -1406,34 +1935,51 @@ let observe_task_transition config
       let event_id = next_event_id ~prefix:"task" in
       (* Held revisions are digests of this JSON; changing its shape makes
          every held revision stale. *)
+      let details = Workspace_task_observation.details_json observation in
       let revision_digest =
         task_transition_revision_digest ~task_id ~action_tag
-          ~details:(Workspace_task_observation.details_json observation)
+          ~details
       in
       let actor =
         if String.equal (String.trim agent_name) "" then None
         else Some agent_name
       in
-      Patchbay_producer.Task_moved
-        {
-          event_id;
-          task_id;
-          move = task_move_of_action action;
-          goal_ids = linked_goal_ids config ~task_id;
-          revision_digest;
-          actor;
-        }
-      |> Patchbay_producer.envelope
-      (* The owner is the one this move committed. A later move of the Task
-         may have changed the backlog before this one is observed. *)
-      |> emit_best_effort ~label:"task_transition" ~config
-           ~subject_owner:
-             (Owner_at_event (Masc_domain.task_performer_of_status to_status))
-
-(* The revision tag of a Task's creation. No task action is named this
-   ([Masc_domain.task_action_to_string]), so a creation's revision never
-   equals a move's. *)
-let task_created_action_tag = "created"
+      let envelope =
+        Patchbay_producer.envelope (Task_moved
+          { event_id; task_id; move = Patchbay_producer.task_move_of_action action;
+            goal_ids = linked_goal_ids config ~task_id; revision_digest; actor }) in
+      let owner = Owner_at_event (Masc_domain.task_performer_of_status to_status) in
+      let previous_roots = actor_roots actor in
+      let config_root = config_root_of config in
+      let now = Time_compat.now () in
+      (* The task's original call owns this snapshot and the ordered source
+         commit. No receiver runs until the backlog lock is released. *)
+      let result =
+        let open Result.Syntax in
+        if patches_known_absent ~config_root then Ok false else
+        let* evidence = Patchbay_task_input.capture ~occurrence:event_id ~task:task_id ~action
+            ~revision:revision_digest ~details |> Result.map_error (refused Task_input_unavailable) in
+        change_delivery ~config_root (fun st ->
+          match Patchbay_engine.retain_task_input st ~event:envelope evidence with
+          | Error detail -> st, Error (refused Task_input_unavailable detail)
+          | Ok st ->
+              let st, changed = match action, actor with
+                | (Masc_domain.Submit_for_verification | Done_action), Some keeper_name ->
+                    Patchbay_engine.remember_task_output st ~keeper_name ~task_id ~revision_digest
+                | (Claim | Start | Cancel | Release), _
+                | (Submit_for_verification | Done_action), None -> st, false in
+              let causes = if changed then
+                  List.sort_uniq Stdlib.compare
+                    ({ Patchbay_signal.root_event_id = event_id; revision_digest; visits = [] } :: previous_roots)
+                else previous_roots in
+              Patchbay_engine.enqueue_source st ~now ~owner { envelope with causes }, Ok changed)
+        |> Result.join in
+      (match result, actor with
+       | Ok true, Some keeper_name -> record_committed_progress ~keeper_name ~event_id ~revision_digest
+       | Ok false, _ | Ok true, None | Error _, _ -> ());
+      fun () -> match result with
+        | Ok _ -> drain_sources_report ~config
+        | Error error -> report_source_error ~label:"task_transition" (Error error)
 
 (* A new Task has no transition details, so its revision is the Task itself. *)
 let observe_task_created config ~created_by ~task_id ~goal_id =
@@ -1449,9 +1995,7 @@ let observe_task_created config ~created_by ~task_id ~goal_id =
       move = Patchbay_producer.Created;
       (* The creation names the Goal it linked, so the registry is not read. *)
       goal_ids = Option.to_list goal_id;
-      revision_digest =
-        task_transition_revision_digest ~task_id
-          ~action_tag:task_created_action_tag ~details:`Null;
+      revision_digest = Patchbay_revision.task_created_revision_digest ~task_id;
       actor;
     }
   |> Patchbay_producer.envelope
@@ -1491,119 +2035,43 @@ let observe_verification_verdict config ~task_id ~producer ~authority
 let current_keeper_safe () =
   try Dispatch_caller.current_keeper () with Effect.Unhandled _ -> None
 
-(* Pure in-memory bounded queue decoupling observe_tool_dispatch from file I/O
-   on the tool-dispatch caller fiber when a server Eio root switch is active.
-   [tool_queue_mutex] only guards non-yielding Queue/ref operations — never I/O,
-   logging, or Eio suspension. *)
-let max_tool_dispatch_queue = 256
-let tool_queue_mutex = Stdlib.Mutex.create ()
+let tool_has_subscriber ~(config : Workspace.config) envelope =
+  try
+    match readable_patches ~config_root:(config_root_of config) with
+    | Error _ -> true
+    | Ok [] -> false
+    | Ok (_ :: _ as patches) ->
+        let rosters,require_membership,require_roster = preload_routing_rosters ~config ~patches in
+        let needs = preload_needs_of_patches patches in
+        let goals = if needs.needs_goals then preload_goals ~config else Ok StringMap.empty in
+        let approvals_clear = if needs.needs_approvals then preload_approvals_clear ~config else Ok false in
+        let eval_gate = make_eval_gate ~require_roster ~rosters ~goals ~approvals_clear in
+        Patchbay_engine.has_matching_source ~require_membership ~patches ~eval_gate ~rosters envelope
+  with Routing_input_unavailable _ -> true
 
-let tool_queue : (Workspace.config * Patchbay_signal.trigger_envelope) Queue.t =
-  Queue.create ()
-
-let tool_drainer_sw : Eio.Switch.t option ref = ref None
-
-type tool_enqueue_outcome =
-  | Enqueued of { spawn : bool }
-  | Dropped_full of { spawn : bool }
-
-let clear_tool_drainer ~sw =
-  Stdlib.Mutex.protect tool_queue_mutex (fun () ->
-      match !tool_drainer_sw with
-      | Some active when active == sw -> tool_drainer_sw := None
-      | Some _ | None -> ())
-
-let enqueue_tool_item ~sw item : tool_enqueue_outcome =
-  Stdlib.Mutex.protect tool_queue_mutex (fun () ->
-      let spawn =
-        match !tool_drainer_sw with
-        | Some active when active == sw -> false
-        | Some _ | None ->
-            tool_drainer_sw := Some sw;
-            true
-      in
-      if Queue.length tool_queue >= max_tool_dispatch_queue then
-        Dropped_full { spawn }
-      else begin
-        Queue.push item tool_queue;
-        Enqueued { spawn }
-      end)
-
-let drain_tool_queue ~sw =
-  Fun.protect
-    ~finally:(fun () -> clear_tool_drainer ~sw)
-    (fun () ->
-      (* Yield first so observe_tool_dispatch returns before any I/O runs. *)
-      Eio.Fiber.yield ();
-      let rec loop () =
-        let next_opt =
-          Stdlib.Mutex.protect tool_queue_mutex (fun () ->
-              match Queue.take_opt tool_queue with
-              | Some item -> Some item
-              | None ->
-                  (match !tool_drainer_sw with
-                  | Some active when active == sw -> tool_drainer_sw := None
-                  | Some _ | None -> ());
-                  None)
-        in
-        match next_opt with
-        | None -> ()
-        | Some (config, envelope) ->
-            emit_best_effort ~label:"tool_dispatch" ~config envelope;
-            loop ()
-      in
-      loop ())
-
-let handle_tool_enqueue ~(envelope : Patchbay_signal.trigger_envelope) ~spawn_fn
-    = function
-  | Enqueued { spawn } -> if spawn then spawn_fn ()
-  | Dropped_full { spawn } ->
-      if spawn then spawn_fn ();
-      Log.Keeper.warn
-        "patchbay_runtime: tool_dispatch queue full (capacity=%d), dropping \
-         event=%s tool=%s"
-        max_tool_dispatch_queue envelope.event_id envelope.subject_key
-
-let fork_tool_drainer ~sw =
-  try Eio.Fiber.fork ~sw (fun () -> drain_tool_queue ~sw) with
-  | Eio.Cancel.Cancelled _ -> clear_tool_drainer ~sw
-  | exn ->
-      clear_tool_drainer ~sw;
-      Log.Keeper.warn "patchbay_runtime: tool_dispatch fork failed: %s"
-        (Printexc.to_string exn)
-
-let dispatch_tool_envelope ~config envelope =
-  match Eio_context.get_owner_root_switch_opt () with
-  | Some sw -> (
-      match Eio.Switch.check sw with
-      | exception Eio.Cancel.Cancelled _ -> ()
-      | exception Invalid_argument _ -> ()
-      | () ->
-          let outcome = enqueue_tool_item ~sw (config, envelope) in
-          handle_tool_enqueue ~envelope
-            ~spawn_fn:(fun () -> fork_tool_drainer ~sw)
-            outcome)
-  | None -> (
-      match (Eio_context.get_root_switch_opt (), Eio_context.owner_post ()) with
-      | Some sw, Some post ->
-          let outcome = enqueue_tool_item ~sw (config, envelope) in
-          handle_tool_enqueue ~envelope
-            ~spawn_fn:(fun () ->
-              try post (fun () -> drain_tool_queue ~sw) with
-              | Eio.Cancel.Cancelled _ -> clear_tool_drainer ~sw
-              | exn ->
-                  clear_tool_drainer ~sw;
-                  Log.Keeper.warn
-                    "patchbay_runtime: tool_dispatch owner_post failed: %s"
-                    (Printexc.to_string exn))
-            outcome
-      | Some _, None ->
-          (* Root switch exists on this domain but is no longer live; drop
-             without blocking the tool-dispatch caller during shutdown. *)
-          ()
-      | None, (Some _ | None) ->
-          (* Standalone / unit-test context with no active server root switch. *)
-          emit_best_effort ~label:"tool_dispatch" ~config envelope)
+let dispatch_tool_envelope ~config (envelope : Patchbay_signal.trigger_envelope) =
+  let now = Time_compat.now () in
+  let required_measurements = Option.bind (Option.bind envelope.actor scope_for) (fun scope ->
+    Option.map required_measurement_work (Atomic.get scope.current)) in
+  let required_board = Option.bind (Option.bind envelope.actor scope_for) (fun scope ->
+    Option.map required_board_work (Atomic.get scope.current)) in
+  let required_task = Option.bind (Option.bind envelope.actor scope_for) (fun scope ->
+    Option.bind (Atomic.get scope.current) required_task_revision) in
+  let sampler = match Option.bind envelope.actor scope_for with
+    | Some scope ->
+        (match Atomic.get scope.current with
+         | Some started when started.active_cable && not (turn_has_committed_progress started) ->
+             Atomic.get started.tool_source_observer
+         | Some _ | None -> None)
+    | None -> None in
+  let route = match sampler with
+    | Some sample when tool_has_subscriber ~config envelope -> sample ~observed_at:now envelope
+    | Some _ | None -> Admit_tool_source envelope in
+  match route with
+  | Tool_source_awaiting_evidence -> ()
+  | Admit_tool_source accepted -> emit_ordered ~config ~now ?required_task ?required_measurements ?required_board ~label:"tool_dispatch" ~defer:true accepted
+  | Admit_code_tool_source {turn_ref; event} ->
+      emit_ordered ~config ~now ?required_task ?required_measurements ?required_board ~code_turn_ref:turn_ref ~label:"tool_dispatch" ~defer:true event
 
 let observe_tool_dispatch outcome result =
   match (outcome, result) with
@@ -1629,6 +2097,7 @@ let observe_tool_dispatch outcome result =
               Patchbay_producer.Tool_settled
                 { event_id; tool_name; outcome; actor }
               |> Patchbay_producer.envelope
+              |> (fun envelope -> { envelope with Patchbay_signal.causes = actor_roots actor })
               |> dispatch_tool_envelope ~config))
 
 let rec chain_atomic_hook cell wrap =
@@ -1675,7 +2144,9 @@ let on_addon_action_settled ~base_path ~instance_id:_ ~request_id ~requester =
 let cabled_addon_outputs ~(config : Workspace.config) ~run_id ~installation_id
     output_ids =
   let owner = Patchbay_first_class.Mod_addon { run_id; installation_id } in
-  let scan = Patchbay_toml.scan_dir ~config_root:(config_root_of config) in
+  match readable_patches ~config_root:(config_root_of config) with
+  | Error _ -> output_ids
+  | Ok patches ->
   let listens output_id =
     let fact = Patchbay_signal.Addon_output_committed { output_id } in
     List.exists
@@ -1688,7 +2159,7 @@ let cabled_addon_outputs ~(config : Workspace.config) ~run_id ~installation_id
                && Patchbay_signal.out_port_matches_fact cable.from_jack.port
                     fact)
              patch.cables)
-      scan.active_patches
+      patches
   in
   List.filter listens output_ids
 
@@ -1706,8 +2177,17 @@ let recover_addon_acts ~(config : Workspace.config) =
   Patchbay_addon_host.recover ~config ~emit:(emit_for_addon_host ~config)
 
 let chain_task_transition prev config observation =
+  let publish = prepare_task_transition config observation in
   prev config observation;
-  observe_task_transition config observation
+  publish ()
+
+let chain_task_publication prev config observation =
+  let published = prev config observation in
+  fun () ->
+    published ();
+    match sync_task_sources ~config with
+    | Ok () -> drain_sources_report ~config
+    | Error e -> report_source_error ~label:"committed Task source remains pending" (Error e)
 
 let chain_task_created prev config ~created_by ~task_id ~goal_id =
   prev config ~created_by ~task_id ~goal_id;
@@ -1721,58 +2201,58 @@ let chain_verification_verdict prev config ~task_id ~producer ~authority
 
 let install () =
   if Atomic.compare_and_set installed false true then begin
-    chain_atomic_hook Workspace_hooks.observe_task_fn chain_task_transition;
+    Atomic.set Workspace_hooks.prepare_patchbay_task_source_fn prepare_patchbay_task_source;
+    chain_atomic_hook Workspace_hooks.prepare_task_publication_fn chain_task_publication;
     chain_atomic_hook Workspace_hooks.observe_task_created_fn chain_task_created;
     chain_atomic_hook Workspace_hooks.verification_notify_verdict_fn
       chain_verification_verdict;
+    Goal_measurement.set_turn_capture capture_measurement_turn;
+    Goal_measurement.set_work_observer observe_measurement_work;
+    Board_dispatch.set_work_capture capture_board_work;
+    Board_dispatch.set_work_resolution_observer note_board_resolution;
+    Board_dispatch.set_content_creation_observer observe_board_creation;
     Tool_dispatch.register_dispatch_observer observe_tool_dispatch;
     Lane_addon_runtime.install_action_settled_observer on_addon_action_settled;
     Lane_addon_runtime.install_observation_committed_observer
       on_addon_observation_committed
   end
 
-let on_keeper_turn_finished ~(config : Workspace.config) ~keeper_name ~started
-    ~outcome =
-  (* Route first, onto the root switch, so a settle that cancellation cuts off
-     does not take the closed turn's routing with it. Routing never touches
-     the receipts this turn carried: a receipt it records is a new one, and
-     both writers take the carry lock. *)
+type closed_turn = { observed_at : float; event : Patchbay_signal.trigger_envelope; profile_group : Patchbay_first_class.slug option; required_task : int option; required_board : Board_work_ref.t list; required_measurements : Patchbay_causes.Measurement.t list }
+type close_route = Closure_admitted of closed_turn | Closure_awaiting_source
+
+let prepare_turn_closure ~now ~keeper_name ~started =
+  let event_id = match started with
+    | Some s -> Ids.Turn_ref.to_string s.turn
+    | None -> next_event_id ~prefix:"turn" in
+  let causes = match started with
+    | Some turn -> turn_roots turn
+    | None -> Option.fold ~none:[] ~some:(fun scope -> scope.before_prompt) (scope_for keeper_name) in
+  let event = Patchbay_producer.envelope (Keeper_turn_closed { event_id; keeper_name }) in
+  let profile_group = match started with Some s -> s.admitted_group | None -> invocation_group keeper_name in
+  { observed_at = now; event = { event with causes }; profile_group; required_task = Option.bind started required_task_revision;
+    required_board = Option.fold ~none:[] ~some:required_board_work started;
+    required_measurements = Option.fold ~none:[] ~some:required_measurement_work started }
+
+let admit_turn_closure ~config ?code_turn_ref closed =
+  let open Result.Syntax in
+  let idle_check = group_check_for_close ~config ~profile_group:closed.profile_group closed.event in
+  let+ committed = persist_source ~config ~now:closed.observed_at ?idle_check ?required_task:closed.required_task ~required_measurements:closed.required_measurements ~required_board:closed.required_board ?code_turn_ref closed.event in
+  if committed then schedule_source_drain ~config
+
+let on_keeper_turn_finished_with ~(config : Workspace.config) ~keeper_name ~started ~outcome ~publish =
   (if Atomic.get installed then
-     match
-       ( active_config_for ~base_path:config.base_path,
-         Eio_context.get_root_switch_opt () )
-     with
-     | Some active, Some sw -> (
-         try
-           Eio.Switch.check sw;
-           Eio.Fiber.fork ~sw (fun () ->
-               Eio.Fiber.yield ();
-               (* A turn that built its first request is named by its ref,
-                  the join key its turn record carries. One that ended before
-                  then passed no ref and gets a minted id. *)
-               let event_id =
-                 match started with
-                 | Some { turn; carried = _ } -> Ids.Turn_ref.to_string turn
-                 | None -> next_event_id ~prefix:"turn"
-               in
-               Patchbay_producer.Keeper_turn_closed { event_id; keeper_name }
-               |> Patchbay_producer.envelope
-               |> emit_best_effort ~label:"turn_closed" ~config:active;
-               try on_keeper_idle ~config:active ~keeper_name () with
-               | Eio.Cancel.Cancelled _ as exn -> raise exn
-               | exn ->
-                   Log.Keeper.warn
-                     "patchbay_runtime: on_keeper_idle raised keeper=%s: %s"
-                     keeper_name (Printexc.to_string exn))
-         with Eio.Cancel.Cancelled _ -> ())
-     | Some _, None | None, Some _ | None, None -> ());
+     match active_config_for ~base_path:config.base_path, Eio_context.get_root_switch_opt () with
+     | Some _, Some _ ->
+         let closed = prepare_turn_closure ~now:(Time_compat.now ()) ~keeper_name ~started in
+         let _ : close_route = Eio.Cancel.protect (fun () -> publish closed) in ()
+     | None, _ | Some _, None -> ());
   (* Settle on the turn's own fiber, with the config its first request read
      the carry file with. The Keeper's next turn starts only after this one
      returns, so it reads the file with these receipts marked. A settle cut
      off by cancellation leaves them pending, as a restart does. *)
   match started with
   | None -> ()
-  | Some { carried; turn = _ } -> (
+  | Some { carried; _ } -> (
       match
         Cancel_safe.protect
           ~on_exn:(fun exn -> Error (Printexc.to_string exn))
@@ -1784,3 +2264,69 @@ let on_keeper_turn_finished ~(config : Workspace.config) ~keeper_name ~started
       | Error detail ->
           Log.Keeper.warn "patchbay_runtime: carry settle failed keeper=%s: %s"
             keeper_name detail)
+
+let on_keeper_turn_finished ~config ~keeper_name ~started ~outcome =
+  on_keeper_turn_finished_with ~config ~keeper_name ~started ~outcome ~publish:(fun closed ->
+    match admit_turn_closure ~config closed with
+    | Ok () -> Closure_admitted closed
+    | Error error ->
+        report_source_error ~label:"turn_closed" (Error error);
+        Closure_awaiting_source)
+
+
+type code_source_resolution =
+  | Code_proven_empty
+  | Code_produced of Patchbay_signal.causal_root list
+  | Code_waiting of Patchbay_code_obligation.unresolved list
+  | Code_unattestable of Patchbay_code_obligation.unresolved list
+
+let park_code_source ~config closed source =
+  let open Result.Syntax in
+  let idle_check = group_check_for_close ~config ~profile_group:closed.profile_group closed.event in
+  let+ () = change_delivery ~config_root:(config_root_of config) (fun state ->
+    let row : Patchbay_engine.pending_code_source = {
+      source_event_id=closed.event.event_id; required_task=closed.required_task; required_board=closed.required_board;
+      required_measurements=closed.required_measurements; observed_at=closed.observed_at; envelope=closed.event; source } in
+    let already_parked = Option.is_some (Patchbay_engine.find_code_source state ~source_event_id:row.source_event_id) in
+    let state = Patchbay_engine.park_code_source state row in
+    let order = Option.fold ~none:Patchbay_engine.Independent_source ~some:(fun n -> Patchbay_engine.Follows_task n) closed.required_task in
+    let state = if already_parked then state else Option.fold ~none:state ~some:(fun check ->
+      Patchbay_engine.enqueue_idle_check state check ~now:closed.observed_at ~order
+        ~required_board:closed.required_board ~required_measurements:closed.required_measurements
+        ~code_turn_ref:(Some source.descriptor.turn_ref) closed.event) idle_check in
+    state, ()) in
+  if Option.is_some idle_check then schedule_source_drain ~config
+
+let pending_code_sources ~config =
+  Result.map Patchbay_engine.pending_code_sources
+    (load_state_unlocked ~config_root:(config_root_of config))
+
+let resolve_code_source ~config ~(expected : Patchbay_engine.pending_code_source) resolution =
+  let open Result.Syntax in
+  let* admitted = change_delivery ~config_root:(config_root_of config) (fun state ->
+    match Patchbay_engine.find_code_source state ~source_event_id:expected.source_event_id with
+    | None -> state,None
+    | Some current when current <> expected -> state,None
+    | Some current ->
+      match resolution with
+      | Code_waiting reasons ->
+        Patchbay_engine.park_code_source state
+          {current with source={current.source with status=Waiting_on_source reasons}},None
+      | Code_unattestable reasons ->
+        Patchbay_engine.park_code_source state
+          {current with source={current.source with status=Unattestable reasons}},None
+      | Code_proven_empty | Code_produced _ ->
+        let event = match resolution with
+          | Code_proven_empty -> current.envelope
+          | Code_produced roots -> {current.envelope with causes=Patchbay_signal.merge_causal_roots (current.envelope.causes @ roots)}
+          | Code_waiting _ | Code_unattestable _ -> current.envelope in
+        let state = Patchbay_engine.remove_code_source state ~source_event_id:current.source_event_id in
+        let state = Patchbay_engine.apply_closed_causes state ~close_id:current.source_event_id event.causes in
+        let order = match current.required_task with
+          | None -> Patchbay_engine.Independent_source
+          | Some revision -> Patchbay_engine.Follows_task revision in
+        Patchbay_engine.enqueue_source ~required_measurements:current.required_measurements ~required_board:current.required_board ~order ~code_turn_ref:current.source.descriptor.turn_ref
+          state ~now:current.observed_at ~owner:Owner_in_backlog event,
+        Some ()) in
+  Option.iter (fun () -> schedule_source_drain ~config) admitted;
+  Ok ()

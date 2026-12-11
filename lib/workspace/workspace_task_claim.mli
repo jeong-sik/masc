@@ -59,8 +59,8 @@ val emit_auto_start_side_effects :
 val claim_broadcast_content : task_id:string -> string
 (** Canonical [System_record] broadcast message emitted when a task is claimed. *)
 
-val emit_claim_side_effects :
-  config ->
+val commit_claim :
+  config -> backlog:Masc_domain.backlog -> after_commit:(unit -> unit) ->
   record:(Workspace_hooks.task_observation -> unit) ->
   action:string ->
   agent_name:string ->
@@ -73,7 +73,8 @@ val emit_claim_side_effects :
   log_label:string ->
   log_payload:Yojson.Safe.t ->
   unit
-(** Records the [Claim] move, then the [Start] move when [auto_start], with
+(** Commits the updated Task and its ordered moves to the backlog, then
+    records the [Claim] move and the [Start] move when [auto_start], with
     the [record] {!Workspace_task_observation.with_backlog_lock} gave the
     commit. Then emits the full post-commit side-effect sequence for a newly
     claimed task: local agent state update, [System_record] claim broadcast,

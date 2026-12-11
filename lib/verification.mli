@@ -68,6 +68,10 @@ val delete_request : string -> string -> (unit, string) result
 
 val load_request : string -> string -> (verification_request, string) result
 
+val load_request_opt : string -> string -> (verification_request option, string) result
+(** [Ok None] when [req_id] has no record file. [Error] when the file exists
+    but cannot be read or is not a verification request. *)
+
 val check_shown : verification_request -> (unit, string) result
 (** [Error] when [created_at] is outside the range [Unix.gmtime] can
     represent, so no reader can show the request. Every reader that lists the

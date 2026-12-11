@@ -1449,6 +1449,19 @@ type PatchbayCableWakesUnreadable {
   detail: String!
 }
 
+type PatchbayCodeSourceHold {
+  eventId: String!
+  turnRef: String!
+  keeperName: String!
+  state: PatchbayCodeSourceState!
+  reasons: [String!]!
+}
+
+enum PatchbayCodeSourceState {
+  WAITING_ON_SOURCE
+  UNATTESTABLE
+}
+
 input PatchbayDockAnswerInput {
   fieldId: String!
   text: String
@@ -1585,6 +1598,8 @@ type PatchbayDraftView {
 }
 
 enum PatchbayEngineRefusal {
+  ROUTING_INPUTS_UNAVAILABLE
+  TASK_INPUT_UNAVAILABLE
   STATE_LOCK_FAILED
   STATE_UNREADABLE
   STATE_MALFORMED
@@ -1717,12 +1732,8 @@ enum PatchbayModuleKind {
   VERIFIER
   FUSION
   BOARD
-  SCHEDULE
-  CONNECTOR
   ADDON
   TOOL
-  ARTIFACTS
-  CANDLE
   UTILITY
 }
 
@@ -1732,8 +1743,6 @@ enum PatchbayModuleTemplate {
   GOAL
   FUSION
   BOARD
-  SCHEDULE
-  CONNECTOR
   ADDON
   TOOL
   UTILITY_JOIN
@@ -1764,7 +1773,6 @@ enum PatchbayOutPort {
   TASK_CANCELLED
   VERDICT_APPROVED
   VERDICT_REJECTED
-  ARTIFACT_PUBLISHED
   GROUP_ALL_IDLE
   STALLED
   GOAL_PHASE_CHANGED
@@ -1781,17 +1789,11 @@ enum PatchbayOutPort {
   BOARD_POST_PUBLISHED
   BOARD_COMMENT_PUBLISHED
   BOARD_UPVOTED
-  SCHEDULE_TICK
-  SCHEDULE_COMPLETED
-  SCHEDULE_FAILED
-  CONNECTOR_MESSAGE_RECEIVED
-  CONNECTOR_MENTION_RECEIVED
   ADDON_OUTPUT
   ADDON_ACTION_COMPLETED
   TOOL_CALLED
   TOOL_SUCCEEDED
   TOOL_FAILED
-  CANDLE_PAYOUT_RECORDED
   UTILITY_FIRE
   SWITCH_BRANCH
 }
@@ -1873,6 +1875,7 @@ type PatchbaySnapshot {
   goalThroughput: PatchbayGoalThroughput!
   state: PatchbayStateRead!
   goalProducerHold: PatchbayGoalProducerHold
+  codeSourceHolds: [PatchbayCodeSourceHold!]!
   configuredKeeperNames: [String!]!
   aiCoverAvailable: Boolean!
 }

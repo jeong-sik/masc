@@ -159,18 +159,10 @@ export function stageKindLabel(kind: PatchbayModuleKind): string {
       return 'Fusion'
     case 'BOARD':
       return '보드'
-    case 'SCHEDULE':
-      return '예약'
-    case 'CONNECTOR':
-      return '커넥터'
     case 'ADDON':
       return 'Add-on'
     case 'TOOL':
       return '도구'
-    case 'ARTIFACTS':
-      return '산출물'
-    case 'CANDLE':
-      return 'Candle'
     case 'UTILITY':
       return '제어'
   }
@@ -214,11 +206,7 @@ export function stageCardName(
     case 'VERIFIER':
     case 'FUSION':
     case 'BOARD':
-    case 'SCHEDULE':
-    case 'CONNECTOR':
     case 'TOOL':
-    case 'ARTIFACTS':
-    case 'CANDLE':
       return { title: name, sub: null }
   }
 }

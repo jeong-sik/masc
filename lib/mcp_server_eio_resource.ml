@@ -1503,7 +1503,7 @@ let handle_read_resource_eio ?(caller = Anonymous_reader) ?keeper_caller state i
               let state_observation, backlog_json =
                 run_blocking_resource_io (fun () ->
                   ( Workspace.observe_state config
-                  , Masc_domain.backlog_to_yojson (Workspace.read_backlog config) ))
+                  , Masc_domain.public_backlog_to_yojson (Workspace.read_backlog config) ))
               in
               let state_json =
                 Masc_domain.workspace_state_to_yojson
@@ -1523,7 +1523,7 @@ let handle_read_resource_eio ?(caller = Anonymous_reader) ?keeper_caller state i
           | Tasks_json ->
               let backlog_json =
                 run_blocking_resource_io (fun () ->
-                  Masc_domain.backlog_to_yojson (Workspace.read_backlog config))
+                  Masc_domain.public_backlog_to_yojson (Workspace.read_backlog config))
               in
               Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string backlog_json)))
           | Who_markdown ->

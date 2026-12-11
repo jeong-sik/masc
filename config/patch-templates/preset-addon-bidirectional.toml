@@ -1,0 +1,45 @@
+# Role seats: assign real Keepers/groups before enabling this template.
+[patch]
+name = "Add-on · 이상 감지 → 판정 → 재관측"
+description = "Addon out -> triage-analysts -> SWITCH -> addon in.refresh / recheck owner"
+enabled = false
+operator_authority = false
+archetype = "watch"
+cover = "data-prism"
+
+[[utilities]]
+id = "obs-switch"
+kind = "switch"
+branches = ["ok=verdict:approved", "recheck=verdict:rejected"]
+
+[[cables]]
+id = "probe-to-triage"
+from = "addon:telemetry/metrics-probe.out.anomaly_detected"
+to = "group:triage-analysts.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "triage-to-switch"
+from = "group:triage-analysts.out.all"
+to = "utility:obs-switch.in.trigger"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "switch-ok-refresh"
+from = "utility:obs-switch.out.branch:ok"
+to = "addon:telemetry/metrics-probe.in.refresh"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "switch-recheck-owner"
+from = "utility:obs-switch.out.branch:recheck"
+to = "group:triage-analysts.in.route_owner"
+wake = "now"
+when = "any"
+exclude_actor = true

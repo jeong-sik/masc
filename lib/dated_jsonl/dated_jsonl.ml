@@ -1185,7 +1185,7 @@ let removing_files t removal =
     forget_kept entry;
     result)
 
-let append_unlocked ?ts ~on_committed t json =
+let append_unlocked ?(write_rows=Fs_compat.append_jsonl_rows) ?ts ~on_committed t json =
   (* [Fs_compat.append_jsonl_rows] provides per-path cross-domain atomicity
      through its own mutex registry and cached descriptor. *)
   (* [append] reaches here from OS threads too: the audit log is written from
@@ -1203,7 +1203,7 @@ let append_unlocked ?ts ~on_committed t json =
         | Some ts -> Store.dated_path t.location ~ts
       in
       let before = see_kept entry in
-      Fs_compat.append_jsonl_rows dated.path rendered.rows;
+      write_rows dated.path rendered.rows;
       (* The facts first, then the caller's acknowledgement: whoever the
          acknowledgement wakes reads the facts with the row in them. *)
       settle_kept entry before (written_row ~dated ~line:rendered.line rendered.parsed);
@@ -1216,6 +1216,10 @@ let append_inner t json = append_unlocked ~on_committed:ignore t json
 
 let append t json =
   (Atomic.get append_guard) (fun () -> append_inner t json)
+
+let append_with_file_lock t json =
+  (Atomic.get append_guard) (fun () ->
+    append_unlocked ~write_rows:Fs_compat.append_jsonl_rows_locked ~on_committed:ignore t json)
 
 let append_at t ~ts json =
   (Atomic.get append_guard) (fun () -> append_unlocked ~ts ~on_committed:ignore t json)
@@ -1643,13 +1647,13 @@ let read_recent_lines_result ?offset t n =
 
 (* The first value [f] selects, newest row first, with the day file its row
    is in. *)
-let find_latest_entry_with_its_file_result t f =
+let find_latest_in_day_files_result ~read_day t f =
   let open Result.Syntax in
   let rec visit_days month_path = function
     | [] -> Ok None
     | day :: rest ->
       let path = Filename.concat month_path day in
-      let* found = find_latest_entry_in_file_result path f in
+      let* found = read_day path f in
       (match found with
        | Some value -> Ok (Some (value, path))
        | None -> visit_days month_path rest)
@@ -1666,6 +1670,10 @@ let find_latest_entry_with_its_file_result t f =
   in
   let* months = list_month_dirs_result t in
   visit_months months
+;;
+
+let find_latest_entry_with_its_file_result t f =
+  find_latest_in_day_files_result ~read_day:find_latest_entry_in_file_result t f
 ;;
 
 let find_latest_entry_result t f =
@@ -2586,15 +2594,29 @@ let rec shared_file_lock fd =
   | exception Unix.Unix_error (Unix.EINTR, _, _) -> shared_file_lock fd
 ;;
 
+let settled_lock_probe = Atomic.make None
+let rec observe_shared_lock fd contended =
+  match Unix.lockf fd Unix.F_TRLOCK 0 with
+  | () -> ()
+  | exception Unix.Unix_error ((Unix.EACCES | Unix.EAGAIN),_,_) ->
+      contended (); shared_file_lock fd
+  | exception Unix.Unix_error (Unix.EINTR,_,_) -> observe_shared_lock fd contended
+;;
+
 let inspect_settled_descriptor path channel =
   let fd = Unix.descr_of_in_channel channel in
+  let probe = match Atomic.get settled_lock_probe with
+    | Some (target,contended,acquired) when String.equal target path -> Some (contended,acquired)
+    | Some _ | None -> None in
   try
-    shared_file_lock fd;
+    (match probe with Some (contended,_) -> observe_shared_lock fd contended | None -> shared_file_lock fd);
     (* The path opener already holds the in-process append mutex. The shared
        descriptor lock synchronizes with other processes. Once this extent
        is captured, later appends can write and roll back only beyond it. *)
     Ok (Fun.protect ~finally:(fun () -> Unix.lockf fd Unix.F_ULOCK 0)
-          (fun () -> Unix.fstat fd))
+          (fun () ->
+             Option.iter (fun (_,acquired) -> acquired ()) probe;
+             Unix.fstat fd))
   with Unix.Unix_error (error, _, _) ->
     Error (Io_error {operation=Inspect;path;detail=Unix.error_message error})
 ;;
@@ -2682,6 +2704,24 @@ let fold_file_appended_complete_entries_result path =
 
 let fold_private_file_appended_entries_result path =
   fold_file_appended path ~incomplete_tail:Include_private_tail
+;;
+
+let find_committed_entry_result t select =
+  let open Result.Syntax in
+  let incomplete = ref None in
+  let read_day path visit =
+    let* rows = fold_private_file_appended_entries_result path ~cursor:None ~init:None
+        ~f:(fun found entry -> match found with Some _ -> found | None -> visit entry) in
+    match rows with
+    | Appended ((found, _tail), [_, captured, boundary]) ->
+        if boundary <> captured.Unix.st_size then incomplete := Some path;
+        Ok found
+    | Cursor_invalidated | Appended (_, ([] | _ :: _ :: _)) -> Error (appended_read_changed path) in
+  let* found = find_latest_in_day_files_result ~read_day t select in
+  match found, !incomplete with
+  | Some (value,_), _ -> Ok (Some value)
+  | None, None -> Ok None
+  | None, Some path -> Error (Io_error {operation=Read_file;path;detail="incomplete trailing JSONL row"})
 ;;
 
 (* Like [read_range] but bounded to the [n] most recent entries within
@@ -3031,6 +3071,10 @@ let read_fact t fact =
    module so tests can verify mutex-registry sharing without
    widening the public API surface. *)
 module For_testing = struct
+  let with_settled_read_contention ~path ~contended ~acquired f =
+    let previous = Atomic.exchange settled_lock_probe (Some (path,contended,acquired)) in
+    Fun.protect ~finally:(fun () -> Atomic.set settled_lock_probe previous) f
+
   let cross_context_mutex = store_mutex
 
   let in_registry location =

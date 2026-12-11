@@ -1,19 +1,15 @@
 /**
- * Built-in domain workflow preset cartridges for the Eurorack Patchbay.
+ * Display metadata and role assignments for server-provided patch templates.
  *
- * Each cartridge bundles concrete Groups (with terse hardware `role` badges,
- * Keeper duty `instructions`), conditioning
- * Utilities, and 8 strictly valid `operator_authority = false` Patch Cables
- * ready for instant visual preview, `PULSE` simulation, and `APPLY` persistence.
+ * Wiring comes exclusively from Query.patchbay.templates. Missing or refused
+ * server templates cannot be previewed or applied through a local fallback.
  */
 
 import { LANE_ARCHETYPE_META, type BuiltInCoverSlug, type LaneArchetype } from './lane-identity'
 import {
-  renderPatchToml,
-  type PatchbayCable,
   type PatchbayGroup,
   type PatchbayPatch,
-  type PatchbayUtility,
+  type PatchbayTemplate,
 } from './patchbay-model'
 
 export interface PresetGroupSpec {
@@ -36,10 +32,10 @@ export const PATCHBAY_PRESET_CATEGORIES: readonly PatchbayPresetCategoryMeta[] =
   { id: 'tools_addons', label: '도구 감지 · Add-on 패치' },
   { id: 'operations', label: '운영 · 합류 보고 · 보드 순찰' },
   // A category named after a kind uses that kind's one name.
-  { id: 'pipeline', label: `${LANE_ARCHETYPE_META.pipeline.label} (심화 8선)` },
+  { id: 'pipeline', label: `${LANE_ARCHETYPE_META.pipeline.label} (심화)` },
 ] as const
 
-export interface PatchbayPreset {
+export interface PatchbayPresetMetadata {
   readonly id: string
   readonly code: string
   readonly category: PatchbayPresetCategory
@@ -49,45 +45,13 @@ export interface PatchbayPreset {
   readonly archetype: LaneArchetype
   readonly cover: BuiltInCoverSlug
   readonly groups: readonly PresetGroupSpec[]
+}
+
+export interface PatchbayPreset extends PatchbayPresetMetadata {
   readonly patch: PatchbayPatch
 }
 
-/**
- * A preset cable is wiring only. A preset has never run, so it carries no pass
- * history: the history fields come from the server's rack model, never from a
- * preset.
- */
-type PresetCable = Omit<PatchbayCable, 'lastDigest' | 'lastSubjectKey' | 'lastFiredAt'>
-
-/** A preset utility is its declaration only, with no join progress. */
-type PresetUtility = Omit<PatchbayUtility, 'joinProgress'>
-
-function buildPatch(spec: {
-  readonly id: string
-  readonly name: string
-  readonly description: string
-  readonly archetype: LaneArchetype
-  readonly cover: BuiltInCoverSlug
-  readonly utilities: readonly PresetUtility[]
-  readonly cables: readonly PresetCable[]
-}): PatchbayPatch {
-  const base: PatchbayPatch = {
-    id: spec.id,
-    name: spec.name,
-    description: spec.description,
-    enabled: true,
-    operatorAuthority: false,
-    archetype: spec.archetype,
-    cover: spec.cover,
-    toml: '',
-    utilities: spec.utilities.map((utility) => ({ ...utility, joinProgress: [] })),
-    cables: spec.cables.map((cable) => ({ ...cable, lastDigest: null })),
-    inserts: [],
-  }
-  return { ...base, toml: renderPatchToml(base) }
-}
-
-const STARTER_HANDOFF_PRESET: PatchbayPreset = {
+const STARTER_HANDOFF_PRESET: PatchbayPresetMetadata = {
   id: 'preset-starter-handoff',
   code: '01',
   category: 'starter',
@@ -112,37 +76,9 @@ const STARTER_HANDOFF_PRESET: PatchbayPreset = {
       instructions: '작성자 본인을 제외하고 제출된 작업을 교차 검토',
     },
   ],
-  patch: buildPatch({
-    id: 'preset-starter-handoff',
-    name: '입문 · 그룹 바통 터치 (2선)',
-    description: 'BUILD -> REVIEW work-stealing handoff + rejection owner return',
-    archetype: 'pipeline',
-    cover: 'design-atelier',
-    utilities: [],
-    cables: [
-      {
-        id: 'submit-to-review',
-        fromJack: 'group:builders.out.task_submitted',
-        toJack: 'group:reviewers.in.dispatch_one',
-        wake: 'NOW',
-        whenFilter: 'has_ref:task',
-        excludeActor: true,
-        gate: null,
-      },
-      {
-        id: 'reject-to-builder',
-        fromJack: 'group:reviewers.out.verdict_rejected',
-        toJack: 'group:builders.in.route_owner',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: true,
-        gate: null,
-      },
-    ],
-  }),
 }
 
-const SOLO_WORKBENCH_PRESET: PatchbayPreset = {
+const SOLO_WORKBENCH_PRESET: PatchbayPresetMetadata = {
   id: 'preset-solo-workbench',
   code: '02',
   category: 'starter',
@@ -160,37 +96,9 @@ const SOLO_WORKBENCH_PRESET: PatchbayPreset = {
       instructions: '도메인 작업 제출과 검증 반려 신호를 순서대로 단독 처리',
     },
   ],
-  patch: buildPatch({
-    id: 'preset-solo-workbench',
-    name: '단독 · 개인 작업대 (2선)',
-    description: 'Domain task + verifier rejection -> single-keeper autonomous desk',
-    archetype: 'solo',
-    cover: 'solo-workbench',
-    utilities: [],
-    cables: [
-      {
-        id: 'domain-task-solo',
-        fromJack: 'domain:tasks.out.task_submitted',
-        toJack: 'group:solo-desk.in.dispatch_one',
-        wake: 'NOW',
-        whenFilter: 'has_ref:task',
-        excludeActor: false,
-        gate: null,
-      },
-      {
-        id: 'domain-reject-solo',
-        fromJack: 'domain:verifier.out.verdict_rejected',
-        toJack: 'group:solo-desk.in.route_owner',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-    ],
-  }),
 }
 
-const TOOL_TAPOUT_RESCUE_PRESET: PatchbayPreset = {
+const TOOL_TAPOUT_RESCUE_PRESET: PatchbayPresetMetadata = {
   id: 'preset-tool-tapout-rescue',
   code: '03',
   category: 'tools_addons',
@@ -215,60 +123,15 @@ const TOOL_TAPOUT_RESCUE_PRESET: PatchbayPreset = {
       instructions: '상태 전이 성공 신호를 요약 기록',
     },
   ],
-  patch: buildPatch({
-    id: 'preset-tool-tapout-rescue',
-    name: '도구 감지 · 실패 즉시 구조 + 성공 기록 동봉',
-    description: 'Tool Tap-Out: failed -> idle GATE -> incident-group (now), succeeded -> ops-chronicle (carry)',
-    archetype: 'watch',
-    cover: 'incident-rescue',
-    utilities: [
-      {
-        id: 'rescue-gate',
-        kind: 'GATE',
-        slots: [],
-        gate: 'group_has_idle:incident-group',
-        branches: [],
-      },
-    ],
-    cables: [
-      {
-        id: 'act-fail-gate',
-        fromJack: 'tool:masc_lane_act.out.failed',
-        toJack: 'utility:rescue-gate.in.trigger',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-      {
-        id: 'gate-to-incident',
-        fromJack: 'utility:rescue-gate.out.fire',
-        toJack: 'group:incident-group.in.dispatch_one',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-      {
-        id: 'transition-ok-carry',
-        fromJack: 'tool:masc_transition.out.succeeded',
-        toJack: 'group:ops-chronicle.in.broadcast',
-        wake: 'CARRY',
-        whenFilter: 'tool:masc_transition',
-        excludeActor: false,
-        gate: null,
-      },
-    ],
-  }),
 }
 
-const TOOL_SAFETY_AUDIT_PRESET: PatchbayPreset = {
+const TOOL_SAFETY_AUDIT_PRESET: PatchbayPresetMetadata = {
   id: 'preset-tool-safety-audit',
   code: '04',
   category: 'tools_addons',
   shortLabel: '도구 감사 · 승인 게이트',
   name: '도구 감사 · 주기 수집 + 승인 통과',
-  summary: '외부 게시 도구 호출을 주기마다 모아 감사 그룹에 전달하고, 승인 조건 통과 시 배포 데스크로 넘깁니다.',
+  summary: 'Board 게시가 끝난 뒤 감사 그룹에 알립니다. 감사 그룹이 제출한 작업이 검증을 통과하면 승인 조건을 확인해 배포 그룹에 전달합니다.',
   archetype: 'watch',
   cover: 'security-vault',
   groups: [
@@ -287,54 +150,9 @@ const TOOL_SAFETY_AUDIT_PRESET: PatchbayPreset = {
       instructions: '감사 승인 및 approval_clear 통과 건 후속 처리',
     },
   ],
-  patch: buildPatch({
-    id: 'preset-tool-safety-audit',
-    name: '도구 감사 · 주기 수집 + 승인 통과',
-    description: 'Tool called (at_tick) -> security-auditors -> approval_clear GATE -> release-desk',
-    archetype: 'watch',
-    cover: 'security-vault',
-    utilities: [
-      {
-        id: 'audit-gate',
-        kind: 'GATE',
-        slots: [],
-        gate: 'approval_clear',
-        branches: [],
-      },
-    ],
-    cables: [
-      {
-        id: 'board-post-audit',
-        fromJack: 'tool:masc_board_post.out.called',
-        toJack: 'group:security-auditors.in.dispatch_one',
-        wake: 'AT_TICK',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-      {
-        id: 'audit-ok-gate',
-        fromJack: 'group:security-auditors.out.verdict_approved',
-        toJack: 'utility:audit-gate.in.trigger',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-      {
-        id: 'gate-to-release',
-        fromJack: 'utility:audit-gate.out.fire',
-        toJack: 'group:release-desk.in.dispatch_one',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-    ],
-  }),
 }
 
-const ADDON_BIDIRECTIONAL_PRESET: PatchbayPreset = {
+const ADDON_BIDIRECTIONAL_PRESET: PatchbayPresetMetadata = {
   id: 'preset-addon-bidirectional',
   code: '05',
   category: 'tools_addons',
@@ -352,69 +170,15 @@ const ADDON_BIDIRECTIONAL_PRESET: PatchbayPreset = {
       instructions: 'metrics-probe 이상 출력 검토 후 승인/반려 판정',
     },
   ],
-  patch: buildPatch({
-    id: 'preset-addon-bidirectional',
-    name: 'Add-on · 이상 감지 → 판정 → 재관측',
-    description: 'Addon out -> triage-analysts -> SWITCH -> addon in.refresh / recheck owner',
-    archetype: 'watch',
-    cover: 'data-prism',
-    utilities: [
-      {
-        id: 'obs-switch',
-        kind: 'SWITCH',
-        slots: [],
-        gate: null,
-        branches: ['ok=verdict:approved', 'recheck=verdict:rejected'],
-      },
-    ],
-    cables: [
-      {
-        id: 'probe-to-triage',
-        fromJack: 'addon:telemetry/metrics-probe.out.anomaly_detected',
-        toJack: 'group:triage-analysts.in.dispatch_one',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-      {
-        id: 'triage-to-switch',
-        fromJack: 'group:triage-analysts.out.all',
-        toJack: 'utility:obs-switch.in.trigger',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-      {
-        id: 'switch-ok-refresh',
-        fromJack: 'utility:obs-switch.out.branch:ok',
-        toJack: 'addon:telemetry/metrics-probe.in.refresh',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-      {
-        id: 'switch-recheck-owner',
-        fromJack: 'utility:obs-switch.out.branch:recheck',
-        toJack: 'group:triage-analysts.in.route_owner',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: true,
-        gate: null,
-      },
-    ],
-  }),
 }
 
-const GOAL_CAMPAIGN_PRESET: PatchbayPreset = {
+const GOAL_CAMPAIGN_PRESET: PatchbayPresetMetadata = {
   id: 'preset-goal-campaign',
   code: '06',
   category: 'operations',
-  shortLabel: '합류 보고 · 산출물+검증',
-  name: '합류 보고 · 산출물+검증 합류 뒤 리더 알림',
-  summary: '목표 연결 작업의 산출물과 검증 승인이 모두 모이면 리더 그룹 전체에 마일스톤 도달을 알립니다.',
+  shortLabel: '합류 보고 · 제출+검증',
+  name: '합류 보고 · 작업 제출+검증 합류 뒤 리더 알림',
+  summary: 'Goal에 연결된 작업 생성을 팀에 알리고, 같은 작업의 제출과 검증 통과가 합류하면 리더에게 알립니다.',
   archetype: 'pipeline',
   cover: 'schedule-chronos',
   groups: [
@@ -433,85 +197,15 @@ const GOAL_CAMPAIGN_PRESET: PatchbayPreset = {
       instructions: '구현+검증 합류 및 승인 통과 시 최종 목표 진행 확인',
     },
   ],
-  patch: buildPatch({
-    id: 'preset-goal-campaign',
-    name: '합류 보고 · 산출물+검증 합류 뒤 리더 알림',
-    description: 'Goal task -> squad artifact + verifier approval JOIN -> approval_clear GATE -> leads broadcast',
-    archetype: 'pipeline',
-    cover: 'schedule-chronos',
-    utilities: [
-      {
-        id: 'milestone-join',
-        kind: 'JOIN',
-        slots: ['impl', 'verify'],
-        gate: null,
-        branches: [],
-      },
-      {
-        id: 'phase-gate',
-        kind: 'GATE',
-        slots: [],
-        gate: 'approval_clear',
-        branches: [],
-      },
-    ],
-    cables: [
-      {
-        id: 'goal-task-squad',
-        fromJack: 'domain:tasks.out.task_submitted',
-        toJack: 'group:campaign-squad.in.dispatch_one',
-        wake: 'NOW',
-        whenFilter: 'has_ref:goal',
-        excludeActor: false,
-        gate: null,
-      },
-      {
-        id: 'squad-impl-join',
-        fromJack: 'group:campaign-squad.out.artifact_published',
-        toJack: 'utility:milestone-join.in.slot:impl',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-      {
-        id: 'verifier-ok-join',
-        fromJack: 'domain:verifier.out.verdict_approved',
-        toJack: 'utility:milestone-join.in.slot:verify',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-      {
-        id: 'join-to-phase-gate',
-        fromJack: 'utility:milestone-join.out.fire',
-        toJack: 'utility:phase-gate.in.trigger',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-      {
-        id: 'phase-gate-leads',
-        fromJack: 'utility:phase-gate.out.fire',
-        toJack: 'group:campaign-leads.in.broadcast',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-    ],
-  }),
 }
 
-const WATCH_RADAR_PRESET: PatchbayPreset = {
+const WATCH_RADAR_PRESET: PatchbayPresetMetadata = {
   id: 'preset-watch-radar',
   code: '07',
   category: 'operations',
   shortLabel: '보드 순찰 · 유휴 갱신',
   name: '보드 순찰 · 유휴 갱신 + 정체 에스컬레이션',
-  summary: '보드 글을 주기마다 모아서 순찰하고, 전원 대기 시 피드를 갱신하며 진전 정체 시 당직 리더를 즉시 깨웁니다.',
+  summary: 'Board 게시 도구가 성공하면 순찰 그룹에 알립니다. 순찰 그룹이 유휴가 되면 Add-on 피드를 갱신합니다. 모든 Board 사건을 구독하는 패치는 아닙니다.',
   archetype: 'pipeline',
   cover: 'radar-telemetry',
   groups: [
@@ -530,52 +224,15 @@ const WATCH_RADAR_PRESET: PatchbayPreset = {
       instructions: 'Sample & Hold 정체(stalled) 신호 수신 시 즉시 개입',
     },
   ],
-  patch: buildPatch({
-    id: 'preset-watch-radar',
-    name: '보드 순찰 · 유휴 갱신 + 정체 에스컬레이션',
-    description: 'Board (at_tick) -> radar-patrol; all_idle -> feed refresh; stalled -> duty-leads (now)',
-    archetype: 'pipeline',
-    cover: 'radar-telemetry',
-    utilities: [],
-    cables: [
-      {
-        id: 'board-to-patrol',
-        fromJack: 'domain:board.out.all',
-        toJack: 'group:radar-patrol.in.dispatch_one',
-        wake: 'AT_TICK',
-        whenFilter: 'has_ref:board_post',
-        excludeActor: false,
-        gate: null,
-      },
-      {
-        id: 'idle-refresh-feed',
-        fromJack: 'group:radar-patrol.out.all_idle',
-        toJack: 'addon:ops/radar-feed.in.refresh',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-      {
-        id: 'patrol-stall-duty',
-        fromJack: 'group:radar-patrol.out.stalled',
-        toJack: 'group:duty-leads.in.dispatch_one',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-    ],
-  }),
 }
 
-const IT_DEV_PRESET: PatchbayPreset = {
+const IT_DEV_PRESET: PatchbayPresetMetadata = {
   id: 'preset-it-studio',
   code: '08',
   category: 'pipeline',
   shortLabel: 'IT 개발·배포',
   name: 'IT 제품 개발·리뷰·배포',
-  summary: '구현→리뷰 판정 분기→리뷰·도구 합류→대기 게이트→배포 및 정체 승격 8선 파이프라인입니다.',
+  summary: '작업 제출을 리뷰 그룹에 전달하고, 같은 작업의 검증 통과와 완료가 합류하면 배포 그룹에 알립니다.',
   archetype: 'pipeline',
   cover: 'it-studio',
   groups: [
@@ -601,119 +258,15 @@ const IT_DEV_PRESET: PatchbayPreset = {
       instructions: '릴리스 게이트 통과 후 배포 및 정체 에스컬레이션',
     },
   ],
-  patch: buildPatch({
-    id: 'preset-it-studio',
-    name: 'IT 제품 개발·리뷰·배포',
-    description: 'BUILD → REVIEW → MUX/JOIN/VCA → SHIP + STALL escalation',
-    archetype: 'pipeline',
-    cover: 'it-studio',
-    utilities: [
-      {
-        id: 'verdict-mux',
-        kind: 'SWITCH',
-        slots: [],
-        gate: null,
-        branches: ['ok=verdict:approved', 'fix=verdict:rejected'],
-      },
-      {
-        id: 'ship-join',
-        kind: 'JOIN',
-        slots: ['review', 'ci'],
-        gate: null,
-        branches: [],
-      },
-      {
-        id: 'deploy-vca',
-        kind: 'GATE',
-        slots: [],
-        gate: 'group_has_idle:sre-release',
-        branches: [],
-      },
-    ],
-    cables: [
-      {
-        id: 'task-to-review',
-        fromJack: 'group:app-builders.out.task_submitted',
-        toJack: 'group:code-review.in.dispatch_one',
-        wake: 'NOW',
-        whenFilter: 'has_ref:task',
-        excludeActor: true,
-        gate: null,
-      },
-      {
-        id: 'review-to-mux',
-        fromJack: 'group:code-review.out.all',
-        toJack: 'utility:verdict-mux.in.trigger',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-      {
-        id: 'mux-fix-owner',
-        fromJack: 'utility:verdict-mux.out.branch:fix',
-        toJack: 'group:app-builders.in.route_owner',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: true,
-        gate: null,
-      },
-      {
-        id: 'mux-ok-join',
-        fromJack: 'utility:verdict-mux.out.branch:ok',
-        toJack: 'utility:ship-join.in.slot:review',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-      {
-        id: 'ci-tool-join',
-        fromJack: 'tool:masc_transition.out.succeeded',
-        toJack: 'utility:ship-join.in.slot:ci',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-      {
-        id: 'join-to-vca',
-        fromJack: 'utility:ship-join.out.fire',
-        toJack: 'utility:deploy-vca.in.trigger',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-      {
-        id: 'vca-to-sre',
-        fromJack: 'utility:deploy-vca.out.fire',
-        toJack: 'group:sre-release.in.dispatch_one',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-      {
-        id: 'stall-to-sre',
-        fromJack: 'group:app-builders.out.stalled',
-        toJack: 'group:sre-release.in.dispatch_one',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-    ],
-  }),
 }
 
-const PRESS_PRESET: PatchbayPreset = {
+const PRESS_PRESET: PatchbayPresetMetadata = {
   id: 'preset-publishing-house',
   code: '09',
   category: 'pipeline',
   shortLabel: '출판·교열',
   name: '출판 원고·교열·조판·인쇄',
-  summary: '원고 Y-분기(교열+조판)→합류 대기→승인 게이트→편집장 인쇄 및 정체 중재 8선 파이프라인입니다.',
+  summary: '원고 작업 제출을 교열·레이아웃 팀에 알리고, 같은 원고의 제출과 검증 통과를 합쳐 편집장에게 전달합니다. 레이아웃 완료를 합류 조건으로 간주하지 않습니다.',
   archetype: 'pipeline',
   cover: 'publishing-house',
   groups: [
@@ -746,112 +299,15 @@ const PRESS_PRESET: PatchbayPreset = {
       instructions: '최종 인쇄 승인 및 원고 정체 중재',
     },
   ],
-  patch: buildPatch({
-    id: 'preset-publishing-house',
-    name: '출판 원고·교열·조판·인쇄',
-    description: 'DRAFT Y-split → PROOF + LAYOUT → JOIN/GATE → PRINT',
-    archetype: 'pipeline',
-    cover: 'publishing-house',
-    utilities: [
-      {
-        id: 'press-join',
-        kind: 'JOIN',
-        slots: ['proof', 'layout'],
-        gate: null,
-        branches: [],
-      },
-      {
-        id: 'print-gate',
-        kind: 'GATE',
-        slots: [],
-        gate: 'approval_clear',
-        branches: [],
-      },
-    ],
-    cables: [
-      {
-        id: 'draft-to-proof',
-        fromJack: 'group:writers-desk.out.artifact_published',
-        toJack: 'group:copy-edit.in.dispatch_one',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: true,
-        gate: null,
-      },
-      {
-        id: 'draft-to-layout',
-        fromJack: 'group:writers-desk.out.artifact_published',
-        toJack: 'group:art-layout.in.broadcast',
-        wake: 'AT_TICK',
-        whenFilter: 'any',
-        excludeActor: true,
-        gate: null,
-      },
-      {
-        id: 'proof-reject-author',
-        fromJack: 'group:copy-edit.out.verdict_rejected',
-        toJack: 'group:writers-desk.in.route_owner',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: true,
-        gate: null,
-      },
-      {
-        id: 'proof-ok-join',
-        fromJack: 'group:copy-edit.out.verdict_approved',
-        toJack: 'utility:press-join.in.slot:proof',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-      {
-        id: 'layout-ok-join',
-        fromJack: 'group:art-layout.out.artifact_published',
-        toJack: 'utility:press-join.in.slot:layout',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-      {
-        id: 'press-to-gate',
-        fromJack: 'utility:press-join.out.fire',
-        toJack: 'utility:print-gate.in.trigger',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-      {
-        id: 'gate-to-chief',
-        fromJack: 'utility:print-gate.out.fire',
-        toJack: 'group:chief-press.in.dispatch_one',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-      {
-        id: 'writer-stall-chief',
-        fromJack: 'group:writers-desk.out.stalled',
-        toJack: 'group:chief-press.in.dispatch_one',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-    ],
-  }),
 }
 
-const AUDIO_PRESET: PatchbayPreset = {
+const AUDIO_PRESET: PatchbayPresetMetadata = {
   id: 'preset-music-studio',
   code: '10',
   category: 'pipeline',
   shortLabel: '음악 제작',
   name: '음악 스템·믹싱·마스터링',
-  summary: '음악 도구 탭아웃 2종 합류→믹싱→2인 합동(quorum:2) 마스터링→분기·바운스 8선 파이프라인입니다.',
+  summary: '구절 추가와 오디오 편집이 성공할 때 각각 믹스 팀에 알리고, 믹스 작업 제출을 마스터링 팀에 전달합니다. 믹스 작업 판정에 따라 재작업 또는 바운스를 알립니다.',
   archetype: 'pipeline',
   cover: 'music-studio',
   groups: [
@@ -877,106 +333,9 @@ const AUDIO_PRESET: PatchbayPreset = {
       instructions: 'LUFS/헤드룸 2인 합동 마스터링 검수',
     },
   ],
-  patch: buildPatch({
-    id: 'preset-music-studio',
-    name: '음악 스템·믹싱·마스터링',
-    description: 'TOOL stems → JOIN → MIX → QUORUM:2 MASTER → BOUNCE plugin',
-    archetype: 'pipeline',
-    cover: 'music-studio',
-    utilities: [
-      {
-        id: 'stem-join',
-        kind: 'JOIN',
-        slots: ['phrase', 'edit'],
-        gate: null,
-        branches: [],
-      },
-      {
-        id: 'master-sw',
-        kind: 'SWITCH',
-        slots: [],
-        gate: null,
-        branches: ['bounce=verdict:approved', 'remix=verdict:rejected'],
-      },
-    ],
-    cables: [
-      {
-        id: 'phrase-tool-join',
-        fromJack: 'tool:music_add_phrase.out.succeeded',
-        toJack: 'utility:stem-join.in.slot:phrase',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-      {
-        id: 'edit-tool-join',
-        fromJack: 'tool:music_edit_audio.out.succeeded',
-        toJack: 'utility:stem-join.in.slot:edit',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-      {
-        id: 'stems-to-mix',
-        fromJack: 'utility:stem-join.out.fire',
-        toJack: 'group:mix-bus.in.dispatch_one',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-      {
-        id: 'mix-to-master-quorum',
-        fromJack: 'group:mix-bus.out.artifact_published',
-        toJack: 'group:master-qc.in.quorum:2',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: true,
-        gate: null,
-      },
-      {
-        id: 'master-to-sw',
-        fromJack: 'group:master-qc.out.all',
-        toJack: 'utility:master-sw.in.trigger',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-      {
-        id: 'sw-remix-owner',
-        fromJack: 'utility:master-sw.out.branch:remix',
-        toJack: 'group:mix-bus.in.route_owner',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: true,
-        gate: null,
-      },
-      {
-        id: 'sw-bounce-plugin',
-        fromJack: 'utility:master-sw.out.branch:bounce',
-        toJack: 'addon:studio/master-deck.in.refresh',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-      {
-        id: 'mix-stall-master',
-        fromJack: 'group:mix-bus.out.stalled',
-        toJack: 'group:master-qc.in.dispatch_one',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-      },
-    ],
-  }),
 }
 
-export const PATCHBAY_PRESETS: readonly PatchbayPreset[] = [
+export const PATCHBAY_PRESET_CATALOG: readonly PatchbayPresetMetadata[] = [
   STARTER_HANDOFF_PRESET,
   SOLO_WORKBENCH_PRESET,
   TOOL_TAPOUT_RESCUE_PRESET,
@@ -989,8 +348,17 @@ export const PATCHBAY_PRESETS: readonly PatchbayPreset[] = [
   AUDIO_PRESET,
 ]
 
-export function findPatchbayPreset(id: string): PatchbayPreset | null {
-  return PATCHBAY_PRESETS.find((preset) => preset.id === id) ?? null
+/** Resolve display metadata against the server's authoritative patch document. */
+export function resolvePatchbayPresets(templates: readonly PatchbayTemplate[]): readonly PatchbayPreset[] {
+  const byId = new Map(templates.map((template) => [template.templateId, template.patch]))
+  return PATCHBAY_PRESET_CATALOG.flatMap((metadata) => {
+    const patch = byId.get(metadata.id)
+    return patch === undefined ? [] : [{ ...metadata, patch }]
+  })
+}
+
+export function findPatchbayPreset(presets: readonly PatchbayPreset[], id: string): PatchbayPreset | null {
+  return presets.find((preset) => preset.id === id) ?? null
 }
 
 /**

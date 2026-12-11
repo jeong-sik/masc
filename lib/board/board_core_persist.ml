@@ -768,6 +768,25 @@ let append_comment store ~reader comment =
 let publish_comment_append store receipt =
   finish_comments_write (Board_comments_source.publish_append store receipt)
 
+(* Mark only the comment just approved by the model. A competing writer moves
+   the source cursor and refuses confirmation instead of adopting other bytes. *)
+let confirm_comment_work store receipt (comment : comment) =
+  match Board_comments_source.publish_append store receipt with
+  | (Board_comments_source.Not_written _ | Unknown _) as no_receipt -> finish_comments_write no_receipt
+  | Board_comments_source.Written _ as publication ->
+    (* The first append is provisional. The final write follows the model's
+       post-append acceptance and uses its exact source cursor. Settle the
+       original known receipt even if confirmation fails or raises. *)
+    let confirmation = Fun.protect ~finally:(fun () -> ignore (finish_comments_write publication)) (fun () ->
+      match Board_comments_source.confirm store ~original:receipt comment with
+      | (Board_comments_source.Not_written failure) -> Board_comments_source.Not_written failure
+      | Unknown failure -> Unknown failure
+      | Written {value; _} ->
+        with_lock store (fun () -> Hashtbl.replace store.comments (Comment_id.to_string comment.id) comment);
+        Board_work.observe (New_comment comment);
+        Board_comments_source.publish_append store value) in
+    finish_comments_write confirmation
+
 let rewrite_comments_under_persistence store =
     let snapshot = with_lock store (fun () -> capture_comments_snapshot store) in
     match save_comments_snapshot store snapshot with
@@ -996,7 +1015,8 @@ let create_post_with_audience_internal
             | Ok () ->
               let now = Time_compat.now () in
               Ok
-                { id = Post_id.generate ()
+                { patchbay_work = None
+                ; id = Post_id.generate ()
                 ; author = author_id
                 ; title = normalized_title
                 ; body = normalized_body
@@ -1022,6 +1042,7 @@ let create_post_with_audience_internal
       match staged with
       | Error _ as e -> e
       | Ok post ->
+        let post = Board_work.capture_post post in
         let creation = { post; audience; unresolved } in
         with_persist_lock_internal ~defer_settlement store (fun () ->
           (* Capture canonical policy authority before IO. Scoped creation
@@ -1048,6 +1069,7 @@ let create_post_with_audience_internal
               phase := Before_append;
               finish_posts_write outcome |> Result.map (fun () -> creation)
             | (Posts_write_unknown _ as outcome) ->
+              Board_work.report_resolution (New_post post) Awaiting_confirmation;
               finish_posts_write outcome |> Result.map (fun () -> creation)
             | (Posts_written _ as outcome) ->
               with_lock store (fun () ->
@@ -1057,6 +1079,7 @@ let create_post_with_audience_internal
                 Stdlib.incr store.post_count;
                 invalidate_post_caches store;
                 phase := Post_committed creation);
+              Board_work.observe (New_post post);
               finish_posts_write outcome |> Result.map (fun () -> creation))
   in
   Result.map_error (fun error -> failure (Post_publication_failure.Board_error error)) result

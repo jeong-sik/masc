@@ -399,6 +399,9 @@ type engine_keeper_admission =
   | Unregistered_keeper
   | Authz_uncertain
 
+val trusted_engine_keeper_admission : Authz_zone.trusted -> string -> engine_keeper_admission
+(** Read each member of a group against the same authoritative owner snapshot. *)
+
 val engine_keeper_admission : string -> engine_keeper_admission
 (** Classify whether [engine_name] may boot/run keepalive/be driven by
     [keeper_up]. In [Multi_account] mode checks [Authz_keeper_state]:

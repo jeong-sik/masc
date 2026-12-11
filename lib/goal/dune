@@ -16,6 +16,7 @@
   masc_types
   ; A Goal's criterion carries the typed measure.
   masc.goal_measure
+  masc.agent_core.digest
   ; The Goal id rule lives below the Goal store so the patchbay parser shares it.
   masc.goal_id_rule
   masc_core

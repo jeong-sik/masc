@@ -14,6 +14,7 @@ type observation = (t option, string) result
 
 type receipt = {
   measurement : t;
+  changed_content : bool;
   goal_at_recording : Goal_store.goal;
 }
 
@@ -113,6 +114,15 @@ let remove_goal config ~goal_id =
     Goal_store.projection_source_changed config;
     Ok ())
 
+let content_revision_of_observation ~goal_id ~criterion_revision ~observed_value ~evidence =
+  let content = `List (List.map (fun s -> `String s)
+      [goal_id; criterion_revision; observed_value; evidence]) in
+  Agent_core_sha256.(digest_string (Yojson.Safe.to_string content) |> to_hex)
+
+let content_revision (item : t) =
+  content_revision_of_observation ~goal_id:item.goal_id ~criterion_revision:item.criterion_revision
+    ~observed_value:item.observed_value ~evidence:item.evidence
+
 let record config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor =
   let blank value = String.trim value = "" in
   let actor_name = Goal_event_row.caller_id actor in
@@ -132,7 +142,7 @@ let record config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor 
        The complete event is committed before either the snapshot or the
        ledger is written. Both views can then be recovered using the same row. *)
     let effects _goal = function
-      | Ok (item : t) ->
+      | Ok ((item : t), _changed_content) ->
           [ Goal_event_row.Measured
               { measurement_id = item.id
               ; criterion_revision = item.criterion_revision
@@ -144,18 +154,22 @@ let record config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor 
       | Error (_ : error) -> []
     in
     match
-      Goal_store.transact_goal ~effects config ~goal_id (fun goal ->
+      Goal_store.transact_goal_with_input_state ~effects config ~goal_id (fun state goal ->
         if not (String.equal goal.criterion_revision criterion_revision) then
           Ok (goal, Error (Conflict "goal_measurement: success criterion changed"))
         else
-          match Snapshot.load config with
+          let previous = Result.bind (Snapshot.load config) (Snapshot.with_pending state) in
+          match previous with
           | Error detail -> Ok (goal, Error (Store_error detail))
-          | Ok _ ->
+          | Ok previous ->
               let item = { id = Random_id.hex ~bytes:16; goal_id; criterion_revision;
                 observed_value; evidence; actor = actor_name; recorded_at = Masc_domain.now_iso () } in
-              Ok (goal, Ok item))
+              let changed_content = match latest previous goal with
+                | None -> true
+                | Some row -> not (String.equal (content_revision row) (content_revision item)) in
+              Ok (goal, Ok (item, changed_content)))
     with
-    | Ok (goal_at_recording, Ok measurement) ->
+    | Ok (goal_at_recording, Ok (measurement, changed_content)) ->
         (* The recording call moves the row to the ledger; the maintenance
            pass retries a move that failed. *)
         (match Goal_store.flush_pending_events config with
@@ -163,7 +177,7 @@ let record config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor 
          | Error detail ->
              Log.Misc.warn "goal_measurement: measured row retained for retry goal_id=%s detail=%s"
                goal_id detail);
-        Ok { measurement; goal_at_recording }
+        Ok { measurement; changed_content; goal_at_recording }
     | Ok (_, Error error) -> Error error
     | Error (Goal_store.Goal_not_found _) ->
         Error (Invalid_request "goal_measurement: Goal not found")

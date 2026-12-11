@@ -71,6 +71,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "workspaceMemoryLedger", Masc_domain.CanReadState)
   ; ("Query", "cacheStats", Masc_domain.CanReadState)
   ; ("Query", "runtimeDefaults", Masc_domain.CanReadState)
+  ; ("Query", "runtimeResolved", Masc_domain.CanReadState)
   ; ("Query", "presets", Masc_domain.CanReadState)
   ; ("Query", "skills", Masc_domain.CanReadState)
   ; ("Query", "runtimeMetrics", Masc_domain.CanAdmin)
@@ -9510,6 +9511,292 @@ let runtime_defaults_snapshot_typ =
       ]
 
 (* ------------------------------------------------------------------------- *)
+(* Runtime resolved                                                          *)
+(*                                                                           *)
+(* What the Runtime screen reads from [/api/v1/runtime/resolved]: each       *)
+(* runtime's credential, admission and standing, and the lanes. The REST     *)
+(* document and this one are built from the same [Runtime_resolved_view]     *)
+(* pieces.                                                                   *)
+(* ------------------------------------------------------------------------- *)
+
+let runtime_transport_name = function
+  | Runtime_resolved_view.Http -> "HTTP"
+  | Runtime_resolved_view.Cli -> "CLI"
+
+let runtime_transport_typ =
+  Schema.enum "RuntimeTransport"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (runtime_transport_name v) ~value:v)
+         Runtime_resolved_view.all_of_transport)
+
+let runtime_credential_state_name = function
+  | Runtime_credential_state.Configured -> "CONFIGURED"
+  | Runtime_credential_state.Not_required -> "NOT_REQUIRED"
+  | Runtime_credential_state.Client_managed -> "CLIENT_MANAGED"
+  | Runtime_credential_state.Person_scoped -> "PERSON_SCOPED"
+  | Runtime_credential_state.Missing -> "MISSING"
+  | Runtime_credential_state.Unconfigured -> "UNCONFIGURED"
+
+let runtime_credential_state_typ =
+  Schema.enum "RuntimeCredentialState"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (runtime_credential_state_name v) ~value:v)
+         Runtime_credential_state.all)
+
+let runtime_admission_scope_name = function
+  | Runtime_admission.Endpoint_credential -> "ENDPOINT_CREDENTIAL"
+  | Runtime_admission.Admission_account -> "ADMISSION_ACCOUNT"
+
+let runtime_admission_scope_typ =
+  Schema.enum "RuntimeAdmissionScope"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (runtime_admission_scope_name v) ~value:v)
+         Runtime_admission.all_of_scope)
+
+let runtime_standing_state_name = function
+  | Runtime_standing_laws.Blocked_account -> "BLOCKED_ACCOUNT"
+  | Runtime_standing_laws.Deferred -> "DEFERRED"
+  | Runtime_standing_laws.Blocked -> "BLOCKED"
+  | Runtime_standing_laws.Verified -> "VERIFIED"
+  | Runtime_standing_laws.Unverified -> "UNVERIFIED"
+
+let runtime_standing_state_typ =
+  Schema.enum "RuntimeStandingState"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (runtime_standing_state_name v) ~value:v)
+         Runtime_standing_laws.all_states)
+
+let runtime_standing_cause_name = function
+  | Runtime_standing_laws.Cause_rate -> "RATE"
+  | Runtime_standing_laws.Cause_window -> "WINDOW"
+  | Runtime_standing_laws.Cause_payment -> "PAYMENT"
+  | Runtime_standing_laws.Cause_credential -> "CREDENTIAL"
+  | Runtime_standing_laws.Cause_provider -> "PROVIDER"
+  | Runtime_standing_laws.Cause_connection -> "CONNECTION"
+  | Runtime_standing_laws.Cause_request -> "REQUEST"
+  | Runtime_standing_laws.Cause_key_missing -> "KEY_MISSING"
+
+let runtime_standing_cause_typ =
+  Schema.enum "RuntimeStandingCause"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (runtime_standing_cause_name v) ~value:v)
+         Runtime_standing_laws.all_causes)
+
+let runtime_standing_until_by_name = function
+  | Runtime_standing_laws.By_provider -> "PROVIDER"
+  | Runtime_standing_laws.By_masc -> "MASC"
+
+let runtime_standing_until_by_typ =
+  Schema.enum "RuntimeStandingUntilBy"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (runtime_standing_until_by_name v) ~value:v)
+         Runtime_standing_laws.all_until_bys)
+
+(* The end of a rest and who set it travel as one object: a time without a
+   setter, or a setter without a time, is not an answer. *)
+let runtime_standing_until_typ =
+  Schema.obj "RuntimeStandingUntil"
+    ~fields:
+      [ Schema.field "at"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((at, _) : float * Runtime_standing_laws.until_by) -> at)
+      ; Schema.field "by"
+          ~typ:(Schema.non_null runtime_standing_until_by_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((_, by) : float * Runtime_standing_laws.until_by) -> by)
+      ]
+
+let runtime_standing_typ =
+  Schema.obj "RuntimeStanding"
+    ~fields:
+      [ Schema.field "state"
+          ~typ:(Schema.non_null runtime_standing_state_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Runtime_standing.standing) ->
+            s.Runtime_standing_laws.st_state)
+      ; Schema.field "cause"
+          ~typ:runtime_standing_cause_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Runtime_standing.standing) ->
+            s.Runtime_standing_laws.st_cause)
+      ; Schema.field "until"
+          ~typ:runtime_standing_until_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Runtime_standing.standing) ->
+            s.Runtime_standing_laws.st_until)
+      ]
+
+let runtime_admission_slots_typ =
+  Schema.obj "RuntimeAdmissionSlots"
+    ~fields:
+      [ Schema.field "maxSlots"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Runtime_admission.slots) -> s.max_slots)
+      ; Schema.field "active"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Runtime_admission.slots) -> s.active)
+      ; Schema.field "available"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Runtime_admission.slots) -> s.available)
+      ; Schema.field "queueLength"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Runtime_admission.slots) -> s.queue_length)
+      ]
+
+let runtime_admission_typ =
+  Schema.obj "RuntimeAdmission"
+    ~fields:
+      [ Schema.field "scope"
+          ~typ:(Schema.non_null runtime_admission_scope_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (a : Runtime_admission.t) -> a.scope)
+      ; Schema.field "declaredMax"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (a : Runtime_admission.t) -> a.declared_max)
+      ; Schema.field "enforcedForRuntime"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (a : Runtime_admission.t) -> a.enforced_for_runtime)
+      ; Schema.field "slots"
+          ~typ:runtime_admission_slots_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (a : Runtime_admission.t) -> a.slots)
+      ]
+
+let runtime_resolved_runtime_typ =
+  Schema.obj "RuntimeResolvedRuntime"
+    ~fields:
+      (* Not [id]: Relay keys a store record by any [id] it reads, and a
+         runtime name is not a global [Node] id. *)
+      [ Schema.field "runtimeId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.runtime_id)
+      ; Schema.field "provider"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.provider)
+      ; Schema.field "providerId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.provider_id)
+      ; Schema.field "model"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.model)
+      ; Schema.field "declaredReasoningEffort"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) ->
+            r.declared_reasoning_effort)
+      ; Schema.field "transport"
+          ~typ:(Schema.non_null runtime_transport_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.transport)
+      ; Schema.field "isLocal"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.is_local)
+      ; Schema.field "credentialState"
+          ~typ:(Schema.non_null runtime_credential_state_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.credential_state)
+      ; Schema.field "supportsImageInput"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) ->
+            r.supports_image_input)
+      ; Schema.field "supportsImageOutput"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) ->
+            r.supports_image_output)
+      ; Schema.field "standing"
+          ~typ:(Schema.non_null runtime_standing_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.standing)
+      ; Schema.field "admission"
+          ~typ:runtime_admission_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.admission)
+      ]
+
+let runtime_resolved_lane_typ =
+  Schema.obj "RuntimeResolvedLane"
+    ~fields:
+      [ Schema.field "laneId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Runtime_resolved_view.lane) -> l.lane_id)
+      ; Schema.field "runtimeIds"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Runtime_resolved_view.lane) -> l.runtime_ids)
+      ; Schema.field "declared"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Runtime_resolved_view.lane) ->
+            match l.origin with
+            | Runtime_dispatch_lanes.Declared -> true
+            | Runtime_dispatch_lanes.From_assignment -> false)
+      ]
+
+type runtime_resolved_snapshot =
+  { rr_generated_at : string
+  ; rr_view : Runtime_resolved_view.t
+  }
+
+let runtime_resolved_typ =
+  Schema.obj "RuntimeResolved"
+    ~fields:
+      [ Schema.field "generatedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : runtime_resolved_snapshot) -> s.rr_generated_at)
+      ; Schema.field "configPath"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : runtime_resolved_snapshot) -> s.rr_view.config_path)
+      ; Schema.field "defaultRoute"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : runtime_resolved_snapshot) -> s.rr_view.default_route)
+      ; Schema.field "defaultRuntime"
+          ~typ:runtime_resolved_runtime_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : runtime_resolved_snapshot) ->
+            s.rr_view.default_runtime)
+      ; Schema.field "runtimes"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null runtime_resolved_runtime_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : runtime_resolved_snapshot) -> s.rr_view.runtimes)
+      ; Schema.field "lanes"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null runtime_resolved_lane_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : runtime_resolved_snapshot) -> s.rr_view.lanes)
+      ; Schema.field "media"
+          ~typ:(Schema.non_null runtime_media_overrides_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : runtime_resolved_snapshot) -> s.rr_view.media)
+      ]
+
+(* ------------------------------------------------------------------------- *)
 (* Runtime params                                                            *)
 (* ------------------------------------------------------------------------- *)
 
@@ -13826,6 +14113,24 @@ let schema : ctx Schema.schema =
               (* Reads the runtime snapshot held in memory: no file is read,
                  so this does not go to the I/O pool as its neighbours do. *)
               Ok (load_runtime_defaults_snapshot ()))
+    ; Schema.io_field "runtimeResolved"
+        ~typ:(Schema.non_null runtime_resolved_typ)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"runtimeResolved"
+          with
+          | Error msg -> Error msg
+          | Ok live ->
+              (* Reads the runtime snapshot and the quota cells held in
+                 memory, and the Keeper names the registry lists. *)
+              Ok
+                { rr_generated_at = Masc_domain.now_iso ()
+                ; rr_view =
+                    Runtime_resolved_view.load
+                      ~now:(Time_compat.now ())
+                      ~config:live.workspace_config
+                })
     ; Schema.io_field "presets"
         ~typ:(Schema.non_null presets_listing_typ)
         ~args:Arg.[]

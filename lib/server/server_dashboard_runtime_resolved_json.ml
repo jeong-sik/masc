@@ -130,13 +130,7 @@ let runtime_resolution_json ~purpose ~now (rt : Runtime_instance.t) : Yojson.Saf
      It reads the cell, window and refusal table again, so a write between
      the two reads can leave the fields above one observation behind it.
      Those fields move out in a later layer of the RFC (A1). *)
-  let standing, last_answered =
-    Runtime_standing.runtime ~now ~rest_sec:Keeper_turn_driver.rate_limit_rest_sec
-      (Runtime_standing.read_scope ~now
-         ~key_missing:(Runtime_credential_state.key_missing (Runtime_credential_state.of_runtime rt))
-         ~scope:quota_scope)
-      rt.candidate_backpressure
-  in
+  let standing, last_answered = Runtime_resolved_view.standing_of_runtime ~now rt in
   let evidence_fields =
     match purpose with
     | Read -> [ "last_success", Runtime_standing.answered_to_json last_answered ]

@@ -597,6 +597,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("workspaceMemoryLedger", "{ workspaceMemoryLedger { status } }")
     ; ("workspaceMemoryContext", "{ workspaceMemoryContext { generatedAt } }")
     ; ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
+    ; ("runtimeResolved", "{ runtimeResolved { generatedAt } }")
     ; ("presets", "{ presets { presets { name } } }")
     ; ("skills", "{ skills { __typename } }")
     ; ("runtimeMetrics", "{ runtimeMetrics { __typename } }")
@@ -685,6 +686,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; "boardHearths"
     ; "cacheStats"
     ; "runtimeDefaults"
+    ; "runtimeResolved"
     ; "presets"
     ; "skills"
     ; "runtimeParams"
@@ -1956,6 +1958,130 @@ let test_cache_stats_union_and_fail_closed () =
 (* 17a. Query.skills answers with one of the two catalog members. Which one
        depends on whether this process has published a snapshot for the
        workspace, so the test selects both and checks the answer is a member. *)
+(* Query.runtimeResolved renders the loaded runtime state typed: the same
+   runtimes, default route and lanes the view reads, a transport and a
+   credential state per runtime, and a standing that names a state. *)
+let runtime_resolved_toml =
+  "[providers.rr_claude]\n\
+   protocol = \"claude-code\"\n\
+   command = \"/usr/bin/true\"\n\
+   \n\
+   [providers.rr_codex]\n\
+   protocol = \"codex-app-server\"\n\
+   command = \"/usr/bin/true\"\n\
+   \n\
+   [models.sonnet]\n\
+   api-name = \"sonnet\"\n\
+   max-context = 200000\n\
+   \n\
+   [models.sol]\n\
+   api-name = \"gpt-5.6-sol\"\n\
+   max-context = 400000\n\
+   \n\
+   [rr_claude.sonnet]\n\
+   \n\
+   [rr_codex.sol]\n\
+   \n\
+   [runtime]\n\
+   default = \"rr_claude.sonnet\"\n\
+   \n\
+   [runtime.assignments]\n\
+   assigned = \"rr_codex.sol\"\n"
+
+let test_runtime_resolved_query () =
+  with_workspace @@ fun ~base_path ~config ->
+  let saved = Runtime.For_testing.snapshot () in
+  Fun.protect
+    ~finally:(fun () -> Runtime.For_testing.restore saved)
+    (fun () ->
+      let config_path = Filename.concat base_path "runtime.toml" in
+      write_raw config_path runtime_resolved_toml;
+      (match Runtime.init_default ~config_path with
+       | Ok () -> ()
+       | Error detail -> Alcotest.failf "fixture runtime.toml should load: %s" detail);
+      let query =
+        {|{
+            runtimeResolved {
+              generatedAt
+              configPath
+              defaultRoute
+              defaultRuntime { runtimeId }
+              runtimes {
+                runtimeId
+                provider
+                providerId
+                model
+                declaredReasoningEffort
+                transport
+                isLocal
+                credentialState
+                supportsImageInput
+                supportsImageOutput
+                standing { state cause until { at by } }
+                admission { scope declaredMax enforcedForRuntime slots { maxSlots } }
+              }
+              lanes { laneId runtimeIds declared }
+              media { visionReader imageGenerator }
+            }
+          }|}
+      in
+      let open Yojson.Safe.Util in
+      let json = exec_ok ~config ~allow_mutations:false query in
+      Alcotest.(check bool) "no errors" true (member "errors" json = `Null);
+      let resolved = json |> member "data" |> member "runtimeResolved" in
+      let view = Masc.Runtime_resolved_view.load ~now:0. ~config in
+      Alcotest.(check (option string)) "defaultRoute is the loaded default"
+        (Some "rr_claude.sonnet")
+        (resolved |> member "defaultRoute" |> to_string_option);
+      let runtimes = resolved |> member "runtimes" |> to_list in
+      Alcotest.(check (list string)) "runtimes are the loaded ones, in order"
+        (List.map
+           (fun (r : Masc.Runtime_resolved_view.runtime) -> r.runtime_id)
+           view.runtimes)
+        (List.map (fun r -> r |> member "runtimeId" |> to_string) runtimes);
+      Alcotest.(check bool) "the fixture loads two runtimes" true
+        (List.length runtimes = 2);
+      List.iter
+        (fun (r : Masc.Runtime_resolved_view.runtime) ->
+          let row =
+            List.find
+              (fun x -> member "runtimeId" x |> to_string = r.runtime_id)
+              runtimes
+          in
+          Alcotest.(check string) (r.runtime_id ^ " transport") "CLI"
+            (row |> member "transport" |> to_string);
+          Alcotest.(check string) (r.runtime_id ^ " credentialState")
+            (String.uppercase_ascii (Runtime_credential_state.to_wire r.credential_state))
+            (row |> member "credentialState" |> to_string);
+          Alcotest.(check bool) (r.runtime_id ^ " has no API admission") true
+            (member "admission" row = `Null);
+          Alcotest.(check bool) (r.runtime_id ^ " standing names a state") true
+            (List.mem
+               (row |> member "standing" |> member "state" |> to_string)
+               [ "BLOCKED_ACCOUNT"; "DEFERRED"; "BLOCKED"; "VERIFIED"; "UNVERIFIED" ]))
+        view.runtimes;
+      let lanes = resolved |> member "lanes" |> to_list in
+      Alcotest.(check (list (triple string (list string) bool)))
+        "lanes are the declared lanes and the one the assignment resolves to"
+        (List.map
+           (fun (l : Masc.Runtime_resolved_view.lane) ->
+             ( l.lane_id
+             , l.runtime_ids
+             , (match l.origin with
+                | Masc.Runtime_dispatch_lanes.Declared -> true
+                | Masc.Runtime_dispatch_lanes.From_assignment -> false) ))
+           view.lanes)
+        (List.map
+           (fun l ->
+             ( l |> member "laneId" |> to_string
+             , l |> member "runtimeIds" |> to_list |> List.map to_string
+             , l |> member "declared" |> to_bool ))
+           lanes);
+      Alcotest.(check bool) "the assignment's lane is listed" true
+        (List.exists
+           (fun l -> l |> member "runtimeIds" |> to_list |> List.map to_string = [ "rr_codex.sol" ])
+           lanes))
+
 let test_skills_query () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let query =
@@ -2045,6 +2171,7 @@ let test_runtime_defaults_query () =
     ; ("wikiSearch", "{ wikiSearch(query: \"ops\") { query } }")
     ; ("worldMemory", "{ worldMemory { state } }")
     ; ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
+    ; ("runtimeResolved", "{ runtimeResolved { generatedAt } }")
     ; ("presets", "{ presets { presets { name } } }")
     ; ("skills", "{ skills { __typename } }")
     ; ("runtimeMetrics", "{ runtimeMetrics { __typename } }")
@@ -7272,6 +7399,10 @@ let () =
     ; ( "runtimeDefaults"
       , [ test_case "live snapshot parity without raising and player RBAC"
             `Quick test_runtime_defaults_query
+        ] )
+    ; ( "runtimeResolved"
+      , [ test_case "renders the loaded runtimes and lanes typed"
+            `Quick test_runtime_resolved_query
         ] )
     ; ( "skills"
       , [ test_case "answers with a catalog member" `Quick test_skills_query ] )

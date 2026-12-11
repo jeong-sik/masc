@@ -9,7 +9,7 @@
  */
 
 import { persistentSignal } from '../../lib/persisted-ui-signal'
-import { DOMAIN_SOURCES, parseModuleAddr, type ParsedModuleAddr } from './patchbay-model'
+import { domainSourceLabel, parseModuleAddr, type ParsedModuleAddr } from './patchbay-model'
 
 /**
  * Patch id → the module keys (`moduleAddrKey`) hidden from its 보기. A map, not an object: a patch id is any
@@ -96,6 +96,8 @@ function kindLabel(addr: ParsedModuleAddr): string {
       return 'Keeper'
     case 'group':
       return '그룹'
+    case 'goal':
+      return '목표'
     case 'addon':
       return 'Add-on'
     case 'domain':
@@ -113,11 +115,13 @@ function nameOf(addr: ParsedModuleAddr, groupNameById: ReadonlyMap<string, strin
       return addr.name
     case 'group':
       return groupNameById.get(addr.id) || addr.id
+    case 'goal':
+      return addr.id
     case 'addon':
       // Two runs can install the same Add-on, so the list names it by both, as its card does.
       return `${addr.installationId} (${addr.runId})`
     case 'domain':
-      return DOMAIN_SOURCES.find((source) => source.source === addr.source)?.label ?? addr.source
+      return domainSourceLabel(addr.source)
     case 'utility':
       return addr.id
     case 'tool':
@@ -140,6 +144,7 @@ export function moduleListItems(
 ): readonly ModuleListItem[] {
   const order: Record<ParsedModuleAddr['kind'], number> = {
     domain: 0,
+    goal: 0,
     tool: 1,
     addon: 2,
     utility: 3,

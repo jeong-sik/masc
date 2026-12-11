@@ -11,6 +11,7 @@ import {
   parseLaneArchetype,
   type LaneArchetype,
 } from './lane-identity'
+import { GOAL_PHASES, type GoalPhase } from '../work/types'
 
 export type { LaneArchetype }
 
@@ -306,6 +307,7 @@ export interface PatchbaySnapshot {
 export type ParsedModuleAddr =
   | { readonly kind: 'keeper'; readonly name: string }
   | { readonly kind: 'group'; readonly id: string }
+  | { readonly kind: 'goal'; readonly id: string }
   | { readonly kind: 'addon'; readonly runId: string; readonly installationId: string }
   | { readonly kind: 'domain'; readonly source: PatchbayDomainSource }
   | { readonly kind: 'utility'; readonly id: string }
@@ -313,6 +315,7 @@ export type ParsedModuleAddr =
 
 export type ParsedOutPort =
   | { readonly kind: 'all' }
+  | { readonly kind: 'goal_event'; readonly event: GoalPhase | 'phase_changed' | 'criterion_reviewed' }
   | { readonly kind: 'task_submitted' }
   | { readonly kind: 'task_created' }
   | { readonly kind: 'task_claimed' | 'task_started' | 'task_done' | 'task_cancelled' }
@@ -389,7 +392,6 @@ export const DOMAIN_SOURCES: readonly {
   readonly ports: readonly string[]
 }[] = [
   { source: 'tasks', label: '작업', ports: ['task_submitted', 'task_created', 'task_claimed', 'task_started', 'task_done', 'task_cancelled', 'all'] },
-  { source: 'goals', label: '목표', ports: ['all'] },
   { source: 'verifier', label: '검증', ports: ['verdict_approved', 'verdict_rejected'] },
   { source: 'board', label: '보드', ports: ['all'] },
 ]
@@ -455,6 +457,8 @@ export function parseModuleAddr(raw: string): ParsedModuleAddr | null {
       return { kind: 'keeper', name: rest }
     case 'group':
       return validatePatchSlug(rest) ? { kind: 'group', id: rest } : null
+    case 'goal':
+      return /[. \t\r\n]/.test(rest) ? null : { kind: 'goal', id: rest }
     case 'addon': {
       const slash = rest.indexOf('/')
       if (slash <= 0 || rest.indexOf('/', slash + 1) >= 0) return null
@@ -482,6 +486,8 @@ export function moduleAddrKey(addr: ParsedModuleAddr): string {
       return `keeper:${addr.name}`
     case 'group':
       return `group:${addr.id}`
+    case 'goal':
+      return `goal:${addr.id}`
     case 'addon':
       return `addon:${addr.runId}/${addr.installationId}`
     case 'domain':
@@ -502,12 +508,25 @@ function splitJackMarker(raw: string, marker: '.out.' | '.in.'): readonly [strin
   return [addrRaw, portRaw]
 }
 
+export function isGoalSource(owner: ParsedModuleAddr): boolean {
+  return owner.kind === 'goal' || (owner.kind === 'domain' && owner.source === 'goals')
+}
+
 export function parseOutJack(raw: string): ParsedOutJack | null {
   const split = splitJackMarker(raw, '.out.')
   if (split === null) return null
   const [ownerRaw, portRaw] = split
   const owner = parseModuleAddr(ownerRaw)
   if (owner === null) return null
+
+  if (isGoalSource(owner)) {
+    if (portRaw === 'all') return { raw, owner, port: { kind: 'all' } }
+    if (portRaw === 'phase_changed' || portRaw === 'criterion_reviewed') {
+      return { raw, owner, port: { kind: 'goal_event', event: portRaw } }
+    }
+    const phase = GOAL_PHASE_OPTIONS.find((option) => option.value === portRaw)
+    return phase ? { raw, owner, port: { kind: 'goal_event', event: phase.phase } } : null
+  }
 
   if (owner.kind === 'tool') {
     switch (portRaw) {
@@ -598,7 +617,7 @@ export function parseInJack(raw: string): ParsedInJack | null {
   const target = parseModuleAddr(targetRaw)
   if (target === null) return null
 
-  if (target.kind === 'tool' || target.kind === 'domain') {
+  if (target.kind === 'tool' || target.kind === 'domain' || target.kind === 'goal') {
     return null
   }
 
@@ -627,6 +646,8 @@ export function parseInJack(raw: string): ParsedInJack | null {
 
 export function producedRefKinds(port: ParsedOutPort): readonly PatchbayPayloadRefKind[] {
   switch (port.kind) {
+    case 'goal_event':
+      return ['goal']
     case 'task_submitted':
     case 'task_created':
     case 'task_claimed':
@@ -710,6 +731,7 @@ function turnlessNodeOf(addr: ParsedModuleAddr, scope: string): TurnlessNode | n
       return { kind: 'addon', key: `a:${addr.runId.length}:${addr.runId}:${addr.installationId}` }
     case 'keeper':
     case 'group':
+    case 'goal':
     case 'tool':
     case 'domain':
       return null
@@ -839,7 +861,7 @@ export function canConnectJacks(
   if (rawTarget === null) {
     return { ok: false, reason: 'invalid_to_jack' }
   }
-  if (rawTarget.kind === 'tool' || rawTarget.kind === 'domain') {
+  if (rawTarget.kind === 'tool' || rawTarget.kind === 'domain' || rawTarget.kind === 'goal') {
     return { ok: false, reason: 'output_only_target' }
   }
 
@@ -909,6 +931,7 @@ export function canConnectJacks(
     }
     case 'tool':
     case 'domain':
+    case 'goal':
       return { ok: false, reason: 'output_only_target' }
   }
 
@@ -1309,7 +1332,8 @@ export function filterPatchByGoal(
       const srcKey = extractJackModuleKey(cable.fromJack)
       const dstKey = extractJackModuleKey(cable.toJack)
       const touchesGoal =
-        cable.whenFilter === goalToken
+        srcKey === goalToken
+        || cable.whenFilter === goalToken
         || (cable.gate !== null && cable.gate.includes(`goal_phase:${goalId}=`))
         || (srcKey !== null && moduleKeys.has(srcKey))
         || (dstKey !== null && moduleKeys.has(dstKey))
@@ -1566,6 +1590,8 @@ export function humanModuleTitle(
   switch (addr.kind) {
     case 'domain':
       return domainSourceLabel(addr.source)
+    case 'goal':
+      return `목표 ${addr.id}`
     case 'group':
       return groupNameById?.get(addr.id) ?? addr.id
     case 'keeper':
@@ -1590,6 +1616,12 @@ export function shortJackLabel(
   if (out !== null) {
     const portSuffix = jack.slice(jack.lastIndexOf('.out.') + 5)
     const mod = humanModuleTitle(out.owner, groupNameById, utilById)
+    if (out.port.kind === 'goal_event') {
+      const event = out.port.event
+      const label = event === 'criterion_reviewed' ? '성공조건 심사'
+        : event === 'phase_changed' ? '단계 변경' : GOAL_PHASE_LABELS[event]
+      return `${mod} · ${label}`
+    }
     const port = shortPortLabel(portSuffix)
     if (out.owner.kind === 'domain') return portSuffix === 'all' ? `${mod} 전체` : port
     return `${mod} · ${port}`
@@ -1914,18 +1946,20 @@ export function formatLastActivityKo(
 
 /* ── Zero-DSL Structured Korean Dropdown Codecs (Gate / Filter / Hook) ─ */
 
-/** Phase names a `goal_phase:<id>=<phase>` gate may hold. The server reads
- * exactly these (`Patchbay_signal.goal_phase_to_string`) and refuses a patch
- * whose gate spells a phase any other way. */
-export const GOAL_PHASE_OPTIONS: readonly { readonly value: string; readonly label: string }[] = [
-  { value: 'executing', label: '실행 중' },
-  { value: 'verifying', label: '검증 중' },
-  { value: 'awaiting_confirmation', label: '확인 대기' },
-  { value: 'blocked', label: '차단됨' },
-  { value: 'paused', label: '일시 정지' },
-  { value: 'completed', label: '완료' },
-  { value: 'dropped', label: '중단' },
-]
+const GOAL_PHASE_LABELS: Record<GoalPhase, string> = {
+  Executing: '실행 중',
+  Verifying: '검증 중',
+  Awaiting_confirmation: '확인 대기',
+  Blocked: '차단됨',
+  Paused: '일시 정지',
+  Completed: '완료',
+  Dropped: '중단',
+}
+
+/** Goal jacks and gate conditions use the same lowercase wire phases. */
+export const GOAL_PHASE_OPTIONS = GOAL_PHASES.map((phase) => ({
+  phase, value: phase.toLowerCase(), label: GOAL_PHASE_LABELS[phase],
+}))
 
 export const DEFAULT_GOAL_PHASE = 'executing'
 

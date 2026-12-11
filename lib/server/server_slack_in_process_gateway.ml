@@ -108,6 +108,14 @@ let metadata_opt key = function
 
 let metadata_bool key value = [ (key, string_of_bool value) ]
 
+(* Which binding row admitted the message: a channel row names the channel it
+   binds, a direct-messages row the workspace it covers. *)
+let binding_metadata = function
+  | State.Channel_binding { bound_channel_id } ->
+    [ ("slack.binding", "channel"); ("slack.bound_channel_id", bound_channel_id) ]
+  | State.Direct_messages_binding { team_id } ->
+    [ ("slack.binding", "direct_messages"); ("slack.bound_team_id", team_id) ]
+
 (* Slack threads share the parent channel id, so the conversation id is keyed
    on the channel alone (unlike Discord's guild:channel). Consumed by the gate
    recorder to thread the persisted user line. *)
@@ -322,9 +330,8 @@ let accept_inbound ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id ~
       ; ("external_message_id", ts)
       ; ("slack.channel_id", channel_id)
       ; ("slack.message_ts", ts)
-      ; ("slack.bound_channel_id", resolution.State.bound_channel_id)
-      ; ("slack.binding_via_parent", string_of_bool resolution.State.via_parent)
       ]
+      @ binding_metadata resolution.State.matched
       @ metadata_opt "slack.team_id" team_id
       @ metadata_opt "slack.thread_ts" thread_ts
       @ metadata_bool "slack.mentions_bot" mentions_bot
@@ -489,7 +496,7 @@ let accept_event ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id
   match ev with
   | Gw.Message_create
       { channel_id; thread_ts; user_id; user_name; text; ts; mentions_bot
-      ; bot_id; files; conversation } -> (
+      ; bot_id; files; conversation; team_id = _ } -> (
     (* Files posted with no message arrive with [text] empty; the files are
        then the whole message. Both lanes compose the same body. *)
     let text = Gw.text_with_files ~text ~files in
@@ -638,8 +645,13 @@ let submit_event ?deliver ?team_id ?user_directory ?bot_user_id ingress
     ~dispatch_for_delivery ~clock ~base_dir (ev : Gw.slack_event) =
   let ev = resolve_event_identity ?user_directory ev in
   let ev = remember_resolved_names ~base_dir ev in
-  let submit ~channel_id ~event_id =
-    match State.resolve_keeper_for_channel_result ~channel_id with
+  (* A direct message is found by the workspace its own Events API wrapper
+     names, not by [team_id] from [auth.test]: that call may have failed at
+     startup, and a direct message must still reach its Keeper. *)
+  let submit ~channel_id ~conversation ~event_team_id ~event_id =
+    match
+      State.resolve_keeper_result ~channel_id ~conversation ~team_id:event_team_id
+    with
     | Error reason ->
       Slack_observability.record_inbound_dispatch Slack_observability.Gate_error;
       let detail = Channel_gate_binding_store.binding_store_error_to_string reason in
@@ -695,8 +707,13 @@ let submit_event ?deliver ?team_id ?user_directory ?bot_user_id ingress
   | Gw.Message_create { bot_id = Some _; _ } ->
     ignore (accept_event ~resolved_binding:None ~dispatch_for_delivery ~base_dir ~team_id ev);
     Ok (Gw.Intentionally_ignored Gw.Bot_echo)
-  | Gw.Message_create { channel_id; ts; bot_id = None; _ }
-  | Gw.App_mention { channel_id; ts; _ } -> submit ~channel_id ~event_id:ts
+  | Gw.Message_create
+      { channel_id; ts; bot_id = None; conversation; team_id = event_team_id; _ } ->
+    submit ~channel_id ~conversation ~event_team_id ~event_id:ts
+  | Gw.App_mention { channel_id; ts; _ } ->
+    (* Slack sends app_mention only from conversations the app was invited
+       to; a direct message arrives as message.im instead. *)
+    submit ~channel_id ~conversation:None ~event_team_id:None ~event_id:ts
   | Gw.Reaction_added _ | Gw.Ignored_event _ ->
     ignore (accept_event ~resolved_binding:None ~dispatch_for_delivery ~base_dir ~team_id ev);
     Ok (Gw.Intentionally_ignored Gw.Observational_event)
@@ -709,8 +726,10 @@ let submit_event ?deliver ?team_id ?user_directory ?bot_user_id ingress
    dispatch, no turn. Unbound channels drop, as on the dispatch path. *)
 let handle_ambient ~recover_triggered ?user_directory ?bot_user_id ~base_dir
     ~team_id ~channel_id ~thread_ts ~user_id ~user_name ~text ~files ~ts
-    ~mentions_bot ~conversation () =
-  match State.resolve_keeper_for_channel_result ~channel_id with
+    ~mentions_bot ~conversation ~event_team_id () =
+  match
+    State.resolve_keeper_result ~channel_id ~conversation ~team_id:event_team_id
+  with
   | Error reason ->
     Slack_observability.record_ambient Slack_observability.Ambient_binding_store_error;
     ingress_refusal (Channel_gate_binding_store.binding_store_error_to_string reason)
@@ -741,16 +760,17 @@ let handle_ambient ~recover_triggered ?user_directory ?bot_user_id ~base_dir
       let* route = original_route original in
       match route with
       | Ambient_route -> finish_ambient_original ~base_dir ~keeper_name ~team_id ~channel_id ~thread_ts ~ts ~user_id original
-      | Triggered_route -> recover_triggered ~conversation original
+      | Triggered_route -> recover_triggered ~conversation ~event_team_id original
 
 let on_ambient ~recover_triggered ?team_id ?user_directory ?bot_user_id ~base_dir
     (ev : Gw.slack_event) =
   Option.iter State.record_workspace_id team_id;
   match ev with
   | Gw.Message_create {channel_id; thread_ts; user_id; user_name; text; ts; mentions_bot;
-      bot_id=None; files; conversation} ->
+      bot_id=None; files; conversation; team_id=event_team_id} ->
     handle_ambient ~recover_triggered ?user_directory ?bot_user_id ~base_dir ~team_id
-      ~channel_id ~thread_ts ~user_id ~user_name ~text ~files ~ts ~mentions_bot ~conversation ()
+      ~channel_id ~thread_ts ~user_id ~user_name ~text ~files ~ts ~mentions_bot
+      ~conversation ~event_team_id ()
   | Gw.Message_create {bot_id=Some _;_} | Gw.App_mention _ ->
     Ok (Gw.Intentionally_ignored Gw.Bot_echo)
   | Gw.Reaction_added _ ->
@@ -763,11 +783,13 @@ let submit_ambient_event ?team_id ?user_directory ?bot_user_id ingress
     ~dispatch_for_delivery ~clock ~base_dir ev =
   let ev = resolve_event_identity ?user_directory ev in
   let ev = remember_resolved_names ~base_dir ev in
-  (* [conversation] is the [channel_type] of the event that came back. It is
-     the same Slack message as [original] (same channel and ts, checked by
-     [restore_original_source]), so its kind is the original's: a DM stays a
-     DM and keeps its [Direct_message] urgency. *)
-  let recover_triggered ~conversation (original : Keeper_external_attention.item) =
+  (* The original's stored surface names its channel but not whether it was a
+     direct message, nor the workspace its wrapper named. The event that came
+     back is the same Slack message (same channel and ts, checked by
+     [restore_original_source]), so it answers both: a DM stays a DM, keeps its
+     [Direct_message] urgency, and is found again by the row that admitted it. *)
+  let recover_triggered ~conversation ~event_team_id
+      (original : Keeper_external_attention.item) =
     match original.conversation.surface, original.actor.actor_id, original.external_message with
     | Surface_ref.Slack surface, Some user_id, Some message ->
       let* _, mentions_bot = restore_original_source ~keeper_name:original.keeper_name
@@ -776,7 +798,7 @@ let submit_ambient_event ?team_id ?user_directory ?bot_user_id ingress
       let original_event = Gw.Message_create {channel_id=surface.channel_id;
         thread_ts=surface.thread_ts; user_id; user_name=original.actor.display_name;
         text=original.content_preview; ts=message.message_id; mentions_bot; bot_id=None; files=[];
-        conversation} in
+        conversation; team_id=event_team_id} in
       submit_event ?team_id:surface.team_id ingress ~dispatch_for_delivery ~clock ~base_dir original_event
     | (Surface_ref.Slack _ | Surface_ref.Dashboard _ | Surface_ref.Discord _ | Surface_ref.Webhook _
       | Surface_ref.Agent | Surface_ref.Broadcast | Surface_ref.Gate _), (Some _ | None), (Some _ | None) ->

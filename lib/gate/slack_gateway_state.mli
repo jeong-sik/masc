@@ -95,6 +95,10 @@ type slack_event =
       ; conversation : conversation_kind option
           (** [None] when the event carries no [channel_type], or one of no
               value above. *)
+      ; team_id : string option
+          (** The workspace the Events API wrapper names ([payload.team_id]).
+              [None] when the wrapper names none, or the event was decoded
+              without one. *)
       }
   | App_mention of
       { channel_id : string
@@ -264,6 +268,7 @@ val parse_envelope : bot_user_id:string option -> Yojson.Safe.t -> (envelope, st
 (** {1 Decoding events — exposed for unit tests} *)
 
 val decode_event :
-  bot_user_id:string option -> event_type:string -> payload:Yojson.Safe.t -> (slack_event, string) result
+  bot_user_id:string option -> team_id:string option -> event_type:string ->
+  payload:Yojson.Safe.t -> (slack_event, string) result
 (** Decode an [events_api] event by [event.type]. Unknown types return
     [Ok (Ignored_event name)] — known unknowns, not a silent swallow. *)

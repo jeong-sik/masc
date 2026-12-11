@@ -297,6 +297,18 @@ Channel→keeper bindings: `Channel_gate_slack_state.bind` / `unbind` write to
 `MASC_SLACK_BINDING_STORE_PATH`), mutated through
 `/api/v1/gate/connector/bind?name=slack` and `/unbind?name=slack`.
 
+Direct-message binding: every person's direct message with the app is its own
+channel, so one row in `.masc/connectors/slack/direct_messages.json` gives all
+of a workspace's direct messages to one Keeper. The file is an array of
+`{"team_id":"T…","keeper_name":"…"}` rows, at most one per workspace, with no
+other field. `team_id` is the workspace the Events API wrapper names
+(`payload.team_id`). A message finds its Keeper by its channel's own row
+first; only a direct message no channel row names falls to the workspace row.
+The channel bindings file keeps its format. Binding changes to either file are
+written to the same `binding_audit.jsonl`. `Channel_gate_slack_state.bind_direct_messages`
+and `unbind_direct_messages` write the file; the bind route and the dashboard
+do not offer it yet.
+
 Slack-specific setup:
 
 1. https://api.slack.com/apps → Create New App → From scratch.

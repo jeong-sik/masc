@@ -56,6 +56,7 @@ type slack_event =
       ; bot_id : string option
       ; files : inbound_file list
       ; conversation : conversation_kind option
+      ; team_id : string option
       }
   | App_mention of
       { channel_id : string
@@ -424,7 +425,7 @@ let message_authorship = function
   | Some subtype -> Room_change subtype
 ;;
 
-let decode_event ~bot_user_id ~event_type ~payload =
+let decode_event ~bot_user_id ~team_id ~event_type ~payload =
   match event_type with
   | "message" -> (
     match message_authorship (string_field_opt "subtype" payload) with
@@ -458,6 +459,7 @@ let decode_event ~bot_user_id ~event_type ~payload =
              ; bot_id
              ; files
              ; conversation
+             ; team_id
              }))
   | "app_mention" ->
     let channel_id = string_field "channel" payload in
@@ -498,7 +500,8 @@ let decode_events_api_payload ~bot_user_id payload =
       | Error e -> Error ("events_api payload " ^ e)
       | Ok event ->
         let event_type = string_field "type" event in
-        decode_event ~bot_user_id ~event_type ~payload:event)
+        let team_id = string_field_opt "team_id" payload in
+        decode_event ~bot_user_id ~team_id ~event_type ~payload:event)
   | "" -> Error "events_api payload missing {type}"
   | other -> Ok (Ignored_event other)
 ;;

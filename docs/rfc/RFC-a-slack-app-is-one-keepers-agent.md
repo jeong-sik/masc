@@ -78,6 +78,8 @@ related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting
   - 워크스페이스마다 한 행이다. Slack 앱 하나가 Keeper 하나의 에이전트다.
   - 새 파일이라 옛 데이터가 없다. 바꾸는 코드도, 옛 형식 reader 도 만들지 않는다.
 - Keeper 를 찾는 순서: 채널 행 → `channel_type` 이 `Im` 이고 Events API 감싸개(`payload.team_id`)의 팀이 같으면 DM 행.
+  - `auth.test` 가 돌려준 팀으로 찾지 않는다. 서버는 시작할 때 그 호출이 실패해도 계속 돈다. 그때는 다음 재시작까지 팀 값이 없어서, 그 값으로 찾으면 모든 DM 이 알림 없이 버려진다.
+  - 감싸개에 팀이 없으면 DM 은 자기 채널 행으로만 찾는다.
 - 바뀌는 곳:
   - Slack 커넥터에 DM 행 전용 bind·unbind·조회를 따로 둔다. 공용 인터페이스에는 넣지 않는다.
   - GraphQL 에 Slack DM 연결 mutation 을 따로 둔다. 대시보드 연결 화면에 「DM 전체」 선택지를 더한다.
@@ -95,7 +97,7 @@ related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting
 - `Im` 메시지는 트리거 정책 `user_only:<id>` 일 때만 그 사람으로 거른다. 다른 정책(`mention_only`, `mention_or_thread`, `all`)에서는 언제나 턴을 시작한다. 그 앱에게 직접 보낸 말이기 때문이다.
 - 주의 등급(urgency)은 `Direct_message` 다(`keeper_external_attention.mli:53`).
 - 자기 메시지를 거르는 지금 검사(`server_slack_in_process_gateway.ml:493-497` 의 `bot_id`)는 이 `Im` 규칙보다 앞에 그대로 둔다. Keeper 가 DM 에 쓴 답이 사람 메시지로 돌아와 턴을 다시 여는 일이 없다.
-- 다시 넣는 길(`recover_triggered`)은 다시 들어온 이벤트의 `channel_type` 으로 원래 이벤트를 되살린다. 채널과 ts 가 같은 메시지라 대화 종류도 같다. 그래서 `Surface_ref.Slack` 에 종류를 따로 저장하지 않는다.
+- 다시 넣는 길(`recover_triggered`)은 원래 이벤트를 되살릴 때 대화 종류와 감싸개의 팀을 다시 온 이벤트에서 읽는다. 같은 Slack 메시지라 값이 같다. 그래서 저장된 `Surface_ref.Slack` 에 대화 종류를 더하지 않는다.
 
 ### 3.3 에이전트 이벤트를 읽는다
 
@@ -182,7 +184,7 @@ PR 하나는 출력 20k 토큰 안이다. native stack 으로 쌓는다.
 | 층 | 내용 | 확인 |
 |---|---|---|
 | 0 | 이 RFC | 리뷰 |
-| 1 | `subtype`·`channel_type` 해석, DM 연결 행 파일, DM 턴 시작, 복구 경로의 대화 종류, 문서와 manifest 예시 | DM 한 통이 DM 행의 Keeper 턴이 된다. 수정·삭제 이벤트는 ack 되고 턴이 없다 |
+| 1 | `subtype`·`channel_type` 해석과 DM 턴 시작(1a), DM 연결 행 파일과 Keeper 찾기(1b), 문서 | DM 한 통이 DM 행의 Keeper 턴이 된다. 수정·삭제 이벤트는 ack 되고 턴이 없다 |
 | 2 | 연결 API·GraphQL·대시보드의 「DM 전체」, surface post·read·Connected Surfaces | 대시보드에서 연결하고, Keeper 가 그 DM 에 `keeper_surface_post` 로 글을 올린다 |
 | 3 | 에이전트 이벤트, 화면 정보, 정지 | 정지 버튼을 누르면 그 턴이 멈추고 세션이 `active` 가 된다 |
 | 4 | 스트리밍과 작업 카드, `assistant.threads.setStatus` 와 Slack tool trail 삭제 | 도구 3개를 부르는 턴에서 카드 3개가 완료로 바뀌고, 혼잣말이 보이지 않는다 |

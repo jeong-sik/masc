@@ -1,25 +1,21 @@
 # Webhook Lane
 
-This package exposes `received` and `send` to Patchbay. The MASC host verifies
-incoming signatures, retains their original bytes, and sends outbound HTTP to
-the destination explicitly bound to this installation. Keys stay in the host.
+This package adds `out.received` and `in.act:send` to an installed Add-on in
+Patchbay. Connect the output to a Keeper to deliver signed input. Connect a Task
+or Goal output to the action to send its event ID and typed references to an
+HTTPS receiver. The host holds the signing keys, retains the incoming bytes
+and records the outbound response.
 
-The package runs with Python 3 and the existing native Add-on launcher; it needs
-no container image. Its worker advertises the normal Lane observation/action
-contract. A direct worker `send` returns `failed_before_effect`: only the host's
-bound Patchbay action owns the HTTP operation. Worker observations contain no
-invented ingress rows; the authenticated receipt reader supplies the actual
-input evidence.
+The worker runs under Python 3 and the native Add-on launcher. It advertises
+the standard Lane observation and action tools. A direct worker call to
+`send` returns `failed_before_effect`. The configured Patchbay action
+authorizes the HTTP delivery.
 
-See [installation, keys and cable examples](../../docs/guides/lane-webhooks.md)
-and the [declaration example](../../docs/examples/lane-addons/webhook.toml).
+Install the package, choose an installation or Keeper identity, provision the
+keys and save the cables. [Setup and wiring](../../docs/guides/lane-webhooks.md)
+· [Example installation](../../docs/examples/lane-addons/webhook.toml)
 
-The focused stdio test is `addons/tests/test_webhook.py`. It copies the documented
-standalone layout, lists the actual tools, checks the unbound-send refusal and
-rejects input injected through ordinary worker observation. It does not exercise
-HTTP, signature verification, the host receipt store, or Keeper delivery.
-
-The `test_lane_addon_native_runtime` OCaml suite also installs these three shipped
-files into a temporary package catalog, launches the actual worker, reconciles
-an inbound connection, and sends signed HTTP through the host route into a
-Keeper carry. It checks retained payload readback and native worker cleanup.
+The stdio suite `addons/tests/test_webhook.py` checks tool discovery and direct
+worker behavior. The `test_lane_addon_native_runtime` suite installs the
+bundled files, starts the worker, sends a signed request to the host route and
+checks the receiving Keeper’s carry and payload.

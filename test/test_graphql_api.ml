@@ -598,6 +598,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("workspaceMemoryContext", "{ workspaceMemoryContext { generatedAt } }")
     ; ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
     ; ("presets", "{ presets { presets { name } } }")
+    ; ("skills", "{ skills { __typename } }")
     ; ("runtimeMetrics", "{ runtimeMetrics { __typename } }")
     ; ("gateConnectors", "{ gateConnectors { connectorId } }")
     ; ( "gateConnectorNames"
@@ -685,6 +686,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; "cacheStats"
     ; "runtimeDefaults"
     ; "presets"
+    ; "skills"
     ; "runtimeParams"
     ; "taskLoop"
     ; "workspaceMemoryContext"
@@ -2016,6 +2018,7 @@ let test_runtime_defaults_query () =
     ; ("worldMemory", "{ worldMemory { state } }")
     ; ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
     ; ("presets", "{ presets { presets { name } } }")
+    ; ("skills", "{ skills { __typename } }")
     ; ("runtimeMetrics", "{ runtimeMetrics { __typename } }")
     ; ("gateConnectors", "{ gateConnectors { connectorId } }")
     ; ( "gateConnectorNames"

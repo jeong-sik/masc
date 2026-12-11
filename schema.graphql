@@ -2203,6 +2203,7 @@ type Query {
   cacheStats: DashboardCacheStats!
   runtimeDefaults: RuntimeDefaultsSnapshot!
   presets: PresetsListing!
+  skills: SkillCatalog!
   runtimeMetrics: RuntimeMetricsObservation!
   gateConnectors: [GateConnector!]!
   gateConnectorNames(connector: String!, scope: GateConnectorNameScope!): GateConnectorNames!
@@ -2576,6 +2577,69 @@ enum SetupSupport {
   EXISTING_BINDING
   NEW_CONNECTION
   UNSUPPORTED
+}
+
+union SkillCatalog = SkillCatalogReady | SkillCatalogUnready
+
+type SkillCatalogReady {
+  snapshotRevision: String!
+  surfaces: [SkillSurface!]!
+  shadows: [SkillShadow!]!
+  rejections: [SkillRejection!]!
+}
+
+type SkillCatalogUnready {
+  state: SkillCatalogUnreadyState!
+}
+
+enum SkillCatalogUnreadyState {
+  INVALID_WORKSPACE
+  NOT_REGISTERED
+  UNINITIALIZED
+}
+
+type SkillIdentity {
+  sourceId: String!
+  packageId: String!
+  name: String!
+}
+
+type SkillInstructionSurface {
+  reference: SkillReference!
+  activationTool: String!
+  execution: String!
+  bodyBytes: Int!
+  diagnostics: [String!]!
+}
+
+type SkillReference {
+  identity: SkillIdentity!
+  contentRevision: String!
+}
+
+type SkillRejection {
+  sourceId: String!
+  packageId: String
+  kind: SkillRejectionKind!
+}
+
+enum SkillRejectionKind {
+  DOCUMENT_REJECTED
+  DOCUMENT_UNREADABLE
+  EXACT_IDENTITY_DUPLICATE
+  INVALID_PACKAGE_ID
+}
+
+type SkillShadow {
+  winner: SkillIdentity!
+  shadowed: SkillIdentity!
+}
+
+union SkillSurface = SkillInstructionSurface | SkillUnavailableSurface
+
+type SkillUnavailableSurface {
+  reference: SkillReference!
+  error: String!
 }
 
 type Task implements Node {

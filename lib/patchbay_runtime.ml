@@ -2105,5 +2105,5 @@ let resolve_code_source ~config ~(expected : Patchbay_engine.pending_code_source
     if Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_turn_closed event.fact then
       observe_idle ~config ~keeper_name:current.source.descriptor.keeper_name
         ?required_task:current.required_task ~required_board:current.required_board
-        ~causes:event.causes ~announce_idle:true ();
+        ~required_measurements:current.required_measurements ~causes:event.causes ~announce_idle:true ();
     Ok ()

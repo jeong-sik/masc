@@ -42,7 +42,7 @@ scripts/install-radio-dj-lane.py --base-path ~/work --catalog ~/Music/radio/trac
 
 ### 음악 서비스
 
-- **YouTube**. 영상 링크를 보내고 Keeper가 돌려준 청취 페이지를 엽니다. 연결 버튼을 누른 뒤 화면에 나타난 공식 플레이어 안에서 재생을 시작합니다. 영상이 끝나면 다음 멘트가 시작됩니다. 재생 중 페이지를 숨기거나 영상이 화면 밖으로 나가면 그 순서를 종료합니다. [YouTube IFrame Player API](https://developers.google.com/youtube/iframe_api_reference)
+- **YouTube**. 영상 링크를 보내고 Keeper가 돌려준 청취 페이지를 엽니다. 연결 버튼을 누른 뒤 화면에 나타난 공식 플레이어 안에서 재생을 시작합니다. 영상이 끝나면 다음 멘트가 시작됩니다. 탭을 옮기거나 영상의 절반 넘게 화면 밖으로 나가면 일시정지합니다. 청취 페이지로 돌아와 재생을 다시 누르면 이어집니다. [YouTube IFrame Player API](https://developers.google.com/youtube/iframe_api_reference)
 - **Apple Music**. [MusicKit 개발자 토큰](https://developer.apple.com/documentation/applemusicapi/generating-developer-tokens)이 든 로컬 파일을 설치 시 `--apple-music-token-file`로 지정합니다. 토큰의 허용 origin을 설정했다면 `--listener-port`로 고정한 `http://127.0.0.1:<포트>`를 사용합니다. Apple Music 송 링크를 보내고 청취 페이지에서 계정을 승인한 뒤 재생을 누릅니다. 재생은 구독 계정의 MusicKit이 처리합니다. 개발자 토큰은 청취 페이지에만 전달되며 Keeper 도구 응답에는 들어가지 않습니다. [Apple MusicKit](https://developer.apple.com/musickit/)
 - **Spotify**. Spotify 링크를 보내면 `radio_link`가 공식 플레이어에서 열 수 있는 링크를 돌려줍니다. Spotify 공개 개발자 정책은 AI 어시스턴트의 직접 제어를 제한하므로 재생은 Spotify 앱에서 사용자가 시작합니다. [Spotify 개발자 정책](https://developer.spotify.com/personal/documentation/policy)
 

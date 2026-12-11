@@ -69,8 +69,8 @@ async function finishTrack(track, outcome) {
 function onPlayerEvent(track, name) {
   if (track.closed || active !== track) return;
   if (name === 'playing') {
-    if (document.hidden) {
-      handle(() => finishTrack(track, 'failed'));
+    if (track.pauseWhenHidden && (document.hidden || track.inView === false)) {
+      track.pauseWhenHidden();
       return;
     }
     if (track.reported === 'playing') return;
@@ -100,6 +100,7 @@ async function showYouTube(track) {
     await Promise.all([loadScript('https://www.youtube.com/iframe_api'), ready]);
   }
   if (track.closed || active !== track) return;
+  track.inView = false;
   const wrap = document.createElement('div');
   elements.player.replaceChildren(wrap);
   const video = new YT.Player(wrap, {
@@ -119,11 +120,13 @@ async function showYouTube(track) {
       onError: () => onPlayerEvent(track, 'failed'),
     },
   });
-  const visibility = new IntersectionObserver(([entry]) => {
-    if (entry.intersectionRatio < 0.5 && track.reported === 'playing' && !track.closed) {
-      handle(() => finishTrack(track, 'failed'));
+  const visibility = new IntersectionObserver(entries => {
+    track.inView = entries.at(-1).intersectionRatio >= 0.5;
+    if (!track.inView && track.reported === 'playing' && !track.closed) {
+      video.pauseVideo();
     }
   }, { threshold: 0.5 });
+  track.pauseWhenHidden = () => video.pauseVideo();
   track.stop = () => {
     visibility.disconnect();
     video.destroy();
@@ -291,7 +294,7 @@ elements.join.addEventListener('click', () => handle(async () => {
   void refresh(++connection);
 }));
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && active?.reported === 'playing' && !active.closed) handle(() => finishTrack(active, 'failed'));
+  if (document.hidden && active?.reported === 'playing' && !active.closed) active.pauseWhenHidden?.();
 });
 window.addEventListener('pagehide', () => {
   connected = false;

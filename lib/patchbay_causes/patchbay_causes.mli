@@ -12,7 +12,7 @@ module Measurement : sig
     measurement_id : string;
     goal_id : string;
     keeper : string;
-    turn : Ids.Turn_ref.t;
+    turn : Shared_types.Turn_ref.t;
     revision : string;
     prior_roots : causal_root list;
     store_revision : int;

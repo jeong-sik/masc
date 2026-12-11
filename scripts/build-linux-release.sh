@@ -321,11 +321,15 @@ docker exec "$container" bash -lc '
     echo "opam repository ${name} revision ${rev:-unknown}"
   done
   for attempt in 1 2 3; do
-    opam install ./masc.opam --deps-only --with-test --locked -y && break
+    # opam 2.1 does not select the lock file for an explicit .opam path.
+    opam install ./masc.opam.locked --deps-only --with-test --locked -y && break
     if [ "$attempt" -eq 3 ]; then echo "opam install failed after 3 attempts" >&2; exit 1; fi
     echo "opam install failed (attempt $attempt); retrying in 15s"
     sleep 15
   done
+  printf "opam %s\n" "$(opam --version)"
+  printf "OCaml %s\n" "$(opam exec -- ocamlc -version)"
+  printf "Dune %s\n" "$(opam exec -- dune --version)"
 '
 
 # The pinned /usr/local archive is PIC and supplies both binding stubs and

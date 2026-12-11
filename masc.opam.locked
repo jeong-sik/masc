@@ -121,8 +121,8 @@ depends: [
   "ocaml-base-compiler" {= "5.5.2"}
   "ocaml-compiler" {= "5.5.2"}
   "ocaml-compiler-libs" {= "v0.17.0"}
-  "ocaml-dos" {= "dev"}
-  "ocaml-msx" {= "dev"}
+  "ocaml-dos" {= "~dev"}
+  "ocaml-msx" {= "~dev"}
   "ocaml-options-vanilla" {= "1"}
   "ocaml-syntax-shims" {= "1.0.0"}
   "ocaml_intrinsics_kernel" {= "v0.17.1"}
@@ -232,11 +232,11 @@ pin-depends: [
     "git+https://github.com/jeong-sik/mcp-protocol-sdk.git#v1.3.0"
   ]
   [
-    "ocaml-dos.dev"
+    "ocaml-dos.~dev"
     "git+https://github.com/jeong-sik/ocaml-dos.git#1b6391bf649583991deff58db61d7956d9610660"
   ]
   [
-    "ocaml-msx.dev"
+    "ocaml-msx.~dev"
     "git+https://github.com/jeong-sik/ocaml-msx.git#2f79bf492d6bf372d6d07313ed422a8c07d99e56"
   ]
   [

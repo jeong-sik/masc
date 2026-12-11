@@ -190,6 +190,17 @@ let test_proven_awaits_human_without_becoming_active_work () = with_fixture @@ f
   (match observation.Keeper_world_observation.active_goals with
    | Ok ids -> check bool "not in autonomous work selection" false (List.mem goal.id ids)
    | Error error -> fail (Goal_store.unavailable_to_string error));
+  let proof_path = Goal_verification.verifications_path config in
+  let proof_bytes = Fs_compat.load_file proof_path in
+  Fs_compat.save_file proof_path "not JSON";
+  let wire, _, _ = read () in
+  check bool "human-pending phase survives a verdict read failure" true
+    (contains wire "Phase: awaiting human confirmation");
+  check bool "unreadable proof is not inferred from the phase" false
+    (contains wire "criterion: passed");
+  check bool "human-pending verdict is explicitly unknown" true
+    (contains wire "Proof verdict ledger could not be read");
+  Fs_compat.save_file proof_path proof_bytes;
   transition ~note:"hold for person" config goal.id "block";
   let wire, _, _ = read () in
   check bool "blocked Goal is not offered" false (contains wire goal.id);

@@ -198,7 +198,7 @@ Latest transition note, proof verdict and measurement of Goals open to progress 
 - {{goal_id}}
 
 ### world.goal_observations.awaiting_confirmation
-  Phase: awaiting human confirmation. The proof has passed; the Goal is not completed.
+  Phase: awaiting human confirmation. Completion has not been confirmed.
 
 ### world.goals_awaiting_proof.heading (vars: count)
 ### Goals Awaiting Proof ({{count}})

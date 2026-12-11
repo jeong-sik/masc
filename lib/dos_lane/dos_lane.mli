@@ -434,6 +434,13 @@ val live_with_sound : unit -> (change_mark * frame * sound_clip) option
     start a new incarnation with no samples. Never runs the guest; like
     {!live}, it waits for a run that holds the lock. *)
 
+val install_sound_keep : int option -> unit
+(** [Some n] ([n > 0]): the most samples one observation can carry. Samples wait for
+    the next observation, and older ones past [n] could never be sent, so a
+    run drops them; the next clip then starts later and shows the gap. [None]
+    keeps every sample until it is read. The worker installs its reply
+    limit's count; nothing else changes. *)
+
 val sound_samples : sound_clip -> int
 val sound_wav : sound_clip -> string
 (** The clip as one WAV file, with {!Dos_audio.wav_header}'s 44 bytes. *)

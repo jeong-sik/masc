@@ -370,13 +370,28 @@ let attach_observers m =
   { sound_origin = Cpu86.cycles (Dos_machine.cpu_of m); sound_rate = Dos_audio.opl2_rate;
     taken = 0; pending = Buffer.create 0; sealed = None }
 
+(* The most samples one observation can carry, from the worker's reply limit.
+   [None] keeps every waiting sample. *)
+let sound_keep : int option Atomic.t = Atomic.make None
+let install_sound_keep keep = Atomic.set sound_keep keep
+
 (* The samples a run made wait for the next observation. A machine's sound
-   starts when the machine is made, so the core always has samples to give. *)
+   starts when the machine is made, so the core always has samples to give.
+   Waiting samples older than one observation can carry go now: no reply
+   could send them, and [taken] still counts them, so the next clip's
+   [first_sample] shows the gap. *)
 let record_sound st =
   match Dos_machine.take_audio st.m with
   | Some pcm ->
-    Buffer.add_bytes st.sound.pending pcm;
-    st.sound.taken <- st.sound.taken + (Bytes.length pcm / 2)
+    let pending = st.sound.pending in
+    Buffer.add_bytes pending pcm;
+    st.sound.taken <- st.sound.taken + (Bytes.length pcm / 2);
+    (match Atomic.get sound_keep with
+     | Some keep when Buffer.length pending > 2 * keep ->
+       let newest = Buffer.sub pending (Buffer.length pending - (2 * keep)) (2 * keep) in
+       Buffer.reset pending;
+       Buffer.add_string pending newest
+     | Some _ | None -> ())
   | None -> invalid_arg "Dos_lane: a machine's sound starts when the machine is made"
 
 (* The clip of change count [count]: what the machine played since the last

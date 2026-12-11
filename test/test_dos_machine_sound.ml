@@ -69,6 +69,12 @@ let pcm clips = String.concat "" (List.map (fun (clip : Dos_lane.sound_clip) -> 
 let sha256 bytes = Agent_core_sha256.(to_hex (digest_string bytes))
 let samples bytes = Array.init (String.length bytes / 2) (fun i -> String.get_int16_le bytes (2 * i))
 
+(* Check 6: each clip starts where the one before it ended. *)
+let follow_on clips =
+  ignore (List.fold_left (fun expected (clip : Dos_lane.sound_clip) ->
+    check int "a clip starts where the one before it ended" expected clip.first_sample;
+    clip.first_sample + Dos_lane.sound_samples clip) 0 clips)
+
 (* Check 2: with the mean taken off, the samples change sign 1000 +/- 2 times
    in half a second of the tone. Check 6: each clip starts where the one
    before it ended. *)
@@ -77,9 +83,7 @@ let test_the_tone_sounds_in_its_clips () = with_loaded tone (fun ~checkpoints:_ 
   List.iter (fun (clip : Dos_lane.sound_clip) ->
     check int "the clip is at the OPL2 rate" Dos_audio.opl2_rate clip.rate;
     check int "sample 0 is the cycle the load made the machine at" 0 clip.origin) clips;
-  ignore (List.fold_left (fun expected (clip : Dos_lane.sound_clip) ->
-    check int "a clip starts where the one before it ended" expected clip.first_sample;
-    clip.first_sample + Dos_lane.sound_samples clip) 0 clips);
+  follow_on clips;
   let s = samples (pcm clips) in
   let first = let rec go i = if i >= Array.length s || s.(i) > 0 then i else go (i + 1) in go 0 in
   let window = Dos_audio.opl2_rate / 2 in
@@ -96,7 +100,10 @@ let test_the_tone_sounds_in_its_clips () = with_loaded tone (fun ~checkpoints:_ 
    Check 6 again, across three moves. *)
 let test_moves_cut_differently_sound_the_same () =
   let once = with_loaded tone (fun ~checkpoints:_ _ -> pcm (clips_of [1_200_000])) in
-  let thrice = with_loaded tone (fun ~checkpoints:_ _ -> pcm (clips_of [400_000; 400_000; 400_000])) in
+  let thrice = with_loaded tone (fun ~checkpoints:_ _ ->
+    let clips = clips_of [400_000; 400_000; 400_000] in
+    follow_on clips;
+    pcm clips) in
   check bool "some sound was made" true (String.length once > 0);
   check string "one move and three moves of the same steps hash the same" (sha256 once) (sha256 thrice)
 
@@ -145,8 +152,26 @@ let test_a_restore_starts_the_sound_again () = with_loaded tone (fun ~checkpoint
   check int "its first clip starts at sample 0" 0 after.first_sample;
   check bool "and holds the move's samples" true (Dos_lane.sound_samples after > 0))
 
+(* A worker installs the most samples one reply can carry. Older waiting
+   samples go as a run passes that count: the clip keeps the newest, and its
+   first sample shows how many went before it. *)
+let test_waiting_samples_stop_at_what_one_observation_carries () =
+  let keep = 1000 in
+  let whole = with_loaded tone (fun ~checkpoints:_ _ -> List.nth (clips_of [long_move]) 1) in
+  Dos_lane.install_sound_keep (Some keep);
+  let kept = Fun.protect ~finally:(fun () -> Dos_lane.install_sound_keep None) (fun () ->
+    with_loaded tone (fun ~checkpoints:_ _ -> List.nth (clips_of [long_move]) 1)) in
+  check bool "the move made more samples than are kept" true (Dos_lane.sound_samples whole > keep);
+  check int "the clip holds the samples kept" keep (Dos_lane.sound_samples kept);
+  check int "and starts past the ones that went"
+    (whole.first_sample + Dos_lane.sound_samples whole - keep) kept.first_sample;
+  check string "they are the newest the move made"
+    (String.sub whole.pcm (String.length whole.pcm - (2 * keep)) (2 * keep)) kept.pcm
+
 let () = run "DOS machine sound" ["clips", [
   test_case "the tone sounds in its clips" `Quick test_the_tone_sounds_in_its_clips;
   test_case "moves cut differently sound the same" `Quick test_moves_cut_differently_sound_the_same;
   test_case "the sound is the core's and changes nothing" `Quick test_the_sound_is_the_cores_and_changes_nothing;
-  test_case "a restore starts the sound again" `Quick test_a_restore_starts_the_sound_again]]
+  test_case "a restore starts the sound again" `Quick test_a_restore_starts_the_sound_again;
+  test_case "waiting samples stop at what one observation carries" `Quick
+    test_waiting_samples_stop_at_what_one_observation_carries]]

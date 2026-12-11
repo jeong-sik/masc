@@ -13,6 +13,7 @@
   eio
   eio.unix
   eio_main
+  masc
   masc.auth
   masc.fs_compat
   masc.masc_log

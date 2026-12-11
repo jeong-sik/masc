@@ -387,7 +387,7 @@ let test_resume =
    remove their keys without requiring or creating any CLI account home. *)
 let test_http_key_removed_and_resumed =
   with_env_zone (fun ~env ~zone ~base_path ->
-    let config_path = Server_runtime_setup_actions.config_path ~base_path in
+    let config_path = Masc.Server_runtime_setup_actions.config_path ~base_path in
     private_dirs (Filename.dirname config_path);
     Out_channel.with_open_bin config_path (fun out ->
       output_string

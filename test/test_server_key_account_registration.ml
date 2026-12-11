@@ -250,7 +250,7 @@ let with_zone work =
 
 (* The runtime.toml of the workspace, where the routes of setup read it. *)
 let declare ~base_path =
-  let path = Server_runtime_setup_actions.config_path ~base_path in
+  let path = Masc.Server_runtime_setup_actions.config_path ~base_path in
   private_dirs (Filename.dirname path);
   Out_channel.with_open_bin path (fun out -> output_string out runtime_toml)
 ;;
@@ -1417,7 +1417,7 @@ let test_left_keys_of_two_accounts =
    vertex-gemini and uncredentialed local HTTP providers stay refused. *)
 let test_http_provider_key_lifecycle =
   with_env_zone (fun ~env ~zone ~root:(_ : string) ~base_path ->
-    let config_path = Server_runtime_setup_actions.config_path ~base_path in
+    let config_path = Masc.Server_runtime_setup_actions.config_path ~base_path in
     private_dirs (Filename.dirname config_path);
     Out_channel.with_open_bin config_path (fun out ->
       output_string

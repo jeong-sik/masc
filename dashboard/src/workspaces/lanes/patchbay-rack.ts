@@ -2444,7 +2444,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
       dropCableInHand()
       setOpenPopover(null)
       setConfirmDelete(false)
-      setCreatingPatch(false)
       setCreatingGroup(false)
       setSelectedInsertId(null)
     }
@@ -4462,6 +4461,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       type="button"
       className="pb-btn"
       data-testid="patchbay-new-patch-btn"
+      disabled=${saving}
       onClick=${() => {
         setOpenPopover(null)
         clearBar2Modes()

@@ -2011,6 +2011,7 @@ describe('PatchbayRack DOM integration', () => {
   it('tells a reader why no cable can be picked up', async () => {
     await mountRack(blankRackSnapshot(), { canWrite: false })
     expect(container.querySelector('[data-testid="pb-corridor-hint"]')?.textContent).toContain('읽기 전용')
+    expect(container.querySelector('[data-testid="patchbay-new-patch-btn"]')).toBeNull()
     expect(jackEl(OUT_JACK)!.getAttribute('aria-disabled')).toBe('true')
 
     // Both clicks of a double-click say why, in one toast. No line is added
@@ -4035,6 +4036,7 @@ describe('PatchbayRack DOM integration', () => {
       expect(mode()).toBe('view')
 
       await press('patchbay-new-patch-btn')
+      expect(mode()).toBe('view')
       const input = onRack('patchbay-new-patch-input') as HTMLInputElement
       const slug = input.value
       expect(slug).not.toBe('')
@@ -7856,8 +7858,9 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
     expect(coach()?.getAttribute('data-done')).toBe('false')
     expect(coach()?.textContent).toContain('0/4')
     expect((container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement).disabled).toBe(true)
+    expect(container.querySelector('[data-testid="patchbay-new-patch-btn"]')).toBeNull()
 
-    const src1 = container.querySelector('[data-testid="pb-jack-domain:tasks.out.task_submitted"]') as HTMLButtonElement
+    const src1 =container.querySelector('[data-testid="pb-jack-domain:tasks.out.task_submitted"]') as HTMLButtonElement
     expect(src1.getAttribute('data-walkthrough-target')).toBe('true')
 
     // Step 1: arm `domain:tasks.out.task_submitted`.

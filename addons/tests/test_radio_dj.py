@@ -1,0 +1,244 @@
+"""Exercise the worker's MCP surface and its subprocess lifecycle."""
+
+import json
+import os
+from pathlib import Path
+import select
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+
+PACKAGE = Path(__file__).resolve().parents[1] / "radio-dj"
+KEEPER = "test-dj"
+WRAPPER = """
+import sys, subprocess
+from pathlib import Path
+sys.path.insert(0, sys.argv.pop(1))
+from server import main
+from radio import Speech
+
+class TestPlayer:
+    def __init__(self, log):
+        self.log = log
+
+    def start(self, segment, catalog):
+        if isinstance(segment, Speech):
+            body, delay, status, settle_delay = segment.text, 0.08, 0, []
+        else:
+            body = segment.id
+            delay, status, *settle_delay = catalog.audio_path(segment).read_text().split()
+        child = '''
+import sys, time
+with open(sys.argv[1], "a") as log:
+    print("begin", sys.argv[2], file=log)
+time.sleep(float(sys.argv[3]))
+with open(sys.argv[1], "a") as log:
+    print("end", sys.argv[2], file=log)
+raise SystemExit(int(sys.argv[4]))
+'''
+        player = subprocess.Popen([sys.executable, "-c", child, self.log, body, str(delay), str(status)])
+        if settle_delay:
+            wait = player.wait
+
+            def wait_with_delayed_receipt():
+                import time
+                code = wait()
+                with open(self.log, "a") as log:
+                    print("exited", body, file=log)
+                time.sleep(float(settle_delay[0]))
+                return code
+
+            player.wait = wait_with_delayed_receipt
+        return player
+
+main(TestPlayer)
+"""
+
+
+class RadioDJTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.log = self.root / "audio-events"
+        self.catalog = self.root / "tracks.toml"
+        self.catalog.write_text("""
+[[tracks]]
+id = "one"
+title = "Older"
+artist = "Band"
+genre = "rock"
+file = "one.wav"
+released_on = 2024-01-01
+
+[[tracks]]
+id = "two"
+title = "Fresh"
+artist = "Band"
+genre = "rock"
+file = "two.wav"
+released_on = 2026-12-11
+""")
+        self.one = self.root / "one.wav"
+        self.two = self.root / "two.wav"
+        self.one.write_text("0.12 0")
+        self.two.write_text("0.12 0")
+        self.worker = None
+        self.addCleanup(self.close)
+        self.launch()
+
+    def launch(self):
+        self.worker = subprocess.Popen(
+            [sys.executable, "-B", "-c", WRAPPER, str(PACKAGE), "--keeper", KEEPER,
+             "--state-dir", str(self.root), "--catalog", str(self.catalog),
+             "--voice", str(self.log), "--max-reply-bytes", "65536"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        )
+        self.seq = 0
+        initialized = self.rpc("initialize")
+        self.assertEqual(initialized["serverInfo"]["name"], "radio-dj")
+
+    def close(self):
+        if self.worker is not None:
+            self.worker.stdin.close()
+            try:
+                self.assertEqual(self.worker.wait(timeout=6), 0)
+            finally:
+                if self.worker.poll() is None:
+                    self.worker.kill()
+                    self.worker.wait()
+                self.worker.stdout.close()
+                self.worker = None
+
+    def rpc(self, method, **params):
+        self.seq += 1
+        request = {"jsonrpc": "2.0", "id": self.seq, "method": method, "params": params}
+        self.worker.stdin.write(json.dumps(request) + "\n")
+        self.worker.stdin.flush()
+        if not select.select([self.worker.stdout], [], [], 4)[0]:
+            self.fail(f"No response for {method}")
+        response = json.loads(self.worker.stdout.readline())
+        self.assertEqual(response["id"], self.seq)
+        self.assertIn("result", response)
+        return response["result"]
+
+    def call(self, tool, args=None, *, keeper=KEEPER, error=None):
+        result = self.rpc("tools/call", name="lane_call", arguments={
+            "caller": {"kind": "keeper", "name": keeper}, "tool": tool, "arguments": args or {},
+        })
+        value = result["structuredContent"]
+        self.assertEqual(result["isError"], error is not None, result)
+        if error is not None:
+            self.assertEqual(value["code"], error, result)
+        return value
+
+    def wait_for(self, predicate):
+        stop = time.monotonic() + 5
+        while time.monotonic() < stop:
+            status = self.call("radio_status")
+            if predicate(status):
+                return status
+            time.sleep(0.02)
+        self.fail(f"Playback failed to reach expected state: {self.call('radio_status')}")
+
+    def plan(self, request="show", with_closing=True):
+        args = {"request_id": request, "title": "Evening show", "tracks": [
+            {"intro": "hello", "track_id": "one"}, {"intro": "next", "track_id": "two"},
+        ]}
+        if with_closing:
+            args["closing"] = "goodnight"
+        return args
+
+    def events(self):
+        return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def test_sequenced_show_and_idempotency(self):
+        self.assertEqual([item["track_id"] for item in self.call("radio_catalog", {"genre": "ROCK"})["tracks"]],
+                         ["two", "one"])
+        plan = self.plan()
+        self.assertEqual(self.call("radio_start", plan)["phase"], "accepted")
+        self.call("radio_start", {**plan, "title": "Different"}, error="request_conflict")
+        oversized = {**plan, "request_id": "overlap", "closing": "a" * 70_000}
+        self.call("radio_start", oversized, error="player_busy")
+        outcome = self.wait_for(lambda status: status["phase"] == "completed")
+        self.assertEqual(outcome["played"], 5)
+        self.assertEqual(self.events(), [
+            "begin hello", "end hello", "begin one", "end one", "begin next", "end next",
+            "begin two", "end two", "begin goodnight", "end goodnight",
+        ])
+        self.assertEqual(self.call("radio_start", plan), outcome)
+        self.close()
+        self.launch()
+        self.assertEqual(self.call("radio_start", plan), outcome)
+        self.assertEqual(len(self.events()), 10)
+        observe = self.rpc("tools/call", name="lane_observe", arguments={"binding": {"sources": []}, "sources": []})
+        self.assertEqual(observe["structuredContent"]["rows"][0]["fields"],
+                         {"phase": "completed", "played": 5, "skipped": 0, "segments_total": 5})
+
+    def test_skip_names_the_track_and_stop_waits_for_the_player(self):
+        self.one.write_text("30 0")
+        self.two.write_text("30 0")
+        self.call("radio_start", self.plan())
+        first = self.wait_for(lambda status: status.get("track_id") == "one" and "begin one" in self.events())
+        self.call("radio_control", {"request_id": "show", "command": "skip",
+                                    "segment_index": first["segment_index"]})
+        self.wait_for(lambda status: status.get("track_id") == "two" and "begin two" in self.events())
+        self.call("radio_control", {"request_id": "show", "command": "skip",
+                                    "segment_index": first["segment_index"]}, error="stale_segment")
+        self.call("radio_control", {"request_id": "show", "command": "stop"})
+        stop = self.wait_for(lambda status: status["phase"] == "stopped")
+        self.assertEqual((stop["played"], stop["skipped"]), (2, 1))
+        self.assertNotIn("begin goodnight", self.events())
+
+    def test_skip_racing_with_natural_exit_counts_the_song_as_played(self):
+        self.one.write_text("0.08 0 0.5")
+        self.call("radio_start", self.plan(with_closing=False))
+        first = self.wait_for(lambda status: status.get("track_id") == "one" and "exited one" in self.events())
+        self.call("radio_control", {"request_id": "show", "command": "skip", "segment_index": first["segment_index"]})
+        completed = self.wait_for(lambda status: status["phase"] == "completed")
+        self.assertEqual((completed["played"], completed["skipped"]), (4, 0))
+
+    def test_auth_and_file_boundary_precede_audio(self):
+        args = self.plan()
+        self.call("radio_start", args, keeper="other", error="forbidden")
+        self.call("radio_catalog", keeper="other", error="forbidden")
+        direct = self.rpc("tools/call", name="radio_start", arguments=args)
+        self.assertTrue(direct["isError"])
+        operator = self.rpc("tools/call", name="lane_operator", arguments={
+            "tool": "radio_control", "arguments": {"request_id": "unrecorded", "command": "invalid"},
+        })
+        self.assertFalse(operator["isError"])
+        self.assertEqual(operator["structuredContent"]["status"], "failed_before_effect")
+        with tempfile.NamedTemporaryFile() as outside:
+            self.one.unlink()
+            os.symlink(outside.name, self.one)
+            self.call("radio_start", args, error="track_unavailable")
+        self.assertEqual(self.call("radio_status")["phase"], "idle")
+        self.assertEqual(self.call("radio_status", {"request_id": "unrecorded"}),
+                         {"phase": "not_found", "request_id": "unrecorded"})
+        self.assertEqual(self.events(), [])
+
+    def test_audio_failure_keeps_evidence_and_stops_the_sequence(self):
+        self.one.write_text("0.06 5")
+        self.call("radio_start", self.plan())
+        failed = self.wait_for(lambda status: status["phase"] == "failed")
+        self.assertEqual((failed["played"], failed["error"]), (1, "audio_exit_5"))
+        self.assertNotIn("begin next", self.events())
+
+    def test_detach_interrupts_and_the_original_request_does_not_replay(self):
+        self.one.write_text("30 0")
+        plan = self.plan()
+        self.call("radio_start", plan)
+        self.wait_for(lambda status: status.get("track_id") == "one" and "begin one" in self.events())
+        self.close()
+        self.launch()
+        interrupted = self.call("radio_start", plan)
+        self.assertEqual((interrupted["phase"], interrupted["played"]), ("interrupted", 1))
+        self.assertEqual(self.events(), ["begin hello", "end hello", "begin one"])
+
+
+if __name__ == "__main__":
+    unittest.main()

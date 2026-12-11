@@ -1,0 +1,31 @@
+id = "radio-dj"
+revision = "0.1.0"
+title = "Keeper Radio DJ"
+ui_category = "voice_media"
+runtime = "host_process"
+contributions = ["observe"]
+command = ["python3", "-B", "server.py", "--state-dir", "{state_dir}", "--max-reply-bytes", "{max_reply_bytes}"]
+
+[world.state]
+mode = "persistent"
+
+[world.tools]
+invocation = "host_context"
+export = ["radio_catalog", "radio_start", "radio_status", "radio_control"]
+
+[world.skills]
+directory = "skills"
+
+[world.outputs.playback]
+lanes = ["radio/playback"]
+
+[resources]
+max_reply_bytes = 65536
+
+[interface]
+presentation = '''{"description":"Playback state on the MASC host","readings":[
+  {"lane_id":"radio/playback","path":["phase"],"label":"Playback","format":"text"},
+  {"lane_id":"radio/playback","path":["played"],"label":"Segments played","format":"number"},
+  {"lane_id":"radio/playback","path":["skipped"],"label":"Songs skipped","format":"number"}
+]}'''
+binding_schema = '''{"type":"object","additionalProperties":false,"required":["sources"],"properties":{"sources":{"type":"array","maxItems":0,"items":{"type":"object","properties":{},"additionalProperties":false}}}}'''

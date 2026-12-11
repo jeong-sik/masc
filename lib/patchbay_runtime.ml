@@ -1596,22 +1596,32 @@ let evaluate_pending_idles ~config =
    | Error error -> Log.Keeper.warn "patchbay_runtime: idle member delivery remains pending: %s" (emit_error_to_string error));
   Ok ()
 
+type source_drain_report = { held : (string * emit_error) list }
+
+(* A completed scan may retain individual sources. Only a failure to complete
+   the pass is [Error]; native consumers can select their own source's hold. *)
+let source_drain_result ?event_id report =
+  let held = match event_id with
+    | None -> Option.map snd (List.nth_opt report.held 0)
+    | Some event_id -> List.assoc_opt event_id report.held in
+  match held with None -> Ok () | Some error -> Error error
+
 let drain_ready_sources ~config =
   let open Result.Syntax in
-  let rec drain except failure =
+  let rec drain except held =
     let* snapshot = load_state_unlocked ~config_root:(config_root_of config) in
     match Patchbay_engine.first_ready_source ~except snapshot with
-    | None -> (match failure with None -> Ok () | Some error -> Error error)
+    | None -> Ok { held = List.rev held }
     | Some source ->
         match route_trigger ~config ~now:source.observed_at ~queued_source:source.sequence
             ~except_sources:except ~subject_owner:source.owner source.envelope with
-        | Ok _ -> drain except failure
+        | Ok _ -> drain except held
         | Error error when equal_emit_refusal error.refusal Routing_inputs_unavailable ->
-            drain (source.sequence :: except) (Some error)
+            drain (source.sequence :: except) ((source.envelope.event_id, error) :: held)
         | Error error -> Error error in
-  drain [] None
+  drain [] []
 
-let drain_sources ~config =
+let drain_sources_with ~config =
   let open Result.Syntax in
   let config_root = config_root_of config in
   let* snapshot = load_state_unlocked ~config_root in
@@ -1626,6 +1636,9 @@ let drain_sources ~config =
   let* () = resolve_board_sources ~config in
   let* () = evaluate_pending_idles ~config in
   drain_ready_sources ~config
+
+let drain_sources ~config =
+  Result.bind (drain_sources_with ~config) (source_drain_result ?event_id:None)
 
 let reconcile_waiting_groups ~(config : Workspace.config) ~now ?idle_group () =
   let open Result.Syntax in
@@ -1728,8 +1741,11 @@ let schedule_source_drain ~(config : Workspace.config) =
       | Some (_, ours) when ours == generation -> Hashtbl.remove source_workers key
       | Some _ | None -> ()) in
     let rec work () =
-      let result = drain_sources ~config in
-      report_source_error ~label:"drain pending sources" result;
+      let result = drain_sources_with ~config in
+      (match result with
+       | Error error -> report_source_error ~label:"drain pending sources" (Error error)
+       | Ok report -> List.iter (fun (event_id, error) ->
+           report_source_error ~label:("held source " ^ event_id) (Error error)) report.held);
       let again = Stdlib.Mutex.protect source_workers_mutex (fun () ->
         match Hashtbl.find_opt source_workers key with
         | Some (_, ours) when ours == generation ->

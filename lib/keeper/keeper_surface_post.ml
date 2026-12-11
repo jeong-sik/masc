@@ -450,7 +450,8 @@ let resolve_target ~surface ~channel_id ?continuation_channel
     ?(discord_thread_parent = fun (_ : string) -> None)
     ?discord_server_covers
     ?(bound_discord_channels = [])
-    ?(bound_slack_channels = []) () : (post_target, string) result =
+    ?(bound_slack_channels = [])
+    ?(bound_slack_direct_messages = []) () : (post_target, string) result =
   let surface = String.trim surface in
   let surface_kind = Keeper_continuation_channel.kind_of_channel_word surface in
   let ( continuation_channel_id
@@ -498,6 +499,28 @@ let resolve_target ~surface ~channel_id ?continuation_channel
        | Some continuation_id when String.equal channel_id continuation_id ->
          continuation_slack_thread_ts
        | Some _ | None -> None)
+  in
+  (* RFC a-slack-app-is-one-keepers-agent §3.1: the DM this turn came from,
+     while the workspace row that routed it still names the Keeper. *)
+  let continuation_direct_message =
+    match continuation_channel with
+    | Some
+        (Keeper_continuation_channel.Slack
+           { channel_id; direct_messages_team_id = Some team_id; _ })
+      when surface_kind = Keeper_continuation_channel.Kind_slack
+           && List.exists (String.equal team_id) bound_slack_direct_messages ->
+      Some channel_id
+    | Some
+        ( Keeper_continuation_channel.Dashboard _
+        | Keeper_continuation_channel.Discord _
+        | Keeper_continuation_channel.Slack _
+        | Keeper_continuation_channel.Telegram _
+        | Keeper_continuation_channel.Imessage _
+        | Keeper_continuation_channel.Gate _
+        | Keeper_continuation_channel.Keeper _
+        | Keeper_continuation_channel.Unrouted _ )
+    | None ->
+      None
   in
   let channel_id =
     match channel_id with
@@ -567,39 +590,56 @@ let resolve_target ~surface ~channel_id ?continuation_channel
                 | None -> ""))
   else if surface_kind = Keeper_continuation_channel.Kind_slack then
     let bound = List.map String.trim bound_slack_channels in
-    match (channel_id, bound) with
-    | _, [] ->
-        Error
-          "this keeper has no Slack channel binding; bind a channel first \
-           (posting to an unbound surface is an error, not a no-op)"
-    | None, [ only ] ->
-        Ok
-          (To_slack
-             { channel_id = only
-             ; thread_ts = slack_thread_ts_for ~channel_id:only
-             ; blocks = None
-             })
-    | None, _ :: _ :: _ ->
+    let to_slack channel_id =
+      Ok
+        (To_slack
+           { channel_id
+           ; thread_ts = slack_thread_ts_for ~channel_id
+           ; blocks = None
+           })
+    in
+    let is_this_turns_direct_message requested =
+      match continuation_direct_message with
+      | Some direct_message -> String.equal requested direct_message
+      | None -> false
+    in
+    match (channel_id, bound, continuation_direct_message) with
+    | _, [], None ->
+        (match bound_slack_direct_messages with
+         | [] ->
+           Error
+             "this keeper has no Slack channel binding; bind a channel first \
+              (posting to an unbound surface is an error, not a no-op)"
+         | _ :: _ ->
+           Error
+             "this keeper has no Slack channel binding; its direct-messages \
+              binding reaches only a direct message that binding gave this \
+              turn, and it gave none")
+    | None, [ only ], _ -> to_slack only
+    | None, [], Some direct_message -> to_slack direct_message
+    | None, _ :: _ :: _, _ ->
         Error
           (Printf.sprintf
              "multiple Slack channels are bound (%s); pass channel_id to \
               pick one"
              (String.concat ", " bound))
-    | Some requested, bound ->
+    | Some requested, bound, _ ->
         let requested = String.trim requested in
-        if List.exists (String.equal requested) bound then
-          Ok
-            (To_slack
-               { channel_id = requested
-               ; thread_ts = slack_thread_ts_for ~channel_id:requested
-               ; blocks = None
-               })
+        if List.exists (String.equal requested) bound
+           || is_this_turns_direct_message requested
+        then to_slack requested
         else
           Error
             (Printf.sprintf
-               "channel_id %s is not bound to this keeper (bound: %s)"
+               "channel_id %s is not bound to this keeper (bound: %s%s)"
                requested
-               (String.concat ", " bound))
+               (match bound with
+                | [] -> "no channel"
+                | _ :: _ -> String.concat ", " bound)
+               (match continuation_direct_message with
+                | Some direct_message ->
+                  Printf.sprintf "; this turn's direct message is %s" direct_message
+                | None -> ""))
   else if
     (match surface_kind with
      | Keeper_continuation_channel.Kind_telegram

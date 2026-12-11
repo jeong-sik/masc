@@ -13,6 +13,7 @@ type t =
       channel_id : string;
       thread_ts : string option;
       user_id : string;
+      direct_messages_team_id : string option;
     }
   | Telegram of {
       bot_user_id : int64;
@@ -98,12 +99,25 @@ let discord_thread_parent t ~parent_channel_id =
   | Dashboard _ | Slack _ | Imessage _ | Telegram _ | Gate _ | Keeper _ | Unrouted _ -> t
 ;;
 
-let slack ~team_id ~channel_id ~thread_ts ~user_id =
+let make_slack ~direct_messages_team_id ~team_id ~channel_id ~thread_ts ~user_id =
   let* team_id = validate_optional_nonblank "team_id" team_id in
   let* channel_id = validate_nonblank "channel_id" channel_id in
   let* thread_ts = validate_optional_nonblank "thread_ts" thread_ts in
   let* user_id = validate_nonblank "user_id" user_id in
-  Ok (Slack { team_id; channel_id; thread_ts; user_id })
+  let* direct_messages_team_id =
+    validate_optional_nonblank "direct_messages_team_id" direct_messages_team_id
+  in
+  Ok (Slack { team_id; channel_id; thread_ts; user_id; direct_messages_team_id })
+;;
+
+let slack ~team_id ~channel_id ~thread_ts ~user_id =
+  make_slack ~direct_messages_team_id:None ~team_id ~channel_id ~thread_ts ~user_id
+;;
+
+let slack_direct_message ~direct_messages_team_id ~team_id ~channel_id ~thread_ts
+    ~user_id =
+  make_slack ~direct_messages_team_id:(Some direct_messages_team_id) ~team_id
+    ~channel_id ~thread_ts ~user_id
 ;;
 
 (* [chat_guid] is optional because it is only needed to reply into the source
@@ -210,16 +224,17 @@ let describe = function
       (opt "thread" thread_id)
       (opt "reply_to_message" reply_to_message_id)
       user_id
-  | Slack { team_id; channel_id; thread_ts; user_id } ->
+  | Slack { team_id; channel_id; thread_ts; user_id; direct_messages_team_id } ->
     let opt label = function
       | None -> ""
       | Some value -> Printf.sprintf " %s=%s" label value
     in
-    Printf.sprintf "slack%s channel=%s%s user=%s"
+    Printf.sprintf "slack%s channel=%s%s user=%s%s"
       (opt "team" team_id)
       channel_id
       (opt "thread_ts" thread_ts)
       user_id
+      (opt "direct_messages_team" direct_messages_team_id)
   | Telegram {bot_user_id;chat_id;message_thread_id;direct_messages_topic_id;reply_to_message_id;user_id} ->
     let opt name value = match value with None -> "" | Some n -> Printf.sprintf " %s=%d" name n in
     Printf.sprintf "telegram bot=%Ld chat=%Ld%s%s user=%Ld" bot_user_id chat_id
@@ -279,17 +294,20 @@ let same_route a b =
         ; channel_id = left_channel
         ; thread_ts = left_thread
         ; user_id = left_user
+        ; direct_messages_team_id = left_dm_team
         }
     , Slack
         { team_id = right_team
         ; channel_id = right_channel
         ; thread_ts = right_thread
         ; user_id = right_user
+        ; direct_messages_team_id = right_dm_team
         } ) ->
     same_string_option left_team right_team
     && String.equal left_channel right_channel
     && same_string_option left_thread right_thread
     && String.equal left_user right_user
+    && same_string_option left_dm_team right_dm_team
   | ( Imessage
         { chat_identifier = left_chat
         ; chat_guid = left_guid
@@ -410,13 +428,17 @@ let to_yojson = function
            ; ("thread_id", thread_id)
            ; ("reply_to_message_id", reply_to_message_id)
            ])
-  | Slack { team_id; channel_id; thread_ts; user_id } ->
+  | Slack { team_id; channel_id; thread_ts; user_id; direct_messages_team_id } ->
     `Assoc
       ([ ("kind", `String "slack")
        ; ("channel_id", `String channel_id)
        ; ("user_id", `String user_id)
        ]
-       @ option_string_fields [ ("team_id", team_id); ("thread_ts", thread_ts) ])
+       @ option_string_fields
+           [ ("team_id", team_id)
+           ; ("thread_ts", thread_ts)
+           ; ("direct_messages_team_id", direct_messages_team_id)
+           ])
   | Telegram {bot_user_id;chat_id;message_thread_id;direct_messages_topic_id;reply_to_message_id;user_id} ->
     let int64 n = `Intlit (Int64.to_string n) in
     let optional_int name = function None -> [] | Some n -> [name,`Int n] in
@@ -545,14 +567,18 @@ let of_yojson json =
     let* () =
       validate_allowed_fields
         ~kind
-        [ "kind"; "team_id"; "channel_id"; "thread_ts"; "user_id" ]
+        [ "kind"; "team_id"; "channel_id"; "thread_ts"; "user_id"
+        ; "direct_messages_team_id" ]
         fields
     in
     let* channel_id = string_field "channel_id" fields in
     let* user_id = string_field "user_id" fields in
     let* team_id = optional_string_field "team_id" fields in
     let* thread_ts = optional_string_field "thread_ts" fields in
-    slack ~team_id ~channel_id ~thread_ts ~user_id
+    let* direct_messages_team_id =
+      optional_string_field "direct_messages_team_id" fields
+    in
+    make_slack ~direct_messages_team_id ~team_id ~channel_id ~thread_ts ~user_id
   | "telegram" ->
     let* () = validate_allowed_fields ~kind
       ["kind";"bot_user_id";"chat_id";"message_thread_id";"direct_messages_topic_id";"reply_to_message_id";"user_id"] fields in

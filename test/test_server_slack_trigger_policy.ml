@@ -711,6 +711,9 @@ let test_status_follows_param_set_clear_and_failed_audit () =
 ;;
 
 let expect_value = function Ok value -> value | Error detail -> fail detail
+let expect_store = function
+  | Ok value -> value
+  | Error error -> fail (Channel_gate_binding_store.binding_store_error_to_string error)
 
 let test_transport_refusal_and_exception_withhold_ack () =
   let delivery : Gw.delivery = {envelope_id=Some "original-envelope";
@@ -1115,6 +1118,63 @@ let test_a_recovered_direct_message_stays_a_direct_message () =
   check (list string) "the recovered DM is still direct attention" [ "direct_message" ]
     (attention_urgencies base ~keeper_name:"sol")
 
+(* RFC a-slack-app-is-one-keepers-agent §3.1 (layer 2b): a turn the
+   workspace's DM row started can post back into that DM with
+   [keeper_surface_post], while the row still names the Keeper. Driven from
+   [submit_event]: the delivery's continuation is what the turn carries to the
+   post, and the bindings are read the way the tool reads them. A channel
+   row's turn carries no workspace, so the DM row never opens a channel. *)
+let test_a_dm_rows_turn_posts_back_into_its_dm () =
+  with_bound_slack @@ fun env sw base ->
+  bind_direct_messages ~team_id:"T123" ~keeper_name:"sol";
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let dispatch, _ = recording_dispatch () in
+  let continuations = ref [] in
+  let submit event =
+    expect_ingress
+      (G.For_testing.submit_event ~deliver:(fun () -> ()) ingress
+         ~dispatch_for_delivery:(fun (delivery : Gate_keeper_backend.connector_delivery) ->
+           continuations := delivery.continuation_channel :: !continuations;
+           dispatch)
+         ~clock:(Eio.Stdenv.clock env) ~base_dir:base event)
+  in
+  submit (direct_message ~team_id:"T123" ~channel_id:"D777" ~ts:"1710000022.000001" ());
+  submit
+    (direct_message ~conversation:Gw.Public_channel ~team_id:"T123" ~channel_id:"C123"
+       ~ts:"1710000022.000002" ());
+  let dm_turn, channel_turn =
+    match List.rev !continuations with
+    | [ dm_turn; channel_turn ] -> dm_turn, channel_turn
+    | _ -> fail "expected one delivery per message"
+  in
+  let post_target ?channel_id ~keeper_name continuation_channel =
+    match
+      Keeper_surface_post.resolve_target ~surface:"slack" ~channel_id
+        ~continuation_channel
+        ~bound_slack_channels:(State.bound_channels ~keeper_name |> expect_store)
+        ~bound_slack_direct_messages:
+          (State.bound_direct_messages ~keeper_name |> expect_store)
+        ()
+    with
+    | Ok (Keeper_surface_post.To_slack { channel_id; _ }) -> Ok channel_id
+    | Ok Keeper_surface_post.(To_native _ | To_dashboard | To_discord _) ->
+      Error "not a Slack target"
+    | Error message -> Error message
+  in
+  check (result string string) "the DM's turn posts back into the DM" (Ok "D777")
+    (post_target ~keeper_name:"sol" dm_turn);
+  check bool "another person's DM cannot be named" true
+    (Result.is_error (post_target ~channel_id:"D888" ~keeper_name:"sol" dm_turn));
+  check (result string string) "the channel row's turn keeps its channel" (Ok "C123")
+    (post_target ~keeper_name:"luna" channel_turn);
+  check bool "the DM row does not open a channel turn" true
+    (Result.is_error (post_target ~keeper_name:"sol" channel_turn));
+  State.unbind_direct_messages ~expected_keeper_name:"sol" ~team_id:"T123"
+    ~actor_name:"test" ()
+  |> expect_value |> ignore;
+  check bool "once the row is gone the DM is closed" true
+    (Result.is_error (post_target ~keeper_name:"sol" dm_turn))
+
 let () =
   run "server_slack_trigger_policy"
     [ ( "resolved_trigger_policy (env > TOML > default)"
@@ -1177,6 +1237,8 @@ let () =
             test_a_channel_row_wins_over_the_direct_messages_row
         ; test_case "a DM recovered from the ambient lane stays a DM" `Quick
             test_a_recovered_direct_message_stays_a_direct_message
+        ; test_case "a DM row's turn posts back into its DM" `Quick
+            test_a_dm_rows_turn_posts_back_into_its_dm
         ] )
     ; ( "params_plane"
       , [ test_case "start without transport publishes configuration and keeps overrides" `Quick

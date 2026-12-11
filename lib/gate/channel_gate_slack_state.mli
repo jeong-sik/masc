@@ -49,6 +49,12 @@ val unbind_direct_messages :
 (** Remove the workspace's row, only while [expected_keeper_name] owns it when
     given. The errors are [bind]'s: ["binding not found"], ["binding changed"]. *)
 
+val bound_direct_messages :
+  keeper_name:string ->
+  (string list, Channel_gate_binding_store.binding_store_error) result
+(** The workspaces whose direct-messages row names [keeper_name], read on
+    every call. *)
+
 val read_bindings_result :
   unit ->
   (Channel_gate_binding_store.binding list,

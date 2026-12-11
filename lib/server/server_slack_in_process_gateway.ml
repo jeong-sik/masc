@@ -121,7 +121,19 @@ let binding_metadata = function
    recorder to thread the persisted user line. *)
 let slack_conversation_id ~channel_id = Printf.sprintf "slack:channel:%s" channel_id
 
-let slack_delivery ~team_id ~channel_id ~channel_name
+(* RFC a-slack-app-is-one-keepers-agent §3.1: a DM the workspace's
+   direct-messages row routed carries that workspace in its continuation, so
+   [keeper_surface_post] can answer in that DM while the row still names the
+   Keeper. A channel row's message carries nothing extra. *)
+let slack_continuation ~matched ~team_id ~channel_id ~thread_ts ~user_id =
+  match matched with
+  | State.Channel_binding _ ->
+    Keeper_continuation_channel.slack ~team_id ~channel_id ~thread_ts ~user_id
+  | State.Direct_messages_binding { team_id = direct_messages_team_id } ->
+    Keeper_continuation_channel.slack_direct_message ~direct_messages_team_id
+      ~team_id ~channel_id ~thread_ts ~user_id
+
+let slack_delivery ~matched ~team_id ~channel_id ~channel_name
     ~reply_to_thread_ts ~user_id ~ts
   : (Gate_keeper_backend.connector_delivery, string) result
   =
@@ -140,7 +152,7 @@ let slack_delivery ~team_id ~channel_id ~channel_name
        ; attachments = []
        ; workspace_id = team_id
        })
-    (Keeper_continuation_channel.slack
+    (slack_continuation ~matched
        ~team_id ~channel_id ~thread_ts:(Some reply_to_thread_ts) ~user_id)
 
 (* ---------------------------------------------------------------- *)
@@ -272,8 +284,8 @@ let restore_original_source ~keeper_name ~team_id ~channel_id ~thread_ts ~ts ~us
     | [] | _ :: _ -> ingress_refusal "original Slack attention has no unique boolean mention fact" in
   Ok (source, mentioned)
 
-let finish_ambient_original ~base_dir ~keeper_name ~team_id ~channel_id ~thread_ts ~ts ~user_id
-    (original : Keeper_external_attention.item) =
+let finish_ambient_original ~base_dir ~keeper_name ~matched ~team_id ~channel_id ~thread_ts
+    ~ts ~user_id (original : Keeper_external_attention.item) =
   let* (original_team, original_channel, original_thread, original_user, original_message), _ =
     restore_original_source ~keeper_name ~team_id ~channel_id ~thread_ts ~ts ~user_id original in
   let* request_id = Keeper_chat_delivery_identity.Request_id.of_string original.event_id
@@ -286,7 +298,7 @@ let finish_ambient_original ~base_dir ~keeper_name ~team_id ~channel_id ~thread_
     ~speaker:{Keeper_chat_store.speaker_id=Some original_user;
       speaker_name=original.actor.display_name; speaker_authority=original.actor.authority} ()
     |> Result.map_error (fun detail -> Gw.Retryable_refusal detail) in
-  let* channel = Keeper_continuation_channel.slack ~team_id:original_team
+  let* channel = slack_continuation ~matched ~team_id:original_team
     ~channel_id:original_channel ~thread_ts:original_thread ~user_id:original_user
     |> Result.map_error (fun detail -> Gw.Retryable_refusal detail) in
   let* () = Server_connector_attention_delivery.deliver ~base_path:base_dir
@@ -303,6 +315,7 @@ type accepted_inbound =
   { channel_id : string
   ; reply_to_thread_ts : string
   ; keeper_name : string
+  ; matched : State.binding_match
   ; attention_event_id : (Keeper_external_attention.item, string) result
   ; operation_id : string
   ; outcome : (Channel_gate.outbound_message, Channel_gate.gate_error) result
@@ -416,7 +429,8 @@ let accept_inbound ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id ~
                metadata=metadata @ metadata_opt "slack.team_id" stored_team
                  @ metadata_bool "slack.mentions_bot" stored_mentioned
                  @ metadata_bool "mentions_bound_keeper" stored_mentioned } in
-             match slack_delivery ~team_id:stored_team ~channel_id:stored_channel
+             match slack_delivery ~matched:resolution.State.matched
+               ~team_id:stored_team ~channel_id:stored_channel
                ~channel_name:stored_channel_name ~reply_to_thread_ts
                ~user_id:stored_user ~ts:stored_message with
              | Error detail -> Error (Channel_gate.Internal detail)
@@ -426,14 +440,15 @@ let accept_inbound ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id ~
       { channel_id
       ; reply_to_thread_ts
       ; keeper_name
+      ; matched = resolution.State.matched
       ; attention_event_id
       ; operation_id = msg.idempotency_key
       ; outcome
       }
 
 let deliver_inbound ~clock accepted =
-  let { channel_id; reply_to_thread_ts; keeper_name; attention_event_id = _
-      ; operation_id = _; outcome } = accepted
+  let { channel_id; reply_to_thread_ts; keeper_name; matched = _
+      ; attention_event_id = _; operation_id = _; outcome } = accepted
   in
   match outcome with
      | Error gate_err -> (
@@ -677,7 +692,8 @@ let submit_event ?deliver ?team_id ?user_directory ?bot_user_id ingress
             | Ambient_route ->
               (match ev with
                | Gw.Message_create {user_id;thread_ts;_} | Gw.App_mention {user_id;thread_ts;_} ->
-                 finish_ambient_original ~base_dir ~keeper_name:accepted.keeper_name ~team_id
+                 finish_ambient_original ~base_dir ~keeper_name:accepted.keeper_name
+                   ~matched:accepted.matched ~team_id
                    ~channel_id ~thread_ts ~ts:event_id ~user_id original
                | Gw.Reaction_added _ | Gw.Ignored_event _ -> ingress_refusal "expected original Slack message")
         in
@@ -759,7 +775,9 @@ let handle_ambient ~recover_triggered ?user_directory ?bot_user_id ~base_dir
       let* _ = restore_original_source ~keeper_name ~team_id ~channel_id ~thread_ts ~ts ~user_id original in
       let* route = original_route original in
       match route with
-      | Ambient_route -> finish_ambient_original ~base_dir ~keeper_name ~team_id ~channel_id ~thread_ts ~ts ~user_id original
+      | Ambient_route ->
+        finish_ambient_original ~base_dir ~keeper_name ~matched:resolution.State.matched
+          ~team_id ~channel_id ~thread_ts ~ts ~user_id original
       | Triggered_route -> recover_triggered ~conversation ~event_team_id original
 
 let on_ambient ~recover_triggered ?team_id ?user_directory ?bot_user_id ~base_dir

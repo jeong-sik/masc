@@ -84,7 +84,10 @@ related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting
   - Slack 커넥터에 DM 행 전용 bind·unbind·조회를 따로 둔다. 공용 인터페이스에는 넣지 않는다.
   - 연결은 지금처럼 REST `POST /api/v1/gate/connector/bind` 로 한다. 어느 커넥터도 GraphQL 로 연결하지 않는다. Slack 몸체에 `target_kind: "direct_messages"` 와 `target_id`(팀 ID)를 더하고, 연결 대상 종류에 `DIRECT_MESSAGES` 를 더한다. 대시보드 연결 화면에 「DM 전체」 선택지를 더한다.
   - poll lane(`server_slack_poll_lane.ml:300-307`)은 채널 행만 읽는다. DM 은 모으지 않는다.
-  - `keeper_surface_post`: DM 행이 있는 Keeper 는 지금 턴이 온 DM(continuation 의 `D…`)에 글을 올릴 수 있다. 다른 사람의 DM 을 이름으로 고르는 길은 없다.
+  - `keeper_surface_post`: DM 행이 있는 Keeper 는 지금 턴이 온 DM 에 글을 올릴 수 있다. 다른 사람의 DM 을 이름으로 고르는 길은 없다.
+    - DM 행이 메시지를 Keeper 에게 주면, 게이트웨이가 그 워크스페이스를 continuation 의 `direct_messages_team_id` 에 적는다. 채널 행이 준 메시지에는 적지 않는다.
+    - 글을 올릴 때 그 워크스페이스의 DM 행이 아직 그 Keeper 를 가리키면 continuation 의 채널에 올린다. 채널 ID 모양(`D…`)으로 DM 을 가리지 않는다.
+    - 그래서 DM 행은 채널을 열지 못한다. 연결이 풀린 채널의 continuation 이 DM 행으로 다시 열리는 일도 없다.
     - 자율 턴과 예약 턴에는 DM continuation 이 없다. 그래서 DM 행만 가진 Keeper 는 그 턴에서 Slack 에 글을 올리지 못한다.
   - `keeper_surface_read`, `gate_surface`(Connected Surfaces): DM 행도 그 Keeper 의 Slack 연결로 센다. 읽을 수 있는 범위는 §3.6 이 정한다.
 
@@ -185,7 +188,7 @@ PR 하나는 출력 20k 토큰 안이다. native stack 으로 쌓는다.
 |---|---|---|
 | 0 | 이 RFC | 리뷰 |
 | 1 | `subtype`·`channel_type` 해석과 DM 턴 시작(1a), DM 연결 행 파일과 Keeper 찾기(1b), 문서 | DM 한 통이 DM 행의 Keeper 턴이 된다. 수정·삭제 이벤트는 ack 되고 턴이 없다 |
-| 2 | 연결 route·GraphQL·TUI 의 DM 행(2a-1), 대시보드 「DM 전체」(2a-2), surface post·read·Connected Surfaces(2b) | 대시보드에서 연결하고, Keeper 가 그 DM 에 `keeper_surface_post` 로 글을 올린다 |
+| 2 | 연결 route·GraphQL·TUI 의 DM 행(2a-1), 대시보드 「DM 전체」(2a-2), surface post(2b-1), surface read·Connected Surfaces(2b-2) | 대시보드에서 연결하고, Keeper 가 그 DM 에 `keeper_surface_post` 로 글을 올린다 |
 | 2c | Slack 반응 도구, 커넥터 연결 bind·unbind 도구(운영자 결정) | Keeper 가 DM 메시지에 반응을 단다. 에이전트가 도구로 DM 행을 연결한다 |
 | 3 | 에이전트 이벤트, 화면 정보, 정지 | 정지 버튼을 누르면 그 턴이 멈추고 세션이 `active` 가 된다 |
 | 4 | 스트리밍과 작업 카드, `assistant.threads.setStatus` 와 Slack tool trail 삭제 | 도구 3개를 부르는 턴에서 카드 3개가 완료로 바뀌고, 혼잣말이 보이지 않는다 |

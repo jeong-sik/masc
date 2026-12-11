@@ -404,6 +404,13 @@ let unbind_direct_messages ?expected_keeper_name ~team_id ~actor_name () =
 let bound_channels ~keeper_name =
   Store.bound_channels_result binding_store ~keeper_name
 
+let bound_direct_messages ~keeper_name =
+  Channel_gate_slack_dm_binding.read direct_messages_store
+  |> Result.map
+       (List.filter_map (fun (row : Channel_gate_slack_dm_binding.row) ->
+          if String.equal row.keeper_name keeper_name then Some row.team_id
+          else None))
+
 let connected () =
   (* The in-process gateway is the only Slack transport; its run
      loop publishes the typed connection state. Same definition [status_json]

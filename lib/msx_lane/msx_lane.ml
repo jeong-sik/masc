@@ -402,11 +402,18 @@ type image =
 let music_rom_max_bytes = 16384
 
 (* No [cbios_music.rom] is a machine without the ROM, as before the lane read
-   it. A file that is there and is no MSX-MUSIC ROM is refused, never a
-   machine without it. *)
+   it. A file that is there and that the core would not take is refused,
+   never a machine without it; the core asks nothing of the ROM but its
+   size. A link that points nowhere is there too: it fails the read. *)
 let read_music ~dir =
   let path = Filename.concat dir music_rom_file in
-  if not (Sys.file_exists path) then Ok No_music_rom
+  let present =
+    match Unix.lstat path with
+    | (_ : Unix.stats) -> true
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> false
+    | exception Unix.Unix_error _ -> true
+  in
+  if not present then Ok No_music_rom
   else
     let* bytes = read_file_result path in
     let size = String.length bytes in
@@ -1030,6 +1037,24 @@ let hex_pairs bytes lo hi =
     (List.init (hi - lo) (fun i -> Printf.sprintf "%02x" (Char.code (Bytes.get bytes (lo + i)))))
 ;;
 
+(* The 64K the Z80 sees. [Msx.mem_read] reads as the Z80 does, side
+   effects included: a read of 0x98E0-0x98FF writes a Konami SCC
+   cartridge's deformation register (ocaml-msx #174), and the disk
+   interface's registers answer reads too. A peek must leave the machine as
+   it was, so it reads a copy restored from the machine's own save state.
+   A core read without the Z80's side effects would let it read the
+   machine itself. *)
+let memory_of st =
+  match Msx.restore ~state:(Msx.serialize st.m) with
+  | Error message -> Error (Unreadable ("cannot copy the machine to read its memory: " ^ message))
+  | Ok copy ->
+    let snap = Bytes.create address_space in
+    for a = 0 to address_space - 1 do
+      Bytes.set snap a (Char.chr (Msx.mem_read copy a))
+    done;
+    Ok snap
+;;
+
 let peek ~address ~length =
   let address = Address.to_int address in
   if length < 1 || length > peek_max_bytes || address + length > address_space then
@@ -1039,10 +1064,7 @@ let peek ~address ~length =
             peek_max_bytes length address))
   else
     with_machine (fun st ->
-      let snap = Bytes.create address_space in
-      for a = 0 to address_space - 1 do
-        Bytes.set snap a (Char.chr (Msx.mem_read st.m a))
-      done;
+      let* snap = memory_of st in
       last_peek := Some snap;
       Ok (hex_pairs snap address (address + length)))
 ;;
@@ -1054,18 +1076,17 @@ let ram_diff () =
   | None -> Error (Invalid_request "no snapshot yet: call masc_msx_peek first")
   | Some snap ->
     with_machine (fun st ->
+      let* now = memory_of st in
       let rec go a changes total =
         if a >= address_space || List.length changes >= ram_diff_max_runs then
           { changes = List.rev changes
           ; truncated = a < address_space
           ; changed_bytes = total }
-        else if Char.code (Bytes.get snap a) = Msx.mem_read st.m a then go (a + 1) changes total
+        else if Char.equal (Bytes.get snap a) (Bytes.get now a) then go (a + 1) changes total
         else begin
           (* 하나의 변화 구간: 연속해서 달라진 바이트를 묶는다. *)
           let rec run b =
-            if b >= address_space
-               || Char.code (Bytes.get snap b) = Msx.mem_read st.m b
-            then b
+            if b >= address_space || Char.equal (Bytes.get snap b) (Bytes.get now b) then b
             else run (b + 1)
           in
           let hi = run a in
@@ -1073,10 +1094,7 @@ let ram_diff () =
             { address = a
             ; length = hi - a
             ; from_hex = hex_pairs snap a hi
-            ; to_hex =
-                String.concat ""
-                  (List.init (hi - a) (fun i ->
-                       Printf.sprintf "%02x" (Msx.mem_read st.m (a + i))))
+            ; to_hex = hex_pairs now a hi
             }
           in
           go hi (change :: changes) (total + (hi - a))

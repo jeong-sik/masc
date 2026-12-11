@@ -172,8 +172,9 @@ type music_rom
 (** Whether a BIOS directory holds [cbios_music.rom]. *)
 type msx_music =
   | Music_rom of music_rom
-      (** the machine shows it at slot 3-1 page 1 (0x4000-0x7FFF), where
-          software that looks for MSX-MUSIC finds "APRLOPLL" at 0x4018 *)
+      (** the machine shows it at slot 3-1 page 1 (0x4000-0x7FFF). Software
+          that looks for MSX-MUSIC reads "APRLOPLL" at 0x4018, which C-BIOS's
+          ROM carries; only the size is checked. *)
   | No_music_rom
       (** the directory has no [cbios_music.rom]: slot 3-1 reads 0xFF, as on
           installs that hold only the three ROMs below. Ports 0x7C/0x7D reach
@@ -375,7 +376,8 @@ type sound_clip = {
   rate : int;  (** Samples a second: the YM2413's rate, 49716. *)
   pcm : string;  (** Signed 16-bit little-endian mono samples. *)
 }
-(** The PSG and the YM2413's sound between two observations ({!Msx.take_audio}). *)
+(** The machine's sound between two observations ({!Msx.take_audio}): the
+    PSG, the key click, MSX-MUSIC's YM2413 and a cartridge's SCC. *)
 
 val live_with_sound : unit -> (change_mark * frame * sound_clip) option
 (** The current mark, its frame and its sound under one hold of the machine
@@ -446,11 +448,15 @@ val peek : address:Address.t -> length:int -> (string, error) result
 (** Reads [length] (1..{!peek_max_bytes}) bytes starting at [address] as hex
     pairs, and takes a full 64K snapshot of the machine for the next
     {!ram_diff}. The range must end inside the address space. Read-only:
-    writing is the cheat the lane refuses. *)
+    writing is the cheat the lane refuses. It reads a copy of the machine, so
+    a read that changes a chip as the Z80's would (a Konami SCC's
+    deformation register, the disk interface) leaves the machine as it
+    was. *)
 
 val ram_diff : unit -> (ram_diff, error) result
 (** Changes since the last {!peek}: consecutive differing bytes as runs with
-    before/after hex. [Error Invalid_request] before any peek. The snapshot
+    before/after hex, read from a copy of the machine as {!peek} reads.
+    [Error Invalid_request] before any peek. The snapshot
     survives machine swaps — a reload after a peek reads as wholesale change,
     which it is. *)
 

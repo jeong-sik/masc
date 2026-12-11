@@ -26,7 +26,7 @@ let rom size code =
 let roms = [ rom 32768 tone_bios; rom 16384 []; rom 16384 [] ]
 let cartridge = rom 16384 []
 
-let with_loaded ?(roms = roms) ?music run =
+let with_loaded ?(roms = roms) ?music ?(cartridge = cartridge) run =
   let directory = Filename.temp_dir "masc-msx-sound-" "" in
   let write name bytes =
     Out_channel.with_open_bin (Filename.concat directory name) (fun channel -> output_string channel bytes) in
@@ -187,6 +187,42 @@ let test_without_the_music_rom_slot_3_1_is_empty () =
   check string "page 1 of slot 3-1 reads 0xFF" (hex (String.make 8 '\255')) signature;
   check bool "a note keyed through 0x7C/0x7D sounds" true sounds
 
+(* The core raises on a fourth ROM that is not a power of two up to 16 KB,
+   so the lane refuses one at read_bios, naming the file. *)
+let test_a_music_rom_the_core_would_not_take_is_refused () =
+  let directory = Filename.temp_dir "masc-msx-music-" "" in
+  let names = [ "cbios_main_msx2.rom"; "cbios_logo_msx2.rom"; "cbios_sub.rom"; "cbios_music.rom" ] in
+  let write name bytes =
+    Out_channel.with_open_bin (Filename.concat directory name) (fun channel -> output_string channel bytes) in
+  Fun.protect ~finally:(fun () ->
+    List.iter (fun name -> Sys.remove (Filename.concat directory name)) names;
+    Unix.rmdir directory) (fun () ->
+    List.iter2 write names (music_roms @ [ String.sub music_rom 0 12288 ]);
+    match Msx_lane.read_bios ~dir:directory with
+    | Ok _ -> fail "a 12 KB music ROM was taken"
+    | Error (Msx_lane.Unreadable message) ->
+      check bool "the refusal names the file" true
+        (String.starts_with ~prefix:(Filename.concat directory "cbios_music.rom") message)
+    | Error error -> fail (Msx_lane.error_to_string error))
+
+(* ocaml-msx #174: a Konami SCC cartridge's chip answers at 0x9800-0x9FFF
+   while bank 3's register is 0x3F, and a read of 0x98E0-0x98FF writes its
+   deformation register, as the Z80's read would. This boot ROM puts page 2
+   in slot 2 and writes 0x3F to 0x9000. The cartridge is 128 KB holding one
+   LD (0x9000),A, which the core's guess reads as a Konami SCC cart. A peek
+   reads 0x98E0 with the rest, and the machine saved after it is the one
+   saved before. *)
+let scc_bios = [ 0xf3; 0x3e; 0x20; 0xd3; 0xa8; 0x3e; 0x3f; 0x32; 0x00; 0x90; 0x18; 0xfe ]
+let scc_cartridge = rom 131072 [ 0x32; 0x00; 0x90 ]
+
+let test_a_peek_leaves_an_scc_cartridge_as_it_was () =
+  with_loaded ~roms:[ rom 32768 scc_bios; rom 16384 []; rom 16384 [] ] ~cartridge:scc_cartridge
+    (fun directory ->
+      let saved name = (require (Msx_lane.save ~path:(Filename.concat directory name))).checkpoint_sha256 in
+      let before = saved "before.json" in
+      ignore (signature ());
+      check string "the machine after the peek is the machine before it" before (saved "after.json"))
+
 let () = run "MSX machine sound" ["clips", [
   test_case "three moves follow on as the core plays them" `Quick
     test_three_moves_follow_on_as_the_core_plays_them;
@@ -196,4 +232,8 @@ let () = run "MSX machine sound" ["clips", [
   "MSX-MUSIC ROM", [
   test_case "the music ROM sits at slot 3-1" `Quick test_the_music_rom_sits_at_slot_3_1;
   test_case "without the music ROM slot 3-1 is empty" `Quick
-    test_without_the_music_rom_slot_3_1_is_empty]]
+    test_without_the_music_rom_slot_3_1_is_empty;
+  test_case "a music ROM the core would not take is refused" `Quick
+    test_a_music_rom_the_core_would_not_take_is_refused;
+  test_case "a peek leaves an SCC cartridge as it was" `Quick
+    test_a_peek_leaves_an_scc_cartridge_as_it_was]]

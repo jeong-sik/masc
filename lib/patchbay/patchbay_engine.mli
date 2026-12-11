@@ -31,14 +31,34 @@ type group_inbox_item = {
 type act_authority =
   | Operator_declared
 
+type cable_ref = { ref_patch_id : string; ref_cable_id : string }
+
+type wake_receipt = {
+  primary : cable_ref;
+  also_via : cable_ref list;
+  event : Patchbay_signal.trigger_envelope;
+}
+(** One event at one Keeper. [primary] delivered its strongest wake mode.
+    [also_via] names each other cable that delivered it in the routing step. *)
+
+val wake_receipt_to_yojson : wake_receipt -> Yojson.Safe.t
+val wake_receipt_of_yojson : Yojson.Safe.t -> (wake_receipt, string) result
+val wake_cables_to_yojson : wake_receipt -> Yojson.Safe.t
+(** The primary cable followed by every other cable in this receipt. *)
+
+type keeper_wake = {
+  keeper_name : string;
+  wake : Patchbay_first_class.wake_mode;
+  envelope : Patchbay_signal.trigger_envelope;
+  patch_id : string;
+  cable_id : string;
+  also_via : cable_ref list;
+}
+
+val receipt_of_wake : keeper_wake -> wake_receipt
+
 type dispatched_effect =
-  | Wake_keeper of {
-      keeper_name : string;
-      wake : Patchbay_first_class.wake_mode;
-      envelope : Patchbay_signal.trigger_envelope;
-      patch_id : string;
-      cable_id : string;
-    }
+  | Wake_keeper of keeper_wake
   | Enqueued_group_inbox of group_inbox_item
   | Emit_derived_trigger of Patchbay_signal.trigger_envelope
   | Quorum_understaffed of {

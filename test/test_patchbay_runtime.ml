@@ -690,6 +690,10 @@ let test_wake_and_carry_read_one_event_the_same () =
        exclude_actor = false\n";
       carry_cable ~id:"c-carry" ~from:"group:builders.out.task_submitted"
         ~to_:"keeper:lead.in.inbox";
+      carry_cable ~id:"reviewer-direct" ~from:"keeper:builder-a.out.all"
+        ~to_:"keeper:reviewer.in.inbox";
+      carry_cable ~id:"lead-direct" ~from:"keeper:builder-a.out.all"
+        ~to_:"keeper:lead.in.inbox";
     ];
   with_installed_runtime ~config (fun () ->
       (Atomic.get Workspace_hooks.observe_task_fn)
@@ -703,6 +707,42 @@ let test_wake_and_carry_read_one_event_the_same () =
     | schedules ->
         Alcotest.failf "expected one wake, got %d" (List.length schedules)
   in
+  let wake_receipt =
+    match Patchbay_engine.wake_receipt_of_yojson (json_member "patchbay" wake_body) with
+    | Ok receipt -> receipt
+    | Error detail -> Alcotest.fail detail
+  in
+  let cable_pair (ref_ : Patchbay_engine.cable_ref) = ref_.ref_patch_id, ref_.ref_cable_id in
+  Alcotest.(check (list (pair string string))) "strongest cable and all matching addresses"
+    [ "heard", "c-wake"; "heard", "reviewer-direct" ]
+    (List.map cable_pair (wake_receipt.primary :: wake_receipt.also_via));
+  let ledger = Result.get_ok (Schedule_store.read_state_result config) in
+  let ids cable =
+    (Cable_wakes.wakes_of_state ledger ~patch_id:"heard" ~cable_id:cable ~limit:10).newest
+    |> List.map (fun (w : Cable_wakes.wake) -> w.schedule_id)
+  in
+  Alcotest.(check (list string)) "both addresses lead to the same schedule"
+    (ids "c-wake") (ids "reviewer-direct");
+  let carry = match read_carry_items (carry_path ~config_root "lead") with
+    | [entry] -> entry
+    | items -> Alcotest.failf "expected one carried event, found %d" (List.length items)
+  in
+  let carry_cables = json_list (json_member "cables" carry)
+    |> List.map (fun cable -> json_string (json_member "patch_id" cable),
+                              json_string (json_member "cable_id" cable))
+    |> List.sort compare in
+  Alcotest.(check (list (pair string string))) "one carry receipt names both source cables"
+    [ "heard", "c-carry"; "heard", "lead-direct" ] carry_cables;
+  Alcotest.(check string) "wake and carry keep the same occurrence ID"
+    wake_receipt.event.event_id (json_string (json_member "event_id" carry));
+  let refs = List.map (fun (ref_ : Patchbay_first_class.payload_ref) ->
+      Patchbay_first_class.payload_ref_kind_to_string ref_.kind, ref_.id, ref_.revision_digest)
+      wake_receipt.event.refs in
+  let carry_refs = json_list (json_member "refs" carry)
+    |> List.map (fun ref_ -> json_string (json_member "kind" ref_),
+        json_string (json_member "id" ref_), json_string (json_member "revision_digest" ref_)) in
+  Alcotest.(check (list (triple string string string))) "both receipts retain every revision"
+    refs carry_refs;
   let sentence = "Task task-g1 was submitted for verification by builder-a." in
   Alcotest.(check string) "the wake's title names the task" "Task task-g1"
     (json_string (json_member "title" wake_body));
@@ -924,6 +964,58 @@ let test_carry_file_missing_or_unreadable () =
     (task_submitted ~event_id:"ev-2" ~task_id:"task-2");
   Alcotest.(check string) "neither settling nor routing wrote over it"
     unreadable (read_raw path)
+
+let test_two_tasks_wait_for_group_and_survive_a_failed_carry_turn () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  write_raw (Filename.concat (Filename.concat config_root "groups") "reviewers.toml")
+    {|[group]
+name = "Reviewers"
+description = ""
+instructions = ""
+goals = []
+|};
+  write_carry_patch ~config_root ~name:"review" [
+    carry_cable ~id:"submitted" ~from:"domain:tasks.out.task_submitted"
+      ~to_:"group:reviewers.in.dispatch_one" ];
+  let submit task_id =
+    Patchbay_producer.Task_moved
+      { event_id = "submission-" ^ task_id; task_id; move = Submitted;
+        goal_ids = ["shared-goal"]; revision_digest = "r1"; actor = Some "maker" }
+    |> Patchbay_producer.envelope |> emit ~config ~now:t0
+  in
+  submit "task-1";
+  submit "task-2";
+  let gid = Result.get_ok (Patchbay_first_class.validate_slug "reviewers") in
+  let state = read_raw (Patchbay_runtime.state_file_path ~config_root)
+    |> Yojson.Safe.from_string |> Patchbay_engine.state_of_yojson |> Result.get_ok in
+  Alcotest.(check (list string)) "the group persisted both submitted tasks in order"
+    ["task-1"; "task-2"]
+    (List.map (fun (item : Patchbay_engine.group_inbox_item) -> item.envelope.subject_key)
+       (Patchbay_engine.group_inbox state ~group_id:gid));
+  let keeper = "reviewer" in
+  write_raw (Filename.concat (Config_dir_resolver.keepers_dir_for_base_path ~base_path)
+      (keeper ^ ".toml"))
+    {|[keeper]
+name = "reviewer"
+group = "reviewers"
+instructions = "Review"
+|};
+  let drain () = Patchbay_runtime.on_keeper_idle ~config ~now:t0 ~keeper_name:keeper () in
+  drain ();
+  drain ();
+  let receipts = ["submitted", "submission-task-1"; "submitted", "submission-task-2"] in
+  check_receipt_ids "two distinct inputs leave the same cable for one actual member" receipts
+    (pending_receipt_ids ~config_root keeper);
+  let first, lines = start ~config keeper in
+  Alcotest.(check int) "both ride the turn" 2 (List.length lines);
+  finish ~config keeper (Some Audit.Turn_failed) first;
+  let retry, retried = start ~config keeper in
+  check_lines "failed work leaves both inputs for the following turn" lines retried;
+  finish ~config keeper (Some Audit.Turn_substantive) retry;
+  check_receipt_ids "substantive turn consumed exactly both inputs" []
+    (pending_receipt_ids ~config_root keeper);
+  Alcotest.(check int) "group carry produced no active wake" 0 (schedule_count config)
+;;
 
 let test_on_keeper_idle_drains_group_inbox () =
   with_workspace @@ fun ~base_path ~config_root ~config ->
@@ -1870,6 +1962,8 @@ let () =
             test_carry_receipt_arriving_mid_turn_waits
         ; Alcotest.test_case "carry: a missing or unreadable file" `Quick
             test_carry_file_missing_or_unreadable
+        ; Alcotest.test_case "different tasks on one cable survive a failed carry turn"
+            `Quick test_two_tasks_wait_for_group_and_survive_a_failed_carry_turn
         ; Alcotest.test_case "on_keeper_idle drains durable group inbox" `Quick
             test_on_keeper_idle_drains_group_inbox
         ; Alcotest.test_case "corrupt patchbay-state.json refused without overwrite"

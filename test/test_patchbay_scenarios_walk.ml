@@ -83,7 +83,7 @@ let step doc ~rosters state event =
     state (P.envelope event)
 
 let describe = function
-  | E.Wake_keeper { keeper_name; wake; cable_id; envelope = _; patch_id = _ } ->
+  | E.Wake_keeper { keeper_name; wake; cable_id; _ } ->
       Printf.sprintf "wake %s via %s (%s)" keeper_name cable_id
         (FC.wake_mode_to_string wake)
   | E.Enqueued_group_inbox item ->

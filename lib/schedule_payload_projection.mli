@@ -115,6 +115,11 @@ val dispatch_view_detailed
 val support_status : Schedule_domain.schedule_request -> support_status
 val kind : Schedule_domain.schedule_request -> string option
 
+val patchbay_wake_receipt :
+  Schedule_domain.schedule_request -> (Patchbay_engine.wake_receipt option, string) result
+(** The routing evidence attached by the patchbay to this Keeper wake.
+    [Ok None] when the request carries no patchbay receipt. *)
+
 val dispatch_tool_for_request_result
   :  Schedule_domain.schedule_request
   -> (string, dispatch_rejection) result

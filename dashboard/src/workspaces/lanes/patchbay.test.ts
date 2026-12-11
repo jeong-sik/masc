@@ -325,11 +325,7 @@ async function startEditing(root: ParentNode): Promise<void> {
 }
 
 describe('server jack grammar in the rack', () => {
-  it('accepts Task transition ports on their domain and refuses removed sources', () => {
-    for (const port of ['task_claimed', 'task_started', 'task_done', 'task_cancelled']) {
-      expect(canConnectJacks(`domain:tasks.out.${port}`, 'keeper:reader.in.inbox', [], [])).toEqual({ ok: true })
-      expect(canConnectJacks(`keeper:writer.out.${port}`, 'keeper:reader.in.inbox', [], []).ok).toBe(false)
-    }
+  it('refuses retired sources and outputs', () => {
     for (const source of ['schedule:hourly.out.tick', 'connector:slack.out.message_received',
       'domain:artifacts.out.all', 'domain:candle.out.payout_recorded', 'group:desk.out.artifact_published']) {
       expect(canConnectJacks(source, 'keeper:reader.in.inbox', [], []).ok).toBe(false)

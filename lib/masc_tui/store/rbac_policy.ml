@@ -79,7 +79,7 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_shop_receipts _
   | Cmd.Get_memory_scene _ | Cmd.Get_memory_scene_image _
   | Cmd.Get_keeper_items _
-  | Cmd.Get_wiki_index _
+  | Cmd.Get_wiki_index
   | Cmd.Get_wiki_page _
   | Cmd.Get_wiki_log _
   | Cmd.Get_wiki_search _

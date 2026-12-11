@@ -56,11 +56,7 @@ type get_request =
     }
   | Get_board_hearths
   | Get_board_thread of { post_id : string; comment_limit : int option }
-  | Get_wiki_index of {
-      tag : string option;
-      source : string option;
-      sort : string option;
-    }
+  | Get_wiki_index
   | Get_wiki_page of { page : string }
   | Get_wiki_log of { limit : int }
   | Get_wiki_search of { query : string; limit : int }
@@ -818,8 +814,7 @@ let get_request_path = function
   | Get_board_hearths -> Wire_knowledge.board_hearths_path
   | Get_board_thread { post_id; comment_limit } ->
       Wire_knowledge.board_post_path ~post_id ?comment_limit ()
-  | Get_wiki_index { tag; source; sort } ->
-      Wire_knowledge.wiki_index_path ?tag ?source ?sort ()
+  | Get_wiki_index -> Wire_knowledge.wiki_index_path
   | Get_wiki_page { page } -> Wire_knowledge.wiki_page_path ~page
   | Get_wiki_log { limit } -> Wire_knowledge.wiki_log_path ~limit
   | Get_wiki_search { query; limit } ->
@@ -1657,7 +1652,7 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_candle_ledger _
   | Get_board_feed _
   | Get_board_thread _
-  | Get_wiki_index _
+  | Get_wiki_index
   | Get_wiki_log _
   | Get_wiki_search _
   | Get_wiki_lint

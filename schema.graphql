@@ -2195,6 +2195,7 @@ type Query {
   keeperEfficiency: KeeperEfficiencyMonth!
   tasks: TasksResult!
   repositoryPulls: RepositoryPulls!
+  wikiIndex: WikiIndex!
   wikiLog(limit: Int): WikiLog!
   wikiLint: WikiLint!
   wikiSearch(limit: Int, query: String!): WikiSearch!
@@ -2944,6 +2945,24 @@ type WikiDuplicateTitleCandidate {
   reason: String!
 }
 
+type WikiIndex {
+  pagesTotal: Int!
+  pagesReadable: Int!
+  pagesUnreadable: Int!
+  pages: [WikiPageSummary!]!
+  unreadablePages: [WikiUnreadablePage!]!
+  lint: WikiIndexLint!
+}
+
+type WikiIndexLint {
+  totalFindings: Int!
+  counts: [WikiLintCount!]!
+  logHoleSuppressed: Boolean!
+  orphans: [String!]!
+  duplicateTitleCandidates: [WikiDuplicateTitleCandidate!]!
+  findings: [WikiLintFinding!]!
+}
+
 type WikiLint {
   pagesTotal: Int!
   pagesUnreadable: Int!
@@ -3009,6 +3028,24 @@ type WikiLogEntry {
   note: String
 }
 
+type WikiPageSummary {
+  slug: String!
+  file: String!
+  title: String!
+  summary: String!
+  source: WikiSource!
+  author: String!
+  created: String!
+  updated: String!
+  revision: Int!
+  tags: [String!]!
+  backlinkCount: Int!
+  outgoingLinkCount: Int!
+  sourcesCount: Int!
+  hearsayCount: Int!
+  sha256: String!
+}
+
 type WikiSearch {
   query: String!
   limit: Int!
@@ -3043,6 +3080,11 @@ enum WikiSource {
   RESEARCH
   EXPERIMENT
   OBSERVATION
+}
+
+type WikiUnreadablePage {
+  file: String!
+  reason: String!
 }
 
 type WorkspaceMemoryContext {

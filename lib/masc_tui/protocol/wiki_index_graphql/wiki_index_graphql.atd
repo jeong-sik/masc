@@ -1,0 +1,106 @@
+(* TUI read model for GraphQL [Query.wikiIndex].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [wiki_index_graphql_query.ml] and
+   [wiki_index_graphql_query.mli].
+
+   The lint kind, count, finding and duplicate types repeat the ones in
+   [wiki_lint_graphql.atd]: the generator reads one file per read, so a type
+   the two reads share is declared in both. *)
+
+type wiki_source = [
+  | Source_direct_experience <json name="DIRECT_EXPERIENCE">
+  | Source_research <json name="RESEARCH">
+  | Source_experiment <json name="EXPERIMENT">
+  | Source_observation <json name="OBSERVATION">
+] <ocaml repr="classic">
+
+type wiki_lint_kind = [
+  | Kind_broken_link <json name="BROKEN_LINK">
+  | Kind_unsupported_link <json name="UNSUPPORTED_LINK">
+  | Kind_broken_media_embed <json name="BROKEN_MEDIA_EMBED">
+  | Kind_broken_wiki_embed <json name="BROKEN_WIKI_EMBED">
+  | Kind_broken_artifact_embed <json name="BROKEN_ARTIFACT_EMBED">
+  | Kind_invalid_embed <json name="INVALID_EMBED">
+  | Kind_unsupported_embed <json name="UNSUPPORTED_EMBED">
+  | Kind_orphan <json name="ORPHAN">
+  | Kind_orphan_unconfirmed <json name="ORPHAN_UNCONFIRMED">
+  | Kind_missing_sources <json name="MISSING_SOURCES">
+  | Kind_hearsay_only <json name="HEARSAY_ONLY">
+  | Kind_unreadable_page <json name="UNREADABLE_PAGE">
+  | Kind_revision_log_gap <json name="REVISION_LOG_GAP">
+  | Kind_revision_log_hole <json name="REVISION_LOG_HOLE">
+] <ocaml repr="classic">
+
+type count = {
+  kind : wiki_lint_kind;
+  count : int;
+}
+
+type finding = {
+  kind : wiki_lint_kind;
+  subject : string;
+  page : string nullable;
+  file : string nullable;
+  line : int nullable;
+  target : string nullable;
+  form : string nullable;
+  reason : string nullable;
+  log_revision <json name="logRevision"> : int nullable;
+  page_revision <json name="pageRevision"> : int nullable;
+  missing_revision <json name="missingRevision"> : int nullable;
+}
+
+type duplicate = {
+  page_a <json name="pageA"> : string;
+  title_a <json name="titleA"> : string;
+  page_b <json name="pageB"> : string;
+  title_b <json name="titleB"> : string;
+  reason : string;
+}
+
+type page = {
+  slug : string;
+  file : string;
+  title : string;
+  summary : string;
+  source : wiki_source;
+  author : string;
+  created : string;
+  updated : string;
+  revision : int;
+  tags : string list;
+  backlink_count <json name="backlinkCount"> : int;
+  outgoing_link_count <json name="outgoingLinkCount"> : int;
+  sources_count <json name="sourcesCount"> : int;
+  hearsay_count <json name="hearsayCount"> : int;
+  sha256 : string;
+}
+
+type unreadable_page = {
+  file : string;
+  reason : string;
+}
+
+type index_lint = {
+  total_findings <json name="totalFindings"> : int;
+  counts : count list;
+  log_hole_suppressed <json name="logHoleSuppressed"> : bool;
+  orphans : string list;
+  duplicate_title_candidates <json name="duplicateTitleCandidates"> : duplicate list;
+  findings : finding list;
+}
+
+type wiki_index = {
+  pages_total <json name="pagesTotal"> : int;
+  pages_readable <json name="pagesReadable"> : int;
+  pages_unreadable <json name="pagesUnreadable"> : int;
+  pages : page list;
+  unreadable_pages <json name="unreadablePages"> : unreadable_page list;
+  lint : index_lint;
+}
+
+type query_root = {
+  wiki_index <json name="wikiIndex"> : wiki_index;
+}

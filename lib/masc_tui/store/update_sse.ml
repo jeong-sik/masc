@@ -503,7 +503,7 @@ let reread_wiki (m : Model.t) =
     | Nav.Knowledge ->
         [
           get_cmd e
-            (Cmd.Get_wiki_index { tag = None; source = None; sort = None });
+            Cmd.Get_wiki_index;
         ]
     | Nav.Pulse | Nav.Work | Nav.Keepers | Nav.Runtime | Nav.Infra -> []
   in

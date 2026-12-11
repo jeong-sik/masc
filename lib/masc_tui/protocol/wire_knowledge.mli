@@ -26,8 +26,7 @@ val board_comment_vote_path : string
 val board_pin_path : string
 val board_delete_path : string
 
-val wiki_index_path :
-  ?tag:string -> ?source:string -> ?sort:string -> unit -> string
+val wiki_index_path : string
 
 val wiki_page_path : page:string -> string
 val wiki_log_path : limit:int -> string

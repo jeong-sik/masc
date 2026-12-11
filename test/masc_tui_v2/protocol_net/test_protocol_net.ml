@@ -1024,38 +1024,70 @@ let test_wire_knowledge () =
   (* Absent post_kind/visibility stay None instead of silent fabrication *)
   Alcotest.(check bool) "absent post_kind is None" true (Option.is_none p.post_kind);
   Alcotest.(check bool) "absent visibility is None" true (Option.is_none p.visibility);
-  (* Real Wiki index: slug, nested lint.counts omitting zero keys, Unreadable_page without page *)
-  let wiki_index_json =
+  (* The index as the GraphQL field answers: a row for every lint kind, an
+     Unreadable_page finding that names a file and no page *)
+  let wiki_index_json ?(pages_total = 2) ?(finding_kind = "UNREADABLE_PAGE") () =
+    let counts =
+      String.concat ","
+        (List.map
+           (fun k ->
+             Printf.sprintf {|{ "kind": %S, "count": %d }|} k
+               (if String.equal k "UNREADABLE_PAGE" then 1 else 0))
+           [ "BROKEN_LINK"; "UNSUPPORTED_LINK"; "BROKEN_MEDIA_EMBED"; "BROKEN_WIKI_EMBED"
+           ; "BROKEN_ARTIFACT_EMBED"; "INVALID_EMBED"; "UNSUPPORTED_EMBED"; "ORPHAN"
+           ; "ORPHAN_UNCONFIRMED"; "MISSING_SOURCES"; "HEARSAY_ONLY"; "UNREADABLE_PAGE"
+           ; "REVISION_LOG_GAP"; "REVISION_LOG_HOLE" ])
+    in
     parse_json
-      {|{
-        "schema_version": 1, "instance_id": "srv-1", "generated_at_unix": 1795252092.4,
-        "data": {
-          "pages_total": 2, "pages_readable": 1, "pages_unreadable": 1,
-          "pages": [
-            {
-              "slug": "ops-runbook", "file": "ops-runbook.md", "title": "Ops Runbook",
-              "summary": "Steps", "source": "direct_experience", "author": "k1",
-              "created": "2026-11-01", "updated": "2026-11-21", "revision": 3,
-              "tags": ["ops"], "backlink_count": 2, "outgoing_link_count": 1,
-              "sources_count": 1, "hearsay_count": 0, "sha256": "abc123"
-            }
-          ],
-          "unreadable_pages": [{ "file": "corrupt.md", "reason": "bad yaml" }],
-          "lint": {
-            "total_findings": 1,
-            "counts": { "duplicate_title_candidates": 0, "unreadable_page": 1 },
-            "log_hole_suppressed": false,
-            "orphans": [],
-            "duplicate_title_candidates": [],
-            "findings": [{ "kind": "unreadable_page", "subject": "corrupt.md", "file": "corrupt.md", "reason": "bad yaml" }]
-          }
-        }
-      }|}
+      (Printf.sprintf
+         {|{ "data": { "wikiIndex": {
+           "pagesTotal": %d, "pagesReadable": 1, "pagesUnreadable": 1,
+           "pages": [
+             {
+               "slug": "ops-runbook", "file": "ops-runbook.md", "title": "Ops Runbook",
+               "summary": "Steps", "source": "DIRECT_EXPERIENCE", "author": "k1",
+               "created": "2026-11-01", "updated": "2026-11-21", "revision": 3,
+               "tags": ["ops"], "backlinkCount": 2, "outgoingLinkCount": 1,
+               "sourcesCount": 1, "hearsayCount": 0, "sha256": "abc123"
+             }
+           ],
+           "unreadablePages": [{ "file": "corrupt.md", "reason": "bad yaml" }],
+           "lint": {
+             "totalFindings": 1,
+             "counts": [%s],
+             "logHoleSuppressed": false,
+             "orphans": ["lonely"],
+             "duplicateTitleCandidates": [],
+             "findings": [{ "kind": %S, "subject": "corrupt.md", "page": null, "file": "corrupt.md",
+               "line": null, "target": null, "form": null, "reason": "bad yaml",
+               "logRevision": null, "pageRevision": null, "missingRevision": null }]
+           }
+         } } }|}
+         pages_total counts finding_kind)
   in
-  let wi = expect_ok "wiki index" (Wire_knowledge.decode_wiki_index wiki_index_json) in
+  let wi = expect_ok "wiki index" (Wire_knowledge.decode_wiki_index (wiki_index_json ())) in
   Alcotest.(check string) "wiki slug" "ops-runbook" (List.hd wi.pages).slug;
+  Alcotest.(check bool) "the source reads as its constructor" true
+    ((List.hd wi.pages).source = Wire_knowledge.Source_direct_experience);
   Alcotest.(check int) "unreadable finding count" 1 wi.lint.counts.unreadable_page;
-  Alcotest.(check int) "omitted zero broken_link" 0 wi.lint.counts.broken_link;
+  Alcotest.(check int) "zero row stays zero" 0 wi.lint.counts.broken_link;
+  Alcotest.(check (list string)) "orphans" [ "lonely" ] wi.lint.orphans;
+  Alcotest.(check (list string)) "unreadable page file" [ "corrupt.md" ]
+    (List.map (fun (u : Wire_knowledge.wiki_unreadable_page) -> u.file) wi.unreadable_pages);
+  (match wi.lint.findings with
+   | [ f ] ->
+       Alcotest.(check (option string)) "an unreadable finding has no page" None f.page;
+       Alcotest.(check (option string)) "it names the file" (Some "corrupt.md") f.file
+   | _ -> Alcotest.fail "expected one finding");
+  Alcotest.(check bool) "a negative page total is refused" true
+    (Result.is_error
+       (Wire_knowledge.decode_wiki_index (wiki_index_json ~pages_total:(-1) ())));
+  Alcotest.(check bool) "a lint kind the TUI does not know is refused" true
+    (Result.is_error
+       (Wire_knowledge.decode_wiki_index
+          (wiki_index_json ~finding_kind:"KIND_FROM_A_NEWER_SERVER" ())));
+  Alcotest.(check bool) "index read is a GET of /graphql" true
+    (String.starts_with ~prefix:"/graphql?query=" Wire_knowledge.wiki_index_path);
   (* Wiki page detail: an external link carries a null [exists] *)
   let wiki_page_json =
     parse_json

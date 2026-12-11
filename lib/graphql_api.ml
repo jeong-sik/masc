@@ -105,6 +105,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "keeperToolApprovalModes", Masc_domain.CanReadState)
   ; ("Query", "boardHearths", Masc_domain.CanReadState)
   ; ("Query", "asyncRequests", Masc_domain.CanAdmin)
+  ; ("Query", "wikiIndex", Masc_domain.CanReadState)
   ; ("Query", "wikiLog", Masc_domain.CanReadState)
   ; ("Query", "wikiLint", Masc_domain.CanReadState)
   ; ("Query", "wikiSearch", Masc_domain.CanReadState)
@@ -11792,6 +11793,157 @@ let wiki_lint_typ =
             List.map Wiki_lint_page.finding_view l.findings)
       ]
 
+(* The wiki index: what [GET /api/v1/wiki] answers with no filter, read from
+   the same [Wiki_index_page.read]. The tag and source tallies are not here,
+   because no screen draws them. *)
+let wiki_page_summary_typ =
+  Schema.obj "WikiPageSummary"
+    ~fields:
+      [ Schema.field "slug"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Wiki_index_page.page_row) -> r.slug)
+      ; Schema.field "file"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Wiki_index_page.page_row) -> r.file)
+      ; Schema.field "title"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Wiki_index_page.page_row) -> r.title)
+      ; Schema.field "summary"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Wiki_index_page.page_row) -> r.summary)
+      ; Schema.field "source"
+          ~typ:(Schema.non_null wiki_source_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Wiki_index_page.page_row) -> r.source)
+      ; Schema.field "author"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Wiki_index_page.page_row) -> r.author)
+      ; Schema.field "created"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Wiki_index_page.page_row) -> r.created)
+      ; Schema.field "updated"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Wiki_index_page.page_row) -> r.updated)
+      ; Schema.field "revision"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Wiki_index_page.page_row) -> r.revision)
+      ; Schema.field "tags"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Wiki_index_page.page_row) -> r.tags)
+      ; Schema.field "backlinkCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Wiki_index_page.page_row) -> r.backlink_count)
+      ; Schema.field "outgoingLinkCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Wiki_index_page.page_row) ->
+            r.outgoing_link_count)
+      ; Schema.field "sourcesCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Wiki_index_page.page_row) -> r.sources_count)
+      ; Schema.field "hearsayCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Wiki_index_page.page_row) -> r.hearsay_count)
+      ; Schema.field "sha256"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Wiki_index_page.page_row) -> r.sha256)
+      ]
+
+let wiki_unreadable_page_typ =
+  Schema.obj "WikiUnreadablePage"
+    ~fields:
+      [ Schema.field "file"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (u : Wiki_pages.unreadable_page) -> u.file)
+      ; Schema.field "reason"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (u : Wiki_pages.unreadable_page) -> u.reason)
+      ]
+
+let wiki_index_lint_typ =
+  Schema.obj "WikiIndexLint"
+    ~fields:
+      [ Schema.field "totalFindings"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Wiki_index_page.lint) -> l.total_findings)
+      ; Schema.field "counts"
+          ~typ:
+            (Schema.non_null (Schema.list (Schema.non_null wiki_lint_count_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Wiki_index_page.lint) -> l.counts)
+      ; Schema.field "logHoleSuppressed"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Wiki_index_page.lint) -> l.log_hole_suppressed)
+      ; Schema.field "orphans"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Wiki_index_page.lint) -> l.orphans)
+      ; Schema.field "duplicateTitleCandidates"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null wiki_duplicate_title_candidate_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Wiki_index_page.lint) ->
+            l.duplicate_title_candidates)
+      ; Schema.field "findings"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null wiki_lint_finding_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Wiki_index_page.lint) ->
+            List.map Wiki_lint_page.finding_view l.findings)
+      ]
+
+let wiki_index_typ =
+  Schema.obj "WikiIndex"
+    ~fields:
+      [ Schema.field "pagesTotal"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (i : Wiki_index_page.t) -> i.pages_total)
+      ; Schema.field "pagesReadable"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (i : Wiki_index_page.t) -> i.pages_readable)
+      ; Schema.field "pagesUnreadable"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (i : Wiki_index_page.t) -> i.pages_unreadable)
+      ; Schema.field "pages"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null wiki_page_summary_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (i : Wiki_index_page.t) -> i.pages)
+      ; Schema.field "unreadablePages"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null wiki_unreadable_page_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (i : Wiki_index_page.t) -> i.unreadable_pages)
+      ; Schema.field "lint"
+          ~typ:(Schema.non_null wiki_index_lint_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (i : Wiki_index_page.t) -> i.lint)
+      ]
+
 let schema : ctx Schema.schema =
   Schema.schema ~query_name:"Query" ~mutation_name:"Mutation"
     ~mutations:patchbay_mutation_fields
@@ -12757,6 +12909,22 @@ let schema : ctx Schema.schema =
           with
           | Error msg -> Error msg
           | Ok _live -> Ok (Repository_pulls.current ()))
+    ; Schema.io_field "wikiIndex"
+        ~typ:(Schema.non_null wiki_index_typ)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match authorize_entry info.ctx ~parent:"Query" ~field:"wikiIndex" with
+          | Error msg -> Error msg
+          | Ok live ->
+              let base_path = live.workspace_config.base_path in
+              (* Reads every page file and the log. *)
+              (match
+                 Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                   (fun () -> Wiki_index_page.read ~base_path ())
+               with
+               | Ok index -> Ok index
+               | Error (Wiki_index_page.Unavailable msg) ->
+                   Error ("wiki index unavailable: " ^ msg)))
     ; Schema.io_field "wikiLog"
         ~typ:(Schema.non_null wiki_log_typ)
         ~args:Arg.[ Arg.arg "limit" ~typ:Arg.int ]

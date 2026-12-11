@@ -43,17 +43,7 @@ let board_comment_vote_path = "/api/v1/tools/masc_board_comment_vote"
 let board_pin_path = "/api/v1/dashboard/board/pin"
 let board_delete_path = "/api/v1/dashboard/board/delete"
 
-let wiki_index_path ?tag ?source ?sort () =
-  let params =
-    (match tag with None -> [] | Some t -> [ "tag=" ^ percent_encode t ])
-    @ (match source with
-      | None -> []
-      | Some s -> [ "source=" ^ percent_encode s ])
-    @ match sort with None -> [] | Some s -> [ "sort=" ^ percent_encode s ]
-  in
-  match params with
-  | [] -> "/api/v1/wiki"
-  | _ -> "/api/v1/wiki?" ^ String.concat "&" params
+let wiki_index_path = Wiki_index_graphql_query.get_path
 
 let wiki_page_path ~page = "/api/v1/wiki/" ^ percent_encode page
 
@@ -1190,48 +1180,6 @@ let optional_nonnegative_count_field json key =
 let optional_nonnegative_count json key =
   Result.map (Option.value ~default:0) (optional_nonnegative_count_field json key)
 
-let decode_wiki_lint_counts json =
-  (* [Wiki_lint.counts] omits zero-count keys; validate every present key is >= 0. *)
-  let* broken_link = optional_nonnegative_count json "broken_link" in
-  let* unsupported_link = optional_nonnegative_count json "unsupported_link" in
-  let* broken_media_embed = optional_nonnegative_count json "broken_media_embed" in
-  let* broken_wiki_embed = optional_nonnegative_count json "broken_wiki_embed" in
-  let* broken_artifact_embed =
-    optional_nonnegative_count json "broken_artifact_embed"
-  in
-  let* invalid_embed = optional_nonnegative_count json "invalid_embed" in
-  let* unsupported_embed = optional_nonnegative_count json "unsupported_embed" in
-  let* orphan = optional_nonnegative_count json "orphan" in
-  let* orphan_unconfirmed =
-    optional_nonnegative_count json "orphan_unconfirmed"
-  in
-  let* missing_sources = optional_nonnegative_count json "missing_sources" in
-  let* hearsay_only = optional_nonnegative_count json "hearsay_only" in
-  let* unreadable_page = optional_nonnegative_count json "unreadable_page" in
-  let* revision_log_gap = optional_nonnegative_count json "revision_log_gap" in
-  let* revision_log_hole = optional_nonnegative_count json "revision_log_hole" in
-  let* duplicate_title_candidates =
-    optional_nonnegative_count json "duplicate_title_candidates"
-  in
-  Ok
-    {
-      broken_link;
-      unsupported_link;
-      broken_media_embed;
-      broken_wiki_embed;
-      broken_artifact_embed;
-      invalid_embed;
-      unsupported_embed;
-      orphan;
-      orphan_unconfirmed;
-      missing_sources;
-      hearsay_only;
-      unreadable_page;
-      revision_log_gap;
-      revision_log_hole;
-      duplicate_title_candidates;
-    }
-
 let decode_wiki_lint_finding json =
   let* kind_str = required_nonblank_string json "kind" in
   let* subject = required_nonblank_string json "subject" in
@@ -1257,106 +1205,6 @@ let decode_wiki_lint_finding json =
       log_revision;
       page_revision;
       missing_revision;
-    }
-
-let decode_wiki_duplicate_candidate json =
-  let* page_a = required_nonblank_string json "page_a" in
-  let* title_a = required_string_field json "title_a" in
-  let* page_b = required_nonblank_string json "page_b" in
-  let* title_b = required_string_field json "title_b" in
-  let* reason = required_nonblank_string json "reason" in
-  Ok { page_a; title_a; page_b; title_b; reason }
-
-let decode_wiki_unreadable_page json =
-  let* file = required_nonblank_string json "file" in
-  let* reason = required_string_field json "reason" in
-  Ok { file; reason }
-
-let decode_wiki_page_summary json =
-  let* slug = required_nonblank_string json "slug" in
-  let* file = required_nonblank_string json "file" in
-  let* title = required_nonblank_string json "title" in
-  let* summary = required_string_field json "summary" in
-  let* source = decode_enum ~field:"source" wiki_source_of_string json in
-  let* author = required_nonblank_string json "author" in
-  let* created = required_nonblank_string json "created" in
-  let* updated = required_nonblank_string json "updated" in
-  let* revision = required_nonnegative_int_field json "revision" in
-  let* tags = required_string_list json "tags" in
-  let* backlink_count = required_nonnegative_int_field json "backlink_count" in
-  let* outgoing_link_count =
-    required_nonnegative_int_field json "outgoing_link_count"
-  in
-  let* sources_count = required_nonnegative_int_field json "sources_count" in
-  let* hearsay_count = required_nonnegative_int_field json "hearsay_count" in
-  let* sha256 = required_nonblank_string json "sha256" in
-  Ok
-    {
-      slug;
-      file;
-      title;
-      summary;
-      source;
-      author;
-      created;
-      updated;
-      revision;
-      tags;
-      backlink_count;
-      outgoing_link_count;
-      sources_count;
-      hearsay_count;
-      sha256;
-    }
-
-let decode_wiki_index json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* pages_total = required_nonnegative_int_field body "pages_total" in
-  let* pages_readable = required_nonnegative_int_field body "pages_readable" in
-  let* pages_unreadable =
-    required_nonnegative_int_field body "pages_unreadable"
-  in
-  let* page_items = required_list_field body "pages" in
-  let* pages = decode_list "pages" decode_wiki_page_summary page_items in
-  let* unreadable_items = optional_list_field body "unreadable_pages" in
-  let* unreadable_pages =
-    decode_list "unreadable_pages" decode_wiki_unreadable_page unreadable_items
-  in
-  let* lint_obj = required_object_field body "lint" in
-  let* total_findings =
-    required_nonnegative_int_field lint_obj "total_findings"
-  in
-  let* counts_obj = required_object_field lint_obj "counts" in
-  let* counts = decode_wiki_lint_counts counts_obj in
-  let* log_hole_suppressed =
-    required_bool_field lint_obj "log_hole_suppressed"
-  in
-  let* orphans = optional_string_list lint_obj "orphans" in
-  let* dup_items = optional_list_field lint_obj "duplicate_title_candidates" in
-  let* duplicate_title_candidates =
-    decode_list "duplicate_title_candidates" decode_wiki_duplicate_candidate
-      dup_items
-  in
-  let* finding_items = required_list_field lint_obj "findings" in
-  let* findings =
-    decode_list "findings" decode_wiki_lint_finding finding_items
-  in
-  Ok
-    {
-      pages_total;
-      pages_readable;
-      pages_unreadable;
-      pages;
-      unreadable_pages;
-      lint =
-        {
-          total_findings;
-          counts;
-          log_hole_suppressed;
-          orphans;
-          duplicate_title_candidates;
-          findings;
-        };
     }
 
 let decode_wiki_frontmatter json =
@@ -1795,6 +1643,187 @@ let decode_wiki_lint json =
       log_hole_suppressed = lint.log_hole_suppressed;
       log_unknown_action;
       log_unreadable_line;
+    }
+
+let lint_kind_of_index_kind = function
+  | Wiki_index_graphql_t.Kind_broken_link -> Wiki_lint_graphql_t.Kind_broken_link
+  | Wiki_index_graphql_t.Kind_unsupported_link ->
+      Wiki_lint_graphql_t.Kind_unsupported_link
+  | Wiki_index_graphql_t.Kind_broken_media_embed ->
+      Wiki_lint_graphql_t.Kind_broken_media_embed
+  | Wiki_index_graphql_t.Kind_broken_wiki_embed ->
+      Wiki_lint_graphql_t.Kind_broken_wiki_embed
+  | Wiki_index_graphql_t.Kind_broken_artifact_embed ->
+      Wiki_lint_graphql_t.Kind_broken_artifact_embed
+  | Wiki_index_graphql_t.Kind_invalid_embed ->
+      Wiki_lint_graphql_t.Kind_invalid_embed
+  | Wiki_index_graphql_t.Kind_unsupported_embed ->
+      Wiki_lint_graphql_t.Kind_unsupported_embed
+  | Wiki_index_graphql_t.Kind_orphan -> Wiki_lint_graphql_t.Kind_orphan
+  | Wiki_index_graphql_t.Kind_orphan_unconfirmed ->
+      Wiki_lint_graphql_t.Kind_orphan_unconfirmed
+  | Wiki_index_graphql_t.Kind_missing_sources ->
+      Wiki_lint_graphql_t.Kind_missing_sources
+  | Wiki_index_graphql_t.Kind_hearsay_only ->
+      Wiki_lint_graphql_t.Kind_hearsay_only
+  | Wiki_index_graphql_t.Kind_unreadable_page ->
+      Wiki_lint_graphql_t.Kind_unreadable_page
+  | Wiki_index_graphql_t.Kind_revision_log_gap ->
+      Wiki_lint_graphql_t.Kind_revision_log_gap
+  | Wiki_index_graphql_t.Kind_revision_log_hole ->
+      Wiki_lint_graphql_t.Kind_revision_log_hole
+
+(* The index read declares its own copy of the lint types (the generator reads
+   one ATD file per read), so its rows go through the lint decoders above. *)
+let decode_wiki_index_count_list ~duplicates
+    (rows : Wiki_index_graphql_t.count list) =
+  decode_wiki_lint_count_list ~duplicates
+    (List.map
+       (fun (r : Wiki_index_graphql_t.count) ->
+         {
+           Wiki_lint_graphql_t.kind = lint_kind_of_index_kind r.kind;
+           count = r.count;
+         })
+       rows)
+
+let decode_wiki_index_finding_row (r : Wiki_index_graphql_t.finding) =
+  decode_wiki_lint_finding_row
+    {
+      Wiki_lint_graphql_t.kind = lint_kind_of_index_kind r.kind;
+      subject = r.subject;
+      page = r.page;
+      file = r.file;
+      line = r.line;
+      target = r.target;
+      form = r.form;
+      reason = r.reason;
+      log_revision = r.log_revision;
+      page_revision = r.page_revision;
+      missing_revision = r.missing_revision;
+    }
+
+let decode_wiki_index_duplicate_row (r : Wiki_index_graphql_t.duplicate) =
+  decode_wiki_lint_duplicate_row
+    {
+      Wiki_lint_graphql_t.page_a = r.page_a;
+      title_a = r.title_a;
+      page_b = r.page_b;
+      title_b = r.title_b;
+      reason = r.reason;
+    }
+
+let decode_wiki_index_page (row : Wiki_index_graphql_t.page) =
+  let nonblank field value =
+    match String.trim value with
+    | "" ->
+        Error (Printf.sprintf "wikiIndex.pages[].%s must not be blank" field)
+    | trimmed -> Ok trimmed
+  in
+  let nonnegative field n =
+    if n < 0 then
+      Error (Printf.sprintf "wikiIndex.pages[].%s must not be negative" field)
+    else Ok n
+  in
+  let* slug = nonblank "slug" row.slug in
+  let* file = nonblank "file" row.file in
+  let* title = nonblank "title" row.title in
+  let source =
+    match row.source with
+    | Wiki_index_graphql_t.Source_direct_experience -> Source_direct_experience
+    | Wiki_index_graphql_t.Source_research -> Source_research
+    | Wiki_index_graphql_t.Source_experiment -> Source_experiment
+    | Wiki_index_graphql_t.Source_observation -> Source_observation
+  in
+  let* author = nonblank "author" row.author in
+  let* created = nonblank "created" row.created in
+  let* updated = nonblank "updated" row.updated in
+  let* revision = nonnegative "revision" row.revision in
+  let* backlink_count = nonnegative "backlinkCount" row.backlink_count in
+  let* outgoing_link_count =
+    nonnegative "outgoingLinkCount" row.outgoing_link_count
+  in
+  let* sources_count = nonnegative "sourcesCount" row.sources_count in
+  let* hearsay_count = nonnegative "hearsayCount" row.hearsay_count in
+  let* sha256 = nonblank "sha256" row.sha256 in
+  Ok
+    {
+      slug;
+      file;
+      title;
+      summary = row.summary;
+      source;
+      author;
+      created;
+      updated;
+      revision;
+      tags = row.tags;
+      backlink_count;
+      outgoing_link_count;
+      sources_count;
+      hearsay_count;
+      sha256;
+    }
+
+let decode_wiki_index_unreadable_row (row : Wiki_index_graphql_t.unreadable_page)
+    =
+  match String.trim row.file with
+  | "" -> Error "wikiIndex.unreadablePages[].file must not be blank"
+  | file -> Ok { file; reason = row.reason }
+
+let decode_wiki_index json =
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Wiki_index_graphql_t.query_root) =
+    try
+      Ok
+        (Wiki_index_graphql_j.query_root_of_string (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("wikiIndex GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg -> Error ("wikiIndex GraphQL JSON error: " ^ msg)
+  in
+  let index = root.Wiki_index_graphql_t.wiki_index in
+  let nonnegative what n =
+    if n < 0 then Error (Printf.sprintf "wikiIndex.%s must not be negative" what)
+    else Ok n
+  in
+  let* pages_total = nonnegative "pagesTotal" index.pages_total in
+  let* pages_readable = nonnegative "pagesReadable" index.pages_readable in
+  let* pages_unreadable = nonnegative "pagesUnreadable" index.pages_unreadable in
+  let* pages = decode_list "pages" decode_wiki_index_page index.pages in
+  let* unreadable_pages =
+    decode_list "unreadablePages" decode_wiki_index_unreadable_row
+      index.unreadable_pages
+  in
+  let lint = index.lint in
+  let* total_findings = nonnegative "lint.totalFindings" lint.total_findings in
+  let* duplicate_title_candidates =
+    decode_list "duplicateTitleCandidates" decode_wiki_index_duplicate_row
+      lint.duplicate_title_candidates
+  in
+  let* counts =
+    decode_wiki_index_count_list
+      ~duplicates:(List.length duplicate_title_candidates)
+      lint.counts
+  in
+  let* findings =
+    decode_list "findings" decode_wiki_index_finding_row lint.findings
+  in
+  Ok
+    {
+      pages_total;
+      pages_readable;
+      pages_unreadable;
+      pages;
+      unreadable_pages;
+      lint =
+        {
+          total_findings;
+          counts;
+          log_hole_suppressed = lint.log_hole_suppressed;
+          orphans = lint.orphans;
+          duplicate_title_candidates;
+          findings;
+        };
     }
 
 let encode_wiki_put_request req =

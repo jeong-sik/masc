@@ -63,11 +63,7 @@ type get_request =
     }
   | Get_board_hearths
   | Get_board_thread of { post_id : string; comment_limit : int option }
-  | Get_wiki_index of {
-      tag : string option;
-      source : string option;
-      sort : string option;
-    }
+  | Get_wiki_index
   | Get_wiki_page of { page : string }
   | Get_wiki_log of { limit : int }
   | Get_wiki_search of { query : string; limit : int }

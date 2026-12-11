@@ -1340,7 +1340,7 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_board_feed _
   | Cmd.Get_board_hearths
   | Cmd.Get_board_thread _
-  | Cmd.Get_wiki_index _
+  | Cmd.Get_wiki_index
   | Cmd.Get_wiki_page _
   | Cmd.Get_wiki_log _
   | Cmd.Get_wiki_search _
@@ -1813,7 +1813,7 @@ let rec execute_get t ~epoch req =
             in
             Msg.Http_reply
               { epoch; reply = Msg.Reply_board_thread { post_id; result } }
-        | Cmd.Get_wiki_index _ ->
+        | Cmd.Get_wiki_index ->
             let reply =
               Msg.Reply_wiki_index
                 (fetch_and_decode_get t ~path

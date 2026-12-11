@@ -80,6 +80,12 @@ val trigger_fact_of_string : string -> trigger_fact option
     a verdict's producer, so a verdict reads back with [producer = None]. Any
     other string is [None]. *)
 
+type cable_visit = { patch_id : string; cable_id : string; recipient : string }
+type causal_root = { root_event_id : string; revision_digest : string; visits : cable_visit list }
+(** The committed upstream occurrence and revision. A visit names a cable and
+    an actual Keeper reached by an active wake. A carried receipt has no
+    active visit of its own. Distinct input paths may share the same root. *)
+
 type trigger_envelope = {
   event_id : string;
   source : Patchbay_first_class.module_addr;
@@ -87,6 +93,9 @@ type trigger_envelope = {
   fact : trigger_fact;
   refs : Patchbay_first_class.payload_ref list;
   actor : string option;
+  causes : causal_root list;
+  (** Inputs actually admitted to the producing turn. An empty list means no
+      upstream cause was observed. Business payload references stay separate. *)
 }
 
 type gate_condition =

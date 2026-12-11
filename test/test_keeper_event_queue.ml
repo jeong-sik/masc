@@ -847,7 +847,7 @@ let () =
   (* Scheduled wake is a non-board stimulus whose enclosing occurrence id and
      payload both survive restart replay. *)
   let scheduled_wake =
-    { occurrence_id = "schedule-occurrence:test"
+    { patchbay = None; occurrence_id = "schedule-occurrence:test"
     ; schedule_instance_id = "instance-sched-1"
     ; schedule_id = "sched-1"
     ; due_at = 200.0

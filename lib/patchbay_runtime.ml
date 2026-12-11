@@ -755,6 +755,7 @@ let persist_carry_receipt ~config_root ~now ~keeper_name
                   `Assoc
                     [ ("cable_id", `String cable_id)
                     ; ("cables", Patchbay_engine.wake_cables_to_yojson receipt)
+                    ; ("causes", Patchbay_engine.causal_roots_to_yojson (Patchbay_engine.admitted_causes ~keeper_name ~active:false receipt))
                     ; ("event_id", `String envelope.event_id)
                     ; ( "source"
                       , `String
@@ -839,7 +840,58 @@ let equal_carry_key a b =
 
 (* What the patchbay saw of one Keeper turn's start: the turn's ref and the
    receipts its first request names, none when nothing was pending. *)
-type started_turn = { turn : Ids.Turn_ref.t; carried : carry_key list }
+type started_turn = {
+  turn : Ids.Turn_ref.t;
+  carried : carry_key list;
+  admitted : Patchbay_signal.causal_root list;
+  committed : Patchbay_signal.causal_root list Atomic.t;
+}
+
+type turn_scope = { name : string; current : started_turn option Atomic.t }
+let turn_scope_key : turn_scope Eio.Fiber.key = Eio.Fiber.create_key ()
+
+let with_turn_causality ~keeper_name f =
+  let scope = { name = keeper_name; current = Atomic.make None } in
+  Eio.Fiber.with_binding turn_scope_key scope (fun () ->
+    Fun.protect ~finally:(fun () -> Atomic.set scope.current None) f)
+
+let scope_for keeper_name =
+  match (try Eio.Fiber.get turn_scope_key with Effect.Unhandled _ -> None) with
+  | Some scope when String.equal scope.name keeper_name -> Some scope
+  | Some _ | None -> None
+
+let started_by_active_cable started = started.admitted <> []
+
+let record_turn_progress started ~event_id ~revision_digest =
+  let root = { Patchbay_signal.root_event_id = event_id; revision_digest; visits = [] } in
+  let rec add () =
+    let prev = Atomic.get started.committed in
+    if not (List.mem root prev)
+       && not (Atomic.compare_and_set started.committed prev (root :: prev))
+    then add () in
+  add ()
+
+let record_committed_progress ~keeper_name ~event_id ~revision_digest =
+  Option.iter (fun started -> record_turn_progress started ~event_id ~revision_digest)
+    (Option.bind (scope_for keeper_name) (fun scope -> Atomic.get scope.current))
+
+let turn_roots started =
+  match Atomic.get started.committed with
+  | [] -> started.admitted
+  | outputs -> List.sort_uniq Stdlib.compare outputs
+
+let actor_roots actor =
+  match Option.bind actor scope_for with
+  | Some scope -> Option.fold ~none:[] ~some:turn_roots (Atomic.get scope.current)
+  | None -> []
+
+let admitted_schedule_roots ~keeper_name (selection : Keeper_event_queue_state.pending_selection) =
+  let source = selection.source in
+  match Keeper_event_queue.scheduled_wake source with
+  | Some { patchbay = Some receipt; occurrence_id; _ }
+      when String.equal source.post_id occurrence_id ->
+      Patchbay_engine.admitted_causes ~keeper_name ~active:true receipt
+  | Some _ | None -> []
 
 let carry_entry_key entry =
   match
@@ -905,7 +957,7 @@ let pending_carry ~(config : Workspace.config) ~keeper_name =
 
 let carry_block_heading = "--- Since your last turn ---"
 
-let on_keeper_turn_started ~(config : Workspace.config) ~keeper_name ~turn =
+let on_keeper_turn_started_with_sources ~(config : Workspace.config) ~keeper_name ~turn selections =
   let lines =
     Cancel_safe.protect
       ~on_exn:(fun exn ->
@@ -914,12 +966,17 @@ let on_keeper_turn_started ~(config : Workspace.config) ~keeper_name ~turn =
         [])
       (fun () -> pending_carry ~config ~keeper_name)
   in
-  match lines with
-  | [] -> ({ turn; carried = [] }, None)
-  | _ :: _ ->
-      ( { turn; carried = List.map fst lines },
-        Some
-          (String.concat "\n" (carry_block_heading :: List.map snd lines)) )
+  let admitted = selections |> List.concat_map (admitted_schedule_roots ~keeper_name)
+      |> List.sort_uniq Stdlib.compare in
+  let started = { turn; carried = List.map fst lines; admitted; committed = Atomic.make [] } in
+  Option.iter (fun scope -> Atomic.set scope.current (Some started)) (scope_for keeper_name);
+  let block = match lines with
+    | [] -> None
+    | _ :: _ -> Some (String.concat "\n" (carry_block_heading :: List.map snd lines)) in
+  started, block
+
+let on_keeper_turn_started ~config ~keeper_name ~turn =
+  on_keeper_turn_started_with_sources ~config ~keeper_name ~turn []
 
 (* Only a turn that did its work consumes what it carried. A rested, deferred
    or failed turn, and a turn with no outcome, hand the receipts to the next
@@ -1355,7 +1412,7 @@ let group_all_members_idle ~base_path ~config_root ~group_id =
              | Patchbay_engine.Member_busy -> false)
            r.members
 
-let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
+let on_keeper_idle ~(config : Workspace.config) ?now ?(causes = []) ~keeper_name () : unit =
   let now = match now with Some t -> t | None -> Time_compat.now () in
   let base_path = config.base_path in
   let config_root = config_root_of config in
@@ -1405,7 +1462,7 @@ let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
                          group_id = group.id;
                        })
                 in
-                emit_best_effort ~label:"group_all_idle" ~config ~now envelope
+                emit_best_effort ~label:"group_all_idle" ~config ~now { envelope with causes }
           | Ok (Some deliveries, _) ->
               (match offer_deliveries ~config ~config_root ~emit:(emit_for_addon_host ~config) deliveries with
                | Ok () -> broadcast_patchbay_updated ~effect_count:1
@@ -1471,6 +1528,10 @@ let observe_task_transition config
         if String.equal (String.trim agent_name) "" then None
         else Some agent_name
       in
+      (match action, actor with
+       | (Masc_domain.Submit_for_verification | Done_action), Some keeper_name ->
+           record_committed_progress ~keeper_name ~event_id ~revision_digest
+       | (Claim | Start | Cancel | Release), _ | (Submit_for_verification | Done_action), None -> ());
       Patchbay_producer.Task_moved
         {
           event_id;
@@ -1686,6 +1747,7 @@ let observe_tool_dispatch outcome result =
               Patchbay_producer.Tool_settled
                 { event_id; tool_name; outcome; actor }
               |> Patchbay_producer.envelope
+              |> (fun envelope -> { envelope with Patchbay_signal.causes = actor_roots actor })
               |> dispatch_tool_envelope ~config))
 
 let rec chain_atomic_hook cell wrap =
@@ -1809,13 +1871,15 @@ let on_keeper_turn_finished ~(config : Workspace.config) ~keeper_name ~started
                   then passed no ref and gets a minted id. *)
                let event_id =
                  match started with
-                 | Some { turn; carried = _ } -> Ids.Turn_ref.to_string turn
+                 | Some { turn; _ } -> Ids.Turn_ref.to_string turn
                  | None -> next_event_id ~prefix:"turn"
                in
                Patchbay_producer.Keeper_turn_closed { event_id; keeper_name }
                |> Patchbay_producer.envelope
+               |> (fun envelope -> { envelope with Patchbay_signal.causes = Option.fold ~none:[] ~some:turn_roots started })
                |> emit_best_effort ~label:"turn_closed" ~config:active;
-               try on_keeper_idle ~config:active ~keeper_name () with
+               let causes = Option.fold ~none:[] ~some:turn_roots started in
+               try on_keeper_idle ~config:active ~keeper_name ~causes () with
                | Eio.Cancel.Cancelled _ as exn -> raise exn
                | exn ->
                    Log.Keeper.warn
@@ -1829,7 +1893,7 @@ let on_keeper_turn_finished ~(config : Workspace.config) ~keeper_name ~started
      off by cancellation leaves them pending, as a restart does. *)
   match started with
   | None -> ()
-  | Some { carried; turn = _ } -> (
+  | Some { carried; _ } -> (
       match
         Cancel_safe.protect
           ~on_exn:(fun exn -> Error (Printexc.to_string exn))

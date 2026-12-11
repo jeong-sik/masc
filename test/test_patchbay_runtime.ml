@@ -163,7 +163,7 @@ let test_emit_trigger_wake_modes_and_persistence () =
      exclude_actor = false\n";
   let now = 1_700_000_050.0 in
   let env : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "ev-wake-1";
       source = Patchbay_first_class.Mod_tasks;
       subject_key = "task-42";
@@ -354,7 +354,7 @@ let task_carry_cable =
     ~to_:"keeper:gamma.in.inbox"
 
 let task_submitted ~event_id ~task_id : Patchbay_signal.trigger_envelope =
-  {
+  { causes = [];
     event_id;
     source = Patchbay_first_class.Mod_tasks;
     subject_key = task_id;
@@ -1086,7 +1086,7 @@ let test_corrupt_state_refused_without_overwrite () =
   let corrupt = "{corrupt-patchbay-state" in
   write_raw state_path corrupt;
   let env : Patchbay_signal.trigger_envelope =
-    {
+    { causes = [];
       event_id = "ev-corrupt";
       source = Patchbay_first_class.Mod_tasks;
       subject_key = "task-1";
@@ -1142,7 +1142,7 @@ let test_concurrent_emit_trigger_fibers () =
     List.init 4 (fun i () ->
         let task_id = Printf.sprintf "task-conc-%d" i in
         let env : Patchbay_signal.trigger_envelope =
-          {
+          { causes = [];
             event_id = Printf.sprintf "ev-conc-%d" i;
             source = Patchbay_first_class.Mod_tasks;
             subject_key = task_id;
@@ -1623,7 +1623,7 @@ let observed_dataset_frames ~id f =
       List.rev !heard)
 
 let task_submitted_envelope ~event_id : Patchbay_signal.trigger_envelope =
-  {
+  { causes = [];
     event_id;
     source = Patchbay_first_class.Mod_tasks;
     subject_key = "task-7";

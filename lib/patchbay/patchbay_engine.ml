@@ -43,6 +43,23 @@ let cable_of_wake (wake : keeper_wake) =
 let receipt_of_wake (wake : keeper_wake) =
   { primary = cable_of_wake wake; also_via = wake.also_via; event = wake.envelope }
 
+let roots_of_event (event : Patchbay_signal.trigger_envelope) =
+  match event.causes with
+  | _ :: _ as roots -> roots
+  | [] ->
+      [ { Patchbay_signal.root_event_id = event.event_id;
+          revision_digest = Patchbay_signal.envelope_revision_digest event; visits = [] } ]
+
+let admitted_causes ~keeper_name ~active (receipt : wake_receipt) =
+  let roots = roots_of_event receipt.event in
+  if not active then roots else
+    let visits = List.map (fun cable ->
+        { Patchbay_signal.patch_id = cable.ref_patch_id;
+          cable_id = cable.ref_cable_id; recipient = keeper_name })
+        (receipt.primary :: receipt.also_via) in
+    List.map (fun (root : Patchbay_signal.causal_root) ->
+        { root with visits = List.sort_uniq Stdlib.compare (root.visits @ visits) }) roots
+
 type dispatched_effect =
   | Wake_keeper of keeper_wake
   | Enqueued_group_inbox of group_inbox_item
@@ -425,11 +442,10 @@ let merge_wake_effects (effects : dispatched_effect list) =
                   else (previous, next)
                 in
                 let envelope =
-                  if primary.envelope.refs == other.envelope.refs then
-                    primary.envelope
-                  else
-                    { primary.envelope with
-                      refs = dedup_refs (primary.envelope.refs @ other.envelope.refs) }
+                  { primary.envelope with
+                    refs = dedup_refs (primary.envelope.refs @ other.envelope.refs);
+                    causes = List.sort_uniq Stdlib.compare
+                      (primary.envelope.causes @ other.envelope.causes) }
                 in
                 { primary with
                   envelope;
@@ -794,7 +810,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
     let _ = cable in
     let _seq, st1 = alloc_seq st in
     let stalled_env : Patchbay_signal.trigger_envelope =
-      {
+      { causes = roots_of_event env;
         (* One stall per (patch, subject, revision): several cables stalling
            on the same envelope derive the same event, so wake merging keys
            them as one wake instead of one per cable. *)
@@ -1176,7 +1192,8 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                       in
                       let seq, st1 = alloc_seq cleared in
                       let derived : Patchbay_signal.trigger_envelope =
-                        {
+                        { causes = updated |> List.concat_map (fun (_, arrival) -> roots_of_event arrival)
+                                   |> List.sort_uniq Stdlib.compare;
                           event_id =
                             Printf.sprintf "barrier-%s-%s-%d" patch.id
                               (Patchbay_first_class.slug_to_string uid)
@@ -1432,7 +1449,7 @@ let evaluate_turn_feedback ~actor ~group_id_opt ~patch_id ~cable_id ~subject_key
         | None -> Patchbay_first_class.Mod_keeper actor
       in
       let stalled : Patchbay_signal.trigger_envelope =
-        {
+        { causes = [];
           event_id = Printf.sprintf "stalled-%s-%s-%d" patch_id cable_id seq;
           source;
           subject_key;
@@ -1771,10 +1788,39 @@ let trigger_fact_of_yojson ~ctx j =
   | other ->
       Error (Printf.sprintf "%s.kind: unknown trigger_fact '%s'" ctx other)
 
+let causal_roots_to_yojson roots =
+  let visit (v : Patchbay_signal.cable_visit) =
+    `Assoc [ "patch_id", `String v.patch_id; "cable_id", `String v.cable_id;
+             "recipient", `String v.recipient ] in
+  `List (List.map (fun (root : Patchbay_signal.causal_root) ->
+    `Assoc [ "root_event_id", `String root.root_event_id;
+             "revision_digest", `String root.revision_digest;
+             "visits", `List (List.map visit root.visits) ]) roots)
+
+let causal_roots_of_yojson json =
+  let ctx = "causal roots" in
+  let* items = expect_json_list ~ctx json in
+  map_result_indexed (fun i row ->
+      let ctx = Printf.sprintf "causal roots[%d]" i in
+      let* fields = expect_json_assoc ~ctx row in
+      let* () = check_allowed_fields ~ctx ~allowed:[ "root_event_id"; "revision_digest"; "visits" ] fields in
+      let* root_event_id = require_non_blank_string ~ctx fields "root_event_id" in
+      let* revision_digest = require_non_blank_string ~ctx fields "revision_digest" in
+      let* visits = require_list ~ctx fields "visits" in
+      let+ visits = map_result_indexed (fun j visit ->
+          let ctx = Printf.sprintf "%s.visits[%d]" ctx j in
+          let* fields = expect_json_assoc ~ctx visit in
+          let* () = check_allowed_fields ~ctx ~allowed:[ "patch_id"; "cable_id"; "recipient" ] fields in
+          let* patch_id = require_patch_id ~ctx fields "patch_id" in
+          let* cable_id = require_non_blank_string ~ctx fields "cable_id" in
+          let+ recipient = require_non_blank_string ~ctx fields "recipient" in
+          { Patchbay_signal.patch_id; cable_id; recipient }) visits in
+      { Patchbay_signal.root_event_id; revision_digest; visits }) items
+
 let envelope_to_yojson (env : Patchbay_signal.trigger_envelope) : Yojson.Safe.t
     =
   `Assoc
-    [
+    ([
       ("event_id", `String env.event_id);
       ("source", module_addr_to_yojson env.source);
       ("subject_key", `String env.subject_key);
@@ -1784,13 +1830,13 @@ let envelope_to_yojson (env : Patchbay_signal.trigger_envelope) : Yojson.Safe.t
         match env.actor with
         | None -> `Null
         | Some a -> `String a );
-    ]
+    ] @ (match env.causes with [] -> [] | roots -> [ "causes", causal_roots_to_yojson roots ]))
 
 let envelope_of_yojson ~ctx j =
   let* fields = expect_json_assoc ~ctx j in
   let* () =
     check_allowed_fields ~ctx
-      ~allowed:[ "event_id"; "source"; "subject_key"; "fact"; "refs"; "actor" ]
+      ~allowed:[ "event_id"; "source"; "subject_key"; "fact"; "refs"; "actor"; "causes" ]
       fields
   in
   let* event_id = require_non_blank_string ~ctx fields "event_id" in
@@ -1806,8 +1852,10 @@ let envelope_of_yojson ~ctx j =
         payload_ref_of_yojson ~ctx:(Printf.sprintf "%s.refs[%d]" ctx i) rj)
       ref_items
   in
+  let* causes = match List.assoc_opt "causes" fields with
+    | None -> Ok [] | Some raw -> causal_roots_of_yojson raw in
   let+ actor = require_non_blank_string_opt ~ctx fields "actor" in
-  { Patchbay_signal.event_id; source; subject_key; fact; refs; actor }
+  { Patchbay_signal.event_id; source; subject_key; fact; refs; actor; causes }
 
 let cable_ref_to_yojson cable =
   `Assoc [ "patch_id", `String cable.ref_patch_id; "cable_id", `String cable.ref_cable_id ]

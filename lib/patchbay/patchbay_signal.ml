@@ -157,6 +157,9 @@ let trigger_fact_of_string raw =
   | "quorum_settled", None -> Some Quorum_settled
   | _, (None | Some _) -> None
 
+type cable_visit = { patch_id : string; cable_id : string; recipient : string }
+type causal_root = { root_event_id : string; revision_digest : string; visits : cable_visit list }
+
 type trigger_envelope = {
   event_id : string;
   source : FC.module_addr;
@@ -164,6 +167,7 @@ type trigger_envelope = {
   fact : trigger_fact;
   refs : FC.payload_ref list;
   actor : string option;
+  causes : causal_root list;
 }
 
 type gate_condition =

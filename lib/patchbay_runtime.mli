@@ -167,6 +167,21 @@ type started_turn
     pending. Only that turn holds it, so a restart drops it and the receipts
     stay pending (stages RFC §7.7). *)
 
+val with_turn_causality : keeper_name:string -> (unit -> 'a) -> 'a
+(** Bind the concrete invocation across prompt construction and tool dispatch. *)
+
+val started_by_active_cable : started_turn -> bool
+val record_turn_progress : started_turn -> event_id:string -> revision_digest:string -> unit
+
+val record_committed_progress :
+  keeper_name:string -> event_id:string -> revision_digest:string -> unit
+(** Record an attributable committed output in the invocation that produced it. *)
+
+val on_keeper_turn_started_with_sources :
+  config:Workspace.config -> keeper_name:string -> turn:Ids.Turn_ref.t ->
+  Keeper_event_queue_state.pending_selection list -> started_turn * string option
+(** Use the exact queue selections the provider dispatch admitted. *)
+
 val on_keeper_turn_started :
   config:Workspace.config ->
   keeper_name:string ->

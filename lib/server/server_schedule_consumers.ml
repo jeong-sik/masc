@@ -686,8 +686,19 @@ let keeper_wake_stimulus_for_occurrence
     |> Option.value ~default:Schedule_supported_kinds.default_keeper_wake_urgency
     |> keeper_queue_urgency_of_schedule_urgency
   in
+  let* patchbay = match request.source, request.requested_by.kind with
+    | Schedule_domain.System_request, Schedule_domain.System ->
+        let* receipt = Schedule_payload_projection.patchbay_wake_receipt request in
+        (match receipt with
+         | Some r when String.equal request.requested_by.id
+             (Patchbay_runtime.wake_requester_id ~patch_id:r.primary.ref_patch_id
+                ~cable_id:r.primary.ref_cable_id) -> Ok receipt
+         | Some _ -> Error "patchbay wake requester differs from its primary cable"
+         | None -> Ok None)
+    | (Operator_request | Automated_request), _
+    | System_request, (Human_operator | Automated_actor) -> Ok None in
   let wake : Keeper_event_queue.scheduled_wake =
-    { occurrence_id
+    { patchbay; occurrence_id
     ; schedule_instance_id = request.schedule_instance_id
     ; schedule_id = request.schedule_id
     ; due_at

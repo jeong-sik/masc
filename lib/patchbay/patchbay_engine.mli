@@ -57,6 +57,13 @@ type keeper_wake = {
 
 val receipt_of_wake : keeper_wake -> wake_receipt
 
+val roots_of_event : Patchbay_signal.trigger_envelope -> Patchbay_signal.causal_root list
+val causal_roots_to_yojson : Patchbay_signal.causal_root list -> Yojson.Safe.t
+val causal_roots_of_yojson : Yojson.Safe.t -> (Patchbay_signal.causal_root list, string) result
+val admitted_causes : keeper_name:string -> active:bool -> wake_receipt -> Patchbay_signal.causal_root list
+(** Snapshot the upstream event(s) at admission. An active wake records the
+    cables through which the event actually reached this recipient. *)
+
 type dispatched_effect =
   | Wake_keeper of keeper_wake
   | Enqueued_group_inbox of group_inbox_item

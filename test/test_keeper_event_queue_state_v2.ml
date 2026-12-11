@@ -689,7 +689,7 @@ let schedule_stimulus occurrence_id arrived_at : Queue.stimulus =
   ; arrived_at
   ; payload =
       Queue.Schedule_due
-        { occurrence_id
+        { patchbay = None; occurrence_id
         ; schedule_instance_id = "schedule-instance"
         ; schedule_id = "schedule"
         ; due_at = arrived_at
@@ -827,7 +827,7 @@ let test_projected_disposition_ledger_replays_older_operation () =
     ; arrived_at = 1.0
     ; payload =
         Queue.Schedule_due
-          { occurrence_id = "cancelled-source"
+          { patchbay = None; occurrence_id = "cancelled-source"
           ; schedule_instance_id = "large-schedule-instance"
           ; schedule_id = "large-schedule"
           ; due_at = 1.0

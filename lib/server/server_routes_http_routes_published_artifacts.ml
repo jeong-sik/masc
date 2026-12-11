@@ -211,7 +211,8 @@ let read_document ~prefix ~host_detail ~base_path ~allow_private request =
   | Some id, Ok revision ->
     match Eio_unix.run_in_systhread (fun () ->
       Store.read_with_share ~base_path ~id ~revision ~allow_private) with
-    | Error (`Share Store.Share_missing) when not allow_private -> Ok `Private
+    | Error (`Share error) when not allow_private && error = Store.Share_missing ->
+      Ok `Private
     | Error (`Share error) ->
       Error (response_of_pair (share_error_response (share_error_for host_detail error)))
     | Error (`Artifact error) -> Error (artifact_error (error_for host_detail error))

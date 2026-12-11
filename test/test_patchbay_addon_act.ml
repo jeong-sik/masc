@@ -798,10 +798,73 @@ let test_webhook_confirmed_recovery () =
       | Ok _ | Error (Runtime.Request_rejected _ | Runtime.Runtime_failed _) ->
           fail "generic Act accepted or misclassified a forged native delivery ID"))
 
+let with_person_connection ~keeper ~personal_key ~source root f =
+    Masc_test_rbac_fixture.with_fixture ~base_path:root (fun accounts ->
+      Masc_test_rbac_fixture.create_person_keeper accounts ~owner:accounts.worker_user_id
+        ~keeper_id:"webhook-owner" ~engine_name:keeper;
+      install_secret ~keeper root personal_key;
+      install_secret root "different installation fixture key";
+      Fusion_run_registry.register_running (Fusion_run_registry.global ()) ~run_id:source ~keeper
+        ~preset:"default" ~roster:Fusion_types.preset_roster ~topology:Fusion_types.Simple ~started_at:1.;
+      Fun.protect ~finally:(fun () ->
+        Fusion_run_registry.mark_completed (Fusion_run_registry.global ()) ~run_id:source ~outcome:Succeeded) f)
+
+let deliver_committed_goal ~config ~config_root =
+  let actor = Goal_event_row.Person "goal-reviewer" in
+  let committed x = Result.map_error Goal_store.write_error_to_string x |> unwrap in
+  let goal, _, _ = Goal_store.upsert_goal_with_events config ~actor ~title:"Announce outside"
+    ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"measure" () |> committed in
+  Goal_store.flush_pending_events config |> unwrap;
+  let catch_up () = Patchbay_goal_producer.catch_up ~config ()
+    |> Result.map_error Patchbay_goal_producer.error_to_string |> unwrap in
+  ignore (catch_up ());
+  let source = Patchbay_first_class.(module_addr_to_string (Mod_goal (Specific_goal goal.id))) in
+  write (Filename.concat config_root "patches/goal-webhook.toml")
+    (Printf.sprintf {|[patch]
+name="External Goal record"
+enabled=true
+operator_authority=true
+[[cables]]
+id="goal-paused"
+from="%s.out.paused"
+to="addon:desk/composer.in.act:compose"
+|} source);
+  ignore (Goal_store.transact_goal config ~goal_id:goal.id
+    ~effects:(fun _ () -> [Goal_event_row.Phase_changed (Public_action {action=Pause;by=actor})])
+    (fun current -> Ok ({current with phase=Goal_phase.Paused Resume_executing}, ())) |> committed);
+  Goal_store.flush_pending_events config |> unwrap;
+  let row = match Fs_compat.load_file (Goal_store.goal_events_path config)
+                    |> String.split_on_char '\n' |> List.rev with
+    | "" :: line :: _ -> Goal_event_row.ledger_row_of_line line |> unwrap
+    | _ -> fail "missing committed Goal row" in
+  let actions = List.filter_map (function
+    | Patchbay_engine.Trigger_addon_act {cable_id;request_id;envelope;_} when String.equal cable_id "goal-paused" ->
+        Some (request_id,envelope)
+    | Trigger_addon_act _ | Wake_keeper _ | Enqueued_group_inbox _ | Emit_derived_trigger _
+    | Quorum_understaffed _ | Trigger_addon_refresh _ | Trigger_fusion_deliberate _ -> None) (catch_up ()) in
+  match actions with
+  | [request_id,envelope] ->
+      check string "Goal producer used the ledger's committed event ID" row.event_id envelope.event_id;
+      (match envelope.refs with
+       | [pointer] ->
+           check bool "the cable carries a Goal_ref" true
+             (Patchbay_first_class.equal_payload_ref_kind pointer.kind Goal_ref);
+           check string "the original Goal is referenced" goal.id pointer.id;
+           check bool "Goal reference carries a revision" true (String.trim pointer.revision_digest <> "")
+       | [] | _ :: _ :: _ -> fail "the Goal cable lacked its original typed reference");
+      request_id,envelope
+  | _ -> fail "Goal catch-up did not dispatch its exact webhook action"
+
 let test_tls_receiver_commits_before_lane_acceptance () =
   let destination = ref webhook_url in
   let observed = ref [] in
-  let declaration ~enabled = webhook_declaration ~enabled ~destination:!destination () in
+  let keeper = "tls-outbound-person" and personal_key = "isolated TLS person credential" in
+  let source = "tls-webhook-connection-owner" in
+  let sources = Printf.sprintf {|[{kind="fusion_run",source_id="owner",run_id="%s"}]|} source in
+  let declaration ~enabled = webhook_declaration ~enabled ~keeper ~sources ~destination:!destination () in
+  let with_workspace = with_person_connection ~keeper ~personal_key ~source in
+  let receiver_path root delivery_id =
+    Filename.concat root ("tls-receiver-" ^ AC.sha256_hex delivery_id ^ ".json") in
   let with_runtime ~root ~env ~sw run =
     let module Material = Server_tls_material in
     let now = Ptime.of_float_s (Unix.gettimeofday ()) |> Option.get in
@@ -818,7 +881,6 @@ let test_tls_receiver_commits_before_lane_acceptance () =
     let authority = Printf.sprintf "localhost:%d" port in
     destination := "https://" ^ authority ^ "/events";
     write (Filename.concat root ".masc/config/lane-addons/composer.toml") (declaration ~enabled:true);
-    let receiver_path = Filename.concat root "tls-receiver-delivery.json" in
     let handler _peer (gluten : Httpun.Reqd.t Gluten.Reqd.t) =
       let reqd = gluten.reqd in
       let request = Httpun.Reqd.request reqd in
@@ -826,7 +888,7 @@ let test_tls_receiver_commits_before_lane_acceptance () =
       let buffer = Buffer.create 256 in
       let finish () =
         let bytes = Buffer.contents buffer and headers = Httpun.Headers.to_list request.headers in
-        let signature = "sha256=" ^ Digestif.SHA256.(to_hex (hmac_string ~key:fixture_key bytes)) in
+        let signature = "sha256=" ^ Digestif.SHA256.(to_hex (hmac_string ~key:personal_key bytes)) in
         let signed_id = try Some (text "delivery_id" (Yojson.Safe.from_string bytes))
           with Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ -> None in
         let verified = request.meth = `POST && String.equal request.target "/events"
@@ -835,10 +897,11 @@ let test_tls_receiver_commits_before_lane_acceptance () =
           && Option.is_some signed_id && signed_id = header "Idempotency-Key" headers in
         observed := (verified, bytes) :: !observed;
         let status =
-          if not verified then `Unauthorized
-          else match Fs_compat.save_file_atomic_strict_staged receiver_path bytes with
-            | Ok () -> `Accepted
-            | Error _ -> `Internal_server_error in
+          match signed_id with
+          | Some id when verified ->
+              (match Fs_compat.save_file_atomic_strict_staged (receiver_path root id) bytes with
+               | Ok () -> `Accepted | Error _ -> `Internal_server_error)
+          | Some _ | None -> `Unauthorized in
         let headers = Httpun.Headers.of_list ["content-length","0"] in
         Httpun.Reqd.respond_with_string reqd (Httpun.Response.create ~headers status) "" in
       let rec read () = Httpun.Body.Reader.schedule_read reader ~on_eof:finish
@@ -857,30 +920,40 @@ let test_tls_receiver_commits_before_lane_acceptance () =
       (fun () -> Masc_test_deps.with_process_env "SSL_CERT_FILE" (Some cert_path) (fun () ->
          Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
            Patchbay_webhook_outbound.For_testing.with_resolver resolve run))) in
-  with_webhook ~with_runtime ~declaration (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+  with_webhook ~with_runtime ~declaration ~with_workspace (fun ~clock ~config ~config_root ~worker ~declare:_ ->
     let instance_id = Option.get (live_instance config) in
-    let envelope = submitted ~task:"task-through-tls" ~revision:"network-revision" in
-    let request_id = fire config envelope in
-    await clock (fun () -> match ledger config request_id with
-      | Confirmed | Aborted -> true | Open | Missing -> false);
-    let receipt = Option.get (retained config ~instance_id ~request_id) in
-    check closed (Option.value ~default:"TLS receiver acknowledgement" receipt.detail) Confirmed (ledger config request_id);
-    let receiver_path = Filename.concat config.Workspace.base_path "tls-receiver-delivery.json" in
-    let bytes = In_channel.with_open_bin receiver_path In_channel.input_all in
-    check bool "receiver verified and committed exactly the original bytes" true (!observed = [true,bytes]);
-    let body = Yojson.Safe.from_string bytes in
-    let payload = member "payload" body in
-    check string "same engine ID on disk at the receiver" request_id (text "delivery_id" body);
-    check string "same source occurrence on disk at the receiver" envelope.event_id (text "source_event_id" payload);
-    check bool "same complete public refs and revisions" true
-      (Yojson.Safe.equal (Yojson.Safe.sort (member "refs" payload))
-        (Yojson.Safe.sort (`List (List.map Patchbay_addon_chain.payload_ref_to_yojson envelope.refs))));
-    check int "Lane retained the real peer's HTTP response" 202
-      (Option.get receipt.result |> member "http_status" |> Yojson.Safe.Util.to_int);
+    let subject = Lane_webhook_binding.keeper_subject keeper
+      |> Result.map_error Lane_webhook_binding.error_to_string |> unwrap in
+    let check_received request_id (envelope : Patchbay_signal.trigger_envelope) =
+      await clock (fun () -> match ledger config request_id with
+        | Confirmed | Aborted -> true | Open | Missing -> false);
+      let receipt = Option.get (retained config ~instance_id ~request_id) in
+      check closed (Option.value ~default:"TLS receiver acknowledgement" receipt.detail) Confirmed (ledger config request_id);
+      let bytes = In_channel.with_open_bin (receiver_path config.Workspace.base_path request_id) In_channel.input_all in
+      check bool "receiver verified and committed the signed bytes" true (List.mem (true,bytes) !observed);
+      let body = Yojson.Safe.from_string bytes in
+      let payload = member "payload" body in
+      check string "same engine ID on disk at the receiver" request_id (text "delivery_id" body);
+      check string "same source occurrence on disk at the receiver" envelope.event_id (text "source_event_id" payload);
+      check bool "same complete public refs and revisions" true
+        (Yojson.Safe.equal (Yojson.Safe.sort (member "refs" payload))
+          (Yojson.Safe.sort (`List (List.map Patchbay_addon_chain.payload_ref_to_yojson envelope.refs))));
+      check string "the receiving side saw the authenticated owner of this personal connection" subject
+        (payload |> member "connection" |> text "principal_fingerprint");
+      check int "Lane retained the real peer's HTTP response" 202
+        (Option.get receipt.result |> member "http_status" |> Yojson.Safe.Util.to_int) in
+    let task = submitted ~task:"task-through-tls" ~revision:"network-revision" in
+    let task_delivery_id = fire config task in
+    check_received task_delivery_id task;
+    let goal_delivery_id,goal = deliver_committed_goal ~config ~config_root in
+    check_received goal_delivery_id goal;
+    check bool "distinct cable requests have distinct retained identities" true
+      (not (String.equal task_delivery_id goal_delivery_id));
     Patchbay_runtime.recover_addon_acts ~config;
-    check int "recovery did not hit the receiver twice" 1 (List.length !observed);
+    check int "one actual POST per committed Task or Goal" 2 (List.length !observed);
     check int "the package did not send anything" 0 (List.length !(worker.calls));
-    check delivery "confirmed POST reached the downstream cable" completion (told_reader ~config_root))
+    check delivery "each confirmed POST reached the downstream cable" (completion @ completion)
+      (told_reader ~config_root))
 
 let test_plugin_export_without_action_tool () =
   let manifest = {|id="export-only"
@@ -981,16 +1054,7 @@ let test_person_keeper_uses_only_its_bound_connection () =
   let source = "fixture-webhook-owner-run" in
   let sources = Printf.sprintf {|[{kind="fusion_run",source_id="owner",run_id="%s"}]|} source in
   let declaration ~enabled = webhook_declaration ~keeper ~sources ~enabled () in
-  let with_workspace root f =
-    Masc_test_rbac_fixture.with_fixture ~base_path:root (fun accounts ->
-      Masc_test_rbac_fixture.create_person_keeper accounts ~owner:accounts.worker_user_id
-        ~keeper_id:"webhook-owner" ~engine_name:keeper;
-      install_secret ~keeper root personal_key;
-      install_secret root "different installation fixture key";
-      Fusion_run_registry.register_running (Fusion_run_registry.global ()) ~run_id:source ~keeper
-        ~preset:"default" ~roster:Fusion_types.preset_roster ~topology:Fusion_types.Simple ~started_at:1.;
-      Fun.protect ~finally:(fun () ->
-        Fusion_run_registry.mark_completed (Fusion_run_registry.global ()) ~run_id:source ~outcome:Succeeded) f) in
+  let with_workspace = with_person_connection ~keeper ~personal_key ~source in
   with_webhook ~declaration ~with_workspace (fun ~clock ~config ~config_root:_ ~worker:_ ~declare:_ ->
     with_receiver accepted (fun posts ->
       let envelope = submitted ~task:"task-owned-connection" ~revision:"rev-person" in

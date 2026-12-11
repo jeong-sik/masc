@@ -174,6 +174,13 @@ val state_directory_arguments : string list -> int
 val with_state_directory : directory:string -> string list -> string list
 (** Replace every whole {!state_directory_placeholder} argument after the
     executable by [directory]. *)
+val max_reply_bytes_placeholder : string
+(** The whole command argument that the host replaces with the package's
+    {!max_reply_bytes}, in either execution, so a worker can size its replies
+    to the limit the host reads them under. The executable is never one. *)
+val with_max_reply_bytes : package -> string list -> string list
+(** Replace every whole {!max_reply_bytes_placeholder} argument after the
+    executable by the package's {!max_reply_bytes}. *)
 val validate_exported_tools : action_tool:string option -> string list -> (string list, string) result
 (** Validate exact names, exclude worker control ports, and canonicalize order. *)
 

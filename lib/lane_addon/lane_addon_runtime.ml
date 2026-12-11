@@ -2028,7 +2028,8 @@ let backend ~store ~artifact_store () = match !override with
                     Lane_addon_worker_state.ensure_native_directory ~root:(Lane_addon_store.root store) owner)
                     |> Result.map_error (fun detail -> Lifecycle.Worker_failed detail) in
                   Ok (Lane_addon_types.with_state_directory ~directory) in
-            let* command = match arguments_of_command package.command with
+            let* command = match arguments_of_command
+                (Lane_addon_types.with_max_reply_bytes package package.command) with
               | [] -> Error (Lifecycle.Worker_failed "native command is empty")
               | executable::arguments -> Ok {Lane_addon_native_worker.executable;arguments} in
             let env = match package.worker_service with

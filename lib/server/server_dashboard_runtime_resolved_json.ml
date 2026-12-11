@@ -16,108 +16,6 @@
 let string_opt_json = Json_util.string_opt_to_json
 let int_opt_json = Json_util.int_opt_to_json
 
-type credential_state =
-  | Credential_configured
-  | Credential_not_required
-  | Credential_client_managed
-  | Credential_person_scoped
-  | Credential_missing
-  | Credential_unconfigured
-
-let credential_state_to_wire = function
-  | Credential_configured -> "configured"
-  | Credential_not_required -> "not_required"
-  | Credential_client_managed -> "client_managed"
-  | Credential_person_scoped -> "person_scoped"
-  | Credential_missing -> "missing"
-  | Credential_unconfigured -> "unconfigured"
-;;
-
-let credential_state_rank = function
-  | Credential_configured -> 0
-  | Credential_person_scoped -> 1
-  | Credential_client_managed -> 2
-  | Credential_not_required -> 3
-  | Credential_missing -> 4
-  | Credential_unconfigured -> 5
-;;
-
-let runtime_credential_state (rt : Runtime_instance.t) : credential_state =
-  match rt.execution with
-  | Runtime_execution.Agent_core sealed ->
-    if Runtime_account_access.is_person_api sealed
-    then Credential_person_scoped
-    else (
-      match Runtime_account_access.api_credential_kind sealed with
-      | Runtime_account_access.Person_scoped -> Credential_person_scoped
-      | Runtime_account_access.External_refreshable -> Credential_client_managed
-      | Runtime_account_access.Static_present -> Credential_configured
-      | Runtime_account_access.Static_absent ->
-        (match rt.credential_admission with
-         | None -> Credential_missing
-         | Some admission ->
-           (match Runtime_credential_selection.requirement admission with
-            | Runtime_credential_selection.Not_required -> Credential_not_required
-            | Runtime_credential_selection.Unknown_provider
-            | Runtime_credential_selection.Required_undeclared
-            | Runtime_credential_selection.Required_env _
-            | Runtime_credential_selection.Required_inline
-            | Runtime_credential_selection.Required_file -> Credential_missing)))
-  | Runtime_execution.Claude_code _ ->
-    if Runtime_execution.is_person_execution rt.execution
-    then Credential_person_scoped
-    else (
-      (* [Runtime_adapter.claude_code_execution] already validated and captured
-         [File] keys at load time via [Runtime_official_account.capture_on_key];
-         avoid re-statting the live file on every read. *)
-      match rt.provider.credentials with
-      | Some (Runtime_schema.File _) -> Credential_configured
-      | Some (Runtime_schema.Env env_key) ->
-        if Option.fold ~none:false ~some:(fun v -> String.trim v <> "") (Sys.getenv_opt env_key)
-        then Credential_configured
-        else Credential_missing
-      | Some (Runtime_schema.Inline raw) ->
-        if String.trim raw <> "" then Credential_configured else Credential_missing
-      | None -> Credential_client_managed)
-  | Runtime_execution.Acp _ ->
-    if Runtime_execution.is_person_execution rt.execution
-    then Credential_person_scoped
-    else Credential_client_managed
-  | Runtime_execution.Codex_app_server _ ->
-    if Runtime_execution.is_person_execution rt.execution
-    then Credential_person_scoped
-    else (
-      match rt.provider.credentials with
-      | Some (Runtime_schema.File path) ->
-        if Result.is_ok (Runtime_api_key_file.read_file path)
-        then Credential_configured
-        else Credential_missing
-      | Some (Runtime_schema.Env env_key) ->
-        if Option.fold ~none:false ~some:(fun v -> String.trim v <> "") (Sys.getenv_opt env_key)
-        then Credential_configured
-        else Credential_missing
-      | Some (Runtime_schema.Inline raw) ->
-        if String.trim raw <> "" then Credential_configured else Credential_missing
-      | None -> Credential_client_managed)
-;;
-
-let best_credential_state (states : credential_state list) : credential_state =
-  List.fold_left
-    (fun best cur ->
-      if credential_state_rank cur < credential_state_rank best then cur else best)
-    Credential_unconfigured
-    states
-;;
-
-(* RFC quotas D4, order 1: no key, or no credential declared at all. *)
-let key_missing = function
-  | Credential_missing | Credential_unconfigured -> true
-  | Credential_configured
-  | Credential_not_required
-  | Credential_client_managed
-  | Credential_person_scoped -> false
-;;
-
 (* What a projection is for. A read carries everything a person reads; the
    standing comparison that decides a broadcast leaves out what changes
    without the standing changing: admission counters and the time of the
@@ -235,7 +133,7 @@ let runtime_resolution_json ~purpose ~now (rt : Runtime_instance.t) : Yojson.Saf
   let standing, last_answered =
     Runtime_standing.runtime ~now ~rest_sec:Keeper_turn_driver.rate_limit_rest_sec
       (Runtime_standing.read_scope ~now
-         ~key_missing:(key_missing (runtime_credential_state rt))
+         ~key_missing:(Runtime_credential_state.key_missing (Runtime_credential_state.of_runtime rt))
          ~scope:quota_scope)
       rt.candidate_backpressure
   in
@@ -315,7 +213,7 @@ let runtime_resolution_json ~purpose ~now (rt : Runtime_instance.t) : Yojson.Saf
         | None -> `Null )
     ; "is_local", `Bool (Runtime_instance.is_local_runtime rt)
     ; "is_default", `Bool rt.binding.is_default
-    ; "credential_state", `String (credential_state_to_wire (runtime_credential_state rt))
+    ; "credential_state", `String (Runtime_credential_state.to_wire (Runtime_credential_state.of_runtime rt))
     ; "quota_rest", quota_rest
     ; ( "credential_refused_at"
       , match credential_refused_at with Some t -> `Float t | None -> `Null )
@@ -510,7 +408,7 @@ type usage_scope = {
   scope : Runtime_quota_window.scope;
   credential_source : Runtime_quota_window.source;
   providers : (string * string) list;
-  credential_states : credential_state list;
+  credential_states : Runtime_credential_state.t list;
   runtime_ids : string list;
 }
 
@@ -534,7 +432,7 @@ let usage_scopes (runtimes : Runtime_instance.t list) =
     | None -> groups
     | Some credential_source ->
       let provider : Runtime_schema.provider = rt.provider in
-      let cred_state = runtime_credential_state rt in
+      let cred_state = Runtime_credential_state.of_runtime rt in
       let named (id, _) = String.equal id provider.id in
       let entry = provider.id, provider.display_name in
       (match List.find_opt (fun known -> Runtime_quota_window.scope_equal known.scope scope) groups with
@@ -608,7 +506,7 @@ let usage_scope_json ~label ~standing
     ; "scope_id", `String (Server_provider_usage_history.scope_id scope)
     ; "credential_source", credential_source_json credential_source
     ; "runtime_ids", `List (List.map (fun id -> `String id) runtime_ids)
-    ; "credential_state", `String (credential_state_to_wire (best_credential_state credential_states))
+    ; "credential_state", `String (Runtime_credential_state.to_wire (Runtime_credential_state.best credential_states))
     ; ( "providers"
       , `List
           (List.map
@@ -630,7 +528,7 @@ let account_standing_json ~now ~(runtimes : Runtime_instance.t list)
   =
   let reading =
     Runtime_standing.read_scope ~now
-      ~key_missing:(key_missing (best_credential_state credential_states))
+      ~key_missing:(Runtime_credential_state.key_missing (Runtime_credential_state.best credential_states))
       ~scope
   in
   let standings =

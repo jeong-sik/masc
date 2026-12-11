@@ -56,4 +56,3 @@ to = "group:campaign-leads.in.broadcast"
 wake = "now"
 when = "any"
 exclude_actor = false
-

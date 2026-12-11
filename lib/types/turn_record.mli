@@ -94,22 +94,25 @@ type model_input_measurement =
 
 type model_input_window =
   { transmitted_atoms : int
-  ; total_atoms : int
   ; measurement : model_input_measurement
-  ; model_input_front : Model_input_front.t
-        (** Witness of the carried range start. A zero-history request records
-            [After_history] anchored to the last omitted atom; [Empty_history]
-            means the offered history itself had no atoms. Missing observation
-            remains [None] on the outer window. *)
+  ; model_input_front : Model_input_front.Stored.t
+        (** Where the carried range starts, named by the message number of the
+            message that opens it. Missing observation remains [None] on the
+            outer window. *)
   }
 (** How much of the keeper's own history the dispatched request carried, in
     atoms — one organic user message, or one assistant message together with
-    the tool messages answering it. For an Agent Core request the atoms are
-    positions in the keeper's checkpoint history, whatever reasoning the
-    wire's dialect replays or deletes, so [total_atoms - transmitted_atoms]
-    is the front the request carried from and a front on every Agent Core
-    runtime; an official client hands over a list of its own, and its counts
-    are positions in that list.
+    the tool messages answering it — and where that range starts. For an
+    Agent Core request the history is the keeper's checkpoint history,
+    whatever reasoning the wire's dialect replays or deletes; an official
+    client hands over a list of its own, and the start is a message of that
+    list.
+
+    The start is a message number, not an atom index: an atom index counts
+    from the first atom of whatever history the reader holds, and a reader
+    that holds only the tail of the checkpoint counts differently from one
+    that holds all of it. A message number counts the messages before the
+    named one, and a tail that holds that message names it the same way.
 
     Reported beside {!request_wire_observation}, never in place of it: that one
     counts the bytes the provider admitted, this one counts how much
@@ -118,18 +121,11 @@ type model_input_window =
     preamble, and anything the per-turn assembler appends after the window
     stage has run, none of which these atoms cover.
     [input_components] answers a third question: which block kinds the bytes
-    went to.
+    went to. Pinned messages are not atoms and are not counted.
 
-    Both counts are recorded because a share cannot be recovered from the
-    transmitted messages alone: dropped atoms leave no trace, so a reader given
-    only the request cannot distinguish a keeper that sent all of a short
-    history from one that sent the tail of a long one. Pinned messages are not
-    atoms and appear in neither count.
-
-    The four fields are written as the keys [transmitted_atoms],
-    [total_atoms], [model_input_measurement] and [model_input_front], all
-    present or all null. A record without the [model_input_front] key does not
-    decode. *)
+    The three fields are written as the keys [transmitted_atoms],
+    [model_input_measurement] and [model_input_front], all present or all
+    null. A record with any other window key does not decode. *)
 
 type model_input_refusal =
   | Model_error_not_retryable

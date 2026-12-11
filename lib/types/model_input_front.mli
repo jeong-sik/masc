@@ -1,5 +1,7 @@
-(** A request's start in the durable history. Empty transmission is a
-    witnessed boundary, distinct from a missing observation. *)
+(** A request's start in the history in hand, as the turn path holds it.
+    Empty transmission is a witnessed boundary, distinct from a missing
+    observation. Positions that go with it are atoms of that history; a
+    turn record stores the start as {!Stored.t} instead. *)
 type t =
   | At_atom of string
       (** Opening-message digest of the oldest carried atom. *)
@@ -7,15 +9,47 @@ type t =
       (** No atom was carried. Digest of the last atom of the offered history;
           the next request may start after it while that atom still matches. *)
   | Empty_history
-      (** No atom was carried: the offered history itself held no atoms,
-          or the response reached the floor (#39013) and carried none of a
-          history it made untenable. A floor seed stands at a past-end
-          position; [Keeper_carried_front.for_history] drops it. *)
+      (** No atom was carried and the offered history itself held no atoms. *)
 
 val equal : t -> t -> bool
 (** Same kind with the same digest. *)
 
 val to_json : t -> Yojson.Safe.t
-val of_json : Yojson.Safe.t -> (t, string) result
-val validate : transmitted_atoms:int -> total_atoms:int -> t -> (unit, string) result
 val permits_empty : t -> bool
+
+(** A request's start as a turn record stores it. Each witness names the
+    message it digests by its message number: the count of checkpoint
+    messages before it. A message number holds on any tail of the history
+    that contains the message, where an atom index does not (RFC
+    keeper-checkpoint-cost-follows-what-a-turn-touches §4 S3). *)
+module Stored : sig
+  type witness =
+    { message : int
+    ; digest : string
+        (** SHA-256 of the checkpoint encoding of the message at [message],
+            the message that opens an atom. *)
+    }
+
+  type t =
+    | At_atom of witness
+        (** The oldest carried atom, with atoms of the history before it. *)
+    | From_first_atom of witness
+        (** The request carried every atom of the history; [witness] is the
+            first. It names no start a later request should keep. *)
+    | After_history of witness
+        (** No atom was carried; [witness] is the last atom of the offered
+            history. *)
+    | Empty_history
+        (** No atom was carried and the offered history held no atoms. *)
+    | Floor
+        (** The response reached the floor (#39013): it carried no atom of a
+            history that held some, and that history is untenable as a
+            start. *)
+
+  val to_json : t -> Yojson.Safe.t
+  val of_json : Yojson.Safe.t -> (t, string) result
+
+  val validate : transmitted_atoms:int -> t -> (unit, string) result
+  (** [At_atom] and [From_first_atom] carry atoms; the other kinds carry
+      none. *)
+end

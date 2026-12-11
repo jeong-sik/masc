@@ -895,7 +895,7 @@ type composed =
    names its new front by it. *)
 type sent_request =
   { request : Keeper_model_input_ledger.request
-  ; digest_at : int -> string option
+  ; openings : Runtime_model_input_tail_window.openings
   ; origin : Keeper_carried_front.origin
         (* Where the range the request carried started: a refusal of a
            range a seed or a Librarian point opened ahead of the turn
@@ -2669,8 +2669,20 @@ let bounded_model_input_projection
   let outlived_reported = ref false in
   let boundary_anchor_checked = ref false in
   (* The cold-start seed is read once per attempt and only when no ledger
-     answers; every response updates the working ledger even without usage. *)
-  let cold_seed = lazy (ctx.carried_front_seed ~runtime_id:ctx.runtime_id) in
+     answers; every response updates the working ledger even without usage.
+     It is read against the history of the request that first needs it. A
+     later request of the attempt appends to that history, so the atoms the
+     read named stay where they were, and [for_history] checks them again on
+     every request. *)
+  let cold_seed = ref None in
+  let read_cold_seed ~openings =
+    match !cold_seed with
+    | Some read -> read
+    | None ->
+      let read = ctx.carried_front_seed ~runtime_id:ctx.runtime_id ~openings in
+      cold_seed := Some read;
+      read
+  in
   (* The binding's unified input-token limit (context window minus codec
      output reservation), which the size signal compares the ledger's counts
      against; read once per attempt. *)
@@ -2695,10 +2707,10 @@ let bounded_model_input_projection
        the ledger, the seed and the forecast count atoms; the range is
        composed in that vocabulary and the wire's projection runs afterwards
        over the carried range alone ([request_view]). *)
-    let history_digest_at =
-      offload_model_input_cpu (fun () ->
-        Runtime_model_input_tail_window.atom_opening_digest messages)
+    let history_openings =
+      offload_model_input_cpu (fun () -> Runtime_model_input_tail_window.openings messages)
     in
+    let history_digest_at = Runtime_model_input_tail_window.opening_digest history_openings in
     (* A turn with no Librarian point still carries the seed: the ledger's
        front, or the range the newest turn record joined to a response
        (RFC keeper-context-window-in-tokens §13.4). Only an absorbed point
@@ -2715,7 +2727,7 @@ let bounded_model_input_projection
         ~session_id:(ledger_session ctx)
         ~digest_at:history_digest_at
         ~after_refusal:(ctx.carried_front_after_refusal ())
-        ~cold:(fun () -> (Lazy.force cold_seed).Keeper_carried_front.seed)
+        ~cold:(fun () -> (read_cold_seed ~openings:history_openings).Keeper_carried_front.seed)
     in
     Option.iter
       (fun stale ->
@@ -2751,7 +2763,7 @@ let bounded_model_input_projection
       | Some (Covered _) ->
         (match ctx.carried_front_after_refusal () with
          | Some _ as held -> held
-         | None -> (Lazy.force cold_seed).Keeper_carried_front.seed)
+         | None -> (read_cold_seed ~openings:history_openings).Keeper_carried_front.seed)
       | None | Some No_read_end -> None
     in
     (* Read at the turn's first request only: the one that carries the turn
@@ -3045,12 +3057,11 @@ let bounded_model_input_projection
       (* The cold seed is read only when no ledger answered; when it was, the
          records it could not decode and a refused turn-boundary store are
          part of why the range started where it did. *)
-      if Lazy.is_val cold_seed
-      then
-        Keeper_carried_front.warn_seed_read_failures
-          ~keeper_name:ctx.keeper_name
-          ~runtime_id:ctx.runtime_id
-          (Lazy.force cold_seed));
+      Option.iter
+        (Keeper_carried_front.warn_seed_read_failures
+           ~keeper_name:ctx.keeper_name
+           ~runtime_id:ctx.runtime_id)
+        !cold_seed);
     (match composed.outlived_seed with
      | Some (seed, dropped) when not !outlived_reported ->
        outlived_reported := true;
@@ -3071,7 +3082,7 @@ let bounded_model_input_projection
             Option.iter
               (observe ~measurement:Turn_record.Wire_shape)
               (Runtime_model_input_tail_window.observe
-                 ~digest_at:history_digest_at
+                 ~witness_at:(Runtime_model_input_tail_window.opening_witness history_openings)
                  ~history_atom_count
                  composed.projection))
          ctx.on_model_input_window_observation
@@ -3167,7 +3178,7 @@ let bounded_model_input_projection
               ; demote_before = view.composed.demote_before
               ; working_state = view.composed.working_state
               }
-          ; digest_at = history_digest_at
+          ; openings = history_openings
           ; origin = view.composed.origin
           });
     let result = match ctx.model_input_projection with
@@ -3427,7 +3438,7 @@ let history_rungs (ctx : try_provider_ctx) ~(state : attempt_state) ~(continuity
                ; front = Model_input_front.At_atom front_digest
                ; source = Keeper_carried_front.Turn_start_after_refusal
                })
-            (sent.digest_at first_atom)))
+            (Runtime_model_input_tail_window.opening_digest sent.openings first_atom)))
   ; on_turn_start =
       (fun error front ->
         on_boundary_front front;
@@ -3477,7 +3488,7 @@ let history_rungs (ctx : try_provider_ctx) ~(state : attempt_state) ~(continuity
                  ; front = Model_input_front.At_atom front_digest
                  ; source = Keeper_carried_front.This_turn_start_after_refusal
                  })
-              (sent.digest_at first_atom))))
+              (Runtime_model_input_tail_window.opening_digest sent.openings first_atom))))
   ; on_this_turn_start =
       (fun error front ->
         prepare_left_out front;
@@ -3669,43 +3680,62 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
             (function
               | Agent_core.Hooks.AfterTurn { response; _ } ->
                 (match !last_request with
-                 | Some { request; digest_at; _ } ->
+                 | Some { request; openings; _ } ->
+                   let digest_at = Runtime_model_input_tail_window.opening_digest openings in
+                   let observe_response ~transmitted_atoms model_input_front =
+                     Option.iter
+                       (fun observe ->
+                          observe
+                            { Turn_record.runtime_profile = ctx.runtime_id
+                            ; window =
+                                { transmitted_atoms
+                                ; measurement = Turn_record.Wire_shape
+                                ; model_input_front
+                                }
+                            })
+                       ctx.on_response_observed_model_input
+                   in
+                   (* The record names the front by the message that opens
+                      it, as [Runtime_model_input_tail_window.observe] names
+                      a window's: the ledger's atom position counts from
+                      this history and the record outlives it. *)
                    (match request.Keeper_model_input_ledger.ends with
-                    | Keeper_model_input_ledger.Carried_atoms
-                        { front_digest; _ } ->
-                      Option.iter
-                        (fun observe ->
-                           observe
-                             { Turn_record.runtime_profile = ctx.runtime_id
-                             ; window =
-                                 { transmitted_atoms =
-                                     request.atom_count - request.first_atom
-                                 ; total_atoms = request.atom_count
-                                 ; measurement = Turn_record.Wire_shape
-                                 ; model_input_front = Model_input_front.At_atom front_digest
-                                 }
-                             })
-                        ctx.on_response_observed_model_input
+                    | Keeper_model_input_ledger.Carried_atoms _ ->
+                      (match
+                         Runtime_model_input_tail_window.opening_witness
+                           openings
+                           request.first_atom
+                       with
+                       | Some witness ->
+                         observe_response
+                           ~transmitted_atoms:(request.atom_count - request.first_atom)
+                           (if request.first_atom = 0
+                            then Model_input_front.Stored.From_first_atom witness
+                            else Model_input_front.Stored.At_atom witness)
+                       | None ->
+                         (* [ends] was read off the same openings, so a
+                            carried front always has its opener; the line
+                            says so if that ever stops holding. *)
+                         Log.Keeper.warn
+                           ~keeper_name:ctx.keeper_name
+                           "model input response window not recorded runtime=%s \
+                            first_atom=%d atom_count=%d: the history the request \
+                            composed from opens no atom at its front"
+                           ctx.runtime_id
+                           request.first_atom
+                           request.atom_count)
                     | Keeper_model_input_ledger.No_atom_carried ->
                       (* The floor (#39013) is an answer: the response
                          carried none of its history, so the scan must meet
                          this record and drop it, not walk past it and
                          resurrect an older front the floor made untenable.
-                         [Empty_history] with a past-end position is that
-                         floor seed; [for_history] drops it as
-                         [Front_atom_missing]. *)
-                      Option.iter
-                        (fun observe ->
-                           observe
-                             { Turn_record.runtime_profile = ctx.runtime_id
-                             ; window =
-                                 { transmitted_atoms = 0
-                                 ; total_atoms = request.atom_count
-                                 ; measurement = Turn_record.Wire_shape
-                                 ; model_input_front = Model_input_front.Empty_history
-                                 }
-                             })
-                        ctx.on_response_observed_model_input);
+                         The read drops a [Floor] whatever the history
+                         holds. *)
+                      observe_response
+                        ~transmitted_atoms:0
+                        (if request.atom_count = 0
+                         then Model_input_front.Stored.Empty_history
+                         else Model_input_front.Stored.Floor));
                    let usage =
                      Option.bind response.Agent_core.Types.usage
                        (fun (u : Agent_core.Types.api_usage) ->

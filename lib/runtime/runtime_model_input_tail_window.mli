@@ -129,6 +129,32 @@ val annotate
     a second implementation of it would let the two stages disagree about
     where an atom begins. *)
 
+type openings
+(** The message that opens each atom of one history, from one application of
+    {!annotate}. Building it hashes no message. *)
+
+val openings : Agent_core.Types.message list -> openings
+
+val openings_atom_count : openings -> int
+(** The history's atom count, as {!annotate} gives it. *)
+
+val opening_digest : openings -> int -> string option
+(** {!atom_opening_digest} of the history [openings] was built from. *)
+
+val opening_witness : openings -> int -> Model_input_front.Stored.witness option
+(** The message number of the message that opens atom [atom] — the count of
+    the history's messages before it — with {!opening_digest} of that atom.
+    [None] when the history has no such atom. This is how a turn record
+    names a position (RFC keeper-checkpoint-cost-follows-what-a-turn-touches
+    §4 S3): an atom index counts from whatever history a reader holds, and a
+    message number names the same message on any later history that keeps
+    the messages before it. *)
+
+val atom_opened_by : openings -> message:int -> int option
+(** The atom whose opening message is message number [message]; [None] when
+    that message opens no atom of this history, or the history is shorter.
+    The inverse of {!opening_witness}'s position. *)
+
 val atom_opening_index
   :  Agent_core.Types.message list
   -> int * (int -> string option)
@@ -262,25 +288,26 @@ type projection =
 
 type window_observation =
   { transmitted_atoms : int
-  ; total_atoms : int
-  ; model_input_front : Model_input_front.t
-        (** The oldest carried atom, or the witnessed end when no atom rides. *)
+  ; model_input_front : Model_input_front.Stored.t
+        (** The oldest carried atom, [From_first_atom] when that is the
+            history's first, or the witnessed end when no atom rides. *)
   }
 (** How much of a history one projection carried, kept without the messages so
     an observer can hold it for the length of a turn. *)
 
 val observe
-  :  digest_at:(int -> string option)
+  :  witness_at:(int -> Model_input_front.Stored.witness option)
   -> history_atom_count:int
   -> projection
   -> window_observation option
-(** [observe ~digest_at ~history_atom_count projection] pairs what [projection]
-    transmitted with the history it was measured against, and names the
-    front it carried from by [digest_at], {!atom_opening_digest} applied to
-    that history. A zero-atom transmission reports [After_history] using the
-    last offered atom's digest, or [Empty_history] when the history itself is
-    empty. [None] means a required witness could not be read; empty carriage
-    is an observation and replaces the preceding attempted range.
+(** [observe ~witness_at ~history_atom_count projection] pairs what
+    [projection] transmitted with the history it was measured against, and
+    names the front it carried from by [witness_at], {!opening_witness} of
+    that history. A transmission that skipped no atom reports
+    [From_first_atom]. A zero-atom transmission reports [After_history] with
+    the last offered atom's witness, or [Empty_history] when the history
+    itself is empty. [None] means a required witness could not be read; empty
+    carriage is an observation and replaces the preceding attempted range.
 
     [history_atom_count] is passed in rather than read off [projection]
     because a projection only knows the list it was handed. The demotion

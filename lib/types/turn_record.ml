@@ -66,9 +66,8 @@ let model_input_measurement_of_string = function
 
 type model_input_window =
   { transmitted_atoms : int
-  ; total_atoms : int
   ; measurement : model_input_measurement
-  ; model_input_front : Model_input_front.t
+  ; model_input_front : Model_input_front.Stored.t
   }
 
 type model_input_refusal = Model_error_not_retryable
@@ -237,22 +236,20 @@ let to_json (r : t) : Yojson.Safe.t =
       `String observation.runtime_profile, `Int observation.body_bytes
     | None -> `Null, `Null
   in
-  let transmitted_atoms, total_atoms, model_input_measurement, model_input_front =
+  let transmitted_atoms, model_input_measurement, model_input_front =
     match r.model_input_window with
     | Some window ->
       ( `Int window.transmitted_atoms
-      , `Int window.total_atoms
       , `String (model_input_measurement_to_string window.measurement)
-      , Model_input_front.to_json window.model_input_front )
-    | None -> `Null, `Null, `Null, `Null
+      , Model_input_front.Stored.to_json window.model_input_front )
+    | None -> `Null, `Null, `Null
   in
   let observed_window_fields ~runtime_profile (window : model_input_window) =
     [ "runtime_profile", `String runtime_profile
     ; "transmitted_atoms", `Int window.transmitted_atoms
-    ; "total_atoms", `Int window.total_atoms
     ; ( "model_input_measurement"
       , `String (model_input_measurement_to_string window.measurement) )
-    ; "model_input_front", Model_input_front.to_json window.model_input_front
+    ; "model_input_front", Model_input_front.Stored.to_json window.model_input_front
     ]
   in
   let response_observed_model_input =
@@ -294,7 +291,6 @@ let to_json (r : t) : Yojson.Safe.t =
      ; "request_runtime_profile", request_runtime_profile
      ; "request_body_bytes", request_body_bytes
      ; "transmitted_atoms", transmitted_atoms
-     ; "total_atoms", total_atoms
      ; "model_input_measurement", model_input_measurement
      ; "model_input_front", model_input_front
      ; "response_observed_model_input", response_observed_model_input
@@ -577,7 +573,6 @@ let of_json (json : Yojson.Safe.t) : (t, string) result =
             ; "request_runtime_profile"
             ; "request_body_bytes"
             ; "transmitted_atoms"
-            ; "total_atoms"
             ; "model_input_measurement"
             ; "model_input_front"
             ; "response_observed_model_input"
@@ -681,29 +676,27 @@ let of_json (json : Yojson.Safe.t) : (t, string) result =
       let* transmitted_atoms =
         nullable "transmitted_atoms" fields as_nonnegative_int
       in
-      let* total_atoms = nullable "total_atoms" fields as_nonnegative_int in
       let* measurement =
         nullable "model_input_measurement" fields (fun name json ->
           let* raw = as_nonempty_string name json in
           model_input_measurement_of_string raw)
       in
       let* model_input_front =
-        nullable "model_input_front" fields (fun _ json -> Model_input_front.of_json json)
+        nullable "model_input_front" fields (fun _ json ->
+          Model_input_front.Stored.of_json json)
       in
       let* model_input_window =
-        match transmitted_atoms, total_atoms, measurement, model_input_front with
-        | Some transmitted_atoms, Some total_atoms, Some measurement, Some model_input_front ->
-          if transmitted_atoms > total_atoms
-          then Error "turn_record: transmitted_atoms cannot exceed total_atoms"
-          else
-            let* () = Model_input_front.validate ~transmitted_atoms ~total_atoms model_input_front in
-            Ok (Some { transmitted_atoms; total_atoms; measurement; model_input_front })
-        | None, None, None, None -> Ok None
+        match transmitted_atoms, measurement, model_input_front with
+        | Some transmitted_atoms, Some measurement, Some model_input_front ->
+          let* () =
+            Model_input_front.Stored.validate ~transmitted_atoms model_input_front
+          in
+          Ok (Some { transmitted_atoms; measurement; model_input_front })
+        | None, None, None -> Ok None
         | _ ->
           Error
-            "turn_record: transmitted_atoms, total_atoms, \
-             model_input_measurement and model_input_front must all be present \
-             or all be null"
+            "turn_record: transmitted_atoms, model_input_measurement and \
+             model_input_front must all be present or all be null"
       in
       (* The runtime and the range it was asked to carry, as both the
          response-observed and the refused fact write them. [extra] names the
@@ -720,7 +713,6 @@ let of_json (json : Yojson.Safe.t) : (t, string) result =
             fields_are_unique_known
               ([ "runtime_profile"
                ; "transmitted_atoms"
-               ; "total_atoms"
                ; "model_input_measurement"
                ; "model_input_front"
                ]
@@ -737,30 +729,21 @@ let of_json (json : Yojson.Safe.t) : (t, string) result =
         let* transmitted_atoms =
           as_nonnegative_int (key ^ ".transmitted_atoms") transmitted_atoms_json
         in
-        let* total_atoms_json = require_observed "total_atoms" in
-        let* total_atoms = as_nonnegative_int (key ^ ".total_atoms") total_atoms_json in
         let* measurement_json = require_observed "model_input_measurement" in
         let* measurement_raw =
           as_nonempty_string (key ^ ".model_input_measurement") measurement_json
         in
         let* measurement = model_input_measurement_of_string measurement_raw in
         let* model_input_front_json = require_observed "model_input_front" in
-        let* model_input_front = Model_input_front.of_json model_input_front_json in
+        let* model_input_front = Model_input_front.Stored.of_json model_input_front_json in
         let* () =
-          Model_input_front.validate ~transmitted_atoms ~total_atoms model_input_front
+          Model_input_front.Stored.validate ~transmitted_atoms model_input_front
           |> Result.map_error (fun detail -> Printf.sprintf "turn_record: %s: %s" key detail)
         in
-        if transmitted_atoms > total_atoms
-        then
-          Error
-            (Printf.sprintf
-               "turn_record: %s.transmitted_atoms cannot exceed total_atoms"
-               key)
-        else
-          Ok
-            ( runtime_profile
-            , { transmitted_atoms; total_atoms; measurement; model_input_front }
-            , require_observed )
+        Ok
+          ( runtime_profile
+          , { transmitted_atoms; measurement; model_input_front }
+          , require_observed )
       in
       let* response_observed_model_input_json =
         require "response_observed_model_input" fields

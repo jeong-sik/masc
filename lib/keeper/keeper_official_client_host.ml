@@ -426,15 +426,16 @@ let carried_start_range_on_source
       ~turn_start
       messages
   =
+  let openings =
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      Runtime_model_input_tail_window.openings source_messages)
+  in
+  let digest_at = Runtime_model_input_tail_window.opening_digest openings in
+  let history_atom_count = Runtime_model_input_tail_window.openings_atom_count openings in
   let seed_read =
     match carried_front_seed with
     | None -> Keeper_carried_front.no_seed_read
-    | Some read -> read ~runtime_id
-  in
-  let digest_at, history_atom_count =
-    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-      ( Runtime_model_input_tail_window.atom_opening_digest source_messages
-      , snd (Runtime_model_input_tail_window.annotate source_messages) ))
+    | Some read -> read ~runtime_id ~openings
   in
   Keeper_carried_front.warn_seed_read_failures ~keeper_name ~runtime_id seed_read;
   let admitted_seed =
@@ -524,32 +525,22 @@ let carried_start_range_on_source
   in
   let refused_first_atom =
     match seed_read.Keeper_carried_front.refused_start with
+    (* The read put the refused start in this history's atoms; a start this
+       history does not open was dropped there and reported with the read. *)
     | Some (refused : Keeper_carried_front.refused_start) ->
-      (match Keeper_carried_front.refused_start_for_history ~digest_at refused with
-       | Error dropped ->
-         Log.Keeper.info
-           ~keeper_name
-           "model input carried range does not read the refused start runtime=%s \
-            refused_first_atom=%d reason=%s: the history no longer opens that atom \
-            with the same message"
-           runtime_id
-           refused.first_atom
-           (Keeper_carried_front.dropped_front_to_string dropped);
-         None
-       | Ok (refused : Keeper_carried_front.refused_start) ->
-         let librarian_is_past =
-           match librarian_end_atom with
-           | Some end_atom -> end_atom > refused.first_atom
-           | None -> false
-         in
-         let seed_is_past =
-           match seed_held with
-           | Some (first_atom, _) -> first_atom > refused.first_atom
-           | None -> false
-         in
-         if librarian_is_past || seed_is_past || own_first_atom > refused.first_atom
-         then None
-         else Some refused.first_atom)
+      let librarian_is_past =
+        match librarian_end_atom with
+        | Some end_atom -> end_atom > refused.first_atom
+        | None -> false
+      in
+      let seed_is_past =
+        match seed_held with
+        | Some (first_atom, _) -> first_atom > refused.first_atom
+        | None -> false
+      in
+      if librarian_is_past || seed_is_past || own_first_atom > refused.first_atom
+      then None
+      else Some refused.first_atom
     | None -> None
   in
   let past_refused_start =
@@ -769,17 +760,18 @@ let window_carried_range
    [compose_librarian_range] may compose a range twice; the second must start
    from the same seed, and the turn-record read, and whatever it reports on
    records it could not parse, should happen once. The compositions run one
-   after the other on the caller's fiber. *)
+   after the other on the caller's fiber, over the one history the read was
+   made against. *)
 let read_seed_once = function
   | None -> None
   | Some (read : Keeper_carried_front.seed_reader) ->
     let taken = ref [] in
     Some
-      (fun ~runtime_id ->
+      (fun ~runtime_id ~openings ->
          match List.assoc_opt runtime_id !taken with
          | Some seed -> seed
          | None ->
-           let seed = read ~runtime_id in
+           let seed = read ~runtime_id ~openings in
            taken := (runtime_id, seed) :: !taken;
            seed)
 ;;
@@ -1041,13 +1033,14 @@ let start_range_projection ~input_source ?argument_projection
   let plan = plan_arguments argument_projection ~measure_message_bytes messages in
   let source_messages = messages in
   let planned_messages = plan.messages in
-  let _, history_atom_count = Runtime_model_input_tail_window.annotate source_messages in
+  let source_openings = Runtime_model_input_tail_window.openings source_messages in
+  let history_atom_count = Runtime_model_input_tail_window.openings_atom_count source_openings in
   let observe_window projection =
     Option.iter
       (fun observe ->
          Option.iter observe
            (Runtime_model_input_tail_window.observe
-              ~digest_at:(Runtime_model_input_tail_window.atom_opening_digest source_messages)
+              ~witness_at:(Runtime_model_input_tail_window.opening_witness source_openings)
               ~history_atom_count projection))
       on_model_input_window_observation
   in

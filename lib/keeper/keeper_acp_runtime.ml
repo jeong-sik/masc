@@ -2406,10 +2406,10 @@ let seed_past_max_context
       window_first_atom
       moved_to.Keeper_carried_front.first_atom;
     Some
-      (fun ~runtime_id ->
+      (fun ~runtime_id ~openings ->
         let read =
           match carried_front_seed with
-          | Some read -> read ~runtime_id
+          | Some read -> read ~runtime_id ~openings
           | None -> Keeper_carried_front.no_seed_read
         in
         match read.Keeper_carried_front.seed with

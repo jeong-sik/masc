@@ -1761,12 +1761,13 @@ let run_turn
                              Some observation)
                       ~on_refused_model_input:
                         (fun refused -> refused_model_input_ref := Some refused)
-                      ~carried_front_seed:(fun ~runtime_id ->
+                      ~carried_front_seed:(fun ~runtime_id ~openings ->
                         Keeper_carried_front.read_seed
                           ~config
                           ~keeper_name:meta.name
                           ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
-                          ~scope:(Keeper_carried_front.For_runtime runtime_id))
+                          ~scope:(Keeper_carried_front.For_runtime runtime_id)
+                          ~openings)
                       ~official_client_composed_context:(fun () ->
                         acc.Keeper_run_tools_hook_accumulator.extra_system_context_assembly)
                       ~on_request_attribution:
@@ -2579,8 +2580,6 @@ let run_turn
                   { Turn_record.transmitted_atoms =
                       observation
                         .Runtime_model_input_tail_window.transmitted_atoms
-                  ; total_atoms =
-                      observation.Runtime_model_input_tail_window.total_atoms
                   ; measurement
                   ; model_input_front =
                       observation.Runtime_model_input_tail_window.model_input_front

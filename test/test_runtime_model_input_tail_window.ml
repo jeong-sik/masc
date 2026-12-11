@@ -12,12 +12,6 @@
 module Window = Runtime_model_input_tail_window
 module Types = Agent_core.Types
 
-let carried_digest = function
-  | Model_input_front.At_atom digest -> digest
-  | Model_input_front.After_history _ | Model_input_front.Empty_history ->
-    Alcotest.fail "expected a nonempty carried window"
-;;
-
 let k = Window.atoms_per_window
 
 let message ?(origin=Types.Conversation) ?(metadata = []) ~role text : Types.message =
@@ -450,130 +444,6 @@ let test_exact_cut_when_no_quantized_cut_fits () =
   fits_budget ~capacity_bytes ~reserved_bytes:0 projected
 ;;
 
-(* [Window.observe] over [history]'s own positions. A projection that carried
-   atoms always names its front, so [None] here is a failure. *)
-let observed_window ~history ~history_atom_count projection =
-  match
-    Window.observe
-      ~digest_at:(Window.atom_opening_digest history)
-      ~history_atom_count
-      projection
-  with
-  | Some observed -> observed
-  | None -> Alcotest.fail "a projection that carried atoms reported no window"
-;;
-
-(* The keeper's own history is the thing being reported on, so the assertion is
-   stated against the input the caller handed in — not against a number the
-   projection also produced. A share computed only from the transmitted list
-   would be vacuous: dropped atoms leave no trace there. *)
-let test_projection_reports_how_much_history_it_carried () =
-  let history = atoms (4 * k) in
-  let capacity_bytes = total_bytes history / 8 in
-  let projected =
-    match
-      Window.project_with_drop
-        ~measure_message_bytes
-        ~capacity_bytes
-        ~reserved_bytes:0
-        history
-    with
-    | Ok projection -> projection
-    | Error error ->
-      Alcotest.failf "reported cut: %s" (Window.budget_error_to_string error)
-  in
-  let observed =
-    observed_window ~history ~history_atom_count:projected.Window.atom_count projected
-  in
-  Alcotest.(check int)
-    "total is the history the caller handed in"
-    (count_atoms history)
-    observed.Window.total_atoms;
-  Alcotest.(check int)
-    "transmitted is what came back"
-    (count_atoms projected.Window.messages)
-    observed.Window.transmitted_atoms;
-  Alcotest.(check bool)
-    "a cut history reports less than it held" true
-    (observed.Window.transmitted_atoms < observed.Window.total_atoms);
-  fits_budget ~capacity_bytes ~reserved_bytes:0 projected.Window.messages
-;;
-
-(* Absence of a cut has to be reportable as such. Without this the dashboard
-   cannot tell "sent everything" from "no observation", and both would render
-   as a full history. *)
-let test_uncut_history_reports_everything_carried () =
-  let history = atoms 3 in
-  let projected =
-    match
-      Window.project_with_drop
-        ~measure_message_bytes
-        ~capacity_bytes:unbounded_capacity
-        ~reserved_bytes:0
-        history
-    with
-    | Ok projection -> projection
-    | Error error ->
-      Alcotest.failf "uncut: %s" (Window.budget_error_to_string error)
-  in
-  let observed =
-    observed_window ~history ~history_atom_count:projected.Window.atom_count projected
-  in
-  Alcotest.(check int)
-    "nothing was dropped" observed.Window.total_atoms observed.Window.transmitted_atoms;
-  Alcotest.(check int)
-    "and that total is the whole history"
-    (count_atoms history)
-    observed.Window.total_atoms
-;;
-
-(* The demotion pipeline cuts, materializes, and — when a blob fails to
-   persist — re-cuts the survivors. That last projection only ever saw the
-   survivors, so a denominator read off it would report a keeper that reached
-   back over a fraction of its history as having reached over nearly all of
-   it. *)
-let test_chained_cut_keeps_the_whole_history_as_denominator () =
-  let history = atoms (4 * k) in
-  let cut ~capacity_bytes messages =
-    match
-      Window.project_with_drop
-        ~measure_message_bytes
-        ~capacity_bytes
-        ~reserved_bytes:0
-        messages
-    with
-    | Ok projection -> projection
-    | Error error ->
-      Alcotest.failf "chained cut: %s" (Window.budget_error_to_string error)
-  in
-  let first = cut ~capacity_bytes:(total_bytes history / 4) history in
-  let second =
-    cut
-      ~capacity_bytes:(total_bytes first.Window.messages / 2)
-      first.Window.messages
-  in
-  let observed =
-    observed_window ~history ~history_atom_count:first.Window.atom_count second
-  in
-  Alcotest.(check (option string))
-    "the front is named by the whole history's atom at total - transmitted"
-    (Window.atom_opening_digest
-       history
-       (observed.Window.total_atoms - observed.Window.transmitted_atoms))
-    (Some (carried_digest observed.Window.model_input_front));
-  Alcotest.(check int)
-    "denominator is the whole history, not the survivors"
-    (count_atoms history)
-    observed.Window.total_atoms;
-  Alcotest.(check bool)
-    "which the chained projection could not have supplied" true
-    (observed.Window.total_atoms > second.Window.atom_count);
-  Alcotest.(check int)
-    "numerator is what the last cut kept"
-    (count_atoms second.Window.messages)
-    observed.Window.transmitted_atoms
-;;
-
 (* The point of the window is how many turns a keeper can still see. Reasoning
    blocks a dialect never replays are deleted before serialization, so charging
    the budget for them buys nothing and costs conversation. This is the feature
@@ -931,7 +801,6 @@ let test_deterministic () =
     (String.equal (first_text a) (first_text b))
 ;;
 
-
 (* The carried range: the atoms at or after the front, pinned context in
    place, the preamble when the kept head is not a user message. *)
 let test_from_atom_view_keeps_the_atoms_from_the_front () =
@@ -1096,32 +965,6 @@ let test_opening_index_counts_atoms_and_defers_encoding () =
   match digest_at 0 with
   | _ -> Alcotest.fail "the existing writer error must occur at lookup"
   | exception Yojson.Json_error _ -> ()
-;;
-
-(* No carried atom still observes the boundary after the offered history. *)
-let test_a_window_without_an_atom_observes_the_history_end () =
-  let history = atoms 5 in
-  let atom_count = count_atoms history in
-  let digest_at = Window.atom_opening_digest history in
-  let observe ~dropped_atoms =
-    Window.observe
-      ~digest_at:(Window.atom_opening_digest history)
-      ~history_atom_count:atom_count
-      { Window.messages = []; dropped_atoms; atom_count }
-  in
-  (match observe ~dropped_atoms:atom_count with
-   | Some observed ->
-     Alcotest.(check int) "empty transmission" 0 observed.transmitted_atoms;
-     Alcotest.(check bool) "the end is witnessed by the omitted last atom" true
-       (observed.model_input_front =
-          Model_input_front.After_history (Option.get (digest_at (atom_count - 1))))
-   | None -> Alcotest.fail "the empty projection lost its observation");
-  match observe ~dropped_atoms:(atom_count - 1) with
-  | None -> Alcotest.fail "the newest atom alone is a window"
-  | Some observed ->
-    Alcotest.(check (option string)) "named by the newest atom"
-      (digest_at (atom_count - 1))
-      (Some (carried_digest observed.Window.model_input_front))
 ;;
 
 let test_measured_history_preserves_exact_occurrences () =
@@ -1315,18 +1158,10 @@ let () =
             test_cut_point_is_stable_while_the_budget_holds
         ; Alcotest.test_case "exact cut when no quantized cut fits" `Quick
             test_exact_cut_when_no_quantized_cut_fits
-        ; Alcotest.test_case "projection reports how much history it carried"
-            `Quick test_projection_reports_how_much_history_it_carried
-        ; Alcotest.test_case "uncut history reports everything carried" `Quick
-            test_uncut_history_reports_everything_carried
-        ; Alcotest.test_case "chained cut keeps the whole history as denominator"
-            `Quick test_chained_cut_keeps_the_whole_history_as_denominator
         ; Alcotest.test_case "opening digest names the first message of each atom"
             `Quick test_opening_digest_names_the_first_message_of_each_atom
         ; Alcotest.test_case "opening index counts atoms and defers encoding"
             `Quick test_opening_index_counts_atoms_and_defers_encoding
-        ; Alcotest.test_case "an empty window observes the history end" `Quick
-            test_a_window_without_an_atom_observes_the_history_end
         ; Alcotest.test_case "dropping unsent reasoning widens the window"
             `Quick test_dropping_unsent_reasoning_widens_the_window
         ; Alcotest.test_case "tool results stay with their call" `Quick

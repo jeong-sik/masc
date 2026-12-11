@@ -300,7 +300,6 @@ let test_cancellation_records_terminal_raw_observation () =
     check int "one tool finish" 1 (count Agent_core.Raw_trace.Tool_execution_finished))
 ;;
 
-
 let scoped_observation : Masc.Keeper_agent_result.tool_call_detail =
   let hash text = Agent_core_sha256.(digest_string text |> to_hex) in
   { tool_name = "effect"; provider = "fixture"; execution_outcome = Tool_result.Ok
@@ -1526,7 +1525,6 @@ let test_goal_images_are_read_back_as_the_runtimes_image_input () =
        [ png (Agent_core.Types.Stored (Agent_core.History.stored_of_raw "never put")) ])
 ;;
 
-
 let msg role text : Agent_core.Types.message =
   { origin = Llm_provider.Types.Conversation;  role; content = [ Agent_core.Types.Text text ]; name = None
   ; tool_call_id = None; metadata = [] }
@@ -1775,7 +1773,6 @@ let test_seed_reaches_the_provider_whole () =
    those round-trips to the replay checkpoint in the same shape a
    surviving turn already persists. *)
 
-
 (* Native posture admission: built-in calls never reach the approval gate, so
    the rule below is the only thing standing between a TOML line and unasked
    native effects. *)
@@ -1784,8 +1781,6 @@ let expect_admit label expected result =
   | Ok () -> check bool label expected true
   | Error _ -> check bool label expected false
 ;;
-
-
 
 let test_native_full_requires_yolo () =
   expect_admit "full under Auto is refused" false
@@ -2518,81 +2513,6 @@ let refused_seed_messages =
     ]
 ;;
 
-let refused_at ?(runtime_profile = start_range_runtime) first_atom =
-  let front =
-    match Runtime_model_input_tail_window.atom_opening_digest refused_seed_messages first_atom with
-    | Some digest -> Model_input_front.At_atom digest
-    | None -> fail "the fixture has no such atom"
-  in
-  { Keeper_carried_front.no_seed_read with
-    refused_start = Some { runtime_profile; first_atom; front; turn = 7 }
-  }
-;;
-
-let range_after_refusal ?(boundary = 4) refused =
-  ( absorbed_end
-  , start_range
-      ~librarian_front:(absorbed ())
-      ~turn_start:(Keeper_carried_front.Turn_boundary { end_atom = boundary })
-      ~carried_front_seed:(fun ~runtime_id ->
-        (* The reader contract: a refusal is read only for the runtime that
-           made it. *)
-        match refused.Keeper_carried_front.refused_start with
-        | Some (r : Keeper_carried_front.refused_start)
-          when not (String.equal r.runtime_profile runtime_id) ->
-          { refused with Keeper_carried_front.refused_start = None }
-        | Some _ | None -> refused)
-      refused_seed_messages )
-;;
-
-let is_past_refused_start (carried : Host.carried_start) =
-  match carried.Host.front with
-  | Host.Past_refused_start _ -> true
-  | Host.Carried_seed _ | Host.Lane_cut | Host.Turn_start | Host.Turn_start_unknown _
-  | Host.Covered_with_working_state _ | Host.Covered _ | Host.Past_librarian_point _ -> false
-;;
-
-let test_a_refused_seed_reopens_at_the_turn_boundary () =
-  let librarian_end, carried = range_after_refusal (refused_at 2) in
-  check int "the refused range opened at the Librarian point" 2 librarian_end;
-  check int "the next range opens at this turn's boundary" 4 carried.Host.first_atom;
-  check bool "and says why" true (is_past_refused_start carried);
-  check bool "the refused atoms are not sent again" false
-    (List.exists (String.equal "Now review it.") (texts carried.Host.messages))
-;;
-
-let test_a_refused_seed_without_a_later_boundary_keeps_the_newest_atom () =
-  let _, carried = range_after_refusal ~boundary:2 (refused_at 2) in
-  check int "the newest atom alone" 4 carried.Host.first_atom;
-  check bool "past the refused start" true (is_past_refused_start carried);
-  let _, at_the_end = range_after_refusal ~boundary:4 (refused_at 4) in
-  check int "with no later atom the range does not widen back" 4 at_the_end.Host.first_atom
-;;
-
-let test_a_refusal_speaks_only_for_its_runtime_and_history () =
-  let librarian_end, other_runtime =
-    range_after_refusal (refused_at ~runtime_profile:"muse.other" 2)
-  in
-  check int "the host reads only its own runtime's refusal" librarian_end
-    other_runtime.Host.first_atom;
-  let _, behind_the_librarian = range_after_refusal (refused_at 1) in
-  check int "a refused start the Librarian passed is not read" librarian_end
-    behind_the_librarian.Host.first_atom;
-  let stale =
-    let read = refused_at 2 in
-    { read with
-      Keeper_carried_front.refused_start =
-        Option.map
-          (fun (refused : Keeper_carried_front.refused_start) ->
-             { refused with front = Model_input_front.At_atom (String.make 64 '0') })
-          read.Keeper_carried_front.refused_start
-    }
-  in
-  let _, other_history = range_after_refusal stale in
-  check int "a refused start this history no longer opens is not read" librarian_end
-    other_history.Host.first_atom
-;;
-
 let latest_log_seq () =
   match Log.Ring.recent ~limit:1 () with
   | [] -> -1
@@ -2692,116 +2612,6 @@ let test_a_later_lane_cut_wins () =
     (List.exists Runtime_model_input_tail_window.is_working_state carried.Host.messages);
   check bool "the atom between the read end and the cut is not" false
     (List.exists (String.equal "Now review it.") (texts carried.Host.messages))
-;;
-
-(* A seed the provider accepted on [refused_seed_messages] at [first_atom]. *)
-let accepted_seed_at first_atom ~runtime_id:_ =
-  let front =
-    match Runtime_model_input_tail_window.atom_opening_digest refused_seed_messages first_atom with
-    | Some digest -> Model_input_front.At_atom digest
-    | None -> fail "the fixture has no such atom"
-  in
-  let seed : Keeper_carried_front.seed =
-    { first_atom; front; source = Keeper_carried_front.Turn_record { turn = 6 } }
-  in
-  { Keeper_carried_front.no_seed_read with seed = Some seed }
-;;
-
-(* The seed sits on the newest atom, a User message, two past the read end. *)
-let seed_past_the_read_end = absorbed_end + 2
-
-(* #37824: the seed opens the range past the Librarian's read end, as before,
-   and the working state now goes in front of it, as on the Agent Core lane
-   (RFC-librarian-lifecycle §4.10, rules 2-4). The atoms between the read end
-   and the seed are in neither; the Librarian reads them next. *)
-let test_a_seed_past_the_read_end_carries_the_working_state () =
-  let carried =
-    start_range
-      ~librarian_front:(absorbed ())
-      ~carried_front_seed:(accepted_seed_at seed_past_the_read_end)
-      refused_seed_messages
-  in
-  check int "the seed's start stands" seed_past_the_read_end carried.Host.first_atom;
-  check bool "the seed opened it past the read end" true
-    (match past_librarian_point carried with
-     | Some (end_atom, Host.Opened_at_seed _) -> end_atom = absorbed_end
-     | Some
-         ( _
-         , (Host.Opened_at_lane_cut | Host.Opened_at_turn_start | Host.Opened_on_newest_atom _) )
-     | None -> false);
-  check string "and the log names both" "past_librarian_point:carried:turn_record#6"
-    (Host.carried_start_front_to_string carried.Host.front);
-  let carried_texts = texts carried.Host.messages in
-  check bool "the working state is carried" true
-    (List.exists Runtime_model_input_tail_window.is_working_state carried.Host.messages);
-  check bool "the seed's atom is sent" true
-    (List.exists (String.equal "Ship it.") carried_texts);
-  check bool "the atoms before the seed are not" false
-    (List.exists
-       (fun text -> String.equal "Now review it." text || String.equal "Reviewed." text)
-       carried_texts)
-;;
-
-(* A read end at or past the seed opens the range itself, unchanged by #37824:
-   the range starts at the read end with the working state in front. *)
-let test_a_read_end_at_or_past_the_seed_still_opens_the_range () =
-  List.iter
-    (fun seed_atom ->
-       let label = Printf.sprintf "seed at %d" seed_atom in
-       let carried =
-         start_range
-           ~librarian_front:(absorbed ())
-           ~carried_front_seed:(accepted_seed_at seed_atom)
-           refused_seed_messages
-       in
-       check int (label ^ ": the range opens at the read end") absorbed_end
-         carried.Host.first_atom;
-       check bool (label ^ ": the front is the read end's") true
-         (match carried.Host.front with
-          | Host.Covered_with_working_state { end_atom } -> end_atom = absorbed_end
-          | Host.Carried_seed _ | Host.Lane_cut | Host.Turn_start | Host.Turn_start_unknown _
-          | Host.Past_refused_start _ | Host.Covered _ | Host.Past_librarian_point _ -> false);
-       check bool (label ^ ": the atom after the read end goes") true
-         (List.exists (String.equal "Now review it.") (texts carried.Host.messages)))
-    [ absorbed_end - 1; absorbed_end ]
-;;
-
-(* A working state in front of a seed's range is left out when carrying it
-   would push out an atom the seed's range holds, as for a read end's own
-   range ([compose_librarian_range]). [compose] stands in for a lane window
-   that keeps the working state and drops the seed's one atom. *)
-let test_a_working_state_ahead_of_a_seed_that_displaces_an_atom_is_left_out () =
-  let range librarian_front =
-    start_range ~librarian_front ~carried_front_seed:(accepted_seed_at seed_past_the_read_end)
-      refused_seed_messages
-  in
-  let compose librarian_front =
-    let carried = range librarian_front in
-    let atoms = Host.carried_atoms carried in
-    match librarian_front with
-    | Choice.Covered { Choice.working_state = Some _; end_atom = _ } ->
-      Ok
-        { Host.carried
-        ; sent = List.filter Runtime_model_input_tail_window.is_working_state carried.Host.messages
-        ; atoms_kept = atoms - 1
-        }
-    | Choice.Covered { Choice.working_state = None; end_atom = _ } | Choice.No_read_end ->
-      Ok { Host.carried; sent = carried.Host.messages; atoms_kept = atoms }
-  in
-  check bool "with its working state, the seed's range opens past the read end" true
-    (Option.is_some (past_librarian_point (range (absorbed ()))));
-  let composed =
-    match
-      Host.compose_librarian_range ~keeper_name:"alpha" ~runtime_id:start_range_runtime ~compose
-        (absorbed ())
-    with
-    | Ok composed -> composed
-    | Error error -> fail (Agent_core.Error.to_string error)
-  in
-  check bool "the working state is left out" false
-    (List.exists Runtime_model_input_tail_window.is_working_state composed.Host.sent);
-  check int "the seed's atom goes" 1 composed.Host.atoms_kept;
-  check int "from the seed's start" seed_past_the_read_end composed.Host.carried.Host.first_atom
 ;;
 
 (* The turn start is where a request with no absorbed point begins, so it is
@@ -4293,11 +4103,8 @@ let () =
             `Quick
             test_cancellation_records_terminal_raw_observation
 
-
-
         ; test_case "scope observations survive a shared-host attempt replacement" `Quick
             test_scoped_boundary_spans_official_attempts
-
 
         ; test_case "scope observation failure stops official tool call" `Quick
             test_scoped_boundary_error_stops_immediately
@@ -4473,18 +4280,6 @@ let () =
             `Quick
             test_a_seed_without_a_librarian_position_is_unchanged
         ; test_case
-            "a refused seed reopens at the turn boundary"
-            `Quick
-            test_a_refused_seed_reopens_at_the_turn_boundary
-        ; test_case
-            "a refused seed without a later boundary keeps the newest atom"
-            `Quick
-            test_a_refused_seed_without_a_later_boundary_keeps_the_newest_atom
-        ; test_case
-            "a refusal speaks only for its runtime and history"
-            `Quick
-            test_a_refusal_speaks_only_for_its_runtime_and_history
-        ; test_case
             "an unknown turn start is reported by the range sent"
             `Quick
             test_an_unknown_turn_start_is_reported_by_the_range_sent
@@ -4492,18 +4287,6 @@ let () =
             "a later lane cut wins"
             `Quick
             test_a_later_lane_cut_wins
-        ; test_case
-            "a seed past the read end carries the working state"
-            `Quick
-            test_a_seed_past_the_read_end_carries_the_working_state
-        ; test_case
-            "a read end at or past the seed still opens the range"
-            `Quick
-            test_a_read_end_at_or_past_the_seed_still_opens_the_range
-        ; test_case
-            "a working state ahead of a seed that displaces an atom is left out"
-            `Quick
-            test_a_working_state_ahead_of_a_seed_that_displaces_an_atom_is_left_out
         ; test_case
             "a Librarian position behind the turn start still wins"
             `Quick

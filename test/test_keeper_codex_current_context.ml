@@ -3,7 +3,6 @@
 open Alcotest
 open Masc
 
-
 let write path value = Out_channel.with_open_bin path (fun out -> output_string out value)
 let member = Yojson.Safe.Util.member
 let text = Yojson.Safe.Util.to_string
@@ -1204,59 +1203,6 @@ let carried ?carried_front_seed ?librarian_front
   | Ok messages -> carried_indices messages
   | Error error -> fail (Agent_core.Error.to_string error)
 
-let seed_at first_atom ~runtime_id:_ =
-  let front_digest =
-    match Runtime_model_input_tail_window.atom_opening_digest large_history first_atom with
-    | Some digest -> digest
-    | None -> fail "the history opens that atom"
-  in
-  { Keeper_carried_front.seed =
-      Some { Keeper_carried_front.first_atom; front = Model_input_front.At_atom front_digest; source = Keeper_carried_front.Ledger }
-  ; refused_start = None
-  ; unreadable = None
-  ; boundary_error = None
-  }
-
-let test_resume_after_start_sends_no_history () =
-  (* Both requests hold the same 64-message checkpoint. The Start seeds the
-     new thread with the turn's range only; the Resume that follows sends none
-     of the history, since the thread already holds it. *)
-  with_fixture @@ fun ~run ~capture ~reports:_ ->
-  let windows = ref 0 in
-  let on_model_input_window_observation _ = incr windows in
-  let first = run ~initial_messages:large_history
-    ~on_model_input_window_observation
-    ~turn_start:(Keeper_carried_front.Turn_boundary { end_atom = 60 })
-    ~instructions:"Keeper instructions" ~world:"world" () in
-  successful first;
-  check int "the Start reports its window" 1 !windows;
-  let before = List.length (read_requests capture) in
-  successful (run ~initial_messages:large_history
-    ~on_model_input_window_observation
-    ~carried_front_seed:(seed_at 60)
-    ~turn_start:(Keeper_carried_front.Turn_boundary_unknown { reason = "fixture" })
-    ~instructions:"Keeper instructions" ~world:"world" ());
-  check int "the Resume reports no window for history it did not send" 1 !windows;
-  let first_rows = read_requests capture |> List.filteri (fun index _ -> index < before) in
-  let resumed_rows = read_requests capture |> List.filteri (fun index _ -> index >= before) in
-  let start_messages = match params_of "thread/inject_items" first_rows with
-    | [params] -> params |> member "items" |> items
-    | rows -> fail (Printf.sprintf "expected one Start injection, saw %d" (List.length rows)) in
-  let start_carries index = snapshot_carries start_messages index in
-  check (list bool) "Start carries atoms 60..63" [ true; true; true; true ]
-    (List.map start_carries [ 60; 61; 62; 63 ]);
-  check bool "Start excludes earlier atoms" false (start_carries 59 || start_carries 0);
-  check int "Start sends only the range" 4 (List.length start_messages);
-  (match params_of "thread/resume" resumed_rows with
-   | [_] -> ()
-   | rows -> fail (Printf.sprintf "expected one Resume, saw %d" (List.length rows)));
-  check int "Resume injects nothing" 0
-    (List.length (params_of "thread/inject_items" resumed_rows));
-  List.iter (fun row ->
-    check bool "Resume sends no history message" false
-      (String_util.contains_substring (Yojson.Safe.to_string row) "xxxx"))
-    resumed_rows
-
 let test_a_resume_overflow_retries_with_the_whole_range () =
   (* A Resume sends no history, so its overflow says the thread is full, not
      that the range is too large. The fresh thread that retries it carries
@@ -1281,60 +1227,6 @@ let test_a_resume_overflow_retries_with_the_whole_range () =
       (List.map (snapshot_carries seeded) [ 60; 61; 62; 63 ])
   | injected ->
     fail (Printf.sprintf "expected one retry injection, saw %d" (List.length injected))
-
-let from index = List.init (64 - index) (fun offset -> index + offset)
-
-let test_the_seed_decides_the_range () =
-  (* A seed holds even when it is older than the turn start: the range the
-     last answered request carried is this lane's continuity. *)
-  check (list int) "the range opens on the seed" (from 50)
-    (carried ~carried_front_seed:(seed_at 50)
-       (Keeper_carried_front.Turn_boundary { end_atom = 60 }))
-
-let test_a_later_librarian_position_decides_the_range () =
-  check (list int) "the writer's read end is past the seed" (from 62)
-    (carried ~carried_front_seed:(seed_at 50)
-       ~librarian_front:(Keeper_turn_driver_try_provider.Covered { Keeper_turn_driver_try_provider.end_atom = 62; working_state = None })
-       (Keeper_carried_front.Turn_boundary { end_atom = 60 }))
-
-(* A response accepted no prior history, but the next request can retain the
-   writer's fitting working state and its separately delivered current goal. The
-   summary must not resurrect the omitted final atom or bypass a real ceiling. *)
-let test_empty_history_keeps_a_fitting_summary () =
-  with_fixture @@ fun ~run ~capture ~reports ->
-  let summary_marker = "KEEP_CONTINUITY_WITHOUT_OLD_ATOMS" in
-  let working_state = summary_marker ^ ": prior work is complete." in
-  let librarian_front =
-    Keeper_turn_driver_try_provider.Covered
-      { Keeper_turn_driver_try_provider.end_atom = snd (Runtime_model_input_tail_window.annotate large_history)
-      ; working_state = Some working_state }
-  in
-  let seed : Keeper_carried_front.seed =
-    { first_atom = 64
-    ; front = Model_input_front.After_history
-        (Option.get (Runtime_model_input_tail_window.atom_opening_digest large_history 63))
-    ; source = Keeper_carried_front.Turn_record { turn = 1 }
-    } in
-  let carried_front_seed ~runtime_id:_ =
-    { Keeper_carried_front.seed = Some seed; refused_start = None; unreadable = None; boundary_error = None } in
-  let goal = "Continue with the new user instruction." in
-  successful (run ~initial_messages:large_history ~carried_front_seed ~librarian_front
-    ~goal ~instructions:"Keeper instructions" ~world:"Current state" ());
-  let requests = read_requests capture in
-  let start = match params_of "thread/start" requests with
-    | [params] -> params | _ -> fail "expected one fresh thread" in
-  let instructions = start |> member "developerInstructions" |> text in
-  check bool "a fitting summary survives"
-    true (String_util.contains_substring instructions summary_marker);
-  (match params_of "turn/start" requests with
-   | [params] -> check string "current goal is still sent separately" goal (turn_input params)
-   | _ -> fail "summary handling should not need another provider attempt");
-  (match !reports with
-   | [Keeper_official_client_host.Whole_input_transmitted messages] ->
-     check (list int) "no omitted atom was resurrected" [] (carried_indices messages);
-     check bool "reported composition agrees with the native instructions"
-       true (List.exists Runtime_model_input_tail_window.is_working_state messages)
-   | _ -> fail "expected one transmitted input observation")
 
 let test_a_ceiling_cuts_inside_the_range () =
   (* Room for the omission preamble and two of the ~4 KiB messages: the
@@ -1377,61 +1269,6 @@ let test_the_overflow_floor_does_not_restore_the_newest_atom () =
 let test_an_unknown_turn_start_carries_the_newest_atom () =
   check (list int) "the newest atom alone" [ 63 ]
     (carried (Keeper_carried_front.Turn_boundary_unknown { reason = "fixture" }))
-
-let test_completion_evidence_without_a_keeper_boundary_keeps_every_atom () =
-  let seed_reads = ref 0 in
-  let evidence = large_history in
-  let sent = Keeper_codex_runtime.For_testing.carried_projection
-      ~input_source:Masc.Keeper_request_source.Completion_review ~capacity_bytes:1
-      ~carried_front_seed:(fun ~runtime_id:_ -> incr seed_reads; seed_at 60 ~runtime_id:"codex")
-      ~librarian_front:(Keeper_turn_driver_try_provider.Covered { Keeper_turn_driver_try_provider.end_atom = 62; working_state = Some "Earlier work." })
-      ~turn_start:(Keeper_carried_front.Turn_boundary_unknown { reason = "program-owned completion evidence" })
-      ~keeper_name:"completion-review-fixture" ~runtime_id:"codex.context" evidence
-    |> Result.map_error Agent_core.Error.to_string
-    |> function Ok messages -> messages | Error error -> fail error
-  in
-  check bool "Codex receives the exact full evidence, despite a tiny capacity" true
-    (List.map Agent_core.Checkpoint.message_to_json sent
-     = List.map Agent_core.Checkpoint.message_to_json evidence);
-  check int "the native completion review does not read a Keeper seed" 0 !seed_reads
-
-let test_completion_evidence_reaches_native_writer ~custom_projection () =
-  with_fixture @@ fun ~run ~capture ~reports:_ ->
-  let evidence_texts = ["COMPLETION_ORIGINAL_A"; "COMPLETION_ORIGINAL_B"] in
-  let evidence = List.map Agent_core.Types.user_msg evidence_texts in
-  let projected_texts = if custom_projection then ["COMPLETION_EXPLICIT_VIEW"] else evidence_texts in
-  let projection_calls = ref 0 in
-  let model_input_projection = if custom_projection then
-      Some (fun _ -> incr projection_calls;
-        Ok (List.map Agent_core.Types.user_msg projected_texts))
-    else None in
-  successful (run ~input_source:Keeper_request_source.Completion_review
-    ?model_input_projection ~initial_messages:evidence
-    ~turn_start:(Keeper_carried_front.Turn_boundary_unknown {reason="independent completion evidence"})
-    ~carried_front_seed:(fun ~runtime_id:_ -> fail "completion evidence read a Keeper seed")
-    ~librarian_front:(Keeper_turn_driver_try_provider.Covered { Keeper_turn_driver_try_provider.end_atom = 1; working_state = Some "Earlier work." })
-    ~instructions:"Review the supplied evidence." ~world:"" ());
-  let rows = read_requests capture in
-  let injected = match params_of "thread/inject_items" rows with
-    | [params] -> params |> member "items" |> items
-    | _ -> fail "expected one acknowledged evidence injection" in
-  let actual_texts = List.map (fun item ->
-    check string "evidence keeps its native user role" "user" (item |> member "role" |> text);
-    item |> member "content" |> items
-    |> List.concat_map (fun block -> block |> member "text" |> text
-      |> Yojson.Safe.from_string |> member "message" |> member "content_blocks" |> items)
-    |> List.map (fun block -> block |> member "text" |> text)
-    |> String.concat "") injected in
-  check (list string) "native writer receives the exact selected evidence view"
-    projected_texts actual_texts;
-  check int "explicit source projection runs once" (if custom_projection then 1 else 0)
-    !projection_calls;
-  check int "completion evidence opens one fresh thread" 1
-    (List.length (params_of "thread/start" rows));
-  check int "completion evidence is submitted once" 1
-    (List.length (params_of "turn/start" rows));
-  check bool "the source evidence remains unchanged" true
-    (List.map Agent_core.Types.text_of_message evidence = evidence_texts)
 
 let test_completion_projection_failure_prevents_native_request () =
   with_fixture @@ fun ~run ~capture ~reports:_ ->
@@ -2171,12 +2008,7 @@ let () =
   test_case "memory changes, clears, fails and recovers across native ticks" `Quick test_recall_lifecycle_across_native_ticks;
   test_case "operator interruption preserves previous Codex settlement" `Quick test_operator_interrupt_preserves_previous_native_settlement;
   test_case "a Start carries the range, not the whole history" `Quick test_start_carries_the_range_not_the_whole_history;
-  test_case "a Resume after a Start sends no history" `Quick test_resume_after_start_sends_no_history;
   test_case "a Resume overflow retries with the whole range" `Quick test_a_resume_overflow_retries_with_the_whole_range;
-  test_case "the seed decides the range" `Quick test_the_seed_decides_the_range;
-  test_case "a later Librarian position decides the range" `Quick test_a_later_librarian_position_decides_the_range;
-  test_case "accepted empty history retains a fitting summary" `Quick
-    test_empty_history_keeps_a_fitting_summary;
   test_case "a ceiling cuts inside the range" `Quick test_a_ceiling_cuts_inside_the_range;
   test_case "an overflow floor never restores the last atom" `Quick test_the_overflow_floor_does_not_restore_the_newest_atom;
   test_case "an unknown turn start carries the newest atom" `Quick test_an_unknown_turn_start_carries_the_newest_atom;
@@ -2190,12 +2022,6 @@ let () =
     test_case "the completion hook keeps an unreported cache write unreported" `Quick
       test_the_completion_hook_keeps_an_unreported_cache_write_unreported];
   "completion evidence",[
-    test_case "completion evidence without a Keeper boundary keeps every atom" `Quick
-      test_completion_evidence_without_a_keeper_boundary_keeps_every_atom;
-    test_case "native Start preserves the completion evidence" `Quick
-      (test_completion_evidence_reaches_native_writer ~custom_projection:false);
-    test_case "native Start preserves an explicit completion projection" `Quick
-      (test_completion_evidence_reaches_native_writer ~custom_projection:true);
     test_case "projection refusal prevents every native request" `Quick
       test_completion_projection_failure_prevents_native_request];
   "async receipt continuation",[

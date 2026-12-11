@@ -88,26 +88,31 @@ type projection =
 
 type window_observation =
   { transmitted_atoms : int
-  ; total_atoms : int
-  ; model_input_front : Model_input_front.t
+  ; model_input_front : Model_input_front.Stored.t
   }
 
 (* Empty carriage records the end of the offered history. It must replace
    the preceding projection even when an overflow retry carries no atom. *)
-let observe ~digest_at ~history_atom_count (projection : projection) =
+let observe ~witness_at ~history_atom_count (projection : projection) =
   let transmitted_atoms = projection.atom_count - projection.dropped_atoms in
   let front =
-    if transmitted_atoms > 0 then
-      Option.map (fun digest -> Model_input_front.At_atom digest)
-        (digest_at (history_atom_count - transmitted_atoms))
-    else if history_atom_count = 0 then Some Model_input_front.Empty_history
-    else Option.map (fun digest -> Model_input_front.After_history digest)
-        (digest_at (history_atom_count - 1))
+    if transmitted_atoms > 0
+    then (
+      let first_atom = history_atom_count - transmitted_atoms in
+      Option.map
+        (fun witness ->
+           if first_atom = 0
+           then Model_input_front.Stored.From_first_atom witness
+           else Model_input_front.Stored.At_atom witness)
+        (witness_at first_atom))
+    else if history_atom_count = 0
+    then Some Model_input_front.Stored.Empty_history
+    else
+      Option.map
+        (fun witness -> Model_input_front.Stored.After_history witness)
+        (witness_at (history_atom_count - 1))
   in
-  Option.map
-    (fun model_input_front ->
-       { transmitted_atoms; total_atoms = history_atom_count; model_input_front })
-    front
+  Option.map (fun model_input_front -> { transmitted_atoms; model_input_front }) front
 ;;
 
 let budget_error_to_string = function
@@ -218,42 +223,74 @@ let annotate messages = annotate_by Fun.id (for_compaction_replay messages)
    first message [annotate] labels with that index, a [User] or [Assistant]
    message (or the orphan row that heads a history cut upstream). A [Tool]
    message or historical context row that joins the atom later carries an
-   index the atom already has, so it never becomes the opener. The digest is over the checkpoint
-   encoding of that one message, the bytes a save writes for it.
+   index the atom already has, so it never becomes the opener. The digest is
+   over the checkpoint encoding of that one message, the bytes a save writes
+   for it. [annotate] keeps one entry per message in list order, so an
+   opener's place in [labelled] is its message number in [messages].
 
-   Partial application does the labelling once; each lookup encodes and
-   hashes one message. *)
-let digest_for_labelled labelled =
-  let openers_rev, _next =
+   Building the value does the labelling once; each digest lookup encodes
+   and hashes one message. *)
+type openings =
+  { atom_count : int
+  ; openers : (int * Agent_core.Types.message) array
+  }
+
+let openings messages =
+  let labelled, atom_count = annotate messages in
+  let openers_rev, (_ : int), (_ : int) =
     List.fold_left
-      (fun (openers, next) (message, label) ->
+      (fun (openers, next, position) (message, label) ->
          match label with
-         | Atom index when index = next -> message :: openers, next + 1
-         | Atom _ | Pinned -> openers, next)
-      ([], 0)
+         | Atom index when index = next -> (position, message) :: openers, next + 1, position + 1
+         | Atom _ | Pinned -> openers, next, position + 1)
+      ([], 0, 0)
       labelled
   in
-  let openers = Array.of_list (List.rev openers_rev) in
-  fun atom ->
-    if atom < 0 || atom >= Array.length openers
+  { atom_count; openers = Array.of_list (List.rev openers_rev) }
+;;
+
+let openings_atom_count openings = openings.atom_count
+
+let opening_digest openings atom =
+  if atom < 0 || atom >= Array.length openings.openers
+  then None
+  else (
+    let (_ : int), message = openings.openers.(atom) in
+    let encoded = Yojson.Safe.to_string (Agent_core.Checkpoint.message_to_json message) in
+    Some Agent_core_sha256.(digest_string encoded |> to_hex))
+;;
+
+let opening_witness openings atom =
+  Option.map
+    (fun digest ->
+       let message, (_ : Agent_core.Types.message) = openings.openers.(atom) in
+       { Model_input_front.Stored.message; digest })
+    (opening_digest openings atom)
+;;
+
+(* The openers stand in ascending message order, one per atom. *)
+let atom_opened_by openings ~message =
+  let rec search low high =
+    if low >= high
     then None
     else (
-      let encoded =
-        Yojson.Safe.to_string
-          (Agent_core.Checkpoint.message_to_json openers.(atom))
-      in
-      Some Agent_core_sha256.(digest_string encoded |> to_hex))
+      let middle = low + ((high - low) / 2) in
+      let opener, (_ : Agent_core.Types.message) = openings.openers.(middle) in
+      if opener = message
+      then Some middle
+      else if opener < message
+      then search (middle + 1) high
+      else search low middle)
+  in
+  search 0 (Array.length openings.openers)
 ;;
 
 let atom_opening_index messages =
-  let labelled, atom_count = annotate messages in
-  atom_count, digest_for_labelled labelled
+  let openings = openings messages in
+  openings.atom_count, opening_digest openings
 ;;
 
-let atom_opening_digest messages =
-  let labelled, _atom_count = annotate messages in
-  digest_for_labelled labelled
-;;
+let atom_opening_digest messages = opening_digest (openings messages)
 
 let first_atom_at_or_after messages ~message_index =
   let labelled, atom_count = annotate messages in

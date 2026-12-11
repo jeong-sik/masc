@@ -21,8 +21,9 @@
     ledger's: the last request's observed front.
     Without one, it is the range the newest turn record joined to an actual
     provider response, whichever runtime observed it -- an official client's
-    record counts the same history as an Agent Core one -- read as
-    [total_atoms - transmitted_atoms]. A front a refusal moved in this turn
+    record counts the same history as an Agent Core one -- read at the
+    atom its recorded message opens in the history in hand. A front a
+    refusal moved in this turn
     ({!Turn_start_after_refusal}, {!This_turn_start_after_refusal}), or the
     size signal moved ({!Turn_start_at_max_context}), belongs to the turn and
     takes precedence over an older front in a later candidate's ledger.
@@ -73,9 +74,8 @@ type seed =
         (** [At_atom] witnesses [first_atom]; [After_history] witnesses
             [first_atom - 1], the end of a successfully omitted history.
             [Empty_history] with [first_atom = 0] is an offered-empty
-            history; with [first_atom > 0] it is a floor seed (#39013),
-            whose position stands past every atom, and [for_history]
-            drops it as [Front_atom_missing]. *)
+            history; past atom 0 it names no atom, and [for_history] drops
+            it as [Front_atom_missing]. *)
   ; source : source
   }
 
@@ -159,22 +159,6 @@ val composer_of_runtime : Runtime_instance.t option -> composer
 
 val composer_to_string : composer -> string
 
-val of_records
-  :  trace_id:string
-  -> Turn_record.t list
-  -> seed option
-(** The highest [absolute_turn] of [trace_id] carrying
-    [response_observed_model_input]. Different turn numbers may be in any
-    input order. Input order affects ties: observations sharing a turn number
-    must be chronological, oldest first, and the last entry wins. A direct
-    retry can reuse a turn number. {!read_seed} passes singleton lists while
-    traversing storage newest first, so it uses storage order instead.
-    The producer joined this range to a response; the
-    runtime can be removed or redefined in the current catalog without
-    changing that fact. The joined runtime remains attribution, not a lookup
-    requirement. A different trace is a different history; {!for_history}
-    checks the selected position against the caller's current history. *)
-
 type unreadable_records =
   { count : int  (** At least 1. *)
   ; first_reason : string
@@ -186,12 +170,47 @@ type unreadable_records =
 
 type refused_start =
   { runtime_profile : string  (** The runtime whose typed refusal it was. *)
-  ; first_atom : int  (** Where the refused range opened. *)
+  ; first_atom : int  (** Where the refused range opened, in the history read against. *)
   ; front : Model_input_front.t
   ; turn : int
   }
 (** The start of a request range a runtime refused
-    ({!Turn_record.refused_model_input}). *)
+    ({!Turn_record.refused_model_input}), read against the history in hand. *)
+
+type recorded_refusal =
+  { runtime_profile : string
+  ; front : Model_input_front.Stored.t
+  ; turn : int
+  }
+(** A refusal as its turn record stores it, before it is read against a
+    history. *)
+
+(** Why a recorded position or a seed names nothing in the history in hand. *)
+type dropped_front =
+  | Front_atom_missing
+      (** No atom of the history opens at the recorded message, or at
+          [first_atom]; or a refused start names no front at all: a floor
+          (#39013) drops this way, whatever the history holds. A floor that
+          is the newest response reads as no seed and drops nothing. *)
+  | Front_message_differs
+      (** That atom opens with another message: messages before the front
+          were removed or replaced. *)
+
+val dropped_front_to_string : dropped_front -> string
+
+type dropped_record =
+  | Dropped_seed of
+      { turn : int
+      ; front : Model_input_front.Stored.t
+      ; reason : dropped_front
+      }
+      (** The newest response-observed front names no atom of this history.
+          No older record is read in its place. *)
+  | Dropped_refused_start of
+      { refused : recorded_refusal
+      ; reason : dropped_front
+      }
+      (** The standing refusal's start names no atom of this history. *)
 
 type seed_read =
   { seed : seed option
@@ -204,6 +223,10 @@ type seed_read =
             does not end it: it says nothing about this runtime's window
             (#54719). [seed] is still the newest accepted range behind it
             (RFC-librarian-lifecycle §4.10). *)
+  ; dropped : dropped_record list
+        (** Recorded positions this history does not hold, reported by
+            {!warn_seed_read_failures}. A dropped seed leaves [seed = None];
+            a dropped refusal leaves [refused_start = None]. *)
   ; unreadable : unreadable_records option
         (** [None] when every record read decoded. A seed is looked for among
             the records that did, so [seed = None] with [Some _] here is
@@ -215,10 +238,16 @@ type seed_read =
             for TurnRecord rows. A boundary error admits no seed. *)
   }
 
-type seed_reader = runtime_id:string -> seed_read
-(** Reads the seed and the refusal standing for the runtime about to send.
-    The refusal is scoped to that runtime, so a reader is asked once per
-    runtime, not once per turn. *)
+type seed_reader =
+  runtime_id:string -> openings:Runtime_model_input_tail_window.openings -> seed_read
+(** Reads the seed and the refusal standing for the runtime about to send,
+    against the history [openings] was built from. A turn record names a
+    position by its message number; the read turns it into an atom of that
+    history, once the message there opens an atom with the recorded bytes.
+    That is the only place a recorded position becomes an atom (RFC
+    keeper-checkpoint-cost-follows-what-a-turn-touches §4 S3c1), so a seed
+    and a front this turn moved compare in one unit. The refusal is scoped to
+    that runtime, so a reader is asked once per runtime, not once per turn. *)
 
 val no_seed_read : seed_read
 (** No seed, unreadable record, or boundary error: a caller that reads no
@@ -229,20 +258,22 @@ val warn_seed_read_failures
   -> runtime_id:string
   -> seed_read
   -> unit
-(** Writes one WARN on [keeper_name]'s log for [unreadable] and one for
-    [boundary_error], each when set, naming [runtime_id], the runtime whose
-    request the read started. A read with neither writes nothing; [seed] is
-    not reported. The Agent Core attempt and the official-client host both
+(** Writes one WARN on [keeper_name]'s log for [unreadable], one for
+    [boundary_error], each when set, and one line per [dropped] record,
+    naming [runtime_id], the runtime whose request the read started. A read
+    with none of them writes nothing; [seed] is not reported. The Agent Core attempt and the official-client host both
     report their reads here, so one failure reads the same in either lane. *)
 
 val seed_read_of_rows
   :  trace_id:string
   -> runtime_id:string
+  -> openings:Runtime_model_input_tail_window.openings
   -> Yojson.Safe.t list
   -> seed_read
-(** {!of_records} over the rows that decode as turn records, with the rows
-    that do not counted and [refused_start] decided as {!read_seed} decides
-    it, rows oldest first. *)
+(** The seed and refusal {!read_seed} would read from these rows, oldest
+    first, read against [openings]: the highest [absolute_turn] of
+    [trace_id] carrying a response-observed front, the last of equal turns.
+    The rows that do not decode are counted. *)
 
 type refusal_scope =
   | For_runtime of string
@@ -256,6 +287,7 @@ val read_seed
   -> keeper_name:string
   -> trace_id:string
   -> scope:refusal_scope
+  -> openings:Runtime_model_input_tail_window.openings
   -> seed_read
 (** The last stored response observation in the current history generation,
     and, for [For_runtime], that runtime's standing refusal
@@ -277,38 +309,21 @@ val read_seed
     older than the match or generation boundary are not read. A turn log
     that cannot be read, holds a line that does not decode, or breaks the
     line order ({!Keeper_turn_log.step}) returns no seed and is reported in
-    [boundary_error]. Reads on the calling fiber; the turn driver calls it
-    once per provider attempt, and only while the pair has no ledger. *)
-
-(** Why {!for_history} dropped a seed. *)
-type dropped_front =
-  | Front_atom_missing
-      (** The history has no atom at [first_atom], or the seed names no front
-          at all: a floor seed (#39013) always drops this way, whatever the
-          history holds. *)
-  | Front_message_differs
-      (** The atom at [first_atom] opens with another message: atoms before
-          the front were removed or replaced. *)
+    [boundary_error]. The seed and refusal found are read against
+    [openings] as {!seed_reader} says. Reads on the calling fiber; the turn
+    driver calls it once per provider attempt, and only while the pair has no
+    ledger. *)
 
 val for_history
   :  digest_at:(int -> string option)
   -> seed
   -> (seed, dropped_front) result
 (** The seed while its opening atom or history-end witness matches the
-    history in hand; otherwise why not. A floor seed ([Empty_history] with
-    [first_atom > 0], #39013) names a position past every atom and always
-    drops as [Front_atom_missing]. A dropped position names no atom of this
+    history in hand; otherwise why not. An [Empty_history] seed past atom 0
+    names no atom and always drops as [Front_atom_missing]. A dropped
+    position names no atom of this
     history, and carrying the newest atom alone from there would never widen
     again, so the caller starts over as with no seed. *)
-
-val refused_start_for_history
-  :  digest_at:(int -> string option)
-  -> refused_start
-  -> (refused_start, dropped_front) result
-(** {!for_history} for a refused start: the refusal speaks for this history
-    only while the atom the refused range opened on is still that message. *)
-
-val dropped_front_to_string : dropped_front -> string
 
 val clamp_seed : atom_count:int -> seed -> int
 (** An accepted empty boundary may sit just past the newest atom. *)

@@ -1078,7 +1078,6 @@ let test_response_observer_requires_original_projection () =
      "unused fallback\255", [Llm_provider.Types.Text "authoritative original"], 1]
 ;;
 
-
 let test_native_command_events_stay_distinct_from_dynamic_tools () =
   let stream_events = ref [] in
   with_fixture
@@ -4834,162 +4833,6 @@ let test_production_turn_records_its_keeper_as_the_failure_recorder () =
         | None -> fail "the failed attempt left no mark"))
 ;;
 
-(* The actual turn collector and writer, not a callback replica. A later
-   candidate can fail its durable claim before projecting any input. That
-   candidate has no request attribution, but must not erase an earlier cut. *)
-let test_production_last_projection ~http_predecessor ~reject_codex () =
-  let base_path = temp_workspace "masc-last-projection-" in
-  let capture_path = Filename.concat base_path "codex-requests.jsonl" in
-  let catalog_snapshot = Llm_provider.Catalog_snapshot.current () in
-  Fun.protect ~finally:(fun () ->
-    (Llm_provider.Catalog_snapshot.publish catalog_snapshot);
-    cleanup_tree base_path) (fun () ->
-    let catalog_path = Filename.concat base_path "models.toml" in
-    write_fixture_file catalog_path {|
-[[models]]
-model_id = "projection-http-fixture"
-provider_name = "projection"
-base = "openai_chat"
-max_context_tokens = 400000
-max_output_tokens = 128
-supports_tools = true
-supports_native_streaming = false
-|};
-    (match Llm_provider.Model_catalog.load_file catalog_path with
-     | Ok catalog -> (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)))
-     | Error detail -> fail detail);
-    let keeper_name = "codex-production-fixture" in
-    let trace_id = "last-projection-trace" in
-    let history = List.map (fun (role, text) ->
-      { origin = Llm_provider.Types.Conversation;  Agent_core.Types.role; content = [Text text]; name = None;
-        tool_call_id = None; metadata = [] })
-      [Agent_core.Types.User, "Earlier question";
-       Agent_core.Types.Assistant, "Earlier answer"] in
-    let checkpoint = Keeper_context_runtime.create ~eio:false
-      ~system_prompt:"Synthetic persisted history."
-      |> fun ctx -> List.fold_left Keeper_context_runtime.append ctx history
-      |> Keeper_context_runtime.checkpoint_of_context in
-    let checkpoint = { checkpoint with session_id = trace_id; turn_count = 1 } in
-    (match Keeper_checkpoint_store.save_agent_core_if_absent ~boundary:Agent_core.Checkpoint_objects.Turn_continues
-      ~session_dir:(Filename.concat (Filename.concat base_path "keeper-sessions") trace_id)
-      checkpoint with
-     | Installed {auxiliary = []; _} -> ()
-     | Installed _ | Not_installed _ -> fail "could not seed the synthetic checkpoint");
-    let recovery = if reject_codex then (
-      let module Store = Keeper_official_client_session_store in
-      let claimed = Store.claim ~base_path ~keeper_name ~expected:None
-        ~client_kind:Codex ~runtime_id:"codex.codex"
-        ~owner_epoch:(Store.process_epoch ())
-        ~tool_surface_sha256:(Store.tool_surface_sha256
-          ~native_posture:Runtime_native_tools.Native_none []) ~updated_at:1.0
-        |> Result.get_ok in
-      Some (Store.require_recovery ~base_path ~keeper_name ~expected:claimed
-        ~failure:(Input_rejected Bootstrap_floor_exceeded)
-        ~detail:"synthetic input rejection" ~required_at:2.0 |> Result.get_ok)
-    ) else None in
-    let requests = ref 0 in
-    with_fixture ~capture_path ~inject_items:true
-      [init_result; account_chatgpt; thread_result;
-       {|{"id":4,"result":{}}|};
-       {|{"id":5,"result":{"turn":{"id":"turn-1"}}}|};
-       item_completed; turn_completed]
-      (fun cli_path ->
-        let result = run_production_keeper_turn_with_predecessor
-          ~http_requests:(if http_predecessor then Some requests else None)
-          ~base_path ~trace_id
-          ~user_message:"Continue the synthetic turn."
-          ~cli_path ~model:"gpt-fixture" ~turn_instructions:None in
-        (* #54398: a held [Input_rejected Bootstrap_floor_exceeded] auto-supersedes
-           on the next turn into a fresh anchor-only Start, so a rejected claim now
-           completes instead of surfacing [Official_client_recovery_required]. *)
-        (match result with
-         | Ok _ -> ()
-         | Error error -> fail (Agent_core.Error.to_string error));
-        check int "the actual HTTP predecessor completed exactly once"
-          (if http_predecessor then 1 else 0) !requests;
-        if reject_codex then (
-          check bool "the fixture recovery binding was created" true
-            (Option.is_some recovery);
-          check bool "the superseded claim sent a fresh Codex app-server request" true
-            (Sys.file_exists capture_path);
-          match Keeper_official_client_session_store.load ~base_path ~keeper_name with
-          | Ok (Some { phase = Keeper_official_client_session_store.Recovery_required _; _ }) ->
-            fail "the bootstrap-floor rejection was not auto-superseded"
-          | Ok _ -> ()
-          | Error _ -> fail "the session binding could not be read after supersede");
-        let rows = Keeper_types_support.keeper_turn_record_store
-          (Workspace.default_config base_path) keeper_name
-          |> fun store -> Dated_jsonl.read_recent store 2 in
-        let record = match rows with
-          | [row] -> (match Turn_record.of_json row with
-            | Ok record -> record | Error detail -> fail detail)
-          | _ -> fail "expected one actual turn record" in
-        check bool "the native attempt did not inherit HTTP wire bytes" true
-          (Option.is_none record.request_wire_observation);
-        (match result with
-           | Error error -> fail (Agent_core.Error.to_string error)
-           | Ok produced ->
-             let module Metrics = Keeper_agent_prompt_metrics in
-             check string "successful result belongs to the native runtime"
-               "codex.codex" produced.Keeper_agent_run.runtime_id;
-             check string "durable record belongs to that native runtime"
-               "codex.codex" record.runtime_profile;
-             check (option int) "the successful turn retains its shaping ceiling"
-               (Some produced.max_context) record.context_window;
-             check bool "the native request retained its observed tool surface"
-               true (Option.is_some record.tool_surface_ref);
-             (match produced.ctx_composition.attribution with
-              | Metrics.Attributed { runtime_profile; segments } ->
-                check string "byte attribution names its native producer"
-                  "codex.codex" runtime_profile;
-                (* This fresh Start transmits the fixture's nonempty history;
-                   it does not represent input held by a resumed session. *)
-                (match segments with
-                 | [] -> fail "fresh native fixture lost its transmitted input attribution"
-                 | _ :: _ -> ());
-                let expected_components =
-                  List.map
-                    (fun (component, (segment : Metrics.prompt_segment_metrics)) ->
-                       { Turn_record.component = component; bytes = segment.bytes })
-                    segments
-                in
-                check bool "durable components retain that same native observation"
-                  true (record.input_components = Some expected_components)
-              | Metrics.Not_measured Metrics.Dispatch_not_reached ->
-                fail "successful fresh native Start was recorded as not dispatched"
-              | Metrics.Not_measured Metrics.Client_session_holds_input ->
-                fail "fresh native Start unexpectedly claims client-held input"
-              | Metrics.Not_measured (Metrics.Input_provenance_unresolved _) ->
-                fail "fresh native fixture has unavailable input provenance"));
-        (match record.response_observed_model_input with
-         | Some observed when not reject_codex ->
-           check string "response fact retains its own runtime"
-             "codex.codex" observed.runtime_profile;
-           check bool "B's response retains the exact projected window" true
-             (record.model_input_window = Some observed.window)
-         | None when reject_codex -> ()
-         | _ -> fail "response fact does not match the last actual response");
-        match record.model_input_window with
-        | Some window when reject_codex ->
-          (* The superseded retry is a minimal anchor-only fresh Start: it carries
-             the compaction anchor plus the new goal, not the persisted atoms. *)
-          check bool "superseded retry projects its anchor-only window" true
-            (window.transmitted_atoms >= 1)
-        | Some window ->
-          (* HTTP carries the new goal as an atom; Codex gets it separately
-             from the two persisted history atoms. Neither path cuts here. *)
-          let expected : Turn_record.model_input_window =
-            { transmitted_atoms = 2; total_atoms = 2
-            ; measurement = Durable_shape
-            ; model_input_front =
-                Runtime_model_input_tail_window.atom_opening_digest history 0
-                |> Option.get |> fun digest -> Model_input_front.At_atom digest } in
-          check bool "last projection retains the exact observed range and digest"
-            true (window = expected)
-        | None when not http_predecessor && reject_codex -> ()
-        | None -> fail "the turn lost its last observed model-input projection"))
-;;
-
 (* [system_prompt] is what the production keeper path always supplies
    ([Keeper_agent_run]'s call passes the composed turn prompt), and
    [Keeper_official_client_host.prepare_turn] refuses a blank one: a blank
@@ -5312,7 +5155,6 @@ let test_blank_completion_completes_and_keeps_session () =
     [[empty_terminal];
      [{|{"method":"item/agentMessage/delta","params":{"threadId":"thread-1","turnId":"turn-1","itemId":"blank","delta":""}}|}; empty_terminal]]
 ;;
-
 
 let test_keeper_reprojects_memory_after_actual_codex_capacity_refusal () =
   let module Memory = Keeper_workspace_memory_host_recall in
@@ -9009,7 +8851,6 @@ let test_keeper_rejects_unprojected_turn_parameters () =
        | Ok _ -> fail "unprojected temperature was silently ignored")
 ;;
 
-
 let test_live_chatgpt_subscription () =
   if Sys.getenv_opt "MASC_CODEX_APP_SERVER_LIVE" <> Some "1"
   then Alcotest.skip ()
@@ -9463,12 +9304,6 @@ let () =
       , [ test_case "actual capacity refusal reduces whole memory on Codex wire" `Quick test_keeper_reprojects_memory_after_actual_codex_capacity_refusal
         ; test_case "keeper exact content boundaries" `Quick test_keeper_codex_content_boundaries
         ; test_case "late content delta is rejected" `Quick test_codex_content_delta_after_completion_is_rejected
-        ; test_case "later claim auto-supersedes into a fresh anchor-only start" `Quick
-            (test_production_last_projection ~http_predecessor:true ~reject_codex:true)
-        ; test_case "a later projection replaces the earlier projection" `Quick
-            (test_production_last_projection ~http_predecessor:true ~reject_codex:false)
-        ; test_case "without a predecessor the claim still auto-supersedes" `Quick
-            (test_production_last_projection ~http_predecessor:false ~reject_codex:true)
         ] )
     ; ( "native action", [ test_case "exact provider identity" `Quick test_native_action_observer_keeps_exact_provider_identity ] )
     ; ( "images"

@@ -2493,8 +2493,20 @@ type chat_operation = {
   batch_execution_id : Keeper_chat_operation.Operation_id.t option;
 }
 
+type interrupt_skipped =
+  | Skipped_not_current
+  | Skipped_settling
+  | Skipped_maintenance_running
+  | Skipped_held_by_autonomous_turn
+
+type applied_interrupt =
+  | Applied_nothing_named
+  | Applied_signalled
+  | Applied_interrupt_failed of string
+  | Applied_skipped of interrupt_skipped
+
 type interactive_outcome =
-  | Interactive_applied
+  | Interactive_applied of applied_interrupt
   | Interactive_stale_control
   | Interactive_paused
   | Interactive_replayed
@@ -3379,13 +3391,42 @@ let decode_running_chat_batch json =
       if member_count < 2 then Error "running batch must include at least two inputs"
       else Ok (Some { execution_id; member_count })
 
-let interactive_outcome_of_string raw =
+let interrupt_skipped_of_string raw =
   match String.lowercase_ascii (String.trim raw) with
-  | "applied" -> Some Interactive_applied
-  | "stale_control" -> Some Interactive_stale_control
-  | "paused" -> Some Interactive_paused
-  | "replayed" -> Some Interactive_replayed
+  | "not_current" -> Some Skipped_not_current
+  | "settling" -> Some Skipped_settling
+  | "maintenance_running" -> Some Skipped_maintenance_running
+  | "held_by_autonomous_turn" -> Some Skipped_held_by_autonomous_turn
   | _ -> None
+
+(* An applied receipt reports at most one of signalled, interruptError and
+   interruptSkipped; none when the Steer named no target. *)
+let decode_applied_interrupt inter =
+  let* signalled = required_bool_field inter "signalled" in
+  let* error = optional_object_field inter "interruptError" in
+  let* skipped =
+    decode_optional_enum ~field:"interruptSkipped" interrupt_skipped_of_string inter
+  in
+  match signalled, error, skipped with
+  | false, None, None -> Ok Applied_nothing_named
+  | true, None, None -> Ok Applied_signalled
+  | false, Some error, None ->
+      let* message = required_nonblank_string error "message" in
+      Ok (Applied_interrupt_failed message)
+  | false, None, Some reason -> Ok (Applied_skipped reason)
+  | true, Some _, _ | true, None, Some _ | false, Some _, Some _ ->
+      Error "interactive receipt reports more than one interrupt result"
+
+let decode_interactive_outcome inter =
+  let* raw = required_nonblank_string inter "outcome" in
+  match String.lowercase_ascii (String.trim raw) with
+  | "applied" ->
+      let* interrupt = decode_applied_interrupt inter in
+      Ok (Interactive_applied interrupt)
+  | "stale_control" -> Ok Interactive_stale_control
+  | "paused" -> Ok Interactive_paused
+  | "replayed" -> Ok Interactive_replayed
+  | word -> Error (Printf.sprintf "unknown outcome value %S" word)
 
 let operation_run_prefix = "keeper-operation-run-"
 
@@ -3427,11 +3468,9 @@ let decode_run_started_acceptance json =
     match interactive_opt with
     | None -> Ok (None, None)
     | Some inter ->
-        let* outcome =
-          decode_optional_enum ~field:"outcome" interactive_outcome_of_string inter
-        in
+        let* outcome = decode_interactive_outcome inter in
         let* token = optional_nonblank_string inter "chatControlToken" in
-        Ok (outcome, token)
+        Ok (Some outcome, token)
   in
   Ok (Chunk_accepted { operation_id; queued_count; state; interactive_outcome; control_token })
 

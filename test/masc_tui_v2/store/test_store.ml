@@ -8575,7 +8575,8 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
                  operation_id = tx_a.request_id;
                  queued_count = 0;
                  state = Keeper_chat_operation.State_name.Running;
-                 interactive_outcome = Some Wire_fleet.Interactive_applied;
+                 interactive_outcome =
+                   Some (Wire_fleet.Interactive_applied Wire_fleet.Applied_signalled);
                  control_token = Some "ctrl-tok-fresh";
                };
          })

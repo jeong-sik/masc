@@ -4342,11 +4342,41 @@ let test_agui_chat_stream_and_history_provenance () =
         operation_id = "tui-99-1";
         queued_count = 0;
         state = Keeper_chat_operation.State_name.Running;
-        interactive_outcome = Some Wire_fleet.Interactive_applied;
+        interactive_outcome =
+          Some (Wire_fleet.Interactive_applied Wire_fleet.Applied_signalled);
         control_token = Some "ctrl-tok-77";
       } ->
       ()
   | _ -> Alcotest.fail "unexpected Chunk_accepted decode");
+  (* A Steer that cut nothing carries the server's reason; a receipt that
+     reports two interrupt results is refused. *)
+  let steer_receipt fields =
+    Wire_fleet.decode_chat_stream_chunk
+      (parse_json
+         (Printf.sprintf
+            {|{"type": "RUN_STARTED", "timestamp": 1795252000100,
+               "threadId": "keeper:alpha-leader",
+               "runId": "keeper-operation-run-tui-99-3", "protocolVersion": "1.0",
+               "metadata": {"masc": {"operationId": "tui-99-3", "state": "Queued",
+                 "queuedCount": 1, "interactive": {"outcome": "applied",
+                   "chatControlToken": "ctrl-tok-78", "resumed": false, %s}}}}|}
+            fields))
+  in
+  (match steer_receipt {|"signalled": false, "interruptSkipped": "not_current"|} with
+  | Ok
+      (Wire_fleet.Chunk_accepted
+        {
+          interactive_outcome =
+            Some
+              (Wire_fleet.Interactive_applied
+                (Wire_fleet.Applied_skipped Wire_fleet.Skipped_not_current));
+          _;
+        }) ->
+      ()
+  | Ok _ | Error _ -> Alcotest.fail "a skipped Steer did not decode its reason");
+  Alcotest.(check bool) "a signalled and skipped receipt is refused" true
+    (Result.is_error
+       (steer_receipt {|"signalled": true, "interruptSkipped": "settling"|}));
   let accepted_queued =
     expect_ok "RUN_STARTED with a queued acceptance"
       (Wire_fleet.decode_chat_stream_chunk

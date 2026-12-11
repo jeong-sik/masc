@@ -864,8 +864,24 @@ val terminal_operation : chat_message -> string option
 val tool_operation : chat_message -> string option
 (** Operation identity from the persisted delivery key, slot and row role. *)
 
+(** Why an applied Steer did not interrupt the turn it named
+    (Keeper_chat_wire interrupt_skipped). *)
+type interrupt_skipped =
+  | Skipped_not_current
+  | Skipped_settling
+  | Skipped_maintenance_running
+  | Skipped_held_by_autonomous_turn
+
+(** What an applied Steer's interrupt target came to: the receipt's
+    signalled, interruptError (its public message) and interruptSkipped. *)
+type applied_interrupt =
+  | Applied_nothing_named
+  | Applied_signalled
+  | Applied_interrupt_failed of string
+  | Applied_skipped of interrupt_skipped
+
 type interactive_outcome =
-  | Interactive_applied
+  | Interactive_applied of applied_interrupt
   | Interactive_stale_control
   | Interactive_paused
   | Interactive_replayed

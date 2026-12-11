@@ -6993,3 +6993,97 @@ describe('LanesComposer Goal select', () => {
     view.unmount()
   })
 })
+
+describe('LanesComposer wake for a new Task', () => {
+  beforeEach(() => {
+    resetAuthStateForTests()
+    sessionEpoch.value += 1
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS, csrfToken: 'csrf-1' })
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  const WAKE_LINE = 'Task task-77 "문서 정리" 를 아직 아무도 맡지 않았으면 맡아 진행하세요. '
+
+  // `masc_add_task` answers task-77; each schedule call takes the next reply.
+  function serve(scheduleReplies: readonly unknown[]) {
+    const calls = { addTask: 0, schedules: [] as Record<string, unknown>[] }
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/mcp' && init?.method === 'POST') {
+        calls.addTask += 1
+        const rpc = JSON.parse(String(init.body)) as { id?: unknown }
+        const text = JSON.stringify({ ok: true, task_id: 'task-77', title: '문서 정리' })
+        return jsonResponse({ jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text }] } })
+      }
+      if (url === '/api/v1/tools/masc_schedule_create') {
+        const reply = scheduleReplies[calls.schedules.length]
+        calls.schedules.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+        return jsonResponse(reply)
+      }
+      return jsonResponse({})
+    })
+    return calls
+  }
+
+  function openComposer(onCreated: () => void) {
+    return render(h(LanesComposer, {
+      keepers: ['maker'],
+      goals: [],
+      rack: null,
+      subscriptionConfig: null,
+      canEditSubscriptions: false,
+      onCreated,
+      onClose: vi.fn(),
+    }))
+  }
+
+  // The wake named the new Task by title only. `keeper_task_claim` without an
+  // id takes the backlog's highest-priority, oldest Task, so the woken Keeper
+  // could claim another one. A typed instruction also dropped the Task line.
+  it('names the created task id in the wake for the chosen Keeper, also under a typed instruction', async () => {
+    const calls = serve([{ ok: true }])
+    const onCreated = vi.fn()
+    const view = openComposer(onCreated)
+    fireEvent.input(view.getByTestId('lanes-composer-task-title'), { target: { value: '문서 정리' } })
+    fireEvent.input(view.getByTestId('lanes-composer-message'), { target: { value: '오늘 안에 끝내 주세요.' } })
+    await act(async () => {
+      fireEvent.submit(view.getByTestId('lanes-composer-form'))
+    })
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalled())
+    expect(calls.schedules).toHaveLength(1)
+    expect(calls.schedules[0]).toMatchObject({
+      keeper_name: 'maker',
+      recurrence_kind: 'one_shot',
+      message: `${WAKE_LINE}오늘 안에 끝내 주세요.`,
+    })
+    view.unmount()
+  })
+
+  // The Task exists once the first schedule fails, and its title field is
+  // empty. The next submit woke the Keeper with no Task named.
+  it('still names the Task when the wake is sent again after a failed schedule', async () => {
+    const calls = serve([{ ok: false, message: 'store busy' }, { ok: true }])
+    const onCreated = vi.fn()
+    const view = openComposer(onCreated)
+    fireEvent.input(view.getByTestId('lanes-composer-task-title'), { target: { value: '문서 정리' } })
+    await act(async () => {
+      fireEvent.submit(view.getByTestId('lanes-composer-form'))
+    })
+    await waitFor(() => expect(view.getByRole('alert').textContent).toContain('store busy'))
+    expect((view.getByTestId('lanes-composer-task-title') as HTMLInputElement).value).toBe('')
+
+    await act(async () => {
+      fireEvent.submit(view.getByTestId('lanes-composer-form'))
+    })
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalled())
+    expect(calls.addTask).toBe(1)
+    expect(calls.schedules).toHaveLength(2)
+    expect(String(calls.schedules[1]!.message).startsWith(WAKE_LINE)).toBe(true)
+    view.unmount()
+  })
+})

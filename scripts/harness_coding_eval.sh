@@ -249,6 +249,17 @@ declare_context_recovery_memory() {
   fi
 }
 
+# The copied config ships `https_port = 8938`, the port an installed server
+# already holds. The server reads that port from runtime.toml only, so the
+# isolated server turns its TLS listener off in this copy.
+turn_off_https_listener() {
+  if ! MASC_CONFIG_DIR="${CONFIG_DIR}" "${SERVER_EXE}" config set --base-path "${TARGET_DIR}" \
+    transport.https_port=0 >/dev/null; then
+    echo "coding eval failed: could not set [transport] https_port in ${CONFIG_DIR}/runtime.toml" >&2
+    exit 1
+  fi
+}
+
 prepare_live_environment() {
   require_cmd docker
   local run_suffix
@@ -260,6 +271,7 @@ prepare_live_environment() {
   mkdir -p "${TARGET_DIR}" "${CONFIG_DIR}"
   freeze_executables
   cp -R "${ROOT_DIR}/config/." "${CONFIG_DIR}"
+  turn_off_https_listener
   # The eval Keeper names `base`, which the copied catalog lists with no build.
   # Promote the fixture image CI builds into Docker. The host file holds
   # builds only: the binary ships the names, `ocaml` included.

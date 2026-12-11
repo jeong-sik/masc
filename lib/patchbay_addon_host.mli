@@ -20,7 +20,8 @@ val requester : string
 
 val install_terminal_receiver :
   receive:(config:Workspace.config -> Patchbay_signal.trigger_envelope -> (bool,string) result) ->
-  forget:(config:Workspace.config -> event_id:string -> (unit,string) result) -> unit
+  forget:(config:Workspace.config -> event_id:string -> (unit,string) result) ->
+  after_release:(config:Workspace.config -> event_id:string -> (unit,string) result) -> unit
 
 val acknowledge_terminal :
   config:Workspace.config -> Patchbay_signal.trigger_envelope -> (unit,string) result
@@ -29,6 +30,7 @@ val acknowledge_terminal :
 
 module For_testing : sig
   val with_before_terminal_ack : (unit -> (unit,string) result) -> (unit -> 'a) -> 'a
+  val with_pending_terminal : (unit -> unit) -> (unit -> 'a) -> 'a
 end
 
 val dispatch_act :

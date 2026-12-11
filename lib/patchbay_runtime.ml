@@ -1296,9 +1296,20 @@ let delivery_target_label (target : Patchbay_engine.delivery_target) =
 
 (* This runs only after the state write released its lock. The producer's
    live custody survives any failed ACK write for the next ordinary retry. *)
+let acknowledge_terminal_source ~config event =
+  Patchbay_addon_host.acknowledge_terminal ~config event
+
+let acknowledge_ready_terminal ~config ~event_id =
+  let open Result.Syntax in
+  let* st = load_state_unlocked ~config_root:(config_root_of config)
+    |> Result.map_error emit_error_to_string in
+  match Patchbay_engine.ready_terminal_source st ~event_id with
+  | None -> Ok ()
+  | Some event -> acknowledge_terminal_source ~config event
+
 let acknowledge_terminal_sources ~config events =
   List.iter (fun (event:Patchbay_signal.trigger_envelope) ->
-    match Patchbay_addon_host.acknowledge_terminal ~config event with
+    match acknowledge_terminal_source ~config event with
     | Ok () -> ()
     | Error detail -> Log.Misc.warn "Patchbay native terminal ACK %s remains pending: %s" event.event_id detail
     | exception exn ->
@@ -2325,7 +2336,8 @@ let chain_verification_verdict prev config ~task_id ~producer ~authority
 
 let install () =
   if Atomic.compare_and_set installed false true then begin
-    Patchbay_addon_host.install_terminal_receiver ~receive:receive_terminal ~forget:forget_terminal;
+    Patchbay_addon_host.install_terminal_receiver ~receive:receive_terminal ~forget:forget_terminal
+      ~after_release:acknowledge_ready_terminal;
     Atomic.set Workspace_hooks.prepare_patchbay_task_source_fn prepare_patchbay_task_source;
     chain_atomic_hook Workspace_hooks.prepare_task_publication_fn chain_task_publication;
     chain_atomic_hook Workspace_hooks.observe_task_created_fn chain_task_created;

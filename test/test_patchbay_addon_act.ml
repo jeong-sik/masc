@@ -515,6 +515,42 @@ let test_confirmed_terminal_crosses_a_receiver_ack_crash () =
     check int "the existing and newly installed cables both receive the independent action" 3 (List.length (schedules ()));
     check int "one actual worker action per original source" 2 (List.length !(worker.calls)))
 
+let test_last_receiver_ack_hands_off_to_the_released_publisher () =
+  with_chain (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+    let path = Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"reader" |> unwrap in
+    write path "receiver initially unavailable";
+    let request_id = Runtime.For_testing.with_action_settled_observer
+      (fun ~base_path:_ ~instance_id:_ ~request_id:_ ~requester:_ -> ()) (fun () ->
+        let id = fire config (submitted ~task:"late-receiver" ~revision:"confirmed") in
+        let instance_id = Option.get (live_instance config) in
+        await clock (fun () -> match Runtime.retained_action ~config ~instance_id ~request_id:id |> unwrap with
+          | Some row -> row.state = Lane_addon_action.Confirmed | None -> false);
+        id) in
+    let event_id = AC.completed_event_id ~request_id |> unwrap in
+    let ready () =
+      Fs_compat.load_file (Patchbay_runtime.state_file_path ~config_root) |> Yojson.Safe.from_string
+      |> Patchbay_engine.state_of_yojson |> unwrap |> fun state ->
+         Option.is_some (Patchbay_engine.ready_terminal_source state ~event_id) in
+    let offered = ref 0 in
+    Patchbay_addon_host.For_testing.with_pending_terminal (fun () ->
+      incr offered;
+      check bool "the original publisher observed a still-pending receiver" false (ready ());
+      Sys.remove path;
+      let exe = Unix.realpath Sys.executable_name in
+      let pid = Unix.create_process exe [|exe;"--recover-addon-terminal";config.base_path|]
+          Unix.stdin Unix.stdout Unix.stderr in
+      (match snd (Unix.waitpid [] pid) with
+       | Unix.WEXITED 0 -> ()
+       | Unix.WEXITED n | Unix.WSIGNALED n | Unix.WSTOPPED n -> failf "last receiver recovery exited %d" n);
+      check bool "the second process committed the last receiver under the first process's claim" true (ready ());
+      check closed "the second process left the producer claim with its owner" Open (ledger config request_id))
+      (fun () -> Patchbay_runtime.recover_addon_acts ~config);
+    check int "only the original publisher observed the pending receiver" 1 !offered;
+    check closed "dropping its claim settles the exact now-ready event without a global retry" Confirmed (ledger config request_id);
+    check bool "its producer ACK released the ready event" false (ready ());
+    check delivery "the real receiver was offered once" (completion ~task:"late-receiver") (told_reader ~config_root);
+    check int "no second producer action" 1 (List.length !(worker.calls)))
+
 let named_receipts store =
   let directory = Filename.concat (Lane_addon_store.root store) "observation-requests" in
   Array.to_list (Sys.readdir directory) |> List.concat_map (fun instance ->
@@ -1358,6 +1394,8 @@ let () =
             test_recovery_settles_a_receipt_a_stopped_server_left_open
         ; test_case "confirmed output retains only its original receivers through a publisher crash" `Quick
             test_confirmed_terminal_crosses_a_receiver_ack_crash
+        ; test_case "the last receiver ACK crosses the still-held publication claim" `Quick
+            test_last_receiver_ack_hands_off_to_the_released_publisher
         ; test_case "a completion published twice is delivered once" `Quick
             test_a_completion_published_twice_is_delivered_once
         ; test_case "with no live worker nothing is sent and no receipt is written" `Quick

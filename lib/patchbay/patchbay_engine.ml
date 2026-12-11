@@ -482,6 +482,11 @@ let terminal_source_ready st ~event_id =
   | Some {routed_deliveries=Some ids;_} -> List.for_all (fun id -> not (Delivery_map.mem id st.deliveries)) ids
   | None | Some {routed_deliveries=None;_} -> false
 
+let ready_terminal_source st ~event_id =
+  match Code_map.find_opt event_id st.terminal_sources with
+  | Some row when terminal_source_ready st ~event_id -> Some row.event
+  | Some _ | None -> None
+
 let ready_terminal_sources ?delivery_id st =
   Code_map.bindings st.terminal_sources |> List.filter_map (fun (event_id,row) ->
     let belongs = match delivery_id,row.routed_deliveries with

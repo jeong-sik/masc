@@ -221,6 +221,9 @@ val note_terminal_source_routed : state -> event:Patchbay_signal.trigger_envelop
 val terminal_source_deliveries : state -> event_id:string -> pending_delivery list
 val terminal_source_ready : state -> event_id:string -> bool
 
+val ready_terminal_source : state -> event_id:string -> Patchbay_signal.trigger_envelope option
+(** The exact routed event once its last receiver has acknowledged. *)
+
 val ready_terminal_sources : ?delivery_id:int -> state -> Patchbay_signal.trigger_envelope list
 (** Only routed sources whose complete receiver set has durably acknowledged.
     [delivery_id] limits the result to sources owning that actual receiver. *)

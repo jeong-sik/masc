@@ -88,15 +88,19 @@ let log_closed (receipt : AC.chain_receipt) =
 type terminal_receiver = {
   receive : config:Workspace.config -> Patchbay_signal.trigger_envelope -> (bool, string) result;
   forget : config:Workspace.config -> event_id:string -> (unit, string) result;
+  after_release : config:Workspace.config -> event_id:string -> (unit, string) result;
 }
 
 let terminal_receiver = Atomic.make {
   receive = (fun ~config:_ _ -> Error "Add-on terminal receiver is not installed");
   forget = (fun ~config:_ ~event_id:_ -> Error "Add-on terminal receiver is not installed");
+  after_release = (fun ~config:_ ~event_id:_ -> Error "Add-on terminal receiver is not installed");
 }
-let install_terminal_receiver ~receive ~forget = Atomic.set terminal_receiver {receive; forget}
+let install_terminal_receiver ~receive ~forget ~after_release =
+  Atomic.set terminal_receiver {receive; forget; after_release}
 
 let before_terminal_ack : (unit -> (unit, string) result) Eio.Fiber.key = Eio.Fiber.create_key ()
+let terminal_pending : (unit -> unit) Eio.Fiber.key = Eio.Fiber.create_key ()
 
 (* A producer can race a recovery that already read the same owed step. Refresh
    the receipt under a separate, process-lifetime publication claim so that a
@@ -106,7 +110,7 @@ let with_publication ~masc_dir ~request_id f =
   let* path = AC.receipt_path ~masc_dir ~request_id in
   match File_lock_eio.try_with_liveness_lock ~lock_path:(path ^ ".publication") f with
   | Error err -> Error (File_lock_eio.durable_lock_error_to_string err)
-  | Ok Held_elsewhere -> Ok ()
+  | Ok Held_elsewhere -> Ok None
   | Ok (Claimed result) -> result
 
 (* A failed first transfer has no engine entry yet. Retry only those live
@@ -122,7 +126,8 @@ let publish_terminal ~config ~request_id ~acknowledged_event =
   let masc_dir = Workspace.masc_dir config in
   let key = masc_dir, request_id in
   if Option.is_none acknowledged_event then Atomic_util.update transfer_retries (Publications.add key);
-  with_publication ~masc_dir ~request_id (fun () ->
+  let receiver = Atomic.get terminal_receiver in
+  let* pending = with_publication ~masc_dir ~request_id (fun () ->
     let* current = AC.read_receipt ~masc_dir ~request_id in
     let* row = Option.to_result ~none:"Add-on terminal receipt is absent" current in
     let* emitted, revision_digest = match row.phase with
@@ -137,20 +142,28 @@ let publish_terminal ~config ~request_id ~acknowledged_event =
     let* () = match acknowledged_event with
       | Some ack when ack <> event -> Error "Add-on ACK does not match its native receipt"
       | Some _ | None -> Ok () in
-    let receiver = Atomic.get terminal_receiver in
-    let forget () = receiver.forget ~config ~event_id:event.event_id in
-    let* () = if emitted then forget () else
+    let forget () = Result.map (fun () -> None) (receiver.forget ~config ~event_id:event.event_id) in
+    let* pending = if emitted then forget () else
       let* ready = match acknowledged_event with
         | Some _ -> Ok true
         | None -> receiver.receive ~config event in
-      if not ready then Ok () else
+      if not ready then begin
+        Option.iter (fun hook -> hook ()) (Eio.Fiber.get terminal_pending);
+        Ok (Some event.event_id)
+      end else
       let* () = match Eio.Fiber.get before_terminal_ack with
         | None -> Ok () | Some hook -> hook () in
       let* _ = with_request ~config ~masc_dir ~request_id (fun () ->
         AC.mark_emitted ~masc_dir ~request_id) in
       forget () in
     Atomic_util.update transfer_retries (Publications.remove key);
-    Ok ())
+    Ok pending) in
+  (* A different fiber or process may have completed the last receiver just
+     after our snapshot, while its ACK could only see the held claim. Now
+     that the OS has released it, recheck only this producer's original row. *)
+  match pending with
+  | None -> Ok ()
+  | Some event_id -> receiver.after_release ~config ~event_id
 
 let acknowledge_terminal ~config (event : Patchbay_signal.trigger_envelope) =
   let* request_id = AC.request_of_completed_event ~event_id:event.event_id in
@@ -158,6 +171,7 @@ let acknowledge_terminal ~config (event : Patchbay_signal.trigger_envelope) =
 
 module For_testing = struct
   let with_before_terminal_ack hook f = Eio.Fiber.with_binding before_terminal_ack hook f
+  let with_pending_terminal hook f = Eio.Fiber.with_binding terminal_pending hook f
 end
 
 let conclude ~config ~request_id (step : (AD.progress option, string) result) =

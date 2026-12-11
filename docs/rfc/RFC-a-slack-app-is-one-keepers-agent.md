@@ -143,12 +143,16 @@ related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting
 - 카드에는 도구 결과(`output`)를 넣지 않는다. `Tool_result_ready` 에는 결과 글이 없고, 결과 요약(`tool_result_digest`)은 비밀값을 가리지 않는다.
 - 카드 `id` 는 `occurrence` 의 `stream_scope`·`block_index` 로 만든다. 한 run 안에서 `stream_scope` 는 늘어나기만 한다(`Keeper_stream_tool_accum`, worker 하나에 하나). 그래서 다시 시도한 응답도 앞 호출의 `id` 를 다시 쓰지 않는다.
 - 채널 스트림의 `recipient_team_id` 는 Events API 감싸개의 `team_id` 에서 읽는다. `auth.test` 에 기대지 않는다.
-- 답이 12,000자를 넘으면 앞 12,000자를 `stopStream` 의 `markdown_text` 조각에, 나머지를 같은 스레드에 `chat.postMessage` 로 보낸다.
+- 답이 12,000자를 넘으면 앞 조각을 `stopStream` 의 `markdown_text` 조각에, 나머지 조각을 같은 스레드에 `chat.postMessage` 로 보낸다. 글자 수는 코드포인트로 센다. Slack 문서는 「characters」라고만 쓴다.
+  - 조각은 맨 위 블록(문단, 목록, 코드 블록) 사이에서 자른다. 자르는 자리에 걸친 블록이 한 조각에 들어가면 다음 조각으로 통째로 넘긴다.
+  - 한 조각보다 긴 블록은 줄 끝에서, 줄이 없으면 글자 사이에서 자른다. 코드 블록 안에서 자르면 앞 조각 끝에서 펜스를 닫고, 다음 조각 첫 줄에서 같은 info string 으로 다시 연다. 조각마다 따로 보여도 코드가 코드로 보이게 하려는 것이다.
+  - 목록 안의 코드 블록처럼 맨 위가 아닌 블록은 들여다보지 않는다. 그런 목록이 한 조각보다 길면 코드 블록 안이 잘릴 수 있다.
 - 스트림 하나마다 `message_changed` 가 온다. 사용자 메시지의 `agent_session` 이 바뀔 때와 봇 메시지가 `streaming_state: completed` 로 끝날 때다. 스트림을 열면 봇 메시지가 subtype 없는 `message`(`streaming_state: in_progress`)로도 온다. 둘 다 층 1a 규칙대로 ack 만 하고 턴을 만들지 않는다(실측).
 - Slack 오류 코드는 클라이언트 경계에서 닫힌 합으로 읽는다. 문서의 `stopped_by_user` 는 실측에서 나오지 않았지만 합에는 둔다. 10분이 지나 `message_not_in_streaming_state` 가 오면:
   - 사용자가 멈춘 스트림(§3.3)이면 다시 열지 않는다.
   - `appendStream` 이 거절되면 새 스트림을 열고 열린 카드를 다시 쓴다.
   - `stopStream` 이 거절되면 답을 같은 스레드에 `chat.postMessage` 로 보낸다.
+- 마지막 `stopStream` 이 `stopped_by_user` 로 거절되면(사람이 누른 정지가 masc 에 닿기 전에 턴이 끝난 경우) 답은 다른 거절처럼 같은 스레드에 새 메시지로 간다. 턴은 이미 끝났고, 정지가 늦게 닿았다고 답을 버리지 않는다.
 - 「거절」은 Slack 이 아무것도 적용하지 않았다고 답한 경우다(`ok: false` 의 오류 코드, 요청 제한). 서버 오류(`internal_error` 등)와 전송 실패는 일부가 적용됐을 수 있어서 다시 보내지 않고 실패로 남긴다. 같은 답이 두 번 보이지 않게 하려는 것이다.
 - 마지막 `stopStream` 이 거절되면 카드만 실은 `stopStream` 으로 스트림을 한 번 더 닫는다. 그대로 두면 Slack 이 끝낼 때까지 스트리밍 중으로 보인다.
 - 덧붙이기가 실패한 카드는 그 메시지의 마지막 호출에 다시 싣는다. 사용자가 멈춘 스트림에는 싣지 않는다(§3.3).

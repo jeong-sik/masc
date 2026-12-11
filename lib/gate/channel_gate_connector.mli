@@ -115,7 +115,8 @@ type target_rows =
           empty when the binding store cannot be read. *)
   | Channel_and_direct_messages_rows of (direct_messages_row list, string) result
       (** The shared channel rows, and the rows of a direct-messages file
-          (Slack). [Error] is that file's read error, worded for an operator. *)
+          (Slack). [Error] is that file's read error, worded for an operator;
+          the connector also names it in [error]. *)
 
 type bindings =
   | Bindings_read of bound_target list
@@ -159,9 +160,10 @@ val connection : available:bool -> connected:bool -> stale:bool -> connection
 
 val bindings : snapshot -> bindings
 (** The rows of one reading: Discord's stanced rows, or the channel rows
-    without a stance followed by Slack's direct-messages rows. A store that
-    could not be read, the channel store or the direct-messages file, makes
-    the whole reading unreadable with its error. *)
+    without a stance followed by Slack's direct-messages rows. An unreadable
+    channel store makes the reading unreadable with its error. An unreadable
+    direct-messages file leaves the channel rows, which still route; the
+    connector names that error in [error]. *)
 
 val snapshot_status_json : channel:string -> snapshot -> Yojson.Safe.t
 val snapshot_connector_json :

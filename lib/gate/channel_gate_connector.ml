@@ -208,7 +208,9 @@ let bindings snapshot =
               ; stance = Some target.row_stance
               })
             targets)
-     | Channel_and_direct_messages_rows (Error reason) -> Bindings_unreadable reason
+     (* The direct-messages file's error is in the connector's [error]; the
+        channel rows still route, so they stay listed and unbindable. *)
+     | Channel_and_direct_messages_rows (Error _) -> Bindings_read channel_targets
      | Channel_and_direct_messages_rows (Ok rows) ->
        Bindings_read
          (channel_targets

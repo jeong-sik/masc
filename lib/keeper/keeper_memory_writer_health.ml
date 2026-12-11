@@ -526,10 +526,11 @@ let section_json ~config =
       ]
 ;;
 
-let section ~config =
+let section ~visible ~config =
   match read_rows ~config with
   | None -> Section_none_in_process
   | Some rows ->
+    let rows = List.filter (fun (keeper, (_ : _)) -> visible keeper) rows in
     Section_running
       { error_count = count_at `Error rows
       ; warn_count = count_at `Warn rows

@@ -1339,10 +1339,10 @@ let wiki_page_read ~config ~slug =
 
 (* The world memory as the TUI reads it: its own generated query, run by the
    server's GraphQL handler, decoded by the TUI. *)
-let world_memory_read ~config =
+let world_memory_read ?reads_keeper ~config () =
   let response =
     Masc.Graphql_api.handle_query ~config ~caller:(operator_caller ())
-      ~variables_json:(`Assoc [])
+      ?reads_keeper ~variables_json:(`Assoc [])
       ~query:Masc_tui_protocol.World_memory_graphql_query.query ()
   in
   Alcotest.(check bool) "HTTP 200" true (response.status = `OK);
@@ -1359,7 +1359,7 @@ let test_world_memory_roundtrip () =
       mkdir_p (Filename.concat base ".masc/config/keepers");
       mkdir_p (Filename.concat base ".masc/keepers");
       let config = Masc.Workspace.default_config base in
-      (match world_memory_read ~config with
+      (match world_memory_read ~reads_keeper:(Fun.const true) ~config () with
        | Error e -> Alcotest.fail ("world memory decode failed: " ^ e)
        | Ok wm ->
            Alcotest.(check bool) "no database is the missing state" true
@@ -1369,6 +1369,9 @@ let test_world_memory_roundtrip () =
              (wm.briefing.status = Wire_knowledge.Briefing_missing);
            Alcotest.(check bool) "this process runs no writer table" true
              (wm.librarian_writers = Wire_knowledge.Writers_none_in_process));
+      (match world_memory_read ~config () with
+       | Ok _ -> Alcotest.fail "a read with no Keeper judge must be refused"
+       | Error _ -> ());
       let scope = "workspace" in
       let fact_id claim =
         Masc.World_memory_types.fact_id_of_claim
@@ -1403,7 +1406,7 @@ let test_world_memory_roundtrip () =
        with
        | Ok _ -> ()
        | Error e -> Alcotest.fail (Masc.World_memory_store.error_to_string e));
-      match world_memory_read ~config with
+      match world_memory_read ~reads_keeper:(Fun.const true) ~config () with
       | Error e -> Alcotest.fail ("world memory decode failed: " ^ e)
       | Ok wm -> (
           Alcotest.(check bool) "the database is available" true

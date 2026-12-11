@@ -13851,24 +13851,32 @@ let schema : ctx Schema.schema =
         ~resolve:(fun info () ->
           match authorize_entry info.ctx ~parent:"Query" ~field:"worldMemory" with
           | Error msg -> Error msg
-          | Ok live ->
-              let config = live.workspace_config in
-              (* Reads world_memory.db, and each writer's turn log. *)
-              (match
-                 Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                   (fun () ->
-                      Result.map
-                        (fun wm_view ->
-                           { wm_view
-                           ; wm_writers = Keeper_memory_writer_health.section ~config
-                           })
-                        (World_memory_view.read ~base_path:config.base_path))
-               with
-               | Ok read -> Ok read
-               | Error err ->
-                   Error
-                     ("world memory db unavailable: "
-                      ^ World_memory_store.error_to_string err)))
+          | Ok live -> (
+              (* The writer rows name Keepers, so each is judged by the
+                 caller's per-Keeper read right; an entry point without a
+                 judge fails the read rather than listing every Keeper. *)
+              match live.reads_keeper with
+              | None -> Error "Keeper read judge is not configured"
+              | Some visible ->
+                  let config = live.workspace_config in
+                  (* Reads world_memory.db, and each writer's turn log. *)
+                  (match
+                     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                       (fun () ->
+                          Result.map
+                            (fun wm_view ->
+                               { wm_view
+                               ; wm_writers =
+                                   Keeper_memory_writer_health.section
+                                     ~visible ~config
+                               })
+                            (World_memory_view.read ~base_path:config.base_path))
+                   with
+                   | Ok read -> Ok read
+                   | Error err ->
+                       Error
+                         ("world memory db unavailable: "
+                          ^ World_memory_store.error_to_string err))))
     ]
     @ patchbay_query_fields
     @ [ patchbay_cable_wakes_field ])

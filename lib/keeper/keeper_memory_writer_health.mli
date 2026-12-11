@@ -75,8 +75,10 @@ type section =
       }
 
 (** {!section_json} as values: the same rows, in the same order, counted at
-    the same levels. *)
-val section : config:Workspace.config -> section
+    the same levels. Only the Keepers [visible] accepts are listed and
+    counted, so a caller who may not read a Keeper learns neither its row nor
+    that it raised an error or a warning. *)
+val section : visible:(string -> bool) -> config:Workspace.config -> section
 
 (** [keeper_rows ~config] reads the writer table once and answers, for a
     Keeper name, the [writer] member of that Keeper's [keeper-memory-health]

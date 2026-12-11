@@ -30,7 +30,7 @@ let count label expected result = check int label expected (List.length result.C
 let test_real_commit () = with_repo @@ fun ~sw:_ _env root ->
   let result = observe root (fun () -> write_commit root "new code\n") in
   count "new authored tree counts without Task or Board" 1 result;
-  check (list string) "all Git reads resolved" [] result.unresolved;
+  check bool "all Git reads resolved" true (result.unresolved=[]);
   count "same tree does not count again" 0 (observe root (fun () -> ()))
 
 let test_no_content () = with_repo @@ fun ~sw:_ _env root ->
@@ -44,11 +44,26 @@ let test_no_content () = with_repo @@ fun ~sw:_ _env root ->
 let test_author_range () = with_repo @@ fun ~sw:_ _env root ->
   let other = observe root (fun () -> write_commit ~name:"someone-else" root "foreign\n") in
   count "foreign content is not attributed" 0 other;
-  check bool "foreign attribution remains unresolved" true (other.unresolved <> []);
+  check bool "foreign content was observed without personal attribution" true (other.unresolved=[]);
   let both = observe root (fun () ->
     write_commit root "maker's content\n";
     write_commit ~name:"someone-else" root "maker's content\nforeign addition\n") in
   count "a later foreign commit does not hide the Keeper's commit" 1 both
+
+let test_known_branch_switch_and_new_branch () = with_repo @@ fun ~sw:_ _env root ->
+  ignore (git root ["checkout";"-b";"already-existing"]);
+  write_commit root "existing branch content\n";
+  ignore (git root ["checkout";"work"]);
+  count "switching to an existing authored branch is not new output" 0
+    (observe root (fun () -> ignore (git root ["checkout";"already-existing"])));
+  count "a branch created and committed during the turn is output" 1
+    (observe root (fun () ->
+      ignore (git root ["checkout";"-b";"new-work"]);
+      write_commit root "new branch output\n"));
+  let result = observe root (fun () ->
+    ignore (git root ["commit";"--allow-empty";"-m";"empty maker commit"]);
+    write_commit ~name:"someone-else" root "foreign change after empty commit\n") in
+  count "empty Keeper commit does not adopt foreign content" 0 result
 
 let test_unreadable () = with_repo @@ fun ~sw:_ _env root ->
   let result = observe root (fun () -> Unix.rename (Filename.concat root ".git") (Filename.concat root "lost-git")) in
@@ -62,6 +77,7 @@ let work head : Code.work_ref = {
 let pull_json head = `Assoc [
   "url",`String "https://github.com/base/repo/pull/7";
   "title",`String "Publish unchanged work";"body",`String "Evidence for review";"isDraft",`Bool true;
+  "createdAt",`String "2026-12-11T00:00:00Z";"updatedAt",`String "2026-12-11T00:00:00Z";"state",`String "OPEN";
   "headRefName",`String "work";"headRefOid",`String head;
   "headRepository",`Assoc ["url",`String "https://github.com/fork/repo"]]
 let response nodes = `Assoc ["data",`Assoc ["repository",`Assoc [
@@ -77,8 +93,8 @@ let test_real_pr_only_provider () = with_repo @@ fun ~sw env root ->
     (Exact_output_fixture.Reply_with (fun _ body ->
       incr requests;
       let json = Yojson.Safe.from_string body in
-      let branch = Yojson.Safe.Util.(json |> member "variables" |> member "branch" |> to_string) in
-      check string "provider reads the precise admitted branch" "work" branch;
+      let owner = Yojson.Safe.Util.(json |> member "variables" |> member "owner" |> to_string) in
+      check string "fresh baseline reads the admitted repository" "base" owner;
       `OK,Yojson.Safe.to_string (response (if !published then [pull_json head] else [])))) in
   let github ~repository_id =
     check string "registered repository" "repo" repository_id;
@@ -96,10 +112,10 @@ let test_real_pr_only_provider () = with_repo @@ fun ~sw env root ->
     ~after:(Server_keeper_code_progress.read ~github (work head)));
   check int "unchanged comparison still made a fresh request" 3 !requests;
   let rows = ok after in
-  let unrelated = List.map (fun (pull : Code.pull) -> {pull with head_repository_url="https://github.com/other/repo"}) rows in
+  let unrelated = List.map (fun (pull : Code.pull) -> {pull with head_repository_url=Some "https://github.com/other/repo"}) rows in
   let unresolved = Code.compare_pulls ~work:(work head) ~before ~after:(Ok unrelated) in
   count "same branch/head in another repository cannot correlate" 0 unresolved;
-  check bool "unrelated PR correlation is unresolved" true (unresolved.unresolved <> []);
+  check bool "unrelated PRs do not create an obligation" true (unresolved.unresolved=[]);
   let missing = Code.compare_pulls ~work:(work head) ~before ~after:(Error "provider unreadable") in
   count "provider failure is not unchanged or new work" 0 missing;
   check bool "provider failure remains explicit" true (missing.unresolved <> [])
@@ -108,6 +124,7 @@ let () = Alcotest.run "Keeper code progress" ["outputs",[
   test_case "real commit-only output" `Quick test_real_commit;
   test_case "empty/amend/dirty is not committed output" `Quick test_no_content;
   test_case "all new commits, exact Keeper identity" `Quick test_author_range;
+  test_case "new branch versus an existing branch switch" `Quick test_known_branch_switch_and_new_branch;
   test_case "unavailable checkout is unknown" `Quick test_unreadable;
   test_case "real PR-only HTTP response without code change" `Quick test_real_pr_only_provider;
 ]]

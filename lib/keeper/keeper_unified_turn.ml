@@ -311,9 +311,9 @@ let run_keeper_cycle
          Keeper_metrics.(to_string TurnCleanupFailures)
          ~labels:[ "keeper", meta.name; "site", Keeper_turn_cleanup_failure_site.(to_label Mark_turn_finished) ]
          ());
-    Option.iter Keeper_code_progress.finish_turn !code_progress;
-    Patchbay_runtime.on_keeper_turn_finished ~config ~keeper_name:meta.name
+    Patchbay_runtime.on_keeper_turn_finished_with ~config ~keeper_name:meta.name
       ~started:!patchbay_turn ~outcome
+      ~publish:(Keeper_code_progress.close_turn ~config !code_progress)
   in
   let main_path (turn_state : Keeper_unified_turn_execution.turn_state)
     : (turn_success, Agent_core.Error.t) result

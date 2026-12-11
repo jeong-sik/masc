@@ -219,7 +219,17 @@ type held_input = {
   goal_phases : (Patchbay_signal.goal_phase * string) list;
 }
 
+module Code_map = Map.Make (String)
+
+type pending_code_closure = {
+  turn_ref : string;
+  observed_at : float;
+  envelope : Patchbay_signal.trigger_envelope;
+  source : Patchbay_code_obligation.t;
+}
+
 type state = {
+  code_closures : pending_code_closure Code_map.t;
   sources : pending_source Delivery_map.t;
   task_outputs : string Cable_map.t;
   last_task_input : (int * string) option;
@@ -237,6 +247,7 @@ type state = {
 
 let empty_state =
   {
+    code_closures = Code_map.empty;
     sources = Delivery_map.empty;
     task_outputs = Cable_map.empty;
     last_task_input = None;
@@ -251,6 +262,13 @@ let empty_state =
     group_inboxes = Group_map.empty;
     next_seq = 1;
   }
+
+let pending_code_closures st = Code_map.bindings st.code_closures |> List.map snd
+let find_code_closure st ~turn_ref = Code_map.find_opt turn_ref st.code_closures
+let park_code_closure st row =
+  {st with code_closures = Code_map.add row.turn_ref row st.code_closures}
+let remove_code_closure st ~turn_ref =
+  {st with code_closures = Code_map.remove turn_ref st.code_closures}
 
 let find_join_slots ~patches ~patch_id ~utility_id =
   let rec scan_patches = function
@@ -2430,6 +2448,26 @@ let source_of_yojson i raw =
   let+ envelope = envelope_of_yojson ~ctx:(ctx ^ ".envelope") raw in
   { sequence; order; required_board; observed_at; owner; envelope }
 
+let code_closure_to_yojson row =
+  `Assoc ["turn_ref",`String row.turn_ref;"observed_at",`Float row.observed_at;
+    "envelope",envelope_to_yojson row.envelope;
+    "source",Patchbay_code_obligation.to_yojson row.source]
+
+let code_closure_of_yojson raw =
+  let ctx = "code_closure" in
+  let* fields = expect_json_assoc ~ctx raw in
+  let* () = check_allowed_fields ~ctx ~allowed:["turn_ref";"observed_at";"envelope";"source"] fields in
+  let* turn_ref = require_string ~ctx fields "turn_ref" in
+  let* observed_at = require_float_opt ~ctx fields "observed_at" in
+  let* observed_at = match observed_at with Some value -> Ok value | None -> Error "code closure time is absent" in
+  let* event = require_field ~ctx fields "envelope" in
+  let* envelope = envelope_of_yojson ~ctx:(ctx ^ ".envelope") event in
+  let* raw_source = require_field ~ctx fields "source" in
+  let* source = Patchbay_code_obligation.of_yojson raw_source in
+  if turn_ref = "" || not (String.equal turn_ref envelope.event_id) then
+    Error "code_closure: turn ref does not identify its immutable closure"
+  else Ok {turn_ref;observed_at;envelope;source}
+
 let state_to_yojson (st : state) : Yojson.Safe.t =
   let joins =
     Join_map.bindings st.join_arrivals
@@ -2499,6 +2537,7 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
     [
       ("version", `Int state_version);
       ("next_seq", `Int st.next_seq);
+      ("code_closures", `List (List.map code_closure_to_yojson (pending_code_closures st)));
       ("task_outputs", `List (Cable_map.bindings st.task_outputs |> List.map (fun ((keeper, task), digest) ->
          `Assoc ["keeper", `String keeper; "task_id", `String task; "revision_digest", `String digest])));
       ("routed_task_sequence", `Int st.routed_task_sequence);
@@ -2537,6 +2576,7 @@ let state_of_yojson j =
           "routed_task_sequence";
           "last_task_input";
           "pending_sources";
+          "code_closures";
           "last_goal_event";
           "pending_deliveries";
           "join_arrivals";
@@ -2548,6 +2588,12 @@ let state_of_yojson j =
         ]
       fields
   in
+  let* raw_closures = require_list ~ctx fields "code_closures" in
+  let* code_closures = List.fold_left (fun result raw ->
+    let* rows = result in
+    let* row = code_closure_of_yojson raw in
+    if Code_map.mem row.turn_ref rows then Error "code_closures: repeated turn ref"
+    else Ok (Code_map.add row.turn_ref row rows)) (Ok Code_map.empty) raw_closures in
   let* next_seq = require_int ~ctx fields "next_seq" in
   let* raw = require_field ~ctx fields "last_goal_event" in
   let* last_goal_event =
@@ -2650,6 +2696,7 @@ let state_of_yojson j =
       inboxes
   in
   {
+    code_closures;
     sources;
     last_task_input;
     routed_task_sequence;

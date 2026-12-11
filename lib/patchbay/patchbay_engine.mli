@@ -287,3 +287,14 @@ val state_version : int
 
 val state_to_yojson : state -> Yojson.Safe.t
 val state_of_yojson : Yojson.Safe.t -> (state, string) result
+
+type pending_code_closure = {
+  turn_ref : string;
+  observed_at : float;
+  envelope : Patchbay_signal.trigger_envelope;
+  source : Patchbay_code_obligation.t;
+}
+val pending_code_closures : state -> pending_code_closure list
+val park_code_closure : state -> pending_code_closure -> state
+val remove_code_closure : state -> turn_ref:string -> state
+val find_code_closure : state -> turn_ref:string -> pending_code_closure option

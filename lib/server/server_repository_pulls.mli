@@ -142,3 +142,6 @@ val rest_get :
 
 val failure_of_status : now_s:float -> response -> Repository_pulls.failure option
 (** The failure an HTTP status stands for. [None] for a 2xx status. *)
+
+val reader_state : config:Workspace.config -> Repository_pulls.reader
+(** Resolve the declared reader now, without returning its credential. *)

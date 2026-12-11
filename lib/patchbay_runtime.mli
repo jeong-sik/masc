@@ -251,3 +251,22 @@ val on_keeper_turn_finished :
     turn's first request was built. The Keeper's next turn reads the carry
     file after this returns. A settle that fails is logged and leaves the
     receipts pending. [Eio.Cancel.Cancelled] propagates. *)
+
+type code_source_resolution =
+  | Code_proven_empty
+  | Code_produced of Patchbay_signal.causal_root list
+  | Code_waiting of Patchbay_code_obligation.unresolved list
+  | Code_unattestable of Patchbay_code_obligation.unresolved list
+val park_code_closure :
+  config:Workspace.config -> closed_turn -> Patchbay_code_obligation.t ->
+  (unit, emit_error) result
+val pending_code_closures :
+  config:Workspace.config -> (Patchbay_engine.pending_code_closure list, emit_error) result
+val resolve_code_closure :
+  config:Workspace.config -> expected:Patchbay_engine.pending_code_closure ->
+  code_source_resolution -> (unit, emit_error) result
+(** Compare the exact pending row, then discharge and enqueue a proven closure
+    in one engine-state write. External observations occur before this call. *)
+val install_code_source_recovery : (config:Workspace.config -> unit) -> unit
+(** The hook schedules recovery outside the engine lock; ordinary FIFO intake
+    and receiver handoff continue independently. *)

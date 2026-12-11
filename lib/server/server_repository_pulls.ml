@@ -976,3 +976,7 @@ let rest_get ~http_get ~(config : Workspace.config) ~path =
       match http_get ~url:(rest_api_url ^ path) ~token with
       | Ok response -> Ok response
       | Error message -> Error (Rest_transport_failed message))
+
+let reader_state ~config = match resolve_reader ~config with
+  | Ok _ -> Reader_ready
+  | Error reader -> reader

@@ -1,24 +1,22 @@
 let ( let* ) = Result.bind
 
-type work_ref = {
-  repository_id : string; repository_url : string; head_repository_url : string;
-  branch : string; head : string;
-}
-type pull = {
-  canonical_id : string; repository_url : string; head_repository_url : string;
-  head_branch : string; head : string; title : string; body : string; draft : bool;
-}
-type pull_reader = config:Workspace.config -> work_ref -> (pull list, string) result
-let pull_reader : pull_reader Atomic.t = Atomic.make
-  (fun ~config:_ _ -> Error "fresh PR reader is not installed")
+module Evidence = Patchbay_code_obligation
+module D = Evidence
+open D
+type work_ref = D.work_ref
+type pull = D.pull
+type pull_read = No_route | Fresh of pull list | Failed of string
+type pull_reader = config:Workspace.config -> work_ref -> pull_read
+let pull_reader : pull_reader Atomic.t = Atomic.make (fun ~config:_ _ -> No_route)
 let install_pull_reader read = Atomic.set pull_reader read
 
 type output =
   | Git_output of { identity : string; revision : string }
   | Pull_work_revision of { identity : string; revision : string }
-type comparison = { outputs : output list; unresolved : string list }
+type comparison = { outputs : output list; unresolved : D.unresolved list }
 let empty = { outputs = []; unresolved = [] }
-let unresolved detail = { empty with unresolved = [detail] }
+let unresolved detail = { empty with unresolved = [D.Source_unreadable detail] }
+let unattestable detail = { empty with unresolved = [D.Baseline_unattestable detail] }
 let combine a b = {outputs = a.outputs @ b.outputs; unresolved = a.unresolved @ b.unresolved}
 let digest fields =
   fields |> List.map (fun value -> string_of_int (String.length value) ^ ":" ^ value)
@@ -28,20 +26,22 @@ let same_repository a b =
   | Some a, Some b -> String.equal a b
   | None, Some _ | Some _, None | None, None -> false
 let pull_revision (pull : pull) =
-  digest [pull.canonical_id; pull.repository_url; pull.head_repository_url;
-    pull.head_branch; pull.head; pull.title; pull.body; string_of_bool pull.draft]
+  digest [pull.canonical_id; pull.repository_url; Option.value pull.head_repository_url ~default:"";
+    pull.head_branch; pull.head; pull.title; pull.body; string_of_bool pull.draft;
+    (match pull.state with D.Open -> "open" | D.Closed -> "closed" | D.Merged -> "merged")]
 let matches_work (work : work_ref) (pull : pull) =
   same_repository work.repository_url pull.repository_url
-  && same_repository work.head_repository_url pull.head_repository_url
+  && Option.fold ~none:false ~some:(same_repository work.head_repository_url) pull.head_repository_url
   && String.equal work.branch pull.head_branch && String.equal work.head pull.head
 let compare_pulls ~(work : work_ref) ~before ~after =
   match before, after with
-  | Error detail, _ -> unresolved ("PR baseline unavailable: " ^ detail)
+  | Error detail, _ -> unattestable ("PR baseline unavailable: " ^ detail)
   | Ok _, Error detail -> unresolved ("PR completion read unavailable: " ^ detail)
   | Ok before, Ok after ->
     List.fold_left (fun result (pull : pull) ->
-      if not (matches_work work pull) then
-        combine result (unresolved (pull.canonical_id ^ ": PR does not identify the admitted checkout ref"))
+      if pull.head_repository_url=None && pull.head_branch=work.branch && pull.head=work.head then
+        combine result (unattestable (pull.canonical_id ^ ": provider no longer identifies the matching head repository"))
+      else if not (matches_work work pull) then result
       else
         let revision = pull_revision pull in
         match List.find_opt (fun (old : pull) -> String.equal old.canonical_id pull.canonical_id) before with
@@ -50,10 +50,8 @@ let compare_pulls ~(work : work_ref) ~before ~after =
           combine result {empty with outputs = [Pull_work_revision {identity = pull.canonical_id; revision}]})
       empty after
 
-type checkout = {
-  path : string; common_dir : string; branch : string; head : string; tree : string;
-  origin : (string, string) result; remotes : string list;
-}
+type checkout = D.checkout
+
 type git_reader = path:string -> string list -> (string list, string) result
 let one label = function
   | [value] when value <> "" -> Ok value
@@ -67,16 +65,20 @@ let inspect (read : git_reader) path =
   let* head, tree = match String.split_on_char ' ' object_line with
     | [head; tree] when head <> "" && tree <> "" -> Ok (head, tree)
     | [] | _ :: _ -> Error "Git head/tree shape is unreadable" in
-  let origin = read_one read path ["remote"; "get-url"; "origin"] "Git origin" in
+  let* known_heads = read ~path ["rev-list";"--all";"--no-walk"] in
   let* names = read ~path ["remote"] in
+  let* origin = if List.mem "origin" names then
+      Result.map Option.some (read_one read path ["remote";"get-url";"origin"] "Git origin")
+    else Ok None in
   let* remotes = List.fold_left (fun acc name ->
     let* found = acc in
     let* remote = read_one read path ["remote"; "get-url"; name] "Git remote" in
     Ok (remote :: found)) (Ok []) names in
-  Ok {path;common_dir;branch;head;tree;origin;remotes}
+  Ok {path;common_dir;branch;head;tree;origin;remotes;known_heads}
 
 let scan_host root : (string list, string) result =
   match Keeper_playground_checkouts.discover ~root with
+  | Error (Keeper_playground_checkouts.Root_missing _) -> Ok []
   | Error error -> Error (Keeper_playground_checkouts.scan_error_to_string error)
   | Ok (Keeper_playground_checkouts.Complete checkouts) ->
     Ok (List.map (fun (checkout : Keeper_playground_checkouts.checkout) -> checkout.absolute_path) checkouts)
@@ -91,147 +93,323 @@ let changed_git ~keeper_name ~read (before : checkout) (after : checkout) =
     unresolved (after.path ^ ": checkout repository identity changed")
   else if String.equal before.tree after.tree then empty
   else
-    let range = before.head ^ ".." ^ after.head in
-    match read ~path:after.path ["log"; "--no-show-signature"; "--format=%an%x00%cn"; range; "--"] with
+
+    let args = ["log"; "--no-show-signature"; "--format=%H%x00%T%x00%an%x00%cn%x00%P"; after.head; "--not"]
+      @ List.sort_uniq String.compare (before.head :: before.known_heads) @ ["--"] in
+    match read ~path:after.path args with
     | Error detail -> unresolved (after.path ^ ": commit lineage unavailable: " ^ detail)
     | Ok rows ->
-      let authors = List.fold_left (fun acc row ->
-        let* authors = acc in
+      let commits = List.fold_left (fun acc row ->
+        let* commits = acc in
         match String.split_on_char '\000' row with
-        | [author;committer] -> Ok ((author,committer)::authors)
+        | [oid;tree;author;committer;parents] ->
+          Ok ((oid,tree,author,committer,String.split_on_char ' ' parents |> List.filter ((<>) ""))::commits)
         | [] | _ :: _ -> Error "commit identity shape is unreadable") (Ok []) rows in
-      (match authors with
+      let changed_by_keeper = Result.bind commits (fun commits ->
+        List.fold_left (fun result (_oid,tree,author,committer,parents) ->
+          let* found = result in
+          if not (String.equal author keeper_name || String.equal committer keeper_name) then Ok found
+          else match parents with
+          | [] ->
+            let* entries = read ~path:after.path ["ls-tree";tree] in
+            Ok (found || entries <> [])
+          | [parent] ->
+            let* parent_tree = read_one read after.path ["rev-parse";parent ^ "^{tree}"] "parent tree" in
+            Ok (found || not (String.equal parent_tree tree))
+          | _ :: _ :: _ ->
+            (* A merge's committer brought other authors' work together; the
+               non-merge authored commits in the full range remain visible. *)
+            Ok found) (Ok false) commits) in
+      (match changed_by_keeper with
        | Error detail -> unresolved (after.path ^ ": " ^ detail)
-       | Ok authors ->
-         if List.exists (fun (author,committer) -> String.equal author keeper_name || String.equal committer keeper_name) authors then
-           {empty with outputs = [Git_output {
-             identity = "git:" ^ digest [after.common_dir; after.tree];
-             revision = after.tree }]}
-         else unresolved (after.path ^ ": changed Git content has no commit naming this Keeper"))
+       | Ok true -> {empty with outputs = [Git_output {
+           identity = "git:" ^ digest [after.common_dir;after.head]; revision = after.tree }]}
+       | Ok false -> empty)
 
 type reading = (string * (checkout, string) result) list
 let compare_git ~keeper_name ~read before after =
   match before, after with
-  | Error detail, _ -> unresolved ("Git baseline unavailable: " ^ detail)
+  | Error detail, _ -> unattestable ("Git baseline unavailable: " ^ detail)
   | Ok _, Error detail -> unresolved ("Git completion read unavailable: " ^ detail)
   | Ok before, Ok after ->
     let compared = List.fold_left (fun result (path, current) ->
       let next = match List.assoc_opt path before, current with
-        | None, _ -> unresolved (path ^ ": checkout appeared after the admitted baseline")
-        | Some (Error detail), _ -> unresolved (path ^ ": baseline unavailable: " ^ detail)
+        | None, _ -> unattestable (path ^ ": checkout appeared after the admitted baseline")
+        | Some (Error detail), _ -> unattestable (path ^ ": baseline unavailable: " ^ detail)
         | Some (Ok _), Error detail -> unresolved (path ^ ": completion read unavailable: " ^ detail)
         | Some (Ok old), Ok current -> changed_git ~keeper_name ~read old current in
       combine result next) empty after in
     List.fold_left (fun result (path, _) ->
       if List.mem_assoc path after then result
-      else combine result (unresolved (path ^ ": checkout disappeared before completion"))) compared before
+      else combine result (unattestable (path ^ ": checkout disappeared before completion"))) compared before
 
-let remote_read endpoint ~path args =
-  let runner = Keeper_sandbox_remote.runner ~timeout_sec:Repo_git.inspection_timeout_sec endpoint in
-  let argv = ["env";"GIT_NO_LAZY_FETCH=1";"GIT_OPTIONAL_LOCKS=0";"GIT_TERMINAL_PROMPT=0";
-    "git";"--no-pager";"-c";"core.fsmonitor=false";"-C";path] @ args in
-  match runner ~on_stdout_chunk:None ~on_stderr_chunk:None ~stdin_content:None ~argv ~env:[||] ~cwd:(Some path) with
-  | Masc_exec.Sandbox_target.Transport_failed {reason;_} -> Error reason
-  | Ran {status=Unix.WEXITED 0;stdout;_} -> Ok (String.split_on_char '\n' stdout |> List.filter (fun line -> line <> ""))
-  | Ran {status=(Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _);stderr;_} -> Error ("Git read failed: " ^ stderr)
-
-(* The authority is captured once; an observation cannot move to another guest. *)
-let readers ~config ~(meta : Keeper_meta_contract.keeper_meta) =
-  match Keeper_sandbox_remote_lane.capture_read_authority ~config ~meta () with
-  | Error detail -> Error detail
-  | Ok None ->
-    let root = Keeper_sandbox.host_root_abs_of_meta ~config meta in
-    Ok (host_read, fun () -> scan_host root)
-  | Ok (Some authority) ->
-    let read ~path args = Keeper_sandbox_remote_lane.with_read_authority_endpoint authority ~config ~meta
-      (fun endpoint -> remote_read endpoint ~path args) in
-    let paths () =
-      match Keeper_sandbox_remote_checkouts.discover_layout ~read_authority:authority
-          ~timeout_sec:Keeper_sandbox_remote_checkouts.probe_budget_sec ~config ~meta () with
-      | Error error -> Error (Keeper_playground_checkouts.scan_error_to_string error)
-      | Ok {discovery=Keeper_playground_checkouts.Partial _;_} -> Error "endpoint checkout discovery is partial"
-      | Ok {discovery=Keeper_playground_checkouts.Complete checkouts;_} ->
-        Ok (List.map (fun (checkout : Keeper_playground_checkouts.checkout) -> checkout.absolute_path) checkouts) in
-    Ok (read, paths)
-
-let work_refs ~catalog (reading : (reading, string) result) =
-  match catalog,reading with
-  | Error detail,_ -> Error ("repository catalog unavailable: " ^ detail)
-  | Ok _,Error detail -> Error detail
-  | Ok catalog,Ok reading ->
-    let rows = List.filter_map (function _,Ok row -> Some row | _,Error _ -> None) reading in
-    Ok (List.concat_map (fun (row : checkout) ->
-      match row.origin with
-      | Error _ -> []
-      | Ok origin ->
-        if String.equal row.branch "HEAD" then []
-        else List.filter_map (fun (repo : Repo_manager_types.repository) ->
-          if List.exists (same_repository repo.url) row.remotes then
-            Some {repository_id=repo.id;repository_url=repo.url;head_repository_url=origin;branch=row.branch;head=row.head}
-          else None) catalog) rows)
-
-
-type scope_observation = {
-  readers : (git_reader * (unit -> (string list,string) result),string) result;
-  before : (reading,string) result;
-}
-type observation = {
-  config : Workspace.config; keeper_name : string; started : Patchbay_runtime.started_turn;
-  scopes : scope_observation list;
-  pulls : (work_ref * (pull list,string) result) list;
-  pull_problems : string list;
+type raw_reader = timeout_sec:float -> path:string -> string list -> (string list,string) result
+type source_reader = {
+  scope : D.scope; raw_read : raw_reader; paths : unit -> (string list,string) result;
 }
 let protected_read f =
   try f () with
   | Eio.Cancel.Cancelled _ as error -> raise error
   | error -> Error (Printexc.to_string error)
-let capture_scope readers =
-  {readers;before=protected_read (fun () -> Result.bind readers (fun (read,paths) -> observe_paths read paths))}
+let budgeted raw =
+  let budget = Repo_git.Inspection_budget.create () in
+  fun ~path args ->
+    let* timeout_sec = Repo_git.Inspection_budget.remaining_timeout budget in
+    protected_read (fun () -> raw ~timeout_sec ~path args)
+let host_raw ~timeout_sec ~path args = Repo_git.run_git ~timeout_sec ~cwd:path args
+let remote_raw authority ~config ~meta ~timeout_sec ~path args =
+  Keeper_sandbox_remote_lane.with_read_authority_endpoint ~timeout_sec authority ~config ~meta
+    (fun endpoint ->
+      let runner = Keeper_sandbox_remote.runner ~timeout_sec endpoint in
+      let argv = ["env";"GIT_NO_LAZY_FETCH=1";"GIT_OPTIONAL_LOCKS=0";"GIT_TERMINAL_PROMPT=0";
+        "git";"--no-pager";"-c";"core.fsmonitor=false";"-C";path] @ args in
+      match runner ~on_stdout_chunk:None ~on_stderr_chunk:None ~stdin_content:None ~argv ~env:[||] ~cwd:(Some path) with
+      | Masc_exec.Sandbox_target.Transport_failed {reason;_} -> Error reason
+      | Ran {status=Unix.WEXITED 0;stdout;_} -> Ok (String.split_on_char '\n' stdout |> List.filter ((<>) ""))
+      | Ran {status=(Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _);stderr;_} ->
+        Error ("Git read failed: " ^ stderr))
 let native_paths ~config ~keeper_name () =
   let* roots = Keeper_native_cwd.existing_private_workspaces
       ~config_dir:(Env_config_core.masc_config_dir_opt ())
       ~base_path:config.Workspace.base_path ~keeper_name in
-  List.fold_left (fun result root ->
-    let* paths = result in let* found = scan_host root in Ok (found @ paths)) (Ok []) roots
+  List.fold_left (fun result root -> let* paths = result in let* found = scan_host root in Ok (found @ paths)) (Ok []) roots
+let source_readers ~config ~(meta : Keeper_meta_contract.keeper_meta) =
+  let native = {scope=D.Native_clients;raw_read=host_raw;paths=native_paths ~config ~keeper_name:meta.name} in
+  match protected_read (fun () -> Keeper_sandbox_remote_lane.capture_read_authority ~config ~meta ()) with
+  | Error detail -> [native],[detail]
+  | Ok None ->
+    let root = Keeper_sandbox.host_root_abs_of_meta ~config meta in
+    [{scope=D.Host;raw_read=host_raw;paths=(fun () -> scan_host root)};native],[]
+  | Ok (Some authority) ->
+    let scope = D.Endpoint (digest [Yojson.Safe.to_string (Keeper_sandbox_remote_lane.read_authority_identity authority)]) in
+    let paths () =
+      match Keeper_sandbox_remote_checkouts.discover_layout ~read_authority:authority
+          ~timeout_sec:Keeper_sandbox_remote_checkouts.probe_budget_sec ~config ~meta () with
+      | Error (Keeper_playground_checkouts.Root_missing _) -> Ok []
+      | Error error -> Error (Keeper_playground_checkouts.scan_error_to_string error)
+      | Ok {discovery=Keeper_playground_checkouts.Partial _;_} -> Error "endpoint checkout discovery is partial"
+      | Ok {discovery=Keeper_playground_checkouts.Complete checkouts;_} ->
+        Ok (List.map (fun (checkout : Keeper_playground_checkouts.checkout) -> checkout.absolute_path) checkouts) in
+    [{scope;raw_read=remote_raw authority ~config ~meta;paths};native],[]
+let read_source source =
+  let* paths = protected_read source.paths in
+  let read = budgeted source.raw_read in
+  List.fold_left (fun result path ->
+    let* rows = result in let* row = inspect read path in Ok (row::rows)) (Ok []) paths
+let work_refs ~catalog checkouts =
+  List.concat_map (fun (row : checkout) ->
+    match row.origin with
+    | None -> []
+    | Some origin ->
+      if String.equal row.branch "HEAD" then []
+      else List.filter_map (fun (repo : Repo_manager_types.repository) ->
+        if List.exists (same_repository repo.url) row.remotes then
+          Some {repository_id=repo.id;repository_url=repo.url;head_repository_url=origin;branch=row.branch;head=row.head}
+        else None) catalog) checkouts
+let fresh_pulls ~config work =
+  match protected_read (fun () -> Ok ((Atomic.get pull_reader) ~config work)) with
+  | Ok read -> read | Error detail -> Failed detail
+
+type observation = {
+  config : Workspace.config; started : Patchbay_runtime.started_turn;
+  meta : Keeper_meta_contract.keeper_meta; mutable descriptor : D.descriptor;
+  mutable emitted : Patchbay_signal.causal_root list;
+}
 let begin_turn ~config ~(meta : Keeper_meta_contract.keeper_meta) started =
   if not (Patchbay_runtime.started_by_active_cable started) then None
   else
-    let scopes = [
-      capture_scope (protected_read (fun () -> readers ~config ~meta));
-      capture_scope (Ok (host_read,native_paths ~config ~keeper_name:meta.name))] in
-    let catalog = Repo_store.load_all ~base_path:config.Workspace.base_path in
-    let refs,problems = List.fold_left (fun (refs,problems) scope ->
-      match work_refs ~catalog scope.before with
-      | Error detail -> refs,detail::problems
-      | Ok more -> more @ refs,problems) ([],[]) scopes in
-    let refs = List.sort_uniq Stdlib.compare refs in
-    let pulls = List.map (fun work -> work,protected_read (fun () -> (Atomic.get pull_reader) ~config work)) refs in
-    Some {config;keeper_name=meta.name;started;scopes;pulls;pull_problems=problems}
-
-let finish_turn observation =
-  let comparison = List.fold_left (fun result scope ->
-    let next = match scope.readers with
-      | Error detail -> unresolved detail
-      | Ok (read,paths) ->
-        let after = protected_read (fun () -> observe_paths read paths) in
-        compare_git ~keeper_name:observation.keeper_name ~read scope.before after in
-    combine result next) empty observation.scopes in
-  let comparison = List.fold_left (fun result (work,before) ->
-    let after = protected_read (fun () -> (Atomic.get pull_reader) ~config:observation.config work) in
-    combine result (compare_pulls ~work ~before ~after)) comparison observation.pulls in
-  let comparison = List.fold_left (fun result detail ->
-    combine result (unresolved ("PR work correlation unavailable: " ^ detail))) comparison observation.pull_problems in
-  List.iter (function
-    | Git_output {identity;revision} | Pull_work_revision {identity;revision} ->
-      Patchbay_runtime.record_turn_progress observation.started ~event_id:identity ~revision_digest:revision)
-    comparison.outputs;
-  List.iter (fun detail -> Log.Keeper.warn ~keeper_name:observation.keeper_name
-    "code output observation unresolved: %s" detail) comparison.unresolved
-
+    let began_at = Time_compat.now () in
+    let sources,source_errors = source_readers ~config ~meta in
+    let git,unknown = List.fold_left (fun (git,unknown) source ->
+      match read_source source with
+      | Ok checkouts -> ({D.scope=source.scope;checkouts;ending=[]}::git),unknown
+      | Error detail -> git,D.Baseline_unattestable detail::unknown)
+      ([],List.map (fun detail -> D.Baseline_unattestable detail) source_errors) sources in
+    let pulls,unknown = match protected_read (fun () -> Repo_store.load_all ~base_path:config.Workspace.base_path) with
+      | Error detail ->
+        if List.for_all (fun (g:D.git_baseline) -> g.checkouts=[]) git then [],unknown
+        else [],D.Baseline_unattestable ("PR repository catalog unavailable: " ^ detail)::unknown
+      | Ok catalog ->
+        let refs = work_refs ~catalog (List.concat_map (fun (g:D.git_baseline) -> g.checkouts) git)
+          |> List.sort_uniq Stdlib.compare in
+        List.fold_left (fun (rows,unknown) work ->
+          match fresh_pulls ~config work with
+          | No_route -> rows,unknown
+          | Fresh pulls -> {D.work;end_work=work;pulls}::rows,unknown
+          | Failed detail -> rows,D.Baseline_unattestable ("PR baseline unavailable: " ^ detail)::unknown)
+          ([],unknown) refs in
+    Some {config;started;meta;emitted=[];descriptor={
+      D.keeper_name=meta.name;began_at;ended_at=began_at;baseline_unknown=unknown;git;pulls}}
+let source_for sources scope =
+  List.find_opt (fun source -> source.scope=scope) sources
+let freeze_end observation =
+  let sources,errors = source_readers ~config:observation.config ~meta:observation.meta in
+  let git,unknown = List.fold_left (fun (frozen,unknown) (baseline:D.git_baseline) ->
+    match source_for sources baseline.scope with
+    | None -> baseline::frozen,D.Baseline_unattestable "the admitted code source route changed"::unknown
+    | Some source ->
+      let read = budgeted source.raw_read in
+      let ending,unknown = List.fold_left (fun (refs,unknown) (old:checkout) ->
+        let value =
+          let* head = read_one read old.path ["rev-parse";"HEAD"] "closing Git head" in
+          let* branch = read_one read old.path ["rev-parse";"--abbrev-ref";"HEAD"] "closing Git branch" in
+          Ok {D.path=old.path;head;branch} in
+        match value with
+        | Ok reference -> reference::refs,unknown
+        | Error detail -> refs,D.Baseline_unattestable ("closing Git ref unavailable: " ^ detail)::unknown)
+        ([],unknown) baseline.checkouts in
+      let unknown = match protected_read source.paths with
+        | Error detail -> D.Baseline_unattestable ("closing checkout inventory unavailable: " ^ detail)::unknown
+        | Ok paths -> List.fold_left (fun unknown path ->
+            if List.exists (fun (row:checkout) -> row.path=path) baseline.checkouts then unknown
+            else D.Baseline_unattestable (path ^ ": checkout appeared without an admitted baseline")::unknown) unknown paths in
+      {baseline with ending}::frozen,unknown)
+    ([],observation.descriptor.baseline_unknown @ List.map (fun detail -> D.Baseline_unattestable detail) errors)
+    observation.descriptor.git in
+  let pulls = List.map (fun (baseline:D.pull_baseline) ->
+    let replacement = List.find_map (fun (git:D.git_baseline) ->
+      List.find_map (fun (old:checkout) ->
+        if String.equal old.branch baseline.work.branch && String.equal old.head baseline.work.head
+           && Option.fold ~none:false ~some:(same_repository baseline.work.head_repository_url) old.origin
+        then Option.map (fun (ending:D.end_ref) ->
+          {baseline.work with branch=ending.branch;head=ending.head})
+          (List.find_opt (fun (ending:D.end_ref) -> ending.path=old.path) git.ending)
+        else None) git.checkouts) git in
+    match replacement with None -> baseline | Some end_work -> {baseline with end_work})
+    observation.descriptor.pulls in
+  {observation.descriptor with git;pulls;ended_at=Time_compat.now ();baseline_unknown=unknown}
+let inspect_frozen read (old:checkout) (ending:D.end_ref) =
+  let* common_dir = read_one read old.path ["rev-parse";"--path-format=absolute";"--git-common-dir"] "Git repository" in
+  if common_dir <> old.common_dir then Error "Git repository identity changed"
+  else
+    let* tree = read_one read old.path ["rev-parse";ending.head ^ "^{tree}"] "immutable closing tree" in
+    Ok {old with head=ending.head;branch=ending.branch;tree}
+let compare_pull_window (descriptor:D.descriptor) (baseline:D.pull_baseline) after =
+  match after with
+  | Error detail -> unresolved ("PR closing read unavailable: " ^ detail)
+  | Ok after ->
+    let relevant = List.filter (matches_work baseline.end_work) after in
+    let in_window,unknown = List.partition (fun (pull:pull) ->
+      pull.updated_at <= descriptor.ended_at
+      || List.exists (fun (old:pull) -> old.canonical_id=pull.canonical_id
+           && pull_revision old=pull_revision pull) baseline.pulls) relevant in
+    let result = compare_pulls ~work:baseline.end_work ~before:(Ok baseline.pulls) ~after:(Ok in_window) in
+    let result = List.fold_left (fun result (pull:pull) ->
+      combine result (unattestable (pull.canonical_id ^ ": provider content changed after this turn's boundary"))) result unknown in
+    if baseline.work.branch=baseline.end_work.branch then result
+    else
+      let outputs = List.filter (function
+        | Git_output _ -> true
+        | Pull_work_revision {identity;_} ->
+          List.exists (fun (pull:pull) -> pull.canonical_id=identity
+            && (List.exists (fun (old:pull) -> old.canonical_id=identity) baseline.pulls
+                || pull.created_at >= descriptor.began_at)) in_window) result.outputs in
+      {result with outputs}
+let evaluate ~config (descriptor:D.descriptor) =
+  match Keeper_meta_store.read_effective_meta config descriptor.keeper_name with
+  | Error detail -> unresolved ("Keeper source metadata unreadable: " ^ detail)
+  | Ok None -> unattestable "the source Keeper no longer exists"
+  | Ok (Some meta) ->
+    let sources,errors = source_readers ~config ~meta in
+    let result = {empty with unresolved=descriptor.baseline_unknown} in
+    let result = List.fold_left (fun result (baseline:D.git_baseline) ->
+      if baseline.checkouts=[] then result
+      else match source_for sources baseline.scope with
+      | None ->
+        let detail = match errors with [] -> "code source route changed" | values -> String.concat "; " values in
+        combine result (unresolved detail)
+      | Some source ->
+        let read = budgeted source.raw_read in
+        List.fold_left (fun result (old:checkout) ->
+          match List.find_opt (fun (ending:D.end_ref) -> ending.path=old.path) baseline.ending with
+          | None -> combine result (unattestable (old.path ^ ": no immutable closing ref"))
+          | Some ending ->
+            let next = match inspect_frozen read old ending with
+              | Error detail -> unresolved (old.path ^ ": " ^ detail)
+              | Ok after -> changed_git ~keeper_name:descriptor.keeper_name ~read old after in
+            combine result next) result baseline.checkouts) result descriptor.git in
+    List.fold_left (fun result (baseline:D.pull_baseline) ->
+      let after = match fresh_pulls ~config baseline.end_work with
+        | Fresh rows -> Ok rows | Failed detail -> Error detail
+        | No_route -> Error "the declared PR reader disappeared" in
+      combine result (compare_pull_window descriptor baseline after)) result descriptor.pulls
+let evaluate_safe ~config descriptor =
+  match protected_read (fun () -> Ok (evaluate ~config descriptor)) with
+  | Ok result -> result | Error detail -> unresolved ("code source read failed: " ^ detail)
+let roots outputs =
+  List.map (function Git_output {identity;revision} | Pull_work_revision {identity;revision} ->
+    {Patchbay_signal.root_event_id=identity;revision_digest=revision;visits=[]}) outputs
+let resolution comparison =
+  match comparison.outputs with
+  | _::_ -> Patchbay_runtime.Code_produced (roots comparison.outputs)
+  | [] ->
+    match comparison.unresolved with
+    | [] -> Patchbay_runtime.Code_proven_empty
+    | reasons ->
+      if List.exists (function D.Source_unreadable _ -> true | D.Baseline_unattestable _ -> false) reasons
+      then Patchbay_runtime.Code_waiting reasons
+      else Patchbay_runtime.Code_unattestable reasons
+let report error = Log.Keeper.warn "code source state unavailable: %s" (Patchbay_runtime.emit_error_to_string error)
+let admit ~config closed =
+  match Patchbay_runtime.admit_turn_closure ~config closed with
+  | Ok () -> Patchbay_runtime.Closure_admitted
+  | Error error -> report error; Patchbay_runtime.Closure_awaiting_source
+let close_turn ~config observation (closed:Patchbay_runtime.closed_turn) =
+  match observation with
+  | None -> admit ~config closed
+  | Some observation when Patchbay_runtime.turn_has_committed_progress observation.started || observation.emitted<>[] ->
+    admit ~config {closed with event={closed.event with
+      causes=Patchbay_signal.merge_causal_roots (closed.event.causes @ observation.emitted)}}
+  | Some observation ->
+    let descriptor = freeze_end observation in
+    let comparison = evaluate_safe ~config descriptor in
+    match resolution comparison with
+    | Patchbay_runtime.Code_proven_empty -> admit ~config closed
+    | Code_produced causes -> admit ~config {closed with event={closed.event with causes=Patchbay_signal.merge_causal_roots (closed.event.causes @ causes)}}
+    | (Code_waiting reasons | Code_unattestable reasons) as decision ->
+      let status = match decision with
+        | Code_waiting _ -> D.Waiting_on_source reasons
+        | Code_unattestable _ -> D.Unattestable reasons
+        | Code_proven_empty | Code_produced _ -> D.Unattestable reasons in
+      (match Patchbay_runtime.park_code_closure ~config closed {D.descriptor;status} with
+       | Ok () -> () | Error error -> report error);
+      Patchbay_runtime.Closure_awaiting_source
+let recovery_running = Atomic.make []
+let acquire_recovery base =
+  let rec take () =
+    let before=Atomic.get recovery_running in
+    if List.mem base before then false
+    else if Atomic.compare_and_set recovery_running before (base::before) then true else take () in take ()
+let release_recovery base =
+  let rec release () =
+    let before=Atomic.get recovery_running in
+    if not (Atomic.compare_and_set recovery_running before (List.filter ((<>) base) before)) then release () in release ()
+let recover ~config =
+  match Patchbay_runtime.pending_code_closures ~config with
+  | Error error -> report error
+  | Ok rows ->
+    List.iter (fun (row:Patchbay_engine.pending_code_closure) ->
+      match row.source.status with
+      | D.Unattestable _ -> ()
+      | Waiting_on_source _ ->
+        let result = evaluate_safe ~config row.source.descriptor |> resolution in
+        match Patchbay_runtime.resolve_code_closure ~config ~expected:row result with
+        | Ok () -> () | Error error -> report error) rows
+let install_recovery () =
+  Patchbay_runtime.install_code_source_recovery (fun ~config ->
+    match Eio_context.get_root_switch_opt () with
+    | None -> ()
+    | Some sw ->
+      if acquire_recovery config.Workspace.base_path then
+        try Eio.Fiber.fork ~sw (fun () ->
+          Fun.protect ~finally:(fun () -> release_recovery config.base_path) (fun () ->
+            Eio.Fiber.yield (); recover ~config))
+        with Eio.Cancel.Cancelled _ as error -> release_recovery config.base_path; raise error)
 module For_testing = struct
   let observe_host ~root ~keeper_name ~before =
-    let initial = observe_paths host_read (fun () -> scan_host root) in
+    let initial = observe_paths (budgeted host_raw) (fun () -> scan_host root) in
     before ();
-    let after = observe_paths host_read (fun () -> scan_host root) in
-    compare_git ~keeper_name ~read:host_read initial after
+    let read = budgeted host_raw in
+    let after = observe_paths read (fun () -> scan_host root) in
+    compare_git ~keeper_name ~read initial after
 end

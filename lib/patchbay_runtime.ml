@@ -1480,7 +1480,11 @@ let drain_sources ~config =
   let* () = resolve_board_sources ~config in
   drain_ready_sources ~config
 
+let code_source_recovery = Atomic.make (fun ~config:(_ : Workspace.config) -> ())
+let install_code_source_recovery recover = Atomic.set code_source_recovery recover
+
 let retry_pending_deliveries ~config =
+  (Atomic.get code_source_recovery) ~config;
   let open Result.Syntax in
   let task_transfer = sync_task_sources ~config in
   let* () = drain_sources ~config in
@@ -2059,3 +2063,50 @@ let on_keeper_turn_finished ~config ~keeper_name ~started ~outcome =
     | Error error ->
         report_source_error ~label:"turn_closed" (Error error);
         Closure_awaiting_source)
+
+
+type code_source_resolution =
+  | Code_proven_empty
+  | Code_produced of Patchbay_signal.causal_root list
+  | Code_waiting of Patchbay_code_obligation.unresolved list
+  | Code_unattestable of Patchbay_code_obligation.unresolved list
+
+let park_code_closure ~config closed source =
+  change_delivery ~config_root:(config_root_of config) (fun state ->
+    let row : Patchbay_engine.pending_code_closure = {
+      turn_ref=closed.event.event_id; observed_at=closed.observed_at;
+      envelope=closed.event; source } in
+    Patchbay_engine.park_code_closure state row, ())
+
+let pending_code_closures ~config =
+  Result.map Patchbay_engine.pending_code_closures
+    (load_state_unlocked ~config_root:(config_root_of config))
+
+let resolve_code_closure ~config ~(expected : Patchbay_engine.pending_code_closure) resolution =
+  let open Result.Syntax in
+  let* admitted = change_delivery ~config_root:(config_root_of config) (fun state ->
+    match Patchbay_engine.find_code_closure state ~turn_ref:expected.turn_ref with
+    | None -> state,None
+    | Some current when current <> expected -> state,None
+    | Some current ->
+      match resolution with
+      | Code_waiting reasons ->
+        Patchbay_engine.park_code_closure state
+          {current with source={current.source with status=Waiting_on_source reasons}},None
+      | Code_unattestable reasons ->
+        Patchbay_engine.park_code_closure state
+          {current with source={current.source with status=Unattestable reasons}},None
+      | Code_proven_empty | Code_produced _ ->
+        let event = match resolution with
+          | Code_proven_empty -> current.envelope
+          | Code_produced roots -> {current.envelope with causes=Patchbay_signal.merge_causal_roots (current.envelope.causes @ roots)}
+          | Code_waiting _ | Code_unattestable _ -> current.envelope in
+        let state = Patchbay_engine.remove_code_closure state ~turn_ref:current.turn_ref in
+        Patchbay_engine.enqueue_source state ~now:current.observed_at ~owner:Owner_in_backlog event,
+        Some (current.source.descriptor.keeper_name,event.causes)) in
+  match admitted with
+  | None -> Ok ()
+  | Some (keeper_name,causes) ->
+    schedule_source_drain ~config;
+    observe_idle ~config ~keeper_name ~causes ~announce_idle:true ();
+    Ok ()

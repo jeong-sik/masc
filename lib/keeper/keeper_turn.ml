@@ -1400,9 +1400,9 @@ let run_keeper_invocation_turn_admitted
      with
      | exn -> (* cancel-guard-ok: the body is Eio.Cancel.protect, so the ambient cancellation cannot fire inside it. *)
        Keeper_context_core.log_keeper_exn ~label:"mark_turn_finished in chat turn cleanup" exn);
-    Option.iter Keeper_code_progress.finish_turn !code_progress;
-    Patchbay_runtime.on_keeper_turn_finished ~config:ctx.config ~keeper_name:name
+    Patchbay_runtime.on_keeper_turn_finished_with ~config:ctx.config ~keeper_name:name
       ~started:!patchbay_turn ~outcome:(Some outcome)
+      ~publish:(Keeper_code_progress.close_turn ~config:ctx.config !code_progress)
   in
   match
     run_keeper_invocation_turn_admitted_inner

@@ -1,5 +1,149 @@
 ## [Unreleased]
 
+## [0.83.59] - 2026-12-11
+
+### Upgrade notes
+
+- Queue, approval and chat-operation records written by this build carry `direct_messages_team_id` on Slack continuations; a build before #58412 refuses those records. Clear pending Slack turns before rolling back. (#58412)
+- Add the `reactions:write` bot scope to the Slack app and reinstall it; until then Slack refuses reactions with `missing_scope` (#58419).
+- A `remote_ssh` Keeper's endpoint needs `curl` next to `gh` before that
+  Keeper's GitHub MCP tools work: the endpoint now sends those requests
+  (#58430).
+- The MSX machine package moves to 0.2.3 (image
+  `masc-lane-msx-machine:0.2.3`). The worker now requires
+  `--max-reply-bytes`; an older worker refuses it. Install the build with
+  `scripts/install-local-build.sh --machine-workers`, rebuild the image with
+  `lane-addon-images.yml`, then restart (#58434).
+- MSX checkpoints are now written as ocaml-msx save state v9. Older
+  checkpoints restore; a build on the old pin cannot read one saved after the
+  upgrade (#58434).
+- An MSX step uses about 2.5 times the CPU it did, for the sound (#58434).
+- Add the `agent_session_stopped` event to the Slack app's Event Subscriptions (#58453). No new scope is needed (`chat:write`). (#58453)
+- To mount MSX-MUSIC, copy C-BIOS 0.29a's `roms/cbios_music.rom` (BSD) into
+  the MSX BIOS folder (`.masc/msx/bios/` or `MSX_ROMS`). The next
+  `masc_msx_load` mounts it. A folder copied whole from a C-BIOS release
+  already holds the file, so it boots with "Init ROM in slot: 3.1" from the
+  next load (#58454).
+- ocaml-msx moves to 024fa83 and the MSX machine package to 0.2.4 (image
+  `masc-lane-msx-machine:0.2.4`). Install the build with
+  `scripts/install-local-build.sh --machine-workers` and rebuild the image
+  with `lane-addon-images.yml` (#58454).
+- The server install does not replace an installed machine package folder.
+  Unpack main's `addons/msx-machine` (and `addons/dos-machine` when it moved)
+  into a new package folder, point the declaration's `manifest_path` at it,
+  then restart. A worker that needs a flag the old manifest does not pass
+  stops at start (#58454).
+- MSX checkpoints are now save state v12. Older checkpoints restore; a build
+  on the old pin cannot read one saved after the upgrade (#58454).
+- A program that never drives PPI port C now plays a constant key-click level
+  instead of silence (#58454).
+- The per-model key `tail-window-atoms` is now `tail-window-messages`, counted in messages (default 120). A runtime TOML that still sets `tail-window-atoms` fails to load with an unknown model key; rename the key and choose a message count, about 1.8 messages per atom on measured checkpoints (#58459).
+
+### Fresh state required
+
+- A turn record names where its model-input window starts by message number, the count of history messages before the message that opens the first carried atom, and no longer carries `total_atoms`. The front is one of `at_atom`, `from_first_atom`, `after_history` (each with `message` and `digest`), `empty_history` or `floor`. A turn record written before this change does not decode. With the server stopped, empty each Keeper's `<base-path>/.masc/keepers/<keeper>/turn-records/` before starting the new build. The turn records' request observations from before the upgrade disappear from the Dashboard, the TUI and GraphQL, and every lane starts its first request after the upgrade from the Librarian point or the turn start. The first new turn record lets retention delete that Keeper's `<base-path>/.masc/keepers/<keeper>/raw-traces/`, because the raw traces it keeps are the ones turn records reference; to keep them, move `turn-records/` and `raw-traces/` aside together (#58420).
+
+### Added
+
+- GraphQL `Query.runtimeResolved` returns what the Runtime screen reads from `GET /api/v1/runtime/resolved` as typed fields: each runtime's `transport`, `credentialState`, `standing` and `admission`, the lanes and the media overrides. The REST document keeps its keys and values; `transport` is new in the GraphQL answer (#58400).
+- The connector bind route binds every Slack direct message of a workspace to one Keeper: `POST /api/v1/gate/connector/bind?name=slack` with `{"target_kind":"direct_messages","target_id":"T…","keeper_name":"…"}`, and `unbind` with the same target (refused with 409 when `keeper_name` no longer owns the row). Slack also reads `target_kind: "channel"` and refuses Discord's `trigger` and `unmentioned`. The Slack status lists the rows as `configured_direct_messages` (or `direct_messages_error`) with the `workspace_id` the app last saw, GraphQL lists them as targets of kind `DIRECT_MESSAGES`, and the TUI shows them as "DM 전체 T…" (#58402).
+- The dashboard's Slack connector card binds a channel or every direct message of the workspace ("DM 전체"). Choosing "DM 전체" fills in the workspace the app last saw, the bound row is listed as "DM 전체 T…" with its own Unbind, and an unreadable direct-messages file is shown above the channel rows without hiding them (#58403).
+- `GET /api/v1/lane-addons/live/sound.wav` serves the WAV clip a machine's
+  current mark made, for a caller with `CanPlayMachine`: 200 with
+  `audio/wav`, 409 `machine_mark_superseded` when the mark moved on or a newer
+  observation landed during the read, 404 `machine_sound_absent` for a silent
+  move or a machine that records no sound (#58408).
+- The Dashboard machine viewer and the Play page play the sound each move
+  made after the viewer presses 「소리 켜기」. Sound starts off and nothing is
+  fetched until then; only the newest clip plays, a silent move stops the one
+  before, and a stopped audio context offers 「다시 켜기」 (#58409).
+- A Keeper that a Slack workspace's direct-messages row woke can post into that direct message with `keeper_surface_post`, during the turn and from a schedule made in it, while the row still names the Keeper (#58412). The continuation records the routing workspace as `direct_messages_team_id`; the Keeper cannot pick another direct message by id, and a channel turn does not open through a direct-messages row. The direct-messages file is read only for such a turn, so a broken file no longer refuses channel posts. The dashboard approval queue reads the new field. (#58412)
+- A Keeper whose only Slack binding is a workspace's direct-messages row can read the `slack` lane with `keeper_surface_read`, and its Connected Surfaces list the row as "slack direct messages T…" (#58413). The direct-messages file is read only for a `slack` read, so a broken file does not loosen the checks on other labels; a read error shows as a presence failure. (#58413)
+- A shared artifact link can open as a rendered document page (#58414): the server renders HTML and Markdown behind the existing share setting with a sandboxed Content Security Policy and `no-store` responses, and the dashboard copies that rendered link. (#58414)
+- `Query.patchbayQueuedWakes` lists the wakes a saved patch's cables sent that are still pending in the receiving Keeper's queue. It is computed on each call from the schedule ledger and the Keeper queues, and stores nothing. A Keeper whose queue cannot be read is reported by name instead of counting as "none left" (#58416).
+- The Lanes flow rows say beside a Keeper or group how many cable wakes are still in its queue and since when ("큐에 남은 깨움 2건 · 3시간 전부터"), and the rack's wake log labels such a wake "Keeper 큐에 남음" instead of a delivered one. Until now both screens showed a cable as fired while its wake could sit in the queue for hours under a `succeeded` schedule. The queue lets go of a wake only when the turn that took it ends, so the words cover both a wake no turn has taken and one a running turn is reading (#58416).
+- `keeper_surface_react` reacts on Slack as well as Discord (#58419). It takes a required `surface` (`discord` or `slack`); a call without it is refused with the reason. Slack goes through `reactions.add` with the message `ts` and an emoji name (`thumbsup`, `thumbsup::skin-tone-2`; the `:thumbsup:` form from a message is accepted). A reaction reaches a bound channel, or the direct message a direct-messages row gave this turn, and the binding is read again after approval. `already_reacted` counts as done; a rate limit is waited out once when `Retry-After` fits the request timeout. A Slack turn's channel context now names `channel_id`, `thread_ts` and `message_id` (the message `ts`). (#58419)
+- The Keeper Config tab lists the active schedules that wake the Keeper and adds, edits and cancels one in place, with a link to that Keeper's whole schedule history in Work. The card reads again when the server announces a schedule change or the event stream drops, reconnects or skips events (#58429).
+- Add a Keeper Radio DJ Lane that plays spoken introductions and local songs in order, with themed schedule wakes and durable playback receipts. #58432 (#58432)
+- MSX observations carry the sound each move made, as DOS ones do: the MSX
+  lane records the PSG and MSX-MUSIC's YM2413 from ocaml-msx 2f79bf4, a clip
+  is bound to its mark, and `GET /api/v1/lane-addons/live/sound.wav` serves MSX
+  clips. A silent move is `silent` with no WAV (#58434).
+- GraphQL `Query.personIntegrations` returns what `GET /api/v1/auth/integrations` answers as typed fields: each integration's `connect` methods, `models`, the `withheld` models with a typed `reason`, and `calls` as a union of `PersonIntegrationCallsAllowed` or `PersonIntegrationCallsRefused` with its `refusal`. It is gated like the REST route: a human Admin or Worker is admitted, a Player and a service are refused, and a PAT needs `Manage_own_provider` in its scope (#58441).
+- Keeper Radio DJ accepts YouTube and Apple Music track links and advances the show from the visible player's playback events. Spotify links open in Spotify (#58445).
+- The Slack agent session's stop button stops the Keeper's work in that thread (#58453). Slack sends `agent_session_stopped`; masc finds the Keeper the way a message is routed (the channel row first, then the workspace's direct-messages row), cancels that Keeper's queued Slack work for the same channel and `thread_ts`, then interrupts the running turn. Work whose message `ts` is later than the stop's `event_ts` keeps going, so a stop that arrives late does not cut a newer message. The Keeper and its queue stay open. (#58453)
+- The MSX lane mounts MSX-MUSIC when the BIOS folder holds
+  `cbios_music.rom`: the ROM sits at slot 3-1, where openMSX's C-BIOS MSX2+
+  machine puts it. Without the file the machine has three ROMs, as before. A
+  file of the wrong size, or a symlink that points nowhere, is refused as
+  `Unreadable` with its name (#58454).
+- GraphQL `Query.personalKeepers` lists the Keepers the signed-in person made: `keeperId`, `engineName`, `runtimeId` (null until the first assignment) and `readers` (`OWNER_ONLY` or `SHARED_POOL`). It answers what `GET /api/v1/auth/keepers` answers. Only a human `Admin` or `Worker` is admitted; a `Player` and a service are refused (#58457).
+- The Add-on rack and the top bar's Add-on menu draw each Add-on's category as a small glyph: before a module card's title, before the selected module's heading, and before each menu group's name. Hovering the glyph on a card names the category. An Add-on that declares no category gets the glyph of the uncategorized group (#58458).
+- A Steer (dashboard `⌘↵`, TUI `Alt+Enter`) that cut nothing now says why. The chat stream's RUN_STARTED interactive receipt carries `interruptSkipped` (`not_current`, `settling`, `maintenance_running`, `held_by_autonomous_turn`); the dashboard shows a notice per reason and the TUI shows a warning toast for every Steer that cut nothing, including a stale, paused or failed one. Native clients get the field through the regenerated wire types (#58462).
+
+### Changed
+
+- The TUI Runtime screen reads runtimes, lanes and standing from `Query.runtimeResolved` instead of `GET /api/v1/runtime/resolved`, with one parse for both. The slot list's TRANSPORT column now shows `HTTP` or `CLI`, and the model palette's `[default]` mark follows `defaultRuntime` (#58417).
+- A TUI steer (`Alt+Enter`, `Ctrl+Enter`) also cuts a running autonomous turn, naming the token the Owner published with that turn, and the chat queue takes the next slot. A request another client sent and a maintenance run still only queue the message, with a toast that says why. This reverses the autonomous-turn part of #54475 (#58422).
+- The dashboard Steer (`⌘↵`) also cuts a running autonomous turn, including while this tab's earlier message waits queued behind it, and the chat queue takes the next slot. A request another client sent is never named (#58423).
+- The TUI Runtime screen names the read it could not make `런타임 현황 조회` / `Runtime overview fetch` instead of the failover-lane label, since one read now carries runtimes, lanes, standing and media. A standing, credential state or transport value this client cannot read fails that whole read. Before a first successful read the runtime picker and the lanes have nothing to list and the screen shows the failure; after one they keep the previous values, marked stale (#58427).
+- Board 글과 댓글 도구가 Keeper에게 독립 보고서를 아티팩트로 게시하고 링크를 남기는 방법을 안내해요 (#58440).
+- The TUI Accounts overlay reads the subscriptions a person may connect from `Query.personIntegrations` instead of `GET /api/v1/auth/integrations`. A refused caller or an unreadable `runtime.toml` now shows `Integrations error: decode error: <server message>` instead of `HTTP 403` or `HTTP 503`, and an unreadable `runtime.toml` is read again only when you press `[r]`. A provider with an empty display name now shows as it is instead of failing the whole read (#58446).
+- A Slack turn marks its agent session `processing` through `agents.sessions.setStatus` and sets it back to `active` when the turn ends, including a turn cut off by a stop, a dashboard stop or a Steer (#58453). The old `assistant.threads.setStatus` call and its tool-name status text are gone. (#58453)
+- Claude Code and new Codex threads cut an over-capacity history on a grid of message numbers instead of every 60th atom: a cut lands on the first atom opened at or after a multiple of 120 unpinned messages. Pinned rows composed per request no longer move the grid (#58459).
+- The TUI personal Keepers list reads `Query.personalKeepers` instead of `GET /api/v1/auth/keepers`. A caller the server refuses now sees `decode error: <server message>` instead of `HTTP 403`, and a token that holds `manage_own_keeper` without `read_state` now gets HTTP 403 at `/graphql`, so the 403 notice names both scopes. Creating a Keeper still uses the REST route (#58460).
+
+### Fixed
+
+- A `remote_ssh` Keeper's GitHub MCP tools no longer fail with
+  `remote_ssh_github_token_not_on_host`. The request is built on this host and
+  sent from the Keeper's endpoint, where a short `sh` script reads the token
+  with `gh auth token` and hands it to curl through stdin, so the token never
+  reaches this host or any argv. A failure says whether the request may have
+  reached GitHub; one that provably never left says so, and is marked
+  retryable only when retrying can succeed (#58430).
+- Recognize array-of-tables headers with otoml 2.x so repeated configuration updates edit the existing entry in place (#58433).
+- Keeper Chat records directly from the browser microphone and puts the transcript in the draft. Saved audio has a separate transcription button (#58438).
+- A chat operation that stalled with nothing saved and runs again from its
+  input no longer posts "작업이 체크포인트에 저장되었습니다" to Discord, Slack
+  or Telegram on every attempt. Its turn ends as the new outcome
+  `input_restart`, which connectors leave silent; the next attempt's answer,
+  or the operation's failure once its restarts run out, reaches the channel.
+  A build before this one rejects chat journal rows that carry
+  `input_restart` (#58442).
+- A Telegram chat operation that fails now sends "Keeper error: …" to the
+  asker, as Discord and Slack do. Before, Telegram sent nothing when a run
+  failed (#58442).
+- A chat operation resumed from a runtime retry no longer ends with an error
+  when its first call cannot open a connection to the provider (for example a
+  DNS failure): the request was not sent, so the operation waits on the
+  checkpoint it resumed for `turn.stall_retry_interval_sec` and runs again,
+  until the host reaches the provider or someone cancels it (#58444).
+- 도구 결과를 저장한 자율 턴은 응답 조각이 나오기 전에 일시적으로 끊긴 모델 호출을 다시 보낼 수 있어요. 저장된 결과를 다시 싣고, 도구는 한 번만 실행해요. 같은 런타임에서 다시 실패하면 같은 제공자·계정·엔드포인트 안에서 허용된 다음 런타임으로 한 번 전환할 수 있어요. (#58448)
+- Linux and macOS release builds install dependencies directly from `masc.opam.locked` and log the opam, OCaml, and Dune versions used for the build (#58449).
+- `masc_msx_peek` and `masc_msx_ram_diff` read a copy of the machine. Before,
+  reading memory wrote an SCC cartridge's registers and changed the disk
+  interface's state (#58454).
+- 이미지 생성 중 Codex나 Claude가 결과를 내기 전에 한도나 계정 접근을 거절하면 다음 이미지 생성 후보를 시도해요. (#58456)
+- **Lanes flow rows draw separate hand-offs on separate lines**: a patch
+  whose cables join its modules in several runs that share no cable was drawn
+  as one line with one arrow between two bays, which read as a hand-off the
+  patch does not have. Each run of joined modules is now a line of its own
+  with its own arrows and side cables, modules no cable touches share one
+  last line, and a patch whose modules are all joined is drawn as before
+  (#58466).
+- A keeper turn cut by an operator Steer, a restart's stop or another exception still writes its turn record, keeping the request start the provider had accepted. The next turn starts there instead of falling back to an older, larger Librarian read point (RFC librarian-lifecycle §4.10 rule 2) (#58469).
+
+### Documentation
+
+- Keeper tool descriptions and the shared Keeper prompt say how to recover when a tool is refused (#58418): before it runs, runs only partly, or leaves its effect unknown. They cover file path and match errors of Edit, Read, Write and Grep, Board identifier and comment limits, and Lane observation and blob reading. Call schemas, permissions, browser connection choice and Lane cursors are unchanged. (#58418)
+
+### Internal
+
+- The model input ledger table names every position by message number and converts it with the openings of the list a request composes from, so a ledger outlives the list it was counted on. A request's end is the message just past its newest atom's opener, not its list's end, which holds the turn's carriers (#58436).
+- A Keeper turn reads the three message counts it keeps (where the last turn ended, where Memory has read to, and the first message a request sends) through the openings of the list in hand, so a count names the same atom on a list that does not start at message 0. Lists still start at message 0, so behaviour is unchanged (#58452).
+- Each Agent Core request logs `model_input_plan` with the time its demotion plans took, how many compositions ran them, the messages they walked below the demotion boundary and how many of those lie before the request's first sent atom. It measures whether planning only the sent atoms is worth a change, and goes away with that change (#58463).
+
 ## [0.83.58] - 2026-12-11
 
 ### Upgrade notes

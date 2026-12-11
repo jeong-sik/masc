@@ -80,6 +80,7 @@ val content_revision : t -> string
 (** Digest of the Goal, criterion revision, observed value and evidence. *)
 
 val record :
+  ?observe_commit:(receipt -> unit) ->
   Workspace_utils.config ->
   goal_id:string ->
   criterion_revision:string ->
@@ -107,6 +108,7 @@ val remove_goal : Workspace_utils.config -> goal_id:string -> (unit, string) res
     the Goals that exist. [Ok ()] without a write when the Goal has none. *)
 
 val record_json :
+  ?observe_commit:(receipt -> unit) ->
   Workspace_utils.config -> actor:Goal_event_row.caller -> Yojson.Safe.t ->
   (receipt, error) result
 (** Strict four-field request decoder for the [masc_goal_measure] tool. The

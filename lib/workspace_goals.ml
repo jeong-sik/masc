@@ -554,14 +554,14 @@ let handle_goal_upsert ~actor ~tool_name ~start_time (ctx : context) args =
 
 let handle_goal_measure ~actor ~tool_name ~start_time (ctx : context) args
     : Tool_result.result =
-  match Goal_measurement.record_json ctx.config ~actor args with
+  let observe_commit (receipt : Goal_measurement.receipt) =
+    match actor with
+    | Goal_event_row.Keeper keeper_name when receipt.changed_content ->
+        Patchbay_runtime.record_committed_progress ~keeper_name
+          ~event_id:receipt.measurement.id ~revision_digest:(Goal_measurement.content_revision receipt.measurement)
+    | Keeper _ | Person _ | Service _ -> () in
+  match Goal_measurement.record_json ~observe_commit ctx.config ~actor args with
   | Ok receipt ->
-      (match actor with
-       | Goal_event_row.Keeper keeper_name when receipt.changed_content ->
-           Patchbay_runtime.record_committed_progress ~keeper_name
-             ~event_id:receipt.measurement.id
-             ~revision_digest:(Goal_measurement.content_revision receipt.measurement)
-       | Keeper _ | Person _ | Service _ -> ());
       ok_result ~tool_name ~start_time
         (Goal_measurement.receipt_fields receipt)
   | Error error ->

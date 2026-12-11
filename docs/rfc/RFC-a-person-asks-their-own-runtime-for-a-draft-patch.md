@@ -50,7 +50,7 @@ related: ["a-patch-cable-connects-named-jacks-across-modules", "patchbay-stages-
 ### 2.2 런타임 고르기
 
 - 목록은 그 사람이 지금 쓸 수 있는 자기 런타임이다.
-  - `GET /api/v1/auth/provider-accounts` 의 `runtimes` 와 같은 목록이다(`lib/auth_preview.ml:749-759`).
+  - `GET /api/v1/auth/provider-accounts` 의 `runtimes` 와 같은 목록이다(`lib/provider_accounts_view.ml` 의 `load`).
   - 개인 Keeper 화면의 런타임 선택(`dashboard/src/workspaces/keepers/personal-keepers-workspace.ts:479-500`)과 같은 값을 보인다.
 - 설치 런타임(운영자가 값을 내는 runtime.toml 의 런타임)은 목록에 넣지 않는다. 운영자도 자기 계정에 이은 런타임으로 묻는다.
   - 이유: 이 도우미는 사람이 자기 계정으로 쓰는 기능이다. 설치 런타임을 열면 그 비용을 누가 허락했는지 새로 정해야 한다.

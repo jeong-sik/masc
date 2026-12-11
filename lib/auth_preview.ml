@@ -636,147 +636,72 @@ let keeper_conversation_reader trusted ~now_ms request =
       | Error reason -> Error (refused reason))
 ;;
 
-(* Why the model of a Runtime is not known. *)
-type model_unread =
-  | Configuration_unavailable
-  | Not_bound of Runtime_account_runtime.error
+module V = Provider_accounts_view
 
-let model_unread_code = function
-  | Configuration_unavailable -> "configuration_unavailable"
-  | Not_bound error -> Runtime_account_runtime.error_code error
+(* The names of the states in the answer. *)
+let key_missing_code = "key_missing"
+let key_unreadable_code = "key_unreadable"
+let start_given_up_code = "start_given_up"
+
+let key_state_code = function
+  | V.Key_readable -> "readable"
+  | V.Key_missing -> key_missing_code
+  | V.Key_unreadable -> key_unreadable_code
+  | V.Key_not_looked_at -> "not_looked_at"
 ;;
 
-(* The model of the binding of the account's template that makes the
-   Runtime id, the binding a turn of the Runtime finds: the key of its
-   [models.<id>] table, as the integrations list names it and a
-   verification takes it. A turn sends that model's [api-name], which may
-   be another name. Use the model declaration lookup from materialization:
-   a binding may remain after the operator removes its model. *)
-let model_of ~config ~integration id (runtime : Authz_runtime_state.runtime) =
-  match config with
-  | None -> Error Configuration_unavailable
-  | Some config ->
-    (match
-       Runtime_account_runtime.binding_of
-         config
-         ~template:integration
-         ~provider_id:(Provider_account_id.to_string runtime.provider_account_id)
-         ~binding:(Runtime_account_runtime.Runtime (Runtime_id.to_string id))
-     with
-     | Error error -> Error (Not_bound error)
-     | Ok binding ->
-       (match Runtime_schema.model_of_id config binding.model_id with
-        | Some _ -> Ok binding.model_id
-        | None ->
-          let detail =
-            Runtime_config_error.string_of_drop_reason
-              (Runtime_config_error.Model_not_declared binding.model_id)
-          in
-          Error (Not_bound (Runtime_account_runtime.Not_materialized detail))))
+(* A removal at the stage it stayed, or the start of a replacement of its
+   key: the member it is under says which. *)
+let blocked_member = function
+  | V.Removal_start_given_up -> "removal", `String start_given_up_code
+  | V.Removal_key_not_removed -> "removal", `String "key_not_removed"
+  | V.Removal_home_not_removed -> "removal", `String "home_not_removed"
+  | V.Replacement_start_given_up -> "replacement", `String start_given_up_code
 ;;
 
-(* A fact as [name], or [null] and the code of why it was not read. *)
-let fact name code = function
-  | Ok value -> [ name, `String value ]
-  | Error unread -> [ name, `Null; "unread", `String (code unread) ]
+let unread_code = function
+  | V.Unread_configuration_unavailable -> "configuration_unavailable"
+  | V.Unread_template_not_declared -> "template_not_declared"
+  | V.Unread_model_not_bound -> "model_not_bound"
+  | V.Unread_runtime_not_bound -> "runtime_not_bound"
+  | V.Unread_not_materialized -> "not_materialized"
+  | V.Unread_key_missing -> key_missing_code
+  | V.Unread_key_unreadable -> key_unreadable_code
 ;;
 
-(* What the list says of the key of a key account: [readable], or the code
-   a use of the account answers with. A place that was not looked at has its
-   reason in the log, where the paths of the server may be named. *)
-let key_code account = function
-  | Runtime_key_account_files.Key_readable -> "readable"
-  | Runtime_key_account_files.Key_not_read error -> Runtime_api_key_file.read_error_code error
-  | Runtime_key_account_files.Key_not_looked_at detail ->
-    Log.Server.warn
-      "The key file of account %s was not looked at for the list of its owner: %s"
-      (Provider_account_id.to_string account)
-      detail;
-    "not_looked_at"
+(* A model as [model], or [null] and the code of why it was not read. *)
+let model_members = function
+  | V.Model model -> [ "model", `String model ]
+  | V.Unread unread -> [ "model", `Null; "unread", `String (unread_code unread) ]
 ;;
 
-(* The code of a start that wrote its intent and no record, of a removal
-   and of a replacement of a key alike: the member it is under says which. *)
-let start_given_up = "start_given_up"
+let account_json (account : V.account) =
+  let of_kind =
+    match account.kind with
+    | V.Login -> [ "kind", `String "login" ]
+    | V.Key key -> [ "kind", `String "key"; "key", `String (key_state_code key) ]
+  in
+  let of_blocked = Option.to_list (Option.map blocked_member account.blocked) in
+  `Assoc
+    ((("provider_account_id", `String account.provider_account_id) :: of_kind)
+     @ of_blocked
+     @ [ "integration_id", `String account.integration_id ])
+;;
 
-let removal_code = function
-  | Authz_provider_account.Start_given_up -> start_given_up
-  | Authz_provider_account.Stayed Authz_purge_event.Key_not_removed -> "key_not_removed"
-  | Authz_provider_account.Stayed Authz_purge_event.Home_not_removed -> "home_not_removed"
+let runtime_json (runtime : V.runtime) =
+  `Assoc
+    ([ "runtime_id", `String runtime.runtime_id
+     ; "provider_account_id", `String runtime.provider_account_id
+     ]
+     @ model_members runtime.model)
 ;;
 
 let provider_accounts ~base_path ~config state { user_id; namespace } =
   let runtime_root = Runtime_account_home_layout.person_runtime_root ~base_path ~namespace in
-  (* What an account runs on is named in its record in the authorization log. *)
-  let accounts =
-    List.map
-      (fun ({ provider_account_id = account; kind; blocked } : Authz_provider_account.shown) ->
-        let integration, of_kind =
-          match kind with
-          | Authz_provider_account_state.Login { integration_id } ->
-            Integration_id.to_string integration_id, [ "kind", `String "login" ]
-          | Authz_provider_account_state.Key { integration_id; generation } ->
-            ( Integration_id.to_string integration_id
-            , [ "kind", `String "key"
-              ; ( "key"
-                , `String
-                    (key_code
-                       account
-                       (Runtime_key_account_files.key_state ~runtime_root ~account_id:account ~generation))
-                )
-              ] )
-        in
-        let of_blocked =
-          match blocked with
-          | None -> []
-          | Some (Authz_provider_account.Removal removal) -> [ "removal", `String (removal_code removal) ]
-          | Some Authz_provider_account.Replacement_start_given_up ->
-            [ "replacement", `String start_given_up ]
-        in
-        (* Whether a Runtime of the account is listed is what a turn of it
-           is judged by, not what the list has a word for: a reduction on
-           the credential that [blocked] does not name hides the Runtimes
-           all the same. *)
-        let in_use = Result.is_ok (Authz_provider_account.availability state ~user_id account) in
-        account, integration, in_use, of_kind @ of_blocked)
-      (Authz_provider_account.shown state user_id)
-  in
-  (* A Runtime is made only on an account its maker owns (the log refuses
-     [Account_not_theirs]). One whose account is not shown, because its
-     removal is pending or went through, is not shown either, and neither is
-     one on an account a removal or the start of a replacement of its key
-     stopped on: its record stays, and every turn of it is refused. *)
-  let runtimes =
-    List.filter_map
-      (fun (id, (runtime : Authz_runtime_state.runtime)) ->
-        List.find_map
-          (fun (account, integration, in_use, (_ : (string * Yojson.Safe.t) list)) ->
-            if in_use && Provider_account_id.equal account runtime.provider_account_id
-            then Some (id, runtime, integration)
-            else None)
-          accounts)
-      (Authz_runtime.owned state user_id)
-  in
+  let { V.accounts; runtimes } = V.load ~runtime_root ~config state user_id in
   R.json
     R.Ok_200
-    [ ( "provider_accounts"
-      , `List
-          (List.map
-             (fun (account, integration, (_ : bool), facts) ->
-               `Assoc
-                 ((("provider_account_id", `String (Provider_account_id.to_string account)) :: facts)
-                  @ [ "integration_id", `String integration ]))
-             accounts) )
-    ; ( "runtimes"
-      , `List
-          (List.map
-             (fun (id, (runtime : Authz_runtime_state.runtime), integration) ->
-               `Assoc
-                 ([ "runtime_id", `String (Runtime_id.to_string id)
-                  ; ( "provider_account_id"
-                    , `String (Provider_account_id.to_string runtime.provider_account_id) )
-                  ]
-                  @ fact "model" model_unread_code (model_of ~config ~integration id runtime)))
-             runtimes) )
+    [ "provider_accounts", `List (List.map account_json accounts)
+    ; "runtimes", `List (List.map runtime_json runtimes)
     ]
 ;;

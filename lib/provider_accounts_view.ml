@@ -1,0 +1,166 @@
+open Authz_types
+
+type key_state =
+  | Key_readable
+  | Key_missing
+  | Key_unreadable
+  | Key_not_looked_at
+
+type kind =
+  | Login
+  | Key of key_state
+
+type blocked =
+  | Removal_start_given_up
+  | Removal_key_not_removed
+  | Removal_home_not_removed
+  | Replacement_start_given_up
+
+type account =
+  { provider_account_id : string
+  ; integration_id : string
+  ; kind : kind
+  ; blocked : blocked option
+  }
+
+type unread =
+  | Unread_configuration_unavailable
+  | Unread_template_not_declared
+  | Unread_model_not_bound
+  | Unread_runtime_not_bound
+  | Unread_not_materialized
+  | Unread_key_missing
+  | Unread_key_unreadable
+
+type model =
+  | Model of string
+  | Unread of unread
+
+type runtime =
+  { runtime_id : string
+  ; provider_account_id : string
+  ; model : model
+  }
+
+type t =
+  { accounts : account list
+  ; runtimes : runtime list
+  }
+
+let unread_of_error = function
+  | Runtime_account_runtime.Template_not_declared (_ : string) -> Unread_template_not_declared
+  | Runtime_account_runtime.Model_not_bound _ -> Unread_model_not_bound
+  | Runtime_account_runtime.Runtime_not_bound _ -> Unread_runtime_not_bound
+  | Runtime_account_runtime.Key_missing -> Unread_key_missing
+  | Runtime_account_runtime.Key_unreadable (_ : Runtime_api_key_file.unreadable) ->
+    Unread_key_unreadable
+  | Runtime_account_runtime.Not_materialized (_ : string) -> Unread_not_materialized
+;;
+
+(* The model of the binding of the account's template that makes the Runtime
+   id, the binding a turn of the Runtime finds: the key of its [models.<id>]
+   table, as the integrations list names it and a verification takes it. A
+   binding may remain after the operator removes its model, so the model
+   declaration is looked up as well. *)
+let model_of ~config ~integration id (runtime : Authz_runtime_state.runtime) =
+  match config with
+  | None -> Unread Unread_configuration_unavailable
+  | Some config ->
+    (match
+       Runtime_account_runtime.binding_of
+         config
+         ~template:integration
+         ~provider_id:(Provider_account_id.to_string runtime.provider_account_id)
+         ~binding:(Runtime_account_runtime.Runtime (Runtime_id.to_string id))
+     with
+     | Error error -> Unread (unread_of_error error)
+     | Ok binding ->
+       (match Runtime_schema.model_of_id config binding.model_id with
+        | Some _ -> Model binding.model_id
+        | None -> Unread Unread_not_materialized))
+;;
+
+(* What the list says of the key of a key account. A place that was not
+   looked at has its reason in the log. *)
+let key_state_of account = function
+  | Runtime_key_account_files.Key_readable -> Key_readable
+  | Runtime_key_account_files.Key_not_read Runtime_api_key_file.Key_missing -> Key_missing
+  | Runtime_key_account_files.Key_not_read
+      (Runtime_api_key_file.Key_unreadable (_ : Runtime_api_key_file.unreadable)) ->
+    Key_unreadable
+  | Runtime_key_account_files.Key_not_looked_at detail ->
+    Log.Server.warn
+      "The key file of account %s was not looked at for the list of its owner: %s"
+      (Provider_account_id.to_string account)
+      detail;
+    Key_not_looked_at
+;;
+
+let blocked_of = function
+  | Authz_provider_account.Removal Authz_provider_account.Start_given_up ->
+    Removal_start_given_up
+  | Authz_provider_account.Removal
+      (Authz_provider_account.Stayed Authz_purge_event.Key_not_removed) ->
+    Removal_key_not_removed
+  | Authz_provider_account.Removal
+      (Authz_provider_account.Stayed Authz_purge_event.Home_not_removed) ->
+    Removal_home_not_removed
+  | Authz_provider_account.Replacement_start_given_up -> Replacement_start_given_up
+;;
+
+let load ~runtime_root ~config state user_id =
+  (* What an account runs on is named in its record in the authorization log. *)
+  let shown =
+    List.map
+      (fun ({ provider_account_id = account; kind; blocked } : Authz_provider_account.shown) ->
+        let integration, kind =
+          match kind with
+          | Authz_provider_account_state.Login { integration_id } ->
+            Integration_id.to_string integration_id, Login
+          | Authz_provider_account_state.Key { integration_id; generation } ->
+            ( Integration_id.to_string integration_id
+            , Key
+                (key_state_of
+                   account
+                   (Runtime_key_account_files.key_state
+                      ~runtime_root
+                      ~account_id:account
+                      ~generation)) )
+        in
+        (* Whether a Runtime of the account is listed is what a turn of it is
+           judged by, not what the list has a word for: a reduction on the
+           credential that [blocked] does not name hides the Runtimes all the
+           same. *)
+        let in_use = Result.is_ok (Authz_provider_account.availability state ~user_id account) in
+        ( account
+        , in_use
+        , { provider_account_id = Provider_account_id.to_string account
+          ; integration_id = integration
+          ; kind
+          ; blocked = Option.map blocked_of blocked
+          } ))
+      (Authz_provider_account.shown state user_id)
+  in
+  (* A Runtime is made only on an account its maker owns (the log refuses
+     [Account_not_theirs]). One whose account is not shown, because its
+     removal is pending or went through, is not shown either, and neither is
+     one on an account a removal or the start of a replacement of its key
+     stopped on: its record stays, and every turn of it is refused. *)
+  let runtimes =
+    List.filter_map
+      (fun (id, (runtime : Authz_runtime_state.runtime)) ->
+        List.find_map
+          (fun (account, in_use, (shown : account)) ->
+            if in_use && Provider_account_id.equal account runtime.provider_account_id
+            then
+              Some
+                { runtime_id = Runtime_id.to_string id
+                ; provider_account_id = Provider_account_id.to_string runtime.provider_account_id
+                ; model = model_of ~config ~integration:shown.integration_id id runtime
+                }
+            else None)
+          shown)
+      (Authz_runtime.owned state user_id)
+  in
+  { accounts = List.map (fun (_, _, account) -> account) shown; runtimes }
+;;

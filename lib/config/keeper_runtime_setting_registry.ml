@@ -545,6 +545,17 @@ let all =
       ~consumers:[ "Keeper_config.keeper_unified_temperature"; "Runtime_inference" ]
       ~category:Turn
       "Fallback sampling temperature for keeper turns"
+  ; shipped_file_setting
+      ~range:(int_range ~min:1 ())
+      ~effective:
+        (Reader
+           (fun () -> display_int (Env_config_keeper.KeeperTurn.compaction_anchor_max_bytes ())))
+      ~env_name:Env_config_keeper.KeeperTurn.compaction_anchor_max_bytes_env
+      ~toml_key:Env_config_keeper.KeeperTurn.compaction_anchor_max_bytes_toml_key
+      ~value_kind:Integer
+      ~consumers:[ "Keeper_compaction.effective_anchor_budget" ]
+      ~category:Turn
+      "Largest compaction anchor a Keeper prompt carries, in bytes"
   ; setting
       ~effective:
         (Reader

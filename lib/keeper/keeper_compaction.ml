@@ -377,8 +377,6 @@ let fold_anchor
 
 (* --- Structural Anchor Budget & Lossless Roll-Off --- *)
 
-let default_anchor_max_bytes = 32_768
-
 let compaction_bytes_per_token = 4
 
 let saturating_mul a b =
@@ -1222,21 +1220,21 @@ let prefix_eviction_of_window ~offered ~windowed =
 ;;
 
 let effective_anchor_budget ?max_anchor_bytes trigger =
-  (* Always bound the committed anchor even when the provider omits a token
-     limit; convert provider token limits to bytes via
-     [compaction_bytes_of_tokens] before applying the structural window
-     ratio. *)
+  (* The configured ceiling bounds every anchor; a window the trigger names
+     lowers it to a quarter of that window. Provider token limits become
+     bytes via [compaction_bytes_of_tokens] first. *)
   match max_anchor_bytes with
   | Some n -> max 0 n
   | None ->
+    let ceiling = Env_config_keeper.KeeperTurn.compaction_anchor_max_bytes () in
     (match trigger with
      | Explicit_hard_limit { capacity_bytes; _ } ->
-       anchor_budget_for_window ~capacity_bytes ~reserved_bytes:0
+       Int.min ceiling (anchor_budget_for_window ~capacity_bytes ~reserved_bytes:0)
      | Provider_context_overflow { provider_limit_tokens = Some tok }
      | Provider_counted_window { limit_tokens = tok; used_tokens = _ } ->
        let capacity_bytes = compaction_bytes_of_tokens tok in
-       anchor_budget_for_window ~capacity_bytes ~reserved_bytes:0
-     | Provider_context_overflow { provider_limit_tokens = None } -> default_anchor_max_bytes)
+       Int.min ceiling (anchor_budget_for_window ~capacity_bytes ~reserved_bytes:0)
+     | Provider_context_overflow { provider_limit_tokens = None } -> ceiling)
 ;;
 
 let latest_anchor_in_tx db =

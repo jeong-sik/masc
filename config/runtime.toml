@@ -96,6 +96,11 @@ temperature = 0.4
 # Durable queue selections admitted into one Keeper turn, from 1 to 256. The
 # rest stay pending for a later turn instead of being dropped (#29365).
 admission_max_events = 32
+# Largest compaction anchor a Keeper's prompt carries, in bytes, a positive
+# integer. When a quarter of the model's window, at four bytes per token, is
+# smaller, that quarter applies instead. Past it the oldest turns leave the
+# anchor whole. On one live Keeper's anchor, 65536 held its last 26 turns.
+compaction_anchor_max_bytes = 65536
 
 [supervisor]
 # Seconds between Keeper supervisor sweeps, from 10 to 120.

@@ -69,6 +69,7 @@ let file_owned_keys =
   ; "host_pressure.fd_poll_interval_sec"
   ; "turn.batch_limit"
   ; "turn.temperature"
+  ; "turn.compaction_anchor_max_bytes"
   ; "turn.enable_thinking"
   ; "turn.stream_idle_timeout_sec"
   ; "turn.first_event_timeout_sec"

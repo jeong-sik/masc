@@ -551,6 +551,7 @@ max-context = 128000
       ; contract = Llm_provider.Capabilities.In_turn_codex_item }
   in
   let check_official_fallback ~error_info ~partial ~expected_calls =
+    with_temp_dir "gen-image-fallback-" @@ fun base_dir ->
     let calls = ref 0 in
     let generate_endpoint ~sw ~net ~clock ~config ~dialect req =
       incr calls;

@@ -6,6 +6,7 @@
 type scope =
   | Endpoint_credential
   | Admission_account
+[@@deriving enumerate]
 
 type slots =
   { max_slots : int

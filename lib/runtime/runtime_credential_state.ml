@@ -5,6 +5,7 @@ type t =
   | Person_scoped
   | Missing
   | Unconfigured
+[@@deriving enumerate]
 
 let to_wire = function
   | Configured -> "configured"

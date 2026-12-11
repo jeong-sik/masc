@@ -2221,6 +2221,7 @@ type Query {
   asyncRequests: AsyncRequestsObservation!
   cacheStats: DashboardCacheStats!
   runtimeDefaults: RuntimeDefaultsSnapshot!
+  runtimeResolved: RuntimeResolved!
   presets: PresetsListing!
   skills: SkillCatalog!
   runtimeMetrics: RuntimeMetricsObservation!
@@ -2296,6 +2297,25 @@ enum RepositoryStatus {
   ERROR
 }
 
+type RuntimeAdmission {
+  scope: RuntimeAdmissionScope!
+  declaredMax: Int
+  enforcedForRuntime: Boolean!
+  slots: RuntimeAdmissionSlots
+}
+
+enum RuntimeAdmissionScope {
+  ENDPOINT_CREDENTIAL
+  ADMISSION_ACCOUNT
+}
+
+type RuntimeAdmissionSlots {
+  maxSlots: Int!
+  active: Int!
+  available: Int!
+  queueLength: Int!
+}
+
 type RuntimeConfigRaw {
   path: String!
   sourceRevision: String!
@@ -2305,6 +2325,15 @@ type RuntimeConfigRaw {
 type RuntimeConsoleSinkMetrics {
   queueDepth: Int
   droppedTotal: Int
+}
+
+enum RuntimeCredentialState {
+  CONFIGURED
+  NOT_REQUIRED
+  CLIENT_MANAGED
+  PERSON_SCOPED
+  MISSING
+  UNCONFIGURED
 }
 
 type RuntimeDefaultEntry {
@@ -2486,6 +2515,72 @@ type RuntimePoolMetrics {
   createTotal: Int
 }
 
+type RuntimeResolved {
+  generatedAt: String!
+  configPath: String
+  defaultRoute: String
+  defaultRuntime: RuntimeResolvedRuntime
+  runtimes: [RuntimeResolvedRuntime!]!
+  lanes: [RuntimeResolvedLane!]!
+  media: RuntimeMediaOverrides!
+}
+
+type RuntimeResolvedLane {
+  laneId: String!
+  runtimeIds: [String!]!
+  declared: Boolean!
+}
+
+type RuntimeResolvedRuntime {
+  runtimeId: String!
+  provider: String!
+  providerId: String!
+  model: String!
+  declaredReasoningEffort: String
+  transport: RuntimeTransport!
+  isLocal: Boolean!
+  credentialState: RuntimeCredentialState!
+  supportsImageInput: Boolean!
+  supportsImageOutput: Boolean!
+  standing: RuntimeStanding!
+  admission: RuntimeAdmission
+}
+
+type RuntimeStanding {
+  state: RuntimeStandingState!
+  cause: RuntimeStandingCause
+  until: RuntimeStandingUntil
+}
+
+enum RuntimeStandingCause {
+  RATE
+  WINDOW
+  PAYMENT
+  CREDENTIAL
+  PROVIDER
+  CONNECTION
+  REQUEST
+  KEY_MISSING
+}
+
+enum RuntimeStandingState {
+  BLOCKED_ACCOUNT
+  DEFERRED
+  BLOCKED
+  VERIFIED
+  UNVERIFIED
+}
+
+type RuntimeStandingUntil {
+  at: Float!
+  by: RuntimeStandingUntilBy!
+}
+
+enum RuntimeStandingUntilBy {
+  PROVIDER
+  MASC
+}
+
 type RuntimeStoreComplete {
   bytes: String!
   files: Int!
@@ -2526,6 +2621,11 @@ enum RuntimeStoreUnavailableReason {
 
 type RuntimeTransitionAuditMetrics {
   queueDepth: Int
+}
+
+enum RuntimeTransport {
+  HTTP
+  CLI
 }
 
 union SaveKeeperGroupResult = KeeperGroupValidationFailure | SaveKeeperGroupSuccess

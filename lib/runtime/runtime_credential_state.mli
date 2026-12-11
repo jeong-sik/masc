@@ -10,6 +10,7 @@ type t =
   | Person_scoped
   | Missing
   | Unconfigured
+[@@deriving enumerate]
 
 val of_runtime : Runtime_instance.t -> t
 

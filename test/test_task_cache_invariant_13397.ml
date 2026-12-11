@@ -51,7 +51,7 @@ let make_task ~id ~status =
 (** Write a minimal backlog with one task. *)
 let seed_backlog config task =
   let backlog : T.backlog =
-    { tasks = [ task ]; task_creation_receipts = []; task_deletion_receipts = []; pending_completion_approvals = []; pending_completion_rejections = []; delivered_completion_rejections = []; last_updated = now; version = 1 }
+    { tasks = [ task ]; patchbay_task_inputs = Masc_domain.empty_patchbay_task_inputs; task_creation_receipts = []; task_deletion_receipts = []; pending_completion_approvals = []; pending_completion_rejections = []; delivered_completion_rejections = []; last_updated = now; version = 1 }
   in
   Workspace_backlog.write_backlog config backlog
 

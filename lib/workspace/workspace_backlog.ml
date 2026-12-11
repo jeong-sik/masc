@@ -380,7 +380,7 @@ let decoded_for_commit config backlog repaired =
     else Result.to_option (Result.map decoded_backlog (backlog_of_yojson json))
   | Memory _, _ | FileSystem _, None -> None
 
-let write_backlog_result ?after_commit config backlog =
+let write_backlog_result ?after_primary_commit ?after_commit config backlog =
   if backlog.version = max_int then
     Error
       (Printf.sprintf
@@ -464,6 +464,7 @@ let write_backlog_result ?after_commit config backlog =
        Atomic.set value.awaiting_read (Some version);
        File_version_cache.keep_replacement backlog_cache primary_path version value
      | None, _ | Some _, None -> invalidate_backlog_cache config);
+    Option.iter (fun notify -> notify ()) after_primary_commit;
     notify_committed config file_version;
     let mutation_observer_error =
       try
@@ -568,8 +569,8 @@ let repair_backlog_copies_result config backlog =
 (** [write_backlog ?after_commit config backlog] persists the primary SSOT,
     then observes secondary recovery/mirror/projection failures without
     misreporting the committed mutation as a primary failure. *)
-let write_backlog ?after_commit config backlog =
-  match write_backlog_result ?after_commit config backlog with
+let write_backlog ?after_primary_commit ?after_commit config backlog =
+  match write_backlog_result ?after_primary_commit ?after_commit config backlog with
   | Ok _ -> ()
   | Error message -> raise (Backlog_write_failed message)
 

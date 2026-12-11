@@ -895,6 +895,7 @@ let task_creation_receipts_of_yojson = function
 
 type backlog = {
   tasks: task list;
+  patchbay_task_inputs : Patchbay_task_input.t;
   pending_completion_rejections: pending_completion_rejection list;
   delivered_completion_rejections: pending_completion_rejection list;
   pending_completion_approvals: pending_completion_approval list;
@@ -1063,8 +1064,10 @@ let task_deletion_receipts_of_yojson = function
     read [] values
   | _ -> Error "task_deletion_receipts must be a list"
 
+let empty_patchbay_task_inputs = Patchbay_task_input.empty
+
 let backlog_to_yojson b =
-  `Assoc [
+  `Assoc ([
     ("tasks", `List (List.map task_to_yojson b.tasks));
     ("pending_completion_rejections",
       `List (List.map pending_completion_rejection_to_yojson b.pending_completion_rejections));
@@ -1076,10 +1079,17 @@ let backlog_to_yojson b =
     ("task_creation_receipts", `List (List.map task_creation_receipt_to_yojson b.task_creation_receipts));
     ("last_updated", `String b.last_updated);
     ("version", `Int b.version);
-  ]
+  ] @ (if b.patchbay_task_inputs = Patchbay_task_input.empty then []
+       else ["patchbay_task_inputs", Patchbay_task_input.to_yojson b.patchbay_task_inputs]))
 
 let backlog_of_yojson = function
   | `Assoc fields ->
+    let ( let* ) = Result.bind in
+    let entries, fields = List.partition (fun (name, _) -> String.equal name "patchbay_task_inputs") fields in
+    let* patchbay_task_inputs = match entries with
+      | [] -> Ok Patchbay_task_input.empty
+      | [_, raw] -> Patchbay_task_input.of_yojson raw
+      | _ -> Error "duplicate backlog.patchbay_task_inputs field" in
     let pending_fields, fields =
       List.partition (fun (name, _) -> String.equal name "pending_completion_rejections") fields
     in
@@ -1159,7 +1169,7 @@ let backlog_of_yojson = function
               pending_completion_rejections
           then Error "completion rejection task has both pending and delivered state"
           else Ok
-            { tasks; pending_completion_rejections; delivered_completion_rejections;
+            { tasks; patchbay_task_inputs; pending_completion_rejections; delivered_completion_rejections;
               pending_completion_approvals; task_deletion_receipts; task_creation_receipts;
               last_updated; version }
         | Error error, _, _, _, _, _, _ | _, Error error, _, _, _, _, _

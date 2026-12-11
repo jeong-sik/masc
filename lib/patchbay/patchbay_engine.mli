@@ -133,15 +133,19 @@ type pending_delivery = private {
 }
 
 type source_owner = Owner_in_backlog | Owner_at_event of string option
+type source_order = Independent_source | Commits_task of int | Follows_task of int
 type pending_source = private {
   sequence : int;
+  order : source_order;
   observed_at : float;
   owner : source_owner;
   envelope : Patchbay_signal.trigger_envelope;
 }
 val remember_task_output : state -> keeper_name:string -> task_id:string -> revision_digest:string -> state * bool
-val enqueue_source : state -> now:float -> owner:source_owner -> Patchbay_signal.trigger_envelope -> state
+val enqueue_source : ?order:source_order -> state -> now:float -> owner:source_owner -> Patchbay_signal.trigger_envelope -> state
+val accept_task_input : state -> Patchbay_task_input.committed -> Patchbay_signal.trigger_envelope -> (state, string) result
 val first_source : state -> pending_source option
+val first_ready_source : state -> pending_source option
 val take_source : state -> int -> state option
 (** Remove precisely the current first source; route and stage its deliveries
     in the same durable state change. *)

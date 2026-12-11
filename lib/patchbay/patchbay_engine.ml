@@ -123,8 +123,10 @@ type pending_delivery = {
 }
 
 type source_owner = Owner_in_backlog | Owner_at_event of string option
+type source_order = Independent_source | Commits_task of int | Follows_task of int
 type pending_source = {
   sequence : int;
+  order : source_order;
   observed_at : float;
   owner : source_owner;
   envelope : Patchbay_signal.trigger_envelope;
@@ -219,6 +221,8 @@ type held_input = {
 type state = {
   sources : pending_source Delivery_map.t;
   task_outputs : string Cable_map.t;
+  last_task_input : (int * string) option;
+  routed_task_sequence : int;
   last_goal_event : Patchbay_signal.trigger_envelope option;
   deliveries : pending_delivery Delivery_map.t;
   join_arrivals : (string * Patchbay_signal.trigger_envelope) list Join_map.t;
@@ -234,6 +238,8 @@ let empty_state =
   {
     sources = Delivery_map.empty;
     task_outputs = Cable_map.empty;
+    last_task_input = None;
+    routed_task_sequence = 0;
     last_goal_event = None;
     deliveries = Delivery_map.empty;
     join_arrivals = Join_map.empty;
@@ -306,17 +312,38 @@ let remember_task_output st ~keeper_name ~task_id ~revision_digest =
   | Some previous when String.equal previous revision_digest -> st, false
   | None | Some _ -> { st with task_outputs = Cable_map.add key revision_digest st.task_outputs }, true
 
-let enqueue_source st ~now ~owner envelope =
+let enqueue_source ?(order=Independent_source) st ~now ~owner envelope =
   let sequence, st = alloc_seq st in
-  let source = { sequence; observed_at = now; owner; envelope } in
+  let source = { sequence; order; observed_at = now; owner; envelope } in
   { st with sources = Delivery_map.add sequence source st.sources }
+
+let accept_task_input st (row : Patchbay_task_input.committed) envelope =
+  let json = Patchbay_task_input.committed_to_yojson row |> Yojson.Safe.to_string in
+  let digest = Agent_core_sha256.(digest_string json |> to_hex) in
+  match st.last_task_input with
+  | Some (sequence, previous) when sequence = row.sequence ->
+      if String.equal previous digest then Ok st else Error "Task source content conflicts with its committed revision"
+  | Some (sequence, _) when sequence > row.sequence -> Error "Task source regressed behind the engine checkpoint"
+  | None | Some _ ->
+      let st = enqueue_source ~order:(Commits_task row.sequence) st ~now:row.input.observed_at ~owner:(Owner_at_event row.input.owner) envelope in
+      Ok { st with last_task_input = Some (row.sequence, digest) }
 
 let first_source st = Option.map snd (Delivery_map.min_binding_opt st.sources)
 
+let first_ready_source st =
+  st.sources |> Delivery_map.to_seq |> Seq.find_map (fun (_, source) ->
+    match source.order with
+    | Independent_source | Commits_task _ -> Some source
+    | Follows_task required when required <= st.routed_task_sequence -> Some source
+    | Follows_task _ -> None)
+
 let take_source st sequence =
-  match first_source st with
+  match first_ready_source st with
   | Some first when first.sequence = sequence ->
-      Some { st with sources = Delivery_map.remove sequence st.sources }
+      let routed_task_sequence = match first.order with
+        | Commits_task revision -> revision
+        | Independent_source | Follows_task _ -> st.routed_task_sequence in
+      Some {st with routed_task_sequence; sources = Delivery_map.remove sequence st.sources}
   | None | Some _ -> None
 
 let goal_replay st (event : Patchbay_signal.trigger_envelope) =
@@ -1893,34 +1920,8 @@ let trigger_fact_of_yojson ~ctx j =
   | other ->
       Error (Printf.sprintf "%s.kind: unknown trigger_fact '%s'" ctx other)
 
-let causal_roots_to_yojson roots =
-  let visit (v : Patchbay_signal.cable_visit) =
-    `Assoc [ "patch_id", `String v.patch_id; "cable_id", `String v.cable_id;
-             "recipient", `String v.recipient ] in
-  `List (List.map (fun (root : Patchbay_signal.causal_root) ->
-    `Assoc [ "root_event_id", `String root.root_event_id;
-             "revision_digest", `String root.revision_digest;
-             "visits", `List (List.map visit root.visits) ]) roots)
-
-let causal_roots_of_yojson json =
-  let ctx = "causal roots" in
-  let* items = expect_json_list ~ctx json in
-  map_result_indexed (fun i row ->
-      let ctx = Printf.sprintf "causal roots[%d]" i in
-      let* fields = expect_json_assoc ~ctx row in
-      let* () = check_allowed_fields ~ctx ~allowed:[ "root_event_id"; "revision_digest"; "visits" ] fields in
-      let* root_event_id = require_non_blank_string ~ctx fields "root_event_id" in
-      let* revision_digest = require_non_blank_string ~ctx fields "revision_digest" in
-      let* visits = require_list ~ctx fields "visits" in
-      let+ visits = map_result_indexed (fun j visit ->
-          let ctx = Printf.sprintf "%s.visits[%d]" ctx j in
-          let* fields = expect_json_assoc ~ctx visit in
-          let* () = check_allowed_fields ~ctx ~allowed:[ "patch_id"; "cable_id"; "recipient" ] fields in
-          let* patch_id = require_patch_id ~ctx fields "patch_id" in
-          let* cable_id = require_non_blank_string ~ctx fields "cable_id" in
-          let+ recipient = require_non_blank_string ~ctx fields "recipient" in
-          { Patchbay_signal.patch_id; cable_id; recipient }) visits in
-      { Patchbay_signal.root_event_id; revision_digest; visits }) items
+let causal_roots_to_yojson = Patchbay_task_input.roots_to_yojson
+let causal_roots_of_yojson = Patchbay_task_input.roots_of_yojson
 
 let envelope_to_yojson (env : Patchbay_signal.trigger_envelope) : Yojson.Safe.t
     =
@@ -2393,14 +2394,31 @@ let source_to_yojson source =
     | Owner_in_backlog -> `Assoc [ "kind", `String "backlog" ]
     | Owner_at_event name -> `Assoc [ "kind", `String "at_event";
         "name", Option.fold ~none:`Null ~some:(fun name -> `String name) name ] in
-  `Assoc [ "sequence", `Int source.sequence; "observed_at", `Float source.observed_at;
+  let order = match source.order with
+    | Independent_source -> `Assoc ["kind", `String "independent"]
+    | Commits_task revision -> `Assoc ["kind", `String "commits_task"; "revision", `Int revision]
+    | Follows_task revision -> `Assoc ["kind", `String "follows_task"; "revision", `Int revision] in
+  `Assoc [ "sequence", `Int source.sequence; "order", order; "observed_at", `Float source.observed_at;
            "owner", owner; "envelope", envelope_to_yojson source.envelope ]
 
 let source_of_yojson i raw =
   let ctx = Printf.sprintf "pending_sources[%d]" i in
   let* fields = expect_json_assoc ~ctx raw in
-  let* () = check_allowed_fields ~ctx ~allowed:[ "sequence"; "observed_at"; "owner"; "envelope" ] fields in
+  let* () = check_allowed_fields ~ctx ~allowed:[ "sequence"; "order"; "observed_at"; "owner"; "envelope" ] fields in
   let* sequence = require_int ~ctx fields "sequence" in
+  let* raw_order = require_field ~ctx fields "order" in
+  let* order =
+    let ctx = ctx ^ ".order" in
+    let* fields = expect_json_assoc ~ctx raw_order in
+    let* kind = require_string ~ctx fields "kind" in
+    match kind with
+    | "independent" -> let+ () = check_allowed_fields ~ctx ~allowed:["kind"] fields in Independent_source
+    | "commits_task" | "follows_task" ->
+        let* () = check_allowed_fields ~ctx ~allowed:["kind";"revision"] fields in
+        let* n = require_int ~ctx fields "revision" in
+        if n <= 0 then Error (ctx ^ ": expected a committed Task revision")
+        else if String.equal kind "commits_task" then Ok (Commits_task n) else Ok (Follows_task n)
+    | value -> Error (ctx ^ ": unknown source order " ^ value) in
   let* stamp = require_float_opt ~ctx fields "observed_at" in
   let* observed_at = match stamp with Some t when Float.is_finite t -> Ok t
     | Some _ | None -> Error (ctx ^ ": invalid observed_at") in
@@ -2417,7 +2435,7 @@ let source_of_yojson i raw =
     | value -> Error (ctx ^ ": unknown kind " ^ value) in
   let* raw = require_field ~ctx fields "envelope" in
   let+ envelope = envelope_of_yojson ~ctx:(ctx ^ ".envelope") raw in
-  { sequence; observed_at; owner; envelope }
+  { sequence; order; observed_at; owner; envelope }
 
 let state_to_yojson (st : state) : Yojson.Safe.t =
   let joins =
@@ -2490,6 +2508,9 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
       ("next_seq", `Int st.next_seq);
       ("task_outputs", `List (Cable_map.bindings st.task_outputs |> List.map (fun ((keeper, task), digest) ->
          `Assoc ["keeper", `String keeper; "task_id", `String task; "revision_digest", `String digest])));
+      ("routed_task_sequence", `Int st.routed_task_sequence);
+      ("last_task_input", Option.fold ~none:`Null ~some:(fun (sequence,digest) ->
+         `Assoc ["sequence", `Int sequence; "digest", `String digest]) st.last_task_input);
       ("pending_sources", `List (List.map (fun (_, source) -> source_to_yojson source) (Delivery_map.bindings st.sources)));
       ("last_goal_event", Option.fold ~none:`Null ~some:envelope_to_yojson st.last_goal_event);
       ("pending_deliveries", `List (List.map delivery_json (pending_deliveries st)));
@@ -2520,6 +2541,8 @@ let state_of_yojson j =
           "version";
           "next_seq";
           "task_outputs";
+          "routed_task_sequence";
+          "last_task_input";
           "pending_sources";
           "last_goal_event";
           "pending_deliveries";
@@ -2556,6 +2579,18 @@ let state_of_yojson j =
       let+ digest = require_non_blank_string ~ctx fields "revision_digest" in
       (keeper, task), digest) rows in
   let* task_outputs = build_unique_cable_map ~section:"task_outputs" rows in
+  let* raw = require_field ~ctx fields "last_task_input" in
+  let* last_task_input = match raw with
+    | `Null -> Ok None
+    | _ -> let ctx = "last_task_input" in
+        let* f = expect_json_assoc ~ctx raw in
+        let* () = check_allowed_fields ~ctx ~allowed:["sequence"; "digest"] f in
+        let* seq = require_int ~ctx f "sequence" in
+        let* digest = require_non_blank_string ~ctx f "digest" in
+        if seq > 0 then Ok (Some (seq, digest)) else Error "invalid Task source commit sequence" in
+  let* routed_task_sequence = require_int ~ctx fields "routed_task_sequence" in
+  let* () = if routed_task_sequence >= 0 && routed_task_sequence <= Option.fold ~none:0 ~some:fst last_task_input
+    then Ok () else Error "routed Task revision exceeds the accepted source checkpoint" in
   let* source_rows = require_list ~ctx fields "pending_sources" in
   let* source_rows = map_result_indexed source_of_yojson source_rows in
   let* sources = List.fold_left (fun acc source ->
@@ -2623,6 +2658,8 @@ let state_of_yojson j =
   in
   {
     sources;
+    last_task_input;
+    routed_task_sequence;
     task_outputs;
     last_goal_event;
     deliveries;

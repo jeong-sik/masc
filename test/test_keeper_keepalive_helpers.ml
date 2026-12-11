@@ -122,7 +122,7 @@ let test_sync_current_task_id_reconciles_from_empty_registry_task () =
     Workspace.write_backlog config
       {
         Types.tasks = [ make_in_progress_task ~id:task_id ~assignee:agent_name ];
-        task_creation_receipts = []; task_deletion_receipts = []; pending_completion_approvals = []; pending_completion_rejections = []; delivered_completion_rejections = [];
+        patchbay_task_inputs = Masc_domain.empty_patchbay_task_inputs; task_creation_receipts = []; task_deletion_receipts = []; pending_completion_approvals = []; pending_completion_rejections = []; delivered_completion_rejections = [];
         last_updated = "2026-06-26T00:00:01Z";
         version = 2;
       };

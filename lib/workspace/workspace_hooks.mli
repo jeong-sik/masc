@@ -107,6 +107,12 @@ type task_observation =
 val observe_task_fn :
   (Workspace_utils_backend_setup.config -> task_observation -> unit) Atomic.t
 
+val prepare_patchbay_task_source_fn :
+  (Workspace_utils_backend_setup.config -> task_observation ->
+   (Patchbay_task_input.intent * (Patchbay_task_input.committed -> unit)) option) Atomic.t
+(** Freeze the actual invocation before a Task commit. The callback observes
+    its accepted row immediately after primary persistence and performs no I/O. *)
+
 val prepare_task_publication_fn :
   (Workspace_utils_backend_setup.config -> task_observation -> (unit -> unit)) Atomic.t
 (** Capture a committed observation in its originating invocation and commit order.

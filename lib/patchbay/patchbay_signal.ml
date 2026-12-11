@@ -148,8 +148,8 @@ let trigger_fact_of_string raw =
   | "barrier_released", None -> Some Barrier_released
   | _, (None | Some _) -> None
 
-type cable_visit = { patch_id : string; cable_id : string; recipient : string }
-type causal_root = { root_event_id : string; revision_digest : string; visits : cable_visit list }
+type cable_visit = Patchbay_task_input.cable_visit = { patch_id : string; cable_id : string; recipient : string }
+type causal_root = Patchbay_task_input.causal_root = { root_event_id : string; revision_digest : string; visits : cable_visit list }
 
 type trigger_envelope = {
   event_id : string;

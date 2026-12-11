@@ -77,8 +77,8 @@ val trigger_fact_of_string : string -> trigger_fact option
     a verdict's producer, so a verdict reads back with [producer = None]. Any
     other string is [None]. *)
 
-type cable_visit = { patch_id : string; cable_id : string; recipient : string }
-type causal_root = { root_event_id : string; revision_digest : string; visits : cable_visit list }
+type cable_visit = Patchbay_task_input.cable_visit = { patch_id : string; cable_id : string; recipient : string }
+type causal_root = Patchbay_task_input.causal_root = { root_event_id : string; revision_digest : string; visits : cable_visit list }
 (** The committed upstream occurrence and revision. A visit names a cable and
     an actual Keeper reached by an active wake. A carried receipt has no
     active visit of its own. Distinct input paths may share the same root. *)

@@ -309,7 +309,7 @@ released_on = 2026-12-11
     def test_provider_links_and_pending_playback_can_be_stopped(self):
         spotify = "https://open.spotify.com/track/4iV5W9uYEdYUVa79Axb7Rh"
         apple = "https://music.apple.com/us/album/hello/1544491232?i=1544491266"
-        self.assertEqual(self.call("radio_link", {"url": spotify}), {
+        self.assertEqual(self.call("radio_link", {"url": spotify.replace("/track/", "/intl-ko/track/")}), {
             "provider": "spotify", "url": spotify, "mode": "open_in_provider",
         })
         self.call("radio_link", {"url": "https://www.youtube.com.example/watch?v=M7lc1UVf-VE"}, error="invalid_request")
@@ -351,7 +351,7 @@ with (root.parent / "audio-events").open("a") as log:
         first_id, second_id = "6UCFZ9ZOFRxK8oak7MdPZu", "4iV5W9uYEdYUVa79Axb7Rh"
         first_uri, second_uri = (f"spotify:track:{track_id}" for track_id in (first_id, second_id))
         plan = {"request_id": "soloist", "title": "Spotify", "closing": "goodnight", "tracks": [
-            {"intro": "hello", "url": f"https://open.spotify.com/track/{first_id}"},
+            {"intro": "hello", "url": f"https://open.spotify.com/intl-ko/track/{first_id}"},
             {"intro": "next", "url": f"https://open.spotify.com/track/{second_id}"},
         ]}
         self.call("radio_start", {**plan, "tracks": [
@@ -359,6 +359,9 @@ with (root.parent / "audio-events").open("a") as log:
         ]}, error="mixed_streaming_providers")
         self.assertEqual(self.call("radio_status")["phase"], "idle")
         self.assertNotIn("listener_url", self.call("radio_start", plan))
+        canonical_first = {**plan["tracks"][0], "url": f"https://open.spotify.com/track/{first_id}"}
+        same_request = self.call("radio_start", {**plan, "tracks": [canonical_first, plan["tracks"][1]]})
+        self.assertEqual(same_request["request_id"], plan["request_id"])
         playing = self.wait_for(lambda status: f"begin {second_uri}" in self.events())
         self.assertEqual((playing["played"], playing["track_id"]), (3, f"spotify:{second_id}"))
         self.call("radio_control", {"request_id": "soloist", "command": "skip",

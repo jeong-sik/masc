@@ -38,7 +38,7 @@ scripts/install-radio-dj-lane.py --base-path ~/work --catalog ~/Music/radio/trac
 
 `--voice`에 `say -v '?'`가 표시하는 이름을 주면 방송에서도 그 목소리를 씁니다. 생략하면 Mac의 기본 음성입니다. 파일은 카탈로그 디렉터리 안의 WAV, AIFF, CAF, FLAC, M4A, MP3을 지원합니다. 카탈로그를 수정하면 다음 방송을 준비할 때 새 목록을 읽습니다. 설치 스크립트에서 `--write`를 생략하면 준비한 패키지의 선언을 출력합니다. 기존 선언을 업데이트할 때는 **Lanes → Add-ons**의 운영자 편집기에 이 선언을 적용합니다.
 
-**Lanes → Add-ons → Keeper Radio DJ**에서 설치 상태를 확인합니다. 방송 시작·제어는 MASC가 인증한 `--keeper`와 비공개 운영자에게 열립니다. 사용자는 방송마다 발급된 주소를 MASC 서버가 실행되는 Mac의 브라우저에서 열어 청취합니다. 주소는 해당 방송 세션에만 유효합니다.
+**Lanes → Add-ons → Keeper Radio DJ**에서 설치 상태를 확인합니다. 방송 시작·제어는 MASC가 인증한 `--keeper`와 비공개 운영자에게 열립니다. 브라우저 플레이어가 필요한 방송은 MASC 서버가 실행되는 Mac에서 청취 주소를 엽니다. 주소는 해당 방송 세션에만 유효합니다.
 
 ### 음악 서비스
 
@@ -48,7 +48,7 @@ scripts/install-radio-dj-lane.py --base-path ~/work --catalog ~/Music/radio/trac
 
 #### Spotify Soloist 연결
 
-[Spotify의 Apple Silicon용 Soloist](https://developer.spotify.com/personal/documentation/soloist/reference/downloads-and-updates)를 내려받아 비공개 디렉터리에 풉니다. Spotify Premium 계정으로 Soloist 키를 발급받아 로컬 파일에 둡니다. 공식 CLI가 키를 보관하는 `data` 디렉터리에서 페어링합니다. [Spotify Soloist 인증](https://developer.spotify.com/personal/documentation/soloist/concepts/authentication)
+[Spotify의 Apple Silicon용 Soloist](https://developer.spotify.com/personal/documentation/soloist/reference/downloads-and-updates)를 내려받아 비공개 디렉터리에 풉니다. Spotify Premium 계정으로 Soloist 키를 발급받아 로컬 파일에 둡니다. `setup-api-key`를 지원하는 공식 CLI로 키를 저장한 뒤 같은 `data` 디렉터리에서 페어링합니다. 이 절차는 Soloist 2.0.0.23에서 확인했습니다. [Spotify Soloist 인증](https://developer.spotify.com/personal/documentation/soloist/concepts/authentication)
 
 ```sh
 umask 077

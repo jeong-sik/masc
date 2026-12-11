@@ -24,7 +24,7 @@ class ProviderTrack:
 
 YOUTUBE_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 APPLE_ID = re.compile(r"[0-9]{1,20}")
-SPOTIFY_ITEM = re.compile(r"/(track|album|playlist|artist)/([A-Za-z0-9]{22})")
+SPOTIFY_ITEM = re.compile(r"(?:/intl-[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*)?/(track|album|playlist|artist)/([A-Za-z0-9]{22})")
 
 
 def provider_track(raw: str) -> ProviderTrack:

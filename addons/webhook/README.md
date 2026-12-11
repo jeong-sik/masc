@@ -18,3 +18,8 @@ The focused stdio test is `addons/tests/test_webhook.py`. It copies the document
 standalone layout, lists the actual tools, checks the unbound-send refusal and
 rejects input injected through ordinary worker observation. It does not exercise
 HTTP, signature verification, the host receipt store, or Keeper delivery.
+
+The `test_lane_addon_native_runtime` OCaml suite also installs these three shipped
+files into a temporary package catalog, launches the actual worker, reconciles
+an inbound connection, and sends signed HTTP through the host route into a
+Keeper carry. It checks retained payload readback and native worker cleanup.

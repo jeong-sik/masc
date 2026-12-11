@@ -4,6 +4,7 @@ open Alcotest
 open Masc
 module R = Lane_addon_runtime
 let launcher = ref ""
+let webhook_files = ref []
 let member = Yojson.Safe.Util.member
 let text key json = member key json |> Yojson.Safe.Util.to_string
 let require = function Ok value -> value | Error message -> fail message
@@ -435,10 +436,142 @@ sources = []
   let second = attached () in
   check bool "the next server attaches a fresh incarnation" true (first<>second);
   configure false; reconcile (); wait clock (fun () -> detached second))
+(* The shipped package is copied byte-for-byte into the documented standalone
+   layout. Only its sender is a fixture; native admission, Python/MCP, the HTTP
+   route, signature check, ingress custody and Keeper carry are production. *)
+let shipped_webhook_connection () = with_fixture (fun clock root config ->
+  let read path = In_channel.with_open_bin path In_channel.input_all in
+  let put path bytes = Fs_compat.mkdir_p (Filename.dirname path); write path bytes in
+  ignore (Workspace.init config ~agent_name:None);
+  Masc_test_rbac_fixture.with_fixture ~base_path:root ~operator_keepers:["receiver"] (fun accounts ->
+  Masc_test_deps.with_process_env "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" (Some "true") (fun () ->
+  Masc_test_deps.with_process_env "MASC_CONFIG_DIR" (Some accounts.config_dir) (fun () ->
+    let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path:root in
+    let directory = Lane_addon_config.directory ~config_root in
+    let package = Filename.concat (Config_dir_resolver.packages_dir ~base_path:root) "webhook-0.1.0" in
+    List.iter (fun (name,source) ->
+      let destination = Filename.concat package name in
+      put destination (read source);
+      Unix.chmod destination 0o600;
+      check string ("installed shipped " ^ name) (read source) (read destination)) !webhook_files;
+    let manifest = Filename.concat package "lane.toml" in
+    let configure enabled = put (Filename.concat directory "webhook.toml") (Printf.sprintf {|id="webhook"
+enabled=%b
+run_id="webhook-demo"
+manifest_path=%S
+operator_authority=true
+[[webhooks]]
+id="incoming"
+direction="inbound"
+protocol="masc_v1"
+identity={kind="installation"}
+output_id="received"
+secret_name="signing"
+[binding]
+sources=[]
+|} enabled manifest) in
+    let key = "shipped-package-isolated-signature-key" in
+    let secret = List.fold_left Filename.concat (Workspace.masc_dir config)
+      [Keeper_secret_projection.secrets_dirname;"lane-webhooks";"webhook";"incoming";"signing"] in
+    put secret key; Unix.chmod secret 0o600;
+    put (Filename.concat (Filename.concat config_root "patches") "webhook.toml") {|[patch]
+name="Bundled webhook input"
+enabled=true
+operator_authority=false
+[[cables]]
+id="received"
+from="addon:webhook-demo/webhook.out.received"
+to="keeper:receiver.in.inbox"
+wake="carry"
+when="any"
+|};
+    Patchbay_runtime.register_active_config config;
+    Patchbay_runtime.install ();
+    configure true;
+    let reconcile () = ignore (R.reconcile_configuration ~config ~directory |> require) in
+    reconcile ();
+    let current () = dispatch config R.Inspect [] |> member "instances" |> Yojson.Safe.Util.to_list
+      |> List.find_opt (fun item -> match member "configuration" item with
+        | `Assoc fields -> List.assoc_opt "id" fields=Some (`String "webhook")
+            && text "kind" (member "phase" item)<>"detached"
+        | _ -> false) in
+    wait clock (fun () -> match current () with
+      | None -> false
+      | Some item ->
+          match Lane_addon_lifecycle.state_of_json (member "lifecycle" item) |> require with
+          | Failed failure -> fail (Lane_addon_lifecycle.failure_detail failure.cause)
+          | Detaching _ | Detached _ -> fail "shipped Webhook retired before observation"
+          | Attached | Observing -> member "observation_seq" item |> Yojson.Safe.Util.to_int |> fun seq -> seq>0);
+    let item = current () |> Option.get in
+    let instance_id = text "instance_id" item in
+    check string "the shipped package uses the actual native launcher" "host_process"
+      (item |> member "execution_authority" |> text "kind");
+    let pid = item |> member "resource" |> member "pid" |> Yojson.Safe.Util.to_int in
+    check bool "the native worker process group is live" true (Posix_spawn_detached.group_id_has_members pid);
+    let carry = Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"receiver" |> require in
+    check bool "the shipped worker's empty Observe produces no webhook input" false (Sys.file_exists carry);
+    let previous = Server_auth.For_testing.snapshot_server_state () in
+    Fun.protect ~finally:(fun () -> Server_auth.For_testing.restore_server_state previous) (fun () ->
+      Server_auth.For_testing.restore_server_state (Some (Mcp_server.For_testing.create_state ~base_path:root));
+      let router = Server_routes_http_routes_lane_webhooks.add_routes (Http_server_eio.Router.create ()) in
+      let body = {|{"delivery_id":"shipped-webhook-receipt","payload":{"message":"from the installed package connection"}}|} in
+      let signature = Digestif.SHA256.(to_hex (hmac_string ~key body)) in
+      let wire = Printf.sprintf "POST /api/v1/lane-webhooks/webhook/incoming HTTP/1.1\r\nHost: localhost:8935\r\nConnection: close\r\nX-MASC-Signature: sha256=%s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
+          signature (String.length body) body in
+      let authority = Server_request_authority.of_host_port ~host:"localhost" ~port:8935
+          |> Result.map_error (fun `Malformed -> "invalid fixture HTTP authority") |> require in
+      let response = Server_request_authority.with_current authority (fun () ->
+        let connection = Httpun.Server_connection.create (fun reqd ->
+          Http_server_eio.Router.dispatch router (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd)) in
+        let input = Bigstringaf.of_string ~off:0 ~len:(String.length wire) wire in
+        ignore (Httpun.Server_connection.read_eof connection input ~off:0 ~len:(Bigstringaf.length input));
+        let output = Buffer.create 256 in
+        let rec drain () = match Httpun.Server_connection.next_write_operation connection with
+          | `Write vectors ->
+              let written = List.fold_left (fun size (v:Bigstringaf.t Httpun.IOVec.t) ->
+                Buffer.add_string output (Bigstringaf.substring v.buffer ~off:v.off ~len:v.len); size+v.len) 0 vectors in
+              Httpun.Server_connection.report_write_result connection (`Ok written); drain ()
+          | `Yield ->
+              let ready,resolve = Eio.Promise.create () in
+              Httpun.Server_connection.yield_writer connection (fun () -> Eio.Promise.resolve resolve ());
+              Eio.Promise.await ready; drain ()
+          | `Close _ -> Buffer.contents output in
+        drain ()) in
+      check int "the actual HTTP route retained the signed input" 202
+        (String.split_on_char ' ' response |> fun fields -> int_of_string (List.nth fields 1));
+      let offset = Str.search_forward (Str.regexp_string "\r\n\r\n") response 0 + 4 in
+      let accepted = Yojson.Safe.from_string (String.sub response offset (String.length response-offset)) in
+      let event_id = text "event_id" accepted in
+      wait clock (fun () -> Sys.file_exists carry);
+      let rows = Yojson.Safe.from_file carry |> member "items" |> Yojson.Safe.Util.to_list in
+      check int "one actual Keeper carry from the installed received jack" 1 (List.length rows);
+      let row = List.hd rows in
+      check string "the carry names the original accepted HTTP event" event_id (text "event_id" row);
+      check string "the source is the installed bundled module" "addon:webhook-demo/webhook" (text "source" row);
+      let refs = member "refs" row |> Yojson.Safe.Util.to_list in
+      check (list string) "the typed reference names the installed output"
+        ["webhook-demo/webhook:received"] (List.map (text "id") refs);
+      check (list string) "the carry holds an Add-on output reference"
+        [Patchbay_first_class.payload_ref_kind_to_string Patchbay_first_class.Addon_output_ref]
+        (List.map (text "kind") refs);
+      let evidence = Lane_webhook_ingress.read_evidence ~config
+          ~access:(Lane_addon_sources.Keeper "receiver") ~event_id |> require |> Option.get in
+      check string "the actual recipient can resolve the original retained payload"
+        "from the installed package connection" (evidence |> member "payload" |> text "message"));
+    configure false; reconcile ();
+    wait clock (fun () -> match current () with None -> true | Some _ -> false);
+    check bool "reconcile releases the actual shipped worker" false (Posix_spawn_detached.group_id_has_members pid);
+    check string "the installed incarnation is retained as detached" "detached"
+      (dispatch config R.Inspect ["instance_id",`String instance_id] |> member "instances"
+       |> Yojson.Safe.Util.to_list |> List.hd |> member "phase" |> text "kind")))))
+
 let () =
-  if Array.length Sys.argv<>2 then fail "expected native admission launcher path";
+  if Array.length Sys.argv<>5 then fail "expected native launcher and three shipped Webhook package files";
   launcher := Unix.realpath Sys.argv.(1);
+  webhook_files := List.mapi (fun index name -> name, Unix.realpath Sys.argv.(index+2))
+    ["lane.toml";"server.py";"protocol.py"];
   run ~argv:[|Sys.argv.(0)|] "lane_addon_native_runtime" ["installation",[
+    test_case "shipped Webhook native installation receives signed HTTP into Keeper carry" `Quick shipped_webhook_connection;
     test_case "actual installation action detach retained recovery reattach" `Quick native_installation;
     test_case "a persistent native worker is handed one directory across attaches" `Quick persistent_state_directory;
     test_case "configuration resumes after interrupted slot namespace" `Quick interrupted_namespace;

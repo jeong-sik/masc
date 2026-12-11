@@ -4792,9 +4792,12 @@
 (test
  (name test_lane_addon_native_runtime)
  (modules test_lane_addon_native_runtime)
- (libraries masc_test_host_access masc masc.native_addon_lease masc_process masc.fs_compat masc.masc_eio_context alcotest eio eio.unix eio_main yojson unix uuidm)
- (deps ../bin/masc_native_addon_launcher.exe)
- (action (run %{test} %{dep:../bin/masc_native_addon_launcher.exe})))
+ (libraries masc_test_deps masc.server masc.native_addon_lease)
+ (deps ../bin/masc_native_addon_launcher.exe ../addons/webhook/lane.toml
+       ../addons/webhook/server.py ../addons/protocol.py)
+ (action (run %{test} %{dep:../bin/masc_native_addon_launcher.exe}
+              %{dep:../addons/webhook/lane.toml} %{dep:../addons/webhook/server.py}
+              %{dep:../addons/protocol.py})))
 
 (test
  (name test_lane_addon_exact_native)

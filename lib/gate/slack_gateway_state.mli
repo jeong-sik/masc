@@ -53,8 +53,34 @@ type inbound_file =
     verbatim before the file lines. *)
 val text_with_files : text:string -> files:inbound_file list -> string
 
+(** Where a message was written, from the event's [channel_type]. Slack names
+    five values for message events: [channel], [group], [im], [mpim] and
+    [app_home]. A direct message to the app is [Direct_message]; under Slack's
+    [agent_view] every such DM is the agent conversation. *)
+type conversation_kind =
+  | Public_channel
+  | Private_channel
+  | Direct_message
+  | Group_direct_message
+  | App_home_messages
+
+(** Whether a person wrote a [message] event or history row, from its
+    [subtype]: none, [file_share], [thread_broadcast] or [me_message] is
+    [Written_by_person]. Every other subtype (an edit, a deletion, a join, a
+    bot or integration post) is [Room_change] with the subtype's name. The
+    Socket Mode decoder and the history poll ask this one question. *)
+type message_authorship =
+  | Written_by_person
+  | Room_change of string
+
+val message_authorship : string option -> message_authorship
+
 (** A Slack event inside an [events_api] envelope ([payload.event]). Closed sum of
-    the events this gateway surfaces to the caller; others are {!Ignored_event}. *)
+    the events this gateway surfaces to the caller; others are {!Ignored_event}.
+
+    A [message] event becomes [Message_create] only when
+    {!message_authorship} says a person wrote it. Every other subtype decodes
+    to [Ignored_event "message.<subtype>"]. *)
 type slack_event =
   | Message_create of
       { channel_id : string
@@ -66,6 +92,9 @@ type slack_event =
       ; mentions_bot : bool
       ; bot_id : string option  (** Set when the author is a bot/app — suppresses loop-prone turns. *)
       ; files : inbound_file list
+      ; conversation : conversation_kind option
+          (** [None] when the event carries no [channel_type], or one of no
+              value above. *)
       }
   | App_mention of
       { channel_id : string
@@ -174,6 +203,11 @@ type gateway_effect =
 
 (** {1 Configuration} *)
 
+(** Which messages start a turn. A {!Direct_message} from a person is written
+    to the app itself, so it starts a turn under every policy except
+    [User_only], which still admits only that person. The app's own replies
+    in that DM ([bot_id] set) start nothing. The policy decides channel
+    messages. *)
 type trigger_policy =
   | Mention_only
   | Mention_or_thread   (** Mention in channels, auto-respond in Slack threads ([thread_ts] present). *)

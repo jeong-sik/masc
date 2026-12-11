@@ -37,6 +37,13 @@ type inbound_file =
   ; if_access : file_access option
   }
 
+type conversation_kind =
+  | Public_channel
+  | Private_channel
+  | Direct_message
+  | Group_direct_message
+  | App_home_messages
+
 type slack_event =
   | Message_create of
       { channel_id : string
@@ -48,6 +55,7 @@ type slack_event =
       ; mentions_bot : bool
       ; bot_id : string option
       ; files : inbound_file list
+      ; conversation : conversation_kind option
       }
   | App_mention of
       { channel_id : string
@@ -168,13 +176,25 @@ let config t = t.config
 let with_trigger_policy t trigger_policy =
   { t with config = { t.config with trigger_policy } }
 
+(* A direct message is written to the app itself, so only [User_only] still
+   narrows it; the other policies are about which channel messages the app
+   should answer. *)
 let passes_policy (cfg : config) = function
   | Message_create m -> (
-      match cfg.trigger_policy with
-      | All -> true
-      | Mention_only -> m.mentions_bot
-      | Mention_or_thread -> m.mentions_bot || Option.is_some m.thread_ts
-      | User_only id -> String.equal m.user_id id)
+      match cfg.trigger_policy, m.conversation with
+      | User_only id, _ -> String.equal m.user_id id
+      | (All | Mention_only | Mention_or_thread), Some Direct_message ->
+        (* The app's own replies in the DM arrive here too; they are not a
+           person talking to it. *)
+        Option.is_none m.bot_id
+      | All, (None | Some (Public_channel | Private_channel | Group_direct_message
+                          | App_home_messages)) -> true
+      | Mention_only, (None | Some (Public_channel | Private_channel
+                                   | Group_direct_message | App_home_messages)) ->
+        m.mentions_bot
+      | Mention_or_thread, (None | Some (Public_channel | Private_channel
+                                        | Group_direct_message | App_home_messages)) ->
+        m.mentions_bot || Option.is_some m.thread_ts)
   | App_mention _ -> true  (* An app_mention is, by definition, a mention. *)
   | Reaction_added _ -> false  (* Reactions are ambient; not turn-starters yet. *)
   | Ignored_event _ -> false
@@ -378,33 +398,67 @@ let text_mentions_bot ~bot_user_id text =
   | Some id -> String_util.contains_substring text ("<@" ^ id ^ ">")
 ;;
 
+(* Slack's documented [channel_type] values for message events. A value this
+   list does not name is [None], the same as an absent field: neither says the
+   message is a direct one. *)
+let conversation_kind_of_channel_type = function
+  | "channel" -> Some Public_channel
+  | "group" -> Some Private_channel
+  | "im" -> Some Direct_message
+  | "mpim" -> Some Group_direct_message
+  | "app_home" -> Some App_home_messages
+  | _ -> None
+;;
+
+type message_authorship =
+  | Written_by_person
+  | Room_change of string
+
+(* A person wrote it: no subtype, a file share, a thread reply also sent to the
+   channel, or a /me line. Every other subtype is something else happening in
+   the room (an edit, a deletion, a join, a bot or integration post), even when
+   it carries text. *)
+let message_authorship = function
+  | None | Some ("file_share" | "thread_broadcast" | "me_message") ->
+    Written_by_person
+  | Some subtype -> Room_change subtype
+;;
+
 let decode_event ~bot_user_id ~event_type ~payload =
   match event_type with
-  | "message" ->
-    let channel_id = string_field "channel" payload in
-    let user_id = string_field "user" payload in
-    let text = string_field "text" payload in
-    let ts = string_field "ts" payload in
-    let thread_ts = string_field_opt "thread_ts" payload in
-    let bot_id = string_field_opt "bot_id" payload in
-    let user_name = string_field_opt "username" payload in
-    let files = decode_inbound_files payload in
-    let mentions_bot = text_mentions_bot ~bot_user_id text in
-    if String.equal channel_id "" || String.equal ts "" then
-      Error "message event missing channel/ts"
-    else
-      Ok
-        (Message_create
-           { channel_id
-           ; thread_ts
-           ; user_id
-           ; user_name
-           ; text
-           ; ts
-           ; mentions_bot
-           ; bot_id
-           ; files
-           })
+  | "message" -> (
+    match message_authorship (string_field_opt "subtype" payload) with
+    | Room_change subtype -> Ok (Ignored_event ("message." ^ subtype))
+    | Written_by_person ->
+      let channel_id = string_field "channel" payload in
+      let user_id = string_field "user" payload in
+      let text = string_field "text" payload in
+      let ts = string_field "ts" payload in
+      let thread_ts = string_field_opt "thread_ts" payload in
+      let bot_id = string_field_opt "bot_id" payload in
+      let user_name = string_field_opt "username" payload in
+      let files = decode_inbound_files payload in
+      let mentions_bot = text_mentions_bot ~bot_user_id text in
+      let conversation =
+        Option.bind (string_field_opt "channel_type" payload)
+          conversation_kind_of_channel_type
+      in
+      if String.equal channel_id "" || String.equal ts "" then
+        Error "message event missing channel/ts"
+      else
+        Ok
+          (Message_create
+             { channel_id
+             ; thread_ts
+             ; user_id
+             ; user_name
+             ; text
+             ; ts
+             ; mentions_bot
+             ; bot_id
+             ; files
+             ; conversation
+             }))
   | "app_mention" ->
     let channel_id = string_field "channel" payload in
     let user_id = string_field "user" payload in

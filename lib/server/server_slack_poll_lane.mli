@@ -4,9 +4,10 @@
     Every poll interval it reads the channel→keeper bindings — the same
     SSOT the gateway routes by — and pulls each bound channel's new
     messages through [conversations.history] into the {!Slack_lane} ring
-    buffer. Only plain human-authored top-level messages are collected:
+    buffer. Only top-level messages a person wrote are collected, by the same
+    {!Slack_gateway_state.message_authorship} the socket decoder asks:
     mentions stay on the socket path (app_mention is the subscribed event),
-    and bot/subtype rows are not conversation.
+    and bot rows and room changes (edits, joins) are not conversation.
 
     The checkpoint holds either a committed high-water mark, an unfinished
     time window with staged messages, or a completed window awaiting publication.

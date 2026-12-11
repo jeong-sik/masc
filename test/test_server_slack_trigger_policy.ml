@@ -289,7 +289,7 @@ let slack_message ?(user_name = Some "operator") ~ts () =
     ; ts
     ; mentions_bot = true
     ; bot_id = None
-    ; files = []
+    ; files = []; conversation = None
     }
 ;;
 
@@ -961,7 +961,7 @@ let test_own_bot_mention_reads_as_the_bound_keeper () =
   let message ts : Gw.slack_event =
     Gw.Message_create { channel_id = "C123"; thread_ts = None; user_id = "U123"
       ; user_name = Some "operator"; text; ts; mentions_bot = true; bot_id = None
-      ; files = [] } in
+      ; files = []; conversation = None } in
   triggered ~bot_user_id:"UBOT" (message "1710000010.000001");
   triggered ~bot_user_id:"UBOT"
     (Gw.App_mention { channel_id = "C123"; thread_ts = None; user_id = "U123"; text
@@ -986,6 +986,71 @@ let test_own_bot_mention_reads_as_the_bound_keeper () =
   in
   check (list string) "the ambient record reads it the same way"
     [ "@luna 듄 @luna @Vincent" ] ambient
+
+(* RFC a-slack-app-is-one-keepers-agent §3.2: a direct message is written to
+   the app, so it reaches the Keeper without a mention and its attention row
+   says it was addressed to the Keeper, not overheard. Driven through
+   [submit_event] so the urgency comes from the handler that picks it. *)
+let test_a_direct_message_is_direct_attention () =
+  with_bound_slack @@ fun env sw base ->
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let dispatch ~channel ~channel_user_id:_ ~channel_user_name:_
+      ~channel_workspace_id:_ ~keeper_name ~idempotency_key ~metadata:_ ~content:_ =
+    queued_receipt ~channel ~keeper_name ~idempotency_key in
+  let event : Gw.slack_event =
+    Gw.Message_create { channel_id = "C123"; thread_ts = None; user_id = "U123"
+      ; user_name = Some "operator"; text = "오늘 일정 알려줘"
+      ; ts = "1710000020.000001"; mentions_bot = false; bot_id = None
+      ; files = []; conversation = Some Gw.Direct_message } in
+  G.For_testing.submit_event ~team_id:"T123" ~deliver:(fun () -> ()) ingress
+    ~dispatch_for_delivery:(fun _ -> dispatch) ~clock:(Eio.Stdenv.clock env)
+    ~base_dir:base event
+  |> expect_ingress;
+  let urgencies =
+    Keeper_external_attention.load_events ~base_path:base ~keeper_name:"luna"
+    |> List.map (fun (Keeper_external_attention.Recorded item) ->
+         Keeper_external_attention.urgency_to_string
+           item.Keeper_external_attention.urgency)
+  in
+  check (list string) "a DM without a mention is direct attention"
+    [ "direct_message" ] urgencies
+
+(* Review on #58372 (P2): a DM whose ACK was lost comes back through the
+   ambient lane, and [recover_triggered] rebuilds the event. The rebuilt event
+   keeps the DM's [channel_type], so the DM is dispatched under its original
+   operation, never becomes ambient work, and its attention stays direct. *)
+let test_a_recovered_direct_message_stays_a_direct_message () =
+  with_bound_slack @@ fun env sw base ->
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let keys = ref [] in
+  let dispatch ~channel ~channel_user_id:_ ~channel_user_name:_
+      ~channel_workspace_id:_ ~keeper_name ~idempotency_key ~metadata:_ ~content:_ =
+    keys := idempotency_key :: !keys;
+    queued_receipt ~channel ~keeper_name ~idempotency_key in
+  let ts = "1710000021.000001" in
+  let delivery : Gw.delivery =
+    { envelope_id = Some ("envelope-" ^ ts)
+    ; event = Gw.Message_create { channel_id = "C123"; thread_ts = None; user_id = "U123"
+        ; user_name = Some "operator"; text = "오늘 일정 알려줘"; ts; mentions_bot = false
+        ; bot_id = None; files = []; conversation = Some Gw.Direct_message } } in
+  let triggered = G.For_testing.submit_event ~team_id:"T123" ~deliver:(fun () -> ()) ingress
+    ~dispatch_for_delivery:(fun _ -> dispatch) ~clock:(Eio.Stdenv.clock env) ~base_dir:base in
+  (match Slack_socket_client.For_testing.deliver ~admit:triggered ~send_ack:(fun _ -> raise Exit) delivery with
+   | exception Exit -> ()
+   | Ok _ | Error _ -> fail "lost ACK not exercised");
+  let ambient = G.For_testing.submit_ambient_event ~team_id:"T123" ingress
+    ~dispatch_for_delivery:(fun _ -> dispatch) ~clock:(Eio.Stdenv.clock env) ~base_dir:base in
+  expect_ingress (Slack_socket_client.For_testing.deliver ~admit:ambient ~send_ack:(fun _ -> ()) delivery);
+  check int "the recovered DM is not ambient work" 0 (List.length (pending_queue base));
+  check bool "every dispatch names the original operation" true
+    (match !keys with [] -> false | key :: rest -> List.for_all (String.equal key) rest);
+  let urgencies =
+    Keeper_external_attention.load_events ~base_path:base ~keeper_name:"luna"
+    |> List.map (fun (Keeper_external_attention.Recorded item) ->
+         Keeper_external_attention.urgency_to_string
+           item.Keeper_external_attention.urgency)
+  in
+  check (list string) "the recovered DM is still direct attention" [ "direct_message" ] urgencies
 
 let () =
   run "server_slack_trigger_policy"
@@ -1039,6 +1104,10 @@ let () =
             test_binding_store_failure_does_not_enqueue
         ; test_case "own bot mention reads as the bound Keeper" `Quick
             test_own_bot_mention_reads_as_the_bound_keeper
+        ; test_case "a direct message is direct attention" `Quick
+            test_a_direct_message_is_direct_attention
+        ; test_case "a DM recovered from the ambient lane stays a DM" `Quick
+            test_a_recovered_direct_message_stays_a_direct_message
         ] )
     ; ( "params_plane"
       , [ test_case "start without transport publishes configuration and keeps overrides" `Quick

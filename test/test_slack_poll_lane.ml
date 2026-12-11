@@ -103,8 +103,10 @@ let test_pollable_filter () =
   check bool "plain human message" true (yes ~user:(Some "U1") ~ts:"1" ~text:"hi" ());
   check bool "bot author excluded" false
     (yes ~user:None ~bot_id:(Some "B1") ~ts:"2" ~text:"app post" ());
-  check bool "subtype excluded" false
+  check bool "an edit is excluded" false
     (yes ~subtype:(Some "message_changed") ~ts:"3" ~text:"(edited)" ());
+  check bool "a file share is a person's message" true
+    (yes ~subtype:(Some "file_share") ~ts:"3a" ~text:"이 파일 봐 줘" ());
   check bool "mention stays on socket path" false
     (yes ~ts:"4" ~text:"<@U0BOT> hello" ());
   check bool "mention of someone else passes" true

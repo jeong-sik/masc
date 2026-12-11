@@ -89,13 +89,13 @@ related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting
 ### 3.2 어떤 메시지가 턴을 시작하는가
 
 - `subtype` 을 해석 경계에서 닫힌 합으로 읽는다.
-  - 사람이 쓴 메시지: `subtype` 이 없거나 `file_share`·`thread_broadcast` 다.
+  - 사람이 쓴 메시지: `subtype` 이 없거나 `file_share`·`thread_broadcast`·`me_message` 다. Socket Mode 해석과 history poll 이 같은 분류 함수를 쓴다.
   - 나머지(`message_changed`, `message_deleted`, `bot_message`, 입퇴장 등)는 `Ignored_event` 로 ack 하고 끝낸다.
 - `channel_type` 을 닫힌 합으로 읽는다: `Channel | Group | Im | Mpim | App_home`. 필드가 없으면 `None` 이고 채널 행으로만 찾는다.
 - `Im` 메시지는 트리거 정책 `user_only:<id>` 일 때만 그 사람으로 거른다. 다른 정책(`mention_only`, `mention_or_thread`, `all`)에서는 언제나 턴을 시작한다. 그 앱에게 직접 보낸 말이기 때문이다.
 - 주의 등급(urgency)은 `Direct_message` 다(`keeper_external_attention.mli:53`).
 - 자기 메시지를 거르는 지금 검사(`server_slack_in_process_gateway.ml:493-497` 의 `bot_id`)는 이 `Im` 규칙보다 앞에 그대로 둔다. Keeper 가 DM 에 쓴 답이 사람 메시지로 돌아와 턴을 다시 여는 일이 없다.
-- `Surface_ref.Slack` 에 대화 종류(`Channel_conversation | Direct_conversation`)를 저장한다. 다시 넣는 길(`recover_triggered`)이 원래 이벤트를 되살릴 때 DM 행을 다시 찾기 위해서다.
+- 다시 넣는 길(`recover_triggered`)은 다시 들어온 이벤트의 `channel_type` 으로 원래 이벤트를 되살린다. 채널과 ts 가 같은 메시지라 대화 종류도 같다. 그래서 `Surface_ref.Slack` 에 종류를 따로 저장하지 않는다.
 
 ### 3.3 에이전트 이벤트를 읽는다
 
@@ -182,7 +182,7 @@ PR 하나는 출력 20k 토큰 안이다. native stack 으로 쌓는다.
 | 층 | 내용 | 확인 |
 |---|---|---|
 | 0 | 이 RFC | 리뷰 |
-| 1 | `subtype`·`channel_type` 해석, DM 연결 행 파일, DM 턴 시작, `Surface_ref.Slack` 대화 종류, 문서와 manifest 예시 | DM 한 통이 DM 행의 Keeper 턴이 된다. 수정·삭제 이벤트는 ack 되고 턴이 없다 |
+| 1 | `subtype`·`channel_type` 해석, DM 연결 행 파일, DM 턴 시작, 복구 경로의 대화 종류, 문서와 manifest 예시 | DM 한 통이 DM 행의 Keeper 턴이 된다. 수정·삭제 이벤트는 ack 되고 턴이 없다 |
 | 2 | 연결 API·GraphQL·대시보드의 「DM 전체」, surface post·read·Connected Surfaces | 대시보드에서 연결하고, Keeper 가 그 DM 에 `keeper_surface_post` 로 글을 올린다 |
 | 3 | 에이전트 이벤트, 화면 정보, 정지 | 정지 버튼을 누르면 그 턴이 멈추고 세션이 `active` 가 된다 |
 | 4 | 스트리밍과 작업 카드, `assistant.threads.setStatus` 와 Slack tool trail 삭제 | 도구 3개를 부르는 턴에서 카드 3개가 완료로 바뀌고, 혼잣말이 보이지 않는다 |

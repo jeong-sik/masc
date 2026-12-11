@@ -1942,7 +1942,7 @@ let crash_causal_turn base_path task_id =
     assert (List.length selections = 2 && List.length input = 1);
     let batch = Masc.Keeper_heartbeat_source_batch.of_selections input in
     let batch, _withdrawn = Result.get_ok (Masc.Keeper_heartbeat_source_batch.validate ~diagnostic:None
-          ~standing:(Keeper_event_queue_persistence.admitted_selection_standing_result ~base_path ~keeper_name)
+          ~standing:(fun selection -> Keeper_event_queue_persistence.admitted_selection_standing_result ~base_path ~keeper_name ~selection)
           batch) in
     Patchbay_runtime.with_turn_causality ~keeper_name (fun () ->
       let turn, _ = Patchbay_runtime.on_keeper_turn_started_with_sources ~config ~keeper_name

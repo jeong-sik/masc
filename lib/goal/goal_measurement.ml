@@ -218,10 +218,14 @@ let remove_goal config ~goal_id =
     if List.length remaining = List.length previous then Ok ()
     else write config remaining)
 
-let content_revision (item : t) =
+let content_revision_of_observation ~goal_id ~criterion_revision ~observed_value ~evidence =
   let content = `List (List.map (fun s -> `String s)
-      [item.goal_id; item.criterion_revision; item.observed_value; item.evidence]) in
+      [goal_id; criterion_revision; observed_value; evidence]) in
   Agent_core_sha256.(digest_string (Yojson.Safe.to_string content) |> to_hex)
+
+let content_revision (item : t) =
+  content_revision_of_observation ~goal_id:item.goal_id ~criterion_revision:item.criterion_revision
+    ~observed_value:item.observed_value ~evidence:item.evidence
 
 let record config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor =
   let blank value = String.trim value = "" in

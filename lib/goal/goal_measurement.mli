@@ -76,6 +76,8 @@ val projection :
 (** Observe a Goal and serialize that observation with
     {!observation_to_yojson}; the wire states and fields are unchanged. *)
 
+val content_revision_of_observation :
+  goal_id:string -> criterion_revision:string -> observed_value:string -> evidence:string -> string
 val content_revision : t -> string
 (** Digest of the Goal, criterion revision, observed value and evidence. *)
 

@@ -943,6 +943,16 @@ let adapter_loop_with_transport
         match current_stream () with
         | Some (ts, _) ->
           stream := Finished;
+          (* Slack refuses to delete a message that is still streaming
+             ([cant_delete_message]) and deletes it once the stream stops,
+             right after (RFC §6). The messages before it were stopped when
+             the run moved on from them. *)
+          (match
+             transport.stop_stream ~wait:Slack_chat_stream.Wait_once ~ts ~chunks:[]
+               ~blocks:[] ~session_status:Session_active
+           with
+           | Ok () -> stopped_active ()
+           | Error error -> stream_failed ~call:"chat.stopStream" error);
           [ ts ]
         | None -> []
       in

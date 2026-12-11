@@ -860,6 +860,7 @@ let test_a_settled_external_effect_deletes_the_stream () =
   check (list string) "the message and its cards go"
     [ "start: card tool-0-1 keeper_surface_post in_progress"
     ; "append s1: card tool-0-1 keeper_surface_post complete"
+    ; "stop s1 active: "
     ; "delete: s1"
     ]
     (stream_calls_of_run
@@ -889,6 +890,7 @@ let test_a_tool_only_turn_leaves_no_message () =
   check (list string) "the cards show while it works, then go"
     [ "start: card tool-0-1 Read in_progress"
     ; "append s1: card tool-0-1 Read complete"
+    ; "stop s1 active: "
     ; "delete: s1"
     ]
     (stream_calls_of_run
@@ -899,7 +901,7 @@ let test_a_tool_only_turn_leaves_no_message () =
 
 let test_a_run_without_an_answer_deletes_its_stream () =
   check (list string) "a cancelled run leaves no message"
-    [ "start: card tool-0-1 Read in_progress"; "delete: s1" ]
+    [ "start: card tool-0-1 Read in_progress"; "stop s1 active: "; "delete: s1" ]
     (stream_calls_of_run [ said 0 "Let me read. "; tool_started 0 "Read"; run_finished ]);
   check (list string) "text alone never reached Slack" []
     (stream_calls_of_run [ said 0 "half an answer "; run_finished ])
@@ -997,6 +999,7 @@ let test_a_restarted_attempt_fails_its_open_cards () =
 let test_a_new_run_deletes_the_stale_stream_and_drops_failed_attempt_blocks () =
   check (list string) "the prior run's stream goes; the answer streams alone"
     [ "start: card tool-0-1 Read in_progress"
+    ; "stop s1 active: "
     ; "delete: s1"
     ; "start: text clean failover"
     ; "stop s2 active: "
@@ -1022,7 +1025,7 @@ let test_a_new_run_deletes_the_stale_stream_and_drops_failed_attempt_blocks () =
    stream does not stay in the channel. *)
 let test_a_closed_bus_deletes_the_stream () =
   check (list string) "the stream goes when the bus closes"
-    [ "start: card tool-0-1 Read in_progress"; "delete: s1" ]
+    [ "start: card tool-0-1 Read in_progress"; "stop s1 active: "; "delete: s1" ]
     (stream_calls_of_run
        ~settles:
          (Error
@@ -1065,6 +1068,7 @@ let test_a_run_without_an_answer_deletes_every_stream_it_made () =
     ; "append s1: card tool-1-1 Grep in_progress"
     ; "append s1: card tool-0-1 Read complete"
     ; "start: card tool-1-1 Grep in_progress | card tool-0-1 Read complete"
+    ; "stop s2 active: "
     ; "delete: s1"
     ; "delete: s2"
     ]

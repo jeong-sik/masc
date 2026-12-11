@@ -88,9 +88,12 @@ val adapter_loop :
     characters the rest goes in further messages in the thread. A turn
     without tool calls starts its stream with the answer. Past 50 cards, or
     once Slack ends the stream 10 minutes after its start, a new stream
-    carries the open cards on. When Slack refuses the stream the answer goes
-    out as a plain message instead. Without [thread_ts] or [recipient] there
-    is no stream, and the answer is a plain message.
+    carries the open cards on. When Slack refuses the stream and applies
+    nothing, the answer goes out as a plain message instead, and a refused
+    stop is followed by one that ends the stream with only its cards. A call
+    Slack may have partly applied is not sent again. A turn that leaves no
+    answer deletes every stream message it made. Without [thread_ts] or
+    [recipient] there is no stream, and the answer is a plain message.
 
     Rich events ([Link_block], [Image_block], [Audio_block]) are rendered as
     Slack Block Kit sections under the answer. They go out on their own when
@@ -162,6 +165,7 @@ module For_testing : sig
         chunks:Slack_chat_stream.chunk list ->
         (unit, Slack_chat_stream.error) result
     ; stop_stream :
+        wait:Slack_chat_stream.rate_limit_wait ->
         ts:string ->
         chunks:Slack_chat_stream.chunk list ->
         blocks:Yojson.Safe.t list ->

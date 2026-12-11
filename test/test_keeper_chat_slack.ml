@@ -737,8 +737,11 @@ let chunk_line = function
 
 let chunks_line chunks = String.concat " | " (List.map chunk_line chunks)
 
-let stop_line ~ts ~chunks ~blocks ~session_status =
-  Printf.sprintf "stop %s %s: %s%s" ts (session_status_name session_status)
+let stop_line ~wait ~ts ~chunks ~blocks ~session_status =
+  Printf.sprintf "stop %s %s%s: %s%s" ts (session_status_name session_status)
+    (match (wait : Slack_chat_stream.rate_limit_wait) with
+     | Slack_chat_stream.Wait_once -> ""
+     | Slack_chat_stream.Return_at_once -> " (no wait)")
     (chunks_line chunks)
     (match blocks with
      | [] -> ""
@@ -751,7 +754,7 @@ let stop_line ~ts ~chunks ~blocks ~session_status =
 let stream_calls_of_run
     ?(start = fun ~chunks:_ -> Ok ())
     ?(append = fun ~ts:_ -> Ok ())
-    ?(stop = fun ~ts:_ ~blocks:_ -> Ok ())
+    ?(stop = fun ~ts:_ ~chunks:_ ~blocks:_ -> Ok ())
     ?(settles = Ok ()) events =
   let calls = ref [] in
   let note call = calls := call :: !calls in
@@ -772,9 +775,9 @@ let stream_calls_of_run
               note (Printf.sprintf "append %s: %s" ts (chunks_line chunks));
               append ~ts)
         ; stop_stream =
-            (fun ~ts ~chunks ~blocks ~session_status ->
-              note (stop_line ~ts ~chunks ~blocks ~session_status);
-              stop ~ts ~blocks)
+            (fun ~wait ~ts ~chunks ~blocks ~session_status ->
+              note (stop_line ~wait ~ts ~chunks ~blocks ~session_status);
+              stop ~ts ~chunks ~blocks)
         ; delete_stream =
             (fun ~ts ->
               note ("delete: " ^ ts);
@@ -907,7 +910,7 @@ let test_a_checkpoint_with_a_post_receipt_keeps_its_status () =
     ; "stop s1 active:  +1 blocks"
     ]
     (stream_calls_of_run
-       ~stop:(fun ~ts:_ ~blocks ->
+       ~stop:(fun ~ts:_ ~chunks:_ ~blocks ->
          stopped_blocks := blocks;
          Ok ())
        (tool_call 0 "keeper_surface_post"
@@ -1005,20 +1008,26 @@ let test_a_closed_bus_deletes_the_stream () =
        [ said 0 "Half an answer "; tool_started 0 "Read" ])
 
 (* Slack ends a stream 10 minutes after it starts. The cards still open go on
-   in a new stream message. *)
-let test_an_ended_stream_carries_its_open_cards_on () =
-  check (list string) "a new message takes the open cards"
+   in a new stream message, and so does a card the refused call closed. *)
+let ended_after_one_append () =
+  let appends = ref 0 in
+  fun ~ts ->
+    if String.equal ts "s1" then begin
+      incr appends;
+      if !appends > 1 then Error Slack_chat_stream.Not_in_streaming_state else Ok ()
+    end
+    else Ok ()
+
+let test_an_ended_stream_carries_its_cards_on () =
+  check (list string) "a new message takes the open and the just-closed cards"
     [ "start: card tool-0-1 Read in_progress"
     ; "append s1: card tool-1-1 Grep in_progress"
-    ; "start: card tool-0-1 Read in_progress | card tool-1-1 Grep in_progress"
-    ; "append s2: card tool-0-1 Read complete"
+    ; "append s1: card tool-0-1 Read complete"
+    ; "start: card tool-1-1 Grep in_progress | card tool-0-1 Read complete"
     ; "append s2: card tool-1-1 Grep complete"
     ; "stop s2 active: text Done."
     ]
-    (stream_calls_of_run
-       ~append:(fun ~ts ->
-         if String.equal ts "s1" then Error Slack_chat_stream.Not_in_streaming_state
-         else Ok ())
+    (stream_calls_of_run ~append:(ended_after_one_append ())
        [ tool_started 0 "Read"
        ; tool_started 1 "Grep"
        ; tool_result 0 "Read"
@@ -1026,6 +1035,61 @@ let test_an_ended_stream_carries_its_open_cards_on () =
        ; reply_details "Done."
        ; run_finished
        ])
+
+let test_a_run_without_an_answer_deletes_every_stream_it_made () =
+  check (list string) "the ended message goes too"
+    [ "start: card tool-0-1 Read in_progress"
+    ; "append s1: card tool-1-1 Grep in_progress"
+    ; "append s1: card tool-0-1 Read complete"
+    ; "start: card tool-1-1 Grep in_progress | card tool-0-1 Read complete"
+    ; "delete: s1"
+    ; "delete: s2"
+    ]
+    (stream_calls_of_run ~append:(ended_after_one_append ())
+       [ tool_started 0 "Read"
+       ; tool_started 1 "Grep"
+       ; tool_result 0 "Read"
+       ; reply_details ~turn_outcome:Masc.Keeper_turn_outcome.No_visible_reply ""
+       ; run_finished
+       ])
+
+(* An append that failed is carried again by the message's last call. *)
+let test_a_card_slack_did_not_take_goes_with_the_answer () =
+  check (list string) "the final stop carries the card"
+    [ "start: card tool-0-1 Read in_progress"
+    ; "append s1: card tool-0-1 Read complete"
+    ; "stop s1 active: card tool-0-1 Read complete | text Done."
+    ]
+    (stream_calls_of_run
+       ~append:(fun ~ts:_ ->
+         Error (Slack_chat_stream.Server_error { error = "internal_error" }))
+       (tool_call 0 "Read" @ [ reply_details "Done."; run_finished ]))
+
+(* The stream bridge quarantined the call's row, so no result follows. *)
+let test_a_quarantined_call_ends_its_card_as_error () =
+  let quarantined : Masc.Keeper_chat_events.stream_protocol_error =
+    { kind = Masc.Keeper_chat_events.Sse_error
+    ; quarantined_occurrence = Some (tool_occurrence 0)
+    ; index = None
+    ; tool_call_id = None
+    ; event_type = None
+    ; reason = None
+    ; raw_bytes = None
+    }
+  in
+  check (list string) "the card fails"
+    [ "start: card tool-0-1 Read in_progress"
+    ; "append s1: card tool-0-1 Read error"
+    ; "stop s1 active: text Done."
+    ]
+    (List.filter
+       (fun call -> not (String.starts_with ~prefix:"send: Keeper stream protocol" call))
+       (stream_calls_of_run
+          [ tool_started 0 "Read"
+          ; Masc.Keeper_chat_events.Agent_core_stream_protocol_error quarantined
+          ; reply_details "Done."
+          ; run_finished
+          ]))
 
 (* Slack keeps 50 cards on a message and drops the rest. *)
 let test_past_fifty_cards_a_new_message_takes_the_open_card () =
@@ -1050,18 +1114,37 @@ let test_past_fifty_cards_a_new_message_takes_the_open_card () =
          || String.starts_with ~prefix:"stop" call)
        calls)
 
-(* Slack refused and applied nothing, so the answer still goes out. *)
+(* Slack refused and applied nothing, so the answer still goes out. A stop
+   with only the cards ends the stream, which would show streaming until
+   Slack ends it. *)
+let refuse_what_is_not_cards ~ts:_ ~chunks ~blocks =
+  let carries_text =
+    List.exists
+      (function
+        | Slack_chat_stream.Markdown_text _ -> true
+        | Slack_chat_stream.Task_update _ -> false)
+      chunks
+  in
+  match carries_text, blocks with
+  | false, [] -> Ok ()
+  | true, _ | false, _ :: _ ->
+    Error (Slack_chat_stream.Rejected { error = "invalid_blocks" })
+
 let test_a_refused_stream_sends_the_answer_as_a_message () =
   check (list string) "a refused stop"
     [ "start: card tool-0-1 Read in_progress"
     ; "append s1: card tool-0-1 Read complete"
     ; "stop s1 active: text Done."
+    ; "stop s1 active (no wait): "
     ; "send blocks: Done."
     ]
-    (stream_calls_of_run
-       ~stop:(fun ~ts:_ ~blocks:_ ->
-         Error (Slack_chat_stream.Rejected { error = "invalid_blocks" }))
+    (stream_calls_of_run ~stop:refuse_what_is_not_cards
        (tool_call 0 "Read" @ [ reply_details "Done."; run_finished ]));
+  check (list string) "a refused stop of a streamed answer keeps its blocks"
+    [ "start: text Hi."; "stop s1 active:  +1 blocks"; "stop s1 active (no wait): "
+    ; "send blocks: " ]
+    (stream_calls_of_run ~stop:refuse_what_is_not_cards
+       [ link_block; reply_details "Hi."; run_finished ]);
   let refuse ~chunks:_ = Error (Slack_chat_stream.Rejected { error = "not_allowed" }) in
   check (list string) "a refused start of the answer"
     [ "start: text Hi."; "send blocks: Hi." ]
@@ -1079,7 +1162,7 @@ let test_a_stop_slack_may_have_applied_is_not_sent_again () =
     ; "stop s1 active: text Done."
     ]
     (stream_calls_of_run
-       ~stop:(fun ~ts:_ ~blocks:_ ->
+       ~stop:(fun ~ts:_ ~chunks:_ ~blocks:_ ->
          Error (Slack_chat_stream.Server_error { error = "internal_error" }))
        ~settles:
          (Error
@@ -1121,8 +1204,8 @@ let test_an_interrupted_turn_stops_its_stream () =
            ; append_stream =
                (fun ~ts:_ ~chunks:_ -> fail "no card changed after the start")
            ; stop_stream =
-               (fun ~ts ~chunks ~blocks ~session_status ->
-                 calls := stop_line ~ts ~chunks ~blocks ~session_status :: !calls;
+               (fun ~wait ~ts ~chunks ~blocks ~session_status ->
+                 calls := stop_line ~wait ~ts ~chunks ~blocks ~session_status :: !calls;
                  Ok ())
            ; delete_stream =
                (fun ~ts:_ -> fail "an interrupted stream is stopped, not deleted")
@@ -1146,7 +1229,7 @@ let test_an_interrupted_turn_stops_its_stream () =
    | exception Exit -> ());
   check (list string) "the open card fails as the stream stops"
     [ "start: card tool-0-1 Read in_progress"
-    ; "stop s1 active: card tool-0-1 Read error"
+    ; "stop s1 active (no wait): card tool-0-1 Read error"
     ]
     (List.rev !calls);
   check (list string) "stopStream left the session active" [ "processing" ]
@@ -1261,8 +1344,14 @@ let () =
             test_a_new_run_deletes_the_stale_stream_and_drops_failed_attempt_blocks
         ; test_case "a closed bus deletes the stream" `Quick
             test_a_closed_bus_deletes_the_stream
-        ; test_case "an ended stream carries its open cards on" `Quick
-            test_an_ended_stream_carries_its_open_cards_on
+        ; test_case "an ended stream carries its cards on" `Quick
+            test_an_ended_stream_carries_its_cards_on
+        ; test_case "a run without an answer deletes every stream it made" `Quick
+            test_a_run_without_an_answer_deletes_every_stream_it_made
+        ; test_case "a card Slack did not take goes with the answer" `Quick
+            test_a_card_slack_did_not_take_goes_with_the_answer
+        ; test_case "a quarantined call ends its card as error" `Quick
+            test_a_quarantined_call_ends_its_card_as_error
         ; test_case "past fifty cards a new message takes the open card" `Quick
             test_past_fifty_cards_a_new_message_takes_the_open_card
         ; test_case "a refused stream sends the answer as a message" `Quick

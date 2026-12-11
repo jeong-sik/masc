@@ -159,6 +159,8 @@ let status_block_json ({ Keeper_chat_blocks.kind } : Keeper_chat_blocks.status_b
     ; ("text", `Assoc [ ("type", `String "mrkdwn"); ("text", `String body) ])
     ]
 
+let escaped_angle = "&lt;"
+
 let escape_markdown_mentions text =
   let length = String.length text in
   let buffer = Buffer.create length in
@@ -169,7 +171,7 @@ let escape_markdown_mentions text =
         && index + 1 < length
         && (text.[index + 1] = '@' || text.[index + 1] = '!')
       then (
-        Buffer.add_string buffer "&lt;";
+        Buffer.add_string buffer escaped_angle;
         copy (index + 1)
       ) else (
         Buffer.add_char buffer text.[index];
@@ -477,15 +479,25 @@ let error_of_stream = function
   | Slack_chat_stream.Rate_limited _ -> Slack_api { error = "ratelimited" }
   | Slack_chat_stream.Rejected { error } -> Slack_api { error }
 
-(* Slack refused the call and applied nothing, so what it carried can still
-   go out as a plain message. *)
-let applied_nothing = function
-  | Slack_chat_stream.Not_in_streaming_state
+(* What a failed stream call left on Slack. *)
+type stream_refusal =
+  | Ended_by_slack
+      (* Slack ends a stream 10 minutes after it starts, however often it was
+         appended to. *)
+  | Applied_nothing
+      (* Slack refused the call and applied none of it, so what it carried can
+         still go out another way. *)
+  | Maybe_applied of error
+      (* Slack may have applied part of the call, so it is not sent again. *)
+
+let stream_refusal = function
+  | Slack_chat_stream.Not_in_streaming_state -> Ended_by_slack
   | Slack_chat_stream.Stopped_by_user
   | Slack_chat_stream.Streaming_mode_mismatch
   | Slack_chat_stream.Rate_limited _
-  | Slack_chat_stream.Rejected _ -> true
-  | Slack_chat_stream.Server_error _ | Slack_chat_stream.Transport _ -> false
+  | Slack_chat_stream.Rejected _ -> Applied_nothing
+  | (Slack_chat_stream.Server_error _ | Slack_chat_stream.Transport _) as error ->
+    Maybe_applied (error_of_stream error)
 
 type stream_transport =
   { start_stream :
@@ -495,6 +507,7 @@ type stream_transport =
       chunks:Slack_chat_stream.chunk list ->
       (unit, Slack_chat_stream.error) result
   ; stop_stream :
+      wait:Slack_chat_stream.rate_limit_wait ->
       ts:string ->
       chunks:Slack_chat_stream.chunk list ->
       blocks:Yojson.Safe.t list ->
@@ -503,17 +516,27 @@ type stream_transport =
   ; delete_stream : ts:string -> (unit, error) result
   }
 
-(* What the turn has on Slack. *)
+(* What the turn has on Slack. [card_ids]: the distinct cards a message
+   holds. *)
 type stream =
   | Not_started
   | Open of { ts : string; card_ids : string list }
-      (* [card_ids]: the distinct cards this message holds. *)
-  | Stopped_by_user of { ts : string }
+  | Stopped_by_user of { ts : string; card_ids : string list }
       (* The person pressed stop, and Slack takes no more appends. Stopping
          the stream still works. *)
+  | Finished
+      (* The run ended its stream, or deleted it. *)
   | Unavailable
       (* Slack refused to start a stream, or the turn has no thread or
          recipient to stream to: the reply goes out as a plain message. *)
+
+(* How the run's last call on its stream went. *)
+type stream_end =
+  | Ended_as_asked
+  | Refused
+      (* Slack took none of what the call carried; the stream ended without
+         it where Slack let it. *)
+  | Failed of error
 
 (* Whether the reply's first piece went out on the stream. *)
 type head_delivery =
@@ -526,19 +549,44 @@ let markdown_chunk text =
      |> escape_markdown_mentions
      |> fun value -> truncate_to_limit value slack_markdown_limit)
 
+(* What [escape_markdown_mentions] makes of the byte at [pos]: [<] before [@]
+   or [!] becomes [&lt;]. *)
+let escaped_width text pos =
+  if
+    text.[pos] = '<'
+    && pos + 1 < String.length text
+    && (text.[pos + 1] = '@' || text.[pos + 1] = '!')
+  then String.length escaped_angle
+  else 1
+
 (* The reply cut at Slack's markdown limit. The first piece goes on the
    stream; each other piece is a message of its own in the same thread. The
-   cut comes after the redaction and mention escaping every piece gets: the
-   escaping lengthens the text, and the limit then cuts nothing off a piece.
-   Both are idempotent, so the pass each piece gets again changes nothing. *)
+   reply is redacted before the cut, so a secret is never cut in two and
+   missed. Each piece is at most the limit once its mentions are escaped, so
+   the escaping each piece gets later cuts nothing off; the pieces themselves
+   stay unescaped for the fallback text, which escapes them its own way. *)
 let reply_pieces text =
-  let rec cut rest pieces =
-    if String.equal rest "" then List.rev pieces
+  let text = redact text in
+  let length = String.length text in
+  let rec piece_end pos width =
+    if pos >= length then pos
     else
-      let piece, rest = split_at_codepoint rest ~limit:slack_markdown_limit in
-      cut rest (piece :: pieces)
+      let width = width + escaped_width text pos in
+      if width > slack_markdown_limit then pos
+      else
+        let step =
+          min (max 1 (Uchar.utf_decode_length (String.get_utf_8_uchar text pos)))
+            (length - pos)
+        in
+        piece_end (pos + step) width
   in
-  cut (redact text |> escape_markdown_mentions) []
+  let rec cut start pieces =
+    if start >= length then List.rev pieces
+    else
+      let stop = piece_end start 0 in
+      cut stop (String.sub text start (stop - start) :: pieces)
+  in
+  cut 0 []
 
 let task_chunks tasks =
   List.map (fun task -> Slack_chat_stream.Task_update task) tasks
@@ -567,6 +615,12 @@ let adapter_loop_with_transport
     | None -> Unavailable
   in
   let stream = ref initial_stream in
+  (* The stream messages this run ended before the one it writes to now: past
+     50 cards, or when Slack ended one. Newest first. *)
+  let earlier_streams = ref [] in
+  (* The cards whose latest state Slack has not taken, because the append
+     that carried it failed. The next call on their message carries them. *)
+  let unsent = ref [] in
   let draft = ref Keeper_chat_reply_draft.empty in
   let acc_blocks = ref [] in
   let ownership = ref (Keeper_chat_response_ownership.create ()) in
@@ -607,14 +661,35 @@ let adapter_loop_with_transport
     Log.Keeper.warn "keeper_chat_slack: %s failed: %s" call
       (Format.asprintf "%a" Slack_chat_stream.pp_error error)
   in
-  (* A new stream carries every card still open, so a card started on an
-     ended stream goes on here. With none open there is nothing to start. *)
-  let start_with_open_cards transport =
-    match Keeper_chat_slack_cards.open_cards !cards with
+  let mark_unsent tasks =
+    List.iter
+      (fun task ->
+        if not (List.mem (card_id task) !unsent) then unsent := card_id task :: !unsent)
+      tasks
+  in
+  let mark_sent tasks =
+    unsent :=
+      List.filter
+        (fun id -> not (List.exists (fun task -> String.equal (card_id task) id) tasks))
+        !unsent
+  in
+  (* The cards on a message whose latest state Slack has not taken, oldest
+     first. *)
+  let unsent_cards card_ids =
+    List.filter
+      (fun task -> List.mem (card_id task) card_ids && List.mem (card_id task) !unsent)
+      (Keeper_chat_slack_cards.cards !cards)
+  in
+  (* A new stream carries every card still open, then [also]. With none
+     there is nothing to start. *)
+  let start_with_cards transport ~also =
+    match Keeper_chat_slack_cards.open_cards !cards @ also with
     | [] -> stream := Not_started
-    | open_cards ->
-      (match transport.start_stream ~chunks:(task_chunks open_cards) with
-       | Ok ts -> stream := Open { ts; card_ids = List.map card_id open_cards }
+    | carried ->
+      (match transport.start_stream ~chunks:(task_chunks carried) with
+       | Ok ts ->
+         mark_sent carried;
+         stream := Open { ts; card_ids = List.map card_id carried }
        | Error error ->
          (* A start Slack may have applied is not sent again: a second
             stream message would repeat the first. *)
@@ -628,9 +703,12 @@ let adapter_loop_with_transport
     | None, _ | Some _, [] -> ()
     | Some transport, _ :: _ ->
       (match !stream with
-       | Unavailable | Stopped_by_user _ -> ()
+       | Unavailable | Finished | Stopped_by_user _ ->
+         (* The person stopped the stream: masc writes no more cards on it
+            (RFC §3.3). *)
+         ()
        | Not_started ->
-         if List.exists card_is_open changed then start_with_open_cards transport
+         if List.exists card_is_open changed then start_with_cards transport ~also:[]
        | Open { ts; card_ids } ->
          let on_message task = List.mem (card_id task) card_ids in
          let shown =
@@ -644,79 +722,168 @@ let adapter_loop_with_transport
          else if List.length card_ids + List.length added > max_cards_per_message
          then begin
            (* Slack would drop the card past its limit: this message ends,
-              and a new one carries the open cards on. The session stays
-              [processing]. *)
+              with its cards as they now are, and a new one carries the open
+              cards on. The session stays [processing]. *)
+           mark_unsent (List.filter on_message shown);
+           let held = unsent_cards card_ids in
            (match
-              transport.stop_stream ~ts ~chunks:[] ~blocks:[]
+              transport.stop_stream ~wait:Slack_chat_stream.Wait_once ~ts
+                ~chunks:(task_chunks held) ~blocks:[]
                 ~session_status:Session_processing
             with
-            | Ok () -> ()
+            | Ok () -> mark_sent held
             | Error error -> stream_failed ~call:"chat.stopStream" error);
-           start_with_open_cards transport
+           earlier_streams := ts :: !earlier_streams;
+           start_with_cards transport ~also:[]
          end
          else
            match transport.append_stream ~ts ~chunks:(task_chunks shown) with
-           | Ok () -> stream := Open { ts; card_ids = card_ids @ added }
+           | Ok () ->
+             mark_sent shown;
+             stream := Open { ts; card_ids = card_ids @ added }
            | Error Slack_chat_stream.Not_in_streaming_state ->
-             (* Slack ends a stream 10 minutes after it starts, however often
-                it was appended to. *)
-             start_with_open_cards transport
+             (* Slack ends a stream 10 minutes after it starts. A card this
+                call closed goes on the new message too: the ended one shows
+                it as Slack left it. *)
+             earlier_streams := ts :: !earlier_streams;
+             start_with_cards transport
+               ~also:(List.filter (fun task -> not (card_is_open task)) shown)
            | Error Slack_chat_stream.Stopped_by_user ->
-             stream := Stopped_by_user { ts }
-           | Error error -> stream_failed ~call:"chat.appendStream" error)
+             stream := Stopped_by_user { ts; card_ids }
+           | Error
+               (( Slack_chat_stream.Streaming_mode_mismatch
+                | Slack_chat_stream.Rate_limited _
+                | Slack_chat_stream.Rejected _
+                | Slack_chat_stream.Server_error _
+                | Slack_chat_stream.Transport _ ) as error) ->
+             (* The message's last call carries these cards again. *)
+             stream_failed ~call:"chat.appendStream" error;
+             mark_unsent shown;
+             stream := Open { ts; card_ids = card_ids @ added })
   in
-  let open_stream_ts () =
+  let current_stream () =
     match !stream with
-    | Open { ts; _ } | Stopped_by_user { ts } -> Some ts
-    | Not_started | Unavailable -> None
+    | Open { ts; card_ids } | Stopped_by_user { ts; card_ids } -> Some (ts, card_ids)
+    | Not_started | Finished | Unavailable -> None
   in
-  let delete_open_stream () =
-    match stream_transport, open_stream_ts () with
-    | Some transport, Some ts -> transport.delete_stream ~ts
-    | None, _ | Some _, None -> Ok ()
+  (* The run leaves no message: every stream message it made goes. Each
+     failure is logged; the first settles the run. *)
+  let discard_streams () =
+    match stream_transport with
+    | None -> Ok ()
+    | Some transport ->
+      let current =
+        match current_stream () with
+        | Some (ts, _) ->
+          stream := Finished;
+          [ ts ]
+        | None -> []
+      in
+      let messages = List.rev_append !earlier_streams current in
+      earlier_streams := [];
+      List.fold_left
+        (fun settled ts ->
+          match transport.delete_stream ~ts with
+          | Ok () -> settled
+          | Error error ->
+            Log.Keeper.warn "keeper_chat_slack: chat.delete of stream %s failed: %s" ts
+              (Format.asprintf "%a" pp_error error);
+            (match settled with
+             | Ok () -> Error error
+             | Error _ -> settled))
+        (Ok ()) messages
+  in
+  (* The run's last call on its stream: [chunks] end it, after the cards
+     whose latest state Slack has not taken, with [blocks] under them. *)
+  let finish_stream transport ~ts ~card_ids ~chunks ~blocks =
+    let held = task_chunks (unsent_cards card_ids) in
+    match
+      transport.stop_stream ~wait:Slack_chat_stream.Wait_once ~ts
+        ~chunks:(held @ chunks) ~blocks ~session_status:Session_active
+    with
+    | Ok () ->
+      stream := Finished;
+      stopped_active ();
+      Ended_as_asked
+    | Error error ->
+      stream_failed ~call:"chat.stopStream" error;
+      (match stream_refusal error with
+       | Ended_by_slack ->
+         stream := Finished;
+         Refused
+       | Applied_nothing ->
+         (* What the call carried goes out another way. The stream still
+            ends, with its cards as they now are, or it would show streaming
+            until Slack ends it. *)
+         (match
+            transport.stop_stream ~wait:Slack_chat_stream.Return_at_once ~ts
+              ~chunks:held ~blocks:[] ~session_status:Session_active
+          with
+          | Ok () ->
+            stream := Finished;
+            stopped_active ()
+          | Error error -> stream_failed ~call:"chat.stopStream" error);
+         Refused
+       | Maybe_applied error -> Failed error)
   in
   let post_piece result piece =
     match result with
     | Error _ -> result
     | Ok () -> send_blocks ~content:piece ~blocks:(content_blocks_of_text piece)
   in
+  (* A reply with no text: a status, or the links and media the turn made. *)
+  let deliver_blocks ~blocks =
+    match stream_transport, current_stream () with
+    | Some transport, Some (ts, card_ids) ->
+      (match finish_stream transport ~ts ~card_ids ~chunks:[] ~blocks with
+       | Ended_as_asked -> Ok ()
+       | Refused -> send_blocks ~content:"" ~blocks
+       | Failed error -> Error error)
+    | None, _ | Some _, None -> send_blocks ~content:"" ~blocks
+  in
   let deliver_reply ~reply ~event_blocks =
     match reply_pieces reply with
-    | [] -> send_blocks ~content:"" ~blocks:event_blocks
+    | [] -> deliver_blocks ~blocks:event_blocks
     | head :: rest ->
       let blocks = media_blocks_of_text head @ event_blocks in
       let head_delivery =
-        match stream_transport, open_stream_ts (), !stream with
-        | Some transport, Some ts, _ ->
+        match stream_transport, current_stream (), !stream with
+        | Some transport, Some (ts, card_ids), _ ->
           (match
-             transport.stop_stream ~ts ~chunks:[ markdown_chunk head ] ~blocks
-               ~session_status:Session_active
+             finish_stream transport ~ts ~card_ids ~chunks:[ markdown_chunk head ]
+               ~blocks
            with
-           | Ok () ->
-             stopped_active ();
-             Head_sent (Ok ())
-           | Error error when applied_nothing error ->
-             stream_failed ~call:"chat.stopStream" error;
-             Head_not_sent
-           | Error error -> Head_sent (Error (error_of_stream error)))
+           | Ended_as_asked -> Head_sent (Ok ())
+           | Refused -> Head_not_sent
+           | Failed error -> Head_sent (Error error))
         | Some transport, None, Not_started ->
           (match transport.start_stream ~chunks:[ markdown_chunk head ] with
            | Ok ts ->
-             (match
-                transport.stop_stream ~ts ~chunks:[] ~blocks
-                  ~session_status:Session_active
-              with
-              | Ok () -> stopped_active ()
-              | Error error ->
-                (* The answer is on the message already; Slack ends the
-                   stream within 10 minutes. *)
-                stream_failed ~call:"chat.stopStream" error);
-             Head_sent (Ok ())
-           | Error error when applied_nothing error ->
-             stream_failed ~call:"chat.startStream" error;
-             Head_not_sent
-           | Error error -> Head_sent (Error (error_of_stream error)))
-        | None, _, _ | Some _, None, (Open _ | Stopped_by_user _ | Unavailable) ->
+             stream := Open { ts; card_ids = [] };
+             (match finish_stream transport ~ts ~card_ids:[] ~chunks:[] ~blocks with
+              | Ended_as_asked -> Head_sent (Ok ())
+              | Refused ->
+                (* The answer is on the message; the blocks Slack did not
+                   take go on their own. *)
+                (match blocks with
+                 | [] -> Head_sent (Ok ())
+                 | _ :: _ -> Head_sent (send_blocks ~content:"" ~blocks))
+              | Failed error ->
+                (* The answer is on the message already, and the blocks may
+                   be too: they are not sent again. Slack ends the stream
+                   within 10 minutes. *)
+                Log.Keeper.warn
+                  "keeper_chat_slack: the answer's stream did not stop: %s"
+                  (Format.asprintf "%a" pp_error error);
+                Head_sent (Ok ()))
+           | Error error ->
+             (match stream_refusal error with
+              | Ended_by_slack | Applied_nothing ->
+                stream_failed ~call:"chat.startStream" error;
+                Head_not_sent
+              | Maybe_applied error -> Head_sent (Error error)))
+        | None, _, _
+        | Some _, None, (Open _ | Stopped_by_user _ | Finished | Unavailable) ->
           Head_not_sent
       in
       (match head_delivery with
@@ -727,37 +894,17 @@ let adapter_loop_with_transport
               ~blocks:(final_message_blocks ~content:head ~event_blocks))
            rest)
   in
-  (* A reply with no text: a status, or the links and media the turn made. *)
-  let deliver_blocks ~blocks =
-    match stream_transport, open_stream_ts () with
-    | Some transport, Some ts ->
-      (match
-         transport.stop_stream ~ts ~chunks:[] ~blocks ~session_status:Session_active
-       with
-       | Ok () ->
-         stopped_active ();
-         Ok ()
-       | Error error when applied_nothing error ->
-         stream_failed ~call:"chat.stopStream" error;
-         send_blocks ~content:"" ~blocks
-       | Error error -> Error (error_of_stream error))
-    | None, _ | Some _, None -> send_blocks ~content:"" ~blocks
-  in
   let deliver_notice notice =
-    match stream_transport, open_stream_ts () with
-    | Some transport, Some ts ->
-      let closing = task_chunks (Keeper_chat_slack_cards.fail_open !cards) in
+    mark_unsent (Keeper_chat_slack_cards.fail_open !cards);
+    match stream_transport, current_stream () with
+    | Some transport, Some (ts, card_ids) ->
       (match
-         transport.stop_stream ~ts ~chunks:(closing @ [ markdown_chunk notice ])
-           ~blocks:[] ~session_status:Session_active
+         finish_stream transport ~ts ~card_ids ~chunks:[ markdown_chunk notice ]
+           ~blocks:[]
        with
-       | Ok () ->
-         stopped_active ();
-         Ok ()
-       | Error error when applied_nothing error ->
-         stream_failed ~call:"chat.stopStream" error;
-         send_plain ~content:notice
-       | Error error -> Error (error_of_stream error))
+       | Ended_as_asked -> Ok ()
+       | Refused -> send_plain ~content:notice
+       | Failed error -> Error error)
     | None, _ | Some _, None -> send_plain ~content:notice
   in
   (* An interrupted turn -- the session's stop button, a dashboard stop, a
@@ -765,16 +912,20 @@ let adapter_loop_with_transport
      without a terminal event. Its open cards end as errors and its stream
      stops; Slack would otherwise show it streaming until its 10 minutes run
      out. Slack does not move a session out of [processing] by itself, so
-     the session is set [active] either way. *)
+     the session is set [active] either way. Nothing here waits out a rate
+     limit: each call ends within its request timeout. *)
   let close_interrupted () =
-    (match stream_transport, open_stream_ts () with
-     | Some transport, Some ts ->
+    (match stream_transport, current_stream () with
+     | Some transport, Some (ts, card_ids) ->
+       mark_unsent (Keeper_chat_slack_cards.fail_open !cards);
        (match
-          transport.stop_stream ~ts
-            ~chunks:(task_chunks (Keeper_chat_slack_cards.fail_open !cards))
+          transport.stop_stream ~wait:Slack_chat_stream.Return_at_once ~ts
+            ~chunks:(task_chunks (unsent_cards card_ids))
             ~blocks:[] ~session_status:Session_active
         with
-        | Ok () -> stopped_active ()
+        | Ok () ->
+          stream := Finished;
+          stopped_active ()
         | Error error -> stream_failed ~call:"chat.stopStream" error)
      | None, _ | Some _, None -> ());
     end_activity ()
@@ -786,7 +937,7 @@ let adapter_loop_with_transport
            reply to deliver, so the stream goes away, and the turn layer is
            waiting on this result. The settlement names the missing terminal
            whatever the cleanup returns; a failed cleanup is logged. *)
-        (match delete_open_stream () with
+        (match discard_streams () with
          | Ok () -> ()
          | Error error ->
            Log.Keeper.warn
@@ -842,8 +993,8 @@ let adapter_loop_with_transport
              | true, _ | false, [] ->
                (* The turn left no answer here: an external effect
                   delivered it, the Keeper chose silence, or the run ended
-                  without one. The stream and its cards go away. *)
-               delete_open_stream ())
+                  without one. The stream messages and their cards go away. *)
+               discard_streams ())
         in
         on_send_result result;
         end_activity ();
@@ -859,12 +1010,13 @@ let adapter_loop_with_transport
         end_activity ();
         Keeper_chat_events.reader_gone events
     | Run_started { run_id = _; thread_id = _ } ->
-        (match delete_open_stream () with
+        (match discard_streams () with
          | Ok () -> ()
          | Error error ->
            Log.Keeper.warn "keeper_chat_slack: stale stream cleanup failed: %s"
              (Format.asprintf "%a" pp_error error));
         stream := initial_stream;
+        unsent := [];
         settled_by_effect := false;
         update_activity Session_processing;
         (* A new run's work is its own. *)
@@ -1001,16 +1153,16 @@ let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient ~events ?base_url
       Some
         { start_stream =
             (fun ~chunks ->
-              Slack_chat_stream.start ~clock ~token ~channel_id:channel ~thread_ts
-                ~recipient ~chunks ())
+              Slack_chat_stream.start ~clock ~wait:Slack_chat_stream.Wait_once ~token
+                ~channel_id:channel ~thread_ts ~recipient ~chunks ())
         ; append_stream =
             (fun ~ts ~chunks ->
-              Slack_chat_stream.append ~clock ~token ~channel_id:channel ~ts
-                ~chunks ())
+              Slack_chat_stream.append ~clock ~wait:Slack_chat_stream.Wait_once
+                ~token ~channel_id:channel ~ts ~chunks ())
         ; stop_stream =
-            (fun ~ts ~chunks ~blocks ~session_status ->
-              Slack_chat_stream.stop ~clock ~token ~channel_id:channel ~ts ~chunks
-                ~blocks:(limit_blocks_for_slack blocks) ~session_status ())
+            (fun ~wait ~ts ~chunks ~blocks ~session_status ->
+              Slack_chat_stream.stop ~clock ~wait ~token ~channel_id:channel ~ts
+                ~chunks ~blocks:(limit_blocks_for_slack blocks) ~session_status ())
         ; delete_stream =
             (fun ~ts -> delete_message ~clock ~token ~channel ~message_id:ts ())
         }
@@ -1037,6 +1189,7 @@ module For_testing = struct
         chunks:Slack_chat_stream.chunk list ->
         (unit, Slack_chat_stream.error) result
     ; stop_stream :
+        wait:Slack_chat_stream.rate_limit_wait ->
         ts:string ->
         chunks:Slack_chat_stream.chunk list ->
         blocks:Yojson.Safe.t list ->

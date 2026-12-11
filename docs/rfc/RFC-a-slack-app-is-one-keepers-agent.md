@@ -136,7 +136,7 @@ related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting
 | 런타임 시도가 다시 시작됨 | 앞 시도의 열린 카드를 `error` 로 닫는다 |
 | 도구 호출로 이어진 글 | 보내지 않는다 |
 | `Reply_details.reply` | `stopStream` 의 `chunks` 에 `{type: "markdown_text", text}` 로 넣는다. 카드를 `chunks` 로 연 스트림이라 `markdown_text` 인자는 `streaming_mode_mismatch` 로 거절된다(실측). 세션은 `active` 가 된다 |
-| 답 없이 끝남, 도구가 답을 이미 보냄 | 스트림을 열었으면 `chat.delete` 로 지운다. 세션을 `active` 로 둔다 |
+| 답 없이 끝남, 도구가 답을 이미 보냄 | 스트림을 열었으면 `chat.stopStream` 으로 멈춘 뒤 `chat.delete` 로 지운다. 스트리밍 중인 메시지는 지워지지 않는다(§6). 세션을 `active` 로 둔다 |
 
 - 스트림은 덧붙이기만 된다. 한번 보낸 글은 뺄 수 없다. 그래서 provider 응답의 글은 그 응답이 도구 호출 없이 끝났을 때만 보낸다.
 - RFC a-connector-reply-is-the-turns-answer 는 「글이 차오르는 화면은 유지한다」고 정했다. Slack 에서는 작업 카드가 이 자리를 맡는다. Discord 는 그대로다.
@@ -156,7 +156,8 @@ related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting
 - 「거절」은 Slack 이 아무것도 적용하지 않았다고 답한 경우다(`ok: false` 의 오류 코드, 요청 제한). 서버 오류(`internal_error` 등)와 전송 실패는 일부가 적용됐을 수 있어서 다시 보내지 않고 실패로 남긴다. 같은 답이 두 번 보이지 않게 하려는 것이다.
 - 마지막 `stopStream` 이 거절되면 카드만 실은 `stopStream` 으로 스트림을 한 번 더 닫는다. 그대로 두면 Slack 이 끝낼 때까지 스트리밍 중으로 보인다.
 - 덧붙이기가 실패한 카드는 그 메시지의 마지막 호출에 다시 싣는다. 사용자가 멈춘 스트림에는 싣지 않는다(§3.3).
-- 답 없이 끝난 턴은 자기가 만든 스트림 메시지를 모두 지운다. 50개나 10분으로 넘긴 앞 메시지도 지운다.
+- 답 없이 끝난 턴은 자기가 만든 스트림 메시지를 모두 지운다. 50개나 10분으로 넘긴 앞 메시지도 지운다. 지금 쓰는 스트림은 먼저 `chat.stopStream` 으로 멈춘다. 앞 메시지는 넘길 때 이미 멈췄다.
+- 턴이 끝날 때 `in_progress` 로 남은 카드는 Slack 이 `error`(⚠)로 바꾼다. 승인을 기다리며 끝난 턴(`Awaiting_gate_approval`)의 그 호출 카드가 이렇게 보인다. masc 는 따로 닫지 않는다.
 - 한 메시지에 카드가 50개를 넘으면 그 메시지를 `session_status = processing` 으로 멈추고 새 스트림을 연다. 새 스트림은 열린 카드를 이어 받는다. 50 은 Slack 의 한도라서 상수로 둔다.
 - 도구 없이 답만 하는 턴은 답으로 스트림을 열고 바로 멈춘다. 끝날 때까지 세션의 「처리 중」 표시만 보인다.
 
@@ -235,6 +236,8 @@ PR 하나는 출력 20k 토큰 안이다. native stack 으로 쌓는다.
 | 화면 정보 필드 | 재지 못했다. Messages 탭과 채널 옆 패널 모두에서 `app_context_changed` 가 오지 않았다 |
 | `action_token` | 검색 scope 가 없는 앱에는 없었다 |
 | 10분이 지난 스트림 | 재지 않았다. 문서대로 `message_not_in_streaming_state` 로 본다 |
+| 스트리밍 중인 메시지를 `chat.delete` 로 지우면 | `cant_delete_message` 다. `chat.stopStream` 바로 뒤에 지우면 지워진다(2회 모두, 멈춤과 지움 사이 대기 없음) |
+| `in_progress` 카드를 남긴 채 `chat.stopStream` 하면 | 그 카드가 `error` 가 된다. 화면에 ⚠ 로 보이고, 메시지 블록의 `task_card.status` 도 `error` 다 |
 | Socket Mode 를 다시 연결하는 동안 보낸 이벤트 | 1~6분 늦게 왔다. DM 두 통이 다시 붙은 뒤에 왔다 |
 
 ## 7. 운영자가 할 일

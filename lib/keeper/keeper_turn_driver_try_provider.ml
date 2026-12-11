@@ -891,8 +891,15 @@ let finished_turn_atoms ~atom_count = function
   | Keeper_carried_front.Turn_boundary_unknown _ -> 0
 ;;
 
+type plan_cost =
+  { plan_ms : float
+  ; aged_messages : int
+  ; aged_before_first_atom : int
+  }
+
 type composed =
   { planned : Keeper_model_input_demotion.plan_result
+  ; plan_cost : plan_cost
   ; projection : Runtime_model_input_tail_window.projection
   ; transmitted_bytes : int
   ; history_atom_count : int
@@ -2039,6 +2046,7 @@ let compose_carried_model_input_internal
      unchanged (RFC-0363 §3.4.1), but for the results and arguments of turns
      that ended when the caller asks for them as markers: they change on the
      first request after their turn ended ([finished_boundary]). *)
+  let plan_started = Mtime_clock.now () in
   let planned, demote_before =
     match in_turn_demotion with
     | Demote_closed_current_turn_tools { refused_atom_count }
@@ -2094,6 +2102,24 @@ let compose_carried_model_input_internal
              ~demote_before:refused_atom_count messages
          , applied_demote_before ~base_path ~demote_before:refused_atom_count ))
   in
+  (* What the plan cost and how much of it fell on atoms the request leaves
+     out (RFC keeper-checkpoint-cost-follows-what-a-turn-touches, S3c2d): the
+     plan walks every message below [demote_before], and only those at or past
+     [first_atom] are sent. *)
+  let plan_cost =
+    let plan_ms = Mtime.Span.to_float_ns (Mtime.span plan_started (Mtime_clock.now ())) /. 1_000_000. in
+    let below bound =
+      Array.fold_left
+        (fun count -> function
+           | Runtime_model_input_tail_window.Atom atom when atom < bound -> count + 1
+           | Runtime_model_input_tail_window.Atom _ | Runtime_model_input_tail_window.Pinned -> count)
+        0 source_labels
+    in
+    { plan_ms
+    ; aged_messages = below demote_before
+    ; aged_before_first_atom = below (Int.min demote_before first_atom)
+    }
+  in
   (* A response-observed persisted seed is evidence for the range it names.
      Composition consumes that evidence; it does not reinterpret the prior
      outcome as a size refusal. A size refusal of this range is answered
@@ -2119,6 +2145,7 @@ let compose_carried_model_input_internal
     | projection, None -> projection, transmitted_bytes
   in
   { planned
+  ; plan_cost
   ; projection
   ; transmitted_bytes
   ; history_atom_count
@@ -3009,6 +3036,13 @@ let bounded_model_input_projection
       Log.Keeper.info ~keeper_name:ctx.keeper_name
         "model input kept tool argument prefix to preserve signed reasoning replay");
     let composed = view.composed in
+    Log.Keeper.info ~keeper_name:ctx.keeper_name
+      "model_input_plan duration_ms=%.3f aged_messages=%d aged_before_first_atom=%d pending=%d history_atoms=%d first_atom=%d"
+      composed.plan_cost.plan_ms composed.plan_cost.aged_messages
+      composed.plan_cost.aged_before_first_atom
+      (List.length composed.planned.Keeper_model_input_demotion.pending)
+      composed.history_atom_count
+      composed.projection.Runtime_model_input_tail_window.dropped_atoms;
     Keeper_carried_front.warn_if_origin_is_unknown_start
       ~keeper_name:ctx.keeper_name composed.origin;
     let history_atom_count = composed.history_atom_count in

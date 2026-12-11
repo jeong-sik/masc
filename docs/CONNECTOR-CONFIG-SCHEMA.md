@@ -320,7 +320,19 @@ Slack-specific setup:
 1. https://api.slack.com/apps → Create New App → From scratch.
 2. **Socket Mode** → enable → generate App-Level Token with `connections:write` → `xapp-…`.
 3. **OAuth & Permissions** → Bot Token Scopes: `chat:write`, `app_mentions:read`, `im:history`, `im:read`, `reactions:write` → install → `xoxb-…`. `reactions:write` lets `keeper_surface_react` call `reactions.add`; an app installed without it answers `missing_scope` until it is reinstalled.
-4. **Event Subscriptions** → enable → subscribe bot events: `app_mention`, `message.im`.
+4. **Event Subscriptions** → enable → subscribe bot events: `app_mention`, `message.im`, `agent_session_stopped`.
+
+A Slack turn marks its reply's agent session `processing` with
+`agents.sessions.setStatus` (scope `chat:write`) when it starts and `active`
+when it ends. The session exists only for an app with `features.agent_view`
+in its manifest. Slack shows a stop button while the session is
+`processing`; pressing it sends `agent_session_stopped`
+(`lib/server/server_slack_session_stop.ml`). The gateway finds the
+Keeper the way it finds a message's (the channel row, else the workspace's
+direct-messages row), interrupts that Keeper's running work for the thread and
+cancels its queued work for the thread. Only work whose Slack message was
+posted before the stop's `event_ts` stops, so a stop Slack delivers late does
+not reach a message posted after it. The Keeper itself is not paused.
 
 ### Telegram (native long polling)
 

@@ -730,6 +730,49 @@ let test_the_apps_own_dm_reply_starts_nothing () =
        (wire_message ~bot_id:"B1" ~channel_type:"im" ~user:"UBOT"
           ~text:"답장이에요" ()))
 
+(* RFC a-slack-app-is-one-keepers-agent §3.3: the stop button reaches the host
+   under every policy, naming its thread, when it was pressed and the
+   workspace the wrapper names. The wire shape is the one the test app
+   received (§6). *)
+let wire_stop =
+  `Assoc
+    [ ("type", `String "events_api")
+    ; ("envelope_id", `String "ESTOP")
+    ; ( "payload"
+      , `Assoc
+          [ ("type", `String "event_callback")
+          ; ("team_id", `String "T1")
+          ; ( "event"
+            , `Assoc
+                [ ("type", `String "agent_session_stopped")
+                ; ("channel", `String "D1")
+                ; ("user", `String "U9")
+                ; ("thread_ts", `String "1700000000.000700")
+                ; ("streaming_message_ts", `List [])
+                ; ("event_ts", `String "1700000010.000100")
+                ] )
+          ] )
+    ]
+
+let test_the_stop_button_reaches_the_host () =
+  (match S.parse_envelope ~bot_user_id:None wire_stop with
+   | Ok
+       { S.event =
+           Some (S.Agent_session_stopped { channel_id; thread_ts; event_ts; team_id })
+       ; _ } ->
+     check string "the session's channel" "D1" channel_id;
+     check string "the session's thread" "1700000000.000700" thread_ts;
+     check string "when it was pressed" "1700000010.000100" event_ts;
+     check (option string) "the wrapper's workspace" (Some "T1") team_id
+   | Ok _ -> fail "a stop decodes as a stop"
+   | Error e -> failf "stop parse error: %s" e);
+  List.iter
+    (fun policy ->
+      check (list string)
+        ("a stop reaches the host under " ^ S.trigger_policy_to_string policy)
+        [ "emit_event" ] (step_wire ~policy wire_stop))
+    [ S.Mention_only; S.User_only "UOWNER" ]
+
 let test_a_group_dm_still_needs_a_mention () =
   check (list string) "a group DM is answered like a channel" [ "emit_ambient" ]
     (step_wire ~policy:S.Mention_only
@@ -810,6 +853,8 @@ let () =
             test_a_group_dm_still_needs_a_mention
         ; test_case "an unknown channel_type is not a DM" `Quick
             test_an_unknown_channel_type_is_not_a_dm
+        ; test_case "the stop button reaches the host" `Quick
+            test_the_stop_button_reaches_the_host
         ]
     ; "reconnect"
       , [ test_case "disconnect envelope reconnects" `Quick

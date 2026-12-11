@@ -544,6 +544,9 @@ let accept_event ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id
     Slack_observability.record_gateway_event ~route:Slack_observability.Ambient
       Slack_observability.Reaction_added;
     None
+  | Gw.Agent_session_stopped _ ->
+    (* [submit_event] stops the session itself; a stop starts no turn. *)
+    None
   | Gw.Ignored_event _ ->
     Slack_observability.record_gateway_event ~route:Slack_observability.Control
       Slack_observability.Ignored;
@@ -568,7 +571,8 @@ let resolve_event_identity ?user_directory (ev : Gw.slack_event) =
          | None -> Slack_user_directory.display_label directory ~user_id
        in
        Gw.Message_create { message with user_name }
-     | Gw.App_mention _ | Gw.Reaction_added _ | Gw.Ignored_event _ -> ev)
+     | Gw.App_mention _ | Gw.Reaction_added _ | Gw.Agent_session_stopped _
+     | Gw.Ignored_event _ -> ev)
 
 (* Mention rendering (issues #28376, #28401): [<@U…>] escapes become [@label]
    before the text reaches keeper prompts and durable transcripts. It waits
@@ -598,7 +602,7 @@ let rewrite_event_mentions ?user_directory ?bot_user_id ~keeper_name
     Gw.Message_create { message with text = rewrite text }
   | Gw.App_mention ({ text; _ } as mention) ->
     Gw.App_mention { mention with text = rewrite text }
-  | Gw.Reaction_added _ | Gw.Ignored_event _ -> ev
+  | Gw.Reaction_added _ | Gw.Agent_session_stopped _ | Gw.Ignored_event _ -> ev
 
 (* What the directory found, written down, and what it did not find, read back.
 
@@ -626,7 +630,8 @@ let remember_resolved_names ~base_dir (ev : Gw.slack_event) =
        with
        | None -> ev
        | Some name -> Gw.Message_create { message with user_name = Some name }))
-  | Gw.App_mention _ | Gw.Reaction_added _ | Gw.Ignored_event _ -> ev
+  | Gw.App_mention _ | Gw.Reaction_added _ | Gw.Agent_session_stopped _
+  | Gw.Ignored_event _ -> ev
 
 let accepted_receipt (accepted : accepted_inbound) =
   let* _ = accepted.attention_event_id |> Result.map_error (fun detail -> Gw.Retryable_refusal detail) in
@@ -655,6 +660,35 @@ let accepted_receipt (accepted : accepted_inbound) =
       | Gate_protocol.Done | Gate_protocol.Failed | Gate_protocol.Cancelled -> Ok Gw.Durable_accepted
       | Gate_protocol.Acceptance_uncertain | Gate_protocol.Lost ->
         ingress_refusal "connector operation acceptance is unconfirmed"
+
+(* A person pressed the stop button of an agent session (RFC
+   a-slack-app-is-one-keepers-agent §3.3). The session's Keeper is found as a
+   message's would be, by the channel's row, else by the direct-messages row
+   of the workspace the wrapper names. The stop itself reaches only that
+   Keeper's work whose source answers this thread. A store that cannot answer
+   withholds the ACK so Slack sends the stop again. *)
+let stop_agent_session ~base_dir ~channel_id ~thread_ts ~pressed_at ~event_team_id =
+  match State.resolve_session_keeper_result ~channel_id ~team_id:event_team_id with
+  | Error reason ->
+    let detail = Channel_gate_binding_store.binding_store_error_to_string reason in
+    Log.Server.error "Slack session stop binding unavailable channel=%s thread=%s: %s"
+      channel_id thread_ts detail;
+    ingress_refusal detail
+  | Ok None -> Ok (Gw.Intentionally_ignored Gw.Unbound_channel)
+  | Ok (Some resolution) ->
+    (match
+       Server_slack_session_stop.stop ~base_path:base_dir
+         ~keeper_name:resolution.State.keeper_name ~channel_id ~thread_ts ~pressed_at
+     with
+     | Error detail ->
+       Log.Server.error "Slack session stop failed keeper=%s channel=%s thread=%s: %s"
+         resolution.State.keeper_name channel_id thread_ts detail;
+       ingress_refusal detail
+     | Ok { Server_slack_session_stop.interrupted; cancelled } ->
+       Log.Server.info
+         "Slack session stopped keeper=%s channel=%s thread=%s interrupted=%b cancelled=%d"
+         resolution.State.keeper_name channel_id thread_ts interrupted cancelled;
+       Ok Gw.Durable_accepted)
 
 let submit_event ?deliver ?team_id ?user_directory ?bot_user_id ingress
     ~dispatch_for_delivery ~clock ~base_dir (ev : Gw.slack_event) =
@@ -695,7 +729,8 @@ let submit_event ?deliver ?team_id ?user_directory ?bot_user_id ingress
                  finish_ambient_original ~base_dir ~keeper_name:accepted.keeper_name
                    ~matched:accepted.matched ~team_id
                    ~channel_id ~thread_ts ~ts:event_id ~user_id original
-               | Gw.Reaction_added _ | Gw.Ignored_event _ -> ingress_refusal "expected original Slack message")
+               | Gw.Reaction_added _ | Gw.Agent_session_stopped _ | Gw.Ignored_event _ ->
+                 ingress_refusal "expected original Slack message")
         in
         (match receipt with
          | Gw.Intentionally_ignored _ -> ()
@@ -730,6 +765,9 @@ let submit_event ?deliver ?team_id ?user_directory ?bot_user_id ingress
     (* Slack sends app_mention only from conversations the app was invited
        to; a direct message arrives as message.im instead. *)
     submit ~channel_id ~conversation:None ~event_team_id:None ~event_id:ts
+  | Gw.Agent_session_stopped { channel_id; thread_ts; event_ts; team_id = event_team_id } ->
+    stop_agent_session ~base_dir ~channel_id ~thread_ts ~pressed_at:event_ts
+      ~event_team_id
   | Gw.Reaction_added _ | Gw.Ignored_event _ ->
     ignore (accept_event ~resolved_binding:None ~dispatch_for_delivery ~base_dir ~team_id ev);
     Ok (Gw.Intentionally_ignored Gw.Observational_event)
@@ -791,6 +829,9 @@ let on_ambient ~recover_triggered ?team_id ?user_directory ?bot_user_id ~base_di
       ~conversation ~event_team_id ()
   | Gw.Message_create {bot_id=Some _;_} | Gw.App_mention _ ->
     Ok (Gw.Intentionally_ignored Gw.Bot_echo)
+  | Gw.Agent_session_stopped _ ->
+    (* Unreachable: the FSM emits a stop on the triggered lane only. *)
+    Ok (Gw.Intentionally_ignored Gw.Observational_event)
   | Gw.Reaction_added _ ->
     Slack_observability.record_gateway_event ~route:Slack_observability.Ambient
       Slack_observability.Reaction_added;

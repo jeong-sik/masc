@@ -114,6 +114,21 @@ type slack_event =
       ; user_id : string
       ; reaction : string
       }
+  | Agent_session_stopped of
+      { channel_id : string
+      ; thread_ts : string
+          (** The session's thread: the message the turn answers. *)
+      ; event_ts : string
+          (** When the button was pressed, on Slack's clock. A stop that
+              arrives late still reaches only messages posted before it. *)
+      ; team_id : string option
+          (** The workspace the Events API wrapper names ([payload.team_id]). *)
+      }
+      (** A person pressed the stop button of an agent session
+          ([agent_session_stopped]). The button shows only while the session
+          is [processing]. Slack keeps accepting writes to the stopped thread,
+          so stopping the turn is the host's work (RFC
+          a-slack-app-is-one-keepers-agent §3.3). *)
   | Ignored_event of string  (** Known event type we deliberately don't surface. *)
 
 (** An envelope after JSON parse. [envelope_id] is present on every envelope that

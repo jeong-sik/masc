@@ -6,11 +6,15 @@
     under it ({!Keeper_chat_reply_draft}); when that response turns into a
     tool call its text leaves the draft. When the run finishes the draft
     becomes the answer Reply_details names, with rich Block Kit blocks, or is
-    deleted when the turn left nothing here. When the reply belongs to a
-    thread, the production adapter projects active work through Slack's
-    native assistant thread status.
+    deleted when the turn left nothing here. The production adapter marks
+    the reply's agent session [processing] while the run is live and
+    [active] when it ends ([agents.sessions.setStatus]); the stop button
+    Slack shows meanwhile reaches the turn through the gateway.
 
     @since 2.145.0 *)
+
+(** The two agent-session states a turn sets. *)
+type session_status = Session_processing | Session_active
 
 type error =
   | Network of string
@@ -71,8 +75,8 @@ val adapter_loop :
     go out on their own when the turn has no answer, unless an external
     effect settled the turn. A status outcome is a block in place of the
     text, under the tool trail. [Tool_call_start], [Tool_call_args], [Tool_call_args_snapshot],
-    and [Tool_call_end] create no message of their own: they show as native
-    activity while the run is open, and {!Keeper_chat_tool_trail} collects them
+    and [Tool_call_end] create no message of their own:
+    {!Keeper_chat_tool_trail} collects them
     into one fenced block appended to the terminal reply, so the delivered
     message names the work the turn did. That block carries each call's name and
     the one argument it acted on -- a path, a command, a search pattern -- which
@@ -139,10 +143,6 @@ module For_testing : sig
   (** Pure chat.postMessage JSON builder used to prove deferred replies retain
       the originating Slack thread. *)
 
-  val build_thread_status_body :
-    channel:string -> thread_ts:string -> status:string -> string
-  (** Pure [assistant.threads.setStatus] JSON builder. *)
-
   type streaming_transport =
     { post_stream : content:string -> (string, error) result
     ; edit_stream : message_id:string -> content:string -> (unit, error) result
@@ -161,7 +161,7 @@ module For_testing : sig
     ?sleep:(float -> unit) ->
     send_plain:(content:string -> (unit, error) result) ->
     send_blocks:(content:string -> blocks:Yojson.Safe.t list -> (unit, error) result) ->
-    ?set_activity_status:(status:string -> (unit, error) result) ->
+    ?set_activity_status:(status:session_status -> (unit, error) result) ->
     ?base_url:string ->
     ?on_send_result:((unit, error) result -> unit) ->
     unit ->

@@ -724,7 +724,8 @@ let test_transport_refusal_and_exception_withhold_ack () =
     incr attempts;
     (match event with
      | Gw.Message_create {ts;_} -> check string "original source on retry" "1710000001.000001" ts
-     | Gw.App_mention _ | Gw.Reaction_added _ | Gw.Ignored_event _ -> fail "changed original event");
+     | Gw.App_mention _ | Gw.Reaction_added _ | Gw.Agent_session_stopped _
+     | Gw.Ignored_event _ -> fail "changed original event");
     if !attempts=1 then Error (Gw.Retryable_refusal "host storage refused")
     else Ok Gw.Durable_accepted
   in
@@ -1175,6 +1176,129 @@ let test_a_dm_rows_turn_posts_back_into_its_dm () =
   check bool "once the row is gone the DM is closed" true
     (Result.is_error (post_target ~keeper_name:"sol" dm_turn))
 
+(* RFC a-slack-app-is-one-keepers-agent §3.3: the stop button of an agent
+   session stops that thread's work and nothing else. Driven through
+   [submit_event] with the event Slack sends, against real Owners whose
+   queues hold the work: [sol] answers the workspace's DMs, [luna] the
+   channel C123. Nothing runs ([operation_runner:None]), so the work stays
+   queued and the stop cancels it. *)
+let with_slack_owners f =
+  with_temp_base @@ fun () ->
+  with_env "SLACK_BOT_TOKEN" "" @@ fun () ->
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Fun.protect ~finally:Fs_compat.clear_fs @@ fun () ->
+  Eio.Switch.run @@ fun sw ->
+  let requested = Env_config_core.base_path () in
+  Fs_compat.mkdir_p requested;
+  Eio.Switch.on_release sw (fun () -> rm_rf requested);
+  (* [default_config] moves the base-path variable to the resolved path, so
+     the bindings are written after it, where the gateway reads them. *)
+  let config = Workspace_core.default_config requested in
+  ignore (Workspace_core.init config ~agent_name:(Some "test"));
+  (match Keeper_owner_registry.install_from_store ~sw ~operation_runner:None config with
+   | Ok _ -> ()
+   | Error error -> fail (Keeper_owner_registry.install_error_to_string error));
+  let base = config.Workspace_utils_backend_setup.base_path in
+  List.iter
+    (fun keeper_name ->
+       match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String keeper_name ]) with
+       | Error detail -> fail detail
+       | Ok meta ->
+         Keeper_owner_registry.create_meta ~base_path:base meta
+         |> Result.map_error Keeper_owner_registry.command_error_to_string
+         |> expect_value |> ignore)
+    [ "sol"; "luna" ];
+  State.bind ~channel_id:"C123" ~keeper_name:"luna" ~actor_name:"test"
+  |> expect_value |> ignore;
+  bind_direct_messages ~team_id:"T123" ~keeper_name:"sol";
+  f env sw base
+
+(* The continuation and the surface name the same channel and thread: the
+   payload refuses a Slack operation whose two differ. *)
+let queue_slack_work base ~keeper_name ~id ~channel_id ~thread_ts ~continuation
+    ~posted_at =
+  let source =
+    Keeper_chat_operation_payload.source_to_json ~submitted_by:"slack-user"
+      ~thread_id:("keeper:" ^ keeper_name) ~continuation_channel:continuation
+      ~surface:(Surface_ref.Slack
+                  { team_id = Some "T123"; channel_id; channel_name = None
+                  ; thread_ts = Some thread_ts })
+      ~channel:"slack" ~channel_user_id:"U123" ~channel_user_name:"operator"
+      ~channel_workspace_id:"T123" ~conversation_id:None
+      ~external_message_id:(Some posted_at) ~workspace_id:(Some "T123")
+      ~extra_mentions:[] ~sender_keeper:None
+      ~user_row_origin:Keeper_chat_store.Needs_append
+    |> expect_value
+  in
+  let input =
+    Keeper_chat_operation_payload.input_to_json ~message:"오늘 일정 알려줘"
+      ~user_blocks:[] ~turn_instructions:None ~surface_context:None ~attachments:[]
+  in
+  let operation_id = Keeper_chat_operation.Operation_id.of_string id |> expect_value in
+  Keeper_owner_registry.submit_operation ~base_path:base ~keeper_name ~operation_id
+    ~source ~input
+  |> Result.map_error Keeper_owner_registry.command_error_to_string
+  |> expect_value |> ignore
+
+let queued_ids base ~keeper_name =
+  Keeper_owner_registry.list_queued_operations ~base_path:base ~keeper_name
+    ~after_sequence:None ~limit:10
+  |> Result.map_error Keeper_owner_registry.command_error_to_string
+  |> expect_value
+  |> List.map (fun (operation : Keeper_chat_operation.t) ->
+       Keeper_chat_operation.Operation_id.to_string operation.operation_id)
+
+let test_the_stop_button_stops_only_its_threads_work () =
+  with_slack_owners @@ fun env sw base ->
+  let dm_thread = "1765400000.000100" and pressed = "1765400010.000000" in
+  let queue_dm ~id ~thread_ts ~posted_at =
+    queue_slack_work base ~keeper_name:"sol" ~id ~channel_id:"D777" ~thread_ts
+      ~continuation:
+        (Keeper_continuation_channel.slack_direct_message ~direct_messages_team_id:"T123"
+           ~team_id:(Some "T123") ~channel_id:"D777" ~thread_ts:(Some thread_ts)
+           ~user_id:"U123"
+         |> expect_value)
+      ~posted_at
+  in
+  queue_dm ~id:"kmsg-asked-before-stop" ~thread_ts:dm_thread ~posted_at:dm_thread;
+  queue_dm ~id:"kmsg-another-thread" ~thread_ts:"1765400000.000200"
+    ~posted_at:"1765400000.000200";
+  (* Posted in the same thread after the button was pressed: a stop Slack
+     delivers late must not reach it. *)
+  queue_dm ~id:"kmsg-asked-after-stop" ~thread_ts:dm_thread
+    ~posted_at:"1765400020.000000";
+  let channel_thread = "1765400000.000300" in
+  queue_slack_work base ~keeper_name:"luna" ~id:"kmsg-channel-thread"
+    ~channel_id:"C123" ~thread_ts:channel_thread
+    ~continuation:
+      (Keeper_continuation_channel.slack ~team_id:(Some "T123") ~channel_id:"C123"
+         ~thread_ts:(Some channel_thread) ~user_id:"U123"
+       |> expect_value)
+    ~posted_at:channel_thread;
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let stop ~channel_id ~thread_ts ~team_id =
+    G.For_testing.submit_event ~deliver:(fun () -> fail "a stop delivers nothing")
+      ingress
+      ~dispatch_for_delivery:(fun _ -> fun ~channel:_ ~channel_user_id:_
+        ~channel_user_name:_ ~channel_workspace_id:_ ~keeper_name:_
+        ~idempotency_key:_ ~metadata:_ ~content:_ -> fail "a stop starts no turn")
+      ~clock:(Eio.Stdenv.clock env) ~base_dir:base
+      (Gw.Agent_session_stopped { channel_id; thread_ts; event_ts = pressed; team_id })
+  in
+  expect_ingress (stop ~channel_id:"D777" ~thread_ts:dm_thread ~team_id:(Some "T123"));
+  check (list string) "the DM thread's earlier work is cancelled; the rest stays"
+    [ "kmsg-another-thread"; "kmsg-asked-after-stop" ]
+    (queued_ids base ~keeper_name:"sol");
+  check (list string) "the channel Keeper's work is untouched"
+    [ "kmsg-channel-thread" ] (queued_ids base ~keeper_name:"luna");
+  expect_ingress (stop ~channel_id:"C123" ~thread_ts:channel_thread ~team_id:(Some "T123"));
+  check (list string) "a channel thread stops through its channel row" []
+    (queued_ids base ~keeper_name:"luna");
+  (match stop ~channel_id:"C999" ~thread_ts:channel_thread ~team_id:None with
+   | Ok (Gw.Intentionally_ignored Gw.Unbound_channel) -> ()
+   | Ok _ | Error _ -> fail "a stop in an unbound channel is acknowledged and ignored")
+
 let () =
   run "server_slack_trigger_policy"
     [ ( "resolved_trigger_policy (env > TOML > default)"
@@ -1239,6 +1363,8 @@ let () =
             test_a_recovered_direct_message_stays_a_direct_message
         ; test_case "a DM row's turn posts back into its DM" `Quick
             test_a_dm_rows_turn_posts_back_into_its_dm
+        ; test_case "the stop button stops only its thread's work" `Quick
+            test_the_stop_button_stops_only_its_threads_work
         ] )
     ; ( "params_plane"
       , [ test_case "start without transport publishes configuration and keeps overrides" `Quick

@@ -14,6 +14,7 @@ import unittest
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "scripts/install-local-build.sh"
 BROWSER_ADDON_PROGRAMS = ("masc_native_addon_launcher", "masc_browser_addon_worker")
+MACHINE_WORKERS = ("masc_dos_addon_worker", "masc_msx_addon_worker")
 
 
 def executable(path, text):
@@ -227,6 +228,101 @@ class LocalBuildInstall(unittest.TestCase):
             self.assertEqual(record.read_text().splitlines(), [
                 "build", "--root", str(checkout), "./bin/main_eio.exe", "./bin/masc_tui.exe",
                 "./bin/deployment_preflight_helper.exe", "./bin/masc_exec_ssh_bootstrap.exe"])
+
+    # A machine whose package runs as a host process uses its worker from the
+    # build of the server that reads its screens.
+    # Release artifacts keep the default target list.
+    def test_machine_workers_are_built_and_installed_only_on_request(self):
+        default = subprocess.run(
+            ["bash", str(SCRIPT), "--print-build-targets"],
+            env=unnamed_env(Path(tempfile.gettempdir())), capture_output=True, text=True)
+        asked = subprocess.run(
+            ["bash", str(SCRIPT), "--print-build-targets", "--machine-workers"],
+            env=unnamed_env(Path(tempfile.gettempdir())), capture_output=True, text=True)
+        self.assertEqual(default.returncode, 0, default.stderr)
+        self.assertEqual(asked.returncode, 0, asked.stderr)
+        for program in MACHINE_WORKERS:
+            self.assertNotIn(f"./bin/{program}.exe", default.stdout.split())
+        self.assertEqual(asked.stdout.split(),
+                         default.stdout.split() + [f"./bin/{program}.exe" for program in MACHINE_WORKERS])
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            build = root / "build"
+            build.mkdir()
+            binaries(build)
+            for program in MACHINE_WORKERS:
+                executable(build / f"{program}.exe", program)
+            fake_masc(build / "main_eio.exe")
+            preflight_helper(build)
+            prefix = root / "prefix"
+            result = subprocess.run(
+                ["bash", str(SCRIPT), "--skip-build", "--build-dir", str(build),
+                 "--prefix", str(prefix), "--machine-workers",
+                 "--base-path", str(workspace(root))],
+                env=unnamed_env(root), capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("installed masc-dos-addon-worker, masc-msx-addon-worker into", result.stdout)
+            for program in MACHINE_WORKERS:
+                installed = prefix / program.replace("_", "-")
+                self.assertEqual(installed.read_bytes(), (build / f"{program}.exe").read_bytes())
+                self.assertTrue(os.access(installed, os.X_OK))
+
+    # A worker in the build directory is not installed unless asked for, and a
+    # worker an earlier install left beside the prefix is named.
+    def test_machine_workers_stay_out_of_a_default_install_and_a_left_one_is_named(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            build = root / "build"
+            build.mkdir()
+            binaries(build)
+            for program in MACHINE_WORKERS:
+                executable(build / f"{program}.exe", program)
+            fake_masc(build / "main_eio.exe")
+            preflight_helper(build)
+            prefix = root / "prefix"
+            prefix.mkdir()
+            left = prefix / "masc-dos-addon-worker"
+            executable(left, "from an earlier install")
+            result = subprocess.run(
+                ["bash", str(SCRIPT), "--skip-build", "--build-dir", str(build),
+                 "--prefix", str(prefix), "--base-path", str(workspace(root))],
+                env=unnamed_env(root), capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse((prefix / "masc-msx-addon-worker").exists())
+            self.assertIn("from an earlier install", left.read_text())
+            self.assertIn(f"WARN {left} is from an earlier install", result.stderr)
+            self.assertNotIn("masc-msx-addon-worker is from", result.stderr)
+
+    def test_machine_workers_need_the_native_addon_launcher(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            result = subprocess.run(
+                ["bash", str(SCRIPT), "--machine-workers", "--no-browser-addon",
+                 "--print-build-targets"],
+                env=unnamed_env(root), capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("masc-native-addon-launcher", result.stderr)
+
+    def test_a_missing_machine_worker_installs_nothing(self):
+        for program in MACHINE_WORKERS:
+            with self.subTest(program=program), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                build = root / "build"
+                build.mkdir()
+                binaries(build)
+                for worker in MACHINE_WORKERS:
+                    executable(build / f"{worker}.exe", worker)
+                preflight_helper(build)
+                (build / f"{program}.exe").unlink()
+                prefix = root / "prefix"
+                result = subprocess.run(
+                    ["bash", str(SCRIPT), "--skip-build", "--build-dir", str(build),
+                     "--prefix", str(prefix), "--machine-workers",
+                     "--base-path", str(workspace(root))],
+                    env=unnamed_env(root), capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"{program}.exe", result.stderr)
+                self.assertFalse(prefix.exists())
 
     def test_missing_ssh_bootstrap_installs_nothing(self):
         with tempfile.TemporaryDirectory() as temporary:

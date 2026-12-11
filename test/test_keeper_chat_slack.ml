@@ -1080,16 +1080,16 @@ let test_a_quarantined_call_ends_its_card_as_error () =
   check (list string) "the card fails"
     [ "start: card tool-0-1 Read in_progress"
     ; "append s1: card tool-0-1 Read error"
+    ; "send: Keeper stream protocol: "
+      ^ Masc.Keeper_chat_events.stream_protocol_error_summary quarantined
     ; "stop s1 active: text Done."
     ]
-    (List.filter
-       (fun call -> not (String.starts_with ~prefix:"send: Keeper stream protocol" call))
-       (stream_calls_of_run
-          [ tool_started 0 "Read"
-          ; Masc.Keeper_chat_events.Agent_core_stream_protocol_error quarantined
-          ; reply_details "Done."
-          ; run_finished
-          ]))
+    (stream_calls_of_run
+       [ tool_started 0 "Read"
+       ; Masc.Keeper_chat_events.Agent_core_stream_protocol_error quarantined
+       ; reply_details "Done."
+       ; run_finished
+       ])
 
 (* Slack keeps 50 cards on a message and drops the rest. *)
 let test_past_fifty_cards_a_new_message_takes_the_open_card () =

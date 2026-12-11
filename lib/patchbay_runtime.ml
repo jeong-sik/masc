@@ -298,17 +298,17 @@ let load_group_table ~config_root =
   in
   (tbl, valid_ids)
 
-let load_rosters ~base_path ~config_root : Patchbay_engine.group_roster list =
+let load_roster_snapshot ~base_path ~config_root =
   let group_table, valid_ids = load_group_table ~config_root in
   let snap = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
   let names = Keeper_types_profile.snapshot_configured_keeper_names snap in
-  let by_group =
+  let by_group, unreadable_members =
     List.fold_left
-      (fun acc keeper_name ->
+      (fun (acc, unreadable) keeper_name ->
         match
           Keeper_types_profile.snapshot_keeper_declaration snap keeper_name
         with
-        | Error _ -> acc
+        | Error _ -> acc, keeper_name :: unreadable
         | Ok (decl : Keeper_types_profile.keeper_declaration) -> (
             match
               Keeper_group_config.resolve_membership ~groups:group_table
@@ -321,13 +321,13 @@ let load_rosters ~base_path ~config_root : Patchbay_engine.group_roster list =
                   (function
                     | None -> Some [ (keeper_name, st) ]
                     | Some prev -> Some ((keeper_name, st) :: prev))
-                  acc
+                  acc, unreadable
             | Keeper_group_config.No_group
             | Keeper_group_config.Missing_group _
             | Keeper_group_config.Invalid_group_reference _
             | Keeper_group_config.Unreadable_group _ ->
-                acc))
-      StringMap.empty names
+                acc, unreadable))
+      (StringMap.empty, []) names
   in
   List.map
     (fun gid ->
@@ -337,7 +337,9 @@ let load_rosters ~base_path ~config_root : Patchbay_engine.group_roster list =
         |> List.sort (fun (a, _) (b, _) -> String.compare a b)
       in
       { Patchbay_engine.group_id = gid; members })
-    valid_ids
+    valid_ids, unreadable_members
+
+let load_rosters ~base_path ~config_root = fst (load_roster_snapshot ~base_path ~config_root)
 
 type preload_needs = {
   needs_goals : bool;
@@ -1493,6 +1495,50 @@ let resolve_board_sources ~config =
     change_delivery ~config_root (fun state -> List.fold_left (fun st (w, confirmed) ->
         Patchbay_engine.resolve_board_witness st w ~confirmed) state settled, ())
 
+let group_check_for_close ~(config : Workspace.config) (close : Patchbay_signal.trigger_envelope) =
+  if not (Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_turn_closed close.fact) then None
+  else match close.actor with
+    | Some keeper when String.equal keeper close.subject_key && close.source=Patchbay_first_class.Mod_keeper keeper ->
+      let snap = Keeper_types_profile.read_keeper_profile_snapshot ~base_path:config.base_path in
+      (match Keeper_types_profile.snapshot_keeper_declaration snap keeper with
+       | Error _ -> None
+       | Ok (decl : Keeper_types_profile.keeper_declaration) ->
+         Option.bind decl.declared_group (fun raw ->
+           Option.bind (Result.to_option (Patchbay_first_class.validate_slug raw)) (fun group ->
+             match Keeper_group_config.load_one ~config_root:(config_root_of config) ~id:group with
+             | Ok None -> None
+             | Ok (Some _) | Error _ -> Some {Patchbay_engine.close_id=close.event_id; keeper; group})))
+    | Some _ | None -> None
+
+let evaluate_pending_idles ~config =
+  let open Result.Syntax in
+  let module E = Patchbay_engine in
+  let config_root = config_root_of config in
+  let* snapshot = load_state_unlocked ~config_root in
+  let checks = E.pending_idle_checks snapshot in
+  if checks=[] then Ok () else
+  let rosters,unreadable = load_roster_snapshot ~base_path:config.Workspace.base_path ~config_root in
+  let observations = List.filter_map (fun (row:E.pending_source) ->
+    Option.map (fun check ->
+        let roster,complete = match Keeper_group_config.load_one ~config_root ~id:check.E.group with
+          | Ok None -> None,true
+          | Error _ -> None,false
+          | Ok (Some _) ->
+            List.find_opt (fun (r:E.group_roster) -> Patchbay_first_class.equal_slug r.group_id check.group) rosters,unreadable=[] in
+        row,roster,complete) row.idle_check) checks in
+  let* due = change_delivery ~config_root (fun state ->
+    List.fold_left (fun (st,deliveries) ((row:E.pending_source),roster,complete) ->
+      let next,effect = E.decide_idle_check st ~expected:row ~roster ~complete in
+      match effect with
+      | None -> next,deliveries
+      | Some wake ->
+        let staged,added = E.stage_deliveries ~now:row.observed_at ~due_for:(due_for ~now:row.observed_at) next [wake] in
+        staged,List.rev_append added deliveries) (state,[]) observations) in
+  (match offer_deliveries ~config ~config_root ~emit:(emit_for_addon_host ~config) (List.rev due) with
+   | Ok () -> ()
+   | Error error -> Log.Keeper.warn "patchbay_runtime: idle member delivery remains pending: %s" (emit_error_to_string error));
+  Ok ()
+
 let rec drain_ready_sources ~config =
   let open Result.Syntax in
   let* snapshot = load_state_unlocked ~config_root:(config_root_of config) in
@@ -1516,6 +1562,7 @@ let drain_sources ~config =
     | _ :: _ ->
         change_delivery ~config_root (fun state -> List.fold_left Patchbay_engine.settle_measurement state confirmed, ()) in
   let* () = resolve_board_sources ~config in
+  let* () = evaluate_pending_idles ~config in
   drain_ready_sources ~config
 
 let code_source_recovery = Atomic.make (fun ~config:(_ : Workspace.config) -> ())
@@ -1618,7 +1665,7 @@ let schedule_source_drain ~(config : Workspace.config) =
       | Some _, None -> ()
       | None, _ -> drain_sources_report ~config
 
-let persist_source ~config ?now ?required_task ?(required_measurements=[]) ?(required_board=[]) ?code_turn_ref ?(owner=Owner_in_backlog) envelope =
+let persist_source ~config ?now ?idle_check ?required_task ?(required_measurements=[]) ?(required_board=[]) ?code_turn_ref ?(owner=Owner_in_backlog) envelope =
   let config_root = config_root_of config in
   let now = Option.value ~default:(Time_compat.now ()) now in
   if not (Sys.file_exists (Patchbay_toml.patches_dir ~config_root)) then Ok false else
@@ -1629,7 +1676,11 @@ let persist_source ~config ?now ?required_task ?(required_measurements=[]) ?(req
            in the engine. An unrelated source can still be admitted. *)
         (match sync_task_sources ~config with Ok () -> () | Error e -> report_source_error ~label:"Task source" (Error e));
         Patchbay_engine.Follows_task sequence in
-  change_delivery ~config_root (fun st -> Patchbay_engine.enqueue_source ~required_measurements ~required_board ~order ?code_turn_ref st ~now ~owner envelope, true)
+  change_delivery ~config_root (fun st ->
+      let st = Patchbay_engine.enqueue_source ~required_measurements ~required_board ~order ?code_turn_ref st ~now ~owner envelope in
+      let st = Option.fold ~none:st ~some:(fun check -> Patchbay_engine.enqueue_idle_check st check ~now ~order
+          ~required_board ~required_measurements ~code_turn_ref envelope) idle_check in
+      st, true)
 
 let emit_ordered ~config ~label ~defer ?now ?required_task ?required_measurements ?required_board ?code_turn_ref ?owner envelope =
   match persist_source ~config ?now ?required_task ?required_measurements ?required_board ?code_turn_ref ?owner envelope with
@@ -2067,22 +2118,16 @@ let prepare_turn_closure ~now ~keeper_name ~started =
 
 let admit_turn_closure ~config ?code_turn_ref closed =
   let open Result.Syntax in
-  let+ committed = persist_source ~config ~now:closed.observed_at ?required_task:closed.required_task ~required_measurements:closed.required_measurements ~required_board:closed.required_board ?code_turn_ref closed.event in
+  let idle_check = group_check_for_close ~config closed.event in
+  let+ committed = persist_source ~config ~now:closed.observed_at ?idle_check ?required_task:closed.required_task ~required_measurements:closed.required_measurements ~required_board:closed.required_board ?code_turn_ref closed.event in
   if committed then schedule_source_drain ~config
 
 let on_keeper_turn_finished_with ~(config : Workspace.config) ~keeper_name ~started ~outcome ~publish =
   (if Atomic.get installed then
      match active_config_for ~base_path:config.base_path, Eio_context.get_root_switch_opt () with
-     | Some active, Some sw ->
+     | Some _, Some _ ->
          let closed = prepare_turn_closure ~now:(Time_compat.now ()) ~keeper_name ~started in
-         let route = Eio.Cancel.protect (fun () -> publish closed) in
-         let closed,announce_idle = match route with
-           | Closure_admitted admitted -> admitted,true
-           | Closure_awaiting_source -> closed,false in
-         (try Eio.Fiber.fork ~sw (fun () ->
-            Eio.Fiber.yield ();
-            observe_idle ~config:active ~keeper_name ?required_task:closed.required_task ~required_measurements:closed.required_measurements ~required_board:closed.required_board ~causes:closed.event.causes ~announce_idle ())
-          with Eio.Cancel.Cancelled _ -> ())
+         let _ : close_route = Eio.Cancel.protect (fun () -> publish closed) in ()
      | None, _ | Some _, None -> ());
   (* Settle on the turn's own fiber, with the config its first request read
      the carry file with. The Keeper's next turn starts only after this one
@@ -2119,11 +2164,21 @@ type code_source_resolution =
   | Code_unattestable of Patchbay_code_obligation.unresolved list
 
 let park_code_source ~config closed source =
-  change_delivery ~config_root:(config_root_of config) (fun state ->
+  let open Result.Syntax in
+  let idle_check = group_check_for_close ~config closed.event in
+  let+ () = change_delivery ~config_root:(config_root_of config) (fun state ->
     let row : Patchbay_engine.pending_code_source = {
-      source_event_id=closed.event.event_id; required_task=closed.required_task; required_board=closed.required_board; required_measurements=closed.required_measurements; observed_at=closed.observed_at;
-      envelope=closed.event; source } in
-    Patchbay_engine.park_code_source state row, ())
+      source_event_id=closed.event.event_id; required_task=closed.required_task; required_board=closed.required_board;
+      required_measurements=closed.required_measurements; observed_at=closed.observed_at; envelope=closed.event; source } in
+    let already_parked = Option.is_some (Patchbay_engine.find_code_source state ~source_event_id:row.source_event_id) in
+    let state = Patchbay_engine.park_code_source state row in
+    let order = Option.fold ~none:Patchbay_engine.Independent_source ~some:(fun n -> Patchbay_engine.Follows_task n) closed.required_task in
+    let state = if already_parked then state else Option.fold ~none:state ~some:(fun check ->
+      Patchbay_engine.enqueue_idle_check state check ~now:closed.observed_at ~order
+        ~required_board:closed.required_board ~required_measurements:closed.required_measurements
+        ~code_turn_ref:(Some source.descriptor.turn_ref) closed.event) idle_check in
+    state, ()) in
+  if Option.is_some idle_check then schedule_source_drain ~config
 
 let pending_code_sources ~config =
   Result.map Patchbay_engine.pending_code_sources
@@ -2149,18 +2204,12 @@ let resolve_code_source ~config ~(expected : Patchbay_engine.pending_code_source
           | Code_produced roots -> {current.envelope with causes=Patchbay_signal.merge_causal_roots (current.envelope.causes @ roots)}
           | Code_waiting _ | Code_unattestable _ -> current.envelope in
         let state = Patchbay_engine.remove_code_source state ~source_event_id:current.source_event_id in
+        let state = Patchbay_engine.apply_closed_causes state ~close_id:current.source_event_id event.causes in
         let order = match current.required_task with
           | None -> Patchbay_engine.Independent_source
           | Some revision -> Patchbay_engine.Follows_task revision in
         Patchbay_engine.enqueue_source ~required_measurements:current.required_measurements ~required_board:current.required_board ~order ~code_turn_ref:current.source.descriptor.turn_ref
           state ~now:current.observed_at ~owner:Owner_in_backlog event,
-        Some (current,event)) in
-  match admitted with
-  | None -> Ok ()
-  | Some (current,event) ->
-    schedule_source_drain ~config;
-    if Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_turn_closed event.fact then
-      observe_idle ~config ~keeper_name:current.source.descriptor.keeper_name
-        ?required_task:current.required_task ~required_board:current.required_board
-        ~required_measurements:current.required_measurements ~causes:event.causes ~announce_idle:true ();
-    Ok ()
+        Some ()) in
+  Option.iter (fun () -> schedule_source_drain ~config) admitted;
+  Ok ()

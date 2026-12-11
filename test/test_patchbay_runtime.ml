@@ -2165,6 +2165,71 @@ exclude_actor = false
         (Ids.Turn_ref.absolute_turn repeated.origin.turn, repeated.changed_content)
     | _ -> Alcotest.fail "two canonical measured rows required")
 
+let cut_after_idle_egress ~recover_code base_path =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let config = Workspace_utils.default_config base_path in
+  with_installed_runtime ~config (fun () ->
+    let keeper_name = "maker" in
+    Patchbay_runtime.with_turn_causality ~keeper_name (fun () ->
+      let turn = Ids.Turn_ref.make ~trace_id:"idle-origin" ~absolute_turn:7 in
+      let started,_ = Patchbay_runtime.on_keeper_turn_started ~config ~keeper_name ~turn in
+      Patchbay_runtime.record_turn_progress started ~event_id:"committed-origin" ~revision_digest:"code-change";
+      let closed = Patchbay_runtime.prepare_turn_closure ~now:t0 ~keeper_name ~started:(Some started) in
+      if recover_code then begin
+        let descriptor : Patchbay_code_obligation.descriptor = {
+          keeper_name;turn_ref=Ids.Turn_ref.to_string turn; began_at=t0;ended_at=t0;baseline_unknown=[];git=[];pulls=[]} in
+        ignore (Result.get_ok (Patchbay_runtime.park_code_source ~config closed
+            {descriptor;status=Waiting_on_source [Source_unreadable "original provider"]}));
+        let row = List.hd (Result.get_ok (Patchbay_runtime.pending_code_sources ~config)) in
+        ignore (Result.get_ok (Patchbay_runtime.resolve_code_source ~config ~expected:row Code_proven_empty));
+        Unix._exit 47
+      end else
+        Patchbay_runtime.on_keeper_turn_finished_with ~config ~keeper_name ~started:(Some started) ~outcome:None
+          ~publish:(fun original ->
+            ignore (Result.get_ok (Patchbay_runtime.admit_turn_closure ~config original));
+            Unix._exit 47)))
+
+let test_idle_egress_survives_process_exit () =
+  List.iter (fun (recover_code,move_member) -> with_workspace (fun ~base_path ~config_root ~config ->
+    ignore (Workspace.init config ~agent_name:(Some "maker"));
+    let groups = Filename.concat config_root "groups" in
+    let keeper = Filename.concat (Config_dir_resolver.keepers_dir_for_base_path ~base_path) "maker.toml" in
+    let classify group = write_raw keeper ("[keeper]\nname=\"maker\"\ngroup=\"" ^ group ^ "\"\ninstructions=\"work\"\n") in
+    List.iter (fun group -> write_raw (Filename.concat groups (group ^ ".toml")) ("[group]\nname=\"" ^ group ^ "\"\n"))
+      ["builders";"other"];
+    classify "builders";
+    write_carry_patch ~config_root ~name:"close-idle"
+      [carry_cable ~id:"close" ~from:"keeper:maker.out.turn_closed" ~to_:"keeper:close-audit.in.inbox";
+       carry_cable ~id:"idle" ~from:"group:builders.out.all_idle" ~to_:"keeper:idle-audit.in.inbox";
+       carry_cable ~id:"other" ~from:"group:other.out.all_idle" ~to_:"keeper:wrong-group.in.inbox"];
+    let mode = if recover_code then "--cut-recovered-idle-egress" else "--cut-idle-egress" in
+    let exe = Unix.realpath Sys.executable_name in
+    let child = Unix.create_process exe [|exe;mode;base_path|] Unix.stdin Unix.stdout Unix.stderr in
+    (match snd (Unix.waitpid [] child) with Unix.WEXITED 47 -> ()
+     | _ -> Alcotest.fail "the publisher did not exit immediately after close commitment");
+    let state () = read_raw (Patchbay_runtime.state_file_path ~config_root) |> Yojson.Safe.from_string
+      |> Patchbay_engine.state_of_yojson |> Result.get_ok in
+    let check = match Patchbay_engine.pending_idle_checks (state ()) with
+      | [{idle_check=Some check;_}] -> check
+      | _ -> Alcotest.fail "close did not retain exactly one group idle evaluation" in
+    Alcotest.(check string) "the observation belongs to the actual close" "idle-origin#7" check.close_id;
+    if move_member then classify "other";
+    let recover () = ignore (Result.get_ok (Patchbay_runtime.retry_pending_deliveries ~config)) in
+    recover (); recover ();
+    Alcotest.(check int) "one close after two recoveries" 1 (List.length (read_carry_items (carry_path ~config_root "close-audit")));
+    Alcotest.(check int) "the original idle decision is terminal" 0 (List.length (Patchbay_engine.pending_idle_checks (state ())));
+    Alcotest.(check bool) "cannot assign an older close to the new group" false (Sys.file_exists (carry_path ~config_root "wrong-group"));
+    if move_member then
+      Alcotest.(check bool) "the old group lost its member" false (Sys.file_exists (carry_path ~config_root "idle-audit"))
+    else match read_carry_items (carry_path ~config_root "idle-audit") with
+      | [row] ->
+        Alcotest.(check string) "stable id across processes" (Patchbay_engine.idle_event_id check) (json_member "event_id" row |> json_string);
+        let roots = json_member "causes" row |> Patchbay_engine.causal_roots_of_yojson |> Result.get_ok in
+        Alcotest.(check bool) "idle retained the real work of its source turn" true
+          (List.exists (fun (r:Patchbay_signal.causal_root) -> r.root_event_id="committed-origin" && r.revision_digest="code-change") roots)
+      | _ -> Alcotest.fail "expected exactly one original group idle")) [false,false;true,false;true,true]
+
 let crash_between_goal_primary_and_callback ~before_primary base_path goal_id criterion_revision =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -2310,6 +2375,8 @@ let test_task_outbox_after_engine_and_ack_failure () =
 
 let () =
   match Array.to_list Sys.argv with
+  | [_; "--cut-idle-egress"; base_path] -> cut_after_idle_egress ~recover_code:false base_path
+  | [_; "--cut-recovered-idle-egress"; base_path] -> cut_after_idle_egress ~recover_code:true base_path
   | [_; "--cut-goal-primary"; base_path; goal_id; revision] -> crash_between_goal_primary_and_callback ~before_primary:false base_path goal_id revision
   | [_; "--cut-before-goal-primary"; base_path; goal_id; revision] -> crash_between_goal_primary_and_callback ~before_primary:true base_path goal_id revision
   | [_; "--commit-patchbay-task"; base_path; task_id] -> run_task_recovery_child `Commit base_path task_id
@@ -2321,6 +2388,7 @@ let () =
             test_turn_tick_boundary_and_carry_path
         ] )
     ; ( "causality", [Alcotest.test_case "admitted revisions survive source reordering and process exit" `Quick test_causal_revisions_survive_process_exit;
+        Alcotest.test_case "normal and recovered close preserve one actual group idle across process exit" `Quick test_idle_egress_survives_process_exit;
         Alcotest.test_case "Goal primary without its commit callback resolves only the original waiting source" `Quick test_goal_work_recovers_without_the_commit_callback;
           Alcotest.test_case "failure before the prompt retains the selected source" `Quick test_preprompt_failure_preserves_selected_root;
           Alcotest.test_case "Board and Goal output is attributed by committed content" `Quick test_board_and_measure_content_are_attributable;

@@ -132,6 +132,11 @@ type pending_delivery = private {
   status : delivery_status;
 }
 
+type group_idle_check = {
+  close_id : string;
+  keeper : string;
+  group : Patchbay_first_class.slug;
+}
 type source_owner = Owner_in_backlog | Owner_at_event of string option
 type source_order = Independent_source | Commits_task of int | Follows_task of int
 type pending_source = private {
@@ -140,11 +145,20 @@ type pending_source = private {
   required_board : Board_work_ref.t list;
   required_measurements : Patchbay_causes.Measurement.t list;
   code_turn_ref : string option;
+  idle_check : group_idle_check option;
   observed_at : float;
   owner : source_owner;
   envelope : Patchbay_signal.trigger_envelope;
 }
 val remember_task_output : state -> keeper_name:string -> task_id:string -> revision_digest:string -> state * bool
+val idle_event_id : group_idle_check -> string
+val pending_idle_checks : state -> pending_source list
+val enqueue_idle_check : state -> group_idle_check -> now:float -> order:source_order ->
+  required_board:Board_work_ref.t list -> required_measurements:Patchbay_causes.Measurement.t list ->
+  code_turn_ref:string option -> Patchbay_signal.trigger_envelope -> state
+val apply_closed_causes : state -> close_id:string -> Patchbay_signal.causal_root list -> state
+val decide_idle_check : state -> expected:pending_source ->
+  roster:group_roster option -> complete:bool -> state * dispatched_effect option
 val measurement_witnesses : state -> Patchbay_causes.Measurement.t list
 val settle_measurement : state -> (Patchbay_causes.Measurement.t * Patchbay_causes.Measurement.resolution) -> state
 val board_witnesses : state -> Board_work_ref.t list

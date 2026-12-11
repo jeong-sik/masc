@@ -1985,6 +1985,14 @@ id = "same"
 from = "utility:through.out.fire"
 to = "keeper:shared.in.inbox"
 [[cables]]
+id = "idle"
+from = "group:makers.out.all_idle"
+to = "utility:through.in.trigger"
+[[cables]]
+id = "idle-only"
+from = "group:makers.out.all_idle"
+to = "keeper:idle-auditor.in.inbox"
+[[cables]]
 id = "close-only"
 from = "keeper:maker.out.turn_closed"
 to = "keeper:auditor.in.inbox"
@@ -2000,14 +2008,14 @@ to = "keeper:auditor.in.inbox"
     let env = Patchbay_producer.envelope
       (Tool_settled {event_id=id; tool_name="inspect"; outcome=Succeeded; actor=Some "maker"}) in
     {env with causes} in
-  let route st env =
-    let st = E.enqueue_source ~code_turn_ref:scope st ~now:1. ~owner:(E.Owner_at_event None) env in
+  let route_next st =
     let source = Option.get (E.first_ready_source st) in
     let st = Option.get (E.take_source st source.sequence) in
     let st, effects = E.step_trigger ~patches:[patch] ~eval_gate:(fun _ -> true)
         ~rosters:[] ~owner_of_subject:(fun ~subject_key:_ -> None) st source.envelope in
     let st, deliveries = E.stage_deliveries ~now:1. ~due_for:(fun _ -> Some 1.) st effects in
     st, deliveries, List.sort String.compare (woke_keepers effects) in
+  let route st env = route_next (E.enqueue_source ~code_turn_ref:scope st ~now:1. ~owner:(E.Owner_at_event None) env) in
   let reopen st = Result.get_ok (E.state_of_yojson (E.state_to_yojson st)) in
   let ack st rows = List.fold_left (fun st (row:E.pending_delivery) -> E.settle_delivery st ~id:row.id None) st rows in
   let st, first, receivers = route E.empty_state (tool "first") in
@@ -2018,10 +2026,25 @@ to = "keeper:auditor.in.inbox"
   let st, _, duplicates = route (reopen st) (tool "same-code-before-ack") in
   Alcotest.(check (list string)) "a pending wake already owns its actual recipient" [] duplicates;
   let st = ack st first |> reopen in
-  let st, final, receivers = route st (close_event "maker" scope causes) in
+  let close = close_event "maker" scope causes in
+  let group = Patchbay_first_class.validate_slug "makers" |> Result.get_ok in
+  let check : E.group_idle_check = {close_id=scope; keeper="maker"; group} in
+  let st = E.enqueue_idle_check st check ~now:1. ~order:E.Independent_source
+      ~required_board:[] ~required_measurements:[] ~code_turn_ref:(Some scope) close in
+  let st, final, receivers = route st close in
   Alcotest.(check (list string)) "after ack and restart a distinct close cable still reaches its recipient"
     ["auditor"] receivers;
-  let clean = ack st final |> reopen |> E.state_to_yojson in
+  let st = ack st final |> reopen in
+  let expected = List.hd (E.pending_idle_checks st) in
+  let roster = Some {E.group_id=group;members=["maker",E.Member_idle]} in
+  let st, effect = E.decide_idle_check st ~expected ~roster ~complete:true in
+  Alcotest.(check bool) "empty group had no inbox item to deliver" true (effect=None);
+  let st, again = E.decide_idle_check (reopen st) ~expected ~roster ~complete:true in
+  Alcotest.(check bool) "replaying a stale idle decision cannot stage a second effect" true (again=None);
+  let st, idle, receivers = route_next st in
+  Alcotest.(check (list string)) "idle remembers the earlier shared reservation and can reach its own subscriber"
+    ["idle-auditor"] receivers;
+  let clean = ack st idle |> reopen |> E.state_to_yojson in
   let turns = match clean with `Assoc fields -> List.assoc "code_turns" fields | _ -> assert false in
   Alcotest.(check bool) "the completed invocation releases its receipt map" true (turns = `List [])
 

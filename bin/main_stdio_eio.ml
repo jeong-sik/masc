@@ -150,23 +150,21 @@ let run_cmd cli_base_path =
         (Authz_zone.open_error_to_string error);
       exit 1
   in
-  let authz_state =
-    match Authz_zone.read zone with
-    | Error uncertain ->
-      Log.Server.error
-        "[FATAL] stdio authorization zone cannot be trusted: %s"
-        (Authz_zone.uncertain_to_string uncertain);
-      exit 1
-    | Ok trusted ->
-      let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
-      (match state.Authz_state.mode with
-       | Authz_mode_state.Multi_account (_ : Authz_types.Workspace_id.t) -> state
-       | Authz_mode_state.Not_bootstrapped | Authz_mode_state.Off (_ : Authz_types.Workspace_id.t) ->
-         Log.Server.error
-           "[FATAL] stdio authorization zone is not in Multi_account mode";
-         exit 1)
-  in
-  (match Server_accounts.validate_keepers_for_boot ~base_path ~authz_state with
+  (match Authz_zone.read zone with
+   | Error uncertain ->
+     Log.Server.error
+       "[FATAL] stdio authorization zone cannot be trusted: %s"
+       (Authz_zone.uncertain_to_string uncertain);
+     exit 1
+   | Ok trusted ->
+     let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+     (match state.Authz_state.mode with
+      | Authz_mode_state.Multi_account (_ : Authz_types.Workspace_id.t) -> ()
+      | Authz_mode_state.Not_bootstrapped | Authz_mode_state.Off (_ : Authz_types.Workspace_id.t) ->
+        Log.Server.error
+          "[FATAL] stdio authorization zone is not in Multi_account mode";
+        exit 1));
+  (match Server_accounts.validate_keepers_for_boot ~base_path with
    | Ok () -> ()
    | Error refusal ->
      Log.Server.error

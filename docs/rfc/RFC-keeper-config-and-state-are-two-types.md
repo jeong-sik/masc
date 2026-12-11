@@ -435,7 +435,7 @@ L2 는 PR 하나에 20k token 을 넘지 않게 경계마다 셋으로 나눴다
   - §8-6 은 #53007 을 따로 고치라고 했다. #54002 가 덮기로 고쳤다. 이 RFC 는 그 덮기를 선언 읽기로 바꾼다. 보이는 값은 TOML 값 그대로다.
 - **RFC `a-persons-keeper-runs-on-the-engine`.**
   - 정의는 TOML 과 실행 기록(`.masc/keepers/<이름>.json`)이다.
-  - 설정 journal 은 엔진 첫 단계에서 되돌린다. 다계정 boot 는 로그에 없는 정의와 남은 journal 을 거절한다.
+  - 설정 journal 은 엔진 첫 단계에서 되돌린다. 다계정 boot 는 읽지 못하는 정의 폴더와 남은 journal 을 거절한다.
   - 이 RFC 는 TOML 위치, journal, boot 검사를 바꾸지 않는다. 실행 기록이 설정 사본 두 key 를 잃을 뿐이다. 그 RFC 는 그 두 key 에 기대지 않는다.
 - **RFC `every-durable-store-has-one-boot-policy`.** keeper meta 는 `Refuse_boot` 다. 바꾸지 않는다. L4 는 이 정책 아래에서 Fresh state 를 요구한다.
 - **RFC-0405.** microvm backend 는 TOML 값이다. 없으면 host 기본, 그것도 없으면 거절한다. 그대로 선언으로 옮긴다.

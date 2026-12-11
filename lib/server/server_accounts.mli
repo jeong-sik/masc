@@ -103,29 +103,21 @@ type refusal =
           after the boot judged them. *)
   | Zone_not_multi_account of Authz_mode_state.t
       (** The log that opened is not in the mode the boot judged. *)
-  | Keeper_definitions_not_named of
-      { folder : string
-      ; files : string * string list
-      }
-      (** The folder the engine reads Keeper definitions from
-          ([Config_dir_resolver.keepers_dir_for_base_path]) holds these
-          files. The account engine currently runs only person Keepers
-          named in the authorization log. A missing path holds no definitions.
-          An existing path that is not a directory is refused with
-          [Keeper_definitions_not_read]. *)
   | Keeper_definitions_not_read of
       { folder : string
       ; detail : string
       }
-      (** That folder could not be stat-ed or listed, so whether it holds a
-          definition is not known. *)
+      (** The folder the engine reads Keeper definitions from
+          ([Config_dir_resolver.keepers_dir_for_base_path]) could not be
+          stat-ed or listed, or is not a directory, so whether it holds a
+          definition is not known. A missing path holds no definitions. *)
   | Keeper_configuration_change_left of { journal : string }
       (** A change of a Keeper configuration did not finish, and [journal]
           ([Keeper_config_journal.journal_path_for_base_path]) records it.
-          The boot does not read it. The first step of the engine, after the
-          folder was looked in, would roll the change back by writing or
-          removing a Keeper definition when the journal decodes and passes
-          its target check ([Keeper_config_journal.recover_interrupted]). It
+          The boot does not read it. The first step of the engine would roll
+          the change back by writing or removing a Keeper definition when the
+          journal decodes and passes its target check
+          ([Keeper_config_journal.recover_interrupted]). It
           would not start on any other journal, nor when the rollback fails,
           possibly after part of it. Removing the journal leaves the
           definition and runtime.toml as they are. *)
@@ -163,21 +155,32 @@ type keeper_migration_refusal =
 val keeper_migration_refusal_to_string : keeper_migration_refusal -> string
 
 (** Lists and validates the existing Keeper TOMLs before an operator migration.
-    Uses the same directory and journal checks as account boot and the
-    materialization validator for each definition. The result
+    Uses the folder and journal checks of account boot
+    ({!validate_keepers_for_boot}) and the materialization validator for
+    each definition. The result
     contains engine names only and makes no registration or Runtime change.
     The caller must hold the workspace lease. *)
 val preflight_operator_keepers
   :  base_path:string
   -> (Authz_types.Engine_name.t list, keeper_migration_refusal) result
 
-(** Validates that every TOML under [keepers/] is registered in [authz_state]
-    (either as a Person Keeper or an Operator Keeper) and that no interrupted
-    Keeper configuration journal remains. Shared between HTTP and stdio boots. *)
-val validate_keepers_for_boot
-  :  base_path:string
-  -> authz_state:Authz_state.t
-  -> (unit, refusal) result
+(** Validates that the folder of Keeper definitions can be listed
+    ([Keeper_definitions_not_read] when it cannot) and that no interrupted
+    Keeper configuration journal remains. Shared between HTTP and stdio
+    boots.
+
+    A TOML under [keepers/] that the authorization log names neither as a
+    Person Keeper nor as an Operator Keeper does not stop the boot. The
+    engine admits each Keeper by its owner
+    ({!Runtime_account_access.engine_keeper_admission}): it does not start
+    one without an owner, a Runtime is resolved only for an owned one, and a
+    Patchbay group does not count it as a member. Among the actions of the
+    Keeper lifecycle, only [up] registers it as an Operator Keeper, and only
+    when an Admin asks. The host operator registers definitions too: the
+    first boot of a multi-account installation registers every definition
+    it lists, and [masc auth register-operator-keepers] the ones it names
+    ({!register_operator_keepers}). *)
+val validate_keepers_for_boot : base_path:string -> (unit, refusal) result
 
 type operator_registration =
   | Registered of Authz_types.Engine_name.t
@@ -227,9 +230,8 @@ val health_version : string -> string option
     to is read from the kernel
     ({!Server_startup_takeover.account_server_port_holder}). *)
 
-(** Reads the HTTP mode, opens the zone and reads it again, looks in the
-    folder of Keeper definitions and for a Keeper configuration journal,
-    builds the login clients, judges the shared source, makes the table, binds [address]:[port], binds the HTTPS listener of the environment,
+(** Reads the HTTP mode, opens the zone and reads it again, lists the
+    folder of Keeper definitions and looks for a Keeper configuration journal, builds the login clients, judges the shared source, makes the table, binds [address]:[port], binds the HTTPS listener of the environment,
     makes the trust policy, announces the port to the host under [lease]
     ({!Server_startup_takeover.announce_account_server}), publishes the
     access, gives the environment and [sw] to the transport of a login

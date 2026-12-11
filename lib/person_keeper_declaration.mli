@@ -4,9 +4,9 @@
     A person's Keeper is a record of the authorization log plus one
     [keepers/<engine_name>.toml] file: the log names the owner, the engine
     name and the Runtime, and the declaration is what the engine reads when it
-    starts the Keeper. The multi-account boot refuses a definition the log does
-    not name ({!Server_accounts.no_keeper_definition}), so the two are written
-    in that order: the log first, the declaration second.
+    starts the Keeper. The log record draws the engine name
+    ([Authz_keeper.make]) that names the declaration's file, so the two are
+    written in that order: the log first, the declaration second.
 
     {b What this module decides, and what it does not.} It renders the bytes of
     that declaration and writes them when a caller asks
@@ -55,9 +55,11 @@ val content : unit -> string
     caller that dresses a [base_path] up as a [Workspace.config].
 
     {b Order and repair.} The authorization log is written first and this
-    declaration second, because a boot refuses a definition the log does not
-    name ([Server_accounts.no_keeper_definition]) and a log record without a
-    declaration only means the Keeper does not run. A retry of the same request
+    declaration second, because the log record draws the engine name the
+    declaration's file is named by. A log record without a declaration only
+    means the Keeper does not run, and the engine starts no definition the
+    log does not name ([Runtime_account_access.engine_keeper_admission]).
+    A retry of the same request
     must therefore converge: identical bytes already on disk are
     {!Already_present}, not an error and not a rewrite. *)
 

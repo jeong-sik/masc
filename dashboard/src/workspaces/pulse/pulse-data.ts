@@ -7,12 +7,12 @@ import { decodeDashboardShellGroups } from '../../api/dashboard-shell-groups'
  * - Relay GraphQL (`fetchRelayQuery`): `Query.goals` (`PulseGoalsQuery`),
  *   `Query.keeperToolApprovals` (`KeeperToolApprovalsQuery`)
  * - Flat JSON (`apiGet`): `/api/v1/dashboard/shell`, `/api/v1/gate/keepers`,
- *   `/api/v1/dashboard/keeper-costs`, `/api/v1/dashboard/provider-usage-history`,
- *   `/api/v1/keepers/asks`, `/api/v1/dashboard/board`
+ *   `/api/v1/dashboard/keeper-costs`, `/api/v1/keepers/asks`,
+ *   `/api/v1/dashboard/board`
  *
- * The operator accounts (`/api/v1/runtime/accounts`) and their usage history
- * are Admin reads (`../runtime/operator-accounts-read.ts`): another session
- * sends neither request and reads them as absent.
+ * The operator accounts (`/api/v1/runtime/accounts`) are an Admin read
+ * (`../runtime/operator-accounts-read.ts`): another session sends no request
+ * and reads them as absent.
  */
 
 import { graphql, readInlineData } from 'relay-runtime'
@@ -37,13 +37,11 @@ import {
   type RuntimeResolvedPayload,
 } from '../runtime/types'
 import {
-  canReadOperatorAccounts,
   loadRuntimeAccounts,
   readRuntimeAccounts,
   RUNTIME_ACCOUNTS_TOPICS,
 } from '../runtime/operator-accounts-read'
 import { observedAbsent, resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
-import { timeWindowProviderDays, type TimeWindow } from '../../core/time-window'
 import type {
   PulseApprovalItem,
   PulseAskItem,
@@ -53,13 +51,9 @@ import type {
   PulseGoalsSnapshot,
   PulseKeeperCostRow,
   PulseKeeperRow,
-  PulseProviderUsagePoint,
-  PulseProviderUsageSnapshot,
-  PulseReportedNoWindows,
   PulseShellSnapshot,
   PulseTurnFailureStreak,
   PulseTurnSlot,
-  PulseUsageUtilization,
   PulseWorldMemoryDigest,
 } from './types'
 
@@ -114,7 +108,6 @@ export function decodeShell(raw: unknown): PulseShellSnapshot {
       unanswered_rejections: asNum(scorecard.unanswered_rejections),
       oldest_unanswered_rejection_at: asStr(scorecard.oldest_unanswered_rejection_at),
       turns_24h: asNum(scorecard.turns_24h),
-      cost_24h_usd: asNum(scorecard.cost_24h_usd),
       verifications_passed_24h: asNum(scorecard.verifications_passed_24h),
       verifications_rejected_24h: asNum(scorecard.verifications_rejected_24h),
       goals_completed_24h: asNum(scorecard.goals_completed_24h),
@@ -203,88 +196,6 @@ function decodeCosts(raw: unknown): PulseKeeperCostRow[] {
     })
   }
   return out
-}
-
-function decodeUsageUtilization(pt: Record<string, unknown>): PulseUsageUtilization | null {
-  switch (pt.unit) {
-    case 'fraction': {
-      const value = asNum(pt.value)
-      return value === null ? null : { unit: 'fraction', value }
-    }
-    case 'percent': {
-      const value = asNum(pt.value)
-      return value === null ? null : { unit: 'percent', value }
-    }
-    case 'usd': {
-      const value = asNum(pt.value)
-      if (value === null) return null
-      if (pt.limit !== null && pt.limit !== undefined && asNum(pt.limit) === null) return null
-      return { unit: 'usd', value, limit: asNum(pt.limit) }
-    }
-    case 'credit_balance': {
-      const remaining = asNum(pt.remaining)
-      return remaining === null ? null : { unit: 'credit_balance', remaining }
-    }
-    case 'credit_unlimited':
-      return { unit: 'credit_unlimited' }
-    case 'credit_overage':
-      return typeof pt.in_use === 'boolean' ? { unit: 'credit_overage', in_use: pt.in_use } : null
-    default:
-      return null
-  }
-}
-
-function decodeProviderUsagePoint(pt: unknown): PulseProviderUsagePoint | null {
-  if (!isRecord(pt)) return null
-  const scopeId = asStr(pt.scope_id)
-  const source = asStr(pt.source)
-  const kind = asStr(pt.kind)
-  const observedAt = asNum(pt.observed_at)
-  const utilization = decodeUsageUtilization(pt)
-  if (!scopeId || !source || !kind || observedAt === null || !utilization) return null
-  // `resets_at` is optional on the wire; a present non-number is a broken row,
-  // not an unknown reset.
-  if (pt.resets_at !== null && pt.resets_at !== undefined && asNum(pt.resets_at) === null) return null
-  return {
-    scope_id: scopeId,
-    source,
-    kind,
-    limit_id: asStr(pt.limit_id),
-    observed_at: observedAt,
-    resets_at: asNum(pt.resets_at),
-    utilization,
-  }
-}
-
-export function decodeProviderUsage(raw: unknown): PulseProviderUsageSnapshot {
-  if (!isRecord(raw)) return { state: 'unavailable', reason: 'invalid_provider_usage' }
-  if (raw.state === 'unavailable') {
-    return { state: 'unavailable', reason: asStr(raw.reason) ?? 'provider usage unavailable' }
-  }
-  if (!Array.isArray(raw.points)) return { state: 'unavailable', reason: 'provider usage response has no points' }
-  const points: PulseProviderUsagePoint[] = []
-  let undecodable = 0
-  for (const pt of raw.points) {
-    const point = decodeProviderUsagePoint(pt)
-    if (point) points.push(point)
-    else undecodable += 1
-  }
-  const reportedNoWindows: PulseReportedNoWindows[] = []
-  if (Array.isArray(raw.reported_no_windows)) {
-    for (const row of raw.reported_no_windows) {
-      if (!isRecord(row)) continue
-      const scopeId = asStr(row.scope_id)
-      const observedAt = asNum(row.observed_at)
-      if (scopeId && observedAt !== null) reportedNoWindows.push({ scope_id: scopeId, observed_at: observedAt })
-    }
-  }
-  return {
-    state: 'available',
-    days: asNum(raw.days) ?? 1,
-    points,
-    reported_no_windows: reportedNoWindows,
-    undecodable_points: undecodable,
-  }
 }
 
 export function pulseApprovalsOf(rows: readonly KeeperToolApprovalRow[]): PulseApprovalItem[] {
@@ -598,7 +509,6 @@ export const PULSE_CACHE_KEYS = {
   shell: 'pulse:shell',
   keepers: 'pulse:keepers',
   costs: 'pulse:costs:24h',
-  usage: (win: TimeWindow) => `pulse:usage:${win}`,
   runtimeResolved: 'runtime:resolved',
   runtimeMetrics24h: 'runtime:metrics:24h',
   approvals: 'pulse:approvals',
@@ -617,7 +527,6 @@ export interface PulseLoadBundle {
   readonly shell: Observed<PulseShellSnapshot>
   readonly keepers: Observed<readonly PulseKeeperRow[]>
   readonly costs: Observed<readonly PulseKeeperCostRow[]>
-  readonly usage: Observed<PulseProviderUsageSnapshot>
   readonly runtimeResolved: Observed<RuntimeResolvedPayload>
   readonly runtimeAccounts: Observed<RuntimeAccountsPayload>
   readonly runtimeMetrics24h: Observed<RuntimeMetrics24hSnapshot>
@@ -629,20 +538,20 @@ export interface PulseLoadBundle {
   readonly candle: Observed<PulseCandleDigest>
 }
 
-export function readPulseBundle(win: TimeWindow): PulseLoadBundle {
-  const canReadRuntimeMetrics = canAccessAdmin(authSession.value)
-  const canReadAccounts = canReadOperatorAccounts(authSession.value)
+export function readPulseBundle(): PulseLoadBundle {
+  const canReadOperatorReads = canAccessAdmin(authSession.value)
   return {
     shell: resourceCache.observe<PulseShellSnapshot>(PULSE_CACHE_KEYS.shell).value,
     keepers: resourceCache.observe<readonly PulseKeeperRow[]>(PULSE_CACHE_KEYS.keepers).value,
     costs: resourceCache.observe<readonly PulseKeeperCostRow[]>(PULSE_CACHE_KEYS.costs).value,
-    usage: canReadAccounts
-      ? resourceCache.observe<PulseProviderUsageSnapshot>(PULSE_CACHE_KEYS.usage(win)).value
-      : observedAbsent<PulseProviderUsageSnapshot>('admin_locked'),
-    runtimeResolved: resourceCache.observe<RuntimeResolvedPayload>(PULSE_CACHE_KEYS.runtimeResolved).value,
+    // Only the Quotas line reads the runtime document, and only for Admin.
+    runtimeResolved: canReadOperatorReads
+      ? resourceCache.observe<RuntimeResolvedPayload>(PULSE_CACHE_KEYS.runtimeResolved).value
+      : observedAbsent<RuntimeResolvedPayload>('admin_locked'),
     runtimeAccounts: readRuntimeAccounts(),
-    runtimeMetrics24h: canReadRuntimeMetrics
-      ? resourceCache.observe<RuntimeMetrics24hSnapshot>(PULSE_CACHE_KEYS.runtimeMetrics24h).value
+    // As the usage tab reads it: a passing failure keeps the last day's cost.
+    runtimeMetrics24h: canReadOperatorReads
+      ? resourceCache.observeKeepingLastValue<RuntimeMetrics24hSnapshot>(PULSE_CACHE_KEYS.runtimeMetrics24h).value
       : observedAbsent<RuntimeMetrics24hSnapshot>('admin_locked'),
     approvals: resourceCache.observe<readonly PulseApprovalItem[]>(PULSE_CACHE_KEYS.approvals).value,
     asks: resourceCache.observe<readonly PulseAskItem[]>(PULSE_CACHE_KEYS.asks).value,
@@ -657,9 +566,6 @@ const PULSE_RESOURCE_TOPICS = {
   shell: ['keeper', 'keeper_row_changed', 'keeper_roster_changed', 'task', 'goal', 'goal_projection_changed', 'shell', 'runtime_resolved'],
   keepers: ['keeper', 'keeper_row_changed', 'keeper_roster_changed', 'keeper_turn_complete', 'provider_standing', 'keeper_turn', 'keeper_lifecycle'],
   costs: ['keeper_turn', 'keeper_turn_complete', 'cost'],
-  // The usage history moves only with a usage report; a standing change
-  // moves the runtime document.
-  usage: ['provider_usage'],
   runtimeResolved: RUNTIME_RESOLVED_TOPICS,
   runtimeAccounts: RUNTIME_ACCOUNTS_TOPICS,
   runtimeMetrics24h: ['runtime_metrics', 'model_metrics', 'telemetry'],
@@ -680,7 +586,6 @@ export const PULSE_OBSERVER_TOPICS: ReadonlySet<string> = new Set<string>([
   ...PULSE_RESOURCE_TOPICS.shell,
   ...PULSE_RESOURCE_TOPICS.keepers,
   ...PULSE_RESOURCE_TOPICS.costs,
-  ...PULSE_RESOURCE_TOPICS.usage,
   ...PULSE_RESOURCE_TOPICS.runtimeResolved,
   ...PULSE_RESOURCE_TOPICS.runtimeAccounts,
   ...PULSE_RESOURCE_TOPICS.runtimeMetrics24h,
@@ -693,15 +598,10 @@ export const PULSE_OBSERVER_TOPICS: ReadonlySet<string> = new Set<string>([
   ...PULSE_RESOURCE_TOPICS.candle,
 ])
 
-export async function loadPulseBundle(
-  win: TimeWindow,
-  reason: FetchReason = 'mount',
-): Promise<void> {
+export async function loadPulseBundle(reason: FetchReason = 'mount'): Promise<void> {
   const cur = authSession.peek()
   if (!canAccessMemberWorkspace(cur)) return
-  const usageDays = timeWindowProviderDays(win)
-  const canReadRuntimeMetrics = canAccessAdmin(cur)
-  const canReadAccounts = canReadOperatorAccounts(cur)
+  const canReadOperatorReads = canAccessAdmin(cur)
 
   const tasks = batch(() => [
     resourceCache.fetch<PulseShellSnapshot>(
@@ -719,20 +619,15 @@ export async function loadPulseBundle(
       (signal) => wrapResult(apiGet(`/api/v1/dashboard/keeper-costs?window=${KEEPER_COSTS_MAX_WINDOW_MINUTES}`, { signal, decode: decodeCosts })),
       { ttlMs: 30_000, topics: PULSE_RESOURCE_TOPICS.costs, reason, retainOnRetryableError: true },
     ),
-    canReadAccounts
-      ? resourceCache.fetch<PulseProviderUsageSnapshot>(
-          PULSE_CACHE_KEYS.usage(win),
-          (signal) => wrapResult(apiGet(`/api/v1/dashboard/provider-usage-history?days=${usageDays}`, { signal, decode: decodeProviderUsage })),
-          { ttlMs: 60_000, topics: PULSE_RESOURCE_TOPICS.usage, reason },
+    canReadOperatorReads
+      ? resourceCache.fetch<RuntimeResolvedPayload>(
+          PULSE_CACHE_KEYS.runtimeResolved,
+          (signal) => wrapResult(loadRuntimeResolved(signal)),
+          { ttlMs: 15_000, topics: PULSE_RESOURCE_TOPICS.runtimeResolved, reason, retainOnRetryableError: true },
         )
-      : Promise.resolve(observedAbsent<PulseProviderUsageSnapshot>('admin_locked')),
-    resourceCache.fetch<RuntimeResolvedPayload>(
-      PULSE_CACHE_KEYS.runtimeResolved,
-      (signal) => wrapResult(loadRuntimeResolved(signal)),
-      { ttlMs: 15_000, topics: PULSE_RESOURCE_TOPICS.runtimeResolved, reason, retainOnRetryableError: true },
-    ),
+      : Promise.resolve(observedAbsent<RuntimeResolvedPayload>('admin_locked')),
     loadRuntimeAccounts(reason),
-    canReadRuntimeMetrics
+    canReadOperatorReads
       ? resourceCache.fetch<RuntimeMetrics24hSnapshot>(
           PULSE_CACHE_KEYS.runtimeMetrics24h,
           (signal) => wrapResult(apiGet('/api/v1/runtime/metrics', { signal, decode: decodeRuntimeMetrics24h })),

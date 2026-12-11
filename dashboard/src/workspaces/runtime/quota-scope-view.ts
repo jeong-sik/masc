@@ -5,7 +5,6 @@ import { holdsCallsBack } from './standing-view'
 import {
   canonicalizeCurrency,
   classifyQuotaScope,
-  formatCreditAmount,
   formatCreditBalance,
   maxUtilizationPct,
   windowKindLabel,
@@ -49,11 +48,6 @@ export interface ScopeCreditBalance {
   readonly total: number | null
   readonly currency: string
   readonly label: string
-}
-
-export interface CurrencyBalanceTotal {
-  readonly currency: string
-  readonly formatted: string
 }
 
 export function isScopeUsable(usability: ScopeUsability): boolean {
@@ -142,12 +136,9 @@ export interface RuntimeCallMetricRow {
   /** Turns. A turn's requests are its readings. */
   readonly entry_count: number
   readonly reading_count: number
-  readonly success_count: number
   readonly error_count: number
-  readonly total_tool_calls: number
   readonly total_input_tokens: number | null
   readonly total_output_tokens: number | null
-  readonly total_cache_read_tokens: number | null
   readonly cached_input: PairedCacheInput | null
   readonly total_cost_usd: number | null
   readonly p50_latency_ms: number | null
@@ -171,18 +162,6 @@ export type RuntimeMetrics24hSnapshot =
       readonly state: 'unavailable'
       readonly reason: string
     }
-
-interface RuntimeCallSummary {
-  readonly calls: number
-  readonly success: number
-  readonly errors: number
-  readonly toolCalls: number
-  readonly inputTokens: number | null
-  readonly outputTokens: number | null
-  readonly cacheReadTokens: number | null
-  readonly costUsd: number | null
-  readonly runtimes: readonly RuntimeCallMetricRow[]
-}
 
 export interface WindowBurnAnalysis {
   readonly label: string
@@ -233,7 +212,6 @@ export interface EnrichedQuotaScope {
   readonly apiUnreportedKind: ApiUnreportedKind | null
   readonly isLocalOnly: boolean
   readonly maxPct: number | null
-  readonly soonestResetSec: number | null
   readonly classification: ReturnType<typeof classifyQuotaScope>
   readonly accountLines: readonly string[]
   readonly windowBurns: readonly WindowBurnAnalysis[]
@@ -241,15 +219,6 @@ export interface EnrichedQuotaScope {
   readonly history: ScopeHistorySummary | null
   readonly scopeRuntimes: readonly RuntimeResolution[]
   readonly impact: ScopeImpactSummary
-}
-
-export interface QuotaFilterCounts {
-  readonly usable: number
-  readonly credits: number
-  readonly healthy_sub: number
-  readonly api_ready: number
-  readonly unusable: number
-  readonly all: number
 }
 
 function finiteNumber(val: unknown): number | null {
@@ -323,12 +292,9 @@ export function decodeRuntimeMetrics24h(raw: unknown): RuntimeMetrics24hSnapshot
       runtime_id: runtimeId,
       entry_count: nonNegativeInt(item.entry_count),
       reading_count: nonNegativeInt(item.reading_count),
-      success_count: nonNegativeInt(item.success_count),
       error_count: nonNegativeInt(item.error_count),
-      total_tool_calls: nonNegativeInt(item.total_tool_calls),
       total_input_tokens: finiteNumber(item.total_input_tokens),
       total_output_tokens: finiteNumber(item.total_output_tokens),
-      total_cache_read_tokens: finiteNumber(item.total_cache_read_tokens),
       cached_input: decodePairedCacheInput(item.cached_input),
       total_cost_usd: finiteNumber(item.total_cost_usd),
       p50_latency_ms: finiteNumber(item.p50_latency_ms),
@@ -437,38 +403,6 @@ export function analyzeWindowBurn(w: ProviderUsageWindow, nowUnix: number): Wind
   }
 }
 
-function sumOptionalNumbers(values: readonly (number | null)[]): number | null {
-  let sum = 0
-  let seen = false
-  for (const v of values) {
-    if (typeof v === 'number' && Number.isFinite(v)) {
-      sum += v
-      seen = true
-    }
-  }
-  return seen ? sum : null
-}
-
-/** Decision records carry the executed runtime ID. Its account binding can change. */
-export function summarizeRuntimeCalls(
-  metrics: RuntimeMetrics24hSnapshot | null,
-): RuntimeCallSummary | null {
-  if (!metrics || metrics.state !== 'ready') return null
-  const runtimes = [...metrics.runtimes]
-    .sort((a, b) => (b.entry_count - a.entry_count) || a.runtime_id.localeCompare(b.runtime_id))
-  return {
-    calls: runtimes.reduce((acc, r) => acc + r.entry_count, 0),
-    success: runtimes.reduce((acc, r) => acc + r.success_count, 0),
-    errors: runtimes.reduce((acc, r) => acc + r.error_count, 0),
-    toolCalls: runtimes.reduce((acc, r) => acc + r.total_tool_calls, 0),
-    inputTokens: sumOptionalNumbers(runtimes.map((r) => r.total_input_tokens)),
-    outputTokens: sumOptionalNumbers(runtimes.map((r) => r.total_output_tokens)),
-    cacheReadTokens: sumOptionalNumbers(runtimes.map((r) => r.total_cache_read_tokens)),
-    costUsd: sumOptionalNumbers(runtimes.map((r) => r.total_cost_usd)),
-    runtimes,
-  }
-}
-
 export function summarizeScopeHistory(
   scope: ProviderUsageScope,
   history: ProviderUsageHistoryResponse | null,
@@ -532,15 +466,6 @@ export function computeScopeImpact(
     .sort((a, b) => a.localeCompare(b))
 
   return { runtimeIds, laneIds, keepers }
-}
-
-function soonestFutureReset(scope: ProviderUsageScope, nowUnix: number): number | null {
-  let soonest: number | null = null
-  for (const w of scope.windows) {
-    if (typeof w.resets_at !== 'number' || !Number.isFinite(w.resets_at) || w.resets_at <= nowUnix) continue
-    if (soonest === null || w.resets_at < soonest) soonest = w.resets_at
-  }
-  return soonest
 }
 
 function extractScopeCreditBalances(
@@ -636,30 +561,6 @@ function usabilityToGroup(usability: ScopeUsability): QuotaGroupKey {
   }
 }
 
-export function summarizeCreditBalanceEntries(
-  items: readonly EnrichedQuotaScope[],
-): readonly CurrencyBalanceTotal[] {
-  const totals = new Map<string, number>()
-  for (const item of items) {
-    if (!item.isUsable) continue
-    for (const bal of item.creditBalances) {
-      if (!Number.isFinite(bal.remaining) || bal.remaining <= 0) continue
-      const currency = canonicalizeCurrency(bal.currency)
-      totals.set(currency, (totals.get(currency) ?? 0) + bal.remaining)
-    }
-  }
-  return [...totals.entries()]
-    .sort(([a], [b]) => {
-      if (a === 'USD' && b !== 'USD') return -1
-      if (b === 'USD' && a !== 'USD') return 1
-      return a.localeCompare(b)
-    })
-    .map(([currency, sum]) => ({
-      currency,
-      formatted: formatCreditAmount(sum, currency),
-    }))
-}
-
 /** Joins each account to the runtimes the accounts read lists for it
  *  (`runtime_ids`). A listed id the runtime document does not hold (the two
  *  documents are two reads) joins nothing. */
@@ -736,7 +637,6 @@ export function enrichQuotaScopes(params: {
       apiUnreportedKind,
       isLocalOnly,
       maxPct,
-      soonestResetSec: soonestFutureReset(scope, nowUnix),
       classification,
       accountLines,
       windowBurns,
@@ -746,59 +646,4 @@ export function enrichQuotaScopes(params: {
       impact: computeScopeImpact(scopeRuntimes, lanes, assignments),
     }
   })
-}
-
-export function countQuotaFilters(items: readonly EnrichedQuotaScope[]): QuotaFilterCounts {
-  let usable = 0
-  let credits = 0
-  let healthy_sub = 0
-  let api_ready = 0
-  let unusable = 0
-  for (const item of items) {
-    if (item.isUsable) usable += 1
-    if (item.group === 'credits') credits += 1
-    else if (item.group === 'healthy_sub') healthy_sub += 1
-    else if (item.group === 'api_ready') api_ready += 1
-    else unusable += 1
-  }
-  return { usable, credits, healthy_sub, api_ready, unusable, all: items.length }
-}
-
-function groupRank(g: QuotaGroupKey): number {
-  switch (g) {
-    case 'credits':
-      return 0
-    case 'healthy_sub':
-      return 1
-    case 'api_ready':
-      return 2
-    case 'unusable':
-      return 3
-  }
-}
-
-function compareNullableAsc(a: number | null, b: number | null): number {
-  if (a !== null && b !== null) return a - b
-  if (a !== null) return -1
-  if (b !== null) return 1
-  return 0
-}
-
-export function compareDefaultQuotaScopeOrder(a: EnrichedQuotaScope, b: EnrichedQuotaScope): number {
-  const rankDiff = groupRank(a.group) - groupRank(b.group)
-  if (rankDiff !== 0) return rankDiff
-  switch (a.group) {
-    case 'credits': {
-      const aHasBalance = a.creditBalances.length > 0 ? 0 : 1
-      const bHasBalance = b.creditBalances.length > 0 ? 0 : 1
-      return (aHasBalance - bHasBalance) || a.displayName.localeCompare(b.displayName)
-    }
-    case 'healthy_sub':
-      return compareNullableAsc(a.maxPct, b.maxPct) || a.displayName.localeCompare(b.displayName)
-    case 'api_ready':
-      return a.displayName.localeCompare(b.displayName)
-    case 'unusable':
-      return compareNullableAsc(a.soonestResetSec, b.soonestResetSec)
-        || a.displayName.localeCompare(b.displayName)
-  }
 }

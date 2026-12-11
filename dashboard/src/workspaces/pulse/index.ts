@@ -2,9 +2,10 @@ import { keeperGroupLabel } from '../../lib/keeper-group'
 /**
  * Workspace 1: `1 Pulse` (`/pulse`)
  *
- * - 4-KPI Hero Strip (`Active Keepers`, `Tasks Done/24h & Verify`, `Turns/24h`,
- *   `Spend/24h ($0 Sub / $0 Exhausted / ? Unreported)`), zero orphan 7th card,
+ * - Hero Strip (`Active Keepers`, `Tasks Done/24h & Verify`, `Turns/24h`),
  *   zero empty `0.000 Candle` box.
+ * - Quotas line (open turns, usable and blocked accounts, 24h cost) under the
+ *   strip, counted as Quotas · 지금 counts them (RFC quotas D10).
  * - Attention Queue Card (pending Approvals / Keeper Asks / Channel Gate /
  *   Goal confirmations / awaiting verifications / Failed Keepers).
  * - Company Fleet 24h Sparklines (`uPlot` synced to global `timeWindow` + 28–36px portrait avatars).
@@ -42,13 +43,8 @@ import type { WorkspaceViewProps } from '../types'
 import { OperatorBroadcast } from './operator-broadcast'
 import { PulseObservabilityPanel } from './pulse-observability-panel'
 import { loadPulseBundle, PULSE_OBSERVER_TOPICS, PULSE_TASK_LOOP_TOPICS, readPulseBundle } from './pulse-data'
-import { formatUsd } from '../runtime/types'
-import { buildPulseRuntimeUsage } from './pulse-runtime-usage'
 import { PulseQuotasLine, type PulseOperatorReads } from './pulse-quotas-line'
-import {
-  canReadOperatorAccounts,
-  OPERATOR_ACCOUNTS_ADMIN_ONLY,
-} from '../runtime/operator-accounts-read'
+import { canReadOperatorAccounts } from '../runtime/operator-accounts-read'
 import {
   ATTENTION_PREVIEW_ROWS,
   AttentionClock,
@@ -103,7 +99,6 @@ const KPI_ICONS: Record<PulseKpiCard['id'], ShellIconName> = {
   active_keepers: 'keepers',
   tasks_24h: 'work',
   turns_24h: 'pulse',
-  spend_24h: 'runtime',
 }
 
 function PulseReadWarning({ observation, late }: { observation: Observed<unknown>; late: boolean }) {
@@ -253,7 +248,7 @@ function keeperCtxTone(obs: Observed<number>): 'ok' | 'warn' | 'bad' | 'default'
 export function PulseWorkspace(props: WorkspaceViewProps) {
   const win: TimeWindow = timeWindow.value
   const epoch = sessionEpoch.value
-  const bundle = readPulseBundle(win)
+  const bundle = readPulseBundle()
   // A re-read marks each source stale for as long as it is out; "지연됨" is
   // for a source that stays that way.
   const late = {
@@ -262,8 +257,6 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
     keepers: useLateRead(bundle.keepers),
     board: useLateRead(bundle.board),
     goals: useLateRead(bundle.goals),
-    runtimeResolved: useLateRead(bundle.runtimeResolved),
-    runtimeAccounts: useLateRead(bundle.runtimeAccounts),
   }
   const [observedAtSec, setObservedAtSec] = useState<number>(() => Math.floor(Date.now() / 1000))
   const [openSparklines, setOpenSparklines] = useState<ReadonlySet<string | null | undefined>>(() => new Set())
@@ -283,7 +276,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   ) => {
     const startEpoch = currentSessionEpoch()
     const refreshWindow = timeWindow.peek()
-    const reads: Promise<unknown>[] = [loadPulseBundle(refreshWindow, reason)]
+    const reads: Promise<unknown>[] = [loadPulseBundle(reason)]
     // The verification loop card reads when it mounts or shows another
     // window. Here a press reads, and so does a Task change or a stream that
     // was cut, so the button ends with the card's read too.
@@ -362,11 +355,8 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
         shell: bundle.shell,
         keepers: bundle.keepers,
         costs: bundle.costs,
-        usage: bundle.usage,
-        window: win,
-        nowSec,
       }),
-    [bundle.shell, bundle.keepers, bundle.costs, bundle.usage, win, nowSec],
+    [bundle.shell, bundle.keepers, bundle.costs],
   )
 
   const keepersList: readonly PulseKeeperRow[] = bundle.keepers.kind === 'value' ? bundle.keepers.data : []
@@ -517,92 +507,6 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
         : { accounts: bundle.runtimeAccounts, resolved: bundle.runtimeResolved, metrics: bundle.runtimeMetrics24h },
     [accountsAdminOnly, bundle.runtimeAccounts, bundle.runtimeResolved, bundle.runtimeMetrics24h],
   )
-  const runtimeUsage = useMemo(() => {
-    if (bundle.runtimeAccounts.kind !== 'value' || bundle.runtimeResolved.kind !== 'value') return null
-    return buildPulseRuntimeUsage({
-      accounts: bundle.runtimeAccounts.data,
-      resolved: bundle.runtimeResolved.data,
-      metrics24h: bundle.runtimeMetrics24h.kind === 'value' ? bundle.runtimeMetrics24h.data : null,
-      nowSec,
-    })
-  }, [bundle.runtimeAccounts, bundle.runtimeResolved, bundle.runtimeMetrics24h, nowSec])
-
-  const renderRuntimeUsageBody = () => {
-    if (accountsAdminOnly) {
-      return html`<div className="pulse-empty" data-testid="pulse-runtime-usage-admin-only">${OPERATOR_ACCOUNTS_ADMIN_ONLY}</div>`
-    }
-    if (bundle.runtimeResolved.kind === 'loading' || bundle.runtimeAccounts.kind === 'loading') {
-      return html`<div className="pulse-empty">사용 가능한 런타임 현황 불러오는 중…</div>`
-    }
-    if (bundle.runtimeResolved.kind === 'failed') {
-      return html`<div className="ap-error" role="alert">런타임 현황 조회 실패: ${bundle.runtimeResolved.error.message}</div>`
-    }
-    if (bundle.runtimeAccounts.kind === 'failed') {
-      return html`<div className="ap-error" role="alert">운영자 계정 조회 실패: ${bundle.runtimeAccounts.error.message}</div>`
-    }
-    if (runtimeUsage === null) {
-      const unread = bundle.runtimeAccounts.kind === 'value' ? bundle.runtimeResolved : bundle.runtimeAccounts
-      return html`<div className="pulse-empty">${formatObserved(unread)}</div>`
-    }
-    if (runtimeUsage.items.length === 0) {
-      return html`
-        <div className="pulse-empty">
-          ${runtimeUsage.hiddenUnusableCount > 0
-            ? `현재 바로 사용할 수 있는 런타임이 없습니다 (사용 불가 ${runtimeUsage.hiddenUnusableCount}개 숨김 — Runtime Quotas에서 확인).`
-            : '등록된 런타임 사용량 스코프가 없습니다.'}
-        </div>
-      `
-    }
-    const renderRuntimeTile = (rt: (typeof runtimeUsage.items)[number]) => html`
-      <button
-        key=${rt.key}
-        type="button"
-        className="pulse-rt-tile"
-        data-testid=${`pulse-rt-tile-${rt.providerId}`}
-        title=${`${rt.name} · ${rt.primaryBadge} · ${rt.detailText}`}
-        onClick=${() => props.onNavigate(ROUTE.runtimeQuotas)}
-      >
-        <div className="pulse-rt-head">
-          <span className="pulse-rt-name">${rt.name}</span>
-          <span className="pulse-pill" data-tone=${rt.tone}>${rt.primaryBadge}</span>
-        </div>
-        ${rt.usagePct !== null && html`
-          <progress
-            className="pulse-rt-bar"
-            data-tone=${rt.barTone}
-            max="100"
-            value=${rt.usagePct}
-          />
-        `}
-        <span className="pulse-rt-meta">${rt.detailText}</span>
-      </button>
-    `
-    const measuredItems = runtimeUsage.items.filter((rt) => rt.primaryBadge !== '잔액 미확인')
-    const unmeasuredItems = runtimeUsage.items.filter((rt) => rt.primaryBadge === '잔액 미확인')
-    if (measuredItems.length > 0 && unmeasuredItems.length > 2) {
-      return html`
-        <div className="pulse-rt-grid">
-          ${measuredItems.map(renderRuntimeTile)}
-        </div>
-        <details className="ap-disclosure pulse-rt-unmeasured" data-testid="pulse-rt-unmeasured-disclosure">
-          <summary className="ap-disclosure-trigger">
-            <span>잔액 미확인 런타임 ${unmeasuredItems.length}개 보기</span>
-          </summary>
-          <div className="ap-disclosure-body">
-            <div className="pulse-rt-grid">
-              ${unmeasuredItems.map(renderRuntimeTile)}
-            </div>
-          </div>
-        </details>
-      `
-    }
-    return html`
-      <div className="pulse-rt-grid">
-        ${runtimeUsage.items.map(renderRuntimeTile)}
-      </div>
-    `
-  }
-
   const worldMemory = bundle.worldMemory.kind === 'value' ? bundle.worldMemory.data : null
 
   return html`
@@ -615,7 +519,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
         </div>
       </header>
 
-      <!-- 4-KPI Hero Strip -->
+      <!-- Hero Strip -->
       <section className="pulse-kpis" aria-label="핵심 지표">
         ${kpis.map((kpi) => {
           const text = formatObserved(kpi.value)
@@ -1141,55 +1045,6 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
         </div>
       </div>
 
-      <!-- Compact 1-line Available Runtimes disclosure placed below Fleet & Attention -->
-      <details
-        className="ap-disclosure pulse-runtime-disclosure"
-        data-testid="pulse-runtime-usage"
-        aria-label="사용 가능한 런타임 사용량 및 잔액"
-        open=${(bundle.runtimeResolved.kind === 'failed' || (!accountsAdminOnly && bundle.runtimeAccounts.kind === 'failed')) || undefined}
-      >
-        <summary className="ap-disclosure-trigger">
-          <span className="pulse-card-title-group">
-            <span>Available Runtimes</span>
-            <${PulseReadWarning} observation=${bundle.runtimeResolved} late=${late.runtimeResolved} />
-            ${!accountsAdminOnly && html`
-              <${PulseReadWarning} observation=${bundle.runtimeAccounts} late=${late.runtimeAccounts} />
-            `}
-          </span>
-          <span className="pulse-header-meta">
-            ${runtimeUsage !== null && html`
-              <span className="pulse-pill" data-tone=${runtimeUsage.usableCount > 0 ? 'ok' : 'warn'}>
-                사용 가능 ${runtimeUsage.usableCount}
-              </span>
-              ${runtimeUsage.creditTotalEntries.map((entry) => html`
-                <span key=${entry.currency} className="pulse-pill" data-tone="info">
-                  ${entry.formatted}
-                </span>
-              `)}
-              ${runtimeUsage.runtimeCalls24h !== null && html`
-                <span className="pulse-pill">
-                  호출 ${runtimeUsage.runtimeCalls24h}${runtimeUsage.runtimeCostUsd24h === null ? '' : ` · ${formatUsd(runtimeUsage.runtimeCostUsd24h)}`}
-                </span>
-              `}
-              ${runtimeUsage.hiddenUnusableCount > 0 && html`
-                <span className="pulse-pill" data-testid="pulse-runtime-hidden-count">
-                  숨김 ${runtimeUsage.hiddenUnusableCount}
-                </span>
-              `}
-            `}
-            <span aria-hidden="true">▸</span>
-          </span>
-        </summary>
-        <div className="ap-disclosure-body">
-          <div className="pulse-card-head">
-            <span aria-hidden="true"></span>
-            <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.runtimeQuotas)}>
-              Runtime Quotas →
-            </button>
-          </div>
-          ${renderRuntimeUsageBody()}
-        </div>
-      </details>
     </div>
   `
 }

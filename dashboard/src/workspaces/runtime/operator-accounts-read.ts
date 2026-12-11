@@ -15,8 +15,7 @@
  *
  * Quotas and Efficiency read both routes through these functions, so each
  * answer has one cache entry whichever of the two opens first. Pulse reads
- * the accounts here too, but reads the usage history under its own key and
- * decoder (`pulse:usage:<window>` in pulse-data.ts).
+ * the accounts here too, and no usage history.
  */
 
 import { authSession, canAccessAdmin, type AuthSession } from '../../core/auth'

@@ -894,8 +894,8 @@ let task_creation_receipts_of_yojson = function
   | _ -> Error "backlog.task_creation_receipts must be a list"
 
 type backlog = {
-  patchbay_task_inputs : Patchbay_task_input.t;
   tasks: task list;
+  patchbay_task_inputs : Patchbay_task_input.t;
   pending_completion_rejections: pending_completion_rejection list;
   delivered_completion_rejections: pending_completion_rejection list;
   pending_completion_approvals: pending_completion_approval list;

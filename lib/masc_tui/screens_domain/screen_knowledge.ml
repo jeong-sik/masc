@@ -1606,8 +1606,7 @@ let draw_wiki_preview ~show_inline_rail ~zoomed ~scroll ~grid ~cache
                 | None ->
                     H.draw_observed_placeholder ~grid ~rect:content ~theme ~lang k.wiki_index))
 
-(* The name of a lint kind. A kind this build does not know is shown as the
-   server wrote it. *)
+(* The name of a lint kind. *)
 let wiki_lint_kind_say = function
   | Wire_knowledge.Broken_link -> Say.make ~ko:"깨진 링크" ~en:"Broken link"
   | Wire_knowledge.Unsupported_link ->
@@ -1633,7 +1632,6 @@ let wiki_lint_kind_say = function
       Say.make ~ko:"로그 리비전이 문서보다 앞섬" ~en:"Log ahead of page"
   | Wire_knowledge.Revision_log_hole ->
       Say.make ~ko:"로그에 빠진 리비전" ~en:"Revision missing from log"
-  | Wire_knowledge.Other_lint raw -> Say.literal raw
 
 let draw_wiki_links_lint_card ~slug ~lang ~(k : Knowledge_store.t) ~cache
     ~(rect : Rect.t) ~(theme : Theme.t) ~bp grid =
@@ -1855,8 +1853,7 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
               | Wire_knowledge.Hearsay_only
               | Wire_knowledge.Unreadable_page
               | Wire_knowledge.Revision_log_gap
-              | Wire_knowledge.Revision_log_hole
-              | Wire_knowledge.Other_lint _ ->
+              | Wire_knowledge.Revision_log_hole ->
                   None)
             rep.findings
           |> unique_strings
@@ -1869,7 +1866,7 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
             | None -> []
         in
         Some
-          ( Wire_knowledge.wiki_lint_tally rep.counts ~findings:rep.findings
+          ( Wire_knowledge.wiki_lint_tally rep.counts
           , rep.duplicate_title_candidates
           , orphans )
     | None -> (
@@ -1877,7 +1874,6 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
         | Some idx ->
             Some
               ( Wire_knowledge.wiki_lint_tally idx.lint.counts
-                  ~findings:idx.lint.findings
               , idx.lint.duplicate_title_candidates
               , idx.lint.orphans )
         | None -> None)

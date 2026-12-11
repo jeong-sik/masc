@@ -29,6 +29,7 @@ val board_delete_path : string
 val wiki_index_path : string
 
 val wiki_page_path : page:string -> string
+val wiki_put_path : page:string -> string
 val wiki_log_path : limit:int -> string
 val wiki_search_path : query:string -> limit:int -> string
 val wiki_lint_path : string
@@ -269,7 +270,6 @@ type wiki_lint_kind =
   | Unreadable_page
   | Revision_log_gap
   | Revision_log_hole
-  | Other_lint of string
 
 type wiki_lint_finding = {
   kind : wiki_lint_kind;
@@ -336,8 +336,7 @@ type wiki_lint_counts = {
 
 (** The header's lint numbers. [broken] is what a reader cannot follow: a
     link or an embed to nothing, and a page that does not read. [other] is
-    every other finding but the orphans and the duplicate titles, including
-    findings of a kind this build has no count for. *)
+    every other finding but the orphans and the duplicate titles. *)
 type wiki_lint_tally = {
   duplicates : int;
   orphans : int;
@@ -345,8 +344,7 @@ type wiki_lint_tally = {
   other : int;
 }
 
-val wiki_lint_tally :
-  wiki_lint_counts -> findings:wiki_lint_finding list -> wiki_lint_tally
+val wiki_lint_tally : wiki_lint_counts -> wiki_lint_tally
 
 type wiki_index_lint = {
   total_findings : int;
@@ -448,7 +446,6 @@ type wiki_put_request = {
 }
 
 val wiki_source_to_string : wiki_source -> string
-val wiki_source_of_string : string -> wiki_source option
 
 val decode_wiki_index : Yojson.Safe.t -> (wiki_index, string) result
 val decode_wiki_page_detail : Yojson.Safe.t -> (wiki_page_detail, string) result
@@ -471,7 +468,7 @@ type wiki_put_result = {
 val decode_wiki_put_result : Yojson.Safe.t -> (wiki_put_result, string) result
 (** Decode the [PUT /api/v1/wiki/:slug] answer. It names the revision written
     but carries no rendered page, so the page is read again with
-    [GET /api/v1/wiki/:slug]. *)
+    [Query.wikiPage]. *)
 
 (** {1 Artifacts} *)
 

@@ -1308,7 +1308,36 @@ let pp_link_target ppf = function
 
 let link_target = Alcotest.testable pp_link_target ( = )
 
-(* GET /api/v1/wiki/<slug>: one row per link in the page body. The server
+let operator_caller () : Masc.Auth_gate.authenticated =
+  let id label = function
+    | Ok id -> id
+    | Error err -> failwith (label ^ ": " ^ Authz_id.error_to_string err)
+  in
+  {
+    Masc.Auth_gate.principal =
+      Authz_types.Principal.Human
+        (id "user id" (Authz_types.User_id.of_string "test-operator"));
+    binding =
+      Masc.Auth_gate.Session
+        (id "session id"
+           (Authz_types.Session_id.of_string "test-operator-session"));
+    pat_binding = Authz_types.Pat_binding.Not_pat;
+    role = Masc_domain.Admin;
+    narrowing = Auth.Unnarrowed;
+  }
+
+(* The page as the TUI reads it: its own generated query, run by the server's
+   GraphQL handler, decoded by the TUI. *)
+let wiki_page_read ~config ~slug =
+  let response =
+    Masc.Graphql_api.handle_query ~config ~caller:(operator_caller ())
+      ~variables_json:(`Assoc [ ("slug", `String slug) ])
+      ~query:Masc_tui_protocol.Wiki_page_graphql_query.query ()
+  in
+  Alcotest.(check bool) "HTTP 200" true (response.status = `OK);
+  Wire_knowledge.decode_wiki_page_detail (Yojson.Safe.from_string response.body)
+
+(* Query.wikiPage: one row per link in the page body. The server
    sends an unsupported link's raw text as its target, and that text is blank
    for [[x]()] and [[x](<>)]. *)
 let test_wiki_page_links_roundtrip () =
@@ -1319,7 +1348,6 @@ let test_wiki_page_links_roundtrip () =
       mkdir_p (Filename.concat base ".masc/config/keepers");
       mkdir_p (Filename.concat base ".masc/keepers");
       let config = Masc.Workspace.default_config base in
-      let base_path = config.Masc.Workspace.base_path in
       let slug = "link-shapes" in
       let page_body =
         String.concat "\n"
@@ -1357,15 +1385,7 @@ let test_wiki_page_links_roundtrip () =
       | Ok _ -> ()
       | Error (_, json) ->
           Alcotest.fail ("wiki PUT failed: " ^ Yojson.Safe.to_string json));
-      let page_json =
-        match
-          Server_dashboard_http_wiki.get_page_json ~now ~base_path ~slug ()
-        with
-        | Ok json -> json
-        | Error (_, json) ->
-            Alcotest.fail ("wiki GET failed: " ^ Yojson.Safe.to_string json)
-      in
-      match Wire_knowledge.decode_wiki_page_detail page_json with
+      match wiki_page_read ~config ~slug with
       | Error e -> Alcotest.fail ("wiki page decode failed: " ^ e)
       | Ok page ->
           let decoded =
@@ -1410,7 +1430,7 @@ let test_wiki_page_links_roundtrip () =
           Alcotest.(check (list (pair string link_target)))
             "every link shape decodes to its kind" expected decoded)
 
-(* GET /api/v1/wiki/:slug lists the embeds the server found, outside code,
+(* Query.wikiPage lists the embeds the server found, outside code,
    and the TUI decodes each kind the server sends. *)
 let test_wiki_page_embeds_roundtrip () =
   let base = Filename.temp_dir "masc_tui_wiki_embeds_" "" in
@@ -1491,15 +1511,7 @@ let test_wiki_page_embeds_roundtrip () =
             [ sha; link_sha ] missing
       | Error (_, json) ->
           Alcotest.fail ("wiki PUT failed: " ^ Yojson.Safe.to_string json));
-      let page_json =
-        match
-          Server_dashboard_http_wiki.get_page_json ~now ~base_path ~slug ()
-        with
-        | Ok json -> json
-        | Error (_, json) ->
-            Alcotest.fail ("wiki GET failed: " ^ Yojson.Safe.to_string json)
-      in
-      match Wire_knowledge.decode_wiki_page_detail page_json with
+      match wiki_page_read ~config ~slug with
       | Error e -> Alcotest.fail ("wiki page decode failed: " ^ e)
       | Ok page ->
           let shape (embed : Wire_knowledge.wiki_embed) =
@@ -1768,7 +1780,6 @@ let test_schedule_create_roundtrip () =
    save that names the page read back is accepted as an update. *)
 let test_wiki_put_roundtrip () =
   with_workspace (fun config _ ->
-      let base_path = config.Workspace.base_path in
       let put ~expected_revision ~expected_sha256 body =
         let request : Wire_knowledge.wiki_put_request =
           {
@@ -1800,16 +1811,9 @@ let test_wiki_put_roundtrip () =
             | Error e -> Alcotest.fail ("PUT answer: " ^ e))
       in
       let read_back () =
-        match Server_dashboard_http_wiki.get_page_json ~base_path ~slug:"guide" ()
-        with
-        | Error (status, json) ->
-            Alcotest.failf "GET refused (HTTP %d): %s"
-              (Httpun.Status.to_code status)
-              (Yojson.Safe.to_string json)
-        | Ok json -> (
-            match Wire_knowledge.decode_wiki_page_detail json with
-            | Ok page -> page
-            | Error e -> Alcotest.fail ("GET answer: " ^ e))
+        match wiki_page_read ~config ~slug:"guide" with
+        | Ok page -> page
+        | Error e -> Alcotest.fail ("GET answer: " ^ e)
       in
       let created =
         put ~expected_revision:None ~expected_sha256:None "# Guide\n\nFirst."
@@ -2371,24 +2375,6 @@ let test_declared_keepers_roster_roundtrip () =
    Keeper's turn-record store, oldest first, and counts the rows it cannot
    read. Only a per-request input the provider measured, within the window,
    counts as a fill. *)
-let operator_caller () : Masc.Auth_gate.authenticated =
-  let id label = function
-    | Ok id -> id
-    | Error err -> failwith (label ^ ": " ^ Authz_id.error_to_string err)
-  in
-  {
-    Masc.Auth_gate.principal =
-      Authz_types.Principal.Human
-        (id "user id" (Authz_types.User_id.of_string "test-operator"));
-    binding =
-      Masc.Auth_gate.Session
-        (id "session id"
-           (Authz_types.Session_id.of_string "test-operator-session"));
-    pat_binding = Authz_types.Pat_binding.Not_pat;
-    role = Masc_domain.Admin;
-    narrowing = Auth.Unnarrowed;
-  }
-
 let turn_records_answer ~config ~reads_keeper ~keeper ~limit =
   let response =
     Masc.Graphql_api.handle_query ~config ~caller:(operator_caller ())

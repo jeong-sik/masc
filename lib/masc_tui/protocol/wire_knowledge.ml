@@ -45,7 +45,10 @@ let board_delete_path = "/api/v1/dashboard/board/delete"
 
 let wiki_index_path = Wiki_index_graphql_query.get_path
 
-let wiki_page_path ~page = "/api/v1/wiki/" ^ percent_encode page
+let wiki_page_path ~page = Wiki_page_graphql_query.get_path ~slug:page
+
+(* The write goes to the REST route; only the read is GraphQL. *)
+let wiki_put_path ~page = "/api/v1/wiki/" ^ percent_encode page
 
 let wiki_log_path ~limit =
   Wiki_log_graphql_query.get_path ~limit:(max 1 limit)
@@ -922,7 +925,6 @@ type wiki_lint_kind =
   | Unreadable_page
   | Revision_log_gap
   | Revision_log_hole
-  | Other_lint of string
 
 type wiki_lint_finding = {
   kind : wiki_lint_kind;
@@ -994,16 +996,6 @@ type wiki_lint_tally = {
   other : int;
 }
 
-(* A kind this build does not know has no count field, since the decoder
-   drops its key, so its findings are counted from the list. *)
-let has_no_count = function
-  | Broken_link | Unsupported_link | Broken_media_embed | Broken_wiki_embed
-  | Broken_artifact_embed | Invalid_embed | Unsupported_embed | Orphan_page
-  | Orphan_unconfirmed | Missing_sources | Hearsay_only | Unreadable_page
-  | Revision_log_gap | Revision_log_hole ->
-      false
-  | Other_lint _ -> true
-
 (* Warning 9 is on here: a count added to the record and left out of this
    pattern stops the build until it goes in one of the four. *)
 let[@warning "+9"] wiki_lint_tally
@@ -1023,13 +1015,7 @@ let[@warning "+9"] wiki_lint_tally
       revision_log_gap;
       revision_log_hole;
       duplicate_title_candidates;
-    } ~findings =
-  let uncounted =
-    List.length
-      (List.filter
-         (fun (finding : wiki_lint_finding) -> has_no_count finding.kind)
-         findings)
-  in
+    } =
   {
     duplicates = duplicate_title_candidates;
     orphans = orphan;
@@ -1038,8 +1024,7 @@ let[@warning "+9"] wiki_lint_tally
       + broken_artifact_embed + unreadable_page;
     other =
       unsupported_link + invalid_embed + unsupported_embed + orphan_unconfirmed
-      + missing_sources + hearsay_only + revision_log_gap + revision_log_hole
-      + uncounted;
+      + missing_sources + hearsay_only + revision_log_gap + revision_log_hole;
   }
 
 type wiki_index_lint = {
@@ -1147,31 +1132,6 @@ let wiki_source_to_string = function
   | Source_experiment -> "experiment"
   | Source_observation -> "observation"
 
-let wiki_source_of_string raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "direct_experience" -> Some Source_direct_experience
-  | "research" -> Some Source_research
-  | "experiment" -> Some Source_experiment
-  | "observation" -> Some Source_observation
-  | _ -> None
-
-let wiki_lint_kind_of_string = function
-  | "broken_link" -> Broken_link
-  | "unsupported_link" -> Unsupported_link
-  | "broken_media_embed" -> Broken_media_embed
-  | "broken_wiki_embed" -> Broken_wiki_embed
-  | "broken_artifact_embed" -> Broken_artifact_embed
-  | "invalid_embed" -> Invalid_embed
-  | "unsupported_embed" -> Unsupported_embed
-  | "orphan" | "orphan_page" -> Orphan_page
-  | "orphan_unconfirmed" -> Orphan_unconfirmed
-  | "missing_sources" -> Missing_sources
-  | "hearsay_only" -> Hearsay_only
-  | "unreadable_page" -> Unreadable_page
-  | "revision_log_gap" -> Revision_log_gap
-  | "revision_log_hole" -> Revision_log_hole
-  | other -> Other_lint other
-
 let optional_nonnegative_count_field json key =
   match optional_int_field json key with
   | Ok (Some n) when n < 0 -> Error (Printf.sprintf "field %S must be >= 0, got %d" key n)
@@ -1179,163 +1139,6 @@ let optional_nonnegative_count_field json key =
 
 let optional_nonnegative_count json key =
   Result.map (Option.value ~default:0) (optional_nonnegative_count_field json key)
-
-let decode_wiki_lint_finding json =
-  let* kind_str = required_nonblank_string json "kind" in
-  let* subject = required_nonblank_string json "subject" in
-  let* page = optional_nonblank_string json "page" in
-  let* file = optional_nonblank_string json "file" in
-  let* line = optional_int_field json "line" in
-  let* target = optional_nonblank_string json "target" in
-  let* form = optional_nonblank_string json "form" in
-  let* reason = optional_nonblank_string json "reason" in
-  let* log_revision = optional_int_field json "log_revision" in
-  let* page_revision = optional_int_field json "page_revision" in
-  let* missing_revision = optional_int_field json "missing_revision" in
-  Ok
-    {
-      kind = wiki_lint_kind_of_string kind_str;
-      subject;
-      page;
-      file;
-      line;
-      target;
-      form;
-      reason;
-      log_revision;
-      page_revision;
-      missing_revision;
-    }
-
-let decode_wiki_frontmatter json =
-  let* title = required_nonblank_string json "title" in
-  let* summary = required_string_field json "summary" in
-  let* source = decode_enum ~field:"source" wiki_source_of_string json in
-  let* author = required_nonblank_string json "author" in
-  let* created = required_nonblank_string json "created" in
-  let* updated = required_nonblank_string json "updated" in
-  let* revision = required_nonnegative_int_field json "revision" in
-  let* tags = required_string_list json "tags" in
-  Ok { title; summary; source; author; created; updated; revision; tags }
-
-(* The [kind] spellings are the server's [link_to_json] in
-   server_dashboard_http_wiki.ml. Only a [page] link carries [exists]. *)
-let decode_wiki_link_target json =
-  let* kind = required_string_field json "kind" in
-  match kind with
-  | "page" ->
-      let* slug = required_nonblank_string json "target" in
-      let* exists = required_bool_field json "exists" in
-      Ok (Link_page { slug; exists })
-  | "own_file" ->
-      let* file = required_nonblank_string json "target" in
-      Ok (Link_own_file file)
-  | "external" ->
-      let* url = required_nonblank_string json "target" in
-      Ok (Link_external url)
-  | "invalid_name" ->
-      let* raw = required_nonblank_string json "target" in
-      Ok (Link_invalid_name raw)
-  | "unsupported:anchor" -> Ok (Link_unsupported Unsupported_anchor)
-  | "unsupported:scheme" -> Ok (Link_unsupported Unsupported_scheme)
-  | "unsupported:path" -> Ok (Link_unsupported Unsupported_path)
-  | "unsupported:not_markdown" -> Ok (Link_unsupported Unsupported_not_markdown)
-  | "unsupported:wikilink" -> Ok (Link_unsupported Unsupported_wikilink)
-  | other -> Error (Printf.sprintf "unknown wiki link kind %S" other)
-
-let decode_wiki_outgoing_link json =
-  let* text = required_string_field json "text" in
-  let* target = decode_wiki_link_target json in
-  let* raw = required_string_field json "raw" in
-  let* line = required_nonnegative_int_field json "line" in
-  Ok ({ text; target; raw; line } : wiki_outgoing_link)
-
-let decode_wiki_media json ~sha256 =
-  let* exists = required_nullable_bool_field json "exists" in
-  let* path = optional_string_field json "path" in
-  match exists, path with
-  | Some true, Some path ->
-      let matches_sha =
-        match Wire_attachment.served_path path with
-        | Some (Attachment_id id) -> String.equal id ("att_" ^ sha256)
-        | Some (Media_token token) -> String.equal token sha256
-        | None -> false
-      in
-      if matches_sha then Ok (Media_ready { path })
-      else Error "wiki media path does not match its SHA-256 target"
-  | Some false, None -> Ok Media_missing
-  | (Some true | None), None -> Ok Media_unavailable
-  | (Some false | None), Some _ -> Error "wiki media path requires exists=true"
-
-(* The [kind] and [syntax] spellings are the server's [embed_to_json] in
-   server_dashboard_http_wiki.ml. *)
-let decode_wiki_embed json =
-  let* kind = required_string_field json "kind" in
-  let* target =
-    match kind with
-    | "media" ->
-        let* sha256 = required_nonblank_string json "target" in
-        if not (Wire_runtime.is_lowercase_sha256_hex sha256) then
-          Error "wiki media target must be a lowercase SHA-256 digest"
-        else
-          let* media = decode_wiki_media json ~sha256 in
-          Ok (Embed_media { sha256; media })
-    | "wiki" ->
-        let* slug = required_nonblank_string json "target" in
-        let* exists = required_bool_field json "exists" in
-        Ok (Embed_wiki { slug; exists })
-    | "artifact" ->
-        let* id = required_nonblank_string json "target" in
-        let* exists = required_nullable_bool_field json "exists" in
-        Ok (Embed_artifact { id; exists })
-    | "invalid" -> Ok Embed_invalid
-    | "unsupported" -> Ok Embed_unsupported
-    | other -> Error (Printf.sprintf "unknown wiki embed kind %S" other)
-  in
-  let* label = required_nullable_string_field json "label" in
-  let* syntax =
-    let* syntax = required_string_field json "syntax" in
-    match syntax with
-    | "obsidian" -> Ok Embed_obsidian
-    | "markdown_media" -> Ok Embed_markdown_media
-    | other -> Error (Printf.sprintf "unknown wiki embed syntax %S" other)
-  in
-  let* raw = required_nonblank_string json "raw" in
-  Ok ({ target; label; syntax; raw } : wiki_embed)
-
-let decode_wiki_page_detail json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* page = required_nonblank_string body "page" in
-  let* slug = required_nonblank_string body "slug" in
-  let* file = required_nonblank_string body "file" in
-  let* fm_obj = required_object_field body "frontmatter" in
-  let* frontmatter = decode_wiki_frontmatter fm_obj in
-  let* sha256 = required_nonblank_string body "sha256" in
-  let* body_markdown = required_string_field body "body_markdown" in
-  let* link_items = required_list_field body "outgoing_links" in
-  let* outgoing_links =
-    decode_list "outgoing_links" decode_wiki_outgoing_link link_items
-  in
-  let* embed_items = required_list_field body "embeds" in
-  let* embeds = decode_list "embeds" decode_wiki_embed embed_items in
-  let* backlinks = required_string_list body "backlinks" in
-  let* finding_items = required_list_field body "lint_findings" in
-  let* lint_findings =
-    decode_list "lint_findings" decode_wiki_lint_finding finding_items
-  in
-  Ok
-    {
-      page;
-      slug;
-      file;
-      frontmatter;
-      sha256;
-      body_markdown;
-      outgoing_links;
-      embeds;
-      backlinks;
-      lint_findings;
-    }
 
 let decode_wiki_log_entry (row : Wiki_log_graphql_t.entry) =
   let nonblank field value =
@@ -1556,7 +1359,7 @@ let decode_wiki_lint_count_list ~what ~duplicates
   in
   Ok counts
 
-let decode_wiki_lint_finding_row ~what (row : Wiki_lint_graphql_t.finding) =
+let decode_wiki_lint_finding_row ~rows (row : Wiki_lint_graphql_t.finding) =
   let blank_is_absent = function
     | None -> None
     | Some text ->
@@ -1565,7 +1368,7 @@ let decode_wiki_lint_finding_row ~what (row : Wiki_lint_graphql_t.finding) =
   in
   let* subject =
     match String.trim row.subject with
-    | "" -> Error (what ^ ".findings[].subject must not be blank")
+    | "" -> Error (rows ^ "[].subject must not be blank")
     | trimmed -> Ok trimmed
   in
   Ok
@@ -1633,7 +1436,7 @@ let decode_wiki_lint json =
   in
   let* findings =
     decode_list "findings"
-      (decode_wiki_lint_finding_row ~what:"wikiLint")
+      (decode_wiki_lint_finding_row ~rows:"wikiLint.findings")
       lint.findings
   in
   Ok
@@ -1690,7 +1493,7 @@ let decode_wiki_index_count_list ~duplicates
        rows)
 
 let decode_wiki_index_finding_row (r : Wiki_index_graphql_t.finding) =
-  decode_wiki_lint_finding_row ~what:"wikiIndex.lint"
+  decode_wiki_lint_finding_row ~rows:"wikiIndex.lint.findings"
     {
       Wiki_lint_graphql_t.kind = lint_kind_of_index_kind r.kind;
       subject = r.subject;
@@ -1827,6 +1630,196 @@ let decode_wiki_index json =
           duplicate_title_candidates;
           findings;
         };
+    }
+
+(* The page read declares its own copy of the source and lint types (the
+   generator reads one ATD file per read), so its findings go through the lint
+   decoders above. *)
+let lint_kind_of_page_kind = function
+  | Wiki_page_graphql_t.Kind_broken_link -> Wiki_lint_graphql_t.Kind_broken_link
+  | Wiki_page_graphql_t.Kind_unsupported_link ->
+      Wiki_lint_graphql_t.Kind_unsupported_link
+  | Wiki_page_graphql_t.Kind_broken_media_embed ->
+      Wiki_lint_graphql_t.Kind_broken_media_embed
+  | Wiki_page_graphql_t.Kind_broken_wiki_embed ->
+      Wiki_lint_graphql_t.Kind_broken_wiki_embed
+  | Wiki_page_graphql_t.Kind_broken_artifact_embed ->
+      Wiki_lint_graphql_t.Kind_broken_artifact_embed
+  | Wiki_page_graphql_t.Kind_invalid_embed ->
+      Wiki_lint_graphql_t.Kind_invalid_embed
+  | Wiki_page_graphql_t.Kind_unsupported_embed ->
+      Wiki_lint_graphql_t.Kind_unsupported_embed
+  | Wiki_page_graphql_t.Kind_orphan -> Wiki_lint_graphql_t.Kind_orphan
+  | Wiki_page_graphql_t.Kind_orphan_unconfirmed ->
+      Wiki_lint_graphql_t.Kind_orphan_unconfirmed
+  | Wiki_page_graphql_t.Kind_missing_sources ->
+      Wiki_lint_graphql_t.Kind_missing_sources
+  | Wiki_page_graphql_t.Kind_hearsay_only ->
+      Wiki_lint_graphql_t.Kind_hearsay_only
+  | Wiki_page_graphql_t.Kind_unreadable_page ->
+      Wiki_lint_graphql_t.Kind_unreadable_page
+  | Wiki_page_graphql_t.Kind_revision_log_gap ->
+      Wiki_lint_graphql_t.Kind_revision_log_gap
+  | Wiki_page_graphql_t.Kind_revision_log_hole ->
+      Wiki_lint_graphql_t.Kind_revision_log_hole
+
+let decode_wiki_page_finding_row (r : Wiki_page_graphql_t.finding) =
+  decode_wiki_lint_finding_row ~rows:"wikiPage.lintFindings"
+    {
+      Wiki_lint_graphql_t.kind = lint_kind_of_page_kind r.kind;
+      subject = r.subject;
+      page = r.page;
+      file = r.file;
+      line = r.line;
+      target = r.target;
+      form = r.form;
+      reason = r.reason;
+      log_revision = r.log_revision;
+      page_revision = r.page_revision;
+      missing_revision = r.missing_revision;
+    }
+
+let wiki_page_nonblank field value =
+  match String.trim value with
+  | "" -> Error (Printf.sprintf "wikiPage.%s must not be blank" field)
+  | trimmed -> Ok trimmed
+
+let wiki_page_nonnegative field n =
+  if n < 0 then Error (Printf.sprintf "wikiPage.%s must not be negative" field)
+  else Ok n
+
+(* The [shape] spellings are the first step's [Wiki_link.Unsupported] names. *)
+let wiki_unsupported_link_of_shape = function
+  | "anchor" -> Ok Unsupported_anchor
+  | "scheme" -> Ok Unsupported_scheme
+  | "path" -> Ok Unsupported_path
+  | "not_markdown" -> Ok Unsupported_not_markdown
+  | "wikilink" -> Ok Unsupported_wikilink
+  | other -> Error (Printf.sprintf "unknown wiki link shape %S" other)
+
+let decode_wiki_page_link (row : Wiki_page_graphql_t.outgoing_link) =
+  let target_text () = wiki_page_nonblank "outgoingLinks[].target" row.target in
+  let* target =
+    match row.kind with
+    | Wiki_page_graphql_t.Link_page ->
+        let* slug = target_text () in
+        (match row.exists with
+         | Some exists -> Ok (Link_page { slug; exists })
+         | None -> Error "wikiPage.outgoingLinks[].exists is required for a page link")
+    | Wiki_page_graphql_t.Link_own_file ->
+        let* file = target_text () in
+        Ok (Link_own_file file)
+    | Wiki_page_graphql_t.Link_external ->
+        let* url = target_text () in
+        Ok (Link_external url)
+    | Wiki_page_graphql_t.Link_invalid_name ->
+        let* raw = target_text () in
+        Ok (Link_invalid_name raw)
+    | Wiki_page_graphql_t.Link_unsupported ->
+        (match row.shape with
+         | Some shape ->
+             let* unsupported = wiki_unsupported_link_of_shape shape in
+             Ok (Link_unsupported unsupported)
+         | None ->
+             Error "wikiPage.outgoingLinks[].shape is required for an unsupported link")
+  in
+  let* line = wiki_page_nonnegative "outgoingLinks[].line" row.line in
+  Ok ({ text = row.text; target; raw = row.raw; line } : wiki_outgoing_link)
+
+(* What the server could say about a media embed: whether the attachment is
+   there, and where it is served. *)
+let decode_wiki_media ~exists ~path ~sha256 =
+  match exists, path with
+  | Some true, Some path ->
+      let matches_sha =
+        match Wire_attachment.served_path path with
+        | Some (Attachment_id id) -> String.equal id ("att_" ^ sha256)
+        | Some (Media_token token) -> String.equal token sha256
+        | None -> false
+      in
+      if matches_sha then Ok (Media_ready { path })
+      else Error "wiki media path does not match its SHA-256 target"
+  | Some false, None -> Ok Media_missing
+  | (Some true | None), None -> Ok Media_unavailable
+  | (Some false | None), Some _ -> Error "wiki media path requires exists=true"
+
+let decode_wiki_page_embed (row : Wiki_page_graphql_t.embed) =
+  let target_text () = wiki_page_nonblank "embeds[].target" row.target in
+  let* target =
+    match row.kind with
+    | Wiki_page_graphql_t.Embed_media ->
+        let* sha256 = target_text () in
+        if not (Wire_runtime.is_lowercase_sha256_hex sha256) then
+          Error "wiki media target must be a lowercase SHA-256 digest"
+        else
+          let* media = decode_wiki_media ~exists:row.exists ~path:row.path ~sha256 in
+          Ok (Embed_media { sha256; media })
+    | Wiki_page_graphql_t.Embed_wiki ->
+        let* slug = target_text () in
+        (match row.exists with
+         | Some exists -> Ok (Embed_wiki { slug; exists })
+         | None -> Error "wikiPage.embeds[].exists is required for a wiki embed")
+    | Wiki_page_graphql_t.Embed_artifact ->
+        let* id = target_text () in
+        Ok (Embed_artifact { id; exists = row.exists })
+    | Wiki_page_graphql_t.Embed_invalid -> Ok Embed_invalid
+    | Wiki_page_graphql_t.Embed_unsupported -> Ok Embed_unsupported
+  in
+  let syntax =
+    match row.syntax with
+    | Wiki_page_graphql_t.Syntax_obsidian -> Embed_obsidian
+    | Wiki_page_graphql_t.Syntax_markdown_media -> Embed_markdown_media
+  in
+  let* raw = wiki_page_nonblank "embeds[].raw" row.raw in
+  Ok ({ target; label = row.label; syntax; raw } : wiki_embed)
+
+let decode_wiki_page_detail json =
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Wiki_page_graphql_t.query_root) =
+    try
+      Ok (Wiki_page_graphql_j.query_root_of_string (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("wikiPage GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg -> Error ("wikiPage GraphQL JSON error: " ^ msg)
+  in
+  let page = root.Wiki_page_graphql_t.wiki_page in
+  let* slug = wiki_page_nonblank "slug" page.slug in
+  let* file = wiki_page_nonblank "file" page.file in
+  let* title = wiki_page_nonblank "title" page.title in
+  let source =
+    match page.source with
+    | Wiki_page_graphql_t.Source_direct_experience -> Source_direct_experience
+    | Wiki_page_graphql_t.Source_research -> Source_research
+    | Wiki_page_graphql_t.Source_experiment -> Source_experiment
+    | Wiki_page_graphql_t.Source_observation -> Source_observation
+  in
+  let* author = wiki_page_nonblank "author" page.author in
+  let* created = wiki_page_nonblank "created" page.created in
+  let* updated = wiki_page_nonblank "updated" page.updated in
+  let* revision = wiki_page_nonnegative "revision" page.revision in
+  let* sha256 = wiki_page_nonblank "sha256" page.sha256 in
+  let* outgoing_links =
+    decode_list "outgoingLinks" decode_wiki_page_link page.outgoing_links
+  in
+  let* embeds = decode_list "embeds" decode_wiki_page_embed page.embeds in
+  let* lint_findings =
+    decode_list "lintFindings" decode_wiki_page_finding_row page.lint_findings
+  in
+  Ok
+    {
+      page = slug;
+      slug;
+      file;
+      frontmatter =
+        { title; summary = page.summary; source; author; created; updated;
+          revision; tags = page.tags };
+      sha256;
+      body_markdown = page.body_markdown;
+      outgoing_links;
+      embeds;
+      backlinks = page.backlinks;
+      lint_findings;
     }
 
 let encode_wiki_put_request req =

@@ -1217,11 +1217,11 @@ let test_server_skill_snapshot_runtime_refresh () =
   | Ok observation ->
     let rev1 =
       match
-        Server_skill_snapshot_runtime.refresh_from_observation
+        Masc.Server_skill_snapshot_runtime.refresh_from_observation
           ~base_path
           observation
       with
-      | Error err -> fail (Server_skill_snapshot_runtime.error_to_string err)
+      | Error err -> fail (Masc.Server_skill_snapshot_runtime.error_to_string err)
       | Ok (Skill_catalog_snapshot_service.Published snapshot)
       | Ok (Skill_catalog_snapshot_service.Unchanged snapshot) ->
         let rev =
@@ -1241,11 +1241,11 @@ let test_server_skill_snapshot_runtime_refresh () =
     let updated_text = skill_text "Updated description." "# Updated body" in
     write_file skill_path updated_text;
     (match
-       Server_skill_snapshot_runtime.refresh_from_observation
+       Masc.Server_skill_snapshot_runtime.refresh_from_observation
          ~base_path
          observation
      with
-     | Error err -> fail (Server_skill_snapshot_runtime.error_to_string err)
+     | Error err -> fail (Masc.Server_skill_snapshot_runtime.error_to_string err)
      | Ok (Skill_catalog_snapshot_service.Published snapshot) ->
        let rev2 =
          Skill_catalog_snapshot.snapshot_revision snapshot

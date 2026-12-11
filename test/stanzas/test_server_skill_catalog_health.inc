@@ -5,6 +5,7 @@
  (modules test_server_skill_catalog_health)
  (libraries
   alcotest
+  masc
   masc_server
   masc.masc_types
   masc.skill_snapshot

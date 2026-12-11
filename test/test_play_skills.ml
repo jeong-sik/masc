@@ -301,7 +301,7 @@ let with_fixture f =
               | Error _ -> fail "the fixture workspace path is not canonical"
             in
             Fun.protect ~finally:(fun () -> Service.retire ~workspace) (fun () ->
-              Lane.register_skill_export_handler Server_skill_snapshot_runtime.publish_lane_skills;
+              Lane.register_skill_export_handler Masc.Server_skill_snapshot_runtime.publish_lane_skills;
               let stops = ref 0 in
               Lane.For_testing.with_backend (backend ~stops) (fun () ->
                 f { root; state; config; workspace; declarations; package; player; stops;

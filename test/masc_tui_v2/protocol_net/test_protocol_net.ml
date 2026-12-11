@@ -1465,9 +1465,62 @@ let test_wiki_lint_embed_kinds_and_tally () =
   Alcotest.(check (list int)) "duplicates, orphans, broken (link and embeds), other"
     [ 1; 1; 5; 1 ]
     [ tally.duplicates; tally.orphans; tally.broken; tally.other ];
+  (* The shape the server sends: a row for every kind, and findings that carry
+     the optional fields of a gap, a hole and an unreadable page. *)
+  let all_kinds =
+    [ "BROKEN_LINK"; "UNSUPPORTED_LINK"; "BROKEN_MEDIA_EMBED"; "BROKEN_WIKI_EMBED"
+    ; "BROKEN_ARTIFACT_EMBED"; "INVALID_EMBED"; "UNSUPPORTED_EMBED"; "ORPHAN"
+    ; "ORPHAN_UNCONFIRMED"; "MISSING_SOURCES"; "HEARSAY_ONLY"; "UNREADABLE_PAGE"
+    ; "REVISION_LOG_GAP"; "REVISION_LOG_HOLE" ]
+  in
+  let full_counts =
+    "["
+    ^ String.concat ","
+        (List.map
+           (fun k ->
+             Printf.sprintf {|{ "kind": %S, "count": %d }|} k
+               (if String.equal k "REVISION_LOG_GAP" then 3 else 0))
+           all_kinds)
+    ^ "]"
+  in
+  let full_findings =
+    {|[
+      { "kind": "REVISION_LOG_GAP", "subject": "p", "page": "p", "file": null, "line": null,
+        "target": null, "form": null, "reason": null, "logRevision": 4, "pageRevision": 2,
+        "missingRevision": null },
+      { "kind": "REVISION_LOG_HOLE", "subject": "p", "page": " p ", "file": null, "line": null,
+        "target": null, "form": null, "reason": null, "logRevision": null, "pageRevision": null,
+        "missingRevision": 3 },
+      { "kind": "UNREADABLE_PAGE", "subject": "bad.md", "page": null, "file": "bad.md", "line": null,
+        "target": null, "form": "  ", "reason": "no frontmatter", "logRevision": null,
+        "pageRevision": null, "missingRevision": null }
+    ]|}
+  in
+  let full =
+    expect_ok "wiki lint report with a row for every kind"
+      (Wire_knowledge.decode_wiki_lint (lint_of (full_counts, full_findings)))
+  in
+  Alcotest.(check int) "log gap count" 3 full.counts.revision_log_gap;
+  Alcotest.(check int) "zero rows stay zero" 0 full.counts.broken_link;
+  (match full.findings with
+   | [ gap; hole; unreadable ] ->
+       Alcotest.(check (list (option int))) "gap carries both revisions"
+         [ Some 4; Some 2 ] [ gap.log_revision; gap.page_revision ];
+       Alcotest.(check (option int)) "hole carries the missing revision"
+         (Some 3) hole.missing_revision;
+       Alcotest.(check (option string)) "page is trimmed" (Some "p") hole.page;
+       Alcotest.(check (option string)) "unreadable carries its file and reason"
+         (Some "bad.md") unreadable.file;
+       Alcotest.(check (option string)) "reason" (Some "no frontmatter") unreadable.reason;
+       Alcotest.(check (option string)) "a blank form is absent" None unreadable.form
+   | _ -> Alcotest.fail "expected three findings");
   let refused label body =
     ignore (expect_err label (Wire_knowledge.decode_wiki_lint (lint_of body)))
   in
+  refused "a blank subject"
+    (counts, {|[ { "kind": "ORPHAN", "subject": " ", "page": null, "file": null, "line": null,
+        "target": null, "form": null, "reason": null, "logRevision": null,
+        "pageRevision": null, "missingRevision": null } ]|});
   refused "a kind from a newer server" (counts, "[" ^ finding "KIND_FROM_A_NEWER_SERVER" ^ "]");
   refused "a repeated count kind"
     ({|[ { "kind": "ORPHAN", "count": 1 }, { "kind": "ORPHAN", "count": 2 } ]|}, "[]");

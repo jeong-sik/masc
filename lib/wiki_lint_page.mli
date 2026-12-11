@@ -59,7 +59,7 @@ type t =
   ; log_unknown_action : int
   ; log_unreadable_line : int
   ; counts : (Wiki_lint.kind * int) list
-        (** {!Wiki_lint.counts}; a kind with no finding is absent. *)
+        (** {!Wiki_lint.counts}: one row per kind, zero included. *)
   ; duplicate_title_candidates : duplicate_title_candidate list
   ; findings : Wiki_lint.finding list
   }

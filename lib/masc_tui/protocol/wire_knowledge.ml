@@ -1689,8 +1689,9 @@ let set_wiki_lint_count (counts : wiki_lint_counts)
   | Wiki_lint_graphql_t.Kind_revision_log_hole ->
       { counts with revision_log_hole = n }
 
-(* The server lists only the kinds that have a finding, once each. A repeated
-   kind is two answers for one number, so it is refused rather than summed. *)
+(* The server lists every kind once, zero included; a kind the list leaves out
+   counts 0. A repeated kind is two answers for one number, so it is refused
+   rather than summed. *)
 let decode_wiki_lint_count_list ~duplicates
     (rows : Wiki_lint_graphql_t.count list) =
   let step acc (row : Wiki_lint_graphql_t.count) =

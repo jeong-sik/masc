@@ -11630,10 +11630,23 @@ let wiki_search_typ =
       ]
 
 (* The wiki lint: what [GET /api/v1/wiki/lint] answers, read from the same
-   [Wiki_lint_page.read]. [counts] lists only the kinds that have a finding;
+   [Wiki_lint_page.read]. [counts] has one row per kind, zero included;
    the duplicate-title count is the length of [duplicateTitleCandidates]. *)
-let wiki_lint_kind_name kind =
-  String.uppercase_ascii (Wiki_lint.kind_to_string kind)
+let wiki_lint_kind_name = function
+  | Wiki_lint.Broken_link_kind -> "BROKEN_LINK"
+  | Wiki_lint.Unsupported_link_kind -> "UNSUPPORTED_LINK"
+  | Wiki_lint.Broken_media_embed_kind -> "BROKEN_MEDIA_EMBED"
+  | Wiki_lint.Broken_wiki_embed_kind -> "BROKEN_WIKI_EMBED"
+  | Wiki_lint.Broken_artifact_embed_kind -> "BROKEN_ARTIFACT_EMBED"
+  | Wiki_lint.Invalid_embed_kind -> "INVALID_EMBED"
+  | Wiki_lint.Unsupported_embed_kind -> "UNSUPPORTED_EMBED"
+  | Wiki_lint.Orphan_kind -> "ORPHAN"
+  | Wiki_lint.Orphan_unconfirmed_kind -> "ORPHAN_UNCONFIRMED"
+  | Wiki_lint.Missing_sources_kind -> "MISSING_SOURCES"
+  | Wiki_lint.Hearsay_only_kind -> "HEARSAY_ONLY"
+  | Wiki_lint.Unreadable_page_kind -> "UNREADABLE_PAGE"
+  | Wiki_lint.Revision_log_gap_kind -> "REVISION_LOG_GAP"
+  | Wiki_lint.Revision_log_hole_kind -> "REVISION_LOG_HOLE"
 
 let wiki_lint_kind_typ =
   Schema.enum "WikiLintKind"

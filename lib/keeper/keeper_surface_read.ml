@@ -117,7 +117,11 @@ let roster (lane : Store.chat_message list) : participant list =
    page — and a gate label with zero rows anywhere honest about it. *)
 
 type connector_bindings =
-  { slack : string list; discord : string list; discord_servers : string list }
+  { slack : string list
+  ; slack_direct_messages : string list
+  ; discord : string list
+  ; discord_servers : string list
+  }
 
 type binding_verdict =
   | Unbound_connector
@@ -137,10 +141,11 @@ let page_labels (messages : Store.chat_message list) : string list =
 let unbound_connector_hint (b : connector_bindings) =
   let fmt = function [] -> "none" | chans -> String.concat ", " chans in
   Printf.sprintf
-    "this keeper has no bound channels there (slack: [%s]; discord: [%s]; \
-     discord servers: [%s]); a channel becomes connected after its first \
-     inbound event — read a connected lane instead"
-    (fmt b.slack) (fmt b.discord) (fmt b.discord_servers)
+    "this keeper has no bound channels there (slack: [%s]; slack direct \
+     messages: [%s]; discord: [%s]; discord servers: [%s]); a channel becomes \
+     connected after its first inbound event — read a connected lane instead"
+    (fmt b.slack) (fmt b.slack_direct_messages) (fmt b.discord)
+    (fmt b.discord_servers)
 
 let unknown_label_hint = function
   | [] ->
@@ -168,7 +173,9 @@ let classify_surface ~bindings ~whole_history ~(page_labels : string list)
   match surface with
   | "dashboard" | "agent" | "broadcast" | "webhook" -> None
   | "slack" ->
-      if bindings.slack = [] then Some Unbound_connector else None
+      if bindings.slack = [] && bindings.slack_direct_messages = []
+      then Some Unbound_connector
+      else None
   | "discord" ->
       if bindings.discord = [] && bindings.discord_servers = []
       then Some Unbound_connector

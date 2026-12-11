@@ -660,7 +660,9 @@ let format_surface_presence (p : Gate_surface.surface_presence) : string =
     | Gate_surface.Discord { workspace_id = None; channel_id = None } -> "discord"
     | Gate_surface.Slack { channel_id = Some channel; _ } ->
         Printf.sprintf "slack #%s" channel
-    | Gate_surface.Slack { channel_id = None; _ } -> "slack"
+    | Gate_surface.Slack { workspace_id = Some team_id; channel_id = None } ->
+        Printf.sprintf "slack direct messages %s" team_id
+    | Gate_surface.Slack { workspace_id = None; channel_id = None } -> "slack"
     | Gate_surface.Gate { channel; channel_id = Some channel_id } ->
         Printf.sprintf "%s #%s" channel channel_id
     | Gate_surface.Gate { channel; channel_id = None } -> channel

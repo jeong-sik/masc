@@ -1242,13 +1242,25 @@ let handle_surface_read_with_outcome ~config ~(meta : keeper_meta) ~args =
              | Error _ -> None
              | Ok { Channel_gate_discord_state.channels = bound_discord_channels
                   ; servers = bound_discord_servers } ->
+               (* The direct-messages file is read only for a "slack" read,
+                  so a broken file never loosens the checks on other labels. *)
+               let bound_slack_direct_messages =
+                 if Keeper_continuation_channel.kind_of_channel_word surface
+                    = Keeper_continuation_channel.Kind_slack
+                 then
+                   Channel_gate_slack_state.bound_direct_messages
+                     ~keeper_name:meta.name
+                 else Ok []
+               in
                (match
-                  Channel_gate_slack_state.bound_channels ~keeper_name:meta.name
+                  Channel_gate_slack_state.bound_channels ~keeper_name:meta.name,
+                  bound_slack_direct_messages
                 with
-                | Error _ -> None
-                | Ok bound_slack_channels ->
+                | Error _, _ | _, Error _ -> None
+                | Ok bound_slack_channels, Ok bound_slack_direct_messages ->
                   Some
                     { Keeper_surface_read.slack = bound_slack_channels;
+                      slack_direct_messages = bound_slack_direct_messages;
                       discord = bound_discord_channels;
                       discord_servers = bound_discord_servers })
            in

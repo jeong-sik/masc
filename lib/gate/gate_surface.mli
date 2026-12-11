@@ -15,6 +15,8 @@ type t =
       (** A server row of the binding store is [workspace_id = Some guild_id]
           with no channel: the Keeper reaches every channel of that server. *)
   | Slack of { workspace_id : string option; channel_id : string option }
+      (** A direct-messages row is [workspace_id = Some team_id] with no
+          channel: the Keeper hears every DM to the app in that workspace. *)
   | Gate of { channel : string; channel_id : string option }
       (** Any other connector speaking the generic gate protocol;
           [channel] is the connector's registered label, verbatim.

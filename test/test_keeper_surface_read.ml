@@ -238,7 +238,9 @@ let test_cursor_absent_when_page_empty () =
    wrong is refused with the post-shaped error JSON instead of a silent
    zero-row page. Without bindings the cases above keep the pure,
    unverified projection. *)
-let bindings = { SR.slack = []; discord = [ "9876543210" ]; discord_servers = [] }
+let bindings =
+  { SR.slack = []; slack_direct_messages = []; discord = [ "9876543210" ]
+  ; discord_servers = [] }
 
 let contains s sub =
   let n = String.length sub in
@@ -260,20 +262,43 @@ let test_unbound_connector_label_is_error () =
 (* A Keeper bound only to a server still has Discord lanes to read, and one
    with neither a channel nor a server has none. *)
 let test_server_binding_keeps_the_discord_lane_readable () =
-  let server_only = { SR.slack = []; discord = []; discord_servers = [ "5550001" ] } in
+  let server_only =
+    { SR.slack = []; slack_direct_messages = []; discord = []
+    ; discord_servers = [ "5550001" ] }
+  in
   let json =
     answered
       (respond ~bindings:server_only ~surface:"discord" ~cursor:None
          ~next_cursor:None discord_fixture)
   in
   check bool "the lane reads" true (to_int (member "lane_row_count" json) > 0);
-  let nothing = { SR.slack = []; discord = []; discord_servers = [] } in
+  let nothing =
+    { SR.slack = []; slack_direct_messages = []; discord = []; discord_servers = [] }
+  in
   let error =
     refused
       (respond ~bindings:nothing ~surface:"discord" ~cursor:None ~next_cursor:None
          discord_fixture)
   in
   check bool "the hint names servers too" true (contains error "discord servers: [none]")
+
+(* RFC a-slack-app-is-one-keepers-agent §3.1: a Keeper bound only by a
+   Slack direct-messages row still has a Slack lane to read. *)
+let test_direct_messages_row_keeps_the_slack_lane_readable () =
+  let slack_fixture =
+    [ msg ~ts:1.0 ~lane:"slack" ~speaker:(external_speaker "U123")
+        ~role:Store.Role.User "오늘 일정 알려줘" ]
+  in
+  let direct_messages_only =
+    { SR.slack = []; slack_direct_messages = [ "T123" ]; discord = []
+    ; discord_servers = [] }
+  in
+  let json =
+    answered
+      (respond ~bindings:direct_messages_only ~surface:"slack" ~cursor:None
+         ~next_cursor:None slack_fixture)
+  in
+  check int "the DM lane reads" 1 (to_int (member "lane_row_count" json))
 
 let test_unknown_label_is_error_with_page_labels () =
   let error =
@@ -382,6 +407,8 @@ let () =
             test_unbound_connector_label_is_error;
           test_case "a server binding keeps the discord lane readable" `Quick
             test_server_binding_keeps_the_discord_lane_readable;
+          test_case "a DM row keeps the slack lane readable" `Quick
+            test_direct_messages_row_keeps_the_slack_lane_readable;
           test_case "unknown label names the page's labels" `Quick
             test_unknown_label_is_error_with_page_labels;
           test_case "gate label present on the page reads" `Quick

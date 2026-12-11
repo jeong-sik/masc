@@ -1,0 +1,214 @@
+"""Host-owned MCP connection for a Keeper's radio player."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+from pathlib import Path
+import signal
+import sqlite3
+import sys
+import tomllib
+
+HERE = Path(__file__).resolve().parent
+if not (HERE / "protocol.py").is_file():
+    sys.path.append(str(HERE.parent))  # Shared protocol in a source checkout.
+
+from protocol import (INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, decode_json, encode_output,
+                      object_value, reply_id, stable_id, validate_json)
+from radio import Catalog, MacPlayer, Radio, Receipts, Refusal, fields, text
+
+
+def closed(properties, required=()):
+    return {"type": "object", "properties": properties, "required": list(required), "additionalProperties": False}
+
+
+TEXT = {"type": "string", "minLength": 1}
+INDEX = {"type": "integer", "minimum": 0}
+REQUEST = {"request_id": TEXT}
+TOOLS = {
+    "radio_catalog": ("List operator-listed local tracks, newest release dates first. Filter by song/artist or exact genre and page with next_offset.",
+                      closed({"query": TEXT, "genre": TEXT, "offset": INDEX}), True),
+    "radio_start": ("Accept a show for local audio playback. Each intro plays before its track. Use the wake occurrence ID for a scheduled show. A repeated request_id with the same plan reads the original receipt. Check radio_status to confirm playback.",
+                    closed({**REQUEST, "title": TEXT, "tracks": {
+                        "type": "array", "minItems": 1, "items": closed({"intro": TEXT, "track_id": TEXT}, ("intro", "track_id"))},
+                        "closing": TEXT}, ("request_id", "title", "tracks")), False),
+    "radio_status": ("Read the latest show or its exact request ID. not_found means the ID has no receipt. accepted means queued locally. completed means all segments played or were explicitly skipped. See played, skipped, track_id and segment_index.",
+                     closed(REQUEST), True),
+    "radio_control": ("Stop the named show, or skip its currently playing song. Skip requires the exact segment_index from radio_status. Check status for settlement.",
+                      closed({**REQUEST, "command": {"type": "string", "enum": ["stop", "skip"]},
+                              "segment_index": INDEX}, ("request_id", "command")), False),
+}
+OPAQUE_OBJECT = {"type": "object", "properties": {}, "additionalProperties": True}
+CONTROL = closed({"tool": TEXT, "arguments": OPAQUE_OBJECT, "caller": OPAQUE_OBJECT},
+                 ("tool", "arguments", "caller"))
+OPERATOR = closed({"tool": {"type": "string", "enum": list(TOOLS)}, "arguments": OPAQUE_OBJECT},
+                  ("tool", "arguments"))
+
+
+def tool_description(name, description, schema, readonly=False, **additional):
+    return {"name": name, "description": description, "inputSchema": schema,
+            "annotations": {"readOnlyHint": readonly}, **additional}
+
+
+ADVERTISED = [
+    tool_description("lane_observe", "Read the last playback state without private titles or paths.",
+                     INPUT_SCHEMA, True, outputSchema=OUTPUT_SCHEMA),
+    tool_description("lane_call", "Apply the host-admitted Keeper identity to a radio tool.", CONTROL),
+    tool_description("lane_operator", "Operate the local player from the authenticated MASC operator port.", OPERATOR),
+    *(tool_description(name, *details) for name, details in TOOLS.items()),
+]
+
+
+def tool_result(result, *, error=False, effect="proven_pre_effect", error_class="workflow_rejection", summary=None):
+    reply = {"structuredContent": result, "isError": error,
+             "content": [{"type": "text", "text": encode_output(result) if summary is None else summary}]}
+    if error:
+        reply["_meta"] = {"io.github.jeong-sik/masc.lane.failure": {"class": error_class, "effect": effect}}
+    return reply
+
+
+class Worker:
+    def __init__(self, radio, keeper):
+        self.radio = radio
+        self.keeper = keeper
+
+    def observe(self, arguments):
+        fields(arguments, ("binding", "sources"))
+        status = self.radio.status()
+        if status["phase"] == "idle":
+            return {"rows": [], "coverage": []}
+        reading = {key: status[key] for key in ("phase", "played", "skipped", "segments_total")}
+        return {"rows": [{"id": stable_id(status["request_id"], status["updated_at"], reading),
+                          "lane_id": "radio/playback", "kind": "value", "title": "Radio playback",
+                          "observed_at": status["updated_at"], "subject_id": "radio-dj",
+                          "actor": None, "clock": None, "fields": reading, "evidence": [], "related_ids": []}],
+                "coverage": []}
+
+    def dispatch(self, name, args):
+        if not isinstance(name, str) or name not in TOOLS:
+            raise InvalidInput("Unknown radio export")
+        match name:
+            case "radio_catalog":
+                return self.radio.catalog.page(args)
+            case "radio_start":
+                return self.radio.start(args)
+            case "radio_status":
+                fields(args, (), ("request_id",))
+                return self.radio.status(text(args["request_id"], "request_id", 128) if "request_id" in args else None)
+            case "radio_control":
+                return self.radio.control(args)
+
+    def call(self, name, args):
+        operator = name == "lane_operator"
+
+        def refuse(code, message, *, unknown=False):
+            result = {"code": code, "message": message}
+            if operator:
+                # The private port treats MCP isError as a lost outcome and retires the worker.
+                return tool_result({"status": "outcome_unknown" if unknown else "failed_before_effect", "result": result})
+            return tool_result(result, error=True,
+                               effect="effect_outcome_unknown" if unknown else "proven_pre_effect",
+                               error_class="runtime_failure" if unknown else "workflow_rejection")
+
+        try:
+            validate_json(args)
+            if name == "lane_observe":
+                return tool_result(self.observe(args), summary="Radio playback observation")
+            if name == "lane_call":
+                fields(args, ("tool", "arguments", "caller"))
+                if args["caller"] != {"kind": "keeper", "name": self.keeper}:
+                    raise Refusal("forbidden", "This player is attached to a different Keeper")
+            elif operator:
+                fields(args, ("tool", "arguments"))
+            else:
+                raise Refusal("forbidden", "Radio tools require a call mediated by MASC")
+            result = self.dispatch(args["tool"], object_value(args["arguments"], "arguments"))
+            return tool_result({"status": "confirmed", "result": result} if operator else result)
+        except Refusal as error:
+            return refuse(error.code, str(error))
+        except InvalidInput as error:
+            return refuse("invalid_request", str(error))
+        except sqlite3.Error:
+            self.radio.receipts_unavailable = True
+            return refuse("receipt_unavailable", "Cannot confirm the playback receipt", unknown=True)
+
+
+def response(worker, raw, version):
+    request_id = None
+    try:
+        request = object_value(decode_json(raw.decode("utf-8")), "request")
+        request_id = reply_id(request.get("id"))
+        if "id" not in request:
+            return None
+        if request.get("jsonrpc") != "2.0":
+            raise InvalidInput("Expected JSON-RPC 2.0")
+        envelope = {"jsonrpc": "2.0", "id": request_id}
+        params = object_value(request.get("params", {}), "params")
+        match request.get("method"):
+            case "initialize":
+                result = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+                          "serverInfo": {"name": "radio-dj", "version": version}}
+            case "ping":
+                result = {}
+            case "tools/list":
+                result = {"tools": ADVERTISED}
+            case "tools/call":
+                result = worker.call(params.get("name"), params.get("arguments", {}))
+            case _:
+                return {**envelope, "error": {"code": -32601, "message": "Method not found"}}
+        return {**envelope, "result": result}
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
+    except InvalidInput as error:
+        return {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32602, "message": str(error)}}
+
+
+async def serve(worker, limit):
+    version = tomllib.loads((HERE / "lane.toml").read_text())["revision"]
+    loop = asyncio.get_running_loop()
+    task = asyncio.current_task()
+    loop.add_signal_handler(signal.SIGTERM, task.cancel)
+    # The host owns tool input admission. The package envelope bounds its replies.
+    reader = asyncio.StreamReader(limit=sys.maxsize)
+    try:
+        transport, _ = await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), sys.stdin.buffer)
+        try:
+            while line := await reader.readline():
+                reply = response(worker, line, version)
+                if reply is None:
+                    continue
+                encoded = encode_output(reply)
+                if len(encoded.encode("utf-8")) + 1 > limit:
+                    encoded = encode_output({"jsonrpc": "2.0", "id": reply["id"],
+                                             "error": {"code": -32603, "message": "Radio reply exceeds frame size"}})
+                    if len(encoded.encode("utf-8")) + 1 > limit:
+                        raise InvalidInput("Request ID exceeds reply envelope")
+                print(encoded, flush=True)
+        finally:
+            transport.close()
+    except asyncio.CancelledError:
+        pass
+    finally:
+        await worker.radio.close()
+
+
+def main(player_factory=MacPlayer):
+    parser = argparse.ArgumentParser(description="Run the operator-installed Radio DJ Lane.")
+    parser.add_argument("--state-dir", type=Path, required=True)
+    parser.add_argument("--catalog", type=Path, required=True)
+    parser.add_argument("--keeper", required=True)
+    parser.add_argument("--voice")
+    parser.add_argument("--max-reply-bytes", type=int, required=True)
+    options = parser.parse_args()
+    os.umask(0o077)
+    catalog = Catalog(options.catalog.resolve(strict=True))
+    player = player_factory(options.voice)
+    worker = Worker(Radio(catalog, player, Receipts(options.state_dir)), options.keeper)
+    asyncio.run(serve(worker, options.max_reply_bytes))
+
+
+if __name__ == "__main__":
+    main()

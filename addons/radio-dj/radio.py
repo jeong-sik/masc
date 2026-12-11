@@ -143,8 +143,8 @@ class Control(StrEnum):
 
 def playable_url(value):
     source = provider_track(value)
-    if source.provider is Provider.SPOTIFY:
-        raise Refusal("spotify_open_in_app", "Use radio_link to open the track in Spotify")
+    if source.provider is Provider.SPOTIFY and source.spotify_track_uri is None:
+        raise InvalidInput("Supply an individual Spotify track link or use radio_link")
     return source
 
 
@@ -185,6 +185,20 @@ class MacPlayer:
             case Track():
                 return subprocess.Popen([self.afplay, str(catalog.audio_path(segment))],
                                         stdin=subprocess.DEVNULL, **stdio)
+
+
+class Soloist:
+    def __init__(self, directory: Path):
+        binary = directory / "soloist"
+        data = directory / "data"
+        if not binary.is_file() or not os.access(binary, os.X_OK) or not data.is_dir():
+            raise InvalidInput("Use a Soloist directory with an executable and paired data")
+        self.command = (str(binary), "--device-name", "Keeper Radio DJ", "--data-dir", str(data),
+                        "--cache-dir", str(directory / "cache"))
+
+    def start(self, track_uri: str):
+        return subprocess.Popen((*self.command, "--single-track", track_uri), stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 class Receipts:
@@ -244,11 +258,12 @@ class Playback:
 
 
 class Radio:
-    def __init__(self, catalog, player, receipts, listener: Listener):
+    def __init__(self, catalog, player, receipts, listener: Listener, soloist: Soloist | None = None):
         self.catalog = catalog
         self.player = player
         self.receipts = receipts
         self.listener = listener
+        self.soloist = soloist
         self.active: Playback | None = None
         self.receipts_unavailable = False
 
@@ -297,21 +312,30 @@ class Radio:
         available = self.catalog.read()
         segments: list[Segment] = []
         needs_listener = False
+        needs_soloist = False
         for intro, source in plan:
             if isinstance(source, ProviderTrack):
-                name = "Apple Music" if source.provider is Provider.APPLE_MUSIC else "YouTube"
+                name = {Provider.APPLE_MUSIC: "Apple Music", Provider.YOUTUBE: "YouTube",
+                        Provider.SPOTIFY: "Spotify"}[source.provider]
                 track = Track(f"{source.provider}:{source.id}", name, "", "", None, source)
             else:
                 if source not in available:
                     raise Refusal("track_not_found", f"Read radio_catalog for track {source!r}")
                 track = available[source]
             if isinstance(track.source, ProviderTrack):
-                needs_listener = True
+                if track.source.provider is Provider.SPOTIFY:
+                    if self.soloist is None:
+                        raise Refusal("spotify_open_in_app", "Pair Spotify Soloist or use radio_link")
+                    needs_soloist = True
+                else:
+                    needs_listener = True
                 if track.source.provider is Provider.APPLE_MUSIC and self.listener.token_file is None:
                     raise Refusal("apple_music_not_configured", "Configure a MusicKit developer token or use radio_link")
             else:
                 self.catalog.audio_path(track)
             segments.extend((Speech(intro), track))
+        if needs_soloist and needs_listener:
+            raise Refusal("mixed_streaming_providers", "Use a separate show for Spotify and browser players")
         if closing is not None:
             segments.append(Speech(closing))
         playback = Playback(request)
@@ -356,10 +380,12 @@ class Radio:
             for index, segment in enumerate(segments):
                 if playback.control in (Control.STOP, Control.INTERRUPT):
                     break
-                if isinstance(segment, Track) and isinstance(segment.source, ProviderTrack):
+                source = segment.source if isinstance(segment, Track) else None
+                spotify_uri = source.spotify_track_uri if isinstance(source, ProviderTrack) else None
+                if isinstance(source, ProviderTrack) and spotify_uri is None:
                     self.receipts.begin(request, index, segment, Phase.AWAITING_LISTENER)
                     result = await self.listener.play(
-                        index, segment.title, segment.source,
+                        index, segment.title, source,
                         lambda playing: self.receipts.begin(
                             request, index, segment, Phase.PLAYING if playing else Phase.AWAITING_LISTENER),
                     )
@@ -378,7 +404,11 @@ class Radio:
                     continue
                 self.receipts.begin(request, index, segment)
                 try:
-                    playback.child = self.player.start(segment, self.catalog)
+                    if spotify_uri is not None:
+                        assert self.soloist is not None
+                        playback.child = self.soloist.start(spotify_uri)
+                    else:
+                        playback.child = self.player.start(segment, self.catalog)
                 except (OSError, InvalidInput):
                     self.receipts.finish(request, Phase.FAILED, "audio_start_failed")
                     return

@@ -1,12 +1,12 @@
 # Keeper Radio DJ
 
-Keeper가 주제를 고르고 직접 쓴 멘트와 곡을 번갈아 재생합니다. 멘트와 보유 음원은 MASC 서버가 실행되는 Mac에서 재생합니다. YouTube와 Apple Music은 같은 Mac에서 연 브라우저의 공식 플레이어로 듣습니다.
+Keeper가 주제를 고르고 직접 쓴 멘트와 곡을 번갈아 재생합니다. 멘트, 보유 음원과 Spotify Soloist는 MASC 서버가 실행되는 Mac에서 재생합니다. YouTube와 Apple Music은 같은 Mac에서 연 브라우저의 공식 플레이어로 듣습니다.
 
 ## 설치
 
 macOS, Python 3.11 이상, `masc-native-addon-launcher`가 있는 MASC 호스트에서 실행합니다. 먼저 MASC에서 `radio-dj` Keeper를 만들고 본인이 사용하는 모델을 연결합니다. [Keeper 진행 지침](keeper-instructions.md)을 붙여 넣고, 예약 방송을 위해 활성화 방식을 `on_demand`로 둡니다. Keeper의 샌드박스 설정은 워크스페이스의 기존 모델과 실행 환경에 맞춥니다.
 
-재생할 파일과 `tracks.toml`을 한 디렉터리에 둡니다. 직접 보유한 파일은 `file`, YouTube 영상이나 Apple Music 개별 곡은 `url`로 등록합니다. 각 곡의 ID는 고유해야 하며, `released_on`을 적어 두면 Keeper가 최근 발매곡부터 살펴볼 수 있습니다. 링크를 채팅에 직접 보내 방송에 넣을 수도 있습니다. 링크만으로 사용할 때는 `tracks = []`로 시작하세요.
+재생할 파일과 `tracks.toml`을 한 디렉터리에 둡니다. 직접 보유한 파일은 `file`, YouTube 영상이나 Apple Music·Spotify 개별 곡은 `url`로 등록합니다. 각 곡의 ID는 고유해야 하며, `released_on`을 적어 두면 Keeper가 최근 발매곡부터 살펴볼 수 있습니다. 링크를 채팅에 직접 보내 방송에 넣을 수도 있습니다. 링크만으로 사용할 때는 `tracks = []`로 시작하세요.
 
 ```toml
 [[tracks]]
@@ -44,7 +44,21 @@ scripts/install-radio-dj-lane.py --base-path ~/work --catalog ~/Music/radio/trac
 
 - **YouTube**. 영상 링크를 보내고 Keeper가 돌려준 청취 페이지를 엽니다. 연결 버튼을 누른 뒤 화면에 나타난 공식 플레이어 안에서 재생을 시작합니다. 영상이 끝나면 다음 멘트가 시작됩니다. 탭을 옮기거나 영상의 절반 넘게 화면 밖으로 나가면 일시정지합니다. 청취 페이지로 돌아와 재생을 다시 누르면 이어집니다. [YouTube IFrame Player API](https://developers.google.com/youtube/iframe_api_reference)
 - **Apple Music**. [MusicKit 개발자 토큰](https://developer.apple.com/documentation/applemusicapi/generating-developer-tokens)이 든 로컬 파일을 설치 시 `--apple-music-token-file`로 지정합니다. 토큰의 허용 origin을 설정했다면 `--listener-port`로 고정한 `http://127.0.0.1:<포트>`를 사용합니다. Apple Music 송 링크를 보내고 청취 페이지에서 계정을 승인한 뒤 재생을 누릅니다. 재생은 구독 계정의 MusicKit이 처리합니다. 개발자 토큰은 청취 페이지에만 전달되며 Keeper 도구 응답에는 들어가지 않습니다. [Apple MusicKit](https://developer.apple.com/musickit/)
-- **Spotify**. Spotify 링크를 보내면 `radio_link`가 공식 플레이어에서 열 수 있는 링크를 돌려줍니다. Spotify 공개 개발자 정책은 AI 어시스턴트의 직접 제어를 제한하므로 재생은 Spotify 앱에서 사용자가 시작합니다. [Spotify 개발자 정책](https://developer.spotify.com/personal/documentation/policy)
+- **Spotify**. 페어링한 Soloist가 있으면 개별 곡 링크의 재생을 Mac에서 시작하고, Soloist가 정상 종료한 뒤 다음 멘트를 읽습니다. Spotify와 브라우저 플레이어는 서로 다른 개인 청취 방송에서 사용합니다. Soloist 설정 없이 Spotify 링크를 받으면 `radio_link`로 공식 앱에서 엽니다. [Spotify Soloist 단일 곡 모드](https://developer.spotify.com/personal/documentation/soloist/reference/command-line)
+
+#### Spotify Soloist 연결
+
+[Spotify의 Apple Silicon용 Soloist](https://developer.spotify.com/personal/documentation/soloist/reference/downloads-and-updates)를 내려받아 비공개 디렉터리에 풉니다. Spotify Premium 계정으로 Soloist 키를 발급받아 로컬 파일에 둡니다. 공식 CLI가 키를 보관하는 `data` 디렉터리에서 페어링합니다. [Spotify Soloist 인증](https://developer.spotify.com/personal/documentation/soloist/concepts/authentication)
+
+```sh
+umask 077
+mkdir -p "$soloist_dir/data"
+"$soloist_dir/soloist" setup-api-key --data-dir "$soloist_dir/data" < "$key_file"
+"$soloist_dir/soloist" --device-name "Keeper Radio DJ" \
+  --data-dir "$soloist_dir/data" --cache-dir "$soloist_dir/cache" --pair
+```
+
+같은 네트워크의 Spotify 앱에서 **기기에 연결하기 → Keeper Radio DJ**를 선택합니다. 페어링이 끝나면 Radio DJ 설치 명령에 `--spotify-soloist-dir "$soloist_dir"`을 추가하고 운영자 편집기에 출력된 선언을 적용합니다. 키와 계정 정보는 Soloist에 저장됩니다. Spotify 곡 링크를 채팅에 붙이고 라디오로 재생해 달라고 요청하세요.
 
 ## 방송과 대화
 

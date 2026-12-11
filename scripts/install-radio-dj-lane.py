@@ -14,12 +14,12 @@ SOURCE = Path(__file__).resolve().parents[1] / "addons"
 PACKAGE = SOURCE / "radio-dj"
 
 
-def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_token_file=None):
+def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_token_file=None, spotify_soloist_dir=None):
     if sys.version_info < (3, 11) or sys.platform != "darwin":
         raise ValueError("Radio DJ requires macOS and Python 3.11 or later")
     sys.dont_write_bytecode = True
     sys.path[:0] = [str(PACKAGE), str(SOURCE)]
-    from radio import Catalog, MacPlayer, text
+    from radio import Catalog, MacPlayer, Soloist, text
     from media import ProviderTrack
 
     text(keeper, "keeper")
@@ -36,6 +36,8 @@ def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_toke
         raise ValueError("Listener port must be between 0 and 65535")
     if apple_music_token_file is not None and not apple_music_token_file.is_file():
         raise ValueError("The MusicKit developer token file must exist")
+    if spotify_soloist_dir is not None:
+        Soloist(spotify_soloist_dir)
 
     workspace = base_path / ".masc"
     config_value = os.environ.get("MASC_CONFIG_DIR", "").strip()
@@ -53,6 +55,8 @@ def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_toke
         command += ["--listener-port", str(listener_port)]
     if apple_music_token_file is not None:
         command += ["--apple-music-token-file", str(apple_music_token_file)]
+    if spotify_soloist_dir is not None:
+        command += ["--spotify-soloist-dir", str(spotify_soloist_dir)]
     manifest = "\n".join("command = " + json.dumps(command, ensure_ascii=False)
                          if line.startswith("command = ") else line for line in manifest.splitlines()) + "\n"
     package_files = ("radio.py", "server.py", "listener.py", "media.py", "skills/radio-dj/SKILL.md",
@@ -110,14 +114,16 @@ def main():
     parser.add_argument("--voice", help="Installed macOS voice. Defaults to the system voice.")
     parser.add_argument("--listener-port", type=int, default=0, help="Loopback player port. Defaults to an available port.")
     parser.add_argument("--apple-music-token-file", type=Path, help="Local file containing a signed MusicKit developer token.")
+    parser.add_argument("--spotify-soloist-dir", type=Path, help="Local directory containing Soloist and paired data.")
     parser.add_argument("--write", action="store_true", help="Install a new declaration. Otherwise print it.")
     args = parser.parse_args()
     os.umask(0o077)
     try:
         token_file = args.apple_music_token_file.expanduser().resolve() if args.apple_music_token_file else None
+        soloist_dir = args.spotify_soloist_dir.expanduser().resolve() if args.spotify_soloist_dir else None
         path, declaration = prepare(args.base_path.expanduser().resolve(),
                                     args.catalog.expanduser().resolve(strict=True), args.keeper, args.voice,
-                                    args.listener_port, token_file)
+                                    args.listener_port, token_file, soloist_dir)
         if args.write:
             install(path, declaration)
             print(f"Saved {path}", file=sys.stderr)

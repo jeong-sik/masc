@@ -45,6 +45,13 @@ val active_wake_subscription_keys : config:Workspace.config -> (string list, str
     with [wake = true] whose subscribing Keeper resolves to a readable turn
     caller. Used to withdraw stale pending wakes when [wake] is disabled, a
     subscription is removed, or Keeper authority is revoked. *)
+val configured : config:Workspace.config -> (subscription list, string) result
+(** The saved subscriptions, in the file's order, for a screen that shows who
+    subscribes to what. It reads the subscription file and nothing else: no
+    cursor is read or moved, no producer is asked, and no wake is enqueued.
+    [Ok []] when the file is not there. [Error] when it is there and does not
+    read as subscriptions. It says nothing about whether a row's Keeper may
+    read its producer; {!dispatch} with [Inspect] answers that. *)
 val install_save_observer : (config:Workspace.config -> unit) -> unit
 (** Register a post-commit callback invoked after a durable [Save] releases the
     subscription mutex. *)

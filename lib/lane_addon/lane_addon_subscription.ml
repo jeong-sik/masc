@@ -331,6 +331,11 @@ let active_wake_subscription_keys ~config =
               then Some (key s)
               else None))
        subscriptions))))
+(* No mutex: the file is replaced by rename ([write]), so one read sees one
+   whole saved file, and nothing here touches a cursor. *)
+let configured ~config =
+  Eio_guard.run_in_systhread ~label:"lane-subscription-configured" (fun () ->
+  protect (fun () -> Result.map fst (load config)))
 let render = function
   | Error _ -> Some "Lane subscriptions unavailable; inspect their configuration."
   | Ok (`List []) -> None

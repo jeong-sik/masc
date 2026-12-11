@@ -114,6 +114,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "patchbayReseat", Holds Masc_domain.CanReadState)
   ; ("Query", "patchbayCableWakes", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperIdentityConnections", Holds Masc_domain.CanReadState)
+  ; ("Query", "keeperAddonSubscriptions", Holds Masc_domain.CanReadState)
   ; ("Query", "patchbayQueuedWakes", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperToolApprovals", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperLateApprovalAttempts", Holds Masc_domain.CanAdmin)
@@ -12481,6 +12482,21 @@ let keeper_identity_connections_field =
                         Graphql_keeper_identity_connections.read ~base_path
                           ~keepers:readable))))
 
+(* Each row is judged by the caller's per-Keeper read right, as
+   [keeper_identity_connections_field] judges its names. The file read hops to
+   a system thread inside [Lane_addon_subscription.configured]; the judge runs
+   on the request fiber. *)
+let keeper_addon_subscriptions_field =
+  Graphql_keeper_addon_subscriptions.make_field ~read:(fun ctx ->
+    match authorize_entry ctx ~parent:"Query" ~field:"keeperAddonSubscriptions" with
+    | Error msg -> Error msg
+    | Ok live ->
+        (match live.reads_keeper with
+         | None -> Error "Keeper read judge is not configured"
+         | Some reads_keeper ->
+             Graphql_keeper_addon_subscriptions.read
+               ~config:live.workspace_config ~reads_keeper))
+
 let patchbay_queued_wakes_field =
   Graphql_patchbay_queued_wakes.make_field ~read:(fun ctx ->
       Result.map
@@ -15240,6 +15256,7 @@ let schema : ctx Schema.schema =
     @ patchbay_query_fields
     @ [ patchbay_cable_wakes_field
       ; keeper_identity_connections_field
+      ; keeper_addon_subscriptions_field
       ; patchbay_queued_wakes_field
       ])
 

@@ -177,7 +177,10 @@ val with_selected_turn_causality :
   keeper_name:string -> Keeper_event_queue_state.pending_selection list -> (unit -> 'a) -> 'a
 (** Preserve actual dispatch intake even if the turn fails before its first prompt. *)
 
-type tool_source_route = Admit_tool_source of Patchbay_signal.trigger_envelope | Tool_source_awaiting_evidence
+type tool_source_route =
+  | Admit_tool_source of Patchbay_signal.trigger_envelope
+  | Admit_code_tool_source of { turn_ref : string; event : Patchbay_signal.trigger_envelope }
+  | Tool_source_awaiting_evidence
 type tool_source_observer = observed_at:float -> Patchbay_signal.trigger_envelope -> tool_source_route
 val set_tool_source_observer : started_turn -> tool_source_observer -> unit
 (** Called by the originating active turn on a subscribed tool outcome before
@@ -219,7 +222,7 @@ type close_route = Closure_admitted | Closure_awaiting_source
 
 val prepare_turn_closure :
   now:float -> keeper_name:string -> started:started_turn option -> closed_turn
-val admit_turn_closure : config:Workspace.config -> closed_turn -> (unit, emit_error) result
+val admit_turn_closure : config:Workspace.config -> ?code_turn_ref:string -> closed_turn -> (unit, emit_error) result
 val on_keeper_turn_finished_with :
   config:Workspace.config ->
   keeper_name:string ->

@@ -842,7 +842,10 @@ let equal_carry_key a b =
 
 (* What the patchbay saw of one Keeper turn's start: the turn's ref and the
    receipts its first request names, none when nothing was pending. *)
-type tool_source_route = Admit_tool_source of Patchbay_signal.trigger_envelope | Tool_source_awaiting_evidence
+type tool_source_route =
+  | Admit_tool_source of Patchbay_signal.trigger_envelope
+  | Admit_code_tool_source of { turn_ref : string; event : Patchbay_signal.trigger_envelope }
+  | Tool_source_awaiting_evidence
 type tool_source_observer = observed_at:float -> Patchbay_signal.trigger_envelope -> tool_source_route
 
 type started_turn = {
@@ -1580,7 +1583,7 @@ let schedule_source_drain ~(config : Workspace.config) =
       | Some _, None -> ()
       | None, _ -> drain_sources_report ~config
 
-let persist_source ~config ?now ?required_task ?(required_board=[]) ?(owner=Owner_in_backlog) envelope =
+let persist_source ~config ?now ?required_task ?(required_board=[]) ?code_turn_ref ?(owner=Owner_in_backlog) envelope =
   let config_root = config_root_of config in
   let now = Option.value ~default:(Time_compat.now ()) now in
   if not (Sys.file_exists (Patchbay_toml.patches_dir ~config_root)) then Ok false else
@@ -1591,10 +1594,10 @@ let persist_source ~config ?now ?required_task ?(required_board=[]) ?(owner=Owne
            in the engine. An unrelated source can still be admitted. *)
         (match sync_task_sources ~config with Ok () -> () | Error e -> report_source_error ~label:"Task source" (Error e));
         Patchbay_engine.Follows_task sequence in
-  change_delivery ~config_root (fun st -> Patchbay_engine.enqueue_source ~required_board ~order st ~now ~owner envelope, true)
+  change_delivery ~config_root (fun st -> Patchbay_engine.enqueue_source ~required_board ~order ?code_turn_ref st ~now ~owner envelope, true)
 
-let emit_ordered ~config ~label ~defer ?now ?required_task ?required_board ?owner envelope =
-  match persist_source ~config ?now ?required_task ?required_board ?owner envelope with
+let emit_ordered ~config ~label ~defer ?now ?required_task ?required_board ?code_turn_ref ?owner envelope =
+  match persist_source ~config ?now ?required_task ?required_board ?code_turn_ref ?owner envelope with
   | Ok true -> if defer then schedule_source_drain ~config else drain_sources_report ~config
   | Ok false -> ()
   | Error error -> report_source_error ~label (Error error)
@@ -1863,6 +1866,8 @@ let dispatch_tool_envelope ~config (envelope : Patchbay_signal.trigger_envelope)
   match route with
   | Tool_source_awaiting_evidence -> ()
   | Admit_tool_source accepted -> emit_ordered ~config ~now ?required_task ?required_board ~label:"tool_dispatch" ~defer:true accepted
+  | Admit_code_tool_source {turn_ref; event} ->
+      emit_ordered ~config ~now ?required_task ?required_board ~code_turn_ref:turn_ref ~label:"tool_dispatch" ~defer:true event
 
 let observe_tool_dispatch outcome result =
   match (outcome, result) with
@@ -2020,9 +2025,9 @@ let prepare_turn_closure ~now ~keeper_name ~started =
   { observed_at = now; event = { event with causes }; required_task = Option.bind started required_task_revision;
     required_board = Option.fold ~none:[] ~some:required_board_work started }
 
-let admit_turn_closure ~config closed =
+let admit_turn_closure ~config ?code_turn_ref closed =
   let open Result.Syntax in
-  let+ committed = persist_source ~config ~now:closed.observed_at ?required_task:closed.required_task ~required_board:closed.required_board closed.event in
+  let+ committed = persist_source ~config ~now:closed.observed_at ?required_task:closed.required_task ~required_board:closed.required_board ?code_turn_ref closed.event in
   if committed then schedule_source_drain ~config
 
 let on_keeper_turn_finished_with ~(config : Workspace.config) ~keeper_name ~started ~outcome ~publish =
@@ -2105,7 +2110,8 @@ let resolve_code_source ~config ~(expected : Patchbay_engine.pending_code_source
         let order = match current.required_task with
           | None -> Patchbay_engine.Independent_source
           | Some revision -> Patchbay_engine.Follows_task revision in
-        Patchbay_engine.enqueue_source ~order state ~now:current.observed_at ~owner:Owner_in_backlog event,
+        Patchbay_engine.enqueue_source ~order ~code_turn_ref:current.source.descriptor.turn_ref
+          state ~now:current.observed_at ~owner:Owner_in_backlog event,
         Some (current.source.descriptor.keeper_name,event)) in
   match admitted with
   | None -> Ok ()

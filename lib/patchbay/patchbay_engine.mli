@@ -138,6 +138,7 @@ type pending_source = private {
   sequence : int;
   order : source_order;
   required_board : Board_work_ref.t list;
+  code_turn_ref : string option;
   observed_at : float;
   owner : source_owner;
   envelope : Patchbay_signal.trigger_envelope;
@@ -145,7 +146,7 @@ type pending_source = private {
 val remember_task_output : state -> keeper_name:string -> task_id:string -> revision_digest:string -> state * bool
 val board_witnesses : state -> Board_work_ref.t list
 val resolve_board_witness : state -> Board_work_ref.t -> confirmed:bool -> state
-val enqueue_source : ?required_board:Board_work_ref.t list -> ?order:source_order -> state -> now:float -> owner:source_owner -> Patchbay_signal.trigger_envelope -> state
+val enqueue_source : ?required_board:Board_work_ref.t list -> ?order:source_order -> ?code_turn_ref:string -> state -> now:float -> owner:source_owner -> Patchbay_signal.trigger_envelope -> state
 val accept_task_input : state -> Patchbay_task_input.committed -> Patchbay_signal.trigger_envelope -> (state, string) result
 val first_source : state -> pending_source option
 val first_ready_source : state -> pending_source option

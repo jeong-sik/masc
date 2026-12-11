@@ -128,6 +128,7 @@ type pending_source = {
   sequence : int;
   order : source_order;
   required_board : Board_work_ref.t list;
+  code_turn_ref : string option;
   observed_at : float;
   owner : source_owner;
   envelope : Patchbay_signal.trigger_envelope;
@@ -229,7 +230,13 @@ type pending_code_source = {
   source : Patchbay_code_obligation.t;
 }
 
+type code_turn = {
+  close_routed : bool;
+  observed_roots : Patchbay_signal.causal_root list;
+}
+
 type state = {
+  code_turns : code_turn Code_map.t;
   code_sources : pending_code_source Code_map.t;
   sources : pending_source Delivery_map.t;
   task_outputs : string Cable_map.t;
@@ -248,6 +255,7 @@ type state = {
 
 let empty_state =
   {
+    code_turns = Code_map.empty;
     code_sources = Code_map.empty;
     sources = Delivery_map.empty;
     task_outputs = Cable_map.empty;
@@ -332,9 +340,60 @@ let remember_task_output st ~keeper_name ~task_id ~revision_digest =
   | Some previous when String.equal previous revision_digest -> st, false
   | None | Some _ -> { st with task_outputs = Cable_map.add key revision_digest st.task_outputs }, true
 
-let enqueue_source ?(required_board=[]) ?(order=Independent_source) st ~now ~owner envelope =
-  let sequence, st = alloc_seq st in
-  let source = { sequence; order; required_board; observed_at = now; owner; envelope } in
+let same_root (left : Patchbay_signal.causal_root) (right : Patchbay_signal.causal_root) =
+  String.equal left.root_event_id right.root_event_id
+  && String.equal left.revision_digest right.revision_digest
+
+(* Only roots already present in this input acquire visits. Separate work
+   entering through the same cable remains an independent delivery. *)
+let inherit_visits roots learned =
+  let shared = List.filter (fun root -> List.exists (same_root root) roots) learned in
+  match shared with
+  | [] -> roots
+  | _ :: _ -> Patchbay_signal.merge_causal_roots (roots @ shared)
+
+let envelope_with_reserved_visits st (env : Patchbay_signal.trigger_envelope) =
+  if env.causes = [] || Code_map.is_empty st.code_turns then env else
+  let causes = Code_map.fold (fun _ turn roots -> inherit_visits roots turn.observed_roots)
+      st.code_turns env.causes in
+  { env with causes }
+
+let register_code_source st ~code_turn_ref (env : Patchbay_signal.trigger_envelope) =
+  match code_turn_ref with
+  | None -> st
+  | Some key ->
+      let update old =
+        let turn = Option.value ~default:{close_routed=false; observed_roots=[]} old in
+        Some {turn with observed_roots=Patchbay_signal.merge_causal_roots
+          (turn.observed_roots @ env.causes)} in
+      {st with code_turns=Code_map.update key update st.code_turns}
+
+let remember_code_appointment st (wake : keeper_wake) =
+  if Code_map.is_empty st.code_turns || wake.wake = Patchbay_first_class.Wake_carry then st
+  else
+    let receipt = receipt_of_wake wake in
+    let visits = admitted_causes ~keeper_name:wake.keeper_name ~active:true receipt in
+    let code_turns = Code_map.map (fun turn ->
+      {turn with observed_roots = inherit_visits turn.observed_roots visits}) st.code_turns in
+    {st with code_turns}
+
+let retire_closed_code_turns st =
+  if Code_map.is_empty st.code_turns then st else
+  let outstanding key turn =
+    let refers (env : Patchbay_signal.trigger_envelope) =
+      List.exists (fun root -> List.exists (same_root root) turn.observed_roots) env.causes in
+    not turn.close_routed
+    || Delivery_map.exists (fun _ (source : pending_source) -> source.code_turn_ref = Some key) st.sources
+    || Code_map.exists (fun _ (row : pending_code_source) ->
+           String.equal row.source.descriptor.turn_ref key) st.code_sources
+    || Delivery_map.exists (fun _ (row : pending_delivery) -> refers row.event) st.deliveries
+    || Group_map.exists (fun _ items -> List.exists (fun (row : group_inbox_item) -> refers row.envelope) items) st.group_inboxes
+    || Join_map.exists (fun _ slots -> List.exists (fun (_, env) -> refers env) slots) st.join_arrivals in
+  {st with code_turns=Code_map.filter outstanding st.code_turns}
+
+let enqueue_source ?(required_board=[]) ?(order=Independent_source) ?code_turn_ref st ~now ~owner envelope =
+  let sequence, st = alloc_seq (register_code_source st ~code_turn_ref envelope) in
+  let source = { sequence; order; required_board; code_turn_ref; observed_at = now; owner; envelope } in
   { st with sources = Delivery_map.add sequence source st.sources }
 
 let accept_task_input st (row : Patchbay_task_input.committed) envelope =
@@ -381,7 +440,11 @@ let take_source st sequence =
       let routed_task_sequence = match first.order with
         | Commits_task revision -> revision
         | Independent_source | Follows_task _ -> st.routed_task_sequence in
-      Some {st with routed_task_sequence; sources = Delivery_map.remove sequence st.sources}
+      let code_turns = match first.code_turn_ref, first.envelope.fact with
+        | Some key, Patchbay_signal.Turn_closed ->
+            Code_map.update key (Option.map (fun turn -> {turn with close_routed=true})) st.code_turns
+        | _ -> st.code_turns in
+      Some {st with code_turns; routed_task_sequence; sources = Delivery_map.remove sequence st.sources}
   | None | Some _ -> None
 
 let goal_replay st (event : Patchbay_signal.trigger_envelope) =
@@ -410,6 +473,10 @@ let stage_deliveries ?goal_event ~now ~due_for st effects =
     | Enqueued_group_inbox _ | Emit_derived_trigger _ | Quorum_understaffed _ -> None
   in
   let stage (state, staged) action =
+    let state = match action with
+      | Wake_keeper wake -> remember_code_appointment state wake
+      | Trigger_addon_refresh _ | Trigger_addon_act _ | Trigger_fusion_deliberate _
+      | Enqueued_group_inbox _ | Emit_derived_trigger _ | Quorum_understaffed _ -> state in
     match command action with
     | None -> (state, staged)
     | Some (primary, event, target) ->
@@ -419,7 +486,7 @@ let stage_deliveries ?goal_event ~now ~due_for st effects =
   in
   let st = match goal_event with None -> st | Some _ -> { st with last_goal_event = goal_event } in
   let state, staged = List.fold_left stage (st, []) effects in
-  (state, List.rev staged)
+  (retire_closed_code_turns state, List.rev staged)
 
 let pending_deliveries st = Delivery_map.bindings st.deliveries |> List.map snd
 let find_delivery st id = Delivery_map.find_opt id st.deliveries
@@ -428,7 +495,7 @@ let settle_delivery st ~id status =
     | None -> None
     | Some item -> Option.map (fun status -> { item with status }) status
   in
-  { st with deliveries = Delivery_map.update id update st.deliveries }
+  retire_closed_code_turns {st with deliveries = Delivery_map.update id update st.deliveries}
 
 let bind_refresh_instances st ~id instances =
   match find_delivery st id, instances with
@@ -924,6 +991,7 @@ let has_matching_source ~patches ~eval_gate ~rosters env =
 
 let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
     initial_state (initial_env : Patchbay_signal.trigger_envelope) =
+  let initial_env = envelope_with_reserved_visits initial_state initial_env in
   (* A pulse can ring several slots in one routing pass. It does not leave
      an arrival that an unrelated later turn or tool invocation can satisfy. *)
   let occurrence_joins = ref Join_map.empty in
@@ -1563,6 +1631,7 @@ let drain_group_on_member_idle ~group_id ~keeper_name ?now_unix st =
   let rec pop acc = function
     | [] -> None
     | item :: rest ->
+        let item = {item with envelope = envelope_with_reserved_visits st item.envelope} in
         if is_eligible item then
           Some (item, List.rev_append acc rest)
         else
@@ -2408,13 +2477,16 @@ let source_to_yojson source =
     | Commits_task revision -> `Assoc ["kind", `String "commits_task"; "revision", `Int revision]
     | Follows_task revision -> `Assoc ["kind", `String "follows_task"; "revision", `Int revision] in
   `Assoc [ "sequence", `Int source.sequence; "order", order;
-           "required_board", `List (List.map Board_work_ref.to_yojson source.required_board); "observed_at", `Float source.observed_at;
+           "required_board", `List (List.map Board_work_ref.to_yojson source.required_board);
+           "code_turn_ref", Option.fold ~none:`Null ~some:(fun key -> `String key) source.code_turn_ref;
+           "observed_at", `Float source.observed_at;
            "owner", owner; "envelope", envelope_to_yojson source.envelope ]
 
 let source_of_yojson i raw =
   let ctx = Printf.sprintf "pending_sources[%d]" i in
   let* fields = expect_json_assoc ~ctx raw in
-  let* () = check_allowed_fields ~ctx ~allowed:[ "sequence"; "order"; "required_board"; "observed_at"; "owner"; "envelope" ] fields in
+  let* () = check_allowed_fields ~ctx ~allowed:[ "sequence"; "order"; "required_board"; "code_turn_ref"; "observed_at"; "owner"; "envelope" ] fields in
+  let* code_turn_ref = require_non_blank_string_opt ~ctx fields "code_turn_ref" in
   let* sequence = require_int ~ctx fields "sequence" in
   let* witnesses = require_list ~ctx fields "required_board" in
   let* required_board = map_result_indexed (fun _ -> Board_work_ref.of_yojson) witnesses in
@@ -2447,7 +2519,25 @@ let source_of_yojson i raw =
     | value -> Error (ctx ^ ": unknown kind " ^ value) in
   let* raw = require_field ~ctx fields "envelope" in
   let+ envelope = envelope_of_yojson ~ctx:(ctx ^ ".envelope") raw in
-  { sequence; order; required_board; observed_at; owner; envelope }
+  { sequence; order; code_turn_ref; observed_at; owner; envelope }
+
+let code_turn_to_yojson (key, turn) =
+  `Assoc ["turn_ref", `String key; "close_routed", `Bool turn.close_routed;
+          "roots", causal_roots_to_yojson turn.observed_roots]
+
+let read_code_turns rows =
+  let ctx = "code_turns" in
+  List.fold_left (fun result raw ->
+    let* turns = result in
+    let* fields = expect_json_assoc ~ctx raw in
+    let* () = check_allowed_fields ~ctx ~allowed:["turn_ref"; "close_routed"; "roots"] fields in
+    let* key = require_string ~ctx fields "turn_ref" in
+    let* flag = require_field ~ctx fields "close_routed" in
+    let* close_routed = match flag with `Bool value -> Ok value | _ -> Error "code_turns: invalid close_routed" in
+    let* raw = require_field ~ctx fields "roots" in
+    let* observed_roots = causal_roots_of_yojson raw in
+    if String.trim key = "" || Code_map.mem key turns then Error "code_turns: blank or repeated turn reference"
+    else Ok (Code_map.add key {close_routed; observed_roots} turns)) (Ok Code_map.empty) rows
 
 let code_source_to_yojson row =
   `Assoc ["source_event_id",`String row.source_event_id;"observed_at",`Float row.observed_at;
@@ -2544,6 +2634,7 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
     [
       ("version", `Int state_version);
       ("next_seq", `Int st.next_seq);
+      ("code_turns", `List (List.map code_turn_to_yojson (Code_map.bindings st.code_turns)));
       ("code_sources", `List (List.map code_source_to_yojson (pending_code_sources st)));
       ("task_outputs", `List (Cable_map.bindings st.task_outputs |> List.map (fun ((keeper, task), digest) ->
          `Assoc ["keeper", `String keeper; "task_id", `String task; "revision_digest", `String digest])));
@@ -2584,6 +2675,7 @@ let state_of_yojson j =
           "last_task_input";
           "pending_sources";
           "code_sources";
+          "code_turns";
           "last_goal_event";
           "pending_deliveries";
           "join_arrivals";
@@ -2595,6 +2687,8 @@ let state_of_yojson j =
         ]
       fields
   in
+  let* raw_turns = require_list ~ctx fields "code_turns" in
+  let* code_turns = read_code_turns raw_turns in
   let* raw_closures = require_list ~ctx fields "code_sources" in
   let* code_sources = List.fold_left (fun result raw ->
     let* rows = result in
@@ -2703,6 +2797,7 @@ let state_of_yojson j =
       inboxes
   in
   {
+    code_turns;
     code_sources;
     sources;
     last_task_input;

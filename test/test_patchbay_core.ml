@@ -2876,6 +2876,7 @@ wake = "now"
         ("last_task_input", `Null);
         ("pending_sources", `List []);
         ("code_sources", `List []);
+        ("code_turns", `List []);
         ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
         ("join_arrivals", `List []);
@@ -2916,6 +2917,7 @@ wake = "now"
         ("last_task_input", `Null);
         ("pending_sources", `List []);
         ("code_sources", `List []);
+        ("code_turns", `List []);
         ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
         ("join_arrivals", `List []);
@@ -3567,6 +3569,7 @@ wake = "now"
         ("last_task_input", `Null);
         ("pending_sources", `List []);
         ("code_sources", `List []);
+        ("code_turns", `List []);
         ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
         ("join_arrivals", `List []);
@@ -3590,6 +3593,7 @@ wake = "now"
         ("last_task_input", `Null);
         ("pending_sources", `List []);
         ("code_sources", `List []);
+        ("code_turns", `List []);
         ("pending_deliveries", `List []);
         ("next_seq", `Int 1);
         ("join_arrivals", `List []);
@@ -3764,6 +3768,7 @@ wake = "now"
         ("last_task_input", `Null);
         ("pending_sources", `List []);
         ("code_sources", `List []);
+        ("code_turns", `List []);
         ("pending_deliveries", `List []);
         ("next_seq", `Int 2);
         ("join_arrivals", `List []);

@@ -8,115 +8,6 @@ type sort_order = Wiki_index_page.sort_order =
 
 let sort_order_of_string = Wiki_index_page.sort_order_of_string
 
-(* The page types, [read_file_safe] and the loader live in [Wiki_pages], which
-   the GraphQL wiki fields read too. *)
-open Wiki_pages
-
-let load_pages = load
-
-let frontmatter_to_json ~updated (fm : Wiki_page.frontmatter) =
-  `Assoc
-    [ "title", `String (fm.title :> string)
-    ; "summary", `String (fm.summary :> string)
-    ; "source", `String (Wiki_page.source_to_string fm.source)
-    ; "author", `String (fm.author :> string)
-    ; "created", `String (fm.created :> string)
-    ; "updated", `String updated
-    ; "revision", `Int fm.revision
-    ; "tags", `List (List.map (fun (t : Wiki_page.Tag.t) -> `String (t :> string)) fm.tags)
-    ]
-;;
-
-let link_to_json ~graph (link : Wiki_link.link) =
-  let target_kind, target_name, exists =
-    match link.target with
-    | Wiki_link.Page slug -> "page", slug, Some (Wiki_graph.file_exists graph slug)
-    | Wiki_link.Own_file f -> "own_file", f, None
-    | Wiki_link.External url -> "external", url, None
-    | Wiki_link.Invalid_name raw -> "invalid_name", raw, Some false
-    | Wiki_link.Unsupported shape -> "unsupported:" ^ shape, link.raw, None
-  in
-  `Assoc
-    [ "text", `String link.text
-    ; "kind", `String target_kind
-    ; "target", `String target_name
-    ; "raw", `String link.raw
-    ; "line", `Int link.line
-    ; "exists", Json_util.bool_opt_to_json exists
-    ]
-;;
-
-let embed_to_json ~graph ~base_path ~artifact_exists (embed : Wiki_link.embed) =
-  let target_kind, target_name, exists, extra =
-    match embed.target with
-    | Wiki_link.Media_embed reference ->
-      let exists, path =
-        match Workspace_media.resolve_path ~base_path reference with
-        | Ok (Some path) -> Some true, Some path
-        | Ok None -> Some false, None
-        | Error _ -> None, None
-      in
-      "media", Workspace_media.sha256 reference, exists,
-      [ "path", Json_util.string_opt_to_json path ]
-    | Wiki_link.Wiki_embed slug -> "wiki", slug, Some (Wiki_graph.file_exists graph slug), []
-    | Wiki_link.Artifact_embed id ->
-      let exists_opt =
-        match artifact_exists id with
-        | Ok present -> Some present
-        | Error _ -> None
-      in
-      "artifact", id, exists_opt, []
-    | Wiki_link.Invalid_embed { kind; raw } ->
-      "invalid", raw, Some false, [ "embed_kind", `String (Wiki_link.embed_kind_to_string kind) ]
-    | Wiki_link.Unsupported_embed { scheme; raw } ->
-      "unsupported", raw, None, [ "scheme", `String scheme ]
-  in
-  `Assoc
-    ([ "kind", `String target_kind
-     ; "target", `String target_name
-     ; "label", Json_util.string_opt_to_json embed.label
-     ; "syntax", `String (Wiki_link.embed_syntax_to_string embed.syntax)
-     ; "raw", `String embed.raw
-     ; "line", `Int embed.line
-     ; "exists", Json_util.bool_opt_to_json exists
-     ]
-     @ extra)
-;;
-
-let backlinks_for ~pages target_slug =
-  pages
-  |> List.filter_map (function
-       | Loaded_unreadable _ -> None
-       | Loaded_readable p ->
-         if String.equal p.slug target_slug
-         then None
-         else
-           let links_to_target =
-             List.exists
-               (fun (link : Wiki_link.link) ->
-                  match link.target with
-                  | Wiki_link.Page dst -> String.equal dst target_slug
-                  | Wiki_link.Own_file _
-                  | Wiki_link.External _
-                  | Wiki_link.Invalid_name _
-                  | Wiki_link.Unsupported _ -> false)
-               p.links
-           in
-           let embeds_target =
-             List.exists
-               (fun (embed : Wiki_link.embed) ->
-                  match embed.target with
-                  | Wiki_link.Wiki_embed dst -> String.equal dst target_slug
-                  | Wiki_link.Media_embed _
-                  | Wiki_link.Artifact_embed _
-                  | Wiki_link.Invalid_embed _
-                  | Wiki_link.Unsupported_embed _ -> false)
-               p.embeds
-           in
-           if links_to_target || embeds_target then Some p.slug else None)
-  |> List.sort String.compare
-;;
-
 let error_result ?field ?extra code message =
   Error (Env.error_status code, Env.error_json ?field ?extra ~code message)
 ;;
@@ -156,73 +47,13 @@ let lint_json ?now ?page ~base_path () =
 ;;
 
 let get_page_json ?now ~base_path ~slug () =
-  match Wiki_page_name.validate_page_name slug with
-  | Error err ->
-    error_result
-      ~field:"slug"
-      Env.Invalid_param
-      (Wiki_page_name.page_name_error_to_string slug err)
-  | Ok valid_slug ->
-    (match Wiki_log_page.read_raw ~base_path with
-     | Error msg -> error_result Env.Store_unavailable msg
-     | Ok (_raw_log, log) ->
-       (match load_pages ~base_path with
-        | Error msg -> error_result Env.Store_unavailable msg
-        | Ok pages ->
-          let found =
-            List.find_opt
-              (function
-                | Loaded_readable p -> String.equal p.slug valid_slug
-                | Loaded_unreadable u ->
-                  String.equal u.file (valid_slug ^ ".md"))
-              pages
-          in
-          (match found with
-           | None ->
-             error_result
-               Env.Not_found
-               (Printf.sprintf "wiki page %S not found" valid_slug)
-           | Some (Loaded_unreadable u) ->
-             error_result
-               Env.Store_unavailable
-               (Printf.sprintf "wiki page %s is unreadable: %s" u.file u.reason)
-           | Some (Loaded_readable p) ->
-             let graph = Wiki_lint_page.graph_of_loaded pages in
-             let media_exists = Workspace_media.exists ~base_path in
-             let artifact_exists = Wiki_lint_page.artifact_exists_in ~base_path in
-             let findings =
-               Wiki_lint.run ~media_exists ~artifact_exists graph ~log
-               |> List.filter (fun f ->
-                    String.equal (Wiki_lint.subject f) valid_slug)
-             in
-             let backlinks = backlinks_for ~pages valid_slug in
-             let media_refs = Wiki_link.page_media_refs p.body in
-             let data =
-               `Assoc
-                 [ "page", `String valid_slug
-                 ; "slug", `String valid_slug
-                 ; "file", `String p.file
-                 ; "frontmatter", frontmatter_to_json ~updated:p.updated p.fm
-                 ; "sha256", `String p.sha256
-                 ; "body_markdown", `String p.body
-                 ; ( "outgoing_links"
-                   , `List (List.map (link_to_json ~graph) p.links) )
-                 ; ( "embeds"
-                   , `List
-                       (List.map
-                          (embed_to_json ~graph ~base_path ~artifact_exists)
-                          p.embeds) )
-                 ; "media_refs", `List (List.map (fun s -> `String s) media_refs)
-                 ; "backlinks", `List (List.map (fun s -> `String s) backlinks)
-                 ; ( "sources"
-                   , `Assoc
-                       [ "references", `Int p.sources.references
-                       ; "hearsay", `Int p.sources.hearsay
-                       ] )
-                 ; "lint_findings", `List (List.map Wiki_lint_page.finding_to_json findings)
-                 ]
-             in
-             Ok (Env.ok ?now data))))
+  match Wiki_detail_page.read ~base_path ~slug with
+  | Error (Wiki_detail_page.Invalid_slug msg) ->
+    error_result ~field:"slug" Env.Invalid_param msg
+  | Error (Wiki_detail_page.Not_found msg) -> error_result Env.Not_found msg
+  | Error (Wiki_detail_page.Unreadable msg | Wiki_detail_page.Unavailable msg) ->
+    error_result Env.Store_unavailable msg
+  | Ok page -> Ok (Env.ok ?now (Wiki_detail_page.to_json page))
 ;;
 
 let today_line now =
@@ -388,7 +219,7 @@ let put_page_json ?(now = Time_compat.now ()) ~config ~actor ~slug ~body_str () 
                   let exists = Sys.file_exists path in
                   if exists
                   then (
-                    match read_file_safe path with
+                    match Wiki_pages.read_file_safe path with
                     | Error msg -> error_result Env.Store_unavailable msg
                     | Ok current_raw ->
                       let current_sha = Env.sha256_hex current_raw in
@@ -536,7 +367,7 @@ let put_page_json ?(now = Time_compat.now ()) ~config ~actor ~slug ~body_str () 
                                         ; "revision", `Int next_rev
                                         ; "sha256", `String new_sha
                                         ; ( "frontmatter"
-                                          , frontmatter_to_json
+                                          , Wiki_detail_page.frontmatter_to_json
                                               ~updated:(updated_day :> string)
                                               next_fm )
                                         ; ( "media_refs"
@@ -662,7 +493,7 @@ let put_page_json ?(now = Time_compat.now ()) ~config ~actor ~slug ~body_str () 
                                     ; "revision", `Int 1
                                     ; "sha256", `String new_sha
                                     ; ( "frontmatter"
-                                      , frontmatter_to_json ~updated:(day :> string) fm )
+                                      , Wiki_detail_page.frontmatter_to_json ~updated:(day :> string) fm )
                                     ; ( "media_refs"
                                       , `List (List.map (fun s -> `String s) media_refs) )
                                     ; ( "warnings"

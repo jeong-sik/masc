@@ -469,7 +469,10 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
   Eio.Fiber.fork ~sw (fun () ->
     match Patchbay_fusion_host.recover ~config with
     | Ok () -> ()
-    | Error detail -> Log.Misc.warn "Patchbay Fusion recovery: %s" detail);
+    | Error detail -> Log.Misc.warn "Patchbay Fusion recovery: %s" detail
+    | exception exn ->
+        Llm_provider.Reserved_exn.reraise_if_reserved exn;
+        Log.Misc.warn "Patchbay Fusion recovery failed: %s" (Printexc.to_string exn));
   (* Goal ledger rows ring goal:<id> jacks. The producer reads now, after
      every ledger write, and after each maintenance pass over the Goal
      outbox (stages RFC section 7.3). *)

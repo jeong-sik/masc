@@ -61,48 +61,80 @@ let composer_to_string = function
 
 (* The response-observed field certifies this range at the producer. A
    runtime can leave today's catalog without changing that historical fact;
-   [for_history] checks whether its opening position still names this history.
-   Historical motivation: #36997 records a 2026-09-18 incident where skipping
-   official-client records resent 13 MB per candidate on Agent Core turn 4059,
-   after 20 claude_code turns. Preserve that response evidence, subject to the
-   same history-position check. *)
-(* A turn that skipped no atom names no front. Its opening atom is
-   the oldest one because nothing was skipped, not because a later turn may
-   start there, so reading it as a seed sends the next start back to the
-   beginning. Treating a full-history response as a narrowed range would undo
-   the carried front for every official-client start after it. A history short
-   enough to go whole loses nothing: seeding its oldest atom and seeding
-   nothing both carry everything. *)
-let carried_front_of_window (window : Turn_record.model_input_window) =
-  if window.Turn_record.transmitted_atoms > 0
-     && window.Turn_record.transmitted_atoms >= window.Turn_record.total_atoms
-  then None
-  else
-    Some
-      ( window.Turn_record.total_atoms - window.Turn_record.transmitted_atoms
-      , window.Turn_record.model_input_front )
+   the read checks whether its opening message still opens an atom of this
+   history. Historical motivation: #36997 records a 2026-09-18 incident where
+   skipping official-client records resent 13 MB per candidate on Agent Core
+   turn 4059, after 20 claude_code turns. Preserve that response evidence,
+   subject to the same history check. *)
+(* A turn that skipped no atom names no front ([From_first_atom]). Its opening
+   atom is the oldest one because nothing was skipped, not because a later
+   turn may start there, so reading it as a seed sends the next start back to
+   the beginning. Treating a full-history response as a narrowed range would
+   undo the carried front for every official-client start after it. A
+   history short enough to go whole loses nothing: seeding its oldest atom
+   and seeding nothing both carry everything. *)
+let recorded_front (window : Turn_record.model_input_window) =
+  match window.Turn_record.model_input_front with
+  | Model_input_front.Stored.From_first_atom _ -> None
+  | ( Model_input_front.Stored.At_atom _ | Model_input_front.Stored.After_history _
+    | Model_input_front.Stored.Empty_history | Model_input_front.Stored.Floor ) as front ->
+    Some front
 ;;
 
-let of_records ~trace_id (records : Turn_record.t list) =
+(* The newest response-observed front of [trace_id] among [records], with its
+   turn: the highest [absolute_turn], the last of equal ones. *)
+let newest_recorded_front ~trace_id (records : Turn_record.t list) =
   List.fold_left
     (fun newest (record : Turn_record.t) ->
-       match
-         record.Turn_record.response_observed_model_input
-       with
-       | Some observed
-         when String.equal record.Turn_record.trace_id trace_id ->
+       match record.Turn_record.response_observed_model_input with
+       | Some observed when String.equal record.Turn_record.trace_id trace_id ->
          let turn = record.Turn_record.absolute_turn in
          (match newest with
           | Some (newest_turn, _) when newest_turn > turn -> newest
           | Some _ | None ->
-            (match carried_front_of_window observed.Turn_record.window with
+            (match recorded_front observed.Turn_record.window with
              | None -> newest
-             | Some (first_atom, front) ->
-               Some (turn, { first_atom; front; source = Turn_record { turn } })))
+             | Some front -> Some (turn, front)))
        | Some _ | None -> newest)
     None
     records
-  |> Option.map snd
+;;
+
+type dropped_front =
+  | Front_atom_missing
+  | Front_message_differs
+
+(* A recorded position becomes an atom of the history in hand only here: the
+   message it names must open an atom of this history with the same bytes.
+   A window that carried the whole history names its first atom, which a
+   refused start reads as atom 0 of this history. *)
+let seed_of_recorded ~openings ~source front =
+  let locate (witness : Model_input_front.Stored.witness) =
+    match Runtime_model_input_tail_window.atom_opened_by openings ~message:witness.message with
+    | None -> Error Front_atom_missing
+    | Some atom ->
+      (match Runtime_model_input_tail_window.opening_digest openings atom with
+       | Some digest when String.equal digest witness.digest -> Ok atom
+       | Some _ | None -> Error Front_message_differs)
+  in
+  match front with
+  | Model_input_front.Stored.At_atom witness | Model_input_front.Stored.From_first_atom witness ->
+    Result.map
+      (fun first_atom -> { first_atom; front = Model_input_front.At_atom witness.digest; source })
+      (locate witness)
+  | Model_input_front.Stored.After_history witness ->
+    Result.map
+      (fun last_atom ->
+         { first_atom = last_atom + 1
+         ; front = Model_input_front.After_history witness.digest
+         ; source
+         })
+      (locate witness)
+  | Model_input_front.Stored.Empty_history ->
+    Ok { first_atom = 0; front = Model_input_front.Empty_history; source }
+  (* A floor (#39013) names no front: the response carried no atom of a
+     history that held some, so it drops whatever this history holds. *)
+  | Model_input_front.Stored.Floor -> Error Front_atom_missing
 ;;
 
 type unreadable_records =
@@ -117,20 +149,34 @@ type refused_start =
   ; turn : int
   }
 
+type recorded_refusal =
+  { runtime_profile : string
+  ; front : Model_input_front.Stored.t
+  ; turn : int
+  }
+
 (* The whole refused range counts, a refused whole history too: its start is
-   atom 0, where [carried_front_of_window] names no seed. *)
-let refused_start_of_record (record : Turn_record.t) =
+   the history's first atom, where [recorded_front] names no seed. *)
+let recorded_refusal_of_record (record : Turn_record.t) =
   Option.map
     (fun (refused : Turn_record.refused_model_input) ->
        { runtime_profile = refused.runtime_profile
-       ; first_atom =
-           refused.window.Turn_record.total_atoms
-           - refused.window.Turn_record.transmitted_atoms
        ; front = refused.window.Turn_record.model_input_front
        ; turn = record.Turn_record.absolute_turn
        })
     record.Turn_record.refused_model_input
 ;;
+
+type dropped_record =
+  | Dropped_seed of
+      { turn : int
+      ; front : Model_input_front.Stored.t
+      ; reason : dropped_front
+      }
+  | Dropped_refused_start of
+      { refused : recorded_refusal
+      ; reason : dropped_front
+      }
 
 (* What the stored records say about one runtime's refusal, read newest first
    in stored order: a direct retry may reuse its turn number, so the turn does
@@ -143,35 +189,73 @@ let refused_start_of_record (record : Turn_record.t) =
 type refusal_scan =
   | Undecided
   | Answered
-  | Refused of refused_start
+  | Refused of recorded_refusal
 
 let scan_refusal ~runtime_id scan (record : Turn_record.t) =
   match scan with
   | Answered | Refused _ -> scan
   | Undecided ->
-    (match record.Turn_record.response_observed_model_input, refused_start_of_record record with
+    (match record.Turn_record.response_observed_model_input, recorded_refusal_of_record record with
      | Some { Turn_record.runtime_profile; window = _ }, _
        when String.equal runtime_profile runtime_id -> Answered
      | _, Some refused when String.equal refused.runtime_profile runtime_id -> Refused refused
      | (Some _ | None), (Some _ | None) -> Undecided)
 ;;
 
-let refused_start_of_scan = function
-  | Refused refused -> Some refused
-  | Undecided | Answered -> None
-;;
-
 type seed_read =
   { seed : seed option
   ; refused_start : refused_start option
+  ; dropped : dropped_record list
   ; unreadable : unreadable_records option
   ; boundary_error : string option
   }
 
-type seed_reader = runtime_id:string -> seed_read
+type seed_reader =
+  runtime_id:string -> openings:Runtime_model_input_tail_window.openings -> seed_read
 
 let no_seed_read =
-  { seed = None; refused_start = None; unreadable = None; boundary_error = None }
+  { seed = None; refused_start = None; dropped = []; unreadable = None; boundary_error = None }
+;;
+
+(* The recorded seed and refusal a read found, read against the history in
+   hand. A position this history does not hold is not read as a seed: it is
+   dropped and said once, and the range starts as with no seed. An older
+   record is not consulted in its place. *)
+let in_history ~openings ~seed ~refusal =
+  let seed, dropped_seed =
+    match seed with
+    | None -> None, []
+    | Some (turn, front) ->
+      (match seed_of_recorded ~openings ~source:(Turn_record { turn }) front with
+       | Ok seed -> Some seed, []
+       | Error reason -> None, [ Dropped_seed { turn; front; reason } ])
+  in
+  let refused_start, dropped_refusal =
+    match refusal with
+    | Undecided | Answered -> None, []
+    | Refused (refused : recorded_refusal) ->
+      (match
+         seed_of_recorded ~openings ~source:(Turn_record { turn = refused.turn }) refused.front
+       with
+       | Ok (seed : seed) ->
+         ( Some
+             ({ runtime_profile = refused.runtime_profile
+              ; first_atom = seed.first_atom
+              ; front = seed.front
+              ; turn = refused.turn
+              }
+              : refused_start)
+         , [] )
+       | Error reason -> None, [ Dropped_refused_start { refused; reason } ])
+  in
+  { seed; refused_start; dropped = dropped_seed @ dropped_refusal; unreadable = None
+  ; boundary_error = None
+  }
+;;
+
+let dropped_front_to_string = function
+  | Front_atom_missing -> "front_atom_missing"
+  | Front_message_differs -> "front_message_differs"
 ;;
 
 let warn_seed_read_failures ~keeper_name ~runtime_id (read : seed_read) =
@@ -185,6 +269,30 @@ let warn_seed_read_failures ~keeper_name ~runtime_id (read : seed_read) =
          unreadable.count
          unreadable.first_reason)
     read.unreadable;
+  List.iter
+    (function
+      | Dropped_seed { turn; front; reason } ->
+        Log.Keeper.warn
+          ~keeper_name
+          "model input carried range dropped its recorded front runtime=%s turn=%d \
+           front=%s reason=%s: this history does not open an atom with that message, \
+           and the range starts as with no seed"
+          runtime_id
+          turn
+          (Yojson.Safe.to_string (Model_input_front.Stored.to_json front))
+          (dropped_front_to_string reason)
+      | Dropped_refused_start { refused; reason } ->
+        Log.Keeper.info
+          ~keeper_name
+          "model input carried range does not read the refused start runtime=%s \
+           refused_runtime=%s turn=%d front=%s reason=%s: this history no longer \
+           opens an atom with that message"
+          runtime_id
+          refused.runtime_profile
+          refused.turn
+          (Yojson.Safe.to_string (Model_input_front.Stored.to_json refused.front))
+          (dropped_front_to_string reason))
+    read.dropped;
   Option.iter
     (fun detail ->
        Log.Keeper.warn
@@ -200,7 +308,7 @@ let warn_seed_read_failures ~keeper_name ~runtime_id (read : seed_read) =
    counted: "no record" and "records that could not be decoded" are different
    answers to why a turn started without a front. A line that is not JSON at
    all never reaches here; [Dated_jsonl.read_recent] skips it uncounted. *)
-let seed_read_of_rows ~trace_id ~runtime_id rows =
+let seed_read_of_rows ~trace_id ~runtime_id ~openings rows =
   let records_rev, unreadable =
     List.fold_left
       (fun (records, unreadable) json ->
@@ -225,10 +333,8 @@ let seed_read_of_rows ~trace_id ~runtime_id rows =
       Undecided
       records_rev
   in
-  { seed = of_records ~trace_id records
-  ; refused_start = refused_start_of_scan refusal
-  ; unreadable
-  ; boundary_error = None
+  { (in_history ~openings ~seed:(newest_recorded_front ~trace_id records) ~refusal) with
+    unreadable
   }
 ;;
 
@@ -411,7 +517,7 @@ type refusal_scope =
   | For_runtime of string
   | Seed_only
 
-let read_seed ~config ~keeper_name ~trace_id ~scope =
+let read_seed ~config ~keeper_name ~trace_id ~scope ~openings =
   let store = Keeper_types_support.keeper_turn_record_store config keeper_name in
   match current_generation_floor ~config ~keeper_name ~trace_id with
   | Error refusal ->
@@ -446,7 +552,7 @@ let read_seed ~config ~keeper_name ~trace_id ~scope =
                | Seed_only -> ());
               (match !seed with
                | Some _ -> ()
-               | None -> seed := of_records ~trace_id [ record ]);
+               | None -> seed := newest_recorded_front ~trace_id [ record ]);
               (match !seed, scope, !refusal with
                | Some _, Seed_only, _ | Some _, For_runtime _, (Answered | Refused _) -> Some ()
                | None, (Seed_only | For_runtime _), _ | Some _, For_runtime _, Undecided -> None)
@@ -460,16 +566,8 @@ let read_seed ~config ~keeper_name ~trace_id ~scope =
               None)
           : unit list)
      with Trace_boundary -> ());
-    { seed = !seed
-    ; refused_start = refused_start_of_scan !refusal
-    ; unreadable = !unreadable
-    ; boundary_error = None
-    }
+    { (in_history ~openings ~seed:!seed ~refusal:!refusal) with unreadable = !unreadable }
 ;;
-
-type dropped_front =
-  | Front_atom_missing
-  | Front_message_differs
 
 let for_history ~digest_at (seed : seed) =
   let checked atom expected =
@@ -481,28 +579,11 @@ let for_history ~digest_at (seed : seed) =
   match seed.front with
   | Model_input_front.At_atom digest -> checked seed.first_atom digest
   | Model_input_front.After_history digest -> checked (seed.first_atom - 1) digest
-  (* A floor (#39013) names no front: its position is the history's atom
-     count at the floor turn, past every atom, so it drops whatever the
-     history holds. Only an offered-empty history (first_atom = 0) keeps
-     an Empty_history seed. *)
+  (* An offered-empty history opens at atom 0. Past it, [Empty_history]
+     names no atom of any history. *)
   | Model_input_front.Empty_history when seed.first_atom > 0 ->
     Error Front_atom_missing
   | Model_input_front.Empty_history -> Ok seed
-;;
-
-let refused_start_for_history ~digest_at (refused : refused_start) =
-  for_history
-    ~digest_at
-    { first_atom = refused.first_atom
-    ; front = refused.front
-    ; source = Turn_record { turn = refused.turn }
-    }
-  |> Result.map (fun (_ : seed) -> refused)
-;;
-
-let dropped_front_to_string = function
-  | Front_atom_missing -> "front_atom_missing"
-  | Front_message_differs -> "front_message_differs"
 ;;
 
 let clamp ~atom_count first_atom =

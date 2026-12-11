@@ -450,7 +450,9 @@ type range_reads =
 let read_range ~config ~keeper_name ~trace_id history =
   let wake, (_ : int) = wake_line () in
   let messages = history @ [ wake ] in
-  let atom_count, digest_at = Runtime_model_input_tail_window.atom_opening_index messages in
+  let openings = Runtime_model_input_tail_window.openings messages in
+  let atom_count = Runtime_model_input_tail_window.openings_atom_count openings in
+  let digest_at = Runtime_model_input_tail_window.opening_digest openings in
   (* The read end every candidate of the turn starts from, as the driver
      reads it once per turn. Its note is the turn's to log; a reader here
      only looks. *)
@@ -485,7 +487,7 @@ let read_range ~config ~keeper_name ~trace_id history =
     seed =
       lazy
         (Keeper_carried_front.read_seed
-           ~config ~keeper_name ~trace_id ~scope:Keeper_carried_front.Seed_only)
+           ~config ~keeper_name ~trace_id ~scope:Keeper_carried_front.Seed_only ~openings)
           .seed
   }
 ;;

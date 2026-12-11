@@ -2139,7 +2139,7 @@ let run_named
 	     candidates too. The ACP lane moves this seed further by its own
 	     ledger's size signal; the other official lanes hold no ledger, so
 	     this is their whole answer. *)
-	  let official_client_carried_front_seed ~runtime_id : Keeper_carried_front.seed_read =
+	  let official_client_carried_front_seed ~runtime_id ~openings : Keeper_carried_front.seed_read =
 	    match !refused_carried_front with
 	    | Some seed ->
 	      (* The front this turn moved replaces the stored seed. A runtime's
@@ -2147,13 +2147,13 @@ let run_named
 	         sit exactly where that runtime was refused. *)
 	      let refused_start =
 	        match carried_front_seed with
-	        | Some read -> (read ~runtime_id).Keeper_carried_front.refused_start
+	        | Some read -> (read ~runtime_id ~openings).Keeper_carried_front.refused_start
 	        | None -> None
 	      in
 	      { Keeper_carried_front.no_seed_read with seed = Some seed; refused_start }
 	    | None ->
 	      (match carried_front_seed with
-	       | Some read -> read ~runtime_id
+	       | Some read -> read ~runtime_id ~openings
 	       | None -> Keeper_carried_front.no_seed_read)
 	  in
 	  (* The official-client branches take the continuity the Agent Core branch
@@ -2884,7 +2884,6 @@ let run_named
               { Turn_record.runtime_profile = attempt_runtime_id
               ; window =
                   { Turn_record.transmitted_atoms = window.transmitted_atoms
-                  ; total_atoms = window.total_atoms
                   ; measurement = Turn_record.Durable_shape
                   ; model_input_front = window.model_input_front
                   }
@@ -2920,7 +2919,6 @@ let run_named
                                ; window =
                                    { Turn_record.transmitted_atoms =
                                        window.transmitted_atoms
-                                   ; total_atoms = window.total_atoms
                                    ; measurement = Turn_record.Durable_shape
                                    ; model_input_front = window.model_input_front
                                    }
@@ -3625,9 +3623,9 @@ let run_named
                  leaves the first request to that boundary, or to the
                  point. *)
               carried_front_seed =
-                (fun ~runtime_id ->
+                (fun ~runtime_id ~openings ->
                    match carried_front_seed with
-                   | Some read -> read ~runtime_id
+                   | Some read -> read ~runtime_id ~openings
                    | None -> Keeper_carried_front.no_seed_read)
             ; carried_front_after_refusal = (fun () -> !refused_carried_front)
             ; hold_carried_front = (fun seed -> refused_carried_front := Some seed)

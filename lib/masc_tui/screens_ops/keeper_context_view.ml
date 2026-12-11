@@ -371,17 +371,12 @@ let draw_composition_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
             end;
             incr y
         | Some _ | None -> ());
-        (* 4. Carried History Reach Bar *)
+        (* 4. Carried History Reach: the atoms the request carried and the
+           message its range opened on. A turn record names that start by
+           message number and keeps no history total, so there is no share
+           to draw. *)
         (match r.model_input_window with
         | Some win when !y < bot ->
-            let ratio =
-              if win.total_atoms > 0 then
-                Float.max 0.0
-                  (Float.min 1.0
-                     (float_of_int win.transmitted_atoms
-                     /. float_of_int win.total_atoms))
-              else 0.0
-            in
             let lbl =
               Ops_common.say model ~ko:"이력 도달: " ~en:"History Reach: "
             in
@@ -389,15 +384,16 @@ let draw_composition_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
               Ops_common.put_line ~clip:content grid ~x:content.x ~y:!y
                 ~max_w:content.w ~style:(Typography.structure ~bg theme) lbl
             in
-            let bar_w = Int.min 16 (Int.max 0 (content.w - adv - 26)) in
-            let after_bar =
-              if bar_w >= 4 then
-                adv
-                + Chart.draw_ratio_bar_run ~clip:content grid
-                    ~x:(content.x + adv) ~y:!y ~width:bar_w ~theme ~bg
-                    ~unicode:true ~gradient:Chart.Gradient.Cool_flow ~ratio
-                + 1
-              else adv
+            let reach_s =
+              match win.model_input_front with
+              | Model_input_front.Stored.At_atom { message; digest = _ } ->
+                  Printf.sprintf "%d atoms from msg %d" win.transmitted_atoms message
+              | Model_input_front.Stored.From_first_atom { message; digest = _ } ->
+                  Printf.sprintf "all %d atoms from msg %d" win.transmitted_atoms message
+              | Model_input_front.Stored.After_history { message; digest = _ } ->
+                  Printf.sprintf "0 atoms, after msg %d" message
+              | Model_input_front.Stored.Empty_history -> "0 atoms, empty history"
+              | Model_input_front.Stored.Floor -> "0 atoms, floor"
             in
             let shape_s =
               match win.measurement with
@@ -411,11 +407,10 @@ let draw_composition_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
             in
             ignore
               (Ops_common.put_line ~clip:content grid
-                 ~x:(content.x + after_bar) ~y:!y
-                 ~max_w:(Int.max 0 (content.w - after_bar))
+                 ~x:(content.x + adv) ~y:!y
+                 ~max_w:(Int.max 0 (content.w - adv))
                  ~style:(Typography.primary ~bg theme)
-                 (Printf.sprintf "%d/%d atoms (%s)%s" win.transmitted_atoms
-                    win.total_atoms shape_s ref_s));
+                 (Printf.sprintf "%s (%s)%s" reach_s shape_s ref_s));
             incr y
         | Some _ | None -> ());
         (* 5. Stacked Composition Bar (Prompt Assembly / Tool Surface / Provider Messages) *)

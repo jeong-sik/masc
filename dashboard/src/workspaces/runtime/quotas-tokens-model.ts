@@ -139,6 +139,9 @@ export interface TokenTotals {
   readonly readings: number
   /** Mean input tokens per turn (`null` when input is unreported or turns === 0). */
   readonly avgInputPerTurn: number | null
+  /** USD the rows reported; null when no row reported a cost. The usage tab
+   *  and Pulse's line both show this sum (D10). */
+  readonly costUsd: number | null
 }
 
 export function tokenTotals(rows: readonly RuntimeCallMetricRow[]): TokenTotals {
@@ -155,6 +158,7 @@ export function tokenTotals(rows: readonly RuntimeCallMetricRow[]): TokenTotals 
     turns,
     readings: rows.reduce((sum, row) => sum + row.reading_count, 0),
     avgInputPerTurn: input !== null && inputTurns > 0 ? input / inputTurns : null,
+    costUsd: sumOrNull(rows.map((row) => row.total_cost_usd)),
   }
 }
 

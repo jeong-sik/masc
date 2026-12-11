@@ -66,6 +66,45 @@
   }
 }
 
+/* Quotas line under the strip (RFC quotas D10) */
+.pulse-quotas-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+}
+
+.pulse-quotas-parts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-1) var(--sp-2);
+  min-width: 0;
+}
+
+.pulse-quotas-part + .pulse-quotas-part::before {
+  content: '·';
+  margin-right: var(--sp-2);
+  color: var(--fg-3);
+}
+
+.pulse-quotas-part strong {
+  color: var(--fg-1);
+  font-weight: 600;
+}
+
+.pulse-quotas-part[data-tone="warn"] strong {
+  color: var(--warn-fg);
+}
+
 .pulse-kpi {
   display: flex;
   flex-direction: column;

@@ -155,7 +155,7 @@ describe('tokens by hour', () => {
     expect(rtA?.avgInputPerTurn).toBeCloseTo(4_500, 6)
     expect(rtB?.parts).toEqual({ cacheRead: 0, fresh: 0, unsplit: 1_000, inconsistent: false })
     expect(rtB?.avgInputPerTurn).toBeCloseTo(1_000, 6)
-    expect(tokenTotals([])).toEqual({ input: null, output: null, cacheHitPct: null, turns: 0, readings: 0, avgInputPerTurn: null })
+    expect(tokenTotals([])).toEqual({ input: null, output: null, cacheHitPct: null, turns: 0, readings: 0, avgInputPerTurn: null, costUsd: null })
   })
 
   it('ranks runtimes by input, folds the rest, and puts unreported input last', () => {

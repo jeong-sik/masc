@@ -22,20 +22,21 @@ import { formatQuotaInstant } from './quotas-freshness'
 import { accountTitlesByScopeId } from './quotas-overview-model'
 import { readNotice, type OverviewRead } from './quotas-overview-parts'
 import {
+  accountStandingRead,
   exactLanesWithoutVerifiedAccount,
   groupAccountsByStanding,
   keepersWithoutVerifiedAccount,
+  laneRuntimeIds,
   latestFailureAt,
   latestSuccessAt,
   NO_RUNTIME_LABEL,
+  readExactLanes,
   standingBadge,
   standingDetail,
   standingSentence,
   standingStateLabel,
 } from './standing-view'
 import type {
-  RuntimeExactLane,
-  RuntimeExactLanes,
   RuntimeResolution,
   RuntimeResolvedPayload,
   RuntimeStanding,
@@ -53,17 +54,6 @@ export interface NowStandingsProps {
   readonly canManageHost: boolean
   readonly onInspect: (payload: WorkspaceInspectPayload) => void
   readonly onNavigate: (path: string) => void
-}
-
-/** The Exact lanes the document names; an unread registry names none, and
- *  the screen says so where it counts lanes (D12). */
-function readExactLanes(exactLanes: RuntimeExactLanes): readonly RuntimeExactLane[] {
-  switch (exactLanes.state) {
-    case 'read':
-      return exactLanes.lanes
-    case 'unavailable':
-      return []
-  }
 }
 
 /** The Keeper line (D2) and the Exact lane line (D12). Their turn counts come
@@ -267,24 +257,16 @@ export function NowAccountStandings(props: NowStandingsProps) {
     () => (items === null ? new Map<string, string>() : accountTitlesByScopeId(items, accountEmails)),
     [items, accountEmails],
   )
-  // Every lane of the runtime document: those a Keeper's assignment makes on
-  // its own and the Exact lanes included, as the lane lines read them.
-  const laneRuntimeIds = useMemo(() => {
-    if (props.resolved.kind !== 'ready') return new Set<string>()
-    const { lanes, exact_lanes } = props.resolved.data
-    return new Set([
-      ...lanes.flatMap((lane) => lane.runtime_ids),
-      ...readExactLanes(exact_lanes).flatMap((lane) => lane.runtime_ids),
-    ])
-  }, [props.resolved])
+  // Every lane of the runtime document, as the lane lines read them.
+  const laneIds = useMemo(
+    () => (props.resolved.kind === 'ready' ? laneRuntimeIds(props.resolved.data) : new Set<string>()),
+    [props.resolved],
+  )
   const exactLanesUnread = props.resolved.kind === 'ready' && props.resolved.data.exact_lanes.state === 'unavailable'
   const groups = useMemo(
     () =>
-      groupAccountsByStanding(items ?? [], (item) => ({
-        standing: item.scope.standing,
-        inLane: item.scope.runtime_ids.some((id) => laneRuntimeIds.has(id)),
-      })),
-    [items, laneRuntimeIds],
+      groupAccountsByStanding(items ?? [], (item) => accountStandingRead(item.scope, laneIds)),
+    [items, laneIds],
   )
   // A member reads no accounts and sees only the Keeper line (D1).
   if (accounts.kind === 'admin_only') return null

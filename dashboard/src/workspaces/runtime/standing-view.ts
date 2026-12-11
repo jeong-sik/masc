@@ -12,8 +12,10 @@ import type {
   ProviderUsageScope,
   RuntimeAssignment,
   RuntimeExactLane,
+  RuntimeExactLanes,
   RuntimeLaneSnapshot,
   RuntimeLastSuccess,
+  RuntimeResolvedPayload,
   RuntimeStanding,
   StandingCause,
   StandingState,
@@ -212,6 +214,36 @@ export interface AccountStandingGroups<T> {
   readonly deferredSoonestUntil: number | null
   readonly unverified: readonly T[]
   readonly noLane: readonly T[]
+}
+
+/** The Exact lanes the document names; an unread registry names none, and
+ *  the screen says so where it counts lanes (D12). */
+export function readExactLanes(exactLanes: RuntimeExactLanes): readonly RuntimeExactLane[] {
+  switch (exactLanes.state) {
+    case 'read':
+      return exactLanes.lanes
+    case 'unavailable':
+      return []
+  }
+}
+
+/** The runtimes of every lane of the runtime document: those a Keeper's
+ *  assignment makes on its own and the Exact lanes included (D12). */
+export function laneRuntimeIds(resolved: RuntimeResolvedPayload): ReadonlySet<string> {
+  return new Set([
+    ...resolved.lanes.flatMap((lane) => lane.runtime_ids),
+    ...readExactLanes(resolved.exact_lanes).flatMap((lane) => lane.runtime_ids),
+  ])
+}
+
+/** How {@link groupAccountsByStanding} reads an account: the server's
+ *  standing, and whether a lane holds one of its runtimes. Quotas · 지금 and
+ *  Pulse's line read accounts with it, so both count the same ones (D8, D10). */
+export function accountStandingRead(
+  scope: ProviderUsageScope,
+  laneIds: ReadonlySet<string>,
+): { readonly standing: RuntimeStanding | null; readonly inLane: boolean } {
+  return { standing: scope.standing, inLane: scope.runtime_ids.some((id) => laneIds.has(id)) }
 }
 
 export function groupAccountsByStanding<T>(

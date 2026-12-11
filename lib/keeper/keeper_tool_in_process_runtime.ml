@@ -2276,16 +2276,43 @@ let handle_surface_post_with_outcome
             (fun channel_id ->
               Channel_gate_discord_state.server_covers ~servers ~channel_id)
       in
+      (* The direct-messages file is read only for a turn a direct-messages
+         row started, so a broken file never refuses a channel post. *)
+      let slack_direct_messages_turn =
+        match continuation_channel with
+        | Some
+            (Keeper_continuation_channel.Slack
+               { direct_messages_team_id = Some _; _ }) ->
+          true
+        | Some
+            ( Keeper_continuation_channel.Slack _
+            | Keeper_continuation_channel.Dashboard _
+            | Keeper_continuation_channel.Discord _
+            | Keeper_continuation_channel.Telegram _
+            | Keeper_continuation_channel.Imessage _
+            | Keeper_continuation_channel.Gate _
+            | Keeper_continuation_channel.Keeper _
+            | Keeper_continuation_channel.Unrouted _ )
+        | None ->
+          false
+      in
       (match (if (Keeper_continuation_channel.kind_of_channel_word surface = Keeper_continuation_channel.Kind_slack) then
-                Channel_gate_slack_state.bound_channels ~keeper_name:meta.name
-              else Ok []) with
+                Result.bind
+                  (Channel_gate_slack_state.bound_channels ~keeper_name:meta.name)
+                  (fun channels ->
+                     if slack_direct_messages_turn then
+                       Result.map (fun direct_messages -> channels, direct_messages)
+                         (Channel_gate_slack_state.bound_direct_messages
+                            ~keeper_name:meta.name)
+                     else Ok (channels, []))
+              else Ok ([], [])) with
        | Error detail ->
          fail
            ~class_:Tool_result.Runtime_failure
            ~effect_disposition:Tool_result.Proven_pre_effect
            (Keeper_surface_post.error_json
               (Channel_gate_binding_store.binding_store_error_to_string detail))
-       | Ok bound_slack_channels ->
+       | Ok (bound_slack_channels, bound_slack_direct_messages) ->
        (* A channel reference may arrive as the bound channel's name instead
           of its id. Resolve it here, before target resolution and before
           the gate input is built, so the approved effect and its replay
@@ -2359,7 +2386,8 @@ let handle_surface_post_with_outcome
            ~discord_thread_parent:(fun channel_id ->
              Channel_gate_discord_state.parent_channel_of_thread ~channel_id)
            ?discord_server_covers
-           ~bound_slack_channels ~bound_discord_channels ()
+           ~bound_slack_channels ~bound_slack_direct_messages
+           ~bound_discord_channels ()
        with
       (* One string covers a surface this tool does not post to and two
          bound channels with no channel_id (the caller's to correct) as well

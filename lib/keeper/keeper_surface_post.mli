@@ -157,6 +157,7 @@ val resolve_target :
   ?discord_server_covers:(string -> bool) ->
   ?bound_discord_channels:string list ->
   ?bound_slack_channels:string list ->
+  ?bound_slack_direct_messages:string list ->
   unit ->
   (post_target, string) result
 (** Deterministic lane resolution:
@@ -179,6 +180,10 @@ val resolve_target :
       a typed Slack continuation supplies its [thread_ts], which travels with
       the target only when the post lands on the continuation's own channel.
       A continuation for another connector never supplies an id.
+      [bound_slack_direct_messages] are the workspaces whose direct-messages
+      row names the Keeper. A Slack continuation that such a row routed
+      ([direct_messages_team_id]) makes its own DM a target too. No other DM
+      is reachable: a person's DM is never named by id here.
     - Telegram/iMessage require [native_reply] resolved from the original
       continuation and freshly authorized binding. Explicit channel IDs may
       only repeat that origin. Other labels are rejected. *)

@@ -134,7 +134,7 @@ export type KeeperApprovalOrigin =
 export type KeeperApprovalContinuationChannel =
   | { kind: 'dashboard'; thread_id: string }
   | { kind: 'discord'; channel_id: string; user_id: string; guild_id?: string; parent_channel_id?: string; thread_id?: string; reply_to_message_id?: string }
-  | { kind: 'slack'; channel_id: string; user_id: string; team_id?: string; thread_ts?: string }
+  | { kind: 'slack'; channel_id: string; user_id: string; team_id?: string; thread_ts?: string; direct_messages_team_id?: string }
   | { kind: 'imessage'; chat_identifier: string; user_id: string; chat_guid?: string }
   | { kind: 'keeper'; keeper_name: string }
   | { kind: 'unrouted'; reason: string }

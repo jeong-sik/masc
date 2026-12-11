@@ -29,6 +29,12 @@ type t = private
       channel_id : string;
       thread_ts : string option;
       user_id : string;
+      direct_messages_team_id : string option;
+          (** The workspace whose direct-messages binding gave this message
+              to the Keeper. [None] when a channel binding did. A reply to
+              [channel_id] is then allowed while that workspace's row still
+              names the Keeper: a person's DM with the app is never bound
+              as a channel. *)
     }
   | Telegram of {
       bot_user_id : int64;
@@ -82,6 +88,17 @@ val slack :
   thread_ts:string option ->
   user_id:string ->
   (t, string) result
+(** A Slack message a channel binding gave to the Keeper. *)
+
+val slack_direct_message :
+  direct_messages_team_id:string ->
+  team_id:string option ->
+  channel_id:string ->
+  thread_ts:string option ->
+  user_id:string ->
+  (t, string) result
+(** A Slack direct message that workspace [direct_messages_team_id]'s
+    direct-messages binding gave to the Keeper. *)
 
 val telegram :
   bot_user_id:int64 -> chat_id:int64 -> message_thread_id:int option -> direct_messages_topic_id:int64 option ->

@@ -66,7 +66,7 @@ export function normalizeKeeperApprovalContinuationChannel(raw: unknown): Keeper
         ...Object.fromEntries(optional.filter(key => Object.hasOwn(raw, key)).map(key => [key, raw[key]])) }
     }
     case 'slack': {
-      const optional = ['team_id', 'thread_ts'] as const
+      const optional = ['team_id', 'thread_ts', 'direct_messages_team_id'] as const
       if (!exactKeys(raw, ['kind', 'channel_id', 'user_id'], [...optional])
         || !nonblank(raw.channel_id) || !nonblank(raw.user_id)
         || optional.some(key => Object.hasOwn(raw, key) && !nonblank(raw[key]))) return null

@@ -225,7 +225,7 @@ let delivery = list (pair string (list (pair string string)))
 
 (* A declared installation [composer] on run [desk] with a live worker, the
    patch above, and the runtime installed as the server installs it. *)
-let with_chain ?(manifest = manifest) ?(declaration = declaration) ?(initial_patch = patch)
+let with_chain_env ?(manifest = manifest) ?(declaration = declaration) ?(initial_patch = patch)
     ?(with_workspace = fun _root f -> f ())
     ?(with_runtime = fun ~root:_ ~env:_ ~sw:_ f -> f ()) f =
   let root = Filename.temp_dir "patchbay-addon-act-" "" |> Unix.realpath in
@@ -271,9 +271,22 @@ let with_chain ?(manifest = manifest) ?(declaration = declaration) ?(initial_pat
                 ignore (Runtime.installation_keeper_owner_at_revision ~config
                   ~installation_id:applied.id ~run_id:instance.run_id
                   ~configuration_revision:applied.revision |> unwrap);
-                f ~clock ~config ~config_root ~worker ~declare;
+                f ~env ~sw ~clock ~config ~config_root ~worker ~declare;
                 Sys.remove (Filename.concat directory "composer.toml");
                 reconcile ())))))))))
+
+let with_chain ?manifest ?declaration ?initial_patch ?with_workspace ?with_runtime f =
+  with_chain_env ?manifest ?declaration ?initial_patch ?with_workspace ?with_runtime
+    (fun ~env:_ ~sw:_ -> f)
+
+let start_recovery ~sw process_mgr ?stdout mode base_path =
+  let exe = Unix.realpath Sys.executable_name in
+  Eio.Process.spawn ~sw process_mgr ?stdout [exe; mode; base_path]
+
+let await_recovery process expected =
+  match Eio.Process.await process with
+  | `Exited actual -> check int "fresh recovery exited at its expected boundary" expected actual
+  | `Signaled signal -> failf "fresh recovery interrupted by signal %d" signal
 
 let test_a_cable_into_in_act_runs_the_action_and_publishes_its_completion () =
   with_chain (fun ~clock ~config ~config_root ~worker ~declare:_ ->
@@ -449,7 +462,7 @@ let with_unavailable_terminal_engine path f =
     ~finally:(fun () -> locked (fun () -> Unix.rmdir path; Unix.rename backup path)) f
 
 let test_confirmed_terminal_crosses_a_receiver_ack_crash () =
-  with_chain (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+  with_chain_env (fun ~env ~sw ~clock ~config ~config_root ~worker ~declare:_ ->
     let base = config.Workspace.base_path in
     let config_path = Filename.concat config_root "patches/act-chain.toml" in
     let state_path = Patchbay_runtime.state_file_path ~config_root in
@@ -507,16 +520,12 @@ let test_confirmed_terminal_crosses_a_receiver_ack_crash () =
     write config_path (active ^ cable "installed-later" "new-reader" "now");
     Sys.remove held_path;
     await clock (fun () -> Time_compat.now () > original.due_at +. 1.1);
-    let exe = Unix.realpath Sys.executable_name in
-    let start mode = Unix.create_process exe [|exe;mode;base|] Unix.stdin Unix.stdout Unix.stderr in
-    let reap pid code = match snd (Unix.waitpid [] pid) with
-      | Unix.WEXITED actual -> check int "fresh recovery exited at its expected boundary" code actual
-      | Unix.WSIGNALED n | Unix.WSTOPPED n -> failf "fresh recovery interrupted by signal %d" n in
+    let start mode = start_recovery ~sw (Eio.Stdenv.process_mgr env) mode base in
     let first = start "--cut-addon-terminal" in
-    Fun.protect ~finally:(fun () -> write (Filename.concat base "terminal-end-process") "release"; reap first 73)
+    Fun.protect ~finally:(fun () -> write (Filename.concat base "terminal-end-process") "release"; await_recovery first 73)
       (fun () ->
         await clock (fun () -> Sys.file_exists (Filename.concat base "terminal-receivers-accepted"));
-        reap (start "--recover-addon-terminal") 0;
+        await_recovery (start "--recover-addon-terminal") 0;
         check bool "competing recovery cannot close the emitter owning this publication" true (awaiting ());
         let ready = Patchbay_engine.ready_terminal_sources (state ()) in
         (match ready with
@@ -525,8 +534,8 @@ let test_confirmed_terminal_crosses_a_receiver_ack_crash () =
              check bool "the original Task is still a cause of that completion" true
                (List.exists (fun (root:Patchbay_signal.causal_root) -> root.root_event_id = source.event_id) event.causes)
          | _ -> fail "both native receiver ACKs must leave one original source waiting for its own ACK"));
-    reap (start "--recover-addon-terminal") 0;
-    reap (start "--recover-addon-terminal") 0;
+    await_recovery (start "--recover-addon-terminal") 0;
+    await_recovery (start "--recover-addon-terminal") 0;
     check closed "the restarted publisher durably acknowledged the original completion" Confirmed (ledger config request_id);
     check int "the producer ACK releases its engine custody" 0 (List.length (Patchbay_engine.ready_terminal_sources (state ())));
     check (list (pair string (float 0.))) "no new due time and no newly wired recipient on replay"
@@ -540,7 +549,7 @@ let test_confirmed_terminal_crosses_a_receiver_ack_crash () =
     check int "one actual worker action per original source" 2 (List.length !(worker.calls)))
 
 let test_last_receiver_ack_hands_off_to_the_released_publisher () =
-  with_chain (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+  with_chain_env (fun ~env ~sw ~clock ~config ~config_root ~worker ~declare:_ ->
     let path = Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"reader" |> unwrap in
     write path "receiver initially unavailable";
     let request_id = Runtime.For_testing.with_action_settled_observer
@@ -560,12 +569,8 @@ let test_last_receiver_ack_hands_off_to_the_released_publisher () =
       incr offered;
       check bool "the original publisher observed a still-pending receiver" false (ready ());
       Sys.remove path;
-      let exe = Unix.realpath Sys.executable_name in
-      let pid = Unix.create_process exe [|exe;"--recover-addon-terminal";config.base_path|]
-          Unix.stdin Unix.stdout Unix.stderr in
-      (match snd (Unix.waitpid [] pid) with
-       | Unix.WEXITED 0 -> ()
-       | Unix.WEXITED n | Unix.WSIGNALED n | Unix.WSTOPPED n -> failf "last receiver recovery exited %d" n);
+      await_recovery (start_recovery ~sw (Eio.Stdenv.process_mgr env)
+                        "--recover-addon-terminal" config.base_path) 0;
       check bool "the second process committed the last receiver under the first process's claim" true (ready ());
       check closed "the second process left the producer claim with its owner" Open (ledger config request_id))
       (fun () -> Patchbay_runtime.recover_addon_acts ~config);
@@ -1100,9 +1105,21 @@ to="addon:desk/composer.in.act:compose"
       request_id,envelope
   | _ -> fail "Goal catch-up did not dispatch its exact webhook action"
 
-let recover_named_outputs_in_child base_path =
+let held_engine_message = "named-output recovery observed the parent's engine lock"
+
+let witness_engine_owner state_path =
+  let lock_path = File_lock_eio.lock_file_path state_path in
+  match File_lock_eio.try_with_durable_lock_observed ~lock_path (fun () -> ()) with
+  | Lock_held_elsewhere -> print_endline held_engine_message
+  | Lock_attempted (Lock_not_acquired error | Body_completed {release_error = Some error; _}) ->
+      fail (File_lock_eio.durable_lock_error_to_string error)
+  | Lock_attempted (Body_completed {release_error = None; _}) ->
+      fail "the recovery child expected the engine lock to have a live owner"
+
+let recover_named_outputs_in_child ~expect_held_engine base_path =
   Eio_main.run (fun env ->
     Masc_test_deps.with_server_eio_ready @@ fun () ->
+    Masc_test_deps.init_eio_clock env;
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     Eio.Switch.run (fun sw ->
       Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env)
@@ -1110,11 +1127,35 @@ let recover_named_outputs_in_child base_path =
         let config = Workspace.default_config base_path in
         Patchbay_runtime.register_active_config config;
         Patchbay_runtime.install ();
+        if expect_held_engine then
+          witness_engine_owner (Patchbay_runtime.state_file_path ~config_root:(Sys.getenv "MASC_CONFIG_DIR"));
         Patchbay_runtime.recover_addon_acts ~config)))
 
-let () =
-  if Array.length Sys.argv=3 && Sys.argv.(1)="--recover-named-outputs" then
-    (recover_named_outputs_in_child Sys.argv.(2); exit 0)
+(* The action can already be Emitted while its publisher still needs to
+   finish a write under the engine lock. Keep that lock on the parent Eio
+   domain until the exec'd child has observed it. The parent can then release
+   the lock while its main fiber waits for the child's recovery to finish. *)
+let recover_with_live_engine_owner process_mgr ~base_path ~state_path =
+  Eio.Switch.run (fun sw ->
+    let messages, child_stdout = Eio.Process.pipe ~sw process_mgr in
+    let held, signal_held = Eio.Promise.create () in
+    let release, signal_release = Eio.Promise.create () in
+    let release_lock () = ignore (Eio.Promise.try_resolve signal_release ()) in
+    Eio.Fiber.fork ~sw (fun () ->
+      File_lock_eio.with_durable_lock ~lock_path:(File_lock_eio.lock_file_path state_path) (fun () ->
+        Eio.Promise.resolve signal_held ();
+        Eio.Promise.await release)
+      |> Result.map_error File_lock_eio.durable_lock_error_to_string |> unwrap);
+    Fun.protect ~finally:release_lock (fun () ->
+      Eio.Promise.await held;
+      let child = start_recovery ~sw process_mgr ~stdout:child_stdout "--recover-named-output-with-owner" base_path in
+      Eio.Flow.close child_stdout;
+      Eio.Fiber.both (fun () -> await_recovery child 0) (fun () ->
+        let reader = Eio.Buf_read.of_flow messages ~max_size:Sys.max_string_length in
+        let witnessed = Eio.Buf_read.lines reader |> Seq.exists (String.equal held_engine_message) in
+        check bool "the fresh process observed the live engine owner" true witnessed;
+        release_lock ();
+        Eio.Buf_read.skip_while (fun _ -> true) reader)))
 
 let test_requested_named_output_feedback mode () =
   let module B = Lane_addon_output_source in
@@ -1122,7 +1163,7 @@ let test_requested_named_output_feedback mode () =
   let keeper = "output-reader" and other = "output-auditor" in
   let with_workspace root f = Masc_test_rbac_fixture.with_fixture ~base_path:root
     ~operator_keepers:[keeper;other] (fun _ -> f ()) in
-  with_chain ~initial_patch:output_patch ~with_workspace (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+  with_chain_env ~initial_patch:output_patch ~with_workspace (fun ~env ~sw ~clock ~config ~config_root ~worker ~declare:_ ->
     let instance = Option.get (live_instance config) in
     await clock (fun () -> List.mem rows_committed (told_reader ~config_root));
     let store = Lane_addon_store.of_config config in
@@ -1180,16 +1221,14 @@ let test_requested_named_output_feedback mode () =
        | _ -> fail "the original named request kind was lost");
       let count_calls () = match mode with `Act -> List.length !(worker.calls) | `Refresh -> !(worker.observations) in
       let calls = count_calls () in
-      let restart () =
-        let args = [|Sys.executable_name;"--recover-named-outputs";base_path|] in
-        let pid = Unix.create_process Sys.executable_name args Unix.stdin Unix.stdout Unix.stderr in
-        match snd (Unix.waitpid [] pid) with Unix.WEXITED 0 -> () | _ -> fail "fresh process could not recover the committed named output" in
+      let process_mgr = Eio.Stdenv.process_mgr env in
+      let restart () = await_recovery (start_recovery ~sw process_mgr "--recover-named-outputs" base_path) 0 in
       let patches = Patchbay_toml.patches_dir ~config_root in
       let original = patches ^ ".original" in
       Sys.rename patches original;
       write patches "temporarily unreadable patch directory";
       Fun.protect ~finally:(fun () -> Sys.remove patches; Sys.rename original patches) (fun () ->
-        restart ();
+        recover_with_live_engine_owner process_mgr ~base_path ~state_path:(Patchbay_runtime.state_file_path ~config_root);
         let state = Fs_compat.load_file (Patchbay_runtime.state_file_path ~config_root)
           |> Yojson.Safe.from_string |> Patchbay_engine.state_of_yojson |> unwrap in
         check bool "the exact accepted output waits while routing is unreadable" true
@@ -1625,6 +1664,8 @@ let test_person_keeper_uses_only_its_bound_connection () =
 
 let () =
   match Array.to_list Sys.argv with
+  | [_; "--recover-named-outputs"; base] -> recover_named_outputs_in_child ~expect_held_engine:false base
+  | [_; "--recover-named-output-with-owner"; base] -> recover_named_outputs_in_child ~expect_held_engine:true base
   | [_; "--cut-addon-terminal"; base] -> terminal_child ~cut:true base
   | [_; "--recover-addon-terminal"; base] -> terminal_child ~cut:false base
   | _ -> run "Patchbay_addon_act"

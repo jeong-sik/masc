@@ -438,7 +438,7 @@ let test_a_closed_turn_is_asked_committed_and_shown () =
   check string "writer last_read ended" "committed"
     (wr |> member "last_read" |> member "ended" |> to_string);
   check string "writer last_line" "commit" (wr |> member "last_line" |> to_string);
-  check int "writer commit seq" commit.seq (wr |> member "seq" |> to_int);
+  check int "writer commit seq" commit.seq (wr |> member "last_seq" |> to_int);
   check int "writer facts" 1 (wr |> member "memory" |> member "facts" |> to_int)
 ;;
 

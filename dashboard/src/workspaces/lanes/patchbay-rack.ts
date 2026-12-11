@@ -2444,7 +2444,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
       dropCableInHand()
       setOpenPopover(null)
       setConfirmDelete(false)
-      setCreatingPatch(false)
       setCreatingGroup(false)
       setSelectedInsertId(null)
     }
@@ -4455,6 +4454,25 @@ export function PatchbayRack(props: PatchbayRackProps) {
     ? `${activePreset.shortLabel} (미리보기)`
     : draft !== null ? draft.name || draft.id : undefined
 
+  // A new patch starts beside the patch list it adds to, in 보기 too: a saved patch with cables
+  // opens in 보기, where the 추가 menu of 편집 is not drawn.
+  const newPatchControl = props.canWrite && !inWalkthrough && html`
+    <button
+      type="button"
+      className="pb-btn"
+      data-testid="patchbay-new-patch-btn"
+      disabled=${saving}
+      onClick=${() => {
+        setOpenPopover(null)
+        clearBar2Modes()
+        setCreatingPatch(true)
+        setNewPatchSlug(nextUniqueSlug('patch', takenPatchIds))
+      }}
+    >
+      + 새 패치
+    </button>
+  `
+
   // The save button sits in 편집, and in 상태 while 보기 holds edits not saved yet.
 
   const saveControls = draft !== null && html`
@@ -4598,6 +4616,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 })}
               </select>
             </div>
+            ${newPatchControl}
 
             ${draft !== null && html`
               <button
@@ -4855,24 +4874,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 </button>
                 ${openPopover === 'add' && html`
                   <div className="pb-popover" data-testid="pb-add-menu" role="menu" aria-label="모듈 추가">
-                    ${props.canWrite && !inWalkthrough && html`
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="pb-pop-item"
-                        data-testid="patchbay-new-patch-btn"
-                        onClick=${() => {
-                          setOpenPopover(null)
-                          clearBar2Modes()
-                          setCreatingPatch(true)
-                          setNewPatchSlug(nextUniqueSlug('patch', takenPatchIds))
-                        }}
-                      >
-                        <span className="pb-pop-title">새 패치</span>
-                        <span className="pb-pop-desc">빈 연결판 만들기</span>
-                      </button>
-                      <div className="pb-pop-sep" role="separator"></div>
-                    `}
                     <button
                       type="button"
                       role="menuitem"

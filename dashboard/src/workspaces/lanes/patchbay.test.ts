@@ -2011,6 +2011,7 @@ describe('PatchbayRack DOM integration', () => {
   it('tells a reader why no cable can be picked up', async () => {
     await mountRack(blankRackSnapshot(), { canWrite: false })
     expect(container.querySelector('[data-testid="pb-corridor-hint"]')?.textContent).toContain('읽기 전용')
+    expect(container.querySelector('[data-testid="patchbay-new-patch-btn"]')).toBeNull()
     expect(jackEl(OUT_JACK)!.getAttribute('aria-disabled')).toBe('true')
 
     // Both clicks of a double-click say why, in one toast. No line is added
@@ -3379,9 +3380,6 @@ describe('PatchbayRack DOM integration', () => {
     await mountRack(twoPatchSnapshot())
     await connectByDrag()
     await act(async () => {
-      fireEvent.click(q('pb-add-menu-btn')!)
-    })
-    await act(async () => {
       fireEvent.click(q('patchbay-new-patch-btn')!)
     })
     await act(async () => {
@@ -3493,9 +3491,6 @@ describe('PatchbayRack DOM integration', () => {
     // A new patch made during a preview asks the same way.
     await previewPreset()
     await act(async () => {
-      fireEvent.click(q('pb-add-menu-btn')!)
-    })
-    await act(async () => {
       fireEvent.click(q('patchbay-new-patch-btn')!)
     })
     await act(async () => {
@@ -3569,9 +3564,6 @@ describe('PatchbayRack DOM integration', () => {
     shellToasts.peek().filter((t) => t.id > mark).map((t) => t.message).join(' ')
   const toastMarkNow = () => Math.max(0, ...shellToasts.peek().map((t) => t.id))
   const makeNewPatch = async () => {
-    await act(async () => {
-      fireEvent.click(q('pb-add-menu-btn')!)
-    })
     await act(async () => {
       fireEvent.click(q('patchbay-new-patch-btn')!)
     })
@@ -4035,6 +4027,25 @@ describe('PatchbayRack DOM integration', () => {
     // What a reader hid lives in this browser across tests; each test starts with every module shown.
     afterEach(() => {
       hiddenModulesByPatch.value = new Map()
+    })
+
+    // 「새 패치」 lived only in the 추가 menu, which 보기 does not draw, so a reader on a saved
+    // patch with cables had no way to start another patch.
+    it('starts a new patch from 보기', async () => {
+      await mountRack(handoffSnapshot())
+      expect(mode()).toBe('view')
+
+      await press('patchbay-new-patch-btn')
+      expect(mode()).toBe('view')
+      const input = onRack('patchbay-new-patch-input') as HTMLInputElement
+      const slug = input.value
+      expect(slug).not.toBe('')
+      await act(async () => {
+        fireEvent.submit(input.closest('form')!)
+      })
+
+      expect((onRack('patchbay-patch-select') as HTMLSelectElement).value).toBe(slug)
+      expect(mode()).toBe('edit')
     })
 
     it('opens a saved patch with cables in 보기 and draws only the modules its cables name', async () => {
@@ -7847,8 +7858,9 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
     expect(coach()?.getAttribute('data-done')).toBe('false')
     expect(coach()?.textContent).toContain('0/4')
     expect((container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement).disabled).toBe(true)
+    expect(container.querySelector('[data-testid="patchbay-new-patch-btn"]')).toBeNull()
 
-    const src1 = container.querySelector('[data-testid="pb-jack-domain:tasks.out.task_submitted"]') as HTMLButtonElement
+    const src1 =container.querySelector('[data-testid="pb-jack-domain:tasks.out.task_submitted"]') as HTMLButtonElement
     expect(src1.getAttribute('data-walkthrough-target')).toBe('true')
 
     // Step 1: arm `domain:tasks.out.task_submitted`.

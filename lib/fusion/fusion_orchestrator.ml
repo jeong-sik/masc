@@ -79,12 +79,10 @@ module type Judge_effect = sig
        result
 end
 
-type producer = Keeper of string | Operator_patch of { patch_id : string; cable_id : string }
-
 let warn producer fmt =
   match producer with
-  | Keeper name -> Log.Keeper.warn ~keeper_name:name fmt
-  | Operator_patch {patch_id; cable_id} ->
+  | Fusion_evidence_store.Keeper_chat_lane name -> Log.Keeper.warn ~keeper_name:name fmt
+  | Fusion_evidence_store.Patchbay_signal_target {patch_id; cable_id} ->
       Printf.ksprintf (fun detail -> Log.Misc.warn "patch %s cable %s: %s" patch_id cable_id detail) fmt
 
 module Compute_with (Panel : Panel_effect) (Judge : Judge_effect) = struct
@@ -578,14 +576,16 @@ let compute_input ~base_dir ~sw ~net ~policy ~topology ~producer ~run_id ~prompt
             })
 
 let compute ~base_dir ~sw ~net ~policy ~topology ~(request : Fusion_types.fusion_request) ?on_progress () =
-  compute_input ~base_dir ~sw ~net ~policy ~topology ~producer:(Keeper request.keeper)
+  compute_input ~base_dir ~sw ~net ~policy ~topology ~producer:(Fusion_evidence_store.Keeper_chat_lane request.keeper)
     ~run_id:request.run_id ~prompt:request.prompt ~preset:request.preset
     ~roster:request.roster ~web_tools:request.web_tools ~depth:request.depth ?on_progress ()
 
-let compute_for_patch ~base_dir ~sw ~net ~policy ~patch_id ~cable_id ~run_id ~prompt ~preset =
+let compute_for_patch ~base_dir ~sw ~net ~policy
+    ~(invocation : Patchbay_fusion_receipt.patchbay_fusion_invocation) =
   compute_input ~base_dir ~sw ~net ~policy ~topology:Fusion_types.Simple
-    ~producer:(Operator_patch {patch_id; cable_id}) ~run_id ~prompt ~preset
-    ~roster:Fusion_types.preset_roster ~web_tools:false ~depth:Fusion_types.Fusion_depth.Top ()
+    ~producer:invocation.target ~run_id:invocation.run_id ~prompt:invocation.prompt
+    ~preset:invocation.preset ~roster:invocation.roster ~web_tools:invocation.web_tools
+    ~depth:invocation.depth ()
 
 end
 

@@ -725,7 +725,7 @@ let test_transport_refusal_and_exception_withhold_ack () =
     (match event with
      | Gw.Message_create {ts;_} -> check string "original source on retry" "1710000001.000001" ts
      | Gw.App_mention _ | Gw.Reaction_added _ | Gw.Agent_session_stopped _
-     | Gw.Ignored_event _ -> fail "changed original event");
+     | Gw.Feedback_given _ | Gw.Ignored_event _ -> fail "changed original event");
     if !attempts=1 then Error (Gw.Retryable_refusal "host storage refused")
     else Ok Gw.Durable_accepted
   in
@@ -1299,6 +1299,39 @@ let test_the_stop_button_stops_only_its_threads_work () =
    | Ok (Gw.Intentionally_ignored Gw.Unbound_channel) -> ()
    | Ok _ | Error _ -> fail "a stop in an unbound channel is acknowledged and ignored")
 
+(* RFC a-slack-app-is-one-keepers-agent §3.5: a feedback click is counted
+   under the Keeper that answered and its rating. It starts no turn and
+   delivers nothing. *)
+let test_a_feedback_click_is_counted () =
+  with_slack_owners @@ fun env sw base ->
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let turn = Ids.Turn_ref.make ~trace_id:"trace-7" ~absolute_turn:3 in
+  let count rating =
+    Otel_metric_store_core.metric_value_or_zero
+      Otel_transport_metric_names.metric_slack_feedback
+      ~labels:[ ("keeper", "sol"); ("rating", Slack_feedback.rating_label rating) ]
+      ()
+  in
+  let click rating =
+    G.For_testing.submit_event ~deliver:(fun () -> fail "a rating delivers nothing")
+      ingress
+      ~dispatch_for_delivery:(fun _ -> fun ~channel:_ ~channel_user_id:_
+        ~channel_user_name:_ ~channel_workspace_id:_ ~keeper_name:_
+        ~idempotency_key:_ ~metadata:_ ~content:_ -> fail "a rating starts no turn")
+      ~clock:(Eio.Stdenv.clock env) ~base_dir:base
+      (Gw.Feedback_given
+         { feedback = { keeper_name = "sol"; turn; rating }
+         ; channel_id = "D777"
+         ; message_ts = "1765400020.000100"
+         })
+  in
+  let good = count Slack_feedback.Good and bad = count Slack_feedback.Bad in
+  (match click Slack_feedback.Good with
+   | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
+   | Ok _ | Error _ -> fail "a click is acknowledged as observed");
+  check (float 0.) "a good click counts once" (good +. 1.) (count Slack_feedback.Good);
+  check (float 0.) "a good click is not a bad one" bad (count Slack_feedback.Bad)
+
 let () =
   run "server_slack_trigger_policy"
     [ ( "resolved_trigger_policy (env > TOML > default)"
@@ -1363,6 +1396,7 @@ let () =
             test_a_recovered_direct_message_stays_a_direct_message
         ; test_case "a DM row's turn posts back into its DM" `Quick
             test_a_dm_rows_turn_posts_back_into_its_dm
+        ; test_case "a feedback click is counted" `Quick test_a_feedback_click_is_counted
         ; test_case "the stop button stops only its thread's work" `Quick
             test_the_stop_button_stops_only_its_threads_work
         ] )

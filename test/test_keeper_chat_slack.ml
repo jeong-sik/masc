@@ -239,13 +239,13 @@ let test_message_blocks_render_visible_stable_mentions () =
   check bool "raw mention syntax is escaped" false
     (contains markdown "<@U_UNTRUSTED>")
 
+let feedback_keeper = "slack-keeper"
+
+let answer_turn = Ids.Turn_ref.make ~trace_id:"slack-reply" ~absolute_turn:1
+
 let reply_details ?(turn_outcome = Masc.Keeper_turn_outcome.Visible_reply) reply =
   Masc.Keeper_chat_events.Reply_details
-    { reply
-    ; turn_outcome
-    ; turn_ref = Ids.Turn_ref.make ~trace_id:"slack-reply" ~absolute_turn:1
-    ; terminal_stream_scope = None
-    }
+    { reply; turn_outcome; turn_ref = answer_turn; terminal_stream_scope = None }
 
 let run_adapter ?stream_transport ?set_activity_status events ~send_plain
     ~send_blocks =
@@ -255,8 +255,8 @@ let run_adapter ?stream_transport ?set_activity_status events ~send_plain
   (* The turn closes its bus when it returns; the adapter reads to that close. *)
   Masc.Keeper_chat_events.close stream;
   let outcomes = ref [] in
-  S.adapter_loop ~events:stream ~send_plain ~send_blocks ?stream_transport
-    ?set_activity_status
+  S.adapter_loop ~keeper_name:feedback_keeper ~events:stream ~send_plain ~send_blocks
+    ?stream_transport ?set_activity_status
     ~on_send_result:(fun result -> outcomes := result :: !outcomes)
     ();
   List.rev !outcomes
@@ -447,7 +447,7 @@ let test_publisher_is_not_wedged_behind_the_settled_adapter () =
     publisher_finished := true;
     `Stop_daemon);
   let outcomes = ref [] in
-  S.adapter_loop ~events:stream
+  S.adapter_loop ~keeper_name:feedback_keeper ~events:stream
     ~send_plain:(fun ~content:_ -> Ok ())
     ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
     ~on_send_result:(fun result -> outcomes := result :: !outcomes)
@@ -620,7 +620,7 @@ let test_an_interrupted_turn_leaves_the_session_active () =
   (match
      Eio.Switch.run @@ fun turn_sw ->
      Eio.Fiber.fork ~sw:turn_sw (fun () ->
-       S.adapter_loop ~events:stream
+       S.adapter_loop ~keeper_name:feedback_keeper ~events:stream
          ~send_plain:(fun ~content:_ -> Ok ())
          ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
          ~set_activity_status:(fun ~status ->
@@ -806,7 +806,7 @@ let test_three_tool_calls_end_as_three_cards_above_the_answer () =
     ; "append s1: card tool-1-1 Grep error"
     ; "append s1: card tool-2-1 Bash in_progress"
     ; "append s1: card tool-2-1 Bash complete"
-    ; "stop s1 active: text The answer is 42."
+    ; "stop s1 active: text The answer is 42. +1 blocks"
     ]
     (stream_calls_of_run
        ([ said 0 "Let me read the file first. " ]
@@ -823,7 +823,7 @@ let test_three_tool_calls_end_as_three_cards_above_the_answer () =
 
 let test_an_answer_without_tools_is_one_stream () =
   check (list string) "the answer starts the stream and the run stops it"
-    [ "start: text Hello."; "stop s1 active: " ]
+    [ "start: text Hello."; "stop s1 active:  +1 blocks" ]
     (stream_calls_of_run [ said 0 "Hello."; reply_details "Hello."; run_finished ])
 
 (* Slack takes 12,000 markdown characters in one stream; masc counts them
@@ -831,7 +831,7 @@ let test_an_answer_without_tools_is_one_stream () =
 let test_an_answer_past_the_markdown_limit_goes_on_in_the_thread () =
   let head = String.make 12_000 'a' in
   check (list string) "the first 12,000 characters stream, the rest follows"
-    [ "start: text " ^ head; "stop s1 active: "; "send blocks: tail" ]
+    [ "start: text " ^ head; "stop s1 active:  +1 blocks"; "send blocks: tail" ]
     (stream_calls_of_run [ reply_details (head ^ "tail"); run_finished ])
 
 let code_lines count = String.concat "" (List.init count (fun _ -> String.make 99 'x' ^ "\n"))
@@ -938,6 +938,30 @@ let test_blocks_of_a_turn_without_an_answer_still_go_out () =
        ; run_finished
        ])
 
+(* RFC §3.5: the answer carries feedback buttons naming the Keeper and the
+   turn Reply_details names. A notice carries none. *)
+let test_the_answer_carries_feedback_buttons () =
+  let stopped_blocks = ref [] in
+  let capture ~ts:_ ~chunks:_ ~blocks =
+    stopped_blocks := blocks;
+    Ok ()
+  in
+  ignore
+    (stream_calls_of_run ~stop:capture
+       (tool_call 0 "Read" @ [ reply_details "Done."; run_finished ]));
+  check (list string) "the buttons rate this Keeper's turn"
+    (List.map Yojson.Safe.to_string
+       (Option.to_list
+          (Slack_feedback.buttons_block ~keeper_name:feedback_keeper ~turn:answer_turn)))
+    (List.map Yojson.Safe.to_string !stopped_blocks);
+  stopped_blocks := [];
+  ignore
+    (stream_calls_of_run ~stop:capture
+       [ tool_started 0 "Read"
+       ; Masc.Keeper_chat_events.Event_error { message = "provider down" }
+       ]);
+  check int "a notice carries no buttons" 0 (List.length !stopped_blocks)
+
 (* A checkpoint whose turn also posted elsewhere still leaves its status
    here: the post's receipt does not settle the turn. *)
 let test_a_checkpoint_with_a_post_receipt_keeps_its_status () =
@@ -991,7 +1015,7 @@ let test_a_restarted_attempt_fails_its_open_cards () =
   check (list string) "the card fails, the answer follows"
     [ "start: card tool-0-1 Read in_progress"
     ; "append s1: card tool-0-1 Read error"
-    ; "stop s1 active: text Done."
+    ; "stop s1 active: text Done. +1 blocks"
     ]
     (stream_calls_of_run
        [ said 0 "Let me read. "
@@ -1015,7 +1039,7 @@ let test_a_new_run_deletes_the_stale_stream_and_drops_failed_attempt_blocks () =
     ; "stop s1 active: "
     ; "delete: s1"
     ; "start: text clean failover"
-    ; "stop s2 active: "
+    ; "stop s2 active:  +1 blocks"
     ]
     (stream_calls_of_run
        [ tool_started 0 "Read"
@@ -1064,7 +1088,7 @@ let test_an_ended_stream_carries_its_cards_on () =
     ; "append s1: card tool-0-1 Read complete"
     ; "start: card tool-1-1 Grep in_progress | card tool-0-1 Read complete"
     ; "append s2: card tool-1-1 Grep complete"
-    ; "stop s2 active: text Done."
+    ; "stop s2 active: text Done. +1 blocks"
     ]
     (stream_calls_of_run ~append:(ended_after_one_append ())
        [ tool_started 0 "Read"
@@ -1098,7 +1122,7 @@ let test_a_card_slack_did_not_take_goes_with_the_answer () =
   check (list string) "the final stop carries the card"
     [ "start: card tool-0-1 Read in_progress"
     ; "append s1: card tool-0-1 Read complete"
-    ; "stop s1 active: card tool-0-1 Read complete | text Done."
+    ; "stop s1 active: card tool-0-1 Read complete | text Done. +1 blocks"
     ]
     (stream_calls_of_run
        ~append:(fun ~ts:_ ->
@@ -1128,7 +1152,7 @@ let test_a_quarantined_call_ends_its_card_as_error () =
                 (Masc.Keeper_chat_events.public_protocol_error_message_of_kind
                    quarantined.kind)
           }
-    ; "stop s1 active: text Done."
+    ; "stop s1 active: text Done. +1 blocks"
     ]
     (stream_calls_of_run
        [ tool_started 0 "Read"
@@ -1152,7 +1176,7 @@ let test_past_fifty_cards_a_new_message_takes_the_open_card () =
     [ "start: card tool-0-1 t0 in_progress"
     ; "stop s1 processing: "
     ; "start: card tool-50-1 t50 in_progress"
-    ; "stop s2 active: text Done."
+    ; "stop s2 active: text Done. +1 blocks"
     ]
     (List.filter
        (fun call ->
@@ -1180,14 +1204,14 @@ let test_a_refused_stream_sends_the_answer_as_a_message () =
   check (list string) "a refused stop"
     [ "start: card tool-0-1 Read in_progress"
     ; "append s1: card tool-0-1 Read complete"
-    ; "stop s1 active: text Done."
+    ; "stop s1 active: text Done. +1 blocks"
     ; "stop s1 active (no wait): "
     ; "send blocks: Done."
     ]
     (stream_calls_of_run ~stop:refuse_what_is_not_cards
        (tool_call 0 "Read" @ [ reply_details "Done."; run_finished ]));
   check (list string) "a refused stop of a streamed answer keeps its blocks"
-    [ "start: text Hi."; "stop s1 active:  +1 blocks"; "stop s1 active (no wait): "
+    [ "start: text Hi."; "stop s1 active:  +2 blocks"; "stop s1 active (no wait): "
     ; "send blocks: " ]
     (stream_calls_of_run ~stop:refuse_what_is_not_cards
        [ link_block; reply_details "Hi."; run_finished ]);
@@ -1205,7 +1229,7 @@ let test_a_stop_slack_may_have_applied_is_not_sent_again () =
   check (list string) "no second message"
     [ "start: card tool-0-1 Read in_progress"
     ; "append s1: card tool-0-1 Read complete"
-    ; "stop s1 active: text Done."
+    ; "stop s1 active: text Done. +1 blocks"
     ]
     (stream_calls_of_run
        ~stop:(fun ~ts:_ ~chunks:_ ~blocks:_ ->
@@ -1222,7 +1246,7 @@ let test_a_stream_the_person_stopped_takes_no_more_cards () =
   check (list string) "one refused append, then the answer"
     [ "start: card tool-0-1 Read in_progress"
     ; "append s1: card tool-0-1 Read complete"
-    ; "stop s1 active: text Done."
+    ; "stop s1 active: text Done. +1 blocks"
     ]
     (stream_calls_of_run
        ~append:(fun ~ts:_ -> Error Slack_chat_stream.Stopped_by_user)
@@ -1240,7 +1264,7 @@ let test_an_interrupted_turn_stops_its_stream () =
   (match
      Eio.Switch.run @@ fun turn_sw ->
      Eio.Fiber.fork ~sw:turn_sw (fun () ->
-       S.adapter_loop ~events:stream
+       S.adapter_loop ~keeper_name:feedback_keeper ~events:stream
          ~stream_transport:
            { S.start_stream =
                (fun ~chunks ->
@@ -1396,6 +1420,8 @@ let () =
             test_a_new_run_deletes_the_stale_stream_and_drops_failed_attempt_blocks
         ; test_case "a closed bus deletes the stream" `Quick
             test_a_closed_bus_deletes_the_stream
+        ; test_case "the answer carries feedback buttons" `Quick
+            test_the_answer_carries_feedback_buttons
         ; test_case "an ended stream carries its cards on" `Quick
             test_an_ended_stream_carries_its_cards_on
         ; test_case "a run without an answer deletes every stream it made" `Quick

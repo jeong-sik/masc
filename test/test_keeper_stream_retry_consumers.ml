@@ -76,7 +76,7 @@ let test_slack failure () =
   let delivered = ref [] in
   let diagnostics = ref 0 in
   let outcomes = consume fixture (fun events settle ->
-    Masc.Keeper_chat_slack.For_testing.adapter_loop ~events
+    Masc.Keeper_chat_slack.For_testing.adapter_loop ~keeper_name:"slack-keeper" ~events
       ~send_plain:(fun ~content:_ -> incr diagnostics; Ok ())
       ~send_blocks:(fun ~content ~blocks:_ -> delivered := content :: !delivered; Ok ())
       ~on_send_result:(fun result ->

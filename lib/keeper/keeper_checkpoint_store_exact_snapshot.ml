@@ -125,6 +125,41 @@ let with_agent_core_exact_snapshot ~session_dir ~session_id f =
 let load_agent_core_exact_snapshot ~session_dir ~session_id =
   with_agent_core_exact_snapshot ~session_dir ~session_id Fun.id
 
+(* A closed turn's stored chain can survive a change to its bundle reference
+   or message count. Trust the chain only for the exact bytes we wrote.
+   A legitimate repacking can still have the same verified content. *)
+let load_agent_core_content_digest ~session_dir ~session_id ~(saved_head_digest : Objects.digest) =
+  match Keeper_id.Trace_id.of_string session_id with
+  | Error reason -> Error (Ref_identity_invalid (Session_id_invalid reason))
+  | Ok expected_session_id ->
+    let read_head session_dir =
+      let canonical_path =
+        agent_core_checkpoint_path
+          ~session_dir
+          ~session_id:(Keeper_id.Trace_id.to_string expected_session_id)
+      in
+      match load_canonical_bytes_strict canonical_path with
+      | Error error -> Error (Ref_read_failed error)
+      | Ok None -> Error Ref_not_found
+      | Ok (Some ((_ : canonical_identity), head_bytes)) ->
+        let checked_head =
+          if String.equal (Objects.digest_of_bytes head_bytes :> string) (saved_head_digest :> string)
+          then head_of_bytes_off_scheduler head_bytes
+          else Result.map fst (decode_head_read_only_off_scheduler ~session_dir head_bytes)
+        in
+        (match checked_head with
+         | Error error -> Error (Ref_read_failed (classify_objects_error error))
+         | Ok (head : Objects.head) ->
+           (match Keeper_id.Trace_id.of_string head.header.session_id with
+            | Error reason -> Error (Ref_identity_invalid (Session_id_invalid reason))
+            | Ok actual when not (Keeper_id.Trace_id.equal actual expected_session_id) ->
+              Error (Ref_session_mismatch { expected = expected_session_id; actual })
+            | Ok (_ : Keeper_id.Trace_id.t) -> Ok (Objects.head_content_digest head)))
+    in
+    (match with_session_lock ~session_dir read_head with
+     | Ok result -> result
+     | Error detail -> Error (Ref_lock_failed detail))
+
 type canonical_history_boundary =
   { closed_messages : int
   ; open_messages : int

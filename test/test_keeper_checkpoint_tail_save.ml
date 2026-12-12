@@ -165,6 +165,34 @@ let stored_bodies ~session_dir =
 let check_saved label expected_route outcome =
   check string label ("saved " ^ expected_route) (outcome_to_string outcome)
 
+(* A tail save's outcome names the content of the whole stored history: a
+   fresh digest of the whole history decoded from the file, which no kept
+   proof covers, and the digest of the stored head. *)
+let check_names_the_stored_content ~session_dir label outcome =
+  match outcome with
+  | Ok (Store.Saved { content_digest; head_digest; _ }) ->
+    let bytes, _ = read_head session_dir in
+    check string (label ^ ": exact head bytes")
+      (Objects.digest_of_bytes bytes :> string) (head_digest :> string);
+    (match
+       ( Store.load_agent_core_exact_snapshot ~session_dir ~session_id
+       , Store.load_agent_core_content_digest ~session_dir ~session_id ~saved_head_digest:head_digest )
+     with
+     | Ok whole, Ok head ->
+       (match
+          Store.exact_snapshot_of_value
+            ~expected_session_id:(Keeper_id.Trace_id.of_string session_id |> Result.get_ok)
+            (Store.exact_snapshot_checkpoint whole)
+        with
+        | Ok fresh ->
+          check string (label ^ ": a fresh digest of the whole history")
+            (Store.exact_snapshot_reference fresh).sha256 (content_digest :> string)
+        | Error error -> failf "%s: %s" label (Store.checkpoint_ref_load_error_to_string error));
+       check string (label ^ ": the stored head's") (head :> string) (content_digest :> string)
+     | Error error, _ | _, Error error ->
+       failf "%s: %s" label (Store.checkpoint_ref_load_error_to_string error))
+  | Ok (Store.Stale_noop _) | Error _ -> failf "%s: the save did not save" label
+
 let check_refused label expected outcome =
   check string label ("refused: " ^ expected) (outcome_to_string outcome)
 
@@ -185,7 +213,9 @@ let test_a_tail_saved_onto_its_head_keeps_the_messages_before_it () =
       (List.filteri (fun index _ -> index >= 6) (bodies (turns 5)))
       (bodies tail.checkpoint.messages);
     let next = with_turn tail "turn 5" in
-    check_saved "the tail's save" "onto_head" (save_tail ~session_dir next);
+    let outcome = save_tail ~session_dir next in
+    check_saved "the tail's save" "onto_head" outcome;
+    check_names_the_stored_content ~session_dir "the tail's save onto its head" outcome;
     check (list string) "the files hold every turn" (bodies (turns 6)) (stored_bodies ~session_dir);
     check_saved "the save after it" "onto_head" (save_tail ~session_dir (with_turn next "turn 6"));
     check (list string) "the files hold every turn after the second save" (bodies (turns 7))
@@ -202,8 +232,9 @@ let test_a_tail_saved_after_another_writer_keeps_the_messages_before_its_base ()
     let tail = load_tail ~session_dir ~from:6 in
     save_other ~session_dir ~turn_count:5 (turns 5 @ turn_messages "the other writer");
     let next = with_turn tail "turn 5" in
-    check_saved "the tail's save after the other writer" "after_base:not_proven"
-      (save_tail ~session_dir next);
+    let outcome = save_tail ~session_dir next in
+    check_saved "the tail's save after the other writer" "after_base:not_proven" outcome;
+    check_names_the_stored_content ~session_dir "the tail's save after its base" outcome;
     check (list string) "the files hold the turns before the base and the tail's" (bodies (turns 6))
       (stored_bodies ~session_dir);
     check_saved "the save after it" "onto_head" (save_tail ~session_dir (with_turn next "turn 6")))
@@ -405,14 +436,37 @@ let test_model_retry_checks_canonical_tool_boundary () =
         save After_tool_results_appended (round @ [tool_result]);
         check bool "after the matching tool result save" true (allowed ~turn:1);
         check bool "wrong model turn" false (allowed ~turn:2);
-        let path = canonical_path session_dir in
-        let original = In_channel.with_open_bin path In_channel.input_all in
+        let original, open_head = read_head session_dir in
         let write contents =
-          Out_channel.with_open_bin path (fun channel -> output_string channel contents)
+          match Fs_compat.save_file_atomic (canonical_path session_dir) contents with
+          | Ok () -> ()
+          | Error detail -> fail detail
         in
         Fun.protect ~finally:(fun () -> write original) (fun () ->
           write "{";
           check bool "head unreadable" false (allowed ~turn:1));
+        (* Closing this turn preserves its content. The same chain, however,
+           must not vouch for a different bundle of the same length. *)
+        let bundle (head : Objects.head) =
+          match head.history.turns with
+          | [ turn ] -> (turn.bundle :> string)
+          | _ -> fail "expected one closed turn"
+        in
+        save_other ~session_dir ~turn_count:1 (round @ [ tool_result ]);
+        let closed, closed_head = read_head session_dir in
+        check bool "closing changed the head bytes" true (not (String.equal original closed));
+        check bool "the same content repacked into a bundle" true (allowed ~turn:1);
+        save_other ~session_dir ~turn_count:1 [ message User "another request"; call; tool_result ];
+        let other = bundle (snd (read_head session_dir)) in
+        let changed = Str.replace_first (Str.regexp_string (bundle closed_head)) other closed in
+        Fun.protect ~finally:(fun () -> write closed) (fun () ->
+          check bool "only the bundle reference changed" true (not (String.equal changed closed));
+          write changed;
+          let _, head = read_head session_dir in
+          check string "the unchecked content digest still matches"
+            (Objects.head_content_digest open_head :> string)
+            (Objects.head_content_digest head :> string);
+          check bool "a substituted bundle refuses retry" false (allowed ~turn:1));
         save_other ~session_dir ~turn_count:2 (round @ turn_messages "another writer");
         check bool "head advanced" false (allowed ~turn:1)))
 

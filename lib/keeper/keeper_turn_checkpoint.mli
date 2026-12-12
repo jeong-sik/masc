@@ -24,8 +24,10 @@ val last_persisted : t -> Agent_core.Checkpoint.t option
     A stale or failed write leaves the previous value in place. *)
 
 val saved_tool_boundary_is_current : t -> turn:int -> bool
-(** True if the latest confirmed save includes tool results and its checkpoint
-    reference still matches the canonical head. Read failures refuse replay. *)
+(** True if the latest confirmed save includes tool results and the content
+    digest of the head it wrote is still the canonical head's. Only the head
+    is read when its bytes match the save. A changed head must pass a
+    full read. Read failures refuse replay. *)
 
 (** How the save that ends a turn closes its messages. *)
 type closing =

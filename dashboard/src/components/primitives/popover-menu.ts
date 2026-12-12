@@ -147,6 +147,10 @@ export function PopoverMenu(props: PopoverMenuProps): ReactElement {
   }, [isOpen])
 
   const onTriggerKeyDown = (event: ReactKeyboardEvent) => {
+    if (event.key === 'Enter' && event.repeat && !isImeComposing(event)) {
+      event.preventDefault()
+      return
+    }
     if (menuRole === 'dialog' || !isUnmodifiedKeyDown(event)) return
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
     event.preventDefault()
@@ -171,6 +175,12 @@ export function PopoverMenu(props: PopoverMenuProps): ReactElement {
     // move between them and close on actual focus departure.
     if (menuRole === 'dialog') {
       leavingBackward.current = event.key === 'Tab' && event.shiftKey
+      return
+    }
+    // Opening with Enter moves focus into the menu before keyup. A held
+    // key must not also click the newly focused (possibly destructive) item.
+    if (event.key === 'Enter' && event.repeat && event.target instanceof Element && event.target.matches(MENU_ITEM_SELECTOR)) {
+      event.preventDefault()
       return
     }
     if (event.key === 'Tab') {

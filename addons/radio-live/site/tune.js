@@ -1,0 +1,197 @@
+import { Receiver } from './player.js'
+
+const $ = id => document.getElementById(id)
+const message = (id, value) => { $(id).textContent = value }
+function node(tag, text) {
+  const el = document.createElement(tag)
+  if (text != null) el.textContent = text
+  return el
+}
+function key() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32))
+  return Array.from(bytes, v => v.toString(16).padStart(2, '0')).join('')
+}
+async function access(path, data = null) {
+  const params = { cache: 'no-store', signal: AbortSignal.timeout(9000) }
+  if (data) Object.assign(params, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data) })
+  const response = await fetch(path, params)
+  if (!response.ok) throw new Error(String(response.status))
+  return response.json()
+}
+const fmt = options => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Seoul', hourCycle: 'h23', ...options })
+const hm = fmt({hour:'2-digit', minute:'2-digit'})
+const full = fmt({hour:'2-digit', minute:'2-digit', second:'2-digit'})
+const date = fmt({day:'2-digit', month:'2-digit'})
+const time = s => hm.format(s*1000)
+const range = show => time(show.start) + ' – ' + time(show.end)
+const clockNow = () => performance.now() / 1000 + offset
+let offset = (Date.now()-performance.now())/1000
+let nextHistory, historyVersion=0, current, seenGrid='', picked=false, refresh
+for (let i=0; i<120; i++) {
+  const tick = node('i')
+  tick.style.setProperty('--tick', (3*i)+'deg')
+  $('scale').append(tick)
+}
+function dial() {
+  const stamp = clockNow()
+  message('clock', full.format(stamp*1000))
+  $('needle').style.setProperty('--turn', ((stamp+9*3600)%86400/240)+'deg')
+}
+dial()
+setInterval(dial, 1000)
+
+function programme(show) {
+  const item = node('details'), row = node('summary'), more = node('div')
+  row.append(node('time',range(show)), node('b',show.title), node('span',show.sound), node('span',show.host || '섭외 중'))
+  more.className = 'details'
+  more.append(node('p', show.audience + '을 위한 ' + show.concept), node('p',show.topic),
+    node('p',show.aim),node('p',show.lens))
+  const pick = node('a','이 프로그램에 곡 신청하기 ↗')
+  pick.href = '#requests'
+  pick.addEventListener('click', () => { $('programme').value=String(show.start); picked=true })
+  more.append(pick)
+  item.append(row,more)
+  return item
+}
+$('programme').addEventListener('change', () => { picked=true })
+function timetable(shows) {
+  const version = JSON.stringify(shows)
+  if (seenGrid === version) return
+  seenGrid = version
+  const previous = Number($('programme').selectedOptions[0]?.dataset.index)
+  const choices = shows.map(show => {
+    const option = node('option',range(show) + '  ' + show.title)
+    option.dataset.index = show.index
+    option.value = String(show.start)
+    return option
+  })
+  $('programme').replaceChildren(...choices)
+  if (picked && Number.isFinite(previous)) $('programme').value = String(shows.find(s=>s.index===previous).start)
+  $('shows').replaceChildren(...shows.map(programme))
+}
+
+let searchVersion=0
+function option(song) {
+  const row=node('li'), label=node('div',song.title), choose=node('button','신청')
+  label.append(node('span',song.artist+' · '+song.channel))
+  let ticket = null, submittedFor = null
+  choose.type='button'
+  choose.addEventListener('click',async()=>{
+    const start = Number($('programme').value)
+    const show = current?.shows.find(s=>s.start===start)
+    if (!show) return
+    if (submittedFor !== start) { ticket=key(); submittedFor=start }
+    choose.disabled=true
+    try {
+      await access('/request',{ id:ticket, start, video:song.video })
+      message('result',show.title+'에 '+song.artist+' 〈'+song.title+'〉 신청을 받았어요.')
+      choose.textContent='접수됨'
+    } catch {
+      message('result','신청을 확인하지 못했습니다. 프로그램 시간을 보고 다시 시도해 주세요.')
+      choose.disabled=false
+    }
+  })
+  row.append(label,choose)
+  return row
+}
+$('search').addEventListener('submit',async e=>{
+  e.preventDefault()
+  const word = $('query').value.trim(), version=++searchVersion
+  if (!word || !current) return
+  message('result','검색 중입니다.')
+  $('matches').replaceChildren()
+  try {
+    const { songs }=await access('/songs?q='+encodeURIComponent(word))
+    if (version!==searchVersion) return
+    $('matches').replaceChildren(...songs.map(option))
+    message('result',songs.length ? '듣고 싶은 곡을 선택해 주세요.' : '아직 목록에 없는 곡입니다. 가수나 장르로도 찾아보세요.')
+  } catch {
+    if (version===searchVersion) message('result','검색을 마치지 못했습니다. 잠시 후 다시 시도해 주세요.')
+  }
+})
+
+function track(item) {
+  const row = node('li')
+  const stamp = date.format(item.placed*1000).split('/').reverse().join('.')+'\n'+time(item.placed)
+  const link = node('a',item.title+' ↗')
+  link.target='_blank'
+  link.rel='noopener noreferrer'
+  link.href='https://www.youtube.com/watch?v='+encodeURIComponent(item.video)
+  const state={observed:'재생 응답 있음',cued:'방송 선곡',reported_error:'재생 제한 신고'}[item.playback]
+  const info=node('div')
+  info.append(link,node('span',item.artist+' · '+state))
+  row.append(node('time',stamp),info)
+  return row
+}
+async function historyPage(more=false) {
+  const version=++historyVersion
+  $('more').disabled=true
+  try {
+    const page=await access('/playlist'+(more ? '?before='+nextHistory : ''))
+    if (version!==historyVersion) return
+    if (!more) $('tracks').replaceChildren()
+    $('tracks').append(...page.tracks.map(track))
+    nextHistory=page.before
+    $('more').hidden=!nextHistory
+    message('historyNotice', $('tracks').childElementCount
+      ? '곡 소개가 끝나고 방송에 나간 순서입니다. 최근 곡이 위에 있어요.'
+      : '새 생방송의 첫 선곡이 여기에 기록됩니다.')
+  } catch { message('historyNotice','선곡표를 불러오지 못했습니다.') }
+  finally { $('more').disabled=false }
+}
+$('more').addEventListener('click',()=>historyPage(true))
+document.querySelectorAll('[data-vote]').forEach(button=>button.addEventListener('click',async()=>{
+  if (!current) return
+  try {
+    await access('/signal',{id:key(),start:current.shows[0].start,vote:button.dataset.vote})
+    message('feedback','DJ에게 전할게요.')
+  } catch { message('feedback','전달을 확인하지 못했어요.') }
+}))
+
+const receiver=new Receiver(access,historyPage)
+$('tune').addEventListener('click',()=>receiver.toggle())
+function show(data, air) {
+  current=data
+  const first=data.shows[0], off=data.mode==='off', rehearsal=data.mode==='rehearsal'
+  const broadcasting = ['voice','song'].includes(air.kind)
+  offset=data.now-performance.now()/1000
+  message('motto',data.motto)
+  message('slot',range(first)+' KST')
+  message('title',first.title)
+  message('credit',first.host ? 'DJ  '+first.host + ' · ' + (off ? '진행 수락' : '단독 진행') : '진행자 섭외 중')
+  message('topic',first.topic)
+  message('aim',first.aim)
+  message('genre',first.sound)
+  message('concept',first.concept)
+  message('lamp',off ? '방송 중지' : rehearsal ? '비공개 리허설' : broadcasting ? '생방송' : 'DJ 연결 중')
+  $('lamp').classList.toggle('active',!off && broadcasting)
+  message('notice',off ? '지금은 방송을 쉬고 있습니다. 편성표와 신청곡 접수는 열려 있어요.'
+    : '실시간 AI 진행과 YouTube 음악을 함께 듣습니다. 재생 중에는 플레이어를 화면에 띄워 주세요.')
+  $('tune').hidden=off
+  $('reactions').hidden=off
+  if (off) receiver.stop()
+  timetable(data.shows)
+  dial()
+}
+async function update() {
+  clearTimeout(refresh)
+  let period=15000
+  try {
+    const data=await access('/station')
+    const air=data.mode==='off' ? {kind:'off'} : await access('/on-air')
+    if (data.mode!=='off' && air.start!==data.shows[0].start) { period=500; return }
+    if (data.mode!=='off' && !['voice','song'].includes(air.kind)) period=3000
+    if (current?.mode!==data.mode) historyPage()
+    show(data,air)
+  } catch {
+    message('lamp','연결 확인 중')
+    $('lamp').classList.remove('active')
+    message('notice','방송국과 다시 연결하고 있습니다.')
+    period=4000
+  } finally {
+    const end=current?.shows[0].end
+    if (end && end>clockNow()) period=Math.min(period,(end-clockNow())*1000+150)
+    refresh=setTimeout(update,period)
+  }
+}
+update()

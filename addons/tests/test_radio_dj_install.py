@@ -1,0 +1,190 @@
+"""Exercise Radio DJ installation in an isolated workspace without playing audio."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+
+
+INSTALL = Path(__file__).resolve().parents[2] / "scripts" / "install-radio-dj-lane.py"
+
+# Only the host capability checks need stand-ins off macOS. Do not start the player.
+COMMAND = """
+import runpy, sys, shutil
+from unittest.mock import patch
+
+sys.argv.pop(0)
+installer = runpy.run_path(sys.argv[0])
+with patch.object(sys, 'platform', 'darwin'), patch.object(shutil, 'which', return_value='/usr/bin/true'):
+    installer['main']()
+"""
+
+
+class RadioUpgrade(unittest.TestCase):
+    def setUp(self):
+        sandbox = tempfile.TemporaryDirectory()
+        self.addCleanup(sandbox.cleanup)
+        self.base = Path(sandbox.name).resolve()
+        self.config = self.base / "settings"
+        self.config.mkdir()
+        self.path = self.config / "lane-addons" / "radio-dj.toml"
+        self.catalog = self.base / "신청 곡.toml"
+        self.catalog.write_text("tracks = []\n")
+        self.source = ["--catalog", self.catalog, "--keeper", "evening"]
+        self.reuse = ["--reuse-installed"]
+
+    def cli(self, *args, failed=False):
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", COMMAND, INSTALL, "--base-path", self.base, *args],
+            env={"PATH": os.defpath, "HOME": str(self.base), "MASC_CONFIG_DIR": "settings"},
+            cwd=self.base, capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode != 0, failed, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertNotIn("private-test-key", result.stdout + result.stderr)
+        if failed:
+            self.assertEqual("", result.stdout)
+            return result.stderr
+        return result.stdout
+
+    @staticmethod
+    def manifest(source):
+        return Path(tomllib.loads(source)["manifest_path"])
+
+    def test_upgrade_keeps_provider_and_panel_and_does_not_overwrite(self):
+        key = self.base / "key"
+        key.write_text("private-test-key")
+        key.chmod(0o600)
+        panel = self.base / "panel.toml"
+        panel.write_text('[voices]\nguest = "alternate"\n')
+        token = self.base / "token"
+        token.write_text("private-test-key")
+        soloist = self.base / "soloist"
+        (soloist / "data").mkdir(parents=True)
+        (soloist / "soloist").touch(mode=0o700)
+        before = self.cli(*self.source, "--elevenlabs-key-file", key, "--elevenlabs-voice-id", "host",
+                          "--panel-voices", panel, "--spotify-soloist-dir", soloist,
+                          "--apple-music-token-file", token, "--listener-port", "8122", "--write")
+        old = self.manifest(before)
+        panel.unlink()  # the installed package has its own copy
+        self.assertEqual(before, self.cli(*self.reuse))
+        original = "enabled = false\n" + before.replace('run_id = "radio-dj"', 'run_id = "evening"')
+        self.path.write_text(original)
+        fresh = self.cli(*self.reuse, "--patchbay", "--listener-wake-port", "8929")
+        self.assertEqual(original, self.path.read_text())
+        declaration = tomllib.loads(fresh)
+        self.assertFalse(declaration["enabled"])
+        self.assertEqual("evening", declaration["run_id"])
+        self.assertEqual(["listener"], [hook["id"] for hook in declaration["webhooks"]])
+        new = self.manifest(fresh)
+        self.assertNotEqual(new, old)
+        self.assertEqual((old.parent / "panel-voices.toml").read_bytes(),
+                         (new.parent / "panel-voices.toml").read_bytes())
+        updated = tomllib.loads(new.read_text())["command"]
+        for flag, value in (("--keeper", "evening"), ("--elevenlabs-key-file", key),
+                            ("--elevenlabs-voice-id", "host"), ("--spotify-soloist-dir", soloist),
+                            ("--catalog", self.catalog), ("--apple-music-token-file", token),
+                            ("--listener-port", 8122), ("--listener-wake-port", 8929)):
+            self.assertEqual(str(value), updated[updated.index(flag) + 1])
+        self.assertIn("--patchbay", updated)
+        self.assertNotIn("private-test-key", new.read_text())
+        self.path.write_text(fresh)  # simulate applying the update through the editor
+        self.assertEqual(fresh, self.cli(*self.reuse))
+        self.cli(*self.reuse, "--write", failed=True)
+        self.assertEqual(fresh, self.path.read_text())
+
+    def test_never_launches_a_runtime_inherited_from_a_manifest(self):
+        binary = self.base / "runtime"
+        binary.write_text("#!/bin/sh\ntouch invoked\n")
+        binary.chmod(0o700)
+        before = self.cli(*self.source, "--runtime-tts", binary, "--write")
+        invoked = self.base / "invoked"
+        invoked.unlink()
+        self.assertIn("--runtime-tts", self.cli(*self.reuse, failed=True))
+        self.assertFalse(invoked.exists())
+        self.assertEqual(before, self.cli(*self.reuse, "--runtime-tts", binary))
+        self.assertTrue(invoked.exists())
+
+    def test_switch_to_runtime_reuses_guest_names_without_provider_ids(self):
+        key = self.base / "key"
+        key.write_text("private-test-key")
+        key.chmod(0o600)
+        voices = self.base / "old.toml"
+        voices.write_text('[voices]\n"손님" = "alternate"\n')
+        before = self.cli(*self.source, "--elevenlabs-key-file", key, "--elevenlabs-voice-id", "host",
+                          "--panel-voices", voices, "--write")
+        key.unlink()
+        fresh = self.cli(*self.reuse, "--runtime-tts", "/usr/bin/true")
+        self.assertEqual(before, self.path.read_text())
+        manifest = self.manifest(fresh)
+        command = tomllib.loads(manifest.read_text())["command"]
+        self.assertNotIn("--elevenlabs-voice-id", command)
+        self.assertNotIn("--elevenlabs-key-file", command)
+        self.assertIn("--runtime-tts", command)
+        self.assertEqual({"keepers": ["손님"]}, tomllib.loads((manifest.parent / "panel-voices.toml").read_text()))
+
+    def test_unknown_options_and_foreign_packages_are_not_silently_imported(self):
+        before = self.cli(*self.source, "--write")
+        old = self.manifest(before)
+        content = old.read_text()
+        command = tomllib.loads(content)["command"]
+        for suffix in [["--future", "option"], ["--keeper", "other"], ["--catalog"]]:
+            updated = content.replace(json.dumps(command, ensure_ascii=False),
+                                      json.dumps(command + suffix, ensure_ascii=False))
+            old.write_text(updated)
+            self.cli(*self.reuse, failed=True)
+        other = self.base / "external" / old.parent.name / "lane.toml"
+        other.parent.mkdir(parents=True)
+        other.write_text(content)
+        self.path.write_text(before.replace(str(old), str(other)))
+        self.cli(*self.reuse, failed=True)
+        self.assertEqual(other, self.manifest(self.path.read_text()))
+
+    def test_operator_webhooks_are_not_replaced(self):
+        before = self.cli(*self.source, "--write")
+        custom = before + """
+[[webhooks]]
+id = "alerts"
+output_id = "playback"
+direction = "inbound"
+protocol = "masc_v1"
+identity = { kind = "installation" }
+secret_name = "signing"
+"""
+        signing = self.base / ".masc/secrets/lane-webhooks/radio-dj/listener/signing"
+        for conflict in [custom.replace('"alerts"', '"listener"'),
+                         custom.replace('kind = "installation"', 'kind = "keeper", keeper = "other"')]:
+            self.path.write_text(conflict)
+            self.cli(*self.reuse, "--listener-wake-port", "8929", failed=True)
+            self.assertEqual(conflict, self.path.read_text())
+            self.assertFalse(signing.exists())
+        self.path.write_text(custom)
+        fresh = self.cli(*self.reuse, "--listener-wake-port", "8929")
+        self.assertEqual(["alerts", "listener"], [record["id"] for record in tomllib.loads(fresh)["webhooks"]])
+
+    def test_removed_listener_is_not_reenabled_by_the_previous_command(self):
+        original = self.cli(*self.source, "--listener-wake-port", "8929", "--write")
+        signing = self.base / ".masc/secrets/lane-webhooks/radio-dj/listener/signing"
+        signing.unlink()
+        self.assertIn("--listener-wake-port", self.cli(*self.reuse, failed=True))
+        self.assertFalse(signing.exists())
+        self.path.write_text(original.split("[[webhooks]]")[0])
+        updated = self.cli(*self.reuse)
+        self.assertNotIn("webhooks", tomllib.loads(updated))
+        self.assertNotIn("--listener-wake-port", tomllib.loads(self.manifest(updated).read_text())["command"])
+        self.assertFalse(signing.exists())
+        self.path.write_text(original.replace('id = "listener"', 'id = "other-mail"'))
+        updated = self.cli(*self.reuse)
+        self.assertEqual(["other-mail"], [hook["id"] for hook in tomllib.loads(updated)["webhooks"]])
+        manifest = tomllib.loads(self.manifest(updated).read_text())
+        self.assertIn("mail", manifest["world"]["outputs"])
+        self.assertNotIn("--listener-wake-port", manifest["command"])
+        self.assertFalse(signing.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

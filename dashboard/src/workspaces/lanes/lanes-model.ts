@@ -11,10 +11,10 @@
 import type { Observed } from '../../core/resource-cache'
 import { keeperGroupName } from '../../lib/keeper-group'
 import { isKeeperPathResting } from '../keepers/keepers-api'
-import { isWaitingUnavailable, startReasonLabel } from '../keepers/turn-context'
+import { isWaitingUnavailable, startReasonLabel, waitingCountParts, waitingHoldingCount } from '../keepers/turn-context'
 import { listedOpenWork, turnDoing, TURN_RUNNING_PHRASE, type TurnDoing } from '../keepers/turn-doing'
 import { openActivityReachLabel } from '../keepers/turn-open-work'
-import type { KeeperRosterItem, KeeperWaitingHead } from '../keepers/types'
+import type { KeeperRosterItem } from '../keepers/types'
 import { modulesOf, type Rack } from '../runtime/addon-rack'
 import type { GoalItem, TaskItem } from '../work/types'
 
@@ -148,7 +148,8 @@ interface KeeperFacts extends ActivityFields {
   readonly turnTextTail: string | null
   readonly blockerText: string | null
   readonly queuedHoldingCount: number
-  readonly waitingHeads: readonly KeeperWaitingHead[]
+  readonly waitingParts: readonly string[]
+  readonly waitingReason: string | null
   readonly assignedTasks: readonly TaskItem[]
   readonly activeTaskCount: number
   readonly awaitingVerificationCount: number
@@ -204,28 +205,22 @@ function isKeeperOffline(roster: KeeperRosterItem): boolean {
   return h === 'offline' || p === 'offline' || p === 'stopped' || s === 'offline'
 }
 
-function summarizeWaiting(roster: KeeperRosterItem): {
-  readonly queuedHoldingCount: number
-  readonly needsOperatorStart: boolean
-  readonly waitingHeads: readonly KeeperWaitingHead[]
-} {
+function summarizeWaiting(roster: KeeperRosterItem) {
   const ws = roster.waiting_summary
   if (!ws || isWaitingUnavailable(ws)) {
-    return { queuedHoldingCount: 0, needsOperatorStart: false, waitingHeads: [] }
+    return { queuedHoldingCount: 0, needsOperatorStart: false, waitingParts: [], waitingReason: null }
   }
-  const queuedHoldingCount = ws.state_holding_count ?? (ws.state === 'idle' ? 0 : ws.count)
-  const needsOperatorStart = ws.heads.some((head) => head.next_action === 'operator_start_keeper')
-  const urgent: KeeperWaitingHead[] = []
-  const deferred: KeeperWaitingHead[] = []
-  for (const head of ws.heads) {
-    if (head.next_action === 'wait_until_due') deferred.push(head)
-    else urgent.push(head)
+  // A failed read still deserves a card. Only the shared summary can say
+  // how much of the inventory is work, a diagnostic or a future schedule.
+  const queuedHoldingCount = waitingHoldingCount(ws)
+  const starter = ws.heads.find(head => head.next_action === 'operator_start_keeper')
+  const head = starter ?? ws.heads.find(h => h.next_action !== 'wait_until_due')
+  return {
+    queuedHoldingCount,
+    needsOperatorStart: starter !== undefined,
+    waitingParts: waitingCountParts(ws, '건'),
+    waitingReason: head?.what ?? null,
   }
-  const waitingHeads =
-    queuedHoldingCount === 0 && !needsOperatorStart
-      ? urgent.slice(0, 3)
-      : [...urgent, ...deferred].slice(0, 3)
-  return { queuedHoldingCount, needsOperatorStart, waitingHeads }
 }
 
 function extractActiveReach(roster: KeeperRosterItem): string | null {
@@ -274,7 +269,6 @@ function readKeeper(roster: KeeperRosterItem, ownTasks: readonly TaskItem[]): Ke
   if (sandboxLabel !== null) rawWhere.push(`sandbox:${sandboxLabel}`)
 
   const rawReasons = active?.preview?.work_context?.start_reasons ?? []
-  const waiting = summarizeWaiting(roster)
   return {
     name: roster.name,
     group: keeperGroupName(roster.group),
@@ -286,7 +280,7 @@ function readKeeper(roster: KeeperRosterItem, ownTasks: readonly TaskItem[]): Ke
     resting: isKeeperPathResting(roster) && !running,
     offline: isKeeperOffline(roster),
     paused: roster.paused,
-    needsOperatorStart: waiting.needsOperatorStart,
+    ...summarizeWaiting(roster),
     whereSummary: [...new Set(rawWhere)],
     activeTurnStartedAtMs:
       active !== null && Number.isFinite(active.started_at_unix) && active.started_at_unix > 0
@@ -303,8 +297,6 @@ function readKeeper(roster: KeeperRosterItem, ownTasks: readonly TaskItem[]): Ke
       : hasCurrentTurnFault
         ? collapseSingleLine(preview?.last_failure, 140)
         : null,
-    queuedHoldingCount: waiting.queuedHoldingCount,
-    waitingHeads: waiting.waitingHeads,
     assignedTasks: ownTasks.filter((t) => t.status !== 'Done').sort(compareOpenTasks),
     activeTaskCount: ownTasks.filter((t) => t.status === 'Claimed' || t.status === 'InProgress').length,
     awaitingVerificationCount: ownTasks.filter((t) => t.status === 'AwaitingVerification').length,
@@ -346,7 +338,7 @@ function cardOf(k: KeeperFacts, taskById: ReadonlyMap<string, TaskItem>, turns: 
         tone = 'warn'
         break
       case 'queued':
-        statusLabel = `대기 ${k.queuedHoldingCount}건`
+        statusLabel = k.waitingParts[0] ?? '대기 목록'
         tone = 'warn'
         break
       case 'working': {
@@ -372,7 +364,7 @@ function cardOf(k: KeeperFacts, taskById: ReadonlyMap<string, TaskItem>, turns: 
       whatText = '상태 점검 필요'
       break
     case 'needs_start':
-      whatText = k.waitingHeads[0]?.what ?? `오프라인 · 대기 ${k.queuedHoldingCount}건 누적`
+      whatText = k.waitingReason ?? '오프라인'
       break
     case 'awaiting_verification':
       whatText = firstAwaiting
@@ -380,7 +372,7 @@ function cardOf(k: KeeperFacts, taskById: ReadonlyMap<string, TaskItem>, turns: 
         : `검증 대기 ${k.awaitingVerificationCount}건`
       break
     case 'queued':
-      whatText = k.waitingHeads[0]?.what ?? `대기열 ${k.queuedHoldingCount}건`
+      whatText = k.waitingReason ?? '채팅에서 목록 확인'
       break
     case 'working':
       whatText = firstAssigned
@@ -402,10 +394,12 @@ function cardOf(k: KeeperFacts, taskById: ReadonlyMap<string, TaskItem>, turns: 
   }
 
   let noteText: string | null = null
-  if ((k.queuedHoldingCount > 0 || k.needsOperatorStart) && k.waitingHeads[0] && statusKind !== 'queued' && statusKind !== 'needs_start') {
-    noteText = `대기: ${k.waitingHeads[0].what}`
-  } else if (k.running && k.queuedHoldingCount > 0) {
-    noteText = `대기열 ${k.queuedHoldingCount}건`
+  if (statusKind === 'queued') {
+    // The badge already shows the first count. Keep the others with the card.
+    noteText = k.waitingParts.slice(1).join(' · ') || null
+  } else if (k.queuedHoldingCount > 0 || k.needsOperatorStart) {
+    const reason = statusKind === 'needs_start' ? null : k.waitingReason
+    noteText = [...k.waitingParts, reason].filter(Boolean).join(' · ') || null
   }
   const lastWordsText = k.running ? k.turnTextTail : null
   const startReasonsText = k.turnStartReasons.length > 0 ? k.turnStartReasons.join(' · ') : null

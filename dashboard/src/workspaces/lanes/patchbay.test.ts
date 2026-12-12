@@ -4763,6 +4763,21 @@ describe('PatchbayRack DOM integration', () => {
     expect(transport.savePatch).toHaveBeenCalledTimes(1)
   })
 
+  it('explains an empty assignment list and applies the preset without moving anyone', async () => {
+    const transport = makeMockTransport([])
+    await mountRack({ ...makeFixtureSnapshot(), groups: [], configuredKeeperNames: [], unresolvedKeepers: [] }, { transport })
+    for (const id of ['pb-preset-menu-btn', 'pb-preset-preset-it-studio', 'pb-preset-apply']) {
+      await act(async () => { fireEvent.click(q(id)!) })
+    }
+    const sheet = within(q('pb-preset-sheet')!)
+    expect(sheet.getByRole('status').textContent).toContain('배정할 Keeper')
+    expect(sheet.queryByRole('searchbox')).toBeNull()
+    expect(q('pb-preset-sheet-skip')).toBeNull()
+    await act(async () => { fireEvent.click(q('pb-preset-sheet-submit')!) })
+    expect(transport.setKeeperGroup).not.toHaveBeenCalled()
+    expect(transport.savePatch).toHaveBeenCalledTimes(1)
+  })
+
   it('offers one choice per Keeper and separates applying a patch from moving people', async () => {
     const saved: Array<{ id: string; toml: string }> = []
     const transport = makeMockTransport(saved)

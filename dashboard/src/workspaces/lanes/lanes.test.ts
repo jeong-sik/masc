@@ -12,6 +12,7 @@ import { observedAbsent, observedValue, resourceCache } from '../../core/resourc
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { keeperPath, ROUTE } from '../../routes/paths'
 import { currentRoute, initAPlusRouter, navigate, resetRouterForTests } from '../../routes/router'
+import { decodeWaitingSummary } from '../keepers/turn-context'
 import type { KeeperRosterItem } from '../keepers/types'
 import { rackOf } from '../runtime/addon-rack'
 import type { LaneAddonDeclaration, LaneAddonInstanceRow } from '../runtime/types'
@@ -366,6 +367,44 @@ describe('buildLanesList: the Keepers that get a card, and the counts above them
     expect(snap.activityByKeeper.get('idle')).toBe('idle')
     expect(snap.summary.runningKeeperCount).toBe(1)
     expect(snap.summary.keeperCount).toBe(8)
+  })
+
+  it('keeps waiting diagnostics visible without counting them as work on the list or rack', () => {
+    const failure = { source: 'read_error', what: '작업 목록 읽기 실패', next_action: 'retry' }
+    const mixed = decodeWaitingSummary({
+      state: 'waiting', waiting_count: 9, state_holding_count: 5,
+      sources: { read_error: 2, observation_unavailable: 1, schedule_waiting: 5, event_queue_pending: 1 },
+      waiting_heads: [failure],
+    })!
+    const error = decodeWaitingSummary({
+      state: 'waiting', waiting_count: 1, state_holding_count: 1,
+      sources: { read_error: 1 }, waiting_heads: [failure],
+    })!
+    const list = buildLanesList({
+      keepers: [
+        makeKeeper('mixed', { waiting_summary: mixed }),
+        makeKeeper('error', { waiting_summary: error }),
+        makeKeeper('running', { active_turn: runningTurn(), waiting_summary: error }),
+        makeKeeper('legacy', { waiting_summary: { ...mixed, diagnostics: undefined } }),
+        makeKeeper('unknown', { waiting_summary: { ...mixed, diagnostics: null, heads: [] } }),
+        makeKeeper('future', { waiting_summary: { ...waitingFor(1, { what: '나중', next_action: 'wait_until_due' }), state_holding_count: 0 } }),
+      ],
+      tasks: [], goals: [], rack: null,
+    })
+    const card = (name: string) => list.keepers.find(k => k.name === name)!
+    expect(card('mixed').statusLabel).toContain('조회 오류 2')
+    for (const part of ['관측 불가 1', '대기 2', '예약 4']) {
+      expect(card('mixed').noteText).toContain(part)
+      expect(card('mixed').whyText).toContain(part)
+    }
+    expect(card('error').statusLabel).toContain('조회 오류 1')
+    expect(card('error').whatText).toBe(failure.what)
+    expect(card('error').noteText).toBeNull()
+    expect(card('running').noteText).toContain('조회 오류 1')
+    expect(card('legacy').statusLabel).toBe('조회 오류')
+    expect(card('legacy').noteText).not.toContain('대기 5')
+    expect(card('unknown').statusLabel).toBe('목록 9건')
+    expect(card('future')).toBeUndefined()
   })
 
   it('counts the Goals that need a look and names the Add-ons whose lamp says trouble', () => {

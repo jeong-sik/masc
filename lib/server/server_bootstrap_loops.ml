@@ -470,6 +470,9 @@ let deliver_broadcast_mention
 let append_workspace_message_to_recipient ~base_path ~sender_authority
     (delivery : Workspace_broadcast.broadcast_delivery) ~keeper_name =
   let open Result.Syntax in
+  let* () =
+    if delivery.workspace_only then Error "A public-only notice has no Keeper recipients"
+    else Ok () in
   let* recipient = Keeper_id.Keeper_name.of_string keeper_name in
   let keeper_name = Keeper_id.Keeper_name.to_string recipient in
   let* request_id=Keeper_chat_delivery_identity.Request_id.of_string delivery.request_id in
@@ -602,6 +605,7 @@ let project_workspace_message_to_fleet ~config ~registered_keepers
     project_workspace_rows ~config ~registered_keepers ~context_for delivery
   in
   match delivery.audience, delivery.mention, delivery.routing with
+  | _ when delivery.workspace_only -> ()
   | Workspace_broadcast.System_record, _, _
   | Fleet_conversation, _, Masc_domain.Exact_keeper
   | Fleet_conversation, Some _, (Routing_unrecorded | Resolve_mentions []) -> ()

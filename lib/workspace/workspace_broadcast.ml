@@ -85,6 +85,7 @@ type broadcast_delivery =
   ; content : string
   ; mention : string option
   ; routing : Masc_domain.broadcast_routing
+  ; workspace_only : bool
   ; msg_type : string
   ; mention_delivery : mention_delivery
   ; fanout_state : fanout_state
@@ -209,6 +210,7 @@ let broadcast_delivery_to_yojson delivery =
     ; "from_agent", `String delivery.from_agent
     ; "content", `String delivery.content
     ; "mention", Json_util.string_opt_to_json delivery.mention
+    ; "workspace_only", `Bool delivery.workspace_only
     ; "msg_type", `String delivery.msg_type
     ; "mention_delivery", mention_delivery_to_yojson delivery.mention_delivery
     ; "fanout_state", `String (match delivery.fanout_state with
@@ -289,6 +291,7 @@ let delivery_of_message ~audience (message : Masc_domain.message) =
   ; content = message.content
   ; mention = message.mention
   ; routing = routing_for_delivery message
+  ; workspace_only = message.workspace_only
   ; msg_type = message.msg_type
   ; mention_delivery =
       (match message.mention with None -> Passive | Some _ -> Pending)
@@ -298,14 +301,11 @@ let delivery_of_message ~audience (message : Masc_domain.message) =
   ; audience
   }
 
-(* Every committed message reaches the handler, not only the ones carrying a
-   mention. Delivery is more than the named wake: an unmentioned broadcast is
-   still conversation the fleet sits in, and the handler is the only place
-   that sees a committed message. The installed handler decides what an
-   absent mention means and the default answers [Passive], so short-circuiting
-   here only hid the message from whoever is installed. *)
+(* The handler also sees announcements with no individual wake. A public
+   log entry has no recipients, even on a replay of its request ID. *)
 let deliver_delivery delivery =
-  try (Atomic.get on_broadcast_mention) delivery with
+  if delivery.workspace_only then Passive
+  else try (Atomic.get on_broadcast_mention) delivery with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->
     Log.Misc.warn
@@ -859,7 +859,7 @@ let rewrite_task_cache_signal config ~msg_type ~task_cache_signal ~content =
 
 type fleet_delivery_mode = Immediate_fleet | Deferred_fleet
 
-let broadcast_with_mention ?trace_context ?request_id ?on_committed ~fleet_delivery ~msg_type ~audience ~sender_origin
+let broadcast_with_mention ?trace_context ?request_id ?on_committed ~fleet_delivery ~msg_type ~audience ~sender_origin ~workspace_only
     config ~from_agent ~content ~mention ~routing ~deferred_by_predecessor =
   let started_at = Time_compat.now () in
   let observe final_msg_type =
@@ -899,6 +899,7 @@ let broadcast_with_mention ?trace_context ?request_id ?on_committed ~fleet_deliv
     content = stored_content;
     mention;
     routing;
+    workspace_only;
     mention_delivery =
       (match mention with None -> Mention_passive | Some _ -> Mention_pending);
     timestamp = now_iso ();
@@ -906,22 +907,7 @@ let broadcast_with_mention ?trace_context ?request_id ?on_committed ~fleet_deliv
     expires_at = None;
   } in
   let msg_file = message_file config msg in
-  let delivery =
-    { request_id
-    ; seq
-    ; rendered = Printf.sprintf "\xF0\x9F\x93\xA2 [%s] %s" stored_agent stored_content
-    ; from_agent = stored_agent
-    ; sender_origin
-    ; content = stored_content
-    ; mention
-    ; routing
-    ; msg_type = stored_msg_type
-    ; mention_delivery =
-        (match mention with None -> Passive | Some _ -> Pending)
-    ; fanout_state = Fanout_active
-    ; audience
-    }
-  in
+  let delivery = delivery_of_message ~audience msg in
   let outbox_result =
     match mention with
     | None -> Ok ()
@@ -1077,15 +1063,23 @@ let find_mention_outbox_message ~request_id config ~from_agent ~content =
 (* Resolve addresses from the original payload exactly once. A producer which
    supplies a typed recipient owns the entire audience even when its payload
    quotes another name. System activity keeps its single notification path. *)
-let broadcast_addresses ~audience ~explicit_mention content =
+let broadcast_addresses ~audience ~sender_origin ~explicit_mention content =
+  let addressed mention routing = Ok (mention, routing, false) in
   match explicit_mention, audience with
-  | Some keeper, _ -> Ok (Some (Registry_keeper_name.to_string keeper), Exact_keeper)
-  | None, System_record -> Ok (Board_addressing.routing_target content, Resolve_mentions [])
+  | Some keeper, _ -> addressed (Some (Registry_keeper_name.to_string keeper)) Exact_keeper
+  | None, System_record -> addressed (Board_addressing.routing_target content) (Resolve_mentions [])
   | None, Fleet_conversation ->
     (match Board_addressing.workspace_address content with
-     | Unaddressed | Explicit_all -> Ok (None, Resolve_mentions [])
+     | Unaddressed ->
+       let workspace_only =
+         match sender_origin with
+         | Some External_request -> true
+         | Some (Keeper_runtime | Authenticated_operator) | None -> false
+       in
+       Ok (None, Resolve_mentions [], workspace_only)
+     | Explicit_all -> addressed None (Resolve_mentions [])
      | Addressed { primary; context_mentions } ->
-       Ok (Some primary, Resolve_mentions context_mentions)
+       addressed (Some primary) (Resolve_mentions context_mentions)
      | Invalid_address ->
        Error (Broadcast_policy_rejected
          "Nothing was published or delivered. Use a configured @name or single-word alias such as @리뷰어. Separate recipients with spaces. Put literal @text in backticks.")
@@ -1104,7 +1098,8 @@ let broadcast_internal ?trace_context ?request_id ?on_committed ?(fleet_delivery
      cannot overtake an older explicit mention. Passive fanout remains
      unsynchronized. *)
   let open Result.Syntax in
-  let* mention, routing = broadcast_addresses ~audience ~explicit_mention content in
+  let* mention, routing, workspace_only =
+    broadcast_addresses ~audience ~sender_origin ~explicit_mention content in
   match rewrite_task_cache_signal config ~msg_type ~task_cache_signal ~content with
   | Error _ as error -> error
   | Ok (content, msg_type) ->
@@ -1114,6 +1109,7 @@ let broadcast_internal ?trace_context ?request_id ?on_committed ?(fleet_delivery
         ~msg_type
         ~audience
         ~sender_origin
+        ~workspace_only
         config
         ~from_agent
         ~content

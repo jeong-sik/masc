@@ -376,6 +376,10 @@ type message =
   ; content : string
   ; mention : string option [@default None]
   ; routing : broadcast_routing [@default Routing_unrecorded]
+  ; workspace_only : bool [@default false]
+      (** An external notice published without a recipient. This decision
+          precedes any task-cache rewrite and survives delivery retries.
+          Older rows keep the policy they were published under. *)
   ; mention_delivery : message_mention_delivery
   ; timestamp : string
   ; trace_context : string option [@default None]

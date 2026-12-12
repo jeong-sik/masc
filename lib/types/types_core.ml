@@ -804,6 +804,7 @@ type message = {
   content: string;
   mention: string option; [@default None]
   routing: broadcast_routing; [@default Routing_unrecorded]
+  workspace_only: bool; [@default false]
   mention_delivery: message_mention_delivery;
   timestamp: string;
   trace_context: string option; [@default None]

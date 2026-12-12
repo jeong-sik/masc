@@ -2822,17 +2822,44 @@ let test_broadcast_records_external_credential_origin () =
     ignore (Masc.Workspace.init config ~agent_name:None);
     let agent_name = "test-keeper-agent" in
     let content = "broadcast from a credential holder" in
-    let result =
-      Mcp_eio.execute_tool_eio ~sw ~clock ~workspace_scope:(Mcp_server.workspace_scope state)
-        ~bearer:(Masc_test_deps.gate_principal agent_name) state
-        ~name:"masc_broadcast"
-        ~arguments:(`Assoc [ "agent_name", `String agent_name; "content", `String content ])
+    let registry = state.Mcp_server.session_registry in
+    let listener = "other-session" in
+    ignore (Masc.Session.register registry ~agent_name:listener : Masc.Session.session);
+    let stream = ref [] in
+    Mcp_server.set_sse_callback state (fun ~about:_ event -> stream := event :: !stream);
+    let publish content =
+      let result =
+        Mcp_eio.execute_tool_eio ~sw ~clock ~workspace_scope:(Mcp_server.workspace_scope state)
+          ~bearer:(Masc_test_deps.gate_principal agent_name) state
+          ~name:"masc_broadcast"
+          ~arguments:(`Assoc [ "agent_name", `String agent_name; "content", `String content ])
+      in
+      if not (Tool_result.is_success result) then Alcotest.fail (Tool_result.message result)
     in
-    if not (Tool_result.is_success result) then Alcotest.fail (Tool_result.message result);
+    let take () = Masc.Session.pop_message registry ~agent_name:listener in
+    publish content;
+    Alcotest.(check bool) "no unsolicited session copy" true (Option.is_none (take ()));
+    let public_events =
+      List.filter (fun event ->
+        let open Yojson.Safe.Util in
+        member "type" event = `String "masc/broadcast"
+        && member "content" event = `String content
+        && member "workspace_only" event = `Bool true) !stream
+    in
+    Alcotest.(check int) "same notice on the public stream" 1 (List.length public_events);
+    let announcement = "@@all maintenance window" in
+    publish announcement;
+    (match take () with
+     | None -> Alcotest.fail "a session missed the explicit announcement"
+     | Some message ->
+       let open Yojson.Safe.Util in
+       Alcotest.(check string) "announcement in session inbox" announcement
+         (message |> member "content" |> to_string));
     match Masc.Workspace.get_messages_matching config ~since_seq:0 ~limit:2
       ~keep:(fun message -> String.equal message.content content) with
     | [ message ] ->
       Alcotest.(check string) "same authenticated name" agent_name message.from_agent;
+      Alcotest.(check bool) "the public record retains the destination" true message.workspace_only;
       Alcotest.(check bool) "only runtime admission establishes Keeper speech" true
         (message.sender_origin = Some Masc_domain.External_request)
     | _ -> Alcotest.fail "expected one committed workspace broadcast")
@@ -4966,6 +4993,7 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
       ; content = Printf.sprintf "msg-%d" i
       ; mention = None
       ; routing = Masc_domain.Resolve_mentions []
+      ; workspace_only = false
       ; mention_delivery = Masc_domain.Mention_passive
       ; timestamp = "2026-11-22T00:00:00Z"
       ; expires_at = None

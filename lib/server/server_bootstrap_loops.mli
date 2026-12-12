@@ -228,7 +228,8 @@ module For_testing : sig
     Workspace_broadcast.mention_delivery
   (** The installed handler. The first mention owns the durable receipt.
       Only additional named listeners get context copies of an addressed
-      message. Failure to resolve a name never widens the audience. *)
+      message. Failure to resolve a name never widens the audience.
+      A workspace-only notice has no Keeper recipients. *)
 
   val install_workspace_message_mutation_invalidation :
     state:Mcp_server.server_state -> sw:Eio.Switch.t ->

@@ -1,0 +1,63 @@
+(* A small per-call gallery, independent of the number of images the
+   connector supplies to the model. Bound the decoding work as well as
+   storage and the operator's first-page envelope. *)
+let max_candidates = 8
+let max_gallery_bytes = min Attachment_store.default_max_bytes Tool_blob_store.max_served_bytes
+
+let prepare ~remaining (image : Keeper_mcp_content.shared_image) =
+  let ( let* ) = Option.bind in
+  let* declared = Attachment_store.mime_of_string image.media_type in
+  if Attachment_store.media_kind_of_mime declared <> Attachment_store.Image
+     || String.length image.encoded > ((remaining + 2) / 3) * 4
+  then None
+  else
+    let* bytes = Result.to_option (Base64.decode image.encoded) in
+    if String.length bytes > remaining || Keeper_raster_payload.detect bytes <> Some declared
+    then None
+    else Some (Attachment_store.mime_to_string declared, Tool_blob_store.prepare_payload ~bytes)
+
+let retain ~base_path ~keeper_name ~retained images =
+  let run () =
+    let store = Tool_blob_store.create ~base_path in
+    let budget = min (Attachment_store.max_bytes ()) max_gallery_bytes in
+    let persist (mime, payload) =
+      let sha256 = Tool_blob_store.prepared_sha256 payload in
+      let matches (ref_ : Tool_output.artifact_ref) =
+        String.equal ref_.sha256 sha256 && String.equal ref_.mime mime &&
+        ref_.bytes = String.length (Tool_blob_store.prepared_bytes payload) in
+      match List.find_opt matches retained with
+      | Some reference -> Some reference
+      | None ->
+        Cancel_safe.protect ~on_exn:(fun _ -> None) (fun () ->
+          Some (Tool_blob_store.put_prepared_durable_reuse store ~payload ~mime))
+    in
+    let rec collect slots remaining seen kept skipped = function
+      | [] -> List.rev kept, skipped
+      | _ :: _ when slots = 0 || remaining = 0 -> List.rev kept, true
+      | image :: rest ->
+        let next = collect (slots - 1) in
+        match prepare ~remaining image with
+        | None -> next remaining seen kept true rest
+        | Some ((_, payload) as prepared) ->
+          let hash = Tool_blob_store.prepared_sha256 payload in
+          if Set_util.StringSet.mem hash seen then next remaining seen kept skipped rest
+          else
+            let seen = Set_util.StringSet.add hash seen in
+            match persist prepared with
+            | None -> next remaining seen kept true rest
+            | Some reference ->
+              next (remaining - reference.bytes) seen
+                (Tool_output.with_preview reference "" :: kept) skipped rest
+    in
+    let kept, skipped = collect max_candidates budget Set_util.StringSet.empty [] false images in
+    if skipped then Log.Keeper.emit Log.Warn ~keeper_name "Some MCP image previews were unavailable";
+    kept
+  in
+  match images with
+  | [] -> []
+  | _ :: _ ->
+    Cancel_safe.protect
+      ~on_exn:(fun _ ->
+        Log.Keeper.emit Log.Warn ~keeper_name "MCP image previews unavailable";
+        [])
+      (fun () -> Eio_guard.run_in_systhread ~label:"mcp-image-previews" run)

@@ -332,13 +332,18 @@ let agent_tool
   in
   let read_answer ~invocation answer =
     let previous = Keeper_tool_call_log.peek_retained_artifacts ~invocation () in
-    Keeper_identity_tools.tool_result_of_call ~accepts_image_input
-      ~retain_artifacts:(fun roots ->
-        Keeper_tool_call_log.set_retained_artifacts ~invocation (previous @ roots))
-      ~base_path:config.Workspace.base_path
-      ~inline_ceiling_bytes:(inline_ceiling_bytes ())
-      answer
-    |> fun projection -> projection.Keeper_identity_tools.tool_result
+    let base_path = config.Workspace.base_path in
+    let retained = ref [] in
+    let projection =
+      Keeper_identity_tools.tool_result_of_call ~accepts_image_input
+        ~retain_artifacts:(fun roots ->
+          retained := roots;
+          Keeper_tool_call_log.set_retained_artifacts ~invocation (previous @ roots))
+        ~base_path ~inline_ceiling_bytes:(inline_ceiling_bytes ()) answer in
+    Keeper_tool_call_log.set_mcp_images ~invocation
+      (Keeper_mcp_image_preview.retain ~base_path ~keeper_name:meta.name
+        ~retained:!retained projection.shared_images);
+    projection.tool_result
   in
   let tool_name = offered.Keeper_identity_tools.schema.Agent_core.Types.name in
   let observe result =

@@ -1026,6 +1026,69 @@ let test_missing_result_owner_refuses_before_network () =
    | Error error -> check Alcotest.bool "ownerless request is not retryable" false error.recoverable);
   check Alcotest.int "no session or tool request without a result owner" 0 (List.length !sent)
 
+let test_shared_images_are_retained_for_one_call () =
+  let module Log = Masc.Keeper_tool_call_log in
+  let base_path = temp_base () in
+  allow_external ~base_path;
+  project_token ~base_path;
+  let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" in
+  let bytes = Base64.decode_exn png in
+  let image ?(data = png) mime fields =
+    `Assoc (["type", `String "image"; "data", `String data; "mimeType", `String mime] @ fields) in
+  let content = `List [
+    image "image/png" [];
+    image "image/jpeg" [];
+    image ~data:(Base64.encode_string (String.sub bytes 0 33)) "image/png" [];
+    image "image/png" [];
+    image "image/png" ["annotations", `Assoc ["audience", `List [`String "assistant"]]]
+  ] in
+  let forged = Tool_blob_store.put_durable (Tool_blob_store.create ~base_path)
+    ~bytes:"not shared" ~mime:"image/png" in
+  let structured = `Assoc ["mcp_images", `List [Tool_output.normalized_artifact_ref_to_json forged]] in
+  let post, sent = recording_transport ~call_content:content ~structured_content:structured () in
+  let owner = invocation () in
+  let arguments = `Assoc ["key", `String "PK-1"] in
+  let fixture = offered ~read_only:true "getJiraIssue" in
+  Fun.protect ~finally:(fun () ->
+    Log.reset_for_testing ();
+    Masc.Keeper_execution_join.For_testing.clear ();
+    Fs_compat.clear_fs ()) (fun () ->
+    Eio_main.run @@ fun env ->
+    Fs_compat.set_fs (Eio.Stdenv.fs env);
+    Log.init ~base_path ();
+    let attachments = Attachment_store.create ~base_path in
+    let other = Attachment_store.put ~origin:Attachment_store.Tool_capture
+      ~retention:(Attachment_store.Ephemeral {keeper="other-keeper"})
+      ~created_by:"other-keeper" ~filename:"other.png" attachments ~bytes |> Result.get_ok in
+    let normal = output_ok (execute ~post ~invocation:owner ~base_path fixture arguments) in
+    check Alcotest.int "preview omissions do not repeat the external call" 1
+      (List.length (tool_calls sent));
+    let meta_image = match Log.peek_mcp_images ~invocation:owner () with
+      | [item] -> item
+      | _ -> Alcotest.fail "only the correctly labelled shared PNG should be kept" in
+    check str "sniffed raster type" "image/png" meta_image.mime;
+    check str "no binary preview text" "" meta_image.preview;
+    check str "exact stored image bytes" bytes (fetch_reference ~base_path meta_image);
+    check str "same bytes as the other Keeper's capture" other.sha256 meta_image.sha256;
+    check Alcotest.bool "no new attachment pin for matching bytes" false
+      (Attachment_store.has_ephemeral_pin attachments ~keeper:keeper_name ~sha256:other.sha256);
+    check Alcotest.int "same tool_use_id in a different invocation cannot see it" 0
+      (List.length (Log.peek_mcp_images ~invocation:(invocation ()) ()));
+    let hooks = Masc.Keeper_hooks_agent_core.make_hooks
+      ~config:(Masc.Workspace.default_config base_path) ~meta_ref:(ref (meta ()))
+      ~turn_ctx_cell:(Log.create_turn_ctx_cell ()) ~trace_id:"identity-image" ~keeper_turn_id:1 () in
+    ignore ((Option.get hooks.Agent_core.Hooks.post_tool_use)
+      (Agent_core.Hooks.PostToolUse { invocation=owner; tool_name=fixture.schema.name; input=arguments;
+        output=Ok normal; result_bytes=String.length normal.content; duration_ms=1. }));
+    let row = Option.get (Log.read_latest ~keeper_name ()) in
+    check Alcotest.bool "only host content addresses reach the preview field" true
+      (member "mcp_images" row = Some (`List [Tool_output.normalized_artifact_ref_to_json meta_image]));
+    let status = Option.get (Masc.Keeper_runtime_trust_timeline.latest_tool_call_json ~keeper_name) in
+    check Alcotest.bool "model status excludes viewer handles" true
+      (Option.is_none (member "mcp_images" status));
+    check Alcotest.int "successful log clears the image carrier" 0
+      (List.length (Log.peek_mcp_images ~invocation:owner ())))
+
 let test_native_mcp_result_and_retention_match_approved_replay () =
   let base_path = temp_base () in
   allow_external ~base_path;
@@ -1243,6 +1306,7 @@ let test_manifest_storage_failure_preserves_received_effect_uncertainty () =
           blocked := true))
       (Ok result)) in
   check Alcotest.bool "failed manifest has no public result" true (projection.model_artifact = None);
+  check Alcotest.bool "failed manifest publishes no shared images" true (projection.shared_images = []);
   (match projection.tool_result with
    | Ok _ -> Alcotest.fail "failed manifest was delivered as success"
    | Error error ->
@@ -1521,6 +1585,8 @@ let () =
             test_received_mcp_failures_keep_unknown_effect_and_never_retry;
           Alcotest.test_case "host replay retains artifacts through settlement repair and restart" `Quick
             test_host_replay_retains_mcp_artifacts_across_settlement_and_repair;
+          Alcotest.test_case "shared images are retained for one invocation" `Quick
+            test_shared_images_are_retained_for_one_call;
         ] );
       ( "routing",
         [ Alcotest.test_case "without a clock the call is refused, not unbounded"

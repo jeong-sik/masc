@@ -456,7 +456,8 @@ let latest_tool_call_json ~(keeper_name : string) =
          content excluded by the MCP audience projection. Keep operator and
          retention reads intact; only this model-facing view is filtered. *)
       `Assoc (List.filter_map (fun (key, value) ->
-        if key <> "artifact_refs" then Some (key, value)
+        if String.equal key "mcp_images" then None
+        else if key <> "artifact_refs" then Some (key, value)
         else match value with
           | `List references ->
             let visible = List.filter (fun reference ->

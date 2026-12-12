@@ -3,7 +3,7 @@
  * server says it changed.
  *
  * The server announces `workspace_dataset_changed` with dataset `patchbay`
- * after the engine commits a pass that fired, after a patchbay mutation saves
+ * after routing or a retry changes the queue, after a patchbay mutation saves
  * or removes a patch or a Keeper group, and after every server write that
  * invalidates the Keeper declaration snapshots: a Keeper's settings, group
  * seat, creation or removal, or a group file. The frame carries no rows: the

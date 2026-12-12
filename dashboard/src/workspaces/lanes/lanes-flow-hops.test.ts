@@ -343,6 +343,7 @@ function snapshotOf(patches: readonly PatchbayPatch[]): PatchbaySnapshot {
     outJacks: [],
     goalThroughput: { linkedGoalIds: [] },
     stateError: null,
+    pendingDeliveries: null,
   }
 }
 

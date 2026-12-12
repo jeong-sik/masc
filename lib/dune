@@ -142,6 +142,7 @@
   keeper_chat_store_audio_clip
   keeper_chat_store_turn_transcript
   keeper_runtime_trust_snapshot_core
+  graphql_patchbay_delivery
   graphql_patchbay)
  (libraries
   masc.sse_queue_inventory

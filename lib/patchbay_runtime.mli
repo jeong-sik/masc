@@ -111,7 +111,9 @@ val offer_webhook_sources : config:Workspace.config -> (unit, emit_error) result
 
 val retry_pending_deliveries : config:Workspace.config -> (unit, emit_error) result
 (** Offer durable routing obligations to their receiver outside the engine
-    lock. A recorded but unconfirmed action is reconciled by identity. Once
+    lock. A retry batch announces the Patchbay dataset once if any delivery
+    changed on disk, including before a later delivery failed to save.
+    A recorded but unconfirmed action is reconciled by identity. Once
     all terminal Fusion receivers have accepted, wait for any current publisher
     before attempting the native ACK under its execution claim. *)
 

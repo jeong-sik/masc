@@ -2256,6 +2256,54 @@ let test_a_pass_that_fires_announces_the_patchbay () =
   | frames ->
       Alcotest.failf "expected one announcement, heard %d" (List.length frames)
 
+let test_delivery_retry_announcements () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  let module E = Patchbay_engine in
+  let keepers = [ "alpha"; "beta" ] in
+  let envelope = task_submitted_envelope ~event_id:"retry-event" in
+  let wake keeper_name =
+    E.Wake_keeper
+      { keeper_name; wake = Patchbay_first_class.Wake_carry; envelope;
+        patch_id = "retry"; cable_id = keeper_name; also_via = []; active_via = [] }
+  in
+  let staged, _ =
+    E.stage_deliveries ~now:1. ~due_for:(fun _ -> None) E.empty_state
+      (List.map wake keepers)
+  in
+  let path = Patchbay_runtime.state_file_path ~config_root in
+  write_raw path (Yojson.Safe.to_string (E.state_to_yojson staged));
+  let pending () =
+    read_raw path |> Yojson.Safe.from_string |> E.state_of_yojson
+    |> Result.get_ok |> E.pending_deliveries
+  in
+  let retry label count =
+    let frames =
+      observed_dataset_frames ~id:"patchbay-retry" (fun () ->
+          match Patchbay_runtime.retry_pending_deliveries ~config with
+          | Ok () -> ()
+          | Error err -> Alcotest.fail (Patchbay_runtime.emit_error_to_string err))
+      |> List.filter (fun fields ->
+          Masc.Workspace_dataset_event.of_fields fields
+          = Ok Masc.Workspace_dataset_event.Patchbay)
+    in
+    Alcotest.(check int) label count (List.length frames)
+  in
+  List.iter (fun name -> write_raw (carry_path ~config_root name) "{}") keepers;
+  retry "two refusals share one announcement" 1;
+  Alcotest.(check (list bool)) "both refusals are durable" [ true; true ]
+    (List.map (fun (row : E.pending_delivery) ->
+         match row.status with
+         | E.Receiver_refused _ -> true
+         | Ready | Awaiting_receipt _ | Outcome_unknown _ -> false) (pending ()));
+  retry "same refusals stay quiet" 0;
+  List.iter (fun name -> Sys.remove (carry_path ~config_root name)) keepers;
+  retry "two acknowledgements share one announcement" 1;
+  Alcotest.(check int) "acknowledged rows leave the queue" 0 (List.length (pending ()));
+  retry "empty queue stays quiet" 0;
+  List.iter (fun name ->
+      check_receipt_ids "each receiver took custody once" [ name, envelope.event_id ]
+        (pending_receipt_ids ~config_root name)) keepers
+
 (* A batch hears each Task's Goal as the link stores it: trimmed, and none for
    a blank id. *)
 let test_a_batch_announces_each_goal_trimmed () =
@@ -2870,7 +2918,7 @@ let test_fusion_result_reaches_only_selected_keepers () =
     let exe = Unix.realpath Sys.executable_name in
     let child = Unix.create_process exe [|exe;"--read-selected-fusion";base_path;expected;native.request_id|]
         Unix.stdin Unix.stdout Unix.stderr in
-    (match snd (Unix.waitpid [] child) with Unix.WEXITED 0 -> () | _ -> Alcotest.fail "Keeper restart lost or disclosed the decision");
+    (match snd (Masc_test_deps.waitpid_nointr child) with Unix.WEXITED 0 -> () | _ -> Alcotest.fail "Keeper restart lost or disclosed the decision");
     write_carry_patch ~config_root ~name:"result" [carry_cable ~id:"forged" ~from ~to_:"keeper:forged-reader.in.inbox"];
     let preset = FC.validate_slug "review" |> Result.get_ok in
     let forged = Patchbay_producer.envelope (Fusion_finished {
@@ -2902,7 +2950,7 @@ let test_causal_revisions_survive_process_exit () =
   let exe = Unix.realpath Sys.executable_name in
   let child = Unix.create_process exe [|exe; "--crash-patchbay-turn"; base_path; task_id|]
       Unix.stdin Unix.stdout Unix.stderr in
-  (match snd (Unix.waitpid [] child) with
+  (match snd (Masc_test_deps.waitpid_nointr child) with
    | Unix.WEXITED 0 -> () | Unix.WEXITED n | Unix.WSIGNALED n | Unix.WSTOPPED n ->
        Alcotest.failf "isolated producer exited %d" n);
   let snapshot () = read_raw (Patchbay_runtime.state_file_path ~config_root) |> Yojson.Safe.from_string
@@ -3191,7 +3239,7 @@ let test_idle_egress_survives_process_exit () =
     let mode = if recover_code then "--cut-recovered-idle-egress" else "--cut-idle-egress" in
     let exe = Unix.realpath Sys.executable_name in
     let child = Unix.create_process exe [|exe;mode;base_path;profile_cut_arg profile_cut|] Unix.stdin Unix.stdout Unix.stderr in
-    (match snd (Unix.waitpid [] child) with Unix.WEXITED 47 -> ()
+    (match snd (Masc_test_deps.waitpid_nointr child) with Unix.WEXITED 47 -> ()
      | _ -> Alcotest.fail "the publisher did not exit immediately after close commitment");
     let state () = read_raw (Patchbay_runtime.state_file_path ~config_root) |> Yojson.Safe.from_string
       |> Patchbay_engine.state_of_yojson |> Result.get_ok in
@@ -3273,7 +3321,7 @@ let test_group_survives_departing_closer () =
            let exe = Unix.realpath Sys.executable_name in
            let child = Unix.create_process exe [|exe;"--cut-idle-egress";base_path;"readable"|]
                Unix.stdin Unix.stdout Unix.stderr in
-           (match snd (Unix.waitpid [] child) with Unix.WEXITED 47 -> ()
+           (match snd (Masc_test_deps.waitpid_nointr child) with Unix.WEXITED 47 -> ()
             | _ -> Alcotest.fail "the publisher did not stop after the durable close");
            (match E.pending_idle_checks (state ()) with
             | [{idle_check=Some check;_}] ->
@@ -3384,7 +3432,7 @@ let test_group_settles_reserved_sibling_after_restart () =
     carry_cable ~id:"idle" ~from:"group:reviewers.out.all_idle" ~to_:"keeper:idle-reader.in.inbox" ];
   let exe = Unix.realpath Sys.executable_name in
   let child = Unix.create_process exe [|exe;"--cut-after-group-reservation";base_path|] Unix.stdin Unix.stdout Unix.stderr in
-  (match snd (Unix.waitpid [] child) with Unix.WEXITED 47 -> ()
+  (match snd (Masc_test_deps.waitpid_nointr child) with Unix.WEXITED 47 -> ()
    | _ -> Alcotest.fail "the publisher did not stop after handing off the first group wake");
   let group_id = Patchbay_first_class.validate_slug "reviewers" |> Result.get_ok in
   let inbox () = read_raw (Patchbay_runtime.state_file_path ~config_root)
@@ -3507,7 +3555,7 @@ let test_goal_work_recovers_without_the_commit_callback () =
     let exe = Unix.realpath Sys.executable_name in
     let child = Unix.create_process exe [|exe;mode;base_path;goal.id;goal.criterion_revision|]
         Unix.stdin Unix.stdout Unix.stderr in
-    (match snd (Unix.waitpid [] child) with Unix.WEXITED code when code=(if committed then 41 else 42) -> ()
+    (match snd (Masc_test_deps.waitpid_nointr child) with Unix.WEXITED code when code=(if committed then 41 else 42) -> ()
      | _ -> Alcotest.fail "Goal writer did not stop at the requested primary boundary");
     after_crashed_goal_lease config (fun () ->
     let engine () = read_raw (Patchbay_runtime.state_file_path ~config_root) |> Yojson.Safe.from_string
@@ -3578,7 +3626,7 @@ let test_task_outbox_after_engine_and_ack_failure () =
   let exe = Unix.realpath Sys.executable_name in
   let child mode =
     let pid = Unix.create_process exe [|exe; mode; base_path; task_id|] Unix.stdin Unix.stdout Unix.stderr in
-    match snd (Unix.waitpid [] pid) with
+    match snd (Masc_test_deps.waitpid_nointr pid) with
     | Unix.WEXITED 0 -> () | _ -> Alcotest.fail ("child failed " ^ mode) in
   write_raw state_path "{invalid engine";
   child "--commit-patchbay-task";
@@ -3743,5 +3791,7 @@ let () =
     ; ( "observers"
       , [ Alcotest.test_case "a pass that fires announces the patchbay" `Quick
             test_a_pass_that_fires_announces_the_patchbay
+        ; Alcotest.test_case "retry announces only committed delivery changes" `Quick
+            test_delivery_retry_announcements
         ] )
     ]

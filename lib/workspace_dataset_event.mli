@@ -137,8 +137,9 @@ type dataset =
           Carries identity only: no page contents or image bytes. *)
   | Patchbay
       (** The patchbay rack is worth reading again. Sent when the engine
-          commits its state after a pass that fired, when a GraphQL
-          patchbay mutation stores or removes a patch or a Keeper group, and
+          commits its state after a pass that fired, when a retry batch changes
+          pending deliveries, when a GraphQL patchbay mutation stores or removes
+          a patch or a Keeper group, and
           on every write that invalidates the Keeper declaration snapshots
           [Query.patchbay] reads: a Keeper's settings, its group seat, its
           creation or removal, or a group file the config editor writes. The

@@ -381,6 +381,7 @@ type snapshot_view = {
   state_load : patchbay_state_load;
   goal_producer : Patchbay_goal_producer.stopped option;
   code_sources : code_source_view list;
+  delivery_state : Patchbay_engine.state option;
   configured_keeper_names : string list;
   ai_cover_available : bool;
 }
@@ -592,13 +593,25 @@ let load_engine_state ~config_root :
       match
         Safe_ops.parse_json_safe ~context:"patchbay-state.json" content
       with
-      | Error detail ->
-          (Patchbay_engine.empty_state, Patchbay_state_malformed detail)
+      (* Parser and decoder errors may quote stored receiver data. Only
+         disclose the two numeric versions needed to plan an upgrade. *)
+      | Error _ ->
+          (Patchbay_engine.empty_state,
+           Patchbay_state_malformed "patchbay-state.json is not valid JSON")
       | Ok json -> (
           match Patchbay_engine.state_of_yojson json with
           | Ok state -> (state, Patchbay_state_loaded)
-          | Error detail ->
+          | Error _ ->
+              let expected = Patchbay_engine.state_version in
+              let detail =
+                match Json_util.assoc_member_opt "version" json with
+                | Some (`Int version) when version <> expected ->
+                    Printf.sprintf "unsupported patchbay state version %d (this build reads %d)"
+                      version expected
+                | _ -> "patchbay-state.json does not match the Patchbay state schema"
+              in
               (Patchbay_engine.empty_state, Patchbay_state_malformed detail)))
+
 
 type state_index = {
   joins_by_utility : (string * string list) list PairMap.t;
@@ -1957,9 +1970,14 @@ let load_snapshot ~(config : Workspace_utils.config)
        | Patchbay_state_unreadable detail ->
            Patchbay_state_unreadable
              (sanitize_host_paths ~base_path ~config_root ~access detail)
-       | Patchbay_state_malformed detail ->
-           Patchbay_state_malformed
-             (sanitize_host_paths ~base_path ~config_root ~access detail));
+       | Patchbay_state_malformed _ -> state_load);
+    (* Only the operator may see receiver identities. Enumerate the pending
+       deliveries only if selected, from the same read as the state field. *)
+    delivery_state =
+      (match state_load with
+       | Patchbay_state_loaded when is_operator_access access -> Some state
+       | Patchbay_state_loaded | Patchbay_state_absent
+       | Patchbay_state_unreadable _ | Patchbay_state_malformed _ -> None);
     code_sources =
       (let sanitize = sanitize_host_paths ~base_path ~config_root ~access in
        Patchbay_engine.pending_code_sources state
@@ -3660,6 +3678,7 @@ let make_fields (type ctx)
         ~resolve:(fun _ (row:code_source_view) -> row.code_state);
       Schema.field "reasons" ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string))) ~args:Arg.[]
         ~resolve:(fun _ (row:code_source_view) -> row.code_reasons)] in
+  let pending_delivery_typ = Graphql_patchbay_delivery.make_type () in
   let snapshot_typ =
     Schema.obj "PatchbaySnapshot"
       ~fields:
@@ -3733,6 +3752,11 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null (Schema.list (Schema.non_null code_source_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (s:snapshot_view) -> s.code_sources)
+        ; Schema.field "pendingDeliveries"
+            ~typ:(Schema.list (Schema.non_null pending_delivery_typ))
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) ->
+              Option.map Patchbay_engine.pending_deliveries s.delivery_state)
         ; Schema.field "configuredKeeperNames"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]

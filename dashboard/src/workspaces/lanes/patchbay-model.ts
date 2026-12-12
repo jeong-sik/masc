@@ -296,6 +296,16 @@ export type PatchbayQueuedWakesRead =
   /** The request itself failed. */
   | { readonly kind: 'failed'; readonly message: string }
 
+export interface PatchbayPendingDelivery {
+  readonly deliveryId: string
+  readonly patchId: string
+  readonly cableId: string
+  readonly eventId: string
+  readonly target: string
+  readonly status: 'READY' | 'RECEIVER_REFUSED' | 'AWAITING_RECEIPT' | 'OUTCOME_UNKNOWN'
+  readonly detail: string | null
+}
+
 export interface PatchbaySnapshot {
   readonly groups: readonly PatchbayGroup[]
   readonly refusedGroups: readonly PatchbayRefusedFile[]
@@ -314,6 +324,8 @@ export interface PatchbaySnapshot {
   readonly aiCoverAvailable?: boolean
   readonly goalThroughput: PatchbayGoalThroughput
   readonly stateError: string | null
+  /** Null without an operator reading of loaded state. An empty list is a confirmed empty queue. */
+  readonly pendingDeliveries: readonly PatchbayPendingDelivery[] | null
   /** Absent when the reader did not ask which wakes are still queued (`withQueuedWakes`). */
   readonly queuedWakes?: PatchbayQueuedWakesRead
 }

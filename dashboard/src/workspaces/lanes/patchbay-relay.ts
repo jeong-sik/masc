@@ -79,6 +79,7 @@ import type {
   PatchbayModuleKind,
   PatchbayOutJack,
   PatchbayPatch,
+  PatchbayPendingDelivery,
   PatchbayRackLayout,
   PatchbayRefusedFile,
   PatchbaySnapshot,
@@ -441,6 +442,15 @@ const patchbayRelayQuery = graphql`
         ... on PatchbayStateUnreadable {
           detail
         }
+      }
+      pendingDeliveries {
+        deliveryId
+        patchId
+        cableId
+        eventId
+        target
+        status
+        detail
       }
       configuredKeeperNames
       aiCoverAvailable
@@ -839,6 +849,21 @@ function patchbayStateErrorOf(state: PatchbayRelayQuery['response']['patchbay'][
   }
 }
 
+function mapPendingDelivery(
+  row: NonNullable<PatchbayRelayQuery['response']['patchbay']['pendingDeliveries']>[number],
+): PatchbayPendingDelivery {
+  const { status } = row
+  switch (status) {
+    case 'READY':
+    case 'RECEIVER_REFUSED':
+    case 'AWAITING_RECEIPT':
+    case 'OUTCOME_UNKNOWN':
+      return { ...row, status, detail: row.detail ?? null }
+    default:
+      throw new Error(`Unknown PatchbayDeliveryStatus: ${status}`)
+  }
+}
+
 function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): PatchbaySnapshot {
   const groups = data.groups.map((ref) =>
     mapGroup(readInlineData<PatchbayRelayGroup_group$key>(patchbayGroupFragment, ref)),
@@ -886,6 +911,7 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
       linkedGoalIds: [...data.goalThroughput.linkedGoalIds],
     },
     stateError: patchbayStateErrorOf(data.state),
+    pendingDeliveries: data.pendingDeliveries?.map(mapPendingDelivery) ?? null,
   }
 }
 

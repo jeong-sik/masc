@@ -1491,6 +1491,13 @@ enum PatchbayCodeSourceState {
   UNATTESTABLE
 }
 
+enum PatchbayDeliveryStatus {
+  READY
+  RECEIVER_REFUSED
+  AWAITING_RECEIPT
+  OUTCOME_UNKNOWN
+}
+
 input PatchbayDockAnswerInput {
   fieldId: String!
   text: String
@@ -1851,6 +1858,16 @@ type PatchbayPatch {
   layout: PatchbayRackLayout
 }
 
+type PatchbayPendingDelivery {
+  deliveryId: String!
+  patchId: String!
+  cableId: String!
+  eventId: String!
+  target: String!
+  status: PatchbayDeliveryStatus!
+  detail: String
+}
+
 type PatchbayPlacedModule {
   address: String!
   kind: PatchbayModuleKind!
@@ -1912,6 +1929,7 @@ type PatchbaySnapshot {
   state: PatchbayStateRead!
   goalProducerHold: PatchbayGoalProducerHold
   codeSourceHolds: [PatchbayCodeSourceHold!]!
+  pendingDeliveries: [PatchbayPendingDelivery!]
   configuredKeeperNames: [String!]!
   aiCoverAvailable: Boolean!
 }

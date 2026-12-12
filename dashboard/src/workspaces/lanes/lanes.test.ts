@@ -297,6 +297,7 @@ function snapshotOf(over: Partial<PatchbaySnapshot>): PatchbaySnapshot {
     outJacks: [],
     goalThroughput: { linkedGoalIds: [] },
     stateError: null,
+    pendingDeliveries: null,
     ...over,
   }
 }
@@ -708,6 +709,7 @@ function patchbayResponse(patches: readonly ReturnType<typeof relayPatch>[], ove
         outJacks: [],
         goalThroughput: { linkedGoalIds: [] },
         state: { __typename: 'PatchbayStateLoaded', loaded: true },
+        pendingDeliveries: null,
         configuredKeeperNames: over.configuredKeeperNames ?? [],
         aiCoverAvailable: false,
       },

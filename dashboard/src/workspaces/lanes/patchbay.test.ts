@@ -298,6 +298,7 @@ function makeFixtureSnapshot(overrides?: { readonly operatorAuthority?: boolean 
       linkedGoalIds: ['g-alpha', 'g-beta'],
     },
     stateError: null,
+    pendingDeliveries: null,
   }
 }
 
@@ -3307,6 +3308,111 @@ describe('PatchbayRack DOM integration', () => {
     return { transport, send, reconnect, resync, synced }
   }
 
+  const refusedDelivery = (): PatchbaySnapshot => ({
+    ...storedWithCable(),
+    pendingDeliveries: [{
+      deliveryId: '12', patchId: 'review', cableId: 'notify', eventId: 'submit-42',
+      target: 'keeper:reader', status: 'RECEIVER_REFUSED', detail: 'Check access',
+    }],
+  })
+
+  it('keeps receiver identities out of the rack without operator access', async () => {
+    await act(async () => {
+      render(h(PatchbayRack, {
+        isAdmin: false, canWrite: false, initialSnapshot: refusedDelivery(), transport: makeMockTransport([]),
+      }), { container })
+    })
+    expect(container.querySelector('.pb-deliveries')).toBeNull()
+    expect(container.textContent).not.toContain('keeper:reader')
+  })
+
+  it.each(['mount', 'refresh'])('rereads an ACK received during the %s request', async (phase) => {
+    const listeners = new Set<ObserverListener>()
+    vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    })
+    const first = refusedDelivery()
+    let release: () => void = () => {}
+    const held = new Promise<void>((resolve) => { release = resolve })
+    // A concurrent Relay subscriber shares the in-flight response, even after a change.
+    let settled = false
+    const transport: PatchbayTransport = {
+      ...makeMockTransport([]),
+      loadSnapshot: vi.fn(async () => {
+        if (settled) return ok({ ...first, pendingDeliveries: [] })
+        await held
+        settled = true
+        return ok(first)
+      }),
+    }
+    const rack = (refreshToken: number) => h(PatchbayRack, {
+      isAdmin: true, canWrite: true, transport, refreshToken,
+      initialSnapshot: phase === 'refresh' ? first : undefined,
+    })
+    await act(async () => { render(rack(0), { container }) })
+    if (phase === 'refresh') await act(async () => { render(rack(1), { container }) })
+    expect(transport.loadSnapshot).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      for (const listener of listeners) listener(patchbayChanged())
+      release()
+    })
+    await waitFor(() => expect(chassisEl().getAttribute('data-loading')).toBe('false'))
+    expect(transport.loadSnapshot).toHaveBeenCalledTimes(2)
+    expect(container.querySelector('.pb-deliveries')).toBeNull()
+  })
+
+  it('rereads an ACK during the lookup for a free patch id without losing edits', async () => {
+    const listeners = new Set<ObserverListener>()
+    vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    })
+    let release: () => void = () => {}
+    const held = new Promise<void>((resolve) => { release = resolve })
+    const listed = { ...refusedDelivery(), patches: [] }
+    const transport: PatchbayTransport = {
+      ...makeRecordingTransport([], { refusals: 1 }),
+      loadSnapshot: vi.fn()
+        .mockImplementationOnce(async () => { await held; return ok(listed) })
+        .mockImplementation(async () => ok({ ...listed, pendingDeliveries: [] })),
+    }
+    await mountRack(listed, { transport })
+    await connectByDrag()
+    await act(async () => { fireEvent.click(saveButton()) })
+    expect(transport.loadSnapshot).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      for (const listener of listeners) listener(patchbayChanged())
+      release()
+    })
+    await waitFor(() => expect(patchSelect().value).toBe('patch-2'))
+    expect(transport.loadSnapshot).toHaveBeenCalledTimes(2)
+    expect(container.querySelector('.pb-deliveries')).toBeNull()
+    expect(cableCount()).toBe(1)
+    expect(saveButton().disabled).toBe(false)
+  })
+
+  it('retires receiver details after an acknowledgement or loss of visibility', async () => {
+    const first = refusedDelivery()
+    const next = { current: first }
+    const { send } = await mountListening(first, next)
+    const deliveries = () => container.querySelector<HTMLDetailsElement>('.pb-deliveries')
+    expect(deliveries()?.querySelector('ul')).toBeNull()
+    await act(async () => { fireEvent.click(deliveries()!.querySelector('summary')!) })
+    await waitFor(() => expect(deliveries()?.textContent).toContain('submit-42'))
+    expect(deliveries()?.textContent).toContain('keeper:reader')
+    expect(deliveries()?.textContent).toContain('Check access')
+    next.current = { ...first, pendingDeliveries: [] }
+    await send(patchbayChanged())
+    await waitFor(() => expect(deliveries()).toBeNull())
+    next.current = first
+    await send(patchbayChanged())
+    await waitFor(() => expect(deliveries()).not.toBeNull())
+    next.current = { ...first, pendingDeliveries: null }
+    await send(patchbayChanged())
+    await waitFor(() => expect(deliveries()).toBeNull())
+  })
+
   it('reads the patches again when the server says the patchbay changed, and on no other dataset', async () => {
     const next = { current: storedWithCable() }
     const { transport, send } = await mountListening(blankRackSnapshot(), next)
@@ -5880,6 +5986,10 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                 linkedGoalIds: ['g-1'],
               },
               state: { __typename: 'PatchbayStateLoaded', loaded: true },
+              pendingDeliveries: [{
+                deliveryId: '342', patchId: 'patch-b', cableId: 'shared-c',
+                eventId: 'submit-42', target: 'keeper:b-1', status: 'RECEIVER_REFUSED', detail: 'Check access',
+              }],
               configuredKeeperNames: ['b-1', 'b-2', 'stray'],
               aiCoverAvailable: true,
             },
@@ -5894,6 +6004,10 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     if (!res.ok) return
     expect(calls[0]?.method).toBe('GET')
     expect(calls[0]?.url).toContain('operationName=PatchbayRelayQuery')
+    expect(res.value.pendingDeliveries).toEqual([{
+      deliveryId: '342', patchId: 'patch-b', cableId: 'shared-c',
+      eventId: 'submit-42', target: 'keeper:b-1', status: 'RECEIVER_REFUSED', detail: 'Check access',
+    }])
     // The editor draws neither yet; it must still read them to write them back on save.
     expect(res.value.patches.map((p) => [p.mounted, p.bays])).toEqual([
       [['keeper:b-1'], [{ bayId: 'intake', title: 'Intake', modules: ['keeper:b-1'] }]],

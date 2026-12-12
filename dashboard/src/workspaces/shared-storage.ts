@@ -12,6 +12,7 @@ const query = graphql`
     sharedStorage {
       name
       path
+      revision
       directoryVerified
       grants {
         keeperName

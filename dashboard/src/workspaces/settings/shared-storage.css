@@ -9,6 +9,9 @@
 .storage-panel h2,
 .storage-panel h3,
 .storage-grant,
+.storage-actions,
+.storage-editor fieldset,
+.storage-editor label,
 .storage-example {
   display: flex;
   align-items: center;
@@ -57,14 +60,67 @@
   white-space: pre-wrap;
 }
 
-.storage-folder ul {
+.storage-members {
   margin-top: var(--sp-3);
   padding: var(--sp-2) 0 0;
   border-top: 1px solid var(--line-1);
 }
 
+.storage-folder ul {
+  margin-top: var(--sp-2);
+  padding: 0;
+}
+
 .storage-grant + .storage-grant {
   margin-top: var(--sp-2);
+}
+
+.storage-actions { margin-inline-start: auto; }
+
+.storage-editor {
+  display: grid;
+  gap: var(--sp-3);
+  margin-top: var(--sp-3);
+  padding: var(--sp-3);
+  border-radius: var(--radius-md);
+  background: var(--bg-1);
+}
+
+.storage-editor select {
+  max-width: 100%;
+  flex: 1 1 12rem;
+}
+
+.storage-editor fieldset {
+  border: 0;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.storage-editor legend {
+  padding: 0;
+  margin-bottom: var(--sp-1);
+}
+
+.storage-editor label {
+  flex: 1 1 11rem;
+  flex-wrap: nowrap;
+  padding: var(--sp-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.storage-editor label:has(:checked) {
+  border-color: var(--input-border-focus);
+  background: var(--bg-2);
+}
+
+.storage-editor small {
+  display: block;
+  color: var(--fg-2);
+  font-size: var(--fs-12);
 }
 
 .storage-folder a,

@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { FolderClosed } from 'lucide-react'
+import { authSession, canManageWorkspaceContent } from '../../core/auth'
 import { html } from '../../lib/html'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { RefreshButton } from '../../components/primitives/refresh-button'
@@ -8,17 +9,19 @@ import {
   accessLabel, identityWarning, loadSharedStorage, storageNotice, useSharedStorage,
   type SharedFolder, type StorageGrant,
 } from '../shared-storage'
+import { StorageGrantEditor, type EditTarget } from './storage-grant-editor'
+import { saveGrant, type GrantEdit, type Receipt } from './storage-grants'
 import './shared-storage.css'
 
-const example = 'masc storage set studio "/path/to/synced/Studio" --write composer --read reviewer'
+const example = 'masc storage set studio "/path/to/synced/Studio" --unassigned'
 
 function RegistrationGuide({ expanded }: { readonly expanded: boolean }) {
   const [copyResult, setCopyResult] = useState<string | null>(null)
   return html`
     <details className="storage-guide" open=${expanded}>
-      <summary>서버에서 등록·변경·해제하는 방법</summary>
+      <summary>서버에서 폴더 등록·해제하기</summary>
       <p>서버에서 Dropbox, Google Drive, iCloud Drive 또는 일반 로컬 폴더의 전용 하위 폴더를 고르세요.
-        아래 예시에서 이름과 실제 경로, Keeper를 바꾼 뒤 MASC 서버 계정으로 해당 워크스페이스에서 실행하세요.</p>
+        새 이름과 실제 경로를 넣은 뒤 MASC 서버 계정으로 해당 워크스페이스에서 실행하세요.</p>
       <div className="storage-example">
         <code>${example}</code>
         <button type="button" className="btn-ghost" onClick=${async () => {
@@ -26,8 +29,8 @@ function RegistrationGuide({ expanded }: { readonly expanded: boolean }) {
         }}>예시 복사</button>
       </div>
       <span role="status">${copyResult}</span>
-      <p><code>--read</code>는 목록 조회와 가져오기를, <code>--write</code>는 새 파일 추가까지 허용합니다.
-        같은 이름으로 다시 등록하면 경로와 권한 목록 전체가 바뀝니다.</p>
+      <p>새로고침 후 <strong>Keeper 할당</strong>에서 권한을 선택하세요.
+        이미 등록한 이름에 <code>--unassigned</code>를 사용하면 기존 권한을 모두 회수합니다.</p>
       <p><code>masc storage list</code>로 등록을 확인하세요.</p>
       <p><code>masc storage remove studio</code>로 등록을 해제해도 원본 파일은 유지됩니다.
         변경 후 이 화면을 새로고침하세요.</p>
@@ -35,7 +38,20 @@ function RegistrationGuide({ expanded }: { readonly expanded: boolean }) {
   `
 }
 
-function GrantRow({ grant }: { readonly grant: StorageGrant }) {
+interface Controls {
+  readonly allowed: boolean
+  readonly blocked: boolean
+  readonly target: EditTarget | null
+  readonly busy: boolean
+  readonly select: (target: EditTarget | null) => void
+  readonly save: (edit: GrantEdit) => void
+}
+
+function GrantRow({ grant, verified, controls }: {
+  readonly grant: StorageGrant
+  readonly verified: boolean
+  readonly controls: Controls
+}) {
   const warning = identityWarning(grant)
   return html`
     <li className="storage-grant">
@@ -44,11 +60,23 @@ function GrantRow({ grant }: { readonly grant: StorageGrant }) {
         : html`<span>${grant.keeperName}</span>`}
       <span className="storage-permission">${accessLabel(grant)}</span>
       ${warning && html`<span className="storage-warning">${warning}</span>`}
+      ${controls.allowed && !controls.target && html`
+        <span className="storage-actions">
+          ${!warning && verified && html`
+            <button type="button" className="btn-ghost" disabled=${controls.blocked}
+              aria-label=${`${grant.keeperName} 권한 변경`}
+              onClick=${() => controls.select({ kind: 'modify', grant })}>변경</button>
+          `}
+          <button type="button" className="btn-ghost" disabled=${controls.blocked}
+            aria-label=${`${grant.keeperName} 권한 회수`}
+            onClick=${() => controls.select({ kind: 'revoke', grant })}>회수</button>
+        </span>
+      `}
     </li>
   `
 }
 
-function FolderCard({ folder }: { readonly folder: SharedFolder }) {
+function FolderCard({ folder, controls }: { readonly folder: SharedFolder; readonly controls: Controls }) {
   return html`
     <article className="storage-folder" aria-label=${folder.name}>
       <div className="storage-row">
@@ -61,9 +89,25 @@ function FolderCard({ folder }: { readonly folder: SharedFolder }) {
       ${!folder.directoryVerified && html`
         <p className="storage-warning">경로와 소유권을 확인하세요. 폴더를 교체하거나 다시 마운트했다면 재등록이 필요합니다.</p>
       `}
-      <ul aria-label="등록된 Keeper 권한">
-        ${folder.grants.map(grant => html`<${GrantRow} key=${grant.keeperName} grant=${grant} />`)}
-      </ul>
+      <div className="storage-row storage-members">
+        <strong>${folder.grants.length ? `할당된 Keeper ${folder.grants.length}명` : '할당된 Keeper 없음'}</strong>
+        ${controls.allowed && folder.directoryVerified && !controls.target && html`
+          <button type="button" className="btn-primary" disabled=${controls.blocked}
+            onClick=${() => controls.select({ kind: 'add' })}>Keeper 할당</button>
+        `}
+      </div>
+      ${folder.grants.length > 0 && html`
+        <ul aria-label="등록된 Keeper 권한">
+          ${folder.grants.map(grant => html`
+            <${GrantRow} key=${grant.keeperName} grant=${grant} verified=${folder.directoryVerified} controls=${controls} />
+          `)}
+        </ul>
+      `}
+      ${controls.target && html`
+        <${StorageGrantEditor} folder=${folder} target=${controls.target}
+          busy=${controls.busy} blocked=${controls.blocked}
+          onCancel=${() => controls.select(null)} onSave=${controls.save} />
+      `}
     </article>
   `
 }
@@ -76,13 +120,46 @@ export function SharedStoragePanel({ keeper }: { readonly keeper?: string }) {
     ? observed.filter(folder => folder.grants.some(g => g.keeperName === keeper))
     : observed
   const failed = inventory.kind === 'failed' || inventory.kind === 'absent'
+  const allowed = canManageWorkspaceContent(authSession.value)
+  const [selection, setSelection] = useState<{ revision: string; target: EditTarget } | null>(null)
+  const [receipt, setReceipt] = useState<Receipt | null>(null)
+  const [saving, setSaving] = useState(false)
+  const pending = useRef(false)
+  const blocked = saving || inventory.kind !== 'value' || inventory.stale
+  const save = async (edit: GrantEdit) => {
+    if (!allowed || blocked || pending.current) return
+    pending.current = true
+    setSaving(true)
+    try {
+      const updated = await saveGrant(edit)
+      setReceipt(updated)
+      setSelection(null)
+    } finally {
+      pending.current = false
+      setSaving(false)
+    }
+  }
+  const controlsFor = (folder: SharedFolder): Controls => ({
+    allowed,
+    blocked,
+    busy: saving,
+    target: allowed && selection?.revision === folder.revision ? selection.target : null,
+    select: target => {
+      setReceipt(null)
+      setSelection(target ? { revision: folder.revision, target } : null)
+    },
+    save,
+  })
   return html`
     <section className="set-card-b set-inspector storage-panel" aria-label="공유 폴더와 권한">
       <div className="storage-row">
         <h2>등록된 폴더${folders && html`<span className="tnum">${folders.length}</span>`}</h2>
         <${RefreshButton}
           reading=${inventory.kind === 'loading'}
-          onRefresh=${() => loadSharedStorage('manual')}
+          onRefresh=${() => {
+            setReceipt(null)
+            return loadSharedStorage('manual')
+          }}
         />
       </div>
       ${keeper && html`
@@ -97,10 +174,17 @@ export function SharedStoragePanel({ keeper }: { readonly keeper?: string }) {
           ${inventory.kind === 'failed' && html`<span> ${inventory.error.message}</span>`}
         </p>
       `}
+      ${receipt && html`
+        <p role=${receipt.saved ? 'status' : 'alert'} className=${receipt.saved ? 'storage-verified' : 'storage-warning'}>
+          ${receipt.text}
+        </p>
+      `}
       ${folders?.length === 0 && html`
         <p className="storage-empty">${keeper ? '이 이름으로 등록된 공유 폴더가 없습니다.' : '아직 등록된 공유 폴더가 없습니다.'}</p>
       `}
-      ${folders?.map(folder => html`<${FolderCard} key=${folder.name} folder=${folder} />`)}
+      ${folders?.map(folder => html`
+        <${FolderCard} key=${folder.name} folder=${folder} controls=${controlsFor(folder)} />
+      `)}
       <p className="storage-note">경로 상태는 서버의 로컬 폴더를 기준으로 합니다. 클라우드 동기화 상태는 각 앱에서 확인하세요.</p>
       <${RegistrationGuide} expanded=${observed?.length === 0} />
     </section>

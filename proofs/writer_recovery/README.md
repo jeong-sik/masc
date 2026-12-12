@@ -33,14 +33,24 @@ A change is computed from a held store. The trace proof must establish
 that the store is attached to the latest line. Checkpoint replacement
 retains logical history. Journal deletion starts a new sequence.
 An adoption after damage can start a new sequence inside the same file.
+The model distinguishes the logical history from an unreadable suffix.
+The suffix can be removed before adoption. Losing the file clears
+history and leaves the current owner's phase alone. A previously live
+handle can still hold a position, but its next append cannot advance it.
 
 - `chain_all` binds adjacent commits by digest and consecutive sequence.
   A fresh start after damage has no basis and has the initial position.
-- `running_has_line` ties a ready Writer to its row and, while trusted, to
-  the exact snapshot. `snapshot_lag` proves a trusted snapshot is either
+- `running_has_line` ties a ready Writer to its row while history exists.
+  A trusted ready Writer has a line and the exact snapshot. `snapshot_lag` proves a trusted snapshot is either
   current or precisely one replayable revision behind.
-- `lost_ack_does_not_allow_retry` and `publication_cannot_advance_twice`
-  cover the interval from an uncertain result to the next boot.
+- `lost_receipt_needs_boot` and `lost_publication_needs_boot` cover every
+  step before the next boot after a stop for unconfirmed I/O. Even
+  journal damage or deletion during this interval cannot permit a write.
+  An observed conflict can instead give a stop that permits adoption.
+- `adoption_rollback` exhibits adoption of the next revision followed
+  by external restoration of the old basis. The bytes pass the basis
+  check. Adoption has no rewrite to replay, so opening stops. A successful
+  replay requires recomputation of the exact named revision and digest.
 - `recover_without_append` constructs a successful recovery in one or
   two model steps once the required operations succeed. It gives no
   deadline for I/O. `lost_receipts` exhibits an append with a lost
@@ -58,8 +68,9 @@ before the rename.
 The trace uses arbitrary positions and byte identities. It assumes one
 Writer, stable codec and replay semantics, collision-free digest comparison,
 and the process-restart contract of the filesystem. Rebuilding a different
-image or failing a codec check withholds recovery. The external-edit step
-removes the trusted-snapshot guarantee. Concurrent external modification
+image or failing a codec check withholds recovery. External changes to either file
+remove the trust guarantee. The model permits a return to a trusted state
+when the files are revalidated. Concurrent external modification
 during a transaction, hardware power loss and corruption of a historical
 prefix with an unchanged tail are outside this argument. The predecessor
 hash is held in memory and is not persisted in legacy journal rows.

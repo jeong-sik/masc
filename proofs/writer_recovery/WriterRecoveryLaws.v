@@ -636,14 +636,31 @@ Inductive phase :=
   | Stopped (reason : Opening.stop)
   | Gone.
 
-Record state := State {
+Record state := Frame {
   history : list entry;
   disk : image D;
   owner : phase;
-  trusted : bool }.
+  trusted : bool;
+  damage : option D }.
+
+(** History is the logical sequence of product lines. Damage stands for
+    an unreadable suffix. Deletion can detach a live handle, without
+    releasing that handle, rebooting it or changing its stop reason. *)
+Definition State rows value phase clean := Frame rows value phase clean None.
 
 Definition head s := hd_error (history s).
-Definition switch s phase := State (history s) (disk s) phase (trusted s).
+Definition switch s phase := Frame (history s) (disk s) phase (trusted s) (damage s).
+Definition observed s : Opening.evidence D entry :=
+  match damage s, head s with
+  | Some d, _ => Opening.Damaged d
+  | None, Some row => Opening.Readable row
+  | None, None => Opening.Absent
+  end.
+
+Definition between s := forall r, owner s <> Publishing r.
+Definition inspecting s := owner s = Booting \/ exists h, owner s = Ready h.
+Definition lose s := State [] (disk s) (owner s) false.
+Definition corrupt s mark := Frame (history s) (disk s) (owner s) false mark.
 
 (** A new line obtains the basis and sequence from the held store, not
     from the logical history. That the two agree is a trace invariant. *)
@@ -666,20 +683,19 @@ Inductive change (h : entry) : entry -> Prop :=
     different from what the writer saw on entering either stop. *)
 Inductive issue (s : state) : entry -> Prop :=
 | Begin origin :
-    owner s = Booting -> history s = [] -> at_start origin ->
+    owner s = Booting -> damage s = None -> history s = [] -> at_start origin ->
     issue s (Line Started 0 None (disk s) origin)
 | Accept reason h :
     owner s = Stopped reason -> Opening.permitted reason = true ->
-    head s = Some h -> serial h < maximum ->
+    damage s = None -> head s = Some h -> serial h < maximum ->
     issue s (next h Adopt (disk s) (cursor h))
-| StartOver reason origin (now : Opening.evidence D entry) previous :
+| StartOver reason origin previous :
     owner s = Stopped reason -> Opening.permitted reason = true ->
-    Opening.adopt now = Opening.From_start previous -> at_start origin ->
-    (previous = None -> history s = []) ->
+    Opening.adopt (observed s) = Opening.From_start previous -> at_start origin ->
     issue s (Line AdoptStart 0 None (disk s) origin)
 | Write h row :
     owner s = Ready h -> serial h < maximum ->
-    disk s = target h -> change h row ->
+    damage s = None -> history s <> [] -> disk s = target h -> change h row ->
     issue s row.
 
 (** A torn row or a successful rollback closes the owner without a
@@ -706,32 +722,52 @@ Definition publish s row result :=
 
 Definition classify s r := recover same (prior r) (target r) (disk s).
 
+(** A successful replay of the snapshot needs a cause which can
+    rewrite it. [made] is the output of reconstruction. A stable codec
+    reproduces the target of an uninterrupted, trusted rewrite. *)
+Definition rewrites r :=
+  match why r with Direct | Read | Room => true | _ => false end.
+
+Definition rebuild s r made :=
+  open_image same (prior r) (target r) (disk s)
+    (if rewrites r then made else None) true.
+
 Inductive step : state -> state -> Prop :=
 | Store s r ack : issue s r -> step s (receive s r ack)
 | LostWrite s r : issue s r -> step s (switch s (Stopped Opening.Unwritable))
 | Finish s r result : owner s = Publishing r -> step s (publish s r result)
 | Reuse_tip s r :
-    owner s = Booting -> head s = Some r -> classify s r = Reuse ->
+    owner s = Booting -> damage s = None -> head s = Some r -> classify s r = Reuse ->
     step s (State (history s) (disk s) (Ready r) true)
-| Replay_tip s r :
-    owner s = Booting -> head s = Some r -> classify s r = Replay ->
+| Replay_tip s r made :
+    owner s = Booting -> damage s = None -> head s = Some r -> classify s r = Replay ->
+    rebuild s r made = Some (target r) ->
     step s (switch s (Publishing r))
+| Failed_rebuild s r made :
+    owner s = Booting -> damage s = None -> head s = Some r -> classify s r = Replay ->
+    (trusted s = true -> made = Some (target r)) -> rebuild s r made = None ->
+    step s (switch s (Stopped Opening.Diverged))
 | Mismatch s r :
-    owner s = Booting -> head s = Some r -> classify s r = Conflict ->
+    owner s = Booting -> damage s = None -> head s = Some r -> classify s r = Conflict ->
     step s (switch s (Stopped Opening.Diverged))
 | Bad_revision s r :
-    owner s = Booting -> head s = Some r -> classify s r = Invalid_revision ->
+    owner s = Booting -> damage s = None -> head s = Some r -> classify s r = Invalid_revision ->
     step s (switch s (Stopped Opening.Lost))
 | Broken_tip s :
-    history s <> [] -> step s (switch s (Stopped Opening.Lost))
+    inspecting s -> damage s <> None -> step s (switch s (Stopped Opening.Lost))
 | Stop_io s : step s (switch s (Stopped Opening.Unwritable))
 | Restart s : step s (switch s Booting)
 | Crash s : step s (switch s Gone)
-| Lost_file s : step s (State [] (disk s) Booting true)
+| Lost_file s : between s -> step s (lose s)
 | Outside_edit s replacement :
-    step s (State (history s) replacement (owner s) false)
-| Detect_edit s :
-    trusted s = false -> step s (switch s (Stopped Opening.Diverged))
+    between s -> step s (Frame (history s) replacement (owner s) false (damage s))
+| Change_tail s mark : between s -> step s (corrupt s mark)
+| Detect_edit s h :
+    owner s = Ready h -> disk s <> target h ->
+    step s (switch s (Stopped Opening.Diverged))
+| Detect_missing s h :
+    owner s = Ready h -> history s = [] -> damage s = None ->
+    step s (switch s (Stopped Opening.Diverged))
 | Other_event s : step s s.
 
 Definition follows (h r : entry) :=
@@ -749,14 +785,18 @@ Definition chain rows :=
 
 Definition attached s :=
   match owner s with
-  | Ready h => head s = Some h /\ (trusted s = true -> disk s = target h)
+  | Ready h =>
+    (history s <> [] -> head s = Some h) /\
+    (trusted s = true -> head s = Some h /\ disk s = target h)
   | Publishing r => head s = Some r
   | _ => True
   end.
 
 Definition lag s :=
   trusted s = true ->
-  forall r, head s = Some r -> classify s r = Reuse \/ classify s r = Replay.
+  damage s = None /\
+  forall r, head s = Some r ->
+    classify s r = Reuse \/ (classify s r = Replay /\ rewrites r = true).
 
 Definition safe s :=
   chain (history s) /\ attached s /\ lag s /\
@@ -771,7 +811,7 @@ Theorem only_adopt_while_stopped s r :
   issue s r -> why r = Adopt \/ why r = AdoptStart ->
   owner s = Stopped Opening.Diverged \/ owner s = Stopped Opening.Lost.
 Proof.
-  intros I C. destruct I as [|why|why|h r _ _ _ W]; cbn in C.
+  intros I C. destruct I as [|why|why|h r _ _ _ _ _ W]; cbn in C.
   - intuition discriminate.
   - rewrite Opening.only_two_stops in *. intuition congruence.
   - rewrite Opening.only_two_stops in *. intuition congruence.
@@ -781,12 +821,12 @@ Qed.
 Theorem damaged_start_never_guesses s r :
   issue s r -> why r = AdoptStart -> at_start (cursor r) /\ serial r = 0.
 Proof.
-  intros I C. destruct I as [| | |h r _ _ _ W]; cbn in C; try discriminate.
+  intros I C. destruct I as [| | |h r _ _ _ _ _ W]; cbn in C; try discriminate.
   - cbn; auto.
   - destruct W; cbn in C; intuition congruence.
 Qed.
 
-Lemma active s h : attached s -> owner s = Ready h -> head s = Some h.
+Lemma active s h : attached s -> owner s = Ready h -> history s <> [] -> head s = Some h.
 Proof. unfold attached. intros H E. rewrite E in H; tauto. Qed.
 
 Lemma changed_link h r : change h r -> follows h r.
@@ -799,11 +839,11 @@ Qed.
 Theorem issued_link s r h :
   attached s -> issue s r -> head s = Some h -> follows h r.
 Proof.
-  intros A I H. destruct I as [o _ N|reason p _ _ E| |held r R _ _ W].
+  intros A I H. destruct I as [o _ _ N|reason p _ _ _ E| |held r R _ _ NE _ W].
   - unfold head in H. rewrite N in H. discriminate.
   - assert (p = h) by congruence. subst; cbn; auto.
   - cbn; auto.
-  - apply (active s A) in R. assert (held = h) by congruence. subst. now apply changed_link.
+  - apply (active s A) in R; [|exact NE]. assert (held = h) by congruence. subst. now apply changed_link.
 Qed.
 
 Lemma chained s r :
@@ -815,15 +855,17 @@ Proof.
 Qed.
 
 Lemma advance_lag s r :
-  issue s r -> classify s r = Reuse \/ classify s r = Replay.
+  issue s r -> classify s r = Reuse \/ (classify s r = Replay /\ rewrites r = true).
 Proof.
   intro I. unfold classify.
   rewrite (current_iff same equal).
-  destruct I as [| | |h row _ _ E W]; try (left; reflexivity).
+  destruct I as [| | |h row _ _ _ _ E W]; try (left; reflexivity).
   destruct W as [|tag p digest T F L N].
   - left; cbn; auto.
-  - right. rewrite E. cbn. destruct (target h) as [n d] eqn:B. cbn in *.
-    apply (replay_iff same equal). auto.
+  - right. split.
+    + rewrite E. cbn. destruct (target h) as [n d] eqn:B. cbn in *.
+      apply (replay_iff same equal). auto.
+    + destruct T as [->|[->| ->]]; reflexivity.
 Qed.
 
 Lemma received s r ack :
@@ -836,7 +878,7 @@ Proof.
     destruct ack; cbn; auto.
     destruct (matches _ _ _) eqn:M; cbn; auto.
     apply (matches_iff same equal) in M. intuition congruence.
-  - unfold lag,head; cbn. intros _ x E. injection E as E. subst x.
+  - unfold lag,head; cbn. intros _. split; [reflexivity|]. intros x E. injection E as E. subst x.
     exact (advance_lag I).
   - unfold receive; cbn. destruct ack; try discriminate.
     destruct (matches _ _ _); discriminate.
@@ -849,7 +891,7 @@ Lemma known_image rows r q :
 Proof.
   intros C H Q. split; [exact C|]. split; [|split].
   - destruct Q as [->| ->]; unfold attached,head; cbn; auto.
-  - unfold lag,head,classify; cbn. intros _ x E. assert (x = r) by congruence.
+  - unfold lag,head,classify; cbn. intros _. split; [reflexivity|]. intros x E. assert (x = r) by congruence.
     subst. left. now apply (current_iff same equal).
   - destruct Q as [->| ->]; cbn; discriminate.
 Qed.
@@ -877,33 +919,58 @@ Proof.
   - intuition discriminate.
 Qed.
 
-Lemma external_safe s value :
-  safe s -> safe (State (history s) value (owner s) false).
+Lemma external_safe s value mark :
+  safe s -> safe (Frame (history s) value (owner s) false mark).
 Proof.
   intros [C [A _]]. unfold safe,attached,lag,head in *; cbn.
   destruct (owner s); intuition discriminate.
 Qed.
 
+Lemma lost_safe s : between s -> safe (lose s).
+Proof.
+  intro B. unfold safe,chain,attached,lose,lag,head. cbn. split.
+  - intros [|x xs] r h suffix; discriminate.
+  - destruct (owner s) eqn:E; intuition (congruence || eapply B; eauto).
+Qed.
+
+Lemma faithful s r :
+  classify s r = Replay -> rewrites r = true ->
+  rebuild s r (Some (target r)) = Some (target r).
+Proof.
+  intros C W. unfold rebuild. rewrite W.
+  apply (publication_required same equal); auto.
+Qed.
+
 Theorem preserves s t : safe s -> step s t -> safe t.
 Proof.
   intros S E. pose proof S as [C [A [L _]]].
-  destruct E as [s r ack I |s r I|s r result H|s r _ H R|s r _ H R|
-                 s r _ H R|s r _ H R|s _|s|s|s|s|s value|s U|s].
+  destruct E as [s r ack I |s r I|s r result H|s r _ _ H R|s r made _ _ H R F|
+                 s r made _ _ H R Stable N|s r _ _ H R|s r _ _ H R|s _ _|s|s|s|s B|
+                 s value B|s mark B|s h H U|s h H M _|s].
   - eapply received; eauto.
   - apply stationary; [exact S|constructor|discriminate].
   - apply publish_safe; auto.
   - unfold classify in R. apply (current_iff same equal) in R.
     rewrite <- R. apply known_image; auto.
   - apply stationary; [exact S|exact H|discriminate].
-  - apply stationary; [exact S|constructor|]. intro T. specialize (L T r H). intuition congruence.
+  - apply stationary; [exact S|constructor|]. intros T _.
+    destruct (proj2 (L T) r H) as [Q|[_ W]]; [congruence|].
+    rewrite (Stable T), (faithful s r R W) in N. discriminate.
+  - apply stationary; [exact S|constructor|]. intro T.
+    pose proof (proj2 (L T) r H). intuition congruence.
   - apply stationary; [exact S|constructor|discriminate].
   - apply stationary; [exact S|constructor|discriminate].
   - apply stationary; [exact S|constructor|discriminate].
   - apply stationary; [exact S|constructor|discriminate].
   - apply stationary; [exact S|constructor|discriminate].
-  - apply empty_safe.
+  - apply lost_safe; auto.
   - apply external_safe; auto.
-  - apply stationary; [exact S|constructor|congruence].
+  - apply external_safe; auto.
+  - apply stationary; [exact S|constructor|]. intros T _.
+    unfold attached in A. rewrite H in A. now apply U, (proj2 (proj2 A T)).
+  - apply stationary; [exact S|constructor|]. intros T _.
+    unfold attached in A. rewrite H in A. pose proof (proj1 (proj2 A T)) as E.
+    unfold head in E. rewrite M in E. discriminate.
   - exact S.
 Qed.
 
@@ -927,7 +994,8 @@ Qed.
 
 Theorem running_has_line s h :
   reachable s -> owner s = Ready h ->
-  head s = Some h /\ (trusted s = true -> disk s = target h).
+  (history s <> [] -> head s = Some h) /\
+  (trusted s = true -> head s = Some h /\ disk s = target h).
 Proof.
   intros H E. destruct (invariant H) as [_ [A _]].
   unfold attached in A. now rewrite E in A.
@@ -940,10 +1008,10 @@ Theorem snapshot_lag s r :
    snd (target r) <> snd (disk s)).
 Proof.
   intros H T Head. destruct (invariant H) as [_ [_ [L _]]].
-  specialize (L T r Head). unfold classify in L.
-  rewrite (current_iff same equal) in L.
+  destruct (L T) as [_ Lag]. specialize (Lag r Head). unfold classify in Lag.
+  rewrite (current_iff same equal) in Lag.
   destruct (target r) as [n d], (disk s) as [k q].
-  rewrite (replay_iff same equal) in L. cbn. intuition congruence.
+  rewrite (replay_iff same equal) in Lag. cbn. intuition congruence.
 Qed.
 
 Theorem clean_cannot_diverge s :
@@ -959,9 +1027,10 @@ Theorem replay_repairs s r :
   history (publish pending r Installed) = history s.
 Proof.
   intros H T B Head N. destruct (invariant H) as [_ [_ [L _]]].
-  specialize (L T r Head). cbv zeta. split.
-  - apply Replay_tip; auto. destruct L; auto. unfold classify in *.
-    apply (current_iff same equal) in H0. congruence.
+  destruct (L T) as [I Lag]. cbv zeta. split.
+  - destruct (Lag r Head) as [C|[C W]].
+    + unfold classify in C. apply (current_iff same equal) in C. congruence.
+    + apply Replay_tip with (made:=Some (target r)); auto using faithful.
   - split; [apply Finish|split]; reflexivity.
 Qed.
 
@@ -986,7 +1055,7 @@ Proof. repeat split. Qed.
 Theorem cap_respected s r :
   issue s r -> serial r <= maximum.
 Proof.
-  intro I. destruct I as [| | |h r _ M _ W]; cbn; try lia.
+  intro I. destruct I as [| | |h r _ M _ _ _ W]; cbn; try lia.
   destruct W; cbn; lia.
 Qed.
 
@@ -1009,11 +1078,11 @@ Theorem recover_without_append s r :
 Proof.
   intros H T B Head. cbv zeta.
   destruct (invariant H) as [_ [_ [L _]]].
-  destruct (L T r Head) as [R|R].
+  destruct (L T) as [I Lag]. destruct (Lag r Head) as [R|[R W]].
   - left. pose proof R as M. unfold classify in M. apply (current_iff same equal) in M.
     rewrite M. apply Reuse_tip; auto.
   - right. exists (switch s (Publishing r)). split.
-    + apply Replay_tip; auto.
+    + apply Replay_tip with (made:=Some (target r)); auto using faithful.
     + exact (@Finish (switch s (Publishing r)) r Installed eq_refl).
 Qed.
 
@@ -1023,7 +1092,7 @@ Theorem ordinary_commit_serial s h row :
   serial row = S (serial h) /\ disk s = target h.
 Proof.
   intros H R I. pose proof (proj1 (running_has_line H R)) as A.
-  destruct I as [| | |g r O M V W]; try congruence.
+  destruct I as [| | |g r O M _ NE V W]; try congruence. specialize (A NE).
   assert (g = h) by congruence. subst g. destruct W; cbn; auto.
 Qed.
 
@@ -1057,7 +1126,7 @@ Proof.
   rewrite M in A.
   set (first := State [start] (n,before) (Ready start) true) in *.
   assert (W : issue first c).
-  { eapply Write with (h:=start); cbn; auto; try lia.
+  { eapply Write with (h:=start); cbn; auto; try discriminate; try lia.
     apply Rewrite; cbn; auto. }
   assert (U : reachable (receive first c Unknown)) by
     (eapply Take; [exact A|apply Store; exact W]).
@@ -1069,14 +1138,173 @@ Proof.
   { unfold classify. apply (replay_iff same equal (Some before) (S n) after n before). auto. }
   set (pending := switch boot (Publishing c)).
   assert (P1 : reachable pending) by
-    (eapply Take; [exact Re|apply Replay_tip; auto]).
+    (eapply Take; [exact Re|apply Replay_tip with (made:=Some (target c)); auto; apply faithful; auto]).
   assert (A1 : reachable (publish pending c After_rename)) by
     (eapply Take; [exact P1|apply Finish; reflexivity]).
   set (again := switch (publish pending c After_rename) Booting).
   assert (B2 : reachable again) by (eapply Take; [exact A1|apply Restart]).
   assert (reuse : classify again c = Reuse).
   { unfold classify. apply (current_iff same equal). reflexivity. }
-  exact (Take B2 (@Reuse_tip again c eq_refl eq_refl reuse)).
+  exact (Take B2 (@Reuse_tip again c eq_refl eq_refl eq_refl reuse)).
 Qed.
+(** The caller with an uncertain result cannot unblock the writer by
+    editing the snapshot or removing or damaging the log. A whole
+    stretch of execution that never reopens contains no new issue.
+    The history may disappear during that stretch, but cannot grow. *)
+Inductive before_boot (s : state) : state -> Prop :=
+| Now : before_boot s s
+| Next t u : before_boot s t -> step t u -> owner u <> Booting -> before_boot s u.
+
+Definition blocked s := owner s = Stopped Opening.Unwritable \/ owner s = Gone.
+
+Lemma blocked_no_issue s t : blocked s -> ~issue s t.
+Proof.
+  intros [S|S] I; destruct I; try congruence.
+  all: match goal with
+       | O : owner _ = Stopped ?reason |- _ =>
+         assert (reason = Opening.Unwritable) by congruence; subst; discriminate
+       end.
+Qed.
+
+Lemma remains_blocked s t :
+  blocked s -> step s t -> owner t <> Booting ->
+  blocked t /\ (history t = [] \/ history t = history s).
+Proof.
+  unfold blocked. intros B E. destruct E; cbn; try intuition congruence.
+  all: match goal with
+       | I : issue _ _ |- _ => exfalso; exact (blocked_no_issue B I)
+       | H : inspecting _ |- _ => destruct H as [|[h H]]; intuition congruence
+       end.
+Qed.
+
+Theorem blocked_until_boot s t :
+  blocked s -> before_boot s t ->
+  blocked t /\ (history t = [] \/ history t = history s) /\ (forall x, ~issue t x).
+Proof.
+  intros B Path.
+  assert (Keep : blocked t /\ (history t = [] \/ history t = history s)).
+  { induction Path as [|x y Path IH E No]; [auto|].
+    destruct (remains_blocked (proj1 IH) E No); intuition congruence. }
+  destruct Keep as [N H]. split; [exact N|]. split; [exact H|].
+  intros x. now apply blocked_no_issue.
+Qed.
+
+Theorem lost_receipt_needs_boot s r t :
+  before_boot (receive s r Unknown) t ->
+  (history t = [] \/ history t = r :: history s) /\ (forall x, ~issue t x).
+Proof.
+  intro H. assert (B : blocked (receive s r Unknown)) by (left; reflexivity).
+  exact (proj2 (blocked_until_boot B H)).
+Qed.
+
+Theorem lost_publication_needs_boot s r t result :
+  result <> Installed -> before_boot (publish s r result) t -> forall x, ~issue t x.
+Proof.
+  intros N H. assert (B : blocked (publish s r result)).
+  { destruct result; [congruence|left|left]; reflexivity. }
+  exact (proj2 (proj2 (blocked_until_boot B H))).
+Qed.
+
+Theorem cannot_rebuild_adoption s r made :
+  classify s r = Replay -> why r = Adopt ->
+  rebuild s r made = None.
+Proof.
+  unfold rebuild, rewrites, open_image, classify. intros C W. now rewrite W, C.
+Qed.
+
+Theorem old_basis_after_adoption s r :
+  owner s = Booting -> damage s = None -> head s = Some r -> why r = Adopt ->
+  classify s r = Replay ->
+  step s (switch s (Stopped Opening.Diverged)) /\
+  ~ step s (switch s (Publishing r)).
+Proof.
+  intros B Ok H A C. split.
+  - apply Failed_rebuild with (r:=r) (made:=Some (target r)); auto using cannot_rebuild_adoption.
+  - intro E. remember (switch s (Publishing r)) as t eqn:T.
+    assert (O : owner t = Publishing r) by (subst; reflexivity).
+    destruct E; cbn in O; try congruence.
+    + destruct (only_started_while_booting B H0) as [_ [N _]].
+      unfold head in H. rewrite N in H. discriminate.
+    + injection O as F. subst. pose proof (cannot_rebuild_adoption s r made C A). congruence.
+Qed.
+
+Theorem no_write_into_gap s h :
+  owner s = Ready h ->
+  step s (lose s) /\
+  step (lose s) (switch (lose s) (Stopped Opening.Diverged)) /\
+  (forall x, ~issue (lose s) x).
+Proof.
+  intro R. split.
+  - apply Lost_file. unfold between. congruence.
+  - split; [apply Detect_missing with (h:=h); auto|].
+    intros x I. destruct I; cbn in *; intuition congruence.
+Qed.
+
+Theorem adopt_after_loss s reason origin :
+  owner s = Stopped reason -> Opening.permitted reason = true -> at_start origin ->
+  step s (lose s) /\ owner (lose s) = Stopped reason /\
+  issue (lose s) (Line AdoptStart 0 None (disk s) origin).
+Proof.
+  intros O C B. split.
+  - apply Lost_file. unfold between. congruence.
+  - split; [exact O|]. apply (@StartOver (lose s) reason origin None O C eq_refl B).
+Qed.
+
+(** The rollback case is reachable even if both files are independently
+    well formed. The adopted revision can be exactly one greater. *)
+Theorem adoption_rollback origin n a b :
+  at_start origin -> 0 < maximum -> b <> a ->
+  let first := Line Started 0 None (n,a) origin in
+  let adopted := next first Adopt (S n,b) origin in
+  let boot := State [adopted; first] (n,a) Booting false in
+  reachable boot /\ classify boot adopted = Replay /\
+  reachable (switch boot (Stopped Opening.Diverged)) /\
+  ~step boot (switch boot (Publishing adopted)).
+Proof.
+  intros Origin M N first adopted boot.
+  set (init := State [] (n,a) Booting true).
+  set (live := State [first] (n,a) (Ready first) true).
+  assert (Start : issue init first) by (apply Begin; auto).
+  assert (Live : reachable live).
+  { replace live with (receive init first Synced).
+    - eapply Take; [apply Init|apply Store; exact Start].
+    - unfold receive. rewrite (proj2 (matches_iff same equal _ _) eq_refl). reflexivity. }
+  set (foreign := State [first] (S n,b) (Ready first) false).
+  assert (Foreign : reachable foreign).
+  { eapply Take; [exact Live|]. apply Outside_edit. intros x; discriminate. }
+  set (stop := switch foreign (Stopped Opening.Diverged)).
+  assert (Halt : reachable stop).
+  { eapply Take; [exact Foreign|]. apply (@Detect_edit foreign first); [reflexivity|].
+    cbn. congruence. }
+  assert (Ack : issue stop adopted).
+  { apply (@Accept stop Opening.Diverged first); auto. }
+  set (after := State [adopted;first] (S n,b) (Ready adopted) true).
+  assert (Adopted : reachable after).
+  { replace after with (receive stop adopted Synced).
+    - eapply Take; [exact Halt|apply Store; exact Ack].
+    - unfold receive. rewrite (proj2 (matches_iff same equal _ _) eq_refl). reflexivity. }
+  set (back := State [adopted;first] (n,a) (Ready adopted) false).
+  assert (Back : reachable back).
+  { eapply Take; [exact Adopted|]. apply Outside_edit. intros x; discriminate. }
+  assert (Boot : reachable boot) by (eapply Take; [exact Back|apply Restart]).
+  assert (C : classify boot adopted = Replay).
+  { unfold classify. apply (replay_iff same equal (Some a) (S n) b n a). auto. }
+  destruct (@old_basis_after_adoption boot adopted eq_refl eq_refl eq_refl eq_refl C) as [F I].
+  exact (conj Boot (conj C (conj (Take Boot F) I))).
+Qed.
+
+Theorem undecodable_cannot_continue s reason origin mark :
+  owner s = Stopped reason -> Opening.permitted reason = true -> at_start origin ->
+  step s (corrupt s (Some mark)) /\
+  issue (corrupt s (Some mark)) (Line AdoptStart 0 None (disk s) origin) /\
+  (forall r, issue (corrupt s (Some mark)) r -> why r = AdoptStart).
+Proof.
+  intros O C B. split.
+  - apply Change_tail. unfold between. congruence.
+  - split.
+    + exact (@StartOver (corrupt s (Some mark)) reason origin (Some mark) O C eq_refl B).
+    + intros r I. inversion I; cbn in *; congruence.
+Qed.
+
 End Runs.
 End Ledger.

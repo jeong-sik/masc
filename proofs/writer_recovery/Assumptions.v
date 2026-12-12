@@ -69,3 +69,12 @@ Print Assumptions Ledger.recover_without_append.
 Print Assumptions Ledger.ordinary_commit_serial.
 Print Assumptions Ledger.stable_cursor.
 Print Assumptions Ledger.lost_receipts.
+Print Assumptions Ledger.blocked_until_boot.
+Print Assumptions Ledger.lost_receipt_needs_boot.
+Print Assumptions Ledger.lost_publication_needs_boot.
+Print Assumptions Ledger.cannot_rebuild_adoption.
+Print Assumptions Ledger.old_basis_after_adoption.
+Print Assumptions Ledger.no_write_into_gap.
+Print Assumptions Ledger.adopt_after_loss.
+Print Assumptions Ledger.adoption_rollback.
+Print Assumptions Ledger.undecodable_cannot_continue.

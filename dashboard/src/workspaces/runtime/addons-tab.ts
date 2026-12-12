@@ -4,15 +4,16 @@
  * - 2-pane MasterDetail:
  *   Left = the rack: one module per declaration and per live worker, grouped by run
  *          (`addon-rack.ts`), or the list of retained records.
- *   Right = the picked module's facts, control, readings and action, then what belongs to
- *           the whole rack: open asks, package catalog/preview/attach, Machine streams, and
- *           Browser Lane clients & on-demand open tabs (HTTP 503 unattached state per #36).
+ *   Right = the selected module and its connections, readings and controls,
+ *           plus the rack's open asks, package catalog, preview and attach form.
  */
 
 import { html } from '../../lib/html'
 import {
   useEffect,
+  useEffectEvent,
   useId,
+  useMemo,
   useRef,
   useState,
   type SyntheticEvent,
@@ -21,7 +22,6 @@ import {
 import {
   apiGet,
   apiMutate,
-  apiRequest,
   authSession,
   canAccessAdmin,
   canAccessMemberWorkspace,
@@ -41,10 +41,12 @@ import {
   expectOptionalArrayField,
   expectOptionalRecordArrayField,
   expectWireRecord,
+  isJsonRecord,
 } from '../../lib/wire-decode'
 import { pushShellToast } from '../../shell/shell-state'
 import { EMPTY_BINDING_TEXT, decodePackagePreview, parseBindingText, type PackagePreview } from './addon-attach'
 import { decodeDeclarationReceipt, type DeclarationReceipt } from './addon-declaration'
+import { AddonBrowserPanel } from './addon-browser-panel'
 import { AddonDeclarationCard } from './addon-declaration-card'
 import { AddonSchedulesCard } from './addon-schedules-card'
 import {
@@ -59,7 +61,6 @@ import {
   CARRIED_PACKAGES,
   declarationFileNameOf,
   groupCatalogPackages,
-  isBrowserAddonSelection,
   isValidDeclarationFileName,
   scopeAsksForModule,
   suggestedInstallationId,
@@ -68,7 +69,7 @@ import {
   type DeclarationPackageRef,
 } from './addon-catalog'
 import { inputCandidatesOf } from './addon-inputs'
-import { configurationOf, rackOf, runMoveOf } from './addon-rack'
+import { configurationOf, isRunning, modulesOf, rackOf, runMoveOf } from './addon-rack'
 import { AddonModuleFacts, AddonRackView, shortIdentifier, type SubscriptionEditing } from './addon-rack-view'
 import {
   decodeSubscriptionConfig,
@@ -89,9 +90,6 @@ import { MachineSpectator, machineStreamSources, type MachineStreamSource } from
 import { PlayInvitesPanel } from './play-invites-panel'
 import { PlayRoomPanel } from './play-room-panel'
 import type {
-  BrowserClientRow,
-  BrowserClientsPayload,
-  BrowserTabRow,
   LaneAddonAskRow,
   LaneAddonAsksResponse,
   LaneAddonInstanceRow,
@@ -125,40 +123,6 @@ function decodePackageCatalogPayload(raw: unknown): PackageCatalogPayload {
     ...(rec as unknown as PackageCatalogPayload),
     entries: expectOptionalRecordArrayField<PackageCatalogPayload['entries'][number]>(rec, 'entries', ctx),
   }
-}
-
-function decodeBrowserClientsPayload(raw: unknown): BrowserClientsPayload {
-  const ctx = 'GET /api/v1/dashboard/browser-lane/clients'
-  const rec = expectWireRecord(raw, ctx)
-  return {
-    ...(rec as unknown as BrowserClientsPayload),
-    clients: expectOptionalRecordArrayField<BrowserClientRow>(rec, 'clients', ctx),
-    inventoryIssues: expectOptionalRecordArrayField<BrowserClientsPayload['inventoryIssues'][number]>(
-      rec,
-      'inventoryIssues',
-      ctx,
-    ),
-  }
-}
-
-function decodeBrowserTabsResponse(raw: unknown): readonly BrowserTabRow[] {
-  const ctx = 'POST /api/v1/dashboard/browser-lane/read'
-  const rec = expectWireRecord(raw, ctx)
-  if (rec.ok === false || rec.status === 'deferred') {
-    const detail = typeof rec.error === 'string' && rec.error.trim().length > 0
-      ? rec.error.trim()
-      : typeof rec.message === 'string' && rec.message.trim().length > 0
-        ? rec.message.trim()
-        : typeof rec.status === 'string' && rec.status.trim().length > 0
-          ? `요청 보류됨 (${rec.status.trim()})`
-          : '브라우저 탭 읽기가 완료되지 않았습니다.'
-    throw new Error(detail)
-  }
-  if ('data' in rec && rec.data !== undefined) {
-    const dataRec = expectWireRecord(rec.data, `${ctx} data`)
-    return expectOptionalRecordArrayField<BrowserTabRow>(dataRec, 'tabs', ctx)
-  }
-  return expectOptionalRecordArrayField<BrowserTabRow>(rec, 'tabs', ctx)
 }
 
 type PackageCatalogEntry = PackageCatalogPayload['entries'][number]
@@ -204,15 +168,9 @@ interface PackageCatalogPayload {
   )[]
 }
 
-type BrowserLaneState =
-  | { readonly kind: 'loading' }
-  | { readonly kind: 'unattached_503'; readonly reason: string }
-  | { readonly kind: 'failed'; readonly message: string }
-  | { readonly kind: 'ready'; readonly data: BrowserClientsPayload }
-
 /**
  * What the detail pane is of while nothing is picked: the cards of the whole rack (asks, catalog, Machine
- * streams, Browser Lane). It is never `null`, so a narrow container can always open that pane.
+ * streams). It is never `null`, so a narrow container can always open that pane.
  */
 const WHOLE_RACK_KEY = ''
 const DECLARATION_PATH = '/api/v1/lane-addons/declaration'
@@ -234,7 +192,6 @@ interface CreateDeclarationDraft {
 }
 
 export function AddonsTab(props: WorkspaceViewProps) {
-  const music = useMusicInstallation()
   const musicCap = musicCapability()
   const session = authSession.value
   const epoch = sessionEpoch.value
@@ -242,10 +199,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const [spectator, setSpectator] = useState<MachineStreamSource | null>(null)
   const spectatorPanel = useRef<HTMLElement>(null)
   const spectatorOpener = useRef<HTMLButtonElement | null>(null)
-  // D4: host-affecting mutations (attach, detach, ask-answer) are strictly Admin-only.
-  const canAdminAddons = canAccessAdmin(session)
-
-  const addonsObs = resourceCache.observe<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value
+  const [detailVisible, setDetailVisible] = useState(false)
+  // A retryable failure may leave the last view on screen. It authorizes no controls.
+  const addonsObs = resourceCache.observeKeepingLastValue<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value
+  const rackError = addonsObs.kind === 'value' ? addonsObs.refreshError : undefined
+  const canAdminAddons = canAccessAdmin(session) && !rackError
   const asksObs = resourceCache.observe<LaneAddonAsksResponse>('runtime:lane-addons-asks').value
   const subscriptionsObs = resourceCache.observe<SubscriptionConfig>(SUBSCRIPTIONS_CACHE_KEY).value
   // A click picks a module in the rack, or a record in the past list.
@@ -320,11 +278,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const [askAnswersByKey, setAskAnswersByKey] = useState<Readonly<Record<string, string>>>({})
   const [banner, setBanner] = useState<{ kind: 'err'; text: string } | null>(null)
 
-  const [browserState, setBrowserState] = useState<BrowserLaneState>({ kind: 'loading' })
-  const [tabsByClient, setTabsByClient] = useState<Readonly<Record<string, readonly BrowserTabRow[]>>>({})
-  const [readingClient, setReadingClient] = useState<string | null>(null)
   const mountedRef = useRef(true)
-  const browserAbortRef = useRef<AbortController | null>(null)
   const catalogAbortRef = useRef<AbortController | null>(null)
   const previewAbortRef = useRef<AbortController | null>(null)
 
@@ -340,7 +294,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     if (!hasAddonMemberAccess()) return Promise.resolve()
     const startEpoch = currentSessionEpoch()
     return Promise.all([
-      refreshMusicInstallation(startEpoch, reason),
+      reason === 'manual' && selectedLiveMusicStudio ? refreshMusicInstallation(startEpoch, reason) : Promise.resolve(),
       readLaneAddons(reason),
       resourceCache.fetch<LaneAddonAsksResponse>(
         'runtime:lane-addons-asks',
@@ -367,36 +321,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
     ]).then(() => {
       if (mountedRef.current && isEpochCurrent(startEpoch)) markViewSynced()
     })
-  }
-
-  const loadBrowserLane = async () => {
-    if (!hasAddonMemberAccess()) return
-    browserAbortRef.current?.abort()
-    const ctrl = new AbortController()
-    browserAbortRef.current = ctrl
-    const startEpoch = currentSessionEpoch()
-    setBrowserState({ kind: 'loading' })
-    const res = await apiRequest<BrowserClientsPayload>({
-      method: 'GET',
-      path: '/api/v1/dashboard/browser-lane/clients',
-      envelope: 'ok_data',
-      decode: decodeBrowserClientsPayload,
-      signal: ctrl.signal,
-    })
-    if (!mountedRef.current || !isEpochCurrent(startEpoch) || ctrl.signal.aborted) return
-    if (!res.ok) {
-      if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
-      if (res.error.status === 503) {
-        setBrowserState({
-          kind: 'unattached_503',
-          reason: res.error.message || '브라우저 레인 Add-on 이 아직 연결되지 않았습니다.',
-        })
-      } else {
-        setBrowserState({ kind: 'failed', message: res.error.message })
-      }
-      return
-    }
-    setBrowserState({ kind: 'ready', data: res.value })
   }
 
   const loadCatalog = async () => {
@@ -430,13 +354,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
     spectatorOpener.current = null
     setCatalog(null)
     setPreview(null)
-    setTabsByClient({})
     setAskAnswersByKey({})
     setBanner(null)
-    setReadingClient(null)
-    setBrowserState({ kind: 'loading' })
     if (!canUseAddons) {
-      browserAbortRef.current?.abort()
       catalogAbortRef.current?.abort()
       previewAbortRef.current?.abort()
       return () => {
@@ -444,7 +364,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
       }
     }
     void loadAddons('mount')
-    void loadBrowserLane()
 
     const watchedTopics = new Set([
       'lanes',
@@ -452,7 +371,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
       'lane_addon_asks',
       'lane_addon_asks_changed',
       'lane_addon_exports_changed',
-      'dataset_invalidation',
     ])
     let timer: ReturnType<typeof setTimeout> | null = null
     const scheduleRefresh = () => {
@@ -461,11 +379,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
         timer = null
         if (!mountedRef.current || !isEpochCurrent(epoch)) return
         void loadAddons('sse')
-        void loadBrowserLane()
       }, 350)
     }
     const unsubFrames = subscribeObserverFrames((frame) => {
-      if (extractObserverTopics(frame).some((topic) => watchedTopics.has(topic))) {
+      if (extractObserverTopics(frame).some((topic) => watchedTopics.has(topic)) && needsRackRead(frame.data)) {
         scheduleRefresh()
       }
     })
@@ -475,7 +392,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
       // The stream was away: the server may have restarted, so the subscriptions are read again however lately
       // they were read.
       void loadAddons('sse', 'manual')
-      void loadBrowserLane()
     }
     const unsubReconnect = subscribeObserverReconnect(recover)
     const unsubResync = subscribeObserverResync(recover)
@@ -486,7 +402,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
       unsubFrames()
       unsubReconnect()
       unsubResync()
-      browserAbortRef.current?.abort()
       catalogAbortRef.current?.abort()
       previewAbortRef.current?.abort()
     }
@@ -498,10 +413,15 @@ export function AddonsTab(props: WorkspaceViewProps) {
       : []
   const past = instances.filter((i) => i.runtime_presence !== 'live')
   const configuration = addonsObs.kind === 'value' ? addonsObs.data.configuration ?? null : null
-  const rack = addonsObs.kind === 'value'
-    ? rackOf({ ...addonsObs.data, configuration, instances }, asksObs.kind === 'value' ? asksObs.data.asks ?? [] : [])
-    : null
-  const modules = rack === null ? [] : [...rack.shared.flatMap((group) => group.modules), ...rack.solo, ...rack.unplaced]
+  const payload = addonsObs.kind === 'value' ? addonsObs.data : null
+  const asks = asksObs.kind === 'value' ? asksObs.data.asks : undefined
+  const rack = useMemo(() => payload === null ? null : rackOf({
+    ...payload,
+    configuration: payload.configuration ?? null,
+    instances: Array.isArray(payload.instances) ? payload.instances : [],
+    rows: payload.rows ?? [],
+  }, asks ?? []), [payload, asks])
+  const modules = rack === null ? [] : modulesOf(rack)
   // null: not read (this session is not the operator's, or the read is out or failed). Not the same as none.
   const subscriptions = rack !== null && subscriptionsObs.kind === 'value' ? linkSubscriptions(rack, subscriptionsObs.data) : null
   // A save replaces the whole configuration and names the revision this render read. The configuration is read
@@ -579,10 +499,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
     : selectedModule?.instance ?? null
   const selectedAttached = selectedInstance?.runtime_presence === 'live'
   const selectedSchema = selectedAttached ? actionSchemaOf(selectedInstance?.action_schema) : null
-  const selectedLiveMusicStudio = selectedInstance !== null
+  const selectedLiveMusicStudio = !rackError && detailVisible && selectedInstance !== null
     && selectedInstance.addon_id === 'music-studio'
     && selectedInstance.runtime_presence === 'live'
     && (selectedInstance.phase?.kind === 'attached' || selectedInstance.phase?.kind === 'observing')
+  const music = useMusicInstallation(true, selectedLiveMusicStudio)
   const selectedActiveMusicLane = selectedLiveMusicStudio
     && selectedInstance !== null
     && music === 'active'
@@ -667,7 +588,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
     pushShellToast(`Add-on 연결됨 (${manifestPath}).`, 'success')
     setPreview((current) => current === target ? null : current)
     void loadAddons('manual')
-    void loadBrowserLane()
   }
 
   const requestDetach = (instance: LaneAddonInstanceRow) => {
@@ -780,42 +700,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
     setBanner(null)
     pushShellToast(`Add-on 질문 ${ask.ask_id} 응답이 기록되었습니다.`, 'success')
     void loadAddons('manual')
-  }
-
-  const handleReadOpenTabs = async (client: BrowserClientRow) => {
-    if (!hasAddonMemberAccess()) return
-    const startEpoch = currentSessionEpoch()
-    setReadingClient(client.clientId)
-    const res = await apiMutate<readonly BrowserTabRow[]>('POST', '/api/v1/dashboard/browser-lane/read', {
-      lane: 'live',
-      clientId: client.clientId,
-    }, { decode: decodeBrowserTabsResponse })
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    setReadingClient((cur) => (cur === client.clientId ? null : cur))
-    if (!res.ok) {
-      setBanner({ kind: 'err', text: `탭 읽기 실패 (${client.clientId}): ${res.error.message}` })
-      return
-    }
-    const tabs = res.value
-    setTabsByClient((prev) => ({ ...prev, [client.clientId]: tabs }))
-    props.onInspect({
-      title: `Browser Tabs · ${client.clientId}`,
-      subtitle: `${tabs.length}개 열린 탭`,
-      kind: 'browser_tabs',
-      data: tabs,
-      render: () => html`
-        <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
-          ${tabs.length === 0
-            ? html`<div className="dtable-absent">열린 탭 없음</div>`
-            : tabs.map((t) => html`
-                <div key=${t.id} className="wka-card" style=${{ fontSize: 'var(--fs-12)' }}>
-                  <div style=${{ fontWeight: 600 }}>${t.active ? '● ' : ''}${t.title || '(제목 없음)'}</div>
-                  <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--info-fg)', wordBreak: 'break-all' }}>${t.url}</div>
-                </div>
-              `)}
-        </div>
-      `,
-    })
   }
 
   // A catalog or preview still on its way must not reopen what was closed.
@@ -950,14 +834,28 @@ export function AddonsTab(props: WorkspaceViewProps) {
     }
   }
 
-  const selectedSource = machineStreamSources.find((source) => source.addonId === selectedInstance?.addon_id)
+  const selectedSource = selectedAttached && !rackError ? machineStreamSources.find((source) => source.addonId === selectedInstance.addon_id) : undefined
   const hasSelection = selectedModule !== null || selectedInstance !== null
-  const showMachineStreamCard = !hasSelection || selectedSource !== undefined || spectator !== null
+  const showMachineStreamCard = (addonsObs.kind === 'value' && !showPast && !hasSelection) || selectedSource !== undefined || spectator !== null
   const scopedMachineSources = visibleMachineStreamSources(hasSelection, machineStreamSources, selectedSource, spectator)
-  const showBrowserLaneCard = !hasSelection || isBrowserAddonSelection(selectedModule, selectedInstance)
+  const browser = selectedModule !== null && isRunning(selectedModule) && selectedModule.enabled !== false
+    ? selectedModule.browser : null
+  // A commit for a known, running non-browser worker changes its readings.
+  // While viewing a browser, keep the shared cache invalidated, and read those
+  // rows when selected. New workers, lifecycle changes and asks still refresh.
+  const needsRackRead = useEffectEvent((data: unknown) => {
+    if (rackError || browser === null || !isJsonRecord(data) || data.type !== 'workspace_dataset_changed'
+      || data.dataset !== 'lane_addons' || typeof data.instance_id !== 'string') return true
+    const changed = modules.find((item) => item.instance?.instance_id === data.instance_id)
+    return changed === undefined || !isRunning(changed) || changed.browser !== null
+  })
+  useEffect(() => {
+    const cached = resourceCache.peek<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY)
+    if (canUseAddons && cached?.kind === 'value' && cached.stale) void readLaneAddons('sse')
+  }, [canUseAddons, selectedModule?.id, showPast])
+
   const readyPackageGroups = groupCatalogPackages(readyPackages)
-  const allAsks = asksObs.kind === 'value' ? asksObs.data.asks ?? [] : []
-  const scopedAsks = scopeAsksForModule(allAsks, selectedModule?.installationId ?? null)
+  const scopedAsks = scopeAsksForModule(asks ?? [], selectedModule?.installationId ?? null)
 
   const renderReadyPackageRow = (entry: CatalogPackage) => html`
     <div key=${entry.manifest_path} style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)' }}>
@@ -1005,11 +903,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
     spectatorOpener.current = null
   }
 
+  const workerName = browser?.connections?.length === 1 ? browser.connections[0]?.space?.name : undefined
   const masterPane = html`
     <div style=${{ padding: 'var(--sp-3)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', minWidth: 0 }}>
-      <div className="wka-h">
+      <div className="wka-h" style=${{ flexWrap: 'wrap' }}>
         <h3>Add-on 랙 · 모듈 ${modules.length}</h3>
-        <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
+        <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
           ${canAdminAddons && html`
             <button
               type="button"
@@ -1113,6 +1012,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const previewCatalogEntry = preview !== null && catalog !== null
     ? catalogPackages(catalog).find((entry) => entry.manifest_path === preview.manifest_path) ?? null
     : null
+  const moduleFacts = selectedModule !== null && rack !== null && html`
+    <${AddonModuleFacts} module=${selectedModule} rack=${rack} subscriptions=${subscriptions} subscriptionEditing=${subscriptionEditing}
+      pendingRun=${selectedDeclaredRun !== null && selectedDeclaredRun !== selectedModule.runId ? selectedDeclaredRun : null} />
+  `
 
   const detailPane = html`
     <div style=${{ padding: 'var(--sp-3)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', minWidth: 0 }}>
@@ -1452,10 +1355,19 @@ export function AddonsTab(props: WorkspaceViewProps) {
         </div>
       `}
 
-      ${selectedModule !== null && rack !== null && html`
-        <${AddonModuleFacts} module=${selectedModule} rack=${rack} subscriptions=${subscriptions} subscriptionEditing=${subscriptionEditing}
-          pendingRun=${selectedDeclaredRun !== null && selectedDeclaredRun !== selectedModule.runId ? selectedDeclaredRun : null} />
-      `}
+      ${browser !== null && selectedModule !== null && (browser.shared
+        ? html`<${AddonBrowserPanel} key=${epoch} worker=${browser} modules=${modules} epoch=${epoch}
+            visible=${detailVisible} rackUnavailable=${rackError !== undefined}
+            onRead=${() => setSelectedModuleId(selectedModule.id)}
+            onInspect=${props.onInspect} onCatalog=${() => void loadCatalog()} />`
+        : html`<div role="status">브라우저 탭은 공유 워커에서만 확인할 수 있습니다.</div>`)}
+
+      ${browser !== null && selectedModule?.reasons.length === 0
+        ? html`<details className="wka-card addon-browser-history" key=${browser.instanceId}>
+            <summary>워커 상세 · ${selectedModule.title}</summary>
+            ${moduleFacts}
+          </details>`
+        : moduleFacts}
 
       ${selectedModule !== null && rack !== null && selectedModule.sourcePath !== null && selectedModule.enabled !== null && canAdminAddons && html`
         <${AddonDeclarationCard}
@@ -1487,7 +1399,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
         />
       `}
 
-      ${selectedModule !== null && selectedModule.installationId !== null && html`
+      ${!rackError && selectedModule !== null && selectedModule.installationId !== null && html`
         <${AddonSchedulesCard}
           key=${`schedules:${epoch}:${selectedModule.installationId}`}
           installationId=${selectedModule.installationId}
@@ -1495,10 +1407,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
         />
       `}
 
-      ${selectedInstance && html`
+      ${!rackError && selectedInstance && html`
         <div className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', background: 'var(--bg-2)' }}>
           <div className="wka-h" style=${{ flexWrap: 'wrap' }}>
-            <h3>${selectedInstance.title} 제어</h3>
+            <h3>${workerName ? `${workerName} 워커 제어` : `${selectedInstance.title} 제어`}</h3>
             <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
               ${musicStudioAddress !== undefined && html`
                 <button type="button" className="btn-primary" onClick=${() => props.onNavigate(musicStudioPath(musicStudioAddress))}>Music Studio 열기</button>
@@ -1517,7 +1429,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
               ${musicDiagnostic}
             </p>
           `}
-          ${detachConfirm !== null && detachConfirm.instanceId === selectedInstance.instance_id && html`
+          ${canAdminAddons && detachConfirm !== null && detachConfirm.instanceId === selectedInstance.instance_id && html`
             <div role="alertdialog" aria-label="Detach 확인" data-testid="addon-detach-confirm" className="wka-card"
               style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: 'var(--err-fg)' }}>
               <div style=${{ color: 'var(--err-fg)', overflowWrap: 'anywhere' }}>${detachConfirmText(detachConfirm)}</div>
@@ -1527,7 +1439,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
               </div>
             </div>
           `}
-          <${LaneAddonReadings} instance=${selectedInstance} rows=${rows} />
+          ${(browser === null || selectedInstance.package?.presentation?.description || selectedInstance.package?.presentation?.readings?.length)
+            ? html`<${LaneAddonReadings} instance=${selectedInstance} rows=${rows} />` : null}
           ${selectedSchema
             ? html`<${LaneAddonActionForm}
                 key=${`${epoch}:${selectedInstance.instance_id}:${selectedInstance.incarnation}`}
@@ -1535,7 +1448,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 onSubmit=${(action: Record<string, unknown>) => void handleInvokeAction(selectedInstance, action)}
                 onInvalid=${(message: string) => setBanner({ kind: 'err', text: `액션 입력 오류: ${message}` })}
               />`
-            : html`<div className="dtable-absent">${selectedAttached ? '이 instance 는 action 을 광고하지 않습니다.' : '지난 기록에는 action 을 보낼 수 없습니다.'}</div>`}
+            : browser === null && html`<div className="dtable-absent">${selectedAttached ? '이 instance 는 action 을 광고하지 않습니다.' : '지난 기록에는 action 을 보낼 수 없습니다.'}</div>`}
 
           ${(selectedInstance.host_requests?.waiting?.length ?? 0) > 0 && html`
             <div style=${{ borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-2)' }}>
@@ -1644,101 +1557,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
         </section>
       `}
 
-      ${showBrowserLaneCard && html`
-        <div style=${{ display: 'contents' }} data-testid="browser-lane-section">
-        <div className="wka-h">
-          <h3>Browser Lane 클라이언트 & 온디맨드 탭</h3>
-          <${RefreshButton} onRefresh=${() => loadBrowserLane()} />
-        </div>
-
-        ${browserState.kind === 'loading' && html`<div className="dtable-absent">Browser Lane 상태 확인 중…</div>`}
-
-        ${browserState.kind === 'unattached_503' && html`
-          <div
-            className="wka-card"
-            data-testid="browser-lane-503"
-            role="status"
-            style=${{ borderColor: 'var(--warn-border)', background: 'var(--warn-soft)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}
-          >
-            <div style=${{ fontWeight: 600, color: 'var(--warn-fg)' }}>
-              ⚠ Browser Lane 미연결 (HTTP 503)
-            </div>
-            <div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
-              ${browserState.reason}
-            </div>
-            <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
-              <button type="button" className="btn-ghost" onClick=${() => void loadCatalog()}>왼쪽 카탈로그에서 Add-on Attach</button>
-              <${RefreshButton} label="다시 확인" onRefresh=${() => loadBrowserLane()} />
-            </div>
-          </div>
-        `}
-
-        ${browserState.kind === 'failed' && html`
-          <div className="ap-error" role="alert">Browser Lane 조회 실패: ${browserState.message}</div>
-        `}
-
-        ${browserState.kind === 'ready' && (() => {
-          const browserClients = browserState.data.clients
-          const inventoryIssues = browserState.data.inventoryIssues
-          return html`
-          <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
-            <div className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-              클라이언트 ${browserClients.length}개 · 인벤토리 ${browserState.data.inventoryComplete ? '완전' : '불완전'}
-            </div>
-
-            ${inventoryIssues.length > 0 && html`
-              <div className="ap-error sev-warn" role="alert">
-                ${inventoryIssues.map((iss, i) => html`
-                  <div key=${i} className="mono" style=${{ fontSize: 'var(--fs-11)' }}>
-                    [${iss.kind}] ${iss.message ?? iss.instanceId ?? ''}
-                  </div>
-                `)}
-              </div>
-            `}
-
-            ${browserClients.length === 0
-              ? html`<div className="dtable-absent">연결된 브라우저 클라이언트가 없습니다.</div>`
-              : browserClients.map((client) => {
-                  const tabs = tabsByClient[client.clientId]
-                  return html`
-                    <article key=${client.clientId} className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', background: 'var(--bg-2)' }}>
-                      <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-                        <div>
-                          <div style=${{ fontWeight: 600, fontSize: 'var(--fs-13)' }}>${client.browser} (${client.version})</div>
-                          <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-                            ${client.clientId} · ${client.transport} ${client.space ? `· space:${client.space.name}` : ''}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          className="btn-primary"
-                          style=${{ minWidth: '116px' }}
-                          disabled=${readingClient === client.clientId}
-                          onClick=${() => void handleReadOpenTabs(client)}
-                        >
-                          ${readingClient === client.clientId ? '읽는 중…' : 'Open Tabs 읽기'}
-                        </button>
-                      </div>
-                      ${tabs && html`
-                        <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-1)' }}>
-                          ${tabs.length === 0
-                            ? html`<span className="dtable-absent" style=${{ fontSize: 'var(--fs-11)' }}>열린 탭 없음</span>`
-                            : tabs.slice(0, 8).map((t) => html`
-                                <div key=${t.id} style=${{ fontSize: 'var(--fs-11)', display: 'flex', gap: 'var(--sp-1)', minWidth: 0 }}>
-                                  <span style=${{ color: t.active ? 'var(--ok-fg)' : 'var(--fg-3)' }}>${t.active ? '●' : '○'}</span>
-                                  <span style=${{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>${t.title || t.url}</span>
-                                </div>
-                              `)}
-                        </div>
-                      `}
-                    </article>
-                  `
-                })}
-          </div>
-        `
-        })()}
-        </div>
-      `}
     </div>
   `
 
@@ -1751,6 +1569,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
         </div>
       </header>
 
+      ${rackError && html`
+        <div role="alert" className="ap-error wka-h">
+          <span>랙을 갱신하지 못해 이전 정보를 표시합니다. ${rackError.message}</span>
+          <${RefreshButton} label="랙 다시 읽기" onRefresh=${() => loadAddons('manual')} />
+        </div>
+      `}
       ${banner && html`
         <div
           role="alert"
@@ -1772,10 +1596,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
               <${MasterDetail}
                 splitId="runtime-addons-rack"
                 masterLabel="Add-on 랙"
-                detailLabel="고른 모듈과 랙 전체"
+                detailLabel="Add-on 상세"
                 defaultMasterWidth=${560}
                 maxMasterWidth=${1100}
                 selectionKey=${selectedModule?.id ?? selectedInstance?.instance_id ?? WHOLE_RACK_KEY}
+                onDetailVisibilityChange=${setDetailVisible}
                 linkedKey=${props.entityId ?? null}
                 master=${masterPane}
                 detail=${detailPane}

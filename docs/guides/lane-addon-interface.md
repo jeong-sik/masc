@@ -50,7 +50,7 @@ it has none. Each entry is a link to that installation's address:
 id), not the worker `instance_id`, so the address survives a restart that
 re-creates the worker. The Add-ons tab resolves the address through
 `configuration.declarations[]`: an attached instance is selected on the
-`붙어 있음` list and a retained one opens the `지난 기록` list for it, following
+`랙` list and a retained one opens the `지난 기록` list for it, following
 the instance between the two lists as the cached reading changes. After a detach
 the declaration keeps `instance_id: null`; the address then reaches the worker's
 retained record through its `addon_id`, and a re-attach selects the new worker.
@@ -65,6 +65,22 @@ at `#/lanes/addons/<installation_id>/studio`. The Music API answers operators
 only, so this address needs the admin role. The Add-ons tab's
 `Music Studio 열기` button and the attachment `Music에서 열기` buttons build it
 from the installation that holds the lane.
+
+### Browser workers and task spaces
+
+The top bar lists declarations. The rack also shows workers running without a
+declaration of their own. Opening another named browser Space can add a worker
+to the same run. Select the Space by name and number in the rack. The worker
+details show its instance ID. A running worker may have no commands in flight.
+The observation time tells you when the worker reported its state. The command
+history gives the last result per actor and has no per-command timestamps.
+
+**Open Tabs 읽기** requests the selected shared connection's tabs. The server
+also reads the active page when one exists. **탭 상세 보기** shows the titles and
+URLs from that read. **연결 새로고침** checks connections without rereading tabs.
+The dashboard matches the worker's current observation to the shared inventory
+by connection ID and Space ID. A temporary read failure leaves the previous
+result visible with a warning. A confirmed disconnect clears it.
 
 ## Input and reading contracts
 

@@ -131,9 +131,9 @@ function retainMusicLifecycle(): () => void {
   }
 }
 
-export function useMusicInstallation(observeLifecycle = false): Installation {
+export function useMusicInstallation(observeLifecycle = false, enabled = true): Installation {
   const epoch = sessionEpoch.value
-  const local = canAccessAdmin(authSession.value) && isLocalMusicOrigin()
+  const local = enabled && canAccessAdmin(authSession.value) && isLocalMusicOrigin()
   useEffect(() => {
     if (!local) return
     void refreshMusicInstallation(epoch, 'mount')

@@ -10,7 +10,7 @@ import { readLaneAddonCategory } from '../../shell/lane-addon-menu'
 import { useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { formatTimeHms } from '../../lib/format-time'
 import { DECLARATION_STATE_LABEL } from './addon-configuration'
-import { effectsOf, modulesOf, type Rack, type RackCable, type RackContribution, type RackEffect, type RackLamp, type RackModule, type RackRecordKind, type RackSourceKind, type RackTrigger, type RackVisibility, type RackWiring } from './addon-rack'
+import { effectsOf, isRunning, modulesOf, type Rack, type RackCable, type RackContribution, type RackEffect, type RackLamp, type RackModule, type RackRecordKind, type RackSourceKind, type RackTrigger, type RackVisibility, type RackWiring } from './addon-rack'
 import {
   reachesKeeper, subscribedKeepers, subscriptionState, type LaneSubscription, type SubscriptionLink, type SubscriptionState,
 } from './addon-subscriptions'
@@ -208,26 +208,53 @@ function readableWiring(module: RackModule): RackWiring | null {
   return module.wiring !== null && module.wiring.ok ? module.wiring.value : null
 }
 
-function ModulePanel(props: { readonly module: RackModule; readonly selected: boolean; readonly onSelect: (id: string) => void }) {
+function browserSpace(module: RackModule) {
+  const connections = module.browser?.connections
+  return connections?.length === 1 ? connections[0]?.space ?? null : null
+}
+
+/** UUIDv7 prefixes are timestamps. Keep the exact worker id visible when
+ * neither a declaration nor a unique Space distinguishes a separate worker. */
+function browserCaption(module: RackModule, modules: readonly RackModule[]): string {
+  const space = browserSpace(module)
+  const connections = module.browser?.connections
+  const identity = module.declared ? `선언 ${module.id}`
+    : space === null || modules.some((other) => other.id !== module.id && browserSpace(other)?.id === space.id)
+      ? `별도 워커 ${module.id}` : '별도 워커'
+  const detail = space !== null ? `공간 #${space.id}`
+    : !module.live ? '보관됨'
+      : connections == null ? '연결 미확인'
+        : connections.length === 0 ? '연결 없음' : `연결 ${connections.length}개`
+  return `${identity} · ${detail}`
+}
+
+function ModulePanel(props: { readonly module: RackModule; readonly modules: readonly RackModule[]; readonly selected: boolean; readonly onSelect: (id: string) => void }) {
   const { module } = props
   const wiring = readableWiring(module)
+  const browser = module.browser
+  const space = browserSpace(module)
   return html`
     <button type="button" className="rack-module" data-module-id=${module.id} data-instance-id=${module.instance?.instance_id}
-      data-lamp=${module.lamp} aria-pressed=${props.selected} data-opens-detail onClick=${() => props.onSelect(module.id)}>
+      data-browser=${browser !== null} data-lamp=${module.lamp} aria-pressed=${props.selected} data-opens-detail onClick=${() => props.onSelect(module.id)}>
       <span className="rack-module-top">
         <span className="rack-lamp" aria-hidden="true"></span>
         <span>${LAMP_LABEL[module.lamp]}</span>
         ${module.openAsks > 0 && html`<span className="rack-module-ask">질문 ${module.openAsks}</span>`}
       </span>
       <span className="rack-module-title">
-        <${LaneAddonCategoryTitled} category=${readLaneAddonCategory(module.uiCategory)} says=${true}>${module.title}<//>
+        <${LaneAddonCategoryTitled} category=${readLaneAddonCategory(module.uiCategory)} says=${true}>${space?.name ?? module.title}<//>
       </span>
-      ${module.title !== module.id && html`<span className="rack-module-id mono">${module.id}</span>`}
-      <span className="rack-module-jacks">
+      ${browser !== null && html`
+        <span className="rack-module-id" title=${module.id}>
+          ${browserCaption(module, props.modules)}
+        </span>
+      `}
+      ${browser === null && module.title !== module.id && html`<span className="rack-module-id mono">${module.id}</span>`}
+      ${browser === null && html`<span className="rack-module-jacks">
         ${wiring !== null
           ? `받음 ${wiring.inputs.length + wiring.records.length} · 냄 ${wiring.outputs.length} · 도구 ${wiring.exportedTools.length}`
           : module.wiring === null ? '연결 모름' : '연결 읽기 실패'}
-      </span>
+      </span>`}
     </button>
   `
 }
@@ -322,20 +349,28 @@ function SubscribeForm(props: {
 
 export function AddonRackView(props: AddonRackViewProps) {
   const { rack, configuration } = props
-  const section = (label: string, name: string | null, modules: readonly RackModule[]) => html`
-    <section key=${name ?? label} className="rack-group" data-run-id=${name ?? undefined} aria-label=${name === null ? label : `${label} ${name}`}>
-      <header className="rack-group-h">
-        <span>${label}</span>
-        ${name !== null && html`<span className="mono">${name}</span>`}
-      </header>
-      <div className="rack-row">
-        ${modules.map((module) => html`
-          <${ModulePanel} key=${module.id} module=${module} selected=${module.id === props.selectedModuleId} onSelect=${props.onSelect} />
-        `)}
-      </div>
-    </section>
-  `
   const modules = modulesOf(rack)
+  const section = (label: string, name: string | null, members: readonly RackModule[]) => {
+    const browsers = name !== null && members.every((module) => module.browser !== null)
+    const heading = browsers ? '브라우저' : label
+    return html`
+      <section key=${name ?? label} className="rack-group" data-run-id=${name ?? undefined} data-browsers=${browsers} aria-label=${name === null ? heading : `${heading} ${name}`}>
+        <header className="rack-group-h">
+          <span>${heading}</span>
+          ${name !== null && html`<span className="mono">${name}</span>`}
+          ${browsers && html`<span>선언 ${members.filter((module) => module.declared).length}개 · 실행 중인 워커 ${members.filter(isRunning).length}개</span>`}
+        </header>
+        ${browsers && members.some((item) => !item.declared) && html`
+          <p className="rack-browser-hint">작업 공간을 열면 같은 Add-on에 별도 워커가 추가될 수 있습니다.</p>
+        `}
+        <div className="rack-row">
+          ${members.map((module) => html`
+            <${ModulePanel} key=${module.id} module=${module} modules=${modules} selected=${module.id === props.selectedModuleId} onSelect=${props.onSelect} />
+          `)}
+        </div>
+      </section>
+    `
+  }
   const moduleCount = modules.length
   const links = props.subscriptions ?? []
   const keepers = subscribedKeepers(links)
@@ -365,7 +400,7 @@ export function AddonRackView(props: AddonRackViewProps) {
         <div className="ap-error" role="status">선언 폴더를 다 읽지 못했습니다. 랙에 빠진 모듈이 있습니다.</div>
       `}
       ${rack.shared.map((group) => section('묶음', group.runId, group.modules))}
-      ${rack.solo.length > 0 && section('혼자 도는 모듈', null, rack.solo)}
+      ${rack.solo.length > 0 && section('단독 모듈', null, rack.solo)}
       ${rack.unplaced.length > 0 && section('지금 선언으로 붙은 기록이 없는 모듈', null, rack.unplaced)}
       ${keepers.length > 0 && html`
         <section className="rack-group rack-keepers" aria-label="Keeper 구독" data-testid="addon-rack-keepers">
@@ -485,7 +520,7 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
         <dd title=${module.sourcePath ?? undefined}>
           ${module.sourcePath === null
             ? module.installationId === null
-              ? '없음 · 직접 붙인 worker'
+              ? '없음 · 별도 워커'
               : html`목록에 없음 · <span className="mono">${module.installationId}</span> 로 붙은 worker`
             : html`<span className="mono">${fileName(module.sourcePath)}</span>${module.application !== null && ` · ${DECLARATION_STATE_LABEL[module.application]}`}${module.enabled === false && ' · enabled = false'}`}
         </dd>
@@ -493,7 +528,7 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
         <dd>
           ${module.runId === null
             ? '모름'
-            : html`<span className="mono">${module.runId}</span>${peers.length > 0 && html` · 같이 있는 모듈 ${peers.map((peer) => peer.id).join(', ')}`}`}
+            : html`<span className="mono">${module.runId}</span>${peers.length > 0 && html` · 같이 있는 모듈 ${peers.map((peer) => browserSpace(peer)?.name ?? peer.id).join(', ')}`}`}
           ${pendingRun !== null && html`
             <div className="rack-reason" data-testid="addon-module-pending-run">
               선언 파일은 묶음 <span className="mono">${pendingRun}</span> 를 가리킴${module.runId !== null && ` · ${PENDING_RUN_REASON[module.application ?? 'unknown']}`}${module.runId !== null && subscriptionEditing !== null && ' · 그 묶음에서 뜬 뒤에 구독을 더하거나 옮길 수 있음'}
@@ -503,8 +538,8 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
         ${worker !== null && html`
           <dt>worker</dt>
           <dd title=${`${worker.instance_id} · ${worker.phase.kind} · seq ${worker.observation_seq}`}>
-            <span className="mono">${shortIdentifier(worker.instance_id)}</span>
-            ${` · ${module.live ? '실행 중' : '보관됨'} · 관측 ${worker.rows_count}건`}
+            <span className="mono">${module.browser ? worker.instance_id : shortIdentifier(worker.instance_id)}</span>
+            ${` · ${!module.live ? '보관됨' : isRunning(module) ? '실행 중' : LAMP_LABEL[module.lamp]} · 관측 ${worker.rows_count}건`}
           </dd>
         `}
         ${module.workerHidden && html`<dt>worker</dt><dd>도는 중 · 이 세션은 기록을 읽지 못함</dd>`}

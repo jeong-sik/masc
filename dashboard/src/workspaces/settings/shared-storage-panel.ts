@@ -28,8 +28,8 @@ function RegistrationGuide({ expanded }: { readonly expanded: boolean }) {
       <span role="status">${copyResult}</span>
       <p><code>--read</code>는 목록 조회와 가져오기를, <code>--write</code>는 새 파일 추가까지 허용합니다.
         같은 이름으로 다시 등록하면 경로와 권한 목록 전체가 바뀝니다.</p>
-      <p><code>masc storage list</code>로 등록을 확인하세요.
-        <code>masc storage remove studio</code>로 등록을 해제해도 원본 파일은 유지됩니다.
+      <p><code>masc storage list</code>로 등록을 확인하세요.</p>
+      <p><code>masc storage remove studio</code>로 등록을 해제해도 원본 파일은 유지됩니다.
         변경 후 이 화면을 새로고침하세요.</p>
     </details>
   `

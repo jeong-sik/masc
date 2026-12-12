@@ -1,0 +1,189 @@
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { observerHeaders } from '../../../fixtures/observer/headers'
+import { html } from '../../lib/html'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { resetObserverStateForTests, startObserverStream } from '../../core/observer'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { resourceCache } from '../../core/resource-cache'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { keeperPath, ROUTE, sharedStoragePath } from '../../routes/paths'
+import { currentRoute, navigate, resetRouterForTests, resolveRoute } from '../../routes/router'
+import { KeeperFilesTab } from '../keepers/keeper-files-tab'
+import { loadSharedStorage, type SharedFolder } from '../shared-storage'
+import { SettingsWorkspace } from './index'
+
+const studio: SharedFolder = {
+  name: 'studio',
+  path: '/Volumes/팀 자료/Dropbox/Studio',
+  directoryVerified: true,
+  grants: [
+    { keeperName: 'audio-author', access: 'READ_WRITE', identity: 'CURRENT' },
+    { keeperName: 'audio-listener', access: 'READ', identity: 'CURRENT' },
+  ],
+}
+
+const other: SharedFolder = {
+  name: 'reference',
+  path: '/Volumes/Google Drive/Reference',
+  directoryVerified: false,
+  grants: [
+    { keeperName: 'audio-guest', access: 'READ', identity: 'UNVERIFIED' },
+    { keeperName: 'audio-editor', access: 'READ_WRITE', identity: 'REPLACED' },
+  ],
+}
+
+function response(payload: unknown, status = 200) {
+  return new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json' } })
+}
+
+function serve(inventory: () => Response | Promise<Response>) {
+  const reads: string[] = []
+  vi.stubGlobal('fetch', async (request: RequestInfo | URL) => {
+    const url = new URL(String(request), 'http://localhost')
+    if (url.pathname === '/graphql') {
+      reads.push(url.searchParams.get('query') ?? '')
+      return inventory()
+    }
+    if (url.pathname === '/api/v1/workspace/children') return response([])
+    return response({}, 503)
+  })
+  return reads
+}
+
+function settings(keeper?: string) {
+  const route = resolveRoute(sharedStoragePath(keeper))
+  resetRouterForTests(sharedStoragePath(keeper))
+  return render(html`<${SettingsWorkspace} subroute=${route.subroute} onNavigate=${navigate} onInspect=${vi.fn()} />`)
+}
+
+describe('Shared folder inventory', () => {
+  beforeEach(() => {
+    resetAuthStateForTests()
+    authSession.value = makeSignedInSession()
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+    resetObserverStateForTests()
+    resourceCache.clearAll()
+    resetRelayEnvironmentForTest()
+    resetAuthStateForTests()
+    resetRouterForTests('/lanes')
+  })
+
+  it('reads the admin registry without a runtime schema, linking only verified Keeper identities', async () => {
+    const reads = serve(() => response({ data: { sharedStorage: [studio, other] } }))
+    const view = settings()
+    const active = within(await view.findByRole('article', { name: studio.name }))
+    expect(reads).toHaveLength(1)
+    expect(reads[0]).toContain('sharedStorage')
+    expect(active.getByText(studio.path)).toBeTruthy()
+    expect(active.getByRole('link', { name: 'audio-author' }).getAttribute('href'))
+      .toBe('#' + keeperPath('audio-author', 'files'))
+    expect(active.getByText('읽기 · 추가').closest('li')?.textContent).toContain('audio-author')
+    expect(active.getByText('읽기').closest('li')?.textContent).toContain('audio-listener')
+    const unavailable = within(view.getByRole('article', { name: other.name }))
+    expect(unavailable.queryByRole('link')).toBeNull()
+    expect(unavailable.getByText(/동명 Keeper/).closest('li')?.textContent).toContain('audio-editor')
+    expect(unavailable.getByText(/ID 확인 불가/).closest('li')?.textContent).toContain('audio-guest')
+    expect(unavailable.getByText('경로 확인 필요')).toBeTruthy()
+  })
+
+  it('scopes the Files link to one name, separately from an empty sandbox tree', async () => {
+    serve(() => response({ data: { sharedStorage: [studio, other] } }))
+    const files = render(html`<${KeeperFilesTab} keeperName="audio-author" />`)
+    await files.findByText(/studio/)
+    expect(files.queryByText(/reference/)).toBeNull()
+    expect(files.container.textContent).not.toContain(studio.path)
+    const link = files.getByRole('link', { name: /Storage/ }).getAttribute('href')
+    expect(link).toBe('#' + sharedStoragePath('audio-author'))
+    files.unmount()
+    const filtered = settings('audio-author')
+    await filtered.findByRole('article', { name: studio.name })
+    expect(filtered.queryByRole('article', { name: other.name })).toBeNull()
+    expect(filtered.getByRole('link', { name: '전체 폴더 보기' }).getAttribute('href')).toBe('#' + ROUTE.sharedStorage)
+  })
+
+  it('removes the Keeper filter and keeps the next selected settings section in the address', async () => {
+    serve(() => response({ data: { sharedStorage: [studio] } }))
+    resetRouterForTests(sharedStoragePath('audio-author'))
+    function RoutedSettings() {
+      return html`<${SettingsWorkspace} subroute=${currentRoute.value.subroute} onNavigate=${navigate} onInspect=${vi.fn()} />`
+    }
+    const view = render(html`<${RoutedSettings} />`)
+    await view.findByText(studio.path)
+    const nav = within(view.getByRole('navigation', { name: '설정 카테고리' }))
+    fireEvent.click(nav.getByRole('button', { name: /Keepers/ }))
+    await waitFor(() => expect(currentRoute.value.query).toEqual({ section: 'keepers' }))
+    expect(view.queryByText(studio.path)).toBeNull()
+    fireEvent.click(nav.getByRole('button', { name: /Routing/ }))
+    expect(currentRoute.value.query).toEqual({ section: 'routing' })
+    navigate(ROUTE.settings)
+    await waitFor(() => expect(nav.getByRole('button', { name: /General/ }).getAttribute('aria-current')).toBe('page'))
+  })
+
+  it('keeps a transient failure distinct from a revoked or empty registry', async () => {
+    let answer = () => response({ data: { sharedStorage: [studio] } })
+    serve(() => answer())
+    const view = settings()
+    await view.findByText(studio.path)
+    answer = () => response({}, 503)
+    fireEvent.click(view.getByRole('button', { name: '새로고침' }))
+    await view.findByText(/마지막 조회.*갱신 실패/)
+    expect(view.getByText(studio.path)).toBeTruthy()
+    answer = () => response({ errors: [{ message: 'Cannot read declarations' }], data: null })
+    await loadSharedStorage('manual')
+    await waitFor(() => expect(view.queryByText(studio.path)).toBeNull())
+    expect(view.getByRole('alert').textContent).toContain('Cannot read declarations')
+    expect(view.queryByText(/아직 등록된/)).toBeNull()
+    answer = () => response({ data: { sharedStorage: [] } })
+    await loadSharedStorage('manual')
+    await view.findByText(/아직 등록된/)
+    expect(view.queryByRole('alert')).toBeNull()
+  })
+
+  it('rechecks after observer invalidation and drops a pre-reconnect read that arrives late', async () => {
+    const reconnect = () => startObserverStream({
+      autoReconnect: false,
+      fetchImpl: async () => new Response(': fresh\n\n', { headers: observerHeaders }),
+    })
+    let answer: () => Response | Promise<Response> = () => response({ data: { sharedStorage: [studio] } })
+    const reads = serve(() => answer())
+    const view = settings()
+    await view.findByText(studio.path)
+    answer = () => response({ data: { sharedStorage: [other] } })
+    await reconnect()
+    await view.findByText(other.path)
+
+    let resolveOld!: (value: Response) => void
+    const delayed = new Promise<Response>(resolve => { resolveOld = resolve })
+    answer = () => delayed
+    const old = loadSharedStorage('manual')
+    await waitFor(() => expect(reads).toHaveLength(3))
+    answer = () => response({ data: { sharedStorage: [] } })
+    await reconnect()
+    await view.findByText(/아직 등록된/)
+    resolveOld(response({ data: { sharedStorage: [studio] } }))
+    await old
+    expect(view.queryByRole('article')).toBeNull()
+    expect(view.queryByText(/마지막 조회/)).toBeNull()
+    view.unmount()
+    await reconnect()
+    expect(reads).toHaveLength(4)
+  })
+
+  it('drops the admin inventory at a session change and sends no storage query for workers', async () => {
+    const reads = serve(() => response({ data: { sharedStorage: [studio] } }))
+    const view = render(html`<${KeeperFilesTab} keeperName="audio-author" />`)
+    await view.findByText(/studio/)
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    bumpSessionEpoch()
+    await waitFor(() => expect(view.queryByRole('link', { name: /Storage/ })).toBeNull())
+    expect(view.queryByText(/studio/)).toBeNull()
+    expect((await loadSharedStorage('manual')).kind).toBe('absent')
+    expect(reads).toHaveLength(1)
+    expect(resolveRoute(sharedStoragePath()).access).toBe('admin')
+  })
+})

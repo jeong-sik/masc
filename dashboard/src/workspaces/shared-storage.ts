@@ -1,7 +1,8 @@
 import { useEffect } from 'react'
 import { graphql } from 'relay-runtime'
 import type { SharedStorageQuery, SharedStorageQuery$data } from '../__generated__/SharedStorageQuery.graphql'
-import { authSession, canAccessAdmin, sessionEpoch } from '../core/auth'
+import { authSession, canAccessAdmin, isEpochCurrent, sessionEpoch } from '../core/auth'
+import { subscribeObserverReconnect } from '../core/observer'
 import { fetchRelayQuery } from '../core/relay-environment'
 import { observedAbsent, resourceCache, RETAINED_VALUE_NOTE, type Observed } from '../core/resource-cache'
 import { ok } from '../lib/result'
@@ -27,9 +28,9 @@ export type StorageGrant = SharedFolder['grants'][number]
 
 const key = 'admin:shared-storage'
 
-// The host CLI does not emit a configuration event. Recheck on entry and
-// on demand. A retryable error keeps the last observation, marked stale.
-export async function loadSharedStorage(reason: 'mount' | 'manual'): Promise<Observed<Inventory>> {
+// The host CLI does not emit a configuration event. Recheck on entry, after
+// observer invalidation and on demand. Keep only retryable failures' prior data.
+export async function loadSharedStorage(reason: 'mount' | 'manual' | 'sse'): Promise<Observed<Inventory>> {
   if (!canAccessAdmin(authSession.peek())) return observedAbsent()
   return resourceCache.fetch<Inventory>(
     key,
@@ -45,7 +46,11 @@ export function useSharedStorage(): Observed<Inventory> {
   const allowed = canAccessAdmin(authSession.value)
   const epoch = sessionEpoch.value
   useEffect(() => {
-    if (allowed) void loadSharedStorage('mount')
+    if (!allowed) return
+    void loadSharedStorage('mount')
+    return subscribeObserverReconnect(() => {
+      if (isEpochCurrent(epoch)) void loadSharedStorage('sse')
+    })
   }, [allowed, epoch])
   return allowed ? resourceCache.observe<Inventory>(key).value : observedAbsent()
 }
@@ -60,7 +65,7 @@ export function storageNotice(observed: Observed<Inventory>): string | null {
     case 'absent': return '서버에서 공유 폴더 조회를 사용할 수 없습니다.'
     case 'value':
       if (observed.refreshError) return RETAINED_VALUE_NOTE
-      return observed.stale ? '마지막 조회 · 다시 확인 중…' : null
+      return observed.stale ? '마지막 조회 결과입니다.' : null
   }
 }
 

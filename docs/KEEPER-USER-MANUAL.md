@@ -617,6 +617,16 @@ Select the actual folder. Symbolic links are refused. If a replacement or remoun
 changes its device or inode, inspect the folder before running `set` again.
 The list shows the registered names and IDs, including any retired Keepers.
 
+In the Dashboard, admins can open **Settings → Storage** (`#/settings/storage`)
+to check server paths and registered permissions. Follow the shared folders
+link in **Keepers → Files** to see registrations for that Keeper name. A
+replacement Keeper cannot use the previous Keeper's grants. An unverified
+ID means the Dashboard could not confirm whether the grant still applies.
+
+Make changes on the server with the commands above, then refresh the list.
+A verified path means the local directory matches the one registered on
+the server. Check cloud sync progress in the sync app.
+
 The server leaves the folder off every sandbox mount list. Each Keeper uses
 `keeper_artifact_transfer` to copy a file between that folder and its own
 work tree. For example, with an existing `renders` folder in `studio`,

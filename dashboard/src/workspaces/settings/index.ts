@@ -191,20 +191,15 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       return
     }
     setActiveCategoryId(id)
-    if (storageSelected) onNavigate(`${ROUTE.settings}?section=${encodeURIComponent(id)}`)
-  }, [onNavigate, storageSelected])
+    if (target === 'runtime') onNavigate(`${ROUTE.settings}?section=${encodeURIComponent(id)}`)
+  }, [onNavigate, target])
 
   useEffect(() => {
-    if (routeQuery.key) {
-      setSearchQuery(routeQuery.key)
-    } else if (routeQuery.section) {
-      const mapped = mapSectionToCategoryId(routeQuery.section)
-      if (mapped) {
-        setSearchQuery('')
-        setActiveCategoryId(mapped)
-      }
-    }
-  }, [routeQuery.key, routeQuery.section])
+    if (storageSelected) return
+    const section = routeQuery.section ?? (props.subroute !== 'runtime' ? props.subroute : undefined)
+    setSearchQuery(routeQuery.key ?? (section ? '' : resolveInitialSearchKey()))
+    setActiveCategoryId(mapSectionToCategoryId(section) ?? resolveInitialCategoryId())
+  }, [routeQuery.key, routeQuery.section, props.subroute, storageSelected])
 
   const [staged, setStaged] = useState<Readonly<Record<string, FieldDraft>>>({})
   const [preview, setPreview] = useState<ConfigPreview | null>(null)

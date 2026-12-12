@@ -2920,6 +2920,7 @@ let read_browser_document m ~access ~visibility ~shared_storage ~installation_id
     | No_browser_service -> Error (named_browser_absence m reading ~installation_id)
     | Another_installation_serves ->
         Error ("the bound browser client is served by a browser Add-on installation other than " ^ installation_id)
+    | Browser_narrower_than_consumer when shared_storage -> Error storage_input_error
     | Browser_narrower_than_consumer ->
         Error "the attached browser Add-on is visible to fewer readers than this installation's output, so its document is not read")
 

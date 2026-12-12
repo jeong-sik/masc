@@ -700,6 +700,7 @@ let room_end_token = function
 ;;
 
 let envelope_refusal_text : Librarian_envelope.refusal -> string = function
+  | Revision_exhausted -> "revision_exhausted"
   | Revision_not_next { snapshot; line } ->
     Printf.sprintf "revision_not_next (snapshot %d, line %d)" snapshot line
   | Facts_inconsistent detail -> "facts_inconsistent: " ^ detail

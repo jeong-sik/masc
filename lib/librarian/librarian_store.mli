@@ -21,8 +21,9 @@ type stop =
   | Memory_unreadable (** The snapshot is absent, or is not one. *)
   | Log_unreadable (** The last line of the commit log does not decode. *)
   | Store_unwritable
-  (** A read or a write failed, or there is no turn log to name. Booting
-      again is the way out. *)
+  (** A read or a write failed, there is no turn log to name, or no
+      valid next line can be written. An exhausted sequence or a rejected
+      cursor transition leaves the existing journal untouched. *)
   | Raised of raised
   (** The writer's own code raised an exception it does not expect, while
       it booted or took an event (§9.2). No function here returns it.
@@ -206,7 +207,9 @@ type skipped =
 
 (** Passes [hole] with no answer, in steps 2 to 4 of §8.2: the line moves
     reading to [reach] as {!commit_read} does, has no effects, keeps the
-    working state, and leaves the snapshot: [after] is [basis]. An [Error]
+    working state, and leaves the snapshot: [after] is [basis]. A file
+    loss belongs to {!commit_restart}. A gap must name [reach.covered]
+    and a rejected row its exact line. Both pass a whole row. An [Error]
     appended no line. *)
 val commit_skip
   :  t
@@ -218,7 +221,9 @@ val commit_skip
 (** An operator's [Restart_reading] (§12.4): a [Skip] of [hole] whose line
     names [start]'s turn log and reads it from its first line, as a first
     boot does. Like {!commit_skip}, it keeps the working state and leaves
-    the snapshot, and an [Error] appended no line. *)
+    the snapshot. Only a replacement from the previous file to [start],
+    or the loss of the current offset in that file, can restart it.
+    An [Error] appended no line. *)
 val commit_restart
   :  t
   -> at:float

@@ -52,6 +52,7 @@ let commit ?revision ~(previous : Current.t) ~at cause effects : Log.commit =
 ;;
 
 let refusal_text : Envelope.refusal -> string = function
+  | Revision_exhausted -> "revision exhausted"
   | Revision_not_next { snapshot; line } ->
     Printf.sprintf "the snapshot is at %d and the line says %d" snapshot line
   | Facts_inconsistent (_ : string) -> "facts inconsistent"

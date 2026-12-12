@@ -155,10 +155,10 @@ let recover equal expected saved requested current size fault =
           if (&&) (equal seen current) (negb (equal expected current))
           then Begin_file (expected, current)
           else Refuse
-        | Lost_position (offset, length) ->
+        | Lost_position (offset0, length) ->
           if equal expected current
-          then if (&&) ((=) offset saved) ((=) length size)
-               then Begin_again (offset, length)
+          then if (&&) ((=) offset0 saved) ((=) length size)
+               then Begin_again (offset0, length)
                else Check_again
           else Refuse
         | No_fault -> Refuse)
@@ -168,10 +168,105 @@ let recover equal expected saved requested current size fault =
 
 let still_lost saved size = function
 | Different _ -> false
-| Lost_position (offset, length) -> (&&) ((=) offset saved) ((=) length size)
+| Lost_position (offset0, length) ->
+  (&&) ((=) offset0 saved) ((=) length size)
 | No_fault -> false
 
 (** val seal_position : int -> int -> 'a1 diagnosis -> bool -> int -> bool **)
 
 let seal_position saved size again same_prefix final_size =
   (&&) ((&&) (still_lost saved size again) same_prefix) ((=) size final_size)
+
+(** val number_after : int -> int -> int option **)
+
+let number_after limit previous =
+  if (<) previous limit then Some (Stdlib.Int.succ previous) else None
+
+type boundary =
+| Complete
+| Partial of bool
+
+(** val progression : int -> int -> int -> boundary -> bool **)
+
+let progression saved line after ending =
+  (&&) ((<=) saved line)
+    (match ending with
+     | Complete -> (<) line after
+     | Partial different -> (&&) ((=) line after) different)
+
+type ('file, 'mark, 'within, 'text) position = { identity : 'file;
+                                                 offset : int;
+                                                 through : (int * 'within)
+                                                           option;
+                                                 covered : 'mark;
+                                                 working : 'text option }
+
+type ('file, 'mark, 'within, 'text) movement =
+| Keep of 'text option
+| Move of int * 'within * int * 'mark * boundary * 'text option
+| Restart of 'file * 'mark
+
+(** val update : 'a1 option -> 'a1 option -> 'a1 option **)
+
+let update previous replacement = match replacement with
+| Some _ -> replacement
+| None -> previous
+
+(** val move :
+    ('a1, 'a2, 'a3, 'a4) position -> ('a1, 'a2, 'a3, 'a4) movement -> ('a1,
+    'a2, 'a3, 'a4) position option **)
+
+let move c = function
+| Keep work ->
+  Some { identity = c.identity; offset = c.offset; through = c.through;
+    covered = c.covered; working = (update c.working work) }
+| Move (line, w, next, mark, ending, work) ->
+  if progression c.offset line next ending
+  then Some { identity = c.identity; offset = next; through = (Some (line,
+         w)); covered = mark; working = (update c.working work) }
+  else None
+| Restart (file, first) ->
+  Some { identity = file; offset = 0; through = None; covered = first;
+    working = c.working }
+
+type ('f, 'm) cause =
+| Content
+| Unknown_span of 'm
+| Refused_line of int
+| Replaced of 'f * 'f
+| Cut of int
+
+(** val allows_pass :
+    ('a2 -> 'a2 -> bool) -> ('a1, 'a2) cause -> int -> 'a2 -> boundary -> bool **)
+
+let allows_pass equal hole line mark ending =
+  match hole with
+  | Content -> true
+  | Unknown_span after ->
+    (match ending with
+     | Complete -> equal after mark
+     | Partial _ -> false)
+  | Refused_line n ->
+    (match ending with
+     | Complete -> (=) n line
+     | Partial _ -> false)
+  | Replaced (_, _) -> false
+  | Cut _ -> false
+
+(** val allows_restart :
+    ('a1 -> 'a1 -> bool) -> ('a1, 'a2) cause -> 'a1 -> int -> 'a1 -> bool **)
+
+let allows_restart equal hole file offset0 start =
+  match hole with
+  | Content -> false
+  | Unknown_span _ -> false
+  | Refused_line _ -> false
+  | Replaced (previous, next) ->
+    (&&) ((&&) (equal file previous) (equal start next))
+      (negb (equal file start))
+  | Cut n -> (&&) (equal file start) ((=) n offset0)
+
+(** val item_advanced : bool -> bool -> int -> int -> bool **)
+
+let item_advanced same_line_ same_store previous current =
+  (||) (negb ((&&) same_line_ same_store)) ((<) previous current)

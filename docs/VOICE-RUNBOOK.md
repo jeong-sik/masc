@@ -636,14 +636,13 @@ the voice per endpoint rather than carrying the first endpoint's id onward.
 
 ### The endpoint list is a real fallback chain
 
-`lib/voice/voice_bridge.ml`'s `try_endpoints` advances to the next endpoint when one
-fails, so a local server that is not running costs a fallback rather than
-stopping voice. This is **not** how `runtime.exact_output_lanes.*.slots`
-behaves — there, a connection failure folds the lane. Do not carry an
-intuition from one to the other.
-
-Advancing is refused for `Outcome_unknown`: a TTS call whose result is unknown
-may already have played audio, and retrying would speak twice.
+The [speech pipeline](../lib/voice/voice_speak.ml) can try the next configured
+endpoint after a provider error, including an invalid HTTP audio response.
+It stops on `clip_unavailable` when the server cannot store or read the
+clip. Check free space and permissions before trying again. It also stops on
+`Outcome_unknown` because a remote player may already have spoken the message.
+The `runtime.exact_output_lanes.*.slots` settings govern a separate selection
+process for exact-output tasks.
 
 Each transcription captures the enabled STT endpoint order and resolved models
 once, then executes that snapshot. Keeper's attachment reader captures it before
@@ -655,13 +654,26 @@ for cache matching and the limits of that declaration identity.
 
 ### HTTP speech responses
 
-For the workspace HTTP TTS bridge, configure the provider or reverse proxy to
-return a 2xx response, more than 100 bytes of audio and a `Content-Type` of
-`audio/*` (such as `audio/mpeg`) or `application/octet-stream`. Parameters
-after the media type are ignored. A missing media type, `binary/octet-stream`
-or `application/json` fails the check even on HTTP 200. The bridge checks the
-header and size. A mislabeled body can still fail at playback. This applies to
-both the dashboard and `masc voice-render`.
+For the dashboard and `masc voice-render`, configure your HTTP TTS provider to
+return **MP3**. The [bridge](../lib/voice_bridge_core/voice_bridge_transport.ml)
+requires all three conditions for a successful download.
+
+- The response has a 2xx status and a body larger than 100 bytes.
+- `Content-Type` is an audio media type such as `audio/mpeg`, or
+  `application/octet-stream`. Parameters are ignored. A missing header,
+  `binary/octet-stream` and `application/json` all fail this check.
+- The body starts with an `ID3` tag or an MPEG Layer III frame signature.
+  The bridge checks the leading bytes. A truncated clip can still fail at playback.
+
+If an OpenAI-compatible server returns WAV or Opus despite the requested
+`response_format` of `mp3`, configure its encoder to produce MP3. Changing
+only the response header leaves the recording in the wrong format. Local
+speech commands such as `say` can still produce WAV.
+
+The bridge can try another endpoint after rejecting a clip. If an invalid
+response is the final failure, `masc voice-render` writes `invalid_audio`
+to the requested status descriptor. Radio DJ records `runtime_tts_invalid_audio`.
+The dashboard speech path tracks a diagnostic for each failed attempt.
 
 Check the provider's logs for its explanation of an HTTP rejection. The bridge
 reports the status code and keeps the provider response body out of diagnostics.

@@ -447,6 +447,9 @@ const patchbayRelayQuery = graphql`
         deliveryId
         patchId
         cableId
+        fromJack
+        toJack
+        plannedAt
         eventId
         target
         status
@@ -858,7 +861,7 @@ function mapPendingDelivery(
     case 'RECEIVER_REFUSED':
     case 'AWAITING_RECEIPT':
     case 'OUTCOME_UNKNOWN':
-      return { ...row, status, detail: row.detail ?? null }
+      return { ...row, status, fromJack: row.fromJack ?? null, toJack: row.toJack ?? null, detail: row.detail ?? null }
     default:
       throw new Error(`Unknown PatchbayDeliveryStatus: ${status}`)
   }

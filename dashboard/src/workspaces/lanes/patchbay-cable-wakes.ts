@@ -18,8 +18,6 @@ import { scheduleStatus } from '../work/schedule-observation'
 import type { ScheduleStatus } from '../work/schedule-status'
 import {
   formatRelativeTimeKo,
-  parseInJack,
-  type PatchbayCable,
   type PatchbayQueuedWakesRead,
   type PatchbayWakeMode,
 } from './patchbay-model'
@@ -55,27 +53,6 @@ export const patchbayCableWakesQuery = graphql`
 
 /** How many of a cable's wakes the strip lists. */
 export const CABLE_WAKES_SHOWN = 10
-
-/** Whether the cable ends where the engine wakes a Keeper: a Keeper's inbox or a group's port.
- *  A cable into a utility or an Add-on never asks for a wake, so it has no log. */
-export function cableCanWakeKeeper(cable: Pick<PatchbayCable, 'toJack'>): boolean {
-  const target = parseInJack(cable.toJack)
-  if (target === null) return false
-  switch (target.port.kind) {
-    case 'keeper_inbox':
-    case 'group_dispatch_one':
-    case 'group_route_owner':
-    case 'group_broadcast':
-    case 'group_quorum':
-      return true
-    case 'utility_slot':
-    case 'utility_trigger':
-    case 'fusion_deliberate':
-    case 'addon_refresh':
-    case 'addon_act':
-      return false
-  }
-}
 
 export interface CableWake {
   readonly scheduleId: string
@@ -243,7 +220,7 @@ export interface CableWakeLogProps {
 }
 
 /** The strip's 깨운 기록 button and, while open, the list under the strip's controls.
- *  Mount it only for a saved cable that can wake a Keeper (`cableCanWakeKeeper`), with a key of the
+ *  Mount it only for a saved cable that can wake a Keeper (`cableDelivery`), with a key of the
  *  patch and the cable, so another cable starts closed. */
 export function CableWakeLog(props: CableWakeLogProps) {
   const [state, setState] = useState<LogState>({ kind: 'closed' })

@@ -1922,6 +1922,9 @@ type PatchbayPendingDelivery {
   deliveryId: String!
   patchId: String!
   cableId: String!
+  fromJack: String
+  toJack: String
+  plannedAt: Float!
   eventId: String!
   target: String!
   status: PatchbayDeliveryStatus!

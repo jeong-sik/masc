@@ -297,6 +297,10 @@ export type PatchbayQueuedWakesRead =
   | { readonly kind: 'failed'; readonly message: string }
 
 export interface PatchbayPendingDelivery {
+  /** Captured during selection, before a group chose its Keeper. */
+  readonly fromJack: string | null
+  readonly toJack: string | null
+  readonly plannedAt: number
   readonly deliveryId: string
   readonly patchId: string
   readonly cableId: string
@@ -726,6 +730,29 @@ export function parseInJack(raw: string): ParsedInJack | null {
     return isBlank(actionId) ? null : { raw, target, port: { kind: 'addon_act', actionId } }
   }
   return null
+}
+
+/** Only a Keeper or a group interprets wake timing. Use this same decision
+ * on the wire, in the editor and when opening a cable's wake log. */
+export function cableDelivery(cable: Pick<PatchbayCable, 'toJack'>):
+  | { kind: 'keeper' }
+  | { kind: 'port'; label: string }
+  | null {
+  const jack = parseInJack(cable.toJack)
+  if (jack === null) return null
+  switch (jack.port.kind) {
+    case 'keeper_inbox':
+    case 'group_dispatch_one':
+    case 'group_route_owner':
+    case 'group_broadcast':
+    case 'group_quorum':
+      return { kind: 'keeper' }
+    case 'utility_slot': return { kind: 'port', label: '합류 입력' }
+    case 'utility_trigger': return { kind: 'port', label: '신호 입력' }
+    case 'fusion_deliberate': return { kind: 'port', label: shortPortLabel('deliberate') }
+    case 'addon_refresh': return { kind: 'port', label: shortPortLabel('refresh') }
+    case 'addon_act': return { kind: 'port', label: '실행 요청' }
+  }
 }
 
 export function producedRefKinds(port: ParsedOutPort): readonly PatchbayPayloadRefKind[] {

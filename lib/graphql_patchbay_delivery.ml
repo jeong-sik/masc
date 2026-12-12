@@ -67,11 +67,19 @@ let make_type () =
     Schema.field name ~typ:(Schema.non_null Schema.string) ~args:Schema.Arg.[]
       ~resolve:(fun _ (row : E.pending_delivery) -> read row)
   in
+  let jack name read =
+    Schema.field name ~typ:Schema.string ~args:Schema.Arg.[]
+      ~resolve:(fun _ (row : E.pending_delivery) -> Option.map read row.endpoints)
+  in
   Schema.obj "PatchbayPendingDelivery"
     ~fields:
       [ text_field "deliveryId" (fun row -> string_of_int row.id)
       ; text_field "patchId" (fun row -> row.primary.ref_patch_id)
       ; text_field "cableId" (fun row -> row.primary.ref_cable_id)
+      ; jack "fromJack" (fun (source, _) -> FC.out_jack_to_string source)
+      ; jack "toJack" (fun (_, destination) -> FC.in_jack_to_string destination)
+      ; Schema.field "plannedAt" ~typ:(Schema.non_null Schema.float) ~args:Schema.Arg.[]
+          ~resolve:(fun _ (row : E.pending_delivery) -> row.planned_at)
       ; text_field "eventId" (fun row -> row.event.event_id)
       ; text_field "target" (fun row -> target row.target)
       ; Schema.field "status" ~typ:(Schema.non_null status_typ) ~args:Schema.Arg.[]

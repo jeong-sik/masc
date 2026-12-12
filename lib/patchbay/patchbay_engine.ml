@@ -7,8 +7,12 @@ type group_roster = {
   members : (string * member_status) list;
 }
 
+type cable_endpoints = Patchbay_first_class.out_jack * Patchbay_first_class.in_jack
+(** The two jacks at selection, independent of later edits to either end. *)
+
 type group_inbox_item = {
   item_id : string;
+  endpoints : cable_endpoints option;
   patch_id : string;
   group_id : Patchbay_first_class.slug;
   envelope : Patchbay_signal.trigger_envelope;
@@ -30,6 +34,7 @@ type wake_receipt = {
 }
 
 type keeper_wake = {
+  endpoints : cable_endpoints option;
   keeper_name : string;
   wake : Patchbay_first_class.wake_mode;
   envelope : Patchbay_signal.trigger_envelope;
@@ -78,6 +83,7 @@ type dispatched_effect =
       run_id : string;
       installation_id : string;
       envelope : Patchbay_signal.trigger_envelope;
+      endpoints : cable_endpoints;
       cable_id : string;
     }
   | Trigger_addon_act of {
@@ -90,6 +96,7 @@ type dispatched_effect =
       revision_digest : string;
       request_id : string;
       envelope : Patchbay_signal.trigger_envelope;
+      endpoints : cable_endpoints;
       cable_id : string;
     }
   | Trigger_fusion_deliberate of {
@@ -100,6 +107,7 @@ type dispatched_effect =
       subject_key : string;
       revision_digest : string;
       envelope : Patchbay_signal.trigger_envelope;
+      endpoints : cable_endpoints;
       cable_id : string;
     }
 
@@ -127,6 +135,7 @@ type delivery_status =
 type pending_delivery = {
   id : int;
   planned_at : float;
+  endpoints : cable_endpoints option;
   primary : cable_ref;
   event : Patchbay_signal.trigger_envelope;
   target : delivery_target;
@@ -785,21 +794,21 @@ let note_schedule_routed st ~schedule_id ~occurrence_id decision =
       Code_map.add schedule_id (occurrence_id, decision) st.last_schedule_occurrences }
 
 let stage_deliveries ?goal_event ?(recipient_for = fun _ -> Public_input) ~now ~due_for st effects =
-  let make ~primary ~event target = Some (primary, event, target) in
+  let make ~primary ~endpoints ~event target = Some (primary, endpoints, event, target) in
   let cable patch_id cable_id = { ref_patch_id = patch_id; ref_cable_id = cable_id } in
   let command = function
     | Wake_keeper wake ->
-        make ~primary:(cable_of_wake wake) ~event:wake.envelope
+        make ~primary:(cable_of_wake wake) ~endpoints:wake.endpoints ~event:wake.envelope
           (Keeper { name = wake.keeper_name; wake = wake.wake; also_via = wake.also_via; active_via = wake.active_via; due_at = due_for wake; evidence_recipient = recipient_for wake })
     | Trigger_addon_refresh r ->
-        make ~primary:(cable r.patch_id r.cable_id) ~event:r.envelope
+        make ~primary:(cable r.patch_id r.cable_id) ~endpoints:(Some r.endpoints) ~event:r.envelope
           (Addon_refresh { run_id = r.run_id; installation_id = r.installation_id })
     | Trigger_addon_act r ->
-        make ~primary:(cable r.patch_id r.cable_id) ~event:r.envelope
+        make ~primary:(cable r.patch_id r.cable_id) ~endpoints:(Some r.endpoints) ~event:r.envelope
           (Addon_act { authority = r.authority; run_id = r.run_id; installation_id = r.installation_id;
                        action_id = r.action_id; request_id = r.request_id; revision_digest = r.revision_digest })
     | Trigger_fusion_deliberate r ->
-        make ~primary:(cable r.patch_id r.cable_id) ~event:r.envelope
+        make ~primary:(cable r.patch_id r.cable_id) ~endpoints:(Some r.endpoints) ~event:r.envelope
           (Fusion { authority = r.authority; preset = r.preset; graph = r.graph; revision_digest = r.revision_digest })
     | Enqueued_group_inbox _ | Emit_derived_trigger _ | Quorum_understaffed _ -> None
   in
@@ -810,9 +819,9 @@ let stage_deliveries ?goal_event ?(recipient_for = fun _ -> Public_input) ~now ~
       | Enqueued_group_inbox _ | Emit_derived_trigger _ | Quorum_understaffed _ -> state in
     match command action with
     | None -> (state, staged)
-    | Some (primary, event, target) ->
+    | Some (primary, endpoints, event, target) ->
         let id, state = alloc_seq state in
-        let item = { id; planned_at = now; primary; event; target; status = Ready } in
+        let item = { id; planned_at = now; endpoints; primary; event; target; status = Ready } in
         ({ state with deliveries = Delivery_map.add id item state.deliveries }, item :: staged)
   in
   let st = match goal_event with None -> st | Some _ -> { st with last_goal_event = goal_event } in
@@ -1044,6 +1053,8 @@ let take n items =
   in
   loop n [] items
 
+let endpoints_of (cable : Patchbay_signal.cable) = cable.from_jack, cable.to_jack
+
 let dispatch_one_in_group st ~patch_id ~gid ~eligible
     ~(cable : Patchbay_signal.cable) ~(env : Patchbay_signal.trigger_envelope) =
   let idle =
@@ -1075,6 +1086,7 @@ let dispatch_one_in_group st ~patch_id ~gid ~eligible
             wake = cable.wake;
             envelope = env;
             patch_id;
+            endpoints = Some (endpoints_of cable);
             cable_id = cable.id;
             also_via = []; active_via = [];
           } )
@@ -1083,6 +1095,7 @@ let dispatch_one_in_group st ~patch_id ~gid ~eligible
       let item : group_inbox_item =
         {
           item_id = Printf.sprintf "ginbox-%d" seq;
+          endpoints = Some (endpoints_of cable);
           patch_id;
           group_id = gid;
           envelope = env;
@@ -1547,6 +1560,7 @@ let step_trigger ?(require_membership=(fun ~group_id:_ _ -> ())) ?(require_roste
                           wake = cable.wake;
                           envelope = env;
                           patch_id = patch.id;
+                          endpoints = Some (endpoints_of cable);
                           cable_id = cable.id;
                           also_via = []; active_via = [];
                         };
@@ -1626,6 +1640,7 @@ let step_trigger ?(require_membership=(fun ~group_id:_ _ -> ())) ?(require_roste
                             wake = cable.wake;
                             envelope = env;
                             patch_id = patch.id;
+                            endpoints = Some (endpoints_of cable);
                             cable_id = cable.id;
                             also_via = []; active_via = [];
                           };
@@ -1662,6 +1677,7 @@ let step_trigger ?(require_membership=(fun ~group_id:_ _ -> ())) ?(require_roste
                               wake = cable.wake;
                               envelope = env;
                               patch_id = patch.id;
+                              endpoints = Some (endpoints_of cable);
                               cable_id = cable.id;
                               also_via = []; active_via = [];
                             })
@@ -1734,6 +1750,7 @@ let step_trigger ?(require_membership=(fun ~group_id:_ _ -> ())) ?(require_roste
                             wake = cable.wake;
                             envelope = env;
                             patch_id = patch.id;
+                            endpoints = Some (endpoints_of cable);
                             cable_id = cable.id;
                             also_via = []; active_via = [];
                           })
@@ -1926,6 +1943,7 @@ let step_trigger ?(require_membership=(fun ~group_id:_ _ -> ())) ?(require_roste
                         run_id;
                         installation_id;
                         envelope = env;
+                        endpoints = endpoints_of cable;
                         cable_id = cable.id;
                       };
                   ] ))
@@ -1965,6 +1983,7 @@ let step_trigger ?(require_membership=(fun ~group_id:_ _ -> ())) ?(require_roste
                           revision_digest;
                           request_id;
                           envelope = env;
+                          endpoints = endpoints_of cable;
                           cable_id = cable.id;
                         };
                     ] ))
@@ -2010,6 +2029,7 @@ let step_trigger ?(require_membership=(fun ~group_id:_ _ -> ())) ?(require_roste
                           subject_key = env.subject_key;
                           revision_digest;
                           envelope = env;
+                          endpoints = endpoints_of cable;
                           cable_id = cable.id;
                         };
                     ] ))
@@ -2147,6 +2167,7 @@ let drain_group_on_member_idle ~group_id ~keeper_name ?now_unix st =
             wake = item.wake;
             envelope = item.envelope;
             patch_id = item.patch_id;
+            endpoints = item.endpoints;
             cable_id = item.cable_id;
             also_via = []; active_via = [];
           }
@@ -2665,9 +2686,51 @@ let wake_receipt_of_yojson json =
   let+ active_via = read_active_via ~ctx fields also_via in
   { primary; also_via; active_via; event }
 
+let endpoint_fields = function
+  | None -> []
+  | Some (from_jack, to_jack) ->
+      ["from_jack", `String (Patchbay_first_class.out_jack_to_string from_jack);
+       "to_jack", `String (Patchbay_first_class.in_jack_to_string to_jack)]
+
+let read_endpoints ~ctx fields =
+  match List.assoc_opt "from_jack" fields, List.assoc_opt "to_jack" fields with
+  | None, None -> Ok None
+  | Some (`String source), Some (`String target) ->
+      let* from_jack = Patchbay_first_class.parse_out_jack source in
+      let+ to_jack = Patchbay_first_class.parse_in_jack target in
+      Some (from_jack, to_jack)
+  | _ -> Error (ctx ^ ": original jacks must be a pair")
+
+let check_receiving_jack ~ctx endpoints accepts =
+  match endpoints with
+  | None -> Ok ()
+  | Some (_, jack) ->
+      if accepts jack then Ok ()
+      else Error (Printf.sprintf "%s: original input %s disagrees with its receiver"
+                    ctx (Patchbay_first_class.in_jack_to_string jack))
+
+let accepts_delivery (target : delivery_target) (jack : Patchbay_first_class.in_jack) =
+  let open Patchbay_first_class in
+  let matches owner port = equal_module_addr jack.target owner && equal_in_port jack.port port in
+  match target with
+  | Keeper {name; _} ->
+      (* A group selected this member at the time of dispatch. Its current
+         roster cannot prove or disprove that earlier selection. *)
+      (match jack.target with
+       | Mod_group _ -> true
+       | Mod_keeper keeper -> String.equal keeper name
+       | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_fusion _ | Mod_board _
+       | Mod_schedule _ | Mod_addon _ | Mod_tool _ | Mod_utility _ -> false)
+  | Addon_refresh {run_id; installation_id}
+  | Addon_observation {run_id; installation_id; _} ->
+      matches (Mod_addon {run_id; installation_id}) In_addon_refresh
+  | Addon_act {run_id; installation_id; action_id; _} ->
+      matches (Mod_addon {run_id; installation_id}) (In_addon_act action_id)
+  | Fusion {preset; _} -> matches (Mod_fusion preset) In_fusion_deliberate
+
 let inbox_item_to_yojson (item : group_inbox_item) : Yojson.Safe.t =
   `Assoc
-    [
+    ([
       ("item_id", `String item.item_id);
       ("patch_id", `String item.patch_id);
       ("group_id", `String (Patchbay_first_class.slug_to_string item.group_id));
@@ -2678,7 +2741,7 @@ let inbox_item_to_yojson (item : group_inbox_item) : Yojson.Safe.t =
         | None -> `Null
         | Some a -> `String a );
       ("cable_id", `String item.cable_id);
-    ]
+    ] @ endpoint_fields item.endpoints)
 
 let inbox_item_of_yojson ~ctx ~expected_group_id j =
   let* fields = expect_json_assoc ~ctx j in
@@ -2687,6 +2750,7 @@ let inbox_item_of_yojson ~ctx ~expected_group_id j =
       ~allowed:
         [
           "item_id";
+          "from_jack"; "to_jack";
           "patch_id";
           "group_id";
           "envelope";
@@ -2696,6 +2760,7 @@ let inbox_item_of_yojson ~ctx ~expected_group_id j =
         ]
       fields
   in
+  let* endpoints = read_endpoints ~ctx fields in
   let* item_id = require_non_blank_string ~ctx fields "item_id" in
   let* patch_id = require_patch_id ~ctx fields "patch_id" in
   let* gid_raw = require_string ~ctx fields "group_id" in
@@ -2709,6 +2774,8 @@ let inbox_item_of_yojson ~ctx ~expected_group_id j =
            ctx gid_raw
            (Patchbay_first_class.slug_to_string expected_group_id))
   in
+  let* () = check_receiving_jack ~ctx endpoints (fun (jack : Patchbay_first_class.in_jack) ->
+      Patchbay_first_class.equal_module_addr jack.target (Patchbay_first_class.Mod_group group_id)) in
   let* env_v = require_field ~ctx fields "envelope" in
   let* envelope = envelope_of_yojson ~ctx:(ctx ^ ".envelope") env_v in
   let* wake_raw = require_string ~ctx fields "wake" in
@@ -2719,7 +2786,7 @@ let inbox_item_of_yojson ~ctx ~expected_group_id j =
   in
   let* exclude_actor = require_non_blank_string_opt ~ctx fields "exclude_actor" in
   let+ cable_id = require_non_blank_string ~ctx fields "cable_id" in
-  { item_id; patch_id; group_id; envelope; wake; exclude_actor; cable_id }
+  { item_id; endpoints; patch_id; group_id; envelope; wake; exclude_actor; cable_id }
 
 let check_unique_slots ~ctx slots =
   let rec loop seen = function
@@ -2958,13 +3025,14 @@ let delivery_json (item : pending_delivery) =
           "revision_digest", `String revision_digest ]
         @ Option.fold ~none:[] ~some:(fun graph -> ["graph", Fusion_seat_graph.to_yojson graph]) graph
   in
-  `Assoc [ "id", `Int item.id; "planned_at", `Float item.planned_at; "primary", cable_ref_to_yojson item.primary;
-           "event", envelope_to_yojson item.event; "target", `Assoc target; "status", status_json item.status ]
+  `Assoc ([ "id", `Int item.id; "planned_at", `Float item.planned_at; "primary", cable_ref_to_yojson item.primary;
+           "event", envelope_to_yojson item.event; "target", `Assoc target; "status", status_json item.status ] @ endpoint_fields item.endpoints)
 
 let delivery_of_json index json =
   let ctx = Printf.sprintf "pending_deliveries[%d]" index in
   let* f = expect_json_assoc ~ctx json in
-  let* () = check_allowed_fields ~ctx ~allowed:[ "id"; "planned_at"; "primary"; "event"; "target"; "status" ] f in
+  let* () = check_allowed_fields ~ctx ~allowed:[ "id"; "planned_at"; "primary"; "event"; "target"; "status"; "from_jack"; "to_jack" ] f in
+  let* endpoints = read_endpoints ~ctx f in
   let* id = require_int ~ctx f "id" in
   let* planned_at = require_float_opt ~ctx f "planned_at" in
   let* planned_at = match planned_at with Some t when Float.is_finite t -> Ok t | None | Some _ -> Error (ctx ^ ": invalid planned_at") in
@@ -3045,6 +3113,7 @@ let delivery_of_json index json =
         let+ revision_digest = text "revision_digest" in Fusion { authority; preset; graph; revision_digest }
     | _ -> Error (ctx ^ ": unknown delivery target " ^ kind)
   in
+  let* () = check_receiving_jack ~ctx endpoints (accepts_delivery target) in
   let* raw = require_field ~ctx f "status" in
   let+ status =
     let ctx = ctx ^ ".status" in
@@ -3061,7 +3130,7 @@ let delivery_of_json index json =
     | "outcome_unknown" -> detail (fun s -> Outcome_unknown s)
     | _ -> Error (ctx ^ ": unknown delivery status " ^ kind)
   in
-  { id; planned_at; primary; event; target; status }
+  { id; planned_at; endpoints; primary; event; target; status }
 
 let state_version = 3
 

@@ -58,6 +58,7 @@ class MailSignal:
         self.workspace = workspace
         self.port = port
         self.task = None
+        self.closed = False
 
     async def deliver(self, delivery_id):
         # No transcript, URL or show metadata goes into a cable or a host log.
@@ -97,7 +98,7 @@ class MailSignal:
         return None
 
     def start(self):
-        if self.task is None or self.task.done():
+        if not self.closed and (self.task is None or self.task.done()):
             self.task = asyncio.create_task(self.drain())
 
     async def drain(self):
@@ -118,6 +119,7 @@ class MailSignal:
             print("Radio DJ could not confirm listener notifications", file=sys.stderr, flush=True)
 
     async def close(self):
+        self.closed = True
         if self.task is not None:
             self.task.cancel()
             try:

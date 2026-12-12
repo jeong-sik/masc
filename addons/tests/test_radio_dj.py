@@ -809,6 +809,144 @@ with patch.object(ElevenLabsVoice, "command", with_provider_fixture), \
         self.assertEqual((interrupted["phase"], interrupted["played"]), ("interrupted", 1))
         self.assertEqual(self.events(), ["begin hello", "end hello", "begin one"])
 
+    def test_listener_and_private_playbar_share_the_current_host_show(self):
+        self.one.write_text("30 0")
+        self.two.write_text("30 0")
+        self.assertEqual(self.operator("media_playbar", {})["phase"], "idle")
+        key = {"request_id": "show"}
+        self.call("radio_start", self.plan())
+        self.wait_for(lambda s: s["track_id"] == "one")
+        self.call("radio_listen", key, keeper="other", error="forbidden")
+        link = self.call("radio_listen", key)
+        self.assertEqual(self.operator("media_open", key), link)
+        origin, token = urldefrag(link["listener_url"])
+        origin = origin.rstrip("/")
+
+        def listen(path, body=None, *, client="player"):
+            headers = {"X-Radio-Session": token, "X-Radio-Client": client,
+                       "Origin": origin, "Content-Type": "application/json"}
+            request = Request(origin + path, headers=headers,
+                              data=None if body is None else json.dumps(body).encode())
+            with urlopen(request, timeout=3) as reply:
+                return json.load(reply)
+
+        listen("/join", {})
+        bar = listen("/state")["playbar"]
+        self.assertEqual(bar, self.operator("media_playbar", {}))
+        marker = "io.github.jeong-sik/masc.observation-effect"
+        description = self.rpc("tools/call", name="lane_operator", arguments={
+            "tool": "media_playbar", "arguments": {}})
+        self.assertEqual(description["structuredContent"][marker], "reads_only")
+        opening = self.rpc("tools/call", name="lane_operator", arguments={
+            "tool": "media_open", "arguments": key})
+        self.assertNotIn(marker, opening["structuredContent"])
+        self.assertNotIn(token, str(bar))
+        self.assertNotIn(str(self.root), str(bar))
+        self.assertEqual(bar["current"], {"kind": "music", "title": "Older", "artist": "Band", "provider": "file"})
+        self.assertEqual(bar["next"]["kind"], "speech")
+        q = {"kind": "question", "message_id": "first", "text": "선곡 이유?" + '"' * 1100}
+        for path, body, client, code in [
+                ("/message", q, "unconnected", 403), ("/message", {**q, "request_id": "other"}, "player", 400),
+                ("/message", {**q, "text": "\ud800"}, "player", 400),
+                ("/control", {"command": "stop", "request_id": "other"}, "player", 400),
+                ("/control", {"command": "skip", "segment_index": 2}, "player", 409)]:
+            with self.assertRaises(HTTPError) as rejected:
+                listen(path, body, client=client)
+            self.assertEqual(rejected.exception.code, code)
+            rejected.exception.close()
+        self.assertEqual(listen("/message", q)["state"], "pending")
+        self.assertEqual(self.call("radio_inbox")["item"]["text"], q["text"])
+        self.operator("media_message", {**key, "message": {**q, "kind": "opinion", "message_id": "second"}})
+        self.assertEqual(listen("/state")["playbar"]["mail"]["older"], "first")
+        self.call("radio_reply", {**key, "message_id": "first", "answer": "your answer", "delivery": "on_air"})
+        prior = listen("/state", {"message_id": "first"})["playbar"]
+        self.assertEqual(prior["mail"]["newer"], "second")
+        self.assertEqual(prior["next"]["kind"], "answer")
+        self.assertEqual(prior, self.operator("media_playbar", {**key, "message_id": "first"}))
+        skip = {"command": "skip", "segment_index": bar["segment_index"]}
+        self.assertEqual(listen("/control", skip)["pending_control"], "skip")
+        self.wait_for(lambda s: s["track_id"] == "two")
+        self.operator("media_control", {**key, "control": skip}, failure="stale_segment")
+        self.assertEqual(listen("/state", {"message_id": "first"})["playbar"]["mail"]["item"]["state"], "spoken")
+        self.operator("media_control", {**key, "control": {"command": "stop"}})
+        self.wait_for(lambda s: s["phase"] == "stopped")
+        self.call("radio_listen", key, error="show_not_live")
+        self.assertFalse(listen("/state")["playbar"]["active"])
+        self.call("radio_reply", {**key, "message_id": "second", "answer": "after show", "delivery": "screen"})
+        self.assertEqual(listen("/state")["playbar"]["mail"]["item"]["answer"], "after show")
+        self.call("radio_start", self.plan("replacement"))
+        with self.assertRaises(HTTPError) as expired:
+            listen("/control", {"command": "stop"})
+        self.assertEqual(expired.exception.code, 403)
+        expired.exception.close()
+        self.assertEqual(self.call("radio_status")["request_id"], "replacement")
+
+    def test_browser_state_still_works_during_mail_outage_and_requires_stop_ack(self):
+        self.close()
+        # Make the real listener lease short for a non-acknowledging SDK.
+        self.launch(wrapper=WRAPPER.replace("main(TestPlayer)", "import listener; listener.LEASE_SECONDS = 0.6; main(TestPlayer)"))
+        outcome = self.call("radio_start", {"request_id": "no-ack", "title": "No ACK",
+                            "tracks": [{"intro": "hello", "url": "https://youtu.be/M7lc1UVf-VE"}]})
+        self.wait_for(lambda s: s["phase"] == "awaiting_listener")
+        origin, token = urldefrag(outcome["listener_url"])
+        origin = origin.rstrip("/")
+        headers = {"X-Radio-Session": token, "X-Radio-Client": "browser",
+                   "Origin": origin, "Content-Type": "application/json"}
+
+        def send(path, data=None):
+            req = Request(origin + path, headers=headers, data=json.dumps(data).encode() if data is not None else None)
+            with urlopen(req, timeout=3) as response:
+                return json.load(response)
+
+        send("/join", {})
+        with closing(sqlite3.connect(self.root / "radio.sqlite3")) as db:
+            db.execute("ALTER TABLE listener_mail RENAME TO inaccessible")
+        state = send("/state")
+        self.assertEqual(state["playbar"]["mail_error"], "mail_unavailable")
+        self.assertEqual(state["segment"]["provider"], "youtube")
+        send("/control", {"command": "stop"})
+        deadline = time.monotonic() + 3
+        while self.call("radio_status")["phase"] != "failed":
+            self.assertLess(time.monotonic(), deadline)
+            try:
+                self.assertTrue(send("/state")["segment"]["stopping"])
+            except HTTPError as expired:
+                self.assertEqual(expired.code, 403)
+                expired.close()
+                break
+            time.sleep(0.05)
+        self.assertEqual(self.wait_for(lambda s: s["phase"] == "failed")["error"], "listener_disconnected")
+
+    def test_late_browser_skip_cannot_resume_a_detaching_worker(self):
+        outcome = self.call("radio_start", {"request_id": "detach", "title": "End",
+                            "tracks": [{"intro": "hello", "url": "https://youtu.be/M7lc1UVf-VE"}],
+                            "closing": "should not air"})
+        origin, token = urldefrag(outcome["listener_url"])
+        origin = origin.rstrip("/")
+        headers = {"X-Radio-Session": token, "X-Radio-Client": "browser",
+                   "Origin": origin, "Content-Type": "application/json"}
+
+        def send(path, data=None):
+            req = Request(origin + path, headers=headers, data=json.dumps(data).encode() if data else None)
+            with urlopen(req, timeout=3) as response:
+                return json.load(response)
+
+        self.wait_for(lambda s: s["phase"] == "awaiting_listener")
+        send("/join", {"connect": True})
+        self.worker.stdin.close()
+        try:
+            deadline = time.monotonic() + 3
+            while not (segment := send("/state")["segment"])["stopping"]:
+                self.assertLess(time.monotonic(), deadline)
+            with self.assertRaises(HTTPError) as refused:
+                send("/control", {"command": "skip", "segment_index": segment["index"]})
+            self.assertEqual(refused.exception.code, 409)
+            refused.exception.close()
+        finally:
+            send("/event", {"event": "stopped", "index": 1})
+        self.close()
+        self.assertNotIn("begin should not air", self.events())
+
     def test_visible_player_events_advance_the_same_show(self):
         outcome = self.call("radio_start", {
             "request_id": "stream", "title": "Streaming show",

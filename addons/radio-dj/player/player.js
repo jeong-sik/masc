@@ -1,5 +1,5 @@
 const elements = Object.fromEntries(
-  ['title', 'status', 'join', 'segment', 'track', 'player', 'authorize', 'play', 'pause', 'skip', 'source']
+  ['title', 'status', 'join', 'segment', 'track', 'player', 'authorize', 'play', 'pause', 'source']
     .map(id => [id, document.getElementById(id)]),
 );
 const session = location.hash.slice(1);
@@ -17,6 +17,7 @@ let connected = false;
 let connection = 0;
 let musicKit = null;
 let appleActions = Promise.resolve();
+const bar = createPlaybar(request);
 
 async function request(path, body) {
   const headers = { 'X-Radio-Session': session, 'X-Radio-Client': client };
@@ -49,7 +50,14 @@ function loadScript(url) {
 function closeTrack(track) {
   if (!track.closed) {
     track.closed = true;
-    track.closePromise = Promise.resolve().then(() => track.stop?.());
+    // If the SDK never confirms shutdown, release the lease and report an
+    // uncertain outcome. Never advance the show from a timer.
+    let timer;
+    const unconfirmed = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('provider_stop_unconfirmed')), track.lease_ms);
+    });
+    track.closePromise = Promise.race([Promise.resolve().then(() => track.stop?.()), unconfirmed])
+      .finally(() => clearTimeout(timer));
   }
   return track.closePromise;
 }
@@ -221,7 +229,6 @@ function showTrack(segment) {
   elements.authorize.hidden = true;
   elements.play.hidden = true;
   elements.pause.hidden = true;
-  elements.skip.onclick = () => handle(() => finishTrack(track, 'skipped'));
   elements.status.textContent = '공식 플레이어를 불러오는 중입니다.';
   const prepare = segment.provider === 'youtube' ? showYouTube : showAppleMusic;
   void prepare(track).catch(() => onPlayerEvent(track, 'failed'));
@@ -230,15 +237,20 @@ function showTrack(segment) {
 async function refresh(generation) {
   if (!connected || generation !== connection) return;
   try {
-    const state = await request('/state');
+    const selection = bar.beginRead();
+    const state = await request('/state', selection.messageId ? { message_id: selection.messageId } : undefined);
     if (generation !== connection) return;
     elements.title.textContent = state.title;
     const segment = state.segment;
+    bar.show(state.playbar, selection, !!segment, !!terminal[state.phase]);
     if (!segment) {
       if (active && !active.closed) await closeTrack(active);
       active = null;
       elements.segment.hidden = true;
-      elements.status.textContent = terminal[state.phase] ?? '다음 곡을 기다리는 중입니다.';
+      const host = state.playbar.current;
+      elements.status.textContent = terminal[state.phase] ?? (host
+        ? (host.kind === 'music' ? '이 Mac에서 재생 중입니다.' : '이 Mac에서 멘트를 준비하거나 읽고 있습니다.')
+        : '다음 순서를 기다리는 중입니다.');
       if (terminal[state.phase]) connected = false;
     } else if (segment.stopping) {
       if (active && active.index === segment.index && !active.closed) {
@@ -264,6 +276,7 @@ async function refresh(generation) {
 
 async function lostConnection() {
   connected = false;
+  bar.disconnect();
   const generation = ++connection;
   const interrupted = active;
   elements.segment.hidden = true;
@@ -287,17 +300,26 @@ function handle(work) {
 }
 
 elements.join.addEventListener('click', () => handle(async () => {
+  const generation = connection;
   elements.join.disabled = true;
   await request('/join', {});
+  if (generation !== connection) return;
   connected = true;
   elements.join.hidden = true;
   void refresh(++connection);
 }));
+window.addEventListener('hashchange', () => {
+  if (location.hash.slice(1) !== session) location.reload();
+});
+window.addEventListener('pageshow', event => {
+  if (event.persisted) void lostConnection();
+});
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && active?.reported === 'playing' && !active.closed) active.pauseWhenHidden?.();
 });
 window.addEventListener('pagehide', () => {
   connected = false;
+  bar.disconnect();
   connection += 1;
   if (active && !active.closed) void closeTrack(active).catch(() => {});
 });

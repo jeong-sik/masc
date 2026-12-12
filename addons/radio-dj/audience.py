@@ -107,6 +107,29 @@ class Mailbox:
         return self.db.execute("SELECT * FROM listener_mail WHERE keeper = ? AND answer IS NULL ORDER BY seq LIMIT 1",
                                (self.keeper,)).fetchone()
 
+    def page(self, request_id, message_id, *, live):
+        # One question and answer fit in the operator reply frame even after
+        # JSON escaping. Navigate by message identity as new mail arrives.
+        scope = self.keeper, request_id
+        if message_id is None:
+            item = self.db.execute("""
+                SELECT * FROM listener_mail WHERE keeper = ? AND request_id = ? ORDER BY seq DESC LIMIT 1
+            """, scope).fetchone()
+            if item is None:
+                return None
+        else:
+            item = self.find(request_id, message_id)
+            if item is None:
+                raise Refusal("message_not_found", "Select a message in this episode")
+        older, newer = self.db.execute("""
+            SELECT
+              (SELECT message_id FROM listener_mail WHERE keeper = ? AND request_id = ? AND seq < ?
+               ORDER BY seq DESC LIMIT 1),
+              (SELECT message_id FROM listener_mail WHERE keeper = ? AND request_id = ? AND seq > ?
+               ORDER BY seq LIMIT 1)
+        """, (*scope, item["seq"], *scope, item["seq"])).fetchone()
+        return {"item": self.describe(item, live=live), "older": older, "newer": newer}
+
     def answer(self, args, *, schedule):
         fields(args, ("request_id", "message_id", "answer", "delivery"))
         request = text(args["request_id"], "request_id", 128)

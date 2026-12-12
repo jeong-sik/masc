@@ -720,29 +720,52 @@ module Message_value_with = struct
   let equal (left : _ message_with) right = Stdlib.compare left right = 0
   let mix accumulator value = ((accumulator * 65599) lxor value) land max_int
 
-  (* A string contributes its length, bytes at a fixed stride of
-     [length / string_hint_samples] (fewer than [2 * string_hint_samples] of
-     them), and its last byte, so the hash stays independent of tool-result body
-     size. [Hashtbl.hash] would hash every byte of the first strings it reaches.
-     A string shorter than [2 * string_hint_samples] contributes every byte: ids
-     such as [call_00000123] share their length and most of their bytes. *)
+  (* The stride bounds work on large tool results. A stride alone misses
+     short identifiers near either end of a long repeated template. Those
+     messages evict each other from the checkpoint memo, which keeps one
+     physical identity per hash. Read both ends in whole words. *)
   let string_hint_samples = 32
+
+  let rec sample value step stop hash i =
+    if i >= stop then hash
+    else sample value step stop (mix hash (Char.code value.[i])) (i + step)
+  ;;
+
+  let word_bytes = if Sys.word_size = 64 then 8 else 2
+
+  let[@inline always] word value i =
+    if Sys.word_size = 64 then (
+      let bits = String.get_int64_le value i in
+      (* Equal changes in the two halves would cancel under a plain XOR. *)
+      mix (Int64.to_int bits) (Int64.to_int (Int64.shift_right_logical bits 32)))
+    else String.get_uint16_le value i
+  ;;
+
+  let rec sample_ends value tail hash i =
+    if i >= string_hint_samples then hash
+    else
+      let hash = mix hash (word value i) in
+      let hash = mix hash (word value (tail + i)) in
+      sample_ends value tail hash (i + word_bytes)
+  ;;
 
   let string_hint value =
     let length = String.length value in
-    if length = 0
-    then 0
-    else (
-      let step = max 1 (length / string_hint_samples) in
-      let rec sample accumulator index =
-        if index >= length
-        then accumulator
-        else
-          sample
-            (mix accumulator (Char.code (String.unsafe_get value index)))
-            (index + step)
+    let step = length / string_hint_samples in
+    if length = 0 then 0
+    else if step < 2 then mix (sample value 1 length length 0) (Char.code value.[length - 1])
+    else
+      let tail = length - string_hint_samples in
+      let hash = sample_ends value tail length 0 in
+      (* Keep the original stride positions between the two ends. *)
+      let start =
+        if step >= string_hint_samples then step
+        else ((string_hint_samples + step - 1) / step) * step
       in
-      mix (sample length 0) (Char.code (String.unsafe_get value (length - 1))))
+      let hash = sample value step tail hash start in
+      (* Mix the folded words down into the low table index bits. *)
+      let hash = hash lxor (hash lsr 16) in
+      hash lxor (hash lsr 8)
   ;;
 
   let optional_string_hint = function

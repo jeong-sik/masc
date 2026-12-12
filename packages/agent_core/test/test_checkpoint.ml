@@ -239,14 +239,19 @@ let test_checkpoint_preserves_yojson_bytes () =
   let expected = Yojson.Safe.to_string (Checkpoint.to_json cp) in
   Alcotest.(check string) "document bytes" expected (Checkpoint.to_string cp);
   let pieces memo value =
-    Checkpoint.to_pieces_with_encoding_memo memo value |> fst |> String.concat ""
+    match Checkpoint.to_pieces_with_encoding_memo memo value with
+    | _, None -> Alcotest.fail "valid checkpoint left the memo path"
+    | parts, Some decoded -> String.concat "" parts, decoded
   in
   Alcotest.(check string) "cold message pieces" expected
-    (pieces (Checkpoint.create_encoding_memo ()) cp);
+    (fst (pieces (Checkpoint.create_encoding_memo ()) cp));
   match Checkpoint.of_string_with_encoding_memo expected with
   | Error error -> Alcotest.fail (Error.to_string error)
   | Ok (loaded, memo) ->
-    Alcotest.(check string) "held message pieces" expected (pieces memo loaded)
+    let bytes, decoded = pieces memo loaded in
+    Alcotest.(check string) "held message pieces" expected bytes;
+    Alcotest.(check bool) "held decoded messages were reused" true
+      (List.equal ( == ) loaded.messages decoded.messages)
 ;;
 
 (* 한 턴의 단계별 저장처럼 같은 레코드 뒤에 메시지를 붙여 가며 저장한다. memo 가

@@ -393,7 +393,16 @@ let test_a_value_is_encoded_once () =
       (fun (digest : O.digest) -> List.assoc digest plan.objects)
       plan.head.history.open_messages
   in
-  let messages = turn 1 @ turn 2 in
+  (* Repeated templates whose only distinguishing bytes are between
+     stride samples. A collision evicts the previous physical record. *)
+  let body = String.make 8192 'x' in
+  let messages =
+    turn 1 @ turn 2
+    @ [ user ("request-001 " ^ body); user ("request-002 " ^ body)
+      ; assistant (body ^ " (step 1)"); assistant (body ^ " (step 2)")
+      ; user (body ^ "xxx0xxx0"); user (body ^ "xxxpxxxp")
+      ]
+  in
   let first = plan_ok (O.create_memo ()) O.Turn_continues (checkpoint messages) in
   let second = plan_ok (O.create_memo ()) O.Turn_continues (checkpoint messages) in
   Alcotest.(check bool) "another memo's plan writes the same strings" true

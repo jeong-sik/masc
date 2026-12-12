@@ -32,3 +32,7 @@ Print Assumptions safe_step.
 Print Assumptions all_safe.
 Print Assumptions not_refused_before.
 Print Assumptions physical_offer_bound.
+Print Assumptions checked_end_exact.
+Print Assumptions cannot_wrap.
+Print Assumptions resumed_slice.
+Print Assumptions checked_successor.

@@ -9,9 +9,10 @@ Extract Inlined Constant PeanoNat.Nat.eqb => "(=)".
 Extract Inlined Constant PeanoNat.Nat.leb => "(<=)".
 Extract Inlined Constant PeanoNat.Nat.ltb => "(<)".
 Extract Inlined Constant Init.Nat.sub => "(-)".
+Extract Inlined Constant Init.Nat.add => "(+)".
 Extract Inlined Constant PeanoNat.Nat.div2 => "(fun n -> n / 2)".
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "librarian_width_laws.ml"
-  empty wider passed_count refused committed next.
+  empty wider passed_count refused committed next checked_end.

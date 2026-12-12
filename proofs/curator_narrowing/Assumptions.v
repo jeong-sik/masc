@@ -75,3 +75,5 @@ Print Assumptions interrupt_inventory.
 Print Assumptions pause_retains_unasked_quiet.
 Print Assumptions resend_loses_progress.
 Print Assumptions one_slot_then_all.
+Print Assumptions retained_witness.
+Print Assumptions actual_size_parents.

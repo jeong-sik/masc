@@ -754,16 +754,90 @@ Definition grounded m :=
   forall mark, In mark (held m) ->
     exists o, In (generation m, o) (observed m) /\ supports o mark.
 
+(** A partial read, deletion or a frame cut can leave several disjoint
+    descendants of one prior reservation. Their evidence survives even
+    when a missing member was in the middle of that reservation. *)
+Inductive retained_from (before : list note) : note -> Prop :=
+  | Unchanged x : In x before -> retained_from before x
+  | Subgroup parent child : In (Place parent) before ->
+      child <> [] -> incl child parent -> retained_from before (Place child).
+
+Theorem retained_witness m mark :
+  grounded m -> retained_from (held m) mark ->
+  exists o, In (generation m, o) (observed m) /\ supports o mark.
+Proof.
+  intros H R. destruct R; [auto|].
+  destruct (H _ H0) as [o [I [A [_ K]]]]. exists o.
+  split; [exact I|cbn]. repeat split; auto. eapply incl_tran; eauto.
+Qed.
+
+(** Resolve the ancestry against actual earlier splits in this
+    generation. A lineage cannot invent a parent or omit a mixed split.
+    Here, as in the refusal bound, identities denote live occurrences. *)
+Definition parent_split (target : list F) (o : observation) :=
+  answered o = false /\ existsb has_word (map snd (votes o)) = true /\
+  2 <= length (question o) /\ incl target (question o) /\
+  length target < length (question o).
+
+Inductive lineage_of (g : nat) (target : list F)
+  : list (nat * observation) -> list (list word) -> Prop :=
+  | Empty_lineage : lineage_of g target [] []
+  | Earlier o hist trail :
+      parent_split target o -> lineage_of g target hist trail ->
+      lineage_of g target ((g, o) :: hist) (map snd (votes o) :: trail)
+  | Unrelated g' o hist trail :
+      ~ (g = g' /\ parent_split target o) -> lineage_of g target hist trail ->
+      lineage_of g target ((g', o) :: hist) trail.
+
+Lemma lineage_witness g xs hist trail words :
+  lineage_of g xs hist trail ->
+  (In words trail <->
+    exists p, In (g, p) hist /\ parent_split xs p /\ words = map snd (votes p)).
+Proof.
+  intro R. induction R.
+  - split; [contradiction|intros [p [I _]]; inversion I].
+  - split.
+    + intros [E|I]; [exists o; split; [now left|auto]|].
+      apply IHR in I as [p [G K]]. exists p; split; [now right|auto].
+    + intros [p [[E|I] [P K]]]; [inversion E; subst; now left|].
+      right. apply IHR. exists p. auto.
+  - split.
+    + intro I. apply IHR in I as [p [G K]]. exists p. split; [now right|auto].
+    + intros [p [[E|I] [P K]]]; [inversion E; subst; exfalso; now apply H|].
+      apply IHR. exists p. auto.
+Qed.
+
+Theorem actual_size_parents m o prior fixed n :
+  ancestry (lineage o) prior ->
+  lineage_of (generation m) (question o) (observed m) (lineage o) ->
+  In (Size n) (learned o prior fixed) ->
+  answered o = true /\ n = length (question o) /\
+  (exists p, In (generation m,p) (observed m) /\ parent_split (question o) p) /\
+  forall p, In (generation m,p) (observed m) -> parent_split (question o) p ->
+    sized_walk (map snd (votes p)).
+Proof.
+  intros A R I. pose proof (learned_from_walk o fixed A) as L.
+  rewrite Forall_forall in L. destruct (L _ I) as [E [N C]].
+  destruct (proj1 (size_only_from_sized_refusals C) eq_refl) as [P K].
+  rewrite Forall_forall in K. split; [exact E|]. split; [exact N|]. split.
+  - assert (V : exists w, In w (lineage o)).
+    { destruct (lineage o); [contradiction|]. eexists; now left. }
+    destruct V as [w V].
+    apply (lineage_witness w R) in V as [p [G [D _]]]. eauto.
+  - intros p G D. apply K. apply (lineage_witness _ R). exists p. auto.
+Qed.
+
 (** Any earlier notes may be discarded at reconciliation. A new note
     must have a witness in this particular walk, including actual refusal
     votes for an individual fact. *)
 Inductive journal : knowledge -> knowledge -> Prop :=
   | Restart m : journal m (reset m)
-  | Reconcile m kept : incl kept (held m) ->
+  | Reconcile m kept : Forall (retained_from (held m)) kept ->
       journal m (Knowledge (generation m) (S (revision m)) (observed m) kept)
   | Record_walk m issued closed o retained prior fixed :
       may_publish Nat.eqb closed issued (revision m) = true ->
-      incl retained (held m) -> ancestry (lineage o) prior ->
+      Forall (retained_from (held m)) retained -> ancestry (lineage o) prior ->
+      lineage_of (generation m) (question o) (observed m) (lineage o) ->
       journal m (Knowledge (generation m) (S (revision m))
                  ((generation m, o) :: observed m) (learned o prior fixed ++ retained))
   | Discard m issued closed :
@@ -782,11 +856,11 @@ Proof. destruct closed; [reflexivity|]. unfold may_publish, reset. cbn.
 Theorem grounded_step m m' : grounded m -> journal m m' -> grounded m'.
 Proof.
   intros H J. destruct J; [intros x I; inversion I| | |assumption].
-  - intros x I. apply H. auto.
+  - intros x I. rewrite Forall_forall in H0. exact (retained_witness H (H0 x I)).
   - intros x I. apply in_app_or in I as [L|R].
     + exists o. split; [now left|]. pose proof (learned_from_walk o fixed H2) as J.
       rewrite Forall_forall in J. auto.
-    + destruct (H x (H1 x R)) as [past [V W]]. exists past. split; [now right|auto].
+    + rewrite Forall_forall in H1. destruct (retained_witness H (H1 x R)) as [past [V W]]. exists past. split; [now right|auto].
 Qed.
 
 Inductive journal_trace gen ticket : knowledge -> Prop :=

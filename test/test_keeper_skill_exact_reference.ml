@@ -235,18 +235,30 @@ let test_instruction_tool_reads_by_name_and_refuses_a_written_mismatch () =
   let carried reference ~description ~body =
     Masc.Keeper_instruction_skill.instruction_skill ~reference ~description ~body ()
   in
+  let instruction_skills =
+    [ carried first_guide ~description:"first guide row" ~body:"FIRST_BODY"
+    ; carried
+        second_guide
+        ~description:"second guide row\n  later: line of it"
+        ~body:"SECOND_BODY"
+    ; carried solo ~description:"solo row" ~body:"SOLO_BODY"
+    ]
+  in
+  List.iter
+    (fun available_list ->
+       let render = Masc.Keeper_instruction_skill.instruction_skill_description ~available_list in
+       check string "discovery order does not invalidate the skill prefix"
+         (render instruction_skills) (render (List.rev instruction_skills));
+       check bool "both Skills with the same name remain in the listing" false
+         (String.equal (render instruction_skills) (render (List.drop 1 instruction_skills)));
+       check bool "a removed Skill still changes the prefix" false
+         (String.equal (render instruction_skills) (render (List.take 2 instruction_skills))))
+    [ Skill_source_config.Names; Names_and_descriptions ];
   let tool =
     Masc.Keeper_instruction_skill.make_instruction_skill_tool
       ~config:(Masc.Workspace.default_config (Sys.getcwd ()))
       ~available_list
-      ~instruction_skills:
-        [ carried first_guide ~description:"first guide row" ~body:"FIRST_BODY"
-        ; carried
-            second_guide
-            ~description:"second guide row\n  later: line of it"
-            ~body:"SECOND_BODY"
-        ; carried solo ~description:"solo row" ~body:"SOLO_BODY"
-        ]
+      ~instruction_skills
       ()
     |> Result.get_ok
   in

@@ -518,7 +518,16 @@ let test_voice_audio_self_output_is_not_recent_context () =
 
 let test_recent_input_is_scoped_by_operation () =
   let module D = Keeper_chat_delivery_identity in
-  let current_operation = Keeper_chat_operation.Operation_id.of_string "now" |> Result.get_ok in
+  let operation name = Keeper_chat_operation.Operation_id.of_string name |> Result.get_ok in
+  let current_input =
+    Masc.Keeper_invocation_contract.direct_message
+      ~input_operations:[ operation "now"; operation "next" ]
+      ~media_store:(Agent_core.History.Memory_store.create ())
+      ~keeper_name:"alice" ~prompt:"again\n\nlast" ~direct_reply:true ~channel:""
+      ~user_blocks:[ Masc.Keeper_multimodal_input.User_text "again"; User_text "last" ]
+      ~attachments:[] ()
+    |> Result.get_ok
+  in
   let id s = D.Request_id.of_string s |> Result.get_ok in
   let row delivery_key transcript_slot role text =
     { (msg ~role text) with delivery_provenance = Some { D.delivery_key; transcript_slot } }
@@ -530,14 +539,15 @@ let test_recent_input_is_scoped_by_operation () =
     ; msg ~role:Store.Role.User "no provenance"
     ; row current Terminal_result Assistant "answer"
     ; row current Accepted_user User "again"
+    ; row (D.Operation (id "next")) Accepted_user User "last"
     ]
   in
   let contents lines = List.map (fun (line : MS.recent_direct_line) -> line.content) lines in
-  check (list string) "only the current accepted user row is removed before the limit"
+  check (list string) "only the admitted batch's accepted user rows are removed before the limit"
     [ "again"; "other delivery"; "no provenance"; "answer" ]
-    (MS.recent_direct_conversation_of_messages ~current_operation ~limit:4 messages |> contents);
+    (MS.recent_direct_conversation_of_messages ~current_input ~limit:4 messages |> contents);
   check (list string) "without a separately supplied input the row is retained"
-    [ "again" ] (MS.recent_direct_conversation_of_messages ~limit:1 messages |> contents)
+    [ "last" ] (MS.recent_direct_conversation_of_messages ~limit:1 messages |> contents)
 ;;
 
 let passive (message : Store.chat_message) =

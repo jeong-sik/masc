@@ -17,6 +17,7 @@ type direct_message =
   ; user_blocks : Keeper_multimodal_input.user_input_block list
   ; attachments : Keeper_chat_store.attachment list
   ; user_agent_core_blocks : Agent_core.Types.content_block list option
+  ; input_operations : Keeper_chat_operation.Operation_id.t list
   }
 
 type request_error =
@@ -151,6 +152,7 @@ let nonempty_trimmed_option = function
 
 let direct_message
       ?base_path
+      ?(input_operations = [])
       ~media_store
       ~keeper_name
       ~prompt
@@ -191,6 +193,7 @@ let direct_message
     ; user_blocks
     ; attachments
     ; user_agent_core_blocks
+    ; input_operations
     }
 ;;
 
@@ -215,6 +218,19 @@ let direct_message_channel message = message.channel
 let direct_message_user_blocks message = message.user_blocks
 let direct_message_attachments message = message.attachments
 let direct_message_user_agent_core_blocks message = message.user_agent_core_blocks
+
+(* Input blocks, when present, replace the plain prompt. An image, a
+   different text block or a redacted row cannot prove this text is repeated.
+   Compare the entire text only after checking the admitted operation. *)
+let direct_message_supplies_input message ~request_id ~content =
+  let id = Keeper_chat_delivery_identity.Request_id.to_string request_id in
+  List.exists
+    (fun op -> String.equal id (Keeper_chat_operation.Operation_id.to_string op))
+    message.input_operations
+  && match message.user_agent_core_blocks with
+     | None -> String.equal content message.request.prompt
+     | Some blocks -> List.mem (Agent_core.Types.Text content) blocks
+;;
 
 let request_of_json json =
   let* fields = object_fields ~field:"delegate" json in

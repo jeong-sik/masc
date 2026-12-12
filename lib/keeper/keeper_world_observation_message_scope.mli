@@ -85,17 +85,16 @@ val preview_text : string -> string
 val speaker_display : Keeper_chat_store.chat_message -> string
 
 (** The newest [limit] lines of the transcript, oldest first. Passive rows,
-    copies of addressed broadcasts and the accepted user row of a supplied
-    [current_operation] are excluded before applying the limit. Pass it only
-    when the original request is being supplied separately. *)
+    copies of addressed broadcasts and accepted user rows already supplied
+    in [current_input] are excluded before applying the limit. *)
 val recent_direct_conversation_of_messages
-  :  ?current_operation:Keeper_chat_operation.Operation_id.t
+  :  ?current_input:Keeper_invocation_contract.direct_message
   -> ?limit:int
   -> Keeper_chat_store.chat_message list
   -> recent_direct_line list
 
 val collect_recent_direct_conversation
-  :  ?current_operation:Keeper_chat_operation.Operation_id.t
+  :  ?current_input:Keeper_invocation_contract.direct_message
   -> ?limit:int
   -> config:Workspace.config
   -> meta:keeper_meta

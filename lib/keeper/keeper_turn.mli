@@ -88,10 +88,8 @@ module For_testing : sig
   val direct_owner_conversation_context :
     config:Workspace.config ->
     meta:Keeper_meta_contract.keeper_meta ->
-    operation_id:Keeper_chat_operation.Operation_id.t ->
+    direct_message:Keeper_invocation_contract.direct_message ->
     operation_start:Keeper_turn_driver.operation_start ->
-    direct_reply:bool ->
-    channel:string ->
     string
 
   val surface_context_to_instructions : Yojson.Safe.t -> string option

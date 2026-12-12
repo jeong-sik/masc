@@ -734,7 +734,7 @@ let operation_succeeded ~base_path ~keeper_name request_id =
          operation.Keeper_chat_operation.state)
 ;;
 
-let operation_payload_of_json ?base_path ?connector_source ~media_store ~keeper_name ~operation_id ~source ~input () =
+let operation_payload_of_json ?base_path ?connector_source ?input_operations ~media_store ~keeper_name ~operation_id ~source ~input () =
   let open Result.Syntax in
   let resolved_base_path =
     match base_path, connector_source with
@@ -834,6 +834,7 @@ let operation_payload_of_json ?base_path ?connector_source ~media_store ~keeper_
   let* direct_message =
     Keeper_invocation_contract.direct_message
       ?base_path:resolved_base_path
+      ?input_operations
       ~media_store
       ~keeper_name
       ~prompt:invocation_prompt
@@ -3133,6 +3134,7 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
        | Some input ->
          (match
             operation_payload_of_json ~connector_source:(base_path, clock)
+              ~input_operations:member_ids
               ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
               ~keeper_name
               ~operation_id:operation.operation_id

@@ -940,15 +940,32 @@ let test_direct_owner_context_excludes_connector_turns () =
         K.append_user_message_once ~base_dir ~keeper_name ~delivery_key:(failure_key "live")
           ~content:"current request" ~attachments:[] ()
         |> Result.get_ok |> ignore;
-        let context ?(operation_start =
+        let context ?(user_blocks = []) ?(operation_start =
             Masc.Keeper_turn_driver.From_admitted_input { on_input_restart = (fun () -> false) })
             ~direct_reply ~channel () =
+          let direct_message =
+            Masc.Keeper_invocation_contract.direct_message
+              ~input_operations:[ operation_id ]
+              ~media_store:(Agent_core.History.Memory_store.create ())
+              ~keeper_name ~prompt:"current request" ~direct_reply ~channel
+              ~user_blocks ~attachments:[] ()
+            |> Result.get_ok
+          in
           KT.For_testing.direct_owner_conversation_context
-            ~config ~meta ~operation_id ~operation_start ~direct_reply ~channel
+            ~config ~meta ~direct_message ~operation_start
         in
         let owner_context = context ~direct_reply:true ~channel:"" () in
         Alcotest.(check bool) "admitted input is supplied separately" false
           (String_util.contains_substring owner_context "current request");
+        let image =
+          Masc.Keeper_multimodal_input.User_image
+            (Url_ref { value = "https://example.org/image.png"; mime_type = Some "image/png" })
+        in
+        List.iter
+          (fun user_blocks ->
+             let rendered = context ~user_blocks ~direct_reply:true ~channel:"" () in
+             check_contains ~name:"blocks omit the original question" ~needle:"current request" rendered)
+          [ [ image ]; [ Masc.Keeper_multimodal_input.User_text "different" ] ];
         List.iter
           (fun operation_start ->
              let resumed = context ~operation_start ~direct_reply:true ~channel:"" () in

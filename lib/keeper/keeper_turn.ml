@@ -74,22 +74,22 @@ let direct_turn_observation ~(config : Workspace.config) ~active_goals (meta : k
 let direct_owner_conversation_context
       ~(config : Workspace.config)
       ~(meta : keeper_meta)
-      ~operation_id
+      ~direct_message
       ~(operation_start : Keeper_turn_driver.operation_start)
-      ~(direct_reply : bool)
-      ~(channel : string)
   : string
   =
+  let direct_reply = Keeper_invocation_contract.direct_message_direct_reply direct_message in
+  let channel = Keeper_invocation_contract.direct_message_channel direct_message in
   if (not direct_reply) || String.trim channel <> ""
   then ""
   else
-    let current_operation =
+    let current_input =
       match operation_start with
-      | From_admitted_input _ -> Some operation_id
+      | From_admitted_input _ -> Some direct_message
       | From_runtime_retry | From_other_continuation -> None
     in
     Keeper_world_observation_message_scope.collect_recent_direct_conversation
-      ?current_operation ~config ~meta ()
+      ?current_input ~config ~meta ()
     |> Keeper_world_observation_message_scope.render_recent_direct_conversation_context
 
 (* Flatten newlines/tabs to spaces and trim, so a co-view value never breaks
@@ -453,10 +453,6 @@ let run_keeper_invocation_turn_admitted_inner
         (Keeper_invocation_contract.direct_message_surface_context direct_message)
         surface_context_to_instructions
   in
-  let direct_reply =
-    Keeper_invocation_contract.direct_message_direct_reply direct_message
-  in
-  let channel = Keeper_invocation_contract.direct_message_channel direct_message in
   let user_blocks =
     Keeper_invocation_contract.direct_message_user_agent_core_blocks direct_message
   in
@@ -762,8 +758,7 @@ let run_keeper_invocation_turn_admitted_inner
                  legacy memory-bank "Long-term memory:" block is gone. *)
               let recent_direct_conversation_text =
                 direct_owner_conversation_context
-                  ~config:ctx.config ~meta ~operation_id ~operation_start ~direct_reply
-                  ~channel
+                  ~config:ctx.config ~meta ~direct_message ~operation_start
               in
               (* 2. Worktree changes *)
               let worktree_text =

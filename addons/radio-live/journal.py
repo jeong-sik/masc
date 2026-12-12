@@ -357,6 +357,7 @@ def episode(db, start):
         "requests": rows("SELECT at,selection,taken_by FROM choices WHERE start=? ORDER BY at"),
         "breaks": breaks,
         "songs": rows("SELECT * FROM music WHERE start=? ORDER BY placed"),
-        "catalogue_requests": rows("SELECT * FROM requests_to_verify WHERE start=? ORDER BY at"),
+        "catalogue_requests": rows("SELECT * FROM requests_to_verify WHERE start=? ORDER BY at")
+                              if has_table(db, "requests_to_verify") else [],
         "decisions": rows("SELECT at,action,ticket FROM transitions WHERE start=? ORDER BY seq"),
     }

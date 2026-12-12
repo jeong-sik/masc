@@ -177,6 +177,12 @@ class Link:
                 gap = self.gap(now)
                 if not gap or item.get("generation") != gap.generation:
                     return None
+                if item["interval"] == "music":
+                    db = self.journal.db
+                    if db.in_transaction or not db.execute("""SELECT 1 FROM intervals
+                            WHERE ticket=? AND start=? AND host=? AND track=? AND played=? AND ended IS NULL""",
+                            (item["ticket"], item["start"], item["host"], item["digest"], item["started"])).fetchone():
+                        return None
                 valid = min(valid, secondary["updated"] + LEASE, gap.deadline)
             elif item.get("interval"):
                 return None

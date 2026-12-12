@@ -12,7 +12,7 @@ import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "addons/radio-live"))
-from journal import episode
+from journal import episode, has_table
 from radio_plan import KST, SLOT, number, slot
 
 
@@ -26,6 +26,8 @@ def read(home, mode, start, pending=False):
         db.row_factory = sqlite3.Row
         db.execute("BEGIN")
         if pending:
+            if not has_table(db, "requests_to_verify"):
+                return {"mode": mode, "pending": []}
             return {"mode": mode, "pending": [dict(r) for r in db.execute("""
                     SELECT start,provider,artist,title,link,count(*) AS requests
                     FROM requests_to_verify WHERE matched IS NULL

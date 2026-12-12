@@ -153,16 +153,14 @@ class Intervals:
             self.stop(now)
             return
         if not self.publish(now):
+            self.stop(time.time())
             return
         LOG.info("station identification before %s", song["title"])
 
     def publish(self, now):
         self.link.send(now, self.item)
         published = time.time()
-        if published >= self.item["until"] or not self.continuous(published) or self.gap(published) != self.cover:
-            self.stop(published)
-            return False
-        return True
+        return published < self.item["until"] and self.continuous(published) and self.gap(published) == self.cover
 
     def play(self):
         record, track = self.item, self.track
@@ -175,16 +173,35 @@ class Intervals:
         with audio_file(path, round(16000 * track["seconds"])) as source:
             if hashlib.file_digest(source, "sha256").hexdigest() != track["digest"]:
                 raise ValueError("Station track was replaced")
-        now = time.time()
-        if now < record["until"] or not self.continuous(now) or self.gap(now) != self.cover:
-            self.stop(now)
-            return
-        self.item = {**record, "started": now, "until": now + track["seconds"], "interval": "music",
-                     "digest": track["digest"], "id": identity("air", self.j.mode, key, "interval")}
-        if not self.publish(now):
-            return
-        with self.db:
-            self.db.execute("UPDATE intervals SET played=? WHERE ticket=?", (now, key))
+        # The marker is provisional until the same transaction commits. Link.read
+        # checks the placement before serving it, including after a failed commit.
+        committed = False
+        try:
+            with self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                now = time.time()
+                if now < record["until"] or not self.continuous(now) or self.gap(now) != self.cover:
+                    return
+                row = self.db.execute("""UPDATE intervals SET played=?
+                    WHERE ticket=? AND start=? AND host=? AND recording=? AND track=?
+                    AND played IS NULL AND ended IS NULL""",
+                    (now, key, record["start"], record["host"], record["digest"], track["digest"]))
+                if row.rowcount != 1:
+                    self.item = None  # Never stamp an end time on a different or completed placement.
+                    return
+                self.item = {**record, "started": now, "until": now + track["seconds"], "interval": "music",
+                             "digest": track["digest"], "id": identity("air", self.j.mode, key, "interval")}
+                if not self.publish(now):
+                    self.db.rollback()
+                    return
+            committed = True
+        except sqlite3.Error:
+            # Do not attempt another write to a locked journal during cleanup.
+            self.item = None
+            raise
+        finally:
+            if not committed:
+                self.stop(time.time())
         LOG.info("station original %s", track["title"])
 
     async def tick(self, now):

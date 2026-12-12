@@ -57,11 +57,21 @@ let launch mode expected base =
   let path = Sys.executable_name in
   let child = Unix.create_process path [|path;"--board-commit-cut";mode;base|]
       Unix.stdin Unix.stdout Unix.stderr in
-  match snd (Unix.waitpid [] child) with
+  match snd (Safe_ops.waitpid_nointr child) with
   | Unix.WEXITED code -> Alcotest.(check int) "child stopped at the exact writer cut" expected code
   | _ -> Alcotest.fail "child did not exit normally"
 
 let rejected_input_path base = Filename.concat base "captured-source.json"
+
+let capture_close base required_board =
+  let path = rejected_input_path base in
+  if not (Sys.file_exists path) then begin
+    let event = Patchbay_producer.envelope (Keeper_turn_closed {event_id="overlapping-close";keeper_name="worker"}) in
+    let state = Engine.enqueue_source ~required_board Engine.empty_state ~now:1.
+        ~owner:Engine.Owner_in_backlog {event with causes=[prior_root]} in
+    Fs_compat.save_file_atomic path (Yojson.Safe.to_string (Engine.state_to_yojson state))
+    |> Result.fold ~ok:Fun.id ~error:failwith
+  end
 
 let rejected_child base =
   Mirage_crypto_rng_unix.use_default ();
@@ -88,19 +98,10 @@ let rejected_child base =
           successor_id=None; summary=Some "closed during the append"} in
         Hashtbl.replace s.posts (Board.Post_id.to_string parent.id) {parent with closed=Some closed}
       end);
-    let capture_close required_board =
-      let path = rejected_input_path base in
-      if not (Sys.file_exists path) then begin
-        let event = Patchbay_producer.envelope (Keeper_turn_closed {event_id="overlapping-close";keeper_name="worker"}) in
-        let state = Engine.enqueue_source ~required_board Engine.empty_state ~now:1.
-            ~owner:Engine.Owner_in_backlog {event with causes=[prior_root]} in
-        Fs_compat.save_file_atomic path (Yojson.Safe.to_string (Engine.state_to_yojson state))
-        |> Result.fold ~ok:Fun.id ~error:failwith
-      end in
     Dispatch.set_work_capture stamp;
     Dispatch.set_work_resolution_observer (fun w -> function
-      | Work.Awaiting_confirmation -> capture_close [w]
-      | Work.Rejected -> save_ref base w; capture_close []
+      | Work.Awaiting_confirmation -> capture_close base [w]
+      | Work.Rejected -> save_ref base w; capture_close base []
       | Work.Confirmed -> failwith "a rejected Board write was counted as progress");
     (match comment s parent "must really be rejected by the Board" with
      | Error (Board.Validation_error detail) ->
@@ -135,6 +136,96 @@ let value base w = match Dispatch.read_work ~base_path:base [w] with
   | [actual, Ok v] when w = actual -> v
   | [_, Error e] -> Alcotest.fail e
   | _ -> Alcotest.fail "expected one exact source lookup"
+
+let rejection_path s = Filename.concat (Board.workspace_masc_dir s) "board_comment_rejections.jsonl"
+
+let add_receipt path w =
+  let line = Yojson.Safe.to_string (Board_work_ref.to_yojson w) ^ "\n" in
+  ignore (Result.get_ok (Fs_compat.append_private_jsonl_durable_stable_result path line))
+
+let competing_writer_child ~block_receipt base =
+  Mirage_crypto_rng_unix.use_default ();
+  run_eio (fun () ->
+    let s = store base in
+    let parent = post s "parent" in
+    Dispatch.set_work_capture stamp;
+    Dispatch.set_work_resolution_observer (fun w -> function
+      | Work.Awaiting_confirmation ->
+          save_ref base w;
+          capture_close base [w];
+          (* A different Board store publishes a real row between this
+             comment's provisional append and its exact-cursor confirmation. *)
+          Dispatch.set_work_capture (fun ~author:_ ~content:_ -> None);
+          let other = require (comment (store base) parent "independent reply") in
+          if block_receipt then Unix.mkdir (rejection_path s) 0o700;
+          Yojson.Safe.to_file (Filename.concat base "other.json")
+            (`String (Board.Comment_id.to_string other.id))
+      | Work.Rejected when w = get_ref base -> Unix._exit 26
+      | Work.Rejected | Work.Confirmed -> failwith "unexpected Board resolution");
+    match comment s parent "must not count as progress" with
+    | Error (Board.Io_error _) when block_receipt -> Unix._exit 27
+    | Error _ | Ok _ -> failwith "confirmation did not report its rejection")
+
+let verify_overlapping_close () =
+  let base = mkbase () in
+  launch "competing-writer" 26 base;
+  run_eio (fun () ->
+    let w = get_ref base in
+    let state = Yojson.Safe.from_file (rejected_input_path base) |> Engine.state_of_yojson |> Result.get_ok in
+    check "the close was saved while the comment was provisional" true
+      (Engine.board_witnesses state = [w] && Engine.first_ready_source state = None);
+    let comment_id = Yojson.Safe.from_file (Filename.concat base "other.json") |> Yojson.Safe.Util.to_string in
+    let other = require (Board.get_comment (store base) ~comment_id) in
+    Alcotest.(check string) "the other writer's row survives" "independent reply" other.content;
+    check "restart recovers the exact rejection" true (value base w = Work.Rejected);
+    let changed = {w with revision="other-content"} in
+    check "the rejection cannot release a different revision" true
+      (match Dispatch.read_work ~base_path:base [changed] with [_,Error _] -> true | _ -> false);
+    let ready = Engine.resolve_board_witness state w ~confirmed:false |> Engine.first_ready_source |> Option.get in
+    Alcotest.(check string) "the waiting close can now run" "overlapping-close" ready.envelope.event_id;
+    check "the refusal adds no work" true (ready.envelope.causes = [prior_root]))
+
+let verify_removed_comment () =
+  let base = mkbase () in
+  launch "competing-writer" 26 base;
+  run_eio (fun () ->
+    let w = get_ref base in
+    let s = store base in
+    let comment_id = Board_work_ref.event_id w in
+    let own = require (Board.get_comment s ~comment_id) in
+    let other_id = Yojson.Safe.from_file (Filename.concat base "other.json") |> Yojson.Safe.Util.to_string in
+    let other = require (Board.get_comment s ~comment_id:other_id) in
+    let unresolved witness = match Dispatch.read_work ~base_path:base [witness] with
+      | [_, Error _] -> true | _ -> false in
+    List.iter (fun witness ->
+      add_receipt (rejection_path s) witness;
+      check "a receipt cannot override conflicting or unattributed rows" true (unresolved witness))
+      [{w with revision="conflict"}; {w with target=Comment other.id}];
+    let post_id = Board.Post_id.to_string own.post_id in
+    (match require (Board.delete_post s ~authorization:Board.Operator_deletion ~post_id) with
+     | Board.Durable_deletion -> ()
+     | Deletion_decision_pending why | Deletion_persistence_pending why -> Alcotest.fail why);
+    check "removing the post removed its provisional comment" true
+      (match Board.get_comment (store base) ~comment_id with
+       | Error (Board.Comment_not_found _) -> true | _ -> false);
+    check "the exact rejection survives parent removal" true (value base w = Work.Rejected);
+    check "absence alone cannot settle work" true (unresolved {w with revision="missing"});
+    ignore (Result.get_ok (Fs_compat.append_private_jsonl_durable_stable_result
+      (Board.comments_path s) "invalid comment\n"));
+    check "an unreadable comments source cannot certify absence" true (unresolved w))
+
+let verify_missing_rejection () =
+  let base = mkbase () in
+  launch "blocked-receipt" 27 base;
+  run_eio (fun () ->
+    let w = get_ref base in
+    let path = rejection_path (store base) in
+    check "an unreadable receipt cannot release the close" true
+      (match Dispatch.read_work ~base_path:base [w] with [_,Error _] -> true | _ -> false);
+    Unix.rmdir path;
+    add_receipt path {w with revision="different-revision"};
+    check "a different revision's rejection cannot release this witness" true
+      (value base w = Work.Awaiting_confirmation))
 
 let verify_pending mode code () =
   let base = mkbase () in launch mode code base;
@@ -177,6 +268,9 @@ let verify_confirmed mode () =
   let base = mkbase () in launch mode 25 base;
   run_eio (fun () ->
     let w = get_ref base in
+    (match w.target with
+     | Board_work_ref.Comment _ -> add_receipt (rejection_path (store base)) w
+     | Post _ -> ());
     check "fresh reader recovers the original committed publication" true (value base w = Work.Confirmed);
     let changed = {w with turn=Ids.Turn_ref.make ~trace_id:"patchbay-board-worker" ~absolute_turn:8} in
     check "a later turn of the same Keeper cannot claim it" true
@@ -199,9 +293,14 @@ let verify_confirmed mode () =
 
 let () = match Array.to_list Sys.argv with
   | [_;"--board-commit-cut";"refused";base] -> rejected_child base
+  | [_;"--board-commit-cut";"competing-writer";base] -> competing_writer_child ~block_receipt:false base
+  | [_;"--board-commit-cut";"blocked-receipt";base] -> competing_writer_child ~block_receipt:true base
   | [_;"--board-commit-cut";mode;base] -> child mode base
   | _ -> Alcotest.run "Patchbay Board work" ["commit and restart",
       [ Alcotest.test_case "post committed before callback exits" `Quick (verify_confirmed "post");
         Alcotest.test_case "comment final confirmation before callback exits" `Quick (verify_confirmed "comment");
         Alcotest.test_case "provisional comment never counts as work" `Quick (verify_pending "provisional" 23);
-        Alcotest.test_case "rejected comment cleanup releases the original source on restart" `Quick verify_rejected_cleanup ]]
+        Alcotest.test_case "rejected comment cleanup releases the original source on restart" `Quick verify_rejected_cleanup;
+        Alcotest.test_case "refused confirmation releases an overlapping close on restart" `Quick verify_overlapping_close;
+        Alcotest.test_case "only a durable matching rejection releases a provisional row" `Quick verify_missing_rejection;
+        Alcotest.test_case "an exact rejection survives removal of the parent" `Quick verify_removed_comment ]]

@@ -3,7 +3,7 @@ rfc: "patchbay-stages-first-class-modules-across-bays"
 title: "패치베이가 1급 모듈을 개별 페이스플레이트로 세우고 신호 단(Bay)을 따라 직렬·병렬로 잇는다"
 status: Draft
 created: 2026-12-08
-updated: 2026-12-09
+updated: 2026-12-12
 author: jeong-sik
 related: ["a-patch-cable-connects-named-jacks-across-modules", "keeper-group-is-a-config-file-that-names-its-goals", "lane-patch-feedback", "keeper-reaction-and-queue", "lane-declaration-operator-authority", "a-connector-reply-is-the-turns-answer", "the-server-names-no-keeper-for-its-own-work", "0482"]
 ---
@@ -468,8 +468,8 @@ cursor:
 - Goal 생산자는 cursor와 Goal마다 기억하는 값(고리 밖 주체가 낸 마지막 단계 행, 마지막 검토의 기준 리비전과 결과)을 자기 파일에 저장한다.
   - `completed`·`dropped` 로 간 Goal 은 파일에서 지운다. 다시 열리면 사람이 연 행이 새 바깥 행이 되고, Keeper 가 연 Goal 은 기억 없이 시작한다. 그래서 파일은 끝난 Goal 로 자라지 않는다.
   - 생산자는 엔진이 사건을 처리하고 상태를 저장한 뒤에 cursor 를 쓴다.
-  - 두 쓰기 사이에 서버가 죽으면 그 행을 다시 읽는다. 그 행을 들은 케이블마다 엔진은 그 행의 revision 을 이미 잡고 있어서(Held_same) Keeper 를 다시 깨우지 않는다.
-  - 반대쪽 창은 남는다. 엔진이 상태를 저장한 뒤 깨움을 실행하기 전에 서버가 죽으면 그 깨움은 사라진다. 다시 읽어도 Held_same 이라 다시 가지 않는다. 엔진 v3 도 이 창을 둔다(§7.13).
+  - 두 쓰기 사이에 서버가 죽으면 그 행을 다시 읽는다. 엔진은 `last_goal_event`에서 동일한 봉투를 확인하고 새 전달 요청을 만들지 않는다.
+  - 엔진은 라우팅 결과와 `pending_deliveries`를 함께 저장한다. 전달 전에 서버가 죽으면 재시작 후 같은 전달 요청을 다시 제시한다(§7.8).
 - 읽을 때 그 위치 바로 앞 줄의 `sha256` 을 맞춰 본다. 다르거나 cursor 가 파일 끝을 넘으면, 같은 잠금 아래 다 쓴 줄에서 마지막으로 소비한 줄을 찾는다.
   - 정확히 한 줄이 일치하면 새 위치의 다음 줄부터 읽는다. 일치하는 줄이 없거나 여러 줄이면 기존 cursor 와 실패 이유를 보존한다. 원장을 복원한 뒤 다음 읽기에서 이어 간다.
 - 줄바꿈 없이 덜 쓰인 마지막 행은 읽지 않는다. cursor 는 다 쓴 줄 뒤에만 선다.
@@ -665,11 +665,11 @@ cursor:
   - 지금 코드는 이 예외를 승인 판정에만 둔다(`keeper_world_observation.ml:1914-1928`, `:1986`). 새 종류도 같은 판정에 넣는다.
 - 지금 패치베이 carry 와 다른 곳은 대화 턴뿐이다. 자율 턴의 `Turn_substantive` 는 끝난 턴(`Turn_completed`)이다(`lib/keeper/keeper_unified_turn.ml:1360-1362`). 체크포인트·넘김·입력 대기는 둘 다 남긴다.
 
-신호가 사라지는 곳(큐 쪽):
+§7.7이 제안하는 직접 큐 전달에서 신호를 놓칠 수 있는 경우는 다음과 같다. 현재 v3의 예약 전달은 §7.8에 따른다.
 
 - 대기 행이 4096 개면 큐가 넣기를 거절한다(`keeper_event_queue_state_core.ml:177`, `:466-467`). 패치베이는 거절을 엔진에 돌려준다. 엔진은 그 깨움을 「사라짐」으로 읽는다(§7.7.8).
 - 서버가 멈추는 중이면 큐가 넣기를 거절한다(`Stimulus_shutdown_reserved`, `keeper_registry_event_queue.ml:477-482`, `:571-580`).
-  - §7.8 은 라우팅이 만들고 아직 보내지 않은 효과를 저장한다고 적었다. 엔진 v3 가지는 저장하지 않기로 했다(그 가지의 §7.8). 저장하지 않으면 이 깨움은 사라진다. 예약 길에도 있던 틈이다.
+  - 현재 v3에서 종료 펜스로 Keeper 깨움 예약을 만들 수 없으면 엔진은 `pending_deliveries`에 그 요청과 거절 사유를 남긴다. 정비 루프는 같은 요청을 다시 전달한다(§7.8).
 - 반응 원장에 읽을 수 없는 줄이 있고 그 행을 받은 기록도 없으면 넣기가 실패한다(`keeper_reaction_ledger.mli:352-372`). 한 번만 넣으려는 확인이 답을 못 내서다.
 - 큐 파일을 읽을 수 없으면 격리한다(`lib/keeper_runtime/keeper_event_queue_quarantine.mli:1-3`). 그 파일의 대기 행은 Keeper 에게 가지 않는다. 모든 입력 종류가 같다.
 - 운영자는 행을 취소하거나 다른 Keeper 로 옮길 수 있다(`keeper_registry_event_queue.ml:27-41`). 잃는 것이 아니라 운영자의 결정이다.
@@ -769,6 +769,7 @@ cursor:
 전달할 때 `patchbay-state.json`에 라우팅 상태와 전달 의무를 함께 저장한다.
 
 - `last_goal_event`는 순서대로 읽는 Goal 생산자가 마지막으로 보낸 봉투다. 바이트 cursor와 Goal별 기억은 생산자 파일에 둔다(§7.3).
+- Board 댓글을 확정하는 쓰기가 거절되면 `<base_path>/.masc/board_comment_rejections.jsonl`에 댓글 ID와 작성자, 턴, 내용 리비전을 기록한다. 재시작 후에도 이 네 값이 일치해야 해당 턴의 대기를 푼다. 확정된 댓글이 있으면 그 결과가 우선한다. 저장 결과가 불확실하거나 원장을 읽지 못하면 대기를 유지한다.
 - `pending_deliveries`는 수신자에게 아직 인계하지 못한 요청이다. 각각 기존 `next_seq`에서 부여한 순번, 최초 시각, 케이블과 봉투, 대상, 접수 상태를 갖는다. Keeper는 당시 선택된 이름·모드·예약 시각과 다른 경유 케이블을 갖는다. Add-on refresh는 확인된 각 instance에 요청 하나를 남긴다.
 - Keeper 예약/다음 턴 영수증과 Add-on action 영수증은 원래 요청의 신원으로 다시 확인한다. 요청 한 건의 영속 접수 사실을 알 수 없으면 그 대상과 이유를 남긴다. Fusion 수신자는 먼저 사건을 저장한다. 패널·심판이 끝나면 엔진이 같은 요청 ID의 종단 근거를 확인한다. 하류 `settled`·`degraded` 포트에 보낼 영수증은 `Terminal_pending_emit`에 남는다.
 - Goal 생산자가 읽고 검증한 행은 계산한 revision과 함께 엔진의 비공개 입력 보관에 들어간다. cursor를 옮기기 전에 라우팅·전달 의무와 같은 쓰기로 저장한다. 케이블·Keeper wake·GraphQL에는 기존 refs만 싣는다. 엔진은 마지막 Goal checkpoint, Join 도착, 그룹 대기 항목, 아직 라우팅하지 않은 source, Git·PR 증거를 기다리는 code source, 수신 확인 전의 전달이 그 행을 참조하는 동안 보관한다. 같은 의미 revision의 서로 다른 occurrence는 허용하고, 같은 event ID의 다른 바이트는 거절한다. Fusion 수신자는 운영자 경로에서 이 입력을 자기 Queued 영수증으로 인수한다. direct는 그 occurrence를, Join은 해당 ref에 기여한 occurrence를 읽으며 회전한 현재 원장을 다시 재구성하지 않는다.

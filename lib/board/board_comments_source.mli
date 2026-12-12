@@ -63,6 +63,15 @@ val append : store -> admission:Board_comment_admission.t -> comment -> append_r
     actual append result and inner-to-outer cleanup diagnostics. *)
 val confirm : store -> original:append_receipt -> comment -> append_receipt write_outcome
 (** Append the final accepted row at the exact original provisional receipt. *)
+
+val record_rejection : store -> original:append_receipt -> Board_work_ref.t -> unit write_outcome
+(** Record a definitive confirmation nonwrite without changing the comment
+    cursor. Never called for an unknown write or a committed final row. *)
+
+val read_rejections : store -> (Board_work_ref.t list, string) result
+(** Only an exact receipt can settle a provisional or since-removed comment.
+    The caller must first establish a complete, readable comments source. *)
+
 val publish_append : store -> append_receipt -> unit write_outcome
 (** Acknowledge the exact store-owned receipt after a normal state callback.
     Rejected publication must first record the owned row's cleanup as dirty.

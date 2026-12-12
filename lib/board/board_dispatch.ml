@@ -253,18 +253,31 @@ let read_work ~base_path witnesses =
     let load f = Result.map_error (fun (_, e) -> Printexc.to_string e) (f store) in
     let posts = lazy (load Board_store_load.load_persisted_posts) in
     let comments = lazy (load Board_store_load.load_persisted_comments) in
+    let rejections = lazy (Board_comments_source.read_rejections store) in
     List.map (fun (w : Board_work_ref.t) ->
       let open Result.Syntax in
-      let work = match w.target with
+      let rejected_or fallback =
+        let* rejected = Lazy.force rejections in
+        if List.mem w rejected then Ok Board_work.Rejected else fallback in
+      let resolution = match w.target with
         | Board_work_ref.Post _ ->
           let* _ = Lazy.force posts in
-          let+ () = Board.require_posts_source_readable store |> Result.map_error Board.show_board_error in
-          Option.bind (Hashtbl.find_opt store.posts (Board_work_ref.event_id w)) (fun (p : Board.post) -> p.patchbay_work)
+          let* () = Board.require_posts_source_readable store |> Result.map_error Board.show_board_error in
+          Board_work.check w (Option.bind (Hashtbl.find_opt store.posts (Board_work_ref.event_id w))
+            (fun (p : Board.post) -> p.patchbay_work))
         | Comment _ ->
           let* _ = Lazy.force comments in
-          let+ () = Board.require_comments_source_readable store |> Result.map_error Board.show_board_error in
-          Option.bind (Hashtbl.find_opt store.comments (Board_work_ref.event_id w)) (fun (c : Board.comment) -> c.patchbay_work) in
-      w, Result.bind work (Board_work.check w)) witnesses
+          let* () = Board.require_comments_source_readable store |> Result.map_error Board.show_board_error in
+          (* Deleting a post also removes its provisional replies. A present
+             row must still prove the original identity before any lookup. *)
+          match Hashtbl.find_opt store.comments (Board_work_ref.event_id w) with
+          | None -> rejected_or (Board_work.check w None)
+          | Some comment ->
+              let* decision = Board_work.check w comment.patchbay_work in
+              match decision with
+              | Confirmed | Rejected -> Ok decision
+              | Awaiting_confirmation -> rejected_or (Ok decision) in
+      w, resolution) witnesses
 
 let board_signal_hook : (addressed_board_signal -> unit) option Atomic.t =
   Atomic.make None

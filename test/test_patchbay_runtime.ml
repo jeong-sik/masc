@@ -3038,6 +3038,88 @@ exclude_actor = false
         (Ids.Turn_ref.absolute_turn repeated.origin.turn, repeated.changed_content)
     | _ -> Alcotest.fail "two canonical measured rows required")
 
+let test_board_confirmation cut () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let module Board = Masc_board_handlers.Board in
+  let lookup = Masc_board_handlers.Recipient_lookup.none_declared in
+  let keeper_name = "worker" in
+  let initial = Board.create_store ~base_path () in
+  Result.get_ok (Board.initialize_store initial);
+  let parent = Result.get_ok (Board.create_post initial ~lookup ~author:"planner"
+      ~content:"watch the closing turn" ~post_kind:Board.Human_post ~ttl_hours:0 ()) in
+  let post_id = Board.Post_id.to_string parent.id in
+  let reply store author content =
+    Board.add_comment store ~reader:Masc_board_handlers.Board_access.Operator
+      ~lookup ~post_id ~author ~content ~ttl_hours:0 () in
+  let seed = Result.get_ok (reply initial "other" "existing row") in
+  let foreign = {seed with id = Board.Comment_id.generate (); content = "concurrent row"} in
+  let suffix = Yojson.Safe.to_string (Board.comment_to_yojson foreign) ^ "\n" in
+  let path = Board.comments_path initial in
+  let lock = Unix.stat (Fs_compat.private_jsonl_lock_path path) in
+  let after_unlock = Atomic.make (fun () -> ()) in
+  let io : Fs_compat.private_jsonl_transaction_io_for_testing = {
+    before_sync_parent = ignore;
+    close_fd = (fun fd ->
+      let stat = Unix.fstat fd in
+      Unix.close fd;
+      if stat.st_dev = lock.st_dev && stat.st_ino = lock.st_ino then
+        (Atomic.exchange after_unlock ignore) ()) } in
+  let store = Board.create_store_with_comments_io_for_testing ~base_path ~io () in
+  Result.get_ok (Board.initialize_store store);
+  write_carry_patch ~config_root ~name:"board-confirmation"
+    [carry_cable ~id:"watch" ~from:"keeper:worker.out.turn_closed" ~to_:"keeper:audit.in.inbox"];
+  let expected = with_installed_runtime ~config (fun () ->
+    Patchbay_runtime.with_turn_causality ~keeper_name (fun () ->
+      let started, _ = start ~config keeper_name in
+      (* Both cuts are after a durable append, once its sibling lock is free.
+         Change the cursor after the provisional row or lose the reply to the
+         final append. The two cases must give the close different causes. *)
+      Atomic.set after_unlock (fun () ->
+        match cut with
+        | `Competing_writer ->
+            Out_channel.with_open_gen [Open_wronly; Open_append; Open_binary] 0o600 path
+              (fun channel -> output_string channel suffix; flush channel;
+                Unix.fsync (Unix.descr_of_out_channel channel))
+        | `Lost_reply ->
+            Atomic.set after_unlock (fun () -> raise (Eio.Cancel.Cancelled (Failure "lost reply"))));
+      let expected = match cut with
+        | `Competing_writer ->
+            (match reply store keeper_name "refused confirmation" with
+             | Error (Board.Io_error _) -> ()
+             | Error error -> Alcotest.fail (Board.show_board_error error)
+             | Ok _ -> Alcotest.fail "stale confirmation succeeded");
+            (match store.comments_source with
+             | Board.Comments_refused {failure = Comments_transaction_failed (Cursor_mismatch _); _} -> ()
+             | _ -> Alcotest.fail "the competing append did not invalidate the original cursor");
+            Ids.Turn_ref.to_string (turn_ref keeper_name)
+        | `Lost_reply ->
+            (match reply store keeper_name "committed before cancellation" with
+             | exception Eio.Cancel.Cancelled _ -> ()
+             | _ -> Alcotest.fail "confirmation cancellation was lost");
+            match Patchbay_runtime.required_board_work started with
+            | [w] -> Board_work_ref.event_id w
+            | _ -> Alcotest.fail "uncertain confirmation lost its witness" in
+      Alcotest.(check bool) "the live turn claimed no unverified progress" false
+        (Patchbay_runtime.turn_has_committed_progress started);
+      finish ~config keeper_name (Some Audit.Turn_failed) started;
+      expected)) in
+  (match cut with
+   | `Competing_writer ->
+       let fresh = Board.create_store ~base_path () in
+       Result.get_ok (Board.initialize_store fresh);
+       let comment_id = Board.Comment_id.to_string foreign.id in
+       let retained = Result.get_ok (Board.get_comment fresh ~comment_id) in
+       Alcotest.(check string) "the other writer kept its row" foreign.content retained.content
+   | `Lost_reply -> ());
+  let delivered = carry_path ~config_root "audit" in
+  Alcotest.(check bool) "the original turn reached its receiver" true (Sys.file_exists delivered);
+  match read_carry_items delivered with
+  | [row] ->
+      let roots = json_member "causes" row |> Patchbay_engine.causal_roots_of_yojson |> Result.get_ok in
+      Alcotest.(check (list string)) "the receiver saw exactly the confirmed work or the original close"
+        [expected] (List.map (fun (r : Patchbay_signal.causal_root) -> r.root_event_id) roots)
+  | _ -> Alcotest.fail "the original turn must reach its receiver once"
+
 type idle_profile_cut = Readable_profile | Unreadable_member | Unavailable_roster
 
 let profile_cut_arg = function
@@ -3546,7 +3628,11 @@ let () =
           Alcotest.test_case "Task backlog retains the source through admission and acknowledgement failures" `Quick test_task_outbox_after_engine_and_ack_failure;
           Alcotest.test_case "a departed closer's group hands its original input to a live peer" `Quick test_group_survives_departing_closer;
           Alcotest.test_case "a group settles its queued sibling after a reserved wake and restart" `Quick
-            test_group_settles_reserved_sibling_after_restart] )
+            test_group_settles_reserved_sibling_after_restart;
+          Alcotest.test_case "a competing Board write releases the refused comment's turn" `Quick
+            (test_board_confirmation `Competing_writer);
+          Alcotest.test_case "lost Board confirmation recovers the committed comment before closing" `Quick
+            (test_board_confirmation `Lost_reply)] )
     ; ( "routing"
       , [ Alcotest.test_case "emit_trigger wake modes, schedule, carry, activity"
             `Quick test_emit_trigger_wake_modes_and_persistence

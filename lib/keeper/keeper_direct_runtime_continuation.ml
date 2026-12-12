@@ -88,10 +88,14 @@ let rec retry_wait ~keeper_name ~dispatch_snapshot ~lane ~now ~observed =
     else Ok (observed, lane) in
   let next_rest = Keeper_turn_driver.deferred_lane_rest ~keeper_name ~now next_lane in
   match dispatch_changed, next_rest with
-  | false, Keeper_turn_driver.Walk_waits_until _ -> Ok Keeper_owner.Keep_retry_wait
-  | (true, Keeper_turn_driver.Walk_waits_until _)
-  | (true, Keeper_turn_driver.Walk_head_serving _)
-  | (false, Keeper_turn_driver.Walk_head_serving _) ->
+  | false, Keeper_turn_driver.Walk_waits_until { release_at; _ }
+    when Option.fold ~none:false ~some:(fun saved -> Float.compare saved release_at >= 0)
+           retry.not_before ->
+    Ok Keeper_owner.Keep_retry_wait
+  | _, (Keeper_turn_driver.Walk_waits_until _ | Keeper_turn_driver.Walk_head_serving _) ->
+    (* Another request can extend the rest of the very same path. Keep
+       the checkpoint and persist the observed absolute release before
+       the owner considers the queued operation claimable. *)
     let not_before = match next_rest with
       | Keeper_turn_driver.Walk_waits_until {release_at; _} -> Some release_at
       | Keeper_turn_driver.Walk_head_serving _ -> None in

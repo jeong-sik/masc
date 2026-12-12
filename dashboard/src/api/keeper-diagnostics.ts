@@ -97,6 +97,27 @@ export function decodeKeeperLaneFailures(raw: unknown): readonly SharedKeeperLan
   return out
 }
 
+export interface KeeperTerminalFailure {
+  readonly kind: string
+  readonly runtime: string
+  readonly endedAt: string
+}
+
+/** The receipt's final candidate, never an earlier attempt that fell back
+ *  successfully. This describes one past request, not current attention. */
+export function decodeKeeperTerminalFailure(raw: unknown): KeeperTerminalFailure | null {
+  if (!isRecord(raw) || raw.state !== 'observed' || !isRecord(raw.turn) || !isRecord(raw.evidence)) return null
+  const terminal = raw.evidence.terminal
+  if (!isRecord(terminal) || terminal.kind !== 'candidate') return null
+  const failure = terminal.failure
+  if (!isRecord(failure) || !isRecord(failure.cause)) return null
+  const kind = asStr(failure.cause.kind)
+  const runtime = asStr(terminal.runtime_id)
+  const endedAt = asStr(raw.turn.ended_at)
+  if (!kind || !runtime || !endedAt || !Number.isFinite(Date.parse(endedAt))) return null
+  return { kind, runtime, endedAt }
+}
+
 /**
  * Exact decimal-string formatting for milli-Candle values (integers or fractional decayed milli strings).
  * Keeps integer strings exact beyond IEEE-754 MAX_SAFE_INTEGER and distinguishes `"0"` from absent (`"없음"`).

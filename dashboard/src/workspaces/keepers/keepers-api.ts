@@ -33,6 +33,7 @@ import {
 import {
   contextSeverityTone,
   decodeKeeperLaneFailures,
+  decodeKeeperTerminalFailure,
   decodeKeeperPathRest,
   decodeKeeperAttention,
   formatMilliCandleObserved,
@@ -505,6 +506,7 @@ export function decodeKeeperRoster(gateRaw: unknown): KeeperRosterItem[] {
       failing_since: asNum(raw.failing_since),
       next_action: asStr(raw.next_action),
       runtime_lane_failures: laneFailures,
+      last_terminal_failure: decodeKeeperTerminalFailure(raw.runtime_lane_observation),
       last_failure: lf,
       directory_issue: issue,
       turns_24h: turns24h,

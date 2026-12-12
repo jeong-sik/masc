@@ -9,7 +9,7 @@ import type { AttachmentRef } from '../../api/attachments'
 import type { KeeperEquipment, KeeperPortraitReading, PortraitSlot } from '../../lib/keeper-portrait'
 import type { KeeperChatDeliveryProvenance } from '../../keeper-delivery-provenance'
 import type { TelemetryFreshnessMetadata } from '../../api/dashboard-shared'
-import type { KeeperAttention } from '../../api/keeper-diagnostics'
+import type { KeeperAttention, KeeperTerminalFailure } from '../../api/keeper-diagnostics'
 
 export type RosterMode = 'companies' | 'attention' | 'wall24h'
 
@@ -256,6 +256,7 @@ export interface KeeperRosterItem {
   readonly failing_since?: number | null
   readonly next_action?: string | null
   readonly runtime_lane_failures?: readonly KeeperLaneFailure[]
+  readonly last_terminal_failure?: KeeperTerminalFailure | null
   readonly last_failure: { readonly cause: string; readonly at_unix: number | null } | null
   readonly directory_issue: string | null
   readonly turns_24h: number | null

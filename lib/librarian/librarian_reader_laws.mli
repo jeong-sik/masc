@@ -1,0 +1,23 @@
+
+module Nat :
+ sig
+ end
+
+val root_from : ('a1 -> 'a1 -> bool) -> 'a1 -> ('a1 * int) option -> int
+
+type scan_error =
+| Misaligned
+| Unreadable
+
+val retry_from_start : int -> scan_error -> bool
+
+type ('session, 'bundle) line =
+| Invalid
+| Metadata
+| Closed of 'session * 'bundle list * 'bundle list
+| Reset of 'session * 'session * 'bundle list
+
+val roots : ('a1 -> 'a2 -> 'a3) -> ('a1, 'a2) line -> 'a3 list
+
+val sweep_row :
+  ('a1 -> 'a2 -> 'a3) -> 'a3 list -> ('a1, 'a2) line -> 'a3 list option

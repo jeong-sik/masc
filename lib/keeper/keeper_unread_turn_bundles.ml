@@ -2,6 +2,7 @@ open Result.Syntax
 
 module Turn_store = Keeper_turn_log_store
 module Commit_store = Librarian_log_store
+module Laws = Librarian_reader_laws
 module Scan = Private_jsonl_scan
 
 type error =
@@ -65,19 +66,21 @@ let keeper_dirs turns_dir =
        |> Result.map List.rev)
 ;;
 
-let slice_roots ~session (slices : Keeper_turn_log.slice list) =
-  List.map (fun (slice : Keeper_turn_log.slice) -> { session; bundle = slice.Keeper_turn_log.bundle }) slices
-;;
+let root session (slice : Keeper_turn_log.slice) = { session; bundle = slice.bundle }
 
 let step ~keeper roots (scanned : Turn_store.scanned) =
-  match scanned.line with
-  | Error (_ : Turn_store.undecodable) ->
-    Scan.Stop (Line_undecodable { keeper; offset = scanned.at })
-  | Ok (Keeper_turn_log.Closed { after; unattributed; own; turn = _; at = _; outcome = _ }) ->
-    Scan.Continue (slice_roots ~session:after.Keeper_turn_log.trace (unattributed @ own) @ roots)
-  | Ok (Keeper_turn_log.Reset { before; closed_before; at = _; cause = _; after = _ }) ->
-    Scan.Continue (slice_roots ~session:before.Keeper_turn_log.trace closed_before @ roots)
-  | Ok (Keeper_turn_log.Log_started _ | Keeper_turn_log.Opened _) -> Scan.Continue roots
+  let row =
+    match scanned.line with
+    | Error _ -> Laws.Invalid
+    | Ok (Keeper_turn_log.Closed { after; unattributed; own; _ }) ->
+      Closed (after.trace, unattributed, own)
+    | Ok (Keeper_turn_log.Reset { before; after; closed_before; _ }) ->
+      Reset (before.trace, after.trace, closed_before)
+    | Ok (Keeper_turn_log.Log_started _ | Keeper_turn_log.Opened _) -> Metadata
+  in
+  match Laws.sweep_row root roots row with
+  | Some more -> Scan.Continue more
+  | None -> Scan.Stop (Line_undecodable { keeper; offset = scanned.at })
 ;;
 
 type counted =
@@ -96,19 +99,15 @@ let lines_from ~keeper ~turns_path ~from =
 (* Where the writer reads next in this turn log, when its commit log tail
    names this log. *)
 let first_unread ~memory_dir ~keeper (start : Turn_store.start) =
-  let in_this_log turn_log turn_log_offset =
-    if Keeper_turn_log.Log_id.equal turn_log start.id then Some turn_log_offset else None
+  let path = Commit_store.path_for_keepers_dir ~keepers_dir:memory_dir ~keeper_id:keeper in
+  let hint =
+    match Commit_store.read_tail path with
+    | Ok (Commit_store.Written { last = Librarian_log.Started { turn_log; turn_log_offset; _ }; _ })
+    | Ok (Written { last = Committed { turn_log; turn_log_offset; _ }; _ }) ->
+      Some (turn_log, turn_log_offset)
+    | Ok Commit_store.Nothing_written | Error _ -> None
   in
-  match
-    Commit_store.read_tail (Commit_store.path_for_keepers_dir ~keepers_dir:memory_dir ~keeper_id:keeper)
-  with
-  | Ok (Commit_store.Written { last = Librarian_log.Started { turn_log; turn_log_offset; _ }; _ }) ->
-    in_this_log turn_log turn_log_offset
-  | Ok
-      (Commit_store.Written
-         { last = Librarian_log.Committed { Librarian_log.turn_log; turn_log_offset; _ }; _ }) ->
-    in_this_log turn_log turn_log_offset
-  | Ok Commit_store.Nothing_written | Error (_ : Commit_store.read_error) -> None
+  Laws.root_from Keeper_turn_log.Log_id.equal start.id hint
 ;;
 
 let keeper_roots ~turns_dir ~memory_dir keeper =
@@ -118,20 +117,15 @@ let keeper_roots ~turns_dir ~memory_dir keeper =
     Error (Turn_log_unreadable { keeper; detail = Turn_store.read_error_to_string error })
   | Ok None -> Ok []
   | Ok (Some start) ->
-    let every_line () =
-      match lines_from ~keeper ~turns_path ~from:0 with
-      | Ok (Counted roots) -> Ok roots
-      | Ok Not_a_line_start ->
-        Error (Turn_log_unreadable { keeper; detail = "no line starts at its first byte" })
-      | Error error -> Error error
+    let rec collect from =
+      let* found = lines_from ~keeper ~turns_path ~from in
+      match found with
+      | Counted roots -> Ok roots
+      | Not_a_line_start ->
+        if Laws.retry_from_start from Misaligned then collect 0
+        else Error (Turn_log_unreadable { keeper; detail = "no line starts at its first byte" })
     in
-    (match first_unread ~memory_dir ~keeper start with
-     | None -> every_line ()
-     | Some from ->
-       (match lines_from ~keeper ~turns_path ~from with
-        | Ok (Counted roots) -> Ok roots
-        | Ok Not_a_line_start -> every_line ()
-        | Error error -> Error error))
+    collect (first_unread ~memory_dir ~keeper start)
 ;;
 
 let read ~turns_dir ~memory_dir =

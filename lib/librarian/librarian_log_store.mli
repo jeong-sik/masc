@@ -107,6 +107,8 @@ val fold_with_raw
 (** As {!fold}, with the original row bytes for lossless archival of decoding failures. *)
 
 type append_error =
+  | Invalid_line of string
+  (** Rejected before any journal I/O, including a row the reader would refuse. *)
   | End_moved of
       { expected : int
       ; actual : int

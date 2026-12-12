@@ -94,7 +94,6 @@ let skip (c : Log.commit) hole =
 let inconsistency : Log.line -> inconsistency option = function
   | Started s ->
     if Row.position Origin s.turn_log_offset then None else Some Bad_position
-  | Committed c when c.seq < 0 -> Some Bad_sequence
   | Committed c ->
     let point : Row.point =
       match c.covers_through with
@@ -117,22 +116,22 @@ let inconsistency : Log.line -> inconsistency option = function
       ; promotions = not (List.is_empty c.effects.promotions)
       }
     in
-    match point with
-    | Complete n | Inside n when n < 0 -> Some Bad_position
-    | Origin | Complete _ | Inside _ ->
-      Row.check c.seq cause effects (same c.basis c.after) point c.turn_log_offset
+    Row.check c.seq cause effects (same c.basis c.after) point c.turn_log_offset
+;;
+
+let checked json =
+  match Codec.of_json json with
+  | Error error -> Error (Malformed error)
+  | Ok line ->
+    match inconsistency line with
+    | Some fault -> Error (Inconsistent fault)
+    | None -> Ok line
 ;;
 
 let decode row =
   match Yojson.Safe.from_string row with
-  | exception Yojson.Json_error (_ : string) -> Error Not_json
-  | json ->
-    (match Codec.of_json json with
-     | Error error -> Error (Malformed error)
-     | Ok line ->
-       match inconsistency line with
-       | Some fault -> Error (Inconsistent fault)
-       | None -> Ok line)
+  | exception Yojson.Json_error _ -> Error Not_json
+  | json -> checked json
 ;;
 
 let window path ~from ~previous_row_wanted =
@@ -216,6 +215,7 @@ let fold path ~init ~f =
 ;;
 
 type append_error =
+  | Invalid_line of string
   | End_moved of
       { expected : int
       ; actual : int
@@ -241,20 +241,23 @@ let validate_previous expected row =
   else Error "Memory journal predecessor changed at the same offset"
 ;;
 
-let encode line =
-  let bytes = Yojson.Safe.to_string (Codec.to_json line) in
-  bytes ^ "\n", Digest.digest_of_bytes bytes
-;;
-
-let prepare ~path line =
-  match inconsistency line with
-  | Some fault -> Error (Write_failed { path; detail = inconsistency_to_string fault })
-  | None -> Ok (encode line)
+(* Typed callers can still supply malformed coordinates or non-finite
+   times. Validate the actual encoding before any journal I/O. *)
+let prepare line =
+  try
+    let bytes = Yojson.Safe.to_string (Codec.to_json line) in
+    match decode bytes with
+    | Error Not_json -> Error (Invalid_line "commit cannot be encoded as JSON")
+    | Error (Malformed e) -> Error (Invalid_line (Keeper_memory_os_types.wire_error_to_string e))
+    | Error (Inconsistent fault) -> Error (Invalid_line (inconsistency_to_string fault))
+    | Ok _ -> Ok (bytes ^ "\n", Digest.digest_of_bytes bytes)
+  with
+  | Invalid_argument detail | Yojson.Json_error detail -> Error (Invalid_line detail)
 ;;
 
 let append ?previous ~path ~at_end line =
   let open Result.Syntax in
-  let* row, row_sha = prepare ~path line in
+  let* row, row_sha = prepare line in
   let dir = Filename.dirname path in
   (* The offset-checked append does not create its directory. *)
   match Fs_compat.mkdir_p dir with
@@ -316,7 +319,7 @@ let last_row bytes =
 
 let rewrite_compacted ?previous ~path ~at_end line =
   let open Result.Syntax in
-  let* row, row_sha = prepare ~path line in
+  let* row, row_sha = prepare line in
   let dir = Filename.dirname path in
   match Fs_compat.mkdir_p dir with
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
@@ -338,7 +341,8 @@ let rewrite_compacted ?previous ~path ~at_end line =
 ;;
 
 let confirm_checkpoint ~path line =
-  let row, expected = encode line in
+  let ( let* ) = Option.bind in
+  let* row, expected = Result.to_option (prepare line) in
   match confirmed_tail path with
   | Ok (Written { rows_end; last_at; row_sha; _ })
     when Librarian_recovery_laws.Receipt.baseline same

@@ -151,16 +151,21 @@ let reconcile ~path ~at_end ~previous ~row_sha ~observed candidate =
     Error (Log_diverged { expected; observed })
 ;;
 
+type append_failure = Refused_line | Unconfirmed of stop
+
 let append_at ~path ~at_end ~previous ~row_sha ~observed line =
   match Log_store.append ~path ~at_end ?previous:row_sha line with
   | Ok { new_end; row_sha; at = (_ : int) } -> Ok (new_end, row_sha)
-  | Error (Log_store.End_moved _ | Directory_unavailable _ | Write_failed _) ->
+  | Error (Log_store.Invalid_line _) -> Error Refused_line
+  | Error (End_moved _ | Directory_unavailable _ | Write_failed _) ->
     reconcile ~path ~at_end ~previous ~row_sha ~observed line
+    |> Result.map_error (fun stop -> Unconfirmed stop)
 ;;
 
 let first_boot ~location ~log_path ~snapshot_path ~turn_log_path ~at =
   let ( let* ) = Result.bind in
   let* start = turn_log_start turn_log_path in
+  let* () = if Float.is_finite at then Ok () else Error Store_unwritable in
   let* memory, digest =
     match read_snapshot snapshot_path with
     | Ok found -> Ok found
@@ -476,7 +481,8 @@ let commit ?promotion t ~at ~cause ~effects ~reading =
          |> stamp_promotions t.location promotion
        in
        (match append t line with
-        | Error stop -> Recovery_required (Append_unconfirmed stop)
+        | Error Refused_line -> Stopped Store_unwritable
+        | Error (Unconfirmed stop) -> Recovery_required (Append_unconfirmed stop)
         | Ok (log_end, row_sha) ->
           let last_promotions =
             match line.effects.promotions with
@@ -592,7 +598,8 @@ let compact_log t ~at =
       let* { new_end; row_sha; at = _ } =
         match Log_store.rewrite_compacted ~previous:t.row_sha ~path:t.log_path ~at_end:t.log_end tail with
         | Ok written -> Ok written
-        | Error _ ->
+        | Error (Invalid_line _) -> Error Store_unwritable
+        | Error (Directory_unavailable _ | End_moved _ | Write_failed _) ->
           (match Log_store.confirm_checkpoint ~path:t.log_path tail with
            | Some installed -> Ok installed
            | None -> Error Store_unwritable)
@@ -644,7 +651,8 @@ let skip t ~at ~hole ~reading =
         ~cause:(Log.Skip { hole }) ~effects:Librarian_effects.empty
     in
     (match append t line with
-     | Error stop -> Error stop
+     | Error Refused_line -> Error Store_unwritable
+     | Error (Unconfirmed stop) -> Error stop
      | Ok (log_end, row_sha) -> Ok { store = { t with log_end; row_sha; tail = Committed line }; line })
 ;;
 

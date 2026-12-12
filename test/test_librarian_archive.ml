@@ -243,7 +243,7 @@ let test_memory_diff_through_compaction () =
   check bool "stale checkpoint cannot replace a longer live log" true
     (match Log_store.rewrite_compacted ~path ~at_end:0 last with
      | Error (End_moved _) -> true
-     | Ok _ | Error (Directory_unavailable _ | Write_failed _) -> false);
+     | Ok _ | Error (Invalid_line _ | Directory_unavailable _ | Write_failed _) -> false);
   check string "newer log bytes survive the refused rewrite" checkpoint (In_channel.with_open_bin path In_channel.input_all);
   let archive_path = Log_store.archive_path_of_log_path path in
   let archived = In_channel.with_open_bin archive_path In_channel.input_all in

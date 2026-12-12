@@ -76,6 +76,7 @@ let read_error_text : Store.read_error -> string = function
 ;;
 
 let append_error_text : Store.append_error -> string = function
+  | Invalid_line detail -> detail
   | End_moved { expected; actual } -> Printf.sprintf "end moved from %d to %d" expected actual
   | Directory_unavailable { detail; _ } -> "directory unavailable: " ^ detail
   | Write_failed { detail; _ } -> "write failed: " ^ detail

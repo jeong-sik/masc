@@ -1144,8 +1144,14 @@ let test_inconsistent_row () =
   Fun.protect ~finally:(fun () ->
     Fs_compat.remove_tree place.memory_dir; Fs_compat.remove_tree place.turns_dir)
   @@ fun () ->
-  let initial = booted place in
   let path = log_path place in
+  (match Store.boot ~memory_dir:place.memory_dir ~turns_dir:place.turns_dir
+           ~keeper_id ~at:Float.nan with
+   | Error Store_unwritable -> ()
+   | _ -> fail "cannot encode a nonfinite first boot");
+  check bool "no undecodable snapshot" false (Sys.file_exists (snapshot_path place));
+  check bool "no undecodable journal" false (Sys.file_exists path);
+  let initial = booted place in
   let prefix = file_bytes path in
   let reject label line =
     let bytes = prefix ^ encoded line ^ "\n" in
@@ -1155,7 +1161,13 @@ let test_inconsistent_row () =
     check string "journal unchanged" bytes (file_bytes path)
   in
   (match Store.tail initial with
-   | Started row -> reject "Started at the end" (Started { row with turn_log_offset = 42 })
+   | Started row ->
+     reject "Started at the end" (Started { row with turn_log_offset = 42 });
+     write_file path prefix;
+     (match Log_store.append ~path ~at_end:(String.length prefix) (Started { row with revision = -1 }) with
+      | Error (Invalid_line _) -> ()
+      | _ -> fail "negative revision passed admission");
+     check string "wire refusal precedes I/O" prefix (file_bytes path)
    | Committed _ -> fail "expected Started");
   write_file path prefix;
   let _, first = committed initial ~at:201. (remember port) in
@@ -1201,6 +1213,18 @@ let test_inconsistent_row () =
    | Error _ -> ()
    | Ok _ -> fail "wrote an invalid sequence");
   check string "rejection before writing" prefix (file_bytes path);
+  write_file path (prefix ^ encoded (Log.Committed first) ^ "\n");
+  let live = booted place in
+  let journal = file_bytes path in
+  let broken : Read_result.reach =
+    { reach with within = Item { store = Chat; at = -1 }; turn_log_offset = reach.line }
+  in
+  (match Store.commit_skip live ~at:202. ~hole:(Content_missing []) broken with
+   | Error Store_unwritable -> ()
+   | _ -> fail "a negative item would prevent the next boot");
+  check string "invalid item refused without mutation" journal (file_bytes path);
+  check string "can reopen" "booted" (boot_text place);
+  write_file path prefix;
   append_raw path (encoded (Log.Committed { first with cause = checkpoint }) ^ "\n");
   let history = Result.get_ok (Masc.Librarian_archive.history path) in
   check int "full history reports damage" 1 history.unreadable;

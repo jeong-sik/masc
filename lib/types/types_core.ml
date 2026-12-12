@@ -1087,6 +1087,25 @@ let backlog_to_yojson = encode_backlog ~task_inputs:(fun inputs ->
     if inputs=Patchbay_task_input.empty then None else Some (Patchbay_task_input.to_yojson inputs))
 let public_backlog_to_yojson = encode_backlog ~task_inputs:Patchbay_task_input.public_to_yojson
 
+(* The generic task decoder also reads partial projections. A backlog can
+   be rewritten as a whole, so no row may lose an id during decoding. *)
+let stored_task_of_yojson json =
+  let key = row_key Id in
+  let rec check seen = function
+    | [] ->
+      if seen then task_of_yojson json else Error "missing task id"
+    | (name, value) :: rest ->
+      if not (String.equal name key) then check seen rest
+      else if seen then Error "duplicate task id field"
+      else
+        match value with
+        | `String id when not (String.equal (String.trim id) "") -> check true rest
+        | _ -> Error "invalid task id field"
+  in
+  match json with
+  | `Assoc fields -> check false fields
+  | _ -> Error "expected task object"
+
 let backlog_of_yojson = function
   | `Assoc fields ->
     let ( let* ) = Result.bind in
@@ -1140,7 +1159,7 @@ let backlog_of_yojson = function
        let rec decode_tasks index acc = function
          | [] -> Ok (List.rev acc)
          | task_json :: rest ->
-           (match task_of_yojson task_json with
+           (match stored_task_of_yojson task_json with
             | Ok task -> decode_tasks (index + 1) (task :: acc) rest
             | Error message ->
               Error

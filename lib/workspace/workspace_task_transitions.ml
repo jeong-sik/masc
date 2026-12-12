@@ -219,18 +219,18 @@ let perform_task_transition
             let* planned = plan backlog task in
             (match planned with
              | Already_receipted receipt_id ->
-               let* receipt_id = validate_task_id_r receipt_id in
+               let* receipt = Workspace_task_lifecycle.find_for_update
+                   ~task_id:receipt_id backlog.tasks in
                let invalid_receipt () =
                   Error (Masc_domain.Task (Masc_domain.Task_error.InvalidState
                     "shutdown receipt does not name one canonical Todo Task")) in
-               (match List.filter (fun (candidate : task) ->
-                   String.equal candidate.id receipt_id) backlog.tasks with
-                | [candidate] ->
+               (match receipt with
+                | Some candidate ->
                   (match candidate.task_status with
                    | Masc_domain.Todo -> Ok (Observe_shutdown_receipt receipt_id)
                    | Claimed _ | InProgress _ | AwaitingVerification _ | Done _ | Cancelled _ ->
                      invalid_receipt ())
-                | [] | _ :: _ :: _ -> invalid_receipt ())
+                | None -> invalid_receipt ())
              | Release_with_handoff handoff ->
                (match task.task_status with
                 | Masc_domain.Claimed _ | Masc_domain.InProgress _ ->

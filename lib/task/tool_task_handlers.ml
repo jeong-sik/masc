@@ -165,7 +165,7 @@ let handle_add_task ?created_by ~tool_name ~start_time ctx args =
   in
   (* Existence + terminal validation happens in
      [Workspace.add_task_with_result] inside the backlog lock (typed
-     [Unknown_predecessor] / [Predecessor_not_terminal] errors). *)
+     [Unknown_predecessor] / [Invalid_predecessor] / [Predecessor_not_terminal] errors). *)
   let predecessor_task_id =
     match Safe_ops.json_string_opt "predecessor_task_id" args with
     | Some s when not (String.equal (String.trim s) "") -> Some (String.trim s)
@@ -232,11 +232,13 @@ let handle_add_task ?created_by ~tool_name ~start_time ctx args =
               | Workspace.Backlog_write_failed _
               | Workspace.Unexpected_error _
               | Workspace.Unknown_predecessor _
+              | Workspace.Invalid_predecessor _
               | Workspace.Predecessor_not_terminal _ ) as err) ->
            Tool_result.error
              ~failure_class:(match err with
                | Workspace.Unknown_goal _ | Workspace.Ambiguous_goal _ | Workspace.Goal_closed _
                | Workspace.Unknown_predecessor _
+               | Workspace.Invalid_predecessor _
                | Workspace.Predecessor_not_terminal _ -> Tool_result.Workflow_rejection
                | Workspace.Goal_source_unavailable _ | Workspace.Goal_lock_failed _
                | Workspace.Backlog_read_failed _

@@ -661,6 +661,7 @@ let add_routes router =
                    | Workspace_task.Ambiguous_goal _
                    | Workspace_task.Goal_closed _
                    | Workspace_task.Unknown_predecessor _
+                   | Workspace_task.Invalid_predecessor _
                    | Workspace_task.Predecessor_not_terminal _) as error) ->
                 (* Unreachable through this route -- asks carry no goal or
                    predecessor -- but the backend's error is closed and the

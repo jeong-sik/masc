@@ -40,6 +40,8 @@ type add_task_error =
   | Unexpected_error of string
   | Unknown_predecessor of string
       (** [predecessor_task_id] does not exist in the backlog *)
+  | Invalid_predecessor of Masc_domain.masc_error
+      (** The identity is invalid or does not select a single canonical row. *)
   | Predecessor_not_terminal of { predecessor_task_id : string; status : Masc_domain.Task_status_tag.t }
       (** A re-run link requires a terminal (Done/Cancelled)
           predecessor *)

@@ -38,6 +38,7 @@ type add_task_error =
   | Backlog_write_failed of string
   | Unexpected_error of string
   | Unknown_predecessor of string
+  | Invalid_predecessor of Masc_domain.masc_error
   | Predecessor_not_terminal of { predecessor_task_id : string; status : Task_status_tag.t }
 
 type batch_add_tasks_success =
@@ -82,6 +83,7 @@ let add_task_error_to_string = function
       "Unknown predecessor_task_id '%s': not in the backlog (terminal tasks \
        past the archive cutoff are not linkable)"
       id
+  | Invalid_predecessor error -> Masc_domain.masc_error_to_string error
   | Predecessor_not_terminal { predecessor_task_id; status } ->
     Printf.sprintf
       "predecessor_task_id '%s' is %s — a re-run link requires a terminal \
@@ -206,11 +208,10 @@ let add_task_unannounced_with_result
              match predecessor_task_id with
              | None -> Ok ()
              | Some pid ->
-               (match
-                  List.find_opt (fun (t : task) -> String.equal t.id pid) backlog.tasks
-                with
-                | None -> Error (Unknown_predecessor pid)
-                | Some p ->
+               (match Workspace_task_lifecycle.find_for_update ~task_id:pid backlog.tasks with
+                | Error error -> Error (Invalid_predecessor error)
+                | Ok None -> Error (Unknown_predecessor pid)
+                | Ok (Some p) ->
                   if task_status_is_terminal p.task_status
                   then Ok ()
                   else

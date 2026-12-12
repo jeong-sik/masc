@@ -1,6 +1,6 @@
 (** Workspace_query -- Task/agent/message query and listing functions.
 
-    Read-only operations on workspace state: raw list retrieval, orphan
+    Workspace operations include priority changes, raw list retrieval, orphan
     auditing, message collection, agent-session-bound checks, and formatted
     listing.
 
@@ -20,6 +20,7 @@ type update_priority_outcome =
 
 type update_priority_error =
   | Not_initialized
+  | Invalid_priority_target of Masc_domain.masc_error
   | Backlog_read_error of string
   | Backlog_write_error of string
   | Lock_error of Masc_domain.masc_error

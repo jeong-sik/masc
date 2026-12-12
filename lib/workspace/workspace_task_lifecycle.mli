@@ -1,11 +1,12 @@
-(** Pure Task lifecycle transition helper. Producers submit completion evidence
+(** Task lifecycle transition helper. Producers submit completion evidence
     for verification; the terminal verdict is issued by the configured system
     LLM agent at the [Masc_domain.completion_authority] boundary (or by an
     authenticated HITL operator), never by a Keeper action. *)
 
 (** Look up a mutation target in the primary backlog under its lock.
-    [Ok None] means the row is absent. A second match, even if identical,
-    is an invalid state. Read-only first-row indexes do not grant writes. *)
+    [Ok None] means the row is absent. The requested id must be valid.
+    A second match or a whitespace alias is an invalid state. Read-only
+    first-row indexes do not grant writes. *)
 val find_for_update :
   task_id:string -> Masc_domain.task list -> Masc_domain.task option Masc_domain.masc_result
 

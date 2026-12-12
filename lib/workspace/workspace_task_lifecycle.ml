@@ -6,17 +6,21 @@
 
 module Laws = Workspace_task_lifecycle_laws
 
-let has_id task_id (task : Masc_domain.task) = String.equal task.id task_id
+let candidate task_id (task : Masc_domain.task) =
+  String.equal (String.trim task.id) task_id
+;;
 
 let find_for_update ~task_id tasks =
-  match Laws.locate (has_id task_id) tasks with
+  let open Result.Syntax in
+  let* task_id = Workspace_utils_ops.validate_task_id_r task_id in
+  match Laws.locate (candidate task_id) tasks with
   | Laws.Missing -> Ok None
-  | Laws.Unique task -> Ok (Some task)
-  | Laws.Ambiguous ->
+  | Laws.Unique task when String.equal task.id task_id -> Ok (Some task)
+  | Laws.Unique _ | Laws.Ambiguous ->
     Error
       (Masc_domain.Task
          (Masc_domain.Task_error.InvalidState
-            (Printf.sprintf "Backlog contains duplicate rows for task %s." task_id)))
+            (Printf.sprintf "Backlog contains duplicate rows or an alias for task %s." task_id)))
 ;;
 
 let require_for_update ~task_id tasks =
@@ -27,7 +31,7 @@ let require_for_update ~task_id tasks =
 ;;
 
 let replace_task (updated : Masc_domain.task) tasks =
-  List.map (Laws.replace_if_selected (has_id updated.id) updated) tasks
+  List.map (Laws.replace_if_selected (candidate updated.id) updated) tasks
 ;;
 
 type invalid =

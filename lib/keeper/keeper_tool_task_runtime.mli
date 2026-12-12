@@ -2,7 +2,7 @@
 
 (** Which {!Tool_result.tool_failure_class} a {!Workspace_task.add_task_error}
     routes to when [keeper_task_create] surfaces it. [Unknown_goal],
-    [Ambiguous_goal], [Goal_closed], [Unknown_predecessor] and
+    [Ambiguous_goal], [Goal_closed], [Unknown_predecessor], [Invalid_predecessor] and
     [Predecessor_not_terminal] are workflow violations
     ([Workflow_rejection]); Goal source and persistence errors are runtime failures
     ([Runtime_failure]) so they are not demoted to WARN by
@@ -10,7 +10,7 @@
     [validation_error_json] above) so the split can be tested directly
     against all variants: [keeper_task_create]'s live tool args never
     set [predecessor_task_id] (only [masc_add_task] takes that arg), so
-    [Unknown_predecessor] / [Predecessor_not_terminal] cannot be produced
+    [Unknown_predecessor] / [Invalid_predecessor] / [Predecessor_not_terminal] cannot be produced
     end-to-end through this tool today. *)
 type task_create_failure_route =
   | Task_create_workflow_rejection

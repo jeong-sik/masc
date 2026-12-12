@@ -121,9 +121,12 @@ let retry_task_deletion_r config ~deletion_id =
       | None -> Error (Unknown_deletion deletion_id)
       | Some receipt ->
         let deleted_task_id = Masc_domain.task_deletion_task_id_to_string receipt.deleted_task_id in
-        if List.exists (fun (task : task) -> String.equal task.id deleted_task_id) backlog.tasks
-        then Error (Task_identity_reused deleted_task_id)
-        else settle_task_deletion_locked config backlog receipt None |> Result.map_error (fun error -> Deletion_storage_error error)) with
+        match Workspace_task_lifecycle.find_for_update ~task_id:deleted_task_id backlog.tasks with
+        | Error error -> Error (Deletion_storage_error error)
+        | Ok (Some _) -> Error (Task_identity_reused deleted_task_id)
+        | Ok None ->
+          settle_task_deletion_locked config backlog receipt None
+          |> Result.map_error (fun error -> Deletion_storage_error error)) with
   | Ok result -> result
   | Error error -> Error (Deletion_storage_error error)
 ;;

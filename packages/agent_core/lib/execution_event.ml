@@ -731,47 +731,52 @@ let node_update_to_yojson update =
   node_update_to_yojson_unchecked update
 ;;
 
-let node_update_of_yojson json =
+(* These private decoders check the wire shape. Standalone readers validate
+   the value immediately. For a complete event, [make] validates the payload
+   before checking the envelope and causes. *)
+let decode_node_update json =
   let* fields =
     object_fields ~context:"node update" ~required:[ "type"; "value" ] ~optional:[] json
   in
   let* kind = string_field "type" fields in
   let* value = field "value" fields in
-  let* update =
-    match kind with
-    | "turn_ready" ->
-      let rec names acc = function
-        | [] -> Ok (Turn_ready (List.rev acc))
-        | `String name :: rest -> names (name :: acc) rest
-        | _ :: _ -> Error "prepared tool names must be strings" in
-      (match value with
-       | `List values -> names [] values
-       | _ -> Error "prepared tool names must be an array")
-    | "checkpoint_snapshot" ->
-      let+ value=Checkpoint_snapshot.of_yojson value
-          |> Result.map_error Checkpoint_snapshot.error_to_string in
-      Checkpoint_snapshot value
-    | "provider_event" -> Ok (Provider_event value)
-    | "provider_request_snapshot" ->
-      let+ value = Llm_provider.Completion_outcome.request_provenance_of_yojson value in
-      Provider_request_snapshot value
-    | "provider_response_snapshot" ->
-      let+ value = Response_snapshot.of_yojson value in
-      Provider_response_snapshot value
-    | "output_delta" -> Ok (Output_delta value)
-    | "output_snapshot" ->
-      let+ block = durable_content_of_yojson value in
-      Output_snapshot block
-    | "tool_input_delta" -> Ok (Tool_input_delta value)
-    | "tool_input_snapshot" ->
-      let+ block = durable_content_of_yojson value in
-      Tool_input_snapshot block
-    | "tool_progress" -> Ok (Tool_progress value)
-    | "tool_result" ->
-      let+ block = durable_content_of_yojson value in
-      Tool_result block
-    | value -> Error ("unknown node update: " ^ value)
-  in
+  match kind with
+  | "turn_ready" ->
+    let rec names acc = function
+      | [] -> Ok (Turn_ready (List.rev acc))
+      | `String name :: rest -> names (name :: acc) rest
+      | _ :: _ -> Error "prepared tool names must be strings" in
+    (match value with
+     | `List values -> names [] values
+     | _ -> Error "prepared tool names must be an array")
+  | "checkpoint_snapshot" ->
+    let+ value=Checkpoint_snapshot.of_yojson value
+        |> Result.map_error Checkpoint_snapshot.error_to_string in
+    Checkpoint_snapshot value
+  | "provider_event" -> Ok (Provider_event value)
+  | "provider_request_snapshot" ->
+    let+ value = Llm_provider.Completion_outcome.request_provenance_of_yojson value in
+    Provider_request_snapshot value
+  | "provider_response_snapshot" ->
+    let+ value = Response_snapshot.of_yojson value in
+    Provider_response_snapshot value
+  | "output_delta" -> Ok (Output_delta value)
+  | "output_snapshot" ->
+    let+ block = durable_content_of_yojson value in
+    Output_snapshot block
+  | "tool_input_delta" -> Ok (Tool_input_delta value)
+  | "tool_input_snapshot" ->
+    let+ block = durable_content_of_yojson value in
+    Tool_input_snapshot block
+  | "tool_progress" -> Ok (Tool_progress value)
+  | "tool_result" ->
+    let+ block = durable_content_of_yojson value in
+    Tool_result block
+  | value -> Error ("unknown node update: " ^ value)
+;;
+
+let node_update_of_yojson json =
+  let* update = decode_node_update json in
   let+ () = validate_node_update update in
   update
 ;;
@@ -842,7 +847,7 @@ let terminal_to_yojson terminal =
   terminal_to_yojson_unchecked terminal
 ;;
 
-let terminal_of_yojson json =
+let decode_terminal json =
   let* header =
     object_fields
       ~context:"terminal"
@@ -851,42 +856,44 @@ let terminal_of_yojson json =
       json
   in
   let* kind = string_field "type" header in
-  let* terminal =
-    match kind with
-    | "succeeded" ->
-      let* _ =
-        object_fields ~context:"succeeded terminal" ~required:[ "type" ] ~optional:[] json
-      in
-      Ok Succeeded
-    | "failed" ->
-      let* fields =
-        object_fields
-          ~context:"failed terminal"
-          ~required:[ "type"; "failure" ]
-          ~optional:[]
-          json
-      in
-      let* failure_json = field "failure" fields in
-      let+ failure = failure_of_yojson failure_json in
-      Failed failure
-    | "cancelled" ->
-      let* fields =
-        object_fields
-          ~context:"cancelled terminal"
-          ~required:[ "type"; "reason"; "data" ]
-          ~optional:[]
-          json
-      in
-      let* reason = option_string_field "reason" fields in
-      let* data_json = field "data" fields in
-      let data =
-        match data_json with
-        | `Null -> None
-        | value -> Some value
-      in
-      Ok (Cancelled { reason; data })
-    | value -> Error ("unknown terminal: " ^ value)
-  in
+  match kind with
+  | "succeeded" ->
+    let* _ =
+      object_fields ~context:"succeeded terminal" ~required:[ "type" ] ~optional:[] json
+    in
+    Ok Succeeded
+  | "failed" ->
+    let* fields =
+      object_fields
+        ~context:"failed terminal"
+        ~required:[ "type"; "failure" ]
+        ~optional:[]
+        json
+    in
+    let* failure_json = field "failure" fields in
+    let+ failure = failure_of_yojson failure_json in
+    Failed failure
+  | "cancelled" ->
+    let* fields =
+      object_fields
+        ~context:"cancelled terminal"
+        ~required:[ "type"; "reason"; "data" ]
+        ~optional:[]
+        json
+    in
+    let* reason = option_string_field "reason" fields in
+    let* data_json = field "data" fields in
+    let data =
+      match data_json with
+      | `Null -> None
+      | value -> Some value
+    in
+    Ok (Cancelled { reason; data })
+  | value -> Error ("unknown terminal: " ^ value)
+;;
+
+let terminal_of_yojson json =
+  let* terminal = decode_terminal json in
   let+ _validated = validate_terminal terminal in
   terminal
 ;;
@@ -908,7 +915,7 @@ let payload_to_yojson = function
       ]
 ;;
 
-let payload_of_yojson json =
+let decode_payload json =
   let* header =
     object_fields
       ~context:"execution payload"
@@ -940,7 +947,7 @@ let payload_of_yojson json =
     let* node_id_string = string_field "node_id" fields in
     let* node_id = Node_id.of_string node_id_string in
     let* update_json = field "update" fields in
-    let+ update = node_update_of_yojson update_json in
+    let+ update = decode_node_update update_json in
     Node_updated { node_id; update }
   | "node_closed" ->
     let* fields =
@@ -953,7 +960,7 @@ let payload_of_yojson json =
     let* node_id_string = string_field "node_id" fields in
     let* node_id = Node_id.of_string node_id_string in
     let* terminal_json = field "terminal" fields in
-    let+ terminal = terminal_of_yojson terminal_json in
+    let+ terminal = decode_terminal terminal_json in
     Node_closed { node_id; terminal }
   | value -> Error ("unknown execution payload: " ^ value)
 ;;
@@ -1017,7 +1024,7 @@ let of_yojson json =
       | _ -> Error "execution event causes must be a JSON array"
     in
     let* payload_json = field "payload" fields in
-    let* payload = payload_of_yojson payload_json in
+    let* payload = decode_payload payload_json in
     make ~causes ~envelope payload
 ;;
 

@@ -111,6 +111,35 @@ type tools_read =
   | Failed_tools
   | Read_tools of Dashboard_snapshot.tools_update
 
+(* [Pool_wait] attributes time to the submitting function. Keep each
+   component's name stable and take the clock sample on the worker. *)
+let read_shell config () =
+  Pool_work.submit (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+    let shell = (!readers).shell ~light:false config in
+    let shell_light = (!readers).shell ~light:true config in
+    shell, shell_light))
+
+let read_tools config publisher () =
+  Pool_work.submit (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+    match (!readers).tools config with
+    | Dashboard_snapshot.Tools_ready json ->
+        Read_tools (Dashboard_snapshot.prepare_tools publisher json)
+    | Tools_pending _ -> Awaiting_tools
+    | Tools_error _ -> Failed_tools))
+
+let read_telemetry config publisher clock () =
+  Pool_work.submit (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+    let observation = (!readers).telemetry ~now:(Eio.Time.now clock) config in
+    let prepared = Dashboard_snapshot.prepare_telemetry publisher observation.json in
+    observation, prepared))
+
+let read_cost_24h config clock ~shell_settled () =
+  (* Wait outside the pool so even a single worker can still run Shell. *)
+  Eio.Promise.await shell_settled;
+  Pool_work.submit (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+    let observed_at = Eio.Time.now clock in
+    observed_at, (!readers).cost_24h ~now:observed_at config))
+
 let install ~state ~sw ~clock ~mono_clock ~on_shell_published =
   Server_observation_refresh.install_scoped ~state ~sw
     ~install:(fun ~scope ~sw ~is_current ->
@@ -174,7 +203,6 @@ let install ~state ~sw ~clock ~mono_clock ~on_shell_published =
         let change_read_spacing_s = Option.value spacing_s ~default:interval_s in
         { (Proactive_refresh.default_config ~label ~interval_s) with
           timeout_s; change_read_spacing_s } in
-      let offload work = Pool_work.submit (Pool_work.cpu ~name:__FUNCTION__ work) in
       (* Let the first Shell attempt settle before the cold 24h cost scan claims
          a background pool worker, so a 1-domain pool never queues Shell behind
          a multi-second JSONL scan on startup. *)
@@ -189,10 +217,7 @@ let install ~state ~sw ~clock ~mono_clock ~on_shell_published =
           on_failure = Some (fun _ -> mark_shell_settled ()) } in
       Proactive_refresh.start_on_change ~sw ~clock ~changes:shell_changes
         ~config:shell_config
-        ~compute:(fun () -> offload (fun () ->
-          let shell = (!readers).shell ~light:false config in
-          let shell_light = (!readers).shell ~light:true config in
-          shell, shell_light))
+        ~compute:(read_shell config)
         ~on_result:(fun (shell, shell_light) ->
           mark_shell_settled ();
           if is_current () then (
@@ -202,11 +227,7 @@ let install ~state ~sw ~clock ~mono_clock ~on_shell_published =
       Proactive_refresh.start_on_change ~sw ~clock ~changes:tools_changes
         ~config:(worker_config "dashboard Tools sources" ~spacing_s:tools_change_read_spacing_s
           Server_dashboard_http_core_cache.dashboard_request_timeout_s)
-        ~compute:(fun () -> offload (fun () -> match (!readers).tools config with
-          | Dashboard_snapshot.Tools_ready json ->
-              Read_tools (Dashboard_snapshot.prepare_tools publisher json)
-          | Tools_pending _ -> Awaiting_tools
-          | Tools_error _ -> Failed_tools))
+        ~compute:(read_tools config publisher)
         ~on_result:(function
           | Read_tools update -> if is_current () then (
               Dashboard_snapshot.publish_tools update;
@@ -217,10 +238,7 @@ let install ~state ~sw ~clock ~mono_clock ~on_shell_published =
       Proactive_refresh.start_on_change_or_deadline ~sw ~clock ~changes:telemetry_changes
         ~config:(worker_config "dashboard telemetry sources" ~spacing_s:telemetry_change_read_spacing_s
           Server_dashboard_http_core_cache.dashboard_request_timeout_s)
-        ~compute:(fun () -> offload (fun () ->
-          let observation = (!readers).telemetry ~now:(Eio.Time.now clock) config in
-          let prepared = Dashboard_snapshot.prepare_telemetry publisher observation.json in
-          observation, prepared))
+        ~compute:(read_telemetry config publisher clock)
         ~next_deadline:(fun (observation, _) -> observation.Telemetry_unified.next_change_at_unix)
         ~on_result:(fun (observation, prepared) -> if is_current () then (
           Dashboard_snapshot.publish_telemetry_prepared prepared;
@@ -233,11 +251,7 @@ let install ~state ~sw ~clock ~mono_clock ~on_shell_published =
           live_deadline = Some (fun () -> Mcp_server.observe_model_metrics_24h_deadline scope) } in
       Proactive_refresh.start_on_change_or_deadline ~sw ~clock ~changes:cost_24h_changes
         ~config:cost_24h_config
-        ~compute:(fun () ->
-          Eio.Promise.await shell_settled;
-          offload (fun () ->
-            let observed_at = Eio.Time.now clock in
-            observed_at, (!readers).cost_24h ~now:observed_at config))
+        ~compute:(read_cost_24h config clock ~shell_settled)
         ~next_deadline:(fun (_, obs) -> cost_24h_next_deadline ~now:(Eio.Time.now clock) obs)
         ~on_result:(fun (observed_at, obs) -> if is_current () then (
           if obs.Server_model_metrics_stream.read_failed then raise Cost_24h_read_failed;

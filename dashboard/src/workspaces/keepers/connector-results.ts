@@ -94,6 +94,10 @@ function page(row: Row, envelope: Row | null): ConnectorItem | null {
   if (!title || !(asString(doc.id) || asString(row.url) || asString(links?.webui) || href)) return null
   const body = asRecord(doc.body)
   if (hasError(doc) || hasError(body)) return null
+  const bodyText = asString(doc.body)
+    ?? (body?.representation === 'markdown' || body?.format === 'markdown' ? asString(body.value) : undefined)
+  const snippet = asString(row.excerpt)?.replaceAll('@@@hl@@@', '').replaceAll('@@@endhl@@@', '')
+  const summary = asString(asRecord(doc.summary)?.excerpt)
   const metadata = asRecord(doc.metadata)
   const version = asRecord(doc.version) ?? asRecord(metadata?.version)
   const space = asRecord(doc.space)
@@ -103,13 +107,13 @@ function page(row: Row, envelope: Row | null): ConnectorItem | null {
     metadata: meta({
       space: space?.name ?? asRecord(row.resultGlobalContainer)?.title ?? space?.key,
       author: author?.displayName ?? asString(doc.author),
+      words: nonnegativeInt(asRecord(doc.summary)?.wordCount), sections: nonnegativeInt(asRecord(doc.summary)?.sectionCount),
+      views: nonnegativeInt(metadata?.totalViews),
       updated: date(row.lastModified ?? version?.when ?? version?.createdAt ?? doc.createdAt),
       version: nonnegativeInt(version?.number),
     }),
-    excerpt: asString(row.excerpt)?.replaceAll('@@@hl@@@', '').replaceAll('@@@endhl@@@', '')
-      ?? asString(asRecord(doc.summary)?.excerpt) ?? asString(doc.body)
-      ?? (body?.representation === 'markdown' || body?.format === 'markdown' ? asString(body.value) : undefined)
-      ?? asString(doc.description),
+    excerpt: snippet ?? summary ?? bodyText ?? asString(doc.description), bodyText,
+    textLabel: bodyText ? '문서 본문' : snippet ? '검색 발췌' : summary ? '문서 요약' : '설명',
   }
 }
 
@@ -204,13 +208,27 @@ function githubPull(row: Row) {
 }
 
 function driveFile(row: Row): ConnectorItem | null {
-  const title = asString(row.name)
+  // Drive MCP uses title, viewUrl and fileSize. The REST projection uses
+  // name, webViewLink and size. A file reference alone is not a download.
+  const title = asString(row.title) ?? asString(row.name)
   if (!title || !asString(row.id)) return null
-  const owner = Array.isArray(row.owners) ? asRecord(row.owners[0]) : null
+  const owners = Array.isArray(row.owners) ? asRecord(row.owners[0]) : null
+  const folder = row.mimeType === 'application/vnd.google-apps.folder'
+  const bytes = row.fileSize ?? row.size
+  const size = typeof bytes === 'string' && /^\d+$/.test(bytes) ? bytes : nonnegativeInt(bytes)
   return {
-    kind: 'file', title, href: serviceLink(row.webViewLink, 'drive.google.com', 'docs.google.com'),
-    metadata: meta({ owner: owner?.displayName, updated: date(row.modifiedTime), type: row.mimeType }),
-    excerpt: asString(row.description),
+    kind: folder ? 'folder' : 'file', title,
+    href: serviceLink(row.viewUrl ?? row.webViewLink, 'drive.google.com', 'docs.google.com'),
+    metadata: meta({
+      owner: row.ownerName ?? owners?.displayName ?? row.owner,
+      updated: date(row.modifiedTime), type: folder ? '폴더' : row.mimeType,
+      size: size && size + ' B', access: row.readOnly === true ? '읽기 전용' : undefined,
+      editor: row.lastModifyingUserName ?? asRecord(row.lastModifyingUser)?.displayName,
+    }),
+    excerpt: asString(row.contentSnippet) ?? asString(row.description),
+    textLabel: asString(row.description) && asString(row.contentSnippet) ? '파일 설명과 검색 발췌'
+      : asString(row.description) ? '파일 설명' : '검색 발췌',
+    bodyText: [...new Set([asString(row.description), asString(row.contentSnippet)])].filter(Boolean).join('\n\n') || undefined,
   }
 }
 

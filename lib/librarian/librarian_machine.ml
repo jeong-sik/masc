@@ -294,7 +294,10 @@ let ask ?after_empty place t ~at store ~asked =
       Librarian_unread.read ~turns_path:(turns_path place) ~until:(First_with_items 1)
         (Store.tail store)
     in
-    match Advance.probe same_turn_version after_empty seen_turns (Librarian_unread.has_unread reading) with
+    match
+      Advance.confirm same_turn_version after_empty seen_turns
+        (Librarian_unread.has_unread reading) (fun () -> turn_version place)
+    with
     | Caught_up -> idle
     | Rest -> { t with state = Resting store; last_read = Some (Last.Ask_failed Read_failed) }
     | Ask checking_empty ->

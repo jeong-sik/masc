@@ -126,7 +126,7 @@ type asking =
   ; checking_empty : turn_version Librarian_progress_laws.Advance.attempt
   (** [Checking version] records the observation before a read that
       rechecks [Nothing_to_ask]. Yield on a second empty reply with work
-      still seen on the same or twice unobservable version. *)
+      still seen and no evidence of a changed version before or after the scan. *)
   ; bottom : Librarian_bottom.t
   (** The head item's size facts when it started. The ask calls no slot
       that has one under its question's id. *)
@@ -321,7 +321,7 @@ type event =
                       the lane value is the one the item was asked with; otherwise
                       the next ask
     Nothing_to_ask    the next ask. When a retry also reports nothing
-                      and the same (or still unknown) version has work,
+                      and work remains without evidence of a new version,
                       rest with [Ask_failed Read_failed] until a pulse.
     No_answer         Mismatched requests, unreadable offers and ranges
                       beyond the issued limit are read failures. Only outcomes from the

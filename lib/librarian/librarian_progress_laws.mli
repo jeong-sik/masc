@@ -88,11 +88,16 @@ module Advance :
   | Ask of 'v attempt
   | Rest
 
-  val repeats : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> bool
+  val no_new_version :
+    ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> bool
 
   val probe :
     ('a1 -> 'a1 -> bool) -> 'a1 attempt option -> 'a1 option -> bool -> 'a1
     action
+
+  val confirm :
+    ('a1 -> 'a1 -> bool) -> 'a1 attempt option -> 'a1 option -> bool -> (unit
+    -> 'a1 option) -> 'a1 action
 
   val take : ('a1 -> bool) -> 'a1 list -> ('a1 * 'a1 list) option
  end

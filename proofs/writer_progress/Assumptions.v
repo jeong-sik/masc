@@ -50,3 +50,10 @@ Print Assumptions Advance.finite_pass.
 Print Assumptions Advance.nonduplicating.
 Print Assumptions Advance.newly_observed.
 Print Assumptions Advance.unresolved_read.
+Print Assumptions Advance.stable_check.
+Print Assumptions Advance.resting_check.
+Print Assumptions Advance.closing_during_scan.
+Print Assumptions Advance.interrupted_observation.
+Print Assumptions Advance.no_refresh_on_loss.
+Print Assumptions Advance.no_second_stat_on_idle.
+Print Assumptions Advance.closing_witness.

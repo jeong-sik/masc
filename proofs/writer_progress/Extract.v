@@ -18,4 +18,4 @@ Extraction "librarian_progress_laws.ml"
   alarms level
   Pulse.changed
   Completion.resolve
-  Advance.probe Advance.take.
+  Advance.confirm Advance.take.

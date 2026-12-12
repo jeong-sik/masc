@@ -457,8 +457,8 @@ End One.
 End Completion.
 
 (** A worker can see an empty log after a cut just before another
-    turn closes. A different observation receives another immediate ask.
-    Two unavailable observations yield to the pulse as indeterminate.
+    turn closes. A newly observed version receives another immediate ask.
+    An unavailable version cannot refresh the retry allowance.
     Unlike a quiet pulse this never makes the writer idle. *)
 Module Advance.
 Inductive attempt (V : Type) := Initial | Checking (seen : option V).
@@ -473,11 +473,11 @@ Section Read.
 Context {V : Type} (same : V -> V -> bool).
 Hypothesis reflexive : forall x, same x x = true.
 
-Definition repeats (before now : option V) :=
+Definition no_new_version (before now : option V) :=
   match before, now with
   | Some a, Some b => same a b
-  | None, None => true
-  | _, _ => false
+  | _, None => true
+  | None, Some _ => false
   end.
 
 Definition probe (previous : option (attempt V)) now (pending : bool) :=
@@ -485,7 +485,7 @@ Definition probe (previous : option (attempt V)) now (pending : bool) :=
     match previous with
     | None => Ask Initial
     | Some Initial => Ask (Checking now)
-    | Some (Checking old) => if repeats old now then Rest else Ask (Checking now)
+    | Some (Checking old) => if no_new_version old now then Rest else Ask (Checking now)
     end
   else Caught_up.
 
@@ -493,7 +493,7 @@ Theorem idle_exact prev now pending :
   probe prev now pending = Caught_up <-> pending = false.
 Proof.
   destruct pending; [|cbn; tauto]. destruct prev as [[|old]|]; cbn;
-    try destruct (repeats old now); intuition discriminate.
+    try destruct (no_new_version old now); intuition discriminate.
 Qed.
 
 Theorem first_retry now : probe (Some Initial) now true = Ask (Checking now).
@@ -506,24 +506,24 @@ Theorem no_empty_loop previous now u check v :
   probe (Some previous) now u = Ask check ->
   probe (Some check) now v = Caught_up \/ probe (Some check) now v = Rest.
 Proof.
-  assert (R : repeats now now = true) by (destruct now; cbn; auto).
+  assert (R : no_new_version now now = true) by (destruct now; cbn; auto).
   destruct u; [|discriminate].
-  destruct previous as [|old]; cbn; try destruct (repeats old now);
+  destruct previous as [|old]; cbn; try destruct (no_new_version old now);
     try discriminate; intro H; injection H as <-; destruct v; cbn; try rewrite R; auto.
 Qed.
 
 Theorem no_callback_skip prev now u :
   probe prev now u = Rest <->
-  u = true /\ exists old, prev = Some (Checking old) /\ repeats old now = true.
+  u = true /\ exists old, prev = Some (Checking old) /\ no_new_version old now = true.
 Proof.
   destruct prev as [[|old]|], u; cbn;
-    try destruct (repeats old now) eqn:E;
+    try destruct (no_new_version old now) eqn:E;
     split; try discriminate; try (intro; split; [reflexivity|exists old; auto]);
     intros [? [x [? ?]]]; congruence.
 Qed.
 
 Theorem newly_observed old now :
-  repeats old now = false ->
+  no_new_version old now = false ->
   probe (Some (Checking old)) now true = Ask (Checking now).
 Proof. intro E. cbn. now rewrite E. Qed.
 
@@ -531,7 +531,60 @@ Theorem unresolved_read :
   probe (Some (Checking None)) None true = Rest /\
   Pulse.changed same None None = true.
 Proof. split; reflexivity. Qed.
+(** A turn can close after the first stat but before the scan. Only
+    the path about to rest needs a second observation. *)
+Definition confirm previous before work (after : unit -> option V) :=
+  match probe previous before work with
+  | Rest => probe previous (after tt) work
+  | result => result
+  end.
+
+Theorem stable_check prev before work after :
+  before = after tt ->
+  confirm prev before work after = probe prev before work.
+Proof.
+  intro E. unfold confirm. rewrite <- E. destruct (probe _ _ _); auto.
+Qed.
+
+Theorem resting_check prev before work after :
+  confirm prev before work after = Rest <->
+  probe prev before work = Rest /\ probe prev (after tt) work = Rest.
+Proof. unfold confirm. destruct (probe prev before work); intuition discriminate. Qed.
+
+Theorem closing_during_scan old before after :
+  no_new_version old (after tt) = false ->
+  exists check, confirm (Some (Checking old)) before true after = Ask check.
+Proof.
+  intro E. unfold confirm.
+  rewrite (newly_observed old (after tt) E).
+  cbn. destruct (no_new_version old before); eauto.
+Qed.
+
+Theorem interrupted_observation v :
+  confirm (Some (Checking (Some v))) None true (fun _ => Some v) = Rest /\
+  confirm (Some (Checking (Some v))) (Some v) true (fun _ => None) = Rest.
+Proof. unfold confirm. cbn. rewrite reflexive. split; reflexivity. Qed.
+
+Theorem no_refresh_on_loss old before after fresh :
+  confirm (Some (Checking old)) before true after = Ask (Checking fresh) ->
+  exists v, fresh = Some v /\ no_new_version old (Some v) = false.
+Proof.
+  unfold confirm. cbn.
+  destruct (no_new_version old before) eqn:E.
+  - destruct (no_new_version old (after tt)) eqn:F; [discriminate|].
+    injection 1 as <-. destruct (after tt) as [v|]; [eauto|now destruct old].
+  - injection 1 as <-. destruct before as [v|]; [eauto|now destruct old].
+Qed.
+
+Theorem no_second_stat_on_idle prev before after :
+  confirm prev before false after = Caught_up.
+Proof. reflexivity. Qed.
 End Read.
+
+Theorem closing_witness :
+  confirm Nat.eqb (Some (Checking (Some 7))) (Some 7) true (fun _ => Some 9)
+    = Ask (Checking (Some 9)).
+Proof. reflexivity. Qed.
 
 (** A pass works through the remaining categories. A previous step may
     have emptied some. No arrival occurs inside the same pass. *)

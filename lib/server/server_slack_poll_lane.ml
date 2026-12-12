@@ -394,7 +394,7 @@ let start ~sw ~env ~state =
             Log.Server.error
               "slack-lane: auth.test failed, poll lane not started (%s)"
               (Slack_app.call_error_to_string error)
-          | Ok { Rest.user_id; team_id; team_name } ->
+          | Ok { Rest.user_id; team_id; team_name; bot_id = _ } ->
             (match team_id, team_name with
              | Some id, Some name ->
                Keeper_connector_names.remember ~base_dir

@@ -18,6 +18,10 @@ type binding_match =
   | Direct_messages_binding of { team_id : string }
       (** The workspace's direct-messages row
           ({!Channel_gate_slack_dm_binding}). *)
+  | Keeper_app_binding of { team_id : string }
+      (** No row: the Keeper's own app received it, in workspace [team_id]
+          (RFC a-keeper-has-its-own-slack-app §3.4). The rows never resolve
+          to it. *)
 
 type keeper_binding_resolution = {
   keeper_name : string;

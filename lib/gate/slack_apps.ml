@@ -172,6 +172,30 @@ let closed_by_other : Slack_app.t -> Slack_app.identity_rejection option = funct
     | None ->
       None)
 
+let bot_of_another_app app ~user_id =
+  let current = Atomic.get table in
+  let shared_bot =
+    match app with
+    | Slack_app.Shared -> false
+    | Slack_app.Keeper_app _ -> (
+      match (entry_in current.apps Slack_app.Shared).ready with
+      | Some ready -> String.equal ready.Channel_gate_connector.ready_bot_user_id user_id
+      | None -> false)
+  in
+  let keeper_bot (keeper_name, (entry : Slack_app.keeper_app_entry)) =
+    match entry with
+    | Slack_app.Started (Slack_app.Open { bot; _ }) ->
+      let this_app =
+        match app with
+        | Slack_app.Keeper_app { keeper_name = own } -> String.equal own keeper_name
+        | Slack_app.Shared -> false
+      in
+      (not this_app) && String.equal bot.Slack_app.bot_user_id user_id
+    | Slack_app.Started (Slack_app.Verifying | Slack_app.Closed _) | Slack_app.Not_started _ ->
+      false
+  in
+  shared_bot || List.exists keeper_bot (Name_map.bindings current.keepers)
+
 let socket_connected : Slack_gateway_state.connection_state -> bool = function
   | Slack_gateway_state.Connected -> true
   | Slack_gateway_state.Disconnected | Slack_gateway_state.Awaiting_hello

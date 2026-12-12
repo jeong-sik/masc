@@ -77,6 +77,11 @@ val claim_shared_hello : app_id:string option -> unit
     Keeper app with the same app id ([Same_app_as Shared]). The shared app
     itself never closes. *)
 
+val bot_of_another_app : Slack_app.t -> user_id:string -> bool
+(** Whether [user_id] is the bot of an app other than this one: the shared
+    app's bot once its [auth.test] answered, or an [Open] Keeper app's bot
+    (RFC a-keeper-has-its-own-slack-app §3.5). *)
+
 val closed_by_other : Slack_app.t -> Slack_app.identity_rejection option
 (** [Some reason] when another app's [hello] closed this Keeper app. The
     socket loop asks before each input it takes (RFC §3.3 step 6). Always

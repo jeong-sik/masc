@@ -24,6 +24,7 @@ type inbound_outcome =
   | Reply_send_error
   | Receipt_reacted
   | Receipt_reaction_error
+  | Dropped_keeper_has_own_app
 
 type ambient_outcome =
   | Ambient_recorded
@@ -55,6 +56,7 @@ let inbound_outcome_label = function
   | Reply_send_error -> "reply_send_error"
   | Receipt_reacted -> "receipt_reacted"
   | Receipt_reaction_error -> "receipt_reaction_error"
+  | Dropped_keeper_has_own_app -> "dropped_keeper_has_own_app"
 
 let ambient_outcome_label = function
   | Ambient_recorded -> "recorded"

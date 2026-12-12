@@ -77,6 +77,8 @@ type auth_test_ok = {
   user_id : string;       (** The bot's own Slack user id ([U...]). *)
   team_id : string option;
   team_name : string option;
+  bot_id : string option;
+      (** The bot's [B...] id: {!bots_info} reads its app id from it. *)
 }
 
 val auth_test :
@@ -141,6 +143,21 @@ val users_info :
 (** [users.info] for one Slack user id. Bounded by [timeout_sec] (default
     {!default_http_timeout_sec}) when [~clock] is supplied. A missing
     [users:read] scope surfaces as [Slack_api]. *)
+
+val bots_info :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  token:string ->
+  bot_id:string ->
+  unit ->
+  (string, error) result
+(** [bots.info] for one bot id: the [app_id] of the Slack app the bot
+    belongs to (RFC a-keeper-has-its-own-slack-app §3.3 step 2). Needs
+    [users:read]. *)
+
+val parse_bots_info_response : status:int -> body:string -> (string, error) result
+(** Non-2xx HTTP status is [Http_status]; 2xx Slack [ok=false] is
+    [Slack_api]; [ok=true] without a non-empty [bot.app_id] is [Other]. *)
 
 val build_users_info_request :
   token:string -> user_id:string -> string * (string * string) list * string

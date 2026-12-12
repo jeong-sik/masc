@@ -129,6 +129,9 @@ type ignored_reason =
   | Observational_event
   | Empty_message
   | Oversized_message
+  | Keeper_has_own_app
+      (** A shared-app row names a Keeper whose own app receives instead
+          (RFC a-keeper-has-its-own-slack-app §3.4). *)
 
 type ingress_receipt = Durable_accepted | Intentionally_ignored of ignored_reason
 type ingress_refusal = Retryable_refusal of string

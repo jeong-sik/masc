@@ -328,6 +328,7 @@ let unbind_if_keeper ~channel_id ~expected_keeper_name ~actor_name =
 type binding_match =
   | Channel_binding of { bound_channel_id : string }
   | Direct_messages_binding of { team_id : string }
+  | Keeper_app_binding of { team_id : string }
 
 type keeper_binding_resolution = {
   keeper_name : string;

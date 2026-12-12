@@ -123,15 +123,35 @@ let test_build_auth_test_request_url_and_headers () =
     (header_value headers "Authorization");
   check string "empty body" "" body
 
+(* RFC a-keeper-has-its-own-slack-app §3.3 step 2: [bots.info] names the app
+   a bot token belongs to; a Keeper's app does not open without it. *)
+let test_bots_info_names_the_app () =
+  let answer ~status body =
+    match R.parse_bots_info_response ~status ~body with
+    | Ok app_id -> "app " ^ app_id
+    | Error (R.Slack_api { error }) -> "slack " ^ error
+    | Error (R.Http_status { code; _ }) -> Printf.sprintf "http %d" code
+    | Error (R.Other _) -> "malformed"
+    | Error (R.Network _) -> "network"
+  in
+  check string "the app id" "app A0KEEPER"
+    (answer ~status:200 {|{"ok":true,"bot":{"id":"B42","app_id":"A0KEEPER","user_id":"U42"}}|});
+  check string "no app id" "malformed" (answer ~status:200 {|{"ok":true,"bot":{"id":"B42"}}|});
+  check string "an empty app id" "malformed" (answer ~status:200 {|{"ok":true,"bot":{"app_id":" "}}|});
+  check string "a refusal" "slack missing_scope"
+    (answer ~status:200 {|{"ok":false,"error":"missing_scope"}|});
+  check string "an HTTP error" "http 503" (answer ~status:503 "")
+
 let test_parse_auth_test_response_ok_returns_identity () =
   match
     R.parse_auth_test_response ~status:200
-      ~body:{|{"ok":true,"user_id":"U123","team_id":"T999","team":"Acme Labs"}|}
+      ~body:{|{"ok":true,"user_id":"U123","team_id":"T999","team":"Acme Labs","bot_id":"B42"}|}
   with
-  | Ok { R.user_id; team_id; team_name } ->
+  | Ok { R.user_id; team_id; team_name; bot_id } ->
       check string "user_id" "U123" user_id;
       check (option string) "team_id" (Some "T999") team_id;
-      check (option string) "team_name" (Some "Acme Labs") team_name
+      check (option string) "team_name" (Some "Acme Labs") team_name;
+      check (option string) "bot_id" (Some "B42") bot_id
   | Error err ->
       failf "expected Ok identity, got %s" (Format.asprintf "%a" R.pp_error err)
 
@@ -139,7 +159,7 @@ let test_parse_auth_test_response_ok_without_team () =
   match
     R.parse_auth_test_response ~status:200 ~body:{|{"ok":true,"user_id":"U123","team":"   "}|}
   with
-  | Ok { R.user_id; team_id; team_name } ->
+  | Ok { R.user_id; team_id; team_name; bot_id = _ } ->
       check string "user_id" "U123" user_id;
       check (option string) "team_id absent" None team_id;
       check (option string) "blank team_name absent" None team_name
@@ -320,6 +340,7 @@ let () =
             test_build_auth_test_request_url_and_headers;
           test_case "ok returns identity" `Quick
             test_parse_auth_test_response_ok_returns_identity;
+          test_case "bots.info names the app" `Quick test_bots_info_names_the_app;
           test_case "ok without team_id" `Quick
             test_parse_auth_test_response_ok_without_team;
           test_case "ok=false is Slack_api" `Quick

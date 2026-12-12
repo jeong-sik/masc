@@ -63,6 +63,7 @@ let test_inbound_outcome_labels () =
     ; Shared.Reply_send_error, "reply_send_error"
     ; Shared.Receipt_reacted, "receipt_reacted"
     ; Shared.Receipt_reaction_error, "receipt_reaction_error"
+    ; Shared.Dropped_keeper_has_own_app, "dropped_keeper_has_own_app"
     ]
 ;;
 

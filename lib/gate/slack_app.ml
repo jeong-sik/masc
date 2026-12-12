@@ -142,3 +142,23 @@ type keeper_app_entry =
   | Started of keeper_app_state
 
 type keeper_route = Shared_rows | Own_app
+
+let token_kind_to_string = function
+  | App_token -> "app_token"
+  | Bot_token -> "bot_token"
+
+let not_started_to_string = function
+  | Rows_remain { channels; direct_messages } ->
+    let named label = function
+      | [] -> []
+      | _ :: _ as ids -> [ label ^ " " ^ String.concat ", " ids ]
+    in
+    "shared-app binding rows still name this Keeper ("
+    ^ String.concat "; " (named "channels" channels @ named "direct messages of" direct_messages)
+    ^ ")"
+  | Refused (Invalid_file detail) -> "the app file is not valid: " ^ detail
+  | Refused (Missing_token kind) -> "the app file has no " ^ token_kind_to_string kind
+  | Refused (Same_token_as other) -> "a token is the same as " ^ app_to_string other ^ "'s"
+  | Refused (Rows_unreadable error) ->
+    "the binding rows are unreadable: "
+    ^ Channel_gate_binding_store.binding_store_error_to_string error

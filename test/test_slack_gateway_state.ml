@@ -389,6 +389,60 @@ let test_identity_rejection_closes_and_drops_the_rest () =
   check string "a gateway not started stays disconnected" "disconnected"
     (state_of (S.create ~config:(cfg ())) rejected)
 
+(* RFC a-keeper-has-its-own-slack-app §3.3 step 6: the socket loop steps on
+   [Identity_rejected] in place of the input it took once another app closed
+   this one, and in place of a [hello] whose claim the app table refused. A
+   closed app takes its inputs as they are, so a queued envelope is only
+   logged. *)
+let test_the_loop_closes_on_another_apps_hello () =
+  let to_step = Slack_socket_client.For_testing.input_to_step in
+  let no_claim ~app_id:_ = fail "only a hello in awaiting_hello is claimed" in
+  let not_closed () = None in
+  let label = function
+    | S.Identity_rejected Slack_app.App_id_mismatch -> "rejected: app id mismatch"
+    | S.Identity_rejected (Slack_app.Same_app_as Slack_app.Shared) -> "rejected: same as shared"
+    | S.Identity_rejected (Slack_app.Same_app_as (Slack_app.Keeper_app _))
+    | S.Identity_rejected Slack_app.Hello_without_app_id -> "rejected: other"
+    | S.Envelope_received _ -> "envelope"
+    | S.Backoff_elapsed -> "backoff"
+    | S.Connect_requested | S.Apps_connections_open_succeeded _ | S.Apps_connections_open_failed _
+    | S.Envelope_parse_error _ | S.Wss_closed _ ->
+      "other"
+  in
+  let queued = S.Envelope_received (env_events_api ~envelope_id:"E9" (mk_event_message ())) in
+  let connected = full_connect () in
+  check string "an open app takes its input" "envelope"
+    (label (to_step ~closed_by_other:not_closed ~claim_hello:no_claim connected queued));
+  let closed_by_shared () = Some (Slack_app.Same_app_as Slack_app.Shared) in
+  let rejected = to_step ~closed_by_other:closed_by_shared ~claim_hello:no_claim connected queued in
+  check string "another app's hello replaces the input" "rejected: same as shared" (label rejected);
+  let closed, effects = S.step connected ~now_mono:0.0 rejected in
+  check (list string) "and closes the socket" [ "close_wss"; "log" ] (List.map effect_summary effects);
+  let next = to_step ~closed_by_other:closed_by_shared ~claim_hello:no_claim closed queued in
+  check string "a closed app takes its input" "envelope" (label next);
+  check (list string) "which is only logged: not ACKed, not delivered" [ "log" ] (effects_of closed next);
+  let pending, _ = S.step connected ~now_mono:0.0 (S.Wss_closed { reason = "refresh" }) in
+  check string "a reconnecting app closes too" "rejected: same as shared"
+    (label (to_step ~closed_by_other:closed_by_shared ~claim_hello:no_claim pending S.Backoff_elapsed));
+  let awaiting, _ = S.step (S.create ~config:(cfg ())) ~now_mono:0.0 S.Connect_requested in
+  let hello app_id = S.Envelope_received { S.kind = S.Hello_env { app_id }; envelope_id = None; event = None } in
+  let claims = ref [] in
+  let claim verdict ~app_id =
+    claims := app_id :: !claims;
+    verdict
+  in
+  check string "a refused claim rejects the hello" "rejected: app id mismatch"
+    (label
+       (to_step ~closed_by_other:not_closed ~claim_hello:(claim (Error Slack_app.App_id_mismatch))
+          awaiting (hello (Some "A2"))));
+  check string "an accepted claim keeps the hello" "envelope"
+    (label (to_step ~closed_by_other:not_closed ~claim_hello:(claim (Ok ())) awaiting (hello (Some "A1"))));
+  check (list (option string)) "each hello's app id is claimed" [ Some "A1"; Some "A2" ] !claims;
+  check string "another input while awaiting hello is not claimed" "other"
+    (label
+       (to_step ~closed_by_other:not_closed ~claim_hello:no_claim awaiting
+          (S.Wss_closed { reason = "eof" })))
+
 (* ---------------------------------------------------------------- *)
 (* The app table: a hello's app id against the other apps            *)
 (* (RFC a-keeper-has-its-own-slack-app §3.3 steps 4–6)               *)
@@ -1219,5 +1273,7 @@ let () =
             test_a_keeper_app_on_the_shared_app_closes_alone
         ; test_case "a Keeper app follows its connection" `Quick
             test_a_keeper_app_follows_its_connection
+        ; test_case "the loop closes on another app's hello" `Quick
+            test_the_loop_closes_on_another_apps_hello
         ] )
     ]

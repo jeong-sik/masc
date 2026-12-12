@@ -115,3 +115,6 @@ type keeper_app_entry =
 type keeper_route =
   | Shared_rows  (** Through the shared app's binding rows. *)
   | Own_app  (** Its own app's gateway runs. *)
+
+val not_started_to_string : not_started -> string
+(** For the server log: why an app file did not start. *)

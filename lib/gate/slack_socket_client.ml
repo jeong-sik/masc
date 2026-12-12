@@ -129,6 +129,47 @@ let retry_rule_of_app : Slack_app.t -> Slack_gateway_state.retry_rule = function
   | Slack_app.Shared -> Slack_gateway_state.Always_retry
   | Slack_app.Keeper_app _ -> Slack_gateway_state.Close_on_rejection
 
+type identity =
+  | Shared_identity of { bot_user_id : string option }
+  | Keeper_identity of { keeper_name : string; bot : Slack_app.bot_identity }
+
+let app_of_identity = function
+  | Shared_identity _ -> Slack_app.Shared
+  | Keeper_identity { keeper_name; _ } -> Slack_app.Keeper_app { keeper_name }
+
+let bot_user_id_of_identity = function
+  | Shared_identity { bot_user_id } -> bot_user_id
+  | Keeper_identity { bot; _ } -> Some bot.Slack_app.bot_user_id
+
+(* RFC a-keeper-has-its-own-slack-app §3.3 step 6: what the state machine
+   steps on next. Another app's [hello] may have closed this one: asked before
+   each input, it replaces that input, so queued envelopes are not delivered
+   or ACKed. This app's own [hello] is compared with the app table where the
+   state machine takes it, in [Awaiting_hello]. A closed app takes its inputs
+   as they are. *)
+let input_to_step ~closed_by_other ~claim_hello state (input : Slack_gateway_state.input) =
+  let module S = Slack_gateway_state in
+  let unless_closed_by_other next =
+    match closed_by_other () with
+    | Some rejection -> S.Identity_rejected rejection
+    | None -> next ()
+  in
+  match S.state state with
+  | S.Disconnected | S.Failed _ -> input
+  | S.Connected | S.Reconnect_pending _ -> unless_closed_by_other (fun () -> input)
+  | S.Awaiting_hello ->
+    unless_closed_by_other (fun () ->
+      match input with
+      | S.Envelope_received { kind = S.Hello_env { app_id }; _ } -> (
+        match claim_hello ~app_id with
+        | Ok () -> input
+        | Error rejection -> S.Identity_rejected rejection)
+      | S.Envelope_received
+          { kind = S.Events_api_env | S.Disconnect_env _ | S.Reconnect_env | S.Interactive_env | S.Ignored_env _; _ }
+      | S.Connect_requested | S.Apps_connections_open_succeeded _ | S.Apps_connections_open_failed _
+      | S.Envelope_parse_error _ | S.Wss_closed _ | S.Backoff_elapsed | S.Identity_rejected _ ->
+        input)
+
 (* Ack an envelope. Built with Yojson so an envelope id containing
    JSON-special characters (none in practice — they are UUIDs) cannot break
    the frame. *)
@@ -161,8 +202,18 @@ let deliver ~admit ~send_ack (delivery : Slack_gateway_state.delivery) =
     Ok receipt
 ;;
 
-let run ~sw ~env ~app ~bot_user_id ~app_token ~trigger_policy ~on_event ~on_ambient
+let run ~sw ~env ~identity ~app_token ~trigger_policy ~on_event ~on_ambient
     ~on_thread_message () =
+  let app = app_of_identity identity in
+  let bot_user_id = bot_user_id_of_identity identity in
+  let claim_hello ~app_id =
+    match identity with
+    | Shared_identity _ ->
+      Slack_apps.claim_shared_hello ~app_id;
+      Ok ()
+    | Keeper_identity { keeper_name; bot } -> Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id
+  in
+  let closed_by_other () = Slack_apps.closed_by_other app in
   if String.equal app_token "" then
     (* No-op: a server without Slack configured must be unaffected. *)
     Log.Slack.info "slack socket mode disabled (empty app token)"
@@ -336,7 +387,7 @@ let run ~sw ~env ~app ~bot_user_id ~app_token ~trigger_policy ~on_event ~on_ambi
 
     let rec drive () =
       let input = Eio.Stream.take input_mailbox in
-      step_now input;
+      step_now (input_to_step ~closed_by_other ~claim_hello !state input);
       drive ()
     in
     drive ()
@@ -346,4 +397,5 @@ module For_testing = struct
   let deliver = deliver
   let step_with_current_policy = step_with_current_policy
   let wss_url_of_response = wss_url_of_response
+  let input_to_step = input_to_step
 end

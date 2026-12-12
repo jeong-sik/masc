@@ -302,7 +302,7 @@ export function connectorResult(name: string, content: string): ConnectorResult 
   if (template.service === 'atlassian' && outer && Object.hasOwn(outer, 'data')) {
     if (['results', 'issues', 'id', 'key', 'content'].some(key => Object.hasOwn(outer, key))) return null
     const data = asRecord(outer.data)
-    if (data && outer._links != null && data._links != null) return null
+    if (outer._links != null && (!data || data._links != null)) return null
     value = data && outer._links != null ? { ...data, _links: outer._links } : outer.data
   }
   const envelope = asRecord(value)

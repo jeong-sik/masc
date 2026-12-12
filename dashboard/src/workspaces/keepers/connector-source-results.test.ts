@@ -143,6 +143,10 @@ describe('Provider response shapes', () => {
     expect(connectorResult('atlassian_searchJiraIssuesUsingJql',
       JSON.stringify({ issues: { nodes: [jira], error: 'incomplete' } }))).toBeNull()
     expect(connectorResult('slack_slack_search_public', JSON.stringify({ results: slack + 'unparsed result' }))).toBeNull()
+    expect(connectorResult('atlassian_searchConfluence', JSON.stringify({
+      data: [{ id: '2', title: 'Other', url: 'https://other.atlassian.net/wiki/pages/2' }],
+      _links: { base: 'https://studio.atlassian.net/wiki' },
+    }))).toBeNull()
     expect(connectorResult('other_search', JSON.stringify({ data: { results: [hit] } }))).toBeNull()
     const view = show('atlassian_searchConfluence', { data: { results: [hit], _links: { base: 'https://fake.example.org/wiki' } } })
     expect(view.queryByRole('link')).toBeNull()

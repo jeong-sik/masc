@@ -34,7 +34,7 @@ def memory_packet(backup, offset):
 class Transmitter:
     def __init__(self, room, studio, backup):
         self.room, self.studio, self.backup = room, studio, backup
-        self.start = self.reel = self.source = self.reason = self.latest = None
+        self.start = self.edition = self.reel = self.source = self.reason = self.latest = None
         self.room.db.executescript("""
           CREATE TABLE IF NOT EXISTS transmissions(
             start INTEGER NOT NULL REFERENCES editions, first INTEGER PRIMARY KEY,
@@ -47,34 +47,38 @@ class Transmitter:
 
     def handover(self, second):
         row = self.room.take(second)
-        self.start = row["start"]
+        start = row["start"]
+        edition = self.room.summary(row)
         last = self.room.db.execute("SELECT * FROM transmissions WHERE start=? ORDER BY first DESC LIMIT 1",
-                                    (self.start,)).fetchone()
+                                    (start,)).fetchone()
         if last:
-            self.source = Source(last["source"])
-            self.reason = last["reason"]
+            source, reason = Source(last["source"]), last["reason"]
         elif Feed(row["feed"]) == Feed.SHOW:
-            self.source, self.reason = Source.SHOW, None
+            source, reason = Source.SHOW, None
         else:
-            self.source, self.reason = Source.RESERVE, row["error"] or row["phase"]
-        if self.source == Source.SHOW:
+            source, reason = Source.RESERVE, row["error"] or row["phase"]
+        reel = None
+        if source == Source.SHOW:
             try:
-                self.reel = Reel.load(self.studio.state, row["reel"])
+                reel = Reel.load(self.studio.state, row["reel"])
             except AudioError as error:
-                self.fallback(second, error)
-        if self.source == Source.RESERVE:
-            self.reel = self.studio.reserve
+                source, reel, reason = self.fallback(start, second, source, error)
+        elif source == Source.RESERVE:
+            reel = self.studio.reserve
+        # Commit the whole selection after the final fallible read or journal write.
+        # On failure the next packet must retry this slot's handover.
+        self.start, self.edition, self.source, self.reel, self.reason = start, edition, source, reel, reason
 
-    def fallback(self, second, error):
-        self.reason = str(error)
-        if self.source == Source.SHOW:
-            self.source, self.reel = Source.RESERVE, self.studio.reserve
+    def fallback(self, start, second, source, error):
+        reason = str(error)
+        if source == Source.SHOW:
+            source, reel = Source.RESERVE, self.studio.reserve
         else:
-            self.source, self.reel = Source.MEMORY, None
+            source, reel = Source.MEMORY, None
         with self.room.db:
-            self.room.record(self.start, second, "clock", "fallback",
-                             {"source": self.source, "reason": self.reason})
-            self.room.alert(self.room.get(self.start), second, Page.SUBSTITUTE, 0)
+            self.room.record(start, second, "clock", "fallback", {"source": source, "reason": reason})
+            self.room.alert(self.room.get(start), second, Page.SUBSTITUTE, 0)
+        return source, reel, reason
 
     def packet(self, second):
         if self.start != self.room.lineup.start(second):
@@ -86,9 +90,21 @@ class Transmitter:
                 data = self.reel.read(self.studio.bank, offset * RATE, RATE)
                 return Packet(second, self.source, clip.title, data)
             except AudioError as error:
-                self.fallback(second, error)
-        title, data = memory_packet(self.backup, offset)
+                self.source, self.reel, self.reason = self.fallback(self.start, second, self.source, error)
+        return self.backup_packet(second)
+
+    def backup_packet(self, second):
+        title, data = memory_packet(self.backup, second - self.room.lineup.start(second))
         return Packet(second, Source.MEMORY, title, data)
+
+    def recover_output(self, second, publish):
+        # A failed receipt or metadata read must not replace audio already sent.
+        # A pre-publication failure still advances the in-process watermark.
+        if self.latest is None or second > self.latest.second:
+            packet = self.backup_packet(second)
+            publish(packet)
+            self.latest = packet
+        return self.latest
 
     def emit(self, second, publish):
         """Publish once for the present second. Never replay missed audio as live."""
@@ -111,6 +127,7 @@ class Transmitter:
                 self.room.db.execute("INSERT INTO transmissions VALUES(?,?,?,?,?)",
                                      (self.start, second, second + 1, packet.source, self.reason))
         self.cursor = second + 1
+        return packet
 
     def coverage(self, start, now):
         if self.room.lookup(start) is None:

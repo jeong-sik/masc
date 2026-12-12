@@ -1,15 +1,19 @@
 """Audio reaching a consumer, including a missing file and off-air time."""
 
+from contextlib import closing
 from dataclasses import replace
+import asyncio
 import hashlib
 import json
 from pathlib import Path
 import sqlite3
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_radio_station import StationFixture
+from test_radio_station import StationFixture, submission
+from broadcast import Station
 from editorial import script
 from inputs import Refusal
 from newsroom import Newsroom
@@ -160,6 +164,171 @@ class TestOutput(StationFixture):
         coverage = self.transmitter.coverage(self.start, second + 1)
         self.assertEqual((coverage["emitted_seconds"], coverage["unobserved_seconds"]), (2, 2))
         self.assertEqual(coverage["outages"], [{"first": self.start + 1, "until": second + 1}])
+
+    def station(self):
+        class Monitor:
+            def __init__(self):
+                self.received = []
+
+            def publish(self, packet):
+                self.received.append(packet)
+
+        station = Station(self.room, self.studio, Monitor(), self.root, 0, clock=lambda: self.now)
+        station.air = self.transmitter
+        return station
+
+    def test_handoff_while_webhook_acknowledgement_is_in_flight(self):
+        async def send():
+            received, respond = asyncio.Event(), asyncio.Event()
+
+            async def deliver(*args):
+                received.set()
+                await respond.wait()
+                return "webhook:confirmed"
+
+            station = self.station()
+            self.now = self.start
+            self.room.tick(self.now)
+            task = self.room.desk("fm-calendar", self.now)["assignments"][0]
+            start = task["start"]
+            with patch("broadcast.deliver", deliver):
+                await station.reconcile()
+                await received.wait()
+                self.assertIsNotNone(self.room.log(start)["pages"][0]["attempted"])
+                self.room.submit("fm-calendar", submission(task), self.now)
+                await station.reconcile()
+                respond.set()
+                await asyncio.gather(*station.jobs.values())
+            self.assertEqual(self.room.log(start)["pages"][0]["event"], "webhook:confirmed")
+            self.assertFalse(self.room.outbound(self.now))
+
+        asyncio.run(send())
+
+    def test_shutdown_while_retiring_a_render_never_starts_more_work(self):
+        async def shutdown():
+            started, cleaning = asyncio.Event(), asyncio.Event()
+            outstanding = asyncio.Event()
+            sent = []
+
+            async def stale_render():
+                started.set()
+                try:
+                    await outstanding.wait()
+                finally:
+                    cleaning.set()
+                    await outstanding.wait()
+
+            async def notice(page):
+                sent.append(page["delivery"])
+                operating.cancel()  # Stop the test if shutdown incorrectly launched a new job.
+
+            self.now = self.start
+            self.room.tick(self.now)
+            self.assertTrue(self.room.outbound(self.now))
+            station = self.station()
+            station.notify = notice
+            stale = asyncio.create_task(stale_render())
+            station.jobs[("render", self.start, 0)] = stale
+            await started.wait()
+            operating = asyncio.create_task(station.operate())
+            await cleaning.wait()
+            operating.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await operating
+            self.assertTrue(stale.cancelled())
+            self.assertEqual(station.jobs, {})
+            self.assertEqual(sent, [])
+
+        asyncio.run(shutdown())
+
+    def fail_handover_read(self, station):
+        def deny(action, table, *_):
+            if action == sqlite3.SQLITE_READ and table == "transmissions":
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        self.room.db.set_authorizer(deny)
+        try:
+            station.tick()
+        finally:
+            self.room.db.set_authorizer(None)
+        self.assertEqual(station.fault, "station_storage_unavailable")
+        self.assertEqual(station.dial.now["source"], "memory")
+        self.assertIsNone(station.dial.now["edition"])
+
+    def test_first_handover_retries_after_a_failed_read(self):
+        station = self.station()
+        self.now = self.start
+        self.fail_handover_read(station)
+        station.tick()
+        self.now += 1
+        station.tick()
+        self.assertEqual([p.source for p in station.dial.received], ["memory", "show"])
+        self.assertEqual(station.dial.now["edition"]["start"], self.start)
+        coverage = station.log(self.start)["coverage"]
+        self.assertEqual((coverage["primary_seconds"], coverage["unobserved_seconds"]), (1, 1))
+
+    def test_handover_read_failure_never_pairs_a_new_take_with_the_old_reel(self):
+        station = self.station()
+        self.now = self.start + 7199
+        station.tick()
+        self.now += 1
+        self.fail_handover_read(station)
+        self.assertEqual(self.room.get(self.now)["feed"], "reserve")
+        station.tick()
+        self.now += 1
+        station.tick()
+        self.assertEqual([p.source for p in station.dial.received], ["show", "memory", "reserve"])
+        self.assertEqual(station.dial.now["edition"]["start"], self.start + 7200)
+        coverage = station.log(self.start + 7200)["coverage"]
+        self.assertEqual((coverage["primary_seconds"], coverage["unobserved_seconds"]), (0, 1))
+
+    def test_fallback_journal_failure_does_not_commit_partial_handover(self):
+        station = self.station()
+        (self.root / (self.room.get(self.start)["reel"] + ".json")).unlink()
+        self.now = self.start
+        self.room.db.execute("""CREATE TRIGGER reject_fallback BEFORE INSERT ON history
+                                WHEN NEW.action='fallback' BEGIN SELECT RAISE(ABORT, 'journal failed'); END""")
+        station.tick()
+        self.room.db.execute("DROP TRIGGER reject_fallback")
+        self.now += 1
+        station.tick()
+        self.assertEqual([p.source for p in station.dial.received], ["memory", "reserve"])
+        self.assertEqual([e["body"]["source"] for e in station.log(self.start)["history"]
+                          if e["action"] == "fallback"], ["reserve"])
+
+    def test_failed_receipt_keeps_the_actual_primary_packet_on_the_monitor(self):
+        station = self.station()
+        self.now = self.start
+        self.room.db.execute("""CREATE TRIGGER reject_receipt BEFORE INSERT ON transmissions
+                                BEGIN SELECT RAISE(ABORT, 'receipt failed'); END""")
+        station.tick()
+        self.room.db.execute("DROP TRIGGER reject_receipt")
+        station.tick()
+        self.assertEqual([p.source for p in station.dial.received], ["show"])
+        self.assertEqual(station.dial.now["source"], "show")
+        self.assertEqual(station.dial.now["edition"]["start"], self.start)
+        self.assertEqual(station.log(self.start)["coverage"]["unobserved_seconds"], 1)
+        self.now += 1
+        station.tick()
+        self.assertIsNone(station.fault)
+        self.assertEqual(station.log(self.start)["coverage"]["primary_seconds"], 1)
+
+    def test_writer_lock_uses_emergency_audio_and_leaves_a_measurement_gap(self):
+        station = self.station()
+        self.now = self.start
+        with closing(sqlite3.connect(self.root / "station.db")) as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            station.tick()
+            self.assertEqual(station.fault, "station_storage_unavailable")
+            self.assertEqual(station.dial.now["source"], "memory")
+            writer.rollback()
+        station.tick()
+        self.now += 1
+        station.tick()
+        self.assertEqual([p.source for p in station.dial.received], ["memory", "show"])
+        coverage = station.log(self.start)["coverage"]
+        self.assertEqual((coverage["primary_seconds"], coverage["unobserved_seconds"]), (1, 1))
 
     def test_interleaved_reads_cross_fades_and_speech_without_drift(self):
         song = tone(self.music, 1000, "long", frames=3 * RATE)

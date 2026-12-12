@@ -283,6 +283,21 @@ class TestStation(StationFixture):
         self.assertEqual({p["checkpoint"] for p in self.outbound()}, {5})
         self.assertEqual(len(self.outbound()), 3)
 
+    def test_management_can_act_without_a_script_assignment(self):
+        row = self.advance()
+        self.room.rendered(self.start, row["revision"], self.now, error="speech_failed")
+        desk = self.room.desk("fm-chief", self.now)
+        self.assertEqual(desk["assignments"], [])
+        notice, = desk["notices"]
+        self.assertEqual((notice["purpose"], notice["error"]), ("failure", "speech_failed"))
+        self.assertIn("station_return", notice["tools"])
+        self.assertNotIn("station_return", self.room.desk("fm-calendar", self.now)["notices"][0]["tools"])
+        self.room.take(self.start)
+        notice, = self.room.desk("fm-chief", self.start)["notices"]
+        self.assertEqual(notice["purpose"], "substitute")
+        self.assertEqual(notice["tools"], ["station_log"])
+        self.assertNotIn("notices", self.room.desk("fm-dawn", self.start))
+
     def test_failed_render_wakes_management_and_never_claims_broadcast(self):
         row = self.advance()
         self.room.rendered(self.start, row["revision"], self.now, error="voice_unavailable")

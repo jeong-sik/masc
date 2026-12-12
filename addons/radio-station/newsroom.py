@@ -5,7 +5,7 @@ from enum import StrEnum
 import json
 import sqlite3
 
-from editorial import REQUEST, Step, current, owner, validate, voices
+from editorial import FORM, REQUEST, Step, current, owner, validate, voices
 from inputs import Refusal, fields, text
 from lineup import SLOT_SECONDS, SLOTS_PER_DAY
 from protocol import InvalidInput, stable_id
@@ -29,6 +29,7 @@ class Page(StrEnum):
     ESCALATE = "escalate"
     FAILURE = "failure"
     SUBSTITUTE = "substitute"
+    RECALL = "recall"
 
 
 def encode(value):
@@ -36,7 +37,8 @@ def encode(value):
 
 
 def connect(path):
-    db = sqlite3.connect(path)
+    # Waiting for another writer would hold the on-air clock in the same event loop.
+    db = sqlite3.connect(path, timeout=0)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("PRAGMA foreign_keys=ON")
@@ -93,11 +95,43 @@ class Newsroom:
         self.db.execute("INSERT INTO history(start,at,actor,action,ticket,body) VALUES(?,?,?,?,?,?)",
                         (start, now, actor, action, ticket, encode(body)))
 
-    def page(self, row, now, keeper, purpose, checkpoint):
-        key = stable_id("radio-station", row["start"], row["revision"], keeper, purpose, checkpoint)
+    def page(self, row, now, keeper, purpose, checkpoint, *, request=()):
+        key = stable_id("radio-station", row["start"], row["revision"], keeper, purpose, checkpoint, *request)
         self.db.execute("""INSERT INTO pages(delivery,start,revision,keeper,purpose,checkpoint,created)
                            VALUES(?,?,?,?,?,?,?) ON CONFLICT(delivery) DO NOTHING""",
                         (key, row["start"], row["revision"], keeper, purpose, checkpoint, now))
+        return key
+
+    def remind(self, actor, args, now, *, preflight=None):
+        """A retained signal can precede the receiving Keeper or its patch."""
+        fields(args, ("start", "revision", "reason", "request_id"))
+        if actor not in (self.lineup.desks["director"], self.lineup.desks["scheduler"]):
+            raise Refusal("forbidden", "Only the schedule desk or director may request a reminder")
+        text(args["reason"], "reason")
+        request_id = text(args["request_id"], "request_id")
+        receipt = stable_id("reminder", actor, request_id)
+        with self.db:
+            row = self.get(args["start"])
+            old = self.db.execute("SELECT body FROM history WHERE ticket=?", (receipt,)).fetchone()
+            if old:
+                prior = json.loads(old["body"])
+                if prior["request"] != args:
+                    raise Refusal("request_conflict", "That request_id has already been used")
+                return prior
+            if (row["configuration"] != self.configuration or row["feed"] is not None or now >= row["start"]
+                    or type(args["revision"]) is not int or row["revision"] != args["revision"]
+                    or Phase(row["phase"]) != Phase.WRITING):
+                raise Refusal("no_pending_assignment", "Check the current revision in station_grid")
+            target = self.summary(row)["waiting_for"]
+            if target == actor:
+                raise Refusal("self_reminder", "Submit the assignment in your own station_desk")
+            delivery = self.page(row, now, target, Page.RECALL,
+                                 self.lineup.checkpoint(row["start"], now), request=(receipt,))
+            result = {"request": args, "keeper": target, "delivery": delivery}
+            self.record(row["start"], now, actor, "remind", result, receipt)
+            if preflight is not None:
+                preflight(result)
+            return result
 
     def alert(self, row, now, purpose, checkpoint, *, assigned=None):
         for role in ("scheduler", "director"):
@@ -114,8 +148,8 @@ class Newsroom:
         # One reminder per checkpoint while the same assignment remains pending.
         # A newly assigned step already has a page and is not overdue.
         if not new and self.db.execute(
-                "SELECT 1 FROM pages WHERE start=? AND revision=? AND checkpoint=?",
-                (start, row["revision"], minute)).fetchone():
+                "SELECT 1 FROM pages WHERE start=? AND revision=? AND checkpoint=? AND purpose<>?",
+                (start, row["revision"], minute, Page.RECALL)).fetchone():
             return
         keeper = None
         if phase == Phase.WRITING:
@@ -125,8 +159,9 @@ class Newsroom:
         if phase == Phase.FAILED:
             self.alert(row, now, Page.FAILURE, minute)
         elif ((not new and minute != self.lineup.prepare_minutes)
-              or (keeper == self.lineup.desks["scheduler"] and minute == self.lineup.reminders[-1])):
-            # Booting in the final window leaves no later reminder before air time.
+              or (phase == Phase.WRITING and minute == self.lineup.reminders[-1])):
+            # A handoff in the final window supersedes the previous alert and
+            # leaves no later reminder before air time.
             self.alert(row, now, Page.ESCALATE, minute, assigned=keeper)
 
     def ensure_edition(self, start, now):
@@ -197,8 +232,33 @@ class Newsroom:
         return [rows[t] if t in rows else {**self.lineup.brief(t), "phase": "scheduled"}
                 for t in range(start, end, SLOT_SECONDS)]
 
-    def ticket(self, row, step, keeper):
-        return stable_id("desk", row["start"], row["revision"], step, keeper)
+    @staticmethod
+    def ticket(row):
+        # The host authenticates the author. This is a revision key, not a credential.
+        return f'{row["start"]}/{row["revision"]}'
+
+    def notices(self, keeper, now):
+        events = self.db.execute("""
+            SELECT p.start, p.revision, p.purpose, p.created, e.error, e.phase
+            FROM pages p JOIN editions e ON e.start=p.start AND e.revision=p.revision
+            WHERE p.keeper=? AND (
+                (p.start>? AND e.configuration=? AND e.feed IS NULL AND e.phase<>?
+                 AND p.purpose IN (?,?)) OR (p.start=? AND p.purpose=?))
+            ORDER BY p.start, p.created""",
+            (keeper, now, self.configuration, Phase.READY, Page.ESCALATE, Page.FAILURE,
+             self.lineup.start(now), Page.SUBSTITUTE))
+        latest = {}
+        for event in events:
+            notice = dict(event)
+            phase = Phase(notice.pop("phase"))
+            purpose = Page(event["purpose"])
+            actions = ["station_log"]
+            if purpose == Page.ESCALATE and phase == Phase.WRITING:
+                actions.append("station_remind")
+            if purpose != Page.SUBSTITUTE and keeper == self.lineup.desks["director"]:
+                actions.append("station_return")
+            latest[event["start"]] = {**notice, "tools": actions}
+        return list(latest.values())
 
     def desk(self, keeper, now):
         tasks = []
@@ -208,8 +268,9 @@ class Newsroom:
             if not step or owner(self.lineup, step, draft) != keeper:
                 continue
             brief = json.loads(row["brief"])
-            task = {"start": row["start"], "ticket": self.ticket(row, step, keeper), "step": step,
-                    "content_fields": REQUEST[step], "brief": brief, "draft": draft, "return_note": row["note"],
+            task = {"start": row["start"], "ticket": self.ticket(row), "step": step, "tool": FORM[step],
+                    "content_fields": list(REQUEST[step]), "brief": brief, "draft": draft,
+                    "return_note": row["note"],
                     "speakers": voices(self.lineup, brief, draft)}
             if step == Step.GRID:
                 task["rotation"] = [asdict(person) for person in self.lineup.hosts]
@@ -223,13 +284,17 @@ class Newsroom:
                     task["previous_booking"] = {"start": previous["start"],
                                                 "guests": json.loads(previous["draft"])[Step.BOOK]["guests"]}
             if step == Step.OPEN:
-                task["music"] = [t for t in self.library if t["genre"] in task["speakers"][0]["genres"]]
+                task["music"] = [{k: t[k] for k in ("track_id", "title", "artist", "genre") if k in t}
+                                 for t in self.library if t["genre"] in task["speakers"][0]["genres"]]
             tasks.append(task)
         result = {"assignments": tasks}
         if keeper in (self.lineup.desks["scheduler"], self.lineup.desks["director"]):
-            result["control_room"] = [self.summary(r) for r in self.db.execute(
+            result["notices"] = self.notices(keeper, now)
+            rows = self.db.execute(
                 """SELECT * FROM editions WHERE start>=? AND (feed IS NOT NULL OR configuration=?) ORDER BY start""",
-                (self.lineup.start(now), self.configuration))]
+                (self.lineup.start(now), self.configuration))
+            keys = ("start", "phase", "step", "waiting_for", "revision", "feed", "error")
+            result["control_room"] = [{k: item[k] for k in keys} for item in map(self.summary, rows)]
         return result
 
     def transition(self, row, draft, phase, note, now):
@@ -239,14 +304,17 @@ class Newsroom:
         self.dispatch(updated, now, new=True)
         return self.summary(updated)
 
-    def submit(self, keeper, args, now):
+    def submit(self, keeper, args, now, *, form=None, preflight=None):
         fields(args, ("start", "ticket", "content"))
         ticket = text(args["ticket"], "ticket")
         with self.db:
             row = self.get(args["start"])
             old = self.db.execute("SELECT * FROM history WHERE ticket=?", (ticket,)).fetchone()
             if old:
-                if (old["actor"] != keeper or old["start"] != row["start"]
+                # Reminder receipts share this journal but cannot acknowledge a submission.
+                recorded_form = FORM.get(old["action"])
+                if (recorded_form is None or old["actor"] != keeper or old["start"] != row["start"]
+                        or (form is not None and form != recorded_form)
                         or json.loads(old["body"]) != args["content"]):
                     raise Refusal("ticket_conflict", "This ticket already has a different receipt")
                 return {"recorded": old["action"], "duplicate": True, "edition": self.summary(row)}
@@ -255,16 +323,20 @@ class Newsroom:
             if now >= row["start"] or row["feed"] is not None:
                 raise Refusal("on_air", "The transmission decision is frozen")
             if (row["configuration"] != self.configuration or not step
-                    or keeper != owner(self.lineup, step, draft) or ticket != self.ticket(row, step, keeper)):
+                    or (form is not None and form != FORM[step])
+                    or keeper != owner(self.lineup, step, draft) or ticket != self.ticket(row)):
                 raise Refusal("not_assigned", "Read station_desk for a current assignment")
             validate(self.lineup, json.loads(row["brief"]), step, draft, args["content"], self.library)
             draft[step] = args["content"]
             self.record(row["start"], now, keeper, step, args["content"], ticket)
             phase = Phase.APPROVED if current(draft) is None else Phase.WRITING
             updated = self.transition(row, draft, phase, row["note"], now)
-            return {"recorded": step, "duplicate": False, "edition": updated}
+            result = {"recorded": step, "duplicate": False, "edition": updated}
+            if preflight is not None:
+                preflight(result)
+            return result
 
-    def send_back(self, keeper, args, now):
+    def send_back(self, keeper, args, now, *, preflight=None):
         fields(args, ("start", "revision", "step", "reason"))
         if keeper != self.lineup.desks["director"]:
             raise Refusal("forbidden", "Only the director may recall an edition")
@@ -287,7 +359,10 @@ class Newsroom:
                     break
                 kept[prior] = draft[prior]
             self.record(row["start"], now, keeper, "return", args)
-            return self.transition(row, kept, Phase.WRITING, reason, now)
+            result = self.transition(row, kept, Phase.WRITING, reason, now)
+            if preflight is not None:
+                preflight(result)
+            return result
 
     def rendered(self, start, revision, now, *, reel=None, error=None):
         if (reel is None) == (error is None):
@@ -325,11 +400,31 @@ class Newsroom:
                 self.alert(row, now, Page.SUBSTITUTE, 0)
             return self.get(start)
 
-    def log(self, start):
+    def last_contribution(self, start):
+        item = self.db.execute(
+            "SELECT seq,at,actor,action,body FROM history WHERE start=? ORDER BY seq DESC LIMIT 1",
+            (start,)).fetchone()
+        return {**dict(item), "body": json.loads(item["body"])}
+
+    def log_entries(self, start, *, history, pages):
+        # Both tables are append-only for an edition. Use independent keys so a
+        # new contribution cannot shift the page offset between successive reads.
+        for item in self.db.execute(
+                "SELECT seq,at,actor,action,body FROM history WHERE start=? AND seq>? ORDER BY seq",
+                (start, history)):
+            yield "history", item["seq"], {**dict(item), "body": json.loads(item["body"])}
+        for item in self.db.execute(
+                "SELECT rowid,* FROM pages WHERE start=? AND rowid>? ORDER BY rowid", (start, pages)):
+            page = dict(item)
+            key = page.pop("rowid")
+            yield "pages", key, page
+
+    def log_header(self, start):
         row = self.get(start)
-        history = [{**dict(item), "body": json.loads(item["body"])} for item in self.db.execute(
-            "SELECT seq,at,actor,action,body FROM history WHERE start=? ORDER BY seq", (start,))]
-        notices = [dict(item) for item in self.db.execute("SELECT * FROM pages WHERE start=? ORDER BY created,rowid",
-                                                         (start,))]
-        return {"edition": self.summary(row), "draft": json.loads(row["draft"]),
-                "history": history, "pages": notices}
+        return {"edition": self.summary(row), "draft": json.loads(row["draft"]), "return_note": row["note"]}
+
+    def log(self, start):
+        result = {**self.log_header(start), "history": [], "pages": []}
+        for key, _, entry in self.log_entries(start, history=0, pages=0):
+            result[key].append(entry)
+        return result

@@ -25,6 +25,25 @@ class Step(StrEnum):
     REVIEW = "review"
 
 
+# Roles discover only the tools that belong to their stage. Both panels
+# use the same forms, with independent turns and identities.
+FORM = {
+    Step.SCHEDULE: "station_schedule",
+    Step.GRID: "station_assign_dj",
+    Step.TOPIC: "station_topic",
+    Step.BOOK: "station_book",
+    Step.SCRIPT: "station_script",
+    Step.OPEN: "station_open",
+    Step.POSITION_A: "station_position",
+    Step.POSITION_B: "station_position",
+    Step.CHALLENGE: "station_challenge",
+    Step.REPLY_A: "station_reply",
+    Step.REPLY_B: "station_reply",
+    Step.CLOSE: "station_close",
+    Step.REVIEW: "station_approve",
+}
+OPTIONAL = {Step.GRID: ("absent_dj",), Step.BOOK: ("change_reason",)}
+
 # One item per half-hour. Field names are also the submission contract
 # returned to the currently assigned Keeper by station_desk.
 SPOKEN = {
@@ -38,12 +57,12 @@ SPOKEN = {
     Step.CLOSE: "recaps",
 }
 REQUEST = {
-    Step.SCHEDULE: {"commission": "이 날짜와 시간대, 청취자에 맞춘 이번 회차의 편성 목적"},
-    Step.GRID: {"dj": "순번에 있는 DJ의 이름. 결원 시 대체 DJ 이름과 함께 absent_dj에 원래 DJ 이름을 추가",
+    Step.SCHEDULE: {"commission": "programme의 audience, topic, stance를 읽고 청취자의 오늘을 떠올리며 구체적인 편성 목적을 한 문장으로 직접 작성"},
+    Step.GRID: {"dj": "brief.dj의 이름을 복사. 결원이 확인된 경우에만 대체 DJ 이름과 함께 absent_dj에 원래 DJ 이름을 추가",
                 "reason": "배정 또는 결원 근거"},
     Step.TOPIC: {"topic": "이번 방송에서 서로 다른 입장으로 토론할 구체적인 질문",
                  "sources": "확인한 근거의 HTTP(S) 주소 배열. 가상 쟁점이면 빈 배열"},
-    Step.BOOK: {"guests": "서로 다른 관점의 패널 두 명의 이름 배열. 편성표와 다르면 change_reason에 변경 사유도 추가",
+    Step.BOOK: {"guests": "brief.panel의 두 이름을 배열로 복사. 변경이 필요할 때만 명단을 바꾸고 change_reason 추가",
                 "reason": "두 입장을 섭외한 이유"},
     Step.SCRIPT: {"questions": "쟁점, 사례, 반례, 해법 순서로 네 코너의 질문"},
     Step.OPEN: {"openings": "네 코너의 도입 멘트. 질문을 직접 읽고 두 패널을 소개",
@@ -95,8 +114,7 @@ def voices(lineup, brief, draft):
 
 
 def validate(lineup, brief, step, draft, data, library):
-    optional = {Step.GRID: ("absent_dj",), Step.BOOK: ("change_reason",)}
-    fields(data, REQUEST[step].keys(), optional.get(step, ()))
+    fields(data, REQUEST[step].keys(), OPTIONAL.get(step, ()))
     for key, value in data.items():
         if key == SPOKEN.get(step):
             if not isinstance(value, list) or len(value) != ROUNDS:

@@ -1,0 +1,37 @@
+id = "radio-station"
+revision = "0.1.0"
+title = "Keeper Radio Station"
+ui_category = "voice_media"
+runtime = "host_process"
+contributions = ["observe"]
+command = ["python3", "-B", "station_worker.py", "--state-dir", "{state_dir}", "--max-reply-bytes", "{max_reply_bytes}"]
+
+[world.state]
+mode = "persistent"
+
+[world.tools]
+invocation = "host_context"
+export = [
+  "station_status", "station_grid", "station_desk", "station_assignment", "station_log",
+  "station_schedule", "station_assign_dj", "station_topic", "station_book", "station_script",
+  "station_open", "station_position", "station_challenge", "station_reply", "station_close",
+  "station_approve", "station_return", "station_remind",
+]
+
+[world.skills]
+directory = "skills"
+
+[world.outputs.air]
+lanes = ["station/air"]
+
+[resources]
+max_reply_bytes = 4194304
+
+[interface]
+presentation = '''{"description":"Local programme feed and production handoffs","readings":[
+  {"lane_id":"station/air","path":["source"],"label":"Source","format":"text"},
+  {"lane_id":"station/air","path":["emitted_seconds"],"label":"Seconds emitted","format":"number"},
+  {"lane_id":"station/air","path":["unobserved_seconds"],"label":"Unobserved seconds","format":"number"},
+  {"lane_id":"station/air","path":["outstanding_signals"],"label":"Pending notifications","format":"number"}
+]}'''
+binding_schema = '''{"type":"object","additionalProperties":false,"required":["sources"],"properties":{"sources":{"type":"array","maxItems":0,"items":{"type":"object","properties":{},"additionalProperties":false}}}}'''

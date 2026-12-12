@@ -3326,45 +3326,45 @@ let apply_http_reply ~now (m : Model.t) reply =
           (Msg.http_error_summary err) next
       , cmds )
   | Msg.Reply_keeper_tool_calls { keeper; turn_ref; result = Error err } -> (
-      match err with
-      | Msg.Http_error { status = 401 | 403; _ } ->
+      let module K = Keeper_context_store in
+      let st = K.get_keeper ~keeper m.keeper_context in
+      match turn_ref, K.selected_turn_ref st, err with
+      | Some requested, Some selected, _ when not (String.equal requested selected) ->
+          (m, [])
+      | _, _, Msg.Http_error { status = 401 | 403; _ } ->
+          let reason = Msg.http_error_detail err in
           let keeper_context =
             match turn_ref with
             | Some tr ->
-                Keeper_context_store.mark_call_evidence_denied ~at:now ~keeper
-                  ~turn_ref:tr ~reason:(Msg.http_error_detail err)
-                  m.keeper_context
-            | None ->
-                Keeper_context_store.mark_tool_calls_denied ~at:now ~keeper
-                  ~reason:(Msg.http_error_detail err) m.keeper_context
+                K.mark_call_evidence_denied ~at:now ~keeper ~turn_ref:tr ~reason m.keeper_context
+            | None -> K.mark_tool_calls_denied ~at:now ~keeper ~reason m.keeper_context
           in
           ({ m with keeper_context }, [])
-      | Msg.Http_error { status = 404; _ } ->
+      | _, _, Msg.Http_error { status = 404; _ } ->
           let keeper_context =
             match turn_ref with
-            | Some tr ->
-                Keeper_context_store.mark_call_evidence_absent ~keeper
-                  ~turn_ref:tr m.keeper_context
-            | None ->
-                Keeper_context_store.mark_tool_calls_absent ~keeper
-                  m.keeper_context
+            | Some tr -> K.mark_call_evidence_absent ~keeper ~turn_ref:tr m.keeper_context
+            | None -> K.mark_tool_calls_absent ~keeper m.keeper_context
           in
           ({ m with keeper_context }, [])
-      | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
-      | Msg.Decode_error _ ->
+      | _, _, (Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
+              | Msg.Decode_error _) ->
           read_err_reply
             ~fail:(fun { settle_failed_read } m ->
-              let st = Keeper_context_store.get_keeper ~keeper m.keeper_context in
-              let st' =
+              (* GraphQL can refuse a private field inside HTTP 200. A decode
+                 error cannot distinguish that refusal from malformed data. *)
+              let settle slot =
+                match err with
+                | Msg.Decode_error _ -> settle_failed_read (Observed.without_value slot)
+                | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ ->
+                    settle_failed_read slot
+              in
+              let st =
                 match turn_ref with
-                | Some _ ->
-                    { st with call_evidence = settle_failed_read st.call_evidence }
-                | None -> { st with tool_calls = settle_failed_read st.tool_calls }
+                | Some _ -> { st with call_evidence = settle st.call_evidence }
+                | None -> { st with tool_calls = settle st.tool_calls }
               in
-              let by_keeper =
-                Keeper_context_store.String_map.add keeper st'
-                  m.keeper_context.by_keeper
-              in
+              let by_keeper = K.String_map.add keeper st m.keeper_context.by_keeper in
               { m with keeper_context = { m.keeper_context with by_keeper } })
             ~source:(Health.Source_keeper keeper) ~ko:"키퍼 도구 호출 조회"
             ~en:"Keeper tool calls fetch" err)

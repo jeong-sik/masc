@@ -14,7 +14,7 @@ reads added at the same time do not conflict. The operation name is
 
 A query that takes arguments declares a record [query_variables] in its ATD.
 Each field is a required GraphQL variable of the same JSON name (int, string,
-float, bool or an enum), passed to the one field of [query_root] as an
+float, bool, an enum, or a [string list] declared [[String!]!]), passed to the one field of [query_root] as an
 argument of that name, and [get_path] takes each as a labelled argument.
 
 An enum variable is an ATD sum type of plain constructors declared with
@@ -239,6 +239,8 @@ class Field:
     base_type: str
     # [nullable] or [option] in the ATD type.
     optional: bool = False
+    # [list] in the ATD type.
+    is_list: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -347,13 +349,16 @@ def parse_record_body(name: str, body: str) -> RecordDef:
         ocaml_name = ANNOT_RE.sub(" ", lhs).strip().split()[0]
         wire_name = extract_json_name(lhs, ocaml_name)
         base_type = unwrap_base_type(rhs)
-        optional = any(t in {"nullable", "option"} for t in ANNOT_RE.sub(" ", rhs).split())
+        rhs_tokens = ANNOT_RE.sub(" ", rhs).split()
+        optional = any(t in {"nullable", "option"} for t in rhs_tokens)
+        is_list = "list" in rhs_tokens
         fields.append(
             Field(
                 ocaml_name=ocaml_name,
                 wire_name=wire_name,
                 base_type=base_type,
                 optional=optional,
+                is_list=is_list,
             )
         )
     if not fields:
@@ -506,7 +511,8 @@ def variable_graphql_type(
 ) -> str:
     if enum_variable(defs, variable) is not None:
         return pascal_case(variable.base_type)
-    return VARIABLE_SCALARS[variable.base_type][0]
+    scalar = VARIABLE_SCALARS[variable.base_type][0]
+    return f"[{scalar}!]" if variable.is_list else scalar
 
 
 def parse_variables(
@@ -530,6 +536,11 @@ def parse_variables(
             raise ValueError(
                 f"{atd_path}: '{VARIABLES_TYPE}.{field.ocaml_name}' is nullable; "
                 "optional variables are not supported"
+            )
+        if field.is_list and field.base_type != "string":
+            raise ValueError(
+                f"{atd_path}: '{VARIABLES_TYPE}.{field.ocaml_name}' is a list of "
+                f"'{field.base_type}'; only 'string list' is supported"
             )
         if (
             field.base_type not in VARIABLE_SCALARS
@@ -556,7 +567,7 @@ def get_path_declarations(
         + (
             f"{types_module}.{v.base_type}"
             if enum_variable(defs, v) is not None
-            else v.base_type
+            else (f"{v.base_type} list" if v.is_list else v.base_type)
         )
         for v in variables
     ]
@@ -569,6 +580,14 @@ def variable_entry(
 ) -> str:
     wire = ocaml_string_literal(variable.wire_name)
     enum = enum_variable(defs, variable)
+    if enum is None and variable.is_list:
+        return (
+            f"          ({wire},\n"
+            f"           `List\n"
+            f"             (List.map\n"
+            f"                (fun item -> `{VARIABLE_SCALARS[variable.base_type][1]} item)\n"
+            f"                {variable.ocaml_name}));"
+        )
     if enum is None:
         return f"          ({wire}, `{VARIABLE_SCALARS[variable.base_type][1]} {variable.ocaml_name});"
     arms = "\n".join(

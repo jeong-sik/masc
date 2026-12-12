@@ -25,6 +25,14 @@ let format_ms_float_opt = function
   | Some ms -> Format_val.format_value Format_val.Milliseconds ms
   | None -> Glyph.to_utf8 Glyph.Missing_absent
 
+(* The glyph and tone of a recorded call's outcome. *)
+let call_outcome_mark = function
+  | Wire_keeper_context.Succeeded -> ("✓", Theme.Status_ok)
+  | Wire_keeper_context.Deferred -> ("◐", Theme.Status_attention)
+  | Wire_keeper_context.Failed -> ("✕", Theme.Status_critical)
+  | Wire_keeper_context.Unsettled | Wire_keeper_context.Malformed ->
+      ("?", Theme.Status_historical)
+
 let draw_auth_denied_notice grid ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) ~endpoint =
   if Rect.is_empty rect then ()
@@ -818,7 +826,8 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                 in
                 let mode_s =
                   match c.execution_mode with
-                  | Some m -> " (" ^ m ^ ")"
+                  | Some m ->
+                      " (" ^ Wire_keeper_context.tool_execution_mode_label m ^ ")"
                   | None -> ""
                 in
                 let bar_w =
@@ -833,10 +842,12 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                   if bar_w > 0 then String.make bar_w '#' else "-"
                 in
                 let tok =
-                  match c.ok with
-                  | Some true -> Theme.Status_ok
-                  | Some false -> Theme.Status_critical
-                  | None -> Theme.Status_attention
+                  match c.outcome with
+                  | Wire_keeper_context.Succeeded -> Theme.Status_ok
+                  | Wire_keeper_context.Failed -> Theme.Status_critical
+                  | Wire_keeper_context.Deferred | Wire_keeper_context.Unsettled
+                  | Wire_keeper_context.Malformed ->
+                      Theme.Status_attention
                 in
                 push (Typography.status ~bg theme tok)
                   (Printf.sprintf "  %s%s%s  %-12s %s" batch_s c.tool mode_s bar
@@ -1495,8 +1506,8 @@ let draw_response_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
             push
               (Typography.status ~bg theme Theme.Status_attention)
               (Ops_common.say model
-                 ~ko:"  CanAdmin 권한 필요 (/tool-calls)"
-                 ~en:"  CanAdmin permission required for /tool-calls")
+                 ~ko:"  CanAdmin 권한 필요 (keeperToolCalls)"
+                 ~en:"  CanAdmin permission required for keeperToolCalls")
           else
             let ev_tbl : (string, Wire_keeper_context.tool_call_entry) Hashtbl.t
                 =
@@ -1516,41 +1527,9 @@ let draw_response_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                 let eid = Ids.Execution_id.to_string eid_val in
                 match Hashtbl.find_opt ev_tbl eid with
                 | Some c ->
-                    let tok, st_lbl =
-                      match
-                        ( Option.map
-                            Wire_keeper_context.classify_tool_call_disposition
-                            c.disposition
-                        , c.ok )
-                      with
-                      | Some Wire_keeper_context.Disposition_deferred, _ ->
-                          (Theme.Status_attention, "◐")
-                      | ( ( Some
-                              ( Wire_keeper_context.Disposition_completed
-                              | Wire_keeper_context.Disposition_failed
-                              | Wire_keeper_context.Disposition_other _ )
-                          | None )
-                        , Some true ) ->
-                          (Theme.Status_ok, "✓")
-                      | ( ( Some
-                              ( Wire_keeper_context.Disposition_completed
-                              | Wire_keeper_context.Disposition_failed
-                              | Wire_keeper_context.Disposition_other _ )
-                          | None )
-                        , Some false ) ->
-                          (Theme.Status_critical, "✕")
-                      | ( ( Some
-                              ( Wire_keeper_context.Disposition_completed
-                              | Wire_keeper_context.Disposition_failed
-                              | Wire_keeper_context.Disposition_other _ )
-                          | None )
-                        , None ) ->
-                          (Theme.Status_historical, "?")
-                    in
+                    let st_lbl, tok = call_outcome_mark c.outcome in
                     let disp =
-                      match c.disposition with
-                      | Some d -> " · " ^ d
-                      | None -> ""
+                      " · " ^ Wire_keeper_context.tool_call_outcome_label c.outcome
                     in
                     let dur =
                       match c.duration_ms with
@@ -1783,7 +1762,7 @@ let draw_tool_calls_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
     if Rect.is_empty body_r then ()
     else if st.tool_calls_auth_denied then
       draw_auth_denied_notice grid ~rect:body_r ~theme ~model
-        ~endpoint:"/tool-calls"
+        ~endpoint:"keeperToolCalls"
     else
       match Observed.to_option st.tool_calls with
       | None ->
@@ -1868,37 +1847,7 @@ let draw_tool_calls_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
                   Ops_common.format_hhmm ~tz_offset_sec:model.tz_offset_sec
                     c.ts_unix
                 in
-                let st_txt, st_tone =
-                  match
-                    ( Option.map
-                        Wire_keeper_context.classify_tool_call_disposition
-                        c.disposition
-                    , c.ok )
-                  with
-                  | Some Wire_keeper_context.Disposition_deferred, _ ->
-                      ("◐", Theme.Status_attention)
-                  | ( ( Some
-                          ( Wire_keeper_context.Disposition_completed
-                          | Wire_keeper_context.Disposition_failed
-                          | Wire_keeper_context.Disposition_other _ )
-                      | None )
-                    , Some true ) ->
-                      ("✓", Theme.Status_ok)
-                  | ( ( Some
-                          ( Wire_keeper_context.Disposition_completed
-                          | Wire_keeper_context.Disposition_failed
-                          | Wire_keeper_context.Disposition_other _ )
-                      | None )
-                    , Some false ) ->
-                      ("✕", Theme.Status_critical)
-                  | ( ( Some
-                          ( Wire_keeper_context.Disposition_completed
-                          | Wire_keeper_context.Disposition_failed
-                          | Wire_keeper_context.Disposition_other _ )
-                      | None )
-                    , None ) ->
-                      ("?", Theme.Status_historical)
-                in
+                let st_txt, st_tone = call_outcome_mark c.outcome in
                 let dur_s =
                   match c.duration_ms with
                   | Some ms -> Format_val.format_value Format_val.Milliseconds ms
@@ -1958,15 +1907,14 @@ let draw_tool_calls_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
             | Some call ->
                 let ry = ref right_r.y and rbot = Rect.bottom right_r in
                 let disp_s =
-                  match call.disposition, call.failure_class with
-                  | Some d, Some fc -> Printf.sprintf "%s (%s)" d fc
-                  | Some d, None -> d
-                  | None, Some fc -> fc
-                  | None, None ->
-                      (match call.ok with
-                      | Some true -> "ok"
-                      | Some false -> "failed"
-                      | None -> "unknown")
+                  let outcome =
+                    Wire_keeper_context.tool_call_outcome_label call.outcome
+                  in
+                  match call.failure_class with
+                  | Some fc ->
+                      Printf.sprintf "%s (%s)" outcome
+                        (Wire_keeper_context.tool_failure_class_label fc)
+                  | None -> outcome
                 in
                 let right_hdr_style =
                   if right_focused then
@@ -1987,7 +1935,12 @@ let draw_tool_calls_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
                     Option.value ~default:"—" call.execution_id
                   in
                   let mode_s =
-                    match (call.execution_mode, call.batch_index, call.batch_size) with
+                    match
+                      ( Option.map Wire_keeper_context.tool_execution_mode_label
+                          call.execution_mode
+                      , call.batch_index
+                      , call.batch_size )
+                    with
                     | Some m, Some bi, Some bs ->
                         Printf.sprintf " · %s [B%d ×%d]" m bi bs
                     | Some m, _, _ -> " · " ^ m

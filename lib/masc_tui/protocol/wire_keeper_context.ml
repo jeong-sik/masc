@@ -46,29 +46,26 @@ let keeper_tool_stats_path ~keeper ?(window_hours = 24) () =
   Keeper_tool_stats_graphql_query.get_path ~keeper:(String.trim keeper)
     ~window_hours:(max 1 (min 168 window_hours))
 
-let keeper_tool_calls_path ~keeper ?(limit = 50) ?execution_ids () =
-  let base =
-    Printf.sprintf "/api/v1/keepers/%s/tool-calls" (percent_encode keeper)
-  in
-  match execution_ids with
-  | Some ids when ids <> [] ->
-      let deduped =
-        let rec loop seen acc = function
-          | [] -> List.rev acc
-          | id :: rest ->
-              let s = String.trim id in
-              if String.equal s "" || List.mem s seen then loop seen acc rest
-              else loop (s :: seen) (s :: acc) rest
-        in
-        loop [] [] ids
+let tool_call_lookup_ids = function
+  | None -> None
+  | Some ids ->
+      let rec loop seen acc = function
+        | [] -> List.rev acc
+        | id :: rest ->
+            let s = String.trim id in
+            if String.equal s "" || List.mem s seen then loop seen acc rest
+            else loop (s :: seen) (s :: acc) rest
       in
-      if deduped = [] then Printf.sprintf "%s?limit=%d" base (max 1 (min 200 limit))
-      else
-        let encoded =
-          Yojson.Safe.to_string (`List (List.map (fun s -> `String s) deduped))
-        in
-        base ^ "?execution_ids=" ^ percent_encode encoded
-  | Some _ | None -> Printf.sprintf "%s?limit=%d" base (max 1 (min 200 limit))
+      (match loop [] [] ids with [] -> None | deduped -> Some deduped)
+
+let keeper_tool_calls_path ~keeper ?(limit = 50) ?execution_ids () =
+  match tool_call_lookup_ids execution_ids with
+  | Some execution_ids ->
+      Keeper_tool_call_lookup_graphql_query.get_path
+        ~keeper:(String.trim keeper) ~execution_ids
+  | None ->
+      Keeper_tool_calls_graphql_query.get_path ~keeper:(String.trim keeper)
+        ~limit:(max 1 (min 200 limit))
 
 let keeper_tool_result_path ~keeper ~execution_id ?offset ?max_bytes ?source_id
     () =
@@ -859,6 +856,24 @@ type tool_file_target = {
   lines : (int * int) option;  (** Touched lines, 1-based inclusive. *)
 }
 
+type tool_call_outcome =
+  | Succeeded
+  | Deferred
+  | Failed
+  | Unsettled
+  | Malformed
+
+type tool_failure_class =
+  | Dependency_unavailable
+  | Policy_rejection
+  | Runtime_failure
+  | Workflow_rejection
+  | Operator_cancelled
+
+type tool_execution_mode =
+  | Concurrent
+  | Serial
+
 type tool_call_entry = {
   ts_unix : float;
   tool : string;
@@ -866,10 +881,9 @@ type tool_call_entry = {
   tool_use_id : string option;
   turn_kind : string option;
   duration_ms : float option;
-  ok : bool option;
-  disposition : string option;
-  failure_class : string option;
-  execution_mode : string option;
+  outcome : tool_call_outcome;
+  failure_class : tool_failure_class option;
+  execution_mode : tool_execution_mode option;
   batch_index : int option;
   batch_size : int option;
   definition_source : string option;
@@ -880,7 +894,6 @@ type tool_call_entry = {
   file_target : tool_file_target option;
       (** The file a filesystem tool resolved when it ran; [None] for other
           tools. *)
-  raw : Yojson.Safe.t;
 }
 
 type keeper_tool_calls_page = {
@@ -888,151 +901,219 @@ type keeper_tool_calls_page = {
   count : int;
   health : string option;
   stale_reason : string option;
-  coverage_gaps_count : int;
   entries : tool_call_entry list;
 }
 
-type tool_call_disposition =
-  | Disposition_deferred
-  | Disposition_completed
-  | Disposition_failed
-  | Disposition_other of string
+let tool_call_outcome_label = function
+  | Succeeded -> "completed"
+  | Deferred -> "deferred"
+  | Failed -> "failed"
+  | Unsettled -> "unsettled"
+  | Malformed -> "malformed"
 
-let classify_tool_call_disposition s =
-  match String.lowercase_ascii (String.trim s) with
-  | "deferred" -> Disposition_deferred
-  | "completed" | "succeeded" -> Disposition_completed
-  | "failed" -> Disposition_failed
-  | other -> Disposition_other other
+let tool_failure_class_label = function
+  | Dependency_unavailable -> "dependency_unavailable"
+  | Policy_rejection -> "policy_rejection"
+  | Runtime_failure -> "runtime_failure"
+  | Workflow_rejection -> "workflow_rejection"
+  | Operator_cancelled -> "operator_cancelled"
 
-let decode_tool_file_target json =
-  let* path = required_nonblank_string json "path" in
+let tool_execution_mode_label = function
+  | Concurrent -> "concurrent"
+  | Serial -> "serial"
+
+let tool_call_outcome_of_graphql = function
+  | Keeper_tool_calls_graphql_t.SUCCEEDED -> Succeeded
+  | Keeper_tool_calls_graphql_t.DEFERRED -> Deferred
+  | Keeper_tool_calls_graphql_t.FAILED -> Failed
+  | Keeper_tool_calls_graphql_t.UNSETTLED -> Unsettled
+  | Keeper_tool_calls_graphql_t.MALFORMED -> Malformed
+
+let tool_failure_class_of_graphql = function
+  | Keeper_tool_calls_graphql_t.DEPENDENCY_UNAVAILABLE -> Dependency_unavailable
+  | Keeper_tool_calls_graphql_t.POLICY_REJECTION -> Policy_rejection
+  | Keeper_tool_calls_graphql_t.RUNTIME_FAILURE -> Runtime_failure
+  | Keeper_tool_calls_graphql_t.WORKFLOW_REJECTION -> Workflow_rejection
+  | Keeper_tool_calls_graphql_t.OPERATOR_CANCELLED -> Operator_cancelled
+
+let tool_execution_mode_of_graphql = function
+  | Keeper_tool_calls_graphql_t.CONCURRENT -> Concurrent
+  | Keeper_tool_calls_graphql_t.SERIAL -> Serial
+
+let tool_call_outcome_of_lookup = function
+  | Keeper_tool_call_lookup_graphql_t.SUCCEEDED -> Succeeded
+  | Keeper_tool_call_lookup_graphql_t.DEFERRED -> Deferred
+  | Keeper_tool_call_lookup_graphql_t.FAILED -> Failed
+  | Keeper_tool_call_lookup_graphql_t.UNSETTLED -> Unsettled
+  | Keeper_tool_call_lookup_graphql_t.MALFORMED -> Malformed
+
+let tool_failure_class_of_lookup = function
+  | Keeper_tool_call_lookup_graphql_t.DEPENDENCY_UNAVAILABLE -> Dependency_unavailable
+  | Keeper_tool_call_lookup_graphql_t.POLICY_REJECTION -> Policy_rejection
+  | Keeper_tool_call_lookup_graphql_t.RUNTIME_FAILURE -> Runtime_failure
+  | Keeper_tool_call_lookup_graphql_t.WORKFLOW_REJECTION -> Workflow_rejection
+  | Keeper_tool_call_lookup_graphql_t.OPERATOR_CANCELLED -> Operator_cancelled
+
+let tool_execution_mode_of_lookup = function
+  | Keeper_tool_call_lookup_graphql_t.CONCURRENT -> Concurrent
+  | Keeper_tool_call_lookup_graphql_t.SERIAL -> Serial
+
+let tool_file_target_of_lines ~path ~lines =
+  let* path = required_text ~what:"keeperToolCalls fileTarget.path" path in
   let* lines =
-    match member "lines" json with
-    | `Null -> Ok None
-    | lines_json ->
-        let* start_line = required_int_field lines_json "start_line" in
-        let* end_line = required_int_field lines_json "end_line" in
-        if start_line >= 1 && end_line >= start_line then Ok (Some (start_line, end_line))
+    match lines with
+    | None -> Ok None
+    | Some (start_line, end_line) ->
+        if start_line >= 1 && end_line >= start_line then
+          Ok (Some (start_line, end_line))
         else
           Error
-            (Printf.sprintf "file_target lines %d..%d are not a 1-based range" start_line
-               end_line)
+            (Printf.sprintf "file_target lines %d..%d are not a 1-based range"
+               start_line end_line)
   in
   Ok { path; lines }
 
-let decode_tool_call_entry json =
-  let* ts_unix =
-    if has_field json "ts" then required_finite_float json "ts" else Ok 0.0
-  in
-  let* tool = required_nonblank_string json "tool" in
-  let* execution_id = optional_nonblank_string json "execution_id" in
-  let* tool_use_id = optional_nonblank_string json "tool_use_id" in
-  let* turn_kind = optional_nonblank_string json "turn_kind" in
-  let* duration_ms = optional_finite_float json "duration_ms" in
-  let* ok_field = optional_bool_field json "ok" in
-  let* success_field = optional_bool_field json "success" in
-  let* wire_outcome = optional_nonblank_string json "wire_outcome" in
-  let* disposition = optional_nonblank_string json "disposition" in
-  let ok =
-    match ok_field with
-    | Some _ as v -> v
-    | None -> (
-        match success_field with
-        | Some _ as v -> v
-        | None -> (
-            match Option.map String.lowercase_ascii wire_outcome with
-            | Some "ok" -> Some true
-            | Some "error" -> Some false
-            | Some _ | None -> (
-                match Option.map classify_tool_call_disposition disposition with
-                | Some Disposition_completed -> Some true
-                | Some Disposition_failed -> Some false
-                | Some (Disposition_deferred | Disposition_other _) | None ->
-                    None)))
-  in
-  let* failure_class = optional_nonblank_string json "failure_class" in
-  let execution_mode =
-    match member "execution_mode" json with
-    | `String s when not (String.equal (String.trim s) "") -> Some s
-    | `Assoc _ as obj -> Some (Yojson.Safe.to_string obj)
-    | _ -> None
-  in
-  let* batch_index = optional_int_field json "batch_index" in
-  let* batch_size = optional_int_field json "batch_size" in
-  let* definition_source = optional_nonblank_string json "definition_source" in
-  let input =
-    if has_field json "input" then member "input" json
-    else if has_field json "args" then member "args" json
-    else `Null
-  in
-  let output =
-    match member "output" json with
-    | `String s -> s
-    | `Null -> ""
-    | other -> Yojson.Safe.to_string other
-  in
-  let* result_bytes = optional_int_field json "result_bytes" in
-  let* legacy_original_bytes = optional_int_field json "original_bytes" in
-  let original_bytes =
-    match result_bytes with
-    | Some _ as v -> v
-    | None -> legacy_original_bytes
-  in
-  let* truncated_to = optional_int_field json "truncated_to" in
-  let* file_target =
-    match member "file_target" json with
-    | `Null -> Ok None
-    | target -> Result.map Option.some (decode_tool_file_target target)
+(* The two reads select the same call fields from two atdgen modules, so each
+   record type is its own; this builds the one entry both decode to. *)
+let tool_call_entry_of_fields ~ts ~tool ~execution_id ~tool_use_id ~turn_kind
+    ~duration_ms ~outcome ~failure_class ~execution_mode ~batch_index
+    ~batch_size ~definition_source ~input_json ~output ~result_bytes
+    ~truncated_to ~file_target =
+  let* tool = required_text ~what:"keeperToolCalls tool" tool in
+  let* input =
+    try Ok (Yojson.Safe.from_string input_json)
+    with Yojson.Json_error msg ->
+      Error ("keeperToolCalls inputJson is not JSON: " ^ msg)
   in
   Ok
     {
-      ts_unix;
+      ts_unix = ts;
       tool;
-      execution_id;
-      tool_use_id;
-      turn_kind;
+      execution_id = Option.bind execution_id nonblank_text;
+      tool_use_id = Option.bind tool_use_id nonblank_text;
+      turn_kind = Option.bind turn_kind nonblank_text;
       duration_ms;
-      ok;
-      disposition;
+      outcome;
       failure_class;
       execution_mode;
       batch_index;
       batch_size;
-      definition_source;
+      definition_source = Option.bind definition_source nonblank_text;
       input;
       output;
-      original_bytes;
+      original_bytes = result_bytes;
       truncated_to;
       file_target;
-      raw = json;
     }
 
-let decode_keeper_tool_calls json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* keeper = required_nonblank_string body "keeper" in
-  let* health = optional_nonblank_string body "health" in
-  let* stale_reason = optional_nonblank_string body "stale_reason" in
-  let* gaps = optional_list_field body "coverage_gaps" in
-  let* raw_entries = optional_list_field body "entries" in
-  let* entries_raw = decode_list "entries" decode_tool_call_entry raw_entries in
-  (* Sort newest-first so latest calls appear at top. *)
-  let entries =
-    List.sort
-      (fun (a : tool_call_entry) (b : tool_call_entry) ->
-        Float.compare b.ts_unix a.ts_unix)
-      entries_raw
+let decode_page_call (c : Keeper_tool_calls_graphql_t.call) =
+  let* file_target =
+    match c.file_target with
+    | None -> Ok None
+    | Some target ->
+        Result.map Option.some
+          (tool_file_target_of_lines ~path:target.path
+             ~lines:
+               (Option.map
+                  (fun (l : Keeper_tool_calls_graphql_t.line_range) ->
+                    (l.start_line, l.end_line))
+                  target.lines))
   in
-  let* count_opt = optional_int_field body "count" in
-  let count = Option.value ~default:(List.length entries) count_opt in
+  tool_call_entry_of_fields ~ts:c.ts ~tool:c.tool ~execution_id:c.execution_id
+    ~tool_use_id:c.tool_use_id ~turn_kind:c.turn_kind
+    ~duration_ms:c.duration_ms
+    ~outcome:(tool_call_outcome_of_graphql c.outcome)
+    ~failure_class:(Option.map tool_failure_class_of_graphql c.failure_class)
+    ~execution_mode:(Option.map tool_execution_mode_of_graphql c.execution_mode)
+    ~batch_index:c.batch_index ~batch_size:c.batch_size
+    ~definition_source:c.definition_source ~input_json:c.input_json
+    ~output:c.output ~result_bytes:c.result_bytes ~truncated_to:c.truncated_to
+    ~file_target
+
+let decode_lookup_call (c : Keeper_tool_call_lookup_graphql_t.call) =
+  let* file_target =
+    match c.file_target with
+    | None -> Ok None
+    | Some target ->
+        Result.map Option.some
+          (tool_file_target_of_lines ~path:target.path
+             ~lines:
+               (Option.map
+                  (fun (l : Keeper_tool_call_lookup_graphql_t.line_range) ->
+                    (l.start_line, l.end_line))
+                  target.lines))
+  in
+  tool_call_entry_of_fields ~ts:c.ts ~tool:c.tool ~execution_id:c.execution_id
+    ~tool_use_id:c.tool_use_id ~turn_kind:c.turn_kind
+    ~duration_ms:c.duration_ms
+    ~outcome:(tool_call_outcome_of_lookup c.outcome)
+    ~failure_class:(Option.map tool_failure_class_of_lookup c.failure_class)
+    ~execution_mode:(Option.map tool_execution_mode_of_lookup c.execution_mode)
+    ~batch_index:c.batch_index ~batch_size:c.batch_size
+    ~definition_source:c.definition_source ~input_json:c.input_json
+    ~output:c.output ~result_bytes:c.result_bytes ~truncated_to:c.truncated_to
+    ~file_target
+
+(* Newest first, so the latest calls appear at the top. *)
+let newest_first entries =
+  List.sort
+    (fun (a : tool_call_entry) (b : tool_call_entry) ->
+      Float.compare b.ts_unix a.ts_unix)
+    entries
+
+let decode_keeper_tool_calls json =
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Keeper_tool_calls_graphql_t.query_root) =
+    try
+      Ok
+        (Keeper_tool_calls_graphql_j.read_query_root
+           (Yojson.Safe.init_lexer ())
+           (Lexing.from_string (Yojson.Safe.to_string normalized)))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("keeper tool calls GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("keeper tool calls GraphQL JSON error: " ^ msg)
+  in
+  let page = root.keeper_tool_calls in
+  let* keeper = required_text ~what:"keeperToolCalls keeper" page.keeper in
+  let* count = nonnegative ~what:"keeperToolCalls count" page.count in
+  let* entries = decode_list "calls" decode_page_call page.calls in
   Ok
     {
       keeper;
       count;
-      health;
-      stale_reason;
-      coverage_gaps_count = List.length gaps;
-      entries;
+      health = nonblank_text page.health;
+      stale_reason = Option.bind page.stale_reason nonblank_text;
+      entries = newest_first entries;
+    }
+
+(* The lookup answers the calls of the named execution ids and nothing about
+   the Keeper's source, so the page carries no health. *)
+let decode_keeper_tool_call_lookup ~keeper json =
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Keeper_tool_call_lookup_graphql_t.query_root) =
+    try
+      Ok
+        (Keeper_tool_call_lookup_graphql_j.read_query_root
+           (Yojson.Safe.init_lexer ())
+           (Lexing.from_string (Yojson.Safe.to_string normalized)))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("keeper tool call lookup GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("keeper tool call lookup GraphQL JSON error: " ^ msg)
+  in
+  let* entries =
+    decode_list "calls" decode_lookup_call root.keeper_tool_calls_by_execution_ids
+  in
+  Ok
+    {
+      keeper;
+      count = List.length entries;
+      health = None;
+      stale_reason = None;
+      entries = newest_first entries;
     }
 
 type tool_result_response =

@@ -1,0 +1,71 @@
+(* TUI read model for GraphQL [Query.keeperToolCallsByExecutionIds].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [keeper_tool_call_lookup_graphql_query.ml] and
+   [keeper_tool_call_lookup_graphql_query.mli].
+
+   The calls of the named execution ids across the whole ledger, not only the
+   recent tail. The call shape is the one [keeper_tool_calls_graphql.atd]
+   reads; atdgen cannot share a type across two query files, so each file
+   declares it. *)
+
+type tool_call_outcome = [
+  | SUCCEEDED <json name="SUCCEEDED">
+  | DEFERRED <json name="DEFERRED">
+  | FAILED <json name="FAILED">
+  | UNSETTLED <json name="UNSETTLED">
+  | MALFORMED <json name="MALFORMED">
+] <ocaml repr="classic">
+
+type tool_failure_class = [
+  | DEPENDENCY_UNAVAILABLE <json name="DEPENDENCY_UNAVAILABLE">
+  | POLICY_REJECTION <json name="POLICY_REJECTION">
+  | RUNTIME_FAILURE <json name="RUNTIME_FAILURE">
+  | WORKFLOW_REJECTION <json name="WORKFLOW_REJECTION">
+  | OPERATOR_CANCELLED <json name="OPERATOR_CANCELLED">
+] <ocaml repr="classic">
+
+type tool_execution_mode = [
+  | CONCURRENT <json name="CONCURRENT">
+  | SERIAL <json name="SERIAL">
+] <ocaml repr="classic">
+
+type line_range = {
+  start_line <json name="startLine"> : int;
+  end_line <json name="endLine"> : int;
+}
+
+type file_target = {
+  path : string;
+  lines : line_range nullable;
+}
+
+type call = {
+  ts : float;
+  tool : string;
+  execution_id <json name="executionId"> : string nullable;
+  tool_use_id <json name="toolUseId"> : string nullable;
+  turn_kind <json name="turnKind"> : string nullable;
+  duration_ms <json name="durationMs"> : float nullable;
+  outcome : tool_call_outcome;
+  failure_class <json name="failureClass"> : tool_failure_class nullable;
+  execution_mode <json name="executionMode"> : tool_execution_mode nullable;
+  batch_index <json name="batchIndex"> : int nullable;
+  batch_size <json name="batchSize"> : int nullable;
+  definition_source <json name="definitionSource"> : string nullable;
+  input_json <json name="inputJson"> : string;
+  output : string;
+  result_bytes <json name="resultBytes"> : int nullable;
+  truncated_to <json name="truncatedTo"> : int nullable;
+  file_target <json name="fileTarget"> : file_target nullable;
+}
+
+type query_variables = {
+  keeper : string;
+  execution_ids <json name="executionIds"> : string list;
+}
+
+type query_root = {
+  keeper_tool_calls_by_execution_ids <json name="keeperToolCallsByExecutionIds"> : call list;
+}

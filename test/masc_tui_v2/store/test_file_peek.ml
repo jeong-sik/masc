@@ -39,21 +39,52 @@ let keeper : Wire_fleet.keeper_summary =
     active_turn = None;
   }
 
+(* A call as [Query.keeperToolCalls] answers it: every selected key is
+   present, null where the call has no value. *)
+let call_json ~ts ~tool ~input_json ~file_target =
+  Yojson.Safe.to_string
+    (`Assoc
+      [ ("ts", `Float ts)
+      ; ("tool", `String tool)
+      ; ("executionId", `Null)
+      ; ("toolUseId", `Null)
+      ; ("turnKind", `Null)
+      ; ("durationMs", `Null)
+      ; ("outcome", `String "SUCCEEDED")
+      ; ("failureClass", `Null)
+      ; ("executionMode", `Null)
+      ; ("batchIndex", `Null)
+      ; ("batchSize", `Null)
+      ; ("definitionSource", `Null)
+      ; ("inputJson", `String input_json)
+      ; ("output", `String "")
+      ; ("resultBytes", `Null)
+      ; ("truncatedTo", `Null)
+      ; ("fileTarget", file_target)
+      ])
+
 let page entries_json =
   match
     Wire_keeper_context.decode_keeper_tool_calls
       (Yojson.Safe.from_string
-         (Printf.sprintf {|{"keeper":"alpha","count":1,"coverage_gaps":[],"entries":[%s]}|}
+         (Printf.sprintf
+            {|{"data":{"keeperToolCalls":{"keeper":"alpha","count":1,"health":"healthy","staleReason":null,"calls":[%s]}}}|}
             entries_json))
   with
   | Ok p -> p
   | Error e -> Alcotest.failf "tool-calls page: %s" e
 
 let edit_row =
-  {|{"ts":2.0,"tool":"edit_file","input":{},"output":"",
-     "file_target":{"path":"lib/a.ml","lines":{"start_line":12,"end_line":40}}}|}
+  call_json ~ts:2.0 ~tool:"edit_file" ~input_json:"{}"
+    ~file_target:
+      (`Assoc
+        [ ("path", `String "lib/a.ml")
+        ; ("lines", `Assoc [ ("startLine", `Int 12); ("endLine", `Int 40) ])
+        ])
 
-let shell_row = {|{"ts":1.0,"tool":"masc_shell","input":{"cmd":"ls"},"output":""}|}
+let shell_row =
+  call_json ~ts:1.0 ~tool:"masc_shell" ~input_json:{|{"cmd":"ls"}|}
+    ~file_target:`Null
 
 let tool_calls_model entries_json =
   let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
@@ -249,11 +280,102 @@ let test_a_workspace_change_forgets_the_body () =
   Alcotest.(check (list string)) "read again after new workspace auth"
     [ "keeper:alpha lib/a.ml" ] (planned m_authed)
 
+(* A refused GraphQL field arrives over HTTP 200. The same private call
+   feeds the Trace pane and the evidence of a selected turn. *)
+let tool_reply ?turn_ref result (m : Model.t) =
+  let reply = Msg.Reply_keeper_tool_calls { keeper = "alpha"; turn_ref; result } in
+  fst (Update.step ~now:t0 m (Msg.Http_reply { epoch = m.epoch; reply }))
+
+let calls (m : Model.t) = Keeper_context_store.get_keeper ~keeper:"alpha" m.keeper_context
+
+let refused decode =
+  let envelope = Yojson.Safe.from_string {|{"data":null,"errors":[{"message":"field refused"}]}|} in
+  match decode envelope with
+  | Ok _ -> Alcotest.fail "a field error cannot return tool calls"
+  | Error detail -> Error (Msg.Decode_error detail)
+
+let test_tool_calls_after_a_refusal () =
+  let open Keeper_context_store in
+  let initial = tool_calls_model edit_row in
+  let stale = tool_reply (Error (Msg.Transport Health.Timeout)) initial in
+  Alcotest.(check bool) "a transport failure keeps the last row" true
+    (Option.is_some (selected_tool_call (calls stale)));
+  let failed = tool_reply (refused Wire_keeper_context.decode_keeper_tool_calls) stale in
+  Alcotest.(check bool) "no previous private row after a field error" true
+    (Option.is_none (selected_tool_call (calls failed)));
+  Alcotest.(check bool) "a decode error does not prove a permission denial" false
+    (calls failed).tool_calls_auth_denied;
+  Alcotest.(check (list string)) "cannot peek the old file" [] (reads (snd (press_o failed)));
+  let recovered = tool_reply (Ok (page edit_row)) failed in
+  Alcotest.(check bool) "a new success restores the row" true
+    (Option.is_some (selected_tool_call (calls recovered)))
+
+let test_turn_calls_after_a_refusal () =
+  let open Keeper_context_store in
+  let initial = tool_calls_model edit_row in
+  let keeper = "alpha" and trace_id = "trace-1" and absolute_turn = 2 in
+  let turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn in
+  let record : Turn_record.t =
+    { keeper; trace_id; absolute_turn; turn_ref; agent_name = keeper; turn_kind = Direct;
+      execution_ids = [ Ids.Execution_id.of_string "exec-2" ]; ts = 2.; blocks = [];
+      input_components = None; runtime_profile = "test"; selected_model = None;
+      finish_reason = None; tool_surface_ref = None; context_window = None;
+      provider_context_window = None; price_input_per_million = None;
+      price_output_per_million = None; request_latency_ms = None; ttfrc_ms = None;
+      request_wire_observation = None; model_input_window = None; response_observed_model_input = None;
+      refused_model_input = None; raw_trace_run_ref = None; request_observations = [];
+      sampling = { temperature = None; top_p = None; max_tokens = None; enable_thinking = None };
+      usage = { input_tokens = None; output_tokens = None; cache_creation_input_tokens = None;
+                cache_read_input_tokens = None; scope = Per_request; input_provenance = None };
+      turn_output_tokens = None }
+  in
+  let keeper_context =
+    apply_turn_records ~observed_at:t0 ~keeper
+      { keeper; count = 1; skipped_rows = 0; health = None; stale_reason = None;
+        live_turn_in_progress = false; memory_os = None; entries = [ { record; diff_vs_prev = None } ] }
+      initial.keeper_context
+    |> set_trace_section ~keeper Trace_context
+    |> set_subtab ~keeper Ctx_response
+  in
+  let turn_ref = Ids.Turn_ref.to_string turn_ref in
+  let lookup = page edit_row in
+  let entries =
+    List.map (fun (row : Wire_keeper_context.tool_call_entry) ->
+      { row with execution_id = Some "exec-2" }) lookup.entries
+  in
+  let success = tool_reply ~turn_ref (Ok { lookup with entries }) in
+  let visible m = Option.is_some (call_evidence_for_selected_turn (calls m)) in
+  let err = refused (Wire_keeper_context.decode_keeper_tool_call_lookup ~keeper) in
+  let loaded = success { initial with keeper_context } in
+  let late = tool_reply ~turn_ref:"trace-1#1" err loaded in
+  Alcotest.(check bool) "a late failure leaves the current turn fresh" true
+    (match (calls late).call_evidence with
+     | Observed.Value { freshness = Fresh; _ } -> visible late
+     | _ -> false);
+  let unavailable = Msg.Http_error { status = 503; body = ""; api_error = None } in
+  let stale = tool_reply ~turn_ref (Error unavailable) late in
+  Alcotest.(check bool) "a temporary failure retains the evidence" true (visible stale);
+  let failed = tool_reply ~turn_ref err stale in
+  Alcotest.(check bool) "a failed lookup hides this turn's evidence" false (visible failed);
+  let requested ~force =
+    View_fetches.fetches_for_current_view ~force failed
+    |> Cmd.flatten
+    |> List.exists (function
+      | Cmd.Http_get { req = Cmd.Get_keeper_tool_calls { turn_ref = Some tr; _ }; _ } ->
+          String.equal tr turn_ref
+      | _ -> false)
+  in
+  Alcotest.(check bool) "no automatic retry of the refused lookup" false (requested ~force:false);
+  Alcotest.(check bool) "an explicit refresh can try again" true (requested ~force:true);
+  Alcotest.(check bool) "a new success restores this turn's evidence" true (visible (success failed))
+
 let () =
   Alcotest.run "file_peek"
     [
       ( "store",
         [
+          Alcotest.test_case "tool calls after a refused read" `Quick test_tool_calls_after_a_refusal;
+          Alcotest.test_case "turn evidence after a refused read" `Quick test_turn_calls_after_a_refusal;
           Alcotest.test_case "o opens the target" `Quick test_o_opens_the_target_at_its_first_line;
           Alcotest.test_case "o without a target" `Quick test_o_without_a_target_sends_nothing;
           Alcotest.test_case "reply fills only the shown file" `Quick

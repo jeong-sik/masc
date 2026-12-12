@@ -2055,15 +2055,18 @@ let rec execute_get t ~epoch req =
                 }
             in
             Msg.Http_reply { epoch; reply }
-        | Cmd.Get_keeper_tool_calls { keeper; turn_ref; _ } ->
+        | Cmd.Get_keeper_tool_calls { keeper; turn_ref; execution_ids; _ } ->
+            let decode =
+              match Wire_keeper_context.tool_call_lookup_ids execution_ids with
+              | Some _ -> Wire_keeper_context.decode_keeper_tool_call_lookup ~keeper
+              | None -> Wire_keeper_context.decode_keeper_tool_calls
+            in
             let reply =
               Msg.Reply_keeper_tool_calls
                 {
                   keeper;
                   turn_ref;
-                  result =
-                    fetch_and_decode_get t ~path
-                      ~decode:Wire_keeper_context.decode_keeper_tool_calls;
+                  result = fetch_and_decode_get t ~path ~decode;
                 }
             in
             Msg.Http_reply { epoch; reply }

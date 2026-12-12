@@ -3623,8 +3623,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
       tool_use_id = Some "tu-p1";
       turn_kind = Some "direct";
       duration_ms = Some 55.0;
-      ok = Some true;
-      disposition = Some "completed";
+      outcome = Wire_keeper_context.Succeeded;
       failure_class = None;
       execution_mode = None;
       batch_index = None;
@@ -3635,7 +3634,6 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
       original_bytes = Some 49152;
       truncated_to = Some 1024;
       file_target = None;
-      raw = `Assoc [];
     }
   in
   let kc_calls_only =
@@ -3668,7 +3666,6 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
            count = 1;
            health = None;
            stale_reason = None;
-           coverage_gaps_count = 0;
            entries = [ call_row ];
          }
     |> Keeper_context_store.set_trace_section ~keeper

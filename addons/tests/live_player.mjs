@@ -20,7 +20,9 @@ function scenario(width=400) {
     getElementById:element, createElement:()=>element(Symbol()),
     head:{append:node=>scripts.push(node)}, navigator:{onLine:true},
     URL,location:{origin:'https://radio.test'}, performance:{now:()=>now*1000}, innerHeight:400,
-    setInterval(){}, setTimeout(){}, clearInterval(){}, clearTimeout(){},
+    setInterval(){}, clearInterval(){},
+    setTimeout(fn,delay){ return {fn,at:now+delay/1000} },
+    clearTimeout(timer){ if (timer) timer.cleared=true },
     IntersectionObserver:class {
       constructor(callback) { observe=callback }
       disconnect(){}
@@ -38,6 +40,8 @@ function scenario(width=400) {
     visibility(hidden,t) { now=t; context.hidden=hidden; handlers.visibilitychange() },
     ready() { receiver.player.events.onReady({target:receiver.player}) },
     intersect(ratio) { observe([{target:receiver.player.getIframe(),intersectionRatio:ratio}]) },
+    advance(t) { now=t },
+    fire(timer) { assert.ok(!timer.cleared); now=timer.at; timer.fn() },
     async tick(t) { now=t; await receiver.poll(receiver.generation) },
     async fail() { scripts.at(-1).onerror(); await Promise.resolve() },
     async loaded() {
@@ -60,6 +64,7 @@ function scenario(width=400) {
           this.playVideo()
         }
         pauseVideo() { this.state=2 }
+        destroy() { this.destroyed=true }
         seekTo(t) { seeks.push([t,!!context.hidden]) }
         userPause() { this.pauseVideo(); this.events.onStateChange({target:this,data:2}) }
       }}
@@ -400,3 +405,155 @@ for (const state of [2,5]) {
     assert.deepEqual(s.plays,[[45,false],[73,false]])
   })
 }
+
+
+async function playingSong() {
+  const s=scenario(), reports=[]
+  s.receiver.report=(_,outcome)=>reports.push(outcome)
+  await s.tick(45)
+  await s.loaded()
+  s.ready()
+  s.intersect(1)
+  const player=s.receiver.player
+  player.events.onStateChange({target:player,data:1})
+  assert.deepEqual(reports,['started'])
+  return {s,player,reports}
+}
+
+test('an expired clock immediately silences the confirmed frame until the latest foreground check',async()=>{
+  const {s,player,reports}=await playingSong()
+  const access=s.receiver.access
+  let finish
+  s.receiver.access=()=>new Promise(resolve=>{ finish=resolve })
+  s.visibility(true,46)
+  s.visibility(false,57)
+  assert.equal(s.receiver.player,player)
+  assert.equal(s.receiver.valid(),false)
+  assert.equal(s.element('video').hidden,true)
+  player.state=1
+  player.events.onStateChange({target:player,data:1})
+  assert.equal(player.state,2)
+  player.events.onError({target:player,data:101})
+  s.element('hear').click()
+  s.element('resume').click()
+  assert.deepEqual(reports,['started'])
+  assert.deepEqual(s.plays,[[45,false]])
+  s.intersect(.49)
+  s.receiver.access=access
+  await s.tick(59)
+  finish({mode:'off'})
+  await new Promise(setImmediate)
+  assert.equal(s.receiver.player,player)
+  assert.deepEqual(s.plays,[[45,false]])
+  s.intersect(.5)
+  await s.tick(60)
+  assert.equal(s.element('video').hidden,false)
+  assert.deepEqual(s.starts,[['one',45]])
+  assert.deepEqual(s.seeks,[[59,false]])
+  assert.deepEqual(s.plays,[[45,false],[59,false]])
+})
+
+test('a confirmed frame stays silent through stale clocks, hidden renewals and failed polls',async()=>{
+  const {s,player}=await playingSong()
+  const access=s.receiver.access
+  s.receiver.access=async()=>{ throw new Error('offline') }
+  s.fire(s.receiver.expiry)
+  assert.equal(player.state,2)
+  await new Promise(setImmediate)
+  const stop=s.receiver.expiry
+  s.receiver.access=async()=>({...s.air,now:54,valid_until:64})
+  await s.tick(57)
+  s.receiver.access=access
+  s.visibility(true,58)
+  await s.tick(59)
+  assert.deepEqual(s.plays,[[45,false]])
+  s.visibility(false,62)
+  await new Promise(setImmediate)
+  assert.equal(s.receiver.player,player)
+  assert.ok(stop.cleared)
+  assert.deepEqual(s.seeks,[])
+  s.intersect(1)
+  assert.deepEqual(s.seeks,[[62,false]])
+  assert.deepEqual(s.plays,[[45,false],[62,false]])
+})
+
+test('a poll sent before expiry cannot resume the frame when the browser delays timers',async()=>{
+  const {s,player}=await playingSong()
+  const access=s.receiver.access
+  let finish
+  s.receiver.access=()=>new Promise(resolve=>{ finish=resolve })
+  const pending=s.tick(54)
+  s.advance(57)
+  finish({...s.air,now:56,valid_until:66})
+  await pending
+  assert.equal(s.receiver.valid(),false)
+  assert.equal(player.state,2)
+  assert.deepEqual(s.plays,[[45,false]])
+  s.receiver.access=access
+  await s.tick(58)
+  assert.equal(s.receiver.player,player)
+  assert.deepEqual(s.plays,[[45,false]])
+  s.intersect(1)
+  assert.deepEqual(s.plays,[[45,false],[58,false]])
+  assert.deepEqual(s.seeks,[[58,false]])
+})
+
+test('the original end destroys a parked frame even if the next clock hangs',async()=>{
+  const {s,player}=await playingSong()
+  const pending=[]
+  s.receiver.access=()=>new Promise(resolve=>pending.push(resolve))
+  s.fire(s.receiver.expiry)
+  const stop=s.receiver.expiry
+  assert.equal(stop.at,180)
+  s.fire(stop)
+  assert.ok(player.destroyed)
+  pending[0]({...s.air,now:56,valid_until:66})
+  await new Promise(setImmediate)
+  assert.equal(s.receiver.player,null)
+  assert.deepEqual(s.plays,[[45,false]])
+})
+
+test('a parked iframe only carries over to the identical live video and time range',async()=>{
+  for (const patch of [{id:'2'},{song:{video:'two'}},{host:'second'},{mode:'rehearsal'},{start:9},{started:1},{until:181},{kind:'voice'},null]) {
+    const {s,player,reports}=await playingSong()
+    s.visibility(true,46)
+    s.visibility(false,57)
+    if (patch) Object.assign(s.air,patch)
+    else player.video='other'
+    s.receiver.speech=()=>{}
+    await s.tick(58)
+    assert.ok(player.destroyed)
+    assert.notEqual(s.receiver.player,player)
+    player.events.onStateChange({target:player,data:1})
+    player.events.onError({target:player,data:101})
+    assert.deepEqual(reports,['started'])
+    assert.deepEqual(s.seeks,[])
+    assert.deepEqual(s.plays,[[45,false]])
+  }
+})
+
+test('unconfirmed, paused and blocked frames expire normally and stopping cancels a pending return',async()=>{
+  for (const action of ['unconfirmed','pause','block','stop']) {
+    let s,player
+    if (action==='unconfirmed') {
+      s=await retried()
+      s.ready()
+      s.intersect(1)
+      player=s.receiver.player
+    } else ({s,player}=await playingSong())
+    if (action==='pause') player.userPause()
+    s.visibility(true,46)
+    s.visibility(false,57)
+    if (action==='block') player.events.onAutoplayBlocked()
+    if (action==='stop') s.receiver.stop()
+    await new Promise(setImmediate)
+    assert.ok(player.destroyed)
+    if (action==='stop') assert.equal(s.receiver.player,null)
+    if (action==='pause' || action==='block') {
+      s.ready()
+      s.intersect(1)
+      assert.deepEqual(s.plays,[[45,false]])
+    }
+    assert.deepEqual(s.seeks,[])
+  }
+})

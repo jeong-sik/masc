@@ -18,7 +18,7 @@ export interface HostKeyFormProps {
   readonly onProvider: (providerId: string) => void
   readonly onSecret: (secret: string) => void
   readonly onClose: () => void
-  readonly onSubmit: (ev: SyntheticEvent) => void
+  readonly onSubmit: (ev: SyntheticEvent<HTMLFormElement>) => void
   readonly onLogin: (providerId: string) => void
 }
 
@@ -35,10 +35,10 @@ const LABEL_STYLE = { display: 'flex', flexDirection: 'column', gap: 'var(--sp-1
 export function HostKeyForm(props: HostKeyFormProps): ReactElement {
   const { value } = props
   return html`
-    <form className="wka-card" data-testid="host-key-form" onSubmit=${props.onSubmit} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', borderColor: 'var(--line-2)' }}>
+    <form tabIndex=${-1} aria-busy=${props.saving} aria-label="호스트 제공자 API 키" className="wka-card" data-testid="host-key-form" onSubmit=${props.onSubmit} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', borderColor: 'var(--line-2)' }}>
       <div className="wka-h">
         <h3>제공자 API 키 등록 / 갱신 (호스트)</h3>
-        <button type="button" className="btn-ghost" onClick=${props.onClose}>닫기</button>
+        <button type="button" className="btn-ghost" disabled=${props.saving} onClick=${props.onClose}>닫기</button>
       </div>
       <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))', gap: 'var(--sp-2)' }}>
         <label style=${LABEL_STYLE}>
@@ -49,6 +49,7 @@ export function HostKeyForm(props: HostKeyFormProps): ReactElement {
             value=${value.providerId}
             onInput=${(e: SyntheticEvent) => props.onProvider((e.target as HTMLInputElement).value)}
             style=${INPUT_STYLE}
+            disabled=${props.saving}
             required
           />
         </label>
@@ -61,6 +62,7 @@ export function HostKeyForm(props: HostKeyFormProps): ReactElement {
             value=${value.secret}
             onInput=${(e: SyntheticEvent) => props.onSecret((e.target as HTMLInputElement).value)}
             style=${INPUT_STYLE}
+            disabled=${props.saving}
             required
           />
         </label>

@@ -124,6 +124,21 @@ describe('Shared folder inventory', () => {
     await waitFor(() => expect(nav.getByRole('button', { name: /일반|General/ }).getAttribute('aria-current')).toBe('page'))
   })
 
+  it('moves focus to the shared folder heading when the command removes the search input', async () => {
+    serve(() => response({ data: { sharedStorage: [studio] } }))
+    resetRouterForTests(ROUTE.settings)
+    function RoutedSettings() {
+      return html`<${SettingsWorkspace} subroute=${currentRoute.value.subroute} onNavigate=${navigate} onInspect=${vi.fn()} />`
+    }
+    const view = render(html`<${RoutedSettings} />`)
+    const search = await view.findByRole('combobox', { name: '설정 키 검색' })
+    search.focus()
+    fireEvent.input(search, { target: { value: '/storage' } })
+    fireEvent.keyDown(search, { key: 'Enter' })
+    await view.findByText(studio.path)
+    expect(document.activeElement).toBe(view.getByRole('heading', { level: 1 }))
+  })
+
   it('keeps a transient failure distinct from a revoked or empty registry', async () => {
     let answer = () => response({ data: { sharedStorage: [studio] } })
     serve(() => answer())

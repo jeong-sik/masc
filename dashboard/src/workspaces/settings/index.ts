@@ -191,6 +191,13 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const [slashIndex, setSlashIndex] = useState<number>(0)
   const [slashDismissed, setSlashDismissed] = useState<boolean>(false)
   const slashMenuId = useId()
+  const storageHeading = useRef<HTMLHeadingElement>(null)
+  const fromCommand = useRef(false)
+  useLayoutEffect(() => {
+    if (!storageSelected || !fromCommand.current) return
+    fromCommand.current = false
+    if (document.activeElement === document.body) storageHeading.current?.focus()
+  }, [storageSelected])
 
   const { onNavigate } = props
   const selectCategory = useCallback((id: string) => {
@@ -414,12 +421,13 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   }
 
   const handleExportWorldConfig = async () => {
-    if (!canAccessAdmin(authSession.peek())) return
+    if (busy !== null || !canAccessAdmin(authSession.peek())) return
     const startEpoch = currentSessionEpoch()
+    const requestTarget = target
     setBusy('export')
     setFailure(null)
     const res = await apiGet<WorldConfigExportResponse>('/api/v1/world/configuration/export')
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+    if (!mountedRef.current || activeTargetRef.current !== requestTarget || !isEpochCurrent(startEpoch)) return
     setBusy(null)
     if (!res.ok) {
       setFailure({ message: `월드 설정 내보내기 실패: ${res.error.message}` })
@@ -484,7 +492,10 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       description: storageTab.label,
       category: 'Categories',
       keywords: ['공유', '폴더', 'dropbox', 'google drive', 'icloud'],
-      onSelect: () => selectCategory(storageTab.id),
+      onSelect: () => {
+        fromCommand.current = true
+        selectCategory(storageTab.id)
+      },
     })
     const actionItems: SlashCommandItem[] = [
       {
@@ -529,7 +540,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         description: 'Export World Config',
         category: 'Actions',
         keywords: ['export', 'world', 'json', '내보내기'],
-        disabled: busy === 'export',
+        disabled: busy !== null,
         onSelect: () => {
           setSearchQuery('')
           void handleExportWorldConfigRef.current()
@@ -857,7 +868,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         <header className="ov-head set-full">
           <div>
             <span className="ov-eyebrow">SETTINGS · STORAGE</span>
-            <h1>공유 폴더</h1>
+            <h1 ref=${storageHeading} tabIndex=${-1}>공유 폴더</h1>
             <p className="ov-sub">Keeper가 샌드박스 마운트 없이 서버의 로컬 폴더를 통해 파일을 주고받습니다.</p>
           </div>
         </header>
@@ -906,7 +917,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             <button
               type="button"
               className="btn-ghost"
-              disabled=${busy === 'export'}
+              disabled=${busy !== null}
               onClick=${() => void handleExportWorldConfig()}
             >
               ${busy === 'export' ? '내보내는 중…' : 'Export World Config'}

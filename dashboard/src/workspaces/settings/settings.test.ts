@@ -1,5 +1,5 @@
 import { html } from '../../lib/html'
-import { render } from '@testing-library/react'
+import { fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   authSession,
@@ -107,6 +107,9 @@ describe('workspaces/settings', () => {
 
   it('renders all 7 TUI categories, Appearance dark/light + static High-Contrast toggles, and executes safe CAS dry_run -> Apply Patch flow', async () => {
     const patchBodies: Record<string, unknown>[] = []
+    let finishApply!: () => void
+    const applying = new Promise<void>((done) => { finishApply = done })
+    let exports = 0
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -122,6 +125,7 @@ describe('workspaces/settings', () => {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
         patchBodies.push(body)
         const isDryRun = body.dry_run === true
+        if (!isDryRun) await applying
         return jsonResponse({
           schema_version: 1,
           instance_id: 'inst-1',
@@ -142,6 +146,7 @@ describe('workspaces/settings', () => {
         })
       }
       if (url === '/api/v1/world/configuration/export') {
+        exports += 1
         return jsonResponse({
           ok: true,
           scope: 'authored_configuration_documents',
@@ -221,7 +226,22 @@ describe('workspaces/settings', () => {
     const generationBeforeApply = runtimeTomlSourceGeneration.peek()
     applyBtn.focus()
     applyBtn.click()
-    await flushUi(40)
+    await vi.waitFor(() => expect(selectEl.disabled).toBe(true))
+    const during = container.querySelector<HTMLButtonElement>('.set-head-actions .btn-ghost')!
+    expect(during.disabled).toBe(true)
+    during.click()
+    const search = container.querySelector<HTMLInputElement>('.set-search')!
+    fireEvent.input(search, { target: { value: '/export' } })
+    const option = container.querySelector<HTMLButtonElement>('[role="option"][aria-selected="true"]')!
+    expect(option.disabled).toBe(true)
+    option.click()
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(exports).toBe(0)
+    expect(selectEl.disabled).toBe(true)
+    expect(container.querySelector<HTMLButtonElement>('.set-unstage-all')!.disabled).toBe(true)
+    fireEvent.input(search, { target: { value: '' } })
+    finishApply()
+    await vi.waitFor(() => expect(during.disabled).toBe(false))
 
     expect(patchBodies).toHaveLength(2)
     expect(patchBodies[1]!.dry_run).toBe(false)

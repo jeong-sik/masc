@@ -6967,7 +6967,12 @@ let test_direct_retry_resumes_after_another_operation ~remove_candidate () =
     let before = head () in
     (* Keep the assignment name, but remove every saved candidate. *)
     reload_runtime_config (config ["shared_b.test_model"]);
-    Alcotest.(check bool) "an unavailable suffix cannot resume" true (Result.is_error (load ()));
+    let refusal = match Retry.For_testing.restore_retry ~keeper_name observed with
+      | Error detail -> detail
+      | Ok _ -> Alcotest.fail "the saved candidate is still available" in
+    (match load () with
+     | Error detail -> Alcotest.(check string) "missing retry candidate" refusal detail
+     | Ok _ -> Alcotest.fail "the removed candidate resumed");
     Alcotest.(check bool) "the newer scope and messages remain byte-for-byte intact" true
       (String.equal before (head ()));
     Alcotest.(check bool) "the failed load did not consume the retry" true

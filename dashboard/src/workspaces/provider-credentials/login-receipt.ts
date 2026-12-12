@@ -47,6 +47,9 @@ export function receiptStarted(cur: LoginReceipt | null, started: SetupLoginRece
     loginId: started.loginId || base.loginId,
     integrationId: started.integrationId || integrationId,
     status: started.status,
+    // The server accepts the first reply at "started". "input_ready"
+    // acknowledges a subsequent write to the CLI.
+    inputReady: started.status === 'running',
     accountRef: started.accountRef ?? base.accountRef,
     authentication: started.authentication ?? base.authentication,
     streaming: true,

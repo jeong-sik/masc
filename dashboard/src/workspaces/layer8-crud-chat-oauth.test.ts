@@ -1030,8 +1030,7 @@ candidates = ["safe.model"]
           async start(controller) {
             controller.enqueue(encoder.encode(
               `event: started\ndata: ${JSON.stringify({ login_id: 'login-77', integration_id: 'codex_subscription', status: 'running' })}\n\n`
-              + `event: output\ndata: ${JSON.stringify({ stream: 'stdout', text: '\x1b[36mOpen https://auth.openai.com/device and enter code WXYZ-9876\x1b[0m\n' })}\n\n`
-              + `event: input_ready\ndata: {}\n\n`,
+              + `event: output\ndata: ${JSON.stringify({ stream: 'stdout', text: '\x1b[36mOpen https://auth.openai.com/device and enter code WXYZ-9876\x1b[0m\n' })}\n\n`,
             ))
             await streamGate
             controller.enqueue(encoder.encode(
@@ -1261,7 +1260,7 @@ candidates = ["safe.model"]
         }
         const stream = new ReadableStream<Uint8Array>({
           start(controller) {
-            controller.enqueue(new TextEncoder().encode(`event: started\ndata: ${JSON.stringify(receipt)}\n\nevent: input_ready\ndata: {}\n\n`))
+            controller.enqueue(new TextEncoder().encode(`event: started\ndata: ${JSON.stringify(receipt)}\n\n`))
             signal.addEventListener('abort', () => controller.close(), { once: true })
           },
         })

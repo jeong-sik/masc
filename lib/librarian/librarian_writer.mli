@@ -100,6 +100,16 @@ val abort_unstarted : t -> unit
 
 val status : t -> status
 
+(** A read never waits for a mailbox event. An open writer can certify
+    a snapshot only between events. Every such interval has a fresh
+    identity, including after an event with no durable changes. *)
+type interval
+type observation =
+  (Librarian_store.stop, interval * Librarian_log.line) Librarian_observation_laws.observation
+
+val observe : t -> observation
+val same_interval : interval -> interval -> bool
+
 (** What the writer holds, for the operator's row (§12): the value of its
     state machine while it runs, which {!status} is read from. *)
 type held =

@@ -137,6 +137,9 @@ val is_stopped : t -> string -> bool
     reading only: it makes no writer. *)
 val statuses : t -> (string * Librarian_writer.status) list
 
+(** Sample one entry without creating or queueing a writer. *)
+val observe : t -> string -> Librarian_writer.observation
+
 (** The writers this table holds, by Keeper, with what each one holds
     (§12). A reading only, as {!statuses}. *)
 val held : t -> (string * Librarian_writer.held) list

@@ -221,6 +221,46 @@ let test_first_answer_is_booting () =
       (view_text f "keeper-a"))
 ;;
 
+let test_observation_covers_the_whole_read () =
+  with_switch (fun sw ->
+    let tick = ticking () in
+    let on_step = Atomic.make (fun () -> ()) in
+    let now () = Atomic.get on_step (); tick () in
+    let id = "keeper-a" in
+    let f = fixture ~sw ~now [ id ] in
+    let sample () = Writers.observe f.writers id in
+    let published () =
+      match sample () with
+      | Published (ticket, line) -> ticket, line
+      | Unchecked _ -> fail "the writer should be waiting for the next event"
+    in
+    (match sample () with
+     | Unchecked Not_started -> ()
+     | _ -> fail "an observation must not start a writer");
+    check (list string) "no side effect" [] (statuses f);
+    check string "first view starts boot" "booting" (view_text f id);
+    (match sample () with
+     | Unchecked Booting -> ()
+     | _ -> fail "snapshot unchecked during boot");
+    check string "first write" "written as commit 1" (write f id port);
+    let first, before = published () in
+    check bool "same interval between events" true
+      (Writer.same_interval first (fst (published ())));
+    (* Sample from the step itself, while the last published status
+       is Open. A no-op event also ends the old quiet interval. *)
+    let busy = Atomic.make false in
+    Atomic.set on_step (fun () ->
+      match sample () with
+      | Unchecked Busy -> Atomic.set busy true
+      | _ -> ());
+    check string "no recovery needed" "nothing to resume" (act_text (Writers.resume f.writers id));
+    Atomic.set on_step (fun () -> ());
+    check bool "the event observed itself" true (Atomic.get busy);
+    let second, after = published () in
+    check bool "same line" true (before = after);
+    check bool "new interval despite the same bytes" false (Writer.same_interval first second))
+;;
+
 let test_unregistered_keeper_has_no_writer () =
   with_switch (fun sw ->
     let f = fixture ~sw [] in
@@ -728,6 +768,8 @@ let () =
   run "librarian_writers"
     [ ( "a registered Keeper"
       , [ test_case "the first answer is booting" `Quick test_first_answer_is_booting
+        ; test_case "a read crossing an event cannot be certified" `Quick
+            test_observation_covers_the_whole_read
         ; test_case "has one writer" `Quick test_one_writer_per_keeper
         ; test_case "shutdown before a queued write leaves the journal intact" `Quick
             test_shutdown_before_queued_write

@@ -613,9 +613,29 @@ let test_search_finds_what_a_supersede_took_out () =
     "a query only the old claim answers keeps it"
     [ "harbor window: monday" ]
     (List.map (string_field "text") (matches (search "all" "monday")));
-  Alcotest.(check bool)
-    "an open store adds nothing about its writer"
-    false
+  let scopes = [ "current"; "all"; "absorbed"; "dropped" ] in
+  List.iter (fun scope ->
+    Alcotest.(check bool) "an open writer names the bytes used" false
+      (has_field "memory_writer" (search scope "harbor window"))) scopes;
+  let path = Current.path_for_keepers_dir ~keepers_dir:env.keepers_dir ~keeper_id:meta.name in
+  let bytes = In_channel.with_open_bin path In_channel.input_all in
+  let save content =
+    match Fs_compat.save_file_atomic path content with
+    | Ok () -> ()
+    | Error detail -> Alcotest.fail detail
+  in
+  (* Same revision, facts and decoded snapshot. The line names other bytes. *)
+  save (bytes ^ " ");
+  List.iter (fun scope ->
+    let result = search scope "absent-observation" in
+    Alcotest.(check string) "a mismatched snapshot is explicitly unchecked"
+      "snapshot_mismatch" (string_field "state" (json_field "memory_writer" result));
+    Alcotest.(check bool) "absence is not established" false (has_field "no_match" result)) scopes;
+  Sys.remove path;
+  Alcotest.(check string) "the named snapshot went missing"
+    "snapshot_mismatch" (string_field "state" (json_field "memory_writer" (search "current" "harbor")));
+  save bytes;
+  Alcotest.(check bool) "the original bytes are trusted again" false
     (has_field "memory_writer" (search "current" "harbor window"));
   (* A change made outside the writer stops the store at the next write.
      The snapshot is still read, and the answer says why writes are refused. *)

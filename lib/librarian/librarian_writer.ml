@@ -72,6 +72,10 @@ type event =
       }
   | Retire of retirement Eio.Promise.u
 
+type interval = unit ref
+type observation =
+  (Store.stop, interval * Log_line.line) Librarian_observation_laws.observation
+
 type t =
   { place : Machine.place
   ; on_world_promotions : (keeper_id:string -> Librarian_lifecycle.world_promotion list -> unit) option
@@ -85,7 +89,7 @@ type t =
   ; mailbox : event Eio.Stream.t
   ; pending_molt_mailbox : Pending_molt_lattice.t Atomic.t
   ; held : held Atomic.t
-  ; between : status option Atomic.t
+  ; between : (interval * status) option Atomic.t
   (* The status while the fiber waits for its next event; [None] while it
      takes one. *)
   ; settled : Eio.Condition.t (* Broadcast when [between] is set. *)
@@ -145,6 +149,19 @@ let status t =
   | Held_booting -> Booting
   | Held machine -> status_of machine.state
   | Held_retired -> Retired
+;;
+
+let same_interval (a : interval) b = a == b
+
+let observe t : observation =
+  match status t with
+  | Booting -> Unchecked Booting
+  | Stopped stop -> Unchecked (Stopped stop)
+  | Retired -> Unchecked Retired
+  | Open _ ->
+    (match Atomic.get t.between with
+     | Some (interval, Open line) -> Published (interval, line)
+     | Some (_, (Booting | Stopped _ | Retired)) | None -> Unchecked Busy)
 ;;
 
 (* The state after an event, made visible before the event is answered: the
@@ -252,8 +269,8 @@ let tail t () =
   Eio.Condition.loop_no_mutex t.settled (fun () ->
     match Atomic.get t.between with
     | None -> None
-    | Some (Open line) -> Some (Some line)
-    | Some (Booting | Stopped (_ : Store.stop) | Retired) -> Some None)
+    | Some (_, Open line) -> Some (Some line)
+    | Some (_, (Booting | Stopped (_ : Store.stop) | Retired)) -> Some None)
 ;;
 
 (* What one event leaves the loop with. *)
@@ -479,7 +496,7 @@ let live t ~sw =
     next
   in
   let rec loop (state : Machine.t) =
-    Atomic.set t.between (Some (status_of state.state));
+    Atomic.set t.between (Some (ref (), status_of state.state));
     Eio.Condition.broadcast t.settled;
     let event = Eio.Stream.take t.mailbox in
     (* A ready mailbox does not suspend. Before starting an event whose

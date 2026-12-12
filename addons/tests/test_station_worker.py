@@ -1,7 +1,6 @@
 """Exercise the packaged worker on MCP stdio and signed loopback Patchbay input."""
 
 from contextlib import closing
-import hashlib
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -14,18 +13,79 @@ import tempfile
 from threading import Event, Thread
 import time
 import tomllib
+from types import SimpleNamespace
 import unittest
 from urllib.error import HTTPError
 from urllib.parse import urldefrag
 from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_radio_station import ADDONS, STATION, submission
+from test_radio_station import ADDONS, STATION, StationFixture, submission
+from broadcast import Station
+from station_worker import Worker
+from transmitter import Transmitter
 from editorial import Step
-from protocol import stable_id
+from protocol import InvalidInput, stable_id
 from reel import FRAME_BYTES, RATE
 
 INSTALL = ADDONS.parent / "scripts/install-radio-station.py"
+
+
+def form(task):
+    args = submission(task)
+    return {"start": args["start"], "ticket": args["ticket"], **args["content"]}
+
+
+class TestDesk(StationFixture):
+    def test_emergency_status_and_role_forms(self):
+        dial = SimpleNamespace(now={"edition": None, "next": None, "source": "memory"})
+        station = Station(self.room, None, dial, None, None, clock=lambda: self.now)
+        station.air = Transmitter(self.room, None, None)
+        worker = Worker(station, 32768)
+        self.assertEqual(worker.dispatch(None, "station_status", {})["on_air"], dial.now)
+        task, = worker.dispatch("fm-calendar", "station_desk", {})["assignments"]
+        self.assertEqual(task["tool"], "station_schedule")
+        self.assertEqual(task["content_fields"], ["commission"])
+        with self.assertRaises(InvalidInput):
+            worker.dispatch("fm-calendar", "station_desk", {"start": 0})
+        with self.assertRaises(InvalidInput):
+            worker.dispatch("fm-calendar", "station_schedule", submission(task))
+        self.assertEqual(self.room.log(task["start"])["draft"], {})
+
+    def test_combined_status_does_not_truncate_shared_listener(self):
+        topics = {"edition": {"topic": "x" * 9000}, "next": {"topic": "y" * 9000}}
+        station = Station(self.room, None, SimpleNamespace(now=topics), None, None, clock=lambda: self.now)
+        station.air = Transmitter(self.room, None, None)
+        worker = Worker(station, 32768)
+        status = worker.dispatch(None, "station_status", {})
+        self.assertTrue(status["on_air"]["edition"]["topic_in_log"])
+        self.assertTrue(status["on_air"]["next"]["topic_in_log"])
+        self.assertIn("topic", station.dial.now["edition"])
+        self.assertIn("topic", station.dial.now["next"])
+
+    def test_shared_desk_and_growing_coverage(self):
+        station = Station(self.room, None, None, None, None, clock=lambda: self.now)
+        station.air = Transmitter(self.room, None, None)
+        worker = Worker(station, 32768)
+        queue = self.room.desk("fm-calendar", self.now)["assignments"]
+        for task in queue:
+            args = form(task)
+            args["commission"] = "x" * 10000
+            worker.dispatch("fm-calendar", task["tool"], args)
+        narrowed = worker.dispatch("fm-grid", "station_desk", {})
+        self.assertEqual(narrowed["additional_assignments"], 1)
+        self.assertEqual([item["start"] for item in narrowed["assignments"]], [queue[0]["start"]])
+        focused = worker.dispatch("fm-grid", "station_assignment", {"start": self.start})
+        self.assertEqual([item["start"] for item in focused["assignments"]], [self.start])
+        self.now = self.start + 900
+        with self.room.db:
+            self.room.db.executemany("INSERT INTO outages VALUES (?,?)",
+                                     [(self.start + n, self.start + n + 1) for n in range(0, 300, 2)])
+        first = worker.dispatch(None, "station_log", {"start": self.start})
+        self.assertEqual(len(first["coverage"]["outages"]), 150)
+        self.assertNotIn("draft", first)
+        more = worker.dispatch(None, "station_log", {"start": self.start, "cursor": first["next_cursor"]})
+        self.assertEqual(more["draft"], focused["assignments"][0]["draft"])
 
 
 class TestPackage(unittest.TestCase):
@@ -132,6 +192,7 @@ Path(sys.argv[-1]).write_bytes(source.read_bytes()[:1] * {FRAME_BYTES * RATE})
         raw = self.worker.stdout.readline()
         if not raw:
             self.fail(self.worker.stderr.read().decode())
+        self.assertLessEqual(len(raw), self.manifest["resources"]["max_reply_bytes"])
         reply = json.loads(raw)
         self.assertNotIn("error", reply)
         return reply["result"]
@@ -166,13 +227,87 @@ Path(sys.argv[-1]).write_bytes(source.read_bytes()[:1] * {FRAME_BYTES * RATE})
             self.assertEqual(set(json.loads(packet)["payload"]), {"kind"})
         calendar = self.config / "keepers/fm-calendar.toml"
         calendar.write_text("# human edit")
+        key = self.root / ".masc/secrets/lane-webhooks/radio-station/page-fm-calendar/signing"
+        key.unlink()
         self.assertNotEqual(self.install(check=False).returncode, 0)
+        self.assertFalse(key.exists())
         self.assertEqual(calendar.read_text(), "# human edit")
+
+    def test_unreadable_handoff_rolls_back_and_preserves_ticket(self):
+        self.launch()
+        start = self.operate("station_grid")["editions"][2]["start"]
+        task, = self.call("fm-calendar", "station_assignment", {"start": start})["assignments"]
+        args = form(task)
+        limit = self.manifest["resources"]["max_reply_bytes"]
+        # A legal request can still create an unreadable result. MCP sends
+        # structuredContent and a second, JSON-escaped text representation.
+        args["commission"] = "x" * (limit // 2)
+        rejected = self.call("fm-calendar", task["tool"], args)
+        self.assertEqual(rejected["code"], "reply_too_large")
+        log = self.operate("station_log", start=start)
+        self.assertEqual(log["draft"], {})
+        self.assertEqual(log["history"], [])
+        self.assertNotIn("fm-grid", {p["keeper"] for p in log["pages"]})
+        self.assertEqual(self.call("fm-calendar", "station_assignment", {"start": start})["assignments"], [task])
+        args["commission"] = "x" * (limit // 3)
+        self.assertEqual(self.call("fm-calendar", task["tool"], args)["recorded"], "schedule")
+        grid, = self.call("fm-grid", "station_assignment", {"start": start})["assignments"]
+        contribution = form(grid)
+        contribution["reason"] = "y" * (limit // 4)
+        self.assertEqual(self.call("fm-grid", grid["tool"], contribution)["code"], "reply_too_large")
+        self.assertEqual(self.call("fm-grid", grid["tool"], form(grid))["recorded"], "grid")
+        # A return note and a reminder also have to be readable after acceptance.
+        recall = {"start": start, "revision": 2, "step": "grid", "reason": "z" * (limit // 3)}
+        self.assertEqual(self.call("fm-chief", "station_return", recall)["code"], "reply_too_large")
+        remind = {"start": start, "revision": 2, "request_id": "too-big", "reason": "z" * (limit // 2)}
+        self.assertEqual(self.call("fm-chief", "station_remind", remind)["code"], "reply_too_large")
+        self.assertEqual(self.operate("station_log", start=start)["edition"]["waiting_for"], "fm-editor")
+
+    def test_each_log_page_fits_both_ports_after_repeated_returns(self):
+        # This deliberately selects a smaller resource envelope than the installation.
+        self.manifest["resources"]["max_reply_bytes"] = 32768
+        self.launch()
+        start = self.operate("station_grid")["editions"][2]["start"]
+        commission = '쉼표, "따옴표"\\줄바꿈\n' * 120
+        for i in range(6):
+            task, = self.call("fm-calendar", "station_assignment", {"start": start})["assignments"]
+            args = form(task)
+            args["commission"] = commission + str(i)
+            result = self.call("fm-calendar", task["tool"], args)
+            returned = self.call("fm-chief", "station_return", {
+                "start": start, "revision": result["edition"]["revision"], "step": "schedule", "reason": str(i)})
+            self.assertEqual(returned["waiting_for"], "fm-calendar")
+        for actor in (None, "fm-chief"):
+            def read(**kwargs):
+                if actor is None:
+                    return self.operate("station_log", start=start, **kwargs)
+                return self.call(actor, "station_log", {"start": start, **kwargs})
+            page = read()
+            self.assertIn("next_cursor", page)
+            self.assertEqual(page["edition"]["revision"], 12)
+            self.assertIn("coverage", page)
+            self.assertEqual(page["draft"], {})
+            history, notices = page["history"], page["pages"]
+            while "next_cursor" in page:
+                cursor = page["next_cursor"]
+                page = read(cursor=cursor)
+                self.assertNotEqual(page.get("next_cursor"), cursor)
+                history.extend(page["history"])
+                notices.extend(page["pages"])
+            self.assertEqual([h["action"] for h in history], ["schedule", "return"] * 6)
+            self.assertEqual([h["body"]["commission"] for h in history[::2]],
+                             [commission + str(i) for i in range(6)])
+            self.assertEqual(len({p["delivery"] for p in notices}), len(notices))
+            self.assertTrue(any(p["keeper"] == "fm-grid" for p in notices))
+        for cursor in (None, {"history": -1, "pages": 0}, {"history": True, "pages": 0}, {}):
+            result = self.call("fm-grid", "station_log", {"start": start, "cursor": cursor})
+            self.assertEqual(result["code"], "invalid_request")
 
     def test_private_monitor_and_complete_mediated_roles(self):
         self.launch()
-        exports = {x["name"] for x in self.rpc("tools/list")["tools"]}
-        self.assertTrue(set(self.manifest["world"]["tools"]["export"]) <= exports)
+        tools = {x["name"]: x["inputSchema"] for x in self.rpc("tools/list")["tools"]}
+        self.assertEqual(set(self.manifest["world"]["tools"]["export"]),
+                         tools.keys() - {"lane_call", "lane_observe", "lane_operator"})
         self.assertTrue(self.rpc("tools/call", name="station_desk")["isError"])
         self.assertEqual(self.call("outsider", "station_desk")["code"], "forbidden")
         self.assertNotIn("listener_url", self.call("fm-chief", "station_listen"))
@@ -200,16 +335,20 @@ Path(sys.argv[-1]).write_bytes(source.read_bytes()[:1] * {FRAME_BYTES * RATE})
         self.assertEqual(self.call("fm-calendar", "station_remind", reminder)["code"], "self_reminder")
         for step in Step:
             actor = edition["waiting_for"]
-            queue = self.call(actor, "station_desk")["assignments"]
+            queue = self.call(actor, "station_assignment", {"start": start})["assignments"]
             task = next(x for x in queue if x["start"] == start)
             self.assertEqual(task["step"], step)
-            args = submission(task)
-            forged = {"tool": "station_submit", "arguments": args}
+            args = form(task)
+            schema = tools[task["tool"]]
+            self.assertFalse(schema["additionalProperties"])
+            self.assertEqual(set(schema["required"]), {"start", "ticket", *task["content_fields"]})
+            self.assertEqual(set(args), set(schema["required"]))
+            forged = {"tool": task["tool"], "arguments": args}
             self.assertEqual(self.rpc("tools/call", name="lane_operator",
                                       arguments=forged)["structuredContent"]["status"], "failed_before_effect")
             self.assertEqual(self.call("fm-chief" if actor != "fm-chief" else "fm-grid",
-                                       "station_submit", args)["code"], "not_assigned")
-            edition = self.call(actor, "station_submit", args)["edition"]
+                                       task["tool"], args)["code"], "not_assigned")
+            edition = self.call(actor, task["tool"], args)["edition"]
         deadline = time.monotonic() + 30
         while True:
             log = self.operate("station_log", start=start)

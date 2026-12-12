@@ -11,7 +11,12 @@ mode = "persistent"
 
 [world.tools]
 invocation = "host_context"
-export = ["station_status", "station_grid", "station_desk", "station_submit", "station_return", "station_remind", "station_log"]
+export = [
+  "station_status", "station_grid", "station_desk", "station_assignment", "station_log",
+  "station_schedule", "station_assign_dj", "station_topic", "station_book", "station_script",
+  "station_open", "station_position", "station_challenge", "station_reply", "station_close",
+  "station_approve", "station_return", "station_remind",
+]
 
 [world.skills]
 directory = "skills"

@@ -9,6 +9,8 @@ let rate
 let playing
 let context
 let gain
+let online = false
+const lostConnection = '연결을 확인해 주세요. 서버가 다시 시작됐다면 새 청취 주소가 필요합니다.'
 
 async function read(path, signal) {
   const response = await fetch(path, { headers, signal, cache: 'no-store' })
@@ -18,6 +20,8 @@ async function read(path, signal) {
 
 function display(state) {
   const { edition, next, second, elapsed, duration, source } = state
+  if (!online) set('problem', '')
+  online = true
   rate = state.rate
   document.body.dataset.feed = source
   set('name', state.name)
@@ -49,8 +53,9 @@ async function refresh() {
     if (state.rate) display(state)
   } catch {
     set('connection', '연결 끊김')
-    set('problem', '연결을 확인해 주세요. 서버가 다시 시작됐다면 새 청취 주소가 필요합니다.')
-    button.disabled = true
+    online = false
+    set('problem', lostConnection)
+    button.disabled = !playing
   } finally {
     setTimeout(refresh, 1000)
   }
@@ -59,6 +64,7 @@ async function refresh() {
 function stop() {
   playing?.abort()
   playing = null
+  button.disabled = !online
   context?.close()
   context = gain = null
   document.body.classList.remove('playing')
@@ -78,6 +84,14 @@ async function listen() {
     gain.gain.value = element('level').valueAsNumber / 100
     await context.resume()
     if (playing !== session) return
+    // A paused audio clock cannot consume a live feed. Rejoin at the live edge
+    // on the next user gesture instead of accumulating scheduled buffers.
+    context.onstatechange = () => {
+      if (playing === session && context.state !== 'running') {
+        stop()
+        set('problem', '기기가 재생을 멈췄습니다. 실시간 듣기를 누르면 지금 방송에 다시 연결됩니다.')
+      }
+    }
     const response = await read('/stream', session.signal)
     const reader = response.body.getReader()
     const block = new Uint8Array(rate * 4)
@@ -100,6 +114,10 @@ async function listen() {
         for (let ch = 0; ch < 2; ch++) {
           const samples = audio.getChannelData(ch)
           for (let i = 0; i < rate; i++) samples[i] = view.getInt16(4 * i + ch * 2, true) / 32768
+        }
+        if (context.state !== 'running') {
+          stop()
+          return
         }
         const cue = context.createBufferSource()
         cue.buffer = audio

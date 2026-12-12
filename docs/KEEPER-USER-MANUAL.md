@@ -589,6 +589,31 @@ Three facts about it keep diagnoses honest:
   `/home/keeper/repos/<repo>` or mounts host checkouts into the sandbox;
   the playground is the whole writable surface.
 
+### Share a host folder with several Keepers
+
+Choose an existing local folder on the MASC server, for example a dedicated
+subfolder of Dropbox, Google Drive or iCloud Drive. Run these commands as
+the server user in the workspace, or pass `--base-path PATH` to each command.
+Use the folder's actual location on this host.
+
+```sh
+masc storage set studio "/path/to/synced/Studio" --write composer --read reviewer
+masc storage list
+```
+
+`--read` lets a Keeper list and receive files. `--write` also lets it add
+files. Repeat either flag for more Keepers. Start each Keeper at least once
+before granting access. MASC binds its name to its stored ID, so a newly
+created Keeper with the same name needs a fresh grant.
+
+Each `set` replaces the path and **all** grants for that name. Run
+`masc storage remove studio` to revoke the registration. Both operations take
+effect on the next request. They leave the folder and its contents in place.
+The host keeps the declaration in `<base-path>/.masc/storage/studio.toml`,
+outside the configuration directory mounted in Docker. The folder must be
+owned by the server user, closed to group and other writes, and separate
+from the workspace's `.masc` tree. Register only content you intend to share.
+
 ### Exchange files with the host
 
 Run `masc keeper-files scout` on the server host to create or locate Scout’s private exchange directory in the selected workspace. Add `--base-path PATH` to select a different workspace. The host service account owns this directory. You can open it in Finder or a file manager.

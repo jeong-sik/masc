@@ -3517,6 +3517,7 @@ let cmd =
     info
     [ Masc_cli_init.init_cmd ~base_path
     ; keeper_files_cmd
+    ; Masc_cli_storage.cmd ~base_path
     ; inspect_file_cmd
     ; inspect_checkpoint_cmd
     ; Masc_cli_init.skills_refresh_cmd ~base_path

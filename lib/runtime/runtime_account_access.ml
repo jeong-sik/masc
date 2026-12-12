@@ -68,10 +68,13 @@ let prompt_route_fingerprint (type c) (sealed : c sealed) =
             ] @ aws )
         | Codex -> "codex", "OPENAI_BASE_URL" :: aws
       in
+      let reserved = Account.names_asked_by_the_home account in
       let values =
         List.filter_map
           (fun name ->
-            Option.map (fun value -> name, text value) (Account.environment_value account name))
+            if List.mem name reserved
+            then None
+            else Option.map (fun value -> name, text value) (Account.environment_value account name))
           names
       in
       `List [ text client; text source; text (Account.home account); `Assoc values ]

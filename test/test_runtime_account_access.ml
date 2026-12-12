@@ -72,6 +72,47 @@ let check_prompt_route (type c) (client : c Account.client) ~home ~directory ~en
     (String.equal (fingerprint explicit) (fingerprint (capture (Some home))))
 ;;
 
+let check_header_overlap home =
+  let profile = "AWS_PROFILE" in
+  let region = "AWS_REGION" in
+  let inherited = List.map (fun name -> name, Sys.getenv_opt name) [ profile; region ] in
+  let config = Filename.concat home "config.toml" in
+  Fun.protect
+    ~finally:(fun () ->
+      List.iter
+        (function name, None -> Unix.unsetenv name | name, Some v -> Unix.putenv name v)
+        inherited;
+      Sys.remove config)
+  @@ fun () ->
+  Out_channel.with_open_bin config (fun channel ->
+    Out_channel.output_string channel
+      {|[model_providers.fixture]
+env_key = "AWS_REGION"
+env_http_headers = { "X-Fixture" = "AWS_PROFILE" }
+|});
+  let capture a b =
+    Unix.putenv profile a;
+    Unix.putenv region b;
+    match Account.capture ~client:Account.Codex ~declaration:(Some home) with
+    | Error detail -> Alcotest.failf "account capture failed: %s" detail
+    | Ok captured ->
+      List.iter
+        (fun (name, expected) ->
+          Alcotest.(check bool) "the synthetic override was captured" true
+            (Option.equal String.equal (Some expected) (Account.environment_value captured name)))
+        [ profile, a; region, b ];
+      Access.seal captured
+  in
+  let original = capture "header-one" "key-one" in
+  List.iter
+    (fun changed ->
+      Alcotest.(check bool) "dispatch still detects the rotation" false (Access.same original changed);
+      Alcotest.(check bool) "home-selected keys and headers are excluded" true
+        (String.equal (Access.prompt_route_fingerprint original)
+           (Access.prompt_route_fingerprint changed)))
+    [ capture "header-two" "key-one"; capture "header-one" "key-two" ]
+;;
+
 let test_published_once () =
   Eio_main.run (fun _env ->
     let root = Filename.temp_dir "runtime-account-access-" "" in
@@ -86,6 +127,7 @@ let test_published_once () =
           ~endpoint:"ANTHROPIC_BASE_URL" ~key:"ANTHROPIC_API_KEY";
         check_prompt_route Account.Codex ~home ~directory:"CODEX_HOME"
           ~endpoint:"OPENAI_BASE_URL" ~key:"OPENAI_API_KEY";
+        check_header_overlap home;
         let host_base =
           match
             Authz_boot_mode_read.tool

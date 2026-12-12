@@ -57,7 +57,8 @@ val home : 'client sealed -> string
 val prompt_route_fingerprint : 'client sealed -> string
 (** A SHA-256 fingerprint for reusing a refusal about prompt size. It
     covers the selected home and its source, and a fixed set of projected
-    endpoint and model selectors. It never reads credentials or the live
+    endpoint and model selectors. Home-declared key and header names are
+    excluded even if they match a selector. It never reads credentials or the live
     process environment. It cannot authorize a dispatch or establish
     account equality for reload. *)
 

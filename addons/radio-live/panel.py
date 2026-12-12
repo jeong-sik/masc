@@ -18,6 +18,7 @@ class Panel:
         self.voices = voices
         self.offer = None
         self.job = None
+        self.provider = None
         self.retiring = set()
         self.storage = journal.db
         self.storage.execute("""CREATE TABLE IF NOT EXISTS appearances(
@@ -115,7 +116,9 @@ class Panel:
             return self.offer is offer and self.active(offer)
         if not permitted():
             return None
-        return await self.voices.produce(offer["guest"], offer["words"], panel=True, live=permitted)
+        recording = await self.voices.produce(offer["guest"], offer["words"], panel=True, live=permitted)
+        self.provider = self.voices.provider
+        return recording
 
     def take(self, on, lead):
         try:
@@ -139,11 +142,13 @@ class Panel:
             if on and on["until"] - self.stage.clock() > lead:
                 return None
             self.job = asyncio.create_task(self.synthesize(offer))
-        if not self.job.done() or on:
+        if not self.job.done():
             return None
         audio = self.job.result()
         if audio is None or not self.active(offer):
             raise ValueError("Panel consent changed during synthesis")
+        if on:
+            return None
         key = offer["ticket"]
         audio.save(self.j.audio, key)
         try:

@@ -216,8 +216,18 @@ class Studio:
 
     async def synthesize(self, call, reply):
         def authorized():
-            return (self.pending is call and self.answer is reply and reply["mode"] == self.j.mode
-                    and self.clock() >= self.latest and self.stage.matches(call, reply))
+            if self.pending is not call or self.answer is not reply:
+                return False
+            offer = self.panel.offer
+            if offer is not None and not self.panel.active(offer):
+                return False
+            current = self.on
+            if current and current.get("appearance"):
+                agreement = current_panel(self.stage.folder, self.plan, self.clock())
+                if not agreement or agreement["ticket"] != current["ticket"]:
+                    return False
+            return (reply["mode"] == self.j.mode and self.clock() >= self.latest
+                    and self.stage.matches(call, reply) and self.pending is call and self.answer is reply)
 
         if not authorized():
             return None
@@ -239,8 +249,11 @@ class Studio:
                 return
             if guest:
                 self.on = guest
-                LOG.info("panel live %s %s", guest["speaker"], self.voices.provider)
-            return
+                LOG.info("panel live %s %s", guest["speaker"], self.panel.provider)
+            elif not self.panel.job or not self.panel.job.done():
+                return
+            # Once the guest's live render is ready, the DJ can synthesize the
+            # answer during the last seconds of the record. Neither can air early.
         if self.answer is None:
             reply = self.stage.receive()
             if reply is None:
@@ -252,7 +265,7 @@ class Studio:
             if self.on and self.on["until"] - now > VOICE_LEAD:
                 return
             self.render = asyncio.create_task(self.synthesize(self.pending, self.answer))
-        if not self.render.done() or self.on:
+        if not self.render.done() or self.on or self.panel.offer is not None:
             return
         recording = None if self.render.cancelled() else self.render.result()
         if recording is None:

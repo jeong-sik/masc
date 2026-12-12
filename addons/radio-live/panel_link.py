@@ -1,8 +1,15 @@
 """The station sees only this show's agreed words and returns playout receipts."""
 
+from time import monotonic_ns
+
 from exchange import assignment, handle, packet, publish, roster, token
 from microphone import spoken
 from radio_plan import SLOT, exact, identity, slot
+
+# A lost veto and a failed grant unlink must not authorize a full 15-minute
+# answer window. Two renewal opportunities fit inside a panel-only lease.
+PANEL_REFRESH = 2
+PANEL_LEASE = 3 * PANEL_REFRESH
 
 
 def placed_path(folder, key):
@@ -26,14 +33,51 @@ def placed(folder, item, now):
 
 
 def appearance_id(agreement):
-    return identity("peer-answer-v1", {k: v for k, v in agreement.items() if k != "ticket"})
+    return identity("peer-answer-v1", {k: v for k, v in agreement.items() if k not in ("ticket", "lease")})
+
+
+def leased(agreement, now):
+    # A single atomic exchange packet binds freshness to this exact decision.
+    # Keep the immutable answer intact for equality checks during synthesis.
+    return dict(agreement, lease={"ticket": agreement["ticket"], "issued": int(now), "mono": monotonic_ns()})
+
+
+def lease_end(lease, agreement, now):
+    if not isinstance(lease, dict) or set(lease) != {"ticket", "issued", "mono"}:
+        return None
+    issued, stamp = lease["issued"], lease["mono"]
+    if (lease["ticket"] != agreement["ticket"] or type(issued) is not int or type(stamp) is not int
+            or not agreement["accepted"] <= issued <= now < issued + PANEL_LEASE):
+        return None
+    # The desk, provider threads and listener run on the same machine. Wall
+    # clock rollback must not extend a stale file's authority.
+    ticks = monotonic_ns() - stamp
+    if not 0 <= ticks < PANEL_LEASE * 1_000_000_000:
+        return None
+    return min(issued + PANEL_LEASE, now + PANEL_LEASE - ticks / 1_000_000_000)
+
+
+def needs_renewal(packet_data, agreement, now):
+    if not isinstance(packet_data, dict):
+        return True
+    lease = packet_data.get("lease")
+    if packet_data != dict(agreement, lease=lease):
+        return True
+    end = lease_end(lease, agreement, now)
+    return end is None or end - now <= PANEL_LEASE - PANEL_REFRESH
 
 
 def current_panel(folder, plan, now):
+    grant = panel_grant(folder, plan, now)
+    return grant[0] if grant else None
+
+
+def panel_grant(folder, plan, now):
     start = slot(now)
     data = packet(panel_path(folder, start))
-    if data is None:
+    if not isinstance(data, dict) or "lease" not in data:
         return None
+    lease = data.pop("lease")
     exact(data, ("ticket", "ask", "source", "start", "host", "guest", "invitation", "question",
                  "words", "consent", "terms", "accepted", "deadline", "format"))
     host = assignment(roster(folder, plan), start)
@@ -58,4 +102,7 @@ def current_panel(folder, plan, now):
             or introduction["ticket"] != data["source"] or not start <= introduction["at"] <= data["accepted"] + 1
             or data["question"] not in introduction["words"]):
         return None
-    return data
+    expires = lease_end(lease, data, now)
+    if expires is None or expires <= now:
+        return None
+    return data, min(expires, data["deadline"])

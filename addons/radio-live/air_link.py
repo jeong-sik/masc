@@ -9,7 +9,7 @@ import stat
 from typing import NamedTuple
 
 from exchange import assignment, current_call, packet, publish, roster, token
-from panel_link import current_panel
+from panel_link import panel_grant
 from radio_plan import SLOT, identity, slot
 
 LEASE = 10
@@ -135,9 +135,14 @@ class Link:
                     or item["id"] != identity("air", self.mode, token(item["ticket"]),
                                                "interval" if item.get("interval") == "music" else item["kind"])):
                 return None
+            valid = min(doc["updated"] + LEASE, item["until"], item["start"] + SLOT)
             if item.get("appearance"):
-                agreement = current_panel(self.folder, self.plan, now)
-                if (self.mode != "live" or not agreement or item["kind"] != "voice" or interval
+                grant = panel_grant(self.folder, self.plan, now)
+                if not grant:
+                    return None
+                agreement, expires = grant
+                valid = min(valid, expires)
+                if (self.mode != "live" or item["kind"] != "voice" or interval
                         or item["ticket"] != agreement["ticket"] or item["speaker"] != agreement["guest"]
                         or item["words"] != agreement["words"] or item["until"] > agreement["deadline"]):
                     return None
@@ -145,7 +150,6 @@ class Link:
                 return None
             if item["kind"] == "song" and item["song"] not in self.library.songs:
                 return None
-            valid = min(doc["updated"] + LEASE, item["until"], item["start"] + SLOT)
             if interval:
                 gap = self.gap(now)
                 if not gap or item.get("generation") != gap.generation:

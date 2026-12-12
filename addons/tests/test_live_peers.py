@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import closing
+from pathlib import Path
 import runpy
 import tomllib
 import unittest
@@ -13,11 +14,12 @@ from addons.tests.test_live_selection import Harness, HOST, START
 from exchange import packet, publish
 from journal import Journal
 from handover import request, resume
-from panel_link import current_panel, panel_path, result_path
+from panel_link import PANEL_LEASE, PANEL_REFRESH, appearance_id, current_panel, panel_path, result_path
 from radio_plan import SLOT
 from stage import Stage
 from studio import Studio
 from voice_output import Recording
+from worker import refresh_panels
 
 GUEST = "guest"
 QUESTION = "동네 극장 지원에 세금을 쓰면 어떨까요?"
@@ -99,6 +101,7 @@ class PeerTests(Harness, unittest.IsolatedAsyncioTestCase):
         ask = await self.invite_panel()
         key = self.answer(ask)
         self.advance(self.studio.on["until"] - self.now - 70)
+        self.sync()
         self.studio.tick()
         mic = self.call(HOST, "live_radio_desk")["microphone"]
         self.assertNotIn("panel_offer", mic)
@@ -107,6 +110,7 @@ class PeerTests(Harness, unittest.IsolatedAsyncioTestCase):
                      story="전 어제 봤어요. 역시 동네에서 마지막 회차가 최고예요. {song} 들어볼까요?")
         self.call(HOST, "live_radio_speak", **reply)
         self.advance(55)
+        self.sync()
         self.studio.tick()
         await asyncio.sleep(0)
         return ask, key
@@ -114,6 +118,7 @@ class PeerTests(Harness, unittest.IsolatedAsyncioTestCase):
     async def guest_live(self):
         ask, key = await self.prepare_panel()
         self.advance(15)
+        self.sync()
         self.studio.tick()
         public = self.studio.link.public(self.now)
         self.assertEqual((public["host"], public["words"], public["panel"]), (GUEST, WORDS, True))
@@ -140,6 +145,24 @@ class PeerTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("words", self.call(None, "keeper_peer_status", id=ask))
         self.call(GUEST, "keeper_peer_withdraw", id=ask, denied=True)
 
+    async def test_host_ready_before_short_guest_and_no_dead_air_or_spurious_ident(self):
+        await self.prepare_panel()
+        self.studio.tick()
+        await asyncio.sleep(0)
+        self.assertTrue(self.studio.render.done())
+        self.assertEqual(self.studio.link.public(self.now)["kind"], "song")
+        self.advance(15)
+        self.sync()
+        self.studio.tick()
+        guest = self.studio.link.public(self.now)
+        self.assertEqual(guest["host"], GUEST)
+        self.advance(3)
+        self.sync()
+        self.studio.tick()
+        host = self.studio.link.public(self.now)
+        self.assertEqual(host["host"], HOST)
+        self.assertEqual(host["started"], guest["until"])
+
     async def test_answer_belongs_to_the_invitee_only_and_does_not_imply_delivery(self):
         ask = await self.invite_panel()
         for actor in (HOST, "fm-chief", None):
@@ -154,6 +177,26 @@ class PeerTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(current_panel(self.share, self.office.plan, self.now))
         self.call(GUEST, "keeper_peer_answer", id=ask, decision="accept", words=WORDS, consent=True, denied=True)
         self.assertIsNone(self.worker.peers.candidate(START, self.now + 2400))
+
+    async def test_single_followup_for_unopened_wake_and_none_after_read(self):
+        ask = self.submit()
+        self.studio.tick()
+        await asyncio.sleep(0)
+        self.studio.tick()
+        self.advance(3)
+        self.studio.tick()
+        first, = self.sync()
+        with self.office.db:
+            self.office.db.execute("UPDATE notifications SET tried=?,receipt='retained' WHERE id=?",
+                                   (self.now, first["id"]))
+        self.assertEqual(self.sync(), [])
+        self.advance(61)
+        reminder, = list(self.worker.peers.pages(self.now))
+        self.assertEqual((reminder["kind"], reminder["ticket"]), ("peer_reminder", ask))
+        self.call(GUEST, "keeper_peer_inbox")
+        self.assertEqual(self.call(HOST, "keeper_peer_status", id=ask)["opened"], self.now)
+        self.advance(61)
+        self.assertEqual(list(self.worker.peers.pages(self.now)), [])
 
     async def test_explicit_attach_and_rollback_on_invalid_question(self):
         for guest, question in ((HOST, QUESTION), (GUEST, "다른 질문?")):
@@ -181,6 +224,78 @@ class PeerTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.call(HOST, "keeper_peer_status", id=ask)["state"], "withdrawn")
         if self.stage.call:
             self.assertNotIn("panel_reply", self.stage.call["context"])
+
+    async def test_withdrawn_panel_cannot_start_after_both_filesystem_operations_fail(self):
+        ask, key = await self.prepare_panel()
+        with patch("peer.publish", side_effect=OSError("full")), patch.object(Path, "unlink", side_effect=OSError()):
+            result = self.call(GUEST, "keeper_peer_withdraw", id=ask)
+        self.assertTrue(result["veto_pending"])
+        # No desk ticks between withdrawal and the end of the current song.
+        self.advance(15)
+        self.studio.tick()
+        self.assertNotEqual(self.studio.on and self.studio.on["ticket"], key)
+        self.assertFalse(self.studio.link.public(self.now).get("panel"))
+        self.assertFalse(self.live.archive(START)["panels"])
+        self.worker = Worker(self.office, clock=lambda: self.now, peers=self.config)
+        self.sync()
+        self.assertEqual(self.call(GUEST, "keeper_peer_status", id=ask)["state"], "withdrawn")
+        self.assertIsNone(current_panel(self.share, self.office.plan, self.now))
+
+    async def test_lease_refresh_keeps_the_same_provider_offer_until_desk_stops(self):
+        self.enterContext(patch("panel_link.monotonic_ns", side_effect=lambda: int(self.elapsed * 1e9)))
+        callbacks = []
+        real = self.produce
+
+        async def capture(name, words, *, panel=False, live=None):
+            if panel:
+                callbacks.append(live)
+            return await real(name, words, panel=panel, live=live)
+
+        with patch.object(self, "produce", capture):
+            ask, key = await self.prepare_panel()
+        permitted, = callbacks
+        path = panel_path(self.share, START)
+        first = packet(path)
+        with patch("peer.publish", wraps=publish) as writes:
+            self.sync()
+            writes.assert_not_called()
+        self.advance(PANEL_REFRESH)
+        heartbeat = asyncio.create_task(refresh_panels(self.worker))
+        try:
+            await asyncio.sleep(0)
+            self.assertTrue(await asyncio.to_thread(permitted))
+            self.assertEqual(appearance_id(packet(path)), key)
+            self.assertNotEqual(packet(path)["lease"], first["lease"])
+        finally:
+            heartbeat.cancel()
+            await asyncio.gather(heartbeat, return_exceptions=True)
+        self.advance(PANEL_LEASE)
+        self.assertFalse(await asyncio.to_thread(permitted))
+        self.worker = Worker(self.office, clock=lambda: self.now, peers=self.config)
+        self.sync()
+        self.assertTrue(await asyncio.to_thread(permitted))
+        self.assertEqual(self.call(HOST, "keeper_peer_status", id=ask)["agreement"], key)
+
+    async def test_panel_expiry_limits_playback_even_when_wall_clock_is_frozen(self):
+        self.enterContext(patch("panel_link.monotonic_ns", side_effect=lambda: int(self.elapsed * 1e9)))
+        real = self.produce
+
+        async def long_panel(name, words, *, panel=False, live=None):
+            if panel:
+                return Recording(b"x" * (16000 * PANEL_LEASE), 2 * PANEL_LEASE)
+            return await real(name, words, panel=panel, live=live)
+
+        with patch.object(self, "produce", long_panel):
+            ask, key = await self.guest_live()
+        item = self.studio.link.public(self.now)
+        self.assertEqual(item["valid_until"], self.now + PANEL_LEASE)
+        with patch("peer.publish", side_effect=OSError("full")), patch.object(Path, "unlink", side_effect=OSError()):
+            self.call(HOST, "keeper_peer_withdraw", id=ask)
+        self.elapsed += PANEL_LEASE
+        self.assertIsNone(self.studio.link.read(self.now))
+        self.assertIsNone(self.studio.link.speech(item["id"], self.now))
+        self.studio.tick()
+        self.assertNotEqual(self.studio.on and self.studio.on["ticket"], key)
 
     async def test_late_or_different_turn_and_restart_cannot_reuse_agreement(self):
         ask = await self.invite_panel()
@@ -231,6 +346,7 @@ class PeerTests(Harness, unittest.IsolatedAsyncioTestCase):
         with patch.object(self, "produce", failed):
             ask, key = await self.prepare_panel()
             self.advance(15)
+            self.sync()
             self.studio.tick()
         self.sync()
         self.assertEqual(self.call(HOST, "keeper_peer_status", id=ask)["state"], "interrupted")

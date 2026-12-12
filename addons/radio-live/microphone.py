@@ -227,7 +227,7 @@ class Microphone:
         rows = db.execute("""SELECT * FROM notifications WHERE receipt IS NULL AND (tried IS NULL OR tried<=?)
                              ORDER BY issued DESC""", (now - 12,))
         for row in rows:
-            if row["kind"] == "peer" or row["kind"].startswith("agreement_"):
+            if row["kind"] in ("peer", "peer_reminder") or row["kind"].startswith("agreement_"):
                 continue
             if row["kind"] == "microphone":
                 if not call or call["ticket"] != row["ticket"] or self.answered(row["ticket"]):

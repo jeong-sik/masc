@@ -83,6 +83,28 @@
   font-size: var(--fs-13);
 }
 
+.kp-config-label label {
+  cursor: pointer;
+}
+
+.kp-config-sections [aria-invalid="true"] {
+  border-color: var(--err-fg);
+}
+
+.kp-config-problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  overflow-wrap: anywhere;
+}
+
+.kp-config-problem .btn-ghost {
+  white-space: normal;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
 .kp-config-label code,
 .kp-config-source {
   color: var(--fg-3);
@@ -105,7 +127,7 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .kp-config-tabs .kp-tab {
+  .kp-config-card :is(.kp-input, .kp-tab, .kp-config-list label, .btn-primary, .btn-ghost, .kp-rtpick-row) {
     min-height: var(--mobile-touch-target-min, 44px);
   }
 }

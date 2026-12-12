@@ -11,13 +11,15 @@
  * `runtime_target` field uses stands in; it says when the read failed.
  */
 
+import { useRovingButtons } from '../../components/primitives/use-manual-tabs'
 import { html } from '../../lib/html'
-import { isDismissEscape } from '../../lib/keyboard'
+import { focusNavigationControl, isDismissEscape, isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { useId, useMemo, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import {
   NO_RUNTIME_ASSIGNMENT_LABEL,
   RUNTIME_REFRESH_FAILED_NOTICE,
   RuntimeTargetSelect,
+  type RuntimeControlLabel,
 } from '../runtime/runtime-target-select'
 import { runtimeTargetOffer } from '../runtime/runtime-target-offer'
 import { choiceRow, currentValue } from './keeper-runtime-picker-rows'
@@ -25,7 +27,7 @@ import { useRuntimeResolved } from './keeper-runtime-resolved'
 import './keeper-runtime-picker.css'
 
 export interface KeeperRuntimePickerProps {
-  /** The field's full key; names the control for assistive tech and tests. */
+  readonly control?: RuntimeControlLabel
   readonly fullKey: string
   readonly choices: readonly string[]
   /** The picked value: the draft when there is one, else the saved value. */
@@ -41,6 +43,7 @@ export function KeeperRuntimePicker(props: KeeperRuntimePickerProps) {
   const [query, setQuery] = useState('')
   const toggleRef = useRef<HTMLButtonElement>(null)
   const panelId = useId()
+  const searchRef = useRef<HTMLInputElement>(null)
 
   const resolved = resolvedObs.kind === 'value' ? resolvedObs.data : null
   const view = useMemo(
@@ -51,11 +54,15 @@ export function KeeperRuntimePicker(props: KeeperRuntimePickerProps) {
     [props.choices, resolved, props.value, props.saved, query],
   )
 
+  const first = view?.lanes[0]?.id ?? view?.runtimes[0]?.id ?? ''
+  const button = useRovingButtons(first, searchRef)
+
   if (view === null) {
     return html`
       <${RuntimeTargetSelect}
         className="kp-input"
         label=${props.fullKey}
+        control=${props.control}
         values=${props.choices}
         value=${props.value}
         emptyLabel=${NO_RUNTIME_ASSIGNMENT_LABEL}
@@ -78,27 +85,52 @@ export function KeeperRuntimePicker(props: KeeperRuntimePickerProps) {
     if (id !== props.value) props.onPick(id)
     close()
   }
-  const onPanelKeyDown = (event: KeyboardEvent) => {
-    if (!isDismissEscape(event)) return
-    event.preventDefault()
-    close()
+  const onPanelKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!isUnmodifiedKeyDown(event)) return
+    if (isDismissEscape(event)) {
+      event.preventDefault()
+      close()
+      return
+    }
+    const selector = 'button[data-choice]'
+    if (event.target === searchRef.current) {
+      // Keep Home, End and text selection in the search input.
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+      const choices = event.currentTarget.querySelectorAll<HTMLButtonElement>(selector)
+      if (!choices.length) return
+      event.preventDefault()
+      choices[event.key === 'ArrowDown' ? 0 : choices.length - 1]?.focus()
+    } else if (event.key === 'ArrowUp' && event.target === event.currentTarget.querySelector(selector)) {
+      event.preventDefault()
+      searchRef.current?.focus()
+    } else {
+      focusNavigationControl(event, selector, 'vertical')
+    }
   }
   const nothingVerified = view.lanes.length === 0 && view.runtimes.length === 0
   const refreshFailed = resolvedObs.kind === 'value' && resolvedObs.refreshError !== undefined
 
   return html`
-    <div className="kp-rtpick" role="group" aria-label=${props.fullKey}>
+    <div
+      className="kp-rtpick"
+      role="group"
+      aria-label=${props.control ? undefined : props.fullKey}
+      aria-labelledby=${props.control?.['aria-labelledby']}
+    >
       <div className="kp-rtpick-current">
-        ${currentValue(view.current, view.saved, props.value !== props.saved)}
+        ${currentValue(view.current, view.saved, props.value !== props.saved, `${panelId}-current`)}
         <button
           ref=${toggleRef}
+          id=${props.control?.id}
+          aria-labelledby=${props.control ? `${props.control['aria-labelledby']} ${panelId}-action` : undefined}
+          aria-describedby=${[`${panelId}-current`, props.control?.['aria-describedby']].filter(Boolean).join(' ')}
           type="button"
           className="btn-ghost"
           aria-expanded=${open}
-          aria-controls=${panelId}
+          aria-controls=${open ? panelId : undefined}
           onClick=${() => (open ? close() : setOpen(true))}
         >
-          바꾸기
+          <span id=${`${panelId}-action`}>바꾸기</span>
         </button>
       </div>
       ${refreshFailed && html`<p className="kp-rtpick-sub" role="status">${RUNTIME_REFRESH_FAILED_NOTICE}</p>`}
@@ -106,7 +138,9 @@ export function KeeperRuntimePicker(props: KeeperRuntimePickerProps) {
       ${open && html`
         <div id=${panelId} className="kp-rtpick-panel" onKeyDown=${onPanelKeyDown}>
           <input
+            ref=${searchRef}
             type="search"
+            aria-describedby=${`${panelId}-hint`}
             className="kp-input"
             placeholder="이름으로 찾기"
             aria-label="런타임 찾기"
@@ -114,23 +148,26 @@ export function KeeperRuntimePicker(props: KeeperRuntimePickerProps) {
             value=${query}
             onInput=${(e: SyntheticEvent) => setQuery((e.currentTarget as HTMLInputElement).value)}
           />
-          <div className="kp-rtpick-scroll">
+          <div className="kp-rtpick-sub" id=${`${panelId}-hint`}>
+            ↑↓ 이동 · Enter 선택 · Esc 닫기
+          </div>
+          <div role="status" className=${nothingVerified ? 'kp-rtpick-sub' : 'sr-only'}>
+            ${nothingVerified
+              ? query.trim() === '' ? '응답이 확인된 레인·런타임이 없어요.' : '찾는 이름 중 응답이 확인된 것이 없어요.'
+              : `레인 ${view.lanes.length}개 · 런타임 ${view.runtimes.length}개`}
+          </div>
+          <div className="kp-rtpick-scroll" role="toolbar" aria-orientation="vertical" aria-label="런타임 검색 결과">
             ${view.lanes.length > 0 && html`
               <section aria-label="레인">
                 <h4 className="kp-rtpick-head">레인</h4>
-                <ul className="kp-rtpick-list">${view.lanes.map((lane) => choiceRow({ kind: 'lane', lane }, props.value, pick))}</ul>
+                <ul className="kp-rtpick-list">${view.lanes.map((lane) => choiceRow({ kind: 'lane', lane }, props.value, pick, button))}</ul>
               </section>
             `}
             ${view.runtimes.length > 0 && html`
               <section aria-label="런타임">
                 <h4 className="kp-rtpick-head">런타임</h4>
-                <ul className="kp-rtpick-list">${view.runtimes.map((runtime) => choiceRow({ kind: 'runtime', runtime }, props.value, pick))}</ul>
+                <ul className="kp-rtpick-list">${view.runtimes.map((runtime) => choiceRow({ kind: 'runtime', runtime }, props.value, pick, button))}</ul>
               </section>
-            `}
-            ${nothingVerified && html`
-              <p className="kp-rtpick-sub" role="status">
-                ${query.trim() === '' ? '응답이 확인된 레인·런타임이 없어요.' : '찾는 이름 중 응답이 확인된 것이 없어요.'}
-              </p>
             `}
           </div>
         </div>

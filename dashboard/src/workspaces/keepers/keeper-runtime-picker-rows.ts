@@ -5,6 +5,7 @@
  * value the field holds says why when it is not known to answer.
  */
 
+import type { useRovingButtons } from '../../components/primitives/use-manual-tabs'
 import { html } from '../../lib/html'
 import { NO_RUNTIME_ASSIGNMENT_LABEL } from '../runtime/runtime-target-select'
 import {
@@ -29,7 +30,7 @@ function choiceName(choice: TargetChoice) {
   }
 }
 
-export function choiceRow(choice: TargetChoice, value: string, onPick: (id: string) => void) {
+export function choiceRow(choice: TargetChoice, value: string, onPick: (id: string) => void, button: ReturnType<typeof useRovingButtons>) {
   const id = targetChoiceId(choice)
   return html`
     <li key=${id}>
@@ -37,6 +38,7 @@ export function choiceRow(choice: TargetChoice, value: string, onPick: (id: stri
         type="button"
         className="kp-rtpick-row"
         data-choice=${id}
+        ...${button(id)}
         title=${id}
         aria-pressed=${id === value}
         onClick=${() => onPick(id)}
@@ -48,10 +50,10 @@ export function choiceRow(choice: TargetChoice, value: string, onPick: (id: stri
 }
 
 /** The value the field holds, and the saved value when they differ. */
-export function currentValue(current: TargetChoice | null, saved: TargetChoice | null, unsaved: boolean) {
+export function currentValue(current: TargetChoice | null, saved: TargetChoice | null, unsaved: boolean, id: string) {
   const reason = current === null ? null : targetNotAnsweringReason(current)
   return html`
-    <span className="kp-rtpick-value">
+    <span className="kp-rtpick-value" id=${id}>
       ${current === null
         ? html`<span className="kp-rtpick-name">${NO_RUNTIME_ASSIGNMENT_LABEL}</span>`
         : choiceName(current)}

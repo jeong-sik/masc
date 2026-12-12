@@ -43,29 +43,34 @@ export function optionalKeeperScalar(field: ConfigFieldSpec): boolean {
   }
 }
 
+export interface KeeperFieldProblem {
+  readonly field: ConfigFieldSpec
+  readonly message: string
+}
+
 // The patch endpoint accepts incomplete profiles for staged setup. Check only
 // the boot requirements affected by this edit, using the *new* environment.
 export function keeperBootProblems(
   fields: readonly ConfigFieldSpec[],
   drafts: Readonly<Record<string, KeeperFieldDraft>>,
-): string[] {
+): KeeperFieldProblem[] {
   const profileField = fields.find((f) => f.full_key === 'keeper.sandbox_profile')
   const profile = profileField && keeperValue(profileField, drafts[profileField.full_key])
   const switching = profileField && changedKeeperField(profileField, drafts[profileField.full_key])
-  const problems: string[] = []
+  const problems: KeeperFieldProblem[] = []
   for (const field of fields) {
     const draft = drafts[field.full_key]
     const edited = changedKeeperField(field, draft)
     if (!edited && !switching) continue
     const empty = !keeperValue(field, draft)?.trim()
     if (field.full_key === 'keeper.instructions' && edited && empty) {
-      problems.push('개별 지시문을 비울 수 없어요.')
+      problems.push({ field, message: '개별 지시문을 비울 수 없어요.' })
     }
     if (field.full_key === 'keeper.sandbox_image' && (profile === 'docker' || profile === 'microvm') && empty) {
-      problems.push('Docker와 microVM으로 시작하려면 샌드박스 이미지가 필요해요.')
+      problems.push({ field, message: 'Docker와 microVM으로 시작하려면 샌드박스 이미지가 필요해요.' })
     }
     if (field.full_key === 'keeper.remote_endpoint' && profile === 'remote_ssh' && empty) {
-      problems.push('원격 SSH로 시작하려면 등록된 연결 이름이 필요해요.')
+      problems.push({ field, message: '원격 SSH로 시작하려면 등록된 연결 이름이 필요해요.' })
     }
   }
   return problems

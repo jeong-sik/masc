@@ -11,7 +11,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { IdentityMark } from '../../components/common/identity-mark'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
@@ -297,7 +297,10 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       if (!draft || !changedKeeperField(field, draft)) continue
       const change = patchOpForField(field, draft.text, draft.remove, ',')
       if (change) out.push(change)
-      else problems.push(`유효하지 않은 입력 값: ${field.full_key}`)
+      else problems.push({
+        field,
+        message: field.kind.type === 'integer' ? '정수를 입력하세요.' : '입력한 값을 확인하세요.',
+      })
     }
     return { pendingChanges: out, problems }
   }, [allFields, drafts])
@@ -313,8 +316,25 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       ? patchOutcome.result
       : null
 
-  const runPatch = async (dryRun: boolean) => {
+  // Disabling a busy submit button can put focus on the document. Restore
+  // the keyboard user's place unless they moved elsewhere during the request.
+  const submitter = useRef<HTMLButtonElement | null>(null)
+  const resultRef = useRef<HTMLDivElement>(null)
+  const errorRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const button = submitter.current
+    if (!button || activity !== null) return
+    submitter.current = null
+    const doc = button.ownerDocument
+    if (doc.activeElement !== doc.body && doc.activeElement !== button) return
+    const target = errorRef.current ?? resultRef.current ?? button
+    target.focus()
+  }, [activity, configError, patchResult])
+
+  const runPatch = async (dryRun: boolean, event: MouseEvent<HTMLButtonElement>) => {
     if (adminLocked || !schema || !canSubmit) return
+    const button = event.currentTarget
+    submitter.current = event.detail === 0 && button === button.ownerDocument.activeElement ? button : null
     const sent = pendingChanges
     const targetKeeper = keeperName
     const startEpoch = currentSessionEpoch()
@@ -440,16 +460,11 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
         `}
 
         ${!adminLocked && casConflict && html`
-          <div className="ap-error" role="alert" data-cas-conflict="true">
+          <div className="ap-error" role="alert" ref=${errorRef} tabIndex=${-1} data-cas-conflict="true">
             CAS 충돌 (409 conflict_cas): 다른 변경이 먼저 적용되었습니다. 스키마를 다시 불러온 뒤 적용하세요.
           </div>
         `}
-        ${!adminLocked && problems.length > 0 && html`
-          <div className="ap-error" role="alert">
-            ${problems.join(' ')}
-          </div>
-        `}
-        ${!adminLocked && configError && !casConflict && html`<div className="ap-error" role="alert">${configError}</div>`}
+        ${!adminLocked && configError && !casConflict && html`<div className="ap-error" role="alert" ref=${errorRef} tabIndex=${-1}>${configError}</div>`}
 
         ${!adminLocked && schema && html`
           <${KeeperConfigSections}
@@ -457,6 +472,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
             activeId=${activeCategoryId}
             onSelect=${setActiveCategoryId}
             drafts=${drafts}
+            problems=${problems}
             disabled=${editLocked}
             onEdit=${(key: string, value: KeeperFieldDraft) => {
               if (!editLocked) setDrafts((cur) => ({ ...cur, [key]: value }))
@@ -466,11 +482,14 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
 
         ${!adminLocked && allFields.some((field) => field.writable) && html`
           <div className="kp-lifecycle-bar">
+            <span className="sr-only" role="status">
+              ${activity === 'preview' ? '변경분 확인 중' : activity === 'apply' ? '설정 저장 중' : activity === 'readback' ? '저장한 설정 확인 중' : ''}
+            </span>
             <button
               type="button"
               className="btn-ghost"
               disabled=${!canSubmit}
-              onClick=${() => void runPatch(true)}
+              onClick=${(event: MouseEvent<HTMLButtonElement>) => void runPatch(true, event)}
             >
               변경분 Diff 미리보기
             </button>
@@ -478,7 +497,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
               type="button"
               className="btn-primary"
               disabled=${!canSubmit}
-              onClick=${() => void runPatch(false)}
+              onClick=${(event: MouseEvent<HTMLButtonElement>) => void runPatch(false, event)}
             >
               설정 적용
             </button>
@@ -487,7 +506,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
 
         ${!adminLocked && patchResult && html`
           <div>
-            <div className="kp-pill-row">
+            <div className="kp-pill-row" role="status" ref=${resultRef} tabIndex=${-1}>
               <span
                 className="kp-pill"
                 data-tone=${patchResult.applied ? 'ok' : 'info'}
@@ -504,7 +523,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
             ${patchResult.validation_warnings.map((w, i) => html`
               <div key=${i} className="ap-error sev-warn">⚠ ${w}</div>
             `)}
-            <pre className="kp-diff">${renderDiffLines(patchResult.unified_diff)}</pre>
+            <pre className="kp-diff" tabIndex=${0} role="region" aria-label="설정 변경 내역">${renderDiffLines(patchResult.unified_diff)}</pre>
           </div>
         `}
       </section>

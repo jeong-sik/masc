@@ -2242,9 +2242,12 @@ let test_dashboard_drain_committed_before_projection transition () =
          (turn |> member "turn_finished_disposition" |> to_string);
        check string "the transferred dispatch itself succeeded" "succeeded"
          (row |> member "last_wake" |> member "status" |> to_string);
-       check bool "inbox omits queue, receipt and payload" true
-         (member "keeper_name" turn = `Null && member "payload" row = `Null
-          && member "detail" (member "last_wake" row) = `Null)
+       let omitted obj key =
+         check bool ("inbox omits " ^ key) false (List.mem_assoc key (to_assoc obj))
+       in
+       List.iter (omitted row) [ "payload"; "dispatch_receipt"; "keeper_queue_evidence" ];
+       List.iter (omitted turn) [ "keeper_name"; "stimulus_id" ];
+       omitted (member "last_wake" row) "detail"
      | _ -> fail "expected a single failed turn after transfer");
     assert_target_reaction (member "request" exact);
     match member "wakes" exact |> to_list with
@@ -2295,7 +2298,37 @@ let test_dashboard_resolver_refreshes_target_observed_before_transfer () =
      check string "source follows committed transfer to fresh target" target_name owner;
      check bool "transfer preserves complete exact source" true (source = selection.source)
    | _ -> fail "stale target absence escaped transfer refresh");
-  check int "cached target absence triggers a second fresh observation" 2 !target_reads
+  check int "cached target absence triggers a second fresh observation" 2 !target_reads;
+  (* A cancelled read must stop before following the committed transfer. *)
+  let exception Stop_read in
+  let cancelled = ref false in
+  let check_cancel () = if !cancelled then raise Stop_read in
+  let read_source ~base_path owner =
+    if not (String.equal owner keeper_name) then fail "cancelled read reached the transfer target";
+    let source = read_state ~base_path owner in
+    cancelled := true;
+    source
+  in
+  match Server_schedule_consumers.resolve_keeper_wake_occurrences_with
+          ~check:check_cancel ~read_state:read_source ~base_path [ keeper_name, occurrence_id ] with
+  | exception Stop_read -> ()
+  | _ -> fail "transfer resolution lost cancellation"
+;;
+
+let test_dashboard_cancels_before_next_cached_occurrence () =
+  with_workspace @@ fun config ->
+  let base_path = config.Workspace_utils.base_path in
+  let exception Stop_read in
+  let cancelled = ref false in
+  let read_state ~base_path:_ _owner =
+    cancelled := true;
+    Ok Keeper_event_queue_state.empty
+  in
+  let check () = if !cancelled then raise Stop_read in
+  match Server_schedule_consumers.resolve_keeper_wake_occurrences_with
+          ~check ~read_state ~base_path [ "owner", "first"; "owner", "second" ] with
+  | exception Stop_read -> ()
+  | _ -> fail "a cached queue owner hid cancellation between occurrences"
 ;;
 
 (* The cancel may run inside the turn the schedule woke: a Keeper cancelling
@@ -5384,6 +5417,37 @@ let test_inbox_failure_selection () =
     (attempt (List.hd rows))
 ;;
 
+let test_inbox_failure_settlements () =
+  with_workspace @@ fun config ->
+  let store = function Ok x -> x | Error e -> fail (Schedule_store.store_error_to_string e) in
+  let candidate = create_keeper_wake_schedule config in
+  ignore (store (Schedule_store.refresh_due config ~now:201.0
+                   ~retention_days:Schedule_store.terminal_schedule_retention_days));
+  ignore (store (Schedule_store.start_due_candidate config ~now:202.0 ~candidate));
+  let state, _ = store (Schedule_store.recover_running_on_startup config ~now:203.0) in
+  let open Yojson.Safe.Util in
+  (match inbox_failures config with
+   | [ row ] ->
+     check string "a recovered attempt retains the interruption"
+       "process_interrupted" (row |> member "last_wake" |> member "settlement_kind" |> to_string)
+   | _ -> fail "expected a failed wake after interrupted dispatch");
+  (* On historical input exercise settlement precedence independently of
+     the schedule cancellation filter. Keep the same wake and instance. *)
+  let wake = List.hd state.wakes in
+  let path = Filename.concat (Workspace.masc_dir config) "schedules.json" in
+  let fields = Yojson.Safe.from_string (read_file path) |> to_assoc in
+  List.iter (fun kind ->
+      let updated = { wake with settlement_kind = Some kind } in
+      let json = `Assoc (("wakes", `List [Schedule_domain.wake_record_to_yojson updated])
+                         :: List.remove_assoc "wakes" fields) in
+      write_file path (Yojson.Safe.to_string json);
+      let restored = List.hd (Schedule_store.read_state config).wakes in
+      check bool "a failed wake with that settlement was restored" true
+        (restored.status = Wake_failed && restored.settlement_kind = Some kind);
+      check int "withdrawal and orphan cleanup are excluded" 0 (List.length (inbox_failures config)))
+    [ Schedule_domain.Cancelled_schedule; Schedule_domain.Orphaned_attempt ]
+;;
+
 let test_inbox_schedule_store_error () =
   with_workspace @@ fun config ->
   write_file (Filename.concat (Workspace.masc_dir config) "schedules.json") "{invalid";
@@ -5887,6 +5951,10 @@ let () =
             test_maintenance_retains_pending_across_finish_and_post_tick_clock_failures
         ; test_case "a runner tick refreshes the cached schedule list" `Quick
             test_a_runner_tick_refreshes_the_cached_schedule_list
+        ; test_case "cached owner resolution observes cancellation between occurrences" `Quick
+            test_dashboard_cancels_before_next_cached_occurrence
+        ; test_case "inbox respects interruption, withdrawal and orphan settlements" `Quick
+            test_inbox_failure_settlements
         ; test_case "inbox keeps current failures beyond the fleet page" `Quick
             test_inbox_failure_selection
         ; test_case "inbox distinguishes schedule store failure from no failures" `Quick

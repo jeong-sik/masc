@@ -36,17 +36,25 @@ let split ~prior_outside messages =
    appended between two calls. Only the pipeline's retained user carrier
    immediately after a caller input identifies that position. *)
 let retained_context_before_results (messages : _ message_with list) =
+  let caller (m : _ message_with) = m.role = User && m.origin = Conversation in
+  let tool_result = function
+    | ToolResult _ -> true
+    | Text _ | Thinking _ | ReasoningDetails _ | RedactedThinking _
+    | ToolReference _ | ToolUse _ | Image _ | Document _ | Audio _ -> false
+  in
   let rec has_result = function
-    | [] | { role = User; origin = Conversation; _ } :: _ -> false
-    | { role = Tool; content = ToolResult _ :: _; _ } :: _ -> true
-    | _ :: tail -> has_result tail
+    | [] -> false
+    | m :: rest ->
+      if caller m then false
+      else (m.role = Tool && List.exists tool_result m.content) || has_result rest
   in
   let rec scan index candidate = function
     | [] -> candidate
-    | { role = User; origin = Conversation; _ }
-      :: ({ role = User; origin = Historical_system_context; _ } as context)
-      :: rest
-      when Message_origin_lowering.is_historical_outside_context context ->
+    | input :: context :: rest
+      when caller input
+           && context.role = User
+           && context.origin = Historical_system_context
+           && Message_origin_lowering.is_historical_outside_context context ->
       let candidate = if has_result rest then Some (index + 1) else None in
       scan (index + 2) candidate rest
     | _ :: rest -> scan (index + 1) candidate rest

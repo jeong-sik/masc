@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Maximize2 } from 'lucide-react'
 import { html } from '../../lib/html'
+import { previewTrigger } from '../../components/primitives/chat-preview-modal'
 import { MediaLightbox } from '../../components/common/media-lightbox'
 import type { ImageResult, InlineImage } from './connector-model'
 
@@ -15,7 +16,7 @@ function Thumbnail({ image, show }: { readonly image: InlineImage; readonly show
   const current = size?.src === image.src ? size : null
   const failed = current?.dimensions === null
   return html`
-    <button type="button" className="connector-thumb" onClick=${show} disabled=${failed}
+    <button type="button" className="connector-thumb" ...${previewTrigger(show)} disabled=${failed}
       aria-label=${`${image.title} 크게 보기`}>
       ${failed
         ? html`<span role="status">이미지를 표시할 수 없습니다.</span>`

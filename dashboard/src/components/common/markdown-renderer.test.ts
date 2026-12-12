@@ -404,6 +404,8 @@ describe('MarkdownContent workspace media & rich embeds', () => {
       await waitFor(() => {
         expect(document.querySelector('[role="dialog"][aria-modal="true"]')).toBeNull()
       })
+      await waitFor(() => expect(document.activeElement).toBe(trigger))
+      expect(fireEvent.keyDown(trigger, { key: 'Enter', repeat: true })).toBe(false)
 
       // Unmount releases slot lease; epoch bump revokes object URL
       act(() => render(null, { container }))

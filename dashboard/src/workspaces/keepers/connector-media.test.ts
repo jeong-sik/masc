@@ -45,7 +45,8 @@ describe('Keeper media results', () => {
     const view = inspect('playwright_browser_take_screenshot', {
       content: [{ ...block, name: 'Home' }, { ...block, name: 'Details', annotations: { audience: ['user'] } }],
     })
-    fireEvent.click(view.getByRole('button', { name: 'Details 크게 보기' }))
+    const opener = view.getByRole('button', { name: 'Details 크게 보기' })
+    fireEvent.click(opener)
     const dialog = within(await view.findByRole('dialog'))
     expect(dialog.getByRole('img', { name: 'Details' }).getAttribute('src')).toBe('data:image/png;base64,' + png)
     fireEvent.keyDown(window, { key: 'r' })
@@ -58,6 +59,8 @@ describe('Keeper media results', () => {
     expect(dialog.getByText('맞춤')).toBeTruthy()
     fireEvent.keyDown(document, { key: 'Escape' })
     await waitFor(() => expect(view.queryByRole('dialog')).toBeNull())
+    expect(document.activeElement).toBe(opener)
+    expect(fireEvent.keyDown(opener, { key: 'Enter', repeat: true })).toBe(false)
     expect(fetch).not.toHaveBeenCalled()
   })
 

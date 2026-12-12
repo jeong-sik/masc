@@ -37,6 +37,8 @@ import { MusicOpenButton } from '../common/music-open'
 import { currentSessionEpoch, sessionEpoch } from '../../core/auth'
 import { MidiScorePlayer, formatPlaybackTime } from '../common/alphatab-score'
 import { copyToClipboard } from '../common/copyable-code'
+import { preventRepeatedEnter } from '../../lib/keyboard'
+import { previewTrigger } from '../primitives/chat-preview-modal'
 import { MediaLightbox } from '../common/media-lightbox'
 import {
   AudioWaveform,
@@ -614,10 +616,10 @@ export function VideoAttachmentCard({
             <button
               type="button"
               className="btn-ghost btn-compact"
-              onClick=${() => {
+              ...${previewTrigger(() => {
                 videoRef.current?.pause()
                 setZoomOpen(true)
-              }}
+              })}
               aria-label=${`${title} 크게 보기`}
             >
               확대
@@ -641,15 +643,16 @@ export function VideoAttachmentCard({
         </div>
       </div>
 
-      ${error && html`<div className="ap-error" role="alert">${error}</div>`}
+      ${error && !zoomOpen && html`<div className="ap-error" role="alert">${error}</div>`}
 
       ${zoomOpen && videoUrl && html`
         <${MediaLightbox}
           title=${title}
           subtitle=${meta}
           content=${{ kind: 'video', src: videoUrl, poster: posterUrl }}
+          errorBanner=${error}
           actions=${html`
-            <button type="button" className="btn-ghost btn-compact" disabled=${downloading} onClick=${() => void handleDownload()}>
+            <button type="button" className="btn-ghost btn-compact" aria-disabled=${downloading} onKeyDown=${preventRepeatedEnter} onClick=${() => void handleDownload()}>
               ${downloading ? '다운로드 중…' : '다운로드'}
             </button>
           `}

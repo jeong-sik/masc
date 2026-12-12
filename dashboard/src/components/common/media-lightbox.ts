@@ -10,8 +10,8 @@
  * - Download, Copy ID/URL, and metadata footer (`lightbox-meta-*`)
  */
 
-import { ChevronLeft, ChevronRight, RotateCcw, RotateCw } from 'lucide-react'
-import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { ChevronDown, ChevronLeft, ChevronRight, Maximize, Minus, Plus, RotateCcw, RotateCw, X } from 'lucide-react'
+import { isDismissEscape, isEditableTarget, isImeComposing, isUnmodifiedKeyDown, preventRepeatedEnter } from '../../lib/keyboard'
 import { html } from '../../lib/html'
 import {
   useCallback,
@@ -19,6 +19,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type SyntheticEvent,
 } from 'react'
@@ -91,6 +92,22 @@ function pinPosition({ xPercent, yPercent }: ImageHotspot, angle: number) {
   return { left: `${x}%`, top: `${y}%` }
 }
 
+// WebKit does not always scroll a focused overflow area on arrow keys.
+// The gallery still owns left/right when the whole image fits horizontally.
+function panImage(event: ReactKeyboardEvent<HTMLDivElement>) {
+  if (event.target !== event.currentTarget || !isUnmodifiedKeyDown(event)) return
+  const viewport = event.currentTarget
+  const x = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0
+  const y = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0
+  if (x && viewport.scrollWidth > viewport.clientWidth) {
+    event.preventDefault()
+    viewport.scrollLeft += x * 40
+  } else if (y && viewport.scrollHeight > viewport.clientHeight) {
+    event.preventDefault()
+    viewport.scrollTop += y * 40
+  }
+}
+
 function stageStyle(size: { width: number; height: number } | null, angle: number, zoom: LightboxZoomMode) {
   if (!size) return undefined
   const swapped = angle === 90 || angle === 270
@@ -134,6 +151,10 @@ function LightboxBody({
   const [zoom, setZoom] = useState<LightboxZoomMode>({ kind: 'fit' })
   const [angle, setAngle] = useState(0)
   const [failed, setFailed] = useState(false)
+  const [expanded, setExpanded] = useState(false)
+  const close = useRef<HTMLButtonElement>(null)
+  const info = useRef<HTMLButtonElement>(null)
+  const tools = useRef<HTMLDivElement>(null)
   const [activeHotspotId, setActiveHotspotId] = useState<string | null>(null)
   const [naturalSize, setNaturalSize] = useState<{ readonly width: number; readonly height: number } | null>(null)
   const isImage = content.kind === 'image'
@@ -184,7 +205,17 @@ function LightboxBody({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [isImage, gallery, labelledBy])
 
-  const isActual = zoom.kind === 'percent' && zoom.value === 100
+  const zoomed = isImage && !failed && zoom.kind === 'percent'
+  const toggleLabel = zoom.kind === 'fit' ? '원본 크기 (1:1)' : '화면에 맞추기'
+  const detailsId = `${labelledBy}-details`
+  const showDetails = Boolean(footer && expanded)
+  const onKeyDown = (event: ReactKeyboardEvent) => {
+    if (!showDetails || !isDismissEscape(event)) return
+    event.preventDefault()
+    if (event.repeat) return
+    setExpanded(false)
+    info.current?.focus()
+  }
   const zoomLabel = zoom.kind === 'fit' ? '맞춤' : `${zoom.value}%`
   const hotspots = content.kind === 'image' ? (content.hotspots ?? []) : []
   const activeHotspot = hotspots.find((h) => h.id === activeHotspotId) ?? null
@@ -192,33 +223,53 @@ function LightboxBody({
   return html`
     <${DialogOverlay}
       labelledBy=${labelledBy}
+      initialFocusRef=${close}
       onClose=${onClose}
-      overlayClass="media-lightbox-overlay fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-      panelClass="media-lightbox-panel relative flex max-h-[92vh] max-w-[92vw] flex-col overflow-hidden rounded-[var(--r-2)] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 shadow-[var(--shadow-3)]"
+      overlayClass="media-lightbox-overlay fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-black/60 backdrop-blur-sm"
+      panelClass="media-lightbox-panel relative flex flex-col overflow-auto rounded-[var(--r-2)] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] shadow-[var(--shadow-3)]"
     >
-      <div className="media-lightbox-head">
-        <div className="media-lightbox-title-wrap">
-          <span id=${labelledBy} className="media-lightbox-title">${title}</span>
-          ${subtitle && html`<span className="media-lightbox-subtitle mono">${subtitle}</span>`}
-        </div>
-        <div className="media-lightbox-actions">
+      <div className="contents" onKeyDown=${onKeyDown}>
+        <div className="media-lightbox-actions" data-expanded=${showDetails}>
+          <div className="media-lightbox-title-wrap">
+            <span id=${labelledBy} className="media-lightbox-title" title=${title}>${title}</span>
+            ${subtitle && !footer && html`<span className="media-lightbox-subtitle mono">${subtitle}</span>`}
+          </div>
           ${gallery && gallery.count > 1 && html`
-            <div className="media-lightbox-zoom" role="group" aria-label="갤러리">
-              <button type="button" className="btn-ghost btn-compact" aria-label="이전 이미지"
+            <div className="media-lightbox-group" role="group" aria-label="갤러리">
+              <button type="button" className="btn-ghost btn-compact" aria-label="이전 이미지" aria-keyshortcuts="ArrowLeft"
                 aria-disabled=${gallery.index === 0}
                 onClick=${() => { if (gallery.index > 0) gallery.select(gallery.index - 1) }}>
                 <${ChevronLeft} size=${16} aria-hidden="true" />
               </button>
               <span className="tnum" role="status">${gallery.index + 1} / ${gallery.count}</span>
-              <button type="button" className="btn-ghost btn-compact" aria-label="다음 이미지"
+              <button type="button" className="btn-ghost btn-compact" aria-label="다음 이미지" aria-keyshortcuts="ArrowRight"
                 aria-disabled=${gallery.index + 1 === gallery.count}
                 onClick=${() => { if (gallery.index + 1 < gallery.count) gallery.select(gallery.index + 1) }}>
                 <${ChevronRight} size=${16} aria-hidden="true" />
               </button>
             </div>
           `}
-          ${isImage && !failed && html`
-            <div className="media-lightbox-zoom" role="group" aria-label="확대/축소">
+          ${footer ? html`
+            <button ref=${info} type="button" className="btn-ghost btn-compact"
+              aria-label="파일 정보와 작업" title="파일 정보와 작업"
+              aria-expanded=${showDetails} aria-controls=${detailsId}
+              onKeyDown=${preventRepeatedEnter}
+              onClick=${() => setExpanded(open => !open)}>
+              파일 <${ChevronDown} size=${14} aria-hidden="true" />
+            </button>
+            <div id=${detailsId} className="media-lightbox-footer" hidden=${!showDetails}>
+              <div className="media-lightbox-files" onKeyDown=${preventRepeatedEnter}>${actions}</div>
+              ${footer}
+            </div>
+          ` : actions}
+          <button ref=${close} type="button" className="btn-ghost btn-compact media-lightbox-close"
+            aria-label="닫기" title="닫기 (Esc)" onKeyDown=${preventRepeatedEnter} onClick=${onClose}>
+            <${X} size=${16} aria-hidden="true" />
+          </button>
+        </div>
+        ${isImage && !failed && html`
+          <div ref=${tools} className="media-lightbox-tools">
+            <div className="media-lightbox-group" role="group" aria-label="확대/축소">
               <button
                 type="button"
                 className="btn-ghost btn-compact"
@@ -226,9 +277,9 @@ function LightboxBody({
                 data-testid="lightbox-zoom-out"
                 onClick=${() => setZoom((cur) => stepLightboxZoom(cur, 'out'))}
               >
-                −
+                <${Minus} size=${16} aria-hidden="true" />
               </button>
-              <span className="media-lightbox-zoom-readout mono" data-testid="lightbox-zoom-level">
+              <span role="status" className="media-lightbox-zoom-readout mono" data-testid="lightbox-zoom-level">
                 ${zoomLabel}
               </span>
               <button
@@ -238,131 +289,127 @@ function LightboxBody({
                 data-testid="lightbox-zoom-in"
                 onClick=${() => setZoom((cur) => stepLightboxZoom(cur, 'in'))}
               >
-                +
+                <${Plus} size=${16} aria-hidden="true" />
               </button>
               <button
                 type="button"
                 className="btn-ghost btn-compact"
                 data-testid="lightbox-zoom-toggle"
+                aria-label=${toggleLabel}
+                title=${toggleLabel}
                 onClick=${() => setZoom((cur) => (cur.kind === 'fit' ? { kind: 'percent', value: 100 } : { kind: 'fit' }))}
               >
-                ${isActual || zoom.kind === 'percent' ? '화면에 맞추기' : '원본 크기 (1:1)'}
+                ${zoom.kind === 'fit' ? '1:1' : html`<${Maximize} size=${16} aria-hidden="true" />`}
               </button>
             </div>
-          `}
-          ${isImage && !failed && html`
-            <div className="media-lightbox-zoom" role="group" aria-label="이미지 회전">
+            <div className="media-lightbox-group" role="group" aria-label="이미지 회전">
               <button type="button" className="btn-ghost btn-compact" aria-label="왼쪽으로 90도 회전"
-                title="왼쪽 회전 (Shift+R)" onClick=${() => setAngle(a => (a + 270) % 360)}>
+                aria-keyshortcuts="Shift+R" title="왼쪽 회전 (Shift+R)" onClick=${() => setAngle(a => (a + 270) % 360)}>
                 <${RotateCcw} size=${16} aria-hidden="true" />
               </button>
-              <span role="status" className="mono">${angle}°</span>
+              <span role="status" className="media-lightbox-angle mono">${angle}°</span>
               <button type="button" className="btn-ghost btn-compact" aria-label="오른쪽으로 90도 회전"
-                title="오른쪽 회전 (R)" onClick=${() => setAngle(a => (a + 90) % 360)}>
+                aria-keyshortcuts="R" title="오른쪽 회전 (R)" onClick=${() => setAngle(a => (a + 90) % 360)}>
                 <${RotateCw} size=${16} aria-hidden="true" />
               </button>
             </div>
-          `}
-          ${actions}
-          <button
-            type="button"
-            className="btn-ghost btn-compact media-lightbox-close"
-            onClick=${onClose}
-            aria-label="닫기"
-          >
-            ✕
-          </button>
-        </div>
-      </div>
+          </div>
+        `}
 
-      <div className="media-lightbox-body chat-preview-modal-body" data-image=${isImage || undefined}>
-        ${failed && html`<p role="alert">이미지를 표시할 수 없습니다.</p>`}
-        ${content.kind === 'image'
-          ? html`
-              <div
-                className=${zoom.kind === 'fit' ? 'media-lightbox-stage is-fit' : 'media-lightbox-stage is-zoomed'}
-                data-testid="lightbox-stage"
-                style=${stageStyle(naturalSize, angle, zoom)}
-                data-sized=${Boolean(naturalSize)}
-                hidden=${failed}
-              >
-                <div className="media-lightbox-art">
-                <img
-                  key=${slotKey}
-                  src=${content.src}
-                  onError=${() => setFailed(true)}
-                  alt=${content.alt}
-                  decoding="async"
-                  className=${zoom.kind === 'fit' ? 'media-lightbox-img is-fit' : 'media-lightbox-img is-zoomed'}
-                  onLoad=${(event: SyntheticEvent) => {
-                    const el = event.currentTarget as HTMLImageElement
-                    if (el.naturalWidth > 0 && el.naturalHeight > 0) {
-                      setNaturalSize({ width: el.naturalWidth, height: el.naturalHeight })
-                    }
-                  }}
-                />
-                </div>
-                ${hotspots.map((spot, idx) => {
-                  const selected = spot.id === activeHotspotId
-                  return html`
-                    <button
-                      key=${spot.id}
-                      type="button"
-                      className=${selected ? 'media-hotspot-pin is-active' : 'media-hotspot-pin'}
-                      style=${pinPosition(spot, angle)}
-                      aria-label=${spot.label}
-                      aria-pressed=${selected ? 'true' : 'false'}
-                      data-testid=${`lightbox-hotspot-${spot.id}`}
-                      onClick=${(event: SyntheticEvent) => {
-                        event.stopPropagation()
-                        setActiveHotspotId((cur) => (cur === spot.id ? null : spot.id))
-                      }}
-                    >
-                      ${idx + 1}
-                    </button>
-                  `
-                })}
-              </div>
-              ${activeHotspot && html`
-                <div className="media-hotspot-card" role="status" data-testid="lightbox-hotspot-detail">
-                  <strong>${activeHotspot.label}</strong>
-                  ${activeHotspot.detail && html`<span>${activeHotspot.detail}</span>`}
-                </div>
-              `}
-            `
-          : content.kind === 'video'
+        <div className="media-lightbox-body chat-preview-modal-body" data-image=${isImage || undefined}
+          onKeyDown=${zoomed ? panImage : undefined}
+          tabIndex=${zoomed ? 0 : -1}
+          role=${zoomed ? 'region' : undefined}
+          aria-label=${zoomed ? '확대 이미지' : undefined}>
+          ${failed && html`<p role="alert">이미지를 표시할 수 없습니다.</p>`}
+          ${content.kind === 'image'
             ? html`
-                <video
-                  className="att-video-modal-el"
-                  data-testid="lightbox-video"
-                  controls
-                  playsInline
-                  preload="metadata"
-                  src=${content.src}
-                  poster=${content.poster ?? undefined}
-                />
-              `
-            : html`
-                <span
-                  role="status"
-                  className="media-lightbox-status"
-                  data-testid=${content.kind === 'loading' ? 'lightbox-loading' : 'lightbox-error'}
+                <div
+                  className=${zoom.kind === 'fit' ? 'media-lightbox-stage is-fit' : 'media-lightbox-stage is-zoomed'}
+                  data-testid="lightbox-stage"
+                  style=${stageStyle(naturalSize, angle, zoom)}
+                  data-sized=${Boolean(naturalSize)}
+                  hidden=${failed}
                 >
-                  ${content.kind === 'loading'
-                    ? (content.label ?? '원본 이미지 불러오는 중…')
-                    : (content.message ?? '원본 이미지를 불러올 수 없습니다')}
-                </span>
-              `}
+                  <div className="media-lightbox-art">
+                  <img
+                    key=${slotKey}
+                    src=${content.src}
+                    onError=${(event: SyntheticEvent<HTMLImageElement>) => {
+                      const stage = event.currentTarget.closest('.media-lightbox-stage')
+                      const focused = document.activeElement
+                    if (tools.current?.contains(focused) || stage?.parentElement?.contains(focused)) {
+                        close.current?.focus()
+                      }
+                      setFailed(true)
+                    }}
+                    alt=${content.alt}
+                    decoding="async"
+                    className=${zoom.kind === 'fit' ? 'media-lightbox-img is-fit' : 'media-lightbox-img is-zoomed'}
+                    onLoad=${(event: SyntheticEvent) => {
+                      const el = event.currentTarget as HTMLImageElement
+                      if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+                        setNaturalSize({ width: el.naturalWidth, height: el.naturalHeight })
+                      }
+                    }}
+                  />
+                  </div>
+                  ${hotspots.map((spot, idx) => {
+                    const selected = spot.id === activeHotspotId
+                    return html`
+                      <button
+                        key=${spot.id}
+                        type="button"
+                        className=${selected ? 'media-hotspot-pin is-active' : 'media-hotspot-pin'}
+                        style=${pinPosition(spot, angle)}
+                        aria-label=${spot.label}
+                        aria-pressed=${selected ? 'true' : 'false'}
+                        data-testid=${`lightbox-hotspot-${spot.id}`}
+                        onClick=${(event: SyntheticEvent) => {
+                          event.stopPropagation()
+                          setActiveHotspotId((cur) => (cur === spot.id ? null : spot.id))
+                        }}
+                      >
+                        ${idx + 1}
+                      </button>
+                    `
+                  })}
+                </div>
+                ${activeHotspot && html`
+                  <div className="media-hotspot-card" role="status" data-testid="lightbox-hotspot-detail">
+                    <strong>${activeHotspot.label}</strong>
+                    ${activeHotspot.detail && html`<span>${activeHotspot.detail}</span>`}
+                  </div>
+                `}
+              `
+            : content.kind === 'video'
+              ? html`
+                  <video
+                    className="att-video-modal-el"
+                    data-testid="lightbox-video"
+                    controls
+                    playsInline
+                    preload="metadata"
+                    src=${content.src}
+                    poster=${content.poster ?? undefined}
+                  />
+                `
+              : html`
+                  <span
+                    role="status"
+                    className="media-lightbox-status"
+                    data-testid=${content.kind === 'loading' ? 'lightbox-loading' : 'lightbox-error'}
+                  >
+                    ${content.kind === 'loading'
+                      ? (content.label ?? '원본 이미지 불러오는 중…')
+                      : (content.message ?? '원본 이미지를 불러올 수 없습니다')}
+                  </span>
+                `}
+        </div>
         ${errorBanner && html`
-          <div className="ap-error mt-2" role="alert" data-testid="lightbox-download-error">${errorBanner}</div>
+          <div className="ap-error" role="alert" data-testid="lightbox-download-error">${errorBanner}</div>
         `}
       </div>
-
-      ${footer && html`
-        <div className="media-lightbox-footer chat-preview-modal-footer">
-          ${footer}
-        </div>
-      `}
     <//>
   `
 }

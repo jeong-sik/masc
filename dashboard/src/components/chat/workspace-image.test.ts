@@ -41,11 +41,14 @@ it('retries a retained image in the same workspace after an HTTP 503', async () 
   ])
 
   // Clicking the loaded image opens the unified lightbox preview modal and Escape closes it.
-  fireEvent.click(view.getByRole('button', { name: '도구 출력 크게 보기' }))
+  const trigger = view.getByRole('button', { name: '도구 출력 크게 보기' })
+  fireEvent.click(trigger)
   // The lightbox is a tree of its own, drawn in the microtask after the click that opens it.
   await waitFor(() => expect(document.querySelector('[role="dialog"][aria-modal="true"]')).not.toBeNull())
   fireEvent.keyDown(document, { key: 'Escape' })
   expect(document.querySelector('[role="dialog"][aria-modal="true"]')).toBeNull()
+  await waitFor(() => expect(document.activeElement).toBe(trigger))
+  expect(fireEvent.keyDown(trigger, { key: 'Enter', repeat: true })).toBe(false)
 })
 
 it('reuses the shared LRU cache across remounts and releases leases on unmount', async () => {

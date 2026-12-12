@@ -3,6 +3,7 @@
 // and lazy MathML hydration for `markdown-renderer.ts`.
 
 import { html } from '../../lib/html'
+import { preventRepeatedEnter } from '../../lib/keyboard'
 import { createIsland, type Island } from '../../lib/island'
 import type { AttachmentRef } from '../../api/attachments'
 import {
@@ -411,11 +412,14 @@ export function hydrateWorkspaceMediaSlots(
         const trigger = container.ownerDocument.createElement('button')
         trigger.type = 'button'
         trigger.className = 'masc-media-trigger'
+        trigger.setAttribute('aria-haspopup', 'dialog')
+        trigger.addEventListener('keydown', preventRepeatedEnter)
         trigger.setAttribute('aria-label', `${alt} 크게 보기`)
         trigger.addEventListener('click', (event) => {
           event.preventDefault()
           event.stopPropagation()
           if (disposed || activeSlotLease !== lease) return
+          trigger.focus({ preventScroll: true })
           onOpenLightbox({ path, alt })
         })
         trigger.append(img)

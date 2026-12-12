@@ -4,7 +4,6 @@ import {
   useEffect,
   useRef,
   useState,
-  type KeyboardEvent as ReactKeyboardEvent,
   type SyntheticEvent,
 } from 'react'
 import {
@@ -32,7 +31,7 @@ import {
   type MediaLightboxContent,
 } from '../common/media-lightbox'
 import { formatAttachmentBytes, formatAttachmentOrigin } from '../attachments/validation'
-import { isImeComposing } from '../../lib/keyboard'
+import { previewTrigger } from '../primitives/chat-preview-modal'
 
 const DEFAULT_THUMBNAIL_MAX_PX = 640
 
@@ -261,23 +260,14 @@ export function WorkspaceChatImage({
   return html`
     <figure className=${`img-out${compact ? ' img-out--compact' : ''}`} ref=${ref} data-attachment-id=${attachmentId}>
       ${current?.src ? html`
-        <div
+        <button
+          type="button"
           className="chat-block-media-frame img-frame cursor-zoom-in"
-          role="button"
-          tabIndex=${0}
           aria-label=${`${displayName} 크게 보기`}
-          onClick=${() => {
+          ...${previewTrigger(() => {
             setDownloadError(null)
             setZoomed(true)
-          }}
-          onKeyDown=${(e: ReactKeyboardEvent) => {
-            if (isImeComposing(e)) return
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault()
-              setDownloadError(null)
-              setZoomed(true)
-            }
-          }}
+          })}
         >
           <img
             src=${current.src}
@@ -296,7 +286,7 @@ export function WorkspaceChatImage({
               setLoaded({ path, epoch, src: null, contentType: null })
             }}
           />
-        </div>
+        </button>
       ` : html`
         <div className="chat-block-media-ph img-ph">
           <span role="status">${current ? '이미지를 불러올 수 없습니다' : displayName}</span>
@@ -320,7 +310,6 @@ export function WorkspaceChatImage({
         <${MediaLightbox}
           gallery=${gallery}
           title=${displayName}
-          subtitle=${metaParts.join(' · ') || undefined}
           content=${lightboxContent}
           errorBanner=${downloadError}
           onClose=${() => setZoomed(false)}
@@ -328,7 +317,7 @@ export function WorkspaceChatImage({
             <button
               type="button"
               className="btn-ghost btn-compact"
-              disabled=${downloading}
+              aria-disabled=${downloading}
               onClick=${() => void handleDownload()}
             >
               ${downloading ? '다운로드 중…' : '다운로드'}
@@ -350,9 +339,11 @@ export function WorkspaceChatImage({
           `}
           footer=${html`
             <span className="mono" data-testid="lightbox-meta-id">${attachmentId}</span>
-            <span className="mono" data-testid="lightbox-meta-details">
-              ${metaParts.join(' · ') || path}
-            </span>
+            ${(metaParts.length > 0 || path !== attachmentId) && html`
+              <span className="mono" data-testid="lightbox-meta-details">
+                ${metaParts.join(' · ') || path}
+              </span>
+            `}
           `}
         />
       `}

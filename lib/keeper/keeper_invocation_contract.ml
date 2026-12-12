@@ -17,7 +17,7 @@ type direct_message =
   ; user_blocks : Keeper_multimodal_input.user_input_block list
   ; attachments : Keeper_chat_store.attachment list
   ; user_agent_core_blocks : Agent_core.Types.content_block list option
-  ; input_operations : Keeper_chat_operation.Operation_id.t list
+  ; input_operations : (Keeper_chat_operation.Operation_id.t * string) list
   }
 
 type request_error =
@@ -225,7 +225,9 @@ let direct_message_user_agent_core_blocks message = message.user_agent_core_bloc
 let direct_message_supplies_input message ~request_id ~content =
   let id = Keeper_chat_delivery_identity.Request_id.to_string request_id in
   List.exists
-    (fun op -> String.equal id (Keeper_chat_operation.Operation_id.to_string op))
+    (fun (op, original) ->
+       String.equal id (Keeper_chat_operation.Operation_id.to_string op)
+       && String.equal content original)
     message.input_operations
   && match message.user_agent_core_blocks with
      | None -> String.equal content message.request.prompt

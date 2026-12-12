@@ -734,7 +734,8 @@ let operation_succeeded ~base_path ~keeper_name request_id =
          operation.Keeper_chat_operation.state)
 ;;
 
-let operation_payload_of_json ?base_path ?connector_source ?input_operations ~media_store ~keeper_name ~operation_id ~source ~input () =
+let operation_payload_of_json ?base_path ?connector_source ?batch_inputs
+    ~media_store ~keeper_name ~operation_id ~source ~input () =
   let open Result.Syntax in
   let resolved_base_path =
     match base_path, connector_source with
@@ -834,7 +835,7 @@ let operation_payload_of_json ?base_path ?connector_source ?input_operations ~me
   let* direct_message =
     Keeper_invocation_contract.direct_message
       ?base_path:resolved_base_path
-      ?input_operations
+      ~input_operations:(Option.value batch_inputs ~default:[ operation_id, message ])
       ~media_store
       ~keeper_name
       ~prompt:invocation_prompt
@@ -2941,8 +2942,7 @@ let operation_execution_of_outcome ~operation_state ~pending_continuation ~outco
 let persist_batch_user_rows ~base_dir ~keeper_name members =
   let open Result.Syntax in
   match members with
-  | [] -> Ok []
-  | [member] -> Ok [ member.Keeper_chat_operation.operation_id ]
+  | [] | [_] -> Ok None
   | _ -> List.fold_left (fun result (operation : Keeper_chat_operation.t) ->
       let* included = result in
       let* input = match operation.input with Some input -> Ok input
@@ -2959,7 +2959,7 @@ let persist_batch_user_rows ~base_dir ~keeper_name members =
       let included =
         if Keeper_chat_operation_batch.supplies_message
              ~message:decoded.payload.message ~user_blocks:decoded.payload.user_blocks
-        then operation.operation_id :: included
+        then (operation.operation_id, decoded.payload.message) :: included
         else included
       in
       match source.user_row_origin with
@@ -2974,7 +2974,7 @@ let persist_batch_user_rows ~base_dir ~keeper_name members =
           ?conversation_id:source.conversation_id ?external_message_id:source.external_message_id
           ?workspace_id:source.workspace_id ~extra_mentions:source.extra_mentions ()
         |> Result.map (fun _ -> included)) (Ok []) members
-    |> Result.map List.rev
+    |> Result.map (fun included -> Some (List.rev included))
 ;;
 
 type operation_wire_projection_mode =
@@ -3129,7 +3129,7 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
        | Ok batch_members ->
       (match persist_batch_user_rows ~base_dir:(Mcp_server.workspace_config state).base_path ~keeper_name batch_members with
        | Error detail -> failed Keeper_chat_operation.Delivery_failed detail
-       | Ok input_operations ->
+       | Ok batch_inputs ->
       let member_ids = List.map (fun (member : Keeper_chat_operation.t) -> member.operation_id) batch_members in
       let pending_continuation () =
         Keeper_direct_gate_continuation.pending
@@ -3144,7 +3144,7 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
        | Some input ->
          (match
             operation_payload_of_json ~connector_source:(base_path, clock)
-              ~input_operations
+              ?batch_inputs
               ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
               ~keeper_name
               ~operation_id:operation.operation_id

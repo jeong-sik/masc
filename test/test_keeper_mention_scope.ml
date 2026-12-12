@@ -526,7 +526,7 @@ let test_recent_input_is_scoped_by_operation () =
     ]
     |> List.filter_map (fun (name, message, user_blocks) ->
          if Masc.Keeper_chat_operation_batch.supplies_message ~message ~user_blocks
-         then Some (operation name) else None)
+         then Some (operation name, message) else None)
   in
   let current_input =
     Masc.Keeper_invocation_contract.direct_message
@@ -553,6 +553,10 @@ let test_recent_input_is_scoped_by_operation () =
     ]
   in
   let contents lines = List.map (fun (line : MS.recent_direct_line) -> line.content) lines in
+  check (list string) "a changed row cannot borrow a different member's text"
+    [ "last" ]
+    (MS.recent_direct_conversation_of_messages ~current_input
+       [ row current Accepted_user User "last" ] |> contents);
   check (list string) "only the admitted batch's accepted user rows are removed before the limit"
     [ "again"; "other delivery"; "no provenance"; "answer"; "again" ]
     (MS.recent_direct_conversation_of_messages ~current_input ~limit:5 messages |> contents);

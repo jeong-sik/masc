@@ -945,7 +945,7 @@ let test_direct_owner_context_excludes_connector_turns () =
             ~direct_reply ~channel () =
           let direct_message =
             Masc.Keeper_invocation_contract.direct_message
-              ~input_operations:[ operation_id ]
+              ~input_operations:[ operation_id, "current request" ]
               ~media_store:(Agent_core.History.Memory_store.create ())
               ~keeper_name ~prompt:"current request" ~direct_reply ~channel
               ~user_blocks ~attachments:[] ()

@@ -27,7 +27,7 @@ val request : keeper_name:string -> prompt:string -> (request, request_error) re
 
 val direct_message :
   ?base_path:string ->
-  ?input_operations:Keeper_chat_operation.Operation_id.t list ->
+  ?input_operations:(Keeper_chat_operation.Operation_id.t * string) list ->
   media_store:Agent_core.History.media_store ->
   keeper_name:string ->
   prompt:string ->
@@ -63,7 +63,8 @@ val direct_message_user_agent_core_blocks :
 val direct_message_supplies_input :
   direct_message -> request_id:Keeper_chat_delivery_identity.Request_id.t -> content:string -> bool
 (** Whether this admitted operation's text is already supplied in the current
-    input. [input_operations] comes from the Owner's ordered batch membership.
+    input. [input_operations] pairs each contributing Owner operation with
+    its own original text, before batch assembly.
     Without that provenance the transcript row is kept. *)
 
 val request_of_json : Yojson.Safe.t -> (request, request_error) result

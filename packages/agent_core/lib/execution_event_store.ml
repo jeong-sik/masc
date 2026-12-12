@@ -5,18 +5,17 @@ module Sha256 = Agent_core_sha256
 module Batch_validation = Execution_batch_validation
 module Wal_input = Execution_wal_input
 module Frame = Execution_wal_frame
+module Replay = Execution_wal_replay
 
-let reverse_append_cooperatively values tail =
+let reverse_cooperatively values =
   let rec loop reversed = function
     | [] -> reversed
     | value :: rest ->
       Eio.Fiber.yield ();
       loop (value :: reversed) rest
   in
-  loop tail values
+  loop [] values
 ;;
-
-let reverse_cooperatively values = reverse_append_cooperatively values []
 
 let length_cooperatively values =
   let rec loop length = function
@@ -901,18 +900,6 @@ let metadata_of_string ~offset payload =
   else Error (Corrupt_store { offset; detail = "metadata bytes are not canonical" })
 ;;
 
-type batch_header = Batch_validation.header
-
-let batch_begin_to_string (header : batch_header) =
-  Yojson.Safe.to_string
-    (`Assoc
-        [ "batch_id", `String header.batch_id
-        ; "expected_next_seq", `Int header.expected_next_seq
-        ; "count", `Int header.count
-        ; "events_sha256", `String header.events_sha256
-        ])
-;;
-
 let validate_sha256 ~offset value =
   match Sha256.consistent_of_hex_opt value with
   | Some _ -> Ok value
@@ -1097,104 +1084,6 @@ let load_authority dir =
   authority_of_string payload
 ;;
 
-let batch_begin_of_string ~offset payload =
-  let* json = json_of_string ~offset "batch begin" payload in
-  let* fields =
-    match
-      Execution_json.object_fields
-        ~context:"execution batch begin"
-        ~required:[ "batch_id"; "expected_next_seq"; "count"; "events_sha256" ]
-        ~optional:[]
-        json
-    with
-    | Ok fields -> Ok fields
-    | Error detail -> Error (Corrupt_store { offset; detail })
-  in
-  let string_field name =
-    match Execution_json.string_field name fields with
-    | Ok value -> Ok value
-    | Error detail -> Error (Corrupt_store { offset; detail })
-  in
-  let int_field name =
-    match Execution_json.int_field name fields with
-    | Ok value -> Ok value
-    | Error detail -> Error (Corrupt_store { offset; detail })
-  in
-  let* batch_id = string_field "batch_id" in
-  let* () =
-    if
-      String.equal (String.trim batch_id) ""
-      || not (String.equal batch_id (String.trim batch_id))
-    then Error (Corrupt_store { offset; detail = "invalid batch identity" })
-    else Ok ()
-  in
-  let* expected_next_seq = int_field "expected_next_seq" in
-  let* count = int_field "count" in
-  let* events_sha256 = string_field "events_sha256" in
-  let* events_sha256 = validate_sha256 ~offset events_sha256 in
-  if expected_next_seq <= 0
-  then Error (Corrupt_store { offset; detail = "batch sequence must be positive" })
-  else if count <= 0
-  then Error (Corrupt_store { offset; detail = "batch count must be positive" })
-  else (
-    let header : batch_header =
-      { Batch_validation.batch_id = batch_id; expected_next_seq; count; events_sha256 }
-    in
-    if String.equal payload (batch_begin_to_string header)
-    then Ok header
-    else Error (Corrupt_store { offset; detail = "batch begin bytes are not canonical" }))
-;;
-
-type batch_footer = Batch_validation.footer
-
-let batch_commit_to_string (footer : batch_footer) =
-  Yojson.Safe.to_string
-    (`Assoc
-        [ "batch_id", `String footer.batch_id
-        ; "first_seq", `Int footer.first_seq
-        ; "last_seq", `Int footer.last_seq
-        ; "count", `Int footer.count
-        ; "events_sha256", `String footer.events_sha256
-        ])
-;;
-
-let batch_commit_of_string ~offset payload =
-  let* json = json_of_string ~offset "batch commit" payload in
-  let* fields =
-    match
-      Execution_json.object_fields
-        ~context:"execution batch commit"
-        ~required:[ "batch_id"; "first_seq"; "last_seq"; "count"; "events_sha256" ]
-        ~optional:[]
-        json
-    with
-    | Ok fields -> Ok fields
-    | Error detail -> Error (Corrupt_store { offset; detail })
-  in
-  let string_field name =
-    match Execution_json.string_field name fields with
-    | Ok value -> Ok value
-    | Error detail -> Error (Corrupt_store { offset; detail })
-  in
-  let int_field name =
-    match Execution_json.int_field name fields with
-    | Ok value -> Ok value
-    | Error detail -> Error (Corrupt_store { offset; detail })
-  in
-  let* batch_id = string_field "batch_id" in
-  let* first_seq = int_field "first_seq" in
-  let* last_seq = int_field "last_seq" in
-  let* count = int_field "count" in
-  let* events_sha256 = string_field "events_sha256" in
-  let* events_sha256 = validate_sha256 ~offset events_sha256 in
-  let footer : batch_footer =
-    { Batch_validation.batch_id = batch_id; first_seq; last_seq; count; events_sha256 }
-  in
-  if String.equal payload (batch_commit_to_string footer)
-  then Ok footer
-  else Error (Corrupt_store { offset; detail = "batch commit bytes are not canonical" })
-;;
-
 type located_payload =
   { offset : int64
   ; payload : string
@@ -1225,11 +1114,6 @@ type scan_mode =
   | Rebuild_durable_index
   | Read_only_events
 
-type committed_scan_accumulator =
-  { locations : event_location Sequence_map.t
-  ; events_rev : Event.t list
-  }
-
 let scan_committed_batches
       codec
       input
@@ -1238,118 +1122,47 @@ let scan_committed_batches
       ~committed_seq
       ~mode
   =
-  let initial : committed_scan_accumulator =
-    { locations = Sequence_map.empty; events_rev = [] }
-  in
-  let rec scan_batches offset committed_seq (accumulator : committed_scan_accumulator) =
+  let rec scan replay locations =
+    let offset = Replay.offset replay in
+    let finish boundary =
+      let+ last_seq, events_rev =
+        Replay.finish replay boundary |> batch_validation_result
+      in
+      offset, last_seq, locations, reverse_cooperatively events_rev
+    in
     let* frame = decode_frame input offset in
     match frame with
-    | End_of_store ->
-      Ok
-        ( offset
-        , committed_seq
-        , accumulator.locations
-        , reverse_cooperatively accumulator.events_rev )
-    | Incomplete_frame ->
-      Error
-        (Corrupt_store { offset; detail = "committed batch begin frame is incomplete" })
-    | Complete_frame { kind = Batch_begin; payload; next_offset; _ } ->
-      let* header = batch_begin_of_string ~offset payload in
-      let* progress =
-        Batch_validation.start ~offset ~committed_seq ~correlation_id header
-        |> batch_validation_result
-      in
-      let rec scan_events event_offset progress digest_context locations_rev events_rev =
-        if Batch_validation.remaining progress = 0
-        then
-          let* commit_frame = decode_frame input event_offset in
-          match commit_frame with
-          | End_of_store | Incomplete_frame ->
-            Error
-              (Corrupt_store
-                 { offset = event_offset
-                 ; detail = "committed batch commit frame is incomplete"
-                 })
-          | Complete_frame { kind = Batch_commit; payload; next_offset; _ } ->
-            let* footer = batch_commit_of_string ~offset:event_offset payload in
-            let digest = Frame.finish_payload_digest digest_context in
-            let* validated =
-              Batch_validation.finish progress ~offset:event_offset ~digest footer
-              |> batch_validation_result
-            in
-            let locations = reverse_cooperatively locations_rev in
-            let events = reverse_cooperatively events_rev in
-            Ok (next_offset, Batch_validation.last_seq validated, locations, events)
-          | Complete_frame { kind = Metadata | Batch_begin | Event_record; _ } ->
-            Error
-              (Corrupt_store
-                 { offset = event_offset; detail = "batch is missing its commit frame" })
-        else
-          let* event_frame = decode_frame input event_offset in
-          match event_frame with
-          | End_of_store | Incomplete_frame ->
-            Error
-              (Corrupt_store
-                 { offset = event_offset
-                 ; detail = "committed event frame is incomplete"
-                 })
-          | Complete_frame
-              ({ kind = Event_record; payload; payload_offset; next_offset; _ } as
-               event_frame) ->
-            let expected_seq = Batch_validation.next_seq progress in
-            let located = { offset = event_offset; payload } in
-            let* event = decode_located_payload codec located in
-            Eio.Fiber.check ();
-            let* progress =
-              Batch_validation.accept_event progress ~offset:event_offset event
-              |> batch_validation_result
-            in
-            let locations_rev =
-              match mode with
-              | Read_only_events -> locations_rev
-              | Rebuild_durable_index ->
-                { seq = expected_seq
-                ; payload_offset
-                ; payload_length = String.length payload
-                ; frame = frame_guard event_offset event_frame
-                }
-                :: locations_rev
-            in
-            Eio.Fiber.yield ();
-            scan_events
-              next_offset
-              progress
-              (Frame.feed_payload_digest digest_context payload)
-              locations_rev
-              (event :: events_rev)
-          | Complete_frame { kind = Metadata | Batch_begin | Batch_commit; _ } ->
-            Error
-              (Corrupt_store
-                 { offset = event_offset; detail = "batch contains a non-event frame" })
-      in
-      let* next_offset, last_seq, batch_locations, batch_events =
-        scan_events next_offset progress Sha256.empty [] []
-      in
-      let locations =
-        match mode with
-        | Read_only_events -> accumulator.locations
-        | Rebuild_durable_index ->
-          List.fold_left
-            (fun locations location ->
-               Eio.Fiber.yield ();
-               Sequence_map.add location.seq location locations)
-            accumulator.locations
-            batch_locations
-      in
-      let events_rev =
-        reverse_append_cooperatively batch_events accumulator.events_rev
-      in
-      let next_accumulator : committed_scan_accumulator = { locations; events_rev } in
-      scan_batches next_offset last_seq next_accumulator
-    | Complete_frame { kind = Metadata | Event_record | Batch_commit; _ } ->
-      Error (Corrupt_store { offset; detail = "expected a batch begin frame" })
+    | End_of_store -> finish Replay.End_of_store
+    | Incomplete_frame -> finish Replay.Incomplete_frame
+    | Complete_frame frame ->
+      let* step = Replay.step replay frame |> batch_validation_result in
+      (match step with
+       | Advanced next -> scan next locations
+       | Decode pending ->
+         let located = { offset; payload = Replay.payload pending } in
+         let* event = decode_located_payload codec located in
+         Eio.Fiber.check ();
+         let* next = Replay.accept pending event |> batch_validation_result in
+         (* The index stays local until every footer and the authority agree. *)
+         let locations =
+           match mode with
+           | Read_only_events -> locations
+           | Rebuild_durable_index ->
+             let seq = Event.seq event in
+             let location =
+               { seq
+               ; payload_offset = frame.payload_offset
+               ; payload_length = String.length frame.payload
+               ; frame = frame_guard offset frame
+               }
+             in
+             Sequence_map.add seq location locations
+         in
+         Eio.Fiber.yield ();
+         scan next locations)
   in
-  scan_batches first_offset committed_seq initial
+  let initial = Replay.start ~correlation_id ~first_offset ~committed_seq in
+  scan initial Sequence_map.empty
 ;;
 
 let scan_store codec file ~file_size ~mode =
@@ -2166,7 +1979,7 @@ let append_new_batch store ~expected_next_seq ~count payloads =
   let last_seq = expected_next_seq + count - 1 in
   let digest = events_digest payloads in
   let begin_payload =
-    batch_begin_to_string
+    Replay.batch_begin_to_string
       { Batch_validation.batch_id = batch_id
       ; expected_next_seq
       ; count
@@ -2174,7 +1987,7 @@ let append_new_batch store ~expected_next_seq ~count payloads =
       }
   in
   let commit_payload =
-    batch_commit_to_string
+    Replay.batch_commit_to_string
       { Batch_validation.batch_id = batch_id
       ; first_seq = expected_next_seq
       ; last_seq

@@ -15,6 +15,7 @@ import { html } from '../../lib/html'
 import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import {
   Suspense,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -358,6 +359,13 @@ const fetchGateConnectors = (signal: AbortSignal) =>
   apiGet<GateConnectorsResponse>('/api/v1/gate/connectors', { signal, decode: parseGateConnectorsResponse })
 
 type OAuthTarget = { readonly keeper: string; readonly epoch: number }
+type KeeperRoster = { readonly epoch: number; readonly names: readonly string[] }
+
+// A submitted Keeper stays available when switching away and back. With no
+// roster the picker remains a text field so another name can still be entered.
+function withSubmittedKeeper(names: readonly string[], keeper: string): readonly string[] {
+  return names.length > 0 && keeper && !names.includes(keeper) ? [keeper, ...names] : names
+}
 
 interface SkillSummaryItem {
   readonly identity: { readonly source_id: string; readonly package_id: string; readonly name: string }
@@ -595,12 +603,13 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   const activeBind = section === 'connectors' && canAdminTools && bindEpoch.current === epoch ? bindTarget : null
 
   // Keeper OAuth state (real keeper selector + auto popup/poll + GitHub device flow + client app drawer)
-  const [keeperOptions, setKeeperOptions] = useState<readonly string[]>([])
-  const [oauthKeeperInput, setOauthKeeperInput] = useState('')
-  // Keep the editable spelling while a roster is pending. The select and
-  // every read or mutation must use the same identity as selectedOAuthTarget.
-  const oauthKeeper = oauthKeeperInput.trim()
-  const [oauthProviders, setOauthProviders] = useState<readonly KeeperOAuthProviderRow[]>([])
+  // An epoch change can render before the reset effect clears the old roster.
+  // An empty selection in the same session must not pick the first name again.
+  const [keeperRoster, setKeeperRoster] = useState<KeeperRoster>({ epoch, names: [] })
+  const keeperOptions = keeperRoster.epoch === epoch ? keeperRoster.names : []
+  const [oauthKeeperInput, setOauthKeeperInput] = useState({ value: '', editing: false })
+  const oauthKeeper = oauthKeeperInput.value.trim()
+  const [oauthProviders, setOauthProviders] = useState<readonly KeeperOAuthProviderRow[] | null>(null)
   const [oauthCallbackUrl, setOauthCallbackUrl] = useState<string | null>(null)
   const [oauthLoading, setOauthLoading] = useState(false)
   const [activeOAuthFlow, setActiveOAuthFlow] = useState<ActiveKeeperOAuthFlow | null>(null)
@@ -610,6 +619,13 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   const oauthFlowRef = useRef<KeeperOAuthFlowHandle | null>(null)
 
   const selectedOAuthTarget = useRef<OAuthTarget | null>(null)
+  const keeperText = useRef<HTMLInputElement>(null)
+  const focusPickerOnMount = useRef(false)
+  const mountKeeperPicker = useCallback((picker: HTMLSelectElement | null) => {
+    if (!picker || !focusPickerOnMount.current) return
+    focusPickerOnMount.current = false
+    if (document.activeElement === document.body) picker.focus()
+  }, [])
   const oauthRead = useRef<AbortController | null>(null)
   const skillReadRef = useRef<AbortController | null>(null)
   const mountedRef = useRef(true)
@@ -626,27 +642,32 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   const isCurrentOAuthTarget = (target: OAuthTarget | null) =>
     target !== null && target === selectedOAuthTarget.current && target.epoch === sessionEpoch.peek()
 
-  const selectOAuthKeeper = (name: string) => {
+  const setOAuthKeeper = (name: string, editing = false) => {
     const keeper = name.trim()
     const previous = selectedOAuthTarget.current
-    if (!previous || previous.keeper !== keeper || previous.epoch !== epoch) {
-      selectedOAuthTarget.current = { keeper, epoch }
+    const sameSelection = keeper !== '' && previous?.keeper === keeper && previous.epoch === epoch
+    if (!sameSelection) {
+      // An edited prefix may itself name a different Keeper. Invalidate the
+      // previous selection immediately, but wait for submit to select a new one.
+      selectedOAuthTarget.current = editing ? null : { keeper, epoch }
       oauthFlowRef.current?.cancel()
       oauthRead.current?.abort()
       setActiveOAuthFlow(null)
       setClientDrawer(null)
       setClientBusy(false)
-      setOauthProviders([])
+      setOauthProviders(null)
       setOauthCallbackUrl(null)
+      // Clear the cancelled read before loadKeeperOAuth starts the next one.
       setOauthLoading(false)
       setBanner(null)
     }
-    setOauthKeeperInput(name)
+    setOauthKeeperInput({ value: name, editing: editing && !sameSelection })
   }
 
   useEffect(() => {
-    selectOAuthKeeper('')
-    setKeeperOptions([])
+    setOAuthKeeper('')
+    setKeeperRoster({ epoch, names: [] })
+    focusPickerOnMount.current = false
     return () => {
       selectedOAuthTarget.current = null
       oauthFlowRef.current?.cancel()
@@ -843,7 +864,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       let cancelled = false
       void (async () => {
         let targetKeeper = selectedOAuthTarget.current?.keeper ?? ''
-        if (keeperOptions.length === 0 || !targetKeeper) {
+        if (keeperOptions.length === 0) {
           const seen = new Set<string>()
           const names: string[] = []
           const addName = (raw: unknown) => {
@@ -873,12 +894,15 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
 
           targetKeeper = selectedOAuthTarget.current?.keeper ?? ''
           if (names.length > 0) {
-            // A manual selection can arrive before the roster. Keep that
-            // target and any shared app registration it already started.
-            setKeeperOptions(targetKeeper && !names.includes(targetKeeper) ? [targetKeeper, ...names] : names)
+            setKeeperRoster({ epoch, names: withSubmittedKeeper(names, targetKeeper) })
+            // A blank initial selection may default to the first Keeper.
+            // A form being edited has no selection, even if the name matches.
+            if (!selectedOAuthTarget.current) return
+            // A late list must not take focus back from a different control.
+            focusPickerOnMount.current = keeperText.current === document.activeElement
             if (!targetKeeper) {
               targetKeeper = names[0]!
-              selectOAuthKeeper(targetKeeper)
+              setOAuthKeeper(targetKeeper)
             }
           }
         }
@@ -915,10 +939,18 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       setOauthProviders(res.value.providers ?? [])
       setOauthCallbackUrl(typeof res.value.callback?.url === 'string' ? res.value.callback.url : null)
     } else {
-      setOauthProviders([])
+      setOauthProviders(null)
       setBanner({ kind: 'err', text: `OAuth 도구 조회 실패: ${res.error.message}` })
     }
   }
+
+  const oauthListMessage = oauthLoading
+    ? '불러오는 중…'
+    : !oauthKeeper || oauthKeeperInput.editing
+      ? 'Keeper를 선택하거나 이름을 입력한 뒤 조회하세요.'
+      : oauthProviders === null
+        ? 'OAuth 제공자를 불러오지 못했습니다. 다시 조회하세요.'
+        : '연결 가능한 OAuth 제공자가 없습니다.'
 
   const activeSeries = !canReadMember
     ? null
@@ -1534,7 +1566,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
         </div>
       `}
 
-      ${section === 'oauth' && canReadMember && html`
+      ${section === 'oauth' && canReadMember && keeperRoster.epoch === epoch && html`
         <section className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
           <h2 className="ap-card-title" ref=${oauthFocus.heading} tabIndex=${-1}>OAuth 연결</h2>
           ${!canAdminTools && html`
@@ -1545,25 +1577,33 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
           <form
             onSubmit=${(e: SyntheticEvent) => {
               e.preventDefault()
+              if (!oauthKeeper || clientBusy) return
+              focusPickerOnMount.current = oauthKeeperInput.editing && keeperOptions.length > 0
+              setOAuthKeeper(oauthKeeper)
+              setKeeperRoster(current => current.epoch === epoch
+                ? { epoch, names: withSubmittedKeeper(current.names, oauthKeeper) }
+                : current)
               void loadKeeperOAuth(oauthKeeper)
             }}
             style=${{ display: 'flex', gap: 'var(--sp-2)', alignItems: 'center', flexWrap: 'wrap' }}
           >
             <span>Keeper</span>
-            ${keeperOptions.length > 0
+            ${keeperOptions.length > 0 && !oauthKeeperInput.editing
               ? html`
                   <select
                     className="ap-select"
                     aria-label="OAuth 대상 Keeper"
                     disabled=${clientBusy}
+                    ref=${mountKeeperPicker}
                     value=${oauthKeeper}
                     onChange=${(e: SyntheticEvent) => {
                       if (clientBusy) return
                       const next = (e.target as HTMLSelectElement).value
-                      selectOAuthKeeper(next)
+                      setOAuthKeeper(next)
                       void loadKeeperOAuth(next)
                     }}
                   >
+                    ${!oauthKeeper && html`<option value="" disabled>Keeper 선택</option>`}
                     ${keeperOptions.map((name) => html`<option key=${name} value=${name}>${name}</option>`)}
                   </select>
                 `
@@ -1571,16 +1611,25 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                   <input
                     type="text"
                     aria-label="OAuth 대상 Keeper"
+                    ref=${keeperText}
                     readOnly=${clientBusy}
                     placeholder="Keeper 이름 입력…"
-                    value=${oauthKeeperInput}
+                    value=${oauthKeeperInput.value}
                     onInput=${(e: SyntheticEvent) => {
-                      if (!clientBusy) selectOAuthKeeper((e.target as HTMLInputElement).value)
+                      if (!clientBusy) setOAuthKeeper((e.target as HTMLInputElement).value, true)
                     }}
                     style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                   />
                 `}
-            <button type="submit" className="btn-primary" disabled=${oauthLoading || !oauthKeeper}>조회</button>
+            <button type="submit" className="btn-primary" disabled=${clientBusy || oauthLoading || !oauthKeeper}>조회</button>
+            ${oauthKeeperInput.editing && keeperOptions.length > 0 && html`
+              <button type="button" className="btn-ghost" disabled=${clientBusy} onClick=${() => {
+                focusPickerOnMount.current = true
+                setOAuthKeeper('')
+              }}>
+                목록에서 선택
+              </button>
+            `}
           </form>
 
           ${activeOAuthFlow && html`
@@ -1645,8 +1694,8 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
             />
           `}
 
-          ${oauthProviders.length === 0
-            ? html`<div className="dtable-absent">${oauthLoading ? '불러오는 중…' : '연결 가능한 OAuth 제공자가 없습니다.'}</div>`
+          ${!oauthProviders?.length
+            ? html`<div className="dtable-absent">${oauthListMessage}</div>`
             : html`
               <${OAuthServiceList}
                 key=${oauthKeeper}

@@ -158,7 +158,7 @@ when = "any"
 
 `radio_start`는 선곡과 멘트, 패널 답변을 저장하고 정확한 방송표 ID를 신호로 보냅니다. 재생 케이블은 그 방송표를 열고 멘트가 끝날 때마다 곡을 재생합니다. 패치가 저장되지 않았거나 케이블이 꺼져 있으면 방송표는 `prepared` 상태로 남습니다. 재생을 연결한 뒤 DJ에게 `radio_start`에 기존 `request_id`만 넣어 다시 신호를 보내도록 요청하세요. 이미 저장된 방송에 패널을 추가하려면 새 요청 ID로 편성하세요.
 
-재생 액션이 `program_changed`를 반환하면 준비한 방송표와 현재 카탈로그의 음원이 달라 재생을 시작하지 않은 것입니다. `radio_status`에는 `prepared`로 남습니다. 기존 `request_id`만 다시 보내면 같은 방송표가 선택됩니다. 새 음원을 확인한 뒤 기존 방송표를 `radio_control`의 `stop`으로 취소하고 새 `request_id`로 다시 편성하세요.
+재생 액션이 `program_changed`를 반환하면 준비할 때 기록한 곡 ID·제목·아티스트·파일 경로 또는 URL이 현재 카탈로그와 달라 재생을 시작하지 않은 것입니다. 같은 경로에 있는 파일의 바이트는 비교하지 않습니다. `radio_status`에는 `prepared`로 남습니다. 기존 `request_id`만 다시 보내면 같은 방송표가 선택됩니다. 새 음원을 확인한 뒤 기존 방송표를 `radio_control`의 `stop`으로 취소하고 새 `request_id`로 다시 편성하세요.
 
 `out.action_completed:radio_start`는 재생을 인수했다는 신호입니다. 특정 회차가 끝났는지는 그 회차의 `request_id`로 `radio_status`를 조회하고, 현재 재생 상태는 `out.playback`에서 봅니다. `--runtime-tts`로 설치하면 DJ와 패널 각각의 런타임 목소리를 사용합니다.
 

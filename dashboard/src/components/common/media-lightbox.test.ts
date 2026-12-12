@@ -22,6 +22,53 @@ describe('MediaLightbox', () => {
     expect(stepLightboxZoom({ kind: 'percent', value: 50 }, 'out')).toEqual({ kind: 'percent', value: 50 })
   })
 
+  it('keeps file actions reachable and closes details before the viewer', async () => {
+    const onClose = vi.fn()
+    const copy = vi.fn()
+    const view = render(html`
+      <${MediaLightbox} title="room.png" onClose=${onClose}
+        content=${{ kind: 'image', src: 'blob:room', alt: 'Room' }}
+        footer=${html`<span>image/png</span>`}
+        actions=${html`<button type="button" onClick=${copy}>Copy</button>`} />
+    `)
+    await lightboxDrawn()
+    const close = view.getByRole('button', { name: '닫기' })
+    const toggle = view.getByRole('button', { name: '파일 정보와 작업' })
+    expect(document.activeElement).toBe(close)
+    expect(fireEvent.keyDown(close, { key: 'Enter', repeat: true })).toBe(false)
+    expect(view.queryByRole('button', { name: 'Copy' })).toBeNull()
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    const action = view.getByRole('button', { name: 'Copy' })
+    expect(document.getElementById(toggle.getAttribute('aria-controls')!)?.contains(action)).toBe(true)
+    action.focus()
+    fireEvent.click(action)
+    expect(copy).toHaveBeenCalledTimes(1)
+    fireEvent.keyDown(action, { key: 'Escape', isComposing: true })
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.keyDown(action, { key: 'Escape' })
+    expect(document.activeElement).toBe(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(view.queryByRole('button', { name: 'Copy' })).toBeNull()
+    fireEvent.keyDown(toggle, { key: 'Escape', repeat: true })
+    expect(onClose).not.toHaveBeenCalled()
+    fireEvent.keyDown(toggle, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('retains keyboard access when a failed image removes the zoom controls', async () => {
+    const view = render(html`
+      <${MediaLightbox} title="Map" onClose=${vi.fn()}
+        content=${{ kind: 'image', src: 'blob:map', alt: 'Map' }} />
+    `)
+    await lightboxDrawn()
+    view.getByRole('button', { name: '확대' }).focus()
+    fireEvent.error(view.getByRole('img'))
+    expect(view.queryByRole('button', { name: '확대' })).toBeNull()
+    expect(document.activeElement).toBe(view.getByRole('button', { name: '닫기' }))
+    expect(view.getByRole('alert')).toBeTruthy()
+  })
+
   it('supports zoom controls, keyboard +/-/0 shortcuts, and interactive image hotspots', async () => {
     const onClose = vi.fn()
     viewportWidth.value = 390
@@ -103,6 +150,16 @@ describe('MediaLightbox', () => {
     fireEvent.load(image)
     fireEvent.click(view.getByRole('button', { name: '확대' }))
     fireEvent.click(view.getByRole('button', { name: '오른쪽으로 90도 회전' }))
+    const viewport = view.getByRole('region', { name: '확대 이미지' })
+    Object.defineProperty(viewport, 'scrollWidth', { value: 300 })
+    Object.defineProperty(viewport, 'clientWidth', { value: 200 })
+    viewport.focus()
+    expect(document.activeElement).toBe(viewport)
+    fireEvent.keyDown(viewport, { key: 'ArrowRight', isComposing: true })
+    expect(viewport.scrollLeft).toBe(0)
+    expect(fireEvent.keyDown(viewport, { key: 'ArrowRight' })).toBe(false)
+    expect(viewport.scrollLeft).toBeGreaterThan(0)
+    expect(select).not.toHaveBeenCalled()
     expect(view.getByTestId('lightbox-stage').style.width).toBe('300px')
     expect(view.getByRole('button', { name: 'Room' }).style.left).toBe('75%')
     expect(view.getByRole('button', { name: 'Room' }).style.top).toBe('10%')
@@ -178,6 +235,7 @@ describe('MediaLightbox', () => {
       <${MediaLightbox}
         title="clip.mp4"
         content=${{ kind: 'video', src: 'blob:demo-video', poster: 'blob:demo-poster' }}
+        actions=${html`<button type="button">Download</button>`}
         onClose=${onClose}
       />
     `)
@@ -186,5 +244,12 @@ describe('MediaLightbox', () => {
     expect(video).not.toBeNull()
     expect(video.getAttribute('src')).toBe('blob:demo-video')
     expect(video.getAttribute('poster')).toBe('blob:demo-poster')
+    const close = document.querySelector<HTMLButtonElement>('.media-lightbox-close')!
+    // Native video controls must be reachable from both sides of the Tab loop.
+    expect(fireEvent.keyDown(close, { key: 'Tab' })).toBe(true)
+    video.focus()
+    expect(document.activeElement).toBe(video)
+    expect(fireEvent.keyDown(video, { key: 'Tab' })).toBe(true)
+    expect(fireEvent.keyDown(video, { key: 'Tab', shiftKey: true })).toBe(true)
   })
 })

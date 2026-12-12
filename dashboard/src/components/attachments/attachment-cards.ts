@@ -37,6 +37,8 @@ import { MusicOpenButton } from '../common/music-open'
 import { currentSessionEpoch, sessionEpoch } from '../../core/auth'
 import { MidiScorePlayer, formatPlaybackTime } from '../common/alphatab-score'
 import { copyToClipboard } from '../common/copyable-code'
+import { preventRepeatedEnter } from '../../lib/keyboard'
+import { previewTrigger } from '../primitives/chat-preview-modal'
 import { MediaLightbox } from '../common/media-lightbox'
 import {
   AudioWaveform,
@@ -447,6 +449,9 @@ export function VideoAttachmentCard({
   const currentWorkspace = workspaceEpoch === epoch
   const [hostRef, inView] = useInViewOnce<HTMLDivElement>()
   const videoRef = useRef<HTMLVideoElement>(null)
+  const retry = useRef<HTMLButtonElement>(null)
+  const cardTitle = useRef<HTMLDivElement>(null)
+  const returnToRetry = useRef(false)
   const [videoUrl, setVideoUrl] = useState<string | null>(null)
   const [posterUrl, setPosterUrl] = useState<string | null>(null)
   const [naturalDims, setNaturalDims] = useState<{ readonly w: number; readonly h: number } | null>(
@@ -460,6 +465,12 @@ export function VideoAttachmentCard({
   const [copiedKey, triggerCopy] = useCopyFeedback<'id'>()
   const [zoomOpen, setZoomOpen] = useState(false)
   const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    if (!returnToRetry.current) return
+    returnToRetry.current = false
+    if (document.activeElement === document.body) retry.current?.focus()
+  }, [videoUrl])
 
   useEffect(() => () => revokeUrlSafe(videoUrl), [videoUrl])
   useEffect(() => () => revokeUrlSafe(posterUrl), [posterUrl])
@@ -573,6 +584,9 @@ export function VideoAttachmentCard({
                     el.playbackRate = playbackRate
                   }}
                   onError=${() => {
+                    // A late decode failure removes both the player and its opener.
+                    returnToRetry.current = zoomOpen || document.activeElement === videoRef.current
+                    setZoomOpen(false)
                     setVideoUrl((prev) => {
                       revokeUrlSafe(prev)
                       return null
@@ -591,13 +605,18 @@ export function VideoAttachmentCard({
         <div className="att-card-head att-video-head">
           <span className="att-audio-badge mono">${badge}</span>
           <div className="att-card-info">
-            <div className="att-card-title">${title}</div>
+            <div ref=${cardTitle} tabIndex=${-1} className="att-card-title">${title}</div>
             <div className="att-card-meta mono">${meta}</div>
           </div>
         </div>
         <div className="att-card-actions">
           ${error && html`
-            <button type="button" className="btn-ghost btn-compact" onClick=${() => setAttempt((n) => n + 1)}>
+            <button ref=${retry} type="button" className="btn-ghost btn-compact"
+              onKeyDown=${preventRepeatedEnter}
+              onClick=${() => {
+                cardTitle.current?.focus({ preventScroll: true })
+                setAttempt((n) => n + 1)
+              }}>
               다시 불러오기
             </button>
           `}
@@ -614,10 +633,10 @@ export function VideoAttachmentCard({
             <button
               type="button"
               className="btn-ghost btn-compact"
-              onClick=${() => {
+              ...${previewTrigger(() => {
                 videoRef.current?.pause()
                 setZoomOpen(true)
-              }}
+              })}
               aria-label=${`${title} 크게 보기`}
             >
               확대
@@ -641,15 +660,17 @@ export function VideoAttachmentCard({
         </div>
       </div>
 
-      ${error && html`<div className="ap-error" role="alert">${error}</div>`}
+      ${error && !zoomOpen && html`<div className="ap-error" role="alert">${error}</div>`}
 
       ${zoomOpen && videoUrl && html`
         <${MediaLightbox}
           title=${title}
           subtitle=${meta}
           content=${{ kind: 'video', src: videoUrl, poster: posterUrl }}
+          errorBanner=${error}
           actions=${html`
-            <button type="button" className="btn-ghost btn-compact" disabled=${downloading} onClick=${() => void handleDownload()}>
+            <button type="button" className="btn-ghost btn-compact" aria-disabled=${downloading}
+              onKeyDown=${preventRepeatedEnter} onClick=${() => void handleDownload()}>
               ${downloading ? '다운로드 중…' : '다운로드'}
             </button>
           `}

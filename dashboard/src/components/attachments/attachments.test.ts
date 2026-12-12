@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -450,6 +450,7 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
     // Open lightbox modal
     fireEvent.click(view.getByRole('button', { name: '브라우저 캡처 크게 보기' }))
     const dialog = await lightboxDialog()
+    fireEvent.click(view.getByRole('button', { name: '파일 정보와 작업' }))
     expect(dialog?.textContent).toContain('1280×720')
     expect(dialog?.textContent).toContain('image/png')
     expect(dialog?.textContent).toContain('도구 캡처')
@@ -614,9 +615,27 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
       expect(videoEl?.getAttribute('src')).toMatch(/^blob:mock-media-/)
     })
 
-    fireEvent.click(view.getByRole('button', { name: 'capture.mp4 크게 보기' }))
+    const trigger = view.getByRole('button', { name: 'capture.mp4 크게 보기' })
+    fireEvent.click(trigger)
     const dialog = await lightboxDialog()
-    expect(dialog?.querySelector('video')).not.toBeNull()
+    expect(dialog.querySelector('video')).not.toBeNull()
+    expect(within(dialog).getByRole('button', { name: '다운로드' })).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: '닫기' }))
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+    expect(fireEvent.keyDown(trigger, { key: 'Enter', repeat: true })).toBe(false)
+
+    // A delayed decode error on the original player removes the zoom trigger.
+    fireEvent.click(trigger)
+    await lightboxDialog()
+    fireEvent.error(videoCard.querySelector('video')!)
+    await waitFor(() => expect(view.queryByRole('dialog')).toBeNull())
+    expect(within(videoCard).getByRole('alert')).toBeTruthy()
+    const retry = within(videoCard).getByRole('button', { name: '다시 불러오기' })
+    await waitFor(() => expect(document.activeElement).toBe(retry))
+    fireEvent.click(retry)
+    await within(videoCard).findByRole('button', { name: 'capture.mp4 크게 보기' })
+    expect(videoCard.contains(document.activeElement)).toBe(true)
+    expect(view.queryByRole('dialog')).toBeNull()
   })
 
   it('hydrates same-origin /api/v1/attachments/* images inside MarkdownContent under cookie auth', async () => {
@@ -674,9 +693,8 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
     fireEvent.click(view.getByRole('button', { name: 'screenshot.png 크게 보기' }))
     const dialog = await lightboxDialog()
     expect(dialog).not.toBeNull()
-    const lightboxDownloadBtn = Array.from(dialog.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === '다운로드',
-    ) as HTMLButtonElement
+    fireEvent.click(view.getByRole('button', { name: '파일 정보와 작업' }))
+    const lightboxDownloadBtn = within(dialog).getByRole('button', { name: '다운로드' })
     fireEvent.click(lightboxDownloadBtn)
 
     await waitFor(() => {

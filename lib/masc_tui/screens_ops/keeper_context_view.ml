@@ -266,34 +266,10 @@ let draw_composition_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
         let y = ref content.y in
         let bot = Rect.bottom content in
         (* 1. Context Window Occupancy Ratio Gauge *)
-        let denom_opt =
-          match r.provider_context_window with
-          | Some w when w > 0 -> Some w
-          | Some _ | None -> r.context_window
-        in
-        let used_obs =
-          match r.usage.input_tokens with
-          | Some n -> Observed.known ~observed_at:Clock.Mono.zero (float_of_int n)
-          | None -> Observed.unreported
-        in
-        let lim_obs =
-          match denom_opt with
-          | Some n -> Observed.known ~observed_at:Clock.Mono.zero (float_of_int n)
-          | None -> Observed.unreported
-        in
+        let gauge = Keeper_context_usage.gauge r in
         if !y + 1 < bot then begin
           let gauge_h = if bot - !y >= 14 then 2 else 1 in
           let g_rect = Rect.make ~x:content.x ~y:!y ~w:content.w ~h:gauge_h in
-          let prov_hint =
-            match r.usage.input_provenance with
-            | Some Turn_input_provenance.Context_estimate ->
-                Some (Say.make ~ko:"추정치" ~en:"estimate")
-            | Some Turn_input_provenance.Measured_request ->
-                Some (Say.make ~ko:"실측 요청" ~en:"dispatched")
-            | Some Turn_input_provenance.Agent_held_context ->
-                Some (Say.make ~ko:"에이전트 집계" ~en:"agent count")
-            | None -> None
-          in
           let spec : Chart.Spec.t =
             {
               title = Say.make ~ko:"컨텍스트 점유" ~en:"Context Window";
@@ -301,11 +277,11 @@ let draw_composition_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
               kind =
                 Chart.Spec.Ratio_gauge
                   {
-                    used = used_obs;
-                    limit = lim_obs;
+                    used = gauge.used;
+                    limit = gauge.limit;
                     unit = Format_val.Tokens;
                     gradient = Chart.Gradient.Thermal;
-                    reset_hint = prov_hint;
+                    reset_hint = gauge.hint;
                   };
             }
           in
@@ -317,15 +293,26 @@ let draw_composition_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
         (* 2. Provider Usage Strip & Latency *)
         if !y < bot then begin
           let cache_pct_s =
-            match (r.usage.input_tokens, r.usage.cache_read_input_tokens) with
-            | Some inp, Some cr when inp > 0 ->
-                Printf.sprintf " (%.0f%%)"
-                  (float_of_int cr /. float_of_int inp *. 100.0)
-            | _ -> ""
+            match Keeper_context_usage.cache_hit_ratio r.usage with
+            | Some ratio -> Printf.sprintf " (%.0f%%)" (100. *. ratio)
+            | None -> ""
+          in
+          let scope =
+            match r.usage.scope with
+            | Per_request ->
+                (match r.usage.input_provenance with
+                 | Some Measured_request -> ""
+                 | Some Context_estimate -> Ops_common.say model ~ko:"추정 · " ~en:"Estimate · "
+                 | Some Agent_held_context ->
+                     Ops_common.say model ~ko:"에이전트 집계 · " ~en:"Agent count · "
+                 | None -> Ops_common.say model ~ko:"출처 미상 · " ~en:"Unknown source · ")
+            | (Turn_total | Conversation_cumulative | Usage_scope_unavailable) as scope ->
+                Say.resolve model.lang (Keeper_context_usage.scope_label scope) ^ " · "
           in
           let usage_line =
             Printf.sprintf
-              "In %s · CacheR %s%s · CacheW %s · Out %s · Lat %s · TTFRC %s"
+              "%sIn %s · CacheR %s%s · CacheW %s · Out %s · Lat %s · TTFRC %s"
+              scope
               (format_tokens_opt ~lang:model.lang r.usage.input_tokens)
               (format_tokens_opt ~lang:model.lang
                  r.usage.cache_read_input_tokens)
@@ -348,14 +335,14 @@ let draw_composition_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
             let samples =
               List.rev page.entries
               |> List.map (fun (e : Wire_keeper_context.turn_record_entry) ->
-                     match e.record.usage.input_tokens with
+                     match Keeper_context_usage.request_input e.record.usage with
                      | Some n when n > 0 -> Chart.Series.Value (float_of_int n)
                      | Some _ -> Chart.Series.Zero
                      | None -> Chart.Series.Absent)
               |> Array.of_list
             in
             let lbl =
-              Ops_common.say model ~ko:"최근 턴 입력 추이: " ~en:"Recent Input: "
+              Ops_common.say model ~ko:"최근 요청 입력 " ~en:"Request input "
             in
             let adv =
               Ops_common.put_line ~clip:content grid ~x:content.x ~y:!y
@@ -635,33 +622,16 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
           match opt with Some true -> "on" | Some false -> "off" | None -> "—"
         in
         let cost_s =
-          let has_cache_tokens =
-            match
-              ( r.usage.cache_read_input_tokens,
-                r.usage.cache_creation_input_tokens )
-            with
-            | Some cr, _ when cr > 0 -> true
-            | _, Some cc when cc > 0 -> true
-            | (Some _ | None), (Some _ | None) -> false
-          in
-          let measured_input =
-            match r.usage.input_provenance with
-            | Some Turn_input_provenance.Measured_request -> true
-            | Some
-                ( Turn_input_provenance.Context_estimate
-                | Turn_input_provenance.Agent_held_context )
-            | None -> false
-          in
           match (r.price_input_per_million, r.price_output_per_million) with
           | Some pin, Some pout -> (
-              match (r.usage.input_tokens, r.usage.output_tokens) with
-              | Some tin, Some tout when measured_input && not has_cache_tokens ->
+              match Keeper_context_usage.plain_rate_counts r.usage with
+              | Some (tin, tout) ->
                   let usd =
                     (float_of_int tin *. pin +. float_of_int tout *. pout)
                     /. 1_000_000.0
                   in
                   Printf.sprintf "$%.5f (in $%.2f/M · out $%.2f/M)" usd pin pout
-              | (Some _ | None), (Some _ | None) ->
+              | None ->
                   Printf.sprintf "in $%.2f/M · out $%.2f/M" pin pout)
           | Some pin, None -> Printf.sprintf "in $%.2f/M" pin
           | None, Some pout -> Printf.sprintf "out $%.2f/M" pout
@@ -1445,12 +1415,20 @@ let draw_response_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
         let push style txt = rows_acc := Text (style, txt) :: !rows_acc in
         let section title = rows_acc := Section title :: !rows_acc in
         let finish_s = Option.value ~default:"—" r.finish_reason in
+        let scope =
+          Say.resolve model.lang (Keeper_context_usage.scope_label r.usage.scope)
+        in
+        let turn_output =
+          match r.turn_output_tokens with
+          | Some _ -> " · TurnOut: " ^ format_tokens_opt ~lang:model.lang r.turn_output_tokens
+          | None -> ""
+        in
         push
           (Typography.anchor ~bg theme)
-          (Printf.sprintf "Finish: %s · Out: %s · TurnOut: %s · ExecIDs: %d"
-             finish_s
+          (Printf.sprintf "Finish: %s · %s Out: %s%s · ExecIDs: %d"
+             finish_s scope
              (format_tokens_opt ~lang:model.lang r.usage.output_tokens)
-             (format_tokens_opt ~lang:model.lang r.turn_output_tokens)
+             turn_output
              (List.length r.execution_ids));
         (match Keeper_context_store.transcript_for_selected_turn st with
         | Some tr when tr.found ->

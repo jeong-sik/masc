@@ -374,6 +374,7 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                     (fun (r : Wire_runtime.keeper_efficiency_row) ->
                       String.equal r.keeper keeper)
                     eff.keepers
+                  |> Option.map (fun row -> eff.month, row)
             in
             let skip = Int.max 0 model.nav.queue_scroll_offset in
             let vy = ref 0 in
@@ -419,35 +420,20 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                  end;
                  incr vy
              | _ -> ());
-            let ctx_used, ctx_hint, ctx_estimated =
-              match keeper_opt with
-              | Some k -> context_gauge_reading k
-              | None -> (Observed.unreported, None, false)
-            in
-            let used_obs, lim_obs, unit_kind =
+            let used_obs, lim_obs, unit_kind, ctx_hint, ctx_estimated =
               match turn_entry with
               | Some e ->
-                  let r = e.record in
-                  let denom =
-                    match r.provider_context_window with
-                    | Some w when w > 0 -> Some w
-                    | Some _ | None -> r.context_window
-                  in
-                  ( (match r.usage.input_tokens with
-                     | Some n ->
-                         Observed.known ~observed_at:Clock.Mono.zero
-                           (float_of_int n)
-                     | None -> Observed.unreported),
-                    (match denom with
-                     | Some n ->
-                         Observed.known ~observed_at:Clock.Mono.zero
-                           (float_of_int n)
-                     | None -> Observed.unreported),
-                    Format_val.Tokens )
+                  let gauge = Keeper_context_usage.gauge e.record in
+                  (gauge.used, gauge.limit, Format_val.Tokens, gauge.hint, gauge.estimated)
               | None ->
+                  let ctx_used, hint, estimated =
+                    match keeper_opt with
+                    | Some k -> context_gauge_reading k
+                    | None -> (Observed.unreported, None, false)
+                  in
                   ( ctx_used,
                     Observed.known ~observed_at:Clock.Mono.zero 100.0,
-                    Format_val.Percent )
+                    Format_val.Percent, hint, estimated )
             in
             (let sy = screen_y_for !vy in
              if !vy >= skip && sy + 2 <= bottom then begin
@@ -455,7 +441,7 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                let spec : Chart.Spec.t =
                  {
                    title =
-                     (if ctx_estimated && Option.is_none turn_entry then
+                     (if ctx_estimated then
                         Say.make ~ko:"컨텍스트 윈도우 점유율 (추정)"
                           ~en:"Context Window Fill (estimate)"
                       else
@@ -549,56 +535,54 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               | None -> ()
             in
             (match eff_row with
-             | Some r ->
+             | Some (month, r) ->
                  let sy = screen_y_for !vy in
                  if !vy >= skip && sy + 3 <= bottom then begin
-                   let cache_r =
-                     match Observed.to_option r.cache_read_tokens with
-                     | Some v -> float_of_int v
-                     | None -> 0.0
+                   (* The efficiency window can include requests with no
+                      cache report. Only the paired denominator can be split. *)
+                   let inputs, hit =
+                     let unknown n =
+                       (Say.make ~ko:"읽기 미상" ~en:"Read unknown",
+                        float_of_int n, Theme.Status_attention)
+                     in
+                     match Keeper_context_usage.coverage ~total:r.input_tokens
+                             ~paired_input:r.cache_paired_input_tokens
+                             ~paired_read:r.cache_paired_read_tokens with
+                     | None -> [unknown r.input_tokens], Observed.unreported
+                     | Some { reads; other; unknown = remainder } ->
+                         let paired =
+                           [ (Say.make ~ko:"캐시 읽기" ~en:"Cache read",
+                              float_of_int reads, Theme.Status_ok)
+                           ; (Say.make ~ko:"그 외 입력" ~en:"Other input",
+                              float_of_int other, Theme.Status_active) ]
+                         in
+                         (if remainder = 0 then paired else paired @ [unknown remainder]),
+                         r.cache_hit_pct
                    in
-                   let cache_w =
-                     match Observed.to_option r.cache_creation_tokens with
-                     | Some v -> float_of_int v
-                     | None -> 0.0
-                   in
-                   let uncached =
-                     Float.max 0.0
-                       (float_of_int r.input_tokens -. cache_r -. cache_w)
+                   let pct = Format_val.format_observed Format_val.Percent hit ~lang in
+                   let writes =
+                     Format_val.format_observed Format_val.Tokens
+                       (Observed.map float_of_int r.cache_creation_tokens) ~lang
                    in
                    let out_tok = float_of_int r.output_tokens in
                    let bar_r = Rect.make ~x:body_r.x ~y:sy ~w:body_r.w ~h:3 in
                    let spec : Chart.Spec.t =
                      {
                        title =
-                         Say.make ~ko:"프롬프트 캐시 구성"
-                           ~en:"Prompt Cache Breakdown";
+                         Say.make ~ko:"Keeper 누적 사용량" ~en:"Keeper usage";
                        kind =
                          Chart.Spec.Stacked_bar
                            {
                              segments =
-                               [
-                                 ( Say.make ~ko:"캐시 읽기" ~en:"Cache Read",
-                                   cache_r,
-                                   Theme.Status_ok );
-                                 ( Say.make ~ko:"캐시 쓰기" ~en:"Cache Write",
-                                   cache_w,
-                                   Theme.Status_active );
-                                 ( Say.make ~ko:"비캐시 입력" ~en:"Uncached",
-                                   uncached,
-                                   Theme.Status_attention );
+                               inputs @ [
                                  ( Say.make ~ko:"출력" ~en:"Output",
                                    out_tok,
                                    Theme.Status_historical );
                                ];
                              total_label =
                                Say.make
-                                 ~ko:(Printf.sprintf "적중률 %s"
-                                        (Format_val.format_observed
-                                           Format_val.Percent r.cache_hit_pct ~lang))
-                                 ~en:(Printf.sprintf "Hit %s"
-                                        (Format_val.format_observed
-                                           Format_val.Percent r.cache_hit_pct ~lang));
+                                 ~ko:(Printf.sprintf "%s 월간 집계 · 관측 적중률 %s · 쓰기 %s" month pct writes)
+                                 ~en:(Printf.sprintf "%s monthly · reported hit %s · writes %s" month pct writes);
                              unit = Format_val.Tokens;
                            };
                        hotkey_hint = None;
@@ -674,13 +658,22 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                    | Keeper_cache_outcome_reading.Ledger_row_unreadable e ->
                        "Cache: ledger err " ^ e
                    | Keeper_cache_outcome_reading.Not_per_request req ->
-                       Printf.sprintf "Cache: session-scoped (%s)" req.runtime_id
-                   | Keeper_cache_outcome_reading.First_request { earlier; _ } -> (
+                       Printf.sprintf "Cache: %s (%s)"
+                         (Say.resolve lang (Keeper_context_usage.scope_label req.scope))
+                         req.runtime_id
+                   | Keeper_cache_outcome_reading.First_request { request; earlier; _ } -> (
                        match earlier with
                        | Keeper_cache_outcome_reading.No_earlier_request
                            { horizon_s } ->
-                           Printf.sprintf "Cache: cold (no prev in %.0fs)"
-                             horizon_s
+                           (* The lookback can end before the matching write. *)
+                           let read =
+                             match request.cache_read_tokens with
+                             | Some n -> Format_val.format_value Format_val.Tokens (float_of_int n)
+                             | None -> say ~ko:"미보고" ~en:"unreported"
+                           in
+                           say
+                             ~ko:(Printf.sprintf "캐시 읽기 %s · %.0f초 내 이전 요청 없음" read horizon_s)
+                             ~en:(Printf.sprintf "Cache read %s · no prior request in %.0fs" read horizon_s)
                        | Keeper_cache_outcome_reading.Earlier
                            { idle; prefix; _ } ->
                            let ttl_s =

@@ -1,6 +1,11 @@
 (include_subdirs no)
 
 (test
+ (name test_keeper_context_usage)
+ (modules test_keeper_context_usage)
+ (libraries masc.masc_types masc_tui_store alcotest))
+
+(test
  (name test_store)
  (modules test_store)
  (libraries

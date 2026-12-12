@@ -965,6 +965,78 @@ let test_an_opening_call_retries_only_what_may_pass () =
    | Ok _ | Error _ -> fail "a rejected token settles as rejected");
   check (list (float 0.)) "no wait before giving up" [] !sleeps
 
+(* RFC a-keeper-has-its-own-slack-app §3.1: an app file holds both tokens
+   as non-empty TOML strings. *)
+let test_an_app_file_needs_both_tokens () =
+  let module K = Server_slack_keeper_apps in
+  let refusal_of content =
+    with_temp_toml content (fun path ->
+      match K.read_app_file path with
+      | Ok _ -> "read"
+      | Error (Slack_app.Missing_token Slack_app.App_token) -> "missing app_token"
+      | Error (Slack_app.Missing_token Slack_app.Bot_token) -> "missing bot_token"
+      | Error (Slack_app.Invalid_file _) -> "invalid"
+      | Error (Slack_app.Same_token_as _ | Slack_app.Rows_unreadable _) -> "unexpected")
+  in
+  check string "both tokens" "read"
+    (refusal_of "app_token = \"xapp-1\"\nbot_token = \"xoxb-1\"\n");
+  check string "no bot token" "missing bot_token" (refusal_of "app_token = \"xapp-1\"\n");
+  check string "an empty app token" "missing app_token"
+    (refusal_of "app_token = \"\"\nbot_token = \"xoxb-1\"\n");
+  check string "a number" "invalid" (refusal_of "app_token = 1\nbot_token = \"xoxb-1\"\n");
+  check string "not TOML" "invalid" (refusal_of "app_token = [\n")
+
+(* RFC a-keeper-has-its-own-slack-app §3.3 step 1 and §3.7: rows come first,
+   then the file, then the tokens against the shared app and each other. *)
+let test_app_files_decide_which_apps_start () =
+  let module K = Server_slack_keeper_apps in
+  let tokens app bot = Ok { K.app_token = app; bot_token = bot } in
+  let no_rows = Ok { K.channels = []; direct_messages = [] } in
+  let rows_for = function
+    | "unreadable" ->
+      Error (Channel_gate_binding_store.Binding_store_io_failed "disk")
+    | "bound" -> Ok { K.channels = [ "C1" ]; direct_messages = [] }
+    | _ -> no_rows
+  in
+  let entries, started =
+    K.decide
+      ~shared:{ K.shared_app_token = Some "xapp-shared"; shared_bot_token = Some "xoxb-shared" }
+      ~rows_for
+      [ ("unreadable", tokens "xapp-u" "xoxb-u")
+      ; ("bound", tokens "xapp-b" "xoxb-b")
+      ; ("broken", Error (Slack_app.Missing_token Slack_app.Bot_token))
+      ; ("borrower", tokens "xapp-own" "xoxb-shared")
+      ; ("twin-a", tokens "xapp-twin-a" "xoxb-twin")
+      ; ("twin-b", tokens "xapp-twin-b" "xoxb-twin")
+      ; ("sangsu", tokens "xapp-sangsu" "xoxb-sangsu")
+      ]
+  in
+  let label = function
+    | Slack_app.Started Slack_app.Verifying -> "started"
+    | Slack_app.Started (Slack_app.Open _ | Slack_app.Closed _) -> "unexpected"
+    | Slack_app.Not_started (Slack_app.Rows_remain { channels; _ }) ->
+      "rows remain: " ^ String.concat "," channels
+    | Slack_app.Not_started (Slack_app.Refused (Slack_app.Rows_unreadable _)) -> "rows unreadable"
+    | Slack_app.Not_started (Slack_app.Refused (Slack_app.Missing_token _)) -> "missing token"
+    | Slack_app.Not_started (Slack_app.Refused (Slack_app.Invalid_file _)) -> "invalid file"
+    | Slack_app.Not_started (Slack_app.Refused (Slack_app.Same_token_as Slack_app.Shared)) ->
+      "same token as the shared app"
+    | Slack_app.Not_started
+        (Slack_app.Refused (Slack_app.Same_token_as (Slack_app.Keeper_app { keeper_name }))) ->
+      "same token as " ^ keeper_name
+  in
+  check (list (pair string string)) "each file's entry"
+    [ ("unreadable", "rows unreadable")
+    ; ("bound", "rows remain: C1")
+    ; ("broken", "missing token")
+    ; ("borrower", "same token as the shared app")
+    ; ("twin-a", "same token as twin-b")
+    ; ("twin-b", "same token as twin-a")
+    ; ("sangsu", "started")
+    ]
+    (List.map (fun (name, entry) -> (name, label entry)) entries);
+  check (list string) "only the clean app gets its tokens" [ "sangsu" ] (List.map fst started)
+
 (* RFC a-keeper-has-its-own-slack-app §3.5. A person's channel thread reply
    without a mention is a turn only in a thread the Keeper joined: one this
    bot opened, or one where the Keeper took a turn. Elsewhere it is ambient,
@@ -1526,6 +1598,9 @@ let () =
         ; test_case "unknown original route refuses ACK" `Quick test_unknown_original_route_refuses_ack
         ; test_case "an opening call retries only what may pass" `Quick
             test_an_opening_call_retries_only_what_may_pass
+        ; test_case "an app file needs both tokens" `Quick test_an_app_file_needs_both_tokens
+        ; test_case "app files decide which apps start" `Quick
+            test_app_files_decide_which_apps_start
         ; test_case "a thread reply is a turn only in a joined thread" `Quick
             test_a_thread_reply_is_a_turn_only_in_a_joined_thread
         ; test_case "a dropped mention still joins its thread" `Quick

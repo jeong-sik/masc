@@ -525,12 +525,14 @@ let commit_evidence (event : Goal_document.pending_event) =
         | _ -> invalid () in
       let* by = caller_of_payload payload in
       let goal_fields = List.remove_assoc "actor" (List.remove_assoc "store_version" fields) in
-      (match Goal_document.goal_of_yojson (`Assoc goal_fields), List.assoc_opt "store_version" fields with
-       | Ok goal, Some (`Int version) when String.equal goal.id event.goal_id
+      let* goal = Goal_document.goal_of_yojson (`Assoc goal_fields)
+        |> Result.map_error (fun (rejection : Goal_document.schema_rejection) -> rejection.detail) in
+      (match List.assoc_opt "store_version" fields with
+       | Some (`Int version) when String.equal goal.id event.goal_id
                                    && version = event.store_revision
                                    && Yojson.Safe.equal payload (snapshot ~by ~store_version:version goal) ->
            Ok Other_goal_write
-       | _ -> invalid ())
+       | Some _ | None -> invalid ())
   | Criterion_reviewed ->
       let+ _ = review_of_payload payload in Other_goal_write
   | Phase -> phase_commit payload

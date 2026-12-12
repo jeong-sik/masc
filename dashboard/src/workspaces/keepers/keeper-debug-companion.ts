@@ -380,8 +380,8 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     if (!mountedRef.current || seq !== traceSeqRef.current || activeKeeperRef.current !== keeperName || !isEpochCurrent(startEpoch)) return
     const errs: string[] = []
     if (allowTurnRead && tr && canAccessKeeperChat(ownership, authSession.peek())) {
-      if (tr.ok) setTurns(tr.value)
-      else errs.push(`턴 기록: ${tr.error.message}`)
+      setTurns(tr.ok ? tr.value : null)
+      if (!tr.ok) errs.push(`턴 기록: ${tr.error.message}`)
     }
     if (allowAdmin && canAccessKeeperPrivateContent(ownership, authSession.peek())) {
       if (tc) {
@@ -437,11 +437,14 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
   const loadExactTurn = useCallback(async (turnRef: string) => {
     if (!canAccessKeeperChat(ownership, authSession.peek())) return
     const startEpoch = currentSessionEpoch()
+    // Automatic capture selection must keep following the newest capture.
+    // A manual choice during the lookup supersedes it.
+    const selection = selectedTurnRefRef.current
     const seq = ++exactTurnSeqRef.current
     setExactTurn(null)
     const result = await fetchKeeperTurnRecordApi(keeperName, turnRef)
     if (!mountedRef.current || seq !== exactTurnSeqRef.current || activeKeeperRef.current !== keeperName
-      || selectedTurnRefRef.current !== turnRef || !isEpochCurrent(startEpoch)
+      || selectedTurnRefRef.current !== selection || !isEpochCurrent(startEpoch)
       || !canAccessKeeperChat(ownership, authSession.peek())) return
     setExactTurn({ keeperName, turnRef, epoch: startEpoch, result })
   }, [keeperName, ownershipKey])
@@ -467,6 +470,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
         setTurns(tr.value)
         latestRecordRef = tr.value.entries[0]?.record.turn_ref ?? null
       } else {
+        setTurns(null)
         errs.push(`턴 기록: ${tr.error.message}`)
       }
     }
@@ -490,15 +494,15 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     }
     if (errs.length > 0) setContextError(errs.join(' · '))
 
-    // The recent window may have advanced since Chat drew the selected turn's badge.
-    const requestedRef = selectedTurnRefRef.current
-    if (requestedRef !== null && allowTurnRead
-      && !(tr?.ok && tr.value.entries.some(({ record }) => record.turn_ref === requestedRef))) {
-      void loadExactTurn(requestedRef)
+    // Captures and records have independent retention windows. The cache card
+    // and the two input panes must resolve the same turn, including on first open.
+    const targetTurnRef = selectedTurnRefRef.current ?? capturedEntries[0]?.turn_ref ?? latestRecordRef
+    if (targetTurnRef !== null && allowTurnRead
+      && !(tr?.ok && tr.value.entries.some(({ record }) => record.turn_ref === targetTurnRef))) {
+      void loadExactTurn(targetTurnRef)
     }
     if (allowAdmin && canAccessKeeperPrivateContent(ownership, authSession.peek())) {
       const capturedRefs = new Set(capturedEntries.map((e) => e.turn_ref))
-      const targetTurnRef = requestedRef ?? capturedEntries[0]?.turn_ref ?? latestRecordRef
       const artifactSeq = ++turnArtifactSeqRef.current
       if (targetTurnRef !== null) {
         await loadTurnArtifacts(targetTurnRef, capturedRefs.has(targetTurnRef), artifactSeq, startEpoch)
@@ -661,8 +665,9 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
 
   const ctxChart = useMemo(() => buildContextFillSeries(turnRecords), [turnRecords])
   const cacheHitChart = useMemo(() => buildTurnCacheHitSeries(turnRecords), [turnRecords])
+  const effectiveTurnRef = selectedTurnRef ?? promptIndex[0]?.turn_ref ?? turnRecords[0]?.turn_ref ?? null
   const exactResult = exactTurn?.keeperName === keeperName && exactTurn.epoch === epoch
-    && exactTurn.turnRef === selectedTurnRef ? exactTurn.result : null
+    && exactTurn.turnRef === effectiveTurnRef ? exactTurn.result : null
   const exactError = exactResult?.ok === false ? exactResult.error : null
   const exactStatus = exactError === null
     ? '선택한 턴 기록을 불러오는 중…'
@@ -680,13 +685,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     }
     return [...map.values()].sort((a, b) => (b.ts !== a.ts ? b.ts - a.ts : b.absoluteTurn - a.absoluteTurn))
   }, [promptIndex, turnRecords, retainedTurn])
-  const effectiveTurnRef = selectedTurnRef ?? promptIndex[0]?.turn_ref ?? turnRecords[0]?.turn_ref ?? null
-  const selectedTurnRecord = useMemo(
-    () => turnRecords.find((r) => r.turn_ref === effectiveTurnRef)
-      ?? retainedTurn
-      ?? (selectedTurnRef === null ? turnRecords[0] ?? null : null),
-    [turnRecords, effectiveTurnRef, retainedTurn, selectedTurnRef],
-  )
+  const selectedTurnRecord = turnRecords.find(r => r.turn_ref === effectiveTurnRef) ?? retainedTurn
   const showSelectedTurnPlaceholder = selectedTurnRef !== null
     && !selectableTurns.some(({ turnRef }) => turnRef === selectedTurnRef)
   const cacheSegs = useMemo(() => computePromptCacheSegments(selectedTurnRecord), [selectedTurnRecord])
@@ -1057,7 +1056,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                         </span>
                       </div>
                       <div className="kp-roster-sub">사용량 범위: ${USAGE_SCOPE_LABELS[selectedTurnRecord?.usage_scope ?? 'unavailable']}</div>
-                      ${selectedTurnRef !== null && selectedTurnRecord === null
+                      ${effectiveTurnRef !== null && selectedTurnRecord === null
                         ? html`<div className="kp-empty" role="status">${exactStatus}</div>`
                         : cacheBarKnown
                         ? html`<svg className="kp-svg-bar" viewBox="0 0 100 12" preserveAspectRatio="none" aria-label="프롬프트 캐시 4구간 막대">

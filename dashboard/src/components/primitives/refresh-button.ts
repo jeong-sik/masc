@@ -81,6 +81,7 @@ export function RefreshButton(props: RefreshButtonProps) {
       type="button"
       className="btn-ghost refresh-btn"
       aria-busy=${shownBusy}
+      aria-label=${shownBusy && props.label ? `${label} · ${REFRESH_BUSY_LABEL}` : undefined}
       title=${shownBusy ? REFRESH_AGAIN_HINT : undefined}
       data-label=${label}
       data-busy-label=${REFRESH_BUSY_LABEL}

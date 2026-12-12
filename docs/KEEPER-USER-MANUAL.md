@@ -85,6 +85,7 @@ diff from all edited tabs before applying the changes.
 - Tab into the category list. Use Left, Right, Home or End to move, then Enter or Space to select. Tab continues into the panel.
 - Open the runtime picker and search by name. Use Up or Down to move through matches, Enter to choose and Escape to cancel.
 - Use the correction button beside an error to focus the corresponding field, even on another tab.
+- Press ⌘K or Ctrl+K to open the command palette. Use Up and Down in the search box to choose a command and Enter to run it. Tab reaches the Close button. Escape returns to the previous screen.
 - In the workspace **Settings** search box, type `/` to open commands. Up and Down move through matches, Enter runs the command, Escape closes the list and Tab leaves it.
 
 | Tab | What it controls |

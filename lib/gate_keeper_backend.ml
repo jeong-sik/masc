@@ -319,6 +319,15 @@ let accept_connector ~delivery ~clock:_ ~config ~channel ~channel_user_id
               ~surface_context:None
               ~attachments:[]
           in
+          (* Slack and Discord already recorded the original event at their
+             attention boundary. These native routes enter at the gate. *)
+          let capture channel =
+            External_activity_capture.chat ~base_path:config.Workspace.base_path ~keeper:keeper_name
+              ~key:(Keeper_chat_operation.Operation_id.to_string operation_id) channel in
+          let notify = match delivery.continuation_channel with
+            | Telegram _ -> capture Telegram
+            | Imessage _ -> capture Imessage
+            | Discord _ | Slack _ | Dashboard _ | Gate _ | Keeper _ | Unrouted _ -> ignore in
           (match
              Keeper_owner_registry.submit_operation
                ~base_path:config.Workspace.base_path
@@ -335,6 +344,7 @@ let accept_connector ~delivery ~clock:_ ~config ~channel ~channel_user_id
              Gate_protocol.Keeper_error_result
                (redact_text (Keeper_owner_registry.command_error_to_string error))
            | Ok acceptance ->
+             notify External_activity.Message;
              let operation = acceptance.Keeper_owner.operation in
              let operation_id =
                Keeper_chat_operation.Operation_id.to_string operation.operation_id

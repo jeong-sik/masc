@@ -31,6 +31,8 @@ let accept_resolved ~resolve ~after_commit ~config ~now ~headers ~body =
       | Storage_error detail ->
           Log.Keeper.warn "webhook receipt storage failed: %s" detail;
           Service_unavailable) in
+  External_activity_capture.webhook ~base_path:config.Workspace.base_path ~connection
+    ~key:row.event_id ~at:row.observed_at Received;
   after_commit row;
   Ok {event_id=row.event_id;acceptance}
 

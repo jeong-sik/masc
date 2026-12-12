@@ -460,6 +460,7 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
     ();
   Server_dashboard_http.install_goal_projection_observer ();
   Server_gate_connector_broadcast.install ~sw;
+  External_activity_capture.install ~sw;
   Keeper_registry.install_state_change_observer
     Server_routes_http_runtime.invalidate_full_health_snapshot_for_registry_change;
   Keeper_registry_broadcast.install_before_composite_changed

@@ -5,6 +5,7 @@ val of_continuation :
   ?imessage_destination:string -> Keeper_continuation_channel.t -> (t, string) result
 val to_yojson : t -> Yojson.Safe.t
 val of_yojson : Yojson.Safe.t -> (t, string) result
+val protocol : t -> [ `Telegram | `Imessage ]
 val connector : t -> string
 val channel_id : t -> string
 (** Original conversation binding key. *)

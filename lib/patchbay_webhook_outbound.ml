@@ -184,8 +184,15 @@ let prepare_bound ~config ?terminal (req : Patchbay_addon_driver.request) select
     "payload", public ] in
   let transport = Option.value ~default:transport (Eio.Fiber.get transport_key) in
   let perform ~max_reply_bytes =
-    send ~config ~transport ~url ~admitted ~delivery_id ~payload:transmitted ~max_reply_bytes
-    |> result ~delivery_id admitted in
+    let outcome = send ~config ~transport ~url ~admitted ~delivery_id ~payload:transmitted ~max_reply_bytes in
+    External_activity_capture.webhook ~base_path:config.Workspace.base_path ~connection:admitted
+      ~key:delivery_id ~at:(Time_compat.now ())
+      (match outcome with
+       | Acknowledged status -> Acknowledged status
+       | Unconfirmed_response status -> Unknown (Some status)
+       | Failed_before_post _ -> Not_dispatched
+       | Post_outcome_unknown _ -> Unknown None);
+    result ~delivery_id admitted outcome in
   Ok { Lane_addon_runtime.identity = admitted.identity;
        configuration_revision = admitted.configuration_revision; retained_input; perform }
 

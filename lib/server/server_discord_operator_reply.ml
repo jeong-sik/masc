@@ -330,11 +330,15 @@ let announce_settled ~base_path ~keeper_name ~operation_id =
 
 let dispatch ~sw ~root ~base_path ~path ~operation_id admission send =
   let worker = admission.worker in
+  let notify = External_activity_capture.chat ~base_path ~keeper:admission.keeper_name
+      ~key:(Keeper_operation_id.to_string operation_id) Discord in
   if Option.is_some (Eio.Switch.get_error sw) then (
     unregister worker;
     false)
   else
     let store outcome =
+      notify (External_activity.Post
+        (match outcome with Delivered _ -> Confirmed | Refused _ -> Not_sent | Unknown -> Unconfirmed));
       match settle ~root ~path worker outcome with
       | Ok () -> ()
       | Error _ -> Log.Server.warn "Discord operator reply terminal receipt unavailable"

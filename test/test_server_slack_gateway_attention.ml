@@ -111,7 +111,17 @@ let test_duplicate_wire_delivery_keeps_one_pending () =
       ~urgency:A.Mention ()
   in
   check (result string string) "same event id" first second;
-  check int "one pending" 1 (List.length (pending ~base_path ~keeper_name:"alpha"))
+  check int "one pending" 1 (List.length (pending ~base_path ~keeper_name:"alpha"));
+  let module Activity = Masc.External_activity in
+  let readers = Option.to_list (Activity.keeper "alpha") in
+  match Activity.page ~base_path ~readers ~before:None with
+  | Ok page ->
+      let open Yojson.Safe.Util in
+      let entries = page |> member "entries" |> to_list in
+      check int "one incoming message" 1 (List.length entries);
+      check string "Slack service" "slack" (List.hd entries |> member "service" |> to_string);
+      check string "receipt" "message" (List.hd entries |> member "kind" |> to_string)
+  | Error _ -> fail "Slack activity unavailable"
 
 (* Inbound identity rendering (issue #28376): the lane-shared mapping
    resolves the author label and never touches [user_id] or [ts] (identity

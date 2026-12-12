@@ -20,7 +20,8 @@ let of_continuation ?imessage_destination = function
   | Keeper_continuation_channel.Keeper _
   | Keeper_continuation_channel.Unrouted _ -> Error "native reply requires a Telegram or iMessage continuation"
 
-let connector = function Telegram _ -> "telegram" | Imessage _ -> "imessage"
+let protocol = function Telegram _ -> `Telegram | Imessage _ -> `Imessage
+let connector route = match protocol route with `Telegram -> "telegram" | `Imessage -> "imessage"
 let channel_id = function Telegram r -> Int64.to_string r.chat_id | Imessage r -> r.chat_identifier
 
 let destination_id = function Telegram r -> Int64.to_string r.chat_id | Imessage r -> r.chat_guid

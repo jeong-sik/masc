@@ -107,6 +107,7 @@
  (name test_file_peek)
  (modules test_file_peek)
  (libraries
+  masc.masc_types
   masc_tui_core
   masc_tui_keymap
   masc_tui_protocol

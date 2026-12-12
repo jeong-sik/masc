@@ -487,6 +487,7 @@ let fetches_for_keeper_context ?(include_cache_outcome = false) ~force ~name
       |> add_if
            (want_calls
             && (force || not ks.call_evidence_auth_denied)
+            && not (blocked_by_failure ks.call_evidence)
             && (not (is_absent_ref ks.absent_call_evidence_ref))
             && exec_ids <> []
             && not (matches_ref ks.call_evidence))

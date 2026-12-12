@@ -359,7 +359,8 @@ let test_quota_evidence () =
     let no_retry = "retryable", `Bool false in
     let test label fields expected =
       let error = `Assoc (field "message" "changed wording" :: fields) in
-      let record = `Assoc [ field "type" "turn.ended"; field "reason" "failed"; "error", error ] in
+      let record = `Assoc [ field "type" "turn.ended"; field "agentId" "main";
+                             field "reason" "failed"; "error", error ] in
       check_record label (Yojson.Safe.to_string record) expected
     in
     test "independent of text" [ provider; quota; status 429; no_retry ] true;
@@ -431,6 +432,79 @@ let test_numbered_endings () =
     | Error (Log.Malformed_record _) -> ()
     | Error err -> fail (Log.error_to_string err)
     | Ok _ -> fail "an invalid turn ID was treated as an unnumbered start")
+;;
+
+let test_unnumbered_overlap () =
+  with_home (fun home ->
+    let path = record_path home ~workspace ~id:session_id in
+    write_file path (text_of [ metadata_record ~version:"1.5"; binding_record ]);
+    let before = mark_of home in
+    append_file path (text_of [ prompt_record ]);
+    let next =
+      match Log.mark_next_prompt (next_of before) with
+      | Ok m -> m
+      | Error err -> fail (Log.error_to_string err)
+    in
+    append_file path (text_of (prompt_record :: compaction_records @ [ weekly_limit_record ]));
+    check string "overlapping unnumbered start cannot prove a failure" "none" (read_turn_end next);
+    check string "overlap in one read" "none" (read_turn_end before);
+    check_compactions "overlap does not hide compactions" 2 next;
+    let after = next_of next in
+    append_file path (text_of [ prompt_record; weekly_limit_record ]);
+    check string "the remaining old ending cannot settle a third start" "none" (read_turn_end after);
+    append_file path (text_of [ completed_record; prompt_record;
+      {|{"type":"turn.ended","agentId":"other","turnId":1,"reason":"cancelled"}|} ]);
+    check string "another agent cannot settle the next start" "none" (read_turn_end after);
+    append_file path (text_of [ completed_record ]);
+    check string "next unambiguous completion" "completed" (read_turn_end after))
+;;
+
+let test_input_attribution () =
+  with_home (fun home ->
+    let path = record_path home ~workspace ~id:session_id in
+    write_file path (text_of [ metadata_record ~version:"1.5"; binding_record ]);
+    let read m =
+      match Log.read_prompt m with
+      | Ok pair -> pair
+      | Error err -> fail (Log.error_to_string err)
+    in
+    let before = Log.expect_prompt (mark_of home) ~text:(Some "current") in
+    let old = {|{"type":"turn.prompt","agentId":"main","turnId":0,"input":[{"type":"text","text":"older"}]}|} in
+    let current = {|{"type":"turn.prompt","agentId":"main","turnId":1,"input":[{"type":"text","text":"current"}]}|} in
+    append_file path (text_of (old :: compaction_records @ [ weekly_limit_record ]));
+    let late, waiting = read before in
+    check string "a different input cannot prove quota" "none" (turn_end_name late.turn_end);
+    check int "keep the late start" 1 late.starts;
+    check int "keep the late compactions" 2 late.compactions;
+    append_file path (text_of [ current; old; weekly_limit_record ]);
+    let still_pending, started = read waiting in
+    check string "old pair cannot settle a confirmed start" "none"
+      (turn_end_name still_pending.turn_end);
+    append_file path (text_of [ completed_record ]);
+    let accepted, _ = read started in
+    check string "the matching ending settles across reads" "completed" (turn_end_name accepted.turn_end);
+    check bool "input confirmation survives the split" false (Log.missing_start started);
+    check int "compactions are not counted twice" 0 accepted.compactions;
+    let submit previous text =
+      match Log.mark_next_prompt previous with
+      | Ok m -> Log.expect_prompt m ~text:(Some text)
+      | Error err -> fail (Log.error_to_string err)
+    in
+    let failed_rpc = Log.expect_prompt (mark_of home) ~text:(Some "older") in
+    let other = submit failed_rpc "current" in
+    append_file path (text_of [ current; completed_record ]);
+    let middle, next = read other in
+    check string "a distinct middle prompt succeeds" "completed" (turn_end_name middle.turn_end);
+    let retry = submit next "older" in
+    append_file path (text_of [ old; weekly_limit_record ]);
+    let repeated, pending = read retry in
+    check string "earlier identical RPC was not erased" "none" (turn_end_name repeated.turn_end);
+    check bool "the retry is still missing a start" true (Log.missing_start pending);
+    append_file path (text_of [ old; weekly_limit_record; current; completed_record ]);
+    let settled, _ = read pending in
+    match settled.turn_end with
+    | Some (Log.Turn_failed { quota_evidence = Log.Non_retryable_quota; _ }) -> ()
+    | Some _ | None -> fail "a later unrelated start erased a confirmed quota")
 ;;
 
 let test_reads_how_the_prompt_ended () =
@@ -515,6 +589,7 @@ def send(obj):
     sys.stdout.flush()
 
 record = None
+delayed = None
 
 # Kimi Code 2.7.3 writes how a prompt ended after its answer: on 2026-11-27
 # the [turn.ended] record came 100 ms to 1 s after [end_turn] (#55292).
@@ -554,22 +629,33 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": SESSION}})
     elif method == "session/prompt":
         text = json.dumps(msg.get("params"))
+        number = 0 if any(k in text for k in ("weekly", "throttle", "flush-next", "defer-record")) else 1
+        current = json.dumps(dict(json.loads(PROMPT_RECORD), input=msg["params"]["prompt"], turnId=number)) + "\n"
+        if delayed is not None:
+            append(delayed + COMPACTION + WEEKLY_LIMIT)
+            delayed = None
+            if "same-input" in text:
+                send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+                continue
         if "defer-record" in text:
+            deferred_rpc = current
             send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32603, "message": "mock failure"}})
             continue
         if "continue-after-defer" in text:
             # The earlier RPC's complete record is flushed only now.
-            append(PROMPT_RECORD + COMPACTION + WEEKLY_LIMIT)
+            append(deferred_rpc + COMPACTION + WEEKLY_LIMIT)
             if "unrecorded" in text:
+                if "flush-next" in text:
+                    delayed = current
                 send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
             else:
-                answer_then_record(mid, PROMPT_RECORD + COMPLETED)
+                answer_then_record(mid, current + COMPLETED)
             continue
         if "late-start" in text:
             # ACP answered before the host flushed even the prompt record.
-            answer_then_record(mid, PROMPT_RECORD + COMPLETED)
+            answer_then_record(mid, current + COMPLETED)
             continue
-        append(PROMPT_RECORD)
+        append(current)
         if "compact" in text:
             append(COMPACTION)
         if "fail" in text:
@@ -765,6 +851,19 @@ let test_a_kimi_prompt_reads_its_compactions_from_the_session_record () =
              | Error err -> failf "expected quota on the next distinct prompt: %s"
                               (Runtime_acp_client.error_to_string err)
              | Ok _ -> fail "a fresh prompt with its own quota must still fail");
+            defer_failure ();
+            let flush_next = "continue-after-defer unrecorded flush-next" in
+            check string "the delayed prompt has no result at its deadline"
+              "compacted" (compaction_name (prompt ~prior:32000 flush_next));
+            check string "a delayed pair after the next RPC mark does not assign quota"
+              "compacted" (compaction_name (prompt ~prior:32000 "new request used=34000"));
+            check string "a failed start's compactions are counted once"
+              "not compacted" (compaction_name (prompt ~prior:34000 "carry on used=35000"));
+            defer_failure ();
+            let repeated = flush_next ^ " same-input" in
+            ignore (prompt ~prior:35000 repeated);
+            check string "the same text does not identify a lone pair"
+              "compacted" (compaction_name (prompt ~prior:35000 repeated));
             remove_tree (Filename.concat home "sessions");
             (match prompt ~prior:32000 "carry on used=40000" with
              | Runtime_acp_client.Compaction_unknown
@@ -815,6 +914,8 @@ let () =
         ; test_case "how the prompt ended" `Quick test_reads_how_the_prompt_ended
         ; test_case "quota evidence in a failed prompt" `Quick test_quota_evidence
         ; test_case "a numbered ending must match its start" `Quick test_numbered_endings
+        ; test_case "overlapping unnumbered prompts" `Quick test_unnumbered_overlap
+        ; test_case "a recorded input identifies a late prompt" `Quick test_input_attribution
         ; test_case "a late prompt start cannot recycle a failure" `Quick
             test_failure_does_not_settle_the_next_prompt
         ] )

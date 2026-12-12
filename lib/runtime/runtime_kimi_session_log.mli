@@ -83,9 +83,20 @@ type mark
 val mark : root -> session_id:string -> (mark, error) result
 
 (** Before the next [session/prompt], mark the current end of the same file
-    for the prompt's result. Preserve the offset for uncounted compactions.
-    A [turn.ended] without a new [turn.prompt] cannot settle this prompt. *)
+    for the prompt's result. Preserve the offset for uncounted compactions
+    and any submission still missing a start. A [turn.ended] without a new
+    [turn.prompt] cannot settle this prompt. *)
 val mark_next_prompt : mark -> (mark, error) result
+
+(** Associate this mark with one outgoing ACP submission. Pass [Some text]
+    only for a single text block. The mark holds a digest, never the body.
+    Call after {!mark} or {!mark_next_prompt}, before sending the RPC.
+    Earlier submissions with the same input consume their starts first.
+    A missing start can therefore leave a repeated input unconfirmed. *)
+val expect_prompt : mark -> text:string option -> mark
+
+(** The ACP submission still lacks an attributable start. *)
+val missing_start : mark -> bool
 
 (** Only the named, non-retryable quota error on a provider 429 establishes
     that the plan is spent. The host supplies no reset in these fields. *)
@@ -126,7 +137,7 @@ type prompt_record =
       (** The [turn.ended] record of the last prompt that started after the
           mark ([turn.prompt]). A numbered start accepts only the same
           [turnId] and [agentId]. An unrelated end leaves that start pending.
-          Older unnumbered starts retain the ordered-record behavior. *)
+          Overlapping unnumbered starts cannot establish a result. *)
   }
 
 (** [read_prompt mark] reads the records written after [mark] and returns

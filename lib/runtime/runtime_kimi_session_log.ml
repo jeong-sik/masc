@@ -190,17 +190,28 @@ let check_protocol path ic =
 
 (* The host numbers turns within an agent's stream. Older prompt records
    can lack the number even when their endings have it. *)
-type turn_key =
-  | Unnumbered
-  | Numbered of { agent : string option; turn : int }
+type turn_key = { agent : string option; turn : int option }
 
 let matches_start start ending =
-  match start, ending with
-  | Unnumbered, _ -> true
-  | Numbered _, Unnumbered -> false
-  | Numbered a, Numbered b ->
-    Int.equal a.turn b.turn && Option.equal String.equal a.agent b.agent
+  Option.equal String.equal start.agent ending.agent
+  && (Option.is_none start.turn || Option.equal Int.equal start.turn ending.turn)
 ;;
+
+(* A failed RPC may still produce a complete prompt record after a later
+   RPC has finished. Keep only a count per outstanding input digest.
+   [None] groups starts that cannot be distinguished by their input. *)
+module Inputs = Map.Make (struct
+    type t = string option
+    let compare = Option.compare String.compare
+  end)
+
+type submission = Untracked | Waiting of Inputs.key | Started
+
+type pending_end =
+  { key : turn_key
+  ; eligible : bool
+  ; remaining : int
+  }
 
 type mark =
   { path : string
@@ -208,8 +219,22 @@ type mark =
   ; inode : int
   ; offset : int
   ; prompt_offset : int
-  ; awaiting_end : turn_key option
+  ; awaiting_end : pending_end option
+  ; earlier : int Inputs.t
+  ; submission : submission
   }
+
+let fingerprint text = Agent_core_sha256.(digest_string text |> to_raw_string)
+
+let expect_prompt m ~text =
+  { m with submission = Waiting (Option.map fingerprint text) }
+;;
+
+let missing_start m =
+  match m.submission with
+  | Waiting _ -> true
+  | Untracked | Started -> false
+;;
 
 let mark root ~session_id =
   let* path = locate root ~session_id in
@@ -220,6 +245,7 @@ let mark root ~session_id =
     Ok
       { path; device = stats.Unix.st_dev; inode = stats.Unix.st_ino
       ; offset; prompt_offset = offset; awaiting_end = None
+      ; earlier = Inputs.empty; submission = Untracked
       })
 ;;
 
@@ -238,7 +264,15 @@ let with_marked_record { path; device; inode; prompt_offset; _ } read =
 (* A failed prompt can leave uncounted compactions behind. Its ending,
    however, never belongs to the next call. *)
 let mark_next_prompt m =
-  with_marked_record m (fun _ prompt_offset -> Ok { m with prompt_offset; awaiting_end = None })
+  with_marked_record m (fun _ prompt_offset ->
+    let awaiting_end = Option.map (fun p -> { p with eligible = false }) m.awaiting_end in
+    let earlier =
+      match m.submission with
+      | Untracked | Started -> m.earlier
+      | Waiting key ->
+        Inputs.update key (fun count -> Some (1 + Option.value count ~default:0)) m.earlier
+    in
+    Ok { m with prompt_offset; awaiting_end; earlier; submission = Untracked })
 ;;
 
 (* Returns the file offset of the first byte read and the bytes up to the end
@@ -305,7 +339,7 @@ type turn_end =
   | Turn_failed of turn_failure
 
 type record =
-  | Prompt_started of turn_key
+  | Prompt_started of turn_key * string option
   | Compaction_began
   | Compaction_applied
   | Turn_ended of turn_key * turn_end
@@ -355,15 +389,29 @@ let turn_key ~byte_offset json =
   let invalid detail = Error (Malformed_record { byte_offset; detail }) in
   match json with
   | `Assoc fields ->
-    (match List.assoc_opt "turnId" fields with
-     | None -> Ok Unnumbered
-     | Some (`Int turn) ->
-       (match List.assoc_opt "agentId" fields with
-        | None -> Ok (Numbered { agent = None; turn })
-        | Some (`String agent) -> Ok (Numbered { agent = Some agent; turn })
-        | Some _ -> invalid "turn record has a non-string agentId")
-     | Some _ -> invalid "turn record has a non-integer turnId")
+    let* agent = match List.assoc_opt "agentId" fields with
+      | None -> Ok None
+      | Some (`String s) -> Ok (Some s)
+      | Some _ -> invalid "turn record has a non-string agentId"
+    in
+    let* turn = match List.assoc_opt "turnId" fields with
+      | None -> Ok None
+      | Some (`Int n) -> Ok (Some n)
+      | Some _ -> invalid "turn record has a non-integer turnId"
+    in
+    Ok { agent; turn }
   | _ -> invalid "turn record is not an object"
+;;
+
+(* Only a single ACP text block has the same representation on both
+   sides. Kimi normalizes images and can combine multiple blocks. *)
+let single_text_input = function
+  | `Assoc fields ->
+    (match List.assoc_opt "input" fields with
+     | Some (`List [ block ]) when string_field "type" block = Some "text" ->
+       string_field "text" block
+     | Some _ | None -> None)
+  | _ -> None
 ;;
 
 let decode_record ~byte_offset line =
@@ -373,7 +421,7 @@ let decode_record ~byte_offset line =
     (match string_field "type" json with
      | Some "turn.prompt" ->
        let* key = turn_key ~byte_offset json in
-       Ok (Prompt_started key)
+       Ok (Prompt_started (key, single_text_input json))
      | Some "full_compaction.begin" -> Ok Compaction_began
      | Some "context.apply_compaction" -> Ok Compaction_applied
      | Some "turn.ended" ->
@@ -386,11 +434,11 @@ let decode_record ~byte_offset line =
 
 (* The next count starts after the last newline read, so a record the host
    was still writing is read once it ends. *)
-let next_mark m ~start ~awaiting_end slice =
+let next_mark m ~start slice =
   match String.rindex_opt slice '\n' with
   | Some newline ->
     let offset = max m.offset (start + newline + 1) in
-    { m with offset; prompt_offset = max m.prompt_offset offset; awaiting_end }
+    { m with offset; prompt_offset = max m.prompt_offset offset }
   | None -> m
 ;;
 
@@ -400,24 +448,69 @@ type prompt_record =
   ; turn_end : turn_end option
   }
 
+let consume_earlier earlier observed =
+  let remove key =
+    Inputs.update key (function
+      | Some n when n > 1 -> Some (n - 1)
+      | Some _ | None -> None) earlier
+  in
+  if Inputs.is_empty earlier then None
+  else if Inputs.mem observed earlier then Some (remove observed)
+  else match observed with
+    | Some _ -> if Inputs.mem None earlier then Some (remove None) else None
+    | None ->
+      (* A row without a comparable input could belong to any pending
+         call. Keep the remaining count, without choosing a digest by
+         map order and making a later identical call appear distinct. *)
+      let remaining = Inputs.fold (fun _ n total -> total + n) earlier 0 - 1 in
+      Some (if remaining = 0 then Inputs.empty else Inputs.singleton None remaining)
+;;
+
+(* A proven new start leaves unrelated earlier submissions outstanding.
+   Indistinguishable inputs use the order of the host's journal. *)
+let attribute_start m ~byte_offset text =
+  let fresh = byte_offset >= m.prompt_offset in
+  match m.submission with
+  | Untracked -> m, fresh
+  | Waiting _ | Started ->
+    let observed = Option.map fingerprint text in
+    (match consume_earlier m.earlier observed with
+     | Some earlier -> { m with earlier }, false
+     | None ->
+       (match m.submission, observed with
+        | Waiting (Some expected), Some actual when not (String.equal expected actual) -> m, false
+        | Waiting _, _ when fresh -> { m with submission = Started }, true
+        | Waiting _, _ | Started, _ | Untracked, _ -> m, false))
+;;
+
+let begin_turn m record ~byte_offset key text =
+  let m, eligible = attribute_start m ~byte_offset text in
+  let record = { record with starts = record.starts + 1 } in
+  let awaiting_end =
+    match m.awaiting_end with
+    | Some p when Option.is_none key.turn && matches_start key p.key ->
+      (* No end can be attributed until every overlapping start has
+         closed. If a third start arrives meanwhile, it overlaps too. *)
+      Some { key; eligible = false; remaining = p.remaining + 1 }
+    | Some p when p.eligible && not eligible -> m.awaiting_end
+    | Some _ | None -> Some { key; eligible; remaining = 1 }
+  in
+  let record = if eligible then { record with turn_end = None } else record in
+  { m with awaiting_end }, record
+;;
+
 let read_prompt m =
   let* start, slice = read_slice m in
-  let* awaiting_end, record =
+  let* m, record =
     List.fold_left
       (fun acc (byte_offset, line) ->
-         let* (started, record) as state = acc in
+         let* (m, record) as state = acc in
          if line = ""
          then Ok state
          else (
            let* event = decode_record ~byte_offset line in
            match event with
-           (* A prompt may end without a record: 30 of 320 did in the three
-              days to 2026-11-27, 11 of them before the next prompt. Each
-              prompt starts with no ending, so an earlier prompt's ending is
-              never read as this one's. *)
-           | Prompt_started key ->
-             let pending = if byte_offset >= m.prompt_offset then Some key else None in
-             Ok (pending, { record with starts = record.starts + 1; turn_end = None })
+           | Prompt_started (key, text) -> Ok (begin_turn m record ~byte_offset key text)
            (* Kimi compacts after a step without waiting when
               compaction_trigger_ratio is below the block ratio, so the apply
               record can land after the prompt's response and be read with
@@ -425,15 +518,19 @@ let read_prompt m =
               prompt and applied in the next may summarize the next one's
               input too, and counting both costs one more whole World State. *)
            | Compaction_began | Compaction_applied ->
-             Ok (started, { record with compactions = record.compactions + 1 })
+             Ok (m, { record with compactions = record.compactions + 1 })
            | Turn_ended (key, turn_end) ->
-             (match started with
-              | Some expected when matches_start expected key ->
-                Ok (None, { record with turn_end = Some turn_end })
-              | Some _ | None -> Ok state)
+             (match m.awaiting_end with
+              | Some p when matches_start p.key key ->
+                let awaiting_end =
+                  if p.remaining > 1 then Some { p with remaining = p.remaining - 1 } else None
+                in
+                let record = if p.eligible then { record with turn_end = Some turn_end } else record in
+                Ok ({ m with awaiting_end }, record)
+              | None | Some _ -> Ok state)
            | Other_event -> Ok state))
-      (Ok (m.awaiting_end, { starts = 0; compactions = 0; turn_end = None }))
+      (Ok (m, { starts = 0; compactions = 0; turn_end = None }))
       (complete_lines ~start ~offset:m.offset slice)
   in
-  Ok (record, next_mark m ~start ~awaiting_end slice)
+  Ok (record, next_mark m ~start slice)
 ;;

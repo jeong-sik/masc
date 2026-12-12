@@ -2639,7 +2639,7 @@ type usage_journal =
 
 type kimi_prompt_cursor =
   { since : Runtime_kimi_session_log.mark
-  ; expected_starts : int  (* Starts still owed at this mark, including RPC failures. *)
+  ; carried_compactions : int
   }
 
 (* Where a host that counts usage too rarely to show its compactions records
@@ -4575,46 +4575,28 @@ let usage_of_muse_turn (acp_usage : usage) (turn : Runtime_muse_session_log.turn
 let kimi_turn_end_wait_s = 3.0
 let kimi_turn_end_poll_s = 0.05
 
-let read_kimi_prompt_until_it_ends ~clock { since; expected_starts } =
+let read_kimi_prompt_until_it_ends ~clock { since; carried_compactions } =
   let deadline = Eio.Time.now clock +. kimi_turn_end_wait_s in
-  let rec read mark starts counted candidate =
+  let rec read mark counted =
     let* record, next = Runtime_kimi_session_log.read_prompt mark in
-    let starts = starts + record.starts in
     let compactions = counted + record.compactions in
-    (* An RPC can fail before the host writes even its start. Its whole
-       start/end pair may arrive while we wait for this prompt. Keep the
-       latest candidate across empty polls, replacing it on a new start.
-       Some calls leave no record at all, so use the existing deadline. *)
-    let turn_end =
-      match record.turn_end with
-      | None when record.starts = 0 -> candidate
-      | Some _ | None -> record.turn_end
-    in
-    if (starts < expected_starts || Option.is_none turn_end) && Eio.Time.now clock < deadline
-    then (
+    match record.turn_end with
+    | None when Eio.Time.now clock < deadline ->
       Eio.Time.sleep clock kimi_turn_end_poll_s;
-      read next starts compactions turn_end)
-    else if starts < expected_starts && Option.is_some turn_end
-    then (
-      (* No request ID ties a lone pair to either call. Treat the ending as
-         missing and resume at the observed boundary. Do not pass this
-         uncertainty on to every future prompt. *)
-      Log.Runtime_agent.warn
-        "ACP Kimi: cannot attribute a prompt ending (%d of %d starts recorded)"
-        starts expected_starts;
-      Ok (None, compactions, { since = next; expected_starts = 0 }))
-    else
-      let cursor =
+      read next compactions
+    | turn_end ->
+      if Runtime_kimi_session_log.missing_start next then
+        Log.Runtime_agent.warn "ACP Kimi: no attributable start for this prompt";
+      (* A known failure leaves its compactions for the next call. Advance
+         the file mark so the next call never needs to parse its input again. *)
+      let carried_compactions =
         match turn_end with
-        | Some (Runtime_kimi_session_log.Turn_failed _) ->
-          (* Keep the compactions for the next successful count. *)
-          { since; expected_starts = starts }
-        | Some (Turn_completed | Turn_cancelled) -> { since = next; expected_starts = 0 }
-        | None -> { since = next; expected_starts = max 0 (expected_starts - starts) }
+        | Some (Runtime_kimi_session_log.Turn_failed _) -> compactions
+        | Some (Turn_completed | Turn_cancelled) | None -> 0
       in
-      Ok (turn_end, compactions, cursor)
+      Ok (turn_end, compactions, { since = next; carried_compactions })
   in
-  read since 0 0 None
+  read since carried_compactions
 ;;
 
 let prompt
@@ -4799,17 +4781,23 @@ let prompt
     match t.compaction_journal with
     | No_compaction_journal -> None
     | Kimi_compaction_journal { root; counted_to } ->
+      let text = match blocks with
+        | [ Text_block text ] -> Some text
+        | [] | [ Image_block _ ] | _ :: _ :: _ -> None
+      in
       let marked =
-        let* cursor =
+        let* since, carried_compactions =
           match Hashtbl.find_opt counted_to session_id with
-          | Some { since; expected_starts } ->
-            let* since = Runtime_kimi_session_log.mark_next_prompt since in
-            Ok { since; expected_starts = expected_starts + 1 }
+          | Some cursor ->
+            let* since = Runtime_kimi_session_log.mark_next_prompt cursor.since in
+            Ok (since, cursor.carried_compactions)
           | None ->
             let* root = root in
             let* since = Runtime_kimi_session_log.mark root ~session_id in
-            Ok { since; expected_starts = 1 }
+            Ok (since, 0)
         in
+        let since = Runtime_kimi_session_log.expect_prompt since ~text in
+        let cursor = { since; carried_compactions } in
         Hashtbl.replace counted_to session_id cursor;
         Ok cursor
       in

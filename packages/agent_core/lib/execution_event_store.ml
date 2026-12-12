@@ -4,6 +4,7 @@ module Codec = Execution_codec_executor
 module Sha256 = Agent_core_sha256
 module Batch_validation = Execution_batch_validation
 module Wal_input = Execution_wal_input
+module Frame = Execution_wal_frame
 
 let reverse_append_cooperatively values tail =
   let rec loop reversed = function
@@ -213,39 +214,14 @@ let rec error_to_string = function
     "execution store commit outcome is unknown: " ^ detail
 ;;
 
-type frame_kind =
-  | Metadata
-  | Batch_begin
-  | Event_record
-  | Batch_commit
-
-let frame_kind_code = function
-  | Metadata -> 1
-  | Batch_begin -> 2
-  | Event_record -> 3
-  | Batch_commit -> 4
-;;
-
-let frame_kind_of_code = function
-  | 1 -> Ok Metadata
-  | 2 -> Ok Batch_begin
-  | 3 -> Ok Event_record
-  | 4 -> Ok Batch_commit
-  | code -> Error (Printf.sprintf "unknown frame kind %d" code)
-;;
-
 let wal_name = "events.v1.wal"
 let initializing_name = "events.v1.wal.initializing"
 let authority_name = "events.v1.commit"
 let authority_initializing_name = "events.v1.commit.initializing"
 let lock_name = ".writer.lock"
-let frame_magic = "MACE"
-let frame_version = 1
-
 (* Version 3 binds writer authority to the full actor lifetime, including
    reconciliation epochs. Older authorities cannot prove that ownership rule. *)
 let store_format_version = 3
-let frame_header_size = 48
 
 module Active_path_map = Map.Make (String)
 module Sequence_map = Map.Make (Int)
@@ -280,88 +256,6 @@ let rec release_writer_path claim =
     then release_writer_path claim
 ;;
 
-let set_uint16_be bytes offset value =
-  Bytes.set bytes offset (Char.chr ((value lsr 8) land 0xff));
-  Bytes.set bytes (offset + 1) (Char.chr (value land 0xff))
-;;
-
-let get_uint16_be value offset =
-  (Char.code value.[offset] lsl 8) lor Char.code value.[offset + 1]
-;;
-
-let set_int64_be bytes offset value =
-  for index = 0 to 7 do
-    let shift = (7 - index) * 8 in
-    let byte = Int64.(to_int (logand (shift_right_logical value shift) 0xffL)) in
-    Bytes.set bytes (offset + index) (Char.chr byte)
-  done
-;;
-
-let get_int64_be value offset =
-  let result = ref 0L in
-  for index = 0 to 7 do
-    result
-    := Int64.logor
-         (Int64.shift_left !result 8)
-         (Int64.of_int (Char.code value.[offset + index]))
-  done;
-  !result
-;;
-
-let int64_of_length length = Int64.of_int length
-
-let feed_string_cooperatively context value =
-  let length = String.length value in
-  let rec loop context offset =
-    if offset = length
-    then context
-    else (
-      let chunk_length = min Sys.io_buffer_size (length - offset) in
-      let context = Sha256.feed_string context ~off:offset ~len:chunk_length value in
-      let next_offset = offset + chunk_length in
-      if next_offset < length then Eio.Fiber.yield ();
-      loop context next_offset)
-  in
-  loop context 0
-;;
-
-let sha256_raw value =
-  Sha256.(to_raw_string (get (feed_string_cooperatively empty value)))
-;;
-
-let encode_frame_header_with_digest kind ~payload_length payload_digest =
-  let header = Bytes.make frame_header_size '\000' in
-  Bytes.blit_string frame_magic 0 header 0 (String.length frame_magic);
-  set_uint16_be header 4 frame_version;
-  Bytes.set header 6 (Char.chr (frame_kind_code kind));
-  Bytes.set header 7 '\000';
-  set_int64_be header 8 (int64_of_length payload_length);
-  Bytes.blit_string payload_digest 0 header 16 Sha256.digest_size;
-  Bytes.unsafe_to_string header
-;;
-
-let encode_frame_header kind payload =
-  encode_frame_header_with_digest
-    kind
-    ~payload_length:(String.length payload)
-    (sha256_raw payload)
-;;
-
-let encode_frame kind payload = encode_frame_header kind payload ^ payload
-
-let length_prefix value =
-  let bytes = Bytes.make 8 '\000' in
-  set_int64_be bytes 0 (int64_of_length (String.length value));
-  Bytes.unsafe_to_string bytes
-;;
-
-let feed_payload_digest context payload =
-  let context = feed_string_cooperatively context (length_prefix payload) in
-  feed_string_cooperatively context payload
-;;
-
-let finish_payload_digest context = Sha256.(to_hex (get context))
-
 let event_payloads codec events =
   Codec.encode_events codec events
   |> Result.map_error (fun failure -> Codec_failure failure)
@@ -369,9 +263,9 @@ let event_payloads codec events =
 
 let events_digest payloads =
   let rec loop context = function
-    | [] -> finish_payload_digest context
+    | [] -> Frame.finish_payload_digest context
     | payload :: rest ->
-      let context = feed_payload_digest context payload in
+      let context = Frame.feed_payload_digest context payload in
       Eio.Fiber.yield ();
       loop context rest
   in
@@ -755,7 +649,7 @@ let release_store_resources ?file = function
 
 type frame_guard =
   { frame_offset : int64
-  ; frame_kind : frame_kind
+  ; frame_kind : Frame.kind
   ; frame_next_offset : int64
   ; frame_payload_digest : string
   }
@@ -902,20 +796,12 @@ let attach store =
     | Releasing | Released -> Error Store_released)
 ;;
 
-type decoded_frame =
-  { kind : frame_kind
-  ; payload : string
-  ; payload_offset : int64
-  ; next_offset : int64
-  ; payload_digest : string
-  }
-
 type frame_read =
   | End_of_store
   | Incomplete_frame
-  | Complete_frame of decoded_frame
+  | Complete_frame of Frame.t
 
-let frame_guard frame_offset (frame : decoded_frame) =
+let frame_guard frame_offset (frame : Frame.t) =
   { frame_offset
   ; frame_kind = frame.kind
   ; frame_next_offset = frame.next_offset
@@ -923,107 +809,44 @@ let frame_guard frame_offset (frame : decoded_frame) =
   }
 ;;
 
-let read_verified_payload
-      input
-      ~frame_offset
-      ~payload_offset
-      ~payload_length
-      ~expected_digest
-  =
-  let payload_length_64 = Int64.of_int payload_length in
+let read_payload input ~offset (header : Frame.header) =
+  let { Frame.payload_offset; payload_length; payload_digest; _ } = header in
+  let read operation =
+    with_io operation (fun () -> Wal_input.read input ~offset:payload_offset payload_length)
+  in
   if payload_length <= Sys.io_buffer_size
-  then
-    let* payload =
-      with_io "read frame payload" (fun () ->
-        Wal_input.read input ~offset:payload_offset payload_length)
-    in
-    if String.equal (sha256_raw payload) expected_digest
-    then Ok payload
-    else
-      Error (Corrupt_store { offset = frame_offset; detail = "frame checksum mismatch" })
+  then read "read frame payload"
   else
     let* actual_digest =
       with_io "checksum frame payload" (fun () ->
-        Wal_input.sha256 input ~offset:payload_offset ~length:payload_length_64)
+        Wal_input.sha256 input ~offset:payload_offset ~length:(Int64.of_int payload_length))
     in
-    if not (String.equal actual_digest expected_digest)
-    then
-      Error (Corrupt_store { offset = frame_offset; detail = "frame checksum mismatch" })
-    else
-      let* payload =
-        with_io "read verified frame payload" (fun () ->
-          Wal_input.read input ~offset:payload_offset payload_length)
-      in
-      if String.equal (sha256_raw payload) expected_digest
-      then Ok payload
-      else
-        Error
-          (Corrupt_store
-             { offset = frame_offset
-             ; detail = "frame payload changed during verified read"
-             })
+    if String.equal actual_digest payload_digest
+    then read "read verified frame payload"
+    else Error (Corrupt_store { offset; detail = "frame checksum mismatch" })
 ;;
 
 let decode_frame input offset =
-  let file_size = Wal_input.limit input in
-  if Int64.equal offset file_size
+  let limit = Wal_input.limit input in
+  let corrupt detail = Corrupt_store { offset; detail } in
+  if Int64.equal offset limit
   then Ok End_of_store
-  else if Int64.compare offset file_size > 0
-  then Error (Corrupt_store { offset; detail = "frame offset exceeds file size" })
-  else (
-    let remaining = Int64.sub file_size offset in
-    if Int64.compare remaining (Int64.of_int frame_header_size) < 0
-    then Ok Incomplete_frame
-    else
-      let* header =
-        with_io "read frame header" (fun () ->
-          Wal_input.read input ~offset frame_header_size)
-      in
-      if not (String.equal (String.sub header 0 4) frame_magic)
-      then Error (Corrupt_store { offset; detail = "invalid frame magic" })
-      else if get_uint16_be header 4 <> frame_version
-      then Error (Corrupt_store { offset; detail = "unsupported frame version" })
-      else if Char.code header.[7] <> 0
-      then Error (Corrupt_store { offset; detail = "non-zero reserved frame byte" })
-      else
-        let* kind =
-          match frame_kind_of_code (Char.code header.[6]) with
-          | Ok kind -> Ok kind
-          | Error detail -> Error (Corrupt_store { offset; detail })
-        in
-        let payload_length_64 = get_int64_be header 8 in
-        if Int64.compare payload_length_64 0L < 0
-        then Error (Corrupt_store { offset; detail = "negative frame length" })
-        else (
-          let payload_offset = Int64.add offset (Int64.of_int frame_header_size) in
-          let next_offset = Int64.add payload_offset payload_length_64 in
-          if Int64.compare next_offset payload_offset < 0
-          then Error (Corrupt_store { offset; detail = "frame length overflow" })
-          else if Int64.compare next_offset file_size > 0
-          then Ok Incomplete_frame
-          else if Int64.compare payload_length_64 (Int64.of_int Sys.max_string_length) > 0
-          then
-            Error
-              (Corrupt_store { offset; detail = "frame exceeds OCaml string capacity" })
-          else (
-            let payload_length = Int64.to_int payload_length_64 in
-            let expected_digest = String.sub header 16 Sha256.digest_size in
-            let* payload =
-              read_verified_payload
-                input
-                ~frame_offset:offset
-                ~payload_offset
-                ~payload_length
-                ~expected_digest
-            in
-            Ok
-              (Complete_frame
-                 { kind
-                 ; payload
-                 ; payload_offset
-                 ; next_offset
-                 ; payload_digest = expected_digest
-                 }))))
+  else if offset > limit
+  then Error (corrupt "frame offset exceeds file size")
+  else if Int64.sub limit offset < Int64.of_int Frame.header_size
+  then Ok Incomplete_frame
+  else
+    let* bytes =
+      with_io "read frame header" (fun () ->
+        Wal_input.read input ~offset Frame.header_size)
+    in
+    let* header = Frame.decode_header ~offset ~limit bytes |> Result.map_error corrupt in
+    match header with
+    | None -> Ok Incomplete_frame
+    | Some header ->
+      let* payload = read_payload input ~offset header in
+      let+ frame = Frame.verify header payload |> Result.map_error corrupt in
+      Complete_frame frame
 ;;
 
 let json_of_string ~offset context payload =
@@ -1449,7 +1272,7 @@ let scan_committed_batches
                  })
           | Complete_frame { kind = Batch_commit; payload; next_offset; _ } ->
             let* footer = batch_commit_of_string ~offset:event_offset payload in
-            let digest = finish_payload_digest digest_context in
+            let digest = Frame.finish_payload_digest digest_context in
             let* validated =
               Batch_validation.finish progress ~offset:event_offset ~digest footer
               |> batch_validation_result
@@ -1496,7 +1319,7 @@ let scan_committed_batches
             scan_events
               next_offset
               progress
-              (feed_payload_digest digest_context payload)
+              (Frame.feed_payload_digest digest_context payload)
               locations_rev
               (event :: events_rev)
           | Complete_frame { kind = Metadata | Batch_begin | Batch_commit; _ } ->
@@ -1815,7 +1638,7 @@ let create_with_ownership ~sw ~codec ~dir ~ownership ?correlation_id () =
       in
       opened_file := Some file;
       let metadata_payload = metadata_to_string scope_id correlation_id in
-      let metadata = encode_frame Metadata metadata_payload in
+      let metadata = Frame.encode Metadata metadata_payload in
       let committed_offset = Int64.of_int (String.length metadata) in
       let* () =
         with_io "write metadata" (fun () ->
@@ -2324,10 +2147,10 @@ type prepared_append =
 
 let prepare_frame ~file_offset kind payload =
   let payload_length = String.length payload in
-  let payload_digest = sha256_raw payload in
-  let header = encode_frame_header_with_digest kind ~payload_length payload_digest in
+  let payload_digest = Frame.sha256_raw payload in
+  let header = Frame.encode_header_with_digest kind ~payload_length payload_digest in
   let next_offset =
-    Int64.add file_offset (Int64.of_int (frame_header_size + payload_length))
+    Int64.add file_offset (Int64.of_int (Frame.header_size + payload_length))
   in
   ( { file_offset; buffers = [ Cstruct.of_string header; Cstruct.of_string payload ] }
   , next_offset
@@ -2385,7 +2208,7 @@ let append_new_batch store ~expected_next_seq ~count payloads =
         in
         let location =
           { seq = expected_next_seq + index
-          ; payload_offset = Int64.add event_frame_offset (Int64.of_int frame_header_size)
+          ; payload_offset = Int64.add event_frame_offset (Int64.of_int Frame.header_size)
           ; payload_length = String.length payload
           ; frame =
               { frame_offset = event_frame_offset

@@ -396,15 +396,15 @@ let test_create_preview () =
 let test_current_preview_request () =
   let next = inspecting reference |> update_catalog |> read_later_revision in
   let _, cmds = press ~ctrl:false "p" next in
-  let has_preview cmds = Cmd.flatten cmds |> List.exists (function
+  let previews cmds = Cmd.flatten cmds |> List.filter_map (function
       | Cmd.Http_post { req = Cmd.Post_skill_editor_preview { reference_json; _ }; _ } ->
-          Yojson.Safe.equal reference_json later_revision
-      | _ -> false)
+          Some reference_json
+      | _ -> None)
   in
-  check bool "a current source can be previewed" true (has_preview cmds);
+  check bool "preview uses the current revision" true (previews cmds = [later_revision]);
   let changed, _ = receive next (catalog ~reference ~reference_json:(`String "new")) in
   let _, stale_cmds = press ~ctrl:false "p" changed in
-  check bool "a stale source cannot start a preview" false (has_preview stale_cmds)
+  check bool "a stale source cannot start a preview" true (previews stale_cmds = [])
 
 let test_superseded_preview_auth () =
   let health : Wire_common.server_health =

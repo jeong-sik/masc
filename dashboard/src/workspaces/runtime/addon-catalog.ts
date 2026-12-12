@@ -2,9 +2,8 @@
  * Lanes → Add-ons: Layer 4 package catalog grouping and module-scoped detail card helpers.
  */
 
-import type { RackModule } from './addon-rack'
 import type { MachineStreamSource } from './machine-spectator'
-import type { LaneAddonAskRow, LaneAddonInstanceRow } from './types'
+import type { LaneAddonAskRow } from './types'
 
 export interface CatalogPackageGroup<T extends { readonly id: string }> {
   readonly id: string
@@ -33,20 +32,6 @@ export function groupCatalogPackages<T extends { readonly id: string }>(
     primary: group.primary,
     older: group.older,
   }))
-}
-
-/** Whether the picked module or worker record represents a Browser Lane Add-on. */
-export function isBrowserAddonSelection(
-  module: Pick<RackModule, 'uiCategory' | 'wiring'> | null,
-  instance: Pick<LaneAddonInstanceRow, 'addon_id' | 'package'> | null,
-): boolean {
-  if (module?.uiCategory === 'browser') return true
-  if (module?.wiring !== null && module?.wiring !== undefined && module.wiring.ok && module.wiring.value.browserService) {
-    return true
-  }
-  if (instance?.package?.service === 'browser') return true
-  const addonId = instance?.addon_id
-  return addonId === 'browser-ego' || addonId === 'browser'
 }
 
 export interface ScopedAsks {

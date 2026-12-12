@@ -32,6 +32,7 @@ import { refreshMusicInstallation } from '../../api/music'
 import { currentSessionEpoch } from '../../core/auth'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
 import { RuntimeWorkspace, type WorkspaceInspectPayload } from './index'
+import { blue, browserRack } from './addon-browser.test-fixture'
 import { ProviderAccountsTab } from '../account/provider-accounts-tab'
 import { HostProvidersPanel } from '../settings/host-providers-panel'
 import { aggregateModelBuckets, cacheBucketCoverageLabel, modelCostCoverage, pairedCacheCoverage } from './efficiency-model'
@@ -1639,8 +1640,8 @@ describe('workspaces/runtime', () => {
   it('handles Browser Lane HTTP 503 unattached state gracefully on Addons tab', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/lane-addons')) {
-        return jsonResponse({ configuration: null, instances: [], rows: [], coverage: [] })
+      if (url === '/api/v1/lane-addons') {
+        return jsonResponse(browserRack())
       }
       if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) {
         return jsonResponse({ ok: false, error: 'browser lane addon is not attached' }, 503)
@@ -3998,13 +3999,14 @@ describe('workspaces/runtime', () => {
       expect(container.querySelector(`[data-testid="quotas-view-${tab}"]`)).toBeNull()
     }
 
-    // 4. Addons tab: Worker reads lane-addons & browser-lane (tolerating omitted wire arrays {})
+    // 4. Addons tab: Worker reads the empty rack without probing the browser service
     //    while Player sees addons-mode-notice with 0 fetches
     render(null, { container })
     resourceCache.clearAll()
     render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(25)
     expect(container.textContent).toContain('Add-on 랙 · 모듈 0')
+    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/browser-lane'))).toBe(false)
 
     seenUrls.length = 0
     authSession.value = makePlayerSession()
@@ -4098,13 +4100,14 @@ describe('workspaces/runtime', () => {
   })
 
   it('surfaces explicit decode errors for malformed non-array Runtime wire payloads instead of empty defaults', async () => {
+    let malformedRack = true
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.startsWith('/api/v1/lane-addons/asks')) {
         return jsonResponse({ asks: 'not-an-array' })
       }
       if (url.startsWith('/api/v1/lane-addons')) {
-        return jsonResponse({ instances: 'oops' })
+        return jsonResponse(malformedRack ? { instances: 'oops' } : browserRack())
       }
       if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) {
         return jsonResponse({ ok: true, data: { clients: {}, inventoryComplete: true, inventoryIssues: [] } })
@@ -4147,7 +4150,14 @@ describe('workspaces/runtime', () => {
     await vi.waitFor(() => {
       expect(container.textContent).toContain('Add-on 조회 실패')
       expect(container.textContent).toContain('instances')
-      expect(container.textContent).toContain('Browser Lane 조회 실패')
+      expect(container.querySelector('[data-testid="browser-lane-section"]')).toBeNull()
+    })
+    malformedRack = false
+    render(null, { container })
+    resourceCache.clearAll()
+    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="browser-lane-section"] [role="alert"]')).toBeTruthy()
       expect(container.textContent).toContain('clients')
     })
 
@@ -4261,6 +4271,7 @@ describe('workspaces/runtime', () => {
 
   it('rejects malformed null elements in /api/v1/lane-addons instances and browser clients with explicit alert', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
+    let malformedRack = true
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url === '/api/v1/setup/inventory') {
@@ -4284,7 +4295,7 @@ describe('workspaces/runtime', () => {
         return jsonResponse({ state: 'unavailable', reason: 'disabled' })
       }
       if (url === '/api/v1/lane-addons') {
-        return jsonResponse({ instances: [null], rows: [], coverage: [] })
+        return jsonResponse(malformedRack ? { instances: [null], rows: [], coverage: [] } : browserRack())
       }
       if (url === '/api/v1/lane-addons/asks') {
         return jsonResponse({ asks: [] })
@@ -4300,6 +4311,13 @@ describe('workspaces/runtime', () => {
     render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.textContent).toContain('instances[0]')
+      expect(container.querySelector('[data-testid="browser-lane-section"]')).toBeNull()
+    })
+    malformedRack = false
+    render(null, { container })
+    resourceCache.clearAll()
+    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => {
       expect(container.textContent).toContain('clients[0]')
     })
   })
@@ -4604,11 +4622,12 @@ describe('workspaces/runtime', () => {
       if (url.includes('/api/v1/dashboard/tools')) {
         return jsonResponse({ error: 'catalog unavailable' }, 500)
       }
+      if (url === '/api/v1/lane-addons') return jsonResponse(browserRack())
       if (url.includes('/api/v1/dashboard/browser-lane/clients')) {
         return jsonResponse({
           ok: true,
           data: {
-            clients: [{ clientId: 'chrome-1', browser: 'Chrome', version: '130', transport: 'extension' }],
+            clients: [blue],
             inventoryIssues: [],
             inventoryComplete: true,
           },

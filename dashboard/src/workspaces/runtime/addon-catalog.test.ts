@@ -4,7 +4,6 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
-import { ok, err } from '../../lib/result'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import {
@@ -12,7 +11,6 @@ import {
   CARRIED_PACKAGES,
   declarationFileNameOf,
   groupCatalogPackages,
-  isBrowserAddonSelection,
   isValidDeclarationFileName,
   scopeAsksForModule,
   suggestedInstallationId,
@@ -20,24 +18,7 @@ import {
 } from './addon-catalog'
 import { AddonsTab } from './addons-tab'
 import { machineStreamSources } from './machine-spectator'
-import type { RackWiring } from './addon-rack'
 import type { LaneAddonAskRow, LaneAddonDeclaration, LaneAddonInstanceRow } from './types'
-
-function makeWiring(browserService: boolean): RackWiring {
-  return {
-    inputs: [],
-    records: [],
-    outputs: [],
-    exportedTools: [],
-    contributions: ['observe'],
-    exactOutputs: [],
-    refreshPolicy: 'every_hint',
-    visibility: { kind: 'shared' },
-    hostSampling: false,
-    webSearch: false,
-    browserService,
-  }
-}
 
 function makeAsk(declarationId: string, askId: string): LaneAddonAskRow {
   return {
@@ -76,22 +57,6 @@ describe('groupCatalogPackages', () => {
 
   it('returns empty array for empty catalog', () => {
     expect(groupCatalogPackages([])).toEqual([])
-  })
-})
-
-describe('isBrowserAddonSelection', () => {
-  it('recognizes uiCategory browser, wiring browserService, package.service browser, and browser addon_id', () => {
-    expect(isBrowserAddonSelection({ uiCategory: 'browser', wiring: null }, null)).toBe(true)
-    expect(isBrowserAddonSelection({ uiCategory: 'analysis', wiring: ok(makeWiring(true)) }, null)).toBe(true)
-    expect(isBrowserAddonSelection(null, { addon_id: 'custom', package: { service: 'browser' } })).toBe(true)
-    expect(isBrowserAddonSelection(null, { addon_id: 'browser-ego' })).toBe(true)
-    expect(isBrowserAddonSelection(null, { addon_id: 'browser' })).toBe(true)
-  })
-
-  it('returns false for non-browser modules and empty selections', () => {
-    expect(isBrowserAddonSelection(null, null)).toBe(false)
-    expect(isBrowserAddonSelection({ uiCategory: 'execution_environment', wiring: ok(makeWiring(false)) }, { addon_id: 'msx-machine' })).toBe(false)
-    expect(isBrowserAddonSelection({ uiCategory: 'analysis', wiring: err('bad wiring') }, { addon_id: 'fusion-report' })).toBe(false)
   })
 })
 

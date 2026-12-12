@@ -1235,6 +1235,36 @@ body[data-resizing="row"] {
 .rack-module-title { font-size: var(--fs-13); font-weight: 600; overflow-wrap: anywhere; }
 .rack-module-id { font-size: var(--fs-11); color: var(--fg-3); overflow-wrap: anywhere; }
 .rack-module-jacks { margin-top: auto; font-size: var(--fs-11); color: var(--fg-2); }
+.rack-group[data-browsers="true"] .rack-group-h { flex-wrap: wrap; overflow-wrap: anywhere; }
+.rack-group[data-browsers="true"] .rack-group-h > :last-child { margin-inline-start: auto; }
+.rack-group[data-browsers="true"] .rack-row { grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
+.rack-browser-hint { margin: var(--sp-2) var(--sp-2) 0; color: var(--fg-2); font-size: var(--fs-12); }
+.rack-module[data-browser="true"] {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; min-height: 0;
+  border-top-width: 1px; border-inline-start: 3px solid var(--rack-lamp, var(--line-2));
+}
+.rack-module[data-browser="true"] .rack-module-top { grid-column: 2; grid-row: 1 / span 2; flex-wrap: wrap; }
+.rack-module[data-browser="true"] .rack-module-title,
+.rack-module[data-browser="true"] .rack-module-id { grid-column: 1; }
+.addon-browser-list {
+  display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0;
+  font-size: var(--fs-12); overflow-wrap: anywhere;
+}
+.addon-browser-list .wka-h { flex-wrap: wrap; gap: var(--sp-2); margin: 0; }
+.addon-browser-list .wka-h > div { min-width: 0; }
+.addon-browser-list .wka-h h3 { font-size: var(--fs-16); }
+.addon-browser-list .btn-primary { min-width: 116px; }
+.addon-browser-meta { color: var(--fg-2); font-size: var(--fs-12); }
+.addon-browser-tabs {
+  margin: 0; padding: 0; list-style: none;
+  border: 1px solid var(--line-1); border-radius: var(--radius-md);
+}
+.addon-browser-tabs li { padding: var(--sp-2); }
+.addon-browser-tabs li + li { border-top: 1px solid var(--line-1); }
+.addon-browser-tabs strong { color: var(--ok-fg); }
+.addon-browser-history summary { cursor: pointer; font-weight: 600; font-size: var(--fs-12); }
+.addon-browser-history[open] > summary { margin-bottom: var(--sp-2); }
+.addon-browser-history .addon-browser-tabs strong { color: inherit; margin-right: var(--sp-2); }
 .rack-refused {
   display: flex; flex-direction: column; gap: var(--sp-0); padding: var(--sp-1) var(--sp-2);
   background: var(--bg-2); border-radius: var(--radius-sm); font-size: var(--fs-12);

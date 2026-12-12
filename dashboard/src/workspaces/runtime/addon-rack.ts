@@ -76,6 +76,80 @@ export interface RackWiring {
 
 export type RackLamp = 'on' | 'busy' | 'off' | 'trouble'
 
+export interface BrowserConnection {
+  readonly clientId: string
+  readonly space: { readonly id: number; readonly name: string } | null
+  readonly pending: number | null
+  readonly lastActivities: readonly BrowserActivity[] | null
+}
+
+const OUTCOMES = ['returned', 'refused', 'partial', 'unknown'] as const
+interface BrowserActivity {
+  readonly actor: string | null
+  readonly action: string
+  readonly outcome: (typeof OUTCOMES)[number]
+}
+
+/** The worker keeps one settled command per actor, without a timestamp. */
+function lastActivities(raw: unknown): readonly BrowserActivity[] | null {
+  if (!Array.isArray(raw)) return null
+  const rows: BrowserActivity[] = []
+  for (const item of raw) {
+    if (!isJsonRecord(item) || !isJsonRecord(item.work)) return null
+    const { actor, action } = item.work
+    const outcome = oneOf(OUTCOMES, item.outcome)
+    if (!outcome || (actor !== null && typeof actor !== 'string') || typeof action !== 'string') return null
+    rows.push({ actor, action, outcome })
+  }
+  return rows.sort((left, right) => (left.actor ?? '').localeCompare(right.actor ?? ''))
+}
+
+/** A browser service and the connections in its own committed observation.
+ * A missing observation is different from a worker reporting no connections. */
+export interface BrowserWorker {
+  readonly instanceId: string
+  readonly incarnation: string
+  readonly observedAt: number | null
+  readonly connections: readonly BrowserConnection[] | null
+  readonly shared: boolean
+}
+
+export function browserConnection(client: unknown): BrowserConnection | null {
+  if (!isJsonRecord(client) || typeof client.clientId !== 'string' || !client.clientId.trim()) return null
+  const { clientId, space } = client
+  const activity = {
+    pending: Array.isArray(client.interactions) ? client.interactions.length : null,
+    lastActivities: lastActivities(client.lastActivities),
+  }
+  if (space === null) return { clientId, space, ...activity }
+  if (!isJsonRecord(space) || typeof space.name !== 'string' || !space.name.trim()
+    || typeof space.id !== 'number' || !Number.isSafeInteger(space.id) || space.id < 0) return null
+  return { clientId, space: { id: space.id, name: space.name }, ...activity }
+}
+
+function browserWorker(instance: LaneAddonInstanceRow | null, rows: LaneAddonsPayload['rows']): BrowserWorker | null {
+  if (instance?.package?.service !== 'browser') return null
+  const shared = isJsonRecord(instance.visibility) && instance.visibility.kind === 'shared'
+  const unknown = { instanceId: instance.instance_id, incarnation: instance.incarnation, shared, connections: null, observedAt: null }
+  if (instance.runtime_presence !== 'live') return unknown
+  // Browser_addon_observation.of_snapshot, namespaced by the instance and
+  // observation sequence at publication. Neither run_id nor space name is unique.
+  const matches = rows.filter((row) =>
+    row.lane_id === `${instance.instance_id}/browser/connections`
+      && row.id === `${instance.instance_id}/${instance.observation_seq}/browser`)
+  const fields = matches.length === 1 ? matches[0]?.fields : null
+  if (!isJsonRecord(fields) || fields.state !== 'serving' || !Array.isArray(fields.clients)) return unknown
+  const connections: BrowserConnection[] = []
+  for (const client of fields.clients) {
+    const seen = browserConnection(client)
+    if (seen === null || connections.some((entry) => entry.clientId === seen.clientId)) return unknown
+    connections.push(seen)
+  }
+  const time = matches[0]?.observed_at
+  const observedAt = typeof time === 'number' && Number.isFinite(time) ? time : null
+  return { ...unknown, connections, observedAt }
+}
+
 export interface RackModule {
   /** Unique in the rack: the declaration id; the instance id for a worker no declaration names. */
   readonly id: string
@@ -97,6 +171,7 @@ export interface RackModule {
   readonly reasons: readonly string[]
   /** The record run and wiring were read from. */
   readonly instance: LaneAddonInstanceRow | null
+  readonly browser: BrowserWorker | null
   readonly live: boolean
   /** The declaration names a running worker whose record this session is not given: it runs, and cannot be read here. */
   readonly workerHidden: boolean
@@ -328,10 +403,11 @@ function moduleOf(
     readonly workerHidden: boolean
   },
   record: LaneAddonInstanceRow | null,
-  instances: readonly LaneAddonInstanceRow[],
+  payload: LaneAddonsPayload,
   asks: readonly LaneAddonAskRow[],
 ): RackModule {
   const { id, declaration, line, workerHidden } = identity
+  const { instances } = payload
   const live = record !== null && isLive(record) ? record : null
   const installationId = declaration !== null ? id : record === null ? null : configurationOf(record)?.id ?? null
   const phaseMessage = live !== null && live.phase.kind === 'failed' && live.phase.message !== undefined ? [live.phase.message] : []
@@ -347,6 +423,7 @@ function moduleOf(
     application: line?.state ?? null,
     reasons: [...new Set([...(line?.reasons ?? []), ...phaseMessage])],
     instance: record,
+    browser: browserWorker(record, payload.rows),
     live: live !== null,
     workerHidden,
     runId: record?.run_id ?? declaration?.run_id ?? null,
@@ -432,12 +509,12 @@ export function rackOf(payload: LaneAddonsPayload, asks: readonly LaneAddonAskRo
     // The server names an instance only while one worker of the declaration runs, and lists records by the
     // caller's read access: a named instance that is not listed is running out of this session's sight.
     const workerHidden = declaration.instance_id !== null && named === undefined
-    return moduleOf({ id: declaration.id, declaration, line: lines.get(declaration.id) ?? null, workerHidden }, record ?? null, instances, asks)
+    return moduleOf({ id: declaration.id, declaration, line: lines.get(declaration.id) ?? null, workerHidden }, record ?? null, payload, asks)
   })
   // A live worker no declaration names: a manual attach, or one whose declaration this session cannot read.
   const undeclared = instances
     .filter((instance) => isLive(instance) && !claimed.has(instance.instance_id))
-    .map((instance) => moduleOf({ id: instance.instance_id, declaration: null, line: null, workerHidden: false }, instance, instances, asks))
+    .map((instance) => moduleOf({ id: instance.instance_id, declaration: null, line: null, workerHidden: false }, instance, payload, asks))
   const modules = [...declared, ...undeclared]
 
   const byRun = new Map<string, RackModule[]>()
@@ -559,7 +636,7 @@ const MACHINE_EXPORTS: readonly (readonly [tool: string, capture: RackSourceKind
 ]
 
 /** A worker the server wakes, as far as a record says: attached or observing. */
-const isRunning = (module: RackModule): boolean => module.live && module.lamp === 'on'
+export const isRunning = (module: RackModule): boolean => module.live && module.lamp === 'on'
 /** A worker whose record says it failed. The server still wakes it while its loop runs; a record does not say that. */
 const hasFailed = (module: RackModule): boolean => module.live && module.lamp === 'trouble'
 

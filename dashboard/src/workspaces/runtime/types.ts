@@ -815,7 +815,13 @@ export interface BrowserClientRow {
 export interface BrowserClientsPayload {
   readonly clients: readonly BrowserClientRow[]
   readonly inventoryComplete: boolean
-  readonly inventoryIssues: readonly { readonly kind: string; readonly instanceId?: string; readonly message?: string }[]
+  readonly inventoryIssues: readonly {
+    readonly kind: string
+    readonly instanceId?: string
+    readonly instances?: readonly string[]
+    readonly message?: string
+    readonly space?: string
+  }[]
   readonly automatic?: { readonly browse: { readonly ok: boolean; readonly data?: unknown; readonly error?: unknown } }
 }
 

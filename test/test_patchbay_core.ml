@@ -2021,7 +2021,8 @@ wake="carry"
     Patchbay_producer.envelope (Fusion_finished {
       event_id; preset=must_id "review"; result=Fusion_degraded;
       output_ref={kind=Fusion_run_ref;id;revision_digest};
-      subject_key="worker";subject_ref=None;
+      subject_key="run/webhook:received";
+      subject_ref=Some {kind=Addon_output_ref;id="run/webhook:received";revision_digest="receipt-a"};
       causes=S.derived_output_causes ~parents ~event_id ~revision_digest }) in
   let st, initial = step E.empty_state (degraded "initial" []) in
   let parents = admitted_wake "worker" initial in
@@ -2034,7 +2035,11 @@ wake="carry"
     | _ -> Alcotest.fail "the report must reach its Fusion receiver once" in
   let read = function Ok v -> v | Error reason -> Alcotest.fail reason in
   let st = E.state_of_yojson (E.state_to_yojson st) |> read in
-  let predecessors = E.causal_roots_of_yojson (E.causal_roots_to_yojson report.causes) |> read in
+  let report = E.envelope_of_yojson ~ctx:"report" (E.envelope_to_yojson report) |> read in
+  Alcotest.(check bool) "the saved stall retains its private subject separately from the result" true
+    (E.subject_pointer report = Some {kind=Addon_output_ref;id="run/webhook:received";revision_digest="receipt-a"}
+     && List.length report.refs = 1);
+  let predecessors = report.causes in
   let reply = degraded "answer-to-report" predecessors in
   let st, stopped = step st reply in
   Alcotest.(check int) "a new receipt cannot reopen the same report" 0 (List.length stopped);
@@ -2314,6 +2319,11 @@ slots=["submitted","tested"]
         output_ref = { Patchbay_first_class.kind = Patchbay_first_class.Addon_output_ref;
                        id = "run1/tester:act:test"; revision_digest = "out-1" };
         subject_ref; parents = Patchbay_engine.roots_of_event submitted }) in
+  let collision = "run1/tester:act:test" in
+  let goal = Some {Patchbay_first_class.kind = Goal_ref; id=collision; revision_digest="criterion"} in
+  let answer = { (completed goal) with subject_key=collision } in
+  Alcotest.(check bool) "the original Goal can have the same ID as the new action output" true
+    (Patchbay_engine.subject_pointer answer = goal);
   let state, effects = step Patchbay_engine.empty_state submitted in
   Alcotest.(check (list string)) "the submission alone waits" [] (woke_keepers effects);
   let _, unkeyed = step state (completed None) in

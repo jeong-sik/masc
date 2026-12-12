@@ -288,7 +288,8 @@ val subject_pointer :
   Patchbay_signal.trigger_envelope -> Patchbay_first_class.payload_ref option
 (** The business pointer identifying [subject_key]. Typed correlation
     survives Fusion, Join and stall derivations independently of the
-    payload refs that these producers publish to recipients. *)
+    payload refs that these producers publish to recipients. An action's
+    own output is distinct from the optional subject it answered. *)
 
 val join_subject : Patchbay_signal.trigger_envelope -> join_subject
 (** Tasks and Goals keep their business identity across revisions. An

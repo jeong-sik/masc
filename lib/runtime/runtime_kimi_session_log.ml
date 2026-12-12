@@ -188,13 +188,27 @@ let check_protocol path ic =
         | (Some _ | None), _ -> unsupported None))
 ;;
 
+(* The host numbers turns within an agent's stream. Older prompt records
+   can lack the number even when their endings have it. *)
+type turn_key =
+  | Unnumbered
+  | Numbered of { agent : string option; turn : int }
+
+let matches_start start ending =
+  match start, ending with
+  | Unnumbered, _ -> true
+  | Numbered _, Unnumbered -> false
+  | Numbered a, Numbered b ->
+    Int.equal a.turn b.turn && Option.equal String.equal a.agent b.agent
+;;
+
 type mark =
   { path : string
   ; device : int
   ; inode : int
   ; offset : int
   ; prompt_offset : int
-  ; awaiting_end : bool
+  ; awaiting_end : turn_key option
   }
 
 let mark root ~session_id =
@@ -205,7 +219,7 @@ let mark root ~session_id =
     let offset = stats.Unix.st_size in
     Ok
       { path; device = stats.Unix.st_dev; inode = stats.Unix.st_ino
-      ; offset; prompt_offset = offset; awaiting_end = false
+      ; offset; prompt_offset = offset; awaiting_end = None
       })
 ;;
 
@@ -224,7 +238,7 @@ let with_marked_record { path; device; inode; prompt_offset; _ } read =
 (* A failed prompt can leave uncounted compactions behind. Its ending,
    however, never belongs to the next call. *)
 let mark_next_prompt m =
-  with_marked_record m (fun _ prompt_offset -> Ok { m with prompt_offset; awaiting_end = false })
+  with_marked_record m (fun _ prompt_offset -> Ok { m with prompt_offset; awaiting_end = None })
 ;;
 
 (* Returns the file offset of the first byte read and the bytes up to the end
@@ -291,10 +305,10 @@ type turn_end =
   | Turn_failed of turn_failure
 
 type record =
-  | Prompt_started
+  | Prompt_started of turn_key
   | Compaction_began
   | Compaction_applied
-  | Turn_ended of turn_end
+  | Turn_ended of turn_key * turn_end
   | Other_event
 
 (* [turn.ended] reasons seen in 290 records of 144 sessions written in the
@@ -337,17 +351,35 @@ let decode_turn_end ~byte_offset json =
   | None -> malformed "turn.ended has no string \"reason\" field"
 ;;
 
+let turn_key ~byte_offset json =
+  let invalid detail = Error (Malformed_record { byte_offset; detail }) in
+  match json with
+  | `Assoc fields ->
+    (match List.assoc_opt "turnId" fields with
+     | None -> Ok Unnumbered
+     | Some (`Int turn) ->
+       (match List.assoc_opt "agentId" fields with
+        | None -> Ok (Numbered { agent = None; turn })
+        | Some (`String agent) -> Ok (Numbered { agent = Some agent; turn })
+        | Some _ -> invalid "turn record has a non-string agentId")
+     | Some _ -> invalid "turn record has a non-integer turnId")
+  | _ -> invalid "turn record is not an object"
+;;
+
 let decode_record ~byte_offset line =
   match Yojson.Safe.from_string line with
   | exception Yojson.Json_error detail -> Error (Malformed_record { byte_offset; detail })
   | json ->
     (match string_field "type" json with
-     | Some "turn.prompt" -> Ok Prompt_started
+     | Some "turn.prompt" ->
+       let* key = turn_key ~byte_offset json in
+       Ok (Prompt_started key)
      | Some "full_compaction.begin" -> Ok Compaction_began
      | Some "context.apply_compaction" -> Ok Compaction_applied
      | Some "turn.ended" ->
+       let* key = turn_key ~byte_offset json in
        let* turn_end = decode_turn_end ~byte_offset json in
-       Ok (Turn_ended turn_end)
+       Ok (Turn_ended (key, turn_end))
      | Some _ -> Ok Other_event
      | None -> Error (Malformed_record { byte_offset; detail = "no string \"type\" field" }))
 ;;
@@ -383,9 +415,9 @@ let read_prompt m =
               days to 2026-11-27, 11 of them before the next prompt. Each
               prompt starts with no ending, so an earlier prompt's ending is
               never read as this one's. *)
-           | Prompt_started ->
-             Ok (byte_offset >= m.prompt_offset,
-                 { record with starts = record.starts + 1; turn_end = None })
+           | Prompt_started key ->
+             let pending = if byte_offset >= m.prompt_offset then Some key else None in
+             Ok (pending, { record with starts = record.starts + 1; turn_end = None })
            (* Kimi compacts after a step without waiting when
               compaction_trigger_ratio is below the block ratio, so the apply
               record can land after the prompt's response and be read with
@@ -394,8 +426,12 @@ let read_prompt m =
               input too, and counting both costs one more whole World State. *)
            | Compaction_began | Compaction_applied ->
              Ok (started, { record with compactions = record.compactions + 1 })
-           | Turn_ended turn_end when started -> Ok (false, { record with turn_end = Some turn_end })
-           | Turn_ended _ | Other_event -> Ok state))
+           | Turn_ended (key, turn_end) ->
+             (match started with
+              | Some expected when matches_start expected key ->
+                Ok (None, { record with turn_end = Some turn_end })
+              | Some _ | None -> Ok state)
+           | Other_event -> Ok state))
       (Ok (m.awaiting_end, { starts = 0; compactions = 0; turn_end = None }))
       (complete_lines ~start ~offset:m.offset slice)
   in

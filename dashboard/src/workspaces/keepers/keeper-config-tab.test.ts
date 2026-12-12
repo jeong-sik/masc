@@ -88,7 +88,7 @@ describe('KeeperConfigTab multi-line instructions', () => {
     expect((editor as HTMLTextAreaElement).value).toBe(STORED)
 
     fireEvent.input(editor, { target: { value: EDITED } })
-    fireEvent.click(view.getByRole('button', { name: '변경분 Diff 미리보기' }))
+    fireEvent.click(view.getByRole('button', { name: '변경 미리보기' }))
 
     await waitFor(() => expect(patchBodies).toHaveLength(1))
     expect(patchBodies[0]!.changes).toEqual([
@@ -183,7 +183,7 @@ function renderAlpha() {
     contextInput: () => waitFor(() => view.getByLabelText('keeper.max_context_override')),
     pickRuntime: (value: string) =>
       fireEvent.change(view.getByLabelText('runtime.assignments.runtime'), { target: { value } }),
-    preview: () => fireEvent.click(view.getByRole('button', { name: '변경분 Diff 미리보기' })),
+    preview: () => fireEvent.click(view.getByRole('button', { name: '변경 미리보기' })),
     apply: () => fireEvent.click(view.getByRole('button', { name: '설정 적용' })),
   }
 }
@@ -453,7 +453,7 @@ describe('KeeperConfigTab Diff preview', () => {
 
     tab.pickRuntime('runtime-b')
     expect(tab.diff()).toBeNull()
-    expect(tab.view.queryByText('Dry-Run 미리보기')).toBeNull()
+    expect(tab.view.queryByText('변경 내용')).toBeNull()
 
     tab.preview()
     await waitFor(() => expect(tab.diff()).toContain('+runtime.assignments.runtime = runtime-b'))
@@ -493,7 +493,7 @@ describe('KeeperConfigTab Diff preview', () => {
     const tab = renderAlpha()
     const input = await tab.contextInput()
     fireEvent.input(input, { target: { value: '32768' } })
-    const preview = tab.view.getByRole('button', { name: '변경분 Diff 미리보기' })
+    const preview = tab.view.getByRole('button', { name: '변경 미리보기' })
     for (const moved of [false, true]) {
       preview.focus()
       tab.preview()
@@ -501,7 +501,7 @@ describe('KeeperConfigTab Diff preview', () => {
       if (moved) input.focus()
       api.releasePatchReplies()
       await waitFor(() => expect(preview.matches(':disabled')).toBe(false))
-      const receipt = tab.view.getByText('Dry-Run 미리보기').closest('[role="status"]')
+      const receipt = tab.view.getByText('변경 내용').closest('[role="status"]')
       expect(document.activeElement).toBe(moved ? input : receipt)
     }
   })
@@ -518,7 +518,7 @@ describe('KeeperConfigTab Diff preview', () => {
     api.releasePatchReplies()
     // The buttons re-enable in the same render that stores the late reply.
     await waitFor(() =>
-      expect((tab.view.getByRole('button', { name: '변경분 Diff 미리보기' }) as HTMLButtonElement).disabled).toBe(false))
+      expect((tab.view.getByRole('button', { name: '변경 미리보기' }) as HTMLButtonElement).disabled).toBe(false))
     expect(tab.diff()).toBeNull()
   })
 

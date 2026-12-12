@@ -11,9 +11,11 @@
  */
 
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react'
+import { isDismissEscape, isUnmodifiedKeyDown } from '../../lib/keyboard'
+import { ShellIcon } from '../../shell/icons'
+import { KeeperProviderList } from './keeper-provider-list'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type SyntheticEvent } from 'react'
 import { copyToClipboard } from '../../components/common/copyable-code'
-import { IdentityMark } from '../../components/common/identity-mark'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { authSession, canAccessMemberWorkspace, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
@@ -144,7 +146,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const [secretName, setSecretName] = useState('')
   const [secretValue, setSecretValue] = useState('')
   const [secretError, setSecretError] = useState<string | null>(null)
-  const [providers, setProviders] = useState<readonly KeeperAttachedProvider[]>([])
+  const [providers, setProviders] = useState<readonly KeeperAttachedProvider[] | null>(null)
   const [oauthCallbackUrl, setOauthCallbackUrl] = useState<string | null>(null)
   const [oauthError, setOauthError] = useState<string | null>(null)
   const [activeOAuthFlow, setActiveOAuthFlow] = useState<ActiveKeeperOAuthFlow | null>(null)
@@ -158,6 +160,27 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     readonly callbackProblem: string | null
   } | null>(null)
   const [clientBusy, setClientBusy] = useState(false)
+  const clientOpener = useRef<HTMLButtonElement>(null)
+  const clientInput = useRef<HTMLInputElement>(null)
+  const oauthHeading = useRef<HTMLHeadingElement>(null)
+  const restoreClientFocus = useRef(false)
+  useLayoutEffect(() => {
+    if (clientInput.current) clientInput.current.focus()
+    else if (restoreClientFocus.current) {
+      // The search can change while the form is open. After committing
+      // the render, use the section heading if its opener has disappeared.
+      restoreClientFocus.current = false
+      const opener = clientOpener.current
+      const target = opener?.isConnected && !opener.disabled ? opener : oauthHeading.current
+      target?.focus()
+    }
+  }, [clientDrawer?.provider])
+
+  const closeClient = () => {
+    restoreClientFocus.current = true
+    setClientDrawer(null)
+  }
+
   const oauthFlowRef = useRef<KeeperOAuthFlowHandle | null>(null)
   const mountedRef = useRef(true)
   const activeKeeperRef = useRef(keeperName)
@@ -276,7 +299,8 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     setSecretName('')
     setSecretValue('')
     setSecretError(null)
-    setProviders([])
+    setProviders(null)
+    setClientBusy(false)
     setOauthCallbackUrl(null)
     setOauthError(null)
     setActiveOAuthFlow(null)
@@ -455,7 +479,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
 
         ${adminLocked && html`
           <div className="kp-empty" data-testid="keeper-config-admin-locked" role="status">
-            Keeper TOML 설정 스키마 조회 및 변경은 관리자 전용입니다.
+            관리자만 Keeper 설정을 보고 변경할 수 있습니다.
           </div>
         `}
 
@@ -491,7 +515,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
               disabled=${!canSubmit}
               onClick=${(event: MouseEvent<HTMLButtonElement>) => void runPatch(true, event)}
             >
-              변경분 Diff 미리보기
+              변경 미리보기
             </button>
             <button
               type="button"
@@ -513,7 +537,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                 data-snapshot-id=${patchResult.snapshot_id ?? undefined}
                 title=${patchResult.snapshot_id ? `snapshot: ${patchResult.snapshot_id}` : undefined}
               >
-                ${patchResult.applied ? '적용 완료' : 'Dry-Run 미리보기'}
+                ${patchResult.applied ? '적용 완료' : '변경 내용'}
               </span>
               ${(() => {
                 const notice = reloadScopeNotice(patchResult.reload_scope)
@@ -529,11 +553,8 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       </section>
 
       <!-- Secrets & OAuth Identity Section -->
-      <div className="kp-grid-2">
+      <div className="kp-grid-2 kp-config-connections">
         <section className="kp-card" aria-label="Keeper 시크릿 환경변수">
-          <div className="kp-card-head">
-            <h3>Secrets (Write-Only Env)</h3>
-          </div>
           ${!canMutateSecrets
             ? html`
                 <div className="kp-empty" data-testid="keeper-secrets-admin-locked" role="status">
@@ -541,57 +562,73 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                 </div>
               `
             : html`
-                <select
-                  className="kp-input"
-                  aria-label="시크릿 범위"
-                  value=${secretScope}
-                  onChange=${(e: SyntheticEvent) => setSecretScope((e.currentTarget as HTMLSelectElement).value as 'keeper' | 'shared')}
-                >
-                  <option value="keeper">keeper (${keeperName})</option>
-                  <option value="shared">shared (workspace)</option>
-                </select>
-                <input
-                  type="text"
-                  className="kp-input"
-                  placeholder="ENV_VAR_NAME"
-                  aria-label="시크릿 이름"
-                  value=${secretName}
-                  onInput=${(e: SyntheticEvent) => setSecretName((e.currentTarget as HTMLInputElement).value)}
-                />
-                <input
-                  type="password"
-                  className="kp-input"
-                  placeholder="시크릿 값 (저장 후 재표시되지 않음)"
-                  aria-label="시크릿 값"
-                  value=${secretValue}
-                  onInput=${(e: SyntheticEvent) => setSecretValue((e.currentTarget as HTMLInputElement).value)}
-                />
-                <div className="kp-lifecycle-bar">
-                  <button type="button" className="btn-primary" onClick=${() => void handleSaveSecret()}>
-                    시크릿 저장
-                  </button>
-                  <button type="button" className="kp-btn-danger" onClick=${() => void handleDeleteSecret()}>
-                    시크릿 삭제
-                  </button>
+                <div className="kp-card-head">
+                  <h3>시크릿</h3>
+                  <span className="kp-pill">쓰기 전용</span>
                 </div>
+                <details className="ap-disclosure">
+                  <summary className="ap-disclosure-trigger">
+                    환경변수 관리
+                    <${ShellIcon} name="chevron" />
+                  </summary>
+                  <div className="ap-disclosure-body">
+                    <p className="ap-card-sub">저장한 값은 다시 표시되지 않습니다.</p>
+                    <select
+                      className="kp-input"
+                      aria-label="시크릿 범위"
+                      value=${secretScope}
+                      onChange=${(e: SyntheticEvent) => setSecretScope((e.currentTarget as HTMLSelectElement).value as 'keeper' | 'shared')}
+                    >
+                      <option value="keeper">이 Keeper (${keeperName})</option>
+                      <option value="shared">워크스페이스 공용</option>
+                    </select>
+                    <input
+                      type="text"
+                      className="kp-input"
+                      placeholder="ENV_VAR_NAME"
+                      aria-label="시크릿 이름"
+                      value=${secretName}
+                      onInput=${(e: SyntheticEvent) => setSecretName((e.currentTarget as HTMLInputElement).value)}
+                    />
+                    <input
+                      type="password"
+                      className="kp-input"
+                      placeholder="시크릿 값" autoComplete="new-password"
+                      aria-label="시크릿 값"
+                      value=${secretValue}
+                      onInput=${(e: SyntheticEvent) => setSecretValue((e.currentTarget as HTMLInputElement).value)}
+                    />
+                    <div className="kp-lifecycle-bar">
+                      <button type="button" className="btn-primary" onClick=${() => void handleSaveSecret()}>
+                        시크릿 저장
+                      </button>
+                      <button type="button" className="kp-btn-danger" onClick=${() => void handleDeleteSecret()}>
+                        시크릿 삭제
+                      </button>
+                    </div>
+                  </div>
+                </details>
                 ${secretError && html`<div className="ap-error" role="alert">${secretError}</div>`}
               `}
         </section>
 
         <section className="kp-card" aria-label="OAuth 연결 계정 및 도구">
           <div className="kp-card-head">
-            <h3>OAuth Identity & Attached Tools</h3>
+            <h3 ref=${oauthHeading} tabIndex=${-1}>OAuth 연결</h3>
+            ${canReadOAuth && providers && html`
+              <span className="kp-pill">연결됨 ${providers.filter(p => p.attached).length}</span>
+            `}
           </div>
           ${!canReadOAuth
             ? html`
                 <div className="kp-empty" data-testid="keeper-oauth-admin-locked" role="status">
-                  OAuth 연결 계정 및 도구 조회는 워크스페이스 멤버 로그인 후 사용할 수 있습니다.
+                  로그인한 멤버만 연결을 볼 수 있습니다.
                 </div>
               `
             : html`
           ${!canMutateOAuth && html`
             <div className="kp-roster-sub" data-testid="keeper-oauth-admin-locked" role="status">
-              OAuth 연결·해제·앱 등록 변경은 관리자 전용입니다 (읽기 전용 보기).
+              관리자만 연결을 변경할 수 있습니다.
             </div>
           `}
           ${oauthError && html`<div className="ap-error" role="alert">${oauthError}</div>`}
@@ -632,10 +669,17 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
             <form
               className="kp-block-card kp-block-card--memory"
               data-testid="keeper-config-oauth-client-form"
+              aria-label=${`${clientDrawer.providerLabel} 앱 설정`}
+              onKeyDown=${(e: KeyboardEvent) => {
+                if (clientBusy || !isDismissEscape(e) || !isUnmodifiedKeyDown(e) || e.repeat) return
+                e.preventDefault()
+                e.stopPropagation()
+                closeClient()
+              }}
               onSubmit=${async (ev: SyntheticEvent) => {
                 ev.preventDefault()
                 const cur = authSession.peek()
-                if (!canAdminOperatorKeeper(ownership, cur) || !clientDrawer.clientId.trim()) return
+                if (!canAdminOperatorKeeper(ownership, cur) || clientBusy || !clientDrawer.clientId.trim()) return
                 const targetKeeper = keeperName
                 const startEpoch = currentSessionEpoch()
                 const submittedLabel = clientDrawer.providerLabel
@@ -654,13 +698,14 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                 }
                 setOauthError(null)
                 pushShellToast(`${submittedLabel} OAuth 앱 등록 완료`, 'success')
-                setClientDrawer(null)
+                if (document.activeElement === document.body || clientInput.current?.form?.contains(document.activeElement)) closeClient()
+                else setClientDrawer(null)
                 void loadProviders()
               }}
             >
               <div className="kp-card-head">
                 <strong>내 OAuth 앱 등록 · ${clientDrawer.providerLabel}</strong>
-                <button type="button" className="btn-ghost" onClick=${() => setClientDrawer(null)}>닫기</button>
+                <button type="button" className="btn-ghost" onClick=${closeClient} disabled=${clientBusy}>닫기</button>
               </div>
               ${clientDrawer.callbackUrl && html`
                 <div className="kp-pill-row" data-testid="keeper-oauth-callback-url" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
@@ -695,6 +740,8 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
               <input
                 type="text"
                 className="kp-input"
+                ref=${clientInput}
+                readOnly=${clientBusy}
                 aria-label="Keeper OAuth Client ID"
                 placeholder="Client ID (필수)"
                 required
@@ -707,7 +754,9 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
               <input
                 type="password"
                 className="kp-input"
+                readOnly=${clientBusy}
                 aria-label="Keeper OAuth Client Secret"
+                autoComplete="new-password"
                 placeholder="Client Secret (공개 PKCE 앱은 비워두세요)"
                 value=${clientDrawer.clientSecret}
                 onInput=${(e: SyntheticEvent) => {
@@ -718,6 +767,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
               <input
                 type="text"
                 className="kp-input"
+                readOnly=${clientBusy}
                 aria-label="Keeper OAuth Scopes"
                 placeholder="Scopes (선택)"
                 value=${clientDrawer.scopes}
@@ -731,40 +781,35 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
               </button>
             </form>
           `}
-          ${providers.length === 0
-            ? html`<div className="kp-empty">연결 가능한 OAuth 공급자 없음</div>`
-            : providers.map((prov) => html`
-                <div key=${prov.provider} className="kp-field-row">
-                  <div>
-                    <div className="identity-named">
-                      <${IdentityMark} providerId=${prov.provider} providerLabel=${prov.provider_label} />
-                      <div className="kp-roster-name">${prov.provider_label}</div>
-                    </div>
-                    <div className="kp-roster-sub">
-                      ${prov.problem
-                        ? `⚠ ${prov.problem}`
-                        : prov.attached
-                          ? `연결됨 · 도구 ${prov.tools?.length ?? 0}개`
-                          : '미연결'}
-                    </div>
-                  </div>
-                  ${canMutateOAuth && html`
+          ${providers === null
+            ? !oauthError && html`<div className="kp-empty" role="status">연결 확인 중…</div>`
+            : providers.length === 0
+              ? html`<div className="kp-empty">연결 가능한 서비스가 없습니다.</div>`
+              : html`
+                <${KeeperProviderList}
+                  providers=${providers}
+                  renderActions=${canMutateOAuth ? (prov: KeeperAttachedProvider) => html`
                     <div className="kp-pill-row">
                       ${prov.provider !== 'github' && html`
                         <button
                           type="button"
                           className="btn-ghost"
-                          onClick=${() => setClientDrawer({
-                            provider: prov.provider,
-                            providerLabel: prov.provider_label,
-                            clientId: '',
-                            clientSecret: '',
-                            scopes: '',
-                            callbackUrl: prov.callback_problem
-                              ? null
-                              : (prov.callback_url ?? oauthCallbackUrl),
-                            callbackProblem: prov.callback_problem ?? null,
-                          })}
+                          disabled=${clientDrawer !== null}
+                          aria-label=${`${prov.provider_label} 앱 설정`}
+                          onClick=${(event: MouseEvent<HTMLButtonElement>) => {
+                            clientOpener.current = event.currentTarget
+                            setClientDrawer({
+                              provider: prov.provider,
+                              providerLabel: prov.provider_label,
+                              clientId: '',
+                              clientSecret: '',
+                              scopes: '',
+                              callbackUrl: prov.callback_problem
+                                ? null
+                                : (prov.callback_url ?? oauthCallbackUrl),
+                              callbackProblem: prov.callback_problem ?? null,
+                            })
+                          }}
                         >
                           앱 설정
                         </button>
@@ -775,6 +820,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                               type="button"
                               className="btn-ghost"
                               disabled=${prov.switch_problem != null}
+                              aria-label=${`${prov.provider_label} ${prov.enabled === false ? '켜기' : '끄기'}`}
                               onClick=${async () => {
                                 const cur = authSession.peek()
                                 if (!canAdminOperatorKeeper(ownership, cur)) return
@@ -797,6 +843,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                             <button
                               type="button"
                               className="btn-ghost"
+                              aria-label=${`${prov.provider_label} 도구 갱신`}
                               onClick=${async () => {
                                 const cur = authSession.peek()
                                 if (!canAdminOperatorKeeper(ownership, cur)) return
@@ -818,6 +865,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                             <button
                               type="button"
                               className="kp-btn-danger"
+                              aria-label=${`${prov.provider_label} 연결 해제`}
                               onClick=${async () => {
                                 const cur = authSession.peek()
                                 if (!canAdminOperatorKeeper(ownership, cur)) return
@@ -841,6 +889,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                             <button
                               type="button"
                               className="btn-primary"
+                              aria-label=${`${prov.provider_label} 연결`}
                               onClick=${() => {
                                 const cur = authSession.peek()
                                 if (!canAdminOperatorKeeper(ownership, cur)) return
@@ -876,9 +925,9 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                             </button>
                           `}
                     </div>
-                  `}
-                </div>
-              `)}
+                  ` : undefined}
+                />
+              `}
               `}
         </section>
       </div>

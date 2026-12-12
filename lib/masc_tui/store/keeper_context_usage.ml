@@ -34,19 +34,25 @@ let gauge (record : Turn_record.t) =
   | None, _ | Some _, None ->
       { used = Observed.unreported; limit = Observed.unreported; hint = None; estimated = false }
 
+let measured_input (usage : Turn_record.usage) =
+  match usage.input_provenance with
+  | Some Measured_request ->
+      (match usage.input_tokens with Some n when n >= 0 -> Some n | Some _ | None -> None)
+  | Some (Context_estimate | Agent_held_context) | None -> None
+
 let request_input (usage : Turn_record.usage) =
-  match usage.scope, usage.input_provenance, usage.input_tokens with
-  | Per_request, Some Measured_request, Some n when n >= 0 -> Some n
-  | (Per_request | Turn_total | Conversation_cumulative | Usage_scope_unavailable), _, _ -> None
+  match usage.scope with
+  | Per_request -> measured_input usage
+  | Turn_total | Conversation_cumulative | Usage_scope_unavailable -> None
 
 let cache_hit_ratio (usage : Turn_record.usage) =
-  match usage.scope, usage.input_provenance, usage.input_tokens, usage.cache_read_input_tokens with
-  | (Per_request | Turn_total), Some Measured_request, Some input, Some read
+  match usage.scope, measured_input usage, usage.cache_read_input_tokens with
+  | (Per_request | Turn_total), Some input, Some read
     when input > 0 && read >= 0 && read <= input ->
       (match usage.cache_creation_input_tokens with
        | Some writes when writes < 0 || writes > input - read -> None
        | Some _ | None -> Some (float_of_int read /. float_of_int input))
-  | (Per_request | Turn_total | Conversation_cumulative | Usage_scope_unavailable), _, _, _ -> None
+  | (Per_request | Turn_total | Conversation_cumulative | Usage_scope_unavailable), _, _ -> None
 
 let plain_rate_counts (usage : Turn_record.usage) =
   match request_input usage, usage.output_tokens,

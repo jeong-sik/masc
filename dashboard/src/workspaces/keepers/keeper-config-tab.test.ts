@@ -7,6 +7,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { KeeperConfigTab } from './keeper-config-tab'
 import { NO_RUNTIME_ASSIGNMENT_LABEL } from '../runtime/runtime-target-select'
 import { resourceCache } from '../../core/resource-cache'
+import { resetRouterForTests } from '../../routes/router'
 
 const STORED = 'First rule.\nSecond rule.'
 const EDITED = 'First rule.\nSecond rule.\n\n  Indented third rule.\n'
@@ -144,12 +145,12 @@ const CONTEXT_AND_RUNTIME_SCHEMA = {
 
 // The patch reply lists every change it received as one diff line, so a diff
 // on screen names exactly the changes its request carried.
-function stubConfigApi(options: { readonly holdPatchReply?: boolean } = {}) {
+function stubConfigApi(options: { readonly holdPatchReply?: boolean; readonly schema?: () => unknown } = {}) {
   const patchBodies: PatchBody[] = []
   const held: (() => void)[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
-    if (url.includes('/api/v1/config/schema')) return envelope(CONTEXT_AND_RUNTIME_SCHEMA)
+    if (url.includes('/api/v1/config/schema')) return envelope(options.schema?.() ?? CONTEXT_AND_RUNTIME_SCHEMA)
     if (url.includes('/api/v1/config/patch')) {
       const body = JSON.parse(String(init?.body ?? '{}')) as PatchBody
       patchBodies.push(body)
@@ -185,6 +186,85 @@ function renderAlpha() {
     apply: () => fireEvent.click(view.getByRole('button', { name: '설정 적용' })),
   }
 }
+
+function category(id: string, fields: readonly unknown[]) {
+  return { id, title: id, field_count: fields.length, fields }
+}
+
+function keeperField(key: string, type: string, value: unknown) {
+  return {
+    table: 'keeper', key, full_key: `keeper.${key}`, type, current_value: value,
+    default_value: null, provenance: 'keeper', reload_scope: 'next_turn', secret: false, writable: true,
+  }
+}
+
+describe('KeeperConfigTab categories', () => {
+  beforeEach(() => {
+    resetAuthStateForTests()
+    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-keeper-admin' })
+    resetRouterForTests('/keepers/alpha/config?section=routing_failover')
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+    resetAuthStateForTests()
+    resetRouterForTests()
+  })
+
+  it('skips empty sections even on a deep link and preserves changes across the remaining panels', async () => {
+    const voice = keeperField('voice_always_allow', 'boolean', false)
+    const stats = keeperField('telemetry_feedback_enabled', 'boolean', true)
+    const api = stubConfigApi({ schema: () => ({
+      ...CONTEXT_AND_RUNTIME_SCHEMA,
+      categories: [
+        category('routing_failover', []),
+        category('economy_connectors', [voice]),
+        category('memory_knowledge', []),
+        category('observability_ops', [stats]),
+      ],
+    }) })
+    const { view, preview } = renderAlpha()
+    const voiceSelect = await view.findByLabelText(voice.full_key)
+    const tabs = view.getAllByRole('tab')
+    expect(tabs).toHaveLength(2)
+    const [first, last] = tabs
+    expect(first!.getAttribute('aria-controls')).toBe(view.getByRole('tabpanel').id)
+    fireEvent.change(voiceSelect, { target: { value: 'true' } })
+    first!.focus()
+    fireEvent.keyDown(first!, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(last)
+    fireEvent.click(last!)
+    expect(view.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(last!.id)
+    fireEvent.change(view.getByLabelText(stats.full_key), { target: { value: 'false' } })
+    fireEvent.click(first!)
+    expect((view.getByLabelText(voice.full_key) as HTMLSelectElement).value).toBe('true')
+    preview()
+    await waitFor(() => expect(api.patchBodies[0]?.changes).toEqual([
+      { op: 'set_bool', table: 'keeper', key: voice.key, full_key: voice.full_key, value: true },
+      { op: 'set_bool', table: 'keeper', key: stats.key, full_key: stats.full_key, value: false },
+    ]))
+  })
+
+  it('falls back when the selected section empties and shows new fields even in previously empty categories', async () => {
+    const future = keeperField('future_option', 'string', 'original')
+    let categories = [category('routing_failover', []), category('extra', [future])]
+    const api = stubConfigApi({ schema: () => ({ ...CONTEXT_AND_RUNTIME_SCHEMA, categories }) })
+    const { view } = renderAlpha()
+    await view.findByLabelText(future.full_key)
+    const reload = view.getByRole('button', { name: '스키마 새로고침' })
+    const kept = { ...keeperField('name', 'string', 'alpha'), writable: false }
+    categories = [category('routing_failover', [kept]), category('extra', [])]
+    fireEvent.click(reload)
+    await waitFor(() => expect(view.getByRole('tabpanel').textContent).toContain('alpha'))
+    expect(view.queryByLabelText(future.full_key)).toBeNull()
+    expect(view.queryByRole('button', { name: '설정 적용' })).toBeNull()
+    categories = [category('extra', [])]
+    fireEvent.click(reload)
+    await waitFor(() => expect(view.queryByRole('tablist')).toBeNull())
+    expect(api.patchBodies).toHaveLength(0)
+  })
+})
 
 describe('KeeperConfigTab Diff preview', () => {
   beforeEach(() => {

@@ -143,34 +143,39 @@ let resolve_work config (witnesses : Patchbay_causes.Measurement.t list) =
     | None -> Ok ((w,result) :: answers)
     | Some existing when existing = result -> Ok answers
     | Some _ -> Error ("contradictory Goal measurement history " ^ w.M.measurement_id) in
-  let observe answers (row : Goal_store.pending_event) =
+  let observe ~current_revision answers (row : Goal_store.pending_event) =
     let* () = match Hashtbl.find_opt by_id row.event_id with
       | Some (w : M.t) when row.store_revision <> w.store_revision -> Error ("Goal measurement revision conflicts: " ^ row.event_id)
       | Some _ | None -> Ok () in
     match Hashtbl.find_opt by_revision row.store_revision with
     | None -> Ok answers
+    | Some _ when row.store_revision > current_revision ->
+        Error ("Goal receipt ahead of the primary: " ^ row.event_id)
     | Some candidates ->
+      let* receipt = Goal_event_row.ledger_row_of_event row in
+      let agrees = match row.kind with
+        | Measured ->
+            Json_util.get_string row.payload "measurement_id" = Some row.event_id
+            && Json_util.get_string row.payload "goal_id" = Some row.goal_id
+        | Created | Updated ->
+            Json_util.get_int row.payload "store_version" = Some row.store_revision
+            && Json_util.get_string row.payload "id" = Some row.goal_id
+        | Phase | Edited | Proof_reopened | Criterion_reviewed -> true in
+      if not agrees then Error ("inconsistent Goal receipt " ^ row.event_id) else
       List.fold_left (fun result (w : M.t) ->
         let* result = result in
         if String.equal row.event_id w.measurement_id then
-          let* work = Goal_event_row.measurement_work_of_payload row.payload in
-          (match row.kind,work with
-           | Measured,Some work when String.equal row.goal_id w.goal_id && String.equal work.origin.keeper w.keeper
+          match receipt.measurement_work with
+          | Some work when String.equal row.goal_id w.goal_id && String.equal work.origin.keeper w.keeper
                     && Ids.Turn_ref.equal work.origin.turn w.turn && String.equal work.revision w.revision
-                    && work.origin.prior_roots=w.prior_roots && work.changed_content
-                    && Json_util.assoc_member_opt "measurement_id" row.payload=Some (`String row.event_id) ->
+                    && work.origin.prior_roots=w.prior_roots && work.changed_content ->
               add_result result w M.Recorded
-           | ( Measured | Created | Updated | Phase | Edited | Proof_reopened | Criterion_reviewed ),
-             (Some _ | None) ->
-              Error ("conflicting Goal work receipt " ^ row.event_id))
+          | Some _ | None -> Error ("conflicting Goal work receipt " ^ row.event_id)
         else
-          (* A measurement is a one-row Goal transaction. A different real
-             measured row owning the very same primary revision excludes it. *)
-          match row.kind with
-          | Measured when Json_util.assoc_member_opt "measurement_id" row.payload=Some (`String row.event_id) ->
-              let* _ = Goal_event_row.measurement_work_of_payload row.payload in
-              add_result result w M.Aborted
-          | Measured | Created | Updated | Phase | Edited | Proof_reopened | Criterion_reviewed -> Ok result)
+          (* [Goal_store.pending_rows] makes the measurement exclusive. A
+             different committed event at this revision, even for a different
+             Goal, proves the prepared measurement did not acquire it. *)
+          add_result result w M.Aborted)
         (Ok answers) candidates in
   let primary () = match Goal_store.load_source config with
     | Available state -> Ok (state.version,state.pending_events)
@@ -180,6 +185,7 @@ let resolve_work config (witnesses : Patchbay_causes.Measurement.t list) =
   | Error issue -> [],Some (Masc_domain.masc_error_to_string issue)
   | Ok (Error reason) -> [],Some reason
   | Ok (Ok (current_revision,pending)) ->
+    let observe = observe ~current_revision in
     let primary = List.fold_left (fun result row -> let* result = result in observe result row) (Ok []) pending in
     match primary with
     | Error reason -> [],Some reason
@@ -198,10 +204,13 @@ let resolve_work config (witnesses : Patchbay_causes.Measurement.t list) =
         let answers =
           (* Preparing was issued while the writer owned the same Goal lock.
              An authoritative pre-write revision still current after acquiring
-             it proves this candidate never committed. A later version without
-             its original or exclusive rival evidence cannot prove a refusal. *)
+             it proves this candidate never committed. At its exact revision
+             a successful measurement would still be pending, since the ACK
+             is itself a later primary write. Beyond that, missing history
+             alone never establishes a refusal. *)
           List.fold_left (fun acc (w : M.t) ->
-            if can_abort w && not (List.mem_assoc w acc) && current_revision=w.store_revision - 1
+            if can_abort w && not (List.mem_assoc w acc)
+               && (current_revision=w.store_revision - 1 || current_revision=w.store_revision)
             then (w,M.Aborted) :: acc else acc) answers witnesses in
         answers,detail in
       let reply = function

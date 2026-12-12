@@ -203,6 +203,9 @@ val is_row_id : string -> bool
 (** The rule {!ledger_row_of_line} holds a row's [event_id] and [goal_id]
     to. *)
 
+val ledger_row_of_event : Goal_document.pending_event -> (ledger_row, string) result
+(** Read a decoded outbox or ledger envelope using the same payload checks. *)
+
 val ledger_row_of_line : string -> (ledger_row, string) result
 (** One complete line, without its line break. [Error] says why the line is
     not a ledger row: not JSON, not a Goal event envelope, or a phase or

@@ -693,6 +693,22 @@ let test_criterion_and_deletion_during_measurement_recovery () = with_workspace 
 
 (* A phase row records a move. A commit that keeps the phase cannot add one,
    and the refusal writes nothing. *)
+let test_measurement_owns_the_revision () = with_workspace (fun config ->
+  let goal_id = create config (Person_client "planner") "Exclusive measurement revision" in
+  let path = Goal_store.goals_path config in
+  let bytes = Fs_compat.load_file path in
+  let effects (current : Goal_store.goal) () =
+    let criterion_revision = current.criterion_revision in
+    [ Goal_event_row.Measured { measurement_id="observation"; criterion_revision;
+        observed_value="one"; evidence="note:seen"; by=Person "planner";
+        recorded_at=current.updated_at; work=None };
+      Goal_event_row.Criterion_reviewed {request_id="review";criterion_revision;verdict=Deferred} ] in
+  (match Goal_store.transact_goal ~effects config ~goal_id (fun current -> Ok (current,())) with
+   | Error (Goal_store.Rejected _) -> ()
+   | Error error -> fail (Goal_store.write_error_to_string error)
+   | Ok _ -> fail "another event shared the measurement revision");
+  check string "an ambiguous transaction cannot change the primary" bytes (Fs_compat.load_file path))
+
 let test_a_phase_row_needs_a_phase_move () = with_workspace (fun config ->
   let goal_id = create config (Person_client "planner") "No move, no row" in
   let path = Goal_store.goals_path config in
@@ -733,6 +749,7 @@ let () =
             test_measurement_commit_survives_each_delivery_boundary
         ; test_case "criterion edits and deletion while a measurement is pending" `Quick
             test_criterion_and_deletion_during_measurement_recovery
+        ; test_case "a measurement owns its revision" `Quick test_measurement_owns_the_revision
         ; test_case "a phase row needs a phase move" `Quick test_a_phase_row_needs_a_phase_move
         ; test_case "a credential acts for its owner" `Quick test_a_credential_acts_for_its_owner
         ; test_case "an unknown caller writes no Goal" `Quick test_an_unknown_caller_writes_no_goal

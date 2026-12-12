@@ -359,18 +359,8 @@ let outcome_field payload =
 
 let is_row_id = Goal_document.is_pending_event_id
 
-let ledger_row_of_line line =
+let ledger_row_of_event (event : Goal_document.pending_event) =
   let open Result.Syntax in
-  let* json =
-    match Yojson.Safe.from_string line with
-    | json -> Ok json
-    | exception Yojson.Json_error detail -> Error ("not JSON: " ^ detail)
-  in
-  let* (event : Goal_document.pending_event) =
-    Result.map_error
-      (fun (rejection : Goal_document.schema_rejection) -> "not a Goal event: " ^ rejection.detail)
-      (Goal_document.pending_event_of_yojson json)
-  in
   let* recorded =
     Result.map_error (fun detail -> Printf.sprintf "Goal event %s: %s" event.event_id detail)
     @@
@@ -407,3 +397,17 @@ let ledger_row_of_line line =
              then Ok work else Error "measurement identity conflicts with the recorded work")
     | Created | Updated | Phase | Edited | Proof_reopened | Criterion_reviewed -> Ok None in
   Ok { event_id = event.event_id; goal_id = event.goal_id; recorded; measurement_work }
+
+let ledger_row_of_line line =
+  let open Result.Syntax in
+  let* json =
+    match Yojson.Safe.from_string line with
+    | json -> Ok json
+    | exception Yojson.Json_error detail -> Error ("not JSON: " ^ detail)
+  in
+  let* (event : Goal_document.pending_event) =
+    Result.map_error
+      (fun (rejection : Goal_document.schema_rejection) -> "not a Goal event: " ^ rejection.detail)
+      (Goal_document.pending_event_of_yojson json)
+  in
+  ledger_row_of_event event

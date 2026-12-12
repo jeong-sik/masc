@@ -87,7 +87,7 @@ let make_grant_fields ~authorize =
   let candidates =
     let field = "sharedStorageCandidates" in
     Schema.io_field field
-      ~doc:"Readable operator Keepers with MASC tools enabled and a persisted identity."
+      ~doc:"Readable operator Keepers with persisted identities whose profiles permit file transfer."
       ~typ:(Schema.non_null (Schema.list (Schema.non_null candidate))) ~args:[]
       ~resolve:(fun info () ->
         let* base_path, reads_keeper = authorize info.Schema.ctx ~parent:"Query" ~field in

@@ -48,8 +48,8 @@ val list : base_path:string -> (folder list, error) result
 (** Read the persisted Keeper identity without creating or repairing it. *)
 val current_uid : base_path:string -> Keeper_id.Keeper_name.t -> Keeper_id.Uid.t option
 
-(** Readable operator Keepers with persisted identities and MASC tools
-    enabled. The opaque revision identifies the lifetime offered for selection. *)
+(** Readable operator Keepers with persisted identities whose profiles
+    permit the transfer tool. The revision identifies the selected lifetime. *)
 val candidates :
   base_path:string -> reads_keeper:(string -> bool) ->
   ((Keeper_id.Keeper_name.t * string) list, error) result

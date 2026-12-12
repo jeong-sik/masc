@@ -34,7 +34,7 @@ let grant name access =
           ; uid = Uid.generate (); access }
 ;;
 
-let persist ?(enabled = true) ~base_path (grant : Storage.grant) =
+let persist ?(enabled = true) ?(deny_transfer = false) ~base_path (grant : Storage.grant) =
   let keeper_name = Keeper_id.Keeper_name.to_string grant.keeper in
   let dir = Common.keepers_runtime_dir_of_base ~base_path in
   Fs_compat.mkdir_p dir;
@@ -45,8 +45,8 @@ let persist ?(enabled = true) ~base_path (grant : Storage.grant) =
   Fs_compat.mkdir_p profiles;
   Fs_compat.save_file (Filename.concat profiles (keeper_name ^ ".toml"))
     (Printf.sprintf
-       "[keeper]\nname = %S\ninstructions = \"Shared storage test\"\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\n[keeper.tools]\nmasc_enabled = %b\n"
-       keeper_name enabled);
+       "[keeper]\nname = %S\ninstructions = \"Shared storage test\"\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\n[keeper.tools]\nmasc_enabled = %b\ndeny = [%s]\n"
+       keeper_name enabled (if deny_transfer then "\"keeper_artifact_transfer\"" else ""));
   let leaf = Keeper_runtime_root_entry.keeper_basename ~keeper_name Keeper_runtime_root_entry.Metadata in
   Fs_compat.save_file (Filename.concat dir leaf)
     (Yojson.Safe.to_string (Masc.Keeper_meta_json.meta_to_json meta))
@@ -244,6 +244,9 @@ let test_edit_authority ~base_path (_ : query) =
   denied "grant needs the selected identity"
     (edit ~base_path ~expected:before "audio-author" "ALLOW_READ");
   persist ~base_path ~enabled:false writer;
+  check_status "KEEPER_CHANGED" (assign initial);
+  persist ~base_path ~deny_transfer:true writer;
+  Alcotest.(check bool) "profile denies only file transfer" true (candidates ~base_path () = []);
   check_status "KEEPER_CHANGED" (assign initial);
   let replacement = grant "audio-author" Read in
   persist ~base_path replacement;

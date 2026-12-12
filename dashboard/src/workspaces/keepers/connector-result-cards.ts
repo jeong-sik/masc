@@ -94,6 +94,15 @@ function visual(item: ConnectorItem) {
   }
 }
 
+function cardMetadata(field: Dimension, value: string | undefined) {
+  if (value === undefined) return
+  // Numeric diagnostic levels can use different scales across editors.
+  // Keep the source value and label the field only in the card view.
+  const label = field === 'endExclusive' || field === 'count' || field === 'users' || field === 'clips'
+    || ((field === 'level' || field === 'code') && /^\d+$/.test(value))
+  return label ? columnNames[field] + ' ' + value : value
+}
+
 function resultRow(item: ConnectorItem, index: number) {
   const Icon = iconFor[item.kind]
   const metadata = (Object.keys(item.metadata) as Dimension[]).filter(field =>
@@ -112,8 +121,7 @@ function resultRow(item: ConnectorItem, index: number) {
           <div className="connector-meta">
             ${item.timestamp && html`<time dateTime=${item.timestamp}>${item.timestamp}</time>`}
             ${metadata.map(field => html`
-              <bdi key=${field} data-field=${field} title=${columnNames[field]}>${field === 'endExclusive'
-                ? columnNames[field] + ' ' + item.metadata[field] : item.metadata[field]}</bdi>
+              <bdi key=${field} data-field=${field} title=${columnNames[field]}>${cardMetadata(field, item.metadata[field])}</bdi>
             `)}
           </div>
         `}

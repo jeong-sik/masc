@@ -5,7 +5,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { fetchKeeperToolCallsApi, fetchKeeperToolResultApi } from './keepers-api'
 import { applyToolResultPage } from './tool-result-state'
 import { ok } from '../../lib/result'
-import type { TimelineSource } from './connector-timeline-model'
+import { connectorCalls, type TimelineSource } from './connector-timeline-model'
 import type { KeeperToolCallsData, KeeperToolResultResponse } from './types'
 import { readConnectorCalls, timelinePageReader } from './connector-timeline-read'
 
@@ -65,13 +65,13 @@ describe('Progressive connector reads', () => {
       state: 'page', executionId, content: 'x', totalBytes: 1, recordedBytes: 1,
       offset: 0, nextOffset: 1, eof: true, encoding: 'utf-8', isError: false,
     }))
-    const page = timelinePageReader(read)
     const ctrl = new AbortController()
+    const page = timelinePageReader(ctrl.signal, read).read
     await page('art', 'one', 16384, ctrl.signal)
     await page('art', 'one', 16384, ctrl.signal)
     await page('audio', 'one', 16384, ctrl.signal)
     expect(read).toHaveBeenCalledTimes(2)
-    await timelinePageReader(read)('art', 'one', 16384, ctrl.signal)
+    await timelinePageReader(ctrl.signal, read).read('art', 'one', 16384, ctrl.signal)
     expect(read).toHaveBeenCalledTimes(3)
     ctrl.abort()
     expect((await page('art', 'one', 16384, ctrl.signal)).ok).toBe(false)
@@ -80,11 +80,84 @@ describe('Progressive connector reads', () => {
   it('rejects an original for a different execution and does not remember a pending result', async () => {
     const read = vi.fn(async (_keeper: string, executionId: string) =>
       ok<KeeperToolResultResponse>({ state: 'pending', executionId: executionId === 'a' ? 'other' : executionId }))
-    const fetch = timelinePageReader(read)
     const ctrl = new AbortController()
+    const fetch = timelinePageReader(ctrl.signal, read).read
     expect((await fetch('art', 'a', 16384, ctrl.signal)).ok).toBe(false)
     for (const _ of [1, 2]) expect((await fetch('art', 'b', 16384, ctrl.signal)).ok).toBe(true)
     expect(read).toHaveBeenCalledTimes(3)
+  })
+
+  it('shares a running original across row replacement without passing a result to the departed row', async () => {
+    const slow = gate()
+    const scope = new AbortController()
+    const first = new AbortController()
+    const second = new AbortController()
+    const read = vi.fn(async (_keeper: string, executionId: string, _size?: number, signal?: AbortSignal) => {
+      await slow.promise
+      expect(signal?.aborted).toBe(false)
+      return ok<KeeperToolResultResponse>({ state: 'page', executionId, content: 'x', totalBytes: 1, recordedBytes: 1,
+        offset: 0, nextOffset: 1, eof: true, encoding: 'utf-8', isError: false })
+    })
+    const page = timelinePageReader(scope.signal, read).read
+    const orphan = page('art', 'one', 16384, first.signal)
+    first.abort()
+    const replacement = page('art', 'one', 16384, second.signal)
+    slow.resolve()
+    expect(await orphan).toMatchObject({ ok: false, error: { kind: 'aborted' } })
+    expect(await replacement).toMatchObject({ ok: true, value: { content: 'x' } })
+    expect(read).toHaveBeenCalledTimes(1)
+    scope.abort()
+    expect((await page('art', 'one', 16384, second.signal)).ok).toBe(false)
+  })
+
+  it('prioritizes a selection without a stale result evicting its replacement', async () => {
+    const scope = new AbortController()
+    const slow = gate()
+    const signals: AbortSignal[] = []
+    const reader = timelinePageReader(scope.signal, async (_name, executionId, _bytes, signal) => {
+      signals.push(signal!)
+      if (signals.length === 1) await slow.promise
+      return ok<KeeperToolResultResponse>({ state: 'page', executionId, content: 'x', totalBytes: 1, recordedBytes: 1,
+        offset: 0, nextOffset: 1, eof: true, encoding: 'utf-8', isError: false })
+    })
+    const wanted = connectorCalls(sources[1]!, [{
+      ts: 1, keeper: 'audio', tool: 'slack_search_messages', record_kind: 'tool_call',
+      wire_outcome: 'ok', execution_id: 'same', input: null, output: null, duration_ms: 2,
+    }])
+    const old = reader.read('art', 'same', 16384, scope.signal)
+    const audio = reader.read('audio', 'same', 16384, scope.signal)
+    reader.focus(wanted)
+    expect(signals[0]?.aborted).toBe(true)
+    expect(signals[1]?.aborted).toBe(false)
+    expect((await audio).ok).toBe(true)
+    expect((await reader.read('art', 'same', 16384, scope.signal)).ok).toBe(true)
+    slow.resolve()
+    expect(await old).toMatchObject({ ok: false, error: { kind: 'aborted' } })
+    expect((await reader.read('art', 'same', 16384, scope.signal)).ok).toBe(true)
+    expect(signals).toHaveLength(3)
+  })
+
+  it('does not start discarded queue entries and aborts running originals when the timeline closes', async () => {
+    const scope = new AbortController()
+    const rows = sources.map(() => new AbortController())
+    const slow = gate()
+    const started: AbortSignal[] = []
+    const page = timelinePageReader(scope.signal, async (_keeper, executionId, _size, signal) => {
+      started.push(signal!)
+      await slow.promise
+      return ok({ state: 'pending', executionId })
+    }).read
+    const requests = rows.map((row, i) => page('art', String(i), 16384, row.signal))
+    const active = started.length
+    expect(active).toBeGreaterThan(0)
+    expect(active).toBeLessThan(requests.length)
+    rows.forEach(row => row.abort())
+    expect(started.every(signal => !signal.aborted)).toBe(true)
+    scope.abort()
+    expect(started.every(signal => signal.aborted)).toBe(true)
+    slow.resolve()
+    expect((await Promise.all(requests)).every(r => !r.ok)).toBe(true)
+    expect(started).toHaveLength(active)
   })
 })
 
@@ -131,7 +204,7 @@ describe('Timeline original identity', () => {
     }))
     const ctrl = new AbortController()
     const history = fetchKeeperToolCallsApi('art', 50, ctrl.signal, 'workspace')
-    const result = timelinePageReader()('art', 'x', 16384, ctrl.signal)
+    const result = timelinePageReader(ctrl.signal).read('art', 'x', 16384, ctrl.signal)
     await vi.advanceTimersByTimeAsync(DEFAULT_GET_TIMEOUT_MS + 1)
     expect(await history).toMatchObject({ ok: false, error: { kind: 'timeout' } })
     expect(await result).toMatchObject({ ok: false, error: { kind: 'timeout' } })

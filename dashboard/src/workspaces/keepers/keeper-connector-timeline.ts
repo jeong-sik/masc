@@ -4,7 +4,7 @@ import { authSession, canAccessAdmin, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 import { ConnectorTimeline } from './connector-timeline'
 import { timelineSources, type TimelineCall, type TimelineSource } from './connector-timeline-model'
-import { readConnectorCalls, timelinePageReader, type KeeperCalls } from './connector-timeline-read'
+import { readConnectorCalls, timelinePageReader, type KeeperCalls, type TimelineReader } from './connector-timeline-read'
 import { keeperOwnershipKey } from './keeper-access'
 import { identityConnectionsFailure, loadKeeperIdentityConnections, readKeeperIdentityConnections } from './keeper-identity-connections'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
@@ -69,33 +69,43 @@ export function KeeperConnectorTimeline(props: KeeperConnectorTimelineProps) {
     sources=${sources} partial=${partial} onKeeper=${props.onKeeper} back=${props.back} />`
 }
 
+interface HistoryRead {
+  readonly pages: ReadonlyMap<string, KeeperCalls>
+  readonly reader: TimelineReader
+}
+
 function ConnectedTimeline(props: ConnectedProps) {
   // Keep the read scope stable. The UI gets the current switch state even
   // when an in-flight request was started while the service was still on.
   const [sources] = useState(() => props.sources)
   const [read, setRead] = useState({ limit: 50, generation: 0 })
-  const [pages, setPages] = useState<ReadonlyMap<string, KeeperCalls>>(() => new Map())
-  const pageReader = useMemo(() => timelinePageReader(), [read])
-  const render = useCallback((row: TimelineCall) => html`
+  const [history, setHistory] = useState<HistoryRead | null>(null)
+  const pages = history?.pages
+  const pageReader = history?.reader
+  const render = useCallback((row: TimelineCall) => pageReader && html`
     <${KeeperToolCallInspector} entry=${row.entry} keeperName=${row.source.name}
-      ownership=${row.source.ownership} timelineRead=${pageReader} />
+      ownership=${row.source.ownership} timelineRead=${pageReader.read} />
   `, [pageReader])
   useEffect(() => {
     const ctrl = new AbortController()
+    const reader = timelinePageReader(ctrl.signal)
     void readConnectorCalls(sources, read.limit, ctrl.signal, page => {
-      setPages(previous => new Map(previous).set(page.name, page))
+      setHistory(previous => ({
+        reader,
+        pages: new Map(previous?.reader === reader ? previous.pages : undefined).set(page.name, page),
+      }))
     })
     return () => ctrl.abort()
   }, [sources, read])
   const all = useMemo(() => sources.flatMap(source => {
-    const page = pages.get(source.name)
+    const page = pages?.get(source.name)
     return page ? [page] : []
   }), [sources, pages])
   const rows = useMemo(() => all.flatMap(page => page.rows), [all])
   const issues = all.filter(page => page.failed || page.warning)
-  const busy = pages.size < sources.length
+  const busy = all.length < sources.length
   const refresh = (limit: number) => {
-    setPages(new Map())
+    setHistory(null)
     setRead({ generation: read.generation + 1, limit })
     void loadKeeperIdentityConnections('manual')
   }
@@ -120,5 +130,5 @@ function ConnectedTimeline(props: ConnectedProps) {
     </details>`}
   `
   return html`<${ConnectorTimeline} sources=${props.sources} rows=${rows} busy=${busy} incomplete=${!!props.partial || issues.length > 0} notice=${notice}
-    renderResult=${render} onKeeper=${props.onKeeper} actions=${actions} />`
+    renderResult=${render} onFilter=${pageReader?.focus} onKeeper=${props.onKeeper} actions=${actions} />`
 }

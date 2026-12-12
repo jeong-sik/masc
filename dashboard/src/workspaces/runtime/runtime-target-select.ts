@@ -7,7 +7,7 @@
  * stays editable.
  */
 
-import { useEffect, useMemo, type HTMLAttributes, type SyntheticEvent } from 'react'
+import { useEffect, useMemo, type HTMLAttributes, type Ref, type SyntheticEvent } from 'react'
 import { sessionEpoch } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
@@ -42,6 +42,7 @@ export type RuntimeControlLabel = Pick<HTMLAttributes<HTMLElement>, 'id' | 'aria
 
 export interface RuntimeTargetSelectProps {
   readonly control?: RuntimeControlLabel
+  readonly selectRef?: Ref<HTMLSelectElement>
   readonly label: string
   readonly className: string
   readonly values: readonly string[]
@@ -90,6 +91,7 @@ export function RuntimeTargetSelect(props: RuntimeTargetSelectProps) {
   return html`
     <div className="kp-runtime-target">
       <select
+        ref=${props.selectRef}
         className=${props.className}
         aria-label=${props.control ? undefined : props.label}
         ...${props.control}

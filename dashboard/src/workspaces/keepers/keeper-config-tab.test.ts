@@ -145,7 +145,7 @@ const CONTEXT_AND_RUNTIME_SCHEMA = {
 
 // The patch reply lists every change it received as one diff line, so a diff
 // on screen names exactly the changes its request carried.
-function stubConfigApi(options: { readonly holdPatchReply?: boolean; readonly readSchema?: () => Response | Promise<Response> } = {}) {
+function stubConfigApi(options: { readonly holdPatchReply?: boolean; readonly patchStatus?: number; readonly readSchema?: () => Response | Promise<Response> } = {}) {
   const patchBodies: PatchBody[] = []
   const held: (() => void)[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -155,6 +155,7 @@ function stubConfigApi(options: { readonly holdPatchReply?: boolean; readonly re
       const body = JSON.parse(String(init?.body ?? '{}')) as PatchBody
       patchBodies.push(body)
       if (options.holdPatchReply) await new Promise<void>((release) => { held.push(release) })
+      if (options.patchStatus) return json({ error: { message: 'rejected preview' } }, options.patchStatus)
       const applied = body.dry_run === false
       return envelope({
         applied,
@@ -458,6 +459,33 @@ describe('KeeperConfigTab Diff preview', () => {
     await waitFor(() => expect(tab.diff()).toContain('+runtime.assignments.runtime = runtime-b'))
     expect(tab.diff()).toContain('+keeper.max_context_override = 400000')
     expect(api.patchBodies).toHaveLength(2)
+  })
+
+  it.each([false, true])('retires only a rejected preview for the old draft (late=%s)', async (late) => {
+    const api = stubConfigApi({ holdPatchReply: late, patchStatus: 422 })
+    const tab = renderAlpha()
+    const input = await tab.contextInput()
+    fireEvent.input(input, { target: { value: '4096' } })
+    tab.preview()
+    await waitFor(() => expect(api.patchBodies).toHaveLength(1))
+    if (!late) expect(await tab.view.findByText('rejected preview')).toBeTruthy()
+    input.focus()
+    fireEvent.input(input, { target: { value: '8192' } })
+    api.releasePatchReplies()
+    await waitFor(() => expect(tab.view.getByRole('button', { name: '설정 적용' }).matches(':disabled')).toBe(false))
+    expect(tab.view.queryByText('rejected preview')).toBeNull()
+    expect(document.activeElement).toBe(input)
+  })
+
+  it.each([409, 429, 503])('keeps conflict and service errors across draft edits (%s)', async (patchStatus) => {
+    stubConfigApi({ patchStatus })
+    const tab = renderAlpha()
+    const input = await tab.contextInput()
+    fireEvent.input(input, { target: { value: '4096' } })
+    tab.preview()
+    const error = await tab.view.findByText(patchStatus === 409 ? /conflict_cas/ : 'rejected preview')
+    fireEvent.input(input, { target: { value: '8192' } })
+    expect(error.isConnected).toBe(true)
   })
 
   it('returns keyboard focus to the receipt unless the user has moved on during a preview', async () => {

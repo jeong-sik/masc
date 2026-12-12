@@ -14,7 +14,7 @@
 import { useRovingButtons } from '../../components/primitives/use-manual-tabs'
 import { html } from '../../lib/html'
 import { focusNavigationControl, isDismissEscape, isUnmodifiedKeyDown } from '../../lib/keyboard'
-import { useId, useMemo, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import {
   NO_RUNTIME_ASSIGNMENT_LABEL,
   RUNTIME_REFRESH_FAILED_NOTICE,
@@ -44,6 +44,13 @@ export function KeeperRuntimePicker(props: KeeperRuntimePickerProps) {
   const toggleRef = useRef<HTMLButtonElement>(null)
   const panelId = useId()
   const searchRef = useRef<HTMLInputElement>(null)
+  // The fallback select can still own focus when the initial read resolves.
+  // Sample it as React detaches the ref, before the browser clears focus.
+  const restoreFocus = useRef(false)
+  const fallbackRef = useCallback((node: HTMLSelectElement | null) => {
+    if (!node) return
+    return () => { restoreFocus.current = node.ownerDocument.activeElement === node }
+  }, [])
 
   const resolved = resolvedObs.kind === 'value' ? resolvedObs.data : null
   const view = useMemo(
@@ -57,12 +64,20 @@ export function KeeperRuntimePicker(props: KeeperRuntimePickerProps) {
   const first = view?.lanes[0]?.id ?? view?.runtimes[0]?.id ?? ''
   const button = useRovingButtons(first, searchRef)
 
+  useLayoutEffect(() => {
+    if (!restoreFocus.current) return
+    restoreFocus.current = false
+    const toggle = toggleRef.current
+    if (toggle && toggle.ownerDocument.activeElement === toggle.ownerDocument.body) toggle.focus()
+  }, [view])
+
   if (view === null) {
     return html`
       <${RuntimeTargetSelect}
         className="kp-input"
         label=${props.fullKey}
         control=${props.control}
+        selectRef=${fallbackRef}
         values=${props.choices}
         value=${props.value}
         emptyLabel=${NO_RUNTIME_ASSIGNMENT_LABEL}

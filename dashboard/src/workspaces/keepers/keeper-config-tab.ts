@@ -29,6 +29,7 @@ import {
 } from '../../core/keeper-oauth-flow'
 import {
   fetchConfigSchemaApi,
+  isConfigDraftRejection,
   patchOpForField,
   postConfigPatchApi,
   type ConfigPatchChange,
@@ -116,6 +117,12 @@ interface PatchOutcome {
   readonly sent: readonly ConfigPatchChange[]
 }
 
+interface ConfigFailure {
+  readonly message: string
+  // Only a rejected preview can refer to a draft edited while it was in flight.
+  readonly sent?: readonly ConfigPatchChange[]
+}
+
 function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const { keeperName, ownership } = props
   const ownershipKey = keeperOwnershipKey(ownership)
@@ -125,7 +132,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const [activeCategoryId, setActiveCategoryId] = useState<string>('')
   const [drafts, setDrafts] = useState<Record<string, KeeperFieldDraft>>({})
   const [patchOutcome, setPatchOutcome] = useState<PatchOutcome | null>(null)
-  const [configError, setConfigError] = useState<string | null>(null)
+  const [failure, setFailure] = useState<ConfigFailure | null>(null)
   const [casConflict, setCasConflict] = useState(false)
   const [activity, setActivity] = useState<'read' | 'preview' | 'apply' | 'readback' | null>(null)
   const reading = activity === 'read' || activity === 'readback'
@@ -176,7 +183,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     setActivity(afterApply ? 'readback' : 'read')
     const targetKeeper = keeperName
     const startEpoch = currentSessionEpoch()
-    setConfigError(null)
+    setFailure(null)
     setCasConflict(false)
     const schemaRes = await fetchConfigSchemaApi(`keeper:${targetKeeper}`, ctrl.signal)
     if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch) || ctrl.signal.aborted) {
@@ -191,7 +198,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
         setDrafts({})
       }
       if (schemaRes.error.kind !== 'aborted' && schemaRes.error.kind !== 'epoch_stale') {
-        setConfigError(afterApply ? `저장한 설정을 다시 읽지 못했어요. ${schemaRes.error.message}` : schemaRes.error.message)
+        setFailure({ message: afterApply ? `저장한 설정을 다시 읽지 못했어요. ${schemaRes.error.message}` : schemaRes.error.message })
       }
       return
     }
@@ -263,7 +270,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     setActiveCategoryId('')
     setDrafts({})
     setPatchOutcome(null)
-    setConfigError(null)
+    setFailure(null)
     setCasConflict(false)
     setSecretName('')
     setSecretValue('')
@@ -316,6 +323,8 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       ? patchOutcome.result
       : null
 
+  const configError = !failure?.sent || failure.sent === pendingChanges ? failure?.message : null
+
   // Disabling a busy submit button can put focus on the document. Restore
   // the keyboard user's place unless they moved elsewhere during the request.
   const submitter = useRef<HTMLButtonElement | null>(null)
@@ -339,7 +348,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     const targetKeeper = keeperName
     const startEpoch = currentSessionEpoch()
     setActivity(dryRun ? 'preview' : 'apply')
-    setConfigError(null)
+    setFailure(null)
     setCasConflict(false)
     const res = await postConfigPatchApi({
       target: `keeper:${targetKeeper}`,
@@ -355,7 +364,9 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       if (res.error.kind === 'conflict_cas' || res.error.status === 409) {
         setCasConflict(true)
       }
-      setConfigError(res.error.message)
+      const { message } = res.error
+      const rejectedDraft = dryRun && isConfigDraftRejection(res.error)
+      setFailure(rejectedDraft ? { message, sent } : { message })
       return
     }
     setPatchOutcome({ result: res.value, sent })

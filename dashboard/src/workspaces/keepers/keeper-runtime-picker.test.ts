@@ -113,7 +113,7 @@ describe('KeeperRuntimePicker', () => {
     resourceCache.clearAll()
   })
 
-  function stubResolved(reply: () => Response) {
+  function stubResolved(reply: () => Response | Promise<Response>) {
     vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input) => {
       const { pathname } = new URL(String(input), window.location.origin)
       if (pathname === '/api/v1/runtime/resolved') return reply()
@@ -272,6 +272,27 @@ describe('KeeperRuntimePicker', () => {
     await waitFor(() => expect(picker.offered()).toEqual([]))
     expect(document.activeElement).toBe(search)
     expect(picker.view.getByRole('status').textContent).toContain('응답이 확인된 레인·런타임이 없어요.')
+  })
+
+  it.each([false, true])('preserves focus when replacing the fallback select (moved away=%s)', async (moved) => {
+    let resolve!: (reply: Response) => void
+    const pending = new Promise<Response>((done) => { resolve = done })
+    stubResolved(() => pending)
+    const picker = renderPicker('team', 'team')
+    const select = picker.view.getByRole('combobox')
+    const outside = document.createElement('input')
+    document.body.append(outside)
+    try {
+      select.focus()
+      if (moved) outside.focus()
+      resolve(replyResolved()())
+      const toggle = await picker.view.findByRole('button', { name: '바꾸기' })
+      expect(document.activeElement).toBe(moved ? outside : toggle)
+      expect(toggle.getAttribute('aria-expanded')).toBe('false')
+      expect(picker.onPick).not.toHaveBeenCalled()
+    } finally {
+      outside.remove()
+    }
   })
 
   it('falls back to the runtime select and says so when the runtime document cannot be read', async () => {

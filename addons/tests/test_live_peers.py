@@ -146,6 +146,11 @@ class PeerTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.live.archive(START)["panels"][0]["status"], "finished")
         self.assertIsNone(self.studio.panel.available(self.now, self.now))
         self.assertNotIn("words", self.call(None, "keeper_peer_status", id=ask))
+        self.call(GUEST, "live_radio_guests", denied=True)
+        summary = self.call("fm-calendar", "live_radio_guests")
+        self.assertEqual(summary, self.call(None, "live_radio_guests", start=START))
+        self.assertEqual(summary["appearances"][0]["state"], "performed")
+        self.assertNotIn("words", summary["appearances"][0])
         self.call(GUEST, "keeper_peer_withdraw", id=ask, denied=True)
 
     async def test_host_ready_before_short_guest_and_no_dead_air_or_spurious_ident(self):
@@ -403,6 +408,17 @@ class PeerTests(Harness, unittest.IsolatedAsyncioTestCase):
         earlier = [{"question": "상수 님, 새벽에 작업할 때 어떤 소리가 손을 멈추게 하나요?"}]
         self.assertTrue(repeated("상수 님, 새벽에 작업할 때 손을 멈추게 하는 소리가 뭔가요?", earlier))
         self.assertFalse(repeated("상수 님, 야간 작업 수당은 누가 부담해야 할까요?", earlier))
+
+    def test_question_identity_preserves_roles_subjects_and_negation(self):
+        from peer import repeated
+        earlier = [{"question": "상수 님, 새벽에 작업할 때 어떤 소리가 손을 멈추게 하나요?"}]
+        self.assertTrue(repeated("상수님, 새벽에 작업할 때 손을 멈추게 하는 소리가 무엇인가요?", earlier))
+        self.assertFalse(repeated("상수님, 새벽에 작업할 때 손을 멈추게 하는 향기가 무엇인가요?", earlier))
+        self.assertFalse(repeated("상수 님, 새벽에 작업할 때 어떤 소리가 손을 안 멈추게 하나요?", earlier))
+        costs = [{"question": "동네 극장 지원 비용은 관객들이 부담하는 게 맞을까요?"}]
+        self.assertFalse(repeated("동네 극장 지원 비용은 시민들이 부담하는 게 맞을까요?", costs))
+        order = [{"question": "공연 전에는 관객, 공연 후에는 배우가 말해야 할까요?"}]
+        self.assertFalse(repeated("공연 후에는 관객, 공연 전에는 배우가 말해야 할까요?", order))
 
     async def test_no_panel_at_uninvited_hour_or_after_expiry(self):
         ask = await self.invite_panel()

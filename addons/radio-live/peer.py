@@ -34,22 +34,27 @@ def read_peers(path=None):
 
 
 def question_words(question):
-    """Catch word-for-word repeats even when the host moves the question word."""
-    return {part for part in re.findall(r"[^\W_]+", question.casefold())
-            if part not in ("님", "어떤", "무슨", "뭔가요", "하나요", "하실까요", "인가요", "일까요")}
+    """Preserve word order, particles and negation outside a single subject question."""
+    text = re.sub(r"\s+님\b", "님", question.casefold())
+    words = re.findall(r"[^\W_]+", text)
+    if all(w in ("님", "어떤", "무슨", "뭔가요", "하나요", "하실까요", "인가요", "일까요") for w in words):
+        return ()
+    if words[-1] == "뭔가요":
+        words[-1] = "무엇인가요"
+    # 어떤 X가 …하게 하나요? ↔ …하게 하는 X가 무엇인가요?
+    if len(words) >= 2 and words[-1] == "하나요" and words[-2].endswith("게"):
+        markers = [i for i, word in enumerate(words) if word in ("어떤", "무슨")]
+        if len(markers) == 1:
+            i = markers[0]
+            phrase = words[i + 1:-1]
+            if len(phrase) > 1 and phrase[0].endswith(("이", "가")):
+                return (*words[:i], *phrase[1:], "하는", phrase[0], "무엇인가요")
+    return tuple(words)
 
 
 def repeated(question, earlier):
     words = question_words(question)
-    if not words:
-        return True
-    for previous in earlier:
-        other = question_words(previous["question"])
-        if not other:
-            continue
-        if words == other or len(words) >= 6 and len(other) >= 6 and len(words ^ other) <= 2:
-            return True
-    return False
+    return not words or any(words == question_words(previous["question"]) for previous in earlier)
 
 
 class Peers:

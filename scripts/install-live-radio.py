@@ -35,10 +35,13 @@ def routes(guests, peers=()):
     if peers:
         deliveries += [(name, ledger_binding(name), "carry") for name in guests]
     for name, key, wake in deliveries:
-        outputs += f'\n[world.outputs.{key}]\nlanes = ["live/{key}"]\n'
+        # A generic Patchbay webhook notice names its output. The add-on's
+        # actual inbox belongs in that name, with zero listener payload.
+        output = key + "-keeper_peer_inbox" if name in peers else key
+        outputs += f'\n[world.outputs.{output}]\nlanes = ["live/{output}"]\n'
         hooks += (f'\n[[webhooks]]\nid = "{key}"\ndirection = "inbound"\nprotocol = "masc_v1"\n'
-                  f'identity = {{ kind = "installation" }}\noutput_id = "{key}"\nsecret_name = "signing"\n')
-        patch += (f'\n[[cables]]\nid = "{key}"\nfrom = "addon:{NAME}/{NAME}.out.{key}"\n'
+                  f'identity = {{ kind = "installation" }}\noutput_id = "{output}"\nsecret_name = "signing"\n')
+        patch += (f'\n[[cables]]\nid = "{key}"\nfrom = "addon:{NAME}/{NAME}.out.{output}"\n'
                   f'to = "keeper:{name}.in.inbox"\nwake = "{wake}"\nwhen = "any"\nexclude_actor = false\n')
     return outputs, hooks, patch
 

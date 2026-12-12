@@ -16,6 +16,10 @@ def perform(args):
     action = args.action
     if action == "grid":
         return operator.call("live_radio_grid")
+    if action == "panels":
+        return operator.call("live_radio_guests", **({} if args.start is None else {"start": args.start}))
+    if action == "agreement":
+        return operator.call("keeper_peer_status", id=args.id)
     if action == "invite":
         extra = {"since": args.since} if args.since is not None else {}
         return operator.call("live_radio_invite", request=args.request, host=args.host,
@@ -33,6 +37,8 @@ if __name__ == "__main__":
     parser.add_argument("--masc-port", type=int, required=True)
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("grid")
+    commands.add_parser("panels").add_argument("--start", type=int, help="A start from grid, defaults to now")
+    commands.add_parser("agreement").add_argument("id", help="Question identifier from panels")
     commands.add_parser("lookup").add_argument("request")
     invite = commands.add_parser("invite", help="Send one explicit recurring hosting invitation")
     invite.add_argument("--host", required=True)
